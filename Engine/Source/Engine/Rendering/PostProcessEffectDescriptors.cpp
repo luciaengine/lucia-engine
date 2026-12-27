@@ -912,6 +912,15 @@ constexpr EffectSettingsField kComicOutlineSettings[]{
              SettingsBlendRule::Dominant, SettingsBlendGroup::Always),
     PP_SETTING("comicOutlineDistanceMinOpacity", ComicOutlineDistanceMinOpacity),
     PP_SETTING("comicOutlineDistanceThinning", ComicOutlineDistanceThinning),
+    PP_SETTING("comicOutlineObjectIdSensitivity", ComicOutlineObjectIdSensitivity),
+    PP_SETTING("comicOutlineColorSensitivity", ComicOutlineColorSensitivity),
+    PP_SETTING("comicOutlineCreaseOpacity", ComicOutlineCreaseOpacity),
+    PP_SETTING("comicOutlineSurfaceTint", ComicOutlineSurfaceTint),
+    PP_SETTING("comicOutlineDistanceColorR", ComicOutlineDistanceColorR),
+    PP_SETTING("comicOutlineDistanceColorG", ComicOutlineDistanceColorG),
+    PP_SETTING("comicOutlineDistanceColorB", ComicOutlineDistanceColorB),
+    PP_SETTING("comicOutlineDistanceColorBlend", ComicOutlineDistanceColorBlend),
+    PP_SETTING("comicOutlineHatchFlatSuppress", ComicOutlineHatchFlatSuppress),
 };
 
 constexpr EffectSettingsField kCrtSettings[]{
@@ -1619,6 +1628,15 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 out.Settings.ComicOutlineDistanceFadeEnabled = co->DistanceFadeEnabled ? 1 : 0;
                 out.Settings.ComicOutlineDistanceMinOpacity = Math::Clamp01(co->DistanceMinOpacity);
                 out.Settings.ComicOutlineDistanceThinning = Math::Clamp01(co->DistanceThinning);
+                out.Settings.ComicOutlineObjectIdSensitivity = Math::Clamp01(co->ObjectIdSensitivity);
+                out.Settings.ComicOutlineColorSensitivity = std::clamp(co->ColorSensitivity, 0.0f, 5.0f);
+                out.Settings.ComicOutlineCreaseOpacity = Math::Clamp01(co->CreaseOpacity);
+                out.Settings.ComicOutlineSurfaceTint = Math::Clamp01(co->SurfaceTint);
+                out.Settings.ComicOutlineDistanceColorR = Math::Clamp01(co->DistanceColor.r);
+                out.Settings.ComicOutlineDistanceColorG = Math::Clamp01(co->DistanceColor.g);
+                out.Settings.ComicOutlineDistanceColorB = Math::Clamp01(co->DistanceColor.b);
+                out.Settings.ComicOutlineDistanceColorBlend = Math::Clamp01(co->DistanceColorBlend);
+                out.Settings.ComicOutlineHatchFlatSuppress = Math::Clamp01(co->HatchFlatSuppress);
             }
         },
     });

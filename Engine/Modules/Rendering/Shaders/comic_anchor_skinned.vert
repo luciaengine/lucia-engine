@@ -19,16 +19,18 @@ layout(set = 0, binding = 12) readonly buffer BonePaletteAtlasSSBO
 layout(push_constant) uniform ComicAnchorPC
 {
     mat4 uVPM;
-    uvec4 uMeta; // x = renderLayerMask, y = skinPaletteOffset, z = 0, w = 0
+    uvec4 uMeta; // x = renderLayerMask, y = skinPaletteOffset, z = objectId, w = 0
 } pc;
 
 layout(location = 0) out vec3 vObjectPos;
 layout(location = 1) flat out uint vLayerMask;
+layout(location = 2) flat out uint vObjectId;
 
 void main()
 {
     vec3 skinnedPos = ge_ApplyBonePalettePosition(aPos, aJoints, aWeights, pc.uMeta.y);
     vObjectPos = aPos;
     vLayerMask = pc.uMeta.x;
+    vObjectId = pc.uMeta.z;
     gl_Position = pc.uVPM * vec4(skinnedPos, 1.0);
 }

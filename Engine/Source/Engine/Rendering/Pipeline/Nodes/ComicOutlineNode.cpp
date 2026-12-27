@@ -50,7 +50,7 @@ struct ComicAnchorPush
     float ViewProjectionModel[16];
     uint32_t RenderLayerMask = 0xFFFFFFFFu;
     uint32_t SkinPaletteOffset = 0u;
-    uint32_t Pad0 = 0u;
+    uint32_t ObjectId = 0u;
     uint32_t Pad1 = 0u;
 };
 static_assert(sizeof(ComicAnchorPush) == 80u, "ComicAnchorPush must match comic_anchor.vert push_constant");
@@ -96,16 +96,26 @@ struct ComicOutlineParamsGPU
     int32_t HdrInput;
     int32_t HasAnchor;
     int32_t CompareSceneDepth;
-    int32_t Pad1;
-    int32_t Pad2;
+    float ObjectIdSensitivity;
+    float ColorSensitivity;
+    float CreaseOpacity;
+    float SurfaceTint;
+    float DistanceColorR;
+    float DistanceColorG;
+    float DistanceColorB;
+    float DistanceColorBlend;
+    float HatchFlatSuppress;
+    int32_t Pad0;
 };
 static_assert(sizeof(ComicOutlineParamsGPU) % 16u == 0u, "ComicOutlineParamsGPU must be std140 aligned");
+static_assert(sizeof(ComicOutlineParamsGPU) == 208u, "ComicOutlineParamsGPU must match comic_outline UBO layout");
 
 struct AnchorDrawItem
 {
     Mathematics::Matrix4x4 ViewProjectionModel{};
     uint32_t RenderLayerMask = 0xFFFFFFFFu;
     uint32_t SkinPaletteOffset = 0u;
+    uint32_t ObjectId = 0u;
     bool Skinned = false;
     BufferHandle CoreVertices{};
     BufferHandle Joints{};
@@ -161,6 +171,15 @@ void FillComicOutlineParams(const PostProcessSettings& pp, bool hdrInput, bool h
     out.DistanceThinning = pp.ComicOutlineDistanceThinning;
     out.HdrInput = hdrInput ? 1 : 0;
     out.HasAnchor = hasAnchor ? 1 : 0;
+    out.ObjectIdSensitivity = pp.ComicOutlineObjectIdSensitivity;
+    out.ColorSensitivity = pp.ComicOutlineColorSensitivity;
+    out.CreaseOpacity = pp.ComicOutlineCreaseOpacity;
+    out.SurfaceTint = pp.ComicOutlineSurfaceTint;
+    out.DistanceColorR = pp.ComicOutlineDistanceColorR;
+    out.DistanceColorG = pp.ComicOutlineDistanceColorG;
+    out.DistanceColorB = pp.ComicOutlineDistanceColorB;
+    out.DistanceColorBlend = pp.ComicOutlineDistanceColorBlend;
+    out.HatchFlatSuppress = pp.ComicOutlineHatchFlatSuppress;
 }
 
 bool LoadGraphicsPkg(IDevice& device, const char* path, ShaderPackage& outPkg)
@@ -242,6 +261,7 @@ void CollectAnchorDraws(ECS::World& world,
 
             AnchorDrawItem item{};
             item.RenderLayerMask = mr.RenderLayers.Bits;
+            item.ObjectId = static_cast<uint32_t>(entity.Index) + 1u;
             item.Skinned = Rendering::IsSkinned(entry->vertexFlags) && bindings.jointsVB.IsValid() &&
                            bindings.weightsVB.IsValid();
             if (item.Skinned)
@@ -306,10 +326,11 @@ bool ComicOutlineNode::EnsurePipelines(IDevice& device)
         return m_PipelinesReady;
     m_PipelinesAttempted = true;
 
-    ShaderPackage anchorStaticPkg{}, anchorSkinnedPkg{}, idResolvePkg{}, outlinePkg{};
+    ShaderPackage anchorStaticPkg{}, anchorSkinnedPkg{}, idResolvePkg{}, edgesPkg{}, outlinePkg{};
     if (!LoadGraphicsPkg(device, "Shaders/comic_anchor.shaderpkg", anchorStaticPkg) ||
         !LoadGraphicsPkg(device, "Shaders/comic_anchor_skinned.shaderpkg", anchorSkinnedPkg) ||
         !LoadComputePkg(device, "Shaders/comic_anchor_id_resolve.shaderpkg", idResolvePkg) ||
+        !LoadGraphicsPkg(device, "Shaders/comic_outline_edges.shaderpkg", edgesPkg) ||
         !LoadGraphicsPkg(device, "Shaders/comic_outline.shaderpkg", outlinePkg))
     {
         return false;
@@ -385,7 +406,47 @@ bool ComicOutlineNode::EnsurePipelines(IDevice& device)
         m_IdResolvePipeId = device.InternComputePipeline(std::move(cd));
     }
 
-    // 4. Fullscreen ComicOutline pipeline.
+    // 4. Fullscreen ComicOutline edge-detection pass.
+    {
+        DescriptorSetLayoutDesc set0{};
+        set0.bindings = {
+            {0u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uSceneColor
+            {1u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uDepth
+            {2u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uNormalRoughness
+            {3u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uLayerMask (rg32ui)
+            {4u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},        // ViewParams
+            {5u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},        // ComicOutlineParams
+            {6u, DescriptorType::StorageBuffer, 1u, kShaderStageFragment},        // ExposureHistory
+            {7u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uSceneDepth
+        };
+        set0.bindings[0].imageFilterableFloat = true;
+        set0.bindings[1].imageFilterableFloat = false;
+        set0.bindings[2].imageFilterableFloat = false;
+        set0.bindings[3].imageFilterableFloat = false;
+        set0.bindings[7].imageFilterableFloat = false;
+        set0.debugName = "ComicOutline.Edges.Set0";
+        ApplyMetaImageShapeToLayout(edgesPkg.meta, set0);
+        m_EdgesSet0Desc = {};
+        m_EdgesSet0Desc.layout = set0;
+        m_EdgesSet0Desc.transient = true;
+        m_EdgesSet0Desc.debugName = "ComicOutline.Edges.Set0.DS";
+
+        PipelineDesc pd{};
+        pd.type = PipelineType::Graphics;
+        pd.vertexShader = edgesPkg.stageBytes.at("vs");
+        pd.pixelShader = edgesPkg.stageBytes.at("fs");
+        pd.descriptorSetLayouts.push_back(set0);
+        pd.rasterizationSamples = 1u;
+        pd.EnableDepthTest(false, CompareOp::Always);
+        pd.depthStencilState.depthWriteEnable = false;
+        pd.SetCullingMode(CullModeFlagBits::None);
+        pd.AddDynamicState(DynamicState::Viewport);
+        pd.AddDynamicState(DynamicState::Scissor);
+        pd.debugName = "ComicOutline.Edges";
+        m_EdgesPipeId = PipelineDescTranslator::InternGraphics(device, pd);
+    }
+
+    // 5. Fullscreen ComicOutline composite pipeline.
     {
         DescriptorSetLayoutDesc set0{};
         set0.bindings = {
@@ -393,11 +454,12 @@ bool ComicOutlineNode::EnsurePipelines(IDevice& device)
             {1u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uDepth
             {2u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uNormalRoughness
             {3u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uObjectAnchor
-            {4u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uLayerMask (uint)
+            {4u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uLayerMask (rg32ui)
             {5u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},        // ViewParams
             {6u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},        // ComicOutlineParams
             {7u, DescriptorType::StorageBuffer, 1u, kShaderStageFragment},        // ExposureHistory
             {8u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uSceneDepth
+            {9u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uEdges
         };
         set0.bindings[0].imageFilterableFloat = true;
         set0.bindings[1].imageFilterableFloat = false;
@@ -405,6 +467,7 @@ bool ComicOutlineNode::EnsurePipelines(IDevice& device)
         set0.bindings[3].imageFilterableFloat = false;
         set0.bindings[4].imageFilterableFloat = false;
         set0.bindings[8].imageFilterableFloat = false;
+        set0.bindings[9].imageFilterableFloat = true;
         set0.debugName = "ComicOutline.Set0";
         ApplyMetaImageShapeToLayout(outlinePkg.meta, set0);
         m_OutlineSet0Desc = {};
@@ -428,7 +491,7 @@ bool ComicOutlineNode::EnsurePipelines(IDevice& device)
     }
 
     m_PipelinesReady = m_AnchorStaticPipeId.IsValid() && m_AnchorSkinnedPipeId.IsValid() &&
-                       m_IdResolvePipeId.IsValid() && m_OutlinePipeId.IsValid();
+                       m_IdResolvePipeId.IsValid() && m_EdgesPipeId.IsValid() && m_OutlinePipeId.IsValid();
     return m_PipelinesReady;
 }
 
@@ -450,7 +513,7 @@ bool ComicOutlineNode::EnsureFallbacks(RenderGraph::RGFrame& frame, IDevice& dev
     outAnchorFallback = frame.ImportPersistentTexture("ComicOutline.AnchorFallback", anchorDesc);
 
     TextureDesc maskDesc = anchorDesc;
-    maskDesc.format = static_cast<uint32_t>(TextureFormat::R32_UINT);
+    maskDesc.format = static_cast<uint32_t>(TextureFormat::R32G32_UINT);
     maskDesc.debugName = "ComicOutline.MaskFallback";
     outMaskFallback = frame.ImportPersistentTexture("ComicOutline.MaskFallback", maskDesc);
     if (!outAnchorFallback.IsValid() || !outMaskFallback.IsValid())
@@ -463,7 +526,7 @@ bool ComicOutlineNode::EnsureFallbacks(RenderGraph::RGFrame& frame, IDevice& dev
 
     if (!m_FallbacksUploaded || physA != m_LastAnchorFallbackHandle || physM != m_LastMaskFallbackHandle)
     {
-        const size_t rowAlign = std::max<size_t>(4u, device.GetCapabilities().textureCopyRowPitchAlignment);
+        const size_t rowAlign = std::max<size_t>(8u, device.GetCapabilities().textureCopyRowPitchAlignment);
         const auto stA = frame.AllocUpload(rowAlign, std::max<uint64_t>(rowAlign, 16u));
         const auto stM = frame.AllocUpload(rowAlign, std::max<uint64_t>(rowAlign, 16u));
         if (stA.Valid() && stM.Valid())
@@ -583,7 +646,8 @@ void ComicOutlineNode::DeclareForView(ViewDeclare& d)
 
     const bool needAnchor = (pp.ComicOutlineAnchorSpace == 0) ||
                             (static_cast<uint32_t>(pp.ComicOutlineOutlineLayers) != 0xFFFFFFFFu) ||
-                            (static_cast<uint32_t>(pp.ComicOutlineHatchLayers) != 0xFFFFFFFFu);
+                            (static_cast<uint32_t>(pp.ComicOutlineHatchLayers) != 0xFFFFFFFFu) ||
+                            (pp.ComicOutlineObjectIdSensitivity > 0.001f);
 
     RenderGraph::RGTexture anchorRead = anchorFallback;
     RenderGraph::RGTexture maskRead = maskFallback;
@@ -615,7 +679,7 @@ void ComicOutlineNode::DeclareForView(ViewDeclare& d)
                 d.Frame.CreateTexture(d.ViewName("ComicOutline.ObjectAnchor").c_str(), anchorDesc);
 
             TextureDesc maskDesc = anchorDesc;
-            maskDesc.format = static_cast<uint32_t>(TextureFormat::R32_UINT);
+            maskDesc.format = static_cast<uint32_t>(TextureFormat::R32G32_UINT);
             maskDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
                                                    TextureUsage::UnorderedAccess);
             maskDesc.debugName = "ComicOutline.LayerMask";
@@ -754,6 +818,7 @@ void ComicOutlineNode::DeclareForView(ViewDeclare& d)
                                     sizeof(push.ViewProjectionModel));
                         push.RenderLayerMask = item.RenderLayerMask;
                         push.SkinPaletteOffset = item.SkinPaletteOffset;
+                        push.ObjectId = item.ObjectId;
                         cl->SetPushConstants(push);
                         cl->SetIndexBuffer(item.Indices, item.IndexTypeVal);
                         cl->DrawIndexed(item.IndexCount, 1u, item.FirstIndex, item.VertexOffset, 0u);
@@ -837,10 +902,80 @@ void ComicOutlineNode::DeclareForView(ViewDeclare& d)
         d.PublishTexture(m_OutputKey, outTex);
     }
 
+    TextureDesc edgesDesc{};
+    edgesDesc.width = vpW;
+    edgesDesc.height = vpH;
+    edgesDesc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    edgesDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
+    edgesDesc.sampleCount = 1u;
+    edgesDesc.debugName = "ComicOutline.Edges";
+    const RenderGraph::RGTexture edgesTex =
+        d.Frame.CreateTexture(d.ViewName("ComicOutline.Edges").c_str(), edgesDesc);
+
     const SamplerHandle linearClamp = d.Services.Textures().GetSampler(SamplerPreset::LinearClamp);
     const SamplerHandle pointClamp = d.Services.Textures().GetSampler(SamplerPreset::PointClamp);
+    const GraphicsPipelineId edgesPipeId = m_EdgesPipeId;
+    const DescriptorSetDesc edgesSetDesc = m_EdgesSet0Desc;
     const GraphicsPipelineId outlinePipeId = m_OutlinePipeId;
     const DescriptorSetDesc outlineSetDesc = m_OutlineSet0Desc;
+
+    d.Frame.AddPass(
+        d.PassName("ComicOutline.Edges").c_str(), PassPhase::kPostProcess,
+        [&](RenderGraph::RGPassBuilder& p)
+        {
+            p.UsePipeline(edgesPipeId);
+            p.Read(source, RenderGraph::RGTextureRead::Sampled);
+            p.Read(depthResolved, RenderGraph::RGTextureRead::Sampled);
+            if (sceneDepthRead.Id != depthResolved.Id)
+                p.Read(sceneDepthRead, RenderGraph::RGTextureRead::Sampled);
+            p.Read(normalRead, RenderGraph::RGTextureRead::Sampled);
+            p.Read(maskRead, RenderGraph::RGTextureRead::Sampled);
+            if (exposureHistory.Graph.IsValid())
+                p.Read(exposureHistory.Graph, RenderGraph::RGBufferRead::Storage);
+            RenderGraph::RGAttachmentOps ops{};
+            ops.Load = RenderGraph::RGLoadOp::DontCare;
+            ops.Store = RenderGraph::RGStoreOp::Store;
+            p.AttachColor(0u, edgesTex, ops);
+        },
+        [source, depthResolved, sceneDepthRead, normalRead, maskRead, viewParams,
+         paramsBuf = paramsAlloc.Buffer, paramsOff = paramsAlloc.Offset,
+         exposureBuf, exposureOff, exposureSize,
+         linearClamp, pointClamp, vpW, vpH, edgesPipeId, edgesSetDesc](RenderGraph::RGContext& ctx)
+        {
+            auto* dev = ctx.GetDevice();
+            auto* cl = ctx.Cmd;
+            if (!dev || !cl)
+                return;
+            const auto pipe = ctx.GetOrCreatePipelineVariant(edgesPipeId);
+            if (!pipe.IsValid())
+                return;
+            const auto sColor = ctx.GetTexture(source);
+            const auto sDepth = ctx.GetTexture(depthResolved);
+            const auto sSceneDepth = ctx.GetTexture(sceneDepthRead);
+            const auto sNorm = ctx.GetTexture(normalRead);
+            const auto sMask = ctx.GetTexture(maskRead);
+            if (!sColor.IsValid() || !sDepth.IsValid() || !sSceneDepth.IsValid() || !sNorm.IsValid() ||
+                !sMask.IsValid() || !exposureBuf.IsValid())
+            {
+                return;
+            }
+            auto ds = dev->CreateDescriptorSet(edgesSetDesc);
+            if (!ds.IsValid())
+                return;
+            dev->UpdateCombinedImageSamplerBinding(ds, 0u, sColor, linearClamp);
+            dev->UpdateCombinedImageSamplerBinding(ds, 1u, sDepth, pointClamp);
+            dev->UpdateCombinedImageSamplerBinding(ds, 2u, sNorm, pointClamp);
+            dev->UpdateCombinedImageSamplerBinding(ds, 3u, sMask, pointClamp);
+            dev->UpdateBufferBinding(ds, 4u, viewParams.Buffer, viewParams.Offset, viewParams.Size);
+            dev->UpdateBufferBinding(ds, 5u, paramsBuf, paramsOff, sizeof(ComicOutlineParamsGPU));
+            dev->UpdateStorageBufferBinding(ds, 6u, exposureBuf, exposureOff, exposureSize);
+            dev->UpdateCombinedImageSamplerBinding(ds, 7u, sSceneDepth, pointClamp);
+            cl->SetPipeline(pipe);
+            cl->SetViewport(0.0f, 0.0f, static_cast<float>(vpW), static_cast<float>(vpH));
+            cl->SetScissor(0, 0, vpW, vpH);
+            cl->BindDescriptorSet(0u, ds, pipe);
+            cl->Draw(3u, 1u, 0u, 0u);
+        });
 
     d.Frame.AddPass(
         d.PassName("ComicOutline").c_str(), PassPhase::kPostProcess,
@@ -854,6 +989,7 @@ void ComicOutlineNode::DeclareForView(ViewDeclare& d)
             p.Read(normalRead, RenderGraph::RGTextureRead::Sampled);
             p.Read(anchorRead, RenderGraph::RGTextureRead::Sampled);
             p.Read(maskRead, RenderGraph::RGTextureRead::Sampled);
+            p.Read(edgesTex, RenderGraph::RGTextureRead::Sampled);
             if (exposureHistory.Graph.IsValid())
                 p.Read(exposureHistory.Graph, RenderGraph::RGBufferRead::Storage);
             RenderGraph::RGAttachmentOps ops{};
@@ -861,7 +997,7 @@ void ComicOutlineNode::DeclareForView(ViewDeclare& d)
             ops.Store = RenderGraph::RGStoreOp::Store;
             p.AttachColor(0u, outTex, ops);
         },
-        [source, depthResolved, sceneDepthRead, normalRead, anchorRead, maskRead, viewParams,
+        [source, depthResolved, sceneDepthRead, normalRead, anchorRead, maskRead, edgesTex, viewParams,
          paramsBuf = paramsAlloc.Buffer, paramsOff = paramsAlloc.Offset,
          exposureBuf, exposureOff, exposureSize,
          linearClamp, pointClamp, vpW, vpH, outlinePipeId, outlineSetDesc](RenderGraph::RGContext& ctx)
@@ -879,8 +1015,9 @@ void ComicOutlineNode::DeclareForView(ViewDeclare& d)
             const auto sNorm = ctx.GetTexture(normalRead);
             const auto sAnchor = ctx.GetTexture(anchorRead);
             const auto sMask = ctx.GetTexture(maskRead);
+            const auto sEdges = ctx.GetTexture(edgesTex);
             if (!sColor.IsValid() || !sDepth.IsValid() || !sSceneDepth.IsValid() || !sNorm.IsValid() ||
-                !sAnchor.IsValid() || !sMask.IsValid() || !exposureBuf.IsValid())
+                !sAnchor.IsValid() || !sMask.IsValid() || !sEdges.IsValid() || !exposureBuf.IsValid())
             {
                 return;
             }
@@ -896,6 +1033,7 @@ void ComicOutlineNode::DeclareForView(ViewDeclare& d)
             dev->UpdateBufferBinding(ds, 6u, paramsBuf, paramsOff, sizeof(ComicOutlineParamsGPU));
             dev->UpdateStorageBufferBinding(ds, 7u, exposureBuf, exposureOff, exposureSize);
             dev->UpdateCombinedImageSamplerBinding(ds, 8u, sSceneDepth, pointClamp);
+            dev->UpdateCombinedImageSamplerBinding(ds, 9u, sEdges, pointClamp);
             cl->SetPipeline(pipe);
             cl->SetViewport(0.0f, 0.0f, static_cast<float>(vpW), static_cast<float>(vpH));
             cl->SetScissor(0, 0, vpW, vpH);

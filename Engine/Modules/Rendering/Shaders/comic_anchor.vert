@@ -9,15 +9,17 @@ layout(location = 0) in vec3 aPos;
 layout(push_constant) uniform ComicAnchorPC
 {
     mat4 uVPM;
-    uvec4 uMeta; // x = renderLayerMask, y = skinPaletteOffset, z = 0, w = 0
+    uvec4 uMeta; // x = renderLayerMask, y = skinPaletteOffset, z = objectId, w = 0
 } pc;
 
 layout(location = 0) out vec3 vObjectPos;
 layout(location = 1) flat out uint vLayerMask;
+layout(location = 2) flat out uint vObjectId;
 
 void main()
 {
     vObjectPos = aPos;
     vLayerMask = pc.uMeta.x;
+    vObjectId = pc.uMeta.z;
     gl_Position = pc.uVPM * vec4(aPos, 1.0);
 }

@@ -50,6 +50,9 @@ class ComicOutlineNode final : public IRenderPipelineNode
     Rendering::ComputePipelineId m_IdResolvePipeId{};
     Rendering::DescriptorSetDesc m_IdResolveSet0Desc{};
 
+    Rendering::GraphicsPipelineId m_EdgesPipeId{};
+    Rendering::DescriptorSetDesc m_EdgesSet0Desc{};
+
     Rendering::GraphicsPipelineId m_OutlinePipeId{};
     Rendering::DescriptorSetDesc m_OutlineSet0Desc{};
 

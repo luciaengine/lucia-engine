@@ -419,8 +419,99 @@ float GE_ComicThinEdgeCoverage(float edgeStrength,
         return strength * w * smoothstep(0.95f, 0.0f, perturbedDist);
     }
     float halfW = 0.5f * w;
-    float innerEdge = max(halfW - 0.50f, 0.0f);
-    return strength * smoothstep(halfW + 0.68f, innerEdge, perturbedDist);
+    float innerEdge = max(halfW - 0.35f, 0.0f);
+    return strength * smoothstep(halfW + 0.38f, innerEdge, perturbedDist);
+}
+
+// Scales depth silhouette tolerance upward at shallow grazing angles to prevent terrain banding
+// while preserving crisp perpendicular silhouettes.
+float GE_ComicGrazingDepthScale(float ndotv)
+{
+    float grazing = 1.0f - clamp(ndotv, 0.0f, 1.0f);
+    return 1.0f + 3.5f * grazing * grazing * sqrt(grazing);
+}
+
+// Foreground-only single-sided object-ID silhouette edge.
+// Draws on the closer object, or on the higher-ID side at coplanar contact seams (mesh on terrain).
+float GE_ComicObjectIdEdge(uint centerId,
+                           uint neighborId,
+                           float centerLinearZ,
+                           float neighborLinearZ,
+                           float sensitivity)
+{
+    float s = clamp(sensitivity, 0.0f, 1.0f);
+    if (s <= 0.001f || centerId == neighborId)
+        return 0.0f;
+    if (neighborLinearZ > centerLinearZ * 1.001f)
+        return s;
+    float contactTol = centerLinearZ * 0.002f + 0.005f;
+    if (abs(neighborLinearZ - centerLinearZ) <= contactTol && centerId > neighborId)
+        return s;
+    return 0.0f;
+}
+
+// Concavity-aware normal crease response: attenuates gentle smooth-mesh convexity while preserving
+// sharp convex rims and concave valleys or ruts.
+float GE_ComicCreaseEdge(float normalDelta, float concavity, float normalSensitivity)
+{
+    float convexAtten = concavity < -0.02f ? 0.72f : 1.0f;
+    float concaveBoost = concavity > 0.05f ? 1.15f : 1.0f;
+    return smoothstep(0.14f, 0.48f, normalDelta * normalSensitivity * convexAtten * concaveBoost);
+}
+
+// Shadow-invariant opponent chromaticity edge on display-referred linear RGB.
+// Cast shadows scale RGB nearly uniformly and stay suppressed, while material boundaries fire.
+float GE_ComicChromaEdge(vec3 colorA, vec3 colorB, float colorSensitivity)
+{
+    float sens = max(colorSensitivity, 0.0f);
+    if (sens <= 0.001f)
+        return 0.0f;
+
+    float lumA = 0.2126f * max(colorA.x, 0.0f) + 0.7152f * max(colorA.y, 0.0f) + 0.0722f * max(colorA.z, 0.0f);
+    float lumB = 0.2126f * max(colorB.x, 0.0f) + 0.7152f * max(colorB.y, 0.0f) + 0.0722f * max(colorB.z, 0.0f);
+    float denomA = lumA + 0.12f;
+    float denomB = lumB + 0.12f;
+
+    float rgA = (max(colorA.x, 0.0f) - max(colorA.y, 0.0f)) / denomA;
+    float ybA = (0.5f * (max(colorA.x, 0.0f) + max(colorA.y, 0.0f)) - max(colorA.z, 0.0f)) / denomA;
+    float rgB = (max(colorB.x, 0.0f) - max(colorB.y, 0.0f)) / denomB;
+    float ybB = (0.5f * (max(colorB.x, 0.0f) + max(colorB.y, 0.0f)) - max(colorB.z, 0.0f)) / denomB;
+
+    float drg = rgA - rgB;
+    float dyb = ybA - ybB;
+    float chromaDist = sqrt(drg * drg + dyb * dyb);
+    float litGuard = smoothstep(0.01f, 0.06f, max(lumA, lumB));
+    return smoothstep(0.18f, 0.55f, chromaDist * sens) * litGuard;
+}
+
+// Blends base ink toward a darkened surface-harmonized hue and shifts distant ink toward an
+// atmospheric tint color as distance fade approaches zero.
+vec3 GE_ComicResolveInkColor(vec3 baseInkDisplay,
+                             vec3 surfaceDisplay,
+                             float surfaceTint,
+                             vec3 distanceColorDisplay,
+                             float distanceColorBlend,
+                             float distFade)
+{
+    float sx = clamp(surfaceDisplay.x, 0.0f, 1.0f);
+    float sy = clamp(surfaceDisplay.y, 0.0f, 1.0f);
+    float sz = clamp(surfaceDisplay.z, 0.0f, 1.0f);
+    vec3 surfaceInk = vec3(pow(sx, 1.35f) * 0.12f,
+                           pow(sy, 1.35f) * 0.12f,
+                           pow(sz, 1.35f) * 0.12f);
+    vec3 ink = mix(baseInkDisplay, surfaceInk, clamp(surfaceTint, 0.0f, 1.0f));
+    float farFactor = 1.0f - clamp(distFade, 0.0f, 1.0f);
+    return mix(ink, distanceColorDisplay, clamp(distanceColorBlend, 0.0f, 1.0f) * farFactor);
+}
+
+// Suppresses hatching on flat upward-facing ground while keeping cliffs and curved undersides active.
+float GE_ComicHatchSlopeMask(float worldNormalY, float flatSuppress)
+{
+    float s = clamp(flatSuppress, 0.0f, 1.0f);
+    if (s <= 0.001f)
+        return 1.0f;
+    float cutoff = 1.0f - s * 0.55f;
+    return 1.0f - smoothstep(cutoff - 0.15f, cutoff + 0.05f, worldNormalY);
 }
 
 float GE_ComicDistanceFade(float linearDist, float fadeStart, float fadeEnd)
@@ -465,7 +556,8 @@ float GE_ComicHatchPlane(float uCoord,
                          float shadowT,
                          float crossT,
                          float hatchBreakup,
-                         float pencilGrain)
+                         float pencilGrain,
+                         float aaFilter)
 {
     float ca = cos(angleRad);
     float sa = sin(angleRad);
@@ -476,7 +568,8 @@ float GE_ComicHatchPlane(float uCoord,
     float vWarped = rv + wobble;
     float d1 = abs(fract(vWarped) - 0.5f) * 2.0f;
     float w1 = mix(0.085f, 0.20f, shadowT);
-    float line1 = 1.0f - smoothstep(w1 * 0.25f, w1 + 0.13f, d1);
+    float aa = clamp(aaFilter, 0.025f, 0.35f);
+    float line1 = 1.0f - smoothstep(max(w1 - aa, 0.01f), w1 + aa, d1);
 
     float rowId = floor(vWarped);
     float segN = GE_ComicNoise3D(vec3(ru * 0.52f, rowId * 1.17f, planeSeed + 3.1f));
@@ -507,7 +600,7 @@ float GE_ComicHatchPlane(float uCoord,
         float vWarped2 = rv2 + wobble2;
         float d2 = abs(fract(vWarped2) - 0.5f) * 2.0f;
         float w2 = mix(0.080f, 0.18f, crossT);
-        float line2 = 1.0f - smoothstep(w2 * 0.25f, w2 + 0.13f, d2);
+        float line2 = 1.0f - smoothstep(max(w2 - aa, 0.01f), w2 + aa, d2);
         float rowId2 = floor(vWarped2);
         float segN2 = GE_ComicNoise3D(vec3(ru2 * 0.56f, rowId2 * 1.23f, planeSeed + 17.2f));
         float stippleFine2 = GE_ComicNoise3D(vec3(ru2 * 7.6f, rv2 * 7.6f, planeSeed + 23.6f));
@@ -532,8 +625,13 @@ float GE_ComicTriplanarHatch(vec3 posRel,
                              float crossThreshold,
                              float hatchAngleDeg,
                              float hatchBreakup,
-                             float pencilGrain)
+                             float pencilGrain,
+                             float flatSuppress)
 {
+    float slopeMask = GE_ComicHatchSlopeMask(worldNormal.y, flatSuppress);
+    if (slopeMask <= 0.001f)
+        return 0.0f;
+
     float safeShadow = clamp(shadowThreshold, 0.05f, 0.95f);
     float luma = clamp(sceneLuma, 0.0f, 1.0f);
     float shadowT = clamp((safeShadow - luma) / max(safeShadow, 0.05f), 0.0f, 1.0f);
@@ -550,6 +648,8 @@ float GE_ComicTriplanarHatch(vec3 posRel,
     float lodFrac = lod - lodFloor;
     float scaleA = safeDensity / exp2(lodFloor);
     float scaleB = scaleA * 0.5f;
+    float aaA = clamp(scaleA * max(pixelWorldSize, 0.0f) * 1.4f, 0.025f, 0.35f);
+    float aaB = clamp(scaleB * max(pixelWorldSize, 0.0f) * 1.4f, 0.025f, 0.35f);
 
     float ax = abs(worldNormal.x);
     float ay = abs(worldNormal.y);
@@ -577,20 +677,20 @@ float GE_ComicTriplanarHatch(vec3 posRel,
     float hB = 0.0f;
     if (wx > 0.02f)
     {
-        hA += wx * GE_ComicHatchPlane(pA.z, pA.y, 1.7f, angleRad, shadowT, crossT, hatchBreakup, pencilGrain);
-        hB += wx * GE_ComicHatchPlane(pB.z, pB.y, 1.7f, angleRad, shadowT, crossT, hatchBreakup, pencilGrain);
+        hA += wx * GE_ComicHatchPlane(pA.z, pA.y, 1.7f, angleRad, shadowT, crossT, hatchBreakup, pencilGrain, aaA);
+        hB += wx * GE_ComicHatchPlane(pB.z, pB.y, 1.7f, angleRad, shadowT, crossT, hatchBreakup, pencilGrain, aaB);
     }
     if (wy > 0.02f)
     {
-        hA += wy * GE_ComicHatchPlane(pA.x, pA.z, 5.3f, angleRad + 0.35f, shadowT, crossT, hatchBreakup, pencilGrain);
-        hB += wy * GE_ComicHatchPlane(pB.x, pB.z, 5.3f, angleRad + 0.35f, shadowT, crossT, hatchBreakup, pencilGrain);
+        hA += wy * GE_ComicHatchPlane(pA.x, pA.z, 5.3f, angleRad + 0.35f, shadowT, crossT, hatchBreakup, pencilGrain, aaA);
+        hB += wy * GE_ComicHatchPlane(pB.x, pB.z, 5.3f, angleRad + 0.35f, shadowT, crossT, hatchBreakup, pencilGrain, aaB);
     }
     if (wz > 0.02f)
     {
-        hA += wz * GE_ComicHatchPlane(pA.x, pA.y, 9.1f, angleRad, shadowT, crossT, hatchBreakup, pencilGrain);
-        hB += wz * GE_ComicHatchPlane(pB.x, pB.y, 9.1f, angleRad, shadowT, crossT, hatchBreakup, pencilGrain);
+        hA += wz * GE_ComicHatchPlane(pA.x, pA.y, 9.1f, angleRad, shadowT, crossT, hatchBreakup, pencilGrain, aaA);
+        hB += wz * GE_ComicHatchPlane(pB.x, pB.y, 9.1f, angleRad, shadowT, crossT, hatchBreakup, pencilGrain, aaB);
     }
-    return clamp(mix(hA, hB, lodFrac), 0.0f, 1.0f);
+    return clamp(mix(hA, hB, lodFrac) * slopeMask, 0.0f, 1.0f);
 }
 
 // Subtle fine paper fiber tooth overlay mimicking illustrated print stock.

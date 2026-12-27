@@ -29,9 +29,18 @@ enum class ComicOutlineGapPattern : int32
     Custom = 5,
 };
 
+enum class ComicOutlinePreset : int32
+{
+    Custom = 0,
+    ComicPencil = 1,
+    IllustratedInk = 2,
+    CleanCel = 3,
+};
+
 // Full-scene hand-inked comic outline post-process attached to a PostProcessVolume.
-// Uses foreground depth silhouettes, normal creases, and optional luminance edges modulated
-// by world-space noise so gaps and stroke variation stay anchored without camera drift.
+// Uses foreground depth silhouettes, per-object silhouettes, normal creases, chromaticity edges,
+// and optional luminance edges modulated by world- or object-anchored noise so gaps and stroke
+// variation stay anchored without camera drift.
 struct ComicOutlineEffect {
     bool Enabled{true};
     // Off pins the effect off wherever its volume applies: a value the volume blend reads.
@@ -136,7 +145,119 @@ struct ComicOutlineEffect {
     // @ge-tooltip How strongly distant outlines thin toward Min Width between Fade Start and Fade End.
     // @ge-range 0.0 1.0
     float32 DistanceThinning{1.0f};
+    // @ge-tooltip Authoring preset selector for quick style configuration.
+    ComicOutlinePreset Preset{ComicOutlinePreset::ComicPencil};
+    // @ge-tooltip Strength of per-object silhouette and contact boundaries from the anchor pass.
+    // @ge-range 0.0 1.0
+    float32 ObjectIdSensitivity{1.0f};
+    // @ge-tooltip Shadow-invariant chromaticity edge contribution for flat material and painted surface boundaries.
+    // @ge-range 0.0 5.0
+    float32 ColorSensitivity{0.0f};
+    // @ge-tooltip Opacity multiplier for interior normal and color creases relative to outer silhouettes.
+    // @ge-range 0.0 1.0
+    float32 CreaseOpacity{0.85f};
+    // @ge-tooltip Blends ink color toward a darkened, saturated hue derived from the underlying surface.
+    // @ge-range 0.0 1.0
+    float32 SurfaceTint{0.0f};
+    // @ge-tooltip Atmospheric ink tint blended in between Fade Start and Fade End.
+    ColorLinear DistanceColor{0.35f, 0.43f, 0.47f, 1.0f};
+    // @ge-tooltip Strength of atmospheric ink color shift over distance.
+    // @ge-range 0.0 1.0
+    float32 DistanceColorBlend{0.0f};
+    // @ge-tooltip Suppresses hatching on flat upward-facing surfaces so ground shadows stay clean.
+    // @ge-range 0.0 1.0
+    float32 HatchFlatSuppress{0.0f};
 };
+
+// Applies a named style preset while preserving Enabled, Intensity, AnchorSpace, and layer masks.
+inline void ApplyComicOutlinePreset(ComicOutlineEffect& effect, ComicOutlinePreset preset)
+{
+    effect.Preset = preset;
+    if (preset == ComicOutlinePreset::Custom)
+        return;
+
+    const bool enabled = effect.Enabled;
+    const float32 intensity = effect.Intensity;
+    const ComicOutlineAnchorSpace anchorSpace = effect.AnchorSpace;
+    const Rendering::RenderLayerMask outlineLayers = effect.OutlineLayers;
+    const Rendering::RenderLayerMask hatchLayers = effect.HatchLayers;
+
+    effect = ComicOutlineEffect{};
+    effect.Enabled = enabled;
+    effect.Intensity = intensity;
+    effect.AnchorSpace = anchorSpace;
+    effect.OutlineLayers = outlineLayers;
+    effect.HatchLayers = hatchLayers;
+    effect.Preset = preset;
+
+    if (preset == ComicOutlinePreset::IllustratedInk)
+    {
+        effect.Color = ColorLinear{0.015f, 0.018f, 0.024f, 1.0f};
+        effect.BlendMode = ComicOutlineBlendMode::Alpha;
+        effect.MinWidth = 0.7f;
+        effect.MaxWidth = 1.45f;
+        effect.WidthVariation = 0.25f;
+        effect.DepthSensitivity = 1.4f;
+        effect.NormalSensitivity = 1.15f;
+        effect.ObjectIdSensitivity = 1.0f;
+        effect.ColorSensitivity = 0.75f;
+        effect.LumaSensitivity = 0.0f;
+        effect.CreaseOpacity = 0.62f;
+        effect.GapAmount = 0.0f;
+        effect.Irregularity = 0.12f;
+        effect.LineSmoothing = 0.6f;
+        effect.SilhouettePriority = 0.85f;
+        effect.ShadowWeight = 0.25f;
+        effect.PencilGrain = 0.05f;
+        effect.SurfaceTint = 0.72f;
+        effect.DistanceFadeStart = 45.0f;
+        effect.DistanceFadeEnd = 220.0f;
+        effect.DistanceThinning = 1.0f;
+        effect.DistanceFadeEnabled = true;
+        effect.DistanceMinOpacity = 0.45f;
+        effect.DistanceColor = ColorLinear{0.35f, 0.43f, 0.47f, 1.0f};
+        effect.DistanceColorBlend = 0.55f;
+        effect.HatchIntensity = 0.48f;
+        effect.HatchDensity = 14.0f;
+        effect.HatchShadowThreshold = 0.56f;
+        effect.HatchCrossThreshold = 0.18f;
+        effect.HatchAngle = 82.0f;
+        effect.HatchBreakup = 0.72f;
+        effect.HatchFlatSuppress = 0.75f;
+        effect.PaperGrain = 0.04f;
+    }
+    else if (preset == ComicOutlinePreset::CleanCel)
+    {
+        effect.Color = ColorLinear{0.015f, 0.018f, 0.024f, 1.0f};
+        effect.BlendMode = ComicOutlineBlendMode::Alpha;
+        effect.MinWidth = 0.75f;
+        effect.MaxWidth = 1.4f;
+        effect.WidthVariation = 0.0f;
+        effect.DepthSensitivity = 1.4f;
+        effect.NormalSensitivity = 1.1f;
+        effect.ObjectIdSensitivity = 1.0f;
+        effect.ColorSensitivity = 0.5f;
+        effect.LumaSensitivity = 0.0f;
+        effect.CreaseOpacity = 0.7f;
+        effect.GapAmount = 0.0f;
+        effect.Irregularity = 0.0f;
+        effect.LineSmoothing = 0.6f;
+        effect.SilhouettePriority = 0.85f;
+        effect.ShadowWeight = 0.0f;
+        effect.PencilGrain = 0.0f;
+        effect.SurfaceTint = 0.65f;
+        effect.DistanceFadeStart = 45.0f;
+        effect.DistanceFadeEnd = 220.0f;
+        effect.DistanceThinning = 1.0f;
+        effect.DistanceFadeEnabled = true;
+        effect.DistanceMinOpacity = 0.45f;
+        effect.DistanceColor = ColorLinear{0.35f, 0.43f, 0.47f, 1.0f};
+        effect.DistanceColorBlend = 0.45f;
+        effect.HatchIntensity = 0.0f;
+        effect.HatchFlatSuppress = 0.0f;
+        effect.PaperGrain = 0.0f;
+    }
+}
 
 } // namespace Components
 } // namespace GameEngine

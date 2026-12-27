@@ -275,7 +275,7 @@ TEST(ComicOutlineShaderTests, TriplanarHatchingAndPencilToothStayWorldAnchoredAn
 
     // Bright sunlit region stays free of hatching.
     EXPECT_FLOAT_EQ(GE_ComicTriplanarHatch(posRelA, originA, normal, 0.005f, 0.92f,
-                                           10.0f, 0.64f, 0.28f, 36.0f, 0.62f, 0.35f), 0.0f);
+                                           10.0f, 0.64f, 0.28f, 36.0f, 0.62f, 0.35f, 0.0f), 0.0f);
 
     // Average density must grow monotonically from lit -> midtone shadow -> deep core shadow.
     float midSum = 0.0f;
@@ -284,18 +284,18 @@ TEST(ComicOutlineShaderTests, TriplanarHatchingAndPencilToothStayWorldAnchoredAn
     {
         const vec3 p(static_cast<float>(i) * 0.073f, static_cast<float>(i) * 0.041f, 0.0f);
         midSum += GE_ComicTriplanarHatch(p, originA, normal, 0.005f, 0.45f,
-                                         10.0f, 0.64f, 0.28f, 36.0f, 0.55f, 0.30f);
+                                         10.0f, 0.64f, 0.28f, 36.0f, 0.55f, 0.30f, 0.0f);
         deepSum += GE_ComicTriplanarHatch(p, originA, normal, 0.005f, 0.08f,
-                                          10.0f, 0.64f, 0.28f, 36.0f, 0.55f, 0.30f);
+                                          10.0f, 0.64f, 0.28f, 36.0f, 0.55f, 0.30f, 0.0f);
     }
     EXPECT_GT(midSum, 0.5f);
     EXPECT_GT(deepSum, midSum * 1.4f);
 
     // Floating-origin invariance across sector rebase (allowing small float32 rounding at +/-2048 m).
     const float hA = GE_ComicTriplanarHatch(posRelA, originA, normal, 0.005f, 0.25f,
-                                            8.0f, 0.64f, 0.28f, 36.0f, 0.55f, 0.30f);
+                                            8.0f, 0.64f, 0.28f, 36.0f, 0.55f, 0.30f, 0.0f);
     const float hB = GE_ComicTriplanarHatch(posRelB, originB, normal, 0.005f, 0.25f,
-                                            8.0f, 0.64f, 0.28f, 36.0f, 0.55f, 0.30f);
+                                            8.0f, 0.64f, 0.28f, 36.0f, 0.55f, 0.30f, 0.0f);
     EXPECT_NEAR(hA, hB, 5e-2f);
 
     // Pencil tooth and paper grain are strict identity when disabled and active when enabled.
@@ -320,4 +320,93 @@ TEST(ComicOutlineShaderTests, TriplanarHatchingAndPencilToothStayWorldAnchoredAn
         maxPaperDelta = std::max(maxPaperDelta, std::fabs(g.x - baseRgb.x));
     }
     EXPECT_GT(maxPaperDelta, 1e-3f);
+}
+
+TEST(ComicOutlineShaderTests, GrazingAngleDepthScaleSuppressesShallowAnglesOnly)
+{
+    EXPECT_FLOAT_EQ(GE_ComicGrazingDepthScale(1.0f), 1.0f);
+    EXPECT_GT(GE_ComicGrazingDepthScale(0.05f), 3.5f);
+    EXPECT_LT(GE_ComicGrazingDepthScale(0.9f), 1.05f);
+}
+
+TEST(ComicOutlineShaderTests, ObjectIdEdgeIsSingleSidedForegroundAndHandlesContactSeams)
+{
+    EXPECT_FLOAT_EQ(GE_ComicObjectIdEdge(5u, 5u, 10.0f, 10.0f, 1.0f), 0.0f);
+    EXPECT_FLOAT_EQ(GE_ComicObjectIdEdge(5u, 2u, 10.0f, 15.0f, 0.8f), 0.8f);
+    EXPECT_FLOAT_EQ(GE_ComicObjectIdEdge(2u, 5u, 15.0f, 10.0f, 0.8f), 0.0f);
+    EXPECT_FLOAT_EQ(GE_ComicObjectIdEdge(5u, 0u, 10.0f, 10.0f, 1.0f), 1.0f);
+    EXPECT_FLOAT_EQ(GE_ComicObjectIdEdge(0u, 5u, 10.0f, 10.0f, 1.0f), 0.0f);
+
+    const float sideA = GE_ComicObjectIdEdge(5u, 3u, 10.0f, 10.0f, 1.0f);
+    const float sideB = GE_ComicObjectIdEdge(3u, 5u, 10.0f, 10.0f, 1.0f);
+    EXPECT_FLOAT_EQ(sideA, 1.0f);
+    EXPECT_FLOAT_EQ(sideB, 0.0f);
+    EXPECT_FLOAT_EQ(GE_ComicObjectIdEdge(5u, 0u, 10.0f, 15.0f, 0.0f), 0.0f);
+}
+
+TEST(ComicOutlineShaderTests, CreaseEdgePreservesConcaveValleysAndAttenuatesGentleConvexity)
+{
+    const float convex = GE_ComicCreaseEdge(0.28f, -0.15f, 1.0f);
+    const float neutral = GE_ComicCreaseEdge(0.28f, 0.0f, 1.0f);
+    const float concave = GE_ComicCreaseEdge(0.28f, 0.15f, 1.0f);
+    EXPECT_LT(convex, neutral);
+    EXPECT_GT(concave, neutral);
+}
+
+TEST(ComicOutlineShaderTests, ChromaEdgeDetectsMaterialBoundariesAndIgnoresCastShadows)
+{
+    const vec3 litGrass(0.32f, 0.56f, 0.18f);
+    const vec3 shadowedGrass(litGrass.x * 0.35f, litGrass.y * 0.35f, litGrass.z * 0.35f);
+    EXPECT_LT(GE_ComicChromaEdge(litGrass, shadowedGrass, 0.75f), 0.05f);
+
+    const vec3 pinkPatch(0.75f, 0.38f, 0.56f);
+    const vec3 whiteSnow(0.85f, 0.88f, 0.90f);
+    const vec3 blueIce(0.22f, 0.36f, 0.72f);
+    const vec3 warmSand(0.78f, 0.68f, 0.42f);
+    EXPECT_GT(GE_ComicChromaEdge(litGrass, pinkPatch, 1.0f), 0.7f);
+    EXPECT_GT(GE_ComicChromaEdge(whiteSnow, blueIce, 1.0f), 0.7f);
+    EXPECT_GT(GE_ComicChromaEdge(litGrass, warmSand, 1.0f), 0.7f);
+}
+
+TEST(ComicOutlineShaderTests, ResolveInkColorTintsFromSurfaceAndShiftsTowardDistanceColor)
+{
+    const vec3 baseInk(0.015f, 0.018f, 0.024f);
+    const vec3 distColor(0.35f, 0.43f, 0.47f);
+    const vec3 snow(0.85f, 0.88f, 0.95f);
+    const vec3 grass(0.25f, 0.68f, 0.18f);
+    const vec3 cliff(0.72f, 0.52f, 0.36f);
+
+    const vec3 untouched = GE_ComicResolveInkColor(baseInk, grass, 0.0f, distColor, 0.0f, 1.0f);
+    EXPECT_FLOAT_EQ(untouched.x, baseInk.x);
+    EXPECT_FLOAT_EQ(untouched.y, baseInk.y);
+    EXPECT_FLOAT_EQ(untouched.z, baseInk.z);
+
+    const vec3 snowInk = GE_ComicResolveInkColor(baseInk, snow, 1.0f, distColor, 0.0f, 1.0f);
+    const vec3 grassInk = GE_ComicResolveInkColor(baseInk, grass, 1.0f, distColor, 0.0f, 1.0f);
+    const vec3 cliffInk = GE_ComicResolveInkColor(baseInk, cliff, 1.0f, distColor, 0.0f, 1.0f);
+    EXPECT_GT(snowInk.z, snowInk.x);
+    EXPECT_GT(grassInk.y, grassInk.x);
+    EXPECT_GT(cliffInk.x, cliffInk.z);
+
+    const vec3 farInk = GE_ComicResolveInkColor(baseInk, grass, 1.0f, distColor, 1.0f, 0.0f);
+    EXPECT_FLOAT_EQ(farInk.x, distColor.x);
+    EXPECT_FLOAT_EQ(farInk.y, distColor.y);
+    EXPECT_FLOAT_EQ(farInk.z, distColor.z);
+}
+
+TEST(ComicOutlineShaderTests, HatchSlopeMaskSuppressesFlatGroundWhilePreservingCliffsAndUndersides)
+{
+    EXPECT_FLOAT_EQ(GE_ComicHatchSlopeMask(0.95f, 0.0f), 1.0f);
+    EXPECT_FLOAT_EQ(GE_ComicHatchSlopeMask(0.1f, 0.0f), 1.0f);
+    EXPECT_FLOAT_EQ(GE_ComicHatchSlopeMask(-0.5f, 0.0f), 1.0f);
+
+    EXPECT_FLOAT_EQ(GE_ComicHatchSlopeMask(0.95f, 0.75f), 0.0f);
+    EXPECT_FLOAT_EQ(GE_ComicHatchSlopeMask(0.1f, 0.75f), 1.0f);
+    EXPECT_FLOAT_EQ(GE_ComicHatchSlopeMask(-0.5f, 0.75f), 1.0f);
+}
+
+TEST(ComicOutlineShaderTests, CrispOnePixelLineHasZeroNeighborHalo)
+{
+    EXPECT_FLOAT_EQ(GE_ComicThinEdgeCoverage(1.0f, 1.0f, 0.0f, 0.0f, 0.5f), 1.0f);
+    EXPECT_FLOAT_EQ(GE_ComicThinEdgeCoverage(1.0f, 1.0f, 1.0f, 0.0f, 0.5f), 0.0f);
 }

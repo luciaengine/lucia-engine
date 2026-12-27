@@ -319,7 +319,12 @@ TEST(PostProcessSettingsWrite, ReadableFieldNamesMatchGoldenSet)
     "comicOutlineHatchBreakup", "comicOutlinePaperGrain", "comicOutlineBlendMode",
     "comicOutlineAnchorSpace", "comicOutlineOutlineLayers", "comicOutlineHatchLayers",
     "comicOutlineLineSmoothing", "comicOutlineDistanceFadeEnabled",
-    "comicOutlineDistanceMinOpacity", "comicOutlineDistanceThinning"
+    "comicOutlineDistanceMinOpacity", "comicOutlineDistanceThinning",
+    "comicOutlineObjectIdSensitivity", "comicOutlineColorSensitivity",
+    "comicOutlineCreaseOpacity", "comicOutlineSurfaceTint",
+    "comicOutlineDistanceColorR", "comicOutlineDistanceColorG",
+    "comicOutlineDistanceColorB", "comicOutlineDistanceColorBlend",
+    "comicOutlineHatchFlatSuppress"
 };
 
     GameEngine::FlatSet<std::string> expected;
@@ -393,7 +398,7 @@ TEST(PostProcessSettingsWrite, RegistryFieldsResolveDeclaredMembersByName)
     // (PP_CORE_SHARED_FIELDS in PostProcessSettings.cpp). The named
     // set is an on-disk/shader contract: it must not move without extending the
     // golden name list above.
-    EXPECT_EQ(namedCount, 239u + 40u + 8u + 5u + 5u + 5u + 8u + 28u + 39u); // shared + pixelation + rain + motion blur + local exposure + neural look + subsurface scattering + surface blend + comic outline
+    EXPECT_EQ(namedCount, 239u + 40u + 8u + 5u + 5u + 5u + 8u + 28u + 48u); // shared + pixelation + rain + motion blur + local exposure + neural look + subsurface scattering + surface blend + comic outline
     // Blend-only members (Phase 2): 2 bloom + 41 height fog + 44 volumetric fog
     // + 1 deband + 7 AO + 11 SSSR + 5 exposure adjustment + 36 volumetric clouds.
     // The 7 outline members are blend-only controls (OutlineEffect registers them).
@@ -479,8 +484,8 @@ TEST(PostProcessSettingsWrite, RegistryBlendRulesMatchFieldKinds)
                 }
             }
         });
-    EXPECT_EQ(checked, 532u);
-    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 532u);
+    EXPECT_EQ(checked, 541u);
+    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 541u);
 }
 
 // The three-way grade runs in an ACEScct-shaped log space; the toe branch is
@@ -2409,14 +2414,14 @@ constexpr std::size_t kPadBeforeLutGuid =
     offsetof(PostProcessSettings, LutAssetGuidWords) -
     offsetof(PostProcessSettings, LutStage) - sizeof(int32);
 constexpr std::size_t kTailPad = sizeof(PostProcessSettings) -
-    offsetof(PostProcessSettings, ComicOutlineDistanceThinning) - sizeof(float32);
+    offsetof(PostProcessSettings, ComicOutlineHatchFlatSuppress) - sizeof(float32);
 // The pads are pinned to literals: a derived pad would silently absorb a NEW
 // member appended after the anchor it is measured from.
 static_assert(kPadAfterAutoExposureActive == 3, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeBloomDirtGuid == 0, "layout moved: re-derive the pad pins");
 static_assert(kPadBeforeLutGuid == 4, "layout moved: re-derive the pad pins");
-// Seven 4-byte ComicOutline fields after ComicOutlineBlendMode shift the end by 28 bytes (4-byte tail pad to 8-byte alignment).
-static_assert(kTailPad == 4, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
+// Nine 4-byte ComicOutline fields after ComicOutlineDistanceThinning align the struct to 8 bytes with zero tail pad.
+static_assert(kTailPad == 0, "layout moved: extend PP_BLEND_LOCK_FIELDS and re-derive the pad pins");
 // Fields introduced after the registry migration are tested independently below,
 // keeping its historical golden fixture stable while retaining exact layout coverage.
 constexpr std::size_t kDepthPixelationFieldBytes =
@@ -2568,7 +2573,16 @@ constexpr std::size_t kComicOutlineFieldBytes =
     sizeof(PostProcessSettings::ComicOutlineLineSmoothing) +
     sizeof(PostProcessSettings::ComicOutlineDistanceFadeEnabled) +
     sizeof(PostProcessSettings::ComicOutlineDistanceMinOpacity) +
-    sizeof(PostProcessSettings::ComicOutlineDistanceThinning);
+    sizeof(PostProcessSettings::ComicOutlineDistanceThinning) +
+    sizeof(PostProcessSettings::ComicOutlineObjectIdSensitivity) +
+    sizeof(PostProcessSettings::ComicOutlineColorSensitivity) +
+    sizeof(PostProcessSettings::ComicOutlineCreaseOpacity) +
+    sizeof(PostProcessSettings::ComicOutlineSurfaceTint) +
+    sizeof(PostProcessSettings::ComicOutlineDistanceColorR) +
+    sizeof(PostProcessSettings::ComicOutlineDistanceColorG) +
+    sizeof(PostProcessSettings::ComicOutlineDistanceColorB) +
+    sizeof(PostProcessSettings::ComicOutlineDistanceColorBlend) +
+    sizeof(PostProcessSettings::ComicOutlineHatchFlatSuppress);
 static_assert(kFieldBytes + kRainFieldBytes + kCameraResolvedFieldBytes + kDepthPixelationFieldBytes + kMotionBlurFieldBytes + kLocalExposureFieldBytes + kNeuralLookFieldBytes + kSubsurfaceScatteringFieldBytes + kSurfaceBlendFieldBytes + kRayTracingPostProcessFieldBytes + kComicOutlineFieldBytes + kPadAfterAutoExposureActive + kPadBeforeBloomDirtGuid +
                   kPadBeforeLutGuid + kTailPad == sizeof(PostProcessSettings),
               "PP_BLEND_LOCK_FIELDS is stale: a PostProcessSettings member is missing from the equivalence lock");
@@ -5067,6 +5081,13 @@ TEST(PostProcessComicOutline, GateExtractionBlendingAndRenderGraphContract)
     on.HatchBreakup = 0.75f;
     on.PaperGrain = 0.2f;
     on.BlendMode = GameEngine::Components::ComicOutlineBlendMode::Multiply;
+    on.ObjectIdSensitivity = 0.8f;
+    on.ColorSensitivity = 1.2f;
+    on.CreaseOpacity = 0.6f;
+    on.SurfaceTint = 0.72f;
+    on.DistanceColor = GameEngine::ColorLinear{0.2f, 0.4f, 0.6f, 1.0f};
+    on.DistanceColorBlend = 0.5f;
+    on.HatchFlatSuppress = 0.75f;
     world.AddComponentImmediate(onEntity, on);
     const PostProcessSettings onSettings = ExtractAllEffects(world, onEntity).Settings;
     EXPECT_FLOAT_EQ(onSettings.ComicOutlineIntensity, 0.9f);
@@ -5087,6 +5108,15 @@ TEST(PostProcessComicOutline, GateExtractionBlendingAndRenderGraphContract)
     EXPECT_FLOAT_EQ(onSettings.ComicOutlineHatchBreakup, 0.75f);
     EXPECT_FLOAT_EQ(onSettings.ComicOutlinePaperGrain, 0.2f);
     EXPECT_EQ(onSettings.ComicOutlineBlendMode, 1);
+    EXPECT_FLOAT_EQ(onSettings.ComicOutlineObjectIdSensitivity, 0.8f);
+    EXPECT_FLOAT_EQ(onSettings.ComicOutlineColorSensitivity, 1.2f);
+    EXPECT_FLOAT_EQ(onSettings.ComicOutlineCreaseOpacity, 0.6f);
+    EXPECT_FLOAT_EQ(onSettings.ComicOutlineSurfaceTint, 0.72f);
+    EXPECT_FLOAT_EQ(onSettings.ComicOutlineDistanceColorR, 0.2f);
+    EXPECT_FLOAT_EQ(onSettings.ComicOutlineDistanceColorG, 0.4f);
+    EXPECT_FLOAT_EQ(onSettings.ComicOutlineDistanceColorB, 0.6f);
+    EXPECT_FLOAT_EQ(onSettings.ComicOutlineDistanceColorBlend, 0.5f);
+    EXPECT_FLOAT_EQ(onSettings.ComicOutlineHatchFlatSuppress, 0.75f);
 
     const PostProcessSettings blended =
         BlendPostProcessSettings(offSettings, onSettings, 0.5f, SettingsBlendGroupMask::All());
@@ -5100,6 +5130,26 @@ TEST(PostProcessComicOutline, GateExtractionBlendingAndRenderGraphContract)
     EXPECT_EQ(blended.ComicOutlineGapPattern, 2);
     EXPECT_EQ(blended.ComicOutlineGapCustomPattern, 183);
     EXPECT_EQ(blended.ComicOutlineBlendMode, 1);
+    EXPECT_NEAR(blended.ComicOutlineObjectIdSensitivity, 0.9f, 1e-5f);
+    EXPECT_NEAR(blended.ComicOutlineColorSensitivity, 0.6f, 1e-5f);
+    EXPECT_NEAR(blended.ComicOutlineCreaseOpacity, 0.725f, 1e-5f);
+    EXPECT_NEAR(blended.ComicOutlineSurfaceTint, 0.36f, 1e-5f);
+    EXPECT_NEAR(blended.ComicOutlineDistanceColorR, 0.275f, 1e-5f);
+    EXPECT_NEAR(blended.ComicOutlineDistanceColorG, 0.415f, 1e-5f);
+    EXPECT_NEAR(blended.ComicOutlineDistanceColorB, 0.535f, 1e-5f);
+    EXPECT_NEAR(blended.ComicOutlineDistanceColorBlend, 0.25f, 1e-5f);
+    EXPECT_NEAR(blended.ComicOutlineHatchFlatSuppress, 0.375f, 1e-5f);
+
+    CO presetEffect{};
+    presetEffect.Intensity = 0.85f;
+    GameEngine::Components::ApplyComicOutlinePreset(presetEffect, GameEngine::Components::ComicOutlinePreset::IllustratedInk);
+    EXPECT_EQ(presetEffect.Preset, GameEngine::Components::ComicOutlinePreset::IllustratedInk);
+    EXPECT_FLOAT_EQ(presetEffect.Intensity, 0.85f);
+    EXPECT_FLOAT_EQ(presetEffect.ColorSensitivity, 0.75f);
+    EXPECT_FLOAT_EQ(presetEffect.SurfaceTint, 0.72f);
+    EXPECT_FLOAT_EQ(presetEffect.DistanceColorBlend, 0.55f);
+    EXPECT_FLOAT_EQ(presetEffect.HatchFlatSuppress, 0.75f);
+    EXPECT_TRUE(presetEffect.DistanceFadeEnabled);
 
     {
         const std::filesystem::path fullPath = std::filesystem::path(GE_RENDERER_REPO_ROOT) /

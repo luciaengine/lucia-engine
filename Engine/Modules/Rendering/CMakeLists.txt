@@ -2005,6 +2005,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(ffx_dof_blur ffx_dof_blur.comp)
     _ge_add_shaderpkg_compute(ffx_dof_composite ffx_dof_composite.comp)
     _ge_add_shaderpkg_graphics(crt fullscreen_noinput.vert crt.frag)
+    _ge_add_shaderpkg_graphics(comic_outline_edges fullscreen_noinput.vert comic_outline_edges.frag)
     _ge_add_shaderpkg_graphics(comic_outline fullscreen_noinput.vert comic_outline.frag)
     _ge_add_shaderpkg_graphics(comic_anchor comic_anchor.vert comic_anchor.frag)
     _ge_add_shaderpkg_graphics(comic_anchor_skinned comic_anchor_skinned.vert comic_anchor.frag)

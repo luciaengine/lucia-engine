@@ -787,6 +787,15 @@ struct PostProcessSettings
     int32   ComicOutlineDistanceFadeEnabled = 0;
     float32 ComicOutlineDistanceMinOpacity = 0.0f;
     float32 ComicOutlineDistanceThinning = 1.0f;
+    float32 ComicOutlineObjectIdSensitivity = 1.0f;
+    float32 ComicOutlineColorSensitivity = 0.0f;
+    float32 ComicOutlineCreaseOpacity = 0.85f;
+    float32 ComicOutlineSurfaceTint = 0.0f;
+    float32 ComicOutlineDistanceColorR = 0.35f;
+    float32 ComicOutlineDistanceColorG = 0.43f;
+    float32 ComicOutlineDistanceColorB = 0.47f;
+    float32 ComicOutlineDistanceColorBlend = 0.0f;
+    float32 ComicOutlineHatchFlatSuppress = 0.0f;
 
     bool IsBloomActive(float32 epsilon = 1.0f / 1024.0f) const;
     void ResolveBloomPyramid(uint32 renderHeight);
