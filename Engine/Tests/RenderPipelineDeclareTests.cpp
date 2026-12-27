@@ -22361,8 +22361,23 @@ TEST(RenderPipelineDeclareTests, APausedMsaaViewFromBootWarmsTheAlphaGrassPipeli
         const size_t materialsAfterPause = f.Rs->Materials().Registry().GetMaterialCount();
         EXPECT_EQ(uint32_t{f.Rs->Views().GetViewWorldColorFormatKey(v).RasterizationSamples}, 4u)
             << "the paused view did not record the 4-sample format key";
-        EXPECT_EQ(materialsAfterPause, 1u)
-            << "the paused view should register only the MSAA alpha grass material (DitherA2C)";
+        // The full profile also warms the drop material before the grass gets wet.
+        auto& registry = f.Rs->Materials().Registry();
+        const auto* blades = registry.Find(GUID::Derive(GUID{}, "terrain_grass/a2c_material"));
+        ASSERT_NE(blades, nullptr);
+        EXPECT_EQ(blades->GetName(), "Terrain/GrassA2C");
+        EXPECT_EQ(blades->GetCompileSpec().userKeywords, std::vector<std::string>{"GRASS_A2C"});
+        const bool warmDrops = !f.Rs->GetProfile().IsCompat();
+        const auto* drops = registry.Find(GUID::Derive(GUID{}, "terrain_grass/drop_beads_material"));
+        EXPECT_EQ(materialsAfterPause, warmDrops ? 2u : 1u);
+        if (warmDrops)
+        {
+            ASSERT_NE(drops, nullptr);
+            EXPECT_EQ(drops->GetName(), "Terrain/GrassDropBeads");
+            EXPECT_EQ(drops->GetCompileSpec().surfaceShaderPath, "TerrainGrass/terrain_grass_drop_surface.glsl");
+        }
+        else
+            EXPECT_EQ(drops, nullptr);
         EXPECT_GE(afterPause - atBoot, 4u)
             << "the paused frames should build the placement compute pipelines and the DitherA2C blade pipeline";
 
@@ -22382,10 +22397,8 @@ TEST(RenderPipelineDeclareTests, APausedMsaaViewFromBootWarmsTheAlphaGrassPipeli
         EXPECT_FALSE(liveCmds.empty()) << "control: the live frame did not emit the grass draw";
         for (size_t drawIndex = 0; drawIndex < liveCmds.size(); ++drawIndex)
         {
-            EXPECT_NE(liveCmds[drawIndex].Material, nullptr) << "draw " << drawIndex;
-            if (liveCmds[drawIndex].Material != nullptr)
-                EXPECT_EQ(liveCmds[drawIndex].Material->GetName(), "Terrain/GrassA2C")
-                    << "draw " << drawIndex << ": the live frame must draw with the warmed MSAA A2C material";
+            EXPECT_EQ(liveCmds[drawIndex].Material, blades)
+                << "draw " << drawIndex << " must reuse the warmed MSAA A2C material";
             const Rendering::GraphicsPipelineDesc* desc =
                 f.Device->LookupGraphicsPipeline(liveCmds[drawIndex].InternedPipeline);
             EXPECT_TRUE(desc && desc->ColorBlend.alphaToCoverageEnable)
