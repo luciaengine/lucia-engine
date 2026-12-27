@@ -1,13 +1,13 @@
 #include "Graph/GameLogicGraphCompiler.h"
 
 #include "Graph/GameLogicActionCatalog.h"
-
+#include "GameLogic/Numbers.h"
 #include "Types/FlatSet.h"
+#include "Types/FormatNumber.h"
 #include "Types/StringUtils.h"
 
 #include <algorithm>
 #include <array>
-#include <cstdlib>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -67,19 +67,9 @@ bool IsTrueText(std::string_view value)
         || EqualsIgnoreCase(trimmed, "on");
 }
 
-std::string NumberOrFallback(const std::string& value, const char* fallback)
+std::string FloatLiteral(const std::string& value)
 {
-    const std::string trimmed = TrimWhitespace(value);
-    if (trimmed.empty())
-        return fallback;
-    char* end = nullptr;
-    (void)std::strtof(trimmed.c_str(), &end);
-    return (end && *end == '\0') ? trimmed : fallback;
-}
-
-std::string FloatLiteral(const std::string& value, const char* fallback = "0")
-{
-    std::string number = NumberOrFallback(value, fallback);
+    std::string number = FormatFloat(GameLogicNumbers::ParseFloatText(value));
     if (number.find('.') == std::string::npos &&
         number.find('e') == std::string::npos &&
         number.find('E') == std::string::npos)
@@ -87,16 +77,6 @@ std::string FloatLiteral(const std::string& value, const char* fallback = "0")
         number += ".0";
     }
     return number + "f";
-}
-
-std::string IntOrFallback(const std::string& value, const char* fallback)
-{
-    const std::string trimmed = TrimWhitespace(value);
-    if (trimmed.empty())
-        return fallback;
-    char* end = nullptr;
-    (void)std::strtol(trimmed.c_str(), &end, 10);
-    return (end && *end == '\0') ? trimmed : fallback;
 }
 
 std::string Vec3Literal(std::string value)
@@ -369,7 +349,7 @@ private:
         if (type == "float")
             return FloatLiteral(value);
         if (type == "int")
-            return IntOrFallback(value, "0");
+            return std::to_string(GameLogicNumbers::ParseIntText(value));
         if (type == "float3")
             return Vec3Literal(value);
         if (type == "entity")
@@ -426,18 +406,13 @@ private:
 
     void EmitSequenceOutputs(const Graph::Node& node)
     {
-        constexpr std::string_view kSequenceOutputPrefix = "out";
         std::vector<std::pair<int, std::string>> outputs;
         for (const Graph::Port& port : node.Ports)
         {
-            if (port.Direction != Graph::PortDirection::Out || !port.Id.starts_with(kSequenceOutputPrefix))
+            if (port.Direction != Graph::PortDirection::Out)
                 continue;
-
-            const std::string suffix = port.Id.substr(kSequenceOutputPrefix.size());
-            if (suffix.empty() || !std::ranges::all_of(suffix, IsAsciiDigit))
-                continue;
-
-            outputs.emplace_back(std::atoi(suffix.c_str()), port.Id);
+            if (const auto index = GameLogicNumbers::SequenceIndex(port.Id))
+                outputs.emplace_back(*index, port.Id);
         }
 
         std::ranges::sort(outputs);
@@ -633,7 +608,7 @@ private:
                      ValueExpr(node, "spatialized", "bool", "spatialized") + ", " +
                      ValueExpr(node, "position", "float3", "position") + ", " +
                      LiteralForType("int", Param(node, "worldId", "0")) + ", " +
-                     LiteralForType("int", Param(node, "bus", "2")) + ");");
+                     std::to_string(GameLogicNumbers::ParseIntText(Param(node, "bus", "2"), 2)) + ");");
         else if (node.TypeId == "StopAllSounds")
             EmitLine("ctx.StopAllSounds();");
         else if (node.TypeId == "SetBusVolume")

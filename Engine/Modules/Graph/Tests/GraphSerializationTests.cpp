@@ -1024,6 +1024,14 @@ public:
     GameEngine::GameLogicPointerState GetPointerWorldPos(std::string_view, float) override { return Pointer; }
     bool IsKeyPressed(std::string_view key, std::string_view) override { return key == PressedKey; }
     void Log(std::string_view message) override { Logs.emplace_back(message); }
+    void SetBusVolume(int bus, float volume) override
+    {
+        Bus = bus;
+        Volume = volume;
+    }
+
+    int Bus = -1;
+    float Volume = -1.0f;
 
     std::unordered_map<std::string, std::string> Vars;
     GameEngine::GameLogicVec3 Position{0.0f, 0.0f, 0.0f};
@@ -1054,6 +1062,34 @@ Node MakeSpecNode(const char* id, const char* typeId)
 }
 
 } // namespace
+
+TEST(GameLogicGraphExecutorTest, RejectsNumericOverflowAndNonFiniteInputs)
+{
+    Model model;
+    model.KindId.assign(kKindIdGameLogic);
+    model.Nodes.push_back(MakeSpecNode("entry", "Entry"));
+    model.Nodes.push_back(MakeSpecNode("set", "SetBusVolume"));
+    model.Links.push_back({"link", "entry", "out", "set", "in", {}});
+    auto& parameters = model.Nodes.back().Parameters;
+    GameEngine::GameLogicGraphExecutor executor;
+    MockRtsContext context;
+    parameters["bus"] = "2147483647";
+    parameters["volume"] = " +5e-1 ";
+    ASSERT_TRUE(executor.Execute(model, context));
+    EXPECT_EQ(context.Bus, 2147483647);
+    EXPECT_FLOAT_EQ(context.Volume, 0.5f);
+    for (const auto invalid : {"2147483648", "-2147483649", "1e90", "nan", "7junk"})
+    {
+        parameters["bus"] = invalid;
+        parameters["volume"] = "inf";
+        ASSERT_TRUE(executor.Execute(model, context));
+        EXPECT_EQ(context.Bus, 0) << invalid;
+        EXPECT_FLOAT_EQ(context.Volume, 0.0f);
+        const auto compiled = GameEngine::GameLogicGraphCompiler::CompileToCpp(model, "RunBus");
+        ASSERT_TRUE(compiled.success);
+        EXPECT_NE(compiled.cppSource.find("ctx.SetBusVolume(0, 0.0f);"), std::string::npos) << invalid;
+    }
+}
 
 TEST(GameLogicGraphExecutorTest, RunsRtsSelectClickMoveTowardAndCompilesToCpp)
 {

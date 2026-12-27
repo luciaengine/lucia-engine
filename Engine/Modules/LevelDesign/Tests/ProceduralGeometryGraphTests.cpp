@@ -11,6 +11,105 @@ namespace GameEngine::LevelDesign
 namespace
 {
 
+ProceduralEvalResult EvaluateGrid(std::string_view seed, std::string_view step)
+{
+    const std::string graph = R"({
+        "kind":"procedural_geometry",
+        "nodes":[
+            {"id":"grid","typeId":"GridPoints","parameters":{"columns":2,"rows":1,"seed":)" +
+        std::string(seed) + R"(,"stepX":)" + std::string(step) + R"(}},
+            {"id":"spawn","typeId":"MeshInstanceSpawner","parameters":{"meshes":["Models/Tree.glb"]}},
+            {"id":"out","typeId":"GeometryOutput"}
+        ],
+        "links":[
+            {"id":"a","sourceNodeId":"grid","sourcePinId":"out","targetNodeId":"spawn","targetPinId":"points"},
+            {"id":"b","sourceNodeId":"spawn","sourcePinId":"out","targetNodeId":"out","targetPinId":"in"}
+        ]
+    })";
+    return EvaluateProceduralGeometryGraphJson(graph);
+}
+
+TEST(ProceduralGeometryGraph, RetainsAllSeedBitsAndRejectsOutOfRangeParameters)
+{
+    const auto first = EvaluateGrid("16777216", "2");
+    const auto next = EvaluateGrid("16777217", R"(" +2.5e0 ")");
+    const auto text = EvaluateGrid(R"("16777217.0")", "2");
+    const auto maximum = EvaluateGrid("4294967295", "2");
+    const auto zero = EvaluateGrid("0", "2");
+    for (const auto* result : {&first, &next, &text, &maximum, &zero})
+    {
+        ASSERT_TRUE(result->Success);
+        ASSERT_EQ(result->Instances.size(), 2u);
+    }
+    EXPECT_NE(first.Instances.front().Seed, next.Instances.front().Seed);
+    EXPECT_EQ(next.Instances.front().Seed, text.Instances.front().Seed);
+    EXPECT_NE(maximum.Instances.front().Seed, zero.Instances.front().Seed);
+    EXPECT_FLOAT_EQ(next.Instances.front().Position.x, -1.25f);
+
+    for (const auto seed : {"-1", "4294967296", "1.5", R"("17junk")", R"("1e40")"})
+    {
+        const auto invalid = EvaluateGrid(seed, R"("12junk")");
+        ASSERT_EQ(invalid.Instances.size(), 2u);
+        EXPECT_EQ(invalid.Instances.front().Seed, zero.Instances.front().Seed) << seed;
+        EXPECT_FLOAT_EQ(invalid.Instances.front().Position.x, -1.0f);
+    }
+    for (const auto step : {R"("nan")", R"("inf")", "1e90", R"("0x10")", "null"})
+    {
+        const auto invalid = EvaluateGrid("0", step);
+        ASSERT_EQ(invalid.Instances.size(), 2u);
+        EXPECT_FLOAT_EQ(invalid.Instances.front().Position.x, -1.0f) << step;
+    }
+}
+
+TEST(ProceduralGeometryGraph, BoundsPrimitiveSubdivisionsWithoutLimitingSeeds)
+{
+    const auto planeFaces = [](std::string_view subdivisions) -> size_t {
+        const std::string graph = R"({
+            "kind":"procedural_geometry",
+            "nodes":[
+                {"id":"plane","typeId":"PrimitivePlane","parameters":{)" + std::string(subdivisions) + R"(}},
+                {"id":"out","typeId":"GeometryOutput"}
+            ],
+            "links":[{"id":"a","sourceNodeId":"plane","sourcePinId":"out","targetNodeId":"out","targetPinId":"in"}]
+        })";
+        const auto result = EvaluateProceduralGeometryGraphJson(graph);
+        EXPECT_TRUE(result.Success);
+        return result.Meshes.empty() ? 0u : result.Meshes.front().Mesh.Faces.size();
+    };
+    EXPECT_EQ(planeFaces(R"("segsX":"1025","segsZ":2)"), 2050u);
+    EXPECT_EQ(planeFaces(R"("segsX":1025,"segsZ":1024)"), 1u);
+    EXPECT_EQ(planeFaces(R"("segsX":4294967295,"segsZ":"4294967295")"), 1u);
+}
+
+TEST(ProceduralGeometryGraph, UnavailableSurfacesStillConsumeTheSamplingBudget)
+{
+    ProceduralEvalContext context;
+    context.MaxPointsPerNode = 2;
+    context.SceneFootprints.resize(2);
+    uint32 attempts = 0;
+    context.SampleSurface = [&attempts](float32, float32) {
+        ++attempts;
+        ProceduralSurfaceSample sample;
+        sample.Valid = false;
+        return sample;
+    };
+    for (const auto sampler : {"CanopySampler", "TerrainSampler"})
+    {
+        attempts = 0;
+        const std::string graph = R"({
+            "kind":"procedural_geometry",
+            "nodes":[
+                {"id":"points","typeId":")" + std::string(sampler) + R"(","parameters":{"pointsPerCanopy":10}},
+                {"id":"out","typeId":"GeometryOutput"}
+            ],
+            "links":[{"id":"a","sourceNodeId":"points","sourcePinId":"out","targetNodeId":"out","targetPinId":"in"}]
+        })";
+        const auto result = EvaluateProceduralGeometryGraphJson(graph, context);
+        EXPECT_TRUE(result.Instances.empty());
+        EXPECT_EQ(attempts, context.MaxPointsPerNode) << sampler;
+    }
+}
+
 TEST(ProceduralGeometryGraph, GeometryScriptPrimitivesAndEditOpsStayUnbaked)
 {
     const std::string graphJson = R"({

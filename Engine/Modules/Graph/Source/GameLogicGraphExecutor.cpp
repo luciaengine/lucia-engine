@@ -1,11 +1,10 @@
 #include "Graph/GameLogicGraphExecutor.h"
 
 #include "Graph/GameLogicActionCatalog.h"
+#include "GameLogic/Numbers.h"
 #include "Types/StringUtils.h"
 
 #include <algorithm>
-#include <charconv>
-#include <cstdlib>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -28,28 +27,6 @@ bool ParseBoolText(std::string_view text)
     const std::string_view trimmed = TrimWhitespaceView(text);
     return EqualsIgnoreCase(trimmed, "true") || trimmed == "1" || EqualsIgnoreCase(trimmed, "yes") ||
            EqualsIgnoreCase(trimmed, "on");
-}
-
-float ParseFloatText(std::string_view text, float fallback = 0.0f)
-{
-    const std::string trimmed = TrimWhitespace(std::string(text));
-    if (trimmed.empty())
-        return fallback;
-    char* end = nullptr;
-    const float value = std::strtof(trimmed.c_str(), &end);
-    return (end && *end == '\0') ? value : fallback;
-}
-
-int ParseIntText(std::string_view text, int fallback = 0)
-{
-    const std::string trimmed = TrimWhitespace(std::string(text));
-    if (trimmed.empty())
-        return fallback;
-    char* end = nullptr;
-    const long value = std::strtol(trimmed.c_str(), &end, 10);
-    if (end && *end == '\0')
-        return static_cast<int>(value);
-    return static_cast<int>(ParseFloatText(trimmed, static_cast<float>(fallback)));
 }
 
 GameLogicVec3 ParseVec3Text(std::string_view text, GameLogicVec3 fallback = {})
@@ -109,7 +86,7 @@ float ToFloat(const EvalValue& value)
     if (const auto* b = std::get_if<bool>(&value))
         return *b ? 1.0f : 0.0f;
     if (const auto* s = std::get_if<std::string>(&value))
-        return ParseFloatText(*s, 0.0f);
+        return GameLogicNumbers::ParseFloatText(*s, 0.0f);
     return 0.0f;
 }
 
@@ -118,11 +95,11 @@ int ToInt(const EvalValue& value)
     if (const auto* i = std::get_if<int>(&value))
         return *i;
     if (const auto* f = std::get_if<float>(&value))
-        return static_cast<int>(*f);
+        return GameLogicNumbers::TruncateToInt(*f);
     if (const auto* b = std::get_if<bool>(&value))
         return *b ? 1 : 0;
     if (const auto* s = std::get_if<std::string>(&value))
-        return ParseIntText(*s, 0);
+        return GameLogicNumbers::ParseIntText(*s, 0);
     return 0;
 }
 
@@ -241,9 +218,9 @@ private:
         if (type == "bool")
             return ParseBoolText(raw);
         if (type == "float")
-            return ParseFloatText(raw, 0.0f);
+            return GameLogicNumbers::ParseFloatText(raw, 0.0f);
         if (type == "int")
-            return ParseIntText(raw, 0);
+            return GameLogicNumbers::ParseIntText(raw, 0);
         if (type == "float3")
             return ParseVec3Text(raw);
         if (type == "entity")
@@ -296,7 +273,7 @@ private:
             if (expectedType == "float")
                 return m_Ctx.GetFloatVariable(name);
             if (expectedType == "int")
-                return static_cast<int>(m_Ctx.GetFloatVariable(name));
+                return GameLogicNumbers::TruncateToInt(m_Ctx.GetFloatVariable(name));
             if (expectedType == "float3")
                 return m_Ctx.GetVector3Variable(name);
             return m_Ctx.GetStringVariable(name);
@@ -442,16 +419,13 @@ private:
 
     void ExecuteSequence(const Graph::Node& node)
     {
-        constexpr std::string_view kPrefix = "out";
         std::vector<std::pair<int, std::string>> outputs;
         for (const Graph::Port& port : node.Ports)
         {
-            if (port.Direction != Graph::PortDirection::Out || !port.Id.starts_with(kPrefix))
+            if (port.Direction != Graph::PortDirection::Out)
                 continue;
-            const std::string suffix = port.Id.substr(kPrefix.size());
-            if (suffix.empty() || !std::ranges::all_of(suffix, IsAsciiDigit))
-                continue;
-            outputs.emplace_back(std::atoi(suffix.c_str()), port.Id);
+            if (const auto index = GameLogicNumbers::SequenceIndex(port.Id))
+                outputs.emplace_back(*index, port.Id);
         }
         std::ranges::sort(outputs);
         for (const auto& [_, portId] : outputs)
@@ -620,8 +594,8 @@ private:
                             ToBool(EvalInput(node, "loop", "bool", "loop")),
                             ToBool(EvalInput(node, "spatialized", "bool", "spatialized")),
                             ToVec3(EvalInput(node, "position", "float3", "position")),
-                            ParseIntText(Param(node, "worldId", "0"), 0),
-                            ParseIntText(Param(node, "bus", "2"), 2));
+                            GameLogicNumbers::ParseIntText(Param(node, "worldId", "0"), 0),
+                            GameLogicNumbers::ParseIntText(Param(node, "bus", "2"), 2));
         else if (type == "StopAllSounds")
             m_Ctx.StopAllSounds();
         else if (type == "SetBusVolume")
@@ -707,7 +681,7 @@ private:
         else if (type == "DrawDebugLine")
             m_Ctx.DrawDebugLine(ToVec3(EvalInput(node, "from", "float3", "from")),
                                 ToVec3(EvalInput(node, "to", "float3", "to")),
-                                ParseFloatText(Param(node, "duration", "0"), 0.0f));
+                                GameLogicNumbers::ParseFloatText(Param(node, "duration", "0"), 0.0f));
         else
             m_Ctx.TraceAction(type);
     }

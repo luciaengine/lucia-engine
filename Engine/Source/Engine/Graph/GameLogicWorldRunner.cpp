@@ -23,6 +23,7 @@
 #include "Engine/Rendering/Camera.h"
 #include "Engine/Rendering/CameraAspectRatio.h"
 #include "Rendering/GameCameraScriptApi.h"
+#include "Types/ParseNumber.h"
 #include "Types/StringUtils.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Label.h"
@@ -34,7 +35,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdlib>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -69,16 +69,6 @@ bool ParseBoolString(std::string_view text, bool fallback)
         EqualsIgnoreCase(trimmed, "off"))
         return false;
     return fallback;
-}
-
-float ParseFloatString(std::string_view text, float fallback)
-{
-    const std::string trimmed = TrimWhitespace(std::string(text));
-    if (trimmed.empty())
-        return fallback;
-    char* end = nullptr;
-    const float value = std::strtof(trimmed.c_str(), &end);
-    return (end && *end == '\0') ? value : fallback;
 }
 
 Input::KeyCode ResolveKeyCode(std::string_view keyName)
@@ -202,7 +192,8 @@ public:
         const std::string key(name);
         const auto& store = VarStoreFor(key);
         const auto it = store.find(key);
-        return it == store.end() ? fallback : ParseFloatString(it->second, fallback);
+        float value;
+        return it != store.end() && ParseStrictDecimalFloat(it->second, value) ? value : fallback;
     }
 
     std::string GetStringVariable(std::string_view name, std::string_view fallback = {}) override

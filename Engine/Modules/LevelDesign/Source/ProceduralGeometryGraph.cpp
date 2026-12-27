@@ -6,17 +6,17 @@
 #include "Mathematics/Vector2.h"
 #include "Noise/ValueNoise2D.h"
 #include "Types/FlatMap.h"
+#include "Types/ParseNumber.h"
 #include "Types/StringUtils.h"
-
-#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numeric>
-#include <sstream>
 #include <unordered_map>
 #include <unordered_set>
+
+#include <nlohmann/json.hpp>
 
 namespace GameEngine::LevelDesign
 {
@@ -62,28 +62,64 @@ Mathematics::Quaternion QuaternionFromEulerDegrees(const Mathematics::Vector3& d
     return (qy * qx * qz).Normalized();
 }
 
+bool ReadFloat(const json& value, float32& result)
+{
+    if (value.is_string())
+        return ParseStrictDecimalFloat(value.get_ref<const std::string&>(), result);
+    if (!value.is_number() || !RoundsToFiniteFloat(value.get<double>()))
+        return false;
+    result = value.get<float32>();
+    return true;
+}
+
 float32 ParamFloat(const json& params, const char* key, float32 fallback)
 {
-    if (!params.is_object())
-        return fallback;
     const auto it = params.find(key);
-    if (it == params.end())
-        return fallback;
-    if (it->is_number())
-        return it->get<float32>();
-    if (it->is_string())
-    {
-        try { return std::stof(it->get<std::string>()); } catch (...) { return fallback; }
-    }
-    return fallback;
+    float32 value;
+    return it != params.end() && ReadFloat(*it, value) ? value : fallback;
 }
 
 uint32 ParamUint(const json& params, const char* key, uint32 fallback)
 {
-    const float32 f = ParamFloat(params, key, static_cast<float32>(fallback));
-    if (!std::isfinite(f) || f < 0.0f)
+    const auto it = params.find(key);
+    if (it == params.end())
         return fallback;
-    return static_cast<uint32>(f);
+    // A double represents every possible 32-bit seed exactly.
+    double value;
+    if (it->is_number())
+        value = it->get<double>();
+    else if (!it->is_string() || !ParseStrictDecimal(it->get_ref<const std::string&>(), value))
+        return fallback;
+    uint32 whole;
+    return Math::TryFloorToInteger(value, whole) && whole == value ? whole : fallback;
+}
+
+// Bound the whole grid so long, narrow planes can use more subdivisions on one axis.
+constexpr uint32 kPrimitiveCellBudget = 1024u * 1024u;
+
+struct PrimitiveGrid
+{
+    uint32 Columns;
+    uint32 Rows;
+};
+
+PrimitiveGrid BoundedGrid(PrimitiveGrid requested, PrimitiveGrid fallback)
+{
+    const uint64 cells = static_cast<uint64>(requested.Columns) * requested.Rows;
+    return cells <= kPrimitiveCellBudget ? requested : fallback;
+}
+
+uint32 PrimitiveSubdivisions(const json& params, const char* key, uint32 minimum, uint32 fallback)
+{
+    // Allow room for up to eight vertices per segment or stair.
+    const uint32 count = ParamUint(params, key, fallback);
+    return count > kPrimitiveCellBudget / 8u ? fallback : std::max(minimum, count);
+}
+
+uint32 SurfaceSampleCount(float32 extent, float32 spacing)
+{
+    uint32 count;
+    return Math::TryFloorToInteger((extent * 2.0f) / spacing, count) ? std::max(1u, count) : 0u;
 }
 
 bool ParamBool(const json& params, const char* key, bool fallback)
@@ -122,11 +158,10 @@ Mathematics::Vector3 ParamVec3(const json& params, const char* prefix, Mathemati
     const auto it = params.find(prefix);
     if (it != params.end() && it->is_array() && it->size() >= 3)
     {
-        return {
-            (*it)[0].is_number() ? (*it)[0].get<float32>() : fallback.x,
-            (*it)[1].is_number() ? (*it)[1].get<float32>() : fallback.y,
-            (*it)[2].is_number() ? (*it)[2].get<float32>() : fallback.z,
-        };
+        ReadFloat((*it)[0], fallback.x);
+        ReadFloat((*it)[1], fallback.y);
+        ReadFloat((*it)[2], fallback.z);
+        return fallback;
     }
     const std::string p(prefix);
     return {
@@ -420,20 +455,11 @@ std::vector<std::string> ParamStringList(const json& params, const char* arrayKe
         }
         else if (it->is_string())
         {
-            const std::string raw = it->get<std::string>();
-            size_t start = 0;
-            while (start <= raw.size())
+            for (const auto part : Split(it->get_ref<const std::string&>(), ','))
             {
-                const size_t comma = raw.find(',', start);
-                const std::string_view part = (comma == std::string::npos)
-                    ? std::string_view(raw).substr(start)
-                    : std::string_view(raw).substr(start, comma - start);
-                const std::string trimmed = TrimWhitespace(std::string(part));
+                const auto trimmed = TrimWhitespaceView(part);
                 if (!trimmed.empty())
-                    out.push_back(trimmed);
-                if (comma == std::string::npos)
-                    break;
-                start = comma + 1;
+                    out.emplace_back(trimmed);
             }
         }
     }
@@ -454,27 +480,21 @@ std::vector<float32> ParamFloatList(const json& params, const char* key)
     const auto it = params.find(key);
     if (it == params.end())
         return out;
+    float32 value;
     if (it->is_array())
     {
         for (const auto& entry : *it)
         {
-            if (entry.is_number())
-                out.push_back(entry.get<float32>());
+            if (ReadFloat(entry, value))
+                out.push_back(value);
         }
     }
     else if (it->is_string())
     {
-        std::stringstream ss(it->get<std::string>());
-        std::string item;
-        while (std::getline(ss, item, ','))
+        for (const auto part : Split(it->get_ref<const std::string&>(), ','))
         {
-            try
-            {
-                const std::string trimmed(TrimWhitespace(item));
-                if (!trimmed.empty())
-                    out.push_back(std::stof(trimmed));
-            }
-            catch (...) {}
+            if (ParseStrictDecimalFloat(part, value))
+                out.push_back(value);
         }
     }
     return out;
@@ -533,53 +553,59 @@ const NodeOutput* EvaluatorState::EvaluateNode(const std::string& nodeId)
     }
     else if (t == "PrimitivePlane")
     {
+        constexpr PrimitiveGrid kDefault{1u, 1u};
+        const auto grid = BoundedGrid({std::max(1u, ParamUint(p, "segsX", kDefault.Columns)),
+                                       std::max(1u, ParamUint(p, "segsZ", kDefault.Rows))}, kDefault);
         out.Mesh = MakePlane(ParamFloat(p, "width", 2.0f), ParamFloat(p, "depth", 2.0f),
-                             std::max(1u, ParamUint(p, "segsX", 1u)),
-                             std::max(1u, ParamUint(p, "segsZ", 1u)));
+                             grid.Columns, grid.Rows);
     }
     else if (t == "PrimitiveCylinder")
     {
         out.Mesh = MakeCylinder(ParamFloat(p, "radius", 0.5f), ParamFloat(p, "height", 2.0f),
-                                std::max(3u, ParamUint(p, "segments", 16u)));
+                                PrimitiveSubdivisions(p, "segments", 3u, 16u));
     }
     else if (t == "PrimitiveCone")
     {
         out.Mesh = MakeCone(ParamFloat(p, "radius", 0.5f), ParamFloat(p, "height", 2.0f),
-                            std::max(3u, ParamUint(p, "segments", 16u)));
+                            PrimitiveSubdivisions(p, "segments", 3u, 16u));
     }
     else if (t == "PrimitiveSphere")
     {
+        constexpr PrimitiveGrid kDefault{10u, 16u};
+        const auto grid = BoundedGrid({std::max(3u, ParamUint(p, "rings", kDefault.Columns)),
+                                       std::max(4u, ParamUint(p, "sectors", kDefault.Rows))}, kDefault);
         out.Mesh = MakeSphere(ParamFloat(p, "radius", 0.5f),
-                              std::max(3u, ParamUint(p, "rings", 10u)),
-                              std::max(4u, ParamUint(p, "sectors", 16u)));
+                              grid.Columns, grid.Rows);
     }
     else if (t == "PrimitiveTorus")
     {
+        constexpr PrimitiveGrid kDefault{16u, 10u};
+        const auto grid = BoundedGrid({std::max(4u, ParamUint(p, "majorSegs", kDefault.Columns)),
+                                       std::max(3u, ParamUint(p, "minorSegs", kDefault.Rows))}, kDefault);
         out.Mesh = MakeTorus(ParamFloat(p, "majorRadius", 0.75f), ParamFloat(p, "minorRadius", 0.25f),
-                             std::max(4u, ParamUint(p, "majorSegs", 16u)),
-                             std::max(3u, ParamUint(p, "minorSegs", 10u)));
+                             grid.Columns, grid.Rows);
     }
     else if (t == "PrimitivePipe")
     {
         out.Mesh = MakePipe(ParamFloat(p, "outerRadius", 0.6f), ParamFloat(p, "innerRadius", 0.4f),
-                            ParamFloat(p, "height", 2.0f), std::max(3u, ParamUint(p, "segments", 16u)));
+                            ParamFloat(p, "height", 2.0f), PrimitiveSubdivisions(p, "segments", 3u, 16u));
     }
     else if (t == "PrimitiveArch")
     {
         out.Mesh = MakeArch(ParamFloat(p, "width", 2.0f), ParamFloat(p, "height", 2.5f),
                             ParamFloat(p, "depth", 0.5f), ParamFloat(p, "thickness", 0.35f),
-                            std::max(3u, ParamUint(p, "segments", 8u)));
+                            PrimitiveSubdivisions(p, "segments", 3u, 8u));
     }
     else if (t == "PrimitiveStairs")
     {
         out.Mesh = MakeStairs(ParamFloat(p, "width", 1.5f), ParamFloat(p, "height", 2.0f),
-                              ParamFloat(p, "depth", 3.0f), std::max(1u, ParamUint(p, "steps", 8u)));
+                              ParamFloat(p, "depth", 3.0f), PrimitiveSubdivisions(p, "steps", 1u, 8u));
     }
     else if (t == "PrimitiveCurvedStairs")
     {
         out.Mesh = MakeCurvedStairs(ParamFloat(p, "innerRadius", 1.0f), ParamFloat(p, "outerRadius", 2.2f),
                                     ParamFloat(p, "height", 2.4f), ParamFloat(p, "angleDeg", 90.0f),
-                                    std::max(1u, ParamUint(p, "steps", 10u)));
+                                    PrimitiveSubdivisions(p, "steps", 1u, 10u));
     }
     // ---- Geometry Script mesh edit operations ----
     else if (t == "TransformMesh")
@@ -786,7 +812,7 @@ const NodeOutput* EvaluatorState::EvaluateNode(const std::string& nodeId)
     }
     else if (t == "LinearPoints")
     {
-        const uint32 count = std::clamp(ParamUint(p, "count", 5u), 1u, ctx.MaxPointsPerNode);
+        const uint32 count = std::min(ctx.MaxPointsPerNode, std::max(1u, ParamUint(p, "count", 5u)));
         const auto start = ParamVec3(p, "start", {0.0f, 0.0f, 0.0f});
         const auto step = ParamVec3(p, "step", {2.0f, 0.0f, 0.0f});
         for (uint32 i = 0u; i < count; ++i)
@@ -803,7 +829,7 @@ const NodeOutput* EvaluatorState::EvaluateNode(const std::string& nodeId)
     }
     else if (t == "RadialPoints")
     {
-        const uint32 count = std::clamp(ParamUint(p, "count", 8u), 1u, ctx.MaxPointsPerNode);
+        const uint32 count = std::min(ctx.MaxPointsPerNode, std::max(1u, ParamUint(p, "count", 8u)));
         const float32 radius = ParamFloat(p, "radius", 3.0f);
         const auto center = ParamVec3(p, "center", ctx.BoundsOrigin);
         const bool faceOutward = ParamBool(p, "faceOutward", true);
@@ -821,17 +847,17 @@ const NodeOutput* EvaluatorState::EvaluateNode(const std::string& nodeId)
     else if (t == "SurfaceSampler")
     {
         const float32 pointsPerSqM = std::max(0.0001f, ParamFloat(p, "pointsPerSquareMeter", 0.1f));
-        const float32 looseness = std::clamp(ParamFloat(p, "looseness", 1.0f), 0.0f, 1.0f);
+        const float32 looseness = Math::Clamp01(ParamFloat(p, "looseness", 1.0f));
         const auto extent = ParamVec3(p, "boundsExtent", ctx.BoundsExtent);
         const auto origin = ParamVec3(p, "origin", ctx.BoundsOrigin);
         const float32 spacing = std::max(0.1f, 1.0f / std::sqrt(pointsPerSqM));
-        const uint32 nx = std::max(1u, static_cast<uint32>(std::floor((extent.x * 2.0f) / spacing)));
-        const uint32 nz = std::max(1u, static_cast<uint32>(std::floor((extent.z * 2.0f) / spacing)));
+        const uint32 nx = SurfaceSampleCount(extent.x, spacing);
+        const uint32 nz = SurfaceSampleCount(extent.z, spacing);
 
         uint32 idx = 0u;
-        for (uint32 iz = 0u; iz < nz && out.Points.size() < ctx.MaxPointsPerNode; ++iz)
+        for (uint32 iz = 0u; nx > 0u && iz < nz && idx < ctx.MaxPointsPerNode; ++iz)
         {
-            for (uint32 ix = 0u; ix < nx && out.Points.size() < ctx.MaxPointsPerNode; ++ix)
+            for (uint32 ix = 0u; ix < nx && idx < ctx.MaxPointsPerNode; ++ix)
             {
                 const uint32 ptSeed = CombineSeed(nodeSeed, idx++);
                 const float32 jx = HashSigned(ptSeed, 1u) * 0.45f * spacing * looseness;
@@ -893,13 +919,13 @@ const NodeOutput* EvaluatorState::EvaluateNode(const std::string& nodeId)
         const float32 alignToNormal = Math::Clamp01(ParamFloat(p, "alignToNormal", 0.0f));
         const float32 heightOffset = ParamFloat(p, "heightOffset", 0.0f);
         const float32 spacing = std::max(0.1f, 1.0f / std::sqrt(pointsPerSqM));
-        const uint32 nx = std::max(1u, static_cast<uint32>(std::floor((extent.x * 2.0f) / spacing)));
-        const uint32 nz = std::max(1u, static_cast<uint32>(std::floor((extent.z * 2.0f) / spacing)));
+        const uint32 nx = SurfaceSampleCount(extent.x, spacing);
+        const uint32 nz = SurfaceSampleCount(extent.z, spacing);
 
         uint32 idx = 0u;
-        for (uint32 iz = 0u; iz < nz && out.Points.size() < ctx.MaxPointsPerNode; ++iz)
+        for (uint32 iz = 0u; nx > 0u && iz < nz && idx < ctx.MaxPointsPerNode; ++iz)
         {
-            for (uint32 ix = 0u; ix < nx && out.Points.size() < ctx.MaxPointsPerNode; ++ix)
+            for (uint32 ix = 0u; ix < nx && idx < ctx.MaxPointsPerNode; ++ix)
             {
                 const uint32 ptSeed = CombineSeed(nodeSeed, idx++);
                 const float32 jx = HashSigned(ptSeed, 1u) * 0.45f * spacing * looseness;
@@ -957,9 +983,12 @@ const NodeOutput* EvaluatorState::EvaluateNode(const std::string& nodeId)
             }
         }
 
+        uint32 attempts = 0u;
         uint32 canopyIdx = 0u;
         for (const ProceduralSceneFootprint& fp : canopies)
         {
+            if (attempts >= ctx.MaxPointsPerNode)
+                break;
             ++canopyIdx;
             const float32 baseR = (fp.CanopyRadius > 0.05f ? fp.CanopyRadius : fallbackRadius) * canopyScale;
             const float32 rMin = innerFrac * baseR;
@@ -967,7 +996,7 @@ const NodeOutput* EvaluatorState::EvaluateNode(const std::string& nodeId)
             const float32 rMin2 = rMin * rMin;
             const float32 rMax2 = rMax * rMax;
 
-            for (uint32 i = 0u; i < pointsPerCanopy && out.Points.size() < ctx.MaxPointsPerNode; ++i)
+            for (uint32 i = 0u; i < pointsPerCanopy && attempts < ctx.MaxPointsPerNode; ++i, ++attempts)
             {
                 const uint32 ptSeed = CombineSeed(CombineSeed(nodeSeed, canopyIdx * 977u), i);
                 const float32 angle = HashFloat01(ptSeed, 1u) * 2.0f * kPi;
@@ -1221,8 +1250,8 @@ const NodeOutput* EvaluatorState::EvaluateNode(const std::string& nodeId)
                     out.Points.push_back(std::move(orig));
                 }
 
-                const uint32 span = maxCount - minCount + 1u;
-                const uint32 count = minCount + (HashU32(CombineSeed(parent.Seed, nodeSeed)) % span);
+                const uint64 span = static_cast<uint64>(maxCount) - minCount + 1u;
+                const uint32 count = minCount + static_cast<uint32>(HashU32(CombineSeed(parent.Seed, nodeSeed)) % span);
                 const float32 rMin2 = minRadius * minRadius;
                 const float32 rMax2 = maxRadius * maxRadius;
                 for (uint32 i = 0u; i < count && out.Points.size() < ctx.MaxPointsPerNode; ++i)
