@@ -126,6 +126,7 @@ public:
         pushFloat("waterClarity", c->WaterClarity);
         pushFloat("waterRipples", c->WaterRipples);
         pushFloat("waterReflections", c->WaterReflections);
+        pushBool("useSceneLighting", c->UseSceneLighting);
         pushFloat("lightDirectionDeg", c->LightDirectionDeg);
         pushFloat("lightHeightDeg", c->LightHeightDeg);
         pushFloat("lightSun", c->LightSun);
@@ -231,6 +232,8 @@ public:
             ok = ParseFloat(value, comp.WaterRipples, outError);
         else if (key == "waterreflections")
             ok = ParseFloat(value, comp.WaterReflections, outError);
+        else if (key == "usescenelighting")
+            ok = ParseBool(value, comp.UseSceneLighting, outError);
         else if (key == "lightdirectiondeg")
             ok = ParseFloat(value, comp.LightDirectionDeg, outError);
         else if (key == "lightheightdeg")

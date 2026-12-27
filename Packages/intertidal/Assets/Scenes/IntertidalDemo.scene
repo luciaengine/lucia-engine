@@ -66,6 +66,7 @@ IntertidalWater.resolutionScale = 0.0
 IntertidalWater.boundaryFeather = 0.18
 IntertidalWater.seabedDepth = 0.20
 IntertidalWater.obstaclePadding = 0.0
+IntertidalWater.useSceneLighting = true
 IntertidalWater.includeFoamOnObstacles = true
 
 [entity id="e_cliff"]

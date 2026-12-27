@@ -459,41 +459,50 @@ void BuildIntertidalInspector(const InspectorContext& ctx)
         });
     });
 
-    if (Foldout* general = AddSection(ctx.Parent, "General", "Intersection & Simulation", true))
+    if (Foldout* general = AddSection(ctx.Parent, "General", "Simulation", true))
     {
         UIElement* body = general->GetContentContainer();
-        AddChoiceDropdown(body, ctx, "Mode", {"Scene Intersection", "Basalt Cove"},
-                          static_cast<int>(c.Mode),
-                          [](Comp& x, int i) { x.Mode = static_cast<Intertidal::IntertidalMode>(i); });
-        AddToggle(body, ctx, "Enabled", c.Enabled, [](Comp& x, bool v) { x.Enabled = v; });
-        AddToggle(body, ctx, "Render in Scene View", c.RenderInSceneView,
-                  [](Comp& x, bool v) { x.RenderInSceneView = v; });
-        AddToggle(body, ctx, "Paused", c.Paused, [](Comp& x, bool v) { x.Paused = v; });
-        AddToggle(body, ctx, "Day Cycle", c.DayCycle, [](Comp& x, bool v) { x.DayCycle = v; });
-        AddChoiceDropdown(body, ctx, "Solver", {"Adaptive", "PIC / APIC", "SPH"},
-                          static_cast<int>(c.Solver),
-                          [](Comp& x, int i) { x.Solver = static_cast<Intertidal::IntertidalSolver>(i); });
+        auto intersectionGroup = std::make_unique<UIElement>();
+        UIElement* intersectionRaw = intersectionGroup.get();
+        if (c.Mode != Intertidal::IntertidalMode::SceneIntersection)
+            intersectionRaw->AddClass("hidden");
+
+        AddChoiceDropdown(
+            body, ctx, "Mode", {"Scene Intersection", "Basalt Cove"},
+            static_cast<int>(c.Mode),
+            [intersectionRef = UIElement::MakeWeakRef(intersectionRaw)](Comp& x, int i) {
+                x.Mode = static_cast<Intertidal::IntertidalMode>(i);
+                if (UIElement* g = intersectionRef.Get())
+                {
+                    if (x.Mode == Intertidal::IntertidalMode::SceneIntersection)
+                        g->RemoveClass("hidden");
+                    else
+                        g->AddClass("hidden");
+                }
+            });
         AddChoiceDropdown(body, ctx, "Quality", {"Lite", "Low", "Medium", "High", "Ultra"},
                           static_cast<int>(c.Quality),
                           [](Comp& x, int i) { x.Quality = static_cast<Intertidal::IntertidalQuality>(i); });
-        AddChoiceDropdown(body, ctx, "View", {"Beauty", "Clay", "Particles", "Wetness", "Mesh"},
-                          static_cast<int>(c.ViewMode),
-                          [](Comp& x, int i) { x.ViewMode = static_cast<Intertidal::IntertidalViewMode>(i); });
-        AddFloatSlider(body, ctx, "Split", c.SplitRatio, 0.0f, 1.0f, d.SplitRatio,
-                       [](Comp& x, float v) { x.SplitRatio = v; });
+        AddChoiceDropdown(body, ctx, "Solver", {"Adaptive", "PIC / APIC", "SPH"},
+                          static_cast<int>(c.Solver),
+                          [](Comp& x, int i) { x.Solver = static_cast<Intertidal::IntertidalSolver>(i); });
         AddFloatSlider(body, ctx, "Speed", c.PlaybackSpeed, 0.25f, 2.0f, d.PlaybackSpeed,
                        [](Comp& x, float v) { x.PlaybackSpeed = v; }, "x");
         AddChoiceDropdown(body, ctx, "Resolution", {"Auto", "0.5x", "0.75x", "1.0x"},
                           ResolutionScaleToIndex(c.ResolutionScale),
                           [](Comp& x, int i) { x.ResolutionScale = IndexToResolutionScale(i); });
-        AddFloatSlider(body, ctx, "Boundary Feather", c.BoundaryFeather, 0.02f, 0.6f, d.BoundaryFeather,
+        AddToggle(body, ctx, "Render in Scene View", c.RenderInSceneView,
+                  [](Comp& x, bool v) { x.RenderInSceneView = v; });
+
+        AddFloatSlider(intersectionRaw, ctx, "Boundary Feather", c.BoundaryFeather, 0.02f, 0.6f, d.BoundaryFeather,
                        [](Comp& x, float v) { x.BoundaryFeather = v; });
-        AddFloatSlider(body, ctx, "Seabed Depth", c.SeabedDepth, 0.04f, 0.32f, d.SeabedDepth,
+        AddFloatSlider(intersectionRaw, ctx, "Seabed Depth", c.SeabedDepth, 0.04f, 0.32f, d.SeabedDepth,
                        [](Comp& x, float v) { x.SeabedDepth = v; }, "m");
-        AddFloatSlider(body, ctx, "Obstacle Padding", c.ObstaclePadding, -0.02f, 0.15f, d.ObstaclePadding,
+        AddFloatSlider(intersectionRaw, ctx, "Obstacle Padding", c.ObstaclePadding, -0.02f, 0.15f, d.ObstaclePadding,
                        [](Comp& x, float v) { x.ObstaclePadding = v; }, "m");
-        AddToggle(body, ctx, "Foam on Obstacles", c.IncludeFoamOnObstacles,
+        AddToggle(intersectionRaw, ctx, "Foam on Obstacles", c.IncludeFoamOnObstacles,
                   [](Comp& x, bool v) { x.IncludeFoamOnObstacles = v; });
+        body->AddChild(std::move(intersectionGroup));
     }
 
     if (Foldout* water = AddSection(ctx.Parent, "Water", "Water", false))
@@ -514,17 +523,36 @@ void BuildIntertidalInspector(const InspectorContext& ctx)
                        [](Comp& x, float v) { x.WaterReflections = v; });
     }
 
-    if (Foldout* light = AddSection(ctx.Parent, "Light", "Light", false))
+    if (Foldout* light = AddSection(ctx.Parent, "Light", "Lighting", false))
     {
         UIElement* body = light->GetContentContainer();
-        AddFloatSlider(body, ctx, "Direction", c.LightDirectionDeg, -180.0f, 180.0f, d.LightDirectionDeg,
-                       [](Comp& x, float v) { x.LightDirectionDeg = v; }, "deg");
-        AddFloatSlider(body, ctx, "Height", c.LightHeightDeg, 0.0f, 89.0f, d.LightHeightDeg,
-                       [](Comp& x, float v) { x.LightHeightDeg = v; }, "deg");
-        AddFloatSlider(body, ctx, "Sun", c.LightSun, 0.0f, 2.5f, d.LightSun,
+        auto manualGroup = std::make_unique<UIElement>();
+        UIElement* manualRaw = manualGroup.get();
+        if (c.UseSceneLighting)
+            manualRaw->AddClass("hidden");
+
+        AddToggle(body, ctx, "Use Scene Lighting", c.UseSceneLighting,
+                  [manualRef = UIElement::MakeWeakRef(manualRaw)](Comp& x, bool v) {
+                      x.UseSceneLighting = v;
+                      if (UIElement* g = manualRef.Get())
+                      {
+                          if (v)
+                              g->AddClass("hidden");
+                          else
+                              g->RemoveClass("hidden");
+                      }
+                  });
+        AddFloatSlider(body, ctx, "Sun Multiplier", c.LightSun, 0.0f, 2.5f, d.LightSun,
                        [](Comp& x, float v) { x.LightSun = v; });
-        AddFloatSlider(body, ctx, "Sky", c.LightSky, 0.0f, 2.5f, d.LightSky,
+        AddFloatSlider(body, ctx, "Sky Multiplier", c.LightSky, 0.0f, 2.5f, d.LightSky,
                        [](Comp& x, float v) { x.LightSky = v; });
+
+        AddToggle(manualRaw, ctx, "Day Cycle", c.DayCycle, [](Comp& x, bool v) { x.DayCycle = v; });
+        AddFloatSlider(manualRaw, ctx, "Sun Direction", c.LightDirectionDeg, -180.0f, 180.0f, d.LightDirectionDeg,
+                       [](Comp& x, float v) { x.LightDirectionDeg = v; }, "deg");
+        AddFloatSlider(manualRaw, ctx, "Sun Elevation", c.LightHeightDeg, 0.0f, 89.0f, d.LightHeightDeg,
+                       [](Comp& x, float v) { x.LightHeightDeg = v; }, "deg");
+        body->AddChild(std::move(manualGroup));
     }
 
     if (Foldout* motion = AddSection(ctx.Parent, "Motion", "Motion", false))
@@ -597,6 +625,16 @@ void BuildIntertidalInspector(const InspectorContext& ctx)
                        [](Comp& x, float v) { x.SpraySize = v; });
         AddFloatSlider(body, ctx, "Drag", c.SprayDrag, 0.0f, 3.0f, d.SprayDrag,
                        [](Comp& x, float v) { x.SprayDrag = v; });
+    }
+
+    if (Foldout* debug = AddSection(ctx.Parent, "Debug", "Debug", false))
+    {
+        UIElement* body = debug->GetContentContainer();
+        AddChoiceDropdown(body, ctx, "View", {"Beauty", "Clay", "Particles", "Wetness", "Mesh"},
+                          static_cast<int>(c.ViewMode),
+                          [](Comp& x, int i) { x.ViewMode = static_cast<Intertidal::IntertidalViewMode>(i); });
+        AddFloatSlider(body, ctx, "Split", c.SplitRatio, 0.0f, 1.0f, d.SplitRatio,
+                       [](Comp& x, float v) { x.SplitRatio = v; });
     }
 }
 

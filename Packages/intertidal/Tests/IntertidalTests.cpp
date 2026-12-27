@@ -119,6 +119,35 @@ TEST(IntertidalSettings, BlocksMatchUpstreamDefaults)
     EXPECT_NEAR(DayOf(noon.DirectionDeg), 0.5f, 1e-3f);
 }
 
+TEST(IntertidalSettings, SceneLightingFollowsSunDirectionAndTint)
+{
+    IntertidalSettings s{};
+    s.UseSceneLighting = true;
+    s.SceneSunDirectionZUp = {0.6f, 0.6f, 0.52915f};
+    s.SceneSunTint = {1.0f, 0.5f, 0.25f};
+    s.SceneSunScale = 1.5f;
+    s.SceneSkyTint = {0.7f, 0.85f, 1.2f};
+    s.SceneSkyScale = 0.8f;
+
+    const auto lit = BuildLightBlock(s);
+    const Mathematics::Vector3 expectedDir = s.SceneSunDirectionZUp.NormalizeOr({0.0f, 0.625f, 0.78f});
+    EXPECT_NEAR(lit[0], expectedDir.x, 1e-4f);
+    EXPECT_NEAR(lit[1], expectedDir.y, 1e-4f);
+    EXPECT_NEAR(lit[2], expectedDir.z, 1e-4f);
+    EXPECT_GT(lit[4], lit[5]);
+    EXPECT_GT(lit[5], lit[6]);
+    EXPECT_GT(lit[10], lit[8]);
+
+    // Zero scene sun scale yields moonless/ambient-only lighting without inventing a fake sun.
+    s.SceneSunScale = 0.0f;
+    const auto moonless = BuildLightBlock(s);
+    EXPECT_FLOAT_EQ(moonless[4], 0.0f);
+    EXPECT_FLOAT_EQ(moonless[5], 0.0f);
+    EXPECT_FLOAT_EQ(moonless[6], 0.0f);
+    EXPECT_FLOAT_EQ(moonless[16], 0.0f);
+    EXPECT_GT(moonless[8], 0.0f);
+}
+
 TEST(IntertidalWaves, DeterministicLayoutAndSurges)
 {
     std::array<float, 180> paramsA{};
@@ -207,6 +236,7 @@ TEST(IntertidalSceneSchema, RoundTripsAllFields)
     authored.SeabedDepth = 0.22f;
     authored.ObstaclePadding = 0.04f;
     authored.IncludeFoamOnObstacles = false;
+    authored.UseSceneLighting = false;
     authored.SplitRatio = 0.52f;
     authored.WaterClarity = 1.85f;
     authored.FoamCohesion = 2.1f;
@@ -244,6 +274,7 @@ TEST(IntertidalSceneSchema, RoundTripsAllFields)
     EXPECT_NEAR(restored->SeabedDepth, authored.SeabedDepth, 1e-4f);
     EXPECT_NEAR(restored->ObstaclePadding, authored.ObstaclePadding, 1e-4f);
     EXPECT_EQ(restored->IncludeFoamOnObstacles, authored.IncludeFoamOnObstacles);
+    EXPECT_EQ(restored->UseSceneLighting, authored.UseSceneLighting);
     EXPECT_NEAR(restored->SplitRatio, authored.SplitRatio, 1e-4f);
     EXPECT_NEAR(restored->WaterClarity, authored.WaterClarity, 1e-4f);
     EXPECT_NEAR(restored->FoamCohesion, authored.FoamCohesion, 1e-4f);

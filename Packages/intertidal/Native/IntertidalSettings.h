@@ -61,7 +61,13 @@ struct IntertidalSettings
     float WaterRipples = 1.0f;
     float WaterReflections = 1.0f;
 
-    // Light (degrees, multipliers).
+    // Light (degrees, multipliers, plus optional native Lucia scene sync).
+    bool UseSceneLighting = false;
+    Mathematics::Vector3 SceneSunDirectionZUp{0.0f, 0.625f, 0.780f};
+    Mathematics::Vector3 SceneSunTint{1.0f, 1.0f, 1.0f};
+    float SceneSunScale = 1.0f;
+    Mathematics::Vector3 SceneSkyTint{1.0f, 1.0f, 1.0f};
+    float SceneSkyScale = 1.0f;
     float LightDirectionDeg = -25.8f;
     float LightHeightDeg = 51.3f;
     float LightSun = 1.0f;

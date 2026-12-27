@@ -177,10 +177,46 @@ std::array<float, 16> BuildLookBlock(const IntertidalSettings& settings) noexcep
 
 std::array<float, 20> BuildLightBlock(const IntertidalSettings& settings) noexcept
 {
-    const float heightDeg = settings.LightHeightDeg;
-    const float azimuthRad = settings.LightDirectionDeg * kDegreeToRad;
-    const float heightRad = heightDeg * kDegreeToRad;
-    const float level = std::cos(heightRad);
+    float sunDirX = 0.0f;
+    float sunDirY = 0.0f;
+    float sunDirZ = 0.0f;
+    float heightDeg = settings.LightHeightDeg;
+    float heightRad = heightDeg * kDegreeToRad;
+    float sunGain = settings.LightSun;
+    float skyGain = settings.LightSky;
+    std::array<float, 3> sunTint{1.0f, 1.0f, 1.0f};
+    std::array<float, 3> skyTint{1.0f, 1.0f, 1.0f};
+
+    if (settings.UseSceneLighting)
+    {
+        const Mathematics::Vector3 sunDir =
+            settings.SceneSunDirectionZUp.NormalizeOr({0.0f, 0.625f, 0.780f});
+        sunDirX = sunDir.x;
+        sunDirY = sunDir.y;
+        sunDirZ = sunDir.z;
+        heightRad = std::asin(std::clamp(sunDir.z, -1.0f, 1.0f));
+        heightDeg = heightRad / kDegreeToRad;
+        sunGain = std::max(0.0f, settings.SceneSunScale) * settings.LightSun;
+        skyGain = std::max(0.0f, settings.SceneSkyScale) * settings.LightSky;
+        sunTint = {
+            std::max(0.0f, settings.SceneSunTint.x),
+            std::max(0.0f, settings.SceneSunTint.y),
+            std::max(0.0f, settings.SceneSunTint.z),
+        };
+        skyTint = {
+            std::max(0.0f, settings.SceneSkyTint.x),
+            std::max(0.0f, settings.SceneSkyTint.y),
+            std::max(0.0f, settings.SceneSkyTint.z),
+        };
+    }
+    else
+    {
+        const float azimuthRad = settings.LightDirectionDeg * kDegreeToRad;
+        const float level = std::cos(heightRad);
+        sunDirX = std::sin(azimuthRad) * level;
+        sunDirY = std::cos(azimuthRad) * level;
+        sunDirZ = std::sin(heightRad);
+    }
 
     const float risen = SmoothstepRamp(0.0f, 5.0f, heightDeg);
     const float extraAir = AirMass(heightDeg) - AirMass(kDefaultLightHeightDeg);
@@ -198,21 +234,21 @@ std::array<float, 20> BuildLightBlock(const IntertidalSettings& settings) noexce
     std::array<float, 3> sky{};
     std::array<float, 3> sunInWater{};
     std::array<float, 3> dusk{};
-    const float duskGate = lowSun * SmoothstepRamp(-1.0f, 6.0f, heightDeg) * settings.LightSun;
+    const float duskGate = lowSun * SmoothstepRamp(-1.0f, 6.0f, heightDeg) * sunGain;
 
     for (std::size_t i = 0; i < 3; ++i)
     {
-        const float sunShare = std::exp(-kAirAbsorption[i] * extraAir) * risen * settings.LightSun;
+        const float sunShare = std::exp(-kAirAbsorption[i] * extraAir) * risen * sunGain;
         const float skyShare = (kNightSky[i] + (1.0f - kNightSky[i]) * day) *
-                               (1.0f + lowSun * day * kDuskShift[i]) * settings.LightSky;
-        sun[i] = sunShare * exposure * kSunColor[i];
-        sky[i] = skyShare * exposure;
-        sunInWater[i] = sunShare * exposure * slant;
-        dusk[i] = kDuskGlow[i] * duskGate;
+                               (1.0f + lowSun * day * kDuskShift[i]) * skyGain;
+        sun[i] = sunShare * exposure * kSunColor[i] * sunTint[i];
+        sky[i] = skyShare * exposure * skyTint[i];
+        sunInWater[i] = sunShare * exposure * slant * sunTint[i];
+        dusk[i] = kDuskGlow[i] * duskGate * sunTint[i];
     }
 
     return {
-        std::sin(azimuthRad) * level, std::cos(azimuthRad) * level, std::sin(heightRad), 0.0f,
+        sunDirX, sunDirY, sunDirZ, 0.0f,
         sun[0], sun[1], sun[2], 0.0f,
         sky[0], sky[1], sky[2], 0.0f,
         sunInWater[0], sunInWater[1], sunInWater[2], 0.0f,

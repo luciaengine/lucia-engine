@@ -44,6 +44,7 @@ struct IntertidalWater
     float WaterReflections = 1.0f;
 
     // Light.
+    bool UseSceneLighting = true;
     float LightDirectionDeg = -25.8f;
     float LightHeightDeg = 51.3f;
     float LightSun = 1.0f;
@@ -89,6 +90,7 @@ struct IntertidalWater
         s.WaterClarity = WaterClarity;
         s.WaterRipples = WaterRipples;
         s.WaterReflections = WaterReflections;
+        s.UseSceneLighting = UseSceneLighting;
         s.LightDirectionDeg = LightDirectionDeg;
         s.LightHeightDeg = LightHeightDeg;
         s.LightSun = LightSun;
@@ -125,6 +127,7 @@ struct IntertidalWater
         WaterClarity = s.WaterClarity;
         WaterRipples = s.WaterRipples;
         WaterReflections = s.WaterReflections;
+        UseSceneLighting = s.UseSceneLighting;
         LightDirectionDeg = s.LightDirectionDeg;
         LightHeightDeg = s.LightHeightDeg;
         LightSun = s.LightSun;

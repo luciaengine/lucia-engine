@@ -6,10 +6,15 @@
 #include "IntertidalRockVolume.h"
 
 #include "Components/Name.h"
+#include "Components/Rendering/Light.h"
+#include "Components/Rendering/LightPhotometry.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/SkyEnvironment.h"
+#include "Components/Rendering/SkySunIlluminance.h"
 #include "Components/SceneViewHidden.h"
 #include "Components/Transform.h"
+#include "ECS/Components.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
@@ -307,6 +312,129 @@ IntertidalSceneSdfInput BuildSceneSdfInput(ECS::World& world,
     return out;
 }
 
+void SampleSceneLighting(ECS::World& world,
+                         const Components::Transform& waterXf,
+                         IntertidalSettings& settings)
+{
+    const Mathematics::Quaternion invWaterRot = waterXf.GetRotation().Normalized().Conjugated();
+
+    const ECS::EntityHandle skyEntity = Components::SkySunIlluminance::RenderedSky(world);
+    const Components::SkyEnvironment* sky =
+        skyEntity.IsValid() ? world.GetComponent<Components::SkyEnvironment>(skyEntity) : nullptr;
+
+    ECS::EntityHandle sunEntity{};
+    if (sky)
+        sunEntity = Components::SkySunIlluminance::ResolvedSunLight(world, *sky);
+
+    if (!sunEntity.IsValid())
+    {
+        float bestIntensity = -1.0f;
+        world.Query<ECS::Read<Components::Light>, ECS::Read<Components::Transform>>()
+            .Without<ECS::Disabled>()
+            .Each([&](ECS::EntityHandle entity,
+                      const Components::Light& light,
+                      const Components::Transform& /*xf*/) {
+                if (light.Type != Components::LightType::Directional || !light.CastsLight ||
+                    light.Intensity <= 0.0f)
+                {
+                    return;
+                }
+                float rgb[3]{};
+                float resolved = 0.0f;
+                Components::ResolveLightColorIntensity(light, rgb, resolved);
+                const float lum =
+                    resolved * (0.2126f * rgb[0] + 0.7152f * rgb[1] + 0.0722f * rgb[2]);
+                if (lum > bestIntensity)
+                {
+                    bestIntensity = lum;
+                    sunEntity = entity;
+                }
+            });
+    }
+
+    if (sunEntity.IsValid())
+    {
+        const auto* light = world.GetComponent<Components::Light>(sunEntity);
+        const auto* lightXf = world.GetComponent<Components::Transform>(sunEntity);
+        const auto* worldXf = world.GetComponent<Components::WorldTransform>(sunEntity);
+        if (light && lightXf)
+        {
+            Mathematics::Vector3 forwardW{0.0f, 0.0f, 1.0f};
+            if (worldXf)
+                forwardW = {worldXf->Basis[2][0], worldXf->Basis[2][1], worldXf->Basis[2][2]};
+            else
+                forwardW = lightXf->GetRotation().Normalized().Rotate({0.0f, 0.0f, 1.0f});
+
+            const Mathematics::Vector3 toSunW =
+                Mathematics::Vector3{-forwardW.x, -forwardW.y, -forwardW.z}.NormalizeOr(
+                    {0.0f, 0.78f, -0.625f});
+            settings.SceneSunDirectionZUp =
+                IntertidalCamera::FromLuciaYUp(invWaterRot.Rotate(toSunW)).NormalizeOr(
+                    {0.0f, 0.625f, 0.780f});
+
+            float color[3]{1.0f, 1.0f, 1.0f};
+            float intensity = 0.0f;
+            Components::ResolveLightColorIntensity(*light, color, intensity);
+            const float peak = std::max({color[0], color[1], color[2], 1e-4f});
+            settings.SceneSunTint = {color[0] / peak, color[1] / peak, color[2] / peak};
+
+            const float rawScale = (light->IntensityUnit == Components::LightUnit::Lux)
+                                       ? (intensity / 70000.0f)
+                                       : intensity;
+            settings.SceneSunScale =
+                light->CastsLight ? std::clamp(rawScale * peak, 0.0f, 3.0f) : 0.0f;
+        }
+        else
+        {
+            settings.SceneSunScale = 0.0f;
+        }
+    }
+    else
+    {
+        settings.SceneSunScale = 0.0f;
+    }
+
+    if (sky)
+    {
+        settings.SceneSkyScale = std::clamp(sky->IblIntensity, 0.0f, 2.5f);
+        if (sky->Mode == Components::SkyMode::Gradient)
+        {
+            const float r = (0.45f * sky->GradientSkyTopColor.r + 0.55f * sky->GradientSkyHorizonColor.r) *
+                            sky->AmbientTintSky.r;
+            const float g = (0.45f * sky->GradientSkyTopColor.g + 0.55f * sky->GradientSkyHorizonColor.g) *
+                            sky->AmbientTintSky.g;
+            const float b = (0.45f * sky->GradientSkyTopColor.b + 0.55f * sky->GradientSkyHorizonColor.b) *
+                            sky->AmbientTintSky.b;
+            const float mean = (r + g + b) / 3.0f;
+            if (mean > 1e-4f)
+            {
+                settings.SceneSkyTint = {
+                    std::clamp(r / mean, 0.25f, 2.0f),
+                    std::clamp(g / mean, 0.25f, 2.0f),
+                    std::clamp(b / mean, 0.25f, 2.0f),
+                };
+            }
+            else
+            {
+                settings.SceneSkyTint = {1.0f, 1.0f, 1.0f};
+            }
+        }
+        else
+        {
+            settings.SceneSkyTint = {
+                std::max(0.0f, sky->AmbientTintSky.r),
+                std::max(0.0f, sky->AmbientTintSky.g),
+                std::max(0.0f, sky->AmbientTintSky.b),
+            };
+        }
+    }
+    else
+    {
+        settings.SceneSkyTint = {1.0f, 1.0f, 1.0f};
+        settings.SceneSkyScale = 1.0f;
+    }
+}
+
 } // namespace
 
 IntertidalSystem::IntertidalSystem(Engine::Renderer::RenderServices* renderServices)
@@ -409,13 +537,23 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
                 if (comp.Mode == IntertidalMode::SceneIntersection)
                     slot.Session->UpdateSceneObstacles(sdfInput, &changeErr);
 
+                IntertidalSettings settings = comp.ToSettings();
+                if (comp.UseSceneLighting)
+                {
+                    SampleSceneLighting(world, transform, settings);
+                    slot.Session->SetDayCycle(false);
+                }
+                else
+                {
+                    slot.Session->SetDayCycle(comp.DayCycle);
+                }
+
                 slot.Session->SetViewMode(comp.ViewMode);
                 slot.Session->SetSplit(comp.SplitRatio);
                 slot.Session->SetPaused(comp.Paused);
                 slot.Session->SetPlaybackSpeed(comp.PlaybackSpeed);
                 slot.Session->SetResolutionScale(comp.ResolutionScale > 0.0f ? comp.ResolutionScale : 1.0f);
-                slot.Session->SetDayCycle(comp.DayCycle);
-                slot.Session->SetSettings(comp.ToSettings());
+                slot.Session->SetSettings(settings);
 
                 if (comp.RestartRequestNonce != slot.SeenRestartNonce)
                 {
