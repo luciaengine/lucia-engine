@@ -10,9 +10,11 @@
 #include "Ocean/OceanRenderFeature.h"
 #include "TerrainECS/TerrainRenderFeature.h"
 
-#include <nlohmann/json.hpp>
-
+#include <algorithm>
+#include <cmath>
 #include <utility>
+
+#include <nlohmann/json.hpp>
 
 namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 {
@@ -47,7 +49,54 @@ void PathTracingNode::Declare(RenderPipelineInstance& /*instance*/, const Pipeli
 
 namespace
 {
-PathTracingOutdoorDesc ResolveOutdoor(RenderServices& services)
+void ResolveOceanWaves(ViewDeclare& view, Ocean::OceanRenderFeature& ocean, const Ocean::OceanParamsGPU& params,
+                       PathTracingOutdoorDesc& outdoor)
+{
+    static_assert(Ocean::kMaxGerstnerWaves == 16 && Ocean::kMaxOceanLodCascades == 7);
+    outdoor.CameraSubmerged = ocean.GetSubmergedDepthForView(view.View.id) > 0.0f;
+    auto& waves = outdoor.Waves;
+    const auto* device = view.Services.GetDevice();
+    // The extracted cascade count also selects the surface on the first frame of FFT initialization.
+    if (!params.FFTCascadeCount || !device || !ocean.IsFFTReadyForFrame(device->GetFrameIndex()))
+    {
+        waves.Counts[0] = std::min(params.GerstnerWaveCount, Ocean::kMaxGerstnerWaves);
+        float bound = 0.0f;
+        for (uint32_t i = 0; i < waves.Counts[0]; ++i)
+        {
+            const auto& wave = params.Waves[i];
+            waves.Waves[2 * i] =
+                Mathematics::Vector4(wave.DirectionX, wave.DirectionZ, wave.Amplitude, wave.Wavelength);
+            waves.Waves[2 * i + 1] = Mathematics::Vector4(wave.Steepness, wave.Speed, wave.SectorPhase, 0.0f);
+            bound += std::abs(wave.Amplitude);
+        }
+        waves.Shape = Mathematics::Vector4(bound, 1.0f, bound, params.ChoppyScale);
+        return;
+    }
+
+    if (params.Weight <= 0.0f || params.MaxVerticalDisplacement <= 0.0f)
+        return;
+    auto& fft = ocean.GetFFT();
+    outdoor.Displacement = fft.ImportDisplacementRG(view.Frame);
+    outdoor.DisplacementSampler = fft.GetSampler();
+    if (!outdoor.Displacement.IsValid() || !outdoor.DisplacementSampler.IsValid())
+        return;
+    waves.Counts[1] = std::min(params.FFTCascadeCount, fft.GetCascadeCount());
+    waves.Shape = Mathematics::Vector4(params.MaxVerticalDisplacement, params.Weight,
+                                       params.MaxHorizontalDisplacement, params.ChoppyScale);
+    if (!ocean.IsCombineReadyForFrame(device->GetFrameIndex()))
+        return;
+    auto& combine = ocean.GetCombineSim();
+    outdoor.Combined = combine.ImportRG(view.Frame);
+    outdoor.CombinedSampler = combine.GetSampler();
+    if (!outdoor.Combined.IsValid() || !outdoor.CombinedSampler.IsValid())
+        return;
+    const auto layout = combine.LayoutInAnchor(Ocean::OceanAnchor{});
+    waves.Counts[2] = std::min(layout.LodCount, Ocean::kMaxOceanLodCascades);
+    for (uint32_t i = 0; i < waves.Counts[2]; ++i)
+        waves.Layers[i] = layout.CascadeOriginScale[i];
+}
+
+PathTracingOutdoorDesc ResolveOutdoor(RenderServices& services, ViewDeclare* view = nullptr)
 {
     PathTracingOutdoorDesc outdoorDesc{};
     if (const auto* terrainFeat = services.GetFeature<TerrainECS::TerrainRenderFeature>())
@@ -75,7 +124,7 @@ PathTracingOutdoorDesc ResolveOutdoor(RenderServices& services)
             }
         }
     }
-    if (const auto* oceanFeat = services.GetFeature<Ocean::OceanRenderFeature>();
+    if (auto* oceanFeat = services.GetFeature<Ocean::OceanRenderFeature>();
         oceanFeat && oceanFeat->HasOcean())
     {
         const Ocean::OceanParamsGPU op = oceanFeat->GetParams();
@@ -89,7 +138,10 @@ PathTracingOutdoorDesc ResolveOutdoor(RenderServices& services)
         const float meanDens = (op.DepthFogDensity.x + op.DepthFogDensity.y + op.DepthFogDensity.z) / 3.0f;
         outdoorDesc.WaterAbsorption = std::max(0.05f, meanDens * 0.35f);
         outdoorDesc.WaterTime = op.Time;
-        outdoorDesc.WaterWaveAmplitude = std::clamp(0.05f * op.ChoppyScale, 0.01f, 0.25f);
+        // A flat ocean has no terrain-water ripple normal.
+        outdoorDesc.WaterWaveAmplitude = 0.0f;
+        if (view)
+            ResolveOceanWaves(*view, *oceanFeat, op, outdoorDesc);
     }
     else if (const auto* cbtFeat = services.GetFeature<CBTTerrainECS::CBTRenderFeature>())
     {
@@ -127,13 +179,21 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
 
     const ResolvedPathTracingSettings& pt = d.Services.GetWorldPathTracingSettings(d.View.worldId);
     PathTracingService* ptService = d.Services.GetPathTracingService();
-    if (!pt.Enabled || !ptService || !ptService->CanDeclarePass())
+    if (!pt.Enabled || !ptService)
     {
-        if (pt.Enabled && ptService && d.Services.GetDevice() &&
+        d.PublishTexture(m_OutputKey, source);
+        return;
+    }
+
+    // A view containing only procedural geometry has no mesh instances in its TLAS.
+    const auto outdoorDesc = ResolveOutdoor(d.Services, &d);
+    if (!ptService->CanDeclarePass(outdoorDesc))
+    {
+        if (d.Services.GetDevice() &&
             d.Services.GetDevice()->BuildsPipelineRequestsOffCallingThread() &&
             d.Services.Views().FindCameraData(d.View.cameraId))
         {
-            ptService->RequestPipelinesAhead(pt, ResolveOutdoor(d.Services), UsesHeightFog(d.Services, d.View));
+            ptService->RequestPipelinesAhead(pt, outdoorDesc, UsesHeightFog(d.Services, d.View));
         }
         d.PublishTexture(m_OutputKey, source);
         return;
@@ -158,7 +218,6 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
         ? d.ResolveBuffer(Names::Res::HeightFogParams) : PipelineBufferBindingRG{};
     const RenderGraph::RGTexture skyBackdrop = d.ResolveTexture(Names::Res::SkyBackdrop);
 
-    const auto outdoorDesc = ResolveOutdoor(d.Services);
     RenderGraph::RGTexture reactiveMask{};
     const RenderGraph::RGTexture produced = ptService->DeclareViewPass(
         d.Services, d.Frame, d.View.id, d.View.worldId, source, output, exposure, *cam, pt,

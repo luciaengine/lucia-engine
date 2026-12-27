@@ -84,6 +84,7 @@ void main()
         bool sampleTookPrimarySpec = false;
 
         bool hasPrimaryOpaque = false;
+        bool primaryIsWater = false;
         bool needNextBounce = false;
         bool inWaterMedium = false;
         GE_HitSurface primaryHs;
@@ -178,7 +179,6 @@ void main()
             }
             else
             {
-                bool primaryIsWater = false;
                 bool primaryHit = PtTraceClosestHit(ro, rd, primaryTMin, primaryTMax, primaryHs, primaryIsWater);
                 if (!primaryHit && (primaryTMin > 0.003 || primaryTMax < 9999.0))
                     primaryHit = PtTraceClosestHit(ro, rd, 0.002, 10000.0, primaryHs, primaryIsWater);
@@ -200,8 +200,6 @@ void main()
                 else
                 {
                     PtPreparePrimarySampling(primaryHs);
-                    if (primaryIsWater)
-                        inWaterMedium = (rd.y < 0.0);
                     PtIntegrateSegment(ro, rd, primaryHs.HitT, pxIdx, true, false,
                                        throughput, sampleDiff, sampleSpec);
                     if (!(primaryIsWater && PtSegmentLighting()) && !primaryHs.FrontFace && primaryHs.TransWeight > 0.01 && primaryHs.AttenDist > 1e-4)
@@ -466,6 +464,8 @@ void main()
             needNextBounce = (effectiveMaxBounces > 1u) && SampleNextBounceCoordWithDiffPdf(
                 primaryHs, 0u, p, s, seed, ro, rd, throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
                 sampleDiff, sampleSpec, unusedQueue, b0PureDiffPdf);
+            if (needNextBounce && primaryIsWater)
+                inWaterMedium = PtLeavesHitInWater(primaryHs.FrontFace, primaryHs.GeomN, rd);
             vec3 b0Dir = rd;
 
             vec3 b0AfterTp = throughput;
@@ -527,10 +527,6 @@ void main()
                     vec3 sigmaA = -log(attenC) / attenD;
                     throughput *= exp(-sigmaA * (inWaterMedium ? hs.HitT : min(hs.HitT, hs.AbsorptionLimit)));
                 }
-                if (bIsWater)
-                    inWaterMedium = (dot(rd, hs.GeomN) < 0.0) ? !inWaterMedium : inWaterMedium;
-                else if (hs.TransWeight <= 0.01)
-                    inWaterMedium = false;
 
                 if (bounce == 1u)
                 {
@@ -619,6 +615,8 @@ void main()
                 needNextBounce = SampleNextBounce(
                     hs, bounce, seed, ro, rd, throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness, sampleTookPrimarySpec,
                     sampleDiff, sampleSpec);
+                if (needNextBounce && bIsWater)
+                    inWaterMedium = PtLeavesHitInWater(hs.FrontFace, hs.GeomN, rd);
                 if (needNextBounce && PtUseRoulette(bounce, gIsGlass))
                 {
                     float pRR = PtRouletteSurvival(bounce, throughput);

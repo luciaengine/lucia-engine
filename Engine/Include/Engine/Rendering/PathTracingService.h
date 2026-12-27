@@ -52,6 +52,16 @@ struct PathTracingDeformInputs
     const WeatherWindGPU* WeatherWind = nullptr;
 };
 
+// World-space inputs shared by primary and secondary rays. The texture references belong to
+// this graph frame. Flat terrain water leaves the wave counts at zero.
+struct PathTracingWaveParams
+{
+    Mathematics::Vector4 Shape{}; // vertical limit, weight, horizontal limit, choppiness
+    std::array<uint32_t, 4> Counts{}; // analytic waves, FFT slices, combined levels, reserved
+    std::array<Mathematics::Vector4, 32> Waves{}; // two vectors per Gerstner wave
+    std::array<Mathematics::Vector4, 7> Layers{};
+};
+
 // Outdoor terrain + water configuration passed into PathTracingService per view.
 struct PathTracingOutdoorDesc
 {
@@ -79,6 +89,12 @@ struct PathTracingOutdoorDesc
     float WaterWaveAmplitude = 0.06f;
     float WaterWaveFreq = 0.35f;
     float WaterFoamStrength = 0.15f;
+    bool CameraSubmerged = false;
+    PathTracingWaveParams Waves{};
+    Rendering::RenderGraph::RGTexture Displacement{};
+    Rendering::RenderGraph::RGTexture Combined{};
+    Rendering::SamplerHandle DisplacementSampler{};
+    Rendering::SamplerHandle CombinedSampler{};
 };
 
 // Native Lucia hardware ray-traced path tracer + edge-avoiding A-Trous denoiser.
@@ -111,7 +127,7 @@ class PathTracingService
     void OnDeviceRebuilt();
     void ResetAccumulation();
 
-    bool CanDeclarePass() const;
+    bool CanDeclarePass(const PathTracingOutdoorDesc& outdoor = {}) const;
     bool ReplacesOpaqueColor(const Rendering::RenderGraph::RGFrame& frame, uint32_t viewId) const;
     void RequestPipelinesAhead(const ResolvedPathTracingSettings& settings,
                                const PathTracingOutdoorDesc& outdoor = {}, bool hasHeightFog = false);
@@ -217,7 +233,7 @@ class PathTracingService
     struct alignas(16) EmissiveTriGPU
     {
         float V0AndArea[4]{};      // xyz = v0WS, w = triangle world area
-        float E1AndPad[4]{};       // xyz = v1WS - v0WS, w = 0
+        float E1AndPad[4]{};       // xyz = v1WS - v0WS, w = editor hidden
         float E2AndPad[4]{};       // xyz = v2WS - v0WS, w = 0
         float EmissiveAndCdf[4]{}; // rgb = scene-linear radiance, w = cumulative CDF
     };
@@ -368,7 +384,6 @@ class PathTracingService
     size_t m_ActiveInstanceBytes = 0;
     bool m_HasOutdoorOverride = false;
     PathTracingOutdoorDesc m_OutdoorOverride{};
-    bool m_OutdoorActive = false;
     Rendering::BufferHandle m_EnvCdfBuf{};
     size_t m_EnvCdfBytes = 0;
     Rendering::BufferHandle m_RadianceCacheBuf{};

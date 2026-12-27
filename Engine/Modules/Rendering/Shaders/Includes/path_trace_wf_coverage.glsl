@@ -66,9 +66,9 @@ uint WfCoverageMask(bool edge, float signedMid)
 #ifdef GE_PT_WF_RESOLVE
         float mid = s_EdgeMid[index];
         float limit = abs(mid) - length(origin - uCameraPos.xyz);
-        bool covered = TraceShadowRay(origin, dir, limit) == (mid < 0.0);
+        bool covered = PtTraceVisibility(origin, dir, limit, PtColorMask()) == (mid < 0.0);
 #else
-        bool covered = TraceShadowRay(origin, dir, 10000.0);
+        bool covered = PtTraceVisibility(origin, dir, 10000.0, PtColorMask());
 #endif
         if (covered)
             bits |= 1u << roundIndex;

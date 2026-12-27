@@ -1,6 +1,6 @@
 // Outdoor world intersection helpers for native hardware path tracing:
 // - CBT heightfield terrain raymarch + binary refinement + bindless height/normal/color sampling
-// - Ocean surface plane intersection + multi-octave Gerstner micro-normal perturbation
+// - Displaced ocean intersection and normals from the same world-space height field
 // Requires PathTraceParams outdoor uniforms (uTerrainBoundsXZ, uTerrainHeightRange,
 // uTerrainTextures, uWaterPlane, uWaterScatter, uWaterWaveParams) and bindless_textures.glsl.
 #ifndef GE_PATH_TRACE_OUTDOOR_GLSL
@@ -45,7 +45,7 @@ vec3 PtSampleTerrainNormal(vec2 xz)
     float hR = PtSampleTerrainWorldY(xz + vec2(epsXZ.x, 0.0));
     float hD = PtSampleTerrainWorldY(xz - vec2(0.0, epsXZ.y));
     float hU = PtSampleTerrainWorldY(xz + vec2(0.0, epsXZ.y));
-    return normalize(vec3(hL - hR, 2.0 * min(epsXZ.x, epsXZ.y), hD - hU));
+    return normalize(vec3((hL - hR) / (2.0 * epsXZ.x), 1.0, (hD - hU) / (2.0 * epsXZ.y)));
 }
 
 vec3 PtSampleTerrainAlbedo(vec2 xz, vec3 n, float worldY)
@@ -129,33 +129,164 @@ bool PtIntersectTerrainHeightfield(vec3 ro, vec3 rd, float tMin, float tMax,
     return false;
 }
 
+layout(set = 0, binding = 37) uniform sampler2DArray uPtDisplacement;
+layout(set = 0, binding = 38) uniform sampler2DArray uPtCombined;
+
+vec3 PtWaveDisplacement(vec2 p)
+{
+    vec3 d = vec3(0.0);
+    if (uWaveCounts.y == 0u)
+    {
+        for (uint i = 0u; i < uWaveCounts.x; ++i)
+        {
+            vec4 w = uWaves[2u * i];
+            vec4 motion = uWaves[2u * i + 1u];
+            vec2 dir = w.xy / max(length(w.xy), 1e-4);
+            float k = 6.2831853 / max(w.w, 1e-3);
+            float phase = k * dot(dir, p) + uWaterWaveParams.x * sqrt(9.81 * k) * motion.y + motion.z;
+            d.xz += dir * (motion.x * uWaveShape.w * w.z * cos(phase));
+            d.y += w.z * sin(phase);
+        }
+        return d;
+    }
+
+    // Prefer the same camera-centered cascade as the raster surface. At its edge blend
+    // into the next level, then into the periodic FFT outside the last level.
+    float remaining = 1.0;
+    for (uint i = 0u; i < uWaveCounts.z; ++i)
+    {
+        vec4 layer = uWaveLayers[i];
+        vec2 uv = (p - layer.xy) / (layer.z * float(textureSize(uPtCombined, 0).x));
+        float edge = min(min(uv.x, uv.y), min(1.0 - uv.x, 1.0 - uv.y));
+        if (edge <= 0.04)
+            continue;
+        float weight = smoothstep(0.04, 0.20, edge);
+        d += remaining * weight * textureLod(uPtCombined, vec3(uv, float(i)), 0.0).xyz;
+        remaining *= 1.0 - weight;
+        if (remaining < 0.001)
+            break;
+    }
+    if (remaining >= 0.001)
+    {
+        for (uint i = 0u; i < uWaveCounts.y; ++i)
+        {
+            float period = 0.5 * float(1u << i);
+            d += remaining * textureLod(uPtDisplacement, vec3(p / period, float(i)), 0.0).xyz;
+        }
+    }
+    vec3 limit = uWaveShape.zxz;
+    return clamp(d * uWaveShape.y, -limit, limit);
+}
+
+float PtWaterHeight(vec2 p)
+{
+    if (uWaveShape.x <= 0.0)
+        return uWaterPlane.x;
+    // Invert the horizontal displacement before reading the crest height.
+    vec2 source = p;
+    for (int i = 0; i < 2; ++i)
+        source = p - PtWaveDisplacement(source).xz;
+    return uWaterPlane.x + PtWaveDisplacement(source).y;
+}
+
+float PtWaterDistance(vec3 p)
+{
+    float dy = p.y - uWaterPlane.x;
+    return abs(dy) > uWaveShape.x ? dy : p.y - PtWaterHeight(p.xz);
+}
+
+// The hit normal points toward the incoming side. Reflection stays in that medium,
+// including total internal reflection beneath a crest.
+bool PtLeavesHitInWater(bool frontFace, vec3 orientedNormal, vec3 outgoing)
+{
+    return frontFace == (dot(outgoing, orientedNormal) < 0.0);
+}
+
 bool PtIntersectOceanWater(vec3 ro, vec3 rd, float tMin, float tMax,
                            out float outT, out vec3 outN)
 {
     outT = tMax;
     outN = vec3(0.0, 1.0, 0.0);
-    if (uWaterPlane.w <= 0.5 || abs(rd.y) < 1e-5)
+    if (uWaterPlane.w <= 0.5)
+        return false;
+    float bound = uWaveShape.x;
+    if (bound <= 0.0)
+    {
+        if (abs(rd.y) < 1e-5)
+            return false;
+        // Terrain water keeps its flat intersection and procedural shading normal.
+        float tW = (uWaterPlane.x - ro.y) / rd.y;
+        if (tW <= tMin || tW >= tMax)
+            return false;
+
+        vec3 hitP = ro + rd * tW;
+        float time = uWaterWaveParams.x;
+        float amp = max(0.0, uWaterWaveParams.y);
+        float freq = max(0.01, uWaterWaveParams.z);
+
+        float ph1 = hitP.x * freq + time * 1.15;
+        float ph2 = hitP.z * (freq * 1.37) - time * 0.85;
+        float ph3 = (hitP.x + hitP.z) * (freq * 1.73) + time * 1.45;
+        float dHdx = amp * (freq * cos(ph1) + 0.35 * (freq * 1.73) * cos(ph3));
+        float dHdz = amp * (-0.55 * (freq * 1.37) * sin(ph2) + 0.35 * (freq * 1.73) * cos(ph3));
+        vec3 geomN = (rd.y < 0.0) ? vec3(0.0, 1.0, 0.0) : vec3(0.0, -1.0, 0.0);
+        vec3 waveN = normalize(vec3(-dHdx, (rd.y < 0.0) ? 1.0 : -1.0, -dHdz));
+        outN = normalize(mix(geomN, waveN, 0.85));
+        outT = tW;
+        return true;
+    }
+
+    float start = tMin, end = tMax;
+    if (abs(rd.y) > 1e-7)
+    {
+        vec2 slab = (vec2(-bound, bound) + (uWaterPlane.x - ro.y)) / rd.y;
+        start = max(start, min(slab.x, slab.y));
+        end = min(end, max(slab.x, slab.y));
+    }
+    else if (abs(ro.y - uWaterPlane.x) > bound)
+        return false;
+    if (start >= end)
         return false;
 
-    float tW = (uWaterPlane.x - ro.y) / rd.y;
-    if (tW <= tMin || tW >= tMax)
-        return false;
-
-    vec3 hitP = ro + rd * tW;
-    float time = uWaterWaveParams.x;
-    float amp = max(0.0, uWaterWaveParams.y);
-    float freq = max(0.01, uWaterWaveParams.z);
-
-    float ph1 = hitP.x * freq + time * 1.15;
-    float ph2 = hitP.z * (freq * 1.37) - time * 0.85;
-    float ph3 = (hitP.x + hitP.z) * (freq * 1.73) + time * 1.45;
-    float dHdx = amp * (freq * cos(ph1) + 0.35 * (freq * 1.73) * cos(ph3));
-    float dHdz = amp * (-0.55 * (freq * 1.37) * sin(ph2) + 0.35 * (freq * 1.73) * cos(ph3));
-    vec3 geomN = (rd.y < 0.0) ? vec3(0.0, 1.0, 0.0) : vec3(0.0, -1.0, 0.0);
-    vec3 waveN = normalize(vec3(-dHdx, (rd.y < 0.0) ? 1.0 : -1.0, -dHdz));
-    outN = normalize(mix(geomN, waveN, 0.85));
-    outT = tW;
-    return true;
+    // Bracket the first sign change in either direction, including grazing rays that
+    // never meet the mean plane. Concentrate samples near the origin on long rays.
+    float lo = start;
+    float prev = PtWaterDistance(ro + rd * lo);
+    float span = end - start;
+    int steps = int(clamp(ceil(span * length(rd.xz) * 4.0), 1.0, 48.0));
+    for (int i = 1; i <= steps; ++i)
+    {
+        float f = float(i) / float(steps);
+        float hi = start + span * (span > 12.0 ? f * f * f : f);
+        float next = PtWaterDistance(ro + rd * hi);
+        if (prev == 0.0 || next == 0.0 || (prev < 0.0) != (next < 0.0))
+        {
+            if (prev == 0.0)
+                hi = lo;
+            else if (next == 0.0)
+                lo = hi;
+            for (int j = 0; j < 20 && hi - lo > 0.0002; ++j)
+            {
+                float mid = 0.5 * (lo + hi);
+                if ((PtWaterDistance(ro + rd * mid) < 0.0) == (prev < 0.0))
+                    lo = mid;
+                else
+                    hi = mid;
+            }
+            outT = (lo + hi) * 0.5;
+            if (outT <= tMin || outT >= tMax)
+                return false;
+            vec2 p = ro.xz + rd.xz * outT;
+            float h = clamp(outT * 0.0002, 0.015, 0.25);
+            vec2 dx = vec2(h, 0.0);
+            outN = normalize(vec3(PtWaterHeight(p - dx) - PtWaterHeight(p + dx), 2.0 * h,
+                                  PtWaterHeight(p - dx.yx) - PtWaterHeight(p + dx.yx)));
+            return true;
+        }
+        lo = hi;
+        prev = next;
+    }
+    return false;
 }
 
 bool PtOccludedByOutdoor(vec3 ro, vec3 rd, float maxDist)
