@@ -81,6 +81,16 @@ const IntertidalQualitySpec& GetQualitySpec(IntertidalQuality quality) noexcept
     return kQualitySpecs[std::min(idx, kQualitySpecs.size() - 1u)];
 }
 
+const char* ModeName(IntertidalMode mode) noexcept
+{
+    switch (mode)
+    {
+    case IntertidalMode::SceneIntersection: return "Scene Intersection";
+    case IntertidalMode::BasaltCove: return "Basalt Cove";
+    }
+    return "Scene Intersection";
+}
+
 const char* SolverName(IntertidalSolver solver) noexcept
 {
     switch (solver)

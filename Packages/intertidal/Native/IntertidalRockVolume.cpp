@@ -19,6 +19,109 @@ constexpr std::uint32_t kSlabSlices = 8u;
 constexpr std::array<std::int32_t, 6> kJumps{16, 8, 4, 2, 1, 1};
 constexpr float kShapeShare = 0.8f;
 
+const char* kSceneSdfBakeWgsl = R"wgsl(
+struct Slab {
+  origin: vec3f,
+  voxel: f32,
+  size: vec3u,
+  firstSlice: u32,
+}
+
+struct SceneCfg {
+  obstacleCount: u32,
+  hasTerrain: u32,
+  seabedZ: f32,
+  obstaclePadding: f32,
+  domainMax: vec3f,
+  pad0: f32,
+}
+
+struct SceneObstacle {
+  centerShape: vec4f,
+  halfExtentsRadius: vec4f,
+  axisX: vec4f,
+  axisY: vec4f,
+  axisZ: vec4f,
+}
+
+@group(0) @binding(0) var<uniform> slab: Slab;
+@group(0) @binding(1) var<uniform> sceneCfg: SceneCfg;
+@group(0) @binding(2) var<storage, read> obstacles: array<SceneObstacle>;
+@group(0) @binding(3) var<storage, read> terrainHeights: array<f32>;
+@group(0) @binding(4) var<storage, read_write> packed: array<u32>;
+
+fn sample_terrain(xy: vec2f) -> f32 {
+  let uv = clamp(xy / max(sceneCfg.domainMax.xy, vec2f(1e-4)), vec2f(0.0), vec2f(1.0));
+  let gridPos = uv * 63.0;
+  let i0 = vec2u(floor(gridPos));
+  let i1 = min(i0 + vec2u(1u, 1u), vec2u(63u, 63u));
+  let f = fract(gridPos);
+  let h00 = terrainHeights[i0.y * 64u + i0.x];
+  let h10 = terrainHeights[i0.y * 64u + i1.x];
+  let h01 = terrainHeights[i1.y * 64u + i0.x];
+  let h11 = terrainHeights[i1.y * 64u + i1.x];
+  return mix(mix(h00, h10, f.x), mix(h01, h11, f.x), f.y);
+}
+
+fn obstacle_sdf(p: vec3f, ob: SceneObstacle) -> f32 {
+  let rel = p - ob.centerShape.xyz;
+  let q = vec3f(dot(rel, ob.axisX.xyz), dot(rel, ob.axisY.xyz), dot(rel, ob.axisZ.xyz));
+  let he = max(ob.halfExtentsRadius.xyz, vec3f(0.01));
+  let shape = i32(round(ob.centerShape.w));
+  if (shape == 1) {
+    let k0 = length(q / he);
+    if (k0 < 1e-4) {
+      return -min(he.x, min(he.y, he.z));
+    }
+    let k1 = length(q / (he * he));
+    return k0 * (k0 - 1.0) / max(k1, 1e-5);
+  }
+  if (shape == 2) {
+    let r = max(he.x, he.y);
+    let d2 = vec2f(length(q.xy) - r, abs(q.z) - he.z);
+    return min(max(d2.x, d2.y), 0.0) + length(max(d2, vec2f(0.0)));
+  }
+  if (shape == 3) {
+    let r = max(he.x, he.y);
+    let halfCyl = max(he.z - r, 0.0);
+    let qz = clamp(q.z, -halfCyl, halfCyl);
+    return length(vec3f(q.x, q.y, q.z - qz)) - r;
+  }
+  let b = abs(q) - he;
+  return length(max(b, vec3f(0.0))) + min(max(b.x, max(b.y, b.z)), 0.0) - ob.halfExtentsRadius.w;
+}
+
+fn eval_scene_sdf(p: vec3f) -> f32 {
+  var d = p.z - sceneCfg.seabedZ;
+  if (sceneCfg.hasTerrain != 0u) {
+    let terrainH = sample_terrain(p.xy);
+    d = min(d, p.z - terrainH);
+  }
+  for (var i = 0u; i < sceneCfg.obstacleCount; i = i + 1u) {
+    d = min(d, obstacle_sdf(p, obstacles[i]) - sceneCfg.obstaclePadding);
+  }
+  return d;
+}
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let x0 = gid.x * 2u;
+  if (x0 >= slab.size.x || gid.y >= slab.size.y || gid.z >= 8u) {
+    return;
+  }
+  let zIdx = gid.z + slab.firstSlice;
+  if (zIdx >= slab.size.z) {
+    return;
+  }
+  let p0 = slab.origin + (vec3f(f32(x0), f32(gid.y), f32(zIdx)) + 0.5) * slab.voxel;
+  let p1 = slab.origin + (vec3f(f32(min(x0 + 1u, slab.size.x - 1u)), f32(gid.y), f32(zIdx)) + 0.5) * slab.voxel;
+  let d0 = eval_scene_sdf(p0);
+  let d1 = eval_scene_sdf(p1);
+  let outIndex = (gid.z * slab.size.y + gid.y) * slab.size.x + x0;
+  packed[outIndex / 2u] = pack2x16float(vec2f(d0, d1));
+}
+)wgsl";
+
 } // namespace
 
 IntertidalRockVolume::IntertidalRockVolume(IntertidalGpu& gpu)
@@ -44,15 +147,17 @@ bool IntertidalRockVolume::Compile(std::string* outError)
     m_SettleKernel = m_Gpu.CompileCompute(shape, "settle", {}, outError);
     m_SpreadKernel = m_Gpu.CompileCompute(clearance, "spread", {}, outError);
     m_LimitKernel = m_Gpu.CompileCompute(clearance, "limit", {}, outError);
+    m_SceneSdfKernel = m_Gpu.CompileComputeFromSource("scene_sdf_bake", kSceneSdfBakeWgsl, "main", {}, outError);
 
-    m_Compiled = m_SeedKernel && m_FieldKernel && m_SettleKernel && m_SpreadKernel && m_LimitKernel;
+    m_Compiled = m_SeedKernel && m_FieldKernel && m_SettleKernel && m_SpreadKernel &&
+                 m_LimitKernel && m_SceneSdfKernel;
     return m_Compiled;
 }
 
 bool IntertidalRockVolume::Bake(float voxel, const std::function<void(float)>& progress,
                                 std::string* outError)
 {
-    if (m_Texture.Handle && std::abs(voxel - m_Voxel) < 1e-6f)
+    if (m_Texture.Handle && !m_SceneBaked && std::abs(voxel - m_Voxel) < 1e-6f)
         return true;
     if (!m_Compiled && !Compile(outError))
         return false;
@@ -218,17 +323,136 @@ bool IntertidalRockVolume::Bake(float voxel, const std::function<void(float)>& p
 
     m_Gpu.DestroyTexture(m_Texture);
     m_Texture = texture;
+    m_TexWidth = width;
+    m_TexHeight = height;
+    m_TexDepth = depth;
     m_Voxel = voxel;
+    m_SceneBaked = false;
     ++m_Version;
     if (progress)
         progress(1.0f);
     return true;
 }
 
+bool IntertidalRockVolume::BakeScene(float voxel, const IntertidalSceneSdfInput& input,
+                                     std::string* outError)
+{
+    if (!m_Compiled && !Compile(outError))
+        return false;
+
+    const auto width = static_cast<std::uint32_t>((std::lround(kRockSize[0] / voxel) + 1l) & ~1l);
+    const auto height = static_cast<std::uint32_t>(std::lround(kRockSize[1] / voxel));
+    const auto depth = static_cast<std::uint32_t>(std::lround(kRockSize[2] / voxel));
+    const std::uint64_t sliceCells = static_cast<std::uint64_t>(width) * height;
+
+    const bool reuse = m_Texture.Handle && m_TexWidth == width && m_TexHeight == height && m_TexDepth == depth;
+    GpuTexture texture = reuse ? m_Texture
+                               : m_Gpu.CreateTexture3D(
+                                     "rock", width, height, depth, WGPUTextureFormat_R16Float,
+                                     WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst |
+                                         WGPUTextureUsage_CopySrc);
+    if (!texture.Handle)
+    {
+        if (outError)
+            *outError = "Failed to allocate 3D scene SDF texture.";
+        return false;
+    }
+
+    GpuBuffer slab = m_Gpu.CreateUniformBuffer("slab", 32u);
+    GpuBuffer cfg = m_Gpu.CreateUniformBuffer("sceneCfg", 32u);
+    const std::uint64_t obsCount = input.Obstacles.size();
+    const std::uint64_t obsBytes = std::max<std::uint64_t>(1u, obsCount) * sizeof(IntertidalSceneObstacle);
+    GpuBuffer obsBuf = m_Gpu.CreateStorageBuffer("obstacles", obsBytes);
+    GpuBuffer terrainBuf = m_Gpu.CreateStorageBuffer(
+        "terrainHeights", static_cast<std::uint64_t>(input.TerrainHeightsZ.size()) * sizeof(float));
+    GpuBuffer packed = m_Gpu.CreateStorageBuffer("slabPacked", sliceCells * kSlabSlices * 2u);
+
+    if (obsCount > 0u)
+    {
+        m_Gpu.WriteBuffer(obsBuf, 0u, input.Obstacles.data(),
+                          obsCount * sizeof(IntertidalSceneObstacle));
+    }
+    m_Gpu.WriteBuffer(terrainBuf, 0u, input.TerrainHeightsZ.data(),
+                      input.TerrainHeightsZ.size() * sizeof(float));
+
+    std::array<std::uint8_t, 32> cfgBytes{};
+    const std::uint32_t cfgInts[2]{static_cast<std::uint32_t>(obsCount), input.HasTerrainHeights ? 1u : 0u};
+    const float cfgFloats[6]{input.SeabedZ, input.ObstaclePadding, 2.076f, 1.74f, 0.876f, 0.0f};
+    std::memcpy(cfgBytes.data(), cfgInts, sizeof(cfgInts));
+    std::memcpy(cfgBytes.data() + 8u, cfgFloats, sizeof(cfgFloats));
+    m_Gpu.WriteBuffer(cfg, 0u, cfgBytes.data(), cfgBytes.size());
+
+    std::array<std::uint8_t, 32> slabBytes{};
+    const float slabFloats[4]{kRockOrigin[0], kRockOrigin[1], kRockOrigin[2], voxel};
+    const std::uint32_t slabInts[4]{width, height, depth, 0u};
+    std::memcpy(slabBytes.data(), slabFloats, sizeof(slabFloats));
+    std::memcpy(slabBytes.data() + 16u, slabInts, sizeof(slabInts));
+
+    GpuResourceMap bindings{
+        {"slab", GpuResourceBinding::FromBuffer(slab)},
+        {"sceneCfg", GpuResourceBinding::FromBuffer(cfg)},
+        {"obstacles", GpuResourceBinding::FromBuffer(obsBuf)},
+        {"terrainHeights", GpuResourceBinding::FromBuffer(terrainBuf)},
+        {"packed", GpuResourceBinding::FromBuffer(packed)},
+    };
+
+    m_Gpu.ForgetBindGroups(*m_SceneSdfKernel);
+    for (std::uint32_t z = 0u; z < depth; z += kSlabSlices)
+    {
+        std::memcpy(slabBytes.data() + 28u, &z, sizeof(z));
+        m_Gpu.WriteBuffer(slab, 0u, slabBytes.data(), slabBytes.size());
+
+        WGPUCommandEncoder enc = m_Gpu.CreateCommandEncoder("SceneSdfBakeSlab");
+        WGPUComputePassDescriptor pd = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
+        WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(enc, &pd);
+        m_Gpu.Run(pass, *m_SceneSdfKernel, bindings, {width / 2u, height, kSlabSlices});
+        wgpuComputePassEncoderEnd(pass);
+        wgpuComputePassEncoderRelease(pass);
+
+        WGPUTexelCopyBufferInfo src = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+        src.buffer = packed.Handle;
+        src.layout.bytesPerRow = width * 2u;
+        src.layout.rowsPerImage = height;
+
+        WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        dst.texture = texture.Handle;
+        dst.origin = {0u, 0u, z};
+
+        WGPUExtent3D copySize{width, height, std::min(kSlabSlices, depth - z)};
+        wgpuCommandEncoderCopyBufferToTexture(enc, &src, &dst, &copySize);
+        m_Gpu.Submit(enc);
+    }
+    m_Gpu.Poll(true);
+
+    m_Gpu.ForgetBindGroups(*m_SceneSdfKernel);
+    m_Gpu.DestroyBuffer(packed);
+    m_Gpu.DestroyBuffer(terrainBuf);
+    m_Gpu.DestroyBuffer(obsBuf);
+    m_Gpu.DestroyBuffer(cfg);
+    m_Gpu.DestroyBuffer(slab);
+
+    if (!reuse)
+    {
+        m_Gpu.DestroyTexture(m_Texture);
+        m_Texture = texture;
+        m_TexWidth = width;
+        m_TexHeight = height;
+        m_TexDepth = depth;
+    }
+    m_Voxel = voxel;
+    m_SceneBaked = true;
+    ++m_Version;
+    return true;
+}
+
 void IntertidalRockVolume::Destroy()
 {
     m_Gpu.DestroyTexture(m_Texture);
+    m_TexWidth = 0u;
+    m_TexHeight = 0u;
+    m_TexDepth = 0u;
     m_Voxel = 0.0f;
+    m_SceneBaked = false;
 }
 
 #endif // GE_INTERTIDAL_HAS_WGPU

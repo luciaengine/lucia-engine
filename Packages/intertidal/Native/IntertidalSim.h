@@ -68,7 +68,8 @@ public:
                                                  const GpuTexture& rockTexture,
                                                  const GpuSampler& linearSampler,
                                                  const IntertidalSettings& settings,
-                                                 std::string* outError);
+                                                 std::string* outError,
+                                                 bool openBasin = false);
 
     void SetWhitewaterKernels(const IntertidalKernelSet* whitewaterKernels) noexcept
     {
@@ -79,6 +80,7 @@ public:
     void UpdateSettings(const IntertidalSettings& settings) noexcept { m_Settings = settings; }
     void SetStir(const IntertidalStirState& stir) noexcept { m_Stir = stir; }
 
+    void ReadRock(const GpuTexture& rockTexture, const GpuSampler& linearSampler);
     void Reset();
     void Step();
     void BuildSurface(WGPUCommandEncoder encoder);
@@ -105,7 +107,9 @@ private:
                   const IntertidalKernelSet* whitewaterKernels,
                   const IntertidalQualitySpec& qualitySpec,
                   IntertidalSolver solver,
-                  const IntertidalSettings& settings);
+                  const IntertidalSettings& settings,
+                  bool openBasin,
+                  std::uint64_t maxStorageBindingBytes);
 
     GpuKernel* FindKernel(const std::string& name) const;
     GpuBuffer& CreateBuffer(const std::string& name, std::uint64_t bytes,
@@ -115,7 +119,6 @@ private:
                              WGPUTextureFormat format, WGPUTextureUsage usage);
     const std::array<GpuBuffer, 2>& GetOrCreateHalfSweeps(float relaxation);
 
-    void ReadRock(const GpuTexture& rockTexture, const GpuSampler& linearSampler);
     void UploadParams();
     void ListAllTiles();
     void WipeGrid(WGPUCommandEncoder encoder);

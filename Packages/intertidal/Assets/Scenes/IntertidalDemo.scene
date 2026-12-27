@@ -1,7 +1,7 @@
 [scene name="IntertidalDemo" version=1]
-; Standalone Intertidal Water demo scene.
+; Standalone Intertidal Water demo scene in Scene Intersection mode.
 ; Independent of Lucia's built-in Ocean and shallow-water systems.
-; Open "Tools -> Intertidal Water" in the Editor for the full interactive studio panel.
+; Select "Intertidal Water" in the Hierarchy to access all controls in the Inspector.
 
 [entity id="e_cam"]
 Camera.enabled = true
@@ -14,8 +14,8 @@ Camera.manualExposureEV = 14.6
 Camera.visibleLayers = all
 Camera.volumeLayers = all
 Name.value = "Main Camera"
-Transform.position = (0, 4.5, -5.0)
-Transform.rotation = (0.35837, 0, 0, 0.93358)
+Transform.position = (0, 4.2, -5.5)
+Transform.rotation = (0.31730, 0, 0, 0.94832)
 Transform.scale = (1, 1, 1)
 
 [entity id="e_sun"]
@@ -56,9 +56,46 @@ IntertidalWater.enabled = true
 IntertidalWater.renderInSceneView = true
 IntertidalWater.paused = false
 IntertidalWater.dayCycle = false
+IntertidalWater.mode = 0
 IntertidalWater.solver = 0
 IntertidalWater.quality = 2
 IntertidalWater.viewMode = 0
 IntertidalWater.splitRatio = 0.36
 IntertidalWater.playbackSpeed = 1.0
 IntertidalWater.resolutionScale = 0.0
+IntertidalWater.boundaryFeather = 0.18
+IntertidalWater.seabedDepth = 0.20
+IntertidalWater.obstaclePadding = 0.0
+IntertidalWater.includeFoamOnObstacles = true
+
+[entity id="e_cliff"]
+Name.value = "Cliff Headland"
+Transform.position = (-2.4, 0.35, 2.1)
+Transform.rotation = (0, 0.21644, 0, 0.97630)
+Transform.scale = (4.6, 2.6, 2.8)
+MeshRenderer.meshPrimitive = Cube
+MeshRenderer.material = [path="Materials/IntertidalBasaltRock.material"]
+
+[entity id="e_seastack"]
+Name.value = "Sea Stack"
+Transform.position = (1.65, 0.25, 0.75)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1.9, 2.2, 1.7)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Materials/IntertidalBasaltRock.material"]
+
+[entity id="e_piling"]
+Name.value = "Pier Piling"
+Transform.position = (-0.35, 0.30, -1.25)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (0.85, 1.1, 0.85)
+MeshRenderer.meshPrimitive = Capsule
+MeshRenderer.material = [path="Materials/IntertidalPierWood.material"]
+
+[entity id="e_ocean_backdrop"]
+Name.value = "Surrounding Ocean Plane"
+Transform.position = (0, -0.75, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (80, 1, 80)
+MeshRenderer.meshPrimitive = Plane
+MeshRenderer.material = [path="Materials/IntertidalOceanBackdrop.material"]

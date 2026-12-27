@@ -456,8 +456,8 @@ void IntertidalRenderFeature::EmitDraws(Engine::Renderer::ForwardEmitContext& co
         if (!MapLuciaCameraToIntertidal(*camera, entry.Position, entry.Rotation, entry.Scale, mapping))
             continue;
 
-        const float scale = (entry.ResolutionScale > 0.0f) ? entry.ResolutionScale : 0.65f;
-        const std::uint32_t maxDim = (scale >= 1.0f) ? 1280u : 896u;
+        const float scale = (entry.ResolutionScale > 0.0f) ? entry.ResolutionScale : 0.75f;
+        const std::uint32_t maxDim = (scale >= 1.0f) ? 1280u : 1152u;
         float rH = std::max(64.0f, baseH * scale);
         float rW = rH * mapping.Aspect;
         if (rW > static_cast<float>(maxDim))

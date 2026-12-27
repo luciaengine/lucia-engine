@@ -1,16 +1,16 @@
 #include "IntertidalInspector.h"
 
 #include "IntertidalComponent.h"
-#include "IntertidalPanel.h"
 
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
-#include "Editor/Registries/EditorPanelRegistry.h"
 #include "EditorChangeNotifications.h"
 #include "InspectorRegistry.h"
+#include "Inspectors/InspectorColorSwatchRow.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
+#include "Platform/SystemMetrics.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Foldout.h"
@@ -18,12 +18,15 @@
 #include "UI/Controls/Toggle.h"
 #include "UndoRedo/UndoRedoService.h"
 
+#include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <functional>
 #include <map>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace GameEngine::IntertidalEditor
 {
@@ -33,6 +36,21 @@ namespace
 using Comp = Components::IntertidalWater;
 using History = Editor::UndoRedoService;
 using Snapshot = History::SnapshotTarget::Snapshot;
+
+std::uint32_t PackSrgbArgb(float r, float g, float b) noexcept
+{
+    auto byte = [](float c) -> std::uint32_t {
+        return static_cast<std::uint32_t>(std::clamp(c, 0.0f, 1.0f) * 255.0f + 0.5f);
+    };
+    return (0xFFu << 24u) | (byte(r) << 16u) | (byte(g) << 8u) | byte(b);
+}
+
+void UnpackSrgbArgb(std::uint32_t argb, float& outR, float& outG, float& outB) noexcept
+{
+    outR = static_cast<float>((argb >> 16u) & 0xFFu) / 255.0f;
+    outG = static_cast<float>((argb >> 8u) & 0xFFu) / 255.0f;
+    outB = static_cast<float>(argb & 0xFFu) / 255.0f;
+}
 
 bool& SectionExpanded(std::string_view key, bool expandedByDefault)
 {
@@ -145,6 +163,62 @@ void ApplyImmediate(const InspectorContext& ctx, const std::string& label,
     edit.Commit();
 }
 
+void ApplyPreviewOrCommit(const InspectorContext& ctx,
+                          const std::shared_ptr<History::InteractiveEdit>& edit,
+                          const std::string& label,
+                          bool commit,
+                          const std::function<void(Comp&)>& mutate)
+{
+    ECS::World* world = ResolveWorld(ctx);
+    if (!world || !ctx.Entity.IsValid() || !world->IsValid(ctx.Entity) || !world->HasComponent<Comp>(ctx.Entity))
+        return;
+
+    auto writeValue = [world, entity = ctx.Entity, mutate]() {
+        if (const Comp* cur = world->GetComponent<Comp>(entity))
+        {
+            Comp next = *cur;
+            mutate(next);
+            world->AddComponentImmediate(entity, next);
+        }
+    };
+
+    if (!ctx.Undo)
+    {
+        writeValue();
+        if (ctx.ChangeNotifications)
+        {
+            ctx.ChangeNotifications->NotifyComponentChange<Comp>(
+                world, ctx.Entity, commit ? Editor::EditChangeKind::Commit : Editor::EditChangeKind::Preview);
+        }
+        return;
+    }
+
+    ComponentEditTarget target{world, ctx.Entity, ctx.ChangeNotifications};
+    if (!*edit)
+    {
+        *edit = ctx.Undo->BeginInteractiveEdit(
+            label,
+            History::SnapshotTarget(target, ComponentEditTarget::Capture,
+                                    ComponentEditTarget::Restore, ComponentEditTarget::Notify));
+    }
+    if (!*edit)
+    {
+        writeValue();
+        ComponentEditTarget::Notify(target, commit ? Editor::EditChangeKind::Commit : Editor::EditChangeKind::Preview);
+        return;
+    }
+    if (commit)
+    {
+        writeValue();
+        edit->Commit();
+        *edit = History::InteractiveEdit{};
+    }
+    else
+    {
+        edit->Preview([writeValue] { writeValue(); });
+    }
+}
+
 void AddToggle(UIElement* parent, const InspectorContext& ctx, const std::string& label,
                bool initial, std::function<void(Comp&, bool)> setter)
 {
@@ -165,54 +239,8 @@ void AddFloatSlider(UIElement* parent, const InspectorContext& ctx, const std::s
 {
     auto edit = std::make_shared<History::InteractiveEdit>();
     auto apply = [ctx, edit, label, setter](float value, bool commit) {
-        ECS::World* world = ResolveWorld(ctx);
-        if (!world || !ctx.Entity.IsValid() || !world->IsValid(ctx.Entity) || !world->HasComponent<Comp>(ctx.Entity))
-            return;
-
-        auto writeValue = [world, entity = ctx.Entity, setter, value]() {
-            if (const Comp* cur = world->GetComponent<Comp>(entity))
-            {
-                Comp next = *cur;
-                setter(next, value);
-                world->AddComponentImmediate(entity, next);
-            }
-        };
-
-        if (!ctx.Undo)
-        {
-            writeValue();
-            if (ctx.ChangeNotifications)
-            {
-                ctx.ChangeNotifications->NotifyComponentChange<Comp>(
-                    world, ctx.Entity, commit ? Editor::EditChangeKind::Commit : Editor::EditChangeKind::Preview);
-            }
-            return;
-        }
-
-        ComponentEditTarget target{world, ctx.Entity, ctx.ChangeNotifications};
-        if (!*edit)
-        {
-            *edit = ctx.Undo->BeginInteractiveEdit(
-                "Change " + label,
-                History::SnapshotTarget(target, ComponentEditTarget::Capture,
-                                        ComponentEditTarget::Restore, ComponentEditTarget::Notify));
-        }
-        if (!*edit)
-        {
-            writeValue();
-            ComponentEditTarget::Notify(target, commit ? Editor::EditChangeKind::Commit : Editor::EditChangeKind::Preview);
-            return;
-        }
-        if (commit)
-        {
-            writeValue();
-            edit->Commit();
-            *edit = History::InteractiveEdit{};
-        }
-        else
-        {
-            edit->Preview([writeValue] { writeValue(); });
-        }
+        ApplyPreviewOrCommit(ctx, edit, "Change " + label, commit,
+                             [setter, value](Comp& c) { setter(c, value); });
     };
 
     const auto row = InspectorDrag::AddFloatSliderRow(
@@ -237,12 +265,148 @@ void AddChoiceDropdown(UIElement* parent, const InspectorContext& ctx, const std
         {
             if (options[i] == val)
             {
-                ApplyImmediate(ctx, "Change " + label, [setter, idx = static_cast<int>(i)](Comp& c) { setter(c, idx); });
+                ApplyImmediate(ctx, "Change " + label,
+                               [setter, idx = static_cast<int>(i)](Comp& c) { setter(c, idx); });
                 break;
             }
         }
     });
     cell->AddChild(std::move(dd));
+}
+
+void AddColorRow(UIElement* parent, const InspectorContext& ctx, const std::string& label,
+                 float curR, float curG, float curB,
+                 float defR, float defG, float defB,
+                 std::function<void(Comp&, float, float, float)> setter)
+{
+    const std::uint32_t initialArgb = PackSrgbArgb(curR, curG, curB);
+    const InspectorUI::ColorSwatchRow row = InspectorUI::AddColorSwatchRow(
+        parent, label, "Click to pick color; double-click label to reset",
+        initialArgb, InspectorUI::FormatColorRgb(curR, curG, curB));
+    if (!row.Swatch || !row.Value)
+        return;
+
+    auto updateUI = [swatchRef = UIElement::MakeWeakRef(row.Swatch),
+                     labelRef = UIElement::MakeWeakRef(row.Value),
+                     ctx](float r, float g, float b) {
+        if (UIElement* swatch = swatchRef.Get())
+            InspectorUI::StyleColorSwatch(swatch, PackSrgbArgb(r, g, b));
+        if (Label* val = labelRef.Get())
+            val->SetText(InspectorUI::FormatColorRgb(r, g, b));
+    };
+
+    auto openPicker = [ctx, label, setter, updateUI, curR, curG, curB](UIEvent& ev) {
+        if (ev.Button != 0 || !ctx.OpenColorPickerWindow)
+            return;
+        ev.Stop();
+
+        ECS::World* world = ResolveWorld(ctx);
+        float openR = curR, openG = curG, openB = curB;
+        if (world && ctx.Entity.IsValid() && world->IsValid(ctx.Entity))
+        {
+            if (const Comp* c = world->GetComponent<Comp>(ctx.Entity))
+            {
+                if (label == "Water Color")
+                {
+                    openR = c->WaterColorR;
+                    openG = c->WaterColorG;
+                    openB = c->WaterColorB;
+                }
+                else
+                {
+                    openR = c->FoamColorR;
+                    openG = c->FoamColorG;
+                    openB = c->FoamColorB;
+                }
+            }
+        }
+        auto edit = std::make_shared<History::InteractiveEdit>();
+        ColorPickerCallbacks callbacks{};
+        callbacks.onValueChanging = [ctx, edit, label, setter, updateUI](std::uint32_t argb, float) {
+            float r = 0.0f, g = 0.0f, b = 0.0f;
+            UnpackSrgbArgb(argb, r, g, b);
+            ApplyPreviewOrCommit(ctx, edit, "Change " + label, false,
+                                 [setter, r, g, b](Comp& c) { setter(c, r, g, b); });
+            updateUI(r, g, b);
+        };
+        callbacks.onApply = [ctx, edit, label, setter, updateUI](std::uint32_t argb, float) {
+            float r = 0.0f, g = 0.0f, b = 0.0f;
+            UnpackSrgbArgb(argb, r, g, b);
+            ApplyPreviewOrCommit(ctx, edit, "Change " + label, true,
+                                 [setter, r, g, b](Comp& c) { setter(c, r, g, b); });
+            updateUI(r, g, b);
+        };
+        callbacks.onCancel = [ctx, edit]() {
+            if (*edit)
+            {
+                edit->Cancel();
+                *edit = History::InteractiveEdit{};
+            }
+        };
+        ctx.OpenColorPickerWindow(PackSrgbArgb(openR, openG, openB), 1.0f, std::move(callbacks));
+    };
+
+    row.Swatch->RegisterEventHandler(kEventMouseDown, openPicker);
+    row.Value->RegisterEventHandler(kEventMouseDown, openPicker);
+
+    if (row.Name)
+    {
+        auto lastClick = std::make_shared<std::chrono::steady_clock::time_point>();
+        row.Name->RegisterEventHandler(
+            kEventMouseDown, [ctx, label, setter, updateUI, defR, defG, defB, lastClick](UIEvent& ev) {
+                if (ev.Button != 0)
+                    return;
+                const auto now = std::chrono::steady_clock::now();
+                const auto elapsed =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(now - *lastClick);
+                if (elapsed > std::chrono::milliseconds::zero() &&
+                    elapsed < Platform::GetDoubleClickInterval())
+                {
+                    ev.Stop();
+                    ApplyImmediate(ctx, "Reset " + label,
+                                   [setter, defR, defG, defB](Comp& c) { setter(c, defR, defG, defB); });
+                    updateUI(defR, defG, defB);
+                    *lastClick = std::chrono::steady_clock::time_point{};
+                }
+                else
+                {
+                    *lastClick = now;
+                }
+            });
+    }
+}
+
+void AddActionButton(UIElement* parent, const char* text, bool primary,
+                     std::function<void()> onClick)
+{
+    auto btn = std::make_unique<Button>();
+    btn->SetText(text);
+    btn->AddClass("small");
+    btn->AddClass(primary ? "primary" : "secondary");
+    btn->SetOnClick([onClick = std::move(onClick)](UIEvent&) { onClick(); });
+    parent->AddChild(std::move(btn));
+}
+
+int ResolutionScaleToIndex(float scale) noexcept
+{
+    if (scale <= 0.0f)
+        return 0;
+    if (scale < 0.625f)
+        return 1;
+    if (scale < 0.875f)
+        return 2;
+    return 3;
+}
+
+float IndexToResolutionScale(int index) noexcept
+{
+    switch (index)
+    {
+    case 1: return 0.5f;
+    case 2: return 0.75f;
+    case 3: return 1.0f;
+    default: return 0.0f;
+    }
 }
 
 } // namespace
@@ -258,19 +422,49 @@ void BuildIntertidalInspector(const InspectorContext& ctx)
     const Comp c = *compPtr;
     const Comp d{};
 
+    // Studio transport & action row directly on the component inspector.
     UIElement* actionRow = InspectorUI::AddRow(ctx.Parent);
-    auto openBtn = std::make_unique<Button>();
-    openBtn->SetText("Open Intertidal Studio");
-    openBtn->AddClass("small");
-    openBtn->AddClass("primary");
-    openBtn->SetOnClick([](UIEvent&) {
-        Editor::EditorPanelRegistry::Get().OpenPanel(IntertidalPanel::kPanelId);
+    auto playBtn = std::make_unique<Button>();
+    Button* playRaw = playBtn.get();
+    playRaw->SetText(c.Paused ? "Play" : "Pause");
+    playRaw->AddClass("small");
+    playRaw->AddClass("primary");
+    playRaw->SetOnClick([ctx, playRef = UIElement::MakeWeakRef(playRaw)](UIEvent&) {
+        bool nowPaused = false;
+        ApplyImmediate(ctx, "Toggle Intertidal Pause", [&nowPaused](Comp& x) {
+            x.Paused = !x.Paused;
+            nowPaused = x.Paused;
+        });
+        if (auto* b = dynamic_cast<Button*>(playRef.Get()))
+            b->SetText(nowPaused ? "Play" : "Pause");
     });
-    actionRow->AddChild(std::move(openBtn));
+    actionRow->AddChild(std::move(playBtn));
 
-    if (Foldout* general = AddSection(ctx.Parent, "General", "Simulation", true))
+    AddActionButton(actionRow, "Step", false, [ctx]() {
+        ApplyImmediate(ctx, "Step Intertidal", [](Comp& x) { ++x.StepRequestNonce; });
+    });
+    AddActionButton(actionRow, "Restart", false, [ctx]() {
+        ApplyImmediate(ctx, "Restart Intertidal", [](Comp& x) { ++x.RestartRequestNonce; });
+    });
+    AddActionButton(actionRow, "Rebake", false, [ctx]() {
+        ApplyImmediate(ctx, "Rebake Intertidal Obstacles", [](Comp& x) { ++x.RebakeRequestNonce; });
+    });
+    AddActionButton(actionRow, "Reset", false, [ctx]() {
+        ApplyImmediate(ctx, "Reset Intertidal Settings", [](Comp& x) {
+            Comp fresh{};
+            fresh.StepRequestNonce = x.StepRequestNonce;
+            fresh.RestartRequestNonce = x.RestartRequestNonce;
+            fresh.RebakeRequestNonce = x.RebakeRequestNonce + 1u;
+            x = fresh;
+        });
+    });
+
+    if (Foldout* general = AddSection(ctx.Parent, "General", "Intersection & Simulation", true))
     {
         UIElement* body = general->GetContentContainer();
+        AddChoiceDropdown(body, ctx, "Mode", {"Scene Intersection", "Basalt Cove"},
+                          static_cast<int>(c.Mode),
+                          [](Comp& x, int i) { x.Mode = static_cast<Intertidal::IntertidalMode>(i); });
         AddToggle(body, ctx, "Enabled", c.Enabled, [](Comp& x, bool v) { x.Enabled = v; });
         AddToggle(body, ctx, "Render in Scene View", c.RenderInSceneView,
                   [](Comp& x, bool v) { x.RenderInSceneView = v; });
@@ -289,17 +483,29 @@ void BuildIntertidalInspector(const InspectorContext& ctx)
                        [](Comp& x, float v) { x.SplitRatio = v; });
         AddFloatSlider(body, ctx, "Speed", c.PlaybackSpeed, 0.25f, 2.0f, d.PlaybackSpeed,
                        [](Comp& x, float v) { x.PlaybackSpeed = v; }, "x");
+        AddChoiceDropdown(body, ctx, "Resolution", {"Auto", "0.5x", "0.75x", "1.0x"},
+                          ResolutionScaleToIndex(c.ResolutionScale),
+                          [](Comp& x, int i) { x.ResolutionScale = IndexToResolutionScale(i); });
+        AddFloatSlider(body, ctx, "Boundary Feather", c.BoundaryFeather, 0.02f, 0.6f, d.BoundaryFeather,
+                       [](Comp& x, float v) { x.BoundaryFeather = v; });
+        AddFloatSlider(body, ctx, "Seabed Depth", c.SeabedDepth, 0.04f, 0.32f, d.SeabedDepth,
+                       [](Comp& x, float v) { x.SeabedDepth = v; }, "m");
+        AddFloatSlider(body, ctx, "Obstacle Padding", c.ObstaclePadding, -0.02f, 0.15f, d.ObstaclePadding,
+                       [](Comp& x, float v) { x.ObstaclePadding = v; }, "m");
+        AddToggle(body, ctx, "Foam on Obstacles", c.IncludeFoamOnObstacles,
+                  [](Comp& x, bool v) { x.IncludeFoamOnObstacles = v; });
     }
 
     if (Foldout* water = AddSection(ctx.Parent, "Water", "Water", false))
     {
         UIElement* body = water->GetContentContainer();
-        AddFloatSlider(body, ctx, "Color R", c.WaterColorR, 0.0f, 1.0f, d.WaterColorR,
-                       [](Comp& x, float v) { x.WaterColorR = v; });
-        AddFloatSlider(body, ctx, "Color G", c.WaterColorG, 0.0f, 1.0f, d.WaterColorG,
-                       [](Comp& x, float v) { x.WaterColorG = v; });
-        AddFloatSlider(body, ctx, "Color B", c.WaterColorB, 0.0f, 1.0f, d.WaterColorB,
-                       [](Comp& x, float v) { x.WaterColorB = v; });
+        AddColorRow(body, ctx, "Water Color", c.WaterColorR, c.WaterColorG, c.WaterColorB,
+                    d.WaterColorR, d.WaterColorG, d.WaterColorB,
+                    [](Comp& x, float r, float g, float b) {
+                        x.WaterColorR = r;
+                        x.WaterColorG = g;
+                        x.WaterColorB = b;
+                    });
         AddFloatSlider(body, ctx, "Clarity", c.WaterClarity, 0.2f, 3.0f, d.WaterClarity,
                        [](Comp& x, float v) { x.WaterClarity = v; });
         AddFloatSlider(body, ctx, "Ripples", c.WaterRipples, 0.0f, 2.0f, d.WaterRipples,
@@ -326,7 +532,7 @@ void BuildIntertidalInspector(const InspectorContext& ctx)
         UIElement* body = motion->GetContentContainer();
         AddFloatSlider(body, ctx, "Waves", c.MotionWaves, 0.0f, 2.0f, d.MotionWaves,
                        [](Comp& x, float v) { x.MotionWaves = v; });
-        AddFloatSlider(body, ctx, "APIC", c.MotionApic, 0.0f, 1.0f, d.MotionApic,
+        AddFloatSlider(body, ctx, "PIC to APIC", c.MotionApic, 0.0f, 1.0f, d.MotionApic,
                        [](Comp& x, float v) { x.MotionApic = v; });
         AddFloatSlider(body, ctx, "SPH Stiffness", c.MotionStiffness, 1.0f, 12.0f, d.MotionStiffness,
                        [](Comp& x, float v) { x.MotionStiffness = v; });
@@ -350,12 +556,13 @@ void BuildIntertidalInspector(const InspectorContext& ctx)
     if (Foldout* foam = AddSection(ctx.Parent, "Foam", "Foam", false))
     {
         UIElement* body = foam->GetContentContainer();
-        AddFloatSlider(body, ctx, "Color R", c.FoamColorR, 0.0f, 1.0f, d.FoamColorR,
-                       [](Comp& x, float v) { x.FoamColorR = v; });
-        AddFloatSlider(body, ctx, "Color G", c.FoamColorG, 0.0f, 1.0f, d.FoamColorG,
-                       [](Comp& x, float v) { x.FoamColorG = v; });
-        AddFloatSlider(body, ctx, "Color B", c.FoamColorB, 0.0f, 1.0f, d.FoamColorB,
-                       [](Comp& x, float v) { x.FoamColorB = v; });
+        AddColorRow(body, ctx, "Foam Color", c.FoamColorR, c.FoamColorG, c.FoamColorB,
+                    d.FoamColorR, d.FoamColorG, d.FoamColorB,
+                    [](Comp& x, float r, float g, float b) {
+                        x.FoamColorR = r;
+                        x.FoamColorG = g;
+                        x.FoamColorB = b;
+                    });
         AddFloatSlider(body, ctx, "Coverage", c.FoamCoverage, 0.0f, 2.5f, d.FoamCoverage,
                        [](Comp& x, float v) { x.FoamCoverage = v; });
         AddFloatSlider(body, ctx, "Size", c.FoamSize, 0.2f, 2.5f, d.FoamSize,

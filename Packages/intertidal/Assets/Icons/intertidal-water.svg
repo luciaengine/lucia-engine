@@ -1,0 +1,23 @@
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="intertidalWaveGrad" x1="2" y1="2" x2="14" y2="14" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF"/>
+      <stop offset="55%" stop-color="#9BE3EE"/>
+      <stop offset="100%" stop-color="#28A9B8"/>
+    </linearGradient>
+    <linearGradient id="intertidalRockGrad" x1="9" y1="7" x2="15" y2="14" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#CFDCE3" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#6A8594" stop-opacity="0.85"/>
+    </linearGradient>
+  </defs>
+  <!-- Coastal rock silhouette -->
+  <path d="M9.6 13.5 L10.9 8.9 L12.6 7.5 L14.5 9.8 L14.8 13.5 Z" fill="url(#intertidalRockGrad)"/>
+  <!-- Breaking curling wave body -->
+  <path d="M1.3 13.5 C1.3 9.2 3.1 4.8 6.8 3.9 C8.6 3.5 10.1 4.2 10.4 5.5 C10.6 6.4 9.9 7.1 9.0 7.0 C8.2 6.9 7.8 6.2 8.2 5.6 C7.1 5.1 5.6 5.9 5.3 7.6 C5.0 9.1 5.9 10.2 7.5 10.4 C9.3 10.6 10.8 9.9 12.1 9.1 C12.9 10.1 13.9 10.8 14.8 11.2 L14.8 13.5 Z" fill="url(#intertidalWaveGrad)"/>
+  <!-- Whitewater crest highlight -->
+  <path d="M3.2 8.1 C4.0 5.8 5.5 4.5 7.4 4.3 C8.4 4.2 9.3 4.5 9.8 5.1" stroke="#FFFFFF" stroke-width="1.15" stroke-linecap="round"/>
+  <!-- Spray droplets -->
+  <circle cx="11.2" cy="3.6" r="0.85" fill="#FFFFFF"/>
+  <circle cx="12.9" cy="5.0" r="0.65" fill="#DDF8FC"/>
+  <circle cx="9.6" cy="2.3" r="0.55" fill="#DDF8FC"/>
+</svg>

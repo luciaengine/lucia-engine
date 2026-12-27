@@ -5,7 +5,6 @@
 #include "ECS/Entity.h"
 #include "ECS/Systems.h"
 #include "Engine/Rendering/RenderServices.h"
-#include "Rendering/Core/RenderGraph/RGFrame.h"
 
 #include <cstdint>
 #include <memory>
@@ -15,17 +14,9 @@
 namespace GameEngine::Intertidal
 {
 
-// Schedules an RG copy pass uploading tightly packed RGBA8 pixels into dstTexture.
-// Used by the dockable Intertidal Studio editor panel viewport.
-bool UploadRgba8ToRGTexture(Rendering::RenderGraph::RGFrame& frame,
-                            const char* passName,
-                            Rendering::RenderGraph::RGTexture dstTexture,
-                            const std::uint8_t* pixels,
-                            std::uint32_t width,
-                            std::uint32_t height);
-
-// Steps Components::IntertidalWater simulations once per entity per frame and publishes
-// them to IntertidalRenderFeature for 3D scene rendering inside WorldRenderNode.
+// Steps Components::IntertidalWater simulations once per entity per frame, extracts
+// intersecting Lucia scene obstacles/terrain into the 3D SDF in SceneIntersection mode,
+// and publishes active entities to IntertidalRenderFeature.
 class IntertidalSystem : public ECS::ISystem
 {
 public:
@@ -47,6 +38,9 @@ private:
     {
         std::shared_ptr<IntertidalSession> Session;
         std::shared_ptr<std::mutex> SessionMutex;
+        std::uint32_t SeenStepNonce = 0u;
+        std::uint32_t SeenRestartNonce = 0u;
+        std::uint32_t SeenRebakeNonce = 0u;
         bool InitFailed = false;
     };
 

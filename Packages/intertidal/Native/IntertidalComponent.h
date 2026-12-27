@@ -15,6 +15,7 @@ struct IntertidalWater
     bool Paused = false;
     bool DayCycle = false;
 
+    Intertidal::IntertidalMode Mode = Intertidal::IntertidalMode::SceneIntersection;
     Intertidal::IntertidalSolver Solver = Intertidal::IntertidalSolver::Adaptive;
     Intertidal::IntertidalQuality Quality = Intertidal::IntertidalQuality::Medium;
     Intertidal::IntertidalViewMode ViewMode = Intertidal::IntertidalViewMode::Beauty;
@@ -22,6 +23,17 @@ struct IntertidalWater
     float SplitRatio = 0.36f;
     float PlaybackSpeed = 1.0f;
     float ResolutionScale = 0.0f; // 0 = auto pace
+
+    // Scene intersection settings.
+    float BoundaryFeather = 0.18f;
+    float SeabedDepth = 0.20f;
+    float ObstaclePadding = 0.0f;
+    bool IncludeFoamOnObstacles = true;
+
+    // Non-serialized one-shot Inspector action nonces.
+    std::uint32_t StepRequestNonce = 0u;
+    std::uint32_t RestartRequestNonce = 0u;
+    std::uint32_t RebakeRequestNonce = 0u;
 
     // Water look (sRGB 0..1 matching upstream #1a8d9a default).
     float WaterColorR = 0x1a / 255.0f;

@@ -109,12 +109,17 @@ public:
         pushBool("renderInSceneView", c->RenderInSceneView);
         pushBool("paused", c->Paused);
         pushBool("dayCycle", c->DayCycle);
+        pushInt("mode", static_cast<int>(c->Mode));
         pushInt("solver", static_cast<int>(c->Solver));
         pushInt("quality", static_cast<int>(c->Quality));
         pushInt("viewMode", static_cast<int>(c->ViewMode));
         pushFloat("splitRatio", c->SplitRatio);
         pushFloat("playbackSpeed", c->PlaybackSpeed);
         pushFloat("resolutionScale", c->ResolutionScale);
+        pushFloat("boundaryFeather", c->BoundaryFeather);
+        pushFloat("seabedDepth", c->SeabedDepth);
+        pushFloat("obstaclePadding", c->ObstaclePadding);
+        pushBool("includeFoamOnObstacles", c->IncludeFoamOnObstacles);
         pushFloat("waterColorR", c->WaterColorR);
         pushFloat("waterColorG", c->WaterColorG);
         pushFloat("waterColorB", c->WaterColorB);
@@ -176,6 +181,12 @@ public:
             ok = ParseBool(value, comp.Paused, outError);
         else if (key == "daycycle")
             ok = ParseBool(value, comp.DayCycle, outError);
+        else if (key == "mode")
+        {
+            ok = ParseInt(value, intVal, outError);
+            if (ok)
+                comp.Mode = static_cast<IntertidalMode>(std::clamp(intVal, 0, 1));
+        }
         else if (key == "solver")
         {
             ok = ParseInt(value, intVal, outError);
@@ -200,6 +211,14 @@ public:
             ok = ParseFloat(value, comp.PlaybackSpeed, outError);
         else if (key == "resolutionscale")
             ok = ParseFloat(value, comp.ResolutionScale, outError);
+        else if (key == "boundaryfeather")
+            ok = ParseFloat(value, comp.BoundaryFeather, outError);
+        else if (key == "seabeddepth")
+            ok = ParseFloat(value, comp.SeabedDepth, outError);
+        else if (key == "obstaclepadding")
+            ok = ParseFloat(value, comp.ObstaclePadding, outError);
+        else if (key == "includefoamonobstacles")
+            ok = ParseBool(value, comp.IncludeFoamOnObstacles, outError);
         else if (key == "watercolorr")
             ok = ParseFloat(value, comp.WaterColorR, outError);
         else if (key == "watercolorg")

@@ -13,26 +13,25 @@ This package vendors the 81 WGSL shaders and MIT license from [jeantimex/Interti
 | `Packages/intertidal/Assets/Shaders/**/*.wgsl` (81 files) | `web/src/shaders/**/*.wgsl` |
 | `Packages/intertidal/Licenses/Intertidal-MIT.txt` | `LICENSE` |
 
-Shader folders: `post/` (2), `rock/` (7), `shared/` (6), `solver/` (20), `sph/` (8), `surface/` (9), `views/` (8), `whitewater/` (13), plus any upstream additions.
+Shader folders: `post/` (2), `rock/` (7), `shared/` (6), `solver/` (20), `sph/` (8), `surface/` (9), `views/` (8), `whitewater/` (13), plus any upstream additions. Lucia-specific WGSL shaders (`scene_sdf_bake`, `scenePack`) are embedded inline in C++ so `Assets/Shaders/**/*.wgsl` stays verbatim.
 
 ## Native C++20 Port Layout
 
-- `Native/IntertidalSettings.{h,cpp}`: Solver, quality, and view enums, quality presets (`Lite`, `Low`, `Medium`, `High`, `Ultra`), tuning defaults, and `lookBlock` / `lightBlock` / `motionBlock` packing matching `web/src/settings.ts`.
+- `Native/IntertidalSettings.{h,cpp}`: Mode (`SceneIntersection`, `BasaltCove`), solver, quality, and view enums, quality presets (`Lite`, `Low`, `Medium`, `High`, `Ultra`), tuning defaults, and `lookBlock` / `lightBlock` / `motionBlock` packing matching `web/src/settings.ts`.
 - `Native/IntertidalWaves.{h,cpp}`: Solitary surges, swells, and fixed-seed gravity chop wave generator matching `web/src/sim/waves.ts`.
-- `Native/IntertidalCamera.{h,cpp}`: Clamped orbit camera with exponential follow and sea-plane ray intersection matching `web/src/render/camera.ts`, plus external pose sync for 3D scene rendering.
+- `Native/IntertidalCamera.{h,cpp}`: Clamped orbit camera with exponential follow and sea-plane ray intersection matching `web/src/render/camera.ts`, plus `MapLuciaCameraToIntertidal` for 3D scene rendering anchored at resting sea level (`kSeaLevelMeters`).
 - `Native/IntertidalPace.{h,cpp}`: Adaptive frame-pacing controller matching `web/src/core/pace.ts`.
-- `Native/IntertidalGpu.{h,cpp}`: `ShaderLibrary`, comment-stripping WGSL binding/workgroup parser, and thin `wgpu-native` wrapper matching `web/src/core/gpu.ts`, including cached bind groups, indirect dispatches, RGBA8 readback, and optional macOS zero-copy Metal texture export.
-- `Native/IntertidalRockVolume.{h,cpp}`: Slabbed 3D basalt rock SDF bake and jump-flood clearance passes matching `web/src/render/rock.ts`.
+- `Native/IntertidalGpu.{h,cpp}`: `ShaderLibrary`, comment-stripping WGSL binding/workgroup parser, thin `wgpu-native` wrapper matching `web/src/core/gpu.ts`, inline WGSL compile helpers, cached bind groups, indirect dispatches, and linear HDR/depth readback.
+- `Native/IntertidalRockVolume.{h,cpp}`: Procedural basalt SDF bake + JFA clearance matching `web/src/render/rock.ts`, plus fast analytic `BakeScene` for live scene obstacle and terrain SDF baking without resetting the fluid simulation.
 - `Native/IntertidalSim.{h,cpp}`: Complete liquid (`Adaptive`, `PIC/APIC`, `SPH`), whitewater (spray, fine mist, foam, bubbles), and 2x surface reconstruction simulation matching `web/src/sim/sim.ts`.
-- `Native/IntertidalRenderer.{h,cpp}`: Temporal 24-sample Halton rock accumulation, water march, foam/dome/mist/drop sprite passes, blurs, view compositing, and post-processing matching `web/src/render/renderer.ts`.
-- `Native/IntertidalSession.{h,cpp}`: High-level lifecycle orchestrator handling shader compilation, rock baking, warmup, stepping, day cycle, pointer stirring, and frame readback.
-- `Native/IntertidalComponent.h` / `IntertidalSceneSchema.{h,cpp}`: Trivially-copyable `Components::IntertidalWater` ECS component and scene serialization schema.
-- `Native/IntertidalRenderFeature.{h,cpp}`: Forward-pass `IRenderFeature` that maps the active 3D Scene View / Game View camera into Intertidal's domain, renders per-view linear HDR color and ray distances, and composites them directly inside `WorldRenderNode` with per-pixel Reverse-Z depth writes and horizon fade.
-- `Native/IntertidalSystem.{h,cpp}`: Runtime ECS system that steps `IntertidalWater` simulations once per entity per frame and publishes active entities to `IntertidalRenderFeature`, without modifying the built-in render graph or water modules.
+- `Native/IntertidalRenderer.{h,cpp}`: Temporal 24-sample Halton rock accumulation, water march, foam/dome/mist/drop sprite passes, blurs, view compositing, post-processing, and inline `scenePack` pass (water/whitewater/foam-only with box-edge feathering in `SceneIntersection` mode).
+- `Native/IntertidalSession.{h,cpp}`: High-level lifecycle orchestrator handling shader compilation, obstacle/rock baking, warmup, stepping, day cycle, per-view renderers, and HDR/depth readback.
+- `Native/IntertidalComponent.h` / `IntertidalSceneSchema.{h,cpp}`: Trivially-copyable `Components::IntertidalWater` ECS component and scene serialization schema (including `Mode`, `BoundaryFeather`, `SeabedDepth`, `ObstaclePadding`, and `IncludeFoamOnObstacles`).
+- `Native/IntertidalRenderFeature.{h,cpp}`: Forward-pass `IRenderFeature` that maps the active 3D Scene View / Game View camera into Intertidal's domain and composites packed linear HDR color and ray distances directly inside `WorldRenderNode` with per-pixel Reverse-Z depth writes.
+- `Native/IntertidalSystem.{h,cpp}`: Runtime ECS system that extracts intersecting Lucia `MeshRenderer` obstacles and `TerrainECS` heightfields into the 3D SDF, handles Inspector action nonces, steps simulations once per entity per frame, and publishes active entities to `IntertidalRenderFeature`.
 - `Native/IntertidalModuleInit.cpp`: Runtime plugin registration (`Plugins::IEnginePlugin`).
-- `Editor/IntertidalPanel.{h,cpp}`: Interactive dockable studio panel with live viewport texture publishing, orbit/stir/zoom/split interaction, and full upstream parameter controls.
-- `Editor/IntertidalInspector.{h,cpp}`: Component inspector for `Components::IntertidalWater`.
-- `Editor/IntertidalEditorModuleInit.cpp`: Registers chrome styles, traits, panel, menu item, inspector, and `RenderGraphTick` hook.
+- `Editor/IntertidalInspector.{h,cpp}`: Full component Inspector holding all transport, simulation, intersection, lighting, color picker, water, motion, emission, foam, bubble, and spray controls directly on `IntertidalWater`.
+- `Editor/IntertidalEditorModuleInit.cpp`: Registers `EditorComponentTraits`, component Inspector, and `IEditorPlugin`.
 
 ## Updating From Upstream
 
@@ -48,4 +47,4 @@ Apply updates from a reviewed upstream revision:
 python3 Packages/intertidal/sync-upstream.py --apply /path/to/Intertidal
 ```
 
-After updating, build and run `IntertidalTests` and inspect rendered outputs for all five views (`Beauty`, `Clay`, `Particles`, `Wetness`, `Mesh`).
+After updating, build and run `IntertidalTests` and inspect rendered outputs for all views and `SceneIntersection` mode.

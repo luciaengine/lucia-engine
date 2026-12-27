@@ -11,6 +11,12 @@
 namespace GameEngine::Intertidal
 {
 
+enum class IntertidalMode : std::uint8_t
+{
+    SceneIntersection = 0,
+    BasaltCove = 1
+};
+
 enum class IntertidalSolver : std::uint8_t
 {
     Adaptive = 0,
@@ -108,6 +114,7 @@ inline constexpr float kWarmupSeconds = 1.6f;
 inline constexpr std::uint32_t kWarmupBatch = 12u;
 
 const IntertidalQualitySpec& GetQualitySpec(IntertidalQuality quality) noexcept;
+const char* ModeName(IntertidalMode mode) noexcept;
 const char* SolverName(IntertidalSolver solver) noexcept;
 const char* ViewModeName(IntertidalViewMode mode) noexcept;
 float WaveGainForSolver(IntertidalSolver solver) noexcept;

@@ -62,6 +62,8 @@ bool IntertidalSession::Initialize(IntertidalQuality quality,
         return false;
     }
 
+    m_Renderer->SetMode(m_Mode);
+    m_Renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles);
     m_Renderer->SetViewMode(m_ViewMode);
     m_Renderer->SetSplit(m_Split);
 
@@ -126,8 +128,18 @@ bool IntertidalSession::RebuildSim(IntertidalQuality quality, IntertidalSolver s
         return false;
 
     const auto& spec = GetQualitySpec(quality);
-    if (!m_Rock->Bake(spec.RockVoxel, nullptr, outError))
-        return false;
+    if (m_Mode == IntertidalMode::SceneIntersection)
+    {
+        if (!m_Rock->BakeScene(spec.RockVoxel, m_LastSceneSdf, outError))
+            return false;
+        m_LastSceneSdfHash = m_LastSceneSdf.ContentHash;
+        m_HasSceneSdfHash = true;
+    }
+    else
+    {
+        if (!m_Rock->Bake(spec.RockVoxel, nullptr, outError))
+            return false;
+    }
     if (!EnsureSolverKernels(solver, outError))
         return false;
     if (!EnsureWhitewaterKernels(solver, outError))
@@ -145,7 +157,8 @@ bool IntertidalSession::RebuildSim(IntertidalQuality quality, IntertidalSolver s
                                   m_Rock->Texture(),
                                   m_Renderer->LinearSampler(),
                                   m_Settings,
-                                  outError);
+                                  outError,
+                                  m_Mode == IntertidalMode::SceneIntersection);
     if (!m_Sim)
         return false;
 
@@ -167,6 +180,66 @@ bool IntertidalSession::RebuildSim(IntertidalQuality quality, IntertidalSolver s
     return true;
 }
 #endif
+
+bool IntertidalSession::SetMode(IntertidalMode mode, std::string* outError)
+{
+    if (m_Mode == mode && m_Ready)
+        return true;
+    m_Mode = mode;
+#if defined(GE_INTERTIDAL_HAS_WGPU)
+    if (m_Renderer)
+        m_Renderer->SetMode(m_Mode);
+    for (auto& [key, slot] : m_ViewRenderers)
+    {
+        if (slot.Renderer)
+            slot.Renderer->SetMode(m_Mode);
+    }
+    if (!m_Ready)
+        return true;
+    m_HasSceneSdfHash = false;
+    return RebuildSim(m_Quality, m_Solver, true, outError);
+#else
+    (void)outError;
+    return false;
+#endif
+}
+
+void IntertidalSession::SetIntersectionLook(float boundaryFeather, bool includeFoamOnObstacles) noexcept
+{
+    m_BoundaryFeather = std::clamp(boundaryFeather, 0.01f, 0.8f);
+    m_IncludeFoamOnObstacles = includeFoamOnObstacles;
+#if defined(GE_INTERTIDAL_HAS_WGPU)
+    if (m_Renderer)
+        m_Renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles);
+    for (auto& [key, slot] : m_ViewRenderers)
+    {
+        if (slot.Renderer)
+            slot.Renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles);
+    }
+#endif
+}
+
+bool IntertidalSession::UpdateSceneObstacles(const IntertidalSceneSdfInput& input, std::string* outError)
+{
+    m_LastSceneSdf = input;
+#if defined(GE_INTERTIDAL_HAS_WGPU)
+    if (!m_Ready || !m_Rock || !m_Sim || !m_Renderer || m_Mode != IntertidalMode::SceneIntersection)
+        return true;
+    if (m_HasSceneSdfHash && input.ContentHash == m_LastSceneSdfHash)
+        return true;
+
+    const auto& spec = GetQualitySpec(m_Quality);
+    if (!m_Rock->BakeScene(spec.RockVoxel, input, outError))
+        return false;
+    m_Sim->ReadRock(m_Rock->Texture(), m_Renderer->LinearSampler());
+    m_LastSceneSdfHash = input.ContentHash;
+    m_HasSceneSdfHash = true;
+    return true;
+#else
+    (void)outError;
+    return false;
+#endif
+}
 
 bool IntertidalSession::SetQuality(IntertidalQuality quality, std::string* outError)
 {
@@ -412,6 +485,8 @@ bool IntertidalSession::RenderViewHdrAndDepth(std::uint64_t viewKey,
             m_LastError = err;
             return false;
         }
+        renderer->SetMode(m_Mode);
+        renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles);
         renderer->SetViewMode(m_ViewMode);
         renderer->SetSplit(m_Split);
         renderer->SetDrifting(m_DayCycle);
@@ -421,6 +496,8 @@ bool IntertidalSession::RenderViewHdrAndDepth(std::uint64_t viewKey,
     const std::uint32_t renderW = std::max(16u, width);
     const std::uint32_t renderH = std::max(16u, height);
     slot.Renderer->Resize(renderW, renderH);
+    slot.Renderer->SetMode(m_Mode);
+    slot.Renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles);
     slot.Renderer->SetViewMode(m_ViewMode);
     slot.Renderer->SetSplit(m_Split);
     slot.Renderer->SetDrifting(m_DayCycle);

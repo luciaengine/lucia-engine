@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <numeric>
@@ -198,9 +199,14 @@ TEST(IntertidalSceneSchema, RoundTripsAllFields)
     const ECS::EntityHandle entity = world.CreateEntity();
     Components::IntertidalWater authored{};
     authored.Enabled = false;
+    authored.Mode = IntertidalMode::BasaltCove;
     authored.Solver = IntertidalSolver::Sph;
     authored.Quality = IntertidalQuality::High;
     authored.ViewMode = IntertidalViewMode::Particles;
+    authored.BoundaryFeather = 0.27f;
+    authored.SeabedDepth = 0.22f;
+    authored.ObstaclePadding = 0.04f;
+    authored.IncludeFoamOnObstacles = false;
     authored.SplitRatio = 0.52f;
     authored.WaterClarity = 1.85f;
     authored.FoamCohesion = 2.1f;
@@ -230,9 +236,14 @@ TEST(IntertidalSceneSchema, RoundTripsAllFields)
     const auto* restored = world.GetComponent<Components::IntertidalWater>(restoredEntity);
     ASSERT_NE(restored, nullptr);
     EXPECT_EQ(restored->Enabled, authored.Enabled);
+    EXPECT_EQ(restored->Mode, authored.Mode);
     EXPECT_EQ(restored->Solver, authored.Solver);
     EXPECT_EQ(restored->Quality, authored.Quality);
     EXPECT_EQ(restored->ViewMode, authored.ViewMode);
+    EXPECT_NEAR(restored->BoundaryFeather, authored.BoundaryFeather, 1e-4f);
+    EXPECT_NEAR(restored->SeabedDepth, authored.SeabedDepth, 1e-4f);
+    EXPECT_NEAR(restored->ObstaclePadding, authored.ObstaclePadding, 1e-4f);
+    EXPECT_EQ(restored->IncludeFoamOnObstacles, authored.IncludeFoamOnObstacles);
     EXPECT_NEAR(restored->SplitRatio, authored.SplitRatio, 1e-4f);
     EXPECT_NEAR(restored->WaterClarity, authored.WaterClarity, 1e-4f);
     EXPECT_NEAR(restored->FoamCohesion, authored.FoamCohesion, 1e-4f);
@@ -273,6 +284,7 @@ TEST(IntertidalShaders, LoadsAll81UpstreamShadersAndParsesBindings)
 TEST(IntertidalGpu, RunsAllSolversAndRendersAllFiveViews)
 {
     IntertidalSession session;
+    session.SetMode(IntertidalMode::BasaltCove);
     std::string err;
     ASSERT_TRUE(session.Initialize(IntertidalQuality::Lite, IntertidalSolver::Adaptive, {}, &err)) << err;
 
@@ -387,6 +399,7 @@ TEST(IntertidalCameraSceneMapping, MapsLuciaBasisAndRejectsOrtho)
 TEST(IntertidalGpu, RendersSceneViewHdrAndDepth)
 {
     IntertidalSession session;
+    session.SetMode(IntertidalMode::BasaltCove);
     std::string err;
     ASSERT_TRUE(session.Initialize(IntertidalQuality::Lite, IntertidalSolver::Adaptive, {}, &err)) << err;
     session.Warmup(0.4f);
@@ -433,6 +446,133 @@ TEST(IntertidalGpu, RendersSceneViewHdrAndDepth)
     EXPECT_TRUE(sawMiss) << "Expected sky/miss ray distances >= 1000 m";
 
     session.ReleaseViewRenderer(42u);
+    const auto gpuErrors = session.DrainGpuErrors();
+    EXPECT_TRUE(gpuErrors.empty()) << (gpuErrors.empty() ? "" : gpuErrors.front());
+}
+
+TEST(IntertidalGpu, SceneIntersectionBakesObstaclesAndHidesSyntheticRock)
+{
+    IntertidalSession session;
+    session.SetMode(IntertidalMode::SceneIntersection);
+    session.SetIntersectionLook(0.18f, true);
+
+    IntertidalSceneSdfInput sdf{};
+    sdf.SeabedZ = 0.06f;
+    sdf.ObstaclePadding = 0.0f;
+    sdf.ContentHash = 12345u;
+    IntertidalSceneObstacle pillar{};
+    pillar.CenterShape = {1.038f, 0.95f, 0.34f, 2.0f};
+    pillar.HalfExtentsRadius = {0.22f, 0.22f, 0.45f, 0.0f};
+    pillar.AxisX = {1.0f, 0.0f, 0.0f, 0.0f};
+    pillar.AxisY = {0.0f, 1.0f, 0.0f, 0.0f};
+    pillar.AxisZ = {0.0f, 0.0f, 1.0f, 0.0f};
+    sdf.Obstacles.push_back(pillar);
+
+    ASSERT_TRUE(session.UpdateSceneObstacles(sdf));
+    std::string err;
+    ASSERT_TRUE(session.Initialize(IntertidalQuality::Lite, IntertidalSolver::Adaptive, {}, &err)) << err;
+    session.Warmup(0.5f);
+    session.StepSimulation(1.0f / 60.0f);
+
+    IntertidalSceneCameraMapping mapping{};
+    const float proj = 1.0f / std::tan(45.0f * (3.14159265358979323846f / 360.0f));
+    ASSERT_TRUE(MapLuciaCameraToIntertidal(
+        {0.0f, 4.0f, -5.5f}, {0.0f, 4.0f, -5.5f},
+        {0.0f, -0.59f, 0.807f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.807f, 0.59f},
+        proj / (16.0f / 9.0f), proj,
+        {0.0f, 0.0f, 0.0f}, Mathematics::Quaternion::Identity(), {5.0f, 5.0f, 5.0f},
+        mapping));
+
+    std::vector<std::uint8_t> hdrBytes;
+    std::vector<std::uint8_t> depthBytes;
+    ASSERT_TRUE(session.RenderViewHdrAndDepth(77u, mapping.Camera, 160u, 90u, hdrBytes, depthBytes));
+    EXPECT_EQ(hdrBytes.size(), static_cast<std::size_t>(160u * 90u * 8u));
+    EXPECT_EQ(depthBytes.size(), static_cast<std::size_t>(160u * 90u * 4u));
+
+    const auto halfToFloat = [](std::uint16_t h) -> float {
+        const std::uint32_t sign = (static_cast<std::uint32_t>(h & 0x8000u)) << 16u;
+        const std::uint32_t exp = (h >> 10u) & 0x1Fu;
+        const std::uint32_t mant = h & 0x03FFu;
+        std::uint32_t bits = 0u;
+        if (exp == 0u)
+        {
+            if (mant == 0u)
+                bits = sign;
+            else
+            {
+                std::uint32_t m = mant;
+                std::uint32_t e = 127u - 15u + 1u;
+                while ((m & 0x0400u) == 0u)
+                {
+                    m <<= 1u;
+                    --e;
+                }
+                m &= 0x03FFu;
+                bits = sign | (e << 23u) | (m << 13u);
+            }
+        }
+        else if (exp == 31u)
+        {
+            bits = sign | 0x7F800000u | (mant << 13u);
+        }
+        else
+        {
+            bits = sign | ((exp + 112u) << 23u) | (mant << 13u);
+        }
+        float out = 0.0f;
+        std::memcpy(&out, &bits, sizeof(out));
+        return out;
+    };
+
+    const auto* dists = reinterpret_cast<const float*>(depthBytes.data());
+    const auto* hdrHalf = reinterpret_cast<const std::uint16_t*>(hdrBytes.data());
+    const float pixelSize = (2.0f * std::tan(mapping.Camera.FovRad() * 0.5f)) / 90.0f;
+    std::vector<float> hitHeightsZ;
+    std::size_t hitCount = 0u;
+    std::size_t discardCount = 0u;
+    std::size_t waterVisiblePixels = 0u;
+    for (std::uint32_t y = 0u; y < 90u; ++y)
+    {
+        for (std::uint32_t x = 0u; x < 160u; ++x)
+        {
+            const std::size_t i = static_cast<std::size_t>(y) * 160u + x;
+            const float r = halfToFloat(hdrHalf[i * 4u + 0u]);
+            const float g = halfToFloat(hdrHalf[i * 4u + 1u]);
+            const float b = halfToFloat(hdrHalf[i * 4u + 2u]);
+            const float a = halfToFloat(hdrHalf[i * 4u + 3u]);
+            if (dists[i] > 0.0f && dists[i] < 50.0f)
+            {
+                ++hitCount;
+                if (a > 0.1f && (r > 0.0f || g > 0.0f || b > 0.0f))
+                    ++waterVisiblePixels;
+
+                const float ox = (static_cast<float>(x) + 0.5f - 80.0f) * pixelSize;
+                const float oy = (static_cast<float>(y) + 0.5f - 45.0f) * pixelSize;
+                const Mathematics::Vector3 rawRay{
+                    mapping.Camera.Forward().x + mapping.Camera.Right().x * ox - mapping.Camera.Up().x * oy,
+                    mapping.Camera.Forward().y + mapping.Camera.Right().y * ox - mapping.Camera.Up().y * oy,
+                    mapping.Camera.Forward().z + mapping.Camera.Right().z * ox - mapping.Camera.Up().z * oy,
+                };
+                const Mathematics::Vector3 rayDir = rawRay.NormalizeOr({0.0f, 1.0f, 0.0f});
+                hitHeightsZ.push_back(mapping.Camera.Eye().z + rayDir.z * dists[i]);
+            }
+            else if (dists[i] >= 1000.0f)
+            {
+                ++discardCount;
+                EXPECT_LE(a, 0.002f) << "Discarded pixel must have near-zero alpha";
+            }
+        }
+    }
+    EXPECT_GT(hitCount, 100u) << "Expected water/foam pixels inside the simulation box";
+    EXPECT_GT(waterVisiblePixels, 100u) << "Expected visible linear RGB + alpha on water hit pixels";
+    EXPECT_GT(discardCount, 100u) << "Expected outside-box/dry-obstacle pixels discarded";
+    ASSERT_FALSE(hitHeightsZ.empty());
+    std::sort(hitHeightsZ.begin(), hitHeightsZ.end());
+    const float medianZ = hitHeightsZ[hitHeightsZ.size() / 2u];
+    EXPECT_GT(medianZ, 0.24f) << "Expected open-basin water surface near SEA_LEVEL (0.34 m), not collapsed";
+    EXPECT_LT(medianZ, 0.48f) << "Expected open-basin water surface near SEA_LEVEL (0.34 m)";
+
+    session.ReleaseViewRenderer(77u);
     const auto gpuErrors = session.DrainGpuErrors();
     EXPECT_TRUE(gpuErrors.empty()) << (gpuErrors.empty() ? "" : gpuErrors.front());
 }

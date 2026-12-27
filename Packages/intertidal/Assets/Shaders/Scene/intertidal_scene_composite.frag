@@ -1,7 +1,9 @@
 #version 450
 
-// Composites Intertidal's ray-marched linear HDR water and rock buffer directly into
-// Lucia's main forward pass with per-pixel Reverse-Z depth writes and horizon fade.
+// Composites Intertidal's packed linear HDR water/foam/spray and ray-distance buffer
+// directly into Lucia's main forward pass with per-pixel Reverse-Z depth writes.
+// Alpha is computed per mode by Intertidal's scenePack pass (box edge feather in
+// SceneIntersection mode, distant horizon fade in BasaltCove mode).
 
 layout(std140, set = 0, binding = 0) uniform IntertidalSceneUBO
 {
@@ -24,6 +26,11 @@ void main()
     if (!(tLocal > 0.0 && tLocal < 900.0))
         discard;
 
+    vec4 hdrAlpha = texture(uIntertidalHdr, vUV);
+    float alpha = clamp(hdrAlpha.a, 0.0, 1.0);
+    if (alpha <= 0.002)
+        discard;
+
     vec3 rayDirW = normalize(
         ubo.uCamForwardTanX.xyz
         + ubo.uCamRightTanY.xyz * ((vUV.x * 2.0 - 1.0) * ubo.uCamForwardTanX.w)
@@ -38,11 +45,6 @@ void main()
     if (!(revZ > 0.0 && revZ <= 1.0))
         discard;
 
-    float alpha = 1.0 - smoothstep(18.0, 38.0, tLocal);
-    if (alpha <= 0.002)
-        discard;
-
     gl_FragDepth = revZ;
-    vec3 hdr = max(texture(uIntertidalHdr, vUV).rgb, vec3(0.0));
-    outColor = vec4(hdr * ubo.uCamUpExposure.w, alpha);
+    outColor = vec4(max(hdrAlpha.rgb, vec3(0.0)) * ubo.uCamUpExposure.w, alpha);
 }

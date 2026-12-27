@@ -36,6 +36,11 @@ public:
     bool IsReady() const noexcept { return m_Ready; }
     const std::string& LastError() const noexcept { return m_LastError; }
 
+    bool SetMode(IntertidalMode mode, std::string* outError = nullptr);
+    void SetIntersectionLook(float boundaryFeather, bool includeFoamOnObstacles) noexcept;
+    bool UpdateSceneObstacles(const IntertidalSceneSdfInput& input, std::string* outError = nullptr);
+    void ForceRebakeObstacles() noexcept { m_HasSceneSdfHash = false; }
+
     bool SetQuality(IntertidalQuality quality, std::string* outError = nullptr);
     bool SetSolver(IntertidalSolver solver, std::string* outError = nullptr);
     void SetViewMode(IntertidalViewMode mode) noexcept;
@@ -52,6 +57,7 @@ public:
     const IntertidalCamera& Camera() const noexcept { return m_Camera; }
     IntertidalPace& Pace() noexcept { return m_Pace; }
 
+    IntertidalMode Mode() const noexcept { return m_Mode; }
     IntertidalQuality Quality() const noexcept { return m_Quality; }
     IntertidalSolver Solver() const noexcept { return m_Solver; }
     IntertidalViewMode ViewMode() const noexcept { return m_ViewMode; }
@@ -130,6 +136,12 @@ private:
     IntertidalSettings m_Settings{};
     IntertidalCamera m_Camera{};
     IntertidalPace m_Pace{};
+    IntertidalMode m_Mode = IntertidalMode::SceneIntersection;
+    float m_BoundaryFeather = 0.18f;
+    bool m_IncludeFoamOnObstacles = true;
+    IntertidalSceneSdfInput m_LastSceneSdf{};
+    std::uint64_t m_LastSceneSdfHash = 0u;
+    bool m_HasSceneSdfHash = false;
     IntertidalQuality m_Quality = IntertidalQuality::Medium;
     IntertidalSolver m_Solver = IntertidalSolver::Adaptive;
     IntertidalViewMode m_ViewMode = IntertidalViewMode::Beauty;

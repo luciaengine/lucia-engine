@@ -1,9 +1,10 @@
-/* Editor-chrome classes contributed by the intertidal package. */
-
-.intertidal-tab-icon {
-    background-image: url("intertidal:UI/intertidal-icon.svg");
-}
+/* Editor-chrome classes contributed by the intertidal package.
+   Strict single-selector rules per editor UI guidelines. */
 
 .intertidal-inspector-icon {
-    background-image: url("intertidal:UI/intertidal-icon.svg");
+    background-image: url("intertidal:Icons/intertidal-water.svg");
+}
+
+.entity-icon.hierarchy-entity-intertidal {
+    background-image: url("intertidal:Icons/intertidal-water.svg");
 }

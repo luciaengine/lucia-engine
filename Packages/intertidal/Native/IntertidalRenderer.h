@@ -45,6 +45,13 @@ public:
     void ResetRockHistory() noexcept;
     float Slope(float aspect) const noexcept;
 
+    void SetMode(IntertidalMode mode) noexcept { m_IntertidalMode = mode; }
+    IntertidalMode Mode() const noexcept { return m_IntertidalMode; }
+    void SetIntersectionLook(float boundaryFeather, bool includeFoamOnObstacles) noexcept
+    {
+        m_BoundaryFeather = boundaryFeather;
+        m_IncludeFoamOnObstacles = includeFoamOnObstacles;
+    }
     void SetViewMode(IntertidalViewMode mode) noexcept { m_Mode = mode; }
     IntertidalViewMode ViewMode() const noexcept { return m_Mode; }
     void SetSplit(float fraction) noexcept { m_Split = fraction; }
@@ -57,13 +64,13 @@ public:
     const GpuTexture& HdrTexture() const noexcept
     {
         static const GpuTexture kEmpty{};
-        const auto it = m_Targets.find("hdr");
+        const auto it = m_Targets.find("sceneHdr");
         return (it != m_Targets.end()) ? it->second : kEmpty;
     }
     const GpuTexture& DistanceTexture() const noexcept
     {
         static const GpuTexture kEmpty{};
-        const auto it = m_Targets.find("distance");
+        const auto it = m_Targets.find("sceneDepth");
         return (it != m_Targets.end()) ? it->second : kEmpty;
     }
     std::uint32_t Width() const noexcept { return m_Width; }
@@ -97,6 +104,7 @@ private:
     GpuSampler m_LinearSampler{};
     GpuBuffer m_ViewUniform{};
     GpuBuffer m_PostUniform{};
+    GpuBuffer m_PackUniform{};
     std::unordered_map<std::string, std::unique_ptr<GpuDraw>> m_Pipelines;
     std::unordered_map<std::string, GpuTexture> m_Targets;
     GpuTexture m_OutputTexture{};
@@ -104,6 +112,9 @@ private:
     bool m_CoreCompiled = false;
     bool m_HasWhitewater = false;
 
+    IntertidalMode m_IntertidalMode = IntertidalMode::SceneIntersection;
+    float m_BoundaryFeather = 0.18f;
+    bool m_IncludeFoamOnObstacles = true;
     IntertidalViewMode m_Mode = IntertidalViewMode::Beauty;
     float m_Split = 0.36f;
     bool m_Drifting = false;

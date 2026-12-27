@@ -859,8 +859,20 @@ std::unique_ptr<GpuKernel> IntertidalGpu::CompileCompute(const std::vector<std::
     if (!m_Shaders.Join(shaders, code, outError))
         return nullptr;
 
-    const std::string label = std::string(shaders.back()) + "." + std::string(entryPoint);
-    WGPUShaderModule mod = GetOrCreateShaderModule(std::string(shaders.back()), code, outError);
+    return CompileComputeFromSource(shaders.back(), code, entryPoint, constants, outError);
+}
+
+std::unique_ptr<GpuKernel> IntertidalGpu::CompileComputeFromSource(std::string_view labelBase,
+                                                                   const std::string& code,
+                                                                   std::string_view entryPoint,
+                                                                   const ShaderConstantList& constants,
+                                                                   std::string* outError)
+{
+    if (!m_Device || code.empty())
+        return nullptr;
+
+    const std::string label = std::string(labelBase) + "." + std::string(entryPoint);
+    WGPUShaderModule mod = GetOrCreateShaderModule(std::string(labelBase), code, outError);
     if (!mod)
         return nullptr;
 
@@ -921,7 +933,19 @@ std::unique_ptr<GpuDraw> IntertidalGpu::CompileRender(const std::vector<std::str
     if (!m_Shaders.Join(list, code, outError))
         return nullptr;
 
-    const std::string label = std::string(shaders.back());
+    return CompileRenderFromSource(shaders.back(), code, targets, options, outError);
+}
+
+std::unique_ptr<GpuDraw> IntertidalGpu::CompileRenderFromSource(std::string_view labelView,
+                                                                const std::string& code,
+                                                                const std::vector<GpuColorTargetDesc>& targets,
+                                                                const GpuRenderOptions& options,
+                                                                std::string* outError)
+{
+    if (!m_Device || code.empty())
+        return nullptr;
+
+    const std::string label(labelView);
     WGPUShaderModule mod = GetOrCreateShaderModule(label, code, outError);
     if (!mod)
         return nullptr;

@@ -246,10 +246,20 @@ public:
                                               std::string_view entryPoint = "main",
                                               const ShaderConstantList& constants = {},
                                               std::string* outError = nullptr);
+    std::unique_ptr<GpuKernel> CompileComputeFromSource(std::string_view label,
+                                                        const std::string& wgslCode,
+                                                        std::string_view entryPoint = "main",
+                                                        const ShaderConstantList& constants = {},
+                                                        std::string* outError = nullptr);
     std::unique_ptr<GpuDraw> CompileRender(const std::vector<std::string_view>& shaders,
                                            const std::vector<GpuColorTargetDesc>& targets,
                                            const GpuRenderOptions& options = {},
                                            std::string* outError = nullptr);
+    std::unique_ptr<GpuDraw> CompileRenderFromSource(std::string_view label,
+                                                     const std::string& wgslCode,
+                                                     const std::vector<GpuColorTargetDesc>& targets,
+                                                     const GpuRenderOptions& options = {},
+                                                     std::string* outError = nullptr);
 
     bool BindCompute(WGPUComputePassEncoder pass, GpuProgram& program, const GpuResourceMap& resources,
                      std::string* outError = nullptr);

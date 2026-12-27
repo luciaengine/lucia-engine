@@ -55,6 +55,31 @@ std::uint64_t CellProduct(const std::array<std::uint32_t, 3>& size) noexcept
     return static_cast<std::uint64_t>(size[0]) * size[1] * size[2];
 }
 
+std::uint32_t ComputeMaxParticles(const IntertidalQualitySpec& spec,
+                                  IntertidalSolver solver,
+                                  const std::array<std::uint32_t, 3>& gridSize,
+                                  bool openBasin,
+                                  std::uint64_t maxStorageBindingBytes) noexcept
+{
+    const std::uint32_t usualParticles = RoundUpToRow(spec.Particles);
+    const double share = (solver == IntertidalSolver::Adaptive) ? kAdaptiveSlots : 1.0;
+    const std::uint32_t baseMax = RoundUpToRow(static_cast<double>(usualParticles) * share);
+    if (!openBasin)
+        return baseMax;
+
+    const double cols = static_cast<double>(gridSize[0]) * static_cast<double>(gridSize[1]);
+    const double layers = std::ceil(0.32 / static_cast<double>(spec.Dx));
+    const double needed =
+        (solver == IntertidalSolver::Adaptive)
+            ? cols * (std::min(layers, 6.0) * 8.0 + std::max(0.0, layers - 6.0) * 2.0) * 1.20
+            : cols * layers * 8.0 * 1.15;
+    const std::uint32_t openMax = RoundUpToRow(needed);
+    const std::uint64_t rowsAllowed = std::max<std::uint64_t>(
+        1u, (maxStorageBindingBytes / kMotionBytes) / kParticleRow);
+    const auto maxAllowed = static_cast<std::uint32_t>(rowsAllowed * kParticleRow);
+    return std::min(std::max(baseMax, openMax), maxAllowed);
+}
+
 bool CompileOne(IntertidalGpu& gpu, IntertidalKernelSet& out, const std::string& name,
                 const std::vector<std::string_view>& shaders, std::string_view entry,
                 const ShaderConstantList& constants, std::string* outError)
@@ -202,12 +227,15 @@ std::unique_ptr<IntertidalSim> IntertidalSim::Create(IntertidalGpu& gpu,
                                                      const GpuTexture& rockTexture,
                                                      const GpuSampler& linearSampler,
                                                      const IntertidalSettings& settings,
-                                                     std::string* outError)
+                                                     std::string* outError,
+                                                     bool openBasin)
 {
     IntertidalQualitySpec spec = GetQualitySpec(quality);
-    const std::uint64_t largest =
-        static_cast<std::uint64_t>(RoundUpToRow(spec.Particles)) * kMotionBytes;
-    if (largest > gpu.Limits().maxStorageBufferBindingSize)
+    const std::uint32_t usualParticles = RoundUpToRow(spec.Particles);
+    const double share = (solver == IntertidalSolver::Adaptive) ? kAdaptiveSlots : 1.0;
+    const std::uint32_t baseMax = RoundUpToRow(static_cast<double>(usualParticles) * share);
+    const std::uint64_t baseLargest = static_cast<std::uint64_t>(baseMax) * kMotionBytes;
+    if (baseLargest > gpu.Limits().maxStorageBufferBindingSize)
     {
         if (outError)
             *outError = "GPU storage buffer binding limit is too small for this quality preset.";
@@ -217,8 +245,9 @@ std::unique_ptr<IntertidalSim> IntertidalSim::Create(IntertidalGpu& gpu,
     if (solver == IntertidalSolver::Sph)
         spec.Dt = std::max(spec.Dt, kSphShortestStep);
 
-    std::unique_ptr<IntertidalSim> sim(
-        new IntertidalSim(gpu, coreKernels, solverKernels, whitewaterKernels, spec, solver, settings));
+    std::unique_ptr<IntertidalSim> sim(new IntertidalSim(
+        gpu, coreKernels, solverKernels, whitewaterKernels, spec, solver, settings,
+        openBasin, gpu.Limits().maxStorageBufferBindingSize));
     sim->UploadParams();
     sim->ReadRock(rockTexture, linearSampler);
     sim->Reset();
@@ -231,7 +260,9 @@ IntertidalSim::IntertidalSim(IntertidalGpu& gpu,
                              const IntertidalKernelSet* whitewaterKernels,
                              const IntertidalQualitySpec& qualitySpec,
                              IntertidalSolver solver,
-                             const IntertidalSettings& settings)
+                             const IntertidalSettings& settings,
+                             bool openBasin,
+                             std::uint64_t maxStorageBindingBytes)
     : m_Gpu(gpu)
     , m_CoreKernels(coreKernels)
     , m_SolverKernels(solverKernels)
@@ -255,8 +286,8 @@ IntertidalSim::IntertidalSim(IntertidalGpu& gpu,
     };
 
     const std::uint32_t usualParticles = RoundUpToRow(m_QualitySpec.Particles);
-    const double share = (m_Solver == IntertidalSolver::Adaptive) ? kAdaptiveSlots : 1.0;
-    m_MaxParticles = RoundUpToRow(static_cast<double>(usualParticles) * share);
+    m_MaxParticles = ComputeMaxParticles(m_QualitySpec, m_Solver, m_GridSize, openBasin,
+                                         maxStorageBindingBytes);
     m_MaxWhitewater = RoundUpToRow(m_QualitySpec.Whitewater);
 
     auto* u32 = reinterpret_cast<std::uint32_t*>(m_ParamBytes.data());

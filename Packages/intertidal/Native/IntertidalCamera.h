@@ -15,8 +15,8 @@ struct CameraData;
 namespace GameEngine::Intertidal
 {
 
-// Horizontal domain center (2.076/2, 1.74/2) and sea level height in Intertidal Z-up meters.
-inline constexpr Mathematics::Vector3 kIntertidalSceneCenter{1.038f, 0.87f, 0.42f};
+// Horizontal domain center (2.076/2, 1.74/2) and resting sea level in Intertidal Z-up meters.
+inline constexpr Mathematics::Vector3 kIntertidalSceneCenter{1.038f, 0.87f, 0.34f};
 
 // Orbit camera in Intertidal Z-up world space (x right, y into inlet, z up, meters).
 class IntertidalCamera
