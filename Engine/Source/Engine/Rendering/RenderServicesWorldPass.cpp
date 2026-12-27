@@ -343,6 +343,10 @@ std::optional<PreparedForwardDraw> PrepareForwardDrawCommand(
             if (specialized.IsValid())
                 internedId = specialized;
         }
+        if (command.DeferUntilPipelineReady && material &&
+            !variants.EnsureConcreteWarm(*material, context.ResolveGraphicsPipelineId(internedId),
+                                         context.BuildCurrentFormatKey()))
+            return std::nullopt;
         pipeline = context.PreparePipeline(internedId);
     }
     const Rendering::ShaderMeta* variantMeta = command.PipelineMeta;

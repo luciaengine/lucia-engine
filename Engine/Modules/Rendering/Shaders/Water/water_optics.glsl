@@ -34,6 +34,19 @@ vec4 WaterEmittedReflection(vec3 planarRadiance, float planarWeight, vec3 proced
     return vec4(skyWeight * proceduralSky + planarRadiance, skyWeight + planarWeight);
 }
 
+// Apply premultiplied cloud radiance only where the sky has not already captured it.
+// The planar capture stays in front of both sky contributions.
+void WaterCompositeClouds(vec4 clouds, bool capturedClouds, vec3 proceduralSky, float planarWeight,
+                          float environmentShare, inout vec4 reflectionEmission, inout float environmentReflection)
+{
+    float opacity = 1.0 - clamp(clouds.a, 0.0, 1.0);
+    float proceduralShare = max(1.0 - planarWeight, 0.0) * (1.0 - environmentShare);
+    float clearEnvironment = capturedClouds ? 0.0 : environmentReflection;
+    reflectionEmission.rgb += proceduralShare * (clouds.rgb - opacity * proceduralSky) + clearEnvironment * clouds.rgb;
+    reflectionEmission.a += clearEnvironment * opacity;
+    environmentReflection -= clearEnvironment * opacity;
+}
+
 // The intersection foam's line (x) and wash (y), 0..1, averaged over the pixel (Includes/contact_line.glsl).
 // `gap` is the eye depth (m) from the water to the scene, `gapDerivatives` its dFdx and dFdy, `foamDepth` in m.
 vec2 WaterIntersectionFoamProfile(float gap, vec2 gapDerivatives, float foamDepth)

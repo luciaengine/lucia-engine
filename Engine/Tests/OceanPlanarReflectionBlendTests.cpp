@@ -427,6 +427,41 @@ TEST_F(OceanPlanarReflectionBlendTest, AnEdgeSampleAddsItsRadianceOnce)
     }
 }
 
+TEST_F(OceanPlanarReflectionBlendTest, ACloudContributesOnceAcrossProceduralAndCapturedSky)
+{
+    constexpr const char* kCloudProbe = R"(#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "Water/water_optics.glsl"
+layout(local_size_x = 1) in;
+layout(std430, set = 0, binding = 0) writeonly buffer CloudResult { vec4 result[4]; };
+layout(std430, set = 0, binding = 1) readonly buffer CloudInput { vec4 cloud; };
+void main()
+{
+    const vec3 sky = vec3(0.5);
+    for (int i = 0; i < 4; ++i)
+    {
+        bool captured = i != 0;
+        float mirror = i == 3 ? 1.0 : 0.0;
+        float share = i == 2 ? 1.0 : 0.5;
+        float environment;
+        vec4 emitted = WaterEmittedReflection(vec3(mirror), mirror, sky, share, environment);
+        WaterCompositeClouds(cloud, captured, sky, mirror, share, emitted, environment);
+        vec3 cube = captured ? sky * cloud.a + cloud.rgb : sky;
+        result[i] = emitted + vec4(cube, 1.0) * environment;
+    }
+}
+)";
+    const Mathematics::Vector4 cloud(0.125f, 0.25f, 0.5f, 0.5f);
+    std::array<Mathematics::Vector4, 4> result{};
+    Run(CompileProbe(kCloudProbe), &cloud, sizeof(cloud), result.data(), sizeof(result));
+    for (size_t i = 0; i < result.size(); ++i)
+    {
+        for (uint32_t channel = 0; channel < 3; ++channel)
+            EXPECT_FLOAT_EQ(result[i][channel], i == 3 ? 1.0f : 0.25f + cloud[channel]) << i;
+        EXPECT_FLOAT_EQ(result[i].w, 1.0f);
+    }
+}
+
 // A capture texel whose screen point is land holds the scene behind the shore and takes no weight; the texels over
 // water share the lookup. A seabed on the plane is water and a ray that misses the plane is land. On the column of
 // the dropped texels the kept texels have bilinear weight 0 and share the lookup equally.

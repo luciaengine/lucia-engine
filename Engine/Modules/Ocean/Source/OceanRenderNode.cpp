@@ -148,11 +148,12 @@ void AppendPlanarReflectionCullView(Engine::Renderer::RenderServices& rs, const 
         feature->GetPlanarReflection().AppendMirrorCullView(source.id, sourceCamera, params.SeaLevel, out);
 }
 
-// The wave simulation runs for a view that sees water and, with no water in view, while gameplay
-// queries the waves: a recent surface query or a pending GPU query.
-bool SimulatesWaves(OceanRenderFeature& feature, bool waterInView)
+// Secondary rays can reach waves outside the camera frustum.
+bool SimulatesWaves(OceanRenderFeature& feature, bool waterInView, const Engine::Renderer::RenderServices& services,
+                    const ::GameEngine::Rendering::ViewDesc& view)
 {
-    return waterInView || feature.HasRecentSurfaceQueries() ||
+    return waterInView || (services.GetPathTracingService() && services.GetWorldPathTracingSettings(view.worldId).Enabled) ||
+           feature.HasRecentSurfaceQueries() ||
            (feature.IsGPUQueryReady() && feature.GetGPUQuery().HasPending());
 }
 
@@ -309,7 +310,7 @@ void OceanRenderNode::RequestPipelinesAhead(const Engine::Renderer::Pipeline::Vi
         if (waterInView)
             feature.RequestViewSimulationPipelines();
         feature.FoldSurfaceQueries();
-        if (SimulatesWaves(feature, waterInView))
+        if (SimulatesWaves(feature, waterInView, rs, ahead.View))
             feature.RequestWaveSimulationPipelines();
         return;
     }
@@ -326,9 +327,8 @@ void OceanRenderNode::RequestPipelinesAhead(const Engine::Renderer::Pipeline::Vi
     // The post-ocean depth copy runs after each surface draw into a view with a depth target. The copy
     // before the draw runs only when no depth resolve node ran, which this hook cannot see.
     const bool copiesDepth = formats->DepthFormat != ::GameEngine::Rendering::TextureFormat{};
-    // A live view's declare registers the surface material with the keywords of its pass, the reflection
-    // slices among them, and compiles it inline, so the frame that registers it draws water. This runs
-    // after that declare and asks for the pipeline its surface draw bound.
+    // A live view requests the pipeline its draw bound. The editor scene can still be waiting
+    // for the surface material to publish, in which case a later frame requests it.
     if (!ahead.View.worldPaused)
     {
         if (feature.RequestBoundSurfacePipeline(ahead.View.id, *formats) && copiesDepth)
@@ -407,6 +407,7 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
                 rain = d.Frame.AllocatePassData<RainWaterGrid>(camera->Eye.X, camera->Eye.Z);
         }
 
+        const bool drawsOcean = preSurfaceDepth.IsValid();
         if ((hasLakes || hasShallow) && !preSurfaceDepth.IsValid() && d.ViewDepth.IsValid())
             preSurfaceDepth = SurfaceSceneDepth(d);
         const auto refrSrc = (hasLakes || hasShallow) ? RefractionSource(d) : RenderGraph::RGTexture{};
@@ -414,6 +415,11 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
             lakeFeature->DeclareLakesRenderRG(d, refrSrc, preSurfaceDepth, rain);
         if (hasShallow)
             shallowFeature->DeclareShallowWaterRenderRG(d, refrSrc, preSurfaceDepth, rain);
+        if (hasShallow && !drawsOcean && pp.IsComicOutlineActive() && preSurfaceDepth.IsValid())
+        {
+            d.PublishTexture(Engine::Renderer::Pipeline::Names::View::DepthBeforeWater, preSurfaceDepth);
+            m_PostOceanDepthResolve.DeclareForView(d);
+        }
         if (rain)
         {
             if (hasPools)
@@ -505,6 +511,7 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
         RenderGraph::RGTexture sharedPreSurfaceDepth{};
         if (waterInView &&
             feature.BuildSurfaceCommandForView(rs, d.Frame, d.View.id, frameIndex, passKeywords,
+                                               d.FindPublishedViewTexture(d.View.id, Engine::Renderer::Pipeline::Names::Res::CloudPanorama),
                                                surfaceCommand, &sampledCascades))
         {
             // Declared sampled reads for every dynamic texture the surface
@@ -520,6 +527,9 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
                 d.Frame, d.View.id, targets, passKeywords, commands, sampledCascades, "OceanSurface");
             if (oceanPass.IsValid())
                 d.Frame.SetGraphicsPipelineSpecialization(oceanPass, m_ForwardSpecialization.Resolve(rs, d.View));
+            if (sharedPreSurfaceDepth.IsValid() &&
+                rs.GetEffectivePostProcessSettings(d.View.id, d.View.worldId).IsComicOutlineActive())
+                d.PublishTexture(Engine::Renderer::Pipeline::Names::View::DepthBeforeWater, sharedPreSurfaceDepth);
             declareLakesPostWorld(sharedPreSurfaceDepth);
             m_PostOceanDepthResolve.DeclareForView(d);
         }
@@ -737,7 +747,7 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
     // The surface changes this view's depth only while the view sees the water.
     if (waterInView && feature.SurfaceDepthInputsChanged())
         rs.NotifyUnversionedMotion(d.View.id);
-    const bool simulateWaves = SimulatesWaves(feature, waterInView);
+    const bool simulateWaves = SimulatesWaves(feature, waterInView, rs, d.View);
 
     // Planar reflection capture: re-render the opaque world mirrored across the
     // sea plane into a scaled target the surface samples for mirror reflections.

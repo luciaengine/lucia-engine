@@ -1933,6 +1933,7 @@ bool OceanRenderFeature::BuildSurfaceCommandForView(
     ::GameEngine::Rendering::ViewId viewId,
     uint32 frameIndex,
     Rendering::MaterialKeyword passKeywords,
+    ::GameEngine::Rendering::RenderGraph::RGTexture cloudPanorama,
     Engine::Renderer::DrawCommand& outCommand,
     std::span<const Rendering::RenderGraph::RGTexture>* outSampledCascades)
 {
@@ -1946,7 +1947,7 @@ bool OceanRenderFeature::BuildSurfaceCommandForView(
     ctx.Frame = &frame;
     ctx.FrameIndex = frameIndex;
     ctx.ViewId = viewId;
-    return m_ForwardContributor->BuildForwardCommand(ctx, passKeywords, outCommand, outSampledCascades);
+    return m_ForwardContributor->BuildForwardCommand(ctx, passKeywords, cloudPanorama, outCommand, outSampledCascades);
 }
 
 } // namespace GameEngine::Ocean

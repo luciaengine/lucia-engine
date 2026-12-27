@@ -484,7 +484,7 @@ struct OceanParamsGPU
     // The view's pattern frame (WriteOceanPatternFrame): each pattern that is not the FFT adds the view's
     // sector origin, reduced by that pattern's own period, to its point. All +0 at sector X and Z 0.
     Mathematics::Vector3 DetailRipplePhase{};
-    float32 _PatternFramePad0 = 0.0f;
+    uint32 CloudPanoramaMode = 0u; // 0 absent, 1 live, 2 live with clouds already in the sky capture
     Mathematics::Vector4 MaterialEdgePhase{};
     Mathematics::Vector4 CausticsOffset{};
     Mathematics::Vector2 CausticsDistortionOffset{};

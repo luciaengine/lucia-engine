@@ -82,6 +82,8 @@ inline constexpr const char* DDGIResolveLobes = "View.DDGIResolveLobes";
 inline constexpr const char* DDGIResolveIrradiance = "View.DDGIResolveIrradiance";
 inline constexpr const char* DDGIResolveGatherNormal = "View.DDGIResolveGatherNormal";
 inline constexpr const char* EffectiveColor = "View.EffectiveColor";
+// Only published for inked views with depth-writing water, before the water draw.
+inline constexpr const char* DepthBeforeWater = "View.DepthBeforeWater";
 inline constexpr const char* DepthResolvedPostOcean = "View.DepthResolvedPostOcean";
 // Split-active only (internal-resolution rendering): the caller's
 // DISPLAY-resolution targets, preserved when the pre-pass redirects View.Depth
@@ -111,6 +113,7 @@ inline constexpr const char* ViewParams = "ViewParams";
 inline constexpr const char* ShadowViewParams = "ShadowViewParams";
 inline constexpr const char* LightBuffer = "LightBuffer";
 inline constexpr const char* HeightFogParams = "HeightFogParams";
+inline constexpr const char* CloudPanorama = "CloudPanorama";
 inline constexpr const char* CloudParams = "CloudParams";
 inline constexpr const char* ColorGradeParams = "ColorGradeParams";
 inline constexpr const char* ShadowData = "ShadowData";

@@ -11,7 +11,9 @@
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/SkyBackdrop.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
+#include "Engine/Rendering/TextureService.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Materials/MaterialDocument.h"
@@ -275,6 +277,7 @@ bool OceanForwardContributor::RequestBoundSurfacePipeline(Rendering::ViewId view
 
 bool OceanForwardContributor::BuildForwardCommand(
     Engine::Renderer::ForwardEmitContext& ctx, Rendering::MaterialKeyword passKeywords,
+    ::GameEngine::Rendering::RenderGraph::RGTexture cloudPanorama,
     Engine::Renderer::DrawCommand& outCommand,
     std::span<const ::GameEngine::Rendering::RenderGraph::RGTexture>* outSampledCascades)
 {
@@ -284,8 +287,10 @@ bool OceanForwardContributor::BuildForwardCommand(
 
     // The surface takes the height fog when its pass draws it, and writes the reflection slices
     // when its pass has them attached.
-    Engine::Renderer::Material* material = EnsureMaterial(passKeywords, false);
-    if (!material)
+    const auto* view = m_RenderServices.Views().FindViewDesc(viewId);
+    const bool editorScene = view && view->purpose == Rendering::ViewPurpose::EditorScene;
+    Engine::Renderer::Material* material = EnsureMaterial(passKeywords, editorScene);
+    if (!material || !material->GetGraphicsPipelineId().IsValid())
         return false;
 
     auto* device = ctx.Device;
@@ -693,6 +698,19 @@ bool OceanForwardContributor::BuildForwardCommand(
         scratch.Textures.push_back(tex);
     }
 
+    const auto panorama = cloudPanorama.IsValid() ? ctx.Frame->PhysicalTexture(cloudPanorama)
+                                                   : Rendering::TextureHandle{};
+    paramsAlloc.Ptr->CloudPanoramaMode = panorama.IsValid() ? 1u : 0u;
+    {
+        DrawBindings::TextureEntry tex{};
+        tex.Name = HashStringId("uOceanCloudPanoramaTex");
+        tex.Texture = panorama.IsValid() ? panorama : m_RenderServices.Textures().GetDefaultBlackTexture();
+        tex.Sampler = m_Feature.GetRepeatSampler();
+        scratch.Textures.push_back(tex);
+        if (panorama.IsValid())
+            scratch.SampledRG.push_back(cloudPanorama);
+    }
+
     // Planar reflection capture (set 2 binding 13): the mirrored opaque scene the
     // surface samples in place of the procedural sky dome. Bound only when ready;
     // the shader's PlanarReflectionAvailable flag (set above) gates the sample, so
@@ -721,6 +739,12 @@ bool OceanForwardContributor::BuildForwardCommand(
             sky && sky->HasActiveSettings())
         {
             ibl.SetIblIntensity(sky->GetSettings().iblIntensity);
+            // Atmospheric sky captures already composite the cloud panorama. Gradient
+            // and image captures leave it to the surface.
+            if (panorama.IsValid() &&
+                ibl.GetEnvironmentSourceIdentity().Kind == Engine::Renderer::EnvironmentSourceKind::Sky &&
+                Engine::Renderer::ClassifySkyLighting(sky->GetSettings()) == Engine::Renderer::SkyLightingKind::Atmosphere)
+                paramsAlloc.Ptr->CloudPanoramaMode = 2u;
         }
         if (auto* iblSource = ibl.GetEnvironmentSource(); !iblSource || iblSource->InputDigest() == 0)
             ibl.SetIblIntensity(0.0f);
@@ -887,6 +911,7 @@ bool OceanForwardContributor::BuildForwardCommand(
 
     outCommand = {};
     outCommand.InternedPipeline = oceanPipelineId;
+    outCommand.DeferUntilPipelineReady = editorScene;
     outCommand.Material = material;
     outCommand.VertexFlags = Rendering::VertexAttributeFlags::None;
     outCommand.PassKeywords = passKeywords;

@@ -203,7 +203,7 @@ layout(std430, set = 2, binding = 1) readonly buffer OceanParamsBuffer
     // The view's pattern frame (WriteOceanPatternFrame): each pattern that is not the FFT adds the
     // view's sector origin, reduced by that pattern's own period, to its point. All 0 at sector X and Z 0.
     vec3  uDetailRipplePhase;          // rad per analytic ripple (WaterDetailNormal)
-    float uPatternFramePad0;
+    uint uCloudPanoramaMode;
     vec4  uMaterialEdgePhase;          // rad per edge-warp term (OceanMaterialEdgeWarp)
     vec4  uCausticsOffset;             // UV modulo 1: xy the first caustics layer, zw the second
     vec2  uCausticsDistortionOffset;   // UV modulo 1 of the caustics distortion sample

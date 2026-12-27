@@ -21,6 +21,7 @@ layout(location = 0) out vec4 oColor;
 
 layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
 layout(set = 0, binding = 1) uniform sampler2D uDepth;
+layout(set = 0, binding = 8) uniform sampler2D uSceneDepth;
 layout(set = 0, binding = 2) uniform sampler2D uNormalRoughness;
 layout(set = 0, binding = 3) uniform sampler2D uObjectAnchor;
 layout(set = 0, binding = 4) uniform usampler2D uLayerMask;
@@ -74,7 +75,7 @@ layout(set = 0, binding = 6, std140) uniform ComicOutlineParams
     float DistanceThinning;
     int HdrInput;                // 1 = pre-exposed HDR (pre-TAA), 0 = LDR
     int HasAnchor;               // 1 = uObjectAnchor & uLayerMask populated
-    int Pad0;
+    int CompareSceneDepth;
     int Pad1;
     int Pad2;
 } pc;
@@ -135,9 +136,15 @@ vec3 ReconstructViewNormalFromDepth(vec2 uv, vec2 texel, vec3 centerViewPos)
     return n;
 }
 
+// Reverse Z. The ocean can cover a mesh whose normal and object anchor are still in the scene buffers.
+bool CoversScene(vec2 uv, float rawDepth)
+{
+    return pc.CompareSceneDepth != 0 && rawDepth > textureLod(uSceneDepth, uv, 0.0).r;
+}
+
 vec3 SampleViewNormal(vec2 uv, vec2 texel, vec3 centerViewPos, float rawDepth, bool hasNormalBuffer)
 {
-    if (hasNormalBuffer && !IsBackgroundDepth(rawDepth))
+    if (hasNormalBuffer && !IsBackgroundDepth(rawDepth) && !CoversScene(uv, rawDepth))
     {
         vec4 nr = textureLod(uNormalRoughness, uv, 0.0);
         if (dot(nr.rgb, vec3(1.0)) > 1e-4)
@@ -146,8 +153,10 @@ vec3 SampleViewNormal(vec2 uv, vec2 texel, vec3 centerViewPos, float rawDepth, b
     return ReconstructViewNormalFromDepth(uv, texel, centerViewPos);
 }
 
-uint SampleLayerMask(vec2 uv)
+uint SampleLayerMask(vec2 uv, float rawDepth)
 {
+    if (CoversScene(uv, rawDepth))
+        return 1u; // Procedural ocean uses the default render layer.
     if (pc.HasAnchor == 0)
         return 0xFFFFFFFFu;
     ivec2 dims = max(textureSize(uLayerMask, 0), ivec2(1));
@@ -155,7 +164,7 @@ uint SampleLayerMask(vec2 uv)
     return texelFetch(uLayerMask, px, 0).r;
 }
 
-void ResolveAnchorAndNormal(vec2 uv,
+void ResolveAnchorAndNormal(vec2 uv, float rawDepth,
                             vec3 posRel,
                             vec3 sectorOrigin,
                             vec3 worldNormal,
@@ -170,7 +179,7 @@ void ResolveAnchorAndNormal(vec2 uv,
     outAnchorPos = posRel;
     outAnchorOrigin = sectorOrigin;
     outTriplanarNormal = worldNormal;
-    if (pc.AnchorSpace != 0 || pc.HasAnchor == 0)
+    if (pc.AnchorSpace != 0 || pc.HasAnchor == 0 || CoversScene(uv, rawDepth))
         return;
 
     if (objA.w > 0.5)
@@ -215,7 +224,7 @@ void EvaluateLocalEdgeAt(vec2 uv,
 
     if (filterOutlineLayers)
     {
-        uint centerMask = SampleLayerMask(clampedUv);
+        uint centerMask = SampleLayerMask(clampedUv, centerRawDepth);
         if (!GE_ComicLayerAllowed(centerMask, pc.OutlineLayers))
         {
             centerLinearZ = max(LinearizeReverseZ(centerRawDepth, ViewParams.ge_depthTerms), 0.01);
@@ -370,8 +379,9 @@ void main()
     vec2 screenSize = max(vec2(textureSize(uDepth, 0)), vec2(1.0));
     vec2 texel = vec2(1.0) / screenSize;
     bool hasNormalBuffer = dot(textureLod(uNormalRoughness, vUV, 0.0).rgb, vec3(1.0)) > 1e-4;
-    bool filterOutlineLayers = (pc.HasAnchor != 0) && (pc.OutlineLayers != 0xFFFFFFFFu);
-    bool filterHatchLayers = (pc.HasAnchor != 0) && (pc.HatchLayers != 0xFFFFFFFFu);
+    bool hasLayers = pc.HasAnchor != 0 || pc.CompareSceneDepth != 0;
+    bool filterOutlineLayers = hasLayers && (pc.OutlineLayers != 0xFFFFFFFFu);
+    bool filterHatchLayers = hasLayers && (pc.HatchLayers != 0xFFFFFFFFu);
 
     float bestSilhouette = 0.0;
     float bestCrease = 0.0;
@@ -410,7 +420,7 @@ void main()
         float cNLenSq = dot(cWorldNormal, cWorldNormal);
         cWorldNormal = cNLenSq > 1e-6 ? cWorldNormal * inversesqrt(cNLenSq) : vec3(0.0, 1.0, 0.0);
     }
-    ResolveAnchorAndNormal(vUV, cPosRel, cSectorOrigin, cWorldNormal,
+    ResolveAnchorAndNormal(vUV, cRawDepth, cPosRel, cSectorOrigin, cWorldNormal,
                            cHatchPos, cHatchOrigin, cHatchNormal);
 
     float cCombined = max(cSil, max(cCrease, cLuma));
@@ -496,7 +506,7 @@ void main()
     vec3 outRgb = sceneColor.rgb;
 
     bool allowHatchPixel = !IsBackgroundDepth(cRawDepth) &&
-                           (!filterHatchLayers || GE_ComicLayerAllowed(SampleLayerMask(vUV), pc.HatchLayers));
+                           (!filterHatchLayers || GE_ComicLayerAllowed(SampleLayerMask(vUV, cRawDepth), pc.HatchLayers));
     if (pc.HatchIntensity > 0.0005 && allowHatchPixel)
     {
         float cPixelWorldSize = cLinearZ * (2.0 * abs(ViewParams.ge_invProj[1][1]) / max(screenSize.y, 1.0));
@@ -516,7 +526,7 @@ void main()
         vec3 anchorPosRel = (ViewParams.ge_invViewRel * vec4(anchorViewPos, 1.0)).xyz;
         vec3 strokePos = anchorPosRel;
         vec3 strokeOrigin = cSectorOrigin;
-        if (pc.AnchorSpace == 0 && pc.HasAnchor != 0)
+        if (pc.AnchorSpace == 0 && pc.HasAnchor != 0 && !CoversScene(anchorUv, anchorRawDepth))
         {
             vec4 objAnchor = textureLod(uObjectAnchor, clamp(anchorUv, vec2(0.0), vec2(1.0)), 0.0);
             if (objAnchor.w > 0.5)
