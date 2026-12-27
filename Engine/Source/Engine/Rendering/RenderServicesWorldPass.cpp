@@ -2281,13 +2281,13 @@ class RenderServices::WorldPassPreparation
 
     void PrepareContributor(const DrawCommand& command)
     {
-        // Main-world contributors require a material, unlike the separate forward API.
-        if (!command.Material)
+        if (!command.Material && (!command.InternedPipeline.IsValid() || !command.PipelineMeta))
             return;
         const ColorDepthTest depthTest =
             ContributorColorDepthTest(command, m_Data->HasDepthPrepass, m_Data->UsesShadowDebug);
         if (auto prepared = PrepareForwardDrawCommand(
-                command, 0, m_Services, m_Data->Inputs, m_Services.m_FrontFace, m_Context, depthTest))
+                command, command.PipelineSetCount, m_Services, m_Data->Inputs, m_Services.m_FrontFace, m_Context,
+                depthTest))
             Append(command, *prepared);
     }
 
