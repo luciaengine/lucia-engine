@@ -121,10 +121,10 @@ public:
     void BuildHierarchyContextMenu(ContextMenuBuilder& builder,
                                    const Editor::HierarchyContextMenuContext& /*context*/) override
     {
-        builder.AddItem("Create/Environment/Intertidal Water",
+        builder.AddItem("Create/Intertidal Water",
                         kCreateIntertidalWaterCommand,
                         MenuItemFlag_None,
-                        46,
+                        -84,
                         kIntertidalIconPath);
     }
 
