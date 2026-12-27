@@ -8,6 +8,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "Panels/UIDemoPanel.h"
@@ -172,6 +173,33 @@ struct ClassInfo {
     bool declaresOverride = false;
 };
 
+// Inspect only the first return statement of an inline override. A declaration
+// ending in ';' must never borrow a literal from the next member.
+std::string InlineIcon(std::string_view declaration)
+{
+    const size_t body = declaration.find_first_of("{;");
+    if (body == std::string_view::npos || declaration[body] != '{')
+        return {};
+    declaration.remove_prefix(body + 1);
+    const auto statement = declaration.substr(0, declaration.find(';'));
+    const size_t start = statement.find_first_not_of(" \t\r\n");
+    if (start == std::string_view::npos || !statement.substr(start).starts_with("return "))
+        return {};
+
+    // Both a direct literal and a string_view fallback for a custom icon
+    // supply one default. Multiple literals require explicit kind resolution.
+    const size_t quote = statement.find('"');
+    if (quote == std::string_view::npos)
+        return {};
+    const auto prefix = statement.substr(0, quote);
+    if (!prefix.ends_with("return ") && !prefix.ends_with("std::string_view{"))
+        return {};
+    const size_t end = statement.find('"', quote + 1);
+    if (end == std::string_view::npos || statement.find('"', end + 1) != std::string_view::npos)
+        return {};
+    return std::string(statement.substr(quote + 1, end - quote - 1));
+}
+
 // Scans every header under Include/Panels, Include/SceneView and Include/ShaderGraph once. A class's region runs
 // from its `class X` line to the next top-level `class ` in the same header, which is how these headers are
 // laid out (one panel per header, plus small derived panels appended).
@@ -228,15 +256,7 @@ std::map<std::string, ClassInfo> ScanPanelHeaders()
             if (ovPos != std::string::npos)
             {
                 info.declaresOverride = true;
-                const size_t retPos = region.find("return \"", ovPos);
-                const size_t lineEnd = region.find('\n', ovPos);
-                if (retPos != std::string::npos && (lineEnd == std::string::npos || retPos < lineEnd))
-                {
-                    const size_t s = retPos + std::string("return \"").size();
-                    const size_t e = region.find('"', s);
-                    if (e != std::string::npos)
-                        info.inlineIcon = region.substr(s, e - s);
-                }
+                info.inlineIcon = InlineIcon(std::string_view(region).substr(ovPos));
             }
             out[classes[i].second] = info;
         }
@@ -258,7 +278,7 @@ std::string ResolveIcon(const std::map<std::string, ClassInfo>& classes, const s
             return it->second.inlineIcon;
         if (it->second.declaresOverride)
         {
-            kindResolved = true; // declared here, defined in the .cpp
+            kindResolved = true;
             return {};
         }
         current = it->second.base;
@@ -324,6 +344,21 @@ std::vector<GameEngine::StylesheetHandle> AuthoredGlobalCascade()
 
 // Guards the parsers themselves: if these go silent the checks below would pass
 // vacuously.
+TEST(PanelDefaultTabIcon, InlineFallbackIsInheritedAndOutOfLineDeclarationsStayUnresolved)
+{
+    const auto classes = ScanPanelHeaders();
+    for (const char* panel : {"WebPanel", "LightTablePanel"})
+    {
+        bool kindResolved = false;
+        EXPECT_EQ(ResolveIcon(classes, panel, kindResolved), "dock-web-icon") << panel;
+        EXPECT_FALSE(kindResolved) << panel;
+    }
+    EXPECT_TRUE(InlineIcon(R"(DeclaredTabIconClass() const override;
+        const char* Other() { return "other"; })").empty());
+    EXPECT_TRUE(InlineIcon(R"(DeclaredTabIconClass() const override {
+        return kind ? std::string_view{"one"} : std::string_view{"two"}; })").empty());
+}
+
 TEST(PanelDefaultTabIcon, SourceScannersFindTheExpectedInputs)
 {
     const PanelTypeRows rows = ParsePanelTypeRows();
