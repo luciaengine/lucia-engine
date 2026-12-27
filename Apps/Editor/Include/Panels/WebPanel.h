@@ -10,12 +10,19 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace JobSystem
+{
+class JobChannel;
+class TaskHandle;
+}
 
 namespace GameEngine
 {
@@ -102,6 +109,15 @@ class WebPanel : public DockPanel
     std::string CurrentPageURL() const;
 
   private:
+    friend struct WebPanelTestAccess;
+
+    struct Favicon
+    {
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        std::vector<uint8_t> Rgba;
+    };
+
     struct WebTab
     {
         std::unique_ptr<Platform::IWebView> view;
@@ -146,6 +162,10 @@ class WebPanel : public DockPanel
     void BindWebViewBackdrop(const Platform::WebViewSnapshot& snapshot);
     void ClearWebViewBackdrop();
     void RequestFaviconForTab(size_t tabIndex, const std::string& url);
+    static Favicon FetchFavicon(const std::string& pageURL, const std::string& origin, const std::atomic<bool>& cancel);
+    void BindMatchingFavicons(const std::string& origin, const Favicon& icon);
+    JobSystem::TaskHandle SubmitFaviconFetch(const std::string& origin,
+                                             std::function<Favicon(const std::atomic<bool>&)> fetch);
     void BindTabFavicon(size_t tabIndex, const std::string& origin,
                         uint32_t width, uint32_t height, const std::vector<uint8_t>& rgba);
     void ClearTabFavicon(WebTab& tab);
@@ -176,6 +196,7 @@ class WebPanel : public DockPanel
 
     std::vector<WebTab> m_Tabs;
     size_t m_ActiveTab = 0;
+    std::shared_ptr<JobSystem::JobChannel> m_FaviconChannel;
     std::shared_ptr<std::atomic<bool>> m_FaviconCancel = std::make_shared<std::atomic<bool>>(false);
     Platform::Window* m_ParentWindow = nullptr;
     const std::string m_StartURL;
