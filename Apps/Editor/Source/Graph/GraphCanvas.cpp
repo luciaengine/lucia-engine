@@ -2078,6 +2078,14 @@ Mathematics::Vector2 GraphCanvas::WindowToGraphPosition(Mathematics::Vector2 pos
     return result;
 }
 
+void GraphCanvas::SetFrameSafeInsets(float left, float top, float right, float bottom)
+{
+    m_FrameSafeLeft = std::max(0.f, left);
+    m_FrameSafeTop = std::max(0.f, top);
+    m_FrameSafeRight = std::max(0.f, right);
+    m_FrameSafeBottom = std::max(0.f, bottom);
+}
+
 void GraphCanvas::FrameNodesToFit()
 {
     if (!m_Model || m_Model->Nodes.empty())
@@ -2087,6 +2095,25 @@ void GraphCanvas::FrameNodesToFit()
     constexpr float kMinVisible = 100.f;
     if (visibleW < kMinVisible || visibleH < kMinVisible)
         return;
+
+    float safeLeft = m_FrameSafeLeft;
+    float safeTop = m_FrameSafeTop;
+    float safeRight = m_FrameSafeRight;
+    float safeBottom = m_FrameSafeBottom;
+    float usableW = visibleW - safeLeft - safeRight;
+    float usableH = visibleH - safeTop - safeBottom;
+    if (usableW < kMinVisible)
+    {
+        safeLeft = 0.f;
+        safeRight = 0.f;
+        usableW = visibleW;
+    }
+    if (usableH < kMinVisible)
+    {
+        safeTop = 0.f;
+        safeBottom = 0.f;
+        usableH = visibleH;
+    }
 
     float minX = 1e9f, minY = 1e9f, maxX = -1e9f, maxY = -1e9f;
     for (const auto& node : m_Model->Nodes)
@@ -2104,13 +2131,13 @@ void GraphCanvas::FrameNodesToFit()
     if (boundsH < 1.f)
         boundsH = 1.f;
 
-    float zoom = std::min(visibleW / boundsW, visibleH / boundsH);
+    float zoom = std::min(usableW / boundsW, usableH / boundsH);
     zoom = std::max(GraphCanvas::kMinZoom, std::min(1.f, zoom));
 
     float centerX = (minX + maxX) * 0.5f;
     float centerY = (minY + maxY) * 0.5f;
-    float panX = visibleW * 0.5f - centerX * zoom;
-    float panY = visibleH * 0.5f - centerY * zoom;
+    float panX = safeLeft + usableW * 0.5f - centerX * zoom;
+    float panY = safeTop + usableH * 0.5f - centerY * zoom;
 
     SetPanZoom(panX, panY, zoom);
 }

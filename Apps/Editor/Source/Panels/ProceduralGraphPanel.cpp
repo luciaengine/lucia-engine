@@ -4,6 +4,8 @@
 #include "Core/Engine.h"
 #include "Engine/World/ProceduralGraphSystem.h"
 #include "Graph/GraphModel.h"
+#include "Graph/GraphNode/GraphAutoLayout.h"
+#include "Graph/GraphNode/GraphNodeMetrics.h"
 #include "Graph/GraphNode/GraphNodeRegistry.h"
 
 #include <utility>
@@ -49,7 +51,7 @@ void ProceduralGraphPanel::Init()
     {
         return assetsRoot / "Graphs" / "ForestMushroomClusters.graph";
     };
-    hooks.Sample.Build = [this](Graph::Model& model) { return BuildSampleGraph(model); };
+    hooks.Sample.Build = [](Graph::Model& model) { return BuildSampleGraph(model); };
     hooks.DefaultSaveDirectory = [](const std::filesystem::path& assetsRoot)
     {
         return assetsRoot / "Graphs";
@@ -93,44 +95,48 @@ bool ProceduralGraphPanel::BuildSampleGraph(Graph::Model& model)
     model.KindId = std::string(Graph::kKindIdProceduralGeometry);
     model.Version = 1;
 
-    Graph::Node canopy = MakeNode("CanopySampler", "canopy", 40.0f, 120.0f);
+    Graph::Node canopy = MakeNode("CanopySampler", "canopy", 0.0f, 0.0f);
     canopy.Parameters["nameFilter"] = std::string("Oak,Pine");
+    canopy.Parameters["categoryFilter"] = std::string("tree");
     canopy.Parameters["pointsPerCanopy"] = 18.0f;
     canopy.Parameters["innerRadiusFraction"] = 0.2f;
     canopy.Parameters["outerRadiusFraction"] = 0.95f;
+    canopy.Parameters["outputTag"] = std::string("under_canopy");
 
-    Graph::Node rand = MakeNode("RandomFilter", "thin", 300.0f, 120.0f);
+    Graph::Node rand = MakeNode("RandomFilter", "thin", 0.0f, 0.0f);
     rand.Parameters["keepProbability"] = 0.45f;
 
-    Graph::Node terrain = MakeNode("TerrainRuleFilter", "slope", 540.0f, 120.0f);
+    Graph::Node terrain = MakeNode("TerrainRuleFilter", "slope", 0.0f, 0.0f);
     terrain.Parameters["maxSlopeDeg"] = 32.0f;
 
-    Graph::Node assign = MakeNode("AssignMeshAttribute", "species", 790.0f, 120.0f);
+    Graph::Node assign = MakeNode("AssignMeshAttribute", "species", 0.0f, 0.0f);
     assign.Parameters["meshes"] = std::string("Primitive:Sphere,Primitive:Cone,Primitive:Cylinder");
     assign.Parameters["materials"] = std::string(
         "Examples/Materials/OpenPBR/f82_gold.material,"
         "Examples/Materials/Ocean/shore.material,"
         "Examples/Materials/OpenPBR/f82_gold.material");
+    assign.Parameters["weights"] = std::string("1.0,1.0,0.7");
 
-    Graph::Node dup = MakeNode("DuplicatePoints", "clusters", 1060.0f, 120.0f);
+    Graph::Node dup = MakeNode("DuplicatePoints", "clusters", 0.0f, 0.0f);
     dup.Parameters["minCount"] = 3.0f;
     dup.Parameters["maxCount"] = 7.0f;
     dup.Parameters["minRadius"] = 0.18f;
     dup.Parameters["maxRadius"] = 0.85f;
-    dup.Parameters["scaleMin"] = 0.18f;
-    dup.Parameters["scaleMax"] = 0.34f;
+    dup.Parameters["scaleMin"] = 0.16f;
+    dup.Parameters["scaleMax"] = 0.30f;
     dup.Parameters["keepOriginal"] = true;
     dup.Parameters["snapToSurface"] = true;
+    dup.Parameters["uniformArea"] = true;
 
-    Graph::Node repel = MakeNode("RepelPoints", "repel", 1320.0f, 120.0f);
+    Graph::Node repel = MakeNode("RepelPoints", "repel", 0.0f, 0.0f);
     repel.Parameters["minDistance"] = 0.26f;
     repel.Parameters["iterations"] = 10.0f;
     repel.Parameters["strength"] = 0.6f;
     repel.Parameters["sameClusterOnly"] = true;
     repel.Parameters["snapToSurface"] = true;
 
-    Graph::Node spawner = MakeNode("MeshInstanceSpawner", "spawn", 1580.0f, 120.0f);
-    Graph::Node output = MakeNode("GeometryOutput", "out", 1840.0f, 120.0f);
+    Graph::Node spawner = MakeNode("MeshInstanceSpawner", "spawn", 0.0f, 0.0f);
+    Graph::Node output = MakeNode("GeometryOutput", "out", 0.0f, 0.0f);
 
     model.Nodes.push_back(std::move(canopy));
     model.Nodes.push_back(std::move(rand));
@@ -148,6 +154,10 @@ bool ProceduralGraphPanel::BuildSampleGraph(Graph::Model& model)
     AddLink(model, "l5", "clusters", "points", "repel", "points");
     AddLink(model, "l6", "repel", "points", "spawn", "points");
     AddLink(model, "l7", "spawn", "instances", "out", "in");
+
+    GraphAutoLayout::Apply(model, [](const Graph::Node& n) {
+        return std::pair<float, float>{GraphNodeMetrics::GetNodeWidth(n), GraphNodeMetrics::GetNodeBaseHeight(n)};
+    });
     return true;
 }
 

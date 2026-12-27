@@ -16,6 +16,7 @@
 
 #include "SettingsPanelStub.h"
 
+#include "Editor/Settings/InterfaceSettingsPage.h"
 #include "Editor/Shortcuts/EditorShortcuts.h"
 #include "Panels/SettingsPanel.h"
 
@@ -104,6 +105,12 @@ namespace GameEngine
         std::string FormatShortcutBinding(int, int)
         {
             return {};
+        }
+
+        Event<bool>& InterfaceColoredIconsChanged()
+        {
+            static Event<bool> changed;
+            return changed;
         }
     } // namespace Editor
 }

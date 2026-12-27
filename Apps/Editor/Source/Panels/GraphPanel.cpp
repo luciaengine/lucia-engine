@@ -10,6 +10,7 @@
 #include "Graph/GraphModel.h"
 #include "Graph/GraphPanelFactory.h"
 #include "Graph/GraphTypeRegistry.h"
+#include "Graph/GraphNode/GraphAutoLayout.h"
 #include "Graph/GraphNode/GraphNodeRegistry.h"
 #include "Graph/GraphKindChrome.h"
 #include "Graph/GraphNode/GraphNodeIcons.h"
@@ -1221,6 +1222,7 @@ void GraphPanel::OnPostLayout()
             {
                 m_FrameNodesOnNextLayout = false;
                 m_FrameRetries = 0;
+                UpdateCanvasFrameSafeInsets();
                 m_Canvas->FrameNodesToFit();
                 SyncViewportToModel();
             }
@@ -3346,12 +3348,17 @@ void GraphPanel::LoadTestGraph()
 
     if (m_KindHooks.Sample.Build && m_KindHooks.Sample.Build(model))
     {
+        GraphAutoLayout::Apply(model, [this](const Graph::Node& n) {
+            return std::pair<float, float>{GraphCanvas::GetNodeWidth(n),
+                                           m_Canvas ? m_Canvas->GetNodeRectHeight(n) : GraphNodeMetrics::GetNodeBaseHeight(n)};
+        });
         ++m_DocumentId;
         SyncCanvasNodeFactory();
         m_CurrentPath.clear();
         if (m_Canvas)
         {
             m_Canvas->SetSelectedNodeId(std::string());
+            m_Canvas->RebuildNodeWidgets();
             m_Canvas->MarkDirty(VisualDirty);
         }
         RebuildPalette();
@@ -3493,16 +3500,11 @@ void GraphPanel::SetupUI()
     gridToggleBtn->AddClass("grid-icon");
     gridToggleBtn->AddClass("node-graph-toolbar-grid");
     gridToggleBtn->SetText("");
-    gridToggleBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent& e) {
-        UIElement& btn = *e.CurrentTarget;
+    gridToggleBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
         if (m_Canvas)
         {
-            bool on = !m_Canvas->GetShowGrid();
-            m_Canvas->SetShowGrid(on);
-            if (on)
-                btn.AddClass("icon-active");
-            else
-                btn.RemoveClass("icon-active");
+            m_Canvas->SetShowGrid(!m_Canvas->GetShowGrid());
+            SyncGridToggleButton();
         }
     });
     m_GridToggleButton = gridToggleBtn.get();
@@ -3534,7 +3536,10 @@ void GraphPanel::SetupUI()
     autoLayoutBtn->SetTooltip("Auto layout nodes");
     autoLayoutBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
         if (m_Canvas)
+        {
+            UpdateCanvasFrameSafeInsets();
             m_Canvas->AutoLayoutNodes();
+        }
     });
     m_AutoLayoutButton = autoLayoutBtn.get();
     toolbarRight->AddChild(std::move(autoLayoutBtn));
@@ -4063,6 +4068,7 @@ void GraphPanel::SetupUI()
     canvasWrapper->AddChild(std::move(canvas));
     SyncCanvasNodeFactory();
     SyncConnectionStyleButton();
+    SyncGridToggleButton();
 
     if (m_KindHooks.ContributeChrome)
         m_KindHooks.ContributeChrome(GraphPanelRegion::CanvasOverlays, *canvasWrapper);
@@ -5063,6 +5069,34 @@ void GraphPanel::SyncConnectionStyleButton()
     m_ConnectionStyleButton->MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
 }
 
+void GraphPanel::SyncGridToggleButton()
+{
+    if (!m_GridToggleButton || !m_Canvas)
+        return;
+
+    const bool on = m_Canvas->GetShowGrid();
+    if (on)
+        m_GridToggleButton->AddClass("icon-active");
+    else
+        m_GridToggleButton->RemoveClass("icon-active");
+    m_GridToggleButton->SetTooltip(on ? "Hide grid (grid on)" : "Show grid (grid off)");
+    m_GridToggleButton->MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
+}
+
+void GraphPanel::UpdateCanvasFrameSafeInsets()
+{
+    if (!m_Canvas)
+        return;
+
+    float leftInset = 0.f;
+    if (m_Palette && m_Palette->GetLayoutWidth() > 0.f && m_Palette->GetLayoutHeight() > 0.f)
+    {
+        const float paletteRight = m_Palette->GetLayoutX() + m_Palette->GetLayoutWidth();
+        leftInset = std::max(0.f, paletteRight - m_Canvas->GetLayoutX());
+    }
+    m_Canvas->SetFrameSafeInsets(leftInset, 0.f, 0.f, 0.f);
+}
+
 void GraphPanel::Listen(GraphPanelEvent e, std::function<void()> handler)
 {
     const std::size_t index = static_cast<std::size_t>(e);
@@ -5389,11 +5423,13 @@ void GraphPanel::OnCanvasContextMenu(float screenX, float screenY, bool onNode, 
         }
         if (commandId == kCmdFrameAll)
         {
+            UpdateCanvasFrameSafeInsets();
             m_Canvas->FrameNodesToFit();
             return;
         }
         if (commandId == kCmdAutoLayout)
         {
+            UpdateCanvasFrameSafeInsets();
             m_Canvas->AutoLayoutNodes();
             return;
         }

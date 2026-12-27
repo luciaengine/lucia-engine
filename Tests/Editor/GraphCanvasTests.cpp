@@ -439,6 +439,97 @@ TEST_F(GraphCanvasTests, AutoLayoutPlacesDagLeftToRightWithoutOverlapsAndIsIdemp
     EXPECT_EQ(undoCalls, 1);
 }
 
+TEST_F(GraphCanvasTests, ShowGridIsEnabledByDefault)
+{
+    EXPECT_TRUE(Canvas->GetShowGrid());
+}
+
+TEST_F(GraphCanvasTests, AutoLayoutWrapsLongLinearChainsIntoGridAlignedRowsWithoutOverlap)
+{
+    Graph::Model chain;
+    auto link = [](const char* id, const char* src, const char* dst) {
+        Graph::Edge e;
+        e.Id = id;
+        e.SourceNodeId = src;
+        e.SourcePortId = "out";
+        e.TargetNodeId = dst;
+        e.TargetPortId = "in";
+        return e;
+    };
+
+    constexpr int kCount = 8;
+    for (int i = 0; i < kCount; ++i)
+    {
+        chain.Nodes.push_back(MakeNode("n" + std::to_string(i), static_cast<float>(i * 150), 120.0f,
+                                       {MakePort("in", Graph::PortDirection::In),
+                                        MakePort("out", Graph::PortDirection::Out)}));
+        if (i > 0)
+            chain.Links.push_back(link(("l" + std::to_string(i)).c_str(),
+                                       ("n" + std::to_string(i - 1)).c_str(),
+                                       ("n" + std::to_string(i)).c_str()));
+    }
+
+    Canvas->SetModel(&chain);
+    ASSERT_TRUE(Canvas->AutoLayoutNodes());
+
+    const float grid = GraphNodeMetrics::kGridSizeGraph;
+    for (const auto& node : chain.Nodes)
+    {
+        EXPECT_NEAR(std::fmod(std::abs(node.PositionX), grid), 0.0f, 1e-3f) << node.Id << " X not on grid";
+        EXPECT_NEAR(std::fmod(std::abs(node.PositionY), grid), 0.0f, 1e-3f) << node.Id << " Y not on grid";
+    }
+
+    EXPECT_FLOAT_EQ(chain.Nodes[0].PositionY, chain.Nodes[3].PositionY);
+    EXPECT_FLOAT_EQ(chain.Nodes[4].PositionY, chain.Nodes[7].PositionY);
+    EXPECT_GT(chain.Nodes[4].PositionY, chain.Nodes[0].PositionY);
+    EXPECT_FLOAT_EQ(chain.Nodes[0].PositionX, chain.Nodes[4].PositionX);
+
+    for (int i = 0; i < 3; ++i)
+    {
+        const float gapTop = chain.Nodes[i + 1].PositionX - (chain.Nodes[i].PositionX + GraphCanvas::GetNodeWidth(chain.Nodes[i]));
+        const float gapBot = chain.Nodes[i + 5].PositionX - (chain.Nodes[i + 4].PositionX + GraphCanvas::GetNodeWidth(chain.Nodes[i + 4]));
+        EXPECT_GE(gapTop, 80.0f - 1e-3f);
+        EXPECT_GE(gapBot, 80.0f - 1e-3f);
+    }
+
+    for (size_t i = 0; i < chain.Nodes.size(); ++i)
+    {
+        for (size_t j = i + 1; j < chain.Nodes.size(); ++j)
+        {
+            const auto& a = chain.Nodes[i];
+            const auto& b = chain.Nodes[j];
+            const Mathematics::Rect ra{a.PositionX, a.PositionY, GraphCanvas::GetNodeWidth(a), Canvas->GetNodeRectHeight(a)};
+            const Mathematics::Rect rb{b.PositionX, b.PositionY, GraphCanvas::GetNodeWidth(b), Canvas->GetNodeRectHeight(b)};
+            EXPECT_FALSE(ra.Overlaps(rb)) << a.Id << " overlaps " << b.Id;
+        }
+    }
+
+    EXPECT_FALSE(Canvas->AutoLayoutNodes());
+}
+
+TEST_F(GraphCanvasTests, FrameNodesToFitCentersInsideSafeInsets)
+{
+    Graph::Model model;
+    for (int i = 0; i < 4; ++i)
+    {
+        model.Nodes.push_back(MakeNode("r" + std::to_string(i), static_cast<float>(i * 340), 0.0f,
+                                       {MakePort("in", Graph::PortDirection::In),
+                                        MakePort("out", Graph::PortDirection::Out)}));
+    }
+
+    UILayoutAccess::SetLastLayoutRect(*Canvas, 0.0f, 0.0f, 1400.0f, 800.0f);
+    Canvas->SetFrameSafeInsets(240.0f, 0.0f, 0.0f, 0.0f);
+    Canvas->SetModel(&model);
+    Canvas->FrameNodesToFit();
+
+    float panX = 0.0f, panY = 0.0f, zoom = 1.0f;
+    Canvas->GetPanZoom(panX, panY, zoom);
+    const float leftScreen = panX + model.Nodes.front().PositionX * zoom;
+    const float rightScreen = panX + (model.Nodes.back().PositionX + GraphCanvas::GetNodeWidth(model.Nodes.back())) * zoom;
+    EXPECT_GE(leftScreen, 240.0f - 1e-2f);
+    EXPECT_LE(rightScreen, 1400.0f + 1e-2f);
+}
+
 TEST_F(GraphCanvasTests, AutoLayoutHandlesCyclesAndDisconnectedComponentsWithoutOverlap)
 {
     Graph::Model graph;

@@ -5,7 +5,9 @@
 #include "Core/Engine.h"
 #include "Editor/Entities/EditorComponentTraits.h"
 #include "Engine/World/ProceduralGraphSystem.h"
+#include "Graph/GraphModel.h"
 #include "InspectorRegistry.h"
+#include "Panels/ProceduralGraphPanel.h"
 #include "Inspectors/DefaultComponentInspector.h"
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
 #include "Inspectors/InspectorComponent/InspectorComponentSection.h"
@@ -25,104 +27,6 @@ namespace GameEngine
 {
 namespace
 {
-
-constexpr const char* kMushroomClusterTemplateJson = R"({
-  "version": 1,
-  "kind": "procedural_geometry",
-  "nodes": [
-    {
-      "id": "canopy",
-      "typeId": "CanopySampler",
-      "positionX": 40,
-      "positionY": 120,
-      "parameters": {
-        "nameFilter": "Oak,Pine",
-        "categoryFilter": "tree",
-        "pointsPerCanopy": 18,
-        "innerRadiusFraction": 0.2,
-        "outerRadiusFraction": 0.95,
-        "outputTag": "under_canopy"
-      }
-    },
-    {
-      "id": "thin",
-      "typeId": "RandomFilter",
-      "positionX": 300,
-      "positionY": 120,
-      "parameters": { "keepProbability": 0.45 }
-    },
-    {
-      "id": "slope",
-      "typeId": "TerrainRuleFilter",
-      "positionX": 540,
-      "positionY": 120,
-      "parameters": { "maxSlopeDeg": 32.0 }
-    },
-    {
-      "id": "species",
-      "typeId": "AssignMeshAttribute",
-      "positionX": 790,
-      "positionY": 120,
-      "parameters": {
-        "meshes": ["Primitive:Sphere", "Primitive:Cone", "Primitive:Cylinder"],
-        "weights": [1.0, 1.0, 0.7]
-      }
-    },
-    {
-      "id": "clusters",
-      "typeId": "DuplicatePoints",
-      "positionX": 1060,
-      "positionY": 120,
-      "parameters": {
-        "minCount": 3,
-        "maxCount": 7,
-        "minRadius": 0.18,
-        "maxRadius": 0.85,
-        "scaleMin": 0.16,
-        "scaleMax": 0.30,
-        "keepOriginal": true,
-        "snapToSurface": true
-      }
-    },
-    {
-      "id": "repel",
-      "typeId": "RepelPoints",
-      "positionX": 1320,
-      "positionY": 120,
-      "parameters": {
-        "minDistance": 0.26,
-        "iterations": 10,
-        "strength": 0.6,
-        "sameClusterOnly": true,
-        "snapToSurface": true
-      }
-    },
-    {
-      "id": "spawn",
-      "typeId": "MeshInstanceSpawner",
-      "positionX": 1580,
-      "positionY": 120,
-      "parameters": {}
-    },
-    {
-      "id": "out",
-      "typeId": "GeometryOutput",
-      "positionX": 1840,
-      "positionY": 120,
-      "parameters": {}
-    }
-  ],
-  "links": [
-    { "id": "l1", "sourceNodeId": "canopy", "sourcePortId": "points", "targetNodeId": "thin", "targetPortId": "points" },
-    { "id": "l2", "sourceNodeId": "thin", "sourcePortId": "points", "targetNodeId": "slope", "targetPortId": "points" },
-    { "id": "l3", "sourceNodeId": "slope", "sourcePortId": "points", "targetNodeId": "species", "targetPortId": "points" },
-    { "id": "l4", "sourceNodeId": "species", "sourcePortId": "points", "targetNodeId": "clusters", "targetPortId": "points" },
-    { "id": "l5", "sourceNodeId": "clusters", "sourcePortId": "points", "targetNodeId": "repel", "targetPortId": "points" },
-    { "id": "l6", "sourceNodeId": "repel", "sourcePortId": "points", "targetNodeId": "spawn", "targetPortId": "points" },
-    { "id": "l7", "sourceNodeId": "spawn", "sourcePortId": "instances", "targetNodeId": "out", "targetPortId": "in" }
-  ]
-}
-)";
 
 constexpr std::array<std::string_view, 4> kProceduralFields = {
     "graphGuid",
@@ -189,9 +93,13 @@ void BuildProceduralGraphInspector(const InspectorContext& ctx)
                     const std::filesystem::path target = graphsDir / "ForestMushroomClusters.graph";
                     if (!std::filesystem::exists(target))
                     {
-                        std::ofstream out(target, std::ios::binary);
-                        if (out)
-                            out << kMushroomClusterTemplateJson;
+                        Graph::Model model;
+                        if (ProceduralGraphPanel::BuildSampleGraph(model))
+                        {
+                            std::ofstream out(target, std::ios::binary);
+                            if (out)
+                                out << Graph::ToJson(model);
+                        }
                     }
                     if (assets)
                     {

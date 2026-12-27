@@ -24,6 +24,8 @@ struct Options
     float VerticalGap = 40.0f;
     float ComponentGap = 80.0f;
     float GridSize = GraphNodeMetrics::kGridSizeGraph;
+    size_t MaxLinearRowNodes = 4;
+    float RowWrapGap = 120.0f;
 };
 
 namespace Detail
@@ -376,6 +378,56 @@ std::vector<std::pair<float, float>> ComputePositions(const Graph::Model& model,
                     layer[i] = keyed[i].second;
                 refreshOrders();
             }
+        }
+
+        // Wrap pure single-row linear chains longer than MaxLinearRowNodes into grid-aligned rows.
+        const bool isLinearChain = options.MaxLinearRowNodes > 0 &&
+                                   layers.size() > options.MaxLinearRowNodes &&
+                                   std::all_of(layers.begin(), layers.end(),
+                                               [](const auto& l) { return l.size() == 1; });
+        if (isLinearChain)
+        {
+            const size_t maxCols = options.MaxLinearRowNodes;
+            const size_t numRows = (layers.size() + maxCols - 1) / maxCols;
+            std::vector<float> colWidths(maxCols, 0.0f);
+            std::vector<float> rowHeights(numRows, 0.0f);
+            for (size_t r = 0; r < layers.size(); ++r)
+            {
+                const size_t idx = layers[r][0];
+                const size_t col = r % maxCols;
+                const size_t row = r / maxCols;
+                colWidths[col] = std::max(colWidths[col], sizes[idx].first);
+                rowHeights[row] = std::max(rowHeights[row], sizes[idx].second);
+            }
+
+            std::vector<float> colXs(maxCols, 0.0f);
+            float colX = 0.0f;
+            for (size_t c = 0; c < maxCols; ++c)
+            {
+                colXs[c] = Detail::SnapValue(colX, grid);
+                const float minNextX = colXs[c] + colWidths[c] + options.HorizontalGap;
+                colX = std::ceil(minNextX / grid) * grid;
+            }
+
+            float rowY = Detail::SnapValue(componentTopY, grid);
+            float compMaxBottom = rowY;
+            for (size_t row = 0; row < numRows; ++row)
+            {
+                const float snappedY = Detail::SnapValue(rowY, grid);
+                const size_t rowStart = row * maxCols;
+                const size_t rowEnd = std::min(rowStart + maxCols, layers.size());
+                for (size_t r = rowStart; r < rowEnd; ++r)
+                {
+                    const size_t idx = layers[r][0];
+                    const size_t col = r % maxCols;
+                    out[idx] = {colXs[col], snappedY};
+                    compMaxBottom = std::max(compMaxBottom, snappedY + sizes[idx].second);
+                }
+                const float minNextY = snappedY + rowHeights[row] + options.RowWrapGap;
+                rowY = std::ceil(minNextY / grid) * grid;
+            }
+            componentTopY = compMaxBottom + options.ComponentGap;
+            continue;
         }
 
         // Compute column X origins and tallest column height.

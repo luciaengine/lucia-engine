@@ -270,6 +270,8 @@ private:
     void UpdatePaletteNodeColorToggleButton();
     /** Point the connection-style toggle at the icon for the canvas's current style. */
     void SyncConnectionStyleButton();
+    void SyncGridToggleButton();
+    void UpdateCanvasFrameSafeInsets();
     void ApplyNodePaletteBounds();
     enum class VariablesSortMode
     {

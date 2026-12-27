@@ -5,8 +5,8 @@
     {
       "id": "canopy",
       "typeId": "CanopySampler",
-      "positionX": 40,
-      "positionY": 120,
+      "positionX": 0,
+      "positionY": 0,
       "parameters": {
         "nameFilter": "Oak,Pine",
         "categoryFilter": "tree",
@@ -19,8 +19,8 @@
     {
       "id": "thin",
       "typeId": "RandomFilter",
-      "positionX": 300,
-      "positionY": 120,
+      "positionX": 340,
+      "positionY": 0,
       "parameters": {
         "keepProbability": 0.45
       }
@@ -28,8 +28,8 @@
     {
       "id": "slope",
       "typeId": "TerrainRuleFilter",
-      "positionX": 540,
-      "positionY": 120,
+      "positionX": 680,
+      "positionY": 0,
       "parameters": {
         "maxSlopeDeg": 32.0
       }
@@ -37,8 +37,8 @@
     {
       "id": "species",
       "typeId": "AssignMeshAttribute",
-      "positionX": 790,
-      "positionY": 120,
+      "positionX": 1020,
+      "positionY": 0,
       "parameters": {
         "meshes": [
           "Primitive:Sphere",
@@ -56,8 +56,8 @@
     {
       "id": "clusters",
       "typeId": "DuplicatePoints",
-      "positionX": 1060,
-      "positionY": 120,
+      "positionX": 0,
+      "positionY": 180,
       "parameters": {
         "minCount": 3,
         "maxCount": 7,
@@ -73,8 +73,8 @@
     {
       "id": "repel",
       "typeId": "RepelPoints",
-      "positionX": 1320,
-      "positionY": 120,
+      "positionX": 340,
+      "positionY": 180,
       "parameters": {
         "minDistance": 0.26,
         "iterations": 10,
@@ -86,15 +86,15 @@
     {
       "id": "spawn",
       "typeId": "MeshInstanceSpawner",
-      "positionX": 1580,
-      "positionY": 120,
+      "positionX": 680,
+      "positionY": 180,
       "parameters": {}
     },
     {
       "id": "out",
       "typeId": "GeometryOutput",
-      "positionX": 1840,
-      "positionY": 120,
+      "positionX": 1020,
+      "positionY": 180,
       "parameters": {}
     }
   ],

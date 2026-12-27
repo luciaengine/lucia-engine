@@ -9,9 +9,11 @@ class ProceduralGraphPanel final : public GraphPanel
 public:
     ProceduralGraphPanel();
 
+    /** Populates the canonical Forest Mushroom Clusters sample graph with grid-aligned layout. */
+    static bool BuildSampleGraph(Graph::Model& model);
+
 private:
     void Init();
-    bool BuildSampleGraph(Graph::Model& model);
     void NotifyMatchingEntities();
 };
 

@@ -185,6 +185,8 @@ public:
     Mathematics::Vector2 WindowToGraphPosition(Mathematics::Vector2 position) const;
     /** Set pan/zoom so all nodes fit in the visible canvas (e.g. after opening a graph). */
     void FrameNodesToFit();
+    /** Insets reserved for floating overlays (palette, side panels) during FrameNodesToFit. */
+    void SetFrameSafeInsets(float left, float top, float right, float bottom);
 
     std::string GetSelectedNodeId() const;
     const std::unordered_set<std::string>& GetSelectedNodeIds() const { return m_SelectedNodeIds; }
@@ -496,7 +498,11 @@ private:
     mutable std::vector<GraphRouting::Route> m_RouteCache;
     mutable std::vector<GraphRouting::Route> m_LastSettledGraphRoutes;
     bool m_UseStraightLines = false; /* when true, draw connections as straight lines instead of bezier */
-    bool m_ShowGrid = false;         /* when true, draw grid and snap nodes/lines to grid */
+    bool m_ShowGrid = true;          /* when true, draw grid and snap nodes/lines to grid */
+    float m_FrameSafeLeft = 0.f;
+    float m_FrameSafeTop = 0.f;
+    float m_FrameSafeRight = 0.f;
+    float m_FrameSafeBottom = 0.f;
     std::string m_NodeSearchFilter;  /* when non-empty, nodes matching this (typeId/displayName) get highlight border */
     std::string m_NodeSearchField{"all"};
     std::unordered_set<std::string> m_RuntimeActiveNodeIds;
