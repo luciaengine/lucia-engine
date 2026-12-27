@@ -86,7 +86,7 @@ def _resolve_input_root(source: Path, temp_root: Path) -> Path:
     raise FileNotFoundError(f"Input path does not exist: {source}")
 
 
-def _copy_filtered_tree(src: Path, dst: Path, keep_pdb: bool) -> None:
+def _copy_filtered_tree(src: Path, dst: Path, keep_pdb: bool, *, windows: bool = False) -> None:
     patterns = list(EXCLUDED_FILE_PATTERNS)
     if not keep_pdb:
         patterns.append("*.pdb")
@@ -95,7 +95,11 @@ def _copy_filtered_tree(src: Path, dst: Path, keep_pdb: bool) -> None:
         ignored: set[str] = set()
         for name in names:
             full = Path(directory) / name
-            if full.is_dir() and name in EXCLUDED_DIR_NAMES:
+            if windows and name == "EnginePackageAuthoringRoot.txt" and full.parent.name == "Packages":
+                ignored.add(name)
+            elif windows and name.startswith(".") and (full.is_dir() or name not in (".assetignore", ".assetmanifest")):
+                ignored.add(name)
+            elif full.is_dir() and name in EXCLUDED_DIR_NAMES:
                 ignored.add(name)
             elif any(fnmatch.fnmatch(name, pat) for pat in patterns):
                 ignored.add(name)
@@ -406,7 +410,7 @@ def stage_depots(
             if spec.is_macos:
                 _normalize_macos_layout(resolved_src, depot_dir, keep_pdb=keep_pdb)
             else:
-                _copy_filtered_tree(resolved_src, depot_dir, keep_pdb=keep_pdb)
+                _copy_filtered_tree(resolved_src, depot_dir, keep_pdb=keep_pdb, windows=key == "windows-x64")
 
             validate_depot(depot_dir, spec, require_bundled_dotnet=require_bundled_dotnet)
             if key == "windows-x64":

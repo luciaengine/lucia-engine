@@ -85,6 +85,36 @@ def _make_fake_package(root: Path, platform_key: str, with_dotnet: bool = True) 
 
 
 class SteamToolsTests(unittest.TestCase):
+    def test_windows_package_retains_asset_metadata_without_private_dotfiles(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "raw"
+            _make_fake_package(source, "windows-x64")
+            package = Path("Packages/Example")
+            for app in ("Editor", "Player"):
+                directory = source / "Apps" / app / package
+                _touch(directory / ".assetignore", "Core/")
+                _touch(directory / "Assets/.assetmanifest", "data")
+                _touch(directory / ".env")
+                _touch(directory / ".local/notes.txt")
+                _touch(directory.parent / "EnginePackageAuthoringRoot.txt", "D:/build/Packages")
+            stage_steam_depots.stage_depots(
+                output_dir=root / "stage", inputs={"windows-x64": source}, depot_ids={}, app_id=0,
+                desc="Windows", set_live="", require_bundled_dotnet=True, keep_pdb=False)
+            for app in ("Editor", "Player"):
+                staged = root / "stage/content/windows-x64/Apps" / app / package
+                self.assertEqual((staged / ".assetignore").read_text(), "Core/")
+                self.assertEqual((staged / "Assets/.assetmanifest").read_text(), "data")
+                self.assertFalse((staged / ".env").exists())
+                self.assertFalse((staged / ".local").exists())
+                self.assertFalse((staged.parent / "EnginePackageAuthoringRoot.txt").exists())
+
+    def test_windows_smoke_releases_compiler_files_before_cleanup(self):
+        with mock.patch.dict("os.environ", {"MSBUILDDISABLENODEREUSE": "0", "DOTNET_CLI_USE_MSBUILD_SERVER": "1"}):
+            env = smoke_packaged_editor.smoke_environment(Path("profile"))
+        self.assertEqual(env["MSBUILDDISABLENODEREUSE"], "1")
+        self.assertEqual(env["DOTNET_CLI_USE_MSBUILD_SERVER"], "0")
+
     def test_windows_notice_links_survive_extraction(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
