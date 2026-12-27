@@ -176,6 +176,25 @@ void main()
     vEffect = vec4(0.0);
     vFragViewDist = 0.0;
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    if (pc.rainIntensity < -3.5)
+    {
+        float start = gl_VertexIndex < 6 ? pc.lensLanding0 : pc.lensLanding1;
+        vec3 camera = ViewParams.ge_cameraPosRel.xyz + GE_ViewOriginOf(ViewParams.ge_renderOrigin);
+        if (start < 0.0 || GE_RainSheltered(camera))
+            return;
+        float age = (pc.shaderAnimationTime - start) / pc.lensLifetime;
+        vec2 key = vec2(start, 37.0);
+        float seed = GE_RainHash(key);
+        vec2 center = (vec2(GE_RainHash(key + 5.0), GE_RainHash(key + 9.0)) - 0.5) * 1.84;
+        vec2 dims = vec2(textureSize(uSceneColor, 0));
+        float pixels = mix(0.012, 0.022, seed) * min(dims.x, dims.y);
+        const vec2 quad[6] = vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
+        vCoord = quad[gl_VertexIndex % 6];
+        vShape.x = pixels;
+        vEffect = vec4(age, 5.0, seed * 6.2831853, seed);
+        gl_Position = vec4(center + vCoord * (2.0 * pixels / dims), 0.5, 1.0);
+        return;
+    }
     if (pc.rainIntensity < -2.5)
     {
         FootPowder(gl_VertexIndex / 6);
@@ -194,10 +213,11 @@ void main()
     }
     if (pc.rainIntensity < 0.0)
     {
-        // Six independent trajectories per cell. Wrap vertically in world space, outside the visible band.
+        // Six independent trajectories per layer and cell. Wrap vertically in world space, outside the visible band.
         vec2 key = id + float(subQuad) * vec2(53.3,17.7);
         float seed = GE_RainHash(key);
-        float coverage = smoothstep(seed, seed + 0.045, RainLights.uSnowCover.y);
+        float density = min(1.0, RainLights.uSnowCover.y - float(subQuad / 6));
+        float coverage = smoothstep(seed, seed + 0.045, density);
         if (coverage <= 0.0)
             return;
         float t = pc.shaderAnimationTime;
@@ -207,15 +227,23 @@ void main()
         float relativeY = mod(phase * 2.0 - t * speed - camera.y + 6.0, 12.0) - 6.0;
         vec2 xz = (id + vec2(GE_RainHash(key + 1.0), GE_RainHash(key + 3.0))) * GE_RAIN_CELL_SIZE;
         vec3 point = vec3(xz.x, camera.y + relativeY, xz.y);
-        vec2 wind = GE_ResolveWeatherWind(point, GE_DefaultWind()).velocity.xz;
-        // Restart downwind travel behind a short fade so the flake never
-        // swims upstream when its flutter reverses.
+        GE_ResolvedWind zone = GE_ResolveWeatherWind(point, GE_DefaultWind());
+        vec2 along = zone.velocity.xz / max(length(zone.velocity.xz), 0.001);
+        float omega = 6.2831853 * zone.frequency;
+        float gustPhase = omega * t - 6.2831853 * dot(along, point.xz) / max(zone.gustScale, 1.0);
+        // Integrate the gust over the flight instead of scaling the entire
+        // displacement each frame, which can pull flakes back upwind.
         float driftPhase = fract(phase * 0.159155 + 0.32 * t);
-        float windMix = smoothstep(0.1, 1.5, length(wind));
+        float travel = driftPhase - 0.5;
+        float duration = travel / 0.32;
+        float halfPhase = 0.5 * omega * duration;
+        float averageGust = cos(gustPhase - halfPhase) * (abs(halfPhase) < 0.001 ? 1.0 : sin(halfPhase) / halfPhase);
+        travel *= 1.0 + 0.65 * min(zone.turbulence, 1.0) * averageGust;
+        float windMix = smoothstep(0.1, 1.5, length(zone.velocity));
         coverage *= mix(1.0, smoothstep(0.0, 0.09, min(driftPhase, 1.0 - driftPhase)), windMix);
         point.xz += 0.27 * vec2(sin(t * 1.1 + phase), cos(t * 1.31 + phase))
-                  + 0.08 * vec2(cos(phase + t * 2.7),sin(phase + t * 2.1))
-                  + clamp(wind,vec2(-6.0),vec2(6.0)) * (driftPhase - 0.5) * 1.45;
+                  + 0.08 * vec2(cos(phase + t * 2.7),sin(phase + t * 2.1));
+        point += clamp(zone.velocity, vec3(-6.0), vec3(6.0)) * travel * 1.45;
         float d = length(point - camera);
         if (d > 11.8 || GE_RainSheltered(point))
             return;

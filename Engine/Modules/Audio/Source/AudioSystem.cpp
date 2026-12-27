@@ -1,10 +1,12 @@
 #include "Audio/AudioSystem.h"
 
 #include "Audio/AudioDecoderConfig.h"
+#include "Audio/ProceduralAudioSynth.h"
 #include "Assets/AssetManager.h"
 #include "Assets/AudioAsset.h"
 #include "AssetCore/AssetTypes.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Types/FlatMap.h"
 #include "Types/StringUtils.h"
 
@@ -401,6 +403,11 @@ struct AudioSystem::Impl
     std::vector<VoiceSlot> voices;
     std::vector<std::uint32_t> freeVoices;
     std::uint64_t nextVoiceStartSeq = 1;
+
+    AudioClipHandle windClip{};
+    AudioEmitterHandle windVoice{};
+    float windTarget = 0.0f;
+    float windLevel = 0.0f;
 };
 
 AudioSystem::AudioSystem(AssetManager& assets)
@@ -507,6 +514,9 @@ void AudioSystem::Shutdown()
         }
 
         m_Impl->guidToClip.Clear();
+        m_Impl->windClip = {};
+        m_Impl->windVoice = {};
+        m_Impl->windTarget = m_Impl->windLevel = 0.0f;
         m_Impl->clips.clear();
         m_Impl->voices.clear();
         m_Impl->freeVoices.clear();
@@ -515,6 +525,12 @@ void AudioSystem::Shutdown()
 
     m_Initialized = false;
     Logger::Log::Info("AudioSystem shutdown");
+}
+
+void AudioSystem::SetListenerWind(float metersPerSecond)
+{
+    if (m_Initialized && std::isfinite(metersPerSecond))
+        m_Impl->windTarget = Math::Clamp01(metersPerSecond / 14.0f);
 }
 
 void AudioSystem::Update(float dt)
@@ -527,6 +543,40 @@ void AudioSystem::Update(float dt)
 
     if (!m_Impl)
         return;
+
+    // One ambient voice per mixer, independent of the number of views or overlapping zones.
+    // Play2D pumps Update(0) to start pending voices. Only a timed tick consumes wind.
+    if (dt > 0.0f && (m_Impl->windTarget > 0.0f || m_Impl->windLevel > 0.0f))
+    {
+        const float target = m_Impl->windTarget;
+        m_Impl->windTarget = 0.0f;
+        float& level = m_Impl->windLevel;
+        level += (target - level) * (1.0f - std::exp(-dt * 6.0f));
+        if (level < 0.001f && target == 0.0f)
+        {
+            Stop(m_Impl->windVoice);
+            m_Impl->windVoice = {};
+            level = 0.0f;
+        }
+        else
+        {
+            if (!m_Impl->windClip.IsValid())
+            {
+                const auto clip = SynthesizeWind();
+                m_Impl->windClip = CreatePcmClip(clip.Samples, clip.SampleRate);
+            }
+            if (!IsAlive(m_Impl->windVoice) && GetAliveVoiceCount() < m_Config.maxVoices)
+            {
+                PlayOptions opts;
+                opts.loop = true;
+                opts.bus = 2u;
+                opts.volume = 0.0f;
+                m_Impl->windVoice = Play2D(m_Impl->windClip, opts);
+            }
+            SetVolume(m_Impl->windVoice, 0.38f * level);
+            SetPitch(m_Impl->windVoice, 0.76f + 0.48f * level);
+        }
+    }
 
     // 0) Pump asset events (thread-safe queue). This is important for hot-reload:
     // we stop affected voices and refresh clip data from the reloaded asset.
@@ -1286,6 +1336,8 @@ void AudioSystem::StopAllVoices()
     if (!m_Impl)
         return;
 
+    m_Impl->windTarget = m_Impl->windLevel = 0.0f;
+    m_Impl->windVoice = {};
     // Walk the slots, not the free list: Stop() raises each slot's version and frees the slot.
     for (std::uint32_t slot = 0; slot < m_Impl->voices.size(); ++slot)
     {

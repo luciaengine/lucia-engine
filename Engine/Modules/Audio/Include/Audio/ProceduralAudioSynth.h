@@ -31,6 +31,7 @@ struct AudioClipBuffer
     void MakeLoopable(uint32 crossfadeSamples = 2048u);
 };
 
+AudioClipBuffer SynthesizeWind();
 AudioClipBuffer SynthesizeImpact(const SurfaceAudioProfile& surface, uint32 seed = 1u);
 AudioClipBuffer SynthesizeScrape(const SurfaceAudioProfile& surface, uint32 seed = 1u);
 AudioClipBuffer SynthesizeRoll(const SurfaceAudioProfile& surface, uint32 seed = 1u);

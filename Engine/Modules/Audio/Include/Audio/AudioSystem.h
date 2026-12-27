@@ -85,6 +85,9 @@ public:
     /// is heard from listener 0.
     void SetListener(AudioWorldId world, std::uint32_t listenerIndex, const ListenerState& state);
 
+    // Submit the primary listener's local wind each frame. Missing updates fade to silence.
+    void SetListenerWind(float metersPerSecond);
+
     /// Moves the voice `emitter` to `position` in world meters, at `velocity` in meters per second; a
     /// pending voice starts there, and a stale handle is ignored. The mixer gets the voice as its offset
     /// from listener 0, rounded once to 32 bits: within 1 cm on each axis while it is within about

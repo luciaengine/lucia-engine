@@ -422,7 +422,7 @@ constexpr EffectFieldIO kSurfaceBlendIO[]{
 };
 
 constexpr EffectFieldIO kSnowIO[]{
-    {.FieldName = "Snowfall", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
+    {.FieldName = "Snowfall", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 100.0f},
     {.FieldName = "Temperature", .HasClamp = true, .ClampMin = -35.0f, .ClampMax = 25.0f},
     {.FieldName = "StartDepth", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 0.6f},
     {.FieldName = "MaxDepth", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 0.6f},

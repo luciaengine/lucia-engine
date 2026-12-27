@@ -94,6 +94,28 @@ void AudioClipBuffer::MakeLoopable(uint32 crossfadeSamples)
     Samples.resize(bodyLen);
 }
 
+AudioClipBuffer SynthesizeWind()
+{
+    AudioClipBuffer clip;
+    clip.SampleRate = 24000u;
+    clip.Samples.resize(clip.SampleRate * 6u);
+    XorShift32 rng(719u);
+    const float rumble = OnePoleLowPassCoeff(180.0f, clip.SampleRate);
+    const float air = OnePoleLowPassCoeff(1450.0f, clip.SampleRate);
+    const float cutoff = OnePoleLowPassCoeff(42.0f, clip.SampleRate);
+    float low = 0.0f, high = 0.0f, sub = 0.0f;
+    for (float& sample : clip.Samples)
+    {
+        const float noise = rng.NextSigned();
+        low += rumble * (noise - low);
+        high += air * (noise - high);
+        sub += cutoff * (low - sub);
+        sample = std::clamp(1.7f * (low - sub) + 0.16f * (high - low), -1.0f, 1.0f);
+    }
+    clip.MakeLoopable();
+    return clip;
+}
+
 AudioClipBuffer SynthesizeImpact(const SurfaceAudioProfile& surface, uint32 seed)
 {
     AudioClipBuffer clip;

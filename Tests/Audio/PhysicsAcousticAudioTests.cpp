@@ -19,6 +19,7 @@
 #include "Components/Audio/AudioEmitter.h"
 #include "Components/Audio/AudioListener.h"
 #include "Components/Transform.h"
+#include "Components/Rendering/WindVolume.h"
 #include "ECS/ECSTemplates.h"
 #include "ECSModules/Audio/Systems/AudioEmitterSystem.h"
 #include "ECSModules/Audio/Systems/AudioListenerSystem.h"
@@ -75,6 +76,40 @@ void PumpAudioForBlocks(Audio::AudioSystem& audio,
 }
 
 } // namespace
+
+TEST(PhysicsAcousticAudioTests, WindUsesOneVoiceAndFadesWithoutListenerUpdates)
+{
+    AssetManager assets;
+    Audio::AudioSystem audio(assets);
+    ASSERT_TRUE(audio.Initialize({}));
+    ECS::World world;
+    GameEngine::Engine::Audio::AudioListenerSystem listeners(&audio);
+    world.Create(GameEngine::Components::AudioListener{});
+    GameEngine::Components::WindVolume wind;
+    wind.IsGlobal = true;
+    wind.Speed = 8.0f;
+    auto zone = world.Create(wind, GameEngine::Components::WorldTransform{});
+    for (int i = 0; i < 60; ++i)
+    {
+        listeners.Update(world, kDt);
+        listeners.Update(world, kDt);
+        audio.Update(0.0f);
+        audio.Update(kDt);
+        ASSERT_EQ(audio.GetAliveVoiceCount(), 1u);
+    }
+    zone.GetForWrite<GameEngine::Components::WindVolume>()->Speed = 0.0f;
+    listeners.Update(world, kDt);
+    audio.Update(kDt);
+    EXPECT_EQ(audio.GetAliveVoiceCount(), 1u);
+    for (int i = 0; i < 90; ++i)
+        audio.Update(kDt);
+    EXPECT_EQ(audio.GetAliveVoiceCount(), 0u);
+    audio.SetListenerWind(6.0f);
+    audio.Update(kDt);
+    audio.StopAllVoices();
+    audio.Update(kDt);
+    EXPECT_EQ(audio.GetAliveVoiceCount(), 0u);
+}
 
 TEST(PhysicsAcousticAudioTests, AudioSystemPcmClipLowPassAndReverbLiveMix)
 {

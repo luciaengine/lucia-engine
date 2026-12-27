@@ -1,10 +1,12 @@
 #pragma once
 
+#include "Engine/Rendering/LensSnow.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
+#include "Types/FlatMap.h"
 
 #include <string>
 
@@ -53,6 +55,7 @@ class RainStreaksNode final : public IRenderPipelineNode
     Rendering::DescriptorSetDesc m_ParticleSet0Desc{};
     bool m_ParticlePipelineAttempted = false;
     bool m_ParticlePipelineReady = false;
+    FlatMap<uint32_t, LensSnow> m_LensSnow;
     float m_DeltaTimeSeconds = 1.0f / 60.0f;
 };
 

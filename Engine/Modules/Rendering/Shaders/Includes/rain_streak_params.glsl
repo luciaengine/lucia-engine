@@ -44,8 +44,8 @@ layout(push_constant) uniform RainStreakPC
     float dofMaxRadiusPx;
     float dofEnabled;
     float waterRippleSpeed;
-    float _pad1;
-    float _pad2;
-    float _pad3;
+    float lensLanding0;
+    float lensLanding1;
+    float lensLifetime;
 } pc;
 #endif

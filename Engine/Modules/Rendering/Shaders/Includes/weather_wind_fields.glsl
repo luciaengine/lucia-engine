@@ -7,7 +7,7 @@ vec4 uRainElevation; // x=min height, y=step, z=surface drop size, w=1+surface d
 vec4 uRainColumns[14];
 vec4 uRainRows[14];
 uvec4 uRainHeights[392]; // 56 x 56 column heights, two samples per uint
-vec4 uSnowCover; // depth, snowfall, frost, ice
+vec4 uSnowCover; // depth, flake layers, frost, ice
 vec4 uSnowOptics; // diameter, glitter, print count, weight
 vec4 uSnowPrints[24];
 vec4 uSnowReleases[4]; // branch XYZ, age + 1 in seconds, zero when inactive
