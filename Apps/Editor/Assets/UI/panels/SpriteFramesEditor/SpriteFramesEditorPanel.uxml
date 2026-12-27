@@ -1,0 +1,109 @@
+<UIElement>
+  <UIElement id="SpriteFramesToolbar" class="sprite-frames-row sprite-frames-toolbar">
+    <Dropdown id="SpriteFramesAnimDropdown" class="sprite-frames-anim-dropdown" />
+    <Button id="SpriteFramesNewAnimButton" class="small secondary sprite-frames-action-btn" text="New Anim" />
+    <Button id="SpriteFramesDeleteAnimButton" class="small secondary sprite-frames-action-btn" text="Delete" />
+    <Button id="SpriteFramesPlayButton" class="small secondary sprite-frames-action-btn" text="Play" />
+    <UIElement class="sprite-frames-pair">
+      <Label class="sprite-frames-caption" text="FPS" />
+      <FloatField id="SpriteFramesFpsField" class="sprite-frames-num-field" />
+    </UIElement>
+    <Checkbox id="SpriteFramesLoopCheckbox" class="sprite-frames-checkbox" text="Loop" checked="true" />
+    <UIElement class="sprite-frames-toolbar-spacer" />
+    <Button id="SpriteFramesSaveButton" class="small secondary sprite-frames-action-btn" text="Save" />
+  </UIElement>
+  <UIElement class="sprite-frames-body">
+    <ScrollView class="sprite-frames-controls-scroll">
+      <UIElement class="sprite-frames-controls">
+        <UIElement class="sprite-frames-section">
+          <Label class="sprite-frames-section-title" text="Sheet Slicer" />
+          <UIElement id="SpriteFramesSliceRow1" class="sprite-frames-row">
+            <Label class="sprite-frames-caption" text="Sheet" />
+            <TextField id="SpriteFramesSheetPathField" class="sprite-frames-path-field" />
+            <Dropdown id="SpriteFramesSliceMode" class="sprite-frames-mode-dropdown" />
+            <Button id="SpriteFramesSliceButton" class="small secondary sprite-frames-action-btn" text="Slice Sheet" />
+          </UIElement>
+          <UIElement id="SpriteFramesSliceRow2" class="sprite-frames-row">
+            <UIElement class="sprite-frames-pair">
+              <Label class="sprite-frames-caption" text="Cell W" />
+              <IntField id="SpriteFramesCellW" class="sprite-frames-num-field" />
+            </UIElement>
+            <UIElement class="sprite-frames-pair">
+              <Label class="sprite-frames-caption" text="Cell H" />
+              <IntField id="SpriteFramesCellH" class="sprite-frames-num-field" />
+            </UIElement>
+            <UIElement class="sprite-frames-pair">
+              <Label class="sprite-frames-caption" text="Margin" />
+              <IntField id="SpriteFramesMargin" class="sprite-frames-num-field" />
+            </UIElement>
+            <UIElement class="sprite-frames-pair">
+              <Label class="sprite-frames-caption" text="Spacing" />
+              <IntField id="SpriteFramesSpacing" class="sprite-frames-num-field" />
+            </UIElement>
+          </UIElement>
+          <UIElement id="SpriteFramesSliceRow3" class="sprite-frames-row">
+            <UIElement class="sprite-frames-pair">
+              <Label class="sprite-frames-caption" text="Alpha" />
+              <IntField id="SpriteFramesAlphaThresh" class="sprite-frames-num-field" />
+            </UIElement>
+            <UIElement class="sprite-frames-pair">
+              <Label class="sprite-frames-caption" text="Merge" />
+              <IntField id="SpriteFramesMergeDist" class="sprite-frames-num-field" />
+            </UIElement>
+            <Checkbox id="SpriteFramesTrimOnSlice" class="sprite-frames-checkbox" text="Trim" />
+          </UIElement>
+        </UIElement>
+        <UIElement class="sprite-frames-section">
+          <Label class="sprite-frames-section-title" text="Pivot" />
+          <UIElement id="SpriteFramesPivotRow" class="sprite-frames-row">
+            <UIElement class="sprite-frames-pair">
+              <Label class="sprite-frames-caption" text="X" />
+              <FloatField id="SpriteFramesPivotX" class="sprite-frames-num-field" />
+            </UIElement>
+            <UIElement class="sprite-frames-pair">
+              <Label class="sprite-frames-caption" text="Y" />
+              <FloatField id="SpriteFramesPivotY" class="sprite-frames-num-field" />
+            </UIElement>
+          </UIElement>
+          <UIElement id="SpriteFramesPivotPresetsRow" class="sprite-frames-row">
+            <Button id="SpriteFramesPivotCenter" class="small secondary sprite-frames-action-btn" text="Center" />
+            <Button id="SpriteFramesPivotBottom" class="small secondary sprite-frames-action-btn" text="Bottom" />
+            <Button id="SpriteFramesPivotTopLeft" class="small secondary sprite-frames-action-btn" text="Top-Left" />
+            <Button id="SpriteFramesPivotApplyAll" class="small secondary sprite-frames-action-btn" text="Apply All" />
+          </UIElement>
+        </UIElement>
+        <UIElement class="sprite-frames-section">
+          <Label class="sprite-frames-section-title" text="Atlas Packer" />
+          <UIElement id="SpriteFramesPackRow" class="sprite-frames-row">
+            <Label class="sprite-frames-caption" text="Folder" />
+            <TextField id="SpriteFramesPackInputDir" class="sprite-frames-path-field" />
+          </UIElement>
+          <UIElement id="SpriteFramesPackOutRow" class="sprite-frames-row">
+            <Label class="sprite-frames-caption" text="Output PNG" />
+            <TextField id="SpriteFramesPackOutputPng" class="sprite-frames-path-field" />
+          </UIElement>
+          <UIElement id="SpriteFramesPackOptsRow" class="sprite-frames-row">
+            <UIElement class="sprite-frames-pair">
+              <Label class="sprite-frames-caption" text="Pad" />
+              <IntField id="SpriteFramesPackPadding" class="sprite-frames-num-field" />
+            </UIElement>
+            <UIElement class="sprite-frames-pair">
+              <Label class="sprite-frames-caption" text="Extrude" />
+              <IntField id="SpriteFramesPackExtrude" class="sprite-frames-num-field" />
+            </UIElement>
+            <Checkbox id="SpriteFramesPackTrim" class="sprite-frames-checkbox" text="Trim" checked="true" />
+            <Checkbox id="SpriteFramesPackPow2" class="sprite-frames-checkbox" text="POT" checked="true" />
+            <Button id="SpriteFramesPackButton" class="small secondary sprite-frames-action-btn" text="Pack Folder" />
+          </UIElement>
+        </UIElement>
+      </UIElement>
+    </ScrollView>
+    <UIElement class="sprite-frames-stage">
+      <SpriteFramesAtlasCanvas id="SpriteFramesAtlasCanvas" class="sprite-frames-canvas" />
+      <ScrollView id="SpriteFramesFrameStrip" class="sprite-frames-strip">
+        <UIElement id="SpriteFramesFrameStripContent" class="sprite-frames-strip-content" />
+      </ScrollView>
+    </UIElement>
+  </UIElement>
+  <Label id="SpriteFramesStatusLabel" class="sprite-frames-status" text="Ready." />
+</UIElement>
