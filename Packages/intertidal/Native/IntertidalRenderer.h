@@ -59,18 +59,20 @@ public:
     void SetDrifting(bool drifting) noexcept { m_Drifting = drifting; }
     void SetTileSaving(std::uint32_t saving) noexcept { m_TileSaving = saving; }
 
+    static constexpr std::uint32_t kPackRingCount = 4u;
+
     const GpuSampler& LinearSampler() const noexcept { return m_LinearSampler; }
     const GpuTexture& OutputTexture() const noexcept { return m_OutputTexture; }
     const GpuTexture& HdrTexture() const noexcept
     {
         static const GpuTexture kEmpty{};
-        const auto it = m_Targets.find("sceneHdr");
+        const auto it = m_Targets.find("sceneHdr" + std::to_string(m_PackSlot));
         return (it != m_Targets.end()) ? it->second : kEmpty;
     }
     const GpuTexture& DistanceTexture() const noexcept
     {
         static const GpuTexture kEmpty{};
-        const auto it = m_Targets.find("sceneDepth");
+        const auto it = m_Targets.find("sceneDepth" + std::to_string(m_PackSlot));
         return (it != m_Targets.end()) ? it->second : kEmpty;
     }
     std::uint32_t Width() const noexcept { return m_Width; }
@@ -123,6 +125,7 @@ private:
     std::uint32_t m_Height = 0u;
 
     std::uint32_t m_Latest = 0u;
+    std::uint32_t m_PackSlot = 0u;
     std::uint32_t m_TileTurns = 8u;
     std::uint32_t m_RestingFrames = 0u;
     bool m_HasPreviousCamera = false;

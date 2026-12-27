@@ -614,6 +614,7 @@ bool IntertidalSession::RenderViewGpuOnly(std::uint64_t viewKey,
     }
     slot.Renderer->RenderFrame(enc, *m_Sim, *m_Rock, viewCamera, m_Settings, moved);
     m_Gpu->Submit(enc);
+    m_Gpu->Poll(false);
 
     return m_Gpu->TryGetNativeMetalTextureInfo(slot.Renderer->HdrTexture(), outHdrInfo) &&
            m_Gpu->TryGetNativeMetalTextureInfo(slot.Renderer->DistanceTexture(), outDepthInfo);

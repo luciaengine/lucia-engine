@@ -718,6 +718,33 @@ TEST(IntertidalGpu, RendersSceneViewHdrAndDepth)
     EXPECT_TRUE(sawHit) << "Expected valid rock/water ray distances < 50 m";
     EXPECT_TRUE(sawMiss) << "Expected sky/miss ray distances >= 1000 m";
 
+#if defined(__APPLE__)
+    // Verify consecutive zero-copy GPU renders rotate distinct Metal pack textures (no in-flight overwrite).
+    std::array<void*, 4> seenHdr{};
+    std::array<void*, 4> seenDepth{};
+    for (std::size_t i = 0u; i < 4u; ++i)
+    {
+        GpuNativeMetalTextureInfo hdrInfo{};
+        GpuNativeMetalTextureInfo depthInfo{};
+        ASSERT_TRUE(session.RenderViewGpuOnly(42u, mapping.Camera, 160u, 90u, hdrInfo, depthInfo));
+        ASSERT_NE(hdrInfo.NativeTexture, nullptr);
+        ASSERT_NE(depthInfo.NativeTexture, nullptr);
+        for (std::size_t j = 0u; j < i; ++j)
+        {
+            EXPECT_NE(hdrInfo.NativeTexture, seenHdr[j]) << "sceneHdr slot reused before ring wrapped";
+            EXPECT_NE(depthInfo.NativeTexture, seenDepth[j]) << "sceneDepth slot reused before ring wrapped";
+        }
+        seenHdr[i] = hdrInfo.NativeTexture;
+        seenDepth[i] = depthInfo.NativeTexture;
+    }
+    {
+        GpuNativeMetalTextureInfo hdrWrap{};
+        GpuNativeMetalTextureInfo depthWrap{};
+        ASSERT_TRUE(session.RenderViewGpuOnly(42u, mapping.Camera, 160u, 90u, hdrWrap, depthWrap));
+        EXPECT_EQ(hdrWrap.NativeTexture, seenHdr[0]) << "Expected ring buffer to wrap cleanly after 4 slots";
+    }
+#endif
+
     session.ReleaseViewRenderer(42u);
     const auto gpuErrors = session.DrainGpuErrors();
     EXPECT_TRUE(gpuErrors.empty()) << (gpuErrors.empty() ? "" : gpuErrors.front());

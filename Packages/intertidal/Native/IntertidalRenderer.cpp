@@ -429,8 +429,13 @@ void IntertidalRenderer::Resize(std::uint32_t width, std::uint32_t height)
     createTarget("domes", kHdrFormat);
     createTarget("domesDepth", WGPUTextureFormat_Depth32Float);
     createTarget("hdr", kHdrFormat);
-    createTarget("sceneHdr", kHdrFormat);
-    createTarget("sceneDepth", kDistanceFormat);
+    for (std::uint32_t s = 0u; s < kPackRingCount; ++s)
+    {
+        const std::string slotIdx = std::to_string(s);
+        createTarget("sceneHdr" + slotIdx, kHdrFormat);
+        createTarget("sceneDepth" + slotIdx, kDistanceFormat);
+    }
+    m_PackSlot = 0u;
 
     m_OutputTexture = m_Gpu.CreateTexture2D("intertidalOutput", width, height, kOutputFormat, usage);
 }
@@ -744,8 +749,11 @@ void IntertidalRenderer::RenderFrame(WGPUCommandEncoder encoder,
         DrawPass(encoder, *m_Pipelines.at("blurBrightY"), bloom, {&m_Targets.at("bloom0")});
     }
 
-    // Pack HDR + ray-distance + per-mode alpha for direct 3D scene compositing.
+    // Pack HDR + ray-distance + per-mode alpha into the next ring slot so an in-flight
+    // Lucia frame sampling the previous zero-copy Metal texture is never overwritten.
     {
+        m_PackSlot = (m_PackSlot + 1u) % kPackRingCount;
+        const std::string packIdx = std::to_string(m_PackSlot);
         GpuResourceMap packBindings{
             {"pack", GpuResourceBinding::FromBuffer(m_PackUniform)},
             {"hdrTexture", GpuResourceBinding::FromTexture(m_Targets.at("hdr"))},
@@ -755,7 +763,7 @@ void IntertidalRenderer::RenderFrame(WGPUCommandEncoder encoder,
             {"rockDepthTexture", GpuResourceBinding::FromTexture(rockDepth)},
         };
         DrawPass(encoder, *m_Pipelines.at("scenePack"), packBindings,
-                 {&m_Targets.at("sceneHdr"), &m_Targets.at("sceneDepth")});
+                 {&m_Targets.at("sceneHdr" + packIdx), &m_Targets.at("sceneDepth" + packIdx)});
     }
 
     // Final tone-map / FXAA / foam sharpen / bloom / vignette pass (used in BasaltCove RGBA8 readback).

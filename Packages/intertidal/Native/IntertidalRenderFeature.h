@@ -59,6 +59,14 @@ public:
     void ClearAllEntities();
 
 private:
+    struct ImportedRingSlot
+    {
+        Rendering::TextureHandle HdrTex{};
+        Rendering::TextureHandle DepthTex{};
+        void* HdrPtr = nullptr;
+        void* DepthPtr = nullptr;
+    };
+
     struct EntityViewTextures
     {
         Rendering::TextureHandle HdrTex{};
@@ -67,10 +75,7 @@ private:
         std::uint32_t Height = 0u;
         bool Initialized = false;
 
-        Rendering::TextureHandle ImportedHdrTex{};
-        Rendering::TextureHandle ImportedDepthTex{};
-        void* ImportedHdrPtr = nullptr;
-        void* ImportedDepthPtr = nullptr;
+        std::array<ImportedRingSlot, 4> ImportedSlots{};
         std::uint32_t ImportedW = 0u;
         std::uint32_t ImportedH = 0u;
     };
