@@ -149,30 +149,12 @@ void SetEditorBackgroundPath(UIElement& element, std::string_view path)
     element.MarkDirty(UIElement::VisualDirty);
 }
 
-// Scene view toolbar icon visibility context-menu toggles.
-struct SceneToolbarIconToggle
-{
-    const char* id;      // element id inside the toolbar
-    const char* label;   // user-visible menu label
-    const char* prefKey; // editor preferences key
-};
-
-static const SceneToolbarIconToggle kSceneToolbarIconToggles[] = {
-    {"CameraBookmarks",     "Camera Bookmarks",      "sceneView.toolbar.show.cameraBookmarks"},
-    {"GridToggle",          "Grid",                  "sceneView.toolbar.show.grid"},
-    {"SnapToggle",          "Snap",                  "sceneView.toolbar.show.snap"},
-    {"GizmoToggle",         "Gizmos",                "sceneView.toolbar.show.gizmo"},
-    {"PickModeToggle",      "Pick Mode",             "sceneView.toolbar.show.pickMode"},
-    {"ToolSpaceToggle",     "Transform Space",       "sceneView.toolbar.show.toolSpace"},
-    {"View2DToggle",        "2D / 3D",               "sceneView.toolbar.show.view2d"},
-    {"QuadViewToggle",      "Four View Layout",      "sceneView.toolbar.show.quadView"},
-    {"RotationGizmoToggle", "Rotation Gizmo",        "sceneView.toolbar.show.rotationGizmo"},
-    {"ToolOverlayToggle",   "Tool Overlay Toggle",   "sceneView.toolbar.show.toolOverlay"},
-};
-
 constexpr uint32_t kCmdSceneToolbarToggleBase = 0x5301;
+constexpr uint32_t kCmdSceneToolbarToolBase   = 0x5380;
 constexpr uint32_t kCmdSceneToolbarFpsToggle  = 0x5401;
 constexpr uint32_t kCmdSceneFpsToggleVsync    = 0x5402;
+constexpr uint32_t kCmdSceneToolbarShowAll    = 0x5403;
+constexpr uint32_t kCmdSceneToolbarResetLayout = 0x5404;
 
 } // namespace
 
@@ -1842,18 +1824,15 @@ void SceneViewPanel::WireToolOverlay()
             });
     }
 
-    // Apply persisted toolbar icon visibility and wire right-click menu for toggling.
+    // Apply persisted toolbar icon visibility and wire right-click menu once per toolbar instance.
     ApplyToolbarIconVisibility();
-    if (m_Toolbar)
+    if (m_Toolbar && m_ToolbarContextMenuBoundInstanceId != m_Toolbar->GetInstanceId())
     {
+        m_ToolbarContextMenuBoundInstanceId = m_Toolbar->GetInstanceId();
         m_Toolbar->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e) {
             if (e.Button != Input::kMouseButton_Right)
                 return;
-            // Only the toolbar background itself opens the icon-visibility menu.
-            // Right-clicks that started on a child element (a Button) must either
-            // be consumed by that button's own right-click handler or ignored
-            // entirely — they should not fall through to this menu.
-            if (e.Target != m_Toolbar)
+            if (!m_Toolbar || !ShouldOpenSceneViewToolbarContextMenu(*m_Toolbar, e.Target))
                 return;
             ShowToolbarIconContextMenu(e.X, e.Y);
             e.Stop();
@@ -1984,19 +1963,26 @@ void SceneViewPanel::ApplyToolbarIconVisibility()
         return;
     auto prefs = Editor::OpenEditorPreferences();
     std::string err;
-    prefs.Load(&err);
-    for (const auto& entry : kSceneToolbarIconToggles)
+    (void)prefs.Load(&err);
+    ApplySceneViewToolbarIconVisibility(*m_Toolbar, prefs);
+
+    bool deactivatedActiveTool = false;
+    for (const Editor::SceneViewToolStripEntry& entry : Editor::SceneViewToolStripRegistry::Get().Entries())
     {
-        UIElement* el = m_Toolbar->FindById(HashStringId(entry.id));
-        if (!el)
-            continue;
         bool visible = true;
-        prefs.TryGetBool(entry.prefKey, visible);
-        if (visible)
-            el->RemoveClass("hidden");
-        else
-            el->AddClass("hidden");
+        prefs.TryGetBool(MakeSceneViewRegisteredToolPrefKey(entry.Id), visible);
+        const bool hidden = !visible;
+        m_FloatingToolStrip.SetEntryUserHidden(entry.Id, hidden);
+        m_InlineToolStrip.SetEntryUserHidden(entry.Id, hidden);
+        m_PinnedToolStrip.SetEntryUserHidden(entry.Id, hidden);
+        if (hidden && m_Controller && m_Controller->GetActiveRegisteredToolId() == entry.Id)
+        {
+            m_Controller->SetActiveTool(SceneViewController::ToolKind::Transform);
+            deactivatedActiveTool = true;
+        }
     }
+    if (deactivatedActiveTool)
+        UpdateToolOverlayModeButtons();
 }
 
 void SceneViewPanel::ShowToolbarIconContextMenu(float windowX, float windowY)
@@ -2011,34 +1997,96 @@ void SceneViewPanel::ShowToolbarIconContextMenu(float windowX, float windowY)
             return;
     }
 
-    m_ContextMenu->SetCommandHandler([this](uint32_t cmd) {
+    const auto builtInToggles = GetSceneViewToolbarIconToggles();
+    struct ToolMenuSnapshot
+    {
+        std::string Id;
+        std::string Label;
+        std::string Icon;
+    };
+    std::vector<ToolMenuSnapshot> toolEntries;
+    const auto& registered = Editor::SceneViewToolStripRegistry::Get().Entries();
+    toolEntries.reserve(registered.size());
+    for (const Editor::SceneViewToolStripEntry& entry : registered)
+    {
+        toolEntries.push_back(ToolMenuSnapshot{
+            entry.Id,
+            Editor::SceneViewToolDisplayName(entry),
+            entry.Icon.empty() ? std::string(EditorIcons::kEye) : entry.Icon,
+        });
+    }
+
+    m_ContextMenu->SetCommandHandler([this, builtInToggles, toolEntries](uint32_t cmd) {
         if (cmd == kCmdSceneToolbarFpsToggle)
         {
             ToggleFpsLabel();
             return;
         }
-
-        const uint32_t index = cmd - kCmdSceneToolbarToggleBase;
-        constexpr uint32_t kCount = static_cast<uint32_t>(std::size(kSceneToolbarIconToggles));
-        if (index >= kCount)
+        if (cmd == kCmdSceneToolbarShowAll || cmd == kCmdSceneToolbarResetLayout)
+        {
+            auto prefs = Editor::OpenEditorPreferences();
+            std::string err;
+            (void)prefs.Load(&err);
+            if (m_Toolbar)
+                ResetSceneViewToolbarIconVisibility(*m_Toolbar, prefs);
+            m_FloatingToolStrip.ClearAllUserHidden();
+            m_InlineToolStrip.ClearAllUserHidden();
+            m_PinnedToolStrip.ClearAllUserHidden();
+            (void)prefs.Save(&err);
+            if (cmd == kCmdSceneToolbarResetLayout && m_Toolbar)
+                m_Toolbar->ResetButtonOrder();
+            UpdateToolOverlayModeButtons();
             return;
-        const auto& entry = kSceneToolbarIconToggles[index];
+        }
+
+        if (cmd >= kCmdSceneToolbarToolBase &&
+            cmd < kCmdSceneToolbarToolBase + static_cast<uint32_t>(toolEntries.size()))
+        {
+            const ToolMenuSnapshot& tool = toolEntries[cmd - kCmdSceneToolbarToolBase];
+            const std::string prefKey = MakeSceneViewRegisteredToolPrefKey(tool.Id);
+            auto prefs = Editor::OpenEditorPreferences();
+            std::string err;
+            (void)prefs.Load(&err);
+            bool visible = true;
+            prefs.TryGetBool(prefKey, visible);
+            visible = !visible;
+            prefs.SetBool(prefKey, visible);
+            (void)prefs.Save(&err);
+
+            const bool hidden = !visible;
+            m_FloatingToolStrip.SetEntryUserHidden(tool.Id, hidden);
+            m_InlineToolStrip.SetEntryUserHidden(tool.Id, hidden);
+            m_PinnedToolStrip.SetEntryUserHidden(tool.Id, hidden);
+            if (hidden && m_Controller && m_Controller->GetActiveRegisteredToolId() == tool.Id)
+                m_Controller->SetActiveTool(SceneViewController::ToolKind::Transform);
+            UpdateToolOverlayModeButtons();
+            return;
+        }
+
+        if (cmd < kCmdSceneToolbarToggleBase)
+            return;
+        const uint32_t index = cmd - kCmdSceneToolbarToggleBase;
+        if (index >= static_cast<uint32_t>(builtInToggles.size()))
+            return;
+        const SceneViewToolbarIconToggle& entry = builtInToggles[index];
 
         auto prefs = Editor::OpenEditorPreferences();
         std::string err;
-        prefs.Load(&err);
+        (void)prefs.Load(&err);
         bool visible = true;
-        prefs.TryGetBool(entry.prefKey, visible);
+        prefs.TryGetBool(entry.PrefKey, visible);
         visible = !visible;
-        prefs.SetBool(entry.prefKey, visible);
-        prefs.Save(&err);
+        prefs.SetBool(entry.PrefKey, visible);
+        (void)prefs.Save(&err);
 
-        if (UIElement* el = m_Toolbar ? m_Toolbar->FindById(HashStringId(entry.id)) : nullptr)
+        if (UIElement* el = m_Toolbar ? m_Toolbar->FindById(HashStringId(entry.Id)) : nullptr)
         {
             if (visible)
                 el->RemoveClass("hidden");
             else
                 el->AddClass("hidden");
+            el->MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
+            m_Toolbar->RequestRelayout();
         }
     });
 
@@ -2046,19 +2094,34 @@ void SceneViewPanel::ShowToolbarIconContextMenu(float windowX, float windowY)
 
     auto prefs = Editor::OpenEditorPreferences();
     std::string err;
-    prefs.Load(&err);
+    (void)prefs.Load(&err);
 
     // Add items directly at the root so labels containing '/' (e.g. "2D / 3D")
     // aren't split into submenus by ContextMenuBuilder's path parser.
     uint32_t index = 0;
-    for (const auto& entry : kSceneToolbarIconToggles)
+    for (const SceneViewToolbarIconToggle& entry : builtInToggles)
     {
         bool visible = true;
-        prefs.TryGetBool(entry.prefKey, visible);
+        prefs.TryGetBool(entry.PrefKey, visible);
         const uint32_t flags = visible ? MenuItemFlag_Checked : MenuItemFlag_None;
-        m_ContextMenu->AddItem(0, entry.label, kCmdSceneToolbarToggleBase + index, flags);
-        m_ContextMenu->SetItemIcon(kCmdSceneToolbarToggleBase + index, EditorIcons::kEye);
+        m_ContextMenu->AddItem(0, entry.Label, kCmdSceneToolbarToggleBase + index, flags);
+        m_ContextMenu->SetItemIcon(kCmdSceneToolbarToggleBase + index, entry.IconPath);
         ++index;
+    }
+
+    if (!toolEntries.empty())
+    {
+        m_ContextMenu->AddSeparator(0);
+        for (uint32_t toolIndex = 0; toolIndex < static_cast<uint32_t>(toolEntries.size()); ++toolIndex)
+        {
+            const ToolMenuSnapshot& tool = toolEntries[toolIndex];
+            bool visible = true;
+            prefs.TryGetBool(MakeSceneViewRegisteredToolPrefKey(tool.Id), visible);
+            const uint32_t flags = visible ? MenuItemFlag_Checked : MenuItemFlag_None;
+            const uint32_t cmd = kCmdSceneToolbarToolBase + toolIndex;
+            m_ContextMenu->AddItem(0, tool.Label, cmd, flags);
+            m_ContextMenu->SetItemIcon(cmd, tool.Icon);
+        }
     }
 
     // FPS overlay — panel-local state, not a persisted toolbar-icon preference,
@@ -2067,6 +2130,12 @@ void SceneViewPanel::ShowToolbarIconContextMenu(float windowX, float windowY)
     const uint32_t fpsFlags = m_FpsVisible ? MenuItemFlag_Checked : MenuItemFlag_None;
     m_ContextMenu->AddItem(0, "FPS Overlay", kCmdSceneToolbarFpsToggle, fpsFlags);
     m_ContextMenu->SetItemIcon(kCmdSceneToolbarFpsToggle, EditorIcons::kStats);
+
+    m_ContextMenu->AddSeparator(0);
+    m_ContextMenu->AddItem(0, "Show All Icons", kCmdSceneToolbarShowAll, MenuItemFlag_None);
+    m_ContextMenu->SetItemIcon(kCmdSceneToolbarShowAll, EditorIcons::kEye);
+    m_ContextMenu->AddItem(0, "Reset Toolbar Layout", kCmdSceneToolbarResetLayout, MenuItemFlag_None);
+    m_ContextMenu->SetItemIcon(kCmdSceneToolbarResetLayout, EditorIcons::kUndo);
 
     m_ContextMenu->Show(m_Window, static_cast<int>(windowX), static_cast<int>(windowY));
 }
@@ -2173,6 +2242,9 @@ void SceneViewPanel::PopulateRegisteredToolStripEntries()
         m_PinnedToolStrip.Populate(*pinned, Editor::ToolStripPlacement::Pinned, registry, actions);
     if (UIElement* inlineButtons = FindById("InlineToolButtons"_sid))
         m_InlineToolStrip.Populate(*inlineButtons, Editor::ToolStripPlacement::Inline, registry, actions);
+    ApplyToolbarIconVisibility();
+    if (m_Toolbar)
+        m_Toolbar->ReloadButtonOrder();
     UpdateRegisteredToolStripEntries();
 }
 
@@ -2181,8 +2253,8 @@ void SceneViewPanel::ToggleRegisteredTool(const std::string& id)
     if (IsViewportOverlayActive())
     {
         std::string toolName;
-        if (id == "mossPaint")
-            toolName = "Moss Paint";
+        if (const Editor::SceneViewToolStripEntry* entry = Editor::SceneViewToolStripRegistry::Get().Find(id))
+            toolName = Editor::SceneViewToolDisplayName(*entry);
         else
         {
             for (size_t i = 0; i < id.size(); ++i)

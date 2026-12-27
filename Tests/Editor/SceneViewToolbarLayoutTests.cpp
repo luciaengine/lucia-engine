@@ -9,6 +9,7 @@
 #include "UI/Controls/Checkbox.h"
 #include "UI/Controls/MaskField.h"
 #include "UI/Controls/Mount.h"
+#include "UI/Controls/SceneViewToolbar.h"
 #include "UI/Parsers/XMLParser.h"
 #include "UI/UIElement.h"
 
@@ -16,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -620,4 +622,47 @@ TEST(SceneViewToolbarLayoutTests, SurfaceToolIconsUseWhiteArtworkAndSharedIconBu
     ASSERT_TRUE(standardTint.has_value());
     EXPECT_TRUE(style.Visual.BackgroundImage.HasTint);
     EXPECT_EQ(style.Visual.BackgroundImage.Tint, *standardTint);
+}
+
+TEST(SceneViewToolbarLayoutTests, CustomizationMenuCoversEveryUxmlControlWithRealIcons)
+{
+    const std::string layoutXml =
+        InspectorLayoutTesting::ReadEditorFile("Assets/UI/panels/SceneViewPanel.uxml");
+    ASSERT_FALSE(layoutXml.empty());
+
+    std::unique_ptr<UIElement> panelRoot;
+    ASSERT_TRUE(GameEngine::UIParsing::XMLParser::ParseLayoutFromString(layoutXml, panelRoot));
+    ASSERT_NE(panelRoot, nullptr);
+
+    UIElement* toolbar = panelRoot->FindById("SceneViewToolbar"_sid);
+    ASSERT_NE(toolbar, nullptr);
+
+    std::set<std::string> toggleIds;
+    for (const auto& toggle : GameEngine::GetSceneViewToolbarIconToggles())
+    {
+        toggleIds.insert(toggle.Id);
+        const std::string_view iconPath(toggle.IconPath);
+        ASSERT_TRUE(iconPath.starts_with("editor:")) << toggle.Id << " -> " << toggle.IconPath;
+        const std::string assetRel = std::string("Assets/") + std::string(iconPath.substr(7));
+        EXPECT_FALSE(InspectorLayoutTesting::ReadEditorFile(assetRel).empty())
+            << "Missing icon asset for " << toggle.Id << ": " << assetRel;
+    }
+
+    for (const char* directId : {"CameraBookmarks", "SceneViewLayersFilter"})
+    {
+        ASSERT_NE(toolbar->FindById(GameEngine::HashStringId(directId)), nullptr) << directId;
+        EXPECT_TRUE(toggleIds.contains(directId))
+            << "Direct SceneViewToolbar control missing from customization menu: " << directId;
+    }
+
+    UIElement* pinnedTools = toolbar->FindById("PinnedSceneTools"_sid);
+    ASSERT_NE(pinnedTools, nullptr);
+    for (const auto& child : pinnedTools->GetChildren())
+    {
+        ASSERT_NE(child, nullptr);
+        const std::string& id = child->GetId();
+        ASSERT_FALSE(id.empty());
+        EXPECT_TRUE(toggleIds.contains(id))
+            << "PinnedSceneTools control missing from customization menu: " << id;
+    }
 }

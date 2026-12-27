@@ -2,6 +2,7 @@
 
 #include "InspectorRegistry.h"
 #include "Mathematics/Vector2.h"
+#include "Types/FlatSet.h"
 #include "UI/UIElement.h"
 
 #include <cstddef>
@@ -20,6 +21,7 @@ class Label;
 
 namespace GameEngine::Editor
 {
+struct SceneViewToolStripEntry;
 class SceneViewToolStripRegistry;
 
 // The Scene View's two tool strips: the floating strip over the viewport and its inline
@@ -72,18 +74,30 @@ public:
     // view calls it once per frame.
     void Refresh(ECS::World* world);
 
+    // Persisted user visibility override for a registered tool entry. Hidden entries stay
+    // hidden (along with any badge host and divider) even when IsAvailable returns true.
+    void SetEntryUserHidden(std::string_view entryId, bool hidden);
+    bool IsEntryUserHidden(std::string_view entryId) const;
+    void ClearAllUserHidden();
+
 private:
     struct Entry
     {
         std::size_t RegistryIndex = 0;
+        UIElement::WeakRef<UIElement> DividerRef;
         UIElement::WeakRef<Button> ButtonRef;
+        UIElement::WeakRef<UIElement> BadgeHostRef;
         UIElement::WeakRef<Button> BadgeButtonRef;
         UIElement::WeakRef<Label> CountRef;
         bool Available = true;
+        bool UserHidden = false;
         std::size_t ShownCount = 0;
         bool CountShown = false;
     };
 
+    // Applies (Available && !UserHidden) to the entry's button, badge host, badge button,
+    // and divider. True when any element's visibility changed.
+    bool ApplyEntryVisibility(Entry& entry);
     // True when the entry's buttons were shown or hidden. An entry shown again takes the
     // active mark when it is the active entry.
     bool ShowAvailability(Entry& entry, bool available);
@@ -92,9 +106,14 @@ private:
     UIElement::WeakRef<UIElement> m_Strip;
     const SceneViewToolStripRegistry* m_Registry = nullptr;
     std::vector<Entry> m_Entries;
+    FlatSet<std::string> m_UserHiddenIds;
     std::size_t m_ToolInsertionIndex = 0; // regular tools precede every badge-group divider
     std::string m_ActiveEntryId; // the last SetActiveEntry; empty for none
 };
+
+// Short human-readable label for menus: DisplayName when set, else a trimmed Tooltip
+// prefix before ':', '(', '—' or '.' (skipping "Toggle ..." descriptions), else Id in Title Case.
+std::string SceneViewToolDisplayName(const SceneViewToolStripEntry& entry);
 
 // The ids the strip gives an entry's elements; the two placements' ids differ.
 std::string RegisteredToolButtonId(ToolStripPlacement placement, std::string_view entryId);

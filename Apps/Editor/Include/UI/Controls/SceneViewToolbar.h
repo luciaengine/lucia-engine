@@ -5,6 +5,8 @@
 #include "Types/StringId.h"
 #include <cstdint>
 #include <functional>
+#include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -13,6 +15,26 @@ namespace GameEngine
 
 class Button;
 class SceneViewController;
+
+namespace Editor
+{
+class SettingsStore;
+}
+
+struct SceneViewToolbarIconToggle
+{
+    const char* Id;
+    const char* Label;
+    const char* PrefKey;
+    const char* IconPath;
+};
+
+// All built-in Scene View toolbar controls in authored UXML order.
+std::span<const SceneViewToolbarIconToggle> GetSceneViewToolbarIconToggles();
+std::string MakeSceneViewRegisteredToolPrefKey(std::string_view toolId);
+bool ShouldOpenSceneViewToolbarContextMenu(const UIElement& toolbar, const UIElement* target);
+void ApplySceneViewToolbarIconVisibility(UIElement& toolbar, const Editor::SettingsStore& prefs);
+bool ResetSceneViewToolbarIconVisibility(UIElement& toolbar, Editor::SettingsStore& prefs);
 
 
 // Editor-specific toolbar shown above the Scene View viewport.
@@ -58,6 +80,10 @@ public:
     // rootEl must be the main window root so ghosts appear above all other UI.
     // Call once after the toolbar is mounted in the UI tree.
     void SetupDragDrop(UIElement* rootEl, Editor::ToolbarDragDrop* dragDrop);
+    // Re-runs drag-drop setup and applies persisted order (e.g. after pinned tools mount).
+    void ReloadButtonOrder();
+    // Clears persisted toolbar order and restores authored child order.
+    void ResetButtonOrder();
 
 
     void OnPostLayout() override;

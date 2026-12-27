@@ -2,6 +2,7 @@
 #include "SceneView/SceneViewController.h"
 
 #include "Editor/Settings/SceneViewSettings.h"
+#include "Editor/Settings/SettingsStore.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/ScenePostFxMenu.h"
 #include "UI/ContextMenuLabels.h"
@@ -43,7 +44,111 @@ namespace
     // SceneViewSettings addresses them by plain index.
     constexpr const char* kRotationGizmoSplitLabels[] = {"Perspective", "Top Y", "Front Z",
                                                          "Side X"};
+
+    constexpr std::string_view kRegisteredToolPrefPrefix = "sceneView.toolbar.show.tool.";
+
+    constexpr SceneViewToolbarIconToggle kSceneViewToolbarIconToggles[] = {
+        {"CameraBookmarks",         "Camera Bookmarks",           "sceneView.toolbar.show.cameraBookmarks",   "editor:Icons/cambookmark.svg"},
+        {"SceneViewLayersFilter",   "Layers Filter",              "sceneView.toolbar.show.layersFilter",      "editor:Icons/SortingLayers.svg"},
+        {"ToolbarSpacer1",          "Toolbar Spacer",             "sceneView.toolbar.show.toolbarSpacer",     "editor:Icons/reorder-two.svg"},
+        {"CameraSettingsBtn",       "Camera Settings",            "sceneView.toolbar.show.cameraSettings",    "editor:Icons/videocam.svg"},
+        {"RenderStagesToggle",      "Render Stages",              "sceneView.toolbar.show.renderStages",      "editor:Icons/stats.svg"},
+        {"PerformanceBudgetToggle", "Performance Budget",         "sceneView.toolbar.show.performanceBudget", "editor:Icons/performance-budget.svg"},
+        {"GridToggle",              "Grid",                       "sceneView.toolbar.show.grid",              "editor:Icons/grid-icon.svg"},
+        {"SnapToggle",              "Snap",                       "sceneView.toolbar.show.snap",              "editor:Icons/magnet.svg"},
+        {"GizmoToggle",             "Gizmos",                     "sceneView.toolbar.show.gizmo",             "editor:Icons/Gizmo.svg"},
+        {"PickModeToggle",          "Pick Mode",                  "sceneView.toolbar.show.pickMode",          "editor:Icons/arrowmouse.svg"},
+        {"ToolSpaceToggle",         "Transform Space",            "sceneView.toolbar.show.toolSpace",         "editor:Icons/global.svg"},
+        {"View2DToggle",            "2D / 3D",                    "sceneView.toolbar.show.view2d",            "editor:Icons/3d.svg"},
+        {"ProjectionToggle",        "Perspective / Orthographic", "sceneView.toolbar.show.projection",        "editor:Icons/camera.svg"},
+        {"QuadViewToggle",          "Four View Layout",           "sceneView.toolbar.show.quadView",          "editor:Icons/layout3split.svg"},
+        {"PostProcessToggle",       "Post Processing",            "sceneView.toolbar.show.postProcess",       "editor:Icons/post.svg"},
+        {"RotationGizmoToggle",     "Rotation Gizmo",             "sceneView.toolbar.show.rotationGizmo",     "editor:Icons/navgizmo.svg"},
+        {"ToolOverlayToggle",       "Tool Overlay Toggle",        "sceneView.toolbar.show.toolOverlay",       "editor:Icons/layout-left.svg"},
+    };
+
+    bool SetElementHiddenClass(UIElement& element, bool hidden)
+    {
+        constexpr StringId kHiddenClass = "hidden"_sid;
+        if (element.HasClass(kHiddenClass) == hidden)
+            return false;
+        if (hidden)
+            element.AddClass("hidden");
+        else
+            element.RemoveClass("hidden");
+        element.MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
+        return true;
+    }
 } // namespace
+
+std::span<const SceneViewToolbarIconToggle> GetSceneViewToolbarIconToggles()
+{
+    return kSceneViewToolbarIconToggles;
+}
+
+std::string MakeSceneViewRegisteredToolPrefKey(std::string_view toolId)
+{
+    std::string key;
+    key.reserve(kRegisteredToolPrefPrefix.size() + toolId.size());
+    key.append(kRegisteredToolPrefPrefix);
+    key.append(toolId);
+    return key;
+}
+
+bool ShouldOpenSceneViewToolbarContextMenu(const UIElement& toolbar, const UIElement* target)
+{
+    if (!target)
+        return false;
+    return target == &toolbar || target->GetIdHash() == "ToolbarSpacer1"_sid;
+}
+
+void ApplySceneViewToolbarIconVisibility(UIElement& toolbar, const Editor::SettingsStore& prefs)
+{
+    bool anyChanged = false;
+    for (const SceneViewToolbarIconToggle& entry : kSceneViewToolbarIconToggles)
+    {
+        UIElement* el = toolbar.FindById(HashStringId(entry.Id));
+        if (!el)
+            continue;
+        bool visible = true;
+        prefs.TryGetBool(entry.PrefKey, visible);
+        anyChanged |= SetElementHiddenClass(*el, !visible);
+    }
+    if (anyChanged)
+        toolbar.RequestRelayout();
+}
+
+bool ResetSceneViewToolbarIconVisibility(UIElement& toolbar, Editor::SettingsStore& prefs)
+{
+    bool changed = false;
+    for (const SceneViewToolbarIconToggle& entry : kSceneViewToolbarIconToggles)
+    {
+        if (prefs.Remove(entry.PrefKey))
+            changed = true;
+        if (UIElement* el = toolbar.FindById(HashStringId(entry.Id)))
+            changed |= SetElementHiddenClass(*el, false);
+    }
+
+    if (prefs.Json().is_object())
+    {
+        std::vector<std::string> toolKeys;
+        for (const auto& [key, value] : prefs.Json().items())
+        {
+            (void)value;
+            if (key.starts_with(kRegisteredToolPrefPrefix))
+                toolKeys.push_back(key);
+        }
+        for (const std::string& key : toolKeys)
+        {
+            if (prefs.Remove(key))
+                changed = true;
+        }
+    }
+
+    if (changed)
+        toolbar.RequestRelayout();
+    return changed;
+}
 
 using Editor::ContextMenuLabels::CheckedFlag;
 
@@ -79,6 +184,21 @@ void SceneViewToolbar::SetupDragDrop(UIElement* rootEl, Editor::ToolbarDragDrop*
         m_DragDrop->Setup(m_DragRootEl, DragDropContainers(), this);
         m_DragDrop->LoadButtonOrder(this, DragDropContainers());
     }
+}
+
+void SceneViewToolbar::ReloadButtonOrder()
+{
+    if (m_DragDrop && m_DragRootEl)
+    {
+        m_DragDrop->Setup(m_DragRootEl, DragDropContainers(), this);
+        m_DragDrop->LoadButtonOrder(this, DragDropContainers());
+    }
+}
+
+void SceneViewToolbar::ResetButtonOrder()
+{
+    if (m_DragDrop)
+        m_DragDrop->ResetButtonOrder(this, DragDropContainers());
 }
 
 void SceneViewToolbar::OnPostLayout()
@@ -438,7 +558,7 @@ void SceneViewToolbar::WireControls()
         return;
 
     if (auto* spacerBtn = AcquireUnwiredButton("ToolbarSpacer1"))
-        spacerBtn->SetTooltip("Toolbar spacer — drag to reposition this gap");
+        spacerBtn->SetTooltip("Toolbar spacer — drag to reposition, right-click to customize toolbar");
 
     // Wire gizmo toggle button
     if (auto* gizmoBtn = AcquireUnwiredButton("GizmoToggle"))

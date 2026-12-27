@@ -360,6 +360,7 @@ private:
 
     // Camera bookmarks
     uint64_t m_CameraBookmarksBoundInstanceId = 0; // last bound instance id (best-effort, avoids stale pointers)
+    uint64_t m_ToolbarContextMenuBoundInstanceId = 0; // one-shot right-click menu wiring per toolbar instance
     UIElement::WeakRef<class CameraBookmarksWidget> m_HeldCameraBookmarks;
     UIElement* m_BookmarkPreviewPopup = nullptr; // owned
     UIElement* m_BookmarkPreviewImage = nullptr; // owned

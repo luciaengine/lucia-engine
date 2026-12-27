@@ -387,3 +387,90 @@ TEST(SceneViewToolStrip, PinnedEntriesKeepRegistrationOrderLeftOfExistingButtons
         EXPECT_FALSE(strip.GetChildren()[i]->HasClass("scene-tool-btn"));
     }
 }
+
+TEST(SceneViewToolStrip, UserHiddenHidesToolBadgeHostAndDividerAcrossRefresh)
+{
+    SceneViewToolStripRegistry registry;
+    SceneViewToolStripEntry notes;
+    notes.Id = "notes";
+    notes.Tooltip = "Notes";
+    notes.IsAvailable = [](ECS::World*) { return true; };
+    notes.OnBadgeButton = [](UIElement&) {};
+    registry.Register(notes);
+
+    UIElement strip;
+    Editor::RegisteredToolStrip kept;
+    kept.SetEntryUserHidden("prehidden", true);
+    kept.Populate(strip, ToolStripPlacement::Floating, registry, {});
+    ASSERT_EQ(strip.GetChildren().size(), 3u);
+    UIElement* divider = strip.GetChildren()[0].get();
+    UIElement* button = strip.GetChildren()[1].get();
+    UIElement* badgeHost = strip.GetChildren()[2].get();
+    UIElement* badgeButton = strip.FindById(
+        HashStringId(Editor::RegisteredToolBadgeButtonId(ToolStripPlacement::Floating, "notes")));
+    ASSERT_NE(badgeButton, nullptr);
+
+    EXPECT_FALSE(IsHidden(divider));
+    EXPECT_FALSE(IsHidden(button));
+    EXPECT_FALSE(IsHidden(badgeHost));
+    EXPECT_FALSE(IsHidden(badgeButton));
+
+    kept.SetActiveEntry("notes");
+    EXPECT_TRUE(button->HasClass("icon-active"));
+
+    kept.SetEntryUserHidden("notes", true);
+    EXPECT_TRUE(kept.IsEntryUserHidden("notes"));
+    kept.Refresh(nullptr);
+    EXPECT_TRUE(IsHidden(divider));
+    EXPECT_TRUE(IsHidden(button));
+    EXPECT_TRUE(IsHidden(badgeHost));
+    EXPECT_TRUE(IsHidden(badgeButton));
+    EXPECT_FALSE(button->HasClass("icon-active"));
+
+    kept.SetActiveEntry("notes");
+    EXPECT_FALSE(button->HasClass("icon-active"));
+
+    kept.SetEntryUserHidden("notes", false);
+    EXPECT_FALSE(kept.IsEntryUserHidden("notes"));
+    kept.Refresh(nullptr);
+    EXPECT_FALSE(IsHidden(divider));
+    EXPECT_FALSE(IsHidden(button));
+    EXPECT_FALSE(IsHidden(badgeHost));
+    EXPECT_FALSE(IsHidden(badgeButton));
+    EXPECT_TRUE(button->HasClass("icon-active"));
+
+    SceneViewToolStripEntry prehidden;
+    prehidden.Id = "prehidden";
+    registry.Register(prehidden);
+    kept.Populate(strip, ToolStripPlacement::Floating, registry, {});
+    UIElement* prehiddenButton = FindButton(strip, ToolStripPlacement::Floating, "prehidden");
+    ASSERT_NE(prehiddenButton, nullptr);
+    EXPECT_TRUE(IsHidden(prehiddenButton));
+
+    kept.ClearAllUserHidden();
+    EXPECT_FALSE(kept.IsEntryUserHidden("prehidden"));
+    EXPECT_FALSE(IsHidden(prehiddenButton));
+}
+
+TEST(SceneViewToolStrip, ToolDisplayNameUsesDisplayNameTooltipOrHumanizedId)
+{
+    SceneViewToolStripEntry entry;
+    entry.Id = "mossPaint";
+    entry.Tooltip = "Toggle moss painting and its bottom toolbar.";
+    EXPECT_EQ(Editor::SceneViewToolDisplayName(entry), "Moss Paint");
+
+    entry.Id = "surfaceAging";
+    entry.Tooltip = "Procedural Surface Aging: apply wear, cavities, dirt.";
+    EXPECT_EQ(Editor::SceneViewToolDisplayName(entry), "Procedural Surface Aging");
+
+    entry.Id = "spline";
+    entry.Tooltip = "Spline Tool (right-click for options)";
+    EXPECT_EQ(Editor::SceneViewToolDisplayName(entry), "Spline Tool");
+
+    entry.Id = "custom";
+    entry.Tooltip = "Custom \xE2\x80\x94 extra detail";
+    EXPECT_EQ(Editor::SceneViewToolDisplayName(entry), "Custom");
+
+    entry.DisplayName = "Explicit Name";
+    EXPECT_EQ(Editor::SceneViewToolDisplayName(entry), "Explicit Name");
+}

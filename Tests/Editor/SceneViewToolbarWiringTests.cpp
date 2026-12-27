@@ -10,14 +10,20 @@
 #include "UIEventHandlerAccess.h"
 
 #include "Editor/Settings/SceneViewSettings.h"
+#include "Editor/Settings/SettingsStore.h"
+#include "ScopedEditorUserDataRoot.h"
+#include "TestTempDir.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/SceneViewToolbar.h"
+#include "UI/ToolbarDragDrop.h"
 #include "UI/UIEvents.h"
 #include "UI/UIManager.h"
 
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <string>
+#include <vector>
 
 using GameEngine::Button;
 using GameEngine::kEventButtonClick;
@@ -308,4 +314,132 @@ TEST(SceneViewToolbarWiringTests, PerformanceBudgetButtonTogglesBottomToolbarAnd
 
     settings.SetPerformanceBudgetWarning(savedWarning);
     settings.SetPerformanceBudgetToolbarVisible(savedVisible);
+}
+
+TEST(SceneViewToolbarWiringTests, CustomizationTogglesApplyPersistAndResetVisibility)
+{
+    const auto toggles = GameEngine::GetSceneViewToolbarIconToggles();
+    ASSERT_EQ(toggles.size(), 17u);
+
+    std::set<std::string> seenIds;
+    std::set<std::string> seenKeys;
+    SceneViewToolbar toolbar;
+    for (const auto& toggle : toggles)
+    {
+        ASSERT_NE(toggle.Id, nullptr);
+        ASSERT_NE(toggle.Label, nullptr);
+        ASSERT_NE(toggle.PrefKey, nullptr);
+        ASSERT_NE(toggle.IconPath, nullptr);
+        EXPECT_GT(std::string_view(toggle.Label).size(), 0u);
+        EXPECT_TRUE(std::string_view(toggle.IconPath).starts_with("editor:Icons/"))
+            << toggle.Id << " -> " << toggle.IconPath;
+        EXPECT_TRUE(seenIds.insert(toggle.Id).second) << "Duplicate id: " << toggle.Id;
+        EXPECT_TRUE(seenKeys.insert(toggle.PrefKey).second) << "Duplicate pref key: " << toggle.PrefKey;
+        AddButton(toolbar, toggle.Id);
+    }
+
+    const auto tempRoot = GameEngine::TestUtils::MakeUniqueTempDirectory("sceneview-toolbar-vis");
+    ScopedEditorUserDataRoot userData(tempRoot);
+    auto prefs = GameEngine::Editor::OpenEditorPreferences();
+    prefs.SetBool("sceneView.toolbar.show.grid", false);
+    prefs.SetBool("sceneView.toolbar.show.cameraSettings", false);
+    prefs.SetBool(GameEngine::MakeSceneViewRegisteredToolPrefKey("mossPaint"), false);
+
+    GameEngine::ApplySceneViewToolbarIconVisibility(toolbar, prefs);
+    EXPECT_TRUE(toolbar.FindById(GameEngine::HashStringId("GridToggle"))->HasClass("hidden"));
+    EXPECT_TRUE(toolbar.FindById(GameEngine::HashStringId("CameraSettingsBtn"))->HasClass("hidden"));
+    EXPECT_FALSE(toolbar.FindById(GameEngine::HashStringId("SnapToggle"))->HasClass("hidden"));
+
+    EXPECT_TRUE(GameEngine::ResetSceneViewToolbarIconVisibility(toolbar, prefs));
+    EXPECT_FALSE(toolbar.FindById(GameEngine::HashStringId("GridToggle"))->HasClass("hidden"));
+    EXPECT_FALSE(toolbar.FindById(GameEngine::HashStringId("CameraSettingsBtn"))->HasClass("hidden"));
+    EXPECT_FALSE(prefs.Contains("sceneView.toolbar.show.grid"));
+    EXPECT_FALSE(prefs.Contains("sceneView.toolbar.show.cameraSettings"));
+    EXPECT_FALSE(prefs.Contains(GameEngine::MakeSceneViewRegisteredToolPrefKey("mossPaint")));
+}
+
+TEST(SceneViewToolbarWiringTests, ToolbarContextMenuHitTestMatchesBackgroundAndSpacerOnly)
+{
+    SceneViewToolbar toolbar;
+    auto rightGroup = std::make_unique<GameEngine::UIElement>();
+    rightGroup->SetId("PinnedSceneTools");
+    GameEngine::UIElement* rightGroupRaw = rightGroup.get();
+
+    auto spacer = std::make_unique<Button>();
+    spacer->SetId("ToolbarSpacer1");
+    GameEngine::UIElement* spacerRaw = spacer.get();
+
+    auto grid = std::make_unique<Button>();
+    grid->SetId("GridToggle");
+    GameEngine::UIElement* gridRaw = grid.get();
+
+    auto bookmarks = std::make_unique<GameEngine::UIElement>();
+    bookmarks->SetId("CameraBookmarks");
+    GameEngine::UIElement* bookmarksRaw = bookmarks.get();
+
+    auto layers = std::make_unique<GameEngine::UIElement>();
+    layers->SetId("SceneViewLayersFilter");
+    GameEngine::UIElement* layersRaw = layers.get();
+
+    rightGroup->AddChild(std::move(spacer));
+    rightGroup->AddChild(std::move(grid));
+    toolbar.AddChild(std::move(bookmarks));
+    toolbar.AddChild(std::move(layers));
+    toolbar.AddChild(std::move(rightGroup));
+
+    EXPECT_TRUE(GameEngine::ShouldOpenSceneViewToolbarContextMenu(toolbar, &toolbar));
+    EXPECT_TRUE(GameEngine::ShouldOpenSceneViewToolbarContextMenu(toolbar, spacerRaw));
+    EXPECT_FALSE(GameEngine::ShouldOpenSceneViewToolbarContextMenu(toolbar, gridRaw));
+    EXPECT_FALSE(GameEngine::ShouldOpenSceneViewToolbarContextMenu(toolbar, rightGroupRaw));
+    EXPECT_FALSE(GameEngine::ShouldOpenSceneViewToolbarContextMenu(toolbar, bookmarksRaw));
+    EXPECT_FALSE(GameEngine::ShouldOpenSceneViewToolbarContextMenu(toolbar, layersRaw));
+    EXPECT_FALSE(GameEngine::ShouldOpenSceneViewToolbarContextMenu(toolbar, nullptr));
+}
+
+TEST(SceneViewToolbarWiringTests, ResetButtonOrderRestoresAuthoredSequence)
+{
+    const auto tempRoot = GameEngine::TestUtils::MakeUniqueTempDirectory("sceneview-toolbar-reset");
+    ScopedEditorUserDataRoot userData(tempRoot);
+
+    {
+        auto prefs = GameEngine::Editor::OpenEditorPreferences();
+        std::string err;
+        (void)prefs.Load(&err);
+        prefs.SetJson("ui.sceneview.toolbar.order",
+                      nlohmann::json::array({"ToolOverlayToggle", "GridToggle", "ToolbarSpacer1"}));
+        ASSERT_TRUE(prefs.Save(&err));
+    }
+
+    auto root = std::make_unique<GameEngine::UIElement>();
+    auto toolbarOwned = std::make_unique<SceneViewToolbar>();
+    SceneViewToolbar* toolbar = toolbarOwned.get();
+    auto group = std::make_unique<GameEngine::UIElement>();
+    group->AddClass("sceneview-toolbar-right");
+    GameEngine::UIElement* groupRaw = group.get();
+    for (const char* id : {"ToolbarSpacer1", "GridToggle", "ToolOverlayToggle"})
+    {
+        auto button = std::make_unique<Button>();
+        button->SetId(id);
+        group->AddChild(std::move(button));
+    }
+    toolbar->AddChild(std::move(group));
+    root->AddChild(std::move(toolbarOwned));
+
+    GameEngine::Editor::ToolbarDragDrop dragDrop;
+    toolbar->SetupDragDrop(root.get(), &dragDrop);
+
+    ASSERT_EQ(groupRaw->GetChildren().size(), 3u);
+    EXPECT_EQ(groupRaw->GetChildren()[0]->GetId(), "ToolOverlayToggle");
+    EXPECT_EQ(groupRaw->GetChildren()[1]->GetId(), "GridToggle");
+    EXPECT_EQ(groupRaw->GetChildren()[2]->GetId(), "ToolbarSpacer1");
+
+    toolbar->ResetButtonOrder();
+    EXPECT_EQ(groupRaw->GetChildren()[0]->GetId(), "ToolbarSpacer1");
+    EXPECT_EQ(groupRaw->GetChildren()[1]->GetId(), "GridToggle");
+    EXPECT_EQ(groupRaw->GetChildren()[2]->GetId(), "ToolOverlayToggle");
+
+    auto prefs = GameEngine::Editor::OpenEditorPreferences();
+    std::string err;
+    ASSERT_TRUE(prefs.Load(&err));
+    EXPECT_FALSE(prefs.Contains("ui.sceneview.toolbar.order"));
 }

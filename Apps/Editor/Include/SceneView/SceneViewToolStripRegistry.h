@@ -37,8 +37,9 @@ namespace GameEngine::Editor
 // tool).
 struct SceneViewToolStripEntry
 {
-    std::string Id;      // unique across the strip, e.g. "markups"; the debug server's tool name
-    std::string Tooltip; // shown beside the button
+    std::string Id;          // unique across the strip, e.g. "markups"; the debug server's tool name
+    std::string DisplayName; // optional: short label for menus (derived from Tooltip or Id when empty)
+    std::string Tooltip;     // shown beside the button
     std::string Icon;    // an editor icon as EditorIcons names one, e.g. "editor:Icons/markup.svg"
     // Optional: an extra class on the entry's buttons, for a style of its own (an
     // active color).
