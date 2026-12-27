@@ -1,5 +1,11 @@
 #include "PixelAndTileToolsPanel.h"
 
+#include "AssetCore/AssetTypes.h"
+#include "Assets/AssetManager.h"
+#include "Components/HierarchyQueries.h"
+#include "Core/Engine.h"
+#include "ECS/World.h"
+#include "Editor/Registries/EditorSceneCommands.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "UI/Controls/Button.h"
@@ -10,6 +16,7 @@
 #include "UI/InspectorSection.h"
 #include "UI/StyleProperties.h"
 #include "UndoRedo/History/EditChangeKind.h"
+#include "UndoRedo/IEditorCommand.h"
 
 #include <algorithm>
 #include <array>
@@ -69,69 +76,56 @@ void AddHintLine(UIElement& parent, const std::string& text)
     parent.AddChild(std::move(label));
 }
 
-TileMapDocument BuildSampleTileMap()
+PixelAndTileSpawnReport ExecuteTilemapSpawn(const PixelAndTileToolSettings& settings,
+                                            const PixelAndTileSceneOverrides& overrides,
+                                            const Components::Transform& rootTransform)
 {
-    TileMapDocument map(10, 8);
-    TileGridLayer& terrain = map.AddOrGetLayer("Terrain", 0);
-    map.AddOrGetLayer("Edge", kEmptyTileId);
-    map.AddOrGetLayer("Props", kEmptyTileId);
-
-    for (int y = 2; y <= 5; ++y)
-    {
-        for (int x = 2; x <= 7; ++x)
-        {
-            terrain.Set(x, y, 1);
-        }
-    }
-    return map;
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+        return {};
+    auto& am = EngineCore::GetInstance().GetAssetManager();
+    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "PixelAndTileTools";
+    const auto registerAssets = [](const std::vector<std::filesystem::path>& files) {
+        Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
+    };
+    const PixelAndTileSpawnReport report = SpawnTilemapInWorld(
+        *world, settings, overrides, outDir, registerAssets, &am.GetRegistry(), rootTransform);
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+    if (report.RootEntity.IsValid())
+        Editor::EditorSceneCommands::Get().SelectEntity(report.RootEntity);
+    return report;
 }
 
-std::vector<AutomapRule> BuildSampleAutomapRules(float probability, bool scatter)
+PixelAndTileSpawnReport ExecuteSpriteSpawn(const PixelCanvas& canvas,
+                                           const PixelAndTileToolSettings& settings,
+                                           const PixelAndTileSceneOverrides& overrides,
+                                           const Components::Transform& rootTransform)
 {
-    AutomapRule northShore;
-    northShore.Name = "North Shore Trim";
-    northShore.Priority = 10;
-    northShore.Probability = 1.0f;
-    northShore.Conditions = {
-        {"Terrain", {0, 0}, TilePredicateOp::AnyOf, {1}},
-        {"Terrain", {0, -1}, TilePredicateOp::NoneOf, {1}},
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+        return {};
+    auto& am = EngineCore::GetInstance().GetAssetManager();
+    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "PixelAndTileTools";
+    const auto registerAssets = [](const std::vector<std::filesystem::path>& files) {
+        Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
     };
-    northShore.Outputs = {
-        {"Edge", {0, 0}, 10, false, 1.0f},
-    };
+    const PixelAndTileSpawnReport report = ExportAndSpawnSpriteAutoMesh(
+        *world, canvas, settings, overrides, outDir, registerAssets, &am.GetRegistry(), rootTransform);
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+    if (report.RootEntity.IsValid())
+        Editor::EditorSceneCommands::Get().SelectEntity(report.RootEntity);
+    return report;
+}
 
-    AutomapRule grassTuft;
-    grassTuft.Name = "Interior Prop Scatter";
-    grassTuft.Priority = 5;
-    grassTuft.Probability = probability;
-    grassTuft.Conditions = {
-        {"Terrain", {0, 0}, TilePredicateOp::AnyOf, {1}},
-        {"Terrain", {0, -1}, TilePredicateOp::AnyOf, {1}},
-    };
-    grassTuft.Outputs = {
-        {"Props", {0, 0}, 20, scatter, 2.0f},
-        {"Props", {0, 0}, 21, scatter, 1.0f},
-    };
-
-    return {northShore, grassTuft};
+void DestroyRoot(ECS::World* world, ECS::EntityHandle root)
+{
+    if (!world || !root.IsValid() || !world->IsValid(root))
+        return;
+    Components::DestroySubtree(*world, root);
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
 }
 
 } // namespace
-
-void PixelAndTileToolSettings::Sanitize()
-{
-    HexSize = std::clamp(std::isfinite(HexSize) ? HexSize : 28.0f, 4.0f, 128.0f);
-    HexSpiralRadius = std::clamp(HexSpiralRadius, 0, 12);
-    DiamondTileWidth = std::clamp(std::isfinite(DiamondTileWidth) ? DiamondTileWidth : 64.0f, 8.0f, 256.0f);
-    DiamondTileHeight = std::clamp(std::isfinite(DiamondTileHeight) ? DiamondTileHeight : 32.0f, 4.0f, 128.0f);
-    AlphaThreshold = std::clamp(AlphaThreshold, 1, 255);
-    MeshPaddingPixels = std::clamp(std::isfinite(MeshPaddingPixels) ? MeshPaddingPixels : 0.5f, 0.0f, 8.0f);
-    MeshSimplifyEpsilon = std::clamp(std::isfinite(MeshSimplifyEpsilon) ? MeshSimplifyEpsilon : 1.0f, 0.0f, 8.0f);
-    SkinSmoothIterations = std::clamp(SkinSmoothIterations, 0, 12);
-    SkinPruneThreshold = std::clamp(std::isfinite(SkinPruneThreshold) ? SkinPruneThreshold : 0.02f, 0.0f, 0.4f);
-    AutomapSeed = std::clamp(AutomapSeed, 0, 99999);
-    AutomapProbability = std::clamp(std::isfinite(AutomapProbability) ? AutomapProbability : 0.85f, 0.0f, 1.0f);
-}
 
 struct PixelAndTileToolsPanel::SettingsSnapshotState
 {
@@ -174,6 +168,174 @@ struct PixelAndTileToolsPanel::SettingsSnapshotState
     }
 };
 
+struct PixelAndTileToolsPanel::SpawnTilemapCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    PixelAndTileToolsPanel* Panel = nullptr;
+    ECS::EntityHandle OldRoot{};
+    Components::Transform RootTransform{};
+    PixelAndTileToolSettings OldSettings{};
+    PixelAndTileSceneOverrides OldOverrides{};
+    bool OldWasSprite = false;
+    bool HadOld = false;
+    PixelAndTileToolSettings NewSettings{};
+    PixelAndTileSceneOverrides NewOverrides{};
+    ECS::EntityHandle SpawnedRoot{};
+
+    const char* GetName() const override { return "Spawn Tilemap"; }
+    std::string GetDescription() const override { return "Spawn Tilemap"; }
+
+    void Do() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        if (OldRoot.IsValid() && world && world->IsValid(OldRoot))
+            DestroyRoot(world, OldRoot);
+        const PixelAndTileSpawnReport report = ExecuteTilemapSpawn(NewSettings, NewOverrides, RootTransform);
+        SpawnedRoot = report.RootEntity;
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = SpawnedRoot;
+            Panel->m_LastGeneratedSettings = NewSettings;
+            Panel->m_LastGeneratedOverrides = NewOverrides;
+            Panel->m_LastGeneratedWasSprite = false;
+            Panel->m_HasLastGeneratedSnapshot = SpawnedRoot.IsValid();
+            Panel->SetStatus(report.Summary);
+        }
+    }
+
+    void Undo() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        DestroyRoot(world, SpawnedRoot);
+        SpawnedRoot = {};
+        if (HadOld && Alive.lock() && Panel)
+        {
+            const PixelAndTileSpawnReport report = OldWasSprite
+                ? ExecuteSpriteSpawn(Panel->m_PreviewCanvas, OldSettings, OldOverrides, RootTransform)
+                : ExecuteTilemapSpawn(OldSettings, OldOverrides, RootTransform);
+            OldRoot = report.RootEntity;
+            Panel->m_LastGeneratedRoot = OldRoot;
+            Panel->m_LastGeneratedSettings = OldSettings;
+            Panel->m_LastGeneratedOverrides = OldOverrides;
+            Panel->m_LastGeneratedWasSprite = OldWasSprite;
+            Panel->m_HasLastGeneratedSnapshot = OldRoot.IsValid();
+            Panel->SetStatus("Restored previous pixel/tile output.");
+        }
+        else if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = {};
+            Panel->m_HasLastGeneratedSnapshot = false;
+            Panel->SetStatus("Removed spawned tilemap.");
+        }
+    }
+};
+
+struct PixelAndTileToolsPanel::SpawnSpriteCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    PixelAndTileToolsPanel* Panel = nullptr;
+    ECS::EntityHandle OldRoot{};
+    Components::Transform RootTransform{};
+    PixelAndTileToolSettings OldSettings{};
+    PixelAndTileSceneOverrides OldOverrides{};
+    bool OldWasSprite = false;
+    bool HadOld = false;
+    PixelAndTileToolSettings NewSettings{};
+    PixelAndTileSceneOverrides NewOverrides{};
+    ECS::EntityHandle SpawnedRoot{};
+
+    const char* GetName() const override { return "Export & Spawn Sprite"; }
+    std::string GetDescription() const override { return "Export & Spawn Sprite"; }
+
+    void Do() override
+    {
+        if (!Alive.lock() || !Panel)
+            return;
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        if (OldRoot.IsValid() && world && world->IsValid(OldRoot))
+            DestroyRoot(world, OldRoot);
+        const PixelAndTileSpawnReport report = ExecuteSpriteSpawn(
+            Panel->m_PreviewCanvas, NewSettings, NewOverrides, RootTransform);
+        SpawnedRoot = report.RootEntity;
+        Panel->m_LastGeneratedRoot = SpawnedRoot;
+        Panel->m_LastGeneratedSettings = NewSettings;
+        Panel->m_LastGeneratedOverrides = NewOverrides;
+        Panel->m_LastGeneratedWasSprite = true;
+        Panel->m_HasLastGeneratedSnapshot = SpawnedRoot.IsValid();
+        Panel->SetStatus(report.Summary);
+    }
+
+    void Undo() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        DestroyRoot(world, SpawnedRoot);
+        SpawnedRoot = {};
+        if (HadOld && Alive.lock() && Panel)
+        {
+            const PixelAndTileSpawnReport report = OldWasSprite
+                ? ExecuteSpriteSpawn(Panel->m_PreviewCanvas, OldSettings, OldOverrides, RootTransform)
+                : ExecuteTilemapSpawn(OldSettings, OldOverrides, RootTransform);
+            OldRoot = report.RootEntity;
+            Panel->m_LastGeneratedRoot = OldRoot;
+            Panel->m_LastGeneratedSettings = OldSettings;
+            Panel->m_LastGeneratedOverrides = OldOverrides;
+            Panel->m_LastGeneratedWasSprite = OldWasSprite;
+            Panel->m_HasLastGeneratedSnapshot = OldRoot.IsValid();
+            Panel->SetStatus("Restored previous pixel/tile output.");
+        }
+        else if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = {};
+            Panel->m_HasLastGeneratedSnapshot = false;
+            Panel->SetStatus("Removed spawned sprite auto-mesh.");
+        }
+    }
+};
+
+struct PixelAndTileToolsPanel::ClearPixelTileCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    PixelAndTileToolsPanel* Panel = nullptr;
+    ECS::EntityHandle TargetRoot{};
+    Components::Transform RootTransform{};
+    PixelAndTileToolSettings SavedSettings{};
+    PixelAndTileSceneOverrides SavedOverrides{};
+    bool WasSprite = false;
+    bool CanRegenerate = false;
+
+    const char* GetName() const override { return "Clear Pixel/Tile Output"; }
+    std::string GetDescription() const override { return "Clear Pixel/Tile Output"; }
+
+    void Do() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        DestroyRoot(world, TargetRoot);
+        TargetRoot = {};
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = {};
+            Panel->m_HasLastGeneratedSnapshot = false;
+            Panel->SetStatus("Cleared generated pixel/tile entities from scene.");
+        }
+    }
+
+    void Undo() override
+    {
+        if (!CanRegenerate || !Alive.lock() || !Panel)
+            return;
+        const PixelAndTileSpawnReport report = WasSprite
+            ? ExecuteSpriteSpawn(Panel->m_PreviewCanvas, SavedSettings, SavedOverrides, RootTransform)
+            : ExecuteTilemapSpawn(SavedSettings, SavedOverrides, RootTransform);
+        TargetRoot = report.RootEntity;
+        Panel->m_LastGeneratedRoot = TargetRoot;
+        Panel->m_LastGeneratedSettings = SavedSettings;
+        Panel->m_LastGeneratedOverrides = SavedOverrides;
+        Panel->m_LastGeneratedWasSprite = WasSprite;
+        Panel->m_HasLastGeneratedSnapshot = TargetRoot.IsValid();
+        Panel->SetStatus("Restored cleared pixel/tile output.");
+    }
+};
+
 PixelAndTileToolsPanel::PixelAndTileToolsPanel()
     : AssetBoundDockPanel("Pixel & Tile Tools", kAssetSourceAlias, kLayoutAssetPath, kStyleAssetPath),
       m_Settings(std::make_shared<PixelAndTileToolSettings>()),
@@ -181,6 +343,7 @@ PixelAndTileToolsPanel::PixelAndTileToolsPanel()
       m_PreviewCanvas(16, 16, PixelColorMode::Rgba, 1)
 {
     m_Settings->Sanitize();
+    m_Overrides.Sanitize();
     SeedSampleCanvas();
 }
 
@@ -210,11 +373,22 @@ void PixelAndTileToolsPanel::OnLayoutBound()
     MountScrollContent(FindById<ScrollView>("PttScroll"_sid).Get(),
                        FindById<UIElement>("PttFields"_sid).Get());
 
+    if (auto* spawnMapBtn = FindById<Button>("PttSpawnTilemapButton"_sid).Get())
+        spawnMapBtn->SetOnClick([this](UIEvent&) { SpawnTilemap(); });
+
+    if (auto* exportSpriteBtn = FindById<Button>("PttExportSpriteButton"_sid).Get())
+        exportSpriteBtn->SetOnClick([this](UIEvent&) { ExportAndSpawnSprite(); });
+
+    if (auto* clearBtn = FindById<Button>("PttClearButton"_sid).Get())
+        clearBtn->SetOnClick([this](UIEvent&) { ClearGenerated(); });
+
     if (auto* resetButton = FindById<Button>("PttResetButton"_sid).Get())
     {
         resetButton->SetOnClick([this](UIEvent&) {
             PixelAndTileToolSettings defaults;
             defaults.Sanitize();
+            m_Overrides = {};
+            m_Overrides.Sanitize();
             ApplyImmediateEdit("Reset Pixel & Tile Tool Defaults", defaults);
             PostSafeAction([alive = m_Alive, this] {
                 if (alive && *alive)
@@ -248,11 +422,7 @@ void PixelAndTileToolsPanel::OnLayoutBound()
     }
 
     if (auto* rerunAutomapButton = FindById<Button>("PttRerunAutomapButton"_sid).Get())
-    {
-        rerunAutomapButton->SetOnClick([this](UIEvent&) {
-            RefreshMetrics();
-        });
-    }
+        rerunAutomapButton->SetOnClick([this](UIEvent&) { RefreshMetrics(); });
 
     RebuildControls();
 }
@@ -260,6 +430,118 @@ void PixelAndTileToolsPanel::OnLayoutBound()
 void PixelAndTileToolsPanel::OnLayoutReconciled()
 {
     OnLayoutBound();
+}
+
+void PixelAndTileToolsPanel::SetStatus(const std::string& message)
+{
+    if (auto* statusLabel = FindById<Label>("PttSceneStatus"_sid).Get())
+        statusLabel->SetText(message);
+}
+
+void PixelAndTileToolsPanel::SpawnTilemap()
+{
+    m_Settings->Sanitize();
+    m_Overrides.Sanitize();
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+    {
+        SetStatus("No active scene world available.");
+        return;
+    }
+
+    Components::Transform rootTransform{};
+    ECS::EntityHandle oldRoot{};
+    bool hadOld = false;
+    if (m_Overrides.ReplacePrevious && m_LastGeneratedRoot.IsValid() && world->IsValid(m_LastGeneratedRoot))
+    {
+        if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastGeneratedRoot))
+            rootTransform = *existingXf;
+        oldRoot = m_LastGeneratedRoot;
+        hadOld = m_HasLastGeneratedSnapshot;
+    }
+
+    auto cmd = std::make_unique<SpawnTilemapCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->OldRoot = oldRoot;
+    cmd->RootTransform = rootTransform;
+    cmd->OldSettings = m_LastGeneratedSettings;
+    cmd->OldOverrides = m_LastGeneratedOverrides;
+    cmd->OldWasSprite = m_LastGeneratedWasSprite;
+    cmd->HadOld = hadOld;
+    cmd->NewSettings = *m_Settings;
+    cmd->NewOverrides = m_Overrides;
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
+}
+
+void PixelAndTileToolsPanel::ExportAndSpawnSprite()
+{
+    m_Settings->Sanitize();
+    m_Overrides.Sanitize();
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+    {
+        SetStatus("No active scene world available.");
+        return;
+    }
+
+    Components::Transform rootTransform{};
+    ECS::EntityHandle oldRoot{};
+    bool hadOld = false;
+    if (m_Overrides.ReplacePrevious && m_LastGeneratedRoot.IsValid() && world->IsValid(m_LastGeneratedRoot))
+    {
+        if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastGeneratedRoot))
+            rootTransform = *existingXf;
+        oldRoot = m_LastGeneratedRoot;
+        hadOld = m_HasLastGeneratedSnapshot;
+    }
+
+    auto cmd = std::make_unique<SpawnSpriteCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->OldRoot = oldRoot;
+    cmd->RootTransform = rootTransform;
+    cmd->OldSettings = m_LastGeneratedSettings;
+    cmd->OldOverrides = m_LastGeneratedOverrides;
+    cmd->OldWasSprite = m_LastGeneratedWasSprite;
+    cmd->HadOld = hadOld;
+    cmd->NewSettings = *m_Settings;
+    cmd->NewOverrides = m_Overrides;
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
+}
+
+void PixelAndTileToolsPanel::ClearGenerated()
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world || !m_LastGeneratedRoot.IsValid() || !world->IsValid(m_LastGeneratedRoot))
+    {
+        SetStatus("No generated pixel/tile entities to clear.");
+        return;
+    }
+
+    auto cmd = std::make_unique<ClearPixelTileCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->TargetRoot = m_LastGeneratedRoot;
+    if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastGeneratedRoot))
+        cmd->RootTransform = *existingXf;
+    cmd->SavedSettings = m_LastGeneratedSettings;
+    cmd->SavedOverrides = m_LastGeneratedOverrides;
+    cmd->WasSprite = m_LastGeneratedWasSprite;
+    cmd->CanRegenerate = m_HasLastGeneratedSnapshot;
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
 }
 
 void PixelAndTileToolsPanel::BeginEdit(const std::string& label)
@@ -368,11 +650,9 @@ void PixelAndTileToolsPanel::RefreshMetrics()
         2.0f, 0.25f, m_Settings->SkinPruneThreshold, m_Settings->SkinSmoothIterations, 0.35f};
     const std::vector<SkinWeightEntry> weights = ComputeBoneSkinWeights(mesh, bones, weightSettings);
     for (const SkinWeightEntry& entry : weights)
-    {
         metrics.MaxBoneInfluences = std::max(metrics.MaxBoneInfluences, entry.InfluenceCount);
-    }
 
-    TileMapDocument map = BuildSampleTileMap();
+    TileMapDocument map = BuildSampleTileMapDocument();
     const std::vector<AutomapRule> rules =
         BuildSampleAutomapRules(m_Settings->AutomapProbability, m_Settings->AutomapEnableScatter);
     const CompiledRuleSet compiled = CompileAutomapRules(rules, map);
@@ -434,11 +714,76 @@ void PixelAndTileToolsPanel::RebuildControls()
     InspectorDrag::FinalizeAndClearLabelDragState();
     fields->RemoveAllChildren();
 
+    BuildSceneSection(*fields);
     BuildHexDiamondSection(*fields);
     BuildPixelArtSection(*fields);
     BuildSpriteMeshSection(*fields);
     BuildAutomapSection(*fields);
     RefreshMetrics();
+}
+
+void PixelAndTileToolsPanel::BuildSceneSection(UIElement& fields)
+{
+    UIElement& body = AddSection(fields, "Scene Output & Replacements");
+    AddHintLine(body, "Leave override slots empty to generate procedural tile meshes or export the built-in pixel canvas. Assign any Texture, Model, Prefab, or Material to replace outputs.");
+
+    const std::vector<Dropdown::Option> boardOptions = {
+        {"0", std::string(TileBoardModeLabel(TileBoardMode::AutomappedGrid))},
+        {"1", std::string(TileBoardModeLabel(TileBoardMode::HexSpiralBoard))},
+    };
+    if (Dropdown* boardDrop = InspectorUI::AddDropdownRow(
+            &body, "Board Mode", boardOptions, static_cast<int>(m_Overrides.BoardMode),
+            "Choose between the automapped rectangular tile grid and a hexagonal spiral board."))
+    {
+        boardDrop->SetOnValueChanged([this](const std::string& value) {
+            m_Overrides.BoardMode = (value == "1") ? TileBoardMode::HexSpiralBoard : TileBoardMode::AutomappedGrid;
+        });
+    }
+
+    if (UIElement* row = InspectorUI::AddRow(&body))
+    {
+        InspectorUI::AddLabel(row, "Replace Previous", "Replace the last spawned tilemap or sprite root instead of creating another one.");
+        if (Toggle* toggle = InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_Overrides.ReplacePrevious))
+            toggle->SetOnValueChanged([this](bool enabled) { m_Overrides.ReplacePrevious = enabled; });
+    }
+
+    auto sizeRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Tile World Size", m_Overrides.TileWorldSize, 0.25f, 8.0f,
+        [this](float v) { m_Overrides.TileWorldSize = v; },
+        [this](float v) { m_Overrides.TileWorldSize = v; m_Overrides.Sanitize(); },
+        "World-space width/radius of spawned tiles.");
+    InspectorDrag::SetupLabelDragSlider(sizeRow.Label, sizeRow.Slider, nullptr, nullptr, m_Overrides.TileWorldSize);
+
+    auto elevRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Tile Elevation", m_Overrides.TileElevation, 0.05f, 4.0f,
+        [this](float v) { m_Overrides.TileElevation = v; },
+        [this](float v) { m_Overrides.TileElevation = v; m_Overrides.Sanitize(); },
+        "Height of generated tile blocks and hex prisms.");
+    InspectorDrag::SetupLabelDragSlider(elevRow.Label, elevRow.Slider, nullptr, nullptr, m_Overrides.TileElevation);
+
+    AssetRegistry* registry = &EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    const std::vector<AssetType> objectTypes = {AssetType::Model, AssetType::Prefab};
+
+    InspectorUI::AddAssetFieldRow(&body, "Source Sprite", m_Overrides.SourceSpriteTexture,
+                                  {AssetType::Texture}, registry,
+                                  [this](const GUID& g) { m_Overrides.SourceSpriteTexture = g; },
+                                  nullptr, "Optional Texture used for sprite auto-meshing instead of the built-in canvas.");
+    InspectorUI::AddAssetFieldRow(&body, "Terrain Tile", m_Overrides.TerrainTileAsset,
+                                  objectTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.TerrainTileAsset = g; },
+                                  nullptr, "Optional Model or Prefab replacing terrain or hex tiles.");
+    InspectorUI::AddAssetFieldRow(&body, "Edge Trim", m_Overrides.EdgeTileAsset,
+                                  objectTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.EdgeTileAsset = g; },
+                                  nullptr, "Optional Model or Prefab replacing automapped edge trim tiles.");
+    InspectorUI::AddAssetFieldRow(&body, "Scatter Prop", m_Overrides.PropTileAsset,
+                                  objectTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.PropTileAsset = g; },
+                                  nullptr, "Optional Model or Prefab replacing automapped scatter prop tiles.");
+    InspectorUI::AddAssetFieldRow(&body, "Tile Material", m_Overrides.TileMaterialAsset,
+                                  {AssetType::Material}, registry,
+                                  [this](const GUID& g) { m_Overrides.TileMaterialAsset = g; },
+                                  nullptr, "Optional Material override applied to generated tile or auto-mesh surfaces.");
 }
 
 void PixelAndTileToolsPanel::BuildHexDiamondSection(UIElement& fields)

@@ -1,9 +1,15 @@
 <UIElement class="ptt-root">
   <UIElement class="ptt-header">
     <Label id="PttTitle" class="ptt-title" text="Pixel &amp; Tile Tools" />
-    <Button id="PttResetButton" class="small secondary" text="Reset Defaults" tooltip="Restore default pixel and tile tool parameters" />
+    <Button id="PttResetButton" class="small secondary" text="Reset" tooltip="Restore default pixel and tile tool parameters" />
   </UIElement>
-  <Label id="PttSubtitle" class="ptt-subtitle" text="Hex &amp; diamond mapping, multi-frame pixel-art tools, sprite auto-meshing, and sparse tile automapping." />
+  <Label id="PttSubtitle" class="ptt-subtitle" text="Spawn automapped 3D tile grids or hex boards, export sprite sheets and contoured auto-meshes, and override tiles or source textures." />
+  <UIElement class="ptt-action-row">
+    <Button id="PttSpawnTilemapButton" class="small primary" text="Spawn Tilemap" tooltip="Generate an automapped 3D tilemap or hex spiral board in the scene" />
+    <Button id="PttExportSpriteButton" class="small secondary" text="Export &amp; Spawn Sprite" tooltip="Export sprite sheet PNG, contoured auto-mesh OBJ, and skin weights JSON, and spawn in scene" />
+    <Button id="PttClearButton" class="small secondary" text="Clear" tooltip="Remove the last spawned tilemap or sprite from the scene" />
+  </UIElement>
+  <Label id="PttSceneStatus" class="ptt-status" text="Use Spawn Tilemap or Export &amp; Spawn Sprite to create scene assets." />
   <UIElement class="ptt-metrics-card">
     <Label id="PttMetricsCoords" class="ptt-metric-line" text="Grid: Hex spiral 0 cells | Diamond visible 0 cells" />
     <Label id="PttMetricsCanvas" class="ptt-metric-line" text="Canvas: 16x16 | Frame 1/1 | L-corner pruned 0" />

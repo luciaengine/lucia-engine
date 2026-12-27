@@ -22,7 +22,8 @@ if(BUILD_EDITOR)
         "${CMAKE_CURRENT_SOURCE_DIR}/Native/HexAndDiamondTiles.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/Native/PixelArtTools.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/Native/SpriteAutoMesh.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/Native/TileAutomapping.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/Native/TileAutomapping.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Native/PixelAndTileSceneBuilder.cpp")
 endif()
 
 if(BUILD_TESTING)
@@ -32,7 +33,8 @@ if(BUILD_TESTING)
         Native/HexAndDiamondTiles.cpp
         Native/PixelArtTools.cpp
         Native/SpriteAutoMesh.cpp
-        Native/TileAutomapping.cpp)
+        Native/TileAutomapping.cpp
+        Native/PixelAndTileSceneBuilder.cpp)
     set_target_properties(PixelAndTileToolsTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

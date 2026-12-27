@@ -1,9 +1,20 @@
 #include "HexAndDiamondTiles.h"
+#include "PixelAndTileSceneBuilder.h"
 #include "PixelArtTools.h"
 #include "SpriteAutoMesh.h"
 #include "TileAutomapping.h"
 
+#include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/Sprite2D.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/Entity.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
+#include "TestTempDir.h"
+
 #include <gtest/gtest.h>
+
+#include <filesystem>
 
 #include <algorithm>
 #include <cmath>
@@ -518,6 +529,80 @@ TEST(TileAutomapping, DeterministicProbabilityAndScatterStamping)
             distinctProps.insert(id);
     }
     EXPECT_GT(distinctProps.size(), 1u);
+}
+
+TEST(PixelAndTileSceneBuilder, ExportsSpriteSheetAutoMeshAndSpawnsEntities)
+{
+    TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("ptt_sprite_export"));
+    ECS::World world;
+
+    PixelCanvas canvas(16, 16, PixelColorMode::Rgba, 2);
+    const Rgba8 color{80, 200, 180, 255};
+    canvas.DrawLineStroke({3, 3}, {12, 3}, color, true);
+    canvas.DrawLineStroke({3, 3}, {3, 12}, color, true);
+    canvas.DrawLineStroke({3, 12}, {12, 12}, color, true);
+    canvas.DrawLineStroke({12, 3}, {12, 12}, color, true);
+    canvas.FloodFill({7, 7}, color, 0, false);
+
+    PixelAndTileToolSettings settings;
+    PixelAndTileSceneOverrides overrides;
+    const PixelAndTileSpawnReport report = ExportAndSpawnSpriteAutoMesh(
+        world, canvas, settings, overrides, temp.Path(), {}, nullptr);
+
+    ASSERT_TRUE(report.RootEntity.IsValid());
+    EXPECT_GT(report.MeshVertices, 0u);
+    EXPECT_GT(report.MeshTriangles, 0u);
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "pixel_spritesheet.png"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "sprite_automesh.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "sprite_skin_weights.json"));
+
+    bool sawSprite2D = false;
+    world.Query<ECS::Read<Components::Sprite2D>>().Each(
+        [&](ECS::EntityHandle, const Components::Sprite2D&) { sawSprite2D = true; });
+    EXPECT_TRUE(sawSprite2D);
+}
+
+TEST(PixelAndTileSceneBuilder, SpawnsAutomappedGridAndHexSpiralBoardWithOverrides)
+{
+    TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("ptt_tilemap"));
+    const GUID customTile = GUID::Derive(GUID::Null(), "test:custom-tile-model");
+
+    // 1. Automapped grid with terrain tile override
+    {
+        ECS::World world;
+        PixelAndTileToolSettings settings;
+        PixelAndTileSceneOverrides overrides;
+        overrides.BoardMode = TileBoardMode::AutomappedGrid;
+        overrides.TerrainTileAsset = customTile;
+
+        const PixelAndTileSpawnReport report = SpawnTilemapInWorld(
+            world, settings, overrides, temp.Path() / "grid", {}, nullptr);
+        ASSERT_TRUE(report.RootEntity.IsValid());
+        EXPECT_GT(report.TilesSpawned, 0);
+
+        int overridden = 0;
+        world.Query<ECS::Read<Components::MeshRenderer>>().Each(
+            [&](ECS::EntityHandle, const Components::MeshRenderer& mr) {
+                if (mr.modelAssetGuid.ToGuid() == customTile)
+                    ++overridden;
+            });
+        EXPECT_GT(overridden, 0);
+    }
+
+    // 2. Hex spiral board default mesh generation
+    {
+        ECS::World world;
+        PixelAndTileToolSettings settings;
+        settings.HexSpiralRadius = 2;
+        PixelAndTileSceneOverrides overrides;
+        overrides.BoardMode = TileBoardMode::HexSpiralBoard;
+
+        const PixelAndTileSpawnReport report = SpawnTilemapInWorld(
+            world, settings, overrides, temp.Path() / "hex", {}, nullptr);
+        ASSERT_TRUE(report.RootEntity.IsValid());
+        EXPECT_EQ(report.TilesSpawned, 19);
+        EXPECT_TRUE(std::filesystem::exists(temp.Path() / "hex" / "hex_spiral_board.obj"));
+    }
 }
 
 } // namespace

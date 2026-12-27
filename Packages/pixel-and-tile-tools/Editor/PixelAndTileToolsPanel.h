@@ -1,10 +1,12 @@
 #pragma once
 
 #include "HexAndDiamondTiles.h"
+#include "PixelAndTileSceneBuilder.h"
 #include "PixelArtTools.h"
 #include "SpriteAutoMesh.h"
 #include "TileAutomapping.h"
 
+#include "ECS/ECS.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "UI/AssetBoundDockPanel.h"
 #include "UndoRedo/UndoRedoService.h"
@@ -21,35 +23,6 @@ class UIElement;
 
 namespace GameEngine::PixelAndTileTools
 {
-
-struct PixelAndTileToolSettings
-{
-    HexOrientation Orientation = HexOrientation::PointyTop;
-    HexOffsetLayout OffsetLayout = HexOffsetLayout::OddR;
-    float HexSize = 28.0f;
-    int HexSpiralRadius = 2;
-
-    DiamondStaggerAxis StaggerAxis = DiamondStaggerAxis::Y;
-    DiamondStaggerIndex StaggerIndex = DiamondStaggerIndex::Odd;
-    float DiamondTileWidth = 64.0f;
-    float DiamondTileHeight = 32.0f;
-
-    SymmetryMode Symmetry = SymmetryMode::Horizontal;
-    bool PixelPerfectStroke = true;
-
-    int AlphaThreshold = 16;
-    float MeshPaddingPixels = 0.5f;
-    float MeshSimplifyEpsilon = 1.0f;
-    int SkinSmoothIterations = 2;
-    float SkinPruneThreshold = 0.02f;
-
-    int AutomapSeed = 1337;
-    float AutomapProbability = 0.85f;
-    bool AutomapEnableScatter = true;
-
-    bool operator==(const PixelAndTileToolSettings&) const = default;
-    void Sanitize();
-};
 
 struct ToolPreviewMetrics
 {
@@ -83,28 +56,43 @@ public:
     void SetUndoRedoService(Editor::UndoRedoService* undo) override { m_Undo = undo; }
 
     const PixelAndTileToolSettings& GetSettings() const { return *m_Settings; }
+    const PixelAndTileSceneOverrides& GetOverrides() const { return m_Overrides; }
     const ToolPreviewMetrics& GetLastMetrics() const { return m_LastMetrics; }
 
 private:
     struct SettingsSnapshotState;
+    struct SpawnTilemapCommand;
+    struct SpawnSpriteCommand;
+    struct ClearPixelTileCommand;
 
     void OnLayoutBound() override;
     void OnLayoutReconciled() override;
     void RebuildControls();
     void RefreshMetrics();
+    void SetStatus(const std::string& message);
+    void SpawnTilemap();
+    void ExportAndSpawnSprite();
+    void ClearGenerated();
     void SeedSampleCanvas();
     void BeginEdit(const std::string& label);
     void CommitEdit();
     void ApplyImmediateEdit(const std::string& label, const PixelAndTileToolSettings& nextSettings);
+    void BuildSceneSection(UIElement& fields);
     void BuildHexDiamondSection(UIElement& fields);
     void BuildPixelArtSection(UIElement& fields);
     void BuildSpriteMeshSection(UIElement& fields);
     void BuildAutomapSection(UIElement& fields);
 
     std::shared_ptr<PixelAndTileToolSettings> m_Settings;
+    PixelAndTileSceneOverrides m_Overrides;
     std::shared_ptr<bool> m_Alive;
     PixelCanvas m_PreviewCanvas;
     ToolPreviewMetrics m_LastMetrics;
+    ECS::EntityHandle m_LastGeneratedRoot{};
+    PixelAndTileToolSettings m_LastGeneratedSettings{};
+    PixelAndTileSceneOverrides m_LastGeneratedOverrides{};
+    bool m_LastGeneratedWasSprite = false;
+    bool m_HasLastGeneratedSnapshot = false;
     Editor::UndoRedoService* m_Undo = nullptr;
     Editor::UndoRedoService::InteractiveEdit m_ActiveEdit;
 };
