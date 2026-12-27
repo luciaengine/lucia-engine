@@ -27,6 +27,18 @@ constexpr RuntimeDependency kEngineRuntimeSet[] = {
     // serves (a machine without one cannot run the game regardless).
     {"Vulkan loader", "vulkan-1", false},
     {"GLFW", "glfw3", true},
+    {"SDL2", "SDL2d;SDL2", true},
+    // Physics backends can be disabled independently at configure time.
+    {"Box2D", "box2d", false},
+    {"Box3D", "box3d", false},
+    // The Vorbis file reader loads the decoder and Ogg at process startup.
+    {"Vorbis file reader", "vorbisfile", true},
+    {"Vorbis", "vorbis", true},
+    {"Ogg", "ogg", true},
+    // Windows ICU names include the ABI version, including the data DLL.
+    {"ICU common", "icuuc*", true},
+    {"ICU internationalization", "icuin*", true},
+    {"ICU data", "icudt*", true},
     {"FreeType", "freetyped;freetype", true},
     {"HarfBuzz", "harfbuzz", true},
     {"lexbor", "lexbor", true},

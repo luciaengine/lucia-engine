@@ -116,6 +116,32 @@ TEST(RuntimeDependencyStaging, ShipsEveryRequiredEntryAndExcludesJunk)
         EXPECT_FALSE(fs::exists(dirs.Dest / junk, ec)) << "junk must not ship: " << junk;
 }
 
+TEST(RuntimeDependencyStaging, WindowsPlayerIncludesAudioInputPhysicsAndUnicodeLibraries)
+{
+    StagingDirs dirs("ge_rds_player_imports");
+    dirs.PopulateAllRequired(EngineRuntimeDependencySet());
+    // Model the Release directory, without any debug-flavor alternative.
+    fs::remove(dirs.Source / "SDL2d.dll");
+    const std::vector<std::string> imports = {"SDL2.dll", "box2d.dll", "box3d.dll",
+                                              "vorbisfile.dll", "vorbis.dll", "ogg.dll",
+                                              "icuuc79.dll", "icuin79.dll", "icudt79.dll"};
+    for (const auto& file : imports)
+        Touch(dirs.Source / file);
+    Touch(dirs.Source / "vorbisenc.dll");
+    Touch(dirs.Source / "icuio79.dll");
+
+    ASSERT_TRUE(StageCuratedDependencySet({dirs.Source}, dirs.Dest, EngineRuntimeDependencySet(), dirs.Errors));
+    for (const auto& file : imports)
+        EXPECT_TRUE(fs::is_regular_file(dirs.Dest / file)) << file;
+    EXPECT_FALSE(fs::exists(dirs.Dest / "vorbisenc.dll"));
+    EXPECT_FALSE(fs::exists(dirs.Dest / "icuio79.dll"));
+
+    fs::remove(dirs.Source / "ogg.dll");
+    EXPECT_FALSE(StageCuratedDependencySet({dirs.Source}, dirs.Dest, EngineRuntimeDependencySet(), dirs.Errors));
+    ASSERT_FALSE(dirs.Errors.empty());
+    EXPECT_NE(dirs.Errors.front().find("Ogg"), std::string::npos);
+}
+
 TEST(RuntimeDependencyStaging, MissingRequiredEntryFailsNamingIt)
 {
     StagingDirs dirs("ge_rds_missing");
@@ -444,6 +470,8 @@ TEST(RuntimeDependencyStaging, ReleaseOnlyPortsStageThroughTrailingReleaseBin)
     for (const char* name : {"freetype.dll", "harfbuzz.dll", "zstd.dll", "z.dll", "sqlite3.dll",
                              "libpng16.dll", "brotlicommon.dll", "brotlidec.dll", "bz2.dll", "libcurl.dll",
                              "avutil-60.dll", "avcodec-62.dll", "avformat-62.dll", "swscale-9.dll",
+                             "SDL2.dll", "ogg.dll", "vorbis.dll", "vorbisfile.dll",
+                             "icuuc79.dll", "icuin79.dll", "icudt79.dll",
                              // Release-bin junk the exact candidates must keep excluding.
                              "harfbuzz-subset.dll", "brotlienc.dll"})
         Touch(tree.ReleaseBin / name);
