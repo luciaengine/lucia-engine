@@ -82,8 +82,8 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     for (var i = 0; i < 128 && t < boxRange.y; i++) {
       let p = pack.eyeTime.xyz + rayDir * t;
       let rockDist = textureSampleLevel(rockTexture, linearSampler, (p - ROCK_ORIGIN) / ROCK_SIZE, 0.0).r;
-      // Inset slightly so water clips cleanly inside smooth Lucia meshes without jagged SDF gaps.
-      let d = rockDist + 0.004;
+      // eval_scene_sdf already applies OBSTACLE_CONTACT_INSET so water meets Lucia meshes flush.
+      let d = rockDist;
       if (d < 0.0005) {
         hitT = t;
         break;
@@ -166,15 +166,17 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     return Out(vec4f(0.0), vec4f(1.0e4, 0.0, 0.0, 1.0));
   }
 
-  let isWater = textureLoad(normalTexture, px, 0).w > 0.5;
+  let normalW = textureLoad(normalTexture, px, 0);
+  let isWater = normalW.w > 0.5;
   if (isWater) {
     let rockT = textureLoad(rockDepthTexture, px, 0).r;
     var waterAlpha = boxAlpha;
     if (rockT < 900.0) {
       let waterThickness = max(rockT - t, 0.0);
-      let filmAlpha = smoothstep(0.004, 0.030, waterThickness);
+      let filmAlpha = smoothstep(0.001, 0.008, waterThickness);
+      let surfaceUp = smoothstep(0.25, 0.60, normalW.z);
       let bright = smoothstep(0.18, 0.55, max(hdr.r, max(hdr.g, hdr.b)));
-      waterAlpha = boxAlpha * max(filmAlpha, bright);
+      waterAlpha = boxAlpha * max(max(filmAlpha, surfaceUp), bright);
     }
     if (waterAlpha <= 0.002) {
       return Out(vec4f(0.0), vec4f(1.0e4, 0.0, 0.0, 1.0));
@@ -187,7 +189,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     let foamAlpha = smoothstep(0.18, 0.65, hdr.a) * boxAlpha;
     if (foamAlpha > 0.002) {
       let foamRgb = min(hdr.rgb / max(hdr.a, 0.18), vec3f(6.0));
-      return Out(vec4f(foamRgb, foamAlpha), vec4f(max(t - 0.016, 0.001), 0.0, 0.0, 1.0));
+      return Out(vec4f(foamRgb, foamAlpha), vec4f(max(t - 0.010, 0.001), 0.0, 0.0, 1.0));
     }
   }
 

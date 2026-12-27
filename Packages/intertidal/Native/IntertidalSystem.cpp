@@ -583,7 +583,7 @@ IntertidalSceneSdfInput BuildSceneSdfInput(ECS::World& world,
                 IntertidalCamera::FromLuciaYUp(invWaterRot.Rotate(rotY)).NormalizeOr({0.0f, 0.0f, 1.0f});
 
             const float shape = InferObstacleShape(world, entity, mr);
-            const float bevel = (shape < 0.5f) ? std::min(0.03f, std::min({heX_I, heY_I, heZ_I}) * 0.08f) : 0.0f;
+            const float bevel = 0.0f;
 
             IntertidalSceneObstacle ob{};
             ob.CenterShape = {centerI.x, centerI.y, centerI.z, shape};

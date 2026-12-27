@@ -100,8 +100,9 @@ fn obstacle_sdf(p: vec3f, ob: SceneObstacle) -> f32 {
     let qz = clamp(q.z, -halfCyl, halfCyl);
     return length(vec3f(q.x, q.y, q.z - qz)) - r;
   }
-  let b = abs(q) - he;
-  return length(max(b, vec3f(0.0))) + min(max(b.x, max(b.y, b.z)), 0.0) - ob.halfExtentsRadius.w;
+  let r = min(ob.halfExtentsRadius.w, min(he.x, min(he.y, he.z)) * 0.5);
+  let b = abs(q) - max(he - vec3f(r), vec3f(0.001));
+  return length(max(b, vec3f(0.0))) + min(max(b.x, max(b.y, b.z)), 0.0) - r;
 }
 
 fn aabb_dist(p: vec3f, bmin: vec3f, bmax: vec3f) -> f32 {
@@ -160,8 +161,9 @@ fn eval_scene_sdf(p: vec3f) -> f32 {
     let terrainH = sample_terrain(p.xy);
     d = min(d, p.z - terrainH);
   }
+  const OBSTACLE_CONTACT_INSET = 0.008;
   for (var i = 0u; i < sceneCfg.obstacleCount; i = i + 1u) {
-    d = min(d, obstacle_sdf(p, obstacles[i]) - sceneCfg.obstaclePadding);
+    d = min(d, obstacle_sdf(p, obstacles[i]) + OBSTACLE_CONTACT_INSET - sceneCfg.obstaclePadding);
   }
   for (var m = 0u; m < sceneCfg.meshCount; m = m + 1u) {
     let mr = meshRanges[m];
@@ -184,7 +186,7 @@ fn eval_scene_sdf(p: vec3f) -> f32 {
     if ((crossings & 1u) != 0u) {
       md = -md;
     }
-    d = min(d, md - sceneCfg.obstaclePadding);
+    d = min(d, md + OBSTACLE_CONTACT_INSET - sceneCfg.obstaclePadding);
   }
   return d;
 }

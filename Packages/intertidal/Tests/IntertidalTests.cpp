@@ -477,6 +477,7 @@ TEST(IntertidalObstacles, AutomaticSdfHashTracksMoveParentDisableAndLimit)
 
     const auto base = BuildSceneSdfInput(world, nullptr, water, waterXf, waterComp);
     ASSERT_EQ(base.Obstacles.size(), 1u);
+    EXPECT_FLOAT_EQ(base.Obstacles[0].HalfExtentsRadius[3], 0.0f);
     // Identity resolved WorldTransform must preserve upright axes (no accidental 180-degree flip).
     EXPECT_NEAR(base.Obstacles[0].AxisX[0], 1.0f, 1e-4f);
     EXPECT_NEAR(base.Obstacles[0].AxisY[1], 1.0f, 1e-4f);
