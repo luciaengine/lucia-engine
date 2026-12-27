@@ -1,6 +1,17 @@
 #include "AssetBakers.h"
+#include "AssetBakersExport.h"
+
+#include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/Sprite2D.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/Entity.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
+#include "TestTempDir.h"
 
 #include <gtest/gtest.h>
+
+#include <filesystem>
 
 #include <algorithm>
 #include <array>
@@ -465,6 +476,94 @@ TEST(AssetBakersTests, PreviewDiagnosticsSucceedForEveryPipelineMode)
         EXPECT_FALSE(diag.PrimaryLine.empty());
         EXPECT_FALSE(diag.SecondaryLine.empty());
         EXPECT_FALSE(diag.SummaryLine.empty());
+    }
+}
+
+TEST(AssetBakersTests, RunAssetBakerAndExportCreatesAssetsAndSpawnsForAllModes)
+{
+    TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("asset_bakers_export"));
+
+    AssetBakersSettings settings;
+    settings.MeshBake.AoSamples = 4;
+
+    const GUID customMat = GUID::Derive(GUID::Null(), "test:custom-baker-mat");
+    const GUID customObj = GUID::Derive(GUID::Null(), "test:custom-baker-obj");
+
+    // 1. Mesh Texture Baking
+    {
+        ECS::World world;
+        settings.Mode = BakerMode::MeshTextureBaking;
+        AssetBakerIoSettings io;
+        io.ExportResolution = 32;
+        io.SampleMesh = BakerSampleMesh::CreaseCorner;
+        io.MaterialOverrideAsset = customMat;
+
+        const AssetBakerExportReport report = RunAssetBakerAndExport(
+            &world, settings, io, temp.Path() / "mesh_bake", {}, nullptr);
+        ASSERT_TRUE(report.RootEntity.IsValid());
+        EXPECT_EQ(report.TexturesWritten, 4);
+        EXPECT_TRUE(std::filesystem::exists(temp.Path() / "mesh_bake" / "mesh_ao.png"));
+        EXPECT_TRUE(std::filesystem::exists(temp.Path() / "mesh_bake" / "baked_source.obj"));
+        const auto* mr = world.GetComponent<Components::MeshRenderer>(report.RootEntity);
+        ASSERT_NE(mr, nullptr);
+        EXPECT_EQ(mr->materialAssetGuid.ToGuid(), customMat);
+    }
+
+    // 2. Multiview Texture Baking
+    {
+        ECS::World world;
+        settings.Mode = BakerMode::MultiviewTextureBaking;
+        AssetBakerIoSettings io;
+        io.ExportResolution = 32;
+        io.SampleMesh = BakerSampleMesh::Box;
+
+        const AssetBakerExportReport report = RunAssetBakerAndExport(
+            &world, settings, io, temp.Path() / "multiview", {}, nullptr);
+        ASSERT_TRUE(report.RootEntity.IsValid());
+        EXPECT_EQ(report.TexturesWritten, 1);
+        EXPECT_TRUE(std::filesystem::exists(temp.Path() / "multiview" / "multiview_albedo.png"));
+        EXPECT_TRUE(std::filesystem::exists(temp.Path() / "multiview" / "multiview_baked.mat"));
+    }
+
+    // 3. Layered Art Auto-Rigging
+    {
+        ECS::World world;
+        settings.Mode = BakerMode::LayeredArtAutoRigging;
+        AssetBakerIoSettings io;
+
+        const AssetBakerExportReport report = RunAssetBakerAndExport(
+            &world, settings, io, temp.Path() / "autorig", {}, nullptr);
+        ASSERT_TRUE(report.RootEntity.IsValid());
+        EXPECT_EQ(report.JsonFilesWritten, 1);
+        EXPECT_GT(report.TexturesWritten, 1);
+        EXPECT_TRUE(std::filesystem::exists(temp.Path() / "autorig" / "rig_plan.json"));
+        EXPECT_TRUE(std::filesystem::exists(temp.Path() / "autorig" / "character_composite.png"));
+        int spriteCount = 0;
+        world.Query<ECS::Read<Components::Sprite2D>>().Each(
+            [&](ECS::EntityHandle, const Components::Sprite2D&) { ++spriteCount; });
+        EXPECT_GT(spriteCount, 0);
+    }
+
+    // 4. CAD Primitive Fitting with Object Override
+    {
+        ECS::World world;
+        settings.Mode = BakerMode::CadPrimitiveFitting;
+        AssetBakerIoSettings io;
+        io.SampleMesh = BakerSampleMesh::Cylinder;
+        io.ReplacementPrimitiveAsset = customObj;
+
+        const AssetBakerExportReport report = RunAssetBakerAndExport(
+            &world, settings, io, temp.Path() / "cad_fit", {}, nullptr);
+        ASSERT_TRUE(report.RootEntity.IsValid());
+        EXPECT_EQ(report.JsonFilesWritten, 1);
+        EXPECT_TRUE(std::filesystem::exists(temp.Path() / "cad_fit" / "cad_fit_report.json"));
+        int overridden = 0;
+        world.Query<ECS::Read<Components::MeshRenderer>>().Each(
+            [&](ECS::EntityHandle, const Components::MeshRenderer& mr) {
+                if (mr.modelAssetGuid.ToGuid() == customObj)
+                    ++overridden;
+            });
+        EXPECT_GT(overridden, 0);
     }
 }
 

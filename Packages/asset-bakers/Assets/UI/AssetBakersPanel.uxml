@@ -1,9 +1,15 @@
 <UIElement class="asset-bakers-root">
   <UIElement class="asset-bakers-header">
     <Label id="AssetBakersTitle" class="asset-bakers-title" text="Asset Bakers" />
-    <Button id="AssetBakersResetButton" class="small secondary" text="Reset Defaults" tooltip="Restore default asset baker parameters" />
+    <Button id="AssetBakersResetButton" class="small secondary" text="Reset" tooltip="Restore default asset baker parameters" />
   </UIElement>
-  <Label id="AssetBakersSubtitle" class="asset-bakers-subtitle" text="UV mesh texture baking, multiview projection with hole inpainting, layered 2D auto-rigging, and CAD primitive fitting." />
+  <Label id="AssetBakersSubtitle" class="asset-bakers-subtitle" text="Bake UV/multiview textures to PNG, export 2D auto-rig plans, or fit analytic CAD primitives directly into your project and scene." />
+  <UIElement class="asset-bakers-action-row">
+    <Button id="AssetBakersBakeSpawnButton" class="small primary" text="Bake &amp; Spawn" tooltip="Run the active baking pipeline, write assets to disk, and spawn the result in the scene" />
+    <Button id="AssetBakersExportOnlyButton" class="small secondary" text="Export Only" tooltip="Write baked PNG, OBJ, MAT, or JSON assets to the project without spawning entities" />
+    <Button id="AssetBakersClearButton" class="small secondary" text="Clear" tooltip="Remove the last spawned Asset Bakers result from the scene" />
+  </UIElement>
+  <Label id="AssetBakersStatus" class="asset-bakers-status" text="Choose a pipeline and click Bake &amp; Spawn." />
   <UIElement class="asset-bakers-metrics-card">
     <Label id="AssetBakersMetricsPrimary" class="asset-bakers-metric-line" text="Atlas: 64x64 (0 covered)" />
     <Label id="AssetBakersMetricsSecondary" class="asset-bakers-metric-line" text="Quality: --" />

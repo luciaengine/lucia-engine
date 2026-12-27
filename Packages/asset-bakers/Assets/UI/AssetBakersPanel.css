@@ -67,7 +67,15 @@
 }
 .asset-bakers-action-row {
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 8px;
-    padding-top: 4px;
+    flex-shrink: 0;
+    gap: 6px;
+    padding-top: 2px;
+}
+.asset-bakers-status {
+    flex-shrink: 0;
+    color: var(--ui_color_accent_blue);
+    font-size: 12px;
+    white-space: normal;
 }

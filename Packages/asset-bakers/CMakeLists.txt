@@ -5,7 +5,8 @@ set(GE_ASSET_BAKERS_CORE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/MeshTextureBaker.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/MultiviewTextureBaker.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/LayeredArtAutoRig.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Native/CadPrimitiveFitter.cpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/Native/CadPrimitiveFitter.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Native/AssetBakersExport.cpp")
 
 if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
     ge_add_engine_package_module(GePkgModule_AssetBakers

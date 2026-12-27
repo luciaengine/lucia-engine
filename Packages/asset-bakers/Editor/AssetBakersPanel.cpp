@@ -1,5 +1,12 @@
 #include "AssetBakersPanel.h"
 
+#include "AssetCore/AssetTypes.h"
+#include "Assets/AssetManager.h"
+#include "Assets/ModelAsset.h"
+#include "Components/HierarchyQueries.h"
+#include "Core/Engine.h"
+#include "ECS/World.h"
+#include "Editor/Registries/EditorSceneCommands.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "UI/Controls/Button.h"
@@ -9,6 +16,7 @@
 #include "UI/Controls/Toggle.h"
 #include "UI/InspectorSection.h"
 #include "UndoRedo/History/EditChangeKind.h"
+#include "UndoRedo/IEditorCommand.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -58,6 +66,70 @@ void AddHintLine(UIElement& parent, const std::string& text)
     parent.AddChild(std::move(label));
 }
 
+bool TryExtractMeshDataFromLoadedModel(const GUID& modelGuid, MeshData& outMesh)
+{
+    if (modelGuid.IsNull())
+        return false;
+    auto& am = EngineCore::GetInstance().GetAssetManager();
+    auto model = std::dynamic_pointer_cast<ModelAsset>(am.GetAsset(modelGuid));
+    if (!model || model->GetMeshCount() == 0u)
+        return false;
+
+    MeshData merged;
+    for (const Mesh& mesh : model->GetMeshes())
+    {
+        const std::uint32_t base = static_cast<std::uint32_t>(merged.Positions.size());
+        for (const Vertex& v : mesh.Vertices)
+        {
+            merged.Positions.emplace_back(v.Position[0], v.Position[1], v.Position[2]);
+            merged.Normals.emplace_back(v.Normal[0], v.Normal[1], v.Normal[2]);
+            merged.TexCoords.emplace_back(v.TexCoords[0], v.TexCoords[1]);
+        }
+        for (const std::uint32_t idx : mesh.Indices)
+            merged.Indices.push_back(base + idx);
+    }
+    if (!merged.IsValid())
+        return false;
+    merged.ComputeVertexNormalsIfMissing();
+    merged.Sanitize();
+    outMesh = std::move(merged);
+    return true;
+}
+
+AssetBakerExportReport ExecuteBakeAndExport(const AssetBakersSettings& settings,
+                                            const AssetBakerIoSettings& io,
+                                            const Components::Transform& rootTransform)
+{
+    ECS::World* world = io.SpawnInScene ? EngineCore::GetInstance().EnsurePrimaryWorld() : nullptr;
+    auto& am = EngineCore::GetInstance().GetAssetManager();
+    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "AssetBakers";
+    const auto registerAssets = [](const std::vector<std::filesystem::path>& files) {
+        Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
+    };
+
+    MeshData loadedModelMesh;
+    const MeshData* explicitMesh = nullptr;
+    if (!io.SourceModelAsset.IsNull() && TryExtractMeshDataFromLoadedModel(io.SourceModelAsset, loadedModelMesh))
+        explicitMesh = &loadedModelMesh;
+
+    const AssetBakerExportReport report = RunAssetBakerAndExport(
+        world, settings, io, outDir, registerAssets, &am.GetRegistry(), explicitMesh, rootTransform);
+    if (world && report.RootEntity.IsValid())
+    {
+        Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+        Editor::EditorSceneCommands::Get().SelectEntity(report.RootEntity);
+    }
+    return report;
+}
+
+void DestroyBakeRoot(ECS::World* world, ECS::EntityHandle root)
+{
+    if (!world || !root.IsValid() || !world->IsValid(root))
+        return;
+    Components::DestroySubtree(*world, root);
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+}
+
 } // namespace
 
 struct AssetBakersPanel::SettingsSnapshotState
@@ -101,12 +173,116 @@ struct AssetBakersPanel::SettingsSnapshotState
     }
 };
 
+struct AssetBakersPanel::BakeSpawnCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    AssetBakersPanel* Panel = nullptr;
+    ECS::EntityHandle OldRoot{};
+    Components::Transform RootTransform{};
+    AssetBakersSettings OldSettings{};
+    AssetBakerIoSettings OldIo{};
+    bool HadOld = false;
+    AssetBakersSettings NewSettings{};
+    AssetBakerIoSettings NewIo{};
+    ECS::EntityHandle SpawnedRoot{};
+
+    const char* GetName() const override { return "Bake & Spawn Asset"; }
+    std::string GetDescription() const override { return "Bake & Spawn Asset"; }
+
+    void Do() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        if (OldRoot.IsValid() && world && world->IsValid(OldRoot))
+            DestroyBakeRoot(world, OldRoot);
+        const AssetBakerExportReport report = ExecuteBakeAndExport(NewSettings, NewIo, RootTransform);
+        SpawnedRoot = report.RootEntity;
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = SpawnedRoot;
+            Panel->m_LastGeneratedSettings = NewSettings;
+            Panel->m_LastGeneratedIo = NewIo;
+            Panel->m_HasLastGeneratedSnapshot = SpawnedRoot.IsValid();
+            Panel->SetStatus(report.Summary);
+        }
+    }
+
+    void Undo() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        DestroyBakeRoot(world, SpawnedRoot);
+        SpawnedRoot = {};
+        if (HadOld)
+        {
+            const AssetBakerExportReport report = ExecuteBakeAndExport(OldSettings, OldIo, RootTransform);
+            OldRoot = report.RootEntity;
+            if (Alive.lock() && Panel)
+            {
+                Panel->m_LastGeneratedRoot = OldRoot;
+                Panel->m_LastGeneratedSettings = OldSettings;
+                Panel->m_LastGeneratedIo = OldIo;
+                Panel->m_HasLastGeneratedSnapshot = OldRoot.IsValid();
+                Panel->SetStatus("Restored previous baked asset.");
+            }
+        }
+        else if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = {};
+            Panel->m_HasLastGeneratedSnapshot = false;
+            Panel->SetStatus("Removed baked asset from scene.");
+        }
+    }
+};
+
+struct AssetBakersPanel::ClearBakeCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    AssetBakersPanel* Panel = nullptr;
+    ECS::EntityHandle TargetRoot{};
+    Components::Transform RootTransform{};
+    AssetBakersSettings SavedSettings{};
+    AssetBakerIoSettings SavedIo{};
+    bool CanRegenerate = false;
+
+    const char* GetName() const override { return "Clear Baked Asset"; }
+    std::string GetDescription() const override { return "Clear Baked Asset"; }
+
+    void Do() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        DestroyBakeRoot(world, TargetRoot);
+        TargetRoot = {};
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = {};
+            Panel->m_HasLastGeneratedSnapshot = false;
+            Panel->SetStatus("Cleared baked asset from scene.");
+        }
+    }
+
+    void Undo() override
+    {
+        if (!CanRegenerate)
+            return;
+        const AssetBakerExportReport report = ExecuteBakeAndExport(SavedSettings, SavedIo, RootTransform);
+        TargetRoot = report.RootEntity;
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = TargetRoot;
+            Panel->m_LastGeneratedSettings = SavedSettings;
+            Panel->m_LastGeneratedIo = SavedIo;
+            Panel->m_HasLastGeneratedSnapshot = TargetRoot.IsValid();
+            Panel->SetStatus("Restored cleared baked asset.");
+        }
+    }
+};
+
 AssetBakersPanel::AssetBakersPanel()
     : AssetBoundDockPanel("Asset Bakers", kAssetSourceAlias, kLayoutAssetPath, kStyleAssetPath),
       m_Settings(std::make_shared<AssetBakersSettings>()),
       m_Alive(std::make_shared<bool>(true))
 {
     m_Settings->Sanitize();
+    m_Io.Sanitize();
 }
 
 AssetBakersPanel::~AssetBakersPanel()
@@ -122,11 +298,22 @@ void AssetBakersPanel::OnLayoutBound()
     MountScrollContent(FindById<ScrollView>("AssetBakersScroll"_sid).Get(),
                        FindById<UIElement>("AssetBakersFields"_sid).Get());
 
+    if (auto* bakeSpawnButton = FindById<Button>("AssetBakersBakeSpawnButton"_sid).Get())
+        bakeSpawnButton->SetOnClick([this](UIEvent&) { ExecuteBake(true); });
+
+    if (auto* exportOnlyButton = FindById<Button>("AssetBakersExportOnlyButton"_sid).Get())
+        exportOnlyButton->SetOnClick([this](UIEvent&) { ExecuteBake(false); });
+
+    if (auto* clearButton = FindById<Button>("AssetBakersClearButton"_sid).Get())
+        clearButton->SetOnClick([this](UIEvent&) { ClearGenerated(); });
+
     if (auto* resetButton = FindById<Button>("AssetBakersResetButton"_sid).Get())
     {
         resetButton->SetOnClick([this](UIEvent&) {
             AssetBakersSettings defaults;
             defaults.Sanitize();
+            m_Io = {};
+            m_Io.Sanitize();
             ApplyImmediateEdit("Reset Asset Bakers Defaults", defaults);
             PostSafeAction([alive = m_Alive, this] {
                 if (alive && *alive)
@@ -141,6 +328,87 @@ void AssetBakersPanel::OnLayoutBound()
 void AssetBakersPanel::OnLayoutReconciled()
 {
     OnLayoutBound();
+}
+
+void AssetBakersPanel::SetStatus(const std::string& message)
+{
+    if (auto* statusLabel = FindById<Label>("AssetBakersStatus"_sid).Get())
+        statusLabel->SetText(message);
+}
+
+void AssetBakersPanel::ExecuteBake(bool spawnInScene)
+{
+    m_Settings->Sanitize();
+    m_Io.Sanitize();
+
+    AssetBakerIoSettings runIo = m_Io;
+    runIo.SpawnInScene = spawnInScene;
+
+    if (!spawnInScene)
+    {
+        const AssetBakerExportReport report = ExecuteBakeAndExport(*m_Settings, runIo, {});
+        SetStatus(report.Summary);
+        return;
+    }
+
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+    {
+        SetStatus("No active scene world available.");
+        return;
+    }
+
+    Components::Transform rootTransform{};
+    ECS::EntityHandle oldRoot{};
+    bool hadOld = false;
+    if (runIo.ReplacePrevious && m_LastGeneratedRoot.IsValid() && world->IsValid(m_LastGeneratedRoot))
+    {
+        if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastGeneratedRoot))
+            rootTransform = *existingXf;
+        oldRoot = m_LastGeneratedRoot;
+        hadOld = m_HasLastGeneratedSnapshot;
+    }
+
+    auto cmd = std::make_unique<BakeSpawnCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->OldRoot = oldRoot;
+    cmd->RootTransform = rootTransform;
+    cmd->OldSettings = m_LastGeneratedSettings;
+    cmd->OldIo = m_LastGeneratedIo;
+    cmd->HadOld = hadOld;
+    cmd->NewSettings = *m_Settings;
+    cmd->NewIo = runIo;
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
+}
+
+void AssetBakersPanel::ClearGenerated()
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world || !m_LastGeneratedRoot.IsValid() || !world->IsValid(m_LastGeneratedRoot))
+    {
+        SetStatus("No spawned Asset Bakers result to clear.");
+        return;
+    }
+
+    auto cmd = std::make_unique<ClearBakeCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->TargetRoot = m_LastGeneratedRoot;
+    if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastGeneratedRoot))
+        cmd->RootTransform = *existingXf;
+    cmd->SavedSettings = m_LastGeneratedSettings;
+    cmd->SavedIo = m_LastGeneratedIo;
+    cmd->CanRegenerate = m_HasLastGeneratedSnapshot;
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
 }
 
 void AssetBakersPanel::BeginEdit(const std::string& label)
@@ -211,6 +479,7 @@ void AssetBakersPanel::RebuildControls()
     fields->RemoveAllChildren();
 
     BuildModeSection(*fields);
+    BuildIoSection(*fields);
     BuildMeshBakeSection(*fields);
     BuildMultiviewSection(*fields);
     BuildAutoRigSection(*fields);
@@ -233,7 +502,7 @@ void AssetBakersPanel::BuildModeSection(UIElement& fields)
         "Pipeline",
         modeOptions,
         static_cast<int>(m_Settings->Mode),
-        "Select which asset baking or fitting pipeline evaluates on the preview asset.");
+        "Select which asset baking or fitting pipeline executes on Bake & Spawn or Export Only.");
     if (modeDropdown)
     {
         modeDropdown->SetOnValueChanged([this](const std::string& value) {
@@ -249,6 +518,73 @@ void AssetBakersPanel::BuildModeSection(UIElement& fields)
             ApplyImmediateEdit("Change Asset Baker Pipeline", next);
         });
     }
+}
+
+void AssetBakersPanel::BuildIoSection(UIElement& fields)
+{
+    UIElement& body = AddSection(fields, "Input, Export & Scene");
+    AddHintLine(body, "Assign a Source Model to bake or CAD-fit your own asset, or choose a built-in sample mesh. Output files are saved under Assets/Generated/AssetBakers/.");
+
+    const std::vector<Dropdown::Option> sampleOptions = {
+        {"0", std::string(BakerSampleMeshLabel(BakerSampleMesh::CreaseCorner))},
+        {"1", std::string(BakerSampleMeshLabel(BakerSampleMesh::Torus))},
+        {"2", std::string(BakerSampleMeshLabel(BakerSampleMesh::Cylinder))},
+        {"3", std::string(BakerSampleMeshLabel(BakerSampleMesh::Sphere))},
+        {"4", std::string(BakerSampleMeshLabel(BakerSampleMesh::Cone))},
+        {"5", std::string(BakerSampleMeshLabel(BakerSampleMesh::Box))},
+    };
+    if (Dropdown* sampleDrop = InspectorUI::AddDropdownRow(
+            &body, "Sample Mesh", sampleOptions, static_cast<int>(m_Io.SampleMesh),
+            "Synthetic mesh used when no Source Model is assigned."))
+    {
+        sampleDrop->SetOnValueChanged([this](const std::string& value) {
+            const int idx = std::clamp(std::stoi(value), 0, 5);
+            m_Io.SampleMesh = static_cast<BakerSampleMesh>(idx);
+        });
+    }
+
+    int resIndex = 1;
+    if (m_Io.ExportResolution <= 64) resIndex = 0;
+    else if (m_Io.ExportResolution <= 128) resIndex = 1;
+    else if (m_Io.ExportResolution <= 256) resIndex = 2;
+    else resIndex = 3;
+
+    const std::vector<Dropdown::Option> resOptions = {
+        {"64", "64 x 64"},
+        {"128", "128 x 128"},
+        {"256", "256 x 256"},
+        {"512", "512 x 512"},
+    };
+    if (Dropdown* resDrop = InspectorUI::AddDropdownRow(
+            &body, "Export Resolution", resOptions, resIndex,
+            "Square atlas resolution used when exporting baked PNG textures."))
+    {
+        resDrop->SetOnValueChanged([this](const std::string& value) {
+            m_Io.ExportResolution = std::stoi(value);
+            m_Io.Sanitize();
+        });
+    }
+
+    if (UIElement* row = InspectorUI::AddRow(&body))
+    {
+        InspectorUI::AddLabel(row, "Replace Previous", "Replace the last spawned Asset Bakers result in place.");
+        if (Toggle* toggle = InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_Io.ReplacePrevious))
+            toggle->SetOnValueChanged([this](bool enabled) { m_Io.ReplacePrevious = enabled; });
+    }
+
+    AssetRegistry* registry = &EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    InspectorUI::AddAssetFieldRow(&body, "Source Model", m_Io.SourceModelAsset,
+                                  {AssetType::Model}, registry,
+                                  [this](const GUID& g) { m_Io.SourceModelAsset = g; },
+                                  nullptr, "Optional Model asset to bake or fit instead of the sample mesh.");
+    InspectorUI::AddAssetFieldRow(&body, "Material Override", m_Io.MaterialOverrideAsset,
+                                  {AssetType::Material}, registry,
+                                  [this](const GUID& g) { m_Io.MaterialOverrideAsset = g; },
+                                  nullptr, "Optional Material override applied to spawned meshes.");
+    InspectorUI::AddAssetFieldRow(&body, "Object Override", m_Io.ReplacementPrimitiveAsset,
+                                  {AssetType::Model, AssetType::Prefab}, registry,
+                                  [this](const GUID& g) { m_Io.ReplacementPrimitiveAsset = g; },
+                                  nullptr, "Optional Model or Prefab replacing fitted CAD primitives, baked mesh, or bone markers.");
 }
 
 void AssetBakersPanel::BuildMeshBakeSection(UIElement& fields)
