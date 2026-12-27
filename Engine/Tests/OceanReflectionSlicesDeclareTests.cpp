@@ -14,6 +14,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/ViewParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricFogNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/WorldRenderNode.h"
+#include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/PostProcessSettings.h"
@@ -22,6 +23,7 @@
 #include "Ocean/OceanRenderFeature.h"
 #include "Ocean/OceanRenderNode.h"
 #include "Ocean/OceanSurfaceMaterial.h"
+#include "RGPassQuery.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
@@ -48,6 +50,7 @@ using namespace GameEngine;
 using namespace GameEngine::Rendering;
 using namespace GameEngine::Engine::Renderer;
 using namespace GameEngine::Engine::Renderer::Pipeline;
+namespace RGQuery = GameEngine::Testing::RGQuery;
 
 namespace
 {
@@ -91,8 +94,10 @@ struct WaterSliceDecl
     bool PyramidBuilt = false;
     std::string PyramidSource;
     bool PyramidSourceAfterLastDepthWrite = false;
-    bool ReflectionsSamplePyramidSource = false; // the reflection passes sample that same depth
-    uint32_t PostWorldResolves = 0;              // passes that write View.DepthResolvedPostOcean
+    bool PyramidUsesPublishedDepth = false;
+    bool IntersectSamplesPyramidSource = false;
+    bool FogSamplesPyramidSource = false;
+    uint32_t PostWorldResolves = 0;
     // The surface registrations for the world pass's keywords, with and without the slices keyword.
     bool SlicesProgramRegistered = false;
     bool ColorOnlyProgramRegistered = false;
@@ -315,7 +320,6 @@ class WaterReflectionSlices
 
         const RenderGraph::RGGraph& g = frame.Graph();
         RenderGraph::RGPassId surface{};
-        std::set<RenderGraph::RGPassId> postWorldWriters;
         for (const RenderGraph::RGAccessRecord& a : g.Accesses())
         {
             const char* pn = g.PassName(a.Pass);
@@ -338,8 +342,6 @@ class WaterReflectionSlices
                 if (surfaceSampled && resource == "OceanSceneGrab.View" + std::to_string(m_View))
                     out.SurfaceReadsSceneGrab = true;
             }
-            if (resource.find("DepthResolvedPostOcean") != std::string::npos && RenderGraph::IsWrite(a.Access))
-                postWorldWriters.insert(a.Pass);
             // The reflection passes carry the blueprint step's id.
             const bool reflectionPass = pass.find(".Sssr.") != std::string::npos;
             if (reflectionPass)
@@ -352,13 +354,17 @@ class WaterReflectionSlices
                     out.ReflectionsReadPreOceanDepth = true;
             }
         }
-        out.PostWorldResolves = static_cast<uint32_t>(postWorldWriters.size());
-        DescribeReflectionPyramid(g, out);
+        const auto* resources = instance.FrameResourcesFor(&frame);
+        RenderGraph::RGTexture publishedDepth{};
+        if (resources)
+            if (const auto it = resources->Textures.find({m_View, Names::View::DepthResolvedPostOcean});
+                it != resources->Textures.end())
+                publishedDepth = it->second;
+        DescribeReflectionPyramid(g, depth, publishedDepth, out);
         // The world pass's slice locations (ReflectionsProvider): normal 1, weight 2, radiance 3.
         const std::pair<const char*, uint32_t> slices[] = {{"View.NormalRoughness.Written", 1u},
                                                            {"View.SSRSpecularWeight.Written", 2u},
                                                            {"View.SSRSpecularRadiance.Written", 3u}};
-        const auto* resources = instance.FrameResourcesFor(&frame);
         out.SlicesWritten = resources != nullptr;
         for (const auto& [name, location] : slices)
         {
@@ -389,7 +395,8 @@ class WaterReflectionSlices
 
     // The pyramid's build: the depth it reads, and the passes that wrote that depth against the
     // last write of the view depth ("WS.Depth"). Passes are numbered in declaration order.
-    static void DescribeReflectionPyramid(const RenderGraph::RGGraph& g, WaterSliceDecl& out)
+    static void DescribeReflectionPyramid(const RenderGraph::RGGraph& g, RenderGraph::RGTexture depth,
+                                          RenderGraph::RGTexture publishedDepth, WaterSliceDecl& out)
     {
         const auto nameOf = [&](RenderGraph::RGResourceId id) {
             const char* n = g.ResourceName(id);
@@ -397,15 +404,18 @@ class WaterReflectionSlices
         };
         RenderGraph::RGPassId lastDepthWrite = 0;
         bool depthWritten = false;
+        std::set<RenderGraph::RGPassId> depthReaders;
         std::vector<RenderGraph::RGPassId> pyramidPasses;
         for (const RenderGraph::RGAccessRecord& a : g.Accesses())
         {
             const std::string resource = nameOf(a.Resource);
-            if (a.Access == RenderGraph::RGAccess::DepthWrite && resource == "WS.Depth")
+            if (a.Resource == depth.Id && a.Access == RenderGraph::RGAccess::DepthWrite)
             {
                 lastDepthWrite = depthWritten ? std::max(lastDepthWrite, a.Pass) : a.Pass;
                 depthWritten = true;
             }
+            if (a.Resource == depth.Id && a.Access == RenderGraph::RGAccess::Sampled)
+                depthReaders.insert(a.Pass);
             if (a.Access == RenderGraph::RGAccess::StorageWrite && resource.find("SSRHiZ") != std::string::npos)
                 pyramidPasses.push_back(a.Pass);
         }
@@ -424,23 +434,34 @@ class WaterReflectionSlices
         if (source == RenderGraph::kInvalidId)
             return;
         out.PyramidSource = nameOf(source);
+        out.PyramidUsesPublishedDepth = publishedDepth.IsValid() && source == publishedDepth.Id;
+        std::set<RenderGraph::RGPassId> postWorldWriters;
         bool sourceWritten = false;
         bool afterLastDepthWrite = depthWritten;
         for (const RenderGraph::RGAccessRecord& a : g.Accesses())
         {
+            if (a.Pass > lastDepthWrite && depthReaders.contains(a.Pass) && RenderGraph::IsWrite(a.Access) &&
+                nameOf(a.Resource).find("DepthResolved") != std::string::npos)
+                postWorldWriters.insert(a.Pass);
             if (a.Resource != source)
                 continue;
             if (RenderGraph::IsWrite(a.Access))
             {
                 sourceWritten = true;
-                afterLastDepthWrite &= a.Pass > lastDepthWrite;
+                afterLastDepthWrite &= a.Pass > lastDepthWrite && depthReaders.contains(a.Pass);
             }
             const char* pn = g.PassName(a.Pass);
             const bool sampled = a.Access == RenderGraph::RGAccess::Sampled ||
                                  a.Access == RenderGraph::RGAccess::SampledCompute;
-            if (sampled && pn && std::string(pn).find(".Sssr.") != std::string::npos)
-                out.ReflectionsSamplePyramidSource = true;
+            if (sampled && pn)
+            {
+                if (RGQuery::Matches(pn, RGQuery::Family{"Sssr"}) && RGQuery::Matches(pn, RGQuery::Family{"Intersect"}))
+                    out.IntersectSamplesPyramidSource = true;
+                if (RGQuery::Matches(pn, RGQuery::Subtree{"VolumetricFog"}))
+                    out.FogSamplesPyramidSource = true;
+            }
         }
+        out.PostWorldResolves = static_cast<uint32_t>(postWorldWriters.size());
         out.PyramidSourceAfterLastDepthWrite = sourceWritten && afterLastDepthWrite;
     }
 
@@ -545,11 +566,8 @@ TEST(RenderPipelineDeclareTests, ReflectionsTraceFromTheDepthWithTheWater)
 
 // The reflections march a pyramid and confirm a hit against the depth: both must be the same depth,
 // taken after its last writer, or a ray toward the water crosses at the seabed in the pyramid and
-// is rejected against the water. With water in view the pyramid is built from the ocean step's
-// depth after the surface; without it, from the same name resolved by the reflections after every
-// pass that writes the view depth (the phase-B pass among them), so the fog and the exposure meter
-// reuse that copy: with the fog on and no water the view resolves that depth once. Never from
-// View.DepthResolved, which the prepass resolves before both.
+// is rejected against the water. The surface changes depth when it draws. With no water the
+// post-ocean view name can alias the copy taken after the world pass, shared with the fog.
 TEST(RenderPipelineDeclareTests, ReflectionPyramidIsBuiltFromTheDepthItsHitsAreTestedAgainst)
 {
     auto* device = SharedHeadlessDevice();
@@ -567,7 +585,8 @@ TEST(RenderPipelineDeclareTests, ReflectionPyramidIsBuiltFromTheDepthItsHitsAreT
         << "with water the pyramid must be built from the depth after the surface, not " << withWater.PyramidSource;
     EXPECT_TRUE(withWater.PyramidSourceAfterLastDepthWrite)
         << "the pyramid's depth must be taken after the last write of the view depth";
-    EXPECT_TRUE(withWater.ReflectionsSamplePyramidSource) << "the hit test must read the pyramid's depth";
+    EXPECT_TRUE(withWater.PyramidUsesPublishedDepth);
+    EXPECT_TRUE(withWater.IntersectSamplesPyramidSource) << "the hit test must read the pyramid's depth";
 
     WaterReflectionSlices dry;
     ASSERT_TRUE(dry.Up(device, true, true, false, true));
@@ -576,13 +595,12 @@ TEST(RenderPipelineDeclareTests, ReflectionPyramidIsBuiltFromTheDepthItsHitsAreT
     ASSERT_TRUE(withoutWater.ReflectionsDeclared) << "positive control: the reflections must declare";
     EXPECT_FALSE(withoutWater.SurfaceDrawn) << "positive control: the water is behind the camera";
     ASSERT_TRUE(withoutWater.PyramidBuilt) << "the reflections must build their pyramid this frame";
-    EXPECT_NE(withoutWater.PyramidSource.find("DepthResolvedPostOcean"), std::string::npos)
-        << "without water the pyramid must be built from the depth after the world, not "
-        << withoutWater.PyramidSource;
+    EXPECT_TRUE(withoutWater.PyramidUsesPublishedDepth) << withoutWater.PyramidSource;
     EXPECT_EQ(withoutWater.PostWorldResolves, 1u) << "the reflections and the fog share one post-world resolve";
     EXPECT_TRUE(withoutWater.PyramidSourceAfterLastDepthWrite)
         << "the pyramid's depth must be taken after the last write of the view depth";
-    EXPECT_TRUE(withoutWater.ReflectionsSamplePyramidSource) << "the hit test must read the pyramid's depth";
+    EXPECT_TRUE(withoutWater.IntersectSamplesPyramidSource) << "the hit test must read the pyramid's depth";
+    EXPECT_TRUE(withoutWater.FogSamplesPyramidSource) << "the fog must reuse the depth sampled by reflections";
 }
 
 // The surface finds the view's scene grab ready in the graph frame that grabbed it. The frames are

@@ -9,6 +9,7 @@
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/Pipeline/Nodes/AutoExposureNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ComicOutlineNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/DepthPrepassNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/DepthResolveNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ViewParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricFogNode.h"
@@ -115,6 +116,7 @@ struct MeteringDepthFixture
     std::unique_ptr<RenderServices> Rs;
     RenderPipelineNodeRegistry Registry;
     Rendering::ViewId View{};
+    bool WithDepthPrepass = false;
     // Each frame emits one forward draw that writes its own depth in the world pass, as opaque grass does
     // by default: the prepass depth then lacks it.
     bool ColourPassDepthWriter = false;
@@ -198,6 +200,8 @@ struct MeteringDepthFixture
         }
 
         EXPECT_TRUE(Registry.Register(
+            "DepthPrepass", [] { return std::make_unique<Nodes::DepthPrepassNode>(); }, true));
+        EXPECT_TRUE(Registry.Register(
             "DepthResolve", [] { return std::make_unique<Nodes::DepthResolveNode>(); }, true));
         EXPECT_TRUE(Registry.Register(
             "OceanRender", [] { return std::make_unique<GameEngine::Ocean::OceanRenderNode>(); }, true));
@@ -225,7 +229,7 @@ struct MeteringDepthFixture
         return p;
     }
 
-    // `withWorld` adds the world pass after DepthResolve, so the pipeline retakes View.DepthResolved after it.
+    // The world pass needs a fresh copy only if it changes the depth after DepthResolve.
     RenderPipelineBlueprint Blueprint(bool withOcean, bool withFog, bool withWorld = false) const
     {
         RenderPipelineBlueprint bp;
@@ -236,6 +240,8 @@ struct MeteringDepthFixture
              R"({"kind":"texture","scope":"perView","format":"r16g16b16a16_float","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource"]})"});
         if (ComicOutline)
             bp.passes.push_back(Step("ViewParams", "ViewParamsUpload", R"({"id":"ViewParams","type":"ViewParamsUpload"})"));
+        if (WithDepthPrepass)
+            bp.passes.push_back(Step("Prepass", "DepthPrepass", R"({"id":"Prepass","type":"DepthPrepass","clearDepthValue":0.0})"));
         bp.passes.push_back(Step("DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"));
         if (withWorld)
             bp.passes.push_back(Step("World", "WorldRender", R"({"id":"World","type":"WorldRender"})"));
@@ -267,6 +273,9 @@ struct MeteringDepthFixture
 
 struct MeteringDepthFrame
 {
+    bool PrepassWroteDepth = false;
+    bool WorldReadDepth = false;
+    bool WorldWroteDepth = false;
     std::vector<std::string> OutlineDepthReads;
     std::vector<std::string> MeterDepthReads; // depth-like textures the histogram pass samples
     std::vector<std::string> FogDepthReads;   // depth-like textures the fog passes sample
@@ -315,6 +324,16 @@ MeteringDepthFrame DeclareOneFrame(MeteringDepthFixture& f, RenderPipelineInstan
             continue;
         const std::string pass(pn), res(rn);
         out.ResourceNames.insert(res);
+        if (a.Resource == depth.Id)
+        {
+            if (RGQuery::Matches(pass, RGQuery::Subtree{"DepthPrepass"}))
+                out.PrepassWroteDepth |= a.Access == RenderGraph::RGAccess::DepthWrite;
+            if (RGQuery::Matches(pass, RGQuery::Subtree{"RenderEntities"}))
+            {
+                out.WorldReadDepth |= a.Access == RenderGraph::RGAccess::DepthRead;
+                out.WorldWroteDepth |= a.Access == RenderGraph::RGAccess::DepthWrite;
+            }
+        }
         if (pass.find("OceanSurface") != std::string::npos)
         {
             out.SurfaceDrawn = true;
@@ -1047,12 +1066,15 @@ bool ReadsOnly(const std::vector<std::string>& reads, const char* pool)
 TEST(RenderPipelineDeclareTests, TheUnderwaterCompositeReadsTheDepthCopiedAfterTheWorldPassWhenItWritesDepth)
 {
     MeteringDepthFixture f;
+    f.WithDepthPrepass = true;
     if (!f.Up(/*waterCenterZ=*/150.0f, /*fog=*/false))
         GTEST_SKIP() << "No Vulkan device available";
     f.ColourPassDepthWriter = true;
     const MeteringDepthFrame r = DeclareWaterReaderFrame(f, /*underwater=*/true);
     ASSERT_TRUE(r.SurfaceDrawn);
     ASSERT_TRUE(r.CompositeDeclared);
+    ASSERT_TRUE(r.PrepassWroteDepth);
+    ASSERT_TRUE(r.WorldWroteDepth);
     EXPECT_EQ(r.AfterColourPassResolves, 1u);
     const std::string copyName =
         "Pipeline.DepthResolved.View" + std::to_string(static_cast<uint32_t>(f.View)) + ".AfterColourPass";
@@ -1067,13 +1089,35 @@ TEST(RenderPipelineDeclareTests, TheUnderwaterCompositeReadsTheDepthCopiedAfterT
 TEST(RenderPipelineDeclareTests, TheUnderwaterCompositeReadsTheViewDepthWhenThePrepassHoldsTheWorldDepth)
 {
     MeteringDepthFixture f;
+    f.WithDepthPrepass = true;
     if (!f.Up(/*waterCenterZ=*/150.0f, /*fog=*/false))
         GTEST_SKIP() << "No Vulkan device available";
     const MeteringDepthFrame r = DeclareWaterReaderFrame(f, /*underwater=*/true);
     ASSERT_TRUE(r.SurfaceDrawn);
     ASSERT_TRUE(r.CompositeDeclared);
+    ASSERT_TRUE(r.PrepassWroteDepth);
+    ASSERT_TRUE(r.WorldReadDepth);
+    EXPECT_FALSE(r.WorldWroteDepth);
     EXPECT_EQ(r.AfterColourPassResolves, 0u);
-    EXPECT_TRUE(ReadsOnly(r.CompositeDepthReads, "Pipeline.DepthResolved.View"));
+    const std::string prepassCopy = "Pipeline.DepthResolved.View" + std::to_string(f.View);
+    EXPECT_EQ(r.CompositeDepthReads, std::vector<std::string>{prepassCopy});
+    f.Down();
+}
+
+// Without a prepass the world clears depth even when no forward draw writes it.
+TEST(RenderPipelineDeclareTests, TheUnderwaterCompositeReadsTheDepthAfterTheWorldClearWithoutAPrepass)
+{
+    MeteringDepthFixture f;
+    if (!f.Up(/*waterCenterZ=*/150.0f, /*fog=*/false))
+        GTEST_SKIP() << "No Vulkan device available";
+    const MeteringDepthFrame r = DeclareWaterReaderFrame(f, /*underwater=*/true);
+    ASSERT_TRUE(r.SurfaceDrawn);
+    ASSERT_TRUE(r.CompositeDeclared);
+    ASSERT_FALSE(r.PrepassWroteDepth);
+    ASSERT_TRUE(r.WorldWroteDepth);
+    EXPECT_EQ(r.AfterColourPassResolves, 1u);
+    EXPECT_TRUE(r.AfterColourPassResolveBeforeSurface);
+    EXPECT_TRUE(ReadsOnly(r.CompositeDepthReads, "AfterColourPass"));
     f.Down();
 }
 

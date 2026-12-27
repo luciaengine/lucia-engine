@@ -37,6 +37,7 @@
 #include "Engine/Rendering/Pipeline/Features/ReactiveMaskFeature.h"
 #include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/LocalExposureNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/NeuralLookNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/SubsurfaceScatteringNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/AdaptiveVoxelOitNode.h"
@@ -22361,8 +22362,23 @@ TEST(RenderPipelineDeclareTests, APausedMsaaViewFromBootWarmsTheAlphaGrassPipeli
         const size_t materialsAfterPause = f.Rs->Materials().Registry().GetMaterialCount();
         EXPECT_EQ(uint32_t{f.Rs->Views().GetViewWorldColorFormatKey(v).RasterizationSamples}, 4u)
             << "the paused view did not record the 4-sample format key";
-        EXPECT_EQ(materialsAfterPause, 1u)
-            << "the paused view should register only the MSAA alpha grass material (DitherA2C)";
+        // The full profile also warms the drop material before the grass gets wet.
+        auto& registry = f.Rs->Materials().Registry();
+        const auto* blades = registry.Find(GUID::Derive(GUID{}, "terrain_grass/a2c_material"));
+        ASSERT_NE(blades, nullptr);
+        EXPECT_EQ(blades->GetName(), "Terrain/GrassA2C");
+        EXPECT_EQ(blades->GetCompileSpec().userKeywords, std::vector<std::string>{"GRASS_A2C"});
+        const bool warmDrops = !f.Rs->GetProfile().IsCompat();
+        const auto* drops = registry.Find(GUID::Derive(GUID{}, "terrain_grass/drop_beads_material"));
+        EXPECT_EQ(materialsAfterPause, warmDrops ? 2u : 1u);
+        if (warmDrops)
+        {
+            ASSERT_NE(drops, nullptr);
+            EXPECT_EQ(drops->GetName(), "Terrain/GrassDropBeads");
+            EXPECT_EQ(drops->GetCompileSpec().surfaceShaderPath, "TerrainGrass/terrain_grass_drop_surface.glsl");
+        }
+        else
+            EXPECT_EQ(drops, nullptr);
         EXPECT_GE(afterPause - atBoot, 4u)
             << "the paused frames should build the placement compute pipelines and the DitherA2C blade pipeline";
 
@@ -22382,10 +22398,8 @@ TEST(RenderPipelineDeclareTests, APausedMsaaViewFromBootWarmsTheAlphaGrassPipeli
         EXPECT_FALSE(liveCmds.empty()) << "control: the live frame did not emit the grass draw";
         for (size_t drawIndex = 0; drawIndex < liveCmds.size(); ++drawIndex)
         {
-            EXPECT_NE(liveCmds[drawIndex].Material, nullptr) << "draw " << drawIndex;
-            if (liveCmds[drawIndex].Material != nullptr)
-                EXPECT_EQ(liveCmds[drawIndex].Material->GetName(), "Terrain/GrassA2C")
-                    << "draw " << drawIndex << ": the live frame must draw with the warmed MSAA A2C material";
+            EXPECT_EQ(liveCmds[drawIndex].Material, blades)
+                << "draw " << drawIndex << " must reuse the warmed MSAA A2C material";
             const Rendering::GraphicsPipelineDesc* desc =
                 f.Device->LookupGraphicsPipeline(liveCmds[drawIndex].InternedPipeline);
             EXPECT_TRUE(desc && desc->ColorBlend.alphaToCoverageEnable)
@@ -28185,6 +28199,8 @@ constexpr GrassFloatTwin kGrassFloatTwins[] = {
      &Components::TerrainGrass::ClumpAlignment, &Terrain::TerrainGPUParams::GrassClumpAlignment},
     {"ClumpTaper", "GrassClumpTaper",
      &Components::TerrainGrass::ClumpTaper, &Terrain::TerrainGPUParams::GrassClumpTaper},
+    {"ClumpPull", "GrassClumpPull",
+     &Components::TerrainGrass::ClumpPull, &Terrain::TerrainGPUParams::GrassClumpPull},
     {"BladeHeight", "GrassBladeHeight",
      &Components::TerrainGrass::BladeHeight, &Terrain::TerrainGPUParams::GrassBladeHeight},
     {"BladeWidth", "GrassBladeWidth",
@@ -28197,12 +28213,20 @@ constexpr GrassFloatTwin kGrassFloatTwins[] = {
      &Components::TerrainGrass::BladeTwist, &Terrain::TerrainGPUParams::GrassBladeTwist},
     {"BladeTaperStart", "GrassBladeTaperStart",
      &Components::TerrainGrass::BladeTaperStart, &Terrain::TerrainGPUParams::GrassBladeTaperStart},
+    {"BladeTipWidth", "GrassBladeTipWidth",
+     &Components::TerrainGrass::BladeTipWidth, &Terrain::TerrainGPUParams::GrassBladeTipWidth},
     {"TuftFan", "GrassTuftFan",
      &Components::TerrainGrass::TuftFan, &Terrain::TerrainGPUParams::GrassTuftFan},
     {"RandomScale", "GrassRandomScale",
      &Components::TerrainGrass::RandomScale, &Terrain::TerrainGPUParams::GrassRandomScale},
     {"MaskThreshold", "GrassMaskThreshold",
      &Components::TerrainGrass::MaskThreshold, &Terrain::TerrainGPUParams::GrassMaskThreshold},
+    {"GroomingStrength", "GrassGroomingStrength",
+     &Components::TerrainGrass::GroomingStrength, &Terrain::TerrainGPUParams::GrassGroomingStrength},
+    {"GroomingDirection", "GrassGroomingDirection",
+     &Components::TerrainGrass::GroomingDirection, &Terrain::TerrainGPUParams::GrassGroomingDirection},
+    {"StormFlatten", "GrassStormFlatten",
+     &Components::TerrainGrass::StormFlatten, &Terrain::TerrainGPUParams::GrassStormFlatten},
     {"WindDirection", "GrassWindDirection",
      &Components::TerrainGrass::WindDirection, &Terrain::TerrainGPUParams::GrassWindDirection},
     {"WindGustSpeed", "GrassWindGustSpeed",
@@ -28277,7 +28301,11 @@ constexpr GrassUintTwin kGrassUintTwins[] = {
 // reach no shader of their own. FarThinning is a value for the view: the placement plan takes the
 // lowest over the grass terrains (GrassPlaceParamsGPU::FloorThinning[1]), not a per-terrain field.
 // DistantGrass packs into GrassEnabled bit 6 (kTerrainGrassBitDistantGrass).
-constexpr size_t kGrassFieldsWithoutAScalarTwin = 13;
+constexpr std::string_view kGrassFieldsWithoutAScalarTwin[] = {
+    "RenderMode", "Preset", "FarThinning", "DistantGrass", "CanopyShade", "GroundDarkening",
+    "SoilColor", "TextureGrass", "UseSplatRootColor", "RootColor", "AlbedoTextureAssetGuid",
+    "AlphaTextureAssetGuid", "NormalTextureAssetGuid",
+};
 } // namespace
 
 // Every authored default and its GPU twin are the same number. A drift here is invisible at runtime
@@ -28341,19 +28369,24 @@ TEST(RenderPipelineDeclareTests, GrassRowCarriesTheAutoRootBitOnlyForAnAutoRootC
     EXPECT_EQ(TerrainECS::TerrainGrassAuthoredBits(nullptr), 0u) << "no TerrainGrass";
 }
 
-// The twin tables are hand-written, and a hand-written enumeration over a duplicated declaration is
-// exactly what goes stale. Every reflected TerrainGrass field is either twinned above or counted as
-// deliberately twinless, so a new dial reds this until someone decides which it is.
+// Match by name as well as count so a duplicate cannot hide a missing field.
 TEST(RenderPipelineDeclareTests, EveryGrassFieldIsTwinnedOrDeliberatelyNot)
 {
     const ECS::ComponentTypeId typeId = ECS::ComponentFieldRegistry::FindByName("TerrainGrass");
     ASSERT_NE(typeId, 0u) << "TerrainGrass is not reflected in this binary — the registry is not "
                              "populated and this test would assert nothing";
 
+    const auto fields = ECS::ComponentFieldRegistry::Get(typeId);
     EXPECT_EQ(std::size(kGrassFloatTwins) + std::size(kGrassUintTwins)
-                  + kGrassFieldsWithoutAScalarTwin,
-              ECS::ComponentFieldRegistry::Get(typeId).size())
-        << "a TerrainGrass field is neither pinned to a GPU twin nor counted as twinless";
+                  + std::size(kGrassFieldsWithoutAScalarTwin),
+              fields.size());
+    for (const auto& field : fields)
+    {
+        const auto matches = std::ranges::count(kGrassFloatTwins, field.Name, &GrassFloatTwin::AuthoredName)
+                             + std::ranges::count(kGrassUintTwins, field.Name, &GrassUintTwin::AuthoredName)
+                             + std::ranges::count(kGrassFieldsWithoutAScalarTwin, field.Name);
+        EXPECT_EQ(matches, 1) << field.Name;
+    }
 }
 
 // Range gate: density falls to zero at GrassRange metres from the camera, so Range is the hard
@@ -36791,7 +36824,7 @@ TEST(RenderPipelineDeclareTests, SceneWarmWarmsAMaskMaterialsPrepassHeadBeforeFi
         instance.boundingRadius = 2.0f;
         const uint32_t instanceIndex = renderServices.GetGPUScene()->AddInstance(instance);
         const std::array<WorldSubmissionRecord, 1> submissions = {WorldSubmissionRecord{
-            viewId, mesh, maskMaterial, instanceIndex, RenderLayerMask::Default(), 0u}};
+            viewId, mesh, maskMaterial, instanceIndex, RenderLayerMask::Default(), {}}};
 
         const uint64_t compilesBeforeDraw = variants.AsyncVariantCompileCount();
         const size_t depthCountBeforeDraw = variants.DepthInstancedCount();
@@ -37121,7 +37154,7 @@ TEST(RenderPipelineDeclareTests, SceneWarmWarmsAVertexModifiedOpaqueMaterialsPre
         instance.boundingRadius = 2.0f;
         const uint32_t instanceIndex = renderServices.GetGPUScene()->AddInstance(instance);
         const std::array<WorldSubmissionRecord, 1> submissions = {WorldSubmissionRecord{
-            viewId, mesh, vmodMaterial, instanceIndex, RenderLayerMask::Default(), 0u}};
+            viewId, mesh, vmodMaterial, instanceIndex, RenderLayerMask::Default(), {}}};
 
         const uint64_t compilesBeforeDraw = variants.AsyncVariantCompileCount();
         const size_t depthCountBeforeDraw = variants.DepthInstancedCount();
@@ -37316,7 +37349,7 @@ TEST(RenderPipelineDeclareTests, SceneWarmWarmsAnOpaqueMaterialsPrepassHeadUnder
         instance.boundingRadius = 2.0f;
         const uint32_t instanceIndex = renderServices.GetGPUScene()->AddInstance(instance);
         const std::array<WorldSubmissionRecord, 1> submissions = {WorldSubmissionRecord{
-            viewId, mesh, opaqueMaterial, instanceIndex, RenderLayerMask::Default(), 0u}};
+            viewId, mesh, opaqueMaterial, instanceIndex, RenderLayerMask::Default(), {}}};
 
         const uint64_t compilesBeforeDraw = variants.AsyncVariantCompileCount();
         const size_t depthCountBeforeDraw = variants.DepthInstancedCount();
@@ -42603,7 +42636,7 @@ TEST(RenderPipelineDeclareTests, SubsurfaceScatteringDiffusesRedWiderThanBlueAnd
                 builder.Read(rgOut, RenderGraph::RGTextureRead::CopySrc);
                 builder.Write(rgReadback, RenderGraph::RGBufferWrite::CopyDst);
             },
-            [rgOut, rgReadback, kWidth, kHeight](RenderGraph::RGContext& ctx)
+            [rgOut, rgReadback](RenderGraph::RGContext& ctx)
             {
                 if (!ctx.Cmd)
                     return;
@@ -42798,7 +42831,7 @@ TEST(RenderPipelineDeclareTests, AvboitOrderIndependentCompositeMatchesSortedRef
                 builder.Read(rgOut, RenderGraph::RGTextureRead::CopySrc);
                 builder.Write(rgReadback, RenderGraph::RGBufferWrite::CopyDst);
             },
-            [rgOut, rgReadback, kWidth, kHeight](RenderGraph::RGContext& ctx)
+            [rgOut, rgReadback](RenderGraph::RGContext& ctx)
             {
                 if (!ctx.Cmd)
                     return;
@@ -43113,7 +43146,7 @@ TEST(RenderPipelineDeclareTests, RestirDiConvergesToManyLightGroundTruthAndReduc
                         builder.Read(out.DirectLighting, RenderGraph::RGTextureRead::CopySrc);
                         builder.Write(rgReadback, RenderGraph::RGBufferWrite::CopyDst);
                     },
-                    [tex = out.DirectLighting, rgReadback, kWidth, kHeight](RenderGraph::RGContext& ctx)
+                    [tex = out.DirectLighting, rgReadback](RenderGraph::RGContext& ctx)
                     {
                         if (!ctx.Cmd)
                             return;
@@ -46192,36 +46225,50 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOpenPbrClearcoatIridescenceAn
     device->Shutdown();
 }
 
+namespace
+{
+nlohmann::json::const_iterator FindRenderGraphPass(const nlohmann::json& passes, const char* id)
+{
+    return std::find_if(passes.begin(), passes.end(),
+                        [id](const auto& pass) { return pass.value("id", "") == id; });
+}
+} // namespace
+
 TEST(RenderPipelineDeclareTests, ForwardPlusSubsurfaceScatteringPassthroughAndActiveGpuBlur)
 {
-    {
-        std::ifstream stream(std::filesystem::path(GE_RENDERER_REPO_ROOT) /
-                             "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph");
-        ASSERT_TRUE(stream.is_open());
-        const nlohmann::json graph = nlohmann::json::parse(stream);
-        ASSERT_TRUE(graph.contains("resources") && graph["resources"].contains("HDRSubsurface"));
-        bool foundSssPass = false;
-        bool foundCloudConsumer = false;
-        for (const auto& pass : graph.at("passes"))
-        {
-            const std::string id = pass.value("id", "");
-            if (id == "SubsurfaceScattering")
-            {
-                foundSssPass = true;
-                EXPECT_EQ(pass.value("type", ""), "SubsurfaceScattering");
-                EXPECT_EQ(pass.value("input", ""), "HDRPathTrace");
-                EXPECT_EQ(pass.value("depth", ""), "View.DepthResolved");
-                EXPECT_EQ(pass.value("output", ""), "HDRSubsurface");
-            }
-            if (id == "AtmosphericCloudLayer")
-            {
-                foundCloudConsumer = true;
-                EXPECT_EQ(pass.at("inputs").value("uSceneColor", ""), "HDRSubsurface");
-            }
-        }
-        EXPECT_TRUE(foundSssPass);
-        EXPECT_TRUE(foundCloudConsumer);
-    }
+    std::ifstream stream(std::filesystem::path(GE_RENDERER_REPO_ROOT) /
+                         "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph");
+    ASSERT_TRUE(stream.is_open());
+    const nlohmann::json graph = nlohmann::json::parse(stream);
+    const auto& resources = graph.at("resources");
+    for (const char* key : {"HDRPathTrace", "HDRNeuralLook", "HDRSubsurface"})
+        ASSERT_TRUE(resources.contains(key)) << key;
+
+    const auto& passes = graph.at("passes");
+    const auto pathTrace = FindRenderGraphPass(passes, "PathTracing");
+    const auto look = FindRenderGraphPass(passes, "NeuralLook");
+    const auto scattering = FindRenderGraphPass(passes, "SubsurfaceScattering");
+    const auto clouds = FindRenderGraphPass(passes, "AtmosphericCloudLayer");
+    ASSERT_NE(pathTrace, passes.end());
+    ASSERT_NE(look, passes.end());
+    ASSERT_NE(scattering, passes.end());
+    ASSERT_NE(clouds, passes.end());
+    EXPECT_LT(pathTrace, look);
+    EXPECT_LT(look, scattering);
+    EXPECT_LT(scattering, clouds);
+    EXPECT_TRUE(pathTrace->value("enabled", false));
+    EXPECT_EQ(pathTrace->at("type"), "PathTracing");
+    EXPECT_EQ(pathTrace->at("output"), "HDRPathTrace");
+    EXPECT_TRUE(look->value("enabled", false));
+    EXPECT_EQ(look->at("type"), "NeuralLook");
+    EXPECT_EQ(look->at("input"), "HDRPathTrace");
+    EXPECT_EQ(look->at("output"), "HDRNeuralLook");
+    EXPECT_TRUE(scattering->value("enabled", false));
+    EXPECT_EQ(scattering->at("type"), "SubsurfaceScattering");
+    EXPECT_EQ(scattering->at("input"), "HDRNeuralLook");
+    EXPECT_EQ(scattering->at("depth"), "View.DepthResolved");
+    EXPECT_EQ(scattering->at("output"), "HDRSubsurface");
+    EXPECT_EQ(clouds->at("inputs").at("uSceneColor"), "HDRSubsurface");
 
     ShaderPackage pkg{};
     std::string pkgError;
@@ -46233,21 +46280,24 @@ TEST(RenderPipelineDeclareTests, ForwardPlusSubsurfaceScatteringPassthroughAndAc
         GTEST_SKIP() << "No Vulkan/Metal headless device available";
     {
         ASSERT_TRUE(f.Registry.Register(
+            "NeuralLook", [] { return std::make_unique<Nodes::NeuralLookNode>(); }, true));
+        ASSERT_TRUE(f.Registry.Register(
             "SubsurfaceScattering", [] { return std::make_unique<Nodes::SubsurfaceScatteringNode>(); }, true));
 
         RenderPipelineBlueprint bp;
         bp.pipelineName = "SubsurfaceScatteringDeclareTest";
-        RenderPipelineBlueprint::Pass sss{};
-        sss.id = "SubsurfaceScattering";
-        sss.type = "SubsurfaceScattering";
-        sss.enabled = true;
-        sss.perView = true;
-        sss.passJson =
-            R"({"id":"SubsurfaceScattering","type":"SubsurfaceScattering","input":"View.Color","depth":"View.DepthResolved","output":"HDRSubsurface"})";
-        bp.passes.push_back(sss);
-        bp.resources.push_back(
-            {"HDRSubsurface",
-             R"({"kind":"texture","scope":"perView","format":"r16g16b16a16_float","extent":{"scale":[1,1]},"usage":["renderTarget","unorderedAccess","shaderResource","transferSrc"]})"});
+        // Feed the test pattern in place of path tracing. Keep the shipped look and scattering
+        // passes connected so both frames exercise the neutral look's passthrough.
+        auto lookPass = *look;
+        lookPass["input"] = "View.Color";
+        bp.passes.push_back(BlueprintPass(lookPass));
+        bp.passes.push_back(BlueprintPass(*scattering));
+        for (const char* key : {"HDRNeuralLook", "HDRSubsurface"})
+        {
+            auto resource = resources.at(key);
+            resource["usage"].push_back("TransferSrc");
+            bp.resources.push_back({key, resource.dump()});
+        }
         bp.outputs.push_back({"FinalColor", "HDRSubsurface"});
 
         RenderPipelineInstance instance(*f.Rs, f.Registry);
