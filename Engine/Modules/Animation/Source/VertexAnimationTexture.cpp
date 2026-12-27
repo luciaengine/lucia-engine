@@ -1,5 +1,7 @@
 #include "Animation/VertexAnimationTexture.h"
 
+#include "Mathematics/Geometry.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/HalfFloat.h"
 #include "Mathematics/Octahedral.h"
 
@@ -68,7 +70,7 @@ uint32_t FormatBytesPerTexel(VatTextureFormat format)
 
 uint8_t QuantizeUNorm8(float value)
 {
-    const float clamped = std::clamp(SanitizeScalar(value, 0.0f), 0.0f, 1.0f);
+    const float clamped = Math::Clamp01(SanitizeScalar(value, 0.0f));
     return static_cast<uint8_t>(std::lround(clamped * 255.0f));
 }
 
@@ -191,7 +193,7 @@ Mathematics::Vector3 NormalizeToBounds(
         if (extent <= 0.0f)
             out[axis] = 0.0f;
         else
-            out[axis] = std::clamp((value[axis] - boundsMin[axis]) / extent, 0.0f, 1.0f);
+            out[axis] = Math::Clamp01((value[axis] - boundsMin[axis]) / extent);
     }
     return out;
 }
@@ -288,15 +290,15 @@ Mathematics::Vector2 EncodeVatOctahedralNormal(const Mathematics::Vector3& norma
     const Mathematics::Vector3 unit = SanitizeNormal(normal);
     const Mathematics::Vector2 encoded = Mathematics::OctahedralEncode(unit);
     return Mathematics::Vector2(
-        std::clamp(SanitizeScalar(encoded.x, 0.5f), 0.0f, 1.0f),
-        std::clamp(SanitizeScalar(encoded.y, 0.5f), 0.0f, 1.0f));
+        Math::Clamp01(SanitizeScalar(encoded.x, 0.5f)),
+        Math::Clamp01(SanitizeScalar(encoded.y, 0.5f)));
 }
 
 Mathematics::Vector3 DecodeVatOctahedralNormal(const Mathematics::Vector2& encoded)
 {
     const Mathematics::Vector2 clamped(
-        std::clamp(SanitizeScalar(encoded.x, 0.5f), 0.0f, 1.0f),
-        std::clamp(SanitizeScalar(encoded.y, 0.5f), 0.0f, 1.0f));
+        Math::Clamp01(SanitizeScalar(encoded.x, 0.5f)),
+        Math::Clamp01(SanitizeScalar(encoded.y, 0.5f)));
     return SanitizeNormal(Mathematics::OctahedralDecode(clamped));
 }
 
@@ -557,7 +559,7 @@ VatFrameCursor ComputeVatFrameCursor(
     }
     else
     {
-        const float clamped = std::clamp(u, 0.0f, 1.0f);
+        const float clamped = Math::Clamp01(u);
         const float maxIndex = static_cast<float>(clip.FrameCount - 1u);
         const float framePos = clamped * maxIndex;
         const float baseFrame = std::floor(framePos);
@@ -598,7 +600,7 @@ VatSampleResult SampleVatVertex(
     const Mathematics::Vector3 posA = DecodePositionTexel(posTexA, atlas);
     const Mathematics::Vector3 posB = DecodePositionTexel(posTexB, atlas);
 
-    Mathematics::Vector3 animPos = posA + (posB - posA) * cursor.Blend;
+    Mathematics::Vector3 animPos = Mathematics::Lerp(posA, posB, cursor.Blend);
     if (atlas.PositionMode == VatPositionMode::Delta)
         animPos = cleanBind + animPos;
 
@@ -608,10 +610,10 @@ VatSampleResult SampleVatVertex(
         normBuf, atlas.TextureWidth, atlas.TextureHeight, vertexIndex, cursor.FrameB + atlas.NormalRowOffset, atlas.Format);
     const Mathematics::Vector3 normA = DecodeNormalTexel(normTexA, atlas.Format, atlas.UseOctahedralNormals);
     const Mathematics::Vector3 normB = DecodeNormalTexel(normTexB, atlas.Format, atlas.UseOctahedralNormals);
-    const Mathematics::Vector3 animNorm = SanitizeNormal(normA + (normB - normA) * cursor.Blend);
+    const Mathematics::Vector3 animNorm = SanitizeNormal(Mathematics::Lerp(normA, normB, cursor.Blend));
 
-    const float blendWeight = std::clamp(SanitizeScalar(instance.BlendWeight, 0.0f), 0.0f, 1.0f);
-    result.Position = cleanBind + (animPos - cleanBind) * blendWeight;
+    const float blendWeight = Math::Clamp01(SanitizeScalar(instance.BlendWeight, 0.0f));
+    result.Position = Mathematics::Lerp(cleanBind, animPos, blendWeight);
     result.Normal = animNorm;
     return result;
 }

@@ -3,6 +3,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Vector4.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
@@ -49,7 +50,7 @@ SurfaceBlendSettings SettingsFromPostProcess(const PostProcessSettings& pp)
 {
     SurfaceBlendSettings s{};
     s.Enabled = pp.SurfaceBlendVolumeActive != 0;
-    s.BlendStrength = std::clamp(pp.SurfaceBlendStrength, 0.0f, 1.0f);
+    s.BlendStrength = Math::Clamp01(pp.SurfaceBlendStrength);
     s.BlendAllMeshesByDefault = pp.SurfaceBlendAllMeshes != 0;
     s.AutoBlendPlacedAssetsOnTerrain = pp.SurfaceBlendAutoOnTerrain != 0;
     s.AutoBlendTerrain = pp.SurfaceBlendAutoTerrain != 0;
@@ -70,17 +71,17 @@ SurfaceBlendSettings SettingsFromPostProcess(const PostProcessSettings& pp)
                             std::clamp(pp.SurfaceBlendLargeRadius, 0.01f, 4.0f),
                             std::clamp(pp.SurfaceBlendExtraLargeRadius, 0.01f, 4.0f)};
     s.PresetSoftness = {0.0f,
-                        std::clamp(pp.SurfaceBlendSmallSoftness, 0.0f, 1.0f),
-                        std::clamp(pp.SurfaceBlendMediumSoftness, 0.0f, 1.0f),
-                        std::clamp(pp.SurfaceBlendLargeSoftness, 0.0f, 1.0f),
-                        std::clamp(pp.SurfaceBlendExtraLargeSoftness, 0.0f, 1.0f)};
-    s.NoiseAmplitude = std::clamp(pp.SurfaceBlendNoiseAmplitude, 0.0f, 1.0f);
+                        Math::Clamp01(pp.SurfaceBlendSmallSoftness),
+                        Math::Clamp01(pp.SurfaceBlendMediumSoftness),
+                        Math::Clamp01(pp.SurfaceBlendLargeSoftness),
+                        Math::Clamp01(pp.SurfaceBlendExtraLargeSoftness)};
+    s.NoiseAmplitude = Math::Clamp01(pp.SurfaceBlendNoiseAmplitude);
     s.NoiseScale = std::clamp(pp.SurfaceBlendNoiseScale, 0.1f, 50.0f);
     s.UseWorldSpaceNoise = pp.SurfaceBlendWorldSpaceNoise != 0;
     s.DitheredBlend = pp.SurfaceBlendDithered != 0;
     s.Quality = static_cast<Components::SurfaceBlendQuality>(std::clamp(pp.SurfaceBlendQuality, 0, 3));
     s.DebugMode = static_cast<Components::SurfaceBlendDebugMode>(std::clamp(pp.SurfaceBlendDebugMode, 0, 3));
-    s.SplitPosition = std::clamp(pp.SurfaceBlendSplitPosition, 0.0f, 1.0f);
+    s.SplitPosition = Math::Clamp01(pp.SurfaceBlendSplitPosition);
     return s;
 }
 
@@ -521,10 +522,10 @@ RenderGraph::RGTexture SurfaceBlendFeature::DeclareResolvePass(
                                             settings.PresetRadiusMeters[3], settings.PresetRadiusMeters[4]),
         .PresetSoftness = Mathematics::Vector4(settings.PresetSoftness[1], settings.PresetSoftness[2],
                                                settings.PresetSoftness[3], settings.PresetSoftness[4]),
-        .BlendParams = Mathematics::Vector4(std::clamp(settings.BlendStrength, 0.0f, 1.0f),
-                                            std::clamp(settings.NoiseAmplitude, 0.0f, 1.0f),
+        .BlendParams = Mathematics::Vector4(Math::Clamp01(settings.BlendStrength),
+                                            Math::Clamp01(settings.NoiseAmplitude),
                                             std::clamp(settings.NoiseScale, 0.1f, 50.0f),
-                                            std::clamp(settings.SplitPosition, 0.0f, 1.0f)),
+                                            Math::Clamp01(settings.SplitPosition)),
         .QualityParams = Mathematics::Vector4(profile.MaxScreenRadiusPx, profile.BilateralNormalWeight, jitterPhase, 0.0f),
         .ExtentAndFlags = {width, height, profile.SampleCount,
                            debugBits | worldNoiseBit | ditherBit | antiHaloBit | octavesBits},

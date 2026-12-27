@@ -1,4 +1,5 @@
 #include "Pathfinding/FlowField.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <array>
@@ -352,8 +353,8 @@ Mathematics::Vector2 FlowField::SampleDirection(const Mathematics::Vector3& worl
 
     const int32 x0 = static_cast<int32>(std::floor(gx));
     const int32 z0 = static_cast<int32>(std::floor(gz));
-    const float32 tx = std::clamp(gx - static_cast<float32>(x0), 0.0f, 1.0f);
-    const float32 tz = std::clamp(gz - static_cast<float32>(z0), 0.0f, 1.0f);
+    const float32 tx = Math::Clamp01(gx - static_cast<float32>(x0));
+    const float32 tz = Math::Clamp01(gz - static_cast<float32>(z0));
 
     const std::array<int32, 4> xs = {x0, x0 + 1, x0, x0 + 1};
     const std::array<int32, 4> zs = {z0, z0, z0 + 1, z0 + 1};

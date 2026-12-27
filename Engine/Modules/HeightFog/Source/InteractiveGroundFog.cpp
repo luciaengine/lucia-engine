@@ -1,4 +1,5 @@
 #include "HeightFog/InteractiveGroundFog.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -55,9 +56,9 @@ float ValueNoise2D(float x, float z)
     const float v01 = Hash2D(ix, iz + 1);
     const float v11 = Hash2D(ix + 1, iz + 1);
 
-    const float x0 = v00 + (v10 - v00) * tx;
-    const float x1 = v01 + (v11 - v01) * tx;
-    return x0 + (x1 - x0) * tz;
+    const float x0 = Math::Lerp(v00, v10, tx);
+    const float x1 = Math::Lerp(v01, v11, tx);
+    return Math::Lerp(x0, x1, tz);
 }
 
 float NoisePotential(float worldX, float worldZ, float timeSeconds, float scale, float speed)
@@ -233,9 +234,9 @@ float InteractiveGroundFogSolver::SampleBilinear(const std::vector<float>& field
     const float v01 = field[Index(x0, z1)];
     const float v11 = field[Index(x1, z1)];
 
-    const float a = v00 + (v10 - v00) * fx;
-    const float b = v01 + (v11 - v01) * fx;
-    return a + (b - a) * fz;
+    const float a = Math::Lerp(v00, v10, fx);
+    const float b = Math::Lerp(v01, v11, fx);
+    return Math::Lerp(a, b, fz);
 }
 
 Mathematics::Vector2 InteractiveGroundFogSolver::SampleCurlNoiseVelocity(
@@ -501,7 +502,7 @@ void InteractiveGroundFogSolver::AdvectScalars(float deltaTime)
             const float avg = 0.25f * (
                 m_DensityScratch[Index(xm, z)] + m_DensityScratch[Index(xp, z)]
                 + m_DensityScratch[Index(x, zm)] + m_DensityScratch[Index(x, zp)]);
-            const float diffused = center + (avg - center) * diffusion;
+            const float diffused = Math::Lerp(center, avg, diffusion);
             m_Density[idx] = diffused + (m_Config.baseDensity - diffused) * relaxAlpha;
             m_HeightOffset[idx] = m_HeightScratch[idx];
         }
@@ -661,7 +662,7 @@ GroundFogRayResult InteractiveGroundFogSolver::EvaluateRaymarch(
     }
 
     result.inScattering = SanitizeColor(inScattering);
-    result.transmittance = std::clamp(transmittance, 0.0f, 1.0f);
+    result.transmittance = Math::Clamp01(transmittance);
     result.opticalDepth = std::isfinite(opticalDepth) ? std::max(opticalDepth, 0.0f) : 0.0f;
     return result;
 }

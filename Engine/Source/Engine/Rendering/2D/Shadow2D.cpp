@@ -2,6 +2,7 @@
 
 #include "Components/Rendering/ShadowOccluder2D.h"
 #include "Components/Transform.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -34,7 +35,7 @@ float32 TraceVisibilitySingleRay(const Mathematics::Vector2& receiverXY,
     {
         if (receiverZ < seg.Params[0] || receiverZ > seg.Params[1])
             continue;
-        const float32 opacity = std::clamp(seg.Params[2], 0.0f, 1.0f);
+        const float32 opacity = Math::Clamp01(seg.Params[2]);
         if (opacity <= 0.0f)
             continue;
         const Mathematics::Vector2 a(seg.Endpoints[0], seg.Endpoints[1]);
@@ -66,7 +67,7 @@ void ExtractOccluderSegments2D(const Components::ShadowOccluder2D& occluder,
     const float32 baseZ = static_cast<float32>(transform.GetPosition().Z);
     const float32 minZ = std::min(occluder.MinZ, occluder.MaxZ);
     const float32 maxZ = std::max(occluder.MinZ, occluder.MaxZ);
-    const float32 opacity = std::clamp(occluder.Opacity, 0.0f, 1.0f);
+    const float32 opacity = Math::Clamp01(occluder.Opacity);
     (void)baseZ;
 
     for (uint32 i = 0; i < edgeCount; ++i)

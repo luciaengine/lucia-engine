@@ -148,7 +148,7 @@ TerrainErosionApplyResult ApplyErosionToWholeMapTerrain(
     float32 maxH = 1.0f;
     for (size_t i = 0; i < count; ++i)
     {
-        const float32 norm = std::clamp(meters[i] * invScale, 0.0f, 1.0f);
+        const float32 norm = Math::Clamp01(meters[i] * invScale);
         dst[i] = norm;
         minH = std::min(minH, norm);
         maxH = std::max(maxH, norm);

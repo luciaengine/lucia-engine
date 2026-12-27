@@ -2,6 +2,7 @@
 
 #include "Engine/Rendering/SurfaceBlendFeature.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Mathematics/Interpolation.h"
 
 #include <nlohmann/json.hpp>
 
@@ -76,7 +77,7 @@ uint8_t EncodeSurfaceBlendCustomRadius(float radiusMeters)
     const float logMin = std::log(kSurfaceBlendCustomRadiusMinMeters);
     const float logMax = std::log(kSurfaceBlendCustomRadiusMaxMeters);
     const float t = (std::log(clamped) - logMin) / (logMax - logMin);
-    const int q = 1 + static_cast<int>(std::lround(std::clamp(t, 0.0f, 1.0f) * 30.0f));
+    const int q = 1 + static_cast<int>(std::lround(Math::Clamp01(t) * 30.0f));
     return static_cast<uint8_t>(std::clamp(q, 1, 31));
 }
 
@@ -176,7 +177,7 @@ float ResolveSurfaceBlendSoftness(uint32_t packed, const SurfaceBlendSettings& s
     if (preset == Components::SurfaceBlendPreset::None)
         return 0.0f;
     const size_t idx = std::min<size_t>(static_cast<size_t>(preset), settings.PresetSoftness.size() - 1u);
-    return std::clamp(settings.PresetSoftness[idx], 0.0f, 1.0f);
+    return Math::Clamp01(settings.PresetSoftness[idx]);
 }
 
 float ResolvePairBlendRadiusMeters(uint32_t packedA, uint32_t packedB, const SurfaceBlendSettings& settings)

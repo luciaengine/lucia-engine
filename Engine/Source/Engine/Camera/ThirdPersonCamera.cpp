@@ -1,5 +1,6 @@
 #include "Engine/Camera/ThirdPersonCamera.h"
 
+#include "Mathematics/Geometry.h"
 #include "Mathematics/Interpolation.h"
 
 #include <algorithm>
@@ -154,7 +155,7 @@ const ThirdPersonCameraOutput& ThirdPersonCamera::Update(float deltaSeconds,
 
     const Mathematics::Vector3 desiredPivot = targetPosition + m_Config.PivotOffset;
     const float followAlpha = ExponentialSmoothingFactor(m_Config.FollowDamping, safeDt);
-    m_SmoothedPivot = m_SmoothedPivot + (desiredPivot - m_SmoothedPivot) * followAlpha;
+    m_SmoothedPivot = Mathematics::Lerp(m_SmoothedPivot, desiredPivot, followAlpha);
 
     m_CurrentYawRadians = SmoothAngleRadians(m_CurrentYawRadians, m_TargetYawRadians, m_Config.RotationDamping, safeDt);
     if (m_Config.RotationDamping <= 0.0f || safeDt <= 0.0f)

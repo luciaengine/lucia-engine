@@ -1580,45 +1580,45 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 const float maxW = std::clamp(co->MaxWidth, 0.25f, 6.0f);
                 const float fadeStart = std::clamp(co->DistanceFadeStart, 0.0f, 2000.0f);
                 const float fadeEnd = std::max(fadeStart + 0.001f, std::clamp(co->DistanceFadeEnd, 1.0f, 5000.0f));
-                out.Settings.ComicOutlineIntensity = std::clamp(co->Intensity, 0.0f, 1.0f);
-                out.Settings.ComicOutlineColorR = std::clamp(co->Color.r, 0.0f, 1.0f);
-                out.Settings.ComicOutlineColorG = std::clamp(co->Color.g, 0.0f, 1.0f);
-                out.Settings.ComicOutlineColorB = std::clamp(co->Color.b, 0.0f, 1.0f);
-                out.Settings.ComicOutlineColorA = std::clamp(co->Color.a, 0.0f, 1.0f);
+                out.Settings.ComicOutlineIntensity = Math::Clamp01(co->Intensity);
+                out.Settings.ComicOutlineColorR = Math::Clamp01(co->Color.r);
+                out.Settings.ComicOutlineColorG = Math::Clamp01(co->Color.g);
+                out.Settings.ComicOutlineColorB = Math::Clamp01(co->Color.b);
+                out.Settings.ComicOutlineColorA = Math::Clamp01(co->Color.a);
                 out.Settings.ComicOutlineMinWidth = std::min(minW, maxW);
                 out.Settings.ComicOutlineMaxWidth = std::max(minW, maxW);
-                out.Settings.ComicOutlineWidthVariation = std::clamp(co->WidthVariation, 0.0f, 1.0f);
+                out.Settings.ComicOutlineWidthVariation = Math::Clamp01(co->WidthVariation);
                 out.Settings.ComicOutlineDepthSensitivity = std::clamp(co->DepthSensitivity, 0.0f, 10.0f);
                 out.Settings.ComicOutlineNormalSensitivity = std::clamp(co->NormalSensitivity, 0.0f, 10.0f);
                 out.Settings.ComicOutlineLumaSensitivity = std::clamp(co->LumaSensitivity, 0.0f, 5.0f);
-                out.Settings.ComicOutlineGapAmount = std::clamp(co->GapAmount, 0.0f, 1.0f);
+                out.Settings.ComicOutlineGapAmount = Math::Clamp01(co->GapAmount);
                 out.Settings.ComicOutlineGapScale = std::clamp(co->GapScale, 0.05f, 16.0f);
-                out.Settings.ComicOutlineGapSoftness = std::clamp(co->GapSoftness, 0.0f, 1.0f);
-                out.Settings.ComicOutlineGapSpacingRandomness = std::clamp(co->GapSpacingRandomness, 0.0f, 1.0f);
-                out.Settings.ComicOutlineGapWidthRandomness = std::clamp(co->GapWidthRandomness, 0.0f, 1.0f);
+                out.Settings.ComicOutlineGapSoftness = Math::Clamp01(co->GapSoftness);
+                out.Settings.ComicOutlineGapSpacingRandomness = Math::Clamp01(co->GapSpacingRandomness);
+                out.Settings.ComicOutlineGapWidthRandomness = Math::Clamp01(co->GapWidthRandomness);
                 out.Settings.ComicOutlineGapPattern = std::clamp(static_cast<int32>(co->GapPattern), 0, 5);
                 out.Settings.ComicOutlineGapCustomPattern = co->GapCustomPattern & 0xFFFF;
-                out.Settings.ComicOutlineIrregularity = std::clamp(co->Irregularity, 0.0f, 1.0f);
+                out.Settings.ComicOutlineIrregularity = Math::Clamp01(co->Irregularity);
                 out.Settings.ComicOutlineDistanceFadeStart = fadeStart;
                 out.Settings.ComicOutlineDistanceFadeEnd = fadeEnd;
-                out.Settings.ComicOutlineSilhouettePriority = std::clamp(co->SilhouettePriority, 0.0f, 1.0f);
-                out.Settings.ComicOutlineShadowWeight = std::clamp(co->ShadowWeight, 0.0f, 1.0f);
-                out.Settings.ComicOutlinePencilGrain = std::clamp(co->PencilGrain, 0.0f, 1.0f);
-                out.Settings.ComicOutlineHatchIntensity = std::clamp(co->HatchIntensity, 0.0f, 1.0f);
+                out.Settings.ComicOutlineSilhouettePriority = Math::Clamp01(co->SilhouettePriority);
+                out.Settings.ComicOutlineShadowWeight = Math::Clamp01(co->ShadowWeight);
+                out.Settings.ComicOutlinePencilGrain = Math::Clamp01(co->PencilGrain);
+                out.Settings.ComicOutlineHatchIntensity = Math::Clamp01(co->HatchIntensity);
                 out.Settings.ComicOutlineHatchDensity = std::clamp(co->HatchDensity, 1.0f, 32.0f);
                 out.Settings.ComicOutlineHatchShadowThreshold = std::clamp(co->HatchShadowThreshold, 0.05f, 0.95f);
                 out.Settings.ComicOutlineHatchCrossThreshold = std::clamp(co->HatchCrossThreshold, 0.0f, 0.85f);
                 out.Settings.ComicOutlineHatchAngle = std::clamp(co->HatchAngle, -90.0f, 90.0f);
-                out.Settings.ComicOutlineHatchBreakup = std::clamp(co->HatchBreakup, 0.0f, 1.0f);
-                out.Settings.ComicOutlinePaperGrain = std::clamp(co->PaperGrain, 0.0f, 1.0f);
+                out.Settings.ComicOutlineHatchBreakup = Math::Clamp01(co->HatchBreakup);
+                out.Settings.ComicOutlinePaperGrain = Math::Clamp01(co->PaperGrain);
                 out.Settings.ComicOutlineBlendMode = std::clamp(static_cast<int32>(co->BlendMode), 0, 1);
                 out.Settings.ComicOutlineAnchorSpace = std::clamp(static_cast<int32>(co->AnchorSpace), 0, 1);
                 out.Settings.ComicOutlineOutlineLayers = static_cast<int32>(co->OutlineLayers.Bits);
                 out.Settings.ComicOutlineHatchLayers = static_cast<int32>(co->HatchLayers.Bits);
-                out.Settings.ComicOutlineLineSmoothing = std::clamp(co->LineSmoothing, 0.0f, 1.0f);
+                out.Settings.ComicOutlineLineSmoothing = Math::Clamp01(co->LineSmoothing);
                 out.Settings.ComicOutlineDistanceFadeEnabled = co->DistanceFadeEnabled ? 1 : 0;
-                out.Settings.ComicOutlineDistanceMinOpacity = std::clamp(co->DistanceMinOpacity, 0.0f, 1.0f);
-                out.Settings.ComicOutlineDistanceThinning = std::clamp(co->DistanceThinning, 0.0f, 1.0f);
+                out.Settings.ComicOutlineDistanceMinOpacity = Math::Clamp01(co->DistanceMinOpacity);
+                out.Settings.ComicOutlineDistanceThinning = Math::Clamp01(co->DistanceThinning);
             }
         },
     });
@@ -2098,7 +2098,7 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                     return;
                 }
                 using E = GameEngine::Components::SurfaceBlendEffect;
-                out.Settings.SurfaceBlendStrength = std::clamp(sb->BlendStrength, 0.0f, 1.0f);
+                out.Settings.SurfaceBlendStrength = Math::Clamp01(sb->BlendStrength);
                 out.Settings.SurfaceBlendAllMeshes = sb->BlendAllMeshesByDefault ? 1 : 0;
                 out.Settings.SurfaceBlendAutoOnTerrain = sb->AutoBlendPlacedAssetsOnTerrain ? 1 : 0;
                 out.Settings.SurfaceBlendAutoTerrain = sb->AutoBlendTerrain ? 1 : 0;
@@ -2119,18 +2119,18 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                     std::clamp(sb->LargeRadiusMeters, E::kMinRadiusMeters, E::kMaxRadiusMeters);
                 out.Settings.SurfaceBlendExtraLargeRadius =
                     std::clamp(sb->ExtraLargeRadiusMeters, E::kMinRadiusMeters, E::kMaxRadiusMeters);
-                out.Settings.SurfaceBlendSmallSoftness = std::clamp(sb->SmallSoftness, 0.0f, 1.0f);
-                out.Settings.SurfaceBlendMediumSoftness = std::clamp(sb->MediumSoftness, 0.0f, 1.0f);
-                out.Settings.SurfaceBlendLargeSoftness = std::clamp(sb->LargeSoftness, 0.0f, 1.0f);
-                out.Settings.SurfaceBlendExtraLargeSoftness = std::clamp(sb->ExtraLargeSoftness, 0.0f, 1.0f);
-                out.Settings.SurfaceBlendNoiseAmplitude = std::clamp(sb->NoiseAmplitude, 0.0f, 1.0f);
+                out.Settings.SurfaceBlendSmallSoftness = Math::Clamp01(sb->SmallSoftness);
+                out.Settings.SurfaceBlendMediumSoftness = Math::Clamp01(sb->MediumSoftness);
+                out.Settings.SurfaceBlendLargeSoftness = Math::Clamp01(sb->LargeSoftness);
+                out.Settings.SurfaceBlendExtraLargeSoftness = Math::Clamp01(sb->ExtraLargeSoftness);
+                out.Settings.SurfaceBlendNoiseAmplitude = Math::Clamp01(sb->NoiseAmplitude);
                 out.Settings.SurfaceBlendNoiseScale =
                     std::clamp(sb->NoiseScale, E::kMinNoiseScale, E::kMaxNoiseScale);
                 out.Settings.SurfaceBlendWorldSpaceNoise = sb->UseWorldSpaceNoise ? 1 : 0;
                 out.Settings.SurfaceBlendDithered = sb->DitheredBlend ? 1 : 0;
                 out.Settings.SurfaceBlendQuality = std::clamp(sb->Quality, 0, E::kQualityMax);
                 out.Settings.SurfaceBlendDebugMode = std::clamp(sb->DebugMode, 0, E::kDebugModeMax);
-                out.Settings.SurfaceBlendSplitPosition = std::clamp(sb->SplitPosition, 0.0f, 1.0f);
+                out.Settings.SurfaceBlendSplitPosition = Math::Clamp01(sb->SplitPosition);
             }
         },
     });

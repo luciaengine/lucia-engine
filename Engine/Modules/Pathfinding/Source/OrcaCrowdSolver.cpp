@@ -1,4 +1,5 @@
 #include "Pathfinding/OrcaCrowdSolver.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -348,7 +349,7 @@ void AddObstacleSegmentConstraint(const OrcaAgent& agent,
     }
 
     // Closest point on the segment to the agent.
-    const float32 closestT = std::clamp(Dot(agentPos - segStart, segVec) / segLenSq, 0.0f, 1.0f);
+    const float32 closestT = Math::Clamp01(Dot(agentPos - segStart, segVec) / segLenSq);
     const Vec2 closestPoint = segStart + segVec * closestT;
     const Vec2 toClosest = closestPoint - agentPos;
     const float32 distSq = LengthSq(toClosest);

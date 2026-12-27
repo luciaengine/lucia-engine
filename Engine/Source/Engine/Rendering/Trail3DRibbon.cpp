@@ -1,5 +1,6 @@
 #include "Engine/Rendering/Trail3DRibbon.h"
 
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Vector3F64.h"
 
 #include <algorithm>
@@ -28,11 +29,6 @@ Vector3 SafeNormalize(const Vector3& v, const Vector3& fallback)
     return v * (1.0f / std::sqrt(lenSq));
 }
 
-float LerpScalar(float a, float b, float t)
-{
-    return a + (b - a) * t;
-}
-
 Trail3DSample LerpSample(const Trail3DSample& a, const Trail3DSample& b, float t)
 {
     Trail3DSample out{};
@@ -40,7 +36,7 @@ Trail3DSample LerpSample(const Trail3DSample& a, const Trail3DSample& b, float t
     out.Position = a.Position + Vector3F64(delta) * static_cast<double>(t);
     out.Axis = SafeNormalize(a.Axis * (1.0f - t) + b.Axis * t, Vector3(0.0f, 1.0f, 0.0f));
     out.Timestamp = a.Timestamp + (b.Timestamp - a.Timestamp) * static_cast<double>(t);
-    out.CumulativeDistance = LerpScalar(a.CumulativeDistance, b.CumulativeDistance, t);
+    out.CumulativeDistance = Math::Lerp(a.CumulativeDistance, b.CumulativeDistance, t);
     return out;
 }
 
@@ -170,7 +166,7 @@ void Trail3DHistory::Prune(double now, const Trail3D& config)
             const double span = m_Samples[1].Timestamp - m_Samples[0].Timestamp;
             if (span > 1.0e-9)
             {
-                const float t = static_cast<float>(std::clamp((cutoff - m_Samples[0].Timestamp) / span, 0.0, 1.0));
+                const float t = Math::Clamp01(static_cast<float>((cutoff - m_Samples[0].Timestamp) / span));
                 m_Samples[0] = LerpSample(m_Samples[0], m_Samples[1], t);
             }
         }
@@ -189,7 +185,7 @@ void Trail3DHistory::Prune(double now, const Trail3D& config)
             const float span = m_Samples[1].CumulativeDistance - m_Samples[0].CumulativeDistance;
             if (span > 1.0e-6f)
             {
-                const float t = std::clamp((minDist - m_Samples[0].CumulativeDistance) / span, 0.0f, 1.0f);
+                const float t = Math::Clamp01((minDist - m_Samples[0].CumulativeDistance) / span);
                 m_Samples[0] = LerpSample(m_Samples[0], m_Samples[1], t);
             }
         }
@@ -244,11 +240,11 @@ uint32 BuildTrail3DSegments(const Trail3DHistory& history,
         float t = 0.0f;
         if (config.LimitMode == Trail3DLimitMode::Lifetime)
         {
-            t = static_cast<float>(std::clamp((now - s.Timestamp) / lifetime, 0.0, 1.0));
+            t = Math::Clamp01(static_cast<float>((now - s.Timestamp) / lifetime));
         }
         else
         {
-            t = std::clamp((headDist - s.CumulativeDistance) / totalLength, 0.0f, 1.0f);
+            t = Math::Clamp01((headDist - s.CumulativeDistance) / totalLength);
         }
 
         const Vector3 prevPos = positions[i > 0u ? i - 1u : i];
@@ -256,17 +252,17 @@ uint32 BuildTrail3DSegments(const Trail3DHistory& history,
         const Vector3 tangent = SafeNormalize(nextPos - prevPos, Vector3(0.0f, 0.0f, 1.0f));
 
         sides[i] = ComputeJointSide(positions[i], tangent, s.Axis, cameraPosRel, cameraForward, config.Alignment);
-        halfWidths[i] = 0.5f * baseWidth * LerpScalar(1.0f, endScale, t);
+        halfWidths[i] = 0.5f * baseWidth * Math::Lerp(1.0f, endScale, t);
 
         if (config.TextureMode == Trail3DTextureMode::Tile)
             uCoords[i] = (headDist - s.CumulativeDistance) / repeatLength;
         else
             uCoords[i] = t;
 
-        colors[i].r = LerpScalar(config.StartColor.r, config.EndColor.r, t) * emissive;
-        colors[i].g = LerpScalar(config.StartColor.g, config.EndColor.g, t) * emissive;
-        colors[i].b = LerpScalar(config.StartColor.b, config.EndColor.b, t) * emissive;
-        colors[i].a = std::clamp(LerpScalar(config.StartColor.a, config.EndColor.a, t), 0.0f, 1.0f);
+        colors[i].r = Math::Lerp(config.StartColor.r, config.EndColor.r, t) * emissive;
+        colors[i].g = Math::Lerp(config.StartColor.g, config.EndColor.g, t) * emissive;
+        colors[i].b = Math::Lerp(config.StartColor.b, config.EndColor.b, t) * emissive;
+        colors[i].a = Math::Clamp01(Math::Lerp(config.StartColor.a, config.EndColor.a, t));
 
         const Vector3 extent = Vector3(std::fabs(sides[i].x), std::fabs(sides[i].y), std::fabs(sides[i].z)) * halfWidths[i];
         minRel.x = std::min(minRel.x, positions[i].x - extent.x);

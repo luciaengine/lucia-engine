@@ -1,4 +1,5 @@
 #include "Sprite2D/IK2D.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -82,7 +83,7 @@ TwoBoneIK2DResult SolveTwoBoneIK2D(Skeleton2D& skeleton,
     const float32 rootParentRot = (rootParent >= 0) ? poses[rootParent].Rotation : 0.0f;
     const float32 desiredRootLocal = WrapAngle(desiredRootWorld - rootParentRot);
 
-    const float32 w = std::clamp(weight, 0.0f, 1.0f);
+    const float32 w = Math::Clamp01(weight);
     const float32 finalRoot = LerpAngle(skeleton.Bones[rootBone].LocalRotation, desiredRootLocal, w);
     const float32 finalMid = LerpAngle(skeleton.Bones[midBone].LocalRotation, desiredMidLocal, w);
     skeleton.Bones[rootBone].LocalRotation = finalRoot;

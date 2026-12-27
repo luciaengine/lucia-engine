@@ -221,7 +221,7 @@ ErosionSample ApplyErosionOctaves(float32 baseValue, float32 centeredAltitude,
     }
 
     const float32 ridge = ridgeWeightSum > 0.0f
-        ? std::clamp(0.5f + 0.5f * (ridgeSum / ridgeWeightSum) * std::min(params.Strength, 1.5f), 0.0f, 1.0f)
+        ? Math::Clamp01(0.5f + 0.5f * (ridgeSum / ridgeWeightSum) * std::min(params.Strength, 1.5f))
         : 0.5f;
     return {baseValue + params.Strength * total, ridge};
 }

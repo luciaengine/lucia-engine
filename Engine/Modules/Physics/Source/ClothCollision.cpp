@@ -1,4 +1,5 @@
 #include "Physics/ClothCollision.h"
+#include "Mathematics/Geometry.h"
 
 #include <algorithm>
 #include <cmath>
@@ -100,7 +101,7 @@ void ClosestPointOnTriangle(const Vector3& p,
         outU = 0.0f;
         outV = 1.0f - w;
         outW = w;
-        outClosest = b + (c - b) * w;
+        outClosest = Mathematics::Lerp(b, c, w);
         return;
     }
 

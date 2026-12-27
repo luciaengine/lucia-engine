@@ -59,7 +59,7 @@ Vector3 HashGrid3Vec(int32 ix, int32 iy, int32 iz, uint32 seed)
                    static_cast<float32>(h2 & 0x00FFFFFFu) * kInv);
 }
 
-// C2 quintic-interpolated 3D value noise (matches surface_aging.glsl GE_AgingValueNoise bit-for-bit).
+// The lattice hashes and quintic weights match GE_AgingValueNoise in surface_aging.glsl.
 float32 SampleValueNoise3D(const Vector3& p, uint32 seed)
 {
     const float32 fx = std::floor(p.x);
@@ -85,13 +85,13 @@ float32 SampleValueNoise3D(const Vector3& p, uint32 seed)
     const float32 n011 = HashGrid3(ix, iy + 1, iz + 1, seed);
     const float32 n111 = HashGrid3(ix + 1, iy + 1, iz + 1, seed);
 
-    const float32 nx00 = n000 + (n100 - n000) * ux;
-    const float32 nx10 = n010 + (n110 - n010) * ux;
-    const float32 nx01 = n001 + (n101 - n001) * ux;
-    const float32 nx11 = n011 + (n111 - n011) * ux;
-    const float32 nxy0 = nx00 + (nx10 - nx00) * uy;
-    const float32 nxy1 = nx01 + (nx11 - nx01) * uy;
-    return nxy0 + (nxy1 - nxy0) * uz;
+    const float32 nx00 = Math::Lerp(n000, n100, ux);
+    const float32 nx10 = Math::Lerp(n010, n110, ux);
+    const float32 nx01 = Math::Lerp(n001, n101, ux);
+    const float32 nx11 = Math::Lerp(n011, n111, ux);
+    const float32 nxy0 = Math::Lerp(nx00, nx10, uy);
+    const float32 nxy1 = Math::Lerp(nx01, nx11, uy);
+    return Math::Lerp(nxy0, nxy1, uz);
 }
 
 float32 SampleSharedFbm3(const Vector3& pos, uint32 seed)

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "TerrainECS/Erosion/HydraulicErosion.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <array>
@@ -65,12 +66,6 @@ public:
     {
         return static_cast<float64>(NextUInt64() >> 11u) * (1.0 / 9007199254740992.0);
     }
-
-    float64 NextRange(float64 minValue, float64 maxValue)
-    {
-        return minValue + (maxValue - minValue) * NextUnitFloat();
-    }
-
 private:
     uint64 m_State = 0;
 };
@@ -345,7 +340,7 @@ void RunThermalRelaxation(Vector<float64>& heights,
 {
     const float64 clampedAngleDeg = std::clamp(static_cast<float64>(params.TalusAngleDegrees), 0.0, 89.9);
     const float64 maxSlope = std::tan(clampedAngleDeg * (kPi / 180.0));
-    const float64 strength = std::clamp(static_cast<float64>(params.Strength), 0.0, 1.0);
+    const float64 strength = Math::Clamp01(params.Strength);
     const uint32 neighborCount = params.UseDiagonalNeighbors ? 8u : 4u;
 
     if (params.Iterations == 0u || strength <= 0.0)
@@ -502,12 +497,12 @@ ErosionMetrics ApplyHydraulicErosion(HeightfieldView& field,
     Vector<float64> sedimentAccum(cellCount, 0.0);
 
     const Vector<BrushOffset> brush = BuildNormalizedBrush(params.ErosionRadius);
-    const float64 inertia = std::clamp(static_cast<float64>(params.Inertia), 0.0, 1.0);
+    const float64 inertia = Math::Clamp01(params.Inertia);
     const float64 capacityFactor = std::max(0.0, static_cast<float64>(params.SedimentCapacityFactor));
     const float64 minSlope = std::max(0.0, static_cast<float64>(params.MinSlope));
-    const float64 erodeSpeed = std::clamp(static_cast<float64>(params.ErodeSpeed), 0.0, 1.0);
-    const float64 depositSpeed = std::clamp(static_cast<float64>(params.DepositSpeed), 0.0, 1.0);
-    const float64 evaporateSpeed = std::clamp(static_cast<float64>(params.EvaporateSpeed), 0.0, 1.0);
+    const float64 erodeSpeed = Math::Clamp01(params.ErodeSpeed);
+    const float64 depositSpeed = Math::Clamp01(params.DepositSpeed);
+    const float64 evaporateSpeed = Math::Clamp01(params.EvaporateSpeed);
     const float64 gravity = std::max(0.0, static_cast<float64>(params.Gravity));
     const float64 initialWater = std::max(0.0, static_cast<float64>(params.InitialWater));
     const float64 initialSpeed = std::max(0.0, static_cast<float64>(params.InitialSpeed));
@@ -522,8 +517,8 @@ ErosionMetrics ApplyHydraulicErosion(HeightfieldView& field,
 
     for (uint32 droplet = 0; droplet < params.DropletCount; ++droplet)
     {
-        float64 posX = rng.NextRange(0.0, maxGridX);
-        float64 posZ = rng.NextRange(0.0, maxGridZ);
+        float64 posX = rng.NextUnitFloat() * maxGridX;
+        float64 posZ = rng.NextUnitFloat() * maxGridZ;
         float64 dirX = 0.0;
         float64 dirZ = 0.0;
         float64 speed = initialSpeed;

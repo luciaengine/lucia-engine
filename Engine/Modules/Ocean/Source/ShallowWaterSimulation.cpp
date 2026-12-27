@@ -6,6 +6,7 @@
 #include "RainDisplacement.h"
 
 #include "JobSystem/ParallelAlgorithms.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/HalfFloat.h"
 
 #include <algorithm>
@@ -21,7 +22,7 @@ constexpr float kQuiescenceEpsilon = 1.0e-5f;
 
 float Fade01(float t)
 {
-    t = std::clamp(t, 0.0f, 1.0f);
+    t = Math::Clamp01(t);
     return t * t * (3.0f - 2.0f * t);
 }
 
@@ -267,7 +268,7 @@ void ShallowWaterSimulation::AdvanceSubstep(JobSystem::WorkStealingThreadPool* p
 void ShallowWaterSimulation::BreakCrest(const ShallowWaterImpact& a)
 {
     const float t = a.Age;
-    const float life = std::clamp(t / std::max(a.Period, 1.0e-4f), 0.0f, 1.0f);
+    const float life = Math::Clamp01(t / std::max(a.Period, 1.0e-4f));
     const float rise = std::pow(std::sin(kPi * std::pow(life, 0.73f)), 1.48f);
     const float r0 = a.Radius + a.Speed * t;
     const float ext = r0 + 0.216f;
@@ -489,9 +490,9 @@ float ShallowWaterSimulation::SampleLocal(float localX, float localZ) const
     const float h10 = DisplayHeightAtCell(q + 1u);
     const float h01 = DisplayHeightAtCell(q + m_Stride);
     const float h11 = DisplayHeightAtCell(q + m_Stride + 1u);
-    const float h0 = h00 + (h10 - h00) * dx;
-    const float h1 = h01 + (h11 - h01) * dx;
-    return wind + h0 + (h1 - h0) * dz;
+    const float h0 = Math::Lerp(h00, h10, dx);
+    const float h1 = Math::Lerp(h01, h11, dx);
+    return wind + Math::Lerp(h0, h1, dz);
 }
 
 float ShallowWaterSimulation::SampleWaveHeightOnlyLocal(float localX, float localZ) const
@@ -523,17 +524,17 @@ float ShallowWaterSimulation::SampleWaveHeightOnlyLocal(float localX, float loca
         const float h10 = LimitedHeight(now[q + 1u]) + crest[q + 1u];
         const float h01 = LimitedHeight(now[q + m_Stride]) + crest[q + m_Stride];
         const float h11 = LimitedHeight(now[q + m_Stride + 1u]) + crest[q + m_Stride + 1u];
-        const float h0 = h00 + (h10 - h00) * dx;
-        const float h1 = h01 + (h11 - h01) * dx;
-        return wind + h0 + (h1 - h0) * dz;
+        const float h0 = Math::Lerp(h00, h10, dx);
+        const float h1 = Math::Lerp(h01, h11, dx);
+        return wind + Math::Lerp(h0, h1, dz);
     }
     const float h00 = LimitedHeight(now[q]);
     const float h10 = LimitedHeight(now[q + 1u]);
     const float h01 = LimitedHeight(now[q + m_Stride]);
     const float h11 = LimitedHeight(now[q + m_Stride + 1u]);
-    const float h0 = h00 + (h10 - h00) * dx;
-    const float h1 = h01 + (h11 - h01) * dx;
-    return wind + h0 + (h1 - h0) * dz;
+    const float h0 = Math::Lerp(h00, h10, dx);
+    const float h1 = Math::Lerp(h01, h11, dx);
+    return wind + Math::Lerp(h0, h1, dz);
 }
 
 void ShallowWaterSimulation::SampleHeightAndSlopeLocal(float localX, float localZ,

@@ -3,6 +3,7 @@
 // (Copyright (c) 2026 dxu).
 
 #include "Ocean/ShallowWaterSpray.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -335,7 +336,7 @@ void ShallowWaterSpray::StepSheets(float dt, const ShallowWaterSimulation& sim)
                                          0.051f * std::sin(15.0f * u + 2.0f * c.Finger);
                     const float side = c.Side * (1.0f - 0.9f * u) + 0.075f * std::sin(12.0f * u + 6.0f * c.Arc);
                     s.Origin[o + 0u] = x - (c.Nx * s.Hit.Speed + vx) * a;
-                    s.Origin[o + 1u] = y + (lastHeight - y) * a / std::max(dt, 1.0e-4f) - 0.004f;
+                    s.Origin[o + 1u] = Math::Lerp(y, lastHeight, a / std::max(dt, 1.0e-4f)) - 0.004f;
                     s.Origin[o + 2u] = z - (c.Nz * s.Hit.Speed + vz) * a;
                     s.Origin[o + 3u] = c.Nx * spread - c.Nz * side + vx * 0.76f;
                     s.Origin[o + 4u] = c.Lift * (1.0f - 0.65f * u - 0.155f * roll) +

@@ -1,4 +1,5 @@
 #include "Engine/Rendering/HeightMaxSlabBuilder.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -123,7 +124,7 @@ HeightMaxSlabData BuildHeightMaxSlabFromRgba32f(const float* rgba, uint32_t widt
         for (uint32_t x = 0u; x < width; ++x)
         {
             const float sample = row[static_cast<size_t>(x) * 4u];
-            const float clamped = std::isfinite(sample) ? std::clamp(sample, 0.0f, 1.0f) : 1.0f;
+            const float clamped = std::isfinite(sample) ? Math::Clamp01(sample) : 1.0f;
             const uint8_t quantized = static_cast<uint8_t>(std::clamp(std::ceil(clamped * 255.0f), 0.0f, 255.0f));
             AccumulateRectMax(raw, x, x + 1u, y, y + 1u, width, height, quantized);
         }

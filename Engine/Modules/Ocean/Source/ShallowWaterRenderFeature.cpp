@@ -13,6 +13,7 @@
 #include "Engine/Rendering/SkyRenderFeature.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/MatrixOps.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
@@ -139,17 +140,17 @@ void FillParamsGPU(const ShallowWaterSnapshot& snap,
                          s.Shape == Components::ShallowWaterShape::Rectangle ? 1.0f : 0.0f,
                          simTime,
                          std::clamp(s.SwellAmplitude, 0.0f, 3.0f)};
-    out.Layers0 = {std::clamp(s.Transparency, 0.0f, 1.0f),
-                   std::clamp(s.Absorption, 0.0f, 1.0f),
-                   std::clamp(s.Reflections, 0.0f, 1.0f),
-                   std::clamp(s.Fresnel, 0.0f, 1.0f)};
-    out.Layers1 = {std::clamp(s.Waves, 0.0f, 1.0f),
-                   std::clamp(s.Refraction, 0.0f, 1.0f),
-                   std::clamp(s.Caustics, 0.0f, 1.0f),
-                   std::clamp(s.FineRipples, 0.0f, 1.0f)};
-    out.Layers2 = {std::clamp(s.Sunlight, 0.0f, 1.0f),
-                   std::clamp(s.Foam, 0.0f, 1.0f),
-                   std::clamp(s.Spray, 0.0f, 1.0f),
+    out.Layers0 = {Math::Clamp01(s.Transparency),
+                   Math::Clamp01(s.Absorption),
+                   Math::Clamp01(s.Reflections),
+                   Math::Clamp01(s.Fresnel)};
+    out.Layers1 = {Math::Clamp01(s.Waves),
+                   Math::Clamp01(s.Refraction),
+                   Math::Clamp01(s.Caustics),
+                   Math::Clamp01(s.FineRipples)};
+    out.Layers2 = {Math::Clamp01(s.Sunlight),
+                   Math::Clamp01(s.Foam),
+                   Math::Clamp01(s.Spray),
                    planarAvailable ? 1.0f : 0.0f};
     out.AbsorptionPad = {std::max(0.0f, s.AbsorptionCoefficients.r),
                          std::max(0.0f, s.AbsorptionCoefficients.g),
@@ -443,7 +444,7 @@ bool ShallowWaterRenderFeature::SampleSurface(uint64_t worldId,
             continue;
         float h = 0.0f, dx = 0.0f, dz = 0.0f;
         state.Sim.SampleHeightAndSlopeLocal(lx, lz, h, dx, dz);
-        const float waveScale = std::clamp(state.Snapshot.Settings.Waves, 0.0f, 1.0f) * (1.0f - state.IceFraction);
+        const float waveScale = Math::Clamp01(state.Snapshot.Settings.Waves) * (1.0f - state.IceFraction);
         const float worldH = state.Snapshot.Center.y + h * waveScale;
         if (!found || worldH > bestHeight)
         {
