@@ -1,15 +1,27 @@
 #include "SpecialtyShowcasePanel.h"
 
+#include "AssetCore/AssetTypes.h"
+#include "Assets/AssetManager.h"
+#include "Components/HierarchyQueries.h"
+#include "Core/Engine.h"
+#include "ECS/World.h"
+#include "Editor/Registries/EditorSceneCommands.h"
+#include "Inspectors/InspectorDragHelpers.h"
+#include "Inspectors/InspectorUIHelpers.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/ScrollView.h"
+#include "UI/Controls/Toggle.h"
+#include "UI/InspectorSection.h"
 #include "UndoRedo/History/EditChangeKind.h"
+#include "UndoRedo/IEditorCommand.h"
 
 #include <algorithm>
 #include <cstring>
 #include <memory>
 #include <string>
 #include <type_traits>
+#include <vector>
 
 namespace GameEngine::SpecialtyShowcase
 {
@@ -41,6 +53,34 @@ void SetFilterButtonActive(Button* button, bool active)
         button->AddClass("specialty-filter-btn-active");
     else
         button->RemoveClass("specialty-filter-btn-active");
+}
+
+ShowcaseSceneSpawnReport ExecuteShowcaseSpawn(int catalogIndex,
+                                              const ShowcaseSceneOverrides& overrides,
+                                              const Components::Transform& rootTransform)
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+        return {};
+    auto& am = EngineCore::GetInstance().GetAssetManager();
+    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "SpecialtyShowcase";
+    const auto registerAssets = [](const std::vector<std::filesystem::path>& files) {
+        Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
+    };
+    const ShowcaseSceneSpawnReport report = SpawnShowcaseDemoInWorld(
+        *world, catalogIndex, overrides, outDir, registerAssets, &am.GetRegistry(), rootTransform);
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+    if (report.RootEntity.IsValid())
+        Editor::EditorSceneCommands::Get().SelectEntity(report.RootEntity);
+    return report;
+}
+
+void DestroyShowcaseRoot(ECS::World* world, ECS::EntityHandle root)
+{
+    if (!world || !root.IsValid() || !world->IsValid(root))
+        return;
+    Components::DestroySubtree(*world, root);
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
 }
 
 } // namespace
@@ -91,11 +131,115 @@ struct SpecialtyShowcasePanel::SelectionSnapshotState
     }
 };
 
+struct SpecialtyShowcasePanel::SpawnShowcaseCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    SpecialtyShowcasePanel* Panel = nullptr;
+    ECS::EntityHandle OldRoot{};
+    Components::Transform RootTransform{};
+    int OldIndex = 0;
+    ShowcaseSceneOverrides OldOverrides{};
+    bool HadOld = false;
+    int NewIndex = 0;
+    ShowcaseSceneOverrides NewOverrides{};
+    ECS::EntityHandle SpawnedRoot{};
+
+    const char* GetName() const override { return "Spawn Showcase Demo"; }
+    std::string GetDescription() const override { return "Spawn Showcase Demo"; }
+
+    void Do() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        if (OldRoot.IsValid() && world && world->IsValid(OldRoot))
+            DestroyShowcaseRoot(world, OldRoot);
+        const ShowcaseSceneSpawnReport report = ExecuteShowcaseSpawn(NewIndex, NewOverrides, RootTransform);
+        SpawnedRoot = report.RootEntity;
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastSpawnedRoot = SpawnedRoot;
+            Panel->m_LastSpawnedIndex = NewIndex;
+            Panel->m_LastSpawnedOverrides = NewOverrides;
+            Panel->m_HasSpawnedSnapshot = SpawnedRoot.IsValid();
+            Panel->SetSceneStatus(report.Summary);
+        }
+    }
+
+    void Undo() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        DestroyShowcaseRoot(world, SpawnedRoot);
+        SpawnedRoot = {};
+        if (HadOld)
+        {
+            const ShowcaseSceneSpawnReport report = ExecuteShowcaseSpawn(OldIndex, OldOverrides, RootTransform);
+            OldRoot = report.RootEntity;
+            if (Alive.lock() && Panel)
+            {
+                Panel->m_LastSpawnedRoot = OldRoot;
+                Panel->m_LastSpawnedIndex = OldIndex;
+                Panel->m_LastSpawnedOverrides = OldOverrides;
+                Panel->m_HasSpawnedSnapshot = OldRoot.IsValid();
+                Panel->SetSceneStatus("Restored previous showcase demo.");
+            }
+        }
+        else if (Alive.lock() && Panel)
+        {
+            Panel->m_LastSpawnedRoot = {};
+            Panel->m_HasSpawnedSnapshot = false;
+            Panel->SetSceneStatus("Removed showcase demo from scene.");
+        }
+    }
+};
+
+struct SpecialtyShowcasePanel::ClearShowcaseCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    SpecialtyShowcasePanel* Panel = nullptr;
+    ECS::EntityHandle TargetRoot{};
+    Components::Transform RootTransform{};
+    int SavedIndex = 0;
+    ShowcaseSceneOverrides SavedOverrides{};
+    bool CanRegenerate = false;
+
+    const char* GetName() const override { return "Clear Showcase Demo"; }
+    std::string GetDescription() const override { return "Clear Showcase Demo"; }
+
+    void Do() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        DestroyShowcaseRoot(world, TargetRoot);
+        TargetRoot = {};
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastSpawnedRoot = {};
+            Panel->m_HasSpawnedSnapshot = false;
+            Panel->SetSceneStatus("Cleared showcase demo from scene.");
+        }
+    }
+
+    void Undo() override
+    {
+        if (!CanRegenerate)
+            return;
+        const ShowcaseSceneSpawnReport report = ExecuteShowcaseSpawn(SavedIndex, SavedOverrides, RootTransform);
+        TargetRoot = report.RootEntity;
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastSpawnedRoot = TargetRoot;
+            Panel->m_LastSpawnedIndex = SavedIndex;
+            Panel->m_LastSpawnedOverrides = SavedOverrides;
+            Panel->m_HasSpawnedSnapshot = TargetRoot.IsValid();
+            Panel->SetSceneStatus("Restored cleared showcase demo.");
+        }
+    }
+};
+
 SpecialtyShowcasePanel::SpecialtyShowcasePanel()
     : AssetBoundDockPanel("Specialty Showcase", kAssetSourceAlias, kLayoutAssetPath, kStyleAssetPath),
       m_Selection(std::make_shared<ShowcasePanelSelection>()),
       m_Alive(std::make_shared<bool>(true))
 {
+    m_Overrides.Sanitize();
     const std::size_t count = GetShowcaseCatalog().size();
     m_Results.resize(count);
     m_HasExecuted.assign(count, false);
@@ -147,6 +291,12 @@ void SpecialtyShowcasePanel::OnLayoutBound()
     bindFilter("FilterPhysicsButton"_sid, ShowcaseCategory::PhysicsCameraAndGeometry, "Filter Specialty: Physics & Geometry");
     bindFilter("FilterGameplayButton"_sid, ShowcaseCategory::GameplaySystemsAndTools, "Filter Specialty: Gameplay & Tools");
 
+    if (auto* spawnBtn = FindById<Button>("SpecialtySpawnSelectedButton"_sid).Get())
+        spawnBtn->SetOnClick([this](UIEvent&) { SpawnDemoInScene(m_Selection->SelectedIndex); });
+
+    if (auto* clearBtn = FindById<Button>("SpecialtyClearSceneButton"_sid).Get())
+        clearBtn->SetOnClick([this](UIEvent&) { ClearSpawnedDemo(); });
+
     if (auto* runSelected = FindById<Button>("SpecialtyRunSelectedButton"_sid).Get())
     {
         runSelected->SetOnClick([this](UIEvent&) {
@@ -175,6 +325,7 @@ void SpecialtyShowcasePanel::OnLayoutBound()
         });
     }
 
+    BuildOverrideControls();
     RefreshSummaryAndFilterButtons();
     RebuildModuleList();
 }
@@ -182,6 +333,116 @@ void SpecialtyShowcasePanel::OnLayoutBound()
 void SpecialtyShowcasePanel::OnLayoutReconciled()
 {
     OnLayoutBound();
+}
+
+void SpecialtyShowcasePanel::SetSceneStatus(const std::string& message)
+{
+    if (auto* label = FindById<Label>("SpecialtySceneStatus"_sid).Get())
+        label->SetText(message);
+}
+
+void SpecialtyShowcasePanel::BuildOverrideControls()
+{
+    auto* host = FindById<UIElement>("SpecialtyOverridesHost"_sid).Get();
+    if (!host)
+        return;
+
+    InspectorDrag::FinalizeAndClearLabelDragState();
+    host->RemoveAllChildren();
+
+    auto section = std::make_unique<InspectorSection>("Scene Overrides");
+    section->SetShowEnabledToggle(false);
+    section->HideOptions();
+    UIElement* body = section->GetContentRoot();
+
+    if (UIElement* row = InspectorUI::AddRow(body))
+    {
+        InspectorUI::AddLabel(row, "Replace Previous", "Replace the last spawned showcase diorama in place.");
+        if (Toggle* toggle = InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_Overrides.ReplacePrevious))
+            toggle->SetOnValueChanged([this](bool enabled) { m_Overrides.ReplacePrevious = enabled; });
+    }
+
+    auto scaleRow = InspectorDrag::AddFloatSliderRow(
+        body, "Demo Scale", m_Overrides.DemoScale, 0.25f, 4.0f,
+        [this](float v) { m_Overrides.DemoScale = v; },
+        [this](float v) { m_Overrides.DemoScale = v; m_Overrides.Sanitize(); },
+        "Uniform scale factor for spawned showcase geometry.");
+    InspectorDrag::SetupLabelDragSlider(scaleRow.Label, scaleRow.Slider, nullptr, nullptr, m_Overrides.DemoScale);
+
+    AssetRegistry* registry = &EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    InspectorUI::AddAssetFieldRow(body, "Subject Asset", m_Overrides.SubjectAsset,
+                                  {AssetType::Model, AssetType::Prefab}, registry,
+                                  [this](const GUID& g) { m_Overrides.SubjectAsset = g; },
+                                  nullptr, "Optional Model or Prefab replacing the showcase hero subject.");
+    InspectorUI::AddAssetFieldRow(body, "Material Override", m_Overrides.SurfaceMaterialAsset,
+                                  {AssetType::Material}, registry,
+                                  [this](const GUID& g) { m_Overrides.SurfaceMaterialAsset = g; },
+                                  nullptr, "Optional Material override for the showcase hero surface.");
+
+    host->AddChild(std::move(section));
+}
+
+void SpecialtyShowcasePanel::SpawnDemoInScene(int catalogIndex)
+{
+    m_Overrides.Sanitize();
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+    {
+        SetSceneStatus("No active scene world available.");
+        return;
+    }
+
+    Components::Transform rootTransform{};
+    ECS::EntityHandle oldRoot{};
+    bool hadOld = false;
+    if (m_Overrides.ReplacePrevious && m_LastSpawnedRoot.IsValid() && world->IsValid(m_LastSpawnedRoot))
+    {
+        if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastSpawnedRoot))
+            rootTransform = *existingXf;
+        oldRoot = m_LastSpawnedRoot;
+        hadOld = m_HasSpawnedSnapshot;
+    }
+
+    auto cmd = std::make_unique<SpawnShowcaseCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->OldRoot = oldRoot;
+    cmd->RootTransform = rootTransform;
+    cmd->OldIndex = m_LastSpawnedIndex;
+    cmd->OldOverrides = m_LastSpawnedOverrides;
+    cmd->HadOld = hadOld;
+    cmd->NewIndex = catalogIndex;
+    cmd->NewOverrides = m_Overrides;
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
+}
+
+void SpecialtyShowcasePanel::ClearSpawnedDemo()
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world || !m_LastSpawnedRoot.IsValid() || !world->IsValid(m_LastSpawnedRoot))
+    {
+        SetSceneStatus("No spawned showcase diorama to clear.");
+        return;
+    }
+
+    auto cmd = std::make_unique<ClearShowcaseCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->TargetRoot = m_LastSpawnedRoot;
+    if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastSpawnedRoot))
+        cmd->RootTransform = *existingXf;
+    cmd->SavedIndex = m_LastSpawnedIndex;
+    cmd->SavedOverrides = m_LastSpawnedOverrides;
+    cmd->CanRegenerate = m_HasSpawnedSnapshot;
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
 }
 
 void SpecialtyShowcasePanel::ApplySelectionEdit(const char* label, const ShowcasePanelSelection& next)
@@ -330,12 +591,36 @@ void SpecialtyShowcasePanel::RebuildModuleList()
         }
         row->AddChild(std::move(badge));
 
+        const int targetIndex = static_cast<int>(i);
+
+        auto spawnBtn = std::make_unique<Button>();
+        spawnBtn->AddClass("small");
+        spawnBtn->AddClass("primary");
+        spawnBtn->AddClass("specialty-row-select-btn");
+        spawnBtn->SetText("Spawn");
+        spawnBtn->SetOnClick([this, targetIndex](UIEvent&) {
+            ShowcasePanelSelection next = *m_Selection;
+            if (next.SelectedIndex != targetIndex)
+            {
+                next.SelectedIndex = targetIndex;
+                ApplySelectionEdit("Select Specialty Evaluator", next);
+            }
+            SpawnDemoInScene(targetIndex);
+            PostSafeAction([alive = m_Alive, this] {
+                if (alive && *alive)
+                {
+                    RefreshSummaryAndFilterButtons();
+                    RebuildModuleList();
+                }
+            });
+        });
+        row->AddChild(std::move(spawnBtn));
+
         auto selectBtn = std::make_unique<Button>();
         selectBtn->AddClass("small");
         selectBtn->AddClass("secondary");
         selectBtn->AddClass("specialty-row-select-btn");
         selectBtn->SetText(static_cast<int>(i) == m_Selection->SelectedIndex ? "Run" : "Select");
-        const int targetIndex = static_cast<int>(i);
         selectBtn->SetOnClick([this, targetIndex](UIEvent&) {
             ShowcasePanelSelection next = *m_Selection;
             const bool alreadySelected = (next.SelectedIndex == targetIndex);

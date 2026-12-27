@@ -22,7 +22,8 @@ if(BUILD_EDITOR)
         "${CMAKE_CURRENT_SOURCE_DIR}/Native/MediaAndSprites.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/Native/PhysicsCameraAndGeometry.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/Native/GameplaySystemsAndTools.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/Native/SpecialtyShowcaseCatalog.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/Native/SpecialtyShowcaseCatalog.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Native/SpecialtyShowcaseSceneBuilder.cpp")
 endif()
 
 if(BUILD_TESTING)
@@ -33,7 +34,8 @@ if(BUILD_TESTING)
         Native/MediaAndSprites.cpp
         Native/PhysicsCameraAndGeometry.cpp
         Native/GameplaySystemsAndTools.cpp
-        Native/SpecialtyShowcaseCatalog.cpp)
+        Native/SpecialtyShowcaseCatalog.cpp
+        Native/SpecialtyShowcaseSceneBuilder.cpp)
     set_target_properties(SpecialtyShowcaseTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

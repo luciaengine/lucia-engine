@@ -33,6 +33,16 @@
     font-size: 12px;
     white-space: normal;
 }
+.specialty-scene-status {
+    flex-shrink: 0;
+    color: var(--ui_color_accent_blue);
+    font-size: 12px;
+    white-space: normal;
+}
+.specialty-overrides-host {
+    flex-direction: column;
+    flex-shrink: 0;
+}
 .specialty-filter-row {
     flex-direction: row;
     flex-wrap: wrap;

@@ -3,8 +3,20 @@
 #include "OpticalAndSpectral.h"
 #include "PhysicsCameraAndGeometry.h"
 #include "SpecialtyShowcaseCatalog.h"
+#include "SpecialtyShowcaseSceneBuilder.h"
+
+#include "Components/Rendering/Camera.h"
+#include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/Sprite2D.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/Entity.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
+#include "TestTempDir.h"
 
 #include <gtest/gtest.h>
+
+#include <filesystem>
 
 #include <algorithm>
 #include <cmath>
@@ -505,4 +517,53 @@ TEST(SpecialtyShowcaseCatalog, All38EvaluatorsPassDeterministically)
         EXPECT_EQ(first[i].Passed, second[i].Passed) << "Non-deterministic pass flag: " << catalog[i].Slug;
         EXPECT_EQ(first[i].Summary, second[i].Summary) << "Non-deterministic summary: " << catalog[i].Slug;
     }
+}
+
+TEST(SpecialtyShowcaseSceneBuilder, SpawnsAll38DemosAndRespectsOverrides)
+{
+    using GameEngine::GUID;
+    namespace Components = GameEngine::Components;
+    namespace ECS = GameEngine::ECS;
+    namespace TestUtils = GameEngine::TestUtils;
+    using namespace GameEngine::SpecialtyShowcase;
+
+    TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("specialty_showcase_all"));
+    const auto& catalog = GetShowcaseCatalog();
+    ASSERT_EQ(catalog.size(), 38u);
+
+    const GUID customObj = GUID::Derive(GUID::Null(), "test:showcase-hero");
+    const GUID customMat = GUID::Derive(GUID::Null(), "test:showcase-mat");
+
+    for (std::size_t i = 0; i < catalog.size(); ++i)
+    {
+        ECS::World world;
+        ShowcaseSceneOverrides overrides;
+        if (i == 0u)
+        {
+            overrides.SubjectAsset = customObj;
+            overrides.SurfaceMaterialAsset = customMat;
+        }
+        const ShowcaseSceneSpawnReport report = SpawnShowcaseDemoInWorld(
+            world, static_cast<int>(i), overrides, temp.Path(), {}, nullptr);
+        ASSERT_TRUE(report.RootEntity.IsValid()) << catalog[i].Slug;
+        EXPECT_GE(report.EntitiesSpawned, 2) << catalog[i].Slug;
+        EXPECT_FALSE(report.WrittenFiles.empty()) << catalog[i].Slug;
+        EXPECT_FALSE(report.Summary.empty()) << catalog[i].Slug;
+
+        if (i == 0u)
+        {
+            bool sawOverride = false;
+            world.Query<ECS::Read<Components::MeshRenderer>>().Each(
+                [&](ECS::EntityHandle, const Components::MeshRenderer& mr) {
+                    if (mr.modelAssetGuid.ToGuid() == customObj && mr.materialAssetGuid.ToGuid() == customMat)
+                        sawOverride = true;
+                });
+            EXPECT_TRUE(sawOverride);
+        }
+    }
+
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "silhouette-voxel-carving" / "carved_voxels.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "procedural-pixel-creatures" / "pixel_creature.png"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "procedural-reef-organisms" / "coral_reef.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "physarum-slime-mold" / "physarum_trail.png"));
 }

@@ -2,11 +2,15 @@
   <UIElement class="specialty-header">
     <Label id="SpecialtyTitle" class="specialty-title" text="Specialty Showcase" />
     <UIElement class="specialty-header-actions">
-      <Button id="SpecialtyRunSelectedButton" class="small secondary" text="Run Selected Demo" tooltip="Execute the currently selected evaluator and update its live output" />
-      <Button id="SpecialtyRunAllButton" class="small primary" text="Run All 38 Checks" tooltip="Run deterministic verification across all 38 clean-room evaluators" />
+      <Button id="SpecialtySpawnSelectedButton" class="small primary" text="Spawn Selected in Scene" tooltip="Spawn a 3D showcase diorama generated from the selected module" />
+      <Button id="SpecialtyClearSceneButton" class="small secondary" text="Clear Scene" tooltip="Remove the last spawned showcase diorama from the scene" />
+      <Button id="SpecialtyRunSelectedButton" class="small secondary" text="Run Selected" tooltip="Execute the currently selected evaluator and update its live output" />
+      <Button id="SpecialtyRunAllButton" class="small secondary" text="Run All 38 Checks" tooltip="Run deterministic verification across all 38 clean-room evaluators" />
     </UIElement>
   </UIElement>
-  <Label id="SpecialtySubtitle" class="specialty-subtitle" text="38 clean-room C++20 evaluators across optical, spectral, media, sprite, physics, camera, geometry, and gameplay systems." />
+  <Label id="SpecialtySubtitle" class="specialty-subtitle" text="38 clean-room evaluators that can verify diagnostics or spawn live 3D showcase dioramas with object and material overrides." />
+  <Label id="SpecialtySceneStatus" class="specialty-scene-status" text="Select any module and click Spawn to build its 3D showcase in the viewport." />
+  <UIElement id="SpecialtyOverridesHost" class="specialty-overrides-host" />
   <UIElement id="SpecialtyFilterRow" class="specialty-filter-row">
     <Button id="FilterAllButton" class="small secondary specialty-filter-btn" text="All" />
     <Button id="FilterOpticalButton" class="small secondary specialty-filter-btn" text="Optical &amp; Spectral" />
