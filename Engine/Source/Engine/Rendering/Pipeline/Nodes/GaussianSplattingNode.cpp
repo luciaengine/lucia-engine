@@ -5,6 +5,7 @@
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/TextureService.h"
 #include "Engine/Rendering/WorldDistanceField.h"
 #include "Logger/Logger.h"
 #include "Mathematics/Interpolation.h"
@@ -16,12 +17,14 @@
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Materials/MaterialHelper.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
+#include "Types/Fnv1a.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <cstring>
 #include <string_view>
@@ -34,9 +37,6 @@ using namespace ::GameEngine::Rendering;
 namespace
 {
 
-constexpr uint64_t kNodeLocalCloudKey = 0xFFFFFFFFFFFFFFFEull;
-constexpr uint64_t kBufferRetireDelayFrames = 8u;
-constexpr uint64_t kCloudEvictIdleFrames = 180u;
 constexpr size_t kDummyStorageBytes = 256u;
 
 struct GaussianRawGPU
@@ -146,43 +146,29 @@ struct SplatRenderPushConstantsCPU
 static_assert(sizeof(SplatRenderPushConstantsCPU) == 8u,
               "Must match SplatRenderPC in splat_render.vert/.frag");
 
-uint64_t HashCombine64(uint64_t seed, uint64_t value)
-{
-    seed ^= value + 0x9E3779B97F4A7C15ull + (seed << 6u) + (seed >> 2u);
-    return seed;
-}
-
-uint64_t HashString64(std::string_view text)
-{
-    uint64_t h = 14695981039346656037ull;
-    for (unsigned char c : text)
-    {
-        h ^= static_cast<uint64_t>(c);
-        h *= 1099511628211ull;
-    }
-    return h;
-}
-
 uint64_t ComputeProceduralFingerprint(const GaussianSplatSubmission& sub)
 {
-    uint64_t h = HashString64(sub.ProceduralGeneratorShader);
-    h = HashCombine64(h, sub.ProceduralSplatCount);
-    h = HashCombine64(h, sub.ProceduralSeed);
-    h = HashCombine64(h, std::bit_cast<uint32_t>(sub.ModifierParams.x));
-    return h;
+    uint64_t h = Hashing::Fnv1a64(sub.ProceduralGeneratorShader);
+    h = Hashing::Fnv1a64Value(h, sub.ProceduralSplatCount);
+    h = Hashing::Fnv1a64Value(h, sub.ProceduralSeed);
+    h = Hashing::Fnv1a64Value(h, sub.ModifierParams.x);
+    h = Hashing::Fnv1a64Value(h, sub.ModifierParams.y);
+    h = Hashing::Fnv1a64Value(h, sub.ModifierParams.z);
+    h = Hashing::Fnv1a64Value(h, sub.ModifierParams.w);
+    return std::max<uint64_t>(1, h);
 }
 
 uint64_t ComputeAssetFingerprint(const GaussianSplatting::SplatCloud* cloud,
                                  const GaussianSplatting::SplatRegionTable* regions,
                                  uint32_t shDegree)
 {
-    uint64_t h = reinterpret_cast<uintptr_t>(cloud);
-    h = HashCombine64(h, cloud ? cloud->Size() : 0u);
-    h = HashCombine64(h, shDegree);
-    h = HashCombine64(h, reinterpret_cast<uintptr_t>(regions));
+    uint64_t h = Hashing::HashPointer(cloud);
+    h = Hashing::Fnv1a64Value(h, cloud ? cloud->Size() : 0u);
+    h = Hashing::Fnv1a64Value(h, shDegree);
+    h = Hashing::Fnv1a64Value(h, reinterpret_cast<uintptr_t>(regions));
     if (regions)
-        h = HashCombine64(h, regions->SplatRegionIds.size());
-    return h;
+        h = Hashing::Fnv1a64Value(h, regions->SplatRegionIds.size());
+    return std::max<uint64_t>(1, h);
 }
 
 struct PrimarySunSample
@@ -254,37 +240,17 @@ BufferDesc MakeDeviceStorageBufferDesc(size_t size, size_t stride, uint32_t extr
 
 } // namespace
 
-GaussianSplattingNode::~GaussianSplattingNode()
+void GaussianSplattingNode::SetCloud(GaussianSplatting::SplatCloud cloud)
 {
-    if (!m_Device)
-        return;
-
-    m_GpuClouds.ForEach(
-        [this](const uint64_t&, const CachedGpuCloud& entry)
-        {
-            if (entry.BaseSplatsBuf.IsValid())
-                m_Device->DestroyBuffer(entry.BaseSplatsBuf);
-            if (entry.AttributesBuf.IsValid())
-                m_Device->DestroyBuffer(entry.AttributesBuf);
-            if (entry.ShRestBuf.IsValid())
-                m_Device->DestroyBuffer(entry.ShRestBuf);
-            if (entry.ActiveSplatsBuf.IsValid())
-                m_Device->DestroyBuffer(entry.ActiveSplatsBuf);
-            if (entry.PingPongSplatsBuf.IsValid())
-                m_Device->DestroyBuffer(entry.PingPongSplatsBuf);
-        });
-    m_GpuClouds.Clear();
-    FlushRetiredBuffers(/*forceAll=*/true);
-
-    if (m_DummyStorageBuf.IsValid())
-        m_Device->DestroyBuffer(m_DummyStorageBuf);
-    if (m_PointSampler.IsValid())
-        m_Device->DestroySampler(m_PointSampler);
+    // The persistent pool outlives a node. A replacement node must not reuse the previous cloud's revision.
+    static std::atomic<uint64_t> s_NextRevision{1};
+    m_Cloud = std::move(cloud);
+    m_LocalCloudRevision = s_NextRevision.fetch_add(1, std::memory_order_relaxed);
 }
 
 bool GaussianSplattingNode::Initialize(std::string nodeId, std::string nodeJson, std::string* outError)
 {
-    m_Id = std::move(nodeId);
+    m_Id = "GaussianSplat." + nodeId + ".";
     if (nodeJson.empty())
         return true;
 
@@ -375,7 +341,6 @@ void GaussianSplattingNode::EnsureResources(IDevice* device)
     if (!device || m_LoadAttempted)
         return;
     m_LoadAttempted = true;
-    m_Device = device;
 
     LoadComputeShaderPkg(device, "Shaders/splat_project.shaderpkg", "GaussianSplat.Project", m_ProjectShader);
     LoadComputeShaderPkg(device, "Shaders/splat_prepare_indirect.shaderpkg", "GaussianSplat.PrepareIndirect",
@@ -449,208 +414,121 @@ void GaussianSplattingNode::EnsureResources(IDevice* device)
     {
         LOG_WARNING("GaussianSplattingNode: failed to load Shaders/splat_render.shaderpkg: {}", renderErr);
     }
+}
 
-    if (!m_PointSampler.IsValid())
-        m_PointSampler = device->CreateSampler(SamplerDesc::PointClamp("GaussianSplat.DepthPointClamp"));
-
-    if (!m_DummyStorageBuf.IsValid())
+GaussianSplattingNode::FrameCloud GaussianSplattingNode::PrepareStaticCloud(
+    RenderGraph::RGFrame& frame, const std::string& name, const GaussianSplatting::SplatCloud& cloud,
+    const GaussianSplatting::SplatRegionTable* regions, uint32_t shDegree, uint64_t key, const char* uploadPass)
+{
+    const uint32_t count = static_cast<uint32_t>(cloud.Splats.size());
+    const size_t rawBytes = cloud.Size() * sizeof(GaussianRawGPU);
+    const size_t shRestBytes = shDegree > 0u ? cloud.Size() * 12u * sizeof(Mathematics::Vector4) : 0u;
+    const auto rgBase = frame.ImportPersistentBuffer(
+        (name + ".Base").c_str(), MakeDeviceStorageBufferDesc(rawBytes, sizeof(GaussianRawGPU),
+            static_cast<uint32_t>(BufferUsage::TransferDst), "GaussianSplat.Base"));
+    if (!rgBase.IsValid())
+        return {};
+    RenderGraph::RGBuffer rgSh{};
+    if (shRestBytes > 0u)
     {
-        m_DummyStorageBuf = device->CreateBuffer(
-            MakeDeviceStorageBufferDesc(kDummyStorageBytes, 16u, static_cast<uint32_t>(BufferUsage::TransferDst),
-                                        "GaussianSplat.DummyStorage"));
+        rgSh = frame.ImportPersistentBuffer(
+            (name + ".ShRest").c_str(), MakeDeviceStorageBufferDesc(shRestBytes, sizeof(Mathematics::Vector4),
+                static_cast<uint32_t>(BufferUsage::TransferDst), "GaussianSplat.ShRest"));
+        if (!rgSh.IsValid())
+            return {};
     }
-}
 
-void GaussianSplattingNode::RetireBuffer(BufferHandle& handle)
-{
-    if (!handle.IsValid())
-        return;
-    m_RetiredBuffers.push_back(RetiredBuffer{m_FrameCounter, handle});
-    handle = {};
-}
+    const FrameCloud prepared{rgBase, rgSh, count, shDegree};
+    if (frame.PersistentBufferContentKey(rgBase) == key &&
+        (!rgSh.IsValid() || frame.PersistentBufferContentKey(rgSh) == key))
+        return prepared;
 
-void GaussianSplattingNode::RetireCloudBuffers(CachedGpuCloud& entry)
-{
-    RetireBuffer(entry.BaseSplatsBuf);
-    RetireBuffer(entry.AttributesBuf);
-    RetireBuffer(entry.ShRestBuf);
-    RetireBuffer(entry.ActiveSplatsBuf);
-    RetireBuffer(entry.PingPongSplatsBuf);
-}
+    const auto rawUpload = frame.AllocUpload(rawBytes, 16u);
+    if (!rawUpload.Valid())
+        return {};
 
-void GaussianSplattingNode::FlushRetiredBuffers(bool forceAll)
-{
-    if (!m_Device || m_RetiredBuffers.empty())
-        return;
+    const size_t regionCountForSub =
+        (regions && !regions->Regions.empty()) ? regions->Regions.size() : 1u;
 
-    std::erase_if(m_RetiredBuffers,
-                  [&](const RetiredBuffer& r)
-                  {
-                      if (!forceAll && m_FrameCounter < r.RetireFrame + kBufferRetireDelayFrames)
-                          return false;
-                      if (r.Handle.IsValid())
-                          m_Device->DestroyBuffer(r.Handle);
-                      return true;
-                  });
-}
-
-void GaussianSplattingNode::EvictStaleClouds()
-{
-    std::vector<uint64_t> staleKeys;
-    m_GpuClouds.ForEach(
-        [&](const uint64_t& key, const CachedGpuCloud& entry)
+    auto* rawDst = static_cast<GaussianRawGPU*>(rawUpload.Ptr);
+    for (uint32_t i = 0u; i < count; ++i)
+    {
+        const auto& g = cloud.Splats[i];
+        const auto& q = g.Rotation.GetGLM();
+        uint32_t localRegion = 0u;
+        if (regions && i < regions->SplatRegionIds.size() &&
+            regions->SplatRegionIds[i] < regionCountForSub)
         {
-            if (m_FrameCounter > entry.LastUsedFrame + kCloudEvictIdleFrames)
-                staleKeys.push_back(key);
-        });
-    for (uint64_t key : staleKeys)
-    {
-        if (CachedGpuCloud* entry = m_GpuClouds.Find(key))
-            RetireCloudBuffers(*entry);
-        m_GpuClouds.Erase(key);
-    }
-}
-
-GaussianSplattingNode::CachedGpuCloud* GaussianSplattingNode::PrepareLocalCloud(
-    IDevice* device, RenderGraph::RGFrame& frame)
-{
-    if (!device || m_Cloud.Empty())
-        return nullptr;
-
-    const uint32_t count = static_cast<uint32_t>(m_Cloud.Splats.size());
-    const uint32_t shDegree = std::min(m_Cloud.ShDegree, 3u);
-    const uint64_t fp = HashCombine64(m_LocalCloudRevision, count);
-
-    CachedGpuCloud* entry = m_GpuClouds.Find(kNodeLocalCloudKey);
-    if (!entry)
-    {
-        CachedGpuCloud fresh{};
-        entry = &m_GpuClouds.InsertOrAssign(kNodeLocalCloudKey, std::move(fresh));
-    }
-    entry->LastUsedFrame = m_FrameCounter;
-
-    const size_t rawBytes = static_cast<size_t>(count) * sizeof(GaussianRawGPU);
-    const size_t shRestBytes = (shDegree > 0u) ? (static_cast<size_t>(count) * 12u * sizeof(Mathematics::Vector4)) : 0u;
-
-    if (entry->SourceFingerprint != fp || !entry->BaseSplatsBuf.IsValid())
-    {
-        RetireCloudBuffers(*entry);
-        entry->BaseSplatsBuf = device->CreateBuffer(
-            MakeDeviceStorageBufferDesc(rawBytes, sizeof(GaussianRawGPU),
-                                        static_cast<uint32_t>(BufferUsage::TransferDst), "GaussianSplat.Local.Base"));
-        if (shRestBytes > 0u)
-        {
-            entry->ShRestBuf = device->CreateBuffer(
-                MakeDeviceStorageBufferDesc(shRestBytes, sizeof(Mathematics::Vector4),
-                                            static_cast<uint32_t>(BufferUsage::TransferDst),
-                                            "GaussianSplat.Local.ShRest"));
+            localRegion = regions->SplatRegionIds[i];
         }
-        if (!entry->BaseSplatsBuf.IsValid())
-            return nullptr;
+        rawDst[i].PosOpacity = Mathematics::Vector4{g.Position.x, g.Position.y, g.Position.z, g.Opacity};
+        rawDst[i].ScalePad =
+            Mathematics::Vector4{g.Scale.x, g.Scale.y, g.Scale.z, std::bit_cast<float>(localRegion)};
+        rawDst[i].RotQuat = Mathematics::Vector4{q.w, q.x, q.y, q.z};
+        rawDst[i].ShDcPad = Mathematics::Vector4{g.ShDc.x, g.ShDc.y, g.ShDc.z, 0.0f};
+    }
 
-        const auto rawUpload = frame.AllocUpload(rawBytes, 16u);
-        if (!rawUpload.Valid())
-            return nullptr;
-
-        auto* rawDst = static_cast<GaussianRawGPU*>(rawUpload.Ptr);
+    RenderGraph::RGUploadRing::Alloc shUpload{};
+    if (shRestBytes > 0u)
+    {
+        shUpload = frame.AllocUpload(shRestBytes, 16u);
+        if (!shUpload.Valid())
+            return {};
+        auto* shDst = static_cast<Mathematics::Vector4*>(shUpload.Ptr);
+        std::memset(shDst, 0, shRestBytes);
         for (uint32_t i = 0u; i < count; ++i)
         {
-            const auto& g = m_Cloud.Splats[i];
-            const auto& q = g.Rotation.GetGLM();
-            rawDst[i].PosOpacity = Mathematics::Vector4{g.Position.x, g.Position.y, g.Position.z, g.Opacity};
-            rawDst[i].ScalePad = Mathematics::Vector4{g.Scale.x, g.Scale.y, g.Scale.z, std::bit_cast<float>(0u)};
-            rawDst[i].RotQuat = Mathematics::Vector4{q.w, q.x, q.y, q.z};
-            rawDst[i].ShDcPad = Mathematics::Vector4{g.ShDc.x, g.ShDc.y, g.ShDc.z, 0.0f};
+            std::memcpy(shDst + static_cast<size_t>(i) * 12u, cloud.Splats[i].ShRest.data(),
+                        sizeof(float32) * 45u);
         }
-
-        RenderGraph::RGUploadRing::Alloc shUpload{};
-        if (shRestBytes > 0u)
-        {
-            shUpload = frame.AllocUpload(shRestBytes, 16u);
-            if (!shUpload.Valid())
-                return nullptr;
-            auto* shDst = static_cast<Mathematics::Vector4*>(shUpload.Ptr);
-            std::memset(shDst, 0, shRestBytes);
-            for (uint32_t i = 0u; i < count; ++i)
-            {
-                std::memcpy(shDst + static_cast<size_t>(i) * 12u, m_Cloud.Splats[i].ShRest.data(),
-                            sizeof(float32) * 45u);
-            }
-        }
-
-        const auto rgBase = frame.ImportExternalBuffer("GaussianSplat.Local.Base", entry->BaseSplatsBuf, rawBytes);
-        const auto rgSh = (shRestBytes > 0u && entry->ShRestBuf.IsValid())
-                              ? frame.ImportExternalBuffer("GaussianSplat.Local.ShRest", entry->ShRestBuf, shRestBytes)
-                              : RenderGraph::RGBuffer{};
-
-        frame.AddPass(
-            "GaussianSplat.UploadLocal", PassPhase::kDefault,
-            [&](RenderGraph::RGPassBuilder& p)
-            {
-                p.Write(rgBase, RenderGraph::RGBufferWrite::CopyDst);
-                if (rgSh.IsValid())
-                    p.Write(rgSh, RenderGraph::RGBufferWrite::CopyDst);
-            },
-            [rawUpload, shUpload, rgBase, rgSh, rawBytes, shRestBytes](RenderGraph::RGContext& ctx)
-            {
-                if (!ctx.Cmd)
-                    return;
-                ctx.Cmd->CopyBuffer(rawUpload.Buffer, ctx.GetBuffer(rgBase), rawBytes, rawUpload.Offset, 0u);
-                if (rgSh.IsValid() && shUpload.Valid())
-                    ctx.Cmd->CopyBuffer(shUpload.Buffer, ctx.GetBuffer(rgSh), shRestBytes, shUpload.Offset, 0u);
-            });
-
-        entry->SplatCount = count;
-        entry->ShDegree = shDegree;
-        entry->Procedural = false;
-        entry->HasActiveModifiers = false;
-        entry->SourceFingerprint = fp;
     }
 
-    entry->PreparedFrame = m_FrameCounter;
-    return entry;
+    frame.AddPass(
+        uploadPass, PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& pass)
+        {
+            pass.Write(rgBase, RenderGraph::RGBufferWrite::CopyDst);
+            pass.CommitsContentKey(rgBase);
+            if (rgSh.IsValid())
+            {
+                pass.Write(rgSh, RenderGraph::RGBufferWrite::CopyDst);
+                pass.CommitsContentKey(rgSh);
+            }
+        },
+        [rawUpload, shUpload, rgBase, rgSh, rawBytes, shRestBytes, key](RenderGraph::RGContext& ctx)
+        {
+            if (!ctx.Cmd)
+                return;
+            ctx.Cmd->CopyBuffer(rawUpload.Buffer, ctx.GetBuffer(rgBase), rawBytes, rawUpload.Offset, 0u);
+            ctx.CommitContentKey(rgBase, key);
+            if (rgSh.IsValid())
+            {
+                ctx.Cmd->CopyBuffer(shUpload.Buffer, ctx.GetBuffer(rgSh), shRestBytes, shUpload.Offset, 0u);
+                ctx.CommitContentKey(rgSh, key);
+            }
+        });
+    return prepared;
 }
 
-GaussianSplattingNode::CachedGpuCloud* GaussianSplattingNode::PrepareWorldSubmission(
+GaussianSplattingNode::FrameCloud GaussianSplattingNode::PrepareWorldSubmission(
     IDevice* device,
     RenderGraph::RGFrame& frame,
     RenderServices& services,
     uint64_t worldId,
     const GaussianSplatSubmission& sub)
 {
-    if (!device)
-        return nullptr;
-
     const uint32_t count = sub.Procedural
                                ? sub.ProceduralSplatCount
-                               : (sub.Cloud ? static_cast<uint32_t>(sub.Cloud->Splats.size()) : 0u);
+                               : (sub.Cloud ? static_cast<uint32_t>(sub.Cloud->Size()) : 0u);
     if (count == 0u)
-        return nullptr;
+        return {};
 
-    const uint64_t key = (sub.EntityKey != 0u)
-                             ? sub.EntityKey
-                             : (sub.Procedural ? ComputeProceduralFingerprint(sub)
-                                               : reinterpret_cast<uintptr_t>(sub.Cloud.get()));
-
-    CachedGpuCloud* entry = m_GpuClouds.Find(key);
-    if (!entry)
-    {
-        CachedGpuCloud fresh{};
-        entry = &m_GpuClouds.InsertOrAssign(key, std::move(fresh));
-    }
-    entry->LastUsedFrame = m_FrameCounter;
-
-    if (entry->PreparedFrame == m_FrameCounter && entry->BaseSplatsBuf.IsValid())
-        return entry;
-
+    const uint64_t entity = sub.EntityKey != 0u ? sub.EntityKey : Hashing::HashPointer(&sub);
+    const std::string name = m_Id + std::to_string(worldId) + "." + std::to_string(entity);
     const size_t rawBytes = static_cast<size_t>(count) * sizeof(GaussianRawGPU);
     const size_t attrBytes = static_cast<size_t>(count) * sizeof(Mathematics::Vector4);
-    const uint32_t shDegree = sub.Procedural ? 0u : std::min(sub.Cloud->ShDegree, sub.MaxShDegree);
-    const size_t shRestBytes =
-        (shDegree > 0u) ? (static_cast<size_t>(count) * 12u * sizeof(Mathematics::Vector4)) : 0u;
-    const uint64_t fp = sub.Procedural
-                            ? ComputeProceduralFingerprint(sub)
-                            : ComputeAssetFingerprint(sub.Cloud.get(), sub.Regions.get(), shDegree);
+    FrameCloud prepared{};
+    RenderGraph::RGBuffer rgAttr = m_DummyStorage;
 
     const PrimarySunSample sun = ResolvePrimarySun(services, worldId);
     const WorldWindSample wind = ResolveWorldWind(services, worldId);
@@ -674,47 +552,41 @@ GaussianSplattingNode::CachedGpuCloud* GaussianSplattingNode::PrepareWorldSubmis
         ubo.CustomParams = sub.ModifierParams;
     };
 
-    const bool needsBuild = (entry->SourceFingerprint != fp) || !entry->BaseSplatsBuf.IsValid() ||
-                            (entry->SplatCount != count) || (entry->Procedural != sub.Procedural);
-
-    if (needsBuild)
+    if (!sub.Procedural)
     {
-        RetireCloudBuffers(*entry);
-
-        if (sub.Procedural)
+        const uint32_t shDegree = std::min(sub.Cloud->ShDegree, sub.MaxShDegree);
+        const uint64_t key = ComputeAssetFingerprint(sub.Cloud.get(), sub.Regions.get(), shDegree);
+        prepared = PrepareStaticCloud(frame, name + ".Asset", *sub.Cloud, sub.Regions.get(), shDegree, key,
+                                      "GaussianSplat.UploadAsset");
+        if (!prepared.Splats.IsValid())
+            return {};
+    }
+    else
+    {
+        const auto* genShader = ResolveCustomComputeShader(device, sub.ProceduralGeneratorShader);
+        if (!genShader)
+            return {};
+        const uint64_t key = ComputeProceduralFingerprint(sub);
+        const auto rgBase = frame.ImportPersistentBuffer(
+            (name + ".Proc.Base").c_str(), MakeDeviceStorageBufferDesc(rawBytes, sizeof(GaussianRawGPU), 0u,
+                                                                      "GaussianSplat.Proc.Base"));
+        rgAttr = frame.ImportPersistentBuffer(
+            (name + ".Proc.Attr").c_str(), MakeDeviceStorageBufferDesc(attrBytes, sizeof(Mathematics::Vector4), 0u,
+                                                                      "GaussianSplat.Proc.Attr"));
+        if (!rgBase.IsValid() || !rgAttr.IsValid())
+            return {};
+        if (frame.PersistentBufferContentKey(rgBase) != key || frame.PersistentBufferContentKey(rgAttr) != key)
         {
-            CachedComputeShader* genShader = ResolveCustomComputeShader(device, sub.ProceduralGeneratorShader);
-            if (!genShader)
-            {
-                LOG_WARNING("GaussianSplattingNode: procedural generator shader unavailable: '{}'",
-                            sub.ProceduralGeneratorShader);
-                return nullptr;
-            }
-
-            entry->BaseSplatsBuf = device->CreateBuffer(
-                MakeDeviceStorageBufferDesc(rawBytes, sizeof(GaussianRawGPU), 0u, "GaussianSplat.Proc.Base"));
-            entry->AttributesBuf = device->CreateBuffer(
-                MakeDeviceStorageBufferDesc(attrBytes, sizeof(Mathematics::Vector4), 0u, "GaussianSplat.Proc.Attr"));
-            if (!entry->BaseSplatsBuf.IsValid() || !entry->AttributesBuf.IsValid())
-            {
-                LOG_WARNING("GaussianSplattingNode: failed to allocate procedural GPU buffers ({} splats, {} + {} bytes)",
-                            count, rawBytes, attrBytes);
-                RetireCloudBuffers(*entry);
-                return nullptr;
-            }
-
             const auto genUboUpload = frame.AllocUpload(sizeof(SplatModifierParamsUBO), 256u);
             if (!genUboUpload.Valid())
             {
                 LOG_WARNING("GaussianSplattingNode: failed to allocate generator UBO upload");
-                return nullptr;
+                return {};
             }
             fillModifierUbo(*static_cast<SplatModifierParamsUBO*>(genUboUpload.Ptr));
             LOG_INFO("GaussianSplattingNode: dispatching procedural generator '{}' for {} splats",
                      sub.ProceduralGeneratorShader, count);
 
-            const auto rgBase = frame.ImportExternalBuffer("GaussianSplat.Proc.Base", entry->BaseSplatsBuf, rawBytes);
-            const auto rgAttr = frame.ImportExternalBuffer("GaussianSplat.Proc.Attr", entry->AttributesBuf, attrBytes);
             const ComputePipelineId genPipe = genShader->Pipeline;
             const DescriptorSetDesc genSet0 = genShader->Set0;
 
@@ -725,9 +597,11 @@ GaussianSplattingNode::CachedGpuCloud* GaussianSplattingNode::PrepareWorldSubmis
                     p.UsePipeline(genPipe);
                     p.Write(rgBase, RenderGraph::RGBufferWrite::Storage);
                     p.Write(rgAttr, RenderGraph::RGBufferWrite::Storage);
+                    p.CommitsContentKey(rgBase);
+                    p.CommitsContentKey(rgAttr);
                 },
                 [rgBase, rgAttr, rawBytes, attrBytes, count, genPipe, genSet0,
-                 genUboUpload](RenderGraph::RGContext& ctx)
+                 genUboUpload, key](RenderGraph::RGContext& ctx)
                 {
                     auto* dev = ctx.GetDevice();
                     auto* cl = ctx.Cmd;
@@ -746,223 +620,132 @@ GaussianSplattingNode::CachedGpuCloud* GaussianSplattingNode::PrepareWorldSubmis
                     cl->SetPipeline(pipe);
                     cl->BindDescriptorSet(0u, ds, pipe);
                     cl->Dispatch((count + 255u) / 256u, 1u, 1u);
+                    ctx.CommitContentKey(rgBase, key);
+                    ctx.CommitContentKey(rgAttr, key);
                 });
         }
-        else
-        {
-            entry->BaseSplatsBuf = device->CreateBuffer(
-                MakeDeviceStorageBufferDesc(rawBytes, sizeof(GaussianRawGPU),
-                                            static_cast<uint32_t>(BufferUsage::TransferDst),
-                                            "GaussianSplat.Asset.Base"));
-            if (shRestBytes > 0u)
-            {
-                entry->ShRestBuf = device->CreateBuffer(
-                    MakeDeviceStorageBufferDesc(shRestBytes, sizeof(Mathematics::Vector4),
-                                                static_cast<uint32_t>(BufferUsage::TransferDst),
-                                                "GaussianSplat.Asset.ShRest"));
-            }
-            if (!entry->BaseSplatsBuf.IsValid())
-                return nullptr;
-
-            const auto rawUpload = frame.AllocUpload(rawBytes, 16u);
-            if (!rawUpload.Valid())
-                return nullptr;
-
-            const auto* regions = sub.Regions.get();
-            const size_t regionCountForSub =
-                (regions && !regions->Regions.empty()) ? regions->Regions.size() : 1u;
-
-            auto* rawDst = static_cast<GaussianRawGPU*>(rawUpload.Ptr);
-            for (uint32_t i = 0u; i < count; ++i)
-            {
-                const auto& g = sub.Cloud->Splats[i];
-                const auto& q = g.Rotation.GetGLM();
-                uint32_t localRegion = 0u;
-                if (regions && i < regions->SplatRegionIds.size() &&
-                    regions->SplatRegionIds[i] < regionCountForSub)
-                {
-                    localRegion = regions->SplatRegionIds[i];
-                }
-                rawDst[i].PosOpacity = Mathematics::Vector4{g.Position.x, g.Position.y, g.Position.z, g.Opacity};
-                rawDst[i].ScalePad =
-                    Mathematics::Vector4{g.Scale.x, g.Scale.y, g.Scale.z, std::bit_cast<float>(localRegion)};
-                rawDst[i].RotQuat = Mathematics::Vector4{q.w, q.x, q.y, q.z};
-                rawDst[i].ShDcPad = Mathematics::Vector4{g.ShDc.x, g.ShDc.y, g.ShDc.z, 0.0f};
-            }
-
-            RenderGraph::RGUploadRing::Alloc shUpload{};
-            if (shRestBytes > 0u)
-            {
-                shUpload = frame.AllocUpload(shRestBytes, 16u);
-                if (!shUpload.Valid())
-                    return nullptr;
-                auto* shDst = static_cast<Mathematics::Vector4*>(shUpload.Ptr);
-                std::memset(shDst, 0, shRestBytes);
-                for (uint32_t i = 0u; i < count; ++i)
-                {
-                    std::memcpy(shDst + static_cast<size_t>(i) * 12u, sub.Cloud->Splats[i].ShRest.data(),
-                                sizeof(float32) * 45u);
-                }
-            }
-
-            const auto rgBase = frame.ImportExternalBuffer("GaussianSplat.Asset.Base", entry->BaseSplatsBuf, rawBytes);
-            const auto rgSh =
-                (shRestBytes > 0u && entry->ShRestBuf.IsValid())
-                    ? frame.ImportExternalBuffer("GaussianSplat.Asset.ShRest", entry->ShRestBuf, shRestBytes)
-                    : RenderGraph::RGBuffer{};
-
-            frame.AddPass(
-                "GaussianSplat.UploadAsset", PassPhase::kDefault,
-                [&](RenderGraph::RGPassBuilder& p)
-                {
-                    p.Write(rgBase, RenderGraph::RGBufferWrite::CopyDst);
-                    if (rgSh.IsValid())
-                        p.Write(rgSh, RenderGraph::RGBufferWrite::CopyDst);
-                },
-                [rawUpload, shUpload, rgBase, rgSh, rawBytes, shRestBytes](RenderGraph::RGContext& ctx)
-                {
-                    if (!ctx.Cmd)
-                        return;
-                    ctx.Cmd->CopyBuffer(rawUpload.Buffer, ctx.GetBuffer(rgBase), rawBytes, rawUpload.Offset, 0u);
-                    if (rgSh.IsValid() && shUpload.Valid())
-                        ctx.Cmd->CopyBuffer(shUpload.Buffer, ctx.GetBuffer(rgSh), shRestBytes, shUpload.Offset, 0u);
-                });
-        }
-
-        entry->SplatCount = count;
-        entry->ShDegree = shDegree;
-        entry->Procedural = sub.Procedural;
-        entry->SourceFingerprint = fp;
+        prepared = {rgBase, {}, count, 0u};
     }
 
-    // Execute stackable GPU Splat Shader Modifiers (once per frame, shared across all views).
-    std::vector<CachedComputeShader*> activeModifiers;
+    // Finish inserting before taking pointers into the sorted shader table.
+    for (const auto& path : sub.ModifierShaders)
+        ResolveCustomComputeShader(device, path);
+    std::vector<const CachedComputeShader*> activeModifiers;
     activeModifiers.reserve(sub.ModifierShaders.size());
-    for (const std::string& modPath : sub.ModifierShaders)
+    for (const auto& path : sub.ModifierShaders)
     {
-        if (CachedComputeShader* modShader = ResolveCustomComputeShader(device, modPath))
-            activeModifiers.push_back(modShader);
+        const auto* shader = m_CustomComputeShaders.Find(path);
+        if (shader && shader->Pipeline.IsValid())
+            activeModifiers.push_back(shader);
     }
+    const size_t modCount = activeModifiers.size();
+    if (modCount == 0)
+        return prepared;
 
-    entry->HasActiveModifiers = !activeModifiers.empty();
-    if (!activeModifiers.empty())
+    const auto modUboUpload = frame.AllocUpload(sizeof(SplatModifierParamsUBO), 256u);
+    if (!modUboUpload.Valid())
+        return prepared;
+    fillModifierUbo(*static_cast<SplatModifierParamsUBO*>(modUboUpload.Ptr));
+
+    const auto rgActive = frame.CreateBuffer("GaussianSplat.ModA",
+        MakeDeviceStorageBufferDesc(rawBytes, sizeof(GaussianRawGPU), 0u, "GaussianSplat.ModifiedA"));
+    RenderGraph::RGBuffer rgPingPong{};
+    if (modCount > 1)
     {
-        if (!entry->ActiveSplatsBuf.IsValid())
-        {
-            entry->ActiveSplatsBuf = device->CreateBuffer(
-                MakeDeviceStorageBufferDesc(rawBytes, sizeof(GaussianRawGPU), 0u, "GaussianSplat.ModifiedA"));
-        }
-        if (activeModifiers.size() > 1u && !entry->PingPongSplatsBuf.IsValid())
-        {
-            entry->PingPongSplatsBuf = device->CreateBuffer(
-                MakeDeviceStorageBufferDesc(rawBytes, sizeof(GaussianRawGPU), 0u, "GaussianSplat.ModifiedB"));
-        }
+        rgPingPong = frame.CreateBuffer("GaussianSplat.ModB",
+            MakeDeviceStorageBufferDesc(rawBytes, sizeof(GaussianRawGPU), 0u, "GaussianSplat.ModifiedB"));
+    }
+    if (!rgActive.IsValid() || (modCount > 1 && !rgPingPong.IsValid()))
+        return prepared;
 
-        if (entry->ActiveSplatsBuf.IsValid())
-        {
-            const auto modUboUpload = frame.AllocUpload(sizeof(SplatModifierParamsUBO), 256u);
-            if (modUboUpload.Valid())
+    const size_t attrBindBytes = sub.Procedural ? attrBytes : kDummyStorageBytes;
+    for (size_t m = 0u; m < modCount; ++m)
+    {
+        const RenderGraph::RGBuffer outBuf = (modCount - m) % 2 == 0 ? rgPingPong : rgActive;
+        const RenderGraph::RGBuffer inBuf = prepared.Splats;
+        const ComputePipelineId modPipe = activeModifiers[m]->Pipeline;
+        const DescriptorSetDesc modSet0 = activeModifiers[m]->Set0;
+        const std::string passName = "GaussianSplat.Modifier." + std::to_string(m);
+
+        frame.AddComputePass(
+            passName.c_str(), PassPhase::kDefault,
+            [&](RenderGraph::RGPassBuilder& p)
             {
-                fillModifierUbo(*static_cast<SplatModifierParamsUBO*>(modUboUpload.Ptr));
-
-                const auto rgBase = frame.ImportExternalBuffer("GaussianSplat.Base", entry->BaseSplatsBuf, rawBytes);
-                const BufferHandle attrHandle =
-                    entry->AttributesBuf.IsValid() ? entry->AttributesBuf : m_DummyStorageBuf;
-                const size_t attrBindBytes = entry->AttributesBuf.IsValid() ? attrBytes : kDummyStorageBytes;
-                const auto rgAttr = frame.ImportExternalBuffer("GaussianSplat.Attr", attrHandle, attrBindBytes);
-                const auto rgActive =
-                    frame.ImportExternalBuffer("GaussianSplat.ModA", entry->ActiveSplatsBuf, rawBytes);
-                const auto rgPingPong =
-                    entry->PingPongSplatsBuf.IsValid()
-                        ? frame.ImportExternalBuffer("GaussianSplat.ModB", entry->PingPongSplatsBuf, rawBytes)
-                        : RenderGraph::RGBuffer{};
-
-                // Ensure the final modifier pass always lands in entry->ActiveSplatsBuf.
-                const size_t modCount = activeModifiers.size();
-                for (size_t m = 0u; m < modCount; ++m)
-                {
-                    const bool isLast = (m + 1u == modCount);
-                    const bool usePingPongOut = (!isLast && ((modCount - 1u - m) & 1u) == 1u && rgPingPong.IsValid());
-                    const RenderGraph::RGBuffer inBuf =
-                        (m == 0u) ? rgBase : ((((modCount - m) & 1u) == 1u && rgPingPong.IsValid()) ? rgPingPong : rgActive);
-                    const RenderGraph::RGBuffer outBuf = usePingPongOut ? rgPingPong : rgActive;
-
-                    const ComputePipelineId modPipe = activeModifiers[m]->Pipeline;
-                    const DescriptorSetDesc modSet0 = activeModifiers[m]->Set0;
-                    const std::string passName = "GaussianSplat.Modifier." + std::to_string(m);
-
-                    frame.AddComputePass(
-                        passName.c_str(), PassPhase::kDefault,
-                        [&](RenderGraph::RGPassBuilder& p)
-                        {
-                            p.UsePipeline(modPipe);
-                            p.Read(inBuf, RenderGraph::RGBufferRead::Storage);
-                            p.Read(rgAttr, RenderGraph::RGBufferRead::Storage);
-                            p.Write(outBuf, RenderGraph::RGBufferWrite::Storage);
-                        },
-                        [inBuf, outBuf, rgAttr, rawBytes, attrBindBytes, count, modPipe, modSet0,
-                         modUboUpload](RenderGraph::RGContext& ctx)
-                        {
-                            auto* dev = ctx.GetDevice();
-                            auto* cl = ctx.Cmd;
-                            if (!dev || !cl)
-                                return;
-                            const auto pipe = ctx.GetOrCreatePipelineVariant(modPipe);
-                            if (!pipe.IsValid())
-                                return;
-                            auto ds = dev->CreateDescriptorSet(modSet0);
-                            if (!ds.IsValid())
-                                return;
-                            dev->UpdateStorageBufferBinding(ds, 0u, ctx.GetBuffer(inBuf), 0u, rawBytes);
-                            dev->UpdateStorageBufferBinding(ds, 1u, ctx.GetBuffer(outBuf), 0u, rawBytes);
-                            dev->UpdateStorageBufferBinding(ds, 2u, ctx.GetBuffer(rgAttr), 0u, attrBindBytes);
-                            dev->UpdateBufferBinding(ds, 3u, modUboUpload.Buffer, modUboUpload.Offset,
-                                                     sizeof(SplatModifierParamsUBO));
-                            cl->SetPipeline(pipe);
-                            cl->BindDescriptorSet(0u, ds, pipe);
-                            cl->Dispatch((count + 255u) / 256u, 1u, 1u);
-                        });
-                }
-            }
-        }
+                p.UsePipeline(modPipe);
+                p.Read(inBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(rgAttr, RenderGraph::RGBufferRead::Storage);
+                p.Write(outBuf, RenderGraph::RGBufferWrite::Storage);
+            },
+            [inBuf, outBuf, rgAttr, rawBytes, attrBindBytes, count, modPipe, modSet0,
+             modUboUpload](RenderGraph::RGContext& ctx)
+            {
+                auto* dev = ctx.GetDevice();
+                auto* cl = ctx.Cmd;
+                if (!dev || !cl)
+                    return;
+                const auto pipe = ctx.GetOrCreatePipelineVariant(modPipe);
+                if (!pipe.IsValid())
+                    return;
+                auto ds = dev->CreateDescriptorSet(modSet0);
+                if (!ds.IsValid())
+                    return;
+                dev->UpdateStorageBufferBinding(ds, 0u, ctx.GetBuffer(inBuf), 0u, rawBytes);
+                dev->UpdateStorageBufferBinding(ds, 1u, ctx.GetBuffer(outBuf), 0u, rawBytes);
+                dev->UpdateStorageBufferBinding(ds, 2u, ctx.GetBuffer(rgAttr), 0u, attrBindBytes);
+                dev->UpdateBufferBinding(ds, 3u, modUboUpload.Buffer, modUboUpload.Offset,
+                                         sizeof(SplatModifierParamsUBO));
+                cl->SetPipeline(pipe);
+                cl->BindDescriptorSet(0u, ds, pipe);
+                cl->Dispatch((count + 255u) / 256u, 1u, 1u);
+            });
+        prepared.Splats = outBuf;
     }
-
-    entry->PreparedFrame = m_FrameCounter;
-    return entry;
+    return prepared;
 }
 
 void GaussianSplattingNode::Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx)
 {
-    ++m_FrameCounter;
+    m_LocalFrameCloud = {};
+    m_WorldFrameClouds.Clear();
+    m_DummyStorage = {};
+    m_CloudFrame.Stamp(ctx.Frame);
     m_LastDeltaTimeSeconds = std::clamp(ctx.DeltaTimeSeconds, 0.0f, 0.1f);
     m_ElapsedTimeSeconds += m_LastDeltaTimeSeconds;
+    if (m_Cloud.Empty() && std::ranges::none_of(ctx.Views, [&](const ViewDesc& view)
+        { return !ctx.Services.GetWorldGaussianSplats(view.worldId).empty(); }))
+        return;
 
     IDevice* device = instance.GetRenderServices().GetDevice();
     if (!device)
         return;
-
     EnsureResources(device);
-    FlushRetiredBuffers(/*forceAll=*/false);
-
     if (!HasGpuPipelines())
         return;
 
-    // Prepare each active world's splat buffers and run per-frame modifiers once (shared across views).
-    std::vector<uint64_t> seenWorlds;
-    seenWorlds.reserve(ctx.Views.size());
+    bool needsZeroInit = false;
+    m_DummyStorage = ctx.Frame.ImportPersistentBuffer(
+        (m_Id + "Dummy").c_str(), MakeDeviceStorageBufferDesc(kDummyStorageBytes, 16u,
+            static_cast<uint32_t>(BufferUsage::TransferDst), "GaussianSplat.DummyStorage"), &needsZeroInit);
+    if (!m_DummyStorage.IsValid())
+        return;
+    if (needsZeroInit)
+        ctx.Frame.AddBufferZeroInit(m_DummyStorage, "GaussianSplat.ZeroDummy");
+
     for (const auto& view : ctx.Views)
     {
-        if (std::find(seenWorlds.begin(), seenWorlds.end(), view.worldId) != seenWorlds.end())
+        if (m_WorldFrameClouds.Contains(view.worldId))
             continue;
-        seenWorlds.push_back(view.worldId);
-        for (const auto& sub : ctx.Services.GetWorldGaussianSplats(view.worldId))
-            PrepareWorldSubmission(device, ctx.Frame, ctx.Services, view.worldId, sub);
+        const auto submissions = ctx.Services.GetWorldGaussianSplats(view.worldId);
+        auto& clouds = m_WorldFrameClouds.GetOrInsert(view.worldId);
+        clouds.reserve(submissions.size());
+        for (const auto& sub : submissions)
+            clouds.push_back(PrepareWorldSubmission(device, ctx.Frame, ctx.Services, view.worldId, sub));
     }
 
     if (!m_Cloud.Empty())
-        PrepareLocalCloud(device, ctx.Frame);
-
-    EvictStaleClouds();
+        m_LocalFrameCloud = PrepareStaticCloud(ctx.Frame, m_Id + "Local", m_Cloud, nullptr,
+                                               std::min(m_Cloud.ShDegree, 3u), m_LocalCloudRevision,
+                                               "GaussianSplat.UploadLocal");
 }
 
 void GaussianSplattingNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
@@ -1066,8 +849,11 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
     IDevice* device = d.Services.GetDevice();
     if (!device)
         return;
-    EnsureResources(device);
-    if (!HasGpuPipelines() || !m_PointSampler.IsValid() || !m_DummyStorageBuf.IsValid())
+    if (!m_CloudFrame.IsFor(d.Frame) || !HasGpuPipelines() || !m_DummyStorage.IsValid())
+        return;
+    const auto rgDummy = m_DummyStorage;
+    const SamplerHandle pointSampler = d.Services.Textures().GetSampler(SamplerPreset::PointClamp);
+    if (!pointSampler.IsValid())
         return;
 
     const Mathematics::Vector3 originSectorWS = SectorToWorld(
@@ -1093,53 +879,29 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
     gpuRegions.reserve(1u + worldSplats.size());
     dispatches.reserve(1u + worldSplats.size());
 
-    const auto rgDummy =
-        d.Frame.ImportExternalBuffer("GaussianSplat.Dummy", m_DummyStorageBuf, kDummyStorageBytes);
-    if (!m_DummyStorageCleared)
+    auto appendDispatch = [&](const FrameCloud& cloud, uint32_t region, float rim, float fog)
     {
-        if (const auto zeroDummy = d.Frame.AllocUpload(kDummyStorageBytes, 16u); zeroDummy.Valid())
-        {
-            std::memset(zeroDummy.Ptr, 0, kDummyStorageBytes);
-            d.Frame.AddPass(
-                "GaussianSplat.ZeroDummy", PassPhase::kDefault,
-                [&](RenderGraph::RGPassBuilder& p) { p.Write(rgDummy, RenderGraph::RGBufferWrite::CopyDst); },
-                [zeroDummy, rgDummy](RenderGraph::RGContext& ctx)
-                {
-                    if (ctx.Cmd)
-                        ctx.Cmd->CopyBuffer(zeroDummy.Buffer, ctx.GetBuffer(rgDummy), kDummyStorageBytes,
-                                            zeroDummy.Offset, 0u);
-                });
-            m_DummyStorageCleared = true;
-        }
+        const size_t rawBytes = static_cast<size_t>(cloud.SplatCount) * sizeof(GaussianRawGPU);
+        const size_t shBytes = cloud.ShRest.IsValid()
+                                   ? static_cast<size_t>(cloud.SplatCount) * 12u * sizeof(Mathematics::Vector4)
+                                   : kDummyStorageBytes;
+        dispatches.push_back({cloud.Splats, rawBytes, cloud.ShRest.IsValid() ? cloud.ShRest : m_DummyStorage,
+                              shBytes, cloud.SplatCount, cloud.ShDegree, region, rim, fog});
+    };
+    if (m_LocalFrameCloud.Splats.IsValid())
+    {
+        appendDispatch(m_LocalFrameCloud, static_cast<uint32_t>(gpuRegions.size()), 0.0f, 0.0f);
+        gpuRegions.push_back(SplatRegionGPU{Mathematics::Matrix4x4(originShift),
+                                            Mathematics::Vector4{1.0f, 0.0f, 0.0f, 0.0f}});
     }
 
-    if (!m_Cloud.Empty())
+    const auto* clouds = m_WorldFrameClouds.Find(d.View.worldId);
+    for (size_t i = 0; clouds && i < clouds->size() && i < worldSplats.size(); ++i)
     {
-        if (CachedGpuCloud* local = PrepareLocalCloud(device, d.Frame))
-        {
-            const uint32_t baseRegion = static_cast<uint32_t>(gpuRegions.size());
-            gpuRegions.push_back(SplatRegionGPU{Mathematics::Matrix4x4(originShift),
-                                                Mathematics::Vector4{1.0f, 0.0f, 0.0f, 0.0f}});
-            const size_t rawBytes = static_cast<size_t>(local->SplatCount) * sizeof(GaussianRawGPU);
-            const size_t shBytes = (local->ShDegree > 0u && local->ShRestBuf.IsValid())
-                                       ? (static_cast<size_t>(local->SplatCount) * 12u * sizeof(Mathematics::Vector4))
-                                       : kDummyStorageBytes;
-            const auto rgSplats = d.Frame.ImportExternalBuffer("GaussianSplat.Local.Base", local->BaseSplatsBuf, rawBytes);
-            const auto rgSh = (local->ShDegree > 0u && local->ShRestBuf.IsValid())
-                                  ? d.Frame.ImportExternalBuffer("GaussianSplat.Local.ShRest", local->ShRestBuf, shBytes)
-                                  : rgDummy;
-
-            dispatches.push_back(DispatchItem{
-                rgSplats, rawBytes, rgSh, shBytes, local->SplatCount, local->ShDegree, baseRegion, 0.0f, 0.0f});
-        }
-    }
-
-    for (const auto& sub : worldSplats)
-    {
-        CachedGpuCloud* cached = PrepareWorldSubmission(device, d.Frame, d.Services, d.View.worldId, sub);
-        if (!cached || cached->SplatCount == 0u)
+        const auto& cached = (*clouds)[i];
+        if (!cached.Splats.IsValid())
             continue;
-
+        const auto& sub = worldSplats[i];
         const glm::mat4 subOriginWorld = originShift * sub.WorldMatrix.GetGLM();
         const uint32_t baseRegion = static_cast<uint32_t>(gpuRegions.size());
         const auto* regions = sub.Regions.get();
@@ -1161,23 +923,7 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
                 Mathematics::Vector4{std::max(sub.OpacityScale, 0.0f), 0.0f, 0.0f, 0.0f}});
         }
 
-        const BufferHandle srcHandle =
-            (cached->HasActiveModifiers && cached->ActiveSplatsBuf.IsValid()) ? cached->ActiveSplatsBuf
-                                                                              : cached->BaseSplatsBuf;
-        const size_t rawBytes = static_cast<size_t>(cached->SplatCount) * sizeof(GaussianRawGPU);
-        const auto rgSplats = d.Frame.ImportExternalBuffer("GaussianSplat.Src", srcHandle, rawBytes);
-
-        const bool hasShRest = (cached->ShDegree > 0u && cached->ShRestBuf.IsValid());
-        const size_t shBytes = hasShRest
-                                   ? (static_cast<size_t>(cached->SplatCount) * 12u * sizeof(Mathematics::Vector4))
-                                   : kDummyStorageBytes;
-        const auto rgSh = hasShRest
-                              ? d.Frame.ImportExternalBuffer("GaussianSplat.ShRest", cached->ShRestBuf, shBytes)
-                              : rgDummy;
-
-        dispatches.push_back(DispatchItem{
-            rgSplats, rawBytes, rgSh, shBytes, cached->SplatCount, cached->ShDegree, baseRegion,
-            sub.SunRimStrength, sub.AtmosphericFogStrength});
+        appendDispatch(cached, baseRegion, sub.SunRimStrength, sub.AtmosphericFogStrength);
     }
 
     if (dispatches.empty() || gpuRegions.empty())
@@ -1613,7 +1359,6 @@ void GaussianSplattingNode::DeclareForView(ViewDeclare& d)
     if (!depth.IsValid())
         depth = d.ResolveTexture(Names::View::DepthResolvedPostOcean);
     const TextureHandle fallbackDepth = d.Services.GetAreaShadowFallbackTexture();
-    const SamplerHandle pointSampler = m_PointSampler;
 
     const SplatRenderPushConstantsCPU renderPc{
         Mathematics::Vector2{static_cast<float>(td.Width), static_cast<float>(td.Height)}};

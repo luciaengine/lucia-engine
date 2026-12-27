@@ -7,6 +7,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 {
@@ -28,25 +29,27 @@ class NeuralLookNode final : public IRenderPipelineNode
   private:
     void LoadResources(GameEngine::Rendering::IDevice* device);
 
-    std::string m_Id;
+    std::string m_WeightsName;
     std::string m_InputKey = "HDRPathTrace";
     std::string m_DepthKey = "View.DepthResolved";
     std::string m_NormalRoughnessKey = "View.WorldNormalRoughness";
     std::string m_ExposureKey = "ExposureHistory";
     std::string m_OutputKey = "HDRNeuralLook";
 
+    struct Kernel
+    {
+        Rendering::ComputePipelineId Pipeline{};
+        Rendering::ShaderMeta Meta;
+        Rendering::DescriptorSetLayoutDesc Set0Layout{};
+    };
+
     bool m_LoadAttempted = false;
-    bool m_Ready = false;
-    bool m_UsingWmma = false;
-    GameEngine::Rendering::ComputePipelineId m_ContextPipeline{};
-    std::unique_ptr<GameEngine::Rendering::ShaderMeta> m_ContextMeta;
-    GameEngine::Rendering::DescriptorSetLayoutDesc m_ContextSet0Layout{};
-    GameEngine::Rendering::ComputePipelineId m_Pipeline{};
-    std::unique_ptr<GameEngine::Rendering::ShaderMeta> m_Meta;
-    GameEngine::Rendering::DescriptorSetLayoutDesc m_Set0Layout{};
-    GameEngine::Rendering::BufferHandle m_WeightsBuffer{};
-    GameEngine::Rendering::SamplerHandle m_PointSampler{};
-    GameEngine::Rendering::SamplerHandle m_LinearSampler{};
+    std::shared_ptr<const Kernel> m_Context;
+    std::shared_ptr<const Kernel> m_Effect;
+    std::vector<uint16_t> m_Weights;
+    uint64_t m_WeightsKey = 0;
+    RenderGraph::RGBuffer m_FrameWeights{};
+    RenderGraph::RGFrameStamp m_WeightsFrame;
 };
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes
