@@ -13,6 +13,7 @@
 #include "Components/Rendering/SkyEnvironment.h"
 #include "Components/Rendering/SkySunIlluminance.h"
 #include "Components/SceneViewHidden.h"
+#include "Components/SceneWind.h"
 #include "Components/Transform.h"
 #include "ECS/Components.h"
 #include "ECS/ECSTemplates.h"
@@ -312,6 +313,28 @@ IntertidalSceneSdfInput BuildSceneSdfInput(ECS::World& world,
     return out;
 }
 
+void ApplySceneWind(ECS::World& world, IntertidalSettings& settings)
+{
+    float windSpeed = 8.0f;
+    bool found = false;
+    world.Query<ECS::Read<Components::SceneWind>>()
+        .Without<ECS::Disabled>()
+        .Each([&](ECS::EntityHandle entity, const Components::SceneWind& wind) {
+            if (found)
+                return;
+            if (!ECS::Entity(&world, entity).IsEnabled<Components::SceneWind>())
+                return;
+            windSpeed = std::max(0.0f, wind.Speed);
+            found = true;
+        });
+
+    const float windFactor = std::clamp(windSpeed / 8.0f, 0.15f, 2.0f);
+    settings.MotionWaves *= windFactor;
+    settings.SprayAmount *= std::clamp(0.5f + 0.5f * windFactor, 0.25f, 2.0f);
+}
+
+} // namespace
+
 void SampleSceneLighting(ECS::World& world,
                          const Components::Transform& waterXf,
                          IntertidalSettings& settings)
@@ -319,8 +342,13 @@ void SampleSceneLighting(ECS::World& world,
     const Mathematics::Quaternion invWaterRot = waterXf.GetRotation().Normalized().Conjugated();
 
     const ECS::EntityHandle skyEntity = Components::SkySunIlluminance::RenderedSky(world);
-    const Components::SkyEnvironment* sky =
-        skyEntity.IsValid() ? world.GetComponent<Components::SkyEnvironment>(skyEntity) : nullptr;
+    const Components::SkyEnvironment* sky = nullptr;
+    if (skyEntity.IsValid() && world.IsValid(skyEntity) &&
+        !world.HasComponent<ECS::Disabled>(skyEntity) &&
+        ECS::Entity(&world, skyEntity).IsEnabled<Components::SkyEnvironment>())
+    {
+        sky = world.GetComponent<Components::SkyEnvironment>(skyEntity);
+    }
 
     ECS::EntityHandle sunEntity{};
     if (sky)
@@ -335,7 +363,8 @@ void SampleSceneLighting(ECS::World& world,
                       const Components::Light& light,
                       const Components::Transform& /*xf*/) {
                 if (light.Type != Components::LightType::Directional || !light.CastsLight ||
-                    light.Intensity <= 0.0f)
+                    light.Intensity <= 0.0f ||
+                    !ECS::Entity(&world, entity).IsEnabled<Components::Light>())
                 {
                     return;
                 }
@@ -352,15 +381,17 @@ void SampleSceneLighting(ECS::World& world,
             });
     }
 
-    if (sunEntity.IsValid())
+    if (sunEntity.IsValid() && world.IsValid(sunEntity) &&
+        !world.HasComponent<ECS::Disabled>(sunEntity) &&
+        ECS::Entity(&world, sunEntity).IsEnabled<Components::Light>())
     {
         const auto* light = world.GetComponent<Components::Light>(sunEntity);
         const auto* lightXf = world.GetComponent<Components::Transform>(sunEntity);
         const auto* worldXf = world.GetComponent<Components::WorldTransform>(sunEntity);
-        if (light && lightXf)
+        if (light && lightXf && light->CastsLight)
         {
             Mathematics::Vector3 forwardW{0.0f, 0.0f, 1.0f};
-            if (worldXf)
+            if (worldXf && worldXf->HoldsPose(true))
                 forwardW = {worldXf->Basis[2][0], worldXf->Basis[2][1], worldXf->Basis[2][2]};
             else
                 forwardW = lightXf->GetRotation().Normalized().Rotate({0.0f, 0.0f, 1.0f});
@@ -378,11 +409,13 @@ void SampleSceneLighting(ECS::World& world,
             const float peak = std::max({color[0], color[1], color[2], 1e-4f});
             settings.SceneSunTint = {color[0] / peak, color[1] / peak, color[2] / peak};
 
+            // ResolveLightColorIntensity already converts Lux into unitless radiance (1/203).
+            const float kReferenceSunUnitless =
+                Components::LightIntensityToUnitless(70000.0f, Components::LightUnit::Lux);
             const float rawScale = (light->IntensityUnit == Components::LightUnit::Lux)
-                                       ? (intensity / 70000.0f)
+                                       ? (intensity / std::max(kReferenceSunUnitless, 1e-4f))
                                        : intensity;
-            settings.SceneSunScale =
-                light->CastsLight ? std::clamp(rawScale * peak, 0.0f, 3.0f) : 0.0f;
+            settings.SceneSunScale = std::clamp(rawScale * peak, 0.0f, 3.0f);
         }
         else
         {
@@ -434,8 +467,6 @@ void SampleSceneLighting(ECS::World& world,
         settings.SceneSkyScale = 1.0f;
     }
 }
-
-} // namespace
 
 IntertidalSystem::IntertidalSystem(Engine::Renderer::RenderServices* renderServices)
     : m_RenderServices(renderServices)
@@ -547,6 +578,8 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
                 {
                     slot.Session->SetDayCycle(comp.DayCycle);
                 }
+                if (comp.UseSceneWind)
+                    ApplySceneWind(world, settings);
 
                 slot.Session->SetViewMode(comp.ViewMode);
                 slot.Session->SetSplit(comp.SplitRatio);

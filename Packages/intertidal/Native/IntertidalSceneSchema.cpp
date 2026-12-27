@@ -131,6 +131,7 @@ public:
         pushFloat("lightHeightDeg", c->LightHeightDeg);
         pushFloat("lightSun", c->LightSun);
         pushFloat("lightSky", c->LightSky);
+        pushBool("useSceneWind", c->UseSceneWind);
         pushFloat("motionWaves", c->MotionWaves);
         pushFloat("motionApic", c->MotionApic);
         pushFloat("motionStiffness", c->MotionStiffness);
@@ -242,6 +243,8 @@ public:
             ok = ParseFloat(value, comp.LightSun, outError);
         else if (key == "lightsky")
             ok = ParseFloat(value, comp.LightSky, outError);
+        else if (key == "usescenewind")
+            ok = ParseBool(value, comp.UseSceneWind, outError);
         else if (key == "motionwaves")
             ok = ParseFloat(value, comp.MotionWaves, outError);
         else if (key == "motionapic")

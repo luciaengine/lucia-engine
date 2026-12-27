@@ -5,8 +5,13 @@
 #include "IntertidalSceneSchema.h"
 #include "IntertidalSession.h"
 #include "IntertidalSettings.h"
+#include "IntertidalSystem.h"
 #include "IntertidalWaves.h"
 
+#include "Components/Rendering/Light.h"
+#include "Components/Rendering/SkyEnvironment.h"
+#include "Components/Transform.h"
+#include "ECS/Components.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
@@ -237,6 +242,7 @@ TEST(IntertidalSceneSchema, RoundTripsAllFields)
     authored.ObstaclePadding = 0.04f;
     authored.IncludeFoamOnObstacles = false;
     authored.UseSceneLighting = false;
+    authored.UseSceneWind = true;
     authored.SplitRatio = 0.52f;
     authored.WaterClarity = 1.85f;
     authored.FoamCohesion = 2.1f;
@@ -275,6 +281,7 @@ TEST(IntertidalSceneSchema, RoundTripsAllFields)
     EXPECT_NEAR(restored->ObstaclePadding, authored.ObstaclePadding, 1e-4f);
     EXPECT_EQ(restored->IncludeFoamOnObstacles, authored.IncludeFoamOnObstacles);
     EXPECT_EQ(restored->UseSceneLighting, authored.UseSceneLighting);
+    EXPECT_EQ(restored->UseSceneWind, authored.UseSceneWind);
     EXPECT_NEAR(restored->SplitRatio, authored.SplitRatio, 1e-4f);
     EXPECT_NEAR(restored->WaterClarity, authored.WaterClarity, 1e-4f);
     EXPECT_NEAR(restored->FoamCohesion, authored.FoamCohesion, 1e-4f);
@@ -309,6 +316,125 @@ TEST(IntertidalShaders, LoadsAll81UpstreamShadersAndParsesBindings)
         "@group(0) @binding(0) var<uniform> realBuf: vec4f;\n");
     ASSERT_EQ(commented.size(), 1u);
     EXPECT_EQ(commented[0].Name, "realBuf");
+}
+
+TEST(IntertidalLighting, LuxCalibrationAndTintMatchPhotometry)
+{
+    ECS::World world;
+    const ECS::EntityHandle sun = world.CreateEntity();
+    Components::Light light{};
+    light.Type = Components::LightType::Directional;
+    light.CastsLight = true;
+    light.Color[0] = 1.0f;
+    light.Color[1] = 0.94f;
+    light.Color[2] = 0.85f;
+    light.IntensityUnit = Components::LightUnit::Lux;
+    light.Intensity = 70000.0f;
+    world.AddComponentImmediate(sun, light);
+
+    const Components::Transform sunXf = Components::Transform::FromTRS(
+        Mathematics::WorldPosition{},
+        Mathematics::Quaternion::FromAxisAngle({1.0f, 0.0f, 0.0f}, 62.0f * 0.0174532925f),
+        Mathematics::Vector3{1.0f, 1.0f, 1.0f});
+    world.AddComponentImmediate(sun, sunXf);
+
+    Components::Transform waterXf{};
+    IntertidalSettings settings{};
+    settings.UseSceneLighting = true;
+
+    SampleSceneLighting(world, waterXf, settings);
+    EXPECT_NEAR(settings.SceneSunScale, 1.0f, 1e-3f);
+    const auto block = BuildLightBlock(settings);
+    EXPECT_GT(block[4], 3.0f) << "70000 Lux sun must produce full direct sunlight, not 0.5%";
+
+    // 100000 Lux scales proportionally above 1.0.
+    light.Intensity = 100000.0f;
+    world.AddComponentImmediate(sun, light);
+    SampleSceneLighting(world, waterXf, settings);
+    EXPECT_NEAR(settings.SceneSunScale, 100000.0f / 70000.0f, 1e-3f);
+
+    // 0 Lux turns sunlight off.
+    light.Intensity = 0.0f;
+    world.AddComponentImmediate(sun, light);
+    SampleSceneLighting(world, waterXf, settings);
+    EXPECT_FLOAT_EQ(settings.SceneSunScale, 0.0f);
+
+    // Unitless intensity passes through directly.
+    light.IntensityUnit = Components::LightUnit::Unitless;
+    light.Intensity = 1.5f;
+    world.AddComponentImmediate(sun, light);
+    SampleSceneLighting(world, waterXf, settings);
+    EXPECT_NEAR(settings.SceneSunScale, 1.5f, 1e-3f);
+
+    // Warm Kelvin color temperature shifts tint red > blue.
+    light.Intensity = 1.0f;
+    light.Color[0] = 1.0f;
+    light.Color[1] = 1.0f;
+    light.Color[2] = 1.0f;
+    light.UseColorTemperature = true;
+    light.ColorTemperature = 3200.0f;
+    world.AddComponentImmediate(sun, light);
+    SampleSceneLighting(world, waterXf, settings);
+    EXPECT_GT(settings.SceneSunTint.x, settings.SceneSunTint.z);
+}
+
+TEST(IntertidalLighting, DirectionBelowHorizonAndDisableAreHandled)
+{
+    ECS::World world;
+    const ECS::EntityHandle sun = world.CreateEntity();
+    Components::Light light{};
+    light.Type = Components::LightType::Directional;
+    light.CastsLight = true;
+    light.IntensityUnit = Components::LightUnit::Lux;
+    light.Intensity = 70000.0f;
+    world.AddComponentImmediate(sun, light);
+
+    Components::Transform sunXf = Components::Transform::FromTRS(
+        Mathematics::WorldPosition{},
+        Mathematics::Quaternion::FromAxisAngle({1.0f, 0.0f, 0.0f}, 30.0f * 0.0174532925f),
+        Mathematics::Vector3{1.0f, 1.0f, 1.0f});
+    world.AddComponentImmediate(sun, sunXf);
+
+    Components::Transform waterXf{};
+    IntertidalSettings settings{};
+    settings.UseSceneLighting = true;
+    SampleSceneLighting(world, waterXf, settings);
+    const Mathematics::Vector3 dirHigh = settings.SceneSunDirectionZUp;
+
+    // Rotating the sun past the horizon updates direction and keeps BuildLightBlock finite with 0 direct sun.
+    sunXf = Components::Transform::FromTRS(
+        Mathematics::WorldPosition{},
+        Mathematics::Quaternion::FromAxisAngle({1.0f, 0.0f, 0.0f}, -30.0f * 0.0174532925f),
+        Mathematics::Vector3{1.0f, 1.0f, 1.0f});
+    world.AddComponentImmediate(sun, sunXf);
+    SampleSceneLighting(world, waterXf, settings);
+    EXPECT_GT(dirHigh.z, 0.2f);
+    EXPECT_LT(settings.SceneSunDirectionZUp.z, -0.2f);
+    const auto nightBlock = BuildLightBlock(settings);
+    for (float v : nightBlock)
+        EXPECT_TRUE(std::isfinite(v));
+    EXPECT_NEAR(nightBlock[4], 0.0f, 1e-4f);
+
+    // Disabling CastsLight or entity turns scene sun off cleanly.
+    sunXf = Components::Transform::FromTRS(
+        Mathematics::WorldPosition{},
+        Mathematics::Quaternion::FromAxisAngle({1.0f, 0.0f, 0.0f}, 60.0f * 0.0174532925f),
+        Mathematics::Vector3{1.0f, 1.0f, 1.0f});
+    world.AddComponentImmediate(sun, sunXf);
+    light.CastsLight = false;
+    world.AddComponentImmediate(sun, light);
+    SampleSceneLighting(world, waterXf, settings);
+    EXPECT_FLOAT_EQ(settings.SceneSunScale, 0.0f);
+
+    light.CastsLight = true;
+    world.AddComponentImmediate(sun, light);
+    const ECS::EntityHandle sky = world.CreateEntity();
+    Components::SkyEnvironment skyComp{};
+    skyComp.SunLight = sun;
+    world.AddComponentImmediate(sky, skyComp);
+    world.AddComponentImmediate(sun, ECS::Disabled{});
+    SampleSceneLighting(world, waterXf, settings);
+    EXPECT_FLOAT_EQ(settings.SceneSunScale, 0.0f);
 }
 
 #if defined(GE_INTERTIDAL_HAS_WGPU)

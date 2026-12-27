@@ -11,8 +11,21 @@
 #include <mutex>
 #include <unordered_map>
 
+namespace GameEngine::Components
+{
+struct Transform;
+}
+
 namespace GameEngine::Intertidal
 {
+struct IntertidalSettings;
+
+// Samples the scene's active directional sun light and sky environment into IntertidalSettings.
+// Normalizes physical Lux values against Lucia's reference sun unitless radiance so rotating,
+// tinting, dimming, or disabling the scene Sun visibly updates the water.
+void SampleSceneLighting(ECS::World& world,
+                         const Components::Transform& waterXf,
+                         IntertidalSettings& settings);
 
 // Steps Components::IntertidalWater simulations once per entity per frame, extracts
 // intersecting Lucia scene obstacles/terrain into the 3D SDF in SceneIntersection mode,

@@ -61,8 +61,9 @@ std::array<float, 3> ColorRatio(const Mathematics::Vector3& srgb,
 // Kasten and Young 1989 air mass approximation; height in degrees.
 float AirMass(float heightDeg) noexcept
 {
-    return 1.0f / (std::sin(heightDeg * kDegreeToRad) +
-                   0.50572f * std::pow(std::max(heightDeg + 6.07995f, 0.1f), -1.6364f));
+    const float elev = std::max(heightDeg, 0.0f);
+    return 1.0f / (std::sin(elev * kDegreeToRad) +
+                   0.50572f * std::pow(elev + 6.07995f, -1.6364f));
 }
 
 float SceneBrightness(float heightDeg) noexcept

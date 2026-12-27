@@ -376,15 +376,31 @@ void AddColorRow(UIElement* parent, const InspectorContext& ctx, const std::stri
     }
 }
 
-void AddActionButton(UIElement* parent, const char* text, bool primary,
-                     std::function<void()> onClick)
+std::unique_ptr<Button> MakeIconActionButton(const std::string& iconClass,
+                                             const std::string& tooltip,
+                                             std::function<void()> onClick,
+                                             UIElement** outIcon = nullptr)
 {
     auto btn = std::make_unique<Button>();
-    btn->SetText(text);
-    btn->AddClass("small");
-    btn->AddClass(primary ? "primary" : "secondary");
+    btn->AddClass("inspector-action-button");
+    btn->AddClass("intertidal-icon-action");
+    btn->RequestSubtreeStyleAssetPath("UI/controls/InspectorActionButton/InspectorActionButton.css", "editor");
+    auto icon = std::make_unique<UIElement>();
+    icon->AddClass("inspector-action-icon");
+    if (!iconClass.empty())
+        icon->AddClass(iconClass);
+    if (outIcon)
+        *outIcon = icon.get();
+    btn->InsertChild(0, std::move(icon));
+    btn->SetTooltip(tooltip);
     btn->SetOnClick([onClick = std::move(onClick)](UIEvent&) { onClick(); });
-    parent->AddChild(std::move(btn));
+    return btn;
+}
+
+void AddIconActionButton(UIElement* parent, const std::string& iconClass,
+                         const std::string& tooltip, std::function<void()> onClick)
+{
+    parent->AddChild(MakeIconActionButton(iconClass, tooltip, std::move(onClick)));
 }
 
 int ResolutionScaleToIndex(float scale) noexcept
@@ -422,34 +438,46 @@ void BuildIntertidalInspector(const InspectorContext& ctx)
     const Comp c = *compPtr;
     const Comp d{};
 
-    // Studio transport & action row directly on the component inspector.
+    // Studio icon transport & action row directly on the component inspector.
     UIElement* actionRow = InspectorUI::AddRow(ctx.Parent);
-    auto playBtn = std::make_unique<Button>();
-    Button* playRaw = playBtn.get();
-    playRaw->SetText(c.Paused ? "Play" : "Pause");
-    playRaw->AddClass("small");
-    playRaw->AddClass("primary");
-    playRaw->SetOnClick([ctx, playRef = UIElement::MakeWeakRef(playRaw)](UIEvent&) {
+    actionRow->AddClass("intertidal-transport-row");
+    UIElement* playIconRaw = nullptr;
+    Button* playRaw = nullptr;
+    std::unique_ptr<Button> playBtn;
+    playBtn = MakeIconActionButton(
+        c.Paused ? "inspector-action-play" : "inspector-action-pause",
+        c.Paused ? "Play Simulation" : "Pause Simulation",
+        [&]() {},
+        &playIconRaw);
+    playRaw = playBtn.get();
+    playRaw->SetOnClick([ctx,
+                         playRef = UIElement::MakeWeakRef(playRaw),
+                         iconRef = UIElement::MakeWeakRef(playIconRaw)](UIEvent&) {
         bool nowPaused = false;
         ApplyImmediate(ctx, "Toggle Intertidal Pause", [&nowPaused](Comp& x) {
             x.Paused = !x.Paused;
             nowPaused = x.Paused;
         });
+        if (UIElement* icon = iconRef.Get())
+        {
+            icon->RemoveClass(nowPaused ? "inspector-action-pause" : "inspector-action-play");
+            icon->AddClass(nowPaused ? "inspector-action-play" : "inspector-action-pause");
+        }
         if (auto* b = dynamic_cast<Button*>(playRef.Get()))
-            b->SetText(nowPaused ? "Play" : "Pause");
+            b->SetTooltip(nowPaused ? "Play Simulation" : "Pause Simulation");
     });
     actionRow->AddChild(std::move(playBtn));
 
-    AddActionButton(actionRow, "Step", false, [ctx]() {
+    AddIconActionButton(actionRow, "inspector-action-step", "Step Simulation One Frame", [ctx]() {
         ApplyImmediate(ctx, "Step Intertidal", [](Comp& x) { ++x.StepRequestNonce; });
     });
-    AddActionButton(actionRow, "Restart", false, [ctx]() {
+    AddIconActionButton(actionRow, "inspector-action-restart", "Restart Simulation", [ctx]() {
         ApplyImmediate(ctx, "Restart Intertidal", [](Comp& x) { ++x.RestartRequestNonce; });
     });
-    AddActionButton(actionRow, "Rebake", false, [ctx]() {
+    AddIconActionButton(actionRow, "intertidal-action-rebake", "Rebake Scene Obstacles", [ctx]() {
         ApplyImmediate(ctx, "Rebake Intertidal Obstacles", [](Comp& x) { ++x.RebakeRequestNonce; });
     });
-    AddActionButton(actionRow, "Reset", false, [ctx]() {
+    AddIconActionButton(actionRow, "intertidal-action-reset", "Reset Settings to Defaults", [ctx]() {
         ApplyImmediate(ctx, "Reset Intertidal Settings", [](Comp& x) {
             Comp fresh{};
             fresh.StepRequestNonce = x.StepRequestNonce;
@@ -558,6 +586,8 @@ void BuildIntertidalInspector(const InspectorContext& ctx)
     if (Foldout* motion = AddSection(ctx.Parent, "Motion", "Motion", false))
     {
         UIElement* body = motion->GetContentContainer();
+        AddToggle(body, ctx, "Use Scene Wind", c.UseSceneWind,
+                  [](Comp& x, bool v) { x.UseSceneWind = v; });
         AddFloatSlider(body, ctx, "Waves", c.MotionWaves, 0.0f, 2.0f, d.MotionWaves,
                        [](Comp& x, float v) { x.MotionWaves = v; });
         AddFloatSlider(body, ctx, "PIC to APIC", c.MotionApic, 0.0f, 1.0f, d.MotionApic,

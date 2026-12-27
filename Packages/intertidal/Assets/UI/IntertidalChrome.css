@@ -8,3 +8,25 @@
 .entity-icon.hierarchy-entity-intertidal {
     background-image: url("intertidal:Icons/intertidal-water.svg");
 }
+
+.intertidal-transport-row {
+    gap: 6px;
+    padding: 2px 0 6px 0;
+    align-items: center;
+}
+
+.intertidal-icon-action {
+    padding: 4px 7px;
+    min-width: 28px;
+    min-height: 26px;
+    justify-content: center;
+    gap: 0px;
+}
+
+.intertidal-action-rebake {
+    background-image: url("editor:Icons/sync-playhead.svg");
+}
+
+.intertidal-action-reset {
+    background-image: url("editor:Icons/undo.svg");
+}

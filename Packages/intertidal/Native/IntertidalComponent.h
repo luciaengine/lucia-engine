@@ -51,6 +51,7 @@ struct IntertidalWater
     float LightSky = 1.0f;
 
     // Liquid motion.
+    bool UseSceneWind = false;
     float MotionWaves = 1.0f;
     float MotionApic = 1.0f;
     float MotionStiffness = 5.0f;
