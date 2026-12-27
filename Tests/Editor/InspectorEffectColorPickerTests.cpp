@@ -356,6 +356,19 @@ class InspectorEffectSliderRowTests : public InspectorEffectColorPickerTests
 {
 };
 
+TEST_P(InspectorEffectSliderRowTests, FogDistancesAndDensityHaveFloorsButHeightAndVelocityStaySigned)
+{
+    for (const auto& [name, expected] : {std::pair{"Density", 0.0f}, {"Max Distance", 0.01f},
+                                         {"Base Height", -5.0f}, {"Velocity X", -5.0f}})
+    {
+        auto* label = FindLabel(Root, name);
+        ASSERT_NE(label, nullptr) << name;
+        auto* field = FindFirst<FloatField>(*InspectorUI::RowOfControl(label));
+        ASSERT_NE(field, nullptr) << name;
+        EXPECT_FLOAT_EQ(field->ClampToValueRange(-5.0f), expected) << name;
+    }
+}
+
 TEST_P(InspectorEffectSliderRowTests, EscapeInAVolumetricFogSliderBoxPutsTheSliderBackAndAddsNoStep)
 {
     const float start = World.GetComponent<VolumeFog>(Entity)->DepthDistribution;

@@ -39,6 +39,7 @@
 #include "Editor/Entities/EditorInspectorPseudoComponents.h"
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -636,6 +637,7 @@ void RegisterMeshRendererInspector()
         IntField* meshId = InspectorDrag::AddComponentIntRowWithDrag<Components::MeshRenderer>(ctx.Parent, "Mesh ID", static_cast<int>(mr->meshId), w, e, n,
             [](Components::MeshRenderer& u, int v) { u.meshId = static_cast<uint32>(std::max(0, v)); },
             "Submesh index within the model asset", extras);
+        meshId->SetRange(0, std::numeric_limits<int>::max());
         BindFieldRow(ctx, rendererType, InspectorUI::RowOfControl(meshId), "meshId");
 
         MaskField* renderLayers = InspectorDrag::AddComponentRenderLayersRow<Components::MeshRenderer>(
@@ -712,7 +714,10 @@ void RegisterMeshRendererInspector()
             [](int) {}, commitVariant, 0,
             "1-based glTF KHR_materials_variants override index (0 = Default)");
         if (materialVariant)
+        {
+            materialVariant->SetRange(0, 255);
             BindFieldRow(ctx, rendererType, InspectorUI::RowOfControl(materialVariant), "materialVariant");
+        }
     };
 
     InspectorRegistry::Get().RegisterComponentInspector<Components::MeshRenderer>(std::move(fn));

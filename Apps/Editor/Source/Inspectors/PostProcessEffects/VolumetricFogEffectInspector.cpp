@@ -182,17 +182,17 @@ void BuildVolumetricFogEffectInspector(const InspectorContext& ctx)
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Intensity", effect->Intensity, w, e, n,
         undo, "Change Fog Intensity",
         [](Fog& u, float v) { u.Intensity = std::max(0.0f, v); },
-        1.0f, "Overall fog contribution");
+        1.0f, "Overall fog contribution", {}, 0.0f);
 
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Density", effect->Density, w, e, n,
         undo, "Change Fog Density",
         [](Fog& u, float v) { u.Density = std::max(0.0f, v); },
-        0.035f, "Participating media density");
+        0.035f, "Participating media density", {}, 0.0f);
 
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Max Distance", effect->MaxDistance, w, e, n,
         undo, "Change Fog Distance",
         [](Fog& u, float v) { u.MaxDistance = std::max(0.01f, v); },
-        260.0f, "Maximum fog ray distance");
+        260.0f, "Maximum fog ray distance", {}, 0.01f);
 
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Base Height", effect->BaseHeight, w, e, n,
         undo, "Change Fog Base Height",
@@ -202,12 +202,12 @@ void BuildVolumetricFogEffectInspector(const InspectorContext& ctx)
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Height Falloff", effect->HeightFalloff, w, e, n,
         undo, "Change Fog Height Falloff",
         [](Fog& u, float v) { u.HeightFalloff = std::max(0.01f, v); },
-        24.0f, "Exponential height falloff distance");
+        24.0f, "Exponential height falloff distance", {}, 0.01f);
 
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Sky Fade", effect->SkyFade, w, e, n,
         undo, "Change Fog Sky Fade",
         [](Fog& u, float v) { u.SkyFade = Math::Clamp01(v); },
-        0.5f, "Softness of the distant fog-to-sky transition above the horizon (0 = hard edge)");
+        0.5f, "Softness of the distant fog-to-sky transition above the horizon (0 = hard edge)", {}, 0.0f, 1.0f);
 
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Anisotropy", effect->Anisotropy, w, e, n,
         undo, "Change Fog Anisotropy",
@@ -225,7 +225,7 @@ void BuildVolumetricFogEffectInspector(const InspectorContext& ctx)
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Sun Intensity", effect->SunIntensityScale, w, e, n,
         undo, "Change Fog Sun Intensity",
         [](Fog& u, float v) { u.SunIntensityScale = std::max(0.0f, v); },
-        1.0f, "Multiplier applied to directional-light scattering.");
+        1.0f, "Multiplier applied to directional-light scattering.", {}, 0.0f);
 
     InspectorUI::InspectorFogColorRow<Fog, &Fog::Albedo>::Add(
         ctx.Parent, "Albedo", "Fog scattering albedo color", ctx, {0.82f, 0.78f, 0.72f}, "Change Fog Albedo");
@@ -267,44 +267,44 @@ void BuildVolumetricFogEffectInspector(const InspectorContext& ctx)
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Noise Scale", effect->NoiseScale, w, e, n,
         undo, "Change Fog Noise Scale",
         [](Fog& u, float v) { u.NoiseScale = std::max(0.01f, v); },
-        80.0f, "World scale of procedural fog noise");
+        80.0f, "World scale of procedural fog noise", {}, 0.01f);
 
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Noise Strength", effect->NoiseStrength, w, e, n,
         undo, "Change Fog Noise Strength",
         [](Fog& u, float v) { u.NoiseStrength = Math::Clamp01(v); },
-        0.28f, "Amount of noise modulation");
+        0.28f, "Amount of noise modulation", {}, 0.0f, 1.0f);
 
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Noise Contrast", effect->NoiseContrast, w, e, n,
         undo, "Change Fog Noise Contrast",
         [](Fog& u, float v) { u.NoiseContrast = std::max(0.01f, v); },
-        1.25f, "Contrast applied to procedural fog noise");
+        1.25f, "Contrast applied to procedural fog noise", {}, 0.01f);
 
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Noise R", effect->NoiseChannelWeights[0], w, e, n,
         undo, "Change Fog Noise R Weight",
         [](Fog& u, float v) { u.NoiseChannelWeights[0] = std::max(0.0f, v); },
-        1.0f, "Density noise atlas red channel weight");
+        1.0f, "Density noise atlas red channel weight", {}, 0.0f);
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Noise G", effect->NoiseChannelWeights[1], w, e, n,
         undo, "Change Fog Noise G Weight",
         [](Fog& u, float v) { u.NoiseChannelWeights[1] = std::max(0.0f, v); },
-        0.0f, "Density noise atlas green channel weight");
+        0.0f, "Density noise atlas green channel weight", {}, 0.0f);
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Noise B", effect->NoiseChannelWeights[2], w, e, n,
         undo, "Change Fog Noise B Weight",
         [](Fog& u, float v) { u.NoiseChannelWeights[2] = std::max(0.0f, v); },
-        0.0f, "Density noise atlas blue channel weight");
+        0.0f, "Density noise atlas blue channel weight", {}, 0.0f);
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Noise A", effect->NoiseChannelWeights[3], w, e, n,
         undo, "Change Fog Noise A Weight",
         [](Fog& u, float v) { u.NoiseChannelWeights[3] = std::max(0.0f, v); },
-        0.0f, "Density noise atlas alpha channel weight");
+        0.0f, "Density noise atlas alpha channel weight", {}, 0.0f);
 
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Density Threshold", effect->DensityThreshold, w, e, n,
         undo, "Change Fog Density Threshold",
         [](Fog& u, float v) { u.DensityThreshold = Math::Clamp01(v); },
-        0.0f, "Cuts low density values from generated 3D noise");
+        0.0f, "Cuts low density values from generated 3D noise", {}, 0.0f, 1.0f);
 
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Threshold Softness", effect->DensityThresholdSoftness, w, e, n,
         undo, "Change Fog Threshold Softness",
         [](Fog& u, float v) { u.DensityThresholdSoftness = std::max(0.0001f, v); },
-        0.15f, "Soft transition width for density threshold");
+        0.15f, "Soft transition width for density threshold", {}, 0.0001f);
 
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Velocity X", effect->NoiseVelocity[0], w, e, n,
         undo, "Change Fog Noise Velocity X",
@@ -340,7 +340,7 @@ void BuildVolumetricFogEffectInspector(const InspectorContext& ctx)
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Gradient Strength", effect->GradientStrength, w, e, n,
         undo, "Change Fog Gradient Strength",
         [](Fog& u, float v) { u.GradientStrength = Math::Clamp01(v); },
-        0.0f, "Blend from albedo toward the gradient tint");
+        0.0f, "Blend from albedo toward the gradient tint", {}, 0.0f, 1.0f);
 
     InspectorUI::InspectorFogColorRow<Fog, &Fog::GradientLowTint>::Add(
         ctx.Parent, "Gradient Low", "Gradient low tint", ctx, {1.0f, 1.0f, 1.0f}, "Change Fog Gradient Low");
@@ -359,7 +359,7 @@ void BuildVolumetricFogEffectInspector(const InspectorContext& ctx)
     AddComponentFloatRowWithDrag<Fog>(ctx.Parent, "Temporal Blend", effect->TemporalBlend, w, e, n,
         undo, "Change Fog Temporal Blend",
         [](Fog& u, float v) { u.TemporalBlend = std::clamp(v, 0.0f, 0.99f); },
-        0.92f, "Fog history blend factor");
+        0.92f, "Fog history blend factor", {}, 0.0f, 0.99f);
 
     addFogFloatSlider(ctx.Parent, "Jitter Scale", effect->JitterStrength, 0.0f, 1.0f, 0.0f, 0.45f,
         "Change Fog Jitter Scale",

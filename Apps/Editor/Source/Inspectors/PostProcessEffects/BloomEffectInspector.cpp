@@ -358,7 +358,7 @@ void RegisterBloomEffectInspector()
         AddComponentFloatRowWithDrag<Bloom>(ctx.Parent, "Intensity", effect->Intensity, w, e, n,
             undo, "Change Bloom Intensity",
             [](Bloom& u, float v) { u.Intensity = std::max(0.0f, v); },
-            1.0f, "Additive gain of filtered highlights; zero leaves only Diffusion and any depth veil.");
+            1.0f, "Additive gain of filtered highlights; zero leaves only Diffusion and any depth veil.", {}, 0.0f);
         AddBloomColorRow<&Bloom::Tint>(
             ctx.Parent, "Tint", "Scene-linear color tint applied to the highlight bloom pyramid",
             "Change Bloom Tint", ctx, *effect);

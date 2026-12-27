@@ -16,6 +16,7 @@
 #include "UI/UIManager.h"
 
 #include <cmath>
+#include <limits>
 #include <cstring>
 #include <vector>
 
@@ -207,16 +208,19 @@ class PhysicsBodyInspectorSection final : public UIElement
                     [this](float v) { OnMassChanging(v); },
                     [this](float v) { OnMassChanged(v); },
                     "Body mass in kilograms");
+        m_Mass->SetValueRange(0.0f, std::numeric_limits<float>::infinity());
 
         AddFloatRow("Linear Damping", body->linearDamping, m_LinearDamping,
                     [this](float v) { OnLinearDampingChanging(v); },
                     [this](float v) { OnLinearDampingChanged(v); },
                     "Linear velocity damping coefficient (0 = no drag)");
+        m_LinearDamping->SetValueRange(0.0f, std::numeric_limits<float>::infinity());
 
         AddFloatRow("Angular Damping", body->angularDamping, m_AngularDamping,
                     [this](float v) { OnAngularDampingChanging(v); },
                     [this](float v) { OnAngularDampingChanged(v); },
                     "Angular velocity damping coefficient (0 = no rotational drag)");
+        m_AngularDamping->SetValueRange(0.0f, std::numeric_limits<float>::infinity());
 
         AddFloatRow("Gravity Scale", body->gravityScale, m_GravityScale,
                     [this](float v) { OnGravityScaleChanging(v); },
@@ -243,11 +247,13 @@ class PhysicsBodyInspectorSection final : public UIElement
                     [this](float v) { OnFrictionChanging(v); },
                     [this](float v) { OnFrictionChanged(v); },
                     "Surface friction coefficient (0 = frictionless, 1 = high friction)");
+        m_Friction->SetValueRange(0.0f, std::numeric_limits<float>::infinity());
 
         AddFloatRow("Restitution", body->material.restitution, m_Restitution,
                     [this](float v) { OnRestitutionChanging(v); },
                     [this](float v) { OnRestitutionChanged(v); },
                     "Bounciness coefficient (0 = no bounce, 1 = fully elastic)");
+        m_Restitution->SetValueRange(0.0f, std::numeric_limits<float>::infinity());
 
         // Flags
         AddToggleRow("Allow Sleep", body->allowSleep, m_AllowSleep,

@@ -205,14 +205,14 @@ void BuildAudioEmitterInspector(const InspectorContext& context)
         "Change Audio Emitter Volume",
         [](Components::AudioEmitter& updated, float volume) { updated.volume = volume; },
         emitter->volume,
-        "Playback volume (0 = silent, 1 = full)", additionalEntities);
+        "Playback volume (0 = silent, 1 = full)", additionalEntities, 0.0f);
 
     InspectorDrag::AddComponentFloatRowWithDrag<Components::AudioEmitter>(
         context.Parent, "Pitch", emitter->pitch, world, entity, notifications, undo,
         "Change Audio Emitter Pitch",
         [](Components::AudioEmitter& updated, float pitch) { updated.pitch = pitch; },
         emitter->pitch,
-        "Playback pitch multiplier (1 = normal, 2 = one octave up)", additionalEntities);
+        "Playback pitch multiplier (1 = normal, 2 = one octave up)", additionalEntities, 0.01f);
 
     // Distance falloff (spatialized emitters only).
     auto* attenuationField = InspectorUI::AddEnumRow(

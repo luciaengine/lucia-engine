@@ -163,7 +163,7 @@ void RegisterPhysicsAdvancedInspectors()
                     u.wheelCount = static_cast<uint32>(std::clamp(v, 2, 8));
                     u.initialized = false;
                 },
-                4);
+                4)->SetRange(2, 8);
             AddComponentFloatRowWithDrag<Components::WheeledVehicle>(
                 ctx.Parent, "Wheel Radius", comp->wheelRadius, w, e, n, undo, "Change Wheel Radius",
                 [](Components::WheeledVehicle& u, float v)
@@ -171,7 +171,7 @@ void RegisterPhysicsAdvancedInspectors()
                     u.wheelRadius = std::max(0.05f, v);
                     u.initialized = false;
                 },
-                0.35f);
+                0.35f, nullptr, {}, 0.05f);
             AddComponentFloatRowWithDrag<Components::WheeledVehicle>(
                 ctx.Parent, "Max Torque", comp->maxTorque, w, e, n, undo, "Change Engine Max Torque",
                 [](Components::WheeledVehicle& u, float v)
@@ -179,7 +179,7 @@ void RegisterPhysicsAdvancedInspectors()
                     u.maxTorque = std::max(0.0f, v);
                     u.initialized = false;
                 },
-                550.0f);
+                550.0f, nullptr, {}, 0.0f);
             AddComponentFloatRowWithDrag<Components::WheeledVehicle>(
                 ctx.Parent, "Throttle", comp->throttle, w, e, n, undo, "Change Vehicle Throttle",
                 [](Components::WheeledVehicle& u, float v) { u.throttle = Math::Clamp01(v); }, 0.0f, "",
@@ -235,7 +235,7 @@ void RegisterPhysicsAdvancedInspectors()
                     u.width = std::max(0.1f, v);
                     u.initialized = false;
                 },
-                2.0f);
+                2.0f, nullptr, {}, 0.1f);
             AddComponentFloatRowWithDrag<Components::ClothSurface>(
                 ctx.Parent, "Height (m)", comp->height, w, e, n, undo, "Change Cloth Height",
                 [](Components::ClothSurface& u, float v)
@@ -243,7 +243,7 @@ void RegisterPhysicsAdvancedInspectors()
                     u.height = std::max(0.1f, v);
                     u.initialized = false;
                 },
-                2.0f);
+                2.0f, nullptr, {}, 0.1f);
             AddComponentFloatRowWithDrag<Components::ClothSurface>(
                 ctx.Parent, "Damping", comp->damping, w, e, n, undo, "Change Cloth Damping",
                 [](Components::ClothSurface& u, float v) { u.damping = Math::Clamp01(v); }, 0.02f, "", {},
@@ -282,7 +282,7 @@ void RegisterPhysicsAdvancedInspectors()
                     u.partMass = std::max(0.5f, v);
                     u.initialized = false;
                 },
-                15.0f);
+                15.0f, nullptr, {}, 0.5f);
             AddComponentFloatRowWithDrag<Components::PhysicsRagdoll>(
                 ctx.Parent, "Torso Height (m)", comp->torsoHeight, w, e, n, undo,
                 "Change Ragdoll Torso Height",
@@ -291,7 +291,7 @@ void RegisterPhysicsAdvancedInspectors()
                     u.torsoHeight = std::max(0.2f, v);
                     u.initialized = false;
                 },
-                0.7f);
+                0.7f, nullptr, {}, 0.2f);
             AddComponentFloatRowWithDrag<Components::PhysicsRagdoll>(
                 ctx.Parent, "Kinematic Drive", comp->kinematicDriveBlend, w, e, n, undo,
                 "Change Ragdoll Kinematic Blend",

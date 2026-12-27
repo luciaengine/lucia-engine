@@ -78,7 +78,7 @@ void RegisterScreenSpaceReflectionsEffectInspector()
             AddComponentIntRowWithDrag<SSSR>(
                 ctx.Parent, "Max Steps", effect->MaxSteps, w, e, n, undo, "Change SSSR Max Steps",
                 [](SSSR& s, int v) { s.MaxSteps = std::clamp(v, SSSR::kMinSteps, SSSR::kMaxSteps); },
-                48, "Hierarchical traversal budget per reflected pixel.");
+                48, "Hierarchical traversal budget per reflected pixel.")->SetRange(SSSR::kMinSteps, SSSR::kMaxSteps);
 
             auto* qualityField =
                 InspectorUI::AddEnumRow(ctx.Parent, "Sample Quality", kSampleQualities, effect->SampleQuality,

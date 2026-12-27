@@ -94,7 +94,7 @@ void RegisterTrail3DInspector()
                 ctx.Parent, "Max Points", static_cast<int>(trail->MaxPoints), w, e, n, undo,
                 "Change Trail3D Max Points",
                 [](Trail& t, int v) { t.MaxPoints = static_cast<uint32>(std::clamp(v, 2, 512)); },
-                64, "Maximum number of recorded samples kept in the trail buffer (2..512).");
+                64, "Maximum number of recorded samples kept in the trail buffer (2..512).")->SetRange(2, 512);
 
             AddComponentFloatRowWithDrag<Trail>(
                 ctx.Parent, "Min Section Length", trail->MinSectionLength, w, e, n, undo,

@@ -31,6 +31,7 @@
 #include "PhysicsECS/Components/PhysicsCollider.h"
 
 #include <algorithm>
+#include <limits>
 #include <array>
 #include <filesystem>
 #include <fstream>
@@ -151,7 +152,7 @@ void RegisterGaussianSplatRendererInspector()
                             [v](SplatComp& u)
                             { u.ProceduralSplatCount = static_cast<uint32>(std::clamp(v, 1024, 6000000)); });
                     },
-                    3000000, "Number of procedurally generated GPU Gaussian splats.");
+                    3000000, "Number of procedurally generated GPU Gaussian splats.")->SetRange(1024, 6000000);
 
                 AddIntRowWithDrag(
                     ctx.Parent, "Procedural Seed", static_cast<int>(comp->ProceduralSeed), [](int) {},
@@ -161,7 +162,7 @@ void RegisterGaussianSplatRendererInspector()
                             w, e, n,
                             [v](SplatComp& u) { u.ProceduralSeed = static_cast<uint32>(std::max(v, 0)); });
                     },
-                    1337, "Deterministic random seed for procedural splat generation.");
+                    1337, "Deterministic random seed for procedural splat generation.")->SetRange(0, std::numeric_limits<int>::max());
             }
 
             if (auto* modField = InspectorUI::AddTextRow(
@@ -301,7 +302,7 @@ void RegisterGaussianSplatRendererInspector()
                         w, e, n,
                         [v](SplatComp& u) { u.MaxShDegree = static_cast<uint32>(std::clamp(v, 0, 3)); });
                 },
-                3, "Maximum spherical harmonics band evaluated per splat (0..3).");
+                3, "Maximum spherical harmonics band evaluated per splat (0..3).")->SetRange(0, 3);
 
             if (comp->SourceMode == Components::GaussianSplatSourceMode::Procedural)
             {
@@ -989,7 +990,7 @@ void RegisterPhysicsPolishInspectors()
                             u.Dirty = true;
                         });
                 },
-                8);
+                8)->SetRange(1, 32);
             AddFloatRowWithDrag(
                 ctx.Parent, "Concavity", comp->Concavity, [](float) {},
                 [w, e, n](float v)

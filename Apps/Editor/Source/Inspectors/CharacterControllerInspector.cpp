@@ -13,6 +13,7 @@
 
 #include "UI/UIManager.h"
 
+#include <limits>
 #include <cmath>
 #include <cstring>
 #include <utility>
@@ -152,6 +153,7 @@ class CharacterControllerInspectorSection final : public UIElement
                 "0 = Kinematic (slides/steps; not in the physics broadphase, so raycasts miss). 1 = Dynamic (rigid body, hittable, can be pushed).");
             UIElement* field = InspectorPhysicsUI::AddFieldContainer(row);
             m_Motor = InspectorPhysicsUI::AddInt(field, static_cast<int>(c->motor));
+            m_Motor->SetRange(0, 1);
             m_Motor->SetOnValueChanging([this](int v) { OnMotorChanging(v); });
             m_Motor->SetOnValueChanged([this](int v) { OnMotorChanged(v); });
             InspectorPhysicsUI::CancelEditOnEscape(*m_Motor, m_Undo, m_ActiveEdit);
@@ -159,16 +161,22 @@ class CharacterControllerInspectorSection final : public UIElement
 
         AddFloatRow("Radius", c->radius, m_Radius, [this](float v) { OnRadiusChanging(v); },
                     [this](float v) { OnRadiusChanged(v); }, "Capsule radius in meters");
+        m_Radius->SetValueRange(InspectorPhysicsUI::kMinShapeDimension, std::numeric_limits<float>::infinity());
         AddFloatRow("Height", c->height, m_Height, [this](float v) { OnHeightChanging(v); },
                     [this](float v) { OnHeightChanged(v); }, "Total capsule height including caps");
+        m_Height->SetValueRange(InspectorPhysicsUI::kMinShapeDimension, std::numeric_limits<float>::infinity());
         AddFloatRow("Max Slope", c->maxSlopeAngleDegrees, m_MaxSlope, [this](float v) { OnMaxSlopeChanging(v); },
                     [this](float v) { OnMaxSlopeChanged(v); }, "Steepest walkable slope in degrees");
+        m_MaxSlope->SetValueRange(0.0f, std::numeric_limits<float>::infinity());
         AddFloatRow("Step Height", c->maxStepHeight, m_MaxStep, [this](float v) { OnMaxStepChanging(v); },
                     [this](float v) { OnMaxStepChanged(v); }, "Maximum step-up height in meters");
+        m_MaxStep->SetValueRange(0.0f, std::numeric_limits<float>::infinity());
         AddFloatRow("Skin Width", c->skinWidth, m_Skin, [this](float v) { OnSkinChanging(v); },
                     [this](float v) { OnSkinChanged(v); }, "Kinematic contact padding");
+        m_Skin->SetValueRange(0.0f, std::numeric_limits<float>::infinity());
         AddFloatRow("Mass", c->mass, m_Mass, [this](float v) { OnMassChanging(v); },
                     [this](float v) { OnMassChanged(v); }, "Used by Dynamic motor");
+        m_Mass->SetValueRange(0.001f, std::numeric_limits<float>::infinity());
         AddFloatRow("Gravity Scale", c->gravityScale, m_GravityScale, [this](float v) { OnGravityChanging(v); },
                     [this](float v) { OnGravityChanged(v); }, "Gravity multiplier (1 = world gravity)");
 

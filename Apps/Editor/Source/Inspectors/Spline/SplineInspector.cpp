@@ -1009,7 +1009,7 @@ void RegisterSplineInspectors()
                     u.DefaultRadius = std::max(0.1f, v);
                 },
                 comp->DefaultRadius,
-                "Width/radius for newly added control points");
+                "Width/radius for newly added control points", {}, 0.1f);
         });
 }
 

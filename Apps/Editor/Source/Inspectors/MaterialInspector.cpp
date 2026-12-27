@@ -1828,7 +1828,7 @@ void BuildMaterialInspectorUI(UIElement* root, MaterialAsset* mat, OpenColorPick
                     },
                     std::numeric_limits<float>::quiet_NaN(),
                     "Brightness of the emission in nits; it multiplies the emissive color and map. 0 emits "
-                    "nothing; 203 is reference white.");
+                    "nothing; 203 is reference white.", 0.0f);
             }
             else if (std::holds_alternative<float>(val))
             {

@@ -8,6 +8,8 @@
 #include "Inspectors/InspectorDragHelpers.h"
 
 #include "Components/Rendering/Particles.h"
+#include "Components/Weather/WeatherManager.h"
+#include "Components/World/GranularEmitter.h"
 #include "Core/Application.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
@@ -15,6 +17,7 @@
 #include "ECS/World.h"
 #include "Input/KeyCodes.h"
 #include "UI/Controls/DoubleField.h"
+#include "UI/Controls/IntField.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/TextField.h"
 #include "UI/UIElement.h"
@@ -152,4 +155,54 @@ TEST_F(InspectorDoubleRowTest, ALabelDragMovesTheExactDoubleByThePointerMovement
 
     InspectorDrag::FinalizeAndClearLabelDragState();
     EXPECT_EQ(StoredSeekTime(), kExpectedSeekTime);
+}
+
+TEST_F(InspectorDoubleRowTest, WeatherClockAndDayUseTheirDeclaredLimits)
+{
+    entity = world.Create(Components::WeatherManager{}).GetHandle();
+    InspectorContext context{};
+    context.Parent = &parent;
+    context.World = &world;
+    context.Entity = entity;
+    context.Undo = &undo;
+    ASSERT_TRUE(RenderDefaultComponentInspector(context, ECS::GetComponentTypeId<Components::WeatherManager>()));
+    auto* clock = FindFirst<DoubleField>(parent);
+    ASSERT_NE(clock, nullptr);
+    EXPECT_EQ(clock->ClampToValueRange(-1.0), 0.0);
+    EXPECT_EQ(clock->ClampToValueRange(25.0), 24.0);
+    auto* day = FindFirst<IntField>(parent);
+    ASSERT_NE(day, nullptr);
+    day->SetValue(-5);
+    EXPECT_EQ(day->GetValue(), 1);
+    day->SetValue(400);
+    EXPECT_EQ(day->GetValue(), 365);
+}
+
+TEST_F(InspectorDoubleRowTest, UnsignedCountClampsNegativeTextAndAcceptsHex)
+{
+    entity = world.Create(Components::GranularEmitter{}).GetHandle();
+    InspectorContext context{};
+    context.Parent = &parent;
+    context.World = &world;
+    context.Entity = entity;
+    context.Undo = &undo;
+    ASSERT_TRUE(RenderDefaultComponentInspector(context, ECS::GetComponentTypeId<Components::GranularEmitter>()));
+    auto* count = FindFirst<TextField>(parent);
+    ASSERT_NE(count, nullptr);
+    auto* input = FindFirst<TextInput>(*count);
+    ASSERT_NE(input, nullptr);
+    const auto type = [&](std::string_view text) {
+        count->OnFocusChanged(true);
+        input->OnKey(Input::kKeyCode_A, Input::kModControl, nullptr);
+        for (char c : text)
+            input->OnChar(static_cast<unsigned int>(c));
+        count->OnFocusChanged(false);
+    };
+    type("-1");
+    EXPECT_EQ(world.GetComponent<Components::GranularEmitter>(entity)->MaxGrains, 16u);
+    EXPECT_EQ(count->GetValue(), "16");
+    type("0x100");
+    EXPECT_EQ(world.GetComponent<Components::GranularEmitter>(entity)->MaxGrains, 256u);
+    type("99999");
+    EXPECT_EQ(world.GetComponent<Components::GranularEmitter>(entity)->MaxGrains, 16384u);
 }

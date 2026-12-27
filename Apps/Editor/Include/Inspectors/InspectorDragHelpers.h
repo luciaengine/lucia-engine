@@ -955,6 +955,10 @@ inline RealField* AddFloatRowWithDrag(UIElement* parent, const std::string& labe
     Label* label = InspectorUI::AddLabel(row, labelText, tooltip);
     UIElement* fieldContainer = InspectorUI::AddFieldContainer(row);
     RealField* field = InspectorUI::AddFloat<RealField>(fieldContainer, initial);
+    // Constrain the editor's own preview, commit and scrub before notifying listeners.
+    // Label drags and resets use the same bounds below.
+    if (std::isfinite(minValue) || std::isfinite(maxValue))
+        field->SetValueRange(minValue, maxValue);
     // Copy before forwarding: SetupLabelDragFloat needs its own live copies.
     // std::forward would move the lambdas into the field, leaving the originals in a
     // moved-from state (e.g. null shared_ptr captures) for the drag callbacks.

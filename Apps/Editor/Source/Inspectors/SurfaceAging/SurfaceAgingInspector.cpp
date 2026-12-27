@@ -14,6 +14,7 @@
 #include "SurfaceAging/SurfaceAgingPresets.h"
 #include "UI/Controls/Button.h"
 
+#include <limits>
 #include <algorithm>
 #include <string>
 
@@ -224,7 +225,7 @@ void RegisterSurfaceAgingInspector()
             AddComponentIntRowWithDrag<AgingComponent>(ctx.Parent, "Seed", static_cast<int>(aging->Seed),
                 w, e, n, undo, "Change Surface Aging Seed",
                 [](AgingComponent& u, int v) { u.Seed = static_cast<uint32>(std::max(0, v)); },
-                1337, "Deterministic random seed for noise, 3D peels, moss tufts, and micro-scatter.");
+                1337, "Deterministic random seed for noise, 3D peels, moss tufts, and micro-scatter.")->SetRange(0, std::numeric_limits<int>::max());
 
             const auto stats = ::GameEngine::SurfaceAging::GetEntityAgingStats(*w, e);
             const auto* brushMask = w->GetComponent<SurfaceAgingBrushMask>(e);
@@ -349,7 +350,7 @@ void RegisterSurfaceAgingInspector()
                 [](AgingComponent& u, float v) { u.Height.MaxHeight = v; }, 1.0f);
             AddComponentFloatRowWithDrag<AgingComponent>(ctx.Parent, "Falloff", aging->Height.Falloff,
                 w, e, n, undo, "Change Height Falloff",
-                [](AgingComponent& u, float v) { u.Height.Falloff = std::max(0.001f, v); }, 0.15f);
+                [](AgingComponent& u, float v) { u.Height.Falloff = std::max(0.001f, v); }, 0.15f, nullptr, {}, 0.001f);
             AddComponentFloatRowWithDrag<AgingComponent>(ctx.Parent, "Noise Breakup", aging->Height.NoiseBreakup,
                 w, e, n, undo, "Change Height Noise",
                 [](AgingComponent& u, float v) { u.Height.NoiseBreakup = Math::Clamp01(v); },
@@ -556,13 +557,13 @@ void RegisterSurfaceAgingInspector()
                 [](AgingComponent& u, float v) { u.DecayingPaint.PeelLiftMeters = std::clamp(v, 0.001f, 0.15f); }, 0.014f, nullptr, {}, 0.001f, 0.15f);
             AddComponentIntRowWithDrag<AgingComponent>(ctx.Parent, "Max 3D Flakes", static_cast<int>(aging->DecayingPaint.PeelMaxFlakes),
                 w, e, n, undo, "Change Max 3D Flakes",
-                [](AgingComponent& u, int v) { u.DecayingPaint.PeelMaxFlakes = static_cast<uint32>(std::clamp(v, 0, 2000)); }, 240);
+                [](AgingComponent& u, int v) { u.DecayingPaint.PeelMaxFlakes = static_cast<uint32>(std::clamp(v, 0, 2000)); }, 240)->SetRange(0, 2000);
             AddComponentFloatRowWithDrag<AgingComponent>(ctx.Parent, "Fade Start (m)", aging->DecayingPaint.PeelFadeStartMeters,
                 w, e, n, undo, "Change Peel Fade Start",
-                [](AgingComponent& u, float v) { u.DecayingPaint.PeelFadeStartMeters = std::clamp(v, 1.0f, 200.0f); }, 18.0f);
+                [](AgingComponent& u, float v) { u.DecayingPaint.PeelFadeStartMeters = std::clamp(v, 1.0f, 200.0f); }, 18.0f, nullptr, {}, 1.0f, 200.0f);
             AddComponentFloatRowWithDrag<AgingComponent>(ctx.Parent, "Fade End (m)", aging->DecayingPaint.PeelFadeEndMeters,
                 w, e, n, undo, "Change Peel Fade End",
-                [](AgingComponent& u, float v) { u.DecayingPaint.PeelFadeEndMeters = std::clamp(v, 2.0f, 400.0f); }, 35.0f);
+                [](AgingComponent& u, float v) { u.DecayingPaint.PeelFadeEndMeters = std::clamp(v, 2.0f, 400.0f); }, 35.0f, nullptr, {}, 2.0f, 400.0f);
 
             // --- Layer 6: Procedural Moss ---
             InspectorUI::AddTextBlock(ctx.Parent, "6. Procedural Moss", "inspector-section-subheader");
@@ -614,7 +615,7 @@ void RegisterSurfaceAgingInspector()
                 [](AgingComponent& u, float v) { u.Moss.TuftScale = std::clamp(v, 0.01f, 1.0f); }, 0.12f, nullptr, {}, 0.01f, 1.0f);
             AddComponentIntRowWithDrag<AgingComponent>(ctx.Parent, "Max Tufts", static_cast<int>(aging->Moss.MaxTufts),
                 w, e, n, undo, "Change Max Moss Tufts",
-                [](AgingComponent& u, int v) { u.Moss.MaxTufts = static_cast<uint32>(std::clamp(v, 0, 1000)); }, 160);
+                [](AgingComponent& u, int v) { u.Moss.MaxTufts = static_cast<uint32>(std::clamp(v, 0, 1000)); }, 160)->SetRange(0, 1000);
 
             // --- Layer 7: Automated Micro-Scatter ---
             InspectorUI::AddTextBlock(ctx.Parent, "7. Automated Micro-Scatter", "inspector-section-subheader");
@@ -675,13 +676,13 @@ void RegisterSurfaceAgingInspector()
                 [](AgingComponent& u, float v) { u.MicroScatter.MaxSlopeDeg = std::clamp(v, 0.0f, 180.0f); }, 52.0f, nullptr, {}, 0.0f, 180.0f);
             AddComponentIntRowWithDrag<AgingComponent>(ctx.Parent, "Max Instances", static_cast<int>(aging->MicroScatter.MaxInstances),
                 w, e, n, undo, "Change Micro-Scatter Max Instances",
-                [](AgingComponent& u, int v) { u.MicroScatter.MaxInstances = static_cast<uint32>(std::clamp(v, 0, 2000)); }, 220);
+                [](AgingComponent& u, int v) { u.MicroScatter.MaxInstances = static_cast<uint32>(std::clamp(v, 0, 2000)); }, 220)->SetRange(0, 2000);
             AddComponentFloatRowWithDrag<AgingComponent>(ctx.Parent, "LOD Fade Start (m)", aging->MicroScatter.LodFadeStartMeters,
                 w, e, n, undo, "Change Scatter Fade Start",
-                [](AgingComponent& u, float v) { u.MicroScatter.LodFadeStartMeters = std::clamp(v, 1.0f, 200.0f); }, 14.0f);
+                [](AgingComponent& u, float v) { u.MicroScatter.LodFadeStartMeters = std::clamp(v, 1.0f, 200.0f); }, 14.0f, nullptr, {}, 1.0f, 200.0f);
             AddComponentFloatRowWithDrag<AgingComponent>(ctx.Parent, "Cull Distance (m)", aging->MicroScatter.CullDistanceMeters,
                 w, e, n, undo, "Change Scatter Cull Distance",
-                [](AgingComponent& u, float v) { u.MicroScatter.CullDistanceMeters = std::clamp(v, 2.0f, 400.0f); }, 30.0f);
+                [](AgingComponent& u, float v) { u.MicroScatter.CullDistanceMeters = std::clamp(v, 2.0f, 400.0f); }, 30.0f, nullptr, {}, 2.0f, 400.0f);
         });
 }
 

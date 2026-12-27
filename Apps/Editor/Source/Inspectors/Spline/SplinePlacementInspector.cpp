@@ -18,6 +18,7 @@
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 
+#include <limits>
 #include <algorithm>
 #include <array>
 #include <string>
@@ -239,7 +240,7 @@ void BuildSplinePlacementInspector(const InspectorContext& context)
         0,
         "Changes which Straight mesh each tile uses and every jitter below. The same "
         "seed gives the same layout on every rebuild",
-        extras);
+        extras)->SetRange(0, std::numeric_limits<int>::max());
 
     AddComponentFloatRowWithDrag<SplinePlacement>(
         context.Parent, "Seam Shear Max", comp->SeamShearMaxDegrees, world, entity, notifications, undo,

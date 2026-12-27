@@ -377,12 +377,12 @@ void RegisterHeightFogEffectInspector()
             AddComponentFloatRowWithDrag<HF>(ctx.Parent, "Phase Weight 0", effect->PhaseWeight0, w, e, n,
                 undo, "Change Height Fog Phase Weight 0",
                 [](HF& u, float v) { u.PhaseWeight0 = std::max(v, 0.0f); u.Preset = HeightFogPreset::Custom; },
-                0.01f, "Primary HG lobe weight.");
+                0.01f, "Primary HG lobe weight.", {}, 0.0f);
 
             AddComponentFloatRowWithDrag<HF>(ctx.Parent, "Phase Weight 1", effect->PhaseWeight1, w, e, n,
                 undo, "Change Height Fog Phase Weight 1",
                 [](HF& u, float v) { u.PhaseWeight1 = std::max(v, 0.0f); u.Preset = HeightFogPreset::Custom; },
-                0.01f, "Secondary multi-lobe weight.");
+                0.01f, "Secondary multi-lobe weight.", {}, 0.0f);
         }
 
         InspectorUI::AddTextBlock(ctx.Parent, "Noise", "inspector-section-subheader");
@@ -397,17 +397,17 @@ void RegisterHeightFogEffectInspector()
         AddComponentFloatRowWithDrag<HF>(ctx.Parent, "Noise Scale", effect->NoiseScale, w, e, n,
             undo, "Change Height Fog Noise Scale",
             [](HF& u, float v) { u.NoiseScale = std::max(v, 0.01f); u.Preset = HeightFogPreset::Custom; },
-            1.0f, "World scale of procedural fog noise.");
+            1.0f, "World scale of procedural fog noise.", {}, 0.01f);
 
         AddComponentFloatRowWithDrag<HF>(ctx.Parent, "Noise Strength", effect->NoiseStrength, w, e, n,
             undo, "Change Height Fog Noise Strength",
             [](HF& u, float v) { u.NoiseStrength = Math::Clamp01(v); u.Preset = HeightFogPreset::Custom; },
-            0.01f, "Amount of noise modulation.");
+            0.01f, "Amount of noise modulation.", {}, 0.0f, 1.0f);
 
         AddComponentFloatRowWithDrag<HF>(ctx.Parent, "Noise Contrast", effect->NoiseContrast, w, e, n,
             undo, "Change Height Fog Noise Contrast",
             [](HF& u, float v) { u.NoiseContrast = std::max(v, 0.05f); u.Preset = HeightFogPreset::Custom; },
-            0.05f, "Contrast of the noise pattern.");
+            0.05f, "Contrast of the noise pattern.", {}, 0.05f);
 
         AddComponentFloatRowWithDrag<HF>(ctx.Parent, "Noise Min", effect->NoiseMin, w, e, n,
             undo, "Change Height Fog Noise Min",

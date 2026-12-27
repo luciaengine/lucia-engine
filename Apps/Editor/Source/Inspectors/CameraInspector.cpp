@@ -21,6 +21,7 @@
 #include "UI/UIManager.h"
 #include "UI/ExposureMeterText.h"
 
+#include <limits>
 #include <algorithm>
 #include <cstdint>
 #include <memory>
@@ -376,11 +377,11 @@ void RegisterCameraInspector()
                 AddComponentIntRowWithDrag<Components::Camera>(ctx.Parent, "Reference Width", static_cast<int>(cam->PixelPerfectReferenceWidth), w, e, n, undo,
                     "Change Camera Reference Width",
                     [](Components::Camera& u, int v) { u.PixelPerfectReferenceWidth = static_cast<uint32>(std::max(1, v)); },
-                    static_cast<int>(cam->PixelPerfectReferenceWidth), "Reference render width the integer upscale is fit against", extras);
+                    static_cast<int>(cam->PixelPerfectReferenceWidth), "Reference render width the integer upscale is fit against", extras)->SetRange(1, std::numeric_limits<int>::max());
                 AddComponentIntRowWithDrag<Components::Camera>(ctx.Parent, "Reference Height", static_cast<int>(cam->PixelPerfectReferenceHeight), w, e, n, undo,
                     "Change Camera Reference Height",
                     [](Components::Camera& u, int v) { u.PixelPerfectReferenceHeight = static_cast<uint32>(std::max(1, v)); },
-                    static_cast<int>(cam->PixelPerfectReferenceHeight), "Reference render height the integer upscale is fit against", extras);
+                    static_cast<int>(cam->PixelPerfectReferenceHeight), "Reference render height the integer upscale is fit against", extras)->SetRange(1, std::numeric_limits<int>::max());
                 AddToggleRow(ctx.Parent, "Pixel Snap", cam->PixelPerfectPixelSnap,
                     [commitBool](bool v) {
                         commitBool("Change Camera Pixel Snap", v,
@@ -399,17 +400,17 @@ void RegisterCameraInspector()
                 AddComponentFloatRowWithDrag<Components::Camera>(ctx.Parent, "Orthographic Size", cam->OrthographicSize, w, e, n, undo,
                     "Change Camera Orthographic Size",
                     [](Components::Camera& u, float v) { u.OrthographicSize = std::max(0.0001f, v); },
-                    cam->OrthographicSize, "Vertical world-space extent of the orthographic view volume", extras);
+                    cam->OrthographicSize, "Vertical world-space extent of the orthographic view volume", extras, 0.0001f);
             }
         }
         AddComponentFloatRowWithDrag<Components::Camera>(ctx.Parent, "Near Clip (m)", cam->NearZ, w, e, n, undo,
             "Change Camera Near Clip",
             [](Components::Camera& u, float v) { u.NearZ = std::max(0.0001f, v); },
-            cam->NearZ, "Near clipping plane distance", extras);
+            cam->NearZ, "Near clipping plane distance", extras, 0.0001f);
         AddComponentFloatRowWithDrag<Components::Camera>(ctx.Parent, "Far Clip (m)", cam->FarZ, w, e, n, undo,
             "Change Camera Far Clip",
             [](Components::Camera& u, float v) { u.FarZ = std::max(1.0f, v); },
-            cam->FarZ, "Far clipping plane distance", extras);
+            cam->FarZ, "Far clipping plane distance", extras, 1.0f);
 
         {
             static const std::vector<Dropdown::Option> kAspectOptions = {
@@ -670,7 +671,7 @@ void RegisterCameraInspector()
             "Per-camera render scale override. 0 = inherit the engine default (including Dynamic "
             "resolution). An explicit 0.25-2.0 pins this camera to a fixed scale; above 1.0 "
             "supersamples (SSAA). Works with every anti-aliasing mode. With MSAA, a scale above "
-            "1.0 uses much more GPU memory.", extras);
+            "1.0 uses much more GPU memory.", extras, 0.0f, 2.0f);
         AddComponentRenderLayersRow<Components::Camera>(
             ctx.Parent, "Volume Layers", &Components::Camera::VolumeLayers, w, e, n, undo,
             "Change Camera Volume Layers",
@@ -724,7 +725,7 @@ void RegisterCameraInspector()
             AddComponentFloatRowWithDrag<Components::Camera>(ctx.Parent, "Exposure", cam->Exposure, w, e, n,
                 undo, "Change Exposure",
                 [](Components::Camera& u, float v) { u.Exposure = std::max(0.01f, v); },
-                1.0f, "Fixed mode: linear multiplier applied before tonemapping (1 = identity).", extras);
+                1.0f, "Fixed mode: linear multiplier applied before tonemapping (1 = identity).", extras, 0.01f);
         }
         else if (cam->ExposureControl == Components::ExposureMode::Manual)
         {
@@ -739,11 +740,11 @@ void RegisterCameraInspector()
             AddComponentFloatRowWithDrag<Components::Camera>(ctx.Parent, "Shutter (s)", cam->ShutterTime, w, e, n,
                 undo, "Change Shutter Time",
                 [](Components::Camera& u, float v) { u.ShutterTime = std::max(1.0e-5f, v); },
-                0.01f, "Physical mode: shutter time in seconds. Longer = brighter. Sunny-16 uses 1/100 s = 0.01.", extras);
+                0.01f, "Physical mode: shutter time in seconds. Longer = brighter. Sunny-16 uses 1/100 s = 0.01.", extras, 1.0e-5f);
             AddComponentFloatRowWithDrag<Components::Camera>(ctx.Parent, "ISO", cam->Iso, w, e, n,
                 undo, "Change ISO",
                 [](Components::Camera& u, float v) { u.Iso = std::max(1.0f, v); },
-                100.0f, "Physical mode: sensor sensitivity. Higher = brighter. Sunny-16 uses ISO 100.", extras);
+                100.0f, "Physical mode: sensor sensitivity. Higher = brighter. Sunny-16 uses ISO 100.", extras, 1.0f);
         }
         else if (cam->ExposureControl == Components::ExposureMode::Auto)
         {
@@ -760,11 +761,11 @@ void RegisterCameraInspector()
             AddComponentFloatRowWithDrag<Components::Camera>(ctx.Parent, "Auto Speed Up", cam->AutoExposureSpeedUp, w, e, n,
                 undo, "Change Auto Speed Up",
                 [](Components::Camera& u, float v) { u.AutoExposureSpeedUp = std::max(0.0f, v); },
-                1.0f, "Auto mode: rate the exposure RISES (the scene darkened, image brightens). Higher = faster.", extras);
+                1.0f, "Auto mode: rate the exposure RISES (the scene darkened, image brightens). Higher = faster.", extras, 0.0f);
             AddComponentFloatRowWithDrag<Components::Camera>(ctx.Parent, "Auto Speed Down", cam->AutoExposureSpeedDown, w, e, n,
                 undo, "Change Auto Speed Down",
                 [](Components::Camera& u, float v) { u.AutoExposureSpeedDown = std::max(0.0f, v); },
-                3.0f, "Auto mode: rate the exposure FALLS (the scene brightened, image darkens). Higher = faster.", extras);
+                3.0f, "Auto mode: rate the exposure FALLS (the scene brightened, image darkens). Higher = faster.", extras, 0.0f);
             AddExposureCompensationCurveRow(ctx);
         }
 

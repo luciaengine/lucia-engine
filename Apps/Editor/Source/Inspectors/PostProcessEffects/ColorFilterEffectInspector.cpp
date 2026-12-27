@@ -190,7 +190,7 @@ void RegisterColorFilterEffectInspector()
         AddComponentFloatRowWithDrag<CF>(ctx.Parent, "Intensity", effect->Intensity, w, e, n,
             undo, "Change ColorFilter Intensity",
             [](CF& u, float v) { u.Intensity = Math::Clamp01(v); },
-            1.0f, "Blend amount: 0 = pass-through, 1 = full tint");
+            1.0f, "Blend amount: 0 = pass-through, 1 = full tint", {}, 0.0f, 1.0f);
     };
 
     InspectorRegistry::Get().RegisterComponentInspector<CF>(std::move(fn));

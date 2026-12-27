@@ -126,6 +126,19 @@ TEST_F(InspectorLabelRowTest, ALabeledFieldShowsItsLabelAndAnUnlabeledOneItsWord
     EXPECT_NE(FindRow(parent, "Bounce Intensity"), nullptr);
 }
 
+TEST_F(InspectorLabelRowTest, ProbeDistancesAndIntensityStopAtZeroButOriginOffsetsRemainSigned)
+{
+    ASSERT_NO_FATAL_FAILURE(Render(Components::ReflectionProbe{}));
+    for (const std::string name : {"Blend Distance", "Intensity", "Max Distance", "Origin Offset X"})
+    {
+        auto* row = FindRow(parent, name);
+        ASSERT_NE(row, nullptr) << name;
+        auto* number = FindFirst<FloatField>(*row);
+        ASSERT_NE(number, nullptr) << name;
+        EXPECT_FLOAT_EQ(number->ClampToValueRange(-2.0f), name == "Origin Offset X" ? -2.0f : 0.0f) << name;
+    }
+}
+
 TEST_F(InspectorLabelRowTest, ALabeledEnumeratorShowsItsLabel)
 {
     Components::ReflectionProbe probe{};
