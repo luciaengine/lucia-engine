@@ -172,10 +172,6 @@ PlayerApplication::PlayerApplication(const ApplicationConfig& config, const Game
     : Application(config)
     , m_GameConfig(gameConfig)
     , m_TickManagedSystems(tickManagedSystems)
-    , m_RuntimeHdrRequestedMode(gameConfig.hdrMode != Rendering::HdrOutputMode::Off
-                                    ? gameConfig.hdrMode
-                                    : Rendering::HdrOutputMode::Auto)
-    , m_RuntimeHdrBitDepth(gameConfig.hdrSwapchainBitDepth)
     , m_AllowRuntimeHdrToggle(allowRuntimeHdrToggle)
     , m_QuitAfterFrames(quitAfterFrames)
     , m_StartUnfocused(startUnfocused)
@@ -470,9 +466,7 @@ bool PlayerApplication::Initialize()
 
     if (m_AllowRuntimeHdrToggle)
     {
-        Logger::Log::Info("Player: Runtime HDR toggle enabled (F10 toggles SDR/HDR, restore mode={} bitDepth={})",
-                          Rendering::HdrOutputModeToString(m_RuntimeHdrRequestedMode),
-                          m_RuntimeHdrBitDepth == Rendering::HdrSwapchainBitDepth::Float16 ? 16 : 10);
+        Logger::Log::Info("Player: Runtime HDR toggle enabled (F10 toggles SDR/HDR)");
     }
 
     // Register built-in primitive meshes/materials (must happen after editor source
@@ -620,7 +614,7 @@ void PlayerApplication::PollRuntimeDisplayControls()
         return;
 
     if (input->WasKeyPressed(Input::kKeyCode_F10))
-        (void)ToggleRuntimeHdrOutput();
+        m_Host->ToggleHdrOutput();
 }
 
 // The game's pointer lock request, applied in the frame it was made. The window
@@ -639,56 +633,6 @@ void PlayerApplication::ApplyPointerLock()
         window->LockCursor(Platform::Window::LockedCursorMotion::Raw);
     Input::IRawInputSink& sink = *input;
     sink.OnPointerLock(window->IsCursorLocked() && window->IsFocused());
-}
-
-bool PlayerApplication::ToggleRuntimeHdrOutput()
-{
-    Engine::Renderer::RenderDeviceContext* renderCtx = m_Host->GetRenderDeviceContext();
-    if (!renderCtx)
-        return false;
-
-    Rendering::IDevice* device = renderCtx->GetDevice();
-    if (!device)
-        return false;
-
-    const bool hdrRequested = m_GameConfig.hdrMode != Rendering::HdrOutputMode::Off;
-    const Rendering::HdrOutputMode nextMode = hdrRequested ? Rendering::HdrOutputMode::Off : m_RuntimeHdrRequestedMode;
-    return ApplyRuntimeHdrOutput(nextMode);
-}
-
-bool PlayerApplication::ApplyRuntimeHdrOutput(Rendering::HdrOutputMode mode)
-{
-    Engine::Renderer::RenderDeviceContext* renderCtx = m_Host->GetRenderDeviceContext();
-    if (!renderCtx)
-        return false;
-
-    Rendering::IDevice* device = renderCtx->GetDevice();
-    if (!device)
-        return false;
-
-    if (!renderCtx->ActivateWindowTarget())
-        return false;
-
-    // No device drain around the switch: the swapchain recreate inside
-    // SetHdrOutputMode idles every queue the engine submits to before it
-    // destroys the images and semaphores, and nothing else can reference them.
-    const bool applied = device->SetHdrOutputMode(mode, &m_GameConfig.hdrStaticMetadata, m_RuntimeHdrBitDepth);
-    if (!applied)
-    {
-        Logger::Log::Warning("Player: Runtime HDR switch to {} failed", Rendering::HdrOutputModeToString(mode));
-        return false;
-    }
-
-    m_GameConfig.hdrEnabled = mode != Rendering::HdrOutputMode::Off;
-    m_GameConfig.hdrMode = mode;
-
-    const Rendering::HdrOutputMode activeMode = device->GetActiveHdrOutputMode();
-    Logger::Log::Info("Player: Runtime HDR switch requested={} active={} swapchain={} bitDepth={}",
-                      Rendering::HdrOutputModeToString(mode),
-                      Rendering::HdrOutputModeToString(activeMode),
-                      Rendering::ToString(device->GetSwapchainTextureFormat()),
-                      m_RuntimeHdrBitDepth == Rendering::HdrSwapchainBitDepth::Float16 ? 16 : 10);
-    return true;
 }
 
 void PlayerApplication::FinishStartupResolve(ECS::World& world, float64 deltaTime)

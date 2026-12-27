@@ -199,11 +199,14 @@ struct HdrDisplayInfo
     // engine logic keys off swapchainFormat / resolvedMode instead.
     uint32_t nativeFormat = 0;
     uint32_t nativeColorSpace = 0;
+    // Negotiated HDR depth. For SDR, read the actual format.
     HdrSwapchainBitDepth swapchainBitDepth = HdrSwapchainBitDepth::Bit10;
     float maxLuminance = 0.0f;
     float minLuminance = 0.0f;
     float maxFullFrameLuminance = 0.0f;
     float paperWhiteNits = 203.0f;
+    // Current screen headroom in multiples of SDR white. Zero when no live limit is known.
+    float currentHeadroom = 0.0f;
     float outputMaxLinearValue = 1.0f;
     double refreshRate = 0.0;
     uint32_t width = 0;
@@ -320,8 +323,11 @@ inline float GetScRGBFramebufferWhiteNits([[maybe_unused]] const HdrOutputState&
 inline float GetHdrOutputPeakLuminanceNits(const HdrOutputState& state)
 {
     const float paperWhite = std::clamp(state.staticMetadata.paperWhiteNits, 40.0f, 1000.0f);
-    float peakNits = std::max(state.display.maxLuminance, state.staticMetadata.maxContentLightLevel);
-    peakNits = std::max(peakNits, state.staticMetadata.maxMasteringLuminance);
+    float peakNits = std::max(state.staticMetadata.maxContentLightLevel, state.staticMetadata.maxMasteringLuminance);
+    if (state.display.maxLuminance > 0.0f)
+        peakNits = std::min(peakNits, state.display.maxLuminance);
+    if (state.display.currentHeadroom > 0.0f)
+        peakNits = std::min(peakNits, paperWhite * state.display.currentHeadroom);
     return std::max(peakNits, paperWhite);
 }
 
@@ -538,6 +544,25 @@ enum class TextureFormat : uint32_t
     ASTC_8x8_UNORM,
     ASTC_8x8_SRGB
 };
+
+// Bits per color channel in the negotiated swapchain, independent of the requested HDR preference.
+inline constexpr uint32_t GetSwapchainFormatBitDepth(TextureFormat format)
+{
+    switch (format)
+    {
+    case TextureFormat::RGBA8_UNORM:
+    case TextureFormat::RGBA8_SRGB:
+    case TextureFormat::BGRA8_UNORM:
+    case TextureFormat::BGRA8_SRGB:
+        return 8;
+    case TextureFormat::RGB10A2_UNORM:
+        return 10;
+    case TextureFormat::R16G16B16A16_FLOAT:
+        return 16;
+    default:
+        return 0;
+    }
+}
 
 // Texture usage flags
 enum class TextureUsage : uint32_t
@@ -3342,6 +3367,9 @@ class IDevice
     {
         return GetHdrOutputState().activeMode;
     }
+    /// OS-reported luminance limit for the active window. Zero clears an unknown peak.
+    /// Backends that read the display directly retain their own headroom measurement.
+    virtual void SetHdrDisplayPeakNits(float /*nits*/) {}
     virtual bool SetHdrOutputMode(HdrOutputMode /*mode*/, const HdrStaticMetadata* /*metadata*/ = nullptr,
                                   HdrSwapchainBitDepth /*bitDepth*/ = HdrSwapchainBitDepth::Bit10)
     {

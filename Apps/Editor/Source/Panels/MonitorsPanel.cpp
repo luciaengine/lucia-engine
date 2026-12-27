@@ -126,7 +126,8 @@ std::string FormatHdrStatus(Rendering::IDevice* device)
     const float paperWhite = std::clamp(state.staticMetadata.paperWhiteNits, 40.0f, 1000.0f);
     const float peakNits = Rendering::GetHdrOutputPeakLuminanceNits(state);
     const float outputMax = Rendering::GetHdrOutputMaxLinearValue(state);
-    const int bitDepth = display.swapchainBitDepth == Rendering::HdrSwapchainBitDepth::Float16 ? 16 : 10;
+    const auto swapchainFormat = device->GetSwapchainTextureFormat();
+    const auto bitDepth = Rendering::GetSwapchainFormatBitDepth(swapchainFormat);
     constexpr int kNitsDecimals = 0;
     constexpr int kOutputMaxDecimals = 2;
 
@@ -134,7 +135,7 @@ std::string FormatHdrStatus(Rendering::IDevice* device)
                                      Rendering::IsHdrOutputModeActive(state.activeMode) ? "on" : "off",
                                      Rendering::HdrOutputModeToString(state.requestedMode),
                                      Rendering::HdrOutputModeToString(state.activeMode),
-                                     Rendering::ToString(device->GetSwapchainTextureFormat()),
+                                     Rendering::ToString(swapchainFormat),
                                      bitDepth,
                                      FormatFixedPlaces(paperWhite, kNitsDecimals),
                                      FormatFixedPlaces(peakNits, kNitsDecimals),

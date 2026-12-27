@@ -82,7 +82,7 @@ void AddSessionDiagnostics(MonitorInfo& info)
 
     if (LooksLikeLGOledC7(info.name))
     {
-        info.diagnosticHints.push_back("LG OLED C7 detected; prefer HLG/HDR10+ if plain HDR10 PQ does not trigger TV HDR mode.");
+        info.diagnosticHints.push_back("Try HLG if HDR10 PQ does not trigger HDR mode on this display.");
         if (!info.hdrAvailable)
         {
             info.diagnosticHints.push_back("If HDR is missing, check HDMI Ultra HD Deep Color, HDMI 2.0 bandwidth, GPU/cable 10-bit support, and AVR/capture EDID passthrough.");

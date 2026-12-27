@@ -1159,7 +1159,11 @@ void Window::PollEvents()
         ~PollScope() { pollingWindowEvents = false; }
     } scope;
 #if !defined(_WIN32) && !defined(__APPLE__)
-    OnDisplayConfigurationChanged();
+    // Recheck the window's monitor every frame here. Only real display events force a same-index refresh.
+    InvalidateMonitors();
+    constexpr bool pollMonitorIndex = true;
+#else
+    constexpr bool pollMonitorIndex = false;
 #endif
 #if defined(__APPLE__)
     const double timeoutSeconds = nextEventWaitSeconds;
@@ -1176,13 +1180,14 @@ void Window::PollEvents()
 #elif defined(__linux__)
     PumpWebViewEvents();
 #endif
-    if (s_DisplayConfigurationChanged)
+    if (pollMonitorIndex || s_DisplayConfigurationChanged)
     {
+        const bool configurationChanged = s_DisplayConfigurationChanged;
         s_DisplayConfigurationChanged = false;
         for (Window* window : s_Windows)
         {
             if (window)
-                window->CheckMonitorChanged();
+                window->CheckMonitorChanged(configurationChanged);
         }
     }
 #if defined(__EMSCRIPTEN__)
@@ -1247,12 +1252,12 @@ Window* Window::FromGLFW(GLFWwindow* win)
     return win ? reinterpret_cast<Window*>(glfwGetWindowUserPointer(win)) : nullptr;
 }
 
-void Window::CheckMonitorChanged()
+void Window::CheckMonitorChanged(bool displayConfigurationChanged)
 {
     if (!m_Handle)
         return;
     const int monitorIndex = GetActiveMonitorIndexForWindow(m_Handle);
-    if (monitorIndex == m_LastMonitorIndex)
+    if (monitorIndex == m_LastMonitorIndex && !displayConfigurationChanged)
         return;
     m_LastMonitorIndex = monitorIndex;
     if (m_MonitorChanged)

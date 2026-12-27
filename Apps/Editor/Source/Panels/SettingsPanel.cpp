@@ -9073,39 +9073,6 @@ void SettingsPanel::CreateHDROutputSettingsContent()
             m_OnHdrOutputSettingsChanged();
     };
 
-    auto readHdrFloatSetting = [](const char* key, float fallback, float minValue, float maxValue) {
-        Editor::SettingsStore store = Editor::OpenProjectSettings(EngineCore::GetInstance().GetWorkspaceRoot());
-        std::string err;
-        (void)store.Load(&err);
-        const auto& root = store.Json();
-        if (root.is_object())
-        {
-            const auto itR = root.find("rendering");
-            if (itR != root.end() && itR->is_object())
-            {
-                const auto itH = itR->find("hdr");
-                if (itH != itR->end() && itH->is_object())
-                {
-                    const auto& h = *itH;
-                    if (h.contains(key) && h[key].is_number())
-                        return std::clamp(h[key].get<float>(), minValue, maxValue);
-                }
-            }
-        }
-        return std::clamp(fallback, minValue, maxValue);
-    };
-
-    auto applyHdrUiMapping = [this, panelAlive](float paperWhite, float darkOffset) {
-        if (!panelAlive() || !m_UIManager)
-            return;
-        auto cfg = m_UIManager->GetRenderRuntimeConfig();
-        cfg.HdrUiPaperWhiteNits = paperWhite > 0.0f ? std::clamp(paperWhite, 40.0f, 350.0f) : 0.0f;
-        // Black-floor LIFT in nits (0 = faithful, no subtraction). See ApplyUiRuntimeConfig.
-        // Range-clamped authoritatively in UIManager::ApplyRenderRuntimeConfig.
-        cfg.HdrUiBlackLiftNits = darkOffset;
-        m_UIManager->ApplyRenderRuntimeConfig(cfg);
-    };
-
     auto hdrDependentRows = std::make_shared<std::vector<UIElement*>>();
     auto setHdrControlsVisible = [hdrDependentRows, contentBody = m_ContentBody](bool visible) {
         for (UIElement* row : *hdrDependentRows)
@@ -9178,23 +9145,13 @@ void SettingsPanel::CreateHDROutputSettingsContent()
         addHdrDependentRow(std::move(row));
     }
 
-    // Gate the HDR Mode / Bit Depth controls to what the active display actually supports.
-    // On MoltenVK the driver advertises ST2084/HLG on every surface regardless of the panel
-    // (static colorspace enumeration), so IDevice's capability flags filter the spurious modes
-    // out — leaving Auto + scRGB. With no device wired we cannot query caps, so fall back to
-    // offering every mode (the previous behaviour) rather than silently hiding scRGB.
-    //
-    // Caps come from the main window's device (its current monitor). On MoltenVK every display
-    // resolves the same, so this is exact; on conformant WSI it only diverges if a different
-    // Target Monitor with different HDR support is selected. The gate is evaluated once when
-    // this content is (re)built — navigating back to the category re-runs it.
+    // Offer encodings supported by the current window. PQ support alone says nothing
+    // about dynamic metadata delivery. Saved HDR10+ requests keep their base PQ signal.
     const Rendering::HdrDisplayInfo hdrCaps =
         m_HdrDevice ? m_HdrDevice->GetHdrOutputState().display : Rendering::HdrDisplayInfo{};
     const bool haveHdrCaps = m_HdrDevice != nullptr;
     // No device → offer everything; otherwise gate on the scanned capability.
     const auto modeSupported = [&](bool cap) { return !haveHdrCaps || cap; };
-    // HDR10+ rides the same ST2084 colorspace as plain HDR10 PQ (it only layers dynamic metadata
-    // on top), so it's available exactly when PQ is — there is no separate scanned capability.
     const bool integerHdrSupported = modeSupported(hdrCaps.supportsHDR10_PQ || hdrCaps.supportsHLG);
 
     {
@@ -9213,15 +9170,14 @@ void SettingsPanel::CreateHDROutputSettingsContent()
             modeOptions.push_back(Dropdown::Option{"HDR10_PQ", "HDR10 PQ / ST.2084"});
         if (modeSupported(hdrCaps.supportsHLG))
             modeOptions.push_back(Dropdown::Option{"HLG", "HLG"});
-        if (modeSupported(hdrCaps.supportsHDR10_PQ))
-            modeOptions.push_back(Dropdown::Option{"HDR10Plus", "HDR10+ metadata"});
 
         auto dd = std::make_unique<Dropdown>();
         dd->AddClass("settings-row-field");
         dd->SetOptions(modeOptions, 0);
-        // SetSelectedValue is a silent no-op when the saved mode isn't in the offered set, so an
-        // unsupported saved mode (e.g. HDR10_PQ on macOS) correctly leaves the selection on Auto.
-        dd->SetSelectedValue(Rendering::HdrOutputModeToString(Rendering::HdrOutputModeFromString(hdrMode)));
+        const auto savedMode = Rendering::HdrOutputModeFromString(hdrMode);
+        const auto baseMode = savedMode == Rendering::HdrOutputMode::HDR10Plus
+                                  ? Rendering::HdrOutputMode::HDR10_PQ : savedMode;
+        dd->SetSelectedValue(Rendering::HdrOutputModeToString(baseMode));
         dd->SetOnValueChanged([saveHdrSetting, requestHdrOutputRefresh](const std::string& value) {
             saveHdrSetting([value](nlohmann::json& hdr) { hdr["mode"] = value; });
             requestHdrOutputRefresh();
@@ -9230,9 +9186,7 @@ void SettingsPanel::CreateHDROutputSettingsContent()
         addHdrDependentRow(std::move(row));
     }
 
-    // Swapchain bit depth only affects the integer HDR encodings (PQ/HLG/HDR10+). scRGB is always
-    // FP16 extended-linear, so on a display that supports no integer HDR colorspace (e.g. macOS EDR)
-    // the control is meaningless and is omitted.
+    // A window offering only linear scRGB always uses FP16.
     if (integerHdrSupported)
     {
         auto row = std::make_unique<UIElement>();
@@ -9501,14 +9455,10 @@ void SettingsPanel::CreateHDROutputSettingsContent()
             40.0f,
             350.0f,
             [](float value) { return std::clamp(value, 40.0f, 350.0f); },
-            [saveHdrSetting, applyHdrUiMapping, readHdrFloatSetting](float value) {
+            [saveHdrSetting, requestHdrOutputRefresh](float value) {
                 const float uiWhite = std::clamp(value, 40.0f, 350.0f);
                 saveHdrSetting([uiWhite](nlohmann::json& hdr) { hdr["uiPaperWhiteNits"] = uiWhite; });
-                // Absent = auto (-1): don't turn the other field's auto into an
-                // explicit value as a side effect of editing this one.
-                const float darkOffset = readHdrFloatSetting("uiBlackLiftNits", -1.0f, -1.0f,
-                                                             GameEngine::UIManager::kHdrUiBlackLiftMaxNits);
-                applyHdrUiMapping(uiWhite, darkOffset);
+                requestHdrOutputRefresh();
             });
         row->AddChild(std::move(field));
 
@@ -9553,14 +9503,12 @@ void SettingsPanel::CreateHDROutputSettingsContent()
             [](float value) { return std::clamp(value,
                                                  GameEngine::UIManager::kHdrUiBlackLiftMinNits,
                                                  GameEngine::UIManager::kHdrUiBlackLiftMaxNits); },
-            [saveHdrSetting, applyHdrUiMapping, readHdrFloatSetting](float value) {
+            [saveHdrSetting, requestHdrOutputRefresh](float value) {
                 const float darkOffset = std::clamp(value,
                                                     GameEngine::UIManager::kHdrUiBlackLiftMinNits,
                                                     GameEngine::UIManager::kHdrUiBlackLiftMaxNits);
                 saveHdrSetting([darkOffset](nlohmann::json& hdr) { hdr["uiBlackLiftNits"] = darkOffset; });
-                // Absent = auto (0): keep UI white tracking the OS SDR white.
-                const float uiWhite = readHdrFloatSetting("uiPaperWhiteNits", 0.0f, 0.0f, 350.0f);
-                applyHdrUiMapping(uiWhite, darkOffset);
+                requestHdrOutputRefresh();
             });
         row->AddChild(std::move(field));
 
@@ -9585,14 +9533,14 @@ void SettingsPanel::CreateHDROutputSettingsContent()
         btn->SetText("Reset UI mapping to auto");
         btn->AddClass("small");
         btn->AddClass("secondary");
-        btn->RegisterEventHandler(kEventButtonClick, [saveHdrSetting, applyHdrUiMapping, rebuildHdrContent](UIEvent&) {
+        btn->RegisterEventHandler(kEventButtonClick, [saveHdrSetting, requestHdrOutputRefresh, rebuildHdrContent](UIEvent&) {
             // Clear both UI overrides: white re-tracks the OS SDR white level,
             // dark offset re-derives from the display's black floor.
             saveHdrSetting([](nlohmann::json& hdr) {
                 hdr.erase("uiPaperWhiteNits");
                 hdr.erase("uiBlackLiftNits");
             });
-            applyHdrUiMapping(0.0f, -1.0f);
+            requestHdrOutputRefresh();
             rebuildHdrContent();
         });
         row->AddChild(std::move(btn));

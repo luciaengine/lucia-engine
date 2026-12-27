@@ -10,6 +10,7 @@
 #include "DeviceLossSurfacer.h"
 #include "Diagnostics/EditorFrameTimings.h"
 #include "Diagnostics/FramePhase/FramePhaseRecorder.h"
+#include "Display/WindowSdrWhite.h"
 #include "Display/WindowSwapchainResize.h"
 #include "Docking/FloatingWindowFullscreen.h"
 #include "EditorContext.h"
@@ -278,6 +279,7 @@ class EditorApplication : public Application
         // Optional per-window UI runtime policy that should be preserved when this
         // context is attached into the editor window list.
         std::optional<UIManager::RenderRuntimeConfig> uiRuntimeConfigOverride;
+        Editor::WindowSdrWhite sdrWhite;
         // Async UI bootstrap state (used by non-blocking floating window bootstrap).
         std::optional<WindowUiBootstrapAsyncState> uiBootstrapAsync;
         Rendering::CameraId modelThumbnailCameraId = 0;

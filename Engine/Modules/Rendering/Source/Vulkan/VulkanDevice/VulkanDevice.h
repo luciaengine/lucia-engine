@@ -702,6 +702,7 @@ class VulkanDevice : public IDevice
     TextureFormat GetSwapchainTextureFormat() const override;
     HdrOutputState GetHdrOutputState() const override { return m_HdrState; }
     HdrOutputMode GetActiveHdrOutputMode() const override { return m_HdrState.activeMode; }
+    void SetHdrDisplayPeakNits(float nits) override;
     bool SetHdrOutputMode(HdrOutputMode mode, const HdrStaticMetadata* metadata = nullptr,
                           HdrSwapchainBitDepth bitDepth = HdrSwapchainBitDepth::Bit10) override;
     bool IsTextureFormatSupported(TextureFormat format, uint32_t usageFlags) const override;
@@ -1003,7 +1004,6 @@ class VulkanDevice : public IDevice
 
     // Surface and swapchain helpers
     bool CheckSurfaceSupport();
-    VkSurfaceFormatKHR ChooseSwapSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& availableFormats);
     VkPresentModeKHR ChooseSwapPresentMode(const std::vector<VkPresentModeKHR>& availablePresentModes);
     VkExtent2D ChooseSwapExtent(const VkSurfaceCapabilitiesKHR& capabilities, uint32_t width, uint32_t height);
     void CreateSwapchainFramebuffers();
@@ -1122,9 +1122,7 @@ class VulkanDevice : public IDevice
 #else
     bool m_PreferTenBitSwapchain = true;
 #endif
-    // #767 P6a: default OFF on every platform — no host changes behaviour
-    // until someone opts in. macOS is the candidate to default it ON, pending
-    // the cost measurement quoted in ChooseSwapSurfaceFormat.
+    // Prefer manual terminal encoding over hardware sRGB only on explicit opt-in.
     bool m_PreferUnormSdrSwapchain = false;
     bool m_SwapchainColorSpaceExtEnabled = false;
     bool m_HdrMetadataExtEnabled = false;

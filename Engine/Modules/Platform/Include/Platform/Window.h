@@ -152,6 +152,7 @@ class Window
     // Dispatched during PollEvents when the OS requests repaint or changes framebuffer size.
     void SetRefreshHandler(RefreshHandler h) { m_Refresh = std::move(h); }
     void SetFramebufferSizeHandler(FramebufferSizeHandler h) { m_FramebufferSize = std::move(h); }
+    // A display configuration change can change the output even when the index stays the same.
     void SetMonitorChangedHandler(MonitorChangedHandler h) { m_MonitorChanged = std::move(h); }
     void SetScrollHandler(ScrollHandler h) { m_Scroll = std::move(h); }
     /// On Windows the first handler registers the window's system drop target, which enters the thread in an
@@ -297,7 +298,7 @@ class Window
 #else
     static void DropThunk(GLFWwindow* win, int count, const char** paths);
 #endif
-    void CheckMonitorChanged();
+    void CheckMonitorChanged(bool displayConfigurationChanged = false);
 #if defined(__EMSCRIPTEN__)
     void ApplyWebDragCursor();
     static std::filesystem::path ResolveWebDroppedPath(std::filesystem::path path);

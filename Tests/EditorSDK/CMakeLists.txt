@@ -95,6 +95,7 @@ add_executable(EditorSdkRegistryTests
     # page edit) from recreating the swapchain. A pure predicate over
     # HdrOutputState, so it compiles in here without a device.
     HdrOutputMatchTests.cpp
+    WindowSdrWhiteTests.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Display/HdrOutputMatch.cpp
     EditorSdkVcsRegistryTests.cpp
     # Material inspector row rules (visibility / control selection / order), and what

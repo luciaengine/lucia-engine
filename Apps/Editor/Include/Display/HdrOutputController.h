@@ -47,7 +47,7 @@ class HdrOutputController
         // EditorApplication.cpp's ApplyUiRuntimeConfig (JobSystem wiring +
         // HDR UI paper-white/black-lift re-derive). Shared with non-HDR
         // window-bootstrap paths, so it stays app-side.
-        std::function<void(UIManager*)> ApplyUiRuntimeConfig;
+        std::function<void(UIManager*, float)> ApplyUiRuntimeConfig;
         // EditorApplication::RefreshWorldRenderForPassiveFrame — synchronous
         // world re-record after a swapchain discard (ghost-geometry recovery).
         std::function<void(WindowContext*)> RefreshWorldRenderForPassiveFrame;
@@ -62,6 +62,9 @@ class HdrOutputController
     static void ConfigureStartupDeviceDesc(Rendering::DeviceDesc& desc,
                                            const std::filesystem::path& settingsRoot,
                                            int activeMonitorIndex);
+
+    /// Configure an editor UI against the monitor hosting its window.
+    void ConfigureWindowUi(WindowContext& ctx, int monitorIndex);
 
     /// Queue a deferred HDR/output re-apply for one window (settle-gated
     /// unless waitForMonitorSettle is false).
@@ -102,7 +105,6 @@ class HdrOutputController
     Dependencies m_Deps;
     std::chrono::steady_clock::time_point m_SuppressRenderUntil{};
     std::chrono::steady_clock::time_point m_LastSdrWhitePollAt{};
-    float m_LastSdrWhiteLevelNits = 0.0f;
 };
 
 } // namespace Editor

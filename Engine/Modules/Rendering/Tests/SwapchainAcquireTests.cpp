@@ -44,6 +44,7 @@ class SwapchainAcquire : public ::testing::TestWithParam<const char*>
         DeviceDesc desc{};
         desc.preferredAPI = GraphicsAPI::Vulkan;
         desc.enableDebugLayer = true;
+        desc.allowFaultInjectionFromEnvironment = true;
         desc.pipelineCacheDirectory = m_Cache.Path().string();
         m_Device = DeviceFactory::CreateDevice(desc);
         if (!m_Device || !m_Device->Initialize(desc))
@@ -81,6 +82,8 @@ class SwapchainAcquire : public ::testing::TestWithParam<const char*>
 
 TEST_P(SwapchainAcquire, SuboptimalImageIsPresentedBeforeRecreation)
 {
+    constexpr float kDisplayPeakNits = 600.0f;
+    m_Device->SetHdrDisplayPeakNits(kDisplayPeakNits);
     // Nine frames reuse all frame slots. Every second acquire is suboptimal;
     // the successful presents between them must not retain stale recreate state.
     for (int frame = 1; frame <= 9; ++frame)
@@ -89,6 +92,7 @@ TEST_P(SwapchainAcquire, SuboptimalImageIsPresentedBeforeRecreation)
         m_Device->Present();
         auto* vk = dynamic_cast<VulkanDevice*>(m_Device.get());
         ASSERT_NE(vk, nullptr);
+        EXPECT_FLOAT_EQ(vk->GetHdrOutputState().display.maxLuminance, kDisplayPeakNits) << "present " << frame;
         if (frame % 2 == 0)
             EXPECT_EQ(vk->GetCurrentSwapchainImageIndex(), UINT32_MAX) << "present " << frame;
         else

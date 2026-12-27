@@ -2,6 +2,7 @@
 
 #include "Metal4/Metal4Context.h"
 #include "MetalDevice.h"
+#include "MetalHdrOutput.h"
 #include "MetalLayerBridge.h"
 #include "MetalMappings.h"
 
@@ -62,6 +63,9 @@ bool MetalSwapchain::Initialize(MetalDevice& device, void* glfwWindow, uint32_t 
     Logger::Log::Info("MetalSwapchain: Created window swapchain {}x{}, MTLPixelFormat={} TextureFormat={} images={} {}",
                       m_Width, m_Height, static_cast<int>(MetalMappings::ToMTLPixelFormat(m_Format)),
                       static_cast<int>(m_Format), kImageCount, MetalMappings::PresentModeLogField(vsync));
+
+    // Discover the screen even on SDR startup so the first settings query reflects this window.
+    ApplyHdrOutput(device, HdrOutputMode::Off, nullptr, m_HdrState.swapchainBitDepth);
 
     // Stable slot handles; the underlying texture is repointed per acquire.
     std::lock_guard<std::recursive_mutex> lock(device.m_ResourceMutex);
@@ -128,6 +132,28 @@ void MetalSwapchain::SetDisplaySync(bool enabled)
     }
 }
 
+static MetalEdrHeadroom ReadWindowHeadroom(void* window)
+{
+    MetalEdrHeadroom headroom;
+    MetalLayerBridge::GetWindowEdrHeadroom(window, headroom.current, headroom.potential);
+    static const bool forceEdr = Platform::EnvironmentSwitchEnabled("GE_METAL_FORCE_EDR", false);
+    headroom.forced = forceEdr;
+    return headroom;
+}
+
+void MetalSwapchain::ApplyHdrOutput(MetalDevice& device, HdrOutputMode mode, const HdrStaticMetadata* metadata,
+                                    HdrSwapchainBitDepth bitDepth)
+{
+    const MetalEdrHeadroom headroom = ReadWindowHeadroom(m_GlfwWindow);
+    m_HdrState = ResolveMetalHdrOutputState(std::move(m_HdrState), mode, metadata, bitDepth, headroom);
+    SetScRGBOutput(device, m_HdrState.activeMode == HdrOutputMode::ScRGB);
+    m_HdrState.display.swapchainFormat = m_Format;
+    if (m_HdrState.enabled)
+        Logger::Log::Info("MetalSwapchain: HDR output requested={} resolved={} headroom current={:.2f} potential={:.2f}",
+                          HdrOutputModeToString(mode), HdrOutputModeToString(m_HdrState.activeMode), headroom.current,
+                          headroom.potential);
+}
+
 void MetalSwapchain::SetScRGBOutput(MetalDevice& device, bool enabled)
 {
     if (m_Layer == nullptr)
@@ -139,6 +165,8 @@ void MetalSwapchain::SetScRGBOutput(MetalDevice& device, bool enabled)
     {
         return;
     }
+    // A slot's pixel format must stay fixed until its last submission completes.
+    device.WaitForIdle();
     m_CopyPending = false;
     m_Format = format;
     m_Layer->setPixelFormat(MetalMappings::ToMTLPixelFormat(m_Format));
@@ -160,6 +188,8 @@ bool MetalSwapchain::Resize(MetalDevice& device, uint32_t width, uint32_t height
     {
         return false;
     }
+    // A monitor change can leave both the drawable size and the saved request unchanged.
+    ApplyHdrOutput(device, m_HdrState.requestedMode, nullptr, m_HdrState.swapchainBitDepth);
     if (width == m_Width && height == m_Height)
     {
         return true;
@@ -223,6 +253,17 @@ bool MetalSwapchain::Acquire(MetalDevice& device, uint32_t& outImageIndex)
     }
 
     SyncDrawableSizeToLayerBounds(&device);
+
+    // EDR ramps up after the first presentation and varies with brightness even on a stationary window.
+    if (m_HdrState.display.hdrActive)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        if (now >= m_NextHeadroomCheck)
+        {
+            UpdateMetalEdrHeadroom(m_HdrState, ReadWindowHeadroom(m_GlfwWindow));
+            m_NextHeadroomCheck = now + std::chrono::milliseconds(100);
+        }
+    }
 
     const uint32_t nextSlot = (m_CurrentSlot + 1) % kImageCount;
     MTL::Texture* texture = nullptr;

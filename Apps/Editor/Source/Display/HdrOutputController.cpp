@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <cmath>
 #include <cstdlib>
 #include <optional>
 #include <string>
@@ -36,7 +35,6 @@ struct EditorHdrOutputRequest
 };
 
 static constexpr int kHdrTargetActiveWindowMonitor = -1;
-static constexpr int kHdrTargetPrimaryMonitor = -2;
 
 static bool LooksLikeLivingRoomHdrDisplay(std::string_view displayName)
 {
@@ -50,7 +48,7 @@ static bool LooksLikeLivingRoomHdrDisplay(std::string_view displayName)
 static const char* HdrDisplayProfileName(const Platform::MonitorInfo& monitor)
 {
     if (Platform::LooksLikeLGOledC7(monitor.name))
-        return "LG OLED C7 HLG/HDR10+";
+        return "TV HLG";
     if (LooksLikeLivingRoomHdrDisplay(monitor.name))
         return "TV HDR10";
     if (monitor.maxLuminance > 0.0f || monitor.maxFullFrameLuminance > 0.0f || monitor.minLuminance > 0.0f)
@@ -247,38 +245,8 @@ static bool IsHdrRequestEnabledForMonitor(const EditorHdrOutputRequest& request,
     const auto it = std::find_if(monitors.begin(), monitors.end(), [monitorIndex](const Platform::MonitorInfo& monitor) {
         return monitor.index == monitorIndex;
     });
-    if (it == monitors.end())
-        return false;
-
-    if (request.targetDisplay == kHdrTargetPrimaryMonitor && !it->primary)
-        return false;
-    if (request.targetDisplay >= 0 && request.targetDisplay != monitorIndex)
-        return false;
-
-    const bool backendReportedHdr = it->hdrAvailable || it->supportsHDR10_PQ || it->supportsHLG || it->supportsScRGB || it->supportsHDR10Plus;
-    if (backendReportedHdr)
-        return true;
-
-    if (Platform::LooksLikeLGOledC7(it->name))
-        return true;
-
-    // Load-bearing: do NOT "clean this up" by making the checks above decide.
-    //
-    // Platform::MonitorInfo's HDR fields are never assigned on Win32 or Linux —
-    // the only writers are ApplyMacEdrCapabilities (Apple-only) and
-    // ApplyForcedHdrAndDiagnostics (the GE_FORCE_HDR_DISPLAY override) in Display.cpp,
-    // with supportsScRGB gated on GE_FORCE_SCRGB_HDR. So on Windows every term of
-    // backendReportedHdr is false no matter what the display is doing, and this
-    // return is the only reason HDR output works there at all. Deleting it, or
-    // turning the OR into an AND, disables HDR on every Windows machine while
-    // looking correct on an SDR panel.
-    //
-    // The real capability signal is Rendering::HdrDisplayInfo, which the backend
-    // fills from the live Vulkan surface formats; ResolveHdrOutputMode already
-    // gates on it, and swapchain creation falls back to SDR with
-    // HdrOutputState.activeMode == Off when no HDR format is exposed. Deferring
-    // to it is the decision here, not an oversight.
-    return true;
+    // Windows and Linux determine HDR support from the surface formats.
+    return it != monitors.end() && Platform::IsHdrTargetMonitor(request.targetDisplay, monitorIndex, it->primary);
 }
 
 static constexpr auto kHdrMonitorSwitchSettleTime = std::chrono::milliseconds(2000);
@@ -290,6 +258,15 @@ namespace Editor
 void HdrOutputController::Initialize(Dependencies deps)
 {
     m_Deps = std::move(deps);
+}
+
+void HdrOutputController::ConfigureWindowUi(WindowContext& ctx, int monitorIndex)
+{
+    if (!ctx.ui || ctx.uiRuntimeConfigOverride)
+        return;
+
+    ctx.sdrWhite.Update(Platform::EnumerateMonitors(), monitorIndex);
+    m_Deps.ApplyUiRuntimeConfig(ctx.ui.get(), ctx.sdrWhite.Nits());
 }
 
 void HdrOutputController::QueueUpdate(WindowContext* ctx, int monitorIndex, bool waitForMonitorSettle, bool forceSwapchainRefresh)
@@ -345,8 +322,7 @@ void HdrOutputController::OnWindowMonitorChanged(WindowContext* ctx, int monitor
     m_SuppressRenderUntil = std::chrono::steady_clock::now() + kHdrMonitorSwitchSettleTime;
     ctx->skipRenderFramesAfterHdrSwitch = std::max(ctx->skipRenderFramesAfterHdrSwitch, 2u);
     Logger::Log::Info("Editor: monitor changed; queued HDR output refresh after display settle");
-    if (ctx->ui)
-        m_Deps.ApplyUiRuntimeConfig(ctx->ui.get());
+    ConfigureWindowUi(*ctx, monitorIndex);
 }
 
 bool HdrOutputController::ApplyForMonitor(WindowContext* ctx, int monitorIndex, bool forceSwapchainRefresh)
@@ -360,12 +336,14 @@ bool HdrOutputController::ApplyForMonitor(WindowContext* ctx, int monitorIndex, 
     const Rendering::HdrOutputMode mode = hdrEnabledForMonitor ? hdrRequest.mode : Rendering::HdrOutputMode::Off;
     std::string monitorName = "<unknown>";
     const char* displayProfile = "project defaults";
+    float displayPeak = 0.0f;
     for (const Platform::MonitorInfo& monitor : Platform::EnumerateMonitors())
     {
         if (monitor.index == monitorIndex)
         {
             monitorName = monitor.name;
             displayProfile = HdrDisplayProfileName(monitor);
+            displayPeak = monitor.maxLuminance;
             break;
         }
     }
@@ -389,6 +367,7 @@ bool HdrOutputController::ApplyForMonitor(WindowContext* ctx, int monitorIndex, 
     if (!device)
         return false;
 
+    device->SetHdrDisplayPeakNits(displayPeak);
     const Rendering::HdrOutputState currentHdrState = device->GetHdrOutputState();
     const bool alreadySatisfied = HdrOutputStateSatisfiesRequest(currentHdrState, mode,
                                                                  hdrRequest.swapchainBitDepth,
@@ -398,8 +377,7 @@ bool HdrOutputController::ApplyForMonitor(WindowContext* ctx, int monitorIndex, 
         Logger::Log::Info("Editor: HDR mode {} already active for window {}; leaving swapchain unchanged",
                           Rendering::HdrOutputModeToString(mode),
                           ctx->windowId);
-        if (ctx->ui)
-            m_Deps.ApplyUiRuntimeConfig(ctx->ui.get());
+        ConfigureWindowUi(*ctx, monitorIndex);
         return true;
     }
 
@@ -442,8 +420,7 @@ bool HdrOutputController::ApplyForMonitor(WindowContext* ctx, int monitorIndex, 
             ctx->ui->InvalidateRenderPassStateAfterTargetChange();
         m_SuppressRenderUntil = std::chrono::steady_clock::now() + kHdrSwitchRenderSuppressDuration;
         ctx->skipRenderFramesAfterHdrSwitch = 30;
-        if (ctx->ui)
-            m_Deps.ApplyUiRuntimeConfig(ctx->ui.get());
+        ConfigureWindowUi(*ctx, monitorIndex);
         // The discard above drops the imported draw-stream/visibility buffer
         // rebindings the persistent bucketer passes rely on; without a world
         // re-record the color pass replays stale indirect records (ghost
@@ -494,18 +471,14 @@ void HdrOutputController::Tick()
         m_LastSdrWhitePollAt = now;
         // The OS sends no message when the slider moves, so the kept monitor list is read again.
         Platform::InvalidateMonitors();
-        const float osSdrWhiteNits = Platform::GetPrimaryMonitorInfo().sdrWhiteLevelNits;
-        if (osSdrWhiteNits > 0.0f && m_LastSdrWhiteLevelNits > 0.0f &&
-            std::abs(osSdrWhiteNits - m_LastSdrWhiteLevelNits) > 0.5f)
+        const auto monitors = Platform::EnumerateMonitors();
+        for (const auto& win : *m_Deps.Windows)
         {
-            Logger::Log::Info(
-                "Editor: OS SDR white level changed {} -> {} nits; re-deriving UI HDR mapping",
-                m_LastSdrWhiteLevelNits, osSdrWhiteNits);
-            for (const auto& win : (*m_Deps.Windows))
-                if (win && win->ui && !win->uiRuntimeConfigOverride.has_value())
-                    m_Deps.ApplyUiRuntimeConfig(win->ui.get());
+            if (!win || !win->window || !win->ui || win->uiRuntimeConfigOverride)
+                continue;
+            if (win->sdrWhite.Update(monitors, win->window->GetActiveMonitorIndex()))
+                m_Deps.ApplyUiRuntimeConfig(win->ui.get(), win->sdrWhite.Nits());
         }
-        m_LastSdrWhiteLevelNits = osSdrWhiteNits;
     }
 
     for (const auto& win : (*m_Deps.Windows))
@@ -539,9 +512,9 @@ void HdrOutputController::RequestRefreshForAllWindows()
     {
         if (!win || !win->window || !win->renderCtx)
             continue;
-        if (win->ui)
-            m_Deps.ApplyUiRuntimeConfig(win->ui.get());
-        QueueUpdate(win.get(), win->window->GetActiveMonitorIndex(), false);
+        const int monitorIndex = win->window->GetActiveMonitorIndex();
+        ConfigureWindowUi(*win, monitorIndex);
+        QueueUpdate(win.get(), monitorIndex, false);
     }
 }
 

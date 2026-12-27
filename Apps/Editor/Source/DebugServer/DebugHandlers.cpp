@@ -10153,6 +10153,8 @@ void RegisterDebugHandlers(EditorDebugServer& server,
                 result["requestedMode"] = Rendering::HdrOutputModeToString(st.requestedMode);
                 result["activeMode"] = Rendering::HdrOutputModeToString(st.activeMode);
                 result["swapchainBitDepth"] = static_cast<int>(st.swapchainBitDepth);
+                result["requestedBitsPerChannel"] = st.swapchainBitDepth == Rendering::HdrSwapchainBitDepth::Float16 ? 16 : 10;
+                result["activeBitsPerChannel"] = Rendering::GetSwapchainFormatBitDepth(device->GetSwapchainTextureFormat());
                 result["scRGBFramebufferWhiteNits"] = Rendering::GetScRGBFramebufferWhiteNits(st);
                 result["outputMaxLinearValue"] = Rendering::GetHdrOutputMaxLinearValue(st);
                 result["peakLuminanceNits"] = Rendering::GetHdrOutputPeakLuminanceNits(st);
@@ -10169,6 +10171,11 @@ void RegisterDebugHandlers(EditorDebugServer& server,
                     {"hdrAvailable", st.display.hdrAvailable},
                     {"hdrActive", st.display.hdrActive},
                     {"supportsHDR10_PQ", st.display.supportsHDR10_PQ},
+                    {"supportsHLG", st.display.supportsHLG},
+                    {"supportsHDR10Plus", st.display.supportsHDR10Plus},
+                    {"nativeFormat", st.display.nativeFormat},
+                    {"nativeColorSpace", st.display.nativeColorSpace},
+                    {"currentHeadroom", st.display.currentHeadroom},
                     {"supportsScRGB", st.display.supportsScRGB},
                     {"swapchainFormat", static_cast<int>(st.display.swapchainFormat)},
                     {"maxLuminance", st.display.maxLuminance},

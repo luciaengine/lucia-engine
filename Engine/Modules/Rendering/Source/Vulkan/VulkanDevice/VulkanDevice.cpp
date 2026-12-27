@@ -4,6 +4,7 @@
  */
 
 #include "VulkanDevice.h"
+#include "VulkanSwapchainFormat.h"
 #include "Rendering/Core/TemporalUpscaler.h"
 #ifdef GE_HAS_NGX
 #include "../DLSS/VulkanDlss.h"
@@ -10542,6 +10543,7 @@ void VulkanDevice::ResetWindowTargetMembers()
     m_SwapchainColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     m_SwapchainSupportsReadback = false;
     m_HdrState.activeMode = HdrOutputMode::Off;
+    m_HdrState.display = {};
     m_SwapchainExtent = {0, 0};
     m_SurfaceTransformAtCreation = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
     m_CompositorRotatesSurface = false;
@@ -11714,6 +11716,12 @@ void VulkanDevice::SetVsync(bool vsync)
     }
 }
 
+void VulkanDevice::SetHdrDisplayPeakNits(float nits)
+{
+    m_HdrState.display.maxLuminance = std::max(0.0f, nits);
+    m_HdrState.display.outputMaxLinearValue = GetHdrOutputMaxLinearValue(m_HdrState);
+}
+
 bool VulkanDevice::SetHdrOutputMode(HdrOutputMode mode, const HdrStaticMetadata* metadata, HdrSwapchainBitDepth bitDepth)
 {
     const bool enabled = mode != HdrOutputMode::Off;
@@ -12584,40 +12592,30 @@ bool VulkanDevice::PrepareSwapchain(uint32_t width, uint32_t height, SwapchainCr
                               static_cast<int>(surfaceFormats[i].colorSpace));
         }
     }
-    HdrDisplayInfo hdrDisplay{};
+    // A same-window recreation changes surface capabilities, not the host's measured display peak.
+    const float displayPeak = m_HdrState.display.maxLuminance;
+    m_HdrState.display = {};
+    HdrDisplayInfo& hdrDisplay = m_HdrState.display;
+    hdrDisplay.maxLuminance = displayPeak;
     hdrDisplay.requestedMode = m_HdrState.requestedMode;
     hdrDisplay.paperWhiteNits = m_HdrState.staticMetadata.paperWhiteNits;
-    hdrDisplay.swapchainBitDepth = m_HdrState.swapchainBitDepth;
     for (const VkSurfaceFormatKHR& format : surfaceFormats)
-    {
         hdrDisplay.colorSpaces.push_back(std::to_string(static_cast<int>(format.colorSpace)));
-        // Portability drivers (MoltenVK) enumerate every colorspace as a static formats x colorspaces
-        // product regardless of real display capability, so ST2084/HLG aren't a trustworthy signal
-        // there — only scRGB/EDR is a real, honored HDR path on macOS. (See m_IsPortabilitySubsetDevice;
-        // cf. VK_EXT_swapchain_colorspace not tying enumeration to capability, dolphin-emu/dolphin#13207.)
-        // On conformant WSI (Windows/Linux) the enumeration does track real capability.
-        if (format.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT && !m_IsPortabilitySubsetDevice)
-        {
-            hdrDisplay.supportsHDR10_PQ = true;
-            hdrDisplay.hdrAvailable = true;
-        }
-        if (format.colorSpace == VK_COLOR_SPACE_HDR10_HLG_EXT && !m_IsPortabilitySubsetDevice)
-        {
-            hdrDisplay.supportsHLG = true;
-            hdrDisplay.hdrAvailable = true;
-        }
-        if (format.colorSpace == VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT)
-        {
-            hdrDisplay.supportsScRGB = true;
-            hdrDisplay.hdrAvailable = true;
-        }
+
+    const VkSurfaceFormatKHR surfaceFormat = SelectVulkanSurfaceFormat(
+        surfaceFormats, m_HdrState, m_IsPortabilitySubsetDevice, m_PreferTenBitSwapchain, m_PreferUnormSdrSwapchain);
+    if (surfaceFormat.format == VK_FORMAT_UNDEFINED)
+    {
+        Logger::Log::Error("VulkanDevice: no supported swapchain pixel format and color space for this output.");
+        return false;
     }
+    if (m_HdrState.enabled && m_HdrState.requestedMode == HdrOutputMode::HDR10Plus)
+        hdrDisplay.diagnosticHints.emplace_back("HDR10+ dynamic metadata is unavailable. The base HDR10 mode was requested.");
     hdrDisplay.diagnosticHints.emplace_back(m_SwapchainColorSpaceExtEnabled
                                              ? "VK_EXT_swapchain_colorspace enabled."
                                              : "VK_EXT_swapchain_colorspace not exposed; HDR10/HLG Vulkan color spaces are unavailable.");
     if (m_HdrState.enabled && !hdrDisplay.hdrAvailable)
         hdrDisplay.diagnosticHints.push_back("No HDR Vulkan surface formats exposed for the active monitor/compositor.");
-    m_HdrState.display = hdrDisplay;
 
     // Query present modes
     uint32_t presentModeCount;
@@ -12626,7 +12624,6 @@ bool VulkanDevice::PrepareSwapchain(uint32_t width, uint32_t height, SwapchainCr
     vkGetPhysicalDeviceSurfacePresentModesKHR(m_PhysicalDevice, m_Surface, &presentModeCount, presentModes.data());
 
     // Choose swapchain settings
-    VkSurfaceFormatKHR surfaceFormat = ChooseSwapSurfaceFormat(surfaceFormats);
     VkPresentModeKHR presentMode = ChooseSwapPresentMode(presentModes);
     VkExtent2D extent = ChooseSwapExtent(surfaceCapabilities, width, height);
 
@@ -12729,30 +12726,10 @@ void VulkanDevice::ApplySwapchainPlanProperties(const SwapchainCreatePlan& plan)
 
     // Debug: log the chosen swapchain format and color space in engine terms
     TextureFormat swapchainFmt = FromVkFormat(m_SwapchainImageFormat);
-    // An unmapped swapchain format degrades silently and wrongly: GetSwapchainTextureFormat()
-    // reports Unknown, SwapchainNeedsManualSRGBEncode() takes its default arm and answers false,
-    // and the SDR path then presents linear values with no OETF (a much too dark frame). Two
-    // routes reach here — ChooseSwapSurfaceFormat's A2R10G10B10 ten-bit fallback, which has no
-    // FromVkFormat row, and its last-resort "first available format", which is whatever the
-    // driver enumerated. Warn once rather than refuse: the last-resort route has no mapped
-    // alternative to fall back to, so refusing there would mean no swapchain at all.
-    if (swapchainFmt == TextureFormat::Unknown)
-    {
-        static std::atomic<bool> warnedUnmappedSwapchainFormat{false};
-        if (!warnedUnmappedSwapchainFormat.exchange(true))
-        {
-            Logger::Log::Warning(
-                "VulkanDevice: swapchain VkFormat {} has no FromVkFormat mapping, so the engine sees "
-                "TextureFormat::Unknown. SwapchainNeedsManualSRGBEncode() therefore returns false and the "
-                "SDR path emits no sRGB encode — expect a too-dark image. Fix: add a FromVkFormat row for "
-                "this format (and a TextureFormat enumerator if none describes its channel order).",
-                static_cast<int32_t>(m_SwapchainImageFormat));
-        }
-    }
+    assert(swapchainFmt != TextureFormat::Unknown);
     m_HdrState.display.swapchainFormat = swapchainFmt;
     m_HdrState.display.nativeFormat = static_cast<uint32_t>(m_SwapchainImageFormat);
     m_HdrState.display.nativeColorSpace = static_cast<uint32_t>(m_SwapchainColorSpace);
-    m_HdrState.display.swapchainBitDepth = m_HdrState.swapchainBitDepth;
     m_HdrState.display.width = m_SwapchainExtent.width;
     m_HdrState.display.height = m_SwapchainExtent.height;
     m_HdrState.display.resolvedMode = HdrOutputMode::Off;
@@ -12944,160 +12921,6 @@ bool VulkanDevice::CheckSurfaceSupport()
     VkBool32 presentSupport = false;
     vkGetPhysicalDeviceSurfaceSupportKHR(m_PhysicalDevice, m_PresentQueueFamily, m_Surface, &presentSupport);
     return presentSupport;
-}
-
-VkSurfaceFormatKHR VulkanDevice::ChooseSwapSurfaceFormat(const std::vector<VkSurfaceFormatKHR>& availableFormats)
-{
-    auto matches = [&](VkFormat fmt, VkColorSpaceKHR cs)
-    {
-        for (const auto& f : availableFormats)
-        {
-            if (f.format == fmt && f.colorSpace == cs)
-                return f;
-        }
-        return VkSurfaceFormatKHR{VK_FORMAT_UNDEFINED, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR};
-    };
-
-    auto pickTenBit = [&](VkColorSpaceKHR cs)
-    {
-        VkSurfaceFormatKHR pick = matches(VK_FORMAT_A2B10G10R10_UNORM_PACK32, cs);
-        if (pick.format != VK_FORMAT_UNDEFINED)
-            return pick;
-        return matches(VK_FORMAT_A2R10G10B10_UNORM_PACK32, cs);
-    };
-    auto pickFloat16 = [&](VkColorSpaceKHR cs)
-    {
-        return matches(VK_FORMAT_R16G16B16A16_SFLOAT, cs);
-    };
-    auto pickHdrDepth = [&](VkColorSpaceKHR cs)
-    {
-        if (m_HdrState.swapchainBitDepth == HdrSwapchainBitDepth::Float16)
-        {
-            VkSurfaceFormatKHR pick = pickFloat16(cs);
-            if (pick.format != VK_FORMAT_UNDEFINED)
-                return pick;
-            return pickTenBit(cs);
-        }
-        VkSurfaceFormatKHR pick = pickTenBit(cs);
-        if (pick.format != VK_FORMAT_UNDEFINED)
-            return pick;
-        return pickFloat16(cs);
-    };
-    auto pickScRgb = [&]()
-    {
-        return pickFloat16(VK_COLOR_SPACE_EXTENDED_SRGB_LINEAR_EXT);
-    };
-
-    if (m_HdrState.enabled)
-    {
-        // Resolve the requested mode against ACTUAL capability. macOS/MoltenVK advertises the
-        // ST2084 (PQ) and HLG colorspaces for every surface format but does not honor absolute-nit
-        // output (it reads washed-out), so supportsHDR10_PQ/supportsHLG are left false there. Any
-        // unsupported HDR request falls back to scRGB — the working EDR path — with a log, rather
-        // than building a washed-out PQ swapchain or silently degrading to SDR. The chosen
-        // colorspace then drives activeMode below, so the encode follows automatically.
-        HdrOutputMode effectiveMode = m_HdrState.requestedMode;
-        if ((effectiveMode == HdrOutputMode::HDR10_PQ || effectiveMode == HdrOutputMode::HDR10Plus) &&
-            !m_HdrState.display.supportsHDR10_PQ)
-        {
-            Logger::Log::Warning("VulkanDevice: HDR10 PQ/HDR10+ not supported on this display/driver; using scRGB (EDR) instead.");
-            effectiveMode = HdrOutputMode::ScRGB;
-        }
-        else if (effectiveMode == HdrOutputMode::HLG && !m_HdrState.display.supportsHLG)
-        {
-            Logger::Log::Warning("VulkanDevice: HLG not supported on this display/driver; using scRGB (EDR) instead.");
-            effectiveMode = HdrOutputMode::ScRGB;
-        }
-        else if (effectiveMode == HdrOutputMode::Auto && m_IsPortabilitySubsetDevice)
-        {
-            // On a portability driver (MoltenVK) the only real, honored HDR path is scRGB/EDR; steer
-            // Auto there regardless of requested bit depth, so it never selects a spuriously-
-            // enumerated PQ/HLG format. Conformant WSI keeps Auto and may resolve to PQ below.
-            effectiveMode = HdrOutputMode::ScRGB;
-        }
-
-        const bool preferScRgbFirst =
-            effectiveMode == HdrOutputMode::ScRGB ||
-            (effectiveMode == HdrOutputMode::Auto &&
-             m_HdrState.swapchainBitDepth == HdrSwapchainBitDepth::Float16);
-        if (preferScRgbFirst)
-        {
-            VkSurfaceFormatKHR pick = pickScRgb();
-            if (pick.format != VK_FORMAT_UNDEFINED)
-                return pick;
-        }
-        if (effectiveMode == HdrOutputMode::HDR10_PQ ||
-            effectiveMode == HdrOutputMode::HDR10Plus ||
-            effectiveMode == HdrOutputMode::Auto)
-        {
-            VkSurfaceFormatKHR pick = pickHdrDepth(VK_COLOR_SPACE_HDR10_ST2084_EXT);
-            if (pick.format != VK_FORMAT_UNDEFINED)
-                return pick;
-        }
-        if (effectiveMode == HdrOutputMode::HLG ||
-            effectiveMode == HdrOutputMode::Auto)
-        {
-            VkSurfaceFormatKHR pick = pickHdrDepth(VK_COLOR_SPACE_HDR10_HLG_EXT);
-            if (pick.format != VK_FORMAT_UNDEFINED)
-                return pick;
-        }
-        if (effectiveMode == HdrOutputMode::ScRGB ||
-            effectiveMode == HdrOutputMode::Auto)
-        {
-            VkSurfaceFormatKHR pick = pickScRgb();
-            if (pick.format != VK_FORMAT_UNDEFINED)
-                return pick;
-        }
-    }
-
-    const VkColorSpaceKHR kCS = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
-    VkSurfaceFormatKHR pick{VK_FORMAT_UNDEFINED, kCS};
-    if (m_PreferTenBitSwapchain)
-    {
-        pick = pickTenBit(kCS);
-        if (pick.format != VK_FORMAT_UNDEFINED)
-            return pick;
-    }
-    // 8-bit UNORM ahead of 8-bit _SRGB (#767 P6a) — OFF by default, so this is
-    // a no-op on every host today. Turning it on makes SwapchainNeedsManualSRGBEncode()
-    // true for every SDR frame, which is what gives a host the terminal encode
-    // pass: deband, dither, and an always-available capture composite. Windows
-    // never reaches here (the 10-bit preference above already wins); the host
-    // this matters for is macOS, where m_PreferTenBitSwapchain is false and the
-    // _SRGB fallbacks below are what gets picked today.
-    //
-    // Defaulting it ON for macOS is the user's call, and it needs a macOS
-    // measurement first — the design's cost gate (#767 §5 measurement 6),
-    // quoted: "Gate: > 0.25 ms GPU or any measurable editor frame-time
-    // regression at the 95th percentile ⇒ P6a does not land as a default;
-    // macOS keeps `_SRGB` swapchains and routes through the P6b Finalize arm
-    // instead." Both routes are supported, so nothing is blocked on that
-    // measurement — only which one macOS takes by default.
-    if (m_PreferUnormSdrSwapchain)
-    {
-        pick = matches(VK_FORMAT_B8G8R8A8_UNORM, kCS);
-        if (pick.format != VK_FORMAT_UNDEFINED)
-            return pick;
-        pick = matches(VK_FORMAT_R8G8B8A8_UNORM, kCS);
-        if (pick.format != VK_FORMAT_UNDEFINED)
-            return pick;
-    }
-    // 8-bit sRGB fallbacks
-    pick = matches(VK_FORMAT_B8G8R8A8_SRGB, kCS);
-    if (pick.format != VK_FORMAT_UNDEFINED)
-        return pick;
-    pick = matches(VK_FORMAT_R8G8B8A8_SRGB, kCS);
-    if (pick.format != VK_FORMAT_UNDEFINED)
-        return pick;
-    // If 10-bit not preferred but available, still consider as late fallback
-    if (!m_PreferTenBitSwapchain)
-    {
-        pick = pickTenBit(kCS);
-        if (pick.format != VK_FORMAT_UNDEFINED)
-            return pick;
-    }
-    // As a last resort, return the first available
-    return availableFormats.empty() ? VkSurfaceFormatKHR{VK_FORMAT_B8G8R8A8_UNORM, kCS} : availableFormats[0];
 }
 
 VkPresentModeKHR VulkanDevice::ChooseSwapPresentMode(const std::vector<VkPresentModeKHR>& availablePresentModes)

@@ -496,7 +496,7 @@ static std::filesystem::path ResolveStartupProjectSettingsRoot(const GameEngine:
 namespace
 {
 
-static GameEngine::UIManager::RenderRuntimeConfig BuildEditorUiRenderRuntimeConfig()
+static GameEngine::UIManager::RenderRuntimeConfig BuildEditorUiRenderRuntimeConfig(float osSdrWhiteNits)
 {
     GameEngine::UIManager::RenderRuntimeConfig cfg{};
     Editor::SettingsStore store = Editor::OpenProjectSettings(EngineCore::GetInstance().GetWorkspaceRoot());
@@ -521,7 +521,6 @@ static GameEngine::UIManager::RenderRuntimeConfig BuildEditorUiRenderRuntimeConf
                     // level) so SDR chrome matches its SDR-mode brightness in HDR; 0
                     // (unknown) lets the shader fall back to the device paper-white.
                     // A saved uiPaperWhiteNits override below still wins.
-                    const float osSdrWhiteNits = Platform::GetPrimaryMonitorInfo().sdrWhiteLevelNits;
                     cfg.HdrUiPaperWhiteNits = osSdrWhiteNits > 0.0f
                         ? std::clamp(osSdrWhiteNits, Rendering::kSdrWhiteToPaperWhiteMinNits, Rendering::kSdrWhiteToPaperWhiteMaxNits)
                         : 0.0f;
@@ -548,11 +547,7 @@ static GameEngine::UIManager::RenderRuntimeConfig BuildEditorUiRenderRuntimeConf
     return cfg;
 }
 
-// Window-bootstrap helpers below have external linkage: they are shared with
-// EditorApplication_Windows.cpp (see EditorWindowBootstrap.h).
-} // namespace
-
-void ApplyUiRuntimeConfig(GameEngine::UIManager* ui)
+void ApplyUiRuntimeConfig(GameEngine::UIManager* ui, float osSdrWhiteNits)
 {
     if (!ui)
         return;
@@ -561,12 +556,16 @@ void ApplyUiRuntimeConfig(GameEngine::UIManager* ui)
     // silently sequential in the editor — only GameUIHost wired one. This
     // is the one config point every editor window's UI passes through.
     ui->SetJobSystem(&EngineCore::GetInstance().GetJobSystem());
-    const auto cfg = BuildEditorUiRenderRuntimeConfig();
+    const auto cfg = BuildEditorUiRenderRuntimeConfig(osSdrWhiteNits);
     Logger::Log::Info("Editor: UI HDR mapping paperWhite={} blackLift={}",
                       cfg.HdrUiPaperWhiteNits,
                       cfg.HdrUiBlackLiftNits);
     ui->ApplyRenderRuntimeConfig(cfg);
 }
+
+// Window-bootstrap helpers below have external linkage: they are shared with
+// EditorApplication_Windows.cpp (see EditorWindowBootstrap.h).
+} // namespace
 
 struct BackgroundToolWindowUiPolicy
 {
@@ -3273,7 +3272,7 @@ bool EditorApplication::Initialize()
     {
         Editor::HdrOutputController::Dependencies hdrDeps;
         hdrDeps.Windows = &m_Windows;
-        hdrDeps.ApplyUiRuntimeConfig = [](UIManager* ui) { ApplyUiRuntimeConfig(ui); };
+        hdrDeps.ApplyUiRuntimeConfig = ApplyUiRuntimeConfig;
         hdrDeps.RefreshWorldRenderForPassiveFrame =
             [this](EditorWindowContext* ctx) { RefreshWorldRenderForPassiveFrame(ctx); };
         m_HdrOutput = std::make_unique<Editor::HdrOutputController>();
@@ -3911,7 +3910,10 @@ bool EditorApplication::Initialize()
         // which would drop both.
         ContextMenuManipulator::SetMenuFactory([] { return CreateContextMenu(); });
         TextField::SetClipboardContextMenuIcons(EditorIcons::kCopy, EditorIcons::kPaste);
-        ApplyUiRuntimeConfig(main->ui.get());
+        m_HdrOutput->ConfigureWindowUi(*main, main->window ? main->window->GetActiveMonitorIndex() : -1);
+        // An explicitly opened project skips the folder-change refresh. Apply its display limit too.
+        if (!GetConfig().WorkspaceDirectory.empty() && !GetConfig().WorkspaceDirectoryIsFallback)
+            m_HdrOutput->OnWindowCreated(main);
         Logger::Log::Info("[Startup]   UIManager ctor: {:.1f}ms", MsSince(tUiSub));
         if (main->ui)
         {
