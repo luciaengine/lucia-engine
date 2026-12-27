@@ -38,12 +38,21 @@ class EditorMenuBarBuilder
 
     explicit EditorMenuBarBuilder(INativeToolbar& toolbar, ResolveIconTint resolveIconTint = nullptr);
 
+    /// Match contributed Tools commands to the live panel artwork, including package mounts.
+    void RegisterPanelIcon(const std::string& title, const std::string& path, std::string_view url);
+
     /// Adds every menu and item. `items` are in display order within each menu.
     void Build(std::span<const EditorMenuPathItem> items, FillEditMenu fillEdit, FillWindowMenu fillWindow);
 
   private:
     void AddPathItem(const EditorMenuPathItem& item);
 
+    struct PanelIcon
+    {
+        std::string Path;
+        uint32_t Tint;
+    };
+    FlatMap<std::string, PanelIcon> m_PanelIcons;
     INativeToolbar& m_Toolbar;
     ResolveIconTint m_ResolveIconTint;
     // Menu ids by path prefix: "Tools", "Tools/Bake".
