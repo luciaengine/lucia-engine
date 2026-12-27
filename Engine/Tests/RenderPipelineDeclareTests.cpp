@@ -37,6 +37,7 @@
 #include "Engine/Rendering/Pipeline/Features/ReactiveMaskFeature.h"
 #include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/LocalExposureNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/NeuralLookNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/SubsurfaceScatteringNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VariableRateShadingNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/AdaptiveVoxelOitNode.h"
@@ -36823,7 +36824,7 @@ TEST(RenderPipelineDeclareTests, SceneWarmWarmsAMaskMaterialsPrepassHeadBeforeFi
         instance.boundingRadius = 2.0f;
         const uint32_t instanceIndex = renderServices.GetGPUScene()->AddInstance(instance);
         const std::array<WorldSubmissionRecord, 1> submissions = {WorldSubmissionRecord{
-            viewId, mesh, maskMaterial, instanceIndex, RenderLayerMask::Default(), 0u}};
+            viewId, mesh, maskMaterial, instanceIndex, RenderLayerMask::Default(), {}}};
 
         const uint64_t compilesBeforeDraw = variants.AsyncVariantCompileCount();
         const size_t depthCountBeforeDraw = variants.DepthInstancedCount();
@@ -37153,7 +37154,7 @@ TEST(RenderPipelineDeclareTests, SceneWarmWarmsAVertexModifiedOpaqueMaterialsPre
         instance.boundingRadius = 2.0f;
         const uint32_t instanceIndex = renderServices.GetGPUScene()->AddInstance(instance);
         const std::array<WorldSubmissionRecord, 1> submissions = {WorldSubmissionRecord{
-            viewId, mesh, vmodMaterial, instanceIndex, RenderLayerMask::Default(), 0u}};
+            viewId, mesh, vmodMaterial, instanceIndex, RenderLayerMask::Default(), {}}};
 
         const uint64_t compilesBeforeDraw = variants.AsyncVariantCompileCount();
         const size_t depthCountBeforeDraw = variants.DepthInstancedCount();
@@ -37348,7 +37349,7 @@ TEST(RenderPipelineDeclareTests, SceneWarmWarmsAnOpaqueMaterialsPrepassHeadUnder
         instance.boundingRadius = 2.0f;
         const uint32_t instanceIndex = renderServices.GetGPUScene()->AddInstance(instance);
         const std::array<WorldSubmissionRecord, 1> submissions = {WorldSubmissionRecord{
-            viewId, mesh, opaqueMaterial, instanceIndex, RenderLayerMask::Default(), 0u}};
+            viewId, mesh, opaqueMaterial, instanceIndex, RenderLayerMask::Default(), {}}};
 
         const uint64_t compilesBeforeDraw = variants.AsyncVariantCompileCount();
         const size_t depthCountBeforeDraw = variants.DepthInstancedCount();
@@ -42635,7 +42636,7 @@ TEST(RenderPipelineDeclareTests, SubsurfaceScatteringDiffusesRedWiderThanBlueAnd
                 builder.Read(rgOut, RenderGraph::RGTextureRead::CopySrc);
                 builder.Write(rgReadback, RenderGraph::RGBufferWrite::CopyDst);
             },
-            [rgOut, rgReadback, kWidth, kHeight](RenderGraph::RGContext& ctx)
+            [rgOut, rgReadback](RenderGraph::RGContext& ctx)
             {
                 if (!ctx.Cmd)
                     return;
@@ -42830,7 +42831,7 @@ TEST(RenderPipelineDeclareTests, AvboitOrderIndependentCompositeMatchesSortedRef
                 builder.Read(rgOut, RenderGraph::RGTextureRead::CopySrc);
                 builder.Write(rgReadback, RenderGraph::RGBufferWrite::CopyDst);
             },
-            [rgOut, rgReadback, kWidth, kHeight](RenderGraph::RGContext& ctx)
+            [rgOut, rgReadback](RenderGraph::RGContext& ctx)
             {
                 if (!ctx.Cmd)
                     return;
@@ -43145,7 +43146,7 @@ TEST(RenderPipelineDeclareTests, RestirDiConvergesToManyLightGroundTruthAndReduc
                         builder.Read(out.DirectLighting, RenderGraph::RGTextureRead::CopySrc);
                         builder.Write(rgReadback, RenderGraph::RGBufferWrite::CopyDst);
                     },
-                    [tex = out.DirectLighting, rgReadback, kWidth, kHeight](RenderGraph::RGContext& ctx)
+                    [tex = out.DirectLighting, rgReadback](RenderGraph::RGContext& ctx)
                     {
                         if (!ctx.Cmd)
                             return;
@@ -46224,36 +46225,50 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOpenPbrClearcoatIridescenceAn
     device->Shutdown();
 }
 
+namespace
+{
+nlohmann::json::const_iterator FindRenderGraphPass(const nlohmann::json& passes, const char* id)
+{
+    return std::find_if(passes.begin(), passes.end(),
+                        [id](const auto& pass) { return pass.value("id", "") == id; });
+}
+} // namespace
+
 TEST(RenderPipelineDeclareTests, ForwardPlusSubsurfaceScatteringPassthroughAndActiveGpuBlur)
 {
-    {
-        std::ifstream stream(std::filesystem::path(GE_RENDERER_REPO_ROOT) /
-                             "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph");
-        ASSERT_TRUE(stream.is_open());
-        const nlohmann::json graph = nlohmann::json::parse(stream);
-        ASSERT_TRUE(graph.contains("resources") && graph["resources"].contains("HDRSubsurface"));
-        bool foundSssPass = false;
-        bool foundCloudConsumer = false;
-        for (const auto& pass : graph.at("passes"))
-        {
-            const std::string id = pass.value("id", "");
-            if (id == "SubsurfaceScattering")
-            {
-                foundSssPass = true;
-                EXPECT_EQ(pass.value("type", ""), "SubsurfaceScattering");
-                EXPECT_EQ(pass.value("input", ""), "HDRPathTrace");
-                EXPECT_EQ(pass.value("depth", ""), "View.DepthResolved");
-                EXPECT_EQ(pass.value("output", ""), "HDRSubsurface");
-            }
-            if (id == "AtmosphericCloudLayer")
-            {
-                foundCloudConsumer = true;
-                EXPECT_EQ(pass.at("inputs").value("uSceneColor", ""), "HDRSubsurface");
-            }
-        }
-        EXPECT_TRUE(foundSssPass);
-        EXPECT_TRUE(foundCloudConsumer);
-    }
+    std::ifstream stream(std::filesystem::path(GE_RENDERER_REPO_ROOT) /
+                         "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph");
+    ASSERT_TRUE(stream.is_open());
+    const nlohmann::json graph = nlohmann::json::parse(stream);
+    const auto& resources = graph.at("resources");
+    for (const char* key : {"HDRPathTrace", "HDRNeuralLook", "HDRSubsurface"})
+        ASSERT_TRUE(resources.contains(key)) << key;
+
+    const auto& passes = graph.at("passes");
+    const auto pathTrace = FindRenderGraphPass(passes, "PathTracing");
+    const auto look = FindRenderGraphPass(passes, "NeuralLook");
+    const auto scattering = FindRenderGraphPass(passes, "SubsurfaceScattering");
+    const auto clouds = FindRenderGraphPass(passes, "AtmosphericCloudLayer");
+    ASSERT_NE(pathTrace, passes.end());
+    ASSERT_NE(look, passes.end());
+    ASSERT_NE(scattering, passes.end());
+    ASSERT_NE(clouds, passes.end());
+    EXPECT_LT(pathTrace, look);
+    EXPECT_LT(look, scattering);
+    EXPECT_LT(scattering, clouds);
+    EXPECT_TRUE(pathTrace->value("enabled", false));
+    EXPECT_EQ(pathTrace->at("type"), "PathTracing");
+    EXPECT_EQ(pathTrace->at("output"), "HDRPathTrace");
+    EXPECT_TRUE(look->value("enabled", false));
+    EXPECT_EQ(look->at("type"), "NeuralLook");
+    EXPECT_EQ(look->at("input"), "HDRPathTrace");
+    EXPECT_EQ(look->at("output"), "HDRNeuralLook");
+    EXPECT_TRUE(scattering->value("enabled", false));
+    EXPECT_EQ(scattering->at("type"), "SubsurfaceScattering");
+    EXPECT_EQ(scattering->at("input"), "HDRNeuralLook");
+    EXPECT_EQ(scattering->at("depth"), "View.DepthResolved");
+    EXPECT_EQ(scattering->at("output"), "HDRSubsurface");
+    EXPECT_EQ(clouds->at("inputs").at("uSceneColor"), "HDRSubsurface");
 
     ShaderPackage pkg{};
     std::string pkgError;
@@ -46265,21 +46280,24 @@ TEST(RenderPipelineDeclareTests, ForwardPlusSubsurfaceScatteringPassthroughAndAc
         GTEST_SKIP() << "No Vulkan/Metal headless device available";
     {
         ASSERT_TRUE(f.Registry.Register(
+            "NeuralLook", [] { return std::make_unique<Nodes::NeuralLookNode>(); }, true));
+        ASSERT_TRUE(f.Registry.Register(
             "SubsurfaceScattering", [] { return std::make_unique<Nodes::SubsurfaceScatteringNode>(); }, true));
 
         RenderPipelineBlueprint bp;
         bp.pipelineName = "SubsurfaceScatteringDeclareTest";
-        RenderPipelineBlueprint::Pass sss{};
-        sss.id = "SubsurfaceScattering";
-        sss.type = "SubsurfaceScattering";
-        sss.enabled = true;
-        sss.perView = true;
-        sss.passJson =
-            R"({"id":"SubsurfaceScattering","type":"SubsurfaceScattering","input":"View.Color","depth":"View.DepthResolved","output":"HDRSubsurface"})";
-        bp.passes.push_back(sss);
-        bp.resources.push_back(
-            {"HDRSubsurface",
-             R"({"kind":"texture","scope":"perView","format":"r16g16b16a16_float","extent":{"scale":[1,1]},"usage":["renderTarget","unorderedAccess","shaderResource","transferSrc"]})"});
+        // Feed the test pattern in place of path tracing. Keep the shipped look and scattering
+        // passes connected so both frames exercise the neutral look's passthrough.
+        auto lookPass = *look;
+        lookPass["input"] = "View.Color";
+        bp.passes.push_back(BlueprintPass(lookPass));
+        bp.passes.push_back(BlueprintPass(*scattering));
+        for (const char* key : {"HDRNeuralLook", "HDRSubsurface"})
+        {
+            auto resource = resources.at(key);
+            resource["usage"].push_back("TransferSrc");
+            bp.resources.push_back({key, resource.dump()});
+        }
         bp.outputs.push_back({"FinalColor", "HDRSubsurface"});
 
         RenderPipelineInstance instance(*f.Rs, f.Registry);
