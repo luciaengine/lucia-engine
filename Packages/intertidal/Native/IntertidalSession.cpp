@@ -412,15 +412,17 @@ void IntertidalSession::StepOnce()
 
 void IntertidalSession::SetStir(const Mathematics::Vector3& position,
                                 const Mathematics::Vector3& velocity,
-                                float strength) noexcept
+                                float strength,
+                                float radius) noexcept
 {
 #if defined(GE_INTERTIDAL_HAS_WGPU)
     if (m_Sim)
-        m_Sim->SetStir(IntertidalStirState{position, velocity, strength});
+        m_Sim->SetStir(IntertidalStirState{position, velocity, strength, radius});
 #else
     (void)position;
     (void)velocity;
     (void)strength;
+    (void)radius;
 #endif
 }
 
@@ -547,6 +549,76 @@ bool IntertidalSession::RenderViewHdrAndDepth(std::uint64_t viewKey,
     return false;
 #endif
 }
+
+#if defined(GE_INTERTIDAL_HAS_WGPU)
+bool IntertidalSession::RenderViewGpuOnly(std::uint64_t viewKey,
+                                          const IntertidalCamera& viewCamera,
+                                          std::uint32_t width,
+                                          std::uint32_t height,
+                                          GpuNativeMetalTextureInfo& outHdrInfo,
+                                          GpuNativeMetalTextureInfo& outDepthInfo)
+{
+    if (!m_Ready || !m_Sim || !m_Rock || !m_Gpu)
+        return false;
+
+    auto& slot = m_ViewRenderers[viewKey];
+    if (!slot.Renderer)
+    {
+        auto renderer = std::make_unique<IntertidalRenderer>(*m_Gpu);
+        std::string err;
+        if (!renderer->CompileCore(&err) || !renderer->CompileWhitewater(&err))
+        {
+            m_LastError = err;
+            return false;
+        }
+        renderer->SetMode(m_Mode);
+        renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles);
+        renderer->SetViewMode(m_ViewMode);
+        renderer->SetSplit(m_Split);
+        renderer->SetDrifting(m_DayCycle);
+        slot.Renderer = std::move(renderer);
+    }
+
+    const std::uint32_t renderW = std::max(16u, width);
+    const std::uint32_t renderH = std::max(16u, height);
+    slot.Renderer->Resize(renderW, renderH);
+    slot.Renderer->SetMode(m_Mode);
+    slot.Renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles);
+    slot.Renderer->SetViewMode(m_ViewMode);
+    slot.Renderer->SetSplit(m_Split);
+    slot.Renderer->SetDrifting(m_DayCycle);
+    slot.Renderer->SetTileSaving(m_Pace.TileSaving());
+
+    auto movedDist = [](const Mathematics::Vector3& a, const Mathematics::Vector3& b) {
+        return std::abs(a.x - b.x) + std::abs(a.y - b.y) + std::abs(a.z - b.z);
+    };
+    const bool moved = !slot.HasPrevCamera ||
+                       movedDist(slot.PrevEye, viewCamera.Eye()) > 1e-4f ||
+                       movedDist(slot.PrevForward, viewCamera.Forward()) > 1e-4f ||
+                       movedDist(slot.PrevRight, viewCamera.Right()) > 1e-4f ||
+                       movedDist(slot.PrevUp, viewCamera.Up()) > 1e-4f ||
+                       std::abs(slot.PrevFovRad - viewCamera.FovRad()) > 1e-4f;
+    slot.HasPrevCamera = true;
+    slot.PrevEye = viewCamera.Eye();
+    slot.PrevForward = viewCamera.Forward();
+    slot.PrevRight = viewCamera.Right();
+    slot.PrevUp = viewCamera.Up();
+    slot.PrevFovRad = viewCamera.FovRad();
+
+    m_Sim->UpdateSettings(m_Settings);
+    WGPUCommandEncoder enc = m_Gpu->CreateCommandEncoder("IntertidalSceneViewGpuOnly");
+    if (!m_SurfaceBuilt)
+    {
+        m_Sim->BuildSurface(enc);
+        m_SurfaceBuilt = true;
+    }
+    slot.Renderer->RenderFrame(enc, *m_Sim, *m_Rock, viewCamera, m_Settings, moved);
+    m_Gpu->Submit(enc);
+
+    return m_Gpu->TryGetNativeMetalTextureInfo(slot.Renderer->HdrTexture(), outHdrInfo) &&
+           m_Gpu->TryGetNativeMetalTextureInfo(slot.Renderer->DistanceTexture(), outDepthInfo);
+}
+#endif
 
 void IntertidalSession::ReleaseViewRenderer(std::uint64_t viewKey)
 {

@@ -33,7 +33,7 @@ struct SceneCfg {
   seabedZ: f32,
   obstaclePadding: f32,
   domainMax: vec3f,
-  pad0: f32,
+  meshCount: u32,
 }
 
 struct SceneObstacle {
@@ -44,11 +44,24 @@ struct SceneObstacle {
   axisZ: vec4f,
 }
 
+struct SceneMeshRange {
+  aabbMinStart: vec4f,
+  aabbMaxCount: vec4f,
+}
+
+struct SceneTriangle {
+  v0: vec4f,
+  v1: vec4f,
+  v2: vec4f,
+}
+
 @group(0) @binding(0) var<uniform> slab: Slab;
 @group(0) @binding(1) var<uniform> sceneCfg: SceneCfg;
 @group(0) @binding(2) var<storage, read> obstacles: array<SceneObstacle>;
 @group(0) @binding(3) var<storage, read> terrainHeights: array<f32>;
 @group(0) @binding(4) var<storage, read_write> packed: array<u32>;
+@group(0) @binding(5) var<storage, read> meshRanges: array<SceneMeshRange>;
+@group(0) @binding(6) var<storage, read> triangles: array<SceneTriangle>;
 
 fn sample_terrain(xy: vec2f) -> f32 {
   let uv = clamp(xy / max(sceneCfg.domainMax.xy, vec2f(1e-4)), vec2f(0.0), vec2f(1.0));
@@ -91,6 +104,56 @@ fn obstacle_sdf(p: vec3f, ob: SceneObstacle) -> f32 {
   return length(max(b, vec3f(0.0))) + min(max(b.x, max(b.y, b.z)), 0.0) - ob.halfExtentsRadius.w;
 }
 
+fn aabb_dist(p: vec3f, bmin: vec3f, bmax: vec3f) -> f32 {
+  let d = max(max(bmin - p, p - bmax), vec3f(0.0));
+  return length(d);
+}
+
+fn dot2(v: vec3f) -> f32 {
+  return dot(v, v);
+}
+
+fn ud_triangle_sq(p: vec3f, a: vec3f, b: vec3f, c: vec3f) -> f32 {
+  let ba = b - a;
+  let pa = p - a;
+  let cb = c - b;
+  let pb = p - b;
+  let ac = a - c;
+  let pc = p - c;
+  let nor = cross(ba, ac);
+
+  let s0 = sign(dot(cross(ba, nor), pa)) + sign(dot(cross(cb, nor), pb)) + sign(dot(cross(ac, nor), pc));
+  if (s0 < 2.0) {
+    let d0 = dot2(ba * clamp(dot(ba, pa) / max(dot2(ba), 1e-10), 0.0, 1.0) - pa);
+    let d1 = dot2(cb * clamp(dot(cb, pb) / max(dot2(cb), 1e-10), 0.0, 1.0) - pb);
+    let d2 = dot2(ac * clamp(dot(ac, pc) / max(dot2(ac), 1e-10), 0.0, 1.0) - pc);
+    return min(min(d0, d1), d2);
+  }
+  let nd = dot(nor, pa);
+  return (nd * nd) / max(dot2(nor), 1e-10);
+}
+
+fn ray_hits_tri_z(p: vec3f, a: vec3f, b: vec3f, c: vec3f) -> bool {
+  let e1 = b.xy - a.xy;
+  let e2 = c.xy - a.xy;
+  let det = e1.x * e2.y - e1.y * e2.x;
+  if (abs(det) < 1e-9) {
+    return false;
+  }
+  let rel = p.xy - a.xy;
+  let invDet = 1.0 / det;
+  let u = (rel.x * e2.y - rel.y * e2.x) * invDet;
+  if (u < 0.0 || u > 1.0) {
+    return false;
+  }
+  let v = (e1.x * rel.y - e1.y * rel.x) * invDet;
+  if (v < 0.0 || u + v > 1.0) {
+    return false;
+  }
+  let zHit = a.z + (b.z - a.z) * u + (c.z - a.z) * v;
+  return zHit > p.z;
+}
+
 fn eval_scene_sdf(p: vec3f) -> f32 {
   var d = p.z - sceneCfg.seabedZ;
   if (sceneCfg.hasTerrain != 0u) {
@@ -99,6 +162,29 @@ fn eval_scene_sdf(p: vec3f) -> f32 {
   }
   for (var i = 0u; i < sceneCfg.obstacleCount; i = i + 1u) {
     d = min(d, obstacle_sdf(p, obstacles[i]) - sceneCfg.obstaclePadding);
+  }
+  for (var m = 0u; m < sceneCfg.meshCount; m = m + 1u) {
+    let mr = meshRanges[m];
+    let boxD = aabb_dist(p, mr.aabbMinStart.xyz, mr.aabbMaxCount.xyz) - sceneCfg.obstaclePadding;
+    if (boxD >= d) {
+      continue;
+    }
+    let start = u32(round(mr.aabbMinStart.w));
+    let count = u32(round(mr.aabbMaxCount.w));
+    var minDistSq = 1.0e8;
+    var crossings = 0u;
+    for (var t = 0u; t < count; t = t + 1u) {
+      let tri = triangles[start + t];
+      minDistSq = min(minDistSq, ud_triangle_sq(p, tri.v0.xyz, tri.v1.xyz, tri.v2.xyz));
+      if (boxD <= 0.0 && ray_hits_tri_z(p, tri.v0.xyz, tri.v1.xyz, tri.v2.xyz)) {
+        crossings = crossings + 1u;
+      }
+    }
+    var md = sqrt(minDistSq);
+    if ((crossings & 1u) != 0u) {
+      md = -md;
+    }
+    d = min(d, md - sceneCfg.obstaclePadding);
   }
   return d;
 }
@@ -363,6 +449,12 @@ bool IntertidalRockVolume::BakeScene(float voxel, const IntertidalSceneSdfInput&
     const std::uint64_t obsCount = input.Obstacles.size();
     const std::uint64_t obsBytes = std::max<std::uint64_t>(1u, obsCount) * sizeof(IntertidalSceneObstacle);
     GpuBuffer obsBuf = m_Gpu.CreateStorageBuffer("obstacles", obsBytes);
+    const std::uint64_t meshCount = input.MeshRanges.size();
+    const std::uint64_t meshBytes = std::max<std::uint64_t>(1u, meshCount) * sizeof(IntertidalSceneMeshRange);
+    GpuBuffer meshRangeBuf = m_Gpu.CreateStorageBuffer("meshRanges", meshBytes);
+    const std::uint64_t triCount = input.Triangles.size();
+    const std::uint64_t triBytes = std::max<std::uint64_t>(1u, triCount) * sizeof(IntertidalSceneTriangle);
+    GpuBuffer triBuf = m_Gpu.CreateStorageBuffer("triangles", triBytes);
     GpuBuffer terrainBuf = m_Gpu.CreateStorageBuffer(
         "terrainHeights", static_cast<std::uint64_t>(input.TerrainHeightsZ.size()) * sizeof(float));
     GpuBuffer packed = m_Gpu.CreateStorageBuffer("slabPacked", sliceCells * kSlabSlices * 2u);
@@ -372,14 +464,26 @@ bool IntertidalRockVolume::BakeScene(float voxel, const IntertidalSceneSdfInput&
         m_Gpu.WriteBuffer(obsBuf, 0u, input.Obstacles.data(),
                           obsCount * sizeof(IntertidalSceneObstacle));
     }
+    if (meshCount > 0u)
+    {
+        m_Gpu.WriteBuffer(meshRangeBuf, 0u, input.MeshRanges.data(),
+                          meshCount * sizeof(IntertidalSceneMeshRange));
+    }
+    if (triCount > 0u)
+    {
+        m_Gpu.WriteBuffer(triBuf, 0u, input.Triangles.data(),
+                          triCount * sizeof(IntertidalSceneTriangle));
+    }
     m_Gpu.WriteBuffer(terrainBuf, 0u, input.TerrainHeightsZ.data(),
                       input.TerrainHeightsZ.size() * sizeof(float));
 
     std::array<std::uint8_t, 32> cfgBytes{};
     const std::uint32_t cfgInts[2]{static_cast<std::uint32_t>(obsCount), input.HasTerrainHeights ? 1u : 0u};
-    const float cfgFloats[6]{input.SeabedZ, input.ObstaclePadding, 2.076f, 1.74f, 0.876f, 0.0f};
+    const float cfgFloats[5]{input.SeabedZ, input.ObstaclePadding, 2.076f, 1.74f, 0.876f};
+    const std::uint32_t cfgMeshCount = static_cast<std::uint32_t>(meshCount);
     std::memcpy(cfgBytes.data(), cfgInts, sizeof(cfgInts));
     std::memcpy(cfgBytes.data() + 8u, cfgFloats, sizeof(cfgFloats));
+    std::memcpy(cfgBytes.data() + 28u, &cfgMeshCount, sizeof(cfgMeshCount));
     m_Gpu.WriteBuffer(cfg, 0u, cfgBytes.data(), cfgBytes.size());
 
     std::array<std::uint8_t, 32> slabBytes{};
@@ -394,6 +498,8 @@ bool IntertidalRockVolume::BakeScene(float voxel, const IntertidalSceneSdfInput&
         {"obstacles", GpuResourceBinding::FromBuffer(obsBuf)},
         {"terrainHeights", GpuResourceBinding::FromBuffer(terrainBuf)},
         {"packed", GpuResourceBinding::FromBuffer(packed)},
+        {"meshRanges", GpuResourceBinding::FromBuffer(meshRangeBuf)},
+        {"triangles", GpuResourceBinding::FromBuffer(triBuf)},
     };
 
     m_Gpu.ForgetBindGroups(*m_SceneSdfKernel);
@@ -426,6 +532,8 @@ bool IntertidalRockVolume::BakeScene(float voxel, const IntertidalSceneSdfInput&
 
     m_Gpu.ForgetBindGroups(*m_SceneSdfKernel);
     m_Gpu.DestroyBuffer(packed);
+    m_Gpu.DestroyBuffer(triBuf);
+    m_Gpu.DestroyBuffer(meshRangeBuf);
     m_Gpu.DestroyBuffer(terrainBuf);
     m_Gpu.DestroyBuffer(obsBuf);
     m_Gpu.DestroyBuffer(cfg);

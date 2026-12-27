@@ -24,6 +24,7 @@ struct IntertidalStirState
     Mathematics::Vector3 Position{0.0f, 0.0f, 0.0f};
     Mathematics::Vector3 Velocity{0.0f, 0.0f, 0.0f};
     float Strength = 0.0f;
+    float Radius = 0.07f;
 };
 
 struct IntertidalKernelSet

@@ -17,7 +17,7 @@ namespace GameEngine::Intertidal
 // Analytic obstacle primitive in Intertidal Z-up meters (80 bytes, 16-byte aligned).
 struct IntertidalSceneObstacle
 {
-    std::array<float, 4> CenterShape{};       // xyz = center, w = 0 OBB, 1 ellipsoid, 2 vertical cylinder
+    std::array<float, 4> CenterShape{};       // xyz = center, w = 0 OBB, 1 ellipsoid, 2 vertical cylinder, 3 capsule
     std::array<float, 4> HalfExtentsRadius{}; // xyz = local half-extents, w = bevel radius
     std::array<float, 4> AxisX{};             // xyz = local X axis unit vector
     std::array<float, 4> AxisY{};             // xyz = local Y axis unit vector
@@ -25,11 +25,31 @@ struct IntertidalSceneObstacle
 };
 static_assert(sizeof(IntertidalSceneObstacle) == 80u, "Must match SceneObstacle in scene_sdf_bake WGSL");
 
+// Triangle mesh range in Intertidal Z-up meters (32 bytes, 16-byte aligned).
+struct IntertidalSceneMeshRange
+{
+    std::array<float, 4> AabbMinStart{}; // xyz = world-space AABB min, w = start triangle index (float integer)
+    std::array<float, 4> AabbMaxCount{}; // xyz = world-space AABB max, w = triangle count (float integer)
+};
+static_assert(sizeof(IntertidalSceneMeshRange) == 32u, "Must match SceneMeshRange in scene_sdf_bake WGSL");
+
+// Single triangle in Intertidal Z-up meters (48 bytes, 16-byte aligned).
+struct IntertidalSceneTriangle
+{
+    std::array<float, 4> V0{}; // xyz = vertex 0
+    std::array<float, 4> V1{}; // xyz = vertex 1
+    std::array<float, 4> V2{}; // xyz = vertex 2
+};
+static_assert(sizeof(IntertidalSceneTriangle) == 48u, "Must match SceneTriangle in scene_sdf_bake WGSL");
+
 struct IntertidalSceneSdfInput
 {
     static constexpr std::uint32_t kTerrainGrid = 64u;
 
     std::vector<IntertidalSceneObstacle> Obstacles;
+    std::vector<std::uint64_t> ObstacleEntityKeys; // parallel to Obstacles, used for wake tracking (not hashed)
+    std::vector<IntertidalSceneMeshRange> MeshRanges;
+    std::vector<IntertidalSceneTriangle> Triangles;
     bool HasTerrainHeights = false;
     std::array<float, kTerrainGrid * kTerrainGrid> TerrainHeightsZ{};
     float SeabedZ = 0.06f;

@@ -5,6 +5,8 @@
 #include "IntertidalRenderFeature.h"
 #include "IntertidalRockVolume.h"
 
+#include "Assets/AssetManager.h"
+#include "Assets/ModelAsset.h"
 #include "Components/Name.h"
 #include "Components/Rendering/Light.h"
 #include "Components/Rendering/LightPhotometry.h"
@@ -15,6 +17,7 @@
 #include "Components/SceneViewHidden.h"
 #include "Components/SceneWind.h"
 #include "Components/Transform.h"
+#include "Core/Engine.h"
 #include "ECS/Components.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
@@ -42,6 +45,165 @@ namespace
 
 constexpr std::uint64_t kFnvOffset = 14695981039346656037ULL;
 constexpr std::uint64_t kFnvPrime = 1099511628211ULL;
+constexpr std::size_t kMaxMeshTrisPerObject = 512u;
+constexpr std::size_t kMaxSceneMeshTris = 2048u;
+
+struct StirKey
+{
+    std::uint64_t WorldId = 0u;
+    std::uint64_t EntityKey = 0u;
+    bool operator==(const StirKey& o) const noexcept
+    {
+        return WorldId == o.WorldId && EntityKey == o.EntityKey;
+    }
+};
+
+struct StirKeyHash
+{
+    std::size_t operator()(const StirKey& k) const noexcept
+    {
+        return std::hash<std::uint64_t>{}(k.WorldId * 0x9E3779B97F4A7C15ULL ^ k.EntityKey);
+    }
+};
+
+std::mutex g_InteractiveStirMutex;
+std::unordered_map<StirKey, IntertidalStirCommand, StirKeyHash> g_InteractiveStirs;
+
+bool IsBuiltInPrimitiveGuid(const GUID& guid) noexcept
+{
+    if (guid.IsNull())
+        return false;
+    return guid == Engine::Renderer::PrimitiveGenerator::CubeGuid() ||
+           guid == Engine::Renderer::PrimitiveGenerator::SphereGuid() ||
+           guid == Engine::Renderer::PrimitiveGenerator::CapsuleGuid();
+}
+
+bool TryExtractCustomMeshTriangles(const Components::MeshRenderer& mr,
+                                   const Mathematics::Vector3& obsPos,
+                                   const Mathematics::Quaternion& obsRot,
+                                   const Mathematics::Vector3& obsScale,
+                                   const Mathematics::Vector3& waterPos,
+                                   const Mathematics::Quaternion& invWaterRot,
+                                   float waterScale,
+                                   std::size_t maxRemainingTris,
+                                   IntertidalSceneMeshRange& outRange,
+                                   std::vector<IntertidalSceneTriangle>& outTris)
+{
+    if (maxRemainingTris == 0u)
+        return false;
+    const GUID meshGuid = mr.modelAssetGuid.ToGuid();
+    if (meshGuid.IsNull() || IsBuiltInPrimitiveGuid(meshGuid))
+        return false;
+
+    AssetManager* assets = EngineCore::GetInstance().TryGetAssetManager();
+    if (!assets)
+        return false;
+    auto asset = assets->GetAsset(meshGuid);
+    const auto* model = dynamic_cast<const ModelAsset*>(asset.get());
+    if (!model || mr.meshId >= model->GetMeshCount())
+        return false;
+
+    const Mesh& mesh = model->GetMesh(mr.meshId);
+    if (mesh.PrimitiveTopology != MeshPrimitiveTopology::Triangles ||
+        mesh.Vertices.empty() || mesh.Indices.size() < 3u)
+    {
+        return false;
+    }
+
+    auto toIntertidal = [&](const float p[3]) -> Mathematics::Vector3 {
+        const Mathematics::Vector3 localScaled{p[0] * obsScale.x, p[1] * obsScale.y, p[2] * obsScale.z};
+        const Mathematics::Vector3 rotated = obsRot.Rotate(localScaled);
+        const Mathematics::Vector3 worldRel{
+            obsPos.x + rotated.x - waterPos.x,
+            obsPos.y + rotated.y - waterPos.y,
+            obsPos.z + rotated.z - waterPos.z,
+        };
+        const Mathematics::Vector3 waterLocal = invWaterRot.Rotate(worldRel);
+        return {
+            kIntertidalSceneCenter.x + waterLocal.x / waterScale,
+            kIntertidalSceneCenter.y + waterLocal.z / waterScale,
+            kIntertidalSceneCenter.z + waterLocal.y / waterScale,
+        };
+    };
+
+    std::vector<IntertidalSceneTriangle> candidateTris;
+    const std::size_t totalTris = mesh.Indices.size() / 3u;
+    candidateTris.reserve(std::min(totalTris, kMaxMeshTrisPerObject));
+
+    for (std::size_t t = 0u; t < totalTris; ++t)
+    {
+        const std::uint32_t i0 = mesh.Indices[t * 3u + 0u];
+        const std::uint32_t i1 = mesh.Indices[t * 3u + 1u];
+        const std::uint32_t i2 = mesh.Indices[t * 3u + 2u];
+        if (i0 >= mesh.Vertices.size() || i1 >= mesh.Vertices.size() || i2 >= mesh.Vertices.size())
+            continue;
+        const auto v0 = toIntertidal(mesh.Vertices[i0].Position);
+        const auto v1 = toIntertidal(mesh.Vertices[i1].Position);
+        const auto v2 = toIntertidal(mesh.Vertices[i2].Position);
+
+        const float minX = std::min({v0.x, v1.x, v2.x});
+        const float maxX = std::max({v0.x, v1.x, v2.x});
+        const float minY = std::min({v0.y, v1.y, v2.y});
+        const float maxY = std::max({v0.y, v1.y, v2.y});
+        const float minZ = std::min({v0.z, v1.z, v2.z});
+        const float maxZ = std::max({v0.z, v1.z, v2.z});
+
+        // Clip against the 3D rock SDF volume [-0.92, 2.92] x [-0.30, 3.30] x [0.0, 0.96].
+        if (maxX < -0.92f || minX > 2.92f ||
+            maxY < -0.30f || minY > 3.30f ||
+            maxZ < 0.0f || minZ > 0.96f)
+        {
+            continue;
+        }
+        IntertidalSceneTriangle tri{};
+        tri.V0 = {v0.x, v0.y, v0.z, 0.0f};
+        tri.V1 = {v1.x, v1.y, v1.z, 0.0f};
+        tri.V2 = {v2.x, v2.y, v2.z, 0.0f};
+        candidateTris.push_back(tri);
+    }
+
+    if (candidateTris.empty())
+        return false;
+
+    const std::size_t budget = std::min(kMaxMeshTrisPerObject, maxRemainingTris);
+    const std::size_t startIdx = outTris.size();
+    Mathematics::Vector3 aabbMin{1e9f, 1e9f, 1e9f};
+    Mathematics::Vector3 aabbMax{-1e9f, -1e9f, -1e9f};
+
+    auto pushTri = [&](const IntertidalSceneTriangle& tri) {
+        for (const auto* v : {&tri.V0, &tri.V1, &tri.V2})
+        {
+            aabbMin.x = std::min(aabbMin.x, (*v)[0]);
+            aabbMin.y = std::min(aabbMin.y, (*v)[1]);
+            aabbMin.z = std::min(aabbMin.z, (*v)[2]);
+            aabbMax.x = std::max(aabbMax.x, (*v)[0]);
+            aabbMax.y = std::max(aabbMax.y, (*v)[1]);
+            aabbMax.z = std::max(aabbMax.z, (*v)[2]);
+        }
+        outTris.push_back(tri);
+    };
+
+    if (candidateTris.size() <= budget)
+    {
+        for (const auto& tri : candidateTris)
+            pushTri(tri);
+    }
+    else
+    {
+        const double step = static_cast<double>(candidateTris.size()) / static_cast<double>(budget);
+        for (std::size_t i = 0u; i < budget; ++i)
+        {
+            const std::size_t idx = std::min(
+                candidateTris.size() - 1u, static_cast<std::size_t>(std::floor(static_cast<double>(i) * step)));
+            pushTri(candidateTris[idx]);
+        }
+    }
+
+    const std::size_t count = outTris.size() - startIdx;
+    outRange.AabbMinStart = {aabbMin.x, aabbMin.y, aabbMin.z, static_cast<float>(startIdx)};
+    outRange.AabbMaxCount = {aabbMax.x, aabbMax.y, aabbMax.z, static_cast<float>(count)};
+    return count > 0u;
+}
 
 void HashBytes(std::uint64_t& h, const void* data, std::size_t bytes) noexcept
 {
@@ -185,6 +347,72 @@ void ApplySceneWind(ECS::World& world, IntertidalSettings& settings)
 
 } // namespace
 
+void SetInteractiveStir(std::uint64_t worldId,
+                        std::uint64_t entityKey,
+                        const IntertidalStirCommand& stir)
+{
+    std::lock_guard<std::mutex> lock(g_InteractiveStirMutex);
+    g_InteractiveStirs[{worldId, entityKey}] = stir;
+}
+
+void ClearInteractiveStir(std::uint64_t worldId,
+                          std::uint64_t entityKey)
+{
+    std::lock_guard<std::mutex> lock(g_InteractiveStirMutex);
+    g_InteractiveStirs.erase({worldId, entityKey});
+}
+
+bool ComputeMovingObstacleStir(
+    const std::unordered_map<std::uint64_t, Mathematics::Vector3>& prevPositions,
+    const std::vector<std::pair<std::uint64_t, IntertidalSceneObstacle>>& currentObstacles,
+    float dtSeconds,
+    IntertidalStirCommand& outStir)
+{
+    const float dt = std::clamp(dtSeconds, 1.0f / 240.0f, 0.1f);
+    float bestScore = 0.0f;
+    bool found = false;
+
+    for (const auto& [key, ob] : currentObstacles)
+    {
+        const auto it = prevPositions.find(key);
+        if (it == prevPositions.end())
+            continue;
+        const float cx = ob.CenterShape[0];
+        const float cy = ob.CenterShape[1];
+        const float cz = ob.CenterShape[2];
+        const float heX = ob.HalfExtentsRadius[0];
+        const float heY = ob.HalfExtentsRadius[1];
+        const float heZ = ob.HalfExtentsRadius[2];
+        if (cz - heZ > 0.55f || cz + heZ < 0.0f)
+            continue;
+
+        const Mathematics::Vector3 vel{
+            (cx - it->second.x) / dt,
+            (cy - it->second.y) / dt,
+            (cz - it->second.z) / dt,
+        };
+        const float speed = std::sqrt(vel.x * vel.x + vel.y * vel.y + vel.z * vel.z);
+        if (speed < 0.04f || speed > 12.0f)
+            continue;
+
+        const float radius = std::clamp(std::max(heX, heY) * 0.95f, 0.07f, 0.35f);
+        const float score = speed * radius;
+        if (score > bestScore)
+        {
+            bestScore = score;
+            const float clampedSpeed = std::min(speed, 3.0f);
+            const float scale = clampedSpeed / speed;
+            outStir.PositionZUp = {cx, cy, std::clamp(cz, 0.18f, 0.40f)};
+            outStir.VelocityZUp = {vel.x * scale, vel.y * scale, vel.z * scale * 0.5f};
+            outStir.Radius = radius;
+            outStir.Strength = std::clamp(speed * 0.35f, 0.0f, 0.85f);
+            outStir.TtlSeconds = 0.0f;
+            found = true;
+        }
+    }
+    return found;
+}
+
 IntertidalSceneSdfInput BuildSceneSdfInput(ECS::World& world,
                                            const Rendering::MeshGPURegistry* meshRegistry,
                                            ECS::EntityHandle waterEntity,
@@ -245,6 +473,11 @@ IntertidalSceneSdfInput BuildSceneSdfInput(ECS::World& world,
         std::uint64_t EntityKey = 0u;
         float DistSq = 0.0f;
         IntertidalSceneObstacle Obstacle{};
+        bool IsCustomMesh = false;
+        Components::MeshRenderer MeshRef{};
+        Mathematics::Vector3 ObsPos{};
+        Mathematics::Quaternion ObsRot{};
+        Mathematics::Vector3 ObsScale{1.0f, 1.0f, 1.0f};
     };
     std::vector<ObstacleCandidate> candidates;
     const std::uint64_t waterKey = waterEntity.Bits();
@@ -362,7 +595,18 @@ IntertidalSceneSdfInput BuildSceneSdfInput(ECS::World& world,
             const float dx = centerI.x - kIntertidalSceneCenter.x;
             const float dy = centerI.y - kIntertidalSceneCenter.y;
             const float dz = centerI.z - kIntertidalSceneCenter.z;
-            candidates.push_back({entity.Bits(), dx * dx + dy * dy + dz * dz, ob});
+            const bool isCustom =
+                !mr.modelAssetGuid.ToGuid().IsNull() && !IsBuiltInPrimitiveGuid(mr.modelAssetGuid.ToGuid());
+            candidates.push_back({
+                entity.Bits(),
+                dx * dx + dy * dy + dz * dz,
+                ob,
+                isCustom,
+                mr,
+                obsPos,
+                obsRot,
+                obsScale,
+            });
         });
 
     constexpr std::size_t kMaxObstacles = 64u;
@@ -385,8 +629,25 @@ IntertidalSceneSdfInput BuildSceneSdfInput(ECS::World& world,
               });
 
     out.Obstacles.reserve(candidates.size());
+    out.ObstacleEntityKeys.reserve(candidates.size());
     for (const auto& c : candidates)
+    {
+        if (c.IsCustomMesh)
+        {
+            IntertidalSceneMeshRange range{};
+            const std::size_t remaining =
+                (out.Triangles.size() < kMaxSceneMeshTris) ? (kMaxSceneMeshTris - out.Triangles.size()) : 0u;
+            if (TryExtractCustomMeshTriangles(
+                    c.MeshRef, c.ObsPos, c.ObsRot, c.ObsScale,
+                    waterPos, invWaterRot, waterScale, remaining, range, out.Triangles))
+            {
+                out.MeshRanges.push_back(range);
+                continue;
+            }
+        }
+        out.ObstacleEntityKeys.push_back(c.EntityKey);
         out.Obstacles.push_back(c.Obstacle);
+    }
 
     std::uint64_t h = kFnvOffset;
     HashFloat(h, out.SeabedZ);
@@ -407,6 +668,21 @@ IntertidalSceneSdfInput BuildSceneSdfInput(ECS::World& world,
         for (float v : ob.AxisX) HashFloat(h, v);
         for (float v : ob.AxisY) HashFloat(h, v);
         for (float v : ob.AxisZ) HashFloat(h, v);
+    }
+    const std::uint32_t meshCount = static_cast<std::uint32_t>(out.MeshRanges.size());
+    HashBytes(h, &meshCount, sizeof(meshCount));
+    for (const auto& mr : out.MeshRanges)
+    {
+        for (float v : mr.AabbMinStart) HashFloat(h, v);
+        for (float v : mr.AabbMaxCount) HashFloat(h, v);
+    }
+    const std::uint32_t triCount = static_cast<std::uint32_t>(out.Triangles.size());
+    HashBytes(h, &triCount, sizeof(triCount));
+    for (const auto& tri : out.Triangles)
+    {
+        for (float v : tri.V0) HashFloat(h, v);
+        for (float v : tri.V1) HashFloat(h, v);
+        for (float v : tri.V2) HashFloat(h, v);
     }
     out.ContentHash = h;
     return out;
@@ -680,6 +956,78 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
                 {
                     slot.SeenStepNonce = comp.StepRequestNonce;
                     slot.Session->StepOnce();
+                }
+
+                // Resolve wake/stir impulse: interactive Scene View tool > scripted stir > moving-object wake.
+                IntertidalStirCommand activeStir{};
+                bool hasStir = false;
+                {
+                    std::lock_guard<std::mutex> stirLock(g_InteractiveStirMutex);
+                    auto it = g_InteractiveStirs.find({world.GetWorldId(), key});
+                    if (it != g_InteractiveStirs.end())
+                    {
+                        if (it->second.TtlSeconds > 0.0f && it->second.Strength > 0.0f)
+                        {
+                            activeStir = it->second;
+                            hasStir = true;
+                            it->second.TtlSeconds -= std::max(0.0f, deltaTime);
+                        }
+                        if (it->second.TtlSeconds <= 0.0f)
+                            g_InteractiveStirs.erase(it);
+                    }
+                }
+
+                if (!hasStir)
+                {
+                    if (comp.StirNonce != slot.SeenStirNonce)
+                    {
+                        slot.SeenStirNonce = comp.StirNonce;
+                        slot.ScriptedStirTtl = (comp.StirStrength > 0.0f) ? 0.25f : 0.0f;
+                    }
+                    if (slot.ScriptedStirTtl > 0.0f && comp.StirStrength > 0.0f)
+                    {
+                        activeStir.PositionZUp = {comp.StirPosX, comp.StirPosY, comp.StirPosZ};
+                        activeStir.VelocityZUp = {comp.StirVelX, comp.StirVelY, comp.StirVelZ};
+                        activeStir.Radius = comp.StirRadius;
+                        activeStir.Strength = std::clamp(comp.StirStrength, 0.0f, 1.0f);
+                        hasStir = true;
+                        slot.ScriptedStirTtl = std::max(0.0f, slot.ScriptedStirTtl - std::max(0.0f, deltaTime));
+                    }
+                }
+
+                if (comp.Mode == IntertidalMode::SceneIntersection)
+                {
+                    std::vector<std::pair<std::uint64_t, IntertidalSceneObstacle>> tracked;
+                    tracked.reserve(sdfInput.Obstacles.size() + sdfInput.MeshRanges.size());
+                    for (std::size_t i = 0u; i < sdfInput.Obstacles.size(); ++i)
+                    {
+                        const std::uint64_t obsKey =
+                            (i < sdfInput.ObstacleEntityKeys.size()) ? sdfInput.ObstacleEntityKeys[i] : static_cast<std::uint64_t>(i);
+                        tracked.emplace_back(obsKey, sdfInput.Obstacles[i]);
+                    }
+                    if (!hasStir)
+                        hasStir = ComputeMovingObstacleStir(slot.PrevObstaclePositions, tracked, deltaTime, activeStir);
+
+                    slot.PrevObstaclePositions.clear();
+                    for (const auto& [obsKey, ob] : tracked)
+                    {
+                        slot.PrevObstaclePositions.emplace(
+                            obsKey, Mathematics::Vector3{ob.CenterShape[0], ob.CenterShape[1], ob.CenterShape[2]});
+                    }
+                }
+                else
+                {
+                    slot.PrevObstaclePositions.clear();
+                }
+
+                if (hasStir)
+                {
+                    slot.Session->SetStir(activeStir.PositionZUp, activeStir.VelocityZUp,
+                                          activeStir.Strength, activeStir.Radius);
+                }
+                else
+                {
+                    slot.Session->SetStir({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.0f);
                 }
 
                 slot.Session->StepSimulation(deltaTime);

@@ -21,6 +21,12 @@
       "lang": "Cpp",
       "root": "Editor/",
       "prebuilt": "Binaries/Editor/"
+    },
+    {
+      "name": "Intertidal.Script",
+      "kind": "Runtime",
+      "lang": "CSharp",
+      "root": "Runtime/"
     }
   ]
 }

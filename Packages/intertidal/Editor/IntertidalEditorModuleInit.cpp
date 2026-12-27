@@ -1,6 +1,7 @@
 #include "IntertidalComponent.h"
 #include "IntertidalGizmo.h"
 #include "IntertidalInspector.h"
+#include "IntertidalViewportTools.h"
 
 #include "Components/Hierarchy.h"
 #include "Components/Name.h"
@@ -112,6 +113,7 @@ public:
 
     void OnEditorShutdown() override
     {
+        UnregisterIntertidalViewportTools();
         Editor::SceneTools::ComponentGizmoRegistry::Get().Unregister(
             ECS::GetComponentTypeId<Components::IntertidalWater>());
     }
@@ -167,6 +169,7 @@ struct IntertidalEditorRegistrar
         Editor::EditorComponentTraitsRegistry::Get().Register(typeId, std::move(traits));
 
         Editor::SceneTools::ComponentGizmoRegistry::Get().Register(typeId, &DrawIntertidalWaterGizmo);
+        RegisterIntertidalViewportTools();
 
         Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     }

@@ -521,6 +521,38 @@ TEST(IntertidalObstacles, AutomaticSdfHashTracksMoveParentDisableAndLimit)
     EXPECT_NE(entityOff.ContentHash, restored.ContentHash);
 }
 
+TEST(IntertidalStir, MovingObstacleGeneratesWakeAndClamps)
+{
+    std::unordered_map<std::uint64_t, Mathematics::Vector3> prev;
+    prev[10u] = {1.0f, 0.8f, 0.34f};
+
+    IntertidalSceneObstacle ob{};
+    ob.HalfExtentsRadius = {0.15f, 0.15f, 0.30f, 0.0f};
+    ob.CenterShape = {1.0f, 0.8f, 0.34f, 0.0f};
+
+    IntertidalStirCommand out{};
+    // Stationary obstacle emits no wake.
+    EXPECT_FALSE(ComputeMovingObstacleStir(prev, {{10u, ob}}, 1.0f / 60.0f, out));
+
+    // Normal motion at sea level emits a clamped wake impulse.
+    ob.CenterShape = {1.02f, 0.8f, 0.34f, 0.0f};
+    ASSERT_TRUE(ComputeMovingObstacleStir(prev, {{10u, ob}}, 1.0f / 60.0f, out));
+    EXPECT_NEAR(out.PositionZUp.x, 1.02f, 1e-4f);
+    EXPECT_GT(out.VelocityZUp.x, 0.5f);
+    EXPECT_GT(out.Strength, 0.1f);
+    EXPECT_LE(out.Strength, 0.85f);
+    EXPECT_GE(out.Radius, 0.07f);
+    EXPECT_LE(out.Radius, 0.35f);
+
+    // Teleport (> 12 m/s) is ignored so snapping objects doesn't explode the simulation.
+    ob.CenterShape = {2.5f, 0.8f, 0.34f, 0.0f};
+    EXPECT_FALSE(ComputeMovingObstacleStir(prev, {{10u, ob}}, 1.0f / 60.0f, out));
+
+    // Obstacle high above the water slab emits no wake.
+    ob.CenterShape = {1.02f, 0.8f, 1.2f, 0.0f};
+    EXPECT_FALSE(ComputeMovingObstacleStir(prev, {{10u, ob}}, 1.0f / 60.0f, out));
+}
+
 #if defined(GE_INTERTIDAL_HAS_WGPU)
 TEST(IntertidalGpu, RunsAllSolversAndRendersAllFiveViews)
 {
@@ -814,6 +846,80 @@ TEST(IntertidalGpu, SceneIntersectionBakesObstaclesAndHidesSyntheticRock)
     EXPECT_LT(medianZ, 0.48f) << "Expected open-basin water surface near SEA_LEVEL (0.34 m)";
 
     session.ReleaseViewRenderer(77u);
+    const auto gpuErrors = session.DrainGpuErrors();
+    EXPECT_TRUE(gpuErrors.empty()) << (gpuErrors.empty() ? "" : gpuErrors.front());
+}
+
+TEST(IntertidalGpu, CustomTriangleMeshSdfClipsWater)
+{
+    IntertidalSession session;
+    session.SetMode(IntertidalMode::SceneIntersection);
+    session.SetIntersectionLook(0.18f, true);
+
+    IntertidalSceneSdfInput sdf{};
+    sdf.SeabedZ = 0.06f;
+    sdf.ObstaclePadding = 0.0f;
+    sdf.ContentHash = 98765u;
+
+    // Closed box mesh centered at (1.038, 0.90, 0.35) expressed as 12 explicit triangles.
+    const float x0 = 0.84f, x1 = 1.24f;
+    const float y0 = 0.70f, y1 = 1.10f;
+    const float z0 = 0.00f, z1 = 0.72f;
+    const std::array<std::array<float, 3>, 8> v{{
+        {x0, y0, z0}, {x1, y0, z0}, {x1, y1, z0}, {x0, y1, z0},
+        {x0, y0, z1}, {x1, y0, z1}, {x1, y1, z1}, {x0, y1, z1},
+    }};
+    const std::array<std::array<int, 3>, 12> idx{{
+        {0, 2, 1}, {0, 3, 2}, {4, 5, 6}, {4, 6, 7},
+        {0, 1, 5}, {0, 5, 4}, {1, 2, 6}, {1, 6, 5},
+        {2, 3, 7}, {2, 7, 6}, {3, 0, 4}, {3, 4, 7},
+    }};
+    for (const auto& t : idx)
+    {
+        IntertidalSceneTriangle tri{};
+        tri.V0 = {v[t[0]][0], v[t[0]][1], v[t[0]][2], 0.0f};
+        tri.V1 = {v[t[1]][0], v[t[1]][1], v[t[1]][2], 0.0f};
+        tri.V2 = {v[t[2]][0], v[t[2]][1], v[t[2]][2], 0.0f};
+        sdf.Triangles.push_back(tri);
+    }
+    IntertidalSceneMeshRange range{};
+    range.AabbMinStart = {x0, y0, z0, 0.0f};
+    range.AabbMaxCount = {x1, y1, z1, static_cast<float>(sdf.Triangles.size())};
+    sdf.MeshRanges.push_back(range);
+
+    ASSERT_TRUE(session.UpdateSceneObstacles(sdf));
+    std::string err;
+    ASSERT_TRUE(session.Initialize(IntertidalQuality::Lite, IntertidalSolver::Adaptive, {}, &err)) << err;
+    session.Warmup(0.4f);
+    session.StepSimulation(1.0f / 60.0f);
+
+    IntertidalSceneCameraMapping mapping{};
+    const float proj = 1.0f / std::tan(45.0f * (3.14159265358979323846f / 360.0f));
+    ASSERT_TRUE(MapLuciaCameraToIntertidal(
+        {0.0f, 4.0f, -5.5f}, {0.0f, 4.0f, -5.5f},
+        {0.0f, -0.59f, 0.807f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.807f, 0.59f},
+        proj / (16.0f / 9.0f), proj,
+        {0.0f, 0.0f, 0.0f}, Mathematics::Quaternion::Identity(), {5.0f, 5.0f, 5.0f},
+        mapping));
+
+    std::vector<std::uint8_t> hdrBytes;
+    std::vector<std::uint8_t> depthBytes;
+    ASSERT_TRUE(session.RenderViewHdrAndDepth(88u, mapping.Camera, 160u, 90u, hdrBytes, depthBytes));
+
+    const auto* dists = reinterpret_cast<const float*>(depthBytes.data());
+    std::size_t hits = 0u;
+    std::size_t misses = 0u;
+    for (std::size_t i = 0u; i < 160u * 90u; ++i)
+    {
+        if (dists[i] > 0.0f && dists[i] < 50.0f)
+            ++hits;
+        else if (dists[i] >= 1000.0f)
+            ++misses;
+    }
+    EXPECT_GT(hits, 100u);
+    EXPECT_GT(misses, 100u);
+
+    session.ReleaseViewRenderer(88u);
     const auto gpuErrors = session.DrainGpuErrors();
     EXPECT_TRUE(gpuErrors.empty()) << (gpuErrors.empty() ? "" : gpuErrors.front());
 }

@@ -2,6 +2,7 @@
 
 #include "IntertidalSettings.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <type_traits>
 
@@ -83,6 +84,17 @@ struct IntertidalWater
     float SpraySize = 1.0f;
     float SprayDrag = 1.0f;
 
+    // Non-serialized runtime stir impulse (driven by C# scripts or gameplay).
+    float StirPosX = 0.0f;
+    float StirPosY = 0.0f;
+    float StirPosZ = 0.0f;
+    float StirVelX = 0.0f;
+    float StirVelY = 0.0f;
+    float StirVelZ = 0.0f;
+    float StirRadius = 0.07f;
+    float StirStrength = 0.0f;
+    std::uint32_t StirNonce = 0u;
+
     Intertidal::IntertidalSettings ToSettings() const noexcept
     {
         Intertidal::IntertidalSettings s{};
@@ -160,5 +172,11 @@ struct IntertidalWater
 
 static_assert(std::is_trivially_copyable_v<IntertidalWater>,
               "IntertidalWater must remain trivially copyable for ECS default bytes");
+static_assert(sizeof(IntertidalWater) == 220u,
+              "Keep Packages/intertidal/Runtime/IntertidalWater.cs Size in sync");
+static_assert(offsetof(IntertidalWater, StirPosX) == 184u,
+              "Keep C# StirPosX offset in sync");
+static_assert(offsetof(IntertidalWater, StirNonce) == 216u,
+              "Keep C# StirNonce offset in sync");
 
 } // namespace GameEngine::Components

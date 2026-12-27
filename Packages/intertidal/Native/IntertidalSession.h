@@ -71,7 +71,8 @@ public:
     void StepOnce();
     void SetStir(const Mathematics::Vector3& position,
                  const Mathematics::Vector3& velocity,
-                 float strength) noexcept;
+                 float strength,
+                 float radius = 0.07f) noexcept;
 
     // Advances simulation and renders a frame into the internal RGBA8 output texture.
     void Tick(float dtSeconds, std::uint32_t viewportWidth, std::uint32_t viewportHeight);
@@ -86,6 +87,16 @@ public:
                                std::uint32_t height,
                                std::vector<std::uint8_t>& outHdrRgba16f,
                                std::vector<std::uint8_t>& outDepthR32f);
+
+#if defined(GE_INTERTIDAL_HAS_WGPU)
+    // Renders a specific 3D view camera on the GPU only (no CPU readback) and returns native Metal textures.
+    bool RenderViewGpuOnly(std::uint64_t viewKey,
+                           const IntertidalCamera& viewCamera,
+                           std::uint32_t width,
+                           std::uint32_t height,
+                           GpuNativeMetalTextureInfo& outHdrInfo,
+                           GpuNativeMetalTextureInfo& outDepthInfo);
+#endif
 
     void ReleaseViewRenderer(std::uint64_t viewKey);
 

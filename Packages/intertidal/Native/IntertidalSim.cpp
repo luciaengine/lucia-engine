@@ -538,7 +538,7 @@ void IntertidalSim::UploadParams()
     f32[kParamPointerWord + 0u] = m_Stir.Position.x;
     f32[kParamPointerWord + 1u] = m_Stir.Position.y;
     f32[kParamPointerWord + 2u] = m_Stir.Position.z;
-    f32[kParamPointerWord + 3u] = kStirRadius;
+    f32[kParamPointerWord + 3u] = std::clamp(m_Stir.Radius, 0.03f, 0.45f);
     f32[kParamPointerWord + 4u] = m_Stir.Velocity.x;
     f32[kParamPointerWord + 5u] = m_Stir.Velocity.y;
     f32[kParamPointerWord + 6u] = m_Stir.Velocity.z;

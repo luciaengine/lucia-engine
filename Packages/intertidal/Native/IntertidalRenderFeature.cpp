@@ -139,6 +139,10 @@ void IntertidalRenderFeature::DestroyEntityViewTextures(EntityViewTextures& slot
             m_Device->DestroyTexture(slot.HdrTex);
         if (slot.DepthTex.IsValid())
             m_Device->DestroyTexture(slot.DepthTex);
+        if (slot.ImportedHdrTex.IsValid())
+            m_Device->DestroyTexture(slot.ImportedHdrTex);
+        if (slot.ImportedDepthTex.IsValid())
+            m_Device->DestroyTexture(slot.ImportedDepthTex);
     }
     slot = {};
 }
@@ -203,6 +207,7 @@ void IntertidalRenderFeature::ReleaseGpuState()
     m_ShaderMeta = {};
     m_Initialized = false;
     m_InitFailed = false;
+    m_ZeroCopyUnsupported = false;
     m_Device = nullptr;
 }
 
@@ -221,6 +226,7 @@ void IntertidalRenderFeature::OnDeviceRebuilt(Rendering::IDevice* device)
     m_ShaderMeta = {};
     m_Initialized = false;
     m_InitFailed = false;
+    m_ZeroCopyUnsupported = false;
     m_Device = device;
 }
 
@@ -473,36 +479,135 @@ void IntertidalRenderFeature::EmitDraws(Engine::Renderer::ForwardEmitContext& co
         const std::uint32_t renderW = std::max(64u, static_cast<std::uint32_t>(std::lround(rW)));
         const std::uint32_t renderH = std::max(64u, static_cast<std::uint32_t>(std::lround(rH)));
 
-        bool rendered = false;
-        {
-            std::lock_guard<std::mutex> sLock(*entry.SessionMutex);
-            if (entry.Session->IsReady())
-            {
-                rendered = entry.Session->RenderViewHdrAndDepth(
-                    static_cast<std::uint64_t>(context.ViewId), mapping.Camera,
-                    renderW, renderH, hdrBytes, depthBytes);
-            }
-        }
-        if (!rendered || hdrBytes.empty() || depthBytes.empty())
-            continue;
-
-        EntityViewTextures texSlot{};
-        {
-            std::lock_guard<std::mutex> lock(m_TexturesMutex);
-            if (!EnsureEntityViewTextures(entry.EntityKey, context.ViewId, renderW, renderH, texSlot))
-                continue;
-        }
-
+        Rendering::TextureHandle boundHdrTex{};
+        Rendering::TextureHandle boundDepthTex{};
         Rendering::RenderGraph::RGTexture hdrRG{};
         Rendering::RenderGraph::RGTexture depthRG{};
-        if (!UploadTextureBytes(*context.Frame, "Intertidal.SceneHdrUpload", texSlot.HdrTex,
-                                "Intertidal.SceneHdr", hdrBytes.data(), renderW, renderH, 8u,
-                                texSlot.Initialized, hdrRG) ||
-            !UploadTextureBytes(*context.Frame, "Intertidal.SceneDepthUpload", texSlot.DepthTex,
-                                "Intertidal.SceneDepth", depthBytes.data(), renderW, renderH, 4u,
-                                texSlot.Initialized, depthRG))
+        bool usedZeroCopy = false;
+
+#if defined(__APPLE__) && defined(GE_INTERTIDAL_HAS_WGPU)
+        if (m_Device && !m_ZeroCopyUnsupported)
         {
-            continue;
+            GpuNativeMetalTextureInfo hdrInfo{};
+            GpuNativeMetalTextureInfo depthInfo{};
+            bool gpuRendered = false;
+            {
+                std::lock_guard<std::mutex> sLock(*entry.SessionMutex);
+                if (entry.Session->IsReady())
+                {
+                    gpuRendered = entry.Session->RenderViewGpuOnly(
+                        static_cast<std::uint64_t>(context.ViewId), mapping.Camera,
+                        renderW, renderH, hdrInfo, depthInfo);
+                }
+            }
+            if (gpuRendered && hdrInfo.NativeTexture && depthInfo.NativeTexture)
+            {
+                std::lock_guard<std::mutex> lock(m_TexturesMutex);
+                auto& texSlot = m_EntityViewTextures[MakeTextureKey(entry.EntityKey, context.ViewId)];
+                const bool needsReimport =
+                    !texSlot.ImportedHdrTex.IsValid() || !texSlot.ImportedDepthTex.IsValid() ||
+                    texSlot.ImportedHdrPtr != hdrInfo.NativeTexture ||
+                    texSlot.ImportedDepthPtr != depthInfo.NativeTexture ||
+                    texSlot.ImportedW != hdrInfo.Width || texSlot.ImportedH != hdrInfo.Height;
+                if (needsReimport)
+                {
+                    if (texSlot.ImportedHdrTex.IsValid())
+                        m_Device->DestroyTexture(texSlot.ImportedHdrTex);
+                    if (texSlot.ImportedDepthTex.IsValid())
+                        m_Device->DestroyTexture(texSlot.ImportedDepthTex);
+                    texSlot.ImportedHdrTex = {};
+                    texSlot.ImportedDepthTex = {};
+                    texSlot.ImportedHdrPtr = nullptr;
+                    texSlot.ImportedDepthPtr = nullptr;
+
+                    Rendering::IDevice::ExternalNativeTextureDesc hdrDesc{};
+                    hdrDesc.NativeDevice = hdrInfo.NativeDevice;
+                    hdrDesc.NativeTexture = hdrInfo.NativeTexture;
+                    hdrDesc.Width = hdrInfo.Width;
+                    hdrDesc.Height = hdrInfo.Height;
+                    hdrDesc.Format = Rendering::TextureFormat::R16G16B16A16_FLOAT;
+                    hdrDesc.Usage = Rendering::TextureUsage::ShaderResource;
+                    hdrDesc.DebugName = "Intertidal.SceneHdr.External";
+
+                    Rendering::IDevice::ExternalNativeTextureDesc depthDesc{};
+                    depthDesc.NativeDevice = depthInfo.NativeDevice;
+                    depthDesc.NativeTexture = depthInfo.NativeTexture;
+                    depthDesc.Width = depthInfo.Width;
+                    depthDesc.Height = depthInfo.Height;
+                    depthDesc.Format = Rendering::TextureFormat::R32_FLOAT;
+                    depthDesc.Usage = Rendering::TextureUsage::ShaderResource;
+                    depthDesc.DebugName = "Intertidal.SceneDepth.External";
+
+                    texSlot.ImportedHdrTex = m_Device->ImportExternalNativeTexture(hdrDesc);
+                    texSlot.ImportedDepthTex = m_Device->ImportExternalNativeTexture(depthDesc);
+                    if (texSlot.ImportedHdrTex.IsValid() && texSlot.ImportedDepthTex.IsValid())
+                    {
+                        texSlot.ImportedHdrPtr = hdrInfo.NativeTexture;
+                        texSlot.ImportedDepthPtr = depthInfo.NativeTexture;
+                        texSlot.ImportedW = hdrInfo.Width;
+                        texSlot.ImportedH = hdrInfo.Height;
+                    }
+                    else
+                    {
+                        if (texSlot.ImportedHdrTex.IsValid())
+                            m_Device->DestroyTexture(texSlot.ImportedHdrTex);
+                        if (texSlot.ImportedDepthTex.IsValid())
+                            m_Device->DestroyTexture(texSlot.ImportedDepthTex);
+                        texSlot.ImportedHdrTex = {};
+                        texSlot.ImportedDepthTex = {};
+                        m_ZeroCopyUnsupported = true;
+                    }
+                }
+                if (texSlot.ImportedHdrTex.IsValid() && texSlot.ImportedDepthTex.IsValid())
+                {
+                    m_Device->SynchronizeExternalNativeQueue(hdrInfo.NativeQueue);
+                    hdrRG = context.Frame->ImportExternalTexture(
+                        "Intertidal.SceneHdr", texSlot.ImportedHdrTex,
+                        Rendering::ResourceState::ShaderResource);
+                    depthRG = context.Frame->ImportExternalTexture(
+                        "Intertidal.SceneDepth", texSlot.ImportedDepthTex,
+                        Rendering::ResourceState::ShaderResource);
+                    boundHdrTex = texSlot.ImportedHdrTex;
+                    boundDepthTex = texSlot.ImportedDepthTex;
+                    usedZeroCopy = true;
+                }
+            }
+        }
+#endif
+
+        if (!usedZeroCopy)
+        {
+            bool rendered = false;
+            {
+                std::lock_guard<std::mutex> sLock(*entry.SessionMutex);
+                if (entry.Session->IsReady())
+                {
+                    rendered = entry.Session->RenderViewHdrAndDepth(
+                        static_cast<std::uint64_t>(context.ViewId), mapping.Camera,
+                        renderW, renderH, hdrBytes, depthBytes);
+                }
+            }
+            if (!rendered || hdrBytes.empty() || depthBytes.empty())
+                continue;
+
+            EntityViewTextures texSlot{};
+            {
+                std::lock_guard<std::mutex> lock(m_TexturesMutex);
+                if (!EnsureEntityViewTextures(entry.EntityKey, context.ViewId, renderW, renderH, texSlot))
+                    continue;
+            }
+
+            if (!UploadTextureBytes(*context.Frame, "Intertidal.SceneHdrUpload", texSlot.HdrTex,
+                                    "Intertidal.SceneHdr", hdrBytes.data(), renderW, renderH, 8u,
+                                    texSlot.Initialized, hdrRG) ||
+                !UploadTextureBytes(*context.Frame, "Intertidal.SceneDepthUpload", texSlot.DepthTex,
+                                    "Intertidal.SceneDepth", depthBytes.data(), renderW, renderH, 4u,
+                                    texSlot.Initialized, depthRG))
+            {
+                continue;
+            }
+            boundHdrTex = texSlot.HdrTex;
+            boundDepthTex = texSlot.DepthTex;
         }
 
         const auto uboAlloc = context.Frame->AllocUpload(sizeof(IntertidalSceneUBO), 256u);
@@ -529,8 +634,8 @@ void IntertidalRenderFeature::EmitDraws(Engine::Renderer::ForwardEmitContext& co
             {HashStringId("IntertidalSceneUBO"), uboAlloc.Buffer, uboAlloc.Offset, sizeof(IntertidalSceneUBO)},
         }};
         storage.Textures = {{
-            {HashStringId("uIntertidalHdr"), texSlot.HdrTex, m_LinearSampler},
-            {HashStringId("uIntertidalDepth"), texSlot.DepthTex, m_PointSampler},
+            {HashStringId("uIntertidalHdr"), boundHdrTex, m_LinearSampler},
+            {HashStringId("uIntertidalDepth"), boundDepthTex, m_PointSampler},
         }};
 
         Engine::Renderer::DrawCommand cmd{};

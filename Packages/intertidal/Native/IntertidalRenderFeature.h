@@ -66,6 +66,13 @@ private:
         std::uint32_t Width = 0u;
         std::uint32_t Height = 0u;
         bool Initialized = false;
+
+        Rendering::TextureHandle ImportedHdrTex{};
+        Rendering::TextureHandle ImportedDepthTex{};
+        void* ImportedHdrPtr = nullptr;
+        void* ImportedDepthPtr = nullptr;
+        std::uint32_t ImportedW = 0u;
+        std::uint32_t ImportedH = 0u;
     };
 
     struct DrawBindingStorage
@@ -103,6 +110,7 @@ private:
     Rendering::SamplerHandle m_PointSampler{};
     bool m_Initialized = false;
     bool m_InitFailed = false;
+    bool m_ZeroCopyUnsupported = false;
 
     std::mutex m_EntitiesMutex;
     std::unordered_map<std::uint64_t, std::vector<IntertidalSceneEntity>> m_EntitiesByWorld;
