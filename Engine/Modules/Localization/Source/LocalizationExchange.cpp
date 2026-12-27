@@ -1,4 +1,7 @@
 #include "Localization/LocalizationDocument.h"
+
+#include "Types/ParseNumber.h"
+
 #include <algorithm>
 #include <cctype>
 #include <iterator>
@@ -142,7 +145,6 @@ std::string UnescapeXml(std::string_view value)
         else if (ent == "apos") out.push_back('\'');
         else if (ent.size() >= 2 && ent[0] == '#')
         {
-            unsigned long cp = 0;
             size_t pos = 1;
             int base = 10;
             if (ent[1] == 'x' || ent[1] == 'X')
@@ -152,11 +154,13 @@ std::string UnescapeXml(std::string_view value)
             }
             if (pos >= ent.size())
                 throw std::runtime_error("Empty numeric XML entity.");
-            std::string num(ent.substr(pos));
-            size_t consumed = 0;
-            cp = std::stoul(num, &consumed, base);
-            if (consumed != num.size() || cp > 0x10FFFFul)
+            const auto codePoint = ParseUnsigned(ent.substr(pos), base);
+            if (!codePoint || *codePoint > 0x10FFFFu)
                 throw std::runtime_error("Invalid numeric XML entity.");
+            const auto cp = static_cast<uint32_t>(*codePoint);
+            if ((cp < 0x20 && cp != '\t' && cp != '\n' && cp != '\r') ||
+                (cp >= 0xD800 && cp <= 0xDFFF) || cp == 0xFFFE || cp == 0xFFFF)
+                throw std::runtime_error("Invalid XML character.");
             if (cp <= 0x7Ful)
                 out.push_back(static_cast<char>(cp));
             else if (cp <= 0x7FFul)

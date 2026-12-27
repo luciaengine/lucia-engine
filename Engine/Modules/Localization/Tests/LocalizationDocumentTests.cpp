@@ -403,4 +403,19 @@ TEST(LocalizationExchange, XliffRoundTripAndRejection)
         R"(<xliff version="1.2"><file target-language="de"><body><trans-unit id="play"><source>Save &amp; &lt;Quit&gt;</source><target>X</target></trans-unit></body></file></xliff>)");
     EXPECT_FALSE(target.ImportXliff(wrongLang, "nl", error));
     EXPECT_EQ(Bytes(target), before);
+
+    for (const auto entity : {"&#+65;", "&#xD800;", "&#0;", "&#x110000;", "&#32oops;"})
+    {
+        std::string invalid = xliff.str();
+        invalid.replace(invalid.find("Opslaan"), 7, entity);
+        std::istringstream malformed(invalid);
+        EXPECT_FALSE(target.ImportXliff(malformed, "nl", error)) << entity;
+        EXPECT_EQ(Bytes(target), before);
+    }
+
+    std::string valid = xliff.str();
+    valid.replace(valid.find("Opslaan"), 7, "&#65;&#x1F331;");
+    std::istringstream encoded(valid);
+    ASSERT_TRUE(target.ImportXliff(encoded, "nl", error)) << error;
+    EXPECT_EQ(target.Entries().at(HashStringId("play")).Translations.at("nl"), "A\xF0\x9F\x8C\xB1 & <Stoppen>");
 }
