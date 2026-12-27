@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400" width="640" height="400">
   <defs>
     <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
       <stop offset="0%" stop-color="#1d354e"/>
@@ -15,9 +15,9 @@
       <stop offset="100%" stop-color="#e2e9ee" stop-opacity="0.35"/>
     </linearGradient>
   </defs>
-  <rect width="640" height="360" fill="url(#sky)"/>
-  <path d="M0 150 L90 120 L180 140 L270 98 L360 135 L480 86 L580 112 L640 94 L640 360 L0 360 Z" fill="#1b2229"/>
-  <path d="M0 198 C90 164, 175 152, 260 192 C350 232, 435 170, 530 184 C580 192, 615 176, 640 168 L640 360 L0 360 Z" fill="url(#sea)"/>
+  <rect width="640" height="400" fill="url(#sky)"/>
+  <path d="M0 150 L90 120 L180 140 L270 98 L360 135 L480 86 L580 112 L640 94 L640 400 L0 400 Z" fill="#1b2229"/>
+  <path d="M0 198 C90 164, 175 152, 260 192 C350 232, 435 170, 530 184 C580 192, 615 176, 640 168 L640 400 L0 400 Z" fill="url(#sea)"/>
   <path d="M120 192 C175 150, 255 158, 305 204 C355 248, 430 220, 495 190" fill="none" stroke="url(#foam)" stroke-width="14" stroke-linecap="round"/>
   <path d="M60 250 C140 220, 230 264, 330 244 C430 224, 515 260, 610 232" fill="none" stroke="#e2e9ee" stroke-width="6" stroke-linecap="round" opacity="0.65"/>
   <circle cx="215" cy="148" r="5" fill="#e2e9ee" opacity="0.9"/>
@@ -25,6 +25,6 @@
   <circle cx="258" cy="152" r="4" fill="#e2e9ee" opacity="0.85"/>
   <circle cx="282" cy="142" r="2.8" fill="#ffffff" opacity="0.75"/>
   <circle cx="305" cy="166" r="3.2" fill="#e2e9ee" opacity="0.7"/>
-  <text x="28" y="326" font-family="system-ui, sans-serif" font-size="22" fill="#e2e9ee" letter-spacing="1.5">INTERTIDAL WATER</text>
-  <text x="28" y="346" font-family="system-ui, sans-serif" font-size="12" fill="#9fc3cd">Adaptive PIC/APIC &amp; SPH · Spray, Foam &amp; Bubbles · Native WebGPU</text>
+  <text x="28" y="364" font-family="system-ui, sans-serif" font-size="22" fill="#e2e9ee" letter-spacing="1.5">INTERTIDAL WATER</text>
+  <text x="28" y="384" font-family="system-ui, sans-serif" font-size="12" fill="#9fc3cd">Adaptive PIC/APIC &amp; SPH · Spray, Foam &amp; Bubbles · Native WebGPU</text>
 </svg>
