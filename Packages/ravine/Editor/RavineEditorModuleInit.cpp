@@ -166,6 +166,12 @@ struct RavineEditorRegistrar
             "Standalone procedural rainforest gorge, waterfall, and 3D plunge-pool simulation running on native wgpu.";
         Editor::EditorComponentTraitsRegistry::Get().Register(typeId, std::move(traits));
 
+        Editor::EditorComponentTraits statusTraits;
+        statusTraits.DisplayName = "Ravine Gorge Status";
+        statusTraits.HideInInspector = true;
+        Editor::EditorComponentTraitsRegistry::Get().Register(
+            ECS::GetComponentTypeId<Components::RavineGorgeStatus>(), std::move(statusTraits));
+
         Editor::SceneTools::ComponentGizmoRegistry::Get().Register(typeId, &DrawRavineGorgeGizmo);
         Editor::EditorPluginRegistry::Get().RegisterPlugin(GetPlugin());
     }

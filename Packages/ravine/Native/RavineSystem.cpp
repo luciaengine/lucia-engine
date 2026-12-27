@@ -98,11 +98,6 @@ void RavineSystem::ClearAll()
                 feature->ClearAllEntities();
         }
     }
-    for (auto& [key, rt] : m_Entities)
-    {
-        if (rt.Session)
-            rt.Session->Shutdown();
-    }
     m_Entities.clear();
 }
 
@@ -125,10 +120,13 @@ void RavineSystem::Update(ECS::World& world, float32 deltaTime)
             auto& rt = m_Entities[key];
             if (!rt.Session)
             {
-                rt.Session = std::make_shared<RavineSession>();
+                rt.Session = RavineSession::AcquireShared();
                 rt.SeenResetNonce = comp.ResetRequestNonce;
-                rt.Session->StartAsync(kDefaultInitWidth, kDefaultInitHeight);
-                Logger::Log::Info("[Ravine] Started async gorge generation for entity {}.", key);
+                if (rt.Session->State() == RavineState::Uninitialized)
+                {
+                    rt.Session->StartAsync(kDefaultInitWidth, kDefaultInitHeight);
+                    Logger::Log::Info("[Ravine] Started async gorge generation for entity {}.", key);
+                }
             }
 
             if (comp.ResetRequestNonce != rt.SeenResetNonce)
@@ -188,15 +186,9 @@ void RavineSystem::Update(ECS::World& world, float32 deltaTime)
     for (auto it = m_Entities.begin(); it != m_Entities.end();)
     {
         if (seen.find(it->first) == seen.end())
-        {
-            if (it->second.Session)
-                it->second.Session->Shutdown();
             it = m_Entities.erase(it);
-        }
         else
-        {
             ++it;
-        }
     }
 
     if (m_RenderServices)

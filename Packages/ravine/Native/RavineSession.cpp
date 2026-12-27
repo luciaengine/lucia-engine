@@ -35,6 +35,18 @@ RavineSession::~RavineSession()
     Shutdown();
 }
 
+std::shared_ptr<RavineSession> RavineSession::AcquireShared()
+{
+    static std::mutex s_Mutex;
+    static std::weak_ptr<RavineSession> s_Shared;
+    std::lock_guard<std::mutex> lock(s_Mutex);
+    if (auto existing = s_Shared.lock())
+        return existing;
+    auto created = std::make_shared<RavineSession>();
+    s_Shared = created;
+    return created;
+}
+
 void RavineSession::SetProgress(std::uint8_t percent, const char* stage)
 {
     m_ProgressPercent.store(percent, std::memory_order_release);

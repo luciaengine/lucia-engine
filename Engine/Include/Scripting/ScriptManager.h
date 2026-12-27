@@ -618,6 +618,9 @@ class ScriptManager
     // Bumped by every RebindProjectScripts: a deferred build started under an older binding
     // does not load its output.
     std::atomic<uint64> m_ProjectBindGeneration{0};
+    // Bumped by every StartHotReload: an earlier deferred initial build does not steal the
+    // staged ALC from a newer reload by calling synchronous LoadScriptAssembly.
+    std::atomic<uint64> m_HotReloadGeneration{0};
 
     // ScriptsConfig::disableClr as Initialize received it; the rebind honours it too.
     bool m_ClrDisabled = false;

@@ -534,15 +534,23 @@ void ScriptManager::LoadInitialScriptAssembly()
             }
             else
             {
-                Logger::Log::Debug("🚀 Loading initial Scripts assembly for hot-reload support...");
-                if (LoadScriptAssembly(assemblyPath))
+                if (IsAsyncHotReloadInProgress())
                 {
-                    Logger::Log::Debug("✅ Initial Scripts assembly loaded successfully");
+                    Logger::Log::Info("Initial Scripts assembly load skipped; async hot-reload is already in progress");
                     needBuild = false;
                 }
                 else
                 {
-                    Logger::Log::Warning("⚠️ Failed to load initial Scripts assembly - will attempt a rebuild.");
+                    Logger::Log::Debug("🚀 Loading initial Scripts assembly for hot-reload support...");
+                    if (LoadScriptAssembly(assemblyPath))
+                    {
+                        Logger::Log::Debug("✅ Initial Scripts assembly loaded successfully");
+                        needBuild = false;
+                    }
+                    else
+                    {
+                        Logger::Log::Warning("⚠️ Failed to load initial Scripts assembly - will attempt a rebuild.");
+                    }
                 }
             }
         }
@@ -1885,13 +1893,26 @@ void ScriptManager::QueueDeferredInitialBuildIfNeeded()
         return;
     }
     const uint64 bindGeneration = m_ProjectBindGeneration.load();
+    const uint64 hotReloadGeneration = m_HotReloadGeneration.load(std::memory_order_acquire);
 
     // Fire-and-forget: compile on the compile channel, then queue the load on the
     // main thread. This keeps the Editor responsive even on first run / clean builds.
-    m_DeferredInitialBuildTask = m_CompileChannel->Submit([this, bindGeneration]()
+    m_DeferredInitialBuildTask = m_CompileChannel->Submit([this, bindGeneration, hotReloadGeneration]()
                         {
         try
         {
+            if (hotReloadGeneration != m_HotReloadGeneration.load(std::memory_order_acquire) ||
+                IsAsyncHotReloadInProgress())
+            {
+                Logger::Log::Info("Deferred initial scripts build superseded by newer hot-reload; skipping build and load");
+                QueueMainThreadTask([this]()
+                                    {
+                                        m_DeferredInitialBuildQueued.store(false);
+                                        m_InitialLoadAfterRunningBuild.store(false);
+                                    });
+                return;
+            }
+
             // Ensure the Editor assembly exists first so project scripts can reference it.
             try
             {
@@ -1915,7 +1936,7 @@ void ScriptManager::QueueDeferredInitialBuildIfNeeded()
             (void)TriggerInitialBuild();
 
             // Load the newly built Scripts assembly on the main thread.
-            QueueMainThreadTask([this, bindGeneration]()
+            QueueMainThreadTask([this, bindGeneration, hotReloadGeneration]()
                                 {
                 m_DeferredInitialBuildQueued.store(false);
                 const bool loadRefusedMeanwhile = m_InitialLoadAfterRunningBuild.exchange(false);
@@ -1926,6 +1947,12 @@ void ScriptManager::QueueDeferredInitialBuildIfNeeded()
                     // load or build the bound project now.
                     if (loadRefusedMeanwhile)
                         LoadInitialScriptAssembly();
+                    return;
+                }
+                if (hotReloadGeneration != m_HotReloadGeneration.load(std::memory_order_acquire) ||
+                    IsAsyncHotReloadInProgress())
+                {
+                    Logger::Log::Info("Deferred initial scripts load superseded by newer hot-reload; skipping synchronous swap");
                     return;
                 }
                 const std::filesystem::path assemblyPath = GetScriptsAssemblyPath();
@@ -1979,6 +2006,7 @@ std::future<HotReloadPipeline::PipelineStats> ScriptManager::StartHotReload(cons
     if (m_ShuttingDown.load(std::memory_order_relaxed))
         return MakeFinishedReload(HotReloadResult::Cancelled, "ScriptManager is shutting down");
 
+    m_HotReloadGeneration.fetch_add(1, std::memory_order_acq_rel);
     m_ScriptAssemblyState.store(ScriptAssemblyState::Building);
     if (!m_AsyncHotReloadEnabled)
     {

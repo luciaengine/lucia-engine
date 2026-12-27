@@ -69,6 +69,10 @@ public:
     RavineSession(const RavineSession&) = delete;
     RavineSession& operator=(const RavineSession&) = delete;
 
+    // Returns a shared RavineSession across Edit/Play worlds so Play Mode reuses the
+    // generated gorge immediately and frees GPU state when the last world drops its ref.
+    static std::shared_ptr<RavineSession> AcquireShared();
+
     // Starts async procedural generation and GPU upload via EngineCore's JobSystem.
     // Falls back to synchronous initialization when no JobSystem is active.
     void StartAsync(std::uint32_t width = 960u, std::uint32_t height = 540u);
