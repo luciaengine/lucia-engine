@@ -594,6 +594,7 @@ if(APPLE)
             COMMAND ${CMAKE_COMMAND}
                     -DGE_APP_BUNDLE=$<TARGET_BUNDLE_DIR:Player>
                     -DGE_CODESIGN_IDENTITY=${GE_MAC_CODESIGN_IDENTITY}
+                    -DGE_CODESIGN_ENTITLEMENTS=${CMAKE_SOURCE_DIR}/Apps/Editor/cmake/EditorCoreClr.entitlements
                     -P "${CMAKE_SOURCE_DIR}/cmake/CodesignMacAppBundle.cmake"
             COMMENT "Re-signing Player.app after post-build staging (macOS)"
             VERBATIM
@@ -630,6 +631,7 @@ if(APPLE)
                 COMMAND ${CMAKE_COMMAND}
                         -DGE_APP_BUNDLE=${_ge_player_template}
                         -DGE_CODESIGN_IDENTITY=${GE_MAC_CODESIGN_IDENTITY}
+                        -DGE_CODESIGN_ENTITLEMENTS=${CMAKE_SOURCE_DIR}/Apps/Editor/cmake/EditorCoreClr.entitlements
                         -P "${CMAKE_SOURCE_DIR}/cmake/CodesignMacAppBundle.cmake")
         endif()
         add_custom_command(TARGET Player POST_BUILD

@@ -1,0 +1,77 @@
+---
+title: macOS code signing and notarization
+description: How Lucia Engine signs macOS release bundles with Developer ID Application certificates and notarizes them with Apple.
+---
+
+# macOS code signing and notarization
+
+Lucia Engine signs macOS release bundles inside-out with a Developer ID Application certificate, enables the Hardened Runtime and secure timestamps, submits the staged payload to Apple's Notary Service, and staples accepted tickets onto `Editor.app` and `Player.app`. Both `.github/workflows/weekly-release.yml` and `.github/workflows/steam-release.yml` run signing and notarization automatically when the repository secrets and variables below are configured. When any required value is missing, the workflows emit a notice and package the macOS builds ad-hoc signed so forks and unconfigured runs continue to pass.
+
+## Apple Developer and App Store Connect setup
+
+Complete these steps before enabling continuous integration signing and notarization.
+
+:::steps
+
+1. In Apple Developer under **Certificates, Identifiers & Profiles**, create a **Developer ID Application** certificate (using a Certificate Signing Request generated in Keychain Access on macOS).
+2. Import the issued certificate into Keychain Access alongside its private key, then export both as a password-protected `.p12` file.
+3. Base64-encode the `.p12` file for storage in GitHub Secrets:
+   ```bash
+   base64 -i DeveloperIDApplication.p12 | pbcopy
+   ```
+4. In App Store Connect under **Users and Access → Integrations → Team Keys**, create an API key (role **Developer** or higher). Download the `.p8` file (it can only be downloaded once) and record its **Key ID** and the team **Issuer ID**.
+
+:::
+
+## GitHub repository configuration
+
+Set these values in repository settings under **Secrets and variables**, then **Actions**.
+
+| Name | Kind | Purpose |
+| --- | --- | --- |
+| `APPLE_DEVELOPER_ID_CERT_P12` | Secret | Base64-encoded `.p12` containing the `Developer ID Application` certificate and private key |
+| `APPLE_DEVELOPER_ID_CERT_PASSWORD` | Secret | Password used when exporting the `.p12` file |
+| `APPLE_NOTARY_API_KEY_P8` | Secret | Raw PEM text or base64-encoded contents of the App Store Connect API key (`.p8`) |
+| `APPLE_NOTARY_KEY_ID` | Variable | Key ID of the App Store Connect API key |
+| `APPLE_NOTARY_ISSUER_ID` | Variable | Issuer UUID of the App Store Connect team |
+| `APPLE_CODESIGN_IDENTITY` | Variable (optional) | Exact signing identity string (auto-detected from the imported keychain when omitted) |
+
+Both macOS release jobs import the `.p12` into a temporary keychain under `$RUNNER_TEMP`, write the `.p8` file with `0600` permissions, and remove both files and the temporary keychain via an `EXIT` trap when the step ends.
+
+## What `sign_macos_artifacts.py` signs and checks
+
+`Tools/Release/sign_macos_artifacts.py` performs an inside-out signing pass across all Mach-O binaries (including tools inside `Contents/Resources/` and `Tools/`) and nested bundles, then seals each top-level `.app` bundle with `--deep --preserve-metadata=entitlements` (to cover non-code files staged under `Contents/MacOS/SDK/` and `Contents/MacOS/Packages/` without overwriting nested entitlements) followed by a non-deep entitlements pass:
+
+- **Inside-out ordering:** discovers all non-symlink Mach-O files and nested bundles (`.app`, `.framework`, `.xpc`, `.appex`, `.bundle`), skips symlink aliases (such as `Sparkle.framework/Updater.app` and `Versions/Current`), and signs deepest paths first without double-signing bundle main executables.
+- **CoreCLR entitlements:** applies `Apps/Editor/cmake/EditorCoreClr.entitlements` (`allow-jit`, `allow-unsigned-executable-memory`, and `disable-library-validation`) to `Editor.app`, `Player.app` (including the nested `SDK/templates/Player.app` template), and standalone CoreCLR apphost executables such as `GameEngine.CompileServerHost`.
+- **Nested bundle entitlements:** preserves existing non-empty entitlements on third-party bundles (such as embedded workspace hosts and `Sparkle.framework` helpers) via temporary plist files without preserving old flags that could override `--options runtime`.
+- **Standalone tools:** signs all Mach-O binaries under `Tools/` and `Contents/Resources/` (including `glslc`, `esbuild`, and `libMoltenVK.dylib`).
+- **Notarization and stapling:** archives the staged `.app` bundles and `Tools/` into a temporary `.zip` via `ditto`, submits it with `xcrun notarytool submit --wait --output-format json`, fetches the full `notarytool log` if status is not `Accepted`, and staples + validates every top-level `.app` bundle.
+- **Verification:** checks strict deep signatures on every top-level `.app`, strict signatures on every Mach-O file, and (with `--require-developer-id` / `--require-notarized`) verifies `Authority=Developer ID Application:`, `Timestamp=`, `(runtime)` flags, `xcrun stapler validate`, and `spctl --assess --type exec`.
+
+## Local macOS signing, notarization, and verification
+
+Use `Tools/Release/sign_macos_artifacts.py` on macOS to sign, notarize, and verify a staged release folder locally.
+
+```bash title="Sign, notarize, and verify a staged macOS release directory"
+python3 Tools/Release/sign_macos_artifacts.py sign \
+  --root /path/to/stage \
+  --identity "Developer ID Application: Your Name (TEAMID)"
+
+python3 Tools/Release/sign_macos_artifacts.py notarize \
+  --root /path/to/stage \
+  --api-key-path /path/to/AuthKey_KEYID.p8 \
+  --api-key-id KEYID \
+  --api-issuer ISSUER-UUID
+
+python3 Tools/Release/sign_macos_artifacts.py verify \
+  --root /path/to/stage \
+  --require-developer-id \
+  --require-notarized
+```
+
+`notarize` also accepts `--keychain-profile <profile>` (for credentials saved via `xcrun notarytool store-credentials`) or `--apple-id`, `--team-id`, and `--password`. Pass `--identity -` to `sign` for a local ad-hoc signing check (Hardened Runtime and timestamps are omitted automatically for `-`).
+
+For incremental development builds, CMake's `cmake/CodesignMacAppBundle.cmake` applies `EditorCoreClr.entitlements` to both `Editor.app` and `Player.app` and enables `--options runtime --timestamp` automatically whenever `GE_MAC_CODESIGN_IDENTITY` is set to a non-ad-hoc identity.
+
+See [Weekly release](weekly-release.mdx) and [Steam release](steam-release.mdx) for the release workflows that call this script.

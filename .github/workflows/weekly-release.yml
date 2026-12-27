@@ -320,14 +320,11 @@ jobs:
         run: |
           cmake --preset ${{ matrix.preset }} -B "$RUNNER_TEMP/lucia-build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=ON
           cmake --build "$RUNNER_TEMP/lucia-build" --target Editor Player --parallel 4
-      - name: Package and inspect
+      - name: Stage and inspect
         shell: bash
-        env:
-          RELEASE_NAME: ${{ needs.prepare.outputs.name }}
-          SOURCE_COMMIT: ${{ needs.prepare.outputs.sha }}
         run: |
           set -euo pipefail
-          name="LuciaEngine-$RELEASE_NAME-macOS-${{ matrix.arch }}"
+          name="LuciaEngine-${{ needs.prepare.outputs.name }}-macOS-${{ matrix.arch }}"
           stage="$RUNNER_TEMP/$name"
           mkdir -p "$stage" "$RUNNER_TEMP/lucia-artifacts"
           for app in Editor Player; do
@@ -337,8 +334,115 @@ jobs:
           done
           if [ -d "$RUNNER_TEMP/lucia-build/bin/Release/Tools" ]; then ditto "$RUNNER_TEMP/lucia-build/bin/Release/Tools" "$stage/Tools"; fi
           cp LICENSE THIRD_PARTY_NOTICES.md "$stage/"
-          printf 'Lucia Engine weekly %s\nSource commit: %s\nmacOS %s. Extract the archive before opening Editor.app. The apps are ad hoc signed.\n' "$RELEASE_NAME" "$SOURCE_COMMIT" "${{ matrix.arch }}" > "$stage/README.txt"
-          ditto -c -k --keepParent "$stage" "$RUNNER_TEMP/lucia-artifacts/$name.zip"
+          {
+            echo "STAGE_DIR=$stage"
+            echo "ARCHIVE_NAME=$name"
+          } >> "$GITHUB_ENV"
+      - name: Check macOS signing configuration
+        id: signing
+        shell: bash
+        env:
+          APPLE_DEVELOPER_ID_CERT_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12 }}
+          APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+          APPLE_NOTARY_API_KEY_P8: ${{ secrets.APPLE_NOTARY_API_KEY_P8 }}
+          APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ vars.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          missing=()
+          for var in APPLE_DEVELOPER_ID_CERT_P12 APPLE_DEVELOPER_ID_CERT_PASSWORD APPLE_NOTARY_API_KEY_P8 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
+            if [ -z "${!var:-}" ]; then
+              missing+=("$var")
+            fi
+          done
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "Apple Developer ID signing and notarization are configured; macOS bundles will be signed and notarized."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            IFS=', '
+            echo "::notice::macOS bundles will be packaged ad-hoc signed (missing signing configuration: ${missing[*]})."
+          fi
+      - name: Sign, notarize, and verify macOS bundles
+        if: steps.signing.outputs.enabled == 'true'
+        shell: bash
+        env:
+          APPLE_DEVELOPER_ID_CERT_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12 }}
+          APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+          APPLE_NOTARY_API_KEY_P8: ${{ secrets.APPLE_NOTARY_API_KEY_P8 }}
+          APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ vars.APPLE_NOTARY_ISSUER_ID }}
+          APPLE_CODESIGN_IDENTITY: ${{ vars.APPLE_CODESIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/lucia-signing.keychain-db"
+          cert_p12="$RUNNER_TEMP/lucia-signing.p12"
+          key_p8="$RUNNER_TEMP/notary-key.p8"
+          kc_pass="$(openssl rand -hex 24)"
+          orig_keychains=()
+          while IFS= read -r line; do
+            cleaned="${line#"${line%%[![:space:]]*}"}"
+            cleaned="${cleaned#\"}"
+            cleaned="${cleaned%\"}"
+            [ -n "$cleaned" ] && orig_keychains+=("$cleaned")
+          done < <(security list-keychains -d user)
+          cleanup() {
+            if [ "${#orig_keychains[@]}" -gt 0 ]; then
+              security list-keychains -d user -s "${orig_keychains[@]}" || true
+            fi
+            security delete-keychain "$keychain" >/dev/null 2>&1 || true
+            rm -f "$cert_p12" "$key_p8"
+          }
+          trap cleanup EXIT
+          printf '%s' "$APPLE_DEVELOPER_ID_CERT_P12" | base64 --decode > "$cert_p12"
+          chmod 600 "$cert_p12"
+          if [[ "$APPLE_NOTARY_API_KEY_P8" == *"BEGIN PRIVATE KEY"* ]]; then
+            printf '%s\n' "$APPLE_NOTARY_API_KEY_P8" > "$key_p8"
+          else
+            printf '%s' "$APPLE_NOTARY_API_KEY_P8" | base64 --decode > "$key_p8"
+          fi
+          chmod 600 "$key_p8"
+          security create-keychain -p "$kc_pass" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "$kc_pass" "$keychain"
+          security list-keychains -d user -s "$keychain" "${orig_keychains[@]}"
+          security import "$cert_p12" -k "$keychain" -P "$APPLE_DEVELOPER_ID_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$keychain"
+          identity="${APPLE_CODESIGN_IDENTITY:-}"
+          if [ -z "$identity" ]; then
+            identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)"
+          fi
+          if [ -z "$identity" ]; then
+            echo "Could not find a Developer ID Application signing identity in the imported keychain." >&2
+            exit 1
+          fi
+          python3 Tools/Release/sign_macos_artifacts.py sign \
+            --root "$STAGE_DIR" \
+            --identity "$identity" \
+            --keychain "$keychain"
+          python3 Tools/Release/sign_macos_artifacts.py notarize \
+            --root "$STAGE_DIR" \
+            --api-key-path "$key_p8" \
+            --api-key-id "$APPLE_NOTARY_KEY_ID" \
+            --api-issuer "$APPLE_NOTARY_ISSUER_ID"
+          python3 Tools/Release/sign_macos_artifacts.py verify \
+            --root "$STAGE_DIR" \
+            --require-developer-id \
+            --require-notarized
+      - name: Archive macOS package
+        shell: bash
+        env:
+          RELEASE_NAME: ${{ needs.prepare.outputs.name }}
+          SOURCE_COMMIT: ${{ needs.prepare.outputs.sha }}
+          MACOS_SIGNED: ${{ steps.signing.outputs.enabled }}
+        run: |
+          set -euo pipefail
+          if [ "$MACOS_SIGNED" = "true" ]; then
+            sig_note="The apps are Developer ID signed and notarized."
+          else
+            sig_note="The apps are ad hoc signed."
+          fi
+          printf 'Lucia Engine weekly %s\nSource commit: %s\nmacOS %s. Extract the archive before opening Editor.app. %s\n' "$RELEASE_NAME" "$SOURCE_COMMIT" "${{ matrix.arch }}" "$sig_note" > "$STAGE_DIR/README.txt"
+          ditto -c -k --keepParent "$STAGE_DIR" "$RUNNER_TEMP/lucia-artifacts/$ARCHIVE_NAME.zip"
       - uses: actions/upload-artifact@v4
         with:
           name: package-macos-${{ matrix.arch }}
@@ -513,7 +617,7 @@ jobs:
             echo "| --- | --- |"
             echo "| Windows x64 | Editor and Player |"
             echo "| Linux x64 | Editor and Player |"
-            echo "| macOS Apple Silicon and Intel | Editor and Player, ad hoc signed |"
+            echo "| macOS Apple Silicon and Intel | Editor and Player |"
             echo "| Steam Deck and Steam Machine | Steam Runtime 4 Player |"
             echo
             echo "Extract the whole archive before opening the Editor. Verify downloads against \`SHA256SUMS.txt\`."

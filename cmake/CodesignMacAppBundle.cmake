@@ -23,6 +23,10 @@
 #   unsigned. The Editor runs this before writing its engine_abi markers.
 # - GE_CODESIGN_ENTITLEMENTS: Optional entitlements plist applied to the
 #   top-level app bundle (non-deep pass after deep bundle signing).
+# - GE_CODESIGN_HARDENED_RUNTIME: Optional ON/OFF to pass --options runtime.
+#   Defaults to ON for non-ad-hoc identities and OFF for "-".
+# - GE_CODESIGN_TIMESTAMP: Optional ON/OFF to pass --timestamp.
+#   Defaults to ON for non-ad-hoc identities and OFF for "-".
 #
 
 if(NOT APPLE)
@@ -59,6 +63,32 @@ if(_identity STREQUAL "")
   set(_identity "-")
 endif()
 
+set(_hardened_runtime OFF)
+if(DEFINED GE_CODESIGN_HARDENED_RUNTIME AND NOT GE_CODESIGN_HARDENED_RUNTIME STREQUAL "")
+  if(GE_CODESIGN_HARDENED_RUNTIME)
+    set(_hardened_runtime ON)
+  endif()
+elseif(NOT _identity STREQUAL "-")
+  set(_hardened_runtime ON)
+endif()
+
+set(_timestamp OFF)
+if(DEFINED GE_CODESIGN_TIMESTAMP AND NOT GE_CODESIGN_TIMESTAMP STREQUAL "")
+  if(GE_CODESIGN_TIMESTAMP)
+    set(_timestamp ON)
+  endif()
+elseif(NOT _identity STREQUAL "-")
+  set(_timestamp ON)
+endif()
+
+set(_codesign_extra_args "")
+if(_hardened_runtime)
+  list(APPEND _codesign_extra_args --options runtime)
+endif()
+if(_timestamp)
+  list(APPEND _codesign_extra_args --timestamp)
+endif()
+
 # The engine_abi markers beside prebuilt engine-package modules fold the staged
 # SDK libraries' LC_UUID, which signing leaves alone, so neither the Editor's
 # signing of these libraries (GE_CODESIGN_SDK_LIBRARIES) nor the deep sign below
@@ -81,7 +111,7 @@ if(GE_CODESIGN_SDK_LIBRARIES)
   foreach(_sdk_library IN LISTS _sdk_libraries)
     execute_process(COMMAND chmod u+w "${_sdk_library}")
     execute_process(
-      COMMAND "${_ge_codesign}" --force --sign "${_identity}" "${_sdk_library}"
+      COMMAND "${_ge_codesign}" --force ${_codesign_extra_args} --sign "${_identity}" "${_sdk_library}"
       RESULT_VARIABLE _sdk_rc
       ERROR_VARIABLE _sdk_err
     )
@@ -139,12 +169,17 @@ endif()
 
 set(_signature_metadata "")
 if(EXISTS "${GE_APP_BUNDLE}/Contents/Frameworks/Sparkle.framework/Sparkle")
-  # The embedded Sparkle helpers carry their own hardened-runtime flags and entitlements.
-  set(_signature_metadata --preserve-metadata=entitlements,flags)
+  # The embedded Sparkle helpers carry their own entitlements. Avoid preserving
+  # flags when enabling Hardened Runtime so --options runtime is not overridden.
+  if(_hardened_runtime)
+    set(_signature_metadata --preserve-metadata=entitlements)
+  else()
+    set(_signature_metadata --preserve-metadata=entitlements,flags)
+  endif()
 endif()
 
 execute_process(
-  COMMAND "${_ge_codesign}" --force --deep ${_signature_metadata} --sign "${_identity}" "${GE_APP_BUNDLE}"
+  COMMAND "${_ge_codesign}" --force --deep ${_codesign_extra_args} ${_signature_metadata} --sign "${_identity}" "${GE_APP_BUNDLE}"
   RESULT_VARIABLE _rc
   OUTPUT_VARIABLE _out
   ERROR_VARIABLE _err
@@ -156,7 +191,7 @@ endif()
 
 if(DEFINED GE_CODESIGN_ENTITLEMENTS AND NOT GE_CODESIGN_ENTITLEMENTS STREQUAL "" AND EXISTS "${GE_CODESIGN_ENTITLEMENTS}")
   execute_process(
-    COMMAND "${_ge_codesign}" --force --sign "${_identity}" --entitlements "${GE_CODESIGN_ENTITLEMENTS}" "${GE_APP_BUNDLE}"
+    COMMAND "${_ge_codesign}" --force ${_codesign_extra_args} --sign "${_identity}" --entitlements "${GE_CODESIGN_ENTITLEMENTS}" "${GE_APP_BUNDLE}"
     RESULT_VARIABLE _ent_rc
     OUTPUT_VARIABLE _ent_out
     ERROR_VARIABLE _ent_err

@@ -500,10 +500,8 @@ jobs:
       - name: Build Release (Steam)
         shell: bash
         run: cmake --build "$RUNNER_TEMP/lucia-steam-build" --target Editor Player --parallel 4
-      - name: Stage and validate macOS depot
+      - name: Stage macOS bundles
         shell: bash
-        env:
-          SOURCE_COMMIT: ${{ needs.prepare.outputs.short_sha }}
         run: |
           set -euo pipefail
           raw="$RUNNER_TEMP/lucia-raw-mac"
@@ -517,9 +515,106 @@ jobs:
             ditto "$RUNNER_TEMP/lucia-steam-build/bin/Release/Tools" "$raw/Tools"
           fi
           cp LICENSE THIRD_PARTY_NOTICES.md "$raw/"
+          echo "STAGE_DIR=$raw" >> "$GITHUB_ENV"
+      - name: Check macOS signing configuration
+        id: signing
+        shell: bash
+        env:
+          APPLE_DEVELOPER_ID_CERT_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12 }}
+          APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+          APPLE_NOTARY_API_KEY_P8: ${{ secrets.APPLE_NOTARY_API_KEY_P8 }}
+          APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ vars.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          missing=()
+          for var in APPLE_DEVELOPER_ID_CERT_P12 APPLE_DEVELOPER_ID_CERT_PASSWORD APPLE_NOTARY_API_KEY_P8 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
+            if [ -z "${!var:-}" ]; then
+              missing+=("$var")
+            fi
+          done
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "Apple Developer ID signing and notarization are configured; macOS bundles will be signed and notarized."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            IFS=', '
+            echo "::notice::macOS bundles will be packaged ad-hoc signed (missing signing configuration: ${missing[*]})."
+          fi
+      - name: Sign, notarize, and verify macOS bundles
+        if: steps.signing.outputs.enabled == 'true'
+        shell: bash
+        env:
+          APPLE_DEVELOPER_ID_CERT_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12 }}
+          APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+          APPLE_NOTARY_API_KEY_P8: ${{ secrets.APPLE_NOTARY_API_KEY_P8 }}
+          APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ vars.APPLE_NOTARY_ISSUER_ID }}
+          APPLE_CODESIGN_IDENTITY: ${{ vars.APPLE_CODESIGN_IDENTITY }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/lucia-signing.keychain-db"
+          cert_p12="$RUNNER_TEMP/lucia-signing.p12"
+          key_p8="$RUNNER_TEMP/notary-key.p8"
+          kc_pass="$(openssl rand -hex 24)"
+          orig_keychains=()
+          while IFS= read -r line; do
+            cleaned="${line#"${line%%[![:space:]]*}"}"
+            cleaned="${cleaned#\"}"
+            cleaned="${cleaned%\"}"
+            [ -n "$cleaned" ] && orig_keychains+=("$cleaned")
+          done < <(security list-keychains -d user)
+          cleanup() {
+            if [ "${#orig_keychains[@]}" -gt 0 ]; then
+              security list-keychains -d user -s "${orig_keychains[@]}" || true
+            fi
+            security delete-keychain "$keychain" >/dev/null 2>&1 || true
+            rm -f "$cert_p12" "$key_p8"
+          }
+          trap cleanup EXIT
+          printf '%s' "$APPLE_DEVELOPER_ID_CERT_P12" | base64 --decode > "$cert_p12"
+          chmod 600 "$cert_p12"
+          if [[ "$APPLE_NOTARY_API_KEY_P8" == *"BEGIN PRIVATE KEY"* ]]; then
+            printf '%s\n' "$APPLE_NOTARY_API_KEY_P8" > "$key_p8"
+          else
+            printf '%s' "$APPLE_NOTARY_API_KEY_P8" | base64 --decode > "$key_p8"
+          fi
+          chmod 600 "$key_p8"
+          security create-keychain -p "$kc_pass" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "$kc_pass" "$keychain"
+          security list-keychains -d user -s "$keychain" "${orig_keychains[@]}"
+          security import "$cert_p12" -k "$keychain" -P "$APPLE_DEVELOPER_ID_CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$keychain"
+          identity="${APPLE_CODESIGN_IDENTITY:-}"
+          if [ -z "$identity" ]; then
+            identity="$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: [^"]*\)".*/\1/p' | head -n 1)"
+          fi
+          if [ -z "$identity" ]; then
+            echo "Could not find a Developer ID Application signing identity in the imported keychain." >&2
+            exit 1
+          fi
+          python3 Tools/Release/sign_macos_artifacts.py sign \
+            --root "$STAGE_DIR" \
+            --identity "$identity" \
+            --keychain "$keychain"
+          python3 Tools/Release/sign_macos_artifacts.py notarize \
+            --root "$STAGE_DIR" \
+            --api-key-path "$key_p8" \
+            --api-key-id "$APPLE_NOTARY_KEY_ID" \
+            --api-issuer "$APPLE_NOTARY_ISSUER_ID"
+          python3 Tools/Release/sign_macos_artifacts.py verify \
+            --root "$STAGE_DIR" \
+            --require-developer-id \
+            --require-notarized
+      - name: Validate and archive macOS depot
+        shell: bash
+        env:
+          SOURCE_COMMIT: ${{ needs.prepare.outputs.short_sha }}
+        run: |
+          set -euo pipefail
           python3 Tools/Steam/stage_steam_depots.py \
             --output "$RUNNER_TEMP/lucia-steam-stage" \
-            --${{ matrix.depot_key }} "$raw" \
+            --${{ matrix.depot_key }} "$STAGE_DIR" \
             --require-bundled-dotnet \
             --desc "Lucia Engine Steam ($SOURCE_COMMIT)"
           COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/lucia-steam-stage/steam-depot-${{ matrix.depot_key }}.tar.gz" \
