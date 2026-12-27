@@ -11,11 +11,13 @@
 #include "Input/KeyCodes.h"
 #include "Panels/ProjectPicker/ProjectPickerModal.h"
 #include "ScopedEditorUserDataRoot.h"
+#include "SharedHeadlessDevice.h"
 #include "StagedTestPaths.h"
 #include "TestTempDir.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/SearchFieldWithFilter.h"
 #include "UI/Controls/TextField.h"
+#include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
 #include "UI/UIManager.h"
 #include "UI/UiDispatcher.h"
@@ -88,7 +90,7 @@ class ProjectPickerModalTests : public ::testing::Test
         m_ScopedUserData = std::make_unique<ScopedEditorUserDataRoot>(m_UserDataRoot);
         WriteRecentProjects(m_Projects);
 
-        m_Ui = std::make_unique<UIManager>(nullptr, &EngineCore::GetInstance().GetAssetManager());
+        m_Ui = std::make_unique<UIManager>(SharedHeadlessDevice(), &EngineCore::GetInstance().GetAssetManager());
         auto root = std::make_unique<UIElement>();
         auto modal = std::make_unique<ProjectPickerModal>();
         m_Modal = modal.get();
@@ -167,6 +169,79 @@ class ProjectPickerModalTests : public ::testing::Test
     std::unique_ptr<UIManager> m_Ui;
     ProjectPickerModal* m_Modal = nullptr;
 };
+
+TEST_F(ProjectPickerModalTests, ShortWindowsKeepTheHeroAndFooterInViewAndTallWindowsRestoreTheAnchor)
+{
+    if (!m_Ui->GetDevice())
+        GTEST_SKIP() << "No headless rendering device";
+    UIElement* window = FindCard("modal-window");
+    UIElement* logo = FindCard("engine-logo");
+    UIElement* footer = FindCard("modal-footer");
+    ASSERT_TRUE(window && logo && footer);
+    m_Modal->SetShowButtons(true);
+    for (const uint32_t height : {1080u, 760u, 720u, 900u, 1080u})
+    {
+        SCOPED_TRACE(height);
+        m_Ui->SetLayoutSizeOverride(1240, height);
+        for (int frame = 0; frame < 3; ++frame)
+            m_Ui->Update(1.0f / 60.0f);
+        EXPECT_GE(window->GetLayoutY(), 0.0f);
+        EXPECT_GE(logo->GetLayoutY(), 0.0f);
+        EXPECT_FLOAT_EQ(logo->GetLayoutHeight(), 112.0f);
+        EXPECT_GT(footer->GetLayoutHeight(), 0.0f);
+        EXPECT_LE(footer->GetLayoutY() + footer->GetLayoutHeight(), height);
+        EXPECT_LE(window->GetLayoutY() + window->GetLayoutHeight(), height);
+        if (height == 1080)
+        {
+            EXPECT_FLOAT_EQ(window->GetLayoutY(), 48.0f);
+            EXPECT_FLOAT_EQ(window->GetLayoutHeight(), 768.0f);
+        }
+    }
+}
+
+TEST_F(ProjectPickerModalTests, HeaderAnimationReturnsToTheStaticMarkAndRestartsOnReopen)
+{
+    UIElement* logo = FindCard("engine-logo");
+    ASSERT_NE(logo, nullptr);
+    UIElement* intro = FindCard("engine-intro");
+    ASSERT_NE(intro, nullptr);
+    for (int opening = 0; opening < 3; ++opening)
+    {
+        const bool startup = opening == 1;
+        if (opening != 0)
+        {
+            m_Modal->Hide();
+            m_Modal->Show(startup ? ProjectPickerModal::OpenReason::Startup : ProjectPickerModal::OpenReason::UserAction);
+            PumpUi();
+        }
+        EXPECT_TRUE(intro->HasClass("playing"));
+        EXPECT_EQ(intro->Style().Get(Style::BackgroundPosition).value().X == 0.0f, startup);
+        const auto visible = ProjectPickerModal::Clock::now();
+        if (startup)
+        {
+            m_Modal->Update(visible + std::chrono::seconds(2));
+            EXPECT_FLOAT_EQ(intro->Style().Get(Style::BackgroundPosition).value().X, 0.0f);
+        }
+        m_Modal->OnWindowShown(visible);
+        for (int tick = 1; tick <= 288; ++tick)
+        {
+            m_Modal->Update(visible + std::chrono::milliseconds(tick * 1000 / 24));
+            if (startup && tick < 24)
+            {
+                EXPECT_FLOAT_EQ(intro->Style().Get(Style::BackgroundPosition).value().X, 0.0f);
+                EXPECT_FLOAT_EQ(logo->Style().Get(Style::Opacity).value(), 0.0f);
+            }
+            if (startup && tick == 25)
+                EXPECT_GT(intro->Style().Get(Style::BackgroundPosition).value().X, 0.0f);
+            if (tick >= 136)
+            {
+                EXPECT_FALSE(intro->HasClass("playing"));
+                EXPECT_FALSE(logo->Style().Get(Style::Opacity).has_value());
+                EXPECT_TRUE(logo->HasClass("project-picker-engine-mark"));
+            }
+        }
+    }
+}
 
 TEST_F(ProjectPickerModalTests, DefaultsSelectionToMostRecentCardAndExcludesActionCards)
 {

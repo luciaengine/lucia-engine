@@ -162,7 +162,7 @@ const std::array<ControlLayout, 58> kControlLayouts = {{
       "project-picker-alert-cancel", "project-picker-alert-spacer", "project-picker-alert-secondary",
       "project-picker-alert-primary",
       "engine-label", "version-label",
-      "engine-logo-container", "engine-logo", "projects-title-row", "projects-header-spacer",
+      "engine-logo-container", "engine-logo", "engine-intro", "projects-title-row", "projects-header-spacer",
       "path-container", "path-input"}},
     {"ProjectPickerNewProjectView",
      "UI/controls/ProjectPicker/ProjectPickerNewProjectView.uxml",

@@ -2787,6 +2787,7 @@ target_include_directories(ProjectPickerModalTests PRIVATE
 target_compile_definitions(ProjectPickerModalTests PRIVATE
 	GE_EDITOR_SOURCE_DIR="${CMAKE_SOURCE_DIR}/Apps/Editor")
 target_link_libraries(ProjectPickerModalTests PRIVATE
+	SharedHeadlessDeviceTestSupport
 	Engine
 	EditorSDK
 	GTest::gtest

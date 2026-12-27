@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <filesystem>
 #include <memory>
@@ -36,7 +37,8 @@ public:
     void SetOnCancelled(OnCancelledCallback cb) { m_OnCancelled = std::move(cb); }
     void SetOnQuitRequested(OnQuitRequestedCallback cb) { m_OnQuitRequested = std::move(cb); }
 
-    void Show();
+    enum class OpenReason { Startup, UserAction };
+    void Show(OpenReason reason = OpenReason::UserAction);
     void Hide();
     bool IsVisible() const { return m_Visible; }
 
@@ -55,7 +57,9 @@ public:
     void SetShowButtons(bool showCancel, bool showOpen = false);
     
     // Call this from Update() to process deferred folder loading
-    void Update();
+    using Clock = std::chrono::steady_clock;
+    void OnWindowShown(Clock::time_point now = Clock::now());
+    void Update(Clock::time_point frameTime = Clock::now());
     
     // Add a project to the recent projects list
     void AddToRecentProjects(const std::filesystem::path& path);
@@ -78,6 +82,7 @@ private:
     enum class ImportSourceMode { Folder, Archive, GitUrl };
 
     void OnOwnerManagerChanged(UIManager* owner) override;
+    void OnPostLayout() override;
     /// Builds the modal's element tree once, on the first UI tick after attach
     /// or on the first Show(), whichever comes first. Every widget accessor in
     /// this class tolerates a missing tree, so calls that land before the build
@@ -129,6 +134,7 @@ private:
     void UpdateLayoutForRecentProjects();
     void SetRecentProjectsVisible(bool visible, bool aggressiveHide);
 
+    float m_LastViewportHeight = 0.0f;
     bool m_TreeBuilt = false;
     bool m_BuildScheduled = false;
     bool m_Visible = false;
@@ -137,6 +143,10 @@ private:
     bool m_Loading = false;
     bool m_PendingFolderLoad = false;
     bool m_FadeInPending = false;
+    UIElement* m_EngineLogo = nullptr;
+    UIElement* m_EngineIntro = nullptr;
+    Clock::time_point m_LogoStart{};
+    int m_LogoFrame = -1;
     bool m_ShowingNewProject = false;
     bool m_ShowingImportProject = false;
     bool m_ShowingCommunityProjects = false;

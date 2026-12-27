@@ -496,7 +496,6 @@
 	flex-direction: column;
 	position: absolute;
 	left: 50%;
-	top: 40%;
 	background-color: var(--pp_color_surface_content);
 	border-width: 1px;
 	border-radius: 8px;
@@ -546,22 +545,21 @@
 	right: 0px;
 }
 
-/* Absolute centre: left/top 50% plus half-size negative margins. The half must
-   stay exactly half the size - kProjectPickerEngineLogoHalfPx in
-   ProjectPickerModal.cpp derives the header side bands from the same
-   pair. */
+/* Keep the 112 px mark centered in the header. The noninteractive
+   animation extends beyond the mark to show the surrounding sparks. */
 .project-picker-modal #engine-logo-container {
-	width: 128px;
-	height: 128px;
+	width: 288px;
+	height: 160px;
 	position: absolute;
 	left: 50%;
-	margin-left: -64px;
+	margin-left: -144px;
 	top: 50%;
-	margin-top: -64px;
+	margin-top: -80px;
+	pointer-events: none;
+	overflow: hidden;
 	z-index: 1;
 }
 
-/* The logo sits 8 px inside its 128 px container, so the header bands keep their width. */
 .project-picker-modal #engine-logo {
 	width: 112px;
 	height: 112px;
@@ -569,8 +567,26 @@
 	background-repeat: no-repeat;
 	background-position: center;
 	position: absolute;
-	left: 8px;
-	top: 8px;
+	left: 88px;
+	top: 24px;
+}
+
+.project-picker-modal #engine-intro {
+	position: absolute;
+	left: 0px;
+	top: 0px;
+	width: 288px;
+	height: 160px;
+	pointer-events: none;
+	display: none;
+	background-repeat: no-repeat;
+	background-image-tint: rgba(204, 204, 204, 1.0);
+}
+
+.project-picker-modal #engine-intro.playing {
+	display: flex;
+	background-image: url("editor:Branding/LuciaPicker.png");
+	background-size: 1000% 1100%;
 }
 
 .project-picker-modal #modal-content {
@@ -810,14 +826,11 @@
 	pointer-events: auto;
 }
 
-/* Anchored to the same 40% vertical centre as the library window so the stacked
-   modal floats over it rather than screen-centred. */
 .project-picker-modal #project-picker-stacked-window {
 	display: flex;
 	flex-direction: column;
 	position: absolute;
 	left: 50%;
-	top: 40%;
 	background-color: var(--pp_color_surface_content);
 	border-width: 1px;
 	border-radius: 8px;

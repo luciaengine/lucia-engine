@@ -19,6 +19,7 @@
 #include "FileSystem/FileSystem.h"
 #include "FileSystem/TreeRemoval.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Core/Application.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "Editor/EditorPaths.h"
@@ -193,6 +194,20 @@ void ApplyScrollbarLane(ScrollView& scrollView)
         .Set(Style::MarginRight, StyleLength::Px(kProjectPickerScrollbarEdgeGapPx));
 }
 
+void FitPickerWindow(UIElement* window, float height, float viewport, float center)
+{
+    if (!window)
+        return;
+
+    float top = center - height * 0.5f;
+    // A drag replaces the horizontal anchor with an inline position.
+    if (auto position = window->Style().Get(Style::PositionTop); position && window->Style().Get(Style::PositionLeft))
+        top = std::clamp(position->Value, 0.0f, viewport - height);
+    window->Style()
+        .Set(Style::PositionTop, StyleLength::Px(std::round(top)))
+        .Set(Style::Height, StyleLength::Px(height));
+}
+
 constexpr float kProjectPickerWindowDragThresholdPx = 4.0f;
 
 // Turns `handle` into a title bar for `window`: press-drag moves the window in
@@ -261,8 +276,7 @@ void EnableWindowDrag(UIElement& handle, UIElement& window, bool directTargetOnl
         windowPtr->Style()
             .Set(Style::PositionLeft, StyleLength::Px(std::round(left)))
             .Set(Style::PositionTop, StyleLength::Px(std::round(top)))
-            .Set(Style::MarginLeft, StyleLength::Px(0.0f))
-            .Set(Style::MarginTop, StyleLength::Px(0.0f));
+            .Set(Style::MarginLeft, StyleLength::Px(0.0f));
         windowPtr->MarkDirty(UIElement::StyleDirty | UIElement::LayoutDirty | UIElement::VisualDirty);
         parent->MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
         windowPtr->RequestRelayout();
@@ -600,6 +614,24 @@ void ProjectPickerModal::OnOwnerManagerChanged(UIManager* owner)
     PostSafeAction([this]() { EnsureTreeBuilt(); });
 }
 
+void ProjectPickerModal::OnPostLayout()
+{
+    const float viewport = GetLayoutHeight();
+    if (!m_TreeBuilt || !m_Visible || viewport <= 0.0f || viewport == m_LastViewportHeight)
+        return;
+    m_LastViewportHeight = viewport;
+
+    // Share the library's center with the create/import window. Keep the 40% anchor
+    // when it fits, then give up space in the scroll view before clipping the bands.
+    constexpr float kInset = 8.0f;
+    const float height = std::min(kProjectPickerModalHeightPx, std::max(0.0f, viewport - 2.0f * kInset));
+    const float center = std::max(viewport * 0.4f, kInset + height * 0.5f);
+    FitPickerWindow(FindById("modal-window"_sid), height, viewport, center);
+    FitPickerWindow(FindById("project-picker-stacked-window"_sid),
+                    std::min(height, kProjectPickerStackedModalHeightPx), viewport, center);
+    RequestRelayout();
+}
+
 void ProjectPickerModal::EnsureTreeBuilt()
 {
     m_BuildScheduled = false;
@@ -723,16 +755,10 @@ void ProjectPickerModal::BuildTree()
     if (!layoutComplete)
         return;
 
-    // The window's fixed size and its centering margins are one arithmetic unit
-    // (margin = -size/2), so both stay here rather than splitting across the
-    // stylesheet. Everything else about the window is in ProjectPicker.css.
+    // Keep each fixed width with its horizontal centering margin.
     windowPtr->Style()
         .Set(Style::MarginLeft, StyleLength::Px(-kProjectPickerLibraryWidthPx * 0.5f))
-        .Set(Style::MarginTop, StyleLength::Px(-kProjectPickerModalHeightPx * 0.5f))
-        .Set(Style::Width, StyleLength::Px(kProjectPickerLibraryWidthPx))
-        .Set(Style::Height, StyleLength::Px(kProjectPickerModalHeightPx))
-        .Set(Style::MinHeight, StyleLength::Px(kProjectPickerModalHeightPx))
-        .Set(Style::MaxHeight, StyleLength::Px(kProjectPickerModalHeightPx));
+        .Set(Style::Width, StyleLength::Px(kProjectPickerLibraryWidthPx));
 
     // The hero band doubles as the window's title bar.
     EnableWindowDrag(*header, *windowPtr);
@@ -1036,6 +1062,8 @@ void ProjectPickerModal::BuildTree()
     else
         browseButton->Style().Set(Style::Display, DisplayMode::None);
 
+    m_EngineIntro = FindById("engine-intro"_sid);
+    m_EngineLogo = FindById("engine-logo"_sid);
     m_ProjectLogo = projectLogo;
 
     ApplyModalButtonStyle(*openButton, ModalButtonRole::Primary);
@@ -1103,13 +1131,9 @@ void ProjectPickerModal::BuildTree()
         }
     });
 
-    // Fixed size plus its centering margins (margin = -size/2) are one
-    // arithmetic unit; the rest of the window is in ProjectPicker.css.
     stackedWindowPtr->Style()
         .Set(Style::MarginLeft, StyleLength::Px(-kProjectPickerStackedModalWidthPx * 0.5f))
-        .Set(Style::MarginTop, StyleLength::Px(-kProjectPickerStackedModalHeightPx * 0.5f))
-        .Set(Style::Width, StyleLength::Px(kProjectPickerStackedModalWidthPx))
-        .Set(Style::Height, StyleLength::Px(kProjectPickerStackedModalHeightPx));
+        .Set(Style::Width, StyleLength::Px(kProjectPickerStackedModalWidthPx));
 
     // The create/import views' title rows are this window's title bar. The rows
     // also hold the back button and the tab strip, so they only drag from their
@@ -1205,7 +1229,7 @@ void ProjectPickerModal::BuildTree()
 
 ProjectPickerModal::~ProjectPickerModal() = default;
 
-void ProjectPickerModal::Show()
+void ProjectPickerModal::Show(OpenReason reason)
 {
     // A Show() that beats the deferred build gets the tree here instead.
     EnsureTreeBuilt();
@@ -1235,6 +1259,16 @@ void ProjectPickerModal::Show()
         .Set(Style::Opacity, 0.0f);
 
     m_FadeInPending = true;
+    if (m_EngineLogo && m_EngineIntro)
+    {
+        m_EngineLogo->Style().Set(Style::Opacity, 0.0f);
+        m_EngineIntro->AddClass("playing");
+        m_EngineIntro->Style()
+            .Set(Style::Opacity, 1.0f)
+            .Set(Style::BackgroundPosition, BackgroundPositionValue::Percent(0.0f, 0.0f));
+        m_LogoFrame = 0;
+        m_LogoStart = reason == OpenReason::Startup ? Clock::time_point::max() : Clock::now();
+    }
 
     std::filesystem::path currentWorkspace;
     if (EngineCore::GetInstance().IsInitialized())
@@ -1625,7 +1659,13 @@ void ProjectPickerModal::HideLoading()
     MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
 }
 
-void ProjectPickerModal::Update()
+void ProjectPickerModal::OnWindowShown(Clock::time_point now)
+{
+    if (m_Visible && m_LogoStart == Clock::time_point::max())
+        m_LogoStart = now + std::chrono::seconds(1);
+}
+
+void ProjectPickerModal::Update(Clock::time_point frameTime)
 {
     float now = 0.0f;
     if (auto* manager = GetOwnerManager())
@@ -1650,6 +1690,34 @@ void ProjectPickerModal::Update()
         // so the CSS transition can interpolate the change.
         Style().Set(Style::Opacity, 1.0f);
         m_FadeInPending = false;
+    }
+
+    // Only the startup picker waits on the empty cell.
+    // The permanent mark keeps its own texture and filtering throughout.
+    if (m_Visible && m_LogoFrame >= 0 && frameTime >= m_LogoStart)
+    {
+        constexpr int kColumns = 10;
+        constexpr int kRows = 11;
+        constexpr int kFirstMovieCell = 6;
+        const float elapsed = std::chrono::duration<float>(frameTime - m_LogoStart).count();
+        const int frame = kFirstMovieCell + static_cast<int>(std::min(elapsed, 5.0f) * 24.0f);
+        if (frame >= kColumns * kRows)
+        {
+            m_EngineIntro->RemoveClass("playing");
+            m_EngineLogo->Style().Reset(Style::Opacity);
+            m_LogoFrame = -1;
+        }
+        else if (frame != m_LogoFrame)
+        {
+            // Reveal the mark under the flame before clearing the glow.
+            const float movieFrame = static_cast<float>(frame - kFirstMovieCell);
+            m_EngineLogo->Style().Set(Style::Opacity, Math::SmoothStep(87.0f, 93.0f, movieFrame));
+            m_EngineIntro->Style()
+                .Set(Style::Opacity, 1.0f - Math::SmoothStep(93.0f, 102.0f, movieFrame))
+                .Set(Style::BackgroundPosition, BackgroundPositionValue::Percent(
+                    100.0f * (frame % kColumns) / (kColumns - 1), 100.0f * (frame / kColumns) / (kRows - 1)));
+            m_LogoFrame = frame;
+        }
     }
 
     if (m_Visible && !m_RecentsLoaded)
