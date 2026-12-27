@@ -474,15 +474,11 @@ void BuildIntertidalInspector(const InspectorContext& ctx)
     AddIconActionButton(actionRow, "inspector-action-restart", "Restart Simulation", [ctx]() {
         ApplyImmediate(ctx, "Restart Intertidal", [](Comp& x) { ++x.RestartRequestNonce; });
     });
-    AddIconActionButton(actionRow, "intertidal-action-rebake", "Rebake Scene Obstacles", [ctx]() {
-        ApplyImmediate(ctx, "Rebake Intertidal Obstacles", [](Comp& x) { ++x.RebakeRequestNonce; });
-    });
     AddIconActionButton(actionRow, "intertidal-action-reset", "Reset Settings to Defaults", [ctx]() {
         ApplyImmediate(ctx, "Reset Intertidal Settings", [](Comp& x) {
             Comp fresh{};
             fresh.StepRequestNonce = x.StepRequestNonce;
             fresh.RestartRequestNonce = x.RestartRequestNonce;
-            fresh.RebakeRequestNonce = x.RebakeRequestNonce + 1u;
             x = fresh;
         });
     });

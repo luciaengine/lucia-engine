@@ -23,10 +23,6 @@
     gap: 0px;
 }
 
-.intertidal-action-rebake {
-    background-image: url("editor:Icons/sync-playhead.svg");
-}
-
 .intertidal-action-reset {
     background-image: url("editor:Icons/undo.svg");
 }

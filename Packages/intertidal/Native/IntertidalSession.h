@@ -39,7 +39,6 @@ public:
     bool SetMode(IntertidalMode mode, std::string* outError = nullptr);
     void SetIntersectionLook(float boundaryFeather, bool includeFoamOnObstacles) noexcept;
     bool UpdateSceneObstacles(const IntertidalSceneSdfInput& input, std::string* outError = nullptr);
-    void ForceRebakeObstacles() noexcept { m_HasSceneSdfHash = false; }
 
     bool SetQuality(IntertidalQuality quality, std::string* outError = nullptr);
     bool SetSolver(IntertidalSolver solver, std::string* outError = nullptr);

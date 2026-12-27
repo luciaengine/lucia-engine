@@ -9,6 +9,8 @@
 #include "IntertidalWaves.h"
 
 #include "Components/Rendering/Light.h"
+#include "Components/Rendering/LocalBounds.h"
+#include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/SkyEnvironment.h"
 #include "Components/Transform.h"
 #include "ECS/Components.h"
@@ -435,6 +437,88 @@ TEST(IntertidalLighting, DirectionBelowHorizonAndDisableAreHandled)
     world.AddComponentImmediate(sun, ECS::Disabled{});
     SampleSceneLighting(world, waterXf, settings);
     EXPECT_FLOAT_EQ(settings.SceneSunScale, 0.0f);
+}
+
+TEST(IntertidalObstacles, AutomaticSdfHashTracksMoveParentDisableAndLimit)
+{
+    ECS::World world;
+    const ECS::EntityHandle water = world.CreateEntity();
+    const Components::Transform waterXf = Components::Transform::FromTRS(
+        Mathematics::WorldPosition{},
+        Mathematics::Quaternion::Identity(),
+        Mathematics::Vector3{5.0f, 5.0f, 5.0f});
+    Components::IntertidalWater waterComp{};
+    world.AddComponentImmediate(water, waterXf);
+    Components::WorldTransform waterWt{};
+    waterWt.Position = Mathematics::WorldPosition{};
+    waterWt.Basis = Mathematics::Matrix3x3(glm::mat3(5.0f));
+    waterWt.Version = 1u;
+    world.AddComponentImmediate(water, waterWt);
+    world.AddComponentImmediate(water, waterComp);
+
+    auto addBox = [&](const Mathematics::WorldPosition& pos,
+                      const Mathematics::Vector3& halfExtents) -> ECS::EntityHandle {
+        const ECS::EntityHandle e = world.CreateEntity();
+        world.AddComponentImmediate(e, Components::Transform::FromTRS(
+            pos, Mathematics::Quaternion::Identity(), Mathematics::Vector3{1.0f, 1.0f, 1.0f}));
+        Components::MeshRenderer mr{};
+        world.AddComponentImmediate(e, mr);
+        Components::LocalBounds lb{};
+        lb.Box = Mathematics::BoundingBox{Mathematics::Vector3{0.0f, 0.0f, 0.0f}, halfExtents};
+        world.AddComponentImmediate(e, lb);
+        return e;
+    };
+
+    // Add 70 distant meshes outside the domain; they must never crowd out the intersecting box.
+    for (int i = 0; i < 70; ++i)
+        addBox(Mathematics::WorldPosition{100.0 + static_cast<double>(i) * 5.0, 0.0, 0.0}, {1.0f, 1.0f, 1.0f});
+
+    const ECS::EntityHandle rock = addBox(Mathematics::WorldPosition{0.0, 0.0, 0.0}, {1.0f, 1.5f, 1.0f});
+
+    const auto base = BuildSceneSdfInput(world, nullptr, water, waterXf, waterComp);
+    ASSERT_EQ(base.Obstacles.size(), 1u);
+    // Identity resolved WorldTransform must preserve upright axes (no accidental 180-degree flip).
+    EXPECT_NEAR(base.Obstacles[0].AxisX[0], 1.0f, 1e-4f);
+    EXPECT_NEAR(base.Obstacles[0].AxisY[1], 1.0f, 1e-4f);
+    EXPECT_NEAR(base.Obstacles[0].AxisZ[2], 1.0f, 1e-4f);
+
+    // 1. Moving local Transform changes obstacle center and ContentHash.
+    world.AddComponentImmediate(rock, Components::Transform::FromTRS(
+        Mathematics::WorldPosition{1.0, 0.0, 0.0},
+        Mathematics::Quaternion::Identity(),
+        Mathematics::Vector3{1.0f, 1.0f, 1.0f}));
+    const auto moved = BuildSceneSdfInput(world, nullptr, water, waterXf, waterComp);
+    ASSERT_EQ(moved.Obstacles.size(), 1u);
+    EXPECT_NE(moved.ContentHash, base.ContentHash);
+    EXPECT_GT(moved.Obstacles[0].CenterShape[0], base.Obstacles[0].CenterShape[0]);
+
+    // 2. Moving via resolved WorldTransform (simulating parent movement) updates center and hash.
+    Components::WorldTransform wt{};
+    wt.Position = Mathematics::WorldPosition{-1.0, 0.0, 0.0};
+    wt.Basis = Mathematics::Matrix3x3::Identity();
+    wt.Version = 2u;
+    world.AddComponentImmediate(rock, wt);
+    const auto parentMoved = BuildSceneSdfInput(world, nullptr, water, waterXf, waterComp);
+    ASSERT_EQ(parentMoved.Obstacles.size(), 1u);
+    EXPECT_NE(parentMoved.ContentHash, moved.ContentHash);
+    EXPECT_LT(parentMoved.Obstacles[0].CenterShape[0], base.Obstacles[0].CenterShape[0]);
+
+    // 3. Disabling MeshRenderer component removes obstacle and changes hash.
+    world.AddComponentImmediate(rock, ECS::ComponentDisabled<Components::MeshRenderer>{});
+    const auto rendererOff = BuildSceneSdfInput(world, nullptr, water, waterXf, waterComp);
+    EXPECT_TRUE(rendererOff.Obstacles.empty());
+    EXPECT_NE(rendererOff.ContentHash, parentMoved.ContentHash);
+
+    // Re-enabling MeshRenderer and disabling entity also removes obstacle.
+    world.RemoveComponentImmediate<ECS::ComponentDisabled<Components::MeshRenderer>>(rock);
+    const auto restored = BuildSceneSdfInput(world, nullptr, water, waterXf, waterComp);
+    ASSERT_EQ(restored.Obstacles.size(), 1u);
+    EXPECT_EQ(restored.ContentHash, parentMoved.ContentHash);
+
+    world.AddComponentImmediate(rock, ECS::Disabled{});
+    const auto entityOff = BuildSceneSdfInput(world, nullptr, water, waterXf, waterComp);
+    EXPECT_TRUE(entityOff.Obstacles.empty());
+    EXPECT_NE(entityOff.ContentHash, restored.ContentHash);
 }
 
 #if defined(GE_INTERTIDAL_HAS_WGPU)

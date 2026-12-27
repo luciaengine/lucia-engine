@@ -232,6 +232,12 @@ bool IntertidalSession::UpdateSceneObstacles(const IntertidalSceneSdfInput& inpu
     if (!m_Rock->BakeScene(spec.RockVoxel, input, outError))
         return false;
     m_Sim->ReadRock(m_Rock->Texture(), m_Renderer->LinearSampler());
+    m_Renderer->ResetRockHistory();
+    for (auto& [key, slot] : m_ViewRenderers)
+    {
+        if (slot.Renderer)
+            slot.Renderer->ResetRockHistory();
+    }
     m_LastSceneSdfHash = input.ContentHash;
     m_HasSceneSdfHash = true;
     return true;

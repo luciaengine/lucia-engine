@@ -13,12 +13,28 @@
 
 namespace GameEngine::Components
 {
+struct IntertidalWater;
 struct Transform;
+}
+
+namespace GameEngine::Rendering
+{
+class MeshGPURegistry;
 }
 
 namespace GameEngine::Intertidal
 {
+struct IntertidalSceneSdfInput;
 struct IntertidalSettings;
+
+// Builds the deterministic obstacle/terrain SDF bake input and content hash for a water entity.
+// Uses resolved WorldTransform poses when available, skips disabled entities/renderers, and keeps
+// up to the 64 closest intersecting obstacles after broad-phase culling.
+IntertidalSceneSdfInput BuildSceneSdfInput(ECS::World& world,
+                                           const Rendering::MeshGPURegistry* meshRegistry,
+                                           ECS::EntityHandle waterEntity,
+                                           const Components::Transform& waterXf,
+                                           const Components::IntertidalWater& comp);
 
 // Samples the scene's active directional sun light and sky environment into IntertidalSettings.
 // Normalizes physical Lux values against Lucia's reference sun unitless radiance so rotating,
@@ -53,7 +69,6 @@ private:
         std::shared_ptr<std::mutex> SessionMutex;
         std::uint32_t SeenStepNonce = 0u;
         std::uint32_t SeenRestartNonce = 0u;
-        std::uint32_t SeenRebakeNonce = 0u;
         bool InitFailed = false;
     };
 

@@ -77,7 +77,7 @@ void DrawIntertidalWaterGizmo(Editor::SceneTools::GizmoRenderContext& context,
         {
             const glm::mat3 rotMat(m[0] / sx, m[1] / sy, m[2] / sz);
             const glm::quat q = glm::normalize(glm::quat_cast(rotMat));
-            waterRot = Mathematics::Quaternion{q.x, q.y, q.z, q.w};
+            waterRot = Mathematics::Quaternion(q);
         }
         else if (const auto* xf = world.GetComponent<Components::Transform>(entity))
         {

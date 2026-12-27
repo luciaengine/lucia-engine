@@ -33,7 +33,6 @@ struct IntertidalWater
     // Non-serialized one-shot Inspector action nonces.
     std::uint32_t StepRequestNonce = 0u;
     std::uint32_t RestartRequestNonce = 0u;
-    std::uint32_t RebakeRequestNonce = 0u;
 
     // Water look (sRGB 0..1 matching upstream #1a8d9a default).
     float WaterColorR = 0x1a / 255.0f;
