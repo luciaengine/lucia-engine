@@ -83,7 +83,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
       let p = pack.eyeTime.xyz + rayDir * t;
       let rockDist = textureSampleLevel(rockTexture, linearSampler, (p - ROCK_ORIGIN) / ROCK_SIZE, 0.0).r;
       // Inset slightly so water clips cleanly inside smooth Lucia meshes without jagged SDF gaps.
-      let d = rockDist + 0.014;
+      let d = rockDist + 0.004;
       if (d < 0.0005) {
         hitT = t;
         break;
@@ -125,6 +125,7 @@ struct PackParams {
 @group(0) @binding(2) var dryTexture: texture_2d<f32>;
 @group(0) @binding(3) var normalTexture: texture_2d<f32>;
 @group(0) @binding(4) var depthTexture: texture_2d<f32>;
+@group(0) @binding(5) var rockDepthTexture: texture_2d<f32>;
 
 struct Out {
   @location(0) color: vec4f,
@@ -167,7 +168,18 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
 
   let isWater = textureLoad(normalTexture, px, 0).w > 0.5;
   if (isWater) {
-    return Out(vec4f(max(hdr.rgb, vec3f(0.0)), boxAlpha), vec4f(t, 0.0, 0.0, 1.0));
+    let rockT = textureLoad(rockDepthTexture, px, 0).r;
+    var waterAlpha = boxAlpha;
+    if (rockT < 900.0) {
+      let waterThickness = max(rockT - t, 0.0);
+      let filmAlpha = smoothstep(0.004, 0.030, waterThickness);
+      let bright = smoothstep(0.18, 0.55, max(hdr.r, max(hdr.g, hdr.b)));
+      waterAlpha = boxAlpha * max(filmAlpha, bright);
+    }
+    if (waterAlpha <= 0.002) {
+      return Out(vec4f(0.0), vec4f(1.0e4, 0.0, 0.0, 1.0));
+    }
+    return Out(vec4f(max(hdr.rgb, vec3f(0.0)), waterAlpha), vec4f(t, 0.0, 0.0, 1.0));
   }
 
   // Obstacle waterline pixel: sceneRock wrote dry = 0, so hdr.rgb holds pure premultiplied foam/spray.
@@ -740,6 +752,7 @@ void IntertidalRenderer::RenderFrame(WGPUCommandEncoder encoder,
             {"dryTexture", GpuResourceBinding::FromTexture(m_Targets.at("rockDry" + latestIdx))},
             {"normalTexture", GpuResourceBinding::FromTexture(m_Targets.at("normals"))},
             {"depthTexture", GpuResourceBinding::FromTexture(m_Targets.at("distance"))},
+            {"rockDepthTexture", GpuResourceBinding::FromTexture(rockDepth)},
         };
         DrawPass(encoder, *m_Pipelines.at("scenePack"), packBindings,
                  {&m_Targets.at("sceneHdr"), &m_Targets.at("sceneDepth")});
