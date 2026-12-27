@@ -1907,6 +1907,7 @@ target_include_directories(SpriteFramesEditorPanelTests PRIVATE
 )
 target_link_libraries(SpriteFramesEditorPanelTests PRIVATE
 	Engine
+	EditorSDK
 	GTest::gtest
 	GTest::gtest_main
 )
@@ -1917,6 +1918,9 @@ set_target_properties(SpriteFramesEditorPanelTests PROPERTIES
 )
 ge_set_output_tests(SpriteFramesEditorPanelTests)
 ge_stage_runtime_dependencies(SpriteFramesEditorPanelTests)
+ge_stage_editor_test_assets(SpriteFramesEditorPanelTests
+	FILES UI/panels/SpriteFramesEditor/SpriteFramesEditorPanel.uxml
+	      UI/panels/SpriteFramesEditor/FrameButton.uxml)
 add_test(NAME SpriteFramesEditorPanelTests
 	COMMAND "${CMAKE_COMMAND}"
 		-DTEST_EXE=$<TARGET_FILE:SpriteFramesEditorPanelTests>

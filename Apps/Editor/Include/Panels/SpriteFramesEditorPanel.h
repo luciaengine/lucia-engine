@@ -23,7 +23,6 @@ class Dropdown;
 class FloatField;
 class IntField;
 class Label;
-class ScrollView;
 class TextField;
 class UIElement;
 struct EditorContext;
@@ -184,7 +183,6 @@ private:
     Checkbox* m_PackTrimCheckbox = nullptr;
     Checkbox* m_PackPow2Checkbox = nullptr;
     SpriteFramesAtlasCanvas* m_Canvas = nullptr;
-    ScrollView* m_FrameStrip = nullptr;
     UIElement* m_FrameStripRow = nullptr;
     Label* m_StatusLabel = nullptr;
 };

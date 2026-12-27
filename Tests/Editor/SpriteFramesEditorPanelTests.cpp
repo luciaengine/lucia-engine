@@ -4,6 +4,13 @@
 #include "Image/Encode.h"
 #include "Panels/SpriteFramesEditorPanel.h"
 #include "Types/StringId.h"
+#include "UI/Controls/Button.h"
+#include "UI/Controls/Checkbox.h"
+#include "UI/Controls/Dropdown.h"
+#include "UI/Controls/FloatField.h"
+#include "UI/Controls/IntField.h"
+#include "UI/Controls/ScrollView.h"
+#include "UI/Registration/ElementRegistration.h"
 
 #include <filesystem>
 #include <fstream>
@@ -49,6 +56,7 @@ bool WriteSolidPng(const std::filesystem::path& path, uint32_t w, uint32_t h,
 class SpriteFramesEditorPanelTest : public ::testing::Test
 {
 protected:
+    static void SetUpTestSuite() { UIRegistration::RegisterBuiltInControls(); }
     void SetUp() override { m_Dir = MakeTempDir("ge-sf-editor-panel"); }
     void TearDown() override
     {
@@ -184,6 +192,44 @@ TEST_F(SpriteFramesEditorPanelTest, PackFolderBuildsTrimmedAtlasAndAnimation)
     }
 }
 
+TEST_F(SpriteFramesEditorPanelTest, LayoutInstantiatesAtlasCanvasAndBindsToolbarAndDefaults)
+{
+    SpriteFramesEditorPanel panel;
+    auto* canvas = dynamic_cast<SpriteFramesAtlasCanvas*>(panel.FindById("SpriteFramesAtlasCanvas"_sid));
+    ASSERT_NE(canvas, nullptr);
+    EXPECT_EQ(canvas->GetTagId(), "spriteframesatlascanvas"_sid);
+    EXPECT_TRUE(canvas->HasClass("sprite-frames-canvas"));
+
+    auto* mode = dynamic_cast<Dropdown*>(panel.FindById("SpriteFramesSliceMode"_sid));
+    auto* width = dynamic_cast<IntField*>(panel.FindById("SpriteFramesCellW"_sid));
+    auto* fps = dynamic_cast<FloatField*>(panel.FindById("SpriteFramesFpsField"_sid));
+    auto* loop = dynamic_cast<Checkbox*>(panel.FindById("SpriteFramesLoopCheckbox"_sid));
+    auto* trim = dynamic_cast<Checkbox*>(panel.FindById("SpriteFramesTrimOnSlice"_sid));
+    auto* packTrim = dynamic_cast<Checkbox*>(panel.FindById("SpriteFramesPackTrim"_sid));
+    ASSERT_TRUE(mode && width && fps && loop && trim && packTrim);
+    EXPECT_EQ(mode->GetSelectedValue(), "grid");
+    EXPECT_EQ(width->GetValue(), 16);
+    EXPECT_FLOAT_EQ(fps->GetValue(), 10.0f);
+    EXPECT_TRUE(loop->IsChecked());
+    EXPECT_FALSE(trim->IsChecked());
+    EXPECT_TRUE(packTrim->IsChecked());
+
+    auto* create = dynamic_cast<Button*>(panel.FindById("SpriteFramesNewAnimButton"_sid));
+    auto* play = dynamic_cast<Button*>(panel.FindById("SpriteFramesPlayButton"_sid));
+    auto* remove = dynamic_cast<Button*>(panel.FindById("SpriteFramesDeleteAnimButton"_sid));
+    ASSERT_TRUE(create && play && remove);
+    create->TriggerClick();
+    ASSERT_EQ(panel.GetSpriteFrames().Animations().size(), 1u);
+    play->TriggerClick();
+    EXPECT_TRUE(panel.IsPlaying());
+    EXPECT_EQ(play->GetText(), "Pause");
+    play->TriggerClick();
+    EXPECT_FALSE(panel.IsPlaying());
+    EXPECT_EQ(play->GetText(), "Play");
+    remove->TriggerClick();
+    EXPECT_TRUE(panel.GetSpriteFrames().Animations().empty());
+}
+
 TEST_F(SpriteFramesEditorPanelTest, LayoutHierarchyUsesStyledWorkspaceAndFrameStripRow)
 {
     const auto sheetPath = m_Dir / "strip_sheet.png";
@@ -199,7 +245,7 @@ TEST_F(SpriteFramesEditorPanelTest, LayoutHierarchyUsesStyledWorkspaceAndFrameSt
     ASSERT_NE(toolbar, nullptr);
     EXPECT_TRUE(toolbar->HasClass("sprite-frames-toolbar"));
 
-    UIElement* strip = panel.FindById("SpriteFramesFrameStrip"_sid);
+    auto* strip = dynamic_cast<ScrollView*>(panel.FindById("SpriteFramesFrameStrip"_sid));
     ASSERT_NE(strip, nullptr);
     EXPECT_TRUE(strip->HasClass("sprite-frames-strip"));
 
@@ -217,10 +263,21 @@ TEST_F(SpriteFramesEditorPanelTest, LayoutHierarchyUsesStyledWorkspaceAndFrameSt
     ASSERT_TRUE(panel.SliceCurrentSheetGrid(sheetPath, GUID::Generate(), opts, "strip", 10.0f, true));
 
     UIElement* frame0 = panel.FindById("SpriteFrameBtn_0"_sid);
-    UIElement* frame1 = panel.FindById("SpriteFrameBtn_1"_sid);
+    auto* frame1 = dynamic_cast<Button*>(panel.FindById("SpriteFrameBtn_1"_sid));
     ASSERT_NE(frame0, nullptr);
     ASSERT_NE(frame1, nullptr);
     ASSERT_NE(frame0->GetParent(), nullptr);
     EXPECT_TRUE(frame0->GetParent()->HasClass("sprite-frames-strip-content"));
     EXPECT_EQ(frame0->GetParent(), frame1->GetParent());
+    EXPECT_EQ(frame1->GetParent()->GetParent(), strip->GetViewport());
+    frame1->TriggerClick();
+    EXPECT_EQ(panel.SelectedFrameIndex(), 1u);
+    auto* bottom = dynamic_cast<Button*>(panel.FindById("SpriteFramesPivotBottom"_sid));
+    ASSERT_NE(bottom, nullptr);
+    bottom->TriggerClick();
+    const auto* animation = panel.GetSpriteFrames().FindAnimation("strip");
+    ASSERT_NE(animation, nullptr);
+    ASSERT_EQ(animation->Frames.size(), 2u);
+    EXPECT_FLOAT_EQ(animation->Frames[1].PivotY, 0.0f);
+    EXPECT_FLOAT_EQ(animation->Frames[0].PivotY, 0.5f);
 }
