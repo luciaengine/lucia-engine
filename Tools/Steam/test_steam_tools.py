@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""Unit tests for Tools/Steam/prepare_dotnet_runtime.py and stage_steam_depots.py."""
+"""Unit tests for Steam packaging and the exported game smoke check."""
 
 from __future__ import annotations
 
+import base64
 import json
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import prepare_dotnet_runtime
+import smoke_packaged_editor
 import stage_steam_depots
+import stage_windows_notices
 
 
 def _touch(path: Path, content: str = "x") -> None:
@@ -20,11 +24,15 @@ def _touch(path: Path, content: str = "x") -> None:
     path.write_text(content, encoding="utf-8")
 
 
+def _write_x64(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"MZ".ljust(60, b"\0") + b"\x40\0\0\0PE\0\0\x64\x86")
+
+
 def _make_fake_dotnet(root: Path, platform_key: str) -> None:
     hostfxr, coreclr = prepare_dotnet_runtime.PLATFORM_BINARIES[platform_key]
     _touch(root / "host" / "fxr" / "10.0.15" / hostfxr, "fxr")
     _touch(root / "shared" / "Microsoft.NETCore.App" / "10.0.15" / coreclr, "clr")
-    _touch(root / "sdk" / "10.0.100" / "Roslyn" / "csc.dll", "should-not-copy")
     _touch(root / "LICENSE.txt", "MIT")
 
 
@@ -32,14 +40,31 @@ def _make_fake_package(root: Path, platform_key: str, with_dotnet: bool = True) 
     _touch(root / "LICENSE", "MIT")
     _touch(root / "THIRD_PARTY_NOTICES.md", "Notices")
     if platform_key == "windows-x64":
-        _touch(root / "Apps" / "Editor" / "Editor.exe", "MZ")
         _touch(root / "Apps" / "Editor" / "Editor.pdb", "PDB")
         _touch(root / "Apps" / "Editor" / "Assets" / "Shaders" / "stub.spv", "spv")
-        _touch(root / "Apps" / "Player" / "Player.exe", "MZ")
         _touch(root / "Apps" / "Player" / "Assets" / "Shaders" / "stub.spv", "spv")
         _touch(root / "Apps" / "Editor" / "default.profraw", "prof")
+        for app in ("Editor", "Player"):
+            exe = root / "Apps" / app / (app + ".exe")
+            _write_x64(exe.parent / "Engine.dll")
+            _write_x64(exe.parent / "GameEngine.Native.dll")
+            _write_x64(exe)
+        _touch(root / "Apps/Editor/SDK/nativescripting/manifest.txt",
+               "config=Release\ncmake=D:/build/cmake.exe\ndotnet=D:/build/dotnet.exe\n")
+        _touch(root / "Apps/Editor/SDK/templates/Player/GeneratedCMakeLists.txt.in")
+        _write_x64(root / "Tools/MaterialVariantCook.exe")
+        _write_x64(root / "Tools/Engine.dll")
+        _write_x64(root / "Apps/Editor/EditorSDK.dll")
+        _write_x64(root / "Apps/Editor/nethost.dll")
+        _touch(root / "Apps/Editor/SDK/templates/Player/DesktopSources.txt", "# Player\nmain.cpp\n")
+        _touch(root / "Apps/Editor/SDK/templates/Player/main.cpp")
+        _touch(root / "Apps/Editor/SDK/lib/Release/Engine.lib")
+        _touch(root / "Apps/Editor/SDK/cmake/GameEngineConfig.cmake")
+        _touch(root / "Apps/Editor/ProjectTemplates/Blank/Assets/Scenes/Main.scene")
         if with_dotnet:
             _make_fake_dotnet(root / "Apps" / "Editor" / "Dotnet", "win-x64")
+            for library in (root / "Apps/Editor/Dotnet").rglob("*.dll"):
+                _write_x64(library)
     elif platform_key.startswith("macos-"):
         _touch(root / "Editor.app" / "Contents" / "MacOS" / "Editor", "macho")
         _touch(root / "Editor.app" / "Contents" / "Info.plist", "<plist><dict><key>CFBundleName</key><string>Lucia</string></dict></plist>")
@@ -60,12 +85,128 @@ def _make_fake_package(root: Path, platform_key: str, with_dotnet: bool = True) 
 
 
 class SteamToolsTests(unittest.TestCase):
+    def test_windows_notice_links_survive_extraction(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, depot = root / "repository", root / "Windows x64"
+            _touch(source / "Packages/demo/Licenses/NOTICE.txt", "notice\n")
+            _touch(source / "THIRD_PARTY_NOTICES.md",
+                   "[Notice](Packages/demo/Licenses/NOTICE.txt) [Source](https://example.org/a)\n")
+            stage_windows_notices.stage(source, depot)
+            self.assertEqual((depot / "Licenses/Packages/demo/Licenses/NOTICE.txt").read_bytes(),
+                             (source / "Packages/demo/Licenses/NOTICE.txt").read_bytes())
+            self.assertIn("[Notice](Licenses/Packages/demo/Licenses/NOTICE.txt) [Source](https://example.org/a)",
+                          (depot / "THIRD_PARTY_NOTICES.md").read_text())
+            _touch(source / "THIRD_PARTY_NOTICES.md", "[Missing](Packages/demo/LICENSE.txt)")
+            with self.assertRaises(FileNotFoundError):
+                stage_windows_notices.stage(source, depot)
+            _touch(source / "THIRD_PARTY_NOTICES.md", "[Outside](../private.txt)")
+            with self.assertRaises(ValueError):
+                stage_windows_notices.stage(source, depot)
+
+    @mock.patch("smoke_packaged_editor.subprocess.run")
+    def test_game_smoke_requires_packaged_layout_and_blank_startup_scene(self, launch):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            output = root / "Blank Project"
+            _touch(output / "Blank Project.exe")
+            config = output / "game.config"
+            _touch(config, '{"startupScene": "Scenes/Main.scene"}')
+            with self.assertRaisesRegex(RuntimeError, "assetmanifest"):
+                smoke_packaged_editor.run_game(output, root, {}, mac=False)
+            _touch(output / "Assets/.assetmanifest")
+            for scene in ("", "Scenes/Other.scene"):
+                _touch(config, json.dumps({"startupScene": scene}))
+                with self.assertRaisesRegex(RuntimeError, "Scenes/Main.scene"):
+                    smoke_packaged_editor.run_game(output, root, {}, mac=False)
+            launch.assert_not_called()
+
+    @mock.patch("smoke_packaged_editor.subprocess.run")
+    def test_game_smoke_requires_a_frame_after_startup(self, launch):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            output = root / "Blank Project"
+            _touch(output / "Blank Project.exe")
+            _touch(output / "game.config", '{"startupScene": "Scenes/Main.scene", "gameName": "Blank Project"}')
+            _write_x64(output / "GameEngine.Scripts.native.dll")
+            _touch(output / "Assets/.assetmanifest")
+            with self.assertRaisesRegex(RuntimeError, "PNG"):
+                smoke_packaged_editor.run_game(output, root, {}, mac=False)
+
+            def capture(command, **kwargs):
+                self.assertTrue(kwargs["check"])
+                self.assertEqual(kwargs["env"]["GE_SCREENSHOT_WARMUP_FRAMES"], "90")
+                path = Path(command[command.index("--screenshot") + 1])
+                path.write_bytes(base64.b64decode(
+                    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
+                    "+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+
+            launch.side_effect = capture
+            smoke_packaged_editor.run_game(output, root, {}, mac=False)
+
+    def test_windows_only_stages_relocatable_export(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "raw"
+            _make_fake_package(source, "windows-x64")
+            output = root / "stage"
+            result = stage_steam_depots.stage_depots(
+                output_dir=output, inputs={"windows-x64": source}, depot_ids={}, app_id=0,
+                desc="Windows dry run", set_live="", require_bundled_dotnet=True, keep_pdb=False)
+            self.assertEqual(list(result["depots"]), ["windows-x64"])
+            app = (output / "scripts/app_build.vdf").read_text()
+            self.assertIn('"setlive" ""', app)
+            self.assertEqual(app.count("depot_"), 1)
+            manifest = Path("Apps/Editor/SDK/nativescripting/manifest.txt")
+            self.assertEqual((output / "content/windows-x64" / manifest).read_text(), "config=Release\n")
+            self.assertIn("D:/build", (source / manifest).read_text())
+
+    def test_windows_only_rejects_wrong_architecture_and_missing_export_sdk(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _make_fake_package(root, "windows-x64")
+            spec = stage_steam_depots.PLATFORMS["windows-x64"]
+            for exe in [*root.rglob("*.exe"), *root.rglob("*.dll")]:
+                good = exe.read_bytes()
+                exe.write_bytes(good[:-2] + b"\x64\xaa")
+                with self.assertRaisesRegex(ValueError, "x64", msg=str(exe)):
+                    stage_steam_depots.validate_depot(root, spec, True)
+                exe.write_bytes(good)
+            for dependency in ("Apps/Editor/EditorSDK.dll", "Apps/Editor/nethost.dll", "Tools/Engine.dll"):
+                (root / dependency).unlink()
+                with self.assertRaises(FileNotFoundError):
+                    stage_steam_depots.validate_depot(root, spec, True)
+                _write_x64(root / dependency)
+            runtime = root / "Apps/Editor/Engine.dll"
+            runtime.unlink()
+            with self.assertRaisesRegex(FileNotFoundError, "Engine.dll"):
+                stage_steam_depots.validate_depot(root, spec, True)
+            _write_x64(runtime)
+            (root / "Apps/Editor/SDK/nativescripting/manifest.txt").unlink()
+            with self.assertRaisesRegex(FileNotFoundError, "manifest"):
+                stage_steam_depots.validate_depot(root, spec, True)
+
+    def test_windows_checks_every_desktop_player_template(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            _make_fake_package(root, "windows-x64")
+            spec = stage_steam_depots.PLATFORMS["windows-x64"]
+            manifest = root / "Apps/Editor/SDK/templates/Player/DesktopSources.txt"
+            for data in ("# empty\n", "../other.cpp", "main.cpp\nmissing.h"):
+                manifest.write_text(data, encoding="utf-8")
+                with self.assertRaises((ValueError, FileNotFoundError)):
+                    stage_steam_depots.validate_depot(root, spec, True)
+            manifest.unlink()
+            with self.assertRaises(FileNotFoundError):
+                stage_steam_depots.validate_depot(root, spec, True)
+
     def test_prepare_dotnet_runtime_copies_minimal_tree_and_excludes_sdk(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             src = tmp_path / "dotnet-sdk"
             out = tmp_path / "private-dotnet"
             _make_fake_dotnet(src, "win-x64")
+            _touch(src / "sdk" / "10.0.100" / "Roslyn" / "csc.dll", "should-not-copy")
 
             info = prepare_dotnet_runtime.prepare_dotnet_runtime(src, out, "win-x64")
             self.assertEqual(info["runtime_version"], "10.0.15")

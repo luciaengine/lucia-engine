@@ -129,6 +129,17 @@ def _normalize_macos_layout(source_root: Path, depot_dir: Path, keep_pdb: bool) 
     )
 
 
+def _require_windows_x64(path: Path) -> None:
+    if not path.is_file():
+        raise FileNotFoundError(f"Missing Windows binary: {path}")
+    with path.open("rb") as binary:
+        dos = binary.read(64)
+        binary.seek(int.from_bytes(dos[60:64], "little"))
+        # PE signature followed by IMAGE_FILE_MACHINE_AMD64.
+        if not dos.startswith(b"MZ") or binary.read(6) != b"PE\0\0\x64\x86":
+            raise ValueError(f"Expected a Windows x64 binary: {path}")
+
+
 def _validate_bundled_dotnet(dotnet_root: Path, spec: PlatformSpec) -> None:
     if not dotnet_root.is_dir():
         raise FileNotFoundError(f"Bundled .NET 10 directory missing: {dotnet_root}")
@@ -144,6 +155,25 @@ def _validate_bundled_dotnet(dotnet_root: Path, spec: PlatformSpec) -> None:
         raise FileNotFoundError(
             f"Bundled .NET 10 runtime ({spec.coreclr_file}) missing under {dotnet_root / 'shared' / 'Microsoft.NETCore.App'}"
         )
+    if spec.key == "windows-x64":
+        for library in fxr_matches + coreclr_matches:
+            _require_windows_x64(library)
+
+
+def _validate_player_sources(template: Path) -> None:
+    manifest = template / "DesktopSources.txt"
+    sources = [line.strip() for line in manifest.read_text(encoding="utf-8").splitlines()
+               if line.strip() and not line.lstrip().startswith("#")]
+    if not sources:
+        raise ValueError(f"No desktop player sources in {manifest}")
+    for source in sources:
+        relative = Path(source)
+        if (relative.is_absolute() or any(char in source for char in "\\:;")
+                or any(part in (".", "..") for part in source.split("/"))
+                or relative.suffix not in (".cpp", ".h")):
+            raise ValueError(f"Invalid desktop player source: {source}")
+        if not (template / relative).is_file():
+            raise FileNotFoundError(f"Missing desktop player source: {template / relative}")
 
 
 def validate_depot(depot_dir: Path, spec: PlatformSpec, require_bundled_dotnet: bool) -> None:
@@ -202,6 +232,23 @@ def validate_depot(depot_dir: Path, spec: PlatformSpec, require_bundled_dotnet: 
     for bin_path in required_bins:
         if not bin_path.is_file():
             raise FileNotFoundError(f"[{spec.key}] Missing executable: {bin_path}")
+
+    if spec.key == "windows-x64":
+        for executable in required_bins:
+            _require_windows_x64(executable)
+            for library in ("Engine.dll", "GameEngine.Native.dll"):
+                _require_windows_x64(executable.parent / library)
+        editor = depot_dir / "Apps" / "Editor"
+        _require_windows_x64(editor / "EditorSDK.dll")
+        _require_windows_x64(editor / "nethost.dll")
+        _validate_player_sources(editor / "SDK/templates/Player")
+        for tool in ("MaterialVariantCook.exe", "Engine.dll"):
+            _require_windows_x64(depot_dir / "Tools" / tool)
+        for relative in ("SDK/nativescripting/manifest.txt", "SDK/lib/Release/Engine.lib",
+                         "SDK/cmake/GameEngineConfig.cmake", "SDK/templates/Player/GeneratedCMakeLists.txt.in",
+                         "ProjectTemplates/Blank/Assets/Scenes/Main.scene"):
+            if not (editor / relative).is_file():
+                raise FileNotFoundError(f"Missing Windows export input: {editor / relative}")
 
     for app in ("Editor", "Player"):
         shaders_dir = depot_dir / "Apps" / app / "Assets" / "Shaders"
@@ -362,6 +409,14 @@ def stage_depots(
                 _copy_filtered_tree(resolved_src, depot_dir, keep_pdb=keep_pdb)
 
             validate_depot(depot_dir, spec, require_bundled_dotnet=require_bundled_dotnet)
+            if key == "windows-x64":
+                # Discover tools on the customer's machine instead of using runner paths.
+                sdk_manifest = depot_dir / "Apps/Editor/SDK/nativescripting/manifest.txt"
+                if not sdk_manifest.resolve().is_relative_to(depot_dir.resolve()):
+                    raise ValueError("SDK manifest points outside the depot")
+                lines = sdk_manifest.read_text(encoding="utf-8").splitlines(keepends=True)
+                portable = "".join(line for line in lines if not line.startswith(("cmake=", "dotnet=")))
+                sdk_manifest.write_text(portable, encoding="utf-8")
             depot_vdf = _write_depot_vdf(scripts_dir, spec, depot_id, depot_dir)
             depot_vdf_entries.append((depot_id, depot_vdf.name))
             files, size_bytes = _tree_stats(depot_dir)

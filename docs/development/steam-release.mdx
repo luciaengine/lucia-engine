@@ -13,6 +13,22 @@ Lucia Engine ships on Steam as a **DRM-free SteamPipe application** (the same mo
 2. **External self-updaters disabled.** Steam builds configure with `-DGE_STEAM_DISTRIBUTION=ON -DGE_ENABLE_EDITOR_UPDATES=OFF`. CMake refuses to combine `GE_STEAM_DISTRIBUTION=ON` with `GE_ENABLE_EDITOR_UPDATES=ON`, and `Tools/Steam/stage_steam_depots.py` rejects `Editor.app` / `Player.app` bundles containing `Contents/Frameworks/Sparkle.framework` or `SUFeedURL`. Embedded macOS creative workspace hosts (`Editroom.app` / `Compositor.app`) suppress their own updates inside Lucia (and can be omitted via vcpkg manifest features if a minimal Steam build is desired).
 3. **Read-only install directory.** Steam's install folder is shared/read-only on multi-user systems; Editor preferences, logs, caches, and default projects live under user data/cache paths (see [Paths and Settings](../PathsAndSettings.md)).
 
+## Windows x64 build and export check
+
+Run **Steam release** with the default `windows-x64` target. A blank ref builds the selected workflow revision. This mode produces the `steam-depot-windows-x64` Actions artifact without running other platform builds or SteamCMD. It needs no Steam credentials. Only the explicit `all` target can publish, with the upload switch enabled. Promote the default branch manually in Steamworks.
+
+The bundled runtime hosts managed code. Compiling scripts and exporting a native game also require the .NET 10 SDK, CMake and Visual Studio 2026 with Desktop development with C++ and the Windows SDK. On a Windows x64 desktop with a Vulkan driver, extract the complete artifact and run the following from the matching source revision.
+
+```powershell title="Check the extracted Windows depot"
+python -B Tools/Steam/smoke_packaged_editor.py D:/SteamDepot
+```
+
+The check uses a temporary depot copy and Blank project. It saves the startup scene, requests a Release export, and verifies that the game includes the asset manifest and selects `Scenes/Main.scene`. The player must capture a PNG after the scene loads and 90 frames render. The check removes the temporary copy and capture when it finishes.
+
+The workflow downloads the artifact onto a second Windows machine and retains the exported game's frame in `windows-game-frame`. By default this test uses software Vulkan on a disposable hosted runner. Its test driver and loader stay outside the depot. A successful software run checks installation, export and startup. It does not measure graphics hardware performance.
+
+For hardware verification, set the repository variable `STEAM_WINDOWS_SMOKE_RUNNER` to the label of an isolated, disposable Windows desktop runner with the required toolchain and driver. Use trusted revisions only. An upload requires this configured runner and a successful Windows smoke job in the same workflow run.
+
 ## Steamworks Partner Portal setup
 
 Create one Steam **Application** (type: *Application* or *Game* with Software/Tools classification) with four depots:
@@ -50,7 +66,7 @@ This writes validated depot content under `/tmp/lucia-steampipe/content/`, Steam
 
 ## Automated CI workflow and secrets
 
-`.github/workflows/steam-release.yml` builds and validates all four depots on demand. To upload directly to Steamworks (`upload_to_steam: true`), configure these repository secrets:
+`.github/workflows/steam-release.yml` builds Windows by default or all four depots on demand. To upload directly to Steamworks (`upload_to_steam: true`), configure these repository secrets:
 
 - `STEAM_APP_ID`
 - `STEAM_DEPOT_WINDOWS_X64`, `STEAM_DEPOT_MACOS_ARM64`, `STEAM_DEPOT_MACOS_X64`, `STEAM_DEPOT_LINUX_X64`
