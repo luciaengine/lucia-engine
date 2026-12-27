@@ -1266,6 +1266,8 @@ set(EDITOR_TEST_SOURCES
 	InspectorEffectColorPickerTests.cpp
 	# A cancelled color-grade wheel drag keeps the band offset and adds no undo step.
 	ColorGradeWheelCancelTests.cpp
+	RainPresetTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/PostProcessEffects/RainSettingsEffectInspector.cpp
 	# A color-grade band's hex field shows and reads the band's tint as #RRGGBB.
 	ColorGradeHexFieldTests.cpp
 	# A color-grade band range row stores a typed limit and keeps a band's start at or below its end.
