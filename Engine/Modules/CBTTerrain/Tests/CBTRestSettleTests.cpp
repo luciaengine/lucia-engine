@@ -669,7 +669,7 @@ TEST_F(CBTRestSettle, NoMergeFlagStandsOnADiamondThatCanMerge)
 // rest itself changes, a facet on the near-bias contention's threshold would split and merge on
 // alternate updates forever. Kernel_Reset latches the live count on every update with moving inputs; at
 // rest the latch follows only a move larger than 1/kRestLatchDeadbandDivisor of the pool, which a camera
-// jump's rebuild makes and a rest's own flips do not. The depth-target classify sets the live count
+// jump or a large split wave can produce. The depth-target classify sets the live count
 // exactly: 2^depth facets.
 TEST_F(CBTRestSettle, TheRestLatchFollowsOnlyLargeMovesAtRest)
 {
@@ -700,6 +700,20 @@ TEST_F(CBTRestSettle, TheRestLatchFollowsOnlyLargeMovesAtRest)
     ASSERT_EQ(large, 65536u);
     EXPECT_NE(latched(), moving) << "at rest a move past the deadband moves the latch";
     EXPECT_LE(large - latched(), deadband) << "the latch ends within the deadband of the tree it follows";
+
+    // Reproduce a sudden split wave. The next update must not feed its entire occupancy
+    // change back into the thresholds. Motion must discard any lag immediately.
+    CBTClassifyDesc wave{kClassifyDepthTarget, kFocusRootAll, 17u};
+    wave.Settle = 1u;
+    RunUpdate(inst, wave, p);
+    const uint32_t peak = inst.ReadTessellationStats().LiveCount;
+    ASSERT_GT(peak, large + deadband);
+    RunUpdate(inst, wave, p);
+    EXPECT_GT(latched(), large);
+    EXPECT_LT(latched(), peak);
+    wave.Settle = 0u;
+    RunUpdate(inst, wave, p);
+    EXPECT_EQ(latched(), peak);
     inst.Shutdown();
 }
 
