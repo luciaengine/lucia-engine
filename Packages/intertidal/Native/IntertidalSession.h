@@ -111,6 +111,7 @@ public:
 
 #if defined(GE_INTERTIDAL_HAS_WGPU)
     bool TryGetNativeMetalTextureInfo(GpuNativeMetalTextureInfo& outInfo);
+    void WaitForGpu();
     std::vector<std::string> DrainGpuErrors();
 #endif
 

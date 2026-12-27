@@ -719,14 +719,45 @@ TEST(IntertidalGpu, RendersSceneViewHdrAndDepth)
     EXPECT_TRUE(sawMiss) << "Expected sky/miss ray distances >= 1000 m";
 
 #if defined(__APPLE__)
-    // Verify consecutive zero-copy GPU renders rotate distinct Metal pack textures (no in-flight overwrite).
+    // Verify consecutive zero-copy GPU renders across a dolly sequence rotate distinct
+    // Metal pack textures (no in-flight overwrite) and synchronize cleanly.
     std::array<void*, 4> seenHdr{};
     std::array<void*, 4> seenDepth{};
+    const auto computeMedianHitDist = [](const std::vector<std::uint8_t>& depthBuf) -> float {
+        const auto* ptr = reinterpret_cast<const float*>(depthBuf.data());
+        const std::size_t count = depthBuf.size() / sizeof(float);
+        std::vector<float> hits;
+        hits.reserve(count);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            if (ptr[i] > 0.0f && ptr[i] < 50.0f)
+                hits.push_back(ptr[i]);
+        }
+        if (hits.empty())
+            return -1.0f;
+        std::sort(hits.begin(), hits.end());
+        return hits[hits.size() / 2u];
+    };
+    const float farMedianDist = computeMedianHitDist(depthBytes);
+    ASSERT_GT(farMedianDist, 0.0f);
+
+    IntertidalSceneCameraMapping dollyMapping{};
     for (std::size_t i = 0u; i < 4u; ++i)
     {
+        const float dolly = static_cast<float>(i) * 0.45f;
+        const float eyeX = 0.0f;
+        const float eyeY = 2.5f - 0.35f * dolly;
+        const float eyeZ = -5.0f + 0.93675f * dolly;
+        ASSERT_TRUE(MapLuciaCameraToIntertidal(
+            {eyeX, eyeY, eyeZ}, {eyeX, eyeY, eyeZ},
+            {0.0f, -0.35f, 0.93675f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.93675f, 0.35f},
+            proj / (16.0f / 9.0f), proj,
+            {0.0f, 0.0f, 0.0f}, Mathematics::Quaternion::Identity(), {5.0f, 5.0f, 5.0f},
+            dollyMapping));
+
         GpuNativeMetalTextureInfo hdrInfo{};
         GpuNativeMetalTextureInfo depthInfo{};
-        ASSERT_TRUE(session.RenderViewGpuOnly(42u, mapping.Camera, 160u, 90u, hdrInfo, depthInfo));
+        ASSERT_TRUE(session.RenderViewGpuOnly(42u, dollyMapping.Camera, 160u, 90u, hdrInfo, depthInfo));
         ASSERT_NE(hdrInfo.NativeTexture, nullptr);
         ASSERT_NE(depthInfo.NativeTexture, nullptr);
         for (std::size_t j = 0u; j < i; ++j)
@@ -737,12 +768,22 @@ TEST(IntertidalGpu, RendersSceneViewHdrAndDepth)
         seenHdr[i] = hdrInfo.NativeTexture;
         seenDepth[i] = depthInfo.NativeTexture;
     }
+    session.WaitForGpu();
+    {
+        std::vector<std::uint8_t> closeHdrBytes;
+        std::vector<std::uint8_t> closeDepthBytes;
+        ASSERT_TRUE(session.RenderViewHdrAndDepth(42u, dollyMapping.Camera, 160u, 90u, closeHdrBytes, closeDepthBytes));
+        const float closeMedianDist = computeMedianHitDist(closeDepthBytes);
+        ASSERT_GT(closeMedianDist, 0.0f);
+        EXPECT_LT(closeMedianDist, farMedianDist) << "Expected closer ray distances after dollying forward";
+    }
     {
         GpuNativeMetalTextureInfo hdrWrap{};
         GpuNativeMetalTextureInfo depthWrap{};
-        ASSERT_TRUE(session.RenderViewGpuOnly(42u, mapping.Camera, 160u, 90u, hdrWrap, depthWrap));
-        EXPECT_EQ(hdrWrap.NativeTexture, seenHdr[0]) << "Expected ring buffer to wrap cleanly after 4 slots";
+        ASSERT_TRUE(session.RenderViewGpuOnly(42u, dollyMapping.Camera, 160u, 90u, hdrWrap, depthWrap));
+        EXPECT_EQ(hdrWrap.NativeTexture, seenHdr[1]) << "Expected ring buffer to wrap cleanly after 4 slots";
     }
+    session.WaitForGpu();
 #endif
 
     session.ReleaseViewRenderer(42u);

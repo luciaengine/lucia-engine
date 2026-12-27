@@ -241,6 +241,7 @@ public:
     WGPUCommandEncoder CreateCommandEncoder(std::string_view label = {});
     void Submit(WGPUCommandEncoder encoder);
     void Poll(bool waitForWork);
+    void WaitForLastSubmission();
 
     std::unique_ptr<GpuKernel> CompileCompute(const std::vector<std::string_view>& shaders,
                                               std::string_view entryPoint = "main",
@@ -330,6 +331,8 @@ private:
     std::uint64_t m_SceneColorReadbackSize = 0u;
     WGPUBuffer m_SceneDepthReadbackBuf = nullptr;
     std::uint64_t m_SceneDepthReadbackSize = 0u;
+    WGPUSubmissionIndex m_LastSubmissionIndex = 0u;
+    bool m_HasSubmissionIndex = false;
 
     mutable std::mutex m_ErrorMutex;
     std::vector<std::string> m_PendingErrors;

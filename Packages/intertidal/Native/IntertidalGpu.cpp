@@ -545,6 +545,8 @@ void IntertidalGpu::Shutdown()
     }
     m_Limits = WGPU_LIMITS_INIT;
     m_HasTimestamps = false;
+    m_LastSubmissionIndex = 0u;
+    m_HasSubmissionIndex = false;
 }
 
 GpuBuffer IntertidalGpu::CreateStorageBuffer(std::string_view label, std::uint64_t bytes,
@@ -725,7 +727,8 @@ void IntertidalGpu::Submit(WGPUCommandEncoder encoder)
     wgpuCommandEncoderRelease(encoder);
     if (cb)
     {
-        wgpuQueueSubmit(m_Queue, 1u, &cb);
+        m_LastSubmissionIndex = wgpuQueueSubmitForIndex(m_Queue, 1u, &cb);
+        m_HasSubmissionIndex = true;
         wgpuCommandBufferRelease(cb);
     }
 }
@@ -734,6 +737,16 @@ void IntertidalGpu::Poll(bool waitForWork)
 {
     if (m_Device)
         wgpuDevicePoll(m_Device, waitForWork ? 1u : 0u, nullptr);
+}
+
+void IntertidalGpu::WaitForLastSubmission()
+{
+    if (!m_Device)
+        return;
+    if (m_HasSubmissionIndex)
+        wgpuDevicePoll(m_Device, 1u, &m_LastSubmissionIndex);
+    else
+        wgpuDevicePoll(m_Device, 1u, nullptr);
 }
 
 WGPUShaderModule IntertidalGpu::GetOrCreateShaderModule(const std::string& label, const std::string& code,

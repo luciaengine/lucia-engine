@@ -614,10 +614,18 @@ bool IntertidalSession::RenderViewGpuOnly(std::uint64_t viewKey,
     }
     slot.Renderer->RenderFrame(enc, *m_Sim, *m_Rock, viewCamera, m_Settings, moved);
     m_Gpu->Submit(enc);
-    m_Gpu->Poll(false);
 
-    return m_Gpu->TryGetNativeMetalTextureInfo(slot.Renderer->HdrTexture(), outHdrInfo) &&
-           m_Gpu->TryGetNativeMetalTextureInfo(slot.Renderer->DistanceTexture(), outDepthInfo);
+    if (!m_Gpu->TryGetNativeMetalTextureInfo(slot.Renderer->HdrTexture(), outHdrInfo) ||
+        !m_Gpu->TryGetNativeMetalTextureInfo(slot.Renderer->DistanceTexture(), outDepthInfo))
+    {
+        return false;
+    }
+
+    if (outHdrInfo.NativeQueue == nullptr)
+        m_Gpu->WaitForLastSubmission();
+    else
+        m_Gpu->Poll(false);
+    return true;
 }
 #endif
 
@@ -735,6 +743,12 @@ bool IntertidalSession::TryGetNativeMetalTextureInfo(GpuNativeMetalTextureInfo& 
     if (!m_Gpu || !m_Renderer)
         return false;
     return m_Gpu->TryGetNativeMetalTextureInfo(m_Renderer->OutputTexture(), outInfo);
+}
+
+void IntertidalSession::WaitForGpu()
+{
+    if (m_Gpu)
+        m_Gpu->WaitForLastSubmission();
 }
 
 std::vector<std::string> IntertidalSession::DrainGpuErrors()

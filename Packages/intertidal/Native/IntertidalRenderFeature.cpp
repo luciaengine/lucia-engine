@@ -584,7 +584,14 @@ void IntertidalRenderFeature::EmitDraws(Engine::Renderer::ForwardEmitContext& co
 
                 if (matched && matched->HdrTex.IsValid() && matched->DepthTex.IsValid())
                 {
-                    m_Device->SynchronizeExternalNativeQueue(hdrInfo.NativeQueue);
+                    if (hdrInfo.NativeQueue != nullptr)
+                    {
+                        if (!m_Device->SynchronizeExternalNativeQueue(hdrInfo.NativeQueue))
+                        {
+                            std::lock_guard<std::mutex> sLock(*entry.SessionMutex);
+                            entry.Session->WaitForGpu();
+                        }
+                    }
                     hdrRG = context.Frame->ImportExternalTexture(
                         "Intertidal.SceneHdr", matched->HdrTex,
                         Rendering::ResourceState::ShaderResource);
