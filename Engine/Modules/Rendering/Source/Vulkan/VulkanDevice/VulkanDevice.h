@@ -536,6 +536,8 @@ class VulkanDevice : public IDevice
 
     // Synchronization
     std::unique_ptr<ITemporalUpscaler> CreateTemporalUpscaler(const TemporalUpscalerDesc& desc) override;
+    std::unique_ptr<ITemporalDenoisedUpscaler> CreateTemporalDenoisedUpscaler(
+        const TemporalDenoisedUpscalerDesc& desc) override;
     void WaitForIdle() override;
     uint64_t GetIdleDrainCount() const override { return m_IdleDrainCount; }
 

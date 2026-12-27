@@ -80,7 +80,8 @@ void main()
     GE_HitSurface hs;
     bool bIsWater = false;
     float bounceMip = prevLobeRoughness >= 0.35 ? 2.0 : 0.0;
-    bool hit = PtTraceClosestHitBounce(ro, rd, kWfBounceTMin, 10000.0, false, bounceMip, hs, bIsWater);
+    bool mirrorPsrCandidate = (s == 0u && bounce == 1u && sampleTookPrimarySpec && prevWasDelta && !isGlass && !WfDirectHdr());
+    bool hit = PtTraceClosestHitInternal(ro, rd, kWfBounceTMin, 10000.0, mirrorPsrCandidate, false, bounceMip, hs, bIsWater);
     if (!hit)
     {
         if (s == 0u && bounce == 1u && sampleTookPrimarySpec && !isGlass)
@@ -123,18 +124,28 @@ void main()
     {
         if (WfNeedsBounceGuide())
         {
-            ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)].w = uintBitsToFloat(stateFlags | kWfStateB1Valid);
+            stateFlags |= kWfStateB1Valid;
+            ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)].w = uintBitsToFloat(stateFlags);
             ge_wfState[WfIndex(pxIdx, kWfB1Pos)].xyz = hs.HitPos;
             ge_wfState[WfIndex(pxIdx, kWfB1Norm)].xyz = hs.GeomN;
         }
         // A delta reflection has a repeatable first hit. Give the temporal
-        // reconstruction the material boundary inside the mirror.
-        if (sampleTookPrimarySpec && prevWasDelta && !isGlass && uTraceCfg.y == 1u &&
-            hs.EmissivePeak <= 0.0 && hs.TransWeight <= 0.01)
+        // reconstruction the material boundary inside the mirror, and record
+        // Primary Surface Replacement (PSR) guides for downstream denoisers.
+        if (mirrorPsrCandidate && hs.EmissivePeak <= 0.0 && hs.TransWeight <= 0.01)
         {
             vec3 tint = mix(hs.Surf.Albedo, hs.Surf.F0, hs.Surf.Metalness);
+            vec3 psrDiff = clamp(throughput * hs.Surf.Albedo * (1.0 - hs.Surf.Metalness), vec3(0.0), vec3(1.0));
+            vec3 psrSpec = clamp(throughput * mix(hs.Surf.F0, hs.Surf.Albedo, hs.Surf.Metalness), vec3(0.0), vec3(1.0));
+            vec3 psrNorm = (hs.Surf.ClearCoat > 0.25) ? hs.Surf.CoatN : hs.Surf.N;
+            float psrRough = clamp(mix(hs.Surf.Roughness, hs.Surf.CoatRough, clamp(hs.Surf.ClearCoat, 0.0, 1.0)), 0.0, 1.0);
+            stateFlags |= kWfStateMirrorPsr;
+            ge_wfState[WfIndex(pxIdx, kWfPrevHitAndFlags)].w = uintBitsToFloat(stateFlags);
+            ge_wfState[WfIndex(pxIdx, kWfB1Pos)] = vec4(hs.HitPos, psrRough);
             // A nonzero high byte keeps the packed float finite and normalized.
-            ge_wfState[WfIndex(pxIdx, kWfB1Norm)].w = uintBitsToFloat(packUnorm4x8(vec4(tint, 0.25)));
+            ge_wfState[WfIndex(pxIdx, kWfB1Norm)] = vec4(psrNorm, uintBitsToFloat(packUnorm4x8(vec4(tint, 0.25))));
+            ge_wfState[WfIndex(pxIdx, kWfCacheTp)] = vec4(hs.PrevHitPos, hs.HitT);
+            ge_wfState[WfIndex(pxIdx, kWfCacheStart)] = vec4(psrDiff, uintBitsToFloat(PtPackAlbedo(psrSpec)));
         }
     }
 

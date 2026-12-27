@@ -49669,12 +49669,13 @@ TEST(RenderPipelineDeclareTests, EnvironmentSearchResolvesPairsOfBitsWithoutSkip
 TEST(RenderPipelineDeclareTests, WavefrontCacheSharesFirstBounceGeometry)
 {
     const auto common = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_common.glsl");
+    const auto guide = GE::Tests::ReadSssrShaderSource("Includes/path_trace_guide.glsl");
     const auto diffuse = GE::Tests::ReadSssrShaderSource("path_trace_wf_diffuse.comp");
     EXPECT_EQ(common.find("kWfCachePos"), std::string::npos);
     EXPECT_EQ(common.find("kWfCacheNorm"), std::string::npos);
-    EXPECT_NE(common.find("const uint kWfCacheTp = 9u;"), std::string::npos);
-    EXPECT_NE(common.find("const uint kWfCacheStart = 10u;"), std::string::npos);
-    EXPECT_NE(common.find("pixels * kWfCacheTp + pixel * 2u + (field - kWfCacheTp)"), std::string::npos);
+    EXPECT_NE(guide.find("const uint kWfCacheTp = 9u;"), std::string::npos);
+    EXPECT_NE(guide.find("const uint kWfCacheStart = 10u;"), std::string::npos);
+    EXPECT_NE(guide.find("totalPx * kWfCacheTp + pixel * 2u + (field - kWfCacheTp)"), std::string::npos);
 
     const auto train = diffuse.find("stateFlags |= kWfStateHasB1Cache;");
     ASSERT_NE(train, std::string::npos);
@@ -49692,12 +49693,12 @@ TEST(RenderPipelineDeclareTests, WavefrontCacheSharesFirstBounceGeometry)
 
 TEST(RenderPipelineDeclareTests, WavefrontFrameLobesAreContiguousAndSeparateFromSampleGuides)
 {
-    const auto common = GE::Tests::ReadSssrShaderSource("Includes/path_trace_wf_common.glsl");
-    EXPECT_NE(common.find("const uint kWfFrameDiff = 2u;"), std::string::npos);
-    EXPECT_NE(common.find("const uint kWfFrameSpec = 3u;"), std::string::npos);
-    EXPECT_NE(common.find("if (field < kWfFrameDiff)\n        return pixel * 2u + field;"), std::string::npos);
-    EXPECT_NE(common.find("return (pixels + pixel) * 2u + (field - kWfFrameDiff);"), std::string::npos);
-    EXPECT_NE(common.find("return pixels * 4u + pixel;"), std::string::npos);
+    const auto guide = GE::Tests::ReadSssrShaderSource("Includes/path_trace_guide.glsl");
+    EXPECT_NE(guide.find("const uint kWfFrameDiff = 2u;"), std::string::npos);
+    EXPECT_NE(guide.find("const uint kWfFrameSpec = 3u;"), std::string::npos);
+    EXPECT_NE(guide.find("if (field < kWfFrameDiff)\n        return pixel * 2u + field;"), std::string::npos);
+    EXPECT_NE(guide.find("return (totalPx + pixel) * 2u + (field - kWfFrameDiff);"), std::string::npos);
+    EXPECT_NE(guide.find("return totalPx * 4u + pixel;"), std::string::npos);
 }
 
 TEST(RenderPipelineDeclareTests, SingleSampleHdrPreservesMissDepthWithoutMaterialGuides)
@@ -57149,4 +57150,60 @@ TEST(RenderPipelineDeclareTests, RayDenoiserInt8CooperativeMatrixShadersAndCapab
         }
         EXPECT_TRUE(foundSet0) << pkgPath;
     }
+}
+
+TEST(RenderPipelineDeclareTests, PathTracingGuidePackBindsWavefrontStateForMirrorPsr)
+{
+    const std::string pkgPath = "Shaders/pt_guide_pack.shaderpkg";
+    Rendering::ShaderPackage pkg{};
+    std::string pkgErr;
+    if (!Rendering::LoadShaderPkg(pkgPath, Rendering::ShaderSourceKind::SpirV, pkg, &pkgErr))
+        GTEST_SKIP() << pkgPath << " unavailable (" << pkgErr << ") — build CompileShaderPkgs";
+
+    uint32_t wfStateBinding = 0u;
+    Rendering::DescriptorType wfStateType{};
+    EXPECT_TRUE(Rendering::TryGetSet0BindingByName(pkg.meta, "PTWfStateBuffer", wfStateBinding, wfStateType));
+    EXPECT_EQ(wfStateBinding, 12u);
+    EXPECT_EQ(wfStateType, Rendering::DescriptorType::StorageBuffer);
+
+    bool checkedParamsSize = false;
+    for (const auto& set : pkg.meta.Sets)
+    {
+        if (set.Set != 0u)
+            continue;
+        for (const auto& b : set.Bindings)
+        {
+            if (b.Name == "PtGuidePackParams")
+            {
+                ASSERT_TRUE(b.Block.has_value());
+                EXPECT_EQ(b.Block->Size, 288u);
+                checkedParamsSize = true;
+            }
+        }
+    }
+    EXPECT_TRUE(checkedParamsSize);
+
+    // Verify Householder planar mirror reflection for virtual normal and previous position.
+    const Mathematics::Vector3 mirrorN(0.0f, 0.0f, 1.0f);
+    const Mathematics::Vector3 bounce1N(0.0f, 1.0f, 0.0f);
+    const Mathematics::Vector3 virtualN = bounce1N - 2.0f * Mathematics::Vector3::Dot(bounce1N, mirrorN) * mirrorN;
+    EXPECT_NEAR(virtualN.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(virtualN.y, 1.0f, 1e-5f);
+    EXPECT_NEAR(virtualN.z, 0.0f, 1e-5f);
+
+    const Mathematics::Vector3 bounce1FacingMirror(0.0f, 0.0f, -1.0f);
+    const Mathematics::Vector3 virtualFacing =
+        bounce1FacingMirror - 2.0f * Mathematics::Vector3::Dot(bounce1FacingMirror, mirrorN) * mirrorN;
+    EXPECT_NEAR(virtualFacing.x, 0.0f, 1e-5f);
+    EXPECT_NEAR(virtualFacing.y, 0.0f, 1e-5f);
+    EXPECT_NEAR(virtualFacing.z, 1.0f, 1e-5f);
+
+    const Mathematics::Vector3 p0Prev(1.0f, 2.0f, 0.0f);
+    const Mathematics::Vector3 p1Prev(1.0f, 2.0f, 3.0f);
+    const Mathematics::Vector3 relPrev = p1Prev - p0Prev;
+    const Mathematics::Vector3 prevVirtPos =
+        p0Prev + relPrev - 2.0f * Mathematics::Vector3::Dot(relPrev, mirrorN) * mirrorN;
+    EXPECT_NEAR(prevVirtPos.x, 1.0f, 1e-5f);
+    EXPECT_NEAR(prevVirtPos.y, 2.0f, 1e-5f);
+    EXPECT_NEAR(prevVirtPos.z, -3.0f, 1e-5f);
 }

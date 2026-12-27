@@ -108,6 +108,56 @@ TEST(DeviceTemporalUpscaleTests, VulkanSelectsAProviderForEligibleHardware)
     EXPECT_EQ(device->CreateTemporalUpscaler(desc), nullptr);
 }
 
+TEST(DeviceTemporalUpscaleTests, DlssPerfQualityAndDenoisedDescriptorValidation)
+{
+    EXPECT_EQ(VulkanDlss::SelectPerfQuality(1920u, 1080u, 1920u, 1080u), DlssPerfQuality::Dlaa);
+    EXPECT_EQ(VulkanDlss::SelectPerfQuality(1280u, 720u, 1920u, 1080u), DlssPerfQuality::MaxQuality);
+    EXPECT_EQ(VulkanDlss::SelectPerfQuality(1114u, 626u, 1920u, 1080u), DlssPerfQuality::Balanced);
+    EXPECT_EQ(VulkanDlss::SelectPerfQuality(960u, 540u, 1920u, 1080u), DlssPerfQuality::MaxPerf);
+    EXPECT_EQ(VulkanDlss::SelectPerfQuality(640u, 360u, 1920u, 1080u), DlssPerfQuality::UltraPerformance);
+    EXPECT_EQ(VulkanDlss::SelectPerfQuality(0u, 0u, 0u, 0u), DlssPerfQuality::UltraPerformance);
+
+    TemporalDenoisedUpscalerDesc desc{};
+    desc.InputWidth = 1280u;
+    desc.InputHeight = 720u;
+    desc.OutputWidth = 1920u;
+    desc.OutputHeight = 1080u;
+    desc.DepthFormat = TextureFormat::R32_FLOAT;
+    EXPECT_TRUE(VulkanDlss::ValidateDenoisedDesc(desc));
+
+    desc.DepthFormat = TextureFormat::D32_FLOAT;
+    EXPECT_TRUE(VulkanDlss::ValidateDenoisedDesc(desc));
+
+    desc.DepthFormat = TextureFormat::R16_FLOAT;
+    EXPECT_FALSE(VulkanDlss::ValidateDenoisedDesc(desc));
+    desc.DepthFormat = TextureFormat::R32_FLOAT;
+
+    desc.InputWidth = 2000u;
+    EXPECT_FALSE(VulkanDlss::ValidateDenoisedDesc(desc));
+    desc.InputWidth = 1280u;
+
+    desc.RoughnessFormat = TextureFormat::R8_UNORM;
+    EXPECT_FALSE(VulkanDlss::ValidateDenoisedDesc(desc));
+    desc.RoughnessFormat = TextureFormat::R16_FLOAT;
+
+    desc.OutputFormat = TextureFormat::RGBA8_UNORM;
+    EXPECT_FALSE(VulkanDlss::ValidateDenoisedDesc(desc));
+}
+
+TEST(DeviceTemporalUpscaleTests, VulkanDenoisedUpscalerReturnsNullOnNonNvidiaHardware)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device || device->GetCapabilities().vendor == GpuVendor::Nvidia)
+        GTEST_SKIP() << "requires a non-NVIDIA Vulkan device";
+    TemporalDenoisedUpscalerDesc desc{};
+    desc.InputWidth = 640u;
+    desc.InputHeight = 360u;
+    desc.OutputWidth = 1280u;
+    desc.OutputHeight = 720u;
+    desc.DepthFormat = TextureFormat::R32_FLOAT;
+    EXPECT_EQ(device->CreateTemporalDenoisedUpscaler(desc), nullptr);
+}
+
 void CheckRenderedScene(IDevice& device, DeviceTemporalUpscale& upscale, bool expectTemporalHistory)
 {
     RenderServices services;

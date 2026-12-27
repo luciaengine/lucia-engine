@@ -3177,6 +3177,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         }
     };
 
+    RG::RGBuffer wfStateRG{};
     if (useWavefront)
     {
         char wfCountersName[kRenderViewNameCapacity], wfStateName[kRenderViewNameCapacity];
@@ -3187,7 +3188,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         FormatViewName(wfQueuesName, "PathTracing.WF.Queues.View", viewId, "");
         const RG::RGBuffer wfCountersRG =
             frame.ImportExternalBuffer(wfCountersName, vb->WfCountersBuf, vb->WfCountersBytes);
-        const RG::RGBuffer wfStateRG = frame.ImportExternalBuffer(wfStateName, vb->WfStateBuf, vb->WfStateBytes);
+        wfStateRG = frame.ImportExternalBuffer(wfStateName, vb->WfStateBuf, vb->WfStateBytes);
         const RG::RGBuffer wfRayPoolRG =
             frame.ImportExternalBuffer(wfRayPoolName, vb->WfRayPoolBuf, vb->WfRayPoolBytes);
         const RG::RGBuffer wfQueuesRG = frame.ImportExternalBuffer(wfQueuesName, vb->WfQueuesBuf, vb->WfQueuesBytes);
@@ -3748,7 +3749,10 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     PtGuidePackParamsUBO gp{};
                     gp.Dims[0] = traceW;
                     gp.Dims[1] = traceH;
-                    gp.Dims[2] = hasMotionVectors ? 1u : 0u;
+                    static const bool disableMirrorPsr =
+                        Platform::EnvironmentSwitchEnabled("GE_PT_DISABLE_MIRROR_PSR", false);
+                    const bool useMirrorPsr = useWavefront && !disableMirrorPsr;
+                    gp.Dims[2] = (hasMotionVectors ? 1u : 0u) | (useMirrorPsr ? 2u : 0u);
                     const auto& post = services.GetEffectivePostProcessSettings(viewId, worldId);
                     gp.Dims[3] = post.IsAutoExposureActive() ? 1u : 0u;
                     gp.InvProj = invProjM;
@@ -3769,6 +3773,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                         [&](RG::RGPassBuilder& p) {
                             p.UsePipeline(m_GuidePackPipeline);
                             p.Read(guideRG, RG::RGBufferRead::Storage);
+                            if (wfStateRG.IsValid())
+                                p.Read(wfStateRG, RG::RGBufferRead::Storage);
                             if (hasMotionVectors)
                                 p.Read(motionVectors, RG::RGTextureRead::Sampled);
                             if (exposure.Graph.IsValid())
@@ -3783,6 +3789,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                             p.Write(ptSpecHitDistRG, RG::RGTextureWrite::Storage);
                         },
                         [this, guidesReady, gpUb, exposure, ptExposureRG, guideBuf = vb->GuideBuf[curSlot], guideBytes = vb->GuideBytes[curSlot],
+                         wfStateBuf = (useWavefront && vb->WfStateBuf.IsValid()) ? vb->WfStateBuf : vb->GuideBuf[curSlot],
+                         wfStateBytes = (useWavefront && vb->WfStateBuf.IsValid()) ? vb->WfStateBytes : vb->GuideBytes[curSlot],
                          hasMotionVectors, motionVectors, fallbackBlack, ptDepthRG, ptMotionRG, ptDiffAlbedoRG,
                          ptSpecAlbedoRG, ptNormalRG, ptRoughnessRG, ptSpecHitDistRG, gpGx, gpGy](RG::RGContext& ctx) {
                             auto* dev = ctx.GetDevice();
@@ -3831,6 +3839,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                             wd.AddUniformBuffer("PtGuidePackParams", gpUb.Buffer, gpUb.Offset,
                                                 sizeof(PtGuidePackParamsUBO));
                             wd.AddStorageBuffer("PTGuideBuffer", guideBuf, 0, guideBytes);
+                            wd.AddStorageBuffer("PTWfStateBuffer", wfStateBuf, 0, wfStateBytes);
                             wd.AddCombinedImageSampler("uMotionVectors", mvTex, m_PointSampler);
                             wd.Flush();
                             const Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_GuidePackPipeline);
@@ -3877,8 +3886,12 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     const auto history = vb->UpscalerHasHistory;
 
                     char fxPassName[kRenderViewNameCapacity];
+                    const char* denoisedPassLabel =
+                        (m_Device->GetAPI() == Rendering::GraphicsAPI::Metal)
+                            ? "PathTracing.MetalFXDenoisedUpscale.View"
+                            : "PathTracing.DeviceDenoisedUpscale.View";
                     FormatViewName(fxPassName,
-                                   useMetalFXDenoised ? "PathTracing.MetalFXDenoisedUpscale.View"
+                                   useMetalFXDenoised ? denoisedPassLabel
                                                       : "PathTracing.DeviceTemporalUpscale.View",
                                    viewId, "");
                     const auto denoisedUpscaler = vb->MetalFXDenoised;

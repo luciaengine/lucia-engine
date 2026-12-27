@@ -79,20 +79,6 @@ bool WfNeedsPathState(bool traced, float depth, uint spp, bool checkerboard)
     return checkerboard || (traced && (depth > 0.0 || spp > 1u));
 }
 
-// A pixel uses nine vec4 values plus two when training the radiance cache. Keep frequently
-// accessed fields together without loading bounce data for deferred hits.
-const uint kWfSampleDiff = 0u; // rgb = sampleDiff, w = gBounce1Dist
-const uint kWfSampleSpec = 1u; // rgb = sampleSpec, w = first primary hit x
-const uint kWfFrameDiff = 2u; // rgb = frameDiff, w = first primary hit y or direct HDR depth
-const uint kWfFrameSpec = 3u; // rgb = frameSpec, w = first primary hit z
-const uint kWfPrevHitAndFlags = 4u; // xyz = gPrevHitPos, w = uintBitsToFloat(stateFlags)
-const uint kWfB0StartDiff = 5u; // xyz = initial diffuse or glass light, w = diffuse PDF
-const uint kWfB0AfterTp = 6u; // xyz = b0AfterTp, w = glass IOR or zero
-const uint kWfB1Pos = 7u; // xyz = b1FirstPos, w = moving glass receiver or zero
-const uint kWfB1Norm = 8u; // xyz = b1FirstNorm, w = packed path tint or zero
-const uint kWfCacheTp = 9u; // xyz = b1CacheTp, w = unused
-const uint kWfCacheStart = 10u; // xyz = b1CacheStartSum, w = unused
-
 // A direct HDR frame never stores history. Its companion ray can use
 // these slots without touching the ongoing path in ge_wfRays.
 const uint kWfPairDirection = kWfSampleDiff;
@@ -101,19 +87,7 @@ const uint kWfPairOrigin = kWfPrevHitAndFlags;
 
 uint WfIndex(uint pixel, uint field)
 {
-    // Keep the two frame lobes adjacent across pixels. Resolve can then read
-    // a contiguous span without pulling in the sample guides.
-    // Use the exact trace dimensions so odd resolutions need no padding.
-    uint pixels = uDims.x * uDims.y;
-    if (field < kWfFrameDiff)
-        return pixel * 2u + field;
-    if (field < kWfPrevHitAndFlags)
-        return (pixels + pixel) * 2u + (field - kWfFrameDiff);
-    if (field == kWfPrevHitAndFlags)
-        return pixels * 4u + pixel;
-    if (field < kWfCacheTp)
-        return pixels * kWfB0StartDiff + pixel * 4u + (field - kWfB0StartDiff);
-    return pixels * kWfCacheTp + pixel * 2u + (field - kWfCacheTp);
+    return PtWfStateIndex(pixel, uDims.x * uDims.y, field);
 }
 
 struct GE_PTWfRay

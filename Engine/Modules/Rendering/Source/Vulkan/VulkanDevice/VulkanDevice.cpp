@@ -6594,6 +6594,23 @@ std::unique_ptr<ITemporalUpscaler> VulkanDevice::CreateTemporalUpscaler(const Te
     return nullptr;
 }
 
+std::unique_ptr<ITemporalDenoisedUpscaler> VulkanDevice::CreateTemporalDenoisedUpscaler(
+    const TemporalDenoisedUpscalerDesc& desc)
+{
+#ifdef GE_HAS_NGX
+    if (!Platform::EnvironmentSwitchEnabled("GE_VK_DISABLE_DLSS_RR", false) &&
+        m_DlssDeviceExtensions && HasGraphicsTimelineSemaphore())
+    {
+        if (!m_Dlss)
+            m_Dlss = std::make_shared<VulkanDlss>(*this);
+        return m_Dlss->CreateDenoisedView(desc);
+    }
+#else
+    (void)desc;
+#endif
+    return nullptr;
+}
+
 void VulkanDevice::QueueDeferredBufferDestroy(BufferHandle handle)
 {
     std::lock_guard<std::mutex> lock(m_DeferredDestroyMutex);
