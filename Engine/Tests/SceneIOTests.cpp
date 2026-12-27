@@ -17623,7 +17623,7 @@ TEST(SceneIO, SnowVolumeRoundTripAndClamp)
         "[scene name=\"Winter\" version=1]\n"
         "[entity id=\"winter\"]\n"
         "PostProcessVolume.isGlobal = true\n"
-        "SnowEffect.snowfall = 1.4\n"
+        "SnowEffect.snowfall = 101\n"
         "SnowEffect.temperature = -12\n"
         "SnowEffect.startDepth = 0.12\n"
         "SnowEffect.freezeSeconds = 0\n"));
@@ -17635,7 +17635,7 @@ TEST(SceneIO, SnowVolumeRoundTripAndClamp)
     const auto* snow = loaded.GetComponent<Components::SnowEffect>(FindByTag(loaded, "winter"));
     ASSERT_NE(snow, nullptr);
     EXPECT_FLOAT_EQ(snow->Temperature, -12);
-    EXPECT_FLOAT_EQ(snow->Snowfall, 1);
+    EXPECT_FLOAT_EQ(snow->Snowfall, 100);
     EXPECT_FLOAT_EQ(snow->StartDepth, 0.12f);
     EXPECT_FLOAT_EQ(snow->FreezeSeconds, 1);
 }

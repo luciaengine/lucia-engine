@@ -79,6 +79,25 @@ void main()
     float filterRadius = max(vShape.x, 0.45);
     float tone = 1.0;
 
+    if (kind > 4.5)
+    {
+        // A crystal loses its arms first, leaving a shrinking bead on the lens.
+        float age = vEffect.x;
+        float melt = smoothstep(0.16, 0.78, age);
+        float size = mix(1.0, 0.49, melt);
+        vec2 p = vCoord / size;
+        float ice = GE_SnowCrystal(p, vEffect.z, vEffect.w, 1.25 / (size * filterRadius));
+        float bead = 1.0 - smoothstep(0.24, 0.42, length(p));
+        float fade = smoothstep(0.0, 0.045, age) * (1.0 - smoothstep(0.59, 1.0, age));
+        float opacity = fade * mix(0.48 * ice, 0.46 * bead, melt);
+        vec2 uv = gl_FragCoord.xy / vec2(textureSize(uSceneColor, 0));
+        vec3 scene = textureLod(uSceneColor, uv - p * 0.006, 0.0).rgb;
+        vec3 frost = vec3(0.85, 0.94, 1.0) * (0.25 * GE_PreExposure() + 0.85 * scene);
+        float highlight = 1.0 - smoothstep(0.03, 0.18, length(p + vec2(0.12, 0.14)));
+        vec3 water = scene * (0.77 + 0.38 * smoothstep(0.0, 0.32, p.y)) + 0.72 * highlight * GE_PreExposure();
+        oColor = vec4(mix(frost, water, melt) * opacity, opacity);
+        return;
+    }
     if (kind > 3.5)
     {
         float angle = atan(vCoord.y, vCoord.x) + vEffect.z;

@@ -20,7 +20,6 @@
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 
 #include <algorithm>
-#include <array>
 #include <cmath>
 #include <cstring>
 #include <nlohmann/json.hpp>
@@ -62,9 +61,8 @@ struct RainStreakPushConstants
     float dofMaxRadiusPx = 0.0f;
     float dofEnabled = 0.0f;
     float waterRippleSpeed = -1.0f;
-    float pad1 = 0.0f;
-    float pad2 = 0.0f;
-    float pad3 = 0.0f;
+    LensSnow::LandingTimes lensLandings{};
+    float lensLifetime = LensSnow::Lifetime;
 };
 static_assert(sizeof(RainStreakPushConstants) == 96, "RainStreakPushConstants must match rain_streak_params.glsl");
 
@@ -197,7 +195,7 @@ bool RainStreaksNode::EnsurePipeline(IDevice& device)
     pipe.rasterizationSamples = 1;
     pipe.EnableDepthTest(false);
     pipe.SetCullingMode(CullModeFlagBits::None);
-    // Only resolved drops replace a fraction of the background. Snow and
+    // Resolved drops and melting lens crystals replace a fraction of the background. Snow and
     // splashes output zero coverage and remain additive. Keep scene alpha.
     pipe.EnableBlending(true, BlendFactor::One, BlendFactor::OneMinusSrcAlpha);
     pipe.colorBlendState.attachments[0].srcAlphaBlendFactor = BlendFactor::Zero;
@@ -316,13 +314,13 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
     const RenderGraph::RGTexture inputTex = d.ResolveTexture(m_InputRef);
     const PostProcessSettings& pp = rs.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
 
+    const CameraData* camera = rs.Views().FindCameraData(d.View.cameraId);
     WeatherContactFrameBuffers wcBuffers{};
     if (auto* wc = rs.GetFeature<WeatherContactFeature>(); wc && wc->HasWorldData(d.View.worldId))
     {
         // The streak pass owns rain impacts. Omit the independent random
         // depth splashes while retaining contact wetness and ledge drips.
         const auto depthTex = pp.RainSettingsActive ? RenderGraph::RGTexture{} : d.ResolveTexture(m_DepthRef);
-        const CameraData* camera = rs.Views().FindCameraData(d.View.cameraId);
         if (device && camera)
         {
             const Mathematics::Vector3 focus{camera->cameraPos.x, camera->cameraPos.y, camera->cameraPos.z};
@@ -347,10 +345,20 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
 
     const float streakRainIntensity = (pp.RainSettingsActive != 0) ? Math::Clamp01(pp.RainIntensity) : 0.0f;
     const auto* weather = rs.FindWorldWeatherWind(d.View.worldId);
-    const bool drawSnow = weather && weather->Snow.Cover.y > 0.0f;
+    const float flakeLayers = weather ? weather->Snow.Cover.y : 0.0f;
+    const uint32_t snowVertices = flakeLayers > 0.0f ? 36u * static_cast<uint32_t>(std::ceil(flakeLayers)) : 0u;
     const bool blowing = HasBlowingSnow(weather, rs.HasActiveWeatherWind(d.View.worldId));
     const bool kicked = weather && (weather->Snow.Kicks[0].x > 0 || weather->Snow.Kicks[1].x > 0);
-    const bool drawStreaks = kicked || drawSnow || blowing || streakRainIntensity > 0.0f;
+    const float now = rs.GetShaderAnimationTimeSeconds();
+    const auto key = static_cast<uint32_t>(d.View.id);
+    auto* lens = m_LensSnow.Find(key);
+    const float forwardY = camera ? camera->viewRel.GetGLM()[1][2] : 0.0f;
+    if (!lens && snowVertices > 0 && forwardY > 0.42f)
+        lens = &m_LensSnow.GetOrInsert(key);
+    const bool drawLens = lens && lens->Advance(now, forwardY, flakeLayers);
+    if (lens && !drawLens && snowVertices == 0)
+        m_LensSnow.Erase(key);
+    const bool drawStreaks = kicked || drawLens || snowVertices > 0 || blowing || streakRainIntensity > 0.0f;
     const bool drawParticles = (wcBuffers.hasDrips || wcBuffers.hasSplashes);
     if (!device || !inputTex.IsValid() || (!drawStreaks && !drawParticles))
     {
@@ -368,7 +376,6 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
     const PipelineBufferBindingRG viewParams = d.ResolveBuffer(m_ViewParamsRef);
     const PipelineBufferBindingRG lightBuffer = d.ResolveBuffer(m_LightBufferRef);
     const RenderGraph::RGTexture depthTex = d.ResolveTexture(m_DepthRef);
-    const CameraData* camera = rs.Views().FindCameraData(d.View.cameraId);
     auto* ibl = rs.GetFeature<ImageBasedLightingFeature>();
     if (!ibl || !ibl->IsInitialized())
     {
@@ -454,7 +461,9 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                          ? m_DeltaTimeSeconds
                          : (1.0f / 60.0f);
     RainStreakPushConstants pc{};
-    pc.shaderAnimationTime = rs.GetShaderAnimationTimeSeconds();
+    pc.shaderAnimationTime = now;
+    if (drawLens)
+        pc.lensLandings = lens->Landings;
     pc.frameDeltaTime = dt;
     pc.rainIntensity = streakRainIntensity;
     pc.rainSpeed = 0.95f;
@@ -518,7 +527,7 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
             },
             [this, inputTex, depthTex, viewParams, lightBuffer, rainLightsUpload, envDataBuf, irradianceCube,
-             exposure, water, linearClamp, pointClamp, cubeSampler, pc, instanceCount, drawSnow, blowing, kicked,
+             exposure, water, linearClamp, pointClamp, cubeSampler, pc, instanceCount, snowVertices, blowing, kicked, drawLens,
              vpW = d.RenderWidth, vpH = d.RenderHeight](RenderGraph::RGContext& ctx)
             {
                 CommandList* cl = ctx.Cmd;
@@ -570,12 +579,19 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     cl->SetPushConstants(powder);
                     cl->Draw(36u, 24u);
                 }
-                if (drawSnow)
+                if (snowVertices > 0)
                 {
                     auto flakes = pc;
                     flakes.rainIntensity = -1.0f;
                     cl->SetPushConstants(flakes);
-                    cl->Draw(36u, instanceCount);
+                    cl->Draw(snowVertices, instanceCount);
+                }
+                if (drawLens)
+                {
+                    auto lensFlakes = pc;
+                    lensFlakes.rainIntensity = -4.0f;
+                    cl->SetPushConstants(lensFlakes);
+                    cl->Draw(12u, 1u);
                 }
             });
     }

@@ -69,6 +69,10 @@ float GE_SnowFrost(vec2 uv, float growth)
 
 void GE_SnowSurface(inout SurfaceOutput o, vec3 world, vec2 uv, vec3 eye, float dist, out float sparkle)
 {
+    // Measure the projected crystal grid before neighboring fragments can return.
+    vec2 grid = world.xz * 196.0;
+    vec2 dx = dFdx(grid);
+    vec2 dy = dFdy(grid);
     sparkle = 0.0;
     vec4 cover = Light.uSnowCover;
     if (o.transmissionWeight > 0.05)
@@ -122,10 +126,20 @@ void GE_SnowSurface(inout SurfaceOutput o, vec3 world, vec2 uv, vec3 eye, float 
     vec3 sun = -Light.uLightDirWorld.xyz;
     vec3 h = eye + sun;
     h *= inversesqrt(max(dot(h,h), 0.00001));
-    vec2 tile = floor(world.xz * 196.0);
+    if (Light.uSnowOptics.y <= 0.0 || detail <= 0.0)
+        return;
+    vec2 tile = floor(grid);
     vec2 facet = vec2(GE_SnowHash(tile), GE_SnowHash(tile + 53.0)) - 0.5;
     vec3 crystal = normalize(n + vec3(facet.x * 1.6,0.0,facet.y * 1.6));
     float glint = pow(max(dot(crystal,h),0.0), 750.0) * max(0.0,dot(n,sun)) * detail;
+    // Keep the soft edge inside its cell. When the cell is smaller than a
+    // pixel on both axes, retain the original distant sparkle.
+    vec2 center = 0.5 + 0.22 * (vec2(GE_SnowHash(tile + 17.0), GE_SnowHash(tile + 91.0)) - 0.5);
+    float footprint = abs(dx.x * dy.y - dx.y * dy.x) / max(max(length(dx), length(dy)), 0.00001);
+    float radius = length(fract(grid) - center);
+    float edge = min(0.19, 0.11 + 0.5 * footprint);
+    float spot = 1.0 - smoothstep(0.20 - edge, 0.20 + edge, radius);
+    glint *= mix(spot, 1.0, smoothstep(0.25, 1.0, footprint));
     sparkle = glint * Light.uSnowOptics.y * amount * (1.0 - compressed) * 0.65;
 }
 #endif

@@ -1,3 +1,4 @@
+#include "Engine/Rendering/LensSnow.h"
 #include "Engine/Weather/SnowGeometry.h"
 #include "Engine/Weather/Snowpack.h"
 #include "Components/Rendering/PostProcessVolume.h"
@@ -430,6 +431,46 @@ TEST(WeatherManager, SteadyWeatherDoesNotOverwriteManualRainEditAndLeavesLensRai
     system.Update(world, 0.0f);
     EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->RainIntensity, 1.0f);
     EXPECT_FLOAT_EQ(receiverEntity.Get<Components::RainSettingsEffect>()->LensRainIntensity, 0.35f);
+}
+
+TEST(GlobalSnow, LensCrystalsLandOnlyLookingUpAndMeltAfterLookingAway)
+{
+    Engine::Renderer::LensSnow lens;
+    for (int i = 0; i < 16; ++i)
+        EXPECT_FALSE(lens.Advance(i * 0.25f, 0.2f, 4));
+    for (int i = 16; i <= 24; ++i)
+        EXPECT_FALSE(lens.Advance(i * 0.25f, 1, 0));
+    for (int i = 25; i <= 32; ++i)
+        lens.Advance(i * 0.25f, 1, 4);
+    EXPECT_FLOAT_EQ(lens.Landings[0], 8);
+    EXPECT_FLOAT_EQ(lens.Landings[1], 7);
+    EXPECT_TRUE(lens.Advance(9, 0, 4));
+    EXPECT_FLOAT_EQ(lens.Landings[0], 8);
+    EXPECT_LT(lens.Landings[1], 0);
+    EXPECT_FALSE(lens.Advance(10, 0, 0));
+}
+
+TEST(GlobalSnow, HeavySnowAddsFlakeLayersWithoutAcceleratingAccumulation)
+{
+    Engine::Snowpack pack;
+    Components::SnowEffect settings{};
+    pack.Advance(settings, 0, 1);
+    EXPECT_FLOAT_EQ(pack.Data().Cover.y, 0.75f);
+    settings.Snowfall = 1;
+    pack.Advance(settings, 0, 1);
+    EXPECT_FLOAT_EQ(pack.Data().Cover.y, 1);
+    settings.Snowfall = 34;
+    pack.Advance(settings, 0, 1);
+    EXPECT_FLOAT_EQ(pack.Data().Cover.y, 2);
+    settings.Snowfall = 120;
+    pack.Advance(settings, 0.25f, 1);
+    EXPECT_FLOAT_EQ(pack.Data().Cover.y, 4);
+    EXPECT_FLOAT_EQ(pack.Data().Cover.x, settings.StartDepth + 0.0005f);
+    pack.Advance(settings, 0, 0.5f);
+    EXPECT_FLOAT_EQ(pack.Data().Cover.y, 2);
+    settings.Temperature = 2;
+    pack.Advance(settings, 0, 1);
+    EXPECT_FLOAT_EQ(pack.Data().Cover.y, 0);
 }
 
 TEST(GlobalSnow, DepositsRefillsTracksFreezesAndThaws)

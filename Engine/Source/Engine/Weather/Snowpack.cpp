@@ -19,7 +19,11 @@ void Snowpack::Advance(const Components::SnowEffect& s, float32 seconds, float32
     const float dt = std::clamp(seconds, 0.0f, 0.25f);
     const float cold = std::clamp(-s.Temperature / 5.0f, -3.0f, 3.0f);
     const float w = Math::Clamp01(weight);
-    const float snow = Math::Clamp01(s.Snowfall) * Math::Clamp01(1.0f - s.Temperature * 0.5f) * w;
+    const float coldFraction = Math::Clamp01(1.0f - s.Temperature * 0.5f);
+    const float snow = Math::Clamp01(s.Snowfall) * coldFraction * w;
+    // Keep deposition at its full rate while adding a flake layer every 33 units above 1.
+    const float extraLayers = std::clamp(s.Snowfall - 1.0f, 0.0f, 99.0f) / 33.0f;
+    const float flakeLayers = snow + extraLayers * coldFraction * w;
     const float gain = 0.001f * dt * snow * std::clamp(s.Accumulation, 0.0f, 20.0f);
     const float loss = 0.001f * dt * std::max(-cold, 0.0f) * std::clamp(s.MeltRate, 0.0f, 30.0f);
     if (m_Start != s.StartDepth)
@@ -32,7 +36,7 @@ void Snowpack::Advance(const Components::SnowEffect& s, float32 seconds, float32
     const float phase = dt * cold / std::max(1.0f, s.FreezeSeconds);
     m_Ice = Math::Clamp01(m_Ice + phase);
     m_Frost = Math::Clamp01(m_Frost + phase * 2.5f);
-    m_Data.Cover = {depth, snow, w * m_Frost * Math::Clamp01(s.Frost), w * m_Ice * Math::Clamp01(s.Freeze)};
+    m_Data.Cover = {depth, flakeLayers, w * m_Frost * Math::Clamp01(s.Frost), w * m_Ice * Math::Clamp01(s.Freeze)};
     const auto kicks = m_Data.Kicks;
     m_Data.Kicks = {};
     uint32 count = 0;

@@ -26,8 +26,8 @@ void RegisterSnowEffectInspector()
         InspectorUI::AddInfoCard(ctx.Parent, "Use a global volume. The highest priority controls snow in every view. Warm above 0 C to thaw.");
         AddComponentFloatRowWithDrag<Snow>(ctx.Parent, "Snowfall", snow->Snowfall, w, e, n, undo,
             "Change Snowfall",
-            [](Snow& u, float v) { u.Snowfall = Math::Clamp01(v); },
-            0.75f, "Density of falling flakes. Set to zero to stop the storm without removing settled snow.", {}, 0.0f, 1.0f);
+            [](Snow& u, float v) { u.Snowfall = std::clamp(v, 0.0f, 100.0f); },
+            0.75f, "Zero stops falling snow. Values above 1 increase flake density without increasing accumulation.", {}, 0.0f, 100.0f);
         AddComponentFloatRowWithDrag<Snow>(ctx.Parent, "Temperature (C)", snow->Temperature, w, e, n, undo,
             "Change Snow Temperature (C)",
             [](Snow& u, float v) { u.Temperature = std::clamp(v, -35.0f, 25.0f); },

@@ -9,7 +9,7 @@ struct SnowEffect
 {
     bool Enabled = true;
     static constexpr bool KeepsOwnEnabledField = true;
-    float32 Snowfall = 0.75f; // @ge-range 0 1
+    float32 Snowfall = 0.75f; // @ge-range 0 100
     float32 Temperature = -6.0f; // @ge-range -35 25
     float32 StartDepth = 0.045f; // @ge-range 0 0.6
     float32 MaxDepth = 0.22f; // @ge-range 0 0.6
