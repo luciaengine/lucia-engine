@@ -54,7 +54,7 @@ void RegisterMotionBlurEffectInspector()
             "Change Motion Blur Samples",
             [](MB& m, int v) { m.SampleCount = std::clamp(v, MB::kSampleCountMin, MB::kSampleCountMax); },
             12,
-            "Number of velocity gather taps per pixel (4..32).");
+            "Number of velocity gather taps per pixel (4..32).")->SetRange(MB::kSampleCountMin, MB::kSampleCountMax);
 
         AddComponentFloatRowWithDrag<MB>(ctx.Parent, "Velocity Threshold", effect->VelocityThreshold, w, e, n, undo,
             "Change Motion Blur Velocity Threshold",
@@ -170,13 +170,13 @@ void RegisterPathTracingEffectInspector()
             "Change Path Tracing Max Bounces",
             [](PT& p, int v) { p.MaxBounces = std::clamp(v, PT::kMaxBouncesMin, PT::kMaxBouncesMax); },
             4,
-            "Maximum ray-traced bounce depth per pixel (1..12).");
+            "Maximum ray-traced bounce depth per pixel (1..12).")->SetRange(PT::kMaxBouncesMin, PT::kMaxBouncesMax);
 
         AddComponentIntRowWithDrag<PT>(ctx.Parent, "Samples / Pixel", effect->SamplesPerPixel, w, e, n, undo,
             "Change Path Tracing Samples / Pixel",
             [](PT& p, int v) { p.SamplesPerPixel = std::clamp(v, PT::kSamplesPerPixelMin, PT::kSamplesPerPixelMax); },
             1,
-            "Hardware ray-traced paths launched per pixel each frame (1..16).");
+            "Hardware ray-traced paths launched per pixel each frame (1..16).")->SetRange(PT::kSamplesPerPixelMin, PT::kSamplesPerPixelMax);
 
         AddToggleRow(ctx.Parent, "Accumulate", effect->Accumulate,
             [w, e, n, undo](bool v)
@@ -205,7 +205,7 @@ void RegisterPathTracingEffectInspector()
             "Change Path Tracing Denoise Passes",
             [](PT& p, int v) { p.DenoiseIterations = std::clamp(v, PT::kDenoiseIterationsMin, PT::kDenoiseIterationsMax); },
             3,
-            "Number of A-Trous wavelet filter iterations (1..5).");
+            "Number of A-Trous wavelet filter iterations (1..5).")->SetRange(PT::kDenoiseIterationsMin, PT::kDenoiseIterationsMax);
 
         AddComponentFloatRowWithDrag<PT>(ctx.Parent, "Sky Intensity", effect->SkyIntensity, w, e, n, undo,
             "Change Path Tracing Sky Intensity",

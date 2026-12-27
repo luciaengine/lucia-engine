@@ -510,7 +510,7 @@ void RegisterLightInspector()
             AddComponentFloatRowWithDrag<Components::Light>(ctx.Parent, "Intensity", light->Intensity, w, e, n, undo,
                                                             "Change Light Intensity",
                                                             [](Components::Light& u, float v) { u.Intensity = v; },
-                                                            1.0f, "Light brightness multiplier", extras);
+                                                            1.0f, "Light brightness multiplier", extras, 0.0f);
 
         // Editable: Intensity unit — how Intensity is interpreted (resolved on the CPU at extraction).
         // Show a unit valid for the type even if a loaded/scripted light stored an invalid one, so the
@@ -822,7 +822,7 @@ void RegisterLightInspector()
             AddComponentFloatRowWithDrag<Components::Light>(ctx.Parent, "Range", light->Range, w, e, n,
                 undo, "Change Light Range",
                 [](Components::Light& u, float v) { u.Range = std::max(0.0f, v); },
-                10.0f, "Maximum distance the light illuminates", extras);
+                10.0f, "Maximum distance the light illuminates", extras, 0.0f);
         }
 
         // Editable: InnerAngle, OuterAngle (Spot only)
@@ -831,11 +831,11 @@ void RegisterLightInspector()
             AddComponentFloatRowWithDrag<Components::Light>(ctx.Parent, "Inner Angle (deg)", Mathematics::ToDegrees(light->InnerAngle), w, e, n,
                 undo, "Change Light Inner Angle",
                 [](Components::Light& u, float v) { u.InnerAngle = std::max(0.0f, Mathematics::ToRadians(v)); },
-                Mathematics::ToDegrees(0.5f), "Inner cone half-angle in degrees (full-brightness region)", extras);
+                Mathematics::ToDegrees(0.5f), "Inner cone half-angle in degrees (full-brightness region)", extras, 0.0f);
             AddComponentFloatRowWithDrag<Components::Light>(ctx.Parent, "Outer Angle (deg)", Mathematics::ToDegrees(light->OuterAngle), w, e, n,
                 undo, "Change Light Outer Angle",
                 [](Components::Light& u, float v) { u.OuterAngle = std::max(0.0f, Mathematics::ToRadians(v)); },
-                Mathematics::ToDegrees(0.8f), "Outer cone half-angle in degrees (falloff region)", extras);
+                Mathematics::ToDegrees(0.8f), "Outer cone half-angle in degrees (falloff region)", extras, 0.0f);
         }
 
         if (type == LightType::Area)
@@ -858,15 +858,15 @@ void RegisterLightInspector()
             AddComponentFloatRowWithDrag<Components::Light>(ctx.Parent, "Area Width", light->AreaWidth, w, e, n,
                 undo, "Change Area Light Width",
                 [](Components::Light& u, float v) { u.AreaWidth = std::max(0.001f, v); },
-                1.0f, "Area light width", extras);
+                1.0f, "Area light width", extras, 0.001f);
             AddComponentFloatRowWithDrag<Components::Light>(ctx.Parent, "Area Height", light->AreaHeight, w, e, n,
                 undo, "Change Area Light Height",
                 [](Components::Light& u, float v) { u.AreaHeight = std::max(0.001f, v); },
-                1.0f, "Area light height", extras);
+                1.0f, "Area light height", extras, 0.001f);
             AddComponentFloatRowWithDrag<Components::Light>(ctx.Parent, "Area Radius", light->AreaRadius, w, e, n,
                 undo, "Change Area Light Radius",
                 [](Components::Light& u, float v) { u.AreaRadius = std::max(0.001f, v); },
-                0.5f, "Area light radius for round/spherical emitters", extras);
+                0.5f, "Area light radius for round/spherical emitters", extras, 0.001f);
         }
 
         if (type == LightType::Point || type == LightType::Spot || type == LightType::Area)
@@ -902,18 +902,18 @@ void RegisterLightInspector()
                     undo, "Change Light Decay",
                     [](Components::Light& u, float v) { u.Decay = std::max(0.0f, v); },
                     2.0f, "Custom Decay: manual attenuation exponent used only by Custom falloff. This preserves the old Decay behavior.",
-                    extras);
+                    extras, 0.0f);
             }
 
             AddComponentFloatRowWithDrag<Components::Light>(ctx.Parent, "Fog Contribution", light->FogContribution, w, e, n,
                 undo, "Change Light Fog Contribution",
                 [](Components::Light& u, float v) { u.FogContribution = std::max(0.0f, v); },
-                1.0f, "How strongly this light scatters in volumetric fog", extras);
+                1.0f, "How strongly this light scatters in volumetric fog", extras, 0.0f);
 
             AddComponentFloatRowWithDrag<Components::Light>(ctx.Parent, "Fog Density Boost", light->FogDensityBoost, w, e, n,
                 undo, "Change Light Fog Density Boost",
                 [](Components::Light& u, float v) { u.FogDensityBoost = std::max(0.0f, v); },
-                0.0f, "Extra local fog lift around this light for stylized shafts", extras);
+                0.0f, "Extra local fog lift around this light for stylized shafts", extras, 0.0f);
 
             AddComponentFloatRowWithDrag<Components::Light>(ctx.Parent, "Fog Anisotropy", light->FogAnisotropy, w, e, n,
                 undo, "Change Light Fog Anisotropy",
@@ -923,7 +923,7 @@ void RegisterLightInspector()
             AddComponentFloatRowWithDrag<Components::Light>(ctx.Parent, "Fog Origin Fade", light->FogOriginFade, w, e, n,
                 undo, "Change Light Fog Origin Fade",
                 [](Components::Light& u, float v) { u.FogOriginFade = Math::Clamp01(v); },
-                0.2f, "Fraction of light range used to fade fog near the light source and reduce near-origin noise", extras);
+                0.2f, "Fraction of light range used to fade fog near the light source and reduce near-origin noise", extras, 0.0f, 1.0f);
         }
 
         // Editable: CastsShadows (Directional / Point / Spot — not Ambient)
@@ -1070,7 +1070,7 @@ void RegisterLightInspector()
                         "a penumbra of d x tan(half angle); no divide by distance, the light\n"
                         "is at infinity.\n"
                         "0 = perfectly collimated (hard shadows); 0.53 = the sun; 20 ~ broad overcast.",
-                        extras);
+                        extras, 0.0f, 20.0f);
                 }
 
                 // MSM4 moments resolution.

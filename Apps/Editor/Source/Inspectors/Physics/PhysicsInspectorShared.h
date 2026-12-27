@@ -18,6 +18,10 @@ namespace GameEngine
 {
 namespace InspectorPhysicsUI
 {
+// A zero radius or extent cannot create a collision shape. Use a millimeter
+// as the smallest editable dimension in the Inspector's meter units.
+inline constexpr float kMinShapeDimension = 0.001f;
+
 // The play-mode refresh sets a float field only when the live value and the shown value differ by more than this,
 // in the field's own unit.
 inline constexpr float kFloatRefreshTolerance = 1.0e-4f;

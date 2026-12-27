@@ -24,6 +24,7 @@
 #include "UI/Controls/TextField.h"
 #include "UI/StyleProperties.h"
 #include <algorithm>
+#include <limits>
 #include <charconv>
 #include <cstring>
 #include <string>
@@ -370,7 +371,7 @@ void RegisterAnimatorInspector()
                     [clamped](Components::Animator& u) { u.audioMaxPolyphony = clamped; });
             },
             32,
-            "Maximum simultaneous Timeline audio events on this Animator");
+            "Maximum simultaneous Timeline audio events on this Animator")->SetRange(1, std::numeric_limits<int>::max());
 
         auto [blendLabel, blendSlider] = InspectorDrag::AddSliderRow(
             ctx.Parent, "Blend Time", animator->blendSeconds, 0.0f, 5.0f,

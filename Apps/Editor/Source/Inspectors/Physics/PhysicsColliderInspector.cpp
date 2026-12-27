@@ -6,6 +6,7 @@
 
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <vector>
 
@@ -179,6 +180,7 @@ class PhysicsColliderInspectorSection final : public UIElement
             InspectorPhysicsUI::AddLabel(row, "Layer", "Physics collision layer for filtering contact pairs");
             UIElement* field = InspectorPhysicsUI::AddFieldContainer(row);
             m_Layer = InspectorPhysicsUI::AddInt(field, static_cast<int>(col->layer));
+            m_Layer->SetRange(0, 31);
             m_Layer->SetOnValueChanging([this](int v) { OnLayerChanging(v); });
             m_Layer->SetOnValueChanged([this](int v) { OnLayerChanged(v); });
             InspectorPhysicsUI::CancelEditOnEscape(*m_Layer, m_Undo, m_ActiveEdit);
@@ -218,11 +220,13 @@ class PhysicsColliderInspectorSection final : public UIElement
                     [this](float v) { OnFrictionChanging(v); },
                     [this](float v) { OnFrictionChanged(v); },
                     "Surface friction coefficient (0 = frictionless, 1 = high friction)");
+        m_Friction->SetValueRange(0.0f, std::numeric_limits<float>::infinity());
 
         m_RestitutionRow = AddFloatRow("Restitution", col->material.restitution, m_Restitution,
                     [this](float v) { OnRestitutionChanging(v); },
                     [this](float v) { OnRestitutionChanged(v); },
                     "Bounciness coefficient (0 = no bounce, 1 = fully elastic)");
+        m_Restitution->SetValueRange(0.0f, std::numeric_limits<float>::infinity());
 
         ShowMaterialPrecedence(!col->materialAsset.IsNull());
     }
@@ -597,6 +601,7 @@ static void RegisterBoxShapeInspector()
             InspectorPhysicsUI::AddLabel(row, label);
             UIElement* field = InspectorPhysicsUI::AddFieldContainer(row);
             auto* f = InspectorPhysicsUI::AddFloat(field, initial);
+            f->SetValueRange(InspectorPhysicsUI::kMinShapeDimension, std::numeric_limits<float>::infinity());
             f->SetOnValueChanging(std::move(onChanging));
             f->SetOnValueChanged(std::move(onChanged));
         };
@@ -693,6 +698,7 @@ static void RegisterSphereShapeInspector()
         InspectorPhysicsUI::AddLabel(row, "Radius");
         UIElement* field = InspectorPhysicsUI::AddFieldContainer(row);
         auto* f = InspectorPhysicsUI::AddFloat(field, shape->radius);
+        f->SetValueRange(InspectorPhysicsUI::kMinShapeDimension, std::numeric_limits<float>::infinity());
         f->SetOnValueChanging([world, entity, preview](float v) {
             auto* s = world->GetComponentForWrite<Components::SphereColliderShape>(entity);
             if (!s) return;
@@ -764,6 +770,7 @@ static void RegisterCapsuleShapeInspector()
             InspectorPhysicsUI::AddLabel(row, label);
             UIElement* field = InspectorPhysicsUI::AddFieldContainer(row);
             auto* f = InspectorPhysicsUI::AddFloat(field, initial);
+            f->SetValueRange(InspectorPhysicsUI::kMinShapeDimension, std::numeric_limits<float>::infinity());
             f->SetOnValueChanging(std::move(onChanging));
             f->SetOnValueChanged(std::move(onChanged));
         };
@@ -795,6 +802,7 @@ static void RegisterCapsuleShapeInspector()
         InspectorPhysicsUI::AddLabel(row, "Axis (0=X 1=Y 2=Z)");
         UIElement* field = InspectorPhysicsUI::AddFieldContainer(row);
         auto* axisField = InspectorPhysicsUI::AddInt(field, static_cast<int>(shape->axis));
+        axisField->SetRange(0, 2);
         axisField->SetOnValueChanging([world, entity, preview](int v) {
             auto* s = world->GetComponentForWrite<Components::CapsuleColliderShape>(entity);
             if (!s) return;
@@ -879,6 +887,7 @@ static void RegisterPlaneShapeInspector()
             auto* f = InspectorPhysicsUI::AddFloat(field, initial);
             f->SetOnValueChanging(std::move(onChanging));
             f->SetOnValueChanged(std::move(onChanged));
+            return f;
         };
 
         addFloat("Normal X", shape->normalX,
@@ -895,7 +904,8 @@ static void RegisterPlaneShapeInspector()
                  [world, entity, commit](float v) { auto* s = world->GetComponentForWrite<Components::PlaneColliderShape>(entity); if (!s) return; commit("Plane d", [s, v]() { s->d = v; }); });
         addFloat("Half Extent (broadphase)", shape->halfExtent,
                  [world, entity, preview](float v) { auto* s = world->GetComponentForWrite<Components::PlaneColliderShape>(entity); if (!s) return; preview("Plane HalfExtent", [s, v]() { s->halfExtent = v; }); },
-                 [world, entity, commit](float v) { auto* s = world->GetComponentForWrite<Components::PlaneColliderShape>(entity); if (!s) return; commit("Plane HalfExtent", [s, v]() { s->halfExtent = v; }); });
+                 [world, entity, commit](float v) { auto* s = world->GetComponentForWrite<Components::PlaneColliderShape>(entity); if (!s) return; commit("Plane HalfExtent", [s, v]() { s->halfExtent = v; }); })
+            ->SetValueRange(0.0f, std::numeric_limits<float>::infinity());
     };
 
     InspectorRegistry::Get().RegisterComponentInspector<Components::PlaneColliderShape>(std::move(fn));

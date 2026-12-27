@@ -106,7 +106,7 @@ void RegisterVolumetricCloudsInspector()
         AddComponentIntRowWithDrag<Clouds>(ctx.Parent, "Light Steps", clouds->NumStepsLight, w, e, n,
             undo, "Change Clouds Light Steps",
             [](Clouds& u, int v) { u.NumStepsLight = std::clamp(v, 1, 64); },
-            8, "Samples along the sun ray when baking cloud self-shadowing");
+            8, "Samples along the sun ray when baking cloud self-shadowing")->SetRange(1, 64);
 
         // Base shape
         AddComponentFloatRowWithDrag<Clouds>(ctx.Parent, "Cloud Scale", clouds->CloudScale, w, e, n,

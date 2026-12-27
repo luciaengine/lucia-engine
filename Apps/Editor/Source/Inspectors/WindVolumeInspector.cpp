@@ -93,7 +93,7 @@ void RegisterWindVolumeInspector()
             AddComponentFloatRowWithDrag<Wind>(ctx.Parent, "Weight", wind->Weight, w, e, n, undo,
                 "Change Wind Volume Weight",
                 [](Wind& u, float v) { u.Weight = Math::Clamp01(v); },
-                1.0f, "Volume influence [0..1].");
+                1.0f, "Volume influence [0..1].", {}, 0.0f, 1.0f);
 
             AddComponentIntRowWithDrag<Wind>(ctx.Parent, "Layer Mask", static_cast<int>(wind->LayerMask), w, e, n, undo,
                 "Change Wind Volume Layer Mask",
@@ -112,7 +112,7 @@ void RegisterWindVolumeInspector()
             AddComponentFloatRowWithDrag<Wind>(ctx.Parent, "Blend Distance", wind->BlendDistance, w, e, n, undo,
                 "Change Wind Volume Blend Distance",
                 [](Wind& u, float v) { u.BlendDistance = std::max(0.0f, v); },
-                2.0f, "World-space fade region outside the local volume.");
+                2.0f, "World-space fade region outside the local volume.", {}, 0.0f);
 
             InspectorUI::AddTextBlock(ctx.Parent, "Wind", "inspector-section-subheader");
             AddComponentFloatRowWithDrag<Wind>(ctx.Parent, "Direction X", wind->DirectionX, w, e, n, undo,
@@ -127,7 +127,7 @@ void RegisterWindVolumeInspector()
             AddComponentFloatRowWithDrag<Wind>(ctx.Parent, "Speed", wind->Speed, w, e, n, undo,
                 "Change Wind Volume Speed",
                 [](Wind& u, float v) { u.Speed = std::max(0.0f, v); },
-                1.0f);
+                1.0f, nullptr, {}, 0.0f);
             AddComponentFloatRowWithDrag<Wind>(ctx.Parent, "Rain Amount", wind->RainAmount, w, e, n, undo,
                 "Change Wind Volume Rain Amount",
                 [](Wind& u, float v) { u.RainAmount = std::clamp(v, 0.0f, 2.0f); },
@@ -136,15 +136,15 @@ void RegisterWindVolumeInspector()
             AddComponentFloatRowWithDrag<Wind>(ctx.Parent, "Turbulence", wind->Turbulence, w, e, n, undo,
                 "Change Wind Volume Turbulence",
                 [](Wind& u, float v) { u.Turbulence = std::max(0.0f, v); },
-                0.35f);
+                0.35f, nullptr, {}, 0.0f);
             AddComponentFloatRowWithDrag<Wind>(ctx.Parent, "Gust Frequency", wind->GustFrequency, w, e, n, undo,
                 "Change Wind Volume Gust Frequency",
                 [](Wind& u, float v) { u.GustFrequency = std::max(0.0f, v); },
-                0.5f);
+                0.5f, nullptr, {}, 0.0f);
             AddComponentFloatRowWithDrag<Wind>(ctx.Parent, "Gust Scale", wind->GustScale, w, e, n, undo,
                 "Change Wind Volume Gust Scale",
                 [](Wind& u, float v) { u.GustScale = std::max(0.001f, v); },
-                70.0f);
+                70.0f, nullptr, {}, 0.001f);
         });
 }
 

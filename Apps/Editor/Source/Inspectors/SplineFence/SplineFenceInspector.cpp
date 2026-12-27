@@ -38,6 +38,7 @@
 #include "SplineECS/SplineService.h"
 #include "UI/Controls/Dropdown.h"
 
+#include <limits>
 #include <algorithm>
 #include <array>
 #include <memory>
@@ -557,7 +558,7 @@ void BuildSplineFenceInspectorInState(const InspectorContext& context, SplineRec
         [](SplineFence& u, int v)
         { u.Seed = static_cast<uint32>(std::max(v, 0)); }, 0,
         "Changes which part of each kind the fence picks at each post, span and crest place. The same "
-        "seed gives the same picks on every rebuild. Caps are chosen by length, not by the seed.");
+        "seed gives the same picks on every rebuild. Caps are chosen by length, not by the seed.")->SetRange(0, std::numeric_limits<int>::max());
 
     BuildOverrideRows(context, *comp, build);
 }

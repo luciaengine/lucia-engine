@@ -312,6 +312,7 @@ double LightCascadeCount(const Components::Light& light)
 }
 
 const LightNumberRow kLightNumberRows[] = {
+    {"NegativeIntensity", "Intensity", "-5", 0.0, &LightIntensity},
     {"IntensityFloatRow", "Intensity", "5", 5.0, &LightIntensity},
     {"CascadeCountIntRow", "Cascade Count", "3", 3.0, &LightCascadeCount},
 };
@@ -425,6 +426,22 @@ TEST_P(LightInspectorNumberRowTests, EnterAfterTypingWritesTheValueToEachLightAs
     for (const ECS::EntityHandle entity : Entities)
         EXPECT_EQ(Read(entity), GetParam().TypedValue);
     EXPECT_EQ(Undo.GetUndoCount(), 1u);
+}
+
+TEST_P(LightInspectorNumberRowTests, DragBelowZeroStopsAtTheMinimumForEveryLight)
+{
+    ASSERT_NO_FATAL_FAILURE(Render());
+    Dispatch(*RowLabel, kEventMouseDown);
+    Dispatch(*RowLabel, kEventMouseMove, -2000.0f);
+    for (const auto entity : Entities)
+        EXPECT_EQ(Read(entity), 0.0);
+    Dispatch(*RowLabel, kEventMouseUp, -2000.0f);
+    for (const auto entity : Entities)
+        EXPECT_EQ(Read(entity), 0.0);
+    EXPECT_EQ(Undo.GetUndoCount(), 1u);
+    Undo.Undo();
+    for (std::size_t i = 0; i < Entities.size(); ++i)
+        EXPECT_EQ(Read(Entities[i]), StartValues[i]);
 }
 
 INSTANTIATE_TEST_SUITE_P(EachTypedRowKind, LightInspectorNumberRowTests, ::testing::ValuesIn(kLightNumberRows),

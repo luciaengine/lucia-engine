@@ -696,12 +696,79 @@ InspectorUI::ColorPickerState ReflectedColorPickerState(const ColorLinear& c)
     return InspectorUI::HdrColorToPickerState(c, kColorPickerMaxIntensity);
 }
 
+// Reflection stores bounds as floats, including infinity for an open upper end.
+// Intersect them with the storage type before converting to an integer.
+template <typename T>
+std::pair<T, T> IntegerBounds(const ECS::FieldInfo& field, T lower, T upper)
+{
+    if (!field.HasRange)
+        return {lower, upper};
+    const auto bound = [lower, upper](double value) -> T {
+        if (value <= static_cast<double>(lower))
+            return lower;
+        if (value >= static_cast<double>(upper))
+            return upper;
+        return static_cast<T>(value);
+    };
+    const double minimum = std::ceil(field.MinValue);
+    const double maximum = std::floor(field.MaxValue);
+    if (!(minimum <= maximum))
+        return {lower, upper};
+    return {bound(minimum), bound(maximum)};
+}
+
+void ApplyIntegerBounds(IntField& input, const ECS::FieldInfo& field)
+{
+    using ECS::FieldTypeId;
+    int lower = std::numeric_limits<int>::min();
+    int upper = std::numeric_limits<int>::max();
+    switch (field.Type)
+    {
+        case FieldTypeId::UInt8:  lower = 0; upper = UINT8_MAX; break;
+        case FieldTypeId::UInt16: lower = 0; upper = UINT16_MAX; break;
+        case FieldTypeId::Int8:   lower = INT8_MIN; upper = INT8_MAX; break;
+        case FieldTypeId::Int16:  lower = INT16_MIN; upper = INT16_MAX; break;
+        default:
+            if (!field.HasRange)
+                return;
+            break;
+    }
+    const auto [minimum, maximum] = IntegerBounds(field, lower, upper);
+    input.SetRange(minimum, maximum);
+}
+
+// Keep masks and large counts exact. A leading minus must reach the lower
+// bound before any conversion to an unsigned storage type.
+void CommitUnsignedField(TextField& input, const ECS::FieldInfo& field, std::uint32_t element,
+                         Snapshot& bytes, std::string_view text)
+{
+    text = TrimWhitespaceView(text);
+    const bool negative = text.starts_with('-');
+    if (negative || text.starts_with('+'))
+        text.remove_prefix(1);
+    const bool hex = text.starts_with("0x") || text.starts_with("0X");
+    if (hex)
+        text.remove_prefix(2);
+    const auto magnitude = ParseUnsigned(text, hex ? 16 : 10);
+    if (!magnitude)
+        return;
+
+    const std::uint64_t limit = field.Type == ECS::FieldTypeId::UInt32 ? UINT32_MAX : UINT64_MAX;
+    const auto [minimum, maximum] = IntegerBounds(field, std::uint64_t{0}, limit);
+    const auto value = negative ? minimum : std::clamp(*magnitude, minimum, maximum);
+    if (negative || value != *magnitude)
+        input.SetValueWithoutNotify(std::to_string(value));
+    ECS::WriteFieldInteger(field, WritableComponentBytes(bytes), element, static_cast<std::int64_t>(value));
+}
+
 // Emit one double drag row for the 8 bytes at `offset`: the DoubleField shows, drags and commits the exact
 // double. The row is mixed when the selection's values differ there. `defaults` holds the component default
 // for a double-click reset; without it the row resets to the value it was built with.
 void EmitDoubleRow(UIElement* parent, RefreshPlan* plan, const Snapshot& bytes, const std::vector<Snapshot>& extraBytes,
                    const Snapshot& defaults, const FieldEditContext& fecBase, const std::string& label,
-                   std::size_t offset, const char* tooltip)
+                   std::size_t offset, const char* tooltip,
+                   double minimum = -std::numeric_limits<double>::infinity(),
+                   double maximum = std::numeric_limits<double>::infinity())
 {
     double cur = 0.0;
     ReadPod(bytes, offset, cur);
@@ -719,7 +786,7 @@ void EmitDoubleRow(UIElement* parent, RefreshPlan* plan, const Snapshot& bytes, 
         },
         onChanging, onChanged);
     DoubleField* doubleField = InspectorDrag::AddFloatRowWithDrag<DoubleField>(
-        parent, fec.Label, cur, std::move(onChanging), std::move(onChanged), defaultValue, tooltip);
+        parent, fec.Label, cur, std::move(onChanging), std::move(onChanged), defaultValue, tooltip, minimum, maximum);
     if (doubleField)
         doubleField->SetOnCancel(InspectorDrag::MakeCancelEdit(editState, fec.Undo));
     if (doubleField && SpanDiffers(bytes, extraBytes, offset, sizeof(double)))
@@ -1722,7 +1789,9 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
                 {
                     const std::size_t offset = field.Offset + static_cast<std::size_t>(element) * sizeof(double);
                     EmitDoubleRow(parent, planPtr, bytes, extraBytes, defaults, fecBase,
-                                  ElementLabel(FieldDisplayName(field), element, count), offset, tooltipPtr);
+                                  ElementLabel(FieldDisplayName(field), element, count), offset, tooltipPtr,
+                                  field.HasRange ? field.MinValue : -std::numeric_limits<double>::infinity(),
+                                  field.HasRange ? field.MaxValue : std::numeric_limits<double>::infinity());
                     any = true;
                 }
                 break;
@@ -1793,11 +1862,8 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
                         fec.Label = ElementLabel(FieldDisplayName(field), element, count);
                         TextField* tf = AddTextFieldRow(parent, fec.Label, std::to_string(uv),
                                                         tooltipPtr);
-                        WireTextCommit(tf, fec, [field, element](Snapshot& b, const std::string& s) {
-                            std::uint64_t parsed = 0;
-                            try { parsed = std::stoull(s, nullptr, 0); } catch (...) { return; }
-                            ECS::WriteFieldInteger(field, WritableComponentBytes(b), element,
-                                                   static_cast<std::int64_t>(parsed));
+                        WireTextCommit(tf, fec, [field, element, tf](Snapshot& b, const std::string& s) {
+                            CommitUnsignedField(*tf, field, element, b, s);
                         });
                         if (tf && SpanDiffers(bytes, extraBytes, offset, elemSize))
                             tf->SetMixed();
@@ -1827,7 +1893,10 @@ static bool RenderFieldRows(const InspectorContext& ctx, ECS::ComponentTypeId ty
                                                            std::move(onChanging), std::move(onChanged),
                                                            defaultValue, tooltipPtr);
                     if (intField)
+                    {
+                        ApplyIntegerBounds(*intField, field);
                         intField->SetOnCancel(InspectorDrag::MakeCancelEdit(editState, fec.Undo));
+                    }
                     if (intField && SpanDiffers(bytes, extraBytes, offset, elemSize))
                         intField->SetMixed();
                     RecordIntFieldRefresh(planPtr, intField, field, element);

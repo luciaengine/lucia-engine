@@ -17,7 +17,7 @@ struct ReflectionProbe {
     // Local influence volume. Like PostProcessVolume, the entity transform owns
     // the probe range: a unit box/sphere is scaled and oriented by WorldTransform.
     // @ge-tooltip Fade width near the influence edge. Visible when the camera is near the probe boundary.
-    float32 BlendDistance = 2.0f;
+    float32 BlendDistance = 2.0f; // @ge-range 0
     // @ge-tooltip Tie-breaker when more than one probe influences the camera.
     uint32 Priority = 0;
 
@@ -47,13 +47,13 @@ struct ReflectionProbe {
     // Dynamic multiplier applied through EnvData, so changing it does not force a
     // cubemap rebake.
     // @ge-tooltip Runtime IBL multiplier. Updates immediately without rebaking the cubemap.
-    float32 Intensity = 1.0f;
+    float32 Intensity = 1.0f; // @ge-range 0
     // @ge-tooltip Exposure applied when baking the probe capture.
     float32 ExposureEV = 0.0f;
     // @ge-tooltip Yaw rotation applied to sky/HDRI probe lighting during bake.
     float32 RotationDegrees = 0.0f;
     // @ge-tooltip Darkens lighting sampled from below the horizon. 0 keeps it bright; 1 makes it black.
-    float32 IblLowerHemisphereDarkness = 0.3f;
+    float32 IblLowerHemisphereDarkness = 0.3f; // @ge-range 0 1
 
     // Include the global sky/HDRI in captured geometry's environment lighting.
     // Local probes are excluded from every probe capture, even when enabled,
@@ -72,7 +72,7 @@ struct ReflectionProbe {
     // @ge-tooltip Realtime (on change): the fastest the probe may re-bake while the world changes, in seconds; 0 = on every change.
     float32 RealtimeUpdateInterval = 0.5f; // @ge-range 0
     // @ge-tooltip Far clip distance for scene capture. 0 uses the probe volume.
-    float32 MaxDistance = 0.0f;
+    float32 MaxDistance = 0.0f; // @ge-range 0
     // @ge-tooltip The render layers the probe's capture draws.
     Rendering::RenderLayerMask CapturedLayers = Rendering::RenderLayerMask::All();
 };

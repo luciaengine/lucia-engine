@@ -131,14 +131,14 @@ void RegisterSurfaceBlendInspector()
             "Change Surface Blend Group Mask",
             [](SB& u, int v) { u.BlendGroupMask = static_cast<uint8_t>(std::clamp(v, 0, 255)); },
             static_cast<int>(SB::kDefaultGroupMask),
-            "8-bit group mask (1 = terrain/environment, 2 = dynamic actors). Intersecting surfaces blend when masks overlap.");
+            "8-bit group mask (1 = terrain/environment, 2 = dynamic actors). Intersecting surfaces blend when masks overlap.")->SetRange(0, 255);
 
         AddComponentIntRowWithDrag<SB>(
             ctx.Parent, "Exclude Group Mask", static_cast<int>(comp->ExcludeGroupMask), w, e, n, undo,
             "Change Surface Blend Exclude Mask",
             [](SB& u, int v) { u.ExcludeGroupMask = static_cast<uint8_t>(std::clamp(v, 0, 255)); },
             0,
-            "8-bit exclusion mask cleared from Blend Group Mask before matching neighbors.");
+            "8-bit exclusion mask cleared from Blend Group Mask before matching neighbors.")->SetRange(0, 255);
 
         AddComponentBoolRow<SB>(
             ctx.Parent, "Exclude Auto-Blend", comp->ExcludeFromAutoBlend, w, e, n, undo,
@@ -389,12 +389,12 @@ void RegisterSurfaceBlendBridgeInspector()
         AddComponentIntRowWithDrag<B>(
             ctx.Parent, "Radial Segments", comp->RadialSegments, w, e, n, undo, "Change Bridge Radial Segments",
             [](B& u, int v) { u.RadialSegments = std::clamp(v, B::kMinRadialSegments, B::kMaxRadialSegments); }, 48,
-            "Angular subdivision density around the traced intersection contour.");
+            "Angular subdivision density around the traced intersection contour.")->SetRange(B::kMinRadialSegments, B::kMaxRadialSegments);
 
         AddComponentIntRowWithDrag<B>(
             ctx.Parent, "Profile Rings", comp->ProfileRings, w, e, n, undo, "Change Bridge Profile Rings",
             [](B& u, int v) { u.ProfileRings = std::clamp(v, B::kMinProfileRings, B::kMaxProfileRings); }, 8,
-            "Cross-sectional subdivision rings between inner mesh and outer terrain.");
+            "Cross-sectional subdivision rings between inner mesh and outer terrain.")->SetRange(B::kMinProfileRings, B::kMaxProfileRings);
 
         AddComponentFloatRowWithDrag<B>(
             ctx.Parent, "Noise Amplitude", comp->NoiseAmplitude, w, e, n, undo, "Change Bridge Noise Amplitude",
@@ -411,7 +411,7 @@ void RegisterSurfaceBlendBridgeInspector()
         AddComponentIntRowWithDrag<B>(
             ctx.Parent, "Clump Lobes", comp->ClumpLobes, w, e, n, undo, "Change Bridge Clump Lobes",
             [](B& u, int v) { u.ClumpLobes = std::clamp(v, B::kMinClumpLobes, B::kMaxClumpLobes); }, 5,
-            "Number of organic buttress/clump lobes for Root Collar and Rubble Skirt profiles.");
+            "Number of organic buttress/clump lobes for Root Collar and Rubble Skirt profiles.")->SetRange(B::kMinClumpLobes, B::kMaxClumpLobes);
 
         AddComponentFloatRowWithDrag<B>(
             ctx.Parent, "Terrain Sink (m)", comp->TerrainSink, w, e, n, undo, "Change Bridge Terrain Sink",

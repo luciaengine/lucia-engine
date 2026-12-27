@@ -103,7 +103,7 @@ void RegisterDepthPixelationEffectInspector()
                         x.AutoBandResolution = 0;
                         x.ResolutionMode = 1;
                         x.NearDivisor = x.SkyDivisor = static_cast<float>(std::clamp(value, 1, 16384));
-                    }, 4, "Whole screen pixels per rendered pixel. Applies to scene and sky.");
+                    }, 4, "Whole screen pixels per rendered pixel. Applies to scene and sky.")->SetRange(1, 16384);
             }
             else
             {

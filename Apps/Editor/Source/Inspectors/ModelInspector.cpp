@@ -631,7 +631,7 @@ void BuildLodSection(UIElement* root, ModelAsset* model, Editor::UndoRedoService
         InspectorDrag::AddIntRowWithDrag(root, "LOD Count", static_cast<int>(settings.LodCount),
             [](int) {},
             [persist](int v) { persist([v](LodAssetSettings& s) { s.LodCount = static_cast<uint32>(std::clamp(v, 1, 4)); }); },
-            4, "Number of levels including LOD0 (1-4)");
+            4, "Number of levels including LOD0 (1-4)")->SetRange(1, 4);
 
         for (uint32 lod = 1; lod < std::clamp<uint32>(settings.LodCount, 1u, 4u); ++lod)
         {

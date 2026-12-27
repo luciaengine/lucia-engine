@@ -6,6 +6,7 @@
 #include "InspectorRegistry.h"
 #include "Inspectors/Physics/PhysicsBodyInspector.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
+#include "UI/Controls/FloatField.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/Toggle.h"
 #include "UI/UIElement.h"
@@ -31,6 +32,31 @@ Toggle* FindRowToggle(UIElement& root, std::string_view text)
     UIElement* cell = label ? label->GetParent() : nullptr;
     UIElement* row = cell ? cell->GetParent() : nullptr;
     return row ? FindFirst<Toggle>(*row) : nullptr;
+}
+
+TEST(PhysicsBodyInspectorUndoTests, BoundsPhysicalQuantitiesAndKeepsSignedInputs)
+{
+    ECS::World world;
+    UIElement root;
+    RegisterPhysicsBodyInspector();
+    InspectorFn* inspector = InspectorRegistry::Get().TryGetComponentInspector<Components::PhysicsBody>();
+    ASSERT_NE(inspector, nullptr);
+    InspectorContext context{};
+    context.Parent = &root;
+    context.World = &world;
+    context.Entity = world.Create(Components::PhysicsBody{}).GetHandle();
+    (*inspector)(context);
+
+    for (const std::string_view name : {"Mass", "Linear Damping", "Angular Damping", "Friction",
+                                        "Restitution", "Gravity Scale", "Center Mass X"})
+    {
+        Label* label = FindLabel(root, name);
+        ASSERT_NE(label, nullptr) << name;
+        auto* field = FindFirst<FloatField>(*label->GetParent()->GetParent());
+        ASSERT_NE(field, nullptr) << name;
+        const bool signedInput = name == "Gravity Scale" || name == "Center Mass X";
+        EXPECT_EQ(field->ClampToValueRange(-2.0f), signedInput ? -2.0f : 0.0f) << name;
+    }
 }
 
 // The Inspector destroys a section when it rebuilds (an undo, a selection change). The steps the

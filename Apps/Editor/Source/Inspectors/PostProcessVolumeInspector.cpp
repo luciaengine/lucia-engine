@@ -322,7 +322,7 @@ void RegisterPostProcessVolumeInspector()
         AddComponentFloatRowWithDrag<PP>(ctx.Parent, "Weight", vol->Weight, w, e, n,
             undo, "Change Post Process Volume Weight",
             [](PP& u, float v) { u.Weight = Math::Clamp01(v); },
-            1.0f, "Blend weight [0..1]");
+            1.0f, "Blend weight [0..1]", {}, 0.0f, 1.0f);
 
         AddComponentRenderLayersRow<PP>(ctx.Parent, "Volume Layers", &PP::VolumeLayers, w, e, n, undo,
             "Change Post Process Volume Layers",
@@ -342,7 +342,7 @@ void RegisterPostProcessVolumeInspector()
         AddComponentFloatRowWithDrag<PP>(ctx.Parent, "Blend Distance (m)", vol->BlendDistance, w, e, n,
             undo, "Change Post Process Volume Blend Distance",
             [](PP& u, float v) { u.BlendDistance = std::max(0.0f, v); },
-            1.0f, "World-space soft fade region around the shape");
+            1.0f, "World-space soft fade region around the shape", {}, 0.0f);
 
         // Exposure is not a volume property — it lives on the Camera component (the sensor). See the
         // Camera inspector's Exposure section. Camera-less views (the editor Scene View) auto-meter

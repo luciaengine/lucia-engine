@@ -43,17 +43,17 @@ void RegisterAmbientOcclusionEffectInspector()
         AddComponentFloatRowWithDrag<AmbientOcclusion>(ctx.Parent, "Intensity", effect->Intensity, w, e, n,
             undo, "Change Ambient Occlusion Intensity",
             [](AmbientOcclusion& u, float v) { u.Intensity = std::max(0.0f, v); },
-            1.0f, "AO strength (pow on visibility); 1 = physical, >1 darker, 0 = off");
+            1.0f, "AO strength (pow on visibility); 1 = physical, >1 darker, 0 = off", {}, 0.0f);
 
         AddComponentFloatRowWithDrag<AmbientOcclusion>(ctx.Parent, "Radius", effect->Radius, w, e, n,
             undo, "Change Ambient Occlusion Radius",
             [](AmbientOcclusion& u, float v) { u.Radius = std::max(0.0f, v); },
-            1.5f, "Sampling radius in world units (absolute - does not scale with the object; smaller hugs contacts)");
+            1.5f, "Sampling radius in world units (absolute - does not scale with the object; smaller hugs contacts)", {}, 0.0f);
 
         AddComponentFloatRowWithDrag<AmbientOcclusion>(ctx.Parent, "Thickness", effect->Thickness, w, e, n,
             undo, "Change Ambient Occlusion Thickness",
             [](AmbientOcclusion& u, float v) { u.Thickness = std::max(0.0f, v); },
-            1.0f, "Occluder thickness for the visibility bitmask");
+            1.0f, "Occluder thickness for the visibility bitmask", {}, 0.0f);
 
         AddToggleRow(
             ctx.Parent, "Multi Bounce", effect->MultiBounce,
@@ -86,7 +86,7 @@ void RegisterAmbientOcclusionEffectInspector()
             static_cast<int>(effect->RtSamplesPerPixel), w, e, n, undo,
             "Change RTAO Samples Per Pixel",
             [](AmbientOcclusion& u, int v) { u.RtSamplesPerPixel = static_cast<uint32>(std::clamp(v, 1, 16)); },
-            2, "Hemisphere cosine samples per pixel in Ray Traced mode (1..16).");
+            2, "Hemisphere cosine samples per pixel in Ray Traced mode (1..16).")->SetRange(1, 16);
 
         AddComponentFloatRowWithDrag<AmbientOcclusion>(ctx.Parent, "RT Ray Bias",
             effect->RtRayBias, w, e, n, undo,

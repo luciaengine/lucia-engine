@@ -10,6 +10,7 @@
 #include "TileMapECS/TileMapPixelGrid.h"
 #include "UI/Controls/Label.h"
 
+#include <limits>
 #include <algorithm>
 #include <string>
 #include <utility>
@@ -58,7 +59,7 @@ void AddTypedPixelsPerUnitRow(const InspectorContext& ctx, const Components::Cam
         ctx.Parent, "Pixels Per Unit", value, ctx.World, ctx.Entity, ctx.ChangeNotifications, ctx.Undo,
         "Change Camera Pixels Per Unit",
         [](Components::Camera& u, int v) { u.PixelPerfectPixelsPerUnit = static_cast<uint32>(std::max(1, v)); },
-        value, "Reference pixel size: source texels per world unit", InspectorDrag::GetAdditionalEntities(ctx));
+        value, "Reference pixel size: source texels per world unit", InspectorDrag::GetAdditionalEntities(ctx))->SetRange(1, std::numeric_limits<int>::max());
 }
 
 } // namespace
