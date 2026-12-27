@@ -312,6 +312,11 @@
 	overflow: hidden;
 }
 
+.inspector-entity-header {
+	flex-wrap: wrap;
+	row-gap: 2px;
+}
+
 .inspector-entity-tags-row {
 	display: flex;
 	flex-direction: row;
@@ -449,6 +454,11 @@
 	color: var(--inspector-header-text, #B3B3B3);
 }
 
+/* Reserve space for the name before fitting the controls beside it. */
+.inspector-entity-title {
+	min-width: 124px;
+}
+
 /* A pending asset's name in the inspector header (Editor::MakePendingAssetHeaderLabels): it
    sizes to its text and is the one to shrink and ellipsise, so the state after it stays whole. */
 .inspector-header-fit {
@@ -488,6 +498,7 @@
 	align-items: center;
 	gap: 8px;
 	flex-shrink: 0;
+	margin-left: auto;
 }
 
 /* Entity selection history: 24×24 glyph in 36×36 hit area, no fill. */
@@ -713,6 +724,16 @@
 
 .inspector-section.inspector-section-transform .inspector-transform-trs-row.inspector-row-stacked > .inspector-vector3 {
 	flex: 0 0 auto;
+}
+
+/* One axis per line in the narrowest Transform rows. Leave room for one letter and its gap,
+   then let the value box grow to the end of the line. */
+.inspector-transform-axes {
+	flex-wrap: wrap;
+}
+
+.inspector-transform-axis-value {
+	flex-basis: 84%;
 }
 
 /* X/Y/Z inputs: match .inspector-field TextInput elsewhere in this file (Transform rows omit the .inspector-field wrapper).

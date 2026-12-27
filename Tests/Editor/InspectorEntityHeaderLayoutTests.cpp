@@ -17,8 +17,10 @@
 TEST(InspectorEntityHeaderLayout, HistoryButtonsShareOneRowAndKeepTheHeaderCompact)
 {
     auto root = std::make_unique<GameEngine::UIElement>();
+    root->AddClass("inspector-top");
     auto header = std::make_unique<GameEngine::UIElement>();
     header->AddClass("inspector-header-container");
+    header->AddClass("inspector-entity-header");
     GameEngine::UIElement* headerView = header.get();
 
     auto icon = std::make_unique<GameEngine::UIElement>();
@@ -26,7 +28,9 @@ TEST(InspectorEntityHeaderLayout, HistoryButtonsShareOneRowAndKeepTheHeaderCompa
     header->AddChild(std::move(icon));
     auto name = std::make_unique<GameEngine::Label>();
     name->AddClass("inspector-header");
-    name->SetText("Crowd_0001");
+    name->AddClass("inspector-entity-title");
+    name->SetText("Directional Light");
+    auto* nameView = name.get();
     header->AddChild(std::move(name));
 
     GameEngine::UIRegistration::RegisterBuiltInControls();
@@ -40,6 +44,10 @@ TEST(InspectorEntityHeaderLayout, HistoryButtonsShareOneRowAndKeepTheHeaderCompa
     auto* forward = dynamic_cast<GameEngine::Button*>(trailing->FindById(GameEngine::HashStringId("inspector-history-forward")));
     ASSERT_NE(back, nullptr);
     ASSERT_NE(forward, nullptr);
+    auto toggle = std::make_unique<GameEngine::UIElement>();
+    toggle->AddClass("inspector-header-toggle-placeholder");
+    auto* toggleView = toggle.get();
+    trailing->AddChild(std::move(toggle));
     header->AddChild(std::move(trailing));
     root->AddChild(std::move(header));
 
@@ -55,6 +63,18 @@ TEST(InspectorEntityHeaderLayout, HistoryButtonsShareOneRowAndKeepTheHeaderCompa
     ASSERT_GE(forward->GetLayoutHeight(), kMinimumButtonHeight);
     EXPECT_NEAR(back->GetLayoutY(), forward->GetLayoutY(), kLayoutTolerance);
     EXPECT_GE(forward->GetLayoutX(), back->GetLayoutX() + back->GetLayoutWidth() - kLayoutTolerance);
+    EXPECT_LE(headerView->GetLayoutHeight(), kMaximumHeaderHeight);
+
+    fixture.SolveAtWidth(247);
+    EXPECT_GE(nameView->GetLayoutWidth(), 120.0f);
+    EXPECT_GE(back->GetLayoutY(), nameView->GetLayoutY() + nameView->GetLayoutHeight());
+    EXPECT_NEAR(back->GetLayoutY(), forward->GetLayoutY(), kLayoutTolerance);
+    EXPECT_GE(toggleView->GetLayoutX(), forward->GetLayoutX() + forward->GetLayoutWidth());
+    EXPECT_LE(toggleView->GetLayoutX() + toggleView->GetLayoutWidth(), fixture.ViewportW);
+    EXPECT_LE(toggleView->GetLayoutY() + toggleView->GetLayoutHeight(),
+              headerView->GetLayoutY() + headerView->GetLayoutHeight());
+
+    fixture.SolveAtWidth(800);
     EXPECT_LE(headerView->GetLayoutHeight(), kMaximumHeaderHeight);
 }
 

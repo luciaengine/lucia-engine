@@ -37,6 +37,27 @@ void Vector3Row::OnPostLayout()
 
     const float roomBeside = rowWidth - CaptionWidthBeside(rowWidth) - SpaceAroundFieldBeside();
     const bool stacked = *fieldNeed > roomBeside;
+    // A Transform row holds the field directly. Below 72 logical pixels per axis the letter and
+    // spacing leave less than 50 pixels for the value, cutting even ordinary rotation angles.
+    constexpr float kMinimumAxisWidth = 72.0f;
+    const bool separateAxes = m_Field == m_FieldCell && stacked && rowWidth < 3.0f * kMinimumAxisWidth;
+    if (separateAxes != m_SeparateAxes)
+    {
+        m_SeparateAxes = separateAxes;
+        if (separateAxes)
+            m_Field->AddClass("inspector-transform-axes");
+        else
+            m_Field->RemoveClass("inspector-transform-axes");
+        for (const auto& part : m_Field->GetChildren())
+        {
+            if (part->HasClass("vector3-label"))
+                continue;
+            if (separateAxes)
+                part->AddClass("inspector-transform-axis-value");
+            else
+                part->RemoveClass("inspector-transform-axis-value");
+        }
+    }
     if (stacked == m_Stacked)
         return;
     m_Stacked = stacked;

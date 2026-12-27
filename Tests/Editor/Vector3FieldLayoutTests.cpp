@@ -772,6 +772,34 @@ TEST(Vector3FieldLayout, AtTheNarrowestWidthABoxGivesItsLeftPaddingBeforeAFormIs
     }
 }
 
+TEST(Vector3FieldLayout, ANarrowTransformShowsAllRotationValuesAndKeepsEachAxisWithItsBox)
+{
+    InspectorLayoutFixture fixture;
+    const Rendering::Vector3 rotation(49.125f, -30.0f, -144.875f);
+    Vector3Field* field = LayOutInspectorRow(fixture, 247, "inspector-vector3", RowHost::Transform, rotation);
+    if (!field)
+        GTEST_SKIP() << fixture.Diagnostic;
+    ExpectEveryBoxShowsItsText(fixture, *field, /*wholeValues=*/true);
+    float previousBottom = field->GetLayoutY();
+    for (size_t i = 0; i < std::size(kAxisParts); i += 2)
+    {
+        UIElement* label = PartBox(*field, kAxisParts[i]);
+        UIElement* input = PartBox(*field, kAxisParts[i + 1]);
+        ASSERT_TRUE(label && input);
+        EXPECT_GE(label->GetLayoutY(), previousBottom - kTolerancePx);
+        EXPECT_NEAR(label->GetLayoutY() + label->GetLayoutHeight() / 2,
+                    input->GetLayoutY() + input->GetLayoutHeight() / 2, 1.0f);
+        EXPECT_GE(input->GetLayoutX(), label->GetLayoutX() + label->GetLayoutWidth());
+        EXPECT_LE(input->GetLayoutX() + input->GetLayoutWidth(), field->GetLayoutX() + field->GetLayoutWidth());
+        previousBottom = label->GetLayoutY() + label->GetLayoutHeight();
+    }
+    EXPECT_LE(previousBottom, field->GetLayoutY() + field->GetLayoutHeight() + kTolerancePx);
+
+    fixture.SolveAtWidth(420);
+    fixture.SolveAtWidth(420);
+    ExpectPartsFollowInsideTheCell(*field, field->GetLayoutX() + field->GetLayoutWidth());
+}
+
 // Stacked, every Vector3 row lies on one grid: a Transform row and a label cell row of one width put their axis
 // letters and their boxes at the same x and the same widths.
 TEST(Vector3FieldLayout, StackedTransformAndLabelCellRowsShareOneGrid)
