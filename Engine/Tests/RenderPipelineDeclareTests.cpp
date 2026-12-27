@@ -28198,6 +28198,8 @@ constexpr GrassFloatTwin kGrassFloatTwins[] = {
      &Components::TerrainGrass::ClumpAlignment, &Terrain::TerrainGPUParams::GrassClumpAlignment},
     {"ClumpTaper", "GrassClumpTaper",
      &Components::TerrainGrass::ClumpTaper, &Terrain::TerrainGPUParams::GrassClumpTaper},
+    {"ClumpPull", "GrassClumpPull",
+     &Components::TerrainGrass::ClumpPull, &Terrain::TerrainGPUParams::GrassClumpPull},
     {"BladeHeight", "GrassBladeHeight",
      &Components::TerrainGrass::BladeHeight, &Terrain::TerrainGPUParams::GrassBladeHeight},
     {"BladeWidth", "GrassBladeWidth",
@@ -28210,12 +28212,20 @@ constexpr GrassFloatTwin kGrassFloatTwins[] = {
      &Components::TerrainGrass::BladeTwist, &Terrain::TerrainGPUParams::GrassBladeTwist},
     {"BladeTaperStart", "GrassBladeTaperStart",
      &Components::TerrainGrass::BladeTaperStart, &Terrain::TerrainGPUParams::GrassBladeTaperStart},
+    {"BladeTipWidth", "GrassBladeTipWidth",
+     &Components::TerrainGrass::BladeTipWidth, &Terrain::TerrainGPUParams::GrassBladeTipWidth},
     {"TuftFan", "GrassTuftFan",
      &Components::TerrainGrass::TuftFan, &Terrain::TerrainGPUParams::GrassTuftFan},
     {"RandomScale", "GrassRandomScale",
      &Components::TerrainGrass::RandomScale, &Terrain::TerrainGPUParams::GrassRandomScale},
     {"MaskThreshold", "GrassMaskThreshold",
      &Components::TerrainGrass::MaskThreshold, &Terrain::TerrainGPUParams::GrassMaskThreshold},
+    {"GroomingStrength", "GrassGroomingStrength",
+     &Components::TerrainGrass::GroomingStrength, &Terrain::TerrainGPUParams::GrassGroomingStrength},
+    {"GroomingDirection", "GrassGroomingDirection",
+     &Components::TerrainGrass::GroomingDirection, &Terrain::TerrainGPUParams::GrassGroomingDirection},
+    {"StormFlatten", "GrassStormFlatten",
+     &Components::TerrainGrass::StormFlatten, &Terrain::TerrainGPUParams::GrassStormFlatten},
     {"WindDirection", "GrassWindDirection",
      &Components::TerrainGrass::WindDirection, &Terrain::TerrainGPUParams::GrassWindDirection},
     {"WindGustSpeed", "GrassWindGustSpeed",
@@ -28290,7 +28300,11 @@ constexpr GrassUintTwin kGrassUintTwins[] = {
 // reach no shader of their own. FarThinning is a value for the view: the placement plan takes the
 // lowest over the grass terrains (GrassPlaceParamsGPU::FloorThinning[1]), not a per-terrain field.
 // DistantGrass packs into GrassEnabled bit 6 (kTerrainGrassBitDistantGrass).
-constexpr size_t kGrassFieldsWithoutAScalarTwin = 13;
+constexpr std::string_view kGrassFieldsWithoutAScalarTwin[] = {
+    "RenderMode", "Preset", "FarThinning", "DistantGrass", "CanopyShade", "GroundDarkening",
+    "SoilColor", "TextureGrass", "UseSplatRootColor", "RootColor", "AlbedoTextureAssetGuid",
+    "AlphaTextureAssetGuid", "NormalTextureAssetGuid",
+};
 } // namespace
 
 // Every authored default and its GPU twin are the same number. A drift here is invisible at runtime
@@ -28354,19 +28368,24 @@ TEST(RenderPipelineDeclareTests, GrassRowCarriesTheAutoRootBitOnlyForAnAutoRootC
     EXPECT_EQ(TerrainECS::TerrainGrassAuthoredBits(nullptr), 0u) << "no TerrainGrass";
 }
 
-// The twin tables are hand-written, and a hand-written enumeration over a duplicated declaration is
-// exactly what goes stale. Every reflected TerrainGrass field is either twinned above or counted as
-// deliberately twinless, so a new dial reds this until someone decides which it is.
+// Match by name as well as count so a duplicate cannot hide a missing field.
 TEST(RenderPipelineDeclareTests, EveryGrassFieldIsTwinnedOrDeliberatelyNot)
 {
     const ECS::ComponentTypeId typeId = ECS::ComponentFieldRegistry::FindByName("TerrainGrass");
     ASSERT_NE(typeId, 0u) << "TerrainGrass is not reflected in this binary — the registry is not "
                              "populated and this test would assert nothing";
 
+    const auto fields = ECS::ComponentFieldRegistry::Get(typeId);
     EXPECT_EQ(std::size(kGrassFloatTwins) + std::size(kGrassUintTwins)
-                  + kGrassFieldsWithoutAScalarTwin,
-              ECS::ComponentFieldRegistry::Get(typeId).size())
-        << "a TerrainGrass field is neither pinned to a GPU twin nor counted as twinless";
+                  + std::size(kGrassFieldsWithoutAScalarTwin),
+              fields.size());
+    for (const auto& field : fields)
+    {
+        const auto matches = std::ranges::count(kGrassFloatTwins, field.Name, &GrassFloatTwin::AuthoredName)
+                             + std::ranges::count(kGrassUintTwins, field.Name, &GrassUintTwin::AuthoredName)
+                             + std::ranges::count(kGrassFieldsWithoutAScalarTwin, field.Name);
+        EXPECT_EQ(matches, 1) << field.Name;
+    }
 }
 
 // Range gate: density falls to zero at GrassRange metres from the camera, so Range is the hard
