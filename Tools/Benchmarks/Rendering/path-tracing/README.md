@@ -8,6 +8,13 @@ settings apply only when the active global volume has Path Tracing enabled.
   reprojects mirror sky hits without translation and rejects incompatible hit
   distances. Water uses the path tracer's plane and a homogeneous approximation.
 * `GE_PT_NEURAL_DENOISE=1` runs the 16-layer net8rq model on the GPU.
+  On GPUs with `VK_KHR_cooperative_matrix`, Lucia automatically selects the
+  QAT INT8 WMMA path (`16x16x32` or `16x16x16` `SINT8->SINT32` with 8-bit
+  intermediate tensors), falling back to FP16 WMMA and then scalar FP32.
+  Set `GE_PT_NEURAL_INT8=0` to force FP16 WMMA or `GE_PT_NEURAL_WMMA=0` to force
+  the scalar FP32 shader for A/B comparisons.
+  ReSTIR GI is automatically disabled when `GE_PT_NEURAL_DENOISE=1` (override
+  with `GE_PT_NEURAL_RESTIR_GI=1`).
   Enable denoising on the volume. Lucia supplies temporally accumulated lighting,
   surface colors and normals. The network predicts spatial lighting. Two GPU
   reductions match per-channel totals over traced surfaces before exposure.

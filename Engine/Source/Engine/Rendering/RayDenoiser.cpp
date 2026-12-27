@@ -1,6 +1,7 @@
 // Adapted from RayEngine RayDenoiserNetwork.cpp, Copyright 2026 Tyler Ray and
 // RayEngine contributors, Apache-2.0 (Licenses/RayEngine). Lucia render graph
-// scheduling for the pinned net8rq model, with scene-linear energy correction.
+// scheduling for the pinned net8rq model (FP16 and QAT INT8 paths, adapted from
+// Conv3x3.hlsl and Conv3x3_8.hlsl), with scene-linear energy correction.
 #include "Engine/Rendering/PathTracingService.h"
 
 #include "Logger/Logger.h"
@@ -28,38 +29,58 @@ enum Sampling : uint32_t { Direct, Pool, Upsample };
 struct Layer
 {
     uint32_t Level, First, Second, Channels, WeightOffset, BiasOffset;
+    uint32_t Weight8Offset, ScalesOffset;
+    float ActTop;
     Sampling Mode, SkipMode;
 };
 
 // Input is tensor 0. Tensor i + 1 holds the output of layer i. Byte offsets
-// address the half-precision section of the SHA-256 checked model.
+// address the FP16 and QAT INT8 sections of the SHA-256 checked model.
 constexpr Layer kLayers[] = {
-    {0, 0, 0, 32, 0, 18432, Direct, Direct}, // enc_conv0
-    {0, 1, 0, 32, 28160, 46592, Direct, Direct}, // enc_conv1
-    {1, 2, 0, 32, 56320, 74752, Pool, Direct}, // enc_conv2
-    {2, 3, 0, 32, 84480, 102912, Pool, Direct}, // enc_conv3
-    {3, 4, 0, 32, 112640, 131072, Pool, Direct}, // enc_conv4
-    {4, 5, 0, 32, 140800, 159232, Pool, Direct}, // enc_conv5a
-    {4, 6, 0, 32, 168960, 187392, Direct, Direct}, // enc_conv5b
-    {3, 7, 4, 64, 197120, 270848, Upsample, Pool}, // dec_conv4a
-    {3, 8, 0, 64, 308224, 381952, Direct, Direct}, // dec_conv4b
-    {2, 9, 3, 64, 419328, 529920, Upsample, Pool}, // dec_conv3a
-    {2, 10, 0, 64, 585728, 659456, Direct, Direct}, // dec_conv3b
-    {1, 11, 2, 64, 696832, 807424, Upsample, Pool}, // dec_conv2a
-    {1, 12, 0, 32, 863232, 900096, Direct, Direct}, // dec_conv2b
-    {0, 13, 0, 32, 919040, 955904, Upsample, Direct}, // dec_conv1a
-    {0, 14, 0, 32, 974848, 993280, Direct, Direct}, // dec_conv1b
-    {0, 15, 0, 16, 1003008, 1012224, Direct, Direct}, // dec_conv0
+    {0, 0, 0, 32, 0, 18432, 18688, 27904, 0.99999964f, Direct, Direct},            // enc_conv0
+    {0, 1, 0, 32, 28160, 46592, 46848, 56064, 1.76295304f, Direct, Direct},        // enc_conv1
+    {1, 2, 0, 32, 56320, 74752, 75008, 84224, 1.86624312f, Pool, Direct},          // enc_conv2
+    {2, 3, 0, 32, 84480, 102912, 103168, 112384, 1.49695575f, Pool, Direct},       // enc_conv3
+    {3, 4, 0, 32, 112640, 131072, 131328, 140544, 1.68974590f, Pool, Direct},      // enc_conv4
+    {4, 5, 0, 32, 140800, 159232, 159488, 168704, 1.94536793f, Pool, Direct},      // enc_conv5a
+    {4, 6, 0, 32, 168960, 187392, 187648, 196864, 1.30771935f, Direct, Direct},    // enc_conv5b
+    {3, 7, 4, 64, 197120, 270848, 271104, 307968, 1.68974590f, Upsample, Pool},    // dec_conv4a
+    {3, 8, 0, 64, 308224, 381952, 382208, 419072, 1.89545918f, Direct, Direct},    // dec_conv4b
+    {2, 9, 3, 64, 419328, 529920, 530176, 585472, 1.96637356f, Upsample, Pool},    // dec_conv3a
+    {2, 10, 0, 64, 585728, 659456, 659712, 696576, 3.35955334f, Direct, Direct},   // dec_conv3b
+    {1, 11, 2, 64, 696832, 807424, 807680, 862976, 2.36972094f, Upsample, Pool},   // dec_conv2a
+    {1, 12, 0, 32, 863232, 900096, 900352, 918784, 4.21510077f, Direct, Direct},   // dec_conv2b
+    {0, 13, 0, 32, 919040, 955904, 956160, 974592, 2.71691966f, Upsample, Direct}, // dec_conv1a
+    {0, 14, 0, 32, 974848, 993280, 993536, 1002752, 3.42490745f, Direct, Direct},  // dec_conv1b
+    {0, 15, 0, 16, 1003008, 1012224, 1012480, 1017088, 2.25392389f, Direct, Direct}, // dec_conv0
 };
+
+constexpr bool ValidateLayerTable()
+{
+    for (const Layer& layer : kLayers)
+    {
+        if (layer.ActTop <= 0.0f)
+            return false;
+        if ((layer.Weight8Offset & 3u) != 0u || (layer.BiasOffset & 3u) != 0u || (layer.ScalesOffset & 3u) != 0u)
+            return false;
+        if (kDataOffset + layer.ScalesOffset + layer.Channels * 4u > kModelSize)
+            return false;
+        if (kDataOffset + layer.Weight8Offset > kModelSize || kDataOffset + layer.BiasOffset > kModelSize)
+            return false;
+    }
+    return true;
+}
+static_assert(ValidateLayerTable());
 
 struct alignas(16) NetworkParams
 {
     uint32_t Width, Height, PaddedWidth, PaddedHeight;
     uint32_t Op, Level, FirstChannels, OutputChannels;
     uint32_t Weights, Bias, Mode, SkipMode;
-    uint32_t SecondChannels, Groups, Padding[2];
+    uint32_t SecondChannels, Groups, Scales, QuantFlags;
+    float InScale, InScaleInv, OutStepInv, SkipRatio;
 };
-static_assert(sizeof(NetworkParams) == 64);
+static_assert(sizeof(NetworkParams) == 80);
 
 struct Tensor
 {
@@ -159,6 +180,10 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
     if (padded > 32u * 65535u || (limit && padded * 64u > limit))
         return false;
 
+    const bool usingInt8 =
+        m_NetworkMode == RayDenoiserMode::CoopMatInt8K16 || m_NetworkMode == RayDenoiserMode::CoopMatInt8K32;
+    const bool usingFp16Wmma = m_NetworkMode == RayDenoiserMode::CoopMatFp16;
+
     if (!m_NetworkWeights.IsValid())
     {
         Rendering::BufferDesc desc{};
@@ -179,11 +204,15 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
         std::memcpy(mapped, kRayDenoiserWeights, kModelSize);
         m_Device->FlushMappedRange(m_NetworkWeights, 0, kModelSize);
         m_Device->UnmapBuffer(m_NetworkWeights);
-        const char* wmmaEnv = std::getenv("GE_PT_NEURAL_WMMA");
-        const bool usingWmma = m_Device->GetCapabilities().supportsCooperativeMatrix16x16FP16 &&
-                               !(wmmaEnv && std::strcmp(wmmaEnv, "0") == 0);
+        const char* modeName = "FP32";
+        if (m_NetworkMode == RayDenoiserMode::CoopMatInt8K32)
+            modeName = "WMMA 16x16x32 INT8";
+        else if (m_NetworkMode == RayDenoiserMode::CoopMatInt8K16)
+            modeName = "WMMA 16x16x16 INT8";
+        else if (usingFp16Wmma)
+            modeName = "WMMA 16x16 FP16";
         Logger::Log::Info("PathTracing: running RayDenoiser net8rq (16 layers, {}) at {}x{}",
-                          usingWmma ? "WMMA 16x16 FP16" : "FP32", width, height);
+                          modeName, width, height);
     }
 
     const uint32_t pixels = width * height;
@@ -195,41 +224,81 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
     params.PaddedWidth = paddedW;
     params.PaddedHeight = paddedH;
     params.Groups = kGroups;
+    params.SkipRatio = 1.0f;
     const Tensor meter = passes.Dispatch(Meter, passes.Signal, passes.Signal, kGroups * 32, kGroups);
     const Tensor exposure = passes.Dispatch(Exposure, meter, meter, 16, 1);
     std::array<Tensor, std::size(kLayers) + 1> tensors{};
+    std::array<float, std::size(kLayers) + 1> tensorActTop{};
+    tensorActTop[0] = kLayers[0].ActTop;
     params.OutputChannels = 32;
-    tensors[0] = passes.Dispatch(Pack, exposure, exposure, padded * 64, static_cast<uint32_t>(padded / 64));
-    const char* wmmaEnv = std::getenv("GE_PT_NEURAL_WMMA");
-    const bool usingWmma = m_Device->GetCapabilities().supportsCooperativeMatrix16x16FP16 &&
-                           !(wmmaEnv && std::strcmp(wmmaEnv, "0") == 0);
+    params.OutStepInv = usingInt8 ? (127.0f / kLayers[0].ActTop) : 0.0f;
+    tensors[0] = passes.Dispatch(Pack, exposure, exposure, padded * (usingInt8 ? 32u : 64u),
+                                 static_cast<uint32_t>(usingInt8 ? (padded + 127u) / 128u : padded / 64u));
     size_t index = 1;
-    for (const Layer& layer : kLayers)
+    for (size_t layerIdx = 0; layerIdx < std::size(kLayers); ++layerIdx)
     {
+        const Layer& layer = kLayers[layerIdx];
         const Tensor a = tensors[layer.First];
         // Every upsample concatenates a skip, including tensor zero (the packed input).
         const bool hasSkip = layer.Mode == Upsample;
         const Tensor b = hasSkip ? tensors[layer.Second] : a;
+        const bool isLast = (layerIdx + 1u == std::size(kLayers));
+        const float outActTop = isLast ? 0.0f : kLayers[layerIdx + 1u].ActTop;
+        tensorActTop[layerIdx + 1u] = outActTop;
         params.Level = layer.Level;
         params.FirstChannels = a.Channels;
         params.SecondChannels = hasSkip ? b.Channels : 0;
         params.OutputChannels = layer.Channels;
-        params.Weights = (kDataOffset + layer.WeightOffset) / 2;
-        params.Bias = (kDataOffset + layer.BiasOffset) / 2;
         params.Mode = layer.Mode;
         params.SkipMode = layer.SkipMode;
         const uint32_t levelW = paddedW >> layer.Level;
         const uint32_t levelH = paddedH >> layer.Level;
         const uint32_t count = levelW * levelH;
-        const uint32_t groups = usingWmma
-            ? ((levelW + 15u) / 16u) * ((levelH + 1u) / 2u)
-            : (count + 31u) / 32u;
-        tensors[index++] = passes.Dispatch(Convolve, a, b, count * layer.Channels * 2u,
-                                           groups, layer.Channels / 16u);
+        uint32_t groups = 0;
+        size_t outBytes = 0;
+        if (usingInt8)
+        {
+            params.Weights = (kDataOffset + layer.Weight8Offset) / 4u;
+            params.Bias = (kDataOffset + layer.BiasOffset) / 4u;
+            params.Scales = (kDataOffset + layer.ScalesOffset) / 4u;
+            params.QuantFlags = isLast ? 0u : 1u;
+            params.InScale = layer.ActTop / 127.0f;
+            params.InScaleInv = 127.0f / layer.ActTop;
+            params.OutStepInv = isLast ? 0.0f : (127.0f / outActTop);
+            float skipRatio = 1.0f;
+            if (hasSkip)
+            {
+                const float srcTop = tensorActTop[layer.Second];
+                const float diff = srcTop - layer.ActTop;
+                if (diff > 1e-6f || diff < -1e-6f)
+                    skipRatio = srcTop / layer.ActTop;
+            }
+            params.SkipRatio = skipRatio;
+            groups = ((levelW + 31u) / 32u) * ((levelH + 3u) / 4u);
+            outBytes = count * layer.Channels * (isLast ? 2u : 1u);
+        }
+        else
+        {
+            params.Weights = (kDataOffset + layer.WeightOffset) / 2;
+            params.Bias = (kDataOffset + layer.BiasOffset) / 2;
+            params.Scales = 0;
+            params.QuantFlags = 0;
+            params.InScale = 0.0f;
+            params.InScaleInv = 0.0f;
+            params.OutStepInv = 0.0f;
+            params.SkipRatio = 1.0f;
+            groups = usingFp16Wmma
+                ? ((levelW + 15u) / 16u) * ((levelH + 1u) / 2u)
+                : (count + 31u) / 32u;
+            outBytes = count * layer.Channels * 2u;
+        }
+        tensors[index++] = passes.Dispatch(Convolve, a, b, outBytes, groups,
+                                           usingInt8 ? (layer.Channels + 63u) / 64u : layer.Channels / 16u);
     }
     const Tensor estimate = tensors.back();
     const Tensor partial = passes.Dispatch(Measure, estimate, exposure, kGroups * 32, kGroups);
     const Tensor balance = passes.Dispatch(Balance, partial, partial, 16, 1);
-    return passes.Dispatch(Finish, estimate, balance, pixels * 32u, (pixels + 63u) / 64u, 1, output).Buffer.IsValid();
+    return passes.Dispatch(Finish, estimate, balance, pixels * 32u,
+                           usingInt8 ? (pixels + 127u) / 128u : (pixels + 63u) / 64u, 1, output).Buffer.IsValid();
 }
 } // namespace GameEngine::Engine::Renderer

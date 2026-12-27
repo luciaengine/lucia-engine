@@ -2313,6 +2313,8 @@ class VulkanDevice : public IDevice
     // they drop optional extensions, so RT silently stays unavailable.
     bool m_RayQueryEnabledAtInit = false;
     bool m_CooperativeMatrix16x16FP16EnabledAtInit = false;
+    bool m_CooperativeMatrix16x16x16INT8EnabledAtInit = false;
+    bool m_CooperativeMatrix16x16x32INT8EnabledAtInit = false;
     bool m_FragmentDemoteEnabledAtInit = false;
     bool m_DisableRayQueryRequested = false;
     // VK_KHR_shader_maximal_reconvergence with its shaderMaximalReconvergence feature enabled at device creation.

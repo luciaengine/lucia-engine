@@ -2441,6 +2441,8 @@ bool VulkanDevice::CreateLogicalDevice()
 {
     m_RayQueryEnabledAtInit = false;
     m_CooperativeMatrix16x16FP16EnabledAtInit = false;
+    m_CooperativeMatrix16x16x16INT8EnabledAtInit = false;
+    m_CooperativeMatrix16x16x32INT8EnabledAtInit = false;
     m_ShaderInterpolationFunctionsEnabledAtInit = false;
     std::vector<VkDeviceQueueCreateInfo> queueCreateInfos;
     FlatSet<uint32_t> uniqueQueueFamilies;
@@ -2968,9 +2970,11 @@ bool VulkanDevice::CreateLogicalDevice()
                          rayQueryExtsAvailable ? "present" : "missing",
                          supported12.bufferDeviceAddress == VK_TRUE ? "supported" : "unsupported");
 
-    // VK_KHR_cooperative_matrix: hardware subgroup matrix multiply-add (e.g. RDNA 3/4 WMMA,
-    // NVIDIA Tensor Cores) for 16x16x16 FP16*FP16 + FP32 -> FP32 compute neural networks.
-    // Requires Vulkan 1.2 shaderFloat16 + vulkanMemoryModel + vulkanMemoryModelDeviceScope.
+    // VK_KHR_cooperative_matrix: hardware subgroup matrix multiply-add for 16x16x16
+    // FP16*FP16 + FP32 -> FP32 and 16x16x{16,32} SINT8*SINT8 + SINT32 -> SINT32
+    // compute neural networks.
+    // Requires Vulkan 1.2 vulkanMemoryModel + vulkanMemoryModelDeviceScope plus
+    // shaderFloat16/storageBuffer16BitAccess (FP16) and/or shaderInt8 (INT8).
     // Set GE_VK_DISABLE_COOP_MATRIX=1 to force the scalar FP32 fallback for A/B testing.
 #ifdef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME
     VkPhysicalDeviceCooperativeMatrixFeaturesKHR coopMatrixFeatures{};
@@ -2980,8 +2984,6 @@ bool VulkanDevice::CreateLogicalDevice()
     if (!disableCoopMatrix && !captureCompatDevice &&
         m_DeviceProperties.apiVersion >= VK_API_VERSION_1_2 &&
         CheckExtensionSupport(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME) &&
-        supported11.storageBuffer16BitAccess == VK_TRUE &&
-        supported12.shaderFloat16 == VK_TRUE &&
         supported12.vulkanMemoryModel == VK_TRUE &&
         supported12.vulkanMemoryModelDeviceScope == VK_TRUE)
     {
@@ -3002,9 +3004,15 @@ bool VulkanDevice::CreateLogicalDevice()
         auto fpGetCoopProps = reinterpret_cast<PFN_vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR>(
             vkGetInstanceProcAddr(m_Instance, "vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR"));
         bool has16x16Fp16Fp32 = false;
+        bool has16x16x16Int8 = false;
+        bool has16x16x32Int8 = false;
+        const bool canFp16 = supported11.storageBuffer16BitAccess == VK_TRUE &&
+                             supported12.shaderFloat16 == VK_TRUE;
+        const bool canInt8 = supported12.shaderInt8 == VK_TRUE;
         if (supportedCoopMatrix.cooperativeMatrix == VK_TRUE &&
             (coopProps.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0u &&
-            fpGetCoopProps != nullptr)
+            fpGetCoopProps != nullptr &&
+            (canFp16 || canInt8))
         {
             uint32_t propCount = 0;
             if (fpGetCoopProps(m_PhysicalDevice, &propCount, nullptr) == VK_SUCCESS && propCount > 0)
@@ -3016,37 +3024,63 @@ bool VulkanDevice::CreateLogicalDevice()
                 {
                     for (const auto& m : matrices)
                     {
-                        if (m.MSize == 16u && m.NSize == 16u && m.KSize == 16u &&
+                        if (m.scope != VK_SCOPE_SUBGROUP_KHR || m.saturatingAccumulation != VK_FALSE)
+                            continue;
+                        if (canFp16 &&
+                            m.MSize == 16u && m.NSize == 16u && m.KSize == 16u &&
                             m.AType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
                             m.BType == VK_COMPONENT_TYPE_FLOAT16_KHR &&
                             m.CType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
-                            m.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR &&
-                            m.scope == VK_SCOPE_SUBGROUP_KHR)
+                            m.ResultType == VK_COMPONENT_TYPE_FLOAT32_KHR)
                         {
                             has16x16Fp16Fp32 = true;
-                            break;
+                        }
+                        if (canInt8 &&
+                            m.MSize == 16u && m.NSize == 16u &&
+                            m.AType == VK_COMPONENT_TYPE_SINT8_KHR &&
+                            m.BType == VK_COMPONENT_TYPE_SINT8_KHR &&
+                            m.CType == VK_COMPONENT_TYPE_SINT32_KHR &&
+                            m.ResultType == VK_COMPONENT_TYPE_SINT32_KHR)
+                        {
+                            if (m.KSize == 16u)
+                                has16x16x16Int8 = true;
+                            else if (m.KSize == 32u)
+                                has16x16x32Int8 = true;
                         }
                     }
                 }
             }
         }
-        if (has16x16Fp16Fp32)
+        if (has16x16Fp16Fp32 || has16x16x16Int8 || has16x16x32Int8)
         {
-            enabled11.storageBuffer16BitAccess = VK_TRUE;
-            enabled11.pNext = enabled13.pNext;
-            enabled13.pNext = &enabled11;
-            enabled12.shaderFloat16 = VK_TRUE;
             enabled12.vulkanMemoryModel = VK_TRUE;
             enabled12.vulkanMemoryModelDeviceScope = VK_TRUE;
             coopMatrixFeatures.cooperativeMatrix = VK_TRUE;
             coopMatrixFeatures.pNext = enabled13.pNext;
             enabled13.pNext = &coopMatrixFeatures;
-            m_CooperativeMatrix16x16FP16EnabledAtInit = true;
+            if (has16x16Fp16Fp32)
+            {
+                enabled11.storageBuffer16BitAccess = VK_TRUE;
+                enabled11.pNext = enabled13.pNext;
+                enabled13.pNext = &enabled11;
+                enabled12.shaderFloat16 = VK_TRUE;
+                m_CooperativeMatrix16x16FP16EnabledAtInit = true;
+            }
+            if (has16x16x16Int8 || has16x16x32Int8)
+            {
+                enabled12.shaderInt8 = VK_TRUE;
+                m_CooperativeMatrix16x16x16INT8EnabledAtInit = has16x16x16Int8;
+                m_CooperativeMatrix16x16x32INT8EnabledAtInit = has16x16x32Int8;
+            }
         }
     }
     LogStartupReportLine(m_StatesStartupReportAtInfo,
                          "VulkanDevice: cooperative matrix 16x16x16 FP16->FP32 {}",
                          m_CooperativeMatrix16x16FP16EnabledAtInit ? "enabled" : "unavailable");
+    LogStartupReportLine(m_StatesStartupReportAtInfo,
+                         "VulkanDevice: cooperative matrix INT8->INT32 (K=16 {}, K=32 {})",
+                         m_CooperativeMatrix16x16x16INT8EnabledAtInit ? "enabled" : "unavailable",
+                         m_CooperativeMatrix16x16x32INT8EnabledAtInit ? "enabled" : "unavailable");
 #endif
 
     // VK_EXT_extended_dynamic_state3 (depthClampEnable): collapses cascade
@@ -3162,7 +3196,9 @@ bool VulkanDevice::CreateLogicalDevice()
         deviceExtensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
     }
 #ifdef VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME
-    if (m_CooperativeMatrix16x16FP16EnabledAtInit)
+    if (m_CooperativeMatrix16x16FP16EnabledAtInit ||
+        m_CooperativeMatrix16x16x16INT8EnabledAtInit ||
+        m_CooperativeMatrix16x16x32INT8EnabledAtInit)
     {
         deviceExtensions.push_back(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME);
     }
@@ -3393,6 +3429,8 @@ bool VulkanDevice::CreateLogicalDevice()
         m_DescriptorBufferExtensionEnabledOnDevice = false;
         m_RayQueryEnabledAtInit = false;
         m_CooperativeMatrix16x16FP16EnabledAtInit = false;
+        m_CooperativeMatrix16x16x16INT8EnabledAtInit = false;
+        m_CooperativeMatrix16x16x32INT8EnabledAtInit = false;
         m_MaximalReconvergenceEnabledAtInit = false;
         m_SwapchainColorSpaceExtEnabled = false;
         m_HdrMetadataExtEnabled = false;
@@ -4006,6 +4044,8 @@ void VulkanDevice::QueryDeviceCapabilities()
     // (see CreateLogicalDevice; false on the fallback creation paths).
     m_Capabilities.supportsRayQuery = m_RayQueryEnabledAtInit;
     m_Capabilities.supportsCooperativeMatrix16x16FP16 = m_CooperativeMatrix16x16FP16EnabledAtInit;
+    m_Capabilities.supportsCooperativeMatrix16x16x16INT8 = m_CooperativeMatrix16x16x16INT8EnabledAtInit;
+    m_Capabilities.supportsCooperativeMatrix16x16x32INT8 = m_CooperativeMatrix16x16x32INT8EnabledAtInit;
     m_Capabilities.supportsFragmentDemote = m_FragmentDemoteEnabledAtInit;
 
     // Subgroup quad and ballot operations in fragment shaders (a pixel quad shares the soft shadow search). The

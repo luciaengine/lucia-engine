@@ -995,6 +995,11 @@ struct RenderingDeviceCapabilities
     // subgroup multiply-add), shaderFloat16, and the Vulkan memory model are enabled on
     // the logical device. Gates hardware WMMA neural compute shaders.
     bool supportsCooperativeMatrix16x16FP16 = false;
+    // True when VK_KHR_cooperative_matrix (compute stage, 16x16x16 or 16x16x32
+    // SINT8xSINT8+SINT32->SINT32 non-saturating subgroup multiply-add), shaderInt8,
+    // and the Vulkan memory model are enabled on the logical device.
+    bool supportsCooperativeMatrix16x16x16INT8 = false;
+    bool supportsCooperativeMatrix16x16x32INT8 = false;
     bool supportsWorkGraphs = false;
     bool supportsVariableRateShading = false;
     bool supportsVariableRateShadingImage = false;

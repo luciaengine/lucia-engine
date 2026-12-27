@@ -57084,3 +57084,69 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceSuppressesTemporalRotationWit
     }
     device->Shutdown();
 }
+
+TEST(RenderPipelineDeclareTests, RayDenoiserInt8CooperativeMatrixShadersAndCapabilities)
+{
+    {
+        const GameEngine::Rendering::Tests::ScopedEnvVar forceCompat("GE_FORCE_COMPAT", "1");
+        Rendering::RenderingDeviceCapabilities caps{};
+        caps.supportsCooperativeMatrix16x16FP16 = true;
+        caps.supportsCooperativeMatrix16x16x16INT8 = true;
+        caps.supportsCooperativeMatrix16x16x32INT8 = true;
+        EXPECT_TRUE(Rendering::ApplyForceCompatOverride(caps));
+        EXPECT_FALSE(caps.supportsCooperativeMatrix16x16FP16);
+        EXPECT_FALSE(caps.supportsCooperativeMatrix16x16x16INT8);
+        EXPECT_FALSE(caps.supportsCooperativeMatrix16x16x32INT8);
+    }
+
+    const char* const kPackages[] = {
+        "Shaders/path_trace_rdnn.shaderpkg",
+        "Shaders/path_trace_rdnn_coopmat.shaderpkg",
+        "Shaders/path_trace_rdnn_coopmat_i8_k16.shaderpkg",
+        "Shaders/path_trace_rdnn_coopmat_i8_k32.shaderpkg",
+    };
+    const char* const kExpectedBindings[] = {
+        "NetworkParams",
+        "NetworkWeights",
+        "NetworkFirst",
+        "NetworkSecond",
+        "NetworkSignal",
+        "NetworkGuide",
+        "NetworkOutput",
+    };
+
+    for (const char* pkgPath : kPackages)
+    {
+        Rendering::ShaderPackage pkg{};
+        std::string pkgErr;
+        if (!Rendering::LoadShaderPkg(pkgPath, Rendering::ShaderSourceKind::SpirV, pkg, &pkgErr))
+            GTEST_SKIP() << pkgPath << " unavailable (" << pkgErr << ") — build CompileShaderPkgs";
+
+        bool foundSet0 = false;
+        for (const auto& set : pkg.meta.Sets)
+        {
+            if (set.Set != 0u)
+                continue;
+            foundSet0 = true;
+            for (const char* bindingName : kExpectedBindings)
+            {
+                uint32_t bindingIndex = 0u;
+                Rendering::DescriptorType bindingType{};
+                EXPECT_TRUE(Rendering::TryGetSet0BindingByName(pkg.meta, bindingName, bindingIndex, bindingType))
+                    << pkgPath << " missing binding " << bindingName;
+            }
+            bool checkedParamsSize = false;
+            for (const auto& b : set.Bindings)
+            {
+                if (b.Name == "NetworkParams")
+                {
+                    ASSERT_TRUE(b.Block.has_value()) << pkgPath;
+                    EXPECT_EQ(b.Block->Size, 80u) << pkgPath;
+                    checkedParamsSize = true;
+                }
+            }
+            EXPECT_TRUE(checkedParamsSize) << pkgPath;
+        }
+        EXPECT_TRUE(foundSet0) << pkgPath;
+    }
+}

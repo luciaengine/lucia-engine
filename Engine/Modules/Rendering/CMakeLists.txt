@@ -888,6 +888,16 @@ if(GLSLC_EXECUTABLE)
             SOURCE ${_PT_RDNN_SRC}
             DEFINES -DGE_USE_COOP_MATRIX
             COMMENT "Compiling cooperative-matrix RayDenoiser shader (vulkan1.3)")
+        ge_compile_shader(VULKAN13
+            OUTPUT ${SHADER_OUTPUT_DIR}/path_trace_rdnn_coopmat_i8_k16.comp.spv
+            SOURCE ${_PT_RDNN_SRC}
+            DEFINES -DGE_USE_COOP_MATRIX_INT8 -DGE_COOP_TILE_K=16
+            COMMENT "Compiling cooperative-matrix INT8 K=16 RayDenoiser shader (vulkan1.3)")
+        ge_compile_shader(VULKAN13
+            OUTPUT ${SHADER_OUTPUT_DIR}/path_trace_rdnn_coopmat_i8_k32.comp.spv
+            SOURCE ${_PT_RDNN_SRC}
+            DEFINES -DGE_USE_COOP_MATRIX_INT8 -DGE_COOP_TILE_K=32
+            COMMENT "Compiling cooperative-matrix INT8 K=32 RayDenoiser shader (vulkan1.3)")
     endif()
 
     set(_NEURAL_LOOK_SRC "")
@@ -2129,6 +2139,8 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(path_trace_denoise path_trace_denoise.comp)
     _ge_add_shaderpkg_compute(path_trace_rdnn path_trace_rdnn.comp)
     _ge_add_shaderpkg_compute(path_trace_rdnn_coopmat path_trace_rdnn_coopmat.comp)
+    _ge_add_shaderpkg_compute(path_trace_rdnn_coopmat_i8_k16 path_trace_rdnn_coopmat_i8_k16.comp)
+    _ge_add_shaderpkg_compute(path_trace_rdnn_coopmat_i8_k32 path_trace_rdnn_coopmat_i8_k32.comp)
     _ge_add_shaderpkg_compute(neural_look_context neural_look_context.comp)
     _ge_add_shaderpkg_compute(neural_look neural_look.comp)
     _ge_add_shaderpkg_compute(neural_look_coopmat neural_look_coopmat.comp)

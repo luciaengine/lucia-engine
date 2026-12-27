@@ -93,6 +93,8 @@ bool ApplyForceCompatOverride(RenderingDeviceCapabilities& caps)
     caps.supportsRayTracing = false;
     caps.supportsRayQuery = false;
     caps.supportsCooperativeMatrix16x16FP16 = false;
+    caps.supportsCooperativeMatrix16x16x16INT8 = false;
+    caps.supportsCooperativeMatrix16x16x32INT8 = false;
     caps.supportsWorkGraphs = false;
     caps.supportsAliasedStorageTextureBindings = false;
     caps.maxBindlessTextures = 0;

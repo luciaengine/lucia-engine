@@ -714,6 +714,7 @@ void PathTracingService::OnDeviceRebuilt()
     m_NetworkPipeline = {};
     m_NetworkMeta.reset();
     m_NetworkWeights = {};
+    m_NetworkMode = RayDenoiserMode::ScalarFp32;
     m_DenoisePipeline = {};
     m_MotionDenoisePipelines = {};
     m_EnvCdfPipeline = {};
@@ -1178,17 +1179,39 @@ void PathTracingService::LoadShaders()
     if (const char* neural = std::getenv("GE_PT_NEURAL_DENOISE"); neural && std::strcmp(neural, "1") == 0)
     {
         const char* wmmaEnv = std::getenv("GE_PT_NEURAL_WMMA");
-        const bool useWmma = m_Device->GetCapabilities().supportsCooperativeMatrix16x16FP16 &&
-                             !(wmmaEnv && std::strcmp(wmmaEnv, "0") == 0);
-        if (useWmma)
+        const char* int8Env = std::getenv("GE_PT_NEURAL_INT8");
+        const bool allowWmma = !(wmmaEnv && std::strcmp(wmmaEnv, "0") == 0);
+        const bool allowInt8 = !(int8Env && std::strcmp(int8Env, "0") == 0);
+        const auto& caps = m_Device->GetCapabilities();
+        m_NetworkMode = RayDenoiserMode::ScalarFp32;
+        if (allowWmma && allowInt8 && caps.supportsCooperativeMatrix16x16x32INT8)
+        {
+            loadCompute("Shaders/path_trace_rdnn_coopmat_i8_k32.shaderpkg",
+                        "PathTracing.RayDenoiser.WMMA.INT8.K32",
+                        m_NetworkPipeline, m_NetworkMeta, m_NetworkSet0Layout);
+            if (m_NetworkPipeline.IsValid())
+                m_NetworkMode = RayDenoiserMode::CoopMatInt8K32;
+        }
+        if (!m_NetworkPipeline.IsValid() && allowWmma && allowInt8 && caps.supportsCooperativeMatrix16x16x16INT8)
+        {
+            loadCompute("Shaders/path_trace_rdnn_coopmat_i8_k16.shaderpkg",
+                        "PathTracing.RayDenoiser.WMMA.INT8.K16",
+                        m_NetworkPipeline, m_NetworkMeta, m_NetworkSet0Layout);
+            if (m_NetworkPipeline.IsValid())
+                m_NetworkMode = RayDenoiserMode::CoopMatInt8K16;
+        }
+        if (!m_NetworkPipeline.IsValid() && allowWmma && caps.supportsCooperativeMatrix16x16FP16)
         {
             loadCompute("Shaders/path_trace_rdnn_coopmat.shaderpkg", "PathTracing.RayDenoiser.WMMA",
                         m_NetworkPipeline, m_NetworkMeta, m_NetworkSet0Layout);
+            if (m_NetworkPipeline.IsValid())
+                m_NetworkMode = RayDenoiserMode::CoopMatFp16;
         }
         if (!m_NetworkPipeline.IsValid())
         {
             loadCompute("Shaders/path_trace_rdnn.shaderpkg", "PathTracing.RayDenoiser", m_NetworkPipeline,
                         m_NetworkMeta, m_NetworkSet0Layout);
+            m_NetworkMode = RayDenoiserMode::ScalarFp32;
         }
     }
     loadCompute("Shaders/path_trace_env_cdf.shaderpkg", "PathTracing.EnvCdf", m_EnvCdfPipeline, m_EnvCdfMeta,
@@ -2493,8 +2516,14 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const float radianceClamp =
         std::clamp(settings.RadianceClamp, 1.0f, Components::PathTracingEffect::kRadianceClampMax);
     const uint64_t resetGen = m_ResetGeneration.load(std::memory_order_relaxed);
+    static const bool neuralDenoise = [] {
+        const char* value = std::getenv("GE_PT_NEURAL_DENOISE");
+        return value && value[0] == '1' && value[1] == '\0';
+    }();
+    static const bool neuralKeepRestirGi = Platform::EnvironmentSwitchEnabled("GE_PT_NEURAL_RESTIR_GI", false);
+    const bool allowRestirGi = settings.RestirGi && (!neuralDenoise || neuralKeepRestirGi);
     const uint32_t ptFeatureBits = (settings.RadianceCache ? 1u : 0u) |
-                                   (settings.RestirGi ? 2u : 0u) |
+                                   (allowRestirGi ? 2u : 0u) |
                                    (settings.CheckerboardTracing ? 4u : 0u) |
                                    (settings.HybridGBufferPrimary ? 8u : 0u) |
                                    (settings.TemporalUpscale ? 16u : 0u) |
@@ -2674,7 +2703,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const bool useRadianceCache =
         settings.RadianceCache && m_RadianceCacheBuf.IsValid() && m_CacheDecayPipeline.IsValid() &&
         m_CacheDecayMeta != nullptr;
-    const bool useRestirGi = settings.RestirGi && vb->GiReservoirBuf[0].IsValid() && vb->GiReservoirBuf[1].IsValid();
+    const bool useRestirGi = allowRestirGi && vb->GiReservoirBuf[0].IsValid() && vb->GiReservoirBuf[1].IsValid();
     const bool useCheckerboard = settings.CheckerboardTracing;
     // Hybrid reconstruction reads the pre-water G-buffer. A checkerboard pixel must
     // not borrow a seabed hit or a sky miss where a procedural surface can intervene.
@@ -2809,10 +2838,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.TraceCfg[2] = ++vb->FrameIndex;
     ubo.TraceCfg[3] = emissiveTriCount;
     static const bool segmentLighting = Platform::EnvironmentSwitchEnabled("GE_PT_SEGMENT_LIGHTING", true);
-    static const bool neuralDenoise = [] {
-        const char* value = std::getenv("GE_PT_NEURAL_DENOISE");
-        return value && value[0] == '1' && value[1] == '\0';
-    }();
     ubo.Flags[0] = hardReset ? 1u : 0u;
     ubo.Flags[1] = settings.Accumulate ? 1u : 0u;
     // With one analytic light and a small emitter, standalone frames can spend

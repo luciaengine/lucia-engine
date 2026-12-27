@@ -318,6 +318,14 @@ class PathTracingService
     std::unique_ptr<Rendering::ShaderMeta> m_NetworkMeta;
     Rendering::DescriptorSetLayoutDesc m_NetworkSet0Layout{};
     Rendering::BufferHandle m_NetworkWeights{};
+    enum class RayDenoiserMode : uint8_t
+    {
+        ScalarFp32 = 0,
+        CoopMatFp16,
+        CoopMatInt8K16,
+        CoopMatInt8K32,
+    };
+    RayDenoiserMode m_NetworkMode = RayDenoiserMode::ScalarFp32;
     Rendering::ComputePipelineId m_DenoisePipeline{};
     std::array<Rendering::ComputePipelineId, 4> m_MotionDenoisePipelines{};
     std::unique_ptr<Rendering::ShaderMeta> m_DenoiseMeta;
