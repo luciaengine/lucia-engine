@@ -4026,7 +4026,7 @@ bool EditorApplication::Initialize()
                         m_ProjectFolderSelected = true;
                         Logger::Log::Info("Editor: Project folder selected: {}", path.string());
                         OpenPickedProject(path); });
-                    modal->SetOnCancelled([this]()
+                    modal->SetOnCancelled([]()
                                           {
                         Logger::Log::Info("Editor: Project folder selection cancelled"); });
                     modal->SetOnQuitRequested([this]()
@@ -4089,7 +4089,7 @@ bool EditorApplication::Initialize()
                         if (!autoLoaded)
                         {
                             Logger::Log::Info("Editor: Showing project folder picker");
-                            m_ProjectPickerModal->Show();
+                            m_ProjectPickerModal->Show(ProjectPickerModal::OpenReason::Startup);
 
 #if defined(__APPLE__)
                             try
@@ -9154,6 +9154,8 @@ void EditorApplication::Render()
                 Logger::Log::Info("Editor: main window {}x{} at {},{} ({})", clientWidth, clientHeight, clientX,
                                   clientY, m_WindowRectOverride ? "from --window" : "maximized");
                 ctx->window->Show();
+                if (m_ProjectPickerModal)
+                    m_ProjectPickerModal->OnWindowShown();
             }
         }
 

@@ -19,6 +19,7 @@
         </UIElement>
         <UIElement id="engine-logo-container">
           <UIElement id="engine-logo" class="project-picker-engine-mark" />
+          <UIElement id="engine-intro" />
         </UIElement>
       </UIElement>
 
