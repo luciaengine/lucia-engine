@@ -301,9 +301,12 @@ bool QueryGitRemoteRefCommit(const std::string& gitExe,
                              const std::string& url,
                              const std::string& ref,
                              std::string& outCommit,
-                             std::string& outError)
+                             std::string& outError,
+                             bool* outIsTag)
 {
     outCommit.clear();
+    if (outIsTag)
+        *outIsTag = false;
 
     const bool isFullSha =
         ref.size() == 40 && std::all_of(ref.begin(), ref.end(), [](char c) {
@@ -326,24 +329,43 @@ bool QueryGitRemoteRefCommit(const std::string& gitExe,
                            kGitRemoteQueryTimeout, output, outError))
         return false;
 
-    std::string plainSha;
-    std::string peeledSha;
+    // ls-remote matches suffixes. Rank only exact fetch candidates, independent
+    // of output order, and keep a peeled tag paired with its own name.
+    const std::string tag = "refs/tags/" + ref;
+    const std::string branch = "refs/heads/" + ref;
+    const std::string shorthand = "refs/" + ref;
+    const bool qualified = ref.starts_with("refs/");
+    int bestRank = 0;
     std::istringstream lines(output);
     std::string line;
     while (std::getline(lines, line))
     {
         const size_t tab = line.find('\t');
-        if (tab == std::string::npos || tab < 40)
+        if (tab != 40)
             continue;
-        const std::string sha = line.substr(0, 40);
-        const std::string refName = TrimWhitespace(line.substr(tab + 1));
-        if (refName.size() >= 3 && refName.compare(refName.size() - 3, 3, "^{}") == 0)
-            peeledSha = sha;
-        else
-            plainSha = sha;
+        std::string name = TrimWhitespace(line.substr(tab + 1));
+        const bool peeled = name.ends_with("^{}");
+        if (peeled)
+            name.resize(name.size() - 3);
+
+        int rank = 0;
+        if (name == ref)
+            rank = 4;
+        else if (!qualified && name == shorthand)
+            rank = 3;
+        else if (!qualified && name == tag)
+            rank = 2;
+        else if (!qualified && name == branch)
+            rank = 1;
+        if (rank == 0 || rank < bestRank || (rank == bestRank && !peeled))
+            continue;
+
+        bestRank = rank;
+        outCommit = line.substr(0, tab);
+        if (outIsTag)
+            *outIsTag = name.starts_with("refs/tags/");
     }
 
-    outCommit = peeledSha.empty() ? plainSha : peeledSha;
     if (outCommit.empty())
     {
         outError = "ref '" + ref + "' not found on remote '" + url + "'";

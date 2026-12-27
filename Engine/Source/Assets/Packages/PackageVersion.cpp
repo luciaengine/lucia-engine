@@ -3,6 +3,7 @@
 #include "Types/ParseNumber.h"
 #include "Types/StringUtils.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <optional>
@@ -98,11 +99,37 @@ int PackageVersion::Compare(const PackageVersion& other) const
         return Minor < other.Minor ? -1 : 1;
     if (Patch != other.Patch)
         return Patch < other.Patch ? -1 : 1;
-    // Release > prerelease; two prereleases compare lexicographically.
-    if (PreRelease.empty() != other.PreRelease.empty())
+    if (PreRelease == other.PreRelease)
+        return 0;
+    if (PreRelease.empty() || other.PreRelease.empty())
         return PreRelease.empty() ? 1 : -1;
-    const int cmp = PreRelease.compare(other.PreRelease);
-    return cmp < 0 ? -1 : (cmp > 0 ? 1 : 0);
+
+    const auto left = Split(PreRelease, '.');
+    const auto right = Split(other.PreRelease, '.');
+    for (size_t i = 0; i < std::min(left.size(), right.size()); ++i)
+    {
+        auto a = left[i];
+        auto b = right[i];
+        if (a == b)
+            continue;
+        const bool aNumeric = !a.empty() && std::ranges::all_of(a, IsAsciiDigit);
+        const bool bNumeric = !b.empty() && std::ranges::all_of(b, IsAsciiDigit);
+        if (aNumeric != bNumeric)
+            return aNumeric ? -1 : 1;
+        if (aNumeric)
+        {
+            // Compare arbitrary-length numbers without integer conversion.
+            a.remove_prefix(std::min(a.size(), a.find_first_not_of('0')));
+            b.remove_prefix(std::min(b.size(), b.find_first_not_of('0')));
+            if (a.size() != b.size())
+                return a.size() < b.size() ? -1 : 1;
+        }
+        if (a != b)
+            return a < b ? -1 : 1;
+    }
+    if (left.size() == right.size())
+        return 0;
+    return left.size() < right.size() ? -1 : 1;
 }
 
 std::string PackageVersion::ToString() const
