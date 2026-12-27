@@ -3,12 +3,18 @@
     <Label id="VoxelTitle" class="voxel-title" text="Voxel World" />
     <Button id="VoxelResetButton" class="small secondary" text="Reset" tooltip="Restore default voxel world settings" />
   </UIElement>
-  <Label id="VoxelSubtitle" class="voxel-subtitle" text="Greedy meshing, chunk streaming, 4x4x4 SVT raymarching, flood-fill light, QEF remeshing, and sparse 8x8x8 volume exchange." />
+  <Label id="VoxelSubtitle" class="voxel-subtitle" text="Generate 3D voxel terrain chunks or QEF remeshed surfaces, export .lsv8 sparse volumes, and override materials or surface props." />
   <UIElement class="voxel-actions">
-    <Button id="VoxelRegenerateButton" class="small primary" text="Regenerate Chunk" tooltip="Rebuild terrain chunk and derived metrics from the active seed" />
+    <Button id="VoxelGenerateButton" class="small primary" text="Generate in Scene" tooltip="Generate 3D voxel terrain meshes, lights, props, and sparse volume assets in the active scene" />
+    <Button id="VoxelExportButton" class="small secondary" text="Export .lsv8" tooltip="Write the active chunk as a sparse 8x8x8 .lsv8 volume asset" />
+    <Button id="VoxelClearButton" class="small secondary" text="Clear" tooltip="Remove the last generated voxel world from the scene" />
+  </UIElement>
+  <UIElement class="voxel-actions">
+    <Button id="VoxelRegenerateButton" class="small secondary" text="Regenerate Preview" tooltip="Rebuild terrain chunk and derived metrics from the active seed" />
     <Button id="VoxelRebuildSvtButton" class="small secondary" text="Rebuild SVT" tooltip="Rebuild the 4x4x4 sparse voxel tree from the active chunk" />
     <Button id="VoxelCastRaysButton" class="small secondary" text="Cast Test Rays" tooltip="Cast a diagnostic grid of rays against the sparse voxel tree" />
   </UIElement>
+  <Label id="VoxelSceneStatus" class="voxel-status" text="Click Generate in Scene to spawn a 3D voxel world." />
   <UIElement class="voxel-metrics-card">
     <Label id="VoxelMetricsChunks" class="voxel-metric-line" text="Loaded Chunks: 0" />
     <Label id="VoxelMetricsMeshing" class="voxel-metric-line" text="Quads: 0 naive -> 0 greedy (0% saved)" />

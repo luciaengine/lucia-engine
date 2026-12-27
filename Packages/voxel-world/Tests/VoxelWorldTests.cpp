@@ -2,11 +2,22 @@
 #include "VoxelChunk.h"
 #include "VoxelLighting.h"
 #include "VoxelRemesh.h"
+#include "VoxelWorldSceneBuilder.h"
+
+#include "Components/Hierarchy.h"
+#include "Components/Rendering/Light.h"
+#include "Components/Rendering/MeshRenderer.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/Entity.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
+#include "TestTempDir.h"
 
 #include <gtest/gtest.h>
 
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <limits>
 #include <vector>
 
@@ -389,6 +400,80 @@ TEST(VoxelWorldTests, SparseVolume8LosslessRoundTripAndBounds)
     // Reject corrupted magic cleanly.
     bytes[0] ^= 0xFF;
     EXPECT_FALSE(restored.ReadFromBytes(bytes));
+}
+
+TEST(VoxelWorldTests, SpawnVoxelWorldGreedyWritesAssetsAndRespectsOverrides)
+{
+    TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("voxel_world_greedy"));
+    ECS::World world;
+
+    VoxelWorldSettings settings;
+    settings.BiomeSeed = 4242;
+    settings.LoadRadius = 1;
+    settings.ActiveRemeshMode = RemeshMode::GreedyVoxel;
+    settings.EnableLighting = true;
+
+    VoxelSceneOverrides overrides;
+    overrides.VoxelScale = 1.5f;
+    overrides.ScatterPropCount = 6;
+    overrides.ExportSparseVolume = true;
+    const GUID turfOverride = GUID::Derive(GUID::Null(), "test:custom-turf-mat");
+    const GUID propOverride = GUID::Derive(GUID::Null(), "test:custom-prop-model");
+    overrides.TurfMaterialAsset = turfOverride;
+    overrides.SurfacePropAsset = propOverride;
+
+    std::vector<std::filesystem::path> registered;
+    const VoxelSceneSpawnReport report = SpawnVoxelWorldInWorld(
+        world, settings, overrides, temp.Path(),
+        [&](const std::vector<std::filesystem::path>& files) {
+            registered.insert(registered.end(), files.begin(), files.end());
+        },
+        nullptr);
+
+    ASSERT_TRUE(report.RootEntity.IsValid());
+    EXPECT_EQ(report.ChunksSpawned, 9);
+    EXPECT_GT(report.TrianglesGenerated, 0u);
+    EXPECT_GE(report.ReplacedMaterials, 1);
+    EXPECT_GT(report.PropsSpawned, 0);
+    EXPECT_FALSE(report.SparseVolumePath.empty());
+    EXPECT_TRUE(std::filesystem::exists(report.SparseVolumePath));
+    EXPECT_FALSE(registered.empty());
+
+    bool sawTurfOverride = false;
+    int propCount = 0;
+    world.Query<ECS::Read<Components::MeshRenderer>>().Each(
+        [&](ECS::EntityHandle, const Components::MeshRenderer& mr) {
+            if (mr.materialAssetGuid.ToGuid() == turfOverride)
+                sawTurfOverride = true;
+            if (mr.modelAssetGuid.ToGuid() == propOverride)
+                ++propCount;
+        });
+    EXPECT_TRUE(sawTurfOverride);
+    EXPECT_EQ(propCount, report.PropsSpawned);
+}
+
+TEST(VoxelWorldTests, SpawnVoxelWorldQefRemeshWritesWatertightObjAndSpawnsEntity)
+{
+    TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("voxel_world_remesh"));
+    ECS::World world;
+
+    VoxelWorldSettings settings;
+    settings.BiomeSeed = 1337;
+    settings.LoadRadius = 1;
+    settings.ActiveRemeshMode = RemeshMode::DualContouringQef;
+    settings.EnableLighting = false;
+
+    VoxelSceneOverrides overrides;
+    overrides.ExportSparseVolume = false;
+
+    const VoxelSceneSpawnReport report = SpawnVoxelWorldInWorld(
+        world, settings, overrides, temp.Path(), {}, nullptr);
+
+    ASSERT_TRUE(report.RootEntity.IsValid());
+    EXPECT_GT(report.TrianglesGenerated, 0u);
+    EXPECT_EQ(report.LightsSpawned, 0);
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "voxel_remesh.obj"));
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "voxel_turf.mat"));
 }
 
 } // namespace

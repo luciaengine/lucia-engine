@@ -66,6 +66,12 @@
     padding-right: 6px;
     gap: 6px;
 }
+.voxel-status {
+    flex-shrink: 0;
+    color: var(--ui_color_accent_blue);
+    font-size: 12px;
+    white-space: normal;
+}
 .voxel-note {
     color: var(--ui_color_text_dim);
     font-size: 12px;

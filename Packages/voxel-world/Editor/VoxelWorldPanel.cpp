@@ -1,5 +1,11 @@
 #include "VoxelWorldPanel.h"
 
+#include "AssetCore/AssetTypes.h"
+#include "Assets/AssetManager.h"
+#include "Components/HierarchyQueries.h"
+#include "Core/Engine.h"
+#include "ECS/World.h"
+#include "Editor/Registries/EditorSceneCommands.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Types/FormatNumber.h"
@@ -10,6 +16,7 @@
 #include "UI/Controls/Toggle.h"
 #include "UI/InspectorSection.h"
 #include "UndoRedo/History/EditChangeKind.h"
+#include "UndoRedo/IEditorCommand.h"
 
 #include <algorithm>
 #include <cstring>
@@ -58,13 +65,35 @@ void AddHintLine(UIElement& parent, const std::string& text)
     parent.AddChild(std::move(label));
 }
 
-} // namespace
-
-void VoxelWorldSettings::Sanitize()
+VoxelSceneSpawnReport ExecuteVoxelSpawn(const VoxelWorldSettings& settings,
+                                        const VoxelSceneOverrides& overrides,
+                                        const Components::Transform& rootTransform)
 {
-    BiomeSeed = std::clamp(BiomeSeed, 1, 99999);
-    LoadRadius = std::clamp(LoadRadius, 1, 4);
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+        return {};
+    auto& am = EngineCore::GetInstance().GetAssetManager();
+    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "VoxelWorld";
+    const auto registerAssets = [](const std::vector<std::filesystem::path>& files) {
+        Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
+    };
+    const VoxelSceneSpawnReport report = SpawnVoxelWorldInWorld(
+        *world, settings, overrides, outDir, registerAssets, &am.GetRegistry(), rootTransform);
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+    if (report.RootEntity.IsValid())
+        Editor::EditorSceneCommands::Get().SelectEntity(report.RootEntity);
+    return report;
 }
+
+void DestroyVoxelRoot(ECS::World* world, ECS::EntityHandle root)
+{
+    if (!world || !root.IsValid() || !world->IsValid(root))
+        return;
+    Components::DestroySubtree(*world, root);
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+}
+
+} // namespace
 
 struct VoxelWorldPanel::SettingsSnapshotState
 {
@@ -109,12 +138,116 @@ struct VoxelWorldPanel::SettingsSnapshotState
     }
 };
 
+struct VoxelWorldPanel::GenerateVoxelCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    VoxelWorldPanel* Panel = nullptr;
+    ECS::EntityHandle OldRoot{};
+    Components::Transform RootTransform{};
+    VoxelWorldSettings OldSettings{};
+    VoxelSceneOverrides OldOverrides{};
+    bool HadOld = false;
+    VoxelWorldSettings NewSettings{};
+    VoxelSceneOverrides NewOverrides{};
+    ECS::EntityHandle SpawnedRoot{};
+
+    const char* GetName() const override { return "Generate Voxel World"; }
+    std::string GetDescription() const override { return "Generate Voxel World"; }
+
+    void Do() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        if (OldRoot.IsValid() && world && world->IsValid(OldRoot))
+            DestroyVoxelRoot(world, OldRoot);
+        const VoxelSceneSpawnReport report = ExecuteVoxelSpawn(NewSettings, NewOverrides, RootTransform);
+        SpawnedRoot = report.RootEntity;
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = SpawnedRoot;
+            Panel->m_LastGeneratedSettings = NewSettings;
+            Panel->m_LastGeneratedOverrides = NewOverrides;
+            Panel->m_HasLastGeneratedSnapshot = SpawnedRoot.IsValid();
+            Panel->SetStatus(report.Summary);
+        }
+    }
+
+    void Undo() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        DestroyVoxelRoot(world, SpawnedRoot);
+        SpawnedRoot = {};
+        if (HadOld)
+        {
+            const VoxelSceneSpawnReport report = ExecuteVoxelSpawn(OldSettings, OldOverrides, RootTransform);
+            OldRoot = report.RootEntity;
+            if (Alive.lock() && Panel)
+            {
+                Panel->m_LastGeneratedRoot = OldRoot;
+                Panel->m_LastGeneratedSettings = OldSettings;
+                Panel->m_LastGeneratedOverrides = OldOverrides;
+                Panel->m_HasLastGeneratedSnapshot = OldRoot.IsValid();
+                Panel->SetStatus("Restored previous voxel world.");
+            }
+        }
+        else if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = {};
+            Panel->m_HasLastGeneratedSnapshot = false;
+            Panel->SetStatus("Removed generated voxel world.");
+        }
+    }
+};
+
+struct VoxelWorldPanel::ClearVoxelCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    VoxelWorldPanel* Panel = nullptr;
+    ECS::EntityHandle TargetRoot{};
+    Components::Transform RootTransform{};
+    VoxelWorldSettings SavedSettings{};
+    VoxelSceneOverrides SavedOverrides{};
+    bool CanRegenerate = false;
+
+    const char* GetName() const override { return "Clear Voxel World"; }
+    std::string GetDescription() const override { return "Clear Voxel World"; }
+
+    void Do() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        DestroyVoxelRoot(world, TargetRoot);
+        TargetRoot = {};
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = {};
+            Panel->m_HasLastGeneratedSnapshot = false;
+            Panel->SetStatus("Cleared generated voxel world from scene.");
+        }
+    }
+
+    void Undo() override
+    {
+        if (!CanRegenerate)
+            return;
+        const VoxelSceneSpawnReport report = ExecuteVoxelSpawn(SavedSettings, SavedOverrides, RootTransform);
+        TargetRoot = report.RootEntity;
+        if (Alive.lock() && Panel)
+        {
+            Panel->m_LastGeneratedRoot = TargetRoot;
+            Panel->m_LastGeneratedSettings = SavedSettings;
+            Panel->m_LastGeneratedOverrides = SavedOverrides;
+            Panel->m_HasLastGeneratedSnapshot = TargetRoot.IsValid();
+            Panel->SetStatus("Restored cleared voxel world.");
+        }
+    }
+};
+
 VoxelWorldPanel::VoxelWorldPanel()
     : AssetBoundDockPanel("Voxel World", kAssetSourceAlias, kLayoutAssetPath, kStyleAssetPath),
       m_Settings(std::make_shared<VoxelWorldSettings>()),
       m_Alive(std::make_shared<bool>(true))
 {
     m_Settings->Sanitize();
+    m_Overrides.Sanitize();
     RebuildChunkState();
 }
 
@@ -131,12 +264,17 @@ void VoxelWorldPanel::OnLayoutBound()
     MountScrollContent(FindById<ScrollView>("VoxelScroll"_sid).Get(),
                        FindById<UIElement>("VoxelFields"_sid).Get());
 
+    if (auto* generateButton = FindById<Button>("VoxelGenerateButton"_sid).Get())
+        generateButton->SetOnClick([this](UIEvent&) { GenerateInScene(); });
+
+    if (auto* exportButton = FindById<Button>("VoxelExportButton"_sid).Get())
+        exportButton->SetOnClick([this](UIEvent&) { ExportSparseVolume(); });
+
+    if (auto* clearButton = FindById<Button>("VoxelClearButton"_sid).Get())
+        clearButton->SetOnClick([this](UIEvent&) { ClearGenerated(); });
+
     if (auto* regenButton = FindById<Button>("VoxelRegenerateButton"_sid).Get())
-    {
-        regenButton->SetOnClick([this](UIEvent&) {
-            RebuildChunkState();
-        });
-    }
+        regenButton->SetOnClick([this](UIEvent&) { RebuildChunkState(); });
 
     if (auto* svtButton = FindById<Button>("VoxelRebuildSvtButton"_sid).Get())
     {
@@ -159,6 +297,8 @@ void VoxelWorldPanel::OnLayoutBound()
         resetButton->SetOnClick([this](UIEvent&) {
             VoxelWorldSettings defaults;
             defaults.Sanitize();
+            m_Overrides = {};
+            m_Overrides.Sanitize();
             ApplyImmediateEdit("Reset Voxel World Defaults", defaults, true);
             PostSafeAction([alive = m_Alive, this] {
                 if (alive && *alive)
@@ -173,6 +313,91 @@ void VoxelWorldPanel::OnLayoutBound()
 void VoxelWorldPanel::OnLayoutReconciled()
 {
     OnLayoutBound();
+}
+
+void VoxelWorldPanel::SetStatus(const std::string& message)
+{
+    if (auto* statusLabel = FindById<Label>("VoxelSceneStatus"_sid).Get())
+        statusLabel->SetText(message);
+}
+
+void VoxelWorldPanel::GenerateInScene()
+{
+    m_Settings->Sanitize();
+    m_Overrides.Sanitize();
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+    {
+        SetStatus("No active scene world available.");
+        return;
+    }
+
+    Components::Transform rootTransform{};
+    ECS::EntityHandle oldRoot{};
+    bool hadOld = false;
+    if (m_Overrides.ReplacePrevious && m_LastGeneratedRoot.IsValid() && world->IsValid(m_LastGeneratedRoot))
+    {
+        if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastGeneratedRoot))
+            rootTransform = *existingXf;
+        oldRoot = m_LastGeneratedRoot;
+        hadOld = m_HasLastGeneratedSnapshot;
+    }
+
+    auto cmd = std::make_unique<GenerateVoxelCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->OldRoot = oldRoot;
+    cmd->RootTransform = rootTransform;
+    cmd->OldSettings = m_LastGeneratedSettings;
+    cmd->OldOverrides = m_LastGeneratedOverrides;
+    cmd->HadOld = hadOld;
+    cmd->NewSettings = *m_Settings;
+    cmd->NewOverrides = m_Overrides;
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
+}
+
+void VoxelWorldPanel::ExportSparseVolume()
+{
+    auto& am = EngineCore::GetInstance().GetAssetManager();
+    const std::filesystem::path outDir = am.GetAssetRoot() / "Generated" / "VoxelWorld";
+    const auto registerAssets = [](const std::vector<std::filesystem::path>& files) {
+        Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
+    };
+    const std::filesystem::path written = ExportSparseVolumeAsset(
+        m_ActiveChunk, m_Settings->BiomeSeed, outDir, registerAssets);
+    if (written.empty())
+        SetStatus("Failed to export .lsv8 sparse volume.");
+    else
+        SetStatus("Exported sparse volume: " + written.filename().string());
+}
+
+void VoxelWorldPanel::ClearGenerated()
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world || !m_LastGeneratedRoot.IsValid() || !world->IsValid(m_LastGeneratedRoot))
+    {
+        SetStatus("No generated voxel world to clear.");
+        return;
+    }
+
+    auto cmd = std::make_unique<ClearVoxelCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->TargetRoot = m_LastGeneratedRoot;
+    if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastGeneratedRoot))
+        cmd->RootTransform = *existingXf;
+    cmd->SavedSettings = m_LastGeneratedSettings;
+    cmd->SavedOverrides = m_LastGeneratedOverrides;
+    cmd->CanRegenerate = m_HasLastGeneratedSnapshot;
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
 }
 
 void VoxelWorldPanel::BeginEdit(const std::string& label)
@@ -340,6 +565,66 @@ void VoxelWorldPanel::RefreshMetricsUi()
     }
 }
 
+void VoxelWorldPanel::BuildSceneSection(UIElement& fields)
+{
+    UIElement& body = AddSection(fields, "Scene Generation & Replacements");
+    AddHintLine(body, "Leave override slots empty to use generated PBR materials. Assign any Material or Model/Prefab to replace voxel layers or scatter props.");
+
+    if (UIElement* row = InspectorUI::AddRow(&body))
+    {
+        InspectorUI::AddLabel(row, "Replace Previous", "Replace the last generated voxel world root instead of spawning another copy.");
+        if (Toggle* toggle = InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_Overrides.ReplacePrevious))
+            toggle->SetOnValueChanged([this](bool enabled) { m_Overrides.ReplacePrevious = enabled; });
+    }
+
+    if (UIElement* row = InspectorUI::AddRow(&body))
+    {
+        InspectorUI::AddLabel(row, "Export .lsv8 Volume", "Write a sparse 8x8x8 .lsv8 volume asset alongside generated meshes.");
+        if (Toggle* toggle = InspectorUI::AddToggle(InspectorUI::AddFieldContainer(row), m_Overrides.ExportSparseVolume))
+            toggle->SetOnValueChanged([this](bool enabled) { m_Overrides.ExportSparseVolume = enabled; });
+    }
+
+    auto scaleRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Voxel Scale", m_Overrides.VoxelScale, 0.25f, 4.0f,
+        [this](float v) { m_Overrides.VoxelScale = v; },
+        [this](float v) { m_Overrides.VoxelScale = v; m_Overrides.Sanitize(); },
+        "World-space size of one voxel cell in meters.");
+    InspectorDrag::SetupLabelDragSlider(scaleRow.Label, scaleRow.Slider, nullptr, nullptr, m_Overrides.VoxelScale);
+
+    auto propCountRow = InspectorDrag::AddFloatSliderRow(
+        &body, "Prop Scatter Count", static_cast<float>(m_Overrides.ScatterPropCount), 0.0f, 64.0f,
+        [this](float v) { m_Overrides.ScatterPropCount = static_cast<int>(v + 0.5f); },
+        [this](float v) { m_Overrides.ScatterPropCount = static_cast<int>(v + 0.5f); m_Overrides.Sanitize(); },
+        "Maximum number of surface prop instances scattered across exposed turf or snow tops.");
+    InspectorDrag::SetupLabelDragSlider(propCountRow.Label, propCountRow.Slider, nullptr, nullptr,
+                                        static_cast<float>(m_Overrides.ScatterPropCount));
+
+    AssetRegistry* registry = &EngineCore::GetInstance().GetAssetManager().GetRegistry();
+    const std::vector<AssetType> materialTypes = {AssetType::Material};
+    const std::vector<AssetType> objectTypes = {AssetType::Model, AssetType::Prefab};
+
+    InspectorUI::AddAssetFieldRow(&body, "Turf Material", m_Overrides.TurfMaterialAsset,
+                                  materialTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.TurfMaterialAsset = g; },
+                                  nullptr, "Optional Material override for turf, soil, sand, and remeshed surfaces.");
+    InspectorUI::AddAssetFieldRow(&body, "Stone Material", m_Overrides.StoneMaterialAsset,
+                                  materialTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.StoneMaterialAsset = g; },
+                                  nullptr, "Optional Material override for stone voxels.");
+    InspectorUI::AddAssetFieldRow(&body, "Snow Material", m_Overrides.SnowMaterialAsset,
+                                  materialTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.SnowMaterialAsset = g; },
+                                  nullptr, "Optional Material override for snow voxels.");
+    InspectorUI::AddAssetFieldRow(&body, "Emissive Material", m_Overrides.EmissiveMaterialAsset,
+                                  materialTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.EmissiveMaterialAsset = g; },
+                                  nullptr, "Optional Material override for emissive voxels.");
+    InspectorUI::AddAssetFieldRow(&body, "Surface Prop", m_Overrides.SurfacePropAsset,
+                                  objectTypes, registry,
+                                  [this](const GUID& g) { m_Overrides.SurfacePropAsset = g; },
+                                  nullptr, "Optional Model or Prefab scattered on exposed voxel surface tops.");
+}
+
 void VoxelWorldPanel::RebuildControls()
 {
     auto* fields = FindById<UIElement>("VoxelFields"_sid).Get();
@@ -348,6 +633,8 @@ void VoxelWorldPanel::RebuildControls()
 
     InspectorDrag::FinalizeAndClearLabelDragState();
     fields->RemoveAllChildren();
+
+    BuildSceneSection(*fields);
 
     UIElement& worldBody = AddSection(*fields, "World Streaming");
     AddHintLine(worldBody, "Deterministic seeded terrain chunks managed by a camera-centered LRU streamer with unload hysteresis.");
@@ -396,7 +683,7 @@ void VoxelWorldPanel::RebuildControls()
     };
     auto radiusRow = InspectorDrag::AddFloatSliderRow(
         &worldBody, "Load Radius", static_cast<float>(m_Settings->LoadRadius), 1.0f, 4.0f,
-        onRadiusPreview, onRadiusCommit, "Chebyshev chunk load radius around the origin camera.");
+        onRadiusPreview, onRadiusCommit, "Chebyshev chunk load radius around the origin camera (scene export clamps at 2).");
     InspectorDrag::SetupLabelDragSlider(radiusRow.Label, radiusRow.Slider, nullptr, nullptr,
                                         static_cast<float>(m_Settings->LoadRadius));
 

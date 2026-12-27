@@ -4,7 +4,9 @@
 #include "VoxelChunk.h"
 #include "VoxelLighting.h"
 #include "VoxelRemesh.h"
+#include "VoxelWorldSceneBuilder.h"
 
+#include "ECS/ECS.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "UI/AssetBoundDockPanel.h"
 #include "UndoRedo/UndoRedoService.h"
@@ -21,17 +23,6 @@ class UIElement;
 
 namespace GameEngine::VoxelWorld
 {
-
-struct VoxelWorldSettings
-{
-    std::int32_t BiomeSeed = 1337;
-    std::int32_t LoadRadius = 2;
-    RemeshMode ActiveRemeshMode = RemeshMode::DualContouringQef;
-    bool EnableLighting = true;
-
-    bool operator==(const VoxelWorldSettings&) const = default;
-    void Sanitize();
-};
 
 struct VoxelWorldTelemetry
 {
@@ -66,23 +57,32 @@ public:
     void SetUndoRedoService(Editor::UndoRedoService* undo) override { m_Undo = undo; }
 
     const VoxelWorldSettings& GetSettings() const noexcept { return *m_Settings; }
+    const VoxelSceneOverrides& GetOverrides() const noexcept { return m_Overrides; }
     const VoxelWorldTelemetry& GetTelemetry() const noexcept { return m_Telemetry; }
 
 private:
     struct SettingsSnapshotState;
+    struct GenerateVoxelCommand;
+    struct ClearVoxelCommand;
 
     void OnLayoutBound() override;
     void OnLayoutReconciled() override;
     void RebuildControls();
+    void BuildSceneSection(UIElement& fields);
     void RebuildChunkState();
     void RebuildSvt();
     void CastTestRays();
     void RefreshMetricsUi();
+    void SetStatus(const std::string& message);
+    void GenerateInScene();
+    void ExportSparseVolume();
+    void ClearGenerated();
     void BeginEdit(const std::string& label);
     void CommitEdit();
     void ApplyImmediateEdit(const std::string& label, const VoxelWorldSettings& nextSettings, bool regenerateChunk);
 
     std::shared_ptr<VoxelWorldSettings> m_Settings;
+    VoxelSceneOverrides m_Overrides;
     std::shared_ptr<bool> m_Alive;
     ChunkStreamer m_Streamer;
     VoxelChunk m_ActiveChunk;
@@ -90,6 +90,10 @@ private:
     VoxelLightVolume m_LightVolume;
     SparseVolume8 m_SparseVolume;
     VoxelWorldTelemetry m_Telemetry;
+    ECS::EntityHandle m_LastGeneratedRoot{};
+    VoxelWorldSettings m_LastGeneratedSettings{};
+    VoxelSceneOverrides m_LastGeneratedOverrides{};
+    bool m_HasLastGeneratedSnapshot = false;
     Editor::UndoRedoService* m_Undo = nullptr;
     Editor::UndoRedoService::InteractiveEdit m_ActiveEdit;
 };

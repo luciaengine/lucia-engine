@@ -22,7 +22,8 @@ if(BUILD_EDITOR)
         "${CMAKE_CURRENT_SOURCE_DIR}/Native/VoxelChunk.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/Native/SparseVoxelTree.cpp"
         "${CMAKE_CURRENT_SOURCE_DIR}/Native/VoxelLighting.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/Native/VoxelRemesh.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/Native/VoxelRemesh.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Native/VoxelWorldSceneBuilder.cpp")
 endif()
 
 if(BUILD_TESTING)
@@ -32,7 +33,8 @@ if(BUILD_TESTING)
         Native/VoxelChunk.cpp
         Native/SparseVoxelTree.cpp
         Native/VoxelLighting.cpp
-        Native/VoxelRemesh.cpp)
+        Native/VoxelRemesh.cpp
+        Native/VoxelWorldSceneBuilder.cpp)
     set_target_properties(VoxelWorldTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")
