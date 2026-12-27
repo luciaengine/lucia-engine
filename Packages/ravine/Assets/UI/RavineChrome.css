@@ -1,0 +1,15 @@
+/* Editor-chrome classes contributed by the ravine package. */
+
+.ravine-inspector-icon {
+    background-image: url("ravine:Icons/ravine-gorge.svg");
+}
+
+.entity-icon.hierarchy-entity-ravine {
+    background-image: url("ravine:Icons/ravine-gorge.svg");
+}
+
+.ravine-transport-row {
+    gap: 6px;
+    padding: 2px 0 6px 0;
+    align-items: center;
+}

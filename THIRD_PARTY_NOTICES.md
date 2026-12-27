@@ -356,6 +356,17 @@ modules (`settings.ts`, `waves.ts`, `camera.ts`, `pace.ts`, `gpu.ts`, `rock.ts`,
 for the verbatim license notice and [`Packages/intertidal/UPSTREAM.md`](Packages/intertidal/UPSTREAM.md)
 for sync instructions.
 
+## Ravine (`diffusionstudio/procedural-webgpu-vegitation`)
+
+The `ravine` package vendors the Rust procedural geology, rainforest flora, shallow-water, and 3D
+plunge-pool aeration simulation and all 41 WGSL shaders from
+[diffusionstudio/procedural-webgpu-vegitation](https://github.com/diffusionstudio/procedural-webgpu-vegitation)
+(commit `0aa45e9ddb3008472da2518be7f75d680aa9022c`) under the MIT License
+(`Copyright (c) 2026 DIffusion Studio Inc.`). See
+[`Packages/ravine/Licenses/Ravine-MIT.txt`](Packages/ravine/Licenses/Ravine-MIT.txt) for the
+verbatim license notice and [`Packages/ravine/UPSTREAM.md`](Packages/ravine/UPSTREAM.md) for sync
+and native adaptation notes.
+
 ## Compositor
 
 Lucia Engine's macOS creative workspace optionally builds and bundles

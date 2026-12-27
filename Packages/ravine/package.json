@@ -1,0 +1,41 @@
+{
+  "name": "ravine",
+  "version": "0.1.0",
+  "displayName": "Ravine Procedural Gorge",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "upstreams": [
+    {
+      "name": "Ravine",
+      "url": "https://github.com/diffusionstudio/procedural-webgpu-vegitation.git",
+      "ref": "main",
+      "commit": "0aa45e9ddb3008472da2518be7f75d680aa9022c",
+      "track": "ref"
+    }
+  ],
+  "description": "Standalone real-time procedural rainforest gorge, fractured limestone cliffs, animated waterfall with shallow-water simulation, 3D plunge-pool bubble aeration, volumetric canopy mist, and underwater lens optics. Compiles the MIT-licensed Rust + wgpu 30 + 41 WGSL shader pipeline natively via ravine-ffi.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "Ravine",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "Ravine.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    },
+    {
+      "name": "Ravine.Script",
+      "kind": "Runtime",
+      "lang": "CSharp",
+      "root": "Runtime/"
+    }
+  ]
+}

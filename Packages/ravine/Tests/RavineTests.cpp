@@ -1,0 +1,305 @@
+#include "RavineCamera.h"
+#include "RavineComponent.h"
+#include "RavineSceneSchema.h"
+#include "RavineSession.h"
+
+#include "ECS/Component/ComponentRegistry.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
+#include "Scene/SceneSchemaRegistry.h"
+
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace
+{
+
+float HalfToFloat(std::uint16_t h) noexcept
+{
+    const std::uint32_t sign = (static_cast<std::uint32_t>(h & 0x8000u)) << 16u;
+    const std::uint32_t exp = (h >> 10u) & 0x1Fu;
+    const std::uint32_t mant = h & 0x03FFu;
+    std::uint32_t bits = 0u;
+    if (exp == 0u)
+    {
+        if (mant == 0u)
+            bits = sign;
+        else
+        {
+            std::uint32_t m = mant;
+            std::uint32_t e = 113u;
+            while ((m & 0x0400u) == 0u)
+            {
+                m <<= 1u;
+                --e;
+            }
+            m &= 0x03FFu;
+            bits = sign | (e << 23u) | (m << 13u);
+        }
+    }
+    else if (exp == 31u)
+    {
+        bits = sign | 0x7F800000u | (mant << 13u);
+    }
+    else
+    {
+        bits = sign | ((exp + 112u) << 23u) | (mant << 13u);
+    }
+    float out = 0.0f;
+    std::memcpy(&out, &bits, sizeof(out));
+    return out;
+}
+
+void WritePpmRgba8(const std::filesystem::path& path,
+                   const std::vector<std::uint8_t>& rgba,
+                   std::uint32_t width,
+                   std::uint32_t height)
+{
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream f(path, std::ios::binary);
+    ASSERT_TRUE(f.is_open()) << "Failed to open " << path;
+    f << "P6\n" << width << " " << height << "\n255\n";
+    for (std::size_t i = 0; i < static_cast<std::size_t>(width) * height; ++i)
+    {
+        const char rgb[3] = {
+            static_cast<char>(rgba[i * 4u + 0u]),
+            static_cast<char>(rgba[i * 4u + 1u]),
+            static_cast<char>(rgba[i * 4u + 2u]),
+        };
+        f.write(rgb, 3);
+    }
+}
+
+void WritePpmHdrPreview(const std::filesystem::path& path,
+                        const std::vector<std::uint8_t>& hdrRgba16f,
+                        std::uint32_t width,
+                        std::uint32_t height)
+{
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream f(path, std::ios::binary);
+    ASSERT_TRUE(f.is_open()) << "Failed to open " << path;
+    f << "P6\n" << width << " " << height << "\n255\n";
+    const auto* halfs = reinterpret_cast<const std::uint16_t*>(hdrRgba16f.data());
+    auto toByte = [](float linear) -> char {
+        const float x = std::max(0.0f, linear);
+        const float tm = x / (1.0f + x);
+        const float srgb = std::pow(std::clamp(tm, 0.0f, 1.0f), 1.0f / 2.2f);
+        return static_cast<char>(std::lround(srgb * 255.0f));
+    };
+    for (std::size_t i = 0; i < static_cast<std::size_t>(width) * height; ++i)
+    {
+        const char rgb[3] = {
+            toByte(HalfToFloat(halfs[i * 4u + 0u])),
+            toByte(HalfToFloat(halfs[i * 4u + 1u])),
+            toByte(HalfToFloat(halfs[i * 4u + 2u])),
+        };
+        f.write(rgb, 3);
+    }
+}
+
+TEST(RavineTests, ComponentDefaultsAndSchemaRoundTrip)
+{
+    GameEngine::Ravine::RegisterRavineSceneSchemas();
+
+    const auto* schema = GameEngine::Scene::SceneSchemaRegistry::Find("RavineGorge");
+    ASSERT_NE(schema, nullptr);
+
+    GameEngine::ECS::World srcWorld;
+    const auto srcEntity = srcWorld.CreateEntity();
+    GameEngine::Components::RavineGorge src{};
+    src.Enabled = true;
+    src.RenderInSceneView = false;
+    src.Paused = true;
+    src.IncludeSky = false;
+    src.UpstreamFilmicLook = true;
+    src.ResolutionScale = 0.5f;
+    src.PlaybackSpeed = 1.75f;
+    src.ExposureScale = 1.35f;
+    srcWorld.AddComponentImmediate(srcEntity, src);
+
+    std::vector<std::string> lines;
+    const GameEngine::Scene::SceneWriteContext writeCtx = GameEngine::Scene::SceneWriteContext::WithoutWorld();
+    schema->Serialize(srcWorld, srcEntity, writeCtx, lines);
+    ASSERT_FALSE(lines.empty());
+
+    GameEngine::ECS::World dstWorld;
+    const auto dstEntity = dstWorld.CreateEntity();
+    GameEngine::Scene::SceneReadContext readCtx{};
+    for (const std::string& line : lines)
+    {
+        const std::size_t eq = line.find(" = ");
+        ASSERT_NE(eq, std::string::npos);
+        const std::string prop = line.substr(strlen("RavineGorge."), eq - strlen("RavineGorge."));
+        const std::string val = line.substr(eq + 3u);
+        std::string err;
+        ASSERT_TRUE(schema->ApplyProperty(dstWorld, dstEntity, readCtx, prop, val, &err)) << err;
+    }
+
+    const auto* dst = dstWorld.GetComponent<GameEngine::Components::RavineGorge>(dstEntity);
+    ASSERT_NE(dst, nullptr);
+    EXPECT_EQ(dst->Enabled, src.Enabled);
+    EXPECT_EQ(dst->RenderInSceneView, src.RenderInSceneView);
+    EXPECT_EQ(dst->Paused, src.Paused);
+    EXPECT_EQ(dst->IncludeSky, src.IncludeSky);
+    EXPECT_EQ(dst->UpstreamFilmicLook, src.UpstreamFilmicLook);
+    EXPECT_NEAR(dst->ResolutionScale, src.ResolutionScale, 1e-4f);
+    EXPECT_NEAR(dst->PlaybackSpeed, src.PlaybackSpeed, 1e-4f);
+    EXPECT_NEAR(dst->ExposureScale, src.ExposureScale, 1e-4f);
+}
+
+TEST(RavineTests, CameraMappingAndAxisParity)
+{
+    GameEngine::Ravine::RavineCameraMapping m{};
+    const GameEngine::Mathematics::Vector3 eyeW{0.0f, 1.631f, 0.0f};
+    const GameEngine::Mathematics::Vector3 fwdW{0.0f, 0.0f, 1.0f};
+    const GameEngine::Mathematics::Vector3 rightW{1.0f, 0.0f, 0.0f};
+    const GameEngine::Mathematics::Vector3 upW{0.0f, 1.0f, 0.0f};
+
+    constexpr float kFovY = 1.04719755f; // 60 deg
+    const float tanHalfY = std::tan(kFovY * 0.5f);
+    const float tanHalfX = tanHalfY * (16.0f / 9.0f);
+
+    ASSERT_TRUE(GameEngine::Ravine::MapLuciaCameraToRavine(
+        eyeW, eyeW, fwdW, rightW, upW,
+        1.0f / tanHalfX, 1.0f / tanHalfY,
+        {0.0f, 0.0f, 0.0f},
+        GameEngine::Mathematics::Quaternion::Identity(),
+        {1.0f, 1.0f, 1.0f},
+        m));
+
+    EXPECT_NEAR(m.EyeRavine.x, 0.0f, 1e-4f);
+    EXPECT_NEAR(m.EyeRavine.y, 1.631f, 1e-4f);
+    EXPECT_NEAR(m.EyeRavine.z, 0.0f, 1e-4f);
+    EXPECT_NEAR(m.ForwardRavine.x, 0.0f, 1e-4f);
+    EXPECT_NEAR(m.ForwardRavine.y, 0.0f, 1e-4f);
+    EXPECT_NEAR(m.ForwardRavine.z, -1.0f, 1e-4f);
+    EXPECT_NEAR(m.UpRavine.y, 1.0f, 1e-4f);
+    EXPECT_NEAR(m.FovYRad, kFovY, 1e-4f);
+    EXPECT_NEAR(m.Aspect, 16.0f / 9.0f, 1e-4f);
+    EXPECT_NEAR(m.UniformScale, 1.0f, 1e-4f);
+
+    // Offset and scaled entity test: Lucia (0, 0, 10) with entity at (0, 0, 2) scale 2 -> local (0, 0, 4) -> Ravine (0, 0, -4).
+    ASSERT_TRUE(GameEngine::Ravine::MapLuciaCameraToRavine(
+        {0.0f, 2.0f, 10.0f}, {0.0f, 2.0f, 10.0f}, fwdW, rightW, upW,
+        1.0f / tanHalfX, 1.0f / tanHalfY,
+        {0.0f, 0.0f, 2.0f},
+        GameEngine::Mathematics::Quaternion::Identity(),
+        {2.0f, 2.0f, 2.0f},
+        m));
+    EXPECT_NEAR(m.EyeRavine.x, 0.0f, 1e-4f);
+    EXPECT_NEAR(m.EyeRavine.y, 1.0f, 1e-4f);
+    EXPECT_NEAR(m.EyeRavine.z, -4.0f, 1e-4f);
+    EXPECT_NEAR(m.UniformScale, 2.0f, 1e-4f);
+}
+
+TEST(RavineTests, NativeRenderGorgeAndUnderwater)
+{
+#if !(defined(GE_RAVINE_HAS_RUST) && GE_RAVINE_HAS_RUST)
+    GTEST_SKIP() << "Built without Rust ravine-ffi backend.";
+#else
+    auto session = std::make_shared<GameEngine::Ravine::RavineSession>();
+    std::string err;
+    constexpr std::uint32_t kWidth = 960u;
+    constexpr std::uint32_t kHeight = 540u;
+    ASSERT_TRUE(session->InitializeSync(kWidth, kHeight, &err)) << err;
+
+    const float bedAtOrigin = session->SampleBedHeight(0.0f, -12.0f);
+    EXPECT_TRUE(std::isfinite(bedAtOrigin));
+
+    std::vector<std::uint8_t> hdr;
+    std::vector<std::uint8_t> depth;
+    std::vector<std::uint8_t> preview;
+
+    GameEngine::Ravine::RavineRenderRequest gorgeReq{};
+    gorgeReq.ViewKey = 1u;
+    gorgeReq.Eye = {0.0f, 1.631f, 0.0f};
+    gorgeReq.Forward = {0.0f, std::sin(0.101f), -std::cos(0.101f)};
+    gorgeReq.Up = {0.0f, 1.0f, 0.0f};
+    gorgeReq.FovYRad = 1.04719755f;
+    gorgeReq.DtSeconds = 1.0f / 60.0f;
+    gorgeReq.Width = kWidth;
+    gorgeReq.Height = kHeight;
+    gorgeReq.IncludeSky = true;
+    gorgeReq.UpstreamFilmic = false;
+    gorgeReq.ExposureScale = 1.0f;
+
+    // Warm up water/TAA/exposure meter across several frames.
+    for (int i = 0; i < 6; ++i)
+    {
+        ASSERT_TRUE(session->RenderHdrAndDepth(gorgeReq, hdr, depth, i == 5 ? &preview : nullptr));
+    }
+
+    ASSERT_EQ(hdr.size(), static_cast<std::size_t>(kWidth) * kHeight * 8u);
+    ASSERT_EQ(depth.size(), static_cast<std::size_t>(kWidth) * kHeight * 4u);
+    ASSERT_EQ(preview.size(), static_cast<std::size_t>(kWidth) * kHeight * 4u);
+
+    const auto* halfs = reinterpret_cast<const std::uint16_t*>(hdr.data());
+    const auto* depths = reinterpret_cast<const float*>(depth.data());
+    double lumSum = 0.0;
+    std::size_t finiteDepthCount = 0u;
+    for (std::size_t i = 0; i < static_cast<std::size_t>(kWidth) * kHeight; ++i)
+    {
+        const float r = HalfToFloat(halfs[i * 4u + 0u]);
+        const float g = HalfToFloat(halfs[i * 4u + 1u]);
+        const float b = HalfToFloat(halfs[i * 4u + 2u]);
+        const float a = HalfToFloat(halfs[i * 4u + 3u]);
+        ASSERT_TRUE(std::isfinite(r) && std::isfinite(g) && std::isfinite(b) && std::isfinite(a));
+        lumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        if (std::isfinite(depths[i]) && depths[i] > 0.03f && depths[i] <= 200.0f)
+            ++finiteDepthCount;
+    }
+    EXPECT_GT(lumSum / static_cast<double>(kWidth * kHeight), 0.01);
+    EXPECT_GT(finiteDepthCount, static_cast<std::size_t>(kWidth * kHeight) * 9u / 10u);
+
+#if defined(__APPLE__)
+    GameEngine::Ravine::RavineNativeTexturePair nativePair{};
+    ASSERT_TRUE(session->RenderGpuOnly(gorgeReq, nativePair));
+    EXPECT_NE(nativePair.Device, nullptr);
+    EXPECT_NE(nativePair.Queue, nullptr);
+    EXPECT_NE(nativePair.HdrTexture, nullptr);
+    EXPECT_NE(nativePair.DepthTexture, nullptr);
+    EXPECT_EQ(nativePair.Width, kWidth);
+    EXPECT_EQ(nativePair.Height, kHeight);
+    session->WaitIdle();
+#endif
+
+    const char* dumpDirEnv = std::getenv("GE_RAVINE_DUMP_DIR");
+    if (dumpDirEnv && dumpDirEnv[0] != '\0')
+    {
+        const std::filesystem::path dumpDir(dumpDirEnv);
+        WritePpmRgba8(dumpDir / "gorge_upstream_filmic.ppm", preview, kWidth, kHeight);
+        WritePpmHdrPreview(dumpDir / "gorge_scene_hdr.ppm", hdr, kWidth, kHeight);
+    }
+
+    // Underwater plunge-pool pose looking toward waterfall bubbles.
+    GameEngine::Ravine::RavineRenderRequest uwReq = gorgeReq;
+    uwReq.Eye = {-1.2f, -0.6f, -20.5f};
+    uwReq.Forward = {-0.15f, 0.22f, -0.96f};
+    uwReq.Up = {0.0f, 1.0f, 0.0f};
+    session->ResetTemporal(0.0f);
+    for (int i = 0; i < 6; ++i)
+    {
+        ASSERT_TRUE(session->RenderHdrAndDepth(uwReq, hdr, depth, i == 5 ? &preview : nullptr));
+    }
+    if (dumpDirEnv && dumpDirEnv[0] != '\0')
+    {
+        const std::filesystem::path dumpDir(dumpDirEnv);
+        WritePpmRgba8(dumpDir / "underwater_upstream_filmic.ppm", preview, kWidth, kHeight);
+        WritePpmHdrPreview(dumpDir / "underwater_scene_hdr.ppm", hdr, kWidth, kHeight);
+    }
+
+    session->Shutdown();
+#endif
+}
+
+} // namespace

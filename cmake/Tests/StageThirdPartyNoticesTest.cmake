@@ -81,6 +81,7 @@ expect_copy("${SOURCE}/Packages/procthreetree/Licenses/Matsynth-NOTICE.txt"
 expect_copy("${SOURCE}/Licenses/AllWeatherJS.txt" "${_out}/AllWeatherJS/LICENSE.txt")
 expect_copy("${SOURCE}/Licenses/WaterShaderLab-MIT.txt" "${_out}/WaterShaderLab/LICENSE.txt")
 expect_copy("${SOURCE}/Packages/intertidal/Licenses/Intertidal-MIT.txt" "${_out}/Intertidal/LICENSE.txt")
+expect_copy("${SOURCE}/Packages/ravine/Licenses/Ravine-MIT.txt" "${_out}/Ravine/LICENSE.txt")
 expect_copy("${SOURCE}/Licenses/SierraWater-MIT.txt" "${_out}/SierraWater/LICENSE.txt")
 expect_copy("${SOURCE}/Licenses/Editroom.txt" "${_out}/Editroom/LICENSE.txt")
 expect_copy("${SOURCE}/Packages/editroom/Preview/Screenshot-LICENSE.txt" "${_out}/Editroom/Screenshot-LICENSE.txt")
