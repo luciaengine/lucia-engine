@@ -12,9 +12,8 @@ namespace GameEngine
 // are accepted for RANGES (missing parts read as 0 and widen the range),
 // while a package's own version must be a full three-part semver.
 //
-// Ordering: numeric on major/minor/patch; a version WITH a prerelease tag
-// sorts below the same numerals without one; prerelease tags compare
-// lexicographically (P0 simplification of semver's dot-segment rules).
+// A release sorts above its prereleases. Compare prerelease identifiers
+// in order, with numeric identifiers below nonnumeric ones.
 struct PackageVersion
 {
     int Major = 0;

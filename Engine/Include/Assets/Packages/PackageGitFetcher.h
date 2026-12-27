@@ -49,12 +49,14 @@ bool AcquireGitPackage(const std::string& gitExe,
 // tags resolve to the commit, matching what a fetch of the ref lands on). A
 // 40-hex `ref` IS the pin — returned as-is without touching the network. The
 // Package Manager's read-only "check for updates" compares this against the
-// locked commit; nothing is written.
+// locked commit; nothing is written. Short names prefer tags over branches
+// as in git fetch. Use refs/heads/ or refs/tags/ to select one explicitly.
 bool QueryGitRemoteRefCommit(const std::string& gitExe,
                              const std::string& url,
                              const std::string& ref,
                              std::string& outCommit,
-                             std::string& outError);
+                             std::string& outError,
+                             bool* outIsTag = nullptr);
 
 struct GitRemoteTagInfo
 {

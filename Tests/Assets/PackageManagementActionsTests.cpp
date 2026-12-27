@@ -651,6 +651,87 @@ void PushTag(const LocalGitRepo& repo, const std::string& tag, bool annotated = 
 
 } // namespace
 
+TEST(PackageUpstreamVersion, ComparesPrereleaseIdentifiersInOrder)
+{
+    const char* versions[] = {"1.0.0-rc", "1.0.0-rc.2", "1.0.0-rc.10",
+                              "1.0.0-rc.99999999999999999999", "1.0.0-rc.100000000000000000000",
+                              "1.0.0-rc.1a", "1.0.0-rc.a", "1.0.0"};
+    PackageVersion previous;
+    for (const char* text : versions)
+    {
+        PackageVersion current;
+        ASSERT_TRUE(PackageVersion::TryParse(text, current)) << text;
+        EXPECT_LT(previous.Compare(current), 0) << text;
+        EXPECT_GT(current.Compare(previous), 0) << text;
+        EXPECT_EQ(current.Compare(current), 0) << text;
+        previous = current;
+    }
+}
+
+TEST(PackageUpstreamCheckOffline, OrdersNumericPrereleaseIdentifiers)
+{
+    std::string gitExe;
+    std::string error;
+    if (!TryFindGitExecutable(gitExe, error))
+        GTEST_SKIP() << error;
+
+    const fs::path root = TestUtils::MakeUniqueTempDirectory("pkg_prerelease");
+    const LocalGitRepo repo = CreateLocalGitRepo(root, "sample");
+    PushTag(repo, "v1.0.0-rc.2");
+    const std::string next = PushNewCommit(repo, "next\n");
+    PushTag(repo, "v1.0.0-rc.10", true);
+
+    PackageUpstreamCheckResult result;
+    ASSERT_TRUE(CheckGitRemoteRefForUpdates("sample", repo.Url, "v1.0.0-rc.2", repo.FirstCommit, result, error))
+        << error;
+    ASSERT_EQ(result.Upstreams.size(), 1u);
+    EXPECT_EQ(result.State, PackageUpstreamState::UpdateAvailable);
+    EXPECT_EQ(result.Upstreams[0].LatestRef, "v1.0.0-rc.10");
+    EXPECT_EQ(result.Upstreams[0].RemoteCommit, next);
+
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
+TEST(PackageUpstreamCheckOffline, ResolvesExactRefsAndPeelsOnlyTheSelectedTag)
+{
+    std::string gitExe;
+    std::string error;
+    if (!TryFindGitExecutable(gitExe, error))
+        GTEST_SKIP() << error;
+
+    const fs::path root = TestUtils::MakeUniqueTempDirectory("pkg_exact_refs");
+    const LocalGitRepo repo = CreateLocalGitRepo(root, "sample");
+    PushTag(repo, "nested/main", true);
+    PushTag(repo, "nested/missing");
+    const std::string next = PushNewCommit(repo, "next\n");
+    std::string commit;
+    ASSERT_TRUE(QueryGitRemoteRefCommit(gitExe, repo.Url, "main", commit, error)) << error;
+    EXPECT_EQ(commit, next);
+    EXPECT_FALSE(QueryGitRemoteRefCommit(gitExe, repo.Url, "missing", commit, error));
+
+    RunGitOrFail({"-C", repo.WorkDir.string(), "tag", "-a", "main", repo.FirstCommit, "-m", "old"});
+    RunGitOrFail({"-C", repo.WorkDir.string(), "push", "-q", "origin", "refs/tags/main"});
+    ASSERT_TRUE(QueryGitRemoteRefCommit(gitExe, repo.Url, "refs/heads/main", commit, error)) << error;
+    EXPECT_EQ(commit, next);
+    ASSERT_TRUE(QueryGitRemoteRefCommit(gitExe, repo.Url, "refs/tags/main", commit, error)) << error;
+    EXPECT_EQ(commit, repo.FirstCommit);
+    ASSERT_TRUE(QueryGitRemoteRefCommit(gitExe, repo.Url, "main", commit, error)) << error;
+    EXPECT_EQ(commit, repo.FirstCommit);
+
+    RunGitOrFail({"-C", repo.WorkDir.string(), "fetch", "-q", "origin", "main"});
+    EXPECT_EQ(commit, RunGitOrFail({"-C", repo.WorkDir.string(), "rev-parse", "FETCH_HEAD^{commit}"}));
+
+    RunGitOrFail({"-C", repo.WorkDir.string(), "push", "-q", "origin", "HEAD:refs/heads/v1.0.0"});
+    PushTag(repo, "v2.0.0");
+    PackageUpstreamCheckResult result;
+    ASSERT_TRUE(CheckGitRemoteRefForUpdates("sample", repo.Url, "v1.0.0", next, result, error)) << error;
+    EXPECT_EQ(result.State, PackageUpstreamState::UpToDate);
+
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 TEST(PackageUpstreamCheckOffline, DetectsBranchCommitAndSemverTagUpdatesForGitRefs)
 {
     std::string gitExe;

@@ -325,7 +325,8 @@ bool CheckGitRemoteRefForUpdates(const std::string& packageName,
     entry.PinnedCommit = lockedCommit;
 
     std::string remoteCommit;
-    if (!QueryGitRemoteRefCommit(gitExe, url, ref, remoteCommit, outError))
+    bool isTag = false;
+    if (!QueryGitRemoteRefCommit(gitExe, url, ref, remoteCommit, outError, &isTag))
     {
         entry.State = PackageUpstreamState::Error;
         entry.Error = outError;
@@ -337,7 +338,8 @@ bool CheckGitRemoteRefForUpdates(const std::string& packageName,
     entry.RemoteCommit = remoteCommit;
 
     PackageVersion pinnedTagVersion;
-    if (PackageUpstream::TryParseSemverTag(ref, pinnedTagVersion) && pinnedTagVersion.SpecifiedParts == 3)
+    if (isTag && PackageUpstream::TryParseSemverTag(ref, pinnedTagVersion) &&
+        pinnedTagVersion.SpecifiedParts == 3)
     {
         entry.PinnedVersion = pinnedTagVersion.ToString();
         GitRemoteTagInfo latestTag;
