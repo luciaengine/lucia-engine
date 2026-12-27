@@ -37,20 +37,15 @@ void RegisterRainSettingsEffectInspector()
                 {
                     apply(target, value);
                 });
-                if (n)
-                {
-                    Editor::EditorChangeNotifications::ComponentChangedEvent event{};
-                    event.world = w;
-                    event.entity = e;
-                    event.componentType = ECS::GetComponentTypeId<Rain>();
-                    event.kind = Editor::EditorChangeNotifications::ChangeKind::InspectorRebuild;
-                    n->NotifyComponentChanged(event);
-                }
+                RequestInspectorRebuild<Rain>(w, e, n);
             });
         };
         presets("Rain Preset", "Set falling rain, drop scale and ripple speed. Lens and surface beads stay independent.",
-            {{"Apply preset…", ""}, {"Fine Drizzle", "drizzle"}, {"Steady Rain", "steady"},
-             {"Downpour", "heavy"}, {"After Rain", "after"}},
+            {{.value = "", .label = "Apply preset…"},
+             {.value = "drizzle", .label = "Fine Drizzle"},
+             {.value = "steady", .label = "Steady Rain"},
+             {.value = "heavy", .label = "Downpour"},
+             {.value = "after", .label = "After Rain"}},
             [](Rain& target, const std::string& value)
             {
                 const auto set = [&](float intensity, float scale, float offset, float speed)
@@ -66,7 +61,10 @@ void RegisterRainSettingsEffectInspector()
                 if (value == "after") set(0.0f, 1.0f, 0.0f, 0.24f);
             });
         presets("Drop Preset", "Set bead size and sharpness on exposed wet surfaces.",
-            {{"Apply preset…", ""}, {"Fine Mist", "mist"}, {"Round Beads", "beads"}, {"Heavy Drops", "drops"}},
+            {{.value = "", .label = "Apply preset…"},
+             {.value = "mist", .label = "Fine Mist"},
+             {.value = "beads", .label = "Round Beads"},
+             {.value = "drops", .label = "Heavy Drops"}},
             [](Rain& target, const std::string& value)
             {
                 target.SurfaceDropSize = value == "mist" ? 0.55f : value == "beads" ? 1.25f : 2.45f;
