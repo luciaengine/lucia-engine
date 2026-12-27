@@ -8,6 +8,8 @@
 #include "Engine/Rendering/SurfaceBlend.h"
 #include "Engine/Rendering/SurfaceBlendFeature.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
+#include "Types/ParseNumber.h"
 
 #include <nlohmann/json.hpp>
 
@@ -159,15 +161,13 @@ void RegisterSurfaceBlendSettingsCategory(std::function<void()> onProjectRenderS
         SettingsFieldDescriptor::DropdownField dropdown;
         dropdown.OptionsProvider = optionsFn;
         dropdown.Get = [getter]() { return std::to_string(getter(Load().Settings)); };
-        dropdown.Set = [state, setter](const std::string& token) {
-            try
-            {
-                const int val = std::stoi(token);
-                SaveAndApply(*state, [setter, val](auto& s) { setter(s, val); });
-            }
-            catch (...)
-            {
-            }
+        dropdown.Set = [state, setter, optionCount = optionsFn().size()](const std::string& token) {
+            const auto value = ParseUnsigned(token);
+            if (!value || *value >= optionCount)
+                return;
+            SaveAndApply(*state, [setter, selection = static_cast<int>(*value)](auto& settings) {
+                setter(settings, selection);
+            });
         };
         row.Control = std::move(dropdown);
         page.Fields.push_back(std::move(row));
@@ -257,7 +257,7 @@ void RegisterSurfaceBlendSettingsCategory(std::function<void()> onProjectRenderS
     addSlider("Noise Amplitude", "organic noise amplitude breakup",
               "Strength of organic noise edge breakup along seams.", nullptr, 0.0f, 1.0f, 0.02f,
               [](const auto& s) { return s.NoiseAmplitude; },
-              [](auto& s, float v) { s.NoiseAmplitude = std::clamp(v, 0.0f, 1.0f); });
+              [](auto& s, float v) { s.NoiseAmplitude = Math::Clamp01(v); });
 
     addSlider("Noise Scale", "organic noise scale frequency",
               "Spatial frequency of organic seam breakup noise.", nullptr, 0.5f, 20.0f, 0.25f,

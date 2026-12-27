@@ -26,8 +26,10 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <string>
+#include <variant>
 
 using namespace GameEngine;
 using EditorTesting::FindFirst;
@@ -228,6 +230,39 @@ TEST(SurfaceBlendEditorTests, SurfaceBlendSettingsPageRegistersExpectedProjectFi
     EXPECT_TRUE(hasField("Blend All Meshes By Default"));
     EXPECT_TRUE(hasField("Quality Preset"));
     EXPECT_TRUE(hasField("Dithered Blending"));
+}
+
+TEST(SurfaceBlendEditorTests, DropdownsIgnoreMalformedAndUnlistedSelections)
+{
+    const auto changes = std::make_shared<int>(0);
+    Editor::RegisterSurfaceBlendSettingsCategory([changes]() { ++*changes; });
+    Editor::SettingsCategoryDescriptor page{};
+    ASSERT_TRUE(Editor::EditorSettingsRegistry::Get().TryGet("surfaceBlending", page));
+
+    int dropdowns = 0;
+    for (const auto& field : page.Fields)
+    {
+        const auto* dropdown = std::get_if<Editor::SettingsFieldDescriptor::DropdownField>(&field.Control);
+        if (!dropdown)
+            continue;
+        ++dropdowns;
+        ASSERT_TRUE(dropdown->Set);
+        for (const char* invalid : {"1junk", "-1", "99", "4294967296", ""})
+        {
+            dropdown->Set(invalid);
+            ASSERT_EQ(*changes, 0) << field.Label << " accepted " << invalid;
+        }
+        const auto options = dropdown->OptionsProvider();
+        dropdown->Set(std::to_string(options.size()));
+        ASSERT_EQ(*changes, 0) << field.Label;
+        for (const auto& option : options)
+        {
+            dropdown->Set(option.Value);
+            EXPECT_EQ(*changes, 1) << field.Label << " rejected " << option.Value;
+            *changes = 0;
+        }
+    }
+    EXPECT_EQ(dropdowns, 3);
 }
 
 TEST(SurfaceBlendEditorTests, SurfaceBlendPanelCssRespectsSingleSelectorAndMinFontSizeRules)
