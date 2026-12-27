@@ -25,8 +25,41 @@ set(_intertidal_core_sources
     Native/IntertidalRenderer.h
     Native/IntertidalSession.cpp
     Native/IntertidalSession.h
+    Native/IntertidalRenderFeature.cpp
+    Native/IntertidalRenderFeature.h
     Native/IntertidalSystem.cpp
     Native/IntertidalSystem.h)
+
+set(_intertidal_gen_dir "${CMAKE_CURRENT_BINARY_DIR}/generated")
+set(_intertidal_scene_hdr "${_intertidal_gen_dir}/IntertidalSceneShaders.inl")
+if(GLSLC_EXECUTABLE)
+    set(_intertidal_vert_src "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/Scene/intertidal_scene_composite.vert")
+    set(_intertidal_frag_src "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/Scene/intertidal_scene_composite.frag")
+    set(_intertidal_vert_spv "${_intertidal_gen_dir}/intertidal_scene_composite.vert.spv")
+    set(_intertidal_frag_spv "${_intertidal_gen_dir}/intertidal_scene_composite.frag.spv")
+    add_custom_command(
+        OUTPUT "${_intertidal_vert_spv}" "${_intertidal_frag_spv}" "${_intertidal_scene_hdr}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_intertidal_gen_dir}"
+        COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=vert --target-env=vulkan1.2 -O -o "${_intertidal_vert_spv}" "${_intertidal_vert_src}"
+        COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=frag --target-env=vulkan1.2 -O -o "${_intertidal_frag_spv}" "${_intertidal_frag_src}"
+        COMMAND "${CMAKE_COMMAND}"
+            -DVERT_SPV=${_intertidal_vert_spv}
+            -DFRAG_SPV=${_intertidal_frag_spv}
+            -DOUT_HEADER=${_intertidal_scene_hdr}
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpv.cmake"
+        DEPENDS
+            "${_intertidal_vert_src}"
+            "${_intertidal_frag_src}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpv.cmake"
+            "${GLSLC_EXECUTABLE}"
+        COMMENT "Compiling and embedding Intertidal scene composite SPIR-V shaders"
+        VERBATIM)
+    add_custom_target(IntertidalSceneShaders DEPENDS "${_intertidal_scene_hdr}")
+    set(_intertidal_has_scene_shaders 1)
+else()
+    set(_intertidal_has_scene_shaders 0)
+    message(WARNING "Packages/intertidal: glslc not found; 3D scene composite disabled.")
+endif()
 
 add_library(IntertidalCore STATIC ${_intertidal_core_sources})
 set_target_properties(IntertidalCore PROPERTIES
@@ -38,9 +71,14 @@ set_target_properties(IntertidalCore PROPERTIES
     FOLDER "Packages/intertidal")
 target_compile_features(IntertidalCore PUBLIC cxx_std_20)
 target_include_directories(IntertidalCore PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/Native")
+target_include_directories(IntertidalCore PRIVATE "${_intertidal_gen_dir}")
 target_link_libraries(IntertidalCore PUBLIC Engine)
 target_compile_definitions(IntertidalCore PUBLIC
-    GE_INTERTIDAL_SHADERS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders")
+    GE_INTERTIDAL_SHADERS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders"
+    GE_INTERTIDAL_HAS_SCENE_SHADERS=${_intertidal_has_scene_shaders})
+if(TARGET IntertidalSceneShaders)
+    add_dependencies(IntertidalCore IntertidalSceneShaders)
+endif()
 if(GE_INTERTIDAL_WGPU_INCLUDE_DIR AND GE_INTERTIDAL_WGPU_LIBRARY)
     target_compile_definitions(IntertidalCore PUBLIC GE_INTERTIDAL_HAS_WGPU=1)
     target_include_directories(IntertidalCore PUBLIC "${GE_INTERTIDAL_WGPU_INCLUDE_DIR}")
@@ -65,7 +103,12 @@ if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
         KIND runtime
         PREBUILT_SUBDIR Binaries/Runtime)
     target_compile_definitions(GePkgModule_Intertidal PRIVATE
-        GE_INTERTIDAL_SHADERS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders")
+        GE_INTERTIDAL_SHADERS_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders"
+        GE_INTERTIDAL_HAS_SCENE_SHADERS=${_intertidal_has_scene_shaders})
+    target_include_directories(GePkgModule_Intertidal PRIVATE "${_intertidal_gen_dir}")
+    if(TARGET IntertidalSceneShaders)
+        add_dependencies(GePkgModule_Intertidal IntertidalSceneShaders)
+    endif()
     if(GE_INTERTIDAL_WGPU_INCLUDE_DIR AND GE_INTERTIDAL_WGPU_LIBRARY)
         target_compile_definitions(GePkgModule_Intertidal PRIVATE GE_INTERTIDAL_HAS_WGPU=1)
         target_include_directories(GePkgModule_Intertidal PRIVATE "${GE_INTERTIDAL_WGPU_INCLUDE_DIR}")

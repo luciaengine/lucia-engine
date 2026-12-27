@@ -84,6 +84,7 @@ void IntertidalSession::Shutdown()
     m_CoreKernels.Kernels.clear();
     m_SolverKernels.clear();
     m_WhitewaterKernels.clear();
+    m_ViewRenderers.clear();
     m_Renderer.reset();
     m_Rock.reset();
     m_Gpu.reset();
@@ -154,6 +155,12 @@ bool IntertidalSession::RebuildSim(IntertidalQuality quality, IntertidalSolver s
     m_PendingTime = 0.0f;
     m_Pace.Reset();
     m_Renderer->ResetRockHistory();
+    for (auto& [key, slot] : m_ViewRenderers)
+    {
+        if (slot.Renderer)
+            slot.Renderer->ResetRockHistory();
+        slot.HasPrevCamera = false;
+    }
 
     if (doWarmup)
         Warmup(kWarmupSeconds);
@@ -203,6 +210,11 @@ void IntertidalSession::SetViewMode(IntertidalViewMode mode) noexcept
 #if defined(GE_INTERTIDAL_HAS_WGPU)
     if (m_Renderer)
         m_Renderer->SetViewMode(mode);
+    for (auto& [key, slot] : m_ViewRenderers)
+    {
+        if (slot.Renderer)
+            slot.Renderer->SetViewMode(mode);
+    }
 #endif
 }
 
@@ -212,6 +224,11 @@ void IntertidalSession::SetSplit(float fraction) noexcept
 #if defined(GE_INTERTIDAL_HAS_WGPU)
     if (m_Renderer)
         m_Renderer->SetSplit(m_Split);
+    for (auto& [key, slot] : m_ViewRenderers)
+    {
+        if (slot.Renderer)
+            slot.Renderer->SetSplit(m_Split);
+    }
 #endif
 }
 
@@ -223,6 +240,11 @@ void IntertidalSession::SetDayCycle(bool enabled) noexcept
 #if defined(GE_INTERTIDAL_HAS_WGPU)
     if (m_Renderer)
         m_Renderer->SetDrifting(enabled);
+    for (auto& [key, slot] : m_ViewRenderers)
+    {
+        if (slot.Renderer)
+            slot.Renderer->SetDrifting(enabled);
+    }
 #endif
 }
 
@@ -262,6 +284,12 @@ void IntertidalSession::Restart(bool warmup)
     m_SurfaceBuilt = false;
     m_PendingTime = 0.0f;
     m_Renderer->ResetRockHistory();
+    for (auto& [key, slot] : m_ViewRenderers)
+    {
+        if (slot.Renderer)
+            slot.Renderer->ResetRockHistory();
+        slot.HasPrevCamera = false;
+    }
     if (warmup)
         Warmup(kWarmupSeconds);
 #else
@@ -317,15 +345,9 @@ void IntertidalSession::SetStir(const Mathematics::Vector3& position,
 #endif
 }
 
-void IntertidalSession::Tick(float dtSeconds, std::uint32_t viewportWidth, std::uint32_t viewportHeight)
-{
 #if defined(GE_INTERTIDAL_HAS_WGPU)
-    if (!m_Ready || !m_Sim || !m_Renderer || !m_Rock || !m_Gpu)
-        return;
-
-    const float clampedDt = std::clamp(dtSeconds, 0.0f, 0.1f);
-    const bool cameraMoved = m_Camera.Update(clampedDt);
-
+std::uint32_t IntertidalSession::AdvanceSimulation(float clampedDt)
+{
     if (m_DayCycle && !m_Paused)
     {
         m_TimeOfDay = std::fmod(m_TimeOfDay + clampedDt / kDayLengthSeconds, 1.0f);
@@ -351,6 +373,117 @@ void IntertidalSession::Tick(float dtSeconds, std::uint32_t viewportWidth, std::
     for (std::uint32_t i = 0; i < stepsToRun; ++i)
         m_Sim->Step();
 
+    if (stepsToRun > 0u)
+        m_SurfaceBuilt = false;
+    return stepsToRun;
+}
+#endif
+
+void IntertidalSession::StepSimulation(float dtSeconds)
+{
+#if defined(GE_INTERTIDAL_HAS_WGPU)
+    if (!m_Ready || !m_Sim || !m_Gpu)
+        return;
+    const float clampedDt = std::clamp(dtSeconds, 0.0f, 0.1f);
+    AdvanceSimulation(clampedDt);
+#else
+    (void)dtSeconds;
+#endif
+}
+
+bool IntertidalSession::RenderViewHdrAndDepth(std::uint64_t viewKey,
+                                              const IntertidalCamera& viewCamera,
+                                              std::uint32_t width,
+                                              std::uint32_t height,
+                                              std::vector<std::uint8_t>& outHdrRgba16f,
+                                              std::vector<std::uint8_t>& outDepthR32f)
+{
+#if defined(GE_INTERTIDAL_HAS_WGPU)
+    if (!m_Ready || !m_Sim || !m_Rock || !m_Gpu)
+        return false;
+
+    auto& slot = m_ViewRenderers[viewKey];
+    if (!slot.Renderer)
+    {
+        auto renderer = std::make_unique<IntertidalRenderer>(*m_Gpu);
+        std::string err;
+        if (!renderer->CompileCore(&err) || !renderer->CompileWhitewater(&err))
+        {
+            m_LastError = err;
+            return false;
+        }
+        renderer->SetViewMode(m_ViewMode);
+        renderer->SetSplit(m_Split);
+        renderer->SetDrifting(m_DayCycle);
+        slot.Renderer = std::move(renderer);
+    }
+
+    const std::uint32_t renderW = std::max(16u, width);
+    const std::uint32_t renderH = std::max(16u, height);
+    slot.Renderer->Resize(renderW, renderH);
+    slot.Renderer->SetViewMode(m_ViewMode);
+    slot.Renderer->SetSplit(m_Split);
+    slot.Renderer->SetDrifting(m_DayCycle);
+    slot.Renderer->SetTileSaving(m_Pace.TileSaving());
+
+    auto movedDist = [](const Mathematics::Vector3& a, const Mathematics::Vector3& b) {
+        return std::abs(a.x - b.x) + std::abs(a.y - b.y) + std::abs(a.z - b.z);
+    };
+    const bool moved = !slot.HasPrevCamera ||
+                       movedDist(slot.PrevEye, viewCamera.Eye()) > 1e-4f ||
+                       movedDist(slot.PrevForward, viewCamera.Forward()) > 1e-4f ||
+                       movedDist(slot.PrevRight, viewCamera.Right()) > 1e-4f ||
+                       movedDist(slot.PrevUp, viewCamera.Up()) > 1e-4f ||
+                       std::abs(slot.PrevFovRad - viewCamera.FovRad()) > 1e-4f;
+    slot.HasPrevCamera = true;
+    slot.PrevEye = viewCamera.Eye();
+    slot.PrevForward = viewCamera.Forward();
+    slot.PrevRight = viewCamera.Right();
+    slot.PrevUp = viewCamera.Up();
+    slot.PrevFovRad = viewCamera.FovRad();
+
+    m_Sim->UpdateSettings(m_Settings);
+    WGPUCommandEncoder enc = m_Gpu->CreateCommandEncoder("IntertidalSceneView");
+    if (!m_SurfaceBuilt)
+    {
+        m_Sim->BuildSurface(enc);
+        m_SurfaceBuilt = true;
+    }
+    slot.Renderer->RenderFrame(enc, *m_Sim, *m_Rock, viewCamera, m_Settings, moved);
+    m_Gpu->Submit(enc);
+
+    return m_Gpu->ReadbackTexturesHdrAndDepth(slot.Renderer->HdrTexture(), outHdrRgba16f,
+                                               slot.Renderer->DistanceTexture(), outDepthR32f);
+#else
+    (void)viewKey;
+    (void)viewCamera;
+    (void)width;
+    (void)height;
+    (void)outHdrRgba16f;
+    (void)outDepthR32f;
+    return false;
+#endif
+}
+
+void IntertidalSession::ReleaseViewRenderer(std::uint64_t viewKey)
+{
+#if defined(GE_INTERTIDAL_HAS_WGPU)
+    m_ViewRenderers.erase(viewKey);
+#else
+    (void)viewKey;
+#endif
+}
+
+void IntertidalSession::Tick(float dtSeconds, std::uint32_t viewportWidth, std::uint32_t viewportHeight)
+{
+#if defined(GE_INTERTIDAL_HAS_WGPU)
+    if (!m_Ready || !m_Sim || !m_Renderer || !m_Rock || !m_Gpu)
+        return;
+
+    const float clampedDt = std::clamp(dtSeconds, 0.0f, 0.1f);
+    const bool cameraMoved = m_Camera.Update(clampedDt);
+    AdvanceSimulation(clampedDt);
+
     const float scale = (m_ResolutionScale > 0.0f) ? m_ResolutionScale : m_Pace.Scale();
     const auto renderW =
         std::max(16u, static_cast<std::uint32_t>(std::lround(static_cast<float>(viewportWidth) * scale)));
@@ -360,7 +493,7 @@ void IntertidalSession::Tick(float dtSeconds, std::uint32_t viewportWidth, std::
     m_Renderer->SetTileSaving(m_Pace.TileSaving());
 
     WGPUCommandEncoder enc = m_Gpu->CreateCommandEncoder("IntertidalFrame");
-    if (stepsToRun > 0u || !m_SurfaceBuilt)
+    if (!m_SurfaceBuilt)
     {
         m_Sim->BuildSurface(enc);
         m_SurfaceBuilt = true;

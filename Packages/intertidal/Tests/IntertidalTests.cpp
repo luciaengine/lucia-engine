@@ -333,4 +333,107 @@ TEST(IntertidalGpu, RunsAllSolversAndRendersAllFiveViews)
     const auto gpuErrors = session.DrainGpuErrors();
     EXPECT_TRUE(gpuErrors.empty()) << (gpuErrors.empty() ? "" : gpuErrors.front());
 }
+
+TEST(IntertidalCameraSceneMapping, MapsLuciaBasisAndRejectsOrtho)
+{
+    IntertidalSceneCameraMapping mapping{};
+    const float proj = 1.0f / std::tan(45.0f * (3.14159265358979323846f / 360.0f));
+    const float aspect = 16.0f / 9.0f;
+
+    // Identity entity at origin, scale 5; Lucia camera looking down +Z from (0, 5, -10).
+    ASSERT_TRUE(MapLuciaCameraToIntertidal(
+        {0.0f, 5.0f, -10.0f}, {0.0f, 5.0f, -10.0f},
+        {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+        proj / aspect, proj,
+        {0.0f, 0.0f, 0.0f}, Mathematics::Quaternion::Identity(), {5.0f, 5.0f, 5.0f},
+        mapping));
+
+    EXPECT_NEAR(mapping.UniformScale, 5.0f, 1e-4f);
+    EXPECT_NEAR(mapping.Camera.Eye().x, kIntertidalSceneCenter.x, 1e-4f);
+    EXPECT_NEAR(mapping.Camera.Eye().y, kIntertidalSceneCenter.y - 2.0f, 1e-4f);
+    EXPECT_NEAR(mapping.Camera.Eye().z, kIntertidalSceneCenter.z + 1.0f, 1e-4f);
+    EXPECT_NEAR(mapping.Camera.Forward().y, 1.0f, 1e-4f);
+    EXPECT_NEAR(mapping.Camera.Right().x, 1.0f, 1e-4f);
+    EXPECT_NEAR(mapping.Camera.Up().z, 1.0f, 1e-4f);
+
+    // Orthonormal RH basis: Cross(Right, Forward) == Up.
+    const auto& r = mapping.Camera.Right();
+    const auto& f = mapping.Camera.Forward();
+    const auto& u = mapping.Camera.Up();
+    EXPECT_NEAR(r.y * f.z - r.z * f.y, u.x, 1e-4f);
+    EXPECT_NEAR(r.z * f.x - r.x * f.z, u.y, 1e-4f);
+    EXPECT_NEAR(r.x * f.y - r.y * f.x, u.z, 1e-4f);
+
+    // 90-degree Y rotation maps Lucia +Z forward to entity-local +X -> Intertidal +X.
+    const Mathematics::Quaternion rotY90 =
+        Mathematics::Quaternion::FromAxisAngle({0.0f, 1.0f, 0.0f}, -3.14159265358979323846f * 0.5f);
+    ASSERT_TRUE(MapLuciaCameraToIntertidal(
+        {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+        proj / aspect, proj,
+        {0.0f, 0.0f, 0.0f}, rotY90, {1.0f, 1.0f, 1.0f},
+        mapping));
+    EXPECT_NEAR(mapping.Camera.Forward().x, 1.0f, 1e-3f);
+
+    // Reject zero projection (invalid/degenerate).
+    EXPECT_FALSE(MapLuciaCameraToIntertidal(
+        {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+        {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f},
+        0.0f, proj,
+        {0.0f, 0.0f, 0.0f}, Mathematics::Quaternion::Identity(), {1.0f, 1.0f, 1.0f},
+        mapping));
+}
+
+TEST(IntertidalGpu, RendersSceneViewHdrAndDepth)
+{
+    IntertidalSession session;
+    std::string err;
+    ASSERT_TRUE(session.Initialize(IntertidalQuality::Lite, IntertidalSolver::Adaptive, {}, &err)) << err;
+    session.Warmup(0.4f);
+    session.StepSimulation(1.0f / 60.0f);
+
+    IntertidalSceneCameraMapping mapping{};
+    const float proj = 1.0f / std::tan(45.0f * (3.14159265358979323846f / 360.0f));
+    // Pitched slightly down so both rock/water geometry and distant sky are visible.
+    ASSERT_TRUE(MapLuciaCameraToIntertidal(
+        {0.0f, 2.5f, -5.0f}, {0.0f, 2.5f, -5.0f},
+        {0.0f, -0.35f, 0.93675f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.93675f, 0.35f},
+        proj / (16.0f / 9.0f), proj,
+        {0.0f, 0.0f, 0.0f}, Mathematics::Quaternion::Identity(), {5.0f, 5.0f, 5.0f},
+        mapping));
+
+    std::vector<std::uint8_t> hdrBytes;
+    std::vector<std::uint8_t> depthBytes;
+    ASSERT_TRUE(session.RenderViewHdrAndDepth(42u, mapping.Camera, 160u, 90u, hdrBytes, depthBytes));
+    EXPECT_EQ(hdrBytes.size(), static_cast<std::size_t>(160u * 90u * 8u));
+    EXPECT_EQ(depthBytes.size(), static_cast<std::size_t>(160u * 90u * 4u));
+
+    bool sawNonZeroHdr = false;
+    for (std::uint8_t b : hdrBytes)
+    {
+        if (b != 0u)
+        {
+            sawNonZeroHdr = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(sawNonZeroHdr);
+
+    bool sawHit = false;
+    bool sawMiss = false;
+    const auto* dists = reinterpret_cast<const float*>(depthBytes.data());
+    for (std::size_t i = 0; i < 160u * 90u; ++i)
+    {
+        if (dists[i] > 0.0f && dists[i] < 50.0f)
+            sawHit = true;
+        if (dists[i] >= 1000.0f)
+            sawMiss = true;
+    }
+    EXPECT_TRUE(sawHit) << "Expected valid rock/water ray distances < 50 m";
+    EXPECT_TRUE(sawMiss) << "Expected sky/miss ray distances >= 1000 m";
+
+    session.ReleaseViewRenderer(42u);
+    const auto gpuErrors = session.DrainGpuErrors();
+    EXPECT_TRUE(gpuErrors.empty()) << (gpuErrors.empty() ? "" : gpuErrors.front());
+}
 #endif

@@ -54,6 +54,18 @@ public:
 
     const GpuSampler& LinearSampler() const noexcept { return m_LinearSampler; }
     const GpuTexture& OutputTexture() const noexcept { return m_OutputTexture; }
+    const GpuTexture& HdrTexture() const noexcept
+    {
+        static const GpuTexture kEmpty{};
+        const auto it = m_Targets.find("hdr");
+        return (it != m_Targets.end()) ? it->second : kEmpty;
+    }
+    const GpuTexture& DistanceTexture() const noexcept
+    {
+        static const GpuTexture kEmpty{};
+        const auto it = m_Targets.find("distance");
+        return (it != m_Targets.end()) ? it->second : kEmpty;
+    }
     std::uint32_t Width() const noexcept { return m_Width; }
     std::uint32_t Height() const noexcept { return m_Height; }
 

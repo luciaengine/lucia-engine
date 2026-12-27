@@ -265,6 +265,12 @@ public:
     // Synchronous RGBA8 texture readback (tightly packed width * height * 4 bytes).
     bool ReadbackTextureRgba8(const GpuTexture& texture, std::vector<std::uint8_t>& outPixels);
 
+    // Synchronous linear HDR (RGBA16F, 8 B/px) + ray-distance (R32F, 4 B/px) readback in one submit.
+    bool ReadbackTexturesHdrAndDepth(const GpuTexture& hdrTex,
+                                     std::vector<std::uint8_t>& outHdrRgba16f,
+                                     const GpuTexture& depthTex,
+                                     std::vector<std::uint8_t>& outDepthR32f);
+
     // Double-buffered non-blocking RGBA8 texture readback for live UI viewport presentation.
     bool EnqueueAsyncReadback(const GpuTexture& texture);
     bool TryConsumeAsyncReadback(std::vector<std::uint8_t>& outPixels,
@@ -310,6 +316,10 @@ private:
     std::unordered_map<std::string, WGPUShaderModule> m_ShaderModules;
     ReadbackSlot m_ReadbackSlots[2]{};
     std::uint64_t m_ReadbackSeq = 0u;
+    WGPUBuffer m_SceneColorReadbackBuf = nullptr;
+    std::uint64_t m_SceneColorReadbackSize = 0u;
+    WGPUBuffer m_SceneDepthReadbackBuf = nullptr;
+    std::uint64_t m_SceneDepthReadbackSize = 0u;
 
     mutable std::mutex m_ErrorMutex;
     std::vector<std::string> m_PendingErrors;

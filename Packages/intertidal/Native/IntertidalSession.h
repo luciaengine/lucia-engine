@@ -71,6 +71,19 @@ public:
     // Advances simulation and renders a frame into the internal RGBA8 output texture.
     void Tick(float dtSeconds, std::uint32_t viewportWidth, std::uint32_t viewportHeight);
 
+    // Advances only the simulation (no render) once per entity per frame.
+    void StepSimulation(float dtSeconds);
+
+    // Renders a specific 3D view camera into a per-view renderer and reads back linear HDR + ray distance.
+    bool RenderViewHdrAndDepth(std::uint64_t viewKey,
+                               const IntertidalCamera& viewCamera,
+                               std::uint32_t width,
+                               std::uint32_t height,
+                               std::vector<std::uint8_t>& outHdrRgba16f,
+                               std::vector<std::uint8_t>& outDepthR32f);
+
+    void ReleaseViewRenderer(std::uint64_t viewKey);
+
     // Forces rendering a single frame at the exact specified resolution without advancing simulation.
     void RenderOnly(std::uint32_t width, std::uint32_t height);
 
@@ -87,6 +100,18 @@ public:
 
 private:
 #if defined(GE_INTERTIDAL_HAS_WGPU)
+    struct ViewRendererSlot
+    {
+        std::unique_ptr<IntertidalRenderer> Renderer;
+        bool HasPrevCamera = false;
+        Mathematics::Vector3 PrevEye{};
+        Mathematics::Vector3 PrevForward{};
+        Mathematics::Vector3 PrevRight{};
+        Mathematics::Vector3 PrevUp{};
+        float PrevFovRad = 0.0f;
+    };
+
+    std::uint32_t AdvanceSimulation(float clampedDt);
     bool RebuildSim(IntertidalQuality quality, IntertidalSolver solver, bool doWarmup,
                     std::string* outError);
     bool EnsureSolverKernels(IntertidalSolver solver, std::string* outError);
@@ -95,6 +120,7 @@ private:
     std::unique_ptr<IntertidalGpu> m_Gpu;
     std::unique_ptr<IntertidalRockVolume> m_Rock;
     std::unique_ptr<IntertidalRenderer> m_Renderer;
+    std::unordered_map<std::uint64_t, ViewRendererSlot> m_ViewRenderers;
     IntertidalKernelSet m_CoreKernels;
     std::unordered_map<int, IntertidalKernelSet> m_SolverKernels;
     std::unordered_map<int, IntertidalKernelSet> m_WhitewaterKernels;

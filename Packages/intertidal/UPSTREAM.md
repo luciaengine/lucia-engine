@@ -27,7 +27,8 @@ Shader folders: `post/` (2), `rock/` (7), `shared/` (6), `solver/` (20), `sph/` 
 - `Native/IntertidalRenderer.{h,cpp}`: Temporal 24-sample Halton rock accumulation, water march, foam/dome/mist/drop sprite passes, blurs, view compositing, and post-processing matching `web/src/render/renderer.ts`.
 - `Native/IntertidalSession.{h,cpp}`: High-level lifecycle orchestrator handling shader compilation, rock baking, warmup, stepping, day cycle, pointer stirring, and frame readback.
 - `Native/IntertidalComponent.h` / `IntertidalSceneSchema.{h,cpp}`: Trivially-copyable `Components::IntertidalWater` ECS component and scene serialization schema.
-- `Native/IntertidalSystem.{h,cpp}`: Runtime ECS system that renders live `IntertidalWater` entities as world-space quads via `RenderServices::SetWorldSpaceUIQuads` without modifying the built-in render graph or water modules.
+- `Native/IntertidalRenderFeature.{h,cpp}`: Forward-pass `IRenderFeature` that maps the active 3D Scene View / Game View camera into Intertidal's domain, renders per-view linear HDR color and ray distances, and composites them directly inside `WorldRenderNode` with per-pixel Reverse-Z depth writes and horizon fade.
+- `Native/IntertidalSystem.{h,cpp}`: Runtime ECS system that steps `IntertidalWater` simulations once per entity per frame and publishes active entities to `IntertidalRenderFeature`, without modifying the built-in render graph or water modules.
 - `Native/IntertidalModuleInit.cpp`: Runtime plugin registration (`Plugins::IEnginePlugin`).
 - `Editor/IntertidalPanel.{h,cpp}`: Interactive dockable studio panel with live viewport texture publishing, orbit/stir/zoom/split interaction, and full upstream parameter controls.
 - `Editor/IntertidalInspector.{h,cpp}`: Component inspector for `Components::IntertidalWater`.

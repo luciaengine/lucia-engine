@@ -1,6 +1,7 @@
 #include "IntertidalSystem.h"
 
 #include "IntertidalComponent.h"
+#include "IntertidalRenderFeature.h"
 
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
@@ -9,20 +10,12 @@
 #include "Logger/Logger.h"
 #include "Rendering/Core/CommandList.h"
 
-#include <algorithm>
 #include <cstring>
 #include <unordered_set>
+#include <vector>
 
 namespace GameEngine::Intertidal
 {
-namespace
-{
-
-constexpr std::uint64_t kIntertidalOwnerToken = 0x494E544552544944ULL; // "INTERTID"
-constexpr std::uint32_t kSceneQuadWidth = 512u;
-constexpr std::uint32_t kSceneQuadHeight = 288u;
-
-} // namespace
 
 bool UploadRgba8ToRGTexture(Rendering::RenderGraph::RGFrame& frame,
                             const char* passName,
@@ -82,7 +75,10 @@ IntertidalSystem::~IntertidalSystem()
 void IntertidalSystem::ClearAll()
 {
     if (m_RenderServices)
-        m_RenderServices->SetWorldSpaceUIQuads(0u, kIntertidalOwnerToken, {});
+    {
+        if (auto* feature = m_RenderServices->GetFeature<IntertidalRenderFeature>())
+            feature->ClearAllEntities();
+    }
     m_Entities.clear();
 }
 
@@ -92,7 +88,7 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
         return;
 
     std::unordered_set<std::uint64_t> seen;
-    std::vector<Engine::Renderer::WorldSpaceUIQuadSubmission> quads;
+    std::vector<IntertidalSceneEntity> active;
 
     world.Query<ECS::Read<Components::Transform>, ECS::Read<Components::IntertidalWater>>()
         .Each([&](ECS::EntityHandle entity,
@@ -105,96 +101,60 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
             seen.insert(key);
 
             auto& slot = m_Entities[key];
-            if (!slot)
+            if (!slot.Session)
             {
-                slot = std::make_shared<EntityRuntime>();
-                slot->Session = std::make_unique<IntertidalSession>();
+                slot.Session = std::make_shared<IntertidalSession>();
+                slot.SessionMutex = std::make_shared<std::mutex>();
             }
-            if (slot->InitFailed)
+            if (slot.InitFailed)
                 return;
 
-            if (!slot->Session->IsReady())
             {
-                std::string err;
-                if (!slot->Session->Initialize(comp.Quality, comp.Solver, {}, &err))
+                std::lock_guard<std::mutex> lock(*slot.SessionMutex);
+                if (!slot.Session->IsReady())
                 {
-                    slot->InitFailed = true;
-                    Logger::Log::Warning("[Intertidal] Scene entity init failed: {}", err);
-                    return;
+                    std::string err;
+                    if (!slot.Session->Initialize(comp.Quality, comp.Solver, {}, &err))
+                    {
+                        slot.InitFailed = true;
+                        Logger::Log::Warning("[Intertidal] Scene entity init failed: {}", err);
+                        return;
+                    }
+                    slot.Session->Warmup(kWarmupSeconds);
                 }
-                slot->Session->Warmup(kWarmupSeconds);
+
+                std::string changeErr;
+                if (slot.Session->Quality() != comp.Quality)
+                    slot.Session->SetQuality(comp.Quality, &changeErr);
+                if (slot.Session->Solver() != comp.Solver)
+                    slot.Session->SetSolver(comp.Solver, &changeErr);
+
+                slot.Session->SetViewMode(comp.ViewMode);
+                slot.Session->SetSplit(comp.SplitRatio);
+                slot.Session->SetPaused(comp.Paused);
+                slot.Session->SetPlaybackSpeed(comp.PlaybackSpeed);
+                slot.Session->SetResolutionScale(comp.ResolutionScale > 0.0f ? comp.ResolutionScale : 1.0f);
+                slot.Session->SetDayCycle(comp.DayCycle);
+                slot.Session->SetSettings(comp.ToSettings());
+
+                slot.Session->StepSimulation(deltaTime);
             }
 
-            std::string changeErr;
-            if (slot->Session->Quality() != comp.Quality)
-                slot->Session->SetQuality(comp.Quality, &changeErr);
-            if (slot->Session->Solver() != comp.Solver)
-                slot->Session->SetSolver(comp.Solver, &changeErr);
-
-            slot->Session->SetViewMode(comp.ViewMode);
-            slot->Session->SetSplit(comp.SplitRatio);
-            slot->Session->SetPaused(comp.Paused);
-            slot->Session->SetPlaybackSpeed(comp.PlaybackSpeed);
-            slot->Session->SetResolutionScale(comp.ResolutionScale > 0.0f ? comp.ResolutionScale : 1.0f);
-            slot->Session->SetDayCycle(comp.DayCycle);
-            slot->Session->SetSettings(comp.ToSettings());
-
-            slot->Session->Tick(deltaTime, kSceneQuadWidth, kSceneQuadHeight);
-            slot->Session->EnqueueFrameReadback();
-
-            std::vector<std::uint8_t> newPixels;
-            std::uint32_t newW = 0u;
-            std::uint32_t newH = 0u;
-            if (slot->Session->TryConsumeFrameReadback(newPixels, newW, newH) && newW > 0u && newH > 0u)
-            {
-                std::lock_guard<std::mutex> lock(slot->PixelMutex);
-                slot->Pixels = std::move(newPixels);
-                slot->PixelWidth = newW;
-                slot->PixelHeight = newH;
-                ++slot->LatestRevision;
-            }
-
-            std::uint32_t w = 0u;
-            std::uint32_t h = 0u;
-            bool dirty = false;
-            {
-                std::lock_guard<std::mutex> lock(slot->PixelMutex);
-                w = slot->PixelWidth;
-                h = slot->PixelHeight;
-                dirty = (w > 0u && h > 0u && slot->LatestRevision != slot->UploadedRevision);
-            }
-            if (w == 0u || h == 0u)
-                return;
-
-            const Mathematics::Vector3 scale = transform.GetScale();
-            const Mathematics::Quaternion rot = transform.GetRotation();
-
-            Engine::Renderer::WorldSpaceUIQuadSubmission quad{};
-            quad.EntityBits = key;
-            quad.OwnerToken = kIntertidalOwnerToken;
-            quad.CenterWS = transform.Position;
-            quad.RightDirWS = rot.Rotate(Mathematics::Vector3{1.0f, 0.0f, 0.0f});
-            quad.UpDirWS = rot.Rotate(Mathematics::Vector3{0.0f, 1.0f, 0.0f});
-            quad.WidthMeters = kDomainSizeMeters[0] * std::max(0.01f, scale.x);
-            quad.HeightMeters = kDomainSizeMeters[1] * std::max(0.01f, scale.y);
-            quad.PixelWidth = w;
-            quad.PixelHeight = h;
-            quad.DoubleSided = true;
-            quad.Lit = false;
-            quad.PanelDirty = dirty;
-            quad.RenderPanelFn = [slot](Rendering::RenderGraph::RGFrame& frame,
-                                        Rendering::RenderGraph::RGTexture panelRG) -> bool {
-                std::lock_guard<std::mutex> lock(slot->PixelMutex);
-                if (slot->Pixels.empty() || slot->PixelWidth == 0u || slot->PixelHeight == 0u)
-                    return false;
-                const bool ok = UploadRgba8ToRGTexture(
-                    frame, "Intertidal.WorldQuadUpload", panelRG,
-                    slot->Pixels.data(), slot->PixelWidth, slot->PixelHeight);
-                if (ok)
-                    slot->UploadedRevision = slot->LatestRevision;
-                return ok;
+            IntertidalSceneEntity entry{};
+            entry.EntityKey = key;
+            entry.WorldId = world.GetWorldId();
+            entry.Position = Mathematics::Vector3{
+                static_cast<float>(transform.Position.X),
+                static_cast<float>(transform.Position.Y),
+                static_cast<float>(transform.Position.Z),
             };
-            quads.push_back(std::move(quad));
+            entry.Rotation = transform.GetRotation();
+            entry.Scale = transform.GetScale();
+            entry.ViewMode = comp.ViewMode;
+            entry.ResolutionScale = comp.ResolutionScale;
+            entry.Session = slot.Session;
+            entry.SessionMutex = slot.SessionMutex;
+            active.push_back(std::move(entry));
         });
 
     for (auto it = m_Entities.begin(); it != m_Entities.end();)
@@ -205,7 +165,8 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
             ++it;
     }
 
-    m_RenderServices->SetWorldSpaceUIQuads(world.GetWorldId(), kIntertidalOwnerToken, std::move(quads));
+    auto& feature = m_RenderServices->EnsureFeature<IntertidalRenderFeature>(*m_RenderServices);
+    feature.SetActiveEntities(world.GetWorldId(), std::move(active));
 }
 
 } // namespace GameEngine::Intertidal

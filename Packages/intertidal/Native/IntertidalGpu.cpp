@@ -504,6 +504,18 @@ void IntertidalGpu::Shutdown()
             m_ReadbackSlots[i].BufferSize = 0u;
         }
     }
+    if (m_SceneColorReadbackBuf)
+    {
+        wgpuBufferRelease(m_SceneColorReadbackBuf);
+        m_SceneColorReadbackBuf = nullptr;
+        m_SceneColorReadbackSize = 0u;
+    }
+    if (m_SceneDepthReadbackBuf)
+    {
+        wgpuBufferRelease(m_SceneDepthReadbackBuf);
+        m_SceneDepthReadbackBuf = nullptr;
+        m_SceneDepthReadbackSize = 0u;
+    }
     for (auto& [code, mod] : m_ShaderModules)
     {
         if (mod)
@@ -1174,6 +1186,137 @@ bool IntertidalGpu::ReadbackTextureRgba8(const GpuTexture& texture, std::vector<
         wgpuBufferUnmap(staging);
     }
     wgpuBufferRelease(staging);
+    return ok;
+}
+
+bool IntertidalGpu::ReadbackTexturesHdrAndDepth(const GpuTexture& hdrTex,
+                                                std::vector<std::uint8_t>& outHdrRgba16f,
+                                                const GpuTexture& depthTex,
+                                                std::vector<std::uint8_t>& outDepthR32f)
+{
+    outHdrRgba16f.clear();
+    outDepthR32f.clear();
+    if (!m_Device || !m_Queue || !hdrTex.Handle || !depthTex.Handle ||
+        hdrTex.Width == 0u || hdrTex.Height == 0u ||
+        hdrTex.Width != depthTex.Width || hdrTex.Height != depthTex.Height)
+    {
+        return false;
+    }
+
+    const std::uint32_t w = hdrTex.Width;
+    const std::uint32_t h = hdrTex.Height;
+    const std::uint32_t hdrSrcPitch = w * 8u;
+    const std::uint32_t hdrRowPitch = (hdrSrcPitch + 255u) & ~255u;
+    const std::uint64_t hdrTotalBytes = static_cast<std::uint64_t>(hdrRowPitch) * h;
+
+    const std::uint32_t depthSrcPitch = w * 4u;
+    const std::uint32_t depthRowPitch = (depthSrcPitch + 255u) & ~255u;
+    const std::uint64_t depthTotalBytes = static_cast<std::uint64_t>(depthRowPitch) * h;
+
+    auto ensureBuffer = [this](WGPUBuffer& buf, std::uint64_t& capacity, std::uint64_t needed) {
+        if (buf && capacity >= needed)
+            return true;
+        if (buf)
+        {
+            wgpuBufferRelease(buf);
+            buf = nullptr;
+            capacity = 0u;
+        }
+        WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+        bd.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+        bd.size = needed;
+        buf = wgpuDeviceCreateBuffer(m_Device, &bd);
+        if (!buf)
+            return false;
+        capacity = needed;
+        return true;
+    };
+
+    if (!ensureBuffer(m_SceneColorReadbackBuf, m_SceneColorReadbackSize, hdrTotalBytes) ||
+        !ensureBuffer(m_SceneDepthReadbackBuf, m_SceneDepthReadbackSize, depthTotalBytes))
+    {
+        return false;
+    }
+
+    WGPUCommandEncoder enc = CreateCommandEncoder("IntertidalSceneReadback");
+    {
+        WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        src.texture = hdrTex.Handle;
+        WGPUTexelCopyBufferInfo dst = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+        dst.buffer = m_SceneColorReadbackBuf;
+        dst.layout.bytesPerRow = hdrRowPitch;
+        dst.layout.rowsPerImage = h;
+        WGPUExtent3D copySize{w, h, 1u};
+        wgpuCommandEncoderCopyTextureToBuffer(enc, &src, &dst, &copySize);
+    }
+    {
+        WGPUTexelCopyTextureInfo src = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+        src.texture = depthTex.Handle;
+        WGPUTexelCopyBufferInfo dst = WGPU_TEXEL_COPY_BUFFER_INFO_INIT;
+        dst.buffer = m_SceneDepthReadbackBuf;
+        dst.layout.bytesPerRow = depthRowPitch;
+        dst.layout.rowsPerImage = h;
+        WGPUExtent3D copySize{w, h, 1u};
+        wgpuCommandEncoderCopyTextureToBuffer(enc, &src, &dst, &copySize);
+    }
+    Submit(enc);
+
+    struct MapState
+    {
+        bool Done = false;
+        WGPUMapAsyncStatus Status = WGPUMapAsyncStatus_Error;
+    } hdrState, depthState;
+
+    auto makeCb = [](MapState* s) {
+        WGPUBufferMapCallbackInfo mci = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+        mci.mode = WGPUCallbackMode_AllowSpontaneous;
+        mci.userdata1 = s;
+        mci.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* ud1, void*) {
+            auto* st = static_cast<MapState*>(ud1);
+            st->Status = status;
+            st->Done = true;
+        };
+        return mci;
+    };
+
+    wgpuBufferMapAsync(m_SceneColorReadbackBuf, WGPUMapMode_Read, 0u,
+                       static_cast<std::size_t>(hdrTotalBytes), makeCb(&hdrState));
+    wgpuBufferMapAsync(m_SceneDepthReadbackBuf, WGPUMapMode_Read, 0u,
+                       static_cast<std::size_t>(depthTotalBytes), makeCb(&depthState));
+    while (!hdrState.Done || !depthState.Done)
+        Poll(true);
+
+    bool ok = false;
+    if (hdrState.Status == WGPUMapAsyncStatus_Success &&
+        depthState.Status == WGPUMapAsyncStatus_Success)
+    {
+        const auto* hdrMapped = static_cast<const std::uint8_t*>(
+            wgpuBufferGetConstMappedRange(m_SceneColorReadbackBuf, 0u,
+                                          static_cast<std::size_t>(hdrTotalBytes)));
+        const auto* depthMapped = static_cast<const std::uint8_t*>(
+            wgpuBufferGetConstMappedRange(m_SceneDepthReadbackBuf, 0u,
+                                          static_cast<std::size_t>(depthTotalBytes)));
+        if (hdrMapped && depthMapped)
+        {
+            outHdrRgba16f.resize(static_cast<std::size_t>(hdrSrcPitch) * h);
+            outDepthR32f.resize(static_cast<std::size_t>(depthSrcPitch) * h);
+            for (std::uint32_t y = 0; y < h; ++y)
+            {
+                std::memcpy(outHdrRgba16f.data() + static_cast<std::size_t>(y) * hdrSrcPitch,
+                            hdrMapped + static_cast<std::size_t>(y) * hdrRowPitch,
+                            hdrSrcPitch);
+                std::memcpy(outDepthR32f.data() + static_cast<std::size_t>(y) * depthSrcPitch,
+                            depthMapped + static_cast<std::size_t>(y) * depthRowPitch,
+                            depthSrcPitch);
+            }
+            ok = true;
+        }
+    }
+
+    if (hdrState.Status == WGPUMapAsyncStatus_Success)
+        wgpuBufferUnmap(m_SceneColorReadbackBuf);
+    if (depthState.Status == WGPUMapAsyncStatus_Success)
+        wgpuBufferUnmap(m_SceneDepthReadbackBuf);
     return ok;
 }
 

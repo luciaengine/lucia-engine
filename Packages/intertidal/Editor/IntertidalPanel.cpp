@@ -475,7 +475,10 @@ void IntertidalPanel::SpawnEntityInScene()
         return;
     ECS::EntityHandle entity = world->CreateEntity();
     world->AddComponentImmediate(entity, Components::Name{"Intertidal Water"});
-    world->AddComponentImmediate(entity, Components::Transform{});
+    Components::Transform xf{};
+    xf.Position = {0.0f, 0.0f, 0.0f};
+    xf.SetScale(5.0f, 5.0f, 5.0f);
+    world->AddComponentImmediate(entity, xf);
 
     Components::IntertidalWater comp{};
     comp.Solver = m_Solver;

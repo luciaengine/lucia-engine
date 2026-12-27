@@ -12,8 +12,8 @@ Camera.farZ = 1000
 Camera.visibleLayers = all
 Camera.volumeLayers = all
 Name.value = "Main Camera"
-Transform.position = (0, 1.0, -3.2)
-Transform.rotation = (0, 0, 0, 1)
+Transform.position = (0, 4.5, -5.0)
+Transform.rotation = (0.35837, 0, 0, 0.93358)
 Transform.scale = (1, 1, 1)
 
 [entity id="e_sun"]
@@ -37,9 +37,9 @@ Name.value = "Sky Environment"
 
 [entity id="e_intertidal"]
 Name.value = "Intertidal Water"
-Transform.position = (0, 1.0, 0)
+Transform.position = (0, 0, 0)
 Transform.rotation = (0, 0, 0, 1)
-Transform.scale = (1.5, 1.5, 1.5)
+Transform.scale = (5, 5, 5)
 IntertidalWater.enabled = true
 IntertidalWater.renderInSceneView = true
 IntertidalWater.paused = false

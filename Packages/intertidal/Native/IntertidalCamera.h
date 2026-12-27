@@ -2,12 +2,21 @@
 // Copyright (c) 2026 Yong Su (jeantimex). See Packages/intertidal/Licenses/Intertidal-MIT.txt.
 #pragma once
 
+#include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector3.h"
 
 #include <optional>
 
+namespace GameEngine::Rendering
+{
+struct CameraData;
+}
+
 namespace GameEngine::Intertidal
 {
+
+// Horizontal domain center (2.076/2, 1.74/2) and sea level height in Intertidal Z-up meters.
+inline constexpr Mathematics::Vector3 kIntertidalSceneCenter{1.038f, 0.87f, 0.42f};
 
 // Orbit camera in Intertidal Z-up world space (x right, y into inlet, z up, meters).
 class IntertidalCamera
@@ -65,5 +74,36 @@ private:
     Mathematics::Vector3 m_Up{};
     bool m_HasExternalPose = false;
 };
+
+struct IntertidalSceneCameraMapping
+{
+    IntertidalCamera Camera{};
+    Mathematics::Vector3 EyeRel{};
+    Mathematics::Vector3 CamForwardW{0.0f, 0.0f, 1.0f};
+    Mathematics::Vector3 CamRightW{1.0f, 0.0f, 0.0f};
+    Mathematics::Vector3 CamUpW{0.0f, 1.0f, 0.0f};
+    float TanHalfFovX = 1.0f;
+    float TanHalfFovY = 1.0f;
+    float Aspect = 16.0f / 9.0f;
+    float UniformScale = 1.0f;
+};
+
+bool MapLuciaCameraToIntertidal(const Mathematics::Vector3& eyeW,
+                                const Mathematics::Vector3& eyeRel,
+                                const Mathematics::Vector3& forwardW,
+                                const Mathematics::Vector3& rightW,
+                                const Mathematics::Vector3& upW,
+                                float proj00,
+                                float proj11,
+                                const Mathematics::Vector3& entityPos,
+                                const Mathematics::Quaternion& entityRot,
+                                const Mathematics::Vector3& entityScale,
+                                IntertidalSceneCameraMapping& outMapping) noexcept;
+
+bool MapLuciaCameraToIntertidal(const Rendering::CameraData& camera,
+                                const Mathematics::Vector3& entityPos,
+                                const Mathematics::Quaternion& entityRot,
+                                const Mathematics::Vector3& entityScale,
+                                IntertidalSceneCameraMapping& outMapping) noexcept;
 
 } // namespace GameEngine::Intertidal

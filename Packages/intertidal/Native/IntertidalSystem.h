@@ -11,12 +11,12 @@
 #include <memory>
 #include <mutex>
 #include <unordered_map>
-#include <vector>
 
 namespace GameEngine::Intertidal
 {
 
 // Schedules an RG copy pass uploading tightly packed RGBA8 pixels into dstTexture.
+// Used by the dockable Intertidal Studio editor panel viewport.
 bool UploadRgba8ToRGTexture(Rendering::RenderGraph::RGFrame& frame,
                             const char* passName,
                             Rendering::RenderGraph::RGTexture dstTexture,
@@ -24,9 +24,8 @@ bool UploadRgba8ToRGTexture(Rendering::RenderGraph::RGFrame& frame,
                             std::uint32_t width,
                             std::uint32_t height);
 
-// Renders enabled Components::IntertidalWater entities as live world-space quads
-// through RenderServices::SetWorldSpaceUIQuads with zero dependency on Lucia's
-// built-in water modules or render graph.
+// Steps Components::IntertidalWater simulations once per entity per frame and publishes
+// them to IntertidalRenderFeature for 3D scene rendering inside WorldRenderNode.
 class IntertidalSystem : public ECS::ISystem
 {
 public:
@@ -46,18 +45,13 @@ public:
 private:
     struct EntityRuntime
     {
-        std::unique_ptr<IntertidalSession> Session;
-        std::mutex PixelMutex;
-        std::vector<std::uint8_t> Pixels;
-        std::uint32_t PixelWidth = 0u;
-        std::uint32_t PixelHeight = 0u;
-        std::uint64_t UploadedRevision = 0u;
-        std::uint64_t LatestRevision = 0u;
+        std::shared_ptr<IntertidalSession> Session;
+        std::shared_ptr<std::mutex> SessionMutex;
         bool InitFailed = false;
     };
 
     Engine::Renderer::RenderServices* m_RenderServices = nullptr;
-    std::unordered_map<std::uint64_t, std::shared_ptr<EntityRuntime>> m_Entities;
+    std::unordered_map<std::uint64_t, EntityRuntime> m_Entities;
 };
 
 } // namespace GameEngine::Intertidal
