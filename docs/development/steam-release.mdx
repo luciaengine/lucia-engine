@@ -23,7 +23,9 @@ The bundled runtime hosts managed code. Compiling scripts and exporting a native
 python -B Tools/Steam/smoke_packaged_editor.py D:/SteamDepot
 ```
 
-The check uses a temporary depot copy and Blank project. It saves the startup scene, requests a Release export, and verifies that the game includes the asset manifest and selects `Scenes/Main.scene`. The player must capture a PNG after the scene loads and 90 frames render. The check removes the temporary copy and capture when it finishes.
+The check uses a temporary depot copy and Blank project. It saves the startup scene, requests a Release export, and verifies that the game includes the asset manifest and selects `Scenes/Main.scene`. The player must capture a PNG after the scene loads and 90 frames render. The check removes the temporary copy and capture when it finishes. Use `--frame-output D:/player.png` to keep the image.
+
+The Windows depot includes the package discovery rules and asset manifests for both apps. Keep these dotfiles when extracting the ZIP. Install the Visual C++ x64 runtime on a clean machine. Gamepads require the [GameInput runtime](../input/input-system.mdx).
 
 The workflow downloads the artifact onto a second Windows machine and retains the exported game's frame in `windows-game-frame`. By default this test uses software Vulkan on a disposable hosted runner. Its test driver and loader stay outside the depot. A successful software run checks installation, export and startup. It does not measure graphics hardware performance.
 

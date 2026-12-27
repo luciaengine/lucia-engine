@@ -22,7 +22,8 @@ def smoke_environment(root):
     env = {key: value for key, value in os.environ.items()
            if not key.upper().startswith(("CMAKE_", "VCPKG_")) and key.upper() != "GE_LOGFILE"}
     env.update(HOME=str(root), CFFIXED_USER_HOME=str(root), APPDATA=str(root / "Roaming"),
-               LOCALAPPDATA=str(root / "Local"), DOTNET_CLI_HOME=str(root), GE_LOG_FILE_LEVEL="info")
+               LOCALAPPDATA=str(root / "Local"), DOTNET_CLI_HOME=str(root), GE_LOG_FILE_LEVEL="info",
+               MSBUILDDISABLENODEREUSE="1", DOTNET_CLI_USE_MSBUILD_SERVER="0")
     return env
 
 

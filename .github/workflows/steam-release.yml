@@ -156,6 +156,8 @@ jobs:
           @"
           Lucia Engine Windows x64 · ${{ needs.prepare.outputs.sha }}
           Start Apps/Editor/Editor.exe with a Vulkan-capable graphics driver.
+          Install the Microsoft Visual C++ x64 runtime. Gamepads also require
+          the Microsoft GameInput runtime.
           For game exports install the .NET 10 SDK, CMake and Visual Studio 2026
           with Desktop development with C++ and the Windows SDK.
           "@ | Set-Content "$raw/README.txt"
@@ -241,6 +243,8 @@ jobs:
         with:
           name: steam-depot-windows-x64
           path: D:/lucia-steam-stage/content/windows-x64
+          # The Windows stager allows only asset metadata through its dotfile filter.
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
       - name: Keep the hosted test loader separate from the depot
@@ -301,7 +305,17 @@ jobs:
         shell: pwsh
         env:
           GE_AUDIO_OUTPUT: silent
+          NUGET_PACKAGES: ${{ runner.temp }}/windows-smoke-packages
         run: |
+          $metadata = git ls-files 'Packages/*/.assetignore' 'Packages/*/Assets/.assetmanifest'
+          if (!$metadata) { throw 'No tracked package metadata found' }
+          foreach ($app in 'Editor', 'Player') {
+            foreach ($path in $metadata) {
+              if (!(Test-Path -LiteralPath "$env:RUNNER_TEMP/steam-windows/Apps/$app/$path" -PathType Leaf)) {
+                throw "Missing $app package metadata after extraction: $path"
+              }
+            }
+          }
           python -B Tools/Steam/smoke_packaged_editor.py "$env:RUNNER_TEMP/steam-windows" --frame-output "$env:RUNNER_TEMP/player.png"
       - name: Retain the exported game frame
         uses: actions/upload-artifact@v4
