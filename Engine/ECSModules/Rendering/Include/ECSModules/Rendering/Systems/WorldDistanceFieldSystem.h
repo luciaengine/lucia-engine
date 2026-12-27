@@ -14,7 +14,7 @@
 
 namespace GameEngine::GaussianSplatting
 {
-class SplatCloud;
+struct SplatCloud;
 struct SplatRegionTable;
 } // namespace GameEngine::GaussianSplatting
 
