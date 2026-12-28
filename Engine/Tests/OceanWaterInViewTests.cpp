@@ -876,6 +876,13 @@ TEST(OceanWaterInViewTest, EachViewThatSeesWaterHasItsOwnPlanarReflection)
         const CameraData mirrorBAfter = MirrorCamera(rs, *mirrorB);
         EXPECT_EQ(std::memcmp(mirrorBBefore.viewProj.Data(), mirrorBAfter.viewProj.Data(), sizeof(mirrorBAfter.viewProj)), 0)
             << "moving view A's camera changed view B's reflection camera";
+
+        feature.SetPlanarReflectionScale(0.25f);
+        DeclareTwoViewFrame(rs, instance, frame, frameIndex++, views);
+        ASSERT_NE(reflection.Find(viewA), nullptr);
+        ASSERT_NE(reflection.Find(viewB), nullptr);
+        EXPECT_EQ(reflection.Find(viewA)->Width, kTargetExtent / 4u);
+        EXPECT_EQ(reflection.Find(viewB)->Width, kSmallExtent / 4u);
         device->WaitForIdle();
         rs.Shutdown();
     }
