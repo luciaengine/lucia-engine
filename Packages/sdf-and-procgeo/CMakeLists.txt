@@ -3,6 +3,7 @@
 # genome-driven organism generation.
 set(SDF_AND_PROCGEO_CORE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/SdfScene.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Native/DualContourMesher.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/RockFormation.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/RoadJunction.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/BranchingSdf.cpp"
