@@ -85,7 +85,7 @@ class HZBBuildNode final : public IRenderPipelineNode
     void DeclareForView(ViewDeclare& d) override;
     void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
     // Loads the pyramid shaders and requests the compute pipelines used for a target of this extent.
-    void RequestBuildPipelines(IDevice& device, uint32_t renderWidth, uint32_t renderHeight);
+    Rendering::PipelineBuildState RequestBuildPipelines(IDevice& device, uint32_t renderWidth, uint32_t renderHeight);
 
   private:
     void LoadShaders(IDevice* device);

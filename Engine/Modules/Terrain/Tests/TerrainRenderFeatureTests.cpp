@@ -1,4 +1,8 @@
 #include "CBTTerrain/CBTLayout.h"
+#include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/TextureService.h"
+#include "Engine/Rendering/ViewRegistry.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "Mathematics/WorldPosition.h"
 #include "TerrainECS/TerrainCorner.h"
 #include "TerrainECS/TerrainRenderFeature.h"
@@ -11,9 +15,11 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <thread>
 #include <vector>
 
 using namespace GameEngine;
@@ -45,6 +51,47 @@ TEST_F(TerrainRenderFeatureTest, Initialize_Succeeds)
     m_Feature = std::make_unique<TerrainRenderFeature>();
     EXPECT_TRUE(m_Feature->Initialize(m_Device));
     EXPECT_TRUE(m_Feature->IsInitialized());
+}
+
+TEST_F(TerrainRenderFeatureTest, EditorLawnAtlasPublishesBothMapsAfterTheBackgroundBake)
+{
+    Engine::Renderer::RenderServices services;
+    ASSERT_TRUE(services.Initialize(m_Device));
+    if (!services.Textures().IsBindlessEnabled())
+    {
+        services.Shutdown();
+        GTEST_SKIP() << "The lawn atlas needs bindless textures";
+    }
+    const auto camera = services.Views().AllocateCamera("LawnCamera");
+    services.Views().AllocateView("LawnScene", camera, ViewPurpose::EditorScene);
+    JobSystem::WorkStealingThreadPool pool(1u);
+    auto& terrain = services.EnsureFeature<TerrainRenderFeature>();
+    ASSERT_TRUE(terrain.Initialize(m_Device));
+    // A refused job must leave the feature ready to try again.
+    JobSystem::WorkStealingThreadPool stopped(1u);
+    stopped.Shutdown();
+    terrain.EnsureGrassLawnAtlas(services, &stopped);
+    EXPECT_EQ(terrain.GetGrassLawnMap0Bindless(), 0u);
+    EXPECT_EQ(terrain.GetGrassLawnMap1Bindless(), 0u);
+    const auto request = [&] { terrain.EnsureGrassLawnAtlas(services, &pool); };
+    request();
+    EXPECT_EQ(terrain.GetGrassLawnMap0Bindless(), 0u);
+    EXPECT_EQ(terrain.GetGrassLawnMap1Bindless(), 0u);
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!terrain.GetGrassLawnMap0Bindless() && std::chrono::steady_clock::now() < deadline)
+    {
+        std::this_thread::yield();
+        request();
+    }
+    const auto map0 = terrain.GetGrassLawnMap0Bindless();
+    const auto map1 = terrain.GetGrassLawnMap1Bindless();
+    EXPECT_NE(map0, 0u);
+    EXPECT_NE(map1, 0u);
+    request();
+    EXPECT_EQ(terrain.GetGrassLawnMap0Bindless(), map0);
+    EXPECT_EQ(terrain.GetGrassLawnMap1Bindless(), map1);
+    services.Shutdown();
 }
 
 TEST_F(TerrainRenderFeatureTest, UploadHeightmap_CreatesTexture)

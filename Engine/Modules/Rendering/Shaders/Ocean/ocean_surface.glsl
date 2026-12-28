@@ -527,7 +527,6 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     inputs.RefractionAvailable = uRefractionFlags.x != 0u;
 #endif
     inputs.AccumulatedShadowAvailable = OceanAccumulatedShadowAvailable();
-    inputs.UndersideMirror = uPlanarReflectionAvailable != 0u ? clamp(uPlanarReflectionStrength, 0.0, 1.0) : 0.0;
     inputs.DepthFogFalloff = uDepthFogFalloff;
     inputs.ShallowClarity = vec2(uShallowClarityDistance, uShallowClarityFloor);
     inputs.ShorelineFoam = vec2(uShorelineFoamMaxDepth, uShorelineFoamStrength);

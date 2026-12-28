@@ -294,6 +294,26 @@ float LargestUnmatchedGap(const std::vector<ProbeResult>& from, const std::vecto
 }
 } // namespace
 
+TEST_F(OceanRingLayoutShaderTest, UnderwaterMaskFollowsTheDisplacedTriangleAtTheLens)
+{
+    // The undisturbed coordinates put the eye in the adjacent cell. At the snapped
+    // grid point, the mesh crosses the lens between the last two camera heights.
+    const Mathematics::Vector4 rings{kDefaultPatchExtent, 24.0f, 0.0f, 0.0f};
+    std::vector<ProbeCase> cases;
+    for (const float height : {-0.22f, -0.20f, -0.18f})
+        cases.push_back({{0.0f, height, -6.99f, -1.0f}, {0.0f, height, -7.0f, 0.0f}, rings});
+    const std::vector<ProbeResult> results = Dispatch(cases);
+    ASSERT_EQ(results.size(), cases.size());
+    for (const ProbeResult& result : results)
+    {
+        EXPECT_NEAR(result.X, -0.19428f, 0.0001f) << "height under the eye";
+        EXPECT_NEAR(result.Z, -0.19354f, 0.0001f) << "height at the near plane";
+    }
+    EXPECT_GT(results[0].Footprint, 0.0f);
+    EXPECT_GT(results[1].Footprint, 0.0f);
+    EXPECT_LT(results[2].Footprint, 0.0f);
+}
+
 TEST_F(OceanRingLayoutShaderTest, CellUnderTheCameraIsFineNearTheSeaAndTracksHeightAbove)
 {
     const float cells = static_cast<float>(kDefaultOceanRingCellsPerTile);

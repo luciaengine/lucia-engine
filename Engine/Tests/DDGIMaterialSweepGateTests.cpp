@@ -1,6 +1,6 @@
 // DDGI derives two per-material tables from the material registry every tick:
 // the map atlas's layer assignment and the emitter table its emissive NEE
-// publishes. Both re-derive only when MaterialSystem::GetRegistryStamp moves.
+// publishes. With stable map availability both re-derive only when MaterialSystem::GetRegistryStamp moves.
 // These tests pin both halves of that contract: a still stamp means no sweep,
 // and every edit either table reads moves the stamp.
 
@@ -120,6 +120,26 @@ TEST_F(DDGIMaterialSweepGate, TheMapAtlasDoesNotSweepAStillRegistry)
     EXPECT_EQ(atlas.GetRecordForMaterialSlot(movedSlot).ScaleX, 2.0f);
 
     Material::TestFactory::SetGpuSceneMaterialIndex(*mat, slot);
+}
+
+TEST_F(DDGIMaterialSweepGate, MapBlitFailureFallsBackToFactorsAndRecoversWithoutAMaterialEdit)
+{
+    Material* mat = Register(GUID::Generate());
+    ASSERT_NE(mat, nullptr);
+    mat->SetTexture(kAlbedoMap, kStreamedTexture);
+    const uint32_t slot = mat->GetGpuSceneMaterialIndex();
+    DDGIMaterialMapAtlas atlas(m_Device.get(), &Materials());
+    atlas.Refresh();
+    ASSERT_GE(atlas.GetRecordForMaterialSlot(slot).AlbedoLayer, 0.0f);
+
+    atlas.Refresh(/*mapsEnabled=*/false);
+    EXPECT_EQ(atlas.GetRecordForMaterialSlot(slot).AlbedoLayer, DDGIMaterialMapAtlas::kNoLayer);
+    EXPECT_TRUE(atlas.GetPendingBlits().empty());
+    EXPECT_TRUE(atlas.GetTexture().IsValid());
+
+    atlas.Refresh();
+    EXPECT_GE(atlas.GetRecordForMaterialSlot(slot).AlbedoLayer, 0.0f);
+    EXPECT_FALSE(atlas.GetPendingBlits().empty());
 }
 
 // The same contract for the emitter table, and a stamped emissive edit reaches it.

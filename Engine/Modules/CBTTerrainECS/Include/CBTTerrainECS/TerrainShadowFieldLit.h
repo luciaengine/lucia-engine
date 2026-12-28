@@ -45,7 +45,7 @@ class TerrainShadowFieldLit
                  bool mapBaked);
 
     // Intern and pre-warm the lit-field compute pipeline ahead of record.
-    void RequestPipelineAhead(Rendering::IDevice& device);
+    Rendering::PipelineBuildState RequestPipelineAhead(Rendering::IDevice& device);
 
     // This frame's field, its bindless index and its levels (valid after a Declare that returned true).
     Rendering::RenderGraph::RGTexture Field() const { return m_Field; }

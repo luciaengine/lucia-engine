@@ -193,16 +193,18 @@ bool SurfaceBlendFeature::EnsureResources(IDevice& device)
     return m_ShadersReady;
 }
 
-void SurfaceBlendFeature::RequestPipelinesAhead(IDevice& device)
+PipelineBuildState SurfaceBlendFeature::RequestPipelinesAhead(IDevice& device, uint32_t samples, bool stampClusterLod)
 {
     if (!EnsureResources(device))
-        return;
-    if (m_ResolvePipeline.IsValid())
-        device.RequestComputePipeline(m_ResolvePipeline);
-    if (m_MsaaIdPipeline.IsValid())
-        device.RequestComputePipeline(m_MsaaIdPipeline);
-    if (m_ClodStampPipeline.IsValid())
-        device.RequestComputePipeline(m_ClodStampPipeline);
+        return PipelineBuildState::Failed;
+    const auto resolve = device.RequestComputePipeline(m_ResolvePipeline);
+    if (samples <= 1u && !stampClusterLod)
+        return resolve;
+    // The cluster stamp only accepts a single-sample ID texture.
+    const auto ids = device.RequestComputePipeline(samples > 1u ? m_MsaaIdPipeline : m_ClodStampPipeline);
+    if (resolve == PipelineBuildState::Failed || ids == PipelineBuildState::Failed)
+        return PipelineBuildState::Failed;
+    return resolve == PipelineBuildState::Pending ? resolve : ids;
 }
 
 void SurfaceBlendFeature::SetProjectSettings(const SurfaceBlendSettings& settings)

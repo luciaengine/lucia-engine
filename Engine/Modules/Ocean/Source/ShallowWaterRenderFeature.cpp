@@ -2,6 +2,7 @@
 #include "Ocean/RainImpact.h"
 #include "Ocean/WaterRippleFeature.h"
 #include "Engine/Rendering/RainWaterGrid.h"
+#include "LocalWaterPipelines.h"
 
 #include "Engine/Rendering/HeightFogParamsUBO.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
@@ -876,6 +877,11 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
     if (!EnsurePipelines(*device))
         return;
 
+    bool canResolveColor = false;
+    const auto colorTarget = LocalWaterColorTarget(d, canResolveColor);
+    if (!LocalWaterPipelineReady(d, m_SurfacePipelineId, colorTarget, d.ViewDepth, &m_SceneGrab, refractionSource))
+        return;
+
     const SamplerHandle linearRepeatSampler = d.Services.Textures().GetSampler(SamplerPreset::LinearRepeat);
     const SamplerHandle linearClampSampler = d.Services.Textures().GetSampler(SamplerPreset::LinearClamp);
     const SamplerHandle pointClampSampler = d.Services.Textures().GetSampler(SamplerPreset::PointClamp);
@@ -952,7 +958,8 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
     }
 
     std::vector<DrawBodyItem> drawItems;
-    bool anySpray = false;
+    bool hasSheets = false;
+    bool hasDroplets = false;
     {
         std::lock_guard lock(m_Mutex);
         const auto* meta = m_Worlds.Find(d.View.worldId);
@@ -1043,7 +1050,7 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
                         item.SheetBuf = sAlloc.Buffer;
                         item.SheetOff = sAlloc.Offset;
                         item.SheetSize = bytes;
-                        anySpray = true;
+                        hasSheets = true;
                     }
                 }
                 const auto drops = state.Spray.DropletsGPU();
@@ -1058,7 +1065,7 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
                         item.DropletBuf = dAlloc.Buffer;
                         item.DropletOff = dAlloc.Offset;
                         item.DropletSize = bytes;
-                        anySpray = true;
+                        hasDroplets = true;
                     }
                 }
             }
@@ -1108,28 +1115,6 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
         dummyFogOff = alloc.Offset;
     }
 
-    bool canResolveColor = false;
-    bool collapseToResolve = false;
-    if (d.ViewColor.IsValid() && d.ViewResolve.IsValid() && d.ViewResolve.Id != d.ViewColor.Id)
-    {
-        const auto& colorInfo = d.Frame.Graph().ResourceDesc(d.ViewColor.Id);
-        const auto& resolveInfo = d.Frame.Graph().ResourceDesc(d.ViewResolve.Id);
-        if (resolveInfo.SampleCount == 1u)
-        {
-            if (colorInfo.SampleCount > 1u)
-            {
-                canResolveColor = Rendering::Passes::CanResolveMsaaColor(
-                    static_cast<TextureFormat>(colorInfo.Format), colorInfo.SampleCount,
-                    static_cast<TextureFormat>(resolveInfo.Format), resolveInfo.SampleCount);
-            }
-            else if (d.ResolveFromPipeline)
-            {
-                collapseToResolve = true;
-            }
-        }
-    }
-
-    const RenderGraph::RGTexture colorTarget = collapseToResolve ? d.ViewResolve : d.ViewColor;
     const auto& colorDesc = d.Frame.Graph().ResourceDesc(colorTarget.Id);
     const uint32_t vpW = colorDesc.Width;
     const uint32_t vpH = colorDesc.Height;
@@ -1233,21 +1218,28 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
             }
         });
 
-    if (anySpray && surfPass.IsValid())
+    // A cold spray variant should not delay either the surface or the other kind of spray.
+    const bool drawSheets = hasSheets && surfPass.IsValid() &&
+        LocalWaterPipelineReady(d, m_SheetPipelineId, colorTarget, depthTarget, &m_SprayGrab, colorTarget);
+    const bool drawDrops = hasDroplets && surfPass.IsValid() &&
+        LocalWaterPipelineReady(d, m_DropletPipelineId, colorTarget, depthTarget, &m_SprayGrab, colorTarget);
+    if (drawSheets || drawDrops)
     {
         const auto sprayGrabRG = m_SprayGrab.DeclareForView(d, colorTarget);
         const RenderGraph::RGTexture sprayColorReadRG = sprayGrabRG.IsValid() ? sprayGrabRG : fallbackRG;
-        const GraphicsPipelineId sheetPipeId = m_SheetPipelineId;
+        const GraphicsPipelineId sheetPipeId = drawSheets ? m_SheetPipelineId : GraphicsPipelineId{};
         const DescriptorSetDesc sheetSet0Desc = m_SheetSet0Desc;
-        const GraphicsPipelineId dropPipeId = m_DropletPipelineId;
+        const GraphicsPipelineId dropPipeId = drawDrops ? m_DropletPipelineId : GraphicsPipelineId{};
         const DescriptorSetDesc dropSet0Desc = m_DropletSet0Desc;
 
         d.Frame.AddPass(
             d.PassName("ShallowWaterSpray").c_str(), PassPhase::kDefault,
             [&](RenderGraph::RGPassBuilder& p)
             {
-                p.UsePipeline(sheetPipeId);
-                p.UsePipeline(dropPipeId);
+                if (sheetPipeId.IsValid())
+                    p.UsePipeline(sheetPipeId);
+                if (dropPipeId.IsValid())
+                    p.UsePipeline(dropPipeId);
                 p.Read(sprayColorReadRG, RenderGraph::RGTextureRead::Sampled);
                 p.Read(skyBackdropReadRG, RenderGraph::RGTextureRead::Sampled);
                 if (exposureHistory.Graph.IsValid())
@@ -1275,7 +1267,7 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
                 cl->SetViewport(0.0f, 0.0f, static_cast<float>(vpW), static_cast<float>(vpH));
                 cl->SetScissor(0, 0, vpW, vpH);
 
-                const auto sheetPipe = ctx.GetOrCreatePipelineVariant(sheetPipeId);
+                const auto sheetPipe = sheetPipeId.IsValid() ? ctx.GetOrCreatePipelineVariant(sheetPipeId) : PipelineHandle{};
                 if (sheetPipe.IsValid())
                 {
                     cl->SetPipeline(sheetPipe);
@@ -1297,7 +1289,7 @@ void ShallowWaterRenderFeature::DeclareShallowWaterRenderRG(Engine::Renderer::Pi
                     }
                 }
 
-                const auto dropPipe = ctx.GetOrCreatePipelineVariant(dropPipeId);
+                const auto dropPipe = dropPipeId.IsValid() ? ctx.GetOrCreatePipelineVariant(dropPipeId) : PipelineHandle{};
                 if (dropPipe.IsValid())
                 {
                     cl->SetPipeline(dropPipe);

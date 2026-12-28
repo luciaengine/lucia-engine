@@ -192,6 +192,42 @@ bool IsGateInactive(const PostProcessSettings& settings, const std::string& gate
     return settings.TryReadField(gate, value) && std::abs(value) <= kSkipEpsilon;
 }
 
+// The same shader packages can run under different pass ids and resource names.
+enum class CloudStage { None, March, Resolve, FrontMask, Composite, Layer };
+
+CloudStage CloudStageFor(std::string_view package)
+{
+    if (package == "Shaders/volumetric_clouds_march.shaderpkg")
+        return CloudStage::March;
+    if (package == "Shaders/volumetric_clouds_resolve.shaderpkg")
+        return CloudStage::Resolve;
+    if (package == "Shaders/volumetric_clouds_front_mask.shaderpkg")
+        return CloudStage::FrontMask;
+    if (package == "Shaders/volumetric_clouds_composite.shaderpkg")
+        return CloudStage::Composite;
+    if (package == "Shaders/atmospheric_cloud_layer.shaderpkg")
+        return CloudStage::Layer;
+    return CloudStage::None;
+}
+
+// Cloud marching, temporal rejection and composition must all see the same foreground.
+// Match the primary surface that produced the color. Raster ocean depth is the fallback
+// while traced depth is unavailable. Leave explicitly authored depth inputs alone.
+RenderGraph::RGTexture ResolveInputTexture(const ViewDeclare& d, CloudStage cloud,
+                                           std::string_view binding, std::string_view ref)
+{
+    if (cloud != CloudStage::None && binding == "uDepth" && ref == Names::View::DepthResolved)
+    {
+        const auto traced = d.FindPublishedViewTexture(d.View.id, Names::View::PathTracingCloudDepth);
+        if (traced.IsValid())
+            return traced;
+        const auto depth = d.FindPublishedViewTexture(d.View.id, Names::View::DepthResolvedPostOcean);
+        if (depth.IsValid())
+            return depth;
+    }
+    return d.ResolveTexture(ref);
+}
+
 // An outside import counts as attachable: the graph does not know its usage. Any other texture
 // must state RenderTarget, as RGPassBuilder::AttachColor requires.
 bool IsColorAttachable(const RenderGraph::RGResourceDesc& desc)
@@ -995,6 +1031,15 @@ void FullscreenShaderNode::StitchThrough(ViewDeclare& d)
 {
     if (d.IsVersionedTexture(m_OutputRef))
         return;
+    // A cloud intermediate is not a color filter. In particular, a mask that could not draw
+    // must not expose its only input (the temporal cloud color) as a mask for transparent draws.
+    if (m_PassthroughInputName.empty() && d.View.purpose == ViewPurpose::EditorScene &&
+        m_Device && m_Device->BuildsPipelineRequestsOffCallingThread())
+    {
+        const auto cloud = CloudStageFor(m_ShaderPkg);
+        if (cloud == CloudStage::March || cloud == CloudStage::Resolve || cloud == CloudStage::FrontMask)
+            return;
+    }
     // A view of the node's own input ref. ResolveTexture reads it before anything changes m_Inputs.
     std::string_view srcRef;
     if (!m_PassthroughInputName.empty())
@@ -1208,6 +1253,46 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
         return;
     }
 
+    // Ask for every stage on the activation frame, even when its producer is still building.
+    // Check the actual target format before resolving any inputs or advancing temporal history.
+    const CloudStage cloud = CloudStageFor(node.m_ShaderPkg);
+    const bool versionedOutput = d.IsVersionedTexture(node.m_OutputRef);
+    RenderGraph::RGTexture cloudOutput{};
+    if (cloud != CloudStage::None && d.View.purpose == ViewPurpose::EditorScene &&
+        node.m_DepthOutputRef.empty() && node.m_Device->BuildsPipelineRequestsOffCallingThread())
+    {
+        const auto previous = d.FindPublishedViewTexture(viewId, node.m_OutputRef);
+        cloudOutput = d.ResolveTexture(node.m_OutputRef);
+        if (cloudOutput.IsValid())
+        {
+            // Materializing a regular target also publishes it. Keep the allocation private
+            // until the draw is declared, including when a later input or buffer is missing.
+            if (!versionedOutput && !previous.IsValid())
+                d.PublishTexture(node.m_OutputRef, {});
+            const auto& desc = d.Frame.Graph().ResourceDesc(cloudOutput.Id);
+            const RenderGraph::RGAttachmentKeyInput color{0, false, static_cast<TextureFormat>(desc.Format),
+                                                          desc.SampleCount};
+            const auto key = RenderGraph::DeriveFormatKey(&color, 1, node.m_Device->GetSwapchainTextureFormat());
+            const auto state = node.m_Device->RequestGraphicsPipeline(node.m_BasePipelineId, key);
+            if (state == PipelineBuildState::Pending)
+                services->Views().RequestViewFrame(viewId);
+
+            // ResolveTexture can create a texture that nobody wrote. Only a published upstream
+            // cloud result can feed a dependent stage. A custom graph can omit a binding.
+            const auto published = [&](const char* binding) {
+                const auto* ref = node.m_Inputs.Find(binding);
+                return !ref || d.FindPublishedViewTexture(viewId, *ref).IsValid();
+            };
+            if (state != PipelineBuildState::Warm || !published("uNearField") ||
+                !published("uMarch") || !published("uClouds"))
+            {
+                if (cloud == CloudStage::Composite || cloud == CloudStage::Layer)
+                    node.StitchThrough(d);
+                return;
+            }
+        }
+    }
+
     // Identity elision (FinalCopy): a pure single-input copy whose input is
     // already single-sample adds nothing — thread the chain variable. The
     // old graph reached the same end state by culling the copy once the
@@ -1224,7 +1309,6 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
     // the extents ask for.
     // An input that is not a render target is not an identity either: hosts
     // attach the published image as a color target.
-    const bool versionedOutput = d.IsVersionedTexture(node.m_OutputRef);
     if (!versionedOutput && node.m_ElideWhenIdentity && node.m_Inputs.Size() == 1 &&
         !d.IsVersionedTexture(node.m_Inputs.begin()->second) && !node.m_AlphaBlend &&
         node.m_BlendMode == FullscreenShaderNode::BlendMode::Disabled)
@@ -1233,7 +1317,7 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
         // The output is RESOLVED, not peeked: the extent that decides identity
         // is the one the stage would actually render into, and resolving is
         // idempotent within the frame (the stage resolves the same ref below).
-        const RenderGraph::RGTexture out = d.ResolveTexture(node.m_OutputRef);
+        const RenderGraph::RGTexture out = cloudOutput.IsValid() ? cloudOutput : d.ResolveTexture(node.m_OutputRef);
         if (in.IsValid() && d.Frame.Graph().ResourceDesc(in.Id).SampleCount == 1)
         {
             const auto& inDesc = d.Frame.Graph().ResourceDesc(in.Id);
@@ -1260,7 +1344,8 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
             textureBindings.PushBack({&name, services->Textures().GetDefaultBlackTexture()});
             continue;
         }
-        const RenderGraph::RGTexture t = d.ResolveTexture(*node.m_Inputs.Find(name));
+        const auto& ref = *node.m_Inputs.Find(name);
+        const RenderGraph::RGTexture t = ResolveInputTexture(d, cloud, name, ref);
         if (!t.IsValid() &&
             std::find(node.m_OptionalInputs.begin(), node.m_OptionalInputs.end(), name) != node.m_OptionalInputs.end())
         {
@@ -1275,7 +1360,7 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
                 Logger::Log::Warning(
                     "RenderPipeline FullscreenShader '{}': input '{}' ref '{}' did not resolve "
                     "— stage skipped (chain threads through)",
-                    node.m_Id, name, *node.m_Inputs.Find(name));
+                    node.m_Id, name, ref);
             }
             node.StitchThrough(d);
             return;
@@ -1371,7 +1456,7 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
     // Output resolved LAST: a declined stage never materializes a pool
     // texture nothing writes. (The old presentation-target/backbuffer
     // fallback dies — the frame driver owns the backbuffer.)
-    const RenderGraph::RGTexture out = d.ResolveTexture(node.m_OutputRef);
+    const RenderGraph::RGTexture out = cloudOutput.IsValid() ? cloudOutput : d.ResolveTexture(node.m_OutputRef);
     if (!out.IsValid())
     {
         if (!node.m_LoggedUnresolvedOutput)

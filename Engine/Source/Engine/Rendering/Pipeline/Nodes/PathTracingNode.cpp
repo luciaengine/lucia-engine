@@ -218,14 +218,21 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
         ? d.ResolveBuffer(Names::Res::HeightFogParams) : PipelineBufferBindingRG{};
     const RenderGraph::RGTexture skyBackdrop = d.ResolveTexture(Names::Res::SkyBackdrop);
 
+    const auto* ocean = d.Services.GetFeature<Ocean::OceanRenderFeature>();
+    const bool needsCloudDepth = ocean && ocean->HasOcean() &&
+        d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId).IsVolumetricCloudsActive();
+    RenderGraph::RGTexture cloudDepth{};
     RenderGraph::RGTexture reactiveMask{};
     const RenderGraph::RGTexture produced = ptService->DeclareViewPass(
         d.Services, d.Frame, d.View.id, d.View.worldId, source, output, exposure, *cam, pt,
         sceneDepth, motionVectors, normalRoughness, &reactiveMask,
-        heightFogParams, skyBackdrop, &outdoorDesc, d.ResolveTexture(Names::View::PathTracingAlbedoWritten));
+        heightFogParams, skyBackdrop, &outdoorDesc, d.ResolveTexture(Names::View::PathTracingAlbedoWritten),
+        needsCloudDepth ? &cloudDepth : nullptr);
     if (produced.Id == output.Id)
     {
         d.MarkPreExposed(output);
+        if (cloudDepth.IsValid())
+            d.PublishTexture(Names::View::PathTracingCloudDepth, cloudDepth);
         if (pt.Accumulate && reactiveMask.IsValid())
             d.PublishTexture(Names::View::PathTracingColorWritten, output);
     }

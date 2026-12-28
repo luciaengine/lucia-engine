@@ -2,8 +2,8 @@
 
 // CBTRenderNode — the per-view pipeline node that drives the CBT terrain render.
 // Declared before the DepthPrepass node (it is registered as feeding the prepass,
-// and the pipeline compiler declares it ahead of one); a no-op each frame until a
-// live Terrain entity activates the feature (CBTUpdateSystem). Records the global
+// and the pipeline compiler declares it ahead of one). The editor can warm the
+// material before a live Terrain entity activates the feature. Records the global
 // CBT.Update compute pass once per frame, then emits one indexed-indirect forward
 // draw per view into the MAIN world pass as a contributor (via EmitForwardCommand)
 // — NOT a separate pass — and its depth-only head into the camera prepass, so the
@@ -38,6 +38,7 @@ class CBTRenderNode final : public Engine::Renderer::Pipeline::IRenderPipelineNo
 
   private:
     TerrainCapture m_Capture;
+    bool m_RequestedEditorMaterial = false;
     Rendering::DrawProducerId m_DrawProducer = Rendering::DrawProducerRegistry::kOther; // "Terrain"
 };
 

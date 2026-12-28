@@ -19,7 +19,6 @@
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowRenderFeature.h"
 #include "Engine/Rendering/WorldDistanceField.h"
-#include "Engine/Rendering/WorldDistanceField.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
@@ -245,6 +244,29 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
                            : Engine::Renderer::RenderServices::WorldPassDrawScope::All;
     Rendering::WorldPassViewState viewState = ReadWorldPassViewState(
         d.Services, d.View, m_PassKeywords, d.ResolveBuffer(Names::Res::HeightFogParams).IsValid());
+    // Start the view's resolve and contact pipelines alongside the first probe solve.
+    // The diffuse resolve can run while the optional contact passes are still warming.
+    bool contactGIReady = true;
+    if (d.View.purpose == ViewPurpose::EditorScene && HasKeyword(m_PassKeywords, MaterialKeyword::IBL))
+    {
+        auto* device = d.Services.GetDevice();
+        auto* ddgi = d.Services.GetFeature<DDGIProbeFeature>();
+        if (device && device->BuildsPipelineRequestsOffCallingThread() && ddgi &&
+            ddgi->GetActiveVolume().Enabled && ddgi->GetActiveVolume().WorldId == d.View.worldId)
+        {
+            auto contact = PipelineBuildState::Warm;
+            const auto resolve = ddgi->RequestGlossyResolvePipelinesAhead(&contact);
+            const auto pyramid = ddgi->IsContactGIActive()
+                                     ? m_ContactGIPyramid.RequestBuildPipelines(*device, d.RenderWidth, d.RenderHeight)
+                                     : PipelineBuildState::Warm;
+            if (resolve == PipelineBuildState::Pending || contact == PipelineBuildState::Pending ||
+                pyramid == PipelineBuildState::Pending)
+                d.Services.Views().RequestViewFrame(d.View.id);
+            if (resolve != PipelineBuildState::Warm)
+                viewState.DDGI = false;
+            contactGIReady = contact == PipelineBuildState::Warm && pyramid == PipelineBuildState::Warm;
+        }
+    }
     // Materialize exposure history before the resolve so Contact GI can un-pre-expose
     // previous-frame scene color, and forward shaders can read the metered scale.
     const PipelineBufferBindingRG exposureHistory = d.ResolveBuffer(Names::Res::ExposureHistory);
@@ -267,7 +289,7 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
             // same textures.
             const auto viewParams = d.ResolveBuffer(Names::Res::ViewParams);
             Rendering::RenderGraph::RGTexture contactGIHiZ{};
-            if (ddgi->IsContactGIActive())
+            if (contactGIReady && ddgi->IsContactGIActive())
             {
                 m_ContactGIPyramid.DeclareForView(d);
                 contactGIHiZ = d.ResolveTexture("View.ContactGIHiZ");
@@ -484,7 +506,7 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
     if (effectiveColor.IsValid())
     {
         d.PublishTexture(Names::View::EffectiveColor, effectiveColor);
-        if (viewState.DDGI)
+        if (viewState.DDGI && contactGIReady)
         {
             if (auto* ddgi = d.Services.GetFeature<Engine::Renderer::DDGIProbeFeature>())
                 ddgi->DeclareContactGISceneHistoryCapture(

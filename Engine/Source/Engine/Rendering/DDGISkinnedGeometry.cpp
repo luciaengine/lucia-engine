@@ -161,12 +161,11 @@ bool DDGISkinnedGeometry::LoadKernelIfNeeded()
     return m_SkinPipeline.IsValid();
 }
 
-void DDGISkinnedGeometry::RequestPipelineAhead()
+Rendering::PipelineBuildState DDGISkinnedGeometry::RequestPipelineAhead()
 {
-    if (!m_Device || !LoadKernelIfNeeded())
-        return;
-    if (m_SkinPipeline.IsValid())
-        m_Device->RequestComputePipeline(m_SkinPipeline);
+    if (!m_Device || !LoadKernelIfNeeded() || !m_SkinPipeline.IsValid())
+        return Rendering::PipelineBuildState::Warm; // no skin dispatch on this device
+    return m_Device->RequestComputePipeline(m_SkinPipeline);
 }
 
 void DDGISkinnedGeometry::RetireEntry(Entry& entry)

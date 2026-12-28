@@ -62,7 +62,6 @@ struct WaterInputs
     bool FoamTextureAssigned;// a foam texture is assigned (WaterFoamPattern reads it)
     bool RefractionAvailable;// a grab of the scene behind the surface exists (WaterSampleRefraction reads it)
     bool AccumulatedShadowAvailable; // WaterAccumulatedShadow reads a water shadow of its own
-    float UndersideMirror;   // 0..1 strength of the planar mirror seen from below; 0 without a capture
     vec4 DepthFogFalloff;    // x start (m), y end (m, 0 = auto), z power, w mode (0 exp, 1 linear, 2 smooth)
     vec2 ShallowClarity;     // x path length of the window (m), y fog scale at the surface
     vec2 ShorelineFoam;      // x bed depth where shore foam starts (m), y strength
@@ -590,6 +589,7 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     // ripples cannot alias the reflection.
     vec3 Nreflect = detailedSurface ? N : Nmacro;
     float ndv = max(dot(Nreflect, V), 0.0);
+    vec3 R = reflect(-V, Nreflect);
 
     float waveTop = smoothstep(-1.4, 1.8, waveHeight);
     float crestMask = clamp(0.28 + max(waveHeight, 0.0) * 1.15 +
@@ -598,7 +598,8 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
 
     // Diffuse scatter: the grazing tint to the up-look tint by |view.y|, the shadow tint in shadow,
     // and the shallow tint as the bed comes near.
-    float viewUp = abs(V.y);
+    // At the underside it is the reflected ray that travels into the water column.
+    float viewUp = underBelow > 0.0 ? clamp(-R.y, 0.0, 1.0) : abs(V.y);
     vec3 scatter = mix(inputs.Look.Grazing.rgb, inputs.Look.Diffuse.rgb, viewUp);
     // The engine's sun shadow darkens the scatter. The bias takes the wave normal, so the ripples
     // cannot make the shadow jitter. The receiver is relative to the render origin, the frame of the cascades.
@@ -642,7 +643,6 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     // --- Reflected environment: the environment, the procedural sky dome where it is faded out ---
     // Reflected sky steered relative to the sun: blend SkyBase toward AwayFromSun
     // by the away-from-sun weight, then toward TowardsSun by towards^Directionality.
-    vec3 R = reflect(-V, Nreflect);
     float sunUp = max(dot(R, sunDir), 0.0);
     float away = clamp(1.0 - sunUp, 0.0, 1.0);
     float towards = pow(sunUp, max(inputs.SkyDirectionality, 1e-3));
@@ -654,19 +654,36 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     float planarWeight = 0.0;
     vec3 planarRadiance =
         WaterPlanarReflection(sIn.screenUV, Nmacro, sIn.positionRelWS.y - ge_cameraPosRel.y, planarWeight);
-    // Per unit of reflection weight: the share the environment term evaluates, and the reflected
-    // radiance this surface emits itself (the planar capture and the procedural sky).
+    // The body is radiance and leaves through o.emissive. Only reflectances go into o.baseColor.
+    vec3 skyAmbient = WaterApplyIblAmbient(inputs.FallbackAmbient, sIn.positionWS, NmacroTop);
+    vec3 waterBody = (inputs.Look.Deep.rgb + scatter) * skyAmbient + sss;
+
+    // A ray reflected back into the water sees the water column wherever the planar
+    // capture is empty. The environment's lower hemisphere is on the air side of the interface.
     float environmentReflection = 0.0;
-    vec4 reflectionEmission =
-        WaterEmittedReflection(planarRadiance, planarWeight, proceduralSky, environmentShare, environmentReflection);
+    vec4 reflectionEmission;
+    if (underBelow > 0.0)
+    {
+        // Grazing rays stay near the illuminated surface. Steeper rays see deeper water.
+        waterBody += inputs.Look.Shallow.rgb * skyAmbient * (0.35 * subsurfaceStrength * (1.0 - viewUp));
+        // The planar sample already carries the mirror's strength in color and coverage.
+        float reflectedShare = clamp(reflectionStrength, 0.0, 1.0);
+        planarRadiance *= reflectedShare;
+        planarWeight *= reflectedShare;
+        reflectionEmission = WaterEmittedReflection(planarRadiance, planarWeight, waterBody, 0.0, environmentReflection);
+    }
+    else
+    {
+        reflectionEmission =
+            WaterEmittedReflection(planarRadiance, planarWeight, proceduralSky, environmentShare, environmentReflection);
 #ifdef GE_WATER_CLOUD_REFLECTION
-    // Keep opaque mirror coverage in front. The cloud field supplies premultiplied inscatter
-    // and leaves its transmitted fraction to the procedural sky and the environment.
-    bool capturedClouds;
-    vec4 clouds = GE_WATER_CLOUD_REFLECTION(R, capturedClouds);
-    WaterCompositeClouds(clouds, capturedClouds, proceduralSky, planarWeight, environmentShare,
-                         reflectionEmission, environmentReflection);
+        // Keep opaque mirror coverage in front of the clouds and sky.
+        bool capturedClouds;
+        vec4 clouds = GE_WATER_CLOUD_REFLECTION(R, capturedClouds);
+        WaterCompositeClouds(clouds, capturedClouds, proceduralSky, planarWeight, environmentShare,
+                             reflectionEmission, environmentReflection);
 #endif
+    }
     vec3 emittedSky = reflectionEmission.rgb;
     float emittedSkyWeight = reflectionEmission.a;
 
@@ -674,14 +691,15 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     float iorRatio = (iorAir - iorWater) / (iorAir + iorWater);
     float R0 = iorRatio * iorRatio;
     float fresnel = R0 + (1.0 - R0) * pow(1.0 - ndv, inputs.Look.Bubbles.w);
-
-    // The water body: the deep colour and the scatter lit by the sky ambient, plus the subsurface term.
-    vec3 skyAmbient = WaterApplyIblAmbient(inputs.FallbackAmbient, sIn.positionWS, NmacroTop);
-
-    // The body is radiance and leaves through o.emissive. It never goes into o.baseColor: the lighting
-    // would multiply it by the sun's diffuse and turn it white. Only reflectances (foam, paint) go there.
-    vec3 col = (inputs.Look.Deep.rgb + scatter) * skyAmbient;
-    vec3 waterBody = col + sss;
+    // Outside Snell's window no air-side radiance crosses the surface, even without a mirror capture.
+    float tirMask = 0.0;
+    if (underBelow > 0.0 && iorWater > iorAir)
+    {
+        float nRel = iorWater / max(iorAir, 1e-3);
+        float cosCrit = sqrt(max(1.0 - 1.0 / (nRel * nRel), 0.0));
+        float tirBand = 0.04;
+        tirMask = 1.0 - smoothstep(max(cosCrit - tirBand, 0.0), cosCrit + tirBand, ndv);
+    }
 
     // Paint is a reflectance and leaves through o.baseColor; here its coverage only hides the body.
     vec4 albedoPaint = inputs.Paint;
@@ -711,15 +729,15 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
         }
         float waterDist = max(sceneEye - fragEye, 0.0);
 
-        // Per-channel extinction: alpha rises with depth so the water body takes
-        // over; sky (rawDepth ~0 → huge sceneEye) reads as fully deep water.
+        // From below the grab is in air. The underwater pass handles the water between
+        // the eye and the surface. Only transmission through the interface remains here.
         vec3 fogAlpha = WaterDepthFogAlpha(inputs.Look.Fog.rgb, waterDist, inputs.DepthFogFalloff);
         fogAlpha *= WaterShallowFogScale(waterDist, underBelow, inputs.ShallowClarity.x, inputs.ShallowClarity.y);
-        vec3 clampedFogAlpha = clamp(fogAlpha, 0.0, 1.0);
+        vec3 clampedFogAlpha = underBelow > 0.0 ? vec3(0.0) : clamp(fogAlpha, 0.0, 1.0);
         // When every channel has extinguished the refracted scene, mix(sceneColour, waterBody, 1.0)
         // equals waterBody and causticVisibility is 0. Gate on the 2x2 quad because WaterCaustics
         // reads its distortion normal with implicit screen derivatives.
-        bool refractionVisible = any(lessThan(clampedFogAlpha, vec3(0.999)));
+        bool refractionVisible = tirMask < 1.0 && any(lessThan(clampedFogAlpha, vec3(0.999)));
         if (GE_QuadAny(refractionVisible))
         {
             // The grab is scene colour, stored at the pre-exposure P; the water shades in absolute
@@ -735,10 +753,14 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
             // Underwater caustics: refracted-sunlight focusing modulates whatever the
             // water refracts, before the depth fog blends it toward the water body.
             // Driven by the path length to the bed (waterDist) for the focal blur.
-            vec3 throughCaustics = WaterCaustics(inputs.WorldXZ, waterDist, sunDir);
-            throughCaustics = WaterTintPositiveHighlights(
-                throughCaustics, mix(sunTint, inputs.Look.Shallow.rgb, 0.45));
-            sceneColour *= throughCaustics;
+            if (GE_QuadAny(underBelow == 0.0))
+            {
+                vec3 throughCaustics = WaterCaustics(inputs.WorldXZ, waterDist, sunDir);
+                throughCaustics = WaterTintPositiveHighlights(
+                    throughCaustics, mix(sunTint, inputs.Look.Shallow.rgb, 0.45));
+                if (underBelow == 0.0)
+                    sceneColour *= throughCaustics;
+            }
             body = mix(sceneColour, waterBody, clampedFogAlpha);
             float causticVisibility = (1.0 - max(max(clampedFogAlpha.r, clampedFogAlpha.g), clampedFogAlpha.b))
                                     * (1.0 - underBelow);
@@ -750,15 +772,7 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
 
     // Seen from below, the surface is a mirror at grazing angles and clear at near-normal angles.
     float reflectionWeight = clamp(fresnel * inputs.Look.Surface.w * reflectionStrength, 0.0, 1.0);
-    if (underBelow > 0.0 && inputs.UndersideMirror > 0.0)
-    {
-        float nRel = max(iorWater / max(iorAir, 1e-3), 1.001);
-        float cosCrit = sqrt(max(1.0 - 1.0 / (nRel * nRel), 0.0));
-        float tirBand = 0.04;
-        float tirMask = smoothstep(cosCrit + tirBand, max(cosCrit - tirBand, 0.0), ndv);
-        float undersideMirror = tirMask * reflectionStrength * inputs.UndersideMirror;
-        reflectionWeight = max(reflectionWeight, clamp(undersideMirror, 0.0, 1.0) * underBelow);
-    }
+    reflectionWeight = mix(reflectionWeight, 1.0, tirMask);
     float shallowReflectionTarget =
         mix(1.0, 0.28, clamp(inputs.ShallowReflectionSuppression, 0.0, 1.0));
     reflectionWeight *= mix(1.0, shallowReflectionTarget, clamp(refractionClarity, 0.0, 1.0));
@@ -949,7 +963,7 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     if (underBelow > 0.0)
     {
         float window = pow(max(dot(N, sunDir), 0.0), 3.0); // bright near the refracted sun
-        vec3 underGlow = inputs.Look.Shallow.rgb * (0.35 + 0.65 * window)
+        vec3 underGlow = inputs.Look.Shallow.rgb * (0.65 * window)
                        + sunTint * window * 0.5;
         o.emissive += underGlow * subsurfaceStrength * (1.0 - albedoCoverage);
     }

@@ -1434,11 +1434,6 @@ bool CBTRenderFeature::BuildFrameParams(RenderServices& rs, Rendering::ViewId vi
     }
     const TerrainECS::TerrainInstanceInfo& t = *drawnTerrain;
 
-    // Bind the terrain heightmap into THIS frame's height-source ring slot (or the
-    // flat default until it is uploaded). Only the current frame slot is rewritten, so
-    // a mid-session heightmap handle change never touches an in-flight ring element.
-    if (!m_Instance.SetHeightSource(frameIndex, t.HeightmapTexture))
-        return false;
     // The paged height resolve (TerrainPageFeature): when the terrain's height is paged, the
     // update samples the page cache through its page table (bindings 23 and 22) instead of the
     // unified or atlas texture, which stay bound for the readers that still use them.
@@ -1467,7 +1462,19 @@ bool CBTRenderFeature::BuildFrameParams(RenderServices& rs, Rendering::ViewId vi
         m_DrawSurfacePlanes.fill({});
     if (pageCache.IsValid())
         m_SelectedPages = {t.Handle.Index, pageVersion, contentGeneration, pageRevision, t.Handle.Generation};
-    if (!m_Instance.SetPageTable(ring.Buffer, ring.FirstWord))
+    // The first view owns this graph's terrain sources. On a shared set, changing one
+    // element per frame would make the editor wait for four successive graphics submissions.
+    const ViewDesc* owner = pageCache.IsValid() ? rs.Views().FindViewDesc(viewId) : nullptr;
+    const bool sharedPages = m_Device && owner && owner->purpose == ViewPurpose::EditorScene &&
+                             !m_Device->DescriptorWriteNeedsRetiredSet();
+    if (sharedPages)
+    {
+        if (!m_Instance.GetResources().SetSharedPagedSources(t.HeightmapTexture, pageCache, ring.Buffer,
+                                                             ring.FirstWord))
+            return false;
+    }
+    else if (!m_Instance.SetHeightSource(frameIndex, t.HeightmapTexture) ||
+             !m_Instance.SetPageTable(ring.Buffer, ring.FirstWord))
         return false;
     m_PageRingOffset[pageSlot] = ring.Offset;
     m_PageRingBytes[pageSlot] = ring.Bytes;
@@ -1554,7 +1561,7 @@ bool CBTRenderFeature::BuildFrameParams(RenderServices& rs, Rendering::ViewId vi
         m_AtlasUploadedTableVersion[atlasSlot] = ~0ull;
         out.AtlasParams1[2] = 0.0f; // disabled -> the unified height sample path
     }
-    if (!m_Instance.SetPageCacheSource(frameIndex, pageCache))
+    if (!sharedPages && !m_Instance.SetPageCacheSource(frameIndex, pageCache))
         return false;
     if (pageCache.IsValid())
         out.AtlasParams1[2] = 2.0f; // the paged resolve (cbt_layout.glsl CBT_SampleHeight)

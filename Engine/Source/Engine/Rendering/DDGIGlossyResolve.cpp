@@ -854,30 +854,48 @@ bool DDGIProbeFeature::EnsureContactGICopyPipeline()
     return m_ContactGICopyPipeline.IsValid();
 }
 
-void DDGIProbeFeature::RequestGlossyResolvePipelinesAhead()
+Rendering::PipelineBuildState DDGIProbeFeature::RequestGlossyResolvePipelinesAhead(
+    Rendering::PipelineBuildState* contactGI)
 {
+    using State = Rendering::PipelineBuildState;
+    if (contactGI)
+        *contactGI = State::Warm;
     if (!m_Device)
-        return;
-    if (LoadKernel("Shaders/ddgi_glossy_resolve.shaderpkg", m_GlossyResolve, "DDGI.GlossyResolve"))
-        m_Device->RequestComputePipeline(m_GlossyResolve.PipelineId);
-    if (LoadKernel("Shaders/ddgi_glossy_resolve_blur.shaderpkg", m_GlossyResolveBlur, "DDGI.GlossyResolveBlur"))
-        m_Device->RequestComputePipeline(m_GlossyResolveBlur.PipelineId);
+        return State::Failed;
+    State result = State::Warm;
+    const auto include = [&](State state) {
+        if (state != State::Warm && result != State::Failed)
+            result = state;
+    };
+    const auto request = [&](const char* path, KernelPipeline& kernel, const char* name) {
+        if (LoadKernel(path, kernel, name))
+            include(m_Device->RequestComputePipeline(kernel.PipelineId));
+        else
+            include(State::Failed);
+    };
+    // Both kernels resolve diffuse irradiance even with the glossy lobes disabled.
+    request("Shaders/ddgi_glossy_resolve.shaderpkg", m_GlossyResolve, "DDGI.GlossyResolve");
+    request("Shaders/ddgi_glossy_resolve_blur.shaderpkg", m_GlossyResolveBlur, "DDGI.GlossyResolveBlur");
     if (!IsContactGIActive())
-        return;
-    if (LoadKernel("Shaders/ssgi_probe_trace.shaderpkg", m_SsgiTrace, "SSGI.ProbeTrace"))
-        m_Device->RequestComputePipeline(m_SsgiTrace.PipelineId);
-    if (LoadKernel("Shaders/ssgi_probe_project.shaderpkg", m_SsgiProject, "SSGI.ProbeProject"))
-        m_Device->RequestComputePipeline(m_SsgiProject.PipelineId);
-    if (LoadKernel("Shaders/ssgi_probe_integrate.shaderpkg", m_SsgiIntegrate, "SSGI.ProbeIntegrate"))
-        m_Device->RequestComputePipeline(m_SsgiIntegrate.PipelineId);
+        return result;
+    const State resolve = result;
+    result = State::Warm;
+    request("Shaders/ssgi_probe_trace.shaderpkg", m_SsgiTrace, "SSGI.ProbeTrace");
+    request("Shaders/ssgi_probe_project.shaderpkg", m_SsgiProject, "SSGI.ProbeProject");
+    request("Shaders/ssgi_probe_integrate.shaderpkg", m_SsgiIntegrate, "SSGI.ProbeIntegrate");
     if (EnsureContactGICopyPipeline())
     {
         Rendering::PipelineFormatKey copyKey{};
         copyKey.ColorFormats[0] = Rendering::TextureFormat::R16G16B16A16_FLOAT;
         copyKey.ColorCount = 1u;
         copyKey.RasterizationSamples = 1u;
-        m_Device->RequestGraphicsPipeline(m_ContactGICopyPipeline, copyKey);
+        include(m_Device->RequestGraphicsPipeline(m_ContactGICopyPipeline, copyKey));
     }
+    else
+        include(State::Failed);
+    if (contactGI)
+        *contactGI = result;
+    return resolve;
 }
 
 void DDGIProbeFeature::DeclareContactGISceneHistoryCapture(

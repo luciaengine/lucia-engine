@@ -131,6 +131,7 @@ class TerrainShadowBake
         const void* Graph = nullptr;
         uint64_t FrameIndex = 0;
         bool Present = false;
+        bool PipelinesPending = false;
         Rendering::RenderGraph::RGTexture Map{};
         Rendering::RenderGraph::RGTexture Ground{};
         CBTTerrain::TerrainShadowGrid Grid{};
@@ -188,7 +189,7 @@ class TerrainShadowBake
                                                        BindlessMap& slot, bool& fresh);
     // Declares the maps and the frame's bake into `frame`; false when no map can be published.
     bool DeclareFrameMap(Engine::Renderer::RenderServices& rs, Rendering::RenderGraph::RGFrame& frame,
-                         uint64_t worldId, const TerrainShadowBakeInputs& inputs);
+                         uint64_t worldId, const TerrainShadowBakeInputs& inputs, bool mayDefer);
     // Fills a new image of both maps with the value that means no terrain shadow, ahead of its first bake.
     static void DeclareNewMapsClear(Rendering::RenderGraph::RGFrame& frame, Rendering::RenderGraph::RGTexture map,
                                     Rendering::RenderGraph::RGTexture ground);

@@ -10,6 +10,8 @@
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/DepthResolveNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.h"
+#include "Engine/Rendering/Pipeline/Nodes/FullscreenShaderNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/ViewParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricFogNode.h"
@@ -23,6 +25,7 @@
 #include "Ocean/OceanRenderFeature.h"
 #include "Ocean/OceanRenderNode.h"
 #include "Ocean/OceanSurfaceMaterial.h"
+#include "HeldPipelineBuilds.h"
 #include "RGPassQuery.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/Device.h"
@@ -34,6 +37,7 @@
 #include "Types/StringUtils.h"
 #include "StagedTestPaths.h"
 #include "TestCameraEye.h"
+#include "TestDeviceHelper.h"
 
 #include <gtest/gtest.h>
 
@@ -89,6 +93,10 @@ struct WaterSliceDecl
     bool ReflectionsDeclared = false;           // a reflection pass reads anything
     bool ReflectionsReadPostOceanDepth = false; // a reflection pass samples the depth with the water
     bool ReflectionsReadPreOceanDepth = false;  // a reflection pass samples the depth without it
+    std::set<std::string> CloudPassesReadingSceneDepth;
+    bool CustomCloudDepthPreserved = false;
+    bool DistinctTracedDepth = false;
+    std::set<std::string> CloudPassesReadingTracedDepth;
     // The reflection pyramid (View.SSRHiZ): built this frame, the name of the depth its build reads,
     // and whether every pass that wrote that depth ran after the last write of the view depth.
     bool PyramidBuilt = false;
@@ -223,23 +231,35 @@ class WaterReflectionSlices
                m_Registry.Register(
                    "VolumetricFog", [] { return std::make_unique<Nodes::VolumetricFogNode>(); }, true) &&
                m_Registry.Register(
+                   "FullscreenShader", [] { return std::make_unique<Nodes::FullscreenShaderNode>(); }, true) &&
+               m_Registry.Register(
+                   "TemporalFullscreenShader", [] { return std::make_unique<Nodes::TemporalFullscreenShaderNode>(); },
+                   true) &&
+               m_Registry.Register(
                    "OceanRender", [] { return std::make_unique<GameEngine::Ocean::OceanRenderNode>(); }, true);
     }
 
     // The first frame registers the ocean's surface contributor and its material may compile over a
     // few frames: declare until the surface draws, or a bounded number of frames when it never does.
     // The graph frames are numbered from `firstFrame`.
-    WaterSliceDecl Declare(uint64_t firstFrame = 0)
+    WaterSliceDecl Declare(uint64_t firstFrame = 0, bool probeClouds = false, bool publishTracedDepth = false)
     {
         RenderPipelineBlueprint bp;
         bp.pipelineName = "WaterReflectionSlices";
         bp.passes.push_back(Step("ViewParams", "ViewParamsUpload", R"({"id":"ViewParams","type":"ViewParamsUpload"})"));
         // The view depth resolved before the water draws, as in the shipped graph.
         bp.passes.push_back(Step("DepthResolve", "DepthResolve", R"({"id":"DepthResolve","type":"DepthResolve"})"));
-        bp.passes.push_back(Step("Ocean", "OceanRender", R"({"id":"Ocean","type":"OceanRender"})"));
+        // A distinct texture stands in for traced primary hits on devices without ray queries.
+        if (publishTracedDepth)
+            bp.passes.push_back(Step("PrimaryDepth", "DepthResolve",
+                R"({"output":"View.PathTracingCloudDepth","poolName":"WaterSlices.PrimaryDepth.View"})"));
+        const bool includeOcean = !probeClouds || m_WaterInView;
+        if (includeOcean)
+            bp.passes.push_back(Step("Ocean", "OceanRender", R"({"id":"Ocean","type":"OceanRender"})"));
         bp.passes.push_back(Step("World", "WorldRender", R"({"id":"World","type":"WorldRender"})"));
-        bp.passes.push_back(Step("OceanUnderwater", "OceanRender",
-                                 R"({"id":"OceanUnderwater","type":"OceanRender","mode":"underwater"})"));
+        if (includeOcean)
+            bp.passes.push_back(Step("OceanUnderwater", "OceanRender",
+                                     R"({"id":"OceanUnderwater","type":"OceanRender","mode":"underwater"})"));
         bp.worldColorResolveTargetRef = "SceneColor";
         bp.resources.push_back(
             {"SceneColor",
@@ -261,6 +281,27 @@ class WaterReflectionSlices
                                      m_WithReflectionsNode
                                          ? R"({"id":"Fog","type":"VolumetricFog","output":"HDRSSSR"})"
                                          : R"({"id":"Fog","type":"VolumetricFog","output":"SceneColor"})"));
+        if (probeClouds)
+        {
+            // Only the depth binding matters here. Declare the real shader packages under independent
+            // pass names and discard the recording before any draws with these partial bindings.
+            const auto probe = [&](const char* id, const char* package, const char* input, bool temporal = false) {
+                bp.resources.push_back(
+                    {id, R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource"]})"});
+                const char* type = temporal ? "TemporalFullscreenShader" : "FullscreenShader";
+                std::string json = std::string(R"({"shaderPkg":"Shaders/)") + package +
+                                   R"(.shaderpkg","inputs":{"uDepth":")" + input + R"("},"output":")" + id + '"';
+                if (temporal)
+                    json += R"(,"temporalHistory":{"binding":"uHistory"})";
+                json += '}';
+                bp.passes.push_back(Step(id, type, json.c_str()));
+            };
+            probe("CloudMarch", "volumetric_clouds_march", "View.DepthResolved");
+            probe("CloudResolve", "volumetric_clouds_resolve", "View.DepthResolved", true);
+            probe("CloudComposite", "volumetric_clouds_composite", "View.DepthResolved");
+            probe("CloudLayer", "atmospheric_cloud_layer", "View.DepthResolved");
+            probe("CloudCustom", "volumetric_clouds_composite", "View.Depth");
+        }
         RenderPipelineInstance instance(*m_Rs, m_Registry);
         instance.SetBlueprint(bp);
         constexpr uint32_t kMaxFrames = 30;
@@ -268,8 +309,10 @@ class WaterReflectionSlices
         std::set<std::string> oceanPasses;
         for (uint32_t i = 0; i < kMaxFrames && !(m_WaterInView ? last.SurfaceDrawn : last.ReflectionsDeclared); ++i)
         {
-            last = DeclareOneFrame(instance, firstFrame + i);
+            last = DeclareOneFrame(instance, firstFrame + i, probeClouds);
             oceanPasses.insert(last.OceanPasses.begin(), last.OceanPasses.end());
+            if (!includeOcean)
+                break;
         }
         last.OceanPasses = oceanPasses;
         // The surface registers one program per set of its pass keywords on first use: the
@@ -297,7 +340,7 @@ class WaterReflectionSlices
     }
 
   private:
-    WaterSliceDecl DeclareOneFrame(RenderPipelineInstance& instance, uint64_t index)
+    WaterSliceDecl DeclareOneFrame(RenderPipelineInstance& instance, uint64_t index, bool probeClouds)
     {
         WaterSliceDecl out;
         FramePools pools(m_Device);
@@ -360,6 +403,40 @@ class WaterReflectionSlices
             if (const auto it = resources->Textures.find({m_View, Names::View::DepthResolvedPostOcean});
                 it != resources->Textures.end())
                 publishedDepth = it->second;
+        if (probeClouds)
+        {
+            RenderGraph::RGTexture tracedDepth{};
+            if (resources)
+                if (const auto it = resources->Textures.find({m_View, "View.PathTracingCloudDepth"});
+                    it != resources->Textures.end())
+                    tracedDepth = it->second;
+            out.DistinctTracedDepth = tracedDepth.IsValid() && publishedDepth.IsValid() &&
+                                      tracedDepth.Id != publishedDepth.Id;
+            auto sceneDepth = publishedDepth;
+            if (!m_WaterInView && resources)
+                if (const auto it = resources->Textures.find({m_View, Names::View::DepthResolved});
+                    it != resources->Textures.end())
+                    sceneDepth = it->second;
+            for (const auto& a : g.Accesses())
+            {
+                const char* pass = g.PassName(a.Pass);
+                if (!pass || a.Access != RenderGraph::RGAccess::Sampled)
+                    continue;
+                for (const char* id : {"CloudMarch", "CloudResolve", "CloudComposite", "CloudLayer"})
+                {
+                    if (!RGQuery::Matches(pass, RGQuery::Family{id}))
+                        continue;
+                    if (sceneDepth.IsValid() && a.Resource == sceneDepth.Id)
+                        out.CloudPassesReadingSceneDepth.insert(id);
+                    if (tracedDepth.IsValid() && a.Resource == tracedDepth.Id)
+                        out.CloudPassesReadingTracedDepth.insert(id);
+                }
+                if (a.Resource == depth.Id && RGQuery::Matches(pass, RGQuery::Family{"CloudCustom"}))
+                    out.CustomCloudDepthPreserved = true;
+            }
+            frame.DiscardRecordedPasses();
+            return out;
+        }
         DescribeReflectionPyramid(g, depth, publishedDepth, out);
         // The world pass's slice locations (ReflectionsProvider): normal 1, weight 2, radiance 3.
         const std::pair<const char*, uint32_t> slices[] = {{"View.NormalRoughness.Written", 1u},
@@ -562,6 +639,136 @@ TEST(RenderPipelineDeclareTests, ReflectionsTraceFromTheDepthWithTheWater)
         << "the reflections must sample View.DepthResolvedPostOcean when the water draws";
     EXPECT_FALSE(decl.ReflectionsReadPreOceanDepth)
         << "the reflections must not trace from the depth without the water";
+}
+
+TEST(RenderPipelineDeclareTests, CloudsStopAtTheWaterSurfaceAndRespectExplicitDepth)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    for (bool water : {false, true})
+    {
+        SCOPED_TRACE(water);
+        WaterReflectionSlices rig;
+        ASSERT_TRUE(rig.Up(device, false, false, water));
+        const auto decl = rig.Declare(0, true);
+        rig.Down();
+        ASSERT_EQ(decl.SurfaceDrawn, water);
+        const std::set<std::string> expected = {"CloudMarch", "CloudResolve", "CloudComposite", "CloudLayer"};
+        EXPECT_EQ(decl.CloudPassesReadingSceneDepth, expected);
+        EXPECT_TRUE(decl.CustomCloudDepthPreserved);
+    }
+}
+
+TEST(RenderPipelineDeclareTests, CloudsPreferTracedPrimaryDepthOverRasterOceanDepth)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    WaterReflectionSlices rig;
+    ASSERT_TRUE(rig.Up(device, false, false, true));
+    const auto decl = rig.Declare(0, /*probeClouds=*/true, /*publishTracedDepth=*/true);
+    rig.Down();
+    ASSERT_TRUE(decl.SurfaceDrawn);
+    ASSERT_TRUE(decl.DistinctTracedDepth);
+    const std::set<std::string> expected = {"CloudMarch", "CloudResolve", "CloudComposite", "CloudLayer"};
+    EXPECT_EQ(decl.CloudPassesReadingTracedDepth, expected);
+    EXPECT_TRUE(decl.CloudPassesReadingSceneDepth.empty());
+    EXPECT_TRUE(decl.CustomCloudDepthPreserved);
+}
+
+// An editor view may turn clouds on after the pipeline's startup requests. Hold the builds
+// across a declaration, then release them without changing the view or its cloud settings.
+TEST(RenderPipelineDeclareTests, EditorCloudActivationWaitsOffThreadAndRetriesWithoutPublishingUnwrittenInputs)
+{
+    const auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    RenderServices rs;
+    ASSERT_TRUE(rs.Initialize(device.get()));
+    const auto camera = rs.Views().AllocateCamera("CloudCamera");
+    CameraData data{};
+    data.view = Mathematics::Matrix4x4::Identity();
+    data.proj = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0471976f, 1.0f, 0.5f, 600.0f);
+    data.viewProj = data.proj;
+    rs.Views().SetCameraData(camera, ::GameEngine::Tests::TestCameraWithEye(data), {0.5f, 600.0f});
+    const auto view = rs.Views().AllocateView("CloudView", camera, ViewPurpose::EditorScene,
+                                               ViewParticipation::OnDemand);
+    rs.Views().SetViewRenderLayerMask(view, GameEngine::Rendering::RenderLayerMask::Default());
+    rs.Views().SetViewTargets(view, 0, 0, 0, {});
+    PostProcessSettings settings{};
+    settings.CloudsDensityMultiplier = 1.0f;
+    settings.CloudsRadius = 5000.0f;
+    settings.CloudsThickness = 500.0f;
+    ASSERT_TRUE(settings.IsVolumetricCloudsActive());
+    rs.Views().SetViewPostProcessOverride(view, settings);
+
+    RenderPipelineNodeRegistry registry;
+    Nodes::RegisterEngineNodeTypes(registry);
+    RenderPipelineBlueprint bp;
+    bp.pipelineName = "CloudActivation";
+    bp.passes.push_back(Step("Params", "VolumetricCloudsParamsUpload", R"({"buffer":"CloudParams"})"));
+    bp.passes.push_back(Step("Fields", "VolumetricCloudsVolume", R"({"nearField":"CustomField"})"));
+    bp.passes.push_back(Step("Lighting", "VolumetricCloudsWorldCoupling", R"({"nearField":"CustomField"})"));
+    // The test only declares the depth and cloud dependencies. Discard these partial bindings before execution.
+    bp.passes.push_back(Step("March", "FullscreenShader",
+        R"({"shaderPkg":"Shaders/volumetric_clouds_march.shaderpkg","inputs":{"uNearField":"CustomField","uDepth":"View.DepthResolved"},"output":"MarchColor"})"));
+    bp.passes.push_back(Step("Temporal", "TemporalFullscreenShader",
+        R"({"shaderPkg":"Shaders/volumetric_clouds_resolve.shaderpkg","inputs":{"uMarch":"MarchColor","uDepth":"View.DepthResolved"},"temporalHistory":{"binding":"uHistory"},"output":"TemporalColor","stitchWhenSkipped":false})"));
+    bp.passes.push_back(Step("Mask", "FullscreenShader",
+        R"({"shaderPkg":"Shaders/volumetric_clouds_front_mask.shaderpkg","inputs":{"uClouds":"TemporalColor"},"output":"CloudFrontMask"})"));
+    bp.passes.push_back(Step("Composite", "FullscreenShader",
+        R"({"shaderPkg":"Shaders/volumetric_clouds_composite.shaderpkg","inputs":{"uClouds":"TemporalColor","uSceneColor":"View.Color"},"passthroughInput":"uSceneColor","output":"CompositeColor"})"));
+    // Both stages have a real producer and target but no parameter buffer. Neither a fresh
+    // allocation nor the single input of the mask is a valid result of a declined draw.
+    bp.passes.push_back(Step("MissingParams", "FullscreenShader",
+        R"({"shaderPkg":"Shaders/volumetric_clouds_march.shaderpkg","inputs":{"uNearField":"CustomField","uDepth":"View.DepthResolved"},"buffers":{"CloudParams":"Missing"},"output":"UnwrittenMarch"})"));
+    bp.passes.push_back(Step("MissingMaskParams", "FullscreenShader",
+        R"({"shaderPkg":"Shaders/volumetric_clouds_front_mask.shaderpkg","inputs":{"uClouds":"TemporalColor"},"buffers":{"CloudParams":"Missing"},"output":"UnwrittenMask"})"));
+    for (const char* name : {"MarchColor", "TemporalColor", "CloudFrontMask", "CompositeColor",
+                              "UnwrittenMarch", "UnwrittenMask"})
+        bp.resources.push_back(
+            {name, R"({"kind":"texture","scope":"perView","format":"R16G16B16A16_FLOAT","extent":{"scale":[1,1]},"usage":["renderTarget","shaderResource"]})"});
+    bp.outputs = {{"FinalColor", "CompositeColor"}, {"History", "TemporalColor"}, {"Mask", "CloudFrontMask"},
+                  {"Sky", "CloudPanorama"}, {"BadMarch", "UnwrittenMarch"}, {"BadMask", "UnwrittenMask"}};
+    {
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+        FramePools pools(device.get());
+        GameEngine::Testing::HeldPipelineBuilds held(*device);
+        const auto declare = [&](uint64_t frameIndex, bool warm) {
+            RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+            frame.BeginFrame(frameIndex);
+            const auto color = frame.ImportPersistentTexture(
+                "Scene", TargetDesc(TextureFormat::R16G16B16A16_FLOAT,
+                                    static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource)));
+            const auto depth = frame.ImportPersistentTexture(
+                "Depth", TargetDesc(TextureFormat::D32_FLOAT,
+                                    static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource)));
+            ViewDesc active = *rs.Views().FindViewDesc(view);
+            active.participationFrames = 1;
+            const ViewTargetsRG target{view, color, depth, {}};
+            instance.Declare(frame, {&target, 1}, {&active, 1});
+            for (const char* id : {"Fields", "Lighting", "March", "Temporal", "Mask", "Composite"})
+                EXPECT_EQ(RGQuery::CountDeclared(frame.Graph(), RGQuery::Family{id}) > 0, warm) << id;
+            const auto finalColor = instance.GetOutputRG(view, "FinalColor");
+            EXPECT_TRUE(finalColor.IsValid());
+            EXPECT_EQ(finalColor.Id == color.Id, !warm);
+            for (const char* output : {"History", "Mask", "Sky"})
+                EXPECT_EQ(instance.GetOutputRG(view, output).IsValid(), warm) << output;
+            EXPECT_FALSE(instance.GetOutputRG(view, "BadMarch").IsValid());
+            EXPECT_FALSE(instance.GetOutputRG(view, "BadMask").IsValid());
+            frame.DiscardRecordedPasses();
+        };
+        declare(0, false);
+        EXPECT_EQ(rs.Views().FindViewDesc(view)->participationFrames, 2u);
+        EXPECT_GE(held.RunAll(), 9u) << "five compute and four graphics pipelines must build together";
+        declare(1, true);
+        held.RunAll();
+    }
+    rs.Shutdown();
 }
 
 // The reflections march a pyramid and confirm a hit against the depth: both must be the same depth,

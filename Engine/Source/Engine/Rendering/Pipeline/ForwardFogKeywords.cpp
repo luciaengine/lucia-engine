@@ -4,6 +4,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Rendering/Core/Device.h"
 
 namespace GameEngine::Engine::Renderer::Pipeline
 {
@@ -34,7 +35,13 @@ Rendering::MaterialKeyword VolumetricCloudsPassKeyword(ViewDeclare& d, const std
     if (cloudsRef.empty() ||
         !d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId).IsVolumetricCloudsActive())
         return Rendering::MaterialKeyword::None;
-    if (!d.ResolveTexture(cloudsRef).IsValid())
+    // An editor view may still be building its cloud pipelines. Do not materialize an
+    // unwritten front mask for late transparent draws while its producer is deferred.
+    const auto* device = d.Services.GetDevice();
+    const bool editor = d.View.purpose == Rendering::ViewPurpose::EditorScene && device &&
+                        device->BuildsPipelineRequestsOffCallingThread();
+    const auto mask = editor ? d.FindPublishedViewTexture(d.View.id, cloudsRef) : d.ResolveTexture(cloudsRef);
+    if (!mask.IsValid())
         return Rendering::MaterialKeyword::None;
     return Rendering::MaterialKeyword::VolumetricClouds;
 }

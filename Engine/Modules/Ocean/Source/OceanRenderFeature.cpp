@@ -1895,15 +1895,25 @@ void OceanRenderFeature::RequestViewSimulationPipelines()
         m_SprayGPU.RequestPipelinesAhead(*m_Device);
 }
 
-void OceanRenderFeature::RequestWaveSimulationPipelines()
+Rendering::PipelineBuildState OceanRenderFeature::RequestWaveSimulationPipelines(bool includeFoam)
 {
+    using Rendering::PipelineBuildState;
     if (!m_Device || !m_FFTReady)
-        return;
-    m_FFT.RequestPipelines(*m_Device);
+        return PipelineBuildState::Failed;
+    auto result = m_FFT.RequestPipelines(*m_Device);
+    const auto request = [this, &result](Rendering::ComputePipelineId id)
+    {
+        const auto state = m_Device->RequestComputePipeline(id);
+        if (state != PipelineBuildState::Warm && result != PipelineBuildState::Failed)
+            result = state;
+    };
     if (m_HeightFieldReady)
-        m_Device->RequestComputePipeline(m_HeightField.GetPipelineId());
+        request(m_HeightField.GetPipelineId());
     if (m_CombineReady && IsCombineEnabled())
-        m_Device->RequestComputePipeline(m_CombineSim.GetPipelineId());
+        request(m_CombineSim.GetPipelineId());
+    if (includeFoam && m_FoamReady && m_FoamSim.GetPendingSubstepCount() > 0u)
+        request(m_FoamSim.GetPipelineId());
+    return result;
 }
 
 bool OceanRenderFeature::RequestSurfacePipeline(Engine::Renderer::RenderServices& rs,

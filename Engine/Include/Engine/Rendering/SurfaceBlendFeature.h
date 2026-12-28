@@ -5,6 +5,7 @@
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector3.h"
 #include "Rendering/Core/Handle.h"
+#include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Types/FlatMap.h"
 
@@ -67,7 +68,8 @@ public:
     ~SurfaceBlendFeature() override;
 
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
-    void RequestPipelinesAhead(Rendering::IDevice& device);
+    Rendering::PipelineBuildState RequestPipelinesAhead(Rendering::IDevice& device, uint32_t samples,
+                                                        bool stampClusterLod = false);
 
     bool IsReady() const { return m_ShadersReady; }
 

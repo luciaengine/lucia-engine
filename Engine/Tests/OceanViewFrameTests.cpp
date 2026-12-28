@@ -1101,6 +1101,30 @@ Mathematics::Vector3 CameraPos(const Rendering::CameraData& camera)
 
 } // namespace
 
+TEST(OceanUnderwaterViewFrame, WaterlineUsesTheSurfaceGridAndHorizontalDisplacementLimit)
+{
+    OceanRenderFeature feature;
+    feature.SetHasOcean(true);
+    OceanParamsGPU params{};
+    params.Time = 12.5f;
+    params.FFTCascadeCount = kOceanFFTCascades;
+    params.MaxHorizontalDisplacement = 0.75f;
+    params.RingCellsPerTile = 24.0f;
+    feature.SetParams(params);
+    for (const OceanAnchor frame : {OceanAnchor{}, kFarAnchor})
+    {
+        const Mathematics::WorldPosition origin = OceanAnchorOrigin(frame);
+        const Rendering::CameraData camera = CameraAt({origin.X, -0.22, origin.Z - 7.0});
+        const OceanParamsGPU surface = FillView(feature, camera, frame);
+        const OceanUnderwaterParamsGPU waterline = BuildUnderwater(camera, params);
+        EXPECT_FLOAT_EQ(waterline.LocalFFT.y, surface.MaxHorizontalDisplacement);
+        EXPECT_FLOAT_EQ(waterline.LocalFFT.z, surface.RingCellsPerTile);
+        EXPECT_FLOAT_EQ(waterline.LocalFFT.w, surface.PatchExtent);
+        EXPECT_FLOAT_EQ(waterline.PatternOffset.z, surface.RingSnapPhaseX);
+        EXPECT_FLOAT_EQ(waterline.PatternOffset.w, surface.RingSnapPhaseZ);
+    }
+}
+
 // Near the origin, at P1, P1b, P1-600 and P1-3000 with the sea at 0 and at 37.3 m, each pass uploads the block of
 // the 32-bit world frame byte for byte: the inverse of viewProj, view and cameraPos.
 TEST(OceanUnderwaterViewFrame, NearTheOriginEachPassUploadsTheBaseBlock)

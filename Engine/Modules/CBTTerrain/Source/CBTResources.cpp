@@ -868,6 +868,40 @@ Rendering::BufferHandle CBTResources::CreateDefaultPageTable()
     return table;
 }
 
+bool CBTResources::SetSharedPagedSources(Rendering::TextureHandle height, Rendering::TextureHandle cache,
+                                        Rendering::BufferHandle ring, uint32_t firstWord)
+{
+    if (!m_Ready || m_FrameSets != 1u || !m_DefaultPageTable.IsValid() || !cache.IsValid() || !ring.IsValid())
+        return false;
+    if (!height.IsValid())
+        height = m_DefaultHeight;
+    uint32_t changed = 0u;
+    for (uint32_t slot = 0u; slot < m_TextureRing; ++slot)
+    {
+        if (m_BoundHeight[slot] != height)
+            ++changed;
+        if (m_BoundPageCache[slot] != cache)
+            ++changed;
+    }
+    if (changed != 0u || ring != m_PageTable)
+    {
+        // Every slot shares the same descriptor set. Its last submitted reader protects all
+        // bindings, so replace them together before another frame can use this set.
+        if (!WaitForSourceReaders())
+        {
+            Logger::Log::Error("CBTResources: paged source bindings have no completed graphics submission");
+            return false;
+        }
+        m_BoundHeight.fill(height);
+        m_BoundPageCache.fill(cache);
+        m_TerrainSourceGeneration += changed;
+        m_PageTable = ring;
+        WriteDescriptorSet();
+    }
+    m_PageTableBaseWord = firstWord;
+    return true;
+}
+
 bool CBTResources::SetPageTable(Rendering::BufferHandle ring, uint32_t firstWord)
 {
     if (!m_Ready)

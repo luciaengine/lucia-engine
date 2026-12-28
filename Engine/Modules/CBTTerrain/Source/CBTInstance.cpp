@@ -319,20 +319,21 @@ uint32_t CBTInstance::RefineToView(const CBTClassifyDesc& classify, const CBTFra
 void CBTInstance::SubmitUpdatesAndWait(CBTClassifyDesc classify, const CBTFrameParams& params,
                                        uint32_t passes, uint32_t frameCounter, bool forceFirstVertexEval)
 {
+    // The camera and the uploaded height changes are constant for the entire batch.
+    // RecordUpdate orders the dependent dispatches and flips neighbor parity between levels.
+    auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+    if (!cl)
+        return;
+    cl->Begin();
     const uint32_t gate = classify.GateVertexEval;
     for (uint32_t pass = 0; pass < passes; ++pass)
     {
         classify.GateVertexEval = (forceFirstVertexEval && pass == 0u) ? 0u : gate;
-        auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
-        if (!cl)
-            return;
-        cl->Begin();
         RecordUpdate(*cl, classify, params, frameCounter);
-        cl->End();
-        std::vector<CommandList*> lists{cl.get()};
-        m_Device->ExecuteCommandLists(lists);
-        m_Device->WaitGpuSyncToken(m_Device->LastSubmissionToken(IDevice::QueueType::Graphics));
     }
+    cl->End();
+    m_Device->ExecuteCommandLists({cl.get()});
+    m_Device->WaitGpuSyncToken(m_Device->LastSubmissionToken(IDevice::QueueType::Graphics));
 }
 
 void CBTInstance::DispatchDirect(CommandList& cl, CBTKernel kernel, const CBTPushConstants& pc,

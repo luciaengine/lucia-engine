@@ -254,11 +254,29 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
         return;
     }
 
+    // Overlap both requests with the volume builds. Never sample a field that the volume
+    // producer has not yet published, even if the graph describes a texture with that name.
+    const bool editor = d.View.purpose == ViewPurpose::EditorScene && device->BuildsPipelineRequestsOffCallingThread();
+    if (editor && EnsurePipelines(*device))
+    {
+        const auto shadow = device->RequestComputePipeline(m_ShadowPipelineId);
+        const auto panorama = device->RequestComputePipeline(m_PanoramaPipelineId);
+        if (shadow == PipelineBuildState::Pending || panorama == PipelineBuildState::Pending)
+            rs.Views().RequestViewFrame(d.View.id);
+        if (shadow != PipelineBuildState::Warm || panorama != PipelineBuildState::Warm)
+        {
+            ClearCloudPanoramaIfOwned(rs, d.View);
+            return;
+        }
+    }
+    const auto field = [&](const std::string& ref) {
+        return editor ? d.FindPublishedViewTexture(d.View.id, ref) : d.ResolveTexture(ref);
+    };
     const PipelineBufferBindingRG cloudParams = d.ResolveBuffer(m_CloudParamsRef);
-    const RenderGraph::RGTexture nearField = d.ResolveTexture(m_NearFieldRef);
-    const RenderGraph::RGTexture nearLight = d.ResolveTexture(m_NearLightRef);
-    const RenderGraph::RGTexture farField = d.ResolveTexture(m_FarFieldRef);
-    const RenderGraph::RGTexture farLight = d.ResolveTexture(m_FarLightRef);
+    const RenderGraph::RGTexture nearField = field(m_NearFieldRef);
+    const RenderGraph::RGTexture nearLight = field(m_NearLightRef);
+    const RenderGraph::RGTexture farField = field(m_FarFieldRef);
+    const RenderGraph::RGTexture farLight = field(m_FarLightRef);
     const CameraData* camera = rs.Views().FindCameraData(d.View.cameraId);
     if (!cloudParams.IsValid() || !nearField.IsValid() || !nearLight.IsValid() ||
         !farField.IsValid() || !farLight.IsValid() || !camera || !EnsurePipelines(*device))

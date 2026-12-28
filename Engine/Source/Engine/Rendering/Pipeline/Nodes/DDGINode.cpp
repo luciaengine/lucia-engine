@@ -1,5 +1,6 @@
 #include "Engine/Rendering/Pipeline/Nodes/DDGINode.h"
 
+#include "Engine/Rendering/DDGIEligibleView.h"
 #include "Engine/Rendering/DDGIProbeFeature.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -41,6 +42,29 @@ void DDGINode::Declare(RenderPipelineInstance& /*instance*/, const PipelineDecla
     if (!feature.IsInitialized())
         return;
 
+    // The grid allocation, clears and uploads form a single solve. Do not advance it or
+    // make an atlas visible while its required pipelines are outstanding.
+    const auto& volume = feature.GetActiveVolume();
+    DDGIProbePipelines probes{};
+    if (volume.Enabled && device->BuildsPipelineRequestsOffCallingThread())
+    {
+        bool requested = false;
+        for (const auto& view : ctx.Views)
+        {
+            if (view.purpose != ViewPurpose::EditorScene || !IsDDGIEligibleView(view, volume.WorldId))
+                continue;
+            if (!requested)
+            {
+                probes = feature.RequestProbePipelinesAhead();
+                requested = true;
+            }
+            if (probes.HasPendingBuilds())
+                ctx.Services.Views().RequestViewFrame(view.id);
+        }
+        if (probes.Solve != PipelineBuildState::Warm)
+            return;
+    }
+
     // The frame spine ran the shared pool's BeginFrame for this app frame.
     // Its result feeds DeclareProbePasses' epoch/hash TLAS-rebuild gate: a
     // mesh's BLAS becoming ready this frame forces a TLAS refresh even without
@@ -49,7 +73,7 @@ void DDGINode::Declare(RenderPipelineInstance& /*instance*/, const PipelineDecla
     // pending.
     const bool anyBlasBecameReady = sceneAS ? sceneAS->BlasBecameReadyThisFrame() : false;
 
-    feature.DeclareProbePasses(ctx.Frame, ctx.Services, ctx.DeltaTimeSeconds, anyBlasBecameReady);
+    feature.DeclareProbePasses(ctx.Frame, ctx.Services, ctx.DeltaTimeSeconds, anyBlasBecameReady, probes);
 }
 
 void DDGINode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)

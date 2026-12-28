@@ -32,6 +32,7 @@
 #include "Rendering/Core/BarrierMapping.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Common/Frustum.h"
+#include "Rendering/Common/Utils.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Geometry/VertexAttributeFlags.h"
 #include "Rendering/Materials/MaterialDocument.h"
@@ -1144,7 +1145,7 @@ std::optional<GrassShaderLocation> FindGrassShaderLocation(bool cookedPrograms)
     return location;
 }
 
-// Compiles `program` and interns its pipeline. Builds no backend pipeline.
+// Loads or compiles `program` and interns its pipeline. Builds no backend pipeline.
 bool InternGrassComputePipeline(Rendering::IDevice& device, const GrassShaderLocation& location,
                                 const GrassComputeProgram& program,
                                 const Rendering::DescriptorSetLayoutDesc& layout, bool compat,
@@ -1167,7 +1168,15 @@ bool InternGrassComputePipeline(Rendering::IDevice& device, const GrassShaderLoc
         }
         computeProgram.assign(cookedBytes.begin(), cookedBytes.end());
     }
-    else
+    else if (!compat && ShaderProgramAsset::GetShaderCacheRoots().ReadOnly.empty() &&
+             Rendering::ShaderCompileService::MaxSupportedSpirv() == Rendering::SpirvTarget::Spirv_1_6)
+    {
+        // The build stages the full profile's SPIR-V 1.6 beside the other compute stages. Packaged
+        // games keep their cooked cache's priority, and older devices compile for their own target.
+        const std::string staged = std::string("Shaders/") + shaderFile + ".spv";
+        computeProgram = Rendering::Utils::TryLoadShaderFile(staged.c_str());
+    }
+    if (computeProgram.empty())
     {
         Rendering::ShaderProgramCompileRequest req =
             MakeGrassComputeCompileRequest(location.EngineShaders, program, compat);
@@ -1253,13 +1262,22 @@ bool TerrainGrassRenderFeature::InternComputePipelines(Engine::Renderer::RenderS
                                          compat, m_WindPipelineId);
 }
 
-void TerrainGrassRenderFeature::RequestComputePipelines(Engine::Renderer::RenderServices& rs)
+Rendering::PipelineBuildState TerrainGrassRenderFeature::RequestComputePipelines(Engine::Renderer::RenderServices& rs)
 {
+    using Rendering::PipelineBuildState;
     if (!InternComputePipelines(rs))
-        return;
+        return PipelineBuildState::Failed;
+    auto state = PipelineBuildState::Warm;
     for (const Rendering::ComputePipelineId id :
          {m_ClassifyPipelineId, m_PlanPipelineId, m_ComputePipelineId, m_WindPipelineId})
-        m_Device->RequestComputePipeline(id);
+    {
+        const auto build = m_Device->RequestComputePipeline(id);
+        if (build == PipelineBuildState::Failed)
+            return PipelineBuildState::Failed;
+        if (build == PipelineBuildState::Pending)
+            state = PipelineBuildState::Pending;
+    }
+    return state;
 }
 
 bool TerrainGrassRenderFeature::EnsureComputePipeline(Engine::Renderer::RenderServices& rs)

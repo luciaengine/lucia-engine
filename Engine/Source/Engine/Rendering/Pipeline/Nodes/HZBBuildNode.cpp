@@ -270,19 +270,17 @@ void HZBBuildNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     RequestBuildPipelines(*device, ahead.RenderWidth, ahead.RenderHeight);
 }
 
-void HZBBuildNode::RequestBuildPipelines(IDevice& device, uint32_t renderWidth, uint32_t renderHeight)
+PipelineBuildState HZBBuildNode::RequestBuildPipelines(IDevice& device, uint32_t renderWidth, uint32_t renderHeight)
 {
     LoadShaders(&device);
     if (!m_PipelineId.IsValid() || renderWidth == 0u || renderHeight == 0u)
-        return;
-    if (!BuildsWithSpd(renderWidth, renderHeight))
-    {
-        device.RequestComputePipeline(m_FromDepthPipelineId);
-        device.RequestComputePipeline(m_PipelineId);
-        return;
-    }
-    device.RequestComputePipeline(m_SpdPipelineId);
-    device.RequestComputePipeline(m_SpdFinalizePipelineId);
+        return PipelineBuildState::Failed;
+    const bool spd = BuildsWithSpd(renderWidth, renderHeight);
+    const auto first = device.RequestComputePipeline(spd ? m_SpdPipelineId : m_FromDepthPipelineId);
+    const auto last = device.RequestComputePipeline(spd ? m_SpdFinalizePipelineId : m_PipelineId);
+    if (first == PipelineBuildState::Failed || last == PipelineBuildState::Failed)
+        return PipelineBuildState::Failed;
+    return first == PipelineBuildState::Pending ? first : last;
 }
 
 bool HZBBuildNode::BuildsWithSpd(uint32_t w, uint32_t h) const

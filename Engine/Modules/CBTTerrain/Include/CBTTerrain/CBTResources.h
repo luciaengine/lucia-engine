@@ -160,13 +160,12 @@ class CBTResources
     // frame slot, the next write to a terrain-source binding then waits for that submit first.
     void NoteSubmitOutsideAFrame() { m_UnframedSubmitPending = m_FrameSets > 1u; }
 
-    // Monotonic version of the terrain-texture ring bindings (height/atlas/coarse). Bumped whenever
-    // SetHeightSource/SetAtlasSource/SetCoarseSource actually change a slot, and by
-    // RebindTerrainSourcesToDefault. The re-provision oracle asserts this advances in the same update
+    // Monotonic version of the height, atlas, coarse and page-cache bindings. Each changed slot
+    // advances it once. The re-provision oracle asserts this advances in the same update
     // a retired heightmap is dropped, proving no ring element outlives the retired texture.
     uint64_t GetTerrainSourceGeneration() const { return m_TerrainSourceGeneration; }
 
-    // Test/diagnostic: how many ring elements (across the height/atlas/coarse rings) currently bind
+    // Test/diagnostic: how many height, atlas, coarse and page-cache ring elements currently bind
     // `texture`. The oracle asserts this is 0 for a retired texture after the rebind.
     uint32_t CountTerrainSourceSlots(Rendering::TextureHandle texture) const;
 
@@ -194,6 +193,10 @@ class CBTResources
     // Binding 22: binds TerrainPageFeature's page-table ring, whose slot for this frame starts at word
     // `firstWord`; an invalid ring binds the zeroed default. A new ring handle rewrites the sets.
     bool SetPageTable(Rendering::BufferHandle ring, uint32_t firstWord);
+    // Before recording, bind a paged terrain to every element of a shared set in one retirement.
+    // The table's base word still advances each frame. Per-frame descriptor sets use the slot setters.
+    bool SetSharedPagedSources(Rendering::TextureHandle height, Rendering::TextureHandle cache,
+                               Rendering::BufferHandle ring, uint32_t firstWord);
     Rendering::BufferHandle GetPageTableBuffer() const { return m_PageTable; }
     Rendering::TextureHandle GetDefaultAtlasHeightTexture() const { return m_DefaultAtlasHeight; }
     Rendering::TextureHandle GetDefaultAtlasCoarseTexture() const { return m_DefaultAtlasCoarse; }

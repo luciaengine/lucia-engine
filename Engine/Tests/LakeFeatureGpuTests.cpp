@@ -1,5 +1,6 @@
 #include "Ocean/LakeRenderFeature.h"
 #include "Ocean/OceanRenderNode.h"
+#include "Ocean/ShallowWaterRenderFeature.h"
 #include "Ocean/WaterRippleFeature.h"
 
 #include "Engine/Rendering/Pipeline/Nodes/ViewParamsUploadNode.h"
@@ -12,6 +13,7 @@
 #include "Rendering/Core/RenderGraph/RGResourcePool.h"
 #include "Rendering/Core/RenderGraph/RGTransientPool.h"
 #include "Rendering/Core/RenderGraph/RGUploadRing.h"
+#include "HeldPipelineBuilds.h"
 #include "TestCameraEye.h"
 #include "TestDeviceHelper.h"
 
@@ -41,6 +43,118 @@ glm::mat4 MakeOrthoReverseZLH(float halfExtent, float nearZ, float farZ)
     return m;
 }
 } // namespace
+
+TEST(LakeFeatureGpuTests, SceneViewDefersLocalWaterUntilItsSurfacePipelinesAreWarm)
+{
+    using namespace Rendering;
+    namespace P = Engine::Renderer::Pipeline;
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    Engine::Renderer::RenderServices services;
+    ASSERT_TRUE(services.Initialize(device.get()));
+    {
+        constexpr uint64_t kWorld = 907u;
+        auto& views = services.Views();
+        const auto cameraId = views.AllocateCamera("LocalWaterCamera");
+        CameraData camera{};
+        camera.view = Mathematics::Matrix4x4::Identity();
+        camera.proj = Mathematics::Matrix4x4(MakeOrthoReverseZLH(25.0f, 0.5f, 50.0f));
+        camera.viewProj = camera.proj;
+        camera.cameraPos.y = 12.0f;
+        views.SetCameraData(cameraId, ::GameEngine::Tests::TestCameraWithEye(camera), {0.5f, 50.0f});
+        const auto viewId = views.AllocateView("LocalWater", cameraId, ViewPurpose::EditorScene,
+                                               ViewParticipation::OnDemand);
+        views.SetViewWorldId(viewId, kWorld);
+        views.SetViewRenderLayerMask(viewId, RenderLayerMask::Default());
+
+        LakeSnapshot lake{};
+        lake.EntityBits = 1u;
+        lake.ScaledHalfExtents = {5.0f, 5.0f};
+        lake.Surface.Shape = Components::LakeShape::Ellipse;
+        lake.Surface.PlanarReflections = false;
+        lake.Surface.UnderwaterTint = true;
+        services.EnsureFeature<LakeRenderFeature>().SyncLakes(services, kWorld, {&lake, 1}, {});
+        ShallowWaterSnapshot shallow{};
+        shallow.EntityBits = 2u;
+        shallow.ScaledHalfExtents = {5.0f, 5.0f};
+        shallow.Settings.GridResolution = 65u;
+        shallow.Settings.PlanarReflections = false;
+        services.EnsureFeature<ShallowWaterRenderFeature>().SyncShallowWaters(
+            services, kWorld, {&shallow, 1}, {}, {}, 1.0f / 60.0f);
+        WaterRipplePoolSnapshot pool{};
+        pool.EntityBits = 3u;
+        pool.Desc.BoundsMinXZ = {-2.0f, -2.0f};
+        pool.Desc.BoundsMaxXZ = {2.0f, 2.0f};
+        pool.Desc.Width = pool.Desc.Height = 64u;
+        services.EnsureFeature<WaterRippleFeature>().SyncPools(services, kWorld, {&pool, 1}, {}, 1.0f / 60.0f);
+
+        P::RenderPipelineNodeRegistry registry;
+        ASSERT_TRUE(registry.Register("ViewParamsUpload",
+                                      [] { return std::make_unique<P::Nodes::ViewParamsUploadNode>(); }, true));
+        ASSERT_TRUE(registry.Register("Ocean", [] { return std::make_unique<OceanRenderNode>(); }, true));
+        P::RenderPipelineBlueprint blueprint;
+        blueprint.pipelineName = "LocalWater";
+        P::RenderPipelineBlueprint::Pass upload{};
+        upload.id = "Params";
+        upload.type = "ViewParamsUpload";
+        upload.enabled = upload.perView = true;
+        upload.passJson = R"({"buffer":"ViewParams"})";
+        P::RenderPipelineBlueprint::Pass water{};
+        water.id = "LocalWater";
+        water.type = "Ocean";
+        water.enabled = water.perView = true;
+        water.passJson = R"({"mode":"underwater"})";
+        blueprint.passes = {upload, water};
+        P::RenderPipelineInstance pipeline(services, registry);
+        pipeline.SetBlueprint(blueprint);
+
+        RenderGraph::RGResourcePool persistent(device.get());
+        RenderGraph::RGTransientPool transient(device.get());
+        RenderGraph::RGUploadRing ring(device.get(), 2, 4 * 1024 * 1024);
+        GameEngine::Testing::HeldPipelineBuilds held(*device);
+        const auto declare = [&](uint64_t frameIndex, size_t expectedDraws)
+        {
+            RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+            frame.BeginFrame(frameIndex);
+            TextureDesc desc{};
+            desc.width = desc.height = 64u;
+            desc.depth = desc.mipLevels = desc.arrayLayers = desc.sampleCount = 1u;
+            desc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+            desc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource);
+            const auto color = frame.CreateTexture("LocalWaterColor", desc);
+            desc.format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+            desc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource);
+            const auto depth = frame.CreateTexture("LocalWaterDepth", desc);
+            const P::ViewTargetsRG target{viewId, color, depth, {}};
+            ViewDesc active = *views.FindViewDesc(viewId);
+            active.participationFrames = 1;
+            pipeline.Declare(frame, {&target, 1}, {&active, 1});
+            size_t draws = 0;
+            for (const auto& attachment : frame.Attachments())
+                if (attachment.Tex == color.Id && attachment.Ops.Load == RenderGraph::RGLoadOp::Load)
+                    ++draws;
+            EXPECT_EQ(draws, expectedDraws);
+            frame.DiscardRecordedPasses();
+        };
+        declare(0, 0);
+        EXPECT_EQ(views.FindViewDesc(viewId)->participationFrames, 2u);
+        EXPECT_GE(held.RunAll(), 3u);
+        declare(1, 3);
+        held.RunAll();
+
+        // Going underwater requests the tint for the first time. The three warm surfaces keep drawing.
+        camera.cameraPos.y = -1.0f;
+        views.SetCameraData(cameraId, ::GameEngine::Tests::TestCameraWithEye(camera), {0.5f, 50.0f});
+        declare(2, 3);
+        EXPECT_GE(held.RunAll(), 1u);
+        declare(3, 4);
+        held.RunAll();
+    }
+    services.Shutdown();
+    device->Shutdown();
+}
 
 TEST(LakeFeatureGpuTests, OceanRenderNodeDrawsStandaloneLakeWithoutOceanOnHeadlessGpu)
 {

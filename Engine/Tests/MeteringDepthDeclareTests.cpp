@@ -607,8 +607,13 @@ struct PausedOceanBuilds
     // In the frame that registers the surface material: its base compile runs on a worker.
     bool SurfaceRegistered = false;
     bool SurfaceCompileOnWorker = false;
+    bool AlternateFogCompileOnWorker = false;
     // After the pause: the view's recorded submersion turns the underwater look on.
     bool UnderwaterAfterPause = false;
+    bool CompositeWhileBuilding = false;
+    bool CompositeAfterBuild = false;
+    bool WavesWhileBuilding = false;
+    bool WavesAfterBuild = false;
     // With the engine up, after the first frame: ready to show once the compile tasks return and before
     // the surface material publishes; and ready after the publish, with the tracker's status then.
     bool ReadyBeforePublish = false;
@@ -662,19 +667,24 @@ struct PausedOceanSetup
 };
 
 // The GUID of the surface material of the view's world pass keywords.
-GUID SurfaceMaterialGuid(MeteringDepthFixture& f)
+GUID SurfaceMaterialGuid(MeteringDepthFixture& f, bool alternateFog = false)
 {
-    const Rendering::MaterialKeyword passKeywords =
+    Rendering::MaterialKeyword passKeywords =
         f.Rs->Views().GetViewDeclaredWorldPassKeywords(f.View).value_or(Rendering::MaterialKeyword::None) &
         ~Rendering::MaterialKeyword::SSSRNormalRoughness;
+    if (alternateFog)
+    {
+        constexpr auto kFog = Rendering::MaterialKeyword::HeightFog;
+        passKeywords = Rendering::HasKeyword(passKeywords, kFog) ? passKeywords & ~kFog : passKeywords | kFog;
+    }
     return GameEngine::Ocean::OceanSurfaceMaterialGuid(passKeywords);
 }
 
 // True when the surface material is registered and its base compile runs on a worker, so its
 // registering frame built no pipeline on the main thread.
-bool IsSurfaceCompileOnWorker(MeteringDepthFixture& f)
+bool IsSurfaceCompileOnWorker(MeteringDepthFixture& f, bool alternateFog = false)
 {
-    const GUID guid = SurfaceMaterialGuid(f);
+    const GUID guid = SurfaceMaterialGuid(f, alternateFog);
     const Engine::Renderer::Material* material = f.Rs->Materials().Registry().Find(guid);
     return material && f.Rs->Materials().IsBaseCompileInFlight(guid) && !material->GetGraphicsPipelineId().IsValid();
 }
@@ -811,6 +821,25 @@ std::optional<PausedOceanBuilds> RunPausedOceanView(const PausedOceanSetup& setu
         instance.Declare(frame, targets, views);
         if (dispatcher)
         {
+            for (const auto& access : frame.Graph().Accesses())
+            {
+                const char* name = frame.Graph().PassName(access.Pass);
+                if (name && (std::string_view(name) == "OceanFFTGenerate" || std::string_view(name) == "OceanFoamSim"))
+                {
+                    if (frameIndex == 0)
+                        builds.WavesWhileBuilding = true;
+                    else
+                        builds.WavesAfterBuild = true;
+                }
+                if (name && std::string_view(name).starts_with("Ocean.Underwater.View") &&
+                    std::string_view(name).ends_with(".Composite"))
+                {
+                    if (frameIndex == 0)
+                        builds.CompositeWhileBuilding = true;
+                    else
+                        builds.CompositeAfterBuild = true;
+                }
+            }
             // The held requests run before the record, as the workers would run them during the declare.
             builds.BlockingAtDeclare += dispatcher->TakeBlockingCount();
             AddNewNames(HeldPipelineBuilds::WarmComputePipelineNames(*f.Device), warm, builds.BuiltAtDeclare);
@@ -832,6 +861,7 @@ std::optional<PausedOceanBuilds> RunPausedOceanView(const PausedOceanSetup& setu
         {
             builds.SurfaceRegistered = true;
             builds.SurfaceCompileOnWorker = IsSurfaceCompileOnWorker(f);
+            builds.AlternateFogCompileOnWorker = IsSurfaceCompileOnWorker(f, true);
         }
         const bool probeReadiness = setup.EngineUp && frameIndex == 0;
         if (probeReadiness)
@@ -942,6 +972,7 @@ TEST(RenderPipelineDeclareTests, SceneViewCompilesNewOceanMaterialsOnAWorker)
         GTEST_SKIP() << "No Vulkan device available";
     ASSERT_TRUE(builds->SurfaceRegistered);
     EXPECT_TRUE(builds->SurfaceCompileOnWorker);
+    EXPECT_TRUE(builds->AlternateFogCompileOnWorker) << "the first fog toggle would hide the water during compilation";
 }
 
 // The live game draw registers the surface material with its base compile inline: the frame that
@@ -953,6 +984,7 @@ TEST(RenderPipelineDeclareTests, ALiveViewCompilesTheOceanSurfaceMaterialInTheFr
         GTEST_SKIP() << "No Vulkan device available";
     ASSERT_TRUE(builds->SurfaceRegistered) << "the live frames drew no surface";
     EXPECT_FALSE(builds->SurfaceCompileOnWorker) << "the live draw left the surface material to a worker";
+    EXPECT_FALSE(builds->AlternateFogCompileOnWorker);
 }
 
 // A view that draws its world from boot over the ocean: the depth resolve and the ocean nodes ask for
@@ -998,6 +1030,28 @@ TEST(RenderPipelineDeclareTests, APausedSubmergedViewWithTheUnderwaterLookRecord
     if (!builds)
         GTEST_SKIP() << "No Vulkan device available";
     EXPECT_TRUE(builds->UnderwaterAfterPause) << "the paused frames recorded no submersion for the view";
+}
+
+TEST(RenderPipelineDeclareTests, ASubmergedEditorViewWaitsForWarmPipelinesBeforeAddingTheOverlay)
+{
+    const auto builds = RunPausedOceanView(
+        {.CameraY = -5.0f, .UnderwaterLook = true, .LiveFromBoot = true, .EditorScene = true});
+    if (!builds)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_FALSE(builds->CompositeWhileBuilding);
+    EXPECT_TRUE(builds->CompositeAfterBuild);
+    EXPECT_EQ(builds->BlockingAtRecord, 0u);
+}
+
+TEST(RenderPipelineDeclareTests, ASceneViewQueuesWavesAndFoamBeforeTheirFirstDispatch)
+{
+    const auto builds = RunPausedOceanView({.LiveFromBoot = true, .EditorScene = true});
+    if (!builds)
+        GTEST_SKIP() << "No Vulkan device available";
+    EXPECT_TRUE(builds->FoamWarmAfterPause);
+    EXPECT_FALSE(builds->WavesWhileBuilding);
+    EXPECT_TRUE(builds->WavesAfterBuild);
+    EXPECT_EQ(builds->BlockingAtRecord, 0u);
 }
 
 // Gameplay queries of the waves keep the wave simulation running with no water in view, so the pause

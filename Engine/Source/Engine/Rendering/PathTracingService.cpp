@@ -2075,9 +2075,10 @@ Rendering::ComputePipelineId PathTracingService::MaterialPipeline(Rendering::Com
     return full;
 }
 
-bool PathTracingService::AllWavefrontPipelinesReady() const
+bool PathTracingService::CanUseWavefront(const ResolvedPathTracingSettings& settings) const
 {
-    return m_WfRayGenPipeline.IsValid() && m_WfRayGenMeta && m_WfPrepPipeline.IsValid() && m_WfPrepMeta &&
+    return settings.WavefrontSorting && settings.SamplesPerPixel <= 4 &&
+           m_WfRayGenPipeline.IsValid() && m_WfRayGenMeta && m_WfPrepPipeline.IsValid() && m_WfPrepMeta &&
            m_WfDiffusePipeline.IsValid() && m_WfDiffuseMeta && m_WfGlossyPipeline.IsValid() && m_WfGlossyMeta &&
            m_WfDeltaPipeline.IsValid() && m_WfDeltaMeta && m_WfResolvePipeline.IsValid() && m_WfResolveMeta;
 }
@@ -2108,7 +2109,9 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
     if (!m_Device || !settings.Enabled)
         return;
     LoadShaders();
-    if (m_TracePipeline.IsValid())
+    // A wavefront view needs the monolithic shader only if its queue allocation fails.
+    const bool wavefront = CanUseWavefront(settings);
+    if (!wavefront && m_TracePipeline.IsValid())
         m_Device->RequestComputePipeline(m_TracePipeline);
     if (settings.Denoise && settings.DenoiseStrength > 1e-4f && m_DenoisePipeline.IsValid())
     {
@@ -2120,9 +2123,9 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
             {
                 if (m_CompactDenoisePipeline.IsValid())
                     m_Device->RequestComputePipeline(m_CompactDenoisePipeline);
-                if (settings.WavefrontSorting && m_MotionResolvePipeline.IsValid())
+                if (wavefront && m_MotionResolvePipeline.IsValid())
                     m_Device->RequestComputePipeline(m_MotionResolvePipeline);
-                if (settings.WavefrontSorting && m_OpaqueMotionResolvePipeline.IsValid())
+                if (wavefront && m_OpaqueMotionResolvePipeline.IsValid())
                     m_Device->RequestComputePipeline(m_OpaqueMotionResolvePipeline);
             }
             for (uint32_t pass = 0; pass < count; ++pass)
@@ -2143,7 +2146,7 @@ void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings
         m_Device->RequestComputePipeline(m_RestorePipeline);
     if (settings.RadianceCache && m_CacheDecayPipeline.IsValid())
         m_Device->RequestComputePipeline(m_CacheDecayPipeline);
-    if (settings.WavefrontSorting)
+    if (wavefront)
     {
         const auto& effectiveOutdoor = m_HasOutdoorOverride ? m_OutdoorOverride : outdoor;
         const auto meshOnly = MeshOnlyForView(effectiveOutdoor, hasHeightFog, settings.Accumulate);
@@ -2251,10 +2254,13 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     Pipeline::PipelineBufferBindingRG heightFogParams,
     Rendering::RenderGraph::RGTexture skyBackdrop,
     const PathTracingOutdoorDesc* outdoorDesc,
-    Rendering::RenderGraph::RGTexture primaryAlbedo)
+    Rendering::RenderGraph::RGTexture primaryAlbedo,
+    Rendering::RenderGraph::RGTexture* outCloudDepth)
 {
     namespace RG = Rendering::RenderGraph;
 
+    if (outCloudDepth)
+        *outCloudDepth = {};
     if (outReactiveMask)
         *outReactiveMask = {};
 
@@ -2588,8 +2594,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const bool cameraMoved = !hardReset && (cameraHash != vb->LastCameraHash);
     const bool objectsMoved = !hardReset && instancesChanged;
     const bool anyMoved = cameraMoved || objectsMoved;
-    if (hardReset)
-        vb->AccumulatedSamples = 0u;
+    const bool resetHistory = hardReset || vb->HistoryInterrupted;
 
     const float baseInternalScale = std::clamp(
         settings.InternalResolutionScale,
@@ -2658,47 +2663,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const bool buildEnvCdf = hasSkyCube && m_EnvCdfPipeline.IsValid() && m_EnvCdfMeta != nullptr &&
                              (!m_EnvCdfValid || iblBakeCount != m_LastEnvCdfBakeCount ||
                               iblDigest != m_LastEnvCdfDigest || cubeKey != m_LastEnvCdfCubeKey);
-    if (buildEnvCdf)
-    {
-        m_LastEnvCdfBakeCount = iblBakeCount;
-        m_LastEnvCdfDigest = iblDigest;
-        m_LastEnvCdfCubeKey = cubeKey;
-        m_EnvCdfValid = true;
-        frame.AddComputePass(
-            "PathTracing.EnvCdf", Rendering::PassPhase::kEarlySetup,
-            [&](RG::RGPassBuilder& p) {
-                p.UsePipeline(m_EnvCdfPipeline);
-                p.Read(skyIrradianceRG, RG::RGTextureRead::Sampled);
-                p.Write(envCdfRG, RG::RGBufferWrite::Storage);
-            },
-            [this, skyCube, skySampler](RG::RGContext& ctx) {
-                auto* dev = ctx.GetDevice();
-                auto* cl = ctx.Cmd;
-                if (!dev || !cl || !m_EnvCdfMeta || !m_EnvCdfBuf.IsValid())
-                    return;
-                Rendering::DescriptorSetDesc dsDesc{};
-                dsDesc.layout = m_EnvCdfSet0Layout;
-                dsDesc.transient = true;
-                dsDesc.debugName = "PathTracing.EnvCdf.Set0";
-                auto ds = dev->CreateDescriptorSet(dsDesc);
-                if (!ds.IsValid())
-                    return;
-                Rendering::NamedDescriptorWriter wd(dev, ds, *m_EnvCdfMeta, 0);
-                bool ok = true;
-                ok &= wd.TryAddCombinedImageSampler("uSkyCube", skyCube, skySampler);
-                ok &= wd.TryAddStorageBuffer("PTEnvCdfOut", m_EnvCdfBuf, 0, m_EnvCdfBytes);
-                if (!ok)
-                    return;
-                wd.Flush();
-                const Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_EnvCdfPipeline);
-                if (!pipe.IsValid())
-                    return;
-                cl->SetPipeline(pipe);
-                cl->BindDescriptorSet(0, ds, pipe);
-                cl->Dispatch(1u, 1u, 1u);
-            });
-    }
-    const bool useEnvCdf = hasSkyCube && m_EnvCdfValid;
     const bool useRadianceCache =
         settings.RadianceCache && m_RadianceCacheBuf.IsValid() && m_CacheDecayPipeline.IsValid() &&
         m_CacheDecayMeta != nullptr;
@@ -2724,8 +2688,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const uint32_t blend = !canPredict ? 0u : cameraMoved ? std::min(vb->MotionBlend + 4u, kSettleFrames)
                                                         : (vb->MotionBlend > 0u ? vb->MotionBlend - 1u : 0u);
     const bool hadPrediction = vb->PredictedCameraFrame;
-    vb->PredictedCameraFrame = false;
-    vb->MotionBlend = 0u;
     static const bool fsrNativeAA = Platform::EnvironmentSwitchEnabled("GE_PT_FSR_NATIVE_AA", false);
     const bool nativeAA = fsrNativeAA && !useSubRes && width >= 64u && height >= 64u &&
                           m_Device->GetAPI() == Rendering::GraphicsAPI::Vulkan &&
@@ -2779,10 +2741,12 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const bool useMetalFXDenoised = canUseDevice && vb->MetalFXDenoised != nullptr;
     const bool useDeviceTemporal = (useSubRes || nativeAA) && canUseDevice && !useMetalFXDenoised &&
                                    vb->DeviceUpscaler != nullptr;
-    if (!useMetalFXDenoised && !useDeviceTemporal && vb->UpscalerHasHistory)
-        vb->UpscalerHasHistory->store(false);
+    const bool packDeviceGuides = useMetalFXDenoised || useDeviceTemporal;
+    // A reduced or checkerboard trace does not have a current primary hit for every output pixel.
+    bool packCloudDepth = outCloudDepth && effectiveOutdoor.HasWater && runDenoise && !useSubRes &&
+                          !useCheckerboard && m_GuidePackPipeline.IsValid() && m_GuidePackMeta;
     const bool useTsrUpscale =
-        useMetalFXDenoised || useDeviceTemporal ||
+        packDeviceGuides ||
         (runDenoise && useSubRes && settings.TemporalUpscale && sceneDepth.IsValid() && tsrFeature.EnsureReady(*m_Device));
 
     const bool hasHeightFog = heightFogParams.IsValid();
@@ -2800,6 +2764,241 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         fogOffset = dummyFog.Offset;
     }
     const Mathematics::Matrix4x4 invViewRelM = Mathematics::Inverse(cam.viewRel);
+
+    // With one analytic light and a small emitter, standalone frames can spend
+    // the reservoir search budget on a second visibility sample instead.
+    const bool smallEmitter = spp == 1u && lightCount == 1u && nonAmbientCount == 1u &&
+                              emissiveTriCount <= 12u && m_EmissiveTotalWeight > 1e-6f;
+    const bool pairEmitter = smallEmitter && !settings.Accumulate && !runDenoise && !useRadianceCache &&
+                             !useRestirGi && !useCheckerboard;
+    const bool foldBox = pairEmitter && m_SingleBoxEmitter && emissiveTriCount == 12u;
+    const bool directLights = nonAmbientCount + emissiveTriCount < 3u || pairEmitter ||
+                              (smallEmitter && cameraMoved && !objectsMoved);
+    const bool resolveCoverage = nativeMotion && runDenoise && !useMetalFXDenoised && !neuralDenoise &&
+                                 settings.DenoiseIterations == 2 && !objectsMoved && !useCheckerboard;
+    // Keep stationary, neural, and higher-sample histories at full precision.
+    const bool compactColor = resolveCoverage && spp == 1u;
+
+    const bool useWavefront =
+        CanUseWavefront(settings) && EnsureWavefrontBuffers(*vb, traceW, traceH, useRadianceCache);
+
+    const uint32_t effectiveMaxBounces = (useRadianceCache && maxBounces == 2u) ? 3u : maxBounces;
+    const uint32_t wfBounceCap =
+        (m_HasTransmissiveMaterials || m_HasSubsurfaceMaterials || effectiveOutdoor.HasWater)
+            ? std::max(effectiveMaxBounces, 4u)
+            : effectiveMaxBounces;
+
+    // A separate shader keeps the reservoir loops and their live registers
+    // out of simple lighting passes. The full pipeline is always available.
+    const bool direct = directLights && m_WfDirectPipeline.IsValid() && m_WfDirectMeta;
+    // A scheduled rebuild may be culled. Both the last committed TLAS and
+    // any replacement must permit skipping triangle candidate callbacks.
+    const bool opaqueGeometry = m_BuiltTlasOpaque && (!m_TlasBuildExecuted || m_PendingTlasOpaque);
+    const bool directOpaque = direct && opaqueGeometry && m_WfDirectOpaquePipeline.IsValid() && m_WfDirectOpaqueMeta;
+    const bool opaque = !direct && opaqueGeometry && m_WfOpaquePipeline.IsValid() && m_WfOpaqueMeta;
+    // A single weighted scan visits every fixed light. Keep it through
+    // camera starts and stops so queued stationary frames do not repeat
+    // the search with temporal and spatial light reservoirs.
+    const bool analytic = opaque && !objectsMoved && runDenoise && settings.Accumulate &&
+                          spp == 1u && !useCheckerboard && canCompactLights && emissiveTriCount == 0u &&
+                          nonAmbientCount >= 8u && lightCount <= 12u &&
+                          m_WfAnalyticPipeline.IsValid() && m_WfAnalyticMeta;
+    auto rayGen = m_WfRayGenPipeline;
+    const auto* rayGenMeta = m_WfRayGenMeta.get();
+    const auto* rayGenLayout = &m_WfRayGenSet0Layout;
+    const char* rayGenName = "PathTracing.WF.RayGen.S";
+    if (analytic)
+    {
+        rayGen = m_WfAnalyticPipeline;
+        rayGenMeta = m_WfAnalyticMeta.get();
+        rayGenLayout = &m_WfAnalyticSet0Layout;
+        rayGenName = "PathTracing.WF.RayGen.Analytic.S";
+    }
+    else if (opaque)
+    {
+        rayGen = m_WfOpaquePipeline;
+        rayGenMeta = m_WfOpaqueMeta.get();
+        rayGenLayout = &m_WfOpaqueSet0Layout;
+        rayGenName = "PathTracing.WF.RayGen.Opaque.S";
+    }
+    else if (directOpaque)
+    {
+        rayGen = m_WfDirectOpaquePipeline;
+        rayGenMeta = m_WfDirectOpaqueMeta.get();
+        rayGenLayout = &m_WfDirectOpaqueSet0Layout;
+        rayGenName = "PathTracing.WF.RayGen.Direct.Opaque.S";
+    }
+    else if (direct)
+    {
+        rayGen = m_WfDirectPipeline;
+        rayGenMeta = m_WfDirectMeta.get();
+        rayGenLayout = &m_WfDirectSet0Layout;
+        rayGenName = "PathTracing.WF.RayGen.Direct.S";
+    }
+    // An outdoor override or a supplied fog buffer requires the full intersection
+    // and segment lighting code, even when the previous view had neither.
+    const auto meshOnly = MeshOnlyForView(effectiveOutdoor, hasHeightFog, settings.Accumulate);
+    rayGen = MaterialPipeline(rayGen, meshOnly.Primary);
+    const bool opaqueDiffuse = opaqueGeometry && m_WfOpaqueDiffusePipeline.IsValid() && m_WfOpaqueDiffuseMeta;
+    const auto diffuse =
+        MaterialPipeline(opaqueDiffuse ? m_WfOpaqueDiffusePipeline : m_WfDiffusePipeline, meshOnly.Bounce);
+    const bool opaqueGlossy = opaqueGeometry && m_WfOpaqueGlossyPipeline.IsValid() && m_WfOpaqueGlossyMeta;
+    const auto glossy =
+        MaterialPipeline(opaqueGlossy ? m_WfOpaqueGlossyPipeline : m_WfGlossyPipeline, meshOnly.Bounce);
+    const auto delta = MaterialPipeline(m_WfDeltaPipeline, meshOnly.Bounce);
+
+    // A turn starts from a full-precision history. Only specialize the
+    // repeated moving frames where both slots use the compact layout.
+    auto resolve = m_WfResolvePipeline;
+    if (compactColor && vb->PrevCompactColor)
+    {
+        if (opaqueGeometry && m_OpaqueMotionResolvePipeline.IsValid())
+            resolve = m_OpaqueMotionResolvePipeline;
+        else if (m_MotionResolvePipeline.IsValid())
+            resolve = m_MotionResolvePipeline;
+    }
+
+    // Native motion already has a second, guided reconstruction in MetalFX.
+    // Keep the unit-stride pass for reflections and skip the coarse wavelets.
+    const uint32_t waveletCount = nativeMotion && useMetalFXDenoised ? 1u : denoisePasses;
+    const bool fsrMotion = anyMoved && useSubRes && useDeviceTemporal &&
+                           vb->DeviceUpscaler->RequiresPreparedDepth();
+    const bool specializeMotion = (nativeMotion && (waveletCount == 2u || waveletCount == 3u)) ||
+                                  (fsrMotion && waveletCount == 3u);
+    struct WaveletPass
+    {
+        Rendering::ComputePipelineId Pipeline{};
+        bool MotionTile = false;
+    };
+    std::array<WaveletPass, kMaxDenoisePasses> wavelets{};
+    for (uint32_t pass = 0u; pass < waveletCount; ++pass)
+    {
+        const auto slot = MotionDenoiseSlot(pass, waveletCount);
+        WaveletPass& stage = wavelets[pass];
+        stage.MotionTile = specializeMotion && m_MotionDenoisePipelines[slot].IsValid();
+        stage.Pipeline = stage.MotionTile ? m_MotionDenoisePipelines[slot] : m_DenoisePipeline;
+        if (compactColor && pass == 0u && m_CompactDenoisePipeline.IsValid())
+            stage.Pipeline = m_CompactDenoisePipeline;
+    }
+    const bool decayCache = m_CacheDecayPipeline.IsValid() && m_CacheDecayMeta && m_RadianceCacheBuf.IsValid() &&
+                            (useRadianceCache || !m_RadianceCacheInitialized);
+
+    // Graph preparation waits for every UsePipeline. Queue this view's actual variants together
+    // and keep raster color until all are ready. Recheck each frame so dropped jobs and shader
+    // invalidation are handled by the device's build table.
+    if (m_Device->BuildsPipelineRequestsOffCallingThread())
+    {
+        const auto tsrState = useTsrUpscale && !useMetalFXDenoised && !useDeviceTemporal
+                                  ? tsrFeature.RequestPipelinesAhead(*m_Device, true)
+                                  : Rendering::PipelineBuildState::Warm;
+        bool pending = tsrState == Rendering::PipelineBuildState::Pending;
+        bool failed = tsrState == Rendering::PipelineBuildState::Failed;
+        const auto requestPipeline = [&](Rendering::ComputePipelineId pipeline) {
+            const auto state = m_Device->RequestComputePipeline(pipeline);
+            pending |= state == Rendering::PipelineBuildState::Pending;
+            failed |= state == Rendering::PipelineBuildState::Failed;
+        };
+        if (useWavefront)
+        {
+            requestPipeline(rayGen);
+            if (wfBounceCap > 1u)
+            {
+                requestPipeline(diffuse);
+                requestPipeline(glossy);
+                requestPipeline(delta);
+            }
+            requestPipeline(m_WfPrepPipeline);
+            requestPipeline(resolve);
+        }
+        else
+            requestPipeline(m_TracePipeline);
+        if (buildEnvCdf)
+            requestPipeline(m_EnvCdfPipeline);
+        if (decayCache)
+            requestPipeline(m_CacheDecayPipeline);
+        for (uint32_t pass = 0u; pass < waveletCount; ++pass)
+        {
+            if (pass == 0u || wavelets[pass].Pipeline != wavelets[pass - 1u].Pipeline)
+                requestPipeline(wavelets[pass].Pipeline);
+        }
+        if (neuralDenoise && runDenoise && wavelets[0].Pipeline != m_DenoisePipeline)
+            requestPipeline(m_DenoisePipeline);
+        if (packDeviceGuides)
+        {
+            requestPipeline(m_GuidePackPipeline);
+            requestPipeline(m_RestorePipeline);
+            if (blend != 0u && useMetalFXDenoised)
+                requestPipeline(m_PredictPipeline);
+        }
+        else if (packCloudDepth)
+        {
+            // Optional when the device upscaler is off. Keep tracing while clouds use raster depth.
+            const auto state = m_Device->RequestComputePipeline(m_GuidePackPipeline);
+            packCloudDepth = state == Rendering::PipelineBuildState::Warm;
+            if (state == Rendering::PipelineBuildState::Pending)
+                services.Views().RequestViewFrame(viewId);
+        }
+        if (pending && !failed)
+            services.Views().RequestViewFrame(viewId);
+        if (pending || failed)
+        {
+            // Motion vectors on the next frame refer to raster output. Preserve the last
+            // traced pose for variant selection but restart temporal filtering on resume.
+            vb->HistoryInterrupted = true;
+            vb->HasTsrHistory = false;
+            return sourceHdr;
+        }
+    }
+
+    if (resetHistory)
+        vb->AccumulatedSamples = 0u;
+
+    vb->PredictedCameraFrame = false;
+    vb->MotionBlend = 0u;
+    if (!useMetalFXDenoised && !useDeviceTemporal && vb->UpscalerHasHistory)
+        vb->UpscalerHasHistory->store(false);
+
+    if (buildEnvCdf)
+    {
+        m_LastEnvCdfBakeCount = iblBakeCount;
+        m_LastEnvCdfDigest = iblDigest;
+        m_LastEnvCdfCubeKey = cubeKey;
+        m_EnvCdfValid = true;
+        frame.AddComputePass(
+            "PathTracing.EnvCdf", Rendering::PassPhase::kEarlySetup,
+            [&](RG::RGPassBuilder& p) {
+                p.UsePipeline(m_EnvCdfPipeline);
+                p.Read(skyIrradianceRG, RG::RGTextureRead::Sampled);
+                p.Write(envCdfRG, RG::RGBufferWrite::Storage);
+            },
+            [this, skyCube, skySampler](RG::RGContext& ctx) {
+                auto* dev = ctx.GetDevice();
+                auto* cl = ctx.Cmd;
+                if (!dev || !cl || !m_EnvCdfMeta || !m_EnvCdfBuf.IsValid())
+                    return;
+                Rendering::DescriptorSetDesc dsDesc{};
+                dsDesc.layout = m_EnvCdfSet0Layout;
+                dsDesc.transient = true;
+                dsDesc.debugName = "PathTracing.EnvCdf.Set0";
+                auto ds = dev->CreateDescriptorSet(dsDesc);
+                if (!ds.IsValid())
+                    return;
+                Rendering::NamedDescriptorWriter wd(dev, ds, *m_EnvCdfMeta, 0);
+                bool ok = true;
+                ok &= wd.TryAddCombinedImageSampler("uSkyCube", skyCube, skySampler);
+                ok &= wd.TryAddStorageBuffer("PTEnvCdfOut", m_EnvCdfBuf, 0, m_EnvCdfBytes);
+                if (!ok)
+                    return;
+                wd.Flush();
+                const Rendering::PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_EnvCdfPipeline);
+                if (!pipe.IsValid())
+                    return;
+                cl->SetPipeline(pipe);
+                cl->BindDescriptorSet(0, ds, pipe);
+                cl->Dispatch(1u, 1u, 1u);
+            });
+    }
+    const bool useEnvCdf = hasSkyCube && m_EnvCdfValid;
 
     const uint32_t prevSlot = vb->HistoryIndex & 1u;
     const uint32_t curSlot = prevSlot ^ 1u;
@@ -2837,21 +3036,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.TraceCfg[2] = ++vb->FrameIndex;
     ubo.TraceCfg[3] = emissiveTriCount;
     static const bool segmentLighting = Platform::EnvironmentSwitchEnabled("GE_PT_SEGMENT_LIGHTING", true);
-    ubo.Flags[0] = hardReset ? 1u : 0u;
+    ubo.Flags[0] = resetHistory ? 1u : 0u;
     ubo.Flags[1] = settings.Accumulate ? 1u : 0u;
-    // With one analytic light and a small emitter, standalone frames can spend
-    // the reservoir search budget on a second visibility sample instead.
-    const bool smallEmitter = spp == 1u && lightCount == 1u && nonAmbientCount == 1u &&
-                              emissiveTriCount <= 12u && m_EmissiveTotalWeight > 1e-6f;
-    const bool pairEmitter = smallEmitter && !settings.Accumulate && !runDenoise && !useRadianceCache &&
-                             !useRestirGi && !useCheckerboard;
-    const bool foldBox = pairEmitter && m_SingleBoxEmitter && emissiveTriCount == 12u;
-    const bool directLights = nonAmbientCount + emissiveTriCount < 3u || pairEmitter ||
-                              (smallEmitter && cameraMoved && !objectsMoved);
-    const bool resolveCoverage = nativeMotion && runDenoise && !useMetalFXDenoised && !neuralDenoise &&
-                                 settings.DenoiseIterations == 2 && !objectsMoved && !useCheckerboard;
-    // Keep stationary, neural, and higher-sample histories at full precision.
-    const bool compactColor = resolveCoverage && spp == 1u;
     ubo.Flags[2] = (runDenoise ? 1u : 0u) | (useEnvCdf ? 2u : 0u) | (useRadianceCache ? 4u : 0u) |
                    (useRestirGi ? 8u : 0u) | (useCheckerboard ? 16u : 0u) | (hasSceneDepth ? 32u : 0u) |
                    (hasMotionVectors ? 64u : 0u) |
@@ -2899,8 +3085,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.Waves = effectiveOutdoor.Waves;
     *traceUb.Ptr = ubo;
 
-    if (m_CacheDecayPipeline.IsValid() && m_CacheDecayMeta != nullptr && m_RadianceCacheBuf.IsValid() &&
-        (useRadianceCache || !m_RadianceCacheInitialized))
+    if (decayCache)
     {
         auto decayUb = frame.AllocUpload<CacheDecayParamsUBO>();
         if (!decayUb.Valid())
@@ -3023,10 +3208,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const uint32_t gyTrace = (traceH + 3u) / 4u;
     const uint32_t gxFull = (width + 7u) / 8u;
     const uint64_t lightBytes = static_cast<uint64_t>(uploadLightSlots) * sizeof(PathTraceLightGPU);
-
-    const bool useWavefront =
-        settings.WavefrontSorting && AllWavefrontPipelinesReady() && spp <= 4u &&
-        EnsureWavefrontBuffers(*vb, traceW, traceH, useRadianceCache);
 
     PtDispatchArgs commonArgs{};
     commonArgs.TraceUbBuf = traceUb.Buffer;
@@ -3192,12 +3373,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             frame.ImportExternalBuffer(wfRayPoolName, vb->WfRayPoolBuf, vb->WfRayPoolBytes);
         const RG::RGBuffer wfQueuesRG = frame.ImportExternalBuffer(wfQueuesName, vb->WfQueuesBuf, vb->WfQueuesBytes);
 
-        const uint32_t effectiveMaxBounces = (useRadianceCache && maxBounces == 2u) ? 3u : maxBounces;
-        const uint32_t wfBounceCap =
-            (m_HasTransmissiveMaterials || m_HasSubsurfaceMaterials || effectiveOutdoor.HasWater)
-                ? std::max(effectiveMaxBounces, 4u)
-                : effectiveMaxBounces;
-
         auto addPrepPass = [&](const char* name, WfPushConstants push) {
             frame.AddComputePass(
                 name, Rendering::PassPhase::kPostProcess,
@@ -3232,64 +3407,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                 });
         };
 
-        // A separate shader keeps the reservoir loops and their live registers
-        // out of simple lighting passes. The full pipeline is always available.
-        const bool direct = directLights && m_WfDirectPipeline.IsValid() && m_WfDirectMeta;
-        // A scheduled rebuild may be culled. Both the last committed TLAS and
-        // any replacement must permit skipping triangle candidate callbacks.
-        const bool opaqueGeometry = m_BuiltTlasOpaque && (!m_TlasBuildExecuted || m_PendingTlasOpaque);
-        const bool directOpaque = direct && opaqueGeometry && m_WfDirectOpaquePipeline.IsValid() && m_WfDirectOpaqueMeta;
-        const bool opaque = !direct && opaqueGeometry && m_WfOpaquePipeline.IsValid() && m_WfOpaqueMeta;
-        // A single weighted scan visits every fixed light. Keep it through
-        // camera starts and stops so queued stationary frames do not repeat
-        // the search with temporal and spatial light reservoirs.
-        const bool analytic = opaque && !objectsMoved && runDenoise && settings.Accumulate &&
-                              spp == 1u && !useCheckerboard && canCompactLights && emissiveTriCount == 0u &&
-                              nonAmbientCount >= 8u && lightCount <= 12u &&
-                              m_WfAnalyticPipeline.IsValid() && m_WfAnalyticMeta;
-        auto rayGen = m_WfRayGenPipeline;
-        const auto* rayGenMeta = m_WfRayGenMeta.get();
-        const auto* rayGenLayout = &m_WfRayGenSet0Layout;
-        const char* rayGenName = "PathTracing.WF.RayGen.S";
-        if (analytic)
-        {
-            rayGen = m_WfAnalyticPipeline;
-            rayGenMeta = m_WfAnalyticMeta.get();
-            rayGenLayout = &m_WfAnalyticSet0Layout;
-            rayGenName = "PathTracing.WF.RayGen.Analytic.S";
-        }
-        else if (opaque)
-        {
-            rayGen = m_WfOpaquePipeline;
-            rayGenMeta = m_WfOpaqueMeta.get();
-            rayGenLayout = &m_WfOpaqueSet0Layout;
-            rayGenName = "PathTracing.WF.RayGen.Opaque.S";
-        }
-        else if (directOpaque)
-        {
-            rayGen = m_WfDirectOpaquePipeline;
-            rayGenMeta = m_WfDirectOpaqueMeta.get();
-            rayGenLayout = &m_WfDirectOpaqueSet0Layout;
-            rayGenName = "PathTracing.WF.RayGen.Direct.Opaque.S";
-        }
-        else if (direct)
-        {
-            rayGen = m_WfDirectPipeline;
-            rayGenMeta = m_WfDirectMeta.get();
-            rayGenLayout = &m_WfDirectSet0Layout;
-            rayGenName = "PathTracing.WF.RayGen.Direct.S";
-        }
-        // An outdoor override or a supplied fog buffer requires the full intersection
-        // and segment lighting code, even when the previous view had neither.
-        const auto meshOnly = MeshOnlyForView(effectiveOutdoor, hasHeightFog, settings.Accumulate);
-        rayGen = MaterialPipeline(rayGen, meshOnly.Primary);
-        const bool opaqueDiffuse = opaqueGeometry && m_WfOpaqueDiffusePipeline.IsValid() && m_WfOpaqueDiffuseMeta;
-        const auto diffuse =
-            MaterialPipeline(opaqueDiffuse ? m_WfOpaqueDiffusePipeline : m_WfDiffusePipeline, meshOnly.Bounce);
-        const bool opaqueGlossy = opaqueGeometry && m_WfOpaqueGlossyPipeline.IsValid() && m_WfOpaqueGlossyMeta;
-        const auto glossy =
-            MaterialPipeline(opaqueGlossy ? m_WfOpaqueGlossyPipeline : m_WfGlossyPipeline, meshOnly.Bounce);
-        const auto delta = MaterialPipeline(m_WfDeltaPipeline, meshOnly.Bounce);
         for (uint32_t s = 0u; s < spp; ++s)
         {
             // The final bounce can leave bank zero populated. Start each
@@ -3409,16 +3526,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             }
         }
 
-        // A turn starts from a full-precision history. Only specialize the
-        // repeated moving frames where both slots use the compact layout.
-        auto resolve = m_WfResolvePipeline;
-        if (compactColor && vb->PrevCompactColor)
-        {
-            if (opaqueGeometry && m_OpaqueMotionResolvePipeline.IsValid())
-                resolve = m_OpaqueMotionResolvePipeline;
-            else if (m_MotionResolvePipeline.IsValid())
-                resolve = m_MotionResolvePipeline;
-        }
         FormatViewName(passName, "PathTracing.WF.Resolve.View", viewId, "");
         frame.AddComputePass(
             passName, Rendering::PassPhase::kPostProcess,
@@ -3498,10 +3605,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         const auto pingRG = frame.ImportExternalBuffer(pingName, vb->DenoisePingBuf, vb->DenoisePingBytes);
         const auto pongRG = frame.ImportExternalBuffer(pongName, vb->DenoisePongBuf, vb->DenoisePongBytes);
         const bool fullNetwork = neuralDenoise && DeclareRayDenoiser(frame, viewId, traceW, traceH, accumRG, guideRG, pongRG);
-        // Native motion already has a second, guided reconstruction in MetalFX.
-        // Keep the unit-stride pass for reflections and skip the coarse wavelets.
-        const bool singlePass = fullNetwork || (nativeMotion && useMetalFXDenoised);
-        const uint32_t passCount = singlePass ? 1u : denoisePasses;
+        const uint32_t passCount = fullNetwork ? 1u : waveletCount;
         const float denoiseStrength =
             std::clamp(settings.DenoiseStrength, 0.0f, Components::PathTracingEffect::kDenoiseStrengthMax);
 
@@ -3552,10 +3656,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         if (!dummyReactiveRG.IsValid() || !reactiveOutRG.IsValid())
             return outputHdr;
 
-        const bool fsrMotion = anyMoved && useSubRes && useDeviceTemporal &&
-                               vb->DeviceUpscaler->RequiresPreparedDepth();
-        const bool specializeMotion = (nativeMotion && (passCount == 2u || passCount == 3u)) ||
-                                      (fsrMotion && passCount == 3u);
         for (uint32_t passIdx = 0; passIdx < passCount; ++passIdx)
         {
             const bool isFirst = !fullNetwork && (passIdx == 0u);
@@ -3574,8 +3674,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             const RG::RGTexture passReactRG = isFinal ? reactiveOutRG : dummyReactiveRG;
             // Complete every wavelet phase block so the motion shader can use
             // shared memory even at the right and bottom edges.
-            const auto motionSlot = MotionDenoiseSlot(passIdx, passCount);
-            const bool motionTile = specializeMotion && m_MotionDenoisePipelines[motionSlot].IsValid();
+            const bool motionTile = !fullNetwork && wavelets[passIdx].MotionTile;
             const uint32_t stride = motionTile ? (1u << passIdx) : 1u;
             const uint32_t groupsX = (isFinal && !useTsrUpscale) ? gxFull : gxTrace;
             const uint32_t dnGx = (groupsX + stride - 1u) & ~(stride - 1u);
@@ -3612,11 +3711,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                                                    applyAirFog ? 1.0f : 0.0f);
             *dpUb.Ptr = dp;
 
-            auto denoisePipeline = m_DenoisePipeline;
-            if (compactColor && isFirst && m_CompactDenoisePipeline.IsValid())
-                denoisePipeline = m_CompactDenoisePipeline;
-            else if (motionTile)
-                denoisePipeline = m_MotionDenoisePipelines[motionSlot];
+            const auto denoisePipeline = fullNetwork ? m_DenoisePipeline : wavelets[passIdx].Pipeline;
 
             char dnPassName[kRenderViewNameCapacity];
             FormatIndexedViewName(dnPassName, "PathTracing.Denoise", passIdx, ".View", viewId);
@@ -3695,9 +3790,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                 });
         }
 
-        if (useTsrUpscale)
+        if (useTsrUpscale || packCloudDepth)
         {
-            if (useMetalFXDenoised || useDeviceTemporal)
+            if (packDeviceGuides || packCloudDepth)
             {
                 auto makeGuideTex = [&](const char* label, Rendering::TextureFormat fmt, uint32_t texW,
                                         uint32_t texH, uint32_t extraUsage = 0u) {
@@ -3718,40 +3813,48 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     return frame.CreateTexture(texName, td);
                 };
 
+                // Depth-only mode keeps the same shader layout. Only depth needs a full-size image.
+                const uint32_t auxW = packDeviceGuides ? traceW : 1u;
+                const uint32_t auxH = packDeviceGuides ? traceH : 1u;
                 const RG::RGTexture ptExposureRG =
                     makeGuideTex("PathTracing.GuideExposure.View", Rendering::TextureFormat::R16_FLOAT, 1u, 1u);
                 const RG::RGTexture ptDepthRG =
-                    makeGuideTex("PathTracing.GuideDepth.View", Rendering::TextureFormat::R32_FLOAT, traceW, traceH);
+                    makeGuideTex("PathTracing.GuideDepth.View", Rendering::TextureFormat::R32_FLOAT, traceW, traceH,
+                                 packCloudDepth ? static_cast<uint32_t>(Rendering::TextureUsage::TransferSrc) : 0u);
                 const RG::RGTexture ptMotionRG =
-                    makeGuideTex("PathTracing.GuideMotion.View", Rendering::TextureFormat::R16G16_FLOAT, traceW, traceH);
+                    makeGuideTex("PathTracing.GuideMotion.View", Rendering::TextureFormat::R16G16_FLOAT, auxW, auxH);
                 const RG::RGTexture ptDiffAlbedoRG =
                     makeGuideTex("PathTracing.GuideDiffAlbedo.View", Rendering::TextureFormat::R16G16B16A16_FLOAT,
-                                 traceW, traceH);
+                                 auxW, auxH);
                 const RG::RGTexture ptSpecAlbedoRG =
                     makeGuideTex("PathTracing.GuideSpecAlbedo.View", Rendering::TextureFormat::R16G16B16A16_FLOAT,
-                                 traceW, traceH);
+                                 auxW, auxH);
                 const RG::RGTexture ptNormalRG =
-                    makeGuideTex("PathTracing.GuideNormal.View", Rendering::TextureFormat::R16G16B16A16_FLOAT, traceW,
-                                 traceH);
+                    makeGuideTex("PathTracing.GuideNormal.View", Rendering::TextureFormat::R16G16B16A16_FLOAT, auxW,
+                                 auxH);
                 const RG::RGTexture ptRoughnessRG =
-                    makeGuideTex("PathTracing.GuideRough.View", Rendering::TextureFormat::R16_FLOAT, traceW, traceH);
+                    makeGuideTex("PathTracing.GuideRough.View", Rendering::TextureFormat::R16_FLOAT, auxW, auxH);
                 const RG::RGTexture ptSpecHitDistRG =
-                    makeGuideTex("PathTracing.GuideSpecDist.View", Rendering::TextureFormat::R16_FLOAT, traceW, traceH);
+                    makeGuideTex("PathTracing.GuideSpecDist.View", Rendering::TextureFormat::R16_FLOAT, auxW, auxH);
 
-                if (ptExposureRG.IsValid() && ptDepthRG.IsValid() && ptMotionRG.IsValid() && ptDiffAlbedoRG.IsValid() &&
-                    ptSpecAlbedoRG.IsValid() && ptNormalRG.IsValid() && ptRoughnessRG.IsValid() &&
-                    ptSpecHitDistRG.IsValid())
+                const uint32_t gpGx = (traceW + 7u) / 8u;
+                const uint32_t gpGy = (traceH + 7u) / 8u;
+                bool* guidesReady = nullptr;
+                auto gpUb = frame.AllocUpload<PtGuidePackParamsUBO>();
+                if (!gpUb.Valid() && packDeviceGuides)
+                    return outputHdr;
+                if (gpUb.Valid() && ptExposureRG.IsValid() && ptDepthRG.IsValid() && ptMotionRG.IsValid() &&
+                    ptDiffAlbedoRG.IsValid() && ptSpecAlbedoRG.IsValid() && ptNormalRG.IsValid() &&
+                    ptRoughnessRG.IsValid() && ptSpecHitDistRG.IsValid())
                 {
-                    auto gpUb = frame.AllocUpload<PtGuidePackParamsUBO>();
-                    if (!gpUb.Valid())
-                        return outputHdr;
                     PtGuidePackParamsUBO gp{};
                     gp.Dims[0] = traceW;
                     gp.Dims[1] = traceH;
                     static const bool disableMirrorPsr =
                         Platform::EnvironmentSwitchEnabled("GE_PT_DISABLE_MIRROR_PSR", false);
                     const bool useMirrorPsr = useWavefront && !disableMirrorPsr;
-                    gp.Dims[2] = (hasMotionVectors ? 1u : 0u) | (useMirrorPsr ? 2u : 0u);
+                    gp.Dims[2] = packDeviceGuides ? (hasMotionVectors ? 1u : 0u) | (useMirrorPsr ? 2u : 0u)
+                                                  : 4u; // primary depth only
                     const auto& post = services.GetEffectivePostProcessSettings(viewId, worldId);
                     gp.Dims[3] = post.IsAutoExposureActive() ? 1u : 0u;
                     gp.InvProj = invProjM;
@@ -3761,11 +3864,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     gp.CameraPos = Mathematics::Vector4(eye.x, eye.y, eye.z, post.Exposure);
                     *gpUb.Ptr = gp;
 
-                    const uint32_t gpGx = (traceW + 7u) / 8u;
-                    const uint32_t gpGy = (traceH + 7u) / 8u;
                     char gpPassName[kRenderViewNameCapacity];
                     FormatViewName(gpPassName, "PathTracing.GuidePack.View", viewId, "");
-                    auto* guidesReady = frame.AllocatePassData<bool>();
+                    guidesReady = frame.AllocatePassData<bool>();
                     *guidesReady = false;
                     frame.AddComputePass(
                         gpPassName, Rendering::PassPhase::kPostProcess,
@@ -3849,7 +3950,12 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                             cl->Dispatch(gpGx, gpGy, 1u);
                             *guidesReady = true;
                         });
+                    if (packCloudDepth)
+                        *outCloudDepth = ptDepthRG;
+                }
 
+                if (packDeviceGuides && guidesReady)
+                {
                     RG::RGTexture previousForecast{};
                     RG::RGTexture nextForecast{};
                     bool freshForecast = false;
@@ -3881,7 +3987,6 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     if (!upscaleTargetRG.IsValid())
                         return outputHdr;
 
-                    const bool resetHistory = hardReset || buffersResized;
                     const auto history = vb->UpscalerHasHistory;
 
                     char fxPassName[kRenderViewNameCapacity];
@@ -4139,7 +4244,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                     tsrSettings.VarianceClipGamma = 1.25f;
                     tsrSettings.EnableRcas = true;
                     tsrSettings.Sharpness = 0.30f;
-                    tsrSettings.ResetHistory = hardReset || tsrHistFresh || !vb->HasTsrHistory ||
+                    tsrSettings.ResetHistory = resetHistory || tsrHistFresh || !vb->HasTsrHistory ||
                                                vb->TsrOutWidth != width || vb->TsrOutHeight != height;
 
                     const TemporalSuperResolutionOutputs tsrOut = tsrFeature.DeclarePasses(
@@ -4156,7 +4261,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
                 }
             }
         }
-        else if (outReactiveMask)
+        if (!useTsrUpscale && outReactiveMask)
         {
             *outReactiveMask = reactiveOutRG;
         }
@@ -4169,6 +4274,7 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         m_ExtraInstances.empty() && m_LastInstanceCount != 0u && m_LastInstanceCount == m_GpuScene->GetInstances().size())
         vb->OpaqueColorReplacement.Stamp(frame);
 
+    vb->HistoryInterrupted = false;
     vb->HistoryIndex = curSlot;
     vb->PrevCompactColor = compactColor;
     vb->PrevViewProj = curViewProjM;

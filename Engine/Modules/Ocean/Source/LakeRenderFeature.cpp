@@ -1,5 +1,6 @@
 #include "Ocean/LakeRenderFeature.h"
 #include "Engine/Rendering/RainWaterGrid.h"
+#include "LocalWaterPipelines.h"
 
 #include "Engine/Rendering/HeightFogParamsUBO.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
@@ -934,6 +935,11 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
     if (!EnsureRenderPipeline(*device))
         return;
 
+    bool canResolveColor = false;
+    const auto colorTarget = LocalWaterColorTarget(d, canResolveColor);
+    if (!LocalWaterPipelineReady(d, m_LakePipelineId, colorTarget, d.ViewDepth, &m_SceneGrab, refractionSource))
+        return;
+
     RenderGraph::RGTexture atlasRG{};
     RenderGraph::RGTexture fallbackRG{};
     if (!DeclareSharedTexturesRG(d.Frame, *device, atlasRG, fallbackRG))
@@ -1070,28 +1076,6 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
     if (drawItems.empty())
         return;
 
-    bool canResolveColor = false;
-    bool collapseToResolve = false;
-    if (d.ViewColor.IsValid() && d.ViewResolve.IsValid() && d.ViewResolve.Id != d.ViewColor.Id)
-    {
-        const auto& colorInfo = d.Frame.Graph().ResourceDesc(d.ViewColor.Id);
-        const auto& resolveInfo = d.Frame.Graph().ResourceDesc(d.ViewResolve.Id);
-        if (resolveInfo.SampleCount == 1u)
-        {
-            if (colorInfo.SampleCount > 1u)
-            {
-                canResolveColor = Rendering::Passes::CanResolveMsaaColor(
-                    static_cast<TextureFormat>(colorInfo.Format), colorInfo.SampleCount,
-                    static_cast<TextureFormat>(resolveInfo.Format), resolveInfo.SampleCount);
-            }
-            else if (d.ResolveFromPipeline)
-            {
-                collapseToResolve = true;
-            }
-        }
-    }
-
-    const RenderGraph::RGTexture colorTarget = collapseToResolve ? d.ViewResolve : d.ViewColor;
     const auto& colorDesc = d.Frame.Graph().ResourceDesc(colorTarget.Id);
     const uint32_t vpW = colorDesc.Width;
     const uint32_t vpH = colorDesc.Height;
@@ -1263,6 +1247,8 @@ void LakeRenderFeature::DeclareLakesRenderRG(Engine::Renderer::Pipeline::ViewDec
         if (submergedLake && EnsureUnderwaterPipeline(*device))
         {
             const RenderGraph::RGTexture underwaterSource = canResolveColor ? d.ViewResolve : colorTarget;
+            if (!LocalWaterPipelineReady(d, m_UnderwaterPipelineId, colorTarget, {}, &m_UnderwaterGrab, underwaterSource))
+                return;
             const auto underwaterGrabRG = m_UnderwaterGrab.DeclareForView(d, underwaterSource);
             const auto uwAlloc = d.Frame.AllocUpload(sizeof(LakeUnderwaterParamsGPU), 256u);
             if (underwaterGrabRG.IsValid() && uwAlloc.Valid())

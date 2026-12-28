@@ -2640,8 +2640,6 @@ void DDGIProbeFeature::DeclareMapAtlasPasses(Rendering::RenderGraph::RGFrame& fr
     namespace RG = Rendering::RenderGraph;
     if (!m_MapAtlas)
         return;
-    m_MapAtlas->Refresh();
-
     const auto pending = m_MapAtlas->GetPendingBlits();
     if (DDGIAtlasTraceEnabled())
         Logger::Log::Info("[DDGIAtlasTrace] pending={} blitPipeline={}", pending.size(),
@@ -3216,51 +3214,72 @@ bool DDGIProbeFeature::TickHardwareLane(Rendering::RenderGraph::RGFrame& frame, 
     return true;
 }
 
-void DDGIProbeFeature::RequestProbePipelinesAhead()
+DDGIProbePipelines DDGIProbeFeature::RequestProbePipelinesAhead()
 {
+    using State = Rendering::PipelineBuildState;
+    DDGIProbePipelines pipelines{};
     if (!m_Device || !m_GpuScene || !m_Volume.Enabled)
-        return;
+        return pipelines;
     LoadKernelsIfNeeded();
     const char* envForceSw = std::getenv("GE_DDGI_FORCE_SOFTWARE");
     const bool forceSoftware = envForceSw && envForceSw[0] != '\0' && envForceSw[0] != '0';
     const bool useHardware = m_SceneAS && m_Device->GetCapabilities().supportsRayQuery && !forceSoftware &&
                              !m_HardwareLaneFailed.load(std::memory_order_acquire);
-    const Rendering::ComputePipelineId common[] = {
-        m_Clear.PipelineId, m_Blend.PipelineId, m_Upload.PipelineId, m_MapBlit.PipelineId,
-        m_Variability.PipelineId, m_RoughBlend.PipelineId, m_RoughUpload.PipelineId,
-        m_GlossyBlend.PipelineId, m_GlossyUpload.PipelineId};
-    for (const Rendering::ComputePipelineId id : common)
-        if (id.IsValid())
-            m_Device->RequestComputePipeline(id);
+    // Queue every selected kernel before inspecting the aggregate. A failed ray-query
+    // variant follows the same software fallback as a failure at record time.
+    State& result = pipelines.Solve;
+    const auto request = [&](Rendering::ComputePipelineId id) {
+        if (!id.IsValid())
+            return; // the corresponding optional dispatch is unavailable
+        const State state = m_Device->RequestComputePipeline(id);
+        if (state != State::Warm && result != State::Failed)
+            result = state;
+    };
+    if (m_Volume.ProbePlacement == Components::DDGIProbePlacement::Adaptive && m_Volume.ClassifyStrength > 0.0f)
+        request(useHardware ? m_Classify.PipelineId : m_ClassifySw.PipelineId);
+    request(useHardware ? m_TraceHw.PipelineId : m_TraceSw.PipelineId);
+    if (useHardware && result == State::Failed)
+    {
+        m_HardwareLaneFailed.store(true, std::memory_order_release);
+        result = State::Pending;
+    }
+    request(m_Clear.PipelineId);
+    request(m_Blend.PipelineId);
+    request(m_Upload.PipelineId);
+    if (m_Volume.ConvergedSolve == Components::DDGIConvergedSolve::Throttle)
+        request(m_Variability.PipelineId);
     if (m_Volume.DepthResolution == Components::DDGIDepthResolution::Fine)
     {
-        if (m_DepthBlend.PipelineId.IsValid())
-            m_Device->RequestComputePipeline(m_DepthBlend.PipelineId);
-        if (m_DepthUpload.PipelineId.IsValid())
-            m_Device->RequestComputePipeline(m_DepthUpload.PipelineId);
+        request(m_DepthBlend.PipelineId);
+        request(m_DepthUpload.PipelineId);
     }
-    if (useHardware)
+    if (m_Volume.EnableGlossy)
     {
-        if (m_Classify.PipelineId.IsValid())
-            m_Device->RequestComputePipeline(m_Classify.PipelineId);
-        if (m_TraceHw.PipelineId.IsValid())
-            m_Device->RequestComputePipeline(m_TraceHw.PipelineId);
+        request(m_RoughBlend.PipelineId);
+        request(m_RoughUpload.PipelineId);
+        request(m_GlossyBlend.PipelineId);
+        request(m_GlossyUpload.PipelineId);
     }
+    if (m_MapBlit.PipelineId.IsValid())
+        pipelines.MapBlit = m_Device->RequestComputePipeline(m_MapBlit.PipelineId);
     else
-    {
-        if (m_ClassifySw.PipelineId.IsValid())
-            m_Device->RequestComputePipeline(m_ClassifySw.PipelineId);
-        if (m_TraceSw.PipelineId.IsValid())
-            m_Device->RequestComputePipeline(m_TraceSw.PipelineId);
-        if (m_SwRefit.PipelineId.IsValid())
-            m_Device->RequestComputePipeline(m_SwRefit.PipelineId);
-    }
+        pipelines.MapBlit = State::Failed;
     if (m_SkinnedGeometry)
-        m_SkinnedGeometry->RequestPipelineAhead();
+    {
+        pipelines.Skinning = m_SkinnedGeometry->RequestPipelineAhead();
+        if (!useHardware && m_SwRefit.PipelineId.IsValid())
+        {
+            const State refit = m_Device->RequestComputePipeline(m_SwRefit.PipelineId);
+            if (refit != State::Warm && pipelines.Skinning != State::Failed)
+                pipelines.Skinning = refit;
+        }
+    }
+    return pipelines;
 }
 
 void DDGIProbeFeature::DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame, RenderServices& services,
-                               float deltaTimeSeconds, bool anyBlasBecameReady)
+                                          float deltaTimeSeconds, bool anyBlasBecameReady,
+                                          const DDGIProbePipelines& pipelines)
 {
     namespace RG = Rendering::RenderGraph;
     if (!m_Device || !m_GpuScene)
@@ -3363,6 +3382,11 @@ void DDGIProbeFeature::DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame
             if (!vm->AssetRoot().empty())
                 m_MapAtlas->SetAssetRoot(vm->AssetRoot());
         }
+        // Never trace assigned layers before their blits. If the pipeline cannot
+        // build, use material factors just as for textures that did not load.
+        m_MapAtlas->Refresh(pipelines.MapBlit != Rendering::PipelineBuildState::Failed);
+        if (pipelines.MapBlit == Rendering::PipelineBuildState::Pending && !m_MapAtlas->GetPendingBlits().empty())
+            return;
     }
     DeclareMapAtlasPasses(frame);
 
@@ -3372,6 +3396,7 @@ void DDGIProbeFeature::DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame
     const bool cameraMoving =
         m_CameraIdleGate.UpdateAndIsMoving(services.Views(), m_Volume.WorldId, deltaTimeSeconds);
     const bool solveWillRun = m_Volume.ContinuousSolve || !cameraMoving;
+    const bool updateSkinning = solveWillRun && pipelines.Skinning == Rendering::PipelineBuildState::Warm;
     // Per-tick RG handles: a lane that does not re-import must not leak last
     // frame's resource ids into this frame's pass declarations.
     m_TickSwGeometryU32RG = {};
@@ -3383,7 +3408,7 @@ void DDGIProbeFeature::DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame
             return;
         const SkinPaletteAtlas& palette = services.GetSkinPaletteAtlas();
         if (!TickHardwareLane(frame, anyBlasBecameReady, instances, palette.GetBuffer(),
-                              palette.GetBufferBytes(), solveWillRun))
+                              palette.GetBufferBytes(), updateSkinning))
             return;
     }
     else
@@ -3400,7 +3425,7 @@ void DDGIProbeFeature::DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame
                                                      sw.PackedSceneBytes);
         if (!m_SceneService->DeclareMaterialUploads(frame, swPackedSceneRG))
             return;
-        DeclareSwSkinnedRefit(frame, services, instances, solveWillRun);
+        DeclareSwSkinnedRefit(frame, services, instances, updateSkinning);
     }
 
     // Idle-gated solve. The gate is sampled unconditionally (see

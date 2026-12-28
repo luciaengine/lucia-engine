@@ -71,6 +71,8 @@ inline constexpr const char* SSRSpecularRadiance = "View.SSRSpecularRadiance";
 inline constexpr const char* NormalRoughnessWritten = "View.NormalRoughness.Written";
 // Only published when the path tracer produced accumulated, denoised color for this view.
 inline constexpr const char* PathTracingColorWritten = "View.PathTracingColor.Written";
+// Full-resolution reversed-Z primary hits for cloud occlusion over a traced ocean.
+inline constexpr const char* PathTracingCloudDepth = "View.PathTracingCloudDepth";
 inline constexpr const char* PathTracingAlbedoWritten = "View.PathTracingAlbedo.Written";
 inline constexpr const char* SSRSpecularWeightWritten = "View.SSRSpecularWeight.Written";
 inline constexpr const char* SSRSpecularRadianceWritten = "View.SSRSpecularRadiance.Written";

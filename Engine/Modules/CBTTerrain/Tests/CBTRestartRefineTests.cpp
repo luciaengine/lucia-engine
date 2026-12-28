@@ -188,8 +188,15 @@ TEST_F(CBTRestartRefine, RestartDrawsTheSettledTreeAtTheCameraInItsFirstFrame)
     // The restart frame, as CBTRenderFeature runs it: re-seed, refine, then the frame's own update.
     const uint32_t restartFrame = kSettleFrames;
     ASSERT_TRUE(inst.InitializeRoots(kDomainPlanar));
+    const auto graphics = IDevice::QueueType::Graphics;
+    const auto roots = m_Device->LastSubmissionToken(graphics);
     inst.RefineUniform(kRestartSeedDepth, restartFrame);
+    const auto uniform = m_Device->LastSubmissionToken(graphics);
     inst.RefineToView(ScreenClassify(), p, kRestartSeedDepth, restartFrame);
+    const auto camera = m_Device->LastSubmissionToken(graphics);
+    ASSERT_TRUE(roots.IsValid() && uniform.IsValid() && camera.IsValid());
+    EXPECT_EQ(uniform.value, roots.value + 1u) << "the uniform seed should submit once";
+    EXPECT_EQ(camera.value, uniform.value + 1u) << "the camera refinement should submit once";
     RunFrame(inst, p, restartFrame, true);
     const NearField restarted = MeasureNearField(inst, cameraX, cameraZ);
 

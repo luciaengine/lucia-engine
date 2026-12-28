@@ -1,5 +1,6 @@
 #include "Ocean/WaterRippleFeature.h"
 #include "Engine/Rendering/RainWaterGrid.h"
+#include "LocalWaterPipelines.h"
 
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
@@ -551,6 +552,23 @@ void WaterRippleFeature::DeclarePoolsRenderRG(Engine::Renderer::Pipeline::ViewDe
     const auto viewParams = d.ResolveBuffer(Engine::Renderer::Pipeline::Names::Res::ViewParams);
     if (!viewParams.IsValid())
         return;
+
+    // A standalone draw may be the only consumer of an upload. Defer before its revision is
+    // marked uploaded. A pool used only for another surface needs no standalone pipeline.
+    if (d.View.purpose == ViewPurpose::EditorScene && device->BuildsPipelineRequestsOffCallingThread())
+    {
+        {
+            std::lock_guard lock(m_Mutex);
+            const bool standalone = std::any_of(m_Pools.begin(), m_Pools.end(), [&d](const auto& entry) {
+                return entry.first.WorldId == d.View.worldId && entry.second.RenderStandaloneSurface &&
+                       entry.second.Sim.IsConfigured();
+            });
+            if (!standalone)
+                return;
+        }
+        if (!EnsureRenderPipeline(*device) || !LocalWaterPipelineReady(d, m_PoolPipelineId, d.ViewColor, d.ViewDepth, nullptr, {}))
+            return;
+    }
 
     std::vector<WaterRippleGpuBinding> bindings;
     if (!DeclareAllUploadsRG(d.Frame, d.View.worldId, bindings) || bindings.empty())

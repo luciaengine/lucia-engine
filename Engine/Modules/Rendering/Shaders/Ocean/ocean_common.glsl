@@ -885,22 +885,6 @@ vec2 OceanFFTPatternUV(vec2 point, float worldSize)
     return point / worldSize + fract(uPatternOffset / worldSize);
 }
 
-float OceanDisplacementBandWeight(float worldSize, float minWorldSize)
-{
-    if (minWorldSize <= 1e-4)
-        return 1.0;
-    return smoothstep(minWorldSize, minWorldSize * 2.0, worldSize);
-}
-
-float OceanFFTMaxWavelength(uint cascade, uint cascadeCount)
-{
-    float worldSize = 0.5 * float(1u << cascade);
-    // SpectrumInit keeps maxCoord in [4, 8) for every ordinary cascade, so the
-    // longest wave in that band is worldSize / 4. The coarsest cascade also keeps
-    // the low-frequency tail, whose longest represented wave is the full tile.
-    return (cascade + 1u == cascadeCount) ? worldSize : worldSize * 0.25;
-}
-
 vec3 OceanSampleFFTBand(vec2 pointXZ, uint cascade)
 {
     float worldSize = 0.5 * float(1u << cascade);
@@ -908,23 +892,14 @@ vec3 OceanSampleFFTBand(vec2 pointXZ, uint cascade)
     return textureLod(uOceanDisplacement, vec3(uv, float(cascade)), 0.0).xyz;
 }
 
+#include "Ocean/ocean_geometry_waves.glsl"
+
 // Sum the FFT displacement cascades at `pointXZ`, relative to the view's sector (OceanFFTPatternUV). The render
 // passes a minimum wave size so sub-pixel bands do not shimmer as the camera moves; 0 keeps every cascade.
 vec3 OceanSampleDisplacementFilteredAniso(vec2 pointXZ, float minHorizontalWorldSize, float minVerticalWorldSize)
 {
-    vec3 disp = vec3(0.0);
     uint count = min(uFFTCascadeCount, uint(GE_OCEAN_FFT_CASCADES));
-    for (uint c = 0u; c < count; ++c)
-    {
-        float maxWavelength = OceanFFTMaxWavelength(c, count);
-        float hBand = OceanDisplacementBandWeight(maxWavelength, minHorizontalWorldSize);
-        float vBand = OceanDisplacementBandWeight(maxWavelength, minVerticalWorldSize);
-        if (max(hBand, vBand) <= 1e-4)
-            continue;
-        vec3 d = OceanSampleFFTBand(pointXZ, c);
-        disp += vec3(d.x * hBand, d.y * vBand, d.z * hBand);
-    }
-    return disp;
+    return OceanFilteredFFT(pointXZ, count, vec2(minHorizontalWorldSize, minVerticalWorldSize));
 }
 
 vec3 OceanSampleDisplacementFiltered(vec2 worldXZ, float minWorldSize)

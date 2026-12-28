@@ -76,10 +76,10 @@ struct alignas(16) OceanUnderwaterParamsGPU
     Mathematics::Vector4 SunDirection; // xyz toward the sun
     Mathematics::Vector4 SunColor;     // rgb light colour * intensity
     Mathematics::Vector4 FFTParams;    // x waveMode, y fftCascadeCount, z shapeWeight, w maxVertical
-    Mathematics::Vector4 LocalFFT; // x = ready local FFT stream bit mask, yzw pad
+    Mathematics::Vector4 LocalFFT; // x stream mask, y horizontal clamp, z cells per tile, w patch extent
     Mathematics::Vector4 LocalFFTMaskCascadeOriginScale[kMaxOceanLodCascades];
     Mathematics::Vector4 LocalFFTMaskCascadeMeta; // x lod count
-    Mathematics::Vector4 Shape;        // x maxHorizontal, y iorWater, z probeReach, w waterlineEdge
+    Mathematics::Vector4 Shape;        // x caustics enable, y iorWater, z probeReach, w waterlineEdge
     Mathematics::Vector4 Inscatter;    // x enable, y strength, z HG phase g, w camera-depth falloff
     Mathematics::Vector4 Distortion;   // x enable, y lensK1, z lensK2, w intersection strength
     Mathematics::Vector4 GodRays;      // x mode, y strength, z density, w secondary density
@@ -95,7 +95,7 @@ struct alignas(16) OceanUnderwaterParamsGPU
     float PortalPolygons[kMaxOceanUnderwaterPortalPolygons *
                          (1u + kMaxOceanUnderwaterPortalPolygonPoints) * 4u]{}; // meta + point vec4s
     float Waves[128]{};                // 8 floats a wave: direction xz, amplitude, wavelength, steepness, speed, pad
-    Mathematics::Vector4 PatternOffset;  // xy FFT pattern offset of the view's sector; zw pad
+    Mathematics::Vector4 PatternOffset;  // xy FFT pattern offset, zw ring snap phase
     Mathematics::Vector4 WavePhases[kMaxGerstnerWaves / 4]; // wave i's phase at the sector origin in [i / 4][i % 4]
     Mathematics::Vector4 CausticsOffset; // the sector origin in the first caustics layer (xy) and the 1.37 layer (zw)
     Mathematics::Vector4 CausticsDistortionPhase; // the sector origin's distortion phase: x of Z (sin), y of X (cos)

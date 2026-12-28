@@ -2,6 +2,7 @@
 
 #include "Engine/Rendering/TailfinCloudNoise.h"
 
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "Mathematics/Interpolation.h"
 #include "Types/Fnv1a.h"
 
@@ -619,6 +620,26 @@ const std::vector<uint8_t>& GetTailfinBlueNoise2D()
 {
     static const std::vector<uint8_t> s_Data = BuildBlueNoiseBytes();
     return s_Data;
+}
+
+bool TailfinCloudNoisePreparation::IsReadyOrRequest(JobSystem::WorkStealingThreadPool& pool)
+{
+    // Only the requesters touch this handle. A canceled build can be retried after pool shutdown.
+    std::unique_lock lock(m_Mutex, std::try_to_lock);
+    if (!lock.owns_lock() || !m_Build.IsDone())
+        return false;
+    if (m_Build.IsCompleted())
+        return true;
+
+    // Populate the same immutable caches used by synchronous uploads. This job may outlive
+    // the requesting view, its render graph, and even its device.
+    m_Build = pool.Submit([] {
+        (void)GetTailfinShapeNoise3D();
+        (void)GetTailfinDetailNoise3D();
+        (void)GetTailfinWeatherMap2D();
+        (void)GetTailfinBlueNoise2D();
+    }, JobSystem::JobPriority::Background);
+    return false;
 }
 
 void GetTailfinCloudSubpixel(uint32_t frameIndex, float& outX, float& outY)

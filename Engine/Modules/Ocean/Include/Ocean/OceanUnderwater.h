@@ -90,6 +90,11 @@ class OceanUnderwater
 public:
     ~OceanUnderwater();
 
+    // Requests the snapshot and overlay together. Both draw to single-sample color.
+    ::GameEngine::Rendering::PipelineBuildState RequestPipelines(::GameEngine::Rendering::IDevice& device,
+                                                              ::GameEngine::Rendering::TextureFormat format,
+                                                              bool msaa, bool shadowed);
+
     // Schedules the underwater composite for this view at the post/composite
     // phase. `submergedDepth` is how far the camera sits below the displaced
     // surface (meters, >= 0). Returns true when the pass was scheduled.
