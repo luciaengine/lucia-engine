@@ -1,0 +1,31 @@
+<UIElement class="ui-builder-root">
+  <UIElement class="ui-builder-toolbar">
+    <Button id="UiBuilderUndo" class="ui-builder-toolbar-action" text="Undo" />
+    <Button id="UiBuilderRedo" class="ui-builder-toolbar-action" text="Redo" />
+    <Button id="UiBuilderMoveUp" class="ui-builder-toolbar-action" text="Move Up" />
+    <Button id="UiBuilderToRoot" class="ui-builder-toolbar-action" text="To Root" />
+    <Button id="UiBuilderDelete" class="ui-builder-toolbar-action" text="Delete" />
+    <Button id="UiBuilderExport" class="ui-builder-toolbar-action" text="Export XML/CSS" />
+    <Label id="UiBuilderStatus" class="ui-builder-status" text="Select a widget or add one from the palette." />
+  </UIElement>
+  <UIElement class="ui-builder-workspace">
+    <UIElement class="ui-builder-side-column">
+      <Label class="ui-builder-section-title" text="Palette" />
+      <UIElement id="UiBuilderPalette" class="ui-builder-palette" />
+      <Label class="ui-builder-section-title" text="Hierarchy" />
+      <ScrollView id="UiBuilderHierarchy" class="ui-builder-hierarchy" />
+    </UIElement>
+    <UIElement class="ui-builder-canvas-column">
+      <Label class="ui-builder-section-title" text="Canvas Preview" />
+      <UIElement id="UiBuilderCanvas" class="ui-builder-canvas" />
+    </UIElement>
+    <UIElement class="ui-builder-properties-column">
+      <Label class="ui-builder-section-title" text="Properties" />
+      <ScrollView id="UiBuilderProperties" class="ui-builder-properties" />
+    </UIElement>
+  </UIElement>
+  <UIElement class="ui-builder-export-section">
+    <Label class="ui-builder-section-title" text="Exported XML / CSS" />
+    <TextArea id="UiBuilderExportOutput" class="ui-builder-export-output" readonly="true" />
+  </UIElement>
+</UIElement>
