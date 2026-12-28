@@ -20,7 +20,9 @@ using Mathematics::WorldPosition;
 
 // Reuse canonical scalar/primitive aliases
 using GameEngine::float32;
+using GameEngine::float64;
 using GameEngine::int32;
+using GameEngine::uint8;
 using GameEngine::uint16;
 using GameEngine::uint32;
 using GameEngine::uint64;
@@ -236,6 +238,9 @@ struct PhysicsWorldSettings
     // The largest number of threads that run one step, the stepping thread included. The pool's
     // workers plus one is the cap. -1: the cap. 0 or 1: the stepping thread only.
     int32 numThreads = -1;
+    // Enables deterministic simulation checks and diagnostics (emits a warning when the active
+    // backend was compiled without cross-platform floating-point determinism).
+    bool deterministicMode = false;
     PhysicsBackend backend = PhysicsBackend::ProjectDefault;
 
     bool operator==(const PhysicsWorldSettings& other) const
@@ -244,8 +249,66 @@ struct PhysicsWorldSettings
                layerCollisionMatrix == other.layerCollisionMatrix && fixedTimeStep == other.fixedTimeStep &&
                maxSubSteps == other.maxSubSteps && collisionSteps == other.collisionSteps && maxBodies == other.maxBodies &&
                maxBodyPairs == other.maxBodyPairs && maxContactConstraints == other.maxContactConstraints &&
-               tempAllocatorBytes == other.tempAllocatorBytes && numThreads == other.numThreads && backend == other.backend;
+               tempAllocatorBytes == other.tempAllocatorBytes && numThreads == other.numThreads &&
+               deterministicMode == other.deterministicMode && backend == other.backend;
     }
+};
+
+/// Aspects of backend solver state recorded for rollback snapshots and replay verification.
+enum class SolverStateMask : uint8
+{
+    None = 0u,
+    Global = 1u << 0u,
+    Bodies = 1u << 1u,
+    Contacts = 1u << 2u,
+    Constraints = 1u << 3u,
+    All = Global | Bodies | Contacts | Constraints,
+};
+
+inline constexpr SolverStateMask operator|(SolverStateMask a, SolverStateMask b) noexcept
+{
+    return static_cast<SolverStateMask>(static_cast<uint8>(a) | static_cast<uint8>(b));
+}
+
+inline constexpr SolverStateMask operator&(SolverStateMask a, SolverStateMask b) noexcept
+{
+    return static_cast<SolverStateMask>(static_cast<uint8>(a) & static_cast<uint8>(b));
+}
+
+inline constexpr bool SolverStateMaskHas(SolverStateMask mask, SolverStateMask bit) noexcept
+{
+    return (static_cast<uint8>(mask) & static_cast<uint8>(bit)) != 0u;
+}
+
+/// Diagnostic summary of determinism capabilities reported by a physics backend.
+struct PhysicsDeterminismInfo
+{
+    bool CrossPlatformDeterministic = false;
+    bool DoublePrecisionPositions = false;
+    bool SupportsOpaqueSolverState = false;
+    bool SortedStepVerification = false;
+};
+
+/// Outcome of validating current solver state against a previously recorded snapshot.
+struct PhysicsDeterminismCheckResult
+{
+    bool Valid = false;
+    bool Matches = false;
+    uint64 StateHash = 0u;
+    uint32 RecordedBytes = 0u;
+    uint32 MismatchOffset = 0u;
+};
+
+/// Sorted per-body snapshot record produced by deterministic checksum verification.
+struct DeterministicBodyRecord
+{
+    uint64 BodyHandleValue = 0u;
+    uint64 UserData = 0u;
+    WorldPosition Position{};
+    Quaternion Rotation = Quaternion::Identity();
+    Vector3 LinearVelocity{};
+    Vector3 AngularVelocity{};
+    bool IsActive = false;
 };
 
 } // namespace GameEngine::Physics

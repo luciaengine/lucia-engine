@@ -25,12 +25,13 @@ struct RollbackBodyBinding
 struct RollbackReconcileResult
 {
     bool Corrected = false;
+    bool RestoredOpaqueSolverState = false;
     uint32 ResimulatedTicks = 0u;
     float32 MaxPositionError = 0.0f;
 };
 
-// Backend-agnostic physics snapshot capture, restore, and rollback resimulation bridge
-// compatible with both Jolt and Box3D PhysicsWorld backends.
+// Physics snapshot capture, restore, and rollback resimulation bridge preserving full
+// 64-bit WorldPosition coordinates and backend opaque solver state inside OpaqueSolverBlob.
 class NetworkPhysicsRollbackBridge
 {
   public:
@@ -51,11 +52,24 @@ class NetworkPhysicsRollbackBridge
         std::span<const RollbackBodyBinding> bodies,
         const std::function<void(uint32 tick, float32 dt)>& onBeforeStep = {});
 
+    /// Extracts the lossless 64-bit WorldPosition stored for `netId` in `snapshot.OpaqueSolverBlob`.
+    static bool TryExtractExactPosition(const Networking::PhysicsWorldSnapshot& snapshot, uint64 netId,
+                                        Mathematics::WorldPosition& outPosition);
+
+    /// Extracts the backend opaque solver state bytes stored inside `snapshot.OpaqueSolverBlob`.
+    static bool TryExtractSolverState(const Networking::PhysicsWorldSnapshot& snapshot,
+                                      std::span<const uint8>& outSolverState);
+
     const Networking::PhysicsSnapshotBuffer& History() const { return m_History; }
     Networking::PhysicsSnapshotBuffer& History() { return m_History; }
     void ClearHistory() { m_History.Clear(); }
 
   private:
+    bool ApplySnapshotInternal(Physics::PhysicsWorld& physicsWorld,
+                               const Networking::PhysicsWorldSnapshot& snapshot,
+                               std::span<const RollbackBodyBinding> bodies,
+                               bool& outRestoredSolverState) const;
+
     Networking::PhysicsSnapshotBuffer m_History;
 };
 

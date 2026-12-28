@@ -21,4 +21,7 @@ PhysicsBackend DefaultPhysicsBackend();
 /// Applies the project setting to subsequently created worlds that inherit it.
 void SetProjectPhysicsBackend(PhysicsBackend backend);
 PhysicsBackend ResolvePhysicsBackend(PhysicsBackend backend);
+
+/// Returns true when the compiled physics backend library enables cross-platform deterministic math.
+bool IsCrossPlatformDeterministicEnabled();
 }

@@ -475,7 +475,7 @@ Physics::Transform ExtractDestructibleRootTransform(const GameEngine::Components
     return out;
 }
 
-void SyncDestructibles(ECS::World& world, Physics::PhysicsWorld& pw, std::uint64_t gen)
+void SyncDestructibles(ECS::World& world, Physics::PhysicsWorld& pw, std::uint64_t gen, float32 deltaTime)
 {
     auto& store = GetStore();
     std::lock_guard<std::mutex> lock(store.Mutex);
@@ -540,6 +540,9 @@ void SyncDestructibles(ECS::World& world, Physics::PhysicsWorld& pw, std::uint64
                 dc.intactPieceCount = entry->instance->GetIntactPieceCount();
                 dc.detachedPieceCount = entry->instance->GetDetachedPieceCount();
             }
+
+            if (entry && entry->instance && deltaTime > 0.0f)
+                (void)entry->instance->UpdateDebrisSleep(deltaTime);
         });
 }
 
@@ -658,7 +661,7 @@ void PhysicsAdvancedSyncSystem::Update(ECS::World& world, float32 deltaTime)
     SyncConstraints(world, *pw, gen);
     SyncVehicles(world, *pw, gen);
     SyncRagdolls(world, *pw, gen);
-    SyncDestructibles(world, *pw, gen);
+    SyncDestructibles(world, *pw, gen, deltaTime);
 }
 
 void PhysicsAdvancedWritebackSystem::Update(ECS::World& world, float32 /*deltaTime*/)

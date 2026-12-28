@@ -115,6 +115,33 @@ public:
     Vector3 GetAngularVelocity(BodyHandle body) const;
     void SetAngularVelocity(BodyHandle body, const Vector3& velocity);
 
+    /// Returns true when the body is awake and actively simulating in the solver.
+    bool IsBodyActive(BodyHandle body) const;
+    /// Wakes (`active == true`) or puts to sleep (`active == false`) a dynamic/kinematic body.
+    void SetBodyActive(BodyHandle body, bool active);
+
+    // ---------------------------------------------------------------------
+    // Rollback State & Determinism Diagnostics
+    // ---------------------------------------------------------------------
+    /// Serializes the active backend solver state (contacts, warm-start impulses, constraints, sleep state).
+    bool SaveSolverState(std::vector<uint8>& outBytes, SolverStateMask mask = SolverStateMask::All) const;
+    /// Restores backend solver state captured earlier by SaveSolverState on a matching layout.
+    bool RestoreSolverState(std::span<const uint8> bytes);
+    /// Compares current solver state byte-for-byte against a snapshot captured by SaveSolverState.
+    bool ValidateSolverState(std::span<const uint8> expectedBytes, PhysicsDeterminismCheckResult& outResult) const;
+    /// Returns true when the active backend was built with cross-platform deterministic floating-point math.
+    bool IsCrossPlatformDeterministicEnabled() const;
+    /// Reports backend determinism capabilities (cross-platform FP, double precision, opaque state support).
+    PhysicsDeterminismInfo GetDeterminismInfo() const;
+    /// Computes an FNV-1a checksum over all valid bodies sorted deterministically by (UserData, BodyHandle).
+    uint64 ComputeDeterministicBodyChecksum(std::vector<DeterministicBodyRecord>* outSortedBodies = nullptr) const;
+    /// Saves state, steps `steps` times, rewinds, replays the same steps, and verifies byte-exact match.
+    bool VerifyDeterminismReplay(float32 deltaTime, int32 collisionSteps, uint32 steps,
+                                 PhysicsDeterminismCheckResult& outResult);
+
+    /// Non-owning pointer to the job pool supplied at construction (may be null).
+    JobSystem::WorkStealingThreadPool* GetThreadPool() const { return m_ThreadPool; }
+
     /// Exact world-space center of mass, the reference point for force torque.
     WorldPosition GetCenterOfMassPosition(BodyHandle body) const;
     /// Velocity at an exact world point, including angular motion. Invalid bodies return zero.
@@ -284,6 +311,7 @@ private:
     void UpdateBackendEventCallbacks();
 
     PhysicsBackend m_ActiveBackend = PhysicsBackend::Jolt;
+    JobSystem::WorkStealingThreadPool* m_ThreadPool = nullptr;
     std::unique_ptr<IPhysicsBackend> m_Backend;
     std::vector<std::pair<ListenerId, ContactCallback>> m_ContactListeners;
     std::vector<std::pair<ListenerId, TriggerCallback>> m_TriggerListeners;
