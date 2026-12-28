@@ -62,12 +62,15 @@ struct alignas(16) VsmSwDispatchStateGPU
 };
 static_assert(sizeof(VsmSwDispatchStateGPU) == 16, "VsmSwDispatchStateGPU must match std430");
 
+inline constexpr uint32 kVsmSwPcFlagBindless = 0x80000000u;
+inline constexpr uint32 kVsmSwPcMaterialCountMask = 0x7FFFFFFFu;
+
 struct alignas(16) VsmSwRasterPushConstants
 {
     uint32 pageTexels = kVirtualShadowPageTexels;
     uint32 maxWorkItems = 0u;
-    uint32 pad0 = 0u;
-    uint32 pad1 = 0u;
+    uint32 materialCountAndFlags = 1u; // bits 0..30 = materialCount, bit 31 = useBindless
+    uint32 voxelBrickCount = 0u;
 };
 static_assert(sizeof(VsmSwRasterPushConstants) == 16, "VsmSwRasterPushConstants must be 16 bytes");
 
@@ -99,6 +102,8 @@ struct VsmSwRasterBindings
     VsmSwBufferSlice depthScratch{};
     VsmSwBufferSlice materials{};
     uint32 materialCount = 1u;
+    VsmSwBufferSlice voxelBricks{};
+    uint32 voxelBrickCount = 0u;
     Rendering::DescriptorSetHandle bindlessSet{};
 };
 
@@ -125,6 +130,8 @@ struct VsmSwRenderGraphInputs
     Rendering::RenderGraph::RGBuffer depthScratch{};
     Rendering::RenderGraph::RGBuffer materials{};
     uint32 materialCount = 1u;
+    Rendering::RenderGraph::RGBuffer voxelBricks{};
+    uint32 voxelBrickCount = 0u;
     Rendering::DescriptorSetHandle bindlessSet{};
     uint32 workItemCount = 0u;
     uint32 pageTexels = kVirtualShadowPageTexels;

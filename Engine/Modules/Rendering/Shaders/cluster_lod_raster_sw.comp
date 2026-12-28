@@ -69,10 +69,15 @@ layout(set = 0, binding = 9, std430) readonly buffer CompressedWordsBlock
     uint compWords[];
 };
 
+layout(set = 0, binding = 10, std430) readonly buffer VoxelBricksBlock
+{
+    ClusterLODVoxelBrickGPU voxelBricks[];
+};
+
 layout(push_constant) uniform RasterPC
 {
     uint passMode; // 0 = atomicMax depth, 1 = stamp matching visId
-    uint pad0;
+    uint voxelBrickCount;
     uint pad1;
     uint pad2;
 } pc;
@@ -107,6 +112,7 @@ void main()
     ClusterLODInstanceGPU inst;
     ClusterLODClusterGPU cluster;
     uint vertCount = 0u;
+    bool useVoxelBrick = false;
     if (validItem)
     {
         entry = visible[item];
@@ -116,8 +122,74 @@ void main()
         {
             validItem = false;
         }
-        else
+        else if ((floatBitsToUint(cluster.lodErrorAndFlags.w) & GE_CLOD_CLUSTER_FLAG_VOXEL_BRICK) != 0u &&
+                 entry.clusterIndex < pc.voxelBrickCount)
         {
+            useVoxelBrick = true;
+        }
+    }
+    if (validItem && useVoxelBrick)
+    {
+        uint lane = gl_LocalInvocationIndex;
+        if (lane >= 64u)
+            return;
+        ClusterLODVoxelBrickGPU brick = voxelBricks[entry.clusterIndex];
+        if ((brick.flagsAndAlpha & GE_CLOD_VOXEL_FLAG_VALID) == 0u)
+            return;
+        bool occupied = (lane < 32u)
+                            ? ((brick.occupancyLo & (1u << lane)) != 0u)
+                            : ((brick.occupancyHi & (1u << (lane - 32u))) != 0u);
+        if (!occupied)
+            return;
+        uint vx = lane & 3u;
+        uint vy = (lane >> 2u) & 3u;
+        uint vz = (lane >> 4u) & 3u;
+        vec2 syz = unpackHalf2x16(brick.voxelSizeYZPacked);
+        vec3 voxelSize = vec3(brick.aabbMinAndVoxelSizeX.w, syz.x, syz.y);
+        vec3 cellMin = brick.aabbMinAndVoxelSizeX.xyz + vec3(float(vx), float(vy), float(vz)) * voxelSize;
+        vec3 cellCenter = cellMin + 0.5 * voxelSize;
+        vec3 posWS = (inst.modelMatrix * vec4(cellCenter, 1.0)).xyz;
+        vec4 clip = uView.viewProj * vec4(posWS, 1.0);
+        if (clip.w <= 1.0e-5)
+            return;
+        vec3 ndc = clip.xyz / clip.w;
+        if (ndc.z < 0.0 || ndc.z > 1.0)
+            return;
+        vec2 centerPx = GE_ClusterNdcToPixel(ndc.xy, viewport);
+        vec4 clipMax = uView.viewProj * vec4((inst.modelMatrix * vec4(cellMin + voxelSize, 1.0)).xyz, 1.0);
+        vec4 clipMin = uView.viewProj * vec4((inst.modelMatrix * vec4(cellMin, 1.0)).xyz, 1.0);
+        int radius = 0;
+        if (clipMax.w > 1.0e-5 && clipMin.w > 1.0e-5)
+        {
+            vec2 p0 = GE_ClusterNdcToPixel(clipMin.xy / clipMin.w, viewport);
+            vec2 p1 = GE_ClusterNdcToPixel(clipMax.xy / clipMax.w, viewport);
+            radius = clamp(int(ceil(0.5 * max(abs(p1.x - p0.x), abs(p1.y - p0.y)))), 0, 3);
+        }
+        int cx = int(floor(centerPx.x));
+        int cy = int(floor(centerPx.y));
+        int x0 = max(cx - radius, 0);
+        int y0 = max(cy - radius, 0);
+        int x1 = min(cx + radius, int(width) - 1);
+        int y1 = min(cy + radius, int(height) - 1);
+        uint depthBits = floatBitsToUint(clamp(ndc.z, 0.0, 1.0));
+        if (depthBits == 0u)
+            return;
+        uint visId = GE_PackVisId(item, lane);
+        for (int y = y0; y <= y1; ++y)
+        {
+            for (int x = x0; x <= x1; ++x)
+            {
+                uint px = uint(y) * width + uint(x);
+                if (pc.passMode == 0u)
+                    atomicMax(visData[px], depthBits);
+                else if (depthBits == visData[px])
+                    visData[pixelCount + px] = visId;
+            }
+        }
+        return;
+    }
+    if (validItem)
+    {
         uint vertOffset = cluster.geomRange.x;
         vertCount = min(cluster.geomRange.y, GE_CLOD_MAX_CLUSTER_VERTICES);
         bool useCompressed = ((floatBitsToUint(uView.extraParams.z) & GE_CLOD_VIEW_FLAG_COMPRESSED) != 0u) &&
@@ -146,7 +218,6 @@ void main()
                 vec3 ndc = clip.xyz / clip.w;
                 sScreen[v] = vec4(GE_ClusterNdcToPixel(ndc.xy, viewport), ndc.z, clip.w);
             }
-        }
         }
     }
     barrier();

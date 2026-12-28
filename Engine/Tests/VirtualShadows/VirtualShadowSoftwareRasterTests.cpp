@@ -2,6 +2,7 @@
 #include "Engine/Rendering/ClusterLOD/ClusterLODVisMaterialShade.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowSoftwareRaster.h"
 
+#include "Mathematics/HalfFloat.h"
 #include "Mathematics/MatrixOps.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
@@ -635,4 +636,97 @@ TEST_F(VirtualShadowSoftwareRasterTest, DeformedSkinnedClusterShadowCastsAtDefor
     clodRaster.Shutdown();
     EXPECT_FLOAT_EQ(restSideDepth, 0.0f);
     EXPECT_NEAR(deformedSideDepth, 0.5f, 1.0e-3f);
+}
+
+TEST_F(VirtualShadowSoftwareRasterTest, VoxelBrickFoliageCastsShadowWithoutVertexOrAlphaFetches)
+{
+    m_Device = CreateVulkanDeviceFast();
+    if (!m_Device)
+        GTEST_SKIP() << "No graphics device available";
+    ASSERT_TRUE(m_Rasterizer.Initialize(*m_Device));
+
+    constexpr uint32 kPageTexels = kVirtualShadowPageTexels; // 128
+    constexpr uint32 kPageArea = kPageTexels * kPageTexels;
+
+    std::vector<VsmSwPageViewGPU> pageViews{
+        MakeVsmSwPageView(IdentityMat4(), 0u, 0u, false, 0.0f, 0.0f, 64.0f),
+    };
+    ClusterLODInstanceGPU inst{};
+    ClusterLODClusterGPU cluster{};
+    cluster.geomRange[0] = 0u;
+    cluster.geomRange[1] = 0u;
+    cluster.geomRange[2] = 0u;
+    cluster.geomRange[3] = 0u;
+    const uint32 clusFlags = kClusterLODFlagVoxelBrick;
+    std::memcpy(&cluster.lodErrorAndFlags[3], &clusFlags, sizeof(clusFlags));
+
+    // Occupy cell (vx=2, vy=2, vz=2 -> bit 42), centered at (+0.125, +0.125, +0.5625).
+    ClusterLODVoxelBrickGPU brick{};
+    brick.AabbMinAndVoxelSizeX = Mathematics::Vector4(-0.5f, -0.5f, 0.25f, 0.25f);
+    brick.OccupancyLo = 0u;
+    brick.OccupancyHi = 1u << (42u - 32u);
+    brick.VoxelSizeYZPacked =
+        static_cast<uint32>(Mathematics::FloatToHalf(0.25f)) |
+        (static_cast<uint32>(Mathematics::FloatToHalf(0.125f)) << 16u);
+    brick.FlagsAndAlpha = 255u | kClusterLODVoxelFlagValid;
+
+    const ClusterLODVertexGPU dummyVert{};
+    const uint32 dummyIdx = 0u;
+    std::vector<VsmSwWorkItemGPU> workItems{{0u, 0u, 0u, PackVsmSwWorkItemFlags(true, true, 0u)}};
+    std::vector<VsmSwDispatchStateGPU> state{{1u, 1u, 1u, 0u}};
+    std::vector<uint32> zeros(kPageArea, 0u);
+
+    const BufferHandle pvBuf = MakeAndUpload(pageViews, BufferUsage::Storage);
+    const BufferHandle instBuf = MakeAndUpload(std::vector<ClusterLODInstanceGPU>{inst}, BufferUsage::Storage);
+    const BufferHandle clusBuf = MakeAndUpload(std::vector<ClusterLODClusterGPU>{cluster}, BufferUsage::Storage);
+    const BufferHandle vertBuf = MakeAndUpload(std::vector<ClusterLODVertexGPU>{dummyVert}, BufferUsage::Storage);
+    const BufferHandle idxBuf = MakeAndUpload(std::vector<uint32>{dummyIdx}, BufferUsage::Storage);
+    const BufferHandle wiBuf = MakeAndUpload(workItems, BufferUsage::Storage);
+    const BufferHandle stBuf = MakeAndUpload(state, BufferUsage::Storage);
+    const BufferHandle brickBuf = MakeAndUpload(std::vector<ClusterLODVoxelBrickGPU>{brick}, BufferUsage::Storage);
+    const BufferHandle scratchBuf = MakeAndUpload(zeros, BufferUsage::Storage | BufferUsage::TransferSrc);
+    const BufferHandle rbBuf = MakeBuffer(kPageArea * sizeof(uint32), BufferUsage::TransferDst,
+                                          BufferMemoryUsage::Readback);
+
+    VsmSwRasterBindings bindings{};
+    bindings.pageViews = {pvBuf, 0u, pageViews.size() * sizeof(VsmSwPageViewGPU)};
+    bindings.instances = {instBuf, 0u, sizeof(inst)};
+    bindings.clusters = {clusBuf, 0u, sizeof(cluster)};
+    bindings.vertices = {vertBuf, 0u, sizeof(dummyVert)};
+    bindings.indices = {idxBuf, 0u, sizeof(dummyIdx)};
+    bindings.workItems = {wiBuf, 0u, workItems.size() * sizeof(VsmSwWorkItemGPU)};
+    bindings.dispatchState = {stBuf, 0u, sizeof(VsmSwDispatchStateGPU)};
+    bindings.depthScratch = {scratchBuf, 0u, kPageArea * sizeof(uint32)};
+    bindings.voxelBricks = {brickBuf, 0u, sizeof(brick)};
+    bindings.voxelBrickCount = 1u;
+
+    auto cmd = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+    cmd->Begin();
+    m_Rasterizer.RecordRasterize(*cmd, bindings, 1u, kPageTexels);
+    cmd->Barrier(ResourceBarrier::CreateBufferBarrier(scratchBuf, ResourceState::UnorderedAccess, ResourceState::CopySource));
+    cmd->CopyBuffer(scratchBuf, rbBuf, kPageArea * sizeof(uint32));
+    cmd->End();
+    m_Device->ExecuteCommandLists({cmd.get()});
+    m_Device->WaitForIdle();
+
+    uint32 hitCount = 0u;
+    float cornerDepth = 0.0f;
+    float maxDepth = 0.0f;
+    if (void* mapped = m_Device->MapBuffer(rbBuf))
+    {
+        const auto* words = static_cast<const uint32*>(mapped);
+        cornerDepth = BitsToFloat(words[0u]);
+        for (uint32 i = 0u; i < kPageArea; ++i)
+        {
+            if (words[i] != 0u)
+            {
+                ++hitCount;
+                maxDepth = std::max(maxDepth, BitsToFloat(words[i]));
+            }
+        }
+        m_Device->UnmapBuffer(rbBuf);
+    }
+    EXPECT_GT(hitCount, 0u);
+    EXPECT_NEAR(maxDepth, 0.5625f, 1.0e-3f);
+    EXPECT_FLOAT_EQ(cornerDepth, 0.0f);
 }
