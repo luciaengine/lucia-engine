@@ -48,7 +48,7 @@ constexpr float kReflectionClipBiasMeters = 0.02f;
 // the water plane up: the reflection carries the haze between the water and the reflected point, and the
 // water surface adds the haze in front of it. Returns the fog's pass keyword.
 MaterialKeyword PublishMirrorViewBuffers(Engine::Renderer::Pipeline::ViewDeclare& d,
-                                         const OceanPlanarReflection::Mirror& mirror, float seaLevel,
+                                         OceanPlanarReflection::Mirror& mirror, float seaLevel,
                                          uint32_t width, uint32_t height)
 {
     namespace Pipeline = Engine::Renderer::Pipeline;
@@ -66,8 +66,8 @@ MaterialKeyword PublishMirrorViewBuffers(Engine::Renderer::Pipeline::ViewDeclare
     if (!viewAlloc.Valid())
         return MaterialKeyword::None;
     *viewAlloc.Ptr = viewParams;
-    d.PublishBufferForView(mirror.Capture.View, Pipeline::Names::Res::ViewParams,
-                           {viewAlloc.Buffer, viewAlloc.Offset, sizeof(ViewParamsUBO), {}});
+    mirror.ViewParamsBinding = {viewAlloc.Buffer, viewAlloc.Offset, sizeof(ViewParamsUBO), {}};
+    d.PublishBufferForView(mirror.Capture.View, Pipeline::Names::Res::ViewParams, mirror.ViewParamsBinding);
 
     const MaterialKeyword fog = Pipeline::HeightFogPassKeyword(d);
     if (fog == MaterialKeyword::None)
@@ -227,6 +227,7 @@ bool OceanPlanarReflection::DeclareForView(Engine::Renderer::Pipeline::ViewDecla
     }
     Mirror& mirror = *slot;
     mirror.Ready = {};
+    mirror.ViewParamsBinding = {};
 
     // Copies, not references: d.View may be an element of the view registry's
     // view vector and FindCameraData points into its camera vector. The first
@@ -275,6 +276,7 @@ bool OceanPlanarReflection::DeclareForView(Engine::Renderer::Pipeline::ViewDecla
         mirror.Name.c_str(), mirror.ColorTexture, ResourceState::ShaderResource,
         kReflectionColorFormat);
 
+    mirror.DepthFormat = rs.GetDepthFormat();
     TextureDesc dd{};
     dd.width = w;
     dd.height = h;
@@ -282,7 +284,7 @@ bool OceanPlanarReflection::DeclareForView(Engine::Renderer::Pipeline::ViewDecla
     dd.mipLevels = 1;
     dd.arrayLayers = 1;
     dd.sampleCount = 1;
-    dd.format = static_cast<uint32_t>(rs.GetDepthFormat());
+    dd.format = static_cast<uint32_t>(mirror.DepthFormat);
     dd.usage = static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource);
     dd.debugName = mirror.DepthName.c_str();
     const RG::RGTexture depth = d.Frame.ImportPersistentTexture(mirror.DepthName.c_str(), dd);
@@ -342,6 +344,39 @@ RG::RGTexture OceanPlanarReflection::ImportForSampling(RG::RGFrame& frame, ViewI
         return {};
     return frame.ImportExternalTexture(mirror->Name.c_str(), mirror->ColorTexture, ResourceState::ShaderResource,
                                        kReflectionColorFormat);
+}
+
+RG::RGTexture OceanPlanarReflection::ImportDepthForSampling(RG::RGFrame& frame, ViewId viewId) const
+{
+    const Mirror* mirror = Find(viewId);
+    if (!mirror || !mirror->IsReady(frame.FrameIndex()) || mirror->Width == 0u || mirror->Height == 0u)
+        return {};
+    TextureDesc dd{};
+    dd.width = mirror->Width;
+    dd.height = mirror->Height;
+    dd.depth = 1;
+    dd.mipLevels = 1;
+    dd.arrayLayers = 1;
+    dd.sampleCount = 1;
+    dd.format = static_cast<uint32_t>(mirror->DepthFormat);
+    dd.usage = static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource);
+    dd.debugName = mirror->DepthName.c_str();
+    return frame.ImportPersistentTexture(mirror->DepthName.c_str(), dd);
+}
+
+RG::RGTexture OceanPlanarReflection::ImportColorForOverlay(RG::RGFrame& frame, ViewId viewId) const
+{
+    return ImportForSampling(frame, viewId);
+}
+
+bool OceanPlanarReflection::GetMirrorViewParams(
+    ViewId viewId, uint64 frameIndex, Engine::Renderer::Pipeline::PipelineBufferBindingRG& outViewParams) const
+{
+    const Mirror* mirror = Find(viewId);
+    if (!mirror || !mirror->IsReady(frameIndex) || !mirror->ViewParamsBinding.IsValid())
+        return false;
+    outViewParams = mirror->ViewParamsBinding;
+    return true;
 }
 
 } // namespace GameEngine::Ocean

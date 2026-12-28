@@ -3,6 +3,7 @@ import * as T from 'three';
 import {Surface,swells} from './waves.js';
 import {landscapeViews} from './visibility.mjs';
 import {waveGrid} from './wave-grid.mjs';
+import {waveLight} from './wave-light.mjs';
 import {ground} from './land.mjs';
 import {createSpray} from './spray.mjs';
 
@@ -33,6 +34,9 @@ export function pond(opaque,ball,key,breeze,device,solver){
     bedLayer:layers.bed,depthLayer:layers.depth,reflectionLayer:layers.reflection,fresnelLayer:layers.fresnel,
     waveLayer:layers.waves,refractionLayer:layers.refraction,causticLayer:layers.caustics,
     microLayer:layers.micro,glintLayer:layers.glints,foamLayer:layers.foam};
+  const sun=new T.Vector3(-4,7,-5).normalize();
+  // Half of the bed away from the banks lies deeper than 0.58 m.
+  const focus=gpu?waveLight(device,water.field,{cellSize:water.stepSize,toSun:sun,depth:.58}):null;
   const lake=colorAndDepth();
   // Carry the previous pass's depth forward so the actual triangles of the
   // bank, water, ball and drops occlude one another at every grazing angle.
@@ -47,8 +51,13 @@ export function pond(opaque,ball,key,breeze,device,solver){
   }
   const grid=new T.PlaneGeometry(water.span,water.span,water.segments,water.segments);
   grid.rotateX(-Math.PI/2);
-  if(gpu)u.waveField={value:water.field.texture};
-  else grid.setAttribute('shape',new T.BufferAttribute(water.shape,4).setUsage(T.DynamicDrawUsage));
+  if(gpu){
+    u.waveField={value:water.field.texture};
+    u.waveLight={value:focus.texture};
+    u.waveLightSpan={value:focus.span};
+    u.waveLightDepth={value:focus.depth};
+    u.sunSlant={value:focus.slant};
+  }else grid.setAttribute('shape',new T.BufferAttribute(water.shape,4).setUsage(T.DynamicDrawUsage));
   const material=new T.ShaderMaterial({defines:gpu?{GPU_WAVES:1}:{},uniforms:u,vertexShader:waterVertex,fragmentShader:waterShader});
   const ocean=new T.Mesh(grid,material);
   ocean.name='Displaced pond surface';ocean.frustumCulled=false;
@@ -82,7 +91,6 @@ export function pond(opaque,ball,key,breeze,device,solver){
     p.multiplyScalar(2/p.dot(q));
     e[2]=p.x;e[6]=p.y;e[10]=p.z+1;e[14]=p.w;
   }
-  const sun=new T.Vector3(-4,7,-5).normalize();
   let selectView;
   // Static terrain, bark and rocks have fixed lighting and shadows. Keep a
   // full resolution color/depth pair for each view only after it holds still.
@@ -129,7 +137,8 @@ export function pond(opaque,ball,key,breeze,device,solver){
     u.canopy.value=opaque.environment;
     if(waterDirty){
       water.pack();
-      if(!gpu)grid.attributes.shape.needsUpdate=true;
+      if(gpu)focus.render();
+      else grid.attributes.shape.needsUpdate=true;
       waterDirty=false;
     }
     // Only the ball moves on the CPU. Foliage sway is applied in the shader.
@@ -242,6 +251,11 @@ uniform vec3 eye,center;
 uniform vec3 openingBlue;
 uniform float bedLayer,depthLayer,reflectionLayer,fresnelLayer,waveLayer,refractionLayer,
               causticLayer,microLayer,glintLayer,foamLayer;
+#ifdef GPU_WAVES
+uniform sampler2D waveLight;
+uniform float waveLightSpan,waveLightDepth;
+uniform vec2 sunSlant;
+#endif
 
 const float ballRadius=${ballRadius};
 uniform float clock;
@@ -326,8 +340,15 @@ void main(){
  float shore=smoothstep(.0,.42,lengthInWater);
  bed*=mix(vec3(1.),vec3(1.14,1.33,1.32),depthLayer);
  if(causticLayer>0.){
-   float focused=caustic(q*2.86+vec2(.052,-.067)*t)*(.32+.9*noise(q*2.+.19*t));
-   bed+=(bed+vec3(.15,.26,.23))*vec3(.88,1.78,1.56)*focused*(.32+.68*shade)*shore*causticLayer;
+   float light=1.+caustic(q*2.86+vec2(.052,-.067)*t)*(.32+.9*noise(q*2.+.19*t));
+   #ifdef GPU_WAVES
+   // Splashes and wakes gather that light into rings and leave the bed darker between
+   // them, lit by the sky alone. Shallow water has less room to bend the light.
+   vec2 entry=bottom.xz+sunSlant*bottom.y;
+   light*=mix(1.,texture2D(waveLight,entry/waveLightSpan+.5).r,waveLayer*clamp(-bottom.y/waveLightDepth,0.,1.));
+   #endif
+   bed*=1.-.8*max(0.,1.-light)*causticLayer;
+   bed+=(bed+vec3(.15,.26,.23))*vec3(.88,1.78,1.56)*max(0.,light-1.)*(.32+.68*shade)*shore*causticLayer;
  }
  vec3 absorption=exp(-lengthInWater*vec3(2.96,1.1,.84));
  vec3 haze=mix(vec3(.002,.048,.056),vec3(.006,.137,.146),.45+.46*noise(.68*q));

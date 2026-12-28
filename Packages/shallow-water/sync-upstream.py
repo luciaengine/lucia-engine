@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check or apply verbatim upstream updates from a dxu/water-shader-lab checkout."""
+"""Check or apply verbatim upstream updates from a dxu/wobble-fx/realistic-water or dxu/water-shader-lab checkout."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ UPSTREAM_MD = PACKAGE_ROOT / "UPSTREAM.md"
 SYNC_MAP = [
     ("docs/waves.js", "upstream/waves.js"),
     ("docs/wave-grid.mjs", "upstream/wave-grid.mjs"),
+    ("docs/wave-light.mjs", "upstream/wave-light.mjs"),
     ("docs/sheets.mjs", "upstream/sheets.mjs"),
     ("docs/spray.mjs", "upstream/spray.mjs"),
     ("docs/pond.mjs", "upstream/pond.mjs"),
@@ -26,6 +27,17 @@ SYNC_MAP = [
     ("LICENSE", "upstream/LICENSE.txt"),
     ("docs/vendor/HASH-LICENSE.txt", "upstream/HASH-LICENSE.txt"),
 ]
+
+
+def resolve_upstream_file(upstream: Path, rel: str) -> Path:
+    direct = upstream / rel
+    if direct.is_file():
+        return direct
+    if rel == "LICENSE":
+        parent_lic = upstream.parent / "LICENSE"
+        if parent_lic.is_file():
+            return parent_lic
+    return direct
 
 
 def read_commit(upstream: Path) -> str | None:
@@ -41,8 +53,8 @@ def read_commit(upstream: Path) -> str | None:
 
 
 def write_combined_license(upstream: Path) -> None:
-    main_lic = (upstream / "LICENSE").read_text(encoding="utf-8").strip()
-    hash_lic = (upstream / "docs/vendor/HASH-LICENSE.txt").read_text(encoding="utf-8").strip()
+    main_lic = resolve_upstream_file(upstream, "LICENSE").read_text(encoding="utf-8").strip()
+    hash_lic = resolve_upstream_file(upstream, "docs/vendor/HASH-LICENSE.txt").read_text(encoding="utf-8").strip()
     combined = f"{main_lic}\n\n---\n\n{hash_lic}\n"
     for target in (
         PACKAGE_ROOT / "Licenses" / "LICENSE.txt",
@@ -56,7 +68,7 @@ def write_combined_license(upstream: Path) -> None:
 def check_sync(upstream: Path) -> int:
     drifted = 0
     for src_rel, dst_rel in SYNC_MAP:
-        src = upstream / src_rel
+        src = resolve_upstream_file(upstream, src_rel)
         dst = PACKAGE_ROOT / dst_rel
         if not src.is_file():
             print(f"MISSING upstream file: {src}")
@@ -92,13 +104,13 @@ def check_sync(upstream: Path) -> int:
 
 def apply_sync(upstream: Path) -> int:
     for src_rel, _ in SYNC_MAP:
-        src = upstream / src_rel
+        src = resolve_upstream_file(upstream, src_rel)
         if not src.is_file():
             print(f"ERROR: missing upstream file {src}", file=sys.stderr)
             return 2
 
     for src_rel, dst_rel in SYNC_MAP:
-        src = upstream / src_rel
+        src = resolve_upstream_file(upstream, src_rel)
         dst = PACKAGE_ROOT / dst_rel
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, dst)

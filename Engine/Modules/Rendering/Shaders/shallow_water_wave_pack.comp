@@ -1,0 +1,43 @@
+#version 450
+
+// Provenance: Adapted from dxu/wobble-fx/realistic-water (docs/wave-grid.mjs,
+// commit d5b1d662859a0cbd421bcb8e885ae4158655eb4d) under the MIT License
+// (Copyright (c) 2026 dxu).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSourceState; // r=now
+layout(set = 0, binding = 1) uniform sampler2D uCrestFoam;   // r=crest, g=foam
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D uWaveField;
+
+layout(set = 0, binding = 3, std140) uniform WavePackParams
+{
+    uvec4 GridSize;   // x = side
+    vec4 InvDiameter; // xy = 1/(2*spacingX), 1/(2*spacingZ)
+} uPK;
+
+float DisplayHeightAt(ivec2 p)
+{
+    float v = texelFetch(uSourceState, p, 0).r;
+    return v / (1.0 + abs(v) * 2.8) + texelFetch(uCrestFoam, p, 0).r;
+}
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    int side = int(uPK.GridSize.x);
+    if (cell.x >= side || cell.y >= side)
+        return;
+
+    if (cell.x == 0 || cell.y == 0 || cell.x == side - 1 || cell.y == side - 1)
+    {
+        imageStore(uWaveField, cell, vec4(0.0));
+        return;
+    }
+
+    float h = DisplayHeightAt(cell);
+    float dx = (DisplayHeightAt(cell + ivec2(1, 0)) - DisplayHeightAt(cell + ivec2(-1, 0))) * uPK.InvDiameter.x;
+    float dz = (DisplayHeightAt(cell + ivec2(0, 1)) - DisplayHeightAt(cell + ivec2(0, -1))) * uPK.InvDiameter.y;
+    float foam = texelFetch(uCrestFoam, cell, 0).g;
+    imageStore(uWaveField, cell, vec4(h, foam, dx, dz));
+}

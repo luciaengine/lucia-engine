@@ -64,6 +64,11 @@ bool ShallowWaterSimulation::Configure(const ShallowWaterSimDesc& desc)
     m_Crest.assign(cells, 0.0f);
     m_Foam.assign(cells, 0.0f);
     m_Retention.assign(cells, 0.0f);
+    m_TickKicks.assign(cells, 0.0f);
+    m_TickDropDeltas.assign(cells, 0.0f);
+    m_TickDirty.Reset();
+    m_PendingGpuTicks.clear();
+    m_GpuStateResetNeeded = true;
     m_Impacts.clear();
     m_Time = 0.0f;
     m_Accumulator = 0.0f;
@@ -101,6 +106,11 @@ void ShallowWaterSimulation::Clear()
     std::fill(m_Last.begin(), m_Last.end(), 0.0f);
     std::fill(m_Crest.begin(), m_Crest.end(), 0.0f);
     std::fill(m_Foam.begin(), m_Foam.end(), 0.0f);
+    std::fill(m_TickKicks.begin(), m_TickKicks.end(), 0.0f);
+    std::fill(m_TickDropDeltas.begin(), m_TickDropDeltas.end(), 0.0f);
+    m_TickDirty.Reset();
+    m_PendingGpuTicks.clear();
+    m_GpuStateResetNeeded = true;
     m_Impacts.clear();
     m_Accumulator = 0.0f;
     m_PeakEnergy = 0.0f;
@@ -118,8 +128,13 @@ bool ShallowWaterSimulation::DisplaceDrop(float x, float z, float size, float st
         m_SpacingX, m_SpacingZ, m_Stride, m_Stride, size, strength,
         [&](int i, int j) { return i > 0 && j > 0 && i < int(m_Segments) && j < int(m_Segments); },
         [&](int i, float h) {
-            m_Now[i] += h;
-            m_Last[i] += h;
+            const size_t q = static_cast<size_t>(i);
+            m_Now[q] += h;
+            m_Last[q] += h;
+            m_TickDropDeltas[q] += h;
+            const uint32_t cx = static_cast<uint32_t>(q % m_Stride);
+            const uint32_t cz = static_cast<uint32_t>(q / m_Stride);
+            m_TickDirty.Include(cx, cz, cx + 1u, cz + 1u);
         });
     if (changed)
     {
@@ -160,6 +175,7 @@ void ShallowWaterSimulation::Push(float localX, float localZ, float radius, floa
             const size_t q = row + static_cast<size_t>(i);
             const float kick = u * u * kSubstepSeconds * speed;
             m_Last[q] -= kick;
+            m_TickKicks[q] -= kick;
             if (air > 0.0f)
                 m_Foam[q] = std::min(1.0f, m_Foam[q] + u * air);
             changed = true;
@@ -168,6 +184,8 @@ void ShallowWaterSimulation::Push(float localX, float localZ, float radius, floa
 
     if (changed)
     {
+        m_TickDirty.Include(static_cast<uint32_t>(minX), static_cast<uint32_t>(minZ),
+                            static_cast<uint32_t>(maxX + 1), static_cast<uint32_t>(maxZ + 1));
         m_Quiescent = false;
         ++m_Revision;
     }
@@ -398,6 +416,35 @@ void ShallowWaterSimulation::StepTick(float dt, JobSystem::WorkStealingThreadPoo
     if (m_Quiescent)
         return;
 
+    // Snapshot dirty impulse buffers before running the two substeps so the GPU solver
+    // receives identical forces in the exact same tick order.
+    constexpr size_t kMaxPendingGpuTicks = 4u;
+    ShallowWaterGpuTickInput gpuTick{};
+    gpuTick.Dirty = m_TickDirty;
+    if (!m_TickDirty.Empty())
+    {
+        const uint32_t w = m_TickDirty.MaxX - m_TickDirty.MinX;
+        const uint32_t h = m_TickDirty.MaxZ - m_TickDirty.MinZ;
+        gpuTick.Kicks.resize(static_cast<size_t>(w) * h, 0.0f);
+        gpuTick.DropDeltas.resize(static_cast<size_t>(w) * h, 0.0f);
+        for (uint32_t z = 0u; z < h; ++z)
+        {
+            const size_t srcRow = static_cast<size_t>(m_TickDirty.MinZ + z) * m_Stride + m_TickDirty.MinX;
+            const size_t dstRow = static_cast<size_t>(z) * w;
+            for (uint32_t x = 0u; x < w; ++x)
+            {
+                gpuTick.Kicks[dstRow + x] = m_TickKicks[srcRow + x];
+                gpuTick.DropDeltas[dstRow + x] = m_TickDropDeltas[srcRow + x];
+                m_TickKicks[srcRow + x] = 0.0f;
+                m_TickDropDeltas[srcRow + x] = 0.0f;
+            }
+        }
+        m_TickDirty.Reset();
+    }
+    if (m_PendingGpuTicks.size() >= kMaxPendingGpuTicks)
+        m_PendingGpuTicks.erase(m_PendingGpuTicks.begin());
+    m_PendingGpuTicks.push_back(std::move(gpuTick));
+
     AdvanceSubstep(pool);
     AdvanceSubstep(pool);
 
@@ -594,6 +641,146 @@ void ShallowWaterSimulation::PackHalfFloatRGBA(std::vector<uint16_t>& outRgba16f
             dst[out + 3u] = Mathematics::FloatToHalf(dz);
         }
     }, {.Helpers = 7});
+}
+
+std::vector<ShallowWaterGpuTickInput> ShallowWaterSimulation::ConsumePendingGpuTicks()
+{
+    std::vector<ShallowWaterGpuTickInput> out;
+    out.swap(m_PendingGpuTicks);
+    return out;
+}
+
+bool ShallowWaterSimulation::ConsumeGpuStateReset()
+{
+    const bool needed = m_GpuStateResetNeeded;
+    m_GpuStateResetNeeded = false;
+    return needed;
+}
+
+ShallowWaterWaveLightSetup ComputeShallowWaterWaveLightSetup(const Mathematics::Vector3& sunDirToLightWS,
+                                                             float cosYaw, float sinYaw,
+                                                             float referenceDepth)
+{
+    const float sx = sunDirToLightWS.x;
+    const float sy = std::max(sunDirToLightWS.y, 0.08f);
+    const float sz = sunDirToLightWS.z;
+    const float lx = cosYaw * sx + sinYaw * sz;
+    const float lz = -sinYaw * sx + cosYaw * sz;
+    const float len = std::max(1.0e-5f, std::sqrt(lx * lx + sy * sy + lz * lz));
+
+    ShallowWaterWaveLightSetup setup{};
+    setup.SunRayLocal = {-lx / len, -sy / len, -lz / len};
+    setup.Depth = std::max(0.05f, referenceDepth);
+
+    constexpr float kWaterEta = 1.0f / 1.333f;
+    const float lenXZ = std::hypot(setup.SunRayLocal.x, setup.SunRayLocal.z);
+    const float across = std::min(lenXZ * kWaterEta, 0.98f);
+    if (lenXZ > 1.0e-5f)
+    {
+        const float slantLen = across / std::sqrt(std::max(1.0e-4f, 1.0f - across * across));
+        setup.SlantLocal = {(setup.SunRayLocal.x / lenXZ) * slantLen,
+                            (setup.SunRayLocal.z / lenXZ) * slantLen};
+    }
+    return setup;
+}
+
+void EvaluateWaveLightReferenceCPU(uint32_t side, float spacingX, float spacingZ,
+                                   std::span<const float> rgbaField,
+                                   const ShallowWaterWaveLightSetup& setup,
+                                   std::vector<float>& outLight)
+{
+    if (side == 0u || rgbaField.size() < static_cast<size_t>(side) * side * 4u)
+    {
+        outLight.clear();
+        return;
+    }
+    const size_t cells = static_cast<size_t>(side) * side;
+    std::vector<Mathematics::Vector4> behind(cells, {0.0f, 0.0f, 0.0f, 0.0f});
+    std::vector<Mathematics::Vector3> ahead(cells, {0.0f, 0.0f, 0.0f});
+    outLight.assign(cells, 1.0f);
+
+    constexpr float kEta = 1.0f / 1.333f;
+    const float safeSx = std::max(spacingX, 1.0e-4f);
+    const float safeSz = std::max(spacingZ, 1.0e-4f);
+    const int last = static_cast<int>(side) - 1;
+
+    auto aside = [&](int cx, int cz, float& outMx, float& outMz)
+    {
+        cx = std::clamp(cx, 0, last);
+        cz = std::clamp(cz, 0, last);
+        const size_t idx = (static_cast<size_t>(cz) * side + static_cast<size_t>(cx)) * 4u;
+        const float h = rgbaField[idx + 0u];
+        const float dhx = rgbaField[idx + 2u];
+        const float dhz = rgbaField[idx + 3u];
+        const float nLen = std::max(1.0e-5f, std::sqrt(dhx * dhx + 1.0f + dhz * dhz));
+        const float nx = -dhx / nLen;
+        const float ny = 1.0f / nLen;
+        const float nz = -dhz / nLen;
+
+        const float ix = setup.SunRayLocal.x;
+        const float iy = setup.SunRayLocal.y;
+        const float iz = setup.SunRayLocal.z;
+        const float cosI = -(nx * ix + ny * iy + nz * iz);
+        const float disc = 1.0f - kEta * kEta * (1.0f - cosI * cosI);
+        if (disc <= 0.0f)
+        {
+            outMx = 0.0f;
+            outMz = 0.0f;
+            return;
+        }
+        const float scaleN = kEta * cosI - std::sqrt(disc);
+        const float rx = kEta * ix + scaleN * nx;
+        const float ry = kEta * iy + scaleN * ny;
+        const float rz = kEta * iz + scaleN * nz;
+        const float invNegY = 1.0f / std::max(0.05f, -ry);
+        const float depthAtCell = std::max(0.0f, setup.Depth + h);
+        outMx = (rx * invNegY - setup.SlantLocal.x) * depthAtCell / safeSx;
+        outMz = (rz * invNegY - setup.SlantLocal.y) * depthAtCell / safeSz;
+    };
+
+    for (uint32_t z = 0u; z < side; ++z)
+    {
+        for (uint32_t x = 0u; x < side; ++x)
+        {
+            Mathematics::Vector4 b{0.0f, 0.0f, 0.0f, 0.0f};
+            Mathematics::Vector3 a{0.0f, 0.0f, 0.0f};
+            for (int i = -3; i <= 3; ++i)
+            {
+                float mx = 0.0f;
+                float mz = 0.0f;
+                aside(static_cast<int>(x) + i, static_cast<int>(z), mx, mz);
+                const float overlap = std::max(0.0f, 1.0f - std::abs(static_cast<float>(i) + mx));
+                b.x += overlap * std::max(0.0f, 1.0f - std::abs(-3.0f - mz));
+                b.y += overlap * std::max(0.0f, 1.0f - std::abs(-2.0f - mz));
+                b.z += overlap * std::max(0.0f, 1.0f - std::abs(-1.0f - mz));
+                b.w += overlap * std::max(0.0f, 1.0f - std::abs(0.0f - mz));
+                a.x += overlap * std::max(0.0f, 1.0f - std::abs(1.0f - mz));
+                a.y += overlap * std::max(0.0f, 1.0f - std::abs(2.0f - mz));
+                a.z += overlap * std::max(0.0f, 1.0f - std::abs(3.0f - mz));
+            }
+            const size_t q = static_cast<size_t>(z) * side + x;
+            behind[q] = b;
+            ahead[q] = a;
+        }
+    }
+
+    for (uint32_t z = 0u; z < side; ++z)
+    {
+        for (uint32_t x = 0u; x < side; ++x)
+        {
+            auto bAt = [&](int dz) -> const Mathematics::Vector4& {
+                const int cz = std::clamp(static_cast<int>(z) + dz, 0, last);
+                return behind[static_cast<size_t>(cz) * side + x];
+            };
+            auto aAt = [&](int dz) -> const Mathematics::Vector3& {
+                const int cz = std::clamp(static_cast<int>(z) + dz, 0, last);
+                return ahead[static_cast<size_t>(cz) * side + x];
+            };
+            outLight[static_cast<size_t>(z) * side + x] =
+                bAt(3).x + bAt(2).y + bAt(1).z + bAt(0).w +
+                aAt(-1).x + aAt(-2).y + aAt(-3).z;
+        }
+    }
 }
 
 } // namespace GameEngine::Ocean

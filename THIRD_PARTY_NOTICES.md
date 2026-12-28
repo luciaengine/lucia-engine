@@ -328,14 +328,20 @@ for sync instructions.
 - **Bundled Three.js math/geometry library (`Assets/Runtime/procthreetree.bundle.js`):** Copyright (c) 2010-2026 three.js authors, MIT License. See [`Packages/procthreetree/Licenses/ThreeJS-MIT.txt`](Packages/procthreetree/Licenses/ThreeJS-MIT.txt).
 - **Matsynth ([xirtus/Matsynth](https://github.com/xirtus/Matsynth), commit `43de6b6ff9ce85756360b4a750c2d28e41ec39f0`, `Packages/procthreetree/Rust/`):** Procedural PBR material synthesizer and reactive ground simulation applied under the Mozilla Public License 2.0 (file-scope copyleft, isolated inside `Packages/procthreetree/Rust/matsynth/` and `Packages/procthreetree/Rust/matsynth-ffi/`). See [`Packages/procthreetree/Licenses/Matsynth-MPL-2.0.txt`](Packages/procthreetree/Licenses/Matsynth-MPL-2.0.txt) and [`Packages/procthreetree/Licenses/Matsynth-NOTICE.txt`](Packages/procthreetree/Licenses/Matsynth-NOTICE.txt).
 
-## Water Shader Lab (`dxu/water-shader-lab`)
+## Water Shader Lab / Realistic Water (`dxu/wobble-fx`, `dxu/water-shader-lab`)
 
 Portions and adaptations in the Shallow Water system (`ShallowWater`,
 `ShallowWaterSimulation`, `ShallowWaterSpray`, `ShallowWaterRenderFeature`,
+`Engine/Modules/Rendering/Shaders/shallow_water_wave_propagate.comp`,
+`Engine/Modules/Rendering/Shaders/shallow_water_wave_pack.comp`,
+`Engine/Modules/Rendering/Shaders/shallow_water_wave_light_x.comp`,
+`Engine/Modules/Rendering/Shaders/shallow_water_wave_light_z.comp`,
 `Engine/Modules/Rendering/Shaders/shallow_water_surface.{vert,frag}`,
 `Engine/Modules/Rendering/Shaders/shallow_water_sheet.{vert,frag}`, and
 `Engine/Modules/Rendering/Shaders/shallow_water_droplet.{vert,frag}`) originate from
-[dxu/water-shader-lab](https://github.com/dxu/water-shader-lab) (commit
+[dxu/wobble-fx/realistic-water](https://github.com/dxu/wobble-fx/tree/main/realistic-water)
+(commit `d5b1d662859a0cbd421bcb8e885ae4158655eb4d`, successor to
+[dxu/water-shader-lab](https://github.com/dxu/water-shader-lab) commit
 `bf1067cab3e03102cfd21e085b76300ed6147f71`) under the MIT License (`Copyright (c) 2026 dxu`).
 The procedural hash functions used in `shallow_water_surface.frag` originate from
 [Hash without Sine](https://www.shadertoy.com/view/4djSRW) by David Hoskins
