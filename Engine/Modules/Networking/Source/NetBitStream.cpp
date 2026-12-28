@@ -1,6 +1,7 @@
 #include "Networking/NetBitStream.h"
 
 #include "Mathematics/Interpolation.h"
+#include "Mathematics/Vector4.h"
 
 #include <algorithm>
 #include <bit>

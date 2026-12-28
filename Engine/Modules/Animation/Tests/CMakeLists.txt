@@ -39,7 +39,7 @@ add_executable(AnimationTimelineTests
     SpriteAnimGraphTests.cpp
 )
 target_compile_features(AnimationTimelineTests PUBLIC cxx_std_20)
-target_link_libraries(AnimationTimelineTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(AnimationTimelineTests PRIVATE GTest::gtest GTest::gtest_main Animation ECS ECSComponents JobSystem Memory AssetCore FileSystemObjects Logger GenerationalVector)
 ge_set_output_tests(AnimationTimelineTests)
 ge_stage_runtime_dependencies(AnimationTimelineTests)
 gtest_add_tests(TARGET AnimationTimelineTests)
@@ -129,7 +129,7 @@ add_executable(QuantizedAnimationClipTests
     QuantizedAnimationClipTests.cpp
 )
 target_compile_features(QuantizedAnimationClipTests PUBLIC cxx_std_20)
-target_link_libraries(QuantizedAnimationClipTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(QuantizedAnimationClipTests PRIVATE GTest::gtest GTest::gtest_main Animation ECS ECSComponents JobSystem Memory AssetCore FileSystemObjects Logger GenerationalVector)
 ge_set_output_tests(QuantizedAnimationClipTests)
 ge_stage_runtime_dependencies(QuantizedAnimationClipTests)
 gtest_discover_tests(QuantizedAnimationClipTests)
@@ -156,7 +156,7 @@ add_executable(FullBodyIKNodeTests
     FullBodyIKNodeTests.cpp
 )
 target_compile_features(FullBodyIKNodeTests PUBLIC cxx_std_20)
-target_link_libraries(FullBodyIKNodeTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(FullBodyIKNodeTests PRIVATE GTest::gtest GTest::gtest_main Animation ECS ECSComponents JobSystem Memory AssetCore FileSystemObjects Logger GenerationalVector)
 ge_set_output_tests(FullBodyIKNodeTests)
 ge_stage_runtime_dependencies(FullBodyIKNodeTests)
 gtest_discover_tests(FullBodyIKNodeTests)
@@ -183,7 +183,7 @@ add_executable(ControlRigTests
     ControlRigTests.cpp
 )
 target_compile_features(ControlRigTests PUBLIC cxx_std_20)
-target_link_libraries(ControlRigTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(ControlRigTests PRIVATE GTest::gtest GTest::gtest_main Animation ECS ECSComponents JobSystem Memory AssetCore FileSystemObjects Logger GenerationalVector)
 ge_set_output_tests(ControlRigTests)
 ge_stage_runtime_dependencies(ControlRigTests)
 gtest_discover_tests(ControlRigTests)
