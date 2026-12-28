@@ -6,6 +6,7 @@
 #include "Rendering/Core/VariableRateShading.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/RayTracing/RayTracingPipeline.h"
+#include "Rendering/Core/Pipeline/BackgroundPipelineRequest.h"
 #include "Rendering/Core/Pipeline/PipelineCache.h"
 #include "Pipeline/PipelineBuildTable.h"
 #include "DescriptorSetCache.h"
@@ -42,6 +43,8 @@ namespace Rendering {
 
 namespace
 {
+thread_local unsigned s_BackgroundPipelineRequestDepth = 0;
+
 std::string FormatGraphicsPipelineFailureKey(GraphicsPipelineId id,
                                              const PipelineFormatKey& fk)
 {
@@ -590,6 +593,10 @@ std::unique_ptr<CommandList> IDevice::CreateSecondaryCommandList(QueueType /*que
         m_LastGraphicsPipelineFailure = std::move(message);
     }
 
+    BackgroundPipelineRequest::BackgroundPipelineRequest() { ++s_BackgroundPipelineRequestDepth; }
+    BackgroundPipelineRequest::~BackgroundPipelineRequest() { --s_BackgroundPipelineRequestDepth; }
+    bool BackgroundPipelineRequest::Active() { return s_BackgroundPipelineRequestDepth != 0; }
+
     PipelineHandle IDevice::GetOrCreateGraphicsPipeline(GraphicsPipelineId id, const PipelineFormatKey& fk)
     {
         if (!id.IsValid())
@@ -722,7 +729,7 @@ std::unique_ptr<CommandList> IDevice::CreateSecondaryCommandList(QueueType /*que
                         ? PipelineBuildState::Warm
                         : m_PipelineBuilds->Find(request.Key, epoch).value_or(PipelineBuildState::Pending);
         }
-        if (state == PipelineBuildState::Pending)
+        if (state == PipelineBuildState::Pending && !BackgroundPipelineRequest::Active())
             m_BuildingPipelineLookups.fetch_add(1, std::memory_order_relaxed);
         return state;
     }
@@ -863,7 +870,8 @@ std::unique_ptr<CommandList> IDevice::CreateSecondaryCommandList(QueueType /*que
     void IDevice::CountLookupIfBuilding(uint64_t key) const
     {
         // A key with no row or a Failed row does not count: no build of it will land.
-        if (m_PipelineBuilds->Find(key, m_PipelineCache->GetInvalidationEpoch()) == PipelineBuildState::Pending)
+        if (!BackgroundPipelineRequest::Active() &&
+            m_PipelineBuilds->Find(key, m_PipelineCache->GetInvalidationEpoch()) == PipelineBuildState::Pending)
             m_BuildingPipelineLookups.fetch_add(1, std::memory_order_relaxed);
     }
 

@@ -14,6 +14,7 @@
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Rendering/Materials/MaterialBuildService.h"
+#include "Rendering/Core/Pipeline/BackgroundPipelineRequest.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/RenderGraph/RGResourcePool.h"
 #include "Rendering/Core/RenderGraph/RGTransientPool.h"
@@ -308,6 +309,38 @@ TEST_F(CompileLoadReportTest, ADevicePipelineBuildQueuesOnTheNormalLane)
 
     hold.Release();
     EXPECT_TRUE(WaitUntilDone("gpu.pipeline", 1)) << m_Tracker.Describe();
+}
+
+TEST_F(CompileLoadReportTest, ABackgroundPipelineHoldsOnlyWhenADrawNeedsIt)
+{
+    Material* material = Materials().RegisterMaterialFromDocument(GUID::Generate(), StandardDocument("FutureDraw"));
+    ASSERT_NE(material, nullptr);
+    Materials().FlushAsyncMaterialCompiles();
+    const auto pipeline = material->GetGraphicsPipelineId();
+    ASSERT_TRUE(pipeline.IsValid());
+    Materials().ReportLoadingWork(m_Tracker);
+
+    WorkerHold hold;
+    ASSERT_TRUE(hold.AllHeld());
+    const LaneQueues before = LaneQueues::Now();
+    {
+        const BackgroundPipelineRequest background;
+        ASSERT_EQ(m_Device->RequestGraphicsPipeline(pipeline, HdrTargetFormats()), PipelineBuildState::Pending);
+        EXPECT_FALSE(m_Device->TryGetWarmGraphicsPipeline(pipeline, HdrTargetFormats()).IsValid());
+    }
+    EXPECT_EQ(Row("gpu.pipeline").Background, 1u);
+    EXPECT_EQ(LaneQueues::Now().Background, before.Background + 1);
+    EXPECT_TRUE(m_Tracker.IsReadyToShow()) << m_Tracker.Describe();
+
+    // A real draw finds the same pending pipeline. No second job is needed.
+    EXPECT_FALSE(m_Device->TryGetWarmGraphicsPipeline(pipeline, HdrTargetFormats()).IsValid());
+    EXPECT_EQ(Row("gpu.pipeline").Background, 1u);
+    EXPECT_FALSE(m_Tracker.IsReadyToShow());
+    hold.Release();
+    ASSERT_TRUE(WaitUntilDone("gpu.pipeline", 1)) << m_Tracker.Describe();
+    EXPECT_TRUE(m_Device->TryGetWarmGraphicsPipeline(pipeline, HdrTargetFormats()).IsValid());
+    Row("gpu.pipeline");
+    EXPECT_TRUE(m_Tracker.IsReadyToShow()) << m_Tracker.Describe();
 }
 
 // A frame that asked for a pipeline still building skipped those draws. The build can land before the next

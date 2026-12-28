@@ -7,6 +7,7 @@
 #include "Rendering/ShaderGraph/SgGraphFileIO.h"
 
 #include "Engine/Rendering/MaterialSystem.h"
+#include "Rendering/Core/Pipeline/BackgroundPipelineRequest.h"
 
 #include "Core/CpuProfiler.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -1206,6 +1207,12 @@ Material* MaterialSystem::RegisterMaterialFromDocument(
     Rendering::MaterialKeyword additionalKeywords,
     BaseCompileMode baseCompileMode)
 {
+    // A speculative registration can retry later. Leave the registry untouched
+    // while an asynchronous base compile would fall back to the calling thread.
+    if (baseCompileMode == BaseCompileMode::Async && Rendering::BackgroundPipelineRequest::Active() &&
+        (!CanSubmitAsyncBaseCompile() || !EnsureMaterialBuildContextReady()))
+        return nullptr;
+
     using Clock = std::chrono::high_resolution_clock;
     const auto tStart = Clock::now();
     auto msElapsed = [](Clock::time_point t) {
@@ -2496,6 +2503,7 @@ struct MaterialSystem::AsyncBaseCompile
     std::string MaterialName;
     std::filesystem::path MaterialAssetPath;
     Rendering::IDevice* Device = nullptr;
+    PrewarmOrigin Origin = PrewarmOrigin::OnDemand;
 };
 
 void MaterialSystem::SubmitAsyncBaseCompile(const GUID& guid, Material& mat,
@@ -2561,6 +2569,8 @@ void MaterialSystem::SubmitAsyncBaseCompile(const GUID& guid, Material& mat,
     // m_PendingPipelinePublishes or m_BaseCompileInFlight.
     Rendering::IDevice* device = m_Device;
 
+    const bool background = Rendering::BackgroundPipelineRequest::Active();
+    const auto origin = background ? PrewarmOrigin::ProjectWarmUp : PrewarmOrigin::OnDemand;
     AsyncBaseCompile compile{.Guid = guid,
                              .CacheKey = std::move(cacheKey),
                              .Spec = std::move(spec),
@@ -2571,9 +2581,11 @@ void MaterialSystem::SubmitAsyncBaseCompile(const GUID& guid, Material& mat,
                              .VertexFlags = vertexFlags,
                              .MaterialName = mat.GetName(),
                              .MaterialAssetPath = mat.GetMaterialAssetPath(),
-                             .Device = device};
-    SubmitTrackedPrewarm(TrackLoadWork(LoadWork::BaseCompile, mat.GetName(), PrewarmOrigin::OnDemand,
-                                       [this, compile = std::move(compile)] { RunAsyncBaseCompile(compile); }));
+                             .Device = device,
+                             .Origin = origin};
+    SubmitTrackedPrewarm(TrackLoadWork(LoadWork::BaseCompile, mat.GetName(), origin,
+                                       [this, compile = std::move(compile)] { RunAsyncBaseCompile(compile); }),
+                         background ? JobSystem::JobPriority::Background : JobSystem::JobPriority::Normal, origin);
 }
 
 void MaterialSystem::RunAsyncBaseCompile(const AsyncBaseCompile& compile)
@@ -2594,7 +2606,8 @@ void MaterialSystem::RunAsyncBaseCompile(const AsyncBaseCompile& compile)
     // id) so the drain clears the in-flight guard.
     std::lock_guard<std::mutex> lock(m_PendingPublishMutex);
     m_PendingPipelinePublishes.push_back(
-        {compile.Guid, pipelineId, variant ? variant->meta : nullptr, compile.CacheKey, awaitingFetch, fetchGeneration});
+        {compile.Guid, pipelineId, variant ? variant->meta : nullptr, compile.CacheKey, awaitingFetch, fetchGeneration,
+         compile.Origin});
 }
 
 void MaterialSystem::RedriveAsyncBaseCompile(const GUID& guid, Material& mat)
@@ -2857,13 +2870,14 @@ struct MaterialSystem::LoadReport
 {
     SceneLoadTracker::Category BaseCompiles;
     SceneLoadTracker::Category PipelineBuilds;
+    std::atomic<bool> SkippedBaseDraw{false};
     SceneLoadTracker::Gate BasePublishes;
     // The device's count of building-pipeline lookups at the last Tick. It is declared before the gate
     // that reads it, so it outlives the revoke of that gate.
     uint64_t BuildingLookupsAtLastTick = 0;
     SceneLoadTracker::Gate LastFrameLookedUpBuildingPipeline;
 
-    static SceneLoadTracker::GateReport EvaluateBasePublishes(MaterialSystem& materials);
+    SceneLoadTracker::GateReport EvaluateBasePublishes(MaterialSystem& materials);
     SceneLoadTracker::GateReport EvaluateLastFrameLookups(const Rendering::IDevice* device);
 };
 
@@ -2885,6 +2899,15 @@ SceneLoadTracker::GateReport MaterialSystem::LoadReport::EvaluateLastFrameLookup
             .Pending = 1};
 }
 
+bool MaterialSystem::ReportSkippedBaseDraw(const GUID& guid)
+{
+    if (!IsBaseCompileInFlight(guid))
+        return false;
+    if (m_LoadReport)
+        m_LoadReport->SkippedBaseDraw.store(true, std::memory_order_relaxed);
+    return true;
+}
+
 SceneLoadTracker::GateReport MaterialSystem::LoadReport::EvaluateBasePublishes(MaterialSystem& materials)
 {
     // A base compile is a ticket until its worker returns. Its pipeline then waits for the
@@ -2892,8 +2915,14 @@ SceneLoadTracker::GateReport MaterialSystem::LoadReport::EvaluateBasePublishes(M
     std::size_t waiting = 0;
     {
         std::lock_guard<std::mutex> lk(materials.m_PendingPublishMutex);
-        waiting = materials.m_PendingPipelinePublishes.size();
+        waiting = std::ranges::count_if(materials.m_PendingPipelinePublishes, [](const PendingPipelinePublish& publish) {
+            return publish.Origin == PrewarmOrigin::OnDemand;
+        });
     }
+    if (SkippedBaseDraw.exchange(false, std::memory_order_relaxed))
+        return {.State = SceneLoadTracker::GateState::Waiting,
+                .Reason = "the last frame skipped a draw waiting for a base shader",
+                .Pending = 1};
     if (waiting == 0)
         return {};
     return {.State = SceneLoadTracker::GateState::Waiting,
@@ -2913,8 +2942,8 @@ void MaterialSystem::ReportLoadingWork(SceneLoadTracker& tracker)
             {.Id = "shader.base-compile", .Label = "Compiling shaders", .Unit = SceneLoadTracker::CostUnit::Variants});
         m_LoadReport->PipelineBuilds = tracker.RegisterCategory(
             {.Id = "gpu.pipeline", .Label = "Building pipelines", .Unit = SceneLoadTracker::CostUnit::Pipelines});
-        m_LoadReport->BasePublishes =
-            m_LoadReport->BaseCompiles.RegisterGate([this] { return LoadReport::EvaluateBasePublishes(*this); });
+        m_LoadReport->BasePublishes = m_LoadReport->BaseCompiles.RegisterGate(
+            [this, report = m_LoadReport.get()] { return report->EvaluateBasePublishes(*this); });
         // Lookups made before the report do not hold it.
         m_LoadReport->BuildingLookupsAtLastTick = m_Device ? m_Device->GetBuildingPipelineLookupCount() : 0;
         m_LoadReport->LastFrameLookedUpBuildingPipeline = m_LoadReport->PipelineBuilds.RegisterGate(
@@ -3006,6 +3035,14 @@ void MaterialSystem::SubmitTrackedPrewarm(std::function<void()> work,
 
 void MaterialSystem::DispatchPipelineBuild(std::function<void()> build, Rendering::PipelineBuildPriority priority)
 {
+    if (priority == Rendering::PipelineBuildPriority::Load && Rendering::BackgroundPipelineRequest::Active())
+    {
+        if (CanSubmitAsyncBaseCompile())
+            SubmitTrackedPrewarm(TrackLoadWork(LoadWork::PipelineBuild, "device pipeline build",
+                                                PrewarmOrigin::ProjectWarmUp, std::move(build)),
+                                 JobSystem::JobPriority::Background, PrewarmOrigin::ProjectWarmUp);
+        return;
+    }
     // A frame waits on a pipeline build, so a Load build rides the Normal lane through the compile gate. A Blocking
     // build has a waiting thread: it is Awaited, which the gate admits at once and every worker takes first.
     // Without the job system, the build runs inline.
