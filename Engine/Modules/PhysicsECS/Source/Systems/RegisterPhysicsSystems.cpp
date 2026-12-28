@@ -4,6 +4,7 @@
 #include "PhysicsECS/Systems/MovingPlatformSystem.h"
 #include "PhysicsECS/Systems/CharacterControllerSystem.h"
 #include "PhysicsECS/Systems/CharacterControllerWritebackSystem.h"
+#include "PhysicsECS/Systems/OceanBuoyancySystem.h"
 #include "PhysicsECS/Systems/PhysicsAdvancedSyncSystem.h"
 #include "PhysicsECS/Systems/PhysicsEventsSystem.h"
 #include "PhysicsECS/Systems/PhysicsInitSystem.h"
@@ -26,6 +27,7 @@ void AddPhysicsSystemsToSchedule(ECS::SystemScheduleBuilder& schedule)
     constexpr const char* kPhysicsInit = "PhysicsInit";
     constexpr const char* kMovingPlatform = "MovingPlatform";
     constexpr const char* kCharacterController = "CharacterController";
+    constexpr const char* kPhysicsBuoyancy = "PhysicsBuoyancy";
     constexpr const char* kPhysicsAdvancedSync = "PhysicsAdvancedSync";
     constexpr const char* kPhysicsStep = "PhysicsStep";
     constexpr const char* kCharacterWriteback = "CharacterControllerWriteback";
@@ -52,13 +54,15 @@ void AddPhysicsSystemsToSchedule(ECS::SystemScheduleBuilder& schedule)
     // frame reports zero length, and the platform holds still for a frame.
     schedule.Add<MovingPlatformSystem>(kMovingPlatform, SystemPhase::Extraction, 5,
                                 {kPhysicsInit, ECS::OptionalDependency("SplineExtraction")});
+    schedule.Add<OceanBuoyancySystem>(kPhysicsBuoyancy, SystemPhase::Extraction, 5,
+                                      {kHierarchy, kPhysicsInit, kPhysicsBootstrap});
     schedule.Add<PhysicsAdvancedSyncSystem>(kPhysicsAdvancedSync, SystemPhase::Extraction, 5, {kHierarchy, kPhysicsInit});
     // A system that adds forces for a step runs before it, in the same block of
     // simulation systems: the backend clears the forces after each step. Ocean is
     // an optional module, so the edge is optional, as the TerrainPhysics one is.
     schedule.Add<PhysicsStepSystem>(kPhysicsStep, SystemPhase::Extraction, 6,
                              {kHierarchy, kPhysicsInit, kPhysicsEvents, kCharacterController, kMovingPlatform,
-                              kPhysicsAdvancedSync,
+                              kPhysicsBuoyancy, kPhysicsAdvancedSync,
                               ECS::OptionalDependency("TileMapCollision"),
                               ECS::OptionalDependency("OceanBuoyancy")});
     schedule.Add<CharacterControllerWritebackSystem>(kCharacterWriteback, SystemPhase::Extraction, 7, {kPhysicsStep});

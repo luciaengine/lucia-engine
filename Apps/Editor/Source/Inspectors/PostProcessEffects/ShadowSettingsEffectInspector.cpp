@@ -72,7 +72,7 @@ void RegisterShadowSettingsEffectInspector()
         // so it has no row here.
         static const std::vector<Dropdown::Option> kModeOptions = {
             {"0", "Cascades"},
-            {"1", "Ray Traced (Experimental)"},
+            {"1", "Ray Traced"},
             {"2", "Distant Clipmaps"},
         };
         auto* mode = InspectorUI::AddDropdownRow(
@@ -80,7 +80,7 @@ void RegisterShadowSettingsEffectInspector()
             "Directional shadow sampling for opaque receivers. Cascades = shadow maps "
             "(default). Distant Clipmaps keeps the near shadow sharp and caches progressively wider "
             "sun maps around the camera out to Max Shadow Distance. Ray Traced = per-pixel ray-query mask: hard edges, no "
-            "peter-panning; applies live, no restart. Experimental gaps: skinned and "
+            "peter-panning; applies live, no restart. Current limits: skinned and "
             "terrain casters don't cast, cutout foliage casts solid, and transparent "
             "receivers keep cascades. While casters are moving the mask rebuilds and "
             "those frames render cascades. Falls back to Cascades on GPUs without "

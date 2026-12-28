@@ -73,4 +73,13 @@ PhysicsBackend ResolvePhysicsBackend(PhysicsBackend backend)
         backend = s_ProjectBackend.load(std::memory_order_relaxed);
     return backend == PhysicsBackend::ProjectDefault ? DefaultPhysicsBackend() : backend;
 }
+
+bool IsCrossPlatformDeterministicEnabled()
+{
+#if defined(JPH_CROSS_PLATFORM_DETERMINISTIC)
+    return true;
+#else
+    return false;
+#endif
+}
 }

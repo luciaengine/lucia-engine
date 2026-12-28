@@ -21,6 +21,7 @@ add_executable(AudioECSTests
     AudioVoiceControlTests.cpp
     AudioWorldPositionTests.cpp
     PhysicsAcousticAudioTests.cpp
+    ${CMAKE_SOURCE_DIR}/Engine/Modules/Audio/Tests/AudioSystemAaaTests.cpp
 )
 
 # Modules are OBJECT libs aggregated into Engine.dll; link Engine alone and

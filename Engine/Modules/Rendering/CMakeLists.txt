@@ -11,13 +11,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(RENDERING_BUILD_VULKAN "Build Vulkan backend" ON)
 # Native Metal backend (macOS only). GraphicsAPI::Auto resolves to Metal on
 # macOS (DeviceFactory); GE_GFX_API=vulkan is the explicit MoltenVK pick.
-option(RENDERING_BUILD_METAL "Build Metal backend (experimental)" ON)
+option(RENDERING_BUILD_METAL "Build Metal backend" ON)
 # WebGPU backend: wgpu-native on desktop (development/debugging of the web
 # renderer), emdawnwebgpu in the browser. Opt in at runtime via
 # GE_GFX_API=webgpu; Vulkan stays the default everywhere but wasm.
-option(RENDERING_BUILD_WEBGPU "Build WebGPU backend (experimental)" ON)
+option(RENDERING_BUILD_WEBGPU "Build WebGPU backend" ON)
 if(EMSCRIPTEN)
-    set(RENDERING_BUILD_WEBGPU ON CACHE BOOL "Build WebGPU backend (experimental)" FORCE)
+    set(RENDERING_BUILD_WEBGPU ON CACHE BOOL "Build WebGPU backend" FORCE)
     set(RENDERING_BUILD_VULKAN OFF CACHE BOOL "Build Vulkan backend" FORCE)
 endif()
 option(RENDERING_BUILD_TESTS "Build unit tests" ON)
@@ -1065,6 +1065,8 @@ set(RENDERING_CORE_SOURCES
 		    Source/Environment/RoomEnvironment.cpp
 		    Source/RayTracing/RTAOSettings.cpp
 		    Source/RayTracing/RTReflectionsSettings.cpp
+		    Source/RayTracing/RayTracingPipeline.cpp
+		    Source/Upscaling/FrameGenAndUpscalerHooks.cpp
 
 	    # Common utilities
 	    Source/Common/Utils.cpp
@@ -1110,6 +1112,7 @@ set(RENDERING_VULKAN_SOURCES
     Source/Vulkan/ValidationStats.cpp
     Source/Vulkan/VulkanDevice/VulkanDevice.cpp
     Source/Vulkan/VulkanAccelerationStructures.cpp
+    Source/Vulkan/VulkanRayTracingPipeline.cpp
     Source/Vulkan/DeviceHealthState.cpp
     Source/Vulkan/VulkanGpu/VulkanGpuCheckpoints.cpp
     Source/Vulkan/VulkanDevice/VulkanDeviceFault.cpp
@@ -1740,6 +1743,10 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     # 3D Gaussian Splatting: projection, indirect compaction, hierarchical radix sort,
     # instanced EWA rasterizer, and procedural Storm Meadow generator/modifier.
     _ge_add_shaderpkg_compute(splat_project splat_project.comp)
+    _ge_add_shaderpkg_compute(particle_gpu_emit particle_gpu_emit.comp)
+    _ge_add_shaderpkg_compute(particle_gpu_simulate particle_gpu_simulate.comp)
+    _ge_add_shaderpkg_compute(particle_gpu_compact particle_gpu_compact.comp)
+    _ge_add_shaderpkg_compute(particle_gpu_ribbon particle_gpu_ribbon.comp)
     _ge_add_shaderpkg_compute(splat_prepare_indirect splat_prepare_indirect.comp)
     _ge_add_shaderpkg_compute(splat_radix_hist splat_radix_hist.comp)
     _ge_add_shaderpkg_compute(splat_radix_scan_blocks splat_radix_scan_blocks.comp)
@@ -2371,6 +2378,17 @@ if(GTest_FOUND OR TARGET GTest::gtest)
     )
     rendering_test_shader_paths(RenderingReverseZMathTests)
     add_test(NAME RenderingReverseZMathTests COMMAND RenderingReverseZMathTests)
+
+    add_executable(RayTracingPipelineAndUpscalerTests Tests/RayTracingPipelineAndUpscalerTests.cpp)
+    set_target_properties(RayTracingPipelineAndUpscalerTests PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Rendering/Tests")
+    target_link_libraries(RayTracingPipelineAndUpscalerTests PRIVATE
+        GameEngineRendering
+        FileSystemObjects
+        GTest::gtest
+        GTest::gtest_main
+    )
+    add_test(NAME RayTracingPipelineAndUpscalerTests COMMAND $<TARGET_FILE:RayTracingPipelineAndUpscalerTests>)
 
     # The reverse-Z convention at the pixel: default depth compare and clear, D32, the
     # engine's projection, on the platform's device (Metal on macOS, Vulkan elsewhere).

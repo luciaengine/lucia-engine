@@ -3,12 +3,14 @@ cmake_minimum_required(VERSION 3.20)
 project(Physics LANGUAGES CXX)
 
 add_library(Physics OBJECT
+    Source/BatchedPhysicsQuery.cpp
     Source/ClothCollision.cpp
     Source/ClothSimulation.cpp
     Source/ClothVbdSolver.cpp
     Source/NeuralClothSolver.cpp
     Source/GeometryCollection.cpp
     Source/GranularSimulation.cpp
+    Source/OceanBuoyancy.cpp
     Source/PhysicsBackend.cpp
     Source/PhysicsWorld.cpp
 )
@@ -130,4 +132,17 @@ if(BUILD_TESTING)
     ge_stage_runtime_dependencies(NeuralClothSolverTests)
     add_test(NAME NeuralClothSolverTests COMMAND $<TARGET_FILE:NeuralClothSolverTests>)
     set_tests_properties(NeuralClothSolverTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+    add_executable(PhysicsDepthTests
+        Tests/PhysicsDepthTests.cpp
+    )
+    target_link_libraries(PhysicsDepthTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(PhysicsDepthTests)
+    ge_stage_runtime_dependencies(PhysicsDepthTests)
+    add_test(NAME PhysicsDepthTests COMMAND $<TARGET_FILE:PhysicsDepthTests>)
+    set_tests_properties(PhysicsDepthTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 endif()

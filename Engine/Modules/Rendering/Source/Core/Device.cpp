@@ -5,6 +5,7 @@
 #include "Rendering/Core/TemporalUpscaler.h"
 #include "Rendering/Core/VariableRateShading.h"
 #include "Rendering/Core/CommandList.h"
+#include "Rendering/RayTracing/RayTracingPipeline.h"
 #include "Rendering/Core/Pipeline/PipelineCache.h"
 #include "Pipeline/PipelineBuildTable.h"
 #include "DescriptorSetCache.h"
@@ -72,6 +73,16 @@ SamplerDesc WithAddressMode(SamplerDesc desc, uint32_t addressMode)
     desc.addressModeW = addressMode;
     return desc;
 }
+}
+
+RayTracingPipelineCapabilities IDevice::GetRayTracingPipelineCapabilities() const
+{
+    return {};
+}
+
+std::unique_ptr<IRayTracingPipeline> IDevice::CreateRayTracingPipeline(const RayTracingPipelineDesc&)
+{
+    return nullptr;
 }
 
 std::unique_ptr<ITemporalUpscaler> IDevice::CreateTemporalUpscaler(const TemporalUpscalerDesc&)

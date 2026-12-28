@@ -40,18 +40,42 @@ void AudioSystem::MiniaudioBackend::BusMeterNodeProcess(ma_node* pNode, const fl
     ma_uint32 channels = ma_node_get_input_channels(pNode, 0);
     if (channels == 0)
         channels = 1;
-    const ma_uint32 totalSamples = frameCountIn * channels;
-    float peak = 0.0f;
-    for (ma_uint32 i = 0; i < totalSamples; ++i)
+    const ma_uint32 framesToCopy = (frameCountIn < frameCountOutCap) ? frameCountIn : frameCountOutCap;
+    const std::size_t totalSamples = static_cast<std::size_t>(framesToCopy) * channels;
+    std::memcpy(out, in, totalSamples * sizeof(float));
+
+    if (node->pDspRack && node->pDspDirty && node->pDspMutex && node->pPendingDsp)
     {
-        const float a = std::fabs(in[i]);
+        if (node->pDspDirty->load(std::memory_order_acquire) && node->pDspMutex->try_lock())
+        {
+            node->pDspRack->SetSettings(*node->pPendingDsp);
+            node->pDspDirty->store(false, std::memory_order_release);
+            node->pDspMutex->unlock();
+        }
+
+        float sidechainPeak = 0.0f;
+        const AudioBusId scBus = node->pDspRack->GetSettings().Compressor.SidechainSourceBus;
+        if (node->pAllEnvelopePeaks && scBus < kMixerBusCount && scBus != node->busIndex)
+            sidechainPeak = (*node->pAllEnvelopePeaks)[scBus].load(std::memory_order_relaxed);
+
+        node->pDspRack->ProcessInterleaved(std::span<float>(out, totalSamples), channels, sidechainPeak, false);
+        if (node->pGainReductionDb)
+            node->pGainReductionDb->store(node->pDspRack->GetGainReductionDb(), std::memory_order_relaxed);
+    }
+
+    float peak = 0.0f;
+    for (std::size_t i = 0; i < totalSamples; ++i)
+    {
+        const float a = std::fabs(out[i]);
         if (a > peak)
             peak = a;
     }
     node->pPeak->store(peak, std::memory_order_relaxed);
+    if (node->pEnvelopePeak)
+        node->pEnvelopePeak->store(peak, std::memory_order_relaxed);
+    if (node->pCallbackSeen)
+        node->pCallbackSeen->store(true, std::memory_order_relaxed);
 
-    const ma_uint32 framesToCopy = (frameCountIn < frameCountOutCap) ? frameCountIn : frameCountOutCap;
-    std::memcpy(out, in, framesToCopy * channels * sizeof(float));
     *pFrameCountIn = framesToCopy;
     *pFrameCountOut = framesToCopy;
 }
@@ -272,11 +296,25 @@ bool AudioSystem::MiniaudioBackend::Initialize(const AudioSystemConfig& config)
 
     {
         const ma_uint32 sr = ma_engine_get_sample_rate(&m_Engine);
-        m_Reverb = ReverbProcessor(sr > 0u ? sr : 48000u);
+        const ma_uint32 effectiveSr = sr > 0u ? sr : 48000u;
+        m_Reverb = ReverbProcessor(effectiveSr);
         m_Reverb.SetParameters(m_AppliedReverbRoomSize, m_AppliedReverbDamping, 1.0f);
         m_ReverbMonoIn.assign(4096u, 0.0f);
         m_ReverbWetL.assign(4096u, 0.0f);
         m_ReverbWetR.assign(4096u, 0.0f);
+
+        std::lock_guard<std::mutex> lock(m_DspParamsMutex);
+        for (unsigned i = 0; i < kMaxBuses; ++i)
+        {
+            m_BusDspRacks[i].SetSampleRate(effectiveSr);
+            m_BusDspRacks[i].Reset();
+            m_BusDspRacks[i].SetSettings(m_AuthoredBusDsp[i]);
+            m_PendingBusDsp[i] = m_AuthoredBusDsp[i];
+            m_BusDspDirty[i].store(false, std::memory_order_relaxed);
+            m_BusEnvelopePeaks[i].store(0.0f, std::memory_order_relaxed);
+            m_BusGainReductionDb[i].store(0.0f, std::memory_order_relaxed);
+            m_BusCallbackSeen[i].store(false, std::memory_order_relaxed);
+        }
     }
 
     // MVP bus graph: master -> (music/sfx/ui/vo)
@@ -322,8 +360,18 @@ bool AudioSystem::MiniaudioBackend::Initialize(const AudioSystemConfig& config)
 
     for (unsigned i = 0; i < kNumChildBuses; ++i)
     {
+        const unsigned busIdx = i + 1u;
         m_BusMeterPeaks[i].store(0.0f, std::memory_order_relaxed);
         m_BusMeterNodes[i].pPeak = &m_BusMeterPeaks[i];
+        m_BusMeterNodes[i].pEnvelopePeak = &m_BusEnvelopePeaks[busIdx];
+        m_BusMeterNodes[i].pGainReductionDb = &m_BusGainReductionDb[busIdx];
+        m_BusMeterNodes[i].pCallbackSeen = &m_BusCallbackSeen[busIdx];
+        m_BusMeterNodes[i].pDspDirty = &m_BusDspDirty[busIdx];
+        m_BusMeterNodes[i].pDspMutex = &m_DspParamsMutex;
+        m_BusMeterNodes[i].pPendingDsp = &m_PendingBusDsp[busIdx];
+        m_BusMeterNodes[i].pDspRack = &m_BusDspRacks[busIdx];
+        m_BusMeterNodes[i].pAllEnvelopePeaks = &m_BusEnvelopePeaks;
+        m_BusMeterNodes[i].busIndex = busIdx;
 
         ma_node_config nodeConfig = ma_node_config_init();
         nodeConfig.vtable = &kBusMeterNodeVtable;
@@ -453,13 +501,22 @@ void AudioSystem::MiniaudioBackend::Update(float dt)
     if (masterM < 0.001f)
         masterM = 0.0f;
 
-    // Buses 1–5: decay only; AudioSystem sets each channel’s level from master when that bus has playing voices
+    // Buses 1–5: update from per-bus DSP/meter nodes and clear idle envelope peaks so sidechain
+    // ducking releases cleanly once the last voice on the sidechain source bus stops.
     if (m_BusMeterNodesInit)
     {
         for (unsigned i = 0; i < kNumChildBuses; ++i)
         {
+            const unsigned busIdx = i + 1u;
+            const bool sawCallback = m_BusCallbackSeen[busIdx].exchange(false, std::memory_order_relaxed);
+            if (!sawCallback)
+            {
+                m_BusMeterPeaks[i].store(0.0f, std::memory_order_relaxed);
+                m_BusEnvelopePeaks[busIdx].store(0.0f, std::memory_order_relaxed);
+                m_BusGainReductionDb[busIdx].store(0.0f, std::memory_order_relaxed);
+            }
             const float busPeak = m_BusMeterPeaks[i].load(std::memory_order_relaxed);
-            float& m = m_BusMeterLevels[i + 1];
+            float& m = m_BusMeterLevels[busIdx];
             m = (busPeak > m) ? busPeak : (m * decayClamp);
             if (m < 0.001f)
                 m = 0.0f;
@@ -531,6 +588,25 @@ void AudioSystem::MiniaudioBackend::OnDeviceDataCallback(ma_device* pDevice, voi
             offset += chunk;
             remaining -= chunk;
         }
+    }
+
+    // Master bus (0) DSP rack: 3-band EQ, compressor/limiter, and optional sidechain.
+    {
+        if (m_BusDspDirty[0].load(std::memory_order_acquire) && m_DspParamsMutex.try_lock())
+        {
+            m_BusDspRacks[0].SetSettings(m_PendingBusDsp[0]);
+            m_BusDspDirty[0].store(false, std::memory_order_release);
+            m_DspParamsMutex.unlock();
+        }
+        float sidechainPeak = 0.0f;
+        const AudioBusId scBus = m_BusDspRacks[0].GetSettings().Compressor.SidechainSourceBus;
+        if (scBus < kMixerBusCount && scBus != 0u)
+            sidechainPeak = m_BusEnvelopePeaks[scBus].load(std::memory_order_relaxed);
+        const std::size_t totalSamples = static_cast<std::size_t>(frameCount) * channels;
+        m_BusDspRacks[0].ProcessInterleaved(
+            std::span<float>(static_cast<float*>(pOutput), totalSamples), channels, sidechainPeak, false);
+        m_BusGainReductionDb[0].store(m_BusDspRacks[0].GetGainReductionDb(), std::memory_order_relaxed);
+        m_BusEnvelopePeaks[0].store(m_BusDspRacks[0].GetEnvelopeLevel(), std::memory_order_relaxed);
     }
 
     OutputCaptureCallback capture;
@@ -642,10 +718,41 @@ void AudioSystem::MiniaudioBackend::SetBusVolume(AudioBusId bus, float linearVol
     if (v > 1.0f)
         v = 1.0f;
     ma_sound_group_set_volume(group, v);
-    // Placeholder metering: peak the meter so VU bar responds; real metering would come from a tap node
     const unsigned idx = (bus < static_cast<AudioBusId>(kMaxBuses)) ? static_cast<unsigned>(bus) : 0u;
+    {
+        std::lock_guard<std::mutex> lock(m_DspParamsMutex);
+        m_AuthoredBusDsp[idx].Volume = v;
+        m_PendingBusDsp[idx].Volume = v;
+    }
+    // Placeholder metering: peak the meter so VU bar responds; real metering would come from a tap node
     if (v > m_BusMeterLevels[idx])
         m_BusMeterLevels[idx] = v;
+}
+
+void AudioSystem::MiniaudioBackend::SetBusDspSettings(AudioBusId bus, const BusDspSettings& settings)
+{
+    const unsigned idx = (bus < static_cast<AudioBusId>(kMaxBuses)) ? static_cast<unsigned>(bus) : 0u;
+    BusDspSettings sanitized = settings;
+    sanitized.Volume = std::isfinite(settings.Volume) ? Math::Clamp01(settings.Volume) : 1.0f;
+    {
+        std::lock_guard<std::mutex> lock(m_DspParamsMutex);
+        m_AuthoredBusDsp[idx] = sanitized;
+        m_PendingBusDsp[idx] = sanitized;
+        m_BusDspDirty[idx].store(true, std::memory_order_release);
+    }
+}
+
+BusDspSettings AudioSystem::MiniaudioBackend::GetBusDspSettings(AudioBusId bus) const
+{
+    const unsigned idx = (bus < static_cast<AudioBusId>(kMaxBuses)) ? static_cast<unsigned>(bus) : 0u;
+    std::lock_guard<std::mutex> lock(m_DspParamsMutex);
+    return m_AuthoredBusDsp[idx];
+}
+
+float AudioSystem::MiniaudioBackend::GetBusGainReductionDb(AudioBusId bus) const
+{
+    const unsigned idx = (bus < static_cast<AudioBusId>(kMaxBuses)) ? static_cast<unsigned>(bus) : 0u;
+    return m_BusGainReductionDb[idx].load(std::memory_order_relaxed);
 }
 
 float AudioSystem::MiniaudioBackend::GetBusVolume(AudioBusId bus) const

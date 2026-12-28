@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -42,7 +43,352 @@ struct alignas(16) HairShadeParamsGPU
     glm::uvec4 ViewportAndCounts{};
 };
 static_assert(sizeof(HairShadeParamsGPU) == 144u, "HairShadeParamsGPU must match std140");
+
+constexpr float kTwoPi = 6.28318530718f;
+
+Mathematics::Vector3 SampleStrandPosition(
+    const HairStrandHeaderGPU& hdr,
+    std::span<const HairStrandVertexGPU> vertices,
+    float u,
+    float& outRadius)
+{
+    const float clampedU = Math::Clamp01(u);
+    const float fIdx = clampedU * static_cast<float>(hdr.VertexCount - 1u);
+    const uint32_t i0 = std::min(static_cast<uint32_t>(std::floor(fIdx)), hdr.VertexCount - 1u);
+    const uint32_t i1 = std::min(i0 + 1u, hdr.VertexCount - 1u);
+    const float frac = fIdx - static_cast<float>(i0);
+
+    const HairStrandVertexGPU& v0 = vertices[hdr.FirstVertex + i0];
+    const HairStrandVertexGPU& v1 = vertices[hdr.FirstVertex + i1];
+    const Mathematics::Vector3 p0(v0.PositionInvMass.x, v0.PositionInvMass.y, v0.PositionInvMass.z);
+    const Mathematics::Vector3 p1(v1.PositionInvMass.x, v1.PositionInvMass.y, v1.PositionInvMass.z);
+    outRadius = Math::Lerp(v0.VelocityThickness.w, v1.VelocityThickness.w, frac);
+    return Mathematics::Vector3(
+        Math::Lerp(p0.x, p1.x, frac),
+        Math::Lerp(p0.y, p1.y, frac),
+        Math::Lerp(p0.z, p1.z, frac));
+}
+
+bool IsValidStrandSlice(const HairStrandHeaderGPU& hdr, size_t vertexCount)
+{
+    return hdr.VertexCount >= 2u &&
+           static_cast<size_t>(hdr.FirstVertex) <= vertexCount &&
+           static_cast<size_t>(hdr.VertexCount) <= vertexCount - static_cast<size_t>(hdr.FirstVertex);
+}
+
+void BuildCenterlineSamples(
+    std::span<const HairStrandHeaderGPU> groupHeaders,
+    std::span<const HairStrandVertexGPU> vertices,
+    uint32_t segments,
+    std::vector<Mathematics::Vector3>& outPoints,
+    std::vector<float>& outRadii,
+    float& outSpreadRadius)
+{
+    const uint32_t sampleCount = segments + 1u;
+    outPoints.assign(sampleCount, Mathematics::Vector3{});
+    outRadii.assign(sampleCount, 0.0f);
+    outSpreadRadius = 0.0f;
+
+    if (groupHeaders.empty())
+        return;
+
+    const float invCount = 1.0f / static_cast<float>(groupHeaders.size());
+    for (uint32_t s = 0u; s < sampleCount; ++s)
+    {
+        const float u = static_cast<float>(s) / static_cast<float>(segments);
+        Mathematics::Vector3 avgPos{};
+        float avgRad = 0.0f;
+        for (const HairStrandHeaderGPU& hdr : groupHeaders)
+        {
+            float rad = 0.0f;
+            avgPos = avgPos + SampleStrandPosition(hdr, vertices, u, rad);
+            avgRad += rad;
+        }
+        outPoints[s] = avgPos * invCount;
+        outRadii[s] = std::max(avgRad * invCount, 0.0f);
+    }
+
+    if (groupHeaders.size() > 1u)
+    {
+        float sumSpread = 0.0f;
+        for (const HairStrandHeaderGPU& hdr : groupHeaders)
+        {
+            float rad = 0.0f;
+            const Mathematics::Vector3 root = SampleStrandPosition(hdr, vertices, 0.0f, rad);
+            sumSpread += (root - outPoints[0]).Length();
+        }
+        outSpreadRadius = sumSpread * invCount;
+    }
+}
+
+void ComputeTransportedFrames(
+    std::span<const Mathematics::Vector3> points,
+    const Mathematics::Vector3& upHint,
+    std::vector<Mathematics::Vector3>& outTangents,
+    std::vector<Mathematics::Vector3>& outRights,
+    std::vector<Mathematics::Vector3>& outNormals)
+{
+    const size_t n = points.size();
+    outTangents.resize(n);
+    outRights.resize(n);
+    outNormals.resize(n);
+
+    for (size_t i = 0u; i < n; ++i)
+    {
+        const Mathematics::Vector3 delta = (i == 0u)
+            ? (points[1] - points[0])
+            : ((i + 1u == n) ? (points[n - 1u] - points[n - 2u]) : (points[i + 1u] - points[i - 1u]));
+        outTangents[i] = delta.NormalizeOr(Mathematics::Vector3(0.0f, -1.0f, 0.0f));
+    }
+
+    const Mathematics::Vector3 safeHint = upHint.NormalizeOr(Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    const Mathematics::Vector3 altAxis =
+        (std::abs(Mathematics::Vector3::Dot(outTangents[0], safeHint)) < 0.92f)
+            ? safeHint
+            : Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+    Mathematics::Vector3 prevRight =
+        Mathematics::Vector3::Cross(outTangents[0], altAxis).NormalizeOr(Mathematics::Vector3(1.0f, 0.0f, 0.0f));
+    Mathematics::Vector3 prevNormal =
+        Mathematics::Vector3::Cross(prevRight, outTangents[0]).NormalizeOr(Mathematics::Vector3(0.0f, 0.0f, 1.0f));
+
+    outRights[0] = prevRight;
+    outNormals[0] = prevNormal;
+
+    for (size_t i = 1u; i < n; ++i)
+    {
+        const Mathematics::Vector3 t = outTangents[i];
+        Mathematics::Vector3 right = prevRight - t * Mathematics::Vector3::Dot(prevRight, t);
+        right = right.NormalizeOr(Mathematics::Vector3::Cross(t, prevNormal).NormalizeOr(prevRight));
+        const Mathematics::Vector3 normal =
+            Mathematics::Vector3::Cross(right, t).NormalizeOr(prevNormal);
+        outRights[i] = right;
+        outNormals[i] = normal;
+        prevRight = right;
+        prevNormal = normal;
+    }
+}
+
+void AppendRibbonStrip(
+    HairCardGeometry& out,
+    std::span<const Mathematics::Vector3> points,
+    std::span<const Mathematics::Vector3> tangents,
+    std::span<const Mathematics::Vector3> widthAxes,
+    std::span<const Mathematics::Vector3> normals,
+    std::span<const float> halfWidths)
+{
+    const uint32_t baseVertex = static_cast<uint32_t>(out.Vertices.size());
+    const size_t n = points.size();
+    const float invSeg = (n > 1u) ? (1.0f / static_cast<float>(n - 1u)) : 0.0f;
+
+    for (size_t i = 0u; i < n; ++i)
+    {
+        const float u = static_cast<float>(i) * invSeg;
+        const float hw = halfWidths[i];
+        const Mathematics::Vector3 side = widthAxes[i] * hw;
+        const Mathematics::Vector4 tan4(tangents[i], 1.0f);
+
+        HairCardVertex left{};
+        left.Position = points[i] - side;
+        left.Normal = normals[i];
+        left.Tangent = tan4;
+        left.UV = Mathematics::Vector2(0.0f, u);
+        out.Vertices.push_back(left);
+
+        HairCardVertex right{};
+        right.Position = points[i] + side;
+        right.Normal = normals[i];
+        right.Tangent = tan4;
+        right.UV = Mathematics::Vector2(1.0f, u);
+        out.Vertices.push_back(right);
+    }
+
+    for (size_t i = 0u; i + 1u < n; ++i)
+    {
+        const uint32_t r0 = baseVertex + static_cast<uint32_t>(i * 2u);
+        const uint32_t r1 = r0 + 2u;
+        out.Indices.push_back(r0);
+        out.Indices.push_back(r0 + 1u);
+        out.Indices.push_back(r1 + 1u);
+        out.Indices.push_back(r0);
+        out.Indices.push_back(r1 + 1u);
+        out.Indices.push_back(r1);
+    }
+    ++out.StripCount;
+}
+
+void AppendClosedTubeStrip(
+    HairCardGeometry& out,
+    std::span<const Mathematics::Vector3> points,
+    std::span<const Mathematics::Vector3> tangents,
+    std::span<const Mathematics::Vector3> rights,
+    std::span<const Mathematics::Vector3> normals,
+    std::span<const float> radii,
+    uint32_t sides)
+{
+    const uint32_t baseVertex = static_cast<uint32_t>(out.Vertices.size());
+    const uint32_t ringVerts = sides + 1u;
+    const size_t n = points.size();
+    const float invSeg = (n > 1u) ? (1.0f / static_cast<float>(n - 1u)) : 0.0f;
+    const float invSides = 1.0f / static_cast<float>(sides);
+
+    for (size_t i = 0u; i < n; ++i)
+    {
+        const float v = static_cast<float>(i) * invSeg;
+        const float r = radii[i];
+        const Mathematics::Vector4 tan4(tangents[i], 1.0f);
+        for (uint32_t s = 0u; s <= sides; ++s)
+        {
+            const float u = static_cast<float>(s) * invSides;
+            const float angle = u * kTwoPi;
+            const Mathematics::Vector3 radialDir =
+                (rights[i] * std::cos(angle) + normals[i] * std::sin(angle))
+                    .NormalizeOr(normals[i]);
+            HairCardVertex vtx{};
+            vtx.Position = points[i] + radialDir * r;
+            vtx.Normal = radialDir;
+            vtx.Tangent = tan4;
+            vtx.UV = Mathematics::Vector2(u, v);
+            out.Vertices.push_back(vtx);
+        }
+    }
+
+    for (size_t i = 0u; i + 1u < n; ++i)
+    {
+        const uint32_t row0 = baseVertex + static_cast<uint32_t>(i * ringVerts);
+        const uint32_t row1 = row0 + ringVerts;
+        for (uint32_t s = 0u; s < sides; ++s)
+        {
+            const uint32_t a = row0 + s;
+            const uint32_t b = row0 + s + 1u;
+            const uint32_t c = row1 + s + 1u;
+            const uint32_t d = row1 + s;
+            out.Indices.push_back(a);
+            out.Indices.push_back(b);
+            out.Indices.push_back(c);
+            out.Indices.push_back(a);
+            out.Indices.push_back(c);
+            out.Indices.push_back(d);
+        }
+    }
+    ++out.StripCount;
+}
 } // namespace
+
+HairCardGeometry BuildHairCardsFromStrands(
+    std::span<const HairStrandHeaderGPU> headers,
+    std::span<const HairStrandVertexGPU> vertices,
+    const HairCardBuildSettings& settings)
+{
+    HairCardGeometry out{};
+    if (headers.empty() || vertices.empty())
+        return out;
+
+    std::vector<HairStrandHeaderGPU> validHeaders;
+    validHeaders.reserve(headers.size());
+    for (const HairStrandHeaderGPU& hdr : headers)
+    {
+        if (IsValidStrandSlice(hdr, vertices.size()))
+            validHeaders.push_back(hdr);
+    }
+    if (validHeaders.empty())
+        return out;
+
+    const uint32_t strandsPerCard = std::max(1u, settings.StrandsPerCard);
+    const uint32_t segments = std::max(1u, settings.SegmentsPerCard);
+    const float widthScale = std::max(0.1f, settings.CardWidthScale);
+    const float minHalfWidth = std::max(0.0005f, settings.MinCardHalfWidth);
+
+    std::vector<Mathematics::Vector3> points;
+    std::vector<float> radii;
+    std::vector<Mathematics::Vector3> tangents;
+    std::vector<Mathematics::Vector3> rights;
+    std::vector<Mathematics::Vector3> normals;
+    std::vector<float> halfWidths;
+
+    for (size_t offset = 0u; offset < validHeaders.size(); offset += strandsPerCard)
+    {
+        const size_t count = std::min(size_t(strandsPerCard), validHeaders.size() - offset);
+        const std::span<const HairStrandHeaderGPU> group(validHeaders.data() + offset, count);
+
+        float spreadRadius = 0.0f;
+        BuildCenterlineSamples(group, vertices, segments, points, radii, spreadRadius);
+        ComputeTransportedFrames(points, settings.UpHint, tangents, rights, normals);
+
+        halfWidths.resize(points.size());
+        for (size_t i = 0u; i < points.size(); ++i)
+        {
+            const float u = static_cast<float>(i) / static_cast<float>(segments);
+            const float taper = Math::Lerp(1.0f, 0.35f, u * u);
+            const float rawHalfWidth = std::max(radii[i] * widthScale, spreadRadius * 0.55f);
+            halfWidths[i] = std::max(rawHalfWidth, minHalfWidth) * taper;
+        }
+
+        AppendRibbonStrip(out, points, tangents, rights, normals, halfWidths);
+        if (settings.CrossedQuads)
+            AppendRibbonStrip(out, points, tangents, normals, rights, halfWidths);
+    }
+
+    return out;
+}
+
+HairCardGeometry BuildHairMeshLodFromStrands(
+    std::span<const HairStrandHeaderGPU> headers,
+    std::span<const HairStrandVertexGPU> vertices,
+    const HairMeshLodSettings& settings)
+{
+    HairCardGeometry out{};
+    if (headers.empty() || vertices.empty())
+        return out;
+
+    std::vector<HairStrandHeaderGPU> validHeaders;
+    validHeaders.reserve(headers.size());
+    for (const HairStrandHeaderGPU& hdr : headers)
+    {
+        if (IsValidStrandSlice(hdr, vertices.size()))
+            validHeaders.push_back(hdr);
+    }
+    if (validHeaders.empty())
+        return out;
+
+    const uint32_t ribbonCount = std::max(1u, std::min(settings.MaxRibbonCount, static_cast<uint32_t>(validHeaders.size())));
+    const uint32_t segments = std::max(1u, settings.SegmentsPerRibbon);
+    const float widthMul = std::max(0.1f, settings.WidthMultiplier);
+    const float minRadius = std::max(0.001f, settings.MinRadius);
+
+    std::vector<Mathematics::Vector3> points;
+    std::vector<float> radii;
+    std::vector<Mathematics::Vector3> tangents;
+    std::vector<Mathematics::Vector3> rights;
+    std::vector<Mathematics::Vector3> normals;
+    std::vector<float> scaledRadii;
+
+    for (uint32_t r = 0u; r < ribbonCount; ++r)
+    {
+        const size_t start = (size_t(r) * validHeaders.size()) / ribbonCount;
+        const size_t end = std::max(start + 1u, (size_t(r + 1u) * validHeaders.size()) / ribbonCount);
+        const std::span<const HairStrandHeaderGPU> group(validHeaders.data() + start, end - start);
+
+        float spreadRadius = 0.0f;
+        BuildCenterlineSamples(group, vertices, segments, points, radii, spreadRadius);
+        ComputeTransportedFrames(points, settings.UpHint, tangents, rights, normals);
+
+        scaledRadii.resize(points.size());
+        for (size_t i = 0u; i < points.size(); ++i)
+        {
+            const float u = static_cast<float>(i) / static_cast<float>(segments);
+            const float taper = Math::Lerp(1.0f, 0.25f, u * u);
+            const float baseRadius = std::max(radii[i] * widthMul, spreadRadius * 0.7f);
+            scaledRadii[i] = std::max(baseRadius, minRadius) * taper;
+        }
+
+        if (settings.SidesPerTube >= 3u)
+            AppendClosedTubeStrip(out, points, tangents, rights, normals, scaledRadii, settings.SidesPerTube);
+        else
+            AppendRibbonStrip(out, points, tangents, rights, normals, scaledRadii);
+    }
+
+    return out;
+}
 
 HairRenderFeature::HairRenderFeature() = default;
 HairRenderFeature::~HairRenderFeature() = default;
@@ -229,6 +575,57 @@ void HairRenderFeature::UpdateViewWeatherWetness(ViewId viewId, float weatherWet
     }
     if (changed)
         groom->MaterialRevision = m_NextRevision++;
+}
+
+void HairRenderFeature::SetViewHairLodThresholds(ViewId viewId, const HairLodThresholds& thresholds)
+{
+    std::scoped_lock lock(m_GroomMutex);
+    if (HairGroomBuffers* groom = m_ViewGrooms.Find(static_cast<uint64_t>(viewId)))
+        groom->LodThresholds = thresholds;
+}
+
+HairLodTier HairRenderFeature::EvaluateViewHairLod(
+    ViewId viewId,
+    const Mathematics::Vector3& groomCenter,
+    float groomRadius,
+    const Mathematics::Vector3& cameraPos,
+    float projScaleY)
+{
+    std::scoped_lock lock(m_GroomMutex);
+    HairGroomBuffers* groom = m_ViewGrooms.Find(static_cast<uint64_t>(viewId));
+    if (!groom)
+        return HairLodTier::Culled;
+    const float dist = (groomCenter - cameraPos).Length();
+    const float coverage = ComputeHairScreenCoverage(groomRadius, dist, projScaleY);
+    groom->CurrentLod = SelectHairLodTier(dist, coverage, groom->CurrentLod, groom->LodThresholds);
+    return groom->CurrentLod;
+}
+
+const HairCardGeometry* HairRenderFeature::EnsureViewLodGeometry(ViewId viewId, HairLodTier tier) const
+{
+    std::scoped_lock lock(m_GroomMutex);
+    const HairGroomBuffers* groom = m_ViewGrooms.Find(static_cast<uint64_t>(viewId));
+    if (!groom)
+        return nullptr;
+    if (groom->LodGeometryRevision != groom->Revision)
+    {
+        groom->CardsLod = {};
+        groom->MeshLod = {};
+        groom->LodGeometryRevision = groom->Revision;
+    }
+    if (tier == HairLodTier::Cards)
+    {
+        if (!groom->CardsLod.IsValid())
+            groom->CardsLod = BuildHairCardsFromStrands(groom->Headers, groom->Vertices);
+        return groom->CardsLod.IsValid() ? &groom->CardsLod : nullptr;
+    }
+    if (tier == HairLodTier::Mesh)
+    {
+        if (!groom->MeshLod.IsValid())
+            groom->MeshLod = BuildHairMeshLodFromStrands(groom->Headers, groom->Vertices);
+        return groom->MeshLod.IsValid() ? &groom->MeshLod : nullptr;
+    }
+    return nullptr;
 }
 
 void HairRenderFeature::ClearViewGrooms(ViewId viewId)

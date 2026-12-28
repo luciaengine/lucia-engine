@@ -2205,7 +2205,107 @@ void GeometryCollectionInstance::Shutdown()
     m_Meshes.clear();
     m_Edges.clear();
     m_Pieces.clear();
+    m_Clusters.clear();
+    m_NextDebrisIslandId = 1u;
     m_HasAnchors = false;
+}
+
+float32 GeometryCollectionInstance::ResolveClusterThreshold(const uint32 clusterId,
+                                                            const uint32 level,
+                                                            const float32 fallbackBase) const
+{
+    (void)clusterId;
+    if (level < m_ClusterConfig.LevelDamageThresholds.size())
+        return std::max(0.01f, m_ClusterConfig.LevelDamageThresholds[level]);
+    const float32 scale = std::max(0.01f, m_ClusterConfig.LevelThresholdScale);
+    return std::max(0.01f, fallbackBase * std::pow(scale, static_cast<float32>(level)));
+}
+
+FractureClusterRuntime& GeometryCollectionInstance::GetOrCreateCluster(const uint32 clusterId,
+                                                                       const uint32 parentClusterId,
+                                                                       const uint32 level,
+                                                                       const float32 threshold)
+{
+    for (FractureClusterRuntime& cluster : m_Clusters)
+    {
+        if (cluster.clusterId == clusterId)
+            return cluster;
+    }
+    FractureClusterRuntime created{};
+    created.clusterId = clusterId;
+    created.parentClusterId = parentClusterId;
+    created.level = level;
+    created.damageThreshold = std::max(0.01f, threshold);
+    m_Clusters.push_back(created);
+    return m_Clusters.back();
+}
+
+const FractureClusterRuntime* GeometryCollectionInstance::GetClusterRuntime(const uint32 clusterId) const
+{
+    for (const FractureClusterRuntime& cluster : m_Clusters)
+    {
+        if (cluster.clusterId == clusterId)
+            return &cluster;
+    }
+    return nullptr;
+}
+
+void GeometryCollectionInstance::RebuildClusterMetadata()
+{
+    for (FractureClusterRuntime& cluster : m_Clusters)
+    {
+        cluster.pieceCount = 0u;
+        cluster.hasAnchor = false;
+    }
+
+    for (FracturePieceRuntime& piece : m_Pieces)
+    {
+        FractureClusterRuntime& cluster =
+            GetOrCreateCluster(piece.clusterId, piece.parentClusterId, piece.clusterLevel, piece.clusterDamageThreshold);
+        ++cluster.pieceCount;
+        if (piece.anchored)
+            cluster.hasAnchor = true;
+        piece.clusterLevel = cluster.level;
+        piece.parentClusterId = cluster.parentClusterId;
+        piece.clusterDamageThreshold = cluster.damageThreshold;
+        piece.clusterStrain = cluster.accumulatedStrain;
+    }
+}
+
+void GeometryCollectionInstance::SetClusterConfig(const FractureClusterConfig& config)
+{
+    m_ClusterConfig = config;
+    for (FractureClusterRuntime& cluster : m_Clusters)
+        cluster.damageThreshold = ResolveClusterThreshold(cluster.clusterId, cluster.level, m_BaseDamageThreshold);
+    for (FracturePieceRuntime& piece : m_Pieces)
+    {
+        if (const FractureClusterRuntime* cluster = GetClusterRuntime(piece.clusterId))
+            piece.clusterDamageThreshold = cluster->damageThreshold;
+    }
+}
+
+void GeometryCollectionInstance::AssignPieceCluster(const uint32 pieceIndex,
+                                                    const uint32 clusterId,
+                                                    const uint32 parentClusterId,
+                                                    const uint32 level,
+                                                    const float32 damageThreshold)
+{
+    if (pieceIndex >= m_Pieces.size())
+        return;
+
+    const float32 clampedThreshold = std::max(0.01f, damageThreshold);
+    FractureClusterRuntime& cluster = GetOrCreateCluster(clusterId, parentClusterId, level, clampedThreshold);
+    cluster.parentClusterId = parentClusterId;
+    cluster.level = level;
+    cluster.damageThreshold = clampedThreshold;
+
+    FracturePieceRuntime& piece = m_Pieces[pieceIndex];
+    piece.clusterId = clusterId;
+    piece.parentClusterId = parentClusterId;
+    piece.clusterLevel = level;
+    piece.clusterDamageThreshold = clampedThreshold;
+    piece.clusterStrain = cluster.accumulatedStrain;
+    RebuildClusterMetadata();
 }
 
 void GeometryCollectionInstance::Initialize(
@@ -2216,27 +2316,45 @@ void GeometryCollectionInstance::Initialize(
     Shutdown();
     m_World = world;
     m_WorldTransform = worldTransform;
+    m_BaseDamageThreshold = std::max(0.01f, asset.baseDamageThreshold);
     m_Meshes = asset.pieces;
     m_Edges = asset.edges;
     for (FractureConnectivityEdge& edge : m_Edges)
         edge.broken = false;
 
     m_Pieces.resize(m_Meshes.size());
+    m_Clusters.clear();
+    m_NextDebrisIslandId = 1u;
     m_HasAnchors = false;
 
     for (uint32 i = 0u; i < static_cast<uint32>(m_Meshes.size()); ++i)
     {
         FracturePieceRuntime& rt = m_Pieces[i];
         rt.pieceIndex = i;
-        rt.clusterId = 0u;
+        rt.clusterId = (i < asset.initialClusterIds.size()) ? asset.initialClusterIds[i] : 0u;
+        rt.parentClusterId = (rt.clusterId < asset.parentClusterIds.size())
+                                 ? asset.parentClusterIds[rt.clusterId]
+                                 : kInvalidClusterId;
+        rt.clusterLevel = (rt.parentClusterId == kInvalidClusterId) ? 0u : 1u;
+        rt.debrisIslandId = kInvalidClusterId;
         rt.accumulatedStrain = 0.0f;
-        rt.damageThreshold = asset.baseDamageThreshold;
+        rt.damageThreshold = m_BaseDamageThreshold;
+        rt.clusterStrain = 0.0f;
+        rt.clusterDamageThreshold = (rt.clusterId < asset.clusterDamageThresholds.size())
+                                        ? std::max(0.01f, asset.clusterDamageThresholds[rt.clusterId])
+                                        : ResolveClusterThreshold(rt.clusterId, rt.clusterLevel, m_BaseDamageThreshold);
         rt.mass = std::max(m_Meshes[i].volume * asset.density, 0.05f);
+        rt.restTimer = 0.0f;
         rt.anchored = (i < asset.anchoredFlags.size()) && (asset.anchoredFlags[i] != 0u);
+        rt.sleeping = false;
+        rt.cachedLinearVelocity = {};
+        rt.cachedAngularVelocity = {};
         rt.state = rt.anchored ? FracturePieceState::Anchored : FracturePieceState::IntactCluster;
         if (rt.anchored)
             m_HasAnchors = true;
     }
+
+    RebuildClusterMetadata();
 }
 
 Vector3 GeometryCollectionInstance::ComputePieceWorldPosition(const uint32 pieceIdx) const
@@ -2301,9 +2419,166 @@ void GeometryCollectionInstance::SpawnDynamicBodyForPiece(const uint32 pieceIdx,
     rt.body = body;
 }
 
+void GeometryCollectionInstance::PropagateStrainFromSources(
+    const std::vector<std::pair<uint32, float32>>& directSources)
+{
+    const uint32 count = static_cast<uint32>(m_Pieces.size());
+    if (count == 0u || directSources.empty())
+        return;
+
+    // Accumulate direct strain on pieces and their owning clusters first.
+    for (const auto& [srcIdx, directStrain] : directSources)
+    {
+        if (srcIdx >= count || directStrain <= 0.0f)
+            continue;
+        FracturePieceRuntime& piece = m_Pieces[srcIdx];
+        piece.accumulatedStrain += directStrain;
+        for (FractureClusterRuntime& cluster : m_Clusters)
+        {
+            if (cluster.clusterId == piece.clusterId)
+            {
+                cluster.accumulatedStrain += directStrain;
+                break;
+            }
+        }
+    }
+
+    const float32 propagationFactor = Math::Clamp01(m_ClusterConfig.StrainPropagationFactor);
+    const float32 edgeDecay = Math::Clamp01(m_ClusterConfig.EdgeStrainDecay);
+    const uint32 maxHops = m_ClusterConfig.MaxPropagationHops;
+
+    if (propagationFactor > 0.0f && maxHops > 0u)
+    {
+        // Build adjacency list over unbroken edges once per propagation call.
+        std::vector<std::vector<uint32>> adjacency(count);
+        for (const FractureConnectivityEdge& edge : m_Edges)
+        {
+            if (edge.broken || edge.pieceA >= count || edge.pieceB >= count)
+                continue;
+            adjacency[edge.pieceA].push_back(edge.pieceB);
+            adjacency[edge.pieceB].push_back(edge.pieceA);
+        }
+
+        struct HopEntry
+        {
+            uint32 pieceIdx = 0u;
+            uint32 hop = 0u;
+            float32 strain = 0.0f;
+        };
+
+        std::vector<uint8> visited(count, 0u);
+        std::vector<HopEntry> bfsQueue;
+        bfsQueue.reserve(count);
+
+        for (const auto& [srcIdx, directStrain] : directSources)
+        {
+            if (srcIdx >= count || directStrain <= 0.0f)
+                continue;
+
+            std::fill(visited.begin(), visited.end(), 0u);
+            bfsQueue.clear();
+            visited[srcIdx] = 1u;
+            bfsQueue.push_back(HopEntry{srcIdx, 0u, directStrain});
+
+            size_t head = 0u;
+            while (head < bfsQueue.size())
+            {
+                const HopEntry current = bfsQueue[head++];
+                if (current.hop >= maxHops)
+                    continue;
+
+                const float32 stepFactor = (current.hop == 0u) ? propagationFactor : edgeDecay;
+                const float32 transferred = current.strain * stepFactor;
+                if (transferred <= 1.0e-4f)
+                    continue;
+
+                for (const uint32 neighbor : adjacency[current.pieceIdx])
+                {
+                    if (visited[neighbor] != 0u || m_Pieces[neighbor].state == FracturePieceState::DetachedDynamic)
+                        continue;
+                    visited[neighbor] = 1u;
+                    m_Pieces[neighbor].accumulatedStrain += transferred;
+                    for (FractureClusterRuntime& cluster : m_Clusters)
+                    {
+                        if (cluster.clusterId == m_Pieces[neighbor].clusterId)
+                        {
+                            cluster.accumulatedStrain += transferred;
+                            break;
+                        }
+                    }
+                    bfsQueue.push_back(HopEntry{neighbor, current.hop + 1u, transferred});
+                }
+            }
+        }
+    }
+
+    EvaluateClusterDamageHierarchy();
+}
+
+void GeometryCollectionInstance::EvaluateClusterDamageHierarchy()
+{
+    if (m_Clusters.empty())
+        return;
+
+    // Evaluate clusters from deepest level upward so excess damage propagates to parent clusters.
+    std::vector<size_t> order(m_Clusters.size());
+    for (size_t i = 0u; i < order.size(); ++i)
+        order[i] = i;
+    std::sort(order.begin(),
+              order.end(),
+              [&](size_t a, size_t b)
+              {
+                  if (m_Clusters[a].level != m_Clusters[b].level)
+                      return m_Clusters[a].level > m_Clusters[b].level;
+                  return m_Clusters[a].clusterId < m_Clusters[b].clusterId;
+              });
+
+    const float32 propagationFactor = Math::Clamp01(m_ClusterConfig.StrainPropagationFactor);
+    for (const size_t idx : order)
+    {
+        FractureClusterRuntime& cluster = m_Clusters[idx];
+        if (cluster.broken || cluster.accumulatedStrain < cluster.damageThreshold)
+            continue;
+
+        cluster.broken = true;
+        const float32 excess = cluster.accumulatedStrain - cluster.damageThreshold;
+        if (excess <= 0.0f)
+            continue;
+
+        if (cluster.parentClusterId != kInvalidClusterId)
+        {
+            for (FractureClusterRuntime& parent : m_Clusters)
+            {
+                if (parent.clusterId == cluster.parentClusterId)
+                {
+                    parent.accumulatedStrain += excess * propagationFactor;
+                    break;
+                }
+            }
+        }
+
+        const float32 memberShare = excess * propagationFactor / static_cast<float32>(std::max(1u, cluster.pieceCount));
+        for (FracturePieceRuntime& piece : m_Pieces)
+        {
+            if (piece.clusterId == cluster.clusterId && piece.state == FracturePieceState::IntactCluster)
+                piece.accumulatedStrain += memberShare;
+        }
+    }
+
+    for (FracturePieceRuntime& piece : m_Pieces)
+    {
+        if (const FractureClusterRuntime* cluster = GetClusterRuntime(piece.clusterId))
+        {
+            piece.clusterStrain = cluster->accumulatedStrain;
+            piece.clusterDamageThreshold = cluster->damageThreshold;
+        }
+    }
+}
+
 uint32 GeometryCollectionInstance::EvaluateClusterConnectivity(
     const Vector3& impulseOrigin,
     const float32 impulseMagnitude,
+    const float32 impulseRadius,
     const bool radialMode,
     const Vector3& directImpulse)
 {
@@ -2334,7 +2609,8 @@ uint32 GeometryCollectionInstance::EvaluateClusterConnectivity(
     std::vector<uint8> visited(count, 0u);
     std::vector<uint32> componentNodes;
     std::vector<uint32> queue;
-    uint32 nextClusterId = 0u;
+    std::vector<uint32> componentIdByPiece(count, 0u);
+    uint32 nextComponentId = 0u;
 
     struct ClusterInfo
     {
@@ -2342,7 +2618,7 @@ uint32 GeometryCollectionInstance::EvaluateClusterConnectivity(
         uint32 size = 0u;
         bool hasAnchor = false;
     };
-    std::vector<ClusterInfo> clusters;
+    std::vector<ClusterInfo> components;
 
     for (uint32 root = 0u; root < count; ++root)
     {
@@ -2360,7 +2636,7 @@ uint32 GeometryCollectionInstance::EvaluateClusterConnectivity(
         {
             const uint32 u = queue[qHead++];
             componentNodes.push_back(u);
-            m_Pieces[u].clusterId = nextClusterId;
+            componentIdByPiece[u] = nextComponentId;
             if (m_Pieces[u].state == FracturePieceState::Anchored)
                 hasAnchor = true;
 
@@ -2382,50 +2658,74 @@ uint32 GeometryCollectionInstance::EvaluateClusterConnectivity(
             }
         }
 
-        clusters.push_back(ClusterInfo{nextClusterId, static_cast<uint32>(componentNodes.size()), hasAnchor});
-        ++nextClusterId;
+        components.push_back(ClusterInfo{nextComponentId, static_cast<uint32>(componentNodes.size()), hasAnchor});
+        ++nextComponentId;
     }
 
-    uint32 largestClusterId = 0u;
-    uint32 largestClusterSize = 0u;
-    for (const ClusterInfo& c : clusters)
+    uint32 largestComponentId = 0u;
+    uint32 largestComponentSize = 0u;
+    for (const ClusterInfo& c : components)
     {
-        if (c.size > largestClusterSize)
+        if (c.size > largestComponentSize)
         {
-            largestClusterSize = c.size;
-            largestClusterId = c.id;
+            largestComponentSize = c.size;
+            largestComponentId = c.id;
         }
     }
 
+    const float32 falloffPower = std::max(0.0f, m_ClusterConfig.ImpulseFalloffPower);
+    std::vector<uint32> islandByComponent(components.size(), kInvalidClusterId);
     uint32 newlyDetached = 0u;
+
     for (uint32 i = 0u; i < count; ++i)
     {
         FracturePieceRuntime& p = m_Pieces[i];
         if (p.state != FracturePieceState::IntactCluster)
             continue;
 
+        const uint32 compId = componentIdByPiece[i];
         bool shouldDetach = false;
         if (m_HasAnchors)
         {
-            const bool supported = (p.clusterId < clusters.size()) && clusters[p.clusterId].hasAnchor;
+            const bool supported = (compId < components.size()) && components[compId].hasAnchor;
             if (!supported)
                 shouldDetach = true;
         }
         else
         {
-            if (p.accumulatedStrain >= p.damageThreshold || p.clusterId != largestClusterId)
+            if (p.accumulatedStrain >= p.damageThreshold || compId != largestComponentId)
                 shouldDetach = true;
         }
 
         if (shouldDetach)
         {
             p.state = FracturePieceState::DetachedDynamic;
+            p.restTimer = 0.0f;
+            p.sleeping = false;
+            if (compId < islandByComponent.size())
+            {
+                if (islandByComponent[compId] == kInvalidClusterId)
+                    islandByComponent[compId] = m_NextDebrisIslandId++;
+                p.debrisIslandId = islandByComponent[compId];
+            }
+            else
+            {
+                p.debrisIslandId = m_NextDebrisIslandId++;
+            }
+
             Vector3 velocity = directImpulse / std::max(p.mass, 0.05f);
             if (radialMode)
             {
-                const Vector3 outDir = NormalizeSafe(ComputePieceWorldPosition(i) - impulseOrigin, Vector3(0.0f, 1.0f, 0.0f));
-                velocity = outDir * (impulseMagnitude / std::max(p.mass, 0.05f));
+                const Vector3 offset = ComputePieceWorldPosition(i) - impulseOrigin;
+                const float32 dist = offset.Length();
+                const float32 falloff = (impulseRadius > 1.0e-4f)
+                                            ? std::pow(Math::Clamp01(1.0f - dist / impulseRadius), falloffPower)
+                                            : 1.0f;
+                const Vector3 outDir = NormalizeSafe(offset, Vector3(0.0f, 1.0f, 0.0f));
+                velocity = outDir * ((impulseMagnitude * falloff) / std::max(p.mass, 0.05f));
             }
+            p.cachedLinearVelocity = velocity;
+            p.cachedAngularVelocity = {};
             SpawnDynamicBodyForPiece(i, velocity);
             ++newlyDetached;
         }
@@ -2443,6 +2743,7 @@ uint32 GeometryCollectionInstance::ApplyRadialStrain(
     if (m_Pieces.empty() || radius <= 1e-4f || peakStrain <= 0.0f)
         return 0u;
 
+    std::vector<std::pair<uint32, float32>> directSources;
     for (uint32 i = 0u; i < static_cast<uint32>(m_Pieces.size()); ++i)
     {
         const Vector3 worldPos = ComputePieceWorldPosition(i);
@@ -2450,11 +2751,14 @@ uint32 GeometryCollectionInstance::ApplyRadialStrain(
         if (dist < radius)
         {
             const float32 falloff = Math::Clamp01(1.0f - dist / radius);
-            m_Pieces[i].accumulatedStrain += peakStrain * falloff;
+            const float32 strain = peakStrain * falloff;
+            if (strain > 0.0f)
+                directSources.emplace_back(i, strain);
         }
     }
 
-    return EvaluateClusterConnectivity(worldOrigin, radialImpulse, true, Vector3{});
+    PropagateStrainFromSources(directSources);
+    return EvaluateClusterConnectivity(worldOrigin, radialImpulse, radius, true, Vector3{});
 }
 
 uint32 GeometryCollectionInstance::ApplyImpactStrain(
@@ -2465,9 +2769,195 @@ uint32 GeometryCollectionInstance::ApplyImpactStrain(
     if (pieceIndex >= m_Pieces.size() || impactStrain <= 0.0f)
         return 0u;
 
-    m_Pieces[pieceIndex].accumulatedStrain += impactStrain;
+    std::vector<std::pair<uint32, float32>> directSources;
+    directSources.emplace_back(pieceIndex, impactStrain);
+    PropagateStrainFromSources(directSources);
+
     const Vector3 origin = ComputePieceWorldPosition(pieceIndex);
-    return EvaluateClusterConnectivity(origin, 0.0f, false, impactImpulse);
+    return EvaluateClusterConnectivity(origin, 0.0f, 0.0f, false, impactImpulse);
+}
+
+uint32 GeometryCollectionInstance::ApplyRadialImpulse(const Vector3& worldOrigin,
+                                                      const float32 radius,
+                                                      const float32 peakImpulse)
+{
+    if (m_Pieces.empty() || radius <= 1.0e-4f || peakImpulse <= 0.0f)
+        return 0u;
+
+    const float32 falloffPower = std::max(0.0f, m_ClusterConfig.ImpulseFalloffPower);
+    uint32 affected = 0u;
+    for (uint32 i = 0u; i < static_cast<uint32>(m_Pieces.size()); ++i)
+    {
+        FracturePieceRuntime& p = m_Pieces[i];
+        if (p.state != FracturePieceState::DetachedDynamic)
+            continue;
+
+        Vector3 piecePos = ComputePieceWorldPosition(i);
+        if (m_World && p.body.IsValid() && m_World->IsBodyValid(p.body))
+            piecePos = m_World->GetBodyTransform(p.body).position - WorldPosition{};
+
+        const Vector3 offset = piecePos - worldOrigin;
+        const float32 dist = offset.Length();
+        if (dist >= radius)
+            continue;
+
+        const float32 falloff = std::pow(Math::Clamp01(1.0f - dist / radius), falloffPower);
+        if (falloff <= 0.0f)
+            continue;
+
+        const Vector3 impulse = NormalizeSafe(offset, Vector3(0.0f, 1.0f, 0.0f)) * (peakImpulse * falloff);
+        if (p.debrisIslandId != kInvalidClusterId)
+            WakeDebrisIsland(p.debrisIslandId);
+        p.restTimer = 0.0f;
+        p.sleeping = false;
+
+        if (m_World && p.body.IsValid() && m_World->IsBodyValid(p.body))
+        {
+            m_World->SetBodyActive(p.body, true);
+            m_World->AddImpulse(p.body, impulse);
+            p.cachedLinearVelocity = m_World->GetLinearVelocity(p.body);
+        }
+        else
+        {
+            p.cachedLinearVelocity = p.cachedLinearVelocity + impulse / std::max(p.mass, 0.05f);
+        }
+        ++affected;
+    }
+
+    return affected;
+}
+
+void GeometryCollectionInstance::WakeDebrisIsland(const uint32 islandId)
+{
+    if (islandId == kInvalidClusterId)
+        return;
+
+    for (FracturePieceRuntime& p : m_Pieces)
+    {
+        if (p.state != FracturePieceState::DetachedDynamic || p.debrisIslandId != islandId)
+            continue;
+        p.restTimer = 0.0f;
+        p.sleeping = false;
+        if (m_World && p.body.IsValid() && m_World->IsBodyValid(p.body))
+            m_World->SetBodyActive(p.body, true);
+    }
+}
+
+void GeometryCollectionInstance::SetPieceVelocityForSimulation(const uint32 pieceIndex,
+                                                               const Vector3& linearVelocity,
+                                                               const Vector3& angularVelocity)
+{
+    if (pieceIndex >= m_Pieces.size())
+        return;
+
+    FracturePieceRuntime& p = m_Pieces[pieceIndex];
+    p.cachedLinearVelocity = linearVelocity;
+    p.cachedAngularVelocity = angularVelocity;
+
+    const bool aboveSpeed =
+        linearVelocity.Length() > m_ClusterConfig.SleepLinearSpeedThreshold ||
+        angularVelocity.Length() > m_ClusterConfig.SleepAngularSpeedThreshold;
+
+    if (m_World && p.body.IsValid() && m_World->IsBodyValid(p.body))
+    {
+        m_World->SetLinearVelocity(p.body, linearVelocity);
+        m_World->SetAngularVelocity(p.body, angularVelocity);
+    }
+
+    if (aboveSpeed && p.debrisIslandId != kInvalidClusterId)
+        WakeDebrisIsland(p.debrisIslandId);
+    else if (aboveSpeed)
+    {
+        p.restTimer = 0.0f;
+        p.sleeping = false;
+    }
+}
+
+uint32 GeometryCollectionInstance::UpdateDebrisSleep(const float32 deltaTime)
+{
+    if (!m_ClusterConfig.AutoSleepDebris || deltaTime < 0.0f || m_Pieces.empty())
+        return 0u;
+
+    struct IslandSleepState
+    {
+        bool allResting = true;
+        bool allReadyToSleep = true;
+        bool hadSleeping = false;
+    };
+
+    FastHashMap<uint32, IslandSleepState> islands;
+
+    const float32 linThreshold = std::max(0.0f, m_ClusterConfig.SleepLinearSpeedThreshold);
+    const float32 angThreshold = std::max(0.0f, m_ClusterConfig.SleepAngularSpeedThreshold);
+    const float32 stabilityDuration = std::max(0.0f, m_ClusterConfig.SleepStabilityDuration);
+
+    for (FracturePieceRuntime& p : m_Pieces)
+    {
+        if (p.state != FracturePieceState::DetachedDynamic)
+            continue;
+
+        Vector3 linVel = p.cachedLinearVelocity;
+        Vector3 angVel = p.cachedAngularVelocity;
+        if (m_World && p.body.IsValid() && m_World->IsBodyValid(p.body))
+        {
+            linVel = m_World->GetLinearVelocity(p.body);
+            angVel = m_World->GetAngularVelocity(p.body);
+            p.cachedLinearVelocity = linVel;
+            p.cachedAngularVelocity = angVel;
+        }
+
+        const bool resting = linVel.Length() <= linThreshold && angVel.Length() <= angThreshold;
+        const uint32 islandKey = (p.debrisIslandId != kInvalidClusterId) ? p.debrisIslandId : (0x80000000u | p.pieceIndex);
+        IslandSleepState& island = islands[islandKey];
+        if (p.sleeping)
+            island.hadSleeping = true;
+
+        if (resting)
+        {
+            p.restTimer += deltaTime;
+            if (p.restTimer < stabilityDuration)
+                island.allReadyToSleep = false;
+        }
+        else
+        {
+            p.restTimer = 0.0f;
+            island.allResting = false;
+            island.allReadyToSleep = false;
+        }
+    }
+
+    uint32 newlySlept = 0u;
+    for (FracturePieceRuntime& p : m_Pieces)
+    {
+        if (p.state != FracturePieceState::DetachedDynamic)
+            continue;
+        const uint32 islandKey = (p.debrisIslandId != kInvalidClusterId) ? p.debrisIslandId : (0x80000000u | p.pieceIndex);
+        const IslandSleepState& island = islands[islandKey];
+
+        if (!island.allResting)
+        {
+            if (p.sleeping || island.hadSleeping)
+            {
+                p.sleeping = false;
+                p.restTimer = 0.0f;
+                if (m_World && p.body.IsValid() && m_World->IsBodyValid(p.body))
+                    m_World->SetBodyActive(p.body, true);
+            }
+            continue;
+        }
+
+        if (island.allReadyToSleep && !p.sleeping)
+        {
+            p.sleeping = true;
+            p.cachedLinearVelocity = {};
+            p.cachedAngularVelocity = {};
+            if (m_World && p.body.IsValid() && m_World->IsBodyValid(p.body))
+                m_World->SetBodyActive(p.body, false);
+            ++newlySlept;
+        }
+    }
+
+    return newlySlept;
 }
 
 void GeometryCollectionInstance::SyncTransformsFromPhysics(std::vector<Transform>& outPieceWorldTransforms) const
@@ -2507,6 +2997,17 @@ uint32 GeometryCollectionInstance::GetIntactPieceCount() const
     for (const FracturePieceRuntime& p : m_Pieces)
     {
         if (p.state != FracturePieceState::DetachedDynamic)
+            ++n;
+    }
+    return n;
+}
+
+uint32 GeometryCollectionInstance::GetSleepingPieceCount() const
+{
+    uint32 n = 0u;
+    for (const FracturePieceRuntime& p : m_Pieces)
+    {
+        if (p.state == FracturePieceState::DetachedDynamic && p.sleeping)
             ++n;
     }
     return n;

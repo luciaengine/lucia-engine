@@ -15,6 +15,7 @@ add_library(PhysicsECS OBJECT
     Source/PhysicsWorldSettingsHelpers.cpp
     Source/MovingPlatformReflection.cpp
     Source/Systems/MovingPlatformSystem.cpp
+    Source/Systems/OceanBuoyancySystem.cpp
     Source/Systems/PlatformPathTraversal.cpp
     Source/PhysicsMaterialAsset.cpp
     Source/ContactSurfaceTable.cpp

@@ -131,7 +131,13 @@ void TimelinePlaybackSystem::UpdatePlayer(ECS::World& world, AssetManager& asset
             return;
     }
 
+    const bool wasStopped = (animator.pendingCommand == AnimatorPlaybackCommand::Stop);
     ProcessAnimatorCommands(animator, *state);
+    if (wasStopped)
+    {
+        SetTimelineActiveCameraCut(rootEntity, {});
+        return;
+    }
 
     if (!state->playing || state->paused)
         return;
@@ -144,6 +150,7 @@ void TimelinePlaybackSystem::UpdatePlayer(ECS::World& world, AssetManager& asset
     if (request == TimelineRequest::Failed)
     {
         state->playing = false;
+        SetTimelineActiveCameraCut(rootEntity, {});
         Logger::Log::Warning("Timeline '{}' did not load, so the play on {} stops; the log line of its load "
                              "names the fix",
                              TimelineLogName(assetManager, timelineGuid), EntityLogName(world, rootEntity));
@@ -151,18 +158,18 @@ void TimelinePlaybackSystem::UpdatePlayer(ECS::World& world, AssetManager& asset
     }
 
     const Animation::Timeline& timeline = compiled->Content;
-    const float32 duration = compiled->Duration;
+    bool hasSubSequences = false;
+    for (const auto& track : timeline.Tracks)
+    {
+        if (track.Enabled && Animation::TimelineTrackTypeUsesSubSequences(track.Type) && !track.SubSequences.empty())
+        {
+            hasSubSequences = true;
+            break;
+        }
+    }
+
     const float32 dt = std::max(0.0f, deltaTime) * std::max(0.0f, animator.speedScale);
     const float32 previousTime = state->timeSeconds;
-    float32 currentTime = previousTime + dt;
-    currentTime = WrapTimelineTime(currentTime, duration, animator.loop);
-    state->previousTimeSeconds = previousTime;
-    state->timeSeconds = currentTime;
-
-    Animation::TimelineEvaluateOptions options;
-    options.Loop = animator.loop;
-    options.DurationOverride = duration;
-    Animation::EvaluateTimeline(timeline, previousTime, currentTime, m_Evaluation, options);
 
     CollectEntitiesInSubtree(world, rootEntity, m_ParentIndex, m_Subtree);
 
@@ -179,7 +186,52 @@ void TimelinePlaybackSystem::UpdatePlayer(ECS::World& world, AssetManager& asset
     context.audioMaxPolyphony = std::max(1u, animator.audioMaxPolyphony);
     context.activeVoices = &m_ActiveVoices;
 
-    ApplyTimelineEvaluation(timeline, m_Evaluation, context);
+    if (!hasSubSequences)
+    {
+        const float32 duration = compiled->Duration;
+        const float32 currentTime = WrapTimelineTime(previousTime + dt, duration, animator.loop);
+        state->previousTimeSeconds = previousTime;
+        state->timeSeconds = currentTime;
+
+        Animation::TimelineEvaluateOptions options;
+        options.Loop = animator.loop;
+        options.DurationOverride = duration;
+        Animation::EvaluateTimeline(timeline, previousTime, currentTime, m_Evaluation, options);
+        ApplyTimelineEvaluation(timeline, m_Evaluation, context);
+    }
+    else
+    {
+        std::vector<std::shared_ptr<const Animation::CompiledTimeline>> heldSubTimelines;
+        heldSubTimelines.reserve(8);
+        Animation::SubSequenceResolver resolver;
+        resolver.RootSequenceGuid = timelineGuid;
+        resolver.Resolve = [&assetManager, &heldSubTimelines](const GUID& seqGuid,
+                                                              const std::filesystem::path&) -> const Animation::Timeline*
+        {
+            if (seqGuid.IsNull())
+                return nullptr;
+            std::shared_ptr<const Animation::CompiledTimeline> subCompiled;
+            if (RequestCompiledTimeline(assetManager, seqGuid, subCompiled) != TimelineRequest::Ready || !subCompiled)
+                return nullptr;
+            const Animation::Timeline* ptr = &subCompiled->Content;
+            heldSubTimelines.push_back(std::move(subCompiled));
+            return ptr;
+        };
+
+        const float32 duration = Animation::GetTimelineDuration(timeline, &resolver);
+        const float32 currentTime = WrapTimelineTime(previousTime + dt, duration, animator.loop);
+        state->previousTimeSeconds = previousTime;
+        state->timeSeconds = currentTime;
+
+        Animation::TimelineEvaluateOptions options;
+        options.Loop = animator.loop;
+        options.DurationOverride = duration;
+        options.SubSequences = &resolver;
+
+        Animation::FlattenedSequenceResult flattened;
+        Animation::EvaluateSequenceFlattened(timeline, previousTime, currentTime, flattened, options);
+        ApplyFlattenedSequenceEvaluation(flattened, context);
+    }
 }
 
 } // namespace GameEngine::Engine::Renderer

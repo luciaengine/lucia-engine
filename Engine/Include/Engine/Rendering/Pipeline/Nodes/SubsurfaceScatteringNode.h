@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Engine/Rendering/SubsurfaceScattering.h"
 
 #include <string>
 
@@ -24,6 +25,9 @@ class SubsurfaceScatteringNode final : public IRenderPipelineNode
     std::string m_MaskKey;
     std::string m_OutputKey = "HDRSubsurface";
     bool m_ForceEnabled = false;
+    bool m_UseProfileTable = false;
+    bool m_HasProfileOverride = false;
+    SubsurfaceProfileId m_ProfileId = SubsurfaceProfileId::HumanSkin;
 };
 
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

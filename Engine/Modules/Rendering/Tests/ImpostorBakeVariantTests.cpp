@@ -113,20 +113,22 @@ bool HasWindSine(const MaterialBuildResult& result)
     return false;
 }
 
-void ExpectTheTwoBakeTargets(const MaterialBuildResult& result, const char* label)
+void ExpectTheThreeBakeTargets(const MaterialBuildResult& result, const char* label)
 {
     for (const auto& error : result.errors)
         ADD_FAILURE() << label << ": " << error;
     ASSERT_TRUE(result.success) << label;
     const StageMeta* fragment = FragmentStage(result);
     ASSERT_NE(fragment, nullptr) << label << ": no fragment stage";
-    ASSERT_EQ(fragment->Outputs.size(), 2u) << label << ": the bake attaches exactly two colour targets";
+    ASSERT_EQ(fragment->Outputs.size(), 3u) << label << ": the bake attaches exactly three colour targets";
     for (const auto& output : fragment->Outputs)
     {
         if (output.Location == 0u)
             EXPECT_EQ(output.Name, "oBakeColor") << label;
-        else
+        else if (output.Location == 1u)
             EXPECT_EQ(output.Name, "oBakeNormalDepth") << label;
+        else
+            EXPECT_EQ(output.Name, "oBakeSurface") << label;
     }
 }
 
@@ -137,7 +139,7 @@ TEST(ImpostorBakeVariant, BarkBakeWritesColourThenNormalAndDepth)
     const auto bark = Build(BarkDocument(), kBakePass);
     if (ShadercMissing(bark))
         GTEST_SKIP() << "shaderc not built into this target";
-    ExpectTheTwoBakeTargets(bark, "bark bake");
+    ExpectTheThreeBakeTargets(bark, "bark bake");
 }
 
 TEST(ImpostorBakeVariant, CutoutLeafBakeComposesWithItsOwnSurface)
@@ -145,17 +147,26 @@ TEST(ImpostorBakeVariant, CutoutLeafBakeComposesWithItsOwnSurface)
     const auto leaves = Build(LeafDocument(), kBakePass);
     if (ShadercMissing(leaves))
         GTEST_SKIP() << "shaderc not built into this target";
-    ExpectTheTwoBakeTargets(leaves, "leaf bake");
+    ExpectTheThreeBakeTargets(leaves, "leaf bake");
+}
+
+TEST(ImpostorBakeVariant, SubsurfaceLeafBakeWritesSurfaceTarget)
+{
+    const auto leaves = Build(LeafDocument(), kBakePass | MaterialKeyword::Subsurface);
+    if (ShadercMissing(leaves))
+        GTEST_SKIP() << "shaderc not built into this target";
+    ExpectTheThreeBakeTargets(leaves, "subsurface leaf bake");
+    EXPECT_NE(leaves.composedFragmentSource.find("bakeTransmission"), std::string::npos);
 }
 
 TEST(ImpostorBakeVariant, TheBakeShapeDropsTheReflectionGBuffer)
 {
     // The world pass ORs SSSR onto every key of a view with reflections; a bake key that carries it
-    // must compose the same two targets, not the shading path's G-buffer slices.
+    // must compose the same three targets, not the shading path's G-buffer slices.
     const auto bark = Build(BarkDocument(), kBakePass | MaterialKeyword::SSSRNormalRoughness);
     if (ShadercMissing(bark))
         GTEST_SKIP() << "shaderc not built into this target";
-    ExpectTheTwoBakeTargets(bark, "bark bake with SSSR");
+    ExpectTheThreeBakeTargets(bark, "bark bake with SSSR");
 }
 
 TEST(ImpostorBakeVariant, TheAdapterRefusesTheBakeWithTheDepthOnlyShape)
@@ -183,7 +194,7 @@ TEST(ImpostorBakeVariant, FoliageWindKeepsAuthoredLeafPivotsAndBakesTheRestPose)
     const auto bake = Build(leaves, kBakePass, leafAttributes);
     if (ShadercMissing(bake))
         GTEST_SKIP() << "shaderc not built into this target";
-    ExpectTheTwoBakeTargets(bake, "foliage bake");
+    ExpectTheThreeBakeTargets(bake, "foliage bake");
     ASSERT_TRUE(bake.success);
     EXPECT_FALSE(HasWindSine(bake));
 

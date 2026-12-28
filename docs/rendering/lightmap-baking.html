@@ -7,7 +7,7 @@
 </head><body><main>
 <p class="lede">GUIDE · LIGHTMAP BAKING</p>
 <h1>Baked diffuse GI and directional shadow lightmaps</h1>
-<p>The experimental <code>lightmap-baking</code> package is disabled by default. Enable it in the Package Manager and reopen the project, or add <code>&quot;enabled&quot;: [&quot;lightmap-baking&quot;]</code> to the project&#x27;s <code>Packages/manifest.json</code>. An explicit <code>disabled</code> entry takes precedence. Baking is an editor package; the engine&#x27;s default real-time lighting is unchanged.</p>
+<p>The optional <code>lightmap-baking</code> package is disabled by default. Enable it in the Package Manager and reopen the project, or add <code>&quot;enabled&quot;: [&quot;lightmap-baking&quot;]</code> to the project&#x27;s <code>Packages/manifest.json</code>. An explicit <code>disabled</code> entry takes precedence. Baking is an editor package; the engine&#x27;s default real-time lighting is unchanged.</p>
 <p>The package implements UV-space lightmapping. It writes two textures per static receiver:</p>
 <p>- A linear visibility PNG for the primary directional light. White is lit; black is occluded. A disk of rays produces soft shadows from the light&#x27;s angular diameter.</p>
 <p>- An HDR RGB texture containing diffuse irradiance divided by pi. Cosine-weighted path tracing includes bounced directional/point/spot light, emissive surfaces, vertex colours, albedo/metallic/emissive textures, and an optional environment. Direct lighting and specular reflections remain live.</p>

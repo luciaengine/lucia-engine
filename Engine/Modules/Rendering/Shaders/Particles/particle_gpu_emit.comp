@@ -1,0 +1,172 @@
+#version 450
+
+// GPU particle emitter compute pass: pops free indices from the dead stack with underflow-safe CAS,
+// initializes particle attributes with deterministic hash RNG across point/sphere/cone/box shapes,
+// and appends spawned indices into the current alive input list.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+#include "particle_gpu_common.glsl"
+
+layout(std430, set = 0, binding = 0) buffer ParticlesSSBO { GpuParticle particles[]; };
+layout(std430, set = 0, binding = 1) readonly buffer DeadListSSBO { uint deadList[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer AliveListInSSBO { uint aliveListIn[]; };
+layout(std430, set = 0, binding = 3) buffer CountersSSBO { GpuParticleCounters counters; };
+layout(std430, set = 0, binding = 4) readonly buffer EmittersSSBO { GpuParticleEmitterDesc emitters[]; };
+layout(std140, set = 0, binding = 5) uniform SimParamsUBO { GpuParticleSimParams params; };
+
+void main()
+{
+    uint gid = gl_GlobalInvocationID.x;
+    uint totalEmit = params.dispatchParams.y;
+    uint maxParticles = params.dispatchParams.x;
+    uint emitterCount = params.dispatchParams.z;
+    if (gid >= totalEmit || emitterCount == 0u || maxParticles == 0u)
+        return;
+
+    // Locate the emitter owning global invocation index gid.
+    uint running = 0u;
+    uint emitterIdx = 0u;
+    uint localIdx = 0u;
+    bool found = false;
+    for (uint i = 0u; i < emitterCount; ++i)
+    {
+        uint count = emitters[i].emitControl.x;
+        if (gid < running + count)
+        {
+            emitterIdx = i;
+            localIdx = gid - running;
+            found = true;
+            break;
+        }
+        running += count;
+    }
+    if (!found)
+        return;
+
+    // Underflow-safe CAS pop from the dead free-list stack.
+    uint particleIdx = 0u;
+    bool popped = false;
+    uint currentDead = atomicAdd(counters.deadCount, 0u);
+    while (currentDead > 0u)
+    {
+        uint observed = atomicCompSwap(counters.deadCount, currentDead, currentDead - 1u);
+        if (observed == currentDead)
+        {
+            particleIdx = deadList[currentDead - 1u];
+            popped = true;
+            break;
+        }
+        currentDead = observed;
+    }
+    if (!popped || particleIdx >= maxParticles)
+        return;
+
+    GpuParticleEmitterDesc emitter = emitters[emitterIdx];
+    uint rng = GE_HashU32(
+        emitter.emitControl.y ^
+        (params.indirectCounts.y * 0x9E3779B9u) ^
+        (emitterIdx * 0x7F4A7C15u) ^
+        (localIdx * 0x85EBCA6Bu) ^
+        (particleIdx * 0xC2B2AE35u)
+    );
+
+    uint shape = floatBitsToUint(emitter.positionShape.w);
+    uint emitterFlags = emitter.emitControl.w;
+    bool surfaceOnly = (emitterFlags & GE_GPU_EMITTER_FLAG_SURFACE_ONLY) != 0u;
+
+    vec3 origin = emitter.positionShape.xyz;
+    vec3 baseDir = GpuParticleSafeNormalize(emitter.directionSpeed.xyz, vec3(0.0, 1.0, 0.0));
+    float baseSpeed = max(emitter.directionSpeed.w, 0.0);
+    float speedJitter = clamp(emitter.shapeParams.w, 0.0, 1.0);
+
+    vec3 right;
+    vec3 up;
+    GpuParticleBuildBasis(baseDir, right, up);
+
+    vec3 spawnOffset = vec3(0.0);
+    vec3 spawnDir = baseDir;
+
+    const float kTwoPi = 6.28318530718;
+    if (shape == GE_GPU_SHAPE_SPHERE)
+    {
+        float radius = max(emitter.shapeParams.x, 0.0);
+        float z = GpuParticleNextUnit(rng) * 2.0 - 1.0;
+        float phi = GpuParticleNextUnit(rng) * kTwoPi;
+        float radialXY = sqrt(max(1.0 - z * z, 0.0));
+        vec3 unitDir = vec3(radialXY * cos(phi), z, radialXY * sin(phi));
+        float u = GpuParticleNextUnit(rng);
+        float r = surfaceOnly ? radius : (radius * (u > 0.0 ? pow(u, 1.0 / 3.0) : 0.0));
+        spawnOffset = unitDir * r;
+        spawnDir = unitDir;
+    }
+    else if (shape == GE_GPU_SHAPE_CONE)
+    {
+        float halfAngle = clamp(emitter.shapeParams.x, 0.0, 1.55334303);
+        float baseRadius = max(emitter.shapeParams.y, 0.0);
+        float phi = GpuParticleNextUnit(rng) * kTwoPi;
+        float cosThetaMax = cos(halfAngle);
+        float cosTheta = mix(cosThetaMax, 1.0, GpuParticleNextUnit(rng));
+        float sinTheta = sqrt(max(1.0 - cosTheta * cosTheta, 0.0));
+        vec3 radial = right * cos(phi) + up * sin(phi);
+        spawnDir = GpuParticleSafeNormalize(baseDir * cosTheta + radial * sinTheta, baseDir);
+        float r = surfaceOnly ? baseRadius : (baseRadius * sqrt(max(GpuParticleNextUnit(rng), 0.0)));
+        spawnOffset = radial * r;
+    }
+    else if (shape == GE_GPU_SHAPE_BOX)
+    {
+        vec3 halfExtents = max(emitter.shapeParams.xyz, vec3(0.0));
+        vec3 u = vec3(GpuParticleNextUnit(rng), GpuParticleNextUnit(rng), GpuParticleNextUnit(rng)) * 2.0 - vec3(1.0);
+        spawnOffset = u * halfExtents;
+        if (surfaceOnly)
+        {
+            uint face = uint(GpuParticleNextUnit(rng) * 6.0) % 6u;
+            float signVal = (face & 1u) == 0u ? 1.0 : -1.0;
+            uint axis = face >> 1u;
+            if (axis == 0u) spawnOffset.x = signVal * halfExtents.x;
+            else if (axis == 1u) spawnOffset.y = signVal * halfExtents.y;
+            else spawnOffset.z = signVal * halfExtents.z;
+        }
+        spawnDir = GpuParticleSafeNormalize(baseDir + u * 0.15, baseDir);
+    }
+
+    float minLife = max(emitter.lifetimeSize.x, 0.001);
+    float maxLife = max(emitter.lifetimeSize.y, minLife);
+    float lifetime = mix(minLife, maxLife, GpuParticleNextUnit(rng));
+
+    float speedScale = mix(1.0 - speedJitter, 1.0 + speedJitter, GpuParticleNextUnit(rng));
+    vec3 velocity = spawnDir * (baseSpeed * max(speedScale, 0.0));
+    velocity.y += emitter.physicsParams.w;
+
+    float startSize = max(emitter.lifetimeSize.z, 0.0);
+    float endSize = max(emitter.lifetimeSize.w, 0.0);
+    float drag = max(emitter.physicsParams.x, 0.0);
+    float restitution = clamp(emitter.physicsParams.y, 0.0, 1.0);
+    float rotation = (GpuParticleNextUnit(rng) * 2.0 - 1.0) * emitter.physicsParams.z;
+
+    uint flags = GE_GPU_PARTICLE_FLAG_ALIVE;
+    if ((emitterFlags & GE_GPU_EMITTER_FLAG_LOCAL_SPACE) != 0u)
+        flags |= GE_GPU_PARTICLE_FLAG_LOCAL_SPACE;
+    if ((emitterFlags & GE_GPU_EMITTER_FLAG_RIBBON) != 0u && emitter.emitControl.z != 0u)
+        flags |= GE_GPU_PARTICLE_FLAG_HAS_RIBBON;
+
+    vec3 spawnPos = origin + spawnOffset;
+    GpuParticle p;
+    p.positionAge = vec4(spawnPos, 0.0);
+    p.velocityLife = vec4(velocity, lifetime);
+    p.color = emitter.startColor;
+    p.startColor = emitter.startColor;
+    p.endColor = emitter.endColor;
+    p.sizeRotSeedRibbon = vec4(startSize, rotation, uintBitsToFloat(rng), uintBitsToFloat(emitter.emitControl.z));
+    p.startEndSizeDragFlags = vec4(startSize, endSize, drag, uintBitsToFloat(flags));
+    p.prevPosAndRestitution = vec4(spawnPos, restitution);
+
+    particles[particleIdx] = p;
+
+    uint aliveSlot = atomicAdd(counters.prevAliveCount, 1u);
+    if (aliveSlot < maxParticles)
+    {
+        aliveListIn[aliveSlot] = particleIdx;
+        atomicAdd(counters.emittedThisFrame, 1u);
+    }
+}

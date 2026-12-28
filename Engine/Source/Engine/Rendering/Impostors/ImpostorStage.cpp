@@ -93,13 +93,15 @@ const Material* ImpostorStage::RegisterCardMaterial(RenderServices& services, co
                                                     std::string_view name, const ImpostorAtlas& atlas,
                                                     const Mathematics::Vector3& center, float radius,
                                                     uint32 framesPerSide, Mathematics::OctahedralLayout layout,
-                                                    ImpostorCardSource source, float normalCoherenceWeight)
+                                                    ImpostorCardSource source, float normalCoherenceWeight,
+                                                    bool enableSubsurface)
 {
     if (!atlas.Color.IsValid() || !atlas.NormalDepth.IsValid())
         return nullptr;
     Material* registered = services.Materials().Registry().Find(material);
     const StringId albedo = HashStringId("albedoMap");
     const StringId normal = HashStringId("normalMap");
+    const StringId surfaceSlot = HashStringId("metallicRoughnessMap");
     const StringId silhouette = HashStringId("emissiveMap");
     const float frameSize = atlas.Silhouette.IsValid()
         ? static_cast<float>(atlas.FrameSize) : 0.0f;
@@ -111,7 +113,13 @@ const Material* ImpostorStage::RegisterCardMaterial(RenderServices& services, co
         Platform::EnvironmentSwitchEnabled("GE_IMPOSTOR_DEBUG_TINT", false) ? 1.0f : 0.0f,
         static_cast<float>(atlas.HighestReadyMip));
     const StringId atlasProperty = HashStringId("impostorAtlas");
-    if (!registered || registered->GetTexture(albedo) != atlas.Color)
+    const bool subsurfaceMatches =
+        registered &&
+        Rendering::HasKeyword(registered->GetVariantKey().materialKeywords, Rendering::MaterialKeyword::Subsurface) ==
+            enableSubsurface;
+    const bool surfaceMatches =
+        registered && (!atlas.Surface.IsValid() || registered->GetTexture(surfaceSlot) == atlas.Surface);
+    if (!registered || registered->GetTexture(albedo) != atlas.Color || !subsurfaceMatches || !surfaceMatches)
     {
         MaterialDocument doc{};
         doc.schemaVersion = 3;
@@ -128,11 +136,16 @@ const Material* ImpostorStage::RegisterCardMaterial(RenderServices& services, co
         doc.properties["impostorNormalCoherenceWeight"] = normalCoherenceWeight;
         doc.properties["impostorAtlas"] = std::vector<float>(std::begin(atlasParams.v), std::end(atlasParams.v));
         doc.properties["impostorSilhouetteFrameSize"] = frameSize;
+        doc.properties["impostorHasSurface"] = atlas.Surface.IsValid() ? 1.0f : 0.0f;
         doc.textures["albedoMap"] = std::string{};
         doc.textures["normalMap"] = std::string{};
+        if (atlas.Surface.IsValid())
+            doc.textures["metallicRoughnessMap"] = std::string{};
         if (atlas.Silhouette.IsValid())
             doc.textures["emissiveMap"] = std::string{};
-        registered = services.Materials().RegisterMaterialFromDocument(material, doc);
+        const Rendering::MaterialKeyword extraKeywords =
+            enableSubsurface ? Rendering::MaterialKeyword::Subsurface : Rendering::MaterialKeyword::None;
+        registered = services.Materials().RegisterMaterialFromDocument(material, doc, extraKeywords);
         if (!registered)
             return nullptr;
         // The atlas is a runtime texture: bound by handle, as a video frame is.
@@ -140,6 +153,11 @@ const Material* ImpostorStage::RegisterCardMaterial(RenderServices& services, co
         registered->SetBindlessTextureIndex(albedo, services.Textures().GetBindlessIndex(atlas.Color));
         registered->SetTexture(normal, atlas.NormalDepth);
         registered->SetBindlessTextureIndex(normal, services.Textures().GetBindlessIndex(atlas.NormalDepth));
+        if (atlas.Surface.IsValid())
+        {
+            registered->SetTexture(surfaceSlot, atlas.Surface);
+            registered->SetBindlessTextureIndex(surfaceSlot, services.Textures().GetBindlessIndex(atlas.Surface));
+        }
         if (atlas.Silhouette.IsValid())
         {
             registered->SetTexture(silhouette, atlas.Silhouette);

@@ -161,10 +161,10 @@ private:
 
 | Platform | Vulkan | Metal | WebGPU | Auto default |
 |----------|--------|-------|--------|--------------|
-| Windows  | Supported | — | Experimental, opt-in (`GE_GFX_API=webgpu`) | Vulkan |
-| Linux    | Supported | — | Experimental, opt-in (`GE_GFX_API=webgpu`) | Vulkan |
-| macOS    | Supported (MoltenVK) | Experimental | Experimental, opt-in (`GE_GFX_API=webgpu`) | Metal |
-| Browser (WebAssembly) | — | — | Experimental | WebGPU |
+| Windows  | Supported | — | Supported, opt-in (`GE_GFX_API=webgpu`) | Vulkan |
+| Linux    | Supported | — | Supported, opt-in (`GE_GFX_API=webgpu`) | Vulkan |
+| macOS    | Supported (MoltenVK) | Supported | Supported, opt-in (`GE_GFX_API=webgpu`) | Metal |
+| Browser (WebAssembly) | — | — | Supported | WebGPU |
 
 ## Development Status
 

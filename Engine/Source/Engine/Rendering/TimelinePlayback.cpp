@@ -24,6 +24,7 @@
 #include "Logger/Logger.h"
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector3.h"
+#include "Types/FlatMap.h"
 
 #include <algorithm>
 #include <chrono>
@@ -48,21 +49,48 @@ std::mutex g_MethodCallbackMutex;
 std::unordered_map<std::string, TimelineMethodCallback> g_MethodCallbacks;
 std::atomic<ManagedTimelineMethodListener> g_ManagedMethodListener{nullptr};
 
+std::atomic<bool> g_HasAnyActiveCameraCut{false};
+std::mutex g_ActiveCameraCutMutex;
+FlatMap<uint64_t, ActiveCameraCut> g_ActiveCameraCuts;
+
+void ResetActiveCameraCut(ActiveCameraCut& cut)
+{
+    cut.hasActiveCut = false;
+    cut.isBlending = false;
+    cut.lockToCut = false;
+    cut.primaryCamera = ECS::EntityHandle{};
+    cut.primaryCameraGuid = GUID();
+    cut.primaryBindingId.clear();
+    cut.primaryClipName.clear();
+    cut.primaryLocalTime = 0.0f;
+    cut.primaryPriority = 0;
+
+    cut.hasSecondaryCut = false;
+    cut.secondaryCamera = ECS::EntityHandle{};
+    cut.secondaryCameraGuid = GUID();
+    cut.secondaryBindingId.clear();
+    cut.secondaryClipName.clear();
+    cut.secondaryLocalTime = 0.0f;
+    cut.secondaryPriority = 0;
+
+    cut.blendWeight = 0.0f;
+}
+
 float32 DbToLinear(float32 volumeDb)
 {
     return std::pow(10.0f, volumeDb / 20.0f);
 }
 
-Quaternion RotationFromSample(const Animation::TimelineValueSample& sample)
+Quaternion RotationFromSample(const Mathematics::Vector4& value, uint8 componentCount)
 {
-    if (sample.ComponentCount >= 4)
+    if (componentCount >= 4)
     {
-        return Quaternion(sample.Value[3], sample.Value[0], sample.Value[1], sample.Value[2]).Normalized();
+        return Quaternion(value[3], value[0], value[1], value[2]).Normalized();
     }
     const float32 degToRad = 3.14159265358979323846f / 180.0f;
-    const glm::quat q = glm::quat(glm::vec3(sample.Value[0] * degToRad,
-                                             sample.Value[1] * degToRad,
-                                             sample.Value[2] * degToRad));
+    const glm::quat q = glm::quat(glm::vec3(value[0] * degToRad,
+                                             value[1] * degToRad,
+                                             value[2] * degToRad));
     return Quaternion(q);
 }
 
@@ -143,18 +171,20 @@ void ApplyScalarPropertyPath(Components::Light* light,
 void ApplyValueSample(ECS::World& world,
                       ECS::EntityHandle target,
                       std::string_view propertyPath,
-                      const Animation::TimelineValueSample& sample)
+                      Animation::TimelineTrackType trackType,
+                      const Mathematics::Vector4& value,
+                      uint8 componentCount)
 {
     // Write grants are branch-scoped: each track type dirties only the column it
     // actually writes (a Light-only track must not re-trigger Changed<Transform> gates).
-    switch (sample.TrackType)
+    switch (trackType)
     {
     case Animation::TimelineTrackType::Position3D:
     {
         auto* transform = world.GetComponentForWrite<Transform>(target);
         if (!transform)
             return;
-        const Mathematics::WorldPosition position{sample.Value[0], sample.Value[1], sample.Value[2]};
+        const Mathematics::WorldPosition position{value[0], value[1], value[2]};
         *transform = Transform::FromTRS(position, transform->GetRotation(), transform->GetScale());
         return;
     }
@@ -163,7 +193,7 @@ void ApplyValueSample(ECS::World& world,
         auto* transform = world.GetComponentForWrite<Transform>(target);
         if (!transform)
             return;
-        const Quaternion rotation = RotationFromSample(sample);
+        const Quaternion rotation = RotationFromSample(value, componentCount);
         *transform = Transform::FromTRS(transform->GetPosition(), rotation, transform->GetScale());
         return;
     }
@@ -172,7 +202,7 @@ void ApplyValueSample(ECS::World& world,
         auto* transform = world.GetComponentForWrite<Transform>(target);
         if (!transform)
             return;
-        const Vector3 scale(sample.Value[0], sample.Value[1], sample.Value[2]);
+        const Vector3 scale(value[0], value[1], value[2]);
         *transform = Transform::FromTRS(transform->GetPosition(), transform->GetRotation(), scale);
         return;
     }
@@ -182,11 +212,11 @@ void ApplyValueSample(ECS::World& world,
         // ApplyScalarPropertyPath only addresses Light.* / PostProcessVolume.* paths;
         // Transform.* paths are handled below and must not grant those columns.
         const bool transformPath = propertyPath.starts_with("Transform.");
-        if (sample.ComponentCount >= 1 && !propertyPath.empty() && !transformPath)
+        if (componentCount >= 1 && !propertyPath.empty() && !transformPath)
         {
             auto* light = world.GetComponentForWrite<Light>(target);
             auto* postProcess = world.GetComponentForWrite<PostProcessVolume>(target);
-            ApplyScalarPropertyPath(light, postProcess, propertyPath, sample.Value[0]);
+            ApplyScalarPropertyPath(light, postProcess, propertyPath, value[0]);
         }
 
         if (!transformPath)
@@ -196,21 +226,21 @@ void ApplyValueSample(ECS::World& world,
         if (!transform)
             return;
 
-        if (propertyPath == "Transform.position" && sample.ComponentCount >= 3)
+        if (propertyPath == "Transform.position" && componentCount >= 3)
         {
-            const Mathematics::WorldPosition position{sample.Value[0], sample.Value[1], sample.Value[2]};
+            const Mathematics::WorldPosition position{value[0], value[1], value[2]};
             *transform = Transform::FromTRS(position, transform->GetRotation(), transform->GetScale());
             return;
         }
-        if (propertyPath == "Transform.scale" && sample.ComponentCount >= 3)
+        if (propertyPath == "Transform.scale" && componentCount >= 3)
         {
-            const Vector3 scale(sample.Value[0], sample.Value[1], sample.Value[2]);
+            const Vector3 scale(value[0], value[1], value[2]);
             *transform = Transform::FromTRS(transform->GetPosition(), transform->GetRotation(), scale);
             return;
         }
-        if (propertyPath == Animation::kTransformRotationPropertyPath && sample.ComponentCount >= 3)
+        if (propertyPath == Animation::kTransformRotationPropertyPath && componentCount >= 3)
         {
-            const Quaternion rotation = RotationFromSample(sample);
+            const Quaternion rotation = RotationFromSample(value, componentCount);
             *transform = Transform::FromTRS(transform->GetPosition(), rotation, transform->GetScale());
             return;
         }
@@ -219,11 +249,11 @@ void ApplyValueSample(ECS::World& world,
     case Animation::TimelineTrackType::BlendShape:
     {
         auto* morph = world.GetComponentForWrite<MorphTargetWeights>(target);
-        if (!morph || sample.ComponentCount < 1)
+        if (!morph || componentCount < 1)
             return;
         if (morph->weightCount > 0)
         {
-            morph->weights[0] = sample.Value[0];
+            morph->weights[0] = value[0];
             ++morph->version;
             world.AddComponentImmediate(target, *morph);
         }
@@ -232,6 +262,99 @@ void ApplyValueSample(ECS::World& world,
     default:
         return;
     }
+}
+
+void ApplySpriteSampleToTarget(ECS::World& world,
+                               AssetManager& assetManager,
+                               const TimelinePlaybackApplyContext& context,
+                               std::string_view targetPath,
+                               const GUID& spriteFramesGuid,
+                               const std::string& animationName,
+                               int32 frameIndex,
+                               float32 localTime,
+                               float32 speedScale,
+                               bool flipX,
+                               bool flipY)
+{
+    auto applyToEntity = [&](ECS::EntityHandle entity)
+    {
+        auto* sprite = world.GetComponentForWrite<AnimatedSprite2D>(entity);
+        if (!sprite)
+            return;
+        if (!spriteFramesGuid.IsNull())
+            sprite->SpriteFrames.Set(spriteFramesGuid);
+        if (!animationName.empty())
+            sprite->SetAnimationName(animationName);
+        sprite->SpeedScale = speedScale;
+        sprite->FlipX = flipX;
+        sprite->FlipY = flipY;
+        sprite->Playing = false;
+
+        float32 timeSeconds = std::max(0.0f, localTime);
+        if (frameIndex >= 0 && !sprite->SpriteFrames.IsNull())
+        {
+            if (auto asset = assetManager.GetAsset(sprite->SpriteFrames.ToGuid()))
+            {
+                if (const auto frames = std::dynamic_pointer_cast<Sprite2D::SpriteFrames>(asset))
+                {
+                    if (const auto* anim = frames->FindAnimation(std::string(sprite->GetAnimationName()));
+                        anim && !anim->Frames.empty())
+                    {
+                        const size_t idx = std::min<size_t>(static_cast<size_t>(frameIndex),
+                                                            anim->Frames.size() - 1);
+                        timeSeconds = 0.0f;
+                        for (size_t i = 0; i < idx; ++i)
+                            timeSeconds += std::max(0.0f, anim->Frames[i].DurationSeconds);
+                    }
+                }
+            }
+        }
+        sprite->TimeSeconds = timeSeconds;
+    };
+
+    if (targetPath.empty())
+    {
+        for (ECS::EntityHandle entity : *context.subtree)
+            applyToEntity(entity);
+    }
+    else
+    {
+        const ECS::EntityHandle target = ResolveEntityByTargetPath(world,
+                                                                   context.rootEntity,
+                                                                   targetPath,
+                                                                   *context.subtree,
+                                                                   context.rootNodePath);
+        if (target.IsValid())
+            applyToEntity(target);
+    }
+}
+
+void UpdateCameraCutFromEvaluation(ECS::World& world,
+                                   const Animation::CameraCutEvaluation& cutEval,
+                                   const TimelinePlaybackApplyContext& context)
+{
+    if (!cutEval.HasActiveCut)
+    {
+        if (context.outActiveCameraCut)
+            ResetActiveCameraCut(*context.outActiveCameraCut);
+        if (g_HasAnyActiveCameraCut.load(std::memory_order_acquire) && context.rootEntity.IsValid())
+        {
+            ActiveCameraCut empty;
+            SetTimelineActiveCameraCut(context.rootEntity, empty);
+        }
+        return;
+    }
+
+    ActiveCameraCut localCut;
+    ActiveCameraCut& targetCut = context.outActiveCameraCut ? *context.outActiveCameraCut : localCut;
+    ResolveActiveCameraCut(world,
+                           context.rootEntity,
+                           *context.subtree,
+                           context.rootNodePath,
+                           cutEval,
+                           targetCut);
+    if (context.rootEntity.IsValid())
+        SetTimelineActiveCameraCut(context.rootEntity, targetCut);
 }
 
 void PlayTimelineAudioEvent(Audio::AudioSystem& audio,
@@ -404,6 +527,48 @@ bool PickDominantAnimationClip(const Animation::TimelineEvaluationResult& evalua
     return true;
 }
 
+void ResolveActiveCameraCut(ECS::World& world,
+                            ECS::EntityHandle rootEntity,
+                            const std::vector<ECS::EntityHandle>& subtree,
+                            std::string_view rootNodeOverride,
+                            const Animation::CameraCutEvaluation& cutEval,
+                            ActiveCameraCut& outCut)
+{
+    ResetActiveCameraCut(outCut);
+    if (!cutEval.HasActiveCut)
+        return;
+
+    outCut.hasActiveCut = true;
+    outCut.isBlending = cutEval.IsBlending;
+    outCut.lockToCut = cutEval.LockToCut;
+    outCut.primaryCameraGuid = cutEval.PrimaryCameraGuid;
+    outCut.primaryBindingId.assign(cutEval.PrimaryBindingId);
+    outCut.primaryClipName.assign(cutEval.PrimaryClipName);
+    outCut.primaryLocalTime = cutEval.PrimaryLocalTime;
+    outCut.primaryPriority = cutEval.PrimaryPriority;
+    outCut.blendWeight = cutEval.BlendWeight;
+    if (!cutEval.PrimaryBindingId.empty())
+    {
+        outCut.primaryCamera = ResolveEntityByTargetPath(
+            world, rootEntity, cutEval.PrimaryBindingId, subtree, rootNodeOverride);
+    }
+
+    if (cutEval.HasSecondaryCut)
+    {
+        outCut.hasSecondaryCut = true;
+        outCut.secondaryCameraGuid = cutEval.SecondaryCameraGuid;
+        outCut.secondaryBindingId.assign(cutEval.SecondaryBindingId);
+        outCut.secondaryClipName.assign(cutEval.SecondaryClipName);
+        outCut.secondaryLocalTime = cutEval.SecondaryLocalTime;
+        outCut.secondaryPriority = cutEval.SecondaryPriority;
+        if (!cutEval.SecondaryBindingId.empty())
+        {
+            outCut.secondaryCamera = ResolveEntityByTargetPath(
+                world, rootEntity, cutEval.SecondaryBindingId, subtree, rootNodeOverride);
+        }
+    }
+}
+
 void ApplyTimelineEvaluation(const Animation::Timeline& timeline,
                              const Animation::TimelineEvaluationResult& evaluation,
                              const TimelinePlaybackApplyContext& context)
@@ -426,57 +591,17 @@ void ApplyTimelineEvaluation(const Animation::Timeline& timeline,
     for (const auto& spriteSample : evaluation.SpriteSamples)
     {
         const Animation::TimelineTrack& track = timeline.Tracks[spriteSample.TrackIndex];
-        auto applyToEntity = [&](ECS::EntityHandle entity)
-        {
-            auto* sprite = world.GetComponentForWrite<AnimatedSprite2D>(entity);
-            if (!sprite)
-                return;
-            if (!spriteSample.SpriteFramesGuid.IsNull())
-                sprite->SpriteFrames.Set(spriteSample.SpriteFramesGuid);
-            if (!spriteSample.AnimationName.empty())
-                sprite->SetAnimationName(spriteSample.AnimationName);
-            sprite->SpeedScale = spriteSample.SpeedScale;
-            sprite->FlipX = spriteSample.FlipX;
-            sprite->FlipY = spriteSample.FlipY;
-            sprite->Playing = false;
-
-            float32 timeSeconds = std::max(0.0f, spriteSample.LocalTime);
-            if (spriteSample.FrameIndex >= 0 && !sprite->SpriteFrames.IsNull())
-            {
-                if (auto asset = context.assetManager->GetAsset(sprite->SpriteFrames.ToGuid()))
-                {
-                    if (const auto frames = std::dynamic_pointer_cast<Sprite2D::SpriteFrames>(asset))
-                    {
-                        if (const auto* anim = frames->FindAnimation(std::string(sprite->GetAnimationName()));
-                            anim && !anim->Frames.empty())
-                        {
-                            const size_t idx = std::min<size_t>(static_cast<size_t>(spriteSample.FrameIndex),
-                                                                anim->Frames.size() - 1);
-                            timeSeconds = 0.0f;
-                            for (size_t i = 0; i < idx; ++i)
-                                timeSeconds += std::max(0.0f, anim->Frames[i].DurationSeconds);
-                        }
-                    }
-                }
-            }
-            sprite->TimeSeconds = timeSeconds;
-        };
-
-        if (track.TargetPath.empty())
-        {
-            for (ECS::EntityHandle entity : *context.subtree)
-                applyToEntity(entity);
-        }
-        else
-        {
-            const ECS::EntityHandle target = ResolveEntityByTargetPath(world,
-                                                                       context.rootEntity,
-                                                                       track.TargetPath,
-                                                                       *context.subtree,
-                                                                       context.rootNodePath);
-            if (target.IsValid())
-                applyToEntity(target);
-        }
+        ApplySpriteSampleToTarget(world,
+                                  *context.assetManager,
+                                  context,
+                                  track.TargetPath,
+                                  spriteSample.SpriteFramesGuid,
+                                  spriteSample.AnimationName,
+                                  spriteSample.FrameIndex,
+                                  spriteSample.LocalTime,
+                                  spriteSample.SpeedScale,
+                                  spriteSample.FlipX,
+                                  spriteSample.FlipY);
     }
 
     for (const auto& sample : evaluation.ValueSamples)
@@ -489,8 +614,10 @@ void ApplyTimelineEvaluation(const Animation::Timeline& timeline,
                                                                    context.rootNodePath);
         if (!target.IsValid())
             continue;
-        ApplyValueSample(world, target, track.PropertyPath, sample);
+        ApplyValueSample(world, target, track.PropertyPath, sample.TrackType, sample.Value, sample.ComponentCount);
     }
+
+    UpdateCameraCutFromEvaluation(world, evaluation.ActiveCameraCut, context);
 
     if (context.audioSystem && context.activeVoices)
     {
@@ -504,6 +631,170 @@ void ApplyTimelineEvaluation(const Animation::Timeline& timeline,
     }
 
     DispatchTimelineMethodEvents(world, context.rootEntity, evaluation.MethodEvents);
+}
+
+void ApplyFlattenedSequenceEvaluation(const Animation::FlattenedSequenceResult& evaluation,
+                                      const TimelinePlaybackApplyContext& context)
+{
+    if (!context.world || !context.assetManager || !context.subtree)
+        return;
+
+    ECS::World& world = *context.world;
+
+    float32 bestWeight = -1.0f;
+    ResolvedTimelineAnimationClip bestClip;
+    for (const auto& sample : evaluation.ActiveClips)
+    {
+        if (sample.ClipAssetType != AssetType::Animation)
+            continue;
+        const uint32_t clipIndex = ResolveClipIndex(sample.ClipGuid, *context.assetManager);
+        if (clipIndex == 0)
+            continue;
+        if (sample.Weight >= bestWeight)
+        {
+            bestWeight = sample.Weight;
+            bestClip.clipIndex = clipIndex;
+            bestClip.localTimeSeconds = sample.LocalTime;
+            bestClip.weight = sample.Weight;
+        }
+    }
+    if (bestClip.clipIndex != 0)
+    {
+        ApplyAnimatorClipToSubtree(world,
+                                   *context.subtree,
+                                   bestClip.clipIndex,
+                                   bestClip.localTimeSeconds,
+                                   context.speedScale,
+                                   context.loop);
+    }
+
+    for (const auto& spriteSample : evaluation.SpriteSamples)
+    {
+        ApplySpriteSampleToTarget(world,
+                                  *context.assetManager,
+                                  context,
+                                  spriteSample.TargetPath,
+                                  spriteSample.SpriteFramesGuid,
+                                  spriteSample.AnimationName,
+                                  spriteSample.FrameIndex,
+                                  spriteSample.LocalTime,
+                                  spriteSample.SpeedScale,
+                                  spriteSample.FlipX,
+                                  spriteSample.FlipY);
+    }
+
+    for (const auto& sample : evaluation.ValueSamples)
+    {
+        const ECS::EntityHandle target = ResolveEntityByTargetPath(world,
+                                                                   context.rootEntity,
+                                                                   sample.TargetPath,
+                                                                   *context.subtree,
+                                                                   context.rootNodePath);
+        if (!target.IsValid())
+            continue;
+        ApplyValueSample(world, target, sample.PropertyPath, sample.TrackType, sample.Value, sample.ComponentCount);
+    }
+
+    UpdateCameraCutFromEvaluation(world, evaluation.ActiveCameraCut, context);
+
+    if (context.audioSystem && context.activeVoices)
+    {
+        for (const auto& audioEvent : evaluation.AudioEvents)
+            PlayTimelineAudioEvent(*context.audioSystem,
+                                   audioEvent,
+                                   world,
+                                   context.rootEntity,
+                                   *context.activeVoices,
+                                   context.audioMaxPolyphony);
+    }
+
+    DispatchTimelineMethodEvents(world, context.rootEntity, evaluation.MethodEvents);
+}
+
+void SetTimelineActiveCameraCut(ECS::EntityHandle playerEntity, const ActiveCameraCut& cut)
+{
+    if (!playerEntity.IsValid())
+        return;
+    if (!cut.hasActiveCut && !g_HasAnyActiveCameraCut.load(std::memory_order_acquire))
+        return;
+
+    std::lock_guard lock(g_ActiveCameraCutMutex);
+    const uint64_t key = playerEntity.Bits();
+    if (!cut.hasActiveCut)
+    {
+        g_ActiveCameraCuts.Erase(key);
+        if (g_ActiveCameraCuts.Empty())
+            g_HasAnyActiveCameraCut.store(false, std::memory_order_release);
+        return;
+    }
+
+    ActiveCameraCut& slot = g_ActiveCameraCuts.GetOrInsert(key);
+    slot.hasActiveCut = cut.hasActiveCut;
+    slot.isBlending = cut.isBlending;
+    slot.lockToCut = cut.lockToCut;
+    slot.primaryCamera = cut.primaryCamera;
+    slot.primaryCameraGuid = cut.primaryCameraGuid;
+    slot.primaryBindingId.assign(cut.primaryBindingId);
+    slot.primaryClipName.assign(cut.primaryClipName);
+    slot.primaryLocalTime = cut.primaryLocalTime;
+    slot.primaryPriority = cut.primaryPriority;
+    slot.hasSecondaryCut = cut.hasSecondaryCut;
+    slot.secondaryCamera = cut.secondaryCamera;
+    slot.secondaryCameraGuid = cut.secondaryCameraGuid;
+    slot.secondaryBindingId.assign(cut.secondaryBindingId);
+    slot.secondaryClipName.assign(cut.secondaryClipName);
+    slot.secondaryLocalTime = cut.secondaryLocalTime;
+    slot.secondaryPriority = cut.secondaryPriority;
+    slot.blendWeight = cut.blendWeight;
+    g_HasAnyActiveCameraCut.store(true, std::memory_order_release);
+}
+
+bool TryGetTimelineActiveCameraCut(ECS::EntityHandle playerEntity, ActiveCameraCut& outCut)
+{
+    ResetActiveCameraCut(outCut);
+    if (!playerEntity.IsValid() || !g_HasAnyActiveCameraCut.load(std::memory_order_acquire))
+        return false;
+
+    std::lock_guard lock(g_ActiveCameraCutMutex);
+    const ActiveCameraCut* found = g_ActiveCameraCuts.Find(playerEntity.Bits());
+    if (!found || !found->hasActiveCut)
+        return false;
+    outCut = *found;
+    return true;
+}
+
+bool TryGetActiveCameraCut(ActiveCameraCut& outCut)
+{
+    ResetActiveCameraCut(outCut);
+    if (!g_HasAnyActiveCameraCut.load(std::memory_order_acquire))
+        return false;
+
+    std::lock_guard lock(g_ActiveCameraCutMutex);
+    const ActiveCameraCut* winner = nullptr;
+    uint64_t winnerKey = 0;
+    for (const auto& [key, cut] : g_ActiveCameraCuts)
+    {
+        if (!cut.hasActiveCut)
+            continue;
+        if (!winner ||
+            cut.primaryPriority > winner->primaryPriority ||
+            (cut.primaryPriority == winner->primaryPriority && key > winnerKey))
+        {
+            winner = &cut;
+            winnerKey = key;
+        }
+    }
+    if (!winner)
+        return false;
+    outCut = *winner;
+    return true;
+}
+
+void ClearTimelineActiveCameraCuts()
+{
+    std::lock_guard lock(g_ActiveCameraCutMutex);
+    g_ActiveCameraCuts.Clear();
+    g_HasAnyActiveCameraCut.store(false, std::memory_order_release);
 }
 
 void RegisterTimelineMethodCallback(std::string methodName, TimelineMethodCallback callback)

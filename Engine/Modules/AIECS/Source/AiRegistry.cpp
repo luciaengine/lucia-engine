@@ -20,7 +20,11 @@
 #include "Systems/AiApplySystem.h"
 #include "Systems/AiDecideSystem.h"
 #include "Systems/AiKnowledgeSystem.h"
+#include "AIECS/Systems/AiPerceptionSystem.h"
+#include "AIECS/Systems/AiPlannerSystem.h"
+#include "AIECS/Systems/AiSmartObjectSystem.h"
 #include "Systems/AiTickSystem.h"
+#include "AIECS/Systems/EnvironmentQuerySystem.h"
 #include "Types/FlatMap.h"
 #include "Types/Fnv1a.h"
 #include "Types/PathUtils.h"
@@ -551,6 +555,10 @@ void AiRegistry::AddSystemsToSchedule(ECS::SystemScheduleBuilder& schedule)
                                  rows, scriptRows, commandData);
     schedule.Add<AiApplySystem>("AiApplySystem", ECS::SystemPhase::Early, 16, {"AiDecideSystem"}, std::cref(*this), rows,
                                 commandData);
+    schedule.Add<AiPerceptionSystem>("AiPerceptionSystem", ECS::SystemPhase::Early, 18, {"AiApplySystem"});
+    schedule.Add<AiSmartObjectSystem>("AiSmartObjectSystem", ECS::SystemPhase::Early, 20, {"AiPerceptionSystem"});
+    schedule.Add<AiPlannerSystem>("AiPlannerSystem", ECS::SystemPhase::Early, 22, {"AiSmartObjectSystem"});
+    schedule.Add<EnvironmentQuerySystem>("EnvironmentQuerySystem", ECS::SystemPhase::Early, 24, {"AiPlannerSystem"});
 }
 
 uint16 AiRegistry::RegisterInput(AiInputFunction input, AiCallThreading threading, std::string_view name,

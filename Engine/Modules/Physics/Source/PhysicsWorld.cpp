@@ -135,6 +135,7 @@ static std::unique_ptr<IPhysicsBackend> CreateBackend(PhysicsBackend backend)
 
 PhysicsWorld::PhysicsWorld(const PhysicsWorldSettings& settings, JobSystem::WorkStealingThreadPool* pool)
     : m_DefaultCollisionSteps(std::max(1, settings.collisionSteps))
+    , m_ThreadPool(pool)
 {
     const auto backend = ResolvePhysicsBackend(settings.backend);
     m_ActiveBackend = backend;
@@ -298,6 +299,92 @@ void PhysicsWorld::SetAngularVelocity(BodyHandle body, const Vector3& velocity)
 {
     if (m_Backend)
         m_Backend->SetAngularVelocity(body, velocity);
+}
+
+bool PhysicsWorld::IsBodyActive(BodyHandle body) const
+{
+    return m_Backend ? m_Backend->IsBodyActive(body) : false;
+}
+
+void PhysicsWorld::SetBodyActive(BodyHandle body, bool active)
+{
+    if (m_Backend)
+        m_Backend->SetBodyActive(body, active);
+}
+
+bool PhysicsWorld::SaveSolverState(std::vector<uint8>& outBytes, SolverStateMask mask) const
+{
+    if (!m_Backend)
+    {
+        outBytes.clear();
+        return false;
+    }
+    return m_Backend->SaveSolverState(outBytes, mask);
+}
+
+bool PhysicsWorld::RestoreSolverState(std::span<const uint8> bytes)
+{
+    return m_Backend ? m_Backend->RestoreSolverState(bytes) : false;
+}
+
+bool PhysicsWorld::ValidateSolverState(std::span<const uint8> expectedBytes,
+                                       PhysicsDeterminismCheckResult& outResult) const
+{
+    if (!m_Backend)
+    {
+        outResult = {};
+        return false;
+    }
+    return m_Backend->ValidateSolverState(expectedBytes, outResult);
+}
+
+bool PhysicsWorld::IsCrossPlatformDeterministicEnabled() const
+{
+    return m_Backend ? m_Backend->IsCrossPlatformDeterministicEnabled() : false;
+}
+
+PhysicsDeterminismInfo PhysicsWorld::GetDeterminismInfo() const
+{
+    return m_Backend ? m_Backend->GetDeterminismInfo() : PhysicsDeterminismInfo{};
+}
+
+uint64 PhysicsWorld::ComputeDeterministicBodyChecksum(std::vector<DeterministicBodyRecord>* outSortedBodies) const
+{
+    if (!m_Backend)
+    {
+        if (outSortedBodies)
+            outSortedBodies->clear();
+        return 0u;
+    }
+    return m_Backend->ComputeDeterministicBodyChecksum(outSortedBodies);
+}
+
+bool PhysicsWorld::VerifyDeterminismReplay(float32 deltaTime, int32 collisionSteps, uint32 steps,
+                                           PhysicsDeterminismCheckResult& outResult)
+{
+    outResult = {};
+    if (!m_Backend || deltaTime <= 0.0f || steps == 0u)
+        return false;
+
+    const int32 clampedSteps = std::max(1, collisionSteps);
+    std::vector<uint8> baselineState;
+    if (!m_Backend->SaveSolverState(baselineState, SolverStateMask::All))
+        return false;
+
+    for (uint32 i = 0u; i < steps; ++i)
+        Step(deltaTime, clampedSteps);
+
+    std::vector<uint8> firstRunState;
+    if (!m_Backend->SaveSolverState(firstRunState, SolverStateMask::All))
+        return false;
+
+    if (!m_Backend->RestoreSolverState(baselineState))
+        return false;
+
+    for (uint32 i = 0u; i < steps; ++i)
+        Step(deltaTime, clampedSteps);
+
+    return m_Backend->ValidateSolverState(firstRunState, outResult);
 }
 
 WorldPosition PhysicsWorld::GetCenterOfMassPosition(BodyHandle body) const

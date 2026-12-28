@@ -1,5 +1,6 @@
 #include "Engine/Audio/PhysicsAudioBridge.h"
 
+#include "Audio/AcousticPropagation.h"
 #include "Mathematics/Interpolation.h"
 
 #include "Types/Fnv1a.h"
@@ -141,6 +142,16 @@ AcousticEmitterAttenuation PhysicsAudioBridge::ComputeAcousticAttenuation(
         (out.Path.Occlusion + (1.0f - out.Path.Occlusion) * out.Path.Transmission.z) *
         out.Path.AirAbsorption.z);
     out.LowPassCutoffHz = 400.0f + highPassWeight * (20000.0f - 400.0f);
+
+    if (out.Path.Occlusion < 0.999f)
+    {
+        const DiffractionResult diff = scene.EvaluateAutoEdgeDiffraction(listenerPosition, sourcePosition);
+        if (diff.IsBlocked)
+        {
+            out.DirectGain = std::max(out.DirectGain, Math::Clamp01(diff.BroadbandGain * avgAir));
+            out.LowPassCutoffHz = std::min(out.LowPassCutoffHz, diff.SuggestedLowPassCutoffHz);
+        }
+    }
 
     const float32 distanceReverb = std::clamp(out.Path.Distance / 40.0f, 0.0f, 0.55f);
     const float32 occlusionReverb = (1.0f - out.Path.Occlusion) * 0.45f;

@@ -152,6 +152,8 @@ namespace Rendering {
         // Compute
         void Dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1) override;
         void DispatchIndirect(BufferHandle argsBuffer, size_t argsOffsetBytes = 0) override;
+        void BindRayTracingPipeline(IRayTracingPipeline* pipeline) override;
+        void TraceRays(const DispatchRaysDesc& desc) override;
 
         // Render passes
         void BeginRenderPass(const RenderPassDesc& desc) override;
@@ -372,6 +374,7 @@ namespace Rendering {
 
         // Track current pipeline for typed push constants
         PipelineHandle m_CurrentPipelineHandle = INVALID_HANDLE;
+        IRayTracingPipeline* m_CurrentRayTracingPipeline = nullptr;
 
         // Track current attachment samples for debug validation
         TextureHandle m_CurrentColorAttachment = INVALID_HANDLE;

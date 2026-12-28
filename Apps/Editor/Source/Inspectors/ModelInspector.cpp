@@ -670,7 +670,7 @@ void BuildLodSection(UIElement* root, ModelAsset* model, Editor::UndoRedoService
         {
             InspectorDrag::AddToggleRow(root, "Generate for skinned meshes", settings.GenerateSkinned,
                 [persist](bool v) { persist([v](LodAssetSettings& s) { s.GenerateSkinned = v; }); },
-                "Experimental: simplify skinned meshes (position-only simplify can cause weight swim)");
+                "Simplify skinned meshes (position-only simplify can cause weight swim)");
         }
     }
 

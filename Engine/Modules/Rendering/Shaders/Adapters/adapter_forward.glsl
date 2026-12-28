@@ -318,15 +318,17 @@ vec4 ge_DeformationMotionPayload()
 }
 #elif defined(GE_IMPOSTOR_BAKE)
 #ifdef GE_DEPTH_ONLY_FRAGMENT
-#error "GE_IMPOSTOR_BAKE and GE_DEPTH_ONLY_FRAGMENT are different attachment shapes: a depth-only variant attaches NO colour target and a bake variant attaches two. Compose the bake variant without GE_DEPTH_ONLY_FRAGMENT - it already runs the alpha cutoff."
+#error "GE_IMPOSTOR_BAKE and GE_DEPTH_ONLY_FRAGMENT are different attachment shapes: a depth-only variant attaches NO colour target and a bake variant attaches three. Compose the bake variant without GE_DEPTH_ONLY_FRAGMENT - it already runs the alpha cutoff."
 #endif
 #ifdef GE_GLASS_SHADOW_COLOR
 #error "GE_IMPOSTOR_BAKE and GE_GLASS_SHADOW_COLOR both claim the colour output at location 0. The glass tint is a light-space cascade write and a bake is never drawn into a cascade; compose them as separate variants."
 #endif
-// The impostor atlas: base colour and coverage, then the normal (object space: the bake draws
-// the mesh untransformed) and the depth along the frame axis.
+// The impostor atlas: base color and coverage, normal (object space: the bake draws the mesh
+// untransformed) and depth along the frame axis, and PBR surface channels (roughness, metallic,
+// AO, transmission/subsurface share).
 layout(location = 0) out vec4 oBakeColor;
 layout(location = 1) out vec4 oBakeNormalDepth;
+layout(location = 2) out vec4 oBakeSurface;
 #elif defined(GE_SURFACE_CAPTURE)
 // Base colour, linear (the bake's target is sRGB), and coverage.
 layout(location = 0) out vec4 oCaptureColor;
@@ -1278,6 +1280,15 @@ void main()
     // The bake camera is orthographic, so the window depth is linear along the frame axis.
     oBakeColor = vec4(so.baseColor, 1.0);
     oBakeNormalDepth = vec4(bakeNormal * 0.5 + 0.5, gl_FragCoord.z);
+    float bakeTransmission = 0.0;
+  #ifdef GE_SUBSURFACE_ENABLED
+    bakeTransmission = max(bakeTransmission, clamp(so.thickness, 0.0, 1.0));
+  #endif
+  #ifdef GE_DIFFUSE_TRANSMISSION_ENABLED
+    bakeTransmission = max(bakeTransmission, clamp(so.diffuseTransmission, 0.0, 1.0));
+  #endif
+    oBakeSurface = vec4(clamp(so.roughness, 0.04, 1.0), clamp(so.metallic, 0.0, 1.0),
+                        clamp(so.ao, 0.0, 1.0), bakeTransmission);
 #elif defined(GE_SURFACE_CAPTURE)
     // The far representation's bake: the surface's channels where the alpha test keeps the fragment; coverage is the
     // test's result, or the opacity for a surface that defines GE_SURFACE_CAPTURES_COVERAGE. Limit: si.viewDirWS points

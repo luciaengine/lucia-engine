@@ -184,6 +184,24 @@ class FsrView final : public ITemporalUpscaler
 };
 } // namespace
 
+VulkanFsrCapabilities VulkanFsr::QueryCapabilities() const
+{
+    VulkanFsrCapabilities caps{};
+    caps.UpscalingAvailable = m_Device.SupportsFsrShaders() &&
+                              m_Device.GetFramesInFlight() <= FFX_MAX_QUEUED_FRAMES;
+    // The engine owns presentation and the pinned Linux backend omits swapchain frame generation.
+    caps.FrameGenerationAvailable = false;
+    caps.SupportsHdr = true;
+    caps.SupportsPreparedDepth = true;
+    caps.OwnsSwapchain = false;
+    caps.ApiVersionMajor = FFX_FSR3UPSCALER_VERSION_MAJOR;
+    caps.ApiVersionMinor = FFX_FSR3UPSCALER_VERSION_MINOR;
+    caps.ApiVersionPatch = FFX_FSR3UPSCALER_VERSION_PATCH;
+    caps.FrameGenerationUnavailableReason =
+        "Swapchain frame generation is not linked; only temporal upscaling is active.";
+    return caps;
+}
+
 std::unique_ptr<ITemporalUpscaler> VulkanFsr::CreateView(const TemporalUpscalerDesc& desc)
 {
     if (!desc.InputWidth || !desc.InputHeight || desc.InputWidth > desc.OutputWidth ||

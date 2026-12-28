@@ -28,6 +28,12 @@ set(NETWORKING_SOURCES
     Source/RewindableReplay.cpp
     Source/AuthorityHandoff.cpp
     Source/BrowserRealtimeTransport.cpp
+    Source/NetBitStream.cpp
+    Source/ReplicationSchema.cpp
+    Source/ReplicationGraph.cpp
+    Source/PredictionReconciliation.cpp
+    Source/LagCompensation.cpp
+    Source/NatTraversal.cpp
 )
 
 add_library(Networking OBJECT ${NETWORKING_PUBLIC_HEADERS} ${NETWORKING_SOURCES})
@@ -142,4 +148,25 @@ if(BUILD_TESTING)
     ge_set_output_tests(BrowserRealtimeTransportTests)
     ge_stage_runtime_dependencies(BrowserRealtimeTransportTests)
     add_test(NAME BrowserRealtimeTransportTests COMMAND BrowserRealtimeTransportTests)
+
+    add_executable(NetworkingAAATests
+        Tests/NetworkingAAATests.cpp
+    )
+    target_link_libraries(NetworkingAAATests PRIVATE
+        Networking
+        Types
+        Mathematics
+        Logger
+        Memory
+        GTest::gtest
+        GTest::gtest_main
+    )
+    if(WIN32)
+        target_link_libraries(NetworkingAAATests PRIVATE ws2_32 bcrypt)
+    elseif(UNIX AND NOT APPLE)
+        target_link_libraries(NetworkingAAATests PRIVATE dl)
+    endif()
+    ge_set_output_tests(NetworkingAAATests)
+    ge_stage_runtime_dependencies(NetworkingAAATests)
+    add_test(NAME NetworkingAAATests COMMAND NetworkingAAATests)
 endif()

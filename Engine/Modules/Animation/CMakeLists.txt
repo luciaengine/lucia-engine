@@ -26,6 +26,9 @@ set(ANIMATION_SOURCES
     Source/Compression/AnimationClipArchive.cpp
     Source/Compression/AnimationClipData.cpp
     Source/Compression/AnimationClipStorage.cpp
+    Source/Compression/QuantizedAnimationClip.cpp
+    Source/ControlRig.cpp
+    Source/GpuMorphTargetBuffer.cpp
     Source/HumanBone.cpp
     Source/Humanoid/HumanoidImport.cpp
     Source/Humanoid/HumanoidNameMatcher.cpp
@@ -39,6 +42,7 @@ set(ANIMATION_SOURCES
     Source/OpStackRegistration.cpp
     Source/PoseToSkinMatrices.cpp
     Source/PoseUtilities.cpp
+    Source/RbfPoseDriver.cpp
     Source/RetargetAssetWatcher.cpp
     Source/RetargetMap.cpp
     Source/RootMotion.cpp
@@ -59,11 +63,14 @@ set(ANIMATION_SOURCES
     Source/Nodes/ClipPlayerNode.cpp
     Source/Nodes/FABRIKNode.cpp
     Source/Nodes/FootIKNode.cpp
+    Source/Nodes/FullBodyIKNode.cpp
+    Source/Nodes/InertializationNode.cpp
     Source/Nodes/LayeredBlendNode.cpp
     Source/Nodes/LookAtNode.cpp
     Source/Nodes/MontageSlotNode.cpp
     Source/Nodes/MotionMatchingNode.cpp
     ${CMAKE_SOURCE_DIR}/ThirdParty/MotionMatching/kd_tree.cpp
+    Source/Nodes/MotionWarpingNode.cpp
     Source/Nodes/RetargetNode.cpp
     Source/Nodes/StateMachineNode.cpp
     Source/Nodes/TwoBoneIKNode.cpp

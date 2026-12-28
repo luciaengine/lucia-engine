@@ -33,6 +33,18 @@ bool SubsurfaceScatteringNode::Initialize(std::string nodeId, std::string nodeJs
             m_OutputKey = j["output"].get<std::string>();
         if (j.contains("forceEnabled") && j["forceEnabled"].is_boolean())
             m_ForceEnabled = j["forceEnabled"].get<bool>();
+        if (j.contains("useProfileTable") && j["useProfileTable"].is_boolean())
+            m_UseProfileTable = j["useProfileTable"].get<bool>();
+        if (j.contains("profile") && j["profile"].is_string())
+        {
+            const std::string profileName = j["profile"].get<std::string>();
+            SubsurfaceProfileId parsed{};
+            if (TryParseSubsurfaceProfileId(profileName, parsed))
+            {
+                m_ProfileId = parsed;
+                m_HasProfileOverride = true;
+            }
+        }
     }
     catch (const std::exception& e)
     {
@@ -107,6 +119,10 @@ void SubsurfaceScatteringNode::DeclareForView(ViewDeclare& d)
 
     SubsurfaceScatteringSettings settings{};
     settings.Enabled = true;
+    settings.ProfileId = m_ProfileId;
+    settings.UseProfileTable = m_UseProfileTable && !activeFromVolume;
+    if (m_HasProfileOverride && !activeFromVolume)
+        settings.Profile = SubsurfaceProfile::FromPreset(m_ProfileId);
     if (activeFromVolume)
     {
         settings.Profile.ScatterScale = pp.SubsurfaceScatterScale;

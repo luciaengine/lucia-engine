@@ -1,9 +1,11 @@
 #pragma once
 
+#include "Audio/AudioMixerDsp.h"
 #include "Audio/AudioSystem.h"
 #include "Audio/AcousticScene.h"
 
 #include <miniaudio.h>
+#include <array>
 #include <atomic>
 #include <cstddef>
 #include <mutex>
@@ -12,11 +14,20 @@
 namespace GameEngine::Audio
 {
 
-/** Passthrough node that writes per-bus PCM peak to an atomic (for VU metering). Must have ma_node_base as first member. */
+/** Per-bus DSP and VU meter node (3-band EQ, compressor/limiter/sidechain, peak meter). Must have ma_node_base as first member. */
 struct BusMeterNode
 {
     ma_node_base base;
     std::atomic<float>* pPeak;
+    std::atomic<float>* pEnvelopePeak;
+    std::atomic<float>* pGainReductionDb;
+    std::atomic<bool>* pCallbackSeen;
+    std::atomic<bool>* pDspDirty;
+    std::mutex* pDspMutex;
+    BusDspSettings* pPendingDsp;
+    BusDspRack* pDspRack;
+    const std::array<std::atomic<float>, kMixerBusCount>* pAllEnvelopePeaks;
+    std::uint32_t busIndex;
 };
 
 // Private implementation. Defined here so AudioSystem.cpp can call methods without exposing miniaudio headers.
@@ -43,6 +54,9 @@ public:
 
     void SetBusVolume(AudioBusId bus, float linearVolume);
     float GetBusVolume(AudioBusId bus) const;
+    void SetBusDspSettings(AudioBusId bus, const BusDspSettings& settings);
+    BusDspSettings GetBusDspSettings(AudioBusId bus) const;
+    float GetBusGainReductionDb(AudioBusId bus) const;
     void SetOutputMuted(bool muted);
     float GetBusMeterLevel(AudioBusId bus) const;
     /** Buffer latency in ms (period frames / sample rate). 0 when device not initialized. */
@@ -93,12 +107,22 @@ private:
     bool m_BusAuxInit = false;
 
     // Per-bus meter level (0..1) for VU. Bus 0 from device callback; buses 1–5 from per-bus PCM meter nodes.
-    static constexpr unsigned kMaxBuses = 6;
-    float m_BusMeterLevels[kMaxBuses] = {};
+    static constexpr unsigned kMaxBuses = kMixerBusCount;
+    std::array<float, kMaxBuses> m_BusMeterLevels{};
     std::atomic<bool> m_OutputMuted{false};
     std::atomic<float> m_MasterMeterPeak{0.0f};  // written in device callback, read in Update()
     std::mutex m_OutputCaptureMutex;
     OutputCaptureCallback m_OutputCaptureCallback;
+
+    // Per-bus DSP racks (0 = Master processed in device callback, 1..5 processed in bus nodes).
+    mutable std::mutex m_DspParamsMutex;
+    std::array<BusDspSettings, kMaxBuses> m_AuthoredBusDsp{};
+    std::array<BusDspSettings, kMaxBuses> m_PendingBusDsp{};
+    std::array<std::atomic<bool>, kMaxBuses> m_BusDspDirty{};
+    std::array<BusDspRack, kMaxBuses> m_BusDspRacks;
+    std::array<std::atomic<float>, kMaxBuses> m_BusEnvelopePeaks{};
+    std::array<std::atomic<float>, kMaxBuses> m_BusGainReductionDb{};
+    std::array<std::atomic<bool>, kMaxBuses> m_BusCallbackSeen{};
 
     // Live stereo room reverb applied on the device audio thread before final metering/capture.
     ReverbProcessor m_Reverb{48000u};
@@ -111,10 +135,10 @@ private:
     float m_AppliedReverbRoomSize = 0.55f;
     float m_AppliedReverbDamping = 0.35f;
 
-    // Per-bus PCM metering: one passthrough node per bus 1..5, each writes peak to an atomic.
-    static constexpr unsigned kNumChildBuses = 5;
+    // Per-bus PCM metering & DSP: one node per bus 1..5.
+    static constexpr unsigned kNumChildBuses = kMaxBuses - 1u;
     BusMeterNode m_BusMeterNodes[kNumChildBuses] = {};
-    std::atomic<float> m_BusMeterPeaks[kNumChildBuses] = {};
+    std::array<std::atomic<float>, kNumChildBuses> m_BusMeterPeaks{};
     bool m_BusMeterNodesInit = false;
 
     static void BusMeterNodeProcess(ma_node* pNode, const float** ppFramesIn, ma_uint32* pFrameCountIn, float** ppFramesOut, ma_uint32* pFrameCountOut);

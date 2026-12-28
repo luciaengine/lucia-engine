@@ -1,0 +1,66 @@
+#version 450
+
+// GPU particle compaction pass: emits DrawIndirect and DrawIndexedIndirect arguments
+// (plus ribbon DrawIndirect arguments), updates next-frame PrevAliveCount snapshot,
+// and optionally generates radix-sort key/value pairs for transparent sorting.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+#include "particle_gpu_common.glsl"
+
+layout(std430, set = 0, binding = 0) readonly buffer ParticlesSSBO { GpuParticle particles[]; };
+layout(std430, set = 0, binding = 1) readonly buffer AliveListOutSSBO { uint aliveListOut[]; };
+layout(std430, set = 0, binding = 2) buffer CountersSSBO { GpuParticleCounters counters; };
+layout(std430, set = 0, binding = 3) writeonly buffer IndirectArgsSSBO { GpuParticleDrawIndirect indirectArgs; };
+layout(std430, set = 0, binding = 4) writeonly buffer SortKeysSSBO { uint sortKeys[]; };
+layout(std430, set = 0, binding = 5) writeonly buffer SortValuesSSBO { uint sortValues[]; };
+layout(std140, set = 0, binding = 6) uniform SimParamsUBO { GpuParticleSimParams params; };
+
+void main()
+{
+    uint gid = gl_GlobalInvocationID.x;
+    uint maxParticles = params.dispatchParams.x;
+    uint alive = min(counters.aliveCount, maxParticles);
+    bool sortEnabled = (params.dispatchParams.w & GE_GPU_SIM_FLAG_SORT_ENABLED) != 0u;
+
+    if (gid == 0u)
+    {
+        uint maxRibbonVerts = params.extraParams.x;
+        uint ribbonVerts = min(counters.ribbonVertexCount, maxRibbonVerts);
+
+        indirectArgs.vertexCount = max(params.indirectCounts.x, 4u);
+        indirectArgs.instanceCount = alive;
+        indirectArgs.firstVertex = 0u;
+        indirectArgs.firstInstance = 0u;
+
+        indirectArgs.indexCount = max(params.extraParams.y, 6u);
+        indirectArgs.indexedInstanceCount = alive;
+        indirectArgs.firstIndex = 0u;
+        indirectArgs.vertexOffset = 0;
+        indirectArgs.firstIndexedInstance = 0u;
+        indirectArgs.pad0 = 0u;
+        indirectArgs.pad1 = 0u;
+        indirectArgs.pad2 = 0u;
+
+        indirectArgs.ribbonVertexCount = ribbonVerts;
+        indirectArgs.ribbonInstanceCount = (ribbonVerts > 0u) ? 1u : 0u;
+        indirectArgs.ribbonFirstVertex = 0u;
+        indirectArgs.ribbonFirstInstance = 0u;
+
+        counters.prevAliveCount = alive;
+        counters.sortCount = sortEnabled ? alive : 0u;
+    }
+
+    if (sortEnabled && gid < alive)
+    {
+        uint particleIdx = aliveListOut[gid];
+        vec3 delta = particles[particleIdx].positionAge.xyz - params.cameraPosWS.xyz;
+        float distSq = dot(delta, delta);
+        if (isnan(distSq) || isinf(distSq) || distSq < 0.0)
+            distSq = 0.0;
+        uint bits = floatBitsToUint(distSq);
+        // Mode 0 = back-to-front (largest distance first); Mode 1 = front-to-back.
+        sortKeys[gid] = (params.indirectCounts.z == 1u) ? bits : (~bits);
+        sortValues[gid] = particleIdx;
+    }
+}

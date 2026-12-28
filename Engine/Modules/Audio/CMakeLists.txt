@@ -16,6 +16,9 @@ set(AUDIO_SOURCES
     Source/PhysicsAudioRouter.cpp
     Source/AcousticScene.cpp
     Source/AcousticPropagation.cpp
+    Source/BinauralSpatializer.cpp
+    Source/AudioMixerDsp.cpp
+    Source/ReverbZone.cpp
     Source/AdaptiveMusic.cpp
     Source/MusicalPattern.cpp
     Source/AudioDiff.cpp
@@ -83,6 +86,7 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT GE_MOBILE)
         Source/ProceduralAudioSynth.cpp
         Source/PhysicsAudioRouter.cpp
         Source/AcousticScene.cpp
+        Source/AcousticPropagation.cpp
         Source/AudioDiff.cpp
         ${CMAKE_SOURCE_DIR}/Engine/Source/Engine/Audio/PhysicsAudioBridge.cpp
     )
@@ -131,4 +135,30 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT GE_MOBILE)
     ge_set_output_tests(AdaptiveMusicAndAcousticsTests)
     ge_stage_runtime_dependencies(AdaptiveMusicAndAcousticsTests)
     add_test(NAME AdaptiveMusicAndAcousticsTests COMMAND AdaptiveMusicAndAcousticsTests)
+
+    add_executable(AudioDspAndBinauralTests
+        Tests/AudioDspAndBinauralTests.cpp
+        Source/BinauralSpatializer.cpp
+        Source/AudioMixerDsp.cpp
+        Source/ReverbZone.cpp
+        Source/AudioDiff.cpp
+    )
+    target_include_directories(AudioDspAndBinauralTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/Include
+        ${CMAKE_SOURCE_DIR}/Engine/Include
+    )
+    target_link_libraries(AudioDspAndBinauralTests PRIVATE
+        Types
+        Mathematics
+        Logger
+        Memory
+        GTest::gtest
+        GTest::gtest_main
+    )
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(AudioDspAndBinauralTests PRIVATE dl)
+    endif()
+    ge_set_output_tests(AudioDspAndBinauralTests)
+    ge_stage_runtime_dependencies(AudioDspAndBinauralTests)
+    add_test(NAME AudioDspAndBinauralTests COMMAND AudioDspAndBinauralTests)
 endif()

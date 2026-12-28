@@ -6,6 +6,7 @@
 #include "VulkanCommandList.h"
 #include "VulkanDevice/VulkanDevice.h"
 #include "VulkanMappings.h"
+#include "VulkanRayTracingPipeline.h"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -705,6 +706,7 @@ void VulkanCommandList::SetPipeline(PipelineHandle pipeline)
         m_CurrentBindPoint = bindPoint;
         m_CurrentPipelineLayout = m_Device->GetPipelineLayout(pipeline);
         m_CurrentPipelineHandle = pipeline;
+        m_CurrentRayTracingPipeline = nullptr;
         m_Device->SetCurrentPipelineHandle(pipeline);
 
 // Debug-only: verify pipeline rasterizationSamples vs current color attachment samples if inside a render pass
@@ -1420,10 +1422,44 @@ void VulkanCommandList::InvalidateExternalComputeBindings()
 {
     m_CurrentPipelineLayout = VK_NULL_HANDLE;
     m_CurrentPipelineHandle = INVALID_HANDLE;
+    m_CurrentRayTracingPipeline = nullptr;
     m_LastComputeLayout = VK_NULL_HANDLE;
     m_BoundDescriptorBuffers.clear();
     m_BoundDescriptorSets.fill(VK_NULL_HANDLE);
     m_BoundDescriptorSetCount = 0;
+}
+
+void VulkanCommandList::BindRayTracingPipeline(IRayTracingPipeline* pipeline)
+{
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording)
+    {
+        return;
+    }
+#ifdef VK_KHR_ray_tracing_pipeline
+    if (!m_Device || !m_Device->SupportsRayTracingPipeline() || !pipeline || !pipeline->IsValid())
+    {
+        m_CurrentRayTracingPipeline = nullptr;
+        return;
+    }
+    auto* vkRtPipeline = static_cast<VulkanRayTracingPipeline*>(pipeline);
+    vkRtPipeline->Bind(m_CommandBuffer);
+    m_CurrentRayTracingPipeline = vkRtPipeline;
+    m_CurrentPipelineHandle = INVALID_HANDLE;
+    m_CurrentPipelineLayout = vkRtPipeline->GetVkPipelineLayout();
+    m_CurrentBindPoint = VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR;
+#else
+    (void)pipeline;
+    m_CurrentRayTracingPipeline = nullptr;
+#endif
+}
+
+void VulkanCommandList::TraceRays(const DispatchRaysDesc& desc)
+{
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording || !m_Device || !m_CurrentRayTracingPipeline)
+    {
+        return;
+    }
+    VulkanRayTracingPipeline::RecordTraceRays(*m_Device, m_CommandBuffer, desc);
 }
 
 void VulkanCommandList::BindDescriptorBuffers(const DescriptorBufferBinding* bindings, uint32_t count)
@@ -3160,6 +3196,7 @@ void VulkanCommandList::EndRenderPass()
 
     m_CurrentPipelineHandle = PipelineHandle{};
     m_CurrentPipelineLayout = VK_NULL_HANDLE;
+    m_CurrentRayTracingPipeline = nullptr;
     m_CurrentBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
     m_CurrentRenderingColorFormats.clear();
     m_CurrentColorTargetCount = 0;
