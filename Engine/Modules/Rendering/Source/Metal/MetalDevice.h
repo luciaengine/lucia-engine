@@ -352,9 +352,10 @@ class MetalDevice : public IDevice
     bool MaybeFlushDevPipelineCache(
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now(),
         std::chrono::milliseconds settleDelay = std::chrono::milliseconds(5000),
-        std::chrono::milliseconds periodicInterval = std::chrono::milliseconds(60000))
+        std::chrono::milliseconds periodicInterval = std::chrono::milliseconds(60000),
+        dispatch_queue_t queue = nullptr)
     {
-        return m_ShippedPipelines.MaybeFlushDevCache(now, settleDelay, periodicInterval);
+        return m_ShippedPipelines.MaybeFlushDevCache(queue, now, settleDelay, periodicInterval);
     }
 
     // Push constant introspection

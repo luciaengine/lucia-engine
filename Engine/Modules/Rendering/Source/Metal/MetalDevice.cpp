@@ -2084,7 +2084,7 @@ void MetalDevice::SignalFrameCompletion()
 
     EndGpuCaptureIfActive();
     ReportSkippedIndirectDraws();
-    m_ShippedPipelines.MaybeFlushDevCache();
+    m_ShippedPipelines.MaybeFlushDevCache(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
 
     // The next slot is recycled before the index moves to it. Work enqueued between this frame
     // and the next then holds that slot until it completes, and the next BeginFrame does not wait.
