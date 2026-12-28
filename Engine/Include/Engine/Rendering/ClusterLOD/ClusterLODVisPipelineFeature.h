@@ -47,11 +47,31 @@ struct ClusterLODVisPipelineInputs
     uint64_t VerticesBytes = 0u;
     Rendering::RenderGraph::RGBuffer IndicesBuffer{};
     uint64_t IndicesBytes = 0u;
+    Rendering::RenderGraph::RGBuffer CompressedDescBuffer{};
+    uint64_t CompressedDescBytes = 0u;
+    Rendering::RenderGraph::RGBuffer CompressedWordsBuffer{};
+    uint64_t CompressedWordsBytes = 0u;
     Rendering::RenderGraph::RGBuffer MaterialsBuffer{};
     uint64_t MaterialsBytes = 0u;
     /// Optional upstream GPU cull state carrying `gpuCandidateCount` from DAG traversal.
     Rendering::RenderGraph::RGBuffer CullStateBuffer{};
+    /// Optional upstream indirect dispatch args carrying `cullDispatch`.
+    Rendering::RenderGraph::RGBuffer IndirectArgsBuffer{};
+    Rendering::RenderGraph::RGBuffer LightIndexBuffer{};
+    uint64_t LightIndexBytes = 0u;
+    Rendering::RenderGraph::RGBuffer ClusterBuffer{};
+    uint64_t ClusterBytes = 0u;
+    Rendering::RenderGraph::RGBuffer ClusterParamsBuffer{};
+    uint64_t ClusterParamsBytes = 0u;
+    Rendering::RenderGraph::RGBuffer LightBuffer{};
+    uint64_t LightBytes = 0u;
+    Rendering::RenderGraph::RGBuffer ViewParamsBuffer{};
+    uint64_t ViewParamsBytes = 0u;
     Rendering::RenderGraph::RGTexture VirtualShadowMask{};
+    Rendering::RenderGraph::RGTexture IblIrradiance{};
+    Rendering::RenderGraph::RGTexture IblPrefilter{};
+    Rendering::RenderGraph::RGTexture IblBrdfLut{};
+    Rendering::RenderGraph::RGTexture DdgiIrradiance{};
     Rendering::RenderGraph::RGTexture Phase1HzbTexture{};
     Rendering::RenderGraph::RGTexture HzbTexture{};
     Rendering::DescriptorSetHandle BindlessSet{};
@@ -63,6 +83,11 @@ struct ClusterLODVisPipelineInputs
     uint32_t HzbMipCount = 0u;
     bool EnableTwoPassHzbOcclusion = false;
     bool PreferMeshShaders = true;
+    bool UseCompressedVertices = false;
+    bool HasClusteredLights = false;
+    bool HasIblIrradiance = false;
+    bool HasIblSpecular = false;
+    bool HasDdgiIrradiance = false;
     ClusterLODVisShadeParamsGPU Params{};
 };
 #ifdef _MSC_VER
@@ -126,7 +151,8 @@ class ClusterLODVisPipelineFeature : public IRenderFeature
         MergeHw = 3,
         HzbP2 = 4,
         Composite = 5,
-        ProgramCount = 6,
+        BuildIndirect = 6,
+        ProgramCount = 7,
     };
 
     struct ComputeProgram
@@ -146,6 +172,8 @@ class ClusterLODVisPipelineFeature : public IRenderFeature
     std::array<ComputeProgram, ProgramCount> m_Programs{};
     Rendering::GraphicsPipelineId m_MeshPipeline{};
     Rendering::DescriptorSetLayoutDesc m_MeshSet0Layout{};
+    Rendering::BufferHandle m_FallbackCompDesc{};
+    Rendering::BufferHandle m_FallbackCompWords{};
     Rendering::SamplerHandle m_PointSampler{};
     ClusterLODVisMaterialShadeFeature m_MaterialShade;
 };

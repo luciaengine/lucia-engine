@@ -22,6 +22,16 @@ const uint GE_CLOD_NODE_FLAG_LEAF = 0x80000000u;
 const uint GE_CLOD_NODE_FLAG_INSTALLED = 0x40000000u;
 const uint GE_CLOD_NODE_CLUSTER_COUNT_MASK = 0x3FFFFFFFu;
 const uint GE_CLOD_CANDIDATE_FLAG_PRE_SELECTED = 1u;
+const uint GE_CLOD_MAT_FLAG_ALPHA_MASK = 1u;
+const uint GE_CLOD_MAT_FLAG_TWO_SIDED = 2u;
+const uint GE_CLOD_SHADE_FLAG_BINDLESS = 1u;
+const uint GE_CLOD_SHADE_FLAG_CLUSTERED_LIGHTS = 2u;
+const uint GE_CLOD_SHADE_FLAG_IBL = 4u;
+const uint GE_CLOD_SHADE_FLAG_DDGI = 8u;
+const uint GE_CLOD_SHADE_FLAG_IBL_SPECULAR = 16u;
+const uint GE_CLOD_VIEW_FLAG_COMPRESSED = 1u;
+const uint GE_CLOD_INST_FLAG_TWO_SIDED = 1u;
+const uint GE_CLOD_INST_FLAG_SKINNED = 2u;
 
 struct ClusterLODInstanceGPU
 {
@@ -97,6 +107,7 @@ struct ClusterLODIndirectArgsGPU
     uvec4 retryDispatch;
     uvec4 swDispatch;
     uvec4 hwCounts;
+    uvec4 meshTaskDispatch;
 };
 
 struct ClusterLODDrawIndexedIndirectGPU
@@ -107,6 +118,34 @@ struct ClusterLODDrawIndexedIndirectGPU
     int vertexOffset;
     uint firstInstance;
 };
+
+struct ClusterLODVertexSkinGPU
+{
+    uvec4 joints;
+    vec4 weights;
+};
+
+struct ClusterLODSkinDispatchGPU
+{
+    uint srcVertexOffset;
+    uint dstVertexOffset;
+    uint vertexCount;
+    uint atlasBoneOffset;
+    uint firstCluster;
+    uint clusterCount;
+    uint pad0;
+    uint pad1;
+};
+
+bool GE_InstTwoSided(float flags)
+{
+    return (uint(max(flags, 0.0) + 0.5) & GE_CLOD_INST_FLAG_TWO_SIDED) != 0u;
+}
+
+bool GE_InstSkinned(float flags)
+{
+    return (uint(max(flags, 0.0) + 0.5) & GE_CLOD_INST_FLAG_SKINNED) != 0u;
+}
 
 // Zero = sky/empty; non-zero encodes visibleClusterIdx + 1 in high bits and triangle index (0..127) in low 7 bits.
 uint GE_PackVisId(uint visibleClusterIdx, uint triIdx)

@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : enable
 
 #include "Includes/cluster_lod_vis_common.glsl"
+#include "Includes/cluster_lod_meshlet_decode.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -53,6 +54,16 @@ layout(set = 0, binding = 7, std430) buffer VisBufferBlock
     uint visData[];
 };
 
+layout(set = 0, binding = 8, std430) readonly buffer CompressedDescBlock
+{
+    GE_CompressedMeshletDescriptor compDescs[];
+};
+
+layout(set = 0, binding = 9, std430) readonly buffer CompressedWordsBlock
+{
+    uint compWords[];
+};
+
 layout(push_constant) uniform RasterHwPC
 {
     uint passMode; // 0 = atomicMax depth, 1 = stamp matching visId
@@ -102,20 +113,42 @@ void main()
         uint vertOffset = cluster.geomRange.x;
         uint vertCount = min(cluster.geomRange.y, GE_CLOD_MAX_CLUSTER_VERTICES);
         uint triCount = min(cluster.geomRange.w, GE_CLOD_MAX_CLUSTER_TRIANGLES);
-        bool twoSided = inst.boundsScaleFlags.y > 0.5;
+        bool twoSided = GE_InstTwoSided(inst.boundsScaleFlags.y);
+        bool useCompressed = ((floatBitsToUint(uView.extraParams.z) & GE_CLOD_VIEW_FLAG_COMPRESSED) != 0u) &&
+            !GE_InstSkinned(inst.boundsScaleFlags.y);
 
         for (uint tri = 0u; tri < triCount; ++tri)
         {
-            uint idxBase = cluster.geomRange.z + tri * 3u;
-            uint i0 = indices[idxBase + 0u];
-            uint i1 = indices[idxBase + 1u];
-            uint i2 = indices[idxBase + 2u];
-            if (i0 >= vertCount || i1 >= vertCount || i2 >= vertCount)
-                continue;
+            uint i0, i1, i2;
+            vec3 p0Obj, p1Obj, p2Obj;
+            if (useCompressed)
+            {
+                GE_CompressedMeshletDescriptor cd = compDescs[entry.clusterIndex];
+                GE_CLOD_DECODE_TRIANGLE(compWords, cd, tri, i0, i1, i2);
+                if (i0 >= vertCount || i1 >= vertCount || i2 >= vertCount)
+                    continue;
+                vec3 unusedN;
+                vec2 unusedUv;
+                GE_CLOD_DECODE_VERTEX(compWords, cd, i0, p0Obj, unusedN, unusedUv);
+                GE_CLOD_DECODE_VERTEX(compWords, cd, i1, p1Obj, unusedN, unusedUv);
+                GE_CLOD_DECODE_VERTEX(compWords, cd, i2, p2Obj, unusedN, unusedUv);
+            }
+            else
+            {
+                uint idxBase = cluster.geomRange.z + tri * 3u;
+                i0 = indices[idxBase + 0u];
+                i1 = indices[idxBase + 1u];
+                i2 = indices[idxBase + 2u];
+                if (i0 >= vertCount || i1 >= vertCount || i2 >= vertCount)
+                    continue;
+                p0Obj = vertices[vertOffset + i0].posU.xyz;
+                p1Obj = vertices[vertOffset + i1].posU.xyz;
+                p2Obj = vertices[vertOffset + i2].posU.xyz;
+            }
 
-            vec4 c0 = uView.viewProj * (inst.modelMatrix * vec4(vertices[vertOffset + i0].posU.xyz, 1.0));
-            vec4 c1 = uView.viewProj * (inst.modelMatrix * vec4(vertices[vertOffset + i1].posU.xyz, 1.0));
-            vec4 c2 = uView.viewProj * (inst.modelMatrix * vec4(vertices[vertOffset + i2].posU.xyz, 1.0));
+            vec4 c0 = uView.viewProj * (inst.modelMatrix * vec4(p0Obj, 1.0));
+            vec4 c1 = uView.viewProj * (inst.modelMatrix * vec4(p1Obj, 1.0));
+            vec4 c2 = uView.viewProj * (inst.modelMatrix * vec4(p2Obj, 1.0));
             if (min(c0.w, min(c1.w, c2.w)) <= 1.0e-5)
                 continue;
 

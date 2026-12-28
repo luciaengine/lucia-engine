@@ -8,6 +8,7 @@
 #include "Assets/AssetDecodeCancellation.h"
 #include "Assets/ClusterLOD/MeshClusterLODAsset.h"
 #include "Assets/ModelAsset.h"
+#include "Components/Animation/SkeletonRef.h"
 #include "Components/Rendering/DDGIVolume.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/LODGroup.h"
@@ -20,23 +21,29 @@
 #include "Core/DebugMetrics.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
+#include "ECSModules/Rendering/SkeletonStore.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MeshLODThresholds.h"
 #include "Engine/Rendering/ModelRenderSetup.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Core/RenderGraph/RGReadbackRing.h"
+#include "Rendering/Passes/NextGenRenderOptions.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Types/FlatMap.h"
+#include "Types/Fnv1a.h"
 #include "Types/Types.h"
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <mutex>
 #include <utility>
@@ -90,7 +97,8 @@ bool SupportsFineInstance(RenderServices& services, ECS::World& world, ECS::Enti
         world.HasComponent<Components::MorphTargetWeights>(entity))
         return false;
     const auto* material = services.Materials().Registry().Find(renderer.materialAssetGuid.ToGuid());
-    if (!material || material->GetAlphaMode() != MaterialAlphaMode::Opaque)
+    if (!material || (material->GetAlphaMode() != MaterialAlphaMode::Opaque &&
+                      material->GetAlphaMode() != MaterialAlphaMode::Mask))
         return false;
     const auto& spec = material->GetCompileSpec();
     return (spec.surfaceShaderPath == "Surfaces/standard_pbr.glsl" ||
@@ -273,6 +281,79 @@ bool IsHlodEvicted(const ECS::World& world, ECS::EntityHandle entity)
     return gpu && gpu->hlodEvicted;
 }
 
+constexpr uint32 kMaxGpuPageReadbackSlots = 1024u;
+constexpr uint64 kGpuPageReadbackBytes = static_cast<uint64>(kMaxGpuPageReadbackSlots) * sizeof(uint32);
+
+uint64 MixHash64(uint64 hash, const void* data, size_t bytes) noexcept
+{
+    const uint64 value = Hashing::Fnv1a64(std::string_view(static_cast<const char*>(data), bytes));
+    return Hashing::HashCombine(hash, value);
+}
+
+ClusterLODVisMaterialGPU BuildVisMaterialGPU(const Material* mat,
+                                             const ImportedMaterialData* imported)
+{
+    ClusterLODVisMaterialGPU out{};
+    out.BaseColorAndAlpha = Mathematics::Vector4{0.78f, 0.78f, 0.80f, 1.0f};
+    out.EmissiveAndRoughness = Mathematics::Vector4{0.0f, 0.0f, 0.0f, 0.5f};
+    out.MetallicAoAndFlags = Mathematics::Vector4{0.0f, 1.0f, 0.5f, 0.0f};
+    out.UvScaleOffset = Mathematics::Vector4{1.0f, 1.0f, 0.0f, 0.0f};
+    uint32 matFlags = 0u;
+    uint32 samplerIdx = 0u;
+    if (mat)
+    {
+        float rgba[4]{out.BaseColorAndAlpha.x, out.BaseColorAndAlpha.y, out.BaseColorAndAlpha.z, out.BaseColorAndAlpha.w};
+        if (mat->GetVector(HashStringId("baseColor"), rgba, 4))
+            out.BaseColorAndAlpha = Mathematics::Vector4{rgba[0], rgba[1], rgba[2], rgba[3]};
+        float emissive[3]{0.0f, 0.0f, 0.0f};
+        if (mat->GetVector(HashStringId("emissiveColor"), emissive, 3))
+        {
+            out.EmissiveAndRoughness.x = emissive[0];
+            out.EmissiveAndRoughness.y = emissive[1];
+            out.EmissiveAndRoughness.z = emissive[2];
+        }
+        else if (mat->GetVector(HashStringId("emissive"), emissive, 3))
+        {
+            const float lumScale = std::max(0.0f, mat->GetFloat(HashStringId("emissionLuminance"), 0.0f)) / 203.0f;
+            out.EmissiveAndRoughness.x = emissive[0] * lumScale;
+            out.EmissiveAndRoughness.y = emissive[1] * lumScale;
+            out.EmissiveAndRoughness.z = emissive[2] * lumScale;
+        }
+        out.EmissiveAndRoughness.w = std::clamp(mat->GetFloat(HashStringId("roughness"), 0.5f), 0.04f, 1.0f);
+        out.MetallicAoAndFlags.x = Math::Clamp01(mat->GetFloat(HashStringId("metallic"), 0.0f));
+        out.MetallicAoAndFlags.y = Math::Clamp01(mat->GetFloat(HashStringId("ao"), 1.0f));
+        out.MetallicAoAndFlags.z = Math::Clamp01(mat->GetFloat(HashStringId("alphaCutoff"), 0.5f));
+        float sx = 1.0f, sy = 1.0f, ox = 0.0f, oy = 0.0f;
+        mat->GetTextureTransform(TextureSlot::kAlbedo, sx, sy, ox, oy);
+        out.UvScaleOffset = Mathematics::Vector4{sx, sy, ox, oy};
+        if (mat->GetTextureForSlot(static_cast<uint32>(TextureSlot::kAlbedo)).IsValid())
+            out.TextureIndices[0] = mat->GetBindlessTextureIndex(TextureSlot::kAlbedo);
+        if (mat->GetTextureForSlot(static_cast<uint32>(TextureSlot::kNormal)).IsValid())
+            out.TextureIndices[1] = mat->GetBindlessTextureIndex(TextureSlot::kNormal);
+        if (mat->GetTextureForSlot(static_cast<uint32>(TextureSlot::kMetalRough)).IsValid())
+            out.TextureIndices[2] = mat->GetBindlessTextureIndex(TextureSlot::kMetalRough);
+        samplerIdx = static_cast<uint32>(mat->GetSamplerPreset()) & 0xFFu;
+        if (mat->GetAlphaMode() == MaterialAlphaMode::Mask)
+            matFlags |= kClusterLODMatFlagAlphaMask;
+        if (mat->IsDoubleSided())
+            matFlags |= kClusterLODMatFlagTwoSided;
+    }
+    else if (imported)
+    {
+        out.BaseColorAndAlpha = Mathematics::Vector4{
+            imported->DiffuseColor[0], imported->DiffuseColor[1], imported->DiffuseColor[2], 1.0f};
+        out.EmissiveAndRoughness = Mathematics::Vector4{
+            imported->EmissiveColor[0], imported->EmissiveColor[1], imported->EmissiveColor[2],
+            std::clamp(imported->Roughness, 0.04f, 1.0f)};
+        out.MetallicAoAndFlags.x = Math::Clamp01(imported->Metallic);
+        out.MetallicAoAndFlags.z = Math::Clamp01(imported->AlphaCutoff);
+        if (imported->AlphaMode == AlphaMode::Mask)
+            matFlags |= kClusterLODMatFlagAlphaMask;
+    }
+    out.TextureIndices[3] = (samplerIdx & 0xFFu) | (matFlags << 8u);
+    return out;
+}
+
 } // namespace
 
 struct ClusterLODFeature::State
@@ -435,12 +516,81 @@ struct ClusterLODFeature::State
     // True while UpdateSplits iterates the splits: a split cannot end there.
     bool InSplitPass = false;
 
+    struct PageRequestReadbackTag
+    {
+        uint64 WorldId = 0u;
+        uint32 PageCount = 0u;
+    };
+
+    struct MeshSlab
+    {
+        uint64 Incarnation = 0u;
+        uint64 UnitsSignature = 0u;
+        uint32 NodeOffset = 0u;
+        uint32 NodeCapacity = 0u;
+        uint32 NodeCount = 0u;
+        uint32 ClusterOffset = 0u;
+        uint32 ClusterCapacity = 0u;
+        uint32 ClusterCount = 0u;
+        uint32 VertexOffset = 0u;
+        uint32 VertexCapacity = 0u;
+        uint32 VertexCount = 0u;
+        uint32 IndexOffset = 0u;
+        uint32 IndexCapacity = 0u;
+        uint32 CompDescOffset = 0u;
+        uint32 CompDescCapacity = 0u;
+        uint32 CompWordsOffset = 0u;
+        uint32 CompWordsCapacity = 0u;
+        uint32 RootNodeIndex = 0u;
+        uint32 BasePageOffset = 0u;
+        uint32 PageCount = 0u;
+        uint32 MaxDepth = 0u;
+        uint32 MaxGroupsPerInstance = 0u;
+    };
+
+    struct MeshGPUKeyLess
+    {
+        bool operator()(const MeshGPUKey& a, const MeshGPUKey& b) const noexcept
+        {
+            if (a.assetGuid != b.assetGuid)
+                return a.assetGuid < b.assetGuid;
+            return a.submeshIndex < b.submeshIndex;
+        }
+    };
+
+    struct CachedGpuGeometry
+    {
+        uint64 PoolEpoch = 0u;
+        uint64 PoolRevision = 0u;
+        uint64 ContentKey = 0u;
+        uint32 MaxDepth = 0u;
+        uint32 MaxGroupsPerInstance = 0u;
+        std::vector<ClusterLODNodeGPU> Nodes;
+        std::vector<ClusterLODClusterGPU> Clusters;
+        std::vector<ClusterLODVertexGPU> Vertices;
+        std::vector<ClusterLODVertexSkinGPU> VertexSkins;
+        std::vector<uint32> Indices;
+        CompressedMeshletStream Compressed;
+        std::vector<ClusterLODFeature::GpuSceneSnapshot::PageBinding> PageBindings;
+        FlatMap<MeshGPUKey, std::vector<ClusterLODFeature::GpuSceneSnapshot::BufferPatch>, MeshGPUKeyLess> SlabPatches;
+        std::vector<ClusterLODFeature::GpuSceneSnapshot::BufferPatch> DirtyPatches;
+        FlatMap<MeshGPUKey, MeshSlab, MeshGPUKeyLess> Slabs;
+        std::vector<uint32> MeshRootNodes;
+    };
+
     mutable std::mutex SnapshotMutex;
     FlatMap<uint64, std::shared_ptr<const ClusterLODFeature::GpuSceneSnapshot>> CachedSnapshots;
+    mutable FlatMap<uint64, std::shared_ptr<CachedGpuGeometry>> CachedGeometries;
     FlatMap<uint64, std::vector<uint32>> LastGpuPageRequests;
+    RenderGraph::RGReadbackRing<PageRequestReadbackTag> ReadbackRing;
+    IDevice* ReadbackDevice = nullptr;
+    mutable std::atomic<uint64> GeometryUploadCount{0u};
+    mutable std::atomic<uint64> PagePatchCount{0u};
+    mutable uint64 NextPoolEpoch = 1u;
 
     ~State()
     {
+        ReadbackRing.Destroy(ReadbackDevice);
         CutOwner.reset();
         for (const auto& [key, page] : Pages)
         {
@@ -1209,7 +1359,12 @@ struct ClusterLODFeature::State
             // No retained CPU mesh: picking resolves the stable coarse ModelAsset.
             page->FineHandle = registry.RegisterSubmesh(page->Fine, *page->Decoded, false, MeshGPUStorageDomain::ClusterFine);
             if (const auto* entry = registry.Find(page->FineHandle); entry && registry.IsEntryDrawable(*entry))
-                ReleaseDecoded(*page);
+            {
+                const bool keepForGpuPool = GpuSoftwareRasterEnabled ||
+                    Rendering::Passes::GetClusterLodMode() != Rendering::Passes::ClusterLodMode::Off;
+                if (!keepForGpuPool)
+                    ReleaseDecoded(*page);
+            }
             else
                 // Fine storage is full: no page fits until one retires, so admission waits a grace
                 // period instead of copying and hashing a page every frame.
@@ -1248,29 +1403,23 @@ struct ClusterLODFeature::State
         snap->WorldId = world.GetWorldId();
         snap->Epoch = epoch;
 
-        struct CachedMeshRange
+        struct MeshEntry
         {
-            uint32 RootNode = 0u;
-            uint32 GroupCount = 0u;
-            uint32 BasePageOffset = 0u;
+            ECS::EntityHandle Entity;
+            GUID Guid;
+            uint32 MeshIndex = 0u;
+            std::shared_ptr<ModelAsset> Model;
+            const MeshClusterLODManifest* Manifest = nullptr;
+            Components::MeshRenderer Renderer;
+            Components::WorldTransform Transform;
         };
-        struct MeshGPUKeyLess
-        {
-            bool operator()(const MeshGPUKey& a, const MeshGPUKey& b) const noexcept
-            {
-                if (a.assetGuid != b.assetGuid)
-                    return a.assetGuid < b.assetGuid;
-                return a.submeshIndex < b.submeshIndex;
-            }
-        };
-        FlatMap<MeshGPUKey, CachedMeshRange, MeshGPUKeyLess> builtMeshes;
-        std::vector<const Mesh*> residentScratch;
+        std::vector<MeshEntry> entries;
+        uint64 geomKey = 14695981039346656037ull;
 
         world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::WorldTransform>>()
             .Each([&](ECS::EntityHandle entity, const Components::MeshRenderer& renderer,
                       const Components::WorldTransform& transform)
             {
-                (void)entity;
                 const GUID guid = renderer.modelAssetGuid.ToGuid();
                 if (guid == GUID::Null())
                     return;
@@ -1281,103 +1430,548 @@ struct ClusterLODFeature::State
                 const uint32 meshIndex = ResolveSubmeshIndex(guid, *model, renderer);
                 if (meshIndex >= model->GetMeshes().size() || meshIndex >= manifest.Meshes.size())
                     return;
+                entries.push_back({entity, guid, meshIndex, model, &manifest, renderer, transform});
+            });
 
-                const MeshGPUKey cacheKey{guid, meshIndex};
-                CachedMeshRange* builtRange = builtMeshes.Find(cacheKey);
-                if (!builtRange)
+        if (entries.empty())
+            return snap;
+
+        FlatMap<MeshGPUKey, uint32, MeshGPUKeyLess> uniqueMeshes;
+        std::vector<size_t> entryMeshSlot(entries.size(), 0u);
+        std::vector<const MeshEntry*> uniqueEntries;
+        for (size_t i = 0u; i < entries.size(); ++i)
+        {
+            const MeshGPUKey key{entries[i].Guid, entries[i].MeshIndex};
+            if (const uint32* found = uniqueMeshes.Find(key))
+            {
+                entryMeshSlot[i] = *found;
+                continue;
+            }
+            const uint32 slot = static_cast<uint32>(uniqueEntries.size());
+            uniqueMeshes.InsertOrAssign(key, slot);
+            uniqueEntries.push_back(&entries[i]);
+            entryMeshSlot[i] = slot;
+
+            geomKey = MixHash64(geomKey, &key.assetGuid, sizeof(key.assetGuid));
+            geomKey = MixHash64(geomKey, &key.submeshIndex, sizeof(key.submeshIndex));
+            const auto& range = entries[i].Manifest->Meshes[entries[i].MeshIndex];
+            geomKey = MixHash64(geomKey, &entries[i].Manifest->Incarnation, sizeof(entries[i].Manifest->Incarnation));
+            for (uint32 local = 0u; local < range.UnitCount; ++local)
+            {
+                const uint32 absUnit = range.FirstUnit + local;
+                if (!entries[i].Manifest->Units[absUnit].IsStreamed())
+                    continue;
+                const auto pageIt = Pages.find(UnitKey(entries[i].Guid, *entries[i].Model, absUnit));
+                const uint8 resident = (pageIt != Pages.end() && pageIt->second && pageIt->second->Decoded) ? 1u : 0u;
+                geomKey = MixHash64(geomKey, &resident, sizeof(resident));
+            }
+        }
+        if (geomKey == 0u)
+            geomKey = 1u;
+
+        auto computeUnitsSig = [&](const MeshEntry& e)
+        {
+            uint64 sig = 14695981039346656037ull;
+            const auto& range = e.Manifest->Meshes[e.MeshIndex];
+            sig = MixHash64(sig, &e.Manifest->Incarnation, sizeof(e.Manifest->Incarnation));
+            for (uint32 local = 0u; local < range.UnitCount; ++local)
+            {
+                const uint32 absUnit = range.FirstUnit + local;
+                if (!e.Manifest->Units[absUnit].IsStreamed())
+                    continue;
+                const auto pageIt = Pages.find(UnitKey(e.Guid, *e.Model, absUnit));
+                const uint8 resident = (pageIt != Pages.end() && pageIt->second && pageIt->second->Decoded) ? 1u : 0u;
+                sig = MixHash64(sig, &resident, sizeof(resident));
+            }
+            return sig;
+        };
+
+        auto writeHierarchyIntoSlab = [](CachedGpuGeometry& target, const MeshSlab& slab,
+                                         const ClusterLODGpuHierarchy& hier, bool emitPatches)
+        {
+            using Patch = GpuSceneSnapshot::BufferPatch;
+            using Kind = GpuSceneSnapshot::PoolBufferKind;
+
+            for (size_t i = 0u; i < hier.Nodes.size(); ++i)
+            {
+                ClusterLODNodeGPU node = hier.Nodes[i];
+                if (node.childAndPage[0] != 0u || (node.childAndPage[1] != 0u &&
+                    (node.childAndPage[3] & kClusterLODNodeFlagInstalled) != 0u))
+                    node.childAndPage[0] += slab.NodeOffset;
+                node.childAndPage[2] += slab.ClusterOffset;
+                target.Nodes[slab.NodeOffset + i] = node;
+            }
+            for (size_t i = 0u; i < hier.Clusters.size(); ++i)
+            {
+                ClusterLODClusterGPU cg = hier.Clusters[i];
+                cg.geomRange[0] += slab.VertexOffset;
+                cg.geomRange[2] += slab.IndexOffset;
+                target.Clusters[slab.ClusterOffset + i] = cg;
+            }
+            std::copy(hier.Vertices.begin(), hier.Vertices.end(), target.Vertices.begin() + slab.VertexOffset);
+            if (!hier.VertexSkins.empty() && hier.VertexSkins.size() == hier.Vertices.size())
+            {
+                if (target.VertexSkins.size() < target.Vertices.size())
+                    target.VertexSkins.resize(target.Vertices.size());
+                std::copy(hier.VertexSkins.begin(), hier.VertexSkins.end(),
+                          target.VertexSkins.begin() + slab.VertexOffset);
+            }
+            std::copy(hier.Indices.begin(), hier.Indices.end(), target.Indices.begin() + slab.IndexOffset);
+
+            const bool hasComp = hier.Compressed.Descriptors.size() == hier.Clusters.size() &&
+                !hier.Compressed.WordStream.empty();
+            if (hasComp && slab.CompDescOffset + hier.Compressed.Descriptors.size() <= target.Compressed.Descriptors.size() &&
+                slab.CompWordsOffset + hier.Compressed.WordStream.size() <= target.Compressed.WordStream.size())
+            {
+                for (size_t i = 0u; i < hier.Compressed.Descriptors.size(); ++i)
                 {
-                    const auto& range = manifest.Meshes[meshIndex];
+                    CompressedMeshletDescriptor cd = hier.Compressed.Descriptors[i];
+                    cd.VertexWordOffset += slab.CompWordsOffset;
+                    cd.TriangleWordOffset += slab.CompWordsOffset;
+                    target.Compressed.Descriptors[slab.CompDescOffset + i] = cd;
+                }
+                std::copy(hier.Compressed.WordStream.begin(), hier.Compressed.WordStream.end(),
+                          target.Compressed.WordStream.begin() + slab.CompWordsOffset);
+            }
+
+            if (emitPatches)
+            {
+                const auto pushPatch = [&](Kind kind, uint64 elemOffset, uint64 elemCount, uint64 elemSize)
+                {
+                    if (elemCount == 0u)
+                        return;
+                    const uint64 byteOff = elemOffset * elemSize;
+                    target.DirtyPatches.push_back(Patch{kind, byteOff, byteOff, elemCount * elemSize});
+                };
+                pushPatch(Kind::Nodes, slab.NodeOffset, hier.Nodes.size(), sizeof(ClusterLODNodeGPU));
+                pushPatch(Kind::Clusters, slab.ClusterOffset, hier.Clusters.size(), sizeof(ClusterLODClusterGPU));
+                pushPatch(Kind::Vertices, slab.VertexOffset, hier.Vertices.size(), sizeof(ClusterLODVertexGPU));
+                pushPatch(Kind::Indices, slab.IndexOffset, hier.Indices.size(), sizeof(uint32));
+                if (hasComp)
+                {
+                    pushPatch(Kind::CompressedDesc, slab.CompDescOffset, hier.Compressed.Descriptors.size(),
+                              sizeof(CompressedMeshletDescriptor));
+                    pushPatch(Kind::CompressedWords, slab.CompWordsOffset, hier.Compressed.WordStream.size(),
+                              sizeof(uint32));
+                }
+            }
+        };
+
+        std::shared_ptr<CachedGpuGeometry> prevGeom;
+        std::shared_ptr<CachedGpuGeometry> geom;
+        {
+            std::lock_guard lock(SnapshotMutex);
+            if (const auto* existing = CachedGeometries.Find(world.GetWorldId()); existing && *existing)
+            {
+                if ((*existing)->ContentKey == geomKey)
+                    geom = *existing;
+                else
+                    prevGeom = *existing;
+            }
+        }
+
+        if (!geom)
+        {
+            std::vector<const Mesh*> residentScratch;
+            bool canPatch = prevGeom != nullptr && prevGeom->Slabs.Size() == uniqueEntries.size();
+            if (canPatch)
+            {
+                for (size_t slot = 0u; slot < uniqueEntries.size(); ++slot)
+                {
+                    const MeshEntry& e = *uniqueEntries[slot];
+                    const MeshGPUKey key{e.Guid, e.MeshIndex};
+                    const MeshSlab* slab = prevGeom->Slabs.Find(key);
+                    if (!slab || slab->Incarnation != e.Manifest->Incarnation)
+                    {
+                        canPatch = false;
+                        break;
+                    }
+                }
+            }
+
+            if (canPatch)
+            {
+                auto patched = std::make_shared<CachedGpuGeometry>(*prevGeom);
+                const uint64 nextRev = prevGeom->PoolRevision + 1u;
+                const bool poolHasComp = !patched->Compressed.Descriptors.empty();
+                patched->PoolRevision = nextRev;
+                patched->ContentKey = geomKey;
+                patched->DirtyPatches.clear();
+                patched->MeshRootNodes.assign(uniqueEntries.size(), 0u);
+                patched->MaxDepth = 0u;
+                patched->MaxGroupsPerInstance = 0u;
+
+                for (size_t slot = 0u; slot < uniqueEntries.size(); ++slot)
+                {
+                    const MeshEntry& e = *uniqueEntries[slot];
+                    const MeshGPUKey key{e.Guid, e.MeshIndex};
+                    MeshSlab* slab = patched->Slabs.Find(key);
+                    const uint64 sig = computeUnitsSig(e);
+                    if (sig != slab->UnitsSignature)
+                    {
+                        const auto& manifest = *e.Manifest;
+                        const auto& range = manifest.Meshes[e.MeshIndex];
+                        residentScratch.assign(range.UnitCount, nullptr);
+                        for (uint32 local = 0u; local < range.UnitCount; ++local)
+                        {
+                            const uint32 absUnit = range.FirstUnit + local;
+                            if (!manifest.Units[absUnit].IsStreamed())
+                                continue;
+                            const auto pageIt = Pages.find(UnitKey(e.Guid, *e.Model, absUnit));
+                            if (pageIt != Pages.end() && pageIt->second && pageIt->second->Decoded)
+                                residentScratch[local] = pageIt->second->Decoded.get();
+                        }
+                        ClusterLODGpuHierarchy hier{};
+                        if (!BuildClusterLODGpuHierarchy(manifest, e.MeshIndex, e.Model->GetMeshes()[e.MeshIndex],
+                                                         residentScratch, hier, slab->BasePageOffset))
+                        {
+                            canPatch = false;
+                            break;
+                        }
+                        const bool hasComp = hier.Compressed.Descriptors.size() == hier.Clusters.size() &&
+                            !hier.Compressed.WordStream.empty();
+                        const bool fits =
+                            hasComp == poolHasComp &&
+                            hier.Nodes.size() <= slab->NodeCapacity &&
+                            hier.Clusters.size() <= slab->ClusterCapacity &&
+                            hier.Vertices.size() <= slab->VertexCapacity &&
+                            hier.Indices.size() <= slab->IndexCapacity &&
+                            (!hasComp || (hier.Compressed.Descriptors.size() <= slab->CompDescCapacity &&
+                                          hier.Compressed.WordStream.size() <= slab->CompWordsCapacity));
+                        if (!fits)
+                        {
+                            canPatch = false;
+                            break;
+                        }
+                        writeHierarchyIntoSlab(*patched, *slab, hier, false);
+                        using Patch = GpuSceneSnapshot::BufferPatch;
+                        using Kind = GpuSceneSnapshot::PoolBufferKind;
+                        std::vector<Patch> slabPatches;
+                        const auto pushPatch = [&](Kind kind, uint64 elemOffset, uint64 elemCount, uint64 elemSize)
+                        {
+                            if (elemCount == 0u)
+                                return;
+                            const uint64 byteOff = elemOffset * elemSize;
+                            slabPatches.push_back(Patch{kind, byteOff, byteOff, elemCount * elemSize, nextRev});
+                        };
+                        pushPatch(Kind::Nodes, slab->NodeOffset, hier.Nodes.size(), sizeof(ClusterLODNodeGPU));
+                        pushPatch(Kind::Clusters, slab->ClusterOffset, hier.Clusters.size(), sizeof(ClusterLODClusterGPU));
+                        pushPatch(Kind::Vertices, slab->VertexOffset, hier.Vertices.size(), sizeof(ClusterLODVertexGPU));
+                        pushPatch(Kind::Indices, slab->IndexOffset, hier.Indices.size(), sizeof(uint32));
+                        if (hasComp)
+                        {
+                            pushPatch(Kind::CompressedDesc, slab->CompDescOffset, hier.Compressed.Descriptors.size(),
+                                      sizeof(CompressedMeshletDescriptor));
+                            pushPatch(Kind::CompressedWords, slab->CompWordsOffset, hier.Compressed.WordStream.size(),
+                                      sizeof(uint32));
+                        }
+                        patched->SlabPatches.InsertOrAssign(key, std::move(slabPatches));
+                        slab->UnitsSignature = sig;
+                        slab->NodeCount = static_cast<uint32>(hier.Nodes.size());
+                        slab->ClusterCount = static_cast<uint32>(hier.Clusters.size());
+                        slab->VertexCount = static_cast<uint32>(hier.Vertices.size());
+                        slab->RootNodeIndex = slab->NodeOffset + hier.RootNodeIndex;
+                        slab->MaxDepth = hier.MaxDepth;
+                        slab->MaxGroupsPerInstance = range.GroupCount;
+                    }
+                    patched->MeshRootNodes[slot] = slab->RootNodeIndex;
+                    patched->MaxDepth = std::max(patched->MaxDepth, slab->MaxDepth);
+                    patched->MaxGroupsPerInstance = std::max(patched->MaxGroupsPerInstance, slab->MaxGroupsPerInstance);
+                }
+                if (canPatch)
+                {
+                    patched->SlabPatches.ForEach([&](const MeshGPUKey&, const auto& list)
+                    {
+                        patched->DirtyPatches.insert(patched->DirtyPatches.end(), list.begin(), list.end());
+                    });
+                    geom = std::move(patched);
+                }
+            }
+
+            if (!geom)
+            {
+                geom = std::make_shared<CachedGpuGeometry>();
+                geom->ContentKey = geomKey;
+                geom->MeshRootNodes.resize(uniqueEntries.size(), 0u);
+                {
+                    std::lock_guard lock(SnapshotMutex);
+                    geom->PoolEpoch = NextPoolEpoch++;
+                }
+
+                uint32 totalNodes = 0u, totalClusters = 0u, totalVerts = 0u, totalIndices = 0u;
+                uint32 totalCompDesc = 0u, totalCompWords = 0u;
+                bool anyCompressed = true;
+                std::vector<ClusterLODGpuHierarchy> hierarchies(uniqueEntries.size());
+                std::vector<MeshSlab> builtSlabs(uniqueEntries.size());
+
+                for (size_t slot = 0u; slot < uniqueEntries.size(); ++slot)
+                {
+                    const MeshEntry& e = *uniqueEntries[slot];
+                    const auto& manifest = *e.Manifest;
+                    const auto& range = manifest.Meshes[e.MeshIndex];
                     residentScratch.assign(range.UnitCount, nullptr);
+                    uint32 streamedVerts = 0u, streamedIndices = 0u, streamedMeshlets = 0u;
+                    bool hasStreamed = false;
                     for (uint32 local = 0u; local < range.UnitCount; ++local)
                     {
                         const uint32 absUnit = range.FirstUnit + local;
-                        if (!manifest.Units[absUnit].IsStreamed())
+                        const auto& u = manifest.Units[absUnit];
+                        if (!u.IsStreamed())
                             continue;
-                        const auto pageIt = Pages.find(UnitKey(guid, *model, absUnit));
+                        hasStreamed = true;
+                        streamedVerts += u.VertexCount;
+                        streamedIndices += u.IndexCount;
+                        streamedMeshlets += std::max<uint32>(u.MeshletCount, 1u);
+                        const auto pageIt = Pages.find(UnitKey(e.Guid, *e.Model, absUnit));
                         if (pageIt != Pages.end() && pageIt->second && pageIt->second->Decoded)
                             residentScratch[local] = pageIt->second->Decoded.get();
                     }
 
-                    const uint32 basePageOffset = static_cast<uint32>(snap->PageBindings.size());
-                    ClusterLODGpuHierarchy hier{};
-                    if (!BuildClusterLODGpuHierarchy(manifest, meshIndex, model->GetMeshes()[meshIndex],
+                    const uint32 basePageOffset = static_cast<uint32>(geom->PageBindings.size());
+                    ClusterLODGpuHierarchy& hier = hierarchies[slot];
+                    if (!BuildClusterLODGpuHierarchy(manifest, e.MeshIndex, e.Model->GetMeshes()[e.MeshIndex],
                                                      residentScratch, hier, basePageOffset))
-                        return;
+                        continue;
 
-                    const uint32 nodeOffset = static_cast<uint32>(snap->Nodes.size());
-                    const uint32 clusterOffset = static_cast<uint32>(snap->Clusters.size());
-                    const uint32 vertexOffset = static_cast<uint32>(snap->Vertices.size());
-                    const uint32 indexOffset = static_cast<uint32>(snap->Indices.size());
+                    const bool hasComp = hier.Compressed.Descriptors.size() == hier.Clusters.size() &&
+                        !hier.Compressed.WordStream.empty();
+                    anyCompressed = anyCompressed && hasComp;
 
-                    snap->Nodes.reserve(snap->Nodes.size() + hier.Nodes.size());
-                    for (ClusterLODNodeGPU node : hier.Nodes)
-                    {
-                        if (node.childAndPage[0] != 0u || (node.childAndPage[1] != 0u &&
-                            (node.childAndPage[3] & kClusterLODNodeFlagInstalled) != 0u))
-                            node.childAndPage[0] += nodeOffset;
-                        node.childAndPage[2] += clusterOffset;
-                        snap->Nodes.push_back(node);
-                    }
+                    const uint32 n = static_cast<uint32>(hier.Nodes.size());
+                    const uint32 c = static_cast<uint32>(hier.Clusters.size());
+                    const uint32 v = static_cast<uint32>(hier.Vertices.size());
+                    const uint32 idx = static_cast<uint32>(hier.Indices.size());
+                    const uint32 cd = hasComp ? static_cast<uint32>(hier.Compressed.Descriptors.size()) : 0u;
+                    const uint32 cw = hasComp ? static_cast<uint32>(hier.Compressed.WordStream.size()) : 0u;
 
-                    snap->Clusters.reserve(snap->Clusters.size() + hier.Clusters.size());
-                    for (ClusterLODClusterGPU cg : hier.Clusters)
-                    {
-                        cg.geomRange[0] += vertexOffset;
-                        cg.geomRange[2] += indexOffset;
-                        snap->Clusters.push_back(cg);
-                    }
+                    MeshSlab& slab = builtSlabs[slot];
+                    slab.Incarnation = manifest.Incarnation;
+                    slab.UnitsSignature = computeUnitsSig(e);
+                    slab.NodeOffset = totalNodes;
+                    slab.NodeCapacity = hasStreamed ? std::max<uint32>(n * 4u, n + range.GroupCount * 4u + 32u) : n;
+                    slab.NodeCount = n;
+                    slab.ClusterOffset = totalClusters;
+                    slab.ClusterCapacity = hasStreamed ? std::max<uint32>(c * 4u, c + streamedMeshlets * 2u + 32u) : c;
+                    slab.ClusterCount = c;
+                    slab.VertexOffset = totalVerts;
+                    slab.VertexCapacity = hasStreamed ? std::max<uint32>(v * 4u, v + streamedVerts * 2u + 128u) : v;
+                    slab.VertexCount = v;
+                    slab.IndexOffset = totalIndices;
+                    slab.IndexCapacity = hasStreamed ? std::max<uint32>(idx * 4u, idx + streamedIndices * 2u + 256u) : idx;
+                    slab.CompDescOffset = totalCompDesc;
+                    slab.CompDescCapacity = hasComp ? slab.ClusterCapacity : 0u;
+                    slab.CompWordsOffset = totalCompWords;
+                    slab.CompWordsCapacity = (hasComp && hasStreamed)
+                        ? std::max<uint32>(cw * 4u, cw + streamedVerts * 6u + streamedIndices * 2u + 256u)
+                        : cw;
+                    slab.RootNodeIndex = slab.NodeOffset + hier.RootNodeIndex;
+                    slab.BasePageOffset = basePageOffset;
+                    slab.PageCount = range.UnitCount;
+                    slab.MaxDepth = hier.MaxDepth;
+                    slab.MaxGroupsPerInstance = range.GroupCount;
 
-                    snap->Vertices.insert(snap->Vertices.end(), hier.Vertices.begin(), hier.Vertices.end());
-                    snap->Indices.insert(snap->Indices.end(), hier.Indices.begin(), hier.Indices.end());
+                    totalNodes += slab.NodeCapacity;
+                    totalClusters += slab.ClusterCapacity;
+                    totalVerts += slab.VertexCapacity;
+                    totalIndices += slab.IndexCapacity;
+                    totalCompDesc += slab.CompDescCapacity;
+                    totalCompWords += slab.CompWordsCapacity;
 
                     for (uint32 local = 0u; local < range.UnitCount; ++local)
-                        snap->PageBindings.push_back({guid, range.FirstUnit + local});
-
-                    snap->MaxDepth = std::max(snap->MaxDepth, hier.MaxDepth);
-                    snap->MaxGroupsPerInstance = std::max(snap->MaxGroupsPerInstance, range.GroupCount);
-                    builtRange = &builtMeshes.InsertOrAssign(
-                        cacheKey, CachedMeshRange{nodeOffset + hier.RootNodeIndex, range.GroupCount, basePageOffset});
+                        geom->PageBindings.push_back({e.Guid, range.FirstUnit + local});
                 }
 
-                ClusterLODInstanceGPU inst{};
-                const float* b = transform.Basis.Data();
-                inst.modelMatrix[0] = b[0];
-                inst.modelMatrix[1] = b[1];
-                inst.modelMatrix[2] = b[2];
-                inst.modelMatrix[3] = 0.0f;
-                inst.modelMatrix[4] = b[3];
-                inst.modelMatrix[5] = b[4];
-                inst.modelMatrix[6] = b[5];
-                inst.modelMatrix[7] = 0.0f;
-                inst.modelMatrix[8] = b[6];
-                inst.modelMatrix[9] = b[7];
-                inst.modelMatrix[10] = b[8];
-                inst.modelMatrix[11] = 0.0f;
-                inst.modelMatrix[12] = static_cast<float>(transform.Position.X);
-                inst.modelMatrix[13] = static_cast<float>(transform.Position.Y);
-                inst.modelMatrix[14] = static_cast<float>(transform.Position.Z);
-                inst.modelMatrix[15] = 1.0f;
+                geom->Nodes.resize(totalNodes);
+                geom->Clusters.resize(totalClusters);
+                geom->Vertices.resize(totalVerts);
+                geom->Indices.resize(totalIndices);
+                if (anyCompressed && totalCompDesc > 0u && totalCompWords > 0u)
+                {
+                    geom->Compressed.Descriptors.resize(totalCompDesc);
+                    geom->Compressed.WordStream.resize(totalCompWords);
+                }
 
-                const float scale = static_cast<float>(std::max(ScaleBound(transform), 1.0e-5));
-                inst.boundsScaleFlags[0] = scale;
-                inst.boundsScaleFlags[1] = 0.0f;
-                std::memcpy(&inst.boundsScaleFlags[2], &builtRange->RootNode, sizeof(uint32));
-                inst.boundsScaleFlags[3] = scale;
+                for (size_t slot = 0u; slot < uniqueEntries.size(); ++slot)
+                {
+                    if (!hierarchies[slot].Valid())
+                        continue;
+                    const MeshEntry& e = *uniqueEntries[slot];
+                    const MeshGPUKey key{e.Guid, e.MeshIndex};
+                    const MeshSlab& slab = builtSlabs[slot];
+                    writeHierarchyIntoSlab(*geom, slab, hierarchies[slot], false);
+                    geom->Slabs.InsertOrAssign(key, slab);
+                    geom->MeshRootNodes[slot] = slab.RootNodeIndex;
+                    geom->MaxDepth = std::max(geom->MaxDepth, slab.MaxDepth);
+                    geom->MaxGroupsPerInstance = std::max(geom->MaxGroupsPerInstance, slab.MaxGroupsPerInstance);
+                }
+            }
 
-                snap->Instances.push_back(inst);
-                snap->InstanceWorldPositions.push_back(transform.Position);
-            });
+            std::lock_guard lock(SnapshotMutex);
+            CachedGeometries.InsertOrAssign(world.GetWorldId(), geom);
+        }
 
+        snap->PoolEpoch = geom->PoolEpoch;
+        snap->PoolRevision = geom->PoolRevision;
+        snap->GeometryContentKey = geom->ContentKey;
+        snap->MaxDepth = geom->MaxDepth;
+        snap->MaxGroupsPerInstance = geom->MaxGroupsPerInstance;
+        snap->Nodes = geom->Nodes;
+        snap->Clusters = geom->Clusters;
+        snap->Vertices = geom->Vertices;
+        snap->VertexSkins = geom->VertexSkins;
+        snap->Indices = geom->Indices;
+        snap->Compressed = geom->Compressed;
+        snap->PageBindings = geom->PageBindings;
+        snap->DirtyPatches = geom->DirtyPatches;
         snap->PageCount = static_cast<uint32>(snap->PageBindings.size());
+
+        struct MatKey
+        {
+            std::array<uint8, sizeof(ClusterLODVisMaterialGPU)> Bytes{};
+            bool operator==(const MatKey& other) const noexcept { return Bytes == other.Bytes; }
+        };
+        struct MatKeyLess
+        {
+            bool operator()(const MatKey& a, const MatKey& b) const noexcept { return a.Bytes < b.Bytes; }
+        };
+        FlatMap<MatKey, uint32, MatKeyLess> matDedup;
+        uint64 matKey = 14695981039346656037ull;
+
+        snap->Instances.reserve(entries.size());
+        snap->InstanceWorldPositions.reserve(entries.size());
+        snap->InstanceMaterialIndices.reserve(entries.size());
+
+        for (size_t i = 0u; i < entries.size(); ++i)
+        {
+            const MeshEntry& e = entries[i];
+            uint32 rootNode = geom->MeshRootNodes[entryMeshSlot[i]];
+            if (geom->Nodes.empty() || rootNode >= geom->Nodes.size())
+                continue;
+
+            const Material* mat = Services ? Services->Materials().Registry().Find(e.Renderer.materialAssetGuid.ToGuid()) : nullptr;
+            const ImportedMaterialData* imported = nullptr;
+            if (!mat && e.MeshIndex < e.Model->GetMeshes().size())
+            {
+                const uint32 matIdx = e.Model->GetMeshes()[e.MeshIndex].MaterialIndex;
+                if (matIdx < e.Model->GetMaterials().size())
+                    imported = &e.Model->GetMaterials()[matIdx];
+            }
+            const ClusterLODVisMaterialGPU gpuMat = BuildVisMaterialGPU(mat, imported);
+            MatKey mk{};
+            std::memcpy(mk.Bytes.data(), &gpuMat, sizeof(gpuMat));
+            uint32 matSlot = 0u;
+            if (const uint32* existing = matDedup.Find(mk))
+            {
+                matSlot = *existing;
+            }
+            else
+            {
+                matSlot = static_cast<uint32>(snap->Materials.size());
+                snap->Materials.push_back(gpuMat);
+                matDedup.InsertOrAssign(mk, matSlot);
+                matKey = MixHash64(matKey, mk.Bytes.data(), mk.Bytes.size());
+            }
+
+            const bool isSkinnedMesh =
+                e.Manifest->Meshes[e.MeshIndex].Skinned &&
+                geom->VertexSkins.size() == geom->Vertices.size() &&
+                !geom->VertexSkins.empty();
+            uint32 instFlags = ((gpuMat.TextureIndices[3] >> 8u) & kClusterLODMatFlagTwoSided) != 0u
+                ? kClusterLODInstFlagTwoSided : 0u;
+            if (isSkinnedMesh)
+            {
+                const MeshGPUKey key{e.Guid, e.MeshIndex};
+                if (const MeshSlab* slab = geom->Slabs.Find(key); slab && slab->VertexCount > 0u && slab->ClusterCount > 0u)
+                {
+                    uint32 atlasBoneOffset = 0u;
+                    if (const auto* skel = world.GetComponent<Components::SkeletonRef>(e.Entity);
+                        skel && skel->runtimeId != 0u)
+                    {
+                        if (const auto* rt = SkeletonStore::Instance().GetRuntime(skel->runtimeId))
+                            atlasBoneOffset = rt->AtlasPaletteOffsetBones;
+                    }
+                    const uint32 dstVertexOffset = static_cast<uint32>(snap->Vertices.size());
+                    const uint32 dstClusterOffset = static_cast<uint32>(snap->Clusters.size());
+                    const uint32 dstNodeOffset = static_cast<uint32>(snap->Nodes.size());
+                    snap->Vertices.insert(snap->Vertices.end(),
+                                          geom->Vertices.begin() + slab->VertexOffset,
+                                          geom->Vertices.begin() + slab->VertexOffset + slab->VertexCount);
+                    snap->VertexSkins.resize(snap->Vertices.size());
+                    for (uint32 ci = 0u; ci < slab->ClusterCount; ++ci)
+                    {
+                        ClusterLODClusterGPU cg = geom->Clusters[slab->ClusterOffset + ci];
+                        cg.geomRange[0] = (cg.geomRange[0] - slab->VertexOffset) + dstVertexOffset;
+                        snap->Clusters.push_back(cg);
+                    }
+                    for (uint32 ni = 0u; ni < slab->NodeCount; ++ni)
+                    {
+                        ClusterLODNodeGPU node = geom->Nodes[slab->NodeOffset + ni];
+                        if (node.childAndPage[0] != 0u || (node.childAndPage[1] != 0u &&
+                            (node.childAndPage[3] & kClusterLODNodeFlagInstalled) != 0u))
+                            node.childAndPage[0] = (node.childAndPage[0] - slab->NodeOffset) + dstNodeOffset;
+                        node.childAndPage[2] = (node.childAndPage[2] - slab->ClusterOffset) + dstClusterOffset;
+                        snap->Nodes.push_back(node);
+                    }
+                    rootNode = dstNodeOffset + (slab->RootNodeIndex - slab->NodeOffset);
+                    instFlags |= kClusterLODInstFlagSkinned;
+                    snap->SkinnedDispatches.push_back(ClusterLODSkinDispatchGPU{
+                        slab->VertexOffset, dstVertexOffset, slab->VertexCount, atlasBoneOffset,
+                        dstClusterOffset, slab->ClusterCount, 0u, 0u});
+                }
+            }
+
+            ClusterLODInstanceGPU inst{};
+            const float* b = e.Transform.Basis.Data();
+            inst.modelMatrix[0] = b[0];
+            inst.modelMatrix[1] = b[1];
+            inst.modelMatrix[2] = b[2];
+            inst.modelMatrix[3] = 0.0f;
+            inst.modelMatrix[4] = b[3];
+            inst.modelMatrix[5] = b[4];
+            inst.modelMatrix[6] = b[5];
+            inst.modelMatrix[7] = 0.0f;
+            inst.modelMatrix[8] = b[6];
+            inst.modelMatrix[9] = b[7];
+            inst.modelMatrix[10] = b[8];
+            inst.modelMatrix[11] = 0.0f;
+            inst.modelMatrix[12] = static_cast<float>(e.Transform.Position.X);
+            inst.modelMatrix[13] = static_cast<float>(e.Transform.Position.Y);
+            inst.modelMatrix[14] = static_cast<float>(e.Transform.Position.Z);
+            inst.modelMatrix[15] = 1.0f;
+
+            const float scale = static_cast<float>(std::max(ScaleBound(e.Transform), 1.0e-5));
+            inst.boundsScaleFlags[0] = scale;
+            inst.boundsScaleFlags[1] = static_cast<float>(instFlags);
+            std::memcpy(&inst.boundsScaleFlags[2], &rootNode, sizeof(uint32));
+            inst.boundsScaleFlags[3] = scale;
+
+            snap->Instances.push_back(inst);
+            snap->InstanceWorldPositions.push_back(e.Transform.Position);
+            snap->InstanceMaterialIndices.push_back(matSlot);
+        }
+        if (!snap->SkinnedDispatches.empty())
+        {
+            // Deformed per-instance slices are appended to the snapshot; keep uploads simple & exact.
+            snap->DirtyPatches.clear();
+            snap->GeometryContentKey = MixHash64(snap->GeometryContentKey,
+                                                 snap->SkinnedDispatches.data(),
+                                                 snap->SkinnedDispatches.size() * sizeof(ClusterLODSkinDispatchGPU));
+            if (snap->GeometryContentKey == 0u)
+                snap->GeometryContentKey = 1u;
+        }
+        snap->MaterialContentKey = (matKey == 0u) ? 1u : matKey;
         return snap;
     }
 
     void RefreshGpuSnapshot(ECS::World& world, uint64 epoch)
     {
-        if (!GpuSoftwareRasterEnabled || !RuntimeEnabled)
+        const bool needed = GpuSoftwareRasterEnabled ||
+            Rendering::Passes::GetClusterLodMode() != Rendering::Passes::ClusterLodMode::Off;
+        if (!needed || !RuntimeEnabled)
         {
             std::lock_guard lock(SnapshotMutex);
             CachedSnapshots.Erase(world.GetWorldId());
+            CachedGeometries.Erase(world.GetWorldId());
             return;
         }
         auto snap = BuildGpuSceneSnapshotImpl(world, epoch);
@@ -1418,6 +2012,8 @@ bool ClusterLODFeature::Initialize(RenderServices& services, AssetManager& asset
     metrics.RegisterMonitor("ClusterLOD.PendingReads", Debug::MonitorType::Quantity, "reads");
     metrics.RegisterMonitor("ClusterLOD.ChargedPageWorkBytes", Debug::MonitorType::Memory, "bytes");
     metrics.RegisterMonitor("ClusterLOD.FineOwnedBufferBytes", Debug::MonitorType::Memory, "bytes");
+    metrics.RegisterMonitor("ClusterLOD.GpuGeometryUploads", Debug::MonitorType::Quantity, "uploads");
+    metrics.RegisterMonitor("ClusterLOD.GpuPagePatches", Debug::MonitorType::Quantity, "patches");
     return true;
 }
 
@@ -1516,6 +2112,35 @@ void ClusterLODFeature::Prepare(ECS::World& world)
     // A new split prepares its first cut in the frame it starts.
     state.BeginSplits(splits, epoch);
     state.UpdateSplits(world, epoch);
+    // Apply GPU page request priorities read back from the previous frame.
+    {
+        std::vector<GpuSceneSnapshot::PageBinding> bindings;
+        std::vector<uint32> priorities;
+        {
+            std::lock_guard lock(state.SnapshotMutex);
+            if (const auto* req = state.LastGpuPageRequests.Find(world.GetWorldId()))
+                priorities = *req;
+            if (const auto* snap = state.CachedSnapshots.Find(world.GetWorldId()); snap && *snap)
+                bindings = (*snap)->PageBindings;
+        }
+        const size_t n = std::min(bindings.size(), priorities.size());
+        for (size_t i = 0u; i < n; ++i)
+        {
+            if (priorities[i] == 0u)
+                continue;
+            const auto model = std::dynamic_pointer_cast<ModelAsset>(state.Assets->GetAsset(bindings[i].Model));
+            if (!model || !model->GetClusterLODManifest())
+                continue;
+            const auto& manifest = *model->GetClusterLODManifest();
+            if (bindings[i].Unit >= manifest.Units.size() || !manifest.Units[bindings[i].Unit].IsStreamed())
+                continue;
+            if (auto page = state.TrackPage(bindings[i].Model, *model, bindings[i].Unit); page && !page->Retiring)
+            {
+                page->Wanted = true;
+                page->LastWantedEpoch = epoch;
+            }
+        }
+    }
     state.AdmitPages(epoch);
     state.EndIdleSplits(world, epoch);
     state.UnbindStrayFineRenderers(world, epoch);
@@ -1632,6 +2257,104 @@ std::vector<uint32> ClusterLODFeature::GetRecordedGpuPageRequests(uint64 worldId
     return found ? *found : std::vector<uint32>{};
 }
 
+void ClusterLODFeature::DeclareGpuPageRequestReadback(IDevice& device,
+                                                      RenderGraph::RGFrame& frame,
+                                                      uint64 worldId,
+                                                      RenderGraph::RGBuffer pageReqBuf,
+                                                      uint32 pageCount)
+{
+    if (!pageReqBuf.IsValid() || pageCount == 0u)
+        return;
+    auto& state = *m_State;
+    if (state.ReadbackDevice != &device)
+    {
+        state.ReadbackRing.Destroy(state.ReadbackDevice);
+        state.ReadbackDevice = &device;
+    }
+    if (!state.ReadbackRing.IsInitialized())
+    {
+        BufferDesc rd{};
+        rd.size = kGpuPageReadbackBytes;
+        rd.usage = static_cast<uint32>(BufferUsage::TransferDst);
+        rd.memoryUsage = BufferMemoryUsage::Readback;
+        rd.flags = BufferCreateFlags::PersistentlyMapped;
+        rd.debugName = "ClusterLOD.PageReqReadback";
+        if (!state.ReadbackRing.Init(&device, rd,
+                                     std::max(1u, device.GetFramesInFlight()) +
+                                         RenderGraph::RGReadbackRing<State::PageRequestReadbackTag>::kSlotsPastFramesInFlight))
+            return;
+    }
+    const uint32 clampedCount = std::min(pageCount, kMaxGpuPageReadbackSlots);
+    const BufferHandle slot = state.ReadbackRing.BeginWrite(frame, State::PageRequestReadbackTag{worldId, clampedCount});
+    if (!slot.IsValid())
+        return;
+    const uint64 copyBytes = static_cast<uint64>(clampedCount) * sizeof(uint32);
+    frame.AddPass(
+        "CLOD.PageReqReadback", PassPhase::kDefault,
+        [pageReqBuf](RenderGraph::RGPassBuilder& p)
+        {
+            p.Read(pageReqBuf, RenderGraph::RGBufferRead::CopySrc);
+            p.PreventCulling();
+        },
+        [pageReqBuf, slot, copyBytes](RenderGraph::RGContext& ctx)
+        {
+            if (!ctx.Cmd)
+                return;
+            ctx.Cmd->CopyBuffer(ctx.GetBuffer(pageReqBuf), slot, copyBytes, 0u, 0u);
+        });
+}
+
+void ClusterLODFeature::PollGpuPageRequestReadbacks()
+{
+    auto& state = *m_State;
+    if (!state.ReadbackDevice || !state.ReadbackRing.IsInitialized())
+        return;
+    State::PageRequestReadbackTag tag{};
+    const void* mapped = state.ReadbackRing.MapNewestReady(state.ReadbackDevice, &tag);
+    if (!mapped)
+        return;
+    const auto* words = static_cast<const uint32*>(mapped);
+    if (tag.PageCount > 0u)
+    {
+        std::lock_guard lock(state.SnapshotMutex);
+        state.LastGpuPageRequests.GetOrInsert(tag.WorldId).assign(words, words + tag.PageCount);
+    }
+    state.ReadbackRing.Unmap(state.ReadbackDevice);
+}
+
+void ClusterLODFeature::RecordGpuGeometryUpload() const
+{
+    const uint64 count = m_State->GeometryUploadCount.fetch_add(1u, std::memory_order_relaxed) + 1u;
+    Debug::DebugMetrics::Get().PushSample("ClusterLOD.GpuGeometryUploads", static_cast<float>(count));
+}
+
+uint64 ClusterLODFeature::GetGpuGeometryUploadCount() const
+{
+    return m_State->GeometryUploadCount.load(std::memory_order_relaxed);
+}
+
+void ClusterLODFeature::RecordGpuPagePatch() const
+{
+    const uint64 count = m_State->PagePatchCount.fetch_add(1u, std::memory_order_relaxed) + 1u;
+    Debug::DebugMetrics::Get().PushSample("ClusterLOD.GpuPagePatches", static_cast<float>(count));
+}
+
+uint64 ClusterLODFeature::GetGpuPagePatchCount() const
+{
+    return m_State->PagePatchCount.load(std::memory_order_relaxed);
+}
+
+void ClusterLODFeature::OnFrameSubmittedRG(RenderGraph::RGFrame& frame,
+                                           const IDevice::GpuSyncToken& token)
+{
+    m_State->ReadbackRing.OnFrameSubmitted(frame, token);
+}
+
+void ClusterLODFeature::OnFrameStreamRetiredRG(RenderGraph::RGFrame& frame)
+{
+    m_State->ReadbackRing.OnFrameStreamRetired(frame);
+}
+
 void ClusterLODFeature::SetTriangleBudget(uint64 triangles)
 {
     m_State->TriangleBudget = triangles;
@@ -1640,6 +2363,8 @@ void ClusterLODFeature::SetTriangleBudget(uint64 triangles)
 void ClusterLODFeature::OnDeviceRebuilt(Rendering::IDevice* device)
 {
     auto& state = *m_State;
+    state.ReadbackRing.Destroy(state.ReadbackDevice);
+    state.ReadbackDevice = device;
     state.CutOwner.reset();
     state.PreparedEpoch = 0;
     state.OwnerSelectionEpoch = 0;

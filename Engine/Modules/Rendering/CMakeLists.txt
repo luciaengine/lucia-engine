@@ -981,6 +981,9 @@ if(GLSLC_EXECUTABLE)
                 SOURCE "${SHADER_SOURCE_DIR}/cluster_lod_vis_mesh.${stage}"
                 DEPENDS "${SHADER_SOURCE_DIR}/Includes/cluster_lod_vis_common.glsl"
                         "${SHADER_SOURCE_DIR}/Includes/cluster_lod_hzb.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/cluster_lod_meshlet_decode.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/octahedral_normal.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/bindless_textures.glsl"
                 COMMENT "Compiling ClusterLOD hardware mesh shader: ${stage}")
         endforeach()
     endif()
@@ -1746,6 +1749,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(splat_gen_storm_meadow splat_gen_storm_meadow.comp)
     _ge_add_shaderpkg_compute(splat_mod_storm_meadow splat_mod_storm_meadow.comp)
     _ge_add_shaderpkg_compute(cluster_lod_cull cluster_lod_cull.comp)
+    _ge_add_shaderpkg_compute(cluster_lod_skin cluster_lod_skin.comp)
     _ge_add_shaderpkg_compute(cluster_lod_dag_traverse cluster_lod_dag_traverse.comp)
     _ge_add_shaderpkg_compute(cluster_lod_build_indirect cluster_lod_build_indirect.comp)
     _ge_add_shaderpkg_compute(cluster_lod_raster_sw cluster_lod_raster_sw.comp)

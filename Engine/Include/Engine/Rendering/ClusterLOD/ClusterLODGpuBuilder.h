@@ -6,6 +6,7 @@
 // (ClusterLODClusterGPU / VertexGPU / Indices) for GPU DAG traversal & SW/HW culling.
 
 #include "Assets/ClusterLOD/MeshClusterLODAsset.h"
+#include "Assets/ClusterLOD/MeshletCompression.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h"
 #include "Types/Types.h"
 
@@ -20,7 +21,9 @@ struct ClusterLODGpuHierarchy
     std::vector<ClusterLODNodeGPU> Nodes;
     std::vector<ClusterLODClusterGPU> Clusters;
     std::vector<ClusterLODVertexGPU> Vertices;
+    std::vector<ClusterLODVertexSkinGPU> VertexSkins;
     std::vector<uint32> Indices;
+    CompressedMeshletStream Compressed;
     uint32 RootNodeIndex = 0u;
     uint32 MaxDepth = 0u;
     /// Total per-unit page request slots (local units [0 .. UnitCount) of the manifest submesh).

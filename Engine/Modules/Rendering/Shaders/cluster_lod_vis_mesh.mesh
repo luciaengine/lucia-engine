@@ -3,6 +3,7 @@
 #extension GL_GOOGLE_include_directive : enable
 
 #include "Includes/cluster_lod_vis_common.glsl"
+#include "Includes/cluster_lod_meshlet_decode.glsl"
 
 layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
 layout(triangles, max_vertices = 256, max_primitives = 128) out;
@@ -13,6 +14,8 @@ out gl_MeshPerVertexEXT
 } gl_MeshVerticesEXT[];
 
 layout(location = 0) perprimitiveEXT flat out uint pVisId[];
+layout(location = 1) perprimitiveEXT flat out uint pMatIdx[];
+layout(location = 2) out vec2 vUv[];
 
 layout(set = 0, binding = 0, std140) uniform CullViewBlock
 {
@@ -49,6 +52,16 @@ layout(set = 0, binding = 6, std430) readonly buffer VisibleInBlock
     ClusterLODVisibleClusterGPU visible[];
 };
 
+layout(set = 0, binding = 8, std430) readonly buffer CompressedDescBlock
+{
+    GE_CompressedMeshletDescriptor compDescs[];
+};
+
+layout(set = 0, binding = 9, std430) readonly buffer CompressedWordsBlock
+{
+    uint compWords[];
+};
+
 struct ClusterTaskPayload
 {
     uint clusterSlots[32];
@@ -68,20 +81,49 @@ void main()
     uint triCount = min(cluster.geomRange.w, GE_CLOD_MAX_CLUSTER_TRIANGLES);
 
     SetMeshOutputsEXT(vertCount, triCount);
+    bool useCompressed = ((floatBitsToUint(uView.extraParams.z) & GE_CLOD_VIEW_FLAG_COMPRESSED) != 0u) &&
+        !GE_InstSkinned(inst.boundsScaleFlags.y);
 
     for (uint v = gl_LocalInvocationID.x; v < vertCount; v += gl_WorkGroupSize.x)
     {
-        vec4 worldPos = inst.modelMatrix * vec4(vertices[vertOffset + v].posU.xyz, 1.0);
+        vec3 posObj;
+        vec2 uv;
+        if (useCompressed)
+        {
+            vec3 unusedN;
+            GE_CLOD_DECODE_VERTEX(compWords, compDescs[entry.clusterIndex], v, posObj, unusedN, uv);
+        }
+        else
+        {
+            ClusterLODVertexGPU gv = vertices[vertOffset + v];
+            posObj = gv.posU.xyz;
+            uv = vec2(gv.posU.w, gv.normalV.w);
+        }
+        vec4 worldPos = inst.modelMatrix * vec4(posObj, 1.0);
         gl_MeshVerticesEXT[v].gl_Position = uView.viewProj * worldPos;
+        vUv[v] = uv;
     }
 
+    uint maxV = max(vertCount, 1u) - 1u;
     for (uint tri = gl_LocalInvocationID.x; tri < triCount; tri += gl_WorkGroupSize.x)
     {
-        uint idxBase = cluster.geomRange.z + tri * 3u;
-        uint i0 = min(indices[idxBase + 0u], max(vertCount, 1u) - 1u);
-        uint i1 = min(indices[idxBase + 1u], max(vertCount, 1u) - 1u);
-        uint i2 = min(indices[idxBase + 2u], max(vertCount, 1u) - 1u);
+        uint i0, i1, i2;
+        if (useCompressed)
+        {
+            GE_CLOD_DECODE_TRIANGLE(compWords, compDescs[entry.clusterIndex], tri, i0, i1, i2);
+            i0 = min(i0, maxV);
+            i1 = min(i1, maxV);
+            i2 = min(i2, maxV);
+        }
+        else
+        {
+            uint idxBase = cluster.geomRange.z + tri * 3u;
+            i0 = min(indices[idxBase + 0u], maxV);
+            i1 = min(indices[idxBase + 1u], maxV);
+            i2 = min(indices[idxBase + 2u], maxV);
+        }
         gl_PrimitiveTriangleIndicesEXT[tri] = uvec3(i0, i1, i2);
         pVisId[tri] = GE_PackVisId(outSlot, tri);
+        pMatIdx[tri] = entry.reserved;
     }
 }

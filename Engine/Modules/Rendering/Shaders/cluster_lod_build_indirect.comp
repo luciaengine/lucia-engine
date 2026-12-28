@@ -78,6 +78,7 @@ void main()
         indirect.swDispatch = uvec4(sw, 1u, 1u, 0u);
         indirect.retryDispatch = uvec4((retry + 63u) / 64u, 1u, 1u, 0u);
         indirect.hwCounts = uvec4(hw, sw, retry, 0u);
+        indirect.meshTaskDispatch = uvec4((hw + 31u) / 32u, 1u, 1u, 0u);
     }
 
     uint hwMax = min(hw, uint(hwDraws.length()));

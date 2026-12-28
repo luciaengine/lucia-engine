@@ -3,7 +3,9 @@
 #include "Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Types/FlatMap.h"
 
+#include <array>
 #include <memory>
 #include <string>
 
@@ -28,6 +30,15 @@ class ClusterLODSoftwareRasterNode final : public IRenderPipelineNode
     void RequestPipelinesAhead(const ViewPipelinesAhead& ahead) override;
 
   private:
+    struct WorldPoolState
+    {
+        std::array<std::string, 7> StaticBufferNames{};
+        std::array<uint64, 6> AllocatedBytes{};
+        uint64 LastAppliedPoolEpoch = 0u;
+        uint64 LastAppliedPoolRevision = 0u;
+        uint64 LastAppliedGeomKey = 0u;
+    };
+
     bool EnsureRasterizer(Rendering::IDevice& device);
 
     std::string m_Id;
@@ -40,12 +51,16 @@ class ClusterLODSoftwareRasterNode final : public IRenderPipelineNode
     std::string m_CandidatesOutRef = "ClusterLODCandidates";
     std::string m_VerticesOutRef = "ClusterLODVertices";
     std::string m_IndicesOutRef = "ClusterLODIndices";
+    std::string m_CompressedDescOutRef = "ClusterLODCompressedDesc";
+    std::string m_CompressedWordsOutRef = "ClusterLODCompressedWords";
     std::string m_MaterialsOutRef = "ClusterLODMaterials";
     std::string m_CullStateOutRef = "ClusterLODCullState";
+    std::string m_IndirectArgsOutRef = "ClusterLODIndirectArgs";
     float m_ErrorThresholdPx = 1.5f;
     float m_SwMaxDiameterPx = kClusterLODSoftwareMaxDiameterPx;
 
     Rendering::IDevice* m_Device = nullptr;
+    FlatMap<uint64, std::unique_ptr<WorldPoolState>> m_WorldPoolStates;
     ClusterLODSoftwareRasterizer m_Rasterizer;
     bool m_Attempted = false;
     bool m_Ready = false;

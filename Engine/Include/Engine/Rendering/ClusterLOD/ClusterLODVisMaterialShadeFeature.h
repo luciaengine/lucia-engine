@@ -35,17 +35,40 @@ struct ClusterLODVisShadeInputs
     uint64_t VerticesBytes = 0u;
     Rendering::RenderGraph::RGBuffer IndicesBuffer{};
     uint64_t IndicesBytes = 0u;
+    Rendering::RenderGraph::RGBuffer CompressedDescBuffer{};
+    uint64_t CompressedDescBytes = 0u;
+    Rendering::RenderGraph::RGBuffer CompressedWordsBuffer{};
+    uint64_t CompressedWordsBytes = 0u;
     Rendering::RenderGraph::RGBuffer VisibleBuffer{};
     uint64_t VisibleBytes = 0u;
     Rendering::RenderGraph::RGBuffer VisBuffer{};
     uint64_t VisBufferBytes = 0u;
     Rendering::RenderGraph::RGBuffer MaterialsBuffer{};
     uint64_t MaterialsBytes = 0u;
+    Rendering::RenderGraph::RGBuffer LightIndexBuffer{};
+    uint64_t LightIndexBytes = 0u;
+    Rendering::RenderGraph::RGBuffer ClusterBuffer{};
+    uint64_t ClusterBytes = 0u;
+    Rendering::RenderGraph::RGBuffer ClusterParamsBuffer{};
+    uint64_t ClusterParamsBytes = 0u;
+    Rendering::RenderGraph::RGBuffer LightBuffer{};
+    uint64_t LightBytes = 0u;
+    Rendering::RenderGraph::RGBuffer ViewParamsBuffer{};
+    uint64_t ViewParamsBytes = 0u;
     Rendering::RenderGraph::RGTexture VirtualShadowMask{};
+    Rendering::RenderGraph::RGTexture IblIrradiance{};
+    Rendering::RenderGraph::RGTexture IblPrefilter{};
+    Rendering::RenderGraph::RGTexture IblBrdfLut{};
+    Rendering::RenderGraph::RGTexture DdgiIrradiance{};
     Rendering::DescriptorSetHandle BindlessSet{};
     uint32_t Width = 0u;
     uint32_t Height = 0u;
     uint32_t MaterialCount = 1u;
+    bool UseCompressedVertices = false;
+    bool HasClusteredLights = false;
+    bool HasIblIrradiance = false;
+    bool HasIblSpecular = false;
+    bool HasDdgiIrradiance = false;
     ClusterLODVisShadeParamsGPU Params{};
 };
 #ifdef _MSC_VER
@@ -105,6 +128,8 @@ class ClusterLODVisMaterialShadeFeature : public IRenderFeature
     bool m_BindlessShadeReady = false;
     std::array<ComputeProgram, ProgramCount> m_Programs{};
     Rendering::SamplerHandle m_PointSampler{};
+    Rendering::SamplerHandle m_LinearSampler{};
+    Rendering::TextureHandle m_FallbackCube{};
 };
 
 } // namespace GameEngine::Engine::Renderer

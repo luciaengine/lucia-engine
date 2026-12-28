@@ -48,6 +48,7 @@ void AppendBoundedClusters(const Mesh& unitMesh, float selfError, float parentEr
         Mathematics::Vector3 minB(kFMax, kFMax, kFMax);
         Mathematics::Vector3 maxB(kFLow, kFLow, kFLow);
 
+        const bool copySkin = unitMesh.IsSkinned();
         for (uint32 srcVert : localVertIndices)
         {
             const Vertex& sv = unitMesh.Vertices[srcVert];
@@ -61,6 +62,16 @@ void AppendBoundedClusters(const Mesh& unitMesh, float selfError, float parentEr
             gv.normalV[2] = sv.Normal[2];
             gv.normalV[3] = sv.TexCoords[1];
             out.Vertices.push_back(gv);
+            if (copySkin)
+            {
+                ClusterLODVertexSkinGPU sk{};
+                for (size_t c = 0; c < 4; ++c)
+                {
+                    sk.joints[c] = unitMesh.Joints0[srcVert * 4u + c];
+                    sk.weights[c] = unitMesh.Weights0[srcVert * 4u + c];
+                }
+                out.VertexSkins.push_back(sk);
+            }
 
             minB.x = std::min(minB.x, sv.Position[0]);
             minB.y = std::min(minB.y, sv.Position[1]);
@@ -303,6 +314,55 @@ bool BuildClusterLODGpuHierarchy(const MeshClusterLODManifest& manifest, uint32 
 
     if (outHierarchy.Clusters.empty())
         return false;
+
+    // Encode each cluster into a contiguous CompressedMeshletStream matching outHierarchy.Clusters 1:1.
+    {
+        MeshletGeometry geom{};
+        std::vector<Vertex> flatVerts;
+        flatVerts.reserve(outHierarchy.Vertices.size());
+        geom.Vertices.reserve(outHierarchy.Vertices.size());
+        geom.Triangles.reserve(outHierarchy.Indices.size() / 3u);
+        geom.Ranges.reserve(outHierarchy.Clusters.size());
+
+        for (const ClusterLODClusterGPU& cg : outHierarchy.Clusters)
+        {
+            MeshletGeometry::Range r{};
+            r.FirstVertex = static_cast<uint32>(geom.Vertices.size());
+            r.VertexCount = cg.geomRange[1];
+            r.FirstTriangle = static_cast<uint32>(geom.Triangles.size());
+            r.TriangleCount = cg.geomRange[3];
+
+            for (uint32 v = 0u; v < r.VertexCount; ++v)
+            {
+                const ClusterLODVertexGPU& gv = outHierarchy.Vertices[cg.geomRange[0] + v];
+                Vertex sv{};
+                sv.Position[0] = gv.posU[0];
+                sv.Position[1] = gv.posU[1];
+                sv.Position[2] = gv.posU[2];
+                sv.Normal[0] = gv.normalV[0];
+                sv.Normal[1] = gv.normalV[1];
+                sv.Normal[2] = gv.normalV[2];
+                sv.TexCoords[0] = gv.posU[3];
+                sv.TexCoords[1] = gv.normalV[3];
+                const uint32 idx = static_cast<uint32>(flatVerts.size());
+                flatVerts.push_back(sv);
+                geom.Vertices.push_back(idx);
+            }
+            for (uint32 t = 0u; t < r.TriangleCount; ++t)
+            {
+                const uint32 base = cg.geomRange[2] + t * 3u;
+                const uint32 i0 = outHierarchy.Indices[base + 0u] & 0xFFu;
+                const uint32 i1 = outHierarchy.Indices[base + 1u] & 0xFFu;
+                const uint32 i2 = outHierarchy.Indices[base + 2u] & 0xFFu;
+                geom.Triangles.push_back(i0 | (i1 << 8u) | (i2 << 16u));
+            }
+            geom.Ranges.push_back(r);
+        }
+
+        String encodeErr;
+        if (!EncodeMeshletStream(geom, flatVerts, MeshletCompressionConfig{}, outHierarchy.Compressed, encodeErr))
+            outHierarchy.Compressed = {};
+    }
 
     // 3. Lay out nodes breadth-first with contiguous child slices under a synthetic root node 0.
     // Shared DAG children use `localGroup` indices (`pageInfo.w`), deduplicated on GPU by `visitedNodes`.
