@@ -13,6 +13,8 @@ set(AUDIO_SOURCES
     Source/MiniaudioBackend.cpp
     Source/ProceduralAudioCache.cpp
     Source/ProceduralAudioSynth.cpp
+    Source/VehicleAudioAbi.cpp
+    Source/VehicleAudioSynth.cpp
     Source/PhysicsAudioRouter.cpp
     Source/AcousticScene.cpp
     Source/AcousticPropagation.cpp
@@ -161,4 +163,29 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT GE_MOBILE)
     ge_set_output_tests(AudioDspAndBinauralTests)
     ge_stage_runtime_dependencies(AudioDspAndBinauralTests)
     add_test(NAME AudioDspAndBinauralTests COMMAND AudioDspAndBinauralTests)
+
+    add_executable(VehicleAudioSynthTests
+        Tests/VehicleAudioSynthTests.cpp
+        Source/VehicleAudioSynth.cpp
+        Source/VehicleAudioAbi.cpp
+        Source/AudioDiff.cpp
+    )
+    target_include_directories(VehicleAudioSynthTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/Include
+        ${CMAKE_SOURCE_DIR}/Engine/Include
+    )
+    target_link_libraries(VehicleAudioSynthTests PRIVATE
+        Types
+        Mathematics
+        Logger
+        Memory
+        GTest::gtest
+        GTest::gtest_main
+    )
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(VehicleAudioSynthTests PRIVATE dl)
+    endif()
+    ge_set_output_tests(VehicleAudioSynthTests)
+    ge_stage_runtime_dependencies(VehicleAudioSynthTests)
+    add_test(NAME VehicleAudioSynthTests COMMAND VehicleAudioSynthTests)
 endif()
