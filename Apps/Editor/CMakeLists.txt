@@ -198,6 +198,8 @@ set(EDITOR_SOURCES
     Source/Panels/Scribe/ScribeEditCommand.cpp
     Source/Panels/Scribe/ScribePanel.cpp
     Source/Panels/Scribe/ScribeWorkspace.cpp
+    Source/Panels/UIBuilder/UiBuilderDocument.cpp
+    Source/Panels/UIBuilder/UiBuilderPanel.cpp
     Source/Panels/MonitorsPanel.cpp
     Source/Panels/RenderGraphPanel.cpp
     Source/Panels/CpuProfilerPanel.cpp
@@ -1105,6 +1107,8 @@ set(EDITOR_HEADERS
     Include/Panels/BookmarksPanel.h
     Include/Panels/BuiltInPanelTypes.h
     Include/Panels/UndoHistory/UndoHistoryPanel.h
+    Include/Panels/UIBuilder/UiBuilderDocument.h
+    Include/Panels/UIBuilder/UiBuilderPanel.h
 		Include/Panels/HierarchyPanel.h
 		Include/Editor/Entities/CopiedEntityRuntimeRefs.h
 		Include/Editor/Entities/EntityDuplicate.h

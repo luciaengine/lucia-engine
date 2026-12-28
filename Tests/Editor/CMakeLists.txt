@@ -2280,6 +2280,46 @@ add_test(NAME PerformanceBudgetTests
 		-DTEST_WORKING_DIR=$<TARGET_FILE_DIR:PerformanceBudgetTests>
 		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
 )
+
+add_executable(UiBuilderTests
+	UiBuilderDocumentTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/UIBuilder/UiBuilderDocument.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/UIBuilder/UiBuilderPanel.cpp
+	${CMAKE_SOURCE_DIR}/Tests/EngineShutdownTestEnvironment.cpp
+)
+target_include_directories(UiBuilderTests PRIVATE
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source
+	${CMAKE_SOURCE_DIR}/Engine/Tests
+	${CMAKE_SOURCE_DIR}/Tests
+)
+target_link_libraries(UiBuilderTests PRIVATE
+	Engine
+	EditorSDK
+	GTest::gtest
+	GTest::gtest_main
+)
+set_target_properties(UiBuilderTests PROPERTIES
+	CXX_STANDARD 20
+	CXX_STANDARD_REQUIRED ON
+	VCPKG_APPLOCAL_DEPS OFF
+)
+ge_set_output_tests(UiBuilderTests)
+ge_stage_runtime_dependencies(UiBuilderTests)
+ge_stage_test_asset(UiBuilderTests
+	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/UIBuilder/UiBuilderPanel.uxml"
+	"Assets/UI/panels/UIBuilder/UiBuilderPanel.uxml"
+)
+ge_stage_test_asset(UiBuilderTests
+	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/UIBuilder/UiBuilderPanel.css"
+	"Assets/UI/panels/UIBuilder/UiBuilderPanel.css"
+)
+add_test(NAME UiBuilderTests
+	COMMAND "${CMAKE_COMMAND}"
+		-DTEST_EXE=$<TARGET_FILE:UiBuilderTests>
+		-DTEST_WORKING_DIR=$<TARGET_FILE_DIR:UiBuilderTests>
+		-P "${CMAKE_SOURCE_DIR}/cmake/RunTestExecutable.cmake"
+)
 ge_stage_test_asset(DayCycleEditorTests
 	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/DayCycleWindow.uxml"
 	"Assets/UI/panels/DayCycleWindow.uxml"
