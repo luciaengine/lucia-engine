@@ -6,6 +6,7 @@
 #include "Mathematics/Interpolation.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <vector>
@@ -18,34 +19,42 @@ using namespace ::GameEngine::Rendering;
 namespace
 {
 
-// Hash a wrapped integer lattice cell to a feature point inside the cell. The
-// lattice index is taken modulo the tile period so the pattern wraps seamlessly
-// (the texture is sampled with Repeat at arbitrary world scale).
 struct CellHash
 {
     float OffsetX;
     float OffsetY;
 };
 
-CellHash HashCell(int cx, int cy, int period)
+constexpr size_t kCoarsePeriod = 6;
+constexpr size_t kFinePeriod = 11;
+
+template <size_t Period>
+using CellGrid = std::array<std::array<CellHash, Period>, Period>;
+
+// Each octave repeats the same feature points across the tile. Hash each cell once.
+template <size_t Period>
+CellGrid<Period> BuildCellGrid()
 {
-    // Wrap the cell so the feature-point field is tileable.
-    int wx = ((cx % period) + period) % period;
-    int wy = ((cy % period) + period) % period;
-    const float fx = static_cast<float>(wx);
-    const float fy = static_cast<float>(wy);
-    float a = std::sin(fx * 127.1f + fy * 311.7f) * 43758.5453f;
-    float b = std::sin(fx * 269.5f + fy * 183.3f) * 43758.5453f;
-    return {Math::Fract(a), Math::Fract(b)};
+    CellGrid<Period> cells;
+    for (size_t y = 0; y < Period; ++y)
+    {
+        for (size_t x = 0; x < Period; ++x)
+        {
+            const float fx = static_cast<float>(x);
+            const float fy = static_cast<float>(y);
+            const float a = std::sin(fx * 127.1f + fy * 311.7f) * 43758.5453f;
+            const float b = std::sin(fx * 269.5f + fy * 183.3f) * 43758.5453f;
+            cells[y][x] = {Math::Fract(a), Math::Fract(b)};
+        }
+    }
+    return cells;
 }
 
-// Voronoi "edge" response at a point in lattice space, evaluated tileably over a
-// grid of `period` cells. Caustics are the bright, thin webs where refracted
-// light focuses — the ridge midway between two nearest Worley cells. We return a
-// sharp edge term: ~1 on the ridge, falling to 0 inside the cells. F2 - F1 is the
-// classic Worley edge distance; we shape it into a thin bright filament.
-float VoronoiEdge(float px, float py, int period)
+// The difference between the two shortest distances is zero on a cell edge.
+template <size_t Period>
+float VoronoiEdge(float px, float py, const CellGrid<Period>& cells)
 {
+    constexpr int period = static_cast<int>(Period);
     const int ix = static_cast<int>(std::floor(px));
     const int iy = static_cast<int>(std::floor(py));
     const float fx = px - static_cast<float>(ix);
@@ -55,9 +64,10 @@ float VoronoiEdge(float px, float py, int period)
     float f2 = 1.0e9f;
     for (int oy = -1; oy <= 1; ++oy)
     {
+        const auto& row = cells[(iy + oy + period) % period];
         for (int ox = -1; ox <= 1; ++ox)
         {
-            const CellHash h = HashCell(ix + ox, iy + oy, period);
+            const CellHash h = row[(ix + ox + period) % period];
             const float rx = static_cast<float>(ox) + h.OffsetX - fx;
             const float ry = static_cast<float>(oy) + h.OffsetY - fy;
             const float d = rx * rx + ry * ry;
@@ -83,28 +93,46 @@ float VoronoiEdge(float px, float py, int period)
 
 // Two octaves of the Voronoi edge at different scales/phases, the way real
 // caustics overlap multiple focusing scales. Both octaves wrap (tileable).
-float CausticIntensity(float u, float v)
+float CausticIntensity(float u, float v, const CellGrid<kCoarsePeriod>& coarse, const CellGrid<kFinePeriod>& fine)
 {
-    const int period1 = 6;
-    const int period2 = 11;
-    float a = VoronoiEdge(u * static_cast<float>(period1), v * static_cast<float>(period1), period1);
-    float b = VoronoiEdge(u * static_cast<float>(period2) + 3.0f,
-                          v * static_cast<float>(period2) + 7.0f, period2);
+    const float a = VoronoiEdge(u * kCoarsePeriod, v * kCoarsePeriod, coarse);
+    const float b = VoronoiEdge(u * kFinePeriod + 3.0f, v * kFinePeriod + 7.0f, fine);
     float c = a * 0.7f + b * 0.55f;
     if (c > 1.0f)
         c = 1.0f;
     return c;
 }
 
-// Smooth tileable scalar field whose gradient feeds the distortion normal. A pair
-// of wrapped sinusoids gives a gentle, seam-free undulation independent of the
-// caustic web so the two effects don't visibly correlate.
-float DistortionField(float u, float v)
+// The distortion normal depends on three periodic terms. Sample each column,
+// row and diagonal once, including a one-texel border for central differences.
+template <uint32_t Resolution>
+struct DistortionField
 {
-    const float tau = 6.2831853f;
-    return 0.5f + 0.25f * std::sin(u * tau * 2.0f) * std::cos(v * tau * 3.0f) +
-           0.25f * std::sin((u + v) * tau * 2.0f);
-}
+    std::array<float, Resolution + 2> SineX;
+    std::array<float, Resolution + 2> CosineY;
+    std::array<float, 2 * Resolution + 3> SineXY;
+
+    explicit DistortionField(float texel)
+    {
+        constexpr float tau = 6.2831853f;
+        for (uint32_t i = 0; i < SineX.size(); ++i)
+        {
+            const float axis = (static_cast<float>(i) - 0.5f) * texel;
+            SineX[i] = std::sin(axis * tau * 2.0f);
+            CosineY[i] = std::cos(axis * tau * 3.0f);
+        }
+        for (uint32_t i = 0; i < SineXY.size(); ++i)
+        {
+            const float diagonal = (static_cast<float>(i) - 1.0f) * texel;
+            SineXY[i] = std::sin(diagonal * tau * 2.0f);
+        }
+    }
+
+    float Sample(uint32_t x, uint32_t y) const
+    {
+        return 0.5f + 0.25f * SineX[x] * CosineY[y] + 0.25f * SineXY[x + y];
+    }
+};
 
 // Box-downsample one RGBA8 mip level into the next. Tileable content means a
 // straight 2x2 average is correct (no edge clamp needed for wrap sampling).
@@ -158,6 +186,9 @@ bool OceanCaustics::Initialize(::GameEngine::Rendering::IDevice* device)
     // R,G = distortion normal (xy, [0,1]-encoded). B = caustic intensity. A = 255.
     std::vector<uint8_t> base(static_cast<size_t>(res) * res * 4u);
     const float texel = 1.0f / static_cast<float>(res);
+    const auto coarse = BuildCellGrid<kCoarsePeriod>();
+    const auto fine = BuildCellGrid<kFinePeriod>();
+    const DistortionField<kResolution> distortion(texel);
     for (uint32_t y = 0; y < res; ++y)
     {
         for (uint32_t x = 0; x < res; ++x)
@@ -165,14 +196,11 @@ bool OceanCaustics::Initialize(::GameEngine::Rendering::IDevice* device)
             const float u = (static_cast<float>(x) + 0.5f) * texel;
             const float v = (static_cast<float>(y) + 0.5f) * texel;
 
-            const float caustic = CausticIntensity(u, v);
+            const float caustic = CausticIntensity(u, v, coarse, fine);
 
-            // Central-difference gradient of the smooth distortion field, sampled
-            // with wrap so the encoded normal tiles. Scaled into a gentle slope.
-            const float du =
-                DistortionField(u + texel, v) - DistortionField(u - texel, v);
-            const float dv =
-                DistortionField(u, v + texel) - DistortionField(u, v - texel);
+            // The one-texel border puts the center at (x + 1, y + 1).
+            const float du = distortion.Sample(x + 2, y + 1) - distortion.Sample(x, y + 1);
+            const float dv = distortion.Sample(x + 1, y + 2) - distortion.Sample(x + 1, y);
             const float nx = -du * 4.0f;
             const float ny = -dv * 4.0f;
             const float ex = 0.5f + 0.5f * std::fmax(-1.0f, std::fmin(1.0f, nx));

@@ -251,13 +251,15 @@ bool PtIntersectOceanWater(vec3 ro, vec3 rd, float tMin, float tMax,
     // Bracket the first sign change in either direction, including grazing rays that
     // never meet the mean plane. Concentrate samples near the origin on long rays.
     float lo = start;
+    float hi = start;
     float prev = PtWaterDistance(ro + rd * lo);
     float span = end - start;
     int steps = int(clamp(ceil(span * length(rd.xz) * 4.0), 1.0, 48.0));
+    bool bracketed = false;
     for (int i = 1; i <= steps; ++i)
     {
         float f = float(i) / float(steps);
-        float hi = start + span * (span > 12.0 ? f * f * f : f);
+        hi = start + span * (span > 12.0 ? f * f * f : f);
         float next = PtWaterDistance(ro + rd * hi);
         if (prev == 0.0 || next == 0.0 || (prev < 0.0) != (next < 0.0))
         {
@@ -265,28 +267,34 @@ bool PtIntersectOceanWater(vec3 ro, vec3 rd, float tMin, float tMax,
                 hi = lo;
             else if (next == 0.0)
                 lo = hi;
-            for (int j = 0; j < 20 && hi - lo > 0.0002; ++j)
-            {
-                float mid = 0.5 * (lo + hi);
-                if ((PtWaterDistance(ro + rd * mid) < 0.0) == (prev < 0.0))
-                    lo = mid;
-                else
-                    hi = mid;
-            }
-            outT = (lo + hi) * 0.5;
-            if (outT <= tMin || outT >= tMax)
-                return false;
-            vec2 p = ro.xz + rd.xz * outT;
-            float h = clamp(outT * 0.0002, 0.015, 0.25);
-            vec2 dx = vec2(h, 0.0);
-            outN = normalize(vec3(PtWaterHeight(p - dx) - PtWaterHeight(p + dx), 2.0 * h,
-                                  PtWaterHeight(p - dx.yx) - PtWaterHeight(p + dx.yx)));
-            return true;
+            bracketed = true;
+            break;
         }
         lo = hi;
         prev = next;
     }
-    return false;
+    if (!bracketed)
+        return false;
+
+    // Rays find the first crossing on different steps. Let the lanes rejoin before
+    // the wave samples for refinement and the normal.
+    for (int j = 0; j < 20 && hi - lo > 0.0002; ++j)
+    {
+        float mid = 0.5 * (lo + hi);
+        if ((PtWaterDistance(ro + rd * mid) < 0.0) == (prev < 0.0))
+            lo = mid;
+        else
+            hi = mid;
+    }
+    outT = (lo + hi) * 0.5;
+    if (outT <= tMin || outT >= tMax)
+        return false;
+    vec2 p = ro.xz + rd.xz * outT;
+    float h = clamp(outT * 0.0002, 0.015, 0.25);
+    vec2 dx = vec2(h, 0.0);
+    outN = normalize(vec3(PtWaterHeight(p - dx) - PtWaterHeight(p + dx), 2.0 * h,
+                          PtWaterHeight(p - dx.yx) - PtWaterHeight(p + dx.yx)));
+    return true;
 }
 
 bool PtOccludedByOutdoor(vec3 ro, vec3 rd, float maxDist)

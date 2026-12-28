@@ -11,6 +11,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/ComicOutlineNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/DepthPrepassNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/DepthResolveNode.h"
+#include "Engine/Rendering/Pipeline/Nodes/ForwardShaderSpecialization.h"
 #include "Engine/Rendering/Pipeline/Nodes/ViewParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricFogNode.h"
 #include "Engine/Rendering/Pipeline/Nodes/WorldRenderNode.h"
@@ -25,6 +26,8 @@
 #include "RGPassQuery.h"
 #include "SceneLoadTracker/SceneLoadTracker.h"
 #include "HeldPipelineBuilds.h"
+#include "HeldCompileWorkers.h"
+#include "MaterialCompileTestInputs.h"
 #include "SceneLoadTrackerTestAccess.h"
 #include "ScopedScriptingFreeEngine.h"
 #include "Rendering/Materials/MaterialBuildContext.h"
@@ -296,7 +299,8 @@ struct MeteringDepthFrame
     std::set<std::string> ResourceNames;      // the names of the resources the frame's passes access
 };
 
-MeteringDepthFrame DeclareOneFrame(MeteringDepthFixture& f, RenderPipelineInstance& instance, uint32_t index)
+MeteringDepthFrame DeclareOneFrame(MeteringDepthFixture& f, RenderPipelineInstance& instance, uint32_t index,
+                                   GameEngine::Testing::HeldCompileWorkers* held = nullptr)
 {
     MeteringDepthFrame out;
     FramePools pools(f.Device);
@@ -311,6 +315,8 @@ MeteringDepthFrame DeclareOneFrame(MeteringDepthFixture& f, RenderPipelineInstan
     const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{f.View, color, depth, {}}};
     const std::vector<Rendering::ViewDesc> views(f.Rs->Views().GetViews().begin(), f.Rs->Views().GetViews().end());
     instance.Declare(frame, targets, views);
+    if (held)
+        held->Release(); // The depth resolve can wait for a worker during frame execution.
 
     const RenderGraph::RGGraph& g = frame.Graph();
     std::set<RenderGraph::RGPassId> resolveWriters;
@@ -697,7 +703,8 @@ bool WaitForTheCompileTasks(const MaterialSystem& materials)
     while (std::chrono::steady_clock::now() < deadline)
     {
         const MaterialSystem::PrewarmProgress progress = materials.GetPrewarmProgress();
-        if (progress.completed == progress.submitted)
+        const auto background = materials.GetProjectWarmUpProgress();
+        if (progress.completed == progress.submitted && background.completed == background.submitted)
             return true;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
@@ -973,6 +980,133 @@ TEST(RenderPipelineDeclareTests, SceneViewCompilesNewOceanMaterialsOnAWorker)
     ASSERT_TRUE(builds->SurfaceRegistered);
     EXPECT_TRUE(builds->SurfaceCompileOnWorker);
     EXPECT_TRUE(builds->AlternateFogCompileOnWorker) << "the first fog toggle would hide the water during compilation";
+}
+
+TEST(RenderPipelineDeclareTests, SceneViewPreparesTheSurfaceBeforeOceanCreation)
+{
+    const auto workspace = std::filesystem::temp_directory_path() /
+                           ("ge_create_ocean_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(workspace / "Assets");
+    GameEngine::Testing::ScopedScriptingFreeEngine engine("CreateOceanTest", workspace);
+    ASSERT_TRUE(engine.Up());
+    SceneLoadTracker tracker;
+    MeteringDepthFixture f;
+    f.Purpose = Rendering::ViewPurpose::EditorScene;
+    if (!f.Up(0.0f, false, Components::ExposureMeter::Picture, false, true))
+        GTEST_SKIP() << "No Vulkan device available";
+    auto& ocean = f.Rs->EnsureFeature<GameEngine::Ocean::OceanRenderFeature>();
+    auto& materials = f.Rs->Materials();
+    materials.ReportLoadingWork(tracker);
+    {
+        // Drain the ordinary world pass before measuring work for the absent ocean.
+        RenderPipelineInstance baseline(*f.Rs, f.Registry);
+        baseline.SetBlueprint(f.Blueprint(false, false, true));
+        (void)DeclareOneFrame(f, baseline, 0u);
+        materials.FlushAsyncMaterialCompiles();
+        (void)TickReadyToShow(tracker);
+    }
+    const auto onDemand = materials.GetPrewarmProgress().submitted;
+    const auto background = materials.GetProjectWarmUpProgress().submitted;
+    {
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        instance.SetBlueprint(f.Blueprint(true, false, true));
+        for (uint32_t i = 1; i <= 4u; ++i)
+        {
+            EXPECT_FALSE(DeclareOneFrame(f, instance, i).SurfaceDrawn);
+            EXPECT_TRUE(TickReadyToShow(tracker));
+            EXPECT_TRUE(WaitForTheCompileTasks(materials));
+            EXPECT_TRUE(TickReadyToShow(tracker)) << "the unused ocean held the scene at publish";
+            materials.FlushAsyncMaterialCompiles();
+        }
+    }
+    EXPECT_EQ(materials.GetPrewarmProgress().submitted, onDemand);
+    EXPECT_GE(materials.GetProjectWarmUpProgress().submitted, background + 4u) << "two materials and two grid pipelines";
+    EXPECT_FALSE(ocean.IsInitialized());
+    EXPECT_FALSE(ocean.GetGridVB().IsValid());
+
+    // Ask for the real draw at the first creation, before the graph can warm it.
+    EXPECT_TRUE(ocean.Initialize(f.Device));
+    ocean.SetHasOcean(true);
+    {
+        FramePools pools(f.Device);
+        RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(5u);
+        const auto formats = f.Rs->Views().GetViewWorldColorFormatKey(f.View);
+        EXPECT_EQ(formats.ColorCount, 1u);
+        ForwardShaderSpecialization specialization;
+        auto keywords = f.Rs->GetWorldPassKeywords(f.View).value_or(Rendering::MaterialKeyword::None);
+        for (const bool fog : {false, true})
+        {
+            constexpr auto kFog = Rendering::MaterialKeyword::HeightFog;
+            keywords = fog ? keywords | kFog : keywords & ~kFog;
+            DrawCommand command{};
+            const bool ready = ocean.BuildSurfaceCommandForView(*f.Rs, frame, f.View, f.Device->GetFrameIndex(),
+                                                                keywords, {}, command);
+            EXPECT_TRUE(ready) << "fog " << fog;
+            if (!ready)
+                continue;
+            const auto id = specialization.ResolveWarmPipeline(*f.Rs, f.Rs->Views().FindViewDesc(f.View),
+                                                                command.InternedPipeline, command.Specialization);
+            EXPECT_TRUE(f.Device->TryGetWarmGraphicsPipeline(id, formats).IsValid()) << "fog " << fog;
+        }
+    }
+    f.Down();
+}
+
+TEST(RenderPipelineDeclareTests, CreatingAnOceanBeforeTheBackgroundPublishKeepsTheGameDraw)
+{
+    const auto workspace = std::filesystem::temp_directory_path() /
+                           ("ge_pending_ocean_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    GameEngine::Testing::ScopedScriptingFreeEngine engine("PendingOceanTest", workspace);
+    ASSERT_TRUE(engine.Up());
+    SceneLoadTracker tracker;
+    MeteringDepthFixture f;
+    f.Purpose = Rendering::ViewPurpose::EditorScene;
+    if (!f.Up(0.0f, false, Components::ExposureMeter::Picture, false, true))
+        GTEST_SKIP() << "No Vulkan device available";
+    f.Rs->Materials().ReportLoadingWork(tracker);
+    auto& ocean = f.Rs->EnsureFeature<GameEngine::Ocean::OceanRenderFeature>();
+    {
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        instance.SetBlueprint(f.Blueprint(true, false, true));
+        // Startup can still be building the world's shaders when the user creates the ocean.
+        // The ocean must be queued on the first eligible frame, behind any higher priority work.
+        {
+            GameEngine::Testing::HeldCompileWorkers hold;
+            ASSERT_TRUE(hold.AllHeld());
+            auto& materials = f.Rs->Materials();
+            materials.PrewarmMaterialBaseShader(GameEngine::Testing::StandardDocument("Startup"), {});
+            const auto progress = materials.GetPrewarmProgress();
+            EXPECT_GT(progress.submitted, progress.completed);
+            (void)DeclareOneFrame(f, instance, 0u, &hold);
+            EXPECT_TRUE(IsSurfaceCompileOnWorker(f));
+        }
+        // Keep the worker's result pending until both views have asked for the first real draw.
+        EXPECT_TRUE(WaitForTheCompileTasks(f.Rs->Materials()));
+        EXPECT_TRUE(IsSurfaceCompileOnWorker(f));
+        EXPECT_TRUE(ocean.Initialize(f.Device));
+        ocean.SetHasOcean(true);
+        auto& views = f.Rs->Views();
+        const auto game = views.AllocateView("OceanGame", views.FindViewDesc(f.View)->cameraId);
+        const auto keywords = f.Rs->GetWorldPassKeywords(f.View).value_or(Rendering::MaterialKeyword::None);
+        FramePools pools(f.Device);
+        RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(4u);
+        DrawCommand command{};
+        const auto draw = [&](Rendering::ViewId view)
+        {
+            return ocean.BuildSurfaceCommandForView(*f.Rs, frame, view, f.Device->GetFrameIndex(), keywords, {}, command);
+        };
+        (void)TickReadyToShow(tracker);
+        EXPECT_TRUE(TickReadyToShow(tracker));
+        EXPECT_FALSE(draw(f.View));
+        EXPECT_EQ(views.FindViewDesc(f.View)->participationFrames, 2u);
+        EXPECT_FALSE(TickReadyToShow(tracker)) << "the editor skipped an ocean draw";
+        EXPECT_TRUE(draw(game));
+        f.Rs->Materials().FlushAsyncMaterialCompiles();
+        EXPECT_TRUE(draw(f.View));
+    }
+    f.Down();
 }
 
 // The live game draw registers the surface material with its base compile inline: the frame that

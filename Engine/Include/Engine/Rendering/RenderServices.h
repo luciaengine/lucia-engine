@@ -829,6 +829,13 @@ class RenderServices
 
     // Native hardware ray-traced path tracing lane (PathTracingEffect::Enabled).
     void SchedulePathTracing(Rendering::RenderGraph::RGFrame& frame);
+    // Only the first live Scene view that declares the path tracing node on this
+    // frame may spend the editor's background build budget.
+    void RequestEditorPathTracingWarmup(Rendering::RenderGraph::RGFrame& frame)
+    {
+        m_EditorPathTracingWarmup.Stamp(frame);
+    }
+    PathTracingService* TakeEditorPathTracingWarmup(const Rendering::RenderGraph::RGFrame& frame);
     PathTracingService* GetPathTracingService() const { return m_PathTracing.get(); }
     void ResetPathTracingAccumulation();
 
@@ -2250,7 +2257,9 @@ class RenderServices
     // shared pool; the service object itself (shader meta, interned pipeline,
     // empty maps) survives so a later enable only rebuilds its TLAS.
     std::unique_ptr<RTShadowMaskService> m_RTShadowMask;
+    PathTracingService* EnsurePathTracingService();
     std::unique_ptr<PathTracingService> m_PathTracing;
+    Rendering::RenderGraph::RGFrameStamp m_EditorPathTracingWarmup;
     std::unique_ptr<ScreenSpaceShadowPasses> m_ScreenSpaceShadows;
 
     // Exec→declare under-draw feedback sink (see DepthUnderDraw()).

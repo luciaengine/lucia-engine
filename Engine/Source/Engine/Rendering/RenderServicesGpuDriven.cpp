@@ -565,6 +565,37 @@ void RenderServices::ScheduleRTShadowMask(Rendering::RenderGraph::RGFrame& frame
     m_RTShadowMask->Schedule(frame, m_ShadowCasterChanges.VersionSum());
 }
 
+PathTracingService* RenderServices::EnsurePathTracingService()
+{
+    if (!m_PathTracing)
+    {
+        auto* scene = EnsureSceneAccelerationStructureService();
+        if (!scene)
+            return nullptr;
+        m_PathTracing = std::make_unique<PathTracingService>(scene, m_GpuScene.get(), &GetMeshGPURegistry());
+    }
+    return m_PathTracing.get();
+}
+
+PathTracingService* RenderServices::TakeEditorPathTracingWarmup(const Rendering::RenderGraph::RGFrame& frame)
+{
+    if (!m_EditorPathTracingWarmup.IsFor(frame))
+        return nullptr;
+    m_EditorPathTracingWarmup = {};
+    if (!m_Device || !m_Device->GetCapabilities().supportsRayQuery || !m_Device->BuildsPipelineRequestsOffCallingThread())
+        return nullptr;
+    if (m_DeviceRenderBudget && (!m_DeviceRenderBudget->RayTracingEnabled ||
+                                 !m_DeviceRenderBudget->RayTracingPathTracingAllowed))
+        return nullptr;
+    const auto foreground = Materials().GetPrewarmProgress();
+    if (foreground.submitted != foreground.completed)
+        return nullptr;
+    for (const auto& [worldId, settings] : m_WorldPathTracingSettings)
+        if (settings.Enabled)
+            return nullptr;
+    return EnsurePathTracingService();
+}
+
 void RenderServices::SchedulePathTracing(Rendering::RenderGraph::RGFrame& frame)
 {
     if (!Spine().BindWorldGeometry(frame))
@@ -600,11 +631,8 @@ void RenderServices::SchedulePathTracing(Rendering::RenderGraph::RGFrame& frame)
         return;
     }
 
-    SceneAccelerationStructureService* sceneAS = EnsureSceneAccelerationStructureService();
-    if (!sceneAS)
+    if (!EnsurePathTracingService())
         return;
-    if (!m_PathTracing)
-        m_PathTracing = std::make_unique<PathTracingService>(sceneAS, m_GpuScene.get(), &GetMeshGPURegistry());
     std::vector<Rendering::GPUInstance> extraInstances;
     if (const auto* forests = GetFeature<ForestPlacementFeature>())
     {

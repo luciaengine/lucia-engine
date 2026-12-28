@@ -4,6 +4,7 @@
 
 #include "EngineLogCapture.h"
 #include "HeldAssetImportFixture.h"
+#include "HeldCompileWorkers.h"
 #include "MaterialCompileTestInputs.h"
 
 #include "Engine/Rendering/Material.h"
@@ -14,6 +15,7 @@
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Rendering/Materials/MaterialBuildService.h"
+#include "Rendering/Core/Pipeline/BackgroundPipelineRequest.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/RenderGraph/RGResourcePool.h"
 #include "Rendering/Core/RenderGraph/RGTransientPool.h"
@@ -36,33 +38,11 @@ using namespace GameEngine;
 using namespace GameEngine::Engine::Renderer;
 using namespace GameEngine::Rendering;
 using GameEngine::Testing::HdrTargetFormats;
+using GameEngine::Testing::HeldCompileWorkers;
 using GameEngine::Testing::StandardDocument;
 
 namespace
 {
-
-// Occupies every worker of the engine's pool until Release, so a task submitted meanwhile stays queued.
-class WorkerHold
-{
-  public:
-    WorkerHold()
-    {
-        JobSystem::WorkStealingThreadPool& pool = EngineCore::GetInstance().GetJobSystem();
-        m_Workers = static_cast<int>(pool.GetWorkerCount());
-        for (int worker = 0; worker < m_Workers; ++worker)
-            pool.EnqueueWork([gate = m_Gate] { gate->Hold(); });
-    }
-    ~WorkerHold() { Release(); }
-    WorkerHold(const WorkerHold&) = delete;
-    WorkerHold& operator=(const WorkerHold&) = delete;
-
-    bool AllHeld() const { return m_Gate->WaitForEntered(m_Workers); }
-    void Release() { m_Gate->Release(); }
-
-  private:
-    std::shared_ptr<Testing::ImportGate> m_Gate = std::make_shared<Testing::ImportGate>();
-    int m_Workers = 0;
-};
 
 // The count of jobs queued on each lane of the engine's pool. While every worker is held, a job
 // that the compile gate dispatches stays in the queue of its lane.
@@ -94,7 +74,7 @@ LaneQueues WaitForAnAwaitedJob(const LaneQueues& before)
 
 // Releases `hold` when a held compile task is destroyed unrun (its count of completed tasks moves
 // past `completedBefore`), or after 10 s. Runs on a thread of its own: every pool worker is held.
-void ReleaseAfterTheFirstCancel(const MaterialSystem& materials, WorkerHold& hold, uint64_t completedBefore)
+void ReleaseAfterTheFirstCancel(const MaterialSystem& materials, HeldCompileWorkers& hold, uint64_t completedBefore)
 {
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
     while (materials.GetPrewarmProgress().completed == completedBefore && std::chrono::steady_clock::now() < deadline)
@@ -184,7 +164,7 @@ class CompileLoadReportTest : public Testing::HeldAssetImportFixture
 TEST_F(CompileLoadReportTest, AnOnDemandBaseCompileHoldsTheQueryUnderItsMaterialsName)
 {
     Materials().ReportLoadingWork(m_Tracker);
-    WorkerHold hold;
+    HeldCompileWorkers hold;
     ASSERT_TRUE(hold.AllHeld());
     Materials().PrewarmMaterialBaseShader(StandardDocument("HeldBaseCompile"), {});
 
@@ -202,7 +182,7 @@ TEST_F(CompileLoadReportTest, AnOnDemandBaseCompileHoldsTheQueryUnderItsMaterial
 TEST_F(CompileLoadReportTest, TheProjectWarmUpIsCountedAndNeverHolds)
 {
     Materials().ReportLoadingWork(m_Tracker);
-    WorkerHold hold;
+    HeldCompileWorkers hold;
     ASSERT_TRUE(hold.AllHeld());
     Materials().PrewarmMaterialShaders(StandardDocument("HeldWarmUp"), {}, MaterialKeyword::None);
 
@@ -232,7 +212,7 @@ TEST_F(CompileLoadReportTest, ADrawVariantCompileCountsOnceInShaderVariantUnderI
     formats.DepthFormat = TextureFormat::D32_FLOAT;
     const MaterialKeyword passKeywords =
         MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced | MaterialKeyword::Shadows;
-    WorkerHold hold;
+    HeldCompileWorkers hold;
     ASSERT_TRUE(hold.AllHeld());
     variants.WarmColorVariant(*material, VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor,
                               PrimitiveTopology::TriangleList, passKeywords, FrontFace::CounterClockwise, formats,
@@ -267,7 +247,7 @@ TEST_F(CompileLoadReportTest, ADrawVariantCompileQueuesOnTheNormalLane)
     formats.ColorFormats[0] = TextureFormat::R16G16B16A16_FLOAT;
     formats.DepthFormat = TextureFormat::D32_FLOAT;
     PipelineVariantCache& variants = Materials().Variants();
-    WorkerHold hold;
+    HeldCompileWorkers hold;
     ASSERT_TRUE(hold.AllHeld());
     const LaneQueues before = LaneQueues::Now();
     variants.WarmColorVariant(*material, VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor,
@@ -295,7 +275,7 @@ TEST_F(CompileLoadReportTest, ADevicePipelineBuildQueuesOnTheNormalLane)
     ASSERT_TRUE(material->GetGraphicsPipelineId().IsValid());
     Materials().ReportLoadingWork(m_Tracker);
 
-    WorkerHold hold;
+    HeldCompileWorkers hold;
     ASSERT_TRUE(hold.AllHeld());
     const LaneQueues before = LaneQueues::Now();
     ASSERT_EQ(m_Device->RequestGraphicsPipeline(material->GetGraphicsPipelineId(), HdrTargetFormats()),
@@ -310,6 +290,38 @@ TEST_F(CompileLoadReportTest, ADevicePipelineBuildQueuesOnTheNormalLane)
     EXPECT_TRUE(WaitUntilDone("gpu.pipeline", 1)) << m_Tracker.Describe();
 }
 
+TEST_F(CompileLoadReportTest, ABackgroundPipelineHoldsOnlyWhenADrawNeedsIt)
+{
+    Material* material = Materials().RegisterMaterialFromDocument(GUID::Generate(), StandardDocument("FutureDraw"));
+    ASSERT_NE(material, nullptr);
+    Materials().FlushAsyncMaterialCompiles();
+    const auto pipeline = material->GetGraphicsPipelineId();
+    ASSERT_TRUE(pipeline.IsValid());
+    Materials().ReportLoadingWork(m_Tracker);
+
+    HeldCompileWorkers hold;
+    ASSERT_TRUE(hold.AllHeld());
+    const LaneQueues before = LaneQueues::Now();
+    {
+        const BackgroundPipelineRequest background;
+        ASSERT_EQ(m_Device->RequestGraphicsPipeline(pipeline, HdrTargetFormats()), PipelineBuildState::Pending);
+        EXPECT_FALSE(m_Device->TryGetWarmGraphicsPipeline(pipeline, HdrTargetFormats()).IsValid());
+    }
+    EXPECT_EQ(Row("gpu.pipeline").Background, 1u);
+    EXPECT_EQ(LaneQueues::Now().Background, before.Background + 1);
+    EXPECT_TRUE(m_Tracker.IsReadyToShow()) << m_Tracker.Describe();
+
+    // A real draw finds the same pending pipeline. No second job is needed.
+    EXPECT_FALSE(m_Device->TryGetWarmGraphicsPipeline(pipeline, HdrTargetFormats()).IsValid());
+    EXPECT_EQ(Row("gpu.pipeline").Background, 1u);
+    EXPECT_FALSE(m_Tracker.IsReadyToShow());
+    hold.Release();
+    ASSERT_TRUE(WaitUntilDone("gpu.pipeline", 1)) << m_Tracker.Describe();
+    EXPECT_TRUE(m_Device->TryGetWarmGraphicsPipeline(pipeline, HdrTargetFormats()).IsValid());
+    Row("gpu.pipeline");
+    EXPECT_TRUE(m_Tracker.IsReadyToShow()) << m_Tracker.Describe();
+}
+
 // A frame that asked for a pipeline still building skipped those draws. The build can land before the next
 // frame boundary, and that boundary still holds ready-to-show. One frame that finds the pipeline warm releases it.
 TEST_F(CompileLoadReportTest, ALandedBuildHoldsReadyToShowUntilAFrameFindsItsPipelineWarm)
@@ -321,7 +333,7 @@ TEST_F(CompileLoadReportTest, ALandedBuildHoldsReadyToShowUntilAFrameFindsItsPip
     ASSERT_TRUE(pipeline.IsValid());
     Materials().ReportLoadingWork(m_Tracker);
 
-    WorkerHold hold;
+    HeldCompileWorkers hold;
     ASSERT_TRUE(hold.AllHeld());
     const uint64_t completedBefore = Materials().GetPrewarmProgress().completed;
     ASSERT_EQ(m_Device->RequestGraphicsPipeline(pipeline, HdrTargetFormats()), Rendering::PipelineBuildState::Pending);
@@ -348,7 +360,7 @@ TEST_F(CompileLoadReportTest, AWarmProbeOfABuildingPipelineHoldsReadyToShowAfter
     ASSERT_TRUE(pipeline.IsValid());
     Materials().ReportLoadingWork(m_Tracker);
 
-    WorkerHold hold;
+    HeldCompileWorkers hold;
     ASSERT_TRUE(hold.AllHeld());
     const uint64_t completedBefore = Materials().GetPrewarmProgress().completed;
     ASSERT_EQ(m_Device->RequestGraphicsPipeline(pipeline, HdrTargetFormats()), Rendering::PipelineBuildState::Pending);
@@ -412,7 +424,7 @@ TEST_F(CompileLoadReportTest, APausedViewHoldsReadyToShowWhileItsNodePipelinesBu
     colorDesc.arrayLayers = 1;
     colorDesc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
     colorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget);
-    WorkerHold hold;
+    HeldCompileWorkers hold;
     ASSERT_TRUE(hold.AllHeld());
     frame.BeginFrame(0);
     const RG::RGTexture color = frame.ImportPersistentTexture("PausedReady.Color", colorDesc);
@@ -442,7 +454,7 @@ TEST_F(CompileLoadReportTest, ABlockingDevicePipelineBuildQueuesOnTheAwaitedLane
     formats.ColorCount = 1;
     formats.ColorFormats[0] = TextureFormat::R16G16B16A16_FLOAT;
     formats.DepthFormat = TextureFormat::D32_FLOAT;
-    WorkerHold hold;
+    HeldCompileWorkers hold;
     ASSERT_TRUE(hold.AllHeld());
     const LaneQueues before = LaneQueues::Now();
     PipelineHandle built;
@@ -488,7 +500,7 @@ TEST_F(CompileLoadReportTest, AQuitCancelsTheQueuedCompilesWithoutFailingThem)
     Logger::Log::Info("CompileLoadReportTest: the capture is live");
 
     MaterialSystem& materials = Materials();
-    WorkerHold hold;
+    HeldCompileWorkers hold;
     ASSERT_TRUE(hold.AllHeld());
     const uint64_t completedBefore = materials.GetPrewarmProgress().completed;
     // The gate admits fewer compiles than the pool has workers.

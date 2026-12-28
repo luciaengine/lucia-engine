@@ -32,11 +32,10 @@ public:
 private:
     std::string m_Id;
     std::string m_Json;
-    // A second instance of this node placed AFTER the World node (id contains
-    // "Underwater") only declares the submerged fullscreen overlay — it must run
-    // post-world to read the fully-drawn scene colour. The pre-world instance does
-    // all the setup/sims and records the submersion depth on the feature.
+    // The post-world instance (mode "underwater") draws the surface and underwater overlay.
+    // The pre-world instance sets up the simulation and records submersion depth.
     bool m_UnderwaterMode = false;
+    bool m_RequestedEditorSurface = false;
     // Reused every frame by the post-world instance for the underwater pass.
     OceanUnderwaterPortalData m_PortalData;
     // The post-world instance, which draws the surface, resolves the view depth once right after

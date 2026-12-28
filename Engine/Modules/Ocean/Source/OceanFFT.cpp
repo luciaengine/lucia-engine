@@ -450,7 +450,7 @@ OceanPreparedFFTDispatch OceanFFT::PrepareDispatch(
     const uint32 g8 = (res + 7u) / 8u;
     // A spectrum change runs every cascade once so cascades without energy hold zeros;
     // later frames skip them.
-    const uint32 dispatchedCascades = m_SpectrumDirty ? kOceanFFTCascades : m_CascadesWithEnergy;
+    const uint32 dispatchedCascades = GetActiveCascadeCount();
     dispatch.InitializeSpectrum = m_SpectrumDirty;
     dispatch.DispatchedCascades = dispatchedCascades;
     if (dispatch.InitializeSpectrum)

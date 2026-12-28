@@ -7,6 +7,7 @@
 #include "Ocean/OceanShapeSampleInputs.h"
 #include "Ocean/WaterRippleFeature.h"
 
+#include "Core/Engine.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/ReflectionsProvider.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
@@ -17,6 +18,7 @@
 #include "Logger/Logger.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/Pipeline/BackgroundPipelineRequest.h"
 #include "Rendering/Materials/Shader/ShaderProfileDefines.h"
 
 #include <algorithm>
@@ -168,6 +170,39 @@ bool EditorWavesReady(OceanRenderFeature& feature, Engine::Renderer::Pipeline::V
     if (state == Rendering::PipelineBuildState::Pending)
         d.Services.Views().RequestViewFrame(d.View.id);
     return state == Rendering::PipelineBuildState::Warm;
+}
+
+// Only the reflection slices actually attached to the late pass belong in the surface program.
+Rendering::MaterialKeyword SurfacePassKeywords(Engine::Renderer::Pipeline::ViewDeclare& d,
+                                              Engine::Renderer::RenderServices::WorldPassTargetsRG& targets)
+{
+    auto keywords = d.Services.GetWorldPassKeywords(d.View.id).value_or(Rendering::MaterialKeyword::None) &
+                    ~Rendering::MaterialKeyword::SSSRNormalRoughness;
+    if (!Rendering::IsCompatShaderProfile())
+        keywords = keywords | Engine::Renderer::Pipeline::ReflectionsProvider::ContributeLateForwardPassTargets(
+                                  d, targets);
+    return keywords;
+}
+
+bool RequestEditorSurface(Engine::Renderer::Pipeline::ViewDeclare& d, OceanRenderFeature& feature)
+{
+    auto& rs = d.Services;
+    if (!EngineCore::GetInstance().IsInitialized() || rs.Views().GetViewWorldColorSampleCount(d.View.id) == 0u)
+        return false;
+
+    // The world pass recorded the resolved color format and sample count. Its other outputs
+    // (for example a terrain surface ID) are absent from the ocean pass.
+    auto formats = rs.Views().GetViewWorldColorFormatKey(d.View.id);
+    Engine::Renderer::RenderServices::WorldPassTargetsRG targets{};
+    targets.Depth = d.ViewDepth;
+    const auto keywords = SurfacePassKeywords(d, targets);
+    if (formats.ColorCount < 1u + targets.ExtraColorCount)
+        return false;
+    formats.ColorCount = static_cast<uint8_t>(1u + targets.ExtraColorCount);
+    // Queue behind foreground compiles as soon as the target formats are known.
+    // Waiting for an empty queue can defer registration past the first ocean draw.
+    const Rendering::BackgroundPipelineRequest background;
+    return feature.RequestSurfacePipeline(rs, d.View.id, keywords, formats);
 }
 
 // The reflected-caustics surface bound for this frame. The height-field
@@ -474,7 +509,12 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
     if (!feature.HasOcean())
     {
         if (m_UnderwaterMode)
+        {
             declareLakesPostWorld({});
+            if (!m_RequestedEditorSurface && d.View.purpose == Rendering::ViewPurpose::EditorScene &&
+                !d.View.worldPaused && !feature.IsInitialized() && device->BuildsPipelineRequestsOffCallingThread())
+                m_RequestedEditorSurface = RequestEditorSurface(d, feature);
+        }
         return;
     }
     if (!feature.IsInitialized() && !feature.Initialize(device))
@@ -535,17 +575,10 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
         targets.DepthResolved = d.ViewDepthResolved;
         targets.SkyBackdrop = d.ResolveTexture(Engine::Renderer::Pipeline::Names::Res::SkyBackdrop);
         targets.ResolveFromPipeline = d.ResolveFromPipeline;
-        auto passKeywords = ::GameEngine::Rendering::MaterialKeyword::None;
-        if (auto kw = rs.GetWorldPassKeywords(d.View.id))
-            passKeywords = *kw;
-        passKeywords = passKeywords & ~::GameEngine::Rendering::MaterialKeyword::SSSRNormalRoughness;
+        const auto passKeywords = waterInView ? SurfacePassKeywords(d, targets) : Rendering::MaterialKeyword::None;
 
         Engine::Renderer::DrawCommand surfaceCommand{};
         std::span<const RenderGraph::RGTexture> sampledCascades{};
-        if (waterInView && !::GameEngine::Rendering::IsCompatShaderProfile())
-            passKeywords = passKeywords |
-                           Engine::Renderer::Pipeline::ReflectionsProvider::ContributeLateForwardPassTargets(
-                               d, targets);
         RenderGraph::RGTexture sharedPreSurfaceDepth{};
         if (waterInView &&
             feature.BuildSurfaceCommandForView(rs, d.Frame, d.View.id, frameIndex, passKeywords,

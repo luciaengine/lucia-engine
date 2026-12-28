@@ -98,6 +98,9 @@ public:
     ::GameEngine::Rendering::TextureHandle GetDisplacementTexture() const { return m_Displacement; }
     ::GameEngine::Rendering::SamplerHandle GetSampler() const { return m_Sampler; }
     uint32 GetCascadeCount() const { return kOceanFFTCascades; }
+    // Outside this prefix the displacement is exactly zero. A pending spectrum change
+    // needs every layer until the new spectrum has replaced the previous one.
+    uint32 GetActiveCascadeCount() const { return m_SpectrumDirty ? kOceanFFTCascades : m_CascadesWithEnergy; }
 
     // Import the displacement into the frame's render graph at its resting
     // state (created at ShaderResource; every dispatching frame restores it).

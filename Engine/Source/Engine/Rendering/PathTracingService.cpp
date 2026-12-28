@@ -37,6 +37,8 @@
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/PassPhase.h"
+#include "Rendering/Core/Pipeline/BackgroundPipelineRequest.h"
+#include "Rendering/Core/Pipeline/PipelineCache.h"
 #include "Rendering/Core/TemporalDenoisedUpscaler.h"
 #include "Rendering/Core/TemporalUpscaler.h"
 #include "Rendering/Geometry/VertexAttributeFlags.h"
@@ -795,7 +797,9 @@ void PathTracingService::OnDeviceRebuilt()
     m_RestoreSet0Layout = {};
     m_LinearSampler = {};
     m_PointSampler = {};
-    m_LoadAttempted = false;
+    m_ShaderLoadState = ShaderLoadState::Cold;
+    m_WarmedEditorPipelines = {};
+    m_PendingEditorPipelines = {};
     m_WarnedBindingMismatch = false;
     m_TlasContentValid = false;
     m_BuiltInstanceHash = 0;
@@ -1094,11 +1098,12 @@ void PathTracingService::RebuildMaterialFlags(const MaterialSystem* materials)
         m_MaterialFlags, [](uint32_t flags) { return (flags & ~kTransmissionFlag) != 0u; });
 }
 
-void PathTracingService::LoadShaders()
+void PathTracingService::LoadShaders(bool editorWarmup)
 {
-    if (m_LoadAttempted || !m_Device)
+    if (!m_Device || m_ShaderLoadState == ShaderLoadState::Attempted ||
+        (editorWarmup && m_ShaderLoadState == ShaderLoadState::MissingOnWarmup))
         return;
-    m_LoadAttempted = true;
+    m_ShaderLoadState = ShaderLoadState::Attempted;
 
     auto loadCompute = [this](const char* pkgPath, const char* debugName, Rendering::ComputePipelineId& outPipe,
                               std::unique_ptr<Rendering::ShaderMeta>& outMeta,
@@ -1145,6 +1150,13 @@ void PathTracingService::LoadShaders()
     };
 
     loadCompute("Shaders/path_trace.shaderpkg", "PathTracing.Trace", m_TracePipeline, m_TraceMeta, m_TraceSet0Layout);
+    // Both render paths require this package. If the editor got here before
+    // it was available, save the one live load attempt for actual use.
+    if (editorWarmup && !m_TracePipeline.IsValid())
+    {
+        m_ShaderLoadState = ShaderLoadState::MissingOnWarmup;
+        return;
+    }
     const auto vendor = m_Device->GetCapabilities().vendor;
     const bool denoiseStrips = UseDenoiseStrips(m_Device->GetAPI(), vendor);
     loadCompute("Shaders/path_trace_denoise.shaderpkg", "PathTracing.Denoise", m_DenoisePipeline, m_DenoiseMeta,
@@ -2101,6 +2113,81 @@ bool PathTracingService::EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width,
            alloc(vb.WfRayPoolBuf, vb.WfRayPoolBytes, totalPx * 4u * 16u, storageUsage, "PathTracing.WF.RayPool") &&
            alloc(vb.WfQueuesBuf, vb.WfQueuesBytes, totalPx * 6u * sizeof(uint32_t), storageUsage,
                  "PathTracing.WF.Queues");
+}
+
+void PathTracingService::WarmEditorPipelines(const RenderServices& services, uint64_t worldId,
+                                             const PathTracingOutdoorDesc& outdoor, bool hasHeightFog)
+{
+    // Disabled effects have no extracted settings. Use a local copy of the
+    // defaults without acquiring a TLAS channel or creating view histories.
+    ResolvedPathTracingSettings settings{};
+    settings.Enabled = true;
+    if (const auto* budget = services.GetDeviceRenderBudget())
+        budget->ApplyTo(settings);
+    if (!settings.Enabled || !m_Device || !m_Device->BuildsPipelineRequestsOffCallingThread())
+        return;
+
+    const auto mesh = MeshOnlyForView(outdoor, hasHeightFog, settings.Accumulate);
+    uint32_t lights = 0;
+    for (const auto& light : services.GetWorldLights(worldId))
+        if (light.type != Components::LightType::Ambient && ++lights == 3u)
+            break;
+    // An empty TLAS never qualifies for the opaque shortcut. Otherwise
+    // predict opaque geometry until extraction can classify actual triangles.
+    const bool opaque = m_GpuScene && m_GpuScene->GetLiveInstanceCount() != 0u;
+    const EditorWarmKey key{m_Device->GetPipelineCache().GetInvalidationEpoch(), mesh.Primary, mesh.Bounce,
+                            lights < 3u, opaque, m_NeedsExtendedMaterials, settings.DenoiseIterations};
+    if (m_WarmedEditorPipelines == key)
+        return;
+    LoadShaders(/*editorWarmup=*/true);
+    if (!m_TracePipeline.IsValid())
+        return;
+    // Let the primary, diffuse and glossy kernels compile together. Keep at most
+    // one batch outstanding across panes. Poll through the device build table
+    // so dropped jobs rearm. Real draws request all their keys at once.
+    const Rendering::BackgroundPipelineRequest background;
+    const auto pending = [this](Rendering::ComputePipelineId pipeline) {
+        return pipeline.IsValid() &&
+               m_Device->RequestComputePipeline(pipeline) == Rendering::PipelineBuildState::Pending;
+    };
+    bool waiting = false;
+    for (const auto pipeline : m_PendingEditorPipelines)
+        waiting |= pending(pipeline);
+    if (waiting)
+        return;
+    m_PendingEditorPipelines = {};
+    size_t count = 0;
+    const auto request = [&](Rendering::ComputePipelineId pipeline) {
+        if (count < m_PendingEditorPipelines.size() && pending(pipeline))
+            m_PendingEditorPipelines[count++] = pipeline;
+    };
+    if (CanUseWavefront(settings))
+    {
+        const auto primary = key.Direct ? (opaque ? m_WfDirectOpaquePipeline : m_WfDirectPipeline)
+                                        : (opaque ? m_WfOpaquePipeline : m_WfRayGenPipeline);
+        const auto diffuse = opaque ? m_WfOpaqueDiffusePipeline : m_WfDiffusePipeline;
+        const auto glossy = opaque ? m_WfOpaqueGlossyPipeline : m_WfGlossyPipeline;
+        // With height fog the bounce kernels already cover outdoor geometry.
+        // Warm the outdoor primary too so adding an ocean only changes the key.
+        request(MaterialPipeline(primary, mesh.Bounce));
+        request(MaterialPipeline(diffuse, mesh.Bounce));
+        request(MaterialPipeline(glossy, mesh.Bounce));
+        request(MaterialPipeline(m_WfDeltaPipeline, mesh.Bounce));
+        if (mesh.Primary != mesh.Bounce)
+            request(MaterialPipeline(primary, mesh.Primary));
+        request(m_WfPrepPipeline);
+        request(m_WfResolvePipeline);
+    }
+    request(m_CacheDecayPipeline);
+    request(m_EnvCdfPipeline);
+    if (settings.DenoiseIterations > 0)
+        request(m_DenoisePipeline);
+    request(m_GuidePackPipeline);
+    request(m_RestorePipeline);
+    // Leave the large single-kernel pipeline to its first explicit request.
+    // Shutdown must drain even speculative builds that have entered the driver.
+    if (count == 0)
+        m_WarmedEditorPipelines = key;
 }
 
 void PathTracingService::RequestPipelinesAhead(const ResolvedPathTracingSettings& settings,

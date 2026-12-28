@@ -174,6 +174,8 @@ class MaterialSystem
     // (BaseCompileMode::Async) and its publish has not been applied, or while its
     // compile waits on a cooked program download. Main thread only.
     bool IsBaseCompileInFlight(const GUID& guid) const;
+    // Report a missed draw and return true if a base compile can still supply it. Main thread only.
+    bool ReportSkippedBaseDraw(const GUID& guid);
 
     // --- registration / compile / prewarm ---
     // BaseCompileMode::Async defers a first-registration material's base-shader
@@ -762,6 +764,7 @@ class MaterialSystem
         // (ShaderCompilationCache::IsAwaitingCookedProgram), at this fetch generation.
         bool AwaitingCookedProgram = false;
         uint64_t FetchGeneration = 0;
+        PrewarmOrigin Origin = PrewarmOrigin::OnDemand;
     };
     std::vector<PendingPipelinePublish> m_PendingPipelinePublishes; // guarded by m_PendingPublishMutex
     // Base compiles that waited on a cooked program download, inline or async, with the fetch

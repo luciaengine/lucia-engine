@@ -80,7 +80,9 @@ void ResolveOceanWaves(ViewDeclare& view, Ocean::OceanRenderFeature& ocean, cons
     outdoor.DisplacementSampler = fft.GetSampler();
     if (!outdoor.Displacement.IsValid() || !outdoor.DisplacementSampler.IsValid())
         return;
-    waves.Counts[1] = std::min(params.FFTCascadeCount, fft.GetCascadeCount());
+    // A zero slice count selects analytic waves. Even in still air keep the FFT path
+    // so the combined displacement (including local waves) remains available.
+    waves.Counts[1] = std::max(1u, std::min(params.FFTCascadeCount, fft.GetActiveCascadeCount()));
     waves.Shape = Mathematics::Vector4(params.MaxVerticalDisplacement, params.Weight,
                                        params.MaxHorizontalDisplacement, params.ChoppyScale);
     if (!ocean.IsCombineReadyForFrame(device->GetFrameIndex()))
@@ -168,6 +170,10 @@ void PathTracingNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     PathTracingService* ptService = ahead.Services.GetPathTracingService();
     if (!pt.Enabled || !ptService || !ahead.Services.Views().FindCameraData(ahead.View.cameraId))
         return;
+    // The live editor queues the exact view variants in DeclareViewPass.
+    // A broad request here would also build all unused ray generation variants.
+    if (ahead.View.purpose == Rendering::ViewPurpose::EditorScene && !ahead.View.worldPaused)
+        return;
     ptService->RequestPipelinesAhead(pt, ResolveOutdoor(ahead.Services), UsesHeightFog(ahead.Services, ahead.View));
 }
 
@@ -181,6 +187,13 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
     PathTracingService* ptService = d.Services.GetPathTracingService();
     if (!pt.Enabled || !ptService)
     {
+        if (!pt.Enabled && d.View.purpose == Rendering::ViewPurpose::EditorScene &&
+            d.View.DrawsWorld() && !d.View.worldHidden && d.Services.Views().FindCameraData(d.View.cameraId))
+        {
+            if (auto* warmup = d.Services.TakeEditorPathTracingWarmup(d.Frame))
+                warmup->WarmEditorPipelines(d.Services, d.View.worldId, ResolveOutdoor(d.Services),
+                                            UsesHeightFog(d.Services, d.View));
+        }
         d.PublishTexture(m_OutputKey, source);
         return;
     }
@@ -189,7 +202,7 @@ void PathTracingNode::DeclareForView(ViewDeclare& d)
     const auto outdoorDesc = ResolveOutdoor(d.Services, &d);
     if (!ptService->CanDeclarePass(outdoorDesc))
     {
-        if (d.Services.GetDevice() &&
+        if (d.View.purpose != Rendering::ViewPurpose::EditorScene && d.Services.GetDevice() &&
             d.Services.GetDevice()->BuildsPipelineRequestsOffCallingThread() &&
             d.Services.Views().FindCameraData(d.View.cameraId))
         {
