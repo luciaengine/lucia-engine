@@ -53,7 +53,7 @@ void main()
     bool hasFisheye = (pc.fisheyeEnabled != 0u) && (pc.fisheyeStrength > 1e-4);
     if (pc.enabled == 0u && !hasFisheye)
     {
-        oColor = texture(uSceneColor, vUV);
+        oColor = textureLod(uSceneColor, vUV, 0.0);
         return;
     }
 
@@ -120,6 +120,6 @@ void main()
         return;
     }
 
-    vec3 col = texture(uSceneColor, sampleUv).rgb * circleMask;
+    vec3 col = textureLod(uSceneColor, sampleUv, 0.0).rgb * circleMask;
     oColor = vec4(col, 1.0);
 }

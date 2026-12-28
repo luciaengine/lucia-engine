@@ -804,7 +804,7 @@ RenderGraph::RGTexture HairRenderFeature::DeclareShadePass(
     const auto makeTileBuffer = [&](const char* name, uint64_t bytes)
     {
         return frame.CreateBuffer(name, BufferDesc{
-            .size = bytes,
+            .size = static_cast<size_t>(bytes),
             .usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst),
             .memoryUsage = BufferMemoryUsage::DeviceLocal,
             .debugName = name,

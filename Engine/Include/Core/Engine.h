@@ -106,10 +106,12 @@ namespace Localization
 {
 class LocalizationCatalog;
 }
+#if !defined(GE_MOBILE) && !defined(__EMSCRIPTEN__)
 namespace Platform
 {
 class ControllerFeedback;
 }
+#endif
 } // namespace GameEngine
 
 namespace GameEngine
@@ -597,8 +599,10 @@ class EngineCore
     std::shared_ptr<Localization::LocalizationCatalog> m_LocalizationCatalog;
     std::mutex m_LocalizationMutex;
 
+#if !defined(GE_MOBILE) && !defined(__EMSCRIPTEN__)
     // Desktop controller rumble feedback driven from EngineCore::Update.
     UniquePtr<Platform::ControllerFeedback> m_ControllerFeedback;
+#endif
 
     // ECS primary world (Phase 1 façade target)
     UniquePtr<ECS::World> m_PrimaryWorld;
