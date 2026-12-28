@@ -124,6 +124,69 @@ ge_set_output_tests(BoneSpringTests)
 ge_stage_runtime_dependencies(BoneSpringTests)
 gtest_discover_tests(BoneSpringTests)
 
+add_executable(QuantizedAnimationClipTests
+    QuantizedAnimationClipTests.cpp
+)
+target_compile_features(QuantizedAnimationClipTests PUBLIC cxx_std_20)
+target_link_libraries(QuantizedAnimationClipTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+ge_set_output_tests(QuantizedAnimationClipTests)
+ge_stage_runtime_dependencies(QuantizedAnimationClipTests)
+gtest_discover_tests(QuantizedAnimationClipTests)
+
+add_executable(GpuMorphTargetBufferTests
+    GpuMorphTargetBufferTests.cpp
+)
+target_compile_features(GpuMorphTargetBufferTests PUBLIC cxx_std_20)
+target_link_libraries(GpuMorphTargetBufferTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+ge_set_output_tests(GpuMorphTargetBufferTests)
+ge_stage_runtime_dependencies(GpuMorphTargetBufferTests)
+gtest_discover_tests(GpuMorphTargetBufferTests)
+
+add_executable(InertializationNodeTests
+    InertializationNodeTests.cpp
+)
+target_compile_features(InertializationNodeTests PUBLIC cxx_std_20)
+target_link_libraries(InertializationNodeTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+ge_set_output_tests(InertializationNodeTests)
+ge_stage_runtime_dependencies(InertializationNodeTests)
+gtest_discover_tests(InertializationNodeTests)
+
+add_executable(FullBodyIKNodeTests
+    FullBodyIKNodeTests.cpp
+)
+target_compile_features(FullBodyIKNodeTests PUBLIC cxx_std_20)
+target_link_libraries(FullBodyIKNodeTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+ge_set_output_tests(FullBodyIKNodeTests)
+ge_stage_runtime_dependencies(FullBodyIKNodeTests)
+gtest_discover_tests(FullBodyIKNodeTests)
+
+add_executable(MotionWarpingNodeTests
+    MotionWarpingNodeTests.cpp
+)
+target_compile_features(MotionWarpingNodeTests PUBLIC cxx_std_20)
+target_link_libraries(MotionWarpingNodeTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+ge_set_output_tests(MotionWarpingNodeTests)
+ge_stage_runtime_dependencies(MotionWarpingNodeTests)
+gtest_discover_tests(MotionWarpingNodeTests)
+
+add_executable(RbfPoseDriverTests
+    RbfPoseDriverTests.cpp
+)
+target_compile_features(RbfPoseDriverTests PUBLIC cxx_std_20)
+target_link_libraries(RbfPoseDriverTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+ge_set_output_tests(RbfPoseDriverTests)
+ge_stage_runtime_dependencies(RbfPoseDriverTests)
+gtest_discover_tests(RbfPoseDriverTests)
+
+add_executable(ControlRigTests
+    ControlRigTests.cpp
+)
+target_compile_features(ControlRigTests PUBLIC cxx_std_20)
+target_link_libraries(ControlRigTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+ge_set_output_tests(ControlRigTests)
+ge_stage_runtime_dependencies(ControlRigTests)
+gtest_discover_tests(ControlRigTests)
+
 add_executable(VatCrowdTests
     VatCrowdTests.cpp
 )
