@@ -122,11 +122,11 @@ class DDGIMaterialMapAtlas
     void SetAssetRoot(const std::filesystem::path& assetRoot);
 
     // Called every tick. Re-derives the layer assignment from the material
-    // registry only when its stamp (MaterialSystem::GetRegistryStamp) moved: a
+    // registry only when map availability or its stamp (MaterialSystem::GetRegistryStamp) changed. A
     // texture finishing its stream-in binds a new handle to the slot
     // (Material::SetTexture), which moves the stamp like any other edit. The
     // pending blits are re-armed on every call.
-    void Refresh();
+    void Refresh(bool mapsEnabled = true);
 
     // Bumped whenever the layer assignment changes. Consumers that bake a layer
     // index into their own data (DDGISceneService's uber-material records)
@@ -216,6 +216,7 @@ class DDGIMaterialMapAtlas
     // The registry stamp the current layout was swept at.
     MaterialRegistryStamp m_SweptStamp;
     bool m_HaveSweptStamp = false;
+    bool m_MapsEnabled = true;
     uint64_t m_FrameClock = 0;
     std::vector<RetiredResources> m_Retired;
 };

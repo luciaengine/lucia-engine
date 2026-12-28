@@ -182,8 +182,18 @@ void AONode::DeclareForView(ViewDeclare& d)
 
     auto* contactFeature = d.Services.GetFeature<ContactShadowFeature>();
     const SamplerHandle linearSampler = d.Services.Textures().GetSampler(SamplerPreset::LinearClamp);
-    const bool hasContactShadow = contactFeature && contactFeature->HasReceiver(d.View.worldId) &&
-                                  m_ContactShadowShader.Pipeline.IsValid() && linearSampler.IsValid();
+    bool hasContactShadow = contactFeature && contactFeature->HasReceiver(d.View.worldId) &&
+                            m_ContactShadowShader.Pipeline.IsValid() && linearSampler.IsValid();
+    if (hasContactShadow && d.View.purpose == ViewPurpose::EditorScene)
+    {
+        if (auto* device = d.Services.GetDevice(); device && device->BuildsPipelineRequestsOffCallingThread())
+        {
+            const auto state = device->RequestComputePipeline(m_ContactShadowShader.Pipeline);
+            if (state == PipelineBuildState::Pending)
+                d.Services.Views().RequestViewFrame(d.View.id);
+            hasContactShadow = state == PipelineBuildState::Warm;
+        }
+    }
     const auto& shadowSettings = d.Services.GetWorldShadowSettings(d.View.worldId);
     auto* wdfFeature = d.Services.GetFeature<WorldDistanceFieldFeature>();
     const bool hasDfao = wdfFeature && wdfFeature->HasWorldData(d.View.worldId) &&

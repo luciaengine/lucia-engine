@@ -2263,7 +2263,7 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
                 if ((params.GrassEnabled & Terrain::kTerrainGrassBitEnabled) != 0u &&
                     !m_RenderServices->GetProfile().IsCompat())
                 {
-                    feature->EnsureGrassLawnAtlas(*m_RenderServices);
+                    feature->EnsureGrassLawnAtlas(*m_RenderServices, world.GetJobSystem());
                     params.GrassLawnMap0Bindless = feature->GetGrassLawnMap0Bindless();
                     params.GrassLawnMap1Bindless = feature->GetGrassLawnMap1Bindless();
                 }
@@ -2682,7 +2682,7 @@ void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             if ((params.GrassEnabled & Terrain::kTerrainGrassBitEnabled) != 0u &&
                 !m_RenderServices->GetProfile().IsCompat())
             {
-                feature->EnsureGrassLawnAtlas(*m_RenderServices);
+                feature->EnsureGrassLawnAtlas(*m_RenderServices, world.GetJobSystem());
                 params.GrassLawnMap0Bindless = feature->GetGrassLawnMap0Bindless();
                 params.GrassLawnMap1Bindless = feature->GetGrassLawnMap1Bindless();
             }

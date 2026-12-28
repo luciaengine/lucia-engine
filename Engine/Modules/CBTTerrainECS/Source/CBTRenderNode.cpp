@@ -1,6 +1,7 @@
 #include "CBTTerrainECS/CBTRenderNode.h"
 
 #include "CBTTerrainECS/CBTRenderFeature.h"
+#include "CBTTerrainECS/CBTTerrainMaterial.h"
 
 #include "CBTTerrain/CBTInstance.h"
 #include "CBTTerrain/CBTLayout.h"
@@ -9,7 +10,9 @@
 
 #include "TerrainECS/TerrainRenderFeature.h"
 
+#include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/SurfaceBlendFeature.h"
 #include "Engine/Rendering/Pipeline/ForwardFogKeywords.h"
 #include "Engine/Rendering/Pipeline/ReflectionsProvider.h"
 
@@ -29,6 +32,39 @@ using namespace GameEngine::Engine::Renderer;
 
 namespace
 {
+// A live world pass records the actual view formats, including reflection targets and MSAA.
+// Wait for foreground requests to drain and for the asynchronous base material to publish.
+bool RequestEditorTerrainMaterial(Pipeline::ViewDeclare& d, CBTRenderFeature& feature)
+{
+    auto& rs = d.Services;
+    const auto pending = rs.Materials().GetPrewarmProgress();
+    if (pending.submitted != pending.completed || rs.Views().GetViewWorldColorSampleCount(d.View.id) == 0u)
+        return false;
+    auto keywords = rs.Views().GetViewDeclaredWorldPassKeywords(d.View.id);
+    auto formats = rs.Views().GetViewWorldColorFormatKey(d.View.id);
+    if (!keywords || formats.ColorCount == 0u)
+        return false;
+
+    // The first terrain can enable the world pass's surface id after the existing color targets.
+    const auto* blend = rs.GetFeature<SurfaceBlendFeature>();
+    if (blend && !HasKeyword(*keywords, MaterialKeyword::SurfaceBlendId))
+    {
+        const auto settings =
+            blend->ResolveEffectiveSettings(rs.GetEffectivePostProcessSettings(d.View.id, d.View.worldId));
+        if (settings.IsEffectivelyActive() && settings.AutoBlendPlacedAssetsOnTerrain)
+        {
+            const uint8_t slot = HasKeyword(*keywords, MaterialKeyword::SSSRNormalRoughness) ? 4u : 1u;
+            if (formats.ColorCount > slot)
+                return false;
+            formats.ColorFormats[slot] = TextureFormat::R32_UINT;
+            formats.ColorCount = static_cast<uint8_t>(slot + 1u);
+            *keywords |= MaterialKeyword::SurfaceBlendId;
+        }
+    }
+    feature.RequestColorPipelines(rs, keywords, formats);
+    return !rs.Materials().IsBaseCompileInFlight(CBTTerrainMaterialGuid());
+}
+
 void EmitCbtForwardDraw(Pipeline::ViewDeclare& d, CBTRenderFeature& feature, TerrainCapture& capture)
 {
     auto& rs = d.Services;
@@ -150,13 +186,15 @@ void CBTRenderNode::DeclareForView(Pipeline::ViewDeclare& d)
     if (!TerrainECS::TerrainRenderFeature::PurposeDrawsTerrain(d.View.purpose))
         return;
 
-    // Quiescent by default: EnsureFeature only constructs the (empty) feature; the
-    // ~14 MiB GPU bring-up in EnsureInitialized is deferred until a live Terrain
-    // entity marks the feature active (CBTUpdateSystem, Extraction phase — runs
-    // before this render-graph declaration), so an editor with no CBT terrain pays
-    // nothing.
+    // Only the scene editor anticipates terrain creation. Kernels, buffers and page tables
+    // still wait for a live terrain, and a view that already drew one has a warm material.
     if (!feature.IsActive())
+    {
+        if (d.View.purpose == ViewPurpose::EditorScene && !m_RequestedEditorMaterial &&
+            !feature.IsInitialized() && device->BuildsPipelineRequestsOffCallingThread())
+            m_RequestedEditorMaterial = RequestEditorTerrainMaterial(d, feature);
         return;
+    }
     // A view whose layers miss the terrain's declares nothing of it: no update, draw or shadow.
     auto* terrainRender = rs.GetFeature<TerrainECS::TerrainRenderFeature>();
     if (!terrainRender || !terrainRender->ViewDrawsActiveTerrain(d.View.ActiveRenderLayerMask()))

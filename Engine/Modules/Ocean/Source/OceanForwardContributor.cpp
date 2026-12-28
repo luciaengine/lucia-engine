@@ -45,6 +45,12 @@ bool DynamicWavesActive(OceanRenderFeature& feature)
     return feature.IsDynWavesReady() && feature.IsDynWavesEnabled() && !feature.GetDynWaves().IsQuiescent();
 }
 
+Rendering::MaterialKeyword WithFogToggled(Rendering::MaterialKeyword keywords)
+{
+    constexpr auto kFog = Rendering::MaterialKeyword::HeightFog;
+    return Rendering::HasKeyword(keywords, kFog) ? keywords & ~kFog : keywords | kFog;
+}
+
 } // namespace
 
 OceanForwardContributor::OceanForwardContributor(
@@ -243,6 +249,10 @@ bool OceanForwardContributor::RequestSurfacePipeline(Rendering::ViewId viewId, R
     const Engine::Renderer::Material* material = EnsureMaterial(passKeywords, true);
     if (!material)
         return false;
+    // The first request can arrive before wave simulation has a surface to draw.
+    const auto* view = m_RenderServices.Views().FindViewDesc(viewId);
+    if (view && view->purpose == Rendering::ViewPurpose::EditorScene)
+        EnsureMaterial(WithFogToggled(passKeywords), true);
     const Rendering::GraphicsPipelineId id =
         SurfacePipelineId(*device, *material, passKeywords, m_Feature.IsSurfaceUndersideVisible(viewId));
     if (!id.IsValid())
@@ -255,7 +265,7 @@ bool OceanForwardContributor::RequestSurfacePipeline(Rendering::ViewId viewId, R
         scratch.SetDrawSpecialization(m_Feature.IsLocalFFTReady(), DynamicWavesActive(m_Feature),
                                       m_Feature.HasWaterMaterials());
         warmId = m_ForwardSpecialization.ResolveWarmPipeline(
-            m_RenderServices, m_RenderServices.Views().FindViewDesc(viewId), id, &scratch.DrawSpecialization);
+            m_RenderServices, view, id, &scratch.DrawSpecialization);
     }
     device->RequestGraphicsPipeline(warmId, formats);
     return true;
@@ -268,10 +278,16 @@ bool OceanForwardContributor::RequestBoundSurfacePipeline(Rendering::ViewId view
     const ViewScratch* scratch = m_Scratch.Find(viewId);
     if (!device || !scratch || !scratch->SurfacePipeline.IsValid())
         return false;
-    const auto warmId = m_ForwardSpecialization.ResolveWarmPipeline(
-        m_RenderServices, m_RenderServices.Views().FindViewDesc(viewId), scratch->SurfacePipeline,
-        &scratch->DrawSpecialization);
-    device->RequestGraphicsPipeline(warmId, formats);
+    const auto* view = m_RenderServices.Views().FindViewDesc(viewId);
+    for (const auto id : {scratch->SurfacePipeline, scratch->AlternateFogPipeline})
+    {
+        if (id.IsValid())
+        {
+            const auto warmId = m_ForwardSpecialization.ResolveWarmPipeline(
+                m_RenderServices, view, id, &scratch->DrawSpecialization);
+            device->RequestGraphicsPipeline(warmId, formats);
+        }
+    }
     return true;
 }
 
@@ -290,6 +306,10 @@ bool OceanForwardContributor::BuildForwardCommand(
     const auto* view = m_RenderServices.Views().FindViewDesc(viewId);
     const bool editorScene = view && view->purpose == Rendering::ViewPurpose::EditorScene;
     Engine::Renderer::Material* material = EnsureMaterial(passKeywords, editorScene);
+    // The Scene View fog toggle changes the program. Start its other variant alongside
+    // the visible one so the surface stays drawn through the first toggle.
+    const auto alternate = WithFogToggled(passKeywords);
+    const auto* alternateMaterial = editorScene && material ? EnsureMaterial(alternate, true) : nullptr;
     if (!material || !material->GetGraphicsPipelineId().IsValid())
         return false;
 
@@ -415,6 +435,9 @@ bool OceanForwardContributor::BuildForwardCommand(
     scratch.SurfacePipeline = Rendering::HasKeyword(passKeywords, Rendering::MaterialKeyword::SSSRNormalRoughness)
                                   ? Rendering::GraphicsPipelineId{}
                                   : oceanPipelineId;
+    scratch.AlternateFogPipeline = {};
+    if (scratch.SurfacePipeline.IsValid() && alternateMaterial && alternateMaterial->GetGraphicsPipelineId().IsValid())
+        scratch.AlternateFogPipeline = SurfacePipelineId(*device, *alternateMaterial, alternate, twoSided);
     scratch.Buffers.clear();
     scratch.Buffers.push_back({HashStringId("OceanParamsBuffer"), paramsAlloc.Buffer,
                                paramsAlloc.Offset, static_cast<uint64_t>(sizeof(OceanParamsGPU))});

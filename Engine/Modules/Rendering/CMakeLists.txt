@@ -615,6 +615,19 @@ if(GLSLC_EXECUTABLE)
         endif()
     endforeach()
 
+    # The desktop grass kernels share the terrain atlas and the staged shader tree's include layout.
+    # Compile them with the other raw stages so opening a grass terrain needs no GLSL compiler.
+    set(_ge_grass_shaders "${CMAKE_SOURCE_DIR}/Engine/Modules/TerrainGrass/Shaders")
+    set(_ge_cbt_shaders "${CMAKE_SOURCE_DIR}/Engine/Modules/CBTTerrain/Shaders")
+    foreach(_stage classify plan place wind)
+        set(_kernel "terrain_grass_${_stage}.comp")
+        ge_compile_shader(VULKAN13
+            OUTPUT "${SHADER_OUTPUT_DIR}/${_kernel}.spv"
+            SOURCE "${_ge_grass_shaders}/TerrainGrass/${_kernel}"
+            INCLUDE_DIRS "${_ge_grass_shaders}" "${_ge_cbt_shaders}" "${_ge_cbt_shaders}/CBT"
+            COMMENT "Compiling compute shader: ${_kernel}")
+    endforeach()
+
     # The skinning kernel's GE_COMPAT_PROFILE arm as a desktop Vulkan blob. Nothing ships or loads
     # it: it exists so GPUAnimationComputeTests runs the same arm the web cook translates to WGSL
     # (the constant-bound, masked level loop), which no desktop profile executes. It sits under

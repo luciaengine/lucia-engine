@@ -67,7 +67,7 @@ public:
     static uint32 SanitizeResolution(uint32 resolution);
     // Asks the device for the pipelines that the next RecordDispatch binds. The builds run off the
     // calling thread.
-    void RequestPipelines(::GameEngine::Rendering::IDevice& device) const;
+    ::GameEngine::Rendering::PipelineBuildState RequestPipelines(::GameEngine::Rendering::IDevice& device) const;
     bool IsReady() const { return m_Ready; }
 
     // Per-frame parameters (filled by OceanExtractionSystem). spectrumDirty forces

@@ -114,15 +114,21 @@ void TerrainShadowBake::DeclareForView(Engine::Renderer::RenderServices& rs, RG:
                                        Rendering::ViewId viewId, uint64_t worldId,
                                        const TerrainShadowBakeInputs& inputs)
 {
-    if (m_Frame.Graph != &frame || m_Frame.FrameIndex != frame.FrameIndex())
+    const auto* view = rs.Views().FindViewDesc(viewId);
+    const bool mayDefer = view && view->purpose == Rendering::ViewPurpose::EditorScene;
+    // The maps are shared. A game view following an editor view still needs its bake this frame.
+    if (m_Frame.Graph != &frame || m_Frame.FrameIndex != frame.FrameIndex() ||
+        (m_Frame.PipelinesPending && !mayDefer))
     {
         m_Frame = FrameMap{};
         m_Frame.Graph = &frame;
         m_Frame.FrameIndex = frame.FrameIndex();
-        m_Frame.Present = DeclareFrameMap(rs, frame, worldId, inputs);
+        m_Frame.Present = DeclareFrameMap(rs, frame, worldId, inputs, mayDefer);
         if (!m_Frame.Present)
             Release(rs);
     }
+    if (m_Frame.PipelinesPending)
+        rs.Views().RequestViewFrame(viewId);
     if (m_Frame.Present)
         Publish(rs, frame, viewId, inputs);
 }
@@ -266,7 +272,7 @@ RG::RGTexture TerrainShadowBake::ImportMap(Engine::Renderer::RenderServices& rs,
 }
 
 bool TerrainShadowBake::DeclareFrameMap(Engine::Renderer::RenderServices& rs, RG::RGFrame& frame,
-                                        uint64_t worldId, const TerrainShadowBakeInputs& inputs)
+                                        uint64_t worldId, const TerrainShadowBakeInputs& inputs, bool mayDefer)
 {
     Rendering::IDevice* device = rs.GetDevice();
     const TerrainShadowSource& source = inputs.Source;
@@ -290,6 +296,28 @@ bool TerrainShadowBake::DeclareFrameMap(Engine::Renderer::RenderServices& rs, RG
     const Kernel* kernel = EnsureKernel(*device, paged);
     if (!kernel)
         return false;
+
+    bool useField = true;
+    if (mayDefer && device->BuildsPipelineRequestsOffCallingThread())
+    {
+        // Pages can become resident after the prewarm chose the height-texture kernel.
+        // Request both stages before importing or publishing any maps for this frame.
+        using Rendering::PipelineBuildState;
+        const auto bake = device->RequestComputePipeline(kernel->PipelineId);
+        const auto field = m_FieldLit.RequestPipelineAhead(*device);
+        if (bake != PipelineBuildState::Warm || field == PipelineBuildState::Pending)
+        {
+            m_Frame.PipelinesPending = bake != PipelineBuildState::Failed;
+            // A skipped edit rect is gone next frame. Rebuild all lines on resumption.
+            m_Pending.reset();
+            m_Baked.reset();
+            return false;
+        }
+        // The optional field has a documented unfiltered fallback on shader failure.
+        useField = field == PipelineBuildState::Warm;
+        if (!useField)
+            m_FieldLit.Release(rs);
+    }
 
     bool freshMap = false;
     bool freshGround = false;
@@ -331,7 +359,7 @@ bool TerrainShadowBake::DeclareFrameMap(Engine::Renderer::RenderServices& rs, RG
     m_Frame.Map = map;
     m_Frame.Ground = ground;
     m_Frame.Grid = *grid;
-    m_Frame.FieldLit = m_FieldLit.Declare(rs, frame, map, side, *grid, lines.Count > 0u);
+    m_Frame.FieldLit = useField && m_FieldLit.Declare(rs, frame, map, side, *grid, lines.Count > 0u);
     return true;
 }
 

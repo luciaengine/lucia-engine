@@ -161,7 +161,8 @@ class PathTracingService
         Pipeline::PipelineBufferBindingRG heightFogParams = {},
         Rendering::RenderGraph::RGTexture skyBackdrop = {},
         const PathTracingOutdoorDesc* outdoorDesc = nullptr,
-        Rendering::RenderGraph::RGTexture primaryAlbedo = {});
+        Rendering::RenderGraph::RGTexture primaryAlbedo = {},
+        Rendering::RenderGraph::RGTexture* outCloudDepth = nullptr);
 
   private:
     struct RetiredInstanceBuffer
@@ -203,6 +204,7 @@ class PathTracingService
         Mathematics::Matrix4x4 PrevViewProj{};
         Mathematics::Vector3 PrevCameraPos{};
         bool HasPrevCamera = false;
+        bool HistoryInterrupted = false;
         bool PrevCompactColor = false;
         Rendering::RenderGraph::RGFrameStamp OpaqueColorReplacement;
         uint64_t LastSceneHash = 0;
@@ -280,7 +282,7 @@ class PathTracingService
     ViewBuffers* EnsureViewBuffers(uint32_t viewId, uint32_t width, uint32_t height,
                                    uint32_t denoisePasses, bool& outResized);
     bool EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height, bool useRadianceCache);
-    bool AllWavefrontPipelinesReady() const;
+    bool CanUseWavefront(const ResolvedPathTracingSettings& settings) const;
     Rendering::ComputePipelineId MaterialPipeline(Rendering::ComputePipelineId full, bool meshOnly) const;
 
     SceneAccelerationStructureService* m_SceneAS = nullptr;

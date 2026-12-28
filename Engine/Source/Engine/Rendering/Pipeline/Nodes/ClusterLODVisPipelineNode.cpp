@@ -398,13 +398,28 @@ void ClusterLODVisPipelineNode::DeclareForView(ViewDeclare& d)
                     auto& sbFeature = d.Services.EnsureFeature<SurfaceBlendFeature>();
                     const PostProcessSettings& pp =
                         d.Services.GetEffectivePostProcessSettings(d.View.id, d.View.worldId);
-                    const RenderGraph::RGTexture stamped = sbFeature.DeclareClusterLodIdStampPass(
-                        d.Frame, *device, d.View.worldId, pp, sbId, sceneDepth, out.Depth, out.VisBuffer,
-                        d.RenderWidth, d.RenderHeight);
-                    if (stamped.IsValid())
+                    const auto samples = d.Frame.Graph().ResourceDesc(sbId.Id).SampleCount;
+                    const bool mayDefer = d.View.purpose == ViewPurpose::EditorScene &&
+                                          device->BuildsPipelineRequestsOffCallingThread() && samples == 1u;
+                    const auto state = mayDefer ? sbFeature.RequestPipelinesAhead(*device, samples, true)
+                                                : PipelineBuildState::Warm;
+                    if (state != PipelineBuildState::Warm)
                     {
-                        d.PublishTexture(Names::View::SurfaceBlendId, stamped);
-                        d.PublishTexture(Names::View::SurfaceBlendIdWritten, stamped);
+                        // The composited color can differ from the original IDs.
+                        d.PublishTexture(Names::View::SurfaceBlendIdWritten, {});
+                        if (state == PipelineBuildState::Pending)
+                            d.Services.Views().RequestViewFrame(d.View.id);
+                    }
+                    else
+                    {
+                        const auto stamped = sbFeature.DeclareClusterLodIdStampPass(
+                            d.Frame, *device, d.View.worldId, pp, sbId, sceneDepth, out.Depth, out.VisBuffer,
+                            d.RenderWidth, d.RenderHeight);
+                        if (stamped.IsValid())
+                        {
+                            d.PublishTexture(Names::View::SurfaceBlendId, stamped);
+                            d.PublishTexture(Names::View::SurfaceBlendIdWritten, stamped);
+                        }
                     }
                 }
                 if (comp.CompositeDepth.IsValid() && !m_SceneDepthKey.empty())

@@ -145,6 +145,17 @@ void TerrainGrassRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDecl
     // terrain; covers thumbnail BuildWorldBatchKeysForView).
     grass.EnsureForwardContributor(rs, *terrainFeature);
 
+    // A cold Scene View can draw the terrain while the placement and wind pipelines build.
+    // Wait to publish buffers or advance the placement elision gate until both passes can record.
+    if (d.View.purpose == Rendering::ViewPurpose::EditorScene && device->BuildsPipelineRequestsOffCallingThread())
+    {
+        const auto state = grass.RequestComputePipelines(rs);
+        if (state == Rendering::PipelineBuildState::Pending)
+            rs.Views().RequestViewFrame(viewId);
+        if (state != Rendering::PipelineBuildState::Warm)
+            return;
+    }
+
     // Ensure the placement buffers exist and the view's plan is resolved NOW so the pass can
     // import them and the forward draw can size the instance binding from the plan's capacity; the
     // exec re-ensures idempotently. Decline cleanly if allocation failed.

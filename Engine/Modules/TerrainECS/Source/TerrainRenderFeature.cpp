@@ -7,6 +7,9 @@
 #include "TerrainECS/TerrainColorMap/TerrainColorMap.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
+#include "Engine/Rendering/ViewRegistry.h"
+#include "JobSystem/TaskHandle.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "Rendering/Utils/TextureUploadHelpers.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/BarrierMapping.h"
@@ -626,7 +629,8 @@ void TerrainRenderFeature::RegisterSplatmapBindless(TerrainHandle handle,
     RegisterBindless(m_Splatmaps, handle, rs);
 }
 
-void TerrainRenderFeature::EnsureGrassLawnAtlas(Engine::Renderer::RenderServices& rs)
+void TerrainRenderFeature::EnsureGrassLawnAtlas(Engine::Renderer::RenderServices& rs,
+                                                 JobSystem::WorkStealingThreadPool* pool)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
     if (m_GrassLawnMap0Bindless != 0 && m_GrassLawnMap1Bindless != 0)
@@ -636,8 +640,34 @@ void TerrainRenderFeature::EnsureGrassLawnAtlas(Engine::Renderer::RenderServices
         return;
     if (!m_GrassLawnAttempted)
     {
+        // The worker owns only the pixels. Extraction polls the result and keeps both device
+        // uploads on this thread. Discarding the feature never leaves a callback into it.
+        Terrain::GrassLawnAtlasData atlas;
+        if (m_GrassLawnBake)
+        {
+            if (!m_GrassLawnBake->IsDone())
+                return;
+            std::shared_ptr<Terrain::GrassLawnAtlasData> result;
+            const bool baked = m_GrassLawnBake->TryGetResult(result);
+            m_GrassLawnBake.reset();
+            if (!baked)
+                return; // A canceled bake can be requested again on the next extraction.
+            atlas = std::move(*result);
+        }
+        else if (pool && !pool->IsInlineMode() &&
+                 std::ranges::any_of(rs.Views().GetViews(), [](const Rendering::ViewDesc& view)
+                 { return view.purpose == Rendering::ViewPurpose::EditorScene; }))
+        {
+            auto task = pool->Submit(
+                [] { return std::make_shared<Terrain::GrassLawnAtlasData>(Terrain::BakeGrassLawnAtlas()); },
+                JobSystem::JobPriority::Background);
+            if (task.IsValid())
+                m_GrassLawnBake = std::make_unique<JobSystem::TaskHandle>(std::move(task));
+            return; // A pool shutting down can refuse submission. Keep the request retryable.
+        }
+        else
+            atlas = Terrain::BakeGrassLawnAtlas();
         m_GrassLawnAttempted = true;
-        const Terrain::GrassLawnAtlasData atlas = Terrain::BakeGrassLawnAtlas();
         if (!atlas.IsValid())
             return;
 
@@ -676,10 +706,16 @@ void TerrainRenderFeature::EnsureGrassLawnAtlas(Engine::Renderer::RenderServices
         m_GrassLawnMap0 = map0;
         m_GrassLawnMap1 = map1;
     }
-    if (m_GrassLawnMap0.IsValid() && m_GrassLawnMap0Bindless == 0)
-        m_GrassLawnMap0Bindless = textures.GetBindlessIndex(m_GrassLawnMap0);
-    if (m_GrassLawnMap1.IsValid() && m_GrassLawnMap1Bindless == 0)
-        m_GrassLawnMap1Bindless = textures.GetBindlessIndex(m_GrassLawnMap1);
+    if (m_GrassLawnMap0.IsValid() && m_GrassLawnMap1.IsValid())
+    {
+        const uint32 map0 = textures.GetBindlessIndex(m_GrassLawnMap0);
+        const uint32 map1 = textures.GetBindlessIndex(m_GrassLawnMap1);
+        if (map0 != 0u && map1 != 0u)
+        {
+            m_GrassLawnMap0Bindless = map0;
+            m_GrassLawnMap1Bindless = map1;
+        }
+    }
 }
 
 uint32 TerrainRenderFeature::GetGrassLawnMap0Bindless() const

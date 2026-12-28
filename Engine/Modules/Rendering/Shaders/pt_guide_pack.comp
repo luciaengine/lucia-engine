@@ -25,7 +25,7 @@ layout(set = 0, binding = 6, r16f) uniform GE_WRITEONLY image2D oSpecHitDist;
 
 layout(std140, set = 0, binding = 7) uniform PtGuidePackParams
 {
-    uvec4 uDims; // x = traceW, y = traceH, z = bit0 hasMotionTex | bit1 hasMirrorPsr, w = auto exposure
+    uvec4 uDims; // x = traceW, y = traceH, z = bit0 hasMotionTex | bit1 hasMirrorPsr | bit2 primary depth only, w = auto exposure
     mat4 uInvProj;
     mat4 uInvView;
     mat4 uViewProj;
@@ -64,8 +64,6 @@ void main()
 
     uint idx = uint(px.y) * uDims.x + uint(px.x);
     vec4 g0 = ge_ptGuide[idx].Surface; // xyz = world normal, w = Euclidean ray hit distance (<= 0 sky)
-    vec4 g1 = PtMaterialLobe(ge_ptGuide[idx].Material, 0u); // rgb = diffuse albedo, w = packedHitMeta (<0 glass else bounce1Dist)
-    vec4 g2 = PtMaterialLobe(ge_ptGuide[idx].Material, 1u); // rgb = specular albedo, w = roughness
 
     vec2 dimsF = vec2(max(uDims.xy, uvec2(1u)));
     vec2 uv = (vec2(px) + 0.5) / dimsF;
@@ -84,6 +82,15 @@ void main()
         if (abs(clipCur.w) > 1e-6)
             depthNdc = clamp(clipCur.z / clipCur.w, 0.0, 1.0);
     }
+
+    if ((uDims.z & 4u) != 0u)
+    {
+        imageStore(oDepth, px, vec4(depthNdc, 0.0, 0.0, 0.0));
+        return;
+    }
+
+    vec4 g1 = PtMaterialLobe(ge_ptGuide[idx].Material, 0u); // rgb = diffuse albedo, w = packedHitMeta (<0 glass else bounce1Dist)
+    vec4 g2 = PtMaterialLobe(ge_ptGuide[idx].Material, 1u); // rgb = specular albedo, w = roughness
 
     // Unwritten motion texels hold (100, 100, 0, 0). As in ComputePrevUv,
     // reproject the traced surface unless a mover supplied a valid vector.

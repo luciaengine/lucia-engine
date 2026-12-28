@@ -2,6 +2,7 @@
 
 #include "Engine/Rendering/Pipeline/Nodes/VolumetricCloudsVolumeNode.h"
 
+#include "Core/Engine.h"
 #include "Engine/Rendering/FogSunLightingResolver.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/PostProcessSettings.h"
@@ -9,6 +10,7 @@
 #include "Engine/Rendering/TailfinCloudNoise.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Engine/Rendering/VolumetricCloudsParamsUBO.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "Logger/Logger.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/CommandList.h"
@@ -18,6 +20,7 @@
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "Rendering/Utils/TextureUploadHelpers.h"
 
+#include <array>
 #include <cmath>
 #include <nlohmann/json.hpp>
 
@@ -253,54 +256,37 @@ bool VolumetricCloudsVolumeNode::EnsureStaticTextures(IDevice& device)
 
     m_StaticDevice = &device;
 
-    auto createAndUpload3D = [&](uint32_t dim, const std::vector<uint8_t>& bytes, const char* name) -> TextureHandle
+    auto prepare = [&](TextureHandle& tex, uint32_t side, uint32_t depth,
+                       const std::vector<uint8_t>& bytes, const char* name)
     {
         TextureDesc td{};
-        td.width = dim;
-        td.height = dim;
-        td.depth = dim;
+        td.width = side;
+        td.height = side;
+        td.depth = depth;
         td.mipLevels = 1u;
         td.arrayLayers = 1u;
         td.sampleCount = 1u;
         td.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
         td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
         td.debugName = name;
-        const TextureHandle tex = device.CreateTexture(td);
-        if (!tex.IsValid())
-            return {};
-        UploadTexture3D(&device, tex, bytes.data(), dim, dim, dim, dim * 4u, 0u, name);
-        return tex;
+        tex = device.CreateTexture(td);
+        return TextureUploadEntry{tex, bytes.data(), side, side, depth, side * 4u, 0u};
     };
 
-    auto createAndUpload2D = [&](uint32_t w, uint32_t h, const std::vector<uint8_t>& bytes,
-                                 const char* name) -> TextureHandle
+    const std::array uploads{
+        prepare(m_ShapeNoiseTex, kTailfinShapeNoiseSize, kTailfinShapeNoiseSize,
+                GetTailfinShapeNoise3D(), "Tailfin.ShapeNoise3D"),
+        prepare(m_DetailNoiseTex, kTailfinDetailNoiseSize, kTailfinDetailNoiseSize,
+                GetTailfinDetailNoise3D(), "Tailfin.DetailNoise3D"),
+        prepare(m_WeatherMapTex, kTailfinWeatherMapSize, 1u, GetTailfinWeatherMap2D(), "Tailfin.WeatherMap"),
+        prepare(m_BlueNoiseTex, kTailfinBlueNoiseSize, 1u, GetTailfinBlueNoise2D(), "Tailfin.BlueNoise")};
+    if (!UploadTexturesBatched(&device, uploads.data(), uploads.size(), "Tailfin.CloudNoise"))
     {
-        TextureDesc td{};
-        td.width = w;
-        td.height = h;
-        td.depth = 1u;
-        td.mipLevels = 1u;
-        td.arrayLayers = 1u;
-        td.sampleCount = 1u;
-        td.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
-        td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
-        td.debugName = name;
-        const TextureHandle tex = device.CreateTexture(td);
-        if (!tex.IsValid())
-            return {};
-        UploadTexture2D(&device, tex, bytes.data(), w, h, w * 4u, name);
-        return tex;
-    };
-
-    m_ShapeNoiseTex = createAndUpload3D(kTailfinShapeNoiseSize, GetTailfinShapeNoise3D(), "Tailfin.ShapeNoise3D");
-    m_DetailNoiseTex = createAndUpload3D(kTailfinDetailNoiseSize, GetTailfinDetailNoise3D(), "Tailfin.DetailNoise3D");
-    m_WeatherMapTex = createAndUpload2D(kTailfinWeatherMapSize, kTailfinWeatherMapSize,
-                                        GetTailfinWeatherMap2D(), "Tailfin.WeatherMap");
-    m_BlueNoiseTex = createAndUpload2D(kTailfinBlueNoiseSize, kTailfinBlueNoiseSize,
-                                       GetTailfinBlueNoise2D(), "Tailfin.BlueNoise");
-
-    return m_ShapeNoiseTex.IsValid() && m_DetailNoiseTex.IsValid() && m_WeatherMapTex.IsValid() &&
-           m_BlueNoiseTex.IsValid();
+        Logger::Log::Warning("VolumetricCloudsVolumeNode: failed to create or upload cloud noise textures");
+        ReleaseStaticTextures();
+        return false;
+    }
+    return true;
 }
 
 void VolumetricCloudsVolumeNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
@@ -324,7 +310,36 @@ void VolumetricCloudsVolumeNode::DeclareForView(ViewDeclare& d)
         return;
 
     const PipelineBufferBindingRG cloudParams = d.ResolveBuffer(m_CloudParamsRef);
-    if (!cloudParams.IsValid() || !EnsurePipelines(*device) || !EnsureStaticTextures(*device))
+    if (!cloudParams.IsValid() || !EnsurePipelines(*device))
+        return;
+
+    // A cold editor view must not mark the cascades clean before every bake can run.
+    // Request all three together, before allocating the volume or updating dirty state.
+    if (d.View.purpose == ViewPurpose::EditorScene && device->BuildsPipelineRequestsOffCallingThread())
+    {
+        const auto field = device->RequestComputePipeline(m_FieldBakePipelineId);
+        const auto light = device->RequestComputePipeline(m_LightBakePipelineId);
+        const auto diffuse = device->RequestComputePipeline(m_DiffuseBakePipelineId);
+        // Start the CPU volumes alongside the pipelines only for an active, cold editor view.
+        bool noiseReady = true;
+        if (m_StaticDevice != device || !m_ShapeNoiseTex.IsValid())
+        {
+            auto* pool = EngineCore::GetInstance().FindJobSystem();
+            if (pool && !pool->IsInlineMode())
+            {
+                static TailfinCloudNoisePreparation s_Noise;
+                noiseReady = s_Noise.IsReadyOrRequest(*pool);
+            }
+        }
+        if (!noiseReady || field == PipelineBuildState::Pending || light == PipelineBuildState::Pending ||
+            diffuse == PipelineBuildState::Pending)
+            rs.Views().RequestViewFrame(d.View.id);
+        if (!noiseReady || field != PipelineBuildState::Warm || light != PipelineBuildState::Warm ||
+            diffuse != PipelineBuildState::Warm)
+            return;
+    }
+
+    if (!EnsureStaticTextures(*device))
         return;
 
     const RenderGraph::RGTexture shapeNoise = d.Frame.ImportExternalTexture(

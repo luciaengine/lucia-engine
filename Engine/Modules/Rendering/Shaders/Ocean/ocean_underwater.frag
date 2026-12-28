@@ -56,7 +56,7 @@ layout(std140, set = 0, binding = 2) uniform OceanUnderwaterParams
     vec4 uSunDirection;  // xyz = toward the sun (world)
     vec4 uSunColor;      // rgb = light colour * intensity
     vec4 uFFTParams;     // x = legacy waveMode, y = fftCascadeCount, z = shapeWeight, w = maxVertical
-    vec4 uLocalFFT;      // x = ready local FFT stream bit mask
+    vec4 uLocalFFT;      // x stream mask, y horizontal clamp, z cells per tile, w patch extent
     vec4 uLocalFFTMaskCascadeOriginScale[7];
     vec4 uLocalFFTMaskCascadeMeta; // x = lod count
     vec4 uShape;         // x = causticsEnable, y = iorWater, z = probe reach (m), w = waterline edge softness (m)
@@ -75,7 +75,7 @@ layout(std140, set = 0, binding = 2) uniform OceanUnderwaterParams
     vec4 uPortalPolygons[36];       // 4 polygons: meta(surfaceY,depth,count,pad) + 8 xz points
     vec4 uWaves[32];     // two vec4 a wave: direction xy, amplitude, wavelength; steepness, speed, pad
     // The terms of the view's sector, each added last to a value of the view's frame; +0 in sector (0,0).
-    vec4 uPatternOffset;          // xy = the FFT pattern offset
+    vec4 uPatternOffset;          // xy FFT pattern offset, zw ring snap phase
     vec4 uWavePhases[4];          // wave i's phase at the sector origin in [i / 4][i % 4]
     vec4 uCausticsOffset;         // the sector origin in the first caustics layer (xy) and the 1.37 layer (zw)
     vec4 uCausticsDistortionPhase; // the sector origin's caustics distortion phase: x of Z (sin), y of X (cos)
@@ -149,6 +149,23 @@ vec2 FFTPatternUV(vec2 worldXZ, float worldSize)
 {
     return worldXZ / worldSize + fract(uPatternOffset.xy / worldSize);
 }
+
+vec3 OceanSampleFFTBand(vec2 pointXZ, uint cascade)
+{
+    vec2 uv = FFTPatternUV(pointXZ, 0.5 * float(1u << cascade));
+    return textureLod(uOceanDisplacement, vec3(uv, float(cascade)), 0.0).xyz;
+}
+
+#include "Ocean/ocean_geometry_waves.glsl"
+
+vec3 OceanWaterlineDisplacement(vec2 source, vec2 minWaveSize)
+{
+    vec3 d = OceanFilteredFFT(source, uint(min(uFFTParams.y, 16.0)), minWaveSize);
+    vec3 limit = vec3(uLocalFFT.y, uFFTParams.w, uLocalFFT.y);
+    return clamp(d * uFFTParams.z, -limit, limit);
+}
+
+#include "Ocean/ocean_waterline.glsl"
 
 float GerstnerHeight(vec2 worldXZ)
 {
@@ -352,18 +369,35 @@ float OceanHeightAt(vec2 worldXZ, float viewDist)
     return seaLevel + h;
 }
 
+// Near the eye, use the same triangle for the mask and the first ray crossing.
+// Fade to the continuous surface over the outer half of one grid cell.
+float OceanSegmentHeight(vec4 plane, vec2 pointXZ, float distance)
+{
+    float local = OceanWaterlineHeight(plane, pointXZ - uCameraPos.xz);
+    if (distance < 0.5 * plane.w)
+        return local;
+    float height = OceanHeightAt(pointXZ, distance);
+    return distance >= plane.w ? height : mix(local, height, smoothstep(0.5 * plane.w, plane.w, distance));
+}
+
 // Integrate only the contiguous water segment containing the near plane.
 // Upward rays stop at the displaced surface instead of fogging the sky behind it.
 // The wave envelope bounds the search; a quadratic scan favours nearby crossings.
-vec2 OceanWaterSegment(vec3 direction, float nearDistance, float sceneDistance)
+vec2 OceanWaterSegment(vec3 direction, float nearDistance, float sceneDistance, vec4 plane)
 {
-    float cameraDepth = OceanHeightAt(uCameraPos.xz, 0.0) - uCameraPos.y;
+    float cameraDepth = OceanSegmentHeight(plane, uCameraPos.xz, 0.0) - uCameraPos.y;
     float start = cameraDepth >= 0.0 ? 0.0 : min(nearDistance, sceneDistance);
+    if (plane.w > 0.0 && cameraDepth >= 0.0)
+    {
+        float rise = direction.y - dot(plane.xy, direction.xz);
+        if (rise > 0.0 && cameraDepth < 0.5 * plane.w * rise)
+            return vec2(0.0, min(cameraDepth / rise, sceneDistance));
+    }
     float end = sceneDistance;
     if (direction.y > 0.001)
         end = min(end, max((uMisc.x + uFFTParams.w - uCameraPos.y) / direction.y, start));
     vec3 endPoint = uCameraPos.xyz + direction * end;
-    float endDepth = OceanHeightAt(endPoint.xz, end) - endPoint.y;
+    float endDepth = OceanSegmentHeight(plane, endPoint.xz, end) - endPoint.y;
     if (endDepth >= 0.0 || end <= start)
         return vec2(start, max(end - start, 0.0));
 
@@ -373,7 +407,7 @@ vec2 OceanWaterSegment(vec3 direction, float nearDistance, float sceneDistance)
         float fraction = float(i) / 8.0;
         float distance = mix(start, end, fraction * fraction);
         vec3 p = uCameraPos.xyz + direction * distance;
-        if (OceanHeightAt(p.xz, distance) <= p.y)
+        if (OceanSegmentHeight(plane, p.xz, distance) <= p.y)
         {
             high = distance;
             break;
@@ -384,7 +418,7 @@ vec2 OceanWaterSegment(vec3 direction, float nearDistance, float sceneDistance)
     {
         float distance = (low + high) * 0.5;
         vec3 p = uCameraPos.xyz + direction * distance;
-        if (OceanHeightAt(p.xz, distance) > p.y)
+        if (OceanSegmentHeight(plane, p.xz, distance) > p.y)
             low = distance;
         else
             high = distance;
@@ -993,16 +1027,27 @@ void main()
     float reach = 0.01;
     float oceanH = 0.0;
     float signedDepth = -1.0;                                 // > 0 => underwater
+    vec4 lensPlane = vec4(0.0);
     vec2 uvUW = uv;
     if (shadeQuad)
     {
-        // This pixel's view ray (un-project a far point and subtract the camera).
-        viewDir = normalize(WorldFromDepth(uv, 1.0e-4) - uCameraPos.xyz);
         // Classify at the real near plane so shallow submersion keeps the upward
         // view underwater until the lens itself crosses the surface.
-        reach = max(length(WorldFromDepth(uv, 1.0) - uCameraPos.xyz), 0.01);
-        vec3 probe = uCameraPos.xyz + viewDir * reach;
+        vec3 probe = WorldFromDepth(uv, 1.0);
+        reach = max(length(probe - uCameraPos.xyz), 0.01);
         oceanH = OceanHeightAt(probe.xz, reach);
+        // Only a shallow, open FFT ocean needs a mesh lookup at the lens.
+        // Local spectra and combined cascades keep their own surface samplers.
+        const float waterlineBand = 0.5; // meters above and below the continuous wave field
+        if (!dryCamera && uPortal.x == 0.0 && uPortalExtra.y == 0.0 && uFFTParams.x > 0.5 &&
+            uFFTParams.y > 0.5 && uFFTParams.z > 0.0 && uCombineAvailable == 0u &&
+            UnderwaterLocalFFTMaskBits() == 0u && abs(oceanH - probe.y) < waterlineBand)
+        {
+            lensPlane = OceanWaterlinePlane(uCameraPos.xyz, uMisc.x, uPatternOffset.zw, uLocalFFT.w, uLocalFFT.z);
+            if (reach < lensPlane.w)
+                oceanH = mix(OceanWaterlineHeight(lensPlane, probe.xz - uCameraPos.xz), oceanH,
+                             smoothstep(0.5 * lensPlane.w, lensPlane.w, reach));
+        }
         signedDepth = oceanH - probe.y;                       // pre-distort
 
         // --- Screen distortion: an intersection refraction pinch, then a Brown-Conrady barrel.
@@ -1016,10 +1061,9 @@ void main()
             float r2 = dot(ndc, ndc) * 0.9;
             ndc *= 1.0 + uDistortion.y * r2 + uDistortion.z * r2 * r2;             // barrel lens
             uvUW = clamp(NdcToUv(ndc), 0.0, 1.0);
-            viewDir = normalize(WorldFromDepth(uvUW, 1.0e-4) - uCameraPos.xyz);
-            reach = max(length(WorldFromDepth(uvUW, 1.0) - uCameraPos.xyz), 0.01);
-            probe = uCameraPos.xyz + viewDir * reach;
-            oceanH = OceanHeightAt(probe.xz, reach);
+            probe = WorldFromDepth(uvUW, 1.0);
+            reach = max(length(probe - uCameraPos.xyz), 0.01);
+            oceanH = OceanSegmentHeight(lensPlane, probe.xz, reach);
             signedDepth = oceanH - probe.y;                                        // recomputed for the mask
         }
     }
@@ -1080,8 +1124,9 @@ void main()
             sceneDist = length(worldPos - uCameraPos.xyz);
         }
 
-        vec2 waterSegment = uPortalExtra.y > 0.0 ? vec2(0.0, sceneDist)
-            : OceanWaterSegment(viewDir, reach, sceneDist);
+        vec2 waterSegment = vec2(0.0, sceneDist);
+        if (uPortalExtra.y == 0.0 && belowMask > 0.0)
+            waterSegment = OceanWaterSegment(viewDir, reach, sceneDist, lensPlane);
         if (!dryCamera)
             portalHit = UnderwaterPortalHit(viewDir, sceneDist);
         waterStart = waterSegment.x;

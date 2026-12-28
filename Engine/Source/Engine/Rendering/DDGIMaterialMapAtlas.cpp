@@ -315,7 +315,7 @@ const DDGIMaterialMapAtlas::MaterialRecord& DDGIMaterialMapAtlas::GetRecordForMa
     return m_RecordsByMaterialSlot[gpuSceneMaterialIndex];
 }
 
-void DDGIMaterialMapAtlas::Refresh()
+void DDGIMaterialMapAtlas::Refresh(bool mapsEnabled)
 {
     if (!m_Device || !m_Materials)
         return;
@@ -323,17 +323,17 @@ void DDGIMaterialMapAtlas::Refresh()
     ++m_FrameClock;
     CollectRetired();
 
-    // The layout is a function of the registry alone, so an unchanged stamp
-    // means the sweep below would find the same layout: skip it, but keep
-    // re-arming, which is what fills a layer whose blit has not landed yet.
+    // Keep re-arming layers whose blits have not landed yet, even if the
+    // registry and map availability still give the same layout.
     const MaterialRegistryStamp stamp = m_Materials->GetRegistryStamp();
-    if (m_HaveSweptStamp && stamp == m_SweptStamp && m_Texture.IsValid())
+    if (m_HaveSweptStamp && stamp == m_SweptStamp && m_MapsEnabled == mapsEnabled && m_Texture.IsValid())
     {
         RearmPendingBlits();
         return;
     }
     m_SweptStamp = stamp;
     m_HaveSweptStamp = true;
+    m_MapsEnabled = mapsEnabled;
 
     // Sweep: every material holding a GPU-scene SSBO row contributes one
     // record; distinct source textures are deduplicated into layers in
@@ -355,7 +355,7 @@ void DDGIMaterialMapAtlas::Refresh()
     // black forever, the layout hash having no reason to move again.
     auto assignLayer = [&](const Rendering::TextureHandle& source) -> float
     {
-        if (!source.IsValid())
+        if (!mapsEnabled || !source.IsValid())
             return kNoLayer;
         const auto existing = layerByTextureId.find(source.id);
         if (existing != layerByTextureId.end())
@@ -386,7 +386,7 @@ void DDGIMaterialMapAtlas::Refresh()
             Rendering::TextureHandle metallicSrc =
                 MetallicMapsEnabled() ? material.GetTexture(kMetallicSlotName) : Rendering::TextureHandle{};
             const std::string& vmatPath = material.GetVirtualMaterialBundlePath();
-            if (!vmatPath.empty() && ((AlbedoMapsEnabled() && !albedoSrc.IsValid()) ||
+            if (mapsEnabled && !vmatPath.empty() && ((AlbedoMapsEnabled() && !albedoSrc.IsValid()) ||
                                       (MetallicMapsEnabled() && !metallicSrc.IsValid())))
             {
                 Rendering::TextureHandle vmColor{};

@@ -2,12 +2,14 @@
 
 // Adapted from felixpy/tailfin (MIT License, Copyright (c) 2026 Felix Yang).
 
+#include "JobSystem/TaskHandle.h"
 #include "Types/Color.h"
 #include "Types/Types.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <mutex>
 #include <vector>
 
 #include <glm/common.hpp>
@@ -59,6 +61,17 @@ const std::vector<uint8_t>& GetTailfinWeatherMap2D();
 
 /// 64^2 RGBA8 4-channel periodic void-and-cluster blue-noise rank tile (cached).
 const std::vector<uint8_t>& GetTailfinBlueNoise2D();
+
+/// Shared by editor views. Polling never waits for the procedural maps.
+class TailfinCloudNoisePreparation
+{
+  public:
+    bool IsReadyOrRequest(JobSystem::WorkStealingThreadPool& pool);
+
+  private:
+    std::mutex m_Mutex;
+    JobSystem::TaskHandle m_Build;
+};
 
 /// Balanced 8-sample subpixel offset sequence divided by 16.
 void GetTailfinCloudSubpixel(uint32_t frameIndex, float& outX, float& outY);

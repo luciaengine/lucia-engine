@@ -91,7 +91,6 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     inputs.FoamTextureAssigned = false;
     inputs.RefractionAvailable = false;
     inputs.AccumulatedShadowAvailable = false;
-    inputs.UndersideMirror = 0.0;
     inputs.DepthFogFalloff = vec4(0.0, 0.0, 1.0, 0.0);
     inputs.ShallowClarity = vec2(8.0, 0.25);
     inputs.ShorelineFoam = vec2(0.65, 2.0);
@@ -205,6 +204,18 @@ TEST_F(WaterShadingCompose, SnellsWindowTotalInternalReflectionAndExtendedShorel
     const std::string shading{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
     ASSERT_FALSE(shading.empty());
     EXPECT_NE(shading.find("float cosCrit = sqrt(max(1.0 - 1.0 / (nRel * nRel), 0.0));"), std::string::npos);
+    EXPECT_NE(shading.find("1.0 - smoothstep(max(cosCrit - tirBand, 0.0), cosCrit + tirBand, ndv)"),
+              std::string::npos);
+    // A mirror texel with no coverage reflects the surrounding water from below.
+    // The dry environment's lower hemisphere must not fill that gap.
+    EXPECT_NE(shading.find("WaterEmittedReflection(planarRadiance, planarWeight, waterBody, 0.0, environmentReflection)"),
+              std::string::npos);
+    // The air behind the underside transmits inside Snell's window. Outside, a ray
+    // reflects into the water column even with the planar mirror disabled.
+    EXPECT_NE(shading.find("underBelow > 0.0 ? vec3(0.0) : clamp(fogAlpha"), std::string::npos);
+    EXPECT_NE(shading.find("mix(reflectionWeight, 1.0, tirMask)"), std::string::npos);
+    EXPECT_NE(shading.find("underBelow > 0.0 && iorWater > iorAir"), std::string::npos);
+    EXPECT_NE(shading.find("underBelow > 0.0 ? clamp(-R.y, 0.0, 1.0) : abs(V.y)"), std::string::npos);
     EXPECT_NE(shading.find("seabedDepth = extWaterDist * max(abs(V.y), 0.25);"), std::string::npos);
     ExpectMeshShadesWithoutTheSea(BuildMesh(false));
     {

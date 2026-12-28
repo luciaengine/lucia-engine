@@ -207,7 +207,7 @@ class CBTInstance
     bool InitializeRoots(uint32_t domainMode = kDomainPlanar);
 
     // Refines a freshly seeded tree to `depth` everywhere: the depth-target update, one level
-    // per pass, each pass waiting its graphics token before the next. A restarted tree then draws
+    // per pass, with a single submission and wait for the batch. A restarted tree then draws
     // facets of that depth from its first frame instead of its roots (4 or 24 triangles), which
     // cannot show relief. Corners are evaluated against the flat identity mapping; the caller
     // forces a full VertexEval on the next update. Call right after InitializeRoots, between
@@ -216,7 +216,7 @@ class CBTInstance
     void RefineUniform(uint32_t depth, uint32_t frameCounter);
 
     // Refines a tree RefineUniform took to `uniformDepth` to its settled shape at `params`, before its
-    // first draw: one synchronous update per level to the cap, plus one. Call after SetHeightSource,
+    // first draw: a batch with one update per level to the cap, plus one. Call after SetHeightSource,
     // between frames, with this frame's counter. Returns the passes it ran.
     uint32_t RefineToView(const CBTClassifyDesc& classify, const CBTFrameParams& params, uint32_t uniformDepth,
                       uint32_t frameCounter);
@@ -375,7 +375,7 @@ class CBTInstance
                                          uint32_t firstWord = 0);
 
   private:
-    // Records, submits and waits one update per pass; `forceFirstVertexEval` re-evaluates every
+    // Submits and waits for all updates together. `forceFirstVertexEval` re-evaluates every
     // corner in the first pass.
     void SubmitUpdatesAndWait(CBTClassifyDesc classify, const CBTFrameParams& params, uint32_t passes,
                               uint32_t frameCounter, bool forceFirstVertexEval);

@@ -29,6 +29,12 @@
 #include <unordered_set>
 #include <vector>
 
+namespace JobSystem
+{
+class TaskHandle;
+class WorkStealingThreadPool;
+} // namespace JobSystem
+
 namespace GameEngine::Rendering
 {
 class IDevice;
@@ -277,7 +283,8 @@ public:
 
     /// Lazily bakes and uploads the shared sheared-height lawn impostor atlas (16x12 views) for
     /// mid-range grass shading in cbt_surface.glsl (adapted from SamG-Coder/SmartImposter).
-    void EnsureGrassLawnAtlas(Engine::Renderer::RenderServices& rs);
+    /// An editor with workers defers the CPU bake. Both indices stay zero until upload.
+    void EnsureGrassLawnAtlas(Engine::Renderer::RenderServices& rs, JobSystem::WorkStealingThreadPool* pool = nullptr);
     uint32 GetGrassLawnMap0Bindless() const;
     uint32 GetGrassLawnMap1Bindless() const;
 
@@ -1097,6 +1104,7 @@ private:
     uint32 m_GrassLawnMap0Bindless = 0;
     uint32 m_GrassLawnMap1Bindless = 0;
     bool m_GrassLawnAttempted = false;
+    std::unique_ptr<JobSystem::TaskHandle> m_GrassLawnBake;
     StagingTotals m_StagingTotals; // written by StageUpload under m_Mutex
     // Slice-2 normal-derive pipeline (KERNEL_NORMAL variant): reads the height atlas storage
     // image, writes the RG16F normal atlas. Attempted lazily alongside the height pipeline.

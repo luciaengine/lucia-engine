@@ -10,6 +10,7 @@
 #include "Mathematics/MatrixOps.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Passes/NextGenRenderOptions.h"
 
 #include <nlohmann/json.hpp>
 
@@ -59,7 +60,8 @@ void SurfaceBlendNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     auto& feature = ahead.Services.EnsureFeature<SurfaceBlendFeature>();
     if (!m_ForceEnabled && !feature.ShouldRunForView(ahead.View.worldId, pp))
         return;
-    feature.RequestPipelinesAhead(*device);
+    feature.RequestPipelinesAhead(*device, ahead.DepthSampleCount(),
+                                  Passes::GetClusterLodMode() != Passes::ClusterLodMode::Off);
 }
 
 void SurfaceBlendNode::DeclareForView(ViewDeclare& d)
@@ -94,6 +96,21 @@ void SurfaceBlendNode::DeclareForView(ViewDeclare& d)
         if (m_OutputKey != m_InputKey)
             d.PublishTexture(m_OutputKey, source);
         return;
+    }
+
+    // Terrain edits can activate blending between prewarm and draw.
+    // Keep the original color until every pass that writes the replacement can run.
+    if (d.View.purpose == ViewPurpose::EditorScene && device->BuildsPipelineRequestsOffCallingThread())
+    {
+        const auto state = feature.RequestPipelinesAhead(*device, d.Frame.Graph().ResourceDesc(surfaceId.Id).SampleCount);
+        if (state == PipelineBuildState::Pending)
+            d.Services.Views().RequestViewFrame(d.View.id);
+        if (state != PipelineBuildState::Warm)
+        {
+            if (m_OutputKey != m_InputKey)
+                d.PublishTexture(m_OutputKey, source);
+            return;
+        }
     }
 
     const CameraData camera =

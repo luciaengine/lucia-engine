@@ -570,6 +570,21 @@ void DecalProjectorNode::DeclareForView(ViewDeclare& view)
     const auto exposure = ResolveViewExposureHistory(view);
     if (!exposure.IsValid())
         return;
+    const bool surfaceDraws = std::any_of(draws.begin(), draws.end(), [](const Draw& draw) { return draw.ModulateSurface; });
+    if (view.View.purpose == ViewPurpose::EditorScene && device.BuildsPipelineRequestsOffCallingThread())
+    {
+        // The projector samples depth. Its only attachment is the view color, even with a mesh mask.
+        const auto& target = view.Frame.Graph().ResourceDesc(color.Id);
+        const RGAttachmentKeyInput input{0u, false, static_cast<TextureFormat>(target.Format), target.SampleCount};
+        const auto key = DeriveFormatKey(&input, 1u, device.GetSwapchainTextureFormat());
+        const auto base = device.RequestGraphicsPipeline(program.Pipeline, key);
+        const auto surface = surfaceDraws ? device.RequestGraphicsPipeline(program.SurfacePipeline, key)
+                                          : PipelineBuildState::Warm;
+        if (base == PipelineBuildState::Pending || surface == PipelineBuildState::Pending)
+            view.Services.Views().RequestViewFrame(view.View.id);
+        if (base != PipelineBuildState::Warm || surface != PipelineBuildState::Warm)
+            return;
+    }
     const auto point = view.Services.Textures().GetSampler(SamplerPreset::PointClamp);
     const auto linear = view.Services.Textures().GetSampler(SamplerPreset::LinearClampAnisotropic);
     const auto repeat = view.Services.Textures().GetSampler(SamplerPreset::LinearRepeat);
@@ -776,7 +791,6 @@ void DecalProjectorNode::DeclareForView(ViewDeclare& view)
     const auto resolve = view.ViewResolve;
     const bool resolveColor = desc.SampleCount > 1 && resolve.IsValid() &&
                               view.Frame.Graph().ResourceDesc(resolve.Id).Format == desc.Format;
-    const bool surfaceDraws = std::any_of(draws.begin(), draws.end(), [](const Draw& draw) { return draw.ModulateSurface; });
     const auto passHandle = view.Frame.AddPass(view.PassName().c_str(), PassPhase::kWorldRender,
         [&](RGPassBuilder& pass)
         {

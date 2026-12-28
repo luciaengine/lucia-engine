@@ -149,6 +149,21 @@ struct DDGIVolumeDesc
     float ContactGIMaxDistance = 8.0f;
 };
 
+// Only the solve is required on every tick. Optional work can warm in parallel
+// without holding up a scene that has no skinned geometry or material maps.
+struct DDGIProbePipelines
+{
+    Rendering::PipelineBuildState Solve = Rendering::PipelineBuildState::Warm;
+    Rendering::PipelineBuildState Skinning = Rendering::PipelineBuildState::Warm;
+    Rendering::PipelineBuildState MapBlit = Rendering::PipelineBuildState::Warm;
+
+    bool HasPendingBuilds() const
+    {
+        using State = Rendering::PipelineBuildState;
+        return Solve == State::Pending || Skinning == State::Pending || MapBlit == State::Pending;
+    }
+};
+
 // Engine-shared (world-space, view-independent — like ImageBasedLightingFeature,
 // unlike the per-view ShadowMapRenderFeature) DDGI probe field: owns the ray/
 // irradiance-state/depth-state/probe-state SSBOs, the irradiance + depth
@@ -256,7 +271,8 @@ class DDGIProbeFeature final : public IRenderFeature
     // bump. The hardware lane claims the shared pool (a TLAS channel) only on
     // frames it traces: a disabled volume or the software lane releases it.
     void DeclareProbePasses(Rendering::RenderGraph::RGFrame& frame, RenderServices& services,
-                            float deltaTimeSeconds, bool anyBlasBecameReady);
+                            float deltaTimeSeconds, bool anyBlasBecameReady,
+                            const DDGIProbePipelines& pipelines = {});
 
     // Resources the world pass binds by reflected name under the DDGI
     // keyword (Includes/ddgi_probes.glsl: ge_ddgiIrradianceAtlas b29,
@@ -360,10 +376,11 @@ class DDGIProbeFeature final : public IRenderFeature
                                              Rendering::RenderGraph::RGTexture sourceColor,
                                              uint32_t viewId,
                                              uint32_t renderWidth, uint32_t renderHeight);
-    // Requests the resolve and active Contact GI pipelines ahead of their first record.
-    void RequestGlossyResolvePipelinesAhead();
+    // Contact GI augments the diffuse resolve and can become ready independently.
+    Rendering::PipelineBuildState RequestGlossyResolvePipelinesAhead(
+        Rendering::PipelineBuildState* contactGI = nullptr);
     // Requests compilation of the active probe-field compute pipelines ahead of their first record.
-    void RequestProbePipelinesAhead();
+    DDGIProbePipelines RequestProbePipelinesAhead();
 
     bool IsContactGIActive() const
     {

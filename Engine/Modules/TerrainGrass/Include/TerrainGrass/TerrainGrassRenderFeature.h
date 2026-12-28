@@ -83,8 +83,8 @@ public:
     // The draws read the records also on a frame whose wind does not run.
     void ZeroBladeWindForView(Rendering::RenderGraph::RGContext& ctx, Rendering::ViewId viewId, uint32 frameIndex);
     // Asks the device (IDevice::RequestComputePipeline) for the classify, plan, place and wind pipelines.
-    // The backend builds run off the calling thread. Main thread.
-    void RequestComputePipelines(Engine::Renderer::RenderServices& rs);
+    // Returns Warm only when all four can record without waiting. Main thread.
+    Rendering::PipelineBuildState RequestComputePipelines(Engine::Renderer::RenderServices& rs);
     // Registers the grass blade material for the view's draw mode (async base compile) and, once its
     // base pipeline has published, warms the re-interned graphics pipeline for `worldColorFormats`.
     // Main thread.

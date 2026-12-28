@@ -19,6 +19,7 @@
 #include "Engine/Rendering/SkyEnvironmentSource.h"
 #include "Engine/Rendering/TailfinCloudNoise.h"
 #include "Engine/Rendering/VolumetricCloudsParamsUBO.h"
+#include "Jobs/HeldWorkers.h"
 #include "Mathematics/WorldPosition.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
@@ -37,6 +38,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -413,6 +415,22 @@ TEST(VolumetricCloudsWorldCouplingUnitTest, ForwardPlusWiresCloudCouplingLightni
         EXPECT_LT(indexById[expectedOrder[i]], indexById[expectedOrder[i + 1]])
             << expectedOrder[i] << " must precede " << expectedOrder[i + 1];
     }
+}
+
+TEST(TailfinCloudNoiseTests, EditorRequestsOneBackgroundBuildAndPollsWithoutWaiting)
+{
+    JobSystem::WorkStealingThreadPool pool(1);
+    GameEngine::Tests::HeldWorkers held(pool);
+    ASSERT_FALSE(HasFailure());
+    TailfinCloudNoisePreparation noise;
+    EXPECT_FALSE(noise.IsReadyOrRequest(pool));
+    EXPECT_FALSE(noise.IsReadyOrRequest(pool));
+    ASSERT_EQ(pool.GetBackgroundQueuedForTests(), 1u);
+
+    held.Release();
+    ASSERT_TRUE(GameEngine::Tests::WaitUntil([&] { return noise.IsReadyOrRequest(pool); }, std::chrono::seconds(15)));
+    EXPECT_TRUE(noise.IsReadyOrRequest(pool));
+    EXPECT_EQ(pool.GetBackgroundQueuedForTests(), 0u);
 }
 
 TEST(TailfinCloudNoiseTests, ProceduralVolumesAndBlueNoiseHaveExpectedDimensionsAndRange)

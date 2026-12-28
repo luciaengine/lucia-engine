@@ -14,9 +14,6 @@
 // w = cell-footprint multiplier (the pushed outer horizon skirt is larger).
 layout(location = 0) in vec4 aGridData;
 
-const float GE_OCEAN_GEOMETRY_MIN_VERTICAL_WAVE_SIZE = 2.0;
-const float GE_OCEAN_GEOMETRY_MIN_HORIZONTAL_WAVE_SIZE = 8.0;
-
 void ModifyVertex(inout VertexOutput v, InstanceData inst)
 {
     vec3 camPos = vec3(uRingEyeX, uRingEyeY, uRingEyeZ);
@@ -24,12 +21,7 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
     OceanRingVertex ring = OceanPlaceRingVertex(aGridData, camPos, uRingSnapPhase, uSeaLevel,
                                                 uPatchExtent, uRingCellsPerTile);
     vec2 pointXZ = ring.pointXZ;
-    float vertexFootprint = ring.footprint;
-
-    float minVerticalWaveSize = max(GE_OCEAN_GEOMETRY_MIN_VERTICAL_WAVE_SIZE,
-                                    vertexFootprint * 2.0);
-    float minHorizontalWaveSize = max(GE_OCEAN_GEOMETRY_MIN_HORIZONTAL_WAVE_SIZE,
-                                      vertexFootprint * 4.0);
+    vec2 waveSizes = OceanGeometryWaveSizes(ring.footprint);
 
     vec3 pos;
     vec3 nrm;
@@ -38,7 +30,7 @@ void ModifyVertex(inout VertexOutput v, InstanceData inst)
         // FFT path: sum the displacement cascades for the position only. The
         // fragment stage builds the FFT normal per pixel (ocean_surface.glsl,
         // macroN) and reads the vertex normal only on the Gerstner path.
-        vec3 d0 = OceanShapeDisplacementFilteredAniso(pointXZ, minHorizontalWaveSize, minVerticalWaveSize);
+        vec3 d0 = OceanShapeDisplacementFilteredAniso(pointXZ, waveSizes.x, waveSizes.y);
         pos = vec3(pointXZ.x + d0.x, uSeaLevel + d0.y, pointXZ.y + d0.z);
         nrm = vec3(0.0, 1.0, 0.0);
     }

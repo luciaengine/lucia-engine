@@ -150,6 +150,7 @@ private:
         std::vector<::GameEngine::Rendering::RenderGraph::RGTexture> SampledRG;
         // The surface pipeline of the last draw, invalid when that pass had the reflection slices.
         ::GameEngine::Rendering::GraphicsPipelineId SurfacePipeline{};
+        ::GameEngine::Rendering::GraphicsPipelineId AlternateFogPipeline{};
         void SetDrawSpecialization(bool localFFT, bool dynamicWaves, bool waterMaterials);
         std::array<uint32_t, 3> DrawSpecState{0xffffffffu, 0xffffffffu, 0xffffffffu};
         ::GameEngine::Rendering::SpecializationConstants DrawSpecialization{};

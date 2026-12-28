@@ -128,7 +128,7 @@ public:
     // run off the calling thread on a device that can; with no build dispatcher, a request builds inline.
     // RequestSurfacePipeline returns true when it asked for the surface: the surface draws into the view.
     void RequestViewSimulationPipelines();
-    void RequestWaveSimulationPipelines();
+    Rendering::PipelineBuildState RequestWaveSimulationPipelines(bool includeFoam = false);
     bool RequestSurfacePipeline(Engine::Renderer::RenderServices& rs, ::GameEngine::Rendering::ViewId viewId,
                                 Rendering::MaterialKeyword passKeywords,
                                 const ::GameEngine::Rendering::PipelineFormatKey& formats);
@@ -860,6 +860,7 @@ public:
     // OceanRenderNode at the post phase only when the camera is below the
     // displaced surface. Degrades to no overlay when SceneColor/depth can't be
     // resolved (a project rendergraph stripped the post phase).
+    bool IsUnderwaterEnabled() const { return m_UnderwaterEnabled.load(std::memory_order_acquire); }
     OceanUnderwater& GetUnderwater() { return m_Underwater; }
 
     // ---- Above-water reflected caustics ----

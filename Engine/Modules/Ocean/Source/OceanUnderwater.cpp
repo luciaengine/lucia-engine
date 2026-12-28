@@ -5,6 +5,7 @@
 #include "Ocean/OceanTypes.h"
 #include "OceanShader/OceanShaderDirectory.h"
 #include "OceanPatternFrame.h"
+#include "OceanRingMesh.h"
 #include "OceanUnderwaterParams.h"
 #include "OceanWaveSample.h"
 
@@ -93,6 +94,7 @@ OceanUnderwater::~OceanUnderwater()
 
 bool OceanUnderwater::EnsurePipeline(IDevice& device)
 {
+    m_Device = &device;
     if (!m_PipelineLoadAttempted)
     {
         m_PipelineLoadAttempted = true; // one attempt: missing sources decline the overlay
@@ -359,6 +361,9 @@ void FillUnderwaterParams(OceanUnderwaterParamsGPU& out, const OceanParamsGPU& p
     u.FFTParams[2] = params.Weight;
     u.FFTParams[3] = params.MaxVerticalDisplacement;
     u.LocalFFT[0] = static_cast<float>(localFFTReadyMask & ((1u << kMaxOceanLocalFFTStreams) - 1u));
+    u.LocalFFT[1] = params.MaxHorizontalDisplacement;
+    u.LocalFFT[2] = params.RingCellsPerTile;
+    u.LocalFFT[3] = params.PatchExtent;
     if (localFFTReadyMask != 0u && localFFTMaskLayout)
     {
         const uint32_t lodCount =
@@ -528,6 +533,13 @@ void BuildUnderwaterParams(OceanUnderwaterParamsGPU& out, const CameraData& came
     u.CausticsOffset = terms.CausticsOffset;
 
     const Mathematics::WorldPosition origin = OceanAnchorOrigin(viewFrame);
+    if (viewFrame != OceanAnchor{})
+    {
+        const float32 period =
+            OceanRingSnapPeriod(params.PatchExtent, params.RingCellsPerTile, camera.cameraPos.y - params.SeaLevel);
+        u.PatternOffset[2] = static_cast<float32>(OceanAnchorGridPhase(origin.X, period));
+        u.PatternOffset[3] = static_cast<float32>(OceanAnchorGridPhase(origin.Z, period));
+    }
     const float64 distortionScale = static_cast<float64>(u.CausticsFocus[2]);
     u.CausticsDistortionPhase[0] = OceanReducePhase(origin.Z / distortionScale);
     u.CausticsDistortionPhase[1] = OceanReducePhase(origin.X / distortionScale);
@@ -609,6 +621,22 @@ bool IsUnderwaterPortalInView(const OceanUnderwaterPortalData& data, const Mathe
     return false;
 }
 
+PipelineBuildState OceanUnderwater::RequestPipelines(IDevice& device, TextureFormat format, bool msaa,
+                                                       bool shadowed)
+{
+    if (!EnsurePipeline(device) || (msaa && !m_ResolvePipelineId.IsValid()))
+        return PipelineBuildState::Failed;
+    PipelineFormatKey key{};
+    key.ColorCount = 1;
+    key.ColorFormats[0] = format;
+    const GraphicsPipelineId overlay = shadowed && m_ShadowPipelineId.IsValid() ? m_ShadowPipelineId : m_PipelineId;
+    const auto copyState = device.RequestGraphicsPipeline(msaa ? m_ResolvePipelineId : m_CopyPipelineId, key);
+    const auto overlayState = device.RequestGraphicsPipeline(overlay, key);
+    if (copyState == PipelineBuildState::Failed || overlayState == PipelineBuildState::Failed)
+        return PipelineBuildState::Failed;
+    return copyState == PipelineBuildState::Pending ? copyState : overlayState;
+}
+
 bool OceanUnderwater::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d,
                                      const OceanParamsGPU& params, float submergedDepth,
                                      const OceanShapeSampleInputs& shape,
@@ -620,7 +648,6 @@ bool OceanUnderwater::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d,
     auto* device = d.Services.GetDevice();
     if (!device)
         return false;
-    m_Device = device;
 
     // Resolve the scene colour we tint and the resolved depth we fog by. Decline
     // cleanly (no overlay) when a project rendergraph stripped either.
@@ -716,6 +743,17 @@ bool OceanUnderwater::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d,
         d.ResolveBuffer(Engine::Renderer::Pipeline::Names::Res::ViewParams);
     const bool useShadowedGodRays = shadowData.IsValid() && shadowArr.IsValid() && viewParams.IsValid() &&
                                     shadowSampler.IsValid() && m_ShadowPipelineId.IsValid();
+
+    // A view can cross the surface before the requests made above water finish.
+    // Keep the editor drawing the existing scene until both passes can record without waiting.
+    if (d.View.purpose == ViewPurpose::EditorScene && device->BuildsPipelineRequestsOffCallingThread())
+    {
+        const auto state = RequestPipelines(*device, static_cast<TextureFormat>(scd.Format), msaa, useShadowedGodRays);
+        if (state == PipelineBuildState::Pending)
+            d.Services.Views().RequestViewFrame(d.View.id);
+        if (state != PipelineBuildState::Warm)
+            return false;
+    }
 
     // Scene copy: the overlay reads the scene-as-built while writing back into the
     // same target, so snapshot it first (mirrors the fullscreen-copy pattern

@@ -220,10 +220,11 @@ void TerrainShadowFieldLit::OnDeviceRebuilt()
     m_Field = {};
 }
 
-void TerrainShadowFieldLit::RequestPipelineAhead(Rendering::IDevice& device)
+Rendering::PipelineBuildState TerrainShadowFieldLit::RequestPipelineAhead(Rendering::IDevice& device)
 {
-    if (EnsurePipeline(device) && m_PipelineId.IsValid())
-        device.RequestComputePipeline(m_PipelineId);
+    if (!EnsurePipeline(device))
+        return Rendering::PipelineBuildState::Failed;
+    return device.RequestComputePipeline(m_PipelineId);
 }
 
 bool TerrainShadowFieldLit::EnsurePipeline(Rendering::IDevice& device)

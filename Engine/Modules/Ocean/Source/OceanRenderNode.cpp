@@ -157,6 +157,19 @@ bool SimulatesWaves(OceanRenderFeature& feature, bool waterInView, const Engine:
            (feature.IsGPUQueryReady() && feature.GetGPUQuery().HasPending());
 }
 
+// Request all the simulation passes before claiming a dispatch or consuming the foam steps.
+// The surface and the path tracer both use the FFT dispatch stamp to identify current waves.
+bool EditorWavesReady(OceanRenderFeature& feature, Engine::Renderer::Pipeline::ViewDeclare& d, bool waterInView)
+{
+    auto* device = d.Services.GetDevice();
+    if (d.View.purpose != Rendering::ViewPurpose::EditorScene || !device->BuildsPipelineRequestsOffCallingThread())
+        return true;
+    const auto state = feature.RequestWaveSimulationPipelines(waterInView);
+    if (state == Rendering::PipelineBuildState::Pending)
+        d.Services.Views().RequestViewFrame(d.View.id);
+    return state == Rendering::PipelineBuildState::Warm;
+}
+
 // The reflected-caustics surface bound for this frame. The height-field
 // readback measures the global FFT surface; local FFT streams are not in it, so
 // with any of them ready the bound falls back to the clamp.
@@ -259,8 +272,13 @@ void OceanRenderNode::RequestPipelinesAhead(const Engine::Renderer::Pipeline::Vi
         return;
     if (m_UnderwaterMode)
     {
+        // A live Scene View requests just the variants it draws during declaration. Keep the
+        // broader prewarm for paused views, which have no surface declaration to request them.
+        const bool requestedAtDeclare = !ahead.View.worldPaused &&
+            ahead.View.purpose == ::GameEngine::Rendering::ViewPurpose::EditorScene &&
+            device->BuildsPipelineRequestsOffCallingThread();
         if (auto* rippleFeature = rs.GetFeature<WaterRippleFeature>();
-            rippleFeature && rippleFeature->HasPoolsInWorld(ahead.View.worldId))
+            !requestedAtDeclare && rippleFeature && rippleFeature->HasPoolsInWorld(ahead.View.worldId))
         {
             if (const std::optional<::GameEngine::Rendering::PipelineFormatKey> formats = ahead.WorldColorTargetsKey())
                 rippleFeature->RequestPoolRenderPipeline(*device, *formats);
@@ -273,7 +291,8 @@ void OceanRenderNode::RequestPipelinesAhead(const Engine::Renderer::Pipeline::Vi
                 ahead.SingleColorTargetKey(Engine::Renderer::Pipeline::Names::View::Color);
             if (formats)
             {
-                lakeFeature->RequestRenderPipelines(*device, *formats, grabSource ? &*grabSource : nullptr);
+                if (!requestedAtDeclare)
+                    lakeFeature->RequestRenderPipelines(*device, *formats, grabSource ? &*grabSource : nullptr);
                 if (formats->RasterizationSamples > 1u)
                     ahead.RequestMsaaColorResolvePipeline();
                 if (formats->DepthFormat != ::GameEngine::Rendering::TextureFormat{})
@@ -288,7 +307,8 @@ void OceanRenderNode::RequestPipelinesAhead(const Engine::Renderer::Pipeline::Vi
                 ahead.SingleColorTargetKey(Engine::Renderer::Pipeline::Names::View::Color);
             if (formats)
             {
-                shallowFeature->RequestRenderPipelines(*device, *formats, grabSource ? &*grabSource : nullptr);
+                if (!requestedAtDeclare)
+                    shallowFeature->RequestRenderPipelines(*device, *formats, grabSource ? &*grabSource : nullptr);
                 if (formats->RasterizationSamples > 1u)
                     ahead.RequestMsaaColorResolvePipeline();
                 if (formats->DepthFormat != ::GameEngine::Rendering::TextureFormat{})
@@ -317,6 +337,16 @@ void OceanRenderNode::RequestPipelinesAhead(const Engine::Renderer::Pipeline::Vi
     const OceanParamsGPU viewParams = feature.GetParamsForView(ahead.View.id);
     if (viewParams.Underwater == 0u && !IsWaterSurfaceInView(rs, feature, ahead.View, viewParams))
         return;
+    // Prepare the first dive while the editor camera can already see the ocean.
+    if (ahead.View.purpose == ::GameEngine::Rendering::ViewPurpose::EditorScene && feature.IsUnderwaterEnabled())
+    {
+        if (const auto color = ahead.SingleColorTargetKey(Engine::Renderer::Pipeline::Names::Res::SceneColor))
+        {
+            const auto* shadows = rs.Views().GetViewShadowResources(ahead.View.id);
+            feature.GetUnderwater().RequestPipelines(*device, color->ColorFormats[0], color->RasterizationSamples > 1,
+                                                     shadows && shadows->shadowSampler.IsValid());
+        }
+    }
     // The scene grab reads the view colour, and the surface refracts it.
     if (const std::optional<::GameEngine::Rendering::PipelineFormatKey> grabSource =
             ahead.SingleColorTargetKey(Engine::Renderer::Pipeline::Names::View::Color))
@@ -329,7 +359,9 @@ void OceanRenderNode::RequestPipelinesAhead(const Engine::Renderer::Pipeline::Vi
     const bool copiesDepth = formats->DepthFormat != ::GameEngine::Rendering::TextureFormat{};
     // A live view requests the pipeline its draw bound. The editor scene can still be waiting
     // for the surface material to publish, in which case a later frame requests it.
-    if (!ahead.View.worldPaused)
+    const bool waitingForWaves = ahead.View.purpose == Rendering::ViewPurpose::EditorScene &&
+                                 feature.IsFFTReady() && !feature.IsFFTReadyForFrame(device->GetFrameIndex());
+    if (!ahead.View.worldPaused && !waitingForWaves)
     {
         if (feature.RequestBoundSurfacePipeline(ahead.View.id, *formats) && copiesDepth)
             RequestDepthCopyPipelines(*device, formats->RasterizationSamples);
@@ -455,6 +487,12 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
     // (the pre-world instance would tint sky-only colour that World then overwrites).
     if (m_UnderwaterMode)
     {
+        if (d.View.purpose == Rendering::ViewPurpose::EditorScene && feature.IsFFTReady() &&
+            !feature.IsFFTReadyForFrame(frameIndex) && device->BuildsPipelineRequestsOffCallingThread())
+        {
+            declareLakesPostWorld({});
+            return;
+        }
         const OceanParamsGPU viewParams = feature.GetParamsForView(d.View.id);
         if (const auto* shadowCam = rs.Views().FindCameraData(d.View.cameraId))
         {
@@ -748,6 +786,8 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
     if (waterInView && feature.SurfaceDepthInputsChanged())
         rs.NotifyUnversionedMotion(d.View.id);
     const bool simulateWaves = SimulatesWaves(feature, waterInView, rs, d.View);
+    if (simulateWaves && feature.IsFFTReady() && !EditorWavesReady(feature, d, waterInView))
+        return;
 
     // Planar reflection capture: re-render the opaque world mirrored across the
     // sea plane into a scaled target the surface samples for mirror reflections.
