@@ -3,10 +3,12 @@ cmake_minimum_required(VERSION 3.20)
 project(Platform VERSION 1.0.0 LANGUAGES CXX)
 
 set(PLATFORM_SOURCES
+	Source/AdaptiveThermalGovernor.cpp
 	Source/Capabilities.cpp
 	Source/CrashDump.cpp
 	Source/DeviceModel.cpp
 	Source/Thread.cpp
+	Source/ThreadQos.cpp
 )
 
 # Desktop-only implementations: GLFW clipboard, OS shell
@@ -136,6 +138,7 @@ elseif(APPLE)
         Source/WindowInput_mac.mm
         Source/Window_mac.mm
         Source/Display/Display_mac.mm
+		Source/ThermalSampler_mac.mm
 		Source/WebView/WebView_mac.mm
 		Source/SecretStore/SecretStore_mac.cpp
 	)
@@ -512,6 +515,22 @@ if(BUILD_TESTING)
     ge_set_output_tests(PlatformCapabilitiesTests)
     ge_stage_runtime_dependencies(PlatformCapabilitiesTests)
     add_test(NAME PlatformCapabilitiesTests COMMAND PlatformCapabilitiesTests)
+
+    add_executable(PlatformQosThermalTests
+        Tests/AdaptiveThermalGovernorTests.cpp
+        Tests/ThreadQosTests.cpp
+    )
+
+    target_link_libraries(PlatformQosThermalTests
+        PRIVATE
+            Engine
+            GTest::gtest
+            GTest::gtest_main
+    )
+
+    ge_set_output_tests(PlatformQosThermalTests)
+    ge_stage_runtime_dependencies(PlatformQosThermalTests)
+    add_test(NAME PlatformQosThermalTests COMMAND PlatformQosThermalTests)
 
     if(NOT EMSCRIPTEN)
         add_executable(PlatformCrashDumpTests Tests/CrashDumpTests.cpp)
