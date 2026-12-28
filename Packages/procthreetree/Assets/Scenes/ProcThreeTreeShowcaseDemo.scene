@@ -16,7 +16,6 @@ Light.cascadeCount = 4
 Light.shadowResolutionTier = 0
 Light.shadowAngularDiameter = 0.9
 Transform.position = (0, 24, 0)
-Transform.rotation = (0.28, 0.35, -0.10, 0.89)
 Transform.scale = (1, 1, 1)
 
 [entity id="sky"]
