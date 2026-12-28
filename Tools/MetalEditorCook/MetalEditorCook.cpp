@@ -1,6 +1,7 @@
 // Precompile the editor's expensive compute pipelines with the same keys and archives as an export.
 #include "Engine/Build/CancellableShellProcess.h"
 #include "Engine/Rendering/TextureService.h"
+#include "PathTracingSpecialization.h"
 #include "Rendering/Materials/MaterialBuilder.h"
 #include "Rendering/ShaderCache/MetalLibraryArchive.h"
 #include "Rendering/ShaderCache/MetalPipelineArchive.h"
@@ -72,6 +73,11 @@ void Cook(const fs::path& work, const fs::path& destination, std::string_view ta
     fs::create_directories(inputs);
     const fs::path stages = work / "Stages.txt";
     std::ofstream stageList(stages);
+    SpecializationConstants standard;
+    Engine::Renderer::SetStandardPathTracingMaterial(standard);
+    auto meshOnly = standard;
+    Engine::Renderer::SetPathTracingMeshOnly(meshOnly);
+    size_t expected = 0;
     for (const char* path : packages)
     {
         ShaderPackage pkg;
@@ -84,12 +90,26 @@ void Cook(const fs::path& work, const fs::path& destination, std::string_view ta
         // PathTracingService replaces the reflected sampler table with the device's texture table.
         if (layouts.size() > 1)
             layouts[1] = Engine::Renderer::TextureService::GetBindlessTextureSetLayout(kMetalBindlessTextureCount);
-        stageList << FormatShaderStageRecord(MakeShaderStageRecord(code, "comp", layouts, nullptr)) << '\n';
+        const auto record = [&](const SpecializationConstants* specialization) {
+            stageList << FormatShaderStageRecord(MakeShaderStageRecord(code, "comp", layouts, specialization)) << '\n';
+            ++expected;
+        };
+        const auto name = fs::path(path).stem().string();
+        if (name.starts_with("path_trace_wf_raygen") || name.starts_with("path_trace_wf_diffuse") ||
+            name.starts_with("path_trace_wf_glossy") || name == "path_trace_wf_delta")
+        {
+            record(&standard);
+            // Before water is added the default scene also requests the mesh primary.
+            if (name == "path_trace_wf_raygen_direct_opaque")
+                record(&meshOnly);
+        }
+        else
+            record(nullptr);
     }
     stageList.close();
     const fs::path roots[]{inputs};
     const auto libraries = BakeMetalLibraries(stages, roots, work / "Stages", CompileLibraries);
-    if (!stageList || libraries.CompiledStages != packages.size())
+    if (!stageList || libraries.CompiledStages != expected)
         throw std::runtime_error("Incomplete Metal library bake in " + work.string());
 
     const fs::path pipelines = work / "Pipelines.txt";
@@ -98,14 +118,14 @@ void Cook(const fs::path& work, const fs::path& destination, std::string_view ta
         pipelineList << DefaultMetalComputePipelineRecord(library.Key) << '\n';
     pipelineList.close();
     const auto result = BakeMetalPipelineArchive(pipelines, libraries.Libraries, work / "Pipelines", RunTool, architecture);
-    if (!pipelineList || !result.Error.empty() || result.ScriptedPipelines != packages.size() || result.Archive.empty())
+    if (!pipelineList || !result.Error.empty() || result.ScriptedPipelines != expected || result.Archive.empty())
         throw std::runtime_error("Incomplete Metal pipeline bake in " + work.string() + "\n" + result.Error);
 
     fs::create_directories(destination);
     WriteFile(destination / kMetalLibraryArchiveFileName, libraries.Archive);
     WriteFile(destination / kMetalPipelineArchiveFileName, result.Archive);
-    std::cout << result.ScriptedPipelines << " compute pipelines for " << result.Architectures.size()
-              << " architectures\n";
+    std::cout << "Compute pipelines: " << result.ScriptedPipelines << ", architectures: " << result.Architectures.size()
+              << '\n';
 }
 } // namespace
 

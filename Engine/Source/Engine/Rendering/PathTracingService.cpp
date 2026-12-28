@@ -1,4 +1,5 @@
 #include "Engine/Rendering/PathTracingService.h"
+#include "PathTracingSpecialization.h"
 
 #include <algorithm>
 #include <array>
@@ -96,7 +97,6 @@ static_assert(!UseDenoiseStrips(Rendering::GraphicsAPI::Vulkan, Rendering::GpuVe
 static_assert(!UseDenoiseStrips(Rendering::GraphicsAPI::Metal, Rendering::GpuVendor::Unknown));
 
 constexpr float kMaxSaneWorldUnits = 1.0e6f;
-constexpr uint32_t kTransmissionFlag = 1u << 0;
 
 // Slots 0..2 are the three wavelet scales. Two passes share the first
 // scale and finish at stride two with adaptive convergence enabled.
@@ -1270,11 +1270,11 @@ void PathTracingService::LoadShaders(bool editorWarmup)
         if (!desc)
             continue;
         auto standard = *desc;
-        standard.Specialization.emplace().AddConstant(0u, kTransmissionFlag);
+        SetStandardPathTracingMaterial(standard.Specialization.emplace());
         standard.DebugName += ".Standard";
         StandardPipelines variants{};
         variants.General = m_Device->InternComputePipeline(standard);
-        standard.Specialization->AddConstant(2u, 1u);
+        SetPathTracingMeshOnly(*standard.Specialization);
         standard.DebugName += ".MeshOnly";
         variants.MeshOnly = m_Device->InternComputePipeline(standard);
         m_StandardPipelines.InsertOrAssign(full.Value, variants);
