@@ -270,6 +270,7 @@ TEST(ApicSplashSystemTests, SplashDropletsCoupleIntoShallowWaterAndDepositOnEmer
     for (int step = 0; step < 60; ++step)
     {
         reentryTest.Step(1.0f / 60.0f, &calmPond, Mathematics::Vector3{});
+        calmPond.StepTick(1.0f / 60.0f);
     }
     EXPECT_GT(reentryTest.ComputeDiagnostics().TotalReenteredVolume, 0.0f);
     EXPECT_GT(calmPond.PeakFoam(), 0.0f);

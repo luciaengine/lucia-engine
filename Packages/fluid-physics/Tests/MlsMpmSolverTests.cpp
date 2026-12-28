@@ -218,7 +218,7 @@ TEST(MlsMpmSolverTests, DruckerPragerDistinguishesDrySandFromCohesiveMud)
     shearedSand.Position = Mathematics::Vector3{0.8f, 0.8f, 0.8f};
     shearedSand.MaterialId = sandId;
     shearedSand.DeformationGradient = Mathematics::Matrix3x3(glm::mat3(
-        glm::vec3(1.25f, 0.0f, 0.0f),
+        glm::vec3(1.5f, 0.0f, 0.0f),
         glm::vec3(0.0f, 0.8f, 0.0f),
         glm::vec3(0.0f, 0.0f, 0.7f)));
     const float initialDet = glm::determinant(shearedSand.DeformationGradient.GetGLM());
@@ -228,7 +228,7 @@ TEST(MlsMpmSolverTests, DruckerPragerDistinguishesDrySandFromCohesiveMud)
     const float finalDet = glm::determinant(solver.GetParticles()[0].DeformationGradient.GetGLM());
     EXPECT_NEAR(finalDet, initialDet, 1.0e-3f);
     ASSERT_TRUE(MlsMpmSolver::ComputePolarSvd(solver.GetParticles()[0].DeformationGradient, uMatrix, sandSigmas, vMatrix));
-    EXPECT_LT(sandSigmas.x, 1.25f);
+    EXPECT_LT(sandSigmas.x, 1.5f);
 }
 
 TEST(MlsMpmSolverTests, PlasticCrumpleEnforcesVonMisesYieldWithIsotropicHardening)

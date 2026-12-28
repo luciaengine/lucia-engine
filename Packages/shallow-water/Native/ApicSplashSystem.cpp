@@ -788,7 +788,7 @@ void ApicSplashSystem::StepDroplets(float dt,
                                  : m_Params.WaterLevelY;
         const float terrainY = SampleTerrainHeight(droplet.Position.x, droplet.Position.z);
 
-        const bool hitTerrain = (droplet.Position.y <= terrainY) && (!overWater || terrainY >= waterY);
+        const bool hitTerrain = (droplet.Position.y <= terrainY) && (!overWater || terrainY > waterY);
         if (hitTerrain)
         {
             DepositWetness(droplet.Position, droplet.Volume, std::max(droplet.Radius * 2.0f, m_Params.WetnessCellSize));
