@@ -5,6 +5,7 @@
 // texture or sampling goes to the engine when it changes.
 
 import type { Bridge } from '../bridge.js';
+import type { CompatAuditor } from './compat-auditor.js';
 import { bindingKey, kTextureSamplingBytes, kTextureSlotCount, slotBindingsOf, type SlotBinding } from './material-textures.js';
 import { engineMaterialParamsOf, kMaterialParamsBytes, pipelineKeyOf, Shading, unsupportedPartsOf,
     writeMaterialParams, type EngineMaterialParams } from './material-params.js';
@@ -13,7 +14,8 @@ import { TextureCache } from './texture-cache.js';
 import type { ThreeMaterial } from './three-types.js';
 
 const kStandardTypes = new Set(['MeshStandardMaterial', 'MeshPhysicalMaterial', 'MeshLambertMaterial', 'MeshPhongMaterial',
-    'MeshToonMaterial', 'MeshMatcapMaterial', 'MeshBasicMaterial']);
+    'MeshToonMaterial', 'MeshMatcapMaterial', 'MeshBasicMaterial', 'LineBasicMaterial', 'LineDashedMaterial',
+    'PointsMaterial', 'SpriteMaterial']);
 
 function sameValues(a: Float32Array, b: Float32Array): boolean {
     for (let i = 0; i < a.length; ++i) if (a[i] !== b[i]) return false;
@@ -36,15 +38,20 @@ export class MaterialCache {
     private readonly m_Warned = new Set<string>();
     /** Engine materials no three.js material uses any more, released by releaseRetired. */
     private readonly m_Retired: number[] = [];
+    private m_Auditor: CompatAuditor | null = null;
 
     constructor(bridge: Bridge, renderTargets: RenderTargets) {
         this.m_Bridge = bridge;
         this.m_Textures = new TextureCache(bridge, renderTargets);
     }
 
+    setAuditor(auditor: CompatAuditor | null): void {
+        this.m_Auditor = auditor;
+    }
+
     /** The engine material of `material`, made, updated or made again as its values ask. */
-    handle(material: ThreeMaterial): number {
-        this.warnUnsupported(material);
+    handle(material: ThreeMaterial, objectName = ''): number {
+        this.warnUnsupported(material, objectName);
         const params = engineMaterialParamsOf(material);
         const shaderKey = pipelineKeyOf(params);
         const entry = this.m_Entries.get(material);
@@ -131,14 +138,53 @@ export class MaterialCache {
         return pointer;
     }
 
-    private warnUnsupported(material: ThreeMaterial): void {
-        if (!kStandardTypes.has(material.type) && !this.m_Entries.has(material)) {
+    private warnUnsupported(material: ThreeMaterial, objectName: string): void {
+        const label = objectName || material.name || material.type;
+        const isStandard = kStandardTypes.has(material.type);
+        if (!isStandard) {
             const names = Object.entries(material.uniforms ?? {})
                 .filter(([, uniform]) => (uniform.value as { isTexture?: boolean } | null)?.isTexture)
                 .map(([name]) => name);
-            const missing = names.length ? `. Unmapped texture uniforms: ${names.join(', ')}` : '';
-            this.warnOnce(`${material.type} draws as a MeshStandardMaterial of its color${missing}`);
+            if (!this.m_Entries.has(material)) {
+                const missing = names.length ? `. Unmapped texture uniforms: ${names.join(', ')}` : '';
+                this.warnOnce(`${material.type} draws as a MeshStandardMaterial of its color${missing}`);
+            }
+            if (this.m_Auditor) {
+                this.m_Auditor.recordFinding({
+                    code: 'LUCIA-THREE-MAT-FALLBACK',
+                    stage: 'material-sync',
+                    severity: 'warning',
+                    objectName: label,
+                    materialType: material.type,
+                    message: `${material.type} is drawn as a MeshStandardMaterial approximation using its base color.`,
+                    fix: 'Use MeshStandardMaterial or MeshPhysicalMaterial for native PBR parity.',
+                });
+                for (const uniformName of names) {
+                    this.m_Auditor.recordFinding({
+                        code: 'LUCIA-THREE-MAT-UNMAPPED-UNIFORM',
+                        stage: 'material-sync',
+                        severity: 'warning',
+                        objectName: label,
+                        materialType: material.type,
+                        message: `Texture uniform "${uniformName}" is ignored by the fallback standard material.`,
+                        fix: 'Bind standard PBR texture slots (map, normalMap, roughnessMap, metalnessMap, emissiveMap) or author a native Lucia shader.',
+                    });
+                }
+            }
         }
-        for (const part of unsupportedPartsOf(material)) this.warnOnce(`${material.type}: ${part}`);
+        for (const part of unsupportedPartsOf(material)) {
+            this.warnOnce(`${material.type}: ${part}`);
+            if (this.m_Auditor) {
+                this.m_Auditor.recordFinding({
+                    code: 'LUCIA-THREE-MAT-UNSUPPORTED-PART',
+                    stage: 'material-sync',
+                    severity: 'warning',
+                    objectName: label,
+                    materialType: material.type,
+                    message: `${material.type}: ${part}.`,
+                    fix: 'Bake or remove the unsupported physical material property/map for exact cross-renderer parity.',
+                });
+            }
+        }
     }
 }

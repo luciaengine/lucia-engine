@@ -11,6 +11,7 @@ import { Light, MeshRenderer, Transform } from '../components.js';
 import type { EntityImpl } from '../entity.js';
 import type { SceneImpl } from '../scene.js';
 import { engineBasisLookingAlong, engineTransformOf, kReferenceWhiteNits } from './convert.js';
+import type { CompatAuditor, CompatDrawPath } from './compat-auditor.js';
 import { Deformation } from './deformation.js';
 import { BatchedDraws, InstancedDraws, MeshDraws, SpriteDraws, WorldSpaceDraws, type DrawBinding,
     type DrawList } from './draw-lists.js';
@@ -97,6 +98,22 @@ function addEnvMapped(object: ThreeObject3D, envMapped: ThreeMaterial[]): void {
     for (const material of materials) if (material.visible && material.isMeshStandardMaterial && material.envMap) envMapped.push(material);
 }
 
+function drawPathOf(object: ThreeObject3D): CompatDrawPath {
+    if (object.isBatchedMesh) return 'batched';
+    if (object.isInstancedMesh) return 'instanced';
+    if (object.isSkinnedMesh) return 'skinned';
+    if (object.isPoints) return 'points';
+    if (object.isLine) return 'line';
+    if (object.isSprite) return 'sprite';
+    return 'mesh';
+}
+
+function materialTypesOf(object: ThreeObject3D): string[] {
+    if (!object.material) return [];
+    const list = Array.isArray(object.material) ? object.material : [object.material];
+    return list.filter((material) => Boolean(material)).map((material) => material.type);
+}
+
 function sameMatrix(a: Float64Array, b: ArrayLike<number>): boolean {
     for (let i = 0; i < 16; ++i) if (a[i] !== b[i]) return false;
     return true;
@@ -142,12 +159,19 @@ export class SceneSync {
     private readonly m_DrawColor = [1, 1, 1];
     /** The render at which each skeleton last computed its bone matrices (Deformation). */
     private readonly m_SkeletonStamps = new WeakMap<ThreeSkeleton, number>();
+    private m_Auditor: CompatAuditor | null = null;
+    private m_CurrentObjectName = '';
 
     constructor(scene: SceneImpl, pmrem: PmremSources, renderTargets: RenderTargets) {
         this.m_Scene = scene;
         this.m_Geometries = new GeometryCache(scene.bridge);
         this.m_Materials = new MaterialCache(scene.bridge, renderTargets);
         this.m_Environment = new EnvironmentSync(scene, pmrem, renderTargets);
+    }
+
+    setAuditor(auditor: CompatAuditor | null): void {
+        this.m_Auditor = auditor;
+        this.m_Materials.setAuditor(auditor);
     }
 
     /** Writes `scene`; sprites and points larger than one pixel face `camera`. */
@@ -202,11 +226,72 @@ export class SceneSync {
     private visit(object: ThreeObject3D, stamp: number, gathered: Gathered): void {
         if (!object.visible) return;
         if (object.isMesh || object.isLine || object.isPoints || object.isSprite) {
+            if (this.m_Auditor) this.auditDrawable(object);
+            this.m_CurrentObjectName = object.name || object.type;
             this.syncMesh(object, stamp);
+            this.m_CurrentObjectName = '';
             if (object.isMesh) addEnvMapped(object, gathered.envMapped);
         } else if (object.isAmbientLight || object.isHemisphereLight) this.addAmbient(object as ThreeLight, gathered);
         else if (object.isDirectionalLight || object.isPointLight || object.isSpotLight) this.syncLight(object as ThreeLight, stamp);
         for (const child of object.children) this.visit(child, stamp, gathered);
+    }
+
+    private auditDrawable(object: ThreeObject3D): void {
+        const auditor = this.m_Auditor!;
+        const objectName = object.name || object.type;
+        const materials = materialTypesOf(object);
+        const primaryMaterial = materials[0] ?? '';
+        auditor.recordObject(objectName, drawPathOf(object), materials);
+
+        const elems = object.matrixWorld.elements;
+        let hasNonFinite = false;
+        for (let i = 0; i < 16; ++i) {
+            if (!Number.isFinite(elems[i])) {
+                hasNonFinite = true;
+                break;
+            }
+        }
+        if (hasNonFinite) {
+            auditor.recordFinding({
+                code: 'LUCIA-THREE-OBJECT-NAN-TRANSFORM',
+                stage: 'scene-sync',
+                severity: 'error',
+                objectName,
+                materialType: primaryMaterial,
+                message: `Object "${objectName}" has a non-finite value (NaN or Infinity) in matrixWorld.`,
+                fix: 'Clamp or guard position, rotation, and scale calculations before calling render().',
+            });
+        } else {
+            const sx = Math.hypot(elems[0], elems[1], elems[2]);
+            const sy = Math.hypot(elems[4], elems[5], elems[6]);
+            const sz = Math.hypot(elems[8], elems[9], elems[10]);
+            if (sx < 1e-6 || sy < 1e-6 || sz < 1e-6) {
+                auditor.recordFinding({
+                    code: 'LUCIA-THREE-OBJECT-ZERO-SCALE',
+                    stage: 'scene-sync',
+                    severity: 'warning',
+                    objectName,
+                    materialType: primaryMaterial,
+                    message: `Object "${objectName}" has a degenerate near-zero scale axis (${sx.toExponential(2)}, ${sy.toExponential(2)}, ${sz.toExponential(2)}).`,
+                    fix: 'Hide unused objects with visible = false instead of scaling an axis to zero.',
+                });
+            }
+        }
+
+        if (!object.isBatchedMesh) {
+            const position = object.geometry?.attributes?.position;
+            if (!object.geometry || !position || position.count === 0) {
+                auditor.recordFinding({
+                    code: 'LUCIA-THREE-GEOM-EMPTY',
+                    stage: 'scene-sync',
+                    severity: 'warning',
+                    objectName,
+                    materialType: primaryMaterial,
+                    message: `Object "${objectName}" has missing geometry or zero position vertices.`,
+                    fix: 'Populate the geometry position attribute or remove the empty drawable from the scene.',
+                });
+            }
+        }
     }
 
     private entry(object: ThreeObject3D, stamp: number): ObjectEntry {
@@ -232,7 +317,7 @@ export class SceneSync {
             const material: ThreeMaterial | undefined = materials[part.materialIndex];
             if (!material || !material.visible) return;
             const mesh = back && material.side === kThreeBackSide ? back()[index].mesh : part.mesh;
-            bindings.push({ mesh, material: this.m_Materials.handle(material) });
+            bindings.push({ mesh, material: this.m_Materials.handle(material, this.m_CurrentObjectName) });
         });
         return bindings;
     }
@@ -243,7 +328,7 @@ export class SceneSync {
         if (object.isBatchedMesh) {
             const material = materials[0];
             if (!material || !material.visible) return new MeshDraws([]);
-            return new BatchedDraws(object as ThreeBatchedMesh, material, this.m_Materials.handle(material), this.m_Geometries);
+            return new BatchedDraws(object as ThreeBatchedMesh, material, this.m_Materials.handle(material, this.m_CurrentObjectName), this.m_Geometries);
         }
         const geometry = object.geometry;
         if (!geometry) return new MeshDraws([]);

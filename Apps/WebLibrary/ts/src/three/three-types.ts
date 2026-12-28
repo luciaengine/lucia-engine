@@ -175,6 +175,7 @@ export interface ThreeObject3D {
     readonly isObject3D: true;
     readonly id: number;
     readonly type: string;
+    name?: string;
     visible: boolean;
     castShadow: boolean;
     receiveShadow: boolean;
