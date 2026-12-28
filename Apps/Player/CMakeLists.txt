@@ -412,12 +412,12 @@ if(ENABLE_SCRIPTING)
         add_custom_command(TARGET Player POST_BUILD
             # CoreBridge (stable bridge, needed for CLR hosting)
             COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-                    "${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net10.0"
+                    "${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net11.0"
                     "$<TARGET_FILE_DIR:Player>"
             # HotReload (provides the .runtimeconfig.json needed for CLR initialization;
             # the Player doesn't use hot-reload but needs the config to bootstrap the runtime)
             COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-                    "${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net10.0"
+                    "${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net11.0"
                     "$<TARGET_FILE_DIR:Player>"
             # Scripting ABI surfaces (no editor-specific assemblies)
             COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
@@ -454,9 +454,9 @@ if(ENABLE_SCRIPTING)
             "$<TARGET_FILE_DIR:Player>/../Resources/Managed"
             SOURCE_DIRS
                 # CoreBridge (runtimeconfig/deps used for CoreCLR initialization)
-                "${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net10.0"
+                "${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net11.0"
                 # HotReload (provides the .runtimeconfig.json needed to bootstrap the runtime)
-                "${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net10.0"
+                "${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net11.0"
                 # Scripting ABI surfaces (no editor-specific assemblies)
                 "${CMAKE_SOURCE_DIR}/Managed/Scripting.ABI/bin/$<CONFIG>"
                 "${CMAKE_SOURCE_DIR}/Managed/ECS.ABI/bin/$<CONFIG>"

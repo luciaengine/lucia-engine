@@ -1,5 +1,5 @@
 set(testProject "${CMAKE_SOURCE_DIR}/Managed/InteropTests/InteropTests.csproj")
-set(testOutput "${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0")
+set(testOutput "${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net11.0")
 
 # VS developer shells export Platform and TargetName, and MSBuild reads them as properties.
 add_custom_target(BuildManagedInteropTests ALL

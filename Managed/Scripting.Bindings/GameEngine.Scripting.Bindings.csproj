@@ -5,7 +5,7 @@
        call passes blittable values and pointers, a record crosses as its bytes, and a bool field is
        one byte on both sides. Keep hand-written DllImports out of this assembly. -->
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>

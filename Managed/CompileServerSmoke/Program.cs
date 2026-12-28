@@ -16,7 +16,7 @@ internal static class Program
         {
             // Start server
             string repoRoot = TryFindRepoRoot();
-            string hostDll = Path.Combine(repoRoot, "Managed", "CompileServerHost", "bin", "Debug", "net10.0", "GameEngine.CompileServerHost.dll");
+            string hostDll = Path.Combine(repoRoot, "Managed", "CompileServerHost", "bin", "Debug", "net11.0", "GameEngine.CompileServerHost.dll");
             if (!File.Exists(hostDll))
             {
                 Console.Error.WriteLine($"Host not found: {hostDll}. Build it first.");

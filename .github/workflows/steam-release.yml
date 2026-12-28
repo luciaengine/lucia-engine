@@ -1,5 +1,5 @@
 # Build Release Editor and Player depots for SteamPipe (Windows x64, Linux x64, macOS arm64/x64)
-# with a bundled private .NET 10 runtime and Sparkle/self-updaters disabled. Optionally uploads
+# with a bundled private .NET 11 runtime and Sparkle/self-updaters disabled. Optionally uploads
 # staged depots to Steamworks when `upload_to_steam` is enabled and SteamPipe secrets are set.
 name: Steam release
 on:
@@ -72,7 +72,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -81,7 +81,7 @@ jobs:
         run: npm ci --include=dev --ignore-scripts --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=15000 --fetch-retry-maxtimeout=60000
       - name: Test Steam packaging tools
         run: python3 -B Tools/Steam/test_steam_tools.py
-      - name: Prepare private .NET 10 runtime
+      - name: Prepare private .NET 11 runtime
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -158,7 +158,7 @@ jobs:
           Start Apps/Editor/Editor.exe with a Vulkan-capable graphics driver.
           Install the Microsoft Visual C++ x64 runtime. Gamepads also require
           the Microsoft GameInput runtime.
-          For game exports install the .NET 10 SDK, CMake and Visual Studio 2026
+          For game exports install the .NET 11 SDK, CMake and Visual Studio 2026
           with Desktop development with C++ and the Windows SDK.
           "@ | Set-Content "$raw/README.txt"
           "RAW_DIR=$raw" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
@@ -270,7 +270,7 @@ jobs:
       - uses: actions/setup-dotnet@v4
         if: vars.STEAM_WINDOWS_SMOKE_RUNNER == ''
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
       - uses: actions/download-artifact@v4
         with:
           name: steam-depot-windows-x64
@@ -329,7 +329,7 @@ jobs:
     if: inputs.target == 'all'
     needs: prepare
     runs-on: ubuntu-24.04
-    container: mcr.microsoft.com/dotnet/sdk:10.0
+    container: mcr.microsoft.com/dotnet/sdk:11.0
     timeout-minutes: 330
     steps:
       - name: Install build dependencies
@@ -346,7 +346,7 @@ jobs:
       - name: Install Standalone Three.js dependencies
         working-directory: Apps/WebLibrary/ts
         run: npm ci --include=dev --ignore-scripts --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=15000 --fetch-retry-maxtimeout=60000
-      - name: Prepare private .NET 10 runtime
+      - name: Prepare private .NET 11 runtime
         run: python3 Tools/Steam/prepare_dotnet_runtime.py --platform linux-x64 --output "$RUNNER_TEMP/lucia-dotnet-linux"
       - name: Restore vcpkg binary cache
         id: vcpkg-cache
@@ -444,7 +444,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
       - name: Select Xcode
         if: matrix.xcode != ''
         run: |
@@ -458,7 +458,7 @@ jobs:
       - name: Install Standalone Three.js dependencies
         working-directory: Apps/WebLibrary/ts
         run: npm ci --include=dev --ignore-scripts --no-audit --no-fund --fetch-retries=5 --fetch-retry-mintimeout=15000 --fetch-retry-maxtimeout=60000
-      - name: Prepare private .NET 10 runtime
+      - name: Prepare private .NET 11 runtime
         run: python3 Tools/Steam/prepare_dotnet_runtime.py --platform ${{ matrix.rid }} --output "$RUNNER_TEMP/lucia-dotnet-mac"
       - name: Restore vcpkg binary cache
         id: vcpkg-cache

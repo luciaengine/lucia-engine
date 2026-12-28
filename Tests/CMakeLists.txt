@@ -986,26 +986,26 @@ add_dependencies(ScriptingAbiIntegrationTests BuildManagedHotReload)
   # Copy entire HotReload output dir so all dependent assemblies are available next to the test exe
   add_custom_command(TARGET ScriptingAbiIntegrationTests POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
-      ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net10.0
+      ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net11.0
       $<TARGET_FILE_DIR:ScriptingAbiIntegrationTests>)
 if(WIN32)
   add_custom_command(TARGET ScriptingAbiIntegrationTests POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net10.0/GameEngine.HotReload.dll
+      ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net11.0/GameEngine.HotReload.dll
       $<TARGET_FILE_DIR:ScriptingAbiIntegrationTests>/GameEngine.HotReload.dll)
   add_custom_command(TARGET ScriptingAbiIntegrationTests POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net10.0/GameEngine.HotReload.runtimeconfig.json
+      ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net11.0/GameEngine.HotReload.runtimeconfig.json
       $<TARGET_FILE_DIR:ScriptingAbiIntegrationTests>/GameEngine.HotReload.runtimeconfig.json)
   add_custom_command(TARGET ScriptingAbiIntegrationTests POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net10.0/GameEngine.HotReload.deps.json
+      ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net11.0/GameEngine.HotReload.deps.json
       $<TARGET_FILE_DIR:ScriptingAbiIntegrationTests>/GameEngine.HotReload.deps.json)
 
 
   add_custom_command(TARGET ScriptingAbiIntegrationTests POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-      ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net10.0/GameEngine.CoreBridge.dll
+      ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net11.0/GameEngine.CoreBridge.dll
       $<TARGET_FILE_DIR:ScriptingAbiIntegrationTests>/GameEngine.CoreBridge.dll)
 endif()
 
@@ -1029,9 +1029,9 @@ add_dependencies(ScriptingAbiIntegrationTests BuildDomainRoutingTest)
 # bin/<config> that names the staged native tree is $<CONFIG>. The tests build
 # the same two-token path from GE_MANAGED_FIXTURE_CONFIG and GE_BUILD_CONFIG.
 set(_ge_domain_routing_dll
-  ${CMAKE_SOURCE_DIR}/Tests/ManagedTestAssemblies/DomainRoutingTest/bin/${GE_MANAGED_FIXTURE_CONFIG}/net10.0/DomainRoutingTest.dll)
+  ${CMAKE_SOURCE_DIR}/Tests/ManagedTestAssemblies/DomainRoutingTest/bin/${GE_MANAGED_FIXTURE_CONFIG}/net11.0/DomainRoutingTest.dll)
 set(_ge_domain_routing_reldir
-  Tests/ManagedTestAssemblies/DomainRoutingTest/bin/${GE_MANAGED_FIXTURE_CONFIG}/net10.0)
+  Tests/ManagedTestAssemblies/DomainRoutingTest/bin/${GE_MANAGED_FIXTURE_CONFIG}/net11.0)
 add_custom_target(CopyDomainRoutingTest ALL
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     ${_ge_domain_routing_dll}
@@ -1077,17 +1077,17 @@ endforeach()
 add_custom_target(StageCoreBridgeAndHotReload ALL
   # Next to test exe (Editor/CoreBridge resolution)
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net10.0/GameEngine.CoreBridge.dll
+    ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net11.0/GameEngine.CoreBridge.dll
     ${CMAKE_BINARY_DIR}/bin/$<CONFIG>/GameEngine.CoreBridge.dll
 
-  # Under ScriptAssemblies/<config>/net10.0 for ScriptAssemblies-based probing
+  # Under ScriptAssemblies/<config>/net11.0 for ScriptAssemblies-based probing
   COMMAND ${CMAKE_COMMAND} -E make_directory
-    ${CMAKE_BINARY_DIR}/bin/$<CONFIG>/ScriptAssemblies/${GE_MANAGED_FIXTURE_CONFIG}/net10.0
+    ${CMAKE_BINARY_DIR}/bin/$<CONFIG>/ScriptAssemblies/${GE_MANAGED_FIXTURE_CONFIG}/net11.0
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net10.0/GameEngine.CoreBridge.dll
-    ${CMAKE_BINARY_DIR}/bin/$<CONFIG>/ScriptAssemblies/${GE_MANAGED_FIXTURE_CONFIG}/net10.0/GameEngine.CoreBridge.dll
+    ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net11.0/GameEngine.CoreBridge.dll
+    ${CMAKE_BINARY_DIR}/bin/$<CONFIG>/ScriptAssemblies/${GE_MANAGED_FIXTURE_CONFIG}/net11.0/GameEngine.CoreBridge.dll
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net10.0/GameEngine.HotReload.dll
+    ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net11.0/GameEngine.HotReload.dll
     ${CMAKE_BINARY_DIR}/bin/$<CONFIG>/GameEngine.HotReload.dll
 
   # Into the test exe directory itself (bin/<config>/Tests): PathResolver anchors
@@ -1096,16 +1096,16 @@ add_custom_target(StageCoreBridgeAndHotReload ALL
   # same directory for the shared managed set. Without these copies, CLR hosting in
   # ScriptingAbiIntegrationTests fails in fresh worktrees.
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net10.0/GameEngine.CoreBridge.dll
+    ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net11.0/GameEngine.CoreBridge.dll
     $<TARGET_FILE_DIR:ScriptingAbiIntegrationTests>/GameEngine.CoreBridge.dll
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net10.0/GameEngine.HotReload.dll
+    ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net11.0/GameEngine.HotReload.dll
     $<TARGET_FILE_DIR:ScriptingAbiIntegrationTests>/GameEngine.HotReload.dll
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net10.0/GameEngine.HotReload.runtimeconfig.json
+    ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net11.0/GameEngine.HotReload.runtimeconfig.json
     $<TARGET_FILE_DIR:ScriptingAbiIntegrationTests>/GameEngine.HotReload.runtimeconfig.json
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
-    ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net10.0/GameEngine.HotReload.deps.json
+    ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net11.0/GameEngine.HotReload.deps.json
     $<TARGET_FILE_DIR:ScriptingAbiIntegrationTests>/GameEngine.HotReload.deps.json
   COMMAND ${CMAKE_COMMAND} -E copy_if_different
     ${CMAKE_SOURCE_DIR}/Managed/Scripting.Runtime/bin/$<CONFIG>/GameEngine.Scripting.Runtime.dll

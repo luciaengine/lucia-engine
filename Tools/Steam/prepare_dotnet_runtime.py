@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Extract a minimal private .NET 10 runtime tree for bundling with Lucia Engine."""
+"""Extract a minimal private .NET 11 runtime tree for bundling with Lucia Engine."""
 
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def detect_platform() -> str:
 
 
 def discover_dotnet_root() -> Path:
-    """Locate the active .NET 10 SDK/runtime root directory."""
+    """Locate the active .NET 11 SDK/runtime root directory."""
     env_root = os.environ.get("DOTNET_ROOT", "").strip()
     if env_root:
         candidate = Path(env_root)
@@ -52,7 +52,7 @@ def discover_dotnet_root() -> Path:
                 stderr=subprocess.DEVNULL,
             )
             for line in out.splitlines():
-                if line.startswith("Microsoft.NETCore.App 10.") and "[" in line:
+                if line.startswith("Microsoft.NETCore.App 11.") and "[" in line:
                     shared_dir = Path(line.split("[", 1)[1].rstrip("]"))
                     root = shared_dir.parent.parent
                     if (root / "host" / "fxr").is_dir():
@@ -65,32 +65,32 @@ def discover_dotnet_root() -> Path:
         return home_dotnet
 
     raise FileNotFoundError(
-        "Could not locate a .NET 10 root directory. Pass --source-dotnet-root explicitly."
+        "Could not locate a .NET 11 root directory. Pass --source-dotnet-root explicitly."
     )
 
 
-def _find_latest_major_10_dir(parent: Path, kind: str) -> Path:
+def _find_latest_major_11_dir(parent: Path, kind: str) -> Path:
     if not parent.is_dir():
         raise FileNotFoundError(f"Missing {kind} directory: {parent}")
     candidates = sorted(
-        (p for p in parent.iterdir() if p.is_dir() and p.name.startswith("10.")),
+        (p for p in parent.iterdir() if p.is_dir() and p.name.startswith("11.")),
         key=lambda p: [int(x) if x.isdigit() else x for x in p.name.replace("-", ".").split(".")],
     )
     if not candidates:
-        raise FileNotFoundError(f"No .NET 10.x directory found under {parent}")
+        raise FileNotFoundError(f"No .NET 11.x directory found under {parent}")
     return candidates[-1]
 
 
 def prepare_dotnet_runtime(source_root: Path, output_dir: Path, target_platform: str) -> dict[str, str]:
-    """Copy the minimal .NET 10 hostfxr + Microsoft.NETCore.App runtime tree to output_dir."""
+    """Copy the minimal .NET 11 hostfxr + Microsoft.NETCore.App runtime tree to output_dir."""
     if target_platform not in PLATFORM_BINARIES:
         raise ValueError(
             f"Unsupported platform '{target_platform}'. Expected one of: {', '.join(PLATFORM_BINARIES)}"
         )
 
     source_root = source_root.resolve()
-    fxr_src = _find_latest_major_10_dir(source_root / "host" / "fxr", "host/fxr")
-    runtime_src = _find_latest_major_10_dir(
+    fxr_src = _find_latest_major_11_dir(source_root / "host" / "fxr", "host/fxr")
+    runtime_src = _find_latest_major_11_dir(
         source_root / "shared" / "Microsoft.NETCore.App",
         "shared/Microsoft.NETCore.App",
     )
@@ -137,13 +137,13 @@ def main(argv: list[str] | None = None) -> int:
         "--source-dotnet-root",
         type=Path,
         default=None,
-        help="Path to the .NET 10 SDK/runtime root (auto-detected if omitted)",
+        help="Path to the .NET 11 SDK/runtime root (auto-detected if omitted)",
     )
     parser.add_argument(
         "--output",
         type=Path,
         required=True,
-        help="Destination directory for the minimal .NET 10 runtime tree",
+        help="Destination directory for the minimal .NET 11 runtime tree",
     )
     parser.add_argument(
         "--platform",

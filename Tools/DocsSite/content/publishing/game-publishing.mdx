@@ -11,7 +11,7 @@ Open the **Build** panel (`Panels > Build`) to package your project into a stand
 
 Before exporting for a target platform, the **Requirements** section of the Build panel verifies that every required runtime binary, shader package, and toolchain dependency is available on disk:
 
-- **Desktop (Windows, macOS, Linux):** Requires the staged `Player` binary for the selected platform and architecture, cooked project shader packages, and the .NET 10 runtime libraries when your project uses C# scripts.
+- **Desktop (Windows, macOS, Linux):** Requires the staged `Player` binary for the selected platform and architecture, cooked project shader packages, and the .NET 11 runtime libraries when your project uses C# scripts.
 - **Steam & Steam Deck:** Uses the SteamOS runtime build (`Tools/Steam`, `Tools/Scripts/build-steamdeck-docker.sh`, and `Tools/Scripts/deploy-steamdeck.sh`) and verifies Steamworks SDK staging when Steam features are enabled.
 - **WebAssembly (WebGPU):** Uses Emscripten (`Tools/emsdk`) and the `.NET` `wasm-tools` workload to package the Web Player.
 - **Mobile (iOS / Android):** Uses Xcode (iOS) or the Android NDK/SDK (`Tools/Mobile`) with ASTC texture compression.

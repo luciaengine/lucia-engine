@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/dotnet/sdk:10.0
+FROM mcr.microsoft.com/dotnet/sdk:11.0
 
 # Linux development image for building the GameEngine repo with CMake + Ninja.
 # This image is intended to be used from Windows via a bind mount of the

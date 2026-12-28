@@ -8,6 +8,6 @@ namespace GameEngine
 /// export), and the output folder of the engine's own managed assemblies. It names the
 /// .NET major the engine hosts; the compile server resolves its reference assemblies
 /// from the matching Microsoft.NETCore.App.Ref pack.
-inline constexpr const char kScriptTargetFramework[] = "net10.0";
+inline constexpr const char kScriptTargetFramework[] = "net11.0";
 
 } // namespace GameEngine

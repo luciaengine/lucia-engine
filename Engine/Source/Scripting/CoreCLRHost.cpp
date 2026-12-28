@@ -1505,8 +1505,8 @@ bool CoreCLRHost::InitializeHostfxr([[maybe_unused]] const std::filesystem::path
         // hostfxr's FrameworkMissingFailure: no installed runtime satisfies the config.
         constexpr int32 kFrameworkMissingFailure = static_cast<int32>(0x80008096);
         if (result == kFrameworkMissingFailure)
-            Logger::Log::Error("InitializeHostfxr: the engine hosts .NET 10 and no .NET 10 runtime is installed; "
-                               "install the .NET 10 SDK (https://dotnet.microsoft.com/download/dotnet/10.0), "
+            Logger::Log::Error("InitializeHostfxr: the engine hosts .NET 11 and no .NET 11 runtime is installed; "
+                               "install the .NET 11 SDK (https://dotnet.microsoft.com/download/dotnet/11.0), "
                                "which includes the runtime, and restart");
         return false;
     }

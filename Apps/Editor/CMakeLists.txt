@@ -2622,7 +2622,7 @@ macro(_ge_editor_mirror_commands out_list src dst)
 endmacro()
 
 # Stage managed assemblies next to Editor.exe (CoreBridge/HotReload/etc).
-# These are built in their default `Managed/*/bin/<Config>/net10.0/` locations and
+# These are built in their default `Managed/*/bin/<Config>/net11.0/` locations and
 # then copied into the Editor's isolated output folder.
 if(ENABLE_SCRIPTING)
 	if(APPLE)
@@ -2680,16 +2680,16 @@ if(ENABLE_SCRIPTING)
 		# native client can discover it relative to the working directory.
 		set(_ge_compile_server_host_mirror "")
 		_ge_editor_mirror_commands(_ge_compile_server_host_mirror
-			"${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/bin/$<CONFIG>/net10.0"
-			"$<TARGET_FILE_DIR:Editor>/Managed/CompileServerHost/bin/$<CONFIG>/net10.0")
+			"${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/bin/$<CONFIG>/net11.0"
+			"$<TARGET_FILE_DIR:Editor>/Managed/CompileServerHost/bin/$<CONFIG>/net11.0")
 		add_custom_command(TARGET Editor POST_BUILD
 			# CoreBridge (runtimeconfig/deps are used for CoreCLR initialization)
 			COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-			        "${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net10.0"
+			        "${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net11.0"
 			        "$<TARGET_FILE_DIR:Editor>"
 			# HotReload (may include additional dependencies like Roslyn)
 			COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-			        "${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net10.0"
+			        "${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net11.0"
 			        "$<TARGET_FILE_DIR:Editor>"
 			# ABI surfaces and editor managed integration
 			# Use copy_if_different for Scripting.ABI so the staged DLL timestamp
@@ -2727,7 +2727,7 @@ if(ENABLE_SCRIPTING)
 			        "$<TARGET_FILE_DIR:Editor>/SourceGenerators/EntitySystemGenerator.dll"
 			# CompileServerHost (Roslyn server used for script compilation in the Editor).
 			# Canonical output lives under the repo root at
-			#   Managed/CompileServerHost/bin/<Config>/net10.0/GameEngine.CompileServerHost.dll
+			#   Managed/CompileServerHost/bin/<Config>/net11.0/GameEngine.CompileServerHost.dll
 			# Mirrored under the Editor's output so native clients can discover the
 			# host relative to the working directory. The running host writes
 			# CompileServerHost.log into the staged tree; the prune never touches a
@@ -2735,7 +2735,7 @@ if(ENABLE_SCRIPTING)
 			# dropped from the build is removed. A log left in the source tree by
 			# running the host in place is dropped first so it is never mirrored.
 			COMMAND ${CMAKE_COMMAND} -E rm -f
-			        "${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/bin/$<CONFIG>/net10.0/CompileServerHost.log"
+			        "${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/bin/$<CONFIG>/net11.0/CompileServerHost.log"
 			${_ge_compile_server_host_mirror}
 			COMMENT "Staging managed assemblies (CoreBridge/HotReload/ABI) and CompileServerHost next to Editor.exe"
 			VERBATIM
@@ -3219,16 +3219,16 @@ if(ENABLE_SCRIPTING)
 
     if(APPLE)
         set(_dotnet_destination "$<TARGET_BUNDLE_DIR:Editor>/Contents/Resources/Dotnet")
-        set(_dotnet_hostfxr_glob "${GE_EDITOR_DOTNET_ROOT}/host/fxr/10.*/libhostfxr.dylib")
-        set(_dotnet_coreclr_glob "${GE_EDITOR_DOTNET_ROOT}/shared/Microsoft.NETCore.App/10.*/libcoreclr.dylib")
+        set(_dotnet_hostfxr_glob "${GE_EDITOR_DOTNET_ROOT}/host/fxr/11.*/libhostfxr.dylib")
+        set(_dotnet_coreclr_glob "${GE_EDITOR_DOTNET_ROOT}/shared/Microsoft.NETCore.App/11.*/libcoreclr.dylib")
     elseif(WIN32)
         set(_dotnet_destination "$<TARGET_FILE_DIR:Editor>/Dotnet")
-        set(_dotnet_hostfxr_glob "${GE_EDITOR_DOTNET_ROOT}/host/fxr/10.*/hostfxr.dll")
-        set(_dotnet_coreclr_glob "${GE_EDITOR_DOTNET_ROOT}/shared/Microsoft.NETCore.App/10.*/coreclr.dll")
+        set(_dotnet_hostfxr_glob "${GE_EDITOR_DOTNET_ROOT}/host/fxr/11.*/hostfxr.dll")
+        set(_dotnet_coreclr_glob "${GE_EDITOR_DOTNET_ROOT}/shared/Microsoft.NETCore.App/11.*/coreclr.dll")
     else()
         set(_dotnet_destination "$<TARGET_FILE_DIR:Editor>/Dotnet")
-        set(_dotnet_hostfxr_glob "${GE_EDITOR_DOTNET_ROOT}/host/fxr/10.*/libhostfxr.so")
-        set(_dotnet_coreclr_glob "${GE_EDITOR_DOTNET_ROOT}/shared/Microsoft.NETCore.App/10.*/libcoreclr.so")
+        set(_dotnet_hostfxr_glob "${GE_EDITOR_DOTNET_ROOT}/host/fxr/11.*/libhostfxr.so")
+        set(_dotnet_coreclr_glob "${GE_EDITOR_DOTNET_ROOT}/shared/Microsoft.NETCore.App/11.*/libcoreclr.so")
     endif()
 
     set(_dotnet_stage COMMAND "${CMAKE_COMMAND}" -E rm -rf "${_dotnet_destination}")
@@ -3236,7 +3236,7 @@ if(ENABLE_SCRIPTING)
         file(GLOB _dotnet_hostfxr "${_dotnet_hostfxr_glob}")
         file(GLOB _dotnet_coreclr "${_dotnet_coreclr_glob}")
         if(NOT _dotnet_hostfxr OR NOT _dotnet_coreclr)
-            message(FATAL_ERROR "GE_EDITOR_DOTNET_ROOT must contain a complete .NET 10 host and runtime tree.")
+            message(FATAL_ERROR "GE_EDITOR_DOTNET_ROOT must contain a complete .NET 11 host and runtime tree.")
         endif()
         file(GLOB_RECURSE _dotnet_files CONFIGURE_DEPENDS "${GE_EDITOR_DOTNET_ROOT}/*")
         set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS "${_dotnet_files}")

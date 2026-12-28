@@ -28,7 +28,7 @@ static std::string FindTestAssembly()
     std::vector<std::filesystem::path> candidates = {
         cwd / "DomainRoutingTest.dll",
         cwd / "build" / "DomainRoutingTest.dll",
-        cwd / "Tests" / "ManagedTestAssemblies" / "DomainRoutingTest" / "bin" / "Debug" / "net10.0" / "DomainRoutingTest.dll",
+        cwd / "Tests" / "ManagedTestAssemblies" / "DomainRoutingTest" / "bin" / "Debug" / "net11.0" / "DomainRoutingTest.dll",
     };
     for (const auto& p : candidates) {
         if (std::filesystem::exists(p)) return p.string();
@@ -117,7 +117,7 @@ int main(int argc, char** argv)
 #ifdef _WIN32
     {
         auto cwd = std::filesystem::current_path();
-        auto p = cwd / "Managed" / "HotReload" / "bin" / "Debug" / "net10.0" / "GameEngine.HotReload.dll";
+        auto p = cwd / "Managed" / "HotReload" / "bin" / "Debug" / "net11.0" / "GameEngine.HotReload.dll";
         if (std::filesystem::exists(p)) {
             ::SetEnvironmentVariableA("GE_HRM_PATH", p.string().c_str());
             std::printf("[Diag] GE_HRM_PATH=%s\n", p.string().c_str());

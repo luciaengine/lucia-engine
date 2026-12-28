@@ -59,14 +59,14 @@ jobs:
             libwebkit2gtk-4.1-dev libgtk-3-dev \
             ccache
 
-      # The engine hosts .NET 10; configure stops and names the fix without it.
-      - name: Install the .NET 10 SDK when the image lacks one
+      # The engine hosts .NET 11; configure stops and names the fix without it.
+      - name: Install the .NET 11 SDK when the image lacks one
         run: |
-          if dotnet --list-sdks 2>/dev/null | grep -qE '^10\.'; then
+          if dotnet --list-sdks 2>/dev/null | grep -qE '^11\.'; then
             exit 0
           fi
           curl -fsSL https://dot.net/v1/dotnet-install.sh -o "$RUNNER_TEMP/dotnet-install.sh"
-          bash "$RUNNER_TEMP/dotnet-install.sh" --channel 10.0 --install-dir /usr/share/dotnet
+          bash "$RUNNER_TEMP/dotnet-install.sh" --channel 11.0 --install-dir /usr/share/dotnet
           echo /usr/share/dotnet >> "$GITHUB_PATH"
 
       # The vcpkg binary cache, keyed the way the WebAssembly Release workflow
@@ -254,13 +254,13 @@ jobs:
           "$env:RUNNER_TEMP\$name" >> $env:GITHUB_PATH
           "SCCACHE_DIR=$env:RUNNER_TEMP\sccache" >> $env:GITHUB_ENV
 
-      # The engine hosts .NET 10; configure stops and names the fix without it.
-      - name: Install the .NET 10 SDK when the image lacks one
+      # The engine hosts .NET 11; configure stops and names the fix without it.
+      - name: Install the .NET 11 SDK when the image lacks one
         shell: pwsh
         run: |
-          if ((dotnet --list-sdks 2>$null) -match '^10\.') { exit 0 }
+          if ((dotnet --list-sdks 2>$null) -match '^11\.') { exit 0 }
           Invoke-WebRequest -Uri 'https://dot.net/v1/dotnet-install.ps1' -OutFile "$env:RUNNER_TEMP\dotnet-install.ps1"
-          & "$env:RUNNER_TEMP\dotnet-install.ps1" -Channel 10.0
+          & "$env:RUNNER_TEMP\dotnet-install.ps1" -Channel 11.0
           "$env:USERPROFILE\.dotnet" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
 
       # The sculta port builds with cargo during configure; the Windows image

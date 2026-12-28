@@ -154,7 +154,7 @@ TEST(CompileServerUtilTests, PruneRemovesPidFilesOfExitedHostsOnly)
 // The folder below a root where the build stages the host for this test's configuration.
 static std::filesystem::path HostFolderUnder(const std::filesystem::path& root)
 {
-    return root / "Managed" / "CompileServerHost" / "bin" / GE_TEST_CONFIG_NAME / "net10.0";
+    return root / "Managed" / "CompileServerHost" / "bin" / GE_TEST_CONFIG_NAME / "net11.0";
 }
 
 // An empty stand-in file at the host's staged location under root.
@@ -311,7 +311,7 @@ static std::wstring Widen(const std::string& s) {
 static std::filesystem::path StagedCompileServerHostDll()
 {
     return ApplicationPaths::GetExecutableDirectory() / "Managed" / "CompileServerHost" / "bin" /
-           GE_TEST_CONFIG_NAME / "net10.0" / "GameEngine.CompileServerHost.dll";
+           GE_TEST_CONFIG_NAME / "net11.0" / "GameEngine.CompileServerHost.dll";
 }
 
 static bool StartServerWithSpoofVersion(const std::string& pipe, const std::string& spoof)
@@ -322,7 +322,7 @@ static bool StartServerWithSpoofVersion(const std::string& pipe, const std::stri
         ADD_FAILURE() << "Staged CompileServerHost missing: " << host.string()
                       << " — StageTestCompileServerHost should have "
                          "copied it from Managed/CompileServerHost/bin/" << GE_TEST_CONFIG_NAME
-                      << "/net10.0";
+                      << "/net11.0";
         return false;
     }
 
@@ -608,7 +608,7 @@ TEST(CompileServerUtilTests, HostBuildStopsOnlyTheHostRunningFromItsOutput)
     ASSERT_TRUE(std::filesystem::exists(script)) << script.string();
 
     const auto root = MakeTempWorkspace();
-    const std::filesystem::path otherHost = CopyHost(ownHost, root / "OtherTree" / "net10.0");
+    const std::filesystem::path otherHost = CopyHost(ownHost, root / "OtherTree" / "net11.0");
 
     ScopedTempDirectory temp(root);
     const std::filesystem::path pidDir = root / "GE_CompileServer";
@@ -664,7 +664,7 @@ TEST(CompileServerUtilTests, ShutdownRunningFromStopsOnlyTheHostRunningFromThatP
     ASSERT_TRUE(std::filesystem::exists(ownHost)) << ownHost.string();
 
     const auto root = MakeTempWorkspace();
-    const std::filesystem::path otherHost = CopyHost(ownHost, root / "OtherTree" / "net10.0");
+    const std::filesystem::path otherHost = CopyHost(ownHost, root / "OtherTree" / "net11.0");
 
     ScopedTempDirectory temp(root);
     const std::filesystem::path pidDir = root / "GE_CompileServer";

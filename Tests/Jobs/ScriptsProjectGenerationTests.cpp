@@ -329,7 +329,7 @@ TEST(ScriptsProjectGeneration, HandWrittenProjectInsideAssetsSurvivesOpen)
     const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("GE_ScriptsCsprojHandWritten"));
     const std::filesystem::path& workspaceRoot = workspace.Path();
     const std::string handWritten =
-        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework>"
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework>"
         "</PropertyGroup></Project>";
     const std::filesystem::path userProject = workspaceRoot / "Assets" / "GameEngine.Scripts.csproj";
     WriteFileText(userProject, handWritten);

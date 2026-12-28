@@ -16,7 +16,7 @@ def stage(source, fixture, output, config):
     shutil.copytree(fixture / "Assets/Prefabs", content / "Assets/Prefabs", dirs_exist_ok=True)
     shutil.copy2(fixture / "game.config", content)
     shutil.copy2(fixture / "Assets/Scenes/Route.scene", content / "Assets/Scenes")
-    shutil.copy2(fixture / "bin" / config / "net10.0/GameEngine.Scripts.dll", content / "Managed")
+    shutil.copy2(fixture / "bin" / config / "net11.0/GameEngine.Scripts.dll", content / "Managed")
     records = [json.loads(line) for line in (fixture / "AssetDatabase.assetdb").read_text().splitlines()]
     records[0]["format"] = "assetmanifest"
     records.append({"guid": "8cd54fdf-7661-4f66-9527-f756a255c23b",

@@ -61,7 +61,7 @@ if(NOT DOTNET_EXECUTABLE OR DOTNET_EXECUTABLE STREQUAL "DOTNET_EXECUTABLE-NOTFOU
   if(NOT DOTNET_EXECUTABLE OR DOTNET_EXECUTABLE STREQUAL "DOTNET_EXECUTABLE-NOTFOUND")
     message(FATAL_ERROR
       "ENABLE_SCRIPTING=ON but 'dotnet' was not found. "
-      "Install the .NET 10 SDK, or set DOTNET_ROOT / DOTNET_EXECUTABLE. "
+      "Install the .NET 11 SDK, or set DOTNET_ROOT / DOTNET_EXECUTABLE. "
       "Common macOS path: /usr/local/share/dotnet/dotnet"
     )
   endif()
@@ -108,7 +108,7 @@ function(ge_add_managed_assembly target_name)
   endif()
   if(NOT GE_AMA_OUTPUT)
     message(FATAL_ERROR "ge_add_managed_assembly(${target_name}): OUTPUT argument is required "
-      "(the main assembly, relative to the project directory, for example bin/$<CONFIG>/net10.0/Name.dll)")
+      "(the main assembly, relative to the project directory, for example bin/$<CONFIG>/net11.0/Name.dll)")
   endif()
 
   get_filename_component(_proj_dir "${GE_AMA_CSPROJ}" DIRECTORY)
@@ -184,12 +184,12 @@ endfunction()
 # build in parallel.
 ge_add_managed_assembly(HotReloadAssembly ALL
   CSPROJ  ${CMAKE_SOURCE_DIR}/Managed/HotReload/GameEngine.HotReload.csproj
-  OUTPUT  bin/$<CONFIG>/net10.0/GameEngine.HotReload.dll
+  OUTPUT  bin/$<CONFIG>/net11.0/GameEngine.HotReload.dll
   COMMENT "Building core hot-reload assembly (GameEngine.HotReload.dll)")
 
 ge_add_managed_assembly(CoreBridgeAssembly ALL
   CSPROJ  ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/GameEngine.CoreBridge.csproj
-  OUTPUT  bin/$<CONFIG>/net10.0/GameEngine.CoreBridge.dll
+  OUTPUT  bin/$<CONFIG>/net11.0/GameEngine.CoreBridge.dll
   COMMENT "Building CoreBridge assembly (GameEngine.CoreBridge.dll)")
 
 # Editor Scripting ABI: not part of ALL — Editor.Managed builds it transitively
@@ -259,7 +259,7 @@ endif()
 # a bump must rebuild the host the client then expects.
 ge_add_managed_assembly(CompileServerHost ALL
   CSPROJ  ${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/GameEngine.CompileServerHost.csproj
-  OUTPUT  bin/$<CONFIG>/net10.0/GameEngine.CompileServerHost.dll
+  OUTPUT  bin/$<CONFIG>/net11.0/GameEngine.CompileServerHost.dll
   COMMENT "Building CompileServerHost (GameEngine.CompileServerHost.dll)"
   INPUTS  ${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/CompileServerVersion.txt
   DEPENDS_ON EntitySystemGeneratorAssembly)

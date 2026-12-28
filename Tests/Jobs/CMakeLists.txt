@@ -213,8 +213,8 @@ endif()
 # suite meets the host of this build whether or not its exe relinks.
 add_custom_target(StageHotReloadPipelineCompileServerHost
     COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-            "${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/bin/$<CONFIG>/net10.0"
-            "$<TARGET_FILE_DIR:HotReloadPipelineTests>/Managed/CompileServerHost/bin/$<CONFIG>/net10.0"
+            "${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/bin/$<CONFIG>/net11.0"
+            "$<TARGET_FILE_DIR:HotReloadPipelineTests>/Managed/CompileServerHost/bin/$<CONFIG>/net11.0"
     COMMENT "Staging CompileServerHost beside HotReloadPipelineTests")
 add_dependencies(StageHotReloadPipelineCompileServerHost CompileServerHost)
 add_dependencies(HotReloadPipelineTests StageHotReloadPipelineCompileServerHost)
@@ -244,13 +244,13 @@ endif()
 
 add_custom_command(TARGET BuildManagedCoreBridgeTests POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory
-        ${CMAKE_SOURCE_DIR}/Managed/CoreBridgeTests/bin/${GE_MANAGED_TEST_CFG}/net10.0
+        ${CMAKE_SOURCE_DIR}/Managed/CoreBridgeTests/bin/${GE_MANAGED_TEST_CFG}/net11.0
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:GameEngine.NativeShim>
-        ${CMAKE_SOURCE_DIR}/Managed/CoreBridgeTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/$<TARGET_FILE_NAME:GameEngine.Native>
+        ${CMAKE_SOURCE_DIR}/Managed/CoreBridgeTests/bin/${GE_MANAGED_TEST_CFG}/net11.0/$<TARGET_FILE_NAME:GameEngine.Native>
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/${GE_MANAGED_TEST_CFG}/net10.0/GameEngine.CoreBridge.dll
-        ${CMAKE_SOURCE_DIR}/Managed/CoreBridgeTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/GameEngine.CoreBridge.dll
+        ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/${GE_MANAGED_TEST_CFG}/net11.0/GameEngine.CoreBridge.dll
+        ${CMAKE_SOURCE_DIR}/Managed/CoreBridgeTests/bin/${GE_MANAGED_TEST_CFG}/net11.0/GameEngine.CoreBridge.dll
     COMMENT "Copying GameEngine.Native and CoreBridge to Managed CoreBridgeTests output")
 
 # Same config-mapping rule as ManagedInteropTests below: the -c must match the genex the build
@@ -268,17 +268,17 @@ if(_ge_jobs_owns_managed_interop)
     add_dependencies(BuildManagedInteropTests GameEngine.NativeShim)
     add_custom_command(TARGET BuildManagedInteropTests POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E make_directory
-            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0
+            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net11.0
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
             $<TARGET_FILE:GameEngine.NativeShim>
-            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/$<TARGET_FILE_NAME:GameEngine.Native>
+            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net11.0/$<TARGET_FILE_NAME:GameEngine.Native>
         COMMENT "Copying GameEngine.Native to Managed InteropTests output")
 
     add_custom_command(TARGET BuildManagedInteropTests POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E remove -f
-            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/hostfxr.dll
+            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net11.0/hostfxr.dll
         COMMAND ${CMAKE_COMMAND} -E remove -f
-            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net10.0/nethost.dll
+            ${CMAKE_SOURCE_DIR}/Managed/InteropTests/bin/${GE_MANAGED_TEST_CFG}/net11.0/nethost.dll
         COMMENT "Preparing Managed InteropTests output")
 endif()
 
@@ -326,13 +326,13 @@ set_tests_properties(ManagedInteropSmoke PROPERTIES
 # Ensure native shim and CoreBridge are available next to InteropSmoke output
 add_custom_command(TARGET ManagedInteropSmoke POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E make_directory
-        ${CMAKE_SOURCE_DIR}/Managed/InteropSmoke/bin/${GE_MANAGED_TEST_CFG}/net10.0
+        ${CMAKE_SOURCE_DIR}/Managed/InteropSmoke/bin/${GE_MANAGED_TEST_CFG}/net11.0
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         $<TARGET_FILE:GameEngine.NativeShim>
-        ${CMAKE_SOURCE_DIR}/Managed/InteropSmoke/bin/${GE_MANAGED_TEST_CFG}/net10.0/$<TARGET_FILE_NAME:GameEngine.Native>
+        ${CMAKE_SOURCE_DIR}/Managed/InteropSmoke/bin/${GE_MANAGED_TEST_CFG}/net11.0/$<TARGET_FILE_NAME:GameEngine.Native>
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
-        ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/${GE_MANAGED_TEST_CFG}/net10.0/GameEngine.CoreBridge.dll
-        ${CMAKE_SOURCE_DIR}/Managed/InteropSmoke/bin/${GE_MANAGED_TEST_CFG}/net10.0/GameEngine.CoreBridge.dll
+        ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/${GE_MANAGED_TEST_CFG}/net11.0/GameEngine.CoreBridge.dll
+        ${CMAKE_SOURCE_DIR}/Managed/InteropSmoke/bin/${GE_MANAGED_TEST_CFG}/net11.0/GameEngine.CoreBridge.dll
     COMMENT "Copying GameEngine.Native and CoreBridge to InteropSmoke output")
 
 
@@ -350,10 +350,10 @@ if(WIN32)
     set(_ge_managed_cfg "${GE_MANAGED_TEST_CFG}")
     add_custom_command(TARGET HotReloadPipelineTests POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/${_ge_managed_cfg}/net10.0/GameEngine.CoreBridge.dll
-            ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/${_ge_managed_cfg}/net10.0/GameEngine.HotReload.dll
-            ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/${_ge_managed_cfg}/net10.0/GameEngine.HotReload.runtimeconfig.json
-            ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/${_ge_managed_cfg}/net10.0/GameEngine.HotReload.deps.json
+            ${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/${_ge_managed_cfg}/net11.0/GameEngine.CoreBridge.dll
+            ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/${_ge_managed_cfg}/net11.0/GameEngine.HotReload.dll
+            ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/${_ge_managed_cfg}/net11.0/GameEngine.HotReload.runtimeconfig.json
+            ${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/${_ge_managed_cfg}/net11.0/GameEngine.HotReload.deps.json
             ${CMAKE_SOURCE_DIR}/Managed/Scripting.Runtime/bin/${_ge_managed_cfg}/GameEngine.Scripting.Runtime.dll
             ${CMAKE_SOURCE_DIR}/Managed/Scripting.Runtime/bin/${_ge_managed_cfg}/GameEngine.Scripting.ABI.dll
             ${CMAKE_SOURCE_DIR}/Managed/Scripting.Runtime/bin/${_ge_managed_cfg}/GameEngine.ECS.ABI.dll

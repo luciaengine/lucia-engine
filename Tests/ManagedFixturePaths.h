@@ -43,7 +43,7 @@ inline std::filesystem::path StagedBinDir()
 inline std::filesystem::path DomainRoutingTestDir()
 {
     return TestPaths::StagedRoot() / "Tests" / "ManagedTestAssemblies" / "DomainRoutingTest" / "bin"
-           / GE_MANAGED_FIXTURE_CONFIG / "net10.0";
+           / GE_MANAGED_FIXTURE_CONFIG / "net11.0";
 }
 
 /// The DomainRoutingTest fixture assembly.
@@ -52,11 +52,11 @@ inline std::filesystem::path DomainRoutingTestDll()
     return DomainRoutingTestDir() / "DomainRoutingTest.dll";
 }
 
-/// ScriptAssemblies/<config>/net10.0, the layout BuildAndStageScriptsAssembly.cmake
+/// ScriptAssemblies/<config>/net11.0, the layout BuildAndStageScriptsAssembly.cmake
 /// and StageCoreBridgeAndHotReload stage managed assemblies into.
 inline std::filesystem::path ScriptAssembliesDir()
 {
-    return StagedBinDir() / "ScriptAssemblies" / GE_MANAGED_FIXTURE_CONFIG / "net10.0";
+    return StagedBinDir() / "ScriptAssemblies" / GE_MANAGED_FIXTURE_CONFIG / "net11.0";
 }
 
 /// Why a suite skips when FindScriptsAssemblyDll() comes back empty. The engine
@@ -77,7 +77,7 @@ inline std::filesystem::path FindScriptsAssemblyDll()
 {
     const std::filesystem::path candidates[] = {
         ScriptAssembliesDir() / "GameEngine.Scripts.dll",
-        TestPaths::ExecutableDirectory() / "ScriptAssemblies" / GE_MANAGED_FIXTURE_CONFIG / "net10.0"
+        TestPaths::ExecutableDirectory() / "ScriptAssemblies" / GE_MANAGED_FIXTURE_CONFIG / "net11.0"
             / "GameEngine.Scripts.dll",
         TestPaths::ExecutableDirectory() / "ScriptAssemblies" / "GameEngine.Scripts.dll",
     };

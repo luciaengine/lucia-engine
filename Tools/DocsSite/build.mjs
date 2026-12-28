@@ -497,7 +497,7 @@ function main() {
   const homeMain = `
     <section class="hero">
       <h1>Lucia Documentation</h1>
-      <p>Official documentation for Lucia Engine — an open-source C++20 game engine with a GPU-driven Vulkan/Metal/WebGPU renderer, archetype ECS, hot-reloadable C# (.NET 10) scripting, and integrated creative workspaces.</p>
+      <p>Official documentation for Lucia Engine — an open-source C++20 game engine with a GPU-driven Vulkan/Metal/WebGPU renderer, archetype ECS, hot-reloadable C# (.NET 11) scripting, and integrated creative workspaces.</p>
       <div class="hero-actions">
         <a class="portal-button" href="${escapeHtml(base)}getting-started/first-project/">Get started →</a>
         <a class="portal-button secondary" href="${escapeHtml(base)}getting-started/building-from-source/">Build from source</a>

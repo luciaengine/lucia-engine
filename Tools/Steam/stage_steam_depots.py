@@ -146,18 +146,18 @@ def _require_windows_x64(path: Path) -> None:
 
 def _validate_bundled_dotnet(dotnet_root: Path, spec: PlatformSpec) -> None:
     if not dotnet_root.is_dir():
-        raise FileNotFoundError(f"Bundled .NET 10 directory missing: {dotnet_root}")
-    fxr_matches = list((dotnet_root / "host" / "fxr").glob(f"10.*/{spec.hostfxr_file}"))
+        raise FileNotFoundError(f"Bundled .NET 11 directory missing: {dotnet_root}")
+    fxr_matches = list((dotnet_root / "host" / "fxr").glob(f"11.*/{spec.hostfxr_file}"))
     coreclr_matches = list(
-        (dotnet_root / "shared" / "Microsoft.NETCore.App").glob(f"10.*/{spec.coreclr_file}")
+        (dotnet_root / "shared" / "Microsoft.NETCore.App").glob(f"11.*/{spec.coreclr_file}")
     )
     if not fxr_matches:
         raise FileNotFoundError(
-            f"Bundled .NET 10 hostfxr ({spec.hostfxr_file}) missing under {dotnet_root / 'host' / 'fxr'}"
+            f"Bundled .NET 11 hostfxr ({spec.hostfxr_file}) missing under {dotnet_root / 'host' / 'fxr'}"
         )
     if not coreclr_matches:
         raise FileNotFoundError(
-            f"Bundled .NET 10 runtime ({spec.coreclr_file}) missing under {dotnet_root / 'shared' / 'Microsoft.NETCore.App'}"
+            f"Bundled .NET 11 runtime ({spec.coreclr_file}) missing under {dotnet_root / 'shared' / 'Microsoft.NETCore.App'}"
         )
     if spec.key == "windows-x64":
         for library in fxr_matches + coreclr_matches:
@@ -452,7 +452,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--app-id", type=int, default=0, help="Steamworks App ID (default: 0 dry-run placeholder)")
     parser.add_argument("--desc", default="Lucia Engine SteamPipe build", help="Steam build description")
     parser.add_argument("--set-live", default="", help="Optional Steam branch to set live (e.g. staging, beta)")
-    parser.add_argument("--require-bundled-dotnet", action="store_true", help="Fail if private .NET 10 runtime is missing")
+    parser.add_argument("--require-bundled-dotnet", action="store_true", help="Fail if private .NET 11 runtime is missing")
     parser.add_argument("--keep-pdb", action="store_true", help="Keep Windows PDB files in staged content")
 
     for key, spec in PLATFORMS.items():

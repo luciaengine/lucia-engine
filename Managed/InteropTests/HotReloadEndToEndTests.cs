@@ -33,7 +33,7 @@ namespace GameEngine.ManagedInteropTests
             if (!File.Exists(built))
             {
                 // Fallback to repo build output
-                built = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "HotReload", "bin", "Debug", "net10.0", "GameEngine.HotReload.dll"));
+                built = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "HotReload", "bin", "Debug", "net11.0", "GameEngine.HotReload.dll"));
             }
             Assert.That(File.Exists(built), Is.True, $"HotReload assembly not found: {built}");
 
@@ -65,7 +65,7 @@ namespace GameEngine.ManagedInteropTests
             var script = Path.Combine(dir, "HotReloadTest.cs");
 
             // Minimal SDK project to keep tools happy (the helper compiles sources directly).
-            File.WriteAllText(csproj, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+            File.WriteAllText(csproj, "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
 
             // Initial script content returning 1
             File.WriteAllText(script,

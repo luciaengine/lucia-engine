@@ -88,7 +88,7 @@ Release builds can enable **Check for Updates…** in the Lucia Engine applicati
 Publish a Developer ID-signed, notarized Editor bundle and keep its bundle ID and signing identity consistent across releases. Increase `VERSION` for each update so the next bundle has a higher `CFBundleVersion`. On the release-signing Mac, run `bin/generate_keys --account lucia-engine` from the Sparkle distribution. Use the public key it prints for `GE_EDITOR_UPDATE_PUBLIC_KEY` and keep the private key in the release signer’s Keychain. Run `bin/generate_appcast --account lucia-engine` on the release archive directory to sign the appcast and archive. Publish the appcast at a stable HTTPS URL and its archives at the HTTPS URLs listed in the feed. Verify with two staged versions using a test feed before updating the production feed. [Sparkle publishing guide](https://sparkle-project.org/documentation/publishing/)
 
 For a hardened Editor release with C# scripting, set `GE_EDITOR_DOTNET_ROOT`
-to a prepared .NET 10 runtime directory with `host/fxr` and
+to a prepared .NET 11 runtime directory with `host/fxr` and
 `shared/Microsoft.NETCore.App`. Include the .NET license and third-party
 notices. The Editor uses this private runtime when present. Sign its native
 binaries with the Editor's Developer ID before sealing the bundle, then sign
@@ -98,7 +98,7 @@ enabled.
 
 ### Linux
 
-Use the prerequisites below, including a C++20 compiler, CMake 3.25 or newer, Ninja, and the .NET 10 SDK. Ninja sets the configuration at configure time.
+Use the prerequisites below, including a C++20 compiler, CMake 3.25 or newer, Ninja, and the .NET 11 SDK. Ninja sets the configuration at configure time.
 
 ```bash
 git clone https://github.com/luciaengine/lucia-engine.git
@@ -112,7 +112,7 @@ Run the `Editor` launcher rather than `Editor.bin` so the supported runtime defa
 
 ## Prerequisites
 
-The engine hosts .NET 10: the managed assemblies target `net10.0` and run on the newest installed 10.0 patch. Other .NET SDKs installed beside the .NET 10 SDK are fine (`dotnet --list-sdks`). An older SDK alone cannot build the managed assemblies (error `NETSDK1045`), and without any `dotnet` configure stops and names the fix.
+The engine hosts .NET 11: the managed assemblies target `net11.0` and run on the newest installed 11.0 patch. Other .NET SDKs installed beside the .NET 11 SDK are fine (`dotnet --list-sdks`). An older SDK alone cannot build the managed assemblies (error `NETSDK1045`), and without any `dotnet` configure stops and names the fix.
 
 ### Windows
 
@@ -120,7 +120,7 @@ The engine hosts .NET 10: the managed assemblies target `net10.0` and run on the
 |---|---|---|
 | **A clone path with no spaces, outside `Program Files`** (for example `C:\Dev\GameEngine`) | vcpkg builds about 60 third-party libraries inside the checkout; several of their build systems (meson, autotools) break on a space in the path, and `Program Files` is write-protected. A clone under `C:\Program Files\...\GameEngine` fails in the first configure while building harfbuzz (`ninja install`, error 1181). | — |
 | **Visual Studio 2026** with the *Desktop development with C++* workload | Includes MSVC, **CMake 3.25 or newer**, **Ninja** and Git; nothing else to install for CMake. A standalone CMake 3.25+ and Ninja on PATH also work. Visual Studio 2022 also works: swap `vs2026-` for `vs2022-` in preset names. | [visualstudio.microsoft.com/downloads](https://visualstudio.microsoft.com/downloads/) |
-| **.NET 10 SDK** | C# scripting host and managed assemblies. | `winget install Microsoft.DotNet.SDK.10` |
+| **.NET 11 SDK** | C# scripting host and managed assemblies. | `winget install Microsoft.DotNet.SDK.10` |
 | **Vulkan-capable GPU driver** | Runtime requirement (Vulkan 1.3). | GPU vendor |
 | **Microsoft GameInput runtime** | Runtime requirement for gamepads on Windows. Without it the editor and the Player run with gamepads off and log the fix. | `winget install Microsoft.GameInput` |
 | **Vulkan SDK** *(recommended)* | Not needed to compile. Supplies the validation layers Debug builds enable, and `spirv-val`. | [vulkan.lunarg.com](https://vulkan.lunarg.com/) |
@@ -135,7 +135,7 @@ The engine hosts .NET 10: the managed assemblies target `net10.0` and run on the
 | **CMake 3.25 or newer**, **Ninja** and **pkg-config** | Used by the command-line presets; vcpkg needs `pkg-config` to build ports such as `clipper2`. | `brew install cmake ninja pkg-config` |
 | **MoltenVK** | Required by the default Editor/Player bundle staging (`libMoltenVK.dylib`) for the Vulkan fallback, even though native Metal is selected by default. Homebrew's `molten-vk` is enough to build. The Vulkan SDK for macOS also includes MoltenVK and adds the validation layers; it is detected under `~/VulkanSDK/<version>/macOS`, or set `VULKAN_SDK` if it is elsewhere. | `brew install molten-vk`, or [Vulkan SDK](https://vulkan.lunarg.com/) |
 | **Dependency build tools** | Used by vcpkg ports on a fresh build. | `brew install pkg-config autoconf autoconf-archive automake libtool` |
-| **.NET 10 SDK** | C# scripting host and managed assemblies; the arm64 build on Apple Silicon. Not needed with `-DENABLE_SCRIPTING=OFF`. | `brew install --cask dotnet-sdk@10` (the unversioned `dotnet-sdk` cask is the newest major version), or [dotnet.microsoft.com](https://dotnet.microsoft.com/download/dotnet/10.0) |
+| **.NET 11 SDK** | C# scripting host and managed assemblies; the arm64 build on Apple Silicon. Not needed with `-DENABLE_SCRIPTING=OFF`. | `brew install --cask dotnet-sdk@10` (the unversioned `dotnet-sdk` cask is the newest major version), or [dotnet.microsoft.com](https://dotnet.microsoft.com/download/dotnet/11.0) |
 | **Node.js 20 or newer** *(optional)* | Same use as on Windows. `GameEngineCli` needs the nodejs.org installer: Homebrew's `node` uses a shared libnode, which cannot build a single executable. With both installed, configure with `-DGE_NODE_EXECUTABLE=/usr/local/bin/node`. | [nodejs.org](https://nodejs.org/), or `brew install node` without `GameEngineCli` |
 | **sccache** *(optional)* | Compiler cache for the `macos-arm64-ninja-sccache` preset: a fresh worktree reuses objects other trees compiled. Run `./Tools/Scripts/sccache-worktrees.sh` after `git worktree add`. | `brew install sccache` |
 | **Python 3.10 or newer** | Required on `PATH` for Meson-based vcpkg ports when building dependencies from source. Also used by the macOS editor's Steam Deck export. The `python3` that ships with Xcode is 3.9, which is too old; use Homebrew Python. | `brew install python` |
@@ -158,7 +158,7 @@ node --version    # optional
 | **Dependency build tools** | Required or recommended by [vcpkg](https://learn.microsoft.com/en-us/vcpkg/concepts/supported-hosts). | `sudo apt install build-essential cmake ninja-build pkg-config git curl zip unzip tar autoconf autoconf-archive automake libtool nasm` (nasm builds openh264, the Linux H.264 video encoder) |
 | **Windowing packages** | X11 windowing and Vulkan surface headers. | `sudo apt install libxinerama-dev libxcursor-dev xorg-dev libglu1-mesa-dev libwayland-dev` |
 | **Vulkan driver and tools** | Runtime requirement, plus the validation layers. | `sudo apt install mesa-vulkan-drivers vulkan-tools vulkan-validationlayers` |
-| **.NET 10 SDK** | C# scripting host and managed assemblies. | [Linux installation guide](https://learn.microsoft.com/en-us/dotnet/core/install/linux) |
+| **.NET 11 SDK** | C# scripting host and managed assemblies. | [Linux installation guide](https://learn.microsoft.com/en-us/dotnet/core/install/linux) |
 | **Node.js 20 or newer** *(optional)* | Same use as on Windows. | your distribution's `nodejs` package, or [nodejs.org](https://nodejs.org/) |
 | **Python 3.10 or newer** | Required on `PATH` for Meson-based vcpkg ports when building dependencies from source. Also runs the publishing scripts. | your distribution's `python3` package |
 
@@ -206,11 +206,11 @@ cmake --build --preset player-steamdeck -j 8
 # output: build/steamdeck-x64-local/bin/RelWithDebInfo/Apps/Player/
 ```
 
-From a Mac, `./Tools/Scripts/build-steamdeck-docker.sh` produces the same build through Docker (`--unity` for a faster cold build) and packages a tarball to copy onto the Deck. To build with scripting on the Deck, add `-DENABLE_SCRIPTING=ON` with the .NET 10 SDK installed.
+From a Mac, `./Tools/Scripts/build-steamdeck-docker.sh` produces the same build through Docker (`--unity` for a faster cold build) and packages a tarball to copy onto the Deck. To build with scripting on the Deck, add `-DENABLE_SCRIPTING=ON` with the .NET 11 SDK installed.
 
 ## C# gameplay on mobile
 
-Open **Build** in the macOS Editor and select **Android** or **iOS**. Install the .NET 10 SDK for projects with C# gameplay. The first export needs NuGet access to restore the ARM64 NativeAOT runtime. The export can include C++ and C# in the same game. Packaged scripts run as native code, with hot reload available during development in the Editor.
+Open **Build** in the macOS Editor and select **Android** or **iOS**. Install the .NET 11 SDK for projects with C# gameplay. The first export needs NuGet access to restore the ARM64 NativeAOT runtime. The export can include C++ and C# in the same game. Packaged scripts run as native code, with hot reload available during development in the Editor.
 
 In **Project Settings > Build > Android / iOS > Mobile build**, you can choose the package format (`.apk` or Google Play `.aab` targeting Android API 35; `.app` or distribution `.ipa` on iOS), screen orientation (`Landscape`, `Portrait`, or `Auto`), and build number (`versionCode` / `CFBundleVersion`). For Android release signing, set **Release keystore** and **Keystore alias** in Project Settings and provide passwords through `GE_ANDROID_KEYSTORE_PASS` (and optionally `GE_ANDROID_KEY_PASS`) in the environment. Building `.aab` requires `bundletool` on `PATH` or `GE_BUNDLETOOL_JAR`.
 
