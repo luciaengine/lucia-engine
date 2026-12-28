@@ -6,6 +6,7 @@
 #include "Graph/GraphNode/GraphNodeMetrics.h"
 #include "Mathematics/Vector2.h"
 #include "Types/FlatMap.h"
+#include "Types/FlatSet.h"
 #include "Types/StringHash.h"
 #include "Types/Types.h"
 #include "UI/UIElement.h"
@@ -294,6 +295,7 @@ public:
     /** Nodes the last compile blamed; they render with the error class until the
      *  next call. Pass an empty set to clear. */
     void SetErrorNodes(const std::unordered_set<std::string>& nodeIds);
+    void SetErrorNodeIds(const FlatSet<std::string>& nodeIds);
     /** Add transition animation pulses for the provided link ids. */
     void AddRuntimeTransitionPulses(const std::vector<std::string>& linkIds);
     /** Advance active runtime transition pulse animation state. */
@@ -506,7 +508,7 @@ private:
     std::string m_NodeSearchFilter;  /* when non-empty, nodes matching this (typeId/displayName) get highlight border */
     std::string m_NodeSearchField{"all"};
     std::unordered_set<std::string> m_RuntimeActiveNodeIds;
-    std::unordered_set<std::string> m_ErrorNodeIds;
+    FlatSet<std::string> m_ErrorNodeIds;
     struct RuntimeTransitionPulse
     {
         float Phase = 0.f;

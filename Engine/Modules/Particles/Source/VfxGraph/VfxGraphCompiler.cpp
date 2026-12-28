@@ -1,6 +1,7 @@
 #include "Particles/VfxGraph/VfxGraphCompiler.h"
 
 #include "Types/FlatMap.h"
+#include "Types/FlatSet.h"
 #include "Types/Fnv1a.h"
 #include "Types/FormatNumber.h"
 #include "Types/StringUtils.h"
@@ -12,7 +13,6 @@
 #include <queue>
 #include <string>
 #include <string_view>
-#include <unordered_set>
 #include <vector>
 
 namespace GameEngine::Particles
@@ -592,11 +592,11 @@ VfxGraphCompileResult VfxGraphCompiler::Compile(const VfxGraph& graph,
     std::sort(outputNodeIds.begin(), outputNodeIds.end());
 
     // Reverse reachability from outputs across both flow and data links.
-    std::unordered_set<uint32_t> reachable;
+    FlatSet<uint32_t> reachable;
     std::priority_queue<uint32_t, std::vector<uint32_t>, std::greater<uint32_t>> frontier;
     for (const uint32_t outputId : outputNodeIds)
     {
-        if (reachable.insert(outputId).second)
+        if (reachable.Insert(outputId))
             frontier.push(outputId);
     }
     while (!frontier.empty())
@@ -607,14 +607,14 @@ VfxGraphCompileResult VfxGraphCompiler::Compile(const VfxGraph& graph,
         {
             if (link.TargetNodeId != current)
                 continue;
-            if (reachable.insert(link.SourceNodeId).second)
+            if (reachable.Insert(link.SourceNodeId))
                 frontier.push(link.SourceNodeId);
         }
     }
 
     for (const VfxNode& node : graph.Nodes())
     {
-        if (!reachable.contains(node.Id))
+        if (!reachable.Contains(node.Id))
             result.PrunedNodeIds.push_back(node.Id);
     }
     std::sort(result.PrunedNodeIds.begin(), result.PrunedNodeIds.end());

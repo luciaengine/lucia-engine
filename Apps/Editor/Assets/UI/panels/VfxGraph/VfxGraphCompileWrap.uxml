@@ -1,0 +1,4 @@
+<UIElement id="NodeGraphCompileWrap" class="node-graph-compile-wrap">
+  <Button id="NodeGraphCompileButton" class="small secondary node-graph-compile-button needs-compile" text="Compile" tooltip="Compile the VFX graph into GPU compute GLSL and WGSL" />
+  <UIElement id="NodeGraphCompileStatusDot" class="node-graph-compile-status-dot stale" />
+</UIElement>

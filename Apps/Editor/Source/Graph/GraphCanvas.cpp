@@ -1228,7 +1228,7 @@ bool GraphCanvas::BindLiveNode(const Graph::Node& node)
     visual.Selected = IsNodeSelected(node.Id);
     visual.SearchMatch = NodeMatchesSearch(node);
     visual.RuntimeActive = m_RuntimeActiveNodeIds.count(node.Id) != 0;
-    visual.HasError = m_ErrorNodeIds.count(node.Id) != 0;
+    visual.HasError = m_ErrorNodeIds.Contains(node.Id);
     slot->BindModel(node, m_Model->KindId, visual, &host);
     const Mathematics::Rect rect{
         node.PositionX * m_Zoom,
@@ -1309,7 +1309,7 @@ void GraphCanvas::ApplyNodeVisualStates()
         visual.Selected = IsNodeSelected(id);
         visual.SearchMatch = searchMatch;
         visual.RuntimeActive = m_RuntimeActiveNodeIds.count(id) != 0;
-        visual.HasError = m_ErrorNodeIds.count(id) != 0;
+        visual.HasError = m_ErrorNodeIds.Contains(id);
         slot->ApplyVisualState(visual);
     }
     RaiseSelectedNodes();
@@ -1775,13 +1775,34 @@ void GraphCanvas::SetRuntimeActiveNodes(const std::unordered_set<std::string>& n
     MarkDirty(VisualDirty);
 }
 
-void GraphCanvas::SetErrorNodes(const std::unordered_set<std::string>& nodeIds)
+void GraphCanvas::SetErrorNodeIds(const FlatSet<std::string>& nodeIds)
 {
-    if (m_ErrorNodeIds == nodeIds)
+    bool same = m_ErrorNodeIds.Size() == nodeIds.Size();
+    if (same)
+    {
+        for (const std::string& id : nodeIds)
+        {
+            if (!m_ErrorNodeIds.Contains(id))
+            {
+                same = false;
+                break;
+            }
+        }
+    }
+    if (same)
         return;
     m_ErrorNodeIds = nodeIds;
     ApplyNodeVisualStates();
     MarkDirty(VisualDirty);
+}
+
+void GraphCanvas::SetErrorNodes(const std::unordered_set<std::string>& nodeIds)
+{
+    FlatSet<std::string> converted;
+    converted.Reserve(nodeIds.size());
+    for (const std::string& id : nodeIds)
+        converted.Insert(id);
+    SetErrorNodeIds(converted);
 }
 
 void GraphCanvas::AddRuntimeTransitionPulses(const std::vector<std::string>& linkIds)

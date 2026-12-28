@@ -1,0 +1,11 @@
+<UIElement id="VfxGraphDiagnostics" class="node-graph-diagnostics vfx-graph-hidden">
+  <UIElement id="VfxGraphDiagnosticsSummary" class="node-graph-diagnostic-summary">
+    <UIElement id="VfxGraphDiagnosticsChevron" class="node-graph-diagnostic-chevron" />
+    <Label id="VfxGraphDiagnosticsSummaryText" class="node-graph-diagnostic-summary-text" />
+  </UIElement>
+  <UIElement id="VfxGraphDiagnosticsList" class="node-graph-diagnostic-list">
+    <ScrollView id="VfxGraphDiagnosticsScroll" class="node-graph-diagnostic-scroll">
+      <UIElement id="VfxGraphDiagnosticsListContent" class="node-graph-diagnostic-list-content" />
+    </ScrollView>
+  </UIElement>
+</UIElement>

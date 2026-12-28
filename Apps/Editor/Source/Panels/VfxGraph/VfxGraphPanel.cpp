@@ -1,6 +1,5 @@
 #include "Panels/VfxGraph/VfxGraphPanel.h"
 
-#include "Editor/Registries/EditorPanelRegistry.h"
 #include "Graph/GraphModel.h"
 #include "Graph/GraphNode/GraphAutoLayout.h"
 #include "Graph/GraphNode/GraphNodeMetrics.h"
@@ -11,10 +10,13 @@
 #include "Mathematics/Vector4.h"
 #include "Types/Color.h"
 #include "Types/FlatMap.h"
+#include "Types/FlatSet.h"
 #include "Types/FormatNumber.h"
 #include "Types/ParseNumber.h"
+#include "Types/StringId.h"
 #include "Types/StringUtils.h"
 #include "UI/ActivateOnRelease.h"
+#include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/ScrollView.h"
@@ -29,7 +31,6 @@
 #include <memory>
 #include <string>
 #include <string_view>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -39,7 +40,31 @@ namespace
 {
 
 constexpr const char* kVfxGraphStylePath = "UI/panels/VfxGraph/VfxGraphPanel.css";
+constexpr const char* kVfxGraphCodeDrawerLayoutPath = "UI/panels/VfxGraph/VfxGraphPanel.uxml";
+constexpr const char* kVfxGraphCompileWrapLayoutPath = "UI/panels/VfxGraph/VfxGraphCompileWrap.uxml";
+constexpr const char* kVfxGraphStatusLabelLayoutPath = "UI/panels/VfxGraph/VfxGraphStatusLabel.uxml";
+constexpr const char* kVfxGraphDiagnosticsLayoutPath = "UI/panels/VfxGraph/VfxGraphDiagnostics.uxml";
+constexpr const char* kVfxGraphDiagnosticRowLayoutPath = "UI/panels/VfxGraph/VfxGraphDiagnosticRow.uxml";
 constexpr const char* kHiddenClass = "vfx-graph-hidden";
+
+constexpr std::string_view kCompileWrapRequiredIds[] = {
+    "NodeGraphCompileButton",
+    "NodeGraphCompileStatusDot",
+};
+constexpr std::string_view kDiagnosticsRequiredIds[] = {
+    "VfxGraphDiagnosticsSummary",
+    "VfxGraphDiagnosticsChevron",
+    "VfxGraphDiagnosticsSummaryText",
+    "VfxGraphDiagnosticsList",
+    "VfxGraphDiagnosticsScroll",
+    "VfxGraphDiagnosticsListContent",
+};
+constexpr std::string_view kCodeDrawerRequiredIds[] = {
+    "VfxGraphCodeGlsl",
+    "VfxGraphCodeWgsl",
+    "VfxGraphCodeMeta",
+    "VfxGraphCodeOutput",
+};
 
 constexpr std::array<Particles::VfxNodeType, 14> kAllVfxNodeTypes = {
     Particles::VfxNodeType::SpawnRate,
@@ -337,15 +362,6 @@ void SetElementClass(UIElement* element, const char* className, bool enabled)
         element->RemoveClass(className);
 }
 
-const bool s_VfxGraphPanelRegistered = [] {
-    Editor::EditorPanelRegistry::Get().RegisterPanelType({
-        .TypeKey = "VfxGraphPanel",
-        .Factory = [] { return std::make_unique<VfxGraphPanel>(); },
-        .DefaultAnchorPanelId = "SceneView",
-    });
-    return true;
-}();
-
 } // namespace
 
 VfxGraphPanel::VfxGraphPanel()
@@ -437,31 +453,19 @@ std::vector<GraphToolbarEntry> VfxGraphPanel::ToolbarEntries()
         "",
         "",
         {},
-        [this]()
+        [this]() -> std::unique_ptr<UIElement>
         {
-            auto wrap = std::make_unique<UIElement>();
-            wrap->SetId("NodeGraphCompileWrap");
-            wrap->AddClass("node-graph-compile-wrap");
+            std::unique_ptr<UIElement> wrap =
+                Editor::ControlLayoutLoader::Load(kVfxGraphCompileWrapLayoutPath, kCompileWrapRequiredIds);
+            if (!wrap)
+                return {};
 
-            auto compileButton = std::make_unique<Button>();
-            compileButton->SetId("NodeGraphCompileButton");
-            compileButton->AddClass("small");
-            compileButton->AddClass("secondary");
-            compileButton->AddClass("node-graph-compile-button");
-            compileButton->AddClass("needs-compile");
-            compileButton->SetText("Compile");
-            compileButton->SetTooltip("Compile the VFX graph into GPU compute GLSL and WGSL");
-            compileButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { Compile(); });
-            m_CompileButton = compileButton.get();
-            wrap->AddChild(std::move(compileButton));
-
-            auto dot = std::make_unique<UIElement>();
-            dot->SetId("NodeGraphCompileStatusDot");
-            dot->AddClass("node-graph-compile-status-dot");
-            dot->AddClass("stale");
-            m_CompileStatusDot = dot.get();
-            wrap->AddChild(std::move(dot));
-
+            if (auto* compileButton = dynamic_cast<Button*>(wrap->FindById("NodeGraphCompileButton"_sid)))
+            {
+                compileButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { Compile(); });
+                m_CompileButton = compileButton;
+            }
+            m_CompileStatusDot = wrap->FindById("NodeGraphCompileStatusDot"_sid);
             return wrap;
         },
     });
@@ -471,108 +475,61 @@ std::vector<GraphToolbarEntry> VfxGraphPanel::ToolbarEntries()
 
 void VfxGraphPanel::ContributeStatusLabel(UIElement& toolbar)
 {
-    auto compileStatus = std::make_unique<Label>();
-    compileStatus->SetId("NodeGraphCompileStatus");
-    compileStatus->AddClass("inspector-text");
-    compileStatus->SetText("");
-    m_CompileStatusLabel = compileStatus.get();
-    toolbar.AddChild(std::move(compileStatus));
+    m_CompileStatusLabel = dynamic_cast<Label*>(
+        Editor::ControlLayoutLoader::Mount(toolbar, kVfxGraphStatusLabelLayoutPath));
 }
 
 void VfxGraphPanel::ContributeDiagnosticsStrip(UIElement& container)
 {
-    auto diagnostics = std::make_unique<UIElement>();
-    diagnostics->SetId("VfxGraphDiagnostics");
-    diagnostics->AddClass("node-graph-diagnostics");
-    diagnostics->AddClass(kHiddenClass);
+    UIElement* diagnostics =
+        Editor::ControlLayoutLoader::Mount(container, kVfxGraphDiagnosticsLayoutPath, kDiagnosticsRequiredIds);
+    if (!diagnostics)
+        return;
 
-    auto summary = std::make_unique<UIElement>();
-    summary->AddClass("node-graph-diagnostic-summary");
-    auto chevron = std::make_unique<UIElement>();
-    chevron->AddClass("node-graph-diagnostic-chevron");
-    m_DiagnosticsChevron = chevron.get();
-    summary->AddChild(std::move(chevron));
+    m_DiagnosticsStrip = diagnostics;
+    m_DiagnosticsSummary = diagnostics->FindById("VfxGraphDiagnosticsSummary"_sid);
+    m_DiagnosticsChevron = diagnostics->FindById("VfxGraphDiagnosticsChevron"_sid);
+    m_DiagnosticsSummaryText = dynamic_cast<Label*>(diagnostics->FindById("VfxGraphDiagnosticsSummaryText"_sid));
+    m_DiagnosticsList = diagnostics->FindById("VfxGraphDiagnosticsList"_sid);
+    m_DiagnosticsListContent = diagnostics->FindById("VfxGraphDiagnosticsListContent"_sid);
 
-    auto summaryText = std::make_unique<Label>();
-    summaryText->AddClass("node-graph-diagnostic-summary-text");
-    m_DiagnosticsSummaryText = summaryText.get();
-    summary->AddChild(std::move(summaryText));
-    EditorUI::ActivateOnRelease(*summary, [this]() { ToggleDiagnosticsExpanded(); });
-    m_DiagnosticsSummary = summary.get();
-    diagnostics->AddChild(std::move(summary));
-
-    auto list = std::make_unique<UIElement>();
-    list->AddClass("node-graph-diagnostic-list");
-    auto listScroll = std::make_unique<ScrollView>();
-    listScroll->AddClass("node-graph-diagnostic-scroll");
-    auto listContent = std::make_unique<UIElement>();
-    listContent->AddClass("node-graph-diagnostic-list-content");
-    m_DiagnosticsListContent = listContent.get();
-    listScroll->AddContent(std::move(listContent));
-    list->AddChild(std::move(listScroll));
-    m_DiagnosticsList = list.get();
-    diagnostics->AddChild(std::move(list));
-
-    m_DiagnosticsStrip = diagnostics.get();
-    container.AddChild(std::move(diagnostics));
+    if (auto* listScroll = dynamic_cast<ScrollView*>(diagnostics->FindById("VfxGraphDiagnosticsScroll"_sid));
+        listScroll && m_DiagnosticsListContent && m_DiagnosticsListContent->GetParent() == listScroll)
+    {
+        listScroll->AddContent(listScroll->TakeChild(m_DiagnosticsListContent));
+    }
+    if (m_DiagnosticsSummary != nullptr)
+        EditorUI::ActivateOnRelease(*m_DiagnosticsSummary, [this]() { ToggleDiagnosticsExpanded(); });
 }
 
 void VfxGraphPanel::ContributeCodeDrawer(UIElement& body)
 {
-    auto drawer = std::make_unique<UIElement>();
-    drawer->SetId("VfxGraphCodeDrawer");
-    drawer->AddClass("vfx-graph-code-drawer");
-    drawer->AddClass(kHiddenClass);
+    UIElement* drawer =
+        Editor::ControlLayoutLoader::Mount(body, kVfxGraphCodeDrawerLayoutPath, kCodeDrawerRequiredIds);
+    if (!drawer)
+        return;
 
-    auto header = std::make_unique<UIElement>();
-    header->AddClass("vfx-graph-code-header");
+    m_CodeDrawer = drawer;
+    m_GlslTabButton = dynamic_cast<Button*>(drawer->FindById("VfxGraphCodeGlsl"_sid));
+    m_WgslTabButton = dynamic_cast<Button*>(drawer->FindById("VfxGraphCodeWgsl"_sid));
+    m_CodeMetaLabel = dynamic_cast<Label*>(drawer->FindById("VfxGraphCodeMeta"_sid));
+    m_CodeOutput = dynamic_cast<TextArea*>(drawer->FindById("VfxGraphCodeOutput"_sid));
 
-    auto title = std::make_unique<Label>();
-    title->AddClass("vfx-graph-code-title");
-    title->SetText("COMPUTE OUTPUT");
-    header->AddChild(std::move(title));
-
-    auto glslButton = std::make_unique<Button>();
-    glslButton->SetId("VfxGraphCodeGlsl");
-    glslButton->AddClass("small");
-    glslButton->AddClass("secondary");
-    glslButton->AddClass("vfx-graph-code-target");
-    glslButton->AddClass("vfx-graph-code-target-active");
-    glslButton->SetText("GLSL");
-    glslButton->RegisterEventHandler(kEventButtonClick,
-                                     [this](UIEvent&) { SetPreviewTarget(Particles::VfxShaderTarget::GlslCompute); });
-    m_GlslTabButton = glslButton.get();
-    header->AddChild(std::move(glslButton));
-
-    auto wgslButton = std::make_unique<Button>();
-    wgslButton->SetId("VfxGraphCodeWgsl");
-    wgslButton->AddClass("small");
-    wgslButton->AddClass("secondary");
-    wgslButton->AddClass("vfx-graph-code-target");
-    wgslButton->SetText("WGSL");
-    wgslButton->RegisterEventHandler(kEventButtonClick,
-                                     [this](UIEvent&) { SetPreviewTarget(Particles::VfxShaderTarget::WgslCompute); });
-    m_WgslTabButton = wgslButton.get();
-    header->AddChild(std::move(wgslButton));
-
-    drawer->AddChild(std::move(header));
-
-    auto metaLabel = std::make_unique<Label>();
-    metaLabel->AddClass("vfx-graph-code-meta");
-    metaLabel->SetText("Not compiled");
-    m_CodeMetaLabel = metaLabel.get();
-    drawer->AddChild(std::move(metaLabel));
-
-    auto codeArea = std::make_unique<TextArea>();
-    codeArea->SetId("VfxGraphCodeOutput");
-    codeArea->AddClass("vfx-graph-code-output");
-    codeArea->SetReadOnly(true);
-    codeArea->SetValueWithoutNotify("");
-    m_CodeOutput = codeArea.get();
-    drawer->AddChild(std::move(codeArea));
-
-    m_CodeDrawer = drawer.get();
-    body.AddChild(std::move(drawer));
+    if (m_GlslTabButton != nullptr)
+    {
+        m_GlslTabButton->RegisterEventHandler(
+            kEventButtonClick, [this](UIEvent&) { SetPreviewTarget(Particles::VfxShaderTarget::GlslCompute); });
+    }
+    if (m_WgslTabButton != nullptr)
+    {
+        m_WgslTabButton->RegisterEventHandler(
+            kEventButtonClick, [this](UIEvent&) { SetPreviewTarget(Particles::VfxShaderTarget::WgslCompute); });
+    }
+    if (m_CodeOutput != nullptr)
+    {
+        m_CodeOutput->SetReadOnly(true);
+        m_CodeOutput->SetValueWithoutNotify("");
+    }
 }
 
 void VfxGraphPanel::OnModelChanged()
@@ -689,13 +646,16 @@ void VfxGraphPanel::ShowCompileResult(const Particles::VfxGraphCompileResult& re
 
         for (const Particles::VfxDiagnostic& diag : visibleDiagnostics)
         {
-            auto row = std::make_unique<UIElement>();
-            row->AddClass("node-graph-diagnostic-row");
+            UIElement* row =
+                Editor::ControlLayoutLoader::Mount(*m_DiagnosticsListContent, kVfxGraphDiagnosticRowLayoutPath);
+            if (!row)
+                continue;
             row->SetTooltip(diag.Message);
-            auto rowText = std::make_unique<Label>();
-            rowText->AddClass("node-graph-diagnostic-row-text");
-            rowText->SetText(std::format("[{}] {}", diag.Code, diag.Message));
-            row->AddChild(std::move(rowText));
+            if (!row->GetChildren().empty())
+            {
+                if (auto* rowText = dynamic_cast<Label*>(row->GetChildren()[0].get()))
+                    rowText->SetText(std::format("[{}] {}", diag.Code, diag.Message));
+            }
             if (const std::string* graphNodeId = graphNodeIds.Find(diag.NodeId))
             {
                 const std::string nodeId = *graphNodeId;
@@ -712,7 +672,6 @@ void VfxGraphPanel::ShowCompileResult(const Particles::VfxGraphCompileResult& re
             {
                 row->AddClass("graph-scoped");
             }
-            m_DiagnosticsListContent->AddChild(std::move(row));
         }
 
         ApplyDiagnosticsExpandedState();
@@ -720,8 +679,11 @@ void VfxGraphPanel::ShowCompileResult(const Particles::VfxGraphCompileResult& re
 
     if (GraphCanvas* canvas = Canvas())
     {
-        std::unordered_set<std::string> errorSet(errorNodeIds.begin(), errorNodeIds.end());
-        canvas->SetErrorNodes(errorSet);
+        FlatSet<std::string> errorSet;
+        errorSet.Reserve(errorNodeIds.size());
+        for (const std::string& id : errorNodeIds)
+            errorSet.Insert(id);
+        canvas->SetErrorNodeIds(errorSet);
     }
 }
 
@@ -831,8 +793,8 @@ bool VfxGraphPanel::BuildSampleGraph(Graph::Model& model)
     }
 
     GraphAutoLayout::Apply(model, [](const Graph::Node& node) {
-        return std::pair<float, float>{GraphNodeMetrics::GetNodeWidth(node),
-                                       GraphNodeMetrics::GetNodeBaseHeight(node)};
+        return Mathematics::Vector2{GraphNodeMetrics::GetNodeWidth(node),
+                                    GraphNodeMetrics::GetNodeBaseHeight(node)};
     });
     return true;
 }

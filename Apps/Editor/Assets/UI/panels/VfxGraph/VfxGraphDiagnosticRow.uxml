@@ -1,0 +1,3 @@
+<UIElement class="node-graph-diagnostic-row">
+  <Label class="node-graph-diagnostic-row-text" />
+</UIElement>

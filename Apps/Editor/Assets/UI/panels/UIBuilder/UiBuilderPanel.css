@@ -6,6 +6,10 @@
 	min-height: 0;
 }
 
+.ui-builder-hidden {
+	display: none;
+}
+
 .ui-builder-root {
 	flex-direction: column;
 	flex-grow: 1;

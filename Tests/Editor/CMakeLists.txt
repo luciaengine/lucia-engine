@@ -2311,6 +2311,14 @@ ge_stage_test_asset(UiBuilderTests
 	"Assets/UI/panels/UIBuilder/UiBuilderPanel.uxml"
 )
 ge_stage_test_asset(UiBuilderTests
+	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/UIBuilder/UiBuilderHierarchyRow.uxml"
+	"Assets/UI/panels/UIBuilder/UiBuilderHierarchyRow.uxml"
+)
+ge_stage_test_asset(UiBuilderTests
+	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/UIBuilder/UiBuilderPreviewNode.uxml"
+	"Assets/UI/panels/UIBuilder/UiBuilderPreviewNode.uxml"
+)
+ge_stage_test_asset(UiBuilderTests
 	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/UIBuilder/UiBuilderPanel.css"
 	"Assets/UI/panels/UIBuilder/UiBuilderPanel.css"
 )

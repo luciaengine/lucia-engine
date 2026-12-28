@@ -1,0 +1,9 @@
+<UIElement id="VfxGraphCodeDrawer" class="vfx-graph-code-drawer vfx-graph-hidden">
+  <UIElement class="vfx-graph-code-header">
+    <Label class="vfx-graph-code-title" text="COMPUTE OUTPUT" />
+    <Button id="VfxGraphCodeGlsl" class="small secondary vfx-graph-code-target vfx-graph-code-target-active" text="GLSL" />
+    <Button id="VfxGraphCodeWgsl" class="small secondary vfx-graph-code-target" text="WGSL" />
+  </UIElement>
+  <Label id="VfxGraphCodeMeta" class="vfx-graph-code-meta" text="Not compiled" />
+  <TextArea id="VfxGraphCodeOutput" class="vfx-graph-code-output" readonly="true" />
+</UIElement>
