@@ -82,13 +82,15 @@ class RenderingLoop;
 }
 } // namespace Engine
 } // namespace GameEngine
-// Forward declare RenderServices to avoid heavy includes
+// Forward declare rendering interfaces to avoid heavy includes
 namespace GameEngine
 {
 namespace Engine
 {
 namespace Renderer
 {
+class DefaultWorldRenderer;
+class IWorldRenderer;
 class RenderServices;
 }
 } // namespace Engine
@@ -418,11 +420,16 @@ class EngineCore
      */
     static EngineCore& GetInstance();
 
+    /// Enable the engine-owned rendering loop and its shared system schedule for an IWorldRenderer.
+    /// A null `worldRenderer` (a headless host) runs every system with no render work.
+    bool EnableRenderingLoop(Engine::Renderer::IWorldRenderer* worldRenderer);
     /// Enable the engine-owned rendering loop and its shared system schedule. A null `renderServices` (a headless host)
     /// runs every system with no render work, so terrain height (no terrain collider), ocean buoyancy and the skeleton
     /// binding of scene-loaded skinned meshes are missing. A `renderServices` with no device also runs every system.
     bool EnableRenderingLoop(Engine::Renderer::RenderServices* renderServices);
     void DisableRenderingLoop();
+    // Non-owning access to the IWorldRenderer driving the engine-managed rendering loop (if enabled).
+    Engine::Renderer::IWorldRenderer* GetWorldRenderer() const { return m_WorldRenderer; }
     // Non-owning access to the RenderServices instance currently driving the engine-managed rendering loop (if enabled).
     Engine::Renderer::RenderServices* GetRenderServices() const { return m_RenderServices; }
 
@@ -552,7 +559,11 @@ class EngineCore
     // Engine-managed rendering loop state
     UniquePtr<Engine::Renderer::RenderingLoop> m_RenderingLoop;
     bool m_RenderingLoopEnabled = false;
-    // Non-owning pointer to RenderServices used by the rendering loop.
+    // Non-owning adapter allocated when callers pass RenderServices* directly.
+    UniquePtr<Engine::Renderer::DefaultWorldRenderer> m_BorrowedDefaultRenderer;
+    // Non-owning pointer to the active IWorldRenderer used by the rendering loop.
+    Engine::Renderer::IWorldRenderer* m_WorldRenderer = nullptr;
+    // Non-owning pointer to RenderServices when the active renderer exposes DefaultRendererExtension.
     Engine::Renderer::RenderServices* m_RenderServices = nullptr;
     // When true (default), Engine::Update drives the rendering loop. Tools
     // like the Editor can disable this and call StepRenderingLoop() manually

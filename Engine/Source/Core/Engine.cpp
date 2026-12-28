@@ -124,7 +124,9 @@
 #include "Scene/DrivenFieldListerLedger.h" // C12 load-abort purge and unload ledger of the listers
 #include "Scene/PrefabLibrary.h"
 #include "Scene/SceneSchemaRegistry.h" // built-in schema registration, C12 load-abort purge
+#include "Engine/Rendering/DefaultWorldRenderer.h"
 #include "Engine/Rendering/FrameOrchestrator.h"
+#include "Engine/Rendering/IWorldRenderer.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Physics/ConvexMeshColliderSystem.h"
@@ -1663,15 +1665,38 @@ bool EngineCore::EnableRenderingLoop(Engine::Renderer::RenderServices* renderSer
 {
     if (m_RenderingLoopEnabled && m_RenderingLoop)
         return true;
+    m_BorrowedDefaultRenderer.reset();
+    if (renderServices)
+        m_BorrowedDefaultRenderer = MakeUnique<Engine::Renderer::DefaultWorldRenderer>(renderServices);
+    if (!EnableRenderingLoop(m_BorrowedDefaultRenderer.get()))
+    {
+        m_BorrowedDefaultRenderer.reset();
+        return false;
+    }
+    return true;
+}
+
+bool EngineCore::EnableRenderingLoop(Engine::Renderer::IWorldRenderer* worldRenderer)
+{
+    if (m_RenderingLoopEnabled && m_RenderingLoop)
+        return true;
     try
     {
+        Engine::Renderer::RenderServices* renderServices = nullptr;
+        if (worldRenderer)
+        {
+            if (auto* ext = worldRenderer->GetExtension<Engine::Renderer::DefaultRendererExtension>())
+                renderServices = &ext->Services;
+        }
+        m_WorldRenderer = worldRenderer;
         m_RenderServices = renderServices;
         m_RenderingLoop = MakeUnique<Engine::Renderer::RenderingLoop>();
-        if (!m_RenderingLoop->Initialize(renderServices))
+        if (!m_RenderingLoop->Initialize(worldRenderer))
         {
             Logger::Log::Error("EnableRenderingLoop: initialization failed");
             m_RenderingLoop.reset();
             m_RenderingLoopEnabled = false;
+            m_WorldRenderer = nullptr;
             m_RenderServices = nullptr;
             return false;
         }
@@ -1694,20 +1719,29 @@ bool EngineCore::EnableRenderingLoop(Engine::Renderer::RenderServices* renderSer
         m_RenderingLoopEnabled = true;
         const bool createdPrimaryWorld = !m_PrimaryWorld;
         (void)EnsurePrimaryWorld();
+        if (m_WorldRenderer)
+            m_WorldRenderer->RegisterWorldHooks(*m_PrimaryWorld);
         if (!createdPrimaryWorld)
             Plugins::EnginePluginRegistry::Get().RegisterWorldHooks(*m_PrimaryWorld);
 
         // Initialize world services and register module pipeline node types.
         InitializeWorldServices();
         ApplyTerrainPageStoreLocation();
-        // A headless host passes no render services: there are no pipeline node types
-        // to register, and every scheduled system skips its render work.
-        if (!renderServices)
+        // A headless host or custom renderer without a pipeline host registers no default node types.
+        auto* pipelineHost = worldRenderer
+                                 ? worldRenderer->GetExtension<Engine::Renderer::IRenderPipelineHostExtension>()
+                                 : nullptr;
+        if (!worldRenderer)
         {
-            Logger::Log::Info("EnableRenderingLoop: no render services (headless); the schedule "
+            Logger::Log::Info("EnableRenderingLoop: no world renderer (headless); the schedule "
                               "runs without render work");
         }
-        else if (auto* nodeTypes = renderServices->Spine().GetPipelineNodeRegistry())
+        else if (!pipelineHost)
+        {
+            Logger::Log::Info("EnableRenderingLoop: active world renderer does not expose a render "
+                              "pipeline host; default module pipeline nodes were not registered");
+        }
+        else if (auto* nodeTypes = pipelineHost->GetPipelineNodeRegistry())
         {
             TerrainECS::RegisterTerrainPipelineNodes(*nodeTypes);
             CBTTerrainECS::RegisterCBTPipelineNodes(*nodeTypes);
@@ -1721,6 +1755,8 @@ bool EngineCore::EnableRenderingLoop(Engine::Renderer::RenderServices* renderSer
         }
         Plugins::EnginePluginContext pluginContext{};
         pluginContext.RenderServices = renderServices;
+        pluginContext.WorldRenderer = worldRenderer;
+        pluginContext.Device = worldRenderer ? worldRenderer->GetDevice() : nullptr;
         Plugins::EnginePluginRegistry::Get().RegisterRenderPipelineNodes(pluginContext);
 
         auto& schedule = m_RenderingLoop->GetScheduleBuilder();
@@ -1753,6 +1789,7 @@ bool EngineCore::EnableRenderingLoop(Engine::Renderer::RenderServices* renderSer
         Plugins::EnginePluginRegistry::Get().SetLateRegistrationHandler({});
         m_RenderingLoop.reset();
         m_RenderingLoopEnabled = false;
+        m_WorldRenderer = nullptr;
         m_RenderServices = nullptr;
         return false;
     }
@@ -1762,6 +1799,7 @@ bool EngineCore::EnableRenderingLoop(Engine::Renderer::RenderServices* renderSer
         Plugins::EnginePluginRegistry::Get().SetLateRegistrationHandler({});
         m_RenderingLoop.reset();
         m_RenderingLoopEnabled = false;
+        m_WorldRenderer = nullptr;
         m_RenderServices = nullptr;
         return false;
     }
@@ -1799,6 +1837,8 @@ void EngineCore::DisableRenderingLoop()
         }
     }
     m_RenderServices = nullptr;
+    m_WorldRenderer = nullptr;
+    m_BorrowedDefaultRenderer.reset();
     Logger::Log::Info("Engine-managed rendering loop disabled");
 }
 
