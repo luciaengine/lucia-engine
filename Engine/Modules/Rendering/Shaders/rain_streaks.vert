@@ -7,6 +7,7 @@
 #define GE_WEATHER_LIGHT RainLights
 #define GE_WATER_WEATHER_VERTEX
 #include "Includes/water_weather.glsl"
+#include "Includes/snow_noise.glsl"
 #include "Includes/view_origin.glsl"
 
 layout(location = 0) noperspective out vec2 vCoord;
@@ -99,6 +100,8 @@ void FootPowder(int subQuad)
               + kick.z * scatter * age + wind * (0.18 * age * age);
     point.y += 0.015 + height + max(0.0, RainLights.uSnowCover.x - fract(mark.w)) * RainLights.uSnowOptics.w;
     EmitPowder(point, 0.003 + 0.011 * GE_RainHash(key + 9.0), smoothstep(0.0, 0.018, height), phase, seed, age);
+    vShape.y = pow(abs(sin(pc.shaderAnimationTime * (4.0 + 9.0 * seed) + seed * 60.0)), 24.0)
+             * step(0.72, fract(seed * 13.7)) * 4.0;
 }
 
 // The first 128 instances carry up to four simultaneous branch releases.
@@ -166,6 +169,8 @@ void BlowingSnow(vec2 id, int subQuad)
         alpha = 0.91 * lift * arc;
     }
     EmitPowder(point, radius, alpha * smoothstep(0.012, 0.065, depth), phase, seed, age);
+    vShape.y = pow(abs(sin(t * (4.0 + 9.0 * seed) + seed * 60.0)), 24.0)
+             * step(0.72, fract(seed * 13.7)) * 4.0;
 }
 
 void main()
@@ -244,6 +249,9 @@ void main()
         point.xz += 0.27 * vec2(sin(t * 1.1 + phase), cos(t * 1.31 + phase))
                   + 0.08 * vec2(cos(phase + t * 2.7),sin(phase + t * 2.1));
         point += clamp(zone.velocity, vec3(-6.0), vec3(6.0)) * travel * 1.45;
+        point += vec3(GE_SnowWave(point.zy * 0.9 + vec2(t * 0.23, 7.0)),
+                      0.6 * GE_SnowWave(point.xz * 0.8 + vec2(t * 0.19, 31.0)),
+                      GE_SnowWave(point.xy * 0.9 + vec2(t * 0.21, 57.0))) * 0.12;
         float d = length(point - camera);
         if (d > 11.8 || GE_RainSheltered(point))
             return;
@@ -256,11 +264,13 @@ void main()
         float blur = ComputeDefocusPx(clip.w, focal);
         float radius = RainLights.uSnowOptics.x * mix(0.38,0.95,GE_RainHash(key + 35.0)) * focal / clip.w;
         float pixels = clamp(radius + blur, 0.85, 30.0);
+        float turned = abs(sin(t * (1.5 + 4.0 * seed) + phase));
+        float flash = pow(turned, 30.0) * step(0.6, GE_RainHash(key + 23.0)) * 5.0;
         float fade = smoothstep(0.12,0.6,d) * (1.0 - smoothstep(7.5,11.8,d))
                    * (1.0 - smoothstep(4.6,6.0,abs(relativeY)));
         const vec2 quad[6] = vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
         vCoord = quad[gl_VertexIndex % 6];
-        vShape = vec4(pixels, 0.0, coverage * fade * min(1.0, radius*radius/(pixels*pixels)), clip.w);
+        vShape = vec4(pixels, flash, coverage * fade * (0.45 + 0.55 * turned) * min(1.0, radius*radius/(pixels*pixels)), clip.w);
         vEffect = vec4(blur, 3.0, phase + t * (seed - 0.5), seed);
         vFragViewDist = clip.w;
         clip.xy += vCoord * (2.0 * pixels / dims) * clip.w;

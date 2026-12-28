@@ -1,4 +1,7 @@
 // @property float alphaCutoff default=0.5 range=0,1
+// Snow cap surface shader with layered release edges, azure multi-bounce snow tint,
+// and chromatic subsurface scatter adapted from dxu/wobble-fx (MIT License, Copyright (c) 2026 dxu).
+// See THIRD_PARTY_NOTICES.md.
 #include "Includes/water_weather.glsl"
 #include "Includes/snow_noise.glsl"
 
@@ -11,7 +14,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     if (sIn.uv0.y > 0.5)
     {
         vec3 p = sIn.positionWS;
-        float grain = GE_SnowNoise(p.xz * 29.0 + p.y * vec2(5.3, 17.1));
+        float grain = 0.5 + 0.5 * GE_SnowLayered(p.xz * 18.0 + p.y * vec2(5.3, 17.1), 2);
         for (int i = 0; i < 4; ++i)
         {
             vec4 source = Light.uSnowReleases[i];
@@ -24,11 +27,19 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         }
     }
 #if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
-    o.normalWS = normalize(sIn.normalWS);
-    o.roughness = 0.86;
-    o.baseColor = vec3(0.72, 0.82, 0.93);
-    o.subsurfaceColor = vec3(0.42, 0.60, 0.77);
+    vec3 p = sIn.positionWS;
+    vec3 baseN = normalize(sIn.normalWS);
+    vec3 side = abs(baseN) * abs(baseN);
+    side /= max(side.x + side.y + side.z, 1e-5);
+    float crust = dot(side, vec3(GE_SnowWave(p.zy * 9.0), GE_SnowWave(p.xz * 9.0), GE_SnowWave(p.xy * 9.0)));
+    float ao = clamp(mix(0.72, 1.0, smoothstep(-0.3, 0.85, baseN.y)), 0.08, 1.0);
+    vec3 azureBounce = ao / (1.0 - vec3(0.68, 0.80, 0.91) * (1.0 - ao));
+    o.normalWS = normalize(baseN + vec3(crust * 0.06, 0.0, GE_SnowWave(p.zx * 11.0 + 5.0) * 0.06));
+    o.ao = ao;
+    o.roughness = clamp(0.84 + 0.08 * crust, 0.68, 0.95);
+    o.baseColor = vec3(0.91, 0.94, 0.97) * mix(vec3(1.0), azureBounce / max(ao, 0.08), 0.72) * (0.95 + 0.05 * crust);
     o.thickness = 0.08;
+    o.subsurfaceColor = vec3(0.91, 0.94, 0.97) * exp(-o.thickness * vec3(9.0, 4.0, 0.0));
 #endif
     return o;
 }
