@@ -4,19 +4,28 @@
 #include "IntertidalComponent.h"
 #include "IntertidalRenderFeature.h"
 #include "IntertidalRockVolume.h"
+#include "IntertidalWaves.h"
 
 #include "Assets/AssetManager.h"
 #include "Assets/ModelAsset.h"
 #include "Components/Name.h"
+#include "Components/Rendering/Camera.h"
 #include "Components/Rendering/Light.h"
 #include "Components/Rendering/LightPhotometry.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/Ocean.h"
+#include "Components/Rendering/SkinnedMeshRenderer.h"
 #include "Components/Rendering/SkyEnvironment.h"
 #include "Components/Rendering/SkySunIlluminance.h"
 #include "Components/SceneViewHidden.h"
 #include "Components/SceneWind.h"
 #include "Components/Transform.h"
+#include "PhysicsECS/Components/BoxColliderShape.h"
+#include "PhysicsECS/Components/CapsuleColliderShape.h"
+#include "PhysicsECS/Components/CharacterController.h"
+#include "PhysicsECS/Components/PhysicsCollider.h"
+#include "PhysicsECS/Components/SphereColliderShape.h"
 #include "Core/Engine.h"
 #include "ECS/Components.h"
 #include "ECS/ECSTemplates.h"
@@ -24,6 +33,7 @@
 #include "ECS/WorldTemplateImplementations.inl"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Logger/Logger.h"
 #include "TerrainECS/SurfaceHeightQuery.h"
 
@@ -413,6 +423,106 @@ bool ComputeMovingObstacleStir(
     return found;
 }
 
+std::vector<IntertidalAutoPocketCluster> ComputeAutoPocketClusters(
+    const std::vector<IntertidalSeaLevelObject>& seaLevelObjects,
+    const Mathematics::Vector3& primaryPocketPos,
+    float primaryScale,
+    std::size_t maxAutoPockets)
+{
+    std::vector<IntertidalAutoPocketCluster> clusters;
+    if (maxAutoPockets == 0u || seaLevelObjects.empty())
+        return clusters;
+
+    const float safeScale = std::max(0.01f, primaryScale);
+    const float exclX = safeScale * 0.92f;
+    const float exclZ = safeScale * 0.78f;
+
+    struct RankedObj
+    {
+        IntertidalSeaLevelObject Obj;
+        float DistSq = 0.0f;
+    };
+    std::vector<RankedObj> outside;
+    outside.reserve(seaLevelObjects.size());
+    for (const auto& obj : seaLevelObjects)
+    {
+        const float dx = obj.PositionW.x - primaryPocketPos.x;
+        const float dz = obj.PositionW.z - primaryPocketPos.z;
+        if (std::abs(dx) < exclX && std::abs(dz) < exclZ)
+            continue;
+        outside.push_back({obj, dx * dx + dz * dz});
+    }
+    if (outside.empty())
+        return clusters;
+
+    std::sort(outside.begin(), outside.end(),
+              [](const RankedObj& a, const RankedObj& b) {
+                  if (a.DistSq != b.DistSq)
+                      return a.DistSq < b.DistSq;
+                  return a.Obj.EntityKey < b.Obj.EntityKey;
+              });
+
+    const float mergeDist = std::max(safeScale * 1.15f, 5.5f);
+    const float mergeDistSq = mergeDist * mergeDist;
+    std::vector<bool> covered(outside.size(), false);
+
+    for (std::size_t i = 0u; i < outside.size() && clusters.size() < maxAutoPockets; ++i)
+    {
+        if (covered[i])
+            continue;
+        covered[i] = true;
+        const auto& seed = outside[i].Obj;
+
+        float minX = seed.PositionW.x - seed.Radius;
+        float maxX = seed.PositionW.x + seed.Radius;
+        float minZ = seed.PositionW.z - seed.Radius;
+        float maxZ = seed.PositionW.z + seed.Radius;
+        std::vector<std::size_t> members{i};
+
+        for (std::size_t j = i + 1u; j < outside.size(); ++j)
+        {
+            if (covered[j])
+                continue;
+            const auto& cand = outside[j].Obj;
+            const float dx = cand.PositionW.x - seed.PositionW.x;
+            const float dz = cand.PositionW.z - seed.PositionW.z;
+            if (dx * dx + dz * dz <= mergeDistSq)
+            {
+                covered[j] = true;
+                members.push_back(j);
+                minX = std::min(minX, cand.PositionW.x - cand.Radius);
+                maxX = std::max(maxX, cand.PositionW.x + cand.Radius);
+                minZ = std::min(minZ, cand.PositionW.z - cand.Radius);
+                maxZ = std::max(maxZ, cand.PositionW.z + cand.Radius);
+            }
+        }
+
+        const float centerX = 0.5f * (minX + maxX);
+        const float centerZ = 0.5f * (minZ + maxZ);
+        float clusterRadius = 0.25f;
+        for (std::size_t mIdx : members)
+        {
+            const auto& m = outside[mIdx].Obj;
+            clusterRadius = std::max(
+                clusterRadius,
+                std::hypot(m.PositionW.x - centerX, m.PositionW.z - centerZ) + m.Radius);
+        }
+
+        const float pocketScale = (clusterRadius <= safeScale * 0.46f)
+                                      ? safeScale
+                                      : std::clamp(clusterRadius / 0.46f, safeScale, safeScale * 1.5f);
+
+        IntertidalAutoPocketCluster cluster{};
+        cluster.AnchorEntityKey = seed.EntityKey;
+        cluster.CenterW = {centerX, primaryPocketPos.y, centerZ};
+        cluster.Radius = clusterRadius;
+        cluster.PocketScale = pocketScale;
+        clusters.push_back(cluster);
+    }
+
+    return clusters;
+}
+
 IntertidalSceneSdfInput BuildSceneSdfInput(ECS::World& world,
                                            const Rendering::MeshGPURegistry* meshRegistry,
                                            ECS::EntityHandle waterEntity,
@@ -423,10 +533,15 @@ IntertidalSceneSdfInput BuildSceneSdfInput(ECS::World& world,
     out.SeabedZ = std::clamp(kSeaLevelMeters - std::max(0.02f, comp.SeabedDepth), 0.01f, kSeaLevelMeters - 0.02f);
     out.ObstaclePadding = std::clamp(comp.ObstaclePadding, -0.05f, 0.25f);
 
-    Mathematics::Vector3 waterPos{};
-    Mathematics::Quaternion waterRot = Mathematics::Quaternion::Identity();
-    Mathematics::Vector3 waterScaleVec{1.0f, 1.0f, 1.0f};
-    ResolveWorldPose(world, waterEntity, waterXf, waterPos, waterRot, waterScaleVec);
+    // Use the caller-provided world-space transform directly so sliding WholeOcean pockets
+    // evaluate obstacles around the pocket center rather than the entity's stationary WorldTransform.
+    const Mathematics::Vector3 waterPos{
+        static_cast<float>(waterXf.Position.X),
+        static_cast<float>(waterXf.Position.Y),
+        static_cast<float>(waterXf.Position.Z),
+    };
+    const Mathematics::Quaternion waterRot = waterXf.GetRotation().Normalized();
+    const Mathematics::Vector3 waterScaleVec = waterXf.GetScale();
     const Mathematics::Quaternion invWaterRot = waterRot.Conjugated();
     const float waterScale = std::max(
         0.01f, (std::abs(waterScaleVec.x) + std::abs(waterScaleVec.y) + std::abs(waterScaleVec.z)) / 3.0f);
@@ -480,133 +595,243 @@ IntertidalSceneSdfInput BuildSceneSdfInput(ECS::World& world,
         Mathematics::Vector3 ObsScale{1.0f, 1.0f, 1.0f};
     };
     std::vector<ObstacleCandidate> candidates;
+    std::unordered_set<std::uint64_t> addedKeys;
     const std::uint64_t waterKey = waterEntity.Bits();
 
+    auto addObstacleCandidate = [&](ECS::EntityHandle entity,
+                                    const Components::Transform& xf,
+                                    const Mathematics::BoundingBox& localBounds,
+                                    float shape,
+                                    bool isCustom,
+                                    const Components::MeshRenderer& mr) {
+        const std::uint64_t eKey = entity.Bits();
+        if (eKey == waterKey || addedKeys.count(eKey) != 0u)
+            return;
+        if (world.HasComponent<Components::SceneViewHidden>(entity))
+            return;
+
+        Mathematics::Vector3 obsPos{};
+        Mathematics::Quaternion obsRot = Mathematics::Quaternion::Identity();
+        Mathematics::Vector3 obsScale{1.0f, 1.0f, 1.0f};
+        ResolveWorldPose(world, entity, xf, obsPos, obsRot, obsScale);
+
+        const Mathematics::Vector3 scaledLocalCenter{
+            localBounds.center.x * obsScale.x,
+            localBounds.center.y * obsScale.y,
+            localBounds.center.z * obsScale.z,
+        };
+        const Mathematics::Vector3 rotOffset = obsRot.Rotate(scaledLocalCenter);
+        const Mathematics::Vector3 obsCenterW{
+            obsPos.x + rotOffset.x,
+            obsPos.y + rotOffset.y,
+            obsPos.z + rotOffset.z,
+        };
+
+        const float rawHeX_W = std::abs(localBounds.halfExtents.x * obsScale.x);
+        const float rawHeY_W = std::abs(localBounds.halfExtents.y * obsScale.y);
+        const float rawHeZ_W = std::abs(localBounds.halfExtents.z * obsScale.z);
+
+        const Mathematics::Vector3 rotX = obsRot.Rotate({1.0f, 0.0f, 0.0f});
+        const Mathematics::Vector3 rotY = obsRot.Rotate({0.0f, 1.0f, 0.0f});
+        const Mathematics::Vector3 rotZ = obsRot.Rotate({0.0f, 0.0f, 1.0f});
+
+        // Skip thin horizontal planes near or below sea level (such as a surrounding ocean backdrop plane).
+        const float worldRawHalfY = std::abs(rotX.y) * rawHeX_W + std::abs(rotY.y) * rawHeY_W + std::abs(rotZ.y) * rawHeZ_W;
+        if (worldRawHalfY * 2.0f < 0.08f * waterScale && obsCenterW.y <= waterPos.y + 0.35f * waterScale)
+            return;
+        // Skip giant horizontal floor/ocean slabs that span wider than the entire simulation box.
+        if (rawHeX_W / waterScale > kDomainSizeMeters[0] && rawHeZ_W / waterScale > kDomainSizeMeters[1] &&
+            worldRawHalfY * 2.0f < 0.30f * waterScale)
+        {
+            return;
+        }
+
+        const float heX_W = std::max(0.01f, rawHeX_W);
+        const float heY_W = std::max(0.01f, rawHeY_W);
+        const float heZ_W = std::max(0.01f, rawHeZ_W);
+
+        const Mathematics::Vector3 localCenterW = invWaterRot.Rotate({
+            obsCenterW.x - waterPos.x,
+            obsCenterW.y - waterPos.y,
+            obsCenterW.z - waterPos.z,
+        });
+        const Mathematics::Vector3 centerI{
+            kIntertidalSceneCenter.x + localCenterW.x / waterScale,
+            kIntertidalSceneCenter.y + localCenterW.z / waterScale,
+            kIntertidalSceneCenter.z + localCenterW.y / waterScale,
+        };
+
+        const float heX_I = heX_W / waterScale;
+        const float heY_I = heZ_W / waterScale;
+        const float heZ_I = heY_W / waterScale;
+        const float maxR = std::max({heX_I, heY_I, heZ_I});
+
+        // Broad-phase check against the rock/SDF box with a generous margin before capping at 64.
+        if (centerI.x + maxR < -1.42f || centerI.x - maxR > 3.42f ||
+            centerI.y + maxR < -0.80f || centerI.y - maxR > 3.80f ||
+            centerI.z + maxR < -0.50f || centerI.z - maxR > 1.46f)
+        {
+            return;
+        }
+
+        const Mathematics::Vector3 axisX_I =
+            IntertidalCamera::FromLuciaYUp(invWaterRot.Rotate(rotX)).NormalizeOr({1.0f, 0.0f, 0.0f});
+        const Mathematics::Vector3 axisY_I =
+            IntertidalCamera::FromLuciaYUp(invWaterRot.Rotate(rotZ)).NormalizeOr({0.0f, 1.0f, 0.0f});
+        const Mathematics::Vector3 axisZ_I =
+            IntertidalCamera::FromLuciaYUp(invWaterRot.Rotate(rotY)).NormalizeOr({0.0f, 0.0f, 1.0f});
+
+        IntertidalSceneObstacle ob{};
+        ob.CenterShape = {centerI.x, centerI.y, centerI.z, shape};
+        ob.HalfExtentsRadius = {heX_I, heY_I, heZ_I, 0.0f};
+        ob.AxisX = {axisX_I.x, axisX_I.y, axisX_I.z, 0.0f};
+        ob.AxisY = {axisY_I.x, axisY_I.y, axisY_I.z, 0.0f};
+        ob.AxisZ = {axisZ_I.x, axisZ_I.y, axisZ_I.z, 0.0f};
+
+        const float dx = centerI.x - kIntertidalSceneCenter.x;
+        const float dy = centerI.y - kIntertidalSceneCenter.y;
+        const float dz = centerI.z - kIntertidalSceneCenter.z;
+        addedKeys.insert(eKey);
+        candidates.push_back({
+            eKey,
+            dx * dx + dy * dy + dz * dz,
+            ob,
+            isCustom,
+            mr,
+            obsPos,
+            obsRot,
+            obsScale,
+        });
+    };
+
+    // Query 1: Static & dynamic MeshRenderer entities (with fallback bounds for pending/primitive meshes).
     world.Query<ECS::Read<Components::Transform>, ECS::Read<Components::MeshRenderer>>()
         .Without<ECS::Disabled, ECS::DisabledInHierarchy>()
         .Each([&](ECS::EntityHandle entity,
                   const Components::Transform& xf,
                   const Components::MeshRenderer& mr) {
-            if (entity.Bits() == waterKey)
-                return;
-            if (world.HasComponent<Components::SceneViewHidden>(entity))
-                return;
             if (!ECS::Entity(&world, entity).IsEnabled<Components::MeshRenderer>())
                 return;
 
+            const GUID meshGuid = mr.modelAssetGuid.ToGuid();
+            Mathematics::BoundingBox localBounds{};
+            bool hasBounds = false;
+            if (const auto* lb = world.GetComponent<Components::LocalBounds>(entity))
+            {
+                localBounds = lb->Box;
+                hasBounds = true;
+            }
+            else if (meshRegistry && mr.meshGpuHandleId != 0u)
+            {
+                if (const auto* entry = meshRegistry->Find(Rendering::MeshGPUHandle{mr.meshGpuHandleId}))
+                {
+                    localBounds = entry->bounds;
+                    hasBounds = true;
+                }
+            }
+            if (!hasBounds)
+            {
+                if (meshGuid == Engine::Renderer::PrimitiveGenerator::PlaneGuid() ||
+                    meshGuid == Engine::Renderer::PrimitiveGenerator::GroundGuid())
+                {
+                    return;
+                }
+                localBounds.center = {0.0f, 0.0f, 0.0f};
+                if (meshGuid == Engine::Renderer::PrimitiveGenerator::CapsuleGuid())
+                    localBounds.halfExtents = {0.5f, 1.0f, 0.5f};
+                else
+                    localBounds.halfExtents = {0.5f, 0.5f, 0.5f};
+            }
+
+            const float shape = InferObstacleShape(world, entity, mr);
+            const bool isCustom = !meshGuid.IsNull() && !IsBuiltInPrimitiveGuid(meshGuid);
+            addObstacleCandidate(entity, xf, localBounds, shape, isCustom, mr);
+        });
+
+    // Query 2: SkinnedMeshRenderer entities (characters, creatures, articulated props).
+    world.Query<ECS::Read<Components::Transform>, ECS::Read<Components::SkinnedMeshRenderer>>()
+        .Without<ECS::Disabled, ECS::DisabledInHierarchy>()
+        .Each([&](ECS::EntityHandle entity,
+                  const Components::Transform& xf,
+                  const Components::SkinnedMeshRenderer&) {
+            if (!ECS::Entity(&world, entity).IsEnabled<Components::SkinnedMeshRenderer>())
+                return;
             Mathematics::BoundingBox localBounds{};
             if (const auto* lb = world.GetComponent<Components::LocalBounds>(entity))
             {
                 localBounds = lb->Box;
             }
-            else if (meshRegistry && mr.meshGpuHandleId != 0u)
+            else
             {
-                if (const auto* entry = meshRegistry->Find(Rendering::MeshGPUHandle{mr.meshGpuHandleId}))
-                    localBounds = entry->bounds;
+                localBounds.center = {0.0f, 0.9f, 0.0f};
+                localBounds.halfExtents = {0.4f, 0.9f, 0.4f};
+            }
+            addObstacleCandidate(entity, xf, localBounds, 3.0f, false, Components::MeshRenderer{});
+        });
+
+    // Query 3: CharacterController entities.
+    world.Query<ECS::Read<Components::Transform>, ECS::Read<Components::CharacterController>>()
+        .Without<ECS::Disabled, ECS::DisabledInHierarchy>()
+        .Each([&](ECS::EntityHandle entity,
+                  const Components::Transform& xf,
+                  const Components::CharacterController& cc) {
+            if (!ECS::Entity(&world, entity).IsEnabled<Components::CharacterController>())
+                return;
+            Mathematics::BoundingBox localBounds{};
+            localBounds.center = {0.0f, 0.0f, 0.0f};
+            localBounds.halfExtents = {
+                std::max(0.05f, cc.radius),
+                std::max(0.1f, cc.height * 0.5f),
+                std::max(0.05f, cc.radius),
+            };
+            addObstacleCandidate(entity, xf, localBounds, 3.0f, false, Components::MeshRenderer{});
+        });
+
+    // Query 4: Non-trigger PhysicsCollider entities (Box, Sphere, Capsule shapes).
+    world.Query<ECS::Read<Components::Transform>, ECS::Read<Components::PhysicsCollider>>()
+        .Without<ECS::Disabled, ECS::DisabledInHierarchy>()
+        .Each([&](ECS::EntityHandle entity,
+                  const Components::Transform& xf,
+                  const Components::PhysicsCollider& col) {
+            if (col.isTrigger)
+                return;
+            if (!ECS::Entity(&world, entity).IsEnabled<Components::PhysicsCollider>())
+                return;
+            Mathematics::BoundingBox localBounds{};
+            localBounds.center = {0.0f, 0.0f, 0.0f};
+            float shape = 0.0f;
+            if (const auto* box = world.GetComponent<Components::BoxColliderShape>(entity))
+            {
+                localBounds.halfExtents = {
+                    std::max(0.02f, box->halfExtentsX),
+                    std::max(0.02f, box->halfExtentsY),
+                    std::max(0.02f, box->halfExtentsZ),
+                };
+                shape = 0.0f;
+            }
+            else if (const auto* sphere = world.GetComponent<Components::SphereColliderShape>(entity))
+            {
+                const float r = std::max(0.02f, sphere->radius);
+                localBounds.halfExtents = {r, r, r};
+                shape = 1.0f;
+            }
+            else if (const auto* cap = world.GetComponent<Components::CapsuleColliderShape>(entity))
+            {
+                const float r = std::max(0.02f, cap->radius);
+                const float totalHalf = r + std::max(0.0f, cap->halfHeight);
+                if (cap->axis == 0u)
+                    localBounds.halfExtents = {totalHalf, r, r};
+                else if (cap->axis == 2u)
+                    localBounds.halfExtents = {r, r, totalHalf};
                 else
-                    return;
+                    localBounds.halfExtents = {r, totalHalf, r};
+                shape = 3.0f;
             }
             else
             {
                 return;
             }
-
-            Mathematics::Vector3 obsPos{};
-            Mathematics::Quaternion obsRot = Mathematics::Quaternion::Identity();
-            Mathematics::Vector3 obsScale{1.0f, 1.0f, 1.0f};
-            ResolveWorldPose(world, entity, xf, obsPos, obsRot, obsScale);
-
-            const Mathematics::Vector3 scaledLocalCenter{
-                localBounds.center.x * obsScale.x,
-                localBounds.center.y * obsScale.y,
-                localBounds.center.z * obsScale.z,
-            };
-            const Mathematics::Vector3 rotOffset = obsRot.Rotate(scaledLocalCenter);
-            const Mathematics::Vector3 obsCenterW{
-                obsPos.x + rotOffset.x,
-                obsPos.y + rotOffset.y,
-                obsPos.z + rotOffset.z,
-            };
-
-            const float rawHeX_W = std::abs(localBounds.halfExtents.x * obsScale.x);
-            const float rawHeY_W = std::abs(localBounds.halfExtents.y * obsScale.y);
-            const float rawHeZ_W = std::abs(localBounds.halfExtents.z * obsScale.z);
-
-            const Mathematics::Vector3 rotX = obsRot.Rotate({1.0f, 0.0f, 0.0f});
-            const Mathematics::Vector3 rotY = obsRot.Rotate({0.0f, 1.0f, 0.0f});
-            const Mathematics::Vector3 rotZ = obsRot.Rotate({0.0f, 0.0f, 1.0f});
-
-            // Skip thin horizontal planes near or below sea level (such as a surrounding ocean backdrop plane).
-            const float worldRawHalfY = std::abs(rotX.y) * rawHeX_W + std::abs(rotY.y) * rawHeY_W + std::abs(rotZ.y) * rawHeZ_W;
-            if (worldRawHalfY * 2.0f < 0.08f * waterScale && obsCenterW.y <= waterPos.y + 0.35f * waterScale)
-                return;
-            // Skip giant horizontal floor/ocean slabs that span wider than the entire simulation box.
-            if (rawHeX_W / waterScale > kDomainSizeMeters[0] && rawHeZ_W / waterScale > kDomainSizeMeters[1] &&
-                worldRawHalfY * 2.0f < 0.30f * waterScale)
-            {
-                return;
-            }
-
-            const float heX_W = std::max(0.01f, rawHeX_W);
-            const float heY_W = std::max(0.01f, rawHeY_W);
-            const float heZ_W = std::max(0.01f, rawHeZ_W);
-
-            const Mathematics::Vector3 localCenterW = invWaterRot.Rotate({
-                obsCenterW.x - waterPos.x,
-                obsCenterW.y - waterPos.y,
-                obsCenterW.z - waterPos.z,
-            });
-            const Mathematics::Vector3 centerI{
-                kIntertidalSceneCenter.x + localCenterW.x / waterScale,
-                kIntertidalSceneCenter.y + localCenterW.z / waterScale,
-                kIntertidalSceneCenter.z + localCenterW.y / waterScale,
-            };
-
-            const float heX_I = heX_W / waterScale;
-            const float heY_I = heZ_W / waterScale;
-            const float heZ_I = heY_W / waterScale;
-            const float maxR = std::max({heX_I, heY_I, heZ_I});
-
-            // Broad-phase check against the rock/SDF box with a generous margin before capping at 64.
-            if (centerI.x + maxR < -1.42f || centerI.x - maxR > 3.42f ||
-                centerI.y + maxR < -0.80f || centerI.y - maxR > 3.80f ||
-                centerI.z + maxR < -0.50f || centerI.z - maxR > 1.46f)
-            {
-                return;
-            }
-
-            const Mathematics::Vector3 axisX_I =
-                IntertidalCamera::FromLuciaYUp(invWaterRot.Rotate(rotX)).NormalizeOr({1.0f, 0.0f, 0.0f});
-            const Mathematics::Vector3 axisY_I =
-                IntertidalCamera::FromLuciaYUp(invWaterRot.Rotate(rotZ)).NormalizeOr({0.0f, 1.0f, 0.0f});
-            const Mathematics::Vector3 axisZ_I =
-                IntertidalCamera::FromLuciaYUp(invWaterRot.Rotate(rotY)).NormalizeOr({0.0f, 0.0f, 1.0f});
-
-            const float shape = InferObstacleShape(world, entity, mr);
-            const float bevel = 0.0f;
-
-            IntertidalSceneObstacle ob{};
-            ob.CenterShape = {centerI.x, centerI.y, centerI.z, shape};
-            ob.HalfExtentsRadius = {heX_I, heY_I, heZ_I, bevel};
-            ob.AxisX = {axisX_I.x, axisX_I.y, axisX_I.z, 0.0f};
-            ob.AxisY = {axisY_I.x, axisY_I.y, axisY_I.z, 0.0f};
-            ob.AxisZ = {axisZ_I.x, axisZ_I.y, axisZ_I.z, 0.0f};
-
-            const float dx = centerI.x - kIntertidalSceneCenter.x;
-            const float dy = centerI.y - kIntertidalSceneCenter.y;
-            const float dz = centerI.z - kIntertidalSceneCenter.z;
-            const bool isCustom =
-                !mr.modelAssetGuid.ToGuid().IsNull() && !IsBuiltInPrimitiveGuid(mr.modelAssetGuid.ToGuid());
-            candidates.push_back({
-                entity.Bits(),
-                dx * dx + dy * dy + dz * dz,
-                ob,
-                isCustom,
-                mr,
-                obsPos,
-                obsRot,
-                obsScale,
-            });
+            addObstacleCandidate(entity, xf, localBounds, shape, false, Components::MeshRenderer{});
         });
 
     constexpr std::size_t kMaxObstacles = 64u;
@@ -642,6 +867,7 @@ IntertidalSceneSdfInput BuildSceneSdfInput(ECS::World& world,
                     waterPos, invWaterRot, waterScale, remaining, range, out.Triangles))
             {
                 out.MeshRanges.push_back(range);
+                out.TrackedMeshObstacles.emplace_back(c.EntityKey, c.Obstacle);
                 continue;
             }
         }
@@ -826,6 +1052,74 @@ IntertidalSystem::IntertidalSystem(Engine::Renderer::RenderServices* renderServi
 {
 }
 
+bool SampleOceanSurfaceWorld(ECS::World& world,
+                             const Mathematics::Vector3& worldPos,
+                             IntertidalSurfaceSample& outSample,
+                             float simTimeOverride)
+{
+    outSample = {};
+    bool found = false;
+    int bestPriority = -1;
+
+    world.Query<ECS::Read<Components::Transform>, ECS::Read<Components::IntertidalWater>>()
+        .Each([&](ECS::EntityHandle entity,
+                  const Components::Transform& transform,
+                  const Components::IntertidalWater& comp) {
+            if (!comp.Enabled || comp.Mode == IntertidalMode::BasaltCove)
+                return;
+            const int priority = (comp.Mode == IntertidalMode::WholeOcean) ? 2 : 1;
+            if (priority <= bestPriority)
+                return;
+
+            Mathematics::Vector3 originW{};
+            Mathematics::Quaternion rotW = Mathematics::Quaternion::Identity();
+            Mathematics::Vector3 scaleVec{1.0f, 1.0f, 1.0f};
+            ResolveWorldPose(world, entity, transform, originW, rotW, scaleVec);
+            const float scale = std::max(0.01f, (scaleVec.x + scaleVec.y + scaleVec.z) / 3.0f);
+            const Mathematics::Quaternion invRot = rotW.Normalized().Conjugated();
+
+            const Mathematics::Vector3 localP = invRot.Rotate({
+                worldPos.x - originW.x,
+                worldPos.y - originW.y,
+                worldPos.z - originW.z,
+            });
+            const float ix = kIntertidalSceneCenter.x + localP.x / scale;
+            const float iy = kIntertidalSceneCenter.y + localP.z / scale;
+            const float simTime = (simTimeOverride > -1.0e8f) ? simTimeOverride : 0.0f;
+            const IntertidalWaveState waveState =
+                BuildWaveState(simTime, std::max(0.0f, comp.MotionWaves), comp.EmissionAmount, 0.0f, 0.0f);
+
+            const float farDist = std::hypot(ix - kIntertidalSceneCenter.x, iy - kIntertidalSceneCenter.y);
+            const float farBlend = (comp.Mode == IntertidalMode::WholeOcean)
+                                       ? std::clamp((farDist - 0.8f) / 3.0f, 0.0f, 1.0f)
+                                       : 0.0f;
+
+            float heightZ = kSeaLevelMeters;
+            Mathematics::Vector3 normalZUp{0.0f, 0.0f, 1.0f};
+            Mathematics::Vector3 velZUp{0.0f, 0.0f, 0.0f};
+            EvaluateWaveHeightAndNormal(waveState, ix, iy, farBlend, comp.OpenSeaWaveHeight,
+                                        heightZ, normalZUp, &velZUp);
+
+            const float heightOffsetLocal = (heightZ - kSeaLevelMeters) * scale;
+            const float surfaceY = originW.y + heightOffsetLocal;
+            const Mathematics::Vector3 normalYUp =
+                rotW.Rotate(Mathematics::Vector3{normalZUp.x, normalZUp.z, normalZUp.y})
+                    .NormalizeOr({0.0f, 1.0f, 0.0f});
+            const Mathematics::Vector3 velYUp =
+                rotW.Rotate(Mathematics::Vector3{velZUp.x * scale, velZUp.z * scale, velZUp.y * scale});
+
+            outSample.HeightY = surfaceY;
+            outSample.Normal = normalYUp;
+            outSample.Velocity = velYUp;
+            outSample.SubmergedDepth = surfaceY - worldPos.y;
+            outSample.IsUnderwater = outSample.SubmergedDepth > 0.0f;
+            bestPriority = priority;
+            found = true;
+        });
+
+    return found;
+}
+
 IntertidalSystem::~IntertidalSystem()
 {
     ClearAll();
@@ -841,10 +1135,109 @@ void IntertidalSystem::ClearAll()
     m_Entities.clear();
 }
 
+namespace
+{
+float LinearToSrgbChannel(float c) noexcept
+{
+    c = std::clamp(c, 0.0f, 1.0f);
+    return (c <= 0.0031308f) ? (c * 12.92f) : (1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f);
+}
+} // namespace
+
+bool SampleSceneOcean(ECS::World& world,
+                      float& outSeaLevelY,
+                      Mathematics::Vector3& outDeepColorLinear,
+                      Mathematics::Vector3& outFoamColorLinear,
+                      float& outReflectionStrength)
+{
+    bool found = false;
+    world.Query<ECS::Read<Components::Transform>, ECS::Read<Components::OceanSurface>>()
+        .Without<ECS::Disabled, ECS::DisabledInHierarchy>()
+        .Each([&](ECS::EntityHandle entity,
+                  const Components::Transform& xf,
+                  const Components::OceanSurface& ocean) {
+            if (found)
+                return;
+            if (!ECS::Entity(&world, entity).IsEnabled<Components::OceanSurface>())
+                return;
+            Mathematics::Vector3 pos{};
+            Mathematics::Quaternion rot = Mathematics::Quaternion::Identity();
+            Mathematics::Vector3 scale{1.0f, 1.0f, 1.0f};
+            ResolveWorldPose(world, entity, xf, pos, rot, scale);
+            outSeaLevelY = pos.y;
+            outDeepColorLinear = {ocean.DeepColor.r, ocean.DeepColor.g, ocean.DeepColor.b};
+            outFoamColorLinear = {ocean.FoamColor.r, ocean.FoamColor.g, ocean.FoamColor.b};
+            outReflectionStrength = std::clamp(ocean.ReflectionStrength, 0.0f, 1.5f);
+            found = true;
+        });
+    return found;
+}
+
+void ApplySceneOceanLook(const Mathematics::Vector3& deepColorLinear,
+                         const Mathematics::Vector3& foamColorLinear,
+                         float reflectionStrength,
+                         IntertidalSettings& settings) noexcept
+{
+    const Mathematics::Vector3 deepSrgb{
+        LinearToSrgbChannel(deepColorLinear.x),
+        LinearToSrgbChannel(deepColorLinear.y),
+        LinearToSrgbChannel(deepColorLinear.z),
+    };
+    const Mathematics::Vector3 foamSrgb{
+        LinearToSrgbChannel(foamColorLinear.x),
+        LinearToSrgbChannel(foamColorLinear.y),
+        LinearToSrgbChannel(foamColorLinear.z),
+    };
+    // Gently harmonize Intertidal's look toward Lucia's OceanSurface without collapsing contrast.
+    settings.WaterColor = {
+        std::clamp(settings.WaterColor.x * 0.45f + deepSrgb.x * 0.55f, 0.02f, 0.95f),
+        std::clamp(settings.WaterColor.y * 0.45f + deepSrgb.y * 0.55f, 0.02f, 0.95f),
+        std::clamp(settings.WaterColor.z * 0.45f + deepSrgb.z * 0.55f, 0.02f, 0.95f),
+    };
+    settings.FoamColor = {
+        std::clamp(settings.FoamColor.x * 0.4f + foamSrgb.x * 0.6f, 0.1f, 1.0f),
+        std::clamp(settings.FoamColor.y * 0.4f + foamSrgb.y * 0.6f, 0.1f, 1.0f),
+        std::clamp(settings.FoamColor.z * 0.4f + foamSrgb.z * 0.6f, 0.1f, 1.0f),
+    };
+    settings.WaterReflections = std::clamp(reflectionStrength, 0.0f, 1.5f);
+}
+
+bool SampleActiveGameCamera(ECS::World& world,
+                            Mathematics::Vector3& outEyeW,
+                            Mathematics::Vector3& outFwdW)
+{
+    bool found = false;
+    world.Query<ECS::Read<Components::Transform>, ECS::Read<Components::Camera>>()
+        .Without<ECS::Disabled, ECS::DisabledInHierarchy>()
+        .Each([&](ECS::EntityHandle entity,
+                  const Components::Transform& xf,
+                  const Components::Camera&) {
+            if (found)
+                return;
+            if (!ECS::Entity(&world, entity).IsEnabled<Components::Camera>())
+                return;
+            Mathematics::Vector3 pos{};
+            Mathematics::Quaternion rot = Mathematics::Quaternion::Identity();
+            Mathematics::Vector3 scale{1.0f, 1.0f, 1.0f};
+            ResolveWorldPose(world, entity, xf, pos, rot, scale);
+            outEyeW = pos;
+            outFwdW = rot.Rotate({0.0f, 0.0f, 1.0f}).NormalizeOr({0.0f, 0.0f, 1.0f});
+            found = true;
+        });
+    return found;
+}
+
 void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
 {
     if (!m_RenderServices)
         return;
+
+    float sceneOceanY = 0.0f;
+    Mathematics::Vector3 sceneOceanDeep{};
+    Mathematics::Vector3 sceneOceanFoam{};
+    float sceneOceanRefl = 1.0f;
+    const bool hasSceneOcean =
+        SampleSceneOcean(world, sceneOceanY, sceneOceanDeep, sceneOceanFoam, sceneOceanRefl);
 
     std::unordered_set<std::uint64_t> seen;
     std::vector<IntertidalSceneEntity> active;
@@ -859,7 +1252,7 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
             const std::uint64_t key = entity.Bits();
             seen.insert(key);
 
-            auto& slot = m_Entities[key];
+            auto& slot = m_Entities[{world.GetWorldId(), key}];
             if (!slot.Session)
             {
                 slot.Session = std::make_shared<IntertidalSession>();
@@ -868,20 +1261,144 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
             if (slot.InitFailed)
                 return;
 
+            Mathematics::Vector3 waterWorldPos{};
+            Mathematics::Quaternion waterWorldRot = Mathematics::Quaternion::Identity();
+            Mathematics::Vector3 waterWorldScale{1.0f, 1.0f, 1.0f};
+            ResolveWorldPose(world, entity, transform, waterWorldPos, waterWorldRot, waterWorldScale);
+            const float avgWaterScale = std::max(
+                0.01f, (std::abs(waterWorldScale.x) + std::abs(waterWorldScale.y) + std::abs(waterWorldScale.z)) / 3.0f);
+
+            if (hasSceneOcean && comp.Mode != IntertidalMode::BasaltCove)
+                waterWorldPos.y = sceneOceanY;
+
+            const bool usesSceneSdf = (comp.Mode != IntertidalMode::BasaltCove);
+            const bool followPocket =
+                (comp.Mode == IntertidalMode::WholeOcean || hasSceneOcean) && comp.FollowCamera;
+            const bool roundedFeather =
+                (comp.Mode == IntertidalMode::WholeOcean || hasSceneOcean);
+            Mathematics::Vector3 effectivePocketPos = waterWorldPos;
+            float pendingShiftX = 0.0f;
+            float pendingShiftY = 0.0f;
+            bool shouldShift = false;
+
+            if (followPocket)
+            {
+                Mathematics::Vector3 eyeW{};
+                Mathematics::Vector3 fwdW{0.0f, 0.0f, 1.0f};
+                if (SampleActiveGameCamera(world, eyeW, fwdW))
+                {
+                    Mathematics::Vector3 desiredW = waterWorldPos;
+                    if (fwdW.y < -0.08f && eyeW.y > waterWorldPos.y)
+                    {
+                        const float t = std::clamp(
+                            (waterWorldPos.y - eyeW.y) / fwdW.y,
+                            0.0f, 1.65f * avgWaterScale);
+                        desiredW = {
+                            eyeW.x + fwdW.x * t,
+                            waterWorldPos.y,
+                            eyeW.z + fwdW.z * t,
+                        };
+                    }
+                    else
+                    {
+                        Mathematics::Vector3 fwdXZ{fwdW.x, 0.0f, fwdW.z};
+                        const float fl = std::hypot(fwdXZ.x, fwdXZ.z);
+                        if (fl > 1e-4f)
+                        {
+                            fwdXZ.x /= fl;
+                            fwdXZ.z /= fl;
+                        }
+                        else
+                        {
+                            fwdXZ = {0.0f, 0.0f, 1.0f};
+                        }
+                        const float lookAhead = 0.95f * avgWaterScale;
+                        desiredW = {
+                            eyeW.x + fwdXZ.x * lookAhead,
+                            waterWorldPos.y,
+                            eyeW.z + fwdXZ.z * lookAhead,
+                        };
+                    }
+
+                    const auto& spec = GetQualitySpec(comp.Quality);
+                    const float snapMeters = std::max(0.05f, 8.0f * spec.Dx * avgWaterScale);
+                    const Mathematics::Quaternion invRot = waterWorldRot.Normalized().Conjugated();
+
+                    if (!slot.HasPocketPos)
+                    {
+                        const float stepX = std::round((desiredW.x - waterWorldPos.x) / snapMeters) * snapMeters;
+                        const float stepZ = std::round((desiredW.z - waterWorldPos.z) / snapMeters) * snapMeters;
+                        const Mathematics::Vector3 initPos{
+                            waterWorldPos.x + stepX, waterWorldPos.y, waterWorldPos.z + stepZ};
+                        const Mathematics::Vector3 localShift = invRot.Rotate({stepX, 0.0f, stepZ});
+                        pendingShiftX = localShift.x / avgWaterScale;
+                        pendingShiftY = localShift.z / avgWaterScale;
+                        slot.PocketWorldPos = initPos;
+                        slot.HasPocketPos = true;
+                        effectivePocketPos = initPos;
+                        shouldShift = (std::abs(pendingShiftX) > 1e-5f || std::abs(pendingShiftY) > 1e-5f);
+                    }
+                    else
+                    {
+                        const Mathematics::Vector3 base = slot.PocketWorldPos;
+                        const float deltaX = desiredW.x - base.x;
+                        const float deltaZ = desiredW.z - base.z;
+                        if (std::abs(deltaX) >= snapMeters * 0.85f || std::abs(deltaZ) >= snapMeters * 0.85f)
+                        {
+                            const float stepX = std::round(deltaX / snapMeters) * snapMeters;
+                            const float stepZ = std::round(deltaZ / snapMeters) * snapMeters;
+                            const Mathematics::Vector3 nextPos{base.x + stepX, waterWorldPos.y, base.z + stepZ};
+                            const Mathematics::Vector3 localShift = invRot.Rotate({stepX, 0.0f, stepZ});
+                            pendingShiftX = localShift.x / avgWaterScale;
+                            pendingShiftY = localShift.z / avgWaterScale;
+                            slot.PocketWorldPos = nextPos;
+                            effectivePocketPos = nextPos;
+                            shouldShift = (std::abs(pendingShiftX) > 1e-5f || std::abs(pendingShiftY) > 1e-5f);
+                        }
+                        else
+                        {
+                            effectivePocketPos = {base.x, waterWorldPos.y, base.z};
+                        }
+                    }
+                }
+                else
+                {
+                    slot.PocketWorldPos = waterWorldPos;
+                    slot.HasPocketPos = true;
+                    effectivePocketPos = waterWorldPos;
+                }
+            }
+            else
+            {
+                slot.PocketWorldPos = waterWorldPos;
+                slot.HasPocketPos = false;
+                effectivePocketPos = waterWorldPos;
+            }
+
+            const Components::Transform effectivePocketXf = Components::Transform::FromTRS(
+                Mathematics::WorldPosition{effectivePocketPos.x, effectivePocketPos.y, effectivePocketPos.z},
+                waterWorldRot,
+                waterWorldScale);
+
             IntertidalSceneSdfInput sdfInput{};
-            if (comp.Mode == IntertidalMode::SceneIntersection)
+            if (usesSceneSdf)
             {
                 sdfInput = BuildSceneSdfInput(
-                    world, &m_RenderServices->GetMeshGPURegistry(), entity, transform, comp);
+                    world, &m_RenderServices->GetMeshGPURegistry(), entity, effectivePocketXf, comp);
             }
+
+            IntertidalSettings activeSettings = comp.ToSettings();
+            float simTime = 0.0f;
+            float pocketOffsetX = 0.0f;
+            float pocketOffsetY = 0.0f;
 
             {
                 std::lock_guard<std::mutex> lock(*slot.SessionMutex);
                 if (!slot.Session->IsReady())
                 {
                     slot.Session->SetMode(comp.Mode);
-                    slot.Session->SetIntersectionLook(comp.BoundaryFeather, comp.IncludeFoamOnObstacles);
-                    if (comp.Mode == IntertidalMode::SceneIntersection)
+                    slot.Session->SetIntersectionLook(comp.BoundaryFeather, comp.IncludeFoamOnObstacles, roundedFeather);
+                    if (usesSceneSdf)
                         slot.Session->UpdateSceneObstacles(sdfInput);
 
                     std::string err;
@@ -892,10 +1409,11 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
                         return;
                     }
                     slot.Session->Warmup(kWarmupSeconds);
-                    if (comp.Mode == IntertidalMode::SceneIntersection)
+                    if (usesSceneSdf)
                     {
                         Logger::Log::Info(
-                            "[Intertidal] SceneIntersection initialized: obstacles={} seabedZ={:.3f} hasTerrain={}",
+                            "[Intertidal] Mode {} initialized: obstacles={} seabedZ={:.3f} hasTerrain={}",
+                            static_cast<int>(comp.Mode),
                             sdfInput.Obstacles.size(), sdfInput.SeabedZ, sdfInput.HasTerrainHeights);
                     }
                     slot.SeenStepNonce = comp.StepRequestNonce;
@@ -905,7 +1423,7 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
                 std::string changeErr;
                 if (slot.Session->Mode() != comp.Mode)
                 {
-                    if (comp.Mode == IntertidalMode::SceneIntersection)
+                    if (usesSceneSdf)
                         slot.Session->UpdateSceneObstacles(sdfInput);
                     slot.Session->SetMode(comp.Mode, &changeErr);
                 }
@@ -914,23 +1432,26 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
                 if (slot.Session->Solver() != comp.Solver)
                     slot.Session->SetSolver(comp.Solver, &changeErr);
 
-                slot.Session->SetIntersectionLook(comp.BoundaryFeather, comp.IncludeFoamOnObstacles);
-                if (comp.Mode == IntertidalMode::SceneIntersection)
+                if (shouldShift && followPocket)
+                {
+                    slot.Session->ShiftPocketOrigin(pendingShiftX, pendingShiftY);
+                    slot.PrevObstaclePositions.clear();
+                }
+
+                slot.Session->SetIntersectionLook(comp.BoundaryFeather, comp.IncludeFoamOnObstacles, roundedFeather);
+                if (usesSceneSdf)
                     slot.Session->UpdateSceneObstacles(sdfInput, &changeErr);
 
-                Mathematics::Vector3 waterWorldPos{};
-                Mathematics::Quaternion waterWorldRot = Mathematics::Quaternion::Identity();
-                Mathematics::Vector3 waterWorldScale{1.0f, 1.0f, 1.0f};
-                ResolveWorldPose(world, entity, transform, waterWorldPos, waterWorldRot, waterWorldScale);
                 const Components::Transform waterWorldXf = Components::Transform::FromTRS(
                     Mathematics::WorldPosition{waterWorldPos.x, waterWorldPos.y, waterWorldPos.z},
                     waterWorldRot,
                     waterWorldScale);
 
-                IntertidalSettings settings = comp.ToSettings();
                 if (comp.UseSceneLighting)
                 {
-                    SampleSceneLighting(world, waterWorldXf, settings);
+                    SampleSceneLighting(world, waterWorldXf, activeSettings);
+                    if (hasSceneOcean)
+                        ApplySceneOceanLook(sceneOceanDeep, sceneOceanFoam, sceneOceanRefl, activeSettings);
                     slot.Session->SetDayCycle(false);
                 }
                 else
@@ -938,14 +1459,14 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
                     slot.Session->SetDayCycle(comp.DayCycle);
                 }
                 if (comp.UseSceneWind)
-                    ApplySceneWind(world, settings);
+                    ApplySceneWind(world, activeSettings);
 
                 slot.Session->SetViewMode(comp.ViewMode);
                 slot.Session->SetSplit(comp.SplitRatio);
                 slot.Session->SetPaused(comp.Paused);
                 slot.Session->SetPlaybackSpeed(comp.PlaybackSpeed);
                 slot.Session->SetResolutionScale(comp.ResolutionScale > 0.0f ? comp.ResolutionScale : 1.0f);
-                slot.Session->SetSettings(settings);
+                slot.Session->SetSettings(activeSettings);
 
                 if (comp.RestartRequestNonce != slot.SeenRestartNonce)
                 {
@@ -995,16 +1516,18 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
                     }
                 }
 
-                if (comp.Mode == IntertidalMode::SceneIntersection)
+                if (usesSceneSdf)
                 {
                     std::vector<std::pair<std::uint64_t, IntertidalSceneObstacle>> tracked;
-                    tracked.reserve(sdfInput.Obstacles.size() + sdfInput.MeshRanges.size());
+                    tracked.reserve(sdfInput.Obstacles.size() + sdfInput.TrackedMeshObstacles.size());
                     for (std::size_t i = 0u; i < sdfInput.Obstacles.size(); ++i)
                     {
                         const std::uint64_t obsKey =
                             (i < sdfInput.ObstacleEntityKeys.size()) ? sdfInput.ObstacleEntityKeys[i] : static_cast<std::uint64_t>(i);
                         tracked.emplace_back(obsKey, sdfInput.Obstacles[i]);
                     }
+                    for (const auto& proxy : sdfInput.TrackedMeshObstacles)
+                        tracked.push_back(proxy);
                     if (!hasStir)
                         hasStir = ComputeMovingObstacleStir(slot.PrevObstaclePositions, tracked, deltaTime, activeStir);
 
@@ -1031,29 +1554,458 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
                 }
 
                 slot.Session->StepSimulation(deltaTime);
+                simTime = slot.Session->SimTime();
+                pocketOffsetX = slot.Session->PocketOffsetX();
+                pocketOffsetY = slot.Session->PocketOffsetY();
             }
-
-            Mathematics::Vector3 entryPos{};
-            Mathematics::Quaternion entryRot = Mathematics::Quaternion::Identity();
-            Mathematics::Vector3 entryScale{1.0f, 1.0f, 1.0f};
-            ResolveWorldPose(world, entity, transform, entryPos, entryRot, entryScale);
 
             IntertidalSceneEntity entry{};
             entry.EntityKey = key;
             entry.WorldId = world.GetWorldId();
-            entry.Position = entryPos;
-            entry.Rotation = entryRot;
-            entry.Scale = entryScale;
+            entry.Mode = comp.Mode;
+            entry.EntityOriginWorld = waterWorldPos;
+            entry.Position = effectivePocketPos;
+            entry.Rotation = waterWorldRot;
+            entry.Scale = waterWorldScale;
             entry.ViewMode = comp.ViewMode;
             entry.ResolutionScale = comp.ResolutionScale;
+            entry.BoundaryFeather = comp.BoundaryFeather;
+            entry.SeabedDepth = comp.SeabedDepth;
+            entry.OceanHorizonMeters = std::max(100.0f, comp.OceanHorizonMeters);
+            entry.OpenSeaWaveHeight = std::max(0.0f, comp.OpenSeaWaveHeight);
+            entry.UnderwaterFogDensity = std::max(0.005f, comp.UnderwaterFogDensity);
+            entry.FollowCamera = comp.FollowCamera;
+            entry.EnableUnderwater = comp.EnableUnderwater;
+            entry.SimTime = simTime;
+            entry.PocketOffsetX = pocketOffsetX;
+            entry.PocketOffsetY = pocketOffsetY;
+            entry.HasSceneOcean = hasSceneOcean;
+            entry.Settings = activeSettings;
+
+            std::vector<IntertidalSceneEntity> autoPocketEntries;
+            if (comp.Mode == IntertidalMode::WholeOcean)
+            {
+                struct OceanCandidate
+                {
+                    std::uint64_t Key = 0u;
+                    float DistSq = 0.0f;
+                    Mathematics::Vector3 PosW{};
+                    float Radius = 1.0f;
+                };
+                std::vector<OceanCandidate> oceanCands;
+                std::unordered_set<std::uint64_t> oceanSeen;
+                const float dtSafe = std::clamp(deltaTime, 1.0f / 240.0f, 0.1f);
+                const float maxRangeSq = 600.0f * 600.0f;
+                const auto* meshReg = &m_RenderServices->GetMeshGPURegistry();
+
+                auto considerOceanObj = [&](ECS::EntityHandle e,
+                                            const Components::Transform& xf,
+                                            const Mathematics::BoundingBox& localBounds) {
+                    const std::uint64_t ek = e.Bits();
+                    if (ek == key || oceanSeen.count(ek) != 0u)
+                        return;
+                    if (world.HasComponent<Components::SceneViewHidden>(e))
+                        return;
+                    Mathematics::Vector3 p{};
+                    Mathematics::Quaternion r = Mathematics::Quaternion::Identity();
+                    Mathematics::Vector3 s{1.0f, 1.0f, 1.0f};
+                    ResolveWorldPose(world, e, xf, p, r, s);
+                    const float heX = std::abs(localBounds.halfExtents.x * s.x);
+                    const float heY = std::abs(localBounds.halfExtents.y * s.y);
+                    const float heZ = std::abs(localBounds.halfExtents.z * s.z);
+                    const Mathematics::Vector3 rx = r.Rotate({1.0f, 0.0f, 0.0f});
+                    const Mathematics::Vector3 ry = r.Rotate({0.0f, 1.0f, 0.0f});
+                    const Mathematics::Vector3 rz = r.Rotate({0.0f, 0.0f, 1.0f});
+                    const float halfYW = std::abs(rx.y) * heX + std::abs(ry.y) * heY + std::abs(rz.y) * heZ;
+                    if (halfYW * 2.0f < 0.08f * avgWaterScale && p.y <= waterWorldPos.y + 0.35f * avgWaterScale)
+                        return;
+                    const Mathematics::Vector3 cW = p + r.Rotate({
+                        localBounds.center.x * s.x,
+                        localBounds.center.y * s.y,
+                        localBounds.center.z * s.z,
+                    });
+                    // Must intersect or sit near sea level.
+                    if (cW.y - halfYW > waterWorldPos.y + 1.5f || cW.y + halfYW < waterWorldPos.y - 1.5f)
+                        return;
+                    const float dx = cW.x - waterWorldPos.x;
+                    const float dz = cW.z - waterWorldPos.z;
+                    const float distSq = dx * dx + dz * dz;
+                    if (distSq > maxRangeSq)
+                        return;
+                    const float radius = std::max(0.25f, std::max(heX, heZ));
+                    oceanSeen.insert(ek);
+                    oceanCands.push_back({ek, distSq, {cW.x, waterWorldPos.y, cW.z}, radius});
+                };
+
+                world.Query<ECS::Read<Components::Transform>, ECS::Read<Components::MeshRenderer>>()
+                    .Without<ECS::Disabled, ECS::DisabledInHierarchy>()
+                    .Each([&](ECS::EntityHandle e, const Components::Transform& xf, const Components::MeshRenderer& mr) {
+                        if (!ECS::Entity(&world, e).IsEnabled<Components::MeshRenderer>())
+                            return;
+                        Mathematics::BoundingBox b{};
+                        if (const auto* lb = world.GetComponent<Components::LocalBounds>(e))
+                            b = lb->Box;
+                        else if (meshReg && mr.meshGpuHandleId != 0u)
+                        {
+                            if (const auto* me = meshReg->Find(Rendering::MeshGPUHandle{mr.meshGpuHandleId}))
+                                b = me->bounds;
+                            else
+                                b.halfExtents = {0.5f, 0.5f, 0.5f};
+                        }
+                        else
+                        {
+                            const GUID mg = mr.modelAssetGuid.ToGuid();
+                            if (mg == Engine::Renderer::PrimitiveGenerator::PlaneGuid() ||
+                                mg == Engine::Renderer::PrimitiveGenerator::GroundGuid())
+                                return;
+                            b.halfExtents = (mg == Engine::Renderer::PrimitiveGenerator::CapsuleGuid())
+                                                ? Mathematics::Vector3{0.5f, 1.0f, 0.5f}
+                                                : Mathematics::Vector3{0.5f, 0.5f, 0.5f};
+                        }
+                        considerOceanObj(e, xf, b);
+                    });
+
+                world.Query<ECS::Read<Components::Transform>, ECS::Read<Components::SkinnedMeshRenderer>>()
+                    .Without<ECS::Disabled, ECS::DisabledInHierarchy>()
+                    .Each([&](ECS::EntityHandle e, const Components::Transform& xf, const Components::SkinnedMeshRenderer&) {
+                        if (!ECS::Entity(&world, e).IsEnabled<Components::SkinnedMeshRenderer>())
+                            return;
+                        Mathematics::BoundingBox b{};
+                        if (const auto* lb = world.GetComponent<Components::LocalBounds>(e))
+                            b = lb->Box;
+                        else
+                        {
+                            b.center = {0.0f, 0.9f, 0.0f};
+                            b.halfExtents = {0.4f, 0.9f, 0.4f};
+                        }
+                        considerOceanObj(e, xf, b);
+                    });
+
+                world.Query<ECS::Read<Components::Transform>, ECS::Read<Components::CharacterController>>()
+                    .Without<ECS::Disabled, ECS::DisabledInHierarchy>()
+                    .Each([&](ECS::EntityHandle e, const Components::Transform& xf, const Components::CharacterController& cc) {
+                        if (!ECS::Entity(&world, e).IsEnabled<Components::CharacterController>())
+                            return;
+                        Mathematics::BoundingBox b{};
+                        b.halfExtents = {std::max(0.05f, cc.radius), std::max(0.1f, cc.height * 0.5f), std::max(0.05f, cc.radius)};
+                        considerOceanObj(e, xf, b);
+                    });
+
+                world.Query<ECS::Read<Components::Transform>, ECS::Read<Components::PhysicsCollider>>()
+                    .Without<ECS::Disabled, ECS::DisabledInHierarchy>()
+                    .Each([&](ECS::EntityHandle e, const Components::Transform& xf, const Components::PhysicsCollider& col) {
+                        if (col.isTrigger || !ECS::Entity(&world, e).IsEnabled<Components::PhysicsCollider>())
+                            return;
+                        Mathematics::BoundingBox b{};
+                        if (const auto* box = world.GetComponent<Components::BoxColliderShape>(e))
+                            b.halfExtents = {std::max(0.02f, box->halfExtentsX), std::max(0.02f, box->halfExtentsY), std::max(0.02f, box->halfExtentsZ)};
+                        else if (const auto* sph = world.GetComponent<Components::SphereColliderShape>(e))
+                            b.halfExtents = {std::max(0.02f, sph->radius), std::max(0.02f, sph->radius), std::max(0.02f, sph->radius)};
+                        else if (const auto* cap = world.GetComponent<Components::CapsuleColliderShape>(e))
+                        {
+                            const float r = std::max(0.02f, cap->radius);
+                            const float h = r + std::max(0.0f, cap->halfHeight);
+                            b.halfExtents = (cap->axis == 0u) ? Mathematics::Vector3{h, r, r}
+                                                              : ((cap->axis == 2u) ? Mathematics::Vector3{r, r, h}
+                                                                                   : Mathematics::Vector3{r, h, r});
+                        }
+                        else
+                            return;
+                        considerOceanObj(e, xf, b);
+                    });
+
+                // Automatic world-anchored multi-pocket 3D clustering for distant islands/objects.
+                std::vector<IntertidalSeaLevelObject> seaLevelObjs;
+                seaLevelObjs.reserve(oceanCands.size());
+                for (const auto& c : oceanCands)
+                    seaLevelObjs.push_back({c.Key, c.PosW, c.Radius});
+
+                const auto autoClusters =
+                    ComputeAutoPocketClusters(seaLevelObjs, effectivePocketPos, avgWaterScale, 3u);
+                const Mathematics::Quaternion invWaterRot = waterWorldRot.Normalized().Conjugated();
+                const IntertidalQuality autoQuality = IntertidalQuality::Lite;
+                const float autoFeather = std::max(comp.BoundaryFeather, 0.28f);
+                const float autoResScale =
+                    (comp.ResolutionScale > 0.0f) ? std::min(comp.ResolutionScale, 0.55f) : 0.55f;
+
+                std::unordered_set<std::uint64_t> seenAutoAnchors;
+                autoPocketEntries.reserve(autoClusters.size());
+
+                for (const auto& cluster : autoClusters)
+                {
+                    seenAutoAnchors.insert(cluster.AnchorEntityKey);
+                    auto& autoSlot = slot.AutoPockets[cluster.AnchorEntityKey];
+                    if (!autoSlot.Session)
+                    {
+                        autoSlot.Session = std::make_shared<IntertidalSession>();
+                        autoSlot.SessionMutex = std::make_shared<std::mutex>();
+                        autoSlot.RenderedFlag = std::make_shared<std::atomic<bool>>(true);
+                        autoSlot.IdleFrames = 0u;
+                        autoSlot.PocketWorldPos = {cluster.CenterW.x, waterWorldPos.y, cluster.CenterW.z};
+                        autoSlot.PocketScale = cluster.PocketScale;
+                        autoSlot.HasInitShift = false;
+                        autoSlot.InitFailed = false;
+                    }
+                    if (autoSlot.InitFailed)
+                        continue;
+
+                    float autoShiftX = 0.0f;
+                    float autoShiftY = 0.0f;
+                    bool autoShouldShift = false;
+                    const float drift = std::hypot(
+                        cluster.CenterW.x - autoSlot.PocketWorldPos.x,
+                        cluster.CenterW.z - autoSlot.PocketWorldPos.z);
+                    if (drift > 0.5f)
+                    {
+                        const Mathematics::Vector3 deltaW{
+                            cluster.CenterW.x - autoSlot.PocketWorldPos.x,
+                            0.0f,
+                            cluster.CenterW.z - autoSlot.PocketWorldPos.z,
+                        };
+                        const Mathematics::Vector3 deltaLocal = invWaterRot.Rotate(deltaW);
+                        autoShiftX = deltaLocal.x / std::max(0.01f, autoSlot.PocketScale);
+                        autoShiftY = deltaLocal.z / std::max(0.01f, autoSlot.PocketScale);
+                        autoSlot.PocketWorldPos = {cluster.CenterW.x, waterWorldPos.y, cluster.CenterW.z};
+                        autoShouldShift = true;
+                    }
+                    else
+                    {
+                        autoSlot.PocketWorldPos.y = waterWorldPos.y;
+                    }
+                    autoSlot.PocketScale = cluster.PocketScale;
+
+                    const Mathematics::Vector3 autoScaleVec{
+                        autoSlot.PocketScale, autoSlot.PocketScale, autoSlot.PocketScale};
+                    const Components::Transform autoPocketXf = Components::Transform::FromTRS(
+                        Mathematics::WorldPosition{
+                            autoSlot.PocketWorldPos.x, autoSlot.PocketWorldPos.y, autoSlot.PocketWorldPos.z},
+                        waterWorldRot,
+                        autoScaleVec);
+                    const IntertidalSceneSdfInput autoSdfInput =
+                        BuildSceneSdfInput(world, meshReg, entity, autoPocketXf, comp);
+
+                    float autoSimTime = 0.0f;
+                    float autoOffsetX = 0.0f;
+                    float autoOffsetY = 0.0f;
+                    bool autoReady = false;
+
+                    {
+                        std::lock_guard<std::mutex> aLock(*autoSlot.SessionMutex);
+                        if (!autoSlot.Session->IsReady())
+                        {
+                            autoSlot.Session->SetMode(IntertidalMode::SceneIntersection);
+                            autoSlot.Session->SetIntersectionLook(
+                                autoFeather, comp.IncludeFoamOnObstacles, true);
+                            autoSlot.Session->UpdateSceneObstacles(autoSdfInput);
+
+                            std::string err;
+                            if (!autoSlot.Session->Initialize(autoQuality, comp.Solver, {}, &err))
+                            {
+                                autoSlot.InitFailed = true;
+                                Logger::Log::Warning(
+                                    "[Intertidal] Auto-pocket init failed for anchor {}: {}",
+                                    cluster.AnchorEntityKey, err);
+                                continue;
+                            }
+                            const Mathematics::Vector3 localDelta = invWaterRot.Rotate({
+                                autoSlot.PocketWorldPos.x - waterWorldPos.x,
+                                0.0f,
+                                autoSlot.PocketWorldPos.z - waterWorldPos.z,
+                            });
+                            autoSlot.Session->ShiftPocketOrigin(
+                                localDelta.x / autoSlot.PocketScale,
+                                localDelta.z / autoSlot.PocketScale);
+                            autoSlot.HasInitShift = true;
+                            autoSlot.Session->Warmup(kWarmupSeconds);
+                            Logger::Log::Info(
+                                "[Intertidal] Auto-pocket initialized at ({:.2f}, {:.2f}, {:.2f}) scale={:.2f} obstacles={}",
+                                autoSlot.PocketWorldPos.x, autoSlot.PocketWorldPos.y, autoSlot.PocketWorldPos.z,
+                                autoSlot.PocketScale, autoSdfInput.Obstacles.size());
+                        }
+                        else
+                        {
+                            std::string changeErr;
+                            if (autoSlot.Session->Quality() != autoQuality)
+                                autoSlot.Session->SetQuality(autoQuality, &changeErr);
+                            if (autoSlot.Session->Solver() != comp.Solver)
+                                autoSlot.Session->SetSolver(comp.Solver, &changeErr);
+                            if (!autoSlot.HasInitShift)
+                            {
+                                const Mathematics::Vector3 localDelta = invWaterRot.Rotate({
+                                    autoSlot.PocketWorldPos.x - waterWorldPos.x,
+                                    0.0f,
+                                    autoSlot.PocketWorldPos.z - waterWorldPos.z,
+                                });
+                                autoSlot.Session->ShiftPocketOrigin(
+                                    localDelta.x / autoSlot.PocketScale,
+                                    localDelta.z / autoSlot.PocketScale);
+                                autoSlot.HasInitShift = true;
+                            }
+                            else if (autoShouldShift)
+                            {
+                                autoSlot.Session->ShiftPocketOrigin(autoShiftX, autoShiftY);
+                                autoSlot.PrevObstaclePositions.clear();
+                            }
+                            autoSlot.Session->SetIntersectionLook(
+                                autoFeather, comp.IncludeFoamOnObstacles, true);
+                            autoSlot.Session->UpdateSceneObstacles(autoSdfInput, &changeErr);
+                        }
+
+                        autoSlot.Session->SetDayCycle(comp.UseSceneLighting ? false : comp.DayCycle);
+                        autoSlot.Session->SetViewMode(comp.ViewMode);
+                        autoSlot.Session->SetSplit(comp.SplitRatio);
+                        autoSlot.Session->SetPaused(comp.Paused);
+                        autoSlot.Session->SetPlaybackSpeed(comp.PlaybackSpeed);
+                        autoSlot.Session->SetResolutionScale(autoResScale);
+                        autoSlot.Session->SetSettings(activeSettings);
+
+                        std::vector<std::pair<std::uint64_t, IntertidalSceneObstacle>> tracked;
+                        tracked.reserve(autoSdfInput.Obstacles.size() + autoSdfInput.TrackedMeshObstacles.size());
+                        for (std::size_t i = 0u; i < autoSdfInput.Obstacles.size(); ++i)
+                        {
+                            const std::uint64_t obsKey =
+                                (i < autoSdfInput.ObstacleEntityKeys.size())
+                                    ? autoSdfInput.ObstacleEntityKeys[i]
+                                    : static_cast<std::uint64_t>(i);
+                            tracked.emplace_back(obsKey, autoSdfInput.Obstacles[i]);
+                        }
+                        for (const auto& proxy : autoSdfInput.TrackedMeshObstacles)
+                            tracked.push_back(proxy);
+
+                        IntertidalStirCommand autoStir{};
+                        const bool hasAutoStir = ComputeMovingObstacleStir(
+                            autoSlot.PrevObstaclePositions, tracked, deltaTime, autoStir);
+                        autoSlot.PrevObstaclePositions.clear();
+                        for (const auto& [obsKey, ob] : tracked)
+                        {
+                            autoSlot.PrevObstaclePositions.emplace(
+                                obsKey,
+                                Mathematics::Vector3{ob.CenterShape[0], ob.CenterShape[1], ob.CenterShape[2]});
+                        }
+
+                        if (hasAutoStir)
+                        {
+                            autoSlot.Session->SetStir(
+                                autoStir.PositionZUp, autoStir.VelocityZUp,
+                                autoStir.Strength, autoStir.Radius);
+                        }
+                        else
+                        {
+                            autoSlot.Session->SetStir({0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, 0.0f);
+                        }
+
+                        const bool wasRendered =
+                            autoSlot.RenderedFlag && autoSlot.RenderedFlag->exchange(false, std::memory_order_relaxed);
+                        if (wasRendered)
+                            autoSlot.IdleFrames = 0u;
+                        else if (autoSlot.IdleFrames < 60u)
+                            ++autoSlot.IdleFrames;
+                        if (wasRendered || autoSlot.IdleFrames <= 4u)
+                            autoSlot.Session->StepSimulation(deltaTime);
+                        autoSimTime = autoSlot.Session->SimTime();
+                        autoOffsetX = autoSlot.Session->PocketOffsetX();
+                        autoOffsetY = autoSlot.Session->PocketOffsetY();
+                        autoReady = autoSlot.Session->IsReady();
+                    }
+
+                    if (autoReady)
+                    {
+                        IntertidalSceneEntity autoEntry{};
+                        autoEntry.EntityKey =
+                            key ^ (0x517CC1B727220A95ULL * (cluster.AnchorEntityKey | 1ULL));
+                        autoEntry.WorldId = world.GetWorldId();
+                        autoEntry.Mode = IntertidalMode::SceneIntersection;
+                        autoEntry.EntityOriginWorld = waterWorldPos;
+                        autoEntry.Position = autoSlot.PocketWorldPos;
+                        autoEntry.Rotation = waterWorldRot;
+                        autoEntry.Scale = autoScaleVec;
+                        autoEntry.ViewMode = comp.ViewMode;
+                        autoEntry.ResolutionScale = autoResScale;
+                        autoEntry.BoundaryFeather = autoFeather;
+                        autoEntry.SeabedDepth = comp.SeabedDepth;
+                        autoEntry.OceanHorizonMeters = std::max(100.0f, comp.OceanHorizonMeters);
+                        autoEntry.OpenSeaWaveHeight = std::max(0.0f, comp.OpenSeaWaveHeight);
+                        autoEntry.UnderwaterFogDensity = std::max(0.005f, comp.UnderwaterFogDensity);
+                        autoEntry.FollowCamera = false;
+                        autoEntry.EnableUnderwater = false;
+                        autoEntry.SimTime = autoSimTime;
+                        autoEntry.PocketOffsetX = autoOffsetX;
+                        autoEntry.PocketOffsetY = autoOffsetY;
+                        autoEntry.HasSceneOcean = hasSceneOcean;
+                        autoEntry.Settings = activeSettings;
+                        autoEntry.Session = autoSlot.Session;
+                        autoEntry.SessionMutex = autoSlot.SessionMutex;
+                        autoEntry.RenderedFlag = autoSlot.RenderedFlag;
+                        autoPocketEntries.push_back(std::move(autoEntry));
+                    }
+                }
+
+                for (auto ait = slot.AutoPockets.begin(); ait != slot.AutoPockets.end();)
+                {
+                    if (seenAutoAnchors.find(ait->first) == seenAutoAnchors.end())
+                        ait = slot.AutoPockets.erase(ait);
+                    else
+                        ++ait;
+                }
+
+                if (!hasSceneOcean)
+                {
+                    constexpr std::size_t kMaxOceanInteractors = 16u;
+                    if (oceanCands.size() > kMaxOceanInteractors)
+                    {
+                        std::partial_sort(oceanCands.begin(), oceanCands.begin() + kMaxOceanInteractors, oceanCands.end(),
+                                          [](const OceanCandidate& a, const OceanCandidate& b) {
+                                              return (a.DistSq != b.DistSq) ? (a.DistSq < b.DistSq) : (a.Key < b.Key);
+                                          });
+                        oceanCands.resize(kMaxOceanInteractors);
+                    }
+
+                    std::unordered_map<std::uint64_t, Mathematics::Vector3> nextPrev;
+                    entry.OceanInteractors.reserve(oceanCands.size());
+                    for (const auto& c : oceanCands)
+                    {
+                        Mathematics::Vector3 vel{};
+                        if (const auto pit = slot.PrevWorldInteractorPos.find(c.Key); pit != slot.PrevWorldInteractorPos.end())
+                        {
+                            vel = {
+                                (c.PosW.x - pit->second.x) / dtSafe,
+                                0.0f,
+                                (c.PosW.z - pit->second.z) / dtSafe,
+                            };
+                            const float sp = std::hypot(vel.x, vel.z);
+                            if (sp > 25.0f)
+                            {
+                                vel.x = vel.x * (25.0f / sp);
+                                vel.z = vel.z * (25.0f / sp);
+                            }
+                        }
+                        nextPrev.emplace(c.Key, c.PosW);
+                        entry.OceanInteractors.push_back({c.PosW, c.Radius, vel});
+                    }
+                    slot.PrevWorldInteractorPos = std::move(nextPrev);
+                }
+                else
+                {
+                    slot.PrevWorldInteractorPos.clear();
+                }
+            }
+            else
+            {
+                slot.PrevWorldInteractorPos.clear();
+                slot.AutoPockets.clear();
+            }
+
             entry.Session = slot.Session;
             entry.SessionMutex = slot.SessionMutex;
             active.push_back(std::move(entry));
+            for (auto& autoEntry : autoPocketEntries)
+                active.push_back(std::move(autoEntry));
         });
 
+    const std::uint64_t activeWorldId = world.GetWorldId();
     for (auto it = m_Entities.begin(); it != m_Entities.end();)
     {
-        if (seen.find(it->first) == seen.end())
+        if (it->first.WorldId == activeWorldId && seen.find(it->first.EntityKey) == seen.end())
             it = m_Entities.erase(it);
         else
             ++it;

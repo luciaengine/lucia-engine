@@ -95,6 +95,13 @@ struct IntertidalWater
     float StirStrength = 0.0f;
     std::uint32_t StirNonce = 0u;
 
+    // Whole-ocean controls (Mode == WholeOcean).
+    float OceanHorizonMeters = 2500.0f;
+    float OpenSeaWaveHeight = 1.0f;
+    float UnderwaterFogDensity = 0.08f;
+    bool FollowCamera = false;
+    bool EnableUnderwater = true;
+
     Intertidal::IntertidalSettings ToSettings() const noexcept
     {
         Intertidal::IntertidalSettings s{};
@@ -172,11 +179,15 @@ struct IntertidalWater
 
 static_assert(std::is_trivially_copyable_v<IntertidalWater>,
               "IntertidalWater must remain trivially copyable for ECS default bytes");
-static_assert(sizeof(IntertidalWater) == 220u,
+static_assert(sizeof(IntertidalWater) == 236u,
               "Keep Packages/intertidal/Runtime/IntertidalWater.cs Size in sync");
 static_assert(offsetof(IntertidalWater, StirPosX) == 184u,
               "Keep C# StirPosX offset in sync");
 static_assert(offsetof(IntertidalWater, StirNonce) == 216u,
               "Keep C# StirNonce offset in sync");
+static_assert(offsetof(IntertidalWater, OceanHorizonMeters) == 220u,
+              "Keep C# OceanHorizonMeters offset in sync");
+static_assert(offsetof(IntertidalWater, FollowCamera) == 232u,
+              "Keep C# FollowCamera offset in sync");
 
 } // namespace GameEngine::Components

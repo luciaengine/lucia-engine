@@ -114,7 +114,7 @@ fn vs(@builtin(vertex_index) idx: u32) -> VsOut {
 
 struct PackParams {
   eyeTime: vec4f,       // xyz = eye, w = time
-  forwardMode: vec4f,   // xyz = forward, w = 0 SceneIntersection, 1 BasaltCove
+  forwardMode: vec4f,   // xyz = forward, w = 0 SceneIntersection, 1 BasaltCove, 2 RoundedFeather (WholeOcean / Ocean overlay)
   rightPixelSize: vec4f,// xyz = right, w = pixelSize
   upFeather: vec4f,     // xyz = up, w = boundaryFeather
   resFoam: vec4f,       // xy = resolution, z = includeFoamOnObstacles, w = 0
@@ -139,7 +139,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
   let t = textureLoad(depthTexture, px, 0).r;
 
   // BasaltCove mode: pass full HDR with distant horizon fade.
-  if (pack.forwardMode.w > 0.5) {
+  if (pack.forwardMode.w > 0.5 && pack.forwardMode.w < 1.5) {
     if (!(t > 0.0 && t < 900.0)) {
       return Out(vec4f(0.0), vec4f(1.0e4, 0.0, 0.0, 1.0));
     }
@@ -150,7 +150,7 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     return Out(vec4f(max(hdr.rgb, vec3f(0.0)), alpha), vec4f(t, 0.0, 0.0, 1.0));
   }
 
-  // SceneIntersection mode: keep only water, whitewater, and optional obstacle foam inside the box.
+  // SceneIntersection / WholeOcean / Ocean-overlay mode: keep only water, whitewater, and optional obstacle foam.
   if (!(t > 0.0 && t < 900.0)) {
     return Out(vec4f(0.0), vec4f(1.0e4, 0.0, 0.0, 1.0));
   }
@@ -160,8 +160,18 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
     pack.forwardMode.xyz + pack.rightPixelSize.xyz * offset.x - pack.upFeather.xyz * offset.y);
   let pos = pack.eyeTime.xyz + rayDir * t;
 
-  let edgeDist = min(min(pos.x - 0.06, 2.016 - pos.x), min(pos.y - 0.09, 1.68 - pos.y));
-  let boxAlpha = smoothstep(0.0, max(pack.upFeather.w, 0.02), edgeDist);
+  var boxAlpha = 0.0;
+  if (pack.forwardMode.w > 1.5) {
+    let q = abs(pos.xy - vec2f(1.038, 0.885)) - (vec2f(0.94, 0.76) - vec2f(0.28));
+    let roundedSdf = length(max(q, vec2f(0.0))) + min(max(q.x, q.y), 0.0) - 0.28;
+    let edgeDist = -roundedSdf;
+    let feather = max(pack.upFeather.w, 0.24);
+    let u = clamp(edgeDist / feather, 0.0, 1.0);
+    boxAlpha = u * u * u * (u * (u * 6.0 - 15.0) + 10.0);
+  } else {
+    let edgeDist = min(min(pos.x - 0.06, 2.016 - pos.x), min(pos.y - 0.09, 1.68 - pos.y));
+    boxAlpha = smoothstep(0.0, max(pack.upFeather.w, 0.02), edgeDist);
+  }
   if (boxAlpha <= 0.002) {
     return Out(vec4f(0.0), vec4f(1.0e4, 0.0, 0.0, 1.0));
   }
@@ -171,31 +181,72 @@ fn main(@builtin(position) fragCoord: vec4f) -> Out {
   if (isWater) {
     let rockT = textureLoad(rockDepthTexture, px, 0).r;
     var waterAlpha = boxAlpha;
+    var waterRgb = max(hdr.rgb, vec3f(0.0));
+    var outT = t;
     if (rockT < 900.0) {
       let waterThickness = max(rockT - t, 0.0);
       let filmAlpha = smoothstep(0.001, 0.008, waterThickness);
       let surfaceUp = smoothstep(0.25, 0.60, normalW.z);
-      let bright = smoothstep(0.18, 0.55, max(hdr.r, max(hdr.g, hdr.b)));
+      let maxRgb = max(waterRgb.r, max(waterRgb.g, waterRgb.b));
+      let bright = smoothstep(0.18, 0.55, maxRgb);
       waterAlpha = boxAlpha * max(max(filmAlpha, surfaceUp), bright);
+
+      let rockPos = pack.eyeTime.xyz + rayDir * rockT;
+      let nearObstacle = (1.0 - smoothstep(0.0, 0.08, waterThickness)) * smoothstep(0.16, 0.22, rockPos.z);
+      outT = max(t - 0.022 * nearObstacle, 0.001);
+
+      let aboveSea = smoothstep(0.37, 0.46, pos.z) * smoothstep(0.35, 0.44, rockPos.z);
+      if (aboveSea > 0.001) {
+        let foamVis = smoothstep(0.06, 0.38, hdr.a);
+        let lightVis = smoothstep(0.09, 0.34, maxRgb);
+        let splashOpacity = clamp(max(foamVis, lightVis) * 0.90 + 0.14, 0.0, 1.0);
+        waterAlpha *= mix(1.0, splashOpacity, aboveSea);
+        let minSplashTint = vec3f(0.025, 0.085, 0.105) * smoothstep(0.0, 0.20, maxRgb);
+        waterRgb = mix(waterRgb, max(waterRgb, minSplashTint), aboveSea * (1.0 - foamVis));
+      }
     }
     if (waterAlpha <= 0.002) {
       return Out(vec4f(0.0), vec4f(1.0e4, 0.0, 0.0, 1.0));
     }
-    return Out(vec4f(max(hdr.rgb, vec3f(0.0)), waterAlpha), vec4f(t, 0.0, 0.0, 1.0));
+    return Out(vec4f(waterRgb, waterAlpha), vec4f(outT, 0.0, 0.0, 1.0));
   }
 
   // Obstacle waterline pixel: sceneRock wrote dry = 0, so hdr.rgb holds pure premultiplied foam/spray.
-  if (pack.resFoam.z > 0.5 && hdr.a > 0.18 && pos.z < 0.62) {
-    let foamAlpha = smoothstep(0.18, 0.65, hdr.a) * boxAlpha;
+  if (pack.resFoam.z > 0.5 && hdr.a > 0.36 && pos.z < 0.62) {
+    let foamAlpha = smoothstep(0.36, 0.78, hdr.a) * boxAlpha;
     if (foamAlpha > 0.002) {
-      let foamRgb = min(hdr.rgb / max(hdr.a, 0.18), vec3f(6.0));
-      return Out(vec4f(foamRgb, foamAlpha), vec4f(max(t - 0.010, 0.001), 0.0, 0.0, 1.0));
+      let foamRgb = min(hdr.rgb / max(hdr.a, 0.36), vec3f(6.0));
+      if (max(foamRgb.r, max(foamRgb.g, foamRgb.b)) >= 0.28) {
+        return Out(vec4f(foamRgb, foamAlpha), vec4f(max(t - 0.015, 0.001), 0.0, 0.0, 1.0));
+      }
     }
   }
 
   return Out(vec4f(0.0), vec4f(1.0e4, 0.0, 0.0, 1.0));
 }
 )wgsl";
+const char* kSceneWaterTailWgsl = R"wgsl(
+@group(0) @binding(1) var rockDepthTexture: texture_2d<f32>;
+
+struct Out {
+  @location(0) n: vec4f,
+  @location(1) t: vec4f,
+}
+
+@fragment
+fn main(@builtin(position) pixel: vec4f) -> Out {
+  let rayDir = pixel_ray(pixel.xy);
+  let rockDistance = textureLoad(rockDepthTexture, vec2i(pixel.xy), 0).r;
+  let limit = min(rockDistance, 40.0);
+  let t = water_march(view.eye, rayDir, 0.03, limit, 1.0);
+  if (t >= limit) {
+    return Out(vec4f(0), vec4f(rockDistance, 0, 0, 1));
+  }
+  let n = water_normal(view.eye + rayDir * t);
+  return Out(vec4f(normalize(mix(n, vec3f(0, 0, 1), smooth_ramp(2.5, 9.0, t))), 1), vec4f(t, 0, 0, 1));
+}
+)wgsl";
+
 constexpr std::uint64_t kDropsArgsOffset = 0u;
 constexpr std::uint64_t kFoamArgsOffset = 16u;
 constexpr std::uint64_t kDomesArgsOffset = 48u;
@@ -282,6 +333,16 @@ bool IntertidalRenderer::CompileCore(std::string* outError)
         {}, outError);
     auto pWater = m_Gpu.CompileRender(
         waterProg, {{kHdrFormat, RenderBlendMode::None}, {kDistanceFormat, RenderBlendMode::None}}, {}, outError);
+    std::vector<std::string_view> sceneWaterList{"fullscreen"};
+    sceneWaterList.insert(sceneWaterList.end(), water.begin(), water.end());
+    std::string sceneWaterCode;
+    if (!m_Gpu.Shaders().Join(sceneWaterList, sceneWaterCode, outError))
+        return false;
+    sceneWaterCode.push_back('\n');
+    sceneWaterCode.append(kSceneWaterTailWgsl);
+    auto pSceneWater = m_Gpu.CompileRenderFromSource(
+        "sceneWater", sceneWaterCode,
+        {{kHdrFormat, RenderBlendMode::None}, {kDistanceFormat, RenderBlendMode::None}}, {}, outError);
     auto pPost = m_Gpu.CompileRender({"post"}, {{kOutputFormat, RenderBlendMode::None}}, {}, outError);
     auto pSceneRock = m_Gpu.CompileRenderFromSource(
         "sceneRock", kSceneRockWgsl,
@@ -297,12 +358,13 @@ bool IntertidalRenderer::CompileCore(std::string* outError)
         {{kHdrFormat, RenderBlendMode::None}, {kDistanceFormat, RenderBlendMode::None}},
         {"vs", "main", {}, false, false}, outError);
 
-    if (!pShade || !pRock || !pWater || !pPost || !pSceneRock || !pScenePack)
+    if (!pShade || !pRock || !pWater || !pSceneWater || !pPost || !pSceneRock || !pScenePack)
         return false;
 
     m_Pipelines["shade"] = std::move(pShade);
     m_Pipelines["rock"] = std::move(pRock);
     m_Pipelines["water"] = std::move(pWater);
+    m_Pipelines["sceneWater"] = std::move(pSceneWater);
     m_Pipelines["post"] = std::move(pPost);
     m_Pipelines["sceneRock"] = std::move(pSceneRock);
     m_Pipelines["scenePack"] = std::move(pScenePack);
@@ -600,10 +662,12 @@ void IntertidalRenderer::RenderFrame(WGPUCommandEncoder encoder,
     m_Gpu.WriteBuffer(m_PostUniform, 0u, postData.data(), sizeof(postData));
 
     const float pixelSize = (2.0f * std::tan(camera.FovRad() * 0.5f)) / fH;
+    const float packMode = (m_IntertidalMode == IntertidalMode::BasaltCove)
+                               ? 1.0f
+                               : ((m_IntertidalMode == IntertidalMode::WholeOcean || m_RoundedFeather) ? 2.0f : 0.0f);
     const std::array<float, 20> packData{
         camera.Eye().x, camera.Eye().y, camera.Eye().z, sim.Time(),
-        camera.Forward().x, camera.Forward().y, camera.Forward().z,
-        m_IntertidalMode == IntertidalMode::BasaltCove ? 1.0f : 0.0f,
+        camera.Forward().x, camera.Forward().y, camera.Forward().z, packMode,
         camera.Right().x, camera.Right().y, camera.Right().z, pixelSize,
         camera.Up().x, camera.Up().y, camera.Up().z, m_BoundaryFeather,
         fW, fH, m_IncludeFoamOnObstacles ? 1.0f : 0.0f, 0.0f,
@@ -619,8 +683,8 @@ void IntertidalRenderer::RenderFrame(WGPUCommandEncoder encoder,
     common["occupancyTexture"] = GpuResourceBinding::FromTexture(sim.OccupancyTexture());
     common["volumeTexture"] = GpuResourceBinding::FromTexture(sim.VolumeTexture());
 
-    // Rock pass: SceneIntersection traces raw SDF without basalt relief for crisp mesh seams.
-    if (m_IntertidalMode == IntertidalMode::SceneIntersection)
+    // Rock pass: SceneIntersection / WholeOcean traces raw SDF without basalt relief for crisp mesh seams.
+    if (m_IntertidalMode != IntertidalMode::BasaltCove)
     {
         const std::uint32_t to = 1u - m_Latest;
         const std::string toIdx = std::to_string(to);
@@ -671,10 +735,14 @@ void IntertidalRenderer::RenderFrame(WGPUCommandEncoder encoder,
     const GpuTexture& rockDepth = m_Targets.at("rockDistance" + latestIdx);
 
     // Water surface ray-march pass.
+    // SceneIntersection / WholeOcean skips open_sea_hit so foreground analytic sea never clips 3D pocket waves.
     {
         GpuResourceMap waterBindings = common;
         waterBindings["rockDepthTexture"] = GpuResourceBinding::FromTexture(rockDepth);
-        DrawPass(encoder, *m_Pipelines.at("water"), waterBindings,
+        GpuDraw& waterPipe = (m_IntertidalMode != IntertidalMode::BasaltCove)
+                                 ? *m_Pipelines.at("sceneWater")
+                                 : *m_Pipelines.at("water");
+        DrawPass(encoder, waterPipe, waterBindings,
                  {&m_Targets.at("normals"), &m_Targets.at("distance")});
     }
 

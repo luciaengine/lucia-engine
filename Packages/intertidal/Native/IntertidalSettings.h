@@ -14,7 +14,8 @@ namespace GameEngine::Intertidal
 enum class IntertidalMode : std::uint8_t
 {
     SceneIntersection = 0,
-    BasaltCove = 1
+    BasaltCove = 1,
+    WholeOcean = 2
 };
 
 enum class IntertidalSolver : std::uint8_t

@@ -48,6 +48,8 @@ struct IntertidalSceneSdfInput
 
     std::vector<IntertidalSceneObstacle> Obstacles;
     std::vector<std::uint64_t> ObstacleEntityKeys; // parallel to Obstacles, used for wake tracking (not hashed)
+    // Additional proxy obstacles for custom triangle meshes so moving meshes still emit wakes (not baked or hashed).
+    std::vector<std::pair<std::uint64_t, IntertidalSceneObstacle>> TrackedMeshObstacles;
     std::vector<IntertidalSceneMeshRange> MeshRanges;
     std::vector<IntertidalSceneTriangle> Triangles;
     bool HasTerrainHeights = false;

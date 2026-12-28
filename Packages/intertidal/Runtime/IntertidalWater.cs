@@ -9,6 +9,7 @@ public enum IntertidalMode : byte
 {
     SceneIntersection = 0,
     BasaltCove = 1,
+    WholeOcean = 2,
 }
 
 public enum IntertidalSolver : byte
@@ -37,7 +38,7 @@ public enum IntertidalViewMode : byte
 }
 
 /// <summary>Native layout mirror of <c>GameEngine::Components::IntertidalWater</c>.</summary>
-[StructLayout(LayoutKind.Explicit, Size = 220)]
+[StructLayout(LayoutKind.Explicit, Size = 236)]
 [BuiltInComponent("IntertidalWater")]
 public partial struct IntertidalWater : IComponent
 {
@@ -104,6 +105,11 @@ public partial struct IntertidalWater : IComponent
         StirRadius = 0.07f;
         StirStrength = 0.0f;
         StirNonce = 0u;
+        OceanHorizonMeters = 2500.0f;
+        OpenSeaWaveHeight = 1.0f;
+        UnderwaterFogDensity = 0.08f;
+        FollowCamera = false;
+        EnableUnderwater = true;
     }
 
     [FieldOffset(0)] public bool Enabled;
@@ -179,6 +185,12 @@ public partial struct IntertidalWater : IComponent
     [FieldOffset(208)] public float StirRadius;
     [FieldOffset(212)] public float StirStrength;
     [FieldOffset(216)] public uint StirNonce;
+
+    [FieldOffset(220)] public float OceanHorizonMeters;
+    [FieldOffset(224)] public float OpenSeaWaveHeight;
+    [FieldOffset(228)] public float UnderwaterFogDensity;
+    [FieldOffset(232)] public bool FollowCamera;
+    [FieldOffset(233)] public bool EnableUnderwater;
 }
 
 /// <summary>Gameplay controls for <see cref="IntertidalWater"/>.</summary>
@@ -240,5 +252,87 @@ public static class IntertidalWaterControls
     {
         water.StirStrength = 0f;
         water.StirNonce = unchecked(water.StirNonce + 1u);
+    }
+
+    /// <summary>
+    /// Evaluates the world-space ocean surface height (Lucia Y-up) matching the Intertidal wave spectrum.
+    /// Useful for buoyancy, ship pitching, audio triggers, and splash placement.
+    /// </summary>
+    public static float SampleOceanWaveHeight(in IntertidalWater water,
+                                              Vector3 entityPos,
+                                              float entityScale,
+                                              float simTime,
+                                              float worldX,
+                                              float worldZ)
+    {
+        float scale = Math.Max(0.01f, entityScale);
+        float ix = 1.038f + (worldX - entityPos.X) / scale;
+        float iy = 0.87f + (worldZ - entityPos.Z) / scale;
+
+        const float twoPi = 6.28318530717958647692f;
+        const float dirX = -0.42f;
+        const float dirY = 0.907f;
+        float waveSpeed = MathF.Sqrt(9.81f * 0.28f);
+        float delay = ((ix - 1.5f) * dirX + (iy - 0.15f) * dirY) / waveSpeed;
+        float size = Math.Max(0f, water.MotionWaves);
+
+        float phaseA = (simTime * 5.1f + 0.6f) - delay * 5.1f;
+        float phaseB = (simTime * 8.3f) - delay * 8.3f;
+        float h = (0.016f * MathF.Sin(phaseA) + 0.009f * MathF.Sin(phaseB)) * size;
+
+        ReadOnlySpan<float> surgeArrival = stackalloc float[] { -1.15f, -0.02f, 1.52f, 3.05f, 4.42f, 5.75f, 6.85f };
+        ReadOnlySpan<float> surgeHeight  = stackalloc float[] {  0.035f, 0.052f, 0.066f, 0.024f, 0.055f, 0.030f, 0.034f };
+        ReadOnlySpan<float> surgeDur     = stackalloc float[] {  0.17f,  0.16f,  0.17f,  0.16f,  0.17f,  0.16f,  0.16f };
+        const float period = 9.4f;
+        int firstSet = (int)MathF.Floor((simTime - 9.0f) / period);
+        int lastSet = (int)MathF.Ceiling((simTime + 3.0f) / period);
+        int used = 0;
+        for (int set = firstSet; set <= lastSet && used < 8; ++set)
+        {
+            if (set < 0) continue;
+            for (int i = 0; i < surgeArrival.Length && used < 8; ++i)
+            {
+                float since = simTime - (surgeArrival[i] + set * period);
+                if (since < -2.6f || since > 2.6f) continue;
+                float variation = set != 0
+                    ? (0.88f + 0.24f * MathF.Abs(MathF.Sin(set * 12.9f + i * 4.1f)))
+                    : 1.0f;
+                float s = since - delay;
+                float dur = surgeDur[i];
+                float amp = surgeHeight[i] * size * variation;
+                float s0 = Math.Clamp(s / dur, -20f, 20f);
+                float s1 = Math.Clamp((s + 2.6f * dur) / (1.5f * dur), -20f, 20f);
+                float s2 = Math.Clamp((s - 3.0f * dur) / (1.6f * dur), -20f, 20f);
+                float c0 = 1f / MathF.Cosh(s0);
+                float c1 = 1f / MathF.Cosh(s1);
+                float c2 = 1f / MathF.Cosh(s2);
+                h += amp * (c0 * c0 - 0.30f * c1 * c1 - 0.15f * c2 * c2);
+                ++used;
+            }
+        }
+
+        uint seed = 77u;
+        float NextRand()
+        {
+            seed = unchecked(seed * 1664525u + 1013904223u);
+            return seed / 4294967296.0f;
+        }
+        for (int i = 0; i < 12; ++i)
+        {
+            float wl = 0.1f * (1.0f + 4.5f * MathF.Pow(i / 11.0f, 1.5f)) * (0.9f + 0.2f * NextRand());
+            float wn = twoPi / wl;
+            float ang = 1.15f * (NextRand() * 2.0f - 1.0f);
+            float ca = MathF.Cos(ang);
+            float sa = MathF.Sin(ang);
+            float kx = (dirX * ca - dirY * sa) * wn;
+            float ky = (dirX * sa + dirY * ca) * wn;
+            float freq = MathF.Sqrt(9.81f * wn * MathF.Tanh(wn * 0.3f));
+            float amp = 0.0105f * wl * size;
+            float ph0 = NextRand() * 6.283f;
+            float phase = (kx * ix + ky * iy) + (ph0 - freq * simTime);
+            h += amp * MathF.Cos(phase);
+        }
+
+        return entityPos.Y + (0.34f + h - 0.34f) * scale;
     }
 }

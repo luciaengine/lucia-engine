@@ -35,24 +35,48 @@ set(_intertidal_scene_hdr "${_intertidal_gen_dir}/IntertidalSceneShaders.inl")
 if(GLSLC_EXECUTABLE)
     set(_intertidal_vert_src "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/Scene/intertidal_scene_composite.vert")
     set(_intertidal_frag_src "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/Scene/intertidal_scene_composite.frag")
+    set(_intertidal_ocean_vert_src "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/Scene/intertidal_ocean_surface.vert")
+    set(_intertidal_ocean_frag_src "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/Scene/intertidal_ocean_surface.frag")
+    set(_intertidal_uw_vert_src "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/Scene/intertidal_ocean_underwater.vert")
+    set(_intertidal_uw_frag_src "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/Scene/intertidal_ocean_underwater.frag")
     set(_intertidal_vert_spv "${_intertidal_gen_dir}/intertidal_scene_composite.vert.spv")
     set(_intertidal_frag_spv "${_intertidal_gen_dir}/intertidal_scene_composite.frag.spv")
+    set(_intertidal_ocean_vert_spv "${_intertidal_gen_dir}/intertidal_ocean_surface.vert.spv")
+    set(_intertidal_ocean_frag_spv "${_intertidal_gen_dir}/intertidal_ocean_surface.frag.spv")
+    set(_intertidal_uw_vert_spv "${_intertidal_gen_dir}/intertidal_ocean_underwater.vert.spv")
+    set(_intertidal_uw_frag_spv "${_intertidal_gen_dir}/intertidal_ocean_underwater.frag.spv")
     add_custom_command(
-        OUTPUT "${_intertidal_vert_spv}" "${_intertidal_frag_spv}" "${_intertidal_scene_hdr}"
+        OUTPUT
+            "${_intertidal_vert_spv}" "${_intertidal_frag_spv}"
+            "${_intertidal_ocean_vert_spv}" "${_intertidal_ocean_frag_spv}"
+            "${_intertidal_uw_vert_spv}" "${_intertidal_uw_frag_spv}"
+            "${_intertidal_scene_hdr}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_intertidal_gen_dir}"
         COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=vert --target-env=vulkan1.2 -O -o "${_intertidal_vert_spv}" "${_intertidal_vert_src}"
         COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=frag --target-env=vulkan1.2 -O -o "${_intertidal_frag_spv}" "${_intertidal_frag_src}"
+        COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=vert --target-env=vulkan1.2 -O -o "${_intertidal_ocean_vert_spv}" "${_intertidal_ocean_vert_src}"
+        COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=frag --target-env=vulkan1.2 -O -o "${_intertidal_ocean_frag_spv}" "${_intertidal_ocean_frag_src}"
+        COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=vert --target-env=vulkan1.2 -O -o "${_intertidal_uw_vert_spv}" "${_intertidal_uw_vert_src}"
+        COMMAND "${GLSLC_EXECUTABLE}" -fshader-stage=frag --target-env=vulkan1.2 -O -o "${_intertidal_uw_frag_spv}" "${_intertidal_uw_frag_src}"
         COMMAND "${CMAKE_COMMAND}"
             -DVERT_SPV=${_intertidal_vert_spv}
             -DFRAG_SPV=${_intertidal_frag_spv}
+            -DOCEAN_VERT_SPV=${_intertidal_ocean_vert_spv}
+            -DOCEAN_FRAG_SPV=${_intertidal_ocean_frag_spv}
+            -DUNDERWATER_VERT_SPV=${_intertidal_uw_vert_spv}
+            -DUNDERWATER_FRAG_SPV=${_intertidal_uw_frag_spv}
             -DOUT_HEADER=${_intertidal_scene_hdr}
             -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpv.cmake"
         DEPENDS
             "${_intertidal_vert_src}"
             "${_intertidal_frag_src}"
+            "${_intertidal_ocean_vert_src}"
+            "${_intertidal_ocean_frag_src}"
+            "${_intertidal_uw_vert_src}"
+            "${_intertidal_uw_frag_src}"
             "${CMAKE_CURRENT_SOURCE_DIR}/cmake/EmbedSpv.cmake"
             "${GLSLC_EXECUTABLE}"
-        COMMENT "Compiling and embedding Intertidal scene composite SPIR-V shaders"
+        COMMENT "Compiling and embedding Intertidal scene and ocean SPIR-V shaders"
         VERBATIM)
     add_custom_target(IntertidalSceneShaders DEPENDS "${_intertidal_scene_hdr}")
     set(_intertidal_has_scene_shaders 1)

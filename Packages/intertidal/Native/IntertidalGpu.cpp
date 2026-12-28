@@ -1357,6 +1357,58 @@ bool IntertidalGpu::ReadbackTexturesHdrAndDepth(const GpuTexture& hdrTex,
     return ok;
 }
 
+bool IntertidalGpu::ReadbackBufferBytes(const GpuBuffer& buffer, std::uint64_t offset, std::uint64_t size,
+                                        std::vector<std::uint8_t>& outBytes)
+{
+    outBytes.clear();
+    if (!m_Device || !m_Queue || !buffer.Handle || size == 0u)
+        return false;
+
+    const std::uint64_t alignedSize = (size + 3u) & ~3u;
+    WGPUBufferDescriptor bd = WGPU_BUFFER_DESCRIPTOR_INIT;
+    bd.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_MapRead;
+    bd.size = alignedSize;
+    WGPUBuffer staging = wgpuDeviceCreateBuffer(m_Device, &bd);
+    if (!staging)
+        return false;
+
+    WGPUCommandEncoder enc = CreateCommandEncoder("IntertidalBufferReadback");
+    wgpuCommandEncoderCopyBufferToBuffer(enc, buffer.Handle, offset, staging, 0u, alignedSize);
+    Submit(enc);
+
+    struct MapState
+    {
+        bool Done = false;
+        WGPUMapAsyncStatus Status = WGPUMapAsyncStatus_Error;
+    } state;
+
+    WGPUBufferMapCallbackInfo mci = WGPU_BUFFER_MAP_CALLBACK_INFO_INIT;
+    mci.mode = WGPUCallbackMode_AllowSpontaneous;
+    mci.userdata1 = &state;
+    mci.callback = [](WGPUMapAsyncStatus status, WGPUStringView, void* ud1, void*) {
+        auto* st = static_cast<MapState*>(ud1);
+        st->Status = status;
+        st->Done = true;
+    };
+    wgpuBufferMapAsync(staging, WGPUMapMode_Read, 0u, static_cast<std::size_t>(alignedSize), mci);
+    while (!state.Done)
+        Poll(true);
+
+    bool ok = false;
+    if (state.Status == WGPUMapAsyncStatus_Success)
+    {
+        if (const auto* mapped = static_cast<const std::uint8_t*>(
+                wgpuBufferGetConstMappedRange(staging, 0u, static_cast<std::size_t>(alignedSize))))
+        {
+            outBytes.assign(mapped, mapped + static_cast<std::size_t>(size));
+            ok = true;
+        }
+        wgpuBufferUnmap(staging);
+    }
+    wgpuBufferRelease(staging);
+    return ok;
+}
+
 void IntertidalGpu::ResetReadbackSlot(int idx, bool unmapIfMapped)
 {
     ReadbackSlot& slot = m_ReadbackSlots[idx];

@@ -48,8 +48,8 @@ public:
     void AddSystemsToSchedule(ECS::SystemScheduleBuilder& builder,
                               Plugins::EnginePluginContext& context) override
     {
-        builder.Add<IntertidalSystem>("IntertidalWater", ECS::SystemPhase::Early, 0, {},
-                                      context.RenderServices);
+        builder.Add<IntertidalSystem>("IntertidalWater", ECS::SystemPhase::Extraction, 0,
+                                      {"TransformHierarchy"}, context.RenderServices);
     }
 };
 

@@ -37,8 +37,11 @@ public:
     const std::string& LastError() const noexcept { return m_LastError; }
 
     bool SetMode(IntertidalMode mode, std::string* outError = nullptr);
-    void SetIntersectionLook(float boundaryFeather, bool includeFoamOnObstacles) noexcept;
+    void SetIntersectionLook(float boundaryFeather, bool includeFoamOnObstacles, bool roundedFeather = false) noexcept;
     bool UpdateSceneObstacles(const IntertidalSceneSdfInput& input, std::string* outError = nullptr);
+    void ShiftPocketOrigin(float dxI, float dyI);
+    float PocketOffsetX() const noexcept { return m_PocketOffsetX; }
+    float PocketOffsetY() const noexcept { return m_PocketOffsetY; }
 
     bool SetQuality(IntertidalQuality quality, std::string* outError = nullptr);
     bool SetSolver(IntertidalSolver solver, std::string* outError = nullptr);
@@ -113,6 +116,8 @@ public:
     bool TryGetNativeMetalTextureInfo(GpuNativeMetalTextureInfo& outInfo);
     void WaitForGpu();
     std::vector<std::string> DrainGpuErrors();
+    bool ReadDiagnostics(float& outWaterLevel, float& outLift, std::int32_t& outFreeSlots,
+                         std::uint32_t& outMaxParticles) const;
 #endif
 
 private:
@@ -150,6 +155,7 @@ private:
     IntertidalMode m_Mode = IntertidalMode::SceneIntersection;
     float m_BoundaryFeather = 0.18f;
     bool m_IncludeFoamOnObstacles = true;
+    bool m_RoundedFeather = false;
     IntertidalSceneSdfInput m_LastSceneSdf{};
     std::uint64_t m_LastSceneSdfHash = 0u;
     bool m_HasSceneSdfHash = false;
@@ -160,6 +166,8 @@ private:
     float m_Speed = kFilmSpeed;
     float m_ResolutionScale = 0.0f; // 0 = auto pace
     float m_PendingTime = 0.0f;
+    float m_PocketOffsetX = 0.0f;
+    float m_PocketOffsetY = 0.0f;
     float m_TimeOfDay = 0.5f;
     bool m_Paused = false;
     bool m_DayCycle = false;

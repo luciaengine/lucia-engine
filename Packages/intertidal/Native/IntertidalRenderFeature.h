@@ -14,6 +14,7 @@
 #include "Types/ScopedSubscription.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -29,21 +30,46 @@ struct ForwardEmitContext;
 namespace GameEngine::Intertidal
 {
 
+struct IntertidalOceanInteractor
+{
+    Mathematics::Vector3 PositionW{};
+    float Radius = 1.0f;
+    Mathematics::Vector3 VelocityW{};
+};
+
 struct IntertidalSceneEntity
 {
     std::uint64_t EntityKey = 0u;
     std::uint64_t WorldId = 0u;
+    IntertidalMode Mode = IntertidalMode::SceneIntersection;
+    Mathematics::Vector3 EntityOriginWorld{};
     Mathematics::Vector3 Position{};
     Mathematics::Quaternion Rotation{};
     Mathematics::Vector3 Scale{1.0f, 1.0f, 1.0f};
     IntertidalViewMode ViewMode = IntertidalViewMode::Beauty;
     float ResolutionScale = 0.0f;
+    float BoundaryFeather = 0.18f;
+    float SeabedDepth = 0.20f;
+    float OceanHorizonMeters = 2500.0f;
+    float OpenSeaWaveHeight = 1.0f;
+    float UnderwaterFogDensity = 0.08f;
+    bool FollowCamera = true;
+    bool EnableUnderwater = true;
+    float SimTime = 0.0f;
+    float PocketOffsetX = 0.0f;
+    float PocketOffsetY = 0.0f;
+    bool HasSceneOcean = false;
+    IntertidalSettings Settings{};
+    std::vector<IntertidalOceanInteractor> OceanInteractors;
     std::shared_ptr<IntertidalSession> Session;
     std::shared_ptr<std::mutex> SessionMutex;
+    std::shared_ptr<std::atomic<bool>> RenderedFlag;
 };
 
-// Renders Intertidal Water entities directly inside Lucia's main WorldRenderNode
-// forward pass using the active 3D view camera, linear HDR color, and Reverse-Z depth.
+// Renders Intertidal Water entities directly inside Lucia's main WorldRenderNode forward pass:
+//   - Native GPU infinite ocean radial-ring surface (WholeOcean mode)
+//   - Up to 4 simultaneous 3D FLIP/APIC/SPH Intertidal pockets (SceneIntersection / WholeOcean / BasaltCove)
+//   - Native fullscreen underwater absorption, caustics, Snell's window, and waterline split
 class IntertidalRenderFeature final : public Engine::Renderer::IRenderFeature
 {
 public:
@@ -86,9 +112,16 @@ private:
         std::array<Engine::Renderer::DrawBindings::TextureEntry, 2> Textures{};
     };
 
+    struct SingleUboStorage
+    {
+        std::array<Engine::Renderer::DrawBindings::BufferEntry, 1> Buffers{};
+    };
+
     struct ViewDrawCache
     {
         std::vector<DrawBindingStorage> Bindings;
+        SingleUboStorage OceanBinding{};
+        SingleUboStorage UnderwaterBinding{};
     };
 
     bool Initialize(Rendering::IDevice* device);
@@ -109,8 +142,15 @@ private:
     ScopedSubscription m_ForwardSubscription;
     Rendering::IDevice* m_Device = nullptr;
     Rendering::GraphicsPipelineId m_PipelineId{};
+    Rendering::GraphicsPipelineId m_PostOceanPipelineId{};
     Rendering::ShaderMeta m_ShaderMeta{};
+    Rendering::GraphicsPipelineId m_OceanPipelineId{};
+    Rendering::ShaderMeta m_OceanShaderMeta{};
+    Rendering::GraphicsPipelineId m_UnderwaterPipelineId{};
+    Rendering::ShaderMeta m_UnderwaterShaderMeta{};
     Rendering::BufferHandle m_TriangleIndices{};
+    Rendering::BufferHandle m_OceanIndices{};
+    std::uint32_t m_OceanIndexCount = 0u;
     Rendering::SamplerHandle m_LinearSampler{};
     Rendering::SamplerHandle m_PointSampler{};
     bool m_Initialized = false;

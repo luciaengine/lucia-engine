@@ -127,8 +127,8 @@ void DrawIntertidalWaterGizmo(Editor::SceneTools::GizmoRenderContext& context,
         batch.AddLine(toWorld(0.0f, kDomainMaxY, seabedZ), toWorld(0.0f, kDomainMaxY, surfaceZ));
     }
 
-    // 3. Inner feather boundary matching kScenePackWgsl in SceneIntersection mode.
-    if (comp->Mode == Intertidal::IntertidalMode::SceneIntersection)
+    // 3. Inner feather boundary matching kScenePackWgsl in SceneIntersection / WholeOcean modes.
+    if (comp->Mode != Intertidal::IntertidalMode::BasaltCove)
     {
         const float feather = std::max(0.02f, comp->BoundaryFeather);
         const float halfW = (kPackMaxX - kPackMinX) * 0.5f;

@@ -1,5 +1,5 @@
 [scene name="IntertidalDemo" version=1]
-; Standalone Intertidal Water demo scene in Scene Intersection mode.
+; Standalone Intertidal Water demo scene in Whole Ocean mode.
 ; Independent of Lucia's built-in Ocean and shallow-water systems.
 ; Select "Intertidal Water" in the Hierarchy to access all controls in the Inspector.
 
@@ -8,14 +8,14 @@ Camera.enabled = true
 Camera.perspective = true
 Camera.fovY = 45
 Camera.nearZ = 0.1
-Camera.farZ = 1000
+Camera.farZ = 4000
 Camera.exposureControl = 1
 Camera.manualExposureEV = 14.6
 Camera.visibleLayers = all
 Camera.volumeLayers = all
 Name.value = "Main Camera"
-Transform.position = (0, 4.2, -5.5)
-Transform.rotation = (0.31730, 0, 0, 0.94832)
+Transform.position = (0, 3.6, -7.2)
+Transform.rotation = (0.13053, 0, 0, 0.99144)
 Transform.scale = (1, 1, 1)
 
 [entity id="e_sun"]
@@ -56,7 +56,7 @@ IntertidalWater.enabled = true
 IntertidalWater.renderInSceneView = true
 IntertidalWater.paused = false
 IntertidalWater.dayCycle = false
-IntertidalWater.mode = 0
+IntertidalWater.mode = 2
 IntertidalWater.solver = 0
 IntertidalWater.quality = 2
 IntertidalWater.viewMode = 0
@@ -68,6 +68,11 @@ IntertidalWater.seabedDepth = 0.20
 IntertidalWater.obstaclePadding = 0.0
 IntertidalWater.useSceneLighting = true
 IntertidalWater.includeFoamOnObstacles = true
+IntertidalWater.oceanHorizonMeters = 2500.0
+IntertidalWater.openSeaWaveHeight = 1.0
+IntertidalWater.underwaterFogDensity = 0.08
+IntertidalWater.followCamera = false
+IntertidalWater.enableUnderwater = true
 
 [entity id="e_cliff"]
 Name.value = "Cliff Headland"
@@ -93,10 +98,10 @@ Transform.scale = (0.85, 1.1, 0.85)
 MeshRenderer.meshPrimitive = Capsule
 MeshRenderer.material = [path="Materials/IntertidalPierWood.material"]
 
-[entity id="e_ocean_backdrop"]
-Name.value = "Surrounding Ocean Plane"
-Transform.position = (0, -0.75, 0)
-Transform.rotation = (0, 0, 0, 1)
-Transform.scale = (80, 1, 80)
-MeshRenderer.meshPrimitive = Plane
-MeshRenderer.material = [path="Materials/IntertidalOceanBackdrop.material"]
+[entity id="e_distant_island"]
+Name.value = "Distant Island"
+Transform.position = (11, 0.35, 26)
+Transform.rotation = (0, 0.34, 0, 0.9404)
+Transform.scale = (5.4, 3.6, 4.8)
+MeshRenderer.meshPrimitive = Sphere
+MeshRenderer.material = [path="Materials/IntertidalBasaltRock.material"]

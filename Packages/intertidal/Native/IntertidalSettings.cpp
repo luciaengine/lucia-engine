@@ -88,6 +88,7 @@ const char* ModeName(IntertidalMode mode) noexcept
     {
     case IntertidalMode::SceneIntersection: return "Scene Intersection";
     case IntertidalMode::BasaltCove: return "Basalt Cove";
+    case IntertidalMode::WholeOcean: return "Whole Ocean";
     }
     return "Scene Intersection";
 }

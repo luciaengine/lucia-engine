@@ -80,6 +80,12 @@ public:
 
     void UpdateSettings(const IntertidalSettings& settings) noexcept { m_Settings = settings; }
     void SetStir(const IntertidalStirState& stir) noexcept { m_Stir = stir; }
+    void SetWaveOriginOffset(float ox, float oy) noexcept
+    {
+        m_WaveOriginOffsetX = ox;
+        m_WaveOriginOffsetY = oy;
+    }
+    void ShiftParticles(float dxI, float dyI);
 
     void ReadRock(const GpuTexture& rockTexture, const GpuSampler& linearSampler);
     void Reset();
@@ -100,6 +106,8 @@ public:
     const GpuTexture& OccupancyTexture() const noexcept { return m_OccupancyTexture; }
     const GpuTexture& VolumeTexture() const noexcept { return m_VolumeTexture; }
     const GpuBuffer& DrawArgsBuffer() const noexcept { return m_Buffers.at("drawArgs"); }
+    bool ReadDiagnostics(float& outWaterLevel, float& outLift, std::int32_t& outFreeSlots,
+                         std::uint32_t& outMaxParticles) const;
 
 private:
     IntertidalSim(IntertidalGpu& gpu,
@@ -140,6 +148,7 @@ private:
     IntertidalSolver m_Solver = IntertidalSolver::Adaptive;
     IntertidalSettings m_Settings{};
     IntertidalStirState m_Stir{};
+    bool m_OpenBasin = false;
 
     std::array<std::uint32_t, 3> m_GridSize{};
     std::array<std::uint32_t, 3> m_SurfaceSize{};
@@ -152,11 +161,14 @@ private:
     std::uint32_t m_BinCount = 0u;
 
     float m_Time = 0.0f;
+    float m_WaveOriginOffsetX = 0.0f;
+    float m_WaveOriginOffsetY = 0.0f;
     std::uint32_t m_Steps = 0u;
 
     std::array<std::uint8_t, 720> m_ParamBytes{};
     std::unordered_map<std::string, GpuBuffer> m_Buffers;
     std::unordered_map<int, std::array<GpuBuffer, 2>> m_HalfSweeps;
+    GpuBuffer m_ShiftUniform{};
     GpuResourceMap m_Resources;
     GpuTexture m_SurfaceTexture{};
     GpuTexture m_OccupancyTexture{};

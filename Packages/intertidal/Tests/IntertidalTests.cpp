@@ -11,12 +11,17 @@
 #include "Components/Rendering/Light.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/Ocean.h"
+#include "Components/Rendering/SkinnedMeshRenderer.h"
 #include "Components/Rendering/SkyEnvironment.h"
 #include "Components/Transform.h"
 #include "ECS/Components.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "PhysicsECS/Components/BoxColliderShape.h"
+#include "PhysicsECS/Components/CharacterController.h"
+#include "PhysicsECS/Components/PhysicsCollider.h"
 #include "Scene/SceneSchemaRegistry.h"
 
 #include <gtest/gtest.h>
@@ -184,6 +189,67 @@ TEST(IntertidalWaves, DeterministicLayoutAndSurges)
     }
 }
 
+TEST(IntertidalWaves, OriginShiftPreservesWorldWavePhase)
+{
+    const float t = 1.25f;
+    const float offsetX = 0.72f;
+    const float offsetY = -0.54f;
+    const float localX = 0.85f;
+    const float localY = 1.12f;
+
+    const IntertidalWaveState unshifted = BuildWaveState(t, 1.0f, 1.0f, 0.0f, 0.0f);
+    const IntertidalWaveState shifted = BuildWaveState(t, 1.0f, 1.0f, offsetX, offsetY);
+
+    float hWorld = 0.0f;
+    float hLocal = 0.0f;
+    Mathematics::Vector3 nWorld{};
+    Mathematics::Vector3 nLocal{};
+    Mathematics::Vector3 vWorld{};
+    Mathematics::Vector3 vLocal{};
+    EvaluateWaveHeightAndNormal(unshifted, localX + offsetX, localY + offsetY, 0.0f, 1.0f,
+                                hWorld, nWorld, &vWorld);
+    EvaluateWaveHeightAndNormal(shifted, localX, localY, 0.0f, 1.0f,
+                                hLocal, nLocal, &vLocal);
+
+    EXPECT_NEAR(hLocal, hWorld, 1e-4f);
+    EXPECT_NEAR(nLocal.x, nWorld.x, 1e-4f);
+    EXPECT_NEAR(nLocal.y, nWorld.y, 1e-4f);
+    EXPECT_NEAR(nLocal.z, nWorld.z, 1e-4f);
+    EXPECT_NEAR(vLocal.x, vWorld.x, 1e-4f);
+    EXPECT_NEAR(vLocal.y, vWorld.y, 1e-4f);
+    EXPECT_NEAR(vLocal.z, vWorld.z, 1e-4f);
+    EXPECT_NEAR(nLocal.Length(), 1.0f, 1e-4f);
+    EXPECT_GT(nLocal.z, 0.5f);
+}
+
+TEST(IntertidalWaves, SampleOceanSurfaceWorldReturnsBuoyancyAndSubmersion)
+{
+    ECS::World world;
+    const ECS::EntityHandle ocean = world.CreateEntity();
+    world.AddComponentImmediate(ocean, Components::Transform::FromTRS(
+        Mathematics::WorldPosition{0.0, 2.0, 0.0},
+        Mathematics::Quaternion::Identity(),
+        Mathematics::Vector3{5.0f, 5.0f, 5.0f}));
+    Components::IntertidalWater comp{};
+    comp.Mode = IntertidalMode::WholeOcean;
+    comp.OpenSeaWaveHeight = 1.0f;
+    world.AddComponentImmediate(ocean, comp);
+
+    IntertidalSurfaceSample above{};
+    ASSERT_TRUE(SampleOceanSurfaceWorld(world, {12.0f, 10.0f, -8.0f}, above, 0.5f));
+    EXPECT_TRUE(std::isfinite(above.HeightY));
+    EXPECT_NEAR(above.HeightY, 2.0f, 2.5f);
+    EXPECT_NEAR(above.Normal.Length(), 1.0f, 1e-4f);
+    EXPECT_GT(above.Normal.y, 0.5f);
+    EXPECT_FALSE(above.IsUnderwater);
+    EXPECT_LT(above.SubmergedDepth, 0.0f);
+
+    IntertidalSurfaceSample below{};
+    ASSERT_TRUE(SampleOceanSurfaceWorld(world, {12.0f, -3.5f, -8.0f}, below, 0.5f));
+    EXPECT_TRUE(below.IsUnderwater);
+    EXPECT_GT(below.SubmergedDepth, 0.0f);
+}
+
 TEST(IntertidalCamera, OrbitZoomClampAndSeaPlaneHit)
 {
     IntertidalCamera cam;
@@ -247,6 +313,12 @@ TEST(IntertidalSceneSchema, RoundTripsAllFields)
     authored.UseSceneWind = true;
     authored.SplitRatio = 0.52f;
     authored.WaterClarity = 1.85f;
+    authored.Mode = IntertidalMode::WholeOcean;
+    authored.OceanHorizonMeters = 4500.0f;
+    authored.OpenSeaWaveHeight = 1.35f;
+    authored.UnderwaterFogDensity = 0.14f;
+    authored.FollowCamera = true;
+    authored.EnableUnderwater = false;
     authored.FoamCohesion = 2.1f;
     authored.SprayDrag = 0.65f;
     world.AddComponentImmediate(entity, authored);
@@ -288,6 +360,11 @@ TEST(IntertidalSceneSchema, RoundTripsAllFields)
     EXPECT_NEAR(restored->WaterClarity, authored.WaterClarity, 1e-4f);
     EXPECT_NEAR(restored->FoamCohesion, authored.FoamCohesion, 1e-4f);
     EXPECT_NEAR(restored->SprayDrag, authored.SprayDrag, 1e-4f);
+    EXPECT_NEAR(restored->OceanHorizonMeters, authored.OceanHorizonMeters, 1e-3f);
+    EXPECT_NEAR(restored->OpenSeaWaveHeight, authored.OpenSeaWaveHeight, 1e-4f);
+    EXPECT_NEAR(restored->UnderwaterFogDensity, authored.UnderwaterFogDensity, 1e-4f);
+    EXPECT_EQ(restored->FollowCamera, authored.FollowCamera);
+    EXPECT_EQ(restored->EnableUnderwater, authored.EnableUnderwater);
 }
 
 TEST(IntertidalShaders, LoadsAll81UpstreamShadersAndParsesBindings)
@@ -520,6 +597,203 @@ TEST(IntertidalObstacles, AutomaticSdfHashTracksMoveParentDisableAndLimit)
     const auto entityOff = BuildSceneSdfInput(world, nullptr, water, waterXf, waterComp);
     EXPECT_TRUE(entityOff.Obstacles.empty());
     EXPECT_NE(entityOff.ContentHash, restored.ContentHash);
+}
+
+TEST(IntertidalObstacles, SlidingPocketSdfUsesEffectivePocketTransformNotEntityWorldTransform)
+{
+    ECS::World world;
+    const auto water = world.CreateEntity();
+    Components::IntertidalWater waterComp{};
+    waterComp.Mode = IntertidalMode::WholeOcean;
+    Components::Transform entityXf = Components::Transform::FromTRS(
+        Mathematics::WorldPosition{0.0, 0.0, 0.0},
+        Mathematics::Quaternion::Identity(),
+        Mathematics::Vector3{5.0f, 5.0f, 5.0f});
+    Components::WorldTransform stationaryWt{};
+    stationaryWt.Position = Mathematics::WorldPosition{0.0, 0.0, 0.0};
+    stationaryWt.Basis = Mathematics::Matrix3x3(glm::mat3(5.0f));
+    stationaryWt.Version = 2u;
+    world.AddComponentImmediate(water, entityXf);
+    world.AddComponentImmediate(water, stationaryWt);
+    world.AddComponentImmediate(water, waterComp);
+
+    const auto rock = world.CreateEntity();
+    Components::Transform rockXf = Components::Transform::FromTRS(
+        Mathematics::WorldPosition{0.0, 0.25, 0.0},
+        Mathematics::Quaternion::Identity(),
+        Mathematics::Vector3{1.0f, 1.0f, 1.0f});
+    Components::LocalBounds rockBounds{};
+    rockBounds.Box.center = {0.0f, 0.0f, 0.0f};
+    rockBounds.Box.halfExtents = {0.8f, 1.0f, 0.8f};
+    world.AddComponentImmediate(rock, rockXf);
+    world.AddComponentImmediate(rock, rockBounds);
+    world.AddComponentImmediate(rock, Components::MeshRenderer{});
+
+    // When the sliding pocket is centered at origin, the obstacle at (0, 0.25, 0) is baked.
+    const auto atOrigin = BuildSceneSdfInput(world, nullptr, water, entityXf, waterComp);
+    ASSERT_EQ(atOrigin.Obstacles.size(), 1u);
+
+    // When the sliding pocket moves away to (0, 0, -20), the entity's stationary WorldTransform
+    // at (0, 0, 0) must NOT leak ghost copies of the origin obstacle into the shifted pocket.
+    const Components::Transform shiftedPocketXf = Components::Transform::FromTRS(
+        Mathematics::WorldPosition{0.0, 0.0, -20.0},
+        Mathematics::Quaternion::Identity(),
+        Mathematics::Vector3{5.0f, 5.0f, 5.0f});
+    const auto shifted = BuildSceneSdfInput(world, nullptr, water, shiftedPocketXf, waterComp);
+    EXPECT_TRUE(shifted.Obstacles.empty());
+}
+
+TEST(IntertidalObstacles, IncludesCollidersSkinnedMeshesCharactersAndPendingPrimitives)
+{
+    ECS::World world;
+    const auto water = world.CreateEntity();
+    Components::IntertidalWater waterComp{};
+    waterComp.Mode = IntertidalMode::SceneIntersection;
+    const Components::Transform waterXf = Components::Transform::FromTRS(
+        Mathematics::WorldPosition{0.0, 0.0, 0.0},
+        Mathematics::Quaternion::Identity(),
+        Mathematics::Vector3{5.0f, 5.0f, 5.0f});
+    world.AddComponentImmediate(water, waterXf);
+    world.AddComponentImmediate(water, waterComp);
+
+    // 1. MeshRenderer primitive with NO LocalBounds and meshGpuHandleId == 0 (pending load).
+    const auto pendingMesh = world.CreateEntity();
+    world.AddComponentImmediate(pendingMesh, Components::Transform::FromTRS(
+        Mathematics::WorldPosition{-1.0, 0.0, 0.0},
+        Mathematics::Quaternion::Identity(),
+        Mathematics::Vector3{1.0f, 1.0f, 1.0f}));
+    world.AddComponentImmediate(pendingMesh, Components::MeshRenderer{});
+
+    // 2. SkinnedMeshRenderer character (fallback capsule bounds).
+    const auto skinned = world.CreateEntity();
+    world.AddComponentImmediate(skinned, Components::Transform::FromTRS(
+        Mathematics::WorldPosition{1.0, 0.0, 0.0},
+        Mathematics::Quaternion::Identity(),
+        Mathematics::Vector3{1.0f, 1.0f, 1.0f}));
+    world.AddComponentImmediate(skinned, Components::SkinnedMeshRenderer{});
+
+    // 3. CharacterController entity.
+    const auto character = world.CreateEntity();
+    world.AddComponentImmediate(character, Components::Transform::FromTRS(
+        Mathematics::WorldPosition{0.0, 0.0, 1.0},
+        Mathematics::Quaternion::Identity(),
+        Mathematics::Vector3{1.0f, 1.0f, 1.0f}));
+    Components::CharacterController cc{};
+    cc.radius = 0.45f;
+    cc.height = 1.9f;
+    world.AddComponentImmediate(character, cc);
+
+    // 4. Solid PhysicsCollider + BoxColliderShape (included).
+    const auto solidCol = world.CreateEntity();
+    world.AddComponentImmediate(solidCol, Components::Transform::FromTRS(
+        Mathematics::WorldPosition{0.0, 0.0, -1.0},
+        Mathematics::Quaternion::Identity(),
+        Mathematics::Vector3{1.0f, 1.0f, 1.0f}));
+    Components::PhysicsCollider solidPc{};
+    solidPc.isTrigger = false;
+    world.AddComponentImmediate(solidCol, solidPc);
+    Components::BoxColliderShape boxShape{};
+    boxShape.halfExtentsX = 0.6f;
+    boxShape.halfExtentsY = 0.8f;
+    boxShape.halfExtentsZ = 0.6f;
+    world.AddComponentImmediate(solidCol, boxShape);
+
+    // 5. Trigger PhysicsCollider + BoxColliderShape (skipped).
+    const auto triggerCol = world.CreateEntity();
+    world.AddComponentImmediate(triggerCol, Components::Transform::FromTRS(
+        Mathematics::WorldPosition{0.5, 0.0, 0.5},
+        Mathematics::Quaternion::Identity(),
+        Mathematics::Vector3{1.0f, 1.0f, 1.0f}));
+    Components::PhysicsCollider trigPc{};
+    trigPc.isTrigger = true;
+    world.AddComponentImmediate(triggerCol, trigPc);
+    world.AddComponentImmediate(triggerCol, boxShape);
+
+    const auto sdf = BuildSceneSdfInput(world, nullptr, water, waterXf, waterComp);
+    EXPECT_EQ(sdf.Obstacles.size(), 4u);
+}
+
+TEST(IntertidalObstacles, AutoClusterPocketsCoverDistantIslandsWithoutMovingOnCamera)
+{
+    const Mathematics::Vector3 primaryPos{0.0f, 0.0f, 0.0f};
+    const float primaryScale = 5.0f;
+
+    const std::vector<IntertidalSeaLevelObject> objs{
+        // Inside primary pocket exclusion (|dx| < 4.6 && |dz| < 3.9) -> must be excluded.
+        {1u, {-2.4f, 0.0f, 2.1f}, 2.3f},
+        {2u, {1.65f, 0.0f, 0.75f}, 0.95f},
+        // Distant island cluster A (two nearby objects merge into one cluster).
+        {10u, {11.0f, 0.0f, 26.0f}, 3.2f},
+        {11u, {13.5f, 0.0f, 26.8f}, 1.0f},
+        // Distant cluster B.
+        {20u, {-30.0f, 0.0f, 15.0f}, 2.0f},
+        // Distant cluster C.
+        {30u, {45.0f, 0.0f, -20.0f}, 2.5f},
+        // Distant cluster D (exceeds maxAutoPockets = 3 -> dropped).
+        {40u, {-80.0f, 0.0f, -60.0f}, 2.0f},
+    };
+
+    const auto clusters = ComputeAutoPocketClusters(objs, primaryPos, primaryScale, 3u);
+    ASSERT_EQ(clusters.size(), 3u);
+    EXPECT_EQ(clusters[0].AnchorEntityKey, 10u);
+    EXPECT_GT(clusters[0].PocketScale, primaryScale);
+    EXPECT_GT(clusters[0].CenterW.x, 11.0f);
+    EXPECT_EQ(clusters[1].AnchorEntityKey, 20u);
+    EXPECT_FLOAT_EQ(clusters[1].PocketScale, primaryScale);
+    EXPECT_EQ(clusters[2].AnchorEntityKey, 30u);
+
+    // Deterministic output regardless of input vector order.
+    std::vector<IntertidalSeaLevelObject> reversed(objs.rbegin(), objs.rend());
+    const auto clustersRev = ComputeAutoPocketClusters(reversed, primaryPos, primaryScale, 3u);
+    ASSERT_EQ(clustersRev.size(), 3u);
+    for (std::size_t i = 0u; i < 3u; ++i)
+    {
+        EXPECT_EQ(clustersRev[i].AnchorEntityKey, clusters[i].AnchorEntityKey);
+        EXPECT_FLOAT_EQ(clustersRev[i].CenterW.x, clusters[i].CenterW.x);
+        EXPECT_FLOAT_EQ(clustersRev[i].CenterW.z, clusters[i].CenterW.z);
+        EXPECT_FLOAT_EQ(clustersRev[i].PocketScale, clusters[i].PocketScale);
+    }
+}
+
+TEST(IntertidalSceneOcean, DetectsOceanSurfaceAndSyncsSeaLevelAndLook)
+{
+    ECS::World world;
+    float seaY = -99.0f;
+    Mathematics::Vector3 deepCol{};
+    Mathematics::Vector3 foamCol{};
+    float refl = 0.0f;
+    EXPECT_FALSE(SampleSceneOcean(world, seaY, deepCol, foamCol, refl));
+
+    const auto oceanEnt = world.CreateEntity();
+    Components::Transform oceanXf = Components::Transform::FromTRS(
+        Mathematics::WorldPosition{10.0, 3.25, -4.0},
+        Mathematics::Quaternion::Identity(),
+        Mathematics::Vector3{1.0f, 1.0f, 1.0f});
+    Components::OceanSurface ocean{};
+    ocean.DeepColor = {0.02f, 0.09f, 0.16f, 1.0f};
+    ocean.FoamColor = {0.90f, 0.94f, 0.98f, 1.0f};
+    ocean.ReflectionStrength = 0.72f;
+    world.AddComponentImmediate(oceanEnt, oceanXf);
+    world.AddComponentImmediate(oceanEnt, ocean);
+
+    ASSERT_TRUE(SampleSceneOcean(world, seaY, deepCol, foamCol, refl));
+    EXPECT_NEAR(seaY, 3.25f, 1e-4f);
+    EXPECT_NEAR(deepCol.x, 0.02f, 1e-4f);
+    EXPECT_NEAR(deepCol.y, 0.09f, 1e-4f);
+    EXPECT_NEAR(deepCol.z, 0.16f, 1e-4f);
+    EXPECT_NEAR(foamCol.x, 0.90f, 1e-4f);
+    EXPECT_NEAR(refl, 0.72f, 1e-4f);
+
+    IntertidalSettings settings{};
+    const Mathematics::Vector3 origWater = settings.WaterColor;
+    ApplySceneOceanLook(deepCol, foamCol, refl, settings);
+    EXPECT_NEAR(settings.WaterReflections, 0.72f, 1e-4f);
+    EXPECT_NE(settings.WaterColor.z, origWater.z);
+    EXPECT_GT(settings.FoamColor.x, 0.5f);
+
+    // Disabled OceanSurface is ignored.
+    world.AddComponentImmediate(oceanEnt, ECS::ComponentDisabled<Components::OceanSurface>{});
+    EXPECT_FALSE(SampleSceneOcean(world, seaY, deepCol, foamCol, refl));
 }
 
 TEST(IntertidalStir, MovingObstacleGeneratesWakeAndClamps)
@@ -991,5 +1265,263 @@ TEST(IntertidalGpu, CustomTriangleMeshSdfClipsWater)
     session.ReleaseViewRenderer(88u);
     const auto gpuErrors = session.DrainGpuErrors();
     EXPECT_TRUE(gpuErrors.empty()) << (gpuErrors.empty() ? "" : gpuErrors.front());
+}
+
+TEST(IntertidalGpu, WholeOceanSlidingPocketShiftsParticlesCleanly)
+{
+    IntertidalSession session;
+    session.SetMode(IntertidalMode::WholeOcean);
+    session.SetIntersectionLook(0.18f, true);
+
+    IntertidalSceneSdfInput sdf{};
+    sdf.SeabedZ = 0.06f;
+    sdf.ObstaclePadding = 0.0f;
+    sdf.ContentHash = 55555u;
+    ASSERT_TRUE(session.UpdateSceneObstacles(sdf));
+
+    std::string err;
+    ASSERT_TRUE(session.Initialize(IntertidalQuality::Lite, IntertidalSolver::Adaptive, {}, &err)) << err;
+    session.Warmup(0.4f);
+    session.StepSimulation(1.0f / 60.0f);
+
+    // Small incremental GPU particle shift (keeps live particles inside domain).
+    session.ShiftPocketOrigin(0.15f, -0.10f);
+    EXPECT_NEAR(session.PocketOffsetX(), 0.15f, 1e-4f);
+    EXPECT_NEAR(session.PocketOffsetY(), -0.10f, 1e-4f);
+    session.StepSimulation(1.0f / 60.0f);
+
+    // Large teleport shift (resets simulation cleanly and settles 4 steps).
+    session.ShiftPocketOrigin(1.2f, 0.0f);
+    EXPECT_NEAR(session.PocketOffsetX(), 1.35f, 1e-4f);
+    session.StepSimulation(1.0f / 60.0f);
+
+    IntertidalSceneCameraMapping mapping{};
+    const float proj = 1.0f / std::tan(45.0f * (3.14159265358979323846f / 360.0f));
+    ASSERT_TRUE(MapLuciaCameraToIntertidal(
+        {0.0f, 4.0f, -5.5f}, {0.0f, 4.0f, -5.5f},
+        {0.0f, -0.59f, 0.807f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.807f, 0.59f},
+        proj / (16.0f / 9.0f), proj,
+        {0.0f, 0.0f, 0.0f}, Mathematics::Quaternion::Identity(), {5.0f, 5.0f, 5.0f},
+        mapping));
+
+    std::vector<std::uint8_t> hdrBytes;
+    std::vector<std::uint8_t> depthBytes;
+    ASSERT_TRUE(session.RenderViewHdrAndDepth(99u, mapping.Camera, 160u, 90u, hdrBytes, depthBytes));
+    const auto* dists = reinterpret_cast<const float*>(depthBytes.data());
+    std::size_t hits = 0u;
+    for (std::size_t i = 0u; i < 160u * 90u; ++i)
+    {
+        if (dists[i] > 0.0f && dists[i] < 50.0f)
+            ++hits;
+    }
+    EXPECT_GT(hits, 100u) << "Expected valid ocean pocket hits after sliding and teleporting";
+
+    session.ReleaseViewRenderer(99u);
+    const auto gpuErrors = session.DrainGpuErrors();
+    EXPECT_TRUE(gpuErrors.empty()) << (gpuErrors.empty() ? "" : gpuErrors.front());
+}
+
+TEST(IntertidalGpu, LowGrazingAngleRendersPocketWaterWithoutOpenSeaCutoff)
+{
+    IntertidalSession session;
+    session.SetMode(IntertidalMode::SceneIntersection);
+    session.SetIntersectionLook(0.28f, true, true);
+
+    IntertidalSceneSdfInput sdf{};
+    sdf.SeabedZ = 0.06f;
+    sdf.ObstaclePadding = 0.0f;
+    sdf.ContentHash = 77777u;
+    IntertidalSceneObstacle island{};
+    island.CenterShape = {1.038f, 0.87f, 0.50f, 1.0f};
+    island.HalfExtentsRadius = {0.55f, 0.50f, 0.42f, 0.0f};
+    island.AxisX = {1.0f, 0.0f, 0.0f, 0.0f};
+    island.AxisY = {0.0f, 1.0f, 0.0f, 0.0f};
+    island.AxisZ = {0.0f, 0.0f, 1.0f, 0.0f};
+    sdf.Obstacles.push_back(island);
+
+    ASSERT_TRUE(session.UpdateSceneObstacles(sdf));
+    std::string err;
+    ASSERT_TRUE(session.Initialize(IntertidalQuality::Lite, IntertidalSolver::Adaptive, {}, &err)) << err;
+    session.Warmup(0.5f);
+    session.StepSimulation(1.0f / 60.0f);
+
+    // Low grazing camera outside the pocket looking toward (0, 0.4, 0) from (0, 1.8, -9.5).
+    IntertidalSceneCameraMapping mapping{};
+    const float proj = 1.0f / std::tan(45.0f * (3.14159265358979323846f / 360.0f));
+    const Mathematics::Vector3 fwd = Mathematics::Vector3{0.0f, -1.4f, 9.5f}.NormalizeOr({0.0f, 0.0f, 1.0f});
+    const Mathematics::Vector3 right{1.0f, 0.0f, 0.0f};
+    const Mathematics::Vector3 up{0.0f, fwd.z, -fwd.y};
+    ASSERT_TRUE(MapLuciaCameraToIntertidal(
+        {0.0f, 1.8f, -9.5f}, {0.0f, 1.8f, -9.5f},
+        fwd, right, up,
+        proj / (16.0f / 9.0f), proj,
+        {0.0f, 0.0f, 0.0f}, Mathematics::Quaternion::Identity(), {5.0f, 5.0f, 5.0f},
+        mapping));
+
+    std::vector<std::uint8_t> hdrBytes;
+    std::vector<std::uint8_t> depthBytes;
+    ASSERT_TRUE(session.RenderViewHdrAndDepth(101u, mapping.Camera, 160u, 90u, hdrBytes, depthBytes));
+    const auto* dists = reinterpret_cast<const float*>(depthBytes.data());
+    const auto* hdrHalf = reinterpret_cast<const std::uint16_t*>(hdrBytes.data());
+    const auto halfToFloat = [](std::uint16_t h) -> float {
+        const std::uint32_t sign = (static_cast<std::uint32_t>(h & 0x8000u)) << 16u;
+        const std::uint32_t exp = (h >> 10u) & 0x1Fu;
+        const std::uint32_t mant = h & 0x03FFu;
+        std::uint32_t bits = 0u;
+        if (exp == 0u)
+        {
+            if (mant == 0u)
+                bits = sign;
+            else
+            {
+                std::uint32_t m = mant;
+                std::uint32_t e = 127u - 15u + 1u;
+                while ((m & 0x0400u) == 0u)
+                {
+                    m <<= 1u;
+                    --e;
+                }
+                bits = sign | (e << 23u) | ((m & 0x03FFu) << 13u);
+            }
+        }
+        else if (exp == 31u)
+        {
+            bits = sign | 0x7F800000u | (mant << 13u);
+        }
+        else
+        {
+            bits = sign | ((exp + 112u) << 23u) | (mant << 13u);
+        }
+        float out = 0.0f;
+        std::memcpy(&out, &bits, sizeof(out));
+        return out;
+    };
+
+    std::size_t hitCount = 0u;
+    std::size_t waterVisiblePixels = 0u;
+    for (std::size_t i = 0u; i < 160u * 90u; ++i)
+    {
+        if (dists[i] > 0.0f && dists[i] < 50.0f)
+        {
+            ++hitCount;
+            const float r = halfToFloat(hdrHalf[i * 4u + 0u]);
+            const float g = halfToFloat(hdrHalf[i * 4u + 1u]);
+            const float b = halfToFloat(hdrHalf[i * 4u + 2u]);
+            const float a = halfToFloat(hdrHalf[i * 4u + 3u]);
+            if (a > 0.1f && (r > 0.0f || g > 0.0f || b > 0.0f))
+                ++waterVisiblePixels;
+        }
+    }
+    EXPECT_GT(hitCount, 100u) << "Expected valid 3D pocket water hits at low grazing angle";
+    EXPECT_GT(waterVisiblePixels, 100u) << "Expected visible HDR water pixels without open_sea_hit cutoff";
+
+    session.ReleaseViewRenderer(101u);
+    const auto gpuErrors = session.DrainGpuErrors();
+    EXPECT_TRUE(gpuErrors.empty()) << (gpuErrors.empty() ? "" : gpuErrors.front());
+}
+
+TEST(IntertidalGpu, OpenBasinConservesParticlesAndWaterLevel)
+{
+    auto measureMedianZ = [](IntertidalSession& session, const IntertidalSceneCameraMapping& mapping) -> float {
+        std::vector<std::uint8_t> hdrBytes;
+        std::vector<std::uint8_t> depthBytes;
+        if (!session.RenderViewHdrAndDepth(202u, mapping.Camera, 160u, 90u, hdrBytes, depthBytes))
+            return -1.0f;
+        const auto* dists = reinterpret_cast<const float*>(depthBytes.data());
+        const float pixelSize = (2.0f * std::tan(mapping.Camera.FovRad() * 0.5f)) / 90.0f;
+        std::vector<float> zs;
+        for (std::uint32_t y = 0u; y < 90u; ++y)
+        {
+            for (std::uint32_t x = 0u; x < 160u; ++x)
+            {
+                const float d = dists[static_cast<std::size_t>(y) * 160u + x];
+                if (d > 0.0f && d < 50.0f)
+                {
+                    const float ox = (static_cast<float>(x) + 0.5f - 80.0f) * pixelSize;
+                    const float oy = (static_cast<float>(y) + 0.5f - 45.0f) * pixelSize;
+                    const Mathematics::Vector3 rawRay{
+                        mapping.Camera.Forward().x + mapping.Camera.Right().x * ox - mapping.Camera.Up().x * oy,
+                        mapping.Camera.Forward().y + mapping.Camera.Right().y * ox - mapping.Camera.Up().y * oy,
+                        mapping.Camera.Forward().z + mapping.Camera.Right().z * ox - mapping.Camera.Up().z * oy,
+                    };
+                    const Mathematics::Vector3 rayDir = rawRay.NormalizeOr({0.0f, 1.0f, 0.0f});
+                    zs.push_back(mapping.Camera.Eye().z + rayDir.z * d);
+                }
+            }
+        }
+        if (zs.empty())
+            return -1.0f;
+        std::sort(zs.begin(), zs.end());
+        return zs[zs.size() / 2u];
+    };
+
+    IntertidalSceneSdfInput sdf{};
+    sdf.SeabedZ = 0.14f;
+    sdf.ObstaclePadding = 0.0f;
+    sdf.ContentHash = 251u;
+    IntertidalSceneObstacle island{};
+    island.CenterShape = {1.038f, 0.87f, 0.41f, 1.0f};
+    island.HalfExtentsRadius = {0.54f, 0.48f, 0.36f, 0.0f};
+    island.AxisX = {1.0f, 0.0f, 0.0f, 0.0f};
+    island.AxisY = {0.0f, 1.0f, 0.0f, 0.0f};
+    island.AxisZ = {0.0f, 0.0f, 1.0f, 0.0f};
+    sdf.Obstacles.push_back(island);
+
+    IntertidalSceneCameraMapping mapping{};
+    const float proj = 1.0f / std::tan(45.0f * (3.14159265358979323846f / 360.0f));
+    ASSERT_TRUE(MapLuciaCameraToIntertidal(
+        {0.0f, 4.0f, -5.5f}, {0.0f, 4.0f, -5.5f},
+        {0.0f, -0.59f, 0.807f}, {1.0f, 0.0f, 0.0f}, {0.0f, 0.807f, 0.59f},
+        proj / (16.0f / 9.0f), proj,
+        {0.0f, 0.0f, 0.0f}, Mathematics::Quaternion::Identity(), {5.0f, 5.0f, 5.0f},
+        mapping));
+
+    IntertidalSession session;
+    session.SetMode(IntertidalMode::SceneIntersection);
+    session.SetIntersectionLook(0.18f, true, true);
+    session.UpdateSceneObstacles(sdf);
+    std::string err;
+    ASSERT_TRUE(session.Initialize(IntertidalQuality::Lite, IntertidalSolver::Adaptive, {}, &err)) << err;
+    session.ShiftPocketOrigin(2.2f, 5.2f);
+
+    const std::array<float, 4> sampleTimes{12.0f, 14.0f, 16.0f, 18.0f};
+    const float dt = GetQualitySpec(IntertidalQuality::Lite).Dt;
+    float prevT = 0.0f;
+    float sumMedianZ = 0.0f;
+    float sumWl = 0.0f;
+
+    for (float targetT : sampleTimes)
+    {
+        const int steps = static_cast<int>(std::lround((targetT - prevT) / dt));
+        for (int i = 0; i < steps; ++i)
+            session.StepOnce();
+        prevT = targetT;
+
+        float wl = 0.0f;
+        float lift = 0.0f;
+        std::int32_t freeSlots = 0;
+        std::uint32_t maxP = 0u;
+        ASSERT_TRUE(session.ReadDiagnostics(wl, lift, freeSlots, maxP));
+        const float medianZ = measureMedianZ(session, mapping);
+
+        EXPECT_GT(freeSlots, static_cast<std::int32_t>(maxP / 10u))
+            << "t=" << targetT << "s exhausted particle pool (free=" << freeSlots << "/" << maxP << ")";
+        EXPECT_GE(medianZ, 0.26f) << "t=" << targetT << "s water surface dropped below wave trough";
+        EXPECT_GE(wl, 0.25f) << "t=" << targetT << "s level.wgsl dropped below wave trough";
+
+        sumMedianZ += medianZ;
+        sumWl += wl;
+    }
+
+    const float meanMedianZ = sumMedianZ / static_cast<float>(sampleTimes.size());
+    const float meanWl = sumWl / static_cast<float>(sampleTimes.size());
+    EXPECT_GE(meanMedianZ, 0.29f) << "Mean open-basin water surface dropped too low";
+    EXPECT_LE(meanMedianZ, 0.40f) << "Mean open-basin water surface rose too high";
+    EXPECT_GE(meanWl, 0.29f) << "Mean open-basin level.wgsl dropped too low";
+    EXPECT_LE(meanWl, 0.40f) << "Mean open-basin level.wgsl rose too high";
+
+    const auto gpuErrors = session.DrainGpuErrors();
+    EXPECT_TRUE(gpuErrors.empty()) << (gpuErrors.empty() ? "" : gpuErrors.front());
+    session.ReleaseViewRenderer(202u);
 }
 #endif

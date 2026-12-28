@@ -488,20 +488,33 @@ void BuildIntertidalInspector(const InspectorContext& ctx)
         UIElement* body = general->GetContentContainer();
         auto intersectionGroup = std::make_unique<UIElement>();
         UIElement* intersectionRaw = intersectionGroup.get();
-        if (c.Mode != Intertidal::IntertidalMode::SceneIntersection)
+        if (c.Mode == Intertidal::IntertidalMode::BasaltCove)
             intersectionRaw->AddClass("hidden");
 
+        auto wholeOceanGroup = std::make_unique<UIElement>();
+        UIElement* wholeOceanRaw = wholeOceanGroup.get();
+        if (c.Mode != Intertidal::IntertidalMode::WholeOcean)
+            wholeOceanRaw->AddClass("hidden");
+
         AddChoiceDropdown(
-            body, ctx, "Mode", {"Scene Intersection", "Basalt Cove"},
+            body, ctx, "Mode", {"Scene Intersection", "Basalt Cove", "Whole Ocean"},
             static_cast<int>(c.Mode),
-            [intersectionRef = UIElement::MakeWeakRef(intersectionRaw)](Comp& x, int i) {
+            [intersectionRef = UIElement::MakeWeakRef(intersectionRaw),
+             wholeOceanRef = UIElement::MakeWeakRef(wholeOceanRaw)](Comp& x, int i) {
                 x.Mode = static_cast<Intertidal::IntertidalMode>(i);
                 if (UIElement* g = intersectionRef.Get())
                 {
-                    if (x.Mode == Intertidal::IntertidalMode::SceneIntersection)
+                    if (x.Mode != Intertidal::IntertidalMode::BasaltCove)
                         g->RemoveClass("hidden");
                     else
                         g->AddClass("hidden");
+                }
+                if (UIElement* og = wholeOceanRef.Get())
+                {
+                    if (x.Mode == Intertidal::IntertidalMode::WholeOcean)
+                        og->RemoveClass("hidden");
+                    else
+                        og->AddClass("hidden");
                 }
             });
         AddChoiceDropdown(body, ctx, "Quality", {"Lite", "Low", "Medium", "High", "Ultra"},
@@ -527,6 +540,18 @@ void BuildIntertidalInspector(const InspectorContext& ctx)
         AddToggle(intersectionRaw, ctx, "Foam on Obstacles", c.IncludeFoamOnObstacles,
                   [](Comp& x, bool v) { x.IncludeFoamOnObstacles = v; });
         body->AddChild(std::move(intersectionGroup));
+
+        AddToggle(wholeOceanRaw, ctx, "Follow Game Camera", c.FollowCamera,
+                  [](Comp& x, bool v) { x.FollowCamera = v; });
+        AddFloatSlider(wholeOceanRaw, ctx, "Horizon Distance", c.OceanHorizonMeters, 100.0f, 20000.0f, d.OceanHorizonMeters,
+                       [](Comp& x, float v) { x.OceanHorizonMeters = v; }, "m");
+        AddFloatSlider(wholeOceanRaw, ctx, "Open Sea Waves", c.OpenSeaWaveHeight, 0.0f, 2.0f, d.OpenSeaWaveHeight,
+                       [](Comp& x, float v) { x.OpenSeaWaveHeight = v; });
+        AddToggle(wholeOceanRaw, ctx, "Underwater Effect", c.EnableUnderwater,
+                  [](Comp& x, bool v) { x.EnableUnderwater = v; });
+        AddFloatSlider(wholeOceanRaw, ctx, "Underwater Fog", c.UnderwaterFogDensity, 0.005f, 0.5f, d.UnderwaterFogDensity,
+                       [](Comp& x, float v) { x.UnderwaterFogDensity = v; });
+        body->AddChild(std::move(wholeOceanGroup));
     }
 
     if (Foldout* water = AddSection(ctx.Parent, "Water", "Water", false))

@@ -282,6 +282,10 @@ public:
                                      const GpuTexture& depthTex,
                                      std::vector<std::uint8_t>& outDepthR32f);
 
+    // Synchronous small buffer readback for diagnostics/tests.
+    bool ReadbackBufferBytes(const GpuBuffer& buffer, std::uint64_t offset, std::uint64_t size,
+                             std::vector<std::uint8_t>& outBytes);
+
     // Double-buffered non-blocking RGBA8 texture readback for live UI viewport presentation.
     bool EnqueueAsyncReadback(const GpuTexture& texture);
     bool TryConsumeAsyncReadback(std::vector<std::uint8_t>& outPixels,

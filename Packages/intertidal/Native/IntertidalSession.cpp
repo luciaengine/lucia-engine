@@ -63,7 +63,7 @@ bool IntertidalSession::Initialize(IntertidalQuality quality,
     }
 
     m_Renderer->SetMode(m_Mode);
-    m_Renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles);
+    m_Renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles, m_RoundedFeather);
     m_Renderer->SetViewMode(m_ViewMode);
     m_Renderer->SetSplit(m_Split);
 
@@ -128,7 +128,8 @@ bool IntertidalSession::RebuildSim(IntertidalQuality quality, IntertidalSolver s
         return false;
 
     const auto& spec = GetQualitySpec(quality);
-    if (m_Mode == IntertidalMode::SceneIntersection)
+    const bool usesSceneSdf = (m_Mode != IntertidalMode::BasaltCove);
+    if (usesSceneSdf)
     {
         if (!m_Rock->BakeScene(spec.RockVoxel, m_LastSceneSdf, outError))
             return false;
@@ -158,9 +159,10 @@ bool IntertidalSession::RebuildSim(IntertidalQuality quality, IntertidalSolver s
                                   m_Renderer->LinearSampler(),
                                   m_Settings,
                                   outError,
-                                  m_Mode == IntertidalMode::SceneIntersection);
+                                  usesSceneSdf);
     if (!m_Sim)
         return false;
+    m_Sim->SetWaveOriginOffset(m_PocketOffsetX, m_PocketOffsetY);
 
     m_Quality = quality;
     m_Solver = solver;
@@ -204,17 +206,20 @@ bool IntertidalSession::SetMode(IntertidalMode mode, std::string* outError)
 #endif
 }
 
-void IntertidalSession::SetIntersectionLook(float boundaryFeather, bool includeFoamOnObstacles) noexcept
+void IntertidalSession::SetIntersectionLook(float boundaryFeather,
+                                            bool includeFoamOnObstacles,
+                                            bool roundedFeather) noexcept
 {
     m_BoundaryFeather = std::clamp(boundaryFeather, 0.01f, 0.8f);
     m_IncludeFoamOnObstacles = includeFoamOnObstacles;
+    m_RoundedFeather = roundedFeather;
 #if defined(GE_INTERTIDAL_HAS_WGPU)
     if (m_Renderer)
-        m_Renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles);
+        m_Renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles, m_RoundedFeather);
     for (auto& [key, slot] : m_ViewRenderers)
     {
         if (slot.Renderer)
-            slot.Renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles);
+            slot.Renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles, m_RoundedFeather);
     }
 #endif
 }
@@ -223,7 +228,7 @@ bool IntertidalSession::UpdateSceneObstacles(const IntertidalSceneSdfInput& inpu
 {
     m_LastSceneSdf = input;
 #if defined(GE_INTERTIDAL_HAS_WGPU)
-    if (!m_Ready || !m_Rock || !m_Sim || !m_Renderer || m_Mode != IntertidalMode::SceneIntersection)
+    if (!m_Ready || !m_Rock || !m_Sim || !m_Renderer || m_Mode == IntertidalMode::BasaltCove)
         return true;
     if (m_HasSceneSdfHash && input.ContentHash == m_LastSceneSdfHash)
         return true;
@@ -244,6 +249,31 @@ bool IntertidalSession::UpdateSceneObstacles(const IntertidalSceneSdfInput& inpu
 #else
     (void)outError;
     return false;
+#endif
+}
+
+void IntertidalSession::ShiftPocketOrigin(float dxI, float dyI)
+{
+    m_PocketOffsetX += dxI;
+    m_PocketOffsetY += dyI;
+#if defined(GE_INTERTIDAL_HAS_WGPU)
+    if (!m_Ready || !m_Sim)
+        return;
+    m_Sim->SetWaveOriginOffset(m_PocketOffsetX, m_PocketOffsetY);
+    if (std::abs(dxI) > 0.65f || std::abs(dyI) > 0.65f)
+    {
+        m_Sim->Reset();
+        for (int i = 0; i < 4; ++i)
+            m_Sim->Step();
+    }
+    else
+    {
+        m_Sim->ShiftParticles(dxI, dyI);
+    }
+    m_SurfaceBuilt = false;
+#else
+    (void)dxI;
+    (void)dyI;
 #endif
 }
 
@@ -494,7 +524,7 @@ bool IntertidalSession::RenderViewHdrAndDepth(std::uint64_t viewKey,
             return false;
         }
         renderer->SetMode(m_Mode);
-        renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles);
+        renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles, m_RoundedFeather);
         renderer->SetViewMode(m_ViewMode);
         renderer->SetSplit(m_Split);
         renderer->SetDrifting(m_DayCycle);
@@ -505,7 +535,7 @@ bool IntertidalSession::RenderViewHdrAndDepth(std::uint64_t viewKey,
     const std::uint32_t renderH = std::max(16u, height);
     slot.Renderer->Resize(renderW, renderH);
     slot.Renderer->SetMode(m_Mode);
-    slot.Renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles);
+    slot.Renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles, m_RoundedFeather);
     slot.Renderer->SetViewMode(m_ViewMode);
     slot.Renderer->SetSplit(m_Split);
     slot.Renderer->SetDrifting(m_DayCycle);
@@ -572,7 +602,7 @@ bool IntertidalSession::RenderViewGpuOnly(std::uint64_t viewKey,
             return false;
         }
         renderer->SetMode(m_Mode);
-        renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles);
+        renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles, m_RoundedFeather);
         renderer->SetViewMode(m_ViewMode);
         renderer->SetSplit(m_Split);
         renderer->SetDrifting(m_DayCycle);
@@ -583,7 +613,7 @@ bool IntertidalSession::RenderViewGpuOnly(std::uint64_t viewKey,
     const std::uint32_t renderH = std::max(16u, height);
     slot.Renderer->Resize(renderW, renderH);
     slot.Renderer->SetMode(m_Mode);
-    slot.Renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles);
+    slot.Renderer->SetIntersectionLook(m_BoundaryFeather, m_IncludeFoamOnObstacles, m_RoundedFeather);
     slot.Renderer->SetViewMode(m_ViewMode);
     slot.Renderer->SetSplit(m_Split);
     slot.Renderer->SetDrifting(m_DayCycle);
@@ -754,6 +784,12 @@ void IntertidalSession::WaitForGpu()
 std::vector<std::string> IntertidalSession::DrainGpuErrors()
 {
     return m_Gpu ? m_Gpu->DrainErrors() : std::vector<std::string>{};
+}
+
+bool IntertidalSession::ReadDiagnostics(float& outWaterLevel, float& outLift, std::int32_t& outFreeSlots,
+                                        std::uint32_t& outMaxParticles) const
+{
+    return m_Sim ? m_Sim->ReadDiagnostics(outWaterLevel, outLift, outFreeSlots, outMaxParticles) : false;
 }
 #endif
 

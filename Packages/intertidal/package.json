@@ -5,7 +5,7 @@
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/artwork.svg",
   "description": "Standalone real-time breaking-wave water simulation with adaptive PIC/APIC and SPH liquid solvers, spray, foam, bubbles, ray-marched surface reconstruction, and basalt inlet rock SDF baked on WebGPU. Runs all 81 MIT-licensed Intertidal WGSL shaders natively and independently of Lucia's built-in water systems.",
-  "enabledByDefault": true,
+  "enabledByDefault": false,
   "assets": "Assets/",
   "modules": [
     {

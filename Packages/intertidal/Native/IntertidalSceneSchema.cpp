@@ -155,6 +155,11 @@ public:
         pushFloat("sprayAmount", c->SprayAmount);
         pushFloat("spraySize", c->SpraySize);
         pushFloat("sprayDrag", c->SprayDrag);
+        pushFloat("oceanHorizonMeters", c->OceanHorizonMeters);
+        pushFloat("openSeaWaveHeight", c->OpenSeaWaveHeight);
+        pushFloat("underwaterFogDensity", c->UnderwaterFogDensity);
+        pushBool("followCamera", c->FollowCamera);
+        pushBool("enableUnderwater", c->EnableUnderwater);
     }
 
     bool ApplyProperty(ECS::World& world,
@@ -187,7 +192,7 @@ public:
         {
             ok = ParseInt(value, intVal, outError);
             if (ok)
-                comp.Mode = static_cast<IntertidalMode>(std::clamp(intVal, 0, 1));
+                comp.Mode = static_cast<IntertidalMode>(std::clamp(intVal, 0, 2));
         }
         else if (key == "solver")
         {
@@ -291,6 +296,16 @@ public:
             ok = ParseFloat(value, comp.SpraySize, outError);
         else if (key == "spraydrag")
             ok = ParseFloat(value, comp.SprayDrag, outError);
+        else if (key == "oceanhorizonmeters")
+            ok = ParseFloat(value, comp.OceanHorizonMeters, outError);
+        else if (key == "openseawaveheight")
+            ok = ParseFloat(value, comp.OpenSeaWaveHeight, outError);
+        else if (key == "underwaterfogdensity")
+            ok = ParseFloat(value, comp.UnderwaterFogDensity, outError);
+        else if (key == "followcamera")
+            ok = ParseBool(value, comp.FollowCamera, outError);
+        else if (key == "enableunderwater")
+            ok = ParseBool(value, comp.EnableUnderwater, outError);
         else
             return Scene::ReportUnknownField(ctx, GetComponentName(), property, outError);
 

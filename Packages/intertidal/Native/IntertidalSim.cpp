@@ -35,6 +35,347 @@ constexpr std::uint64_t kDropBytes = 32u;
 constexpr std::uint64_t kMaxDrops = 400000u;
 constexpr std::uint64_t kMaxDomes = 300000u;
 
+const char* kShiftParticlesWgsl = R"wgsl(
+struct ShiftCfg {
+  shiftDomain: vec4f, // xy = delta shift in local metres, zw = domain size (X, Y)
+  counts: vec4f,      // x = cell dx, y = maxParticles, z = maxWhitewater, w = maxMist/maxDrops
+}
+struct Particle {
+  position: vec3f,
+  id: u32,
+}
+struct FreeSlots {
+  count: atomic<i32>,
+  slots: array<u32>,
+}
+@group(0) @binding(0) var<uniform> shiftCfg: ShiftCfg;
+@group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
+@group(0) @binding(2) var<storage, read_write> freeSlots: FreeSlots;
+
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let maxP = u32(shiftCfg.counts.y);
+  let i = gid.y * 65536u + gid.x;
+  if (i >= maxP) {
+    return;
+  }
+  var p = particles[i].position;
+  if (p.x <= 0.0) {
+    return;
+  }
+  p.x = p.x - shiftCfg.shiftDomain.x;
+  p.y = p.y - shiftCfg.shiftDomain.y;
+  let pad = max(shiftCfg.counts.x, 0.005);
+  if (p.x <= pad || p.x >= shiftCfg.shiftDomain.z - pad ||
+      p.y <= pad || p.y >= shiftCfg.shiftDomain.w - pad) {
+    particles[i].position = vec3f(-1.0, 0.0, 0.0);
+    let top = atomicAdd(&freeSlots.count, 1);
+    if (top >= 0 && u32(top) < maxP) {
+      freeSlots.slots[top] = i;
+    } else {
+      atomicSub(&freeSlots.count, 1);
+    }
+    return;
+  }
+  particles[i].position = p;
+}
+)wgsl";
+
+const char* kShiftWhitewaterWgsl = R"wgsl(
+struct ShiftCfg {
+  shiftDomain: vec4f,
+  counts: vec4f,
+}
+struct Whitewater {
+  position: vec3f,
+  life: f32,
+  velocity: vec3f,
+  bits: u32,
+}
+@group(0) @binding(0) var<uniform> shiftCfg: ShiftCfg;
+@group(0) @binding(1) var<storage, read_write> whitewater: array<Whitewater>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let maxW = u32(shiftCfg.counts.z);
+  let i = gid.y * 65536u + gid.x;
+  if (i >= maxW) {
+    return;
+  }
+  if (whitewater[i].life <= 0.0) {
+    return;
+  }
+  var p = whitewater[i].position;
+  p.x = p.x - shiftCfg.shiftDomain.x;
+  p.y = p.y - shiftCfg.shiftDomain.y;
+  if (p.x <= 0.0 || p.x >= shiftCfg.shiftDomain.z || p.y <= 0.0 || p.y >= shiftCfg.shiftDomain.w) {
+    whitewater[i].life = 0.0;
+    return;
+  }
+  whitewater[i].position = p;
+}
+)wgsl";
+
+const char* kShiftMistWgsl = R"wgsl(
+struct ShiftCfg {
+  shiftDomain: vec4f,
+  counts: vec4f,
+}
+struct Mist {
+  position: vec3f,
+  life: f32,
+  velocity: vec3f,
+  id: u32,
+}
+@group(0) @binding(0) var<uniform> shiftCfg: ShiftCfg;
+@group(0) @binding(1) var<storage, read_write> mist: array<Mist>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let maxM = u32(shiftCfg.counts.w);
+  let i = gid.y * 65536u + gid.x;
+  if (i >= maxM) {
+    return;
+  }
+  if (mist[i].life <= 0.0) {
+    return;
+  }
+  var p = mist[i].position;
+  p.x = p.x - shiftCfg.shiftDomain.x;
+  p.y = p.y - shiftCfg.shiftDomain.y;
+  if (p.x <= 0.0 || p.x >= shiftCfg.shiftDomain.z || p.y <= 0.0 || p.y >= shiftCfg.shiftDomain.w) {
+    mist[i].life = 0.0;
+    return;
+  }
+  mist[i].position = p;
+}
+)wgsl";
+
+const char* kShiftDropsWgsl = R"wgsl(
+struct ShiftCfg {
+  shiftDomain: vec4f,
+  counts: vec4f,
+}
+struct Drop {
+  position: vec3f,
+  radius: f32,
+  velocity: vec3f,
+  id: u32,
+}
+@group(0) @binding(0) var<uniform> shiftCfg: ShiftCfg;
+@group(0) @binding(1) var<storage, read_write> dropList: array<Drop>;
+
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let maxD = u32(shiftCfg.counts.w);
+  let i = gid.y * 65536u + gid.x;
+  if (i >= maxD) {
+    return;
+  }
+  if (dropList[i].radius <= 0.0) {
+    return;
+  }
+  var p = dropList[i].position;
+  p.x = p.x - shiftCfg.shiftDomain.x;
+  p.y = p.y - shiftCfg.shiftDomain.y;
+  if (p.x <= 0.0 || p.x >= shiftCfg.shiftDomain.z || p.y <= 0.0 || p.y >= shiftCfg.shiftDomain.w) {
+    dropList[i].radius = 0.0;
+    return;
+  }
+  dropList[i].position = p;
+}
+)wgsl";
+
+const char* kOpenBasinExitBandWgsl = R"wgsl(
+// Absorbing exit sponge along the left (small x) and back (large y) faces of open-basin pockets.
+// Matches wave_band's width and falloff so water leaves cleanly without piling up against solid walls.
+fn exit_band(p: vec2f) -> f32 {
+  return max(smooth_ramp(0.24, 0.05, p.x), smooth_ramp(DOMAIN.y - 0.24, DOMAIN.y - 0.05, p.y));
+}
+)wgsl";
+
+const char* kOpenBasinGridTailWgsl = R"wgsl(
+@group(0) @binding(2) var<storage, read_write> gridVelocity: array<vec4f>;
+
+@compute @workgroup_size(4, 4, 8)
+fn main(@builtin(workgroup_id) workgroup: vec3u, @builtin(local_invocation_id) local: vec3u) {
+  let cell = tile_cell(workgroup, local);
+  if (any(cell >= params.gridSize)) {
+    return;
+  }
+
+  let corner = vec3f(cell) * params.dx;
+  let half = 0.5 * params.dx;
+  let band = exit_band(corner.xy + half);
+  if (band <= 0.0) {
+    return;
+  }
+
+  let index = cell_index(cell);
+  let prev = gridVelocity[index];
+  let bits = u32(prev.w);
+  let touched = vec3<bool>((bits & 1u) != 0u, (bits & 2u) != 0u, (bits & 4u) != 0u);
+  if (!(any(touched) || band > 0.9)) {
+    return;
+  }
+
+  let wave = vec3f(
+    wave_velocity(corner + vec3f(0.0, half, half)).x,
+    wave_velocity(corner + vec3f(half, 0.0, half)).y,
+    wave_velocity(corner + vec3f(half, half, 0.0)).z,
+  );
+  let v = select(select(prev.xyz, wave, band > 0.9), mix(prev.xyz, wave, wave_blend(band, params.dt)), touched);
+  gridVelocity[index] = vec4f(v, prev.w);
+}
+)wgsl";
+
+const char* kOpenBasinParticlesTailWgsl = R"wgsl(
+@group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
+@group(0) @binding(5) var<storage, read> cellCounts: array<u32>;
+@group(0) @binding(6) var<storage, read_write> freeSlots: FreeSlots;
+
+@compute @workgroup_size(256)
+fn main(@builtin(global_invocation_id) id: vec3u) {
+  let i = list_index(id);
+  if (i >= params.maxParticles) {
+    return;
+  }
+  var particle = particles[i];
+  let p = particle.position;
+  if (p.x <= 0.0) {
+    return;
+  }
+
+  let band = exit_band(p.xy);
+  if (band <= 0.25) {
+    return;
+  }
+
+  let cell = clamp(vec3u(p * params.invDx), vec3u(0u), params.gridSize - 1u);
+  let cellIndex = cell_index(cell);
+  let countEntry = cellCounts[cellIndex];
+  let crowd = f32(particle_count(countEntry));
+  let random = hash1(particle.id ^ (params.stepIndex * 7919u));
+
+  var remove = false;
+  if (band > 0.55 && p.z > SEA_LEVEL - 0.2) {
+    remove = remove || p.z > wave_height(p.xy) + 0.35 * params.dx;
+  }
+
+  let limit = select(9.5 + 2.5 * params.calm, 15.0, countEntry >= HEAVY);
+  if (band > 0.30 && crowd > limit) {
+    remove = remove || random < 0.55 * (crowd - limit) / crowd;
+  }
+
+  if ((p.x < 2.2 * params.dx || p.y > DOMAIN.y - 2.6 * params.dx) && crowd > 8.5) {
+    remove = remove || random < 0.75 * (crowd - 8.0) / crowd;
+  }
+
+  if (remove) {
+    particle.position = vec3f(-1.0);
+    particles[i] = particle;
+    let top = atomicAdd(&freeSlots.count, 1);
+    if (top >= 0 && u32(top) < params.maxParticles) {
+      freeSlots.slots[top] = i;
+    } else {
+      atomicSub(&freeSlots.count, 1);
+    }
+  }
+}
+)wgsl";
+
+const char* kOpenBasinTopUpTailWgsl = R"wgsl(
+@group(0) @binding(1) var<storage, read_write> particles: array<Particle>;
+@group(0) @binding(2) var<storage, read> solidDistance: array<f32>;
+@group(0) @binding(3) var<storage, read> openFractions: array<vec4f>;
+@group(0) @binding(4) var<storage, read> cellCounts: array<u32>;
+@group(0) @binding(5) var<storage, read_write> freeSlots: FreeSlots;
+@group(0) @binding(6) var<storage, read_write> motions: array<Motion>;
+@group(0) @binding(7) var<storage, read> fillLevels: array<f32>;
+
+override ADAPTIVE: bool = false;
+
+fn spawn(cell: vec3u, cellIndex: u32, count: u32, heavy: bool) {
+  let reserve = i32(params.maxParticles / 16u);
+  for (var i = 0u; i < count; i++) {
+    if (heavy && i % HEAVY_WEIGHT != 0u) {
+      continue;
+    }
+    if (atomicLoad(&freeSlots.count) < reserve) {
+      return;
+    }
+    let n = select(i, i / HEAVY_WEIGHT * 7u, heavy);
+    let hash = hash3(i32(cellIndex), i32(n), i32(params.stepIndex));
+    let random = vec3f(vec3u(hash & 1023u, (hash >> 10u) & 1023u, hash >> 22u)) / 1024.0;
+    let position = (vec3f(cell) + (vec3f(vec3u(n & 1u, (n >> 1u) & 1u, n >> 2u)) + random) * 0.5) * params.dx;
+
+    let corner = vec3u(position * params.invDx + 0.5);
+    if (solidDistance[cell_index(corner)] < 0.1 * params.dx) {
+      continue;
+    }
+
+    let top = atomicSub(&freeSlots.count, 1) - 1;
+    if (top < reserve) {
+      atomicAdd(&freeSlots.count, 1);
+      return;
+    }
+
+    let slot = freeSlots.slots[top];
+    particles[slot] = Particle(position, select(hash, (hash & ~HEAVY) | select(0u, HEAVY, heavy), ADAPTIVE));
+    motions[slot] = Motion(wave_velocity(position), 0.0, vec2f(0), vec2f(0), 0.0, 0.0, vec2f(0));
+  }
+}
+
+@compute @workgroup_size(4, 4, 8)
+fn main(@builtin(global_invocation_id) cell: vec3u) {
+  if (any(cell >= params.gridSize - 1u) || any(cell < vec3u(1))) {
+    return;
+  }
+
+  let index = cell_index(cell);
+  let center = (vec2f(cell.xy) + 0.5) * params.dx;
+  let top = f32(cell.z + 1u) * params.dx;
+  if (exit_band(center) < 0.55 || wave_band(center) >= 0.55 || top > SEA_LEVEL + 0.25 || openFractions[index].w < 0.5) {
+    return;
+  }
+  if (atomicLoad(&freeSlots.count) < i32(params.maxParticles / 16u)) {
+    return;
+  }
+
+  if (ADAPTIVE && fillLevels[index] >= 0.985 && top < wave_height(center) - 4.0 * params.dx) {
+    if (cellCounts[index] == 0u) {
+      spawn(cell, index, HEAVY_WEIGHT, true);
+    }
+    return;
+  }
+  let count = particle_count(cellCounts[index]);
+  if (f32(count) >= 5.0 + params.calm || top > wave_height(center) + 0.5 * params.dx) {
+    return;
+  }
+  spawn(cell, index, 8u - count, false);
+}
+)wgsl";
+
+bool CompileJoinedWithTail(IntertidalGpu& gpu, IntertidalKernelSet& out, const std::string& name,
+                           const std::vector<std::string_view>& shaders, const char* tail,
+                           const ShaderConstantList& constants, std::string* outError)
+{
+    std::vector<std::string_view> full{"common", "records", "grid"};
+    full.insert(full.end(), shaders.begin(), shaders.end());
+    std::string code;
+    if (!gpu.Shaders().Join(full, code, outError))
+        return false;
+    code.push_back('\n');
+    code.append(kOpenBasinExitBandWgsl);
+    code.push_back('\n');
+    code.append(tail);
+    auto kernel = gpu.CompileComputeFromSource(name, code, "main", constants, outError);
+    if (!kernel)
+        return false;
+    out.Kernels[name] = std::move(kernel);
+    return true;
+}
+
 constexpr std::size_t kParamStepIndexWord = 11u;
 constexpr std::size_t kParamFoamMapCellWord = 14u;
 constexpr std::size_t kParamTimeWord = 19u;
@@ -111,7 +452,24 @@ bool IntertidalSim::CompileCore(IntertidalGpu& gpu, IntertidalKernelSet& outKern
            CompileOne(gpu, outKernels, "resolve", {"block", "resolve"}, "main", {}, outError) &&
            CompileOne(gpu, outKernels, "smoothSurface", {"block", "surfblur"}, "blur", {}, outError) &&
            CompileOne(gpu, outKernels, "packSurface", {"block", "surfblur"}, "blur_and_pack", {}, outError) &&
-           CompileOne(gpu, outKernels, "occupancy", {"occupancy"}, "main", {}, outError);
+           CompileOne(gpu, outKernels, "occupancy", {"occupancy"}, "main", {}, outError) &&
+           [&]() {
+               auto kp = gpu.CompileComputeFromSource("shiftParticles", kShiftParticlesWgsl, "main", {}, outError);
+               auto kw = gpu.CompileComputeFromSource("shiftWhitewater", kShiftWhitewaterWgsl, "main", {}, outError);
+               auto km = gpu.CompileComputeFromSource("shiftMist", kShiftMistWgsl, "main", {}, outError);
+               auto kd = gpu.CompileComputeFromSource("shiftDrops", kShiftDropsWgsl, "main", {}, outError);
+               if (!kp || !kw || !km || !kd)
+                   return false;
+               outKernels.Kernels["shiftParticles"] = std::move(kp);
+               outKernels.Kernels["shiftWhitewater"] = std::move(kw);
+               outKernels.Kernels["shiftMist"] = std::move(km);
+               outKernels.Kernels["shiftDrops"] = std::move(kd);
+               return true;
+           }() &&
+           CompileJoinedWithTail(gpu, outKernels, "openBasinGrid", {"tile", "waves"},
+                                 kOpenBasinGridTailWgsl, {}, outError) &&
+           CompileJoinedWithTail(gpu, outKernels, "openBasinParticles", {"waves"},
+                                 kOpenBasinParticlesTailWgsl, {}, outError);
 }
 
 bool IntertidalSim::CompileSolver(IntertidalGpu& gpu, IntertidalSolver solver,
@@ -161,7 +519,9 @@ bool IntertidalSim::CompileSolver(IntertidalGpu& gpu, IntertidalSolver solver,
                           outError) &&
                CompileOne(gpu, outKernels, "gridToParticles", {"waves", "solid", "gather", "g2p"}, "main", {},
                           outError) &&
-               CompileOne(gpu, outKernels, "splat", {"splat"}, "main", {}, outError);
+               CompileOne(gpu, outKernels, "splat", {"splat"}, "main", {}, outError) &&
+               CompileJoinedWithTail(gpu, outKernels, "openBasinTopUp", {"waves"},
+                                     kOpenBasinTopUpTailWgsl, {{"ADAPTIVE", adaptive}}, outError);
     }
 
     return CompileOne(gpu, outKernels, "sphFillBasin", {"waves", "seed"}, "main",
@@ -270,6 +630,7 @@ IntertidalSim::IntertidalSim(IntertidalGpu& gpu,
     , m_QualitySpec(qualitySpec)
     , m_Solver(solver)
     , m_Settings(settings)
+    , m_OpenBasin(openBasin)
 {
     const float dx = m_QualitySpec.Dx;
     for (std::size_t i = 0; i < 3; ++i)
@@ -318,6 +679,7 @@ IntertidalSim::IntertidalSim(IntertidalGpu& gpu,
     GpuBuffer params = m_Gpu.CreateUniformBuffer("params", kParamsBytes);
     m_Resources["params"] = GpuResourceBinding::FromBuffer(params);
     m_Buffers.emplace("params", std::move(params));
+    m_ShiftUniform = m_Gpu.CreateUniformBuffer("shiftCfg", 32u);
 
     CreateBuffer("particles", static_cast<std::uint64_t>(m_MaxParticles) * kParticleBytes);
     CreateBuffer("motions", static_cast<std::uint64_t>(m_MaxParticles) * kMotionBytes);
@@ -527,7 +889,7 @@ void IntertidalSim::UploadParams()
     auto* u32 = reinterpret_cast<std::uint32_t*>(m_ParamBytes.data());
 
     WriteWaves(f32, m_Time, m_Settings.MotionWaves * WaveGainForSolver(m_Solver),
-               m_Settings.EmissionAmount);
+               m_Settings.EmissionAmount, m_WaveOriginOffsetX, m_WaveOriginOffsetY);
     const auto motion = BuildMotionBlock(m_Settings);
     std::copy(motion.begin(), motion.end(), f32 + kParamSettingsWord);
     f32[kParamFoamLifeWord] *= FoamLifeForSolver(m_Solver);
@@ -592,6 +954,58 @@ void IntertidalSim::Reset()
     wgpuComputePassEncoderEnd(pass);
     wgpuComputePassEncoderRelease(pass);
     m_Gpu.Submit(enc);
+}
+
+void IntertidalSim::ShiftParticles(float dxI, float dyI)
+{
+    if (std::abs(dxI) < 1e-6f && std::abs(dyI) < 1e-6f)
+        return;
+
+    UploadParams();
+    const std::array<float, 8> cfg{
+        dxI, dyI, kDomainSizeMeters[0], kDomainSizeMeters[1],
+        m_QualitySpec.Dx,
+        static_cast<float>(m_MaxParticles),
+        static_cast<float>(m_MaxWhitewater),
+        static_cast<float>(kMaxMist),
+    };
+    m_Gpu.WriteBuffer(m_ShiftUniform, 0u, cfg.data(), sizeof(cfg));
+
+    WGPUCommandEncoder enc = m_Gpu.CreateCommandEncoder("IntertidalShiftParticles");
+    WGPUComputePassDescriptor pd = WGPU_COMPUTE_PASS_DESCRIPTOR_INIT;
+    WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(enc, &pd);
+
+    GpuResourceMap shiftRes = m_Resources;
+    shiftRes["shiftCfg"] = GpuResourceBinding::FromBuffer(m_ShiftUniform);
+
+    if (GpuKernel* k = FindKernel("shiftParticles"))
+        m_Gpu.Run(pass, *k, shiftRes, LinearDispatchItems(m_MaxParticles));
+    if (GpuKernel* k = FindKernel("shiftWhitewater"))
+        m_Gpu.Run(pass, *k, shiftRes, LinearDispatchItems(m_MaxWhitewater));
+    if (GpuKernel* k = FindKernel("shiftMist"))
+        m_Gpu.Run(pass, *k, shiftRes, LinearDispatchItems(kMaxMist));
+
+    const std::array<float, 8> dropCfg{
+        dxI, dyI, kDomainSizeMeters[0], kDomainSizeMeters[1],
+        m_QualitySpec.Dx,
+        static_cast<float>(m_MaxParticles),
+        static_cast<float>(m_MaxWhitewater),
+        static_cast<float>(kMaxDrops),
+    };
+    wgpuComputePassEncoderEnd(pass);
+    wgpuComputePassEncoderRelease(pass);
+
+    m_Gpu.Submit(enc);
+
+    // Run drops shift with kMaxDrops count so all drop slots update cleanly.
+    m_Gpu.WriteBuffer(m_ShiftUniform, 0u, dropCfg.data(), sizeof(dropCfg));
+    WGPUCommandEncoder encDrops = m_Gpu.CreateCommandEncoder("IntertidalShiftDrops");
+    WGPUComputePassEncoder passDrops = wgpuCommandEncoderBeginComputePass(encDrops, &pd);
+    if (GpuKernel* k = FindKernel("shiftDrops"))
+        m_Gpu.Run(passDrops, *k, shiftRes, LinearDispatchItems(static_cast<std::uint32_t>(kMaxDrops)));
+    wgpuComputePassEncoderEnd(passDrops);
+    wgpuComputePassEncoderRelease(passDrops);
+    m_Gpu.Submit(encDrops);
 }
 
 void IntertidalSim::WipeGrid(WGPUCommandEncoder encoder)
@@ -687,6 +1101,8 @@ void IntertidalSim::StepGrid(WGPUComputePassEncoder pass)
     m_Gpu.RunIndirect(pass, *FindKernel("fillLevels"), m_Resources, m_Buffers.at("tileArgs"));
     m_Gpu.Run(pass, *FindKernel("waterLevel"), m_Resources, {60u, 1u, 1u});
     m_Gpu.RunIndirect(pass, *FindKernel("gridForces"), m_Resources, m_Buffers.at("tileArgs"));
+    if (m_OpenBasin)
+        m_Gpu.RunIndirect(pass, *FindKernel("openBasinGrid"), m_Resources, m_Buffers.at("tileArgs"));
 
     m_Gpu.RunIndirect(pass, *FindKernel("pressureRows"), m_Resources, m_Buffers.at("tileArgs"));
     m_Gpu.Run(pass, *FindKernel("sweepArgs"), m_Resources, {1u, 1u, 1u});
@@ -697,9 +1113,13 @@ void IntertidalSim::StepGrid(WGPUComputePassEncoder pass)
     m_Gpu.RunIndirect(pass, *FindKernel("applyPressure"), m_Resources, m_Buffers.at("tileArgs"));
 
     m_Gpu.Run(pass, *FindKernel("gridToParticles"), m_Resources, allParticles);
+    if (m_OpenBasin)
+        m_Gpu.Run(pass, *FindKernel("openBasinParticles"), m_Resources, allParticles);
     if (m_Solver == IntertidalSolver::Adaptive)
         m_Gpu.Run(pass, *FindKernel("split"), m_Resources, allParticles);
     m_Gpu.Run(pass, *FindKernel("topUp"), m_Resources, m_GridSize);
+    if (m_OpenBasin)
+        m_Gpu.Run(pass, *FindKernel("openBasinTopUp"), m_Resources, m_GridSize);
 }
 
 void IntertidalSim::StepSph(WGPUCommandEncoder encoder)
@@ -748,6 +1168,8 @@ void IntertidalSim::StepSph(WGPUCommandEncoder encoder)
     m_Gpu.Run(pass, *FindKernel("waterLevel"), m_Resources, {60u, 1u, 1u});
     m_Gpu.RunIndirect(pass, *FindKernel("sphGrid"), m_Resources, m_Buffers.at("tileArgs"));
     m_Gpu.Run(pass, *FindKernel("sphFinish"), m_Resources, allParticles);
+    if (m_OpenBasin)
+        m_Gpu.Run(pass, *FindKernel("openBasinParticles"), m_Resources, allParticles);
     m_Gpu.Run(pass, *FindKernel("sphTopUp"), m_Resources, m_GridSize);
     wgpuComputePassEncoderEnd(pass);
     wgpuComputePassEncoderRelease(pass);
@@ -874,6 +1296,30 @@ void IntertidalSim::BuildSurface(WGPUCommandEncoder encoder)
     wgpuCommandEncoderCopyBufferToTexture(encoder, &src, &dst, &copySize);
 }
 
+bool IntertidalSim::ReadDiagnostics(float& outWaterLevel, float& outLift, std::int32_t& outFreeSlots,
+                                    std::uint32_t& outMaxParticles) const
+{
+    outWaterLevel = 0.0f;
+    outLift = 0.0f;
+    outFreeSlots = 0;
+    outMaxParticles = m_MaxParticles;
+    auto wlIt = m_Buffers.find("waterLevel");
+    auto fsIt = m_Buffers.find("freeSlots");
+    if (wlIt == m_Buffers.end() || fsIt == m_Buffers.end())
+        return false;
+    std::vector<std::uint8_t> wlBytes;
+    std::vector<std::uint8_t> fsBytes;
+    if (!m_Gpu.ReadbackBufferBytes(wlIt->second, 0u, 8u, wlBytes) ||
+        !m_Gpu.ReadbackBufferBytes(fsIt->second, 0u, 4u, fsBytes))
+    {
+        return false;
+    }
+    std::memcpy(&outLift, wlBytes.data(), 4u);
+    std::memcpy(&outWaterLevel, wlBytes.data() + 4u, 4u);
+    std::memcpy(&outFreeSlots, fsBytes.data(), 4u);
+    return true;
+}
+
 void IntertidalSim::ForgetAllBindGroups()
 {
     auto forgetSet = [&](const IntertidalKernelSet* set) {
@@ -902,6 +1348,7 @@ void IntertidalSim::Destroy()
         m_Gpu.DestroyBuffer(pair[1]);
     }
     m_HalfSweeps.clear();
+    m_Gpu.DestroyBuffer(m_ShiftUniform);
     m_Resources.clear();
     m_Gpu.DestroyTexture(m_SurfaceTexture);
     m_Gpu.DestroyTexture(m_OccupancyTexture);

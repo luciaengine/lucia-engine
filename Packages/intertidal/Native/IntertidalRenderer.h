@@ -47,10 +47,11 @@ public:
 
     void SetMode(IntertidalMode mode) noexcept { m_IntertidalMode = mode; }
     IntertidalMode Mode() const noexcept { return m_IntertidalMode; }
-    void SetIntersectionLook(float boundaryFeather, bool includeFoamOnObstacles) noexcept
+    void SetIntersectionLook(float boundaryFeather, bool includeFoamOnObstacles, bool roundedFeather = false) noexcept
     {
         m_BoundaryFeather = boundaryFeather;
         m_IncludeFoamOnObstacles = includeFoamOnObstacles;
+        m_RoundedFeather = roundedFeather;
     }
     void SetViewMode(IntertidalViewMode mode) noexcept { m_Mode = mode; }
     IntertidalViewMode ViewMode() const noexcept { return m_Mode; }
@@ -117,6 +118,7 @@ private:
     IntertidalMode m_IntertidalMode = IntertidalMode::SceneIntersection;
     float m_BoundaryFeather = 0.18f;
     bool m_IncludeFoamOnObstacles = true;
+    bool m_RoundedFeather = false;
     IntertidalViewMode m_Mode = IntertidalViewMode::Beauty;
     float m_Split = 0.36f;
     bool m_Drifting = false;
