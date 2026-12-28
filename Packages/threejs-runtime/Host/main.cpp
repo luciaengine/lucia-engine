@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <iostream>
@@ -26,6 +27,7 @@ namespace
 {
 
 using GameEngine::ThreeJsRuntime::ApplyManifestDefaults;
+using GameEngine::ThreeJsRuntime::ConvertRgba8ToBgra8;
 using GameEngine::ThreeJsRuntime::FormatStandaloneHostUsage;
 using GameEngine::ThreeJsRuntime::HostRendererMode;
 using GameEngine::ThreeJsRuntime::HostRendererModeDisplayName;
@@ -86,9 +88,105 @@ uint64_t ResolveGpuBudgetBytes(const GameEngine::Rendering::RenderingDeviceCapab
     return static_cast<uint64_t>(caps.dedicatedVideoMemory);
 }
 
+size_t AlignRowPitch(size_t value, size_t alignment)
+{
+    if (alignment <= 1u)
+        return value;
+    return ((value + alignment - 1u) / alignment) * alignment;
+}
+
+bool IsBgra8SwapchainFormat(GameEngine::Rendering::TextureFormat format)
+{
+    return format == GameEngine::Rendering::TextureFormat::BGRA8_UNORM ||
+           format == GameEngine::Rendering::TextureFormat::BGRA8_SRGB;
+}
+
+struct SwapchainBlitCache
+{
+    GameEngine::Rendering::TextureHandle StagingTexture{};
+    GameEngine::Rendering::TextureFormat StagingFormat = GameEngine::Rendering::TextureFormat::Unknown;
+    GameEngine::Rendering::ResourceState StagingState = GameEngine::Rendering::ResourceState::Undefined;
+    GameEngine::Rendering::BufferHandle ReadbackBuffer{};
+    GameEngine::Rendering::BufferHandle UploadBuffer{};
+    size_t BufferCapacityBytes = 0u;
+    uint32_t Width = 0u;
+    uint32_t Height = 0u;
+    bool WarnedFormatMismatch = false;
+
+    void Release(GameEngine::Rendering::IDevice& device)
+    {
+        if (StagingTexture.IsValid())
+        {
+            device.DestroyTexture(StagingTexture);
+            StagingTexture = {};
+        }
+        if (ReadbackBuffer.IsValid())
+        {
+            device.DestroyBuffer(ReadbackBuffer);
+            ReadbackBuffer = {};
+        }
+        if (UploadBuffer.IsValid())
+        {
+            device.DestroyBuffer(UploadBuffer);
+            UploadBuffer = {};
+        }
+        BufferCapacityBytes = 0u;
+        Width = 0u;
+        Height = 0u;
+        StagingFormat = GameEngine::Rendering::TextureFormat::Unknown;
+        StagingState = GameEngine::Rendering::ResourceState::Undefined;
+    }
+
+    bool EnsureResources(GameEngine::Rendering::IDevice& device,
+                         uint32_t width,
+                         uint32_t height,
+                         GameEngine::Rendering::TextureFormat format,
+                         size_t rowPitchBytes)
+    {
+        const size_t requiredBytes = rowPitchBytes * static_cast<size_t>(height);
+        if (StagingTexture.IsValid() && Width == width && Height == height && StagingFormat == format &&
+            ReadbackBuffer.IsValid() && UploadBuffer.IsValid() && BufferCapacityBytes >= requiredBytes)
+        {
+            return true;
+        }
+
+        if (StagingTexture.IsValid())
+        {
+            device.DestroyTexture(StagingTexture);
+            StagingTexture = {};
+            StagingState = GameEngine::Rendering::ResourceState::Undefined;
+        }
+        GameEngine::Rendering::TextureDesc textureDesc{};
+        textureDesc.width = width;
+        textureDesc.height = height;
+        textureDesc.format = static_cast<uint32_t>(format);
+        textureDesc.usage = static_cast<uint32_t>(GameEngine::Rendering::TextureUsage::TransferSrc |
+                                                  GameEngine::Rendering::TextureUsage::TransferDst);
+        textureDesc.persistent = true;
+        textureDesc.debugName = "ThreeJs.Bgra8SwapchainStage";
+        StagingTexture = device.CreateTexture(textureDesc);
+        StagingFormat = format;
+        Width = width;
+        Height = height;
+
+        if (!ReadbackBuffer.IsValid() || !UploadBuffer.IsValid() || BufferCapacityBytes < requiredBytes)
+        {
+            if (ReadbackBuffer.IsValid())
+                device.DestroyBuffer(ReadbackBuffer);
+            if (UploadBuffer.IsValid())
+                device.DestroyBuffer(UploadBuffer);
+            ReadbackBuffer = device.CreateReadbackBuffer(requiredBytes, "ThreeJs.Bgra8Readback");
+            UploadBuffer = device.CreateUploadBuffer(requiredBytes, "ThreeJs.Bgra8Upload");
+            BufferCapacityBytes = (ReadbackBuffer.IsValid() && UploadBuffer.IsValid()) ? requiredBytes : 0u;
+        }
+
+        return StagingTexture.IsValid() && ReadbackBuffer.IsValid() && UploadBuffer.IsValid();
+    }
+};
+
 bool RecordAndPresentWindowFrame(GameEngine::Rendering::IDevice& device,
                                   ThreeJsSession& session,
-                                  bool& warnedFormatMismatch,
+                                  SwapchainBlitCache& blitCache,
                                   std::string& outError)
 {
     if (!device.BeginFrame())
@@ -113,7 +211,9 @@ bool RecordAndPresentWindowFrame(GameEngine::Rendering::IDevice& device,
     uint32_t swapchainWidth = 0;
     uint32_t swapchainHeight = 0;
     const bool hasSwapchainSize = device.GetSwapchainSize(swapchainWidth, swapchainHeight);
-    const bool formatsMatch = device.GetSwapchainTextureFormat() == GameEngine::Rendering::TextureFormat::RGBA8_UNORM;
+    const GameEngine::Rendering::TextureFormat swapchainFormat = device.GetSwapchainTextureFormat();
+    const bool formatsMatch = swapchainFormat == GameEngine::Rendering::TextureFormat::RGBA8_UNORM;
+    const bool isBgra8 = IsBgra8SwapchainFormat(swapchainFormat);
     const bool sizesMatch = hasSwapchainSize &&
                             swapchainWidth == session.WebGLRenderer().OutputWidth() &&
                             swapchainHeight == session.WebGLRenderer().OutputHeight();
@@ -128,11 +228,98 @@ bool RecordAndPresentWindowFrame(GameEngine::Rendering::IDevice& device,
             backbuffer, GameEngine::Rendering::ResourceState::CopyDest,
             GameEngine::Rendering::ResourceState::Common, 0u, 1u, 0u, 1u));
     }
-    else if (outputTex.IsValid() && backbuffer.IsValid() && !formatsMatch && !warnedFormatMismatch)
+    else if (outputTex.IsValid() && backbuffer.IsValid() && sizesMatch && isBgra8)
     {
-        warnedFormatMismatch = true;
+        const size_t rowAlignment = std::max<size_t>(1u, device.GetCapabilities().textureCopyRowPitchAlignment);
+        const size_t rowPitchBytes = AlignRowPitch(static_cast<size_t>(swapchainWidth) * 4u, rowAlignment);
+        const size_t totalBytes = rowPitchBytes * static_cast<size_t>(swapchainHeight);
+
+        if (blitCache.EnsureResources(device, swapchainWidth, swapchainHeight, swapchainFormat, rowPitchBytes))
+        {
+            commandList->CopyTextureToBuffer(
+                outputTex, blitCache.ReadbackBuffer, swapchainWidth, swapchainHeight, 0u, 0u, 0u, rowPitchBytes);
+            commandList->End();
+            const bool readbackSubmitted = device.QueueSubmit(
+                GameEngine::Rendering::IDevice::QueueType::Graphics, {commandList.get()}, {}, {});
+            if (!readbackSubmitted)
+            {
+                device.Present();
+                outError = "IDevice::QueueSubmit failed for BGRA8 readback.";
+                return false;
+            }
+            if (!device.WaitForSubmittedQueueWork(GameEngine::Rendering::IDevice::QueueType::Graphics))
+                device.WaitForIdle();
+
+            bool converted = false;
+            void* readbackPtr = device.MapBuffer(blitCache.ReadbackBuffer);
+            void* uploadPtr = device.MapBuffer(blitCache.UploadBuffer);
+            if (readbackPtr != nullptr && uploadPtr != nullptr)
+            {
+                converted = ConvertRgba8ToBgra8(
+                    static_cast<const uint8_t*>(readbackPtr),
+                    static_cast<uint8_t*>(uploadPtr),
+                    swapchainWidth,
+                    swapchainHeight,
+                    rowPitchBytes,
+                    rowPitchBytes);
+                if (converted)
+                    device.FlushMappedRange(blitCache.UploadBuffer, 0u, totalBytes);
+            }
+            if (readbackPtr != nullptr)
+                device.UnmapBuffer(blitCache.ReadbackBuffer);
+            if (uploadPtr != nullptr)
+                device.UnmapBuffer(blitCache.UploadBuffer);
+
+            auto presentCmd = device.CreateCommandList(GameEngine::Rendering::IDevice::QueueType::Graphics);
+            if (!presentCmd || !converted)
+            {
+                device.Present();
+                outError = converted ? "Failed to create BGRA8 present command list."
+                                     : "Failed to swizzle RGBA8 output into BGRA8 upload buffer.";
+                return false;
+            }
+
+            presentCmd->Begin();
+            presentCmd->CopyBufferToTextureSubresource(
+                blitCache.UploadBuffer, blitCache.StagingTexture, 0u, 0u, swapchainWidth, swapchainHeight,
+                0u, rowPitchBytes, 1u, totalBytes, 0u, 0u, blitCache.StagingState);
+            presentCmd->Barrier(GameEngine::Rendering::ResourceBarrier::CreateTextureBarrier(
+                blitCache.StagingTexture, GameEngine::Rendering::ResourceState::CopyDest,
+                GameEngine::Rendering::ResourceState::CopySource, 0u, 1u, 0u, 1u));
+            blitCache.StagingState = GameEngine::Rendering::ResourceState::CopySource;
+            presentCmd->Barrier(GameEngine::Rendering::ResourceBarrier::CreateTextureBarrier(
+                backbuffer, GameEngine::Rendering::ResourceState::Undefined,
+                GameEngine::Rendering::ResourceState::CopyDest, 0u, 1u, 0u, 1u));
+            presentCmd->CopyTexture(blitCache.StagingTexture, backbuffer);
+            presentCmd->Barrier(GameEngine::Rendering::ResourceBarrier::CreateTextureBarrier(
+                backbuffer, GameEngine::Rendering::ResourceState::CopyDest,
+                GameEngine::Rendering::ResourceState::Common, 0u, 1u, 0u, 1u));
+            presentCmd->End();
+
+            const bool submitted = device.QueueSubmit(
+                GameEngine::Rendering::IDevice::QueueType::Graphics, {presentCmd.get()}, {}, {});
+            device.Present();
+            if (!submitted)
+            {
+                outError = "IDevice::QueueSubmit failed for BGRA8 present.";
+                return false;
+            }
+            return true;
+        }
+
+        if (!blitCache.WarnedFormatMismatch)
+        {
+            blitCache.WarnedFormatMismatch = true;
+            Logger::Log::Warning(
+                "[ThreeJsStandaloneHost] Failed to allocate BGRA8 swapchain staging resources; frame copy skipped.");
+        }
+    }
+    else if (outputTex.IsValid() && backbuffer.IsValid() && !formatsMatch && !isBgra8 &&
+             !blitCache.WarnedFormatMismatch)
+    {
+        blitCache.WarnedFormatMismatch = true;
         Logger::Log::Warning(
-            "[ThreeJsStandaloneHost] Swapchain format differs from RGBA8_UNORM; direct CopyTexture skipped.");
+            "[ThreeJsStandaloneHost] Unsupported swapchain format; frame copy skipped.");
     }
 
     commandList->End();
@@ -352,6 +539,7 @@ int main(int argc, char** argv)
     sessionConfig.Viewport.Height = static_cast<int32_t>(viewportHeight);
 
     int exitCode = 0;
+    SwapchainBlitCache swapchainBlitCache{};
     if (!session.Start(sessionConfig, world, nullptr, nullptr, error))
     {
         Logger::Log::Error("[ThreeJsStandaloneHost] Failed to start session: {}", error);
@@ -377,7 +565,6 @@ int main(int argc, char** argv)
 
         const uint64_t gpuBudgetBytes = ResolveGpuBudgetBytes(caps);
         uint64_t frameIndex = 0;
-        bool warnedFormatMismatch = false;
         auto previousWall = std::chrono::steady_clock::now();
 
         while (options.MaxFrames == 0u || frameIndex < options.MaxFrames)
@@ -412,7 +599,7 @@ int main(int argc, char** argv)
             }
 
             if (!options.Headless &&
-                !RecordAndPresentWindowFrame(*device, session, warnedFormatMismatch, error))
+                !RecordAndPresentWindowFrame(*device, session, swapchainBlitCache, error))
             {
                 Logger::Log::Error("[ThreeJsStandaloneHost] Present failed: {}", error);
                 exitCode = 1;
@@ -438,6 +625,7 @@ int main(int argc, char** argv)
 
     session.Stop();
     device->WaitForIdle();
+    swapchainBlitCache.Release(*device);
     device->Shutdown();
     device.reset();
 

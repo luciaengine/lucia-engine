@@ -645,27 +645,65 @@ TEST(FilmExporterTests, ReportsValidationAndErrorPathsCleanly)
     EXPECT_TRUE(EncodeUncompressedExrScanline(2u, 2u, wrongSize, FilmPixelType::Half16, true, 24.0, &error).empty());
 
     FfmpegPipeExporter noSink;
-    FilmExportConfig validH264{};
-    validH264.OutputPath = "/tmp/ok.mp4";
-    validH264.Width = 64u;
-    validH264.Height = 64u;
-    validH264.VideoCodec = FilmVideoCodec::H264;
-    EXPECT_FALSE(noSink.Begin(validH264, &error));
+    FilmExportConfig badExecutable{};
+    badExecutable.OutputPath = "/tmp/ok.mp4";
+    badExecutable.Width = 64u;
+    badExecutable.Height = 64u;
+    badExecutable.VideoCodec = FilmVideoCodec::H264;
+    badExecutable.FfmpegExecutable = "lucia_nonexistent_ffmpeg_binary_for_test";
+    EXPECT_FALSE(noSink.Begin(badExecutable, &error));
+    EXPECT_FALSE(error.empty());
 
 #ifdef __APPLE__
     auto macBackend = CreateFilmExporter(FilmOutputFormat::AVAssetWriterMacOS, &error);
     ASSERT_NE(macBackend, nullptr);
     AvAssetWriterTargetConfig target{};
-    FilmExportConfig macMov = validH264;
+    FilmExportConfig macMov = badExecutable;
     macMov.OutputPath = "/tmp/mac_test.mov";
     macMov.VideoCodec = FilmVideoCodec::ProRes4444;
     ASSERT_TRUE(AvAssetWriterExportAdapter::BuildTargetConfig(macMov, target, &error)) << error;
     EXPECT_EQ(target.CodecFourCc, "ap4h");
     EXPECT_EQ(target.OutputFileType, "com.apple.quicktime-movie");
-    EXPECT_FALSE(macBackend->Begin(macMov, &error));
+
+    FilmExportConfig invalidMacProRes = macMov;
+    invalidMacProRes.OutputPath = "/tmp/mac_test.mp4";
+    error.clear();
+    EXPECT_FALSE(macBackend->Begin(invalidMacProRes, &error));
+    EXPECT_FALSE(error.empty());
 #else
     auto macBackend = CreateFilmExporter(FilmOutputFormat::AVAssetWriterMacOS, &error);
     EXPECT_EQ(macBackend, nullptr);
     EXPECT_FALSE(error.empty());
 #endif
 }
+
+#ifdef __APPLE__
+TEST_F(SequencerExportDirFixture, WritesTinyH264QuickTimeWithAvAssetWriter)
+{
+    m_TempDir = MakeTempDirPath("avassetwriter");
+    const std::filesystem::path movPath = m_TempDir / "tiny_h264.mov";
+
+    FilmExportConfig config{};
+    config.OutputPath = movPath;
+    config.Width = 16u;
+    config.Height = 16u;
+    config.FrameRate = 24.0;
+    config.Format = FilmOutputFormat::AVAssetWriterMacOS;
+    config.VideoCodec = FilmVideoCodec::H264;
+    config.OverwriteOutput = true;
+
+    std::string error;
+    auto exporter = CreateFilmExporter(FilmOutputFormat::AVAssetWriterMacOS, &error);
+    ASSERT_NE(exporter, nullptr) << error;
+    ASSERT_TRUE(exporter->Begin(config, &error)) << error;
+
+    const std::vector<ColorLinear> frameA(16u * 16u, ColorLinear(0.8f, 0.2f, 0.1f, 1.0f));
+    const std::vector<ColorLinear> frameB(16u * 16u, ColorLinear(0.1f, 0.6f, 0.9f, 1.0f));
+    ASSERT_TRUE(exporter->WriteFrame(0u, frameA, &error)) << error;
+    ASSERT_TRUE(exporter->WriteFrame(1u, frameB, &error)) << error;
+    ASSERT_TRUE(exporter->Finish(&error)) << error;
+
+    ASSERT_TRUE(std::filesystem::exists(movPath));
+    EXPECT_GT(std::filesystem::file_size(movPath), 0u);
+}
+#endif

@@ -11,6 +11,28 @@ add_library(Sequencer OBJECT
     Source/FilmExporter.cpp
 )
 
+if(APPLE)
+    enable_language(OBJCXX)
+    target_sources(Sequencer PRIVATE Source/FilmExporter_mac.mm)
+    set_source_files_properties(Source/FilmExporter_mac.mm PROPERTIES
+        SKIP_PRECOMPILE_HEADERS ON
+        SKIP_UNITY_BUILD_INCLUSION ON
+        COMPILE_OPTIONS "-fobjc-arc"
+    )
+    set_target_properties(Sequencer PROPERTIES
+        OBJCXX_STANDARD 20
+        OBJCXX_STANDARD_REQUIRED ON
+    )
+    target_link_libraries(Sequencer
+        PUBLIC
+            "-framework AVFoundation"
+            "-framework CoreMedia"
+            "-framework CoreVideo"
+            "-framework Foundation"
+            "-framework VideoToolbox"
+    )
+endif()
+
 target_compile_features(Sequencer PUBLIC cxx_std_20)
 
 target_include_directories(Sequencer

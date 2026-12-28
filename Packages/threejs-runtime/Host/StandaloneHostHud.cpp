@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace GameEngine::ThreeJsRuntime
@@ -131,6 +132,44 @@ std::string StandaloneHostHud::FormatOverlayText() const
     if (!snapshot.GpuName.empty())
         text += " | " + snapshot.GpuName;
     return text;
+}
+
+bool ConvertRgba8ToBgra8(const uint8_t* srcRgba,
+                         uint8_t* dstBgra,
+                         uint32_t width,
+                         uint32_t height,
+                         size_t srcRowPitchBytes,
+                         size_t dstRowPitchBytes)
+{
+    if (srcRgba == nullptr || dstBgra == nullptr || width == 0u || height == 0u)
+        return false;
+    if (static_cast<size_t>(width) > std::numeric_limits<size_t>::max() / 4u)
+        return false;
+
+    const size_t tightRowBytes = static_cast<size_t>(width) * 4u;
+    const size_t srcPitch = srcRowPitchBytes == 0u ? tightRowBytes : srcRowPitchBytes;
+    const size_t dstPitch = dstRowPitchBytes == 0u ? tightRowBytes : dstRowPitchBytes;
+    if (srcPitch < tightRowBytes || dstPitch < tightRowBytes)
+        return false;
+
+    for (uint32_t rowIndex = 0u; rowIndex < height; ++rowIndex)
+    {
+        const uint8_t* srcRow = srcRgba + static_cast<size_t>(rowIndex) * srcPitch;
+        uint8_t* dstRow = dstBgra + static_cast<size_t>(rowIndex) * dstPitch;
+        for (uint32_t colIndex = 0u; colIndex < width; ++colIndex)
+        {
+            const size_t offset = static_cast<size_t>(colIndex) * 4u;
+            const uint8_t r = srcRow[offset + 0u];
+            const uint8_t g = srcRow[offset + 1u];
+            const uint8_t b = srcRow[offset + 2u];
+            const uint8_t a = srcRow[offset + 3u];
+            dstRow[offset + 0u] = b;
+            dstRow[offset + 1u] = g;
+            dstRow[offset + 2u] = r;
+            dstRow[offset + 3u] = a;
+        }
+    }
+    return true;
 }
 
 } // namespace GameEngine::ThreeJsRuntime

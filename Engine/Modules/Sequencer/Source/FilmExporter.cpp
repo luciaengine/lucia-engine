@@ -8,13 +8,34 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
-#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <limits>
 #include <numeric>
 #include <system_error>
 #include <utility>
+
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <cerrno>
+#include <csignal>
+#include <fcntl.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#if defined(__APPLE__)
+#include <crt_externs.h>
+#else
+extern char** environ;
+#endif
+#endif
 
 namespace GameEngine::Sequencer
 {
@@ -89,7 +110,10 @@ std::string FormatFrameRateArg(double frameRate)
     {
         return std::to_string(rational.Numerator);
     }
-    return std::to_string(rational.Numerator) + "/" + std::to_string(rational.Denominator);
+    std::string text = std::to_string(rational.Numerator);
+    text.push_back('/');
+    text += std::to_string(rational.Denominator);
+    return text;
 }
 
 bool ValidateCommonConfig(const FilmExportConfig& config, std::string* outError)
@@ -134,10 +158,13 @@ std::filesystem::path BuildSequenceFramePath(const FilmExportConfig& config,
                                              uint32_t frameIndex,
                                              const char* extension)
 {
-    char indexText[32]{};
-    std::snprintf(indexText, sizeof(indexText), "_%06u", frameIndex);
+    std::string indexText = std::to_string(frameIndex);
+    if (indexText.size() < 6u)
+    {
+        indexText.insert(0u, 6u - indexText.size(), '0');
+    }
     const std::string prefix = config.SequencePrefix.empty() ? "frame" : config.SequencePrefix;
-    return config.OutputPath / (prefix + indexText + extension);
+    return config.OutputPath / (prefix + "_" + indexText + extension);
 }
 
 bool WriteBinaryFile(const std::filesystem::path& filePath,
@@ -672,24 +699,426 @@ bool RawSequenceExporter::Finish(std::string* /*outError*/)
     return true;
 }
 
+struct FfmpegPipeExporter::PipeProcess
+{
+#if defined(_WIN32)
+    HANDLE ChildProcess = nullptr;
+    HANDLE StdinWrite = nullptr;
+
+    static std::wstring Utf8ToWide(const std::string& utf8)
+    {
+        if (utf8.empty())
+        {
+            return {};
+        }
+        const int required = ::MultiByteToWideChar(
+            CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), nullptr, 0);
+        if (required <= 0)
+        {
+            return {};
+        }
+        std::wstring wide(static_cast<std::size_t>(required), L'\0');
+        ::MultiByteToWideChar(
+            CP_UTF8, 0, utf8.data(), static_cast<int>(utf8.size()), wide.data(), required);
+        return wide;
+    }
+
+    static std::wstring QuoteWindowsArg(const std::wstring& arg)
+    {
+        if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring::npos)
+        {
+            return arg;
+        }
+        constexpr wchar_t kBackslash = std::filesystem::path::preferred_separator;
+        std::wstring quoted;
+        quoted.push_back(L'"');
+        std::size_t backslashes = 0u;
+        for (const wchar_t ch : arg)
+        {
+            if (ch == kBackslash)
+            {
+                ++backslashes;
+                continue;
+            }
+            if (ch == L'"')
+            {
+                quoted.append(backslashes * 2u + 1u, kBackslash);
+                quoted.push_back(L'"');
+            }
+            else
+            {
+                quoted.append(backslashes, kBackslash);
+                quoted.push_back(ch);
+            }
+            backslashes = 0u;
+        }
+        quoted.append(backslashes * 2u, kBackslash);
+        quoted.push_back(L'"');
+        return quoted;
+    }
+
+    bool Start(const std::vector<std::string>& args, std::string* outError)
+    {
+        if (args.empty())
+        {
+            SetError(outError, "FFmpeg command argument list is empty");
+            return false;
+        }
+
+        SECURITY_ATTRIBUTES securityAttributes{};
+        securityAttributes.nLength = sizeof(securityAttributes);
+        securityAttributes.bInheritHandle = TRUE;
+
+        HANDLE readPipe = nullptr;
+        HANDLE writePipe = nullptr;
+        if (!::CreatePipe(&readPipe, &writePipe, &securityAttributes, 0u))
+        {
+            SetError(outError, "CreatePipe failed for FFmpeg stdin (Win32 error " +
+                                   std::to_string(::GetLastError()) + ")");
+            return false;
+        }
+        if (!::SetHandleInformation(writePipe, HANDLE_FLAG_INHERIT, 0u))
+        {
+            const DWORD errorCode = ::GetLastError();
+            ::CloseHandle(readPipe);
+            ::CloseHandle(writePipe);
+            SetError(outError, "SetHandleInformation failed for FFmpeg stdin (Win32 error " +
+                                   std::to_string(errorCode) + ")");
+            return false;
+        }
+
+        HANDLE nullOutput = ::CreateFileW(
+            L"NUL", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+            &securityAttributes, OPEN_EXISTING, 0u, nullptr);
+
+        std::wstring commandLine;
+        for (std::size_t index = 0u; index < args.size(); ++index)
+        {
+            if (index > 0u)
+            {
+                commandLine.push_back(L' ');
+            }
+            commandLine += QuoteWindowsArg(Utf8ToWide(args[index]));
+        }
+
+        STARTUPINFOW startupInfo{};
+        startupInfo.cb = sizeof(startupInfo);
+        startupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startupInfo.hStdInput = readPipe;
+        startupInfo.hStdOutput = nullOutput != INVALID_HANDLE_VALUE ? nullOutput : nullptr;
+        startupInfo.hStdError = nullOutput != INVALID_HANDLE_VALUE ? nullOutput : nullptr;
+
+        PROCESS_INFORMATION processInfo{};
+        const BOOL created = ::CreateProcessW(
+            nullptr,
+            commandLine.data(),
+            nullptr,
+            nullptr,
+            TRUE,
+            CREATE_NO_WINDOW,
+            nullptr,
+            nullptr,
+            &startupInfo,
+            &processInfo);
+        const DWORD createError = created ? 0u : ::GetLastError();
+
+        ::CloseHandle(readPipe);
+        if (nullOutput != INVALID_HANDLE_VALUE)
+        {
+            ::CloseHandle(nullOutput);
+        }
+
+        if (!created)
+        {
+            ::CloseHandle(writePipe);
+            SetError(outError, "Failed to launch FFmpeg process (Win32 error " +
+                                   std::to_string(createError) + ")");
+            return false;
+        }
+
+        ::CloseHandle(processInfo.hThread);
+        ChildProcess = processInfo.hProcess;
+        StdinWrite = writePipe;
+        return true;
+    }
+
+    bool WriteAll(std::span<const uint8_t> bytes, std::string* outError)
+    {
+        if (StdinWrite == nullptr)
+        {
+            SetError(outError, "FFmpeg stdin pipe is not open");
+            return false;
+        }
+        std::size_t totalWritten = 0u;
+        while (totalWritten < bytes.size())
+        {
+            const std::size_t remaining = bytes.size() - totalWritten;
+            const DWORD chunkSize = static_cast<DWORD>(
+                std::min<std::size_t>(remaining, static_cast<std::size_t>(std::numeric_limits<DWORD>::max())));
+            DWORD bytesWritten = 0u;
+            if (!::WriteFile(StdinWrite, bytes.data() + totalWritten, chunkSize, &bytesWritten, nullptr) ||
+                bytesWritten == 0u)
+            {
+                SetError(outError, "Failed to write frame data to FFmpeg stdin pipe (Win32 error " +
+                                       std::to_string(::GetLastError()) + ")");
+                return false;
+            }
+            totalWritten += static_cast<std::size_t>(bytesWritten);
+        }
+        return true;
+    }
+
+    bool CloseAndWait(std::string* outError)
+    {
+        if (StdinWrite != nullptr)
+        {
+            ::CloseHandle(StdinWrite);
+            StdinWrite = nullptr;
+        }
+        if (ChildProcess == nullptr)
+        {
+            return true;
+        }
+        const DWORD waitResult = ::WaitForSingleObject(ChildProcess, INFINITE);
+        DWORD exitCode = 1u;
+        const bool gotExitCode = waitResult == WAIT_OBJECT_0 &&
+                                 ::GetExitCodeProcess(ChildProcess, &exitCode) != 0;
+        ::CloseHandle(ChildProcess);
+        ChildProcess = nullptr;
+        if (!gotExitCode)
+        {
+            SetError(outError, "Failed waiting for FFmpeg process completion");
+            return false;
+        }
+        if (exitCode != 0u)
+        {
+            SetError(outError, "FFmpeg exited with code " + std::to_string(exitCode));
+            return false;
+        }
+        return true;
+    }
+
+    void Abort()
+    {
+        if (StdinWrite != nullptr)
+        {
+            ::CloseHandle(StdinWrite);
+            StdinWrite = nullptr;
+        }
+        if (ChildProcess != nullptr)
+        {
+            ::TerminateProcess(ChildProcess, 1u);
+            ::WaitForSingleObject(ChildProcess, INFINITE);
+            ::CloseHandle(ChildProcess);
+            ChildProcess = nullptr;
+        }
+    }
+#else
+    pid_t ChildPid = -1;
+    int StdinWriteFd = -1;
+
+    bool Start(const std::vector<std::string>& args, std::string* outError)
+    {
+        if (args.empty())
+        {
+            SetError(outError, "FFmpeg command argument list is empty");
+            return false;
+        }
+
+        int pipeFds[2]{-1, -1};
+        if (::pipe(pipeFds) != 0)
+        {
+            SetError(outError, std::string("pipe() failed for FFmpeg stdin: ") + std::strerror(errno));
+            return false;
+        }
+        ::fcntl(pipeFds[1], F_SETFD, FD_CLOEXEC);
+#ifdef F_SETNOSIGPIPE
+        ::fcntl(pipeFds[1], F_SETNOSIGPIPE, 1);
+#endif
+
+        posix_spawn_file_actions_t actions{};
+        if (::posix_spawn_file_actions_init(&actions) != 0)
+        {
+            ::close(pipeFds[0]);
+            ::close(pipeFds[1]);
+            SetError(outError, "posix_spawn_file_actions_init failed for FFmpeg pipe");
+            return false;
+        }
+
+        ::posix_spawn_file_actions_adddup2(&actions, pipeFds[0], STDIN_FILENO);
+        ::posix_spawn_file_actions_addclose(&actions, pipeFds[0]);
+        ::posix_spawn_file_actions_addclose(&actions, pipeFds[1]);
+        ::posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, "/dev/null", O_WRONLY, 0);
+        ::posix_spawn_file_actions_addopen(&actions, STDERR_FILENO, "/dev/null", O_WRONLY, 0);
+
+        std::vector<char*> argv;
+        argv.reserve(args.size() + 1u);
+        for (const std::string& arg : args)
+        {
+            argv.push_back(const_cast<char*>(arg.c_str()));
+        }
+        argv.push_back(nullptr);
+
+#if defined(__APPLE__)
+        char** childEnv = *_NSGetEnviron();
+#else
+        char** childEnv = environ;
+#endif
+        pid_t childPid = -1;
+        const int spawnStatus = ::posix_spawnp(&childPid, argv[0], &actions, nullptr, argv.data(), childEnv);
+        ::posix_spawn_file_actions_destroy(&actions);
+        ::close(pipeFds[0]);
+
+        if (spawnStatus != 0)
+        {
+            ::close(pipeFds[1]);
+            SetError(outError, std::string("Failed to spawn FFmpeg process: ") + std::strerror(spawnStatus));
+            return false;
+        }
+
+        ChildPid = childPid;
+        StdinWriteFd = pipeFds[1];
+        return true;
+    }
+
+    bool WriteAll(std::span<const uint8_t> bytes, std::string* outError)
+    {
+        if (StdinWriteFd < 0)
+        {
+            SetError(outError, "FFmpeg stdin pipe is not open");
+            return false;
+        }
+        std::size_t totalWritten = 0u;
+        while (totalWritten < bytes.size())
+        {
+            const ssize_t written = ::write(
+                StdinWriteFd, bytes.data() + totalWritten, bytes.size() - totalWritten);
+            if (written < 0)
+            {
+                if (errno == EINTR)
+                {
+                    continue;
+                }
+                SetError(outError, std::string("Failed to write frame data to FFmpeg stdin pipe: ") +
+                                       std::strerror(errno));
+                return false;
+            }
+            if (written == 0)
+            {
+                SetError(outError, "FFmpeg stdin pipe closed unexpectedly");
+                return false;
+            }
+            totalWritten += static_cast<std::size_t>(written);
+        }
+        return true;
+    }
+
+    bool CloseAndWait(std::string* outError)
+    {
+        if (StdinWriteFd >= 0)
+        {
+            ::close(StdinWriteFd);
+            StdinWriteFd = -1;
+        }
+        if (ChildPid <= 0)
+        {
+            return true;
+        }
+        int status = 0;
+        pid_t waited = -1;
+        do
+        {
+            waited = ::waitpid(ChildPid, &status, 0);
+        } while (waited < 0 && errno == EINTR);
+        const int waitError = waited < 0 ? errno : 0;
+        ChildPid = -1;
+
+        if (waited < 0)
+        {
+            SetError(outError, std::string("waitpid failed for FFmpeg process: ") + std::strerror(waitError));
+            return false;
+        }
+        if (WIFEXITED(status))
+        {
+            const int exitCode = WEXITSTATUS(status);
+            if (exitCode != 0)
+            {
+                SetError(outError, "FFmpeg exited with code " + std::to_string(exitCode));
+                return false;
+            }
+            return true;
+        }
+        if (WIFSIGNALED(status))
+        {
+            SetError(outError, "FFmpeg terminated by signal " + std::to_string(WTERMSIG(status)));
+            return false;
+        }
+        SetError(outError, "FFmpeg exited abnormally");
+        return false;
+    }
+
+    void Abort()
+    {
+        if (StdinWriteFd >= 0)
+        {
+            ::close(StdinWriteFd);
+            StdinWriteFd = -1;
+        }
+        if (ChildPid > 0)
+        {
+            ::kill(ChildPid, SIGTERM);
+            int status = 0;
+            pid_t waited = -1;
+            do
+            {
+                waited = ::waitpid(ChildPid, &status, 0);
+            } while (waited < 0 && errno == EINTR);
+            ChildPid = -1;
+        }
+    }
+#endif
+};
+
+FfmpegPipeExporter::FfmpegPipeExporter() = default;
+
 FfmpegPipeExporter::FfmpegPipeExporter(FilmPipePacketSink packetSink)
     : m_PacketSink(std::move(packetSink))
 {
 }
 
+FfmpegPipeExporter::~FfmpegPipeExporter()
+{
+    if (m_Process)
+    {
+        m_Process->Abort();
+    }
+}
+
 bool FfmpegPipeExporter::Begin(const FilmExportConfig& config, std::string* outError)
 {
+    if (m_Process)
+    {
+        m_Process->Abort();
+        m_Process.reset();
+    }
     m_Active = false;
+
     std::vector<std::string> args;
     if (!BuildFfmpegCommandArgs(config, args, outError))
     {
         return false;
     }
+
     if (!m_PacketSink)
     {
-        SetError(outError, "No FFmpeg pipe sink attached; provide a FilmPipePacketSink or launch using BuildFfmpegCommandArgs");
-        return false;
+        auto process = std::make_unique<PipeProcess>();
+        if (!process->Start(args, outError))
+        {
+            return false;
+        }
+        m_Process = std::move(process);
     }
+
     m_Config = config;
     m_CommandArgs = std::move(args);
     m_PipePixelFormat = SelectFfmpegPipePixelFormat(config);
@@ -716,13 +1145,28 @@ bool FfmpegPipeExporter::WriteFrame(uint32_t /*frameIndex*/,
     {
         return false;
     }
-    return m_PacketSink(m_ScratchBytes, outError);
+    if (m_PacketSink)
+    {
+        return m_PacketSink(m_ScratchBytes, outError);
+    }
+    if (!m_Process)
+    {
+        SetError(outError, "FFmpeg subprocess pipe is not active");
+        return false;
+    }
+    return m_Process->WriteAll(m_ScratchBytes, outError);
 }
 
-bool FfmpegPipeExporter::Finish(std::string* /*outError*/)
+bool FfmpegPipeExporter::Finish(std::string* outError)
 {
     m_Active = false;
-    return true;
+    if (!m_Process)
+    {
+        return true;
+    }
+    const bool ok = m_Process->CloseAndWait(outError);
+    m_Process.reset();
+    return ok;
 }
 
 #ifdef __APPLE__
@@ -773,29 +1217,6 @@ bool AvAssetWriterExportAdapter::BuildTargetConfig(const FilmExportConfig& confi
         outTarget.CodecFourCc = "avc1";
         break;
     }
-    return true;
-}
-
-bool AvAssetWriterExportAdapter::Begin(const FilmExportConfig& config, std::string* outError)
-{
-    if (!BuildTargetConfig(config, m_TargetConfig, outError))
-    {
-        return false;
-    }
-    SetError(outError, "AVAssetWriterExportAdapter Objective-C++ runtime bridge is not linked in the standalone Sequencer module");
-    return false;
-}
-
-bool AvAssetWriterExportAdapter::WriteFrame(uint32_t /*frameIndex*/,
-                                            std::span<const ColorLinear> /*rgbaPixels*/,
-                                            std::string* outError)
-{
-    SetError(outError, "AVAssetWriterExportAdapter is not active");
-    return false;
-}
-
-bool AvAssetWriterExportAdapter::Finish(std::string* /*outError*/)
-{
     return true;
 }
 #endif
