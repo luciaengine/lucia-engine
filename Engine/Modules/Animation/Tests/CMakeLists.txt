@@ -35,6 +35,7 @@ gtest_discover_tests(AnimationCoreTests)
 
 add_executable(AnimationTimelineTests
     AnimationTimelineTests.cpp
+    SequencerCinematicsTests.cpp
     SpriteAnimGraphTests.cpp
 )
 target_compile_features(AnimationTimelineTests PUBLIC cxx_std_20)
