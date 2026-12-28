@@ -28,6 +28,7 @@ add_library(Ocean OBJECT
     Source/OceanTime.cpp
     Source/OceanSeaLevel.cpp
     Source/OceanSettingsAsset.cpp
+    Source/OceanWaveSpectrumPresets.cpp
     Source/OceanPreset/OceanPresetAsset.cpp
     Source/OceanAssetCache.cpp
     Source/OceanPreset/OceanPresetOverrideValidator.cpp

@@ -156,7 +156,7 @@ vec3 SampleDisplacement(vec2 localXZ, vec2 sectorDelta, vec2 patternOffset, floa
     displacement *= atten * waveMask.x;
     displacement.xz *= waveMask.y;
     displacement.y += waveMask.z;
-    if (uDynWavesAvailable != 0u)
+    if (uDynWavesAvailable != 0u && !covered)
     {
         float dynH = SampleCascadeAt(uDynWaves, uDynWavesOriginScale, uDynWavesMeta,
                                      refXZ, vec4(0.0)).x;

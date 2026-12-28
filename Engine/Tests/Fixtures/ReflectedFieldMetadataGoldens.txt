@@ -111,6 +111,17 @@ GameEngine::Components::OceanBuoyancy addable=1 doNotSerialize=0
   WaterLineOffset type=10 offset=12 size=4 category=0 flags=0 range=-5..5
   LinearDrag type=10 offset=16 size=4 category=0 flags=0 range=0..10
   AngularDrag type=10 offset=20 size=4 category=0 flags=0 range=0..10
+  Mode type=8 offset=24 size=4 category=0 flags=0 enum=FourCornerProbes:0,CustomProbes:1,AlignNormal:2, tooltip=How buoyancy samples and aligns the body: FourCornerProbes uses four symmetric hull corners, CustomProbes uses ProbeOffsetX/Y/Z and ProbeWeight, and AlignNormal floats a single point and aligns up to the wave normal.
+  UseAnisotropicDrag type=1 offset=28 size=1 category=0 flags=0 tooltip=Enable per-axis hydrodynamic drag in the body's local frame (Right, Up, Forward) instead of isotropic LinearDrag.
+  DragInWaterRight type=10 offset=32 size=4 category=0 flags=0 range=0..20 tooltip=Lateral (local X) hydrodynamic drag when UseAnisotropicDrag is enabled.
+  DragInWaterUp type=10 offset=36 size=4 category=0 flags=0 range=0..20 tooltip=Vertical (local Y) hydrodynamic drag when UseAnisotropicDrag is enabled.
+  DragInWaterForward type=10 offset=40 size=4 category=0 flags=0 range=0..20 tooltip=Longitudinal (local Z) hydrodynamic drag when UseAnisotropicDrag is enabled.
+  NormalAlignStrength type=10 offset=44 size=4 category=0 flags=0 range=0..50 tooltip=Righting torque strength aligning the body's up axis to the sampled wave normal in AlignNormal mode.
+  ProbeCount type=8 offset=48 size=4 category=0 flags=0 range=0..8 tooltip=Number of active custom hull probes in CustomProbes mode (1..8). Zero falls back to FourCornerProbes.
+  ProbeOffsetX type=10 offset=52 size=32 category=0 flags=0 range=-50..50 tooltip=Local-space X offsets (meters) of custom hull probes.
+  ProbeOffsetY type=10 offset=84 size=32 category=0 flags=0 range=-50..50 tooltip=Local-space Y offsets (meters) of custom hull probes.
+  ProbeOffsetZ type=10 offset=116 size=32 category=0 flags=0 range=-50..50 tooltip=Local-space Z offsets (meters) of custom hull probes.
+  ProbeWeight type=10 offset=148 size=32 category=0 flags=0 range=0..10 tooltip=Positive relative lift weights for custom hull probes (normalized across active probes).
 GameEngine::Components::OceanClipSource addable=1 doNotSerialize=0
   ExtentX type=10 offset=0 size=4 category=0 flags=0 range=0..500
   ExtentZ type=10 offset=4 size=4 category=0 flags=0 range=0..500

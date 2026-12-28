@@ -33,6 +33,13 @@ namespace GameEngine.Scripting
         Timeline = 4,
     }
 
+    public enum OceanBuoyancyMode : uint
+    {
+        FourCornerProbes = 0,
+        CustomProbes = 1,
+        AlignNormal = 2,
+    }
+
     public enum OceanInputBlend : uint
     {
         Replace = 0,
@@ -1400,7 +1407,7 @@ namespace GameEngine.Scripting
         public float Roundness;
     }
 
-    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    [StructLayout(LayoutKind.Explicit, Size = 180)]
     [BuiltInComponent("GameEngine::Components::OceanBuoyancy")]
     public partial struct OceanBuoyancy : IComponent
     {
@@ -1429,6 +1436,70 @@ namespace GameEngine.Scripting
 
         [FieldOffset(20)]
         public float AngularDrag;
+
+        [FieldOffset(24)]
+        private OceanBuoyancyMode m_Mode;
+        public OceanBuoyancyMode Mode
+        {
+            readonly get => m_Mode;
+            set => m_Mode = (uint)value <= 2u
+                ? value
+                : throw new ArgumentOutOfRangeException(nameof(value), value, "OceanBuoyancy.Mode is FourCornerProbes, CustomProbes or AlignNormal.");
+        }
+
+        [FieldOffset(28)]
+        public bool UseAnisotropicDrag;
+
+        [FieldOffset(32)]
+        public float DragInWaterRight;
+
+        [FieldOffset(36)]
+        public float DragInWaterUp;
+
+        [FieldOffset(40)]
+        public float DragInWaterForward;
+
+        [FieldOffset(44)]
+        public float NormalAlignStrength;
+
+        [FieldOffset(48)]
+        public uint ProbeCount;
+
+        [InlineArray(8)]
+        public struct ProbeOffsetXArray
+        {
+            private float m_Element;
+        }
+
+        [FieldOffset(52)]
+        public ProbeOffsetXArray ProbeOffsetX;
+
+        [InlineArray(8)]
+        public struct ProbeOffsetYArray
+        {
+            private float m_Element;
+        }
+
+        [FieldOffset(84)]
+        public ProbeOffsetYArray ProbeOffsetY;
+
+        [InlineArray(8)]
+        public struct ProbeOffsetZArray
+        {
+            private float m_Element;
+        }
+
+        [FieldOffset(116)]
+        public ProbeOffsetZArray ProbeOffsetZ;
+
+        [InlineArray(8)]
+        public struct ProbeWeightArray
+        {
+            private float m_Element;
+        }
+
+        [FieldOffset(148)]
+        public ProbeWeightArray ProbeWeight;
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 40)]
