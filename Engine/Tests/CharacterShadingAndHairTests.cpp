@@ -67,7 +67,7 @@ float EyeGgxDistribution(float nDotH, float roughness)
     const float a2 = a * a;
     const float nh = EyeClamp01(nDotH);
     const float d = (nh * nh) * (a2 - 1.0f) + 1.0f;
-    return a2 / std::max(3.14159265f * d * d, 1.0e-6f);
+    return a2 / std::max(3.14159265f * d * d, 1.0e-16f);
 }
 
 Vector2 EyeRefractedIrisUv(

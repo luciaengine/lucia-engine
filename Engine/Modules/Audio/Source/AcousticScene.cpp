@@ -717,6 +717,13 @@ bool AcousticScene::FindDiffractionEdge(const Mathematics::Vector3& listener,
             if (TraceClosestHit(candidate, legB * (1.0f / distB), distB, t, tri))
                 return false;
         }
+        // Probe directly across the candidate along `dir` so a point lying exactly on a
+        // zero-thickness wall plane is not misclassified as clear due to endpoint epsilon.
+        const Mathematics::Vector3 probeStart = candidate - dir * 0.05f;
+        float32 probeT = 0.0f;
+        uint32 probeTri = 0u;
+        if (TraceClosestHit(probeStart, dir, 0.10f, probeT, probeTri))
+            return false;
         return true;
     };
 

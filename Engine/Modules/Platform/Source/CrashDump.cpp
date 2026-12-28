@@ -421,6 +421,10 @@ void PosixSignalHandler(int signalNumber, siginfo_t* sigInfo, void* rawContext) 
     defaultAction.sa_handler = SIG_DFL;
     sigemptyset(&defaultAction.sa_mask);
     ::sigaction(signalNumber, &defaultAction, nullptr);
+    sigset_t unblock{};
+    sigemptyset(&unblock);
+    sigaddset(&unblock, signalNumber);
+    ::sigprocmask(SIG_UNBLOCK, &unblock, nullptr);
     ::raise(signalNumber);
     ::_exit(128 + signalNumber);
 }

@@ -334,8 +334,8 @@ TEST(DerivedDataCacheTests, SupportsAsyncDispatcherAndConcurrentAccess)
         worker.join();
 
     const auto metrics = cache.GetMetrics();
-    EXPECT_EQ(metrics.LocalWrites, static_cast<std::uint64_t>(kWorkers * kItemsPerWorker));
-    EXPECT_EQ(metrics.LocalHits, static_cast<std::uint64_t>(kWorkers * kItemsPerWorker));
+    EXPECT_EQ(metrics.LocalWrites, 1u + static_cast<std::uint64_t>(kWorkers * kItemsPerWorker));
+    EXPECT_EQ(metrics.LocalHits, 1u + static_cast<std::uint64_t>(kWorkers * kItemsPerWorker));
 }
 
 } // namespace

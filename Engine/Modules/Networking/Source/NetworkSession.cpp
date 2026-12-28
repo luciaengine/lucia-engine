@@ -1638,8 +1638,6 @@ void NetworkSession::BroadcastHostSnapshots()
 
         for (const ReplicationCandidate& candidate : m_QueryScratch.Candidates)
         {
-            if (!candidate.DueForUpdate)
-                continue;
             const ReplicatedEntityRecord* entity = m_Entities.Find(candidate.NetId);
             if (!entity)
                 continue;
@@ -1648,6 +1646,8 @@ void NetworkSession::BroadcastHostSnapshots()
 
             const auto* previous = peer.SentEntities.Find(candidate.NetId);
             const uint8 changed = ComputeEntityDirtyMask(*entity, previous ? &previous->Value : nullptr);
+            if (!candidate.DueForUpdate && (m_Config.EnableReplicationTiers || changed == 0u))
+                continue;
             uint8 mask = changed;
             // Each snapshot must cover changes since the ACK, including a return to the ACKed value.
             if (previous)

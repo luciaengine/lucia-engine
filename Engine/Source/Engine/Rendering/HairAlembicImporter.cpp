@@ -285,10 +285,18 @@ bool ValidateAndBuildGroom(
     if (!raw.HasCounts || !raw.HasPositions)
         return Fail(out, "Alembic curve group missing required nVertices or P properties");
 
-    const std::span<const uint8_t> countsBytes = StripOptionalDigestPrefix(raw.CountsPayload, 4u);
     const std::span<const uint8_t> posBytes = StripOptionalDigestPrefix(raw.PositionsPayload, 12u);
+    const bool hasDigestPrefix = posBytes.size() != raw.PositionsPayload.size();
+    const std::span<const uint8_t> countsBytes =
+        (hasDigestPrefix && raw.CountsPayload.size() >= kAlembicDigestKeySize)
+            ? raw.CountsPayload.subspan(kAlembicDigestKeySize)
+            : StripOptionalDigestPrefix(raw.CountsPayload, 4u);
     const std::span<const uint8_t> widthBytes =
-        raw.HasWidths ? StripOptionalDigestPrefix(raw.WidthsPayload, 4u) : std::span<const uint8_t>{};
+        raw.HasWidths
+            ? ((hasDigestPrefix && raw.WidthsPayload.size() >= kAlembicDigestKeySize)
+                   ? raw.WidthsPayload.subspan(kAlembicDigestKeySize)
+                   : StripOptionalDigestPrefix(raw.WidthsPayload, 4u))
+            : std::span<const uint8_t>{};
 
     if (countsBytes.empty() || (countsBytes.size() % 4u) != 0u)
         return Fail(out, "Alembic nVertices property has invalid byte size");

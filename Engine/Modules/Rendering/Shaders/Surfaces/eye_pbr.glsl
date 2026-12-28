@@ -59,7 +59,7 @@ float GE_EyeGgxDistribution(float nDotH, float roughness)
     float a2 = a * a;
     float nh = GE_EyeClamp01(nDotH);
     float d = (nh * nh) * (a2 - 1.0f) + 1.0f;
-    return a2 / max(3.14159265f * d * d, 1.0e-6f);
+    return a2 / max(3.14159265f * d * d, 1.0e-16f);
 }
 
 // Refracts the tangent-space eye view ray through the spherical cornea using Snell's law

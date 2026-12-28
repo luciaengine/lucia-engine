@@ -61,6 +61,7 @@ vec4 ReadAtlas(int atlas, vec2 uv)
 }
 #define texture(atlas, uv) ReadAtlas(atlas, uv)
 #define textureLod(atlas, uv, lod) ReadAtlas(atlas, uv)
+#define textureGrad(atlas, uv, dx, dy) ReadAtlas(atlas, uv)
 #define textureSize(atlas, lod) ivec2(64,64)
 #include "Surfaces/impostor.glsl"
 void main()
