@@ -1,8 +1,12 @@
 #include "VoxelWorldPanel.h"
 
+#include "VoxelWorldComponent.h"
+
 #include "AssetCore/AssetTypes.h"
 #include "Assets/AssetManager.h"
 #include "Components/HierarchyQueries.h"
+#include "Components/Name.h"
+#include "Components/Transform.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "Editor/Registries/EditorSceneCommands.h"
@@ -138,6 +142,53 @@ struct VoxelWorldPanel::SettingsSnapshotState
     }
 };
 
+struct VoxelWorldPanel::SpawnVoxelVolumeCommand final : public Editor::IEditorCommand
+{
+    std::weak_ptr<bool> Alive;
+    VoxelWorldPanel* Panel = nullptr;
+    Components::VoxelWorldVolume InitialVolume{};
+    ECS::EntityHandle Created{};
+
+    const char* GetName() const override { return "Spawn Voxel World Volume"; }
+    std::string GetDescription() const override { return "Spawn Voxel World Volume"; }
+
+    void Do() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        if (!world)
+            return;
+
+        Created = world->CreateEntity();
+        world->AddComponent<Components::Name>(Created, Components::MakeName("Voxel World Volume"));
+        world->AddComponent<Components::Transform>(
+            Created,
+            Components::Transform::FromTRS(
+                Mathematics::WorldPosition{},
+                Mathematics::Quaternion::Identity(),
+                Mathematics::Vector3(1.0f, 1.0f, 1.0f)));
+        Components::VoxelWorldVolume volume = InitialVolume;
+        Components::SanitizeVoxelWorldVolume(volume);
+        world->AddComponent<Components::VoxelWorldVolume>(Created, volume);
+
+        Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+        Editor::EditorSceneCommands::Get().SelectEntity(Created);
+        if (Alive.lock() && Panel)
+            Panel->SetStatus("Spawned Voxel World Volume entity in scene.");
+    }
+
+    void Undo() override
+    {
+        ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+        if (!world || !Created.IsValid() || !world->IsValid(Created))
+            return;
+        world->DestroyEntity(Created);
+        Created = {};
+        Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+        if (Alive.lock() && Panel)
+            Panel->SetStatus("Removed Voxel World Volume entity.");
+    }
+};
+
 struct VoxelWorldPanel::GenerateVoxelCommand final : public Editor::IEditorCommand
 {
     std::weak_ptr<bool> Alive;
@@ -264,6 +315,9 @@ void VoxelWorldPanel::OnLayoutBound()
     MountScrollContent(FindById<ScrollView>("VoxelScroll"_sid).Get(),
                        FindById<UIElement>("VoxelFields"_sid).Get());
 
+    if (auto* spawnVolumeButton = FindById<Button>("VoxelSpawnVolumeButton"_sid).Get())
+        spawnVolumeButton->SetOnClick([this](UIEvent&) { SpawnVoxelVolumeInScene(); });
+
     if (auto* generateButton = FindById<Button>("VoxelGenerateButton"_sid).Get())
         generateButton->SetOnClick([this](UIEvent&) { GenerateInScene(); });
 
@@ -319,6 +373,32 @@ void VoxelWorldPanel::SetStatus(const std::string& message)
 {
     if (auto* statusLabel = FindById<Label>("VoxelSceneStatus"_sid).Get())
         statusLabel->SetText(message);
+}
+
+void VoxelWorldPanel::SpawnVoxelVolumeInScene()
+{
+    m_Settings->Sanitize();
+    m_Overrides.Sanitize();
+
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+    {
+        SetStatus("No active scene world available.");
+        return;
+    }
+
+    auto cmd = std::make_unique<SpawnVoxelVolumeCommand>();
+    cmd->Alive = m_Alive;
+    cmd->Panel = this;
+    cmd->InitialVolume.Seed = m_Settings->BiomeSeed;
+    cmd->InitialVolume.VoxelScale = m_Overrides.VoxelScale;
+    cmd->InitialVolume.GreedyMeshing = (m_Settings->ActiveRemeshMode == RemeshMode::GreedyVoxel);
+    Components::SanitizeVoxelWorldVolume(cmd->InitialVolume);
+
+    if (m_Undo)
+        m_Undo->Execute(std::move(cmd));
+    else
+        cmd->Do();
 }
 
 void VoxelWorldPanel::GenerateInScene()

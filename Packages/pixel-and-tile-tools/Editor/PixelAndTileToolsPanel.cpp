@@ -1,4 +1,5 @@
 #include "PixelAndTileToolsPanel.h"
+#include "PixelToolsExporter.h"
 
 #include "AssetCore/AssetTypes.h"
 #include "Assets/AssetManager.h"
@@ -379,6 +380,9 @@ void PixelAndTileToolsPanel::OnLayoutBound()
     if (auto* exportSpriteBtn = FindById<Button>("PttExportSpriteButton"_sid).Get())
         exportSpriteBtn->SetOnClick([this](UIEvent&) { ExportAndSpawnSprite(); });
 
+    if (auto* exportSpritePngBtn = FindById<Button>("PttExportSpritePngButton"_sid).Get())
+        exportSpritePngBtn->SetOnClick([this](UIEvent&) { ExportSpritePngToAssets(); });
+
     if (auto* clearBtn = FindById<Button>("PttClearButton"_sid).Get())
         clearBtn->SetOnClick([this](UIEvent&) { ClearGenerated(); });
 
@@ -516,6 +520,30 @@ void PixelAndTileToolsPanel::ExportAndSpawnSprite()
         m_Undo->Execute(std::move(cmd));
     else
         cmd->Do();
+}
+
+void PixelAndTileToolsPanel::ExportSpritePngToAssets()
+{
+    const std::filesystem::path assetsRoot = EngineCore::GetInstance().GetAssetManager().GetSourceRoot("assets");
+    if (assetsRoot.empty())
+    {
+        SetStatus("Project assets source root is unavailable.");
+        return;
+    }
+
+    const std::filesystem::path outputPath = assetsRoot / "Sprites" / "pixel_sprite_sheet.png";
+    std::uint32_t outW = 0u;
+    std::uint32_t outH = 0u;
+    std::string error;
+    if (!ExportCanvasSpriteSheetToPng(m_PreviewCanvas, outputPath, 1u, &outW, &outH, &error))
+    {
+        SetStatus("Sprite PNG export failed: " + error);
+        return;
+    }
+
+    Editor::EditorSceneCommands::Get().RegisterImportedAssets({outputPath});
+    SetStatus("Exported " + std::to_string(outW) + "x" + std::to_string(outH) +
+              " sprite PNG to Assets/Sprites/pixel_sprite_sheet.png.");
 }
 
 void PixelAndTileToolsPanel::ClearGenerated()

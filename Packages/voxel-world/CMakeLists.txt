@@ -34,7 +34,10 @@ if(BUILD_TESTING)
         Native/SparseVoxelTree.cpp
         Native/VoxelLighting.cpp
         Native/VoxelRemesh.cpp
-        Native/VoxelWorldSceneBuilder.cpp)
+        Native/VoxelWorldSceneBuilder.cpp
+        Native/VoxelWorldSceneSchema.cpp
+        Native/VoxelWorldMeshBuilder.cpp
+        Native/VoxelWorldExtractionSystem.cpp)
     set_target_properties(VoxelWorldTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

@@ -33,6 +33,8 @@ if(BUILD_TESTING)
     add_executable(SdfAndProcgeoTests
         Tests/SdfAndProcgeoTests.cpp
         ${SDF_AND_PROCGEO_CORE_SOURCES}
+        Native/SdfAndProcgeoMeshBuilder.cpp
+        Native/SdfAndProcgeoExtractionSystem.cpp
         Native/SdfAndProcgeoSceneSchema.cpp)
     set_target_properties(SdfAndProcgeoTests PROPERTIES
         UNITY_BUILD OFF

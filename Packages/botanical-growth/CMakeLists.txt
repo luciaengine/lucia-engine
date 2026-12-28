@@ -26,6 +26,8 @@ if(BUILD_TESTING)
     add_executable(BotanicalGrowthTests
         Tests/BotanicalGrowthTests.cpp
         Native/BotanicalGrowth.cpp
+        Native/BotanicalGrowthMeshBuilder.cpp
+        Native/BotanicalGrowthExtractionSystem.cpp
         Native/BotanicalGrowthSceneSchema.cpp)
     set_target_properties(BotanicalGrowthTests PROPERTIES
         UNITY_BUILD OFF

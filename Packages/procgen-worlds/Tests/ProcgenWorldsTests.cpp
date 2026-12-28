@@ -1,11 +1,20 @@
+#include "ProcgenWorldComponent.h"
+#include "ProcgenWorldExtractionSystem.h"
+#include "ProcgenWorldMeshBuilder.h"
+#include "ProcgenWorldSceneSchema.h"
 #include "ProcgenWorlds.h"
 #include "ProcgenWorldsSceneBuilder.h"
 
+#include "Assets/ModelAsset.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
+#include "Engine/Rendering/ProceduralMeshInstanceService.h"
+#include "Scene/SceneSchemaRegistry.h"
 #include "TestTempDir.h"
 
 #include <gtest/gtest.h>
@@ -429,6 +438,142 @@ TEST(ProcgenWorldsTests, SpawnPlanetInWorldCreatesPlanetAndAppliesOverrides)
     EXPECT_TRUE(sawLandMat);
     EXPECT_TRUE(sawWaterMat);
     EXPECT_EQ(landmarkMatches, report.LandmarksSpawned);
+}
+
+TEST(ProcgenWorldSpawnerTests, SchemaRoundTripPreservesFields)
+{
+    RegisterProcgenWorldSceneSchemas();
+    const auto* schema = Scene::SceneSchemaRegistry::Find("ProcgenWorld");
+    ASSERT_NE(schema, nullptr);
+
+    ECS::World world;
+    const ECS::EntityHandle src = world.CreateEntity();
+    Components::ProcgenWorld original{};
+    original.Mode = static_cast<uint8_t>(WorldSpawnKind::SphericalPlanet);
+    original.SolveSeaLevelForOceanFraction = false;
+    original.CastsShadows = false;
+    original.Seed = 8888u;
+    original.Width = 48u;
+    original.Height = 32u;
+    original.Octaves = 6;
+    original.NoiseFrequency = 3.1f;
+    original.RadialFalloff = 0.65f;
+    original.SeaLevel = 0.52f;
+    original.MoistureFrequency = 3.4f;
+    original.WorldSizeMeters = 180.0f;
+    original.ElevationScaleMeters = 32.0f;
+    original.PlanetSubdivisions = 2;
+    original.PlanetRadiusMeters = 35.0f;
+    original.PlanetReliefMeters = 4.0f;
+    original.PolarIceLatitude = 0.72f;
+    original.TargetOceanFraction = 0.58f;
+    original.Revision = 5u;
+    world.AddComponentImmediate(src, original);
+
+    std::vector<std::string> lines;
+    schema->Serialize(world, src, Scene::SceneWriteContext::WithoutWorld(), lines);
+    ASSERT_FALSE(lines.empty());
+
+    const ECS::EntityHandle dst = world.CreateEntity();
+    Scene::SceneReadContext readCtx{};
+    for (const std::string& line : lines)
+    {
+        const auto dot = line.find('.');
+        const auto eq = line.find(" = ");
+        ASSERT_NE(dot, std::string::npos);
+        ASSERT_NE(eq, std::string::npos);
+        const std::string_view prop(line.data() + dot + 1u, eq - (dot + 1u));
+        const std::string_view val(line.data() + eq + 3u, line.size() - (eq + 3u));
+        std::string err;
+        EXPECT_TRUE(schema->ApplyProperty(world, dst, readCtx, prop, val, &err)) << err;
+    }
+
+    const auto* loaded = world.GetComponent<Components::ProcgenWorld>(dst);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(loaded->Mode, original.Mode);
+    EXPECT_EQ(loaded->SolveSeaLevelForOceanFraction, original.SolveSeaLevelForOceanFraction);
+    EXPECT_EQ(loaded->CastsShadows, original.CastsShadows);
+    EXPECT_EQ(loaded->Seed, original.Seed);
+    EXPECT_EQ(loaded->Width, original.Width);
+    EXPECT_EQ(loaded->Height, original.Height);
+    EXPECT_EQ(loaded->Octaves, original.Octaves);
+    EXPECT_NEAR(loaded->NoiseFrequency, original.NoiseFrequency, 1e-4f);
+    EXPECT_NEAR(loaded->RadialFalloff, original.RadialFalloff, 1e-4f);
+    EXPECT_NEAR(loaded->SeaLevel, original.SeaLevel, 1e-4f);
+    EXPECT_NEAR(loaded->MoistureFrequency, original.MoistureFrequency, 1e-4f);
+    EXPECT_NEAR(loaded->WorldSizeMeters, original.WorldSizeMeters, 1e-4f);
+    EXPECT_NEAR(loaded->ElevationScaleMeters, original.ElevationScaleMeters, 1e-4f);
+    EXPECT_EQ(loaded->PlanetSubdivisions, original.PlanetSubdivisions);
+    EXPECT_NEAR(loaded->PlanetRadiusMeters, original.PlanetRadiusMeters, 1e-4f);
+    EXPECT_NEAR(loaded->PlanetReliefMeters, original.PlanetReliefMeters, 1e-4f);
+    EXPECT_NEAR(loaded->PolarIceLatitude, original.PolarIceLatitude, 1e-4f);
+    EXPECT_NEAR(loaded->TargetOceanFraction, original.TargetOceanFraction, 1e-4f);
+    EXPECT_EQ(loaded->Revision, original.Revision);
+}
+
+TEST(ProcgenWorldSpawnerTests, MeshBuilderProducesValidTerrainAndPlanetGeometry)
+{
+    Components::ProcgenWorld terrainComp{};
+    terrainComp.Mode = static_cast<uint8_t>(WorldSpawnKind::WorldMapTerrain);
+    terrainComp.Width = 24u;
+    terrainComp.Height = 18u;
+    const ProcgenWorldCpuMesh terrain = BuildProcgenWorld(terrainComp);
+    ASSERT_NE(terrain.CpuMesh, nullptr);
+    EXPECT_EQ(terrain.CpuMesh->Vertices.size(), 24u * 18u);
+    EXPECT_EQ(terrain.CpuMesh->Indices.size(), 23u * 17u * 6u);
+    EXPECT_NE(terrain.Revision, 0u);
+    for (const auto idx : terrain.CpuMesh->Indices)
+        EXPECT_LT(idx, terrain.CpuMesh->Vertices.size());
+    for (const auto& v : terrain.CpuMesh->Vertices)
+    {
+        const float nLen = std::sqrt(
+            v.Normal[0] * v.Normal[0] + v.Normal[1] * v.Normal[1] + v.Normal[2] * v.Normal[2]);
+        EXPECT_NEAR(nLen, 1.0f, 1e-3f);
+    }
+
+    Components::ProcgenWorld planetComp{};
+    planetComp.Mode = static_cast<uint8_t>(WorldSpawnKind::SphericalPlanet);
+    planetComp.PlanetSubdivisions = 2;
+    const ProcgenWorldCpuMesh planet = BuildProcgenWorld(planetComp);
+    ASSERT_NE(planet.CpuMesh, nullptr);
+    EXPECT_GT(planet.CpuMesh->Vertices.size(), 100u);
+    EXPECT_GT(planet.CpuMesh->Indices.size(), 300u);
+    EXPECT_EQ(planet.CpuMesh->Indices.size() % 3u, 0u);
+    EXPECT_NE(planet.Revision, terrain.Revision);
+    for (const auto idx : planet.CpuMesh->Indices)
+        EXPECT_LT(idx, planet.CpuMesh->Vertices.size());
+    for (const auto& v : planet.CpuMesh->Vertices)
+    {
+        const float nLen = std::sqrt(
+            v.Normal[0] * v.Normal[0] + v.Normal[1] * v.Normal[1] + v.Normal[2] * v.Normal[2]);
+        EXPECT_NEAR(nLen, 1.0f, 1e-3f);
+    }
+}
+
+TEST(ProcgenWorldSpawnerTests, HeadlessExtractionResolvesExternalMesh)
+{
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    world.AddComponentImmediate(entity, Components::Transform{});
+    Components::ProcgenWorld comp{};
+    comp.Mode = static_cast<uint8_t>(WorldSpawnKind::SphericalPlanet);
+    comp.PlanetSubdivisions = 2;
+    world.AddComponentImmediate(entity, comp);
+
+    ProcgenWorldExtractionSystem system(nullptr);
+    system.Update(world, 1.0f / 60.0f);
+
+    Engine::Renderer::ExternalProceduralMeshInfo info{};
+    const bool found = Engine::Renderer::ProceduralMeshInstanceService::Get().ResolveExternalMesh(
+        kProcgenWorldProviderId, world, entity, info);
+    ASSERT_TRUE(found);
+    ASSERT_NE(info.CpuMesh, nullptr);
+    EXPECT_FALSE(info.CpuMesh->Vertices.empty());
+    EXPECT_FALSE(info.CpuMesh->Indices.empty());
+    EXPECT_EQ(info.GeometryRevision, HashProcgenWorld(comp));
+
+    Engine::Renderer::ProceduralMeshInstanceService::Get().ReleaseEntity(
+        kProcgenWorldProviderId, world.GetWorldId(), entity, nullptr);
 }
 
 } // namespace

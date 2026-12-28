@@ -2,15 +2,24 @@
 #include "VoxelChunk.h"
 #include "VoxelLighting.h"
 #include "VoxelRemesh.h"
+#include "VoxelWorldComponent.h"
+#include "VoxelWorldExtractionSystem.h"
+#include "VoxelWorldMeshBuilder.h"
 #include "VoxelWorldSceneBuilder.h"
+#include "VoxelWorldSceneSchema.h"
 
+#include "Assets/ModelAsset.h"
 #include "Components/Hierarchy.h"
 #include "Components/Rendering/Light.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
+#include "Engine/Rendering/ProceduralMeshInstanceService.h"
+#include "Scene/SceneSchemaRegistry.h"
 #include "TestTempDir.h"
 
 #include <gtest/gtest.h>
@@ -474,6 +483,221 @@ TEST(VoxelWorldTests, SpawnVoxelWorldQefRemeshWritesWatertightObjAndSpawnsEntity
     EXPECT_EQ(report.LightsSpawned, 0);
     EXPECT_TRUE(std::filesystem::exists(temp.Path() / "voxel_remesh.obj"));
     EXPECT_TRUE(std::filesystem::exists(temp.Path() / "voxel_turf.mat"));
+}
+
+TEST(VoxelWorldTests, VoxelWorldVolumeSchemaRoundTrip)
+{
+    RegisterVoxelWorldSceneSchemas();
+    const Scene::ISceneComponentSchema* schema = Scene::SceneSchemaRegistry::Find("VoxelWorldVolume");
+    ASSERT_NE(schema, nullptr);
+    EXPECT_EQ(schema->GetComponentName(), "VoxelWorldVolume");
+    EXPECT_EQ(schema->GetOwnedComponentType(), ECS::GetComponentTypeId<Components::VoxelWorldVolume>());
+
+    ECS::World world;
+    const ECS::EntityHandle src = world.CreateEntity();
+
+    Components::VoxelWorldVolume authored{};
+    authored.Seed = 9001;
+    authored.Width = 48;
+    authored.Height = 32;
+    authored.Depth = 20;
+    authored.VoxelScale = 1.25f;
+    authored.SurfaceThreshold = 0.62f;
+    authored.TerrainPreset = Components::VoxelTerrainPreset::Islands;
+    authored.GreedyMeshing = false;
+    authored.GenerateCollider = true;
+    world.AddComponentImmediate(src, authored);
+
+    EXPECT_TRUE(schema->IsPresent(world, src));
+
+    std::vector<std::string> lines;
+    schema->Serialize(world, src, Scene::SceneWriteContext::WithoutWorld(), lines);
+    ASSERT_EQ(lines.size(), 9u);
+
+    const ECS::EntityHandle dst = world.CreateEntity();
+    std::string error;
+    ASSERT_TRUE(schema->AddDefault(world, dst, &error)) << error;
+    EXPECT_TRUE(schema->IsPresent(world, dst));
+
+    for (const std::string& line : lines)
+    {
+        const std::size_t dotPos = line.find('.');
+        const std::size_t eqPos = line.find(" = ");
+        ASSERT_NE(dotPos, std::string::npos) << line;
+        ASSERT_NE(eqPos, std::string::npos) << line;
+        const std::string_view prop(line.data() + dotPos + 1u, eqPos - (dotPos + 1u));
+        const std::string_view val(line.data() + eqPos + 3u, line.size() - (eqPos + 3u));
+        EXPECT_TRUE(schema->ApplyProperty(world, dst, Scene::SceneReadContext{}, prop, val, &error))
+            << prop << " = " << val << " -> " << error;
+    }
+
+    const auto* restored = world.GetComponent<Components::VoxelWorldVolume>(dst);
+    ASSERT_NE(restored, nullptr);
+    EXPECT_EQ(*restored, authored);
+
+    // Out-of-range dimensions clamp safely on load.
+    EXPECT_TRUE(schema->ApplyProperty(world, dst, Scene::SceneReadContext{}, "width", "999", &error));
+    EXPECT_TRUE(schema->ApplyProperty(world, dst, Scene::SceneReadContext{}, "height", "2", &error));
+    EXPECT_TRUE(schema->ApplyProperty(world, dst, Scene::SceneReadContext{}, "terrainPreset", "caves", &error));
+    restored = world.GetComponent<Components::VoxelWorldVolume>(dst);
+    ASSERT_NE(restored, nullptr);
+    EXPECT_EQ(restored->Width, 64);
+    EXPECT_EQ(restored->Height, 16);
+    EXPECT_EQ(restored->TerrainPreset, Components::VoxelTerrainPreset::Caves);
+
+    EXPECT_TRUE(schema->Remove(world, dst));
+    EXPECT_FALSE(schema->IsPresent(world, dst));
+}
+
+TEST(VoxelWorldTests, VoxelWorldMeshBuilderGreedyProducesValidMesh)
+{
+    Components::VoxelWorldVolume volume{};
+    volume.Seed = 1337;
+    volume.Width = 32;
+    volume.Height = 24;
+    volume.Depth = 32;
+    volume.VoxelScale = 0.5f;
+    volume.SurfaceThreshold = 0.45f;
+    volume.TerrainPreset = Components::VoxelTerrainPreset::Hills;
+    volume.GreedyMeshing = true;
+
+    const VoxelWorldMeshOutput greedy = BuildVoxelWorldMesh(volume);
+    ASSERT_NE(greedy.CpuMesh, nullptr);
+    EXPECT_NE(greedy.Revision, 0u);
+    EXPECT_GT(greedy.CpuMesh->Vertices.size(), 0u);
+    EXPECT_GT(greedy.CpuMesh->Indices.size(), 0u);
+    EXPECT_EQ(greedy.CpuMesh->Indices.size() % 3u, 0u);
+    EXPECT_EQ(greedy.CpuMesh->Color0.size(), greedy.CpuMesh->Vertices.size() * 4u);
+    EXPECT_LT(greedy.CpuMesh->MinBounds[0], greedy.CpuMesh->MaxBounds[0]);
+    EXPECT_LT(greedy.CpuMesh->MinBounds[1], greedy.CpuMesh->MaxBounds[1]);
+    EXPECT_LT(greedy.CpuMesh->MinBounds[2], greedy.CpuMesh->MaxBounds[2]);
+
+    for (const Vertex& v : greedy.CpuMesh->Vertices)
+    {
+        const float nLen = std::sqrt(v.Normal[0] * v.Normal[0] +
+                                     v.Normal[1] * v.Normal[1] +
+                                     v.Normal[2] * v.Normal[2]);
+        EXPECT_NEAR(nLen, 1.0f, 1e-4f);
+        EXPECT_TRUE(std::isfinite(v.TexCoords[0]));
+        EXPECT_TRUE(std::isfinite(v.TexCoords[1]));
+    }
+
+    for (std::size_t i = 0; i + 2 < greedy.CpuMesh->Indices.size(); i += 3)
+    {
+        const std::uint32_t i0 = greedy.CpuMesh->Indices[i + 0];
+        const std::uint32_t i1 = greedy.CpuMesh->Indices[i + 1];
+        const std::uint32_t i2 = greedy.CpuMesh->Indices[i + 2];
+        ASSERT_LT(i0, greedy.CpuMesh->Vertices.size());
+        ASSERT_LT(i1, greedy.CpuMesh->Vertices.size());
+        ASSERT_LT(i2, greedy.CpuMesh->Vertices.size());
+
+        const Vertex& a = greedy.CpuMesh->Vertices[i0];
+        const Vertex& b = greedy.CpuMesh->Vertices[i1];
+        const Vertex& c = greedy.CpuMesh->Vertices[i2];
+        const Mathematics::Vector3 e1(b.Position[0] - a.Position[0],
+                                      b.Position[1] - a.Position[1],
+                                      b.Position[2] - a.Position[2]);
+        const Mathematics::Vector3 e2(c.Position[0] - a.Position[0],
+                                      c.Position[1] - a.Position[1],
+                                      c.Position[2] - a.Position[2]);
+        const Mathematics::Vector3 n(a.Normal[0], a.Normal[1], a.Normal[2]);
+        EXPECT_GT(Mathematics::Vector3::Dot(Mathematics::Vector3::Cross(e1, e2), n), 0.0f);
+    }
+
+    volume.GreedyMeshing = false;
+    const VoxelWorldMeshOutput naive = BuildVoxelWorldMesh(volume);
+    ASSERT_NE(naive.CpuMesh, nullptr);
+    EXPECT_LT(greedy.CpuMesh->Indices.size(), naive.CpuMesh->Indices.size());
+
+    // Every terrain preset produces a non-empty mesh with a distinct revision.
+    const Components::VoxelTerrainPreset presets[] = {
+        Components::VoxelTerrainPreset::Hills,
+        Components::VoxelTerrainPreset::Caves,
+        Components::VoxelTerrainPreset::Terrace,
+        Components::VoxelTerrainPreset::Islands,
+    };
+    std::vector<std::uint64_t> revisions;
+    for (const Components::VoxelTerrainPreset preset : presets)
+    {
+        Components::VoxelWorldVolume p = volume;
+        p.GreedyMeshing = true;
+        p.TerrainPreset = preset;
+        const VoxelWorldMeshOutput out = BuildVoxelWorldMesh(p);
+        ASSERT_NE(out.CpuMesh, nullptr);
+        EXPECT_GT(out.CpuMesh->Indices.size(), 0u);
+        for (std::uint64_t prev : revisions)
+            EXPECT_NE(out.Revision, prev);
+        revisions.push_back(out.Revision);
+    }
+}
+
+TEST(VoxelWorldTests, VoxelWorldExtractionSystemHeadlessAndResolveExternalMesh)
+{
+    Engine::Renderer::RegisterExternalCpuMeshProvider(
+        kVoxelWorldProviderId,
+        [](ECS::World& world,
+           ECS::EntityHandle entity,
+           Engine::Renderer::ExternalProceduralMeshInfo& outInfo) -> bool {
+            return Engine::Renderer::ProceduralMeshInstanceService::Get().ResolveExternalMesh(
+                kVoxelWorldProviderId, world, entity, outInfo);
+        });
+
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+
+    Components::WorldTransform wt{};
+    wt.Position = Mathematics::WorldPosition::FromVector3(Mathematics::Vector3(2.0f, 0.0f, -3.0f));
+    wt.Basis = Mathematics::Matrix3x3::Identity();
+    world.AddComponentImmediate(entity, wt);
+
+    Components::VoxelWorldVolume volume{};
+    volume.Seed = 777;
+    volume.Width = 16;
+    volume.Height = 16;
+    volume.Depth = 16;
+    volume.VoxelScale = 0.5f;
+    volume.TerrainPreset = Components::VoxelTerrainPreset::Hills;
+    volume.GreedyMeshing = true;
+    volume.GenerateCollider = false;
+    world.AddComponentImmediate(entity, volume);
+
+    VoxelWorldExtractionSystem system(nullptr);
+    system.Update(world, 0.016f);
+
+    Engine::Renderer::ExternalProceduralMeshInfo info{};
+    ASSERT_TRUE(Engine::Renderer::ProceduralMeshInstanceService::Get().ResolveExternalMesh(
+        kVoxelWorldProviderId, world, entity, info));
+    ASSERT_NE(info.CpuMesh, nullptr);
+    EXPECT_GT(info.CpuMesh->Indices.size(), 0u);
+    EXPECT_EQ(info.GeometryRevision, ComputeVoxelWorldVolumeRevision(volume));
+    EXPECT_FALSE(info.MeshGuid.IsNull());
+    EXPECT_GT(info.LocalBoundingRadiusMeters, 0.05f);
+
+    Engine::Renderer::ExternalProceduralMeshInfo externalInfo{};
+    ASSERT_TRUE(Engine::Renderer::ResolveExternalCpuMesh(world, entity, externalInfo));
+    EXPECT_EQ(externalInfo.GeometryRevision, info.GeometryRevision);
+
+    // Updating the component triggers a rebuild and updates the cached revision.
+    volume.TerrainPreset = Components::VoxelTerrainPreset::Terrace;
+    volume.Seed = 2026;
+    world.AddComponentImmediate(entity, volume);
+    system.Update(world, 0.016f);
+
+    Engine::Renderer::ExternalProceduralMeshInfo updatedInfo{};
+    ASSERT_TRUE(Engine::Renderer::ProceduralMeshInstanceService::Get().ResolveExternalMesh(
+        kVoxelWorldProviderId, world, entity, updatedInfo));
+    EXPECT_EQ(updatedInfo.GeometryRevision, ComputeVoxelWorldVolumeRevision(volume));
+    EXPECT_NE(updatedInfo.GeometryRevision, info.GeometryRevision);
+
+    // Removing the component prunes the cached CPU mesh entry on the next update.
+    world.RemoveComponentImmediate<Components::VoxelWorldVolume>(entity);
+    system.Update(world, 0.016f);
+    EXPECT_FALSE(Engine::Renderer::ProceduralMeshInstanceService::Get().ResolveExternalMesh(
+        kVoxelWorldProviderId, world, entity, updatedInfo));
+
+    Engine::Renderer::UnregisterExternalCpuMeshProvider(kVoxelWorldProviderId);
+    ReleaseAllVoxelWorldColliders();
+    Engine::Renderer::ProceduralMeshInstanceService::Get().ReleaseProvider(kVoxelWorldProviderId, nullptr);
 }
 
 } // namespace

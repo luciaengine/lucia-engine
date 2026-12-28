@@ -9,7 +9,10 @@ set(PROCGEN_CITIES_CORE_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/IrregularQuadGrid.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/ModularAssembly.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenCitiesPipeline.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenCitiesSceneBuilder.cpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenCitiesSceneBuilder.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenCitySceneSchema.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenCityMeshBuilder.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenCityExtractionSystem.cpp")
 
 if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
     ge_add_engine_package_module(GePkgModule_ProcgenCities

@@ -40,6 +40,7 @@ public:
     const ProcgenSummaryMetrics& GetLastMetrics() const { return m_LastMetrics; }
 
     void GenerateInScene(WorldSpawnKind kind);
+    void SpawnComponentInScene(WorldSpawnKind kind);
     void ClearGenerated();
 
 private:

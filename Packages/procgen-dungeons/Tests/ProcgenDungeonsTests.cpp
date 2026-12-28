@@ -1,15 +1,25 @@
+#include "ProcgenDungeonComponent.h"
+#include "ProcgenDungeonExtractionSystem.h"
+#include "ProcgenDungeonMeshBuilder.h"
+#include "ProcgenDungeonSceneSchema.h"
 #include "ProcgenDungeons.h"
 #include "ProcgenDungeonsSceneBuilder.h"
 
+#include "Assets/ModelAsset.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
+#include "Engine/Rendering/ProceduralMeshInstanceService.h"
+#include "Scene/SceneSchemaRegistry.h"
 #include "TestTempDir.h"
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <vector>
@@ -495,6 +505,124 @@ TEST(ProcgenDungeonsTests, SpawnDungeonInWorldUsesCustomFloorWallAndDoorOverride
     EXPECT_EQ(wallMatches, report.WallTiles);
     EXPECT_EQ(startMatches, 1);
     EXPECT_EQ(endMatches, 1);
+}
+
+TEST(ProcgenDungeonSpawnerTests, SchemaRoundTripPreservesFields)
+{
+    RegisterProcgenDungeonSceneSchemas();
+    const auto* schema = GameEngine::Scene::SceneSchemaRegistry::Find("ProcgenDungeon");
+    ASSERT_NE(schema, nullptr);
+
+    GameEngine::ECS::World world;
+    const GameEngine::ECS::EntityHandle src = world.CreateEntity();
+    GameEngine::Components::ProcgenDungeon original{};
+    original.Mode = static_cast<uint8_t>(DungeonMode::BspRooms);
+    original.MarkDoors = false;
+    original.CastsShadows = false;
+    original.Seed = 4242;
+    original.MapWidth = 36;
+    original.MapHeight = 28;
+    original.TargetRooms = 7;
+    original.LoopEdgeRatio = 0.45f;
+    original.CavernFill = 0.52f;
+    original.CavernIterations = 5;
+    original.TileSize = 4.0f;
+    original.WallHeight = 5.0f;
+    original.FloorThickness = 0.5f;
+    original.Revision = 3u;
+    world.AddComponentImmediate(src, original);
+
+    std::vector<std::string> lines;
+    schema->Serialize(world, src, GameEngine::Scene::SceneWriteContext::WithoutWorld(), lines);
+    ASSERT_FALSE(lines.empty());
+
+    const GameEngine::ECS::EntityHandle dst = world.CreateEntity();
+    GameEngine::Scene::SceneReadContext readCtx{};
+    for (const std::string& line : lines)
+    {
+        const auto dot = line.find('.');
+        const auto eq = line.find(" = ");
+        ASSERT_NE(dot, std::string::npos);
+        ASSERT_NE(eq, std::string::npos);
+        const std::string_view prop(line.data() + dot + 1u, eq - (dot + 1u));
+        const std::string_view val(line.data() + eq + 3u, line.size() - (eq + 3u));
+        std::string err;
+        EXPECT_TRUE(schema->ApplyProperty(world, dst, readCtx, prop, val, &err)) << err;
+    }
+
+    const auto* loaded = world.GetComponent<GameEngine::Components::ProcgenDungeon>(dst);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(loaded->Mode, original.Mode);
+    EXPECT_EQ(loaded->MarkDoors, original.MarkDoors);
+    EXPECT_EQ(loaded->CastsShadows, original.CastsShadows);
+    EXPECT_EQ(loaded->Seed, original.Seed);
+    EXPECT_EQ(loaded->MapWidth, original.MapWidth);
+    EXPECT_EQ(loaded->MapHeight, original.MapHeight);
+    EXPECT_EQ(loaded->TargetRooms, original.TargetRooms);
+    EXPECT_NEAR(loaded->LoopEdgeRatio, original.LoopEdgeRatio, 1e-4f);
+    EXPECT_NEAR(loaded->CavernFill, original.CavernFill, 1e-4f);
+    EXPECT_EQ(loaded->CavernIterations, original.CavernIterations);
+    EXPECT_NEAR(loaded->TileSize, original.TileSize, 1e-4f);
+    EXPECT_NEAR(loaded->WallHeight, original.WallHeight, 1e-4f);
+    EXPECT_NEAR(loaded->FloorThickness, original.FloorThickness, 1e-4f);
+    EXPECT_EQ(loaded->Revision, original.Revision);
+}
+
+TEST(ProcgenDungeonSpawnerTests, MeshBuilderProducesValid3DGeometry)
+{
+    GameEngine::Components::ProcgenDungeon comp{};
+    comp.Seed = 1337;
+    comp.MapWidth = 28;
+    comp.MapHeight = 20;
+    comp.TargetRooms = 6;
+
+    const ProcgenDungeonCpuMesh built = BuildProcgenDungeon(comp);
+    ASSERT_NE(built.CpuMesh, nullptr);
+    EXPECT_GT(built.CpuMesh->Vertices.size(), 24u);
+    EXPECT_GT(built.CpuMesh->Indices.size(), 36u);
+    EXPECT_EQ(built.CpuMesh->Indices.size() % 3u, 0u);
+    EXPECT_NE(built.Revision, 0u);
+    EXPECT_GT(built.LocalBounds.halfExtents.x, 0.5f);
+    EXPECT_GT(built.LocalBounds.halfExtents.y, 0.5f);
+    EXPECT_GT(built.LocalBounds.halfExtents.z, 0.5f);
+
+    for (const auto idx : built.CpuMesh->Indices)
+        EXPECT_LT(idx, built.CpuMesh->Vertices.size());
+
+    for (const auto& v : built.CpuMesh->Vertices)
+    {
+        const float nLen = std::sqrt(
+            v.Normal[0] * v.Normal[0] + v.Normal[1] * v.Normal[1] + v.Normal[2] * v.Normal[2]);
+        EXPECT_NEAR(nLen, 1.0f, 1e-3f);
+    }
+}
+
+TEST(ProcgenDungeonSpawnerTests, HeadlessExtractionResolvesExternalMesh)
+{
+    GameEngine::ECS::World world;
+    const GameEngine::ECS::EntityHandle entity = world.CreateEntity();
+    world.AddComponentImmediate(entity, GameEngine::Components::Transform{});
+    GameEngine::Components::ProcgenDungeon comp{};
+    comp.Seed = 999;
+    comp.MapWidth = 24;
+    comp.MapHeight = 18;
+    comp.TargetRooms = 5;
+    world.AddComponentImmediate(entity, comp);
+
+    ProcgenDungeonExtractionSystem system(nullptr);
+    system.Update(world, 1.0f / 60.0f);
+
+    GameEngine::Engine::Renderer::ExternalProceduralMeshInfo info{};
+    const bool found = GameEngine::Engine::Renderer::ProceduralMeshInstanceService::Get().ResolveExternalMesh(
+        kProcgenDungeonProviderId, world, entity, info);
+    ASSERT_TRUE(found);
+    ASSERT_NE(info.CpuMesh, nullptr);
+    EXPECT_FALSE(info.CpuMesh->Vertices.empty());
+    EXPECT_FALSE(info.CpuMesh->Indices.empty());
+    EXPECT_EQ(info.GeometryRevision, HashProcgenDungeon(comp));
+
+    GameEngine::Engine::Renderer::ProceduralMeshInstanceService::Get().ReleaseEntity(
+        kProcgenDungeonProviderId, world.GetWorldId(), entity, nullptr);
 }
 
 } // namespace

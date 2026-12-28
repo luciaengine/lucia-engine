@@ -6,6 +6,14 @@
     background-image-tint: var(--ui_color_icon);
 }
 
+.procgen-cities-inspector-icon {
+    background-image: url("procgen-cities:UI/procgen-cities-icon.svg");
+    background-size: 14px 14px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-image-tint: var(--ui_color_icon);
+}
+
 .city-preset-Road0 {
     background-image: url("procgen-cities:UI/Presets/Road0.png");
 }
