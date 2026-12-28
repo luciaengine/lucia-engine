@@ -1,0 +1,30 @@
+[prefab name="DriftingBlizzard" version=1]
+
+[entity id="winter"]
+Name.value = "DriftingBlizzard"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+PostProcessVolume.isGlobal = true
+PostProcessVolume.priority = 10
+PostProcessVolume.weight = 1
+SnowEffect.enabled = true
+SnowEffect.snowfall = 34
+SnowEffect.temperature = -14
+SnowEffect.startDepth = 0.18
+SnowEffect.maxDepth = 0.45
+SnowEffect.flakeSize = 11
+SnowEffect.glitter = 1.6
+SnowEffect.frost = 1
+SnowEffect.freeze = 1
+SnowEffect.tracks = 0.085
+WindVolume.isGlobal = true
+WindVolume.shape = 0
+WindVolume.blendMode = 1
+WindVolume.weight = 1
+WindVolume.priority = 10
+WindVolume.direction = (0.93, 0, 0.37)
+WindVolume.speed = 9.5
+WindVolume.turbulence = 0.85
+WindVolume.gustFrequency = 0.55
+WindVolume.gustScale = 45

@@ -1,4 +1,6 @@
 // @deformationEnvelope 0.8
+// Layered snow-cap displacement adapted from dxu/wobble-fx (MIT License, Copyright (c) 2026 dxu).
+// See THIRD_PARTY_NOTICES.md.
 #include "Includes/snow_noise.glsl"
 
 vec3 ModifyVertex(vec3 position, InstanceData inst)
@@ -20,7 +22,7 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
             growth *= 1.0 - loss * (1.0 - smoothstep(0.14, 0.47, distance(release.xyz, world)));
         }
     }
-    float variation = 0.94 + GE_SnowNoise(world.xz * 2.8) * 0.12;
+    float variation = 1.0 + 0.10 * GE_SnowLayered(world.xz * 2.2, 2) + 0.03 * GE_SnowWave(world.xz * 5.7 + 11.0);
     vec3 delta = vec3(0.0, aUV0.x * (growth * variation - 1.0), 0.0);
 #ifdef HAS_COLOR
     delta.xz = (2.0 * aColor.xy - 1.0) * (min(1.18, sqrt(growth)) - 1.0);

@@ -9,6 +9,7 @@ Alternatively, drag one prefab from the Global Snow & Ice package into the scene
 | Snowfall | 4.5 cm of powder, steady flakes, −6 °C |
 | DeepSnow | 20 cm of snow, light flurries, −10 °C |
 | SpringThaw | 15 cm of snow melting at +6 °C |
+| DriftingBlizzard | 18 cm of snow, multi-layer snowfall, −14 °C, 9.5 m/s gusty drifting wind |
 
 ## Try a winter cycle
 
@@ -29,6 +30,6 @@ Fully frozen shallow water stops waves and rejects splashes. Ocean waves flatten
 
 Add a **Wind Volume** and enable **Is Global** for scene-wide wind. Try a horizontal direction, speed of 7 m/s, turbulence of 0.8 and gust frequency of 0.5 Hz. Set **Starting depth** to 0.18 m and **Snowfall** to 0 to see loose snow drift across exposed surfaces and fall from the outer branches. Set turbulence to 0 for steady wind without branch releases.
 
-The effect uses the surface height map for drifting powder. Up to four branch releases animate at once. They briefly thin the snow mesh and scatter clumps and grains. This is a visual effect and does not transfer snow mass to the ground.
+The effect uses the surface height map for drifting powder and animates wind-driven spindrift veils across exposed snow. Up to four branch releases animate at once. They briefly thin the snow mesh and scatter clumps and grains. Snow shading combines wind-sculpted leaning drifts, sastrugi ledges, ragged forward-plowed track rims, triplanar crust grain, multi-bounce azure hollow occlusion, chromatic subsurface scatter, forward-scattering airborne flakes and puffs, and five-facet prismatic glints. This is a visual effect and does not transfer snow mass to the ground.
 
 The simulation runs in memory. Changing **Starting depth** resets the snow depth and prints. Disabling the effect, reducing weight to zero, switching the controlling volume or reopening a scene starts a fresh simulation.
