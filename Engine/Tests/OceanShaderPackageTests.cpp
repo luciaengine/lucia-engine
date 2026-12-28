@@ -91,6 +91,56 @@ struct OceanIntersectionLoops
 };
 } // namespace
 
+TEST(OceanShaderPackages, OceanOpticsFollowWaveDataInBothPathTracers)
+{
+    for (const char* program : {"path_trace", "path_trace_wf_raygen", "path_trace_wf_delta",
+                                "path_trace_wf_diffuse", "path_trace_wf_glossy"})
+    {
+        SCOPED_TRACE(program);
+        ShaderPackage package{};
+        std::string error;
+        ASSERT_TRUE(LoadShaderPkg(std::string("Shaders/") + program + ".shaderpkg", ShaderSourceKind::SpirV,
+                                  package, &error)) << error;
+        const auto stage = package.stageBytes.find("cs");
+        ASSERT_NE(stage, package.stageBytes.end());
+        const auto words = ReadSpirvWords(stage->second);
+        ASSERT_TRUE(words);
+
+        // std140 offsets must match TraceParamsUBO, including the complete wave table.
+        uint32_t block = 0, extinction = 0, body = 0;
+        uint32_t extinctionOffset = 0, bodyOffset = 0;
+        auto inspect = [&](uint32_t opcode, std::span<const uint32_t> operands)
+        {
+            constexpr uint32_t kOpMemberName = 6;
+            constexpr uint32_t kOffset = 35;
+            if (opcode == kOpMemberName && operands.size() >= 3)
+            {
+                const auto text = operands.subspan(2);
+                const std::string_view name(reinterpret_cast<const char*>(text.data()), text.size_bytes());
+                if (name.starts_with("uOceanExtinction"))
+                {
+                    block = operands[0];
+                    extinction = operands[1];
+                }
+                if (name.starts_with("uOceanBody"))
+                    body = operands[1];
+            }
+            if (opcode == Spirv::kOpMemberDecorate && operands.size() >= 4 &&
+                operands[0] == block && operands[2] == kOffset)
+            {
+                if (operands[1] == extinction)
+                    extinctionOffset = operands[3];
+                if (operands[1] == body)
+                    bodyOffset = operands[3];
+            }
+            return true;
+        };
+        ASSERT_TRUE(ForEachSpirvInstruction(*words, inspect));
+        EXPECT_EQ(extinctionOffset, 1120u);
+        EXPECT_EQ(bodyOffset, 1136u);
+    }
+}
+
 TEST(OceanShaderPackages, PathTraceRaysRejoinBeforeRefiningAndSamplingTheNormal)
 {
     for (const char* program : {"path_trace", "path_trace_wf_raygen", "path_trace_wf_raygen_direct_opaque",

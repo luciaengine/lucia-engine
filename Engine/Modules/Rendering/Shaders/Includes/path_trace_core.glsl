@@ -85,6 +85,8 @@ layout(std140, set = 0, binding = 1) uniform PathTraceParams
     uvec4 uWaveCounts;
     vec4 uWaves[32];
     vec4 uWaveLayers[7];
+    vec4 uOceanExtinction; // RGB extinction per meter, w = ocean optics enabled
+    vec4 uOceanBody;       // RGB sky scatter albedo, w = reflection strength
 };
 
 layout(std430, set = 0, binding = 2) readonly buffer PTInstanceBuffer
@@ -1616,6 +1618,7 @@ struct GE_HitSurface
     vec3 V;
     float HitT;
     bool FrontFace;
+    bool IsOcean;
     GE_SurfacePbr Surf;
     vec3 Emissive;
     float EmissivePeak;
@@ -1722,6 +1725,7 @@ uint PtNonWhiteMap(uint index)
 GE_HitSurface UnpackHitSurfaceOpts(rayQueryEXT rq, vec3 ro, vec3 rd, bool primaryHit, bool diffuseBounce, float mipBias)
 {
     GE_HitSurface hs;
+    hs.IsOcean = false;
     hs.HitT = rayQueryGetIntersectionTEXT(rq, true);
     float sampleLod = 0.0;
     if (!primaryHit)
@@ -2663,6 +2667,45 @@ float PtInterfaceReflectance(float eta, float cosI, float cosT)
     return 0.5 * dot(amplitude, amplitude);
 }
 
+// A sampled mirror ray can see geometry and the sky cube, but cannot hit a
+// directional light. Connect the primary ocean interface to the sun separately.
+vec3 PtOceanSun(GE_HitSurface hs, uint pxIdx, uint sampleIndex)
+{
+    for (uint i = 0u; i < uDims.w; ++i)
+    {
+        GE_PTLight light = ge_ptLights[i];
+        if (light.DirAndType.w >= 0.5 || dot(light.DirAndType.xyz, light.DirAndType.xyz) < 1e-8)
+            continue;
+        vec3 sun = -normalize(light.DirAndType.xyz);
+        if (sun.y <= 0.0)
+            continue;
+        float nDotL = dot(hs.Surf.N, sun);
+        if (nDotL <= 0.0)
+            break;
+        float nDotV = max(1e-4, dot(hs.Surf.N, hs.V));
+        vec3 H = normalize(hs.V + sun);
+        float cosI = clamp(dot(hs.V, H), 0.0, 1.0);
+        float eta = 1.0 / hs.Ior;
+        float Fr = PtInterfaceReflectance(eta, cosI, sqrt(1.0 - eta * eta * (1.0 - cosI * cosI)));
+        float D = DistributionGgx(max(0.0, dot(hs.Surf.N, H)), hs.Surf.Roughness);
+        float G = GeometrySmith(nDotV, nDotL, hs.Surf.Roughness);
+        vec3 glint = light.ColorAndFalloff.rgb * (uOceanBody.w * Fr * D * G / (4.0 * nDotV));
+        if (light.SpotAndShadow.w > 0.5)
+        {
+            // Trace every bright glint. Roulette the faint tails of the GGX
+            // lobe so a distant sun need not cast a ray for every ocean pixel.
+            float keep = min(1.0, 100.0 * Luminance(glint));
+            uint draw = PcgHash(pxIdx ^ PcgHash(uTraceCfg.z * uTraceCfg.y + sampleIndex));
+            if (float(draw & 65535u) * (1.0 / 65536.0) >= keep ||
+                TraceShadowRay(hs.HitPos + hs.GeomN * 0.003, sun, 10000.0))
+                break;
+            glint /= keep;
+        }
+        return glint;
+    }
+    return vec3(0.0);
+}
+
 bool SampleNextBounceCoordWithDiffPdf(
     GE_HitSurface hs,
     uint bounce,
@@ -2718,7 +2761,11 @@ bool SampleNextBounceCoordWithDiffPdf(
                                          : vec2(Rand01(seed), Rand01(seed));
         vec3 H = (hs.Surf.Roughness < 0.05) ? hs.Surf.N
                                             : SampleGgxHalf(hs.Surf.N, hs.Surf.Roughness, microfacet.x, microfacet.y);
-        if (dot(hs.V, H) < 0.0)
+        // A grazing microfacet can send a reflection through the wave. Use
+        // the resolved wave normal when that sample leaves the wrong medium.
+        if (hs.IsOcean && dot(reflect(-hs.V, H), hs.GeomN) <= 0.0)
+            H = hs.GeomN;
+        else if (dot(hs.V, H) < 0.0)
             H = -H;
         float cosI = clamp(dot(hs.V, H), 0.0, 1.0);
         vec3 refrDir = refract(rd, H, eta);
@@ -2745,6 +2792,8 @@ bool SampleNextBounceCoordWithDiffPdf(
         {
             rd = normalize(reflect(-hs.V, H));
             ro = hs.HitPos + hs.GeomN * 0.003;
+            if (hs.IsOcean && cosT > 0.0)
+                throughput *= uOceanBody.w;
         }
         else
         {
@@ -2943,6 +2992,7 @@ GE_HitSurface PtBuildOutdoorHitSurface(vec3 ro, vec3 rd, float hitT, vec3 hitN, 
     hs.V = -rd;
     hs.HitT = hitT;
     hs.FrontFace = isWater && uWaveShape.x > 0.0 ? dot(rd, hitN) <= 0.0 : rd.y <= 0.0;
+    hs.IsOcean = isWater && uOceanExtinction.w > 0.5;
     hs.Emissive = vec3(0.0);
     hs.EmissivePeak = 0.0;
     hs.AoFactor = 1.0;
@@ -2973,7 +3023,8 @@ GE_HitSurface PtBuildOutdoorHitSurface(vec3 ro, vec3 rd, float hitT, vec3 hitN, 
     hs.Surf.AnisotropyT = vec3(0.0);
     hs.Surf.AnisotropyB = vec3(0.0);
     hs.Surf.AnisotropyAlpha = vec2(0.0);
-    hs.TransColor = isWater ? vec3(0.95, 0.99, 1.0) : vec3(0.0);
+    // Ocean color is integrated over the actual underwater distance.
+    hs.TransColor = hs.IsOcean ? vec3(1.0) : (isWater ? vec3(0.95, 0.99, 1.0) : vec3(0.0));
     hs.TransWeight = isWater ? 1.0 : 0.0;
     hs.AttenColor = clamp(uWaterScatter.rgb, vec3(0.01), vec3(0.99));
     hs.AttenDist = max(1.0 / max(uWaterScatter.w, 1e-4), 0.1);

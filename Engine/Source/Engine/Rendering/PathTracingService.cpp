@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -143,8 +144,12 @@ struct alignas(16) TraceParamsUBO
     uint32_t NonAmbientCount{};
     Mathematics::Vector4 TransmissionBounds{};
     PathTracingWaveParams Waves{};
+    Mathematics::Vector4 OceanExtinction{};
+    Mathematics::Vector4 OceanBody{};
 };
-static_assert(sizeof(TraceParamsUBO) == 464 + 41 * 16, "Must match PathTraceParams in path_trace_core.glsl");
+static_assert(offsetof(TraceParamsUBO, OceanExtinction) == 1120);
+static_assert(offsetof(TraceParamsUBO, OceanBody) == 1136);
+static_assert(sizeof(TraceParamsUBO) == 1152, "Must match PathTraceParams in path_trace_core.glsl");
 
 struct alignas(16) DenoiseParamsUBO
 {
@@ -2661,6 +2666,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         sceneHash = FnvMix(sceneHash, &effectiveOutdoor.WaterScatter, sizeof(effectiveOutdoor.WaterScatter));
         sceneHash = FnvMix(sceneHash, &effectiveOutdoor.WaterAbsorption, sizeof(effectiveOutdoor.WaterAbsorption));
         sceneHash = FnvMix(sceneHash, &effectiveOutdoor.Waves, sizeof(effectiveOutdoor.Waves));
+        sceneHash = FnvMix(sceneHash, &effectiveOutdoor.OceanExtinction, sizeof(effectiveOutdoor.OceanExtinction));
+        sceneHash = FnvMix(sceneHash, &effectiveOutdoor.OceanBody, sizeof(effectiveOutdoor.OceanBody));
     }
     uint64_t cameraHash = 14695981039346656037ull;
     cameraHash = FnvMix(cameraHash, invViewM.Data(), sizeof(float) * 16u);
@@ -3170,6 +3177,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.WaterWaveParams = Mathematics::Vector4(effectiveOutdoor.WaterTime, effectiveOutdoor.WaterWaveAmplitude,
                                                effectiveOutdoor.WaterWaveFreq, effectiveOutdoor.WaterFoamStrength);
     ubo.Waves = effectiveOutdoor.Waves;
+    ubo.OceanExtinction = effectiveOutdoor.OceanExtinction;
+    ubo.OceanBody = effectiveOutdoor.OceanBody;
     *traceUb.Ptr = ubo;
 
     if (decayCache)

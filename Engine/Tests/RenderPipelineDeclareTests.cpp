@@ -52092,7 +52092,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
         auto renderScenario = [&](const Engine::Renderer::PathTracingOutdoorDesc& outdoor,
                                   const std::vector<Rendering::GPUInstance>& extraInst,
                                   bool enableFog, bool wavefront = true,
-                                  bool readCloudDepth = false) -> ViewReadbackResult {
+                                  bool readCloudDepth = false, uint32_t expectedHistory = 0u) -> ViewReadbackResult {
             ViewReadbackResult outImg{};
             int executed = 0;
             for (int iter = 0; iter < 16 && executed < 2; ++iter)
@@ -52108,6 +52108,7 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
                 ptService.Schedule(frame, 200u + static_cast<uint64_t>(enableFog ? 10 : 0), &rs.Materials());
 
                 std::shared_ptr<RGReadbackTicket> ticket;
+                std::array<std::shared_ptr<Rendering::RGBufferReadbackTicket>, 2> moments{};
                 if (ptService.CanDeclarePass(outdoor))
                 {
                     if (extraInst.empty())
@@ -52166,13 +52167,13 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
                     cfg.Enabled = true;
                     cfg.MaxBounces = 2;
                     cfg.SamplesPerPixel = 1;
-                    cfg.Accumulate = false;
+                    cfg.Accumulate = expectedHistory != 0u;
                     cfg.Denoise = true;
                     cfg.DenoiseIterations = 2;
                     cfg.WavefrontSorting = wavefront;
                     cfg.HybridGBufferPrimary = false;
 
-                    if (readCloudDepth)
+                    if (readCloudDepth || cfg.Accumulate)
                     {
                         cfg.AdaptiveResolution = false;
                         cfg.TemporalUpscale = false;
@@ -52185,6 +52186,21 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
                     const auto target = readCloudDepth ? cloudDepth : outHdr;
                     if (target.IsValid())
                         ticket = RequestTextureReadbackRG(device.get(), frame, target, "PTOut.Readback");
+                    if (cfg.Accumulate && executed == 1)
+                    {
+                        // The two stationary history slots hold consecutive sample counts.
+                        // Read the same ocean pixel from both, independent of slot parity.
+                        constexpr size_t offset = (44u * 64u + 32u) * 4u * sizeof(float);
+                        for (size_t slot = 0; slot < moments.size(); ++slot)
+                        {
+                            char name[kRenderViewNameCapacity];
+                            FormatViewName(name, slot == 0 ? "PathTracing.Mom0.View" : "PathTracing.Mom1.View", viewId, "");
+                            const auto buffer = frame.FindBuffer(name);
+                            if (buffer.IsValid())
+                                moments[slot] = RequestBufferReadbackRG(device.get(), frame, buffer, offset,
+                                                                       4u * sizeof(float), name);
+                        }
+                    }
                 }
                 frame.Execute();
                 if (ticket)
@@ -52196,6 +52212,18 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
                     {
                         outImg = rb;
                         ++executed;
+                        if (expectedHistory != 0u && executed == 2)
+                        {
+                            std::array<float, 2> counts{};
+                            for (size_t slot = 0; slot < moments.size(); ++slot)
+                            {
+                                std::array<float, 4> metadata{};
+                                EXPECT_TRUE(CopyResolvedReadback(moments[slot], metadata.data(), sizeof(metadata)));
+                                counts[slot] = metadata[2]; // specular count in PtStoreMoments
+                            }
+                            EXPECT_EQ(std::min(counts[0], counts[1]), static_cast<float>(expectedHistory - 1u));
+                            EXPECT_EQ(std::max(counts[0], counts[1]), static_cast<float>(expectedHistory));
+                        }
                     }
                 }
                 else
@@ -52203,6 +52231,8 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
                     device->WaitForIdle();
                 }
             }
+            if (expectedHistory != 0u)
+                EXPECT_EQ(executed, 2);
             return outImg;
         };
 
@@ -52268,6 +52298,19 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
         EXPECT_EQ(depthAt(crestDepth, 4u), Rendering::ReverseZ::kClearFar);
         EXPECT_GT(depthAt(flatDepth, 44u), 0.0f);
         EXPECT_GT(depthAt(crestDepth, 44u), 1.5f * depthAt(flatDepth, 44u));
+
+        // Only a change to the ocean's optical properties should restart accumulation.
+        // Each call traces two frames with the same camera, lights and surface.
+        auto ocean = flat;
+        ocean.WaterWaveAmplitude = 0.0f;
+        ocean.OceanExtinction = Mathematics::Vector4(0.9f, 0.3f, 0.35f, 1.0f);
+        ocean.OceanBody = Mathematics::Vector4(0.05f, 0.07f, 0.37f, 1.0f);
+        renderScenario(ocean, {}, false, true, false, 2u);
+        renderScenario(ocean, {}, false, true, false, 4u);
+        ocean.OceanExtinction.x = 0.12f;
+        renderScenario(ocean, {}, false, true, false, 2u);
+        ocean.OceanBody.z = 0.08f;
+        renderScenario(ocean, {}, false, true, false, 2u);
 
         // 3. Terrain + Forest extra instance + HeightFog
         const ViewReadbackResult forestClearImg = renderScenario(terrainOnly, {forestInst}, false);

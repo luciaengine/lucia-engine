@@ -91,6 +91,8 @@ struct PathTracingOutdoorDesc
     float WaterFoamStrength = 0.15f;
     bool CameraSubmerged = false;
     PathTracingWaveParams Waves{};
+    Mathematics::Vector4 OceanExtinction{}; // RGB extinction per meter, w = ocean optics enabled
+    Mathematics::Vector4 OceanBody{};       // RGB sky scatter albedo, w = reflection strength
     Rendering::RenderGraph::RGTexture Displacement{};
     Rendering::RenderGraph::RGTexture Combined{};
     Rendering::SamplerHandle DisplacementSampler{};

@@ -282,6 +282,8 @@ void main()
 
                 if (primaryHs.EmissivePeak > 0.0)
                     sampleSpec += throughput * primaryHs.Emissive;
+                if (primaryHs.IsOcean && primaryHs.FrontFace)
+                    sampleSpec += throughput * PtOceanSun(primaryHs, pxIdx, s);
 
                 if (traceThisPixel && primaryHs.TransWeight >= 1.0)
                 {

@@ -133,12 +133,16 @@ PathTracingOutdoorDesc ResolveOutdoor(RenderServices& services, ViewDeclare* vie
         outdoorDesc.HasWater = true;
         outdoorDesc.WaterY = op.SeaLevel;
         outdoorDesc.WaterRoughness = std::clamp(op.Roughness, 0.02f, 0.25f);
-        outdoorDesc.WaterIor = std::clamp(op.IorWater, 1.01f, 2.0f);
-        outdoorDesc.WaterScatter.x = std::clamp(op.SubSurfaceColour.r * 0.45f + 0.03f, 0.02f, 0.98f);
-        outdoorDesc.WaterScatter.y = std::clamp(op.SubSurfaceColour.g * 0.85f + 0.04f, 0.02f, 0.98f);
-        outdoorDesc.WaterScatter.z = std::clamp(op.SubSurfaceColour.b * 0.90f + 0.06f, 0.02f, 0.98f);
-        const float meanDens = (op.DepthFogDensity.x + op.DepthFogDensity.y + op.DepthFogDensity.z) / 3.0f;
-        outdoorDesc.WaterAbsorption = std::max(0.05f, meanDens * 0.35f);
+        outdoorDesc.WaterIor = std::clamp(op.IorWater / std::max(op.IorAir, 1e-4f), 1.01f, 2.0f);
+        // The ocean shades diffuse sky and forward-scattered sunlight separately.
+        // Neither tint describes transmission through a meter of water.
+        const auto& density = op.DepthFogDensity;
+        outdoorDesc.OceanExtinction = Mathematics::Vector4(std::max(density.x, 0.0f), std::max(density.y, 0.0f),
+                                                           std::max(density.z, 0.0f), 1.0f);
+        outdoorDesc.OceanBody = Mathematics::Vector4(op.DeepColor.r + op.Diffuse.r, op.DeepColor.g + op.Diffuse.g,
+                                                     op.DeepColor.b + op.Diffuse.b, std::max(op.ReflectionStrength, 0.0f));
+        outdoorDesc.WaterScatter = Mathematics::Vector3(op.SubSurfaceColour.r, op.SubSurfaceColour.g,
+                                                         op.SubSurfaceColour.b) * std::max(op.SubsurfaceStrength, 0.0f);
         outdoorDesc.WaterTime = op.Time;
         // A flat ocean has no terrain-water ripple normal.
         outdoorDesc.WaterWaveAmplitude = 0.0f;
