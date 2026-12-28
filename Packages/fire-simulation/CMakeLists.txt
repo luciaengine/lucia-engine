@@ -41,7 +41,8 @@ if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
         find_package(GTest REQUIRED)
         add_executable(FireSimulationTests
             Tests/FireSimulationTests.cpp
-            Native/FireSimulationSceneSchema.cpp)
+            Native/FireSimulationSceneSchema.cpp
+            Native/FireSimulationSystem.cpp)
         set_target_properties(FireSimulationTests PROPERTIES
             UNITY_BUILD OFF
             CXX_STANDARD 20

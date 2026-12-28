@@ -29,6 +29,7 @@ if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
         add_executable(ActiveRagdollTests
             Tests/ActiveRagdollTests.cpp
             Native/ActiveRagdollSceneSchema.cpp
+            Native/ActiveRagdollSystem.cpp
             Native/ProceduralGait.cpp
             Native/BalanceRecovery.cpp
             Native/FallBracing.cpp)

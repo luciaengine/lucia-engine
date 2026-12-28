@@ -1,7 +1,8 @@
 <UIElement class="procgen-worlds-root">
   <UIElement class="procgen-worlds-header">
-    <Button id="ProcgenWorldsGenerateTerrainButton" class="small primary" text="Generate Terrain" tooltip="Create a 3D biome world map terrain, ocean plane, and landmarks in the active scene" />
-    <Button id="ProcgenWorldsGeneratePlanetButton" class="small primary" text="Generate Planet" tooltip="Create a 3D spherical planet with biome texture and ocean in the active scene" />
+    <Button id="ProcgenWorldsSpawnComponentButton" class="small primary" text="Spawn into Active Scene" tooltip="Spawn a live Procedural World entity into the active scene" />
+    <Button id="ProcgenWorldsGenerateTerrainButton" class="small secondary" text="Generate Terrain" tooltip="Create a 3D biome world map terrain, ocean plane, and landmarks in the active scene" />
+    <Button id="ProcgenWorldsGeneratePlanetButton" class="small secondary" text="Generate Planet" tooltip="Create a 3D spherical planet with biome texture and ocean in the active scene" />
     <Button id="ProcgenWorldsClearButton" class="small secondary" text="Remove Last" tooltip="Remove the last generated world or planet from the scene" />
   </UIElement>
   <Label id="ProcgenWorldsStatus" class="procgen-worlds-status" text="Generate terrain or a planet in the active scene." />

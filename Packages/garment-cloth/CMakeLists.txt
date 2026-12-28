@@ -26,7 +26,8 @@ if(BUILD_TESTING)
     add_executable(GarmentClothTests
         Tests/GarmentClothTests.cpp
         Native/GarmentClothSceneSchema.cpp
-        Native/GarmentCloth.cpp)
+        Native/GarmentCloth.cpp
+        Native/GarmentClothSystem.cpp)
     set_target_properties(GarmentClothTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

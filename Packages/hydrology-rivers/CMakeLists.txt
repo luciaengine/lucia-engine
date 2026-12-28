@@ -28,6 +28,8 @@ if(BUILD_TESTING)
         Tests/HydrologyRiversTests.cpp
         Native/HydrologySolver.cpp
         Native/VectorRiverNetwork.cpp
+        Native/HydrologyRiversMeshBuilder.cpp
+        Native/HydrologyRiversExtractionSystem.cpp
         Native/HydrologyRiversSceneSchema.cpp)
     set_target_properties(HydrologyRiversTests PROPERTIES
         UNITY_BUILD OFF

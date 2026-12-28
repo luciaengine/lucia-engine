@@ -128,7 +128,7 @@ add_executable(VatCrowdTests
     VatCrowdTests.cpp
 )
 target_compile_features(VatCrowdTests PUBLIC cxx_std_20)
-target_link_libraries(VatCrowdTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(VatCrowdTests PRIVATE GTest::gtest GTest::gtest_main Animation ECS ECSComponents JobSystem Memory AssetCore FileSystemObjects Logger GenerationalVector)
 ge_set_output_tests(VatCrowdTests)
 ge_stage_runtime_dependencies(VatCrowdTests)
 gtest_discover_tests(VatCrowdTests)

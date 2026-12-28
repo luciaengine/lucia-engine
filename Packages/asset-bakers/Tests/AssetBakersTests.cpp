@@ -1,5 +1,7 @@
 #include "AssetBakers.h"
+#include "AssetBakerExporter.h"
 #include "AssetBakersExport.h"
+#include "Image/Decode.h"
 
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/Sprite2D.h"
@@ -12,6 +14,8 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 
 #include <algorithm>
 #include <array>
@@ -565,6 +569,56 @@ TEST(AssetBakersTests, RunAssetBakerAndExportCreatesAssetsAndSpawnsForAllModes)
             });
         EXPECT_GT(overridden, 0);
     }
+}
+
+TEST(AssetBakersTests, ExportSampleBakeSetWritesDecodableAoAndCurvaturePngs)
+{
+    TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("asset_bakers_png_export"));
+    const std::filesystem::path outDir = temp.Path() / "nested" / "baked";
+
+    std::vector<std::filesystem::path> exportedFiles;
+    std::string error;
+    constexpr std::uint32_t kResolution = 32u;
+    ASSERT_TRUE(ExportSampleBakeSetToDirectory(outDir, "crease", kResolution, &exportedFiles, &error)) << error;
+    ASSERT_EQ(exportedFiles.size(), 2u);
+    EXPECT_EQ(exportedFiles[0].filename(), "crease_ao.png");
+    EXPECT_EQ(exportedFiles[1].filename(), "crease_curvature.png");
+
+    for (const std::filesystem::path& filePath : exportedFiles)
+    {
+        ASSERT_TRUE(std::filesystem::exists(filePath)) << filePath.string();
+        std::ifstream in(filePath, std::ios::binary);
+        ASSERT_TRUE(in.is_open()) << filePath.string();
+        const std::vector<std::uint8_t> bytes{
+            std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        ASSERT_FALSE(bytes.empty());
+
+        const Image::Image8 decoded = Image::Decode8(bytes, filePath.string(), Image::DecodeChannels::Rgba);
+        ASSERT_TRUE(decoded.Valid) << filePath.string();
+        EXPECT_EQ(decoded.Width, kResolution);
+        EXPECT_EQ(decoded.Height, kResolution);
+        EXPECT_EQ(decoded.Channels, 4u);
+        ASSERT_EQ(decoded.Pixels.size(), static_cast<std::size_t>(kResolution) * kResolution * 4u);
+
+        bool anyNonZeroRgb = false;
+        for (std::size_t i = 0; i < decoded.Pixels.size(); i += 4u)
+        {
+            if (decoded.Pixels[i + 0u] > 0u || decoded.Pixels[i + 1u] > 0u || decoded.Pixels[i + 2u] > 0u)
+            {
+                anyNonZeroRgb = true;
+                break;
+            }
+        }
+        EXPECT_TRUE(anyNonZeroRgb) << filePath.string();
+    }
+
+    // Invalid buffer size and zero dimensions are rejected cleanly.
+    const std::vector<std::uint8_t> badBuffer(4u, 255u);
+    EXPECT_FALSE(ExportBakedRgbaToPng(outDir / "bad.png", 4u, 4u, badBuffer, &error));
+    EXPECT_FALSE(error.empty());
+    error.clear();
+    EXPECT_FALSE(ExportBakedRgbaToPng(outDir / "zero.png", 0u, 4u, {}, &error));
+    EXPECT_FALSE(error.empty());
 }
 
 } // namespace

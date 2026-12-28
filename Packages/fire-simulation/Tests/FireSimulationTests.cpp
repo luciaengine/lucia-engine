@@ -1,12 +1,18 @@
 #include "FireSimulationComponent.h"
 #include "FireSimulationSceneSchema.h"
+#include "FireSimulationSystem.h"
 #include "FireSpreadGrid.h"
 #include "VolumetricFireParams.h"
 
+#include "Assets/ModelAsset.h"
+#include "Components/Transform.h"
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/Component/ComponentRegistry.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
+#include "Engine/Rendering/ProceduralMeshInstanceService.h"
 #include "Scene/SceneIOContext.h"
 #include "Scene/SceneSchemaRegistry.h"
 
@@ -428,4 +434,98 @@ TEST(FireSimulationComponentTests, ComponentRegistrationFactoryAndSceneSchemaRou
     EXPECT_EQ(roundTripped->RaySteps, 48u);
     EXPECT_FLOAT_EQ(roundTripped->EmissionIntensity, 4.4f);
     EXPECT_EQ(roundTripped->Seed, 4242u);
+}
+
+TEST(FireSimulationSystemTests, HeadlessSimulationAndMeshExtractionLifecycle)
+{
+    namespace ECS = GameEngine::ECS;
+    namespace Components = GameEngine::Components;
+    namespace FireSim = GameEngine::FireSimulation;
+    namespace Renderer = GameEngine::Engine::Renderer;
+
+    ECS::ComponentRegistry::RegisterComponent<Components::Transform>("Transform");
+    ECS::ComponentRegistry::RegisterComponent<Components::WorldTransform>("WorldTransform");
+    ECS::ComponentRegistry::RegisterComponent<Components::FireSimulation>("FireSimulation");
+
+    FireSim::FireSimulationSystem::ClearActiveFireStats();
+    auto& service = Renderer::ProceduralMeshInstanceService::Get();
+    service.ReleaseProvider(FireSim::kProceduralProviderId, nullptr);
+
+    ECS::World world(nullptr);
+    const ECS::EntityHandle entity = world.CreateEntity();
+
+    Components::WorldTransform wt{};
+    wt.Position = GameEngine::Mathematics::WorldPosition{2.0, 0.5, -1.0};
+    wt.Basis = GameEngine::Mathematics::Matrix3x3::Identity();
+    wt.Version = 1u;
+    world.AddComponentImmediate(entity, wt);
+
+    Components::FireSimulation comp{};
+    comp.Enabled = true;
+    comp.Preset = Components::FireSimulationPreset::WindDrivenSpread;
+    comp.GridWidth = 24u;
+    comp.GridHeight = 24u;
+    comp.CellSize = 0.4f;
+    comp.WindX = 3.0f;
+    comp.WindZ = 0.5f;
+    comp.FlameHalfHeight = 1.6f;
+    comp.FlameIntensity = 1.2f;
+    comp.Seed = 2026u;
+    world.AddComponentImmediate(entity, comp);
+
+    FireSim::FireSimulationSystem system(nullptr);
+    system.Update(world, 0.0f);
+
+    FireSim::ActiveFireStats stats0{};
+    ASSERT_TRUE(FireSim::FireSimulationSystem::GetActiveFireStats(world.GetWorldId(), entity, stats0));
+    EXPECT_GT(stats0.BurningCellCount, 0u);
+    EXPECT_EQ(stats0.TickCount, 0u);
+    EXPECT_EQ(stats0.GeometryRevision, 1u);
+    EXPECT_GT(stats0.VertexCount, 0u);
+    EXPECT_GT(stats0.IndexCount, 0u);
+    EXPECT_EQ(stats0.IndexCount % 3u, 0u);
+
+    Renderer::ExternalProceduralMeshInfo meshInfo{};
+    ASSERT_TRUE(service.ResolveExternalMesh(FireSim::kProceduralProviderId, world, entity, meshInfo));
+    ASSERT_NE(meshInfo.CpuMesh, nullptr);
+    EXPECT_EQ(meshInfo.GeometryRevision, stats0.GeometryRevision);
+    EXPECT_GT(meshInfo.LocalBoundingRadiusMeters, 0.1f);
+    for (const GameEngine::Vertex& v : meshInfo.CpuMesh->Vertices)
+    {
+        EXPECT_TRUE(std::isfinite(v.Position[0]) && std::isfinite(v.Position[1]) && std::isfinite(v.Position[2]));
+        EXPECT_TRUE(std::isfinite(v.Normal[0]) && std::isfinite(v.Normal[1]) && std::isfinite(v.Normal[2]));
+    }
+
+    // Advance 6 ticks at 60 Hz (0.1 s) and verify live simulation progression and mesh revision bump.
+    for (int i = 0; i < 6; ++i)
+        system.Update(world, 1.0f / 60.0f);
+
+    FireSim::ActiveFireStats stats1{};
+    ASSERT_TRUE(FireSim::FireSimulationSystem::GetActiveFireStats(world.GetWorldId(), entity, stats1));
+    EXPECT_GE(stats1.TickCount, 5u);
+    EXPECT_GT(stats1.GeometryRevision, stats0.GeometryRevision);
+    EXPECT_EQ(stats1.ComponentHash, stats0.ComponentHash);
+    EXPECT_GT(stats1.TotalSmoke, 0.0f);
+
+    // Changing component parameters re-initializes the grid with a new component hash.
+    comp.Seed = 9001u;
+    world.AddComponentImmediate(entity, comp);
+    system.Update(world, 0.0f);
+
+    FireSim::ActiveFireStats statsReset{};
+    ASSERT_TRUE(FireSim::FireSimulationSystem::GetActiveFireStats(world.GetWorldId(), entity, statsReset));
+    EXPECT_NE(statsReset.ComponentHash, stats0.ComponentHash);
+    EXPECT_EQ(statsReset.TickCount, 0u);
+    EXPECT_GT(statsReset.GeometryRevision, stats1.GeometryRevision);
+
+    // Disabling the component releases the cached mesh and active stats.
+    comp.Enabled = false;
+    world.AddComponentImmediate(entity, comp);
+    system.Update(world, 0.0f);
+
+    EXPECT_FALSE(FireSim::FireSimulationSystem::GetActiveFireStats(world.GetWorldId(), entity, statsReset));
+    EXPECT_FALSE(service.ResolveExternalMesh(FireSim::kProceduralProviderId, world, entity, meshInfo));
+
+    service.ReleaseProvider(FireSim::kProceduralProviderId, nullptr);
+    FireSim::FireSimulationSystem::ClearActiveFireStats();
 }

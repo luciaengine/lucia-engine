@@ -60,13 +60,7 @@ void SetRagdollActive(ECS::World& world, ECS::EntityHandle entity, bool active)
 void PinClothVertex(ECS::World& world, ECS::EntityHandle entity, std::uint32_t vertexIndex, bool pinned)
 {
     if (const auto* cloth = world.GetComponent<Components::ClothSurface>(entity))
-    {
-        if (Physics::ClothMesh* mesh = PhysicsAdvancedSyncSystem::FindRuntimeClothMesh(cloth->clothRuntimeId))
-        {
-            if (vertexIndex < mesh->VertexCount())
-                mesh->PinVertex(vertexIndex, pinned);
-        }
-    }
+        PhysicsAdvancedSyncSystem::PinRuntimeClothVertex(cloth->clothRuntimeId, vertexIndex, pinned);
 }
 
 float32 GetVehicleRpm(ECS::World& world, ECS::EntityHandle entity)

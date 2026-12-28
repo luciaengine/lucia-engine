@@ -635,8 +635,17 @@ void Kernel_Reset()
     {
         int live = int(CBT_LiveCount());
         int latched = gQueue.WorkQueue[CBT_WQ_REST_LIVE_COUNT];
-        if (pc.settle == 0u || abs(live - latched) > int(pc.poolSize / CBT_REST_LATCH_DEADBAND_DIVISOR))
+        if (pc.settle == 0u)
             gQueue.WorkQueue[CBT_WQ_REST_LIVE_COUNT] = live;
+        else if (abs(live - latched) > int(pc.poolSize / CBT_REST_LATCH_DEADBAND_DIVISOR))
+        {
+            // A split wave raises the far-field threshold and a merge wave lowers it. Feeding the
+            // entire change back can undo the previous update on every frame of a stationary view.
+            // Relax toward the new count while the view holds. A moving view still tracks it exactly.
+            int delta = live - latched;
+            int step = max(1, abs(delta) / 4);
+            gQueue.WorkQueue[CBT_WQ_REST_LIVE_COUNT] = latched + (delta < 0 ? -step : step);
+        }
     }
     gQueue.WorkQueue[CBT_WQ_SPLIT_COUNTER] = 0;
     gQueue.WorkQueue[CBT_WQ_SIMPLIFY_CLASS_COUNTER] = 0;

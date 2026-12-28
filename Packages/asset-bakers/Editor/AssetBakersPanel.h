@@ -50,6 +50,7 @@ private:
     void RefreshMetrics();
     void SetStatus(const std::string& message);
     void ExecuteBake(bool spawnInScene);
+    void ExportBakedPngsToAssets();
     void ClearGenerated();
     void BeginEdit(const std::string& label);
     void CommitEdit();

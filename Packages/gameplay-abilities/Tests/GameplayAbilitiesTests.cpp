@@ -7,7 +7,9 @@
 #include "GameplayAbilities.h"
 #include "GameplayAbilitiesComponent.h"
 #include "GameplayAbilitiesSceneSchema.h"
+#include "GameplayAbilitiesSystem.h"
 #include "Scene/SceneSchemaRegistry.h"
+#include "Types/ScopedSubscription.h"
 
 #include <algorithm>
 #include <cstring>
@@ -429,6 +431,67 @@ TEST(GameplayAbilitiesComponentTests, RegistryFactoryWorldAndSchemaRoundTrip)
     EXPECT_FLOAT_EQ(loaded->BaseArmorOverride, 25.0f);
     EXPECT_STREQ(loaded->InitialTags, "State.Ready, Role.Ranger");
     EXPECT_STREQ(loaded->AbilityLoadoutId, "loadout.ranger.default");
+}
+
+TEST(GameplayAbilitiesSystemTests, InitializesFromComponentTicksEffectsAndReleasesEntity)
+{
+    GameplayAbilitiesSystem::ReleaseAll();
+
+    ECS::World world;
+    const ScopedSubscription removeHook = world.SubscribeOnRemove<Components::GameplayAbilities>(
+        [](const ECS::World& w, ECS::EntityHandle e, Components::GameplayAbilities&) {
+            GameplayAbilitiesSystem::ReleaseEntity(w.GetWorldId(), e.Bits());
+        });
+
+    const ECS::EntityHandle entity = world.CreateEntity();
+    Components::GameplayAbilities comp{};
+    comp.Preset = Components::GameplayAbilitiesPreset::Vanguard;
+    comp.MaxHealthOverride = 200.0f;
+    comp.BaseArmorOverride = 55.0f;
+    std::strncpy(comp.InitialTags, "State.Ready, Team.Alpha", sizeof(comp.InitialTags) - 1u);
+    world.AddComponentImmediate(entity, comp);
+
+    GameplayAbilitiesSystem system;
+    system.Update(world, 0.0f);
+
+    EXPECT_FLOAT_EQ(GameplayAbilitiesSystem::GetAttributeValue(world, entity, "Health"), 200.0f);
+    EXPECT_FLOAT_EQ(GameplayAbilitiesSystem::GetAttributeValue(world, entity, "Armor"), 55.0f);
+    EXPECT_TRUE(GameplayAbilitiesSystem::HasTag(world, entity, "State.Ready"));
+    EXPECT_TRUE(GameplayAbilitiesSystem::HasTag(world, entity, "Role.Vanguard"));
+    EXPECT_TRUE(GameplayAbilitiesSystem::HasTag(world, entity, "Team"));
+
+    AbilitySpec strike;
+    strike.Id = "ability.shield_bash";
+    strike.DisplayName = "Shield Bash";
+    strike.CooldownTags.AddTag("Cooldown.ShieldBash");
+    strike.CooldownEffect = GameplayEffect{
+        "cd.shield_bash", "Shield Bash Cooldown", GameplayEffectDurationPolicy::Duration,
+        2.0f, 0.0f, false, {}, {"Cooldown.ShieldBash"}, {}, {}, {}, 1,
+        EffectStackPolicy::RefreshDuration, false};
+    GameplayAbilitiesSystem::GrantAbility(world, entity, strike);
+
+    EXPECT_TRUE(GameplayAbilitiesSystem::TryActivateAbility(world, entity, "ability.shield_bash").Succeeded);
+    EXPECT_TRUE(GameplayAbilitiesSystem::HasTag(world, entity, "Cooldown.ShieldBash"));
+    EXPECT_FALSE(GameplayAbilitiesSystem::TryActivateAbility(world, entity, "ability.shield_bash").Succeeded);
+
+    // Apply periodic damage-over-time effect and advance simulation clock past cooldown & tick interval.
+    GameplayEffect burn;
+    burn.Id = "effect.burn";
+    burn.DurationPolicy = GameplayEffectDurationPolicy::Duration;
+    burn.DurationSeconds = 2.5f;
+    burn.PeriodSeconds = 1.0f;
+    burn.Modifiers.push_back({"Health", AttributeModifierOp::Add, -10.0f, 0});
+    EXPECT_NE(GameplayAbilitiesSystem::ApplyEffect(world, entity, burn), 0u);
+
+    system.Update(world, 2.2f);
+    EXPECT_FALSE(GameplayAbilitiesSystem::HasTag(world, entity, "Cooldown.ShieldBash"));
+    EXPECT_LT(GameplayAbilitiesSystem::GetAttributeValue(world, entity, "Health"), 200.0f);
+    EXPECT_TRUE(GameplayAbilitiesSystem::TryActivateAbility(world, entity, "ability.shield_bash").Succeeded);
+
+    world.RemoveComponentImmediate<Components::GameplayAbilities>(entity);
+    EXPECT_FALSE(GameplayAbilitiesSystem::HasTag(world, entity, "State.Ready"));
+
+    GameplayAbilitiesSystem::ReleaseAll();
 }
 
 } // namespace

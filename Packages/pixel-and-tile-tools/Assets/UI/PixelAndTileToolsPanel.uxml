@@ -7,6 +7,7 @@
   <UIElement class="ptt-action-row">
     <Button id="PttSpawnTilemapButton" class="small primary" text="Spawn Tilemap" tooltip="Generate an automapped 3D tilemap or hex spiral board in the scene" />
     <Button id="PttExportSpriteButton" class="small secondary" text="Export &amp; Spawn Sprite" tooltip="Export sprite sheet PNG, contoured auto-mesh OBJ, and skin weights JSON, and spawn in scene" />
+    <Button id="PttExportSpritePngButton" class="small secondary" text="Export Sprite PNG to Assets/Sprites" tooltip="Export the pixel canvas sprite sheet PNG under Assets/Sprites and register it in the project" />
     <Button id="PttClearButton" class="small secondary" text="Clear" tooltip="Remove the last spawned tilemap or sprite from the scene" />
   </UIElement>
   <Label id="PttSceneStatus" class="ptt-status" text="Use Spawn Tilemap or Export &amp; Spawn Sprite to create scene assets." />

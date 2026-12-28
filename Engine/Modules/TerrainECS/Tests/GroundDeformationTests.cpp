@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: MIT
 
 #include "TerrainECS/GroundDeformationBuffer.h"
+#include "TerrainECS/TerrainDynamicSystems.h"
+#include "ECS/WorldTemplateImplementations.inl"
+
+#include "Components/Transform.h"
+#include "ECS/World.h"
 
 #include <gtest/gtest.h>
 
@@ -554,6 +559,48 @@ TEST(GroundDeformationTests, HandlesUninitializedNaNInfAndDegenerateStampsSafely
     // Sampling with NaN/Inf returns neutral safe values.
     EXPECT_FALSE(buffer.Sample(Vector2(kNaN, 0.0f)).InBounds);
     EXPECT_FLOAT_EQ(buffer.SampleNormal(Vector2(0.0f, kInf)).y, 1.0f);
+}
+
+TEST(GroundDeformationBufferTests, SystemStampsMovingEntitiesAndPublishesDirtySnapshot)
+{
+    using namespace GameEngine;
+    using namespace GameEngine::TerrainECS;
+    GroundDeformationSystemConfig cfg{};
+    cfg.BufferConfig.Resolution = 32u;
+    cfg.BufferConfig.TexelSize = 0.5f;
+    cfg.StampRadius = 0.75f;
+    cfg.StampDepth = 0.2f;
+    cfg.EnableRecovery = false;
+
+    GroundDeformationSystem system(cfg);
+    EXPECT_STREQ(system.GetName(), "GroundDeformationSystem");
+
+    ECS::World world;
+    const ECS::EntityHandle walker = world.CreateEntity();
+    Components::WorldTransform xform{};
+    xform.Position = Mathematics::WorldPosition{ -1.0, 0.0, 0.0 };
+    xform.Version = 1u;
+    world.AddComponentImmediate(walker, xform);
+
+    system.SetFocus(Vector2(0.0f, 0.0f));
+    system.ConsumeDirtySnapshot();
+
+    system.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(system.GetLastStampCount(), 0u);
+
+    auto* mutXform = world.GetComponentForWrite<Components::WorldTransform>(walker);
+    ASSERT_NE(mutXform, nullptr);
+    mutXform->Position = Mathematics::WorldPosition{ 1.0, 0.0, 0.0 };
+    mutXform->Version = 2u;
+
+    system.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(system.GetLastStampCount(), 1u);
+
+    const GroundDeformationDirtySnapshot snapshot = system.ConsumeDirtySnapshot();
+    EXPECT_GT(snapshot.Generation, 0u);
+    EXPECT_FALSE(snapshot.DirtyRect.IsEmpty());
+    EXPECT_GT(snapshot.UploadRectCount, 0u);
+    EXPECT_LT(system.GetBuffer().Sample(Vector2(0.0f, 0.0f)).Depth, 0.0f);
 }
 
 } // namespace

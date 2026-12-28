@@ -1,9 +1,11 @@
 #include "ActiveRagdollComponent.h"
 #include "ActiveRagdollSceneSchema.h"
+#include "ActiveRagdollSystem.h"
 #include "BalanceRecovery.h"
 #include "FallBracing.h"
 #include "ProceduralGait.h"
 
+#include "Components/Transform.h"
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/Component/ComponentRegistry.h"
 #include "ECS/ECSTemplates.h"
@@ -408,6 +410,59 @@ TEST(ActiveRagdollComponentTests, ComponentRegistrationFactoryAndSceneSchemaRoun
     EXPECT_FLOAT_EQ(roundTripped->StepHeight, 0.27f);
     EXPECT_FLOAT_EQ(roundTripped->MassKg, 92.5f);
     EXPECT_FLOAT_EQ(roundTripped->MaxBrakingForce, 610.0f);
+}
+
+TEST(ActiveRagdollSystemTests, HeadlessSimulationTicksBalanceImpulseRecoveryAndCleanup)
+{
+    ECS::World world(nullptr);
+    const std::uint64_t worldId = world.GetWorldId();
+    ActiveRagdollSystem::ClearWorld(worldId);
+
+    const ECS::EntityHandle entity = world.CreateEntity();
+    Components::WorldTransform wt{};
+    wt.Position = Mathematics::WorldPosition{0.0, 0.0, 0.0};
+    wt.Basis = Mathematics::Matrix3x3::Identity();
+    wt.Version = 1u;
+    world.AddComponentImmediate(entity, wt);
+
+    Components::ActiveRagdoll comp{};
+    comp.Enabled = true;
+    comp.RigMode = Components::ActiveRagdollRigMode::Biped;
+    world.AddComponentImmediate(entity, comp);
+
+    ActiveRagdollSystem system;
+    system.Update(world, kFixedDt);
+
+    BalanceSnapshot snap{};
+    ASSERT_TRUE(ActiveRagdollSystem::GetLastBalanceOutput(worldId, entity, snap));
+    EXPECT_EQ(snap.State, BalanceState::Balanced);
+
+    ASSERT_TRUE(ActiveRagdollSystem::TriggerPushImpulse(
+        worldId,
+        entity,
+        ContactImpulse{Mathematics::Vector3{0.0f, 1.0f, 0.0f}, Mathematics::Vector3{0.0f, 0.0f, 15.0f}}));
+    ASSERT_TRUE(ActiveRagdollSystem::GetLastBalanceOutput(worldId, entity, snap));
+    EXPECT_EQ(snap.State, BalanceState::Recovering);
+
+    for (int i = 0; i < 150; ++i)
+        system.Update(world, kFixedDt);
+
+    ASSERT_TRUE(ActiveRagdollSystem::GetLastBalanceOutput(worldId, entity, snap));
+    EXPECT_EQ(snap.State, BalanceState::Balanced);
+
+    // Disabled entities are skipped and released when not seen.
+    Components::ActiveRagdoll disabled = comp;
+    disabled.Enabled = false;
+    world.AddComponentImmediate(entity, disabled);
+    system.Update(world, kFixedDt);
+    EXPECT_FALSE(ActiveRagdollSystem::GetLastBalanceOutput(worldId, entity, snap));
+
+    // Re-enable and verify explicit ClearWorld cleanup.
+    world.AddComponentImmediate(entity, comp);
+    system.Update(world, kFixedDt);
+    ASSERT_TRUE(ActiveRagdollSystem::GetLastBalanceOutput(worldId, entity, snap));
+    ActiveRagdollSystem::ClearWorld(worldId);
+    EXPECT_FALSE(ActiveRagdollSystem::GetLastBalanceOutput(worldId, entity, snap));
 }
 
 } // namespace

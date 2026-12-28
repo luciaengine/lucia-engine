@@ -1,22 +1,29 @@
 #include "PhysicsECS/Systems/PhysicsAdvancedSyncSystem.h"
 
+#include "Assets/ModelAsset.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/Query.h"
 #include "ECS/World.h"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
+#include "Engine/Rendering/ProceduralMeshInstanceService.h"
+#include "Physics/ClothCollision.h"
 #include "Physics/ClothSimulation.h"
+#include "Physics/ClothVbdSolver.h"
 #include "Physics/GeometryCollection.h"
 #include "Physics/PhysicsConstraints.h"
 #include "Physics/PhysicsRagdoll.h"
 #include "Physics/PhysicsShapes.h"
 #include "Physics/PhysicsVehicles.h"
 #include "Physics/PhysicsWorld.h"
+#include "PhysicsECS/Components/CapsuleColliderShape.h"
 #include "PhysicsECS/Components/ClothSurface.h"
 #include "PhysicsECS/Components/DestructibleGeometryCollection.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "PhysicsECS/Components/PhysicsConstraint.h"
 #include "PhysicsECS/Components/PhysicsRagdoll.h"
+#include "PhysicsECS/Components/PlaneColliderShape.h"
 #include "PhysicsECS/Components/WheeledVehicle.h"
 #include "PhysicsECS/PhysicsWorldService.h"
 #include "Types/FlatMap.h"
@@ -24,25 +31,66 @@
 #include <algorithm>
 #include <array>
 #include <cfloat>
+#include <cmath>
 #include <memory>
 #include <mutex>
+#include <string_view>
 
 namespace GameEngine::PhysicsECS
 {
 namespace
 {
 
+constexpr std::string_view kClothProviderId = "PhysicsClothSurface";
+constexpr std::string_view kDestructibleProviderId = "DestructibleGeometryCollection";
+constexpr float32 kHalfPi = 1.5707963267948966f;
+constexpr float32 kClothSkinThickness = 0.02f;
+
+struct ClothRuntimeEntry
+{
+    Physics::ClothVbdSolver vbdSolver;
+    Physics::ClothMesh compatMesh;
+    std::uint64_t geometryRevision = 0u;
+    std::uint32_t cols = 2u;
+    std::uint32_t rows = 2u;
+};
+
 struct DestructibleRuntimeEntry
 {
     std::uint64_t worldGeneration = 0u;
     std::unique_ptr<Physics::GeometryCollectionInstance> instance;
+    std::vector<Physics::FracturePieceMesh> pieceMeshes;
+    std::vector<Physics::Transform> lastPublishedTransforms;
+    std::uint64_t geometryRevision = 0u;
+};
+
+struct PendingMeshPublish
+{
+    std::string_view providerId;
+    ECS::EntityHandle entity{};
+    GameEngine::Components::WorldTransform worldTransform{};
+    Engine::Renderer::ProceduralMeshPayload payload{};
+};
+
+struct ClothCapsuleCollider
+{
+    Physics::BoneConvexHull hull;
+    Physics::Vector3 position{};
+    Physics::Quaternion rotation = Physics::Quaternion::Identity();
+    float32 skinThickness = kClothSkinThickness;
+};
+
+struct ClothPlaneCollider
+{
+    Physics::BoneHullPlane plane{};
+    float32 skinThickness = kClothSkinThickness;
 };
 
 struct ClothRuntimeStore
 {
     std::mutex Mutex;
     std::uint64_t NextId = 1u;
-    FlatMap<std::uint64_t, Physics::ClothMesh> Meshes;
+    FlatMap<std::uint64_t, ClothRuntimeEntry> Cloths;
     FlatMap<std::uint64_t, DestructibleRuntimeEntry> Destructibles;
     FlatMap<uint32, Physics::ShapeHandle> RagdollCapsuleShapes;
     FlatMap<uint32, Physics::ShapeHandle> RagdollHeadShapes;
@@ -53,6 +101,28 @@ ClothRuntimeStore& GetStore()
 {
     static ClothRuntimeStore s_Store;
     return s_Store;
+}
+
+void EnsureExternalProvidersRegistered()
+{
+    static std::once_flag s_Flag;
+    std::call_once(s_Flag, []() {
+        auto& svc = Engine::Renderer::ProceduralMeshInstanceService::Get();
+        Engine::Renderer::RegisterExternalCpuMeshProvider(
+            kClothProviderId,
+            [&svc](ECS::World& world,
+                   ECS::EntityHandle entity,
+                   Engine::Renderer::ExternalProceduralMeshInfo& outInfo) {
+                return svc.ResolveExternalMesh(kClothProviderId, world, entity, outInfo);
+            });
+        Engine::Renderer::RegisterExternalCpuMeshProvider(
+            kDestructibleProviderId,
+            [&svc](ECS::World& world,
+                   ECS::EntityHandle entity,
+                   Engine::Renderer::ExternalProceduralMeshInfo& outInfo) {
+                return svc.ResolveExternalMesh(kDestructibleProviderId, world, entity, outInfo);
+            });
+    });
 }
 
 Physics::Vector3 NormalizeOrDefault(const Physics::Vector3& v, const Physics::Vector3& fallback)
@@ -66,6 +136,323 @@ Physics::Vector3 OrthogonalNormalAxis(const Physics::Vector3& primaryAxis)
     const Physics::Vector3 fallback =
         (std::abs(primaryAxis.x) < 0.9f) ? Physics::Vector3{1.0f, 0.0f, 0.0f} : Physics::Vector3{0.0f, 1.0f, 0.0f};
     return NormalizeOrDefault(Physics::Vector3::Cross(primaryAxis, fallback), Physics::Vector3{1.0f, 0.0f, 0.0f});
+}
+
+Physics::Quaternion RotationFromWorldTransform(const GameEngine::Components::WorldTransform& wt)
+{
+    GameEngine::Components::Transform temp{};
+    temp.Position = wt.Position;
+    temp.Basis = wt.Basis;
+    return temp.GetRotation().Normalized();
+}
+
+GameEngine::Components::WorldTransform MakePublishWorldTransform(const GameEngine::Components::WorldTransform* wt,
+                                                                 const Physics::Transform& fallbackTransform)
+{
+    if (wt)
+        return *wt;
+    return GameEngine::Components::WorldTransform{
+        fallbackTransform.position,
+        GameEngine::Components::Transform::FromTRS(
+            fallbackTransform.position, fallbackTransform.rotation, Physics::Vector3{1.0f, 1.0f, 1.0f}).Basis,
+        1u};
+}
+
+void WriteVertex(Vertex& dst,
+                 const Physics::Vector3& pos,
+                 const Physics::Vector3& normal,
+                 float32 u,
+                 float32 v,
+                 const Physics::Vector3& tangent)
+{
+    dst.Position[0] = pos.x;
+    dst.Position[1] = pos.y;
+    dst.Position[2] = pos.z;
+    dst.Normal[0] = normal.x;
+    dst.Normal[1] = normal.y;
+    dst.Normal[2] = normal.z;
+    dst.TexCoords[0] = u;
+    dst.TexCoords[1] = v;
+    dst.Tangent[0] = tangent.x;
+    dst.Tangent[1] = tangent.y;
+    dst.Tangent[2] = tangent.z;
+    dst.Tangent[3] = 1.0f;
+}
+
+std::shared_ptr<Mesh> BuildClothRenderMesh(const ClothRuntimeEntry& entry,
+                                           const GameEngine::Components::WorldTransform& wt)
+{
+    const auto& worldPositions = entry.vbdSolver.GetPositions();
+    const auto& worldNormals = entry.vbdSolver.GetNormals();
+    const auto& indices = entry.vbdSolver.GetIndices();
+    if (worldPositions.empty() || indices.empty())
+        return nullptr;
+
+    auto mesh = std::make_shared<Mesh>();
+    mesh->Name = "PhysicsClothSurface";
+    mesh->Vertices.resize(worldPositions.size());
+    mesh->Indices.assign(indices.begin(), indices.end());
+
+    const Physics::Quaternion invRot = RotationFromWorldTransform(wt).Conjugated();
+    const float32 denomU = static_cast<float32>(std::max(1u, entry.cols - 1u));
+    const float32 denomV = static_cast<float32>(std::max(1u, entry.rows - 1u));
+
+    for (std::size_t i = 0; i < worldPositions.size(); ++i)
+    {
+        const Physics::WorldPosition pWorld = Physics::WorldPosition::FromVector3(worldPositions[i]);
+        const Physics::Vector3 localPos = invRot.Rotate(pWorld - wt.Position);
+        const Physics::Vector3 rawNormal = (i < worldNormals.size()) ? worldNormals[i] : Physics::Vector3{0.0f, 0.0f, 1.0f};
+        const Physics::Vector3 localNormal = NormalizeOrDefault(invRot.Rotate(rawNormal), Physics::Vector3{0.0f, 0.0f, 1.0f});
+        const Physics::Vector3 tangent = OrthogonalNormalAxis(localNormal);
+        const uint32 c = static_cast<uint32>(i % entry.cols);
+        const uint32 r = static_cast<uint32>(i / entry.cols);
+        WriteVertex(mesh->Vertices[i], localPos, localNormal,
+                    static_cast<float32>(c) / denomU,
+                    static_cast<float32>(r) / denomV,
+                    tangent);
+    }
+
+    return mesh;
+}
+
+void AppendFlatTriangle(Mesh& mesh,
+                        const Physics::Vector3& p0,
+                        const Physics::Vector3& p1,
+                        const Physics::Vector3& p2)
+{
+    const Physics::Vector3 n = NormalizeOrDefault(Physics::Vector3::Cross(p1 - p0, p2 - p0), Physics::Vector3{0.0f, 1.0f, 0.0f});
+    const Physics::Vector3 t = OrthogonalNormalAxis(n);
+    const uint32 base = static_cast<uint32>(mesh.Vertices.size());
+    mesh.Vertices.resize(base + 3u);
+    WriteVertex(mesh.Vertices[base + 0u], p0, n, 0.0f, 0.0f, t);
+    WriteVertex(mesh.Vertices[base + 1u], p1, n, 1.0f, 0.0f, t);
+    WriteVertex(mesh.Vertices[base + 2u], p2, n, 0.0f, 1.0f, t);
+    mesh.Indices.push_back(base + 0u);
+    mesh.Indices.push_back(base + 1u);
+    mesh.Indices.push_back(base + 2u);
+}
+
+void AppendPieceBoxFallback(Mesh& mesh,
+                            const Physics::Vector3& halfExtents,
+                            const Physics::Vector3& localPos,
+                            const Physics::Quaternion& localRot)
+{
+    const Physics::Vector3 h{
+        std::max(halfExtents.x, 0.01f),
+        std::max(halfExtents.y, 0.01f),
+        std::max(halfExtents.z, 0.01f)};
+    const std::array<Physics::Vector3, 8> corners = {
+        localPos + localRot.Rotate({-h.x, -h.y, -h.z}),
+        localPos + localRot.Rotate({ h.x, -h.y, -h.z}),
+        localPos + localRot.Rotate({ h.x,  h.y, -h.z}),
+        localPos + localRot.Rotate({-h.x,  h.y, -h.z}),
+        localPos + localRot.Rotate({-h.x, -h.y,  h.z}),
+        localPos + localRot.Rotate({ h.x, -h.y,  h.z}),
+        localPos + localRot.Rotate({ h.x,  h.y,  h.z}),
+        localPos + localRot.Rotate({-h.x,  h.y,  h.z}),
+    };
+    constexpr std::array<std::array<uint32, 3>, 12> kTris = {{
+        {{0, 2, 1}}, {{0, 3, 2}}, // -Z
+        {{4, 5, 6}}, {{4, 6, 7}}, // +Z
+        {{0, 1, 5}}, {{0, 5, 4}}, // -Y
+        {{3, 6, 2}}, {{3, 7, 6}}, // +Y
+        {{0, 4, 7}}, {{0, 7, 3}}, // -X
+        {{1, 2, 6}}, {{1, 6, 5}}, // +X
+    }};
+    for (const auto& tri : kTris)
+        AppendFlatTriangle(mesh, corners[tri[0]], corners[tri[1]], corners[tri[2]]);
+}
+
+std::shared_ptr<Mesh> BuildDestructibleRenderMesh(const std::vector<Physics::FracturePieceMesh>& pieceMeshes,
+                                                  const std::vector<Physics::Transform>& pieceWorldTransforms,
+                                                  const Physics::Transform& rootTransform)
+{
+    if (pieceMeshes.empty() || pieceWorldTransforms.size() != pieceMeshes.size())
+        return nullptr;
+
+    auto mesh = std::make_shared<Mesh>();
+    mesh->Name = "DestructibleGeometryCollection";
+
+    const Physics::Quaternion invRootRot = rootTransform.rotation.Normalized().Conjugated();
+
+    for (std::size_t pIdx = 0; pIdx < pieceMeshes.size(); ++pIdx)
+    {
+        const Physics::FracturePieceMesh& piece = pieceMeshes[pIdx];
+        const Physics::Transform& pieceWorld = pieceWorldTransforms[pIdx];
+        const Physics::Vector3 localPos = invRootRot.Rotate(pieceWorld.position - rootTransform.position);
+        const Physics::Quaternion localRot = (invRootRot * pieceWorld.rotation.Normalized()).Normalized();
+
+        if (piece.vertices.size() >= 3u && piece.indices.size() >= 3u)
+        {
+            const std::size_t triCount = piece.indices.size() / 3u;
+            for (std::size_t t = 0; t < triCount; ++t)
+            {
+                const uint32 i0 = piece.indices[t * 3u + 0u];
+                const uint32 i1 = piece.indices[t * 3u + 1u];
+                const uint32 i2 = piece.indices[t * 3u + 2u];
+                if (i0 >= piece.vertices.size() || i1 >= piece.vertices.size() || i2 >= piece.vertices.size())
+                    continue;
+                const Physics::Vector3 p0 = localPos + localRot.Rotate(piece.vertices[i0]);
+                const Physics::Vector3 p1 = localPos + localRot.Rotate(piece.vertices[i1]);
+                const Physics::Vector3 p2 = localPos + localRot.Rotate(piece.vertices[i2]);
+                AppendFlatTriangle(*mesh, p0, p1, p2);
+            }
+        }
+        else
+        {
+            AppendPieceBoxFallback(*mesh, piece.halfExtents, localPos, localRot);
+        }
+    }
+
+    if (mesh->Vertices.empty() || mesh->Indices.empty())
+        return nullptr;
+    return mesh;
+}
+
+bool ShardTransformsChanged(const std::vector<Physics::Transform>& a,
+                            const std::vector<Physics::Transform>& b)
+{
+    if (a.size() != b.size())
+        return true;
+    for (std::size_t i = 0; i < a.size(); ++i)
+    {
+        const Physics::Vector3 dp = a[i].position - b[i].position;
+        if (dp.LengthSquared() > 1.0e-8f)
+            return true;
+        const float32 dot = std::abs(glm::dot(a[i].rotation.GetGLM(), b[i].rotation.GetGLM()));
+        if (dot < 0.999999f)
+            return true;
+    }
+    return false;
+}
+
+void FlushMeshPublishes(ECS::World& world,
+                        const std::vector<PendingMeshPublish>& publishes,
+                        Engine::Renderer::RenderServices* renderServices)
+{
+    if (publishes.empty())
+        return;
+    auto& svc = Engine::Renderer::ProceduralMeshInstanceService::Get();
+    for (const PendingMeshPublish& pub : publishes)
+    {
+        svc.UpsertEntityMesh(pub.providerId, renderServices, world, pub.entity,
+                             pub.worldTransform, pub.payload);
+    }
+}
+
+void GatherClothColliders(ECS::World& world,
+                          std::vector<ClothCapsuleCollider>& outCapsules,
+                          std::vector<ClothPlaneCollider>& outPlanes)
+{
+    outCapsules.clear();
+    outPlanes.clear();
+
+    auto qCap = world.Query<ECS::Read<GameEngine::Components::WorldTransform>,
+                            ECS::Read<GameEngine::Components::CapsuleColliderShape>>();
+    qCap.Each(
+        [&outCapsules](ECS::EntityHandle /*entity*/,
+                       const GameEngine::Components::WorldTransform& wt,
+                       const GameEngine::Components::CapsuleColliderShape& cap)
+        {
+            if (!(cap.radius > 0.0f) || cap.halfHeight < 0.0f)
+                return;
+            ClothCapsuleCollider col{};
+            col.hull.BuildCapsuleApproximation(cap.radius, cap.halfHeight, 24u);
+            col.position = Physics::Vector3{
+                static_cast<float32>(wt.Position.X),
+                static_cast<float32>(wt.Position.Y),
+                static_cast<float32>(wt.Position.Z)};
+            Physics::Quaternion axisRot = Physics::Quaternion::Identity();
+            if (cap.axis == 0u)
+                axisRot = Physics::Quaternion::FromAxisAngle(Physics::Vector3{0.0f, 0.0f, 1.0f}, -kHalfPi);
+            else if (cap.axis == 2u)
+                axisRot = Physics::Quaternion::FromAxisAngle(Physics::Vector3{1.0f, 0.0f, 0.0f}, kHalfPi);
+            col.rotation = (RotationFromWorldTransform(wt) * axisRot).Normalized();
+            col.skinThickness = kClothSkinThickness;
+            outCapsules.push_back(col);
+        });
+
+    auto qPlane = world.Query<ECS::Optional<GameEngine::Components::WorldTransform>,
+                              ECS::Read<GameEngine::Components::PlaneColliderShape>>();
+    qPlane.Each(
+        [&outPlanes](ECS::EntityHandle /*entity*/,
+                     const GameEngine::Components::WorldTransform* wt,
+                     const GameEngine::Components::PlaneColliderShape& p)
+        {
+            const Physics::Vector3 rawNormal{p.normalX, p.normalY, p.normalZ};
+            const float32 len = rawNormal.Length();
+            if (len <= 1.0e-5f)
+                return;
+            const Physics::Vector3 localNormal = rawNormal / len;
+            const float32 localD = p.d / len;
+            Physics::Vector3 worldNormal = localNormal;
+            Physics::Vector3 originOffset{};
+            if (wt)
+            {
+                worldNormal = NormalizeOrDefault(RotationFromWorldTransform(*wt).Rotate(localNormal), localNormal);
+                originOffset = Physics::Vector3{
+                    static_cast<float32>(wt->Position.X),
+                    static_cast<float32>(wt->Position.Y),
+                    static_cast<float32>(wt->Position.Z)};
+            }
+            ClothPlaneCollider col{};
+            col.plane.Normal = worldNormal;
+            col.plane.Offset = Physics::Vector3::Dot(worldNormal, originOffset) - localD;
+            col.skinThickness = kClothSkinThickness;
+            outPlanes.push_back(col);
+        });
+}
+
+void ResolveClothColliders(Physics::ClothVbdSolver& solver,
+                           const std::vector<ClothCapsuleCollider>& capsules,
+                           const std::vector<ClothPlaneCollider>& planes)
+{
+    if (capsules.empty() && planes.empty())
+        return;
+
+    const auto& positions = solver.GetPositions();
+    const auto& prevPositions = solver.GetPreviousPositions();
+    bool anyResolved = false;
+
+    for (uint32 i = 0; i < static_cast<uint32>(positions.size()); ++i)
+    {
+        if (solver.IsVertexPinned(i))
+            continue;
+
+        const Physics::Vector3 prevPos = (i < prevPositions.size()) ? prevPositions[i] : positions[i];
+        Physics::Vector3 resolved = positions[i];
+        bool vertexHit = false;
+
+        for (const ClothCapsuleCollider& cap : capsules)
+        {
+            const Physics::BoneHullContactResult hit =
+                cap.hull.ResolveWorld(prevPos, resolved, cap.position, cap.rotation, cap.skinThickness);
+            if (hit.Collided)
+            {
+                resolved = hit.PushOutPosition;
+                vertexHit = true;
+            }
+        }
+
+        for (const ClothPlaneCollider& pl : planes)
+        {
+            const float32 dist = Physics::Vector3::Dot(pl.plane.Normal, resolved) - pl.plane.Offset;
+            if (dist < pl.skinThickness)
+            {
+                resolved = resolved + pl.plane.Normal * (pl.skinThickness - dist);
+                vertexHit = true;
+            }
+        }
+
+        if (vertexHit)
+        {
+            solver.SetVertexPosition(i, resolved, true);
+            anyResolved = true;
+        }
+    }
+
+    if (anyResolved)
+        solver.RecomputeNormals();
 }
 
 void SyncConstraints(ECS::World& world, Physics::PhysicsWorld& pw, std::uint64_t gen)
@@ -314,66 +701,146 @@ void SyncVehicles(ECS::World& world, Physics::PhysicsWorld& pw, std::uint64_t ge
         });
 }
 
-void SyncCloths(ECS::World& world, float32 deltaTime, const Physics::Vector3& gravity)
+void SyncCloths(ECS::World& world,
+                float32 deltaTime,
+                const Physics::Vector3& gravity,
+                Engine::Renderer::RenderServices* renderServices)
 {
-    auto& store = GetStore();
-    std::lock_guard<std::mutex> lock(store.Mutex);
+    EnsureExternalProvidersRegistered();
 
-    auto query = world.Query<ECS::Optional<GameEngine::Components::WorldTransform>,
-                             ECS::Write<GameEngine::Components::ClothSurface>>();
-    query.Each(
-        [&](ECS::EntityHandle /*entity*/,
-            const GameEngine::Components::WorldTransform* wt,
-            GameEngine::Components::ClothSurface& cloth)
-        {
-            if (!cloth.initialized || cloth.clothRuntimeId == 0u ||
-                store.Meshes.Find(cloth.clothRuntimeId) == nullptr)
+    std::vector<ClothCapsuleCollider> capsules;
+    std::vector<ClothPlaneCollider> planes;
+    bool collidersGathered = false;
+    std::vector<PendingMeshPublish> publishes;
+
+    {
+        auto& store = GetStore();
+        std::lock_guard<std::mutex> lock(store.Mutex);
+
+        auto query = world.Query<ECS::Optional<GameEngine::Components::WorldTransform>,
+                                 ECS::Write<GameEngine::Components::ClothSurface>>();
+        query.Each(
+            [&](ECS::EntityHandle entity,
+                const GameEngine::Components::WorldTransform* wt,
+                GameEngine::Components::ClothSurface& cloth)
             {
-                const std::uint64_t id = store.NextId++;
-                Physics::ClothMesh mesh;
-                Physics::ClothSettings cfg{};
-                cfg.cols = std::max(2u, cloth.cols);
-                cfg.rows = std::max(2u, cloth.rows);
-                cfg.width = std::max(0.05f, cloth.width);
-                cfg.height = std::max(0.05f, cloth.height);
-                cfg.structuralCompliance = cloth.structuralCompliance;
-                cfg.shearCompliance = cloth.shearCompliance;
-                cfg.bendCompliance = cloth.bendCompliance;
-                cfg.damping = cloth.damping;
-                cfg.aerodynamicDrag = cloth.aerodynamicDrag;
-                cfg.substeps = std::max(1u, cloth.substeps);
+                bool needsPublish = false;
+                ClothRuntimeEntry* entry =
+                    (cloth.clothRuntimeId != 0u) ? store.Cloths.Find(cloth.clothRuntimeId) : nullptr;
+                if (!cloth.initialized || cloth.clothRuntimeId == 0u || entry == nullptr)
+                {
+                    const std::uint64_t id = store.NextId++;
+                    ClothRuntimeEntry newEntry{};
+                    newEntry.cols = std::max(2u, cloth.cols);
+                    newEntry.rows = std::max(2u, cloth.rows);
 
-                const Physics::Vector3 origin =
-                    wt ? Physics::Vector3{static_cast<float32>(wt->Position.X),
-                                          static_cast<float32>(wt->Position.Y),
-                                          static_cast<float32>(wt->Position.Z)}
-                       : Physics::Vector3{};
-                mesh.InitializeGrid(cfg, origin);
-                if (cloth.pinTopRow)
-                {
-                    for (uint32 c = 0; c < cfg.cols; ++c)
-                        mesh.PinVertex(c, true);
-                }
-                else if (cloth.pinTopCorners)
-                {
-                    mesh.PinVertex(0u, true);
-                    mesh.PinVertex(cfg.cols - 1u, true);
-                }
-                cloth.clothRuntimeId = id;
-                cloth.vertexCount = mesh.VertexCount();
-                cloth.initialized = true;
-                store.Meshes.InsertOrAssign(id, std::move(mesh));
-            }
+                    const float32 width = std::max(0.05f, cloth.width);
+                    const float32 height = std::max(0.05f, cloth.height);
+                    const Physics::Vector3 origin =
+                        wt ? Physics::Vector3{static_cast<float32>(wt->Position.X),
+                                              static_cast<float32>(wt->Position.Y),
+                                              static_cast<float32>(wt->Position.Z)}
+                           : Physics::Vector3{};
 
-            if (cloth.enabled && deltaTime > 0.0f)
-            {
-                if (Physics::ClothMesh* m = store.Meshes.Find(cloth.clothRuntimeId))
-                {
-                    m->Step(deltaTime, gravity, Physics::Vector3{cloth.windX, cloth.windY, cloth.windZ});
-                    m->RecomputeNormals();
+                    Physics::ClothVbdSettings vbdCfg{};
+                    vbdCfg.Cols = newEntry.cols;
+                    vbdCfg.Rows = newEntry.rows;
+                    vbdCfg.Width = width;
+                    vbdCfg.Height = height;
+                    vbdCfg.TotalMass = 1.0f;
+                    vbdCfg.StretchStiffness = std::clamp(1.0f / std::max(cloth.structuralCompliance, 1.0e-3f), 100.0f, 2000.0f);
+                    vbdCfg.ShearStiffness = std::clamp(1.0f / std::max(cloth.shearCompliance, 2.0e-3f), 50.0f, 1000.0f);
+                    vbdCfg.BendStiffness = std::clamp(1.0f / std::max(cloth.bendCompliance, 1.0e-2f), 10.0f, 400.0f);
+                    vbdCfg.RayleighDamping = std::clamp(cloth.damping, 0.0f, 0.25f);
+                    vbdCfg.Substeps = std::clamp(cloth.substeps, 1u, 8u);
+                    vbdCfg.IterationsPerSubstep = 8u;
+                    vbdCfg.EnableGeometricContact = (newEntry.cols * newEntry.rows <= 256u);
+
+                    newEntry.vbdSolver.InitializeGrid(vbdCfg, origin);
+
+                    Physics::ClothSettings compatCfg{};
+                    compatCfg.cols = newEntry.cols;
+                    compatCfg.rows = newEntry.rows;
+                    compatCfg.width = width;
+                    compatCfg.height = height;
+                    compatCfg.structuralCompliance = cloth.structuralCompliance;
+                    compatCfg.shearCompliance = cloth.shearCompliance;
+                    compatCfg.bendCompliance = cloth.bendCompliance;
+                    compatCfg.damping = cloth.damping;
+                    compatCfg.aerodynamicDrag = cloth.aerodynamicDrag;
+                    compatCfg.substeps = std::max(1u, cloth.substeps);
+                    newEntry.compatMesh.InitializeGrid(compatCfg, origin);
+
+                    if (cloth.pinTopRow)
+                    {
+                        for (uint32 c = 0; c < newEntry.cols; ++c)
+                        {
+                            newEntry.vbdSolver.PinVertex(c, true);
+                            newEntry.compatMesh.PinVertex(c, true);
+                        }
+                    }
+                    else if (cloth.pinTopCorners)
+                    {
+                        newEntry.vbdSolver.PinVertex(0u, true);
+                        newEntry.vbdSolver.PinVertex(newEntry.cols - 1u, true);
+                        newEntry.compatMesh.PinVertex(0u, true);
+                        newEntry.compatMesh.PinVertex(newEntry.cols - 1u, true);
+                    }
+
+                    cloth.clothRuntimeId = id;
+                    cloth.vertexCount = newEntry.vbdSolver.GetVertexCount();
+                    cloth.initialized = true;
+                    entry = &store.Cloths.InsertOrAssign(id, std::move(newEntry));
+                    needsPublish = true;
                 }
-            }
-        });
+
+                if (cloth.enabled && deltaTime > 0.0f && entry)
+                {
+                    if (!collidersGathered)
+                    {
+                        GatherClothColliders(world, capsules, planes);
+                        collidersGathered = true;
+                    }
+
+                    const Physics::Vector3 wind{cloth.windX, cloth.windY, cloth.windZ};
+                    const float32 drag = std::max(cloth.aerodynamicDrag, 0.0f);
+                    Physics::Vector3 avgNormal{0.0f, 0.0f, 0.0f};
+                    for (const Physics::Vector3& n : entry->vbdSolver.GetNormals())
+                        avgNormal = avgNormal + n;
+                    avgNormal = NormalizeOrDefault(avgNormal, Physics::Vector3{0.0f, 0.0f, 1.0f});
+                    const float32 windProj = Physics::Vector3::Dot(wind, avgNormal);
+                    const Physics::Vector3 externalAccel = avgNormal * (windProj * drag) + wind * (0.25f * drag);
+
+                    entry->vbdSolver.Step(deltaTime, gravity, externalAccel);
+                    ResolveClothColliders(entry->vbdSolver, capsules, planes);
+
+                    entry->compatMesh.Step(deltaTime, gravity, wind);
+                    entry->compatMesh.RecomputeNormals();
+                    needsPublish = true;
+                }
+
+                if (needsPublish && entry)
+                {
+                    const GameEngine::Components::WorldTransform publishWt =
+                        MakePublishWorldTransform(wt, Physics::Transform{});
+                    if (auto cpuMesh = BuildClothRenderMesh(*entry, publishWt))
+                    {
+                        ++entry->geometryRevision;
+                        Engine::Renderer::ProceduralMeshPayload payload{};
+                        payload.LocalBounds = Engine::Renderer::ProceduralMeshInstanceService::ComputeBoundingBox(*cpuMesh);
+                        payload.CpuMesh = std::move(cpuMesh);
+                        payload.GeometryRevision = entry->geometryRevision;
+                        payload.BaseColor = Mathematics::Vector4{0.76f, 0.74f, 0.70f, 1.0f};
+                        payload.Roughness = 0.85f;
+                        payload.Metallic = 0.0f;
+                        payload.DoubleSided = true;
+                        publishes.push_back(PendingMeshPublish{kClothProviderId, entity, publishWt, std::move(payload)});
+                    }
+                }
+            });
+    }
+
+    FlushMeshPublishes(world, publishes, renderServices);
 }
 
 void SyncRagdolls(ECS::World& world, Physics::PhysicsWorld& pw, std::uint64_t gen)
@@ -475,72 +942,113 @@ Physics::Transform ExtractDestructibleRootTransform(const GameEngine::Components
     return out;
 }
 
-void SyncDestructibles(ECS::World& world, Physics::PhysicsWorld& pw, std::uint64_t gen)
+void SyncDestructibles(ECS::World& world,
+                       Physics::PhysicsWorld& pw,
+                       std::uint64_t gen,
+                       Engine::Renderer::RenderServices* renderServices)
 {
-    auto& store = GetStore();
-    std::lock_guard<std::mutex> lock(store.Mutex);
+    EnsureExternalProvidersRegistered();
 
-    auto query = world.Query<ECS::Optional<GameEngine::Components::WorldTransform>,
-                             ECS::Optional<GameEngine::Components::Transform>,
-                             ECS::Write<GameEngine::Components::DestructibleGeometryCollection>>();
-    query.Each(
-        [&](ECS::EntityHandle /*entity*/,
-            const GameEngine::Components::WorldTransform* wt,
-            const GameEngine::Components::Transform* t,
-            GameEngine::Components::DestructibleGeometryCollection& dc)
-        {
-            const Physics::Transform rootTransform = ExtractDestructibleRootTransform(wt, t);
+    std::vector<PendingMeshPublish> publishes;
+    std::vector<Physics::Transform> currentTransforms;
 
-            DestructibleRuntimeEntry* entry =
-                (dc.runtimeId != 0u) ? store.Destructibles.Find(dc.runtimeId) : nullptr;
-            if (!dc.initialized || dc.worldGeneration != gen || dc.runtimeId == 0u || !entry || !entry->instance)
+    {
+        auto& store = GetStore();
+        std::lock_guard<std::mutex> lock(store.Mutex);
+
+        auto query = world.Query<ECS::Optional<GameEngine::Components::WorldTransform>,
+                                 ECS::Optional<GameEngine::Components::Transform>,
+                                 ECS::Write<GameEngine::Components::DestructibleGeometryCollection>>();
+        query.Each(
+            [&](ECS::EntityHandle entity,
+                const GameEngine::Components::WorldTransform* wt,
+                const GameEngine::Components::Transform* t,
+                GameEngine::Components::DestructibleGeometryCollection& dc)
             {
-                if (entry && entry->instance && entry->worldGeneration != gen)
-                    entry->instance->DetachWorld();
+                const Physics::Transform rootTransform = ExtractDestructibleRootTransform(wt, t);
+                bool forcePublish = false;
 
-                const float32 hx = 0.5f * std::max(0.05f, dc.boundsX);
-                const float32 hy = 0.5f * std::max(0.05f, dc.boundsY);
-                const float32 hz = 0.5f * std::max(0.05f, dc.boundsZ);
+                DestructibleRuntimeEntry* entry =
+                    (dc.runtimeId != 0u) ? store.Destructibles.Find(dc.runtimeId) : nullptr;
+                if (!dc.initialized || dc.worldGeneration != gen || dc.runtimeId == 0u || !entry || !entry->instance)
+                {
+                    if (entry && entry->instance && entry->worldGeneration != gen)
+                        entry->instance->DetachWorld();
 
-                Physics::VoronoiFractureDesc desc{};
-                desc.boundsMin = Physics::Vector3(-hx, -hy, -hz);
-                desc.boundsMax = Physics::Vector3(hx, hy, hz);
-                desc.seedCount = std::clamp(dc.seedCount, 2u, 64u);
-                desc.randomSeed = dc.randomSeed;
-                desc.density = std::max(1.0f, dc.density);
-                desc.baseDamageThreshold = std::max(0.1f, dc.baseDamageThreshold);
-                desc.bondStrengthPerArea = std::max(0.1f, dc.bondStrengthPerArea);
-                desc.anchorBottomPieces = dc.anchorBottomPieces;
-                desc.anchorBandHeight = dc.anchorBandHeight;
+                    const float32 hx = 0.5f * std::max(0.05f, dc.boundsX);
+                    const float32 hy = 0.5f * std::max(0.05f, dc.boundsY);
+                    const float32 hz = 0.5f * std::max(0.05f, dc.boundsZ);
 
-                const Physics::GeometryCollectionAsset asset = Physics::BuildVoronoiBoxCollection(desc);
-                auto instance = std::make_unique<Physics::GeometryCollectionInstance>();
-                instance->Initialize(asset, rootTransform, &pw);
+                    Physics::VoronoiFractureDesc desc{};
+                    desc.boundsMin = Physics::Vector3(-hx, -hy, -hz);
+                    desc.boundsMax = Physics::Vector3(hx, hy, hz);
+                    desc.seedCount = std::clamp(dc.seedCount, 2u, 64u);
+                    desc.randomSeed = dc.randomSeed;
+                    desc.density = std::max(1.0f, dc.density);
+                    desc.baseDamageThreshold = std::max(0.1f, dc.baseDamageThreshold);
+                    desc.bondStrengthPerArea = std::max(0.1f, dc.bondStrengthPerArea);
+                    desc.anchorBottomPieces = dc.anchorBottomPieces;
+                    desc.anchorBandHeight = dc.anchorBandHeight;
 
-                const std::uint64_t id = store.NextId++;
-                dc.runtimeId = id;
-                dc.worldGeneration = gen;
-                dc.totalPieceCount = static_cast<uint32>(asset.pieces.size());
-                dc.intactPieceCount = instance->GetIntactPieceCount();
-                dc.detachedPieceCount = instance->GetDetachedPieceCount();
-                dc.initialized = true;
+                    Physics::GeometryCollectionAsset asset = Physics::BuildVoronoiBoxCollection(desc);
+                    auto instance = std::make_unique<Physics::GeometryCollectionInstance>();
+                    instance->Initialize(asset, rootTransform, &pw);
 
-                DestructibleRuntimeEntry newEntry{};
-                newEntry.worldGeneration = gen;
-                newEntry.instance = std::move(instance);
-                entry = &store.Destructibles.InsertOrAssign(id, std::move(newEntry));
-            }
+                    const std::uint64_t id = store.NextId++;
+                    dc.runtimeId = id;
+                    dc.worldGeneration = gen;
+                    dc.totalPieceCount = static_cast<uint32>(asset.pieces.size());
+                    dc.intactPieceCount = instance->GetIntactPieceCount();
+                    dc.detachedPieceCount = instance->GetDetachedPieceCount();
+                    dc.initialized = true;
 
-            if (dc.triggerBlast && entry && entry->instance)
-            {
-                const Physics::Vector3 rootOrigin = rootTransform.position - Physics::WorldPosition{};
-                const Physics::Vector3 blastWorld = rootOrigin + rootTransform.rotation.Rotate(dc.blastLocalOffset);
-                entry->instance->ApplyRadialStrain(blastWorld, dc.blastRadius, dc.blastStrain, dc.blastImpulse);
-                dc.triggerBlast = false;
-                dc.intactPieceCount = entry->instance->GetIntactPieceCount();
-                dc.detachedPieceCount = entry->instance->GetDetachedPieceCount();
-            }
-        });
+                    DestructibleRuntimeEntry newEntry{};
+                    newEntry.worldGeneration = gen;
+                    newEntry.instance = std::move(instance);
+                    newEntry.pieceMeshes = std::move(asset.pieces);
+                    entry = &store.Destructibles.InsertOrAssign(id, std::move(newEntry));
+                    forcePublish = true;
+                }
+
+                if (dc.triggerBlast && entry && entry->instance)
+                {
+                    const Physics::Vector3 rootOrigin = rootTransform.position - Physics::WorldPosition{};
+                    const Physics::Vector3 blastWorld = rootOrigin + rootTransform.rotation.Rotate(dc.blastLocalOffset);
+                    entry->instance->ApplyRadialStrain(blastWorld, dc.blastRadius, dc.blastStrain, dc.blastImpulse);
+                    dc.triggerBlast = false;
+                    dc.intactPieceCount = entry->instance->GetIntactPieceCount();
+                    dc.detachedPieceCount = entry->instance->GetDetachedPieceCount();
+                    forcePublish = true;
+                }
+
+                if (entry && entry->instance)
+                {
+                    currentTransforms.clear();
+                    entry->instance->SyncTransformsFromPhysics(currentTransforms);
+                    if (forcePublish || ShardTransformsChanged(entry->lastPublishedTransforms, currentTransforms))
+                    {
+                        if (auto cpuMesh = BuildDestructibleRenderMesh(entry->pieceMeshes, currentTransforms, rootTransform))
+                        {
+                            ++entry->geometryRevision;
+                            entry->lastPublishedTransforms = currentTransforms;
+                            const GameEngine::Components::WorldTransform publishWt =
+                                MakePublishWorldTransform(wt, rootTransform);
+                            Engine::Renderer::ProceduralMeshPayload payload{};
+                            payload.LocalBounds = Engine::Renderer::ProceduralMeshInstanceService::ComputeBoundingBox(*cpuMesh);
+                            payload.CpuMesh = std::move(cpuMesh);
+                            payload.GeometryRevision = entry->geometryRevision;
+                            payload.BaseColor = Mathematics::Vector4{0.68f, 0.65f, 0.60f, 1.0f};
+                            payload.Roughness = 0.78f;
+                            payload.Metallic = 0.0f;
+                            payload.DoubleSided = false;
+                            publishes.push_back(PendingMeshPublish{kDestructibleProviderId, entity, publishWt, std::move(payload)});
+                        }
+                    }
+                }
+            });
+    }
+
+    FlushMeshPublishes(world, publishes, renderServices);
 }
 
 } // namespace
@@ -551,7 +1059,35 @@ Physics::ClothMesh* PhysicsAdvancedSyncSystem::FindRuntimeClothMesh(std::uint64_
         return nullptr;
     auto& store = GetStore();
     std::lock_guard<std::mutex> lock(store.Mutex);
-    return store.Meshes.Find(runtimeId);
+    ClothRuntimeEntry* entry = store.Cloths.Find(runtimeId);
+    return entry ? &entry->compatMesh : nullptr;
+}
+
+Physics::ClothVbdSolver* PhysicsAdvancedSyncSystem::FindRuntimeClothVbdSolver(std::uint64_t runtimeId)
+{
+    if (runtimeId == 0u)
+        return nullptr;
+    auto& store = GetStore();
+    std::lock_guard<std::mutex> lock(store.Mutex);
+    ClothRuntimeEntry* entry = store.Cloths.Find(runtimeId);
+    return entry ? &entry->vbdSolver : nullptr;
+}
+
+bool PhysicsAdvancedSyncSystem::PinRuntimeClothVertex(std::uint64_t runtimeId,
+                                                      std::uint32_t vertexIndex,
+                                                      bool pinned)
+{
+    if (runtimeId == 0u)
+        return false;
+    auto& store = GetStore();
+    std::lock_guard<std::mutex> lock(store.Mutex);
+    ClothRuntimeEntry* entry = store.Cloths.Find(runtimeId);
+    if (!entry || vertexIndex >= entry->vbdSolver.GetVertexCount())
+        return false;
+    entry->vbdSolver.PinVertex(vertexIndex, pinned);
+    if (vertexIndex < entry->compatMesh.VertexCount())
+        entry->compatMesh.PinVertex(vertexIndex, pinned);
+    return true;
 }
 
 bool PhysicsAdvancedSyncSystem::CopyClothVertices(std::uint64_t runtimeId,
@@ -562,10 +1098,10 @@ bool PhysicsAdvancedSyncSystem::CopyClothVertices(std::uint64_t runtimeId,
         return false;
     auto& store = GetStore();
     std::lock_guard<std::mutex> lock(store.Mutex);
-    const Physics::ClothMesh* mesh = store.Meshes.Find(runtimeId);
-    if (!mesh)
+    const ClothRuntimeEntry* entry = store.Cloths.Find(runtimeId);
+    if (!entry)
         return false;
-    outPositions = mesh->GetPositions();
+    outPositions = entry->vbdSolver.GetPositions();
     return !outPositions.empty();
 }
 
@@ -594,6 +1130,74 @@ bool PhysicsAdvancedSyncSystem::CopyDestructibleShardTransforms(std::uint64_t ru
     return !outTransforms.empty();
 }
 
+bool PhysicsAdvancedSyncSystem::ApplyDestructibleImpulse(ECS::World& world,
+                                                         ECS::EntityHandle entity,
+                                                         const Mathematics::Vector3& worldPoint,
+                                                         const Mathematics::Vector3& impulse,
+                                                         float radius)
+{
+    if (!entity.IsValid() || !(radius > 0.0f) || !std::isfinite(radius))
+        return false;
+    const float32 impulseMag = impulse.Length();
+    if (!(impulseMag > 1.0e-5f) || !std::isfinite(impulseMag))
+        return false;
+
+    auto* dc = world.GetComponentForWrite<GameEngine::Components::DestructibleGeometryCollection>(entity);
+    if (!dc || !dc->initialized || dc->runtimeId == 0u)
+        return false;
+
+    const auto* wt = world.GetComponent<GameEngine::Components::WorldTransform>(entity);
+    const auto* t = world.GetComponent<GameEngine::Components::Transform>(entity);
+    const Physics::Transform rootTransform = ExtractDestructibleRootTransform(wt, t);
+
+    EnsureExternalProvidersRegistered();
+    PendingMeshPublish pending{};
+    bool hasPublish = false;
+
+    {
+        auto& store = GetStore();
+        std::lock_guard<std::mutex> lock(store.Mutex);
+        DestructibleRuntimeEntry* entry = store.Destructibles.Find(dc->runtimeId);
+        if (!entry || !entry->instance)
+            return false;
+
+        const float32 peakStrain = impulseMag * 2.0f;
+        entry->instance->ApplyRadialStrain(worldPoint, radius, peakStrain, impulseMag);
+        dc->intactPieceCount = entry->instance->GetIntactPieceCount();
+        dc->detachedPieceCount = entry->instance->GetDetachedPieceCount();
+
+        std::vector<Physics::Transform> currentTransforms;
+        entry->instance->SyncTransformsFromPhysics(currentTransforms);
+        if (auto cpuMesh = BuildDestructibleRenderMesh(entry->pieceMeshes, currentTransforms, rootTransform))
+        {
+            ++entry->geometryRevision;
+            entry->lastPublishedTransforms = std::move(currentTransforms);
+            const GameEngine::Components::WorldTransform publishWt = MakePublishWorldTransform(wt, rootTransform);
+            Engine::Renderer::ProceduralMeshPayload payload{};
+            payload.LocalBounds = Engine::Renderer::ProceduralMeshInstanceService::ComputeBoundingBox(*cpuMesh);
+            payload.CpuMesh = std::move(cpuMesh);
+            payload.GeometryRevision = entry->geometryRevision;
+            payload.BaseColor = Mathematics::Vector4{0.68f, 0.65f, 0.60f, 1.0f};
+            payload.Roughness = 0.78f;
+            payload.Metallic = 0.0f;
+            payload.DoubleSided = false;
+            pending = PendingMeshPublish{kDestructibleProviderId, entity, publishWt, std::move(payload)};
+            hasPublish = true;
+        }
+        else
+        {
+            ++entry->geometryRevision;
+        }
+    }
+
+    if (hasPublish)
+    {
+        Engine::Renderer::ProceduralMeshInstanceService::Get().UpsertEntityMesh(
+            pending.providerId, nullptr, world, pending.entity, pending.worldTransform, pending.payload);
+    }
+    return true;
+}
+
 bool PhysicsAdvancedSyncSystem::GetVehicleWheelTelemetry(Physics::VehicleHandle handle,
                                                          std::uint32_t wheelCount,
                                                          std::vector<VehicleWheelTelemetry>& outWheels)
@@ -619,13 +1223,18 @@ bool PhysicsAdvancedSyncSystem::GetVehicleWheelTelemetry(Physics::VehicleHandle 
 
 void PhysicsAdvancedSyncSystem::ClearRuntimeState()
 {
-    auto& store = GetStore();
-    std::lock_guard<std::mutex> lock(store.Mutex);
-    store.Meshes.Clear();
-    store.Destructibles.Clear();
-    store.RagdollCapsuleShapes.Clear();
-    store.RagdollHeadShapes.Clear();
-    store.NextId = 1u;
+    {
+        auto& store = GetStore();
+        std::lock_guard<std::mutex> lock(store.Mutex);
+        store.Cloths.Clear();
+        store.Destructibles.Clear();
+        store.RagdollCapsuleShapes.Clear();
+        store.RagdollHeadShapes.Clear();
+        store.NextId = 1u;
+    }
+    auto& svc = Engine::Renderer::ProceduralMeshInstanceService::Get();
+    svc.ReleaseProvider(kClothProviderId, nullptr);
+    svc.ReleaseProvider(kDestructibleProviderId, nullptr);
 }
 
 void PhysicsAdvancedSyncSystem::Update(ECS::World& world, float32 deltaTime)
@@ -650,7 +1259,7 @@ void PhysicsAdvancedSyncSystem::Update(ECS::World& world, float32 deltaTime)
 
     auto* pw = PhysicsWorldService::TryGet();
     const Physics::Vector3 gravity = PhysicsWorldService::GetSettings().gravity;
-    SyncCloths(world, deltaTime, gravity);
+    SyncCloths(world, deltaTime, gravity, m_RenderServices);
 
     if (!pw)
         return;
@@ -658,7 +1267,7 @@ void PhysicsAdvancedSyncSystem::Update(ECS::World& world, float32 deltaTime)
     SyncConstraints(world, *pw, gen);
     SyncVehicles(world, *pw, gen);
     SyncRagdolls(world, *pw, gen);
-    SyncDestructibles(world, *pw, gen);
+    SyncDestructibles(world, *pw, gen, m_RenderServices);
 }
 
 void PhysicsAdvancedWritebackSystem::Update(ECS::World& world, float32 /*deltaTime*/)

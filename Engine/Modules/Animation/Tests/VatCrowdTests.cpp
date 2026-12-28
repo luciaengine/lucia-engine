@@ -1,6 +1,10 @@
 #include <gtest/gtest.h>
 
+#include "Animation/VatCrowdComponent.h"
+#include "Animation/VatCrowdSystem.h"
+#include "ECS/WorldTemplateImplementations.inl"
 #include "Animation/VertexAnimationTexture.h"
+#include "ECS/World.h"
 #include "Mathematics/HalfFloat.h"
 
 #include <algorithm>
@@ -420,4 +424,78 @@ TEST(VatCrowdTests, TenThousandInstanceBatchEvaluationIsFiniteAndDeterministic)
         EXPECT_FLOAT_EQ(run1[i].Normal.y, run2[i].Normal.y);
         EXPECT_FLOAT_EQ(run1[i].Normal.z, run2[i].Normal.z);
     }
+}
+
+TEST(VatCrowdSystemTests, ComponentIsTriviallyCopyableAndPacksCustom0)
+{
+    using GameEngine::Animation::PackVatCustom0;
+    using GameEngine::Components::VatCrowd;
+    using GameEngine::Mathematics::Vector4;
+
+    static_assert(std::is_trivially_copyable_v<VatCrowd>);
+    static_assert(std::is_standard_layout_v<VatCrowd>);
+
+    VatCrowd crowd{};
+    crowd.clipIndex = 3u;
+    crowd.speed = 1.5f;
+    crowd.timeOffset = 0.25f;
+    crowd.frameCount = 30u;
+    crowd.fps = 30.0f;
+    crowd.looping = true;
+    crowd.playing = true;
+
+    const Vector4 packed = PackVatCustom0(crowd, 0.9f);
+    EXPECT_NEAR(packed.x, 0.15f, 1e-5f); // wrapped (0.9 + 0.25) mod 1.0
+    EXPECT_FLOAT_EQ(packed.y, 1.5f);
+    EXPECT_FLOAT_EQ(packed.z, 1.0f);
+    EXPECT_FLOAT_EQ(packed.w, 3.0f);
+
+    crowd.playing = false;
+    const Vector4 paused = PackVatCustom0(crowd, 0.2f);
+    EXPECT_FLOAT_EQ(paused.y, 0.0f);
+}
+
+TEST(VatCrowdSystemTests, SystemTicksLoopingClampingAndPausedEntities)
+{
+    using GameEngine::Animation::VatCrowdSystem;
+    using GameEngine::Components::VatCrowd;
+    using GameEngine::Mathematics::Vector4;
+
+    GameEngine::ECS::World world;
+    VatCrowdSystem system;
+    EXPECT_STREQ(system.GetName(), "VatCrowdSystem");
+
+    const auto loopingEntity = world.CreateEntity();
+    const auto clampedEntity = world.CreateEntity();
+    const auto pausedEntity = world.CreateEntity();
+
+    world.AddComponentImmediate(loopingEntity, VatCrowd{ 0u, 1.0f, 0.0f, 30u, 30.0f, true, true });
+    world.AddComponentImmediate(clampedEntity, VatCrowd{ 1u, 2.0f, 0.0f, 30u, 30.0f, false, true });
+    world.AddComponentImmediate(pausedEntity, VatCrowd{ 2u, 1.0f, 0.4f, 30u, 30.0f, true, false });
+
+    // First frame registers entities at t = 0.
+    system.Update(world, 0.25f);
+    EXPECT_EQ(system.GetTrackedEntityCount(), 3u);
+    EXPECT_FLOAT_EQ(system.GetEntityTime(loopingEntity), 0.0f);
+
+    // Second frame advances active entities.
+    system.Update(world, 0.6f);
+    EXPECT_NEAR(system.GetEntityTime(loopingEntity), 0.6f, 1e-5f);
+    EXPECT_NEAR(system.GetEntityTime(clampedEntity), 1.0f, 1e-5f); // 0.6 * 2.0 clamped to 1.0s
+    EXPECT_FLOAT_EQ(system.GetEntityTime(pausedEntity), 0.0f);
+
+    // Third frame wraps looping entity.
+    system.Update(world, 0.6f);
+    EXPECT_NEAR(system.GetEntityTime(loopingEntity), 0.2f, 1e-5f);
+
+    Vector4 custom0{};
+    ASSERT_TRUE(system.TryGetPackedCustom0(pausedEntity, custom0));
+    EXPECT_NEAR(custom0.x, 0.4f, 1e-5f);
+    EXPECT_FLOAT_EQ(custom0.y, 0.0f);
+    EXPECT_FLOAT_EQ(custom0.w, 2.0f);
+
+    world.DestroyEntityImmediate(pausedEntity);
+    system.Update(world, 0.0f);
+    EXPECT_EQ(system.GetTrackedEntityCount(), 2u);
+    EXPECT_FALSE(system.TryGetPackedCustom0(pausedEntity, custom0));
 }

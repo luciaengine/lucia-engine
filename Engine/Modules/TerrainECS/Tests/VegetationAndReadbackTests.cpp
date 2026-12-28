@@ -1,11 +1,17 @@
 // SPDX-License-Identifier: MIT
 
 #include "TerrainECS/GpuTerrainReadbackQueue.h"
+#include "TerrainECS/TerrainDynamicSystems.h"
+#include "ECS/WorldTemplateImplementations.inl"
 #include "TerrainECS/TrampledVegetationTrails.h"
+
+#include "Components/Transform.h"
+#include "ECS/World.h"
 
 #include <gtest/gtest.h>
 
 #include <array>
+#include <memory>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -468,6 +474,97 @@ TEST(GpuTerrainReadbackQueueTests, NonFiniteHeightSamplesAndInvalidDescriptorsFa
     EXPECT_FALSE(hit);
     EXPECT_FLOAT_EQ(h, 7.0f);
     EXPECT_GE(queue.GetDiagnostics().NonFiniteQueries, 1u);
+}
+
+TEST(VegetationTrailsTests, SystemStampsMovingEntitiesAndPublishesDirtySnapshot)
+{
+    using namespace GameEngine;
+    using namespace GameEngine::TerrainECS;
+    VegetationTrailSystemConfig cfg{};
+    cfg.TrailsConfig.Resolution = 32u;
+    cfg.TrailsConfig.TexelSize = 0.5f;
+    cfg.StampRadius = 0.8f;
+    cfg.StampStrength = 0.9f;
+    cfg.EnableRecovery = false;
+
+    VegetationTrailSystem system(cfg);
+    EXPECT_STREQ(system.GetName(), "VegetationTrailSystem");
+
+    ECS::World world;
+    const ECS::EntityHandle walker = world.CreateEntity();
+    Components::WorldTransform xform{};
+    xform.Position = Mathematics::WorldPosition{ -1.0, 0.0, 0.0 };
+    xform.Version = 1u;
+    world.AddComponentImmediate(walker, xform);
+
+    system.SetFocus(Vector2(0.0f, 0.0f));
+    system.ConsumeDirtySnapshot();
+
+    system.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(system.GetLastStampCount(), 0u);
+
+    auto* mutXform = world.GetComponentForWrite<Components::WorldTransform>(walker);
+    ASSERT_NE(mutXform, nullptr);
+    mutXform->Position = Mathematics::WorldPosition{ 1.0, 0.0, 0.0 };
+    mutXform->Version = 2u;
+
+    system.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(system.GetLastStampCount(), 1u);
+
+    const VegetationTrailDirtySnapshot snapshot = system.ConsumeDirtySnapshot();
+    EXPECT_GT(snapshot.Generation, 0u);
+    EXPECT_FALSE(snapshot.DirtyRect.IsEmpty());
+    EXPECT_GT(snapshot.UploadRectCount, 0u);
+    EXPECT_GT(system.GetTrails().Sample(Vector2(0.0f, 0.0f)).Strength, 0.0f);
+}
+
+TEST(GpuTerrainReadbackQueueTests, ReadbackPumpCompletesAndInvokesCallback)
+{
+    using namespace GameEngine;
+    using namespace GameEngine::TerrainECS;
+    GpuTerrainReadbackQueue queue;
+    GpuTerrainReadbackPump pump(queue);
+
+    uint64 callbackGen = 0u;
+    uint32 callbackCount = 0u;
+    pump.SetSnapshotCallback([&](const std::shared_ptr<const TerrainReadbackSnapshot>& snapshot)
+    {
+        callbackGen = snapshot->GetGeneration();
+        ++callbackCount;
+    });
+
+    TerrainReadbackSnapshotDesc desc{};
+    desc.TileSize = 10.0f;
+    desc.SamplesPerSide = 2u;
+    const std::array<TerrainTileIndexEntry, 1> tiles{
+        TerrainTileIndexEntry{ 0, 0, 0u, 0.0f, 1.0f }
+    };
+
+    const uint64 reqId = pump.Schedule(desc, tiles);
+    ASSERT_NE(reqId, GpuTerrainReadbackQueue::kInvalidRequestId);
+    EXPECT_EQ(pump.GetInFlightCount(), 1u);
+
+    // Not ready yet: zero completions, callback stays silent.
+    EXPECT_EQ(pump.Pump([](uint64, std::vector<float32>&) { return false; }), 0u);
+    EXPECT_EQ(callbackCount, 0u);
+
+    // Ready on next pump: completes request and fires callback once.
+    const uint32 completed = pump.Pump([reqId](uint64 id, std::vector<float32>& outHeights)
+    {
+        if (id != reqId)
+            return false;
+        outHeights = { 4.0f, 4.0f, 4.0f, 4.0f };
+        return true;
+    });
+    EXPECT_EQ(completed, 1u);
+    EXPECT_EQ(pump.GetInFlightCount(), 0u);
+    EXPECT_EQ(callbackCount, 1u);
+    EXPECT_EQ(callbackGen, queue.GetPublishedGeneration());
+    EXPECT_FLOAT_EQ(queue.SampleHeight(5.0f, 5.0f), 4.0f);
+
+    // Subsequent pump with no new generation does not re-fire callback.
+    EXPECT_EQ(pump.Pump(), 0u);
+    EXPECT_EQ(callbackCount, 1u);
 }
 
 } // namespace

@@ -27,6 +27,7 @@ struct GameFeel
     float RecoilStiffness = 240.0f;
     float RecoilDamping = 22.0f;
     float FlashDurationMs = 95.0f;
+    bool Enabled = true;
 };
 
 static_assert(std::is_trivially_copyable_v<GameFeel>,

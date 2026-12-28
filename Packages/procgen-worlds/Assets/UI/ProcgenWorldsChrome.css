@@ -5,3 +5,11 @@
     background-position: center;
     background-image-tint: var(--ui_color_icon);
 }
+
+.procgen-worlds-inspector-icon {
+    background-image: url("procgen-worlds:UI/procgen-worlds-icon.svg");
+    background-size: 14px 14px;
+    background-repeat: no-repeat;
+    background-position: center;
+    background-image-tint: var(--ui_color_icon);
+}

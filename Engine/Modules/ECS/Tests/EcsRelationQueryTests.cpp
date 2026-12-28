@@ -1,4 +1,5 @@
 #include "ECS/CompiledRelationQuery.h"
+#include "ECS/RelationQueryWorldBridge.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/RelationIndex.h"
@@ -406,4 +407,59 @@ TEST(CompiledRelationQuery, PopulatesFromWorldAndRelationIndex) {
         EXPECT_EQ(matches[0][0], childA);
         EXPECT_EQ(matches[0][1], grandChild);
     }
+}
+
+TEST(RelationQueryWorldBridge, SyncsLiveComponentRelationsAndExecutesCompiledQuery) {
+    World world;
+    const EntityHandle root = world.CreateEntity();
+    const EntityHandle childA = world.CreateEntity();
+    const EntityHandle childB = world.CreateEntity();
+    const EntityHandle grandChild = world.CreateEntity();
+    const EntityHandle deadTarget = world.CreateEntity();
+
+    world.AddComponentImmediate<TestParentLink>(childA, TestParentLink{root});
+    world.AddComponentImmediate<TestParentLink>(childB, TestParentLink{root});
+    world.AddComponentImmediate<TestParentLink>(grandChild, TestParentLink{childA});
+    // Edge to a destroyed entity should be filtered out on sync.
+    const EntityHandle dangling = world.CreateEntity();
+    world.AddComponentImmediate<TestParentLink>(dangling, TestParentLink{deadTarget});
+    world.DestroyEntityImmediate(deadTarget);
+
+    GameEngine::ECS::RelationQueryWorldBridge bridge;
+    bridge.ReserveScratch(16u);
+    bridge.BindComponentRelation<TestParentLink, &TestParentLink::Target>(kParentOf);
+    // Add a manual exclusion edge blocking childA from matching.
+    bridge.AddEdge(kBlocked, childA, grandChild);
+
+    const CompiledRelationQuery grandchildren = CompiledRelationQuery::Compile({
+        RelationQueryTerm::Match(kParentOf, QueryTermOperand::Variable(0), QueryTermOperand::Constant(root)),
+        RelationQueryTerm::Match(kParentOf, QueryTermOperand::Variable(1), QueryTermOperand::Variable(0)),
+        RelationQueryTerm::Exclude(kBlocked, QueryTermOperand::Variable(0), QueryTermOperand::Variable(1)),
+    });
+    ASSERT_TRUE(grandchildren.IsValid());
+
+    std::vector<std::array<EntityHandle, kMaxQueryVariables>> matches;
+    EXPECT_EQ(bridge.ExecuteAll(world, grandchildren, matches), 0u);
+    EXPECT_EQ(bridge.EdgeCount(kParentOf), 3u);
+
+    bridge.RemoveEdge(kBlocked, childA, grandChild);
+    ASSERT_EQ(bridge.ExecuteAll(world, grandchildren, matches, false), 1u);
+    EXPECT_EQ(matches[0][0], childA);
+    EXPECT_EQ(matches[0][1], grandChild);
+
+    // Updating a component link refreshes results automatically on the next synced Execute.
+    *world.GetComponentForWrite<TestParentLink>(grandChild) = TestParentLink{childB};
+    ASSERT_EQ(bridge.ExecuteAll(world, grandchildren, matches, true), 1u);
+    EXPECT_EQ(matches[0][0], childB);
+    EXPECT_EQ(matches[0][1], grandChild);
+
+    // SyncFromRelationIndex populates directly from a RelationIndex over known targets.
+    RelationIndex<TestParentTag, TestParentLink, &TestParentLink::Target> parentIndex;
+    const std::array<EntityHandle, 4> targets = {root, childA, childB, grandChild};
+    bridge.UnbindRelation(kParentOf);
+    bridge.SyncFromRelationIndex(kParentOf, world, parentIndex, targets);
+    EXPECT_EQ(bridge.EdgeCount(kParentOf), 3u);
+    ASSERT_EQ(bridge.ExecuteAll(world, grandchildren, matches, false), 1u);
+    EXPECT_EQ(matches[0][0], childB);
+    EXPECT_EQ(matches[0][1], grandChild);
 }

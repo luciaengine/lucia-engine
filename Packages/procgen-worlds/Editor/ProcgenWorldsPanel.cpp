@@ -3,9 +3,11 @@
 #include "AssetCore/AssetTypes.h"
 #include "Assets/AssetManager.h"
 #include "Components/HierarchyQueries.h"
+#include "Components/Name.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "Editor/Registries/EditorSceneCommands.h"
+#include "ProcgenWorldComponent.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Types/FormatNumber.h"
@@ -288,6 +290,9 @@ void ProcgenWorldsPanel::OnLayoutBound()
     MountScrollContent(FindById<ScrollView>("ProcgenWorldsScroll"_sid).Get(),
                        FindById<UIElement>("ProcgenWorldsContent"_sid).Get());
 
+    if (auto* spawnBtn = FindById<Button>("ProcgenWorldsSpawnComponentButton"_sid).Get())
+        spawnBtn->SetOnClick([this](UIEvent&) { SpawnComponentInScene(m_LastGeneratedKind); });
+
     if (auto* terrainButton = FindById<Button>("ProcgenWorldsGenerateTerrainButton"_sid).Get())
         terrainButton->SetOnClick([this](UIEvent&) { GenerateInScene(WorldSpawnKind::WorldMapTerrain); });
 
@@ -322,6 +327,28 @@ void ProcgenWorldsPanel::SetStatus(const std::string& message)
 {
     if (auto* statusLabel = FindById<Label>("ProcgenWorldsStatus"_sid).Get())
         statusLabel->SetText(message);
+}
+
+void ProcgenWorldsPanel::SpawnComponentInScene(WorldSpawnKind kind)
+{
+    m_Settings->Sanitize();
+    m_Overrides.Sanitize();
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+    {
+        SetStatus("No active scene world available.");
+        return;
+    }
+
+    ECS::EntityHandle entity = world->CreateEntity();
+    world->AddComponent<Components::Name>(entity, Components::MakeName("Procedural World"));
+    world->AddComponent<Components::Transform>(entity, Components::Transform{});
+    const Components::ProcgenWorld comp = MakeWorldComponent(*m_Settings, kind, m_Overrides);
+    world->AddComponent<Components::ProcgenWorld>(entity, comp);
+
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+    Editor::EditorSceneCommands::Get().SelectEntity(entity);
+    SetStatus("Spawned live Procedural World entity into active scene.");
 }
 
 void ProcgenWorldsPanel::GenerateInScene(WorldSpawnKind kind)

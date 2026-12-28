@@ -40,6 +40,7 @@ public:
     const ProcgenDungeonsTelemetry& GetLastTelemetry() const { return m_LastTelemetry; }
 
     void GenerateInScene();
+    void SpawnComponentInScene();
     void ClearGenerated();
 
 private:

@@ -59,6 +59,7 @@ private:
     void RunSelectedDemo();
     void RunAllChecks();
     void SpawnDemoInScene(int catalogIndex);
+    void SpawnLiveRingInScene();
     void ClearSpawnedDemo();
     void SetSceneStatus(const std::string& message);
     void BuildOverrideControls();

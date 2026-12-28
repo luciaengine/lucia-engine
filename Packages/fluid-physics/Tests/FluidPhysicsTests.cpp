@@ -1,11 +1,16 @@
+#include "Assets/ModelAsset.h"
+#include "Components/Transform.h"
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/Component/ComponentRegistry.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
+#include "Engine/Rendering/ProceduralMeshInstanceService.h"
 #include "FlipGridSolver.h"
 #include "FluidPhysicsComponent.h"
 #include "FluidPhysicsSceneSchema.h"
+#include "FluidPhysicsSystem.h"
 #include "GranularSoilDeposition.h"
 #include "Scene/SceneSchemaRegistry.h"
 #include "SphFluidSolver.h"
@@ -595,6 +600,73 @@ TEST(FluidPhysicsComponentTests, RegistryFactoryWorldAndSchemaRoundTrip)
     EXPECT_EQ(loaded->SoilSourceX, 7);
     EXPECT_EQ(loaded->SoilSourceZ, 14);
     EXPECT_FLOAT_EQ(loaded->RodAngularDamping, 0.09f);
+}
+
+TEST(FluidPhysicsSystemTests, HeadlessExtractionBuildsAndStepsAllModes)
+{
+    ECS::World world(nullptr);
+    const std::uint64_t worldId = world.GetWorldId();
+    FluidPhysicsSystem::ClearWorld(worldId);
+
+    const ECS::EntityHandle entity = world.CreateEntity();
+    Components::WorldTransform wt{};
+    wt.Position = Mathematics::WorldPosition{0.0, 0.0, 0.0};
+    wt.Basis = Mathematics::Matrix3x3::Identity();
+    wt.Version = 1u;
+    world.AddComponentImmediate(entity, wt);
+
+    FluidPhysicsSystem system(nullptr);
+    auto& meshService = Engine::Renderer::ProceduralMeshInstanceService::Get();
+
+    const Components::FluidPhysicsMode modes[] = {
+        Components::FluidPhysicsMode::Sph,
+        Components::FluidPhysicsMode::Flip,
+        Components::FluidPhysicsMode::Soil,
+        Components::FluidPhysicsMode::Rod,
+    };
+
+    std::uint64_t prevRev = 0u;
+    for (Components::FluidPhysicsMode mode : modes)
+    {
+        Components::FluidPhysics comp{};
+        comp.Mode = mode;
+        world.AddComponentImmediate(entity, comp);
+
+        system.Update(world, 0.0f);
+        Engine::Renderer::ExternalProceduralMeshInfo initialInfo{};
+        ASSERT_TRUE(meshService.ResolveExternalMesh(kProceduralProviderId, world, entity, initialInfo));
+        ASSERT_NE(initialInfo.CpuMesh, nullptr);
+        ASSERT_FALSE(initialInfo.CpuMesh->Vertices.empty());
+        ASSERT_FALSE(initialInfo.CpuMesh->Indices.empty());
+        ASSERT_EQ(initialInfo.CpuMesh->Indices.size() % 3u, 0u);
+        EXPECT_GT(initialInfo.GeometryRevision, prevRev);
+        EXPECT_GT(initialInfo.LocalBoundingRadiusMeters, 0.05f);
+
+        const std::size_t vertCount = initialInfo.CpuMesh->Vertices.size();
+        for (std::uint32_t idx : initialInfo.CpuMesh->Indices)
+            EXPECT_LT(idx, static_cast<std::uint32_t>(vertCount));
+
+        for (const GameEngine::Vertex& v : initialInfo.CpuMesh->Vertices)
+        {
+            const float nLen = std::sqrt(
+                v.Normal[0] * v.Normal[0] + v.Normal[1] * v.Normal[1] + v.Normal[2] * v.Normal[2]);
+            EXPECT_TRUE(std::isfinite(nLen));
+            EXPECT_NEAR(nLen, 1.0f, 1.0e-2f);
+        }
+
+        for (int step = 0; step < 3; ++step)
+            system.Update(world, 1.0f / 60.0f);
+
+        Engine::Renderer::ExternalProceduralMeshInfo steppedInfo{};
+        ASSERT_TRUE(meshService.ResolveExternalMesh(kProceduralProviderId, world, entity, steppedInfo));
+        EXPECT_GT(steppedInfo.GeometryRevision, initialInfo.GeometryRevision);
+        prevRev = steppedInfo.GeometryRevision;
+    }
+
+    world.DestroyEntityImmediate(entity);
+    system.Update(world, 1.0f / 60.0f);
+    Engine::Renderer::ExternalProceduralMeshInfo goneInfo{};
+    EXPECT_FALSE(meshService.ResolveExternalMesh(kProceduralProviderId, world, entity, goneInfo));
 }
 
 } // namespace

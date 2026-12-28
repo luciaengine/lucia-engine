@@ -5,7 +5,8 @@
   </UIElement>
   <Label id="VoxelSubtitle" class="voxel-subtitle" text="Generate 3D voxel terrain chunks or QEF remeshed surfaces, export .lsv8 sparse volumes, and override materials or surface props." />
   <UIElement class="voxel-actions">
-    <Button id="VoxelGenerateButton" class="small primary" text="Generate in Scene" tooltip="Generate 3D voxel terrain meshes, lights, props, and sparse volume assets in the active scene" />
+    <Button id="VoxelSpawnVolumeButton" class="small primary" text="Spawn Voxel Volume in Scene" tooltip="Create a live Voxel World Volume entity in the active scene with editable Inspector parameters" />
+    <Button id="VoxelGenerateButton" class="small secondary" text="Generate in Scene" tooltip="Generate 3D voxel terrain meshes, lights, props, and sparse volume assets in the active scene" />
     <Button id="VoxelExportButton" class="small secondary" text="Export .lsv8" tooltip="Write the active chunk as a sparse 8x8x8 .lsv8 volume asset" />
     <Button id="VoxelClearButton" class="small secondary" text="Clear" tooltip="Remove the last generated voxel world from the scene" />
   </UIElement>
