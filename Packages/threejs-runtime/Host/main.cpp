@@ -1,0 +1,451 @@
+#include "Core/ThreeJsSession.h"
+#include "Host/StandaloneHostHud.h"
+#include "Host/StandaloneHostManifest.h"
+#include "Host/StandaloneHostOptions.h"
+
+#include "Core/ApplicationPaths.h"
+#include "Core/EngineLoggerBridge.h"
+#include "ECS/World.h"
+#include "Logger/Logger.h"
+#include "Platform/Window.h"
+#include "Rendering/Core/CommandList.h"
+#include "Rendering/Core/Device.h"
+#include "Types/PathUtils.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <iostream>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace
+{
+
+using GameEngine::ThreeJsRuntime::ApplyManifestDefaults;
+using GameEngine::ThreeJsRuntime::FormatStandaloneHostUsage;
+using GameEngine::ThreeJsRuntime::HostRendererMode;
+using GameEngine::ThreeJsRuntime::HostRendererModeDisplayName;
+using GameEngine::ThreeJsRuntime::HostRendererSelection;
+using GameEngine::ThreeJsRuntime::LoadStandaloneHostManifest;
+using GameEngine::ThreeJsRuntime::ParseStandaloneHostArgs;
+using GameEngine::ThreeJsRuntime::SelectHostRendererMode;
+using GameEngine::ThreeJsRuntime::StandaloneHostHud;
+using GameEngine::ThreeJsRuntime::StandaloneHostHudConfig;
+using GameEngine::ThreeJsRuntime::StandaloneHostManifest;
+using GameEngine::ThreeJsRuntime::StandaloneHostOptions;
+using GameEngine::ThreeJsRuntime::ThreeJsSession;
+using GameEngine::ThreeJsRuntime::ThreeJsSessionConfig;
+using GameEngine::ThreeJsRuntime::ValidateStandaloneHostManifestFiles;
+using GameEngine::ThreeJsRuntime::ValidateStandaloneHostOptions;
+using GameEngine::ThreeJsRuntime::WebGLPathTracingSettings;
+
+constexpr uint64_t kHudLogIntervalFrames = 60u;
+
+std::filesystem::path DiscoverOptionalDirectory(const std::vector<std::filesystem::path>& candidates,
+                                                const std::filesystem::path& marker)
+{
+    std::error_code fsError;
+    for (const std::filesystem::path& candidate : candidates)
+    {
+        if (candidate.empty() || !std::filesystem::is_directory(candidate, fsError) || fsError)
+        {
+            fsError.clear();
+            continue;
+        }
+        if (marker.empty() || std::filesystem::exists(candidate / marker, fsError))
+            return candidate.lexically_normal();
+        fsError.clear();
+    }
+    return {};
+}
+
+std::filesystem::path ResolveExecutableDirectory(int argc, char** argv)
+{
+    const std::filesystem::path engineExeDir = GameEngine::ApplicationPaths::GetExecutableDirectory();
+    if (!engineExeDir.empty())
+        return engineExeDir;
+    if (argc > 0 && argv[0] != nullptr)
+    {
+        std::error_code fsError;
+        const std::filesystem::path canonicalExe =
+            std::filesystem::weakly_canonical(GameEngine::PathFromUtf8(argv[0]), fsError);
+        if (!fsError && canonicalExe.has_parent_path())
+            return canonicalExe.parent_path();
+    }
+    return std::filesystem::current_path();
+}
+
+uint64_t ResolveGpuBudgetBytes(const GameEngine::Rendering::RenderingDeviceCapabilities& caps)
+{
+    if (caps.memoryTopology.has_value() && caps.memoryTopology->deviceLocalHeapBytesTotal > 0u)
+        return caps.memoryTopology->deviceLocalHeapBytesTotal;
+    return static_cast<uint64_t>(caps.dedicatedVideoMemory);
+}
+
+bool RecordAndPresentWindowFrame(GameEngine::Rendering::IDevice& device,
+                                  ThreeJsSession& session,
+                                  bool& warnedFormatMismatch,
+                                  std::string& outError)
+{
+    if (!device.BeginFrame())
+    {
+        outError = "IDevice::BeginFrame failed.";
+        return false;
+    }
+
+    const GameEngine::Rendering::TextureHandle backbuffer = device.GetCurrentSwapchainImageHandle();
+    auto commandList = device.CreateCommandList(GameEngine::Rendering::IDevice::QueueType::Graphics);
+    if (!commandList)
+    {
+        device.Present();
+        outError = "Failed to create graphics command list.";
+        return false;
+    }
+
+    commandList->Begin();
+    session.WebGLRenderer().RecordFrame(*commandList, GameEngine::Rendering::ResourceState::CopySource);
+
+    const GameEngine::Rendering::TextureHandle outputTex = session.WebGLRenderer().OutputTexture();
+    uint32_t swapchainWidth = 0;
+    uint32_t swapchainHeight = 0;
+    const bool hasSwapchainSize = device.GetSwapchainSize(swapchainWidth, swapchainHeight);
+    const bool formatsMatch = device.GetSwapchainTextureFormat() == GameEngine::Rendering::TextureFormat::RGBA8_UNORM;
+    const bool sizesMatch = hasSwapchainSize &&
+                            swapchainWidth == session.WebGLRenderer().OutputWidth() &&
+                            swapchainHeight == session.WebGLRenderer().OutputHeight();
+
+    if (outputTex.IsValid() && backbuffer.IsValid() && sizesMatch && formatsMatch)
+    {
+        commandList->Barrier(GameEngine::Rendering::ResourceBarrier::CreateTextureBarrier(
+            backbuffer, GameEngine::Rendering::ResourceState::Undefined,
+            GameEngine::Rendering::ResourceState::CopyDest, 0u, 1u, 0u, 1u));
+        commandList->CopyTexture(outputTex, backbuffer);
+        commandList->Barrier(GameEngine::Rendering::ResourceBarrier::CreateTextureBarrier(
+            backbuffer, GameEngine::Rendering::ResourceState::CopyDest,
+            GameEngine::Rendering::ResourceState::Common, 0u, 1u, 0u, 1u));
+    }
+    else if (outputTex.IsValid() && backbuffer.IsValid() && !formatsMatch && !warnedFormatMismatch)
+    {
+        warnedFormatMismatch = true;
+        Logger::Log::Warning(
+            "[ThreeJsStandaloneHost] Swapchain format differs from RGBA8_UNORM; direct CopyTexture skipped.");
+    }
+
+    commandList->End();
+    const bool submitted = device.QueueSubmit(
+        GameEngine::Rendering::IDevice::QueueType::Graphics, {commandList.get()}, {}, {});
+    device.Present();
+    if (!submitted)
+    {
+        outError = "IDevice::QueueSubmit failed.";
+        return false;
+    }
+    return true;
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    Logger::Log::RedirectToSharedState(GameEngine::GetEngineLoggerState());
+    Logger::Log::Config logConfig{};
+    logConfig.GlobalMinLevel = Logger::LogLevel::Info;
+    Logger::Log::Initialize(logConfig);
+
+    std::vector<std::string_view> cliArgs;
+    cliArgs.reserve(argc > 1 ? static_cast<size_t>(argc - 1) : 0u);
+    for (int argIndex = 1; argIndex < argc; ++argIndex)
+        cliArgs.emplace_back(argv[argIndex]);
+
+    StandaloneHostOptions options{};
+    std::string error;
+    if (!ParseStandaloneHostArgs(cliArgs, options, error))
+    {
+        Logger::Log::Error("[ThreeJsStandaloneHost] {}", error);
+        std::cerr << error << "\n\n" << FormatStandaloneHostUsage();
+        Logger::Log::Shutdown();
+        return 1;
+    }
+    if (options.ShowHelp)
+    {
+        std::cout << FormatStandaloneHostUsage();
+        Logger::Log::Shutdown();
+        return 0;
+    }
+
+    const std::filesystem::path exeDir = ResolveExecutableDirectory(argc, argv);
+    if (options.ManifestPath.empty() && options.EntryScript.empty())
+    {
+        std::error_code fsError;
+        const std::filesystem::path bundledManifest = exeDir / "bundle" / "manifest.json";
+        const std::filesystem::path adjacentManifest = exeDir / "manifest.json";
+        if (std::filesystem::is_regular_file(bundledManifest, fsError) && !fsError)
+            options.ManifestPath = bundledManifest;
+        else if (std::filesystem::is_regular_file(adjacentManifest, fsError) && !fsError)
+            options.ManifestPath = adjacentManifest;
+    }
+
+    StandaloneHostManifest manifest{};
+    std::filesystem::path bundleRoot;
+    if (!options.ManifestPath.empty())
+    {
+        if (!LoadStandaloneHostManifest(options.ManifestPath, manifest, error))
+        {
+            Logger::Log::Error("[ThreeJsStandaloneHost] {}", error);
+            Logger::Log::Shutdown();
+            return 1;
+        }
+        bundleRoot = options.ManifestPath.parent_path();
+        if (bundleRoot.empty())
+            bundleRoot = std::filesystem::current_path();
+        if (!ValidateStandaloneHostManifestFiles(bundleRoot, manifest, error))
+        {
+            Logger::Log::Error("[ThreeJsStandaloneHost] {}", error);
+            Logger::Log::Shutdown();
+            return 1;
+        }
+        ApplyManifestDefaults(manifest, bundleRoot, options);
+    }
+
+    if (!ValidateStandaloneHostOptions(options, error))
+    {
+        Logger::Log::Error("[ThreeJsStandaloneHost] {}", error);
+        std::cerr << error << "\n\n" << FormatStandaloneHostUsage();
+        Logger::Log::Shutdown();
+        return 1;
+    }
+
+    std::error_code fsError;
+    if (!std::filesystem::is_regular_file(options.EntryScript, fsError) || fsError)
+    {
+        Logger::Log::Error("[ThreeJsStandaloneHost] Entry script not found: '{}'.",
+                           GameEngine::PathToUtf8(options.EntryScript));
+        Logger::Log::Shutdown();
+        return 1;
+    }
+
+    const std::filesystem::path entryDir = options.EntryScript.parent_path();
+    const std::filesystem::path projectRoot = bundleRoot.empty() ? entryDir : bundleRoot;
+    const std::filesystem::path threeRoot = DiscoverOptionalDirectory(
+        {entryDir / "node_modules" / "three", projectRoot / "node_modules" / "three"},
+        std::filesystem::path("build") / "three.module.js");
+    const std::filesystem::path webLibraryRoot = DiscoverOptionalDirectory(
+        {entryDir / "node_modules" / "@lucia" / "web" / "dist" / "src",
+         projectRoot / "node_modules" / "@lucia" / "web" / "dist" / "src"},
+        "index.js");
+
+    GameEngine::Platform::Window window;
+    bool windowSystemInitialized = false;
+    uint32_t viewportWidth = options.Width;
+    uint32_t viewportHeight = options.Height;
+    bool resizePending = false;
+    uint32_t pendingWidth = viewportWidth;
+    uint32_t pendingHeight = viewportHeight;
+
+    if (!options.Headless)
+    {
+        if (!GameEngine::Platform::Window::Initialize())
+        {
+            Logger::Log::Error("[ThreeJsStandaloneHost] Failed to initialize windowing system.");
+            Logger::Log::Shutdown();
+            return 1;
+        }
+        windowSystemInitialized = true;
+
+        GameEngine::Platform::WindowDesc windowDesc{};
+        windowDesc.Title = options.Title;
+        windowDesc.Width = static_cast<int>(options.Width);
+        windowDesc.Height = static_cast<int>(options.Height);
+        if (!window.Create(windowDesc))
+        {
+            Logger::Log::Error("[ThreeJsStandaloneHost] Failed to create host window.");
+            GameEngine::Platform::Window::Terminate();
+            Logger::Log::Shutdown();
+            return 1;
+        }
+
+        window.SetFramebufferSizeHandler(
+            [&resizePending, &pendingWidth, &pendingHeight](int width, int height) {
+                if (width > 0 && height > 0)
+                {
+                    pendingWidth = static_cast<uint32_t>(width);
+                    pendingHeight = static_cast<uint32_t>(height);
+                    resizePending = true;
+                }
+            });
+
+        int framebufferWidth = 0;
+        int framebufferHeight = 0;
+        window.GetFramebufferSize(framebufferWidth, framebufferHeight);
+        if (framebufferWidth > 0 && framebufferHeight > 0)
+        {
+            viewportWidth = static_cast<uint32_t>(framebufferWidth);
+            viewportHeight = static_cast<uint32_t>(framebufferHeight);
+        }
+    }
+
+    GameEngine::Rendering::DeviceDesc deviceDesc{};
+    deviceDesc.preferredAPI = GameEngine::Rendering::GraphicsAPI::Auto;
+    deviceDesc.enableSwapchain = !options.Headless;
+    deviceDesc.enableDynamicRendering = true;
+    deviceDesc.applicationName = options.Title;
+    std::unique_ptr<GameEngine::Rendering::IDevice> device = GameEngine::Rendering::DeviceFactory::CreateDevice(deviceDesc);
+    if (!device || !device->Initialize(deviceDesc))
+    {
+        Logger::Log::Error("[ThreeJsStandaloneHost] Failed to initialize graphics device.");
+        if (windowSystemInitialized)
+        {
+            window.Destroy();
+            GameEngine::Platform::Window::Terminate();
+        }
+        Logger::Log::Shutdown();
+        return 1;
+    }
+
+    if (!options.Headless &&
+        !device->CreateAndActivateWindowTarget(window.GetNativeHandle(), viewportWidth, viewportHeight))
+    {
+        Logger::Log::Error("[ThreeJsStandaloneHost] Failed to create window swapchain target.");
+        device->Shutdown();
+        device.reset();
+        window.Destroy();
+        GameEngine::Platform::Window::Terminate();
+        Logger::Log::Shutdown();
+        return 1;
+    }
+
+    const GameEngine::Rendering::RenderingDeviceCapabilities& caps = device->GetCapabilities();
+#if defined(GE_THREEJS_HAS_WGPU) && GE_THREEJS_HAS_WGPU
+    const bool webGpuAvailable = true;
+#else
+    const bool webGpuAvailable = false;
+#endif
+    const bool pathTraceAvailable = caps.supportsRayQuery;
+    const HostRendererSelection rendererSelection =
+        SelectHostRendererMode(options.Renderer, webGpuAvailable, pathTraceAvailable);
+    if (rendererSelection.UsedFallback)
+        Logger::Log::Warning("[ThreeJsStandaloneHost] {}", rendererSelection.Reason);
+
+    Logger::Log::Info("[ThreeJsStandaloneHost] Starting '{}' with renderer '{}' ({}x{}, headless={}).",
+                      GameEngine::PathToUtf8(options.EntryScript),
+                      HostRendererModeDisplayName(rendererSelection.ActiveMode),
+                      viewportWidth,
+                      viewportHeight,
+                      options.Headless);
+
+    GameEngine::ECS::World world;
+    ThreeJsSession session;
+    ThreeJsSessionConfig sessionConfig{};
+    sessionConfig.EntryScript = options.EntryScript;
+    sessionConfig.ThreeRoot = threeRoot;
+    sessionConfig.WebLibraryRoot = webLibraryRoot;
+    sessionConfig.ProjectRoot = projectRoot;
+    sessionConfig.ShaderCacheRoot = exeDir / ".Cache" / "ThreeJsShaderCache";
+    sessionConfig.DeviceOverride = device.get();
+    sessionConfig.AutoExecuteStandaloneWebGL = options.Headless;
+    sessionConfig.StartPaused = false;
+    sessionConfig.Viewport.Width = static_cast<int32_t>(viewportWidth);
+    sessionConfig.Viewport.Height = static_cast<int32_t>(viewportHeight);
+
+    int exitCode = 0;
+    if (!session.Start(sessionConfig, world, nullptr, nullptr, error))
+    {
+        Logger::Log::Error("[ThreeJsStandaloneHost] Failed to start session: {}", error);
+        exitCode = 1;
+    }
+    else
+    {
+        if (rendererSelection.ActiveMode == HostRendererMode::PathTrace)
+        {
+            WebGLPathTracingSettings pathTraceSettings{};
+            pathTraceSettings.Enabled = true;
+            pathTraceSettings.MaxBounces = 4u;
+            pathTraceSettings.SamplesPerPixel = 1u;
+            pathTraceSettings.Accumulate = true;
+            pathTraceSettings.Denoise = true;
+            session.WebGLRenderer().SetPathTracingSettings(pathTraceSettings);
+        }
+
+        StandaloneHostHudConfig hudConfig{};
+        hudConfig.Enabled = options.ShowHud;
+        StandaloneHostHud hud(hudConfig);
+        hud.SetRendererInfo(rendererSelection.ActiveMode, device->GetHardwareDescription());
+
+        const uint64_t gpuBudgetBytes = ResolveGpuBudgetBytes(caps);
+        uint64_t frameIndex = 0;
+        bool warnedFormatMismatch = false;
+        auto previousWall = std::chrono::steady_clock::now();
+
+        while (options.MaxFrames == 0u || frameIndex < options.MaxFrames)
+        {
+            if (!options.Headless)
+            {
+                GameEngine::Platform::Window::PollEvents();
+                if (window.ShouldClose())
+                    break;
+                if (resizePending)
+                {
+                    resizePending = false;
+                    viewportWidth = std::max(StandaloneHostOptions::kMinViewportDimension, pendingWidth);
+                    viewportHeight = std::max(StandaloneHostOptions::kMinViewportDimension, pendingHeight);
+                    device->RecreateActiveWindowTargetSwapchain(viewportWidth, viewportHeight);
+                    session.Shims().ResizeViewport(
+                        static_cast<int32_t>(viewportWidth), static_cast<int32_t>(viewportHeight), 1.0);
+                    session.WebGLRenderer().SetOutputSize(viewportWidth, viewportHeight);
+                }
+            }
+
+            const auto frameStart = std::chrono::steady_clock::now();
+            const float deltaSeconds = std::clamp(
+                std::chrono::duration<float>(frameStart - previousWall).count(), 0.0f, 0.25f);
+            previousWall = frameStart;
+
+            if (!session.Tick(deltaSeconds, error))
+            {
+                Logger::Log::Error("[ThreeJsStandaloneHost] Session tick failed: {}", error);
+                exitCode = 1;
+                break;
+            }
+
+            if (!options.Headless &&
+                !RecordAndPresentWindowFrame(*device, session, warnedFormatMismatch, error))
+            {
+                Logger::Log::Error("[ThreeJsStandaloneHost] Present failed: {}", error);
+                exitCode = 1;
+                break;
+            }
+
+            ++frameIndex;
+            const double frameMs =
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStart).count();
+            hud.RecordFrame(frameMs, 0u, static_cast<uint64_t>(device->DebugGetAllocatedBytes()), gpuBudgetBytes);
+
+            if (hud.IsEnabled() &&
+                (frameIndex % kHudLogIntervalFrames == 0u ||
+                 (options.MaxFrames > 0u && frameIndex == options.MaxFrames)))
+            {
+                const std::string overlayText = hud.FormatOverlayText();
+                Logger::Log::Info("[ThreeJsStandaloneHost] {}", overlayText);
+                if (!options.Headless)
+                    window.SetTitle(options.Title + " — " + overlayText);
+            }
+        }
+    }
+
+    session.Stop();
+    device->WaitForIdle();
+    device->Shutdown();
+    device.reset();
+
+    if (windowSystemInitialized)
+    {
+        window.Destroy();
+        GameEngine::Platform::Window::Terminate();
+    }
+    Logger::Log::Shutdown();
+    return exitCode;
+}

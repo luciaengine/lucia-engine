@@ -1,0 +1,370 @@
+#include "Host/StandaloneHostHud.h"
+#include "Host/StandaloneHostManifest.h"
+#include "Host/StandaloneHostOptions.h"
+#include "Host/StandaloneThreeHostPackager.h"
+
+#include <array>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <limits>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+namespace
+{
+
+using namespace GameEngine::ThreeJsRuntime;
+
+class ScopedTempDir
+{
+public:
+    explicit ScopedTempDir(std::string_view tag)
+    {
+        m_Path = std::filesystem::temp_directory_path() /
+                 ("lucia_threejs_standalone_host_" + std::string(tag));
+        std::error_code fsError;
+        std::filesystem::remove_all(m_Path, fsError);
+        std::filesystem::create_directories(m_Path, fsError);
+    }
+
+    ~ScopedTempDir()
+    {
+        std::error_code fsError;
+        std::filesystem::remove_all(m_Path, fsError);
+    }
+
+    ScopedTempDir(const ScopedTempDir&) = delete;
+    ScopedTempDir& operator=(const ScopedTempDir&) = delete;
+
+    const std::filesystem::path& Path() const { return m_Path; }
+
+private:
+    std::filesystem::path m_Path;
+};
+
+void WriteTextFile(const std::filesystem::path& filePath, std::string_view content)
+{
+    std::error_code fsError;
+    std::filesystem::create_directories(filePath.parent_path(), fsError);
+    std::ofstream output(filePath, std::ios::binary | std::ios::trunc);
+    ASSERT_TRUE(output.is_open()) << "Failed to open " << filePath;
+    output.write(content.data(), static_cast<std::streamsize>(content.size()));
+    ASSERT_TRUE(output.good());
+}
+
+TEST(ThreeJsStandaloneHostTests, ParsesAllSupportedCliOptions)
+{
+    const std::array<std::string_view, 14> args = {
+        "--entry",
+        "bundle/game.js",
+        "--renderer=PathTrace",
+        "--width",
+        "1920",
+        "--height=1080",
+        "--title",
+        "Demo Scene",
+        "--hud",
+        "--headless",
+        "--frames",
+        "120",
+        "--manifest",
+        "bundle/manifest.json",
+    };
+
+    StandaloneHostOptions options{};
+    std::string error;
+    ASSERT_TRUE(ParseStandaloneHostArgs(args, options, error)) << error;
+    EXPECT_EQ(options.EntryScript, std::filesystem::path("bundle/game.js"));
+    EXPECT_EQ(options.ManifestPath, std::filesystem::path("bundle/manifest.json"));
+    EXPECT_EQ(options.Renderer, HostRendererMode::PathTrace);
+    EXPECT_TRUE(options.RendererSpecified);
+    EXPECT_EQ(options.Width, 1920u);
+    EXPECT_TRUE(options.WidthSpecified);
+    EXPECT_EQ(options.Height, 1080u);
+    EXPECT_TRUE(options.HeightSpecified);
+    EXPECT_EQ(options.Title, "Demo Scene");
+    EXPECT_TRUE(options.TitleSpecified);
+    EXPECT_TRUE(options.ShowHud);
+    EXPECT_TRUE(options.Headless);
+    EXPECT_EQ(options.MaxFrames, 120u);
+    EXPECT_FALSE(options.ShowHelp);
+    EXPECT_TRUE(ValidateStandaloneHostOptions(options, error)) << error;
+}
+
+TEST(ThreeJsStandaloneHostTests, RejectsInvalidCliArgumentsAndBounds)
+{
+    StandaloneHostOptions options{};
+    std::string error;
+
+    EXPECT_FALSE(ParseStandaloneHostArgs(std::array<std::string_view, 1>{"--bogus"}, options, error));
+    EXPECT_FALSE(ParseStandaloneHostArgs(std::array<std::string_view, 1>{"--entry"}, options, error));
+    EXPECT_FALSE(ParseStandaloneHostArgs(std::array<std::string_view, 1>{"--entry="}, options, error));
+    EXPECT_FALSE(ParseStandaloneHostArgs(std::array<std::string_view, 2>{"--renderer", "raster"}, options, error));
+    EXPECT_FALSE(ParseStandaloneHostArgs(std::array<std::string_view, 2>{"--width", "32"}, options, error));
+    EXPECT_FALSE(ParseStandaloneHostArgs(std::array<std::string_view, 2>{"--height", "32768"}, options, error));
+    EXPECT_FALSE(ParseStandaloneHostArgs(std::array<std::string_view, 2>{"--frames", "-5"}, options, error));
+    EXPECT_FALSE(ParseStandaloneHostArgs(std::array<std::string_view, 2>{"--title", ""}, options, error));
+
+    StandaloneHostOptions missingEntry{};
+    EXPECT_FALSE(ValidateStandaloneHostOptions(missingEntry, error));
+
+    EXPECT_TRUE(ParseStandaloneHostArgs(std::array<std::string_view, 1>{"--help"}, options, error));
+    EXPECT_TRUE(options.ShowHelp);
+    EXPECT_TRUE(ValidateStandaloneHostOptions(options, error));
+}
+
+TEST(ThreeJsStandaloneHostTests, SelectsRendererModeWithDeterministicFallback)
+{
+    const HostRendererSelection nativeWebGpu = SelectHostRendererMode(HostRendererMode::WebGpu, true, true);
+    EXPECT_EQ(nativeWebGpu.ActiveMode, HostRendererMode::WebGpu);
+    EXPECT_FALSE(nativeWebGpu.UsedFallback);
+    EXPECT_TRUE(nativeWebGpu.BackendAvailable);
+
+    const HostRendererSelection nativePathTrace = SelectHostRendererMode(HostRendererMode::PathTrace, true, true);
+    EXPECT_EQ(nativePathTrace.ActiveMode, HostRendererMode::PathTrace);
+    EXPECT_FALSE(nativePathTrace.UsedFallback);
+    EXPECT_TRUE(nativePathTrace.BackendAvailable);
+
+    const HostRendererSelection fallbackToWebGpu = SelectHostRendererMode(HostRendererMode::PathTrace, true, false);
+    EXPECT_EQ(fallbackToWebGpu.ActiveMode, HostRendererMode::WebGpu);
+    EXPECT_TRUE(fallbackToWebGpu.UsedFallback);
+    EXPECT_TRUE(fallbackToWebGpu.BackendAvailable);
+    EXPECT_FALSE(fallbackToWebGpu.Reason.empty());
+
+    const HostRendererSelection fallbackToPathTrace = SelectHostRendererMode(HostRendererMode::WebGpu, false, true);
+    EXPECT_EQ(fallbackToPathTrace.ActiveMode, HostRendererMode::PathTrace);
+    EXPECT_TRUE(fallbackToPathTrace.UsedFallback);
+    EXPECT_TRUE(fallbackToPathTrace.BackendAvailable);
+    EXPECT_FALSE(fallbackToPathTrace.Reason.empty());
+
+    const HostRendererSelection noneAvailable = SelectHostRendererMode(HostRendererMode::PathTrace, false, false);
+    EXPECT_TRUE(noneAvailable.UsedFallback);
+    EXPECT_FALSE(noneAvailable.BackendAvailable);
+    EXPECT_FALSE(noneAvailable.Reason.empty());
+}
+
+TEST(ThreeJsStandaloneHostTests, RoundTripsManifestAndAppliesCliPrecedence)
+{
+    StandaloneHostManifest source{};
+    source.SchemaVersion = StandaloneHostManifest::kSupportedSchemaVersion;
+    source.Title = "Standalone Demo";
+    source.Entry = "game.js";
+    source.DefaultRenderer = HostRendererMode::PathTrace;
+    source.Width = 1600u;
+    source.Height = 900u;
+    source.Assets = {"assets/model.glb", "THREE-LICENSE.txt"};
+
+    const std::string json = SerializeStandaloneHostManifest(source);
+    StandaloneHostManifest loaded{};
+    std::string error;
+    ASSERT_TRUE(LoadStandaloneHostManifestFromJson(json, loaded, error)) << error;
+    EXPECT_EQ(loaded.SchemaVersion, 1u);
+    EXPECT_EQ(loaded.Title, "Standalone Demo");
+    EXPECT_EQ(loaded.Entry, "game.js");
+    EXPECT_EQ(loaded.DefaultRenderer, HostRendererMode::PathTrace);
+    EXPECT_EQ(loaded.Width, 1600u);
+    EXPECT_EQ(loaded.Height, 900u);
+    EXPECT_EQ(loaded.Assets, source.Assets);
+
+    StandaloneHostOptions defaultsOnly{};
+    ApplyManifestDefaults(loaded, std::filesystem::path("/pkg/bundle"), defaultsOnly);
+    EXPECT_EQ(defaultsOnly.EntryScript, std::filesystem::path("/pkg/bundle/game.js"));
+    EXPECT_EQ(defaultsOnly.Renderer, HostRendererMode::PathTrace);
+    EXPECT_EQ(defaultsOnly.Width, 1600u);
+    EXPECT_EQ(defaultsOnly.Height, 900u);
+    EXPECT_EQ(defaultsOnly.Title, "Standalone Demo");
+
+    StandaloneHostOptions overridden{};
+    overridden.Renderer = HostRendererMode::WebGpu;
+    overridden.RendererSpecified = true;
+    overridden.Width = 800u;
+    overridden.WidthSpecified = true;
+    overridden.Title = "Custom Title";
+    overridden.TitleSpecified = true;
+    ApplyManifestDefaults(loaded, std::filesystem::path("/pkg/bundle"), overridden);
+    EXPECT_EQ(overridden.Renderer, HostRendererMode::WebGpu);
+    EXPECT_EQ(overridden.Width, 800u);
+    EXPECT_EQ(overridden.Height, 900u);
+    EXPECT_EQ(overridden.Title, "Custom Title");
+}
+
+TEST(ThreeJsStandaloneHostTests, RejectsUnsafeAndMalformedManifestEntries)
+{
+    EXPECT_FALSE(IsSafeBundleRelativePath(""));
+    EXPECT_FALSE(IsSafeBundleRelativePath("."));
+    EXPECT_FALSE(IsSafeBundleRelativePath("../secret.js"));
+    EXPECT_FALSE(IsSafeBundleRelativePath("assets/../../secret.js"));
+    EXPECT_FALSE(IsSafeBundleRelativePath("/etc/passwd"));
+    EXPECT_FALSE(IsSafeBundleRelativePath("C:/Windows/System32/cmd.exe"));
+    EXPECT_FALSE(IsSafeBundleRelativePath("assets\\scene.glb"));
+    EXPECT_FALSE(IsSafeBundleRelativePath("assets//scene.glb"));
+    EXPECT_FALSE(IsSafeBundleRelativePath("assets/%2e%2e/secret.js"));
+    EXPECT_FALSE(IsSafeBundleRelativePath("assets/a%2fb.js"));
+    EXPECT_FALSE(IsSafeBundleRelativePath("CON.js"));
+    EXPECT_TRUE(IsSafeBundleRelativePath("game.js"));
+    EXPECT_TRUE(IsSafeBundleRelativePath("assets/models/scene.glb"));
+
+    StandaloneHostManifest manifest{};
+    std::string error;
+    EXPECT_FALSE(LoadStandaloneHostManifestFromJson("{bad json", manifest, error));
+    EXPECT_FALSE(LoadStandaloneHostManifestFromJson(R"({"schemaVersion":99,"entry":"game.js"})", manifest, error));
+    EXPECT_FALSE(LoadStandaloneHostManifestFromJson(R"({"entry":"../escape.js"})", manifest, error));
+    EXPECT_FALSE(LoadStandaloneHostManifestFromJson(
+        R"({"entry":"game.js","assets":["assets/ok.bin","assets/../escape.bin"]})", manifest, error));
+    EXPECT_FALSE(LoadStandaloneHostManifestFromJson(
+        R"({"entry":"game.js","assets":["assets/dup.bin","assets/dup.bin"]})", manifest, error));
+    EXPECT_FALSE(LoadStandaloneHostManifestFromJson(R"({"entry":"game.js","renderer":"software"})", manifest, error));
+    EXPECT_FALSE(LoadStandaloneHostManifestFromJson(R"({"entry":"game.js","width":10})", manifest, error));
+}
+
+TEST(ThreeJsStandaloneHostTests, ValidatesManifestFilesAndRejectsSymlinkEscape)
+{
+    ScopedTempDir root("manifest_files");
+    const std::filesystem::path bundleDir = root.Path() / "bundle";
+    const std::filesystem::path outsideFile = root.Path() / "outside.js";
+    WriteTextFile(bundleDir / "game.js", "export default 1;\n");
+    WriteTextFile(bundleDir / "assets/data.bin", "payload");
+    WriteTextFile(outsideFile, "secret");
+
+    StandaloneHostManifest valid{};
+    valid.Entry = "game.js";
+    valid.Assets = {"assets/data.bin"};
+    std::string error;
+    EXPECT_TRUE(ValidateStandaloneHostManifestFiles(bundleDir, valid, error)) << error;
+
+    StandaloneHostManifest missingAsset = valid;
+    missingAsset.Assets.push_back("assets/missing.bin");
+    EXPECT_FALSE(ValidateStandaloneHostManifestFiles(bundleDir, missingAsset, error));
+
+#if !defined(_WIN32)
+    std::error_code symlinkError;
+    const std::filesystem::path symlinkPath = bundleDir / "assets/link.js";
+    std::filesystem::create_symlink(outsideFile, symlinkPath, symlinkError);
+    if (!symlinkError)
+    {
+        StandaloneHostManifest escapeManifest = valid;
+        escapeManifest.Assets.push_back("assets/link.js");
+        EXPECT_FALSE(ValidateStandaloneHostManifestFiles(bundleDir, escapeManifest, error));
+    }
+#endif
+}
+
+TEST(ThreeJsStandaloneHostTests, ComputesHudEmaP95AndFormatsOverlay)
+{
+    StandaloneHostHudConfig config{};
+    config.Enabled = true;
+    config.EmaAlpha = 0.5;
+    config.WindowCapacity = 20u;
+    StandaloneHostHud hud(config);
+    hud.SetRendererInfo(HostRendererMode::WebGpu, "Test GPU");
+
+    const StandaloneHostHudSnapshot emptySnapshot = hud.GetSnapshot();
+    EXPECT_EQ(emptySnapshot.FrameCount, 0u);
+    EXPECT_EQ(emptySnapshot.P95FrameMs, 0.0);
+    EXPECT_NE(hud.FormatOverlayText().find("warming up"), std::string::npos);
+
+    for (uint32_t sampleIndex = 1; sampleIndex <= 20; ++sampleIndex)
+        hud.RecordFrame(static_cast<double>(sampleIndex), 10u, 128ull * 1024ull * 1024ull, 1024ull * 1024ull * 1024ull);
+
+    // Invalid samples must be ignored without corrupting EMA or window.
+    hud.RecordFrame(-5.0, 99u, 0u, 0u);
+    hud.RecordFrame(std::numeric_limits<double>::quiet_NaN(), 99u, 0u, 0u);
+    hud.RecordFrame(std::numeric_limits<double>::infinity(), 99u, 0u, 0u);
+
+    const StandaloneHostHudSnapshot snapshot = hud.GetSnapshot();
+    EXPECT_EQ(snapshot.FrameCount, 20u);
+    EXPECT_DOUBLE_EQ(snapshot.P95FrameMs, 19.0);
+    EXPECT_GT(snapshot.EmaFrameMs, 18.0);
+    EXPECT_LT(snapshot.EmaFrameMs, 20.0);
+    EXPECT_GT(snapshot.Fps, 50.0);
+    EXPECT_EQ(snapshot.DrawCount, 10u);
+
+    const std::string overlay = hud.FormatOverlayText();
+    EXPECT_NE(overlay.find("WebGPU"), std::string::npos);
+    EXPECT_NE(overlay.find("p95 19 ms"), std::string::npos);
+    EXPECT_NE(overlay.find("10 draws"), std::string::npos);
+    EXPECT_NE(overlay.find("VRAM 128 MB / 1 GB"), std::string::npos);
+    EXPECT_NE(overlay.find("Test GPU"), std::string::npos);
+
+    hud.RecordFrame(100.0, 1u, 64ull * 1024ull * 1024ull, 0u);
+    const std::string singleDrawOverlay = hud.FormatOverlayText();
+    EXPECT_NE(singleDrawOverlay.find("1 draw"), std::string::npos);
+    EXPECT_EQ(singleDrawOverlay.find(" / "), std::string::npos);
+
+    hud.Reset();
+    EXPECT_EQ(hud.GetSnapshot().FrameCount, 0u);
+}
+
+TEST(ThreeJsStandaloneHostTests, StagesBundleAssetsManifestAndHostExecutable)
+{
+    ScopedTempDir root("packager");
+    const std::filesystem::path bundleDir = root.Path() / "source_bundle";
+    const std::filesystem::path hostDir = root.Path() / "host_bin";
+    const std::filesystem::path outputDir = root.Path() / "packaged";
+    const std::filesystem::path hostExe = hostDir / "ThreeJsStandaloneHost";
+    const std::filesystem::path runtimeLib = hostDir / "libEngine.dylib";
+    const std::filesystem::path unrelatedFile = hostDir / "notes.txt";
+
+    WriteTextFile(bundleDir / "game.js", "console.log('hello');\n");
+    WriteTextFile(bundleDir / "assets/mesh.glb", "glb-bytes");
+    WriteTextFile(bundleDir / "THREE-LICENSE.txt", "MIT");
+    WriteTextFile(hostExe, "#!/bin/sh\n");
+    WriteTextFile(runtimeLib, "dylib-stub");
+    WriteTextFile(unrelatedFile, "ignore-me");
+
+#if !defined(_WIN32)
+    std::error_code permError;
+    std::filesystem::permissions(
+        hostExe,
+        std::filesystem::perms::owner_read | std::filesystem::perms::owner_write |
+            std::filesystem::perms::owner_exec,
+        std::filesystem::perm_options::replace,
+        permError);
+#endif
+
+    StandaloneThreeHostPackageRequest request{};
+    request.BundleDir = bundleDir;
+    request.OutputDir = outputDir;
+    request.HostExecutable = hostExe;
+    request.EntryRelativePath = "game.js";
+    request.Title = "Packaged App";
+    request.DefaultRenderer = HostRendererMode::WebGpu;
+    request.Width = 1280u;
+    request.Height = 720u;
+    request.CopyHostRuntimeLibraries = true;
+
+    StandaloneThreeHostPackageResult result{};
+    std::string error;
+    ASSERT_TRUE(StageStandaloneThreeHostPackage(request, result, error)) << error;
+    EXPECT_EQ(result.StagedAssetCount, 2u);
+    EXPECT_EQ(result.StagedLibraryCount, 1u);
+    EXPECT_TRUE(std::filesystem::is_regular_file(result.StagedHostPath));
+    EXPECT_TRUE(std::filesystem::is_regular_file(outputDir / "libEngine.dylib"));
+    EXPECT_FALSE(std::filesystem::exists(outputDir / "notes.txt"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(result.StagedBundleDir / "game.js"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(result.StagedBundleDir / "assets/mesh.glb"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(result.ManifestPath));
+
+    StandaloneHostManifest stagedManifest{};
+    ASSERT_TRUE(LoadStandaloneHostManifest(result.ManifestPath, stagedManifest, error)) << error;
+    EXPECT_EQ(stagedManifest.Title, "Packaged App");
+    EXPECT_EQ(stagedManifest.Entry, "game.js");
+    EXPECT_EQ(stagedManifest.Assets, (std::vector<std::string>{"THREE-LICENSE.txt", "assets/mesh.glb"}));
+    EXPECT_TRUE(ValidateStandaloneHostManifestFiles(result.StagedBundleDir, stagedManifest, error)) << error;
+
+    // Reject output directory nested inside the source bundle directory.
+    StandaloneThreeHostPackageRequest nestedRequest = request;
+    nestedRequest.OutputDir = bundleDir / "nested_output";
+    EXPECT_FALSE(StageStandaloneThreeHostPackage(nestedRequest, result, error));
+
+    // Reject unsafe entry path.
+    StandaloneThreeHostPackageRequest traversalRequest = request;
+    traversalRequest.EntryRelativePath = "../game.js";
+    EXPECT_FALSE(StageStandaloneThreeHostPackage(traversalRequest, result, error));
+}
+
+} // namespace
