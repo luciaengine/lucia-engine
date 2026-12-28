@@ -149,6 +149,15 @@ MorphTargetSystem::MorphTargetSystem(RenderServices* renderServices)
 
 MorphTargetSystem::~MorphTargetSystem() = default;
 
+bool MorphTargetSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_RuntimeMeshes.Empty())
+        return true;
+    auto query = world.Query<ECS::Read<Components::MorphTargetWeights>>();
+    query.IncludeDisabled<Components::MorphTargetWeights>();
+    return query.Count() != 0u;
+}
+
 void MorphTargetSystem::Update(ECS::World& world, float32 /*deltaTime*/)
 {
     if (!m_RenderServices)

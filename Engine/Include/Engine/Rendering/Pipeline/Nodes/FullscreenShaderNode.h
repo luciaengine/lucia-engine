@@ -220,6 +220,9 @@ class FullscreenShaderNode : public IRenderPipelineNode
     bool m_LoggedSelfReferentialOutput = false;
     bool m_LoggedMultisampledInput = false;
     bool m_LoggedDefaultedBindings = false;
+    // Cached MissingServiceTextures() verdict, invalidated whenever m_ShaderMeta is replaced.
+    bool m_ServiceTexturesChecked = false;
+    bool m_HasMissingServiceTextures = false;
 
     // Optional: run the fullscreen draw N times through ping-pong HDR targets.
     // Segment count comes from a PostProcessSettings field at declaration. JSON

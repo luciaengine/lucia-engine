@@ -23,6 +23,8 @@ add_library(WebLibraryAbi OBJECT
     Source/AbiEntities.h
     Source/AbiErrors.cpp
     Source/AbiErrors.h
+    Source/AbiInstancing.cpp
+    Source/AbiInstancing.h
     Source/AbiLifecycle.cpp
     Source/AbiLifecycle.h
     Source/AbiQuery.cpp
@@ -47,6 +49,7 @@ set(GE_WEB_LIBRARY_EXPORTS
     _ge_mesh_create _ge_mesh_destroy _ge_material_create _ge_material_update _ge_material_destroy _ge_material_set_texture _ge_texture_create _ge_texture_update _ge_texture_destroy
     _ge_render_target_create _ge_render_target_resize _ge_frame_view
     _ge_entity_set_renderer
+    _ge_instance_batch_create _ge_instance_batch_set_transforms _ge_instance_batch_set_colors _ge_instance_batch_set_shadows _ge_instance_batch_destroy
     _ge_skin_create _ge_skin_destroy _ge_skin_set_pose _ge_entity_set_skin _ge_entity_set_morph_weights
     _ge_component_add _ge_component_remove _ge_component_has
     _ge_field_get _ge_field_set

@@ -33,6 +33,7 @@ using ::GameEngine::Rendering::ViewDesc;
 
 namespace GameEngine::Engine::Renderer
 {
+struct PostProcessSettings;
 class RenderServices;
 } // namespace GameEngine::Engine::Renderer
 
@@ -107,6 +108,9 @@ struct ViewDeclare
     // when one exists; otherwise the build is skipped, the set stays inactive, and Blend rides the
     // batched path so it never vanishes on pipelines/previews that lack the node.
     bool PipelineHasSortedTransparentPass = false;
+    // Per-view effective PostProcessSettings resolved once per Declare() stage (with derived
+    // pyramid scales for RenderHeight), avoiding redundant copies across fullscreen nodes.
+    const Engine::Renderer::PostProcessSettings* CachedPostProcess = nullptr;
 
     // Blackboard access. Resolvers return invalid entries for unknown refs;
     // publication overwrites (a node republishing "View.Depth" redirects every

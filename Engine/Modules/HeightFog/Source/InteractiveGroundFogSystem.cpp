@@ -2,6 +2,7 @@
 
 #include "HeightFog/InteractiveGroundFogSystem.h"
 
+#include "Components/Rendering/PostProcessEffects/HeightFogEffect.h"
 #include "Components/Transform.h"
 #include "ECS/World.h"
 
@@ -65,6 +66,18 @@ void InteractiveGroundFogSystem::EnqueueRadialBurst(const GroundFogRadialBurst& 
 {
     std::lock_guard<std::mutex> lock(m_PendingMutex);
     m_ExternalBursts.push_back(burst);
+}
+
+bool InteractiveGroundFogSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_TrackedEntities.empty() || m_LastWakeCount > 0u)
+        return true;
+    {
+        std::lock_guard<std::mutex> lock(m_PendingMutex);
+        if (!m_ExternalBursts.empty())
+            return true;
+    }
+    return world.Query<ECS::Read<Components::HeightFogEffect>>().Count() != 0u;
 }
 
 void InteractiveGroundFogSystem::Update(ECS::World& world, float32 deltaTime)

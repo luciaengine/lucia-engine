@@ -23,6 +23,27 @@ export class TransformBatch {
         this.m_Bases.set(transform.basis, 9 * i);
     }
 
+    /** Queues a three.js column-major 4x4 world matrix directly with zero allocations. */
+    addMatrix(entity: EntityId, m: ArrayLike<number>): void {
+        if (this.m_Count === this.m_Entities.length) this.grow();
+        const i = this.m_Count++;
+        this.m_Entities[i] = entity;
+        const p = 3 * i;
+        this.m_Positions[p] = -m[12];
+        this.m_Positions[p + 1] = m[13];
+        this.m_Positions[p + 2] = m[14];
+        const b = 9 * i;
+        this.m_Bases[b] = m[0];
+        this.m_Bases[b + 1] = -m[1];
+        this.m_Bases[b + 2] = -m[2];
+        this.m_Bases[b + 3] = -m[4];
+        this.m_Bases[b + 4] = m[5];
+        this.m_Bases[b + 5] = m[6];
+        this.m_Bases[b + 6] = -m[8];
+        this.m_Bases[b + 7] = m[9];
+        this.m_Bases[b + 8] = m[10];
+    }
+
     /** Writes every queued transform to the engine and empties the batch. */
     flush(bridge: Bridge): void {
         const count = this.m_Count;

@@ -774,6 +774,15 @@ static bool QueueAtlasRegionNormals(TerrainRenderFeature& feature, TerrainHandle
     return feature.QueueAtlasSculptNormals(handle, normal);
 }
 
+bool TerrainExtractionSystem::HasScheduledWork(ECS::World& world)
+{
+    if (m_LoggedActiveTerrainCount != 0u || !m_HeightfieldUploadCursors.empty() ||
+        !m_AtlasByTiled.empty() || !m_SizeRefusedEntities.Empty() ||
+        !m_ReprovisionDebounce.empty() || !m_ViewSkylines.Empty())
+        return true;
+    return world.Query<ECS::Read<Components::Terrain>>().IncludeDisabled().Count() != 0u;
+}
+
 void TerrainExtractionSystem::Update(ECS::World& world, float32 deltaTime)
 {
     GE_CPU_PROFILE_SCOPE("Terrain.Extraction");

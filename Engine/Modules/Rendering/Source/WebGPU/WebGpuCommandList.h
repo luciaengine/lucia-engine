@@ -16,6 +16,7 @@ namespace GameEngine::Rendering
 {
 
 class WebGpuDevice;
+struct WebGpuPipeline;
 
 // WebGPU records through a command encoder that spawns render and compute pass
 // encoders; only one pass may be open at a time and copies are only legal on
@@ -124,6 +125,9 @@ class WebGpuCommandList : public CommandList
     bool BeginPassTimestampWrites(WGPUPassTimestampWrites& outWrites);
     void CloseComputePass();
     WGPUComputePassEncoder EnsureComputePass();
+    void ResetRenderAppliedState();
+    void ResetComputeAppliedState();
+    void ApplyComputeState();
     // Binds the pipeline, vertex/index buffers, bind groups and viewport the
     // next draw needs. Push constants are a draw's own: see PrepareDraw.
     void ApplyRenderState();
@@ -179,20 +183,29 @@ class WebGpuCommandList : public CommandList
 
     PipelineHandle m_CurrentPipeline{};
     PipelineHandle m_AppliedRenderPipeline{};
+    WebGpuPipeline* m_AppliedRenderPipelinePtr = nullptr;
+    WGPUComputePipeline m_AppliedComputePipeline = nullptr;
     // Mirrors RenderPassDesc::depthReadOnly for the open render pass: such a
     // pass rejects any pipeline that writes depth, so draws bind the pipeline's
     // depth-write-disabled twin instead.
     bool m_PassDepthReadOnly = false;
     BufferHandle m_IndexBuffer{};
     IndexType m_IndexType = IndexType::Uint16;
+    BufferHandle m_AppliedIndexBufferHandle{};
+    WGPUBuffer m_AppliedIndexBuffer = nullptr;
+    IndexType m_AppliedIndexType = IndexType::Uint16;
     // Indexed by engine vertex binding, every one of them; ApplyRenderState maps
     // each to the current pipeline's WebGPU slot (WebGpuPipeline::vertexBindings).
     std::array<BufferHandle, VertexBinding::Count> m_VertexBuffers{};
+    std::array<BufferHandle, VertexBinding::Count> m_AppliedVertexBufferHandles{};
+    std::array<WGPUBuffer, VertexBinding::Count> m_AppliedVertexBuffers{};
 
     // Bind groups persist in the engine's command-list state but not in a WebGPU
     // pass encoder, so they are re-applied on the next draw or dispatch.
     static constexpr uint32_t kMaxBindGroups = 4;
     std::array<WGPUBindGroup, kMaxBindGroups> m_BindGroups{};
+    std::array<WGPUBindGroup, kMaxBindGroups> m_AppliedRenderBindGroups{};
+    std::array<WGPUBindGroup, kMaxBindGroups> m_AppliedComputeBindGroups{};
     // Debug-group balance per scope (see BeginEvent/EndEvent).
     uint32_t m_EncoderDebugDepth = 0;
     // Most recent debug-event name; labels the render pass it precedes.
@@ -202,12 +215,20 @@ class WebGpuCommandList : public CommandList
 
     std::array<uint8_t, kMaxPushConstantBytes> m_PushConstantData{};
     uint32_t m_PushConstantDirtyBytes = 0;
+    std::array<uint8_t, kMaxPushConstantBytes> m_AppliedPushConstantData{};
+    uint32_t m_AppliedPushConstantSize = 0;
+    bool m_AppliedPushConstantValid = false;
 
     float m_ViewportX = 0.0f;
     float m_ViewportY = 0.0f;
     float m_ViewportWidth = 0.0f;
     float m_ViewportHeight = 0.0f;
     bool m_HasViewport = false;
+    float m_AppliedViewportX = 0.0f;
+    float m_AppliedViewportY = 0.0f;
+    float m_AppliedViewportWidth = 0.0f;
+    float m_AppliedViewportHeight = 0.0f;
+    bool m_AppliedViewportValid = false;
 
     uint32_t m_RenderTargetWidth = 0;
     uint32_t m_RenderTargetHeight = 0;

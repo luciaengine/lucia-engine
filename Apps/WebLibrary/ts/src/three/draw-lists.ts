@@ -49,7 +49,7 @@ export class MeshDraws implements DrawList {
     }
 
     matrix(_draw: number, world: ArrayLike<number>, out: Float64Array): Float64Array {
-        out.set(Array.from(world));
+        for (let i = 0; i < 16; ++i) out[i] = world[i];
         return out;
     }
 

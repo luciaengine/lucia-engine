@@ -79,6 +79,9 @@ class WebGpuQueryPool final : public IQueryPool
     // not exist. WebGpuCommandList reserves one query per pass end and reports
     // which query a scope's begin or end actually landed on.
     WGPUQuerySet QuerySet() const { return m_QuerySet; }
+    // True once the current frame slot has at least one timestamp write queued
+    // (i.e. profiling is active this frame).
+    bool HasWritesThisFrame() const { return !m_Slots.empty() && m_Slots[m_FrameIndex].Count > 0; }
     // A query slot for a pass boundary; kInvalidQuery when the frame's slot is
     // full. Local to the current frame slot, like WriteTimestamp's return.
     uint32_t ReserveQuery();

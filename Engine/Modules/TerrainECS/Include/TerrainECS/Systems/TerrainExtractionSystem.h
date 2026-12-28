@@ -83,6 +83,7 @@ public:
     ~TerrainExtractionSystem() override;
 
     const char* GetName() const override { return "TerrainExtractionSystem"; }
+    bool HasScheduledWork(ECS::World& world) override;
     void Update(ECS::World& world, float32 deltaTime) override;
 
     // Atlas residency for a tiled terrain, keyed by TiledTerrainHandle INDEX. False when that

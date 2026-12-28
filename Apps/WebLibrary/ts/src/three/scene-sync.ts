@@ -10,7 +10,7 @@ import type { ComponentType } from '../../lucia.js';
 import { Light, MeshRenderer, Transform } from '../components.js';
 import type { EntityImpl } from '../entity.js';
 import type { SceneImpl } from '../scene.js';
-import { engineBasisLookingAlong, engineTransformOf, kReferenceWhiteNits } from './convert.js';
+import { engineBasisLookingAlong, kReferenceWhiteNits } from './convert.js';
 import { Deformation } from './deformation.js';
 import { BatchedDraws, InstancedDraws, MeshDraws, SpriteDraws, WorldSpaceDraws, type DrawBinding,
     type DrawList } from './draw-lists.js';
@@ -74,17 +74,51 @@ interface PartBinding {
     color: number[] | null;
 }
 
+interface InstanceBatchBinding {
+    handle: number;
+    mesh: number;
+    material: number;
+    count: number;
+}
+
+interface LightCache {
+    valid: boolean;
+    px: number;
+    py: number;
+    pz: number;
+    basis: Float32Array;
+    type: string;
+    r: number;
+    g: number;
+    b: number;
+    intensity: number;
+    range: number;
+    innerAngle: number;
+    outerAngle: number;
+    castsShadows: boolean;
+}
+
 interface ObjectEntry {
     stamp: number;
     /** The object's world matrix at the last write, to skip unchanged objects. */
     matrix: Float64Array;
     /** The draw list's key at the last write (DrawList.key). */
     drawKey: string | null;
+    /** Cached geometry/material references for plain single-material Mesh fast path. */
+    cachedGeometry: ThreeObject3D['geometry'] | null;
+    cachedMaterial: ThreeMaterial | null;
+    cachedMatVisible: boolean;
+    cachedMatSide: number;
+    cachedMatVersion: number;
     parts: PartBinding[];
+    /** Bulk GPUScene instance batches for ThreeInstancedMesh (zero ECS entities). */
+    instanceBatches: InstanceBatchBinding[];
+    instanceMatrixVersion: number;
+    instanceColorVersion: number;
     castShadow: boolean | null;
     receiveShadow: boolean | null;
-    /** A light's last written values, as a key. */
-    lightKey: string;
+    /** A light's last written values (flat comparison, zero allocations). */
+    lightCache: LightCache | null;
     /** The pose and morph weights of a skinned or morphed mesh; null for any other object. */
     deformation: Deformation | null;
     /** The quads of Points larger than one pixel; null for any other object. */
@@ -97,9 +131,20 @@ function addEnvMapped(object: ThreeObject3D, envMapped: ThreeMaterial[]): void {
     for (const material of materials) if (material.visible && material.isMeshStandardMaterial && material.envMap) envMapped.push(material);
 }
 
+function copyMatrix(dst: Float64Array, src: ArrayLike<number>): void {
+    for (let i = 0; i < 16; ++i) dst[i] = src[i];
+}
+
 function sameMatrix(a: Float64Array, b: ArrayLike<number>): boolean {
     for (let i = 0; i < 16; ++i) if (a[i] !== b[i]) return false;
     return true;
+}
+
+function isIdentityMatrix(m: ArrayLike<number>): boolean {
+    return m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 0 &&
+           m[4] === 0 && m[5] === 1 && m[6] === 0 && m[7] === 0 &&
+           m[8] === 0 && m[9] === 0 && m[10] === 1 && m[11] === 0 &&
+           m[12] === 0 && m[13] === 0 && m[14] === 0 && m[15] === 1;
 }
 
 function colorOf(color: ThreeColor, scale = 1): [number, number, number] {
@@ -162,9 +207,7 @@ export class SceneSync {
         this.m_Transforms.flush(this.m_Scene.bridge);
         for (const [object, entry] of this.m_Objects) {
             if (entry.stamp === stamp) continue;
-            for (const part of entry.parts) part.entity.destroy();
-            entry.deformation?.release();
-            entry.points?.release();
+            this.destroyEntryResources(entry);
             this.m_Objects.delete(object);
         }
         this.m_Materials.releaseRetired();
@@ -175,17 +218,31 @@ export class SceneSync {
 
     /** Destroys every entity the bridge made. The engine stays. */
     clear(): void {
-        for (const entry of this.m_Objects.values()) {
-            for (const part of entry.parts) part.entity.destroy();
-            entry.deformation?.release();
-            entry.points?.release();
-        }
+        for (const entry of this.m_Objects.values()) this.destroyEntryResources(entry);
         this.m_Objects.clear();
         this.m_Ambient?.destroy();
         this.m_Ambient = null;
         this.m_Fog?.destroy();
         this.m_Fog = null;
         this.m_FogKey = '';
+    }
+
+    private destroyInstanceBatches(entry: ObjectEntry): void {
+        if (entry.instanceBatches.length === 0) return;
+        const bridge = this.m_Scene.bridge;
+        for (const batch of entry.instanceBatches) {
+            bridge.check(bridge.abi.ge_instance_batch_destroy(batch.handle), 'LuciaRenderer.render');
+        }
+        entry.instanceBatches.length = 0;
+        entry.instanceMatrixVersion = -1;
+        entry.instanceColorVersion = -1;
+    }
+
+    private destroyEntryResources(entry: ObjectEntry): void {
+        for (const part of entry.parts) part.entity.destroy();
+        this.destroyInstanceBatches(entry);
+        entry.deformation?.release();
+        entry.points?.release();
     }
 
     /** Forgets every engine resource without releasing it: the engine is gone. */
@@ -213,8 +270,10 @@ export class SceneSync {
         let entry = this.m_Objects.get(object);
         if (!entry) {
             entry = {
-                stamp, matrix: new Float64Array(16).fill(Number.NaN), drawKey: null, parts: [], castShadow: null,
-                receiveShadow: null, lightKey: '', deformation: null, points: null,
+                stamp, matrix: new Float64Array(16).fill(Number.NaN), drawKey: null,
+                cachedGeometry: null, cachedMaterial: null, cachedMatVisible: false, cachedMatSide: -1, cachedMatVersion: -1,
+                parts: [], instanceBatches: [], instanceMatrixVersion: -1, instanceColorVersion: -1,
+                castShadow: null, receiveShadow: null, lightCache: null, deformation: null, points: null,
             };
             this.m_Objects.set(object, entry);
         }
@@ -286,8 +345,65 @@ export class SceneSync {
 
     private syncMesh(object: ThreeObject3D, stamp: number): void {
         const entry = this.entry(object, stamp);
+        if (object.isInstancedMesh && !object.isSkinnedMesh && !object.morphTargetInfluences) {
+            this.syncInstancedMesh(object as ThreeInstancedMesh, entry);
+            return;
+        }
+        this.destroyInstanceBatches(entry);
+        // Fast path for plain single-material Mesh with unchanged geometry/side/visibility.
+        // Validates GeometryCache and MaterialCache once per unique geometry/material per frame
+        // (via `stamp`) so attribute, drawRange, and non-versioned material edits still apply
+        // while avoiding DrawList / part-array allocations.
+        if (object.isMesh && !object.isBatchedMesh && !object.isSkinnedMesh && !object.isLine &&
+            !object.isPoints && !object.isSprite && !object.morphTargetInfluences &&
+            !Array.isArray(object.material) && entry.parts.length === 1 &&
+            object.geometry && object.geometry === entry.cachedGeometry && object.material === entry.cachedMaterial &&
+            object.material && object.material.visible === entry.cachedMatVisible &&
+            object.material.side === entry.cachedMatSide &&
+            object.material.visible) {
+            const faces = object.material.side === kThreeBackSide ? GeometryFaces.Back : GeometryFaces.Front;
+            const geomParts = this.m_Geometries.parts(object.geometry, GeometryLayout.Whole, GeometryPrimitive.Triangles, faces, stamp);
+            if (geomParts.length === 1) {
+                const part = entry.parts[0];
+                const meshHandle = geomParts[0].mesh;
+                const materialHandle = this.m_Materials.handle(object.material, stamp);
+                if (part.mesh !== meshHandle || part.material !== materialHandle) {
+                    const bridge = this.m_Scene.bridge;
+                    bridge.check(bridge.abi.ge_entity_set_renderer(part.entity.engineId, meshHandle, materialHandle), 'LuciaRenderer.render');
+                    part.mesh = meshHandle;
+                    part.material = materialHandle;
+                }
+                const world = object.matrixWorld.elements;
+                if (!sameMatrix(entry.matrix, world)) {
+                    copyMatrix(entry.matrix, world);
+                    copyMatrix(part.matrix, world);
+                    this.m_Transforms.addMatrix(part.entity.engineId, world);
+                }
+                if (entry.castShadow !== object.castShadow || entry.receiveShadow !== object.receiveShadow) {
+                    part.entity.set(MeshRenderer, {
+                        shadowCasting: object.castShadow ? 'On' : 'Off', receiveShadows: object.receiveShadow,
+                    });
+                    entry.castShadow = object.castShadow;
+                    entry.receiveShadow = object.receiveShadow;
+                }
+                return;
+            }
+        }
         const draws = this.drawsOf(object, entry);
         const created = this.bindDraws(entry, draws);
+        if (object.isMesh && !object.isBatchedMesh && !object.isSkinnedMesh && !object.isLine &&
+            !object.isPoints && !object.isSprite && !object.morphTargetInfluences &&
+            !Array.isArray(object.material) && entry.parts.length === 1 && object.material &&
+            object.material.visible) {
+            entry.cachedGeometry = object.geometry ?? null;
+            entry.cachedMaterial = object.material;
+            entry.cachedMatVisible = object.material.visible;
+            entry.cachedMatSide = object.material.side;
+            entry.cachedMatVersion = object.material.version ?? 0;
+        } else {
+            entry.cachedGeometry = null;
+            entry.cachedMaterial = null;
+        }
         if ((object.isSkinnedMesh || object.morphTargetInfluences) && !entry.points) {
             entry.deformation ??= new Deformation(this.m_Scene.bridge, this.m_SkeletonStamps);
             entry.deformation.sync(object, entry.parts.map((part) => part.entity.engineId), created, stamp);
@@ -295,7 +411,7 @@ export class SceneSync {
         const world = object.matrixWorld.elements;
         const moved = !sameMatrix(entry.matrix, world);
         if (created || moved || draws.key === null || draws.key !== entry.drawKey) {
-            entry.matrix.set(Array.from(world));
+            copyMatrix(entry.matrix, world);
             this.writeDrawTransforms(entry, draws, world);
             if (draws.colored) this.writeDrawColors(entry, draws);
             entry.drawKey = draws.key;
@@ -308,6 +424,99 @@ export class SceneSync {
             }
             entry.castShadow = object.castShadow;
             entry.receiveShadow = object.receiveShadow;
+        }
+    }
+
+    private syncInstancedMesh(object: ThreeInstancedMesh, entry: ObjectEntry): void {
+        while (entry.parts.length > 0) entry.parts.pop()!.entity.destroy();
+        const geometry = object.geometry;
+        const count = object.count;
+        if (!geometry || count <= 0) {
+            this.destroyInstanceBatches(entry);
+            return;
+        }
+        const materials = Array.isArray(object.material) ? object.material : object.material ? [object.material] : [];
+        const layout = Array.isArray(object.material) ? GeometryLayout.Groups : GeometryLayout.Whole;
+        const parts = this.m_Geometries.parts(geometry, layout, GeometryPrimitive.Triangles, GeometryFaces.Front);
+        const back = () => this.m_Geometries.parts(geometry, layout, GeometryPrimitive.Triangles, GeometryFaces.Back);
+        const bindings = this.bindingsOf(parts, materials, back);
+        if (bindings.length === 0) {
+            this.destroyInstanceBatches(entry);
+            return;
+        }
+
+        const bridge = this.m_Scene.bridge;
+        const castShadow = object.castShadow ? 1 : 0;
+        const receiveShadow = object.receiveShadow ? 1 : 0;
+        let recreated = entry.instanceBatches.length !== bindings.length;
+        if (!recreated) {
+            for (let i = 0; i < bindings.length; ++i) {
+                const prev = entry.instanceBatches[i];
+                const next = bindings[i];
+                if (prev.mesh !== next.mesh || prev.material !== next.material || prev.count !== count) {
+                    recreated = true;
+                    break;
+                }
+            }
+        }
+        if (recreated) {
+            this.destroyInstanceBatches(entry);
+            for (const binding of bindings) {
+                const handle = bridge.abi.ge_instance_batch_create(binding.mesh, binding.material, count, castShadow, receiveShadow);
+                if (handle === 0) throw bridge.failure('LuciaRenderer.render');
+                entry.instanceBatches.push({ handle, mesh: binding.mesh, material: binding.material, count });
+            }
+            entry.castShadow = object.castShadow;
+            entry.receiveShadow = object.receiveShadow;
+        } else if (entry.castShadow !== object.castShadow || entry.receiveShadow !== object.receiveShadow) {
+            for (const batch of entry.instanceBatches) {
+                bridge.check(bridge.abi.ge_instance_batch_set_shadows(batch.handle, castShadow, receiveShadow), 'LuciaRenderer.render');
+            }
+            entry.castShadow = object.castShadow;
+            entry.receiveShadow = object.receiveShadow;
+        }
+
+        const world = object.matrixWorld.elements;
+        const parentMoved = !sameMatrix(entry.matrix, world);
+        const matrixVersion = object.instanceMatrix.version ?? -1;
+        if (recreated || parentMoved || entry.instanceMatrixVersion !== matrixVersion) {
+            copyMatrix(entry.matrix, world);
+            const matrixFloats = 16 * count;
+            const useParent = !isIdentityMatrix(world);
+            const totalBytes = (matrixFloats + (useParent ? 16 : 0)) * 4;
+            const ptr = bridge.scratch(totalBytes);
+            const src = object.instanceMatrix.array;
+            const heap = new Float32Array(bridge.abi.HEAPU8.buffer, ptr, matrixFloats + (useParent ? 16 : 0));
+            if (src.length === matrixFloats) {
+                heap.set(src, 0);
+            } else {
+                for (let i = 0; i < matrixFloats; ++i) heap[i] = src[i];
+            }
+            const parentPtr = useParent ? ptr + matrixFloats * 4 : 0;
+            if (useParent) {
+                for (let i = 0; i < 16; ++i) heap[matrixFloats + i] = world[i];
+            }
+            for (const batch of entry.instanceBatches) {
+                bridge.check(bridge.abi.ge_instance_batch_set_transforms(batch.handle, ptr, count, parentPtr), 'LuciaRenderer.render');
+            }
+            entry.instanceMatrixVersion = matrixVersion;
+        }
+
+        const colorVersion = object.instanceColor ? (object.instanceColor.version ?? -1) : -1;
+        if (object.instanceColor && (recreated || entry.instanceColorVersion !== colorVersion)) {
+            const colorFloats = 3 * count;
+            const ptr = bridge.scratch(colorFloats * 4);
+            const src = object.instanceColor.array;
+            const heap = new Float32Array(bridge.abi.HEAPU8.buffer, ptr, colorFloats);
+            if (src.length === colorFloats) {
+                heap.set(src, 0);
+            } else {
+                for (let i = 0; i < colorFloats; ++i) heap[i] = src[i];
+            }
+            for (const batch of entry.instanceBatches) {
+                bridge.check(bridge.abi.ge_instance_batch_set_colors(batch.handle, ptr, count), 'LuciaRenderer.render');
+            }
+            entry.instanceColorVersion = colorVersion;
         }
     }
 
@@ -339,7 +548,7 @@ export class SceneSync {
             draws.matrix(draw, world, matrix);
             if (sameMatrix(part.matrix, matrix)) return;
             part.matrix.set(matrix);
-            this.m_Transforms.add(part.entity.engineId, engineTransformOf(matrix));
+            this.m_Transforms.addMatrix(part.entity.engineId, matrix);
         });
     }
 
@@ -363,16 +572,55 @@ export class SceneSync {
         if (light.target) {
             if (light.target.parent === null) light.target.updateMatrixWorld();
             const targetMatrix = light.target.matrixWorld.elements;
-            const direction: [number, number, number] = [-(targetMatrix[12] - lightMatrix[12]), targetMatrix[13] - lightMatrix[13],
-                targetMatrix[14] - lightMatrix[14]];
-            if (direction.some((v) => v !== 0)) basis = engineBasisLookingAlong(direction);
+            const dx = -(targetMatrix[12] - lightMatrix[12]);
+            const dy = targetMatrix[13] - lightMatrix[13];
+            const dz = targetMatrix[14] - lightMatrix[14];
+            if (dx !== 0 || dy !== 0 || dz !== 0) basis = engineBasisLookingAlong([dx, dy, dz]);
         }
-        const position: [number, number, number] = [-lightMatrix[12], lightMatrix[13], lightMatrix[14]];
+        const px = -lightMatrix[12];
+        const py = lightMatrix[13];
+        const pz = lightMatrix[14];
         const values = this.lightValues(light);
-        const key = JSON.stringify([position, basis, values]);
-        if (key === entry.lightKey) return;
-        entry.lightKey = key;
-        entity.set(Transform, { position, basis: basis as never });
+        const type = values.type ?? 'Point';
+        const r = values.color?.[0] ?? 1;
+        const g = values.color?.[1] ?? 1;
+        const b = values.color?.[2] ?? 1;
+        const intensity = values.intensity ?? 0;
+        const range = values.range ?? 0;
+        const innerAngle = values.innerAngle ?? 0;
+        const outerAngle = values.outerAngle ?? 0;
+        const castsShadows = values.castsShadows ?? false;
+        let cache = entry.lightCache;
+        if (!cache) {
+            cache = {
+                valid: false, px: 0, py: 0, pz: 0, basis: new Float32Array(9),
+                type: '', r: 0, g: 0, b: 0, intensity: 0, range: 0, innerAngle: 0, outerAngle: 0, castsShadows: false,
+            };
+            entry.lightCache = cache;
+        }
+        let unchanged = cache.valid &&
+            cache.px === px && cache.py === py && cache.pz === pz &&
+            cache.type === type && cache.r === r && cache.g === g && cache.b === b &&
+            cache.intensity === intensity && cache.range === range &&
+            cache.innerAngle === innerAngle && cache.outerAngle === outerAngle &&
+            cache.castsShadows === castsShadows;
+        if (unchanged) {
+            for (let i = 0; i < 9; ++i) {
+                if (cache.basis[i] !== basis[i]) {
+                    unchanged = false;
+                    break;
+                }
+            }
+        }
+        if (unchanged) return;
+        cache.valid = true;
+        cache.px = px; cache.py = py; cache.pz = pz;
+        for (let i = 0; i < 9; ++i) cache.basis[i] = basis[i];
+        cache.type = type; cache.r = r; cache.g = g; cache.b = b;
+        cache.intensity = intensity; cache.range = range;
+        cache.innerAngle = innerAngle; cache.outerAngle = outerAngle;
+        cache.castsShadows = castsShadows;
+        entity.set(Transform, { position: [px, py, pz], basis: basis as never });
         entity.set(Light, values);
     }
 

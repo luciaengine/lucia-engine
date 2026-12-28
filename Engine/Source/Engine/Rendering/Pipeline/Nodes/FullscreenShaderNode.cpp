@@ -790,6 +790,8 @@ void FullscreenShaderNode::EnsureCachedResources(GameEngine::Rendering::IDevice*
                     m_VsBytes = std::move(itVs->second);
                     m_FsBytes = std::move(itFs->second);
                     m_ShaderMeta = std::make_unique<GameEngine::Rendering::ShaderMeta>(std::move(pkg.meta));
+                    m_ServiceTexturesChecked = false;
+                    m_HasMissingServiceTextures = false;
                 }
             }
         }
@@ -1221,9 +1223,12 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
         return;
     }
 
-    if (const std::string missing = MissingServiceTextures(node); !missing.empty())
+    if (!node.m_ServiceTexturesChecked)
     {
-        if (!node.m_LoggedMissingServiceTextures)
+        node.m_ServiceTexturesChecked = true;
+        const std::string missing = MissingServiceTextures(node);
+        node.m_HasMissingServiceTextures = !missing.empty();
+        if (node.m_HasMissingServiceTextures && !node.m_LoggedMissingServiceTextures)
         {
             node.m_LoggedMissingServiceTextures = true;
             Logger::Log::Error(
@@ -1233,6 +1238,9 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
                 "[\"uLut3d\", \"uLut1d\"], with a LinearClamp sampler for each).",
                 node.m_Id, node.m_ShaderPkg, missing, node.m_Id);
         }
+    }
+    if (node.m_HasMissingServiceTextures)
+    {
         node.StitchThrough(d);
         return;
     }
@@ -1242,7 +1250,15 @@ void Detail::FullscreenShaderNodeRenderer::Declare(
 
     // PP settings evaluated ONCE at declaration — the skip gate and the
     // exec-time push constants must agree (captured by value below).
-    const PostProcessSettings settings = ViewSettings(node, *services, viewId, worldId, d.RenderHeight);
+    const PostProcessSettings* cachedSettings = d.CachedPostProcess;
+    PostProcessSettings localSettings;
+    const bool needsTonemapDiagCopy = node.m_Id == "Tonemap" && worldId != 0;
+    if (!cachedSettings || needsTonemapDiagCopy)
+    {
+        localSettings = ViewSettings(node, *services, viewId, worldId, d.RenderHeight);
+        cachedSettings = &localSettings;
+    }
+    const PostProcessSettings& settings = *cachedSettings;
 
     // The old SetActivationPredicate, evaluated at declaration: skipped =
     // not declared (+ the chain variable threads through).

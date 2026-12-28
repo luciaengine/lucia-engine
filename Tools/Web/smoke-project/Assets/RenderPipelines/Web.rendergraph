@@ -90,6 +90,8 @@
       },
       "enabled": true,
       "id": "DepthMinMax",
+      "idleElide": true,
+      "requiresLights": true,
       "inputUsages": {
         "DepthTex": "Sampled"
       },
@@ -106,14 +108,14 @@
     },
     {
       "buffer": "ShadowData",
-      "cascades": 4,
+      "cascades": 2,
       "depthBias": 0.0001,
       "enabled": true,
       "fitShadowDistanceToScene": true,
       "id": "CascadedShadowMap",
       "maxShadowDistance": 200.0,
       "normalBias": 0.5,
-      "resolution": 2048,
+      "resolution": 1024,
       "splitLambda": 0.75,
       "type": "ShadowMap"
     },
@@ -141,6 +143,7 @@
       },
       "enabled": true,
       "id": "ClusteredLightCull",
+      "idleElide": true,
       "requiresLights": true,
       "shaderPkg": "Shaders/clustered_light_cull.shaderpkg",
       "targetBuffer": "LightIndexBuffer",
@@ -280,8 +283,10 @@
       "blueNoise": "CloudBlueNoise",
       "nearField": "CloudNearField",
       "nearLight": "CloudNearLight",
+      "nearDiffuse": "CloudNearDiffuse",
       "farField": "CloudFarField",
       "farLight": "CloudFarLight",
+      "farDiffuse": "CloudFarDiffuse",
       "type": "VolumetricCloudsVolume"
     },
     {
@@ -305,7 +310,9 @@
         "uFarLight": "CloudFarLight",
         "uDetailNoise": "CloudDetailNoise",
         "uWeatherMap": "CloudWeatherMap",
-        "uBlueNoise": "CloudBlueNoise"
+        "uBlueNoise": "CloudBlueNoise",
+        "uNearDiffuse": "CloudNearDiffuse",
+        "uFarDiffuse": "CloudFarDiffuse"
       },
       "inputUsages": {
         "uDepth": "Sampled",
@@ -315,7 +322,9 @@
         "uFarLight": "Sampled",
         "uDetailNoise": "Sampled",
         "uWeatherMap": "Sampled",
-        "uBlueNoise": "Sampled"
+        "uBlueNoise": "Sampled",
+        "uNearDiffuse": "Sampled",
+        "uFarDiffuse": "Sampled"
       },
       "buffers": {
         "ViewParams": "ViewParams",
@@ -332,13 +341,15 @@
       },
       "samplers": {
         "uDepth": "LinearClamp",
-        "uNearField": "LinearClamp",
-        "uNearLight": "LinearClamp",
-        "uFarField": "LinearClamp",
-        "uFarLight": "LinearClamp",
+        "uNearField": "LinearRepeat",
+        "uNearLight": "LinearRepeat",
+        "uFarField": "LinearRepeat",
+        "uFarLight": "LinearRepeat",
         "uDetailNoise": "LinearRepeat",
         "uWeatherMap": "LinearRepeat",
-        "uBlueNoise": "PointClamp"
+        "uBlueNoise": "PointClamp",
+        "uNearDiffuse": "LinearRepeat",
+        "uFarDiffuse": "LinearRepeat"
       },
       "shaderPkg": "Shaders/volumetric_clouds_march.shaderpkg",
       "skipWhen": {
@@ -1806,9 +1817,19 @@
     },
     {
       "enabled": true,
+      "id": "ComicOutline",
+      "hdrInput": false,
+      "input": "LDRBeforeFilter",
+      "depth": "View.DepthResolved",
+      "normalRoughness": "View.NormalRoughness.Written",
+      "output": "LDRAfterComicOutline",
+      "type": "ComicOutline"
+    },
+    {
+      "enabled": true,
       "id": "ChromaticAberration",
       "inputs": {
-        "uSceneColor": "LDRBeforeFilter",
+        "uSceneColor": "LDRAfterComicOutline",
         "uDepth": "View.DepthResolved"
       },
       "inputUsages": {
@@ -2313,7 +2334,7 @@
       "type": "FullscreenShader"
     }
   ],
-  "pipelineName": "Web",
+  "pipelineName": "Web Library",
   "resources": {
     "CloudMarch": {
       "extent": {
@@ -2400,6 +2421,21 @@
           0.5,
           0.5
         ]
+      },
+      "format": "R16G16B16A16_FLOAT",
+      "kind": "Texture",
+      "scope": "PerView",
+      "size": {
+        "variables": {}
+      },
+      "usage": [
+        "RenderTarget",
+        "ShaderResource"
+      ]
+    },
+    "LDRAfterComicOutline": {
+      "extent": {
+        "basis": "output"
       },
       "format": "R16G16B16A16_FLOAT",
       "kind": "Texture",

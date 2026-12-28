@@ -1050,6 +1050,7 @@ bool WebGpuDevice::BeginFrame()
     if (m_PushConstantSliceBytes != 0)
     {
         m_PushConstantOffset = static_cast<uint64_t>(m_FrameIndex) * m_PushConstantSliceBytes;
+        m_PushConstantFlushedOffset = m_PushConstantOffset;
     }
     m_WindowTargets.ForEach([this](Handle, std::unique_ptr<WebGpuSwapchain>& swapchain) {
         if (swapchain)

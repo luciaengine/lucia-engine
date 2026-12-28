@@ -97,6 +97,14 @@ ImportedHeightSource ResolveImportedHeightSource(const Components::Terrain& terr
     return ImportedHeightSource{source->GetWidth(), source->GetHeight()};
 }
 
+bool CBTUpdateSystem::HasScheduledWork(ECS::World& world)
+{
+    if (m_ActivePlanetEntity.IsValid() || m_HeightChangesInFlight || !m_RegionCursors.empty() ||
+        m_SphereForceEvalFrames > 0u)
+        return true;
+    return world.Query<ECS::Read<Components::Terrain>>().Count() != 0u;
+}
+
 void CBTUpdateSystem::Update(ECS::World& world, float32 /*deltaTime*/)
 {
     GE_CPU_PROFILE_SCOPE("Terrain.CBTUpdateSystem");
