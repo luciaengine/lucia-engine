@@ -25,8 +25,11 @@ class ClusterLODVisPipelineNode final : public IRenderPipelineNode
     std::string m_CandidatesBufferKey = "ClusterLODCandidates";
     std::string m_VerticesBufferKey = "ClusterLODVertices";
     std::string m_IndicesBufferKey = "ClusterLODIndices";
+    std::string m_CompressedDescBufferKey = "ClusterLODCompressedDesc";
+    std::string m_CompressedWordsBufferKey = "ClusterLODCompressedWords";
     std::string m_MaterialsBufferKey = "ClusterLODMaterials";
     std::string m_CullStateBufferKey = "ClusterLODCullState";
+    std::string m_IndirectArgsBufferKey = "ClusterLODIndirectArgs";
     std::string m_VirtualShadowMaskKey = "View.VirtualShadowMask";
     std::string m_HzbKey = "View.HZB";
     std::string m_SceneColorKey = "SceneColor";

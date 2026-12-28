@@ -1,0 +1,142 @@
+#version 450
+
+#extension GL_GOOGLE_include_directive : require
+
+#include "Includes/cluster_lod_vis_common.glsl"
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer RestVerticesBlock
+{
+    ClusterLODVertexGPU restVertices[];
+};
+
+layout(std430, set = 0, binding = 1) readonly buffer VertexSkinsBlock
+{
+    ClusterLODVertexSkinGPU vertexSkins[];
+};
+
+layout(std430, set = 0, binding = 2) readonly buffer BonePaletteAtlasBuffer
+{
+    vec4 rows[];
+} BonePaletteAtlas;
+
+#define GE_BONE_PALETTE_READABLE
+#include "Includes/bone_palette.glsl"
+
+layout(std430, set = 0, binding = 3) readonly buffer SkinDispatchesBlock
+{
+    ClusterLODSkinDispatchGPU skinDispatches[];
+};
+
+layout(std430, set = 0, binding = 4) buffer DeformedVerticesBlock
+{
+    ClusterLODVertexGPU deformedVertices[];
+};
+
+layout(std430, set = 0, binding = 5) buffer ClustersBlock
+{
+    ClusterLODClusterGPU clusters[];
+};
+
+layout(push_constant) uniform SkinPushConstants
+{
+    uint mode;          // 0 = skin vertices, 1 = refit cluster bounding spheres
+    uint dispatchIndex;
+    uint count;
+    uint pad0;
+} pc;
+
+shared vec3 sMinPos[64];
+shared vec3 sMaxPos[64];
+shared vec3 sCenter;
+shared float sMaxDistSq[64];
+
+void main()
+{
+    ClusterLODSkinDispatchGPU item = skinDispatches[pc.dispatchIndex];
+
+    if (pc.mode == 0u)
+    {
+        uint idx = gl_GlobalInvocationID.x;
+        if (idx >= item.vertexCount)
+            return;
+
+        uint srcIdx = item.srcVertexOffset + idx;
+        uint dstIdx = item.dstVertexOffset + idx;
+        ClusterLODVertexGPU v = restVertices[srcIdx];
+        ClusterLODVertexSkinGPU s = vertexSkins[srcIdx];
+
+        vec3 pos = v.posU.xyz;
+        vec3 norm = v.normalV.xyz;
+        ge_ApplyBonePalette(pos, norm, s.joints, s.weights, item.atlasBoneOffset);
+        float nLenSq = dot(norm, norm);
+        if (nLenSq > 1.0e-10)
+            norm *= inversesqrt(nLenSq);
+        else
+            norm = vec3(0.0, 1.0, 0.0);
+
+        ClusterLODVertexGPU outV;
+        outV.posU = vec4(pos, v.posU.w);
+        outV.normalV = vec4(norm, v.normalV.w);
+        deformedVertices[dstIdx] = outV;
+        return;
+    }
+
+    // Mode 1: one workgroup of 64 threads per cluster computes tight deformed object-space sphere.
+    uint localCluster = gl_WorkGroupID.x;
+    if (localCluster >= item.clusterCount)
+        return;
+    uint clusterIdx = item.firstCluster + localCluster;
+    ClusterLODClusterGPU c = clusters[clusterIdx];
+    uint vBase = c.geomRange.x;
+    uint vCount = c.geomRange.y;
+    if (vCount == 0u)
+        return;
+
+    vec3 localMin = vec3(1.0e30);
+    vec3 localMax = vec3(-1.0e30);
+    uint lane = gl_LocalInvocationIndex;
+    for (uint i = lane; i < vCount; i += 64u)
+    {
+        vec3 p = deformedVertices[vBase + i].posU.xyz;
+        localMin = min(localMin, p);
+        localMax = max(localMax, p);
+    }
+    sMinPos[lane] = localMin;
+    sMaxPos[lane] = localMax;
+    barrier();
+
+    for (uint stride = 32u; stride > 0u; stride >>= 1u)
+    {
+        if (lane < stride)
+        {
+            sMinPos[lane] = min(sMinPos[lane], sMinPos[lane + stride]);
+            sMaxPos[lane] = max(sMaxPos[lane], sMaxPos[lane + stride]);
+        }
+        barrier();
+    }
+    if (lane == 0u)
+        sCenter = 0.5 * (sMinPos[0] + sMaxPos[0]);
+    barrier();
+
+    float distSq = 0.0;
+    for (uint i = lane; i < vCount; i += 64u)
+    {
+        vec3 d = deformedVertices[vBase + i].posU.xyz - sCenter;
+        distSq = max(distSq, dot(d, d));
+    }
+    sMaxDistSq[lane] = distSq;
+    barrier();
+
+    for (uint stride = 32u; stride > 0u; stride >>= 1u)
+    {
+        if (lane < stride)
+            sMaxDistSq[lane] = max(sMaxDistSq[lane], sMaxDistSq[lane + stride]);
+        barrier();
+    }
+    if (lane == 0u)
+    {
+        clusters[clusterIdx].boundSphere = vec4(sCenter, max(sqrt(sMaxDistSq[0]), 1.0e-4));
+    }
+}

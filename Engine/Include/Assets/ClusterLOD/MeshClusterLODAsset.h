@@ -57,6 +57,7 @@ struct MeshClusterLODManifest
         uint64 Bytes = 0;
         uint64 ContentHash = 0;
         uint32 EncodedVertexBytes = 0;
+        uint32 EncodedSkinBytes = 0;
         uint32 VertexCount = 0;
 
         bool IsStreamed() const { return Bytes != 0; }
@@ -69,6 +70,7 @@ struct MeshClusterLODManifest
         uint32 UnitCount = 0;
         // The DAG level of LOD0.
         uint32 ResidentDepth = 0;
+        bool Skinned = false;
     };
 
     uint64 Incarnation = 0;
@@ -91,7 +93,8 @@ struct MeshClusterLODAssetData
 };
 
 /// Writes immutable fine pages, then atomically publishes the coarse model.
-/// Static hierarchy metadata is permitted; animation and deforming streams are refused.
+/// Static hierarchy metadata and 4-influence rigid skinning (v6) are permitted;
+/// morph targets, secondary skinning sets, and invalid streams are refused.
 /// External textures require registered asset GUIDs. Source data is unchanged.
 bool CookMeshClusterLODAsset(const ModelAsset& source, const std::filesystem::path& output,
                             const MeshClusterLODConfig& config, String& error);

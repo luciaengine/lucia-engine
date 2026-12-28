@@ -1,6 +1,7 @@
 #include "Engine/Rendering/ClusterLOD/ClusterLODVisPipelineFeature.h"
 
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
+#include "Engine/Rendering/TextureService.h"
 #include "Logger/Logger.h"
 #include "Rendering/Common/Utils.h"
 #include "Rendering/Core/CommandList.h"
@@ -11,6 +12,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cstddef>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -42,6 +45,8 @@ void ClusterLODVisPipelineFeature::ResetCachedResources()
     m_MeshPipeline = {};
     m_MeshSet0Layout = {};
     m_PointSampler = {};
+    m_FallbackCompDesc = {};
+    m_FallbackCompWords = {};
 }
 
 bool ClusterLODVisPipelineFeature::EnsureResources(IDevice& device)
@@ -64,6 +69,7 @@ bool ClusterLODVisPipelineFeature::EnsureResources(IDevice& device)
         "Shaders/cluster_lod_vis_merge_hw.shaderpkg",
         "Shaders/cluster_lod_vis_hzb_p2.shaderpkg",
         "Shaders/cluster_lod_vis_composite.shaderpkg",
+        "Shaders/cluster_lod_build_indirect.shaderpkg",
     };
     constexpr std::array<const char*, ProgramCount> names = {
         "ClusterLOD_Cull",
@@ -72,6 +78,7 @@ bool ClusterLODVisPipelineFeature::EnsureResources(IDevice& device)
         "ClusterLOD_MergeHwVis",
         "ClusterLOD_HzbOcclusionP2",
         "ClusterLOD_Composite",
+        "ClusterLOD_BuildIndirect",
     };
 
     bool ok = true;
@@ -139,23 +146,26 @@ bool ClusterLODVisPipelineFeature::EnsureResources(IDevice& device)
             {
                 DescriptorSetLayoutDesc meshLayout{};
                 meshLayout.debugName = "ClusterLOD_MeshRasterHW_Set0";
-                const uint32_t stages = kShaderStageTask | kShaderStageMesh;
-                meshLayout.bindings.push_back(DescriptorBinding{0u, DescriptorType::UniformBuffer, 1u, stages,
+                const uint32_t taskMeshStages = kShaderStageTask | kShaderStageMesh;
+                meshLayout.bindings.push_back(DescriptorBinding{0u, DescriptorType::UniformBuffer, 1u, taskMeshStages,
                                                                 "uView", 0u, false, false, false, false, false});
-                auto addRoStorage = [&](uint32_t binding, const char* bname)
+                auto addRoStorage = [&](uint32_t binding, const char* bname, uint32_t stages)
                 {
                     meshLayout.bindings.push_back(DescriptorBinding{
                         binding, DescriptorType::StorageBuffer, 1u, stages, bname, kDescriptorBindingReadOnlyStorage,
                         false, false, false, false, false});
                 };
-                addRoStorage(1u, "InstancesBlock");
-                addRoStorage(2u, "ClustersBlock");
-                addRoStorage(3u, "VerticesBlock");
-                addRoStorage(4u, "IndicesBlock");
-                addRoStorage(5u, "CullStateBlock");
-                addRoStorage(6u, "VisibleInBlock");
-                meshLayout.bindings.push_back(DescriptorBinding{7u, DescriptorType::CombinedImageSampler, 1u, stages,
+                addRoStorage(1u, "InstancesBlock", taskMeshStages);
+                addRoStorage(2u, "ClustersBlock", taskMeshStages);
+                addRoStorage(3u, "VerticesBlock", taskMeshStages);
+                addRoStorage(4u, "IndicesBlock", taskMeshStages);
+                addRoStorage(5u, "CullStateBlock", taskMeshStages);
+                addRoStorage(6u, "VisibleInBlock", taskMeshStages);
+                meshLayout.bindings.push_back(DescriptorBinding{7u, DescriptorType::CombinedImageSampler, 1u, taskMeshStages,
                                                                 "uHzb", 0u, true, false, false, false, false});
+                addRoStorage(8u, "CompressedDescBlock", kShaderStageMesh);
+                addRoStorage(9u, "CompressedWordsBlock", kShaderStageMesh);
+                addRoStorage(10u, "MaterialsBlock", kShaderStageFragment);
                 m_MeshSet0Layout = meshLayout;
 
                 GraphicsPipelineDesc gd{};
@@ -164,6 +174,15 @@ bool ClusterLODVisPipelineFeature::EnsureResources(IDevice& device)
                 gd.MeshShader = std::make_shared<const std::vector<uint8_t>>(msIt->second);
                 gd.PixelShader = std::make_shared<const std::vector<uint8_t>>(fsIt->second);
                 gd.DescriptorSetLayouts = {device.InternDescriptorSetLayout(meshLayout)};
+                if (device.GetCapabilities().supportsBindlessResources)
+                {
+                    const DescriptorSetLayoutDesc set1 = TextureService::GetBindlessTextureSetLayout(
+                        std::max<uint32_t>(1u, device.GetCapabilities().maxBindlessTextures));
+                    gd.DescriptorSetLayouts.push_back(device.InternDescriptorSetLayout(set1));
+                }
+                gd.PushConstants.Offset = 0u;
+                gd.PushConstants.Size = 16u;
+                gd.PushConstants.StageMask = kShaderStageFragment;
                 gd.Rasterization.cullMode = CullModeFlagBits::None;
                 gd.DepthStencil.depthTestEnable = true;
                 gd.DepthStencil.depthWriteEnable = true;
@@ -229,11 +248,12 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
     const uint64_t retryBytes = static_cast<uint64_t>(candidateCount) * sizeof(ClusterLODVisibleClusterGPU);
     const uint64_t pageReqBytes = 256u * sizeof(uint32_t);
 
-    auto makeSsboDesc = [](uint64_t size, const char* name)
+    auto makeSsboDesc = [](uint64_t size, const char* name, bool indirect = false)
     {
         BufferDesc bd{};
         bd.size = size;
-        bd.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferSrc | BufferUsage::TransferDst);
+        bd.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferSrc | BufferUsage::TransferDst |
+                                         (indirect ? BufferUsage::Indirect : BufferUsage::None));
         bd.memoryUsage = BufferMemoryUsage::DeviceLocal;
         bd.debugName = name;
         return bd;
@@ -244,6 +264,27 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
     const RenderGraph::RGBuffer visBuf = frame.CreateBuffer("CLODPipe.VisBuffer", makeSsboDesc(visBufferBytes, "CLODPipe.VisBuffer"));
     const RenderGraph::RGBuffer retryBuf = frame.CreateBuffer("CLODPipe.Retry", makeSsboDesc(retryBytes, "CLODPipe.Retry"));
     const RenderGraph::RGBuffer pageReqBuf = frame.CreateBuffer("CLODPipe.PageReq", makeSsboDesc(pageReqBytes, "CLODPipe.PageReq"));
+    const RenderGraph::RGBuffer visIndirectBuf =
+        frame.CreateBuffer("CLODPipe.IndirectArgs", makeSsboDesc(sizeof(ClusterLODIndirectArgsGPU), "CLODPipe.IndirectArgs", true));
+    const RenderGraph::RGBuffer dummyDagState =
+        frame.CreateBuffer("CLODPipe.DummyDagState", makeSsboDesc(sizeof(ClusterLODDagStateGPU), "CLODPipe.DummyDagState"));
+    const RenderGraph::RGBuffer dummyHwDraws =
+        frame.CreateBuffer("CLODPipe.DummyHwDraws", makeSsboDesc(sizeof(ClusterLODDrawIndexedIndirectGPU), "CLODPipe.DummyHwDraws"));
+    const bool hasComp = inputs.CompressedDescBuffer.IsValid() && inputs.CompressedWordsBuffer.IsValid();
+    const RenderGraph::RGBuffer compDescBuf = hasComp
+        ? inputs.CompressedDescBuffer
+        : frame.CreateBuffer("CLODPipe.FbCompDesc", makeSsboDesc(64u, "CLODPipe.FbCompDesc"));
+    const uint64_t compDescBytes = hasComp ? inputs.CompressedDescBytes : 64u;
+    const RenderGraph::RGBuffer compWordsBuf = hasComp
+        ? inputs.CompressedWordsBuffer
+        : frame.CreateBuffer("CLODPipe.FbCompWords", makeSsboDesc(16u, "CLODPipe.FbCompWords"));
+    const uint64_t compWordsBytes = hasComp ? inputs.CompressedWordsBytes : 16u;
+    if (!hasComp)
+    {
+        frame.AddBufferZeroInit(compDescBuf, "CLODPipe.ClearFbCompDesc");
+        frame.AddBufferZeroInit(compWordsBuf, "CLODPipe.ClearFbCompWords");
+    }
+
     const bool runHzbP2 = inputs.EnableTwoPassHzbOcclusion && inputs.HzbTexture.IsValid();
     const RenderGraph::RGBuffer occlusionStatsBuf =
         runHzbP2 ? frame.CreateBuffer("CLODPipe.OcclusionStats",
@@ -251,12 +292,16 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
                  : RenderGraph::RGBuffer{};
 
     auto stateUpload = frame.AllocUpload<ClusterLODCullStateGPU>();
-    if (!stateUpload.Valid())
+    auto indUpload = frame.AllocUpload<ClusterLODIndirectArgsGPU>();
+    if (!stateUpload.Valid() || !indUpload.Valid())
         return {};
     *stateUpload.Ptr = ClusterLODCullStateGPU{};
     stateUpload.Ptr->visibleCapacity = visibleCapacity;
+    *indUpload.Ptr = ClusterLODIndirectArgsGPU{};
     const BufferHandle stateInitBuf = stateUpload.Buffer;
     const uint64_t stateInitOffset = stateUpload.Offset;
+    const BufferHandle indInitBuf = indUpload.Buffer;
+    const uint64_t indInitOffset = indUpload.Offset;
 
     const RenderGraph::RGBuffer viewBuf = inputs.ViewBuffer;
     const uint64_t viewBytes = inputs.ViewBufferBytes;
@@ -270,32 +315,46 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
     const uint64_t verticesBytes = inputs.VerticesBytes;
     const RenderGraph::RGBuffer indicesBuf = inputs.IndicesBuffer;
     const uint64_t indicesBytes = inputs.IndicesBytes;
+    const RenderGraph::RGBuffer materialsBuf = inputs.MaterialsBuffer;
+    const uint64_t materialsBytes = inputs.MaterialsBytes;
     const RenderGraph::RGBuffer srcCullStateBuf = inputs.CullStateBuffer;
+    const RenderGraph::RGBuffer srcIndirectBuf = inputs.IndirectArgsBuffer;
 
-    // 0. Clear VisBuffer & Retry/PageReq/OcclusionStats and initialize CullState.visibleCapacity (plus upstream gpuCandidateCount)
     frame.AddPass(
         "CLODPipe.ClearAndInit", PassPhase::kDefault,
         [&](RenderGraph::RGPassBuilder& builder)
         {
             if (srcCullStateBuf.IsValid())
                 builder.Read(srcCullStateBuf, RenderGraph::RGBufferRead::CopySrc);
+            if (srcIndirectBuf.IsValid())
+                builder.Read(srcIndirectBuf, RenderGraph::RGBufferRead::CopySrc);
             builder.Write(visBuf, RenderGraph::RGBufferWrite::CopyDst);
             builder.Write(cullState, RenderGraph::RGBufferWrite::CopyDst);
             builder.Write(pageReqBuf, RenderGraph::RGBufferWrite::CopyDst);
+            builder.Write(visIndirectBuf, RenderGraph::RGBufferWrite::CopyDst);
+            builder.Write(dummyDagState, RenderGraph::RGBufferWrite::CopyDst);
             if (occlusionStatsBuf.IsValid())
                 builder.Write(occlusionStatsBuf, RenderGraph::RGBufferWrite::CopyDst);
         },
-        [visBuf, visBufferBytes, cullState, pageReqBuf, occlusionStatsBuf, stateInitBuf, stateInitOffset,
-         srcCullStateBuf](RenderGraph::RGContext& ctx)
+        [visBuf, visBufferBytes, cullState, pageReqBuf, visIndirectBuf, dummyDagState, occlusionStatsBuf,
+         stateInitBuf, stateInitOffset, indInitBuf, indInitOffset, srcCullStateBuf, srcIndirectBuf](
+            RenderGraph::RGContext& ctx)
         {
             if (!ctx.Cmd)
                 return;
             ctx.Cmd->FillBuffer(ctx.GetBuffer(visBuf), 0u, visBufferBytes, 0u);
             ctx.Cmd->FillBuffer(ctx.GetBuffer(pageReqBuf), 0u, 256u * sizeof(uint32_t), 0u);
+            ctx.Cmd->FillBuffer(ctx.GetBuffer(dummyDagState), 0u, sizeof(ClusterLODDagStateGPU), 0u);
             if (occlusionStatsBuf.IsValid())
                 ctx.Cmd->FillBuffer(ctx.GetBuffer(occlusionStatsBuf), 0u, sizeof(ClusterLODOcclusionStatsGPU), 0u);
             ctx.Cmd->CopyBuffer(stateInitBuf, ctx.GetBuffer(cullState), sizeof(ClusterLODCullStateGPU), stateInitOffset,
                                 0u);
+            if (srcIndirectBuf.IsValid())
+                ctx.Cmd->CopyBuffer(ctx.GetBuffer(srcIndirectBuf), ctx.GetBuffer(visIndirectBuf),
+                                    sizeof(ClusterLODIndirectArgsGPU), 0u, 0u);
+            else
+                ctx.Cmd->CopyBuffer(indInitBuf, ctx.GetBuffer(visIndirectBuf), sizeof(ClusterLODIndirectArgsGPU),
+                                    indInitOffset, 0u);
             if (srcCullStateBuf.IsValid())
             {
                 ctx.Cmd->CopyBuffer(ctx.GetBuffer(srcCullStateBuf), ctx.GetBuffer(cullState), sizeof(uint32_t),
@@ -304,7 +363,6 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
             }
         });
 
-    // 1. GPU ClusterLOD Frustum + LOD Error Cull + Dual-Ended SW/HW Split
     const RenderGraph::RGTexture fallbackHzbTex = Pipeline::Nodes::Detail::CreateClearedFallbackTexture(
         frame, "CLODPipe.FallbackHzb", TextureFormat::R32_FLOAT);
     const RenderGraph::RGTexture phase1HzbTex =
@@ -313,6 +371,8 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
             : (inputs.HzbTexture.IsValid() ? inputs.HzbTexture : fallbackHzbTex);
     const RenderGraph::RGTexture phase2HzbTex = inputs.HzbTexture.IsValid() ? inputs.HzbTexture : fallbackHzbTex;
     const uint32_t cullGroups = (candidateCount + 63u) / 64u;
+    const bool indirectCull = srcIndirectBuf.IsValid();
+
     frame.AddComputePass(
         "CLODPipe.Cull", PassPhase::kDefault,
         [&](RenderGraph::RGPassBuilder& builder)
@@ -322,6 +382,8 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
             builder.Read(instancesBuf, RenderGraph::RGBufferRead::Storage);
             builder.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
             builder.Read(candidatesBuf, RenderGraph::RGBufferRead::Storage);
+            if (indirectCull)
+                builder.Read(visIndirectBuf, RenderGraph::RGBufferRead::Indirect);
             builder.Read(phase1HzbTex, RenderGraph::RGTextureRead::Sampled);
             builder.Write(cullState, RenderGraph::RGBufferWrite::Storage);
             builder.Write(visibleBuf, RenderGraph::RGBufferWrite::Storage);
@@ -330,7 +392,7 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
         },
         [this, viewBuf, viewBytes, instancesBuf, instancesBytes, clustersBuf, clustersBytes, candidatesBuf,
          candidatesBytes, phase1HzbTex, cullState, visibleBuf, visibleBytes, retryBuf, retryBytes, pageReqBuf,
-         cullGroups](RenderGraph::RGContext& ctx)
+         visIndirectBuf, indirectCull, cullGroups](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
@@ -362,7 +424,10 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
                 return;
             cl->SetPipeline(pipe);
             cl->BindDescriptorSet(0u, ds, pipe);
-            cl->Dispatch(cullGroups, 1u, 1u);
+            if (indirectCull)
+                cl->DispatchIndirect(ctx.GetBuffer(visIndirectBuf), offsetof(ClusterLODIndirectArgsGPU, cullDispatch));
+            else
+                cl->Dispatch(cullGroups, 1u, 1u);
         });
 
     if (runHzbP2)
@@ -419,15 +484,62 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
             });
     }
 
-    const uint32_t swGroups = std::min(candidateCount, visibleCapacity);
+    // Build GPU indirect arguments (swDispatch + meshTaskDispatch) from CullState counts.
+    frame.AddComputePass(
+        "CLODPipe.BuildVisIndirectArgs", PassPhase::kDefault,
+        [&](RenderGraph::RGPassBuilder& builder)
+        {
+            builder.UsePipeline(m_Programs[BuildIndirect].Pipeline);
+            builder.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Read(visibleBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Write(dummyDagState, RenderGraph::RGBufferWrite::Storage);
+            builder.Write(cullState, RenderGraph::RGBufferWrite::Storage);
+            builder.Write(visIndirectBuf, RenderGraph::RGBufferWrite::Storage);
+            builder.Write(dummyHwDraws, RenderGraph::RGBufferWrite::Storage);
+        },
+        [this, dummyDagState, cullState, clustersBuf, clustersBytes, visibleBuf, visibleBytes,
+         visIndirectBuf, dummyHwDraws](RenderGraph::RGContext& ctx)
+        {
+            IDevice* dev = ctx.GetDevice();
+            CommandList* cl = ctx.Cmd;
+            if (!dev || !cl)
+                return;
+            const ComputeProgram& prog = m_Programs[BuildIndirect];
+            DescriptorSetDesc dsDesc{};
+            dsDesc.layout = prog.Set0Layout;
+            dsDesc.transient = true;
+            dsDesc.debugName = "CLODPipe.BuildVisIndirect.Set0";
+            const DescriptorSetHandle ds = dev->CreateDescriptorSet(dsDesc);
+            if (!ds.IsValid())
+                return;
+
+            NamedDescriptorWriter wd(dev, ds, *prog.Meta, 0u);
+            wd.AddStorageBuffer("DagStateBlock", ctx.GetBuffer(dummyDagState), 0u, sizeof(ClusterLODDagStateGPU));
+            wd.AddStorageBuffer("CullStateBlock", ctx.GetBuffer(cullState), 0u, sizeof(ClusterLODCullStateGPU));
+            wd.AddStorageBuffer("ClustersBlock", ctx.GetBuffer(clustersBuf), 0u, clustersBytes);
+            wd.AddStorageBuffer("VisibleBlock", ctx.GetBuffer(visibleBuf), 0u, visibleBytes);
+            wd.AddStorageBuffer("IndirectArgsBlock", ctx.GetBuffer(visIndirectBuf), 0u, sizeof(ClusterLODIndirectArgsGPU));
+            wd.AddStorageBuffer("HwDrawsOutBlock", ctx.GetBuffer(dummyHwDraws), 0u, sizeof(ClusterLODDrawIndexedIndirectGPU));
+            wd.Flush();
+
+            const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(prog.Pipeline);
+            if (!pipe.IsValid())
+                return;
+            struct BuildPC { uint32_t mode; uint32_t pad0; uint32_t pad1; uint32_t pad2; } pc{1u, 0u, 0u, 0u};
+            cl->SetPipeline(pipe);
+            cl->BindDescriptorSet(0u, ds, pipe);
+            cl->SetPushConstants(pc);
+            cl->Dispatch(1u, 1u, 1u);
+        });
+
     const uint32_t hwGroupsX = (width + 7u) / 8u;
     const uint32_t hwGroupsY = (height + 7u) / 8u;
 
-    auto addRasterPass = [&](Program progKind, const char* passName, uint32_t passMode, uint32_t gx, uint32_t gy)
+    auto addRasterPass = [&](Program progKind, const char* passName, uint32_t passMode, uint32_t gx, uint32_t gy, bool useSwIndirect)
     {
         frame.AddComputePass(
             passName, PassPhase::kDefault,
-            [&, progKind](RenderGraph::RGPassBuilder& builder)
+            [&, progKind, useSwIndirect](RenderGraph::RGPassBuilder& builder)
             {
                 builder.UsePipeline(m_Programs[progKind].Pipeline);
                 builder.Read(viewBuf, RenderGraph::RGBufferRead::Uniform);
@@ -435,13 +547,18 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
                 builder.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
                 builder.Read(verticesBuf, RenderGraph::RGBufferRead::Storage);
                 builder.Read(indicesBuf, RenderGraph::RGBufferRead::Storage);
+                builder.Read(compDescBuf, RenderGraph::RGBufferRead::Storage);
+                builder.Read(compWordsBuf, RenderGraph::RGBufferRead::Storage);
                 builder.Read(cullState, RenderGraph::RGBufferRead::Storage);
                 builder.Read(visibleBuf, RenderGraph::RGBufferRead::Storage);
+                if (useSwIndirect)
+                    builder.Read(visIndirectBuf, RenderGraph::RGBufferRead::Indirect);
                 builder.Write(visBuf, RenderGraph::RGBufferWrite::Storage);
             },
             [this, progKind, viewBuf, viewBytes, instancesBuf, instancesBytes, clustersBuf, clustersBytes, verticesBuf,
-             verticesBytes, indicesBuf, indicesBytes, cullState, visibleBuf, visibleBytes, visBuf,
-             visBufferBytes, passMode, gx, gy](RenderGraph::RGContext& ctx)
+             verticesBytes, indicesBuf, indicesBytes, compDescBuf, compDescBytes, compWordsBuf, compWordsBytes,
+             cullState, visibleBuf, visibleBytes, visBuf, visBufferBytes, visIndirectBuf, useSwIndirect,
+             passMode, gx, gy](RenderGraph::RGContext& ctx)
             {
                 IDevice* dev = ctx.GetDevice();
                 CommandList* cl = ctx.Cmd;
@@ -465,6 +582,8 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
                 wd.AddStorageBuffer("CullStateBlock", ctx.GetBuffer(cullState), 0u, sizeof(ClusterLODCullStateGPU));
                 wd.AddStorageBuffer("VisibleInBlock", ctx.GetBuffer(visibleBuf), 0u, visibleBytes);
                 wd.AddStorageBuffer("VisBufferBlock", ctx.GetBuffer(visBuf), 0u, visBufferBytes);
+                wd.AddStorageBuffer("CompressedDescBlock", ctx.GetBuffer(compDescBuf), 0u, compDescBytes);
+                wd.AddStorageBuffer("CompressedWordsBlock", ctx.GetBuffer(compWordsBuf), 0u, compWordsBytes);
                 wd.Flush();
 
                 const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(prog.Pipeline);
@@ -484,19 +603,24 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
                     }
                 }
                 cl->BindDescriptorSet(0u, ds, pipe);
-                cl->Dispatch(gx, gy, 1u);
+                if (useSwIndirect)
+                    cl->DispatchIndirect(ctx.GetBuffer(visIndirectBuf), offsetof(ClusterLODIndirectArgsGPU, swDispatch));
+                else
+                    cl->Dispatch(gx, gy, 1u);
             });
     };
 
-    // 2. Depth atomicMax across SW micro-clusters + HW macro-clusters (Mesh Shaders when supported, else compute)
     const bool useMeshShaderHw = device.GetCapabilities().supportsMeshShaders && inputs.PreferMeshShaders && m_MeshPipelineReady;
-    addRasterPass(RasterSw, "CLODPipe.RasterSwDepth", 0u, swGroups, 1u);
+    const bool useIndirectMesh = useMeshShaderHw && device.GetCapabilities().supportsIndirectMeshTasks;
+    const bool useBindlessMesh = useMeshShaderHw && inputs.BindlessSet.IsValid() &&
+        device.GetCapabilities().supportsBindlessResources;
+    addRasterPass(RasterSw, "CLODPipe.RasterSwDepth", 0u, 0u, 1u, true);
     if (!useMeshShaderHw)
-        addRasterPass(RasterHw, "CLODPipe.RasterHwDepth", 0u, hwGroupsX, hwGroupsY);
-    addRasterPass(RasterSw, "CLODPipe.RasterSwStamp", 1u, swGroups, 1u);
+        addRasterPass(RasterHw, "CLODPipe.RasterHwDepth", 0u, hwGroupsX, hwGroupsY, false);
+    addRasterPass(RasterSw, "CLODPipe.RasterSwStamp", 1u, 0u, 1u, true);
     if (!useMeshShaderHw)
     {
-        addRasterPass(RasterHw, "CLODPipe.RasterHwStamp", 1u, hwGroupsX, hwGroupsY);
+        addRasterPass(RasterHw, "CLODPipe.RasterHwStamp", 1u, hwGroupsX, hwGroupsY, false);
     }
     else
     {
@@ -523,6 +647,8 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
         const RenderGraph::RGTexture hwDepthTex = frame.CreateTexture("CLODPipe.HwDepthTex", hwDepthDesc);
 
         const uint32_t taskGroups = (std::min(candidateCount, visibleCapacity) + 31u) / 32u;
+        const uint32_t matCount = std::max(1u, inputs.MaterialCount);
+        const DescriptorSetHandle bindlessSet = inputs.BindlessSet;
         frame.AddPass(
             "CLODPipe.MeshRasterHw", PassPhase::kDefault,
             [&](RenderGraph::RGPassBuilder& builder)
@@ -543,17 +669,24 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
                 builder.Read(clustersBuf, RenderGraph::RGBufferRead::MeshStorage);
                 builder.Read(verticesBuf, RenderGraph::RGBufferRead::MeshStorage);
                 builder.Read(indicesBuf, RenderGraph::RGBufferRead::MeshStorage);
+                builder.Read(compDescBuf, RenderGraph::RGBufferRead::MeshStorage);
+                builder.Read(compWordsBuf, RenderGraph::RGBufferRead::MeshStorage);
                 builder.Read(cullState, RenderGraph::RGBufferRead::MeshStorage);
                 builder.Read(visibleBuf, RenderGraph::RGBufferRead::MeshStorage);
+                builder.Read(materialsBuf, RenderGraph::RGBufferRead::Storage);
+                if (useIndirectMesh)
+                    builder.Read(visIndirectBuf, RenderGraph::RGBufferRead::Indirect);
                 builder.Read(phase2HzbTex, RenderGraph::RGTextureRead::SampledMesh);
             },
             [this, viewBuf, viewBytes, instancesBuf, instancesBytes, clustersBuf, clustersBytes, verticesBuf,
-             verticesBytes, indicesBuf, indicesBytes, cullState, visibleBuf, visibleBytes, phase2HzbTex,
-             width, height, taskGroups](RenderGraph::RGContext& ctx)
+             verticesBytes, indicesBuf, indicesBytes, compDescBuf, compDescBytes, compWordsBuf, compWordsBytes,
+             cullState, visibleBuf, visibleBytes, materialsBuf, materialsBytes, visIndirectBuf, phase2HzbTex,
+             bindlessSet, useIndirectMesh, useBindlessMesh, matCount, width, height, taskGroups](
+                RenderGraph::RGContext& ctx)
             {
                 IDevice* dev = ctx.GetDevice();
                 CommandList* cl = ctx.Cmd;
-                if (!dev || !cl || taskGroups == 0u)
+                if (!dev || !cl || (!useIndirectMesh && taskGroups == 0u))
                     return;
                 const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_MeshPipeline);
                 if (!pipe.IsValid())
@@ -575,16 +708,31 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
                      .Buffer = ctx.GetBuffer(visibleBuf), .Offset = 0u, .Range = visibleBytes},
                     {.Binding = 7u, .Type = DescriptorType::CombinedImageSampler,
                      .Texture = ctx.GetTexture(phase2HzbTex), .Sampler = m_PointSampler},
+                    {.Binding = 8u, .Type = DescriptorType::StorageBuffer,
+                     .Buffer = ctx.GetBuffer(compDescBuf), .Offset = 0u, .Range = compDescBytes},
+                    {.Binding = 9u, .Type = DescriptorType::StorageBuffer,
+                     .Buffer = ctx.GetBuffer(compWordsBuf), .Offset = 0u, .Range = compWordsBytes},
+                    {.Binding = 10u, .Type = DescriptorType::StorageBuffer,
+                     .Buffer = ctx.GetBuffer(materialsBuf), .Offset = 0u, .Range = materialsBytes},
                 };
                 const DescriptorSetHandle set =
                     dev->GetOrCreateDescriptorSet(m_MeshSet0Layout, bindings, "CLODPipe.MeshRasterHw.Set0");
                 if (!set.IsValid())
                     return;
+                struct MeshFragPC { uint32_t materialCount; uint32_t useBindless; uint32_t pad0; uint32_t pad1; }
+                    pc{matCount, useBindlessMesh ? 1u : 0u, 0u, 0u};
                 cl->SetPipeline(pipe);
                 cl->SetViewport(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height));
                 cl->SetScissor(0u, 0u, width, height);
                 cl->BindDescriptorSet(0u, set, pipe);
-                cl->DrawMeshTasks(taskGroups);
+                if (useBindlessMesh)
+                    cl->BindDescriptorSet(1u, bindlessSet, pipe);
+                cl->SetPushConstants(pc);
+                if (useIndirectMesh)
+                    cl->DrawMeshTasksIndirect(ctx.GetBuffer(visIndirectBuf),
+                                              offsetof(ClusterLODIndirectArgsGPU, meshTaskDispatch));
+                else
+                    cl->DrawMeshTasks(taskGroups);
             });
 
         frame.AddComputePass(
@@ -632,7 +780,6 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
             });
     }
 
-    // 3. Tile classification + analytical derivative deferred PBR material shading
     ClusterLODVisShadeInputs shadeInputs{};
     shadeInputs.ViewBuffer = viewBuf;
     shadeInputs.ViewBufferBytes = viewBytes;
@@ -644,17 +791,40 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
     shadeInputs.VerticesBytes = verticesBytes;
     shadeInputs.IndicesBuffer = indicesBuf;
     shadeInputs.IndicesBytes = indicesBytes;
+    shadeInputs.CompressedDescBuffer = compDescBuf;
+    shadeInputs.CompressedDescBytes = compDescBytes;
+    shadeInputs.CompressedWordsBuffer = compWordsBuf;
+    shadeInputs.CompressedWordsBytes = compWordsBytes;
     shadeInputs.VisibleBuffer = visibleBuf;
     shadeInputs.VisibleBytes = visibleBytes;
     shadeInputs.VisBuffer = visBuf;
     shadeInputs.VisBufferBytes = visBufferBytes;
-    shadeInputs.MaterialsBuffer = inputs.MaterialsBuffer;
-    shadeInputs.MaterialsBytes = inputs.MaterialsBytes;
+    shadeInputs.MaterialsBuffer = materialsBuf;
+    shadeInputs.MaterialsBytes = materialsBytes;
+    shadeInputs.LightIndexBuffer = inputs.LightIndexBuffer;
+    shadeInputs.LightIndexBytes = inputs.LightIndexBytes;
+    shadeInputs.ClusterBuffer = inputs.ClusterBuffer;
+    shadeInputs.ClusterBytes = inputs.ClusterBytes;
+    shadeInputs.ClusterParamsBuffer = inputs.ClusterParamsBuffer;
+    shadeInputs.ClusterParamsBytes = inputs.ClusterParamsBytes;
+    shadeInputs.LightBuffer = inputs.LightBuffer;
+    shadeInputs.LightBytes = inputs.LightBytes;
+    shadeInputs.ViewParamsBuffer = inputs.ViewParamsBuffer;
+    shadeInputs.ViewParamsBytes = inputs.ViewParamsBytes;
     shadeInputs.VirtualShadowMask = inputs.VirtualShadowMask;
+    shadeInputs.IblIrradiance = inputs.IblIrradiance;
+    shadeInputs.IblPrefilter = inputs.IblPrefilter;
+    shadeInputs.IblBrdfLut = inputs.IblBrdfLut;
+    shadeInputs.DdgiIrradiance = inputs.DdgiIrradiance;
     shadeInputs.BindlessSet = inputs.BindlessSet;
     shadeInputs.Width = width;
     shadeInputs.Height = height;
     shadeInputs.MaterialCount = inputs.MaterialCount;
+    shadeInputs.UseCompressedVertices = inputs.UseCompressedVertices;
+    shadeInputs.HasClusteredLights = inputs.HasClusteredLights;
+    shadeInputs.HasIblIrradiance = inputs.HasIblIrradiance;
+    shadeInputs.HasIblSpecular = inputs.HasIblSpecular;
+    shadeInputs.HasDdgiIrradiance = inputs.HasDdgiIrradiance;
     shadeInputs.Params = inputs.Params;
 
     const ClusterLODVisShadeOutputs shadeOut =

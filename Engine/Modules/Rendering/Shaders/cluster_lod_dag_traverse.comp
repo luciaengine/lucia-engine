@@ -159,7 +159,7 @@ void main()
                     childItem.instanceIndex = item.instanceIndex;
                     childItem.nodeIndex = node.childAndPage.x + c;
                     childItem.flags = 0u;
-                    childItem.reserved = 0u;
+                    childItem.reserved = item.reserved;
                     queueOut[base + c] = childItem;
                 }
                 else
@@ -192,7 +192,7 @@ void main()
             cand.instanceIndex = item.instanceIndex;
             cand.clusterIndex = node.childAndPage.z + i;
             cand.flags = GE_CLOD_CANDIDATE_FLAG_PRE_SELECTED;
-            cand.reserved = 0u;
+            cand.reserved = item.reserved;
             candidatesOut[candBase + i] = cand;
         }
         else

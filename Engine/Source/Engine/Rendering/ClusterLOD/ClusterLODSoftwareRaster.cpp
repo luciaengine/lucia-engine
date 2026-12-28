@@ -50,9 +50,19 @@ ClusterLODSoftwareRasterizer::~ClusterLODSoftwareRasterizer()
 
 void ClusterLODSoftwareRasterizer::Shutdown()
 {
+    if (m_Device)
+    {
+        if (m_FallbackCompressedDesc.IsValid())
+            m_Device->DestroyBuffer(m_FallbackCompressedDesc);
+        if (m_FallbackCompressedWords.IsValid())
+            m_Device->DestroyBuffer(m_FallbackCompressedWords);
+    }
+    m_FallbackCompressedDesc = {};
+    m_FallbackCompressedWords = {};
     m_DagPipeId = {};
     m_BuildIndirectPipeId = {};
     m_CullPipeId = {};
+    m_SkinPipeId = {};
     m_RasterPipeId = {};
     m_ResolvePipeId = {};
     m_Device = nullptr;
@@ -66,6 +76,7 @@ void ClusterLODSoftwareRasterizer::RequestPipelinesAhead() const
     m_Device->RequestComputePipeline(m_DagPipeId);
     m_Device->RequestComputePipeline(m_BuildIndirectPipeId);
     m_Device->RequestComputePipeline(m_CullPipeId);
+    m_Device->RequestComputePipeline(m_SkinPipeId);
     m_Device->RequestComputePipeline(m_RasterPipeId);
     m_Device->RequestComputePipeline(m_ResolvePipeId);
 }
@@ -127,7 +138,20 @@ bool ClusterLODSoftwareRasterizer::Initialize(IDevice& device)
     m_CullLayout.bindings[4].imageFilterableFloat = true;
     m_CullLayout.debugName = "ClusterLOD.Cull.Set0";
 
-    m_RasterLayout = {};
+    m_SkinLayout = {};
+    m_SkinLayout.bindings = {
+        {0u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {1u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {2u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {3u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {4u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {5u, DescriptorType::StorageBuffer, 1u, kCompute},
+    };
+    for (uint32 i = 0u; i <= 3u; ++i)
+        m_SkinLayout.bindings[i].storageReadOnly = true;
+    m_SkinLayout.debugName = "ClusterLOD.Skin.Set0";
+
+        m_RasterLayout = {};
     m_RasterLayout.bindings = {
         {0u, DescriptorType::UniformBuffer, 1u, kCompute},
         {1u, DescriptorType::StorageBuffer, 1u, kCompute},
@@ -137,9 +161,13 @@ bool ClusterLODSoftwareRasterizer::Initialize(IDevice& device)
         {5u, DescriptorType::StorageBuffer, 1u, kCompute},
         {6u, DescriptorType::StorageBuffer, 1u, kCompute},
         {7u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {8u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {9u, DescriptorType::StorageBuffer, 1u, kCompute},
     };
     for (uint32 i = 1u; i <= 6u; ++i)
         m_RasterLayout.bindings[i].storageReadOnly = true;
+    m_RasterLayout.bindings[8].storageReadOnly = true;
+    m_RasterLayout.bindings[9].storageReadOnly = true;
     m_RasterLayout.debugName = "ClusterLOD.RasterSW.Set0";
 
     m_ResolveLayout = {};
@@ -153,11 +181,15 @@ bool ClusterLODSoftwareRasterizer::Initialize(IDevice& device)
         {6u, DescriptorType::StorageBuffer, 1u, kCompute},
         {7u, DescriptorType::StorageImage, 1u, kCompute},
         {8u, DescriptorType::StorageImage, 1u, kCompute},
+        {9u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {10u, DescriptorType::StorageBuffer, 1u, kCompute},
     };
     for (uint32 i = 1u; i <= 6u; ++i)
         m_ResolveLayout.bindings[i].storageReadOnly = true;
     m_ResolveLayout.bindings[7].storageTexelFormat = static_cast<uint32>(TextureFormat::R32_FLOAT);
     m_ResolveLayout.bindings[8].storageTexelFormat = static_cast<uint32>(TextureFormat::R16G16B16A16_FLOAT);
+    m_ResolveLayout.bindings[9].storageReadOnly = true;
+    m_ResolveLayout.bindings[10].storageReadOnly = true;
     m_ResolveLayout.debugName = "ClusterLOD.VisResolve.Set0";
 
     m_Initialized =
@@ -167,11 +199,25 @@ bool ClusterLODSoftwareRasterizer::Initialize(IDevice& device)
                           "ClusterLOD_BuildIndirect", 16u, m_BuildIndirectPipeId) &&
         LoadComputeKernel(device, "Shaders/cluster_lod_cull.shaderpkg", m_CullLayout,
                           "ClusterLOD_Cull", 0u, m_CullPipeId) &&
+        LoadComputeKernel(device, "Shaders/cluster_lod_skin.shaderpkg", m_SkinLayout,
+                          "ClusterLOD_Skin", 16u, m_SkinPipeId) &&
         LoadComputeKernel(device, "Shaders/cluster_lod_raster_sw.shaderpkg", m_RasterLayout,
                           "ClusterLOD_RasterSW", 16u, m_RasterPipeId) &&
         LoadComputeKernel(device, "Shaders/cluster_lod_vis_resolve.shaderpkg", m_ResolveLayout,
                           "ClusterLOD_VisResolve", 0u, m_ResolvePipeId);
 
+    if (m_Initialized)
+    {
+        BufferDesc fbDesc{};
+        fbDesc.size = 64u;
+        fbDesc.usage = static_cast<uint32>(BufferUsage::Storage);
+        fbDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        fbDesc.debugName = "ClusterLOD.FallbackCompDesc";
+        m_FallbackCompressedDesc = device.CreateBuffer(fbDesc);
+        fbDesc.size = 16u;
+        fbDesc.debugName = "ClusterLOD.FallbackCompWords";
+        m_FallbackCompressedWords = device.CreateBuffer(fbDesc);
+    }
     if (!m_Initialized)
         Shutdown();
     return m_Initialized;
@@ -377,6 +423,12 @@ void ClusterLODSoftwareRasterizer::RecordSoftwareRasterPass(CommandList& cmd,
     m_Device->UpdateStorageBufferBinding(ds, 5u, in.StateBuffer, 0u, in.StateSize);
     m_Device->UpdateStorageBufferBinding(ds, 6u, in.VisibleBuffer, 0u, in.VisibleSize);
     m_Device->UpdateStorageBufferBinding(ds, 7u, in.VisBuffer, 0u, in.VisBufferSize);
+    const BufferHandle compDesc = in.CompressedDescBuffer.IsValid() ? in.CompressedDescBuffer : m_FallbackCompressedDesc;
+    const uint64 compDescBytes = in.CompressedDescBuffer.IsValid() ? in.CompressedDescSize : 64u;
+    const BufferHandle compWords = in.CompressedWordsBuffer.IsValid() ? in.CompressedWordsBuffer : m_FallbackCompressedWords;
+    const uint64 compWordsBytes = in.CompressedWordsBuffer.IsValid() ? in.CompressedWordsSize : 16u;
+    m_Device->UpdateStorageBufferBinding(ds, 8u, compDesc, 0u, compDescBytes);
+    m_Device->UpdateStorageBufferBinding(ds, 9u, compWords, 0u, compWordsBytes);
 
     struct RasterPC
     {
@@ -414,6 +466,12 @@ void ClusterLODSoftwareRasterizer::RecordSoftwareRasterPassIndirect(CommandList&
     m_Device->UpdateStorageBufferBinding(ds, 5u, in.StateBuffer, 0u, in.StateSize);
     m_Device->UpdateStorageBufferBinding(ds, 6u, in.VisibleBuffer, 0u, in.VisibleSize);
     m_Device->UpdateStorageBufferBinding(ds, 7u, in.VisBuffer, 0u, in.VisBufferSize);
+    const BufferHandle compDesc = in.CompressedDescBuffer.IsValid() ? in.CompressedDescBuffer : m_FallbackCompressedDesc;
+    const uint64 compDescBytes = in.CompressedDescBuffer.IsValid() ? in.CompressedDescSize : 64u;
+    const BufferHandle compWords = in.CompressedWordsBuffer.IsValid() ? in.CompressedWordsBuffer : m_FallbackCompressedWords;
+    const uint64 compWordsBytes = in.CompressedWordsBuffer.IsValid() ? in.CompressedWordsSize : 16u;
+    m_Device->UpdateStorageBufferBinding(ds, 8u, compDesc, 0u, compDescBytes);
+    m_Device->UpdateStorageBufferBinding(ds, 9u, compWords, 0u, compWordsBytes);
 
     struct RasterPC
     {
@@ -448,10 +506,84 @@ void ClusterLODSoftwareRasterizer::RecordResolve(CommandList& cmd, const Cluster
     m_Device->UpdateStorageBufferBinding(ds, 6u, in.VisBuffer, 0u, in.VisBufferSize);
     m_Device->UpdateStorageImageBinding(ds, 7u, in.OutDepthTexture);
     m_Device->UpdateStorageImageBinding(ds, 8u, in.OutNormalUvTexture);
+    const BufferHandle compDesc = in.CompressedDescBuffer.IsValid() ? in.CompressedDescBuffer : m_FallbackCompressedDesc;
+    const uint64 compDescBytes = in.CompressedDescBuffer.IsValid() ? in.CompressedDescSize : 64u;
+    const BufferHandle compWords = in.CompressedWordsBuffer.IsValid() ? in.CompressedWordsBuffer : m_FallbackCompressedWords;
+    const uint64 compWordsBytes = in.CompressedWordsBuffer.IsValid() ? in.CompressedWordsSize : 16u;
+    m_Device->UpdateStorageBufferBinding(ds, 9u, compDesc, 0u, compDescBytes);
+    m_Device->UpdateStorageBufferBinding(ds, 10u, compWords, 0u, compWordsBytes);
 
     cmd.SetPipeline(resolvePipe);
     cmd.BindDescriptorSet(0u, ds, resolvePipe);
     cmd.Dispatch((in.Width + 7u) / 8u, (in.Height + 7u) / 8u, 1u);
+}
+
+void ClusterLODSoftwareRasterizer::RecordSkinVertices(CommandList& cmd, const ClusterLODSkinInputs& in,
+                                                       uint32 dispatchIndex, uint32 vertexCount)
+{
+    if (!m_Initialized || !m_Device || vertexCount == 0u)
+        return;
+    const PipelineHandle pipe = m_Device->GetOrCreateComputePipeline(m_SkinPipeId);
+    if (!pipe.IsValid())
+        return;
+
+    DescriptorSetDesc dsd{};
+    dsd.layout = m_SkinLayout;
+    dsd.transient = true;
+    const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(dsd);
+    m_Device->UpdateStorageBufferBinding(ds, 0u, in.RestVerticesBuffer, 0u, in.RestVerticesSize);
+    m_Device->UpdateStorageBufferBinding(ds, 1u, in.VertexSkinsBuffer, 0u, in.VertexSkinsSize);
+    m_Device->UpdateStorageBufferBinding(ds, 2u, in.BonePaletteAtlasBuffer, 0u, in.BonePaletteAtlasSize);
+    m_Device->UpdateStorageBufferBinding(ds, 3u, in.SkinDispatchesBuffer, 0u, in.SkinDispatchesSize);
+    m_Device->UpdateStorageBufferBinding(ds, 4u, in.DeformedVerticesBuffer, 0u, in.DeformedVerticesSize);
+    m_Device->UpdateStorageBufferBinding(ds, 5u, in.ClustersBuffer, 0u, in.ClustersSize);
+
+    struct SkinPC
+    {
+        uint32 mode = 0u;
+        uint32 dispatchIndex = 0u;
+        uint32 count = 0u;
+        uint32 pad0 = 0u;
+    } pc{0u, dispatchIndex, vertexCount, 0u};
+
+    cmd.SetPipeline(pipe);
+    cmd.BindDescriptorSet(0u, ds, pipe);
+    cmd.SetPushConstants(pc);
+    cmd.Dispatch((vertexCount + 63u) / 64u, 1u, 1u);
+}
+
+void ClusterLODSoftwareRasterizer::RecordRefitSkinnedClusterBounds(CommandList& cmd, const ClusterLODSkinInputs& in,
+                                                                    uint32 dispatchIndex, uint32 clusterCount)
+{
+    if (!m_Initialized || !m_Device || clusterCount == 0u)
+        return;
+    const PipelineHandle pipe = m_Device->GetOrCreateComputePipeline(m_SkinPipeId);
+    if (!pipe.IsValid())
+        return;
+
+    DescriptorSetDesc dsd{};
+    dsd.layout = m_SkinLayout;
+    dsd.transient = true;
+    const DescriptorSetHandle ds = m_Device->CreateDescriptorSet(dsd);
+    m_Device->UpdateStorageBufferBinding(ds, 0u, in.RestVerticesBuffer, 0u, in.RestVerticesSize);
+    m_Device->UpdateStorageBufferBinding(ds, 1u, in.VertexSkinsBuffer, 0u, in.VertexSkinsSize);
+    m_Device->UpdateStorageBufferBinding(ds, 2u, in.BonePaletteAtlasBuffer, 0u, in.BonePaletteAtlasSize);
+    m_Device->UpdateStorageBufferBinding(ds, 3u, in.SkinDispatchesBuffer, 0u, in.SkinDispatchesSize);
+    m_Device->UpdateStorageBufferBinding(ds, 4u, in.DeformedVerticesBuffer, 0u, in.DeformedVerticesSize);
+    m_Device->UpdateStorageBufferBinding(ds, 5u, in.ClustersBuffer, 0u, in.ClustersSize);
+
+    struct SkinPC
+    {
+        uint32 mode = 1u;
+        uint32 dispatchIndex = 0u;
+        uint32 count = 0u;
+        uint32 pad0 = 0u;
+    } pc{1u, dispatchIndex, clusterCount, 0u};
+
+    cmd.SetPipeline(pipe);
+    cmd.BindDescriptorSet(0u, ds, pipe);
+    cmd.SetPushConstants(pc);
+    cmd.Dispatch(clusterCount, 1u, 1u);
 }
 
 } // namespace GameEngine::Engine::Renderer

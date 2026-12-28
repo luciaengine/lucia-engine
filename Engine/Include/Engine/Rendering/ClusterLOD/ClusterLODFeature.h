@@ -1,9 +1,12 @@
 #pragma once
 
 #include "AssetCore/GUID.h"
+#include "Assets/ClusterLOD/MeshletCompression.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h"
+#include "Engine/Rendering/ClusterLOD/ClusterLODVisMaterialShade.h"
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Mathematics/WorldPosition.h"
+#include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Types/Types.h"
 
 #include <memory>
@@ -50,18 +53,47 @@ class ClusterLODFeature final : public IRenderFeature
             uint32 Unit = 0u;
         };
 
+        enum class PoolBufferKind : uint8
+        {
+            Nodes,
+            Clusters,
+            Vertices,
+            Indices,
+            CompressedDesc,
+            CompressedWords,
+        };
+
+        struct BufferPatch
+        {
+            PoolBufferKind Kind = PoolBufferKind::Nodes;
+            uint64 DstByteOffset = 0u;
+            uint64 SrcByteOffset = 0u;
+            uint64 ByteSize = 0u;
+            uint64 Revision = 0u;
+        };
+
         uint64 WorldId = 0;
         uint64 Epoch = 0;
+        uint64 PoolEpoch = 0;
+        uint64 PoolRevision = 0;
+        uint64 GeometryContentKey = 0;
+        uint64 MaterialContentKey = 0;
         uint32 MaxDepth = 0u;
         uint32 PageCount = 0u;
         uint32 MaxGroupsPerInstance = 0u;
         std::vector<ClusterLODInstanceGPU> Instances;
         std::vector<Mathematics::WorldPosition> InstanceWorldPositions;
+        std::vector<uint32> InstanceMaterialIndices;
+        std::vector<ClusterLODVisMaterialGPU> Materials;
         std::vector<ClusterLODNodeGPU> Nodes;
         std::vector<ClusterLODClusterGPU> Clusters;
         std::vector<ClusterLODVertexGPU> Vertices;
+        std::vector<ClusterLODVertexSkinGPU> VertexSkins;
+        std::vector<ClusterLODSkinDispatchGPU> SkinnedDispatches;
         std::vector<uint32> Indices;
+        CompressedMeshletStream Compressed;
         std::vector<PageBinding> PageBindings;
+        std::vector<BufferPatch> DirtyPatches;
 
         bool Valid() const
         {
@@ -78,6 +110,22 @@ class ClusterLODFeature final : public IRenderFeature
     /// Records GPU page request priorities read back from `cluster_lod_dag_traverse` / `cluster_lod_cull`.
     void ApplyGpuPageRequests(uint64 worldId, std::span<const uint32> pagePriorities);
     std::vector<uint32> GetRecordedGpuPageRequests(uint64 worldId) const;
+    /// Declares an asynchronous GPU->CPU copy of `pageReqBuf` into the readback ring for `worldId`.
+    void DeclareGpuPageRequestReadback(Rendering::IDevice& device,
+                                       Rendering::RenderGraph::RGFrame& frame,
+                                       uint64 worldId,
+                                       Rendering::RenderGraph::RGBuffer pageReqBuf,
+                                       uint32 pageCount);
+    /// Consumes the newest completed page-request readback buffer without stalling.
+    void PollGpuPageRequestReadbacks();
+    /// Records persistent GPU geometry buffer uploads and incremental page patches for diagnostics and tests.
+    void RecordGpuGeometryUpload() const;
+    uint64 GetGpuGeometryUploadCount() const;
+    void RecordGpuPagePatch() const;
+    uint64 GetGpuPagePatchCount() const;
+    void OnFrameSubmittedRG(Rendering::RenderGraph::RGFrame& frame,
+                            const Rendering::IDevice::GpuSyncToken& token) override;
+    void OnFrameStreamRetiredRG(Rendering::RenderGraph::RGFrame& frame) override;
     struct Activity
     {
         bool Available = false;

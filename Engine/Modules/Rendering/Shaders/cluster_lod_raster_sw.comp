@@ -9,6 +9,7 @@
 layout(local_size_x = 128, local_size_y = 1, local_size_z = 1) in;
 
 #include "Includes/cluster_lod_vis_common.glsl"
+#include "Includes/cluster_lod_meshlet_decode.glsl"
 
 layout(set = 0, binding = 0, std140) uniform CullViewBlock
 {
@@ -58,6 +59,16 @@ layout(set = 0, binding = 7, std430) buffer VisBufferBlock
     uint visData[];
 };
 
+layout(set = 0, binding = 8, std430) readonly buffer CompressedDescBlock
+{
+    GE_CompressedMeshletDescriptor compDescs[];
+};
+
+layout(set = 0, binding = 9, std430) readonly buffer CompressedWordsBlock
+{
+    uint compWords[];
+};
+
 layout(push_constant) uniform RasterPC
 {
     uint passMode; // 0 = atomicMax depth, 1 = stamp matching visId
@@ -104,9 +115,21 @@ void main()
 
         uint vertOffset = cluster.geomRange.x;
         vertCount = min(cluster.geomRange.y, GE_CLOD_MAX_CLUSTER_VERTICES);
+        bool useCompressed = ((floatBitsToUint(uView.extraParams.z) & GE_CLOD_VIEW_FLAG_COMPRESSED) != 0u) &&
+            !GE_InstSkinned(inst.boundsScaleFlags.y);
         for (uint v = gl_LocalInvocationIndex; v < vertCount; v += 128u)
         {
-            vec3 posObj = vertices[vertOffset + v].posU.xyz;
+            vec3 posObj;
+            if (useCompressed)
+            {
+                vec3 unusedN;
+                vec2 unusedUv;
+                GE_CLOD_DECODE_VERTEX(compWords, compDescs[entry.clusterIndex], v, posObj, unusedN, unusedUv);
+            }
+            else
+            {
+                posObj = vertices[vertOffset + v].posU.xyz;
+            }
             vec3 posWS = (inst.modelMatrix * vec4(posObj, 1.0)).xyz;
             vec4 clip = uView.viewProj * vec4(posWS, 1.0);
             if (clip.w <= 1.0e-5)
@@ -129,10 +152,19 @@ void main()
     if (lane >= triCount)
         return;
 
-    uint idxBase = cluster.geomRange.z + lane * 3u;
-    uint i0 = indices[idxBase + 0u];
-    uint i1 = indices[idxBase + 1u];
-    uint i2 = indices[idxBase + 2u];
+    uint i0, i1, i2;
+    if (((floatBitsToUint(uView.extraParams.z) & GE_CLOD_VIEW_FLAG_COMPRESSED) != 0u) &&
+        !GE_InstSkinned(inst.boundsScaleFlags.y))
+    {
+        GE_CLOD_DECODE_TRIANGLE(compWords, compDescs[entry.clusterIndex], lane, i0, i1, i2);
+    }
+    else
+    {
+        uint idxBase = cluster.geomRange.z + lane * 3u;
+        i0 = indices[idxBase + 0u];
+        i1 = indices[idxBase + 1u];
+        i2 = indices[idxBase + 2u];
+    }
     if (i0 >= vertCount || i1 >= vertCount || i2 >= vertCount)
         return;
 
@@ -143,7 +175,7 @@ void main()
         return;
 
     float area2 = (v1.x - v0.x) * (v2.y - v0.y) - (v1.y - v0.y) * (v2.x - v0.x);
-    bool twoSided = inst.boundsScaleFlags.y > 0.5;
+    bool twoSided = GE_InstTwoSided(inst.boundsScaleFlags.y);
     // Screen-space LH reverse-Z CCW triangles have negative Y-down signed area; normalize to positive area.
     if (!twoSided && area2 >= 0.0)
         return;

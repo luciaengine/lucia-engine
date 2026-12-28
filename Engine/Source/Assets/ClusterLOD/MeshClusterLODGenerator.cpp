@@ -64,15 +64,38 @@ bool ValidateInput(const Mesh& mesh, const MeshClusterLODConfig& config, String&
         error = "Invalid cluster LOD limits";
         return false;
     }
+    const bool hasAnySkinStream = mesh.Skinned || !mesh.Joints0.empty() || !mesh.Weights0.empty();
+    const bool validSkin = !hasAnySkinStream || mesh.IsSkinned();
     if (mesh.PrimitiveTopology != MeshPrimitiveTopology::Triangles || mesh.Vertices.empty() ||
         mesh.Indices.empty() || mesh.Indices.size() % 3 != 0 || mesh.HasAuthoredLODs() ||
-        mesh.Skinned || !mesh.Joints0.empty() || !mesh.Weights0.empty() ||
-        !mesh.Joints1.empty() || !mesh.Weights1.empty() || mesh.HasMorphTargets() ||
+        !validSkin || !mesh.Joints1.empty() || !mesh.Weights1.empty() || mesh.HasMorphTargets() ||
         (!config.KeepOptionalVertexStreams &&
          (!mesh.Color0.empty() || !mesh.TexCoords1.empty() || !mesh.ExtraTexCoords.empty())))
     {
-        error = "Cluster LOD requires static triangles without authored LODs or optional vertex streams";
+        error = "Cluster LOD requires static or 4-influence skinned triangles without authored LODs or optional vertex streams";
         return false;
+    }
+    if (mesh.IsSkinned())
+    {
+        for (size_t v = 0; v < mesh.Vertices.size(); ++v)
+        {
+            float weightSum = 0.0f;
+            for (size_t c = 0; c < 4; ++c)
+            {
+                const float w = mesh.Weights0[v * 4 + c];
+                if (!std::isfinite(w) || w < 0.0f)
+                {
+                    error = "Cluster source has invalid skin weights";
+                    return false;
+                }
+                weightSum += w;
+            }
+            if (weightSum <= 0.0f)
+            {
+                error = "Cluster source has a vertex with zero total skin weight";
+                return false;
+            }
+        }
     }
     if (config.KeepOptionalVertexStreams)
     {
@@ -676,7 +699,7 @@ bool DagBuilder::CommitThinnedVertices(const ClusterLODInternal::ThinnedPieceRes
 // terminal and keeps its clusters.
 bool DagBuilder::Simplify(std::span<const uint32> merged, Vector<uint32>& output, float& error)
 {
-    if (m_Config.PreserveThinPieceArea)
+    if (m_Config.PreserveThinPieceArea && !m_Mesh.IsSkinned())
     {
         if (m_ScratchPositionToLocal.size() < m_SourceLocks.size())
             m_ScratchPositionToLocal.resize(m_SourceLocks.size(), kMeshClusterLODUnusedVertex);
@@ -960,10 +983,25 @@ Mesh CompactMeshClusterLODTriangles(const Mesh& source, std::span<const uint32> 
         }
     }
     result.Vertices.reserve(sourceVertices.size());
+    const bool copySkin = source.IsSkinned();
+    if (copySkin)
+    {
+        result.Skinned = true;
+        result.Joints0.reserve(sourceVertices.size() * 4u);
+        result.Weights0.reserve(sourceVertices.size() * 4u);
+    }
     Mathematics::AABB bounds = Mathematics::AABB::Empty();
     for (const uint32 index : sourceVertices)
     {
         result.Vertices.push_back(source.Vertices[index]);
+        if (copySkin)
+        {
+            for (size_t c = 0; c < 4; ++c)
+            {
+                result.Joints0.push_back(source.Joints0[index * 4u + c]);
+                result.Weights0.push_back(source.Weights0[index * 4u + c]);
+            }
+        }
         const auto& position = source.Vertices[index].Position;
         bounds.Expand({position[0], position[1], position[2]});
     }

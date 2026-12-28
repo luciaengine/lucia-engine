@@ -6,11 +6,13 @@
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/NamedPushConstantWriter.h"
+#include "Rendering/Core/ViewParamsLayout.h"
 #include "Rendering/Materials/MaterialHelper.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -39,6 +41,8 @@ void ClusterLODVisMaterialShadeFeature::ResetCachedResources()
         prog.Set0Layout = {};
     }
     m_PointSampler = {};
+    m_LinearSampler = {};
+    m_FallbackCube = {};
 }
 
 bool ClusterLODVisMaterialShadeFeature::EnsureResources(IDevice& device)
@@ -102,10 +106,19 @@ bool ClusterLODVisMaterialShadeFeature::EnsureResources(IDevice& device)
         auto patchLayout = [&](uint32_t setIndex, DescriptorSetLayoutDesc& layout)
         {
             if (setIndex == 0u)
+            {
+                for (auto& binding : layout.bindings)
+                {
+                    if (binding.type == DescriptorType::CombinedImageSampler || binding.type == DescriptorType::Texture)
+                        binding.imageFilterableFloat = true;
+                }
                 prog.Set0Layout = layout;
+            }
             else if (setIndex == 1u && isBindlessVariant && device.GetCapabilities().supportsBindlessResources)
+            {
                 layout = TextureService::GetBindlessTextureSetLayout(
                     std::max<uint32_t>(1u, device.GetCapabilities().maxBindlessTextures));
+            }
         };
         if (!MaterialHelper::ApplyShaderMetaToComputeDesc(
                 device, *prog.Meta, desc, MaterialBuilder::MergeMode::Auto, {true, 128}, patchLayout, &error))
@@ -129,9 +142,11 @@ bool ClusterLODVisMaterialShadeFeature::EnsureResources(IDevice& device)
 
     if (!m_PointSampler.IsValid())
         m_PointSampler = device.CreateSampler(SamplerDesc::PointClamp("CLODVisShade.PointClamp"));
+    if (!m_LinearSampler.IsValid())
+        m_LinearSampler = device.CreateSampler(SamplerDesc::MaterialLinearClamp("CLODVisShade.LinearClamp"));
 
     m_BindlessShadeReady = bindlessOk;
-    m_ShadersReady = baseOk && m_PointSampler.IsValid();
+    m_ShadersReady = baseOk && m_PointSampler.IsValid() && m_LinearSampler.IsValid();
     return m_ShadersReady;
 }
 
@@ -212,11 +227,26 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
         bindlessSet.IsValid() && device.GetCapabilities().supportsBindlessResources && m_BindlessShadeReady;
     const Program shadeProg = useBindless ? ShadeBindless : Shade;
 
+    const bool hasClusteredLights = inputs.HasClusteredLights &&
+        inputs.LightIndexBuffer.IsValid() && inputs.ClusterBuffer.IsValid() &&
+        inputs.ClusterParamsBuffer.IsValid() && inputs.LightBuffer.IsValid() &&
+        inputs.ViewParamsBuffer.IsValid();
+    const bool hasIbl = inputs.HasIblIrradiance && inputs.IblIrradiance.IsValid();
+    const bool hasDdgi = inputs.HasDdgiIrradiance && inputs.DdgiIrradiance.IsValid();
+
+    uint32_t shadeFlags = 0u;
+    if (useBindless) shadeFlags |= kClusterLODShadeFlagBindless;
+    if (hasClusteredLights) shadeFlags |= kClusterLODShadeFlagClusteredLights;
+    const bool hasIblSpec = inputs.HasIblSpecular && inputs.IblPrefilter.IsValid() && inputs.IblBrdfLut.IsValid();
+    if (hasIbl) shadeFlags |= kClusterLODShadeFlagIbl;
+    if (hasDdgi) shadeFlags |= kClusterLODShadeFlagDdgi;
+    if (hasIblSpec) shadeFlags |= kClusterLODShadeFlagIblSpecular;
+
     ClusterLODVisShadeParamsGPU params = inputs.Params;
     params.ViewportAndMaterialCount[0] = width;
     params.ViewportAndMaterialCount[1] = height;
     params.ViewportAndMaterialCount[2] = std::max(1u, inputs.MaterialCount);
-    params.ViewportAndMaterialCount[3] = useBindless ? 1u : 0u;
+    params.ViewportAndMaterialCount[3] = shadeFlags;
     const bool hasVsm = settings.UseVirtualShadowMask && inputs.VirtualShadowMask.IsValid();
     params.SunColorAndHasVsm[3] = hasVsm ? 1.0f : 0.0f;
 
@@ -231,8 +261,93 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
         ? inputs.VirtualShadowMask
         : Pipeline::Nodes::Detail::CreateClearedFallbackTexture(
               frame, "CLODVisShade.FallbackVsmMask", TextureFormat::R32_UINT);
+    const RenderGraph::RGTexture effectiveDdgi = hasDdgi
+        ? inputs.DdgiIrradiance
+        : Pipeline::Nodes::Detail::CreateClearedFallbackTexture(
+              frame, "CLODVisShade.FallbackDdgi", TextureFormat::R16G16B16A16_FLOAT);
 
-    // Capture inputs explicitly by value for execute lambdas
+    auto makeFallbackCube = [&](const char* texName, const char* passName)
+    {
+        TextureDesc cd{};
+        cd.width = 1u;
+        cd.height = 1u;
+        cd.depth = 1u;
+        cd.mipLevels = 1u;
+        cd.arrayLayers = 6u;
+        cd.sampleCount = 1u;
+        cd.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+        cd.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+        cd.flags = TextureCreateFlags::CubeCompatible;
+        cd.debugName = texName;
+        const auto cube = frame.CreateTexture(texName, cd);
+        const auto zeroUp = frame.AllocUpload(48u, 16u);
+        if (zeroUp.Valid())
+        {
+            std::memset(zeroUp.Ptr, 0, 48u);
+            frame.AddPass(
+                passName, PassPhase::kDefault,
+                [cube](RenderGraph::RGPassBuilder& b)
+                { b.Write(cube, RenderGraph::RGTextureWrite::CopyDst); },
+                [cube, zeroUp](RenderGraph::RGContext& ctx)
+                {
+                    if (!ctx.Cmd)
+                        return;
+                    const TextureHandle tex = ctx.GetTexture(cube);
+                    for (uint32_t face = 0u; face < 6u; ++face)
+                        ctx.Cmd->CopyBufferToTextureSubresource(zeroUp.Buffer, tex, 0u, face, 1u, 1u, zeroUp.Offset + face * 8u);
+                });
+        }
+        return cube;
+    };
+    const RenderGraph::RGTexture effectiveIbl =
+        hasIbl ? inputs.IblIrradiance : makeFallbackCube("CLODVisShade.FallbackCube", "CLODVisShade.ClearFallbackCube");
+    const RenderGraph::RGTexture effectiveIblPrefilter =
+        hasIblSpec ? inputs.IblPrefilter
+                   : makeFallbackCube("CLODVisShade.FallbackPrefilter", "CLODVisShade.ClearFallbackPrefilter");
+    const RenderGraph::RGTexture effectiveBrdfLut =
+        hasIblSpec ? inputs.IblBrdfLut
+                   : Pipeline::Nodes::Detail::CreateClearedFallbackTexture(
+                         frame, "CLODVisShade.FallbackBrdfLut", TextureFormat::R16G16B16A16_FLOAT);
+
+    auto makeFallbackSsbo = [&](const char* name, uint64_t size)
+    {
+        BufferDesc bd{};
+        bd.size = size;
+        bd.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+        bd.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        bd.debugName = name;
+        const auto buf = frame.CreateBuffer(name, bd);
+        frame.AddBufferZeroInit(buf, name);
+        return buf;
+    };
+    auto makeFallbackUbo = [&](const char* name, uint64_t size)
+    {
+        BufferDesc bd{};
+        bd.size = size;
+        bd.usage = static_cast<uint32_t>(BufferUsage::Uniform | BufferUsage::TransferDst);
+        bd.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        bd.debugName = name;
+        const auto buf = frame.CreateBuffer(name, bd);
+        frame.AddBufferZeroInit(buf, name);
+        return buf;
+    };
+
+    const bool hasComp = inputs.CompressedDescBuffer.IsValid() && inputs.CompressedWordsBuffer.IsValid();
+    const RenderGraph::RGBuffer lightIdxBuf = hasClusteredLights ? inputs.LightIndexBuffer : makeFallbackSsbo("CLODVis.FbLightIdx", 64u);
+    const uint64_t lightIdxBytes = hasClusteredLights ? inputs.LightIndexBytes : 64u;
+    const RenderGraph::RGBuffer clusterBuf = hasClusteredLights ? inputs.ClusterBuffer : makeFallbackSsbo("CLODVis.FbClusters", 64u);
+    const uint64_t clusterBytes = hasClusteredLights ? inputs.ClusterBytes : 64u;
+    const RenderGraph::RGBuffer clusterParamsBuf = hasClusteredLights ? inputs.ClusterParamsBuffer : makeFallbackUbo("CLODVis.FbClusterParams", 16u);
+    const uint64_t clusterParamsBytes = hasClusteredLights ? inputs.ClusterParamsBytes : 16u;
+    const RenderGraph::RGBuffer lightBuf = hasClusteredLights ? inputs.LightBuffer : makeFallbackSsbo("CLODVis.FbLights", 256u);
+    const uint64_t lightBytes = hasClusteredLights ? inputs.LightBytes : 256u;
+    const RenderGraph::RGBuffer viewParamsBuf = hasClusteredLights ? inputs.ViewParamsBuffer : makeFallbackUbo("CLODVis.FbViewParams", sizeof(ViewParamsUBO));
+    const uint64_t viewParamsBytes = hasClusteredLights ? inputs.ViewParamsBytes : sizeof(ViewParamsUBO);
+    const RenderGraph::RGBuffer compDescBuf = hasComp ? inputs.CompressedDescBuffer : makeFallbackSsbo("CLODVis.FbCompDesc", 64u);
+    const uint64_t compDescBytes = hasComp ? inputs.CompressedDescBytes : 64u;
+    const RenderGraph::RGBuffer compWordsBuf = hasComp ? inputs.CompressedWordsBuffer : makeFallbackSsbo("CLODVis.FbCompWords", 16u);
+    const uint64_t compWordsBytes = hasComp ? inputs.CompressedWordsBytes : 16u;
+
     const RenderGraph::RGBuffer viewBuffer = inputs.ViewBuffer;
     const uint64_t viewBufferBytes = inputs.ViewBufferBytes;
     const RenderGraph::RGBuffer instancesBuffer = inputs.InstancesBuffer;
@@ -249,9 +364,7 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
     const uint64_t visBufferBytes = inputs.VisBufferBytes;
     const RenderGraph::RGBuffer materialsBuffer = inputs.MaterialsBuffer;
     const uint64_t materialsBytes = inputs.MaterialsBytes;
-    const RenderGraph::RGTexture vsmMask = inputs.VirtualShadowMask;
 
-    // 1. Clear indirect dispatch arguments
     frame.AddPass(
         "ClusterLOD.VisClearArgs", PassPhase::kDefault,
         [&](RenderGraph::RGPassBuilder& builder)
@@ -262,7 +375,6 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
                 ctx.Cmd->FillBuffer(ctx.GetBuffer(indirectArgsRg), 0u, kIndirectArgsBytes, 0u);
         });
 
-    // 2. Tile classification + empty/sky output clear
     frame.AddComputePass(
         "ClusterLOD.VisClassify", PassPhase::kDefault,
         [&](RenderGraph::RGPassBuilder& builder)
@@ -325,7 +437,6 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
             cl->Dispatch(tilesX, tilesY, 1u);
         });
 
-    // 3. Indirect deferred PBR material shading over non-empty tiles only
     frame.AddComputePass(
         "ClusterLOD.VisShade", PassPhase::kDefault,
         [&](RenderGraph::RGPassBuilder& builder)
@@ -341,7 +452,18 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
             builder.Read(materialsBuffer, RenderGraph::RGBufferRead::Storage);
             builder.Read(tileListRg, RenderGraph::RGBufferRead::Storage);
             builder.Read(indirectArgsRg, RenderGraph::RGBufferRead::Indirect);
+            builder.Read(lightIdxBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Read(clusterBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Read(clusterParamsBuf, RenderGraph::RGBufferRead::Uniform);
+            builder.Read(lightBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Read(viewParamsBuf, RenderGraph::RGBufferRead::Uniform);
+            builder.Read(compDescBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Read(compWordsBuf, RenderGraph::RGBufferRead::Storage);
             builder.Read(effectiveVsmMask, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(effectiveIbl, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(effectiveIblPrefilter, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(effectiveBrdfLut, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(effectiveDdgi, RenderGraph::RGTextureRead::Sampled);
             builder.Write(shadedOut, RenderGraph::RGTextureWrite::Storage);
             builder.Write(depthOut, RenderGraph::RGTextureWrite::Storage);
             builder.Write(normRoughOut, RenderGraph::RGTextureWrite::Storage);
@@ -349,8 +471,11 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
         [this, shadeProg, useBindless, bindlessSet, viewBuffer, viewBufferBytes, paramsBuf, paramsOffset,
          instancesBuffer, instancesBytes, clustersBuffer, clustersBytes, verticesBuffer, verticesBytes,
          indicesBuffer, indicesBytes, visibleBuffer, visibleBytes, visBuffer, visBufferBytes, materialsBuffer,
-         materialsBytes, tileListRg, tileBytes, indirectArgsRg, effectiveVsmMask, shadedOut, depthOut,
-         normRoughOut](RenderGraph::RGContext& ctx)
+         materialsBytes, tileListRg, tileBytes, indirectArgsRg, lightIdxBuf, lightIdxBytes, clusterBuf, clusterBytes,
+         clusterParamsBuf, clusterParamsBytes, lightBuf, lightBytes, viewParamsBuf, viewParamsBytes,
+         compDescBuf, compDescBytes, compWordsBuf, compWordsBytes, effectiveVsmMask, effectiveIbl,
+         effectiveIblPrefilter, effectiveBrdfLut, effectiveDdgi,
+         shadedOut, depthOut, normRoughOut](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
@@ -377,6 +502,17 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
             wd.AddStorageBuffer("uMaterials", ctx.GetBuffer(materialsBuffer), 0u, materialsBytes);
             wd.AddStorageBuffer("uTiles", ctx.GetBuffer(tileListRg), 0u, tileBytes);
             wd.AddCombinedImageSampler("uVirtualShadowMask", ctx.GetTexture(effectiveVsmMask), m_PointSampler);
+            wd.AddStorageBuffer("LightIndexBuffer", ctx.GetBuffer(lightIdxBuf), 0u, lightIdxBytes);
+            wd.AddStorageBuffer("ClusterBuffer", ctx.GetBuffer(clusterBuf), 0u, clusterBytes);
+            wd.AddUniformBuffer("ClusterParams", ctx.GetBuffer(clusterParamsBuf), 0u, clusterParamsBytes);
+            wd.AddStorageBuffer("LightBuffer", ctx.GetBuffer(lightBuf), 0u, lightBytes);
+            wd.AddUniformBuffer("ViewParams", ctx.GetBuffer(viewParamsBuf), 0u, viewParamsBytes);
+            wd.AddCombinedImageSampler("uIblIrradiance", ctx.GetTexture(effectiveIbl), m_LinearSampler);
+            wd.AddCombinedImageSampler("uIblPrefilter", ctx.GetTexture(effectiveIblPrefilter), m_LinearSampler);
+            wd.AddCombinedImageSampler("uIblBrdfLut", ctx.GetTexture(effectiveBrdfLut), m_LinearSampler);
+            wd.AddCombinedImageSampler("uDdgiIrradiance", ctx.GetTexture(effectiveDdgi), m_LinearSampler);
+            wd.AddStorageBuffer("CompressedDescBlock", ctx.GetBuffer(compDescBuf), 0u, compDescBytes);
+            wd.AddStorageBuffer("CompressedWordsBlock", ctx.GetBuffer(compWordsBuf), 0u, compWordsBytes);
             wd.Flush();
 
             Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *prog.Meta, "oShadedColor",

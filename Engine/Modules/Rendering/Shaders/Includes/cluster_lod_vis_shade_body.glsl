@@ -2,9 +2,18 @@
 #include "Includes/specular_aa.glsl"
 #include "Includes/vis_buffer_derivatives.glsl"
 #include "Includes/prepass_receiver_mask.glsl"
+#include "Includes/cluster_lod_vis_common.glsl"
+#include "Includes/cluster_lod_meshlet_decode.glsl"
+#define GE_VIEW_PARAMS_BINDING 18
+#include "Includes/view_params.glsl"
 #ifdef GE_CLOD_BINDLESS_TEXTURES
 #include "Includes/bindless_textures.glsl"
 #endif
+
+struct GE_VisLightPacked
+{
+#include "Includes/light_packed_fields.glsl"
+};
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
@@ -80,6 +89,89 @@ layout(set = 0, binding = 11, rgba16f) uniform writeonly image2D oShadedColor;
 layout(set = 0, binding = 12, r32f) uniform writeonly image2D oDepth;
 layout(set = 0, binding = 13, rgba16f) uniform writeonly image2D oNormalRoughness;
 
+layout(std430, set = 0, binding = 14) readonly buffer LightIndexBuffer
+{
+    uint ge_lightIndices[];
+};
+
+layout(std430, set = 0, binding = 15) readonly buffer ClusterBuffer
+{
+    uvec4 ge_clusterHeader;
+    uvec2 ge_clusters[];
+};
+
+layout(set = 0, binding = 16, std140) uniform ClusterParams
+{
+    uvec4 ge_clusterParams0;
+};
+
+layout(std430, set = 0, binding = 17) readonly buffer LightBuffer
+{
+    uvec4 ge_lightHeader;
+    GE_VisLightPacked ge_lights[];
+};
+
+layout(set = 0, binding = 19) uniform samplerCube uIblIrradiance;
+layout(set = 0, binding = 20) uniform sampler2D uDdgiIrradiance;
+layout(set = 0, binding = 23) uniform samplerCube uIblPrefilter;
+layout(set = 0, binding = 24) uniform sampler2D uIblBrdfLut;
+
+layout(std430, set = 0, binding = 21) readonly buffer CompressedDescBlock
+{
+    GE_CompressedMeshletDescriptor compDescs[];
+};
+
+layout(std430, set = 0, binding = 22) readonly buffer CompressedWordsBlock
+{
+    uint compWords[];
+};
+
+float GE_VisSmoothRangeAttenuation(float dist, float range)
+{
+    float distNorm = dist / max(range, 0.001);
+    float attenuation = max(1.0 - distNorm * distNorm, 0.0);
+    return attenuation * attenuation;
+}
+
+float GE_VisLocalLightAttenuation(float dist, float range, float decay, float falloffMode)
+{
+    uint mode = uint(clamp(floor(falloffMode + 0.5), 0.0, 3.0));
+    if (mode == 1u)
+        return max(1.0 - dist / max(range, 0.001), 0.0);
+    float rangeAtten = GE_VisSmoothRangeAttenuation(dist, range);
+    if (mode == 2u)
+        return rangeAtten;
+    float safeDist = max(dist, 1.0);
+    if (mode == 3u)
+    {
+        if (decay > 0.01)
+            rangeAtten /= pow(safeDist, decay * 0.5);
+        return rangeAtten;
+    }
+    return rangeAtten / (safeDist * safeDist);
+}
+
+vec3 GE_VisEvalGGX(vec3 albedo, float metallic, float alpha2, vec3 F0, vec3 worldN, vec3 V, vec3 L)
+{
+    const float NdotL = max(dot(worldN, L), 0.0);
+    if (NdotL <= 0.0)
+        return vec3(0.0);
+    const float NdotV = max(dot(worldN, V), 1e-4);
+    const vec3 H = normalize(V + L);
+    const float NdotH = max(dot(worldN, H), 0.0);
+    const float VdotH = max(dot(V, H), 0.0);
+
+    const float denom = NdotH * NdotH * (alpha2 - 1.0) + 1.0;
+    const float D = alpha2 / max(3.14159265 * denom * denom, 1e-5);
+    const float lambdaV = NdotL * sqrt(NdotV * NdotV * (1.0 - alpha2) + alpha2);
+    const float lambdaL = NdotV * sqrt(NdotL * NdotL * (1.0 - alpha2) + alpha2);
+    const float Vis = 0.5 / max(lambdaV + lambdaL, 1e-4);
+
+    const vec3 F = F0 + (1.0 - F0) * pow(clamp(1.0 - VdotH, 0.0, 1.0), 5.0);
+    const vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+    return (kD * albedo * 0.318309886 + F * (D * Vis)) * NdotL;
+}
+
 #ifdef GE_CLOD_BINDLESS_TEXTURES
 vec3 GE_VisPerturbNormal(vec3 N, vec3 dPdx, vec3 dPdy, vec2 dUvDx, vec2 dUvDy, vec3 mapN)
 {
@@ -119,15 +211,36 @@ void main()
     const ClusterLODInstanceGPU inst = uInstances.instances[entry.instanceIndex];
     const ClusterLODClusterGPU cluster = uClusters.clusters[entry.clusterIndex];
 
-    const uint idxBase = cluster.geomRange.z + triIdx * 3u;
-    const uint vBase = cluster.geomRange.x;
-    const ClusterLODVertexGPU v0 = uVertices.vertices[vBase + uIndices.indices[idxBase + 0u]];
-    const ClusterLODVertexGPU v1 = uVertices.vertices[vBase + uIndices.indices[idxBase + 1u]];
-    const ClusterLODVertexGPU v2 = uVertices.vertices[vBase + uIndices.indices[idxBase + 2u]];
+    vec3 p0Obj, p1Obj, p2Obj;
+    vec3 n0Obj, n1Obj, n2Obj;
+    vec2 uv0, uv1, uv2;
+    if (((floatBitsToUint(uView.extraParams.z) & GE_CLOD_VIEW_FLAG_COMPRESSED) != 0u) &&
+        !GE_InstSkinned(inst.boundsScaleFlags.y))
+    {
+        const GE_CompressedMeshletDescriptor cd = compDescs[entry.clusterIndex];
+        uint i0, i1, i2;
+        GE_CLOD_DECODE_TRIANGLE(compWords, cd, triIdx, i0, i1, i2);
+        GE_CLOD_DECODE_VERTEX(compWords, cd, i0, p0Obj, n0Obj, uv0);
+        GE_CLOD_DECODE_VERTEX(compWords, cd, i1, p1Obj, n1Obj, uv1);
+        GE_CLOD_DECODE_VERTEX(compWords, cd, i2, p2Obj, n2Obj, uv2);
+    }
+    else
+    {
+        const uint idxBase = cluster.geomRange.z + triIdx * 3u;
+        const uint vBase = cluster.geomRange.x;
+        const ClusterLODVertexGPU v0 = uVertices.vertices[vBase + uIndices.indices[idxBase + 0u]];
+        const ClusterLODVertexGPU v1 = uVertices.vertices[vBase + uIndices.indices[idxBase + 1u]];
+        const ClusterLODVertexGPU v2 = uVertices.vertices[vBase + uIndices.indices[idxBase + 2u]];
+        p0Obj = v0.posU.xyz; p1Obj = v1.posU.xyz; p2Obj = v2.posU.xyz;
+        n0Obj = v0.normalV.xyz; n1Obj = v1.normalV.xyz; n2Obj = v2.normalV.xyz;
+        uv0 = vec2(v0.posU.w, v0.normalV.w);
+        uv1 = vec2(v1.posU.w, v1.normalV.w);
+        uv2 = vec2(v2.posU.w, v2.normalV.w);
+    }
 
-    const vec4 wPos0 = inst.modelMatrix * vec4(v0.posU.xyz, 1.0);
-    const vec4 wPos1 = inst.modelMatrix * vec4(v1.posU.xyz, 1.0);
-    const vec4 wPos2 = inst.modelMatrix * vec4(v2.posU.xyz, 1.0);
+    const vec4 wPos0 = inst.modelMatrix * vec4(p0Obj, 1.0);
+    const vec4 wPos1 = inst.modelMatrix * vec4(p1Obj, 1.0);
+    const vec4 wPos2 = inst.modelMatrix * vec4(p2Obj, 1.0);
     const vec4 c0 = uView.viewProj * wPos0;
     const vec4 c1 = uView.viewProj * wPos1;
     const vec4 c2 = uView.viewProj * wPos2;
@@ -137,9 +250,9 @@ void main()
 
     const vec3 worldPos = wPos0.xyz * bary.b.x + wPos1.xyz * bary.b.y + wPos2.xyz * bary.b.z;
     const mat3 normalMat = transpose(inverse(mat3(inst.modelMatrix)));
-    const vec3 wN0 = normalMat * v0.normalV.xyz;
-    const vec3 wN1 = normalMat * v1.normalV.xyz;
-    const vec3 wN2 = normalMat * v2.normalV.xyz;
+    const vec3 wN0 = normalMat * n0Obj;
+    const vec3 wN1 = normalMat * n1Obj;
+    const vec3 wN2 = normalMat * n2Obj;
     const vec3 rawWorldN = wN0 * bary.b.x + wN1 * bary.b.y + wN2 * bary.b.z;
     const float rawWorldNLen = max(length(rawWorldN), 1e-5);
     vec3 worldN = rawWorldN / rawWorldNLen;
@@ -151,15 +264,17 @@ void main()
     const uint matCount = max(uShadeParams.viewportAndMaterialCount.z, 1u);
     const uint matIdx = min(entry.reserved, matCount - 1u);
     const ClusterLODVisMaterialGPU mat = uMaterials.materials[matIdx];
+    const uint shadeFlags = uShadeParams.viewportAndMaterialCount.w;
+    const uint matFlags = mat.textureIndices.w >> 8u;
+    const uint samplerIdx = mat.textureIndices.w & 0xFFu;
 
     float roughness = clamp(mat.emissiveAndRoughness.w, 0.04, 1.0);
     float metallic = clamp(mat.metallicAoAndFlags.x, 0.0, 1.0);
     const float ao = clamp(mat.metallicAoAndFlags.y, 0.0, 1.0);
+    const float alphaCutoff = mat.metallicAoAndFlags.z;
+    float alpha = mat.baseColorAndAlpha.a;
     vec3 albedo = max(mat.baseColorAndAlpha.rgb, vec3(0.0));
 
-    const vec2 uv0 = vec2(v0.posU.w, v0.normalV.w);
-    const vec2 uv1 = vec2(v1.posU.w, v1.normalV.w);
-    const vec2 uv2 = vec2(v2.posU.w, v2.normalV.w);
     const vec2 rawUv = uv0 * bary.b.x + uv1 * bary.b.y + uv2 * bary.b.z;
     const vec2 rawDUvDx = uv0 * bary.dbdx.x + uv1 * bary.dbdx.y + uv2 * bary.dbdx.z;
     const vec2 rawDUvDy = uv0 * bary.dbdy.x + uv1 * bary.dbdy.y + uv2 * bary.dbdy.z;
@@ -168,11 +283,14 @@ void main()
     const vec2 dUvDy = rawDUvDy * mat.uvScaleOffset.xy;
 
 #ifdef GE_CLOD_BINDLESS_TEXTURES
-    if (uShadeParams.viewportAndMaterialCount.w != 0u)
+    if ((shadeFlags & GE_CLOD_SHADE_FLAG_BINDLESS) != 0u)
     {
-        const uint samplerIdx = mat.textureIndices.w;
         if (mat.textureIndices.x != 0xFFFFFFFFu)
-            albedo *= max(textureGrad(GE_BTEX(mat.textureIndices.x, samplerIdx), uv, dUvDx, dUvDy).rgb, vec3(0.0));
+        {
+            const vec4 texAlbedo = textureGrad(GE_BTEX(mat.textureIndices.x, samplerIdx), uv, dUvDx, dUvDy);
+            albedo *= max(texAlbedo.rgb, vec3(0.0));
+            alpha *= texAlbedo.a;
+        }
         if (mat.textureIndices.y != 0xFFFFFFFFu)
         {
             const vec3 dPdx = wPos0.xyz * bary.dbdx.x + wPos1.xyz * bary.dbdx.y + wPos2.xyz * bary.dbdx.z;
@@ -188,6 +306,8 @@ void main()
         }
     }
 #endif
+    if ((matFlags & GE_CLOD_MAT_FLAG_ALPHA_MASK) != 0u && alpha < alphaCutoff)
+        return;
 
     // Analytical-derivative Specular AA (Tokuyoshi NDF variance filter using barycentric normal derivatives).
     const float normalVariance = kSpecularAAVariance * (dot(dNdx, dNdx) + dot(dNdy, dNdy));
@@ -212,33 +332,93 @@ void main()
     vec3 V = uView.cameraPosAndNear.xyz - worldPos;
     const float vLen = length(V);
     V = (vLen > 1e-4) ? (V / vLen) : worldN;
-    const vec3 H = normalize(V + L);
 
-    const float NdotL = max(dot(worldN, L), 0.0);
-    const float NdotV = max(dot(worldN, V), 1e-4);
-    const float NdotH = max(dot(worldN, H), 0.0);
-    const float VdotH = max(dot(V, H), 0.0);
-
-    const float alpha = roughness * roughness;
-    const float alpha2 = alpha * alpha;
-    const float denom = NdotH * NdotH * (alpha2 - 1.0) + 1.0;
-    const float D = alpha2 / max(3.14159265 * denom * denom, 1e-5);
-    const float lambdaV = NdotL * sqrt(NdotV * NdotV * (1.0 - alpha2) + alpha2);
-    const float lambdaL = NdotV * sqrt(NdotL * NdotL * (1.0 - alpha2) + alpha2);
-    const float Vis = 0.5 / max(lambdaV + lambdaL, 1e-4);
-
+    const float alphaR = roughness * roughness;
+    const float alpha2 = alphaR * alphaR;
     const vec3 F0 = mix(vec3(0.04), albedo, metallic);
-    const vec3 F = F0 + (1.0 - F0) * pow(clamp(1.0 - VdotH, 0.0, 1.0), 5.0);
-    const vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
 
-    const vec3 brdf = kD * albedo * 0.318309886 + F * (D * Vis);
-    const vec3 direct = brdf * uShadeParams.sunColorAndHasVsm.rgb * (uShadeParams.sunDirAndIntensity.w * NdotL * sunVisibility);
-    const vec3 skyAmb = uShadeParams.ambientSkyAndGround.rgb;
-    const vec3 groundAmb = skyAmb * uShadeParams.ambientSkyAndGround.w;
-    const vec3 ambient = albedo * ao * mix(groundAmb, skyAmb, worldN.y * 0.5 + 0.5);
+    vec3 direct = GE_VisEvalGGX(albedo, metallic, alpha2, F0, worldN, V, L) *
+                  uShadeParams.sunColorAndHasVsm.rgb * (uShadeParams.sunDirAndIntensity.w * sunVisibility);
+
+    if ((shadeFlags & GE_CLOD_SHADE_FLAG_CLUSTERED_LIGHTS) != 0u && ge_lightHeader.x > 0u)
+    {
+        const uint tileX = max(ge_clusterParams0.x, 1u);
+        const uint tileY = max(ge_clusterParams0.y, 1u);
+        const uint depthSlices = max(ge_clusterParams0.z, 1u);
+        const uint maxLightsPerCluster = max(ge_clusterParams0.w, 1u);
+        const uint clustersX = max(ge_clusterHeader.x, 1u);
+        const uint clustersY = max(ge_clusterHeader.y, 1u);
+        const float linearDepth = max((ge_viewRel * vec4(worldPos, 1.0)).z, max(ge_viewRanges.x, 1e-4));
+        const float zNear = max(ge_viewRanges.x, 1e-4);
+        const uint cx = min(uint(pixel.x) / tileX, clustersX - 1u);
+        const uint cy = min(uint(pixel.y) / tileY, clustersY - 1u);
+        const uint slice = min(uint(max(log(linearDepth / zNear) * ge_viewRanges.z * float(depthSlices), 0.0)),
+                               depthSlices - 1u);
+        const uint clusterId = cx + cy * clustersX + slice * (clustersX * clustersY);
+        const uvec2 clusterData = ge_clusters[clusterId];
+        const uint firstIndex = clusterData.x;
+        const uint clusterLightCount = min(clusterData.y, maxLightsPerCluster);
+        for (uint li = 0u; li < clusterLightCount; ++li)
+        {
+            const uint lightIdx = ge_lightIndices[firstIndex + li];
+            if (lightIdx >= ge_lightHeader.x)
+                continue;
+            const GE_VisLightPacked lp = ge_lights[lightIdx];
+            const uint lightType = lp.meta.x;
+            if (lp.meta.w == 0u || lightType == 0u)
+                continue;
+            const vec3 lightToFrag = worldPos - lp.posRange.xyz;
+            const float dist = length(lightToFrag);
+            const float range = max(lp.posRange.w, 0.001);
+            if (dist > range)
+                continue;
+            const vec3 lightToFragN = lightToFrag / max(dist, 1e-6);
+            float atten = GE_VisLocalLightAttenuation(dist, range, max(lp.areaParams.z, 0.0), lp.areaUp.w);
+            if (lightType == 2u)
+            {
+                const float cosAngle = dot(lightToFragN, lp.dirIntensity.xyz);
+                atten *= clamp((cosAngle - lp.spotParams.x) / max(lp.areaParams.w - lp.spotParams.x, 1e-4), 0.0, 1.0);
+            }
+            if (atten <= 0.0)
+                continue;
+            const vec3 lightColor = lp.colorAreaWidth.rgb * lp.dirIntensity.w;
+            direct += GE_VisEvalGGX(albedo, metallic, alpha2, F0, worldN, V, -lightToFragN) * lightColor * atten;
+        }
+    }
+
+    vec3 indirectIrradiance;
+    if ((shadeFlags & GE_CLOD_SHADE_FLAG_DDGI) != 0u)
+    {
+        const vec2 screenUv = (vec2(pixel) + 0.5) / max(viewport, vec2(1.0));
+        indirectIrradiance = max(textureLod(uDdgiIrradiance, screenUv, 0.0).rgb, vec3(0.0));
+    }
+    else if ((shadeFlags & GE_CLOD_SHADE_FLAG_IBL) != 0u)
+    {
+        indirectIrradiance = max(textureLod(uIblIrradiance, worldN, 0.0).rgb, vec3(0.0));
+    }
+    else
+    {
+        const vec3 skyAmb = uShadeParams.ambientSkyAndGround.rgb;
+        const vec3 groundAmb = skyAmb * uShadeParams.ambientSkyAndGround.w;
+        indirectIrradiance = mix(groundAmb, skyAmb, worldN.y * 0.5 + 0.5);
+    }
+    const float NdotV = max(dot(worldN, V), 0.001);
+    vec3 kDIndirect = vec3(1.0 - metallic);
+    vec3 indirectSpec = vec3(0.0);
+    if ((shadeFlags & GE_CLOD_SHADE_FLAG_IBL_SPECULAR) != 0u)
+    {
+        const vec3 R = reflect(-V, worldN);
+        const float maxMip = max(float(textureQueryLevels(uIblPrefilter) - 1), 0.0);
+        const vec3 prefiltered = max(textureLod(uIblPrefilter, R, roughness * maxMip).rgb, vec3(0.0));
+        const vec2 brdf = textureLod(uIblBrdfLut, vec2(NdotV, roughness), 0.0).rg;
+        const vec3 fIbl = F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - NdotV, 5.0);
+        kDIndirect = (vec3(1.0) - fIbl) * (1.0 - metallic);
+        indirectSpec = prefiltered * (fIbl * brdf.x + brdf.y) * ao;
+    }
+    const vec3 ambient = albedo * ao * kDIndirect * indirectIrradiance + indirectSpec;
     const vec3 shaded = direct + ambient + mat.emissiveAndRoughness.rgb;
 
-    imageStore(oShadedColor, pixel, vec4(shaded, mat.baseColorAndAlpha.a));
+    imageStore(oShadedColor, pixel, vec4(shaded, alpha));
     imageStore(oDepth, pixel, vec4(depth, 0.0, 0.0, 0.0));
     imageStore(oNormalRoughness, pixel, vec4(worldN, roughness));
 }

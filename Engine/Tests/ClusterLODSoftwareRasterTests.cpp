@@ -7,6 +7,7 @@
 #include "ClusterLODTestMesh.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODGpuBuilder.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h"
+#include "Engine/Rendering/ClusterLOD/ClusterLODVisMaterialShadeFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "FileSystem/SharedFileRead.h"
@@ -17,6 +18,10 @@
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/DeviceFormatting.h"
+#include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Core/RenderGraph/RGResourcePool.h"
+#include "Rendering/Core/RenderGraph/RGTransientPool.h"
+#include "Rendering/Core/RenderGraph/RGUploadRing.h"
 #include "Rendering/Utils/TextureUploadHelpers.h"
 #include "TestDeviceHelper.h"
 
@@ -731,6 +736,7 @@ TEST_F(ClusterLODSoftwareRasterTest, DagTraverseIndirectCullSwRasterAndMissingPa
     EXPECT_EQ(st->droppedCount, 0u);
     EXPECT_EQ(ind->swDispatch[0], st->swCount);
     EXPECT_EQ(ind->hwCounts[0], st->hwCount);
+    EXPECT_EQ(ind->meshTaskDispatch[0], (st->hwCount + 31u) / 32u);
 
     for (uint32 i = 0u; i < st->hwCount; ++i)
     {
@@ -748,6 +754,611 @@ TEST_F(ClusterLODSoftwareRasterTest, DagTraverseIndirectCullSwRasterAndMissingPa
     m_Device->UnmapBuffer(reqReadback);
     m_Device->UnmapBuffer(indReadback);
     m_Device->UnmapBuffer(cullReadback);
+}
+
+TEST_F(ClusterLODSoftwareRasterTest, CompressedMeshletDecodeMatchesUncompressedSoftwareRaster)
+{
+    if (!IsMeshLODGenerationAvailable())
+        GTEST_SKIP() << "meshoptimizer not compiled in";
+
+    Mesh grid = Testing::MakeClusterLODGrid();
+    grid.MaterialIndex = 0;
+    for (auto& v : grid.Vertices)
+    {
+        v.Position[0] -= 24.0f;
+        v.Position[1] = std::sin(v.Position[0] * 0.21f) * std::sin(v.Position[2] * 0.19f);
+        v.Position[2] -= 24.0f;
+    }
+
+    const GameEngine::TestUtils::ScopedTempDir dir(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("clod_compressed_decode_test"));
+    ModelAsset source(GUID::Generate(), dir.Path() / "absent.obj");
+    source.SetMeshesForTest({std::move(grid)});
+
+    const std::filesystem::path modelPath = dir.Path() / "grid.gecluster";
+    MeshClusterLODConfig cfg{};
+    cfg.MeshletsPerGroup = 4u;
+    cfg.ResidentRatio = 0.5f;
+    cfg.ResidentRelativeError = 0.01f;
+    String error;
+    ASSERT_TRUE(CookMeshClusterLODAsset(source, modelPath, cfg, error)) << error;
+
+    ModelAsset cookedModel(GUID::Generate(), modelPath);
+    ASSERT_TRUE(cookedModel.Load());
+    const auto manifest = cookedModel.GetClusterLODManifest();
+    ASSERT_NE(manifest, nullptr);
+    ASSERT_FALSE(cookedModel.GetMeshes().empty());
+
+    ClusterLODGpuHierarchy hier{};
+    ASSERT_TRUE(BuildClusterLODGpuHierarchy(*manifest, 0u, cookedModel.GetMeshes()[0], {}, hier));
+    ASSERT_TRUE(hier.Valid());
+    ASSERT_EQ(hier.Compressed.Descriptors.size(), hier.Clusters.size());
+    ASSERT_FALSE(hier.Compressed.WordStream.empty());
+
+    constexpr uint32 kW = 64u;
+    constexpr uint32 kH = 64u;
+    const Mathematics::Matrix4x4 view =
+        Mathematics::MakeLookAtLH(Mathematics::Vector3(0.0f, 18.0f, 28.0f),
+                                  Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+                                  Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(
+        60.0f * 3.14159265f / 180.0f, 1.0f, 0.1f, 500.0f);
+    const Mathematics::Matrix4x4 viewProj = proj * view;
+
+    const auto runOnce = [&](bool useCompressed, std::vector<float>& outDepth, std::vector<uint16>& outNormUv)
+    {
+        ClusterLODCullViewGPU viewGpu{};
+        std::memcpy(viewGpu.viewProj, viewProj.Data(), sizeof(viewGpu.viewProj));
+        ClusterLODSoftwareRasterizer::ExtractReverseZFrustumPlanes(viewProj, viewGpu.frustumPlanes);
+        viewGpu.cameraPosAndNear[0] = 0.0f;
+        viewGpu.cameraPosAndNear[1] = 18.0f;
+        viewGpu.cameraPosAndNear[2] = 28.0f;
+        viewGpu.cameraPosAndNear[3] = 0.1f;
+        viewGpu.viewportAndError[0] = static_cast<float>(kW);
+        viewGpu.viewportAndError[1] = static_cast<float>(kH);
+        viewGpu.viewportAndError[2] = 100.0f;
+        viewGpu.viewportAndError[3] = std::abs(proj[1][1]) * 0.5f * static_cast<float>(kH);
+        viewGpu.candidateAndHzb[0] = static_cast<uint32>(hier.Clusters.size());
+        viewGpu.extraParams[0] = 512.0f; // push all clusters into SW path for direct parity comparison
+        const uint32 viewFlags = useCompressed ? kClusterLODViewFlagCompressed : 0u;
+        std::memcpy(&viewGpu.extraParams[2], &viewFlags, sizeof(uint32));
+
+        ClusterLODInstanceGPU inst{};
+        inst.boundsScaleFlags[1] = 1.0f; // two-sided
+        std::vector<ClusterLODVisibleClusterGPU> candidates;
+        candidates.reserve(hier.Clusters.size());
+        for (uint32 i = 0u; i < static_cast<uint32>(hier.Clusters.size()); ++i)
+            candidates.push_back({0u, i, 0u, 0u});
+
+        const uint32 cap = std::max<uint32>(static_cast<uint32>(candidates.size()) * 2u, 64u);
+        const std::vector<ClusterLODVisibleClusterGPU> zeroVis(cap);
+        const std::vector<uint32> zeroReqs(std::max(hier.PageCount, 4u), 0u);
+        const std::vector<uint32> zeroVisData(static_cast<size_t>(kW) * kH * 2u, 0u);
+        ClusterLODCullStateGPU initState{};
+        initState.visibleCapacity = cap;
+
+        auto mkTex = [&](TextureFormat fmt) -> TextureHandle
+        {
+            TextureDesc td{};
+            td.width = kW; td.height = kH; td.mipLevels = 1; td.arrayLayers = 1;
+            td.format = static_cast<uint32>(fmt);
+            td.usage = static_cast<uint32>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource |
+                                           TextureUsage::TransferSrc);
+            const TextureHandle t = m_Device->CreateTexture(td);
+            m_Textures.push_back(t);
+            return t;
+        };
+        const TextureHandle depthOut = mkTex(TextureFormat::R32_FLOAT);
+        const TextureHandle normUvOut = mkTex(TextureFormat::R16G16B16A16_FLOAT);
+
+        const BufferHandle viewBuf = MakeBuffer(&viewGpu, sizeof(viewGpu), BufferUsage::Uniform, BufferMemoryUsage::Upload);
+        const BufferHandle instBuf = MakeBuffer(&inst, sizeof(inst), BufferUsage::Storage, BufferMemoryUsage::Upload);
+        const BufferHandle clusBuf = MakeBuffer(hier.Clusters.data(), hier.Clusters.size() * sizeof(ClusterLODClusterGPU),
+                                                BufferUsage::Storage, BufferMemoryUsage::Upload);
+        const BufferHandle candBuf = MakeBuffer(candidates.data(), candidates.size() * sizeof(ClusterLODVisibleClusterGPU),
+                                                BufferUsage::Storage, BufferMemoryUsage::Upload);
+        const BufferHandle vertBuf = MakeBuffer(hier.Vertices.data(), hier.Vertices.size() * sizeof(ClusterLODVertexGPU),
+                                                BufferUsage::Storage, BufferMemoryUsage::Upload);
+        const BufferHandle idxBuf = MakeBuffer(hier.Indices.data(), hier.Indices.size() * sizeof(uint32),
+                                               BufferUsage::Storage, BufferMemoryUsage::Upload);
+        const BufferHandle compDescBuf = MakeBuffer(
+            hier.Compressed.Descriptors.data(),
+            hier.Compressed.Descriptors.size() * sizeof(CompressedMeshletDescriptor),
+            BufferUsage::Storage, BufferMemoryUsage::Upload);
+        const BufferHandle compWordsBuf = MakeBuffer(
+            hier.Compressed.WordStream.data(),
+            hier.Compressed.WordStream.size() * sizeof(uint32),
+            BufferUsage::Storage, BufferMemoryUsage::Upload);
+        const BufferHandle stateBuf = MakeBuffer(&initState, sizeof(initState), BufferUsage::Storage, BufferMemoryUsage::Upload);
+        const BufferHandle visListBuf = MakeBuffer(zeroVis.data(), cap * sizeof(ClusterLODVisibleClusterGPU),
+                                                   BufferUsage::Storage, BufferMemoryUsage::Upload);
+        const BufferHandle retryBuf = MakeBuffer(zeroVis.data(), cap * sizeof(ClusterLODVisibleClusterGPU),
+                                                 BufferUsage::Storage, BufferMemoryUsage::Upload);
+        const BufferHandle reqBuf = MakeBuffer(zeroReqs.data(), zeroReqs.size() * sizeof(uint32),
+                                               BufferUsage::Storage, BufferMemoryUsage::Upload);
+        const BufferHandle visDataBuf = MakeBuffer(zeroVisData.data(), zeroVisData.size() * sizeof(uint32),
+                                                   BufferUsage::Storage, BufferMemoryUsage::Upload);
+        const BufferHandle depthRb = m_Device->CreateReadbackBuffer(static_cast<uint64>(kW) * kH * sizeof(float));
+        const BufferHandle normUvRb = m_Device->CreateReadbackBuffer(static_cast<uint64>(kW) * kH * 4u * sizeof(uint16));
+        m_Buffers.push_back(depthRb);
+        m_Buffers.push_back(normUvRb);
+
+        ClusterLODSoftwareRasterInputs rin{};
+        rin.ViewBuffer = viewBuf;
+        rin.InstancesBuffer = instBuf;
+        rin.InstancesSize = sizeof(inst);
+        rin.ClustersBuffer = clusBuf;
+        rin.ClustersSize = hier.Clusters.size() * sizeof(ClusterLODClusterGPU);
+        rin.CandidatesBuffer = candBuf;
+        rin.CandidatesSize = candidates.size() * sizeof(ClusterLODVisibleClusterGPU);
+        rin.VerticesBuffer = vertBuf;
+        rin.VerticesSize = hier.Vertices.size() * sizeof(ClusterLODVertexGPU);
+        rin.IndicesBuffer = idxBuf;
+        rin.IndicesSize = hier.Indices.size() * sizeof(uint32);
+        if (useCompressed)
+        {
+            rin.CompressedDescBuffer = compDescBuf;
+            rin.CompressedDescSize = hier.Compressed.Descriptors.size() * sizeof(CompressedMeshletDescriptor);
+            rin.CompressedWordsBuffer = compWordsBuf;
+            rin.CompressedWordsSize = hier.Compressed.WordStream.size() * sizeof(uint32);
+        }
+        rin.StateBuffer = stateBuf;
+        rin.VisibleBuffer = visListBuf;
+        rin.VisibleSize = cap * sizeof(ClusterLODVisibleClusterGPU);
+        rin.RetryBuffer = retryBuf;
+        rin.RetrySize = rin.VisibleSize;
+        rin.PageRequestsBuffer = reqBuf;
+        rin.PageRequestsSize = zeroReqs.size() * sizeof(uint32);
+        rin.VisBuffer = visDataBuf;
+        rin.VisBufferSize = zeroVisData.size() * sizeof(uint32);
+        rin.HzbTexture = MakeZeroHzb();
+        rin.HzbSampler = m_PointSampler;
+        rin.OutDepthTexture = depthOut;
+        rin.OutNormalUvTexture = normUvOut;
+        rin.CandidateCount = static_cast<uint32>(candidates.size());
+        rin.MaxSwWorkgroups = static_cast<uint32>(candidates.size());
+        rin.Width = kW;
+        rin.Height = kH;
+
+        auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+        cl->Begin();
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(depthOut, ResourceState::Undefined, ResourceState::UnorderedAccess));
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(normUvOut, ResourceState::Undefined, ResourceState::UnorderedAccess));
+        m_Rasterizer.RecordCull(*cl, rin);
+        cl->Barrier(ResourceBarrier::CreateBufferBarrier(stateBuf, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
+        cl->Barrier(ResourceBarrier::CreateBufferBarrier(visListBuf, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
+        m_Rasterizer.RecordSoftwareRasterPass(*cl, rin, 0u);
+        cl->Barrier(ResourceBarrier::CreateBufferBarrier(visDataBuf, ResourceState::UnorderedAccess, ResourceState::UnorderedAccess));
+        m_Rasterizer.RecordSoftwareRasterPass(*cl, rin, 1u);
+        cl->Barrier(ResourceBarrier::CreateBufferBarrier(visDataBuf, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
+        m_Rasterizer.RecordResolve(*cl, rin);
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(depthOut, ResourceState::UnorderedAccess, ResourceState::CopySource));
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(normUvOut, ResourceState::UnorderedAccess, ResourceState::CopySource));
+        cl->CopyTextureSubresourceToBuffer(depthOut, 0u, 0u, depthRb, kW, kH);
+        cl->CopyTextureSubresourceToBuffer(normUvOut, 0u, 0u, normUvRb, kW, kH);
+        cl->End();
+        m_Device->ExecuteCommandLists({cl.get()});
+        m_Device->WaitForIdle();
+
+        const auto* dPtr = static_cast<const float*>(m_Device->MapBuffer(depthRb));
+        const auto* nPtr = static_cast<const uint16*>(m_Device->MapBuffer(normUvRb));
+        ASSERT_NE(dPtr, nullptr);
+        ASSERT_NE(nPtr, nullptr);
+        outDepth.assign(dPtr, dPtr + kW * kH);
+        outNormUv.assign(nPtr, nPtr + kW * kH * 4u);
+        m_Device->UnmapBuffer(normUvRb);
+        m_Device->UnmapBuffer(depthRb);
+    };
+
+    std::vector<float> rawDepth, cmpDepth;
+    std::vector<uint16> rawNormUv, cmpNormUv;
+    ASSERT_NO_FATAL_FAILURE(runOnce(false, rawDepth, rawNormUv));
+    ASSERT_NO_FATAL_FAILURE(runOnce(true, cmpDepth, cmpNormUv));
+
+    uint32 coveredRaw = 0u;
+    uint32 coveredCmp = 0u;
+    uint32 matchedDepth = 0u;
+    double maxNormErr = 0.0;
+    double maxUvErr = 0.0;
+    for (size_t i = 0u; i < rawDepth.size(); ++i)
+    {
+        const bool rHit = rawDepth[i] > 0.0f;
+        const bool cHit = cmpDepth[i] > 0.0f;
+        if (rHit) ++coveredRaw;
+        if (cHit) ++coveredCmp;
+        if (rHit && cHit)
+        {
+            EXPECT_NEAR(cmpDepth[i], rawDepth[i], 2.0e-3f) << "pixel " << i;
+            ++matchedDepth;
+            const double rnX = glm::unpackHalf1x16(rawNormUv[i * 4u + 0u]);
+            const double rnY = glm::unpackHalf1x16(rawNormUv[i * 4u + 1u]);
+            const double cnX = glm::unpackHalf1x16(cmpNormUv[i * 4u + 0u]);
+            const double cnY = glm::unpackHalf1x16(cmpNormUv[i * 4u + 1u]);
+            maxNormErr = std::max({maxNormErr, std::abs(cnX - rnX), std::abs(cnY - rnY)});
+            const double rU = glm::unpackHalf1x16(rawNormUv[i * 4u + 2u]);
+            const double rV = glm::unpackHalf1x16(rawNormUv[i * 4u + 3u]);
+            const double cU = glm::unpackHalf1x16(cmpNormUv[i * 4u + 2u]);
+            const double cV = glm::unpackHalf1x16(cmpNormUv[i * 4u + 3u]);
+            maxUvErr = std::max({maxUvErr, std::abs(cU - rU), std::abs(cV - rV)});
+        }
+    }
+    EXPECT_GT(coveredRaw, 100u);
+    EXPECT_GT(coveredCmp, 100u);
+    EXPECT_GT(matchedDepth * 100u, coveredRaw * 95u) << "coveredRaw=" << coveredRaw << " coveredCmp=" << coveredCmp;
+    EXPECT_LT(maxNormErr, 0.08);
+    EXPECT_LT(maxUvErr, 0.05);
+}
+
+TEST_F(ClusterLODSoftwareRasterTest, GpuSkinningDeformsClusterVerticesAndRefitsBoundsBeforeSoftwareRaster)
+{
+    constexpr uint32 kW = 64u;
+    constexpr uint32 kH = 64u;
+    const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.04719755f, 1.0f, 0.1f, 500.0f);
+    const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+        Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+        Mathematics::Vector3(0.0f, 0.0f, 1.0f),
+        Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    const Mathematics::Matrix4x4 viewProj = proj * view;
+
+    ClusterLODCullViewGPU viewGpu{};
+    std::memcpy(viewGpu.viewProj, &viewProj[0][0], sizeof(viewGpu.viewProj));
+    ClusterLODSoftwareRasterizer::ExtractReverseZFrustumPlanes(viewProj, viewGpu.frustumPlanes);
+    viewGpu.cameraPosAndNear[3] = 0.1f;
+    viewGpu.viewportAndError[0] = static_cast<float>(kW);
+    viewGpu.viewportAndError[1] = static_cast<float>(kH);
+    viewGpu.viewportAndError[2] = 10.0f;
+    viewGpu.viewportAndError[3] = proj[1][1] * static_cast<float>(kH) * 0.5f;
+    viewGpu.candidateAndHzb[0] = 1u;
+    viewGpu.extraParams[0] = kClusterLODSoftwareMaxDiameterPx;
+
+    ClusterLODInstanceGPU inst{};
+    inst.boundsScaleFlags[1] = static_cast<float>(kClusterLODInstFlagTwoSided | kClusterLODInstFlagSkinned);
+
+    // Rest triangle centered at x=0, z=12. Bone 1 translates +3.5 along X.
+    ClusterLODClusterGPU restCluster{};
+    restCluster.boundSphere[0] = 0.0f; restCluster.boundSphere[1] = 0.0f;
+    restCluster.boundSphere[2] = 12.0f; restCluster.boundSphere[3] = 2.0f;
+    restCluster.geomRange[0] = 0u; restCluster.geomRange[1] = 3u;
+    restCluster.geomRange[2] = 0u; restCluster.geomRange[3] = 1u;
+    restCluster.lodErrorAndFlags[0] = 0.0f; restCluster.lodErrorAndFlags[1] = 1.0e6f;
+
+    const std::vector<ClusterLODVertexGPU> restVerts = {
+        {{-1.0f, -1.0f, 12.0f, 0.5f}, {0.0f, 0.0f, -1.0f, 0.5f}},
+        {{ 1.0f, -1.0f, 12.0f, 0.5f}, {0.0f, 0.0f, -1.0f, 0.5f}},
+        {{ 0.0f,  1.0f, 12.0f, 0.5f}, {0.0f, 0.0f, -1.0f, 0.5f}},
+    };
+    const std::vector<ClusterLODVertexSkinGPU> skins = {
+        {{0u, 0u, 0u, 0u}, {1.0f, 0.0f, 0.0f, 0.0f}},
+        {{0u, 0u, 0u, 0u}, {1.0f, 0.0f, 0.0f, 0.0f}},
+        {{0u, 0u, 0u, 0u}, {1.0f, 0.0f, 0.0f, 0.0f}},
+    };
+    // Bone 0 = identity (reserved bind-pose slot), Bone 1 = translate +3.5 on X.
+    const std::vector<float> palette = {
+        1.0f, 0.0f, 0.0f, 0.0f,  0.0f, 1.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f, 0.0f,
+        1.0f, 0.0f, 0.0f, 3.5f,  0.0f, 1.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f, 0.0f,
+    };
+    const ClusterLODSkinDispatchGPU dispatch{0u, 0u, 3u, 1u, 0u, 1u, 0u, 0u};
+    const std::vector<uint32> indices = {0u, 1u, 2u};
+    const std::vector<ClusterLODVisibleClusterGPU> candidates = {{0u, 0u, 0u, 0u}};
+    ClusterLODCullStateGPU initState{};
+    initState.visibleCapacity = 4u;
+    const std::vector<ClusterLODVisibleClusterGPU> zeroVis(4u);
+    const std::vector<uint32> zeroVisData(static_cast<size_t>(kW) * kH * 2u, 0u);
+    const std::vector<uint32> zeroReqs(4u, 0u);
+
+    auto mkTex = [&](TextureFormat fmt) -> TextureHandle
+    {
+        TextureDesc td{};
+        td.width = kW; td.height = kH; td.mipLevels = 1; td.arrayLayers = 1;
+        td.format = static_cast<uint32>(fmt);
+        td.usage = static_cast<uint32>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource |
+                                       TextureUsage::TransferSrc);
+        const TextureHandle t = m_Device->CreateTexture(td);
+        m_Textures.push_back(t);
+        return t;
+    };
+    const TextureHandle depthOut = mkTex(TextureFormat::R32_FLOAT);
+    const TextureHandle normUvOut = mkTex(TextureFormat::R16G16B16A16_FLOAT);
+
+    const BufferHandle viewBuf = MakeBuffer(&viewGpu, sizeof(viewGpu), BufferUsage::Uniform, BufferMemoryUsage::Upload);
+    const BufferHandle instBuf = MakeBuffer(&inst, sizeof(inst), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle restVertBuf = MakeBuffer(restVerts.data(), restVerts.size() * sizeof(ClusterLODVertexGPU),
+                                                BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle deformedVertBuf = MakeBuffer(restVerts.data(), restVerts.size() * sizeof(ClusterLODVertexGPU),
+                                                    BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle skinBuf = MakeBuffer(skins.data(), skins.size() * sizeof(ClusterLODVertexSkinGPU),
+                                            BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle paletteBuf = MakeBuffer(palette.data(), palette.size() * sizeof(float),
+                                               BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle dispatchBuf = MakeBuffer(&dispatch, sizeof(dispatch), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle clusBuf = MakeBuffer(&restCluster, sizeof(restCluster), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle candBuf = MakeBuffer(candidates.data(), sizeof(ClusterLODVisibleClusterGPU),
+                                            BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle idxBuf = MakeBuffer(indices.data(), indices.size() * sizeof(uint32),
+                                           BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle stateBuf = MakeBuffer(&initState, sizeof(initState), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle visListBuf = MakeBuffer(zeroVis.data(), zeroVis.size() * sizeof(ClusterLODVisibleClusterGPU),
+                                               BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle retryBuf = MakeBuffer(zeroVis.data(), zeroVis.size() * sizeof(ClusterLODVisibleClusterGPU),
+                                             BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle reqBuf = MakeBuffer(zeroReqs.data(), zeroReqs.size() * sizeof(uint32),
+                                           BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle visDataBuf = MakeBuffer(zeroVisData.data(), zeroVisData.size() * sizeof(uint32),
+                                               BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle clusRb = m_Device->CreateReadbackBuffer(sizeof(ClusterLODClusterGPU));
+    const BufferHandle depthRb = m_Device->CreateReadbackBuffer(static_cast<uint64>(kW) * kH * sizeof(float));
+    m_Buffers.push_back(clusRb);
+    m_Buffers.push_back(depthRb);
+
+    ClusterLODSkinInputs sin{};
+    sin.RestVerticesBuffer = restVertBuf;
+    sin.RestVerticesSize = restVerts.size() * sizeof(ClusterLODVertexGPU);
+    sin.VertexSkinsBuffer = skinBuf;
+    sin.VertexSkinsSize = skins.size() * sizeof(ClusterLODVertexSkinGPU);
+    sin.BonePaletteAtlasBuffer = paletteBuf;
+    sin.BonePaletteAtlasSize = palette.size() * sizeof(float);
+    sin.SkinDispatchesBuffer = dispatchBuf;
+    sin.SkinDispatchesSize = sizeof(dispatch);
+    sin.DeformedVerticesBuffer = deformedVertBuf;
+    sin.DeformedVerticesSize = sin.RestVerticesSize;
+    sin.ClustersBuffer = clusBuf;
+    sin.ClustersSize = sizeof(restCluster);
+
+    ClusterLODSoftwareRasterInputs rin{};
+    rin.ViewBuffer = viewBuf;
+    rin.InstancesBuffer = instBuf;
+    rin.InstancesSize = sizeof(inst);
+    rin.ClustersBuffer = clusBuf;
+    rin.ClustersSize = sizeof(restCluster);
+    rin.CandidatesBuffer = candBuf;
+    rin.CandidatesSize = sizeof(ClusterLODVisibleClusterGPU);
+    rin.VerticesBuffer = deformedVertBuf;
+    rin.VerticesSize = sin.DeformedVerticesSize;
+    rin.IndicesBuffer = idxBuf;
+    rin.IndicesSize = indices.size() * sizeof(uint32);
+    rin.StateBuffer = stateBuf;
+    rin.VisibleBuffer = visListBuf;
+    rin.VisibleSize = zeroVis.size() * sizeof(ClusterLODVisibleClusterGPU);
+    rin.RetryBuffer = retryBuf;
+    rin.RetrySize = rin.VisibleSize;
+    rin.PageRequestsBuffer = reqBuf;
+    rin.PageRequestsSize = zeroReqs.size() * sizeof(uint32);
+    rin.VisBuffer = visDataBuf;
+    rin.VisBufferSize = zeroVisData.size() * sizeof(uint32);
+    rin.HzbTexture = MakeZeroHzb();
+    rin.HzbSampler = m_PointSampler;
+    rin.OutDepthTexture = depthOut;
+    rin.OutNormalUvTexture = normUvOut;
+    rin.CandidateCount = 1u;
+    rin.MaxSwWorkgroups = 1u;
+    rin.Width = kW;
+    rin.Height = kH;
+
+    auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+    cl->Begin();
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(depthOut, ResourceState::Undefined, ResourceState::UnorderedAccess));
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(normUvOut, ResourceState::Undefined, ResourceState::UnorderedAccess));
+    m_Rasterizer.RecordSkinVertices(*cl, sin, 0u, 3u);
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(deformedVertBuf, ResourceState::UnorderedAccess, ResourceState::UnorderedAccess));
+    m_Rasterizer.RecordRefitSkinnedClusterBounds(*cl, sin, 0u, 1u);
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(clusBuf, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(deformedVertBuf, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
+    m_Rasterizer.RecordCull(*cl, rin);
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(stateBuf, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(visListBuf, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
+    m_Rasterizer.RecordSoftwareRasterPass(*cl, rin, 0u);
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(visDataBuf, ResourceState::UnorderedAccess, ResourceState::UnorderedAccess));
+    m_Rasterizer.RecordSoftwareRasterPass(*cl, rin, 1u);
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(visDataBuf, ResourceState::UnorderedAccess, ResourceState::ShaderResource));
+    m_Rasterizer.RecordResolve(*cl, rin);
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(clusBuf, ResourceState::ShaderResource, ResourceState::CopySource));
+    cl->Barrier(ResourceBarrier::CreateTextureBarrier(depthOut, ResourceState::UnorderedAccess, ResourceState::CopySource));
+    cl->CopyBuffer(clusBuf, clusRb, sizeof(ClusterLODClusterGPU));
+    cl->CopyTextureSubresourceToBuffer(depthOut, 0u, 0u, depthRb, kW, kH);
+    cl->End();
+    m_Device->ExecuteCommandLists({cl.get()});
+    m_Device->WaitForIdle();
+
+    const auto* refit = static_cast<const ClusterLODClusterGPU*>(m_Device->MapBuffer(clusRb));
+    const auto* depths = static_cast<const float*>(m_Device->MapBuffer(depthRb));
+    ASSERT_NE(refit, nullptr);
+    ASSERT_NE(depths, nullptr);
+    EXPECT_NEAR(refit->boundSphere[0], 3.5f, 1.0e-3f);
+    EXPECT_NEAR(refit->boundSphere[2], 12.0f, 1.0e-3f);
+
+    // Rest center (32, 32) should now be empty; skinned triangle center shifted right along +X.
+    EXPECT_FLOAT_EQ(depths[32u * kW + 32u], 0.0f);
+    uint32 rightHits = 0u;
+    for (uint32 y = 0u; y < kH; ++y)
+        for (uint32 x = kW / 2u + 4u; x < kW; ++x)
+            if (depths[y * kW + x] > 0.0f)
+                ++rightHits;
+    EXPECT_GT(rightHits, 10u);
+
+    m_Device->UnmapBuffer(depthRb);
+    m_Device->UnmapBuffer(clusRb);
+}
+
+TEST_F(ClusterLODSoftwareRasterTest, VisShadeWithClusteredLightsAndSpecularIblProducesBrighterLitOutput)
+{
+    constexpr uint32 kW = 16u;
+    constexpr uint32 kH = 16u;
+    ClusterLODVisMaterialShadeFeature shadeFeature;
+
+    RenderGraph::RGResourcePool persistent(m_Device.get());
+    RenderGraph::RGTransientPool transient(m_Device.get());
+    RenderGraph::RGUploadRing ring(m_Device.get(), 2u, 1024u * 1024u);
+
+    const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.04719755f, 1.0f, 0.1f, 100.0f);
+    const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+        Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+        Mathematics::Vector3(0.0f, 0.0f, 1.0f),
+        Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    const Mathematics::Matrix4x4 viewProj = proj * view;
+
+    ClusterLODCullViewGPU viewGpu{};
+    std::memcpy(viewGpu.viewProj, &viewProj[0][0], sizeof(viewGpu.viewProj));
+    viewGpu.cameraPosAndNear[3] = 0.1f;
+    viewGpu.viewportAndError[0] = static_cast<float>(kW);
+    viewGpu.viewportAndError[1] = static_cast<float>(kH);
+    viewGpu.viewportAndError[2] = 10.0f;
+    viewGpu.viewportAndError[3] = proj[1][1] * static_cast<float>(kH) * 0.5f;
+
+    ClusterLODInstanceGPU inst{};
+    ClusterLODClusterGPU cluster{};
+    cluster.boundSphere[2] = 10.0f; cluster.boundSphere[3] = 5.0f;
+    cluster.geomRange[0] = 0u; cluster.geomRange[1] = 3u;
+    cluster.geomRange[2] = 0u; cluster.geomRange[3] = 1u;
+    const std::vector<ClusterLODVertexGPU> verts = {
+        {{-4.0f, -4.0f, 10.0f, 0.5f}, {0.0f, 0.0f, -1.0f, 0.5f}},
+        {{ 4.0f, -4.0f, 10.0f, 0.5f}, {0.0f, 0.0f, -1.0f, 0.5f}},
+        {{ 0.0f,  4.0f, 10.0f, 0.5f}, {0.0f, 0.0f, -1.0f, 0.5f}},
+    };
+    const std::vector<uint32> indices = {0u, 1u, 2u};
+    const ClusterLODVisibleClusterGPU visEntry{0u, 0u, 0u, 0u};
+    ClusterLODVisMaterialGPU mat{};
+    mat.BaseColorAndAlpha = Mathematics::Vector4{0.8f, 0.8f, 0.8f, 1.0f};
+    mat.EmissiveAndRoughness = Mathematics::Vector4{0.0f, 0.0f, 0.0f, 0.25f};
+    mat.MetallicAoAndFlags = Mathematics::Vector4{0.0f, 1.0f, 0.5f, 0.0f};
+    const float depthVal = (proj[2].z * 10.0f + proj[3].z) / 10.0f;
+    std::vector<uint32> visData(kW * kH * 2u, 0u);
+    for (uint32 i = 0u; i < kW * kH; ++i)
+    {
+        visData[i * 2u + 0u] = FloatBits(depthVal);
+        visData[i * 2u + 1u] = (1u << 7u); // visible cluster 0, tri 0
+    }
+
+    auto runShade = [&](bool withIblSpec) -> float
+    {
+        RenderGraph::RGFrame frame(m_Device.get(), &persistent, &transient, &ring);
+        frame.BeginFrame(withIblSpec ? 2ull : 1ull);
+
+        auto uploadBuf = [&](const char* name, const void* data, uint64 bytes, BufferUsage usage)
+        {
+            BufferDesc bd{};
+            bd.size = bytes;
+            bd.usage = static_cast<uint32>(usage | BufferUsage::TransferDst);
+            bd.memoryUsage = BufferMemoryUsage::DeviceLocal;
+            bd.debugName = name;
+            const auto buf = frame.CreateBuffer(name, bd);
+            const auto up = frame.AllocUpload(bytes, 16u);
+            std::memcpy(up.Ptr, data, bytes);
+            frame.AddPass(name, PassPhase::kEarlySetup,
+                          [buf](RenderGraph::RGPassBuilder& b) { b.Write(buf, RenderGraph::RGBufferWrite::CopyDst); },
+                          [buf, up, bytes](RenderGraph::RGContext& ctx) {
+                              if (ctx.Cmd) ctx.Cmd->CopyBuffer(up.Buffer, ctx.GetBuffer(buf), bytes, up.Offset, 0u);
+                          });
+            return buf;
+        };
+
+        auto makeCube = [&](const char* name, uint16 halfVal)
+        {
+            TextureDesc cd{};
+            cd.width = 1u; cd.height = 1u; cd.depth = 1u; cd.mipLevels = 1u; cd.arrayLayers = 6u; cd.sampleCount = 1u;
+            cd.format = static_cast<uint32>(TextureFormat::R16G16B16A16_FLOAT);
+            cd.usage = static_cast<uint32>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+            cd.flags = TextureCreateFlags::CubeCompatible;
+            cd.debugName = name;
+            const auto tex = frame.CreateTexture(name, cd);
+            const std::array<uint16, 24> px = {
+                halfVal, halfVal, halfVal, glm::packHalf1x16(1.0f),
+                halfVal, halfVal, halfVal, glm::packHalf1x16(1.0f),
+                halfVal, halfVal, halfVal, glm::packHalf1x16(1.0f),
+                halfVal, halfVal, halfVal, glm::packHalf1x16(1.0f),
+                halfVal, halfVal, halfVal, glm::packHalf1x16(1.0f),
+                halfVal, halfVal, halfVal, glm::packHalf1x16(1.0f),
+            };
+            const auto up = frame.AllocUpload(sizeof(px), 16u);
+            std::memcpy(up.Ptr, px.data(), sizeof(px));
+            frame.AddPass(name, PassPhase::kEarlySetup,
+                          [tex](RenderGraph::RGPassBuilder& b) { b.Write(tex, RenderGraph::RGTextureWrite::CopyDst); },
+                          [tex, up](RenderGraph::RGContext& ctx) {
+                              if (!ctx.Cmd) return;
+                              const TextureHandle t = ctx.GetTexture(tex);
+                              for (uint32 f = 0u; f < 6u; ++f)
+                                  ctx.Cmd->CopyBufferToTextureSubresource(up.Buffer, t, 0u, f, 1u, 1u, up.Offset + f * 8u);
+                          });
+            return tex;
+        };
+
+        auto makeLut = [&]()
+        {
+            TextureDesc ld{};
+            ld.width = 1u; ld.height = 1u; ld.depth = 1u; ld.mipLevels = 1u; ld.arrayLayers = 1u; ld.sampleCount = 1u;
+            ld.format = static_cast<uint32>(TextureFormat::R16G16B16A16_FLOAT);
+            ld.usage = static_cast<uint32>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+            ld.debugName = "Test.BrdfLut";
+            const auto tex = frame.CreateTexture("Test.BrdfLut", ld);
+            const std::array<uint16, 4> px = {glm::packHalf1x16(1.0f), glm::packHalf1x16(0.1f), 0u, 0u};
+            const auto up = frame.AllocUpload(sizeof(px), 16u);
+            std::memcpy(up.Ptr, px.data(), sizeof(px));
+            frame.AddPass("Test.BrdfLut", PassPhase::kEarlySetup,
+                          [tex](RenderGraph::RGPassBuilder& b) { b.Write(tex, RenderGraph::RGTextureWrite::CopyDst); },
+                          [tex, up](RenderGraph::RGContext& ctx) {
+                              if (ctx.Cmd)
+                                  ctx.Cmd->CopyBufferToTextureSubresource(up.Buffer, ctx.GetTexture(tex), 0u, 0u, 1u, 1u, up.Offset);
+                          });
+            return tex;
+        };
+
+        ClusterLODVisShadeInputs sin{};
+        sin.ViewBuffer = uploadBuf("Test.View", &viewGpu, sizeof(viewGpu), BufferUsage::Uniform);
+        sin.ViewBufferBytes = sizeof(viewGpu);
+        sin.InstancesBuffer = uploadBuf("Test.Inst", &inst, sizeof(inst), BufferUsage::Storage);
+        sin.InstancesBytes = sizeof(inst);
+        sin.ClustersBuffer = uploadBuf("Test.Clus", &cluster, sizeof(cluster), BufferUsage::Storage);
+        sin.ClustersBytes = sizeof(cluster);
+        sin.VerticesBuffer = uploadBuf("Test.Vert", verts.data(), verts.size() * sizeof(ClusterLODVertexGPU), BufferUsage::Storage);
+        sin.VerticesBytes = verts.size() * sizeof(ClusterLODVertexGPU);
+        sin.IndicesBuffer = uploadBuf("Test.Idx", indices.data(), indices.size() * sizeof(uint32), BufferUsage::Storage);
+        sin.IndicesBytes = indices.size() * sizeof(uint32);
+        sin.VisibleBuffer = uploadBuf("Test.VisEntry", &visEntry, sizeof(visEntry), BufferUsage::Storage);
+        sin.VisibleBytes = sizeof(visEntry);
+        sin.VisBuffer = uploadBuf("Test.VisData", visData.data(), visData.size() * sizeof(uint32), BufferUsage::Storage);
+        sin.VisBufferBytes = visData.size() * sizeof(uint32);
+        sin.MaterialsBuffer = uploadBuf("Test.Mat", &mat, sizeof(mat), BufferUsage::Storage);
+        sin.MaterialsBytes = sizeof(mat);
+        sin.Width = kW;
+        sin.Height = kH;
+        sin.MaterialCount = 1u;
+        sin.Params.SunDirectionAndIntensity = Mathematics::Vector4{0.0f, 0.0f, -1.0f, 0.0f};
+        sin.Params.AmbientSkyAndGround = Mathematics::Vector4{0.05f, 0.05f, 0.05f, 1.0f};
+        if (withIblSpec)
+        {
+            sin.IblIrradiance = makeCube("Test.IblIrr", glm::packHalf1x16(1.0f));
+            sin.IblPrefilter = makeCube("Test.IblPref", glm::packHalf1x16(2.0f));
+            sin.IblBrdfLut = makeLut();
+            sin.HasIblIrradiance = true;
+            sin.HasIblSpecular = true;
+        }
+
+        ClusterLODVisShadeSettings settings{};
+        settings.UseVirtualShadowMask = false;
+        const ClusterLODVisShadeOutputs out = shadeFeature.DeclarePasses(frame, *m_Device, sin, settings);
+        const BufferHandle rb = m_Device->CreateReadbackBuffer(static_cast<uint64>(kW) * kH * 4u * sizeof(uint16));
+        m_Buffers.push_back(rb);
+        frame.RequireTransferUsage(out.ShadedColor, TextureUsage::TransferSrc);
+        frame.AddPass("Test.ReadShaded", PassPhase::kDefault,
+                      [out](RenderGraph::RGPassBuilder& b) {
+                          b.Read(out.ShadedColor, RenderGraph::RGTextureRead::CopySrc);
+                          b.PreventCulling();
+                      },
+                      [out, rb](RenderGraph::RGContext& ctx) {
+                          if (ctx.Cmd) ctx.Cmd->CopyTextureSubresourceToBuffer(ctx.GetTexture(out.ShadedColor), 0u, 0u, rb, kW, kH);
+                      });
+        frame.Execute();
+        m_Device->WaitForIdle();
+
+        const auto* px = static_cast<const uint16*>(m_Device->MapBuffer(rb));
+        const size_t c = (kH / 2u) * kW + (kW / 2u);
+        const float r = px ? glm::unpackHalf1x16(px[c * 4u + 0u]) : 0.0f;
+        m_Device->UnmapBuffer(rb);
+        return r;
+    };
+
+    const float ambientOnly = runShade(false);
+    const float iblLit = runShade(true);
+    EXPECT_GT(iblLit, ambientOnly + 0.1f) << "ambientOnly=" << ambientOnly << " iblLit=" << iblLit;
 }
 
 } // namespace

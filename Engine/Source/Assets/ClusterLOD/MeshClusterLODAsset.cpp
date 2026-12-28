@@ -32,7 +32,14 @@ namespace
 {
 
 constexpr uint64 kMagic = 0x315453554c434547ull;
-constexpr uint32 kVersion = 5;
+constexpr uint32 kVersion = 6;
+constexpr uint32 kMeshFlagSkinned = 1u;
+struct PackedSkinInfluence
+{
+    uint16 Joints[4]{0u, 0u, 0u, 0u};
+    float Weights[4]{0.0f, 0.0f, 0.0f, 0.0f};
+};
+static_assert(sizeof(PackedSkinInfluence) == 24, "PackedSkinInfluence must be tightly packed 24 bytes");
 // Fine pages encode their vertices with meshoptimizer and their topology as meshlets.
 constexpr int kPageVertexVersion = 1;
 constexpr int kPageVertexLevel = 2;
@@ -173,7 +180,8 @@ bool ValidExtensions(const ImportedMaterialData& material)
 
 bool ValidMaterial(const ImportedMaterialData& material)
 {
-    return material.Name.size() <= kMaximumStringBytes && material.AlphaMode == AlphaMode::Opaque &&
+    return material.Name.size() <= kMaximumStringBytes &&
+        (material.AlphaMode == AlphaMode::Opaque || material.AlphaMode == AlphaMode::Mask) &&
         ValidFloats(material.DiffuseColor) && ValidFloats(material.SpecularColor) &&
         ValidFloats(material.EmissiveColor) &&
         ValidFloats(material.DiffuseTextureTransform) && ValidFloats(material.NormalTextureTransform) &&
@@ -325,9 +333,52 @@ constexpr size_t kMeshletHeaderBytes = 2 * sizeof(uint16) + 2 * sizeof(Mathemati
 constexpr uint32 kMaximumMeshletVertices = 256;
 constexpr uint32 kMaximumMeshletTriangles = 512;
 
-uint64 EncodedPageBound(uint32 vertices, uint32 indices)
+bool ValidSkinning(const Mesh& mesh)
+{
+    if (!mesh.IsSkinned())
+        return false;
+    for (size_t v = 0; v < mesh.Vertices.size(); ++v)
+    {
+        float sum = 0.0f;
+        for (size_t c = 0; c < 4; ++c)
+        {
+            const float w = mesh.Weights0[v * 4u + c];
+            if (!std::isfinite(w) || w < 0.0f)
+                return false;
+            sum += w;
+        }
+        if (sum <= 0.0f)
+            return false;
+    }
+    return true;
+}
+
+bool WriteSkinning(Writer& writer, const Mesh& mesh)
+{
+    if (!mesh.IsSkinned())
+        return false;
+    return writer.Bytes(mesh.Joints0.data(), mesh.Joints0.size() * sizeof(uint16)) &&
+        writer.Bytes(mesh.Weights0.data(), mesh.Weights0.size() * sizeof(float));
+}
+
+bool ReadSkinning(Reader& reader, Mesh& mesh)
+{
+    const size_t count = mesh.Vertices.size() * 4u;
+    if (static_cast<uint64>(count) * (sizeof(uint16) + sizeof(float)) > reader.Remaining())
+        return false;
+    mesh.Joints0.resize(count);
+    mesh.Weights0.resize(count);
+    if (!reader.Bytes(mesh.Joints0.data(), count * sizeof(uint16)) ||
+        !reader.Bytes(mesh.Weights0.data(), count * sizeof(float)))
+        return false;
+    mesh.Skinned = true;
+    return ValidSkinning(mesh);
+}
+
+uint64 EncodedPageBound(uint32 vertices, uint32 indices, bool skinned)
 {
     return meshopt_encodeVertexBufferBound(vertices, sizeof(Vertex)) +
+        (skinned ? meshopt_encodeVertexBufferBound(vertices, sizeof(PackedSkinInfluence)) : 0ull) +
         static_cast<uint64>(indices) * (sizeof(uint32) + sizeof(uint8)) +
         static_cast<uint64>(indices / 3) * kMeshletHeaderBytes;
 }
@@ -370,14 +421,37 @@ bool WriteMeshlets(Writer& writer, std::span<const uint16> triangleCounts, std::
 }
 
 bool WriteEncodedPage(Writer& writer, const Mesh& mesh, std::span<const uint16> triangleCounts,
-                      MeshClusterLODManifest::Unit& unit, std::span<uint32> local, uint64& geometryBytes)
+                      MeshClusterLODManifest::Unit& unit, std::span<uint32> local, uint64& geometryBytes,
+                      bool skinned)
 {
     Vector<uint8> encoded(meshopt_encodeVertexBufferBound(mesh.Vertices.size(), sizeof(Vertex)));
     const size_t vertexBytes = meshopt_encodeVertexBufferLevel(encoded.data(), encoded.size(), mesh.Vertices.data(),
                                                                mesh.Vertices.size(), sizeof(Vertex), kPageVertexLevel,
                                                                kPageVertexVersion);
-    if (vertexBytes == 0 || !writer.Bytes(encoded.data(), vertexBytes) ||
-        !WriteMeshlets(writer, triangleCounts, mesh.Indices, mesh.Vertices, local, geometryBytes))
+    if (vertexBytes == 0 || !writer.Bytes(encoded.data(), vertexBytes))
+        return false;
+    unit.EncodedSkinBytes = 0u;
+    if (skinned)
+    {
+        if (!mesh.IsSkinned())
+            return false;
+        Vector<PackedSkinInfluence> packed(mesh.Vertices.size());
+        for (size_t v = 0; v < mesh.Vertices.size(); ++v)
+            for (size_t c = 0; c < 4; ++c)
+            {
+                packed[v].Joints[c] = mesh.Joints0[v * 4u + c];
+                packed[v].Weights[c] = mesh.Weights0[v * 4u + c];
+            }
+        Vector<uint8> skinEncoded(meshopt_encodeVertexBufferBound(packed.size(), sizeof(PackedSkinInfluence)));
+        const size_t skinBytes = meshopt_encodeVertexBufferLevel(
+            skinEncoded.data(), skinEncoded.size(), packed.data(), packed.size(), sizeof(PackedSkinInfluence),
+            kPageVertexLevel, kPageVertexVersion);
+        if (skinBytes == 0 || !writer.Bytes(skinEncoded.data(), skinBytes))
+            return false;
+        unit.EncodedSkinBytes = static_cast<uint32>(skinBytes);
+        geometryBytes += skinBytes;
+    }
+    if (!WriteMeshlets(writer, triangleCounts, mesh.Indices, mesh.Vertices, local, geometryBytes))
         return false;
     unit.EncodedVertexBytes = static_cast<uint32>(vertexBytes);
     unit.Bytes = writer.Data().size() - unit.Offset;
@@ -430,25 +504,33 @@ bool WriteUnitHeader(Writer& writer, uint32 group, uint32 producer, const MeshCl
         writer.Value(unit.IndexCount) && writer.Value(static_cast<uint32>(streamed ? 1 : 0));
 }
 
-bool WritePage(Writer& writer, const MeshClusterLODManifest::Unit& unit)
+bool WritePage(Writer& writer, const MeshClusterLODManifest::Unit& unit, bool skinned)
 {
-    return writer.Value(unit.Offset) && writer.Value(unit.Bytes) && writer.Value(unit.ContentHash) &&
+    const bool ok = writer.Value(unit.Offset) && writer.Value(unit.Bytes) && writer.Value(unit.ContentHash) &&
         writer.Value(unit.EncodedVertexBytes) && writer.Value(unit.VertexCount);
+    return ok && (!skinned || writer.Value(unit.EncodedSkinBytes));
 }
 
 // Pages follow each other in the fine store in unit order.
-bool ReadPage(Reader& reader, uint64 storeBytes, uint64 expectedOffset, MeshClusterLODManifest::Unit& unit)
+bool ReadPage(Reader& reader, uint64 storeBytes, uint64 expectedOffset, MeshClusterLODManifest::Unit& unit,
+              bool skinned)
 {
     if (!reader.Value(unit.Offset) || !reader.Value(unit.Bytes) || !reader.Value(unit.ContentHash) ||
         !reader.Value(unit.EncodedVertexBytes) || !reader.Value(unit.VertexCount))
         return false;
+    unit.EncodedSkinBytes = 0u;
+    if (skinned && !reader.Value(unit.EncodedSkinBytes))
+        return false;
+    const uint64 encodedTotal = static_cast<uint64>(unit.EncodedVertexBytes) + static_cast<uint64>(unit.EncodedSkinBytes);
     return unit.Offset == expectedOffset && unit.Offset <= storeBytes && unit.Bytes != 0 &&
         unit.Bytes <= storeBytes - unit.Offset && unit.VertexCount != 0 && unit.VertexCount <= kMaximumPageVertices &&
         static_cast<uint64>(unit.VertexCount) * sizeof(Vertex) + static_cast<uint64>(unit.IndexCount) * sizeof(uint32) <=
             kMaximumFileBytes &&
-        unit.EncodedVertexBytes != 0 && unit.EncodedVertexBytes < unit.Bytes &&
+        unit.EncodedVertexBytes != 0 && (!skinned || unit.EncodedSkinBytes != 0) &&
+        encodedTotal < unit.Bytes &&
         unit.EncodedVertexBytes <= meshopt_encodeVertexBufferBound(unit.VertexCount, sizeof(Vertex)) &&
-        unit.Bytes <= EncodedPageBound(unit.VertexCount, unit.IndexCount);
+        (!skinned || unit.EncodedSkinBytes <= meshopt_encodeVertexBufferBound(unit.VertexCount, sizeof(PackedSkinInfluence))) &&
+        unit.Bytes <= EncodedPageBound(unit.VertexCount, unit.IndexCount, skinned);
 }
 
 // Coarse indices of a resident unit: in range, positive area and inside the unit bounds.
@@ -821,7 +903,8 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
     uint32 version = 0;
     MeshClusterLODAssetData decoded;
     auto& manifest = decoded.Manifest;
-    if (!reader.Value(magic) || magic != kMagic || !reader.Value(version) || (version != 4 && version != kVersion) ||
+    if (!reader.Value(magic) || magic != kMagic || !reader.Value(version) ||
+        (version != 4 && version != 5 && version != kVersion) ||
         !reader.Value(manifest.Incarnation) ||
         Hashing::Fnv1a64(bytes.data() + bytes.size() - reader.Remaining(), reader.Remaining()) != manifest.Incarnation)
         return false;
@@ -860,8 +943,20 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
             error = std::format("Cluster mesh {} has invalid placement, bounds, name, or material", meshIndex);
             return false;
         }
-        if (!reader.Value(range.ResidentDepth) || range.ResidentDepth >= kMaximumDepth || !reader.Value(vertices) ||
-            !ReadVertices(reader, vertices, mesh))
+        if (!reader.Value(range.ResidentDepth) || range.ResidentDepth >= kMaximumDepth)
+        {
+            error = std::format("Cluster mesh {} has invalid resident depth", meshIndex);
+            return false;
+        }
+        uint32 meshFlags = 0u;
+        if (version >= 6 && (!reader.Value(meshFlags) || (meshFlags & ~kMeshFlagSkinned) != 0u))
+        {
+            error = std::format("Cluster mesh {} has invalid mesh flags", meshIndex);
+            return false;
+        }
+        range.Skinned = (meshFlags & kMeshFlagSkinned) != 0u;
+        if (!reader.Value(vertices) || !ReadVertices(reader, vertices, mesh) ||
+            (range.Skinned && !ReadSkinning(reader, mesh)))
         {
             error = std::format("Cluster mesh {} has invalid coarse vertices", meshIndex);
             return false;
@@ -910,7 +1005,7 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
             const auto& owner = manifest.Groups[unit.Group];
             unit.FirstMeshlet = streamed ? 0u : static_cast<uint32>(meshlets->Ranges.size());
             const bool payload = streamed != 0
-                ? ReadPage(reader, manifest.StoreBytes, offset, unit)
+                ? ReadPage(reader, manifest.StoreBytes, offset, unit, range.Skinned)
                 : version == 4 ? ReadResidentIndices(reader, mesh, unit, residentIndices[local])
                                : ReadMeshlets(reader, unit, mesh.Vertices, meshlets.get(), residentIndices[local]);
             if (!payload || (streamed != 0) == IsResident(owner.Depth, owner.Terminal, range.ResidentDepth))
@@ -993,6 +1088,9 @@ Mesh BuildResidentVertices(const Mesh& source, const MeshClusterLODDag& dag, uin
 {
     Mesh coarse;
     CopyMeshClusterLODPlacement(source, coarse);
+    const bool copySkin = source.IsSkinned();
+    if (copySkin)
+        coarse.Skinned = true;
     remap.assign(source.Vertices.size(), kMeshClusterLODUnusedVertex);
     for (const MeshClusterLODDagUnit& unit : dag.Units)
     {
@@ -1004,6 +1102,14 @@ Mesh BuildResidentVertices(const Mesh& source, const MeshClusterLODDag& dag, uin
             {
                 remap[index] = static_cast<uint32>(coarse.Vertices.size());
                 coarse.Vertices.push_back(source.Vertices[index]);
+                if (copySkin)
+                {
+                    for (size_t c = 0; c < 4; ++c)
+                    {
+                        coarse.Joints0.push_back(source.Joints0[index * 4u + c]);
+                        coarse.Weights0.push_back(source.Weights0[index * 4u + c]);
+                    }
+                }
             }
     }
     // The coarse bounds cover the source, so they cover every streamed unit too.
@@ -1039,9 +1145,10 @@ void SetBoundsOfIndices(const Mesh& source, std::span<const uint32> indices, Mes
 bool CookMeshClusterLODAsset(const ModelAsset& source, const std::filesystem::path& output,
                             const MeshClusterLODConfig& config, String& error)
 {
-    error = "Cluster cooking requires a loaded static model and a .gecluster output path";
+    error = "Cluster cooking requires a loaded model and a .gecluster output path";
+    const bool anySkinned = std::ranges::any_of(source.GetMeshes(), [](const Mesh& m) { return m.IsSkinned(); });
     if (!source.IsLoaded() || source.GetClusterLODManifest() || source.GetMeshCount() == 0 || source.GetMeshCount() > kMaximumGroups ||
-        source.HasAnimations() ||
+        (source.HasAnimations() && !anySkinned) ||
         source.GetMaterials().size() > kMaximumMaterials ||
         ModelAsset::FormatFromPath(output) != ModelFormat::ClusterLOD)
         return false;
@@ -1120,9 +1227,12 @@ bool CookMeshClusterLODAsset(const ModelAsset& source, const std::filesystem::pa
             return false;
         }
         metadataBytes += meshMetadata;
-        if (!WritePlacement(meshes, coarse) || !meshes.Value(residentDepth) ||
+        const bool meshSkinned = coarse.IsSkinned();
+        const uint32 meshFlags = meshSkinned ? kMeshFlagSkinned : 0u;
+        if (!WritePlacement(meshes, coarse) || !meshes.Value(residentDepth) || !meshes.Value(meshFlags) ||
             !meshes.Value(static_cast<uint32>(coarse.Vertices.size())) ||
             !meshes.Bytes(coarse.Vertices.data(), coarse.Vertices.size() * sizeof(Vertex)) ||
+            (meshSkinned && !WriteSkinning(meshes, coarse)) ||
             !meshes.Value(static_cast<uint32>(dag.Groups.size())))
         {
             error = "Cluster groups exceed their serialized file limit";
@@ -1196,7 +1306,7 @@ bool CookMeshClusterLODAsset(const ModelAsset& source, const std::filesystem::pa
                 continue;
             }
             unit.Offset = fine.Data().size();
-            if (!WriteEncodedPage(fine, page, counts, unit, pageRemap, geometryBytes))
+            if (!WriteEncodedPage(fine, page, counts, unit, pageRemap, geometryBytes, meshSkinned))
             {
                 error = "Cluster fine store exceeds its serialized file limit";
                 return false;
@@ -1208,7 +1318,7 @@ bool CookMeshClusterLODAsset(const ModelAsset& source, const std::filesystem::pa
             }
             const auto payload = fine.Data().subspan(static_cast<size_t>(unit.Offset), static_cast<size_t>(unit.Bytes));
             unit.ContentHash = Hashing::Fnv1a64(payload.data(), payload.size());
-            if (!WritePage(meshes, unit))
+            if (!WritePage(meshes, unit, meshSkinned))
             {
                 error = "Cluster units exceed their serialized file limit";
                 return false;
@@ -1285,17 +1395,21 @@ bool DecodeMeshClusterLODFinePage(std::span<const uint8> bytes, const MeshCluste
                                  const Mesh& coarse, Mesh& output, String& error, bool retainMeshlets)
 {
     error.clear();
+    const uint64 encodedTotal = static_cast<uint64>(unit.EncodedVertexBytes) + static_cast<uint64>(unit.EncodedSkinBytes);
     if (!unit.IsStreamed() || unit.VertexCount == 0 || unit.VertexCount > kMaximumPageVertices ||
         unit.IndexCount == 0 || unit.IndexCount % 3 != 0 ||
         static_cast<uint64>(unit.IndexCount) * sizeof(uint32) + static_cast<uint64>(unit.VertexCount) * sizeof(Vertex) > kMaximumFileBytes ||
         unit.MeshletCount > unit.IndexCount / 3 || bytes.size() > kMaximumFileBytes || bytes.size() != unit.Bytes ||
-        unit.EncodedVertexBytes >= bytes.size() || Hashing::Fnv1a64(bytes.data(), bytes.size()) != unit.ContentHash)
+        encodedTotal >= bytes.size() || Hashing::Fnv1a64(bytes.data(), bytes.size()) != unit.ContentHash)
     {
         error = "Cluster fine page is truncated or has the wrong checksum";
         return false;
     }
     const auto vertexStream = bytes.first(unit.EncodedVertexBytes);
-    const auto indexStream = bytes.subspan(unit.EncodedVertexBytes);
+    const auto skinStream = unit.EncodedSkinBytes != 0u
+        ? bytes.subspan(unit.EncodedVertexBytes, unit.EncodedSkinBytes)
+        : std::span<const uint8>{};
+    const auto indexStream = bytes.subspan(static_cast<size_t>(encodedTotal));
     Mesh decoded;
     CopyMeshClusterLODPlacement(coarse, decoded);
     SetUnitBounds(unit, decoded);
@@ -1305,6 +1419,30 @@ bool DecodeMeshClusterLODFinePage(std::span<const uint8> bytes, const MeshCluste
     {
         error = "Cluster fine page has invalid vertex data";
         return false;
+    }
+    if (unit.EncodedSkinBytes != 0u)
+    {
+        Vector<PackedSkinInfluence> packed(unit.VertexCount);
+        if (meshopt_decodeVertexBuffer(packed.data(), unit.VertexCount, sizeof(PackedSkinInfluence),
+                                       skinStream.data(), skinStream.size()) != 0)
+        {
+            error = "Cluster fine page has invalid skinning data";
+            return false;
+        }
+        decoded.Skinned = true;
+        decoded.Joints0.resize(static_cast<size_t>(unit.VertexCount) * 4u);
+        decoded.Weights0.resize(static_cast<size_t>(unit.VertexCount) * 4u);
+        for (uint32 v = 0u; v < unit.VertexCount; ++v)
+            for (size_t c = 0; c < 4; ++c)
+            {
+                decoded.Joints0[static_cast<size_t>(v) * 4u + c] = packed[v].Joints[c];
+                decoded.Weights0[static_cast<size_t>(v) * 4u + c] = packed[v].Weights[c];
+            }
+        if (!ValidSkinning(decoded))
+        {
+            error = "Cluster fine page has invalid skin weights";
+            return false;
+        }
     }
     bool valid = false;
     if (unit.MeshletCount == 0)

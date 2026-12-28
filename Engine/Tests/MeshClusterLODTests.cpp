@@ -1228,6 +1228,21 @@ TEST_F(MeshClusterLODAssetTest, RefusesNonopaqueNonfiniteAndUnresolvedTextureMat
     }
 }
 
+TEST_F(MeshClusterLODAssetTest, AcceptsAlphaMaskMaterialAndLoadsCleanly)
+{
+    const auto path = m_Temporary.Path() / "masked.gecluster";
+    ImportedMaterialData material{};
+    material.AlphaMode = AlphaMode::Mask;
+    material.AlphaCutoff = 0.42f;
+    ModelAssetFbxTestAccess::DemoteMasks(m_Source, m_Source.GetMeshes(), {material}, {});
+    ASSERT_TRUE(Cook(path)) << m_Error;
+    ModelAsset cooked(GUID::Generate(), path);
+    ASSERT_TRUE(cooked.Load());
+    ASSERT_FALSE(cooked.GetMaterials().empty());
+    EXPECT_EQ(cooked.GetMaterials()[0].AlphaMode, AlphaMode::Mask);
+    EXPECT_NEAR(cooked.GetMaterials()[0].AlphaCutoff, 0.42f, 1.0e-5f);
+}
+
 // The same triangles as a sorted list, so two index lists compare equal when they hold the
 // same triangles in any order; the vertex cache reorders a cut, which keeps its triangles.
 std::vector<std::array<uint32, 3>> SortedTriangles(const Vector<uint32>& indices)
@@ -1311,14 +1326,15 @@ TEST_F(MeshClusterLODAssetTest, RejectsRehashedInvalidDirectoriesBeforePublishin
     MeshClusterLODAssetData decoded;
     ASSERT_TRUE(DecodeMeshClusterLODAsset(valid, decoded, m_Error)) << m_Error;
     ASSERT_EQ(decoded.CoarseMeshes.size(), 1u);
-    // The resident depth and vertex count follow the mesh placement.
-    const uint32 expected[2]{decoded.Manifest.Meshes[0].ResidentDepth,
+    // In v6, the resident depth, mesh flags, and vertex count follow the mesh placement.
+    const uint32 expected[3]{decoded.Manifest.Meshes[0].ResidentDepth,
+                             decoded.Manifest.Meshes[0].Skinned ? 1u : 0u,
                              static_cast<uint32>(decoded.CoarseMeshes[0].Vertices.size())};
     const auto found = std::search(valid.begin() + meshCount, valid.end(), reinterpret_cast<const uint8*>(expected),
                                    reinterpret_cast<const uint8*>(expected) + sizeof(expected));
     ASSERT_NE(found, valid.end());
     const size_t residentDepth = static_cast<size_t>(found - valid.begin());
-    const size_t groupCount = residentDepth + 2 * sizeof(uint32) + decoded.CoarseMeshes[0].Vertices.size() * sizeof(Vertex);
+    const size_t groupCount = residentDepth + 3 * sizeof(uint32) + decoded.CoarseMeshes[0].Vertices.size() * sizeof(Vertex);
     const size_t firstGroup = groupCount + sizeof(uint32);
     const size_t groups = decoded.Manifest.Groups.size();
     const size_t unitCount = firstGroup + groups * kGroupBytes;
@@ -1946,6 +1962,71 @@ TEST(MeshClusterLODThinningTests, ThinPieceAreaScaleEnlargesSurvivingBladesPropo
 
     EXPECT_GT(boostedArea, baseArea * 1.35);
     EXPECT_NEAR(boostedArea / baseArea, 1.5, 0.15);
+}
+
+TEST_F(MeshClusterLODAssetTest, CooksAndDecodesSkinnedMeshWithFinePagesAndPreservesJointWeights)
+{
+    Mesh skinned = Testing::MakeClusterLODGrid();
+    skinned.MaterialIndex = 0;
+    skinned.Skinned = true;
+    skinned.Joints0.resize(skinned.Vertices.size() * 4u, 0u);
+    skinned.Weights0.resize(skinned.Vertices.size() * 4u, 0.0f);
+    for (size_t v = 0; v < skinned.Vertices.size(); ++v)
+    {
+        skinned.Joints0[v * 4u + 0u] = static_cast<uint16>(v % 3u);
+        skinned.Joints0[v * 4u + 1u] = static_cast<uint16>((v + 1u) % 3u);
+        skinned.Weights0[v * 4u + 0u] = 0.75f;
+        skinned.Weights0[v * 4u + 1u] = 0.25f;
+    }
+    m_Source.SetMeshesForTest({skinned});
+    const auto path = m_Temporary.Path() / "skinned.gecluster";
+    MeshClusterLODConfig config = TestConfig();
+    config.ResidentRatio = 0.25f;
+    config.ResidentRelativeError = 0.25f;
+    ASSERT_TRUE(CookMeshClusterLODAsset(m_Source, path, config, m_Error)) << m_Error;
+
+    ModelAsset loaded(GUID::Generate(), path);
+    ASSERT_TRUE(loaded.Load());
+    const auto manifest = loaded.GetClusterLODManifest();
+    ASSERT_NE(manifest, nullptr);
+    ASSERT_FALSE(manifest->Meshes.empty());
+    EXPECT_TRUE(manifest->Meshes[0].Skinned);
+    ASSERT_FALSE(loaded.GetMeshes().empty());
+    EXPECT_TRUE(loaded.GetMeshes()[0].IsSkinned());
+
+    bool checkedFinePage = false;
+    const auto storePath = ResolveMeshClusterLODStore(path, {}, *manifest);
+    for (const auto& unit : manifest->Units)
+    {
+        if (!unit.IsStreamed())
+            continue;
+        EXPECT_GT(unit.EncodedSkinBytes, 0u);
+        SharedFileReader reader(storePath);
+        ASSERT_TRUE(reader.IsOpen());
+        ASSERT_TRUE(reader.SeekTo(unit.Offset));
+        std::vector<uint8> pageBytes(static_cast<size_t>(unit.Bytes));
+        ASSERT_EQ(reader.Read(pageBytes.data(), pageBytes.size()), static_cast<int64>(pageBytes.size()));
+        Mesh decoded;
+        String err;
+        ASSERT_TRUE(DecodeMeshClusterLODFinePage(pageBytes, unit, loaded.GetMeshes()[0], decoded, err, true)) << err;
+        EXPECT_TRUE(decoded.IsSkinned());
+        for (size_t v = 0; v < decoded.Vertices.size(); ++v)
+        {
+            const float sum = decoded.Weights0[v * 4u + 0u] + decoded.Weights0[v * 4u + 1u] +
+                decoded.Weights0[v * 4u + 2u] + decoded.Weights0[v * 4u + 3u];
+            EXPECT_NEAR(sum, 1.0f, 1.0e-4f);
+            EXPECT_NEAR(decoded.Weights0[v * 4u + 0u], 0.75f, 1.0e-4f);
+            EXPECT_NEAR(decoded.Weights0[v * 4u + 1u], 0.25f, 1.0e-4f);
+        }
+        checkedFinePage = true;
+        break;
+    }
+    EXPECT_TRUE(checkedFinePage);
+
+    // Zero-sum skin weights must still be refused.
+    Mesh badSkinned = skinned;
+    std::fill(badSkinned.Weights0.begin(), badSkinned.Weights0.begin() + 4, 0.0f);
+    ExpectRefusal(badSkinned, TestConfig());
 }
 
 } // namespace

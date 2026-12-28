@@ -1,6 +1,9 @@
 #include "Engine/Rendering/Pipeline/Nodes/ClusterLODVisPipelineNode.h"
 
+#include "Engine/Rendering/ClusterLOD/ClusterLODVisMaterialShade.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODVisPipelineFeature.h"
+#include "Engine/Rendering/IEnvironmentSource.h"
+#include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderServices.h"
@@ -37,10 +40,16 @@ bool ClusterLODVisPipelineNode::Initialize(std::string nodeId, std::string nodeJ
             m_VerticesBufferKey = j["vertices"].get<std::string>();
         if (j.contains("indices") && j["indices"].is_string())
             m_IndicesBufferKey = j["indices"].get<std::string>();
+        if (j.contains("compressedDesc") && j["compressedDesc"].is_string())
+            m_CompressedDescBufferKey = j["compressedDesc"].get<std::string>();
+        if (j.contains("compressedWords") && j["compressedWords"].is_string())
+            m_CompressedWordsBufferKey = j["compressedWords"].get<std::string>();
         if (j.contains("materials") && j["materials"].is_string())
             m_MaterialsBufferKey = j["materials"].get<std::string>();
         if (j.contains("cullState") && j["cullState"].is_string())
             m_CullStateBufferKey = j["cullState"].get<std::string>();
+        if (j.contains("indirectArgs") && j["indirectArgs"].is_string())
+            m_IndirectArgsBufferKey = j["indirectArgs"].get<std::string>();
         if (j.contains("virtualShadowMask") && j["virtualShadowMask"].is_string())
             m_VirtualShadowMaskKey = j["virtualShadowMask"].get<std::string>();
         if (j.contains("hzb") && j["hzb"].is_string())
@@ -113,10 +122,108 @@ void ClusterLODVisPipelineNode::DeclareForView(ViewDeclare& d)
     inputs.VerticesBytes = vtxBuf.Size;
     inputs.IndicesBuffer = idxBuf.Graph;
     inputs.IndicesBytes = idxBuf.Size;
+    if (!m_CompressedDescBufferKey.empty())
+    {
+        const PipelineBufferBindingRG compDesc = d.ResolveBuffer(m_CompressedDescBufferKey);
+        const PipelineBufferBindingRG compWords = d.ResolveBuffer(m_CompressedWordsBufferKey);
+        if (compDesc.Graph.IsValid() && compWords.Graph.IsValid())
+        {
+            inputs.CompressedDescBuffer = compDesc.Graph;
+            inputs.CompressedDescBytes = compDesc.Size;
+            inputs.CompressedWordsBuffer = compWords.Graph;
+            inputs.CompressedWordsBytes = compWords.Size;
+            inputs.UseCompressedVertices = true;
+        }
+    }
     inputs.MaterialsBuffer = matBuf.Graph;
     inputs.MaterialsBytes = matBuf.Size;
     if (!m_CullStateBufferKey.empty())
         inputs.CullStateBuffer = d.ResolveBuffer(m_CullStateBufferKey).Graph;
+    if (!m_IndirectArgsBufferKey.empty())
+        inputs.IndirectArgsBuffer = d.ResolveBuffer(m_IndirectArgsBufferKey).Graph;
+
+    // Populate live world directional sun + ambient light parameters.
+    {
+        const auto worldLights = d.Services.GetWorldLights(d.View.worldId);
+        bool foundDir = false;
+        float ambR = 0.0f, ambG = 0.0f, ambB = 0.0f;
+        bool foundAmb = false;
+        for (const auto& light : worldLights)
+        {
+            if (!light.castsLight)
+                continue;
+            if (!foundDir && light.type == GameEngine::Components::LightType::Directional)
+            {
+                inputs.Params.SunDirectionAndIntensity = Mathematics::Vector4{
+                    -light.directionWS[0], -light.directionWS[1], -light.directionWS[2], light.intensity};
+                inputs.Params.SunColorAndHasVsm = Mathematics::Vector4{
+                    light.color[0], light.color[1], light.color[2], 0.0f};
+                foundDir = true;
+            }
+            else if (light.type == GameEngine::Components::LightType::Ambient)
+            {
+                ambR += light.color[0] * light.intensity;
+                ambG += light.color[1] * light.intensity;
+                ambB += light.color[2] * light.intensity;
+                foundAmb = true;
+            }
+        }
+        if (foundAmb)
+            inputs.Params.AmbientSkyAndGround = Mathematics::Vector4{ambR, ambG, ambB, 1.0f};
+    }
+
+    // Bind clustered local lights when all 5 forward buffers are published.
+    {
+        const PipelineBufferBindingRG lightIdx = d.ResolveBuffer(Names::Res::LightIndexBuffer);
+        const PipelineBufferBindingRG clusterBuf = d.ResolveBuffer(Names::Res::ClusterBuffer);
+        const PipelineBufferBindingRG clusterParams = d.ResolveBuffer(Names::Res::ClusterParams);
+        const PipelineBufferBindingRG lightBuf = d.ResolveBuffer(Names::Res::LightBuffer);
+        const PipelineBufferBindingRG viewParams = d.ResolveBuffer(Names::Res::ViewParams);
+        if (lightIdx.Graph.IsValid() && clusterBuf.Graph.IsValid() && clusterParams.Graph.IsValid() &&
+            lightBuf.Graph.IsValid() && viewParams.Graph.IsValid())
+        {
+            inputs.LightIndexBuffer = lightIdx.Graph;
+            inputs.LightIndexBytes = lightIdx.Size;
+            inputs.ClusterBuffer = clusterBuf.Graph;
+            inputs.ClusterBytes = clusterBuf.Size;
+            inputs.ClusterParamsBuffer = clusterParams.Graph;
+            inputs.ClusterParamsBytes = clusterParams.Size;
+            inputs.LightBuffer = lightBuf.Graph;
+            inputs.LightBytes = lightBuf.Size;
+            inputs.ViewParamsBuffer = viewParams.Graph;
+            inputs.ViewParamsBytes = viewParams.Size;
+            inputs.HasClusteredLights = true;
+        }
+    }
+
+    // Bind DDGI screen-space irradiance or sky IBL irradiance cube when available.
+    if (const RenderGraph::RGTexture ddgiTex = d.ResolveTexture(Names::View::DDGIResolveIrradiance);
+        ddgiTex.IsValid())
+    {
+        inputs.DdgiIrradiance = ddgiTex;
+        inputs.HasDdgiIrradiance = true;
+    }
+    if (const auto* ibl = d.Services.GetFeature<ImageBasedLightingFeature>())
+    {
+        if (ibl->GetIrradianceCube().IsValid())
+        {
+            inputs.IblIrradiance = d.Frame.ImportExternalTexture(
+                "CLOD.IblIrradiance", ibl->GetIrradianceCube(), ResourceState::ShaderResource,
+                TextureFormat::R16G16B16A16_FLOAT, 1u, ImageBasedLightingFeature::kNumCaptureFaces);
+            inputs.HasIblIrradiance = inputs.IblIrradiance.IsValid();
+        }
+        if (ibl->GetPrefilterCube().IsValid() && ibl->GetBrdfLut().IsValid())
+        {
+            inputs.IblPrefilter = d.Frame.ImportExternalTexture(
+                "CLOD.IblPrefilter", ibl->GetPrefilterCube(), ResourceState::ShaderResource,
+                TextureFormat::R16G16B16A16_FLOAT, std::max(1u, ibl->GetPrefilterMipCount()),
+                ImageBasedLightingFeature::kNumCaptureFaces);
+            inputs.IblBrdfLut = d.Frame.ImportExternalTexture(
+                "CLOD.IblBrdfLut", ibl->GetBrdfLut(), ResourceState::ShaderResource,
+                TextureFormat::R16G16_FLOAT, 1u, 1u);
+            inputs.HasIblSpecular = inputs.IblPrefilter.IsValid() && inputs.IblBrdfLut.IsValid();
+        }
+    }
     inputs.CandidateCount = static_cast<uint32_t>(candBuf.Size / sizeof(ClusterLODVisibleClusterGPU));
     inputs.MaterialCount = std::max(1u, static_cast<uint32_t>(matBuf.Size / sizeof(ClusterLODVisMaterialGPU)));
     inputs.VisibleCapacity = m_VisibleCapacity;

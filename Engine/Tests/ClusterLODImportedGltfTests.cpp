@@ -187,14 +187,24 @@ TEST_F(ClusterLODImportedGltfTest, RigidAnimationIsRefusedWithoutReplacingThePub
     ExpectRefusedWithoutReplacingOutput(source);
 }
 
-TEST_F(ClusterLODImportedGltfTest, UnanimatedSkinIsRefusedWithoutReplacingThePublishedAsset)
+TEST_F(ClusterLODImportedGltfTest, UnanimatedSkinCooksIntoSkinnedClusterAsset)
 {
     ModelAsset source(GUID::Generate(), m_Temporary.Path()/"skinned.glb");
     ASSERT_TRUE(source.LoadFromData(ImportedTriangle(GltfMotion::Skinned)));
     ASSERT_FALSE(source.HasAnimations());
     ASSERT_EQ(source.GetMeshCount(), 1u);
     ASSERT_TRUE(source.GetMesh(0).IsSkinned());
-    ExpectRefusedWithoutReplacingOutput(source);
+    String error;
+    const auto path = m_Temporary.Path()/"skinned.gecluster";
+    ASSERT_TRUE(CookMeshClusterLODAsset(source, path, {}, error)) << error;
+    ModelAsset cooked(GUID::Generate(), path);
+    ASSERT_TRUE(cooked.Load());
+    const auto manifest = cooked.GetClusterLODManifest();
+    ASSERT_NE(manifest, nullptr);
+    ASSERT_FALSE(manifest->Meshes.empty());
+    EXPECT_TRUE(manifest->Meshes[0].Skinned);
+    ASSERT_EQ(cooked.GetMeshCount(), 1u);
+    EXPECT_TRUE(cooked.GetMesh(0).IsSkinned());
 }
 } // namespace
 } // namespace GameEngine
