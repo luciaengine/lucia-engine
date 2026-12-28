@@ -3159,20 +3159,36 @@ bool PtConfirmedSky(uint pixel)
     return ge_ptPrevGuide[pixel].Surface.w <= 0.0;
 }
 
+float PtSpecularGuideRoughness(GE_HitSurface hs, bool glass)
+{
+    // At grazing angles a pixel averages many wave facets. Give the
+    // denoiser a broader footprint without changing the sampled BSDF.
+    if (hs.IsOcean && PtUsesDirectFFT())
+        return mix(0.0, max(0.25, hs.Surf.Roughness), smoothstep(0.5, 2.0, PtOceanFootprint(hs.HitPos.xz)));
+    if (glass || hs.EmissivePeak > 0.05)
+        return 0.0;
+    return mix(hs.Surf.Roughness, hs.Surf.CoatRough, clamp(hs.Surf.ClearCoat, 0.0, 1.0));
+}
+
 // A jittered pixel can sample several surfaces. Once coverage is mixed,
 // average reflected radiance instead of applying the latest hit's albedo
 // to the whole history. Negative gradient marks this until reprojection.
-bool PtMixedCoverage(uint pixel, vec3 normal, float depth, vec3 diffuse, vec3 specular, float previousGradient)
+bool PtMixedCoverage(uint pixel, vec3 normal, float depth, vec3 diffuse, vec3 specular, float previousGradient,
+                     bool filteredOcean)
 {
     if ((uFlags.z & 16u) != 0u)
         return false; // Inactive checkerboard guides can be raster proxies.
     if (previousGradient < 0.0)
         return true;
     vec4 previous = ge_ptPrevGuide[pixel].Surface;
+    // Two distant samples of the same ocean can differ greatly in depth.
+    // Retain every other silhouette test, including the sky transition.
+    vec2 guide = ge_ptPrevGuide[pixel].Material.HitAndRoughness;
+    bool sameOcean = filteredOcean && guide.x < 0.0 && guide.y >= 0.22;
     // A crease can have continuous depth and identical albedo on both faces.
     return previous.w > 0.0 &&
            (dot(previous.xyz, normal) < 0.88 ||
-            abs(previous.w - depth) > 0.05 * depth ||
+            (!sameOcean && abs(previous.w - depth) > 0.05 * depth) ||
             distance(PtMaterialLobe(ge_ptPrevGuide[pixel].Material, 0u).rgb, diffuse) > 0.35 ||
             distance(PtMaterialLobe(ge_ptPrevGuide[pixel].Material, 1u).rgb, specular) > 0.35);
 }

@@ -68,7 +68,7 @@ struct OceanIntersectionLoops
                 GeometryWaveSizes = operands[0];
             if (name.starts_with("PtOceanFootprint("))
                 Footprint = operands[0];
-            if (name.starts_with("OceanFilteredFFT("))
+            if (name.starts_with("PtOceanBandSum("))
                 FilteredFFT = operands[0];
             if (name.starts_with("PtOceanMarchStep("))
                 MarchStep = operands[0];
@@ -189,8 +189,9 @@ TEST(OceanShaderPackages, PathTraceRaysRejoinBeforeRefiningAndSamplingTheNormal)
         ASSERT_NE(loops.Intersection, 0u) << "Missing PtIntersectOceanWater in the test package";
         ASSERT_NE(loops.Height, 0u) << "Missing PtWaterHeight in the test package";
         EXPECT_TRUE(loops.UsesRingBands);
-        EXPECT_TRUE(loops.FiltersDistantGeometry) << "Distant silhouettes must filter the displaced height as well as the normal";
-        EXPECT_TRUE(loops.FiltersHeight);
+        EXPECT_TRUE(loops.FiltersDistantGeometry)
+            << "Distant silhouettes must filter the displaced height as well as the normal";
+        EXPECT_TRUE(loops.FiltersHeight) << "The height lookup must use the active portion of the spectrum";
         EXPECT_TRUE(loops.QueriesFullStack) << "Inactive slices do not change the coarsest wave band";
         EXPECT_TRUE(loops.AdvancesByClearance) << "Use the sampled distance to skip empty water and air";
         EXPECT_TRUE(loops.RefinesFromBracket) << "Reuse both endpoint heights when narrowing a crossing";

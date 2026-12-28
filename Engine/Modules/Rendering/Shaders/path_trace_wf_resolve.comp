@@ -546,7 +546,8 @@ void main()
             if (gIsGlass && traceThisPixel && spp == 1u && !checkerboard &&
                 ge_ptPrevGuide[pxIdx].Material.HitAndRoughness.x <= kGlassMotionHit)
                 coverageTint = PtMaterialLobe(ge_ptPrevGuide[pxIdx].Material, 1u).rgb;
-            if (traceThisPixel && PtMixedCoverage(pxIdx, gNormal, gDepth, gDiffAlbedo, coverageTint, prevDiffM.w))
+            if (traceThisPixel && PtMixedCoverage(pxIdx, gNormal, gDepth, gDiffAlbedo, coverageTint, prevDiffM.w,
+                                               gIsGlass && gSpecRough >= 0.22))
             {
                 PtAccumulateCoverage(frameDiff, gDiffAlbedo, prevDiffA, PtMaterialLobe(ge_ptPrevGuide[pxIdx].Material, 0u).rgb,
                                      outDiffMean, outDiffCount, outDiffM1, outDiffM2, outDiffGrad);

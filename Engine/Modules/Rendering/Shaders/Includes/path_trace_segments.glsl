@@ -30,18 +30,23 @@ vec3 PtWaterSource(vec3 rd, float depth, vec3 extinction)
     vec3 sunTint = clamp(uWaterScatter.rgb, vec3(0.0), vec3(1.0));
     vec3 skyTint = sunTint;
     bool ocean = uOceanExtinction.w > 0.5;
+    bool submerged = ocean && PtSubmerged();
     if (ocean)
     {
-        // Blend at the scattering point. Even an unbounded ray can receive
-        // shallow skylight before the rest of the water column absorbs it.
-        float start = uOceanShallow.w;
-        float range = uOceanInscatter.w > start ? max(1e-3, uOceanInscatter.w - start)
-                                                : 8.0 / max(max(extinction.r, extinction.g), max(extinction.b, 1e-3));
-        float deep = clamp((depth - start) / range, 0.0, 1.0);
-        skyTint = clamp(mix(uOceanShallow.rgb, uOceanBody.rgb, deep), 0.0, 1.0) * exp(-extinction * depth);
+        // The underwater fog tint describes the view inside the medium.
+        // A ray entering from the air still sees the usual ocean body color.
+        skyTint = uOceanBody.rgb;
+        if (submerged)
+        {
+            float start = uOceanShallow.w;
+            float range = uOceanInscatter.w > start ? max(1e-3, uOceanInscatter.w - start)
+                                                    : 8.0 / max(max(extinction.r, extinction.g), max(extinction.b, 1e-3));
+            skyTint = mix(uOceanShallow.rgb, skyTint, clamp((depth - start) / range, 0.0, 1.0));
+        }
+        skyTint = clamp(skyTint, 0.0, 1.0) * exp(-extinction * depth);
     }
     vec3 source = skyTint * EvalBounceSky(vec3(0.0, 1.0, 0.0), 1.0);
-    if (ocean && (uOceanInscatter.x < 0.5 || uOceanInscatter.y <= 0.0))
+    if (submerged && (uOceanInscatter.x < 0.5 || uOceanInscatter.y <= 0.0))
         return source;
     for (uint i = 0u; i < uDims.w; ++i)
     {
@@ -52,12 +57,12 @@ vec3 PtWaterSource(vec3 rd, float depth, vec3 extinction)
         if (sun.y <= 0.0)
             continue;
         // Both the scattering angle and the solar path length are in water.
-        if (ocean)
+        if (submerged)
         {
             sunTint *= uOceanInscatter.y * smoothstep(0.0, 0.15, sun.y);
             sun = -refract(-sun, vec3(0.0, 1.0, 0.0), 1.0 / max(uWaterPlane.z, 1.01));
         }
-        float phase = FogHenyeyGreenstein(clamp(dot(rd, sun), -1.0, 1.0), ocean ? uOceanInscatter.z : 0.7);
+        float phase = FogHenyeyGreenstein(clamp(dot(rd, sun), -1.0, 1.0), submerged ? uOceanInscatter.z : 0.7);
         source += sunTint * light.ColorAndFalloff.rgb * phase * exp(-extinction * (depth / sun.y));
         break;
     }

@@ -148,6 +148,28 @@ bool PtUsesDirectFFT()
     return uWaveCounts.y != 0u && uWaveCounts.z == 0u;
 }
 
+// Regular bands end at 2^i / 8 meters. The physical last slice spans the
+// whole tile, even when the wind leaves some of the upper slices empty.
+uint PtOceanFirstBand(uint count, float minWaveSize)
+{
+    uint first = uint(findMSB(uint(min(minWaveSize * 8.0, 65535.0))) + 1);
+    return min(first, count - 1u);
+}
+
+// The inversion and height probes each need a single cutoff. Only the
+// first surviving octave can fall inside its smooth transition.
+vec3 PtOceanBandSum(vec2 p, uint count, float minWaveSize)
+{
+    uint first = PtOceanFirstBand(count, minWaveSize);
+    if (first >= uWaveCounts.y)
+        return vec3(0.0);
+    float weight = OceanDisplacementBandWeight(OceanFFTMaxWavelength(first, count), minWaveSize);
+    vec3 sum = weight > 1e-4 ? weight * OceanSampleFFTBand(p, first) : vec3(0.0);
+    for (uint i = first + 1u; i < uWaveCounts.y; ++i)
+        sum += OceanSampleFFTBand(p, i);
+    return sum;
+}
+
 vec2 PtWaveSource(vec2 p, uint count, float minWaveSize)
 {
     vec2 source = p;
@@ -155,7 +177,7 @@ vec2 PtWaveSource(vec2 p, uint count, float minWaveSize)
     {
         for (int i = 0; i < 2; ++i)
         {
-            vec2 offset = OceanFilteredFFT(source, count, vec2(minWaveSize)).xz * uWaveShape.y;
+            vec2 offset = PtOceanBandSum(source, count, minWaveSize).xz * uWaveShape.y;
             source = p - clamp(offset, vec2(-uWaveShape.z), vec2(uWaveShape.z));
         }
     }
@@ -228,7 +250,7 @@ float PtWaterHeight(vec2 p)
         if (OceanFFTMaxWavelength(uWaveCounts.y - 1u, count) <= waveSize.y)
             return uWaterPlane.x;
         vec2 source = PtWaveSource(p, count, waveSize.x);
-        float height = OceanFilteredFFT(source, count, waveSize.yy).y * uWaveShape.y;
+        float height = PtOceanBandSum(source, count, waveSize.y).y * uWaveShape.y;
         return uWaterPlane.x + clamp(height, -uWaveShape.x, uWaveShape.x);
     }
     // Invert the horizontal displacement before reading the crest height.
@@ -251,7 +273,7 @@ vec3 PtDirectFFTNormal(vec2 p, vec3 rd, float distanceM)
     float h = clamp(minWaveSize * 0.5, 0.14, 32.0);
     vec2 dx = vec2(h, 0.0);
     vec4 taps = vec4(0.0);
-    for (uint i = 0u; i < uWaveCounts.y; ++i)
+    for (uint i = PtOceanFirstBand(count, minWaveSize); i < uWaveCounts.y; ++i)
     {
         float band = OceanDisplacementBandWeight(OceanFFTMaxWavelength(i, count), minWaveSize);
         if (band <= 1e-4)
