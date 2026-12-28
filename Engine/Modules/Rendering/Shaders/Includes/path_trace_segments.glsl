@@ -2,6 +2,8 @@
 // Copyright 2026 Tyler Ray and RayEngine contributors, Apache-2.0 (Licenses/RayEngine).
 // Changed for Lucia's sky, height fog, camera-relative origin and dual-lobe history.
 
+#include "volumetric_fog_phase.glsl"
+
 const float kPtSkyDistance = 10001.0; // Beyond the secondary ray limit of 10000 m.
 
 bool PtSubmerged()
@@ -27,13 +29,25 @@ vec3 PtWaterSource(vec3 rd, float depth, vec3 extinction)
     // Homogeneous single scattering. Isotropic incident sky plus the first sun.
     vec3 sunTint = clamp(uWaterScatter.rgb, vec3(0.0), vec3(1.0));
     vec3 skyTint = sunTint;
-    if (uOceanExtinction.w > 0.5)
+    bool ocean = uOceanExtinction.w > 0.5;
+    bool submerged = ocean && PtSubmerged();
+    if (ocean)
     {
-        // The ocean's diffuse body color scatters skylight. The subsurface
-        // lobe only tints direct sun. Both lose light with depth.
-        skyTint = clamp(uOceanBody.rgb, vec3(0.0), vec3(1.0)) * exp(-extinction * depth);
+        // The underwater fog tint describes the view inside the medium.
+        // A ray entering from the air still sees the usual ocean body color.
+        skyTint = uOceanBody.rgb;
+        if (submerged)
+        {
+            float start = uOceanShallow.w;
+            float range = uOceanInscatter.w > start ? max(1e-3, uOceanInscatter.w - start)
+                                                    : 8.0 / max(max(extinction.r, extinction.g), max(extinction.b, 1e-3));
+            skyTint = mix(uOceanShallow.rgb, skyTint, clamp((depth - start) / range, 0.0, 1.0));
+        }
+        skyTint = clamp(skyTint, 0.0, 1.0) * exp(-extinction * depth);
     }
     vec3 source = skyTint * EvalBounceSky(vec3(0.0, 1.0, 0.0), 1.0);
+    if (submerged && (uOceanInscatter.x < 0.5 || uOceanInscatter.y <= 0.0))
+        return source;
     for (uint i = 0u; i < uDims.w; ++i)
     {
         GE_PTLight light = ge_ptLights[i];
@@ -42,10 +56,13 @@ vec3 PtWaterSource(vec3 rd, float depth, vec3 extinction)
         vec3 sun = -normalize(light.DirAndType.xyz);
         if (sun.y <= 0.0)
             continue;
-        float mu = clamp(dot(rd, sun), -1.0, 1.0);
-        const float g = 0.7;
-        float d = 1.0 + g * g - 2.0 * g * mu;
-        float phase = (1.0 - g * g) / (4.0 * kPi * d * sqrt(d));
+        // Both the scattering angle and the solar path length are in water.
+        if (submerged)
+        {
+            sunTint *= uOceanInscatter.y * smoothstep(0.0, 0.15, sun.y);
+            sun = -refract(-sun, vec3(0.0, 1.0, 0.0), 1.0 / max(uWaterPlane.z, 1.01));
+        }
+        float phase = FogHenyeyGreenstein(clamp(dot(rd, sun), -1.0, 1.0), submerged ? uOceanInscatter.z : 0.7);
         source += sunTint * light.ColorAndFalloff.rgb * phase * exp(-extinction * (depth / sun.y));
         break;
     }
@@ -102,15 +119,18 @@ void PtIntegrateSegment(vec3 ro, vec3 rd, float distanceM, uint pxIdx,
 
     vec3 scatter;
     vec3 transmission;
-    // PtTraceClosestHit splits every segment at the water plane, including exits.
-    if (uWaterPlane.w > 0.5 && PtWaterDistance(ro + 0.5 * distanceM * rd) < 0.0)
+    // Intersections split the ray at each crossing. Reuse the midpoint's
+    // signed depth for short segments to avoid sampling the waves twice.
+    float midpoint = 0.5 * distanceM;
+    float depth = uWaterPlane.w > 0.5 ? -PtWaterDistance(ro + midpoint * rd) : 0.0;
+    if (depth > 0.0)
     {
         vec3 extinction = PtWaterExtinction();
         transmission = exp(-extinction * distanceM);
         // Limit the midpoint to the visible portion of a long underwater segment.
         float meanFreePath = 3.0 / max(1e-5, dot(extinction, vec3(1.0)));
-        vec3 samplePoint = ro + rd * min(distanceM * 0.5, meanFreePath);
-        float depth = max(0.0, PtWaterHeight(samplePoint.xz) - samplePoint.y);
+        if (midpoint > meanFreePath)
+            depth = max(0.0, -PtWaterDistance(ro + meanFreePath * rd));
         scatter = PtWaterSource(rd, depth, extinction) * (1.0 - transmission);
     }
     else if (reflected && uCameraPosRel.w > 0.5 && HeightFogParams.intensity > 1e-5)

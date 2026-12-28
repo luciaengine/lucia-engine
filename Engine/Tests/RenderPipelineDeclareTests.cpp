@@ -51577,9 +51577,25 @@ TEST(RenderPipelineDeclareTests, GlassHistoryPreservesPrimaryDiffuseLighting)
 // near plane. GI visibility must start at the stored jittered surface.
 TEST(RenderPipelineDeclareTests, WavefrontGiConnectsAtTheStoredPrimaryHit)
 {
-    const std::string raygen = GE::Tests::ReadSssrShaderSource("path_trace_wf_raygen.comp");
+    for (const char* file : {"path_trace.comp", "path_trace_wf_raygen.comp"})
+    {
+        SCOPED_TRACE(file);
+        const auto shader = GE::Tests::ReadSssrShaderSource(file);
+        EXPECT_NE(shader.find("gHitPos = primaryHs.HitPos;"), std::string::npos);
+        EXPECT_NE(shader.find("gDepth = PtPrimaryGuideDepth(primaryHs, centerUv);"), std::string::npos);
+    }
+
+    // Both paths retain the eye distance outside the projected ocean footprint.
+    const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
+    const auto start = core.find("float PtPrimaryGuideDepth(");
+    ASSERT_NE(start, std::string::npos);
+    const auto guide = core.substr(start, core.find("\n}", start) - start);
+    EXPECT_NE(guide.find("offset = hs.HitPos - uCameraPos.xyz;"), std::string::npos);
+    EXPECT_NE(guide.find("depth = length(offset);"), std::string::npos);
+    EXPECT_NE(guide.find("!hs.IsOcean || !PtUsesDirectFFT()"), std::string::npos);
+    EXPECT_NE(guide.find("return depth;"), std::string::npos);
+
     const std::string resolve = GE::Tests::ReadSssrShaderSource("path_trace_wf_resolve.comp");
-    ASSERT_NE(raygen.find("length(primaryHs.HitPos - uCameraPos.xyz)"), std::string::npos);
     ASSERT_FALSE(resolve.empty());
     EXPECT_EQ(resolve.find("ro + rd * gDepth"), std::string::npos);
     EXPECT_NE(resolve.find("hasPrimary = WfNeedsPathState(traceThisPixel, gDepth, spp, checkerboard)"),
@@ -52299,17 +52315,34 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
         EXPECT_GT(depthAt(flatDepth, 44u), 0.0f);
         EXPECT_GT(depthAt(crestDepth, 44u), 1.5f * depthAt(flatDepth, 44u));
 
-        // Only a change to the ocean's optical properties should restart accumulation.
-        // Each call traces two frames with the same camera, lights and surface.
         auto ocean = flat;
         ocean.WaterWaveAmplitude = 0.0f;
         ocean.OceanExtinction = Mathematics::Vector4(0.9f, 0.3f, 0.35f, 1.0f);
         ocean.OceanBody = Mathematics::Vector4(0.05f, 0.07f, 0.37f, 1.0f);
+        ocean.OceanShallow = Mathematics::Vector4(0.42f, 0.75f, 0.69f, 0.0f);
+        ocean.OceanInscatter = Mathematics::Vector4(1.0f, 1.0f, 0.25f, 0.0f);
+
+        // A ray into open water two meters below a sunlit surface receives
+        // downwelling light even when the seabed and the sky are out of view.
+        auto sunlit = ocean;
+        sunlit.WaterY = 8.0f;
+        sunlit.WaterScatter = Mathematics::Vector3(0.0885f, 0.497f, 0.456f);
+        const auto sunlitWavefront = renderScenario(sunlit, {}, false);
+        const auto sunlitSingle = renderScenario(sunlit, {}, false, false);
+        sunlit.OceanInscatter.x = 0.0f;
+        const auto skyOnly = renderScenario(sunlit, {}, false);
+
+        // Changing the optical properties restarts accumulation. Each call
+        // traces two frames with the same camera, lights and surface.
         renderScenario(ocean, {}, false, true, false, 2u);
         renderScenario(ocean, {}, false, true, false, 4u);
         ocean.OceanExtinction.x = 0.12f;
         renderScenario(ocean, {}, false, true, false, 2u);
         ocean.OceanBody.z = 0.08f;
+        renderScenario(ocean, {}, false, true, false, 2u);
+        ocean.OceanShallow.y = 0.20f;
+        renderScenario(ocean, {}, false, true, false, 2u);
+        ocean.OceanInscatter.y = 2.0f;
         renderScenario(ocean, {}, false, true, false, 2u);
 
         // 3. Terrain + Forest extra instance + HeightFog
@@ -52336,6 +52369,15 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceOutdoorTerrainWaterForestAndH
         ASSERT_EQ(waterImg.width, 64u);
         ASSERT_EQ(forestClearImg.width, 64u);
         ASSERT_EQ(forestFogImg.width, 64u);
+
+        ASSERT_EQ(skyOnly.width, 64u);
+        for (const auto* image : {&sunlitWavefront, &sunlitSingle})
+        {
+            ASSERT_EQ(image->width, 64u);
+            const float green = readPixel(*image, 32u, 44u)[1];
+            EXPECT_GT(green, 0.05f);
+            EXPECT_GT(green, readPixel(skyOnly, 32u, 44u)[1]);
+        }
 
         for (const auto* image : {&submerged, &submergedSingle, &belowCrest, &belowCrestSingle})
         {

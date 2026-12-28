@@ -212,7 +212,7 @@ void main()
                         gHitPos = primaryHs.HitPos;
                         gPrevHitPos = primaryHs.PrevHitPos;
                         gNormal = (primaryHs.Surf.ClearCoat > 0.25) ? primaryHs.Surf.CoatN : primaryHs.Surf.N;
-                        gDepth = length(primaryHs.HitPos - uCameraPos.xyz);
+                        gDepth = PtPrimaryGuideDepth(primaryHs, centerUv);
                         gIsGlass = (primaryHs.TransWeight > 0.05);
                         bool noDemod = (primaryHs.EmissivePeak > 0.05 || gIsGlass);
                         bool hasFiber = (primaryHs.Surf.SheenWeight > 0.0 || primaryHs.Surf.FuzzWeight > 0.0);
@@ -225,7 +225,7 @@ void main()
                         // Water in-scattering travels in the specular lobe independently of the hit material.
                         gSpecAlbedo = (noDemod || PtSubmerged()) ? vec3(1.0) : max(mix(baseSpecTint, vec3(1.0), primaryHs.Surf.ClearCoat * 0.85), vec3(0.04));
                         gRoughness = (primaryHs.EmissivePeak > 0.05) ? 0.0 : primaryHs.Surf.Roughness;
-                        gSpecRough = gIsGlass ? 0.0 : ((primaryHs.EmissivePeak > 0.05) ? 0.0 : mix(primaryHs.Surf.Roughness, primaryHs.Surf.CoatRough, clamp(primaryHs.Surf.ClearCoat, 0.0, 1.0)));
+                        gSpecRough = PtSpecularGuideRoughness(primaryHs, gIsGlass);
                         gRecorded = true;
                     }
 
@@ -906,7 +906,8 @@ void main()
             vec4 prevSpecM = PtPreviousMoments(pxIdx, 1u);
             cbHadHistory = true;
 
-            if (traceThisPixel && PtMixedCoverage(pxIdx, gNormal, gDepth, gDiffAlbedo, gSpecAlbedo, prevDiffM.w))
+            if (traceThisPixel && PtMixedCoverage(pxIdx, gNormal, gDepth, gDiffAlbedo, gSpecAlbedo, prevDiffM.w,
+                                               gIsGlass && gSpecRough >= 0.22))
             {
                 PtAccumulateCoverage(frameDiff, gDiffAlbedo, prevDiffA, PtMaterialLobe(ge_ptPrevGuide[pxIdx].Material, 0u).rgb,
                                      outDiffMean, outDiffCount, outDiffM1, outDiffM2, outDiffGrad);

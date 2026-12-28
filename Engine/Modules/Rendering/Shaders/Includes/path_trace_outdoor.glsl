@@ -148,6 +148,28 @@ bool PtUsesDirectFFT()
     return uWaveCounts.y != 0u && uWaveCounts.z == 0u;
 }
 
+// Regular bands end at 2^i / 8 meters. The physical last slice spans the
+// whole tile, even when the wind leaves some of the upper slices empty.
+uint PtOceanFirstBand(uint count, float minWaveSize)
+{
+    uint first = uint(findMSB(uint(min(minWaveSize * 8.0, 65535.0))) + 1);
+    return min(first, count - 1u);
+}
+
+// The inversion and height probes each need a single cutoff. Only the
+// first surviving octave can fall inside its smooth transition.
+vec3 PtOceanBandSum(vec2 p, uint count, float minWaveSize)
+{
+    uint first = PtOceanFirstBand(count, minWaveSize);
+    if (first >= uWaveCounts.y)
+        return vec3(0.0);
+    float weight = OceanDisplacementBandWeight(OceanFFTMaxWavelength(first, count), minWaveSize);
+    vec3 sum = weight > 1e-4 ? weight * OceanSampleFFTBand(p, first) : vec3(0.0);
+    for (uint i = first + 1u; i < uWaveCounts.y; ++i)
+        sum += OceanSampleFFTBand(p, i);
+    return sum;
+}
+
 vec2 PtWaveSource(vec2 p, uint count, float minWaveSize)
 {
     vec2 source = p;
@@ -155,7 +177,7 @@ vec2 PtWaveSource(vec2 p, uint count, float minWaveSize)
     {
         for (int i = 0; i < 2; ++i)
         {
-            vec2 offset = OceanFilteredFFT(source, count, vec2(minWaveSize)).xz * uWaveShape.y;
+            vec2 offset = PtOceanBandSum(source, count, minWaveSize).xz * uWaveShape.y;
             source = p - clamp(offset, vec2(-uWaveShape.z), vec2(uWaveShape.z));
         }
     }
@@ -205,18 +227,30 @@ vec3 PtWaveDisplacement(vec2 p)
     return clamp(d * uWaveShape.y, -limit, limit);
 }
 
+// Use the same surface for primary, reflected and submerged rays. At grazing
+// angles one pixel spans many meters along the water, even on a sharp horizon.
+float PtOceanFootprint(vec2 p)
+{
+    vec2 offset = p - uCameraPos.xz;
+    float range = length(offset);
+    float pixelAngle = 2.0 * abs(uInvProj[1][1]) / max(float(uDims.y), 1.0);
+    float height = abs(uCameraPos.y - uWaterPlane.x);
+    return pixelAngle * range * range / max(max(height, 0.035 * range), 1e-4);
+}
+
 float PtWaterHeight(vec2 p)
 {
     if (uWaveShape.x <= 0.0)
         return uWaterPlane.x;
     if (PtUsesDirectFFT())
     {
-        // Use the finest ring's geometry bands for all rays. Only the physical
-        // last slice covers a full tile, even when the wind leaves it empty.
+        // Only the physical last slice covers a full tile, even in still air.
         uint count = uint(textureSize(uPtDisplacement, 0).z);
-        vec2 waveSize = OceanGeometryWaveSizes(0.0);
+        vec2 waveSize = OceanGeometryWaveSizes(PtOceanFootprint(p));
+        if (OceanFFTMaxWavelength(uWaveCounts.y - 1u, count) <= waveSize.y)
+            return uWaterPlane.x;
         vec2 source = PtWaveSource(p, count, waveSize.x);
-        float height = OceanFilteredFFT(source, count, waveSize.yy).y * uWaveShape.y;
+        float height = PtOceanBandSum(source, count, waveSize.y).y * uWaveShape.y;
         return uWaterPlane.x + clamp(height, -uWaveShape.x, uWaveShape.x);
     }
     // Invert the horizontal displacement before reading the crest height.
@@ -231,14 +265,15 @@ float PtWaterHeight(vec2 p)
 vec3 PtDirectFFTNormal(vec2 p, vec3 rd, float distanceM)
 {
     uint count = uint(textureSize(uPtDisplacement, 0).z);
-    vec2 source = PtWaveSource(p, count, OceanGeometryWaveSizes(0.0).x);
+    float projected = PtOceanFootprint(p);
+    vec2 source = PtWaveSource(p, count, OceanGeometryWaveSizes(projected).x);
     float pixelAngle = 2.0 / max(float(uDims.y), 1.0);
     float footprint = max(distanceM, 1.0) * pixelAngle / max(abs(rd.y), 0.08);
-    float minWaveSize = max(0.20, footprint * 4.5);
+    float minWaveSize = max(0.20, max(projected, footprint) * 4.5);
     float h = clamp(minWaveSize * 0.5, 0.14, 32.0);
     vec2 dx = vec2(h, 0.0);
     vec4 taps = vec4(0.0);
-    for (uint i = 0u; i < uWaveCounts.y; ++i)
+    for (uint i = PtOceanFirstBand(count, minWaveSize); i < uWaveCounts.y; ++i)
     {
         float band = OceanDisplacementBandWeight(OceanFFTMaxWavelength(i, count), minWaveSize);
         if (band <= 1e-4)
@@ -263,6 +298,28 @@ float PtWaterDistance(vec3 p)
 bool PtLeavesHitInWater(bool frontFace, vec3 orientedNormal, vec3 outgoing)
 {
     return frontFace == (dot(outgoing, orientedNormal) < 0.0);
+}
+
+// Skip probes in clear air or water. Invert the original spacing so near a
+// crossing the ray still visits the same probes, including the final endpoint.
+int PtOceanMarchStep(int stepIndex, int steps, float traveled, float span, float clearance, float stride)
+{
+    if (stride == 0.0)
+        return stepIndex + 1;
+    float reach = traveled + abs(clearance) * stride;
+    float fraction = min(reach / span, 1.0);
+    if (span > 12.0)
+        fraction = pow(fraction, 1.0 / 3.0);
+    return clamp(int(ceil(fraction * float(steps))), stepIndex + 1, steps);
+}
+
+// Near a tangent a crest can cross the ray more than once. Bisect wide
+// or shallow brackets and any that pin one endpoint after six trials.
+float PtOceanRefineStep(float lo, float hi, float dLo, float dHi, int iteration)
+{
+    if (iteration < 6 && hi - lo <= 0.5 && abs(dLo - dHi) > 0.02 * (hi - lo))
+        return lo + (hi - lo) * (dLo / (dLo - dHi));
+    return 0.5 * (lo + hi);
 }
 
 bool PtIntersectOceanWater(vec3 ro, vec3 rd, float tMin, float tMax,
@@ -316,14 +373,24 @@ bool PtIntersectOceanWater(vec3 ro, vec3 rd, float tMin, float tMax,
     float lo = start;
     float hi = start;
     float prev = PtWaterDistance(ro + rd * lo);
+    float next = 0.0;
     float span = end - start;
-    int steps = int(clamp(ceil(span * length(rd.xz) * 4.0), 1.0, 48.0));
+    float horizontalSpeed = length(rd.xz);
+    int steps = int(clamp(ceil(span * horizontalSpeed * 4.0), 1.0, 48.0));
+    // Allow two meters of rise per horizontal meter in the filtered FFT.
+    // Analytic waves and local overrides can be much steeper.
+    float slope = 2.0 * max(1.0, uWaveShape.y);
+    bool directFFT = PtUsesDirectFFT();
+    float stride = directFFT ? 1.0 / (abs(rd.y) + slope * horizontalSpeed) : 0.0;
     bool bracketed = false;
-    for (int i = 1; i <= steps; ++i)
+    int i = 0;
+    while (i < steps)
     {
+        // A rounded slab entry may only have a distance to the mean plane.
+        i = PtOceanMarchStep(i, steps, lo - start, span, prev, i == 0 && start > tMin ? 0.0 : stride);
         float f = float(i) / float(steps);
         hi = start + span * (span > 12.0 ? f * f * f : f);
-        float next = PtWaterDistance(ro + rd * hi);
+        next = PtWaterDistance(ro + rd * hi);
         if (prev == 0.0 || next == 0.0 || (prev < 0.0) != (next < 0.0))
         {
             if (prev == 0.0)
@@ -343,17 +410,29 @@ bool PtIntersectOceanWater(vec3 ro, vec3 rd, float tMin, float tMax,
     // the wave samples for refinement and the normal.
     for (int j = 0; j < 20 && hi - lo > 0.0002; ++j)
     {
-        float mid = 0.5 * (lo + hi);
-        if ((PtWaterDistance(ro + rd * mid) < 0.0) == (prev < 0.0))
+        float mid = directFFT ? PtOceanRefineStep(lo, hi, prev, next, j) : 0.5 * (lo + hi);
+        float gap = PtWaterDistance(ro + rd * mid);
+        if (directFFT && abs(gap) <= 5e-5)
+        {
+            lo = hi = mid;
+            break;
+        }
+        if ((gap < 0.0) == (prev < 0.0))
+        {
             lo = mid;
+            prev = gap;
+        }
         else
+        {
             hi = mid;
+            next = gap;
+        }
     }
     outT = (lo + hi) * 0.5;
     if (outT <= tMin || outT >= tMax)
         return false;
     vec2 p = ro.xz + rd.xz * outT;
-    if (PtUsesDirectFFT())
+    if (directFFT)
     {
         outN = PtDirectFFTNormal(p, rd, outT);
         // A short ripple can tilt past a grazing ray. Keep the shading normal
