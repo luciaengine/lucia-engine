@@ -42,7 +42,8 @@ if(NOT EMSCRIPTEN AND (BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE)))
             Tests/FluidPhysicsTests.cpp
             Tests/MlsMpmSolverTests.cpp
             Native/FluidPhysicsSceneSchema.cpp
-            Native/FluidPhysicsSystem.cpp)
+            Native/FluidPhysicsSystem.cpp
+            Native/MlsMpmSimulationSystem.cpp)
         set_target_properties(FluidPhysicsTests PROPERTIES
             UNITY_BUILD OFF
             FOLDER "Tests/Packages")

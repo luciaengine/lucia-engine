@@ -1,3 +1,4 @@
+#include "Ocean/OceanBuoyancyCouplingSystem.h"
 #include "Ocean/OceanBuoyancyHook.h"
 
 #include "Mathematics/Angle.h"
@@ -232,6 +233,76 @@ TEST(OceanBuoyancyHookTests, CurrentVelocityAppliesHorizontalDragForce)
     const OceanBuoyancyStepResult flowResult = hook.Step(stationary, kFixedDt, sampleFlow);
     EXPECT_GT(flowResult.NetForce.x, 0.0f);
     EXPECT_NEAR(flowResult.NetForce.z, 0.0f, 1.0e-4f);
+}
+
+TEST(OceanBuoyancyHookTests, BuoyancyCouplingSystemForwardsSplashesToSprayAndCallback)
+{
+    OceanBuoyancyCouplingConfig config{};
+    config.SpraySettings.SteepnessThreshold = 0.4f;
+    config.SpraySettings.MinWindSpeedMetersPerSecond = 2.0f;
+    config.SpraySettings.SpawnProbability = 1.0f;
+    config.SpraySettings.CardsPerCrest = 2u;
+    config.SpraySettings.MaxInstances = 64u;
+    config.SpraySettings.LifetimeSeconds = 1.0f;
+    config.SpraySettings.LifetimeJitter = 0.0f;
+    config.AllowCalmWaterSplashSpray = true;
+    config.EnableSprayEmission = true;
+
+    OceanBuoyancyCouplingSystem system(config);
+    system.SetWaterSampler(SampleFlatWater);
+
+    uint32 callbackCount = 0u;
+    uint64 callbackBodyId = 0u;
+    system.SetSplashCallback([&](uint64 bodyId, const OceanSplashEvent& /*splashEvent*/) {
+        ++callbackCount;
+        callbackBodyId = bodyId;
+    });
+
+    const Mathematics::Vector3 halfExtents(1.0f, 0.5f, 1.0f);
+    OceanBuoyancyHullDesc hull{};
+    hull.MassKilograms = 400.0f;
+    hull.DisplacedVolumeCubicMeters = 4.0f;
+    hull.SplashSpeedThreshold = 2.0f;
+    hull.SplashCooldownSeconds = 0.3f;
+    hull.MaxSplashImpulse = 1000.0f;
+
+    constexpr uint64 kBodyId = 101u;
+    EXPECT_TRUE(system.RegisterBody(kBodyId, hull, OceanBuoyancyHook::MakeBoxCornerProbes(halfExtents)));
+    EXPECT_TRUE(system.HasBody(kBodyId));
+    EXPECT_EQ(system.GetBodyCount(), 1u);
+
+    OceanBuoyancyBodyState aboveWater{};
+    aboveWater.Position = Mathematics::WorldPosition{0.0, kWaterHeightMeters + 2.0, 0.0};
+    aboveWater.LinearVelocity = Mathematics::Vector3(0.0f, -6.0f, 0.0f);
+    ASSERT_TRUE(system.SetBodyState(kBodyId, aboveWater));
+
+    const OceanBuoyancyCouplingTickResult dryTick = system.Step(kFixedDt, Mathematics::Vector2(1.0f, 0.0f), 0.0f);
+    ASSERT_EQ(dryTick.BodyResults.size(), 1u);
+    EXPECT_EQ(dryTick.SplashEventsEmitted, 0u);
+    EXPECT_EQ(dryTick.SprayCardsEmitted, 0u);
+    EXPECT_EQ(callbackCount, 0u);
+
+    OceanBuoyancyBodyState entering = aboveWater;
+    entering.Position = Mathematics::WorldPosition{0.0, kWaterHeightMeters + 0.4, 0.0};
+    ASSERT_TRUE(system.SetBodyState(kBodyId, entering));
+
+    const OceanBuoyancyCouplingTickResult splashTick = system.Step(kFixedDt, Mathematics::Vector2(1.0f, 0.0f), 0.0f);
+    EXPECT_EQ(splashTick.SplashEventsEmitted, 4u);
+    EXPECT_EQ(splashTick.SprayCardsEmitted, 8u);
+    EXPECT_EQ(callbackCount, 4u);
+    EXPECT_EQ(callbackBodyId, kBodyId);
+    EXPECT_EQ(system.GetSprayEmitter().GetInstanceCount(), 8u);
+
+    // Advance spray particles; after exceeding lifetime, spray expires cleanly.
+    const OceanBuoyancyCouplingTickResult settledTick = system.Step(0.5f, Mathematics::Vector2(1.0f, 0.0f), 0.0f);
+    EXPECT_EQ(settledTick.SplashEventsEmitted, 0u);
+    EXPECT_EQ(system.GetSprayEmitter().GetInstanceCount(), 8u);
+
+    (void)system.Step(0.6f, Mathematics::Vector2(1.0f, 0.0f), 0.0f);
+    EXPECT_EQ(system.GetSprayEmitter().GetInstanceCount(), 0u);
+
+    EXPECT_TRUE(system.UnregisterBody(kBodyId));
+    EXPECT_EQ(system.GetBodyCount(), 0u);
 }
 
 } // namespace

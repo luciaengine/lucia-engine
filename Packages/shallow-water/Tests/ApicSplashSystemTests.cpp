@@ -1,3 +1,4 @@
+#include "ApicSplashCouplingSystem.h"
 #include "ApicSplashSystem.h"
 #include "Ocean/ShallowWaterSimulation.h"
 
@@ -274,6 +275,73 @@ TEST(ApicSplashSystemTests, SplashDropletsCoupleIntoShallowWaterAndDepositOnEmer
     }
     EXPECT_GT(reentryTest.ComputeDiagnostics().TotalReenteredVolume, 0.0f);
     EXPECT_GT(calmPond.PeakFoam(), 0.0f);
+}
+
+TEST(ApicSplashSystemTests, CouplingSystemAccumulatesFixedStepsTriggersImpactsOnceAndReenters)
+{
+    Ocean::ShallowWaterSimDesc simDesc{};
+    simDesc.Shape = Components::ShallowWaterShape::Rectangle;
+    simDesc.HalfExtents = Mathematics::Vector2{2.0f, 2.0f};
+    simDesc.Resolution = 65u;
+    simDesc.SwellAmplitude = 0.0f;
+
+    Ocean::ShallowWaterSimulation pond;
+    ASSERT_TRUE(pond.Configure(simDesc));
+
+    ApicSplashCouplingConfig config{};
+    config.SplashParams.WetnessWidth = 32;
+    config.SplashParams.WetnessHeight = 32;
+    config.SplashParams.WetnessCellSize = 0.25f;
+    config.SplashParams.WetnessOriginXZ = Mathematics::Vector2{-4.0f, -4.0f};
+    config.SplashParams.WaterLevelY = 0.0f;
+    config.SplashParams.DefaultCrownDropletCount = 12u;
+    config.SplashParams.WetnessEvaporationRate = 0.1f;
+    config.FixedTimeStep = Ocean::ShallowWaterSimulation::kTickSeconds;
+    config.MaxFrameDelta = 0.05f;
+    config.MaxSubstepsPerTick = 4u;
+    config.AutoTriggerShallowWaterImpacts = true;
+    config.StepShallowWater = true;
+
+    ApicSplashCouplingSystem coupling(config);
+    coupling.BindShallowWater(&pond, Mathematics::Vector3{1.0f, 0.0f, -0.5f});
+
+    // External shallow-water impact should trigger a splash crown exactly once.
+    (void)pond.Impact(0.25f, -0.25f, 1.4f, 0.2f, 0.0f);
+
+    const ApicSplashCouplingTickResult subTick = coupling.Tick(config.FixedTimeStep * 0.4f);
+    EXPECT_EQ(subTick.Substeps, 0u);
+    EXPECT_EQ(subTick.ImpactsTriggered, 0u);
+    EXPECT_GT(coupling.GetAccumulator(), 0.0f);
+
+    const ApicSplashCouplingTickResult firstTick = coupling.Tick(config.FixedTimeStep * 0.8f);
+    EXPECT_EQ(firstTick.Substeps, 1u);
+    EXPECT_EQ(firstTick.ImpactsTriggered, 1u);
+    EXPECT_EQ(firstTick.DropletsEmitted, 12u);
+    EXPECT_GT(firstTick.Diagnostics.ActiveDropletCount, 0u);
+
+    // Subsequent ticks do not re-trigger the already tracked impact ID.
+    const ApicSplashCouplingTickResult secondTick = coupling.Tick(config.FixedTimeStep);
+    EXPECT_EQ(secondTick.Substeps, 1u);
+    EXPECT_EQ(secondTick.ImpactsTriggered, 0u);
+
+    // Direct coupled trigger injects into ShallowWater without double-spawning droplets on next tick.
+    SplashImpactDesc directImpact{};
+    directImpact.Position = Mathematics::Vector3{1.0f, 0.0f, -0.5f};
+    directImpact.Velocity = Mathematics::Vector3{0.0f, -3.5f, 0.0f};
+    directImpact.Mass = 1.5f;
+    directImpact.Radius = 0.2f;
+    const SplashImpactSummary directSummary = coupling.TriggerImpact(directImpact, true);
+    EXPECT_EQ(directSummary.DropletsEmitted, 12u);
+
+    const ApicSplashCouplingTickResult afterDirect = coupling.Tick(config.FixedTimeStep);
+    EXPECT_EQ(afterDirect.ImpactsTriggered, 0u);
+
+    for (int step = 0; step < 60; ++step)
+        (void)coupling.Tick(config.FixedTimeStep);
+
+    const SplashDiagnostics finalDiag = coupling.GetSplashSystem().ComputeDiagnostics();
+    EXPECT_GT(finalDiag.TotalReenteredVolume, 0.0f);
+    EXPECT_GT(pond.PeakFoam(), 0.0f);
 }
 
 } // namespace
