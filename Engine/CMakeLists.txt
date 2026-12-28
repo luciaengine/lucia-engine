@@ -65,6 +65,7 @@ set(ENGINE_SOURCES
     Source/Assets/MeshLODGenerator.cpp
     Source/Assets/ClusterLOD/MeshClusterLODGenerator.cpp
     Source/Assets/ClusterLOD/MeshClusterLODThinning.cpp
+    Source/Assets/ClusterLOD/MeshClusterLODFoliage.cpp
     Source/Assets/ClusterLOD/MeshClusterLODAsset.cpp
     Source/Assets/ClusterLOD/MeshletCompression.cpp
     Source/Assets/MeshLODGeometry.cpp

@@ -94,12 +94,20 @@ layout(set = 0, binding = 8, std430) readonly buffer MaterialsBlock
     ClusterLODVisMaterialGPU materials[];
 };
 
+layout(set = 0, binding = 9, std430) readonly buffer VoxelBricksBlock
+{
+    ClusterLODVoxelBrickGPU voxelBricks[];
+};
+
+const uint kVsmSwPcFlagBindless = 0x80000000u;
+const uint kVsmSwPcMaterialCountMask = 0x7FFFFFFFu;
+
 layout(push_constant) uniform VsmSwRasterPC
 {
     uint pageTexels;
     uint maxWorkItems;
-    uint materialCount;
-    uint useBindless;
+    uint materialCountAndFlags;
+    uint voxelBrickCount;
 } pc;
 
 shared vec4 sTexel[GE_CLOD_MAX_CLUSTER_VERTICES]; // xyz = (px, py, ndcZ), w = clipW
@@ -137,6 +145,84 @@ void main()
     vec2 viewport = vec2(float(pageTexels), float(pageTexels));
     uint pageArea = pageTexels * pageTexels;
     uint scratchBase = work.pageSlot * pageArea;
+    bool depthClamp = pageView.tileAndFlags.z != 0u;
+
+    // Workgroup-uniform 4x4x4 sparse aggregate voxel brick fast path (zero vertex/triangle/alpha fetches).
+    if ((floatBitsToUint(cluster.lodErrorAndFlags.w) & GE_CLOD_CLUSTER_FLAG_VOXEL_BRICK) != 0u &&
+        work.clusterIndex < pc.voxelBrickCount)
+    {
+        uint lane = gl_LocalInvocationIndex;
+        ClusterLODVoxelBrickGPU brick = voxelBricks[work.clusterIndex];
+        if ((brick.flagsAndAlpha & GE_CLOD_VOXEL_FLAG_VALID) == 0u)
+            return;
+        bool occupied = (lane < 32u)
+                            ? ((brick.occupancyLo & (1u << lane)) != 0u)
+                            : ((brick.occupancyHi & (1u << (lane - 32u))) != 0u);
+        if (!occupied)
+            return;
+        uint vx = lane & 3u;
+        uint vy = (lane >> 2u) & 3u;
+        uint vz = (lane >> 4u) & 3u;
+        vec2 syz = unpackHalf2x16(brick.voxelSizeYZPacked);
+        vec3 voxelSize = vec3(brick.aabbMinAndVoxelSizeX.w, syz.x, syz.y);
+        vec3 cellMin = brick.aabbMinAndVoxelSizeX.xyz + vec3(float(vx), float(vy), float(vz)) * voxelSize;
+        vec3 cellCenter = cellMin + 0.5 * voxelSize;
+        vec4 worldPos = inst.modelMatrix * vec4(cellCenter, 1.0);
+        vec4 clip = pageView.viewProjRel * vec4(worldPos.xyz, 1.0);
+        if (clip.w <= 1.0e-5)
+            return;
+        vec3 ndc = clip.xyz / clip.w;
+        float rawZ = ndc.z + pageView.depthBias.x;
+        if (!depthClamp && (rawZ < 0.0 || rawZ > 1.0))
+            return;
+        vec2 centerPx = GE_ClusterNdcToPixel(ndc.xy, viewport);
+        vec4 clipMin = pageView.viewProjRel * vec4((inst.modelMatrix * vec4(cellMin, 1.0)).xyz, 1.0);
+        vec4 clipMax = pageView.viewProjRel * vec4((inst.modelMatrix * vec4(cellMin + voxelSize, 1.0)).xyz, 1.0);
+        int radius = 0;
+        if (clipMin.w > 1.0e-5 && clipMax.w > 1.0e-5)
+        {
+            vec2 p0 = GE_ClusterNdcToPixel(clipMin.xy / clipMin.w, viewport);
+            vec2 p1 = GE_ClusterNdcToPixel(clipMax.xy / clipMax.w, viewport);
+            radius = clamp(int(ceil(0.5 * max(abs(p1.x - p0.x), abs(p1.y - p0.y)))), 0, 3);
+        }
+        int cx = int(floor(centerPx.x));
+        int cy = int(floor(centerPx.y));
+        int x0 = max(cx - radius, 0);
+        int y0 = max(cy - radius, 0);
+        int x1 = min(cx + radius, int(pageTexels) - 1);
+        int y1 = min(cy + radius, int(pageTexels) - 1);
+        uint depthWord = floatBitsToUint(clamp(rawZ, 0.0, 1.0));
+        if (depthWord == 0u)
+            return;
+        for (int y = y0; y <= y1; ++y)
+        {
+            for (int x = x0; x <= x1; ++x)
+            {
+                uint px = scratchBase + uint(y) * pageTexels + uint(x);
+                atomicMax(depthBits[px], depthWord);
+            }
+        }
+        return;
+    }
+
+    bool alphaMasked = (work.flags & kVsmSwWorkItemFlagAlphaMasked) != 0u;
+    uint matCount = max(pc.materialCountAndFlags & kVsmSwPcMaterialCountMask, 1u);
+    bool useBindless = (pc.materialCountAndFlags & kVsmSwPcFlagBindless) != 0u;
+    uint matIdx = min(work.flags >> 16u, matCount - 1u);
+    float matBaseAlpha = 1.0;
+    float matAlphaCutoff = 0.5;
+    vec4 matUvScaleOffset = vec4(1.0, 1.0, 0.0, 0.0);
+    uint matTexIdx = 0xFFFFFFFFu;
+    uint matSamplerIdx = 0u;
+    if (alphaMasked)
+    {
+        ClusterLODVisMaterialGPU mat = materials[matIdx];
+        matBaseAlpha = mat.baseColorAndAlpha.a;
+        matAlphaCutoff = mat.metallicAoAndFlags.z;
+        matUvScaleOffset = mat.uvScaleOffset;
+        matTexIdx = mat.textureIndices.x;
+        matSamplerIdx = mat.textureIndices.w & 0xFFu;
+    }
 
     uint vertOffset = cluster.geomRange.x;
     uint vertCount = min(cluster.geomRange.y, GE_CLOD_MAX_CLUSTER_VERTICES);
@@ -144,7 +230,8 @@ void main()
     {
         ClusterLODVertexGPU vert = vertices[vertOffset + v];
         vec3 posObj = vert.posU.xyz;
-        sUv[v] = vec2(vert.posU.w, vert.normalV.w);
+        if (alphaMasked)
+            sUv[v] = vec2(vert.posU.w, vert.normalV.w);
         vec4 worldPos = inst.modelMatrix * vec4(posObj, 1.0);
         vec4 clip = pageView.viewProjRel * vec4(worldPos.xyz, 1.0);
         if (clip.w <= 1.0e-5)
@@ -161,10 +248,6 @@ void main()
 
     uint triCount = min(cluster.geomRange.w, GE_CLOD_MAX_CLUSTER_TRIANGLES);
     bool twoSided = (inst.boundsScaleFlags.y > 0.5) || ((work.flags & kVsmSwWorkItemFlagTwoSided) != 0u);
-    bool alphaMasked = (work.flags & kVsmSwWorkItemFlagAlphaMasked) != 0u;
-    uint matCount = max(pc.materialCount, 1u);
-    uint matIdx = min(work.flags >> 16u, matCount - 1u);
-    bool depthClamp = pageView.tileAndFlags.z != 0u;
     float maxSpanTexels = pageView.depthBias.z > 0.0 ? min(pageView.depthBias.z, GE_CLOD_MAX_EXTENT_PX) : 64.0;
 
     for (uint tri = gl_LocalInvocationIndex; tri < triCount; tri += 64u)
@@ -179,9 +262,9 @@ void main()
         vec4 v0 = sTexel[i0];
         vec4 v1 = sTexel[i1];
         vec4 v2 = sTexel[i2];
-        vec2 uv0 = sUv[i0];
-        vec2 uv1 = sUv[i1];
-        vec2 uv2 = sUv[i2];
+        vec2 uv0 = alphaMasked ? sUv[i0] : vec2(0.0);
+        vec2 uv1 = alphaMasked ? sUv[i1] : vec2(0.0);
+        vec2 uv2 = alphaMasked ? sUv[i2] : vec2(0.0);
         if (min(v0.w, min(v1.w, v2.w)) <= 0.0)
             continue;
 
@@ -201,9 +284,12 @@ void main()
             vec4 tmp = v1;
             v1 = v2;
             v2 = tmp;
-            vec2 tmpUv = uv1;
-            uv1 = uv2;
-            uv2 = tmpUv;
+            if (alphaMasked)
+            {
+                vec2 tmpUv = uv1;
+                uv1 = uv2;
+                uv2 = tmpUv;
+            }
             area2 = -area2;
         }
 
@@ -245,6 +331,45 @@ void main()
         float dzdy = (dx1 * dz2 - dx2 * dz1) * invArea2;
         float slopeBias = pageView.depthBias.x + pageView.depthBias.y * (abs(dzdx) + abs(dzdy));
 
+        // 1x1 single-texel fast path for high-density distant/character triangles.
+        if (x0 == x1 && y0 == y1)
+        {
+            ivec2 p = ivec2(128, 128);
+            int w0 = EdgeFixed(b, c, p);
+            int w1 = EdgeFixed(c, a, p);
+            int w2 = EdgeFixed(a, b, p);
+            if ((w0 + bias0) >= 0 && (w1 + bias1) >= 0 && (w2 + bias2) >= 0)
+            {
+                float bw0 = float(w0) * invAreaFixed;
+                float bw1 = float(w1) * invAreaFixed;
+                float bw2 = float(w2) * invAreaFixed;
+                float rawZ = v0.z * bw0 + v1.z * bw1 + v2.z * bw2 + slopeBias;
+                if (!depthClamp && (rawZ < 0.0 || rawZ > 1.0))
+                    continue;
+                uint depthWord = floatBitsToUint(clamp(rawZ, 0.0, 1.0));
+                if (depthWord == 0u)
+                    continue;
+                uint px = scratchBase + uint(y0) * pageTexels + uint(x0);
+                if (depthWord <= depthBits[px])
+                    continue;
+                if (alphaMasked)
+                {
+                    float alpha = matBaseAlpha;
+#ifdef GE_VSM_SW_BINDLESS
+                    if (useBindless && matTexIdx != 0xFFFFFFFFu)
+                    {
+                        vec2 uv = (uv0 * bw0 + uv1 * bw1 + uv2 * bw2) * matUvScaleOffset.xy + matUvScaleOffset.zw;
+                        alpha *= textureLod(GE_BTEX(matTexIdx, matSamplerIdx), uv, 0.0).a;
+                    }
+#endif
+                    if (alpha < matAlphaCutoff)
+                        continue;
+                }
+                atomicMax(depthBits[px], depthWord);
+            }
+            continue;
+        }
+
         for (int y = y0; y <= y1; ++y)
         {
             for (int x = x0; x <= x1; ++x)
@@ -259,32 +384,30 @@ void main()
                     float bw0 = float(w0) * invAreaFixed;
                     float bw1 = float(w1) * invAreaFixed;
                     float bw2 = float(w2) * invAreaFixed;
-                    if (alphaMasked)
-                    {
-                        ClusterLODVisMaterialGPU mat = materials[matIdx];
-                        float alpha = mat.baseColorAndAlpha.a;
-#ifdef GE_VSM_SW_BINDLESS
-                        if (pc.useBindless != 0u && mat.textureIndices.x != 0xFFFFFFFFu)
-                        {
-                            vec2 uv = uv0 * bw0 + uv1 * bw1 + uv2 * bw2;
-                            uv = uv * mat.uvScaleOffset.xy + mat.uvScaleOffset.zw;
-                            uint samplerIdx = mat.textureIndices.w & 0xFFu;
-                            alpha *= textureLod(GE_BTEX(mat.textureIndices.x, samplerIdx), uv, 0.0).a;
-                        }
-#endif
-                        if (alpha < mat.metallicAoAndFlags.z)
-                            continue;
-                    }
                     float rawZ = v0.z * bw0 + v1.z * bw1 + v2.z * bw2 + slopeBias;
                     if (!depthClamp && (rawZ < 0.0 || rawZ > 1.0))
                         continue;
-                    float z = clamp(rawZ, 0.0, 1.0);
-                    uint depthWord = floatBitsToUint(z);
-                    if (depthWord != 0u)
+                    uint depthWord = floatBitsToUint(clamp(rawZ, 0.0, 1.0));
+                    if (depthWord == 0u)
+                        continue;
+                    uint px = scratchBase + uint(y) * pageTexels + uint(x);
+                    // Depth-early reject skips bindless alpha texture fetches for occluded leaves.
+                    if (depthWord <= depthBits[px])
+                        continue;
+                    if (alphaMasked)
                     {
-                        uint px = scratchBase + uint(y) * pageTexels + uint(x);
-                        atomicMax(depthBits[px], depthWord);
+                        float alpha = matBaseAlpha;
+#ifdef GE_VSM_SW_BINDLESS
+                        if (useBindless && matTexIdx != 0xFFFFFFFFu)
+                        {
+                            vec2 uv = (uv0 * bw0 + uv1 * bw1 + uv2 * bw2) * matUvScaleOffset.xy + matUvScaleOffset.zw;
+                            alpha *= textureLod(GE_BTEX(matTexIdx, matSamplerIdx), uv, 0.0).a;
+                        }
+#endif
+                        if (alpha < matAlphaCutoff)
+                            continue;
                     }
+                    atomicMax(depthBits[px], depthWord);
                 }
             }
         }

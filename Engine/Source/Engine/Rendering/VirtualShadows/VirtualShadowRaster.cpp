@@ -1095,6 +1095,8 @@ bool VirtualShadowRenderFeature::DeclareSoftwareRasterPages(RenderGraph::RGFrame
             builder.Read(inputs.dispatchState, RenderGraph::RGBufferRead::Storage);
             if (inputs.materials.IsValid())
                 builder.Read(inputs.materials, RenderGraph::RGBufferRead::Storage);
+            if (inputs.voxelBricks.IsValid())
+                builder.Read(inputs.voxelBricks, RenderGraph::RGBufferRead::Storage);
             builder.Write(inputs.depthScratch, RenderGraph::RGBufferWrite::Storage);
         },
         [rasterizer, inputs, pageTexels](RenderGraph::RGContext& recording)
@@ -1113,6 +1115,11 @@ bool VirtualShadowRenderFeature::DeclareSoftwareRasterPages(RenderGraph::RGFrame
             if (inputs.materials.IsValid())
                 bindings.materials = {recording.GetBuffer(inputs.materials), 0u, 0u};
             bindings.materialCount = std::max(1u, inputs.materialCount);
+            if (inputs.voxelBricks.IsValid())
+            {
+                bindings.voxelBricks = {recording.GetBuffer(inputs.voxelBricks), 0u, 0u};
+                bindings.voxelBrickCount = inputs.voxelBrickCount;
+            }
             bindings.bindlessSet = inputs.bindlessSet;
             rasterizer->RecordRasterize(*recording.Cmd, bindings, inputs.workItemCount, pageTexels);
         });

@@ -14,6 +14,7 @@
 #include "FileSystem/SharedFileRead.h"
 #include "HeldPipelineBuilds.h"
 #include "TestTempDir.h"
+#include "Mathematics/HalfFloat.h"
 #include "Mathematics/MatrixOps.h"
 #include "Mathematics/Octahedral.h"
 #include "Rendering/Core/CommandList.h"
@@ -1831,6 +1832,150 @@ TEST_F(ClusterLODSoftwareRasterTest, TranslucentClusterLODBlendsOverOpaqueWithou
     EXPECT_GT(blended[2], 0.3f) << "opaque blue background should show through";
     EXPECT_NEAR(occluded[0], 0.0f, 0.05f) << "translucent behind opaque must be discarded by uOpaqueDepth";
     EXPECT_GT(occluded[2], 0.8f);
+}
+
+TEST(ClusterLODFoliageTests, AlphaCutoutTrimsTransparentBorderAndBuildsSparseVoxelBrick)
+{
+    constexpr uint32 kTex = 16u;
+    std::vector<uint8> rgba(kTex * kTex * 4u, 0u);
+    for (uint32 y = 4u; y <= 11u; ++y)
+    {
+        for (uint32 x = 4u; x <= 11u; ++x)
+        {
+            const size_t base = (static_cast<size_t>(y) * kTex + x) * 4u;
+            rgba[base + 0u] = 40u;
+            rgba[base + 1u] = 180u;
+            rgba[base + 2u] = 50u;
+            rgba[base + 3u] = 255u;
+        }
+    }
+
+    const AlphaCutoutRect rect = ComputeTightAlphaRect(rgba, kTex, kTex, 0.5f, 1u);
+    ASSERT_TRUE(rect.FoundOpaque);
+    EXPECT_NEAR(rect.UMin, 3.0f / 16.0f, 1.0e-5f);
+    EXPECT_NEAR(rect.VMin, 3.0f / 16.0f, 1.0e-5f);
+    EXPECT_NEAR(rect.UMax, 13.0f / 16.0f, 1.0e-5f);
+    EXPECT_NEAR(rect.VMax, 13.0f / 16.0f, 1.0e-5f);
+    EXPECT_GT(rect.AreaSavedRatio, 0.5f);
+
+    std::vector<Vertex> quad(4u);
+    quad[0].Position[0] = -1.0f; quad[0].Position[1] = -1.0f; quad[0].TexCoords[0] = 0.0f; quad[0].TexCoords[1] = 0.0f;
+    quad[1].Position[0] =  1.0f; quad[1].Position[1] = -1.0f; quad[1].TexCoords[0] = 1.0f; quad[1].TexCoords[1] = 0.0f;
+    quad[2].Position[0] = -1.0f; quad[2].Position[1] =  1.0f; quad[2].TexCoords[0] = 0.0f; quad[2].TexCoords[1] = 1.0f;
+    quad[3].Position[0] =  1.0f; quad[3].Position[1] =  1.0f; quad[3].TexCoords[0] = 1.0f; quad[3].TexCoords[1] = 1.0f;
+    const std::vector<uint32> indices{0u, 1u, 2u, 2u, 1u, 3u};
+
+    const ClusterLODVoxelBrickGPU brick = BuildClusterLODVoxelBrick(
+        quad, indices,
+        Mathematics::Vector3(-1.0f, -1.0f, -0.5f),
+        Mathematics::Vector3(1.0f, 1.0f, 0.5f),
+        rgba, kTex, kTex, 0.5f, 7u);
+    EXPECT_NE(brick.FlagsAndAlpha & kClusterLODVoxelFlagValid, 0u);
+    EXPECT_EQ((brick.FlagsAndAlpha >> 8u) & 0xFFFFu, 7u);
+    const uint32 occupied = CountOccupiedVoxels(brick);
+    EXPECT_GT(occupied, 0u);
+    EXPECT_LT(occupied, 64u); // Transparent border leaves corner voxels empty.
+    EXPECT_EQ(brick.OccupancyLo & 1u, 0u); // Corner voxel (0,0,0) is transparent.
+
+    ASSERT_TRUE(TrimAlphaCutoutQuadPositionsAndUvs(quad, rect));
+    EXPECT_NEAR(quad[0].Position[0], -1.0f + 2.0f * rect.UMin, 1.0e-5f);
+    EXPECT_NEAR(quad[3].Position[0], -1.0f + 2.0f * rect.UMax, 1.0e-5f);
+    EXPECT_NEAR(quad[0].TexCoords[0], rect.UMin, 1.0e-5f);
+    EXPECT_NEAR(quad[3].TexCoords[1], rect.VMax, 1.0e-5f);
+}
+
+TEST_F(ClusterLODSoftwareRasterTest, VoxelBrickClusterRendersAndStampsVisibilityWithoutTriangles)
+{
+    constexpr uint32 kW = 64u;
+    constexpr uint32 kH = 64u;
+
+    const Mathematics::Matrix4x4 vp = Mathematics::Matrix4x4::Identity();
+    ClusterLODCullViewGPU view{};
+    std::memcpy(view.viewProj, vp.Data(), sizeof(view.viewProj));
+    view.viewportAndError[0] = static_cast<float>(kW);
+    view.viewportAndError[1] = static_cast<float>(kH);
+
+    ClusterLODInstanceGPU inst{};
+    ClusterLODClusterGPU cluster{};
+    const uint32 clusFlags = kClusterLODFlagVoxelBrick;
+    std::memcpy(&cluster.lodErrorAndFlags[3], &clusFlags, sizeof(clusFlags));
+
+    // Occupy voxel (vx=2, vy=2, vz=2 -> bit 42), centered inside NDC [-0.5, 0.5]^2 at depth 0.5625.
+    ClusterLODVoxelBrickGPU brick{};
+    brick.AabbMinAndVoxelSizeX = Mathematics::Vector4(-0.5f, -0.5f, 0.25f, 0.25f);
+    brick.OccupancyLo = 0u;
+    brick.OccupancyHi = 1u << (42u - 32u);
+    brick.VoxelSizeYZPacked =
+        static_cast<uint32>(Mathematics::FloatToHalf(0.25f)) |
+        (static_cast<uint32>(Mathematics::FloatToHalf(0.125f)) << 16u);
+    brick.FlagsAndAlpha = 255u | kClusterLODVoxelFlagValid;
+
+    ClusterLODCullStateGPU cullState{};
+    cullState.swCount = 1u;
+    cullState.visibleCapacity = 1u;
+    const ClusterLODVisibleClusterGPU visEntry{0u, 0u, 0u, 0u};
+    const ClusterLODVertexGPU dummyVert{};
+    const uint32 dummyIdx = 0u;
+    const std::vector<uint32> zeros(static_cast<size_t>(kW) * kH * 2u, 0u);
+
+    const auto upload = [this](const void* data, uint64 bytes, BufferUsage usage) -> BufferHandle
+    {
+        return MakeBuffer(data, bytes, usage, BufferMemoryUsage::Upload);
+    };
+    const BufferHandle viewBuf = upload(&view, sizeof(view), BufferUsage::Uniform);
+    const BufferHandle instBuf = upload(&inst, sizeof(inst), BufferUsage::Storage);
+    const BufferHandle clusBuf = upload(&cluster, sizeof(cluster), BufferUsage::Storage);
+    const BufferHandle vertBuf = upload(&dummyVert, sizeof(dummyVert), BufferUsage::Storage);
+    const BufferHandle idxBuf = upload(&dummyIdx, sizeof(dummyIdx), BufferUsage::Storage);
+    const BufferHandle stateBuf = upload(&cullState, sizeof(cullState), BufferUsage::Storage);
+    const BufferHandle visListBuf = upload(&visEntry, sizeof(visEntry), BufferUsage::Storage);
+    const BufferHandle brickBuf = upload(&brick, sizeof(brick), BufferUsage::Storage);
+    const BufferHandle visDataBuf = upload(zeros.data(), zeros.size() * sizeof(uint32),
+                                           static_cast<BufferUsage>(static_cast<uint32>(BufferUsage::Storage) |
+                                                                    static_cast<uint32>(BufferUsage::TransferSrc)));
+    const BufferHandle rbBuf = MakeBuffer(nullptr, zeros.size() * sizeof(uint32),
+                                          BufferUsage::TransferDst,
+                                          BufferMemoryUsage::Readback);
+
+    ClusterLODSoftwareRasterInputs rin{};
+    rin.ViewBuffer = viewBuf;
+    rin.InstancesBuffer = instBuf; rin.InstancesSize = sizeof(inst);
+    rin.ClustersBuffer = clusBuf; rin.ClustersSize = sizeof(cluster);
+    rin.VerticesBuffer = vertBuf; rin.VerticesSize = sizeof(dummyVert);
+    rin.IndicesBuffer = idxBuf; rin.IndicesSize = sizeof(dummyIdx);
+    rin.StateBuffer = stateBuf;
+    rin.VisibleBuffer = visListBuf; rin.VisibleSize = sizeof(visEntry);
+    rin.VoxelBricksBuffer = brickBuf; rin.VoxelBricksSize = sizeof(brick); rin.VoxelBrickCount = 1u;
+    rin.VisBuffer = visDataBuf; rin.VisBufferSize = zeros.size() * sizeof(uint32);
+    rin.MaxSwWorkgroups = 1u;
+    rin.Width = kW;
+    rin.Height = kH;
+
+    auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+    cl->Begin();
+    m_Rasterizer.RecordSoftwareRasterPass(*cl, rin, 0u);
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(visDataBuf, ResourceState::UnorderedAccess, ResourceState::UnorderedAccess));
+    m_Rasterizer.RecordSoftwareRasterPass(*cl, rin, 1u);
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(visDataBuf, ResourceState::UnorderedAccess, ResourceState::CopySource));
+    cl->CopyBuffer(visDataBuf, rbBuf, zeros.size() * sizeof(uint32));
+    cl->End();
+    m_Device->ExecuteCommandLists({cl.get()});
+    m_Device->WaitForIdle();
+
+    const auto* out = static_cast<const uint32*>(m_Device->MapBuffer(rbBuf));
+    ASSERT_NE(out, nullptr);
+    uint32 depthHits = 0u;
+    uint32 visHits = 0u;
+    const size_t pxCount = static_cast<size_t>(kW) * kH;
+    for (size_t i = 0u; i < pxCount; ++i)
+    {
+        if (out[i] != 0u) ++depthHits;
+        if (out[pxCount + i] != 0u) ++visHits;
+    }
+    EXPECT_GT(depthHits, 0u);
+    EXPECT_EQ(visHits, depthHits);
+    EXPECT_EQ(out[0u], 0u); // Top-left corner stays empty.
+    m_Device->UnmapBuffer(rbBuf);
 }
 
 } // namespace
