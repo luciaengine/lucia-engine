@@ -1,3 +1,4 @@
+#include "Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowRenderFeature.h"
 
 #include "Engine/Rendering/DepthProducerState.h"
@@ -285,6 +286,11 @@ void VirtualShadowRenderFeature::OnDeviceRebuilt(Rendering::IDevice* device)
         m_SoftwareRaster->Shutdown();
         m_SoftwareRaster.reset();
     }
+    if (m_ClusterLodRaster)
+    {
+        m_ClusterLodRaster->Shutdown();
+        m_ClusterLodRaster.reset();
+    }
     if (m_SunMask)
         m_SunMask->OnDeviceRebuilt(device);
 }
@@ -303,6 +309,22 @@ VirtualShadowSoftwareRasterizer* VirtualShadowRenderFeature::EnsureSoftwareRaste
             m_SoftwareRaster->RequestPipelinesAhead();
     }
     return m_SoftwareRaster.get();
+}
+
+ClusterLODSoftwareRasterizer* VirtualShadowRenderFeature::EnsureClusterLodSoftwareRasterizer()
+{
+    if (!m_Device)
+        return nullptr;
+    if (!m_ClusterLodRaster)
+        m_ClusterLodRaster = std::make_unique<ClusterLODSoftwareRasterizer>();
+    if (!m_ClusterLodRaster->IsInitialized())
+    {
+        if (!m_ClusterLodRaster->Initialize(*m_Device))
+            return nullptr;
+        if (m_Device->BuildsPipelineRequestsOffCallingThread())
+            m_ClusterLodRaster->RequestPipelinesAhead();
+    }
+    return m_ClusterLodRaster.get();
 }
 
 RenderGraph::RGTexture VirtualShadowRenderFeature::DeclareSunMask(RenderGraph::RGFrame& frame,

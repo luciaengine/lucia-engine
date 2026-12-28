@@ -52,6 +52,7 @@
 #include <cstring>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <string_view>
 #include <memory>
@@ -2303,6 +2304,80 @@ TEST_F(ClusterLODRuntimeTest, SkinnedAndMorphedEntitiesPreserveIncrementalStatic
     m_Device->WaitForIdle();
     m_Feature->SetGpuSoftwareRasterEnabled(false);
     Rendering::Passes::SetClusterLodMode(prevClodMode);
+}
+
+TEST_F(ClusterLODRuntimeTest, MetalDirectGpuFileIoLoadsExactFileSliceIntoGpuBuffer)
+{
+    std::unique_ptr<IDevice> metalDevice;
+    IDevice* dev = m_Device.get();
+    if (!dev || !dev->GetCapabilities().supportsDirectGpuFileIo)
+    {
+        DeviceDesc desc{};
+        desc.preferredAPI = GraphicsAPI::Metal;
+        metalDevice = DeviceFactory::CreateDevice(desc);
+        if (!metalDevice || !metalDevice->Initialize(desc) ||
+            !metalDevice->GetCapabilities().supportsDirectGpuFileIo)
+        {
+            GTEST_SKIP() << "Device does not expose direct GPU file IO (MTLIOCommandQueue)";
+        }
+        dev = metalDevice.get();
+    }
+
+    const auto filePath = m_Temporary.Path() / "direct_io_payload.bin";
+    std::vector<uint8> fileBytes(4096u);
+    for (size_t i = 0u; i < fileBytes.size(); ++i)
+        fileBytes[i] = static_cast<uint8>((i * 37u + 13u) & 0xFFu);
+    {
+        std::ofstream out(filePath, std::ios::binary);
+        ASSERT_TRUE(out.is_open());
+        out.write(reinterpret_cast<const char*>(fileBytes.data()), static_cast<std::streamsize>(fileBytes.size()));
+    }
+
+    BufferDesc bd{};
+    bd.size = 1024u;
+    bd.usage = static_cast<uint32>(BufferUsage::TransferDst);
+    bd.memoryUsage = BufferMemoryUsage::Readback;
+    bd.debugName = "Test.DirectIoDst";
+    const BufferHandle dst = dev->CreateBuffer(bd);
+    ASSERT_TRUE(dst.IsValid());
+    void* mapped = dev->MapBuffer(dst);
+    ASSERT_NE(mapped, nullptr);
+    std::memset(mapped, 0, bd.size);
+
+    const std::string pathStr = filePath.string();
+    IDevice::DirectFileReadToBufferRequest syncReq{};
+    syncReq.FilePath = pathStr.c_str();
+    syncReq.FileOffset = 256u;
+    syncReq.ByteSize = 512u;
+    syncReq.DstBuffer = dst;
+    syncReq.DstOffset = 64u;
+    std::string err;
+    ASSERT_EQ(dev->ReadFileToBufferDirect(syncReq, &err), IDevice::DirectFileIoStatus::Complete) << err;
+    EXPECT_EQ(std::memcmp(static_cast<const uint8*>(mapped) + 64u, fileBytes.data() + 256u, 512u), 0);
+
+    std::atomic<bool> done{false};
+    IDevice::DirectFileIoStatus asyncStatus = IDevice::DirectFileIoStatus::Failed;
+    std::string asyncErr;
+    IDevice::DirectFileReadToBufferRequest asyncReq{};
+    asyncReq.FilePath = pathStr.c_str();
+    asyncReq.FileOffset = 1024u;
+    asyncReq.ByteSize = 384u;
+    asyncReq.DstBuffer = dst;
+    asyncReq.DstOffset = 576u;
+    dev->ReadFileToBufferDirectAsync(asyncReq, [&](IDevice::DirectFileIoStatus st, std::string msg) {
+        asyncStatus = st;
+        asyncErr = std::move(msg);
+        done.store(true, std::memory_order_release);
+    });
+    const bool finished = GameEngine::Tests::WaitUntil([&] {
+        return done.load(std::memory_order_acquire);
+    }, std::chrono::seconds(10));
+    ASSERT_TRUE(finished);
+    EXPECT_EQ(asyncStatus, IDevice::DirectFileIoStatus::Complete) << asyncErr;
+    EXPECT_EQ(std::memcmp(static_cast<const uint8*>(mapped) + 576u, fileBytes.data() + 1024u, 384u), 0);
+
+    dev->UnmapBuffer(dst);
+    dev->DestroyBuffer(dst);
 }
 
 } // namespace

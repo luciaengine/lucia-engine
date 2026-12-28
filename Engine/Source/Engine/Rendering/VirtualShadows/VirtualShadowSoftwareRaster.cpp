@@ -1,5 +1,6 @@
 #include "Engine/Rendering/VirtualShadows/VirtualShadowSoftwareRaster.h"
 
+#include "Engine/Rendering/TextureService.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
@@ -47,6 +48,18 @@ bool ClassifyMeshletForVsmSoftwareRaster(const float projectedDiameterTexels, co
     return projectedDiameterTexels <= maxDiameterTexels;
 }
 
+bool ClassifyClusterLODForVsmSoftwareRaster(const float projectedDiameterTexels, const bool opaqueOrAlphaMasked,
+                                            const float maxDiameterTexels)
+{
+    if (!opaqueOrAlphaMasked)
+        return false;
+    if (!std::isfinite(projectedDiameterTexels) || !std::isfinite(maxDiameterTexels))
+        return false;
+    if (projectedDiameterTexels <= 0.0f || maxDiameterTexels <= 0.0f)
+        return false;
+    return projectedDiameterTexels <= maxDiameterTexels;
+}
+
 VsmSwPageViewGPU MakeVsmSwPageView(const Mathematics::Matrix4x4& viewProjRel, const uint32 physicalTile,
                                    const uint32 pageSlot, const bool depthClamp, const float constantBias,
                                    const float slopeBias, const float maxSpanTexels)
@@ -68,7 +81,11 @@ VirtualShadowSoftwareRasterizer::~VirtualShadowSoftwareRasterizer()
 
 void VirtualShadowSoftwareRasterizer::Shutdown()
 {
+    if (m_Device && m_FallbackMaterials.IsValid())
+        m_Device->DestroyBuffer(m_FallbackMaterials);
+    m_FallbackMaterials = {};
     m_RasterPipeId = {};
+    m_RasterBindlessPipeId = {};
     m_MergePipeId = {};
     m_Device = nullptr;
     m_Initialized = false;
@@ -79,6 +96,8 @@ void VirtualShadowSoftwareRasterizer::RequestPipelinesAhead() const
     if (!m_Initialized || !m_Device)
         return;
     m_Device->RequestComputePipeline(m_RasterPipeId);
+    if (m_RasterBindlessPipeId.IsValid())
+        m_Device->RequestComputePipeline(m_RasterBindlessPipeId);
     m_Device->RequestGraphicsPipeline(m_MergePipeId, MergeFormatKey());
 }
 
@@ -98,9 +117,11 @@ bool VirtualShadowSoftwareRasterizer::Initialize(IDevice& device)
         {5u, DescriptorType::StorageBuffer, 1u, kCompute},
         {6u, DescriptorType::StorageBuffer, 1u, kCompute},
         {7u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {8u, DescriptorType::StorageBuffer, 1u, kCompute},
     };
     for (uint32 i = 0u; i <= 6u; ++i)
         m_RasterLayout.bindings[i].storageReadOnly = true;
+    m_RasterLayout.bindings[8].storageReadOnly = true;
     m_RasterLayout.debugName = "VirtualShadow.SwRaster.Set0";
 
     m_MergeLayout = {};
@@ -132,6 +153,44 @@ bool VirtualShadowSoftwareRasterizer::Initialize(IDevice& device)
     rasterPd.pushConstantStagesMask = kShaderStageCompute;
     rasterPd.debugName = "VirtualShadow_SwRaster";
     m_RasterPipeId = PipelineDescTranslator::InternCompute(device, rasterPd);
+
+    m_RasterBindlessPipeId = {};
+    if (device.GetCapabilities().supportsBindlessResources)
+    {
+        ShaderPackage bPkg{};
+        if (LoadShaderPkg("Shaders/virtual_shadow_sw_raster_bindless.shaderpkg", device.PreferredShaderSource(), bPkg, &err))
+        {
+            const auto bCs = bPkg.stageBytes.find("cs");
+            if (bCs != bPkg.stageBytes.end() && !bCs->second.empty())
+            {
+                PipelineDesc bPd{};
+                bPd.type = PipelineType::Compute;
+                bPd.computeShader = std::move(bCs->second);
+                bPd.descriptorSetLayouts.push_back(m_RasterLayout);
+                bPd.descriptorSetLayouts.push_back(TextureService::GetBindlessTextureSetLayout(
+                    std::max<uint32_t>(1u, device.GetCapabilities().maxBindlessTextures)));
+                bPd.pushConstantSize = static_cast<uint32>(sizeof(VsmSwRasterPushConstants));
+                bPd.pushConstantStagesMask = kShaderStageCompute;
+                bPd.debugName = "VirtualShadow_SwRasterBindless";
+                m_RasterBindlessPipeId = PipelineDescTranslator::InternCompute(device, bPd);
+            }
+        }
+    }
+
+    BufferDesc fbMatDesc{};
+    fbMatDesc.size = 128u;
+    fbMatDesc.usage = static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst);
+    fbMatDesc.memoryUsage = BufferMemoryUsage::Upload;
+    fbMatDesc.debugName = "VirtualShadow.SwRaster.FallbackMat";
+    m_FallbackMaterials = device.CreateBuffer(fbMatDesc);
+    if (m_FallbackMaterials.IsValid())
+    {
+        if (void* mapped = device.MapBuffer(m_FallbackMaterials))
+        {
+            std::memset(mapped, 0, 128u);
+            device.UnmapBuffer(m_FallbackMaterials);
+        }
+    }
 
     ShaderPackage mergePkg{};
     if (!LoadShaderPkg("Shaders/virtual_shadow_sw_merge.shaderpkg", device.PreferredShaderSource(), mergePkg, &err))
@@ -179,7 +238,10 @@ void VirtualShadowSoftwareRasterizer::RecordRasterize(CommandList& cmd, const Vs
     if (!m_Initialized || !m_Device || workItemCount == 0u || pageTexels == 0u)
         return;
 
-    const PipelineHandle pipe = m_Device->GetOrCreateComputePipeline(m_RasterPipeId);
+    const bool useBindless = bindings.bindlessSet.IsValid() && m_RasterBindlessPipeId.IsValid() &&
+                             m_Device->GetCapabilities().supportsBindlessResources;
+    const PipelineHandle pipe =
+        m_Device->GetOrCreateComputePipeline(useBindless ? m_RasterBindlessPipeId : m_RasterPipeId);
     if (!pipe.IsValid())
         return;
 
@@ -190,6 +252,8 @@ void VirtualShadowSoftwareRasterizer::RecordRasterize(CommandList& cmd, const Vs
     if (!ds.IsValid())
         return;
 
+    const VsmSwBufferSlice matSlice =
+        bindings.materials.buffer.IsValid() ? bindings.materials : VsmSwBufferSlice{m_FallbackMaterials, 0u, 128u};
     if (!BindSlice(*m_Device, ds, 0u, bindings.pageViews) ||
         !BindSlice(*m_Device, ds, 1u, bindings.instances) ||
         !BindSlice(*m_Device, ds, 2u, bindings.clusters) ||
@@ -197,12 +261,16 @@ void VirtualShadowSoftwareRasterizer::RecordRasterize(CommandList& cmd, const Vs
         !BindSlice(*m_Device, ds, 4u, bindings.indices) ||
         !BindSlice(*m_Device, ds, 5u, bindings.workItems) ||
         !BindSlice(*m_Device, ds, 6u, bindings.dispatchState) ||
-        !BindSlice(*m_Device, ds, 7u, bindings.depthScratch))
+        !BindSlice(*m_Device, ds, 7u, bindings.depthScratch) ||
+        !BindSlice(*m_Device, ds, 8u, matSlice))
         return;
 
-    const VsmSwRasterPushConstants pc{pageTexels, workItemCount, 0u, 0u};
+    const VsmSwRasterPushConstants pc{
+        pageTexels, workItemCount, std::max(1u, bindings.materialCount), useBindless ? 1u : 0u};
     cmd.SetPipeline(pipe);
     cmd.BindDescriptorSet(0u, ds, pipe);
+    if (useBindless)
+        cmd.BindDescriptorSet(1u, bindings.bindlessSet, pipe);
     cmd.SetPushConstants(pc);
     cmd.Dispatch(workItemCount, 1u, 1u);
 }

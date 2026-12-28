@@ -375,6 +375,11 @@ class MetalDevice : public IDevice
     TextureHandle CreateTexture(const TextureDesc& desc) override;
     TextureHandle ImportExternalNativeTexture(const ExternalNativeTextureDesc& desc) override;
     bool SynchronizeExternalNativeQueue(void* nativeExternalQueue, QueueType queue = QueueType::Graphics) override;
+    DirectFileIoStatus ReadFileToBufferDirect(const DirectFileReadToBufferRequest& request,
+                                                std::string* outError = nullptr) override;
+    void ReadFileToBufferDirectAsync(
+        const DirectFileReadToBufferRequest& request,
+        std::function<void(DirectFileIoStatus, std::string)> onComplete) override;
     SamplerHandle CreateSampler(const SamplerDesc& desc) override;
     TextureViewHandle CreateTextureView(TextureHandle texture, const TextureViewDesc& desc) override;
     void DestroyTextureView(TextureViewHandle handle) override;
@@ -740,6 +745,7 @@ class MetalDevice : public IDevice
     MTL::CommandQueue* m_GraphicsQueue = nullptr; // owned (+1)
     MTL::CommandQueue* m_ComputeQueue = nullptr;  // owned (+1)
     MTL::CommandQueue* m_TransferQueue = nullptr; // owned (+1)
+    MTL::IOCommandQueue* m_IoCommandQueue = nullptr; // owned (+1), macOS 13+ direct storage queue
     MetalSubmitQueue m_GraphicsSubmitQueue;
     MetalSubmitQueue m_ComputeSubmitQueue;
     MetalSubmitQueue m_TransferSubmitQueue;

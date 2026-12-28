@@ -147,6 +147,24 @@ bool MetalDevice::Initialize(const DeviceDesc& desc)
     m_Capabilities.supportsBindlessResources = tier2ArgumentBuffers;
     m_Capabilities.maxBindlessTextures = tier2ArgumentBuffers ? 16384 : 0;
     m_Capabilities.maxBindlessBuffers = tier2ArgumentBuffers ? 16384 : 0;
+    if (MTL::IOCommandQueueDescriptor* ioDesc = MTL::IOCommandQueueDescriptor::alloc()->init())
+    {
+        ioDesc->setType(MTL::IOCommandQueueTypeConcurrent);
+        ioDesc->setPriority(MTL::IOPriorityNormal);
+        NS::Error* ioErr = nullptr;
+        m_IoCommandQueue = m_Device->newIOCommandQueue(ioDesc, &ioErr);
+        ioDesc->release();
+        if (m_IoCommandQueue != nullptr)
+        {
+            m_IoCommandQueue->setLabel(NS::String::string("GE Direct File IO Queue", NS::UTF8StringEncoding));
+            m_Capabilities.supportsDirectGpuFileIo = true;
+        }
+        else if (ioErr != nullptr)
+        {
+            Logger::Log::Warning("MetalDevice: MTLIOCommandQueue unavailable: {}",
+                                 ioErr->localizedDescription()->utf8String());
+        }
+    }
     // MTLBuffer::gpuAddress + per-encoder useResource residency (see
     // DeclareDeviceAddressResidency) back the engine's BDA contract.
     m_Capabilities.supportsBufferDeviceAddress = tier2ArgumentBuffers;
@@ -652,6 +670,11 @@ void MetalDevice::Shutdown()
         m_TransferQueue->release();
         m_TransferQueue = nullptr;
     }
+    if (m_IoCommandQueue != nullptr)
+    {
+        m_IoCommandQueue->release();
+        m_IoCommandQueue = nullptr;
+    }
     const MetalShippedPipelines::Counts pipelineCounts = GetPipelineArchiveCounts();
     if (pipelineCounts.Archived + pipelineCounts.DevArchived + pipelineCounts.Compiled > 0)
     {
@@ -1010,6 +1033,135 @@ uint64_t MetalDevice::GetBufferDeviceAddress(BufferHandle handle)
 {
     MetalBuffer* buf = GetMetalBuffer(handle);
     return (buf != nullptr && buf->buffer != nullptr) ? buf->buffer->gpuAddress() : 0;
+}
+
+IDevice::DirectFileIoStatus MetalDevice::ReadFileToBufferDirect(
+    const DirectFileReadToBufferRequest& request, std::string* outError)
+{
+    if (!m_IoCommandQueue || !m_Device)
+    {
+        if (outError)
+            *outError = "MTLIOCommandQueue unavailable";
+        return DirectFileIoStatus::Unsupported;
+    }
+    if (!request.FilePath || request.FilePath[0] == '\0' || !request.DstBuffer.IsValid() || request.ByteSize == 0u)
+    {
+        if (outError)
+            *outError = "Invalid direct file read request";
+        return DirectFileIoStatus::Failed;
+    }
+    MetalBuffer* dst = GetMetalBuffer(request.DstBuffer);
+    if (!dst || !dst->buffer || request.DstOffset + request.ByteSize > dst->size)
+    {
+        if (outError)
+            *outError = "Direct file read destination buffer missing or out of bounds";
+        return DirectFileIoStatus::Failed;
+    }
+
+    NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
+    NS::String* pathStr = NS::String::string(request.FilePath, NS::UTF8StringEncoding);
+    NS::URL* url = NS::URL::fileURLWithPath(pathStr);
+    NS::Error* openErr = nullptr;
+    MTL::IOFileHandle* fileHandle = m_Device->newIOFileHandle(url, &openErr);
+    if (!fileHandle)
+    {
+        if (outError)
+            *outError = openErr && openErr->localizedDescription()
+                ? openErr->localizedDescription()->utf8String()
+                : "Failed to open MTLIOFileHandle";
+        pool->release();
+        return DirectFileIoStatus::Failed;
+    }
+    MTL::IOCommandBuffer* ioCmd = m_IoCommandQueue->commandBuffer();
+    if (!ioCmd)
+    {
+        fileHandle->release();
+        pool->release();
+        if (outError)
+            *outError = "Failed to allocate MTLIOCommandBuffer";
+        return DirectFileIoStatus::Failed;
+    }
+    ioCmd->loadBuffer(dst->buffer, request.DstOffset, request.ByteSize, fileHandle, request.FileOffset);
+    ioCmd->commit();
+    ioCmd->waitUntilCompleted();
+    const bool ok = ioCmd->status() == MTL::IOStatusComplete;
+    if (!ok && outError)
+    {
+        NS::Error* cmdErr = ioCmd->error();
+        *outError = cmdErr && cmdErr->localizedDescription()
+            ? cmdErr->localizedDescription()->utf8String()
+            : "MTLIOCommandBuffer failed";
+    }
+    fileHandle->release();
+    pool->release();
+    return ok ? DirectFileIoStatus::Complete : DirectFileIoStatus::Failed;
+}
+
+void MetalDevice::ReadFileToBufferDirectAsync(
+    const DirectFileReadToBufferRequest& request,
+    std::function<void(DirectFileIoStatus, std::string)> onComplete)
+{
+    if (!m_IoCommandQueue || !m_Device)
+    {
+        if (onComplete)
+            onComplete(DirectFileIoStatus::Unsupported, "MTLIOCommandQueue unavailable");
+        return;
+    }
+    if (!request.FilePath || request.FilePath[0] == '\0' || !request.DstBuffer.IsValid() || request.ByteSize == 0u)
+    {
+        if (onComplete)
+            onComplete(DirectFileIoStatus::Failed, "Invalid direct file read request");
+        return;
+    }
+    MetalBuffer* dst = GetMetalBuffer(request.DstBuffer);
+    if (!dst || !dst->buffer || request.DstOffset + request.ByteSize > dst->size)
+    {
+        if (onComplete)
+            onComplete(DirectFileIoStatus::Failed, "Direct file read destination buffer missing or out of bounds");
+        return;
+    }
+
+    NS::AutoreleasePool* pool = NS::AutoreleasePool::alloc()->init();
+    NS::String* pathStr = NS::String::string(request.FilePath, NS::UTF8StringEncoding);
+    NS::URL* url = NS::URL::fileURLWithPath(pathStr);
+    NS::Error* openErr = nullptr;
+    MTL::IOFileHandle* fileHandle = m_Device->newIOFileHandle(url, &openErr);
+    if (!fileHandle)
+    {
+        std::string msg = openErr && openErr->localizedDescription()
+            ? openErr->localizedDescription()->utf8String()
+            : "Failed to open MTLIOFileHandle";
+        pool->release();
+        if (onComplete)
+            onComplete(DirectFileIoStatus::Failed, std::move(msg));
+        return;
+    }
+    MTL::IOCommandBuffer* ioCmd = m_IoCommandQueue->commandBuffer();
+    if (!ioCmd)
+    {
+        fileHandle->release();
+        pool->release();
+        if (onComplete)
+            onComplete(DirectFileIoStatus::Failed, "Failed to allocate MTLIOCommandBuffer");
+        return;
+    }
+    MTL::Buffer* retainedDst = dst->buffer;
+    retainedDst->retain();
+    ioCmd->loadBuffer(retainedDst, request.DstOffset, request.ByteSize, fileHandle, request.FileOffset);
+    ioCmd->addCompletedHandler([fileHandle, retainedDst, onComplete = std::move(onComplete)](MTL::IOCommandBuffer* completed) {
+        const bool ok = completed && completed->status() == MTL::IOStatusComplete;
+        std::string errMsg;
+        if (!ok && completed && completed->error() && completed->error()->localizedDescription())
+            errMsg = completed->error()->localizedDescription()->utf8String();
+        else if (!ok)
+            errMsg = "MTLIOCommandBuffer failed";
+        fileHandle->release();
+        retainedDst->release();
+        if (onComplete)
+            onComplete(ok ? DirectFileIoStatus::Complete : DirectFileIoStatus::Failed, std::move(errMsg));
+    });
+    ioCmd->commit();
+    pool->release();
 }
 
 SemaphoreHandle MetalDevice::CreateTimelineSemaphore(uint64_t initialValue)
