@@ -67,4 +67,14 @@ private:
     mutable std::vector<double> m_SortScratch;
 };
 
+/// Converts packed RGBA8 pixels into BGRA8 order (swapping red and blue while preserving green
+/// and alpha). When `srcRowPitchBytes` or `dstRowPitchBytes` is zero, rows are treated as tightly
+/// packed (`width * 4`). Returns false when dimensions or buffers are invalid.
+bool ConvertRgba8ToBgra8(const uint8_t* srcRgba,
+                         uint8_t* dstBgra,
+                         uint32_t width,
+                         uint32_t height,
+                         size_t srcRowPitchBytes = 0u,
+                         size_t dstRowPitchBytes = 0u);
+
 } // namespace GameEngine::ThreeJsRuntime

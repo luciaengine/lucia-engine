@@ -157,12 +157,17 @@ private:
 };
 
 /// Validates FFmpeg export configuration, builds the argv command protocol, and streams packed
-/// rawvideo frames into a caller-supplied pipe sink (avoiding unsafe shell command interpolation).
+/// rawvideo frames into a caller-supplied pipe sink or directly to an FFmpeg child process stdin
+/// pipe without shell command interpolation.
 class FfmpegPipeExporter final : public IFilmExportBackend
 {
 public:
-    FfmpegPipeExporter() = default;
+    FfmpegPipeExporter();
     explicit FfmpegPipeExporter(FilmPipePacketSink packetSink);
+    ~FfmpegPipeExporter() override;
+
+    FfmpegPipeExporter(const FfmpegPipeExporter&) = delete;
+    FfmpegPipeExporter& operator=(const FfmpegPipeExporter&) = delete;
 
     bool Begin(const FilmExportConfig& config, std::string* outError = nullptr) override;
     bool WriteFrame(uint32_t frameIndex,
@@ -176,7 +181,10 @@ public:
     FilmPipePixelFormat GetPipePixelFormat() const { return m_PipePixelFormat; }
 
 private:
+    struct PipeProcess;
+
     FilmPipePacketSink m_PacketSink;
+    std::unique_ptr<PipeProcess> m_Process;
     FilmExportConfig m_Config{};
     std::vector<std::string> m_CommandArgs;
     std::vector<uint8_t> m_ScratchBytes;
@@ -199,11 +207,16 @@ struct AvAssetWriterTargetConfig
     bool IncludeAlpha = false;
 };
 
-/// macOS AVAssetWriter target adapter interface/stub. Builds validated AVFoundation target
-/// descriptors; live encoding requires binding an Objective-C++ writer bridge.
+/// macOS AVAssetWriter exporter backed by AVFoundation (ProRes 422 HQ, ProRes 4444, H.264, HEVC).
 class AvAssetWriterExportAdapter final : public IFilmExportBackend
 {
 public:
+    AvAssetWriterExportAdapter();
+    ~AvAssetWriterExportAdapter() override;
+
+    AvAssetWriterExportAdapter(const AvAssetWriterExportAdapter&) = delete;
+    AvAssetWriterExportAdapter& operator=(const AvAssetWriterExportAdapter&) = delete;
+
     bool Begin(const FilmExportConfig& config, std::string* outError = nullptr) override;
     bool WriteFrame(uint32_t frameIndex,
                     std::span<const ColorLinear> rgbaPixels,
@@ -219,7 +232,11 @@ public:
     const AvAssetWriterTargetConfig& GetTargetConfig() const { return m_TargetConfig; }
 
 private:
+    struct WriterState;
+
     AvAssetWriterTargetConfig m_TargetConfig{};
+    std::unique_ptr<WriterState> m_WriterState;
+    bool m_Active = false;
 };
 #endif
 

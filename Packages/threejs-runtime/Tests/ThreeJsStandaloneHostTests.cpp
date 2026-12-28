@@ -367,4 +367,53 @@ TEST(ThreeJsStandaloneHostTests, StagesBundleAssetsManifestAndHostExecutable)
     EXPECT_FALSE(StageStandaloneThreeHostPackage(traversalRequest, result, error));
 }
 
+TEST(ThreeJsStandaloneHostTests, ConvertsRgba8ToBgra8PreservingGreenAndAlpha)
+{
+    const std::vector<uint8_t> srcTight = {
+        255u, 128u, 16u, 200u,
+        10u, 20u, 30u, 255u,
+        0u, 255u, 64u, 0u,
+        120u, 90u, 240u, 127u,
+    };
+    std::vector<uint8_t> dstTight(srcTight.size(), 0u);
+    ASSERT_TRUE(ConvertRgba8ToBgra8(srcTight.data(), dstTight.data(), 2u, 2u));
+    const std::vector<uint8_t> expectedTight = {
+        16u, 128u, 255u, 200u,
+        30u, 20u, 10u, 255u,
+        64u, 255u, 0u, 0u,
+        240u, 90u, 120u, 127u,
+    };
+    EXPECT_EQ(dstTight, expectedTight);
+
+    // Padded row pitches must skip trailing padding bytes without disturbing destination padding.
+    constexpr size_t kPaddedPitch = 12u;
+    std::vector<uint8_t> srcPadded(kPaddedPitch * 2u, 0xAAu);
+    std::vector<uint8_t> dstPadded(kPaddedPitch * 2u, 0x55u);
+    srcPadded[0u] = 1u;
+    srcPadded[1u] = 2u;
+    srcPadded[2u] = 3u;
+    srcPadded[3u] = 4u;
+    srcPadded[kPaddedPitch + 0u] = 11u;
+    srcPadded[kPaddedPitch + 1u] = 22u;
+    srcPadded[kPaddedPitch + 2u] = 33u;
+    srcPadded[kPaddedPitch + 3u] = 44u;
+    ASSERT_TRUE(ConvertRgba8ToBgra8(srcPadded.data(), dstPadded.data(), 1u, 2u, kPaddedPitch, kPaddedPitch));
+    EXPECT_EQ(dstPadded[0u], 3u);
+    EXPECT_EQ(dstPadded[1u], 2u);
+    EXPECT_EQ(dstPadded[2u], 1u);
+    EXPECT_EQ(dstPadded[3u], 4u);
+    EXPECT_EQ(dstPadded[4u], 0x55u);
+    EXPECT_EQ(dstPadded[kPaddedPitch + 0u], 33u);
+    EXPECT_EQ(dstPadded[kPaddedPitch + 1u], 22u);
+    EXPECT_EQ(dstPadded[kPaddedPitch + 2u], 11u);
+    EXPECT_EQ(dstPadded[kPaddedPitch + 3u], 44u);
+
+    // Reject invalid pointers, zero dimensions, and undersized row pitch.
+    EXPECT_FALSE(ConvertRgba8ToBgra8(nullptr, dstTight.data(), 2u, 2u));
+    EXPECT_FALSE(ConvertRgba8ToBgra8(srcTight.data(), nullptr, 2u, 2u));
+    EXPECT_FALSE(ConvertRgba8ToBgra8(srcTight.data(), dstTight.data(), 0u, 2u));
+    EXPECT_FALSE(ConvertRgba8ToBgra8(srcTight.data(), dstTight.data(), 2u, 0u));
+    EXPECT_FALSE(ConvertRgba8ToBgra8(srcTight.data(), dstTight.data(), 2u, 2u, 4u, 8u));
+}
+
 } // namespace
