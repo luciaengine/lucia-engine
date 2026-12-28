@@ -1,4 +1,5 @@
 #include "Engine/Rendering/PathTracingService.h"
+#include "Engine/Rendering/PathTracingRtPipeline.h"
 #include "PathTracingSpecialization.h"
 
 #include <algorithm>
@@ -629,6 +630,11 @@ PathTracingService::~PathTracingService()
         if (m_ActiveInstanceBuffer.IsValid() && (!m_GpuScene || m_ActiveInstanceBuffer.id != m_GpuScene->GetInstanceBuffer().id))
             m_Device->DestroyBuffer(m_ActiveInstanceBuffer);
     }
+    if (m_RtPipeline)
+    {
+        m_RtPipeline->Shutdown(m_Device);
+        m_RtPipeline.reset();
+    }
     ReleaseViewBuffers();
 }
 
@@ -722,6 +728,12 @@ void PathTracingService::OnDeviceRebuilt()
     m_RetiredInstanceBuffers.clear();
     m_ViewBuffers.Clear(); // Old device already freed device resources
     m_TracePipeline = {};
+    if (m_RtPipeline)
+    {
+        m_RtPipeline->Shutdown(nullptr);
+        m_RtPipeline.reset();
+    }
+    m_RtPipelineAttempted = false;
     m_NetworkPipeline = {};
     m_NetworkMeta.reset();
     m_NetworkWeights = {};
@@ -865,6 +877,11 @@ void PathTracingService::TickInactive()
     m_LastMaterialStamp = {};
     m_InstanceScratch.clear();
     m_InstanceScratch.shrink_to_fit();
+    if (m_RtPipeline)
+    {
+        m_RtPipeline->Shutdown(m_Device);
+        m_RtPipeline.reset();
+    }
     ReleaseViewBuffers();
 }
 
@@ -1165,6 +1182,36 @@ void PathTracingService::LoadShaders(bool editorWarmup)
     {
         m_ShaderLoadState = ShaderLoadState::MissingOnWarmup;
         return;
+    }
+    if (!m_RtPipelineAttempted && m_TraceMeta && !m_TraceSet0Layout.bindings.empty())
+    {
+        m_RtPipelineAttempted = true;
+        const PathTracingRtPipelineMode rtMode = ResolvePathTracingRtPipelinePolicy(
+            m_Device->GetRayTracingPipelineCapabilities(), std::getenv("GE_PT_USE_RT_PIPELINE"));
+        if (rtMode != PathTracingRtPipelineMode::Disabled)
+        {
+            Rendering::DescriptorSetLayoutDesc bindlessLayout{};
+            const Rendering::DescriptorSetLayoutDesc* bindlessPtr = nullptr;
+            if (m_Device->GetCapabilities().supportsBindlessResources)
+            {
+                bindlessLayout = TextureService::GetBindlessTextureSetLayout(
+                    std::max<uint32_t>(1u, m_Device->GetCapabilities().maxBindlessTextures));
+                bindlessPtr = &bindlessLayout;
+            }
+            auto rtPipeline = std::make_unique<PathTracingRtPipeline>();
+            std::string rtErr;
+            if (rtPipeline->Initialize(*m_Device, m_TraceSet0Layout, bindlessPtr, rtMode, &rtErr))
+            {
+                Logger::Log::Info("PathTracingService: enabled hardware ray-tracing pipeline ({})",
+                                  rtPipeline->UsesSer() ? "SER" : "traceRayEXT");
+                m_RtPipeline = std::move(rtPipeline);
+            }
+            else
+            {
+                Logger::Log::Warning("PathTracingService: RT pipeline unavailable, falling back to ray query: {}",
+                                     rtErr);
+            }
+        }
     }
     const auto vendor = m_Device->GetCapabilities().vendor;
     const bool denoiseStrips = UseDenoiseStrips(m_Device->GetAPI(), vendor);
@@ -2879,8 +2926,9 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     // Keep stationary, neural, and higher-sample histories at full precision.
     const bool compactColor = resolveCoverage && spp == 1u;
 
+    const bool useRtPipeline = m_RtPipeline && m_RtPipeline->IsValid() && !useCheckerboard;
     const bool useWavefront =
-        CanUseWavefront(settings) && EnsureWavefrontBuffers(*vb, traceW, traceH, useRadianceCache);
+        !useRtPipeline && CanUseWavefront(settings) && EnsureWavefrontBuffers(*vb, traceW, traceH, useRadianceCache);
 
     const uint32_t effectiveMaxBounces = (useRadianceCache && maxBounces == 2u) ? 3u : maxBounces;
     const uint32_t wfBounceCap =
@@ -2998,7 +3046,11 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
             pending |= state == Rendering::PipelineBuildState::Pending;
             failed |= state == Rendering::PipelineBuildState::Failed;
         };
-        if (useWavefront)
+        if (useRtPipeline)
+        {
+            // Dedicated RT pipeline and SBT are compiled when shaders load.
+        }
+        else if (useWavefront)
         {
             requestPipeline(rayGen);
             if (wfBounceCap > 1u)
@@ -3462,7 +3514,37 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     };
 
     RG::RGBuffer wfStateRG{};
-    if (useWavefront)
+    if (useRtPipeline)
+    {
+        FormatViewName(passName, "PathTracing.RtPipeline.View", viewId, "");
+        frame.AddComputePass(
+            passName, Rendering::PassPhase::kPostProcess,
+            [&](RG::RGPassBuilder& p) { declareCommonReads(p, true, true); },
+            [this, commonArgs, traceW, traceH](RG::RGContext& ctx) {
+                auto* dev = ctx.GetDevice();
+                auto* cl = ctx.Cmd;
+                if (!dev || !cl || !m_TraceMeta || !m_RtPipeline || !m_RtPipeline->IsValid())
+                    return;
+                Rendering::DescriptorSetDesc dsDesc{};
+                dsDesc.layout = m_RtPipeline->GetSet0Layout();
+                dsDesc.transient = true;
+                dsDesc.debugName = "PathTracing.RtPipeline.Set0";
+                auto ds = dev->CreateDescriptorSet(dsDesc);
+                if (!ds.IsValid())
+                    return;
+                if (!BindPtCommonResources(dev, ds, *m_TraceMeta, commonArgs, ctx, true))
+                {
+                    if (!m_WarnedBindingMismatch)
+                    {
+                        m_WarnedBindingMismatch = true;
+                        Logger::Log::Error("PathTracingService: descriptor name mismatch vs path_trace_rt reflection");
+                    }
+                    return;
+                }
+                m_RtPipeline->RecordTrace(*cl, ds, commonArgs.BindlessSet, traceW, traceH);
+            });
+    }
+    else if (useWavefront)
     {
         char wfCountersName[kRenderViewNameCapacity], wfStateName[kRenderViewNameCapacity];
         char wfRayPoolName[kRenderViewNameCapacity], wfQueuesName[kRenderViewNameCapacity];

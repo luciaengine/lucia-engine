@@ -38,6 +38,7 @@ class VulkanRayTracingPipeline final : public IRayTracingPipeline
 
     VkPipeline GetVkPipeline() const { return m_Pipeline; }
     VkPipelineLayout GetVkPipelineLayout() const { return m_PipelineLayout; }
+    VkShaderStageFlags GetPushConstantStageFlags() const { return m_PushConstantStageFlags; }
 
     void Bind(VkCommandBuffer commandBuffer) const;
 
@@ -71,6 +72,7 @@ class VulkanRayTracingPipeline final : public IRayTracingPipeline
     std::vector<VkDescriptorSetLayout> m_SetLayouts;
     std::vector<uint8_t> m_ShaderGroupHandles;
     ShaderBindingTableLayout m_DefaultSbtLayout{};
+    VkShaderStageFlags m_PushConstantStageFlags = 0;
     uint32_t m_GroupCount = 0;
     uint32_t m_HandleSize = 0;
     bool m_Valid = false;

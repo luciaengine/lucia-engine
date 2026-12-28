@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <limits>
 #include <memory>
 #include <string>
@@ -614,4 +615,86 @@ TEST(UpscalerAndFrameGenHooks, ValidatesTemporalUpscalerAndFrameGenInputs)
         bad.DeltaTimeSeconds = -0.01f;
         EXPECT_FALSE(ValidateFrameGenerationInputs(bad).Valid);
     }
+}
+
+namespace
+{
+class FakeRayTracingPipeline final : public IRayTracingPipeline
+{
+  public:
+    FakeRayTracingPipeline(uint32_t groupCount, uint32_t handleSize)
+        : m_GroupCount(groupCount), m_HandleSize(handleSize), m_Handles(static_cast<size_t>(groupCount) * handleSize)
+    {
+        for (uint32_t g = 0; g < groupCount; ++g)
+        {
+            for (uint32_t b = 0; b < handleSize; ++b)
+            {
+                m_Handles[static_cast<size_t>(g) * handleSize + b] = static_cast<uint8_t>((g + 1u) * 16u + (b & 0x0Fu));
+            }
+        }
+    }
+
+    bool IsValid() const override { return true; }
+    uint32_t GetShaderGroupCount() const override { return m_GroupCount; }
+    uint32_t GetShaderGroupHandleSize() const override { return m_HandleSize; }
+    bool GetShaderGroupHandles(uint32_t firstGroup,
+                               uint32_t groupCount,
+                               std::span<uint8_t> outHandles) const override
+    {
+        if (static_cast<uint64_t>(firstGroup) + groupCount > m_GroupCount)
+            return false;
+        const size_t bytes = static_cast<size_t>(groupCount) * m_HandleSize;
+        if (outHandles.size() < bytes)
+            return false;
+        std::memcpy(outHandles.data(), m_Handles.data() + static_cast<size_t>(firstGroup) * m_HandleSize, bytes);
+        return true;
+    }
+    const ShaderBindingTableLayout& GetDefaultSbtLayout() const override { return m_Layout; }
+
+  private:
+    uint32_t m_GroupCount = 0u;
+    uint32_t m_HandleSize = 0u;
+    std::vector<uint8_t> m_Handles;
+    ShaderBindingTableLayout m_Layout{};
+};
+} // namespace
+
+TEST(RayTracingPipelineAndUpscalerTests, WriteShaderBindingTablePacksAlignedRegionsAndRejectsBadInputs)
+{
+    const RayTracingPipelineCapabilities caps = MakeRtCaps();
+    ShaderBindingTableCounts counts{};
+    counts.RayGenCount = 1u;
+    counts.MissCount = 2u;
+    counts.HitGroupCount = 1u;
+    ShaderBindingTableLayout layout{};
+    std::string err;
+    ASSERT_TRUE(ComputeShaderBindingTableLayout(caps, counts, layout, &err)) << err;
+
+    FakeRayTracingPipeline pipeline(4u, caps.ShaderGroupHandleSize);
+    std::vector<uint8_t> sbt(static_cast<size_t>(layout.TotalSizeBytes), 0xCDu);
+    const uint32_t rayGen[] = {0u};
+    const uint32_t miss[] = {1u, 2u};
+    const uint32_t hit[] = {3u};
+    ASSERT_TRUE(WriteShaderBindingTable(pipeline, layout, rayGen, miss, hit, {}, sbt, &err)) << err;
+
+    EXPECT_EQ(sbt[static_cast<size_t>(layout.RayGen.Offset)], 0x10u);
+    EXPECT_EQ(sbt[static_cast<size_t>(layout.RayGen.Offset) + caps.ShaderGroupHandleSize], 0x00u);
+    EXPECT_EQ(sbt[static_cast<size_t>(layout.Miss.Offset)], 0x20u);
+    EXPECT_EQ(sbt[static_cast<size_t>(layout.Miss.Offset + layout.Miss.Stride)], 0x30u);
+    EXPECT_EQ(sbt[static_cast<size_t>(layout.HitGroup.Offset)], 0x40u);
+
+    // Undersized buffer and out-of-range group indices must fail cleanly.
+    std::vector<uint8_t> tiny(8u, 0u);
+    EXPECT_FALSE(WriteShaderBindingTable(pipeline, layout, rayGen, miss, hit, {}, tiny, &err));
+    const uint32_t badHit[] = {9u};
+    EXPECT_FALSE(WriteShaderBindingTable(pipeline, layout, rayGen, miss, hit, badHit, sbt, &err));
+    EXPECT_FALSE(WriteShaderBindingTable(pipeline, layout, rayGen, miss, badHit, {}, sbt, &err));
+
+    // ShaderBindingTable buffer usage flag must remain distinct from existing bits.
+    EXPECT_NE(static_cast<uint32_t>(BufferUsage::ShaderBindingTable), 0u);
+    EXPECT_EQ(static_cast<uint32_t>(BufferUsage::ShaderBindingTable & BufferUsage::AccelerationStructureStorage), 0u);
+
+    // CommandList default RT descriptor bind must be a safe no-op on stubs.
+    StubCommandList stubCmd;
+    stubCmd.BindRayTracingDescriptorSet(0u, DescriptorSetHandle{});
 }

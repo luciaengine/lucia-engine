@@ -1,0 +1,19 @@
+#version 460
+#extension GL_EXT_ray_tracing : require
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#define GE_PT_RT_PIPELINE 1
+#define GE_PT_RT_NO_TRACE 1
+
+#include "Includes/path_trace_core.glsl"
+
+hitAttributeEXT vec2 ge_ptHitBary;
+
+void main()
+{
+    if (!TestAlphaCutoutAt(uint(gl_InstanceCustomIndexEXT), uint(gl_PrimitiveID), ge_ptHitBary))
+        ignoreIntersectionEXT;
+}

@@ -180,6 +180,20 @@ class IRayTracingPipeline
     virtual const ShaderBindingTableLayout& GetDefaultSbtLayout() const = 0;
 };
 
+/// Packs shader group handles from @p pipeline into @p outBuffer according to
+/// @p layout and the requested group indices for each SBT region.
+/// Zero-initializes layout.TotalSizeBytes bytes in @p outBuffer before writing handles.
+/// Returns false and writes @p outError (when non-null) on buffer undersize, region
+/// count mismatch, out-of-range group index, or handle retrieval failure.
+bool WriteShaderBindingTable(const IRayTracingPipeline& pipeline,
+                             const ShaderBindingTableLayout& layout,
+                             std::span<const uint32_t> rayGenGroups,
+                             std::span<const uint32_t> missGroups,
+                             std::span<const uint32_t> hitGroups,
+                             std::span<const uint32_t> callableGroups,
+                             std::span<uint8_t> outBuffer,
+                             std::string* outError = nullptr);
+
 /// Null/unsupported fallback returned or instantiated when hardware ray-tracing pipelines
 /// are unavailable (for example, devices offering only ray query).
 class NullRayTracingPipeline final : public IRayTracingPipeline

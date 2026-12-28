@@ -1,6 +1,7 @@
 #include "Rendering/RayTracing/RayTracingPipeline.h"
 
 #include <bit>
+#include <cstring>
 #include <limits>
 #include <string_view>
 
@@ -363,6 +364,90 @@ bool ComputeShaderBindingTableLayout(const RayTracingPipelineCapabilities& caps,
     layout.TotalSizeBytes = totalSize;
     outLayout = layout;
     return true;
+}
+
+bool WriteShaderBindingTable(const IRayTracingPipeline& pipeline,
+                             const ShaderBindingTableLayout& layout,
+                             std::span<const uint32_t> rayGenGroups,
+                             std::span<const uint32_t> missGroups,
+                             std::span<const uint32_t> hitGroups,
+                             std::span<const uint32_t> callableGroups,
+                             std::span<uint8_t> outBuffer,
+                             std::string* outError)
+{
+    if (!pipeline.IsValid())
+    {
+        SetError(outError, "Cannot write SBT from an invalid ray-tracing pipeline");
+        return false;
+    }
+
+    const uint32_t handleSize = pipeline.GetShaderGroupHandleSize();
+    if (handleSize == 0u || handleSize != layout.HandleSize)
+    {
+        SetError(outError, "Pipeline shader group handle size does not match SBT layout");
+        return false;
+    }
+    if (layout.TotalSizeBytes == 0u || outBuffer.size() < layout.TotalSizeBytes)
+    {
+        SetError(outError, "Destination SBT buffer is smaller than layout.TotalSizeBytes");
+        return false;
+    }
+
+    const uint32_t groupCount = pipeline.GetShaderGroupCount();
+    auto writeRegion = [&pipeline, &layout, outBuffer, outError, handleSize, groupCount](
+                           const ShaderBindingTableRegion& region,
+                           std::span<const uint32_t> groups,
+                           std::string_view label) -> bool
+    {
+        if (groups.size() != region.EntryCount)
+        {
+            SetError(outError, std::string(label) + " group count does not match SBT region entry count");
+            return false;
+        }
+        if (groups.empty())
+        {
+            return true;
+        }
+        if (region.Stride < handleSize)
+        {
+            SetError(outError, std::string(label) + " SBT region stride is smaller than handle size");
+            return false;
+        }
+        for (size_t entryIndex = 0; entryIndex < groups.size(); ++entryIndex)
+        {
+            const uint32_t groupIndex = groups[entryIndex];
+            if (groupIndex >= groupCount)
+            {
+                SetError(outError, std::string(label) + " SBT group index exceeds pipeline group count");
+                return false;
+            }
+            const uint64_t offsetInRegion = static_cast<uint64_t>(entryIndex) * region.Stride;
+            if (offsetInRegion > region.Size || region.Size - offsetInRegion < handleSize)
+            {
+                SetError(outError, std::string(label) + " SBT entry exceeds region byte size");
+                return false;
+            }
+            const uint64_t dstOffset = region.Offset + offsetInRegion;
+            if (dstOffset > layout.TotalSizeBytes || layout.TotalSizeBytes - dstOffset < handleSize)
+            {
+                SetError(outError, std::string(label) + " SBT entry exceeds total buffer size");
+                return false;
+            }
+            const std::span<uint8_t> dstSlice = outBuffer.subspan(static_cast<size_t>(dstOffset), handleSize);
+            if (!pipeline.GetShaderGroupHandles(groupIndex, 1u, dstSlice))
+            {
+                SetError(outError, std::string(label) + " failed to copy shader group handle");
+                return false;
+            }
+        }
+        return true;
+    };
+
+    std::memset(outBuffer.data(), 0, static_cast<size_t>(layout.TotalSizeBytes));
+    return writeRegion(layout.RayGen, rayGenGroups, "RayGen") &&
+           writeRegion(layout.Miss, missGroups, "Miss") &&
+           writeRegion(layout.HitGroup, hitGroups, "HitGroup") &&
+           writeRegion(layout.Callable, callableGroups, "Callable");
 }
 
 } // namespace Rendering

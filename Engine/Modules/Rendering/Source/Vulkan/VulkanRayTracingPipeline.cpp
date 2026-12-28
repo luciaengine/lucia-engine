@@ -205,6 +205,12 @@ VulkanRayTracingPipeline::VulkanRayTracingPipeline(VulkanDevice& device, const R
     createInfo.pGroups = vkGroups.data();
     createInfo.maxPipelineRayRecursionDepth = desc.MaxRayRecursionDepth;
     createInfo.layout = m_PipelineLayout;
+#ifdef VK_EXT_descriptor_buffer
+    if (m_Device.AnySetLayoutIsDescriptorBufferEligible(m_SetLayouts))
+    {
+        createInfo.flags |= VK_PIPELINE_CREATE_DESCRIPTOR_BUFFER_BIT_EXT;
+    }
+#endif
 
     const VkResult result = fpCreatePipelines(
         vkDevice, VK_NULL_HANDLE, VK_NULL_HANDLE, 1u, &createInfo, nullptr, &m_Pipeline);
@@ -255,6 +261,7 @@ VulkanRayTracingPipeline::VulkanRayTracingPipeline(VulkanDevice& device, const R
         return;
     }
 
+    m_PushConstantStageFlags = desc.PushConstantSize > 0u ? static_cast<VkShaderStageFlags>(pushStages) : 0u;
     m_GroupCount = groupCount;
     m_HandleSize = handleSize;
     m_Valid = true;
@@ -292,6 +299,7 @@ void VulkanRayTracingPipeline::ReleaseResources()
     m_SetLayouts.clear();
     m_ShaderGroupHandles.clear();
     m_DefaultSbtLayout = {};
+    m_PushConstantStageFlags = 0;
     m_GroupCount = 0u;
     m_HandleSize = 0u;
     m_Valid = false;
@@ -439,7 +447,33 @@ void VulkanRayTracingPipeline::RecordTraceRays(VulkanDevice& device,
         return;
     }
 
+    // Render graph passes currently track compute-stage barriers. Ensure prior
+    // compute/transfer/AS writes are visible to ray-tracing stages before dispatch
+    // and ray-tracing writes are visible to downstream compute passes afterward.
+    VkMemoryBarrier preBarrier{};
+    preBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    preBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT |
+                               VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    preBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT |
+                               VK_ACCESS_UNIFORM_READ_BIT | VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    vkCmdPipelineBarrier(
+        commandBuffer,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT |
+            VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+        VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR,
+        0u, 1u, &preBarrier, 0u, nullptr, 0u, nullptr);
+
     fpTraceRays(commandBuffer, &rayGen, &miss, &hitGroup, &callable, desc.Width, desc.Height, desc.Depth);
+
+    VkMemoryBarrier postBarrier{};
+    postBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+    postBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    postBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+    vkCmdPipelineBarrier(
+        commandBuffer,
+        VK_PIPELINE_STAGE_RAY_TRACING_SHADER_BIT_KHR,
+        VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+        0u, 1u, &postBarrier, 0u, nullptr, 0u, nullptr);
 #endif // VK_KHR_ray_tracing_pipeline
 }
 

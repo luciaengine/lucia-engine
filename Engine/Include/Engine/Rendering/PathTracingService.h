@@ -43,6 +43,7 @@ namespace GameEngine::Engine::Renderer
 {
 class DDGISkinnedGeometry;
 class MaterialSystem;
+class PathTracingRtPipeline;
 class RenderServices;
 struct WeatherWindGPU;
 
@@ -333,6 +334,8 @@ class PathTracingService
     Rendering::ComputePipelineId m_TracePipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_TraceMeta;
     Rendering::DescriptorSetLayoutDesc m_TraceSet0Layout{};
+    std::unique_ptr<PathTracingRtPipeline> m_RtPipeline;
+    bool m_RtPipelineAttempted = false;
     bool DeclareRayDenoiser(Rendering::RenderGraph::RGFrame& frame, uint32_t viewId, uint32_t width, uint32_t height,
                             Rendering::RenderGraph::RGBuffer signal, Rendering::RenderGraph::RGBuffer guide,
                             Rendering::RenderGraph::RGBuffer output);

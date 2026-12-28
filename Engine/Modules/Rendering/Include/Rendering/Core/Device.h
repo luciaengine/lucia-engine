@@ -456,7 +456,12 @@ enum class BufferUsage : uint32_t
     // The buffer backs an acceleration structure. Backend-internal — the AS
     // backend allocates BLAS/TLAS storage with it; same supportsRayQuery
     // contract as AccelerationStructureBuildInput.
-    AccelerationStructureStorage = 1 << 9
+    AccelerationStructureStorage = 1 << 9,
+
+    // The buffer backs a ray-tracing shader binding table (SBT). Backend adds
+    // shader-device-address support automatically. Request only when
+    // RayTracingPipelineCapabilities::SupportsRayTracingPipeline is true.
+    ShaderBindingTable = 1 << 10
 };
 
 // Bitwise operators for BufferUsage
