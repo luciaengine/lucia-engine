@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "displayName": "Ravine Procedural Gorge",
   "icon": "Preview/icon.svg",
-  "screenshot": "Preview/artwork.svg",
+  "screenshot": "Preview/screenshot.jpg",
   "upstreams": [
     {
       "name": "Ravine",
