@@ -26,6 +26,8 @@
 #include "RGPassQuery.h"
 #include "SceneLoadTracker/SceneLoadTracker.h"
 #include "HeldPipelineBuilds.h"
+#include "HeldCompileWorkers.h"
+#include "MaterialCompileTestInputs.h"
 #include "SceneLoadTrackerTestAccess.h"
 #include "ScopedScriptingFreeEngine.h"
 #include "Rendering/Materials/MaterialBuildContext.h"
@@ -297,7 +299,8 @@ struct MeteringDepthFrame
     std::set<std::string> ResourceNames;      // the names of the resources the frame's passes access
 };
 
-MeteringDepthFrame DeclareOneFrame(MeteringDepthFixture& f, RenderPipelineInstance& instance, uint32_t index)
+MeteringDepthFrame DeclareOneFrame(MeteringDepthFixture& f, RenderPipelineInstance& instance, uint32_t index,
+                                   GameEngine::Testing::HeldCompileWorkers* held = nullptr)
 {
     MeteringDepthFrame out;
     FramePools pools(f.Device);
@@ -312,6 +315,8 @@ MeteringDepthFrame DeclareOneFrame(MeteringDepthFixture& f, RenderPipelineInstan
     const std::vector<ViewTargetsRG> targets = {ViewTargetsRG{f.View, color, depth, {}}};
     const std::vector<Rendering::ViewDesc> views(f.Rs->Views().GetViews().begin(), f.Rs->Views().GetViews().end());
     instance.Declare(frame, targets, views);
+    if (held)
+        held->Release(); // The depth resolve can wait for a worker during frame execution.
 
     const RenderGraph::RGGraph& g = frame.Graph();
     std::set<RenderGraph::RGPassId> resolveWriters;
@@ -1064,14 +1069,20 @@ TEST(RenderPipelineDeclareTests, CreatingAnOceanBeforeTheBackgroundPublishKeepsT
     {
         RenderPipelineInstance instance(*f.Rs, f.Registry);
         instance.SetBlueprint(f.Blueprint(true, false, true));
-        // Keep the worker's result pending until both views have asked for the first real draw.
-        for (uint32_t i = 0; i < 4u; ++i)
+        // Startup can still be building the world's shaders when the user creates the ocean.
+        // The ocean must be queued on the first eligible frame, behind any higher priority work.
         {
-            (void)DeclareOneFrame(f, instance, i);
-            EXPECT_TRUE(WaitForTheCompileTasks(f.Rs->Materials()));
-            if (IsSurfaceCompileOnWorker(f))
-                break;
+            GameEngine::Testing::HeldCompileWorkers hold;
+            ASSERT_TRUE(hold.AllHeld());
+            auto& materials = f.Rs->Materials();
+            materials.PrewarmMaterialBaseShader(GameEngine::Testing::StandardDocument("Startup"), {});
+            const auto progress = materials.GetPrewarmProgress();
+            EXPECT_GT(progress.submitted, progress.completed);
+            (void)DeclareOneFrame(f, instance, 0u, &hold);
+            EXPECT_TRUE(IsSurfaceCompileOnWorker(f));
         }
+        // Keep the worker's result pending until both views have asked for the first real draw.
+        EXPECT_TRUE(WaitForTheCompileTasks(f.Rs->Materials()));
         EXPECT_TRUE(IsSurfaceCompileOnWorker(f));
         EXPECT_TRUE(ocean.Initialize(f.Device));
         ocean.SetHasOcean(true);

@@ -8,7 +8,6 @@
 #include "Ocean/WaterRippleFeature.h"
 
 #include "Core/Engine.h"
-#include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/ReflectionsProvider.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
@@ -188,9 +187,7 @@ Rendering::MaterialKeyword SurfacePassKeywords(Engine::Renderer::Pipeline::ViewD
 bool RequestEditorSurface(Engine::Renderer::Pipeline::ViewDeclare& d, OceanRenderFeature& feature)
 {
     auto& rs = d.Services;
-    const auto pending = rs.Materials().GetPrewarmProgress();
-    if (pending.submitted != pending.completed || !EngineCore::GetInstance().IsInitialized() ||
-        rs.Views().GetViewWorldColorSampleCount(d.View.id) == 0u)
+    if (!EngineCore::GetInstance().IsInitialized() || rs.Views().GetViewWorldColorSampleCount(d.View.id) == 0u)
         return false;
 
     // The world pass recorded the resolved color format and sample count. Its other outputs
@@ -202,7 +199,8 @@ bool RequestEditorSurface(Engine::Renderer::Pipeline::ViewDeclare& d, OceanRende
     if (formats.ColorCount < 1u + targets.ExtraColorCount)
         return false;
     formats.ColorCount = static_cast<uint8_t>(1u + targets.ExtraColorCount);
-    // No draw waits for these shaders. Keep them out of the scene's loading gates.
+    // Queue behind foreground compiles as soon as the target formats are known.
+    // Waiting for an empty queue can defer registration past the first ocean draw.
     const Rendering::BackgroundPipelineRequest background;
     return feature.RequestSurfacePipeline(rs, d.View.id, keywords, formats);
 }
