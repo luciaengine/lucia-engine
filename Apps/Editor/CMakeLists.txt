@@ -2274,6 +2274,10 @@ target_include_directories(Editor PRIVATE
 # so Editor.exe must not link those modules directly. Doing so can duplicate
 # singletons and, on macOS, can pull static GLFW into both Editor and libEngine.dylib.
 target_link_libraries(Editor PRIVATE Engine EditorSDK)
+if(TARGET ThreeJsStandaloneHostLib)
+	target_link_libraries(Editor PRIVATE ThreeJsStandaloneHostLib)
+	target_compile_definitions(Editor PRIVATE GE_HAS_THREEJS_STANDALONE_HOST=1)
+endif()
 # Header-only: the screenshot dither reads the shared interleaved gradient noise.
 target_link_libraries(Editor PRIVATE Noise)
 

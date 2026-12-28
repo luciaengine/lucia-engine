@@ -3,6 +3,48 @@ if(EMSCRIPTEN)
     return()
 endif()
 
+find_package(nlohmann_json CONFIG REQUIRED)
+
+# Lean standalone host configuration, manifest, HUD telemetry, and bundle packager
+# (no Editor, CoreCLR, GPU, or JS-engine dependencies).
+add_library(ThreeJsStandaloneHostLib STATIC
+    Host/StandaloneHostHud.cpp
+    Host/StandaloneHostHud.h
+    Host/StandaloneHostManifest.cpp
+    Host/StandaloneHostManifest.h
+    Host/StandaloneHostOptions.cpp
+    Host/StandaloneHostOptions.h
+    Host/StandaloneThreeHostPackager.cpp
+    Host/StandaloneThreeHostPackager.h)
+set_target_properties(ThreeJsStandaloneHostLib PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+    UNITY_BUILD OFF
+    FOLDER "Packages/threejs-runtime")
+target_compile_features(ThreeJsStandaloneHostLib PUBLIC cxx_std_20)
+target_include_directories(ThreeJsStandaloneHostLib
+    PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}")
+target_link_libraries(ThreeJsStandaloneHostLib
+    PUBLIC
+        Types
+    PRIVATE
+        nlohmann_json::nlohmann_json)
+
+if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
+    add_executable(ThreeJsStandaloneHostTests
+        Tests/ThreeJsStandaloneHostTests.cpp)
+    set_target_properties(ThreeJsStandaloneHostTests PROPERTIES
+        UNITY_BUILD OFF
+        FOLDER "Tests/Packages")
+    target_compile_features(ThreeJsStandaloneHostTests PRIVATE cxx_std_20)
+    target_link_libraries(ThreeJsStandaloneHostTests PRIVATE
+        ThreeJsStandaloneHostLib
+        GTest::gtest
+        GTest::gtest_main)
+    ge_set_output_tests(ThreeJsStandaloneHostTests)
+    add_test(NAME ThreeJsStandaloneHostTests COMMAND $<TARGET_FILE:ThreeJsStandaloneHostTests>)
+endif()
+
 set(_ge_use_jsc OFF)
 if(APPLE)
     find_library(GE_JSC_FRAMEWORK JavaScriptCore)
@@ -19,7 +61,6 @@ if(NOT _ge_use_jsc)
     endif()
 endif()
 
-find_package(nlohmann_json CONFIG REQUIRED)
 find_path(GE_THREEJS_STB_INCLUDE_DIR "stb_image.h")
 find_path(GE_THREEJS_WGPU_INCLUDE_DIR NAMES webgpu/webgpu.h)
 find_library(GE_THREEJS_WGPU_LIBRARY NAMES wgpu_native)
@@ -127,6 +168,24 @@ if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
         KIND runtime
         PREBUILT_SUBDIR Binaries/Runtime)
     target_link_libraries(GePkgModule_ThreeJsRuntime PRIVATE ThreeJsRuntimeCore)
+
+    add_executable(ThreeJsStandaloneHost
+        Host/main.cpp)
+    set_target_properties(ThreeJsStandaloneHost PROPERTIES
+        UNITY_BUILD OFF
+        FOLDER "Packages/threejs-runtime")
+    target_compile_features(ThreeJsStandaloneHost PRIVATE cxx_std_20)
+    target_link_libraries(ThreeJsStandaloneHost PRIVATE
+        ThreeJsStandaloneHostLib
+        ThreeJsRuntimeCore)
+    ge_set_output_app(ThreeJsStandaloneHost "ThreeJsStandaloneHost")
+    ge_stage_runtime_dependencies(ThreeJsStandaloneHost)
+    if(_ge_use_jsc)
+        add_custom_command(TARGET ThreeJsStandaloneHost POST_BUILD
+            COMMAND codesign -f -s - --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/cmake/AllowJit.entitlements" "$<TARGET_FILE:ThreeJsStandaloneHost>"
+            COMMENT "Signing ThreeJsStandaloneHost with allow-jit entitlement for JavaScriptCore JIT"
+            VERBATIM)
+    endif()
 endif()
 
 if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))

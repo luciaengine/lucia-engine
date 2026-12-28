@@ -11,6 +11,9 @@
 #include "Logger/Logger.h"
 #include "Platform/Process.h"
 #include "Types/PathUtils.h"
+#if defined(GE_HAS_THREEJS_STANDALONE_HOST)
+#include "Host/StandaloneThreeHostPackager.h"
+#endif
 
 #include <filesystem>
 #include <utility>
@@ -105,6 +108,70 @@ bool RunStandaloneThreeBuild(const BuildSettings& settings, BuildPipeline& pipel
     if (result.exitCode != 0)
         return fail(lastLine.empty() ? "Standalone Three.js export failed." : lastLine);
 
+#if defined(GE_HAS_THREEJS_STANDALONE_HOST)
+    std::filesystem::path nativeStaging;
+    bool nativeHost = false;
+    if (projectSettings.TryGetBool(BuildPlatformPrefKey(settings.platformName, "nativeHost"), nativeHost) &&
+        nativeHost)
+    {
+#if defined(_WIN32)
+        constexpr std::string_view kHostExecutableName = "ThreeJsStandaloneHost.exe";
+#else
+        constexpr std::string_view kHostExecutableName = "ThreeJsStandaloneHost";
+#endif
+        error.clear();
+        std::filesystem::path hostExecutable = settings.runtimeDepsPath / PathFromUtf8(kHostExecutableName);
+        if (!std::filesystem::is_regular_file(hostExecutable, error))
+        {
+            error.clear();
+            hostExecutable = settings.runtimeDepsPath.parent_path() / "Apps" / "ThreeJsStandaloneHost" /
+                             PathFromUtf8(kHostExecutableName);
+        }
+        if (!std::filesystem::is_regular_file(hostExecutable, error))
+        {
+            return fail("Standalone Three.js native host executable is missing from this Editor installation. "
+                        "Build the ThreeJsStandaloneHost target and retry.");
+        }
+
+        ThreeJsRuntime::StandaloneThreeHostPackageRequest packageRequest{};
+        packageRequest.BundleDir = staging;
+        nativeStaging = staging;
+        nativeStaging += "-native";
+        packageRequest.OutputDir = nativeStaging;
+        packageRequest.HostExecutable = hostExecutable;
+        packageRequest.EntryRelativePath = "game.js";
+        packageRequest.Title = PathToUtf8(settings.projectRoot.filename());
+        if (packageRequest.Title.empty())
+            packageRequest.Title = "Lucia Three.js App";
+
+        std::string rendererPref;
+        if (projectSettings.TryGetString(BuildPlatformPrefKey(settings.platformName, "nativeRenderer"), rendererPref))
+        {
+            ThreeJsRuntime::HostRendererMode parsedMode = ThreeJsRuntime::HostRendererMode::WebGpu;
+            if (!ThreeJsRuntime::ParseHostRendererMode(rendererPref, parsedMode))
+                return fail("Invalid Standalone Three.js nativeRenderer setting '" + rendererPref +
+                            "'. Expected 'webgpu' or 'pathtrace'.");
+            packageRequest.DefaultRenderer = parsedMode;
+        }
+
+        ThreeJsRuntime::StandaloneThreeHostPackageResult packageResult{};
+        std::string packageError;
+        if (!ThreeJsRuntime::StageStandaloneThreeHostPackage(packageRequest, packageResult, packageError))
+            return fail(packageError);
+    }
+    struct NativeStagingCleanup
+    {
+        const std::filesystem::path& Path;
+        ~NativeStagingCleanup()
+        {
+            if (Path.empty())
+                return;
+            std::error_code ignored;
+            std::filesystem::remove_all(Path, ignored);
+        }
+    } nativeCleanup{nativeStaging};
+#endif
+
     BuildProgress finished{BuildProgress::Stage::Complete, 1.0f,
                            "Standalone Three.js export complete: " + PathToUtf8(output)};
     if (!PromoteBuildOutput(staging, output, finished.errors, finished.warnings,
@@ -117,6 +184,19 @@ bool RunStandaloneThreeBuild(const BuildSettings& settings, BuildPipeline& pipel
         progress(finished);
         return false;
     }
+#if defined(GE_HAS_THREEJS_STANDALONE_HOST)
+    if (!nativeStaging.empty() &&
+        !PromoteBuildOutput(nativeStaging, output / "NativeHost", finished.errors, finished.warnings,
+                            [&pipeline]() { return pipeline.IsCancelled(); }))
+    {
+        finished.currentStage = BuildProgress::Stage::Failed;
+        finished.cancelled = pipeline.IsCancelled();
+        finished.statusMessage = finished.errors.empty() ? "Could not publish the Standalone Three.js native host."
+                                                          : finished.errors.front();
+        progress(finished);
+        return false;
+    }
+#endif
     progress(finished);
     return true;
 }
