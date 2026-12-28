@@ -77,6 +77,12 @@ public:
                        const OceanCascadeLayoutGPU& flowLayout, float flowScale, float time,
                        bool available);
 
+    // Optional dynamic-wave cascade inputs folded into the combined displacement.
+    void SetDynWavesInputs(::GameEngine::Rendering::TextureHandle dynWavesTexture,
+                           ::GameEngine::Rendering::SamplerHandle dynWavesSampler,
+                           const OceanCascadeLayoutGPU& dynWavesLayout, float amplitude,
+                           float horizontalDisplacement, float displacementClamp, bool available);
+
     // Finalize this frame's GPU params (the cascade layout BeginFrame snapped).
     // Called at DECLARE time; the caller writes the result into a render-graph
     // upload-ring allocation and hands the {buffer, offset} to PrepareDispatch.
@@ -112,11 +118,13 @@ private:
 
     OceanCombineParamsGPU m_Params;
 
-    // Per-frame inputs captured by SetFrameInputs / SetFlowInputs.
+    // Per-frame inputs captured by SetFrameInputs / SetFlowInputs / SetDynWavesInputs.
     ::GameEngine::Rendering::TextureHandle m_FFTDisplacement;
     ::GameEngine::Rendering::SamplerHandle m_FFTSampler;
     ::GameEngine::Rendering::TextureHandle m_FlowTexture;
     ::GameEngine::Rendering::SamplerHandle m_FlowSampler;
+    ::GameEngine::Rendering::TextureHandle m_DynWavesTexture;
+    ::GameEngine::Rendering::SamplerHandle m_DynWavesSampler;
 };
 
 } // namespace GameEngine::Ocean

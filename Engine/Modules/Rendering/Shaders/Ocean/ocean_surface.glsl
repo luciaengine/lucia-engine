@@ -457,7 +457,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // of the simulated ripple height so the interactive ripples shade correctly
     // (the vertex stage already added their displacement). Central difference of
     // the height field; inert when the sim is inactive (returns 0 height).
-    if (GE_OCEAN_DYN_WAVES && uDynamicWavesAvailable != 0u)
+    if (GE_OCEAN_DYN_WAVES && uDynamicWavesAvailable != 0u &&
+        (uCombineWavesAvailable == 0u || uFFTCascadeCount == 0u))
     {
         vec2 wXZ = sIn.uv0;
         float de = 0.5;

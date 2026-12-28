@@ -170,5 +170,229 @@ TEST(OceanBuoyancyTests, AScaledTurnedBoxStartedOffLevelRightsItselfAtTheOriginA
     EXPECT_LT(farFromTheOrigin.TiltDegrees, kMaxTiltDegrees) << "the box does not right itself 300 km out";
 }
 
+TEST(OceanBuoyancyTests, CustomProbesApplyAsymmetricHullPitchTorque)
+{
+    auto runHull = [](const Components::OceanBuoyancy& config, float64 horizontal)
+    {
+        ScopedPhysicsWorld physicsScope;
+        Physics::PhysicsWorld& physics = PhysicsECS::PhysicsWorldService::Get();
+
+        Engine::Renderer::RenderServices renderServices;
+        OceanRenderFeature& ocean = renderServices.EnsureFeature<OceanRenderFeature>();
+        ocean.SetHasOcean(true);
+        OceanParamsGPU params{};
+        params.SeaLevel = 0.0f;
+        params.GerstnerWaveCount = 0u;
+        ocean.SetParams(params);
+
+        const Mathematics::WorldPosition start{horizontal, 0.0, horizontal};
+        Physics::BoxShapeDef box{};
+        box.halfExtents = Mathematics::Vector3(0.5f, 0.5f, 2.0f);
+        Physics::BodySettings settings{};
+        settings.shape = physics.CreateShape(box);
+        settings.motionType = Physics::MotionType::Dynamic;
+        settings.mass = 1.0f;
+        settings.position = start;
+        settings.rotation = Mathematics::Quaternion::Identity();
+        Components::PhysicsBody body{};
+        body.body = physics.CreateBody(settings);
+        body.initialized = true;
+
+        ECS::World world;
+        const ECS::EntityHandle entity = world.CreateEntity();
+        world.AddComponentImmediate<Components::Transform>(
+            entity, Components::Transform::FromTRS(start, settings.rotation, Mathematics::Vector3(1.0f, 1.0f, 1.0f)));
+        Components::WorldTransform wt{};
+        wt.Position = start;
+        world.AddComponentImmediate<Components::WorldTransform>(entity, wt);
+        world.AddComponentImmediate<Components::PhysicsBody>(entity, body);
+        world.AddComponentImmediate<Components::OceanBuoyancy>(entity, config);
+
+        OceanBuoyancySystem buoyancy(&renderServices);
+        PhysicsECS::PhysicsStepSystem step;
+        PhysicsECS::PhysicsWritebackSystem writeback;
+        const float32 dt = PhysicsECS::PhysicsWorldService::GetSettings().fixedTimeStep;
+        for (int32 i = 0; i < 60; ++i)
+        {
+            buoyancy.Update(world, dt);
+            step.Update(world, dt);
+            writeback.Update(world, dt);
+        }
+        return physics.GetBodyTransform(body.body).rotation.Rotate(Mathematics::Vector3(0.0f, 0.0f, 1.0f));
+    };
+
+    // Bow-heavy custom probe weights lift the bow (+Z) higher than the stern (-Z), producing pitch.
+    Components::OceanBuoyancy custom{};
+    custom.Mode = Components::OceanBuoyancyMode::CustomProbes;
+    custom.ProbeCount = 2u;
+    custom.ProbeOffsetX[0] = 0.0f;
+    custom.ProbeOffsetY[0] = 0.0f;
+    custom.ProbeOffsetZ[0] = 1.5f;
+    custom.ProbeWeight[0] = 3.0f;
+    custom.ProbeOffsetX[1] = 0.0f;
+    custom.ProbeOffsetY[1] = 0.0f;
+    custom.ProbeOffsetZ[1] = -1.5f;
+    custom.ProbeWeight[1] = 1.0f;
+
+    const Mathematics::Vector3 forwardNear = runHull(custom, kNearTheOrigin);
+    const Mathematics::Vector3 forwardFar = runHull(custom, kFarFromTheOrigin);
+    EXPECT_GT(forwardNear.y, 0.02f) << "heavier bow probe should pitch the bow (+Z) upward";
+    EXPECT_NEAR(forwardFar.y, forwardNear.y, 1e-3f) << "custom probe pitch should match 300 km out";
+
+    // ProbeCount == 0 in CustomProbes mode falls back to symmetric FourCornerProbes and stays level.
+    Components::OceanBuoyancy fallback{};
+    fallback.Mode = Components::OceanBuoyancyMode::CustomProbes;
+    fallback.ProbeCount = 0u;
+    const Mathematics::Vector3 fallbackForward = runHull(fallback, kNearTheOrigin);
+    EXPECT_NEAR(fallbackForward.y, 0.0f, 1e-3f);
+}
+
+TEST(OceanBuoyancyTests, AlignNormalTiltsBodyTowardSlopedWaveNormal)
+{
+    auto runAlign = [](float32 alignStrength)
+    {
+        ScopedPhysicsWorld physicsScope;
+        Physics::PhysicsWorld& physics = PhysicsECS::PhysicsWorldService::Get();
+
+        Engine::Renderer::RenderServices renderServices;
+        OceanRenderFeature& ocean = renderServices.EnsureFeature<OceanRenderFeature>();
+        ocean.SetHasOcean(true);
+        OceanParamsGPU params{};
+        params.SeaLevel = 0.0f;
+        params.GerstnerWaveCount = 1u;
+        params.Waves[0].DirectionX = 1.0f;
+        params.Waves[0].DirectionZ = 0.0f;
+        params.Waves[0].Wavelength = 40.0f;
+        params.Waves[0].Amplitude = 2.0f;
+        params.Waves[0].Steepness = 0.0f;
+        params.Waves[0].Speed = 0.0f;
+        params.Time = 0.0f;
+        ocean.SetParams(params);
+
+        // At x = 0, sin(k * x) = 0 and cos(k * x) = 1 -> positive dHeight/dX -> normal tilts toward -X.
+        const Mathematics::WorldPosition start{0.0, 0.0, 0.0};
+        Physics::BoxShapeDef box{};
+        box.halfExtents = Mathematics::Vector3(kBoxHalfSize, kBoxHalfSize, kBoxHalfSize);
+        Physics::BodySettings settings{};
+        settings.shape = physics.CreateShape(box);
+        settings.motionType = Physics::MotionType::Dynamic;
+        settings.mass = 1.0f;
+        settings.position = start;
+        settings.rotation = Mathematics::Quaternion::Identity();
+        Components::PhysicsBody body{};
+        body.body = physics.CreateBody(settings);
+        body.initialized = true;
+
+        Components::OceanBuoyancy alignConfig{};
+        alignConfig.Mode = Components::OceanBuoyancyMode::AlignNormal;
+        alignConfig.ProbeRadius = 0.05f;
+        alignConfig.NormalAlignStrength = alignStrength;
+
+        ECS::World world;
+        const ECS::EntityHandle entity = world.CreateEntity();
+        world.AddComponentImmediate<Components::Transform>(
+            entity, Components::Transform::FromTRS(start, settings.rotation, Mathematics::Vector3(1.0f, 1.0f, 1.0f)));
+        Components::WorldTransform wt{};
+        wt.Position = start;
+        world.AddComponentImmediate<Components::WorldTransform>(entity, wt);
+        world.AddComponentImmediate<Components::PhysicsBody>(entity, body);
+        world.AddComponentImmediate<Components::OceanBuoyancy>(entity, alignConfig);
+
+        OceanBuoyancySystem buoyancy(&renderServices);
+        PhysicsECS::PhysicsStepSystem step;
+        PhysicsECS::PhysicsWritebackSystem writeback;
+        const float32 dt = PhysicsECS::PhysicsWorldService::GetSettings().fixedTimeStep;
+        for (int32 i = 0; i < 30; ++i)
+        {
+            buoyancy.Update(world, dt);
+            step.Update(world, dt);
+            writeback.Update(world, dt);
+        }
+
+        return physics.GetBodyTransform(body.body).rotation.Rotate(Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    };
+
+    const Mathematics::Vector3 upNoTorque = runAlign(0.0f);
+    const Mathematics::Vector3 upAligned = runAlign(10.0f);
+    EXPECT_NEAR(upNoTorque.x, 0.0f, 1e-3f) << "AlignNormal with zero strength should apply no corner torque";
+    EXPECT_LT(upAligned.x, -0.05f) << "AlignNormal should tilt the body's up axis toward the sloped wave normal";
+}
+
+TEST(OceanBuoyancyTests, AnisotropicDragDampsLateralDriftFasterThanForwardMotion)
+{
+    auto runWithYaw = [](float32 yawDegrees)
+    {
+        ScopedPhysicsWorld physicsScope;
+        Physics::PhysicsWorld& physics = PhysicsECS::PhysicsWorldService::Get();
+
+        Engine::Renderer::RenderServices renderServices;
+        OceanRenderFeature& ocean = renderServices.EnsureFeature<OceanRenderFeature>();
+        ocean.SetHasOcean(true);
+        OceanParamsGPU params{};
+        params.SeaLevel = 0.0f;
+        params.GerstnerWaveCount = 0u;
+        ocean.SetParams(params);
+
+        const Mathematics::Quaternion yaw = Mathematics::Quaternion::FromAxisAngle(
+            Mathematics::Vector3(0.0f, 1.0f, 0.0f), Mathematics::ToRadians(yawDegrees));
+        const Mathematics::Vector3 localRight = yaw.Rotate(Mathematics::Vector3(1.0f, 0.0f, 0.0f));
+        const Mathematics::Vector3 localForward = yaw.Rotate(Mathematics::Vector3(0.0f, 0.0f, 1.0f));
+
+        const Mathematics::WorldPosition start{0.0, -0.25, 0.0};
+        Physics::BoxShapeDef box{};
+        box.halfExtents = Mathematics::Vector3(kBoxHalfSize, kBoxHalfSize, kBoxHalfSize);
+        Physics::BodySettings settings{};
+        settings.shape = physics.CreateShape(box);
+        settings.motionType = Physics::MotionType::Dynamic;
+        settings.mass = 1.0f;
+        settings.position = start;
+        settings.rotation = yaw;
+        settings.gravityScale = 0.0f;
+        settings.linearDamping = 0.0f;
+        Components::PhysicsBody body{};
+        body.body = physics.CreateBody(settings);
+        body.initialized = true;
+        physics.SetLinearVelocity(body.body, (localRight + localForward) * 4.0f);
+
+        Components::OceanBuoyancy config{};
+        config.BuoyancyStrength = 0.0f;
+        config.UseAnisotropicDrag = true;
+        config.DragInWaterRight = 4.0f;
+        config.DragInWaterUp = 1.0f;
+        config.DragInWaterForward = 0.25f;
+
+        ECS::World world;
+        const ECS::EntityHandle entity = world.CreateEntity();
+        world.AddComponentImmediate<Components::Transform>(
+            entity, Components::Transform::FromTRS(start, yaw, Mathematics::Vector3(1.0f, 1.0f, 1.0f)));
+        Components::WorldTransform wt{};
+        wt.Position = start;
+        world.AddComponentImmediate<Components::WorldTransform>(entity, wt);
+        world.AddComponentImmediate<Components::PhysicsBody>(entity, body);
+        world.AddComponentImmediate<Components::OceanBuoyancy>(entity, config);
+
+        OceanBuoyancySystem buoyancy(&renderServices);
+        PhysicsECS::PhysicsStepSystem step;
+        const float32 dt = PhysicsECS::PhysicsWorldService::GetSettings().fixedTimeStep;
+        for (int32 i = 0; i < 20; ++i)
+        {
+            buoyancy.Update(world, dt);
+            step.Update(world, dt);
+        }
+
+        const Physics::Vector3 v = physics.GetLinearVelocity(body.body);
+        const float32 vRight = Mathematics::Vector3::Dot(Mathematics::Vector3(v.x, v.y, v.z), localRight);
+        const float32 vForward = Mathematics::Vector3::Dot(Mathematics::Vector3(v.x, v.y, v.z), localForward);
+        return std::pair<float32, float32>{vRight, vForward};
+    };
+
+    const auto [right0, fwd0] = runWithYaw(0.0f);
+    EXPECT_LT(right0, fwd0 * 0.5f) << "lateral velocity should damp significantly faster than forward velocity";
+
+    const auto [right90, fwd90] = runWithYaw(90.0f);
+    EXPECT_NEAR(right90, right0, 1e-3f) << "anisotropic drag should follow rotated local Right axis";
+    EXPECT_NEAR(fwd90, fwd0, 1e-3f) << "anisotropic drag should follow rotated local Forward axis";
+}
+
 } // namespace
 } // namespace GameEngine::Ocean

@@ -28,7 +28,8 @@ class LakeRenderFeature;
 class OceanRenderFeature;
 class ShallowWaterRenderFeature;
 
-// Lifts each OceanBuoyancy + PhysicsBody entity at its submerged probes of four, and adds water drag.
+// Lifts each OceanBuoyancy + PhysicsBody entity using four-corner, custom multi-probe, or
+// normal-aligned sampling, and applies isotropic or local-frame anisotropic water drag.
 // The physics backend clears the forces after each step, so this system runs before each step.
 // The water heights come from a persistent ocean query; a missing result uses the fallback chain.
 class OceanBuoyancySystem : public ECS::ISystem
@@ -42,7 +43,7 @@ public:
     void Update(ECS::World& world, float32 deltaTime) override;
 
 private:
-    // Samples the water at the four probes of one body at its current pose, and adds the lift and the drag.
+    // Samples the water at the body's active probes at its current pose, and adds lift, alignment torque, and drag.
     void ApplyBuoyancy(ECS::EntityHandle entity, const Components::OceanBuoyancy& buoyancy,
                        const Components::PhysicsBody& body, OceanRenderFeature* feature,
                        IOceanCollisionProvider* collision, LakeRenderFeature* lakeFeature,

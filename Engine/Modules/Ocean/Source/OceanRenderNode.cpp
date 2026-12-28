@@ -1266,6 +1266,17 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
             combineFlowReady ? feature.GetFlow().LayoutInAnchor(snapEye.Anchor)
                              : OceanCascadeLayoutGPU{},
             1.0f, feature.GetParams().Time, combineFlowReady);
+        const bool combineDynReady =
+            feature.IsDynWavesReady() && feature.IsDynWavesEnabled() &&
+            feature.GetDynWavesTexture(d.Frame).IsValid();
+        feature.GetCombineSim().SetDynWavesInputs(
+            combineDynReady ? feature.GetDynWavesTexture(d.Frame) : Rendering::TextureHandle{},
+            combineDynReady ? feature.GetDynWavesSampler() : Rendering::SamplerHandle{},
+            combineDynReady ? feature.GetDynWaves().LayoutInAnchor(d.Frame, snapEye.Anchor)
+                            : OceanCascadeLayoutGPU{},
+            feature.GetParams().DynWavesAmplitude,
+            feature.GetParams().DynWavesHorizontalDisplacement,
+            feature.GetParams().DynWavesDisplacementClamp, combineDynReady);
         auto* featurePtrCombine = &feature;
         const auto combineParams = d.Frame.AllocUpload<OceanCombineParamsGPU>();
         if (combineParams.Valid())
@@ -1273,6 +1284,8 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
         const RenderGraph::RGTexture fftReadRG = feature.GetFFT().ImportDisplacementRG(d.Frame);
         const RenderGraph::RGTexture combineFlowRG =
             combineFlowReady ? feature.GetFlow().ImportRG(d.Frame) : RenderGraph::RGTexture{};
+        const RenderGraph::RGTexture combineDynRG =
+            combineDynReady ? feature.GetDynWaves().ImportWriteRG(d.Frame) : RenderGraph::RGTexture{};
         combineRG = feature.GetCombineSim().ImportRG(d.Frame);
         auto* preparedCombine = d.Frame.AllocatePassData<OceanPreparedDispatch>();
         d.Frame.AddPass(
@@ -1290,6 +1303,8 @@ void OceanRenderNode::DeclareForView(Engine::Renderer::Pipeline::ViewDeclare& d)
                     p.Read(fftReadRG, RenderGraph::RGTextureRead::SampledCompute);
                 if (combineFlowRG.IsValid())
                     p.Read(combineFlowRG, RenderGraph::RGTextureRead::SampledCompute);
+                if (combineDynRG.IsValid())
+                    p.Read(combineDynRG, RenderGraph::RGTextureRead::SampledCompute);
                 p.Write(combineRG, RenderGraph::RGTextureWrite::Storage);
             },
             [featurePtrCombine, preparedCombine](RenderGraph::RGContext& ctx)
