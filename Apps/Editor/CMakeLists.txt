@@ -632,6 +632,7 @@ set(EDITOR_SOURCES
 	Source/Panels/Animation/AnimationGraphPanel.cpp
 	Source/Panels/GameLogicGraphPanel.cpp
 	Source/Panels/ProceduralGraphPanel.cpp
+	Source/Panels/VfxGraph/VfxGraphPanel.cpp
 		Source/ShaderGraph/MaterialGraph/MaterialGraphPreviewHost.cpp
 
 	# VCS glue (provider-agnostic; providers live in Packages/*-vcs)
