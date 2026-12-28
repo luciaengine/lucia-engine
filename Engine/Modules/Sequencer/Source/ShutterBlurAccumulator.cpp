@@ -1,12 +1,14 @@
 #include "Sequencer/ShutterBlurAccumulator.h"
 
 #include "Mathematics/Interpolation.h"
+#include "Types/Fnv1a.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
 #include <numbers>
+#include <string_view>
 
 namespace GameEngine::Sequencer
 {
@@ -24,27 +26,13 @@ constexpr double kPqC3 = (2392.0 / 4096.0) * 32.0;
 
 static_assert(sizeof(ColorLinear) == 4u * sizeof(float));
 
-void SetError(std::string* outError, const std::string& message)
+bool ReportError(std::string* outError, std::string_view message)
 {
     if (outError != nullptr)
     {
         *outError = message;
     }
-}
-
-uint32_t MixHash(uint32_t state)
-{
-    state += 0x9E3779B9u;
-    state = (state ^ (state >> 16u)) * 0x85EBCA6Bu;
-    state = (state ^ (state >> 13u)) * 0xC2B2AE35u;
-    return state ^ (state >> 16u);
-}
-
-float HashToUnitFloat(uint32_t hashValue)
-{
-    // Retain the top 24 bits for exact IEEE-754 float32 spacing in [0.0, 1.0).
-    constexpr float kInvTwoPow24 = 1.0f / 16777216.0f;
-    return static_cast<float>(hashValue >> 8u) * kInvTwoPow24;
+    return false;
 }
 
 float SanitizeFinite(float value)
@@ -107,24 +95,20 @@ bool ValidateDitherAndMotion(const ShutterBlurConfig& config,
 {
     if (!std::isfinite(dither.AmplitudeLsb) || dither.AmplitudeLsb < 0.0f)
     {
-        SetError(outError, "Dither AmplitudeLsb must be finite and non-negative");
-        return false;
+        return ReportError(outError, "Dither AmplitudeLsb must be finite and non-negative");
     }
     if (!std::isfinite(dither.MotionThreshold) || dither.MotionThreshold < 0.0f)
     {
-        SetError(outError, "Dither MotionThreshold must be finite and non-negative");
-        return false;
+        return ReportError(outError, "Dither MotionThreshold must be finite and non-negative");
     }
     if (!std::isfinite(dither.MotionFullScale) || dither.MotionFullScale < 0.0f)
     {
-        SetError(outError, "Dither MotionFullScale must be finite and non-negative");
-        return false;
+        return ReportError(outError, "Dither MotionFullScale must be finite and non-negative");
     }
     const std::size_t expectedPixels = static_cast<std::size_t>(config.Width) * static_cast<std::size_t>(config.Height);
     if (!motionPixels.empty() && motionPixels.size() != expectedPixels)
     {
-        SetError(outError, "Motion buffer element count does not match accumulator pixel count");
-        return false;
+        return ReportError(outError, "Motion buffer element count does not match accumulator pixel count");
     }
     return true;
 }
@@ -216,20 +200,28 @@ float EncodePqFromNits(double luminanceNits)
     {
         return 0.0f;
     }
-    const double normalizedLuminance = std::clamp(luminanceNits / kPqMaxNits, 0.0, 1.0);
+    const double normalizedLuminance =
+        static_cast<double>(Math::Clamp01(static_cast<float>(luminanceNits / kPqMaxNits)));
     const double luminancePow = std::pow(normalizedLuminance, kPqM1);
     const double numerator = kPqC1 + kPqC2 * luminancePow;
     const double denominator = 1.0 + kPqC3 * luminancePow;
-    return static_cast<float>(std::clamp(std::pow(numerator / denominator, kPqM2), 0.0, 1.0));
+    return Math::Clamp01(static_cast<float>(std::pow(numerator / denominator, kPqM2)));
 }
 
 float SampleTpdfNoise(uint32_t pixelX, uint32_t pixelY, uint32_t channelIndex, uint32_t frameSeed)
 {
-    const uint32_t coordHash = MixHash(pixelX ^ MixHash(pixelY + 0x27D4EB2Fu));
-    const uint32_t baseState = MixHash(coordHash ^ MixHash(channelIndex + 0x165667B1u) ^ MixHash(frameSeed));
-    const uint32_t firstSample = MixHash(baseState ^ 0x68E31DA4u);
-    const uint32_t secondSample = MixHash(baseState ^ 0xB5297A4Du);
-    return HashToUnitFloat(firstSample) - HashToUnitFloat(secondSample);
+    uint64_t hash = Hashing::kFnv1a64OffsetBasis;
+    hash = Hashing::Fnv1a64Value(hash, pixelX);
+    hash = Hashing::Fnv1a64Value(hash, pixelY);
+    hash = Hashing::Fnv1a64Value(hash, channelIndex);
+    hash = Hashing::Fnv1a64Value(hash, frameSeed);
+    const uint64_t firstBits = Hashing::SplitMix64(hash);
+    const uint64_t secondBits = Hashing::SplitMix64(firstBits);
+    const float first =
+        static_cast<float>(firstBits >> Hashing::kUnitDrawDiscardedBits) * Hashing::kUnitDrawScale;
+    const float second =
+        static_cast<float>(secondBits >> Hashing::kUnitDrawDiscardedBits) * Hashing::kUnitDrawScale;
+    return first - second;
 }
 
 bool ShutterBlurAccumulator::Configure(const ShutterBlurConfig& config, std::string* outError)
@@ -237,26 +229,22 @@ bool ShutterBlurAccumulator::Configure(const ShutterBlurConfig& config, std::str
     m_Configured = false;
     if (config.Width == 0u || config.Height == 0u)
     {
-        SetError(outError, "ShutterBlurAccumulator dimensions must both be non-zero");
-        return false;
+        return ReportError(outError, "ShutterBlurAccumulator dimensions must both be non-zero");
     }
     const uint64_t pixelCount64 = static_cast<uint64_t>(config.Width) * static_cast<uint64_t>(config.Height);
     if (pixelCount64 > static_cast<uint64_t>(std::numeric_limits<std::size_t>::max() / sizeof(ColorLinear)))
     {
-        SetError(outError, "ShutterBlurAccumulator dimensions overflow allocation size");
-        return false;
+        return ReportError(outError, "ShutterBlurAccumulator dimensions overflow allocation size");
     }
     if (!std::isfinite(config.ShutterAngleDegrees) ||
         static_cast<double>(config.ShutterAngleDegrees) < kMinShutterAngleDegrees ||
         static_cast<double>(config.ShutterAngleDegrees) > kMaxShutterAngleDegrees)
     {
-        SetError(outError, "ShutterAngleDegrees must be finite and within [0, 360]");
-        return false;
+        return ReportError(outError, "ShutterAngleDegrees must be finite and within [0, 360]");
     }
     if (config.TapCount == 0u || config.TapCount > kMaxShutterTapCount)
     {
-        SetError(outError, "TapCount must be within [1, 256]");
-        return false;
+        return ReportError(outError, "TapCount must be within [1, 256]");
     }
 
     m_Config = config;
@@ -288,23 +276,19 @@ bool ShutterBlurAccumulator::AccumulateTap(uint32_t tapIndex,
 {
     if (!m_Configured)
     {
-        SetError(outError, "ShutterBlurAccumulator is not configured");
-        return false;
+        return ReportError(outError, "ShutterBlurAccumulator is not configured");
     }
     if (tapIndex >= m_Config.TapCount)
     {
-        SetError(outError, "Tap index is out of range");
-        return false;
+        return ReportError(outError, "Tap index is out of range");
     }
     if (m_TapReceived[tapIndex] != 0u)
     {
-        SetError(outError, "Tap index has already been accumulated for this frame");
-        return false;
+        return ReportError(outError, "Tap index has already been accumulated for this frame");
     }
     if (tapPixels.size() != m_AccumBuffer.size())
     {
-        SetError(outError, "Tap pixel span size does not match accumulator pixel count");
-        return false;
+        return ReportError(outError, "Tap pixel span size does not match accumulator pixel count");
     }
 
     const float weight = m_Weights[tapIndex];
@@ -329,13 +313,11 @@ bool ShutterBlurAccumulator::ResolveLinear(std::vector<ColorLinear>& outPixels, 
 {
     if (!m_Configured)
     {
-        SetError(outError, "ShutterBlurAccumulator is not configured");
-        return false;
+        return ReportError(outError, "ShutterBlurAccumulator is not configured");
     }
     if (m_AccumulatedTapCount == 0u || m_AccumulatedWeightSum <= 0.0)
     {
-        SetError(outError, "No shutter taps have been accumulated");
-        return false;
+        return ReportError(outError, "No shutter taps have been accumulated");
     }
 
     const std::size_t pixelCount = m_AccumBuffer.size();
@@ -360,8 +342,7 @@ bool ShutterBlurAccumulator::ResolveToSrgb8(const ShutterDitherSettings& dither,
 {
     if (!m_Configured)
     {
-        SetError(outError, "ShutterBlurAccumulator is not configured");
-        return false;
+        return ReportError(outError, "ShutterBlurAccumulator is not configured");
     }
     if (!ValidateDitherAndMotion(m_Config, dither, motionPixels, outError))
     {
@@ -414,13 +395,11 @@ bool ShutterBlurAccumulator::ResolveToPq10Bit(const Pq10BitPackOptions& options,
 {
     if (!m_Configured)
     {
-        SetError(outError, "ShutterBlurAccumulator is not configured");
-        return false;
+        return ReportError(outError, "ShutterBlurAccumulator is not configured");
     }
     if (!std::isfinite(options.PaperWhiteNits) || options.PaperWhiteNits <= 0.0f)
     {
-        SetError(outError, "PaperWhiteNits must be finite and positive");
-        return false;
+        return ReportError(outError, "PaperWhiteNits must be finite and positive");
     }
     if (!ValidateDitherAndMotion(m_Config, options.Dither, motionPixels, outError))
     {

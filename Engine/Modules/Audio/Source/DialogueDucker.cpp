@@ -16,13 +16,6 @@ constexpr uint32 kMinSampleRate = 8000u;
 constexpr uint32 kSumRefreshInterval = 4096u;
 constexpr float32 kMinActiveReductionDb = 1.0e-5f;
 
-float32 TimeMsToCoeff(float32 timeMs, uint32 sampleRate)
-{
-    const float64 seconds = std::max(0.0001, static_cast<float64>(timeMs) * 0.001);
-    const float64 sr = static_cast<float64>(std::max(kMinSampleRate, sampleRate));
-    return static_cast<float32>(std::exp(-1.0 / (seconds * sr)));
-}
-
 } // namespace
 
 DialogueDucker::DialogueDucker(uint32 sampleRate, const DialogueDuckerConfig& config)

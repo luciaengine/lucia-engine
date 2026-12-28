@@ -1,6 +1,7 @@
 #include "Ocean/OceanCutoutSpray.h"
 
 #include "Mathematics/Interpolation.h"
+#include "Ocean/OceanSurfaceDetail.h"
 
 #include <algorithm>
 #include <cmath>
@@ -10,7 +11,6 @@ namespace GameEngine::Ocean
 {
 namespace
 {
-constexpr float32 kMinDirectionLengthSq = 1.0e-8f;
 constexpr float32 kMinLifetimeSeconds = 0.05f;
 constexpr float32 kMinScaleMeters = 0.01f;
 constexpr float32 kMinSteepnessRampSpan = 0.1f;
@@ -24,17 +24,6 @@ uint32 MixHash(uint32 state)
     uint32 mixed = state * kHashStepA + kHashStepB;
     uint32 word = ((mixed >> ((mixed >> 28u) + 4u)) ^ mixed) * kHashStepC;
     return (word >> 22u) ^ word;
-}
-
-Mathematics::Vector2 SafeNormalizeWind(const Mathematics::Vector2& windDirection)
-{
-    if (!std::isfinite(windDirection.x) || !std::isfinite(windDirection.y))
-        return Mathematics::Vector2(1.0f, 0.0f);
-    const float32 lengthSq = windDirection.x * windDirection.x + windDirection.y * windDirection.y;
-    if (lengthSq < kMinDirectionLengthSq)
-        return Mathematics::Vector2(1.0f, 0.0f);
-    const float32 invLength = 1.0f / std::sqrt(lengthSq);
-    return Mathematics::Vector2(windDirection.x * invLength, windDirection.y * invLength);
 }
 
 void UpdateBasis(OceanSprayCardInstance& instance)
@@ -178,7 +167,7 @@ uint32 OceanCutoutSprayEmitter::EmitFromCrests(std::span<const OceanSprayCrestSa
                                 ? std::max(m_Settings.MaxSpinRadiansPerSecond, 0.0f)
                                 : 0.0f;
 
-    const Mathematics::Vector2 unitWind = SafeNormalizeWind(windDirection);
+    const Mathematics::Vector2 unitWind = OceanSurfaceDetail::NormalizeWindDirection(windDirection);
     const Mathematics::Vector3 windAxis(unitWind.x, 0.0f, unitWind.y);
     const Mathematics::Vector3 crossAxis(-unitWind.y, 0.0f, unitWind.x);
 
@@ -253,7 +242,7 @@ void OceanCutoutSprayEmitter::Step(float32 deltaTimeSeconds,
                                  ? std::max(m_Settings.AirDragPerSecond, 0.0f)
                                  : 0.0f;
 
-    const Mathematics::Vector2 unitWind = SafeNormalizeWind(windDirection);
+    const Mathematics::Vector2 unitWind = OceanSurfaceDetail::NormalizeWindDirection(windDirection);
     const Mathematics::Vector3 targetWindVelocity(unitWind.x * safeWindSpeed * driftFactor,
                                                   0.0f,
                                                   unitWind.y * safeWindSpeed * driftFactor);

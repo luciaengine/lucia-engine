@@ -3,6 +3,7 @@
 #include "Mathematics/Vector3.h"
 #include "Mathematics/WorldPosition.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -126,6 +127,15 @@ struct PlayOptions
 inline float FlushSubnormal(float value) noexcept
 {
     return (std::fabs(value) < 1.0e-18f) ? 0.0f : value;
+}
+
+inline float TimeMsToCoeff(float timeMs, std::uint32_t sampleRate) noexcept
+{
+    constexpr double kMinTimeSeconds = 0.0001;
+    constexpr std::uint32_t kMinSampleRateHz = 8000u;
+    const double seconds = std::max(kMinTimeSeconds, static_cast<double>(timeMs) * 0.001);
+    const double sr = static_cast<double>(std::max(kMinSampleRateHz, sampleRate));
+    return static_cast<float>(std::exp(-1.0 / (seconds * sr)));
 }
 
 } // namespace GameEngine::Audio

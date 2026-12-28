@@ -22,6 +22,7 @@ vec4 OceanCloudReflection(vec3 direction, out bool captured)
 #include "Water/water_shading.glsl"
 #include "Ocean/ocean_surface_material.glsl"
 #include "Includes/masked_bilinear.glsl"
+#include "Includes/ocean_surface_detail.glsl"
 
 // Requires: Includes/surface_io.glsl (included by the adapter)
 
@@ -329,6 +330,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // macroN = the wave normal that drives foam, depth tint, screen-space lookups,
     // shadows, and depth lookups.
     vec3 macroN;
+    float macroNormalLength = 1.0;
     float fftFoam = 0.0;
     if (uFFTCascadeCount > 0u)
     {
@@ -398,7 +400,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         macroN = normalize(vec3(dL.y - dR.y, 2.0 * e, dD.y - dU.y));
         float viewDist = length(sIn.viewVectorWS);
         float farNormalDamp = smoothstep(140.0, 750.0, viewDist) * 0.72;
-        macroN = normalize(mix(macroN, vec3(0.0, 1.0, 0.0), farNormalDamp));
+        vec3 dampedMacroN = mix(macroN, vec3(0.0, 1.0, 0.0), farNormalDamp);
+        macroNormalLength = length(dampedMacroN);
+        macroN = macroNormalLength > 1e-5 ? (dampedMacroN / macroNormalLength) : vec3(0.0, 1.0, 0.0);
 
         // Foam from the horizontal-displacement Jacobian (the reference). Where the
         // choppy displacement folds the surface (J < ~0), waves are pinching /
@@ -479,17 +483,19 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 
     WaterInputs inputs;
     inputs.Look = oceanLook;
+    float extraSlopeVariance = GE_OceanNormalVariance(macroNormalLength, 0.35);
     if (uCombineWavesAvailable != 0u && (!GE_OCEAN_LOCAL_FFT || uLocalFFTAvailable == 0u) &&
         uWaveMaskAvailable == 0u)
     {
         float combineVar = OceanSampleCombinedSlopeVariance(sIn.uv0, surfaceFootprint);
         float distVarScale = smoothstep(0.05, 0.5, surfaceFootprint);
         if (combineVar > 0.0 && distVarScale > 0.0)
-        {
-            inputs.Look.Surface.z = min(
-                sqrt(inputs.Look.Surface.z * inputs.Look.Surface.z + combineVar * distVarScale * 0.08),
-                0.95);
-        }
+            extraSlopeVariance += combineVar * distVarScale * 0.08;
+    }
+    if (extraSlopeVariance > 0.0)
+    {
+        inputs.Look.Surface.z = GE_OceanApplyVarianceToRoughness(
+            inputs.Look.Surface.z, extraSlopeVariance, 0.95);
     }
     inputs.WorldXZ = sIn.uv0;
     inputs.SurfaceFootprint = surfaceFootprint;

@@ -2,11 +2,15 @@
 
 #include "Simulation/ReplayVerifier.h"
 #include "Simulation/TransactionalState.h"
+#include "Types/FlatMap.h"
 
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 struct GeSimStore
@@ -41,6 +45,59 @@ struct GeSimReplay
 
 namespace
 {
+
+template <typename T>
+class HandleTable
+{
+  public:
+    template <typename... Args>
+    T* Emplace(Args&&... args)
+    {
+        auto instance = std::make_unique<T>(std::forward<Args>(args)...);
+        T* rawHandle = instance.get();
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        m_Entries.InsertOrAssign(rawHandle, std::move(instance));
+        return rawHandle;
+    }
+
+    void Destroy(T* handle)
+    {
+        if (handle == nullptr)
+            return;
+        // Release outside the lock so member destructors cannot re-enter the table lock.
+        std::unique_ptr<T> doomed;
+        {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            if (auto* slot = m_Entries.Find(handle))
+            {
+                doomed = std::move(*slot);
+                m_Entries.Erase(handle);
+            }
+        }
+    }
+
+  private:
+    std::mutex m_Mutex;
+    GameEngine::FlatMap<T*, std::unique_ptr<T>> m_Entries;
+};
+
+HandleTable<GeSimStore>& StoreTable()
+{
+    static HandleTable<GeSimStore> table;
+    return table;
+}
+
+HandleTable<GeSimTx>& TransactionTable()
+{
+    static HandleTable<GeSimTx> table;
+    return table;
+}
+
+HandleTable<GeSimReplay>& ReplayTable()
+{
+    static HandleTable<GeSimReplay> table;
+    return table;
+}
 
 bool MakeView(const char* text, uint32_t length, std::string_view& outView) noexcept
 {
@@ -108,12 +165,12 @@ extern "C" {
 
 GeSimStore* ge_sim_store_create(uint64_t seed, uint32_t tickRateHz)
 {
-    return new GeSimStore(seed, tickRateHz);
+    return StoreTable().Emplace(seed, tickRateHz);
 }
 
 void ge_sim_store_destroy(GeSimStore* store)
 {
-    delete store;
+    StoreTable().Destroy(store);
 }
 
 uint64_t ge_sim_store_version(const GeSimStore* store)
@@ -318,12 +375,12 @@ GeSimTx* ge_sim_tx_begin(GeSimStore* store)
 {
     if (store == nullptr)
         return nullptr;
-    return new GeSimTx(store, store->State.BeginTransaction());
+    return TransactionTable().Emplace(store, store->State.BeginTransaction());
 }
 
 void ge_sim_tx_destroy(GeSimTx* transaction)
 {
-    delete transaction;
+    TransactionTable().Destroy(transaction);
 }
 
 int32_t ge_sim_tx_expect_version(GeSimTx* transaction,
@@ -532,12 +589,12 @@ int32_t ge_sim_store_remove_listener(GeSimStore* store, uint64_t listenerId)
 
 GeSimReplay* ge_sim_replay_create(uint64_t seed, uint64_t schemaDigest, uint32_t tickRateHz)
 {
-    return new GeSimReplay(seed, schemaDigest, tickRateHz);
+    return ReplayTable().Emplace(seed, schemaDigest, tickRateHz);
 }
 
 void ge_sim_replay_destroy(GeSimReplay* replay)
 {
-    delete replay;
+    ReplayTable().Destroy(replay);
 }
 
 uint64_t ge_sim_replay_record_frame(GeSimReplay* replay,

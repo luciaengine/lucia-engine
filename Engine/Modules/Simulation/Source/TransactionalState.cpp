@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <bit>
-#include <cctype>
 #include <utility>
 
 namespace GameEngine::Simulation
@@ -23,16 +22,6 @@ bool IsSubtreeMatch(std::string_view prefix, std::string_view path) noexcept
     if (path.substr(0u, prefix.size()) != prefix)
         return false;
     return path.size() == prefix.size() || path[prefix.size()] == '/';
-}
-
-bool HasNonWhitespace(std::string_view segment) noexcept
-{
-    for (const char character : segment)
-    {
-        if (!std::isspace(static_cast<unsigned char>(character)))
-            return true;
-    }
-    return false;
 }
 
 uint64 FoldStateValue(uint64 hash, const StateValue& value) noexcept
@@ -134,7 +123,7 @@ bool IsValidStatePath(std::string_view path) noexcept
         return false;
     for (const std::string_view segment : segments)
     {
-        if (segment.empty() || !HasNonWhitespace(segment))
+        if (TrimWhitespaceView(segment).empty())
             return false;
     }
     return true;

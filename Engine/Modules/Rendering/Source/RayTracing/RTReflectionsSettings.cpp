@@ -1,6 +1,7 @@
 #include "Rendering/RayTracing/RTReflectionsSettings.h"
 
 #include "Mathematics/Interpolation.h"
+#include "Types/Fnv1a.h"
 
 #include <algorithm>
 #include <cmath>
@@ -135,8 +136,9 @@ Mathematics::Vector2 SampleOwenSobol2D(uint32 index, uint32 seed)
 {
     const uint32 dim0 = BitReverse32(index);
     const uint32 dim1 = SobolDimension1(index);
-    const uint32 x = NestedUniformScramble(dim0, seed ^ 0x632be59bu);
-    const uint32 y = NestedUniformScramble(dim1, seed ^ 0x85ebca6bu);
+    const uint64 dimSeeds = Hashing::Fnv1a64Value(Hashing::kFnv1a64OffsetBasis, seed);
+    const uint32 x = NestedUniformScramble(dim0, static_cast<uint32>(dimSeeds));
+    const uint32 y = NestedUniformScramble(dim1, static_cast<uint32>(dimSeeds >> 32u));
     return Mathematics::Vector2(
         static_cast<float32>(x >> 8u) * kInv24BitScale,
         static_cast<float32>(y >> 8u) * kInv24BitScale);

@@ -6,6 +6,44 @@
 
 namespace GameEngine::Platform::Detail
 {
+namespace
+{
+
+bool QueryAppleThermalLevel(NSProcessInfo* processInfo, ThermalLevel& outLevel) noexcept
+{
+    if (@available(macOS 10.10.3, *))
+    {
+        switch (processInfo.thermalState)
+        {
+        case NSProcessInfoThermalStateNominal:
+            outLevel = ThermalLevel::Nominal;
+            break;
+        case NSProcessInfoThermalStateFair:
+            outLevel = ThermalLevel::Elevated;
+            break;
+        case NSProcessInfoThermalStateSerious:
+            outLevel = ThermalLevel::High;
+            break;
+        case NSProcessInfoThermalStateCritical:
+            outLevel = ThermalLevel::Emergency;
+            break;
+        default:
+            outLevel = ThermalLevel::Nominal;
+            break;
+        }
+        return true;
+    }
+    return false;
+}
+
+bool IsAppleLowPowerModeEnabled(NSProcessInfo* processInfo) noexcept
+{
+    if (@available(macOS 12.0, *))
+        return processInfo.lowPowerModeEnabled != NO;
+    return false;
+}
+
+} // namespace
 
 bool SampleAppleThermalPlatform(ThermalSample& outSample) noexcept
 {
@@ -15,34 +53,8 @@ bool SampleAppleThermalPlatform(ThermalSample& outSample) noexcept
         if (processInfo == nil)
             return false;
 
-        if (@available(macOS 10.10.3, *))
-        {
-            switch (processInfo.thermalState)
-            {
-            case NSProcessInfoThermalStateNominal:
-                outSample.OsThermalStatus = ThermalLevel::Nominal;
-                break;
-            case NSProcessInfoThermalStateFair:
-                outSample.OsThermalStatus = ThermalLevel::Elevated;
-                break;
-            case NSProcessInfoThermalStateSerious:
-                outSample.OsThermalStatus = ThermalLevel::High;
-                break;
-            case NSProcessInfoThermalStateCritical:
-                outSample.OsThermalStatus = ThermalLevel::Emergency;
-                break;
-            default:
-                outSample.OsThermalStatus = ThermalLevel::Nominal;
-                break;
-            }
-            outSample.HasOsThermalStatus = true;
-        }
-
-        if (@available(macOS 12.0, *))
-        {
-            outSample.BatterySaverEnabled = processInfo.lowPowerModeEnabled != NO;
-        }
-
+        outSample.HasOsThermalStatus = QueryAppleThermalLevel(processInfo, outSample.OsThermalStatus);
+        outSample.BatterySaverEnabled = IsAppleLowPowerModeEnabled(processInfo);
         return outSample.HasOsThermalStatus;
     }
 }

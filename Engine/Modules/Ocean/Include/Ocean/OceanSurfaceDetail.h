@@ -36,6 +36,9 @@ struct OceanSurfaceDetailSample
 class OceanSurfaceDetail
 {
 public:
+    /// Normalizes a 2D wind direction, falling back to (+X) when zero or non-finite.
+    static Mathematics::Vector2 NormalizeWindDirection(const Mathematics::Vector2& windDirection);
+
     /// Computes Toksvig-style slope variance from a filtered normal's average length in [0, 1].
     static float32 ComputeNormalVariance(float32 averageNormalLength, float32 varianceScale = 1.0f);
 
