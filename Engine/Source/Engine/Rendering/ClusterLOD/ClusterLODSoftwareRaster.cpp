@@ -4,6 +4,7 @@
 
 #include "Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h"
 
+#include "Logger/Logger.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/DeviceFormatting.h"
@@ -81,9 +82,35 @@ void ClusterLODSoftwareRasterizer::RequestPipelinesAhead() const
     m_Device->RequestComputePipeline(m_ResolvePipeId);
 }
 
+bool ClusterLODSoftwareRasterizer::IsDeviceSupported(const IDevice& device, uint32 minStorageBuffers,
+                                                     std::string* outReason)
+{
+    if (device.PreferredShaderSource() != ShaderSourceKind::SpirV)
+    {
+        if (outReason)
+            *outReason = "requires SPIR-V shaders (WGSL shaders fail barrier uniformity validation and coherent storage translation)";
+        return false;
+    }
+    const uint32 maxStorageBuffers = device.GetCapabilities().maxPerStageStorageBuffers;
+    if (maxStorageBuffers != 0u && maxStorageBuffers < minStorageBuffers)
+    {
+        if (outReason)
+            *outReason = "requires " + std::to_string(minStorageBuffers) +
+                         " storage buffers per stage (device reports " + std::to_string(maxStorageBuffers) + ")";
+        return false;
+    }
+    return true;
+}
+
 bool ClusterLODSoftwareRasterizer::Initialize(IDevice& device)
 {
     Shutdown();
+    std::string reason;
+    if (!IsDeviceSupported(device, kClusterLODSoftwareRasterMinStorageBuffers, &reason))
+    {
+        Logger::Log::Warning("ClusterLODSoftwareRasterizer: disabled on this device ({})", reason);
+        return false;
+    }
     m_Device = &device;
 
     constexpr uint32 kCompute = kShaderStageCompute;

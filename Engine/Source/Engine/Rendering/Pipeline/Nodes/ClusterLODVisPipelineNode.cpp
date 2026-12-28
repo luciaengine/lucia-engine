@@ -1,6 +1,7 @@
 #include "Engine/Rendering/Pipeline/Nodes/ClusterLODVisPipelineNode.h"
 
 #include "Engine/Rendering/ClusterLOD/ClusterLODFeature.h"
+#include "Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODVisMaterialShade.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODVisPipelineFeature.h"
 #include "Engine/Rendering/IEnvironmentSource.h"
@@ -103,6 +104,13 @@ void ClusterLODVisPipelineNode::DeclareForView(ViewDeclare& d)
         return;
 
     IDevice* device = d.Services.GetDevice();
+    if (!device)
+        return;
+    if (!ClusterLODSoftwareRasterizer::IsDeviceSupported(*device, kClusterLODVisPipelineMinStorageBuffers))
+    {
+        d.Services.EnsureFeature<ClusterLODVisPipelineFeature>().RequestPipelinesAhead(*device);
+        return;
+    }
     const PipelineBufferBindingRG viewBuf = d.ResolveBuffer(m_ViewBufferKey);
     const PipelineBufferBindingRG instBuf = d.ResolveBuffer(m_InstancesBufferKey);
     const PipelineBufferBindingRG clusBuf = d.ResolveBuffer(m_ClustersBufferKey);

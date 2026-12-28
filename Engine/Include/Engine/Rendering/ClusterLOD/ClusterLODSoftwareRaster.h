@@ -13,6 +13,7 @@
 #include "Types/Types.h"
 
 #include <cstdint>
+#include <string>
 
 namespace GameEngine::Rendering
 {
@@ -26,6 +27,11 @@ namespace GameEngine::Engine::Renderer
 inline constexpr uint32 kClusterLODMaxVertices = 256u;
 inline constexpr uint32 kClusterLODMaxTriangles = 128u;
 inline constexpr float kClusterLODSoftwareMaxDiameterPx = 40.0f;
+// Storage buffers per compute stage required by each ClusterLOD pipeline path:
+// SW raster + skinning binds 12 (cluster_lod_skin.comp; raster_sw binds 10),
+// VisBuffer tile shading binds 14 (cluster_lod_vis_shade.comp).
+inline constexpr uint32 kClusterLODSoftwareRasterMinStorageBuffers = 12u;
+inline constexpr uint32 kClusterLODVisPipelineMinStorageBuffers = 14u;
 inline constexpr uint32 kClusterLODFlagChildrenMissing = 1u;
 inline constexpr uint32 kClusterLODFlagVoxelBrick = 2u;
 inline constexpr uint32 kClusterLODNodeFlagLeaf = 0x80000000u;
@@ -323,6 +329,11 @@ class ClusterLODSoftwareRasterizer
 {
   public:
     ~ClusterLODSoftwareRasterizer();
+
+    /// Returns false when the device cannot safely run ClusterLOD compute pipelines
+    /// (non-SPIR-V shader backend or fewer storage buffers per stage than required).
+    static bool IsDeviceSupported(const Rendering::IDevice& device, uint32 minStorageBuffers,
+                                  std::string* outReason = nullptr);
 
     bool Initialize(Rendering::IDevice& device);
     void Shutdown();
