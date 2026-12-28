@@ -1,6 +1,7 @@
 #include "Engine/Rendering/WorldRendererRegistry.h"
 
 #include "Engine/Rendering/DefaultWorldRenderer.h"
+#include "Engine/Rendering/Layered2DWorldRenderer.h"
 
 namespace GameEngine::Engine::Renderer
 {
@@ -30,7 +31,7 @@ bool WorldRendererRegistry::Unregister(std::string_view id)
 bool WorldRendererRegistry::Has(std::string_view id) const
 {
     const std::string_view key = id.empty() ? kDefaultRendererId : id;
-    if (key == kDefaultRendererId)
+    if (key == kDefaultRendererId || key == kLayered2DRendererId)
         return true;
     std::lock_guard lock(m_Mutex);
     return m_Factories.Contains(std::string(key));
@@ -49,6 +50,8 @@ std::unique_ptr<IWorldRenderer> WorldRendererRegistry::Create(std::string_view i
         return factory();
     if (key == kDefaultRendererId)
         return std::make_unique<DefaultWorldRenderer>();
+    if (key == kLayered2DRendererId)
+        return std::make_unique<Layered2DWorldRenderer>();
     return nullptr;
 }
 

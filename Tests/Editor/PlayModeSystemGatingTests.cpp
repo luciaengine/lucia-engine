@@ -74,7 +74,7 @@ class PlayModeSystemGatingTests : public ::testing::Test
     ECS::SystemManager* StartEditing()
     {
         EngineCore& engine = EngineCore::GetInstance();
-        if (!engine.EnableRenderingLoop(static_cast<Engine::Renderer::IWorldRenderer*>(nullptr)) || !engine.GetPrimaryWorld())
+        if (!engine.EnableRenderingLoop(static_cast<GameEngine::Engine::Renderer::IWorldRenderer*>(nullptr)) || !engine.GetPrimaryWorld())
             return nullptr;
         ECS::World& world = *engine.GetPrimaryWorld();
         world.Clear();
