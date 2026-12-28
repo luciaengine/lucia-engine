@@ -1407,7 +1407,7 @@ fs::path BuildPipeline::ResolveDotnetForPackaging(const fs::path& editorSdkPath,
 
 std::string BuildPipeline::DescribeMissingDotnet(const fs::path& editorSdkPath)
 {
-    return "dotnet SDK not found — the packaged game's C# scripts cannot compile. Install the .NET 10 SDK "
+    return "dotnet SDK not found — the packaged game's C# scripts cannot compile. Install the .NET 11 SDK "
            "(https://dotnet.microsoft.com/download), set DOTNET_ROOT, or add 'dotnet' to PATH. Searched: "
            "the staged SDK manifest's recorded path (" +
            PathToUtf8(editorSdkPath / "nativescripting" / "manifest.txt") +

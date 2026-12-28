@@ -71,7 +71,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -220,7 +220,7 @@ jobs:
     needs: prepare
     if: needs.prepare.outputs.skip != 'true' && inputs.web_editor_only != true
     runs-on: ubuntu-24.04
-    container: mcr.microsoft.com/dotnet/sdk:10.0
+    container: mcr.microsoft.com/dotnet/sdk:11.0
     timeout-minutes: 330
     steps:
       - name: Install build dependencies
@@ -299,7 +299,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: 11.0.x
       - name: Select Xcode
         if: matrix.xcode != ''
         run: |

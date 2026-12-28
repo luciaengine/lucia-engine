@@ -40,7 +40,7 @@ if (Test-Path $iolTraceHostPath) { Remove-Item $iolTraceHostPath -Force -ErrorAc
 # On Windows hosts, proactively stop any running CompileServerHost instances that
 # might be holding GameEngine.CompileServerHost.dll open on the shared volume.
 # Otherwise, the Linux container's dotnet build can fail with MSB3021 "Access to
-# the path ... is denied" when copying to bin/Debug/net10.0/.
+# the path ... is denied" when copying to bin/Debug/net11.0/.
 if ($env:OS -eq "Windows_NT") {
     Write-Host "Pre-flight: stopping Windows CompileServerHost processes before Docker build..." -ForegroundColor Yellow
     try {

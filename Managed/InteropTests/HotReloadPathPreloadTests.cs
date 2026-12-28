@@ -16,7 +16,7 @@ namespace GameEngine.ManagedInteropTests
             var built = Path.Combine(baseDir, "GameEngine.HotReload.dll");
             if (!File.Exists(built))
             {
-                built = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "HotReload", "bin", "Debug", "net10.0", "GameEngine.HotReload.dll"));
+                built = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "HotReload", "bin", "Debug", "net11.0", "GameEngine.HotReload.dll"));
             }
             Assert.That(File.Exists(built), Is.True, $"HotReload assembly not found: {built}");
             Environment.SetEnvironmentVariable("GE_HRM_PATH", built);

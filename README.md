@@ -8,7 +8,7 @@
 [![License](https://img.shields.io/github/license/luciaengine/lucia-engine?color=007ACC)](LICENSE)
 [![Weekly Release](https://img.shields.io/github/actions/workflow/status/luciaengine/lucia-engine/weekly-release.yml?label=Weekly%20Release)](https://github.com/luciaengine/lucia-engine/actions/workflows/weekly-release.yml)
 ![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)
-![.NET 10](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
+![.NET 11](https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white)
 ![Vulkan | Metal](https://img.shields.io/badge/Vulkan%20%7C%20Metal-GPU%20Driven-AC162C?logo=vulkan&logoColor=white)
 
 **Website:** [luciaengine.com](https://luciaengine.com/)
@@ -36,7 +36,7 @@ Build scenes in the Scene View, organize entities in the Hierarchy, edit compone
 
 - **Renderer**: native Metal and Vulkan backends with GPU-driven rendering: a render graph with automatic barriers and resource aliasing, clustered Forward+ lighting, cascaded shadow maps, schema-driven materials with composed shader variants, physical light units with an HDR pipeline, instanced draw batching, camera-relative rendering for planet-scale coordinates, reverse-Z depth.
 - **ECS**: archetype-based with chunked SoA storage: cache-coherent iteration, chunk-level change tracking, parallel queries, deferred commands, generational handles.
-- **C# scripting**: CoreCLR (.NET 10) embedded in the engine. Save a script and it recompiles through a resident Roslyn compile server and hot-swaps into the running process, with no restart. Gameplay APIs cover `Audio`, `Assets`, `DebugDraw`, `Localization`, `Physics` queries/forces, `Input` rumble/touch, `GameCamera` raycasting/projection, `Navigation`, and dynamic UI trees.
+- **C# scripting**: CoreCLR (.NET 11) embedded in the engine. Save a script and it recompiles through a resident Roslyn compile server and hot-swaps into the running process, with no restart. Gameplay APIs cover `Audio`, `Assets`, `DebugDraw`, `Localization`, `Physics` queries/forces, `Input` rumble/touch, `GameCamera` raycasting/projection, `Navigation`, and dynamic UI trees.
 - **Assets**: GUID-based identity, parsers for glTF, KTX, audio, scenes, materials and animations, dependency-graph hot reload, async priority streaming.
 - **World systems**: Jolt, Box3D, and Box2D physics backends, Recast/Detour navigation, GPU-adaptive CBT terrain for large worlds, skeletal animation with humanoid retargeting.
 - **AI-assisted development**: a bundled MCP server lets AI agents drive the running editor: query scenes and ECS state, read logs, take screenshots, inspect the render graph, trigger GPU captures, run tests. See [docs/MCP_SETUP.md](docs/MCP_SETUP.md).
@@ -57,7 +57,7 @@ Build scenes in the Scene View, organize entities in the Hierarchy, edit compone
 
 ### macOS (Apple Silicon)
 
-Install full Xcode and finish its first-launch setup, then install the [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) for macOS Arm64. With [Homebrew](https://brew.sh/) available:
+Install full Xcode and finish its first-launch setup, then install the [.NET 11 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/11.0) for macOS Arm64. With [Homebrew](https://brew.sh/) available:
 
 ```bash
 brew install cmake ninja pkg-config autoconf autoconf-archive automake libtool molten-vk
@@ -74,7 +74,7 @@ Install [sccache](https://github.com/mozilla/sccache) too (`brew install sccache
 
 ### Windows
 
-Prerequisites on Windows: Visual Studio 2026 with the *Desktop development with C++* workload (includes CMake, Ninja and Git), the .NET 10 SDK and a Vulkan-capable GPU driver.
+Prerequisites on Windows: Visual Studio 2026 with the *Desktop development with C++* workload (includes CMake, Ninja and Git), the .NET 11 SDK and a Vulkan-capable GPU driver.
 
 ```bat
 cd /path/to/lucia-engine
@@ -85,7 +85,7 @@ build\vs2026-x64-local\bin\DebugFast\Apps\Editor\Editor.exe
 
 ### Linux (x64)
 
-Install the [.NET 10 SDK for your distribution](https://learn.microsoft.com/en-us/dotnet/core/install/linux). Use a C++20 compiler, CMake 3.25 or newer, and Ninja. On Ubuntu 24.04 or newer, install the native build and windowing dependencies:
+Install the [.NET 11 SDK for your distribution](https://learn.microsoft.com/en-us/dotnet/core/install/linux). Use a C++20 compiler, CMake 3.25 or newer, and Ninja. On Ubuntu 24.04 or newer, install the native build and windowing dependencies:
 
 ```bash
 sudo apt update

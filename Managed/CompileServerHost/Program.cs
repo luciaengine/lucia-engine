@@ -35,8 +35,8 @@ internal class Program
 	// Shared parse options instance — must be the same object across all syntax trees
 	// and generator driver invocations to avoid Roslyn's "Inconsistent language versions" error.
 	// The language `dotnet build` picks for the script target framework (kScriptTargetFramework,
-	// net10.0) when the csproj sets no LangVersion: C# 9 + (major - 5). A test asserts the framework.
-	private static readonly CSharpParseOptions s_ParseOptions = new(LanguageVersion.CSharp14);
+	// net11.0) when the csproj sets no LangVersion: C# 9 + (major - 5). A test asserts the framework.
+	private static readonly CSharpParseOptions s_ParseOptions = new(LanguageVersion.CSharp15);
 	private static string GetLogPath()
 	{
 		var editorLog = Environment.GetEnvironmentVariable("GE_LOGFILE");
@@ -273,10 +273,10 @@ internal class Program
 	// Targeting-pack BCL references (P4a)
 	//
 	// The request's Tfm names the framework the output must be consumable as
-	// (the generated csprojs say net10.0). Compiling against this process's
+	// (the generated csprojs say net11.0). Compiling against this process's
 	// TRUSTED_PLATFORM_ASSEMBLIES binds the output to whatever runtime the
-	// server happens to run on (e.g. an 11.0 CoreLib when the server runs on
-	// a newer major) — a net10.0 `dotnet build` consuming such a DLL as a
+	// server happens to run on (e.g. a 12.0 CoreLib when the server runs on
+	// a newer major) — a net11.0 `dotnet build` consuming such a DLL as a
 	// <Reference> then fails CS0012/CS1705 on the very code the editor
 	// accepted, and a shipped game whose runtime matches the declared TFM
 	// cannot load it. Resolve the Microsoft.NETCore.App.Ref targeting pack
@@ -316,7 +316,7 @@ internal class Program
 				return cached;
 		}
 
-		// "net10.0" -> "10.0"; anything unparseable skips the pack lookup.
+		// "net11.0" -> "10.0"; anything unparseable skips the pack lookup.
 		List<string>? files = null;
 		if (tfm.StartsWith("net", StringComparison.OrdinalIgnoreCase) &&
 			Version.TryParse(tfm.Substring(3), out var tfmVersion))
@@ -450,7 +450,7 @@ internal class Program
 		{
 			try
 			{
-				// e.g. .../ScriptAssemblies/Debug/net10.0 -> bin dir is ..\..\..
+				// e.g. .../ScriptAssemblies/Debug/net11.0 -> bin dir is ..\..\..
 				var candidate = Path.GetFullPath(Path.Combine(request.ProjectRoot, "..", "..", ".."));
 				if (File.Exists(Path.Combine(candidate, "GameEngine.CoreBridge.dll")) ||
 					File.Exists(Path.Combine(candidate, "GameEngine.Scripting.ABI.dll")))
@@ -489,7 +489,7 @@ internal class Program
 		var extraReferences = (request.References ?? Array.Empty<string>())
 			.Where(p => !string.IsNullOrEmpty(p) && !IsBuildOfAssembly(p, request.AssemblyName))
 			.ToList();
-		string tfm = string.IsNullOrEmpty(request.Tfm) ? "net10.0" : request.Tfm!;
+		string tfm = string.IsNullOrEmpty(request.Tfm) ? "net11.0" : request.Tfm!;
 		var targetingPack = GetTargetingPackFiles(tfm);
 		// Pack files are immutable; the ref directory identifies the BCL set.
 		string bclKey = targetingPack is not null

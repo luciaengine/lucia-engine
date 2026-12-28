@@ -229,7 +229,7 @@ TEST(HotReloadPipelineTestHooks, ChangedFilesHookIncludedInRequest)
         << "ForceFull should be false for incremental";
     EXPECT_TRUE(j.contains("PreferredStrategy") && j["PreferredStrategy"].get<std::string>() == "Incremental");
     EXPECT_TRUE(j.contains("Config"));
-    EXPECT_TRUE(j.contains("Tfm") && j["Tfm"].get<std::string>() == "net10.0");
+    EXPECT_TRUE(j.contains("Tfm") && j["Tfm"].get<std::string>() == "net11.0");
     // The engine's script surface rides on the hot-reload request as on every other: the server
     // holds no list of its own.
     ASSERT_TRUE(j.contains("ScriptSurface"));
@@ -862,7 +862,7 @@ TEST(HotReloadPipelineSupersede, EditorPathCompileProjectNeverWritesStaleDll) {
     auto fakeProject = workspaceRoot / "GameEngine.Scripts.csproj";
     {
         std::ofstream f(fakeProject);
-        f << "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>";
+        f << "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>";
     }
     auto asmPath = workspaceRoot / "ScriptAssemblies" / "GameEngine.Scripts.dll";
 

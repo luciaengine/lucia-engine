@@ -673,12 +673,12 @@ TEST(CompileServerEndToEnd, EntitySystemRefusesARawEntityId) {
     EXPECT_NE(ge0004->MessageUtf8.find("an Entity to get the current entity"), std::string::npos) << ge0004->MessageUtf8;
 }
 
-// The compile server parses at C# 14 (Program.cs, s_ParseOptions): the language `dotnet build` picks
-// for net10.0. The language follows the target framework: 9 + (major - 5).
-static_assert(std::string_view(kScriptTargetFramework) == "net10.0",
+// The compile server parses at C# 15 (Program.cs, s_ParseOptions): the language `dotnet build` picks
+// for net11.0. The language follows the target framework: 9 + (major - 5).
+static_assert(std::string_view(kScriptTargetFramework) == "net11.0",
               "kScriptTargetFramework moved: set the compile server's s_ParseOptions to C# 9 + (major - 5)");
 
-// The live compile of the editor's request accepts what `dotnet build` of a net10.0 script project
+// The live compile of the editor's request accepts what `dotnet build` of a net11.0 script project
 // accepts: C# 14, here an extension property.
 TEST(CompileServerEndToEnd, CompilesCSharp14ExtensionProperty) {
     const std::string pipeName = CompileServerTestHost::UniquePipeName("CSharp14");

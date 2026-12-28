@@ -60,7 +60,7 @@ TEST(ScriptManagerCompileServerIntegration, CompileProjectUsesServerWhenAvailabl
     auto fakeProject = workspaceRoot / "GameEngine.Scripts.csproj";
     {
         std::ofstream f(fakeProject);
-        f << "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>";
+        f << "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>";
         f.close();
     }
 
@@ -119,7 +119,7 @@ TEST(ScriptManagerCompileServerIntegration, CompileProjectCanReferenceEcsAbiWhen
     auto fakeProject = workspaceRoot / "GameEngine.Scripts.csproj";
     {
         std::ofstream f(fakeProject);
-        f << "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>";
+        f << "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>";
         f.close();
     }
 
@@ -177,7 +177,7 @@ class PackageWorkspace
 ::testing::AssertionResult PackDependency(const std::filesystem::path& ws, const std::string& version, int value)
 {
     WriteText(ws / "dependency" / "GeTestDependency.csproj",
-              "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework>"
+              "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework>"
               "<PackageId>GeTestDependency</PackageId></PropertyGroup></Project>\n");
     WriteText(ws / "dependency" / "Greeter.cs",
               "namespace GeTestDependency { public static class Greeter { public static int Value() => " +
@@ -306,8 +306,8 @@ TEST(ScriptManagerCompileServerIntegration, CentralVersionBumpRestoresTheNewVers
     const std::filesystem::path staged = ws / "ScriptAssemblies" / "Dependencies" / "GeTestDependency.dll";
     const std::filesystem::path cached = ws / "nuget-cache" / "getestdependency";
 
-    const std::filesystem::path oldAssembly = cached / "1.0.0" / "lib" / "net10.0" / "GeTestDependency.dll";
-    const std::filesystem::path newAssembly = cached / "2.0.0" / "lib" / "net10.0" / "GeTestDependency.dll";
+    const std::filesystem::path oldAssembly = cached / "1.0.0" / "lib" / "net11.0" / "GeTestDependency.dll";
+    const std::filesystem::path newAssembly = cached / "2.0.0" / "lib" / "net11.0" / "GeTestDependency.dll";
 
     ScriptCompilationResult result = mgr.CompileProject(mgr.GeneratedProjectPath(), nullptr);
     ASSERT_TRUE(result.success) << result.errorMessage;
@@ -316,7 +316,7 @@ TEST(ScriptManagerCompileServerIntegration, CentralVersionBumpRestoresTheNewVers
     // The new version is in the package cache before the bump, with the size and the write time of
     // the old one, as two versions packed within the same two seconds are.
     WriteText(ws / "prefetch" / "Prefetch.csproj",
-              "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework>"
+              "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework>"
               "<ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally></PropertyGroup><ItemGroup>"
               "<PackageReference Include=\"GeTestDependency\" Version=\"2.0.0\" /></ItemGroup></Project>\n");
     const ShellProcessResult prefetch = RunProcessCaptured(
@@ -371,7 +371,7 @@ TEST(ScriptManagerCompileServerIntegration, ReferenceItemCompilesAndIsStaged)
     const PackageWorkspace workspace("GE_SM_CS_Reference");
     const std::filesystem::path& ws = workspace.Root();
     WriteText(ws / "local" / "GeTestLocal.csproj",
-              "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework>"
+              "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework>"
               "</PropertyGroup></Project>\n");
     WriteText(ws / "local" / "Local.cs",
               "namespace GeTestLocal { public static class Local { public static int Value() => 7; } }\n");

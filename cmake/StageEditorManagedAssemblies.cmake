@@ -6,8 +6,8 @@ file(MAKE_DIRECTORY "${GE_MANAGED_DEST}")
 
 include("${CMAKE_CURRENT_LIST_DIR}/ScriptSurfaceAssemblies.cmake")
 set(_whole_directories
-  "${GE_SOURCE_DIR}/Managed/CoreBridge/bin/${GE_CONFIG}/net10.0"
-  "${GE_SOURCE_DIR}/Managed/HotReload/bin/${GE_CONFIG}/net10.0"
+  "${GE_SOURCE_DIR}/Managed/CoreBridge/bin/${GE_CONFIG}/net11.0"
+  "${GE_SOURCE_DIR}/Managed/HotReload/bin/${GE_CONFIG}/net11.0"
   "${GE_SOURCE_DIR}/Managed/Editor.Scripting.ABI/bin/${GE_CONFIG}"
   "${GE_SOURCE_DIR}/Managed/Editor.Managed/bin/${GE_CONFIG}"
 )
@@ -36,9 +36,9 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
   "${GE_MANAGED_DEST}/SourceGenerators/EntitySystemGenerator.dll" COMMAND_ERROR_IS_FATAL ANY)
 
 set(_compile_server_source
-  "${GE_SOURCE_DIR}/Managed/CompileServerHost/bin/${GE_CONFIG}/net10.0")
+  "${GE_SOURCE_DIR}/Managed/CompileServerHost/bin/${GE_CONFIG}/net11.0")
 set(_compile_server_dest
-  "${GE_MANAGED_DEST}/CompileServerHost/bin/${GE_CONFIG}/net10.0")
+  "${GE_MANAGED_DEST}/CompileServerHost/bin/${GE_CONFIG}/net11.0")
 file(REMOVE_RECURSE "${_compile_server_dest}")
 execute_process(
   COMMAND "${CMAKE_COMMAND}" -E copy_directory_if_different

@@ -1,7 +1,7 @@
 set(testProject "${CMAKE_SOURCE_DIR}/Managed/BindingTests/BindingTests.csproj")
 # MSBuild writes to the output folder that BindingTests.csproj sets. An --output path also goes to the
 # referenced projects, and then the other builds of those projects compile them again.
-set(buildOutput "${CMAKE_SOURCE_DIR}/Managed/BindingTests/bin/Tests/${GE_MANAGED_TEST_CFG}/net10.0")
+set(buildOutput "${CMAKE_SOURCE_DIR}/Managed/BindingTests/bin/Tests/${GE_MANAGED_TEST_CFG}/net11.0")
 # The tests run from the scene's folder in the build tree, beside the native libraries that they load.
 set(testOutput "$<TARGET_FILE_DIR:BindingTestScene>")
 file(REAL_PATH "${DOTNET_EXECUTABLE}" dotnetExecutable)

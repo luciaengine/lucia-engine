@@ -13,7 +13,7 @@ Entry point for coding agents working in this repository, whichever tool runs th
 
 ## What this is
 
-A C++20 game engine: Vulkan-first GPU-driven renderer, archetype ECS, CoreCLR (.NET 10) hot-reload scripting, and a CSS/XML-driven editor. Windows is the primary platform (Visual Studio 2026, CMake 3.25+, vcpkg in manifest mode); macOS, Linux and Steam Deck presets exist. `Engine/Modules/` holds every subsystem as its own library, `Apps/Editor/` the editor, `Apps/Player/` the runtime, `Managed/` the C# side, `Tests/` the integration tests, `docs/` user documentation and `docs/development/` maintained engineering guidance.
+A C++20 game engine: Vulkan-first GPU-driven renderer, archetype ECS, CoreCLR (.NET 11) hot-reload scripting, and a CSS/XML-driven editor. Windows is the primary platform (Visual Studio 2026, CMake 3.25+, vcpkg in manifest mode); macOS, Linux and Steam Deck presets exist. `Engine/Modules/` holds every subsystem as its own library, `Apps/Editor/` the editor, `Apps/Player/` the runtime, `Managed/` the C# side, `Tests/` the integration tests, `docs/` user documentation and `docs/development/` maintained engineering guidance.
 
 ## Build
 

@@ -2458,8 +2458,8 @@ if(GTest_FOUND OR TARGET GTest::gtest)
         # depends on it and meets the host of this build, whether or not its own exe relinks.
         add_custom_target(StageTestCompileServerHost
             COMMAND ${CMAKE_COMMAND} -E copy_directory_if_different
-                    "${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/bin/$<CONFIG>/net10.0"
-                    "$<TARGET_FILE_DIR:EngineCompileServerUtilTests>/Managed/CompileServerHost/bin/$<CONFIG>/net10.0"
+                    "${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/bin/$<CONFIG>/net11.0"
+                    "$<TARGET_FILE_DIR:EngineCompileServerUtilTests>/Managed/CompileServerHost/bin/$<CONFIG>/net11.0"
             COMMAND ${CMAKE_COMMAND} -E copy_if_different
                     "${CMAKE_SOURCE_DIR}/Managed/CompileServerHost/StopHostRunningFromOutput.ps1"
                     "$<TARGET_FILE_DIR:EngineCompileServerUtilTests>/StopHostRunningFromOutput.ps1"
@@ -4617,10 +4617,10 @@ endif()
 	        add_dependencies(EngineCoreClrSmokeTests CoreBridgeAssembly HotReloadAssembly)
 	        add_custom_command(TARGET EngineCoreClrSmokeTests POST_BUILD
 	            COMMAND ${CMAKE_COMMAND} -E copy_directory
-	                    "${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net10.0"
+	                    "${CMAKE_SOURCE_DIR}/Managed/CoreBridge/bin/$<CONFIG>/net11.0"
 	                    "$<TARGET_FILE_DIR:EngineCoreClrSmokeTests>"
 	            COMMAND ${CMAKE_COMMAND} -E copy_directory
-	                    "${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net10.0"
+	                    "${CMAKE_SOURCE_DIR}/Managed/HotReload/bin/$<CONFIG>/net11.0"
 	                    "$<TARGET_FILE_DIR:EngineCoreClrSmokeTests>"
 	            COMMENT "Staging managed CoreBridge/HotReload next to EngineCoreClrSmokeTests"
 	        )

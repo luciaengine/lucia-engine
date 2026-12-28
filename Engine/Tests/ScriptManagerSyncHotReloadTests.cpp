@@ -138,7 +138,7 @@ std::filesystem::path PrepareWorkspace(const std::string& name)
     // An explicit project, so the compile reaches the transport even when the
     // editor scripts project cannot be generated.
     WriteText(workspace / "Scripts" / "GameEngine.Scripts.csproj",
-              "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>");
+              "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net11.0</TargetFramework></PropertyGroup></Project>");
     return workspace;
 }
 

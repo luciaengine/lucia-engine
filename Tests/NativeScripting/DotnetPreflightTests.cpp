@@ -150,7 +150,7 @@ TEST(DotnetPreflight, MissingDotnetErrorNamesTheFixAndTheSearchOrder)
     // (the staged manifest, PATH, common locations).
     const fs::path sdkRoot = fs::path("C:/fake-editor/SDK");
     const std::string error = BuildPipeline::DescribeMissingDotnet(sdkRoot);
-    EXPECT_NE(error.find(".NET 10 SDK"), std::string::npos) << error;
+    EXPECT_NE(error.find(".NET 11 SDK"), std::string::npos) << error;
     EXPECT_NE(error.find("add 'dotnet' to PATH"), std::string::npos) << error;
     EXPECT_NE(error.find("C:/fake-editor/SDK/nativescripting/manifest.txt"), std::string::npos) << error;
     EXPECT_NE(error.find("DOTNET_ROOT"), std::string::npos) << error;

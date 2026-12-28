@@ -60,7 +60,7 @@ try {
 
 if (-not $dotnetAvailable) {
     Write-Host "✗ .NET SDK not found" -ForegroundColor Red
-    Write-Host "  Please install .NET 10 SDK" -ForegroundColor Yellow
+    Write-Host "  Please install .NET 11 SDK" -ForegroundColor Yellow
     Write-Host "  Download from: https://dotnet.microsoft.com/download" -ForegroundColor Yellow
     $hasErrors = $true
 }

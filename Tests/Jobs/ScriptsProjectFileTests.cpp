@@ -252,9 +252,9 @@ TEST(ScriptPackageRestore, ReadsTheRuntimeAssembliesOfTheTarget)
     const std::string assets = R"({
       "version": 3,
       "targets": {
-        "net10.0": {
+        "net11.0": {
           "Humanizer.Core/2.14.1": { "type": "package", "runtime": { "lib/net6.0/Humanizer.dll": {} } },
-          "Empty.Shim/1.0.0": { "type": "package", "runtime": { "lib/net10.0/_._": {} } },
+          "Empty.Shim/1.0.0": { "type": "package", "runtime": { "lib/net11.0/_._": {} } },
           "Other.Project/1.0.0": { "type": "project", "runtime": { "bin/placeholder/Other.Project.dll": {} } }
         }
       },
@@ -268,7 +268,7 @@ TEST(ScriptPackageRestore, ReadsTheRuntimeAssembliesOfTheTarget)
     std::vector<std::filesystem::path> assemblies;
     std::vector<std::string> warnings;
     std::string error;
-    ASSERT_TRUE(ReadRestoredRuntimeAssemblies(assets, "net10.0", assemblies, warnings, error)) << error;
+    ASSERT_TRUE(ReadRestoredRuntimeAssemblies(assets, "net11.0", assemblies, warnings, error)) << error;
     EXPECT_TRUE(warnings.empty());
     ASSERT_EQ(assemblies.size(), 1u);
     EXPECT_EQ(assemblies[0],
@@ -278,7 +278,7 @@ TEST(ScriptPackageRestore, ReadsTheRuntimeAssembliesOfTheTarget)
     assemblies.clear();
     EXPECT_FALSE(ReadRestoredRuntimeAssemblies(assets, "net8.0", assemblies, warnings, error));
     EXPECT_NE(error.find("net8.0"), std::string::npos);
-    EXPECT_FALSE(ReadRestoredRuntimeAssemblies("not json", "net10.0", assemblies, warnings, error));
+    EXPECT_FALSE(ReadRestoredRuntimeAssemblies("not json", "net11.0", assemblies, warnings, error));
 }
 
 // A package with native or platform-specific assets stages its assemblies and is named once in a
@@ -287,7 +287,7 @@ TEST(ScriptPackageRestore, NativeAssetsAreNamedInAWarning)
 {
     const std::string assets = R"({
       "targets": {
-        "net10.0": {
+        "net11.0": {
           "Data.Sqlite/8.0.0": {
             "type": "package",
             "runtime": { "lib/net8.0/Data.Sqlite.dll": {} },
@@ -296,7 +296,7 @@ TEST(ScriptPackageRestore, NativeAssetsAreNamedInAWarning)
               "runtimes/linux-x64/native/libe_sqlite3.so": { "assetType": "native", "rid": "linux-x64" }
             }
           },
-          "Placeholder.Native/1.0.0": { "type": "package", "native": { "lib/net10.0/_._": {} } }
+          "Placeholder.Native/1.0.0": { "type": "package", "native": { "lib/net11.0/_._": {} } }
         }
       },
       "libraries": {
@@ -308,7 +308,7 @@ TEST(ScriptPackageRestore, NativeAssetsAreNamedInAWarning)
     std::vector<std::filesystem::path> assemblies;
     std::vector<std::string> warnings;
     std::string error;
-    ASSERT_TRUE(ReadRestoredRuntimeAssemblies(assets, "net10.0", assemblies, warnings, error)) << error;
+    ASSERT_TRUE(ReadRestoredRuntimeAssemblies(assets, "net11.0", assemblies, warnings, error)) << error;
     EXPECT_EQ(assemblies.size(), 1u);
     ASSERT_EQ(warnings.size(), 1u) << "one warning per package; an empty placeholder is not an asset";
     EXPECT_NE(warnings[0].find("Data.Sqlite 8.0.0"), std::string::npos) << warnings[0];

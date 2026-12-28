@@ -36,7 +36,7 @@ constexpr std::chrono::minutes kPublishTimeout{8};
 // pipeline's does.
 constexpr const char* kProjectXml = R"(<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net10.0</TargetFramework>
+    <TargetFramework>net11.0</TargetFramework>
     <PublishAot>true</PublishAot>
   </PropertyGroup>
 </Project>

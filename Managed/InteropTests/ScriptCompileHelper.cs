@@ -85,7 +85,7 @@ namespace GameEngine.ManagedInteropTests
             if (t != null) return;
             var baseDir = AppContext.BaseDirectory ?? Environment.CurrentDirectory;
             var built = Path.Combine(baseDir, "GameEngine.HotReload.dll");
-            if (!File.Exists(built)) built = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "HotReload", "bin", "Debug", "net10.0", "GameEngine.HotReload.dll"));
+            if (!File.Exists(built)) built = Path.GetFullPath(Path.Combine(Environment.CurrentDirectory, "HotReload", "bin", "Debug", "net11.0", "GameEngine.HotReload.dll"));
             if (!File.Exists(built)) throw new FileNotFoundException("HotReload assembly not found", built);
             AssemblyLoadContext.Default.LoadFromAssemblyPath(built);
         }

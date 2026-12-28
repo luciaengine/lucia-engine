@@ -31,7 +31,7 @@ static std::filesystem::path BuildTestProject(const std::filesystem::path& tempD
 {
     const char* csproj = "<Project Sdk=\"Microsoft.NET.Sdk\">\n"
                            "  <PropertyGroup>\n"
-                           "    <TargetFramework>net10.0</TargetFramework>\n"
+                           "    <TargetFramework>net11.0</TargetFramework>\n"
                            "    <OutputType>Library</OutputType>\n"
                            "    <Nullable>enable</Nullable>\n"
                            "  </PropertyGroup>\n"
@@ -46,7 +46,7 @@ static std::filesystem::path BuildTestProject(const std::filesystem::path& tempD
     int rc = RunCommand(cmd);
     EXPECT_EQ(rc, 0) << "dotnet build failed rc=" << rc;
 
-    return tempDir / "bin" / "Debug" / "net10.0" / "TestScripts.dll";
+    return tempDir / "bin" / "Debug" / "net11.0" / "TestScripts.dll";
 }
 
 static std::filesystem::path RebuildToV2(const std::filesystem::path& tempDir)
@@ -56,7 +56,7 @@ static std::filesystem::path RebuildToV2(const std::filesystem::path& tempDir)
     std::string cmd = std::string("dotnet build \"") + (tempDir / "TestScripts.csproj").string() + "\" -c Debug -v q";
     int rc = RunCommand(cmd);
     EXPECT_EQ(rc, 0) << "dotnet rebuild failed rc=" << rc;
-    return tempDir / "bin" / "Debug" / "net10.0" / "TestScripts.dll";
+    return tempDir / "bin" / "Debug" / "net11.0" / "TestScripts.dll";
 }
 
 }

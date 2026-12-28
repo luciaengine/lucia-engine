@@ -35,7 +35,7 @@ struct CompileServerResponse {
 // <temp>/GE_CompileServer before it first launches a host.
 void PruneStaleCompileServerPidFiles(const std::filesystem::path& pidDir);
 
-/// Returns <root>/Managed/CompileServerHost/bin/<configuration>/net10.0/GameEngine.CompileServerHost.dll, where
+/// Returns <root>/Managed/CompileServerHost/bin/<configuration>/net11.0/GameEngine.CompileServerHost.dll, where
 /// <root> is executableDirectory or, on macOS, the bundle's Resources folder. Searches no other folder. When
 /// executableDirectory is not absolute or the host is not there, returns an empty path and logs an error that
 /// names the folder and the fix.

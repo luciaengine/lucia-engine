@@ -11,7 +11,7 @@
 #   SCRIPTS_DIR    - bin/<engine config>/ScriptAssemblies directory
 #   CONFIG         - GE_MANAGED_FIXTURE_CONFIG: the configuration the managed
 #                    fixtures are built into, and the staged
-#                    ScriptAssemblies/<config>/net10.0 segment the suites probe
+#                    ScriptAssemblies/<config>/net11.0 segment the suites probe
 
 set(_csproj "${SCRIPTS_DIR}/GameEngine.Scripts.csproj")
 if(NOT EXISTS "${_csproj}")
@@ -29,10 +29,10 @@ if(NOT _rc EQUAL 0)
     message(FATAL_ERROR "GameEngine.Scripts build failed (rc=${_rc})")
 endif()
 
-# Stage under ScriptAssemblies/<config>/net10.0 for tests that probe this layout.
+# Stage under ScriptAssemblies/<config>/net11.0 for tests that probe this layout.
 set(_dll "${SCRIPTS_DIR}/GameEngine.Scripts.dll")
 if(EXISTS "${_dll}")
-    file(MAKE_DIRECTORY "${SCRIPTS_DIR}/${CONFIG}/net10.0")
+    file(MAKE_DIRECTORY "${SCRIPTS_DIR}/${CONFIG}/net11.0")
     execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "${_dll}" "${SCRIPTS_DIR}/${CONFIG}/net10.0/GameEngine.Scripts.dll")
+        "${_dll}" "${SCRIPTS_DIR}/${CONFIG}/net11.0/GameEngine.Scripts.dll")
 endif()

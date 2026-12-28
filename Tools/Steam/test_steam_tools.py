@@ -31,8 +31,8 @@ def _write_x64(path: Path) -> None:
 
 def _make_fake_dotnet(root: Path, platform_key: str) -> None:
     hostfxr, coreclr = prepare_dotnet_runtime.PLATFORM_BINARIES[platform_key]
-    _touch(root / "host" / "fxr" / "10.0.15" / hostfxr, "fxr")
-    _touch(root / "shared" / "Microsoft.NETCore.App" / "10.0.15" / coreclr, "clr")
+    _touch(root / "host" / "fxr" / "11.0.1" / hostfxr, "fxr")
+    _touch(root / "shared" / "Microsoft.NETCore.App" / "11.0.1" / coreclr, "clr")
     _touch(root / "LICENSE.txt", "MIT")
 
 
@@ -236,12 +236,12 @@ class SteamToolsTests(unittest.TestCase):
             src = tmp_path / "dotnet-sdk"
             out = tmp_path / "private-dotnet"
             _make_fake_dotnet(src, "win-x64")
-            _touch(src / "sdk" / "10.0.100" / "Roslyn" / "csc.dll", "should-not-copy")
+            _touch(src / "sdk" / "11.0.101" / "Roslyn" / "csc.dll", "should-not-copy")
 
             info = prepare_dotnet_runtime.prepare_dotnet_runtime(src, out, "win-x64")
-            self.assertEqual(info["runtime_version"], "10.0.15")
-            self.assertTrue((out / "host" / "fxr" / "10.0.15" / "hostfxr.dll").is_file())
-            self.assertTrue((out / "shared" / "Microsoft.NETCore.App" / "10.0.15" / "coreclr.dll").is_file())
+            self.assertEqual(info["runtime_version"], "11.0.1")
+            self.assertTrue((out / "host" / "fxr" / "11.0.1" / "hostfxr.dll").is_file())
+            self.assertTrue((out / "shared" / "Microsoft.NETCore.App" / "11.0.1" / "coreclr.dll").is_file())
             self.assertTrue((out / "LICENSE.txt").is_file())
             self.assertFalse((out / "sdk").exists())
 

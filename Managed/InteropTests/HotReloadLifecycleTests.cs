@@ -17,7 +17,7 @@ namespace GameEngine.ManagedInteropTests
                 // Try to load from bin if not resolved
                 var baseDir = AppContext.BaseDirectory ?? Environment.CurrentDirectory;
                 var path = System.IO.Path.Combine(baseDir, "GameEngine.HotReload.dll");
-                if (!System.IO.File.Exists(path)) path = System.IO.Path.GetFullPath(System.IO.Path.Combine(Environment.CurrentDirectory, "HotReload", "bin", "Debug", "net10.0", "GameEngine.HotReload.dll"));
+                if (!System.IO.File.Exists(path)) path = System.IO.Path.GetFullPath(System.IO.Path.Combine(Environment.CurrentDirectory, "HotReload", "bin", "Debug", "net11.0", "GameEngine.HotReload.dll"));
                 Assert.That(System.IO.File.Exists(path), Is.True, $"HotReload assembly not found: {path}");
                 AssemblyLoadContext.Default.LoadFromAssemblyPath(path);
                 t = Type.GetType("GameEngine.HotReload.HotReloadManager, GameEngine.HotReload", throwOnError: true)!;
