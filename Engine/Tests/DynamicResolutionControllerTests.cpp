@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 using GameEngine::Engine::Renderer::DynamicResolutionConfig;
@@ -779,4 +780,88 @@ TEST(DynamicResolutionControllerTests, ZeroDeltaTimeCannotMoveTheScale)
     c.Reset(0.8f);
     for (int i = 0; i < 100; ++i)
         EXPECT_FLOAT_EQ(c.Update(MakeSample(90.0f), 0.0f), 0.8f);
+}
+
+// ── External scale ceiling ─────────────────────────────────────────────────
+
+TEST(DynamicResolutionControllerTests, ExternalScaleCeilingCapsAndAllowsRecovery)
+{
+    DynamicResolutionConfig cfg = TestConfig();
+    cfg.DwellSeconds = 0.0f;
+    DynamicResolutionController c;
+    c.Configure(cfg);
+    c.Reset(1.0f);
+
+    EXPECT_FLOAT_EQ(c.ExternalScaleCeiling(), 1.0f);
+
+    c.SetExternalScaleCeiling(0.75f);
+    EXPECT_FLOAT_EQ(c.ExternalScaleCeiling(), 0.75f);
+    EXPECT_LE(c.Scale(), 0.75f);
+
+    // Even with plenty of headroom, the controller must not climb past the ceiling.
+    for (int i = 0; i < 600; ++i)
+        c.Update(MakeSample(1.0f), kDt);
+    EXPECT_LE(c.Scale(), 0.75f);
+    EXPECT_TRUE(c.GetStats().SaturatedHigh);
+
+    // Raising the ceiling permits normal recovery without teleporting in one frame.
+    c.SetExternalScaleCeiling(1.0f);
+    EXPECT_FLOAT_EQ(c.ExternalScaleCeiling(), 1.0f);
+    EXPECT_LE(c.Scale(), 0.75f);
+
+    for (int i = 0; i < 600; ++i)
+        c.Update(MakeSample(1.0f), kDt);
+    EXPECT_FLOAT_EQ(c.Scale(), cfg.MaxScale);
+}
+
+TEST(DynamicResolutionControllerTests, ExternalScaleCeilingIgnoresNonFiniteAndClampsToRange)
+{
+    DynamicResolutionConfig cfg = TestConfig();
+    cfg.MinScale = 0.6f;
+    cfg.MaxScale = 0.9f;
+    DynamicResolutionController c;
+    c.Configure(cfg);
+    c.Reset(0.85f);
+
+    c.SetExternalScaleCeiling(0.72f);
+    EXPECT_FLOAT_EQ(c.ExternalScaleCeiling(), 0.72f);
+    EXPECT_FLOAT_EQ(c.Scale(), 0.72f);
+
+    c.SetExternalScaleCeiling(std::nanf(""));
+    EXPECT_FLOAT_EQ(c.ExternalScaleCeiling(), 0.72f);
+    c.SetExternalScaleCeiling(std::numeric_limits<float>::infinity());
+    EXPECT_FLOAT_EQ(c.ExternalScaleCeiling(), 0.72f);
+    c.SetExternalScaleCeiling(-std::numeric_limits<float>::infinity());
+    EXPECT_FLOAT_EQ(c.ExternalScaleCeiling(), 0.72f);
+
+    c.SetExternalScaleCeiling(0.2f);
+    EXPECT_FLOAT_EQ(c.ExternalScaleCeiling(), 0.6f);
+    EXPECT_FLOAT_EQ(c.Scale(), 0.6f);
+
+    c.SetExternalScaleCeiling(1.5f);
+    EXPECT_FLOAT_EQ(c.ExternalScaleCeiling(), 0.9f);
+
+    // Reset preserves the active external ceiling.
+    c.SetExternalScaleCeiling(0.7f);
+    c.Reset(0.9f);
+    EXPECT_FLOAT_EQ(c.ExternalScaleCeiling(), 0.7f);
+    EXPECT_FLOAT_EQ(c.Scale(), 0.7f);
+}
+
+TEST(DynamicResolutionControllerTests, ExternalScaleCeilingCapsIneffectiveRecoveryAndDeadband)
+{
+    DynamicResolutionConfig cfg = ResponseConfig();
+    DynamicResolutionController c;
+    c.Configure(cfg);
+    c.Reset(cfg.MaxScale);
+
+    // Inside deadband, lowering the ceiling still caps the scale on the next tick.
+    c.SetExternalScaleCeiling(0.8f);
+    EXPECT_LE(c.Update(MakeSample(cfg.TargetGpuMs), kDt), 0.8f);
+
+    // Geometry-bound content must return only to the external ceiling, not above it.
+    const SyntheticGpu geometryBound{19.0f, 1.0f};
+    RunClosedLoop(c, geometryBound, 3000);
+    EXPECT_TRUE(c.GetStats().ScalingIneffective);
+    EXPECT_LE(c.Scale(), 0.8f);
 }

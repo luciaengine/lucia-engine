@@ -1267,6 +1267,21 @@ void RenderServices::SetDynamicResolutionConfig(const DynamicResolutionConfig& c
     m_WarnedDrsIneffective = false;
 }
 
+void RenderServices::SetDynamicResolutionScaleCeiling(float ceiling)
+{
+    m_DrsController.SetExternalScaleCeiling(ceiling);
+    if (m_DrsMode == DynamicResolutionMode::Dynamic &&
+        m_DrsController.Scale() < m_DefaultRenderScale)
+    {
+        SetDefaultRenderScale(m_DrsController.Scale());
+    }
+}
+
+float RenderServices::GetDynamicResolutionScaleCeiling() const
+{
+    return m_DrsController.ExternalScaleCeiling();
+}
+
 void RenderServices::ConfigureDynamicResolutionRange()
 {
     // ResolveViewRenderScale clamps scale / divisor to kMinRenderScale. A minimum at kMinRenderScale x divisor keeps

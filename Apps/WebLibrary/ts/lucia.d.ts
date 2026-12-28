@@ -737,3 +737,362 @@ export declare class ClusterLodStream {
     abort(): void;
     dispose(): void;
 }
+
+export interface Vec2 {
+    x: number;
+    y: number;
+}
+
+export interface Quat {
+    w: number;
+    x: number;
+    y: number;
+    z: number;
+}
+
+export declare const SdfOpcode: {
+    readonly Sphere: 0;
+    readonly Box: 1;
+    readonly Capsule: 2;
+    readonly Torus: 3;
+    readonly Union: 4;
+    readonly Subtract: 5;
+    readonly Intersect: 6;
+    readonly SmoothUnion: 7;
+    readonly Transform: 8;
+    readonly MaterialTag: 9;
+    readonly RoundedBox: 10;
+    readonly Cylinder: 11;
+    readonly SmoothSubtract: 12;
+    readonly SmoothIntersect: 13;
+    readonly ChamferUnion: 14;
+    readonly ChamferSubtract: 15;
+    readonly ChamferIntersect: 16;
+    readonly Bend: 17;
+    readonly Twist: 18;
+    readonly GridRepeat: 19;
+    readonly PolarRepeat: 20;
+    readonly Extrude: 21;
+    readonly Revolve: 22;
+    readonly Sweep: 23;
+};
+
+export type SdfOpcodeValue = (typeof SdfOpcode)[keyof typeof SdfOpcode];
+
+export declare const SdfBrushMode: {
+    readonly Add: 'add';
+    readonly Subtract: 'subtract';
+    readonly SmoothAdd: 'smoothAdd';
+    readonly SmoothSubtract: 'smoothSubtract';
+};
+
+export type SdfBrushModeValue = (typeof SdfBrushMode)[keyof typeof SdfBrushMode];
+
+export interface SdfRecord {
+    opcode: SdfOpcodeValue;
+    materialId: number;
+    endIndex: number;
+    params: [number, number, number, number];
+    invQuat: [number, number, number, number];
+}
+
+export interface SdfProgram {
+    records: SdfRecord[];
+    profiles: Vec2[][];
+    sweepPaths: Vec3[][];
+}
+
+export interface SdfEvalResult {
+    distance: number;
+    materialId: number;
+}
+
+export interface SdfSculptBrush {
+    mode: SdfBrushModeValue;
+    center: Vec3;
+    radius: number;
+    blendRadius?: number;
+    strength?: number;
+    materialId?: number;
+}
+
+export interface DualContourSettings {
+    boundsMin: Vec3;
+    boundsMax: Vec3;
+    resolution?: number;
+    qefRegularization?: number;
+    clampToCellBounds?: boolean;
+    rootFindIterations?: number;
+    normalEpsilon?: number;
+    dropDegenerateTriangles?: boolean;
+    degenerateAreaEpsilon?: number;
+}
+
+export interface DualContourStats {
+    activeCells: number;
+    clampedVertices: number;
+    emittedQuads: number;
+    droppedDegenerateTriangles: number;
+    droppedZeroQuads: number;
+}
+
+export interface DualContourMeshData {
+    positions: Float32Array;
+    normals: Float32Array;
+    uvs: Float32Array;
+    indices: Uint32Array;
+    materialIds: Uint32Array;
+    stats: DualContourStats;
+}
+
+export interface MeshTopologyStats {
+    boundaryEdges: number;
+    nonManifoldEdges: number;
+    inconsistentEdges: number;
+    degenerateTriangles: number;
+    isWatertight: boolean;
+}
+
+export interface QefSample {
+    position: Vec3;
+    normal: Vec3;
+}
+
+export interface QefSolveResult {
+    position: Vec3;
+    residual: number;
+    clamped: boolean;
+    sampleCount: number;
+}
+
+export interface BufferAttributeLike {
+    array: ArrayLike<number>;
+    itemSize: number;
+}
+
+export interface BufferGeometryLike {
+    setAttribute(name: string, attribute: BufferAttributeLike): unknown;
+    setIndex(index: ArrayLike<number> | BufferAttributeLike): unknown;
+    computeBoundingBox?(): unknown;
+    computeBoundingSphere?(): unknown;
+}
+
+export interface ThreeGeometryConstructors<TGeometry extends BufferGeometryLike = BufferGeometryLike> {
+    BufferGeometry: new () => TGeometry;
+    BufferAttribute: new (array: Float32Array | Uint32Array, itemSize: number) => BufferAttributeLike;
+}
+
+export declare class SdfSceneBuilder {
+    sphere(radius: number, materialId?: number): this;
+    box(halfExtents: Vec3, materialId?: number): this;
+    roundedBox(halfExtents: Vec3, cornerRadius: number, materialId?: number): this;
+    capsule(halfHeight: number, radius: number, materialId?: number): this;
+    cylinder(halfHeight: number, radius: number, bevelRadius?: number, materialId?: number): this;
+    torus(majorRadius: number, minorRadius: number, materialId?: number): this;
+    extrude(profile: readonly Vec2[], halfDepth: number, bevelRadius?: number, materialId?: number): this;
+    revolve(profile: readonly Vec2[], radialOffset?: number, bevelRadius?: number, materialId?: number): this;
+    sweep(pathPoints: readonly Vec3[], radius: number, closed?: boolean, materialId?: number): this;
+    beginUnion(): this;
+    beginSubtract(): this;
+    beginIntersect(): this;
+    beginSmoothUnion(blendRadiusK: number): this;
+    beginSmoothSubtract(blendRadiusK: number): this;
+    beginSmoothIntersect(blendRadiusK: number): this;
+    beginChamferUnion(chamferSize: number): this;
+    beginChamferSubtract(chamferSize: number): this;
+    beginChamferIntersect(chamferSize: number): this;
+    beginTransform(translation: Vec3, rotation?: Quat, uniformScale?: number): this;
+    beginMaterialTag(materialId: number): this;
+    beginBend(curvaturePerMeter: number): this;
+    beginTwist(radiansPerMeter: number): this;
+    beginGridRepeat(period: Vec3, halfRepeatCount?: Vec3): this;
+    beginPolarRepeat(sectorCount: number): this;
+    end(): this;
+    build(): SdfProgram;
+}
+
+export declare function finalizeSdfProgram(program: SdfProgram): void;
+export declare function isSdfProgramValid(program: SdfProgram): boolean;
+export declare function evaluateSdfProgram(program: SdfProgram, point: Vec3): SdfEvalResult;
+export declare function estimateSdfNormal(program: SdfProgram, point: Vec3, epsilon?: number): Vec3;
+export declare function applySculptBrush(baseProgram: SdfProgram, brush: SdfSculptBrush): SdfProgram;
+export declare function solveHermiteQef(
+    samples: readonly QefSample[],
+    cellMin: Vec3,
+    cellMax: Vec3,
+    regularization?: number,
+    clampToCellBounds?: boolean,
+): QefSolveResult;
+export declare function extractDualContourMesh(
+    program: SdfProgram,
+    rawSettings: DualContourSettings,
+): DualContourMeshData;
+export declare function analyzeMeshTopology(
+    mesh: Pick<DualContourMeshData, 'positions' | 'indices'>,
+): MeshTopologyStats;
+export declare function createThreeBufferGeometry<TGeometry extends BufferGeometryLike>(
+    mesh: DualContourMeshData,
+    constructors: ThreeGeometryConstructors<TGeometry>,
+): TGeometry;
+
+export declare const ValueKind: {
+    readonly Null: 0;
+    readonly Bool: 1;
+    readonly Int64: 2;
+    readonly Float64: 3;
+    readonly String: 4;
+    readonly Bytes: 5;
+};
+export type ValueKind = (typeof ValueKind)[keyof typeof ValueKind];
+
+export declare const TransactionStatus: {
+    readonly Committed: 0;
+    readonly Conflict: 1;
+    readonly InvalidPath: 2;
+    readonly SchemaMismatch: 3;
+    readonly Aborted: 4;
+    readonly NoActiveScope: 5;
+};
+export type TransactionStatus = (typeof TransactionStatus)[keyof typeof TransactionStatus];
+
+export type StateValue =
+    | { readonly kind: typeof ValueKind.Null }
+    | { readonly kind: typeof ValueKind.Bool; readonly value: boolean }
+    | { readonly kind: typeof ValueKind.Int64; readonly value: bigint }
+    | { readonly kind: typeof ValueKind.Float64; readonly value: number }
+    | { readonly kind: typeof ValueKind.String; readonly value: string }
+    | { readonly kind: typeof ValueKind.Bytes; readonly value: Uint8Array };
+
+export interface SchemaField {
+    readonly path: string;
+    readonly kind: ValueKind;
+}
+
+export interface ChangeEvent {
+    readonly path: string;
+    readonly pathHash: bigint;
+    readonly version: bigint;
+    readonly removed: boolean;
+    readonly previousValue: StateValue;
+    readonly newValue: StateValue;
+}
+
+export interface TransactionResult {
+    readonly status: TransactionStatus;
+    readonly commitVersion: bigint;
+    readonly conflictPath: string;
+    readonly expectedVersion: bigint;
+    readonly actualVersion: bigint;
+}
+
+export interface ReplayFrameRecord {
+    readonly tick: bigint;
+    readonly inputBytes: Uint8Array;
+    readonly stateDigest: bigint;
+    readonly rngState: bigint;
+    readonly frameDigest: bigint;
+}
+
+export interface ReplayDesyncReport {
+    readonly diverged: boolean;
+    readonly schemaMismatch: boolean;
+    readonly seedMismatch: boolean;
+    readonly tickRateMismatch: boolean;
+    readonly lengthMismatch: boolean;
+    readonly firstDivergentTick: bigint;
+    readonly expectedDigest: bigint;
+    readonly actualDigest: bigint;
+    readonly expectedRngState: bigint;
+    readonly actualRngState: bigint;
+}
+
+export type ChangeListener = (events: readonly ChangeEvent[]) => void;
+
+export declare function nullValue(): StateValue;
+export declare function boolValue(value: boolean): StateValue;
+export declare function int64Value(value: bigint): StateValue;
+export declare function float64Value(value: number): StateValue;
+export declare function stringValue(value: string): StateValue;
+export declare function bytesValue(value: Uint8Array): StateValue;
+export declare function isValidStatePath(path: string): boolean;
+export declare function computeSchemaDigest(fields: readonly SchemaField[]): bigint;
+
+export declare class TickClock {
+    constructor(tickRateHz?: number, startTick?: bigint);
+    reset(startTick?: bigint): void;
+    advanceTicks(count?: bigint): bigint;
+    advanceNanoseconds(deltaNs: bigint): bigint;
+    readonly tick: bigint;
+    readonly tickRateHz: number;
+    readonly subTickRemainder: bigint;
+    readonly fixedDeltaSeconds: number;
+}
+
+export declare class DeterministicRng {
+    static readonly kDefaultSeed: bigint;
+    constructor(seed?: bigint);
+    seed(seed: bigint): void;
+    nextU64(): bigint;
+    nextU32(): number;
+    nextUnitFloat64(): number;
+    nextRange(minInclusive: bigint, maxExclusive: bigint): bigint;
+    state: bigint;
+}
+
+export declare class Transaction {
+    readonly owner: TransactionalState;
+    readonly baseVersion: bigint;
+    constructor(owner: TransactionalState, baseVersion: bigint);
+    read(path: string): StateValue | undefined;
+    expectVersion(path: string, expectedVersion: bigint): TransactionStatus;
+    write(path: string, value: StateValue): TransactionStatus;
+    remove(path: string): TransactionStatus;
+    beginAttempt(): number;
+    commitAttempt(): boolean;
+    rollbackAttempt(): boolean;
+    attempt(operation: () => boolean): boolean;
+    readonly attemptDepth: number;
+    readonly isCommitted: boolean;
+    readonly hasPendingWrites: boolean;
+}
+
+export declare class TransactionalState {
+    setSchema(fields: readonly SchemaField[], expectedDigest?: bigint): boolean;
+    clearSchema(): void;
+    readonly hasSchema: boolean;
+    readonly schemaDigest: bigint;
+    validateSchemaDigest(expectedDigest: bigint): boolean;
+    beginTransaction(): Transaction;
+    tryCommit(transaction: Transaction): TransactionResult;
+    get(path: string): StateValue | undefined;
+    getVersion(path: string): bigint;
+    readonly storeVersion: bigint;
+    readonly entryCount: number;
+    getSortedPaths(): string[];
+    computeStateDigest(): bigint;
+    addListener(pathPrefix: string, callback: ChangeListener): bigint;
+    removeListener(listenerId: bigint): boolean;
+}
+
+export declare class ReplayVerifier {
+    constructor(seed?: bigint, schemaDigest?: bigint, tickRateHz?: number);
+    reset(seed: bigint, schemaDigest: bigint, tickRateHz?: number): void;
+    recordFrame(tick: bigint, inputBytes: Uint8Array, stateDigest: bigint, rngState: bigint): bigint;
+    verify(actual: ReplayVerifier): ReplayDesyncReport;
+    verifyFrame(
+        frameIndex: number,
+        tick: bigint,
+        inputBytes: Uint8Array,
+        stateDigest: bigint,
+        rngState: bigint,
+    ): ReplayDesyncReport;
+    validateSchemaDigest(expectedSchemaDigest: bigint): boolean;
+    serialize(): Uint8Array;
+    deserialize(data: Uint8Array): boolean;
+    readonly seed: bigint;
+    readonly schemaDigest: bigint;
+    readonly tickRateHz: number;
+    readonly rollingDigest: bigint;
+    readonly frameCount: number;
+    readonly frames: readonly ReplayFrameRecord[];
+}

@@ -336,6 +336,11 @@ bool RuntimeHost::InitRendering()
         return true;
     }
 
+#if !defined(__EMSCRIPTEN__)
+    if (!m_MainThreadQos.IsActive())
+        m_MainThreadQos = Platform::ScopedThreadQos::Apply(Platform::ThreadRole::Main);
+#endif
+
     // A context whose device creation began joins its job in Initialize and ignores
     // params.deviceDesc; any other context creates the device from it.
     if (!m_RenderCtx)
@@ -583,6 +588,9 @@ RuntimeFrameResult RuntimeHost::RenderHostFrame(float deltaTime)
     if (m_Window)
         m_Window->GetContentScale(densityX, densityY);
     rs->SetPixelDensity(densityX);
+#if !defined(__EMSCRIPTEN__)
+    UpdateThermalGovernor(*rs);
+#endif
 
     // Letterboxed cameras clear to black so the bars read as bars, not as a
     // dim scene background.
@@ -1105,6 +1113,30 @@ void RuntimeHost::RenderCustomWorldRendererFrameRG(Engine::Renderer::IWorldRende
     }
 }
 
+#if !defined(__EMSCRIPTEN__)
+void RuntimeHost::UpdateThermalGovernor(Engine::Renderer::RenderServices& rs)
+{
+    if (rs.GetDynamicResolutionMode() != Engine::Renderer::DynamicResolutionMode::Dynamic)
+    {
+        m_NextThermalSampleAt = {};
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (m_NextThermalSampleAt != std::chrono::steady_clock::time_point{} &&
+        now < m_NextThermalSampleAt)
+    {
+        return;
+    }
+    m_NextThermalSampleAt = now + std::chrono::seconds(1);
+
+    Platform::ThermalSample sample{};
+    if (!Platform::SamplePlatformThermal(sample))
+        return;
+    const Platform::ThermalRecommendation recommendation = m_ThermalGovernor.Update(sample);
+    rs.SetDynamicResolutionScaleCeiling(recommendation.RenderScaleCap);
+}
+#endif
+
 void RuntimeHost::Shutdown()
 {
     Settings::PlayerSettingsHost::SetTargets(EngineCore::GetInstance().GetPlayerSettings(), {});
@@ -1179,6 +1211,11 @@ void RuntimeHost::Shutdown()
     }
 
     Platform::Window::Terminate();
+
+#if !defined(__EMSCRIPTEN__)
+    m_NextThermalSampleAt = {};
+    m_MainThreadQos.Release();
+#endif
 }
 
 } // namespace GameEngine

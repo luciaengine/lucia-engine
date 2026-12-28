@@ -186,6 +186,12 @@ public:
     // Advance one frame. Returns the scale to apply (== Scale()).
     float Update(const DynamicResolutionSample& sample, float deltaSeconds);
 
+    // External upper bound on the scale (for example from a thermal governor),
+    // clamped to [MinScale, MaxScale]. Non-finite values are ignored. Defaults
+    // to 1.0f (no extra cap) and is preserved across Reset().
+    void SetExternalScaleCeiling(float ceiling);
+    float ExternalScaleCeiling() const { return m_ExternalScaleCeiling; }
+
     float Scale() const { return m_Scale; }
     const Stats& GetStats() const { return m_Stats; }
 
@@ -214,8 +220,11 @@ private:
         bool Solve(float& outUnscalableMs, float& outScalableAtFullMs) const;
     };
 
+    float EffectiveMaxScale() const;
+
     DynamicResolutionConfig m_Config{};
     Stats m_Stats{};
+    float m_ExternalScaleCeiling = 1.0f;
     float m_Scale = 1.0f;
     float m_SmoothedGpuMs = 0.0f;
     float m_DwellRemaining = 0.0f;

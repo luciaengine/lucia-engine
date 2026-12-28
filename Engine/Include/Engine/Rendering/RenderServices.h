@@ -1514,6 +1514,10 @@ class RenderServices
     void SetDynamicResolutionMode(DynamicResolutionMode mode);
     const DynamicResolutionConfig& GetDynamicResolutionConfig() const;
     void SetDynamicResolutionConfig(const DynamicResolutionConfig& config);
+    // Applies an external upper bound (for example from a thermal governor) to the DRS controller.
+    // Preserved across mode/config changes and applied immediately to the active scale when in Dynamic mode.
+    void SetDynamicResolutionScaleCeiling(float ceiling);
+    float GetDynamicResolutionScaleCeiling() const;
     const DynamicResolutionController::Stats& GetDynamicResolutionStats() const;
 
     // Feeds one frame of GPU cost to the controller in Dynamic mode, once per app frame keyed by `appFrameEpoch`

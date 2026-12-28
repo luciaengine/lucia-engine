@@ -10,6 +10,10 @@
 #include "Engine/Rendering/SurfaceBlend.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
 #include "Platform/Display.h"
+#if !defined(__EMSCRIPTEN__)
+#include "Platform/AdaptiveThermalGovernor.h"
+#include "Platform/ThreadQos.h"
+#endif
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/RenderGraph/RGWindowFrame.h"
@@ -235,6 +239,10 @@ private:
     // Gives the game's input system the window as its play surface: at the window's creation and at
     // each change of its framebuffer, so the next frame reads the size the pointer moves in.
     void PublishPlaySurface();
+#if !defined(__EMSCRIPTEN__)
+    // Rate-limits OS thermal sampling and applies its render-scale ceiling while Dynamic mode is active.
+    void UpdateThermalGovernor(Engine::Renderer::RenderServices& rs);
+#endif
 
     Application& m_Application;
     RuntimeHostDesc m_Desc;
@@ -274,6 +282,12 @@ private:
     bool m_IncludeUIInPostProcessing = false;
     std::shared_ptr<uint8_t> m_UiPostProcessLifetime = std::make_shared<uint8_t>(0);
     uint64_t m_UiCompositedFrame = ~uint64_t{0};
+
+#if !defined(__EMSCRIPTEN__)
+    Platform::ScopedThreadQos m_MainThreadQos;
+    Platform::AdaptiveThermalGovernor m_ThermalGovernor;
+    std::chrono::steady_clock::time_point m_NextThermalSampleAt{};
+#endif
 };
 
 } // namespace GameEngine
