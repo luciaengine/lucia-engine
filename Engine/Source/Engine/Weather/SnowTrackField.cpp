@@ -2,10 +2,11 @@
 
 // Adapted from dxu/wobble-fx (snow/docs/noise.mjs, snow/docs/snow/tracks.mjs, and
 // snow/docs/powder/billows.mjs, MIT License, Copyright (c) 2026 dxu).
-// PCG3D integer hash adapted from markjarzynski/PCG3D (MIT License, Copyright 2020
-// Mark Jarzynski & Marc Olano). See THIRD_PARTY_NOTICES.md.
+// See THIRD_PARTY_NOTICES.md.
 
 #include "Mathematics/Interpolation.h"
+#include "Noise/WorleyNoise3D.h"
+#include "Types/Fnv1a.h"
 
 #include <algorithm>
 #include <array>
@@ -22,25 +23,17 @@ using Mathematics::Vector2;
 using Mathematics::Vector3;
 
 constexpr float32 kTwoPi = 2.0f * std::numbers::pi_v<float32>;
-constexpr float32 kInv24Bit = 1.0f / 16777216.0f;
-
-// Matches Engine/Modules/Rendering/Shaders/Includes/integer_hash.glsl (PCG RXS-M-XS).
-uint32 HashU32(uint32 key)
-{
-    uint32 state = key * 747796405u + 2891336453u;
-    uint32 word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
+constexpr uint32 kGoldenRatio32 = static_cast<uint32>(Hashing::kGoldenRatio64 >> 32u);
 
 uint32 CellSeed2D(int32 cx, int32 cy)
 {
-    return HashU32(static_cast<uint32>(cx) + HashU32(static_cast<uint32>(cy) + 0x9E3779B9u));
+    return Hashing::PcgHash32(static_cast<uint32>(cx) + Hashing::PcgHash32(static_cast<uint32>(cy) + kGoldenRatio32));
 }
 
 float32 NextRand(uint32& seed)
 {
-    seed = HashU32(seed + 0x9E3779B9u);
-    return static_cast<float32>(seed >> 8u) * kInv24Bit;
+    seed = Hashing::PcgHash32(seed + kGoldenRatio32);
+    return static_cast<float32>(seed >> 8u) * Hashing::kUnitDrawScale;
 }
 
 float32 SnowWave(const Vector2& p)
@@ -85,68 +78,6 @@ float32 SnowLayered(Vector2 p, int32 octaves)
 float32 WallCohesion(const Vector2& p)
 {
     return Math::Lerp(0.8f, 1.35f, Math::SmoothStep(-0.4f, 0.4f, SnowLayered({p.x * 3.5f + 9.0f, p.y * 3.5f + 9.0f}, 4)));
-}
-
-Vector3 Pcg3DRandom(int32 cx, int32 cy, int32 cz, int32 period)
-{
-    auto wrap = [period](int32 v) -> uint32
-    {
-        const int32 modValue = v % period;
-        return static_cast<uint32>(modValue < 0 ? modValue + period : modValue);
-    };
-
-    uint32 vx = wrap(cx) + static_cast<uint32>(period) * 131u;
-    uint32 vy = wrap(cy) + 17u;
-    uint32 vz = wrap(cz) + 59u;
-    vx = vx * 1664525u + 1013904223u;
-    vy = vy * 1664525u + 1013904223u;
-    vz = vz * 1664525u + 1013904223u;
-    vx += vy * vz;
-    vy += vz * vx;
-    vz += vx * vy;
-    vx ^= vx >> 16u;
-    vy ^= vy >> 16u;
-    vz ^= vz >> 16u;
-    vx += vy * vz;
-    vy += vz * vx;
-    vz += vx * vy;
-
-    return {
-        static_cast<float32>(vx >> 8u) * kInv24Bit,
-        static_cast<float32>(vy >> 8u) * kInv24Bit,
-        static_cast<float32>(vz >> 8u) * kInv24Bit,
-    };
-}
-
-float32 WorleyBalls3D(const Vector3& p, int32 period)
-{
-    const float32 fPeriod = static_cast<float32>(period);
-    const float32 px = p.x * fPeriod;
-    const float32 py = p.y * fPeriod;
-    const float32 pz = p.z * fPeriod;
-    const int32 cellX = static_cast<int32>(std::floor(px));
-    const int32 cellY = static_cast<int32>(std::floor(py));
-    const int32 cellZ = static_cast<int32>(std::floor(pz));
-    const float32 insideX = px - static_cast<float32>(cellX);
-    const float32 insideY = py - static_cast<float32>(cellY);
-    const float32 insideZ = pz - static_cast<float32>(cellZ);
-
-    float32 nearestSq = 9.0f;
-    for (int32 ox = -1; ox <= 1; ++ox)
-    {
-        for (int32 oy = -1; oy <= 1; ++oy)
-        {
-            for (int32 oz = -1; oz <= 1; ++oz)
-            {
-                const Vector3 jitter = Pcg3DRandom(cellX + ox, cellY + oy, cellZ + oz, period);
-                const float32 dx = static_cast<float32>(ox) + jitter.x - insideX;
-                const float32 dy = static_cast<float32>(oy) + jitter.y - insideY;
-                const float32 dz = static_cast<float32>(oz) + jitter.z - insideZ;
-                nearestSq = std::min(nearestSq, dx * dx + dy * dy + dz * dz);
-            }
-        }
-    }
-    return 1.0f - Math::Clamp01(std::sqrt(nearestSq));
 }
 
 constexpr std::array<std::pair<int32, int32>, 8> kSlumpNeighbors = {{
@@ -487,10 +418,10 @@ void GeneratePowderBillowSlice(uint32 volumeSize, uint32 sliceIndex, std::span<V
         for (uint32 x = 0u; x < volumeSize; ++x)
         {
             const Vector3 p{(static_cast<float32>(x) + 0.5f) * invSize, yCoord, zCoord};
-            const float32 b4 = WorleyBalls3D(p, 4);
-            const float32 b8 = WorleyBalls3D(p, 8);
-            const float32 b16 = WorleyBalls3D(p, 16);
-            const float32 b32 = WorleyBalls3D(p, 32);
+            const float32 b4 = Noise::TileableWorley3D(p, 4);
+            const float32 b8 = Noise::TileableWorley3D(p, 8);
+            const float32 b16 = Noise::TileableWorley3D(p, 16);
+            const float32 b32 = Noise::TileableWorley3D(p, 32);
             outSlice[static_cast<size_t>(y) * static_cast<size_t>(volumeSize) + static_cast<size_t>(x)] = {
                 b4 * 0.55f + b8 * 0.28f + b16 * 0.17f,
                 b8 * 0.50f + b16 * 0.30f + b32 * 0.20f,

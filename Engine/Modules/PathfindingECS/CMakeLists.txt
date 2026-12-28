@@ -4,7 +4,7 @@ project(PathfindingECS LANGUAGES CXX)
 
 add_library(PathfindingECS OBJECT
     Source/Navigation.cpp
-    Source/CrowdSteeringSystem.cpp
+    Source/Crowd/CrowdSteeringSystem.cpp
     Source/NavigationAgentRequests.cpp
     Source/NavigationBakedData.cpp
     Source/NavigationComponentInstantiations.cpp

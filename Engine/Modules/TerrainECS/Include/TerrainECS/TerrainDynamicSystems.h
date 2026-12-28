@@ -10,13 +10,13 @@
 #include "ECS/Systems.h"
 #include "Mathematics/Vector2.h"
 #include "Mathematics/WorldPosition.h"
+#include "Types/FlatMap.h"
 #include "Types/Types.h"
 
 #include <array>
 #include <functional>
 #include <memory>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::TerrainECS
@@ -80,7 +80,7 @@ private:
 
     GroundDeformationSystemConfig m_Config{};
     GroundDeformationBuffer m_Buffer;
-    std::unordered_map<ECS::EntityHandle, TrackedEntity, ECS::EntityHandleHash> m_TrackedEntities;
+    FlatMap<ECS::EntityHandle, TrackedEntity> m_TrackedEntities;
     GroundDeformationDirtySnapshot m_LastDirtySnapshot{};
     uint64 m_FrameIndex = 0u;
     uint64 m_DirtyGeneration = 0u;
@@ -147,7 +147,7 @@ private:
 
     VegetationTrailSystemConfig m_Config{};
     TrampledVegetationTrails m_Trails;
-    std::unordered_map<ECS::EntityHandle, TrackedEntity, ECS::EntityHandleHash> m_TrackedEntities;
+    FlatMap<ECS::EntityHandle, TrackedEntity> m_TrackedEntities;
     VegetationTrailDirtySnapshot m_LastDirtySnapshot{};
     uint64 m_FrameIndex = 0u;
     uint64 m_DirtyGeneration = 0u;

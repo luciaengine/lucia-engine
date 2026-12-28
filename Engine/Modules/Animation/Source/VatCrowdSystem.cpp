@@ -60,8 +60,8 @@ Mathematics::Vector4 PackVatCustom0(const Components::VatCrowd& crowd, float cur
 
 void VatCrowdSystem::Reset()
 {
-    m_States.clear();
-    m_PackedCustom0.clear();
+    m_States.Clear();
+    m_PackedCustom0.Clear();
     m_FrameIndex = 0u;
 }
 
@@ -73,55 +73,50 @@ void VatCrowdSystem::Update(ECS::World& world, float32 deltaTime)
     world.Query<ECS::Read<Components::VatCrowd>>().Each(
         [&](ECS::EntityHandle entity, const Components::VatCrowd& crowd)
         {
-            auto [it, inserted] = m_States.emplace(entity, EntityPlaybackState{
-                .CurrentTime = 0.0f,
-                .LastSeenFrame = m_FrameIndex,
-            });
-            it->second.LastSeenFrame = m_FrameIndex;
+            EntityPlaybackState& state = m_States.GetOrInsert(entity);
+            const bool inserted = (state.LastSeenFrame == 0u);
+            state.LastSeenFrame = m_FrameIndex;
 
             const float duration = ComputeClipDuration(crowd);
             if (!inserted && crowd.playing && safeDt > 0.0f)
             {
                 const float speed = SanitizeFinite(crowd.speed, 1.0f);
-                const float nextTime = it->second.CurrentTime + safeDt * speed;
-                it->second.CurrentTime = duration > 0.0f
+                const float nextTime = state.CurrentTime + safeDt * speed;
+                state.CurrentTime = duration > 0.0f
                     ? WrapOrClampTime(nextTime, duration, crowd.looping)
                     : std::max(0.0f, nextTime);
             }
             else if (duration > 0.0f)
             {
-                it->second.CurrentTime = WrapOrClampTime(it->second.CurrentTime, duration, crowd.looping);
+                state.CurrentTime = WrapOrClampTime(state.CurrentTime, duration, crowd.looping);
             }
 
-            m_PackedCustom0[entity] = PackVatCustom0(crowd, it->second.CurrentTime);
+            m_PackedCustom0.InsertOrAssign(entity, PackVatCustom0(crowd, state.CurrentTime));
         });
 
-    for (auto it = m_States.begin(); it != m_States.end();)
+    m_States.EraseIf([&](ECS::EntityHandle entity, const EntityPlaybackState& state)
     {
-        if (it->second.LastSeenFrame != m_FrameIndex)
+        if (state.LastSeenFrame != m_FrameIndex)
         {
-            m_PackedCustom0.erase(it->first);
-            it = m_States.erase(it);
+            m_PackedCustom0.Erase(entity);
+            return true;
         }
-        else
-        {
-            ++it;
-        }
-    }
+        return false;
+    });
 }
 
 float VatCrowdSystem::GetEntityTime(ECS::EntityHandle entity) const
 {
-    const auto it = m_States.find(entity);
-    return (it != m_States.end()) ? it->second.CurrentTime : 0.0f;
+    const EntityPlaybackState* state = m_States.Find(entity);
+    return (state != nullptr) ? state->CurrentTime : 0.0f;
 }
 
 bool VatCrowdSystem::TryGetPackedCustom0(ECS::EntityHandle entity, Mathematics::Vector4& outCustom0) const
 {
-    const auto it = m_PackedCustom0.find(entity);
-    if (it == m_PackedCustom0.end())
+    const Mathematics::Vector4* found = m_PackedCustom0.Find(entity);
+    if (found == nullptr)
         return false;
-    outCustom0 = it->second;
+    outCustom0 = *found;
     return true;
 }
 

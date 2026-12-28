@@ -5,6 +5,7 @@
 #include "Components/Rendering/PostProcessEffects/HeightFogEffect.h"
 #include "Components/Transform.h"
 #include "ECS/World.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,11 +14,6 @@ namespace GameEngine::HeightFog
 {
 namespace
 {
-
-bool IsFiniteWorldPosition(const Mathematics::WorldPosition& pos) noexcept
-{
-    return std::isfinite(pos.X) && std::isfinite(pos.Y) && std::isfinite(pos.Z);
-}
 
 InteractiveGroundFogSystemConfig SanitizeSystemConfig(const InteractiveGroundFogSystemConfig& raw) noexcept
 {
@@ -28,7 +24,7 @@ InteractiveGroundFogSystemConfig SanitizeSystemConfig(const InteractiveGroundFog
         cfg.EntityWakeStrength = 1.0f;
     if (!std::isfinite(cfg.EntityDensityClearing))
         cfg.EntityDensityClearing = 0.5f;
-    cfg.EntityDensityClearing = std::clamp(cfg.EntityDensityClearing, 0.0f, 1.0f);
+    cfg.EntityDensityClearing = Math::Clamp01(cfg.EntityDensityClearing);
     if (!std::isfinite(cfg.EntityVerticalLift) || cfg.EntityVerticalLift < 0.0f)
         cfg.EntityVerticalLift = 0.8f;
     if (!std::isfinite(cfg.MinEntitySpeed) || cfg.MinEntitySpeed < 0.0f)
@@ -51,7 +47,7 @@ InteractiveGroundFogSystem::InteractiveGroundFogSystem(const InteractiveGroundFo
 void InteractiveGroundFogSystem::Reset()
 {
     m_Solver.Reset();
-    m_TrackedEntities.clear();
+    m_TrackedEntities.Clear();
     m_FrameIndex = 0u;
     m_LastWakeCount = 0u;
     {
@@ -70,7 +66,7 @@ void InteractiveGroundFogSystem::EnqueueRadialBurst(const GroundFogRadialBurst& 
 
 bool InteractiveGroundFogSystem::HasScheduledWork(ECS::World& world)
 {
-    if (!m_TrackedEntities.empty() || m_LastWakeCount > 0u)
+    if (!m_TrackedEntities.Empty() || m_LastWakeCount > 0u)
         return true;
     {
         std::lock_guard<std::mutex> lock(m_PendingMutex);
@@ -104,19 +100,20 @@ void InteractiveGroundFogSystem::Update(ECS::World& world, float32 deltaTime)
     world.Query<ECS::Read<Components::WorldTransform>>().Each(
         [&](ECS::EntityHandle entity, const Components::WorldTransform& transform)
         {
-            if (!IsFiniteWorldPosition(transform.Position))
+            if (!transform.Position.IsFinite())
                 return;
 
-            auto [it, inserted] = m_TrackedEntities.emplace(entity, TrackedEntity{
-                .LastPosition = transform.Position,
-                .LastSeenFrame = m_FrameIndex,
-            });
-            if (inserted)
+            TrackedEntity& tracked = m_TrackedEntities.GetOrInsert(entity);
+            if (tracked.LastSeenFrame == 0u)
+            {
+                tracked.LastPosition = transform.Position;
+                tracked.LastSeenFrame = m_FrameIndex;
                 return;
+            }
 
-            const Mathematics::Vector3 delta = transform.Position - it->second.LastPosition;
-            it->second.LastPosition = transform.Position;
-            it->second.LastSeenFrame = m_FrameIndex;
+            const Mathematics::Vector3 delta = transform.Position - tracked.LastPosition;
+            tracked.LastPosition = transform.Position;
+            tracked.LastSeenFrame = m_FrameIndex;
 
             if (safeDt <= 1.0e-6f)
                 return;
@@ -148,18 +145,11 @@ void InteractiveGroundFogSystem::Update(ECS::World& world, float32 deltaTime)
             ++m_LastWakeCount;
         });
 
-    for (auto it = m_TrackedEntities.begin(); it != m_TrackedEntities.end();)
+    m_TrackedEntities.EraseIf([&](ECS::EntityHandle, const TrackedEntity& tracked)
     {
-        if (m_FrameIndex > it->second.LastSeenFrame &&
-            (m_FrameIndex - it->second.LastSeenFrame) >= static_cast<uint64>(m_Config.StaleEntityFrames))
-        {
-            it = m_TrackedEntities.erase(it);
-        }
-        else
-        {
-            ++it;
-        }
-    }
+        return m_FrameIndex > tracked.LastSeenFrame &&
+               (m_FrameIndex - tracked.LastSeenFrame) >= static_cast<uint64>(m_Config.StaleEntityFrames);
+    });
 
     if (safeDt > 0.0f)
         m_Solver.Step(safeDt);

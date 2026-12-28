@@ -16,7 +16,7 @@
 #include "OceanRingMesh.h"
 #include "OceanPatternFrame.h"
 #include "OceanUnderwaterParams.h"
-#include "OceanWaveSample.h"
+#include "OceanWave/OceanWaveSample.h"
 #include "Rendering/Camera/CameraTypes.h"
 
 #include <array>

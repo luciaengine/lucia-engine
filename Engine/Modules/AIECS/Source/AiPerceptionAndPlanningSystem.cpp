@@ -36,19 +36,18 @@ void ResolveEntityPose(const ECS::World& world,
 
 AiPerceptionAndPlanningSystem::WorldSensorState& AiPerceptionAndPlanningSystem::GetOrCreateWorldState(uint64 worldId)
 {
-    return m_WorldStates[worldId];
+    return m_WorldStates.GetOrInsert(worldId);
 }
 
 const AiPerceptionAndPlanningSystem::WorldSensorState* AiPerceptionAndPlanningSystem::FindWorldState(uint64 worldId) const
 {
-    const auto it = m_WorldStates.find(worldId);
-    return it != m_WorldStates.end() ? &it->second : nullptr;
+    return m_WorldStates.Find(worldId);
 }
 
 bool AiPerceptionAndPlanningSystem::HasScheduledWork(ECS::World& world)
 {
     if (const WorldSensorState* state = FindWorldState(world.GetWorldId());
-        state != nullptr && !state->Profiles.empty())
+        state != nullptr && !state->Profiles.Empty())
     {
         return true;
     }
@@ -71,29 +70,28 @@ void AiPerceptionAndPlanningSystem::Update(ECS::World& world, float32 deltaTime)
             Mathematics::Vector3 forward = kDefaultForward;
             ResolveEntityPose(world, entity, worldTransform, position, forward);
 
-            const auto profileIt = state.Profiles.find(entityBits);
+            const PerceptionEntityProfile* profile = state.Profiles.Find(entityBits);
             const bool hasAiAgent = world.HasComponent<Components::AiAgent>(entity);
 
-            if (profileIt != state.Profiles.end())
+            if (profile != nullptr)
             {
-                const PerceptionEntityProfile& profile = profileIt->second;
-                if (profile.IsSensor || hasAiAgent)
+                if (profile->IsSensor || hasAiAgent)
                 {
                     AI::PerceptionAgent sensor;
                     sensor.Id = entityBits;
                     sensor.Position = position;
                     sensor.Forward = forward;
-                    sensor.Team = profile.Team;
-                    sensor.Config = profile.Config;
+                    sensor.Team = profile->Team;
+                    sensor.Config = profile->Config;
                     state.AgentsScratch.push_back(sensor);
                 }
-                if (profile.IsTarget)
+                if (profile->IsTarget)
                 {
                     AI::PerceptionTarget target;
                     target.Id = entityBits;
                     target.Position = position;
-                    target.Team = profile.Team;
-                    target.Visibility = profile.Visibility;
+                    target.Team = profile->Team;
+                    target.Visibility = profile->Visibility;
                     state.TargetsScratch.push_back(target);
                 }
                 return;
@@ -117,20 +115,16 @@ void AiPerceptionAndPlanningSystem::Update(ECS::World& world, float32 deltaTime)
             state.TargetsScratch.push_back(target);
         });
 
-    for (auto it = state.Profiles.begin(); it != state.Profiles.end();)
+    state.Profiles.EraseIf([&](uint64 entityBits, const PerceptionEntityProfile&)
     {
-        const uint64 entityBits = it->first;
         const ECS::EntityHandle handle = ECS::EntityHandle::FromBits(entityBits);
         if (!world.IsValid(handle))
         {
             state.Perception.ClearState(entityBits);
-            it = state.Profiles.erase(it);
+            return true;
         }
-        else
-        {
-            ++it;
-        }
-    }
+        return false;
+    });
 
     state.Perception.Update(state.AgentsScratch, state.TargetsScratch, deltaTime);
 
@@ -175,7 +169,7 @@ void AiPerceptionAndPlanningSystem::SetSensorConfig(ECS::World& world,
     profile.IsSensor = true;
     profile.IsTarget = alsoTarget;
     profile.Config = config;
-    state.Profiles[entity.Bits()] = profile;
+    state.Profiles.InsertOrAssign(entity.Bits(), profile);
 }
 
 void AiPerceptionAndPlanningSystem::SetTargetProfile(ECS::World& world,
@@ -188,7 +182,7 @@ void AiPerceptionAndPlanningSystem::SetTargetProfile(ECS::World& world,
         return;
     }
     WorldSensorState& state = GetOrCreateWorldState(world.GetWorldId());
-    PerceptionEntityProfile& profile = state.Profiles[entity.Bits()];
+    PerceptionEntityProfile& profile = state.Profiles.GetOrInsert(entity.Bits());
     profile.Team = team;
     profile.Visibility = visibility;
     profile.IsTarget = true;
@@ -196,22 +190,20 @@ void AiPerceptionAndPlanningSystem::SetTargetProfile(ECS::World& world,
 
 void AiPerceptionAndPlanningSystem::ClearEntity(ECS::World& world, ECS::EntityHandle entity)
 {
-    WorldSensorState* state = nullptr;
-    const auto it = m_WorldStates.find(world.GetWorldId());
-    if (it == m_WorldStates.end())
+    WorldSensorState* state = m_WorldStates.Find(world.GetWorldId());
+    if (state == nullptr)
     {
         return;
     }
-    state = &it->second;
     const uint64 bits = entity.Bits();
-    state->Profiles.erase(bits);
+    state->Profiles.Erase(bits);
     state->VisibleByObserver.Erase(bits);
     state->Perception.ClearState(bits);
 }
 
 void AiPerceptionAndPlanningSystem::ClearWorld(uint64 worldId)
 {
-    m_WorldStates.erase(worldId);
+    m_WorldStates.Erase(worldId);
 }
 
 void AiPerceptionAndPlanningSystem::SetLineOfSightCallback(ECS::World& world,

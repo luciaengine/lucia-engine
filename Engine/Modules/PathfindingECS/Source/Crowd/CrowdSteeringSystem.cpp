@@ -1,4 +1,4 @@
-#include "PathfindingECS/CrowdSteeringSystem.h"
+#include "PathfindingECS/Crowd/CrowdSteeringSystem.h"
 
 #include "Components/Navigation/NavigationAgent.h"
 #include "Components/Transform.h"
@@ -76,13 +76,12 @@ Mathematics::Vector3 ComputePreferredVelocity(const Components::NavigationAgent&
 
 CrowdSteeringSystem::WorldCrowdState& CrowdSteeringSystem::GetOrCreateWorldState(uint64 worldId)
 {
-    return m_WorldStates[worldId];
+    return m_WorldStates.GetOrInsert(worldId);
 }
 
 const CrowdSteeringSystem::WorldCrowdState* CrowdSteeringSystem::FindWorldState(uint64 worldId) const
 {
-    const auto it = m_WorldStates.find(worldId);
-    return it != m_WorldStates.end() ? &it->second : nullptr;
+    return m_WorldStates.Find(worldId);
 }
 
 void CrowdSteeringSystem::Update(ECS::World& world, float32 deltaTime)
@@ -92,7 +91,7 @@ void CrowdSteeringSystem::Update(ECS::World& world, float32 deltaTime)
     WorldCrowdState& crowd = GetOrCreateWorldState(worldId);
     crowd.AgentsScratch.clear();
     crowd.VelocitiesScratch.clear();
-    crowd.SteeringVelocities.clear();
+    crowd.SteeringVelocities.Clear();
 
     const Pathfinding::FlowField* activeFlowField =
         crowd.HasFlowFieldOverride ? crowd.FlowField.get() : m_DefaultFlowField.get();
@@ -134,7 +133,7 @@ void CrowdSteeringSystem::Update(ECS::World& world, float32 deltaTime)
     const std::size_t count = std::min(crowd.AgentsScratch.size(), crowd.VelocitiesScratch.size());
     for (std::size_t i = 0u; i < count; ++i)
     {
-        crowd.SteeringVelocities[crowd.AgentsScratch[i].Id] = crowd.VelocitiesScratch[i];
+        crowd.SteeringVelocities.InsertOrAssign(crowd.AgentsScratch[i].Id, crowd.VelocitiesScratch[i]);
     }
 }
 
@@ -158,13 +157,13 @@ void CrowdSteeringSystem::ClearActiveFlowField()
 
 void CrowdSteeringSystem::ClearActiveFlowField(ECS::World& world)
 {
-    const auto it = m_WorldStates.find(world.GetWorldId());
-    if (it == m_WorldStates.end())
+    WorldCrowdState* crowd = m_WorldStates.Find(world.GetWorldId());
+    if (crowd == nullptr)
     {
         return;
     }
-    it->second.FlowField.reset();
-    it->second.HasFlowFieldOverride = false;
+    crowd->FlowField.reset();
+    crowd->HasFlowFieldOverride = false;
 }
 
 const Pathfinding::FlowField* CrowdSteeringSystem::GetActiveFlowField(const ECS::World& world) const
@@ -202,8 +201,8 @@ Mathematics::Vector3 CrowdSteeringSystem::GetSteeringVelocity(ECS::EntityHandle 
     {
         return Mathematics::Vector3{0.0f, 0.0f, 0.0f};
     }
-    const auto it = crowd->SteeringVelocities.find(entity.Bits());
-    return it != crowd->SteeringVelocities.end() ? it->second : Mathematics::Vector3{0.0f, 0.0f, 0.0f};
+    const Mathematics::Vector3* found = crowd->SteeringVelocities.Find(entity.Bits());
+    return found != nullptr ? *found : Mathematics::Vector3{0.0f, 0.0f, 0.0f};
 }
 
 bool CrowdSteeringSystem::TryGetSteeringVelocity(const ECS::World& world,
@@ -216,31 +215,31 @@ bool CrowdSteeringSystem::TryGetSteeringVelocity(const ECS::World& world,
         outVelocity = Mathematics::Vector3{0.0f, 0.0f, 0.0f};
         return false;
     }
-    const auto it = crowd->SteeringVelocities.find(entity.Bits());
-    if (it == crowd->SteeringVelocities.end())
+    const Mathematics::Vector3* found = crowd->SteeringVelocities.Find(entity.Bits());
+    if (found == nullptr)
     {
         outVelocity = Mathematics::Vector3{0.0f, 0.0f, 0.0f};
         return false;
     }
-    outVelocity = it->second;
+    outVelocity = *found;
     return true;
 }
 
 std::size_t CrowdSteeringSystem::GetActiveAgentCount(const ECS::World& world) const
 {
     const WorldCrowdState* crowd = FindWorldState(world.GetWorldId());
-    return crowd != nullptr ? crowd->SteeringVelocities.size() : 0u;
+    return crowd != nullptr ? crowd->SteeringVelocities.Size() : 0u;
 }
 
 std::size_t CrowdSteeringSystem::GetActiveAgentCount() const
 {
     const WorldCrowdState* crowd = FindWorldState(m_LastWorldId);
-    return crowd != nullptr ? crowd->SteeringVelocities.size() : 0u;
+    return crowd != nullptr ? crowd->SteeringVelocities.Size() : 0u;
 }
 
 void CrowdSteeringSystem::ClearWorld(uint64 worldId)
 {
-    m_WorldStates.erase(worldId);
+    m_WorldStates.Erase(worldId);
     if (m_LastWorldId == worldId)
     {
         m_LastWorldId = 0u;

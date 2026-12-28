@@ -12,14 +12,6 @@ namespace Rendering
 namespace
 {
 
-void SetError(std::string* outError, std::string_view message)
-{
-    if (outError != nullptr)
-    {
-        outError->assign(message);
-    }
-}
-
 bool AddChecked(uint64_t a, uint64_t b, uint64_t& out)
 {
     if (a > std::numeric_limits<uint64_t>::max() - b)
@@ -80,21 +72,21 @@ bool PlaceOptionalRegion(uint64_t& cursor,
     uint64_t offset = 0u;
     if (!AlignUpChecked(cursor, baseAlignment, offset))
     {
-        SetError(outError, std::string(label) + " region offset alignment overflow");
+        SetRayTracingError(outError, std::string(label) + " region offset alignment overflow");
         return false;
     }
 
     uint64_t size = 0u;
     if (!MultiplyChecked(stride, entryCount, size))
     {
-        SetError(outError, std::string(label) + " region size overflow");
+        SetRayTracingError(outError, std::string(label) + " region size overflow");
         return false;
     }
 
     uint64_t nextCursor = 0u;
     if (!AddChecked(offset, size, nextCursor))
     {
-        SetError(outError, std::string(label) + " region end offset overflow");
+        SetRayTracingError(outError, std::string(label) + " region end offset overflow");
         return false;
     }
 
@@ -128,32 +120,32 @@ bool ValidateRayTracingPipelineDesc(const RayTracingPipelineDesc& desc,
 {
     if (desc.Stages.empty())
     {
-        SetError(outError, "RayTracingPipelineDesc must declare at least one shader stage");
+        SetRayTracingError(outError, "RayTracingPipelineDesc must declare at least one shader stage");
         return false;
     }
     if (desc.Groups.empty())
     {
-        SetError(outError, "RayTracingPipelineDesc must declare at least one shader group");
+        SetRayTracingError(outError, "RayTracingPipelineDesc must declare at least one shader group");
         return false;
     }
     if (desc.MaxRayRecursionDepth == 0u)
     {
-        SetError(outError, "MaxRayRecursionDepth must be at least 1");
+        SetRayTracingError(outError, "MaxRayRecursionDepth must be at least 1");
         return false;
     }
     if (caps.MaxRayRecursionDepth > 0u && desc.MaxRayRecursionDepth > caps.MaxRayRecursionDepth)
     {
-        SetError(outError, "MaxRayRecursionDepth exceeds device limit");
+        SetRayTracingError(outError, "MaxRayRecursionDepth exceeds device limit");
         return false;
     }
     if (caps.SupportsRayTracingPipeline && caps.MaxRayRecursionDepth == 0u)
     {
-        SetError(outError, "Device reports ray-tracing pipeline support with zero MaxRayRecursionDepth");
+        SetRayTracingError(outError, "Device reports ray-tracing pipeline support with zero MaxRayRecursionDepth");
         return false;
     }
     if ((desc.PushConstantSize % 4u) != 0u)
     {
-        SetError(outError, "PushConstantSize must be a multiple of 4 bytes");
+        SetRayTracingError(outError, "PushConstantSize must be a multiple of 4 bytes");
         return false;
     }
 
@@ -163,17 +155,17 @@ bool ValidateRayTracingPipelineDesc(const RayTracingPipelineDesc& desc,
         const RayTracingShaderStageDesc& stage = desc.Stages[i];
         if (stage.SpirvBytecode.empty())
         {
-            SetError(outError, "Ray-tracing shader stage has empty SPIR-V bytecode");
+            SetRayTracingError(outError, "Ray-tracing shader stage has empty SPIR-V bytecode");
             return false;
         }
         if ((stage.SpirvBytecode.size() % 4u) != 0u)
         {
-            SetError(outError, "Ray-tracing shader stage SPIR-V bytecode size must be a multiple of 4 bytes");
+            SetRayTracingError(outError, "Ray-tracing shader stage SPIR-V bytecode size must be a multiple of 4 bytes");
             return false;
         }
         if (stage.EntryPoint.empty())
         {
-            SetError(outError, "Ray-tracing shader stage entry point must not be empty");
+            SetRayTracingError(outError, "Ray-tracing shader stage entry point must not be empty");
             return false;
         }
     }
@@ -186,19 +178,19 @@ bool ValidateRayTracingPipelineDesc(const RayTracingPipelineDesc& desc,
         case RayTracingShaderGroupType::General:
             if (group.GeneralShader == kInvalidRayTracingShaderIndex || group.GeneralShader >= stageCount)
             {
-                SetError(outError, "General shader group references an out-of-range shader stage index");
+                SetRayTracingError(outError, "General shader group references an out-of-range shader stage index");
                 return false;
             }
             if (group.ClosestHitShader != kInvalidRayTracingShaderIndex ||
                 group.AnyHitShader != kInvalidRayTracingShaderIndex ||
                 group.IntersectionShader != kInvalidRayTracingShaderIndex)
             {
-                SetError(outError, "General shader group must not specify hit or intersection shaders");
+                SetRayTracingError(outError, "General shader group must not specify hit or intersection shaders");
                 return false;
             }
             if (!IsGeneralStage(desc.Stages[group.GeneralShader].Stage))
             {
-                SetError(outError, "General shader group must reference a RayGen, Miss, or Callable stage");
+                SetRayTracingError(outError, "General shader group must reference a RayGen, Miss, or Callable stage");
                 return false;
             }
             if (desc.Stages[group.GeneralShader].Stage == RayTracingShaderStage::RayGen)
@@ -211,7 +203,7 @@ bool ValidateRayTracingPipelineDesc(const RayTracingPipelineDesc& desc,
             if (group.GeneralShader != kInvalidRayTracingShaderIndex ||
                 group.IntersectionShader != kInvalidRayTracingShaderIndex)
             {
-                SetError(outError, "TrianglesHitGroup must not specify general or intersection shaders");
+                SetRayTracingError(outError, "TrianglesHitGroup must not specify general or intersection shaders");
                 return false;
             }
             if (group.ClosestHitShader != kInvalidRayTracingShaderIndex)
@@ -219,7 +211,7 @@ bool ValidateRayTracingPipelineDesc(const RayTracingPipelineDesc& desc,
                 if (group.ClosestHitShader >= stageCount ||
                     desc.Stages[group.ClosestHitShader].Stage != RayTracingShaderStage::ClosestHit)
                 {
-                    SetError(outError, "TrianglesHitGroup ClosestHitShader index is invalid or wrong stage");
+                    SetRayTracingError(outError, "TrianglesHitGroup ClosestHitShader index is invalid or wrong stage");
                     return false;
                 }
             }
@@ -228,7 +220,7 @@ bool ValidateRayTracingPipelineDesc(const RayTracingPipelineDesc& desc,
                 if (group.AnyHitShader >= stageCount ||
                     desc.Stages[group.AnyHitShader].Stage != RayTracingShaderStage::AnyHit)
                 {
-                    SetError(outError, "TrianglesHitGroup AnyHitShader index is invalid or wrong stage");
+                    SetRayTracingError(outError, "TrianglesHitGroup AnyHitShader index is invalid or wrong stage");
                     return false;
                 }
             }
@@ -237,14 +229,14 @@ bool ValidateRayTracingPipelineDesc(const RayTracingPipelineDesc& desc,
         case RayTracingShaderGroupType::ProceduralHitGroup:
             if (group.GeneralShader != kInvalidRayTracingShaderIndex)
             {
-                SetError(outError, "ProceduralHitGroup must not specify a general shader");
+                SetRayTracingError(outError, "ProceduralHitGroup must not specify a general shader");
                 return false;
             }
             if (group.IntersectionShader == kInvalidRayTracingShaderIndex ||
                 group.IntersectionShader >= stageCount ||
                 desc.Stages[group.IntersectionShader].Stage != RayTracingShaderStage::Intersection)
             {
-                SetError(outError, "ProceduralHitGroup requires a valid Intersection stage index");
+                SetRayTracingError(outError, "ProceduralHitGroup requires a valid Intersection stage index");
                 return false;
             }
             if (group.ClosestHitShader != kInvalidRayTracingShaderIndex)
@@ -252,7 +244,7 @@ bool ValidateRayTracingPipelineDesc(const RayTracingPipelineDesc& desc,
                 if (group.ClosestHitShader >= stageCount ||
                     desc.Stages[group.ClosestHitShader].Stage != RayTracingShaderStage::ClosestHit)
                 {
-                    SetError(outError, "ProceduralHitGroup ClosestHitShader index is invalid or wrong stage");
+                    SetRayTracingError(outError, "ProceduralHitGroup ClosestHitShader index is invalid or wrong stage");
                     return false;
                 }
             }
@@ -261,21 +253,21 @@ bool ValidateRayTracingPipelineDesc(const RayTracingPipelineDesc& desc,
                 if (group.AnyHitShader >= stageCount ||
                     desc.Stages[group.AnyHitShader].Stage != RayTracingShaderStage::AnyHit)
                 {
-                    SetError(outError, "ProceduralHitGroup AnyHitShader index is invalid or wrong stage");
+                    SetRayTracingError(outError, "ProceduralHitGroup AnyHitShader index is invalid or wrong stage");
                     return false;
                 }
             }
             break;
 
         default:
-            SetError(outError, "Unknown RayTracingShaderGroupType");
+            SetRayTracingError(outError, "Unknown RayTracingShaderGroupType");
             return false;
         }
     }
 
     if (rayGenGroupCount == 0u)
     {
-        SetError(outError, "RayTracingPipelineDesc must include at least one RayGen shader group");
+        SetRayTracingError(outError, "RayTracingPipelineDesc must include at least one RayGen shader group");
         return false;
     }
 
@@ -291,48 +283,48 @@ bool ComputeShaderBindingTableLayout(const RayTracingPipelineCapabilities& caps,
 
     if (caps.ShaderGroupHandleSize == 0u)
     {
-        SetError(outError, "ShaderGroupHandleSize must be greater than zero");
+        SetRayTracingError(outError, "ShaderGroupHandleSize must be greater than zero");
         return false;
     }
     if (!std::has_single_bit(caps.ShaderGroupHandleAlignment))
     {
-        SetError(outError, "ShaderGroupHandleAlignment must be a non-zero power of two");
+        SetRayTracingError(outError, "ShaderGroupHandleAlignment must be a non-zero power of two");
         return false;
     }
     if (!std::has_single_bit(caps.ShaderGroupBaseAlignment))
     {
-        SetError(outError, "ShaderGroupBaseAlignment must be a non-zero power of two");
+        SetRayTracingError(outError, "ShaderGroupBaseAlignment must be a non-zero power of two");
         return false;
     }
     if (caps.ShaderGroupBaseAlignment < caps.ShaderGroupHandleAlignment)
     {
-        SetError(outError, "ShaderGroupBaseAlignment must be at least ShaderGroupHandleAlignment");
+        SetRayTracingError(outError, "ShaderGroupBaseAlignment must be at least ShaderGroupHandleAlignment");
         return false;
     }
     if (counts.RayGenCount == 0u)
     {
-        SetError(outError, "Shader binding table requires at least one ray-generation entry");
+        SetRayTracingError(outError, "Shader binding table requires at least one ray-generation entry");
         return false;
     }
 
     uint64_t recordBytes = 0u;
     if (!AddChecked(caps.ShaderGroupHandleSize, counts.ExtraRecordDataBytes, recordBytes))
     {
-        SetError(outError, "Shader binding table record byte size overflow");
+        SetRayTracingError(outError, "Shader binding table record byte size overflow");
         return false;
     }
 
     uint64_t rayGenStride = 0u;
     if (!AlignUpChecked(recordBytes, caps.ShaderGroupBaseAlignment, rayGenStride))
     {
-        SetError(outError, "Ray-generation SBT stride alignment overflow");
+        SetRayTracingError(outError, "Ray-generation SBT stride alignment overflow");
         return false;
     }
 
     uint64_t regionStride = 0u;
     if (!AlignUpChecked(recordBytes, caps.ShaderGroupHandleAlignment, regionStride))
     {
-        SetError(outError, "Shader binding table entry stride alignment overflow");
+        SetRayTracingError(outError, "Shader binding table entry stride alignment overflow");
         return false;
     }
 
@@ -357,7 +349,7 @@ bool ComputeShaderBindingTableLayout(const RayTracingPipelineCapabilities& caps,
     uint64_t totalSize = 0u;
     if (!AlignUpChecked(cursor, caps.ShaderGroupBaseAlignment, totalSize))
     {
-        SetError(outError, "Shader binding table total buffer size overflow");
+        SetRayTracingError(outError, "Shader binding table total buffer size overflow");
         return false;
     }
 
@@ -377,19 +369,19 @@ bool WriteShaderBindingTable(const IRayTracingPipeline& pipeline,
 {
     if (!pipeline.IsValid())
     {
-        SetError(outError, "Cannot write SBT from an invalid ray-tracing pipeline");
+        SetRayTracingError(outError, "Cannot write SBT from an invalid ray-tracing pipeline");
         return false;
     }
 
     const uint32_t handleSize = pipeline.GetShaderGroupHandleSize();
     if (handleSize == 0u || handleSize != layout.HandleSize)
     {
-        SetError(outError, "Pipeline shader group handle size does not match SBT layout");
+        SetRayTracingError(outError, "Pipeline shader group handle size does not match SBT layout");
         return false;
     }
     if (layout.TotalSizeBytes == 0u || outBuffer.size() < layout.TotalSizeBytes)
     {
-        SetError(outError, "Destination SBT buffer is smaller than layout.TotalSizeBytes");
+        SetRayTracingError(outError, "Destination SBT buffer is smaller than layout.TotalSizeBytes");
         return false;
     }
 
@@ -401,7 +393,7 @@ bool WriteShaderBindingTable(const IRayTracingPipeline& pipeline,
     {
         if (groups.size() != region.EntryCount)
         {
-            SetError(outError, std::string(label) + " group count does not match SBT region entry count");
+            SetRayTracingError(outError, std::string(label) + " group count does not match SBT region entry count");
             return false;
         }
         if (groups.empty())
@@ -410,7 +402,7 @@ bool WriteShaderBindingTable(const IRayTracingPipeline& pipeline,
         }
         if (region.Stride < handleSize)
         {
-            SetError(outError, std::string(label) + " SBT region stride is smaller than handle size");
+            SetRayTracingError(outError, std::string(label) + " SBT region stride is smaller than handle size");
             return false;
         }
         for (size_t entryIndex = 0; entryIndex < groups.size(); ++entryIndex)
@@ -418,25 +410,25 @@ bool WriteShaderBindingTable(const IRayTracingPipeline& pipeline,
             const uint32_t groupIndex = groups[entryIndex];
             if (groupIndex >= groupCount)
             {
-                SetError(outError, std::string(label) + " SBT group index exceeds pipeline group count");
+                SetRayTracingError(outError, std::string(label) + " SBT group index exceeds pipeline group count");
                 return false;
             }
             const uint64_t offsetInRegion = static_cast<uint64_t>(entryIndex) * region.Stride;
             if (offsetInRegion > region.Size || region.Size - offsetInRegion < handleSize)
             {
-                SetError(outError, std::string(label) + " SBT entry exceeds region byte size");
+                SetRayTracingError(outError, std::string(label) + " SBT entry exceeds region byte size");
                 return false;
             }
             const uint64_t dstOffset = region.Offset + offsetInRegion;
             if (dstOffset > layout.TotalSizeBytes || layout.TotalSizeBytes - dstOffset < handleSize)
             {
-                SetError(outError, std::string(label) + " SBT entry exceeds total buffer size");
+                SetRayTracingError(outError, std::string(label) + " SBT entry exceeds total buffer size");
                 return false;
             }
             const std::span<uint8_t> dstSlice = outBuffer.subspan(static_cast<size_t>(dstOffset), handleSize);
             if (!pipeline.GetShaderGroupHandles(groupIndex, 1u, dstSlice))
             {
-                SetError(outError, std::string(label) + " failed to copy shader group handle");
+                SetRayTracingError(outError, std::string(label) + " failed to copy shader group handle");
                 return false;
             }
         }

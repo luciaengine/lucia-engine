@@ -7,10 +7,10 @@
 #include "ECS/ECS.h"
 #include "ECS/Systems.h"
 #include "Mathematics/Vector4.h"
+#include "Types/FlatMap.h"
 #include "Types/Types.h"
 
 #include <cstddef>
-#include <unordered_map>
 
 namespace GameEngine::Animation
 {
@@ -35,8 +35,8 @@ public:
 
     [[nodiscard]] float GetEntityTime(ECS::EntityHandle entity) const;
     [[nodiscard]] bool TryGetPackedCustom0(ECS::EntityHandle entity, Mathematics::Vector4& outCustom0) const;
-    [[nodiscard]] std::size_t GetTrackedEntityCount() const noexcept { return m_States.size(); }
-    [[nodiscard]] const std::unordered_map<ECS::EntityHandle, Mathematics::Vector4, ECS::EntityHandleHash>&
+    [[nodiscard]] std::size_t GetTrackedEntityCount() const noexcept { return m_States.Size(); }
+    [[nodiscard]] const FlatMap<ECS::EntityHandle, Mathematics::Vector4>&
     GetPackedCustom0Map() const noexcept
     {
         return m_PackedCustom0;
@@ -49,8 +49,8 @@ private:
         uint64 LastSeenFrame = 0u;
     };
 
-    std::unordered_map<ECS::EntityHandle, EntityPlaybackState, ECS::EntityHandleHash> m_States;
-    std::unordered_map<ECS::EntityHandle, Mathematics::Vector4, ECS::EntityHandleHash> m_PackedCustom0;
+    FlatMap<ECS::EntityHandle, EntityPlaybackState> m_States;
+    FlatMap<ECS::EntityHandle, Mathematics::Vector4> m_PackedCustom0;
     uint64 m_FrameIndex = 0u;
 };
 

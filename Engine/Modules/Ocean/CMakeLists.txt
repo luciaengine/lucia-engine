@@ -28,7 +28,7 @@ add_library(Ocean OBJECT
     Source/OceanTime.cpp
     Source/OceanSeaLevel.cpp
     Source/OceanSettingsAsset.cpp
-    Source/OceanWaveSpectrumPresets.cpp
+    Source/OceanWave/OceanWaveSpectrumPresets.cpp
     Source/OceanPreset/OceanPresetAsset.cpp
     Source/OceanAssetCache.cpp
     Source/OceanPreset/OceanPresetOverrideValidator.cpp
@@ -38,7 +38,7 @@ add_library(Ocean OBJECT
     Source/OceanSeabedVisibility.cpp
     Source/OceanCpuTextureCache.cpp
     Source/OceanFlowSim.cpp
-    Source/OceanWaveMaskSim.cpp
+    Source/OceanWave/OceanWaveMaskSim.cpp
     Source/OceanDynWaves.cpp
     Source/OceanDynWavesReadback.cpp
     Source/WaterRippleSimulation.cpp

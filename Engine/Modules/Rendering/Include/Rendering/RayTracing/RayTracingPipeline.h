@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace GameEngine
@@ -143,6 +144,15 @@ struct DispatchRaysDesc
     uint32_t Height = 0;
     uint32_t Depth = 1;
 };
+
+/// Writes @p message to @p outError when non-null.
+inline void SetRayTracingError(std::string* outError, std::string_view message)
+{
+    if (outError != nullptr)
+    {
+        outError->assign(message);
+    }
+}
 
 /// Maps a ray-tracing stage enum value to its backend-agnostic kShaderStage* bit.
 uint32_t RayTracingShaderStageToMask(RayTracingShaderStage stage);

@@ -4,6 +4,7 @@
 
 #include "Components/Transform.h"
 #include "ECS/World.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <cmath>
@@ -12,11 +13,6 @@ namespace GameEngine::TerrainECS
 {
 namespace
 {
-
-bool IsFiniteWorldPosition(const Mathematics::WorldPosition& pos) noexcept
-{
-    return std::isfinite(pos.X) && std::isfinite(pos.Y) && std::isfinite(pos.Z);
-}
 
 GroundDeformationSystemConfig SanitizeDeformationConfig(const GroundDeformationSystemConfig& raw) noexcept
 {
@@ -40,13 +36,13 @@ VegetationTrailSystemConfig SanitizeTrailConfig(const VegetationTrailSystemConfi
         cfg.StampRadius = 0.5f;
     if (!std::isfinite(cfg.StampStrength))
         cfg.StampStrength = 0.85f;
-    cfg.StampStrength = std::clamp(cfg.StampStrength, 0.0f, 1.0f);
+    cfg.StampStrength = Math::Clamp01(cfg.StampStrength);
     if (!std::isfinite(cfg.StampLeanAmount))
         cfg.StampLeanAmount = 0.9f;
-    cfg.StampLeanAmount = std::clamp(cfg.StampLeanAmount, 0.0f, 1.0f);
+    cfg.StampLeanAmount = Math::Clamp01(cfg.StampLeanAmount);
     if (!std::isfinite(cfg.StampPaleAmount))
         cfg.StampPaleAmount = 0.35f;
-    cfg.StampPaleAmount = std::clamp(cfg.StampPaleAmount, 0.0f, 1.0f);
+    cfg.StampPaleAmount = Math::Clamp01(cfg.StampPaleAmount);
     if (!std::isfinite(cfg.MinMoveDistance) || cfg.MinMoveDistance < 0.0f)
         cfg.MinMoveDistance = 0.05f;
     if (!std::isfinite(cfg.MaxMoveDistance) || cfg.MaxMoveDistance <= cfg.MinMoveDistance)
@@ -75,7 +71,7 @@ void GroundDeformationSystem::SetFocus(const Mathematics::Vector2& focusWorldXZ)
 
 void GroundDeformationSystem::Reset()
 {
-    m_TrackedEntities.clear();
+    m_TrackedEntities.Clear();
     m_FrameIndex = 0u;
     m_LastStampCount = 0u;
     m_Buffer.ClearAll();
@@ -94,19 +90,20 @@ void GroundDeformationSystem::Update(ECS::World& world, float32 deltaTime)
     world.Query<ECS::Read<Components::WorldTransform>>().Each(
         [&](ECS::EntityHandle entity, const Components::WorldTransform& transform)
         {
-            if (!IsFiniteWorldPosition(transform.Position))
+            if (!transform.Position.IsFinite())
                 return;
 
-            auto [it, inserted] = m_TrackedEntities.emplace(entity, TrackedEntity{
-                .LastPosition = transform.Position,
-                .LastSeenFrame = m_FrameIndex,
-            });
-            if (inserted)
+            TrackedEntity& tracked = m_TrackedEntities.GetOrInsert(entity);
+            if (tracked.LastSeenFrame == 0u)
+            {
+                tracked.LastPosition = transform.Position;
+                tracked.LastSeenFrame = m_FrameIndex;
                 return;
+            }
 
-            const Mathematics::WorldPosition prevPos = it->second.LastPosition;
-            it->second.LastPosition = transform.Position;
-            it->second.LastSeenFrame = m_FrameIndex;
+            const Mathematics::WorldPosition prevPos = tracked.LastPosition;
+            tracked.LastPosition = transform.Position;
+            tracked.LastSeenFrame = m_FrameIndex;
 
             const Mathematics::Vector3 delta = transform.Position - prevPos;
             const Mathematics::Vector2 deltaXZ(delta.x, delta.z);
@@ -124,18 +121,11 @@ void GroundDeformationSystem::Update(ECS::World& world, float32 deltaTime)
                 ++m_LastStampCount;
         });
 
-    for (auto it = m_TrackedEntities.begin(); it != m_TrackedEntities.end();)
+    m_TrackedEntities.EraseIf([&](ECS::EntityHandle, const TrackedEntity& tracked)
     {
-        if (m_FrameIndex > it->second.LastSeenFrame &&
-            (m_FrameIndex - it->second.LastSeenFrame) >= static_cast<uint64>(m_Config.StaleEntityFrames))
-        {
-            it = m_TrackedEntities.erase(it);
-        }
-        else
-        {
-            ++it;
-        }
-    }
+        return m_FrameIndex > tracked.LastSeenFrame &&
+               (m_FrameIndex - tracked.LastSeenFrame) >= static_cast<uint64>(m_Config.StaleEntityFrames);
+    });
 
     if (m_Config.EnableRecovery && std::isfinite(deltaTime) && deltaTime > 0.0f)
         m_Buffer.StepRecovery(deltaTime);
@@ -184,7 +174,7 @@ void VegetationTrailSystem::SetFocus(const Mathematics::Vector2& focusWorldXZ)
 
 void VegetationTrailSystem::Reset()
 {
-    m_TrackedEntities.clear();
+    m_TrackedEntities.Clear();
     m_FrameIndex = 0u;
     m_LastStampCount = 0u;
     m_Trails.ClearAll();
@@ -203,19 +193,20 @@ void VegetationTrailSystem::Update(ECS::World& world, float32 deltaTime)
     world.Query<ECS::Read<Components::WorldTransform>>().Each(
         [&](ECS::EntityHandle entity, const Components::WorldTransform& transform)
         {
-            if (!IsFiniteWorldPosition(transform.Position))
+            if (!transform.Position.IsFinite())
                 return;
 
-            auto [it, inserted] = m_TrackedEntities.emplace(entity, TrackedEntity{
-                .LastPosition = transform.Position,
-                .LastSeenFrame = m_FrameIndex,
-            });
-            if (inserted)
+            TrackedEntity& tracked = m_TrackedEntities.GetOrInsert(entity);
+            if (tracked.LastSeenFrame == 0u)
+            {
+                tracked.LastPosition = transform.Position;
+                tracked.LastSeenFrame = m_FrameIndex;
                 return;
+            }
 
-            const Mathematics::WorldPosition prevPos = it->second.LastPosition;
-            it->second.LastPosition = transform.Position;
-            it->second.LastSeenFrame = m_FrameIndex;
+            const Mathematics::WorldPosition prevPos = tracked.LastPosition;
+            tracked.LastPosition = transform.Position;
+            tracked.LastSeenFrame = m_FrameIndex;
 
             const Mathematics::Vector3 delta = transform.Position - prevPos;
             const Mathematics::Vector2 deltaXZ(delta.x, delta.z);
@@ -235,18 +226,11 @@ void VegetationTrailSystem::Update(ECS::World& world, float32 deltaTime)
                 ++m_LastStampCount;
         });
 
-    for (auto it = m_TrackedEntities.begin(); it != m_TrackedEntities.end();)
+    m_TrackedEntities.EraseIf([&](ECS::EntityHandle, const TrackedEntity& tracked)
     {
-        if (m_FrameIndex > it->second.LastSeenFrame &&
-            (m_FrameIndex - it->second.LastSeenFrame) >= static_cast<uint64>(m_Config.StaleEntityFrames))
-        {
-            it = m_TrackedEntities.erase(it);
-        }
-        else
-        {
-            ++it;
-        }
-    }
+        return m_FrameIndex > tracked.LastSeenFrame &&
+               (m_FrameIndex - tracked.LastSeenFrame) >= static_cast<uint64>(m_Config.StaleEntityFrames);
+    });
 
     if (m_Config.EnableRecovery && std::isfinite(deltaTime) && deltaTime > 0.0f)
         m_Trails.StepRecovery(deltaTime);

@@ -7,7 +7,7 @@
 #include "OceanPatternFrame.h"
 #include "OceanRingMesh.h"
 #include "OceanUnderwaterParams.h"
-#include "OceanWaveSample.h"
+#include "OceanWave/OceanWaveSample.h"
 
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"

@@ -15,14 +15,6 @@ namespace GameEngine::Engine::Renderer
 namespace
 {
 
-void SetError(std::string* outError, std::string_view message)
-{
-    if (outError != nullptr)
-    {
-        outError->assign(message);
-    }
-}
-
 bool LoadStageSpirv(const char* path,
                     Rendering::RayTracingShaderStage stage,
                     Rendering::RayTracingShaderStageDesc& outStage,
@@ -31,14 +23,14 @@ bool LoadStageSpirv(const char* path,
     std::vector<uint8_t> bytes = Rendering::Utils::TryLoadShaderFile(path);
     if (bytes.size() < 4u || (bytes.size() % 4u) != 0u)
     {
-        SetError(outError, std::string("Missing or invalid ray-tracing shader SPIR-V: ") + path);
+        Rendering::SetRayTracingError(outError, std::string("Missing or invalid ray-tracing shader SPIR-V: ") + path);
         return false;
     }
     uint32_t magic = 0u;
     std::memcpy(&magic, bytes.data(), sizeof(uint32_t));
     if (magic != 0x07230203u)
     {
-        SetError(outError, std::string("Invalid SPIR-V magic header in: ") + path);
+        Rendering::SetRayTracingError(outError, std::string("Invalid SPIR-V magic header in: ") + path);
         return false;
     }
     outStage.Stage = stage;
@@ -90,14 +82,14 @@ bool PathTracingRtPipeline::Initialize(Rendering::IDevice& device,
 
     if (mode == PathTracingRtPipelineMode::Disabled)
     {
-        SetError(outError, "PathTracingRtPipeline mode is disabled");
+        Rendering::SetRayTracingError(outError, "PathTracingRtPipeline mode is disabled");
         return false;
     }
 
     const Rendering::RayTracingPipelineCapabilities caps = device.GetRayTracingPipelineCapabilities();
     if (!caps.SupportsRayTracingPipeline)
     {
-        SetError(outError, "Device does not support hardware ray-tracing pipelines");
+        Rendering::SetRayTracingError(outError, "Device does not support hardware ray-tracing pipelines");
         return false;
     }
     if (mode == PathTracingRtPipelineMode::RtPipelineSer && !caps.SupportsShaderExecutionReordering)
@@ -169,7 +161,7 @@ bool PathTracingRtPipeline::Initialize(Rendering::IDevice& device,
     std::unique_ptr<Rendering::IRayTracingPipeline> pipeline = device.CreateRayTracingPipeline(desc);
     if (!pipeline || !pipeline->IsValid())
     {
-        SetError(outError, "CreateRayTracingPipeline failed for path tracer");
+        Rendering::SetRayTracingError(outError, "CreateRayTracingPipeline failed for path tracer");
         return false;
     }
 
@@ -202,7 +194,7 @@ bool PathTracingRtPipeline::Initialize(Rendering::IDevice& device,
     const Rendering::BufferHandle sbtBuffer = device.CreateBuffer(sbtDesc);
     if (!sbtBuffer.IsValid())
     {
-        SetError(outError, "Failed to allocate path-tracer shader binding table buffer");
+        Rendering::SetRayTracingError(outError, "Failed to allocate path-tracer shader binding table buffer");
         return false;
     }
 
@@ -210,7 +202,7 @@ bool PathTracingRtPipeline::Initialize(Rendering::IDevice& device,
     if (mapped == nullptr)
     {
         device.DestroyBuffer(sbtBuffer);
-        SetError(outError, "Failed to map path-tracer shader binding table buffer");
+        Rendering::SetRayTracingError(outError, "Failed to map path-tracer shader binding table buffer");
         return false;
     }
     std::memcpy(mapped, sbtBytes.data(), sbtBytes.size());

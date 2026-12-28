@@ -6,7 +6,7 @@
 #include "Ocean/OceanAnchor.h"
 #include "Ocean/OceanTypes.h"
 #include "Ocean/OceanWaterMaterial.h"
-#include "OceanWaveSample.h"
+#include "OceanWave/OceanWaveSample.h"
 
 #include <algorithm>
 #include <array>

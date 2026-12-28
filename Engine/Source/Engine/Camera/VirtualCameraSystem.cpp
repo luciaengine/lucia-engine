@@ -4,6 +4,7 @@
 #include "ECS/ECSTemplates.h"
 #include "Mathematics/Angle.h"
 #include "Mathematics/Geometry.h"
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/WorldPosition.h"
@@ -58,13 +59,12 @@ Mathematics::Vector3 ComputeDirectionFromAngles(float yawRadians, float pitchRad
 
 VirtualCameraSystem::WorldCameraState& VirtualCameraSystem::GetOrCreateWorldState(uint64_t worldId)
 {
-    return m_WorldStates[worldId];
+    return m_WorldStates.GetOrInsert(worldId);
 }
 
 const VirtualCameraSystem::WorldCameraState* VirtualCameraSystem::FindWorldState(uint64_t worldId) const
 {
-    const auto it = m_WorldStates.find(worldId);
-    return it != m_WorldStates.end() ? &it->second : nullptr;
+    return m_WorldStates.Find(worldId);
 }
 
 void VirtualCameraSystem::SetSphereCastCallback(SphereCastCallback callback)
@@ -84,7 +84,7 @@ void VirtualCameraSystem::AddTrauma(ECS::World& world, ECS::EntityHandle entity,
     {
         return;
     }
-    rig->ShakeTrauma = std::clamp(rig->ShakeTrauma + amount, 0.0f, 1.0f);
+    rig->ShakeTrauma = Math::Clamp01(rig->ShakeTrauma + amount);
 }
 
 const CameraPose* VirtualCameraSystem::GetBlendedPose(const ECS::World& world) const
@@ -99,26 +99,23 @@ const CameraPose* VirtualCameraSystem::GetBlendedPose(const ECS::World& world) c
 
 void VirtualCameraSystem::ClearWorld(uint64_t worldId)
 {
-    m_WorldStates.erase(worldId);
+    m_WorldStates.Erase(worldId);
 }
 
 void VirtualCameraSystem::Update(ECS::World& world, float32 deltaTime)
 {
     WorldCameraState& state = GetOrCreateWorldState(world.GetWorldId());
 
-    for (auto it = state.Rigs.begin(); it != state.Rigs.end();)
+    state.Rigs.EraseIf([&](uint64_t entityBits, RigRuntimeState& runtime)
     {
-        const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(it->first);
+        const ECS::EntityHandle entity = ECS::EntityHandle::FromBits(entityBits);
         if (!world.IsValid(entity) || !world.HasComponent<Components::VirtualCameraRig>(entity))
         {
-            state.Stack.RemoveCamera(it->second.StackId);
-            it = state.Rigs.erase(it);
+            state.Stack.RemoveCamera(runtime.StackId);
+            return true;
         }
-        else
-        {
-            ++it;
-        }
-    }
+        return false;
+    });
 
     world.Query<ECS::Write<Components::VirtualCameraRig>, ECS::Write<Components::Transform>>().Each(
         [&](ECS::EntityHandle entity,
@@ -126,7 +123,7 @@ void VirtualCameraSystem::Update(ECS::World& world, float32 deltaTime)
             Components::Transform& transform)
         {
             const uint64_t entityBits = entity.Bits();
-            RigRuntimeState& runtime = state.Rigs[entityBits];
+            RigRuntimeState& runtime = state.Rigs.GetOrInsert(entityBits);
             if (runtime.StackId == kInvalidVirtualCameraId)
             {
                 runtime.StackId = state.NextStackId++;
@@ -201,7 +198,7 @@ void VirtualCameraSystem::Update(ECS::World& world, float32 deltaTime)
             }
             }
 
-            runtime.Shake.SetTrauma(std::clamp(rig.ShakeTrauma, 0.0f, 1.0f));
+            runtime.Shake.SetTrauma(Math::Clamp01(rig.ShakeTrauma));
             const CameraShakeOffset shakeOffset = runtime.Shake.Update(deltaTime);
             rig.ShakeTrauma = runtime.Shake.GetTrauma();
 

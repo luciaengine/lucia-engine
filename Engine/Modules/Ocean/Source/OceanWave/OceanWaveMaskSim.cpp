@@ -2,7 +2,7 @@
 #include "Ocean/OceanShader/OceanShaderProgram.h"
 #include "Rendering/Materials/Shader/ShaderLayoutShape.h"
 #include "OceanShader/OceanShaderDirectory.h"
-#include "OceanWaveSample.h"
+#include "OceanWave/OceanWaveSample.h"
 
 #include "Logger/Logger.h"
 #include "Rendering/Core/CommandList.h"

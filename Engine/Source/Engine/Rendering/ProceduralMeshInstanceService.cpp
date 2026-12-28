@@ -12,6 +12,7 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ViewRegistry.h"
 #include "Engine/Rendering/WorldDrawTypes.h"
+#include "Mathematics/Interpolation.h"
 #include "Rendering/Common/MatrixUtils.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/GPUInstanceDepthClass.h"
@@ -23,6 +24,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <limits>
 #include <string>
 
@@ -40,8 +42,9 @@ uint64_t HashFloatBits(uint64_t h, float v)
 
 GUID MakeEntityMeshGuid(std::string_view providerId, uint64_t worldId, uint64_t entityBits)
 {
-    const std::string key = "procedural/" + std::string(providerId) + "/" +
-                            std::to_string(worldId) + "/" + std::to_string(entityBits);
+    const std::string key = (std::filesystem::path("procedural") / providerId /
+                             std::to_string(worldId) / std::to_string(entityBits))
+                                .generic_string();
     return GUID::Derive(GUID::Null(), key);
 }
 
@@ -53,20 +56,12 @@ uint64_t ComputeMaterialHash(std::string_view providerId, const ProceduralMeshPa
     h = HashFloatBits(h, payload.BaseColor.z);
     h = HashFloatBits(h, payload.BaseColor.w);
     h = HashFloatBits(h, std::clamp(payload.Roughness, 0.04f, 1.0f));
-    h = HashFloatBits(h, std::clamp(payload.Metallic, 0.0f, 1.0f));
+    h = HashFloatBits(h, Math::Clamp01(payload.Metallic));
     h = Hashing::HashCombine(h, payload.DoubleSided ? 1ull : 0ull);
     return h == 0u ? 1ull : h;
 }
 
 } // namespace
-
-size_t ProceduralMeshInstanceService::EntityKeyHash::operator()(const EntityKey& k) const noexcept
-{
-    uint64_t h = Hashing::Fnv1a64(k.ProviderId.data(), k.ProviderId.size());
-    h = Hashing::HashCombine(h, k.WorldId);
-    h = Hashing::HashCombine(h, k.EntityBits);
-    return static_cast<size_t>(h);
-}
 
 ProceduralMeshInstanceService& ProceduralMeshInstanceService::Get()
 {
@@ -175,7 +170,8 @@ GUID ProceduralMeshInstanceService::EnsureDefaultMaterial(std::string_view provi
     const uint64_t matHash = ComputeMaterialHash(providerId, payload);
     const GUID matGuid = GUID::Derive(
         GUID::Null(),
-        "procedural-material/" + std::string(providerId) + "/" + std::to_string(matHash));
+        (std::filesystem::path("procedural-material") / providerId / std::to_string(matHash))
+            .generic_string());
 
     if (renderServices.Materials().Registry().Find(matGuid) != nullptr)
         return matGuid;
@@ -183,13 +179,13 @@ GUID ProceduralMeshInstanceService::EnsureDefaultMaterial(std::string_view provi
     MaterialDocument doc = MaterialDocument::CreateDefaultPBR(std::string(providerId) + " Procedural");
     doc.doubleSided = payload.DoubleSided;
     doc.properties["baseColor"] = std::vector<float>{
-        std::clamp(payload.BaseColor.x, 0.0f, 1.0f),
-        std::clamp(payload.BaseColor.y, 0.0f, 1.0f),
-        std::clamp(payload.BaseColor.z, 0.0f, 1.0f),
-        std::clamp(payload.BaseColor.w, 0.0f, 1.0f)};
+        Math::Clamp01(payload.BaseColor.x),
+        Math::Clamp01(payload.BaseColor.y),
+        Math::Clamp01(payload.BaseColor.z),
+        Math::Clamp01(payload.BaseColor.w)};
     doc.properties["roughness"] = std::clamp(payload.Roughness, 0.04f, 1.0f);
-    doc.properties["metallic"] = std::clamp(payload.Metallic, 0.0f, 1.0f);
-    doc.properties["opacity"] = std::clamp(payload.BaseColor.w, 0.0f, 1.0f);
+    doc.properties["metallic"] = Math::Clamp01(payload.Metallic);
+    doc.properties["opacity"] = Math::Clamp01(payload.BaseColor.w);
 
     renderServices.Materials().RegisterMaterialFromDocument(matGuid, doc);
     return matGuid;
@@ -242,7 +238,7 @@ void ProceduralMeshInstanceService::UpsertEntityMesh(std::string_view providerId
             : 0u;
 
     std::lock_guard<std::mutex> lock(m_Mutex);
-    Entry& entry = m_Entries[key];
+    Entry& entry = m_Entries.GetOrInsert(key);
     if (entry.MeshGuid.IsNull())
         entry.MeshGuid = MakeEntityMeshGuid(providerId, key.WorldId, key.EntityBits);
 
@@ -397,29 +393,24 @@ void ProceduralMeshInstanceService::ReleaseEntity(std::string_view providerId,
         return;
     const EntityKey key{std::string(providerId), worldId, entity.Bits()};
     std::lock_guard<std::mutex> lock(m_Mutex);
-    auto it = m_Entries.find(key);
-    if (it == m_Entries.end())
+    Entry* entry = m_Entries.Find(key);
+    if (entry == nullptr)
         return;
-    ReleaseGpuEntry(it->second, renderServices);
-    m_Entries.erase(it);
+    ReleaseGpuEntry(*entry, renderServices);
+    m_Entries.Erase(key);
 }
 
 void ProceduralMeshInstanceService::ReleaseProvider(std::string_view providerId,
                                                     RenderServices* renderServices)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    for (auto it = m_Entries.begin(); it != m_Entries.end();)
+    m_Entries.EraseIf([&](const EntityKey& key, Entry& entry)
     {
-        if (it->first.ProviderId == providerId)
-        {
-            ReleaseGpuEntry(it->second, renderServices);
-            it = m_Entries.erase(it);
-        }
-        else
-        {
-            ++it;
-        }
-    }
+        if (key.ProviderId != providerId)
+            return false;
+        ReleaseGpuEntry(entry, renderServices);
+        return true;
+    });
 }
 
 bool ProceduralMeshInstanceService::ResolveExternalMesh(std::string_view providerId,
@@ -431,14 +422,14 @@ bool ProceduralMeshInstanceService::ResolveExternalMesh(std::string_view provide
         return false;
     const EntityKey key{std::string(providerId), world.GetWorldId(), entity.Bits()};
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const auto it = m_Entries.find(key);
-    if (it == m_Entries.end() || !it->second.CpuMesh)
+    const Entry* entry = m_Entries.Find(key);
+    if (entry == nullptr || !entry->CpuMesh)
         return false;
-    outInfo.CpuMesh = it->second.CpuMesh;
-    outInfo.MeshGuid = it->second.MeshGuid;
-    outInfo.GeometryRevision = it->second.GeometryRevision;
-    outInfo.IsTreeOrFoliage = it->second.IsTreeOrFoliage;
-    outInfo.LocalBoundingRadiusMeters = std::max(0.05f, it->second.LocalBounds.Radius());
+    outInfo.CpuMesh = entry->CpuMesh;
+    outInfo.MeshGuid = entry->MeshGuid;
+    outInfo.GeometryRevision = entry->GeometryRevision;
+    outInfo.IsTreeOrFoliage = entry->IsTreeOrFoliage;
+    outInfo.LocalBoundingRadiusMeters = std::max(0.05f, entry->LocalBounds.Radius());
     return true;
 }
 
@@ -450,8 +441,8 @@ uint64_t ProceduralMeshInstanceService::GetMeshGpuHandleId(std::string_view prov
         return 0u;
     const EntityKey key{std::string(providerId), worldId, entity.Bits()};
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const auto it = m_Entries.find(key);
-    return (it != m_Entries.end()) ? it->second.MeshGpuHandleId : 0u;
+    const Entry* entry = m_Entries.Find(key);
+    return (entry != nullptr) ? entry->MeshGpuHandleId : 0u;
 }
 
 uint64_t ProceduralMeshInstanceService::GetGeometryRevision(std::string_view providerId,
@@ -462,8 +453,8 @@ uint64_t ProceduralMeshInstanceService::GetGeometryRevision(std::string_view pro
         return 0u;
     const EntityKey key{std::string(providerId), worldId, entity.Bits()};
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const auto it = m_Entries.find(key);
-    return (it != m_Entries.end()) ? it->second.GeometryRevision : 0u;
+    const Entry* entry = m_Entries.Find(key);
+    return (entry != nullptr) ? entry->GeometryRevision : 0u;
 }
 
 void ProceduralMeshInstanceService::CollectSurfaceBlendInstances(

@@ -9,12 +9,12 @@
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector4.h"
 #include "Mathematics/WorldPosition.h"
+#include "Types/FlatMap.h"
 #include "Types/Types.h"
 
 #include <atomic>
 #include <memory>
 #include <mutex>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::HeightFog
@@ -86,7 +86,7 @@ private:
 
     InteractiveGroundFogSystemConfig m_Config{};
     InteractiveGroundFogSolver m_Solver;
-    std::unordered_map<ECS::EntityHandle, TrackedEntity, ECS::EntityHandleHash> m_TrackedEntities;
+    FlatMap<ECS::EntityHandle, TrackedEntity> m_TrackedEntities;
     uint64 m_FrameIndex = 0u;
     uint32 m_LastWakeCount = 0u;
 

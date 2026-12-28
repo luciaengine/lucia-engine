@@ -10,7 +10,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::AIECS
@@ -103,7 +102,7 @@ private:
     {
         AI::PerceptionSystem Perception;
         AI::PerceptionSystem::LineOfSightCallback LineOfSightCallback;
-        std::unordered_map<uint64, PerceptionEntityProfile> Profiles;
+        FlatMap<uint64, PerceptionEntityProfile> Profiles;
         FlatMap<uint64, std::vector<ECS::EntityHandle>> VisibleByObserver;
         std::vector<AI::PerceptionAgent> AgentsScratch;
         std::vector<AI::PerceptionTarget> TargetsScratch;
@@ -112,7 +111,7 @@ private:
     WorldSensorState& GetOrCreateWorldState(uint64 worldId);
     const WorldSensorState* FindWorldState(uint64 worldId) const;
 
-    std::unordered_map<uint64, WorldSensorState> m_WorldStates;
+    FlatMap<uint64, WorldSensorState> m_WorldStates;
 };
 
 } // namespace GameEngine::AIECS

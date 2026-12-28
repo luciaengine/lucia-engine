@@ -4,10 +4,10 @@
 
 #include "Mathematics/Matrix3x3.h"
 #include "Mathematics/WorldPosition.h"
+#include "Types/FlatMap.h"
 #include "Types/Types.h"
 
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::Rendering
@@ -87,12 +87,8 @@ struct TemporalMaskSummary
     bool RequiresHistoryReset = false;
 };
 
-// Tracks frame-to-frame entity world-transform deltas and translates them into
-// temporal invalidation / disocclusion flags compatible with TemporalChangeMasks.
-//
-// Call BeginFrame() once per frame, then UpdateEntity() for every active entity.
-// Entities seen in the previous frame but omitted before the next BeginFrame() are
-// surfaced in GetChangedEntities() with TemporalInvalidationFlags::RemovedEntity.
+// Tracks per-entity world-transform deltas into temporal invalidation flags.
+// Call BeginFrame() once per frame; entities omitted during the previous frame emit RemovedEntity.
 class TemporalChangeMaskTracker
 {
 public:
@@ -122,7 +118,7 @@ public:
     // Computes an aggregate invalidation summary matching TemporalChangeMasks conventions.
     TemporalMaskSummary ComputeMaskSummary() const;
 
-    uint32 GetTrackedEntityCount() const { return static_cast<uint32>(m_Entries.size()); }
+    uint32 GetTrackedEntityCount() const { return static_cast<uint32>(m_Entries.Size()); }
     uint64 GetFrameIndex() const { return m_FrameIndex; }
 
     // Maps invalidation flags to a [0, 1] disocclusion/change confidence hint
@@ -137,7 +133,7 @@ private:
     };
 
     TemporalChangeMaskTrackerConfig m_Config{};
-    std::unordered_map<uint64, TrackedEntry> m_Entries;
+    FlatMap<uint64, TrackedEntry> m_Entries;
     std::vector<TemporalEntityChange> m_ChangedEntities;
     uint64 m_FrameIndex = 0u;
 };

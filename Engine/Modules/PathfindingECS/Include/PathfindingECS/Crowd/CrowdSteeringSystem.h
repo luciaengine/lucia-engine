@@ -4,12 +4,12 @@
 #include "Mathematics/Vector3.h"
 #include "Pathfinding/FlowField.h"
 #include "Pathfinding/OrcaCrowdSolver.h"
+#include "Types/FlatMap.h"
 #include "Types/Types.h"
 
 #include <cstddef>
 #include <memory>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::PathfindingECS
@@ -63,7 +63,7 @@ private:
         bool HasFlowFieldOverride = false;
         std::vector<Pathfinding::OrcaAgent> AgentsScratch;
         std::vector<Mathematics::Vector3> VelocitiesScratch;
-        std::unordered_map<uint64, Mathematics::Vector3> SteeringVelocities;
+        FlatMap<uint64, Mathematics::Vector3> SteeringVelocities;
     };
 
     WorldCrowdState& GetOrCreateWorldState(uint64 worldId);
@@ -71,7 +71,7 @@ private:
 
     std::shared_ptr<const Pathfinding::FlowField> m_DefaultFlowField;
     std::vector<Pathfinding::OrcaObstacleSegment> m_StaticObstacles;
-    std::unordered_map<uint64, WorldCrowdState> m_WorldStates;
+    FlatMap<uint64, WorldCrowdState> m_WorldStates;
     uint64 m_LastWorldId = 0u;
 };
 
