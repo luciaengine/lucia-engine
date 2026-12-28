@@ -18,6 +18,8 @@ const uint GE_CLOD_REQUEST_KEEP = 1u;
 const uint GE_CLOD_REQUEST_LOWEST_LOAD = 2u;
 const float GE_CLOD_REQUEST_PER_PIXEL = 16.0;
 const uint GE_CLOD_CLUSTER_FLAG_CHILDREN_MISSING = 1u;
+const uint GE_CLOD_CLUSTER_FLAG_VOXEL_BRICK = 2u;
+const uint GE_CLOD_VOXEL_FLAG_VALID = 0x01000000u;
 const uint GE_CLOD_NODE_FLAG_LEAF = 0x80000000u;
 const uint GE_CLOD_NODE_FLAG_INSTALLED = 0x40000000u;
 const uint GE_CLOD_NODE_CLUSTER_COUNT_MASK = 0x3FFFFFFFu;
@@ -68,6 +70,15 @@ struct ClusterLODVertexGPU
 {
     vec4 posU;    // xyz position, w u
     vec4 normalV; // xyz normal, w v
+};
+
+struct ClusterLODVoxelBrickGPU
+{
+    vec4 aabbMinAndVoxelSizeX; // xyz = brick min (object space), w = voxelSize.x
+    uint occupancyLo;          // bits 0..31  (x + y*4 + z*16)
+    uint occupancyHi;          // bits 32..63
+    uint voxelSizeYZPacked;    // half2(voxelSize.y, voxelSize.z)
+    uint flagsAndAlpha;        // bits 0..7 = coverage, bits 8..23 = materialIndex, bit 24 = valid
 };
 
 struct ClusterLODVisibleClusterGPU

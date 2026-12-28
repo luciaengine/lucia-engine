@@ -396,8 +396,6 @@ struct ClusterLODFeature::State
         std::weak_ptr<const void> PayloadOwner;
         std::shared_ptr<const Mesh> MeshData;
         std::shared_ptr<const ClusterLODGpuUnitPayload> PrebuiltGpu;
-        BufferHandle DirectIoBuffer{};
-        IDevice* DirectIoDevice = nullptr;
         bool DirectIoDone = false;
         bool Submitted = false;
         bool Failed = false;
@@ -629,18 +627,148 @@ struct ClusterLODFeature::State
     mutable std::atomic<uint64> PagePatchCount{0u};
     mutable std::atomic<uint64> DirectStreamedPageCount{0u};
     std::shared_ptr<std::atomic<uint64>> DirectGpuIoPageCount = std::make_shared<std::atomic<uint64>>(0u);
+    struct DirectIoPoolState
+    {
+        struct Slab
+        {
+            IDevice* Device = nullptr;
+            BufferHandle Buffer{};
+            void* Mapped = nullptr;
+            uint64 Capacity = 0u;
+            bool InUse = false;
+        };
+
+        std::mutex Mutex;
+        std::vector<Slab> Slabs;
+        bool ShutDown = false;
+        std::atomic<uint64> Hits{0u};
+        std::atomic<uint64> Misses{0u};
+
+        static void DestroySlabBuffer(IDevice* dev, BufferHandle buf, bool mapped)
+        {
+            if (!dev || !buf.IsValid())
+                return;
+            if (mapped)
+                dev->UnmapBuffer(buf);
+            dev->DestroyBuffer(buf);
+        }
+
+        void DestroyIdleForOtherDevicesLocked(IDevice* keepDevice)
+        {
+            for (auto it = Slabs.begin(); it != Slabs.end();)
+            {
+                if (!it->InUse && it->Device != keepDevice)
+                {
+                    DestroySlabBuffer(it->Device, it->Buffer, true);
+                    it = Slabs.erase(it);
+                }
+                else
+                {
+                    ++it;
+                }
+            }
+        }
+
+        void Shutdown()
+        {
+            std::lock_guard lock(Mutex);
+            ShutDown = true;
+            DestroyIdleForOtherDevicesLocked(nullptr);
+        }
+
+        std::pair<BufferHandle, void*> Acquire(IDevice* dev, uint64 minBytes)
+        {
+            if (!dev || minBytes == 0u)
+                return {};
+            std::lock_guard lock(Mutex);
+            if (ShutDown)
+                return {};
+            DestroyIdleForOtherDevicesLocked(dev);
+            size_t bestIdx = Slabs.size();
+            uint64 bestCap = std::numeric_limits<uint64>::max();
+            size_t idleEvictIdx = Slabs.size();
+            for (size_t idx = 0u; idx < Slabs.size(); ++idx)
+            {
+                const Slab& slab = Slabs[idx];
+                if (slab.InUse || slab.Device != dev)
+                    continue;
+                if (idleEvictIdx == Slabs.size())
+                    idleEvictIdx = idx;
+                if (slab.Capacity >= minBytes && slab.Capacity < bestCap)
+                {
+                    bestIdx = idx;
+                    bestCap = slab.Capacity;
+                }
+            }
+            if (bestIdx < Slabs.size())
+            {
+                Slabs[bestIdx].InUse = true;
+                const uint64 hits = Hits.fetch_add(1u, std::memory_order_relaxed) + 1u;
+                Debug::DebugMetrics::Get().PushSample("ClusterLOD.DirectIoPoolHits", static_cast<float>(hits));
+                return {Slabs[bestIdx].Buffer, Slabs[bestIdx].Mapped};
+            }
+            if (Slabs.size() >= kMaximumPendingReads && idleEvictIdx < Slabs.size())
+            {
+                Slab& evict = Slabs[idleEvictIdx];
+                DestroySlabBuffer(evict.Device, evict.Buffer, true);
+                Slabs.erase(Slabs.begin() + static_cast<ptrdiff_t>(idleEvictIdx));
+            }
+            const uint64 cap = std::max<uint64>(65536u, (minBytes + 65535ull) & ~65535ull);
+            BufferDesc ioDesc{};
+            ioDesc.size = cap;
+            ioDesc.usage = static_cast<uint32>(BufferUsage::TransferDst);
+            ioDesc.memoryUsage = BufferMemoryUsage::Readback;
+            ioDesc.debugName = "CLOD.DirectIoStagingSlab";
+            const BufferHandle stagingBuf = dev->CreateBuffer(ioDesc);
+            void* mapped = stagingBuf.IsValid() ? dev->MapBuffer(stagingBuf) : nullptr;
+            if (!stagingBuf.IsValid() || mapped == nullptr)
+            {
+                DestroySlabBuffer(dev, stagingBuf, false);
+                return {};
+            }
+            Slabs.push_back(Slab{dev, stagingBuf, mapped, cap, true});
+            const uint64 misses = Misses.fetch_add(1u, std::memory_order_relaxed) + 1u;
+            Debug::DebugMetrics::Get().PushSample("ClusterLOD.DirectIoPoolMisses", static_cast<float>(misses));
+            return {stagingBuf, mapped};
+        }
+
+        void Release(IDevice* dev, BufferHandle buf)
+        {
+            if (!buf.IsValid())
+                return;
+            std::lock_guard lock(Mutex);
+            for (auto it = Slabs.begin(); it != Slabs.end(); ++it)
+            {
+                if (it->Device == dev && it->Buffer == buf)
+                {
+                    if (ShutDown)
+                    {
+                        DestroySlabBuffer(it->Device, it->Buffer, true);
+                        Slabs.erase(it);
+                    }
+                    else
+                    {
+                        it->InUse = false;
+                    }
+                    return;
+                }
+            }
+        }
+    };
+    std::shared_ptr<DirectIoPoolState> DirectIoPool = std::make_shared<DirectIoPoolState>();
     mutable uint64 NextPoolEpoch = 1u;
 
     ~State()
     {
-        ReadbackRing.Destroy(ReadbackDevice);
-        CutOwner.reset();
         for (const auto& [key, page] : Pages)
         {
             (void)key;
             if (page->Cancel)
                 page->Cancel->store(true, std::memory_order_release);
         }
+        DirectIoPool->Shutdown();
+        ReadbackRing.Destroy(ReadbackDevice);
+        CutOwner.reset();
     }
 
     void CollectLeases()
@@ -667,8 +795,6 @@ struct ClusterLODFeature::State
             auto& page = *pointer;
             if (!page.Pending || !page.Request)
                 continue;
-            BufferHandle directBuf{};
-            IDevice* directDev = nullptr;
             bool usedDirectIo = false;
             {
                 std::lock_guard lock(page.Request->Mutex);
@@ -678,16 +804,7 @@ struct ClusterLODFeature::State
                     continue;
                 page.Decoded = std::move(page.Request->MeshData);
                 page.PrebuiltGpu = std::move(page.Request->PrebuiltGpu);
-                directBuf = page.Request->DirectIoBuffer;
-                directDev = page.Request->DirectIoDevice;
                 usedDirectIo = page.Request->DirectIoDone;
-                page.Request->DirectIoBuffer = {};
-                page.Request->DirectIoDevice = nullptr;
-            }
-            if (directDev && directBuf.IsValid())
-            {
-                directDev->UnmapBuffer(directBuf);
-                directDev->DestroyBuffer(directBuf);
             }
             page.Pending = false;
             --PendingReads;
@@ -746,20 +863,9 @@ struct ClusterLODFeature::State
         if (dev && dev->GetCapabilities().supportsDirectGpuFileIo && directory.Bytes > 0u &&
             !page.Store.empty() && std::filesystem::exists(page.Store, existsErr))
         {
-            BufferDesc ioDesc{};
-            ioDesc.size = directory.Bytes;
-            ioDesc.usage = static_cast<uint32>(BufferUsage::TransferDst);
-            ioDesc.memoryUsage = BufferMemoryUsage::Readback;
-            ioDesc.debugName = "CLOD.DirectIoStaging";
-            const BufferHandle stagingBuf = dev->CreateBuffer(ioDesc);
-            void* mapped = stagingBuf.IsValid() ? dev->MapBuffer(stagingBuf) : nullptr;
+            const auto [stagingBuf, mapped] = DirectIoPool->Acquire(dev, directory.Bytes);
             if (stagingBuf.IsValid() && mapped != nullptr)
             {
-                {
-                    std::lock_guard lock(read->Mutex);
-                    read->DirectIoBuffer = stagingBuf;
-                    read->DirectIoDevice = dev;
-                }
                 const std::string storePath = page.Store.string();
                 IDevice::DirectFileReadToBufferRequest ioReq{};
                 ioReq.FilePath = storePath.c_str();
@@ -768,9 +874,11 @@ struct ClusterLODFeature::State
                 ioReq.DstBuffer = stagingBuf;
                 ioReq.DstOffset = 0u;
                 const auto directCounter = DirectGpuIoPageCount;
+                const auto directPool = DirectIoPool;
                 dev->ReadFileToBufferDirectAsync(
                     ioReq,
-                    [read, directory, descriptor, cancel, payloadOwner, accounting, mapped, directCounter](
+                    [read, directory, descriptor, cancel, payloadOwner, accounting, mapped, directCounter,
+                     directPool, dev, stagingBuf](
                         IDevice::DirectFileIoStatus status, std::string)
                     {
                         (void)payloadOwner;
@@ -779,19 +887,19 @@ struct ClusterLODFeature::State
                             DecodePage(read, directory, *descriptor, cancel, accounting,
                                        std::span<const uint8>(static_cast<const uint8*>(mapped), directory.Bytes));
                             directCounter->fetch_add(1u, std::memory_order_relaxed);
+                            directPool->Release(dev, stagingBuf);
                             std::lock_guard lock(read->Mutex);
                             read->DirectIoDone = true;
                         }
                         else
                         {
+                            directPool->Release(dev, stagingBuf);
                             std::lock_guard lock(read->Mutex);
                             read->Failed = true;
                         }
                     });
                 return;
             }
-            if (stagingBuf.IsValid())
-                dev->DestroyBuffer(stagingBuf);
         }
 
         AssetIOService::ReadRequest request;

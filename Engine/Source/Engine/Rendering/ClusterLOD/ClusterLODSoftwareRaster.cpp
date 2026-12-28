@@ -171,11 +171,13 @@ bool ClusterLODSoftwareRasterizer::Initialize(IDevice& device)
         {7u, DescriptorType::StorageBuffer, 1u, kCompute},
         {8u, DescriptorType::StorageBuffer, 1u, kCompute},
         {9u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {10u, DescriptorType::StorageBuffer, 1u, kCompute},
     };
     for (uint32 i = 1u; i <= 6u; ++i)
         m_RasterLayout.bindings[i].storageReadOnly = true;
     m_RasterLayout.bindings[8].storageReadOnly = true;
     m_RasterLayout.bindings[9].storageReadOnly = true;
+    m_RasterLayout.bindings[10].storageReadOnly = true;
     m_RasterLayout.debugName = "ClusterLOD.RasterSW.Set0";
 
     m_ResolveLayout = {};
@@ -437,12 +439,16 @@ void ClusterLODSoftwareRasterizer::RecordSoftwareRasterPass(CommandList& cmd,
     const uint64 compWordsBytes = in.CompressedWordsBuffer.IsValid() ? in.CompressedWordsSize : 16u;
     m_Device->UpdateStorageBufferBinding(ds, 8u, compDesc, 0u, compDescBytes);
     m_Device->UpdateStorageBufferBinding(ds, 9u, compWords, 0u, compWordsBytes);
+    const BufferHandle voxelBricks = in.VoxelBricksBuffer.IsValid() ? in.VoxelBricksBuffer : m_FallbackCompressedDesc;
+    const uint64 voxelBricksBytes = in.VoxelBricksBuffer.IsValid() ? in.VoxelBricksSize : 32u;
+    m_Device->UpdateStorageBufferBinding(ds, 10u, voxelBricks, 0u, voxelBricksBytes);
 
     struct RasterPC
     {
         uint32 passMode = 0u;
-        uint32 pad[3] = {0u, 0u, 0u};
-    } pc{passMode};
+        uint32 voxelBrickCount = 0u;
+        uint32 pad[2] = {0u, 0u};
+    } pc{passMode, in.VoxelBricksBuffer.IsValid() ? in.VoxelBrickCount : 0u};
 
     cmd.SetPipeline(rasterPipe);
     cmd.BindDescriptorSet(0u, ds, rasterPipe);
@@ -480,12 +486,16 @@ void ClusterLODSoftwareRasterizer::RecordSoftwareRasterPassIndirect(CommandList&
     const uint64 compWordsBytes = in.CompressedWordsBuffer.IsValid() ? in.CompressedWordsSize : 16u;
     m_Device->UpdateStorageBufferBinding(ds, 8u, compDesc, 0u, compDescBytes);
     m_Device->UpdateStorageBufferBinding(ds, 9u, compWords, 0u, compWordsBytes);
+    const BufferHandle voxelBricks = in.VoxelBricksBuffer.IsValid() ? in.VoxelBricksBuffer : m_FallbackCompressedDesc;
+    const uint64 voxelBricksBytes = in.VoxelBricksBuffer.IsValid() ? in.VoxelBricksSize : 32u;
+    m_Device->UpdateStorageBufferBinding(ds, 10u, voxelBricks, 0u, voxelBricksBytes);
 
     struct RasterPC
     {
         uint32 passMode = 0u;
-        uint32 pad[3] = {0u, 0u, 0u};
-    } pc{passMode};
+        uint32 voxelBrickCount = 0u;
+        uint32 pad[2] = {0u, 0u};
+    } pc{passMode, in.VoxelBricksBuffer.IsValid() ? in.VoxelBrickCount : 0u};
 
     cmd.SetPipeline(rasterPipe);
     cmd.BindDescriptorSet(0u, ds, rasterPipe);

@@ -5,6 +5,7 @@
 // (dual-ended SW/HW split + HZB two-phase retry + streaming page requests) and the
 // subpixel SW compute rasterizer + attribute resolve passes.
 
+#include "Assets/ClusterLOD/MeshClusterLODFoliage.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
@@ -26,6 +27,7 @@ inline constexpr uint32 kClusterLODMaxVertices = 256u;
 inline constexpr uint32 kClusterLODMaxTriangles = 128u;
 inline constexpr float kClusterLODSoftwareMaxDiameterPx = 40.0f;
 inline constexpr uint32 kClusterLODFlagChildrenMissing = 1u;
+inline constexpr uint32 kClusterLODFlagVoxelBrick = 2u;
 inline constexpr uint32 kClusterLODNodeFlagLeaf = 0x80000000u;
 inline constexpr uint32 kClusterLODNodeFlagInstalled = 0x40000000u;
 inline constexpr uint32 kClusterLODNodeClusterCountMask = 0x3FFFFFFFu;
@@ -226,6 +228,9 @@ struct ClusterLODSoftwareRasterInputs
     uint64 CompressedDescSize = 0;
     Rendering::BufferHandle CompressedWordsBuffer;
     uint64 CompressedWordsSize = 0;
+    Rendering::BufferHandle VoxelBricksBuffer;
+    uint64 VoxelBricksSize = 0;
+    uint32 VoxelBrickCount = 0u;
     Rendering::BufferHandle StateBuffer;
     uint64 StateSize = sizeof(ClusterLODCullStateGPU);
     Rendering::BufferHandle VisibleBuffer;
