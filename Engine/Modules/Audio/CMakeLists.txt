@@ -22,6 +22,10 @@ set(AUDIO_SOURCES
     Source/AdaptiveMusic.cpp
     Source/MusicalPattern.cpp
     Source/AudioDiff.cpp
+    Source/LoudnessMeter.cpp
+    Source/DialogueDucker.cpp
+    Source/BeatGridSync.cpp
+    Source/AudioQaGate.cpp
     Source/DeviceOutput.h
     Source/miniaudio_impl.c
 )
@@ -161,4 +165,31 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT GE_MOBILE)
     ge_set_output_tests(AudioDspAndBinauralTests)
     ge_stage_runtime_dependencies(AudioDspAndBinauralTests)
     add_test(NAME AudioDspAndBinauralTests COMMAND AudioDspAndBinauralTests)
+
+    add_executable(AudioLoudnessAndQaTests
+        Tests/AudioLoudnessAndQaTests.cpp
+        Source/LoudnessMeter.cpp
+        Source/DialogueDucker.cpp
+        Source/BeatGridSync.cpp
+        Source/AudioQaGate.cpp
+        Source/AdaptiveMusic.cpp
+    )
+    target_include_directories(AudioLoudnessAndQaTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/Include
+        ${CMAKE_SOURCE_DIR}/Engine/Include
+    )
+    target_link_libraries(AudioLoudnessAndQaTests PRIVATE
+        Types
+        Mathematics
+        Logger
+        Memory
+        GTest::gtest
+        GTest::gtest_main
+    )
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(AudioLoudnessAndQaTests PRIVATE dl)
+    endif()
+    ge_set_output_tests(AudioLoudnessAndQaTests)
+    ge_stage_runtime_dependencies(AudioLoudnessAndQaTests)
+    add_test(NAME AudioLoudnessAndQaTests COMMAND AudioLoudnessAndQaTests)
 endif()
