@@ -3344,6 +3344,20 @@ endif()
 			    ge_stage_runtime_dependencies(GroundFogSimulationTests)
 			    add_test(NAME GroundFogSimulationTests COMMAND $<TARGET_FILE:GroundFogSimulationTests>)
 
+			    # Clean-room Owen-scrambled 2D Sobol, adaptive RT reflection sampling,
+			    # screen-first hit reuse, and rough-dielectric multi-scatter compensation.
+			    add_executable(RTReflectionsAndSobolTests
+			        Tests/RTReflectionsAndSobolTests.cpp)
+			    target_link_libraries(RTReflectionsAndSobolTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+			    target_compile_definitions(RTReflectionsAndSobolTests PRIVATE
+			        GE_RENDERER_REPO_ROOT="${CMAKE_SOURCE_DIR}")
+			    set_target_properties(RTReflectionsAndSobolTests PROPERTIES
+			        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+			    ge_set_output_tests(RTReflectionsAndSobolTests)
+			    ge_stage_runtime_dependencies(RTReflectionsAndSobolTests)
+			    add_test(NAME RTReflectionsAndSobolTests COMMAND $<TARGET_FILE:RTReflectionsAndSobolTests>
+			        WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
 			    # Clean-room unified weather contact field, surface rain splashes, and overhang drips.
 			    add_executable(WeatherContactFieldTests
 			        Tests/WeatherContactFieldTests.cpp

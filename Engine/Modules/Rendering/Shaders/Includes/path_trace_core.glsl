@@ -13,6 +13,7 @@
 
 #include "Includes/path_trace_guide.glsl"
 #include "Includes/octahedral_normal.glsl"
+#include "Includes/owen_sobol.glsl"
 #include "Includes/ray_mesh_geometry.glsl"
 
 struct GE_PTInstance
@@ -503,6 +504,12 @@ vec2 PtBlueNoise2D(ivec2 p, uint frameIdx, uint sampleDim)
     return fract(r2 + vec2(bits & 65535u, bits >> 16u) * (1.0 / 65536.0));
 }
 
+vec2 PtOwenSobol2D(ivec2 p, uint frameIdx, uint sampleDim)
+{
+    uint seed = GE_OwenSobolSeed(uvec2(max(p, ivec2(0))), 0u, sampleDim);
+    return GE_SampleOwenSobol2D(frameIdx, seed);
+}
+
 float PtBlueNoise1D(ivec2 p, uint frameIdx, uint sampleDim)
 {
     uint seqIdx = (frameIdx * 19u + sampleDim * 7u) & 4095u;
@@ -951,6 +958,17 @@ float PtAnisotropicVisibility(GE_SurfacePbr s, vec3 V, vec3 L, float nDotV, floa
 vec3 FresnelSchlick(float cosTheta, vec3 F0)
 {
     return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+
+// Energy-conserving rough-dielectric multi-scattering compensation (>= 1.0, Ess * factor <= 1.0).
+float PtDielectricMultiScatterCompensation(float f0, float directionalAlbedo, float roughness)
+{
+    float clampedF0 = clamp(f0, 0.0, 1.0);
+    float safeE = clamp(directionalAlbedo, 1e-3, 1.0);
+    float roughWeight = clamp(roughness, 0.0, 1.0);
+    float compensation = 1.0 + clampedF0 * (1.0 / safeE - 1.0);
+    float blended = mix(1.0, compensation, roughWeight * roughWeight);
+    return clamp(blended, 1.0, 1.0 / safeE);
 }
 
 float LocalLightAttenuation(float dist, float range, float decay, float falloffMode)
@@ -1436,6 +1454,13 @@ void EvaluateBrdfSplit(GE_SurfacePbr s, vec3 V, vec3 L, out vec3 outDiff, out ve
     vec3 baseSpec = s.AnisotropyAlpha.x > 0.0
         ? D * PtAnisotropicVisibility(s, V, L, nDotV, nDotL) * F
         : (D * GeometrySmith(nDotV, nDotL, s.Roughness) * F) / max(1e-4, 4.0 * nDotV * nDotL);
+    if (s.Metalness < 1.0 && s.Roughness > 0.0)
+    {
+        vec2 dfg = GE_EnvBRDFApprox(nDotV, s.Roughness);
+        float f0Max = max(s.F0.r, max(s.F0.g, s.F0.b));
+        float dielectricMs = PtDielectricMultiScatterCompensation(f0Max, dfg.x + dfg.y, s.Roughness);
+        baseSpec *= mix(1.0, dielectricMs, 1.0 - s.Metalness);
+    }
     vec3 kD = (vec3(1.0) - F) * (1.0 - s.Metalness);
     vec3 baseDiff = kD * (s.Albedo / kPi);
 
@@ -2936,6 +2961,13 @@ bool SampleNextBounceCoordWithDiffPdf(
         else
             throughput *= coatAtten * (F * GeometrySmith(nDotV, nDotL, hs.Surf.Roughness) * vDotH) /
                           max(1e-4, nDotV * nDotH * hs.SpecProb);
+        if (hs.Surf.Metalness < 1.0 && hs.Surf.Roughness > 0.0)
+        {
+            vec2 dfg = GE_EnvBRDFApprox(nDotV, hs.Surf.Roughness);
+            float f0Max = max(hs.Surf.F0.r, max(hs.Surf.F0.g, hs.Surf.F0.b));
+            float dielectricMs = PtDielectricMultiScatterCompensation(f0Max, dfg.x + dfg.y, hs.Surf.Roughness);
+            throughput *= mix(1.0, dielectricMs, 1.0 - hs.Surf.Metalness);
+        }
         rd = nextDir;
         ro = hs.HitPos + hs.GeomN * 0.003;
         nextQueueKind = 1u;
