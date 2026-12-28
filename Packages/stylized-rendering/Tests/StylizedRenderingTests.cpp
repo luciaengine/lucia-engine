@@ -6,6 +6,7 @@
 #include "Scene/SceneSchemaRegistry.h"
 #include "StylizedRendering.h"
 #include "StylizedRenderingComponent.h"
+#include "StylizedRenderingRuntime.h"
 #include "StylizedRenderingSceneSchema.h"
 
 #include <gtest/gtest.h>
@@ -554,6 +555,90 @@ TEST(StylizedRenderingComponentTests, RegistryFactoryWorldAndSchemaRoundTrip)
     EXPECT_EQ(loaded->PalettePreset, Components::StylizedPalettePreset::WarmSunset);
     EXPECT_FLOAT_EQ(loaded->PaletteDitherStrength, 0.6f);
     EXPECT_FALSE(loaded->PalettePreserveAlpha);
+}
+
+TEST(StylizedRenderingRuntimeTests, ExtractionPublishesActiveProfileAndClearsOnRemoval)
+{
+    using Comp = Components::StylizedRendering;
+    ECS::ComponentRegistry::RegisterComponent<Comp>("StylizedRendering");
+
+    auto& service = StylizedRenderingProfileService::Get();
+    service.Clear();
+
+    ECS::World world;
+    StylizedRenderingExtractionSystem system;
+
+    // Empty world leaves no active profile.
+    system.Update(world, 0.0f);
+    StylizedRenderingProfileSnapshot snap{};
+    EXPECT_FALSE(service.TryGetActiveProfile(snap));
+
+    // A disabled entity should be ignored when an enabled entity exists.
+    const ECS::EntityHandle disabledEntity = world.CreateEntity();
+    Comp disabledComp{};
+    disabledComp.Mode = Components::StylizedRenderingMode::ToonQuantize;
+    disabledComp.ToonBands = 2;
+    world.AddComponentImmediate(disabledEntity, disabledComp);
+    ECS::Entity(&world, disabledEntity).SetEnabled<Comp>(false);
+
+    const ECS::EntityHandle activeEntity = world.CreateEntity();
+    Comp activeComp{};
+    activeComp.Mode = Components::StylizedRenderingMode::RetroPalette;
+    activeComp.ToonBands = 5;
+    activeComp.ToonRimStrength = 0.4f;
+    activeComp.PalettePreset = Components::StylizedPalettePreset::WarmSunset;
+    activeComp.PaletteDitherStrength = 0.35f;
+    world.AddComponentImmediate(activeEntity, activeComp);
+
+    system.Update(world, 0.0f);
+    ASSERT_TRUE(service.TryGetActiveProfile(snap));
+    EXPECT_EQ(snap.WorldId, world.GetWorldId());
+    EXPECT_EQ(snap.Entity, activeEntity);
+    EXPECT_EQ(snap.Parameters.Mode, Components::StylizedRenderingMode::RetroPalette);
+    EXPECT_EQ(snap.Parameters.ToonBands, 5);
+    EXPECT_EQ(snap.Parameters.PalettePreset, Components::StylizedPalettePreset::WarmSunset);
+    EXPECT_FLOAT_EQ(snap.Parameters.PaletteDitherStrength, 0.35f);
+    EXPECT_EQ(snap.ToonLut.size(), kToonLutResolution);
+    EXPECT_EQ(snap.PaletteLut.size(), BuildBuiltInPalette(RetroPalettePreset::WarmSunset).size());
+    for (const ColorLinear& entry : snap.ToonLut)
+        EXPECT_TRUE(IsFiniteColor(entry));
+    const std::uint64_t rev0 = snap.Revision;
+    EXPECT_GT(rev0, 0u);
+
+    // Identical re-extraction keeps the same revision without unnecessary churn.
+    system.Update(world, 0.016f);
+    ASSERT_TRUE(service.TryGetActiveProfile(snap));
+    EXPECT_EQ(snap.Revision, rev0);
+
+    // Modifying the component updates the snapshot and bumps Revision.
+    activeComp.PalettePreset = Components::StylizedPalettePreset::PhosphorGreen;
+    activeComp.ToonBands = 3;
+    world.AddComponentImmediate(activeEntity, activeComp);
+    system.Update(world, 0.016f);
+    ASSERT_TRUE(service.TryGetActiveProfile(snap));
+    EXPECT_GT(snap.Revision, rev0);
+    EXPECT_EQ(snap.Parameters.PalettePreset, Components::StylizedPalettePreset::PhosphorGreen);
+    EXPECT_EQ(snap.Parameters.ToonBands, 3);
+    EXPECT_EQ(snap.PaletteLut.size(), BuildBuiltInPalette(RetroPalettePreset::PhosphorGreen).size());
+
+    // Removing the non-active entity does not clear the active profile.
+    service.ClearIfEntity(world.GetWorldId(), disabledEntity);
+    EXPECT_TRUE(service.TryGetActiveProfile(snap));
+
+    // Removing the active entity clears the profile on ClearIfEntity and on re-extraction.
+    world.RemoveComponentImmediate<Comp>(activeEntity);
+    service.ClearIfEntity(world.GetWorldId(), activeEntity);
+    EXPECT_FALSE(service.TryGetActiveProfile(snap));
+
+    // Re-adding and running extraction repopulates; running extraction after removal clears.
+    world.AddComponentImmediate(activeEntity, activeComp);
+    system.Update(world, 0.016f);
+    ASSERT_TRUE(service.TryGetActiveProfile(snap));
+    world.RemoveComponentImmediate<Comp>(activeEntity);
+    system.Update(world, 0.016f);
+    EXPECT_FALSE(service.TryGetActiveProfile(snap));
+
+    service.Clear();
 }
 
 } // namespace

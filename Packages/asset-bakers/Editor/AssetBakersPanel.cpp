@@ -1,4 +1,5 @@
 #include "AssetBakersPanel.h"
+#include "AssetBakerExporter.h"
 
 #include "AssetCore/AssetTypes.h"
 #include "Assets/AssetManager.h"
@@ -304,6 +305,9 @@ void AssetBakersPanel::OnLayoutBound()
     if (auto* exportOnlyButton = FindById<Button>("AssetBakersExportOnlyButton"_sid).Get())
         exportOnlyButton->SetOnClick([this](UIEvent&) { ExecuteBake(false); });
 
+    if (auto* exportBakedPngsButton = FindById<Button>("AssetBakersExportBakedPngsButton"_sid).Get())
+        exportBakedPngsButton->SetOnClick([this](UIEvent&) { ExportBakedPngsToAssets(); });
+
     if (auto* clearButton = FindById<Button>("AssetBakersClearButton"_sid).Get())
         clearButton->SetOnClick([this](UIEvent&) { ClearGenerated(); });
 
@@ -384,6 +388,32 @@ void AssetBakersPanel::ExecuteBake(bool spawnInScene)
         m_Undo->Execute(std::move(cmd));
     else
         cmd->Do();
+}
+
+void AssetBakersPanel::ExportBakedPngsToAssets()
+{
+    m_Io.Sanitize();
+    const std::filesystem::path assetsRoot = EngineCore::GetInstance().GetAssetManager().GetSourceRoot("assets");
+    if (assetsRoot.empty())
+    {
+        SetStatus("Project assets source root is unavailable.");
+        return;
+    }
+
+    const std::filesystem::path targetDir = assetsRoot / "Baked";
+    std::vector<std::filesystem::path> exportedFiles;
+    std::string error;
+    if (!ExportSampleBakeSetToDirectory(targetDir, "baked_sample", static_cast<std::uint32_t>(m_Io.ExportResolution),
+                                        &exportedFiles, &error))
+    {
+        SetStatus("PNG export failed: " + error);
+        return;
+    }
+
+    if (!exportedFiles.empty())
+        Editor::EditorSceneCommands::Get().RegisterImportedAssets(exportedFiles);
+
+    SetStatus("Exported " + std::to_string(exportedFiles.size()) + " baked PNG(s) to Assets/Baked.");
 }
 
 void AssetBakersPanel::ClearGenerated()

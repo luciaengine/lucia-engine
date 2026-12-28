@@ -3,9 +3,11 @@
 #include "AssetCore/AssetTypes.h"
 #include "Assets/AssetManager.h"
 #include "Components/HierarchyQueries.h"
+#include "Components/Name.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "Editor/Registries/EditorSceneCommands.h"
+#include "ProcgenDungeonComponent.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Types/FormatNumber.h"
@@ -261,6 +263,9 @@ void ProcgenDungeonsPanel::OnLayoutBound()
     MountScrollContent(FindById<ScrollView>("ProcgenScroll"_sid).Get(),
                        FindById<UIElement>("ProcgenContent"_sid).Get());
 
+    if (auto* spawnBtn = FindById<Button>("ProcgenSpawnComponentButton"_sid).Get())
+        spawnBtn->SetOnClick([this](UIEvent&) { SpawnComponentInScene(); });
+
     if (auto* generateButton = FindById<Button>("ProcgenGenerateButton"_sid).Get())
         generateButton->SetOnClick([this](UIEvent&) { GenerateInScene(); });
 
@@ -292,6 +297,29 @@ void ProcgenDungeonsPanel::SetStatus(const std::string& message)
 {
     if (auto* statusLabel = FindById<Label>("ProcgenStatus"_sid).Get())
         statusLabel->SetText(message);
+}
+
+void ProcgenDungeonsPanel::SpawnComponentInScene()
+{
+    m_Settings->Sanitize();
+    m_Overrides.Sanitize();
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+    {
+        SetStatus("No active scene world available.");
+        return;
+    }
+
+    ECS::EntityHandle entity = world->CreateEntity();
+    world->AddComponent<Components::Name>(entity, Components::MakeName("Procedural Dungeon"));
+    world->AddComponent<Components::Transform>(entity, Components::Transform{});
+    const Components::ProcgenDungeon comp = MakeDungeonComponent(
+        *m_Settings, m_Overrides.TileSize, m_Overrides.WallHeight);
+    world->AddComponent<Components::ProcgenDungeon>(entity, comp);
+
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+    Editor::EditorSceneCommands::Get().SelectEntity(entity);
+    SetStatus("Spawned live Procedural Dungeon entity into active scene.");
 }
 
 void ProcgenDungeonsPanel::GenerateInScene()

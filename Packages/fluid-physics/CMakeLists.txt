@@ -38,7 +38,8 @@ if(NOT EMSCRIPTEN AND (BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE)))
     if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
         add_executable(FluidPhysicsTests
             Tests/FluidPhysicsTests.cpp
-            Native/FluidPhysicsSceneSchema.cpp)
+            Native/FluidPhysicsSceneSchema.cpp
+            Native/FluidPhysicsSystem.cpp)
         set_target_properties(FluidPhysicsTests PROPERTIES
             UNITY_BUILD OFF
             FOLDER "Tests/Packages")

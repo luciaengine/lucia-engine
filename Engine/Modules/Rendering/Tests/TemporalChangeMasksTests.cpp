@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Rendering/Temporal/TemporalChangeMasks.h"
+#include "Rendering/Temporal/TemporalChangeMaskTracker.h"
 
 #include <gtest/gtest.h>
 
@@ -236,6 +237,69 @@ TEST(TemporalChangeMasksTests, DisocclusionDetectorFlagsOutOfBoundsAndScatterCol
 
     // Background pixel (4, 4) sees closer scatter (2.0 < 10.0) -> flagged disoccluded.
     EXPECT_FLOAT_EQ(res.Mask[4u * kW + 4u], 1.0f);
+}
+
+TEST(TemporalChangeMasksTests, ChangeMaskTrackerDetectsMovementDisocclusionAndRemoval)
+{
+    using GameEngine::Mathematics::Matrix3x3;
+    using GameEngine::Mathematics::WorldPosition;
+    using GameEngine::Rendering::HasFlag;
+    using GameEngine::Rendering::TemporalChangeMaskTracker;
+    using GameEngine::Rendering::TemporalChangeMaskTrackerConfig;
+    using GameEngine::Rendering::TemporalInvalidationFlags;
+    using GameEngine::Rendering::TemporalMaskSummary;
+
+    TemporalChangeMaskTrackerConfig cfg{};
+    cfg.PositionEpsilon = 1.0e-3f;
+    cfg.BasisEpsilon = 1.0e-3f;
+    cfg.DisocclusionDistance = 0.5f;
+    cfg.StaleEntityFrameLimit = 2u;
+
+    TemporalChangeMaskTracker tracker(cfg);
+
+    // Frame 1: two entities appear for the first time.
+    tracker.BeginFrame();
+    const auto f1A = tracker.UpdateEntity(10u, WorldPosition{ 0.0, 0.0, 0.0 }, Matrix3x3::Identity());
+    const auto f1B = tracker.UpdateEntity(20u, WorldPosition{ 5.0, 0.0, 0.0 }, Matrix3x3::Identity());
+    EXPECT_TRUE(HasFlag(f1A, TemporalInvalidationFlags::NewEntity));
+    EXPECT_TRUE(HasFlag(f1B, TemporalInvalidationFlags::NewEntity));
+    EXPECT_EQ(tracker.ComputeMaskSummary().NewEntityCount, 2u);
+    EXPECT_FLOAT_EQ(TemporalChangeMaskTracker::EvaluateMaskHint(f1A), 1.0f);
+
+    // Frame 2: entity 10 stays static, entity 20 moves slightly (below disocclusion threshold).
+    tracker.BeginFrame();
+    const auto f2A = tracker.UpdateEntity(10u, WorldPosition{ 0.0, 0.0, 0.0 }, Matrix3x3::Identity());
+    const auto f2B = tracker.UpdateEntity(20u, WorldPosition{ 5.1, 0.0, 0.0 }, Matrix3x3::Identity());
+    EXPECT_EQ(f2A, TemporalInvalidationFlags::None);
+    EXPECT_FLOAT_EQ(TemporalChangeMaskTracker::EvaluateMaskHint(f2A), 0.0f);
+    EXPECT_TRUE(HasFlag(f2B, TemporalInvalidationFlags::TransformChanged));
+    EXPECT_FALSE(HasFlag(f2B, TemporalInvalidationFlags::Disoccluded));
+    EXPECT_FLOAT_EQ(TemporalChangeMaskTracker::EvaluateMaskHint(f2B), 0.5f);
+    EXPECT_EQ(tracker.GetChangedEntities().size(), 1u);
+
+    // Frame 3: entity 10 teleports (disoccluded); entity 20 is omitted (removed on frame 4 BeginFrame).
+    tracker.BeginFrame();
+    const auto f3A = tracker.UpdateEntity(10u, WorldPosition{ 2.0, 0.0, 0.0 }, Matrix3x3::Identity());
+    EXPECT_TRUE(HasFlag(f3A, TemporalInvalidationFlags::TransformChanged));
+    EXPECT_TRUE(HasFlag(f3A, TemporalInvalidationFlags::Disoccluded));
+    const TemporalMaskSummary s3 = tracker.ComputeMaskSummary();
+    EXPECT_TRUE(s3.RequiresHistoryReset);
+    EXPECT_EQ(s3.DisoccludedEntityCount, 1u);
+    EXPECT_NEAR(s3.MaxPositionDelta, 2.0f, 1.0e-4f);
+
+    // Frame 4: omitted entity 20 is reported as RemovedEntity.
+    tracker.BeginFrame();
+    const TemporalMaskSummary s4 = tracker.ComputeMaskSummary();
+    EXPECT_EQ(s4.RemovedEntityCount, 1u);
+
+    // Non-finite pose triggers Disoccluded without throwing or poisoning tracking.
+    const float32 nan = std::numeric_limits<float32>::quiet_NaN();
+    const auto nanFlags = tracker.UpdateEntity(10u, WorldPosition{ nan, 0.0, 0.0 }, Matrix3x3::Identity());
+    EXPECT_TRUE(HasFlag(nanFlags, TemporalInvalidationFlags::Disoccluded));
+
+    tracker.Reset();
+    EXPECT_EQ(tracker.GetTrackedEntityCount(), 0u);
+    EXPECT_EQ(tracker.GetFrameIndex(), 0u);
 }
 
 } // namespace

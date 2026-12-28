@@ -26,6 +26,7 @@ if(BUILD_TESTING)
     add_executable(StylizedRenderingTests
         Tests/StylizedRenderingTests.cpp
         Native/StylizedRendering.cpp
+        Native/StylizedRenderingRuntime.cpp
         Native/StylizedRenderingSceneSchema.cpp)
     set_target_properties(StylizedRenderingTests PROPERTIES
         UNITY_BUILD OFF

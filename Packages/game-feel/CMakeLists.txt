@@ -26,7 +26,8 @@ if(BUILD_TESTING)
     add_executable(GameFeelTests
         Tests/GameFeelTests.cpp
         Native/GameFeel.cpp
-        Native/GameFeelSceneSchema.cpp)
+        Native/GameFeelSceneSchema.cpp
+        Native/GameFeelSystem.cpp)
     set_target_properties(GameFeelTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

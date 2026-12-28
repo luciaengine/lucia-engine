@@ -9,6 +9,7 @@
 #include "Components/ComponentRegistration.h"
 #include "Components/Rendering/DDGIVolume.h"
 #include "Components/Rendering/DecalProjector.h"
+#include "Components/Rendering/Ocean.h"
 #include "Components/Rendering/ReflectionProbe.h"
 #include "Core/Application.h"
 #include "Core/Engine.h"
@@ -137,6 +138,18 @@ TEST_F(InspectorLabelRowTest, ProbeDistancesAndIntensityStopAtZeroButOriginOffse
         ASSERT_NE(number, nullptr) << name;
         EXPECT_FLOAT_EQ(number->ClampToValueRange(-2.0f), name == "Origin Offset X" ? -2.0f : 0.0f) << name;
     }
+}
+
+TEST_F(InspectorLabelRowTest, OceanReflectionScaleNamesTheQuarterResolutionPreset)
+{
+    Components::OceanSurface ocean{};
+    ocean.PlanarReflectionScale = 0.25f;
+    ASSERT_NO_FATAL_FAILURE(Render(ocean));
+    UIElement* row = FindRow(parent, "Planar Reflection Scale");
+    ASSERT_NE(row, nullptr);
+    Dropdown* scales = FindFirst<Dropdown>(*row);
+    ASSERT_NE(scales, nullptr);
+    EXPECT_EQ(scales->GetSelectedLabel(), "Quarter (0.25x)");
 }
 
 TEST_F(InspectorLabelRowTest, ALabeledEnumeratorShowsItsLabel)

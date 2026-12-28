@@ -1,3 +1,4 @@
+#include "InventoryRuntimeSystem.h"
 #include "InventorySystem.h"
 #include "InventorySystemComponent.h"
 #include "InventorySystemSceneSchema.h"
@@ -6,8 +7,10 @@
 #include "ECS/Component/ComponentRegistry.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
 #include "Scene/SceneIOContext.h"
 #include "Scene/SceneSchemaRegistry.h"
+#include "Types/ScopedSubscription.h"
 
 #include <gtest/gtest.h>
 
@@ -656,6 +659,71 @@ TEST(InventorySystemTests, ComponentFactoryAndSceneSchemaRoundTrip)
 
     EXPECT_TRUE(schema->Remove(world, loadedEntity));
     EXPECT_FALSE(schema->IsPresent(world, loadedEntity));
+}
+
+TEST(InventorySystemTests, RuntimeSystemHooksEquipTransferWeightAndRelease)
+{
+    InventoryRuntimeSystem::ReleaseAll();
+
+    ECS::World world;
+    InventoryRuntimeSystem::SetActiveHookWorldId(world.GetWorldId());
+    const ScopedSubscription addHook = world.SubscribeOnAdd<Components::InventorySystem>(
+        &InventoryRuntimeSystem::OnEntityAdded);
+    const ScopedSubscription removeHook = world.SubscribeOnRemove<Components::InventorySystem>(
+        &InventoryRuntimeSystem::OnEntityRemoved);
+
+    const ECS::EntityHandle actorA = world.CreateEntity();
+    Components::InventorySystem compA{};
+    compA.GridWidth = 8;
+    compA.GridHeight = 6;
+    compA.MaxWeight = 40.0f;
+    compA.SeedDefaultLoadout = false;
+    world.AddComponentImmediate(actorA, compA);
+
+    const ECS::EntityHandle actorB = world.CreateEntity();
+    Components::InventorySystem compB{};
+    compB.GridWidth = 8;
+    compB.GridHeight = 6;
+    compB.MaxWeight = 40.0f;
+    compB.SeedDefaultLoadout = false;
+    world.AddComponentImmediate(actorB, compB);
+
+    EXPECT_TRUE(InventoryRuntimeSystem::HasEntity(world.GetWorldId(), actorA.Bits()));
+    EXPECT_TRUE(InventoryRuntimeSystem::HasEntity(world.GetWorldId(), actorB.Bits()));
+
+    std::uint64_t scannerId = 0;
+    std::uint64_t rationId = 0;
+    ASSERT_EQ(InventoryRuntimeSystem::AddItem(world, actorA, "survey-scanner", 1, scannerId),
+              InventoryResult::Ok);
+    ASSERT_EQ(InventoryRuntimeSystem::AddItem(world, actorA, "ration-pack", 2, rationId),
+              InventoryResult::Ok);
+
+    const float weightBeforeEquip = InventoryRuntimeSystem::GetTotalWeight(world, actorA);
+    EXPECT_GT(weightBeforeEquip, 0.8f);
+
+    // Equipping scanner keeps it counted in total carried weight.
+    ASSERT_EQ(InventoryRuntimeSystem::EquipItem(world, actorA, "primary", scannerId),
+              InventoryResult::Ok);
+    EXPECT_TRUE(InventoryRuntimeSystem::HasEquippedItem(world.GetWorldId(), actorA.Bits(), "primary"));
+    EXPECT_NEAR(InventoryRuntimeSystem::GetTotalWeight(world, actorA), weightBeforeEquip, 1e-4f);
+
+    // Transfer ration pack to actorB.
+    ASSERT_EQ(InventoryRuntimeSystem::TransferItem(world, actorA, actorB, rationId),
+              InventoryResult::Ok);
+    EXPECT_NEAR(InventoryRuntimeSystem::GetTotalWeight(world, actorB), 0.8f, 1e-4f);
+
+    // Unequip scanner and remove it.
+    ASSERT_EQ(InventoryRuntimeSystem::UnequipItem(world, actorA, "primary"),
+              InventoryResult::Ok);
+    EXPECT_FALSE(InventoryRuntimeSystem::HasEquippedItem(world.GetWorldId(), actorA.Bits(), "primary"));
+    ASSERT_EQ(InventoryRuntimeSystem::RemoveItem(world, actorA, scannerId),
+              InventoryResult::Ok);
+    EXPECT_NEAR(InventoryRuntimeSystem::GetTotalWeight(world, actorA), 0.0f, 1e-4f);
+
+    world.RemoveComponentImmediate<Components::InventorySystem>(actorA);
+    EXPECT_FALSE(InventoryRuntimeSystem::HasEntity(world.GetWorldId(), actorA.Bits()));
+
+    InventoryRuntimeSystem::ReleaseAll();
 }
 
 } // namespace

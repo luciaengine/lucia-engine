@@ -31,7 +31,9 @@ if(BUILD_TESTING)
         Native/DialogueVm.cpp
         Native/CutsceneSequencer.cpp
         Native/SalientSelector.cpp
-        Native/DialogueSceneBuilder.cpp)
+        Native/DialogueSceneBuilder.cpp
+        Native/CutscenePlayerSceneSchema.cpp
+        Native/CutsceneSequencerSystem.cpp)
     set_target_properties(DialogueAndCutscenesTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

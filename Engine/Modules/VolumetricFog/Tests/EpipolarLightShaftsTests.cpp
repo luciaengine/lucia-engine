@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include "VolumetricFog/EpipolarLightShafts.h"
+#include "VolumetricFog/EpipolarLightShaftsRuntime.h"
 
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector2.h"
@@ -303,4 +304,51 @@ TEST(EpipolarLightShaftsTests, DegenerateInputsNeverProduceNaNOrInf)
     const EpipolarRaymarchResult res = RaymarchSliceWithSkipTree(badSamples, tree, 50.0f, phase, safe);
     EXPECT_TRUE(IsFiniteVec3(res.inScattering));
     EXPECT_TRUE(std::isfinite(res.transmittance));
+}
+
+TEST(EpipolarLightShaftsTests, RuntimeBuildsFrameParamsAndDispatchGroups)
+{
+    EpipolarLightShaftsRuntime runtime;
+    EXPECT_STREQ(EpipolarLightShaftsRuntime::GetShaderPackageName(), "epipolar_light_shafts");
+
+    EpipolarLightShaftConfig cfg = MakeDefaultConfig(130, 50);
+    cfg.screenWidth = 1280u;
+    cfg.screenHeight = 720u;
+    cfg.lightDirection = Mathematics::Vector3(0.0f, 0.2f, 1.0f);
+    cfg.lightIntensity = 3.0f;
+
+    const Mathematics::Matrix4x4 view = Mathematics::Matrix4x4::LookAt(
+        Mathematics::Vector3(0.0f, 2.0f, 0.0f),
+        Mathematics::Vector3(0.0f, 2.0f, 10.0f),
+        Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    const Mathematics::Matrix4x4 projMat = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0f, 16.0f / 9.0f, 0.1f, 500.0f);
+    const Mathematics::Matrix4x4 vp(projMat.GetGLM() * view.GetGLM());
+
+    const EpipolarFrameParams frame = runtime.BuildFrameParams(cfg, vp, Mathematics::Vector3(0.0f, 0.0f, 1.0f));
+    EXPECT_TRUE(frame.active);
+    EXPECT_TRUE(std::isfinite(frame.phaseValue));
+    EXPECT_EQ(frame.treeLevelCount, 7u);      // NextPow2(50) = 64 -> levels 64,32,16,8,4,2,1
+    EXPECT_EQ(frame.totalPyramidNodes, 127u); // 2 * 64 - 1
+    EXPECT_EQ(frame.gpuParams.dims[0], 130u);
+    EXPECT_EQ(frame.gpuParams.dims[1], 50u);
+    EXPECT_EQ(frame.gpuParams.dims[2], 1280u);
+    EXPECT_EQ(frame.gpuParams.dims[3], 720u);
+    EXPECT_FLOAT_EQ(frame.gpuParams.lightColorInt.w, 3.0f);
+    EXPECT_EQ(frame.gpuParams.dispatch[2], 7u);
+    EXPECT_EQ(frame.gpuParams.dispatch[3], 1u);
+
+    const EpipolarDispatchGroups sliceGroups =
+        EpipolarLightShaftsRuntime::ComputeDispatchGroups(cfg, EpipolarDispatchStage::BuildSlices);
+    EXPECT_EQ(sliceGroups.x, 3u); // ceil(130 / 64)
+    EXPECT_EQ(sliceGroups.y, 1u);
+
+    const EpipolarDispatchGroups reduceGroups =
+        EpipolarLightShaftsRuntime::ComputeDispatchGroups(cfg, EpipolarDispatchStage::ReducePyramidLevel, 32u);
+    EXPECT_EQ(reduceGroups.x, 1u);
+    EXPECT_EQ(reduceGroups.y, 130u);
+
+    const EpipolarDispatchGroups upsampleGroups =
+        EpipolarLightShaftsRuntime::ComputeDispatchGroups(cfg, EpipolarDispatchStage::BilateralUpsample);
+    EXPECT_EQ(upsampleGroups.x, 20u); // 1280 / 64
+    EXPECT_EQ(upsampleGroups.y, 720u);
 }

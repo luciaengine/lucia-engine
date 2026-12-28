@@ -1057,6 +1057,7 @@ set(RENDERING_CORE_SOURCES
 		    Source/Core/ScatterStatsReadback.cpp
 		    Source/Core/RecomputeElision.cpp
 		    Source/Temporal/TemporalChangeMasks.cpp
+		    Source/Temporal/TemporalChangeMaskTracker.cpp
 		    Source/Core/FrustumCullingStrategy.cpp
 		    Source/Core/HzbCullingStrategy.cpp
 		    Source/Camera/CameraDerivation.cpp

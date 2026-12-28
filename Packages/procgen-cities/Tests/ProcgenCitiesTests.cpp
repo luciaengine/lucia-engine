@@ -1,18 +1,27 @@
 #include "CityTextures.h"
 #include "ProcgenCitiesPipeline.h"
 #include "ProcgenCitiesSceneBuilder.h"
+#include "ProcgenCityComponent.h"
+#include "ProcgenCityExtractionSystem.h"
+#include "ProcgenCityMeshBuilder.h"
+#include "ProcgenCitySceneSchema.h"
 
+#include "Assets/ModelAsset.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
+#include "Engine/Rendering/ProceduralMeshInstanceService.h"
 #include "Mathematics/Interpolation.h"
 #include "Physics/PhysicsWorld.h"
 #include "PhysicsECS/PhysicsWorldService.h"
 #include "PhysicsECS/Systems/PhysicsInitSystem.h"
 #include "PhysicsECS/Systems/PhysicsWorldHooks.h"
+#include "Scene/SceneSchemaRegistry.h"
 #include "TestTempDir.h"
 
 #include <gtest/gtest.h>
@@ -1221,6 +1230,138 @@ TEST(ProcgenCitiesTests, SpawnCityInWorldAppliesCommercialAndResidentialObjectOv
     // No per-building OBJ files should be generated when both zones are overridden.
     for (const auto& file : report.WrittenFiles)
         EXPECT_EQ(file.filename().string().find("_bldg_"), std::string::npos);
+}
+
+TEST(ProcgenCitySpawnerTests, SchemaRoundTripPreservesFields)
+{
+    RegisterProcgenCitySceneSchemas();
+    const auto* schema = Scene::SceneSchemaRegistry::Find("ProcgenCity");
+    ASSERT_NE(schema, nullptr);
+
+    ECS::World world;
+    const ECS::EntityHandle src = world.CreateEntity();
+    Components::ProcgenCity original{};
+    original.Seed = 7777u;
+    original.Plan = static_cast<uint8_t>(CityPlan::HighRise);
+    original.Surface = static_cast<uint8_t>(RoadSurface::Concrete);
+    original.Circuit = static_cast<uint8_t>(CircuitStyle::CityCircuit);
+    original.RaceCircuit = true;
+    original.WorldRadius = 150.0f;
+    original.GridAngleDegrees = 25.0f;
+    original.StreetBend = 0.35f;
+    original.RadialBlend = 0.55f;
+    original.HighwaySpacing = 54.0f;
+    original.LocalSpacing = 26.0f;
+    original.HighwayHalfWidth = 6.0f;
+    original.LocalHalfWidth = 3.2f;
+    original.RoadThickness = 0.4f;
+    original.FloorHeight = 3.8f;
+    original.CommercialMinFloors = 5;
+    original.CommercialMaxFloors = 14;
+    original.ResidentialMinFloors = 2;
+    original.ResidentialMaxFloors = 6;
+    original.MaxBuildings = 42;
+    original.CastsShadows = false;
+    original.Revision = 4u;
+    world.AddComponentImmediate(src, original);
+
+    std::vector<std::string> lines;
+    schema->Serialize(world, src, Scene::SceneWriteContext::WithoutWorld(), lines);
+    ASSERT_FALSE(lines.empty());
+
+    const ECS::EntityHandle dst = world.CreateEntity();
+    Scene::SceneReadContext readCtx{};
+    for (const std::string& line : lines)
+    {
+        const auto dot = line.find('.');
+        const auto eq = line.find(" = ");
+        ASSERT_NE(dot, std::string::npos);
+        ASSERT_NE(eq, std::string::npos);
+        const std::string_view prop(line.data() + dot + 1u, eq - (dot + 1u));
+        const std::string_view val(line.data() + eq + 3u, line.size() - (eq + 3u));
+        std::string err;
+        EXPECT_TRUE(schema->ApplyProperty(world, dst, readCtx, prop, val, &err)) << err;
+    }
+
+    const auto* loaded = world.GetComponent<Components::ProcgenCity>(dst);
+    ASSERT_NE(loaded, nullptr);
+    EXPECT_EQ(loaded->Seed, original.Seed);
+    EXPECT_EQ(loaded->Plan, original.Plan);
+    EXPECT_EQ(loaded->Surface, original.Surface);
+    EXPECT_EQ(loaded->Circuit, original.Circuit);
+    EXPECT_EQ(loaded->RaceCircuit, original.RaceCircuit);
+    EXPECT_NEAR(loaded->WorldRadius, original.WorldRadius, 1e-4f);
+    EXPECT_NEAR(loaded->GridAngleDegrees, original.GridAngleDegrees, 1e-4f);
+    EXPECT_NEAR(loaded->StreetBend, original.StreetBend, 1e-4f);
+    EXPECT_NEAR(loaded->RadialBlend, original.RadialBlend, 1e-4f);
+    EXPECT_NEAR(loaded->HighwaySpacing, original.HighwaySpacing, 1e-4f);
+    EXPECT_NEAR(loaded->LocalSpacing, original.LocalSpacing, 1e-4f);
+    EXPECT_NEAR(loaded->HighwayHalfWidth, original.HighwayHalfWidth, 1e-4f);
+    EXPECT_NEAR(loaded->LocalHalfWidth, original.LocalHalfWidth, 1e-4f);
+    EXPECT_NEAR(loaded->RoadThickness, original.RoadThickness, 1e-4f);
+    EXPECT_NEAR(loaded->FloorHeight, original.FloorHeight, 1e-4f);
+    EXPECT_EQ(loaded->CommercialMinFloors, original.CommercialMinFloors);
+    EXPECT_EQ(loaded->CommercialMaxFloors, original.CommercialMaxFloors);
+    EXPECT_EQ(loaded->ResidentialMinFloors, original.ResidentialMinFloors);
+    EXPECT_EQ(loaded->ResidentialMaxFloors, original.ResidentialMaxFloors);
+    EXPECT_EQ(loaded->MaxBuildings, original.MaxBuildings);
+    EXPECT_EQ(loaded->CastsShadows, original.CastsShadows);
+    EXPECT_EQ(loaded->Revision, original.Revision);
+}
+
+TEST(ProcgenCitySpawnerTests, MeshBuilderProducesValid3DGeometry)
+{
+    Components::ProcgenCity comp{};
+    comp.Seed = 2026u;
+    comp.WorldRadius = 90.0f;
+    comp.MaxBuildings = 24;
+
+    const ProcgenCityCpuMesh built = BuildProcgenCity(comp);
+    ASSERT_NE(built.CpuMesh, nullptr);
+    EXPECT_GT(built.CpuMesh->Vertices.size(), 12u);
+    EXPECT_GT(built.CpuMesh->Indices.size(), 18u);
+    EXPECT_EQ(built.CpuMesh->Indices.size() % 3u, 0u);
+    EXPECT_NE(built.Revision, 0u);
+    EXPECT_GT(built.LocalBounds.halfExtents.x, 1.0f);
+    EXPECT_GT(built.LocalBounds.halfExtents.y, 0.05f);
+    EXPECT_GT(built.LocalBounds.halfExtents.z, 1.0f);
+
+    for (const auto idx : built.CpuMesh->Indices)
+        EXPECT_LT(idx, built.CpuMesh->Vertices.size());
+
+    for (const auto& v : built.CpuMesh->Vertices)
+    {
+        const float nLen = std::sqrt(
+            v.Normal[0] * v.Normal[0] + v.Normal[1] * v.Normal[1] + v.Normal[2] * v.Normal[2]);
+        EXPECT_NEAR(nLen, 1.0f, 1e-3f);
+    }
+}
+
+TEST(ProcgenCitySpawnerTests, HeadlessExtractionResolvesExternalMesh)
+{
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    world.AddComponentImmediate(entity, Components::Transform{});
+    Components::ProcgenCity comp{};
+    comp.Seed = 3030u;
+    comp.WorldRadius = 80.0f;
+    comp.MaxBuildings = 12;
+    world.AddComponentImmediate(entity, comp);
+
+    ProcgenCityExtractionSystem system(nullptr);
+    system.Update(world, 1.0f / 60.0f);
+
+    Engine::Renderer::ExternalProceduralMeshInfo info{};
+    const bool found = Engine::Renderer::ProceduralMeshInstanceService::Get().ResolveExternalMesh(
+        kProcgenCityProviderId, world, entity, info);
+    ASSERT_TRUE(found);
+    ASSERT_NE(info.CpuMesh, nullptr);
+    EXPECT_FALSE(info.CpuMesh->Vertices.empty());
+    EXPECT_FALSE(info.CpuMesh->Indices.empty());
+    EXPECT_EQ(info.GeometryRevision, HashProcgenCity(comp));
+
+    Engine::Renderer::ProceduralMeshInstanceService::Get().ReleaseEntity(
+        kProcgenCityProviderId, world.GetWorldId(), entity, nullptr);
 }
 
 } // namespace

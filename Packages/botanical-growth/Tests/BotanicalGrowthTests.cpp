@@ -1,12 +1,18 @@
 #include "BotanicalGrowth.h"
 #include "BotanicalGrowthComponent.h"
+#include "BotanicalGrowthExtractionSystem.h"
+#include "BotanicalGrowthMeshBuilder.h"
 #include "BotanicalGrowthSceneSchema.h"
 
+#include "Assets/ModelAsset.h"
+#include "Components/Transform.h"
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/Component/ComponentRegistry.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
+#include "Engine/Rendering/ProceduralMeshInstanceService.h"
 #include "Scene/SceneSchemaRegistry.h"
 
 #include <gtest/gtest.h>
@@ -523,6 +529,106 @@ TEST(BotanicalGrowthTests, ComponentRegistrationFactoryAndSceneSchemaRoundTrip)
     EXPECT_EQ(roundTripped->Bark.Seed, edited.Bark.Seed);
     EXPECT_FLOAT_EQ(roundTripped->Bark.RibTwist, edited.Bark.RibTwist);
     EXPECT_FLOAT_EQ(roundTripped->Differential.GrowthRate, edited.Differential.GrowthRate);
+}
+
+TEST(BotanicalGrowthTests, MeshBuilderProducesValid3DMeshAcrossAllStages)
+{
+    const BotanicalStage stages[] = {
+        BotanicalStage::GrowthAnimation,
+        BotanicalStage::MorphRig,
+        BotanicalStage::TrellisGrowth,
+        BotanicalStage::BranchCollar,
+        BotanicalStage::BarkSculpt,
+        BotanicalStage::DifferentialGrowth,
+    };
+
+    std::uint64_t prevHash = 0u;
+    for (BotanicalStage stage : stages)
+    {
+        Components::BotanicalGrowth comp{};
+        comp.Stage = stage;
+        const std::uint64_t hash = HashBotanicalGrowthMesh(comp);
+        EXPECT_NE(hash, 0u);
+        EXPECT_EQ(hash, HashBotanicalGrowthMesh(comp));
+        EXPECT_NE(hash, prevHash);
+        prevHash = hash;
+
+        const BotanicalGrowthMeshOutput out = BuildBotanicalGrowthMesh(comp);
+        ASSERT_NE(out.CpuMesh, nullptr);
+        EXPECT_EQ(out.Hash, hash);
+        EXPECT_GT(out.CpuMesh->Vertices.size(), 0u);
+        EXPECT_GT(out.CpuMesh->Indices.size(), 0u);
+        EXPECT_EQ(out.CpuMesh->Indices.size() % 3u, 0u);
+        EXPECT_TRUE(out.IsTreeOrFoliage);
+        EXPECT_GT(out.LocalBounds.halfExtents.Length(), 0.0f);
+
+        const std::uint32_t vertCount = static_cast<std::uint32_t>(out.CpuMesh->Vertices.size());
+        for (std::uint32_t idx : out.CpuMesh->Indices)
+            EXPECT_LT(idx, vertCount);
+
+        for (const Vertex& v : out.CpuMesh->Vertices)
+        {
+            EXPECT_TRUE(std::isfinite(v.Position[0]) && std::isfinite(v.Position[1]) && std::isfinite(v.Position[2]));
+            EXPECT_TRUE(std::isfinite(v.Normal[0]) && std::isfinite(v.Normal[1]) && std::isfinite(v.Normal[2]));
+            const float nLen = std::sqrt(v.Normal[0] * v.Normal[0] +
+                                         v.Normal[1] * v.Normal[1] +
+                                         v.Normal[2] * v.Normal[2]);
+            EXPECT_NEAR(nLen, 1.0f, 1e-3f);
+            EXPECT_TRUE(std::isfinite(v.TexCoords[0]) && std::isfinite(v.TexCoords[1]));
+        }
+    }
+}
+
+TEST(BotanicalGrowthTests, ExtractionSystemCachesAndResolvesExternalMeshHeadlessly)
+{
+    auto& service = Engine::Renderer::ProceduralMeshInstanceService::Get();
+    service.ReleaseProvider(kProceduralProviderId, nullptr);
+
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    Components::BotanicalGrowth comp{};
+    comp.Stage = BotanicalStage::BranchCollar;
+    world.AddComponentImmediate(entity, comp);
+    world.AddComponentImmediate(entity, Components::WorldTransform{});
+
+    BotanicalGrowthExtractionSystem system(nullptr);
+    EXPECT_TRUE(system.RequiresExclusiveUpdate());
+    system.Update(world, 0.016f);
+
+    Engine::Renderer::ExternalProceduralMeshInfo info{};
+    ASSERT_TRUE(service.ResolveExternalMesh(kProceduralProviderId, world, entity, info));
+    ASSERT_NE(info.CpuMesh, nullptr);
+    EXPECT_GT(info.CpuMesh->Vertices.size(), 0u);
+    EXPECT_EQ(info.GeometryRevision, HashBotanicalGrowthMesh(comp));
+    EXPECT_TRUE(info.IsTreeOrFoliage);
+    EXPECT_FALSE(info.MeshGuid.IsNull());
+
+    const std::shared_ptr<const Mesh> cachedMesh = info.CpuMesh;
+
+    // Second update with identical parameters reuses cached CPU mesh pointer.
+    system.Update(world, 0.016f);
+    Engine::Renderer::ExternalProceduralMeshInfo infoSecond{};
+    ASSERT_TRUE(service.ResolveExternalMesh(kProceduralProviderId, world, entity, infoSecond));
+    EXPECT_EQ(infoSecond.CpuMesh.get(), cachedMesh.get());
+    EXPECT_EQ(infoSecond.GeometryRevision, info.GeometryRevision);
+
+    // Changing stage triggers a rebuild and updates the revision.
+    comp.Stage = BotanicalStage::BarkSculpt;
+    world.AddComponentImmediate(entity, comp);
+    system.Update(world, 0.016f);
+    Engine::Renderer::ExternalProceduralMeshInfo infoUpdated{};
+    ASSERT_TRUE(service.ResolveExternalMesh(kProceduralProviderId, world, entity, infoUpdated));
+    EXPECT_EQ(infoUpdated.GeometryRevision, HashBotanicalGrowthMesh(comp));
+    EXPECT_NE(infoUpdated.GeometryRevision, info.GeometryRevision);
+    EXPECT_NE(infoUpdated.CpuMesh.get(), cachedMesh.get());
+
+    // Destroying the entity releases its cached entry on the next update.
+    world.DestroyEntityImmediate(entity);
+    system.Update(world, 0.016f);
+    Engine::Renderer::ExternalProceduralMeshInfo infoAfterDestroy{};
+    EXPECT_FALSE(service.ResolveExternalMesh(kProceduralProviderId, world, entity, infoAfterDestroy));
+
+    service.ReleaseProvider(kProceduralProviderId, nullptr);
 }
 
 } // namespace

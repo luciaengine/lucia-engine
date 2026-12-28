@@ -41,6 +41,7 @@ public:
 
     static void OpenPreset(CityPlan plan);
     void GenerateInScene();
+    void SpawnComponentInScene();
     void ClearGenerated();
 
 private:

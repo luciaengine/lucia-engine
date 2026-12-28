@@ -4,9 +4,11 @@
 #include "AssetCore/AssetTypes.h"
 #include "Assets/AssetManager.h"
 #include "Components/HierarchyQueries.h"
+#include "Components/Name.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "Editor/Registries/EditorSceneCommands.h"
+#include "ProcgenCityComponent.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Mathematics/BezierCurve.h"
@@ -705,6 +707,9 @@ void ProcgenCitiesPanel::OnLayoutBound()
         FindById<ScrollView>("ProcgenCitiesScroll"_sid).Get(),
         FindById<UIElement>("ProcgenCitiesContent"_sid).Get());
 
+    if (auto* spawnBtn = FindById<Button>("ProcgenCitiesSpawnComponentButton"_sid).Get())
+        spawnBtn->SetOnClick([this](UIEvent&) { SpawnComponentInScene(); });
+
     if (auto* generateButton = FindById<Button>("ProcgenCitiesGenerateButton"_sid).Get())
         generateButton->SetOnClick([this](UIEvent&) { GenerateInScene(); });
 
@@ -832,6 +837,29 @@ void ProcgenCitiesPanel::SetStatus(const std::string& message)
 {
     if (auto* statusLabel = FindById<Label>("ProcgenCitiesStatus"_sid).Get())
         statusLabel->SetText(message);
+}
+
+void ProcgenCitiesPanel::SpawnComponentInScene()
+{
+    m_Settings->Sanitize();
+    m_Overrides.Sanitize();
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+    {
+        SetStatus("No active scene world available.");
+        return;
+    }
+
+    ECS::EntityHandle entity = world->CreateEntity();
+    world->AddComponent<Components::Name>(entity, Components::MakeName("Procedural City"));
+    world->AddComponent<Components::Transform>(entity, Components::Transform{});
+    const Components::ProcgenCity comp = MakeCityComponent(
+        *m_Settings, m_Overrides.MaxBuildings);
+    world->AddComponent<Components::ProcgenCity>(entity, comp);
+
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+    Editor::EditorSceneCommands::Get().SelectEntity(entity);
+    SetStatus("Spawned live Procedural City entity into active scene.");
 }
 
 void ProcgenCitiesPanel::GenerateInScene()

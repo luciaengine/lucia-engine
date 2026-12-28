@@ -52,6 +52,7 @@ set(ANIMATION_SOURCES
     Source/Skeleton/SkeletonModifierStack.cpp
     Source/Skeleton/SkeletonProfile.cpp
     Source/TweenService.cpp
+    Source/VatCrowdSystem.cpp
     Source/VertexAnimationTexture.cpp
     Source/VRM1Importer.cpp
     Source/Nodes/AdditiveBlendNode.cpp
@@ -103,6 +104,8 @@ target_link_libraries(Animation
     PUBLIC
         Mathematics
         Types
+        ECS
+        ECSComponents
         AssetCore
         GenerationalVector
         nlohmann_json::nlohmann_json

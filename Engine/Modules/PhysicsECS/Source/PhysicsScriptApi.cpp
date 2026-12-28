@@ -5,6 +5,7 @@
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "PhysicsECS/PhysicsEntityEventCallbacks.h"
 #include "PhysicsECS/PhysicsWorldService.h"
+#include "PhysicsECS/Systems/PhysicsAdvancedSyncSystem.h"
 
 #include "ECS/World.h"
 #include "Logger/Logger.h"
@@ -361,6 +362,13 @@ SubscriptionId SubscribeTriggerExit(ECS::EntityHandle scope, ScriptCallback<Trig
 void UnsubscribeTriggerExit(SubscriptionId subscription)
 {
     PhysicsEntityEventCallbacks::Unsubscribe(subscription);
+}
+
+bool ApplyDestructibleImpulse(ECS::World& world, ECS::EntityHandle entity,
+                              Mathematics::Vector3 worldPoint, Mathematics::Vector3 impulse,
+                              float radius)
+{
+    return PhysicsAdvancedSyncSystem::ApplyDestructibleImpulse(world, entity, worldPoint, impulse, radius);
 }
 
 } // namespace GameEngine::PhysicsECS::Script

@@ -95,6 +95,7 @@ public:
         outLines.push_back("GameFeel.recoilStiffness = " + Scene::FormatFloat(comp->RecoilStiffness));
         outLines.push_back("GameFeel.recoilDamping = " + Scene::FormatFloat(comp->RecoilDamping));
         outLines.push_back("GameFeel.flashDurationMs = " + Scene::FormatFloat(comp->FlashDurationMs));
+        outLines.push_back(std::string("GameFeel.enabled = ") + (comp->Enabled ? "true" : "false"));
     }
 
     bool ApplyProperty(ECS::World& world, ECS::EntityHandle entity,
@@ -155,6 +156,19 @@ public:
             ok = ParseFloatValue(value, comp.RecoilDamping, 0.5f, 120.0f, outError);
         else if (key == "flashdurationms")
             ok = ParseFloatValue(value, comp.FlashDurationMs, 0.0f, 500.0f, outError);
+        else if (key == "enabled")
+        {
+            Scene::SceneValue v;
+            ok = Scene::ParseValue(value, v, outError);
+            if (ok && v.Kind == Scene::SceneValueKind::Bool)
+                comp.Enabled = v.BoolValue;
+            else if (ok)
+            {
+                ok = false;
+                if (outError)
+                    *outError = "Expected true or false";
+            }
+        }
         else
             return Scene::ReportUnknownField(ctx, GetComponentName(), property, outError);
 

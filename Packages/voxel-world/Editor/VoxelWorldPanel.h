@@ -62,6 +62,7 @@ public:
 
 private:
     struct SettingsSnapshotState;
+    struct SpawnVoxelVolumeCommand;
     struct GenerateVoxelCommand;
     struct ClearVoxelCommand;
 
@@ -74,6 +75,7 @@ private:
     void CastTestRays();
     void RefreshMetricsUi();
     void SetStatus(const std::string& message);
+    void SpawnVoxelVolumeInScene();
     void GenerateInScene();
     void ExportSparseVolume();
     void ClearGenerated();

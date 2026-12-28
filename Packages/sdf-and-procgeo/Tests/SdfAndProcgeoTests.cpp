@@ -3,14 +3,20 @@
 #include "RoadJunction.h"
 #include "RockFormation.h"
 #include "SdfAndProcgeoComponent.h"
+#include "SdfAndProcgeoExtractionSystem.h"
+#include "SdfAndProcgeoMeshBuilder.h"
 #include "SdfAndProcgeoSceneSchema.h"
 #include "SdfScene.h"
 
+#include "Assets/ModelAsset.h"
+#include "Components/Transform.h"
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/Component/ComponentRegistry.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
+#include "Engine/Rendering/ProceduralMeshInstanceService.h"
 #include "Scene/SceneSchemaRegistry.h"
 
 #include <gtest/gtest.h>
@@ -455,6 +461,124 @@ TEST(SdfProceduralGeometryComponentTest, RegistrationFactoryAndSceneSchemaRoundT
     EXPECT_FLOAT_EQ(roundTripped->Branch.TrunkLength, edited.Branch.TrunkLength);
     EXPECT_EQ(roundTripped->Organism.Archetype, edited.Organism.Archetype);
     EXPECT_FLOAT_EQ(roundTripped->Organism.GlobalScale, edited.Organism.GlobalScale);
+}
+
+TEST(SdfAndProcgeoMeshBuilderTest, AllModesProduceValidUnitNormalMeshes)
+{
+    const SdfAndProcgeoMode modes[5] = {
+        SdfAndProcgeoMode::SdfScene,
+        SdfAndProcgeoMode::RockFormation,
+        SdfAndProcgeoMode::RoadJunction,
+        SdfAndProcgeoMode::BranchingSdf,
+        SdfAndProcgeoMode::OrganismGrowth,
+    };
+
+    for (const SdfAndProcgeoMode mode : modes)
+    {
+        Components::SdfProceduralGeometry comp{};
+        comp.Mode = mode;
+        const SdfAndProcgeoMeshOutput output = BuildSdfAndProcgeoMeshOutput(comp);
+        const std::shared_ptr<Mesh>& mesh = output.CpuMesh;
+
+        ASSERT_NE(mesh, nullptr) << SdfAndProcgeoModeLabel(mode);
+        EXPECT_NE(output.Revision, 0u) << SdfAndProcgeoModeLabel(mode);
+        EXPECT_EQ(output.Revision, HashSdfAndProcgeoMesh(comp)) << SdfAndProcgeoModeLabel(mode);
+        EXPECT_GE(output.Roughness, 0.0f) << SdfAndProcgeoModeLabel(mode);
+        EXPECT_LE(output.Roughness, 1.0f) << SdfAndProcgeoModeLabel(mode);
+        EXPECT_GE(output.Metallic, 0.0f) << SdfAndProcgeoModeLabel(mode);
+        EXPECT_LE(output.Metallic, 1.0f) << SdfAndProcgeoModeLabel(mode);
+        EXPECT_FLOAT_EQ(output.BaseColor.w, 1.0f) << SdfAndProcgeoModeLabel(mode);
+
+        EXPECT_FALSE(mesh->Vertices.empty()) << SdfAndProcgeoModeLabel(mode);
+        EXPECT_FALSE(mesh->Indices.empty()) << SdfAndProcgeoModeLabel(mode);
+        EXPECT_EQ(mesh->Indices.size() % 3u, 0u) << SdfAndProcgeoModeLabel(mode);
+
+        for (const uint32_t idx : mesh->Indices)
+            EXPECT_LT(idx, mesh->Vertices.size()) << SdfAndProcgeoModeLabel(mode);
+
+        for (const Vertex& v : mesh->Vertices)
+        {
+            EXPECT_TRUE(std::isfinite(v.Position[0]) &&
+                        std::isfinite(v.Position[1]) &&
+                        std::isfinite(v.Position[2])) << SdfAndProcgeoModeLabel(mode);
+            EXPECT_TRUE(std::isfinite(v.Normal[0]) &&
+                        std::isfinite(v.Normal[1]) &&
+                        std::isfinite(v.Normal[2])) << SdfAndProcgeoModeLabel(mode);
+            const float nLen = std::sqrt(v.Normal[0] * v.Normal[0] +
+                                         v.Normal[1] * v.Normal[1] +
+                                         v.Normal[2] * v.Normal[2]);
+            EXPECT_NEAR(nLen, 1.0f, 1.0e-3f) << SdfAndProcgeoModeLabel(mode);
+        }
+
+        if (mode == SdfAndProcgeoMode::SdfScene || mode == SdfAndProcgeoMode::RockFormation)
+        {
+            double volume6 = 0.0;
+            for (std::size_t t = 0; t + 2u < mesh->Indices.size(); t += 3u)
+            {
+                const float* a = mesh->Vertices[mesh->Indices[t]].Position;
+                const float* b = mesh->Vertices[mesh->Indices[t + 1u]].Position;
+                const float* c = mesh->Vertices[mesh->Indices[t + 2u]].Position;
+                const double cx = static_cast<double>(b[1]) * c[2] - static_cast<double>(b[2]) * c[1];
+                const double cy = static_cast<double>(b[2]) * c[0] - static_cast<double>(b[0]) * c[2];
+                const double cz = static_cast<double>(b[0]) * c[1] - static_cast<double>(b[1]) * c[0];
+                volume6 += a[0] * cx + a[1] * cy + a[2] * cz;
+            }
+            EXPECT_GT(volume6, 0.0) << SdfAndProcgeoModeLabel(mode);
+        }
+    }
+}
+
+TEST(SdfAndProcgeoExtractionSystemTest, HeadlessExtractionCachesAndUpdatesRevision)
+{
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+
+    Components::WorldTransform wt{};
+    world.AddComponentImmediate(entity, wt);
+
+    Components::SdfProceduralGeometry comp{};
+    comp.Mode = SdfAndProcgeoMode::RockFormation;
+    comp.Rock.GridResolution = 16u;
+    world.AddComponentImmediate(entity, comp);
+
+    auto& service = Engine::Renderer::ProceduralMeshInstanceService::Get();
+    SdfAndProcgeoExtractionSystem system(nullptr);
+    system.Update(world, 0.016f);
+
+    Engine::Renderer::ExternalProceduralMeshInfo firstInfo{};
+    ASSERT_TRUE(service.ResolveExternalMesh(kSdfAndProcgeoProviderId, world, entity, firstInfo));
+    ASSERT_NE(firstInfo.CpuMesh, nullptr);
+    EXPECT_EQ(firstInfo.GeometryRevision, HashSdfAndProcgeoMesh(comp));
+    EXPECT_FALSE(firstInfo.CpuMesh->Vertices.empty());
+    EXPECT_FALSE(firstInfo.CpuMesh->Indices.empty());
+
+    // Idle frame should reuse the exact same cached CPU mesh pointer and revision.
+    system.Update(world, 0.016f);
+    Engine::Renderer::ExternalProceduralMeshInfo secondInfo{};
+    ASSERT_TRUE(service.ResolveExternalMesh(kSdfAndProcgeoProviderId, world, entity, secondInfo));
+    EXPECT_EQ(secondInfo.CpuMesh.get(), firstInfo.CpuMesh.get());
+    EXPECT_EQ(secondInfo.GeometryRevision, firstInfo.GeometryRevision);
+
+    // Editing component parameters should rebuild and advance the revision.
+    comp.Mode = SdfAndProcgeoMode::OrganismGrowth;
+    comp.Organism.Archetype = OrganismArchetype::Quadruped;
+    world.AddComponentImmediate(entity, comp);
+    system.Update(world, 0.016f);
+
+    Engine::Renderer::ExternalProceduralMeshInfo updatedInfo{};
+    ASSERT_TRUE(service.ResolveExternalMesh(kSdfAndProcgeoProviderId, world, entity, updatedInfo));
+    ASSERT_NE(updatedInfo.CpuMesh, nullptr);
+    EXPECT_EQ(updatedInfo.GeometryRevision, HashSdfAndProcgeoMesh(comp));
+    EXPECT_NE(updatedInfo.GeometryRevision, firstInfo.GeometryRevision);
+    EXPECT_NE(updatedInfo.CpuMesh.get(), firstInfo.CpuMesh.get());
+
+    // Removing the component should release the cached entry on the next update.
+    world.RemoveComponentImmediate<Components::SdfProceduralGeometry>(entity);
+    system.Update(world, 0.016f);
+    Engine::Renderer::ExternalProceduralMeshInfo removedInfo{};
+    EXPECT_FALSE(service.ResolveExternalMesh(kSdfAndProcgeoProviderId, world, entity, removedInfo));
+
+    service.ReleaseProvider(kSdfAndProcgeoProviderId, nullptr);
 }
 
 } // namespace

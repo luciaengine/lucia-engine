@@ -558,6 +558,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/VariableRateShadingFeature.cpp
 	Source/Engine/Rendering/SubsurfaceScatteringFeature.cpp
 	Source/Engine/Rendering/ExternalProceduralProviders.cpp
+	Source/Engine/Rendering/ProceduralMeshInstanceService.cpp
 	Source/Engine/Rendering/SurfaceBlend.cpp
 	Source/Engine/Rendering/SurfaceBlendBridgeGeometry.cpp
 	Source/Engine/Rendering/SurfaceBlendFeature.cpp
@@ -1186,6 +1187,7 @@ target_sources(Engine PRIVATE
     Source/Engine/Hosting/RuntimeHost.cpp)
 target_sources(Engine PRIVATE
     Source/Engine/Loading/PortalPreloader.cpp
+    Source/Engine/Loading/PortalPreloaderSystem.cpp
     Source/Engine/Loading/SceneLoader.cpp
     Source/Engine/Loading/SceneLoaderScriptApi.cpp
     Source/Engine/Loading/SceneLoadOperation.cpp)
@@ -1237,6 +1239,7 @@ target_sources(Engine PRIVATE
     Source/Engine/Rendering/Camera.cpp
     Source/Engine/Rendering/CameraAspectRatio.cpp
     Source/Engine/Camera/VirtualCameraRig.cpp
+    Source/Engine/Camera/VirtualCameraSystem.cpp
     Source/Engine/Camera/ThirdPersonCamera.cpp
     Source/Engine/Camera/FollowCamera2D.cpp
     Source/Engine/Camera/CameraShake.cpp
@@ -2390,6 +2393,17 @@ if(GTest_FOUND OR TARGET GTest::gtest)
     ge_set_output_tests(PortalPreloaderTests)
     ge_stage_runtime_dependencies(PortalPreloaderTests)
     add_test(NAME PortalPreloaderTests COMMAND $<TARGET_FILE:PortalPreloaderTests>)
+
+    add_executable(ProceduralMeshInstanceServiceTests Tests/ProceduralMeshInstanceServiceTests.cpp)
+    target_link_libraries(ProceduralMeshInstanceServiceTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+    set_target_properties(ProceduralMeshInstanceServiceTests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        FOLDER "Engine/Tests"
+    )
+    ge_set_output_tests(ProceduralMeshInstanceServiceTests)
+    ge_stage_runtime_dependencies(ProceduralMeshInstanceServiceTests)
+    add_test(NAME ProceduralMeshInstanceServiceTests COMMAND $<TARGET_FILE:ProceduralMeshInstanceServiceTests>)
 
     # Engine tests: HLOD offline pipeline (clustering, benefit heuristic, .gehlod).
     add_executable(EngineHlodBakeTests

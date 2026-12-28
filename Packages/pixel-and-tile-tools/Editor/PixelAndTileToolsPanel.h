@@ -72,6 +72,7 @@ private:
     void SetStatus(const std::string& message);
     void SpawnTilemap();
     void ExportAndSpawnSprite();
+    void ExportSpritePngToAssets();
     void ClearGenerated();
     void SeedSampleCanvas();
     void BeginEdit(const std::string& label);

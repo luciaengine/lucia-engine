@@ -7,7 +7,9 @@ add_library(VolumetricFog OBJECT
     Include/Engine/Rendering/VolumetricFogSettings.h
     Include/Engine/Rendering/Pipeline/Nodes/VolumetricFogNode.h
     Include/VolumetricFog/EpipolarLightShafts.h
+    Include/VolumetricFog/EpipolarLightShaftsRuntime.h
     Source/EpipolarLightShafts.cpp
+    Source/EpipolarLightShaftsRuntime.cpp
     Source/VolumetricFogRenderer.cpp
     Source/Pipeline/Nodes/VolumetricFogNode.cpp
 )
@@ -71,6 +73,7 @@ if(BUILD_TESTING)
     add_executable(EpipolarLightShaftsTests
         Tests/EpipolarLightShaftsTests.cpp
         Source/EpipolarLightShafts.cpp
+        Source/EpipolarLightShaftsRuntime.cpp
     )
     target_include_directories(EpipolarLightShaftsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
     target_link_libraries(EpipolarLightShaftsTests PRIVATE Mathematics GTest::gtest_main)

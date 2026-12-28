@@ -1,8 +1,14 @@
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/Component/ComponentRegistry.h"
+#include "ECS/World.h"
+#include "ECS/World.h"
+#include "ECS/ECSTemplates.h"
+#include "InventoryRuntimeSystem.h"
 #include "InventorySystemComponent.h"
 #include "InventorySystemSceneSchema.h"
 #include "PluginAPI/EnginePlugin.h"
+#include "Types/FlatMap.h"
+#include "Types/ScopedSubscription.h"
 
 #include <type_traits>
 
@@ -38,6 +44,29 @@ public:
     {
         RegisterInventorySystemSceneSchemas();
     }
+
+    void RegisterWorldHooks(ECS::World& world) override
+    {
+        const std::uint64_t worldId = world.GetWorldId();
+        InventoryRuntimeSystem::SetActiveHookWorldId(worldId);
+        m_AddHooks.InsertOrAssign(
+            worldId,
+            world.SubscribeOnAdd<Components::InventorySystem>(&InventoryRuntimeSystem::OnEntityAdded));
+        m_RemoveHooks.InsertOrAssign(
+            worldId,
+            world.SubscribeOnRemove<Components::InventorySystem>(&InventoryRuntimeSystem::OnEntityRemoved));
+    }
+
+    void OnRuntimeShutdown() override
+    {
+        m_AddHooks.Clear();
+        m_RemoveHooks.Clear();
+        InventoryRuntimeSystem::ReleaseAll();
+    }
+
+private:
+    FlatMap<std::uint64_t, ScopedSubscription> m_AddHooks;
+    FlatMap<std::uint64_t, ScopedSubscription> m_RemoveHooks;
 };
 
 InventorySystemEnginePlugin& GetPlugin()

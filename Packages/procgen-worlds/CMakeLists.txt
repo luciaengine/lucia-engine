@@ -20,7 +20,10 @@ if(BUILD_EDITOR)
         EXTRA_INCLUDE_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/Native")
     target_sources(GePkgModule_ProcgenWorldsEditor PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenWorlds.cpp"
-        "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenWorldsSceneBuilder.cpp")
+        "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenWorldsSceneBuilder.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenWorldSceneSchema.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenWorldMeshBuilder.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Native/ProcgenWorldExtractionSystem.cpp")
 endif()
 
 if(BUILD_TESTING)
@@ -28,7 +31,10 @@ if(BUILD_TESTING)
     add_executable(ProcgenWorldsTests
         Tests/ProcgenWorldsTests.cpp
         Native/ProcgenWorlds.cpp
-        Native/ProcgenWorldsSceneBuilder.cpp)
+        Native/ProcgenWorldsSceneBuilder.cpp
+        Native/ProcgenWorldSceneSchema.cpp
+        Native/ProcgenWorldMeshBuilder.cpp
+        Native/ProcgenWorldExtractionSystem.cpp)
     set_target_properties(ProcgenWorldsTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

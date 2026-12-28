@@ -5,6 +5,7 @@ project(AIECS LANGUAGES CXX)
 # The AI in a world: the agent components, the registry, the four AI systems and the engine's tasks.
 add_library(AIECS OBJECT
     Source/AiComponentInstantiations.cpp
+    Source/AiPerceptionAndPlanningSystem.cpp
     Source/Assets/AiJsonFields.cpp
     Source/Assets/AiOptionSetData.cpp
     Source/Assets/AiStateTreeData.cpp
@@ -94,6 +95,7 @@ if(BUILD_TESTING)
         Tests/AiNestedProgramTests.cpp
         Tests/AiOptionSetAssetTests.cpp
         Tests/AiOptionSetReloadTests.cpp
+        Tests/AiPerceptionAndPlanningTests.cpp
         Tests/AiPerceptionPlannerSmartObjectEcsTests.cpp
         Tests/AiRegistryTests.cpp
         Tests/AiSaveTests.cpp

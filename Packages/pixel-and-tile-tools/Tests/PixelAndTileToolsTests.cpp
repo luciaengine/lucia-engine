@@ -1,6 +1,8 @@
 #include "HexAndDiamondTiles.h"
 #include "PixelAndTileSceneBuilder.h"
 #include "PixelArtTools.h"
+#include "PixelToolsExporter.h"
+#include "Image/Decode.h"
 #include "SpriteAutoMesh.h"
 #include "TileAutomapping.h"
 
@@ -15,6 +17,8 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 
 #include <algorithm>
 #include <cmath>
@@ -603,6 +607,60 @@ TEST(PixelAndTileSceneBuilder, SpawnsAutomappedGridAndHexSpiralBoardWithOverride
         EXPECT_EQ(report.TilesSpawned, 19);
         EXPECT_TRUE(std::filesystem::exists(temp.Path() / "hex" / "hex_spiral_board.obj"));
     }
+}
+
+TEST(PixelToolsExporter, ExportsScaledSpritePngAndDecodesBack)
+{
+    TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("ptt_sprite_png_export"));
+    const std::filesystem::path outputPath = temp.Path() / "nested" / "sprites" / "hero_sheet.png";
+
+    PixelCanvas canvas(8, 6, PixelColorMode::Rgba, 2);
+    const Rgba8 frame0Color{240, 80, 40, 255};
+    const Rgba8 frame1Color{40, 180, 220, 255};
+    canvas.SetPixelRgba(2, 1, frame0Color, false);
+    ASSERT_TRUE(canvas.SetActiveFrame(1));
+    canvas.SetPixelRgba(3, 2, frame1Color, false);
+
+    constexpr std::uint32_t kScale = 2u;
+    std::uint32_t outW = 0u;
+    std::uint32_t outH = 0u;
+    std::string error;
+    ASSERT_TRUE(ExportCanvasSpriteSheetToPng(canvas, outputPath, kScale, &outW, &outH, &error)) << error;
+    EXPECT_EQ(outW, 8u * 2u * kScale);
+    EXPECT_EQ(outH, 6u * kScale);
+    ASSERT_TRUE(std::filesystem::exists(outputPath));
+
+    std::ifstream in(outputPath, std::ios::binary);
+    ASSERT_TRUE(in.is_open());
+    const std::vector<std::uint8_t> bytes{
+        std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+    ASSERT_FALSE(bytes.empty());
+
+    const Image::Image8 decoded = Image::Decode8(bytes, outputPath.string(), Image::DecodeChannels::Rgba);
+    ASSERT_TRUE(decoded.Valid);
+    EXPECT_EQ(decoded.Width, outW);
+    EXPECT_EQ(decoded.Height, outH);
+    EXPECT_EQ(decoded.Channels, 4u);
+    ASSERT_EQ(decoded.Pixels.size(), static_cast<std::size_t>(outW) * outH * 4u);
+
+    auto pixelAt = [&](std::uint32_t x, std::uint32_t y) -> Rgba8 {
+        const std::size_t i = (static_cast<std::size_t>(y) * outW + x) * 4u;
+        return Rgba8{decoded.Pixels[i + 0u], decoded.Pixels[i + 1u], decoded.Pixels[i + 2u], decoded.Pixels[i + 3u]};
+    };
+
+    // Frame 0 pixel (2, 1) scaled 2x -> (4..5, 2..3).
+    EXPECT_EQ(pixelAt(4u, 2u), frame0Color);
+    EXPECT_EQ(pixelAt(5u, 3u), frame0Color);
+    // Frame 1 pixel (3, 2) offset by 8*2=16, scaled 2x -> (22..23, 4..5).
+    EXPECT_EQ(pixelAt(22u, 4u), frame1Color);
+    EXPECT_EQ(pixelAt(23u, 5u), frame1Color);
+
+    // Confirm invalid inputs fail cleanly with an error message.
+    EXPECT_FALSE(ExportPixelRgbaToPng(temp.Path() / "bad.png", 4u, 4u, {1u, 2u, 3u}, &error));
+    EXPECT_FALSE(error.empty());
+    error.clear();
+    EXPECT_FALSE(ExportCanvasFrameToPng(canvas, 99u, temp.Path() / "oob.png", 1u, nullptr, nullptr, &error));
+    EXPECT_FALSE(error.empty());
 }
 
 } // namespace

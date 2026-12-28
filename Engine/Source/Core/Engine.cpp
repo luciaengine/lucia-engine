@@ -133,7 +133,15 @@
 #include "Engine/Physics/GranularSimulationSystem.h"
 #include "Engine/Rendering/Systems/GaussianSplatExtractionSystem.h"
 #include "Engine/Rendering/Systems/LensFlareExtractionSystem.h"
+#include "AIECS/AiPerceptionAndPlanningSystem.h"
+#include "Animation/VatCrowdSystem.h"
+#include "Engine/Camera/VirtualCameraSystem.h"
+#include "Engine/Loading/PortalPreloaderSystem.h"
 #include "Engine/World/ProceduralGraphSystem.h"
+#include "HeightFog/InteractiveGroundFogSystem.h"
+#include "PathfindingECS/CrowdSteeringSystem.h"
+#include "Scene/CityMeshStreamingSystem.h"
+#include "TerrainECS/TerrainDynamicSystems.h"
 #include "Engine/World/ProceduralWorldSystems.h"
 #include "Engine/Rendering/2D/Systems/SpriteAnimationSystem.h"
 #include "Engine/Rendering/RenderWorldHooks.h"
@@ -1622,6 +1630,24 @@ void EngineCore::AddModuleSystemsToSchedule(ECS::SystemScheduleBuilder& schedule
         "GranularSimulation", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"}, renderServices);
     schedule.Add<Engine::WorldSystems::UpdateBudgetSystem>(
         "UpdateBudget", ECS::SystemPhase::Early, 5, {"DisabledInHierarchy"});
+    schedule.Add<TerrainECS::GroundDeformationSystem>(
+        "GroundDeformation", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"});
+    schedule.Add<TerrainECS::VegetationTrailSystem>(
+        "VegetationTrail", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"});
+    schedule.Add<HeightFog::InteractiveGroundFogSystem>(
+        "InteractiveGroundFog", ECS::SystemPhase::Extraction, 4, {"TransformHierarchy"});
+    schedule.Add<Animation::VatCrowdSystem>(
+        "VatCrowd", ECS::SystemPhase::Animation, 6, {"DisabledInHierarchy"});
+    schedule.Add<AIECS::AiPerceptionAndPlanningSystem>(
+        "AiPerceptionAndPlanning", ECS::SystemPhase::Early, 6, {"DisabledInHierarchy"});
+    schedule.Add<PathfindingECS::CrowdSteeringSystem>(
+        "CrowdSteering", ECS::SystemPhase::Early, 6, {"DisabledInHierarchy"});
+    schedule.Add<::GameEngine::Camera::VirtualCameraSystem>(
+        "VirtualCamera", ECS::SystemPhase::Camera, 1, {"TransformHierarchy"});
+    schedule.Add<Scene::CityMeshStreamingSystem>(
+        "CityMeshStreaming", ECS::SystemPhase::Late, 3, {});
+    schedule.Add<::GameEngine::Loading::PortalPreloaderSystem>(
+        "PortalPreloader", ECS::SystemPhase::Late, 3, {});
     AIECS::AiRegistry::Get().AddSystemsToSchedule(schedule);
 }
 
