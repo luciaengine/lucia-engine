@@ -247,7 +247,7 @@ void main()
 
     vec2 uv = gl_FragCoord.xy / vec2(textureSize(uSceneColor, 0));
     vec2 depthUv = uv + ViewParams.ge_taaJitter.xy * vec2(0.5, -0.5);
-    float depth = texture(uDepth, depthUv).r;
+    float depth = textureLod(uDepth, depthUv, 0.0).r;
     vec2 ndc = vec2(depthUv.x * 2.0 - 1.0, 1.0 - depthUv.y * 2.0);
     vec4 sceneView = ViewParams.ge_invProj * vec4(ndc, depth, 1.0);
     float sceneDistance = abs(sceneView.z / max(abs(sceneView.w), 1e-7));

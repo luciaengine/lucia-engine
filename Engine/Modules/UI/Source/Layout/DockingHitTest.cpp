@@ -1,5 +1,6 @@
 #include "UI/Layout/DockingHitTest.h"
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 namespace GameEngine
