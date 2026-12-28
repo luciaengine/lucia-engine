@@ -229,9 +229,12 @@ set(ENGINE_SOURCES
     Source/Engine/Weather/SnowGeometry.cpp
     Source/Engine/Weather/SnowTrackField.cpp
     Source/Engine/Weather/SnowPowderSim.cpp
+    Source/Engine/Weather/SurfaceDeformationField.cpp
+    Source/Engine/Weather/SurfaceDeformationAbi.cpp
     Source/Engine/Rendering/SnowFieldFeature.cpp
     Source/Engine/Rendering/Systems/SnowCoverSystem.cpp
     Source/Engine/Rendering/Systems/SnowPhysicsSystem.cpp
+    Source/Engine/Rendering/Systems/SurfaceDeformationSystem.cpp
 	Source/Engine/Rendering/ShaderGraphMaterial.cpp
 	Source/Engine/Rendering/MaterialShaderPackageBuilder.cpp
 	Source/Engine/Rendering/ProjectMaterialPrewarmService.cpp
@@ -4778,6 +4781,7 @@ endif()
 	    add_executable(EngineSceneIOTests
 	        Tests/WeatherWindTests.cpp
             Tests/WeatherManagerTests.cpp
+            Tests/SurfaceDeformationTests.cpp
 	        Tests/SceneIOTests.cpp
 	        Tests/SceneBinarySnapshotTests.cpp
             Tests/WorldStreamerTests.cpp
@@ -4806,7 +4810,10 @@ endif()
 	        Modules/TerrainGrass/Tests/TerrainGrassPresetsTests.cpp)
 	    target_link_libraries(EngineSceneIOTests PRIVATE Engine GTest::gtest GTest::gtest_main)
 	    # PrefabLibraryTests reads the engine's private prefab library header and the shared TestTempDir.h.
-	    target_include_directories(EngineSceneIOTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source" ${CMAKE_SOURCE_DIR}/Tests)
+	    target_include_directories(EngineSceneIOTests PRIVATE
+	        "${CMAKE_CURRENT_SOURCE_DIR}/Source"
+	        "${CMAKE_CURRENT_SOURCE_DIR}/Modules/TerrainECS/Include"
+	        ${CMAKE_SOURCE_DIR}/Tests)
 	    # TerrainGrassClamps.SceneSchemaCarriesNoInlineClampCall reads the scene schema and fails on
 	    # any field bound written inline there instead of in the shared clamp pass.
 	    # SceneIO.CommittedScenesLoadWithNoSkippedFieldAndNoUnknownComponent loads the committed scenes
