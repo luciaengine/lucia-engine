@@ -84,14 +84,17 @@ struct alignas(16) ShallowWaterParamsGPU
     Mathematics::Vector4 SkyZenith{0.16f, 0.29f, 0.48f, 1.0f};
     Mathematics::Vector4 Swells[kShallowWaterSwellCount]{};
     Mathematics::Vector4 Winter{};
+    Mathematics::Vector4 WaveLightParams{0.0f, 0.0f, 0.58f, 0.0f};
+    Mathematics::Vector4 PlanarParams{0.0f, 0.0f, 0.0f, 0.0f};
 };
-static_assert(sizeof(ShallowWaterParamsGPU) == 23u * 16u,
+static_assert(sizeof(ShallowWaterParamsGPU) == 25u * 16u,
               "ShallowWaterParamsGPU must match std140 ShallowWaterParams block");
 
-// Standalone interactive Shallow Water render feature (adapted from dxu/water-shader-lab):
-// renders displaced heightfield waves, planar mirror reflection, Snell bed refraction,
-// Voronoi caustics, Fresnel, capillary meniscus, sun glints, foam, breaking sheets,
-// and ballistic spray droplets with automatic moving-body interaction.
+// Standalone interactive Shallow Water render feature (adapted from dxu/wobble-fx/realistic-water):
+// renders displaced heightfield waves (CPU or GPU compute solver), planar mirror reflection
+// (including airborne spray and close-range depth fallback), Snell bed refraction, Voronoi plus
+// two-pass refracted wave-light caustics, Fresnel, capillary meniscus, sun glints, foam, breaking
+// sheets, and ballistic spray droplets with automatic moving-body interaction.
 class ShallowWaterRenderFeature final : public Engine::Renderer::IRenderFeature
 {
 public:
@@ -145,7 +148,20 @@ private:
         uint64_t UploadedRevision = 0u;
         std::vector<uint16_t> PendingRgba16f;
         std::string TextureName;
+        std::string StateAName;
+        std::string StateBName;
+        std::string CrestFoamName;
+        std::string ForceName;
+        std::string WaveLightName;
         Rendering::TextureHandle LastPhysicalHandle{};
+        Rendering::TextureHandle LastStateAPhysical{};
+        Rendering::TextureHandle LastStateBPhysical{};
+        Rendering::TextureHandle LastCrestFoamPhysical{};
+        Rendering::TextureHandle LastForcePhysical{};
+        uint32_t GpuReadSlot = 0u;
+        uint64_t GpuUploadedCrestRevision = 0u;
+        bool GpuWaveActiveLastFrame = false;
+        ShallowWaterDirtyRect PrevForceDirty{};
         float Accumulator = 0.0f;
         float IceFraction = 0.0f;
         float AmbientSplashTimer = 0.0f;
@@ -165,6 +181,13 @@ private:
                                   Rendering::RenderGraph::RGTexture& outFallback);
     bool DeclareWaveFieldUploadLocked(Rendering::RenderGraph::RGFrame& frame, Rendering::IDevice& device,
                                       BodyState& state, Rendering::RenderGraph::RGTexture& outWaveField);
+    bool DeclareGpuWaveSolveLocked(Rendering::RenderGraph::RGFrame& frame, Rendering::IDevice& device,
+                                   BodyState& state, Rendering::RenderGraph::RGTexture& outWaveField);
+    bool DeclareWaveLightPassesLocked(Rendering::RenderGraph::RGFrame& frame, Rendering::IDevice& device,
+                                      BodyState& state, const ShallowWaterWaveLightSetup& setup,
+                                      Rendering::RenderGraph::RGTexture waveFieldRG,
+                                      Rendering::RenderGraph::RGTexture& outWaveLight);
+    void DeclareMirroredSprayForView(Engine::Renderer::Pipeline::ViewDeclare& d);
 
     Engine::Renderer::RenderServices* m_Services = nullptr;
     mutable std::mutex m_Mutex;
@@ -175,6 +198,7 @@ private:
     OceanPlanarReflection m_PlanarReflection{"ShallowWater"};
     Engine::Renderer::SceneColorGrab m_SceneGrab{"ShallowWaterSceneGrab"};
     Engine::Renderer::SceneColorGrab m_SprayGrab{"ShallowWaterSprayGrab"};
+    Engine::Renderer::SceneColorGrab m_MirrorSprayGrab{"ShallowWaterMirrorSprayGrab"};
 
     Rendering::TextureHandle m_LastFallbackHandle{};
     bool m_FallbackUploaded = false;
@@ -186,8 +210,17 @@ private:
     Rendering::DescriptorSetDesc m_SheetSet0Desc{};
     Rendering::GraphicsPipelineId m_DropletPipelineId{};
     Rendering::DescriptorSetDesc m_DropletSet0Desc{};
+    Rendering::ComputePipelineId m_WavePropagatePipeId{};
+    Rendering::DescriptorSetLayoutDesc m_WavePropagateLayout{};
+    Rendering::ComputePipelineId m_WavePackPipeId{};
+    Rendering::DescriptorSetLayoutDesc m_WavePackLayout{};
+    Rendering::ComputePipelineId m_WaveLightXPipeId{};
+    Rendering::DescriptorSetLayoutDesc m_WaveLightXLayout{};
+    Rendering::ComputePipelineId m_WaveLightZPipeId{};
+    Rendering::DescriptorSetLayoutDesc m_WaveLightZLayout{};
     bool m_PipelinesAttempted = false;
     bool m_PipelinesReady = false;
+    bool m_ComputePipelinesReady = false;
 };
 
 } // namespace GameEngine::Ocean

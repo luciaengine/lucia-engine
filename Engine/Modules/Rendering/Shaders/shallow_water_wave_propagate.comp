@@ -1,0 +1,60 @@
+#version 450
+
+// Provenance: Adapted from dxu/wobble-fx/realistic-water (docs/wave-grid.mjs,
+// commit d5b1d662859a0cbd421bcb8e885ae4158655eb4d) under the MIT License
+// (Copyright (c) 2026 dxu).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSourceState; // r=now, g=last, b=retention
+layout(set = 0, binding = 1) uniform sampler2D uForceInput;  // r=kick, g=dropDelta
+layout(set = 0, binding = 2, rgba32f) uniform writeonly image2D uDestState;
+
+layout(set = 0, binding = 3, std140) uniform WavePropagateParams
+{
+    uvec4 GridAndFlags; // x = side
+    vec4 SimParams;     // x = coupling k, y = applyForces (>0.5 on substep 0)
+} uWP;
+
+float HeightAt(ivec2 p, float applyForces)
+{
+    float h = texelFetch(uSourceState, p, 0).r;
+    if (applyForces > 0.5)
+        h += texelFetch(uForceInput, p, 0).g;
+    return h;
+}
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    int side = int(uWP.GridAndFlags.x);
+    if (cell.x >= side || cell.y >= side)
+        return;
+
+    vec4 pair = texelFetch(uSourceState, cell, 0);
+    if (cell.x == 0 || cell.y == 0 || cell.x == side - 1 || cell.y == side - 1)
+    {
+        imageStore(uDestState, cell, vec4(0.0, 0.0, pair.b, 0.0));
+        return;
+    }
+
+    float applyForces = uWP.SimParams.y;
+    if (applyForces > 0.5)
+    {
+        vec4 f = texelFetch(uForceInput, cell, 0);
+        pair.x += f.g;
+        pair.y += f.g + f.r;
+    }
+
+    float sides = HeightAt(cell + ivec2(-1, 0), applyForces)
+                + HeightAt(cell + ivec2(1, 0), applyForces)
+                + HeightAt(cell + ivec2(0, -1), applyForces)
+                + HeightAt(cell + ivec2(0, 1), applyForces);
+    float diagonal = HeightAt(cell + ivec2(-1, -1), applyForces)
+                   + HeightAt(cell + ivec2(1, -1), applyForces)
+                   + HeightAt(cell + ivec2(-1, 1), applyForces)
+                   + HeightAt(cell + ivec2(1, 1), applyForces);
+    float laplace = (4.0 * sides + diagonal - 20.0 * pair.x) / 6.0;
+    float nextH = pair.x + pair.b * ((pair.x - pair.y) + uWP.SimParams.x * laplace);
+    imageStore(uDestState, cell, vec4(nextH, pair.x, pair.b, 0.0));
+}

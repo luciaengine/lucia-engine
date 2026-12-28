@@ -9,8 +9,10 @@
 #include "Mathematics/Vector3.h"
 #include "Mathematics/Vector4.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace JobSystem { class WorkStealingThreadPool; }
@@ -65,6 +67,64 @@ struct ShallowWaterImpact
     ShallowWaterBowData Bow{};
 };
 
+struct ShallowWaterDirtyRect
+{
+    uint32_t MinX = 0u;
+    uint32_t MinZ = 0u;
+    uint32_t MaxX = 0u;
+    uint32_t MaxZ = 0u;
+
+    bool Empty() const { return MinX >= MaxX || MinZ >= MaxZ; }
+
+    void Reset()
+    {
+        MinX = 0u;
+        MinZ = 0u;
+        MaxX = 0u;
+        MaxZ = 0u;
+    }
+
+    void Include(uint32_t x0, uint32_t z0, uint32_t x1, uint32_t z1)
+    {
+        if (x0 >= x1 || z0 >= z1)
+            return;
+        if (Empty())
+        {
+            MinX = x0;
+            MinZ = z0;
+            MaxX = x1;
+            MaxZ = z1;
+            return;
+        }
+        MinX = std::min(MinX, x0);
+        MinZ = std::min(MinZ, z0);
+        MaxX = std::max(MaxX, x1);
+        MaxZ = std::max(MaxZ, z1);
+    }
+};
+
+struct ShallowWaterGpuTickInput
+{
+    ShallowWaterDirtyRect Dirty{};
+    std::vector<float> Kicks;
+    std::vector<float> DropDeltas;
+};
+
+struct ShallowWaterWaveLightSetup
+{
+    Mathematics::Vector3 SunRayLocal{0.0f, -1.0f, 0.0f};
+    Mathematics::Vector2 SlantLocal{0.0f, 0.0f};
+    float Depth = 0.58f;
+};
+
+ShallowWaterWaveLightSetup ComputeShallowWaterWaveLightSetup(const Mathematics::Vector3& sunDirToLightWS,
+                                                             float cosYaw, float sinYaw,
+                                                             float referenceDepth);
+void EvaluateWaveLightReferenceCPU(uint32_t side, float spacingX, float spacingZ,
+                                   std::span<const float> rgbaField,
+                                   const ShallowWaterWaveLightSetup& setup,
+                                   std::vector<float>& outLight);
+
 // Nine-point isotropic Laplacian shallow-water heightfield solver with breaking
 // splash crests, Worthington return jets, rebound impulse pairs, and foam aeration.
 class ShallowWaterSimulation
@@ -111,6 +171,14 @@ public:
     bool IsImpactExpired(uint64_t id) const;
     float PeakEnergy() const { return m_PeakEnergy; }
     float PeakFoam() const { return m_PeakFoam; }
+    float CouplingK() const { return m_K; }
+    const std::vector<float>& NowHeights() const { return m_Now; }
+    const std::vector<float>& LastHeights() const { return m_Last; }
+    const std::vector<float>& Retention() const { return m_Retention; }
+    const std::vector<float>& CrestHeights() const { return m_Crest; }
+    const std::vector<float>& FoamField() const { return m_Foam; }
+    std::vector<ShallowWaterGpuTickInput> ConsumePendingGpuTicks();
+    bool ConsumeGpuStateReset();
     const std::vector<ShallowWaterImpact>& ActiveImpacts() const { return m_Impacts; }
 
     static float LimitedHeight(float h);
@@ -142,6 +210,11 @@ private:
     std::vector<float> m_Crest;
     std::vector<float> m_Foam;
     std::vector<float> m_Retention;
+    std::vector<float> m_TickKicks;
+    std::vector<float> m_TickDropDeltas;
+    ShallowWaterDirtyRect m_TickDirty{};
+    std::vector<ShallowWaterGpuTickInput> m_PendingGpuTicks;
+    bool m_GpuStateResetNeeded = true;
     std::vector<ShallowWaterImpact> m_Impacts;
 };
 

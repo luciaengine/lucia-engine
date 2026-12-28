@@ -4,10 +4,11 @@
 import * as T from 'three';
 import { Surface, swells } from '../upstream/waves.js';
 import { waveGrid } from '../upstream/wave-grid.mjs';
+import { waveLight } from '../upstream/wave-light.mjs';
 import { createSpray } from '../upstream/spray.mjs';
 import { createShallowWaterBodyTracker } from './tracker.mjs';
 
-export { Surface, swells, waveGrid, createSpray, createShallowWaterBodyTracker };
+export { Surface, swells, waveGrid, waveLight, createSpray, createShallowWaterBodyTracker };
 
 const waterVertex = `
 #ifdef GPU_WAVES
@@ -55,8 +56,9 @@ varying vec2 vUv;
 varying float entrained;
 uniform vec2 pixel;
 uniform sampler2D pondView, dep, reflected, reflectedDepth;
-uniform vec3 eye, center;
+uniform vec3 eye, center, pondCenter;
 uniform float bodyActive, bodyRadius;
+uniform vec2 scaleXZ;
 uniform vec3 openingBlue;
 uniform vec3 absorptionCoeff, hazeDark, hazeLight;
 uniform vec3 sunDir, sunColor, skyHorizon, skyZenith;
@@ -65,6 +67,11 @@ uniform float bedLayer, depthLayer, reflectionLayer, fresnelLayer, waveLayer, re
               causticLayer, microLayer, glintLayer, foamLayer;
 uniform float clock;
 uniform mat4 invertVP, mirrorVP, viewProj;
+#ifdef GPU_WAVES
+uniform sampler2D waveLight;
+uniform float waveLightSpan, waveLightDepth;
+uniform vec2 sunSlant;
+#endif
 
 vec2 hash(vec2 p){
   vec3 q = fract(p.xyx * vec3(0.1031, 0.11369, 0.13787));
@@ -162,8 +169,14 @@ void main(){
   float shore = smoothstep(0.0, 0.42, lengthInWater);
   bed *= mix(vec3(1.0), vec3(1.14, 1.33, 1.32), depthLayer);
   if (causticLayer > 0.0) {
-    float focused = caustic(q * 2.86 + vec2(0.052, -0.067) * t) * (0.32 + 0.9 * noise(q * 2.0 + 0.19 * t));
-    bed += (bed + vec3(0.15, 0.26, 0.23)) * vec3(0.88, 1.78, 1.56) * focused * (0.32 + 0.68 * shade) * shore * causticLayer;
+    float light = 1.0 + caustic(q * 2.86 + vec2(0.052, -0.067) * t) * (0.32 + 0.9 * noise(q * 2.0 + 0.19 * t));
+    #ifdef GPU_WAVES
+    vec2 entryLocal = (bottom.xz - pondCenter.xz) / max(scaleXZ, vec2(1.0e-3)) + sunSlant * (bottom.y - pondCenter.y);
+    light *= mix(1.0, texture2D(waveLight, clamp(entryLocal / waveLightSpan + 0.5, vec2(0.001), vec2(0.999))).r,
+                 waveLayer * clamp(-(bottom.y - pondCenter.y) / max(waveLightDepth, 0.05), 0.0, 1.0));
+    #endif
+    bed *= 1.0 - 0.8 * max(0.0, 1.0 - light) * causticLayer;
+    bed += (bed + vec3(0.15, 0.26, 0.23)) * vec3(0.88, 1.78, 1.56) * max(0.0, light - 1.0) * (0.32 + 0.68 * shade) * shore * causticLayer;
   }
   vec3 absorption = exp(-lengthInWater * absorptionCoeff);
   vec3 haze = mix(hazeDark, hazeLight, 0.45 + 0.46 * noise(0.68 * q));
@@ -245,6 +258,7 @@ export function createLuciaShallowWater({
   interactionHeightBand = 1.25,
   bodyRadius = 0.245,
   ambientSplashInterval = 0,
+  causticReferenceDepth = 0.58,
   interactivePointer = true,
   solver = 'auto',
 } = {}) {
@@ -259,6 +273,13 @@ export function createLuciaShallowWater({
     return shape === 'rectangle' ? -0.5 : (nx * nx + nz * nz <= 1.0 ? -0.5 : 0.25);
   };
   const water = new Surface(ground, gpu ? (w, k) => waveGrid(renderer, w, k, solver === 'gpu') : null);
+  const focus = gpu
+    ? waveLight(renderer, water.field, {
+        cellSize: water.stepSize,
+        toSun: new T.Vector3(...sunDir).normalize(),
+        depth: Math.max(0.05, causticReferenceDepth),
+      })
+    : null;
 
   const layers = {
     bed: { value: initialLayers.transparency ?? 1 },
@@ -283,6 +304,7 @@ export function createLuciaShallowWater({
   sprayContainer.position.copy(center);
   sprayContainer.userData.ignoreShallowWater = true;
   sprayContainer.add(spray.group);
+  const mirrorSprayScene = new T.Scene();
 
   const grid = new T.PlaneGeometry(water.span, water.span, water.segments, water.segments);
   grid.rotateX(-Math.PI / 2);
@@ -309,6 +331,7 @@ export function createLuciaShallowWater({
     viewProj: { value: vp },
     eye: { value: new T.Vector3() },
     center: { value: center.clone() },
+    pondCenter: { value: center.clone() },
     bodyActive: { value: 0 },
     bodyRadius: { value: bodyRadius },
     scaleXZ: { value: new T.Vector2((2 * rx) / water.span, (2 * rz) / water.span) },
@@ -334,7 +357,13 @@ export function createLuciaShallowWater({
     glintLayer: layers.glints,
     foamLayer: layers.foam,
   };
-  if (gpu) uniforms.waveField = { value: water.field.texture };
+  if (gpu) {
+    uniforms.waveField = { value: water.field.texture };
+    uniforms.waveLight = { value: focus.texture };
+    uniforms.waveLightSpan = { value: focus.span };
+    uniforms.waveLightDepth = { value: focus.depth };
+    uniforms.sunSlant = { value: focus.slant };
+  }
 
   const material = new T.ShaderMaterial({
     defines: gpu ? { GPU_WAVES: 1 } : {},
@@ -454,7 +483,8 @@ export function createLuciaShallowWater({
     uniforms.clock.value = timeSeconds;
     if (waterDirty) {
       water.pack();
-      if (!gpu) grid.attributes.shape.needsUpdate = true;
+      if (gpu) focus.render();
+      else grid.attributes.shape.needsUpdate = true;
       waterDirty = false;
     }
     const prevTarget = renderer.getRenderTarget();
@@ -467,6 +497,21 @@ export function createLuciaShallowWater({
     updateMirrorCamera(camera);
     renderer.setRenderTarget(mirrorTarget);
     renderer.render(scene, mirrored);
+    if (spray.visible()) {
+      const prevParent = sprayContainer.parent;
+      const prevAutoClear = renderer.autoClear;
+      try {
+        spray.background(baseTarget.texture, true, scene.environment ?? null);
+        sprayContainer.visible = true;
+        mirrorSprayScene.add(sprayContainer);
+        renderer.autoClear = false;
+        renderer.render(mirrorSprayScene, mirrored);
+      } finally {
+        renderer.autoClear = prevAutoClear;
+        if (prevParent) prevParent.add(sprayContainer);
+        sprayContainer.visible = false;
+      }
+    }
     spray.background(baseTarget.texture, false, scene.environment ?? null);
     group.visible = prevGroupVis;
     sprayContainer.visible = prevSprayVis;

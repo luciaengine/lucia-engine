@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/Rendering/MirrorCaptureView.h"
+#include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/ViewRegistry.h" // ViewRegistry::DerivedCullView
 #include "Ocean/OceanFrameStamp.h"
 #include "Rendering/Camera/CameraTypes.h"
@@ -97,6 +98,8 @@ public:
         // pointer.
         std::string Name;
         std::string DepthName;
+        ::GameEngine::Rendering::TextureFormat DepthFormat{};
+        Engine::Renderer::Pipeline::PipelineBufferBindingRG ViewParamsBinding{};
 
         // True when the reflection was produced in render-graph frame `frame` (RGFrame::FrameIndex).
         bool IsReady(uint64 frame) const
@@ -142,6 +145,12 @@ public:
     // when the view's reflection isn't ready this frame.
     ::GameEngine::Rendering::RenderGraph::RGTexture ImportForSampling(
         ::GameEngine::Rendering::RenderGraph::RGFrame& frame, ::GameEngine::Rendering::ViewId viewId) const;
+    ::GameEngine::Rendering::RenderGraph::RGTexture ImportDepthForSampling(
+        ::GameEngine::Rendering::RenderGraph::RGFrame& frame, ::GameEngine::Rendering::ViewId viewId) const;
+    ::GameEngine::Rendering::RenderGraph::RGTexture ImportColorForOverlay(
+        ::GameEngine::Rendering::RenderGraph::RGFrame& frame, ::GameEngine::Rendering::ViewId viewId) const;
+    bool GetMirrorViewParams(::GameEngine::Rendering::ViewId viewId, uint64 frameIndex,
+                             Engine::Renderer::Pipeline::PipelineBufferBindingRG& outViewParams) const;
 
 private:
     friend struct OceanPlanarReflectionTestAccess;

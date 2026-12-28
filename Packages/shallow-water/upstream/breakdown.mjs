@@ -12,7 +12,7 @@ const layers = [
     'M2 12q4 0 6-6t6 0 8 6M2 18q3 1 6-2t6 0 8 2'],
   ['refraction', 'Refraction', 'The moving surface bends your view of the stones below.',
     'M2 10q5-2 10 0t10 0M4 2l8 8 3 12M12 10l2 2m3 3 1 1m3 3 .5.5'],
-  ['caustics', 'Caustics', 'Moving cell edges mimic sunlight focused on the rocks.',
+  ['caustics', 'Caustics', 'Cell edges draw sunlight on the rocks. Splashes add rings.',
     'M2 5l6 6-5 7m5-7 7-3 5-6m-5 6 3 7 4 2m-4-2-6 7m-4-11 4 11m3-14-5-6'],
   ['micro', 'Fine ripples', 'Small changes in surface angle break up the reflections.',
     'M2 6q2-2 5 0t5 0t5 0t5 0M5 12q2-2 5 0t5 0t5 0M2 18q2-2 5 0t5 0t5 0t5 0'],
@@ -23,12 +23,12 @@ const layers = [
   ['spray', 'Spray', 'Sheets of water rise, stretch and break into droplets.',
     'M2 19h5Q7 10 3 9q6 0 9 6 3-6 9-6-4 1-4 10h5M7 5v.7M13 2v1M18 5v.7'],
 ];
-const startingView = ['Shallow water', 'Drag to orbit · Tap to splash · Drag the ball'];
+const startingView = ['Realistic water', 'Drag to orbit · Tap to splash · Drag the ball'];
 const flat = ['Flat color', 'Start with a blue surface and no water effects.'];
 const introSeconds = 1.7;
 const stepSeconds = 2.55;
 const blendSeconds = .24;
-const impacts = {waves:.45, refraction:1.22, foam:1.24, spray:.44};
+const impacts = {waves:.45, refraction:1.22, caustics:.6, foam:1.24, spray:.44};
 
 // A tour changes only the visible contributions. The pond keeps simulating
 // while the user pauses, interrupts or changes the camera.

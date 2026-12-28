@@ -99,10 +99,10 @@ constexpr std::array<std::string_view, 4> kFootprintFields{
 constexpr std::array<std::string_view, 11> kLayerFields{
     "Transparency", "Absorption", "Reflections", "Fresnel", "Waves", "Refraction",
     "Caustics", "FineRipples", "Sunlight", "Foam", "Spray"};
-constexpr std::array<std::string_view, 4> kOpticsFields{
-    "AbsorptionCoefficients", "HazeDark", "HazeLight", "OpeningBlue"};
-constexpr std::array<std::string_view, 5> kWaveReflectionFields{
-    "WaveSpeed", "SwellAmplitude", "FoamDecay", "PlanarReflections", "PlanarReflectionScale"};
+constexpr std::array<std::string_view, 5> kOpticsFields{
+    "AbsorptionCoefficients", "HazeDark", "HazeLight", "OpeningBlue", "CausticReferenceDepth"};
+constexpr std::array<std::string_view, 6> kWaveReflectionFields{
+    "WaveSpeed", "SwellAmplitude", "FoamDecay", "PlanarReflections", "PlanarReflectionScale", "UseGpuWaveSolver"};
 constexpr std::array<std::string_view, 4> kInteractionFields{
     "AutoSplashPhysicsBodies", "InteractionHeightBand", "BodyRadius", "AmbientSplashInterval"};
 
