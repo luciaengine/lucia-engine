@@ -182,7 +182,7 @@ void ImpostorBaker::DeclareFrameStage(RenderGraph::RGFrame& frame, RenderService
     }
 
     AtlasTextures& textures = EnsureTextures(*device, job.Request.Key);
-    if (!textures.Atlas.Color.IsValid() || !textures.Atlas.NormalDepth.IsValid())
+    if (!textures.Atlas.Color.IsValid() || !textures.Atlas.NormalDepth.IsValid() || !textures.Atlas.Surface.IsValid())
     {
         if (job.Request.Key.FilterMips && m_Jobs.size() > 1)
         {
@@ -205,11 +205,14 @@ void ImpostorBaker::DeclareFrameStage(RenderGraph::RGFrame& frame, RenderService
     const RenderGraph::RGTexture normalDepth = frame.ImportExternalTexture(
         "Impostor.NormalDepth", textures.Atlas.NormalDepth, Rendering::ResourceState::ShaderResource,
         Rendering::TextureFormat::R16G16B16A16_FLOAT, textures.MipCount);
+    const RenderGraph::RGTexture surface = frame.ImportExternalTexture(
+        "Impostor.Surface", textures.Atlas.Surface, Rendering::ResourceState::ShaderResource,
+        Rendering::TextureFormat::RGBA8_UNORM, textures.MipCount);
     if (job.NextFrame == frameCount)
     {
         if (textures.Atlas.HighestReadyMip + 1u < textures.MipCount)
         {
-            if (!DeclareMip(frame, services, textures, job.Request.Key, {color, normalDepth}))
+            if (!DeclareMip(frame, services, textures, job.Request.Key, {color, normalDepth, surface}))
                 ++job.MipAttemptsWithoutProgress;
         }
         else if (job.SilhouetteAttempts >= kMaxSilhouetteAttempts ||
@@ -244,7 +247,7 @@ void ImpostorBaker::DeclareFrameStage(RenderGraph::RGFrame& frame, RenderService
         auto* cleared = frame.AllocatePassData<bool>(false);
         pending.ClearSubmitted = cleared;
         frame.AddPass("Impostor.ClearAtlas", Rendering::PassPhase::kEarlySetup,
-                      [color, normalDepth, cleared](RenderGraph::RGPassBuilder& p)
+                      [color, normalDepth, surface, cleared](RenderGraph::RGPassBuilder& p)
                       {
                           RenderGraph::RGAttachmentOps clear{};
                           p.OnSubmitted([cleared] { *cleared = true; });
@@ -252,6 +255,7 @@ void ImpostorBaker::DeclareFrameStage(RenderGraph::RGFrame& frame, RenderService
                           constexpr RenderGraph::RGRange baseMip{0, 1, 0, 1};
                           p.AttachColor(0, color, clear, baseMip);
                           p.AttachColor(1, normalDepth, clear, baseMip);
+                          p.AttachColor(2, surface, clear, baseMip);
                       },
                       [](RenderGraph::RGContext&) {});
     }
@@ -259,7 +263,7 @@ void ImpostorBaker::DeclareFrameStage(RenderGraph::RGFrame& frame, RenderService
     // Warm-up: draw frame 0 until no pipeline the bake needs is still building, then bake from 0.
     if (pending.SettledFrames < kSettleFrames)
     {
-        DeclareAtlasFrame(frame, services, job, color, normalDepth, depth, 0u, slot);
+        DeclareAtlasFrame(frame, services, job, color, normalDepth, surface, depth, 0u, slot);
     }
     else
     {
@@ -271,11 +275,13 @@ void ImpostorBaker::DeclareFrameStage(RenderGraph::RGFrame& frame, RenderService
                 submitted = frame.AllocatePassData<bool>(false);
                 pending.TileSubmitted[drawn] = submitted;
             }
-            DeclareAtlasFrame(frame, services, job, color, normalDepth, depth, pending.NextFrame++, slot, submitted);
+            DeclareAtlasFrame(frame, services, job, color, normalDepth, surface, depth, pending.NextFrame++, slot,
+                              submitted);
         }
     }
     frame.MarkOutput(color, RenderGraph::RGImageLayout::ShaderReadOnly);
     frame.MarkOutput(normalDepth, RenderGraph::RGImageLayout::ShaderReadOnly);
+    frame.MarkOutput(surface, RenderGraph::RGImageLayout::ShaderReadOnly);
 
     m_PendingBake = pending;
 }
@@ -394,7 +400,8 @@ ImpostorBaker::AtlasTextures& ImpostorBaker::EnsureTextures(Rendering::IDevice& 
 {
     AtlasTextures* existing = m_Textures.Find(key);
     if (existing && (!key.FilterMips ||
-        (existing->Atlas.Color.IsValid() && existing->Atlas.NormalDepth.IsValid())))
+        (existing->Atlas.Color.IsValid() && existing->Atlas.NormalDepth.IsValid() &&
+         existing->Atlas.Surface.IsValid())))
         return *existing;
 
     const uint32 side = AtlasSide(key);
@@ -411,7 +418,10 @@ ImpostorBaker::AtlasTextures& ImpostorBaker::EnsureTextures(Rendering::IDevice& 
     if (textures.Atlas.Color.IsValid())
         textures.Atlas.NormalDepth = CreateAtlasTexture(device, side, side, textures.MipCount,
             Rendering::TextureFormat::R16G16B16A16_FLOAT, "Impostor.NormalDepth");
-    if (!textures.Atlas.Color.IsValid() || !textures.Atlas.NormalDepth.IsValid())
+    if (textures.Atlas.NormalDepth.IsValid())
+        textures.Atlas.Surface = CreateAtlasTexture(device, side, side, textures.MipCount,
+            Rendering::TextureFormat::RGBA8_UNORM, "Impostor.Surface");
+    if (!textures.Atlas.Color.IsValid() || !textures.Atlas.NormalDepth.IsValid() || !textures.Atlas.Surface.IsValid())
     {
         DestroyAtlas(device, textures);
         textures.Atlas = {};
@@ -427,6 +437,7 @@ void ImpostorBaker::DestroyAtlas(Rendering::IDevice& device, AtlasTextures& text
                 device.DestroyTextureView(view);
     ReleaseAtlasTexture(device, textures.Atlas.Color);
     ReleaseAtlasTexture(device, textures.Atlas.NormalDepth);
+    ReleaseAtlasTexture(device, textures.Atlas.Surface);
     ReleaseAtlasTexture(device, textures.Atlas.Silhouette);
 }
 
@@ -484,7 +495,7 @@ bool ImpostorBaker::EnsureMipPipeline(Rendering::IDevice& device)
 }
 
 bool ImpostorBaker::DeclareMip(RenderGraph::RGFrame& frame, RenderServices& services, AtlasTextures& textures,
-                              const ImpostorAtlasKey& key, const std::array<RenderGraph::RGTexture, 2>& resources)
+                              const ImpostorAtlasKey& key, const std::array<RenderGraph::RGTexture, 3>& resources)
 {
     using namespace Rendering;
     IDevice* device = services.GetDevice();
@@ -496,7 +507,7 @@ bool ImpostorBaker::DeclareMip(RenderGraph::RGFrame& frame, RenderServices& serv
     const uint32 mip = textures.Atlas.HighestReadyMip + 1;
     const uint32 extent = AtlasSide(key) >> mip;
     const auto& atlas = textures.Atlas;
-    const std::array images{atlas.Color, atlas.NormalDepth};
+    const std::array images{atlas.Color, atlas.NormalDepth, atlas.Surface};
     const RenderGraph::RGRange input{mip - 1, 1, 0, 1};
     const RenderGraph::RGRange output{mip, 1, 0, 1};
     for (uint32 layer = 0; layer < images.size(); ++layer)
@@ -666,7 +677,8 @@ uint32 ImpostorBaker::SettledFrames(RenderServices& services, const BakeJob& job
 
 void ImpostorBaker::DeclareAtlasFrame(RenderGraph::RGFrame& frame, RenderServices& services, const BakeJob& job,
                                       RenderGraph::RGTexture color, RenderGraph::RGTexture normalDepth,
-                                      RenderGraph::RGTexture depth, uint32 atlasFrame, FrameSlot& slot, bool* submitted)
+                                      RenderGraph::RGTexture surface, RenderGraph::RGTexture depth,
+                                      uint32 atlasFrame, FrameSlot& slot, bool* submitted)
 {
     const ImpostorAtlasKey& key = job.Request.Key;
     const bool pole = atlasFrame == key.FramesPerSide * key.FramesPerSide;
@@ -724,6 +736,7 @@ void ImpostorBaker::DeclareAtlasFrame(RenderGraph::RGFrame& frame, RenderService
     constexpr RenderGraph::RGRange baseMip{0, 1, 0, 1};
     targets.ColorRange = baseMip;
     targets.AddExtraColor(1u, normalDepth, keep, {}, baseMip);
+    targets.AddExtraColor(2u, surface, keep, {}, baseMip);
     services.AddForwardCommandPassForView(frame, m_View, targets, kBakeKeywords,
                                           std::span<const DrawCommand>(slot.Commands).subspan(first), {},
                                           "Impostor.BakeFrame", {}, RenderGraph::RGDepthAccess::ReadWrite, submitted);

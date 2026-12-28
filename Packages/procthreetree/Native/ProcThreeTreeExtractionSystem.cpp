@@ -631,6 +631,7 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
             partHandles.reserve(3);
             bool allReady = true;
             bool hasTwoSidedCutout = false;
+            bool hasSubsurface = false;
             auto appendPart = [&](Rendering::MeshGPUHandle handle, const GUID& matGuid) {
                 if (!handle.IsValid())
                     return;
@@ -647,6 +648,9 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                 request.Parts.push_back({handle, matGuid});
                 partHandles.push_back(handle);
                 hasTwoSidedCutout |= mat->IsDoubleSided() && mat->GetAlphaMode() == MaterialAlphaMode::Mask;
+                const Rendering::MaterialKeyword partKeywords = mat->GetVariantKey().materialKeywords;
+                hasSubsurface |= Rendering::HasKeyword(partKeywords, Rendering::MaterialKeyword::Subsurface) ||
+                                 Rendering::HasKeyword(partKeywords, Rendering::MaterialKeyword::DiffuseTransmission);
             };
             appendPart(variant.Wood, variant.WoodMaterialGuid);
             appendPart(variant.CutWood, variant.CutWoodMaterialGuid);
@@ -667,7 +671,7 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                     *m_RenderServices, cardGuid, "ProcThreeTree Impostor", atlas,
                     request.Center, request.Radius, request.Key.FramesPerSide,
                     request.Key.Layout, Engine::Renderer::ImpostorCardSource::SceneInstance,
-                    normalCoherenceWeight);
+                    normalCoherenceWeight, hasSubsurface);
             const std::vector<uint32_t> meshes =
                 card ? Engine::Renderer::ImpostorStage::PartMeshIndices(*m_RenderServices, partHandles)
                      : std::vector<uint32_t>{};

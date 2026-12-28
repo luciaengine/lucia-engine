@@ -202,3 +202,128 @@ TEST(ImpostorDepthReadback, ColorAndPrepassWriteTheSignedBakedDepth)
     std::error_code error;
     std::filesystem::remove_all(cache, error);
 }
+
+TEST(ImpostorDepthReadback, TiltedCardTransformsNormalAndCrownLightInFull3D)
+{
+    const Tests::ScopedEnvVar headless("GE_HEADLESS_TEST", "1");
+    DeviceDesc deviceDesc{};
+    deviceDesc.enableSwapchain = false;
+    auto device = DeviceFactory::CreateDevice(deviceDesc);
+    if (!device || !device->Initialize(deviceDesc))
+        GTEST_SKIP() << "Headless graphics device unavailable";
+
+    // +90 degree pitch around X maps local +Y -> world +Z and local +Z -> world -Y,
+    // with non-uniform scale (2, 1, 1) to verify inverse-transpose normal behavior.
+    const char* vsSrc = R"glsl(#version 450
+#define GE_STAGE_VERTEX
+#include "Includes/impostor_depth.glsl"
+void main()
+{
+    const vec2 corners[] = vec2[](vec2(-1,-1), vec2(3,-1), vec2(-1,3));
+    mat3 linear = mat3(vec3(2.0, 0.0, 0.0), vec3(0.0, 0.0, 1.0), vec3(0.0, -1.0, 0.0));
+    GE_SetImpostorDepthFrame(linear, 1.0);
+    gl_Position = vec4(corners[gl_VertexIndex], 0.5, 1.0);
+}
+)glsl";
+    const char* fsSrc = R"glsl(#version 450
+#include "Includes/impostor_depth.glsl"
+layout(location = 0) out vec4 oNormal;
+layout(location = 1) out vec4 oLight;
+void main()
+{
+    vec3 worldN = normalize(GE_ImpostorNormalMatrix() * vec3(0.0, 1.0, 0.0));
+    vec3 objL = GE_ImpostorWorldToObjectDirection(vec3(0.0, 0.0, 1.0));
+    oNormal = vec4(worldN * 0.5 + 0.5, 1.0);
+    oLight = vec4(objL * 0.5 + 0.5, 1.0);
+}
+)glsl";
+
+    const auto cache = GameEngine::TestUtils::MakeUniqueTempDirectory("ge_impostor_3d_basis");
+    ShaderProgramCompileRequest request{};
+    request.debugName = "Impostor3DBasisProbe";
+    request.cacheRoot = cache;
+    request.baseDirectory = Tests::GetAdapterShaderDir();
+    request.includeDirs = {request.baseDirectory};
+    ShaderStageCompileSpec vertexSpec{};
+    vertexSpec.stage = "vs";
+    vertexSpec.sourcePath = "impostor-3d-basis.vert";
+    vertexSpec.inlineSource = vsSrc;
+    ShaderStageCompileSpec fragmentSpec{};
+    fragmentSpec.stage = "fs";
+    fragmentSpec.sourcePath = "impostor-3d-basis.frag";
+    fragmentSpec.inlineSource = fsSrc;
+    request.stages = {vertexSpec, fragmentSpec};
+    ShaderProgramCompileResult program{};
+    std::string error;
+    ASSERT_TRUE(ShaderCompileService::CompileProgramToCache(request, ShaderSourceKind::SpirV, program, &error)) << error;
+
+    PipelineDesc desc{};
+    desc.type = PipelineType::Graphics;
+    desc.vertexShader = program.stageBytes.at("vs");
+    desc.pixelShader = program.stageBytes.at("fs");
+    desc.colorAttachmentFormats = {
+        static_cast<uint32_t>(TextureFormat::R32G32B32A32_FLOAT),
+        static_cast<uint32_t>(TextureFormat::R32G32B32A32_FLOAT),
+    };
+    desc.rasterizationState.cullMode = CullModeFlagBits::None;
+    const auto pipeline = device->CreatePipeline(desc);
+    ASSERT_TRUE(pipeline.IsValid());
+
+    TextureDesc td{};
+    td.width = 4;
+    td.height = 4;
+    td.format = static_cast<uint32_t>(TextureFormat::R32G32B32A32_FLOAT);
+    td.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::TransferSrc);
+    const auto texN = device->CreateTexture(td);
+    const auto texL = device->CreateTexture(td);
+    const auto rbN = device->CreateReadbackBuffer(4u * 4u * 16u);
+    const auto rbL = device->CreateReadbackBuffer(4u * 4u * 16u);
+    ASSERT_TRUE(texN.IsValid() && texL.IsValid() && rbN.IsValid() && rbL.IsValid());
+
+    auto cmd = device->CreateCommandList(IDevice::QueueType::Graphics);
+    cmd->Begin();
+    cmd->Barrier(ResourceBarrier::CreateTextureBarrier(texN, ResourceState::Undefined, ResourceState::RenderTarget));
+    cmd->Barrier(ResourceBarrier::CreateTextureBarrier(texL, ResourceState::Undefined, ResourceState::RenderTarget));
+    RenderPassDesc pass{};
+    pass.colorTargetCount = 2;
+    pass.colorTargets[0] = texN;
+    pass.colorTargets[1] = texL;
+    pass.clearColor[0] = true;
+    pass.clearColor[1] = true;
+    pass.colorStoreOp[0] = RenderPassDesc::StoreOp::Store;
+    pass.colorStoreOp[1] = RenderPassDesc::StoreOp::Store;
+    cmd->BeginRenderPass(pass);
+    cmd->SetPipeline(pipeline);
+    cmd->SetViewport(0, 0, 4, 4);
+    cmd->SetScissor(0, 0, 4, 4);
+    cmd->Draw(3);
+    cmd->EndRenderPass();
+    cmd->Barrier(ResourceBarrier::CreateTextureBarrier(texN, ResourceState::RenderTarget, ResourceState::CopySource));
+    cmd->Barrier(ResourceBarrier::CreateTextureBarrier(texL, ResourceState::RenderTarget, ResourceState::CopySource));
+    cmd->CopyTextureToBuffer(texN, rbN, 4, 4);
+    cmd->CopyTextureToBuffer(texL, rbL, 4, 4);
+    cmd->End();
+    device->ExecuteCommandLists({cmd.get()});
+    device->WaitForIdle();
+
+    const auto* nData = static_cast<const float*>(device->MapBuffer(rbN));
+    const auto* lData = static_cast<const float*>(device->MapBuffer(rbL));
+    ASSERT_NE(nData, nullptr);
+    ASSERT_NE(lData, nullptr);
+    EXPECT_NEAR(nData[0] * 2.0f - 1.0f, 0.0f, 1e-4f);
+    EXPECT_NEAR(nData[1] * 2.0f - 1.0f, 0.0f, 1e-4f);
+    EXPECT_NEAR(nData[2] * 2.0f - 1.0f, 1.0f, 1e-4f);
+    EXPECT_NEAR(lData[0] * 2.0f - 1.0f, 0.0f, 1e-4f);
+    EXPECT_NEAR(lData[1] * 2.0f - 1.0f, 1.0f, 1e-4f);
+    EXPECT_NEAR(lData[2] * 2.0f - 1.0f, 0.0f, 1e-4f);
+    device->UnmapBuffer(rbL);
+    device->UnmapBuffer(rbN);
+    device->DestroyBuffer(rbL);
+    device->DestroyBuffer(rbN);
+    device->DestroyTexture(texL);
+    device->DestroyTexture(texN);
+    device->DestroyPipeline(pipeline);
+    device->Shutdown();
+    std::error_code errorCode;
+    std::filesystem::remove_all(cache, errorCode);
+}
