@@ -37,7 +37,7 @@
 # pinned tools into it makes that resolution identical everywhere, and costs a
 # download once per machine instead of once per tree.
 
-set(GE_VCPKG_COMMIT "a1a481ffa1643ace9c52b416a862a10537467ea1")
+set(GE_VCPKG_COMMIT "66627352a6f9913c1e29d5776c1df82d8730e824")
 
 # Reports whether ${cloneDir} is checked out at GE_VCPKG_COMMIT. Runs on every
 # configure, including the ones that provision nothing.

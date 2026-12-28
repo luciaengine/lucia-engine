@@ -652,7 +652,7 @@ Files: tools/android/webgpu/*
    END OF TERMS AND CONDITIONS
 
 
-## Emscripten 6.0.5
+## Emscripten 7.0.5
 
 Source: https://github.com/emscripten-core/emscripten/blob/6.0.5/LICENSE
 
@@ -2445,9 +2445,9 @@ https://wiki.openstreetmap.org/wiki/GPX
 Font Awesome by Dave Gandy - http://fontawesome.io
 
 
-## Emscripten 6.0.5: system/lib/compiler-rt/LICENSE.TXT
+## Emscripten 7.0.5: system/lib/compiler-rt/LICENSE.TXT
 
-Source: https://raw.githubusercontent.com/emscripten-core/emscripten/6.0.5/system/lib/compiler-rt/LICENSE.TXT
+Source: https://raw.githubusercontent.com/emscripten-core/emscripten/7.0.5/system/lib/compiler-rt/LICENSE.TXT
 
 ==============================================================================
 The LLVM Project is under the Apache License v2.0 with LLVM Exceptions:
@@ -2762,9 +2762,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 
-## Emscripten 6.0.5: system/lib/libc/musl/COPYRIGHT
+## Emscripten 7.0.5: system/lib/libc/musl/COPYRIGHT
 
-Source: https://raw.githubusercontent.com/emscripten-core/emscripten/6.0.5/system/lib/libc/musl/COPYRIGHT
+Source: https://raw.githubusercontent.com/emscripten-core/emscripten/7.0.5/system/lib/libc/musl/COPYRIGHT
 
 musl as a whole is licensed under the following standard MIT license:
 
@@ -2961,9 +2961,9 @@ permissive licensing, and of not having licensing issues being an
 obstacle to adoption, that text has been removed.
 
 
-## Emscripten 6.0.5: system/lib/libcxx/LICENSE.TXT
+## Emscripten 7.0.5: system/lib/libcxx/LICENSE.TXT
 
-Source: https://raw.githubusercontent.com/emscripten-core/emscripten/6.0.5/system/lib/libcxx/LICENSE.TXT
+Source: https://raw.githubusercontent.com/emscripten-core/emscripten/7.0.5/system/lib/libcxx/LICENSE.TXT
 
 ==============================================================================
 The LLVM Project is under the Apache License v2.0 with LLVM Exceptions:
@@ -3278,9 +3278,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 
-## Emscripten 6.0.5: system/lib/libcxxabi/LICENSE.TXT
+## Emscripten 7.0.5: system/lib/libcxxabi/LICENSE.TXT
 
-Source: https://raw.githubusercontent.com/emscripten-core/emscripten/6.0.5/system/lib/libcxxabi/LICENSE.TXT
+Source: https://raw.githubusercontent.com/emscripten-core/emscripten/7.0.5/system/lib/libcxxabi/LICENSE.TXT
 
 ==============================================================================
 The LLVM Project is under the Apache License v2.0 with LLVM Exceptions:
@@ -3595,9 +3595,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 
-## Emscripten 6.0.5: system/lib/libunwind/LICENSE.TXT
+## Emscripten 7.0.5: system/lib/libunwind/LICENSE.TXT
 
-Source: https://raw.githubusercontent.com/emscripten-core/emscripten/6.0.5/system/lib/libunwind/LICENSE.TXT
+Source: https://raw.githubusercontent.com/emscripten-core/emscripten/7.0.5/system/lib/libunwind/LICENSE.TXT
 
 ==============================================================================
 The LLVM Project is under the Apache License v2.0 with LLVM Exceptions:
@@ -3912,9 +3912,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 
-## Emscripten 6.0.5: system/lib/llvm-libc/LICENSE.TXT
+## Emscripten 7.0.5: system/lib/llvm-libc/LICENSE.TXT
 
-Source: https://raw.githubusercontent.com/emscripten-core/emscripten/6.0.5/system/lib/llvm-libc/LICENSE.TXT
+Source: https://raw.githubusercontent.com/emscripten-core/emscripten/7.0.5/system/lib/llvm-libc/LICENSE.TXT
 
 ==============================================================================
 The LLVM Project is under the Apache License v2.0 with LLVM Exceptions:
@@ -4196,9 +4196,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS WITH THE
 SOFTWARE.
 
 
-## Emscripten 6.0.5: system/lib/mimalloc/LICENSE
+## Emscripten 7.0.5: system/lib/mimalloc/LICENSE
 
-Source: https://raw.githubusercontent.com/emscripten-core/emscripten/6.0.5/system/lib/mimalloc/LICENSE
+Source: https://raw.githubusercontent.com/emscripten-core/emscripten/7.0.5/system/lib/mimalloc/LICENSE
 
 MIT License
 
@@ -4223,9 +4223,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-## Emscripten 6.0.5: system/lib/openmp/LICENSE.TXT
+## Emscripten 7.0.5: system/lib/openmp/LICENSE.TXT
 
-Source: https://raw.githubusercontent.com/emscripten-core/emscripten/6.0.5/system/lib/openmp/LICENSE.TXT
+Source: https://raw.githubusercontent.com/emscripten-core/emscripten/7.0.5/system/lib/openmp/LICENSE.TXT
 
 ==============================================================================
 The LLVM Project is under the Apache License v2.0 with LLVM Exceptions:
@@ -4590,9 +4590,9 @@ PARTICULAR PURPOSE.
 ==============================================================================
 
 
-## Emscripten 6.0.5: system/lib/openmp/src/thirdparty/ittnotify/LICENSE.txt
+## Emscripten 7.0.5: system/lib/openmp/src/thirdparty/ittnotify/LICENSE.txt
 
-Source: https://raw.githubusercontent.com/emscripten-core/emscripten/6.0.5/system/lib/openmp/src/thirdparty/ittnotify/LICENSE.txt
+Source: https://raw.githubusercontent.com/emscripten-core/emscripten/7.0.5/system/lib/openmp/src/thirdparty/ittnotify/LICENSE.txt
 
 Copyright (c) 2019 Intel Corporation. All rights reserved.
 

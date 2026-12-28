@@ -3,7 +3,7 @@
 This package vendors the core rain, runoff, and surface-film modules from [AllWeatherJS](https://github.com/maxliebscher/AllWeatherJS) under the MIT license so Lucia Engine can export them directly to Three.js and track upstream improvements cleanly.
 
 - **Upstream repository:** `https://github.com/maxliebscher/AllWeatherJS`
-- **Pinned commit:** `4876307de96e7be156c8932195aa4bba9bb71f4f`
+- **Pinned commit:** `eb04c91ada805248ee08fdd4af4ead5b0bbccd3b`
 - **License:** MIT (`Licenses/LICENSE.txt`, `upstream/LICENSE.txt`, and `Licenses/AllWeatherJS.txt`)
 
 ## Verbatim Synced Files

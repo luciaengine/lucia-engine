@@ -8,7 +8,7 @@
     "name": "AllWeatherJS",
     "url": "https://github.com/maxliebscher/AllWeatherJS.git",
     "ref": "HEAD",
-    "commit": "4876307de96e7be156c8932195aa4bba9bb71f4f",
+    "commit": "eb04c91ada805248ee08fdd4af4ead5b0bbccd3b",
     "track": "ref"
   },
   "description": "Surface wet films and microdroplets, leaf/edge runoff drips, camera-relative precipitation, and wind-coupled slant for native shaders and web exports. Includes MIT-licensed code adapted from AllWeatherJS; not affiliated with its upstream authors.",

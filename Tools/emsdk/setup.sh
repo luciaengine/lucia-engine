@@ -9,13 +9,11 @@
 #   source ./Tools/emsdk/setup.sh     # same, then exports EMSDK and PATH (and on Windows
 #                                     # EMSDK_PYTHON) into the calling shell for the wasm-* presets
 #
-# Pin rationale: 6.0.5 is the engine's probed-good version (emdawnwebgpu +
-# contrib.glfw3 + pthreads + ASYNCIFY all verified). Phase 5 embeds Mono via
-# .NET 11 wasm-tools, whose dotnet/emsdk pin is 5.0.6->6.0.2; re-aligning the
-# engine pin to the .NET-shipped emscripten is a Phase 5 concern, not this
-# script's.
+# Pin rationale: 7.0.5 is the engine's pinned Emscripten SDK version.
+# Phase 5 embeds Mono via .NET 11 wasm-tools; re-aligning the engine pin to
+# the .NET-shipped emscripten remains a Phase 5 concern, not this script's.
 
-GE_EMSDK_VERSION="6.0.5"
+GE_EMSDK_VERSION="7.0.5"
 GE_EMSDK_REPO="https://github.com/emscripten-core/emsdk.git"
 
 # Windows: emcc.exe starts the Python that EMSDK_PYTHON names. When the caller names none,
