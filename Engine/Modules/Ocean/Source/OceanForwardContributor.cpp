@@ -15,6 +15,7 @@
 #include "Engine/Rendering/SkyRenderFeature.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/Pipeline/BackgroundPipelineRequest.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Rendering/Materials/Shader/ShaderProfileDefines.h"
@@ -127,23 +128,31 @@ Engine::Renderer::Material* OceanForwardContributor::EnsureMaterial(Rendering::M
                                                                     bool compileOnWorker)
 {
     const size_t index = OceanSurfacePassKeywordSetIndex(passKeywords);
-    if (m_Materials[index])
-        return m_Materials[index];
     if (m_MaterialInitAttempted[index])
-        return nullptr;
-    m_MaterialInitAttempted[index] = true;
+        return m_Materials[index];
 
     const GUID& guid = OceanSurfaceMaterialGuid(passKeywords);
-    auto& registry = m_RenderServices.Materials().Registry();
-    m_Materials[index] = registry.Find(guid);
-    if (m_Materials[index])
+    auto& materials = m_RenderServices.Materials();
+    if (!m_Materials[index])
+        m_Materials[index] = materials.Registry().Find(guid);
+    if (m_Materials[index] && m_Materials[index]->GetGraphicsPipelineId().IsValid())
+    {
+        m_MaterialInitAttempted[index] = true;
         return m_Materials[index];
+    }
+
+    // A speculative registration does not consume the real draw's attempt. The editor can wait
+    // for its publish, but a game view needs the same shader synchronously in this frame.
+    const bool background = Rendering::BackgroundPipelineRequest::Active();
+    if (m_Materials[index] && (background || (compileOnWorker && materials.IsBaseCompileInFlight(guid))))
+        return m_Materials[index];
+    m_MaterialInitAttempted[index] = !background;
 
     const Rendering::MaterialKeyword surfacePassKeywords = passKeywords & kOceanSurfacePassKeywords;
     const Rendering::MaterialKeyword keywords =
         OceanSurfaceMaterialKeywords(Rendering::IsCompatShaderProfile()) | surfacePassKeywords;
     using CompileMode = Engine::Renderer::MaterialSystem::BaseCompileMode;
-    m_Materials[index] = m_RenderServices.Materials().RegisterMaterialFromDocument(
+    m_Materials[index] = materials.RegisterMaterialFromDocument(
         guid, BuildOceanSurfaceMaterialDocument(), keywords,
         compileOnWorker ? CompileMode::Async : CompileMode::Synchronous);
 
@@ -152,6 +161,9 @@ Engine::Renderer::Material* OceanForwardContributor::EnsureMaterial(Rendering::M
         Rendering::HasKeyword(surfacePassKeywords, Rendering::MaterialKeyword::SSSRNormalRoughness);
     if (!m_Materials[index])
     {
+        // A background request can arrive before shader sources have mounted. Retry next frame.
+        if (background)
+            return nullptr;
         Logger::Log::Error("OceanForwardContributor: failed to register the {}{}material",
                            heightFog ? "height fog " : "", reflectionSlices ? "reflection slices " : "");
         return nullptr;
@@ -242,7 +254,10 @@ bool OceanForwardContributor::RequestSurfacePipeline(Rendering::ViewId viewId, R
                                                      const Rendering::PipelineFormatKey& formats)
 {
     Rendering::IDevice* device = m_RenderServices.GetDevice();
-    if (!device || !DrawsSurfaceInto(viewId))
+    const auto* view = m_RenderServices.Views().FindViewDesc(viewId);
+    const bool editor = view && view->purpose == Rendering::ViewPurpose::EditorScene;
+    const bool beforeCreation = editor && !m_Feature.HasOcean() && !m_Feature.IsInitialized();
+    if (!device || (!beforeCreation && !DrawsSurfaceInto(viewId)))
         return false;
     // The paused frame compiles nothing on the main thread. The surface pipeline is asked for on a
     // paused frame after the material's publish.
@@ -250,25 +265,42 @@ bool OceanForwardContributor::RequestSurfacePipeline(Rendering::ViewId viewId, R
     if (!material)
         return false;
     // The first request can arrive before wave simulation has a surface to draw.
-    const auto* view = m_RenderServices.Views().FindViewDesc(viewId);
-    if (view && view->purpose == Rendering::ViewPurpose::EditorScene)
-        EnsureMaterial(WithFogToggled(passKeywords), true);
-    const Rendering::GraphicsPipelineId id =
-        SurfacePipelineId(*device, *material, passKeywords, m_Feature.IsSurfaceUndersideVisible(viewId));
-    if (!id.IsValid())
-        return false;
-    auto warmId = id;
+    const auto alternate = WithFogToggled(passKeywords);
+    const auto* alternateMaterial = editor ? EnsureMaterial(alternate, true) : nullptr;
+    // Create Ocean places the surface at sea level zero. Its simulation and grid stay unallocated
+    // until creation. Use the same culling choice as a default ocean at the current camera height.
+    const auto* camera = beforeCreation ? ViewCamera(viewId) : nullptr;
+    const bool twoSided = camera ? camera->cameraPos.y < OceanRenderFeature::kSurfaceCullClearance
+                                 : m_Feature.IsSurfaceUndersideVisible(viewId);
+    const Rendering::SpecializationConstants* draw = nullptr;
     if (device->GetCapabilities().prefersForwardShaderSpecialization)
     {
         // A paused view has no dispatch stamp yet. Predict the streams available on resume.
         auto& scratch = ScratchForView(viewId);
         scratch.SetDrawSpecialization(m_Feature.IsLocalFFTReady(), DynamicWavesActive(m_Feature),
                                       m_Feature.HasWaterMaterials());
-        warmId = m_ForwardSpecialization.ResolveWarmPipeline(
-            m_RenderServices, view, id, &scratch.DrawSpecialization);
+        draw = &scratch.DrawSpecialization;
     }
-    device->RequestGraphicsPipeline(warmId, formats);
-    return true;
+    const auto request = [&](const Engine::Renderer::Material* surface, Rendering::MaterialKeyword keywords)
+    {
+        if (!surface)
+            return false;
+        if (!surface->GetGraphicsPipelineId().IsValid())
+            return beforeCreation && !m_RenderServices.Materials().IsBaseCompileInFlight(OceanSurfaceMaterialGuid(keywords));
+        auto id = SurfacePipelineId(*device, *surface, keywords, twoSided);
+        if (!id.IsValid())
+            return false;
+        if (draw)
+            id = m_ForwardSpecialization.ResolveWarmPipeline(m_RenderServices, view, id, draw);
+        const auto state = device->RequestGraphicsPipeline(id, formats);
+        // A dropped request leaves no cache entry. Keep checking both variants until settled.
+        return !beforeCreation || state != Rendering::PipelineBuildState::Pending;
+    };
+    const bool requested = request(material, passKeywords);
+    if (!beforeCreation)
+        return requested;
+    const bool alternateRequested = request(alternateMaterial, alternate);
+    return requested && alternateRequested;
 }
 
 bool OceanForwardContributor::RequestBoundSurfacePipeline(Rendering::ViewId viewId,
@@ -310,8 +342,15 @@ bool OceanForwardContributor::BuildForwardCommand(
     // the visible one so the surface stays drawn through the first toggle.
     const auto alternate = WithFogToggled(passKeywords);
     const auto* alternateMaterial = editorScene && material ? EnsureMaterial(alternate, true) : nullptr;
-    if (!material || !material->GetGraphicsPipelineId().IsValid())
+    if (!material)
         return false;
+    if (!material->GetGraphicsPipelineId().IsValid())
+    {
+        const auto& guid = OceanSurfaceMaterialGuid(passKeywords);
+        if (editorScene && m_RenderServices.Materials().ReportSkippedBaseDraw(guid))
+            m_RenderServices.Views().RequestViewFrame(viewId);
+        return false;
+    }
 
     auto* device = ctx.Device;
     if (!device)
