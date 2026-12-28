@@ -132,6 +132,36 @@ bool PtIntersectTerrainHeightfield(vec3 ro, vec3 rd, float tMin, float tMax,
 layout(set = 0, binding = 37) uniform sampler2DArray uPtDisplacement;
 layout(set = 0, binding = 38) uniform sampler2DArray uPtCombined;
 
+// Zero-energy slices keep their place in the spectrum but need no texture read.
+vec3 OceanSampleFFTBand(vec2 p, uint cascade)
+{
+    if (cascade >= uWaveCounts.y)
+        return vec3(0.0);
+    float period = 0.5 * float(1u << cascade);
+    return textureLod(uPtDisplacement, vec3(p / period, float(cascade)), 0.0).xyz;
+}
+
+#include "Ocean/ocean_geometry_waves.glsl"
+
+bool PtUsesDirectFFT()
+{
+    return uWaveCounts.y != 0u && uWaveCounts.z == 0u;
+}
+
+vec2 PtWaveSource(vec2 p, uint count, float minWaveSize)
+{
+    vec2 source = p;
+    if (uWaveShape.z > 0.0)
+    {
+        for (int i = 0; i < 2; ++i)
+        {
+            vec2 offset = OceanFilteredFFT(source, count, vec2(minWaveSize)).xz * uWaveShape.y;
+            source = p - clamp(offset, vec2(-uWaveShape.z), vec2(uWaveShape.z));
+        }
+    }
+    return source;
+}
+
 vec3 PtWaveDisplacement(vec2 p)
 {
     vec3 d = vec3(0.0);
@@ -169,10 +199,7 @@ vec3 PtWaveDisplacement(vec2 p)
     if (remaining >= 0.001)
     {
         for (uint i = 0u; i < uWaveCounts.y; ++i)
-        {
-            float period = 0.5 * float(1u << i);
-            d += remaining * textureLod(uPtDisplacement, vec3(p / period, float(i)), 0.0).xyz;
-        }
+            d += remaining * OceanSampleFFTBand(p, i);
     }
     vec3 limit = uWaveShape.zxz;
     return clamp(d * uWaveShape.y, -limit, limit);
@@ -182,11 +209,45 @@ float PtWaterHeight(vec2 p)
 {
     if (uWaveShape.x <= 0.0)
         return uWaterPlane.x;
+    if (PtUsesDirectFFT())
+    {
+        // Use the finest ring's geometry bands for all rays. Only the physical
+        // last slice covers a full tile, even when the wind leaves it empty.
+        uint count = uint(textureSize(uPtDisplacement, 0).z);
+        vec2 waveSize = OceanGeometryWaveSizes(0.0);
+        vec2 source = PtWaveSource(p, count, waveSize.x);
+        float height = OceanFilteredFFT(source, count, waveSize.yy).y * uWaveShape.y;
+        return uWaterPlane.x + clamp(height, -uWaveShape.x, uWaveShape.x);
+    }
     // Invert the horizontal displacement before reading the crest height.
     vec2 source = p;
     for (int i = 0; i < 2; ++i)
         source = p - PtWaveDisplacement(source).xz;
     return uWaterPlane.x + PtWaveDisplacement(source).y;
+}
+
+// Use the surface's shorter shading wavelengths at the undisplaced hit.
+// The four gradient taps share one horizontal inversion and one band walk.
+vec3 PtDirectFFTNormal(vec2 p, vec3 rd, float distanceM)
+{
+    uint count = uint(textureSize(uPtDisplacement, 0).z);
+    vec2 source = PtWaveSource(p, count, OceanGeometryWaveSizes(0.0).x);
+    float pixelAngle = 2.0 / max(float(uDims.y), 1.0);
+    float footprint = max(distanceM, 1.0) * pixelAngle / max(abs(rd.y), 0.08);
+    float minWaveSize = max(0.20, footprint * 4.5);
+    float h = clamp(minWaveSize * 0.5, 0.14, 32.0);
+    vec2 dx = vec2(h, 0.0);
+    vec4 taps = vec4(0.0);
+    for (uint i = 0u; i < uWaveCounts.y; ++i)
+    {
+        float band = OceanDisplacementBandWeight(OceanFFTMaxWavelength(i, count), minWaveSize);
+        if (band <= 1e-4)
+            continue;
+        taps += band * vec4(OceanSampleFFTBand(source - dx, i).y, OceanSampleFFTBand(source + dx, i).y,
+                            OceanSampleFFTBand(source - dx.yx, i).y, OceanSampleFFTBand(source + dx.yx, i).y);
+    }
+    taps = clamp(taps * uWaveShape.y, -uWaveShape.x, uWaveShape.x);
+    return normalize(vec3(taps.x - taps.y, 2.0 * h, taps.z - taps.w));
 }
 
 float PtWaterDistance(vec3 p)
@@ -290,6 +351,16 @@ bool PtIntersectOceanWater(vec3 ro, vec3 rd, float tMin, float tMax,
     if (outT <= tMin || outT >= tMax)
         return false;
     vec2 p = ro.xz + rd.xz * outT;
+    if (PtUsesDirectFFT())
+    {
+        outN = PtDirectFFTNormal(p, rd, outT);
+        // A short ripple can tilt past a grazing ray. Keep the shading normal
+        // on the side of the interface from which the ray entered the bracket.
+        float facing = dot(outN, rd);
+        if (prev != 0.0 && facing * sign(prev) >= 0.0)
+            outN = normalize(outN - rd * (facing + sign(prev) * 1e-4));
+        return true;
+    }
     float h = clamp(outT * 0.0002, 0.015, 0.25);
     vec2 dx = vec2(h, 0.0);
     outN = normalize(vec3(PtWaterHeight(p - dx) - PtWaterHeight(p + dx), 2.0 * h,

@@ -37,10 +37,15 @@ struct OceanIntersectionLoops
 {
     uint32_t Intersection = 0;
     uint32_t Height = 0;
+    uint32_t GeometryWaveSizes = 0;
+    uint32_t FilteredFFT = 0;
+    uint32_t Function = 0;
     uint32_t Merge = 0;
     uint32_t SeparateLoops = 0;
     uint32_t NormalTaps = 0;
-    bool InIntersection = false;
+    bool UsesRingBands = false;
+    bool FiltersHeight = false;
+    bool QueriesFullStack = false;
 
     bool operator()(uint32_t opcode, std::span<const uint32_t> operands)
     {
@@ -53,10 +58,23 @@ struct OceanIntersectionLoops
                 Intersection = operands[0];
             if (name.starts_with("PtWaterHeight("))
                 Height = operands[0];
+            if (name.starts_with("OceanGeometryWaveSizes("))
+                GeometryWaveSizes = operands[0];
+            if (name.starts_with("OceanFilteredFFT("))
+                FilteredFFT = operands[0];
         }
         if (opcode == Spirv::kOpFunction && operands.size() >= 2)
-            InIntersection = operands[1] == Intersection;
-        if (!InIntersection)
+            Function = operands[1];
+        if (Function != 0 && Function == Height)
+        {
+            if (opcode == Spirv::kOpFunctionCall && operands.size() >= 3)
+            {
+                UsesRingBands |= operands[2] == GeometryWaveSizes;
+                FiltersHeight |= operands[2] == FilteredFFT;
+            }
+            QueriesFullStack |= opcode == Spirv::kOpImageQuerySizeLod;
+        }
+        if (Function == 0 || Function != Intersection)
             return true;
         if (opcode == kOpLoopMerge && !operands.empty() && Merge == 0)
         {
@@ -68,7 +86,7 @@ struct OceanIntersectionLoops
         if (opcode == Spirv::kOpFunctionCall && operands.size() >= 3 && operands[2] == Height &&
             Merge == 0 && SeparateLoops == 2)
             ++NormalTaps;
-        return opcode != Spirv::kOpFunctionEnd;
+        return true;
     }
 };
 } // namespace
@@ -92,6 +110,9 @@ TEST(OceanShaderPackages, PathTraceRaysRejoinBeforeRefiningAndSamplingTheNormal)
         ASSERT_TRUE(ForEachSpirvInstruction(*words, loops));
         ASSERT_NE(loops.Intersection, 0u) << "Missing PtIntersectOceanWater in the test package";
         ASSERT_NE(loops.Height, 0u) << "Missing PtWaterHeight in the test package";
+        EXPECT_TRUE(loops.UsesRingBands);
+        EXPECT_TRUE(loops.FiltersHeight);
+        EXPECT_TRUE(loops.QueriesFullStack) << "Inactive slices do not change the coarsest wave band";
         EXPECT_EQ(loops.SeparateLoops, 2u);
         EXPECT_EQ(loops.NormalTaps, 4u);
     }
