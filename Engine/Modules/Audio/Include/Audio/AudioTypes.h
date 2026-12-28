@@ -32,6 +32,13 @@ enum class AudioOutput : std::uint8_t
     Device,     // the system's default playback device
 };
 
+/// Spatial panning/rendering mode for 3D voices.
+enum class SpatializationMode : std::uint8_t
+{
+    Standard = 0, // default backend amplitude panner
+    Binaural,     // built-in Woodworth ITD, ILD, and head-shadow LPF per ear
+};
+
 struct AudioSystemConfig
 {
     std::uint32_t maxListeners = 4;
@@ -43,6 +50,16 @@ struct AudioSystemConfig
     // Silent unless the caller requests Device. GE_AUDIO_OUTPUT=silent forces
     // Silent in AudioSystem::Initialize; device or unset keeps this value.
     AudioOutput output = AudioOutput::Silent;
+    // Physical mixer voice cap when virtualization is enabled (0 = use maxVoices).
+    // Setting a non-zero value enables priority-based voice virtualization automatically.
+    std::uint32_t maxPhysicalVoices = 0;
+    // Additional virtualized voice slots retained beyond maxPhysicalVoices when enabled.
+    std::uint32_t maxVirtualVoices = 256;
+    // Enables priority- and audibility-based voice virtualization beyond the physical cap.
+    // Defaults to false to preserve legacy oldest-non-looping voice stealing when unconfigured.
+    bool enableVoiceVirtualization = false;
+    // Opt-in spatialization path for 3D voices.
+    SpatializationMode spatializationMode = SpatializationMode::Standard;
 };
 
 /// Where a listener is and how it faces, in world space. The engine is left-handed: +Z is forward
@@ -101,6 +118,8 @@ struct PlayOptions
     bool spatialized = false;
     AudioBusId bus = 0;
     AudioFalloff falloff{}; // spatialized voices only
+    std::uint8_t priority = 128; // 0 (lowest) .. 255 (highest) for voice virtualization
+    bool allowVirtualization = true; // false pins voice physically when virtualization is enabled
 };
 
 } // namespace GameEngine::Audio

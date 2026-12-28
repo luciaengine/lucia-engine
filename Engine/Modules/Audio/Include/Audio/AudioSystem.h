@@ -1,7 +1,10 @@
 #pragma once
 
 #include "Audio/AudioHandles.h"
+#include "Audio/AudioMixerDsp.h"
 #include "Audio/AudioTypes.h"
+#include "Audio/BinauralSpatializer.h"
+#include "Audio/ReverbZone.h"
 #include "AssetCore/GUID.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/WorldPosition.h"
@@ -12,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 
 namespace GameEngine
 {
@@ -145,14 +149,48 @@ public:
     // AudioFalloff for a 2D voice or an invalid or stale handle.
     AudioFalloff GetFalloff(AudioEmitterHandle emitter) const;
 
-    // Number of currently-alive voices (pending or playing). The voice-level
+    // Number of currently-alive voices (pending, playing, paused, or virtualized). The voice-level
     // observable for tests and debug overlays; per-voice handles stay private
     // to their owners (e.g. AudioEmitterSystem's pimpl).
     std::size_t GetAliveVoiceCount() const;
+    std::size_t GetPhysicalVoiceCount() const;
+    std::size_t GetVirtualVoiceCount() const;
+
+    // Priority-based voice virtualization controls. Virtual voices keep playback cursor,
+    // priority, gain, looping, and attenuation while freeing mixer resources until promoted.
+    void SetPriority(AudioEmitterHandle emitter, std::uint8_t priority);
+    std::uint8_t GetPriority(AudioEmitterHandle emitter) const;
+    bool IsVirtual(AudioEmitterHandle emitter) const;
+    std::uint64_t GetVoiceCursorFrames(AudioEmitterHandle emitter) const;
+    void SetMaxPhysicalVoices(std::uint32_t maxPhysicalVoices);
+    std::uint32_t GetMaxPhysicalVoices() const;
+
+    // Opt-in binaural/HRTF spatialization mode (Standard vs Binaural ITD/ILD/head-shadow).
+    void SetSpatializationMode(SpatializationMode mode);
+    SpatializationMode GetSpatializationMode() const { return m_SpatializationMode; }
 
     // Bus volume (linear 0..1). Clamped in SetBusVolume.
     void SetBusVolume(AudioBusId bus, float linearVolume);
     float GetBusVolume(AudioBusId bus) const;
+
+    // Per-bus parametric EQ and compressor/limiter/sidechain DSP rack.
+    void SetBusDspSettings(AudioBusId bus, const BusDspSettings& settings);
+    BusDspSettings GetBusDspSettings(AudioBusId bus) const;
+    float GetBusGainReductionDb(AudioBusId bus) const;
+
+    // Named mixer snapshots with timed crossfade across all bus gains, DSP racks, and reverb.
+    MixerSnapshot CaptureMixerSnapshot(std::string_view name) const;
+    void SaveMixerSnapshot(const MixerSnapshot& snapshot);
+    bool TransitionToMixerSnapshot(std::string_view name, float durationSeconds);
+    void ApplyMixerSnapshot(const MixerSnapshot& snapshot);
+    MixerSnapshotManager& GetSnapshotManager();
+    const MixerSnapshotManager& GetSnapshotManager() const;
+
+    // Spatial reverb zone registry with priority-banded distance blending.
+    ReverbZoneManager& GetReverbZoneManager();
+    const ReverbZoneManager& GetReverbZoneManager() const;
+    void UpdateReverbFromZones(const Mathematics::Vector3& listenerPosition,
+                               const ReverbZoneParameters& baseParameters = {});
 
     /**
      * Silence the speakers without touching voices, bus volumes or the output capture.
@@ -196,11 +234,16 @@ private:
     // Moves the audio origin to `origin` and hands every listener and every playing spatialized
     // voice to the mixer again, as its offset from the new origin.
     void MoveAudioOrigin(const Mathematics::WorldPosition& origin);
+    bool IsVirtualizationEnabled() const;
+    std::uint32_t EffectivePhysicalVoiceCap() const;
+    std::uint32_t EffectiveTotalVoiceCap() const;
+    void RebalanceVoices();
 
     AssetManager* m_Assets = nullptr; // not owned
     std::unique_ptr<MiniaudioBackend> m_Backend;
     std::unique_ptr<Impl> m_Impl;
     AudioSystemConfig m_Config{};
+    SpatializationMode m_SpatializationMode = SpatializationMode::Standard;
     bool m_Initialized = false;
     bool m_MasterMuted = false;
 };

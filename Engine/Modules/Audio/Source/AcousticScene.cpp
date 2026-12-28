@@ -3,11 +3,13 @@
 
 #include "Audio/AcousticScene.h"
 
+#include "Audio/AcousticPropagation.h"
 #include "Mathematics/Interpolation.h"
 #include "Types/Fnv1a.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <limits>
 #include <numbers>
 
@@ -24,6 +26,87 @@ namespace GameEngine::Audio
 {
 namespace
 {
+
+constexpr uint32 kBvhLeafTarget = 4u;
+constexpr uint32 kBvhBins = 12u;
+constexpr uint32 kMaxBvhDepth = 48u;
+constexpr float32 kBvhAabbPad = 1.0e-4f;
+constexpr float32 kMinCentroidExtent = 1.0e-6f;
+
+struct Aabb
+{
+    Mathematics::Vector3 Min{std::numeric_limits<float32>::infinity(),
+                             std::numeric_limits<float32>::infinity(),
+                             std::numeric_limits<float32>::infinity()};
+    Mathematics::Vector3 Max{-std::numeric_limits<float32>::infinity(),
+                             -std::numeric_limits<float32>::infinity(),
+                             -std::numeric_limits<float32>::infinity()};
+
+    void Expand(const Mathematics::Vector3& p)
+    {
+        Min.x = std::min(Min.x, p.x);
+        Min.y = std::min(Min.y, p.y);
+        Min.z = std::min(Min.z, p.z);
+        Max.x = std::max(Max.x, p.x);
+        Max.y = std::max(Max.y, p.y);
+        Max.z = std::max(Max.z, p.z);
+    }
+
+    void Expand(const Mathematics::Vector3& bmin, const Mathematics::Vector3& bmax)
+    {
+        Expand(bmin);
+        Expand(bmax);
+    }
+
+    float32 SurfaceArea() const
+    {
+        const float32 dx = Max.x - Min.x;
+        const float32 dy = Max.y - Min.y;
+        const float32 dz = Max.z - Min.z;
+        if (dx < 0.0f || dy < 0.0f || dz < 0.0f)
+            return 0.0f;
+        return 2.0f * (dx * dy + dy * dz + dz * dx);
+    }
+};
+
+struct SahBin
+{
+    Aabb Bounds{};
+    uint32 Count = 0u;
+};
+
+bool RayIntersectsAabb(const Mathematics::Vector3& origin,
+                       const Mathematics::Vector3& dir,
+                       const Mathematics::Vector3& bmin,
+                       const Mathematics::Vector3& bmax,
+                       float32 maxT,
+                       float32& outTMin)
+{
+    float32 tMin = 0.0f;
+    float32 tMax = maxT;
+    for (size_t axis = 0u; axis < 3u; ++axis)
+    {
+        const float32 d = dir[axis];
+        const float32 o = origin[axis];
+        if (std::fabs(d) < 1.0e-8f)
+        {
+            if (o < bmin[axis] || o > bmax[axis])
+                return false;
+            continue;
+        }
+        const float32 invD = 1.0f / d;
+        float32 t0 = (bmin[axis] - o) * invD;
+        float32 t1 = (bmax[axis] - o) * invD;
+        if (t0 > t1)
+            std::swap(t0, t1);
+        tMin = std::max(tMin, t0);
+        tMax = std::min(tMax, t1);
+        if (tMax < tMin)
+            return false;
+    }
+    outTMin = tMin;
+    return true;
+}
 
 bool RayTriangleAnyHit(const Mathematics::Vector3& origin, const Mathematics::Vector3& dir,
                        float32 maxT, const Mathematics::Vector3& v0,
@@ -91,6 +174,7 @@ void AcousticScene::ClearGeometry()
     m_Materials.clear();
     m_Triangles.clear();
     m_Fingerprint = 0;
+    InvalidateBvh();
 }
 
 uint32 AcousticScene::AddMesh(std::span<const Mathematics::Vector3> vertices,
@@ -110,7 +194,302 @@ uint32 AcousticScene::AddMesh(std::span<const Mathematics::Vector3> vertices,
         m_Triangles.push_back(Triangle{vertices[i0], vertices[i1], vertices[i2], matIdx});
     }
     RecomputeFingerprint();
+    InvalidateBvh();
     return matIdx;
+}
+
+size_t AcousticScene::BvhNodeCount() const
+{
+    std::lock_guard<std::mutex> lock(m_BvhMutex);
+    return m_BvhNodes.size();
+}
+
+void AcousticScene::InvalidateBvh()
+{
+    std::lock_guard<std::mutex> lock(m_BvhMutex);
+    m_BvhNodes.clear();
+    m_BvhTriIndices.clear();
+    m_BvhDirty.store(true, std::memory_order_release);
+}
+
+void AcousticScene::EnsureBvhBuilt() const
+{
+    if (!m_BvhDirty.load(std::memory_order_acquire))
+        return;
+    std::lock_guard<std::mutex> lock(m_BvhMutex);
+    if (!m_BvhDirty.load(std::memory_order_relaxed))
+        return;
+    RebuildBvhLocked();
+    m_BvhDirty.store(false, std::memory_order_release);
+}
+
+void AcousticScene::RebuildBvhLocked() const
+{
+    m_BvhNodes.clear();
+    m_BvhTriIndices.clear();
+    if (m_Triangles.empty())
+        return;
+
+    const size_t triCount = m_Triangles.size();
+    m_BvhTriIndices.resize(triCount);
+    std::vector<TriangleBuildInfo> buildInfo(triCount);
+    for (size_t i = 0u; i < triCount; ++i)
+    {
+        const Triangle& tri = m_Triangles[i];
+        Aabb box{};
+        box.Expand(tri.V0);
+        box.Expand(tri.V1);
+        box.Expand(tri.V2);
+        box.Min.x -= kBvhAabbPad;
+        box.Min.y -= kBvhAabbPad;
+        box.Min.z -= kBvhAabbPad;
+        box.Max.x += kBvhAabbPad;
+        box.Max.y += kBvhAabbPad;
+        box.Max.z += kBvhAabbPad;
+
+        buildInfo[i].BoundsMin = box.Min;
+        buildInfo[i].BoundsMax = box.Max;
+        buildInfo[i].Centroid = (tri.V0 + tri.V1 + tri.V2) * (1.0f / 3.0f);
+        m_BvhTriIndices[i] = static_cast<uint32>(i);
+    }
+
+    m_BvhNodes.reserve(std::max<size_t>(1u, triCount * 2u));
+    m_BvhNodes.emplace_back();
+    BuildBvhNodeLocked(0u, 0u, static_cast<uint32>(triCount), 0u, buildInfo);
+}
+
+void AcousticScene::BuildBvhNodeLocked(uint32 nodeIdx, uint32 begin, uint32 end, uint32 depth,
+                                       std::span<const TriangleBuildInfo> buildInfo) const
+{
+    Aabb nodeBounds{};
+    Aabb centroidBounds{};
+    for (uint32 i = begin; i < end; ++i)
+    {
+        const TriangleBuildInfo& info = buildInfo[m_BvhTriIndices[i]];
+        nodeBounds.Expand(info.BoundsMin, info.BoundsMax);
+        centroidBounds.Expand(info.Centroid);
+    }
+
+    m_BvhNodes[nodeIdx].BoundsMin = nodeBounds.Min;
+    m_BvhNodes[nodeIdx].BoundsMax = nodeBounds.Max;
+
+    const uint32 count = end - begin;
+    if (count <= kBvhLeafTarget || depth >= kMaxBvhDepth)
+    {
+        m_BvhNodes[nodeIdx].LeftOrFirst = begin;
+        m_BvhNodes[nodeIdx].TriCount = count;
+        return;
+    }
+
+    // Evaluate binned SAH splits along every axis with non-degenerate centroid extent.
+    const float32 parentArea = nodeBounds.SurfaceArea();
+    float32 bestCost = std::numeric_limits<float32>::infinity();
+    int32 bestAxis = -1;
+    uint32 bestSplitBin = 0u;
+    float32 bestAxisMin = 0.0f;
+    float32 bestAxisScale = 0.0f;
+
+    std::array<SahBin, kBvhBins> bins{};
+    std::array<float32, kBvhBins - 1u> leftAreas{};
+    std::array<uint32, kBvhBins - 1u> leftCounts{};
+    std::array<float32, kBvhBins - 1u> rightAreas{};
+    std::array<uint32, kBvhBins - 1u> rightCounts{};
+
+    for (size_t axis = 0u; axis < 3u; ++axis)
+    {
+        const float32 cMin = centroidBounds.Min[axis];
+        const float32 cExtent = centroidBounds.Max[axis] - cMin;
+        if (cExtent <= kMinCentroidExtent)
+            continue;
+
+        bins.fill(SahBin{});
+        const float32 scale = static_cast<float32>(kBvhBins) / cExtent;
+        for (uint32 i = begin; i < end; ++i)
+        {
+            const TriangleBuildInfo& info = buildInfo[m_BvhTriIndices[i]];
+            const float32 rel = (info.Centroid[axis] - cMin) * scale;
+            const uint32 b = std::min<uint32>(kBvhBins - 1u, static_cast<uint32>(std::max(0.0f, rel)));
+            bins[b].Bounds.Expand(info.BoundsMin, info.BoundsMax);
+            ++bins[b].Count;
+        }
+
+        Aabb leftBox{};
+        uint32 leftCount = 0u;
+        for (size_t i = 0u; i + 1u < kBvhBins; ++i)
+        {
+            leftCount += bins[i].Count;
+            if (bins[i].Count > 0u)
+                leftBox.Expand(bins[i].Bounds.Min, bins[i].Bounds.Max);
+            leftCounts[i] = leftCount;
+            leftAreas[i] = leftCount > 0u ? leftBox.SurfaceArea() : 0.0f;
+        }
+
+        Aabb rightBox{};
+        uint32 rightCount = 0u;
+        for (size_t i = kBvhBins - 1u; i > 0u; --i)
+        {
+            rightCount += bins[i].Count;
+            if (bins[i].Count > 0u)
+                rightBox.Expand(bins[i].Bounds.Min, bins[i].Bounds.Max);
+            rightCounts[i - 1u] = rightCount;
+            rightAreas[i - 1u] = rightCount > 0u ? rightBox.SurfaceArea() : 0.0f;
+        }
+
+        for (size_t i = 0u; i + 1u < kBvhBins; ++i)
+        {
+            if (leftCounts[i] == 0u || rightCounts[i] == 0u)
+                continue;
+            const float32 cost =
+                static_cast<float32>(leftCounts[i]) * leftAreas[i] +
+                static_cast<float32>(rightCounts[i]) * rightAreas[i];
+            if (cost < bestCost)
+            {
+                bestCost = cost;
+                bestAxis = static_cast<int32>(axis);
+                bestSplitBin = static_cast<uint32>(i + 1u);
+                bestAxisMin = cMin;
+                bestAxisScale = scale;
+            }
+        }
+    }
+
+    uint32 split = begin;
+    const float32 leafCost = parentArea * static_cast<float32>(count);
+    if (bestAxis >= 0 && bestCost < leafCost)
+    {
+        const size_t axis = static_cast<size_t>(bestAxis);
+        auto it = std::partition(
+            m_BvhTriIndices.begin() + static_cast<std::ptrdiff_t>(begin),
+            m_BvhTriIndices.begin() + static_cast<std::ptrdiff_t>(end),
+            [&](uint32 triIdx) {
+                const float32 rel = (buildInfo[triIdx].Centroid[axis] - bestAxisMin) * bestAxisScale;
+                const uint32 b = std::min<uint32>(kBvhBins - 1u, static_cast<uint32>(std::max(0.0f, rel)));
+                return b < bestSplitBin;
+            });
+        split = static_cast<uint32>(it - m_BvhTriIndices.begin());
+    }
+
+    if (split == begin || split == end)
+    {
+        // Median fallback on longest centroid axis keeps tree balanced on skewed or tied inputs.
+        size_t fallbackAxis = 0u;
+        float32 bestExtent = centroidBounds.Max.x - centroidBounds.Min.x;
+        const float32 extY = centroidBounds.Max.y - centroidBounds.Min.y;
+        const float32 extZ = centroidBounds.Max.z - centroidBounds.Min.z;
+        if (extY > bestExtent)
+        {
+            bestExtent = extY;
+            fallbackAxis = 1u;
+        }
+        if (extZ > bestExtent)
+            fallbackAxis = 2u;
+
+        split = begin + count / 2u;
+        std::nth_element(
+            m_BvhTriIndices.begin() + static_cast<std::ptrdiff_t>(begin),
+            m_BvhTriIndices.begin() + static_cast<std::ptrdiff_t>(split),
+            m_BvhTriIndices.begin() + static_cast<std::ptrdiff_t>(end),
+            [&](uint32 a, uint32 b) {
+                return buildInfo[a].Centroid[fallbackAxis] < buildInfo[b].Centroid[fallbackAxis];
+            });
+    }
+
+    const uint32 leftIdx = static_cast<uint32>(m_BvhNodes.size());
+    m_BvhNodes.emplace_back();
+    m_BvhNodes.emplace_back();
+    m_BvhNodes[nodeIdx].LeftOrFirst = leftIdx;
+    m_BvhNodes[nodeIdx].TriCount = 0u;
+
+    BuildBvhNodeLocked(leftIdx, begin, split, depth + 1u, buildInfo);
+    BuildBvhNodeLocked(leftIdx + 1u, split, end, depth + 1u, buildInfo);
+}
+
+bool AcousticScene::TraceClosestHit(const Mathematics::Vector3& origin,
+                                    const Mathematics::Vector3& dir,
+                                    float32 maxT,
+                                    float32& outT,
+                                    uint32& outTriIndex) const
+{
+    if (m_Triangles.empty() || maxT <= 0.0f)
+        return false;
+
+    EnsureBvhBuilt();
+    if (m_BvhNodes.empty())
+        return false;
+
+    float32 bestT = maxT;
+    uint32 bestTri = 0u;
+    bool hitAny = false;
+
+    std::array<uint32, 64> stack{};
+    size_t stackTop = 0u;
+    stack[stackTop++] = 0u;
+
+    while (stackTop > 0u)
+    {
+        const uint32 nodeIdx = stack[--stackTop];
+        const BvhNode& node = m_BvhNodes[nodeIdx];
+
+        float32 nodeTMin = 0.0f;
+        if (!RayIntersectsAabb(origin, dir, node.BoundsMin, node.BoundsMax, bestT, nodeTMin))
+            continue;
+
+        if (node.TriCount > 0u)
+        {
+            const uint32 end = node.LeftOrFirst + node.TriCount;
+            for (uint32 i = node.LeftOrFirst; i < end; ++i)
+            {
+                const uint32 triIdx = m_BvhTriIndices[i];
+                const Triangle& tri = m_Triangles[triIdx];
+                float32 t = 0.0f;
+                if (RayTriangleAnyHit(origin, dir, bestT, tri.V0, tri.V1, tri.V2, t))
+                {
+                    bestT = t;
+                    bestTri = triIdx;
+                    hitAny = true;
+                }
+            }
+            continue;
+        }
+
+        const uint32 leftIdx = node.LeftOrFirst;
+        const uint32 rightIdx = leftIdx + 1u;
+        float32 tLeft = 0.0f;
+        float32 tRight = 0.0f;
+        const bool hitLeft =
+            RayIntersectsAabb(origin, dir, m_BvhNodes[leftIdx].BoundsMin,
+                              m_BvhNodes[leftIdx].BoundsMax, bestT, tLeft);
+        const bool hitRight =
+            RayIntersectsAabb(origin, dir, m_BvhNodes[rightIdx].BoundsMin,
+                              m_BvhNodes[rightIdx].BoundsMax, bestT, tRight);
+
+        if (hitLeft && hitRight)
+        {
+            // Push far child first so near child pops first and tightens bestT faster.
+            const uint32 nearIdx = (tLeft <= tRight) ? leftIdx : rightIdx;
+            const uint32 farIdx = (tLeft <= tRight) ? rightIdx : leftIdx;
+            if (stackTop + 2u <= stack.size())
+            {
+                stack[stackTop++] = farIdx;
+                stack[stackTop++] = nearIdx;
+            }
+        }
+        else if (hitLeft && stackTop < stack.size())
+        {
+            stack[stackTop++] = leftIdx;
+        }
+        else if (hitRight && stackTop < stack.size())
+        {
+            stack[stackTop++] = rightIdx;
+        }
+    }
+
+    if (hitAny)
+    {
+        outT = bestT;
+        outTriIndex = bestTri;
+    }
+    return hitAny;
 }
 
 void AcousticScene::RecomputeFingerprint()
@@ -190,17 +569,8 @@ DirectAcousticPath AcousticScene::EvaluateDirectPath(const Mathematics::Vector3&
         const Mathematics::Vector3 rayDir = rayDelta * (1.0f / rayDist);
 
         float32 bestT = rayDist;
-        int32 hitMat = -1;
-        for (const Triangle& tri : m_Triangles)
-        {
-            float32 t = 0.0f;
-            if (RayTriangleAnyHit(listener, rayDir, bestT, tri.V0, tri.V1, tri.V2, t))
-            {
-                bestT = t;
-                hitMat = static_cast<int32>(tri.MaterialIndex);
-            }
-        }
-        if (hitMat < 0)
+        uint32 hitTri = 0u;
+        if (!TraceClosestHit(listener, rayDir, bestT, bestT, hitTri))
         {
             ++unoccluded;
             transSum.x += 1.0f;
@@ -209,7 +579,8 @@ DirectAcousticPath AcousticScene::EvaluateDirectPath(const Mathematics::Vector3&
         }
         else
         {
-            const AcousticMaterial& mat = m_Materials[static_cast<size_t>(hitMat)];
+            const uint32 hitMat = m_Triangles[hitTri].MaterialIndex;
+            const AcousticMaterial& mat = m_Materials[hitMat];
             transSum.x += Math::Clamp01(mat.TransmissionLow);
             transSum.y += Math::Clamp01(mat.TransmissionMid);
             transSum.z += Math::Clamp01(mat.TransmissionHigh);
@@ -249,22 +620,13 @@ RoomReverbEstimate AcousticScene::EvaluateRoomReverb(const Mathematics::Vector3&
         };
 
         float32 bestT = maxRayDistance;
-        int32 hitMat = -1;
-        for (const Triangle& tri : m_Triangles)
-        {
-            float32 t = 0.0f;
-            if (RayTriangleAnyHit(listenerPosition, dir, bestT, tri.V0, tri.V1, tri.V2, t))
-            {
-                bestT = t;
-                hitMat = static_cast<int32>(tri.MaterialIndex);
-            }
-        }
-
-        if (hitMat >= 0)
+        uint32 hitTri = 0u;
+        if (TraceClosestHit(listenerPosition, dir, bestT, bestT, hitTri))
         {
             ++hitCount;
             distanceSum += bestT;
-            const AcousticMaterial& mat = m_Materials[static_cast<size_t>(hitMat)];
+            const uint32 hitMat = m_Triangles[hitTri].MaterialIndex;
+            const AcousticMaterial& mat = m_Materials[hitMat];
             absorptionSum += Math::Clamp01(mat.Absorption);
         }
     }
@@ -281,6 +643,177 @@ RoomReverbEstimate AcousticScene::EvaluateRoomReverb(const Mathematics::Vector3&
     est.Damping = std::clamp(0.15f + meanAbsorption * 0.75f, 0.10f, 0.90f);
     est.WetMix = Math::Clamp01(est.EnclosureRatio * (0.18f + 0.37f * (1.0f - meanAbsorption * 0.5f)));
     return est;
+}
+
+AcousticRayHit AcousticScene::Raycast(const Mathematics::Vector3& origin,
+                                      const Mathematics::Vector3& direction,
+                                      float32 maxDistance) const
+{
+    AcousticRayHit hit{};
+    if (m_Triangles.empty() || maxDistance <= 0.0f)
+        return hit;
+
+    const float32 dirLen = direction.Length();
+    if (dirLen <= 1.0e-6f)
+        return hit;
+    const Mathematics::Vector3 unitDir = direction * (1.0f / dirLen);
+
+    float32 bestT = maxDistance;
+    uint32 hitTri = 0u;
+    if (!TraceClosestHit(origin, unitDir, maxDistance, bestT, hitTri))
+        return hit;
+
+    const Triangle& tri = m_Triangles[hitTri];
+    Mathematics::Vector3 normal =
+        Mathematics::Vector3::Cross(tri.V1 - tri.V0, tri.V2 - tri.V0)
+            .NormalizeOr(unitDir * -1.0f);
+    if (Mathematics::Vector3::Dot(normal, unitDir) > 0.0f)
+        normal = normal * -1.0f;
+
+    hit.Hit = true;
+    hit.Distance = bestT;
+    hit.Position = origin + unitDir * bestT;
+    hit.Normal = normal;
+    hit.Material = m_Materials[tri.MaterialIndex];
+    return hit;
+}
+
+bool AcousticScene::FindDiffractionEdge(const Mathematics::Vector3& listener,
+                                        const Mathematics::Vector3& source,
+                                        Mathematics::Vector3& outEdgePoint) const
+{
+    const Mathematics::Vector3 delta = source - listener;
+    const float32 directDist = delta.Length();
+    if (m_Triangles.empty() || directDist <= 1.0e-4f)
+        return false;
+
+    const Mathematics::Vector3 dir = delta * (1.0f / directDist);
+    float32 hitT = 0.0f;
+    uint32 hitTri = 0u;
+    if (!TraceClosestHit(listener, dir, directDist, hitT, hitTri))
+        return false;
+
+    const Mathematics::Vector3 hitPos = listener + dir * hitT;
+    Mathematics::Vector3 right{};
+    Mathematics::Vector3 up{};
+    BuildOrthonormalBasis(dir, right, up);
+
+    auto isDetourClear = [this, &listener, &source](const Mathematics::Vector3& candidate) -> bool {
+        const Mathematics::Vector3 legA = candidate - listener;
+        const float32 distA = legA.Length();
+        if (distA > 1.0e-4f)
+        {
+            float32 t = 0.0f;
+            uint32 tri = 0u;
+            if (TraceClosestHit(listener, legA * (1.0f / distA), distA, t, tri))
+                return false;
+        }
+        const Mathematics::Vector3 legB = source - candidate;
+        const float32 distB = legB.Length();
+        if (distB > 1.0e-4f)
+        {
+            float32 t = 0.0f;
+            uint32 tri = 0u;
+            if (TraceClosestHit(candidate, legB * (1.0f / distB), distB, t, tri))
+                return false;
+        }
+        return true;
+    };
+
+    static constexpr std::array<float32, 7> kSearchRadii{0.5f, 1.0f, 2.0f, 4.0f, 6.0f, 8.0f, 12.0f};
+    constexpr uint32 kRadialDirs = 8u;
+    bool found = false;
+    float32 bestDetour = std::numeric_limits<float32>::infinity();
+    Mathematics::Vector3 bestPoint{};
+
+    for (uint32 d = 0u; d < kRadialDirs; ++d)
+    {
+        const float32 angle =
+            (2.0f * std::numbers::pi_v<float32> * static_cast<float32>(d)) /
+            static_cast<float32>(kRadialDirs);
+        const Mathematics::Vector3 radial = right * std::cos(angle) + up * std::sin(angle);
+
+        float32 prevRadius = 0.0f;
+        for (float32 radius : kSearchRadii)
+        {
+            const Mathematics::Vector3 candidate = hitPos + radial * radius;
+            if (!isDetourClear(candidate))
+            {
+                prevRadius = radius;
+                continue;
+            }
+
+            // Binary-refine along the radial ray to hug the silhouette edge closely.
+            float32 lo = prevRadius;
+            float32 hi = radius;
+            for (int iter = 0; iter < 5; ++iter)
+            {
+                const float32 mid = 0.5f * (lo + hi);
+                if (isDetourClear(hitPos + radial * mid))
+                    hi = mid;
+                else
+                    lo = mid;
+            }
+
+            const Mathematics::Vector3 refined = hitPos + radial * hi;
+            const float32 detour = (refined - listener).Length() + (source - refined).Length();
+            if (detour < bestDetour)
+            {
+                bestDetour = detour;
+                bestPoint = refined;
+                found = true;
+            }
+            break;
+        }
+    }
+
+    if (found)
+        outEdgePoint = bestPoint;
+    return found;
+}
+
+DiffractionResult AcousticScene::EvaluateEdgeDiffraction(const Mathematics::Vector3& listener,
+                                                         const Mathematics::Vector3& source,
+                                                         const Mathematics::Vector3& edgePoint) const
+{
+    const AcousticRaycastCallback cb = [this](const Mathematics::Vector3& origin,
+                                              const Mathematics::Vector3& direction,
+                                              float32 maxDistance) -> AcousticRayHit {
+        return Raycast(origin, direction, maxDistance);
+    };
+    return AcousticPropagation::EvaluateEdgeDiffraction(listener, source, edgePoint, cb);
+}
+
+DiffractionResult AcousticScene::EvaluateAutoEdgeDiffraction(
+    const Mathematics::Vector3& listener,
+    const Mathematics::Vector3& source) const
+{
+    const Mathematics::Vector3 delta = source - listener;
+    const float32 directDist = delta.Length();
+    if (m_Triangles.empty() || directDist <= 1.0e-4f)
+        return AcousticPropagation::ComputeEdgeDiffraction(listener, source, source, false);
+
+    float32 hitT = 0.0f;
+    uint32 hitTri = 0u;
+    if (!TraceClosestHit(listener, delta * (1.0f / directDist), directDist, hitT, hitTri))
+        return AcousticPropagation::ComputeEdgeDiffraction(listener, source, source, false);
+
+    Mathematics::Vector3 edgePoint{};
+    if (FindDiffractionEdge(listener, source, edgePoint))
+        return AcousticPropagation::ComputeEdgeDiffraction(listener, source, edgePoint, true);
+
+    DiffractionResult enclosed{};
+    enclosed.IsBlocked = true;
+    enclosed.DirectDistanceMeters = directDist;
+    enclosed.DetourDistanceMeters = directDist;
+    enclosed.PathDifferenceMeters = 0.0f;
+    enclosed.AttenuationLow = 0.0f;
+    enclosed.AttenuationMid = 0.0f;
+    enclosed.AttenuationHigh = 0.0f;
+    enclosed.BroadbandGain = 0.0f;
+    enclosed.SuggestedLowPassCutoffHz = 300.0f;
+    enclosed.ApparentDirection = delta * (1.0f / directDist);
+    return enclosed;
 }
 
 bool AcousticScene::TryLoadSteamAudio(const std::filesystem::path& libraryOverride)

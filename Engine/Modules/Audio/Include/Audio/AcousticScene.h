@@ -7,12 +7,17 @@
 #include "Types/Types.h"
 
 #include <array>
+#include <atomic>
 #include <filesystem>
+#include <mutex>
 #include <span>
 #include <vector>
 
 namespace GameEngine::Audio
 {
+
+struct AcousticRayHit;
+struct DiffractionResult;
 
 struct AcousticMaterial
 {
@@ -56,6 +61,7 @@ class AcousticScene
 
     uint64 GeometryFingerprint() const { return m_Fingerprint; }
     size_t TriangleCount() const { return m_Triangles.size(); }
+    size_t BvhNodeCount() const;
 
     DirectAcousticPath EvaluateDirectPath(const Mathematics::Vector3& source,
                                             const Mathematics::Vector3& listener,
@@ -65,6 +71,27 @@ class AcousticScene
     RoomReverbEstimate EvaluateRoomReverb(const Mathematics::Vector3& listenerPosition,
                                             uint32 rayCount = 24u,
                                             float32 maxRayDistance = 40.0f) const;
+
+    /// Traces a single BVH-accelerated closest-hit ray against static acoustic geometry.
+    AcousticRayHit Raycast(const Mathematics::Vector3& origin,
+                           const Mathematics::Vector3& direction,
+                           float32 maxDistance) const;
+
+    /// Searches radially around an occluding hit point for the shortest clear silhouette detour.
+    bool FindDiffractionEdge(const Mathematics::Vector3& listener,
+                             const Mathematics::Vector3& source,
+                             Mathematics::Vector3& outEdgePoint) const;
+
+    /// Evaluates three-band edge diffraction around `edgePoint` using BVH line-of-sight checks.
+    DiffractionResult EvaluateEdgeDiffraction(const Mathematics::Vector3& listener,
+                                              const Mathematics::Vector3& source,
+                                              const Mathematics::Vector3& edgePoint) const;
+
+    /// Evaluates direct occlusion and, when blocked, locates the shortest silhouette edge detour
+    /// to compute three-band diffraction attenuation and cutoff. Returns BroadbandGain = 0 when
+    /// fully enclosed with no clear detour (callers should fall back to material transmission).
+    DiffractionResult EvaluateAutoEdgeDiffraction(const Mathematics::Vector3& listener,
+                                                  const Mathematics::Vector3& source) const;
 
     // Optional Steam Audio (libphonon) dynamic loader; returns false cleanly
     // when phonon is absent so callers fall back to the built-in path.
@@ -83,10 +110,39 @@ class AcousticScene
         uint32 MaterialIndex = 0;
     };
 
+    struct BvhNode
+    {
+        Mathematics::Vector3 BoundsMin{};
+        uint32 LeftOrFirst = 0u;
+        Mathematics::Vector3 BoundsMax{};
+        uint32 TriCount = 0u; // > 0 => leaf, == 0 => internal (children at LeftOrFirst, LeftOrFirst + 1)
+    };
+
+    struct TriangleBuildInfo
+    {
+        Mathematics::Vector3 BoundsMin{};
+        Mathematics::Vector3 BoundsMax{};
+        Mathematics::Vector3 Centroid{};
+    };
+
     void RecomputeFingerprint();
+    void InvalidateBvh();
+    void EnsureBvhBuilt() const;
+    void RebuildBvhLocked() const;
+    void BuildBvhNodeLocked(uint32 nodeIdx, uint32 begin, uint32 end, uint32 depth,
+                            std::span<const TriangleBuildInfo> buildInfo) const;
+    bool TraceClosestHit(const Mathematics::Vector3& origin,
+                         const Mathematics::Vector3& dir,
+                         float32 maxT,
+                         float32& outT,
+                         uint32& outTriIndex) const;
 
     std::vector<AcousticMaterial> m_Materials;
     std::vector<Triangle> m_Triangles;
+    mutable std::vector<BvhNode> m_BvhNodes;
+    mutable std::vector<uint32> m_BvhTriIndices;
+    mutable std::mutex m_BvhMutex;
+    mutable std::atomic<bool> m_BvhDirty{true};
     uint64 m_Fingerprint = 0;
     void* m_PhononLibrary = nullptr;
 };
