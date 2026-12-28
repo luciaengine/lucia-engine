@@ -26,6 +26,9 @@
 #if defined(RENDERING_HAS_METAL)
 #include "../Metal/MetalDevice.h"
 #endif
+#if defined(GE_RENDERING_DX12)
+#include "../DX12/DX12Device.h"
+#endif
 #include "Logger/Logger.h"
 #include <algorithm>
 #include <cassert>
@@ -220,7 +223,7 @@ std::unique_ptr<CommandList> IDevice::CreateSecondaryCommandList(QueueType /*que
         // Determine which API to use
         GraphicsAPI targetAPI = desc.preferredAPI;
 
-        // Environment override (GE_GFX_API=auto|vulkan|metal|webgpu|wgpu). Wins over the
+        // Environment override (GE_GFX_API=auto|vulkan|metal|webgpu|wgpu|dx12|d3d12). Wins over the
         // caller's preference; unknown or unbuilt values log a warning and are ignored.
         if (const char* envApi = std::getenv("GE_GFX_API")) {
             std::string requested(envApi);
@@ -234,10 +237,12 @@ std::unique_ptr<CommandList> IDevice::CreateSecondaryCommandList(QueueType /*que
                     overrideAPI = GraphicsAPI::Metal;
                 } else if (requested == "webgpu" || requested == "wgpu") {
                     overrideAPI = GraphicsAPI::WebGPU;
+                } else if (requested == "dx12" || requested == "d3d12") {
+                    overrideAPI = GraphicsAPI::DX12;
                 }
                 if (!overrideAPI.has_value()) {
                     Logger::Log::Warning(
-                        "DeviceFactory: GE_GFX_API value '{}' is unknown (expected auto, vulkan, metal, webgpu, or wgpu); ignoring",
+                        "DeviceFactory: GE_GFX_API value '{}' is unknown (expected auto, vulkan, metal, webgpu, wgpu, dx12, or d3d12); ignoring",
                         requested);
                 } else if (*overrideAPI != targetAPI) {
                     if (IsAPISupported(*overrideAPI)) {
@@ -293,6 +298,14 @@ std::unique_ptr<CommandList> IDevice::CreateSecondaryCommandList(QueueType /*que
                 return nullptr;
             #endif
 
+            case GraphicsAPI::DX12:
+            #if defined(GE_RENDERING_DX12)
+                return std::make_unique<DX12Device>();
+            #else
+                Logger::Log::Error("DeviceFactory: DirectX 12 backend is disabled in this build");
+                return nullptr;
+            #endif
+
             default:
                 Logger::Log::Error("DeviceFactory: Unsupported graphics API");
                 return nullptr;
@@ -313,6 +326,10 @@ std::unique_ptr<CommandList> IDevice::CreateSecondaryCommandList(QueueType /*que
 
 #if defined(RENDERING_HAS_WEBGPU)
         apis.push_back(GraphicsAPI::WebGPU);
+#endif
+
+#if defined(GE_RENDERING_DX12)
+        apis.push_back(GraphicsAPI::DX12);
 #endif
 
         return apis;
