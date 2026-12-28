@@ -21,12 +21,19 @@ public:
     // Safe alternative to returning a raw pointer across a lock boundary.
     uint32 CopyPoints(PathHandle handle, Mathematics::WorldPosition* outBuffer, uint32 bufferCapacity) const;
 
+    /// Replaces the off-mesh link traversal metadata associated with a live path handle.
+    void SetTraversals(PathHandle handle, std::span<const OffMeshLinkTraversal> traversals);
+    uint32 GetTraversalCount(PathHandle handle) const;
+    /// Copies the off-mesh link traversal metadata associated with a live path handle into `outTraversals`.
+    void CopyTraversals(PathHandle handle, std::vector<OffMeshLinkTraversal>& outTraversals) const;
+
     void Clear();
 
 private:
     struct Entry
     {
         std::vector<Mathematics::WorldPosition> Points;
+        std::vector<OffMeshLinkTraversal> Traversals;
         uint32 Generation = 0;
         bool Active = false;
     };

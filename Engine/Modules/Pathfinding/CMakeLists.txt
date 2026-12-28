@@ -78,6 +78,7 @@ if(BUILD_TESTING)
         Tests/DetourNavMapChartTests.cpp
         Tests/DetourNavMapReplacementTests.cpp
         Tests/NavSurfaceFileTests.cpp
+        Tests/OffMeshLinkTests.cpp
         Tests/PathSmootherTests.cpp
     )
     # CMake contributes an OBJECT library's .obj files only for DIRECT link
@@ -99,6 +100,7 @@ if(BUILD_TESTING)
         target_link_libraries(PathfindingTests PRIVATE RecastNavigation::Detour)
     else()
         set_source_files_properties(Tests/DetourNavMapChartTests.cpp Tests/DetourNavMapReplacementTests.cpp
+            Tests/OffMeshLinkTests.cpp
             PROPERTIES HEADER_FILE_ONLY ON)
     endif()
     ge_set_output_tests(PathfindingTests)
