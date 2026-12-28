@@ -1,6 +1,7 @@
 #include "Networking/NetworkSession.h"
 
 #include "Logger/Logger.h"
+#include "Networking/NetBitStream.h"
 #include "Networking/SteamClient.h"
 #include "Networking/SteamTransport.h"
 
@@ -29,14 +30,22 @@ constexpr uint8 kMsgPeerInterest = 9u;
 
 constexpr uint8 kMsgSnapshotPart = 10u;
 constexpr uint8 kMsgEntityIdentity = 11u;
+constexpr uint8 kMsgSnapshotPartV2 = 12u;
+constexpr uint8 kMsgSpawnEntityV2 = 13u;
+constexpr uint8 kMsgPeerInterestWorld = 14u;
 constexpr uint8 kDgramSnapshotDelta = 20u;
 constexpr uint8 kDgramClientInputAck = 21u;
+constexpr uint8 kDgramSnapshotDeltaV2 = 22u;
 
 constexpr uint8 kDirtyPosition = 1u << 0;
 constexpr uint8 kDirtyRotation = 1u << 1;
 constexpr uint8 kDirtyLinearVel = 1u << 2;
 constexpr uint8 kDirtyAngularVel = 1u << 3;
 constexpr uint8 kDirtyCustomState = 1u << 4;
+constexpr uint8 kDirtyWorldPos = 1u << 5;
+constexpr uint8 kDirtySchema = 1u << 6;
+
+constexpr size_t kMaxSchemaPayloadBytes = 4096u;
 
 constexpr size_t kMaxRedundantInputFrames = 4u;
 constexpr float32 kDeltaEps = 1.0e-4f;
@@ -166,13 +175,36 @@ bool QuatDiffer(const Mathematics::Quaternion& a, const Mathematics::Quaternion&
            std::fabs(ga.y - gb.y) > kDeltaEps || std::fabs(ga.z - gb.z) > kDeltaEps;
 }
 
+bool WorldPosDiffer(const Mathematics::WorldPosition& a, const Mathematics::WorldPosition& b)
+{
+    const float64 eps = static_cast<float64>(kDeltaEps);
+    return std::fabs(a.X - b.X) > eps || std::fabs(a.Y - b.Y) > eps ||
+           std::fabs(a.Z - b.Z) > eps;
+}
+
+Mathematics::WorldPosition EffectiveWorldPosition(const ReplicatedEntityRecord& entity)
+{
+    return entity.HasWorldPosition ? entity.WorldPos
+                                   : Mathematics::WorldPosition::FromVector3(entity.Position);
+}
+
+bool UsesV2SnapshotFormat(const ReplicatedEntityRecord& entity)
+{
+    return entity.HasWorldPosition || entity.SchemaId != 0u || !entity.SchemaPayload.empty();
+}
+
 uint8 ComputeEntityDirtyMask(const ReplicatedEntityRecord& current,
                              const ReplicatedEntityRecord* baseline)
 {
     if (!baseline)
     {
-        return kDirtyPosition | kDirtyRotation | kDirtyLinearVel | kDirtyAngularVel |
-               (current.CustomState.empty() && current.StateVersion == 0u ? 0u : kDirtyCustomState);
+        uint8 mask = kDirtyPosition | kDirtyRotation | kDirtyLinearVel | kDirtyAngularVel |
+                     (current.CustomState.empty() && current.StateVersion == 0u ? 0u : kDirtyCustomState);
+        if (current.HasWorldPosition)
+            mask |= kDirtyWorldPos;
+        if (current.SchemaId != 0u || !current.SchemaPayload.empty())
+            mask |= kDirtySchema;
+        return mask;
     }
 
     uint8 mask = 0u;
@@ -189,7 +221,124 @@ uint8 ComputeEntityDirtyMask(const ReplicatedEntityRecord& current,
     {
         mask |= kDirtyCustomState;
     }
+    if (current.HasWorldPosition &&
+        (!baseline->HasWorldPosition || WorldPosDiffer(current.WorldPos, baseline->WorldPos)))
+    {
+        mask |= kDirtyWorldPos;
+    }
+    if (current.SchemaId != baseline->SchemaId || current.SchemaPayload != baseline->SchemaPayload)
+    {
+        mask |= kDirtySchema;
+    }
     return mask;
+}
+
+void WriteEntitySpawnV2(std::vector<uint8>& out, const ReplicatedEntityRecord& e)
+{
+    NetBitWriter writer(128u);
+    writer.WriteU8(kMsgSpawnEntityV2);
+    writer.WriteU64(e.NetId);
+    writer.WriteU32(e.OwnerPeerId);
+    writer.WriteU32(e.ArchetypeHash);
+    writer.WriteBool(e.AlwaysRelevant);
+    writer.WriteU8(e.Priority);
+    writer.WriteVector3(e.Position);
+    writer.WriteQuaternion48(e.Rotation);
+    writer.WriteVector3(e.LinearVelocity);
+    writer.WriteVector3(e.AngularVelocity);
+    writer.WriteVarUInt32(e.StateVersion);
+    const uint32 customLen =
+        static_cast<uint32>(std::min<size_t>(e.CustomState.size(), kMaxReplicatedCustomBytes));
+    writer.WriteVarUInt32(customLen);
+    if (customLen > 0u)
+        writer.WriteBytes(std::span<const uint8>(e.CustomState.data(), customLen));
+    writer.WriteBool(e.HasWorldPosition);
+    if (e.HasWorldPosition)
+        writer.WriteWorldPosition(e.WorldPos);
+    writer.WriteVarUInt32(e.SchemaId);
+    const uint32 schemaLen =
+        static_cast<uint32>(std::min<size_t>(e.SchemaPayload.size(), kMaxSchemaPayloadBytes));
+    writer.WriteVarUInt32(schemaLen);
+    if (schemaLen > 0u)
+        writer.WriteBytes(std::span<const uint8>(e.SchemaPayload.data(), schemaLen));
+    out = writer.TakeBuffer();
+}
+
+bool ReadEntitySpawnV2(std::span<const uint8> in, ReplicatedEntityRecord& out)
+{
+    NetBitReader reader(in);
+    uint32 customLen = 0u;
+    uint32 schemaLen = 0u;
+    if (!reader.ReadU64(out.NetId) || !reader.ReadU32(out.OwnerPeerId) ||
+        !reader.ReadU32(out.ArchetypeHash) || !reader.ReadBool(out.AlwaysRelevant) ||
+        !reader.ReadU8(out.Priority) || !reader.ReadVector3(out.Position) ||
+        !reader.ReadQuaternion48(out.Rotation) || !reader.ReadVector3(out.LinearVelocity) ||
+        !reader.ReadVector3(out.AngularVelocity) || !reader.ReadVarUInt32(out.StateVersion) ||
+        !reader.ReadVarUInt32(customLen) || customLen > kMaxReplicatedCustomBytes)
+    {
+        return false;
+    }
+    out.CustomState.resize(customLen);
+    if (customLen > 0u && !reader.ReadBytes(out.CustomState))
+        return false;
+    if (!reader.ReadBool(out.HasWorldPosition))
+        return false;
+    if (out.HasWorldPosition && !reader.ReadWorldPosition(out.WorldPos))
+        return false;
+    if (!reader.ReadVarUInt32(out.SchemaId) || !reader.ReadVarUInt32(schemaLen) ||
+        schemaLen > kMaxSchemaPayloadBytes)
+    {
+        return false;
+    }
+    out.SchemaPayload.resize(schemaLen);
+    if (schemaLen > 0u && !reader.ReadBytes(out.SchemaPayload))
+        return false;
+    return true;
+}
+
+void WriteEntityDeltaV2(NetBitWriter& writer,
+                        const ReplicatedEntityRecord& e,
+                        uint8 mask,
+                        const Mathematics::WorldPosition* ackedWorldPos)
+{
+    writer.WriteVarUInt64(e.NetId);
+    writer.WriteBits(mask, 7u);
+    if ((mask & kDirtyPosition) != 0u)
+        writer.WriteVector3(e.Position);
+    if ((mask & kDirtyRotation) != 0u)
+        writer.WriteQuaternion48(e.Rotation);
+    if ((mask & kDirtyLinearVel) != 0u)
+        writer.WriteVector3(e.LinearVelocity);
+    if ((mask & kDirtyAngularVel) != 0u)
+        writer.WriteVector3(e.AngularVelocity);
+    if ((mask & kDirtyCustomState) != 0u)
+    {
+        writer.WriteVarUInt32(e.StateVersion);
+        const uint32 len =
+            static_cast<uint32>(std::min<size_t>(e.CustomState.size(), kMaxReplicatedCustomBytes));
+        writer.WriteVarUInt32(len);
+        if (len > 0u)
+            writer.WriteBytes(std::span<const uint8>(e.CustomState.data(), len));
+    }
+    if ((mask & kDirtyWorldPos) != 0u)
+    {
+        const bool useDelta = (ackedWorldPos != nullptr);
+        writer.WriteBool(useDelta);
+        if (useDelta)
+            writer.WriteWorldPositionDelta(e.WorldPos, *ackedWorldPos, 32u);
+        else
+            writer.WriteWorldPosition(e.WorldPos);
+    }
+    if ((mask & kDirtySchema) != 0u)
+    {
+        writer.WriteVarUInt32(e.SchemaId);
+        const uint32 len =
+            static_cast<uint32>(std::min<size_t>(e.SchemaPayload.size(), kMaxSchemaPayloadBytes));
+        writer.WriteVarUInt32(len);
+        if (len > 0u)
+            writer.WriteBytes(std::span<const uint8>(e.SchemaPayload.data(), len));
+    }
+    writer.Flush();
 }
 
 void WriteEntityIdentity(std::vector<uint8>& out, const ReplicatedEntityRecord& e)
@@ -374,6 +523,7 @@ bool NetworkSession::StartHost(const NetworkSessionConfig& config, SteamClient* 
     m_NextNetId = 1ull;
     m_Tick = 0u;
     m_Running = true;
+    SyncReplicationGraphConfig();
     return true;
 }
 
@@ -537,6 +687,8 @@ void NetworkSession::StopInternal(const char* reason, bool keepSteamLobby)
     m_Peers.Clear();
     m_Entities.Clear();
     m_HostTickHashes.Clear();
+    m_ReplicationGraph.Clear();
+    m_QueryScratch.Candidates.clear();
     m_PendingRpcs.clear();
     m_PendingCorrections.clear();
     m_PendingDesyncs.clear();
@@ -588,26 +740,23 @@ void NetworkSession::StepNetworkTick()
     PumpTransportEvents();
 }
 
-namespace
+void NetworkSession::SyncReplicationGraphConfig()
 {
-
-bool IsRelevantToPeer(const Mathematics::Vector3& peerOrigin, bool hasInterestOrigin,
-                      float32 interestRadius, const GameEngine::Networking::ReplicatedEntityRecord& entity)
-{
-    if (!hasInterestOrigin || entity.AlwaysRelevant || interestRadius <= 0.0f)
-        return true;
-    const GameEngine::Mathematics::Vector3 d = entity.Position - peerOrigin;
-    const float32 distSq = d.x * d.x + d.y * d.y + d.z * d.z;
-    return distSq <= (interestRadius * interestRadius);
+    ReplicationGraphConfig graphCfg{};
+    graphCfg.CellSizeMeters = m_Config.ReplicationCellSize;
+    graphCfg.DefaultInterestRadius = m_Config.InterestRadius;
+    graphCfg.EnableDistanceTiers = m_Config.EnableReplicationTiers;
+    graphCfg.Tiers = m_Config.ReplicationTiers;
+    m_ReplicationGraph.Configure(graphCfg);
 }
-
-} // namespace
 
 uint64 NetworkSession::RegisterReplicatedEntity(const ReplicatedEntityRecord& initial)
 {
     ReplicatedEntityRecord rec = initial;
     if (rec.CustomState.size() > kMaxReplicatedCustomBytes)
         rec.CustomState.resize(kMaxReplicatedCustomBytes);
+    if (rec.SchemaPayload.size() > kMaxSchemaPayloadBytes)
+        rec.SchemaPayload.resize(kMaxSchemaPayloadBytes);
     if (rec.NetId == 0ull)
         rec.NetId = m_NextNetId++;
     else
@@ -616,12 +765,17 @@ uint64 NetworkSession::RegisterReplicatedEntity(const ReplicatedEntityRecord& in
         rec.OwnerPeerId = m_LocalPeerId != 0u ? m_LocalPeerId : 1u;
 
     m_Entities.InsertOrAssign(rec.NetId, rec);
+    m_ReplicationGraph.UpsertEntity(ReplicationEntityNode{
+        rec.NetId,
+        EffectiveWorldPosition(rec),
+        rec.AlwaysRelevant,
+        rec.Priority,
+    });
     if (IsHost() && m_Transport)
     {
         for (auto& [peerId, peer] : m_Peers)
         {
-            (void)peerId;
-            if (IsRelevantToPeer(peer.InterestOrigin, peer.HasInterestOrigin, m_Config.InterestRadius, rec))
+            if (m_ReplicationGraph.IsEntityInRangeForPeer(peerId, rec.NetId, m_Config.InterestRadius))
             {
                 SyncEntityIdentity(peer, rec);
             }
@@ -634,6 +788,7 @@ bool NetworkSession::UnregisterReplicatedEntity(uint64 netId)
 {
     if (!m_Entities.Erase(netId))
         return false;
+    m_ReplicationGraph.RemoveEntity(netId);
     for (auto& [peerId, peer] : m_Peers)
     {
         (void)peerId;
@@ -660,6 +815,20 @@ void NetworkSession::UpdateEntityState(uint64 netId, const ReplicatedEntityRecor
     existing->CustomState = state.CustomState;
     if (existing->CustomState.size() > kMaxReplicatedCustomBytes)
         existing->CustomState.resize(kMaxReplicatedCustomBytes);
+    existing->WorldPos = state.WorldPos;
+    existing->HasWorldPosition = state.HasWorldPosition;
+    existing->Priority = state.Priority;
+    existing->SchemaId = state.SchemaId;
+    existing->SchemaPayload = state.SchemaPayload;
+    if (existing->SchemaPayload.size() > kMaxSchemaPayloadBytes)
+        existing->SchemaPayload.resize(kMaxSchemaPayloadBytes);
+
+    m_ReplicationGraph.UpsertEntity(ReplicationEntityNode{
+        netId,
+        EffectiveWorldPosition(*existing),
+        existing->AlwaysRelevant,
+        existing->Priority,
+    });
 }
 
 const ReplicatedEntityRecord* NetworkSession::FindEntity(uint64 netId) const
@@ -680,28 +849,39 @@ void NetworkSession::ForEachEntity(const std::function<void(const ReplicatedEnti
 
 void NetworkSession::SetPeerInterestOrigin(uint32 peerId, const Mathematics::Vector3& origin)
 {
+    SetPeerInterestOriginWorld(peerId, Mathematics::WorldPosition::FromVector3(origin));
+}
+
+void NetworkSession::SetPeerInterestOriginWorld(uint32 peerId,
+                                                const Mathematics::WorldPosition& origin)
+{
     if (IsHost())
     {
         if (PeerState* peer = m_Peers.Find(peerId))
         {
-            peer->InterestOrigin = origin;
+            peer->InterestOriginWorld = origin;
+            peer->InterestOrigin = Mathematics::Vector3(static_cast<float32>(origin.X),
+                                                        static_cast<float32>(origin.Y),
+                                                        static_cast<float32>(origin.Z));
             peer->HasInterestOrigin = true;
+            m_ReplicationGraph.SetPeerOrigin(peerId, origin);
         }
         return;
     }
 
     if (m_Transport && m_ServerConnection != kInvalidConnectionId)
     {
-        std::vector<uint8> msg;
-        WriteU8(msg, kMsgPeerInterest);
-        WriteVec3(msg, origin);
-        (void)m_Transport->Send(m_ServerConnection, kChannelControl, msg);
+        NetBitWriter writer(32u);
+        writer.WriteU8(kMsgPeerInterestWorld);
+        writer.WriteWorldPosition(origin);
+        (void)m_Transport->Send(m_ServerConnection, kChannelControl, writer.View());
     }
 }
 
 void NetworkSession::SetInterestRadius(float32 radiusMeters)
 {
     m_Config.InterestRadius = std::max(0.0f, radiusMeters);
+    SyncReplicationGraphConfig();
 }
 
 bool NetworkSession::SendRpc(uint64 targetNetId, uint32 methodHash,
@@ -923,8 +1103,7 @@ void NetworkSession::PumpTransportEvents()
                 SendWelcome(peer);
                 for (const auto& [netId, rec] : m_Entities)
                 {
-                    (void)netId;
-                    if (IsRelevantToPeer(peer.InterestOrigin, peer.HasInterestOrigin, m_Config.InterestRadius, rec))
+                    if (m_ReplicationGraph.IsEntityInRangeForPeer(peerId, netId, m_Config.InterestRadius))
                         SyncEntityIdentity(peer, rec);
                 }
             }
@@ -942,7 +1121,10 @@ void NetworkSession::PumpTransportEvents()
             {
                 const uint32 peerId = FindPeerIdByConnection(ev.Connection);
                 if (peerId != 0u)
+                {
+                    m_ReplicationGraph.RemovePeer(peerId);
                     m_Peers.Erase(peerId);
+                }
             }
             else if (ev.Connection == m_ServerConnection)
             {
@@ -974,6 +1156,8 @@ void NetworkSession::HandleReliableMessage(ConnectionId conn, uint8 /*channel*/,
     {
     case kMsgSnapshotPart:
     case kDgramSnapshotDelta:
+    case kMsgSnapshotPartV2:
+    case kDgramSnapshotDeltaV2:
         if (!IsHost() && conn == m_ServerConnection)
             HandleDatagram(conn, data);
         break;
@@ -1007,6 +1191,15 @@ void NetworkSession::HandleReliableMessage(ConnectionId conn, uint8 /*channel*/,
         {
             ReplicatedEntityRecord rec{};
             if (ReadEntityFull(data, cursor, rec) && rec.NetId != 0ull)
+                m_Entities.InsertOrAssign(rec.NetId, std::move(rec));
+        }
+        break;
+
+    case kMsgSpawnEntityV2:
+        if (!IsHost())
+        {
+            ReplicatedEntityRecord rec{};
+            if (ReadEntitySpawnV2(data.subspan(cursor), rec) && rec.NetId != 0ull)
                 m_Entities.InsertOrAssign(rec.NetId, std::move(rec));
         }
         break;
@@ -1136,6 +1329,19 @@ void NetworkSession::HandleReliableMessage(ConnectionId conn, uint8 /*channel*/,
         }
         break;
 
+    case kMsgPeerInterestWorld:
+        if (IsHost())
+        {
+            NetBitReader reader(data.subspan(cursor));
+            Mathematics::WorldPosition origin{};
+            if (reader.ReadWorldPosition(origin))
+            {
+                if (const uint32 peerId = FindPeerIdByConnection(conn); peerId != 0u)
+                    SetPeerInterestOriginWorld(peerId, origin);
+            }
+        }
+        break;
+
     default:
         break;
     }
@@ -1198,6 +1404,97 @@ void NetworkSession::HandleDatagram(ConnectionId conn, std::span<const uint8> da
         if (dgramType == kDgramSnapshotDelta)
             m_CompletedSnapshotSequence = sequence;
     }
+    else if ((dgramType == kDgramSnapshotDeltaV2 || dgramType == kMsgSnapshotPartV2) &&
+             !IsHost() && conn == m_ServerConnection)
+    {
+        uint32 sequence = 0u;
+        uint32 entityCount = 0u;
+        if (!ReadU32(data, cursor, sequence) || !ReadU32(data, cursor, entityCount))
+            return;
+        if (sequence < m_NewestSnapshotSequence || sequence <= m_CompletedSnapshotSequence)
+            return;
+
+        NetBitReader reader(data.subspan(cursor));
+        for (uint32 i = 0u; i < entityCount; ++i)
+        {
+            uint64 netId = 0ull;
+            uint64 maskBits = 0ull;
+            if (!reader.ReadVarUInt64(netId) || !reader.ReadBits(7u, maskBits))
+                return;
+            const uint8 mask = static_cast<uint8>(maskBits);
+
+            ReplicatedEntityRecord* rec = m_Entities.Find(netId);
+            ReplicatedEntityRecord scratch{};
+            if (!rec)
+            {
+                scratch.NetId = netId;
+                rec = &scratch;
+            }
+            if ((mask & kDirtyPosition) != 0u && !reader.ReadVector3(rec->Position))
+                return;
+            if ((mask & kDirtyRotation) != 0u && !reader.ReadQuaternion48(rec->Rotation))
+                return;
+            if ((mask & kDirtyLinearVel) != 0u && !reader.ReadVector3(rec->LinearVelocity))
+                return;
+            if ((mask & kDirtyAngularVel) != 0u && !reader.ReadVector3(rec->AngularVelocity))
+                return;
+            if ((mask & kDirtyCustomState) != 0u)
+            {
+                uint32 len = 0u;
+                if (!reader.ReadVarUInt32(rec->StateVersion) || !reader.ReadVarUInt32(len) ||
+                    len > kMaxReplicatedCustomBytes)
+                {
+                    return;
+                }
+                rec->CustomState.resize(len);
+                if (len > 0u && !reader.ReadBytes(rec->CustomState))
+                    return;
+            }
+            if ((mask & kDirtyWorldPos) != 0u)
+            {
+                bool isDelta = false;
+                if (!reader.ReadBool(isDelta))
+                    return;
+                Mathematics::WorldPosition decodedPos{};
+                if (isDelta)
+                {
+                    if (!reader.ReadWorldPositionDelta(rec->WorldPos, 32u, decodedPos))
+                        return;
+                }
+                else
+                {
+                    if (!reader.ReadWorldPosition(decodedPos))
+                        return;
+                }
+                rec->WorldPos = decodedPos;
+                rec->HasWorldPosition = true;
+                if ((mask & kDirtyPosition) == 0u)
+                {
+                    rec->Position = Mathematics::Vector3(static_cast<float32>(decodedPos.X),
+                                                         static_cast<float32>(decodedPos.Y),
+                                                         static_cast<float32>(decodedPos.Z));
+                }
+            }
+            if ((mask & kDirtySchema) != 0u)
+            {
+                uint32 schemaLen = 0u;
+                if (!reader.ReadVarUInt32(rec->SchemaId) || !reader.ReadVarUInt32(schemaLen) ||
+                    schemaLen > kMaxSchemaPayloadBytes)
+                {
+                    return;
+                }
+                rec->SchemaPayload.resize(schemaLen);
+                if (schemaLen > 0u && !reader.ReadBytes(rec->SchemaPayload))
+                    return;
+            }
+            reader.AlignToByte();
+            if (rec == &scratch && netId != 0ull)
+                m_Entities.InsertOrAssign(netId, scratch);
+        }
+        m_NewestSnapshotSequence = sequence;
+        if (dgramType == kDgramSnapshotDeltaV2)
+            m_CompletedSnapshotSequence = sequence;
+    }
     else if (dgramType == kDgramClientInputAck && IsHost())
     {
         uint32 ackSequence = 0u;
@@ -1254,11 +1551,20 @@ bool NetworkSession::SyncEntityIdentity(PeerState& peer, const ReplicatedEntityR
 
     // Keep identity ordered with spawn/despawn without overwriting newer datagram state.
     std::vector<uint8> msg;
-    WriteU8(msg, known ? kMsgEntityIdentity : kMsgSpawnEntity);
     if (known)
+    {
+        WriteU8(msg, kMsgEntityIdentity);
         WriteEntityIdentity(msg, entity);
+    }
+    else if (UsesV2SnapshotFormat(entity))
+    {
+        WriteEntitySpawnV2(msg, entity);
+    }
     else
+    {
+        WriteU8(msg, kMsgSpawnEntity);
         WriteEntityFull(msg, entity);
+    }
     if (!m_Transport->Send(peer.Connection, kChannelControl, msg))
         return false;
     peer.KnownIdentities.InsertOrAssign(entity.NetId, identity);
@@ -1282,45 +1588,71 @@ void NetworkSession::BroadcastHostSnapshots()
 
     for (auto& [peerId, peer] : m_Peers)
     {
-        (void)peerId;
-
         // Bound the reliable backlog to one snapshot. Input packets repeat the last completed ACK.
         if (peer.PendingReliableSequence != 0u)
             continue;
+
+        // Spatial hash grid interest query replaces O(Peers * Entities) full-scene scans.
+        m_ReplicationGraph.QueryRelevantForPeer(peerId, m_Tick, m_Config.InterestRadius, m_QueryScratch);
+
+        if (peer.HasInterestOrigin && m_Config.InterestRadius > 0.0f)
+        {
+            if (m_Entities.Size() > m_QueryScratch.Candidates.size())
+                m_EntitiesInterestCulled += (m_Entities.Size() - m_QueryScratch.Candidates.size());
+
+            // Despawn only known entities that left range (O(KnownIdentities), not O(TotalEntities)).
+            std::vector<uint64> leftRange;
+            for (const auto& [knownNetId, knownIdentity] : peer.KnownIdentities)
+            {
+                (void)knownIdentity;
+                if (!m_ReplicationGraph.IsEntityInRangeForPeer(peerId, knownNetId, m_Config.InterestRadius))
+                    leftRange.push_back(knownNetId);
+            }
+            for (uint64 staleId : leftRange)
+            {
+                peer.KnownIdentities.Erase(staleId);
+                peer.SentEntities.Erase(staleId);
+                m_ReplicationGraph.RemovePeerEntity(peerId, staleId);
+                SendDespawnMessage(peer.Connection, staleId);
+            }
+        }
 
         struct PackedDelta
         {
             uint64 NetId = 0ull;
             uint8 DirtyMask = 0u;
             uint8 ChangedMask = 0u;
+            uint32 EstimatedBytes = 0u;
+            bool UseV2 = false;
+            bool HasAckedWorldPos = false;
+            Mathematics::WorldPosition AckedWorldPos{};
             const ReplicatedEntityRecord* Entity = nullptr;
         };
-        std::vector<PackedDelta> deltas;
-        deltas.reserve(m_Entities.Size());
 
-        for (const auto& [netId, entity] : m_Entities)
+        std::vector<PackedDelta> allDirty;
+        std::vector<ReplicationCandidate> dirtyCandidates;
+        std::vector<uint32> dirtyByteEstimates;
+        allDirty.reserve(m_QueryScratch.Candidates.size());
+        dirtyCandidates.reserve(m_QueryScratch.Candidates.size());
+        dirtyByteEstimates.reserve(m_QueryScratch.Candidates.size());
+
+        for (const ReplicationCandidate& candidate : m_QueryScratch.Candidates)
         {
-            if (!IsRelevantToPeer(peer.InterestOrigin, peer.HasInterestOrigin, m_Config.InterestRadius, entity))
-            {
-                if (peer.KnownIdentities.Erase(netId))
-                {
-                    peer.SentEntities.Erase(netId);
-                    SendDespawnMessage(peer.Connection, netId);
-                }
-                ++m_EntitiesInterestCulled;
+            if (!candidate.DueForUpdate)
                 continue;
-            }
-
-            if (!SyncEntityIdentity(peer, entity))
+            const ReplicatedEntityRecord* entity = m_Entities.Find(candidate.NetId);
+            if (!entity)
+                continue;
+            if (!SyncEntityIdentity(peer, *entity))
                 continue;
 
-            const auto* previous = peer.SentEntities.Find(netId);
-            const uint8 changed = ComputeEntityDirtyMask(entity, previous ? &previous->Value : nullptr);
+            const auto* previous = peer.SentEntities.Find(candidate.NetId);
+            const uint8 changed = ComputeEntityDirtyMask(*entity, previous ? &previous->Value : nullptr);
             uint8 mask = changed;
             // Each snapshot must cover changes since the ACK, including a return to the ACKed value.
             if (previous)
             {
-                for (size_t field = 0; field < previous->ChangedAt.size(); ++field)
+                for (size_t field = 0u; field < previous->ChangedAt.size(); ++field)
                 {
                     if (previous->ChangedAt[field] > peer.LastAckedSequence)
                         mask |= static_cast<uint8>(1u << field);
@@ -1329,103 +1661,234 @@ void NetworkSession::BroadcastHostSnapshots()
             if (mask == 0u)
             {
                 ++m_EntitiesDeltaCulled;
+                m_ReplicationGraph.MarkEntitySent(peerId, candidate.NetId, m_Tick);
                 continue;
             }
-            deltas.push_back(PackedDelta{netId, mask, changed, &entity});
+
+            const bool useV2 = UsesV2SnapshotFormat(*entity);
+            uint32 estBytes = 10u;
+            if ((mask & kDirtyPosition) != 0u)
+                estBytes += 12u;
+            if ((mask & kDirtyRotation) != 0u)
+                estBytes += useV2 ? 6u : 16u;
+            if ((mask & kDirtyLinearVel) != 0u)
+                estBytes += 12u;
+            if ((mask & kDirtyAngularVel) != 0u)
+                estBytes += 12u;
+            if ((mask & kDirtyCustomState) != 0u)
+                estBytes += 6u + static_cast<uint32>(std::min<size_t>(entity->CustomState.size(), kMaxReplicatedCustomBytes));
+            if ((mask & kDirtyWorldPos) != 0u)
+                estBytes += 20u;
+            if ((mask & kDirtySchema) != 0u)
+                estBytes += 8u + static_cast<uint32>(std::min<size_t>(entity->SchemaPayload.size(), kMaxSchemaPayloadBytes));
+
+            bool hasAckedWorldPos = false;
+            Mathematics::WorldPosition ackedWorldPos{};
+            if (previous != nullptr && previous->Value.HasWorldPosition &&
+                previous->ChangedAt[5] <= peer.LastAckedSequence)
+            {
+                hasAckedWorldPos = true;
+                ackedWorldPos = previous->Value.WorldPos;
+            }
+            allDirty.push_back(PackedDelta{candidate.NetId, mask, changed, estBytes, useV2,
+                                           hasAckedWorldPos, ackedWorldPos, entity});
+            dirtyCandidates.push_back(candidate);
+            dirtyByteEstimates.push_back(estBytes);
         }
 
-        if (deltas.empty())
+        if (allDirty.empty())
             continue;
 
-        const uint32 sequence = peer.NextSequence;
-        constexpr size_t kHeaderBytes = 1 + 2 * sizeof(uint32);
-        std::vector<uint8> payload;
-        payload.reserve(kNetDefaultDatagramBytes);
-        uint32 count = 0;
-        bool split = false;
-        bool sent = true;
-        auto sendPart = [&](bool last) {
-            std::vector<uint8> packet;
-            packet.reserve(kHeaderBytes + payload.size());
-            WriteU8(packet, last ? kDgramSnapshotDelta : kMsgSnapshotPart);
-            WriteU32(packet, sequence);
-            WriteU32(packet, count);
-            packet.insert(packet.end(), payload.begin(), payload.end());
-            // Ordered control delivery keeps oversized snapshots together with spawn/despawn.
-            const bool ok = split ? m_Transport->Send(peer.Connection, kChannelControl, packet)
-                                  : m_Transport->SendDatagram(peer.Connection, packet);
-            if (ok)
-                ++m_SnapshotPacketsSent;
-            return ok;
+        std::vector<PackedDelta> v1Deltas;
+        std::vector<PackedDelta> v2Deltas;
+        if (m_Config.SnapshotByteBudgetPerPeer > 0u)
+        {
+            const std::vector<uint64> selectedIds = ReplicationGraph::SelectWithinBudget(
+                dirtyCandidates, dirtyByteEstimates, m_Config.SnapshotByteBudgetPerPeer);
+            FastHashSet<uint64> selectedSet(selectedIds.begin(), selectedIds.end());
+            for (const PackedDelta& item : allDirty)
+            {
+                if (!selectedSet.contains(item.NetId))
+                    continue;
+                if (item.UseV2)
+                    v2Deltas.push_back(item);
+                else
+                    v1Deltas.push_back(item);
+            }
+        }
+        else
+        {
+            for (const PackedDelta& item : allDirty)
+            {
+                if (item.UseV2)
+                    v2Deltas.push_back(item);
+                else
+                    v1Deltas.push_back(item);
+            }
+        }
+
+        auto recordSentHistory = [&](const std::vector<PackedDelta>& batch, uint32 sequence) {
+            for (const PackedDelta& item : batch)
+            {
+                auto& history = peer.SentEntities.GetOrInsert(item.NetId);
+                // Retries keep the original sequence so a delayed ACK can retire them.
+                for (size_t field = 0u; field < history.ChangedAt.size(); ++field)
+                {
+                    if ((item.ChangedMask & (1u << field)) != 0u)
+                        history.ChangedAt[field] = sequence;
+                }
+                const auto& entity = *item.Entity;
+                if (item.DirtyMask & kDirtyPosition)
+                    history.Value.Position = entity.Position;
+                if (item.DirtyMask & kDirtyRotation)
+                    history.Value.Rotation = entity.Rotation;
+                if (item.DirtyMask & kDirtyLinearVel)
+                    history.Value.LinearVelocity = entity.LinearVelocity;
+                if (item.DirtyMask & kDirtyAngularVel)
+                    history.Value.AngularVelocity = entity.AngularVelocity;
+                if (item.DirtyMask & kDirtyCustomState)
+                {
+                    history.Value.StateVersion = entity.StateVersion;
+                    history.Value.CustomState = entity.CustomState;
+                }
+                if (item.DirtyMask & kDirtyWorldPos)
+                {
+                    history.Value.WorldPos = entity.WorldPos;
+                    history.Value.HasWorldPosition = entity.HasWorldPosition;
+                }
+                if (item.DirtyMask & kDirtySchema)
+                {
+                    history.Value.SchemaId = entity.SchemaId;
+                    history.Value.SchemaPayload = entity.SchemaPayload;
+                }
+                m_ReplicationGraph.MarkEntitySent(peerId, item.NetId, m_Tick);
+            }
         };
 
-        std::vector<uint8> encoded;
-        for (const PackedDelta& item : deltas)
-        {
-            encoded.clear();
-            const ReplicatedEntityRecord& e = *item.Entity;
-            WriteU64(encoded, item.NetId);
-            WriteU8(encoded, item.DirtyMask);
-            if ((item.DirtyMask & kDirtyPosition) != 0u)
-                WriteVec3(encoded, e.Position);
-            if ((item.DirtyMask & kDirtyRotation) != 0u)
-                WriteQuat(encoded, e.Rotation);
-            if ((item.DirtyMask & kDirtyLinearVel) != 0u)
-                WriteVec3(encoded, e.LinearVelocity);
-            if ((item.DirtyMask & kDirtyAngularVel) != 0u)
-                WriteVec3(encoded, e.AngularVelocity);
-            if ((item.DirtyMask & kDirtyCustomState) != 0u)
-            {
-                WriteU32(encoded, e.StateVersion);
-                const uint16 len = static_cast<uint16>(
-                    std::min<size_t>(e.CustomState.size(), kMaxReplicatedCustomBytes));
-                WriteU16(encoded, len);
-                if (len > 0u)
-                    encoded.insert(encoded.end(), e.CustomState.begin(), e.CustomState.begin() + len);
-            }
-            if (kHeaderBytes + payload.size() + encoded.size() > kNetDefaultDatagramBytes)
-            {
-                split = true;
-                if (!sendPart(false))
-                {
-                    sent = false;
-                    break;
-                }
-                payload.clear();
-                count = 0;
-            }
-            payload.insert(payload.end(), encoded.begin(), encoded.end());
-            ++count;
-        }
-        if (!sent || !sendPart(true))
-            continue;
-        if (split)
-            peer.PendingReliableSequence = sequence;
+        constexpr size_t kHeaderBytes = 1u + 2u * sizeof(uint32);
 
-        ++peer.NextSequence;
-        for (const PackedDelta& item : deltas)
+        if (!v1Deltas.empty())
         {
-            auto& history = peer.SentEntities.GetOrInsert(item.NetId);
-            // Retries keep the original sequence so a delayed ACK can retire them.
-            for (size_t field = 0; field < history.ChangedAt.size(); ++field)
+            const uint32 sequence = peer.NextSequence;
+            std::vector<uint8> payload;
+            payload.reserve(kNetDefaultDatagramBytes);
+            uint32 count = 0u;
+            bool split = false;
+            bool sent = true;
+            auto sendV1Part = [&](bool last) {
+                std::vector<uint8> packet;
+                packet.reserve(kHeaderBytes + payload.size());
+                WriteU8(packet, last ? kDgramSnapshotDelta : kMsgSnapshotPart);
+                WriteU32(packet, sequence);
+                WriteU32(packet, count);
+                packet.insert(packet.end(), payload.begin(), payload.end());
+                // Ordered control delivery keeps oversized snapshots together with spawn/despawn.
+                const bool ok = split ? m_Transport->Send(peer.Connection, kChannelControl, packet)
+                                      : m_Transport->SendDatagram(peer.Connection, packet);
+                if (ok)
+                    ++m_SnapshotPacketsSent;
+                return ok;
+            };
+
+            std::vector<uint8> encoded;
+            for (const PackedDelta& item : v1Deltas)
             {
-                if ((item.ChangedMask & (1u << field)) != 0u)
-                    history.ChangedAt[field] = sequence;
+                encoded.clear();
+                const ReplicatedEntityRecord& e = *item.Entity;
+                const uint8 v1Mask = static_cast<uint8>(item.DirtyMask & 0x1Fu);
+                WriteU64(encoded, item.NetId);
+                WriteU8(encoded, v1Mask);
+                if ((v1Mask & kDirtyPosition) != 0u)
+                    WriteVec3(encoded, e.Position);
+                if ((v1Mask & kDirtyRotation) != 0u)
+                    WriteQuat(encoded, e.Rotation);
+                if ((v1Mask & kDirtyLinearVel) != 0u)
+                    WriteVec3(encoded, e.LinearVelocity);
+                if ((v1Mask & kDirtyAngularVel) != 0u)
+                    WriteVec3(encoded, e.AngularVelocity);
+                if ((v1Mask & kDirtyCustomState) != 0u)
+                {
+                    WriteU32(encoded, e.StateVersion);
+                    const uint16 len = static_cast<uint16>(
+                        std::min<size_t>(e.CustomState.size(), kMaxReplicatedCustomBytes));
+                    WriteU16(encoded, len);
+                    if (len > 0u)
+                        encoded.insert(encoded.end(), e.CustomState.begin(), e.CustomState.begin() + len);
+                }
+                if (kHeaderBytes + payload.size() + encoded.size() > kNetDefaultDatagramBytes)
+                {
+                    split = true;
+                    if (!sendV1Part(false))
+                    {
+                        sent = false;
+                        break;
+                    }
+                    payload.clear();
+                    count = 0u;
+                }
+                payload.insert(payload.end(), encoded.begin(), encoded.end());
+                ++count;
             }
-            const auto& entity = *item.Entity;
-            if (item.DirtyMask & kDirtyPosition)
-                history.Value.Position = entity.Position;
-            if (item.DirtyMask & kDirtyRotation)
-                history.Value.Rotation = entity.Rotation;
-            if (item.DirtyMask & kDirtyLinearVel)
-                history.Value.LinearVelocity = entity.LinearVelocity;
-            if (item.DirtyMask & kDirtyAngularVel)
-                history.Value.AngularVelocity = entity.AngularVelocity;
-            if (item.DirtyMask & kDirtyCustomState)
+            if (!sent || !sendV1Part(true))
+                continue;
+            if (split)
+                peer.PendingReliableSequence = sequence;
+            ++peer.NextSequence;
+            recordSentHistory(v1Deltas, sequence);
+            if (split)
+                continue;
+        }
+
+        if (!v2Deltas.empty())
+        {
+            const uint32 sequence = peer.NextSequence;
+            std::vector<uint8> payload;
+            payload.reserve(kNetDefaultDatagramBytes);
+            uint32 count = 0u;
+            bool split = false;
+            bool sent = true;
+            auto sendV2Part = [&](bool last) {
+                std::vector<uint8> packet;
+                packet.reserve(kHeaderBytes + payload.size());
+                WriteU8(packet, last ? kDgramSnapshotDeltaV2 : kMsgSnapshotPartV2);
+                WriteU32(packet, sequence);
+                WriteU32(packet, count);
+                packet.insert(packet.end(), payload.begin(), payload.end());
+                const bool ok = split ? m_Transport->Send(peer.Connection, kChannelControl, packet)
+                                      : m_Transport->SendDatagram(peer.Connection, packet);
+                if (ok)
+                    ++m_SnapshotPacketsSent;
+                return ok;
+            };
+
+            NetBitWriter entityWriter(128u);
+            for (const PackedDelta& item : v2Deltas)
             {
-                history.Value.StateVersion = entity.StateVersion;
-                history.Value.CustomState = entity.CustomState;
+                entityWriter.Clear();
+                const Mathematics::WorldPosition* ackedWorldPos =
+                    item.HasAckedWorldPos ? &item.AckedWorldPos : nullptr;
+                WriteEntityDeltaV2(entityWriter, *item.Entity, item.DirtyMask, ackedWorldPos);
+                const std::vector<uint8>& encoded = entityWriter.Buffer();
+                if (count > 0u && kHeaderBytes + payload.size() + encoded.size() > kNetDefaultDatagramBytes)
+                {
+                    split = true;
+                    if (!sendV2Part(false))
+                    {
+                        sent = false;
+                        break;
+                    }
+                    payload.clear();
+                    count = 0u;
+                }
+                payload.insert(payload.end(), encoded.begin(), encoded.end());
+                ++count;
             }
+            if (!sent || !sendV2Part(true))
+                continue;
+            if (split)
+                peer.PendingReliableSequence = sequence;
+            ++peer.NextSequence;
+            recordSentHistory(v2Deltas, sequence);
         }
     }
 }
