@@ -23,7 +23,7 @@ constexpr WorldRendererExtensionId MakeWorldRendererExtensionId(std::string_view
     return Hashing::Fnv1a64(name);
 }
 
-/// Transition extension that exposes the default RenderServices instance to legacy callers.
+/// Extension that exposes the default RenderServices instance for subsystems that query it.
 struct DefaultRendererExtension
 {
     static constexpr WorldRendererExtensionId kExtensionId =
