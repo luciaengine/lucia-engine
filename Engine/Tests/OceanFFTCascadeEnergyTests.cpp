@@ -226,6 +226,8 @@ class OceanFFTCascadeEnergyTest : public ::testing::Test
                     shape(params);
                 RunFrame(trimmed, params, step == 0u);
                 RunFrame(full, params, true);
+                EXPECT_EQ(trimmed.GetActiveCascadeCount(), OceanFFTTestAccess::CascadesWithEnergy(params));
+                EXPECT_EQ(full.GetCascadeCount(), kOceanFFTCascades);
                 if (step == 0u)
                     continue;
                 const std::string when = "wind " + std::to_string(wind) + ", frame " + std::to_string(frame);
@@ -312,6 +314,7 @@ TEST_F(OceanFFTCascadeEnergyTest, SpectrumChangeWaitsForTheInitPipeline)
     const ComputePipelineId initPipeline = OceanFFTTestAccess::GetInitPipeline(fft);
     OceanFFTTestAccess::SetInitPipeline(fft, ComputePipelineId{});
     RunFrame(fft, params, true);
+    EXPECT_EQ(fft.GetActiveCascadeCount(), kOceanFFTCascades);
     OceanFFTTestAccess::SetInitPipeline(fft, initPipeline);
     RunFrame(fft, MakeParams(3.0f, 1), false);
     EXPECT_EQ(OceanFFTTestAccess::GetDispatchedCascadeCount(fft), kOceanFFTCascades)

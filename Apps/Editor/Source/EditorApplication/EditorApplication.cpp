@@ -1148,6 +1148,7 @@ struct WindowFrameRouting
     // Scene/game views declare into the RenderGraph frame (slices 7d/7f semantics).
     bool rg2Scene = false;
     bool rg2Game = false;
+    bool warmPathTracing = false;
     GameViewPanel* gvPanel = nullptr;
     // The Game View is present but not recorded: hidden, or mounted with no renderable size.
     bool gameDegenerate = false;
@@ -1235,6 +1236,8 @@ static bool RecordWindowWorldViews(EditorApplication::EditorWindowContext* ctx,
                     targets.data(), targets.size());
                 params.BuildWorldDrawListsIfReady = true;
                 params.DeltaTime = deltaTimeSeconds;
+                if (sceneDeclared && routing.warmPathTracing)
+                    rs->RequestEditorPathTracingWarmup(*rg2Frame);
                 if (!rs->Spine().BuildFrameGraph(*rg2Frame, params))
                     return false;
                 if (sceneDeclared)
@@ -9806,6 +9809,8 @@ EditorApplication::RenderWindowFrameResult EditorApplication::RenderWindowFrame(
     // warm-up frames still run the frame, just without the UI declare.
     const bool uiRootReady =
         EnsureUiRootReadyForRender(ctx, passiveUi ? "single-window render" : "main-loop render");
+    routing.warmPathTracing = uiRootReady && !passiveUi && m_StartupFrameCount >= 10 &&
+                              !IsPlayModeBlockingSceneWrites() && !m_IsShuttingDown;
     routing.pure = true;
     if (m_Windows.size() > 1 && routing.rg2Scene && ctx->capabilities.worldRender)
     {

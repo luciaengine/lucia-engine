@@ -131,6 +131,8 @@ class PathTracingService
     bool ReplacesOpaqueColor(const Rendering::RenderGraph::RGFrame& frame, uint32_t viewId) const;
     void RequestPipelinesAhead(const ResolvedPathTracingSettings& settings,
                                const PathTracingOutdoorDesc& outdoor = {}, bool hasHeightFog = false);
+    void WarmEditorPipelines(const RenderServices& services, uint64_t worldId,
+                             const PathTracingOutdoorDesc& outdoor, bool hasHeightFog);
     void SetExtraInstances(std::vector<Rendering::GPUInstance> extraInstances);
     void SetOutdoorOverride(const PathTracingOutdoorDesc* outdoorDesc);
     size_t GetDeformEntryCount() const { return m_DeformEntries.Size(); }
@@ -273,7 +275,7 @@ class PathTracingService
     void RetireDeformEntry(DeformEntry& entry);
 
     static Mathematics::Matrix4x4 WorldFromView(const Rendering::CameraData& camera);
-    void LoadShaders();
+    void LoadShaders(bool editorWarmup = false);
     void TickDeferredReclaim();
     void ReleaseViewBuffers();
     void RebuildEmissiveTriangles(const std::vector<Rendering::GPUInstance>& instances,
@@ -308,7 +310,21 @@ class PathTracingService
     std::shared_ptr<std::atomic<bool>> m_TlasBuildExecuted;
     std::atomic<uint64_t> m_ResetGeneration{0};
 
-    bool m_LoadAttempted = false;
+    enum class ShaderLoadState : uint8_t { Cold, MissingOnWarmup, Attempted };
+    ShaderLoadState m_ShaderLoadState = ShaderLoadState::Cold;
+    struct EditorWarmKey
+    {
+        uint64_t Epoch = ~uint64_t{0};
+        bool MeshPrimary = false;
+        bool MeshBounce = false;
+        bool Direct = false;
+        bool Opaque = false;
+        bool Extended = false;
+        int32_t DenoisePasses = 0;
+        bool operator==(const EditorWarmKey&) const = default;
+    };
+    EditorWarmKey m_WarmedEditorPipelines{};
+    std::array<Rendering::ComputePipelineId, 3> m_PendingEditorPipelines{};
     bool m_WarnedBindingMismatch = false;
     Rendering::ComputePipelineId m_TracePipeline{};
     std::unique_ptr<Rendering::ShaderMeta> m_TraceMeta;

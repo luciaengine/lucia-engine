@@ -50684,6 +50684,174 @@ TEST(RenderPipelineDeclareTests, PathTracingSubresolutionFallbackWaitsForBothTem
     device->Shutdown();
 }
 
+TEST(RenderPipelineDeclareTests, OnlyTheLiveEditingSceneWarmsBothPathTracingModesWhileRasterizing)
+{
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "No hardware ray-query device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
+        const auto camera = rs.Views().AllocateCamera("IdlePT");
+        CameraData data{};
+        data.view = Mathematics::Matrix4x4::Identity();
+        data.proj = Mathematics::Matrix4x4::PerspectiveReverseZ(1.0471976f, 1.0f, 0.5f, 600.0f);
+        data.viewProj = data.proj;
+        rs.Views().SetCameraData(camera, ::GameEngine::Tests::TestCameraWithEye(data), kTestCameraRanges);
+        const auto game = rs.Views().AllocateView("Game", camera);
+        const auto preview = rs.Views().AllocateView("Preview", camera, Rendering::ViewPurpose::EditorPreview);
+        const auto scene = rs.Views().AllocateView("Scene", camera, Rendering::ViewPurpose::EditorScene);
+        RenderPipelineNodeRegistry registry;
+        Nodes::RegisterEngineNodeTypes(registry);
+        RenderPipelineBlueprint bp;
+        bp.pipelineName = "IdlePT";
+        bp.passes.push_back({"PathTracing", "PathTracing", true, true,
+                             R"({"input":"View.Color","output":"HDRPathTrace"})"});
+        bp.outputs.push_back({"FinalColor", "HDRPathTrace"});
+        RenderPipelineInstance instance(rs, registry);
+        instance.SetBlueprint(bp);
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        if (!device->BuildsPipelineRequestsOffCallingThread())
+            GTEST_SKIP() << "Device only builds compute pipelines synchronously";
+        FramePools pools(device.get());
+        RenderGraph::RGFrame frame(device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        uint64_t index = 0;
+        auto draw = [&](ViewId view, bool editing = true) {
+            frame.BeginFrame(index++);
+            const auto color = frame.ImportPersistentTexture("PT.Color", ColorTargetDesc());
+            const auto depth = frame.ImportPersistentTexture("PT.Depth", DepthTargetDesc());
+            rs.BeginWorldDrawFrame();
+            rs.SchedulePathTracing(frame);
+            if (editing)
+                rs.RequestEditorPathTracingWarmup(frame);
+            const std::array targets{ViewTargetsRG{view, color, depth, {}}};
+            instance.Declare(frame, targets, rs.Views().GetViews());
+            frame.MarkOutput(color);
+            frame.Execute();
+            device->WaitForIdle();
+            EXPECT_FALSE(rs.GetWorldPathTracingSettings(0u).Enabled);
+            EXPECT_EQ(held.TakeBlockingCount(), 0u);
+        };
+        draw(game);
+        draw(preview);
+        draw(scene, false);
+        rs.Views().SetViewWorldPaused(scene, true);
+        draw(scene);
+        rs.Views().SetViewWorldPaused(scene, false);
+        Engine::Renderer::DeviceRenderBudget budget{};
+        budget.RayTracingPathTracingAllowed = false;
+        rs.SetDeviceRenderBudget(budget);
+        draw(scene);
+        rs.ClearDeviceRenderBudget();
+        EXPECT_TRUE(held.Jobs.empty());
+        EXPECT_EQ(rs.GetPathTracingService(), nullptr);
+        ASSERT_NE(rs.GetGPUScene(), nullptr);
+        const auto mesh = rs.GetGPUScene()->AddInstance(GPUInstance{});
+        ASSERT_EQ(rs.GetGPUScene()->GetLiveInstanceCount(), 1u);
+        const auto lookups = device->GetBuildingPipelineLookupCount();
+        draw(scene);
+        ASSERT_EQ(held.Jobs.size(), 3u);
+        draw(scene);
+        EXPECT_EQ(held.Jobs.size(), 3u);
+        held.Jobs.clear(); // The dispatcher may refuse a job.
+        draw(scene);
+        ASSERT_EQ(held.Jobs.size(), 3u);
+        auto finish = [&] {
+            for (int i = 0; i < 32 && !held.Jobs.empty(); ++i)
+            {
+                EXPECT_LE(held.RunAll(), 3u);
+                draw(scene);
+            }
+            EXPECT_TRUE(held.Jobs.empty());
+            EXPECT_EQ(device->GetBuildingPipelineLookupCount(), lookups);
+        };
+        finish();
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.RayGen.Direct.Opaque.Standard.MeshOnly"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Diffuse.Opaque.Standard.MeshOnly"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Glossy.Opaque.Standard.MeshOnly"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Delta.Standard.MeshOnly"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Prep"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Resolve"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.Denoise"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.CacheDecay"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.Trace"));
+        EXPECT_FALSE(IsComputePipelineWarm(*device, "PathTracing.WF.RayGen.Standard.MeshOnly"));
+        EXPECT_FALSE(IsComputePipelineWarm(*device, "PathTracing.WF.RayGen.Direct.Opaque.Standard"));
+        ASSERT_NE(rs.GetPathTracingService(), nullptr);
+        EXPECT_FALSE(rs.GetPathTracingService()->CanDeclarePass({}));
+
+        Engine::Renderer::PostProcessSettings fog{};
+        fog.HeightFogIntensity = 1.0f;
+        rs.Views().SetViewPostProcessOverride(scene, fog);
+        draw(scene);
+        finish();
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.RayGen.Direct.Opaque.Standard"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Diffuse.Opaque.Standard"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Glossy.Opaque.Standard"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Delta.Standard"));
+        Engine::Renderer::PathTracingOutdoorDesc ocean{};
+        ocean.HasWater = true;
+        rs.GetPathTracingService()->WarmEditorPipelines(rs, 0u, ocean, true);
+        EXPECT_TRUE(held.Jobs.empty());
+        // A water-only TLAS has zero triangle rows. It cannot use the opaque-only variants.
+        rs.GetGPUScene()->RemoveInstance(mesh);
+        ASSERT_EQ(rs.GetGPUScene()->GetLiveInstanceCount(), 0u);
+        rs.GetPathTracingService()->WarmEditorPipelines(rs, 0u, ocean, true);
+        EXPECT_EQ(held.RunAll(), 3u);
+        rs.GetPathTracingService()->WarmEditorPipelines(rs, 0u, ocean, true);
+        EXPECT_TRUE(held.Jobs.empty());
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.RayGen.Direct.Standard"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Diffuse.Standard"));
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Glossy.Standard"));
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+        EXPECT_EQ(device->GetBuildingPipelineLookupCount(), lookups);
+    }
+    device->Shutdown();
+}
+
+TEST(RenderPipelineDeclareTests, FirstLivePathTracingRequestRetriesAnIncompleteEditorShaderLoad)
+{
+    auto device = CreateRayQueryDevice();
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+        GTEST_SKIP() << "No hardware ray-query device available";
+    {
+        RenderServices rs;
+        ASSERT_TRUE(rs.Initialize(device.get()));
+        const ScopedRenderServicesShutdown shutdownServices{rs};
+        auto* scene = rs.EnsureSceneAccelerationStructureService();
+        ASSERT_NE(scene, nullptr);
+        Engine::Renderer::PathTracingService tracer(scene, rs.GetGPUScene());
+        HeldPipelineBuilds held(*device, HeldPipelineBuilds::BlockingBuilds::RunAndCount);
+        if (!device->BuildsPipelineRequestsOffCallingThread())
+            GTEST_SKIP() << "Device only builds compute pipelines synchronously";
+        static auto previous = Utils::GetShaderPathResolver();
+        static unsigned attempts;
+        attempts = 0u;
+        {
+            const ScopedShaderEnvironment missing([](const std::filesystem::path& path) {
+                if (path.filename() == "path_trace.shaderpkg")
+                {
+                    ++attempts;
+                    return std::filesystem::path{};
+                }
+                return previous ? previous(path) : path;
+            });
+            tracer.WarmEditorPipelines(rs, 0u, {}, false);
+            tracer.WarmEditorPipelines(rs, 0u, {}, true);
+            EXPECT_EQ(attempts, 1u);
+        }
+        Engine::Renderer::ResolvedPathTracingSettings settings{};
+        settings.Enabled = true;
+        settings.WavefrontSorting = false;
+        tracer.RequestPipelinesAhead(settings);
+        held.RunAll();
+        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.Trace"));
+        EXPECT_EQ(held.TakeBlockingCount(), 0u);
+    }
+    device->Shutdown();
+}
+
 TEST(RenderPipelineDeclareTests, TwoPassPathTracingWarmsTheAdaptiveMotionPass)
 {
     auto device = CreateRayQueryDevice();
