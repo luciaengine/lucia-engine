@@ -7,3 +7,5 @@ export { LuciaError } from './errors.js';
 export { Vector3 } from './vector3.js';
 export { Transform, Light, LocalBounds, MeshRenderer, Camera, SkyEnvironment, DDGIVolume } from './components.js';
 export { LuciaRenderer } from './three/lucia-renderer.js';
+export { CompatAuditor, type CompatAuditReport, type CompatDrawPath, type CompatFinding, type CompatFindingInput,
+    type CompatFrameDrift, type CompatObjectSummary, type CompatSeverity } from './three/compat-auditor.js';

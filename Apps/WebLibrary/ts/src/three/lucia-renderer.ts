@@ -10,6 +10,7 @@ import type { Engine as EngineApi, ThreadsOption } from '../../lucia.js';
 import { Engine, type EngineImpl } from '../engine.js';
 import { LuciaError } from '../errors.js';
 import { CameraCache } from './camera-cache.js';
+import { CompatAuditor, type CompatAuditReport } from './compat-auditor.js';
 import { FrameRecorder, type FrameView, type ViewRect } from './frame-recorder.js';
 import { PmremSources } from './pmrem-sources.js';
 import { RenderTargets } from './render-targets.js';
@@ -26,6 +27,8 @@ export interface LuciaRendererOptions {
     coreUrl?: string;
     /** EngineOptions.threads. */
     threads?: ThreadsOption;
+    /** Enables structured compatibility and scene-health auditing from the first render. */
+    audit?: boolean;
 }
 
 type AnimationLoop = (time: number) => void;
@@ -102,12 +105,34 @@ export class LuciaRenderer {
     /** The views the task has recorded, to find a view with no clear over an earlier one. */
     private readonly m_TaskViews: FrameView[] = [];
     private readonly m_Warned = new Set<string>();
+    private m_Auditor: CompatAuditor | null = null;
 
     constructor(options: LuciaRendererOptions = {}) {
         this.m_Options = options;
         const engine = options.engine as EngineImpl | undefined;
         this.domElement = engine?.canvas ?? options.canvas ?? document.createElement('canvas');
+        if (options.audit) this.m_Auditor = new CompatAuditor();
         if (engine) this.adopt(engine);
+    }
+
+    /** Enables or disables structured compatibility and scene-health auditing. */
+    setCompatAuditEnabled(enabled: boolean): void {
+        if (enabled) {
+            this.m_Auditor ??= new CompatAuditor();
+        } else {
+            this.m_Auditor = null;
+        }
+        this.m_Sync?.setAuditor(this.m_Auditor);
+    }
+
+    /** Returns the accumulated compatibility audit report, or null while auditing is disabled. */
+    getCompatReport(): CompatAuditReport | null {
+        return this.m_Auditor ? this.m_Auditor.report() : null;
+    }
+
+    /** Clears accumulated audit findings, object summaries, and drift history. */
+    resetCompatAudit(): void {
+        this.m_Auditor?.reset();
     }
 
     /** The engine behind the renderer, for engine features three.js has no API for; null before init resolves. */
@@ -143,20 +168,50 @@ export class LuciaRenderer {
         if (target && !this.drawsInto(target)) return;
         if (this.m_TaskScene && this.m_TaskScene !== scene) {
             this.warn('scenes', 'a render of a second scene in one frame is skipped; draw one scene per frame, and show or hide objects or use layers within it');
+            if (this.m_Auditor) {
+                this.m_Auditor.beginFrame(this.info.render.frame);
+                this.m_Auditor.recordFinding({
+                    code: 'LUCIA-THREE-SCENE-MULTI-RENDER',
+                    stage: 'render',
+                    severity: 'warning',
+                    objectName: scene.name || 'Scene',
+                    materialType: '',
+                    message: 'A second scene render in the same frame was skipped.',
+                    fix: 'Combine drawable objects into one scene per frame using visibility flags or layers.',
+                });
+                this.m_Auditor.endFrame();
+            }
             return;
         }
-        this.m_TaskScene = scene;
-        this.m_Sync.sync(scene, camera, {
-            shadows: this.shadowMap.enabled, clearColor: this.m_ClearColor,
-            height: this.domElement.clientHeight, pixelRatio: this.domElement.height / Math.max(1, this.domElement.clientHeight),
-        });
-        const entity = this.m_Cameras.write(camera, this.toneMappingExposure, this.info.render.frame);
-        const view = this.viewOf(entity.engineId, scene, target);
-        if (!view.clear && this.m_TaskViews.some((earlier) => overlaps(earlier, view))) {
-            this.warn('overlay', 'a render with autoClear = false does not composite over an earlier render yet: the sky behind it is opaque and hides what it overlaps');
+        const auditor = this.m_Auditor;
+        if (auditor) auditor.beginFrame(this.info.render.frame);
+        try {
+            this.m_TaskScene = scene;
+            this.m_Sync.sync(scene, camera, {
+                shadows: this.shadowMap.enabled, clearColor: this.m_ClearColor,
+                height: this.domElement.clientHeight, pixelRatio: this.domElement.height / Math.max(1, this.domElement.clientHeight),
+            });
+            const entity = this.m_Cameras.write(camera, this.toneMappingExposure, this.info.render.frame);
+            const view = this.viewOf(entity.engineId, scene, target);
+            if (!view.clear && this.m_TaskViews.some((earlier) => overlaps(earlier, view))) {
+                this.warn('overlay', 'a render with autoClear = false does not composite over an earlier render yet: the sky behind it is opaque and hides what it overlaps');
+                if (auditor) {
+                    auditor.recordFinding({
+                        code: 'LUCIA-THREE-SCENE-AUTOCLEAR-OVERLAY',
+                        stage: 'render',
+                        severity: 'warning',
+                        objectName: scene.name || 'Scene',
+                        materialType: '',
+                        message: 'A render with autoClear = false overlaps an earlier view and is obscured by the opaque sky.',
+                        fix: 'Keep autoClear enabled or render overlays into a separate composited UI pass.',
+                    });
+                }
+            }
+            this.m_TaskViews.push(view);
+            this.m_Recorder.record(view);
+        } finally {
+            if (auditor) auditor.endFrame();
         }
-        this.m_TaskViews.push(view);
-        this.m_Recorder.record(view);
     }
 
     /** Calls `loop` once per animation frame with the time in milliseconds; null stops it. */
@@ -346,6 +401,7 @@ export class LuciaRenderer {
         sun.destroy();
         this.m_Targets = new RenderTargets(engine.bridge);
         this.m_Sync = new SceneSync(engine.scene, this.m_Pmrem, this.m_Targets);
+        this.m_Sync.setAuditor(this.m_Auditor);
         this.m_Cameras = new CameraCache(engine.scene);
         this.m_Recorder = new FrameRecorder(engine.bridge, () => this.endFrame());
     }

@@ -483,6 +483,65 @@ export interface OrbitControlsStatic {
 }
 export declare const OrbitControls: OrbitControlsStatic;
 
+export type CompatSeverity = 'info' | 'warning' | 'error';
+
+export type CompatDrawPath = 'mesh' | 'instanced' | 'batched' | 'skinned' | 'points' | 'line' | 'sprite';
+
+export interface CompatFindingInput {
+    code: string;
+    stage: string;
+    severity: CompatSeverity;
+    objectName: string;
+    materialType: string;
+    message: string;
+    fix: string;
+}
+
+export interface CompatFinding extends CompatFindingInput {
+    firstFrame: number;
+    lastFrame: number;
+    occurrences: number;
+}
+
+export interface CompatObjectSummary {
+    name: string;
+    drawPath: CompatDrawPath;
+    materialTypes: string[];
+    firstFrame: number;
+    lastFrame: number;
+    framesSeen: number;
+}
+
+export interface CompatFrameDrift {
+    frame: number;
+    addedFindings: number;
+    resolvedFindings: number;
+    objectCount: number;
+}
+
+export interface CompatAuditReport {
+    schemaVersion: 1;
+    framesAnalyzed: number;
+    totalObjects: number;
+    drawPaths: Record<CompatDrawPath, number>;
+    counts: {
+        info: number;
+        warning: number;
+        error: number;
+    };
+    findings: CompatFinding[];
+    drift: CompatFrameDrift[];
+}
+
+export declare class CompatAuditor {
+    beginFrame(frameIndex: number): void;
+    recordObject(name: string, drawPath: CompatDrawPath, materialTypes: readonly string[]): void;
+    recordFinding(input: CompatFindingInput): void;
+    endFrame(): void;
+    report(): CompatAuditReport;
+    reset(): void;
+}
+
 export interface LuciaRendererOptions {
     /** The canvas to draw into; a new one when left out (append `renderer.domElement` to the page). */
     canvas?: HTMLCanvasElement;
@@ -491,6 +550,8 @@ export interface LuciaRendererOptions {
     /** Where the engine module is served (EngineOptions.coreUrl). */
     coreUrl?: string;
     threads?: ThreadsOption;
+    /** Enables structured compatibility and scene-health auditing from the first render. */
+    audit?: boolean;
 }
 
 /** three.js `Vector4`, which the viewport and scissor calls take and write. */
@@ -586,6 +647,12 @@ export declare class LuciaRenderer {
     initRenderTarget(target?: object): void;
     /** Stops the animation loop and the engine; resolves when the engine is gone. */
     dispose(): Promise<void>;
+    /** Enables or disables structured compatibility and scene-health auditing. */
+    setCompatAuditEnabled(enabled: boolean): void;
+    /** Returns the accumulated compatibility audit report, or null while auditing is disabled. */
+    getCompatReport(): CompatAuditReport | null;
+    /** Clears accumulated audit findings, object summaries, and drift history. */
+    resetCompatAudit(): void;
 }
 
 /**
