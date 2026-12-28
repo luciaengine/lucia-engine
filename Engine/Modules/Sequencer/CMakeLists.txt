@@ -1,7 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
 
-project(Sequencer LANGUAGES CXX)
-
 # Sequencer module: cinematic shutter-blur accumulation (Hann-weighted RGBA32F,
 # motion-masked TPDF dither, sRGB8 and 10-bit PQ packing) and native film export
 # backends (uncompressed OpenEXR scanline sequences, raw float/half sequences,
@@ -12,7 +10,6 @@ add_library(Sequencer OBJECT
 )
 
 if(APPLE)
-    enable_language(OBJCXX)
     target_sources(Sequencer PRIVATE Source/FilmExporter_mac.mm)
     set_source_files_properties(Source/FilmExporter_mac.mm PROPERTIES
         SKIP_PRECOMPILE_HEADERS ON
