@@ -259,6 +259,8 @@ const char* ApiName(GraphicsAPI api)
         return "Metal";
     case GraphicsAPI::WebGPU:
         return "WebGPU";
+    case GraphicsAPI::DX12:
+        return "DX12";
     case GraphicsAPI::Auto:
         break;
     }

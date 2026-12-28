@@ -22,6 +22,8 @@ inline const char* GraphicsInterfaceName(Rendering::GraphicsAPI api)
         return "Metal";
     case Rendering::GraphicsAPI::WebGPU:
         return "WebGPU";
+    case Rendering::GraphicsAPI::DX12:
+        return "DX12";
     case Rendering::GraphicsAPI::Auto:
         return "Auto";
     }
@@ -34,7 +36,7 @@ inline std::vector<Rendering::GraphicsAPI> GraphicsInterfacesInThisBuild()
 {
     std::vector<Rendering::GraphicsAPI> interfaces;
     for (Rendering::GraphicsAPI api : Rendering::DeviceFactory::GetAvailableAPIs())
-        if (api != Rendering::GraphicsAPI::WebGPU)
+        if (api != Rendering::GraphicsAPI::WebGPU && api != Rendering::GraphicsAPI::DX12)
             interfaces.push_back(api);
     return interfaces;
 }
