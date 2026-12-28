@@ -1,0 +1,490 @@
+#include "Engine/Rendering/ProceduralMeshInstanceService.h"
+
+#include "Assets/ModelAsset.h"
+#include "Components/Transform.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "Engine/Rendering/Material.h"
+#include "Engine/Rendering/MaterialRegistry.h"
+#include "Engine/Rendering/MaterialVertexAnimation.h"
+#include "Engine/Rendering/MeshGPURegistry.h"
+#include "Engine/Rendering/RenderOrigin.h"
+#include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/ViewRegistry.h"
+#include "Engine/Rendering/WorldDrawTypes.h"
+#include "Rendering/Common/MatrixUtils.h"
+#include "Rendering/Core/Device.h"
+#include "Rendering/Core/GPUInstanceDepthClass.h"
+#include "Rendering/Core/GPUInstanceWorldKey.h"
+#include "Rendering/Core/GPUScene.h"
+#include "Rendering/Materials/MaterialDocument.h"
+#include "Types/Fnv1a.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <limits>
+#include <string>
+
+namespace GameEngine::Engine::Renderer
+{
+namespace
+{
+
+uint64_t HashFloatBits(uint64_t h, float v)
+{
+    uint32_t bits = 0u;
+    std::memcpy(&bits, &v, sizeof(bits));
+    return Hashing::HashCombine(h, bits);
+}
+
+GUID MakeEntityMeshGuid(std::string_view providerId, uint64_t worldId, uint64_t entityBits)
+{
+    const std::string key = "procedural/" + std::string(providerId) + "/" +
+                            std::to_string(worldId) + "/" + std::to_string(entityBits);
+    return GUID::Derive(GUID::Null(), key);
+}
+
+uint64_t ComputeMaterialHash(std::string_view providerId, const ProceduralMeshPayload& payload)
+{
+    uint64_t h = Hashing::Fnv1a64(providerId.data(), providerId.size());
+    h = HashFloatBits(h, payload.BaseColor.x);
+    h = HashFloatBits(h, payload.BaseColor.y);
+    h = HashFloatBits(h, payload.BaseColor.z);
+    h = HashFloatBits(h, payload.BaseColor.w);
+    h = HashFloatBits(h, std::clamp(payload.Roughness, 0.04f, 1.0f));
+    h = HashFloatBits(h, std::clamp(payload.Metallic, 0.0f, 1.0f));
+    h = Hashing::HashCombine(h, payload.DoubleSided ? 1ull : 0ull);
+    return h == 0u ? 1ull : h;
+}
+
+} // namespace
+
+size_t ProceduralMeshInstanceService::EntityKeyHash::operator()(const EntityKey& k) const noexcept
+{
+    uint64_t h = Hashing::Fnv1a64(k.ProviderId.data(), k.ProviderId.size());
+    h = Hashing::HashCombine(h, k.WorldId);
+    h = Hashing::HashCombine(h, k.EntityBits);
+    return static_cast<size_t>(h);
+}
+
+ProceduralMeshInstanceService& ProceduralMeshInstanceService::Get()
+{
+    static ProceduralMeshInstanceService instance;
+    return instance;
+}
+
+Mathematics::BoundingBox ProceduralMeshInstanceService::ComputeBoundingBox(const Mesh& mesh)
+{
+    Mathematics::BoundingBox bounds{};
+    if (mesh.Vertices.empty())
+        return bounds;
+
+    float minX = std::numeric_limits<float>::max();
+    float minY = std::numeric_limits<float>::max();
+    float minZ = std::numeric_limits<float>::max();
+    float maxX = std::numeric_limits<float>::lowest();
+    float maxY = std::numeric_limits<float>::lowest();
+    float maxZ = std::numeric_limits<float>::lowest();
+
+    for (const Vertex& v : mesh.Vertices)
+    {
+        minX = std::min(minX, v.Position[0]);
+        minY = std::min(minY, v.Position[1]);
+        minZ = std::min(minZ, v.Position[2]);
+        maxX = std::max(maxX, v.Position[0]);
+        maxY = std::max(maxY, v.Position[1]);
+        maxZ = std::max(maxZ, v.Position[2]);
+    }
+
+    bounds.center = Mathematics::Vector3((minX + maxX) * 0.5f, (minY + maxY) * 0.5f, (minZ + maxZ) * 0.5f);
+    bounds.halfExtents = Mathematics::Vector3(
+        std::max(0.01f, (maxX - minX) * 0.5f),
+        std::max(0.01f, (maxY - minY) * 0.5f),
+        std::max(0.01f, (maxZ - minZ) * 0.5f));
+    return bounds;
+}
+
+void ProceduralMeshInstanceService::RecomputeSmoothNormals(Mesh& mesh)
+{
+    for (Vertex& v : mesh.Vertices)
+    {
+        v.Normal[0] = 0.0f;
+        v.Normal[1] = 0.0f;
+        v.Normal[2] = 0.0f;
+    }
+
+    const size_t triCount = mesh.Indices.size() / 3u;
+    for (size_t t = 0u; t < triCount; ++t)
+    {
+        const uint32_t i0 = mesh.Indices[t * 3u + 0u];
+        const uint32_t i1 = mesh.Indices[t * 3u + 1u];
+        const uint32_t i2 = mesh.Indices[t * 3u + 2u];
+        if (i0 >= mesh.Vertices.size() || i1 >= mesh.Vertices.size() || i2 >= mesh.Vertices.size())
+            continue;
+
+        const float* p0 = mesh.Vertices[i0].Position;
+        const float* p1 = mesh.Vertices[i1].Position;
+        const float* p2 = mesh.Vertices[i2].Position;
+        const float e1x = p1[0] - p0[0];
+        const float e1y = p1[1] - p0[1];
+        const float e1z = p1[2] - p0[2];
+        const float e2x = p2[0] - p0[0];
+        const float e2y = p2[1] - p0[1];
+        const float e2z = p2[2] - p0[2];
+        const float nx = e1y * e2z - e1z * e2y;
+        const float ny = e1z * e2x - e1x * e2z;
+        const float nz = e1x * e2y - e1y * e2x;
+
+        for (uint32_t idx : {i0, i1, i2})
+        {
+            mesh.Vertices[idx].Normal[0] += nx;
+            mesh.Vertices[idx].Normal[1] += ny;
+            mesh.Vertices[idx].Normal[2] += nz;
+        }
+    }
+
+    for (Vertex& v : mesh.Vertices)
+    {
+        const float lenSq = v.Normal[0] * v.Normal[0] +
+                            v.Normal[1] * v.Normal[1] +
+                            v.Normal[2] * v.Normal[2];
+        if (lenSq > 1.0e-12f && std::isfinite(lenSq))
+        {
+            const float inv = 1.0f / std::sqrt(lenSq);
+            v.Normal[0] *= inv;
+            v.Normal[1] *= inv;
+            v.Normal[2] *= inv;
+        }
+        else
+        {
+            v.Normal[0] = 0.0f;
+            v.Normal[1] = 1.0f;
+            v.Normal[2] = 0.0f;
+        }
+    }
+}
+
+GUID ProceduralMeshInstanceService::EnsureDefaultMaterial(std::string_view providerId,
+                                                          RenderServices& renderServices,
+                                                          const ProceduralMeshPayload& payload)
+{
+    if (!payload.MaterialOverrideGuid.IsNull())
+        return payload.MaterialOverrideGuid;
+
+    const uint64_t matHash = ComputeMaterialHash(providerId, payload);
+    const GUID matGuid = GUID::Derive(
+        GUID::Null(),
+        "procedural-material/" + std::string(providerId) + "/" + std::to_string(matHash));
+
+    if (renderServices.Materials().Registry().Find(matGuid) != nullptr)
+        return matGuid;
+
+    MaterialDocument doc = MaterialDocument::CreateDefaultPBR(std::string(providerId) + " Procedural");
+    doc.doubleSided = payload.DoubleSided;
+    doc.properties["baseColor"] = std::vector<float>{
+        std::clamp(payload.BaseColor.x, 0.0f, 1.0f),
+        std::clamp(payload.BaseColor.y, 0.0f, 1.0f),
+        std::clamp(payload.BaseColor.z, 0.0f, 1.0f),
+        std::clamp(payload.BaseColor.w, 0.0f, 1.0f)};
+    doc.properties["roughness"] = std::clamp(payload.Roughness, 0.04f, 1.0f);
+    doc.properties["metallic"] = std::clamp(payload.Metallic, 0.0f, 1.0f);
+    doc.properties["opacity"] = std::clamp(payload.BaseColor.w, 0.0f, 1.0f);
+
+    renderServices.Materials().RegisterMaterialFromDocument(matGuid, doc);
+    return matGuid;
+}
+
+void ProceduralMeshInstanceService::ReleaseGpuEntry(Entry& entry, RenderServices* renderServices)
+{
+    if (renderServices)
+    {
+        if (auto* scene = renderServices->GetGPUScene())
+        {
+            if (entry.GpuInstanceIndex != Rendering::GPUScene::kInvalidInstanceIndex &&
+                entry.GpuInstanceIndex < scene->GetInstances().size())
+            {
+                scene->RemoveInstance(entry.GpuInstanceIndex);
+            }
+        }
+        if (!entry.MeshGuid.IsNull())
+            renderServices->GetMeshGPURegistry().UnregisterModel(entry.MeshGuid);
+    }
+    entry.GpuInstanceIndex = Rendering::GPUScene::kInvalidInstanceIndex;
+    entry.MeshGpuHandleId = 0u;
+    entry.DeviceGeneration = 0u;
+}
+
+void ProceduralMeshInstanceService::UpsertEntityMesh(std::string_view providerId,
+                                                     RenderServices* renderServices,
+                                                     ECS::World& world,
+                                                     ECS::EntityHandle entity,
+                                                     const Components::WorldTransform& worldTransform,
+                                                     const ProceduralMeshPayload& payload,
+                                                     std::vector<ShadowCasterChangeSphere>* changedCasters)
+{
+    if (!entity.IsValid() || !payload.CpuMesh ||
+        payload.CpuMesh->Vertices.empty() || payload.CpuMesh->Indices.empty())
+    {
+        ReleaseEntity(providerId, world.GetWorldId(), entity, renderServices);
+        return;
+    }
+
+    const EntityKey key{std::string(providerId), world.GetWorldId(), entity.Bits()};
+    const Mathematics::BoundingBox bounds =
+        (payload.LocalBounds.halfExtents.LengthSquared() > 0.0f)
+            ? payload.LocalBounds
+            : ComputeBoundingBox(*payload.CpuMesh);
+
+    const uint64_t currentDeviceGen =
+        (renderServices && renderServices->GetDevice())
+            ? renderServices->GetDevice()->GetDeviceRebuildGeneration()
+            : 0u;
+
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    Entry& entry = m_Entries[key];
+    if (entry.MeshGuid.IsNull())
+        entry.MeshGuid = MakeEntityMeshGuid(providerId, key.WorldId, key.EntityBits);
+
+    const bool deviceChanged = renderServices && (entry.DeviceGeneration != currentDeviceGen);
+    const bool geometryChanged = (entry.GeometryRevision != payload.GeometryRevision) ||
+                                 (entry.CpuMesh != payload.CpuMesh) ||
+                                 deviceChanged;
+
+    entry.CpuMesh = payload.CpuMesh;
+    entry.LocalBounds = bounds;
+    entry.GeometryRevision = payload.GeometryRevision;
+    entry.IsTreeOrFoliage = payload.IsTreeOrFoliage;
+
+    if (!renderServices)
+        return;
+
+    auto* scene = renderServices->GetGPUScene();
+    if (!scene)
+        return;
+
+    if (deviceChanged)
+    {
+        entry.GpuInstanceIndex = Rendering::GPUScene::kInvalidInstanceIndex;
+        entry.MeshGpuHandleId = 0u;
+        entry.DeviceGeneration = currentDeviceGen;
+    }
+
+    auto& meshRegistry = renderServices->GetMeshGPURegistry();
+    Rendering::MeshGPUHandle meshHandle{};
+    meshHandle.id = entry.MeshGpuHandleId;
+    uint32_t gpuMeshIndex = 0xFFFFFFFFu;
+    {
+        Rendering::MeshGPURegistry::TableScope meshScope(meshRegistry);
+        if (geometryChanged || !meshHandle.IsValid() || !meshRegistry.Find(meshHandle))
+        {
+            meshHandle = meshRegistry.RegisterSubmesh(
+                Rendering::MeshGPUKey{entry.MeshGuid, 0u}, *entry.CpuMesh, true);
+            entry.MeshGpuHandleId = meshHandle.id;
+        }
+
+        if (!meshHandle.IsValid())
+            return;
+
+        const auto* meshEntry = meshRegistry.Find(meshHandle);
+        if (!meshEntry || meshEntry->gpuMeshIndex == 0xFFFFFFFFu)
+            return;
+        gpuMeshIndex = meshEntry->gpuMeshIndex;
+    }
+
+    const GUID matGuid = EnsureDefaultMaterial(providerId, *renderServices, payload);
+    entry.MaterialGuid = matGuid;
+    const Material* material = renderServices->Materials().Registry().Find(matGuid);
+    if (!material || !material->GetGraphicsPipelineId().IsValid())
+        return;
+
+    const uint32_t materialIndex = material->GetGpuSceneMaterialIndex();
+    if (materialIndex == 0xFFFFFFFFu)
+        return;
+
+    Mathematics::Vector3Int sector;
+    const Mathematics::Matrix4x4 localMatrix = SectorLocalMatrix(worldTransform, sector);
+    const float* elements = localMatrix.Data();
+
+    Rendering::GPUInstance instance{};
+    std::memcpy(instance.transform.Data(), elements, sizeof(float) * 16u);
+    std::memcpy(instance.prevTransform.Data(), elements, sizeof(float) * 16u);
+    Rendering::PackSector(sector.X, sector.Y, sector.Z, instance.sectorPacked[0], instance.sectorPacked[1]);
+
+    bool mirrored = false;
+    Rendering::Vector4 normalCol0;
+    Rendering::MatrixUtils::ComputeNormalMatrixColumns(
+        elements, normalCol0, instance.normalMatrixCol1, instance.normalMatrixCol2, &mirrored);
+    instance.normalMatrixCol0 = Rendering::Vector3(normalCol0.x, normalCol0.y, normalCol0.z);
+
+    constexpr Rendering::RenderLayerMask kRenderLayers = Rendering::RenderLayerMask::Default();
+    instance.renderLayerMask = kRenderLayers.Bits;
+    instance.meshIndex = gpuMeshIndex;
+    instance.materialIndex = materialIndex;
+    const uint32_t worldKey16 = Rendering::PackWorldKey16(world.GetWorldId());
+    instance.flags = (payload.CastsShadows ? Rendering::kInstanceFlagCastsShadows : 0u) |
+                     Rendering::kInstanceFlagReceivesShadows |
+                     Rendering::DepthClassInstanceFlagBits(
+                         renderServices->Materials().GetMaterialDepthClass(materialIndex)) |
+                     (worldKey16 << 16u);
+    if (MaterialDeformsVertices(*material))
+        instance.flags |= Rendering::kInstanceFlagShadowDynamic;
+    if (mirrored && Rendering::MirroredWindingEnabled())
+        instance.flags |= Rendering::kInstanceFlagMirrored;
+    instance.lodBias = 0.0f;
+    instance.custom0 = Rendering::Vector4(1.0f, 1.0f, 1.0f, 1.0f);
+    instance.boundingCenter = localMatrix.TransformPoint(bounds.center);
+
+    const float sx = std::sqrt(elements[0] * elements[0] + elements[1] * elements[1] + elements[2] * elements[2]);
+    const float sy = std::sqrt(elements[4] * elements[4] + elements[5] * elements[5] + elements[6] * elements[6]);
+    const float sz = std::sqrt(elements[8] * elements[8] + elements[9] * elements[9] + elements[10] * elements[10]);
+    instance.boundingRadius = std::max(0.05f, bounds.Radius() * std::max({sx, sy, sz}));
+    entry.WorldBoundingRadiusMeters = instance.boundingRadius;
+
+    const std::span<const float> margins =
+        renderServices->Materials().MaterialDeformationMarginSpanAsLastCulled();
+    if (entry.GpuInstanceIndex == Rendering::GPUScene::kInvalidInstanceIndex ||
+        entry.GpuInstanceIndex >= scene->GetInstances().size())
+    {
+        entry.GpuInstanceIndex = scene->AddInstance(instance);
+        if (changedCasters && entry.GpuInstanceIndex != Rendering::GPUScene::kInvalidInstanceIndex)
+            AppendCasterRowChange(nullptr, instance, margins, *changedCasters);
+    }
+    else
+    {
+        if (changedCasters)
+        {
+            const Rendering::GPUInstance prev = scene->GetInstances()[entry.GpuInstanceIndex];
+            AppendCasterRowChange(&prev, instance, margins, *changedCasters);
+        }
+        scene->UpdateInstance(entry.GpuInstanceIndex, instance);
+    }
+
+    if (entry.GpuInstanceIndex == Rendering::GPUScene::kInvalidInstanceIndex)
+        return;
+
+    const auto& views = renderServices->Views().GetViews();
+    if (views.empty())
+        return;
+
+    std::vector<WorldSubmissionRecord> subs;
+    subs.reserve(views.size());
+    for (const auto& view : views)
+    {
+        if (view.worldId != 0u && view.worldId != world.GetWorldId())
+            continue;
+        if (!kRenderLayers.Intersects(view.ActiveRenderLayerMask()))
+            continue;
+        WorldSubmissionRecord sub{};
+        sub.viewId = view.id;
+        sub.meshHandle = meshHandle;
+        sub.material = material;
+        sub.instanceIndex = entry.GpuInstanceIndex;
+        sub.renderLayerMask = kRenderLayers;
+        sub.flags = instance.flags;
+        subs.push_back(sub);
+    }
+    if (!subs.empty())
+        renderServices->SubmitWorldSubmissions(subs);
+}
+
+void ProceduralMeshInstanceService::ReleaseEntity(std::string_view providerId,
+                                                  uint64_t worldId,
+                                                  ECS::EntityHandle entity,
+                                                  RenderServices* renderServices)
+{
+    if (!entity.IsValid())
+        return;
+    const EntityKey key{std::string(providerId), worldId, entity.Bits()};
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    auto it = m_Entries.find(key);
+    if (it == m_Entries.end())
+        return;
+    ReleaseGpuEntry(it->second, renderServices);
+    m_Entries.erase(it);
+}
+
+void ProceduralMeshInstanceService::ReleaseProvider(std::string_view providerId,
+                                                    RenderServices* renderServices)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    for (auto it = m_Entries.begin(); it != m_Entries.end();)
+    {
+        if (it->first.ProviderId == providerId)
+        {
+            ReleaseGpuEntry(it->second, renderServices);
+            it = m_Entries.erase(it);
+        }
+        else
+        {
+            ++it;
+        }
+    }
+}
+
+bool ProceduralMeshInstanceService::ResolveExternalMesh(std::string_view providerId,
+                                                        ECS::World& world,
+                                                        ECS::EntityHandle entity,
+                                                        ExternalProceduralMeshInfo& outInfo) const
+{
+    if (!entity.IsValid())
+        return false;
+    const EntityKey key{std::string(providerId), world.GetWorldId(), entity.Bits()};
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const auto it = m_Entries.find(key);
+    if (it == m_Entries.end() || !it->second.CpuMesh)
+        return false;
+    outInfo.CpuMesh = it->second.CpuMesh;
+    outInfo.MeshGuid = it->second.MeshGuid;
+    outInfo.GeometryRevision = it->second.GeometryRevision;
+    outInfo.IsTreeOrFoliage = it->second.IsTreeOrFoliage;
+    outInfo.LocalBoundingRadiusMeters = std::max(0.05f, it->second.LocalBounds.Radius());
+    return true;
+}
+
+uint64_t ProceduralMeshInstanceService::GetMeshGpuHandleId(std::string_view providerId,
+                                                           uint64_t worldId,
+                                                           ECS::EntityHandle entity) const
+{
+    if (!entity.IsValid())
+        return 0u;
+    const EntityKey key{std::string(providerId), worldId, entity.Bits()};
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const auto it = m_Entries.find(key);
+    return (it != m_Entries.end()) ? it->second.MeshGpuHandleId : 0u;
+}
+
+uint64_t ProceduralMeshInstanceService::GetGeometryRevision(std::string_view providerId,
+                                                            uint64_t worldId,
+                                                            ECS::EntityHandle entity) const
+{
+    if (!entity.IsValid())
+        return 0u;
+    const EntityKey key{std::string(providerId), worldId, entity.Bits()};
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const auto it = m_Entries.find(key);
+    return (it != m_Entries.end()) ? it->second.GeometryRevision : 0u;
+}
+
+void ProceduralMeshInstanceService::CollectSurfaceBlendInstances(
+    std::string_view providerId,
+    ECS::World& world,
+    std::vector<ExternalSurfaceBlendInstance>& outInstances) const
+{
+    const uint64_t worldId = world.GetWorldId();
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    for (const auto& [key, entry] : m_Entries)
+    {
+        if (key.ProviderId != providerId || key.WorldId != worldId)
+            continue;
+        if (entry.GpuInstanceIndex == Rendering::GPUScene::kInvalidInstanceIndex)
+            continue;
+        outInstances.push_back({
+            ECS::EntityHandle::FromBits(key.EntityBits),
+            entry.GpuInstanceIndex,
+            entry.IsTreeOrFoliage,
+            entry.WorldBoundingRadiusMeters});
+    }
+}
+
+} // namespace GameEngine::Engine::Renderer
