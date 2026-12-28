@@ -31,12 +31,16 @@ namespace Rendering
 // Forward declarations
 class CommandList;
 class IAccelerationStructureBackend;
+class IRayTracingPipeline;
 class IRasterizationRateMap;
 class IFrameInterpolator;
 class ISpatialUpscaler;
 class ITemporalDenoisedUpscaler;
 class ITemporalUpscaler;
+struct DispatchRaysDesc;
 struct FrameInterpolatorDesc;
+struct RayTracingPipelineCapabilities;
+struct RayTracingPipelineDesc;
 struct RasterizationRateMapDesc;
 struct SpatialUpscalerDesc;
 struct TemporalDenoisedUpscalerDesc;
@@ -2441,6 +2445,14 @@ class IDevice
     // (extension missing, feature unsupported, or a fallback device-creation
     // path) — callers gate on it and the flag stays silently inert.
     virtual IAccelerationStructureBackend* GetAccelerationStructureBackend() { return nullptr; }
+
+    /// Reports hardware ray-tracing pipeline, SER, and opacity-micromap capabilities.
+    /// Defaults to an empty/unsupported capability struct on backends without support.
+    virtual RayTracingPipelineCapabilities GetRayTracingPipelineCapabilities() const;
+
+    /// Creates a hardware ray-tracing pipeline when supported by the backend.
+    /// Defaults to nullptr when only ray query (or no ray tracing) is available.
+    virtual std::unique_ptr<IRayTracingPipeline> CreateRayTracingPipeline(const RayTracingPipelineDesc& desc);
 
     // A temporal upscaler that the GPU vendor provides, for one view. Null where the device
     // has none: the caller then upscales with the engine's own temporal resolve.

@@ -1064,6 +1064,8 @@ set(RENDERING_CORE_SOURCES
 		    Source/Environment/RoomEnvironment.cpp
 		    Source/RayTracing/RTAOSettings.cpp
 		    Source/RayTracing/RTReflectionsSettings.cpp
+		    Source/RayTracing/RayTracingPipeline.cpp
+		    Source/Upscaling/FrameGenAndUpscalerHooks.cpp
 
 	    # Common utilities
 	    Source/Common/Utils.cpp
@@ -1109,6 +1111,7 @@ set(RENDERING_VULKAN_SOURCES
     Source/Vulkan/ValidationStats.cpp
     Source/Vulkan/VulkanDevice/VulkanDevice.cpp
     Source/Vulkan/VulkanAccelerationStructures.cpp
+    Source/Vulkan/VulkanRayTracingPipeline.cpp
     Source/Vulkan/DeviceHealthState.cpp
     Source/Vulkan/VulkanGpu/VulkanGpuCheckpoints.cpp
     Source/Vulkan/VulkanDevice/VulkanDeviceFault.cpp
@@ -2374,6 +2377,17 @@ if(GTest_FOUND OR TARGET GTest::gtest)
     )
     rendering_test_shader_paths(RenderingReverseZMathTests)
     add_test(NAME RenderingReverseZMathTests COMMAND RenderingReverseZMathTests)
+
+    add_executable(RayTracingPipelineAndUpscalerTests Tests/RayTracingPipelineAndUpscalerTests.cpp)
+    set_target_properties(RayTracingPipelineAndUpscalerTests PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Rendering/Tests")
+    target_link_libraries(RayTracingPipelineAndUpscalerTests PRIVATE
+        GameEngineRendering
+        FileSystemObjects
+        GTest::gtest
+        GTest::gtest_main
+    )
+    add_test(NAME RayTracingPipelineAndUpscalerTests COMMAND $<TARGET_FILE:RayTracingPipelineAndUpscalerTests>)
 
     # The reverse-Z convention at the pixel: default depth compare and clear, D32, the
     # engine's projection, on the platform's device (Metal on macOS, Vulkan elsewhere).

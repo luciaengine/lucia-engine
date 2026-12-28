@@ -457,6 +457,16 @@ class CommandList
     // DRAW_INDIRECT stage, same as indirect draws.
     virtual void DispatchIndirect(BufferHandle argsBuffer, size_t argsOffsetBytes = 0) = 0;
 
+    // Ray-tracing pipeline commands (no-op on backends without ray-tracing pipeline support).
+    virtual void BindRayTracingPipeline(IRayTracingPipeline* pipeline)
+    {
+        (void)pipeline;
+    }
+    virtual void TraceRays(const DispatchRaysDesc& desc)
+    {
+        (void)desc;
+    }
+
     // Resource operations
     virtual void CopyBuffer(BufferHandle src, BufferHandle dst, size_t size,
                             size_t srcOffset = 0, size_t dstOffset = 0) = 0;
