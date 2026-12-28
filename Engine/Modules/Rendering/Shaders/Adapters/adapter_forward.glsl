@@ -1340,7 +1340,7 @@ void main()
         so.coatNormalWS = -so.coatNormalWS;
   #endif
 #endif
-    float snowSparkle = 0.0;
+    vec3 snowSparkle = vec3(0.0);
 #ifdef GE_SNOW_RECEIVER
     if (Light.uSnowOptics.w > 0.0)
         GE_SnowSurface(so, vPosWS, si.uv0, si.viewDirWS, length(si.viewVectorWS), snowSparkle);

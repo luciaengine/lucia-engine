@@ -1,6 +1,7 @@
 #version 450
 #include "Includes/rain_streak_params.glsl"
 #include "Includes/snow_crystal.glsl"
+#include "Includes/snow_noise.glsl"
 layout(location = 0) noperspective in vec2 vCoord;
 layout(location = 1) flat in vec4 vShape;  // x = radiusPx, y = streakPx, z = opacity, w = viewDist
 // Relative to the render origin, the frame of ge_cameraPosRel and of the LightBuffer's posRange.
@@ -68,6 +69,49 @@ vec3 ComputeDropRadiance(vec3 toEye)
     return radiance * GE_PreExposure();
 }
 
+// Airborne snow forward scattering (Henyey-Greenstein), low-sun golden tint, and tumble flash
+// adapted from dxu/wobble-fx (snow/docs/snow/{airborne,flakes}.mjs, MIT License, Copyright (c) 2026 dxu).
+vec3 ComputeSnowRadiance(vec3 toEye, float onwardG, float gold, float flash)
+{
+    vec3 viewRay = -toEye;
+    vec3 sunToward = dot(RainLights.direction.xyz, RainLights.direction.xyz) > 1e-6
+                   ? -normalize(RainLights.direction.xyz)
+                   : vec3(0.0, 1.0, 0.0);
+    float lowSun = smoothstep(0.45, 0.05, max(sunToward.y, 0.0));
+    vec3 sunTint = mix(vec3(0.92, 0.95, 1.05), vec3(1.04, 0.87, 0.64), gold * (0.4 + 0.6 * lowSun));
+    vec3 skyDirection = normalize(vec3(toEye.x, max(toEye.y, 0.35), toEye.z));
+    vec3 positionWS = vPositionRel + GE_ViewOriginOf(ViewParams.ge_renderOrigin);
+    vec3 radiance = max(RainLights.ambient.rgb * RainLights.ambient.w, vec3(0.0)) * 0.45
+                  + max(GE_SkyLightIrradiance(GE_SkyLightAt(positionWS), skyDirection, 0.0), vec3(0.0)) * 1.35;
+    if (RainLights.direction.w > 0.0)
+        radiance += max(RainLights.color.rgb, vec3(0.0)) * RainLights.direction.w * sunTint
+                  * GE_SnowAirPhase(dot(viewRay, sunToward), onwardG) * (0.28 + 0.22 * flash);
+    for (int i = 0; i < min(int(RainLights.secondaryCount.x), 3); ++i)
+    {
+        vec3 secDir = RainLights.secondaryDirs[i].xyz;
+        float secCos = dot(secDir, toEye) * inversesqrt(max(dot(secDir, secDir), 1e-8));
+        radiance += max(RainLights.secondaryColors[i].rgb, vec3(0.0)) * GE_SnowAirPhase(secCos, onwardG) * 0.22;
+    }
+    for (uint i = 0u; i < min(lightHeader.x, 32u); ++i)
+    {
+        RainLocalLight light = localLights[i];
+        if (light.meta.w == 0u || (light.meta.x != 1u && light.meta.x != 2u))
+            continue;
+        vec3 fromLight = vPositionRel - light.posRange.xyz;
+        float distanceSquared = dot(fromLight, fromLight);
+        float rangeSquared = max(light.posRange.w * light.posRange.w, 0.001);
+        float attenuation = pow(max(1.0 - distanceSquared / rangeSquared, 0.0), 2.0) /
+                            max(distanceSquared, 0.25);
+        if (light.meta.x == 2u)
+            attenuation *= smoothstep(light.spotParams.x, light.areaParams.w,
+                                       dot(normalize(fromLight), light.dirIntensity.xyz));
+        float lightCos = dot(fromLight, toEye) * inversesqrt(max(distanceSquared, 1e-8));
+        radiance += max(light.colorAreaWidth.rgb * light.dirIntensity.w, vec3(0.0))
+                  * attenuation * GE_SnowAirPhase(lightCos, onwardG) * 0.20;
+    }
+    return radiance * GE_PreExposure();
+}
+
 void main()
 {
     // Pixel-space axes follow the projected flight even in crosswinds.
@@ -100,26 +144,29 @@ void main()
     }
     if (kind > 3.5)
     {
+        // Ragged billowing powder puffs (dxu/wobble-fx snow/docs/snow/{stream,flakes}.mjs).
         float angle = atan(vCoord.y, vCoord.x) + vEffect.z;
-        float edge = 0.83 + 0.09 * sin(3.0 * angle) + 0.06 * cos(5.0 * angle);
-        alpha = (1.0 - smoothstep(0.13, edge, length(vCoord))) * vShape.z;
-        tone = 0.82 + 0.15 * vEffect.w;
+        float billow = 0.72 + 0.45 * GE_SnowLayered(vCoord * 2.1 + vEffect.w * 19.0 + vec2(vEffect.z * 0.3, 0.0), 3);
+        float edge = (0.82 + 0.09 * sin(3.0 * angle) + 0.06 * cos(5.0 * angle)) * clamp(billow, 0.55, 1.12);
+        alpha = (1.0 - smoothstep(0.12, edge, length(vCoord))) * clamp(billow * 0.9, 0.25, 1.15) * vShape.z;
+        tone = (0.82 + 0.15 * vEffect.w) * (1.0 + 0.25 * vShape.y);
     }
     else if (kind > 2.5)
     {
         float r = length(vCoord);
         float a = atan(vCoord.y, vCoord.x) + vEffect.z;
         float spokes = pow(abs(cos(a * 3.0)), 9.0);
+        float ragged = 1.0 - 0.16 * sin(a * 6.0 + vEffect.w * 40.0) - 0.11 * sin(a * 11.0 + vEffect.w * 120.0);
         float arms = smoothstep(2.0, 6.0, vShape.x) / (1.0 + blurPx);
-        float falloff = mix(1.0, 0.48 + 0.5 * spokes, arms);
-        alpha = (1.0 - smoothstep(0.15, falloff, r)) * vShape.z;
+        float falloff = mix(ragged, 0.48 + 0.5 * spokes, arms);
+        alpha = (1.0 - smoothstep(0.15, max(0.35, falloff), r)) * vShape.z;
         if (vShape.x > 5.0)
         {
             float detail = smoothstep(5.0, 14.0, vShape.x) / (1.0 + blurPx);
             float ice = GE_SnowCrystal(vCoord, vEffect.z, vEffect.w, 1.0 / vShape.x);
             alpha = mix(alpha, ice * vShape.z, detail);
         }
-        tone = 0.62 + 0.22 * cos(vEffect.z * 2.0);
+        tone = 0.72 + 0.22 * cos(vEffect.z * 2.0);
     }
     else if (kind > 1.5)
     {
@@ -218,7 +265,9 @@ void main()
         discard;
 
     vec3 toEye = normalize(ViewParams.ge_cameraPosRel.xyz - vPositionRel);
-    vec3 radiance = ComputeDropRadiance(toEye) * tone;
+    vec3 radiance = kind > 2.5
+                  ? ComputeSnowRadiance(toEye, kind > 3.5 ? 0.66 : 0.72, kind > 3.5 ? 0.38 : 0.35, vShape.y) * tone
+                  : ComputeDropRadiance(toEye) * tone;
 
     if (kind > 1.5 && kind < 2.5)
     {

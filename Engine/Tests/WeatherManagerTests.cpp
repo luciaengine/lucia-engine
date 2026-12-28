@@ -1,5 +1,6 @@
 #include "Engine/Rendering/LensSnow.h"
 #include "Engine/Weather/SnowGeometry.h"
+#include "Engine/Weather/SnowTrackField.h"
 #include "Engine/Weather/Snowpack.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "PhysicsECS/Components/CharacterController.h"
@@ -628,4 +629,138 @@ TEST(GlobalSnow, CapsRaiseTheProfileAndDoNotCrossAirBetweenLedges)
         vertex.Position[1] = 3.0f * vertex.Position[2];
     EXPECT_TRUE(Engine::BuildSnowCover(source, Mathematics::Matrix3x3::Identity(), false).Indices.empty());
     EXPECT_TRUE(Engine::BuildSnowCover({}, Mathematics::Matrix3x3::Identity(), false).Indices.empty());
+}
+
+TEST(GlobalSnow, TrackFieldBootPrintCompactsSoleAndPlowsForwardRim)
+{
+    EXPECT_LT(Engine::SnowTrackField::BootSoleSdf({0.0f, 0.06f}), 0.0f);
+    EXPECT_LT(Engine::SnowTrackField::BootSoleSdf({0.0f, -0.095f}), 0.0f);
+    EXPECT_GT(Engine::SnowTrackField::BootSoleSdf({0.25f, 0.0f}), 0.0f);
+
+    Engine::SnowTrackField field(96u, 1.5f);
+    field.PressBoot({0.0f, 0.0f, 0.0f}, 0.02f, 0.0f, false, 0.12f);
+
+    const Engine::SnowTrackCell inside = field.SampleWorld(0.0f, 0.06f);
+    EXPECT_LT(inside.HeightDelta, -0.05f);
+    EXPECT_GT(inside.Compaction, 0.5f);
+
+    float maxFrontRim = 0.0f;
+    float maxRearRim = 0.0f;
+    float maxLooseRim = 0.0f;
+    for (float z = 0.16f; z <= 0.28f; z += 0.015f)
+    {
+        for (float x = -0.10f; x <= 0.10f; x += 0.015f)
+        {
+            const Engine::SnowTrackCell front = field.SampleWorld(x, z);
+            const Engine::SnowTrackCell rear = field.SampleWorld(x, -z);
+            maxFrontRim = std::max(maxFrontRim, front.HeightDelta);
+            maxRearRim = std::max(maxRearRim, rear.HeightDelta);
+            maxLooseRim = std::max(maxLooseRim, front.LooseRim);
+        }
+    }
+    EXPECT_GT(maxFrontRim, 0.002f);
+    EXPECT_GT(maxFrontRim, maxRearRim * 0.9f);
+    EXPECT_GT(maxLooseRim, 0.05f);
+
+    Engine::SnowTrackField leftField(96u, 1.5f);
+    leftField.PressBoot({0.0f, 0.0f, 0.0f}, 0.02f, 0.0f, true, 0.12f);
+    const Engine::SnowTrackCell rightEdge = field.SampleWorld(0.052f, 0.08f);
+    const Engine::SnowTrackCell leftEdge = leftField.SampleWorld(-0.052f, 0.08f);
+    EXPECT_NEAR(rightEdge.HeightDelta, leftEdge.HeightDelta, 0.025f);
+}
+
+TEST(GlobalSnow, TrackFieldSphereSweepCarvesTrenchAndSidePiles)
+{
+    Engine::SnowTrackField field(96u, 3.0f);
+    field.PressSphere({-0.6f, 0.14f, 0.0f}, {0.6f, 0.14f, 0.0f}, 0.18f, 0.12f);
+
+    const Engine::SnowTrackCell trench = field.SampleWorld(0.0f, 0.0f);
+    EXPECT_LT(trench.HeightDelta, -0.08f);
+    EXPECT_GT(trench.Compaction, 0.1f);
+
+    float sidePile = 0.0f;
+    for (float z = 0.20f; z <= 0.45f; z += 0.02f)
+        sidePile = std::max(sidePile, field.SampleWorld(0.0f, z).HeightDelta);
+    EXPECT_GT(sidePile, 0.002f);
+}
+
+TEST(GlobalSnow, TrackFieldSlumpPreservesCompactedWallsMoreThanLooseRims)
+{
+    Engine::SnowTrackField looseField(64u, 2.0f);
+    Engine::SnowTrackField firmField(64u, 2.0f);
+    looseField.PressSphere({0.0f, 0.08f, 0.0f}, {0.0f, 0.08f, 0.0f}, 0.18f, 0.12f);
+    firmField.PressBoot({0.0f, 0.0f, 0.0f}, 0.01f, 0.0f, false, 0.12f);
+
+    const float initialLooseDrop = std::abs(looseField.SampleWorld(0.0f, 0.0f).HeightDelta - looseField.SampleWorld(0.0f, 0.22f).HeightDelta);
+    const float initialFirmDrop = std::abs(firmField.SampleWorld(0.0f, 0.05f).HeightDelta - firmField.SampleWorld(0.09f, 0.05f).HeightDelta);
+    EXPECT_GT(initialLooseDrop, 0.02f);
+    EXPECT_GT(initialFirmDrop, 0.02f);
+
+    looseField.StepSlump(8u, 0.12f);
+    firmField.StepSlump(8u, 0.12f);
+
+    const float looseCenterAfter = looseField.SampleWorld(0.0f, 0.0f).HeightDelta;
+    const float looseRimAfter = looseField.SampleWorld(0.0f, 0.22f).HeightDelta;
+    const float firmCenterAfter = firmField.SampleWorld(0.0f, 0.05f).HeightDelta;
+    const float firmRimAfter = firmField.SampleWorld(0.09f, 0.05f).HeightDelta;
+    EXPECT_TRUE(std::isfinite(looseCenterAfter) && std::isfinite(looseRimAfter));
+    EXPECT_TRUE(std::isfinite(firmCenterAfter) && std::isfinite(firmRimAfter));
+
+    // Compacted boot wall stays closer to its initial vertical drop than the loose sphere rim.
+    const float looseRetained = std::abs(looseCenterAfter - looseRimAfter) / initialLooseDrop;
+    const float firmRetained = std::abs(firmCenterAfter - firmRimAfter) / initialFirmDrop;
+    EXPECT_GT(firmRetained, looseRetained * 0.9f);
+}
+
+TEST(GlobalSnow, TrackFieldBuryFillsWindShelteredHollowsAndDecaysCompaction)
+{
+    Engine::SnowTrackField field(64u, 2.0f);
+    field.PressBoot({0.0f, 0.0f, 0.0f}, 0.01f, 0.0f, false, 0.12f);
+    const Engine::SnowTrackCell before = field.SampleWorld(0.0f, 0.05f);
+    ASSERT_LT(before.HeightDelta, -0.05f);
+    ASSERT_GT(before.Compaction, 0.5f);
+
+    // Wind blowing +X shelters cells downwind of the western rim.
+    field.StepBury(0.15f, {1.0f, 0.0f});
+    const Engine::SnowTrackCell after = field.SampleWorld(0.0f, 0.05f);
+    EXPECT_GT(after.HeightDelta, before.HeightDelta);
+    EXPECT_LT(after.Compaction, before.Compaction);
+}
+
+TEST(GlobalSnow, PowderBillowSliceIsDeterministicNormalizedAndTileable)
+{
+    constexpr uint32 kSize = 16u;
+    std::vector<Mathematics::Vector2> sliceA(kSize * kSize);
+    std::vector<Mathematics::Vector2> sliceB(kSize * kSize);
+    std::vector<Mathematics::Vector2> sliceWrap(kSize * kSize);
+
+    Engine::GeneratePowderBillowSlice(kSize, 0u, sliceA);
+    Engine::GeneratePowderBillowSlice(kSize, 0u, sliceB);
+    Engine::GeneratePowderBillowSlice(kSize, kSize - 1u, sliceWrap);
+
+    float minCoarse = 1.0f;
+    float maxCoarse = 0.0f;
+    float minFine = 1.0f;
+    float maxFine = 0.0f;
+    for (size_t i = 0; i < sliceA.size(); ++i)
+    {
+        EXPECT_FLOAT_EQ(sliceA[i].x, sliceB[i].x);
+        EXPECT_FLOAT_EQ(sliceA[i].y, sliceB[i].y);
+        EXPECT_GE(sliceA[i].x, 0.0f);
+        EXPECT_LE(sliceA[i].x, 1.0f);
+        EXPECT_GE(sliceA[i].y, 0.0f);
+        EXPECT_LE(sliceA[i].y, 1.0f);
+        minCoarse = std::min(minCoarse, sliceA[i].x);
+        maxCoarse = std::max(maxCoarse, sliceA[i].x);
+        minFine = std::min(minFine, sliceA[i].y);
+        maxFine = std::max(maxFine, sliceA[i].y);
+    }
+    EXPECT_GT(maxCoarse - minCoarse, 0.15f);
+    EXPECT_GT(maxFine - minFine, 0.15f);
+
+    // Adjacent wrapped texels across Z boundary (slice 0 vs slice kSize - 1) stay continuous.
+    float maxSeamDelta = 0.0f;
+    for (size_t i = 0; i < sliceA.size(); ++i)
+        maxSeamDelta = std::max(maxSeamDelta, std::abs(sliceA[i].x - sliceWrap[i].x));
+    EXPECT_LT(maxSeamDelta, 0.35f);
 }
