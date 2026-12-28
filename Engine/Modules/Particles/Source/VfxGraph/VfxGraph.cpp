@@ -3,6 +3,7 @@
 #include "Serialization/JsonMath.h"
 #include "Serialization/JsonRead.h"
 #include "Types/FlatMap.h"
+#include "Types/FlatSet.h"
 #include "Types/StringUtils.h"
 
 #include <algorithm>
@@ -11,7 +12,6 @@
 #include <format>
 #include <limits>
 #include <queue>
-#include <unordered_set>
 #include <utility>
 
 #include <nlohmann/json.hpp>
@@ -652,9 +652,9 @@ bool VfxGraph::WouldCreateCycle(uint32_t sourceNodeId, uint32_t targetNodeId) co
         return true;
 
     std::queue<uint32_t> pending;
-    std::unordered_set<uint32_t> visited;
+    FlatSet<uint32_t> visited;
     pending.push(targetNodeId);
-    visited.insert(targetNodeId);
+    visited.Insert(targetNodeId);
 
     while (!pending.empty())
     {
@@ -666,7 +666,7 @@ bool VfxGraph::WouldCreateCycle(uint32_t sourceNodeId, uint32_t targetNodeId) co
                 continue;
             if (link.TargetNodeId == sourceNodeId)
                 return true;
-            if (visited.insert(link.TargetNodeId).second)
+            if (visited.Insert(link.TargetNodeId))
                 pending.push(link.TargetNodeId);
         }
     }
@@ -784,10 +784,10 @@ bool VfxGraph::Validate(std::vector<VfxDiagnostic>& outDiagnostics) const
                                     m_MaxParticles, kVfxGraphMaxAllowedParticles));
     }
 
-    std::unordered_set<uint32_t> seenNodeIds;
+    FlatSet<uint32_t> seenNodeIds;
     for (const VfxNode& node : m_Nodes)
     {
-        if (node.Id == 0u || !seenNodeIds.insert(node.Id).second)
+        if (node.Id == 0u || !seenNodeIds.Insert(node.Id))
         {
             WriteDiagnostic(outDiagnostics,
                             VfxDiagnostic::Severity::Error,
@@ -817,11 +817,11 @@ bool VfxGraph::Validate(std::vector<VfxDiagnostic>& outDiagnostics) const
         }
     }
 
-    std::unordered_set<uint32_t> seenLinkIds;
-    std::unordered_set<std::string> drivenInputs;
+    FlatSet<uint32_t> seenLinkIds;
+    FlatSet<std::string> drivenInputs;
     for (const VfxLink& link : m_Links)
     {
-        if (link.Id == 0u || !seenLinkIds.insert(link.Id).second)
+        if (link.Id == 0u || !seenLinkIds.Insert(link.Id))
         {
             WriteDiagnostic(outDiagnostics,
                             VfxDiagnostic::Severity::Error,
@@ -875,7 +875,7 @@ bool VfxGraph::Validate(std::vector<VfxDiagnostic>& outDiagnostics) const
                                         link.TargetSocket, VfxSocketTypeToString(dstSocket->Type)));
         }
         const std::string inputKey = std::format("{}:{}", link.TargetNodeId, link.TargetSocket);
-        if (!drivenInputs.insert(inputKey).second)
+        if (!drivenInputs.Insert(inputKey))
         {
             WriteDiagnostic(outDiagnostics,
                             VfxDiagnostic::Severity::Error,

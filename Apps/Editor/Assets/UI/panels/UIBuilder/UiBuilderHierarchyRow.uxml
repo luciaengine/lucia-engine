@@ -1,0 +1,4 @@
+<UIElement class="ui-builder-tree-row">
+  <Label class="ui-builder-tree-name" />
+  <Label class="ui-builder-tree-kind" />
+</UIElement>

@@ -103,7 +103,11 @@ std::vector<std::pair<float, float>> ComputePositions(const Graph::Model& model,
     for (size_t i = 0; i < n; ++i)
     {
         indexById.emplace(model.Nodes[i].Id, i);
-        sizes[i] = nodeSize(model.Nodes[i]);
+        const auto rawSize = nodeSize(model.Nodes[i]);
+        if constexpr (requires { rawSize.x; rawSize.y; })
+            sizes[i] = {rawSize.x, rawSize.y};
+        else
+            sizes[i] = rawSize;
     }
 
     std::vector<Detail::DirectedEdge> allEdges;

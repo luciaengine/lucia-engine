@@ -4,10 +4,10 @@
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
-#include "Inspectors/InspectorUIHelpers.h"
 #include "Types/ColorUtils.h"
 #include "Types/StringId.h"
 #include "Types/StringUtils.h"
+#include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/FloatField.h"
@@ -16,7 +16,6 @@
 #include "UI/Controls/TextArea.h"
 #include "UI/Controls/TextField.h"
 #include "UI/Controls/Toggle.h"
-#include "UI/ElementBuilder.h"
 #include "UI/StyleProperties.h"
 #include "UI/UIEvents.h"
 
@@ -34,10 +33,23 @@ namespace
 
 constexpr const char* kLayoutAssetPath = "UI/panels/UIBuilder/UiBuilderPanel.uxml";
 constexpr const char* kStyleAssetPath = "UI/panels/UIBuilder/UiBuilderPanel.css";
+constexpr const char* kHierarchyRowLayoutPath = "UI/panels/UIBuilder/UiBuilderHierarchyRow.uxml";
+constexpr const char* kPreviewNodeLayoutPath = "UI/panels/UIBuilder/UiBuilderPreviewNode.uxml";
+constexpr const char* kHiddenClass = "ui-builder-hidden";
 constexpr float kDefaultPreviewWidth = 640.0f;
 constexpr float kDefaultPreviewHeight = 360.0f;
 constexpr float kMinReadablePreviewFontSize = 12.0f;
 constexpr size_t kMaxIndentDepth = 8;
+
+void SetElementHidden(UIElement* element, bool hidden)
+{
+    if (!element)
+        return;
+    if (hidden)
+        element->AddClass(kHiddenClass);
+    else
+        element->RemoveClass(kHiddenClass);
+}
 
 FlexDirection ToEngineFlexDirection(UiFlexDirection direction)
 {
@@ -201,6 +213,81 @@ void UiBuilderPanel::OnLayoutReconciled()
     BindElements();
 }
 
+void UiBuilderPanel::BindPaletteButton(const char* id, UiWidgetKind kind)
+{
+    if (Button* button = FindById<Button>(HashStringId(id)).Get())
+        button->SetOnClick([this, kind](UIEvent&) { AddWidgetFromPalette(kind); });
+}
+
+void UiBuilderPanel::BindFloatPropertyField(WeakRef<FloatField>& outField, const char* id,
+                                            std::function<void(UiBuilderStyle&, float)> applyValue)
+{
+    outField = FindById<FloatField>(HashStringId(id));
+    FloatField* field = outField.Get();
+    if (!field)
+        return;
+    field->SetValueRange(0.0f, 4096.0f);
+    field->SetOnValueChanged([this, applyValue = std::move(applyValue)](const float& value) {
+        if (m_SyncingProperties)
+            return;
+        const uint64_t nodeId = m_SelectedNodeId;
+        const UiBuilderNode* current = m_Document.FindNode(nodeId);
+        if (!current)
+            return;
+        UiBuilderStyle updated = current->Style;
+        applyValue(updated, value);
+        if (m_Document.SetStyle(nodeId, updated))
+            RebuildAll();
+    });
+}
+
+void UiBuilderPanel::BindColorPropertyField(WeakRef<TextField>& outField, const char* id, bool isBackground,
+                                            const char* invalidMessage)
+{
+    outField = FindById<TextField>(HashStringId(id));
+    TextField* field = outField.Get();
+    if (!field)
+        return;
+    field->SetOnValueChanged([this, isBackground, invalidMessage](const std::string& value) {
+        if (m_SyncingProperties)
+            return;
+        const uint64_t nodeId = m_SelectedNodeId;
+        const UiBuilderNode* current = m_Document.FindNode(nodeId);
+        if (!current)
+            return;
+        UiBuilderStyle updated = current->Style;
+        const std::string_view trimmed = TrimWhitespaceView(value);
+        if (trimmed.empty())
+        {
+            if (isBackground)
+                updated.HasBackgroundColor = false;
+            else
+                updated.HasTextColor = false;
+        }
+        else if (const std::optional<uint32_t> parsed =
+                     ColorUtils::ParseHexColor(trimmed, ColorUtils::HexColorForm::Argb))
+        {
+            if (isBackground)
+            {
+                updated.HasBackgroundColor = true;
+                updated.BackgroundColorArgb = *parsed;
+            }
+            else
+            {
+                updated.HasTextColor = true;
+                updated.TextColorArgb = *parsed;
+            }
+        }
+        else
+        {
+            SetStatusText(invalidMessage);
+            return;
+        }
+        if (m_Document.SetStyle(nodeId, updated))
+            RebuildAll();
+    });
+}
+
 void UiBuilderPanel::BindElements()
 {
     m_UndoButton = FindById<Button>("UiBuilderUndo"_sid);
@@ -210,10 +297,11 @@ void UiBuilderPanel::BindElements()
     m_MoveUpButton = FindById<Button>("UiBuilderMoveUp"_sid);
     m_ToRootButton = FindById<Button>("UiBuilderToRoot"_sid);
     m_StatusLabel = FindById<Label>("UiBuilderStatus"_sid);
-    m_PaletteList = FindById<UIElement>("UiBuilderPalette"_sid);
     m_HierarchyScroll = FindById<ScrollView>("UiBuilderHierarchy"_sid);
+    m_HierarchyContent = FindById<UIElement>("UiBuilderHierarchyContent"_sid);
     m_CanvasHost = FindById<UIElement>("UiBuilderCanvas"_sid);
     m_PropertiesScroll = FindById<ScrollView>("UiBuilderProperties"_sid);
+    m_PropertiesContent = FindById<UIElement>("UiBuilderPropertiesContent"_sid);
     m_ExportOutput = FindById<TextArea>("UiBuilderExportOutput"_sid);
 
     if (Button* undoButton = m_UndoButton.Get())
@@ -231,20 +319,203 @@ void UiBuilderPanel::BindElements()
     if (TextArea* exportArea = m_ExportOutput.Get())
         exportArea->SetReadOnly(true);
 
-    if (ScrollView* hierarchyScroll = m_HierarchyScroll.Get(); hierarchyScroll && !m_HierarchyContent.Get())
+    if (ScrollView* hierarchyScroll = m_HierarchyScroll.Get())
     {
-        auto content = UI::Element<UIElement>().Class("ui-builder-hierarchy-content").Build();
-        m_HierarchyContent = MakeWeakRef(content.get());
-        hierarchyScroll->AddContent(std::move(content));
+        if (UIElement* content = m_HierarchyContent.Get(); content && content->GetParent() == hierarchyScroll)
+            hierarchyScroll->AddContent(hierarchyScroll->TakeChild(content));
     }
-    if (ScrollView* propertiesScroll = m_PropertiesScroll.Get(); propertiesScroll && !m_PropertiesContent.Get())
+    if (ScrollView* propertiesScroll = m_PropertiesScroll.Get())
     {
-        auto content = UI::Element<UIElement>().Class("ui-builder-properties-content").Build();
-        m_PropertiesContent = MakeWeakRef(content.get());
-        propertiesScroll->AddContent(std::move(content));
+        if (UIElement* content = m_PropertiesContent.Get(); content && content->GetParent() == propertiesScroll)
+            propertiesScroll->AddContent(propertiesScroll->TakeChild(content));
     }
 
-    RebuildPalette();
+    BindPaletteButton("UiBuilderPaletteContainer", UiWidgetKind::Container);
+    BindPaletteButton("UiBuilderPalettePanel", UiWidgetKind::Panel);
+    BindPaletteButton("UiBuilderPaletteLabel", UiWidgetKind::Label);
+    BindPaletteButton("UiBuilderPaletteButton", UiWidgetKind::Button);
+    BindPaletteButton("UiBuilderPaletteTextInput", UiWidgetKind::TextInput);
+    BindPaletteButton("UiBuilderPaletteSlider", UiWidgetKind::Slider);
+    BindPaletteButton("UiBuilderPaletteToggle", UiWidgetKind::Toggle);
+    BindPaletteButton("UiBuilderPaletteImage", UiWidgetKind::Image);
+    BindPaletteButton("UiBuilderPaletteScrollView", UiWidgetKind::ScrollView);
+    BindPaletteButton("UiBuilderPaletteProgressBar", UiWidgetKind::ProgressBar);
+
+    m_SyncingProperties = true;
+
+    m_IdField = FindById<TextField>("UiBuilderPropId"_sid);
+    if (TextField* idField = m_IdField.Get())
+    {
+        idField->SetOnValueChanged([this](const std::string& value) {
+            if (m_SyncingProperties)
+                return;
+            if (m_Document.SetElementId(m_SelectedNodeId, value))
+            {
+                SetStatusText("Renamed element ID to " + value);
+                RebuildAll();
+            }
+            else
+            {
+                SetStatusText("Element ID must be unique and start with a letter or underscore.");
+            }
+        });
+    }
+
+    m_TextField = FindById<TextField>("UiBuilderPropText"_sid);
+    if (TextField* textField = m_TextField.Get())
+    {
+        textField->SetOnValueChanged([this](const std::string& value) {
+            if (m_SyncingProperties)
+                return;
+            if (m_Document.SetText(m_SelectedNodeId, value))
+                RebuildAll();
+        });
+    }
+
+    m_ClassesField = FindById<TextField>("UiBuilderPropClasses"_sid);
+    if (TextField* classesField = m_ClassesField.Get())
+    {
+        classesField->SetOnValueChanged([this](const std::string& value) {
+            if (m_SyncingProperties)
+                return;
+            if (m_Document.SetClasses(m_SelectedNodeId, value))
+                RebuildAll();
+        });
+    }
+
+    const std::vector<std::string> flexDirectionOptions = {"Column", "Row"};
+    const std::vector<std::string> justifyOptions = {
+        "Flex Start", "Center", "Flex End", "Space Between", "Space Around", "Space Evenly",
+    };
+    const std::vector<std::string> alignOptions = {"Stretch", "Flex Start", "Center", "Flex End"};
+
+    m_DirectionDropdown = FindById<Dropdown>("UiBuilderPropDirection"_sid);
+    if (Dropdown* dirDropdown = m_DirectionDropdown.Get())
+    {
+        dirDropdown->SetOptionsFromLabels(flexDirectionOptions, 0);
+        dirDropdown->SetOnValueChanged([this](const std::string& selected) {
+            if (m_SyncingProperties)
+                return;
+            const uint64_t nodeId = m_SelectedNodeId;
+            const UiBuilderNode* current = m_Document.FindNode(nodeId);
+            if (!current)
+                return;
+            UiBuilderStyle updated = current->Style;
+            updated.FlexDirection = selected == "Row" ? UiFlexDirection::Row : UiFlexDirection::Column;
+            if (m_Document.SetStyle(nodeId, updated))
+                RebuildAll();
+        });
+    }
+
+    m_JustifyDropdown = FindById<Dropdown>("UiBuilderPropJustify"_sid);
+    if (Dropdown* justifyDropdown = m_JustifyDropdown.Get())
+    {
+        justifyDropdown->SetOptionsFromLabels(justifyOptions, 0);
+        justifyDropdown->SetOnValueChanged([this](const std::string& selected) {
+            if (m_SyncingProperties)
+                return;
+            const uint64_t nodeId = m_SelectedNodeId;
+            const UiBuilderNode* current = m_Document.FindNode(nodeId);
+            if (!current)
+                return;
+            UiBuilderStyle updated = current->Style;
+            if (selected == "Center")
+                updated.JustifyContent = UiJustifyContent::Center;
+            else if (selected == "Flex End")
+                updated.JustifyContent = UiJustifyContent::FlexEnd;
+            else if (selected == "Space Between")
+                updated.JustifyContent = UiJustifyContent::SpaceBetween;
+            else if (selected == "Space Around")
+                updated.JustifyContent = UiJustifyContent::SpaceAround;
+            else if (selected == "Space Evenly")
+                updated.JustifyContent = UiJustifyContent::SpaceEvenly;
+            else
+                updated.JustifyContent = UiJustifyContent::FlexStart;
+            if (m_Document.SetStyle(nodeId, updated))
+                RebuildAll();
+        });
+    }
+
+    m_AlignDropdown = FindById<Dropdown>("UiBuilderPropAlign"_sid);
+    if (Dropdown* alignDropdown = m_AlignDropdown.Get())
+    {
+        alignDropdown->SetOptionsFromLabels(alignOptions, 0);
+        alignDropdown->SetOnValueChanged([this](const std::string& selected) {
+            if (m_SyncingProperties)
+                return;
+            const uint64_t nodeId = m_SelectedNodeId;
+            const UiBuilderNode* current = m_Document.FindNode(nodeId);
+            if (!current)
+                return;
+            UiBuilderStyle updated = current->Style;
+            if (selected == "Flex Start")
+                updated.AlignItems = UiAlignItems::FlexStart;
+            else if (selected == "Center")
+                updated.AlignItems = UiAlignItems::Center;
+            else if (selected == "Flex End")
+                updated.AlignItems = UiAlignItems::FlexEnd;
+            else
+                updated.AlignItems = UiAlignItems::Stretch;
+            if (m_Document.SetStyle(nodeId, updated))
+                RebuildAll();
+        });
+    }
+
+    BindFloatPropertyField(m_GapField, "UiBuilderPropGap",
+                           [](UiBuilderStyle& style, float value) { style.Gap = value; });
+    BindFloatPropertyField(m_PaddingField, "UiBuilderPropPadding",
+                           [](UiBuilderStyle& style, float value) { style.Padding = UiBoxEdges::Uniform(value); });
+    BindFloatPropertyField(m_MarginField, "UiBuilderPropMargin",
+                           [](UiBuilderStyle& style, float value) { style.Margin = UiBoxEdges::Uniform(value); });
+    BindFloatPropertyField(m_WidthField, "UiBuilderPropWidth",
+                           [](UiBuilderStyle& style, float value) {
+                               style.Width = value > 0.0f ? UiLength::Px(value) : UiLength::Auto();
+                           });
+    BindFloatPropertyField(m_HeightField, "UiBuilderPropHeight",
+                           [](UiBuilderStyle& style, float value) {
+                               style.Height = value > 0.0f ? UiLength::Px(value) : UiLength::Auto();
+                           });
+    BindFloatPropertyField(m_FontSizeField, "UiBuilderPropFontSize",
+                           [](UiBuilderStyle& style, float value) {
+                               style.HasFontSize = value > 0.0f;
+                               style.FontSize = value > 0.0f ? value : 14.0f;
+                           });
+    BindFloatPropertyField(m_RadiusField, "UiBuilderPropRadius",
+                           [](UiBuilderStyle& style, float value) {
+                               style.HasBorderRadius = value > 0.0f;
+                               style.BorderRadius = value;
+                           });
+
+    BindColorPropertyField(m_TextColorField, "UiBuilderPropTextColor", false,
+                           "Use #RRGGBB or #AARRGGBB for Text Color.");
+    BindColorPropertyField(m_BgColorField, "UiBuilderPropBackground", true,
+                           "Use #RRGGBB or #AARRGGBB for Background.");
+
+    m_RowChecked = FindById<UIElement>("UiBuilderRowChecked"_sid);
+    m_CheckedToggle = FindById<Toggle>("UiBuilderPropChecked"_sid);
+    if (Toggle* toggle = m_CheckedToggle.Get())
+    {
+        toggle->SetOnValueChanged([this](const bool& checked) {
+            if (m_SyncingProperties)
+                return;
+            if (m_Document.SetChecked(m_SelectedNodeId, checked))
+                RebuildAll();
+        });
+    }
+
+    m_RowValue = FindById<UIElement>("UiBuilderRowValue"_sid);
+    m_ValueField = FindById<FloatField>("UiBuilderPropValue"_sid);
+    if (FloatField* valueField = m_ValueField.Get())
+    {
+        valueField->SetOnValueChanged([this](const float& value) {
+            if (m_SyncingProperties)
+                return;
+            if (m_Document.SetNumericValue(m_SelectedNodeId, value))
+                RebuildAll();
+        });
+    }
+
+    m_SyncingProperties = false;
     RebuildAll();
 }
 
@@ -256,24 +527,6 @@ void UiBuilderPanel::RebuildAll()
     RebuildCanvasPreview();
     RebuildProperties();
     RefreshToolbarAndStatus();
-}
-
-void UiBuilderPanel::RebuildPalette()
-{
-    UIElement* palette = m_PaletteList.Get();
-    if (!palette)
-        return;
-    palette->RemoveAllChildren();
-    for (const UiWidgetKind kind : UiBuilderDocument::AllWidgetKinds())
-    {
-        auto button = std::make_unique<Button>();
-        button->AddClass("ui-builder-palette-item");
-        button->SetText(UiBuilderDocument::WidgetKindDisplayName(kind));
-        button->SetTooltip(std::string("Add ") + UiBuilderDocument::WidgetKindDisplayName(kind) +
-                           " widget to the selected container");
-        button->SetOnClick([this, kind](UIEvent&) { AddWidgetFromPalette(kind); });
-        palette->AddChild(std::move(button));
-    }
 }
 
 void UiBuilderPanel::RebuildHierarchy()
@@ -290,25 +543,27 @@ void UiBuilderPanel::RebuildHierarchy()
         const UiBuilderNode* node = m_Document.FindNode(nodeId);
         if (!node)
             continue;
+        UIElement* row = ControlLayoutLoader::Mount(*content, kHierarchyRowLayoutPath);
+        if (!row)
+            continue;
         const size_t depth = ComputeNodeDepth(m_Document, nodeId);
-        auto row = std::make_unique<UIElement>();
-        row->AddClass("ui-builder-tree-row");
         row->AddClass("ui-builder-depth-" + std::to_string(depth));
         if (nodeId == m_SelectedNodeId)
             row->AddClass("ui-builder-tree-row-selected");
 
-        auto nameLabel = std::make_unique<Label>();
-        nameLabel->AddClass("ui-builder-tree-name");
-        nameLabel->SetText(node->ElementId);
-        row->AddChild(std::move(nameLabel));
-
-        auto kindLabel = std::make_unique<Label>();
-        kindLabel->AddClass("ui-builder-tree-kind");
-        kindLabel->SetText(UiBuilderDocument::WidgetKindDisplayName(node->Kind));
-        row->AddChild(std::move(kindLabel));
+        const auto& children = row->GetChildren();
+        if (children.size() >= 1)
+        {
+            if (auto* nameLabel = dynamic_cast<Label*>(children[0].get()))
+                nameLabel->SetText(node->ElementId);
+        }
+        if (children.size() >= 2)
+        {
+            if (auto* kindLabel = dynamic_cast<Label*>(children[1].get()))
+                kindLabel->SetText(UiBuilderDocument::WidgetKindDisplayName(node->Kind));
+        }
 
         row->RegisterEventHandler(kEventMouseDown, [this, nodeId](UIEvent&) { SelectNode(nodeId); });
-        content->AddChild(std::move(row));
     }
 }
 
@@ -325,325 +580,101 @@ void UiBuilderPanel::RebuildCanvasPreview()
         const UiBuilderNode* node = m_Document.FindNode(rect.NodeId);
         if (!node)
             continue;
-        auto previewBox = std::make_unique<UIElement>();
-        previewBox->AddClass("ui-builder-preview-node");
+        UIElement* previewBox = ControlLayoutLoader::Mount(*canvas, kPreviewNodeLayoutPath);
+        if (!previewBox)
+            continue;
         if (rect.NodeId == m_SelectedNodeId)
             previewBox->AddClass("ui-builder-preview-selected");
         if (node->Kind == UiWidgetKind::Panel)
             previewBox->AddClass("ui-builder-preview-panel");
         ApplyPreviewNodeStyle(*previewBox, *node, rect);
 
-        auto caption = std::make_unique<Label>();
-        caption->AddClass("ui-builder-preview-caption");
-        caption->SetText(PreviewCaption(*node));
-        ApplyPreviewLabelStyle(*caption, *node);
-        previewBox->AddChild(std::move(caption));
+        if (!previewBox->GetChildren().empty())
+        {
+            if (auto* caption = dynamic_cast<Label*>(previewBox->GetChildren()[0].get()))
+            {
+                caption->SetText(PreviewCaption(*node));
+                ApplyPreviewLabelStyle(*caption, *node);
+            }
+        }
 
         const uint64_t clickedId = rect.NodeId;
         previewBox->RegisterEventHandler(kEventMouseDown, [this, clickedId](UIEvent& event) {
             SelectNode(clickedId);
             event.Stop();
         });
-        canvas->AddChild(std::move(previewBox));
     }
 }
 
 void UiBuilderPanel::RebuildProperties()
 {
-    UIElement* content = m_PropertiesContent.Get();
-    if (!content)
-        return;
-    content->RemoveAllChildren();
-
     const UiBuilderNode* node = m_Document.FindNode(m_SelectedNodeId);
     if (!node)
         return;
 
     m_SyncingProperties = true;
-    const uint64_t nodeId = node->Id;
-    const UiBuilderStyle currentStyle = node->Style;
+    const UiBuilderStyle& style = node->Style;
 
-    UIElement* idRow = InspectorUI::AddRow(content);
-    InspectorUI::AddLabel(idRow, "Element ID", "Unique XML id and CSS selector name");
-    UIElement* idCell = InspectorUI::AddFieldContainer(idRow);
-    auto idField = std::make_unique<TextField>();
-    idField->SetValueWithoutNotify(node->ElementId);
-    idField->SetOnValueChanged([this, nodeId](const std::string& value) {
-        if (m_SyncingProperties)
-            return;
-        if (m_Document.SetElementId(nodeId, value))
-        {
-            SetStatusText("Renamed element ID to " + value);
-            RebuildAll();
-        }
-        else
-        {
-            SetStatusText("Element ID must be unique and start with a letter or underscore.");
-        }
-    });
-    idCell->AddChild(std::move(idField));
+    if (TextField* idField = m_IdField.Get())
+        idField->SetValueWithoutNotify(node->ElementId);
+    if (TextField* textField = m_TextField.Get())
+        textField->SetValueWithoutNotify(node->Text);
+    if (TextField* classesField = m_ClassesField.Get())
+        classesField->SetValueWithoutNotify(node->Classes);
 
-    UIElement* textRow = InspectorUI::AddRow(content);
-    InspectorUI::AddLabel(textRow, "Text", "Display text exported to the XML text attribute");
-    UIElement* textCell = InspectorUI::AddFieldContainer(textRow);
-    auto textField = std::make_unique<TextField>();
-    textField->SetValueWithoutNotify(node->Text);
-    textField->SetOnValueChanged([this, nodeId](const std::string& value) {
-        if (m_SyncingProperties)
-            return;
-        if (m_Document.SetText(nodeId, value))
-            RebuildAll();
-    });
-    textCell->AddChild(std::move(textField));
+    if (Dropdown* dirDropdown = m_DirectionDropdown.Get())
+        dirDropdown->SetSelectedIndexWithoutNotify(style.FlexDirection == UiFlexDirection::Row ? 1 : 0);
+    if (Dropdown* justifyDropdown = m_JustifyDropdown.Get())
+        justifyDropdown->SetSelectedIndexWithoutNotify(static_cast<int>(style.JustifyContent));
+    if (Dropdown* alignDropdown = m_AlignDropdown.Get())
+        alignDropdown->SetSelectedIndexWithoutNotify(static_cast<int>(style.AlignItems));
 
-    UIElement* classesRow = InspectorUI::AddRow(content);
-    InspectorUI::AddLabel(classesRow, "Classes", "Space-separated CSS class names");
-    UIElement* classesCell = InspectorUI::AddFieldContainer(classesRow);
-    auto classesField = std::make_unique<TextField>();
-    classesField->SetValueWithoutNotify(node->Classes);
-    classesField->SetOnValueChanged([this, nodeId](const std::string& value) {
-        if (m_SyncingProperties)
-            return;
-        if (m_Document.SetClasses(nodeId, value))
-            RebuildAll();
-    });
-    classesCell->AddChild(std::move(classesField));
+    if (FloatField* gapField = m_GapField.Get())
+        gapField->SetValueWithoutNotify(style.Gap);
+    if (FloatField* paddingField = m_PaddingField.Get())
+        paddingField->SetValueWithoutNotify(style.Padding.Top);
+    if (FloatField* marginField = m_MarginField.Get())
+        marginField->SetValueWithoutNotify(style.Margin.Top);
+    if (FloatField* widthField = m_WidthField.Get())
+        widthField->SetValueWithoutNotify(style.Width.IsAuto ? 0.0f : style.Width.Value);
+    if (FloatField* heightField = m_HeightField.Get())
+        heightField->SetValueWithoutNotify(style.Height.IsAuto ? 0.0f : style.Height.Value);
+    if (FloatField* fontSizeField = m_FontSizeField.Get())
+        fontSizeField->SetValueWithoutNotify(style.HasFontSize ? style.FontSize : 0.0f);
+    if (FloatField* radiusField = m_RadiusField.Get())
+        radiusField->SetValueWithoutNotify(style.HasBorderRadius ? style.BorderRadius : 0.0f);
 
-    const std::vector<std::string> flexDirectionOptions = {"Column", "Row"};
-    const std::vector<std::string> justifyOptions = {
-        "Flex Start", "Center", "Flex End", "Space Between", "Space Around", "Space Evenly",
-    };
-    const std::vector<std::string> alignOptions = {"Stretch", "Flex Start", "Center", "Flex End"};
-
-    UIElement* dirRow = InspectorUI::AddRow(content);
-    InspectorUI::AddLabel(dirRow, "Direction", "CSS flex-direction");
-    UIElement* dirCell = InspectorUI::AddFieldContainer(dirRow);
-    auto dirDropdown = std::make_unique<Dropdown>();
-    dirDropdown->SetOptionsFromLabels(flexDirectionOptions,
-                                      currentStyle.FlexDirection == UiFlexDirection::Row ? 1 : 0);
-    dirDropdown->SetOnValueChanged([this, nodeId](const std::string& selected) {
-        if (m_SyncingProperties)
-            return;
-        const UiBuilderNode* current = m_Document.FindNode(nodeId);
-        if (!current)
-            return;
-        UiBuilderStyle updated = current->Style;
-        updated.FlexDirection = selected == "Row" ? UiFlexDirection::Row : UiFlexDirection::Column;
-        if (m_Document.SetStyle(nodeId, updated))
-            RebuildAll();
-    });
-    dirCell->AddChild(std::move(dirDropdown));
-
-    UIElement* justifyRow = InspectorUI::AddRow(content);
-    InspectorUI::AddLabel(justifyRow, "Justify", "CSS justify-content");
-    UIElement* justifyCell = InspectorUI::AddFieldContainer(justifyRow);
-    auto justifyDropdown = std::make_unique<Dropdown>();
-    justifyDropdown->SetOptionsFromLabels(justifyOptions, static_cast<int>(currentStyle.JustifyContent));
-    justifyDropdown->SetOnValueChanged([this, nodeId](const std::string& selected) {
-        if (m_SyncingProperties)
-            return;
-        const UiBuilderNode* current = m_Document.FindNode(nodeId);
-        if (!current)
-            return;
-        UiBuilderStyle updated = current->Style;
-        if (selected == "Center")
-            updated.JustifyContent = UiJustifyContent::Center;
-        else if (selected == "Flex End")
-            updated.JustifyContent = UiJustifyContent::FlexEnd;
-        else if (selected == "Space Between")
-            updated.JustifyContent = UiJustifyContent::SpaceBetween;
-        else if (selected == "Space Around")
-            updated.JustifyContent = UiJustifyContent::SpaceAround;
-        else if (selected == "Space Evenly")
-            updated.JustifyContent = UiJustifyContent::SpaceEvenly;
-        else
-            updated.JustifyContent = UiJustifyContent::FlexStart;
-        if (m_Document.SetStyle(nodeId, updated))
-            RebuildAll();
-    });
-    justifyCell->AddChild(std::move(justifyDropdown));
-
-    UIElement* alignRow = InspectorUI::AddRow(content);
-    InspectorUI::AddLabel(alignRow, "Align", "CSS align-items");
-    UIElement* alignCell = InspectorUI::AddFieldContainer(alignRow);
-    auto alignDropdown = std::make_unique<Dropdown>();
-    alignDropdown->SetOptionsFromLabels(alignOptions, static_cast<int>(currentStyle.AlignItems));
-    alignDropdown->SetOnValueChanged([this, nodeId](const std::string& selected) {
-        if (m_SyncingProperties)
-            return;
-        const UiBuilderNode* current = m_Document.FindNode(nodeId);
-        if (!current)
-            return;
-        UiBuilderStyle updated = current->Style;
-        if (selected == "Flex Start")
-            updated.AlignItems = UiAlignItems::FlexStart;
-        else if (selected == "Center")
-            updated.AlignItems = UiAlignItems::Center;
-        else if (selected == "Flex End")
-            updated.AlignItems = UiAlignItems::FlexEnd;
-        else
-            updated.AlignItems = UiAlignItems::Stretch;
-        if (m_Document.SetStyle(nodeId, updated))
-            RebuildAll();
-    });
-    alignCell->AddChild(std::move(alignDropdown));
-
-    AddFloatPropertyRow(content, nodeId, "Gap", "Spacing between child widgets in pixels", currentStyle.Gap, 0.0f,
-                        [](UiBuilderStyle& style, float value) { style.Gap = value; });
-    AddFloatPropertyRow(content, nodeId, "Padding", "Uniform inner padding in pixels", currentStyle.Padding.Top, 0.0f,
-                        [](UiBuilderStyle& style, float value) { style.Padding = UiBoxEdges::Uniform(value); });
-    AddFloatPropertyRow(content, nodeId, "Margin", "Uniform outer margin in pixels", currentStyle.Margin.Top, 0.0f,
-                        [](UiBuilderStyle& style, float value) { style.Margin = UiBoxEdges::Uniform(value); });
-    AddFloatPropertyRow(content, nodeId, "Width", "Explicit width in pixels (0 keeps Auto)",
-                        currentStyle.Width.IsAuto ? 0.0f : currentStyle.Width.Value, 0.0f,
-                        [](UiBuilderStyle& style, float value) {
-                            style.Width = value > 0.0f ? UiLength::Px(value) : UiLength::Auto();
-                        });
-    AddFloatPropertyRow(content, nodeId, "Height", "Explicit height in pixels (0 keeps Auto)",
-                        currentStyle.Height.IsAuto ? 0.0f : currentStyle.Height.Value, 0.0f,
-                        [](UiBuilderStyle& style, float value) {
-                            style.Height = value > 0.0f ? UiLength::Px(value) : UiLength::Auto();
-                        });
-    AddFloatPropertyRow(content, nodeId, "Font Size", "Text size in pixels (0 keeps default)",
-                        currentStyle.HasFontSize ? currentStyle.FontSize : 0.0f, 0.0f,
-                        [](UiBuilderStyle& style, float value) {
-                            style.HasFontSize = value > 0.0f;
-                            style.FontSize = value > 0.0f ? value : 14.0f;
-                        });
-    AddFloatPropertyRow(content, nodeId, "Radius", "Corner border radius in pixels",
-                        currentStyle.HasBorderRadius ? currentStyle.BorderRadius : 0.0f, 0.0f,
-                        [](UiBuilderStyle& style, float value) {
-                            style.HasBorderRadius = value > 0.0f;
-                            style.BorderRadius = value;
-                        });
-
-    UIElement* textColorRow = InspectorUI::AddRow(content);
-    InspectorUI::AddLabel(textColorRow, "Text Color", "Hex color (#RRGGBB or #AARRGGBB)");
-    UIElement* textColorCell = InspectorUI::AddFieldContainer(textColorRow);
-    auto textColorField = std::make_unique<TextField>();
-    textColorField->SetValueWithoutNotify(
-        currentStyle.HasTextColor ? ColorUtils::FormatHexColor(currentStyle.TextColorArgb, ColorUtils::HexColorForm::Argb)
-                                  : std::string());
-    textColorField->SetOnValueChanged([this, nodeId](const std::string& value) {
-        if (m_SyncingProperties)
-            return;
-        const UiBuilderNode* current = m_Document.FindNode(nodeId);
-        if (!current)
-            return;
-        UiBuilderStyle updated = current->Style;
-        const std::string_view trimmed = TrimWhitespaceView(value);
-        if (trimmed.empty())
-        {
-            updated.HasTextColor = false;
-        }
-        else if (const std::optional<uint32_t> parsed =
-                     ColorUtils::ParseHexColor(trimmed, ColorUtils::HexColorForm::Argb))
-        {
-            updated.HasTextColor = true;
-            updated.TextColorArgb = *parsed;
-        }
-        else
-        {
-            SetStatusText("Use #RRGGBB or #AARRGGBB for Text Color.");
-            return;
-        }
-        if (m_Document.SetStyle(nodeId, updated))
-            RebuildAll();
-    });
-    textColorCell->AddChild(std::move(textColorField));
-
-    UIElement* bgColorRow = InspectorUI::AddRow(content);
-    InspectorUI::AddLabel(bgColorRow, "Background", "Hex background color (#RRGGBB or #AARRGGBB)");
-    UIElement* bgColorCell = InspectorUI::AddFieldContainer(bgColorRow);
-    auto bgColorField = std::make_unique<TextField>();
-    bgColorField->SetValueWithoutNotify(
-        currentStyle.HasBackgroundColor
-            ? ColorUtils::FormatHexColor(currentStyle.BackgroundColorArgb, ColorUtils::HexColorForm::Argb)
-            : std::string());
-    bgColorField->SetOnValueChanged([this, nodeId](const std::string& value) {
-        if (m_SyncingProperties)
-            return;
-        const UiBuilderNode* current = m_Document.FindNode(nodeId);
-        if (!current)
-            return;
-        UiBuilderStyle updated = current->Style;
-        const std::string_view trimmed = TrimWhitespaceView(value);
-        if (trimmed.empty())
-        {
-            updated.HasBackgroundColor = false;
-        }
-        else if (const std::optional<uint32_t> parsed =
-                     ColorUtils::ParseHexColor(trimmed, ColorUtils::HexColorForm::Argb))
-        {
-            updated.HasBackgroundColor = true;
-            updated.BackgroundColorArgb = *parsed;
-        }
-        else
-        {
-            SetStatusText("Use #RRGGBB or #AARRGGBB for Background.");
-            return;
-        }
-        if (m_Document.SetStyle(nodeId, updated))
-            RebuildAll();
-    });
-    bgColorCell->AddChild(std::move(bgColorField));
-
-    if (node->Kind == UiWidgetKind::Toggle)
+    if (TextField* textColorField = m_TextColorField.Get())
     {
-        UIElement* checkedRow = InspectorUI::AddRow(content);
-        InspectorUI::AddLabel(checkedRow, "Checked", "Initial toggle state");
-        UIElement* checkedCell = InspectorUI::AddFieldContainer(checkedRow);
-        auto toggle = std::make_unique<Toggle>();
-        toggle->SetValueWithoutNotify(node->Checked);
-        toggle->SetOnValueChanged([this, nodeId](const bool& checked) {
-            if (m_SyncingProperties)
-                return;
-            if (m_Document.SetChecked(nodeId, checked))
-                RebuildAll();
-        });
-        checkedCell->AddChild(std::move(toggle));
+        textColorField->SetValueWithoutNotify(
+            style.HasTextColor ? ColorUtils::FormatHexColor(style.TextColorArgb, ColorUtils::HexColorForm::Argb)
+                               : std::string());
     }
-    else if (node->Kind == UiWidgetKind::Slider || node->Kind == UiWidgetKind::ProgressBar)
+    if (TextField* bgColorField = m_BgColorField.Get())
     {
-        UIElement* valueRow = InspectorUI::AddRow(content);
-        InspectorUI::AddLabel(valueRow, "Value", "Initial numeric value");
-        UIElement* valueCell = InspectorUI::AddFieldContainer(valueRow);
-        auto valueField = std::make_unique<FloatField>();
-        valueField->SetValueWithoutNotify(node->NumericValue);
-        valueField->SetOnValueChanged([this, nodeId](const float& value) {
-            if (m_SyncingProperties)
-                return;
-            if (m_Document.SetNumericValue(nodeId, value))
-                RebuildAll();
-        });
-        valueCell->AddChild(std::move(valueField));
+        bgColorField->SetValueWithoutNotify(
+            style.HasBackgroundColor
+                ? ColorUtils::FormatHexColor(style.BackgroundColorArgb, ColorUtils::HexColorForm::Argb)
+                : std::string());
+    }
+
+    const bool showChecked = node->Kind == UiWidgetKind::Toggle;
+    const bool showValue = node->Kind == UiWidgetKind::Slider || node->Kind == UiWidgetKind::ProgressBar;
+    SetElementHidden(m_RowChecked.Get(), !showChecked);
+    SetElementHidden(m_RowValue.Get(), !showValue);
+
+    if (showChecked)
+    {
+        if (Toggle* toggle = m_CheckedToggle.Get())
+            toggle->SetValueWithoutNotify(node->Checked);
+    }
+    if (showValue)
+    {
+        if (FloatField* valueField = m_ValueField.Get())
+            valueField->SetValueWithoutNotify(node->NumericValue);
     }
 
     m_SyncingProperties = false;
-}
-
-void UiBuilderPanel::AddFloatPropertyRow(UIElement* content, uint64_t nodeId, const char* labelText,
-                                         const char* tooltip, float initialValue, float minimum,
-                                         std::function<void(UiBuilderStyle&, float)> applyValue)
-{
-    UIElement* row = InspectorUI::AddRow(content);
-    InspectorUI::AddLabel(row, labelText, tooltip);
-    UIElement* cell = InspectorUI::AddFieldContainer(row);
-    auto field = std::make_unique<FloatField>();
-    field->SetValueRange(minimum, 4096.0f);
-    field->SetValueWithoutNotify(initialValue);
-    field->SetOnValueChanged([this, nodeId, applyValue = std::move(applyValue)](const float& value) {
-        if (m_SyncingProperties)
-            return;
-        const UiBuilderNode* current = m_Document.FindNode(nodeId);
-        if (!current)
-            return;
-        UiBuilderStyle updated = current->Style;
-        applyValue(updated, value);
-        if (m_Document.SetStyle(nodeId, updated))
-            RebuildAll();
-    });
-    cell->AddChild(std::move(field));
 }
 
 void UiBuilderPanel::RefreshToolbarAndStatus()

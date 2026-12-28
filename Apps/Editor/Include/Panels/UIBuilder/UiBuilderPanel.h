@@ -10,9 +10,13 @@
 namespace GameEngine
 {
 class Button;
+class Dropdown;
+class FloatField;
 class Label;
 class ScrollView;
 class TextArea;
+class TextField;
+class Toggle;
 struct UIEvent;
 } // namespace GameEngine
 
@@ -47,14 +51,15 @@ private:
     void OnLayoutBound() override;
     void OnLayoutReconciled() override;
     void BindElements();
+    void BindPaletteButton(const char* id, UiWidgetKind kind);
+    void BindFloatPropertyField(WeakRef<FloatField>& outField, const char* id,
+                                std::function<void(UiBuilderStyle&, float)> applyValue);
+    void BindColorPropertyField(WeakRef<TextField>& outField, const char* id, bool isBackground,
+                                const char* invalidMessage);
     void RebuildAll();
-    void RebuildPalette();
     void RebuildHierarchy();
     void RebuildCanvasPreview();
     void RebuildProperties();
-    void AddFloatPropertyRow(UIElement* content, uint64_t nodeId, const char* labelText, const char* tooltip,
-                             float initialValue, float minimum,
-                             std::function<void(UiBuilderStyle&, float)> applyValue);
     void RefreshToolbarAndStatus();
     void ExportToPreviewBox();
     void AddWidgetFromPalette(UiWidgetKind kind);
@@ -78,13 +83,32 @@ private:
     WeakRef<Button> m_MoveUpButton;
     WeakRef<Button> m_ToRootButton;
     WeakRef<Label> m_StatusLabel;
-    WeakRef<UIElement> m_PaletteList;
     WeakRef<ScrollView> m_HierarchyScroll;
     WeakRef<UIElement> m_HierarchyContent;
     WeakRef<UIElement> m_CanvasHost;
     WeakRef<ScrollView> m_PropertiesScroll;
     WeakRef<UIElement> m_PropertiesContent;
     WeakRef<TextArea> m_ExportOutput;
+
+    WeakRef<TextField> m_IdField;
+    WeakRef<TextField> m_TextField;
+    WeakRef<TextField> m_ClassesField;
+    WeakRef<Dropdown> m_DirectionDropdown;
+    WeakRef<Dropdown> m_JustifyDropdown;
+    WeakRef<Dropdown> m_AlignDropdown;
+    WeakRef<FloatField> m_GapField;
+    WeakRef<FloatField> m_PaddingField;
+    WeakRef<FloatField> m_MarginField;
+    WeakRef<FloatField> m_WidthField;
+    WeakRef<FloatField> m_HeightField;
+    WeakRef<FloatField> m_FontSizeField;
+    WeakRef<FloatField> m_RadiusField;
+    WeakRef<TextField> m_TextColorField;
+    WeakRef<TextField> m_BgColorField;
+    WeakRef<UIElement> m_RowChecked;
+    WeakRef<Toggle> m_CheckedToggle;
+    WeakRef<UIElement> m_RowValue;
+    WeakRef<FloatField> m_ValueField;
 };
 
 } // namespace GameEngine::Editor

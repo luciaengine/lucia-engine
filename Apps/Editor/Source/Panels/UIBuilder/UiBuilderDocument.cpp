@@ -1,6 +1,8 @@
 #include "Panels/UIBuilder/UiBuilderDocument.h"
 
 #include "Types/ColorUtils.h"
+#include "Types/FlatMap.h"
+#include "Types/FlatSet.h"
 #include "Types/FormatNumber.h"
 #include "Types/ParseNumber.h"
 #include "Types/StringUtils.h"
@@ -11,11 +13,11 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <memory>
 #include <optional>
-#include <unordered_map>
-#include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace GameEngine::Editor
 {
@@ -202,16 +204,13 @@ std::string FormatBoxEdges(const UiBoxEdges& edges)
 
 std::string JoinClassesWithoutMarker(std::string_view classes, std::string_view marker)
 {
-    std::string joined;
+    std::vector<std::string_view> kept;
     for (const std::string_view token : SplitAtAnyOf(classes, " \t\r\n"))
     {
-        if (token.empty() || token == marker)
-            continue;
-        if (!joined.empty())
-            joined += ' ';
-        joined += token;
+        if (!token.empty() && token != marker)
+            kept.push_back(token);
     }
-    return joined;
+    return Join(kept, " ");
 }
 
 std::string ClassesWithKindMarker(UiWidgetKind kind, std::string_view authoredClasses)
@@ -428,7 +427,7 @@ bool ApplyCssProperty(UiBuilderStyle& style, std::string_view propertyName, std:
     return true;
 }
 
-bool ParseCssRulesById(std::string_view cssText, std::unordered_map<std::string, UiBuilderStyle>& outStyles,
+bool ParseCssRulesById(std::string_view cssText, FlatMap<std::string, UiBuilderStyle>& outStyles,
                        std::string& outError)
 {
     size_t cursor = 0;
@@ -475,7 +474,7 @@ bool ParseCssRulesById(std::string_view cssText, std::unordered_map<std::string,
         if (!selector.starts_with('#') || selector.size() <= 1)
             continue;
         const std::string elementId(selector.substr(1));
-        UiBuilderStyle& targetStyle = outStyles[elementId];
+        UiBuilderStyle& targetStyle = outStyles.GetOrInsert(elementId);
 
         for (const std::string_view rawDecl : Split(body, ';'))
         {
@@ -541,8 +540,8 @@ bool ValidateXmlRootEnvelope(std::string_view xmlText, std::string& outError)
 }
 
 bool ImportTemplateSubtree(const UITemplateNode& templateNode, uint64_t parentId,
-                           const std::unordered_map<std::string, UiBuilderStyle>& cssStyles,
-                           std::unordered_set<std::string>& seenIds, uint64_t& nextNodeId,
+                           const FlatMap<std::string, UiBuilderStyle>& cssStyles,
+                           FlatSet<std::string>& seenIds, uint64_t& nextNodeId,
                            std::vector<UiBuilderNode>& outNodes, uint64_t& outNodeId, std::string& outError)
 {
     UiBuilderNode node;
@@ -564,7 +563,7 @@ bool ImportTemplateSubtree(const UITemplateNode& templateNode, uint64_t parentId
         node.ElementId = SanitizeIdPrefix(node.Kind) + "_" + std::to_string(node.Id);
     }
 
-    if (!seenIds.insert(node.ElementId).second)
+    if (!seenIds.Insert(node.ElementId))
     {
         outError = "Duplicate element ID in XML: " + node.ElementId;
         return false;
@@ -589,8 +588,8 @@ bool ImportTemplateSubtree(const UITemplateNode& templateNode, uint64_t parentId
     if (const std::string* checkedAttr = templateNode.FindAttribute("checked"))
         node.Checked = ParseBooleanAttribute(*checkedAttr);
 
-    if (const auto styleIt = cssStyles.find(node.ElementId); styleIt != cssStyles.end())
-        node.Style = styleIt->second;
+    if (const UiBuilderStyle* style = cssStyles.Find(node.ElementId))
+        node.Style = *style;
 
     const size_t nodeIndex = outNodes.size();
     outNodes.push_back(node);
@@ -735,9 +734,12 @@ bool UiBuilderDocument::RemoveNode(uint64_t nodeId)
     if (UiBuilderNode* parent = FindMutableNode(parentId))
         std::erase(parent->ChildIds, nodeId);
 
-    std::unordered_set<uint64_t> removalSet(idsToRemove.begin(), idsToRemove.end());
+    FlatSet<uint64_t> removalSet;
+    removalSet.Reserve(idsToRemove.size());
+    for (const uint64_t id : idsToRemove)
+        removalSet.Insert(id);
     std::erase_if(m_Nodes, [&removalSet](const UiBuilderNode& candidate)
-                  { return removalSet.contains(candidate.Id); });
+                  { return removalSet.Contains(candidate.Id); });
 
     RecordHistory("Remove Widget", std::move(before));
     return true;
@@ -962,12 +964,12 @@ bool UiBuilderDocument::ImportXmlAndCss(std::string_view xmlText, std::string_vi
         return false;
     }
 
-    std::unordered_map<std::string, UiBuilderStyle> cssStyles;
+    FlatMap<std::string, UiBuilderStyle> cssStyles;
     if (!ParseCssRulesById(cssText, cssStyles, outError))
         return false;
 
     std::vector<UiBuilderNode> importedNodes;
-    std::unordered_set<std::string> seenIds;
+    FlatSet<std::string> seenIds;
     uint64_t nextNodeId = m_NextNodeId;
     uint64_t importedRootId = 0;
     if (!ImportTemplateSubtree(*rootTemplate, 0, cssStyles, seenIds, nextNodeId, importedNodes, importedRootId,

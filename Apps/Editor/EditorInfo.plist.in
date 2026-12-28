@@ -30,6 +30,8 @@
 	<true/>
 	<key>NSHumanReadableCopyright</key>
 	<string>${MACOSX_BUNDLE_COPYRIGHT}</string>
+	<key>LSSupportsGameMode</key>
+	<true/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>The editor uses the microphone when you dictate text.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

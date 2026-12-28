@@ -33,7 +33,9 @@
 #include "Panels/ShaderErrors/ShaderErrorsPanel.h"
 #include "Panels/TodoPanel.h"
 #include "Panels/UIDemoPanel.h"
+#include "Panels/UIBuilder/UiBuilderPanel.h"
 #include "Panels/UndoHistory/UndoHistoryPanel.h"
+#include "Panels/VfxGraph/VfxGraphPanel.h"
 #include "Panels/VisualProfilerPanel.h"
 #include "Panels/VramPanel.h"
 #include "Panels/WebPanel.h"
@@ -123,6 +125,8 @@ constexpr BuiltInPanelType kBuiltInPanelTypes[] = {
     {"AnimationGraphPanel", &MakeAnimationGraphPanel},
     {"GameLogicGraphPanel", &MakeGameLogicGraphPanel},
     {"ProceduralGraphPanel", &MakeProceduralGraphPanel},
+    {"VfxGraphPanel", &MakePanel<VfxGraphPanel>},
+    {"UiBuilderPanel", &MakePanel<UiBuilderPanel>},
 };
 
 constexpr FallbackDockPanel kFallbackDockPanels[] = {
@@ -147,6 +151,8 @@ constexpr FallbackDockPanel kFallbackDockPanels[] = {
     {EditorPanelIds::AnimationGraph, "AnimationGraphPanel"},
     {EditorPanelIds::GameLogicGraph, "GameLogicGraphPanel"},
     {EditorPanelIds::ProceduralGraph, "ProceduralGraphPanel"},
+    {EditorPanelIds::VfxGraph, "VfxGraphPanel"},
+    {EditorPanelIds::UiBuilder, "UiBuilderPanel"},
     {EditorPanelIds::TilePalette, "TilePalettePanel"},
     {EditorPanelIds::TileSetEditor, "TileSetEditorPanel"},
     {EditorPanelIds::SpriteFramesEditor, "SpriteFramesEditorPanel"},
