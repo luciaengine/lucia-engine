@@ -10,6 +10,7 @@
 #include "Assets/ModelAsset.h"
 #include "Components/Animation/SkeletonRef.h"
 #include "Components/Rendering/DDGIVolume.h"
+#include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/LODGroup.h"
 #include "Components/Rendering/MeshGPUData.h"
@@ -176,8 +177,8 @@ double Demand(std::span<const DemandView> views, const Components::MeshRenderer&
               uint64 worldId, bool wasRefined, float lodBias)
 {
     constexpr double kMustRefine = std::numeric_limits<double>::infinity();
-    double offset[3]{};
-    const double localCenter[3]{center.x, center.y, center.z};
+    std::array<double, 3> offset{};
+    const std::array<double, 3> localCenter{center.x, center.y, center.z};
     for (uint32 row = 0; row < 3; ++row)
         for (uint32 column = 0; column < 3; ++column)
             offset[row] += static_cast<double>(transform.Basis.Data()[column * 3 + row]) * localCenter[column];
@@ -302,17 +303,17 @@ ClusterLODVisMaterialGPU BuildVisMaterialGPU(const Material* mat,
     uint32 samplerIdx = 0u;
     if (mat)
     {
-        float rgba[4]{out.BaseColorAndAlpha.x, out.BaseColorAndAlpha.y, out.BaseColorAndAlpha.z, out.BaseColorAndAlpha.w};
-        if (mat->GetVector(HashStringId("baseColor"), rgba, 4))
+        std::array<float, 4> rgba{out.BaseColorAndAlpha.x, out.BaseColorAndAlpha.y, out.BaseColorAndAlpha.z, out.BaseColorAndAlpha.w};
+        if (mat->GetVector(HashStringId("baseColor"), rgba.data(), 4))
             out.BaseColorAndAlpha = Mathematics::Vector4{rgba[0], rgba[1], rgba[2], rgba[3]};
-        float emissive[3]{0.0f, 0.0f, 0.0f};
-        if (mat->GetVector(HashStringId("emissiveColor"), emissive, 3))
+        std::array<float, 3> emissive{0.0f, 0.0f, 0.0f};
+        if (mat->GetVector(HashStringId("emissiveColor"), emissive.data(), 3))
         {
             out.EmissiveAndRoughness.x = emissive[0];
             out.EmissiveAndRoughness.y = emissive[1];
             out.EmissiveAndRoughness.z = emissive[2];
         }
-        else if (mat->GetVector(HashStringId("emissive"), emissive, 3))
+        else if (mat->GetVector(HashStringId("emissive"), emissive.data(), 3))
         {
             const float lumScale = std::max(0.0f, mat->GetFloat(HashStringId("emissionLuminance"), 0.0f)) / 203.0f;
             out.EmissiveAndRoughness.x = emissive[0] * lumScale;
@@ -335,8 +336,28 @@ ClusterLODVisMaterialGPU BuildVisMaterialGPU(const Material* mat,
         samplerIdx = static_cast<uint32>(mat->GetSamplerPreset()) & 0xFFu;
         if (mat->GetAlphaMode() == MaterialAlphaMode::Mask)
             matFlags |= kClusterLODMatFlagAlphaMask;
+        else if (mat->GetAlphaMode() == MaterialAlphaMode::Blend)
+            matFlags |= kClusterLODMatFlagTranslucent;
         if (mat->IsDoubleSided())
             matFlags |= kClusterLODMatFlagTwoSided;
+
+        const float coatWeight = Math::Clamp01(mat->GetFloat(HashStringId("coatWeight"), 0.0f));
+        const float coatRough = std::clamp(mat->GetFloat(HashStringId("coatRoughness"), 0.08f), 0.04f, 1.0f);
+        const float transmissionWeight = Math::Clamp01(mat->GetFloat(HashStringId("transmissionWeight"), 0.0f));
+        const float coatIor = std::clamp(mat->GetFloat(HashStringId("coatIor"), 1.5f), 1.0f, 3.0f);
+        out.CoatAndTransmission = Mathematics::Vector4{coatWeight, coatRough, transmissionWeight, coatIor};
+
+        std::array<float, 3> sheenRgb{0.0f, 0.0f, 0.0f};
+        mat->GetVector(HashStringId("sheenColor"), sheenRgb.data(), 3);
+        const float sheenRough = std::clamp(mat->GetFloat(HashStringId("sheenRoughness"), 0.3f), 0.04f, 1.0f);
+        out.SheenColorAndRoughness = Mathematics::Vector4{
+            std::max(0.0f, sheenRgb[0]), std::max(0.0f, sheenRgb[1]), std::max(0.0f, sheenRgb[2]), sheenRough};
+
+        std::array<float, 3> sssRgb{0.0f, 0.0f, 0.0f};
+        mat->GetVector(HashStringId("subsurfaceColor"), sssRgb.data(), 3);
+        const float thickness = std::max(0.0f, mat->GetFloat(HashStringId("thickness"), 0.0f));
+        out.SubsurfaceColorAndThickness = Mathematics::Vector4{
+            std::max(0.0f, sssRgb[0]), std::max(0.0f, sssRgb[1]), std::max(0.0f, sssRgb[2]), thickness};
     }
     else if (imported)
     {
@@ -349,6 +370,8 @@ ClusterLODVisMaterialGPU BuildVisMaterialGPU(const Material* mat,
         out.MetallicAoAndFlags.z = Math::Clamp01(imported->AlphaCutoff);
         if (imported->AlphaMode == AlphaMode::Mask)
             matFlags |= kClusterLODMatFlagAlphaMask;
+        else if (imported->AlphaMode == AlphaMode::Blend)
+            matFlags |= kClusterLODMatFlagTranslucent;
     }
     out.TextureIndices[3] = (samplerIdx & 0xFFu) | (matFlags << 8u);
     return out;
@@ -369,6 +392,7 @@ struct ClusterLODFeature::State
         JobSystem::TaskHandle Task;
         std::weak_ptr<const void> PayloadOwner;
         std::shared_ptr<const Mesh> MeshData;
+        std::shared_ptr<const ClusterLODGpuUnitPayload> PrebuiltGpu;
         bool Submitted = false;
         bool Failed = false;
     };
@@ -396,11 +420,14 @@ struct ClusterLODFeature::State
         String error;
         if (!DecodeMeshClusterLODFinePage(bytes, directory, descriptor, *mesh, error, /*retainMeshlets=*/false))
             return nullptr;
+        auto prebuilt = std::make_shared<ClusterLODGpuUnitPayload>();
+        BuildClusterLODUnitPayload(*mesh, 0.0f, 1.0f, 0u, false, *prebuilt);
         const uint64 elements = mesh->Vertices.size() * sizeof(Vertex) + mesh->Indices.size() * sizeof(uint32);
         accounting->ElementBytes.fetch_add(elements, std::memory_order_relaxed);
         std::shared_ptr<const Mesh> owned(mesh.release(), DecodedMeshDeleter{accounting, elements});
         std::lock_guard lock(read->Mutex);
         read->MeshData = std::move(owned);
+        read->PrebuiltGpu = std::move(prebuilt);
         return nullptr;
     }
 
@@ -414,6 +441,7 @@ struct ClusterLODFeature::State
         std::filesystem::path Store;
         MeshGPUHandle FineHandle;
         std::shared_ptr<const Mesh> Decoded;
+        std::shared_ptr<const ClusterLODGpuUnitPayload> PrebuiltGpu;
         std::shared_ptr<Read> Request;
         std::shared_ptr<std::atomic<bool>> Cancel;
         std::atomic<uint32> Reservations{0};
@@ -510,6 +538,8 @@ struct ClusterLODFeature::State
     // The parts that started or stopped drawing in the last preparation: a stable cut changes none.
     uint32 PartChanges = 0;
     bool Initialized = false;
+    bool FineDomainSupported = false;
+    bool GpuClusterLodSupported = false;
     bool PolicyBlocked = false;
     bool RuntimeEnabled = true;
     bool GpuSoftwareRasterEnabled = false;
@@ -537,6 +567,9 @@ struct ClusterLODFeature::State
         uint32 VertexCount = 0u;
         uint32 IndexOffset = 0u;
         uint32 IndexCapacity = 0u;
+        uint32 MorphDeltaOffset = 0u;
+        uint32 MorphDeltaCapacity = 0u;
+        uint32 MorphDeltaCount = 0u;
         uint32 CompDescOffset = 0u;
         uint32 CompDescCapacity = 0u;
         uint32 CompWordsOffset = 0u;
@@ -569,6 +602,8 @@ struct ClusterLODFeature::State
         std::vector<ClusterLODClusterGPU> Clusters;
         std::vector<ClusterLODVertexGPU> Vertices;
         std::vector<ClusterLODVertexSkinGPU> VertexSkins;
+        std::vector<ClusterLODMorphHeaderGPU> MorphHeaders;
+        std::vector<ClusterLODMorphDeltaGPU> MorphDeltas;
         std::vector<uint32> Indices;
         CompressedMeshletStream Compressed;
         std::vector<ClusterLODFeature::GpuSceneSnapshot::PageBinding> PageBindings;
@@ -586,6 +621,7 @@ struct ClusterLODFeature::State
     IDevice* ReadbackDevice = nullptr;
     mutable std::atomic<uint64> GeometryUploadCount{0u};
     mutable std::atomic<uint64> PagePatchCount{0u};
+    mutable std::atomic<uint64> DirectStreamedPageCount{0u};
     mutable uint64 NextPoolEpoch = 1u;
 
     ~State()
@@ -630,11 +666,14 @@ struct ClusterLODFeature::State
                     (!page.Request->Failed && (!page.Request->Submitted || !page.Request->Task.IsDone())))
                     continue;
                 page.Decoded = std::move(page.Request->MeshData);
+                page.PrebuiltGpu = std::move(page.Request->PrebuiltGpu);
             }
             page.Pending = false;
             --PendingReads;
             page.Request.reset();
             page.Failed = !page.Decoded;
+            if (!page.Failed && page.PrebuiltGpu)
+                DirectStreamedPageCount.fetch_add(1u, std::memory_order_relaxed);
             if (page.Failed)
             {
                 ChargedBytes -= page.Charge;
@@ -1351,6 +1390,8 @@ struct ClusterLODFeature::State
                 continue;
             }
             Request(*page);
+            if (!FineDomainSupported)
+                continue;
             if (!page->Decoded || admissions >= kMaximumAdmissionsPerFrame || epoch < page->RetryEpoch ||
                 epoch < AdmissionRetryEpoch)
                 continue;
@@ -1516,6 +1557,20 @@ struct ClusterLODFeature::State
                 std::copy(hier.VertexSkins.begin(), hier.VertexSkins.end(),
                           target.VertexSkins.begin() + slab.VertexOffset);
             }
+            if (!hier.MorphHeaders.empty() && hier.MorphHeaders.size() == hier.Vertices.size() &&
+                slab.MorphDeltaOffset + hier.MorphDeltas.size() <= target.MorphDeltas.size())
+            {
+                if (target.MorphHeaders.size() < target.Vertices.size())
+                    target.MorphHeaders.resize(target.Vertices.size());
+                for (size_t i = 0u; i < hier.MorphHeaders.size(); ++i)
+                {
+                    ClusterLODMorphHeaderGPU hdr = hier.MorphHeaders[i];
+                    hdr.firstDelta += slab.MorphDeltaOffset;
+                    target.MorphHeaders[slab.VertexOffset + i] = hdr;
+                }
+                std::copy(hier.MorphDeltas.begin(), hier.MorphDeltas.end(),
+                          target.MorphDeltas.begin() + slab.MorphDeltaOffset);
+            }
             std::copy(hier.Indices.begin(), hier.Indices.end(), target.Indices.begin() + slab.IndexOffset);
 
             const bool hasComp = hier.Compressed.Descriptors.size() == hier.Clusters.size() &&
@@ -1573,6 +1628,7 @@ struct ClusterLODFeature::State
         if (!geom)
         {
             std::vector<const Mesh*> residentScratch;
+            std::vector<const ClusterLODGpuUnitPayload*> prebuiltScratch;
             bool canPatch = prevGeom != nullptr && prevGeom->Slabs.Size() == uniqueEntries.size();
             if (canPatch)
             {
@@ -1612,6 +1668,7 @@ struct ClusterLODFeature::State
                         const auto& manifest = *e.Manifest;
                         const auto& range = manifest.Meshes[e.MeshIndex];
                         residentScratch.assign(range.UnitCount, nullptr);
+                        prebuiltScratch.assign(range.UnitCount, nullptr);
                         for (uint32 local = 0u; local < range.UnitCount; ++local)
                         {
                             const uint32 absUnit = range.FirstUnit + local;
@@ -1619,11 +1676,14 @@ struct ClusterLODFeature::State
                                 continue;
                             const auto pageIt = Pages.find(UnitKey(e.Guid, *e.Model, absUnit));
                             if (pageIt != Pages.end() && pageIt->second && pageIt->second->Decoded)
+                            {
                                 residentScratch[local] = pageIt->second->Decoded.get();
+                                prebuiltScratch[local] = pageIt->second->PrebuiltGpu.get();
+                            }
                         }
                         ClusterLODGpuHierarchy hier{};
                         if (!BuildClusterLODGpuHierarchy(manifest, e.MeshIndex, e.Model->GetMeshes()[e.MeshIndex],
-                                                         residentScratch, hier, slab->BasePageOffset))
+                                                         residentScratch, hier, slab->BasePageOffset, prebuiltScratch))
                         {
                             canPatch = false;
                             break;
@@ -1636,6 +1696,7 @@ struct ClusterLODFeature::State
                             hier.Clusters.size() <= slab->ClusterCapacity &&
                             hier.Vertices.size() <= slab->VertexCapacity &&
                             hier.Indices.size() <= slab->IndexCapacity &&
+                            hier.MorphDeltas.size() <= slab->MorphDeltaCapacity &&
                             (!hasComp || (hier.Compressed.Descriptors.size() <= slab->CompDescCapacity &&
                                           hier.Compressed.WordStream.size() <= slab->CompWordsCapacity));
                         if (!fits)
@@ -1658,6 +1719,15 @@ struct ClusterLODFeature::State
                         pushPatch(Kind::Clusters, slab->ClusterOffset, hier.Clusters.size(), sizeof(ClusterLODClusterGPU));
                         pushPatch(Kind::Vertices, slab->VertexOffset, hier.Vertices.size(), sizeof(ClusterLODVertexGPU));
                         pushPatch(Kind::Indices, slab->IndexOffset, hier.Indices.size(), sizeof(uint32));
+                        if (!hier.VertexSkins.empty() && hier.VertexSkins.size() == hier.Vertices.size())
+                            pushPatch(Kind::VertexSkins, slab->VertexOffset, hier.VertexSkins.size(),
+                                      sizeof(ClusterLODVertexSkinGPU));
+                        if (!hier.MorphHeaders.empty() && hier.MorphHeaders.size() == hier.Vertices.size())
+                            pushPatch(Kind::MorphHeaders, slab->VertexOffset, hier.MorphHeaders.size(),
+                                      sizeof(ClusterLODMorphHeaderGPU));
+                        if (!hier.MorphDeltas.empty())
+                            pushPatch(Kind::MorphDeltas, slab->MorphDeltaOffset, hier.MorphDeltas.size(),
+                                      sizeof(ClusterLODMorphDeltaGPU));
                         if (hasComp)
                         {
                             pushPatch(Kind::CompressedDesc, slab->CompDescOffset, hier.Compressed.Descriptors.size(),
@@ -1670,6 +1740,7 @@ struct ClusterLODFeature::State
                         slab->NodeCount = static_cast<uint32>(hier.Nodes.size());
                         slab->ClusterCount = static_cast<uint32>(hier.Clusters.size());
                         slab->VertexCount = static_cast<uint32>(hier.Vertices.size());
+                        slab->MorphDeltaCount = static_cast<uint32>(hier.MorphDeltas.size());
                         slab->RootNodeIndex = slab->NodeOffset + hier.RootNodeIndex;
                         slab->MaxDepth = hier.MaxDepth;
                         slab->MaxGroupsPerInstance = range.GroupCount;
@@ -1699,6 +1770,7 @@ struct ClusterLODFeature::State
                 }
 
                 uint32 totalNodes = 0u, totalClusters = 0u, totalVerts = 0u, totalIndices = 0u;
+                uint32 totalMorphDeltas = 0u;
                 uint32 totalCompDesc = 0u, totalCompWords = 0u;
                 bool anyCompressed = true;
                 std::vector<ClusterLODGpuHierarchy> hierarchies(uniqueEntries.size());
@@ -1710,6 +1782,7 @@ struct ClusterLODFeature::State
                     const auto& manifest = *e.Manifest;
                     const auto& range = manifest.Meshes[e.MeshIndex];
                     residentScratch.assign(range.UnitCount, nullptr);
+                    prebuiltScratch.assign(range.UnitCount, nullptr);
                     uint32 streamedVerts = 0u, streamedIndices = 0u, streamedMeshlets = 0u;
                     bool hasStreamed = false;
                     for (uint32 local = 0u; local < range.UnitCount; ++local)
@@ -1724,13 +1797,16 @@ struct ClusterLODFeature::State
                         streamedMeshlets += std::max<uint32>(u.MeshletCount, 1u);
                         const auto pageIt = Pages.find(UnitKey(e.Guid, *e.Model, absUnit));
                         if (pageIt != Pages.end() && pageIt->second && pageIt->second->Decoded)
+                        {
                             residentScratch[local] = pageIt->second->Decoded.get();
+                            prebuiltScratch[local] = pageIt->second->PrebuiltGpu.get();
+                        }
                     }
 
                     const uint32 basePageOffset = static_cast<uint32>(geom->PageBindings.size());
                     ClusterLODGpuHierarchy& hier = hierarchies[slot];
                     if (!BuildClusterLODGpuHierarchy(manifest, e.MeshIndex, e.Model->GetMeshes()[e.MeshIndex],
-                                                     residentScratch, hier, basePageOffset))
+                                                     residentScratch, hier, basePageOffset, prebuiltScratch))
                         continue;
 
                     const bool hasComp = hier.Compressed.Descriptors.size() == hier.Clusters.size() &&
@@ -1741,7 +1817,7 @@ struct ClusterLODFeature::State
                     const uint32 c = static_cast<uint32>(hier.Clusters.size());
                     const uint32 v = static_cast<uint32>(hier.Vertices.size());
                     const uint32 idx = static_cast<uint32>(hier.Indices.size());
-                    const uint32 cd = hasComp ? static_cast<uint32>(hier.Compressed.Descriptors.size()) : 0u;
+                    const uint32 md = static_cast<uint32>(hier.MorphDeltas.size());
                     const uint32 cw = hasComp ? static_cast<uint32>(hier.Compressed.WordStream.size()) : 0u;
 
                     MeshSlab& slab = builtSlabs[slot];
@@ -1758,6 +1834,12 @@ struct ClusterLODFeature::State
                     slab.VertexCount = v;
                     slab.IndexOffset = totalIndices;
                     slab.IndexCapacity = hasStreamed ? std::max<uint32>(idx * 4u, idx + streamedIndices * 2u + 256u) : idx;
+                    slab.MorphDeltaOffset = totalMorphDeltas;
+                    const bool hasMorphs = range.MorphTargetCount > 0u;
+                    slab.MorphDeltaCapacity = hasMorphs
+                        ? (hasStreamed ? std::max<uint32>(md * 4u, md + streamedVerts * range.MorphTargetCount + 64u) : md)
+                        : 0u;
+                    slab.MorphDeltaCount = md;
                     slab.CompDescOffset = totalCompDesc;
                     slab.CompDescCapacity = hasComp ? slab.ClusterCapacity : 0u;
                     slab.CompWordsOffset = totalCompWords;
@@ -1774,6 +1856,7 @@ struct ClusterLODFeature::State
                     totalClusters += slab.ClusterCapacity;
                     totalVerts += slab.VertexCapacity;
                     totalIndices += slab.IndexCapacity;
+                    totalMorphDeltas += slab.MorphDeltaCapacity;
                     totalCompDesc += slab.CompDescCapacity;
                     totalCompWords += slab.CompWordsCapacity;
 
@@ -1785,6 +1868,11 @@ struct ClusterLODFeature::State
                 geom->Clusters.resize(totalClusters);
                 geom->Vertices.resize(totalVerts);
                 geom->Indices.resize(totalIndices);
+                if (totalMorphDeltas > 0u)
+                {
+                    geom->MorphHeaders.resize(totalVerts);
+                    geom->MorphDeltas.resize(totalMorphDeltas);
+                }
                 if (anyCompressed && totalCompDesc > 0u && totalCompWords > 0u)
                 {
                     geom->Compressed.Descriptors.resize(totalCompDesc);
@@ -1819,11 +1907,16 @@ struct ClusterLODFeature::State
         snap->Clusters = geom->Clusters;
         snap->Vertices = geom->Vertices;
         snap->VertexSkins = geom->VertexSkins;
+        snap->MorphHeaders = geom->MorphHeaders;
+        snap->MorphDeltas = geom->MorphDeltas;
         snap->Indices = geom->Indices;
         snap->Compressed = geom->Compressed;
         snap->PageBindings = geom->PageBindings;
         snap->DirtyPatches = geom->DirtyPatches;
         snap->PageCount = static_cast<uint32>(snap->PageBindings.size());
+        snap->DeformedVertexCount = static_cast<uint32>(geom->Vertices.size());
+        snap->DeformedClusterCount = static_cast<uint32>(geom->Clusters.size());
+        snap->DeformedNodeCount = static_cast<uint32>(geom->Nodes.size());
 
         struct MatKey
         {
@@ -1872,51 +1965,90 @@ struct ClusterLODFeature::State
                 matKey = MixHash64(matKey, mk.Bytes.data(), mk.Bytes.size());
             }
 
+            const auto& meshRange = e.Manifest->Meshes[e.MeshIndex];
             const bool isSkinnedMesh =
-                e.Manifest->Meshes[e.MeshIndex].Skinned &&
+                meshRange.Skinned &&
                 geom->VertexSkins.size() == geom->Vertices.size() &&
                 !geom->VertexSkins.empty();
+            const bool isMorphedMesh =
+                meshRange.MorphTargetCount > 0u &&
+                geom->MorphHeaders.size() == geom->Vertices.size() &&
+                !geom->MorphHeaders.empty();
             uint32 instFlags = ((gpuMat.TextureIndices[3] >> 8u) & kClusterLODMatFlagTwoSided) != 0u
                 ? kClusterLODInstFlagTwoSided : 0u;
-            if (isSkinnedMesh)
+            if (((gpuMat.TextureIndices[3] >> 8u) & kClusterLODMatFlagTranslucent) != 0u)
+                instFlags |= kClusterLODInstFlagTranslucent;
+            if (const auto* lb = world.GetComponent<Components::LocalBounds>(e.Entity); lb && !lb->CastShadows)
+                instFlags |= kClusterLODInstFlagNoShadowCast;
+
+            if (isSkinnedMesh || isMorphedMesh)
             {
                 const MeshGPUKey key{e.Guid, e.MeshIndex};
-                if (const MeshSlab* slab = geom->Slabs.Find(key); slab && slab->VertexCount > 0u && slab->ClusterCount > 0u)
+                if (const MeshSlab* slab = geom->Slabs.Find(key);
+                    slab && slab->VertexCount > 0u && slab->ClusterCount > 0u && slab->NodeCount > 0u)
                 {
                     uint32 atlasBoneOffset = 0u;
-                    if (const auto* skel = world.GetComponent<Components::SkeletonRef>(e.Entity);
-                        skel && skel->runtimeId != 0u)
+                    if (isSkinnedMesh)
                     {
-                        if (const auto* rt = SkeletonStore::Instance().GetRuntime(skel->runtimeId))
-                            atlasBoneOffset = rt->AtlasPaletteOffsetBones;
+                        if (const auto* skel = world.GetComponent<Components::SkeletonRef>(e.Entity);
+                            skel && skel->runtimeId != 0u)
+                        {
+                            if (const auto* rt = SkeletonStore::Instance().GetRuntime(skel->runtimeId))
+                                atlasBoneOffset = rt->AtlasPaletteOffsetBones;
+                        }
                     }
-                    const uint32 dstVertexOffset = static_cast<uint32>(snap->Vertices.size());
-                    const uint32 dstClusterOffset = static_cast<uint32>(snap->Clusters.size());
-                    const uint32 dstNodeOffset = static_cast<uint32>(snap->Nodes.size());
-                    snap->Vertices.insert(snap->Vertices.end(),
-                                          geom->Vertices.begin() + slab->VertexOffset,
-                                          geom->Vertices.begin() + slab->VertexOffset + slab->VertexCount);
-                    snap->VertexSkins.resize(snap->Vertices.size());
-                    for (uint32 ci = 0u; ci < slab->ClusterCount; ++ci)
+                    uint32 morphWeightOffset = static_cast<uint32>(snap->MorphWeights.size());
+                    uint32 morphTargetCount = 0u;
+                    if (isMorphedMesh)
                     {
-                        ClusterLODClusterGPU cg = geom->Clusters[slab->ClusterOffset + ci];
-                        cg.geomRange[0] = (cg.geomRange[0] - slab->VertexOffset) + dstVertexOffset;
-                        snap->Clusters.push_back(cg);
+                        morphTargetCount = meshRange.MorphTargetCount;
+                        const size_t baseW = snap->MorphWeights.size();
+                        snap->MorphWeights.resize(baseW + morphTargetCount, 0.0f);
+                        const auto& srcMesh = e.Model->GetMeshes()[e.MeshIndex];
+                        if (const auto* mw = world.GetComponent<Components::MorphTargetWeights>(e.Entity))
+                        {
+                            const uint32 copyN = std::min<uint32>(
+                                {morphTargetCount, mw->weightCount, Components::MorphTargetWeights::kMaxWeights});
+                            for (uint32 wi = 0u; wi < copyN; ++wi)
+                                snap->MorphWeights[baseW + wi] = mw->weights[wi];
+                        }
+                        else if (!srcMesh.MorphTargetDefaultWeights.empty())
+                        {
+                            const uint32 copyN = std::min<uint32>(
+                                morphTargetCount, static_cast<uint32>(srcMesh.MorphTargetDefaultWeights.size()));
+                            for (uint32 wi = 0u; wi < copyN; ++wi)
+                                snap->MorphWeights[baseW + wi] = srcMesh.MorphTargetDefaultWeights[wi];
+                        }
                     }
-                    for (uint32 ni = 0u; ni < slab->NodeCount; ++ni)
-                    {
-                        ClusterLODNodeGPU node = geom->Nodes[slab->NodeOffset + ni];
-                        if (node.childAndPage[0] != 0u || (node.childAndPage[1] != 0u &&
-                            (node.childAndPage[3] & kClusterLODNodeFlagInstalled) != 0u))
-                            node.childAndPage[0] = (node.childAndPage[0] - slab->NodeOffset) + dstNodeOffset;
-                        node.childAndPage[2] = (node.childAndPage[2] - slab->ClusterOffset) + dstClusterOffset;
-                        snap->Nodes.push_back(node);
-                    }
+                    const uint32 dstVertexOffset = snap->DeformedVertexCount;
+                    const uint32 dstClusterOffset = snap->DeformedClusterCount;
+                    const uint32 dstNodeOffset = snap->DeformedNodeCount;
+                    snap->DeformedVertexCount += slab->VertexCount;
+                    snap->DeformedClusterCount += slab->ClusterCount;
+                    snap->DeformedNodeCount += slab->NodeCount;
+
+                    uint32 deformFlags = 0u;
+                    if (isSkinnedMesh) deformFlags |= kClusterLODDeformFlagSkinned;
+                    if (isSkinnedMesh && meshRange.HasSkinning1) deformFlags |= kClusterLODDeformFlag8Bone;
+                    if (isMorphedMesh) deformFlags |= kClusterLODDeformFlagMorphed;
+
                     rootNode = dstNodeOffset + (slab->RootNodeIndex - slab->NodeOffset);
                     instFlags |= kClusterLODInstFlagSkinned;
-                    snap->SkinnedDispatches.push_back(ClusterLODSkinDispatchGPU{
-                        slab->VertexOffset, dstVertexOffset, slab->VertexCount, atlasBoneOffset,
-                        dstClusterOffset, slab->ClusterCount, 0u, 0u});
+                    ClusterLODSkinDispatchGPU dispatch{};
+                    dispatch.srcVertexOffset = slab->VertexOffset;
+                    dispatch.dstVertexOffset = dstVertexOffset;
+                    dispatch.vertexCount = slab->VertexCount;
+                    dispatch.atlasBoneOffset = atlasBoneOffset;
+                    dispatch.srcClusterOffset = slab->ClusterOffset;
+                    dispatch.dstClusterOffset = dstClusterOffset;
+                    dispatch.clusterCount = slab->ClusterCount;
+                    dispatch.srcNodeOffset = slab->NodeOffset;
+                    dispatch.dstNodeOffset = dstNodeOffset;
+                    dispatch.nodeCount = slab->NodeCount;
+                    dispatch.morphWeightOffset = morphWeightOffset;
+                    dispatch.morphTargetCount = morphTargetCount;
+                    dispatch.flags = deformFlags;
+                    snap->SkinnedDispatches.push_back(dispatch);
                 }
             }
 
@@ -1949,16 +2081,6 @@ struct ClusterLODFeature::State
             snap->InstanceWorldPositions.push_back(e.Transform.Position);
             snap->InstanceMaterialIndices.push_back(matSlot);
         }
-        if (!snap->SkinnedDispatches.empty())
-        {
-            // Deformed per-instance slices are appended to the snapshot; keep uploads simple & exact.
-            snap->DirtyPatches.clear();
-            snap->GeometryContentKey = MixHash64(snap->GeometryContentKey,
-                                                 snap->SkinnedDispatches.data(),
-                                                 snap->SkinnedDispatches.size() * sizeof(ClusterLODSkinDispatchGPU));
-            if (snap->GeometryContentKey == 0u)
-                snap->GeometryContentKey = 1u;
-        }
         snap->MaterialContentKey = (matKey == 0u) ? 1u : matKey;
         return snap;
     }
@@ -1989,20 +2111,30 @@ bool ClusterLODFeature::Initialize(RenderServices& services, AssetManager& asset
     if (state.Initialized)
         return state.Services == &services && state.Assets == &assets;
     auto* device = services.GetDevice();
-    // Fine geometry needs a coherent write into host-visible device memory (TryWriteCoherentBuffer).
-    // Scene acceleration structures skip the fine domain, so ray tracing reads the coarse mesh.
+    // Scene acceleration structures now include ClusterFine entries (retiring BLASes when pages unload).
+    // CPU fine-domain registration needs Vulkan/Metal with buffer device addresses; WebGPU and non-BDA
+    // devices still run GPU ClusterLOD with async off-thread unit pre-building and persistent pool patching.
     const GraphicsAPI api = device ? device->GetAPI() : GraphicsAPI::Auto;
-    if (!device || (api != GraphicsAPI::Vulkan && api != GraphicsAPI::Metal) ||
-        !device->GetCapabilities().supportsBufferDeviceAddress || !services.Spine().TryRequireCurrentWorldEpoch())
+    const bool fineSupported = device && (api == GraphicsAPI::Vulkan || api == GraphicsAPI::Metal) &&
+        device->GetCapabilities().supportsBufferDeviceAddress;
+    const bool gpuSupported = device &&
+        (api == GraphicsAPI::Vulkan || api == GraphicsAPI::Metal || api == GraphicsAPI::WebGPU);
+    if (!gpuSupported || !services.Spine().TryRequireCurrentWorldEpoch())
     {
-        Logger::Log::Warning("Cluster LOD fine pages are off: they need Vulkan or Metal with buffer device addresses, "
-                             "and they start only with the first world.");
+        Logger::Log::Warning("Cluster LOD is off: it needs Vulkan, Metal, or WebGPU, "
+                             "and it starts only with the first world.");
         return false;
     }
     state.Services = &services;
     state.Assets = &assets;
     state.DeviceGeneration = device->GetDeviceRebuildGeneration();
+    state.FineDomainSupported = fineSupported;
+    state.GpuClusterLodSupported = gpuSupported;
     state.Initialized = true;
+    if (!fineSupported)
+    {
+        Logger::Log::Info("Cluster LOD running in GPU-pool mode (CPU fine-domain splits off on this device).");
+    }
     auto& metrics = Debug::DebugMetrics::Get();
     metrics.RegisterMonitor("ClusterLOD.DecodedElementBytes", Debug::MonitorType::Memory, "bytes");
     metrics.RegisterMonitor("ClusterLOD.TrackedPages", Debug::MonitorType::Quantity, "pages");
@@ -2014,6 +2146,7 @@ bool ClusterLODFeature::Initialize(RenderServices& services, AssetManager& asset
     metrics.RegisterMonitor("ClusterLOD.FineOwnedBufferBytes", Debug::MonitorType::Memory, "bytes");
     metrics.RegisterMonitor("ClusterLOD.GpuGeometryUploads", Debug::MonitorType::Quantity, "uploads");
     metrics.RegisterMonitor("ClusterLOD.GpuPagePatches", Debug::MonitorType::Quantity, "patches");
+    metrics.RegisterMonitor("ClusterLOD.DirectStreamedPages", Debug::MonitorType::Quantity, "pages");
     return true;
 }
 
@@ -2103,15 +2236,18 @@ void ClusterLODFeature::Prepare(ECS::World& world)
     std::vector<PendingSplit> splits;
     state.UnsplitCoarseTriangles = 0;
     CollectDemandViews(services, state.DemandViews);
-    world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::WorldTransform>>()
-        .Each([&state, &world, &splits](ECS::EntityHandle entity, const Components::MeshRenderer& renderer,
-                                        const Components::WorldTransform& transform)
-        {
-            state.ConsiderInstance(world, entity, renderer, transform, splits);
-        });
-    // A new split prepares its first cut in the frame it starts.
-    state.BeginSplits(splits, epoch);
-    state.UpdateSplits(world, epoch);
+    if (state.FineDomainSupported)
+    {
+        world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::WorldTransform>>()
+            .Each([&state, &world, &splits](ECS::EntityHandle entity, const Components::MeshRenderer& renderer,
+                                            const Components::WorldTransform& transform)
+            {
+                state.ConsiderInstance(world, entity, renderer, transform, splits);
+            });
+        // A new split prepares its first cut in the frame it starts.
+        state.BeginSplits(splits, epoch);
+        state.UpdateSplits(world, epoch);
+    }
     // Apply GPU page request priorities read back from the previous frame.
     {
         std::vector<GpuSceneSnapshot::PageBinding> bindings;
@@ -2342,6 +2478,21 @@ void ClusterLODFeature::RecordGpuPagePatch() const
 uint64 ClusterLODFeature::GetGpuPagePatchCount() const
 {
     return m_State->PagePatchCount.load(std::memory_order_relaxed);
+}
+
+uint64 ClusterLODFeature::GetDirectStreamedPageCount() const
+{
+    return m_State->DirectStreamedPageCount.load(std::memory_order_relaxed);
+}
+
+bool ClusterLODFeature::IsFineDomainSupported() const
+{
+    return m_State->FineDomainSupported;
+}
+
+bool ClusterLODFeature::IsGpuClusterLodSupported() const
+{
+    return m_State->GpuClusterLodSupported;
 }
 
 void ClusterLODFeature::OnFrameSubmittedRG(RenderGraph::RGFrame& frame,

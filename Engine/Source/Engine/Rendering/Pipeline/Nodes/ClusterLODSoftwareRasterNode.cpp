@@ -228,6 +228,12 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
             "CLOD.Static.CompDesc" + worldSuffix,
             "CLOD.Static.CompWords" + worldSuffix,
             "CLOD.Static.Materials" + worldSuffix,
+            "CLOD.Static.VertexSkins" + worldSuffix,
+            "CLOD.Static.MorphHeaders" + worldSuffix,
+            "CLOD.Static.MorphDeltas" + worldSuffix,
+            "CLOD.Deformed.Nodes" + worldSuffix,
+            "CLOD.Deformed.Clusters" + worldSuffix,
+            "CLOD.Deformed.Vertices" + worldSuffix,
         };
     }
     auto makePersistentStaticBuf = [&](size_t nameIdx, uint64 bytes, bool& outNeedsUpload, bool& outNeedsZero,
@@ -268,6 +274,15 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
     const uint64 clusterBytes = static_cast<uint64>(snap->Clusters.size()) * sizeof(ClusterLODClusterGPU);
     const uint64 vertBytes = static_cast<uint64>(snap->Vertices.size()) * sizeof(ClusterLODVertexGPU);
     const uint64 idxBytes = static_cast<uint64>(snap->Indices.size()) * sizeof(uint32);
+    const bool hasVertexSkins = !snap->VertexSkins.empty();
+    const bool hasMorphHeaders = !snap->MorphHeaders.empty();
+    const bool hasMorphDeltas = !snap->MorphDeltas.empty();
+    const uint64 skinVertBytes = hasVertexSkins
+        ? static_cast<uint64>(snap->VertexSkins.size()) * sizeof(ClusterLODVertexSkinGPU) : 64ull;
+    const uint64 morphHeaderBytes = hasMorphHeaders
+        ? static_cast<uint64>(snap->MorphHeaders.size()) * sizeof(ClusterLODMorphHeaderGPU) : 64ull;
+    const uint64 morphDeltaBytes = hasMorphDeltas
+        ? static_cast<uint64>(snap->MorphDeltas.size()) * sizeof(ClusterLODMorphDeltaGPU) : 64ull;
     const uint64 compDescBytes = hasCompressed
         ? static_cast<uint64>(snap->Compressed.Descriptors.size()) * sizeof(CompressedMeshletDescriptor)
         : 64ull;
@@ -290,8 +305,10 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
 
     bool uploadNodes = false, uploadClusters = false, uploadVerts = false, uploadIdx = false;
     bool uploadCompDesc = false, uploadCompWords = false, uploadMats = false;
+    bool uploadSkins = false, uploadMorphHeaders = false, uploadMorphDeltas = false;
     bool zeroNodes = false, zeroClusters = false, zeroVerts = false, zeroIdx = false;
     bool zeroCompDesc = false, zeroCompWords = false, zeroMats = false;
+    bool zeroSkins = false, zeroMorphHeaders = false, zeroMorphDeltas = false;
     const auto nodesBuf = makePersistentStaticBuf(0u, nodeBytes, uploadNodes, zeroNodes, geomKey);
     const auto clustersBuf = makePersistentStaticBuf(1u, clusterBytes, uploadClusters, zeroClusters, geomKey);
     const auto verticesBuf = makePersistentStaticBuf(2u, vertBytes, uploadVerts, zeroVerts, geomKey);
@@ -299,19 +316,27 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
     const auto compDescBuf = makePersistentStaticBuf(4u, compDescBytes, uploadCompDesc, zeroCompDesc, geomKey);
     const auto compWordsBuf = makePersistentStaticBuf(5u, compWordsBytes, uploadCompWords, zeroCompWords, geomKey);
     const auto materialsBuf = makePersistentStaticBuf(6u, matBytes, uploadMats, zeroMats, matKey);
+    const auto staticSkinsBuf = makePersistentStaticBuf(7u, skinVertBytes, uploadSkins, zeroSkins, geomKey);
+    const auto staticMorphHeadersBuf = makePersistentStaticBuf(8u, morphHeaderBytes, uploadMorphHeaders, zeroMorphHeaders, geomKey);
+    const auto staticMorphDeltasBuf = makePersistentStaticBuf(9u, morphDeltaBytes, uploadMorphDeltas, zeroMorphDeltas, geomKey);
 
-    const std::array<uint64, 6> curGeomSizes = {
+    const std::array<uint64, 9> curGeomSizes = {
         std::max<uint64>(nodeBytes, 64ull),
         std::max<uint64>(clusterBytes, 64ull),
         std::max<uint64>(vertBytes, 64ull),
         std::max<uint64>(idxBytes, 64ull),
         std::max<uint64>(compDescBytes, 64ull),
         std::max<uint64>(compWordsBytes, 64ull),
+        std::max<uint64>(skinVertBytes, 64ull),
+        std::max<uint64>(morphHeaderBytes, 64ull),
+        std::max<uint64>(morphDeltaBytes, 64ull),
     };
     const bool anyGeomZero = zeroNodes || zeroClusters || zeroVerts || zeroIdx ||
-        (hasCompressed && (zeroCompDesc || zeroCompWords));
+        (hasCompressed && (zeroCompDesc || zeroCompWords)) ||
+        (hasVertexSkins && zeroSkins) || (hasMorphHeaders && zeroMorphHeaders) || (hasMorphDeltas && zeroMorphDeltas);
     const bool anyGeomUpload = uploadNodes || uploadClusters || uploadVerts || uploadIdx ||
-        (hasCompressed && (uploadCompDesc || uploadCompWords));
+        (hasCompressed && (uploadCompDesc || uploadCompWords)) ||
+        (hasVertexSkins && uploadSkins) || (hasMorphHeaders && uploadMorphHeaders) || (hasMorphDeltas && uploadMorphDeltas);
     const bool canIncrementalPatch =
         anyGeomUpload && !anyGeomZero &&
         snap->PoolEpoch != 0u &&
@@ -373,6 +398,15 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
                 case ClusterLODFeature::GpuSceneSnapshot::PoolBufferKind::CompressedWords:
                     if (!hasCompressed) continue;
                     srcBase = snap->Compressed.WordStream.data(); srcLimit = compWordsBytes; dstBuf = compWordsBuf; break;
+                case ClusterLODFeature::GpuSceneSnapshot::PoolBufferKind::VertexSkins:
+                    if (!hasVertexSkins) continue;
+                    srcBase = snap->VertexSkins.data(); srcLimit = skinVertBytes; dstBuf = staticSkinsBuf; break;
+                case ClusterLODFeature::GpuSceneSnapshot::PoolBufferKind::MorphHeaders:
+                    if (!hasMorphHeaders) continue;
+                    srcBase = snap->MorphHeaders.data(); srcLimit = morphHeaderBytes; dstBuf = staticMorphHeadersBuf; break;
+                case ClusterLODFeature::GpuSceneSnapshot::PoolBufferKind::MorphDeltas:
+                    if (!hasMorphDeltas) continue;
+                    srcBase = snap->MorphDeltas.data(); srcLimit = morphDeltaBytes; dstBuf = staticMorphDeltasBuf; break;
                 }
                 if (!srcBase || patch.SrcByteOffset + patch.ByteSize > srcLimit ||
                     patch.DstByteOffset + patch.ByteSize > srcLimit)
@@ -422,13 +456,26 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
                         p.Write(compDescBuf, RenderGraph::RGBufferWrite::CopyDst); p.CommitsContentKey(compDescBuf);
                         p.Write(compWordsBuf, RenderGraph::RGBufferWrite::CopyDst); p.CommitsContentKey(compWordsBuf);
                     }
+                    if (hasVertexSkins)
+                    {
+                        p.Write(staticSkinsBuf, RenderGraph::RGBufferWrite::CopyDst); p.CommitsContentKey(staticSkinsBuf);
+                    }
+                    if (hasMorphHeaders)
+                    {
+                        p.Write(staticMorphHeadersBuf, RenderGraph::RGBufferWrite::CopyDst); p.CommitsContentKey(staticMorphHeadersBuf);
+                    }
+                    if (hasMorphDeltas)
+                    {
+                        p.Write(staticMorphDeltasBuf, RenderGraph::RGBufferWrite::CopyDst); p.CommitsContentKey(staticMorphDeltasBuf);
+                    }
                     if (matUp.Ptr)
                     {
                         p.Write(materialsBuf, RenderGraph::RGBufferWrite::CopyDst); p.CommitsContentKey(materialsBuf);
                     }
                 },
-                [feat, geomKey, matKey, hasCompressed, nodesBuf, clustersBuf, verticesBuf, indicesBuf,
-                 compDescBuf, compWordsBuf, materialsBuf, matUp, matBytes, patches](RenderGraph::RGContext& ctx)
+                [feat, geomKey, matKey, hasCompressed, hasVertexSkins, hasMorphHeaders, hasMorphDeltas,
+                 nodesBuf, clustersBuf, verticesBuf, indicesBuf, compDescBuf, compWordsBuf,
+                 staticSkinsBuf, staticMorphHeadersBuf, staticMorphDeltasBuf, materialsBuf, matUp, matBytes, patches](RenderGraph::RGContext& ctx)
                 {
                     CommandList* cl = ctx.Cmd;
                     if (!cl)
@@ -445,6 +492,12 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
                         ctx.CommitContentKey(compDescBuf, geomKey);
                         ctx.CommitContentKey(compWordsBuf, geomKey);
                     }
+                    if (hasVertexSkins)
+                        ctx.CommitContentKey(staticSkinsBuf, geomKey);
+                    if (hasMorphHeaders)
+                        ctx.CommitContentKey(staticMorphHeadersBuf, geomKey);
+                    if (hasMorphDeltas)
+                        ctx.CommitContentKey(staticMorphDeltasBuf, geomKey);
                     if (matUp.Ptr)
                     {
                         cl->CopyBuffer(matUp.Buffer, ctx.GetBuffer(materialsBuf), matBytes, matUp.Offset, 0u);
@@ -551,6 +604,12 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
             ? d.Frame.AllocUpload(compDescBytes, 16u) : RenderGraph::RGUploadRing::Alloc{};
         const auto compWordsUp = (hasCompressed && uploadCompWords)
             ? d.Frame.AllocUpload(compWordsBytes, 16u) : RenderGraph::RGUploadRing::Alloc{};
+        const auto skinsUp = (hasVertexSkins && uploadSkins)
+            ? d.Frame.AllocUpload(skinVertBytes, 16u) : RenderGraph::RGUploadRing::Alloc{};
+        const auto morphHeadersUp = (hasMorphHeaders && uploadMorphHeaders)
+            ? d.Frame.AllocUpload(morphHeaderBytes, 16u) : RenderGraph::RGUploadRing::Alloc{};
+        const auto morphDeltasUp = (hasMorphDeltas && uploadMorphDeltas)
+            ? d.Frame.AllocUpload(morphDeltaBytes, 16u) : RenderGraph::RGUploadRing::Alloc{};
         const auto matUp = uploadMats ? d.Frame.AllocUpload(matBytes, 16u) : RenderGraph::RGUploadRing::Alloc{};
 
         if (nodeUp.Ptr) std::memcpy(nodeUp.Ptr, snap->Nodes.data(), nodeBytes);
@@ -559,6 +618,9 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
         if (idxUp.Ptr) std::memcpy(idxUp.Ptr, snap->Indices.data(), idxBytes);
         if (compDescUp.Ptr) std::memcpy(compDescUp.Ptr, snap->Compressed.Descriptors.data(), compDescBytes);
         if (compWordsUp.Ptr) std::memcpy(compWordsUp.Ptr, snap->Compressed.WordStream.data(), compWordsBytes);
+        if (skinsUp.Ptr) std::memcpy(skinsUp.Ptr, snap->VertexSkins.data(), skinVertBytes);
+        if (morphHeadersUp.Ptr) std::memcpy(morphHeadersUp.Ptr, snap->MorphHeaders.data(), morphHeaderBytes);
+        if (morphDeltasUp.Ptr) std::memcpy(morphDeltasUp.Ptr, snap->MorphDeltas.data(), morphDeltaBytes);
         if (matUp.Ptr)
         {
             if (!snap->Materials.empty())
@@ -586,11 +648,16 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
                 if (idxUp.Ptr) { p.Write(indicesBuf, RenderGraph::RGBufferWrite::CopyDst); p.CommitsContentKey(indicesBuf); }
                 if (compDescUp.Ptr) { p.Write(compDescBuf, RenderGraph::RGBufferWrite::CopyDst); p.CommitsContentKey(compDescBuf); }
                 if (compWordsUp.Ptr) { p.Write(compWordsBuf, RenderGraph::RGBufferWrite::CopyDst); p.CommitsContentKey(compWordsBuf); }
+                if (skinsUp.Ptr) { p.Write(staticSkinsBuf, RenderGraph::RGBufferWrite::CopyDst); p.CommitsContentKey(staticSkinsBuf); }
+                if (morphHeadersUp.Ptr) { p.Write(staticMorphHeadersBuf, RenderGraph::RGBufferWrite::CopyDst); p.CommitsContentKey(staticMorphHeadersBuf); }
+                if (morphDeltasUp.Ptr) { p.Write(staticMorphDeltasBuf, RenderGraph::RGBufferWrite::CopyDst); p.CommitsContentKey(staticMorphDeltasBuf); }
                 if (matUp.Ptr) { p.Write(materialsBuf, RenderGraph::RGBufferWrite::CopyDst); p.CommitsContentKey(materialsBuf); }
             },
             [feat, anyGeomUpload, geomKey, matKey, nodesBuf, clustersBuf, verticesBuf, indicesBuf, compDescBuf,
-             compWordsBuf, materialsBuf, nodeUp, clusterUp, vertUp, idxUp, compDescUp, compWordsUp, matUp,
-             nodeBytes, clusterBytes, vertBytes, idxBytes, compDescBytes, compWordsBytes, matBytes](
+             compWordsBuf, staticSkinsBuf, staticMorphHeadersBuf, staticMorphDeltasBuf, materialsBuf,
+             nodeUp, clusterUp, vertUp, idxUp, compDescUp, compWordsUp, skinsUp, morphHeadersUp, morphDeltasUp, matUp,
+             nodeBytes, clusterBytes, vertBytes, idxBytes, compDescBytes, compWordsBytes,
+             skinVertBytes, morphHeaderBytes, morphDeltaBytes, matBytes](
                 RenderGraph::RGContext& ctx)
             {
                 CommandList* cl = ctx.Cmd;
@@ -602,6 +669,9 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
                 if (idxUp.Ptr) { cl->CopyBuffer(idxUp.Buffer, ctx.GetBuffer(indicesBuf), idxBytes, idxUp.Offset, 0u); ctx.CommitContentKey(indicesBuf, geomKey); }
                 if (compDescUp.Ptr) { cl->CopyBuffer(compDescUp.Buffer, ctx.GetBuffer(compDescBuf), compDescBytes, compDescUp.Offset, 0u); ctx.CommitContentKey(compDescBuf, geomKey); }
                 if (compWordsUp.Ptr) { cl->CopyBuffer(compWordsUp.Buffer, ctx.GetBuffer(compWordsBuf), compWordsBytes, compWordsUp.Offset, 0u); ctx.CommitContentKey(compWordsBuf, geomKey); }
+                if (skinsUp.Ptr) { cl->CopyBuffer(skinsUp.Buffer, ctx.GetBuffer(staticSkinsBuf), skinVertBytes, skinsUp.Offset, 0u); ctx.CommitContentKey(staticSkinsBuf, geomKey); }
+                if (morphHeadersUp.Ptr) { cl->CopyBuffer(morphHeadersUp.Buffer, ctx.GetBuffer(staticMorphHeadersBuf), morphHeaderBytes, morphHeadersUp.Offset, 0u); ctx.CommitContentKey(staticMorphHeadersBuf, geomKey); }
+                if (morphDeltasUp.Ptr) { cl->CopyBuffer(morphDeltasUp.Buffer, ctx.GetBuffer(staticMorphDeltasBuf), morphDeltaBytes, morphDeltasUp.Offset, 0u); ctx.CommitContentKey(staticMorphDeltasBuf, geomKey); }
                 if (matUp.Ptr) { cl->CopyBuffer(matUp.Buffer, ctx.GetBuffer(materialsBuf), matBytes, matUp.Offset, 0u); ctx.CommitContentKey(materialsBuf, matKey); }
                 if (anyGeomUpload && feat)
                     feat->RecordGpuGeometryUpload();
@@ -650,26 +720,63 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
     const TextureHandle fallbackBlack = rs.Textures().GetDefaultBlackTexture();
     const uint32 maxLevels = std::min<uint32>(snap->MaxDepth + 1u, 12u);
 
+    RenderGraph::RGBuffer effectiveNodesBuf = nodesBuf;
     RenderGraph::RGBuffer effectiveVerticesBuf = verticesBuf;
     RenderGraph::RGBuffer effectiveClustersBuf = clustersBuf;
-    const bool hasSkinnedDispatches =
-        !snap->SkinnedDispatches.empty() && snap->VertexSkins.size() == snap->Vertices.size();
-    if (hasSkinnedDispatches)
+    uint64 effectiveNodeBytes = nodeBytes;
+    uint64 effectiveVertBytes = vertBytes;
+    uint64 effectiveClusterBytes = clusterBytes;
+
+    const bool hasDeformDispatches = !snap->SkinnedDispatches.empty();
+    if (hasDeformDispatches)
     {
-        const uint64 skinVertBytes = static_cast<uint64>(snap->VertexSkins.size()) * sizeof(ClusterLODVertexSkinGPU);
+        const uint32 deformedNodesCount = std::max<uint32>(snap->DeformedNodeCount, static_cast<uint32>(snap->Nodes.size()));
+        const uint32 deformedClustersCount = std::max<uint32>(snap->DeformedClusterCount, static_cast<uint32>(snap->Clusters.size()));
+        const uint32 deformedVertsCount = std::max<uint32>(snap->DeformedVertexCount, static_cast<uint32>(snap->Vertices.size()));
+        const uint64 deformedNodeBytes = static_cast<uint64>(deformedNodesCount) * sizeof(ClusterLODNodeGPU);
+        const uint64 deformedClusterBytes = static_cast<uint64>(deformedClustersCount) * sizeof(ClusterLODClusterGPU);
+        const uint64 deformedVertBytes = static_cast<uint64>(deformedVertsCount) * sizeof(ClusterLODVertexGPU);
         const uint64 skinDispatchBytes =
             static_cast<uint64>(snap->SkinnedDispatches.size()) * sizeof(ClusterLODSkinDispatchGPU);
-        const auto skinVertUp = d.Frame.AllocUpload(skinVertBytes, 16u);
-        const auto skinDispatchUp = d.Frame.AllocUpload(skinDispatchBytes, 16u);
-        if (skinVertUp.Ptr && skinDispatchUp.Ptr)
-        {
-            std::memcpy(skinVertUp.Ptr, snap->VertexSkins.data(), skinVertBytes);
-            std::memcpy(skinDispatchUp.Ptr, snap->SkinnedDispatches.data(), skinDispatchBytes);
+        const uint64 morphWeightBytes = std::max<uint64>(
+            static_cast<uint64>(snap->MorphWeights.size()) * sizeof(float), 16ull);
 
-            const auto skinVertBuf = makeStorageBuf("CLOD.VertexSkins", skinVertBytes);
+        const std::array<uint64, 3> curDeformedSizes = {
+            std::max<uint64>(deformedNodeBytes, 64ull),
+            std::max<uint64>(deformedClusterBytes, 64ull),
+            std::max<uint64>(deformedVertBytes, 64ull),
+        };
+        auto makeDeformedPoolBuf = [&](size_t nameIdx, uint64 bytes)
+        {
+            BufferDesc bd{};
+            bd.size = std::max<uint64>(bytes, 64ull);
+            bd.stride = sizeof(uint32);
+            bd.usage = static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferDst | BufferUsage::TransferSrc);
+            bd.memoryUsage = BufferMemoryUsage::DeviceLocal;
+            bd.debugName = ws.StaticBufferNames[nameIdx].c_str();
+            bool needsZero = false;
+            return d.Frame.ImportPersistentBuffer(ws.StaticBufferNames[nameIdx].c_str(), bd, &needsZero);
+        };
+
+        const auto deformedNodesBuf = makeDeformedPoolBuf(10u, deformedNodeBytes);
+        const auto deformedClusterBuf = makeDeformedPoolBuf(11u, deformedClusterBytes);
+        const auto deformedVertBuf = makeDeformedPoolBuf(12u, deformedVertBytes);
+        const bool needSyncStaticPrefix =
+            ws.DeformedStaticSyncedKey != geomKey || ws.DeformedAllocatedBytes != curDeformedSizes;
+
+        const auto skinDispatchUp = d.Frame.AllocUpload(skinDispatchBytes, 16u);
+        const auto morphWeightUp = d.Frame.AllocUpload(morphWeightBytes, 16u);
+        if (skinDispatchUp.Ptr && morphWeightUp.Ptr)
+        {
+            std::memcpy(skinDispatchUp.Ptr, snap->SkinnedDispatches.data(), skinDispatchBytes);
+            if (!snap->MorphWeights.empty())
+                std::memcpy(morphWeightUp.Ptr, snap->MorphWeights.data(),
+                            snap->MorphWeights.size() * sizeof(float));
+            else
+                std::memset(morphWeightUp.Ptr, 0, morphWeightBytes);
+
             const auto skinDispatchBuf = makeStorageBuf("CLOD.SkinDispatches", skinDispatchBytes);
-            const auto deformedVertBuf = makeStorageBuf("CLOD.DeformedVertices", vertBytes);
-            const auto deformedClusterBuf = makeStorageBuf("CLOD.DeformedClusters", clusterBytes);
+            const auto morphWeightBuf = makeStorageBuf("CLOD.MorphWeights", morphWeightBytes);
 
             RenderGraph::RGBuffer paletteBuf;
             uint64 paletteBytes = 48ull;
@@ -705,64 +812,134 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
                 d.PassName("CLOD.SkinPrep").c_str(), PassPhase::kEarlySetup,
                 [&](RenderGraph::RGPassBuilder& p)
                 {
-                    p.Read(verticesBuf, RenderGraph::RGBufferRead::CopySrc);
-                    p.Read(clustersBuf, RenderGraph::RGBufferRead::CopySrc);
-                    p.Write(skinVertBuf, RenderGraph::RGBufferWrite::CopyDst);
+                    if (needSyncStaticPrefix)
+                    {
+                        p.Read(nodesBuf, RenderGraph::RGBufferRead::CopySrc);
+                        p.Read(verticesBuf, RenderGraph::RGBufferRead::CopySrc);
+                        p.Read(clustersBuf, RenderGraph::RGBufferRead::CopySrc);
+                        p.Write(deformedNodesBuf, RenderGraph::RGBufferWrite::CopyDst);
+                        p.Write(deformedVertBuf, RenderGraph::RGBufferWrite::CopyDst);
+                        p.Write(deformedClusterBuf, RenderGraph::RGBufferWrite::CopyDst);
+                    }
                     p.Write(skinDispatchBuf, RenderGraph::RGBufferWrite::CopyDst);
-                    p.Write(deformedVertBuf, RenderGraph::RGBufferWrite::CopyDst);
-                    p.Write(deformedClusterBuf, RenderGraph::RGBufferWrite::CopyDst);
+                    p.Write(morphWeightBuf, RenderGraph::RGBufferWrite::CopyDst);
                     if (needIdentityPalette)
                         p.Write(paletteBuf, RenderGraph::RGBufferWrite::CopyDst);
                 },
-                [verticesBuf, clustersBuf, skinVertBuf, skinDispatchBuf, deformedVertBuf, deformedClusterBuf,
-                 paletteBuf, skinVertUp, skinDispatchUp, identityUp, skinVertBytes, skinDispatchBytes,
-                 vertBytes, clusterBytes, needIdentityPalette](RenderGraph::RGContext& ctx)
+                [needSyncStaticPrefix, nodesBuf, verticesBuf, clustersBuf,
+                 deformedNodesBuf, deformedVertBuf, deformedClusterBuf,
+                 skinDispatchBuf, morphWeightBuf, paletteBuf,
+                 skinDispatchUp, morphWeightUp, identityUp,
+                 nodeBytes, vertBytes, clusterBytes, skinDispatchBytes, morphWeightBytes,
+                 needIdentityPalette](RenderGraph::RGContext& ctx)
                 {
                     CommandList* cl = ctx.Cmd;
                     if (!cl)
                         return;
-                    cl->CopyBuffer(ctx.GetBuffer(verticesBuf), ctx.GetBuffer(deformedVertBuf), vertBytes, 0u, 0u);
-                    cl->CopyBuffer(ctx.GetBuffer(clustersBuf), ctx.GetBuffer(deformedClusterBuf), clusterBytes, 0u, 0u);
-                    cl->CopyBuffer(skinVertUp.Buffer, ctx.GetBuffer(skinVertBuf), skinVertBytes, skinVertUp.Offset, 0u);
+                    if (needSyncStaticPrefix)
+                    {
+                        cl->CopyBuffer(ctx.GetBuffer(nodesBuf), ctx.GetBuffer(deformedNodesBuf), nodeBytes, 0u, 0u);
+                        cl->CopyBuffer(ctx.GetBuffer(verticesBuf), ctx.GetBuffer(deformedVertBuf), vertBytes, 0u, 0u);
+                        cl->CopyBuffer(ctx.GetBuffer(clustersBuf), ctx.GetBuffer(deformedClusterBuf), clusterBytes, 0u, 0u);
+                    }
                     cl->CopyBuffer(skinDispatchUp.Buffer, ctx.GetBuffer(skinDispatchBuf), skinDispatchBytes,
                                    skinDispatchUp.Offset, 0u);
+                    cl->CopyBuffer(morphWeightUp.Buffer, ctx.GetBuffer(morphWeightBuf), morphWeightBytes,
+                                   morphWeightUp.Offset, 0u);
                     if (needIdentityPalette && identityUp.Ptr)
                         cl->CopyBuffer(identityUp.Buffer, ctx.GetBuffer(paletteBuf), 48ull, identityUp.Offset, 0u);
                 });
+            if (needSyncStaticPrefix)
+            {
+                ws.DeformedStaticSyncedKey = geomKey;
+                ws.DeformedAllocatedBytes = curDeformedSizes;
+            }
 
             const ComputePipelineId skinPipe = m_Rasterizer.GetSkinPipelineId();
             const std::vector<ClusterLODSkinDispatchGPU> dispatches = snap->SkinnedDispatches;
+            auto makeSkinInputs = [=](RenderGraph::RGContext& ctx)
+            {
+                ClusterLODSkinInputs sin{};
+                sin.RestVerticesBuffer = ctx.GetBuffer(verticesBuf);
+                sin.RestVerticesSize = vertBytes;
+                sin.VertexSkinsBuffer = ctx.GetBuffer(staticSkinsBuf);
+                sin.VertexSkinsSize = skinVertBytes;
+                sin.BonePaletteAtlasBuffer = ctx.GetBuffer(paletteBuf);
+                sin.BonePaletteAtlasSize = paletteBytes;
+                sin.SkinDispatchesBuffer = ctx.GetBuffer(skinDispatchBuf);
+                sin.SkinDispatchesSize = skinDispatchBytes;
+                sin.DeformedVerticesBuffer = ctx.GetBuffer(deformedVertBuf);
+                sin.DeformedVerticesSize = deformedVertBytes;
+                sin.ClustersBuffer = ctx.GetBuffer(deformedClusterBuf);
+                sin.ClustersSize = deformedClusterBytes;
+                sin.MorphHeadersBuffer = ctx.GetBuffer(staticMorphHeadersBuf);
+                sin.MorphHeadersSize = morphHeaderBytes;
+                sin.MorphDeltasBuffer = ctx.GetBuffer(staticMorphDeltasBuf);
+                sin.MorphDeltasSize = morphDeltaBytes;
+                sin.MorphWeightsBuffer = ctx.GetBuffer(morphWeightBuf);
+                sin.MorphWeightsSize = morphWeightBytes;
+                sin.StaticClustersBuffer = ctx.GetBuffer(clustersBuf);
+                sin.StaticClustersSize = clusterBytes;
+                sin.StaticNodesBuffer = ctx.GetBuffer(nodesBuf);
+                sin.StaticNodesSize = nodeBytes;
+                sin.DeformedNodesBuffer = ctx.GetBuffer(deformedNodesBuf);
+                sin.DeformedNodesSize = deformedNodeBytes;
+                return sin;
+            };
+
+            d.Frame.AddComputePass(
+                d.PassName("CLOD.DeformPrep").c_str(), PassPhase::kEarlySetup,
+                [&](RenderGraph::RGPassBuilder& p)
+                {
+                    p.UsePipeline(skinPipe);
+                    p.Read(verticesBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(staticSkinsBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(paletteBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(skinDispatchBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(staticMorphHeadersBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(staticMorphDeltasBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(morphWeightBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(nodesBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Write(deformedVertBuf, RenderGraph::RGBufferWrite::Storage);
+                    p.Write(deformedClusterBuf, RenderGraph::RGBufferWrite::Storage);
+                    p.Write(deformedNodesBuf, RenderGraph::RGBufferWrite::Storage);
+                },
+                [this, makeSkinInputs, dispatches](RenderGraph::RGContext& ctx)
+                {
+                    if (!ctx.Cmd)
+                        return;
+                    const ClusterLODSkinInputs sin = makeSkinInputs(ctx);
+                    for (uint32 di = 0u; di < static_cast<uint32>(dispatches.size()); ++di)
+                    {
+                        const uint32 elemCount = std::max(dispatches[di].clusterCount, dispatches[di].nodeCount);
+                        m_Rasterizer.RecordPrepareDeformedSlices(*ctx.Cmd, sin, di, elemCount);
+                    }
+                });
+
             d.Frame.AddComputePass(
                 d.PassName("CLOD.SkinVertices").c_str(), PassPhase::kEarlySetup,
                 [&](RenderGraph::RGPassBuilder& p)
                 {
                     p.UsePipeline(skinPipe);
                     p.Read(verticesBuf, RenderGraph::RGBufferRead::Storage);
-                    p.Read(skinVertBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(staticSkinsBuf, RenderGraph::RGBufferRead::Storage);
                     p.Read(paletteBuf, RenderGraph::RGBufferRead::Storage);
                     p.Read(skinDispatchBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(staticMorphHeadersBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(staticMorphDeltasBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(morphWeightBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(nodesBuf, RenderGraph::RGBufferRead::Storage);
                     p.Write(deformedVertBuf, RenderGraph::RGBufferWrite::Storage);
                     p.Write(deformedClusterBuf, RenderGraph::RGBufferWrite::Storage);
+                    p.Write(deformedNodesBuf, RenderGraph::RGBufferWrite::Storage);
                 },
-                [this, verticesBuf, skinVertBuf, paletteBuf, skinDispatchBuf, deformedVertBuf, deformedClusterBuf,
-                 vertBytes, skinVertBytes, paletteBytes, skinDispatchBytes, clusterBytes, dispatches](
-                    RenderGraph::RGContext& ctx)
+                [this, makeSkinInputs, dispatches](RenderGraph::RGContext& ctx)
                 {
                     if (!ctx.Cmd)
                         return;
-                    ClusterLODSkinInputs sin{};
-                    sin.RestVerticesBuffer = ctx.GetBuffer(verticesBuf);
-                    sin.RestVerticesSize = vertBytes;
-                    sin.VertexSkinsBuffer = ctx.GetBuffer(skinVertBuf);
-                    sin.VertexSkinsSize = skinVertBytes;
-                    sin.BonePaletteAtlasBuffer = ctx.GetBuffer(paletteBuf);
-                    sin.BonePaletteAtlasSize = paletteBytes;
-                    sin.SkinDispatchesBuffer = ctx.GetBuffer(skinDispatchBuf);
-                    sin.SkinDispatchesSize = skinDispatchBytes;
-                    sin.DeformedVerticesBuffer = ctx.GetBuffer(deformedVertBuf);
-                    sin.DeformedVerticesSize = vertBytes;
-                    sin.ClustersBuffer = ctx.GetBuffer(deformedClusterBuf);
-                    sin.ClustersSize = clusterBytes;
+                    const ClusterLODSkinInputs sin = makeSkinInputs(ctx);
                     for (uint32 di = 0u; di < static_cast<uint32>(dispatches.size()); ++di)
                         m_Rasterizer.RecordSkinVertices(*ctx.Cmd, sin, di, dispatches[di].vertexCount);
                 });
@@ -773,38 +950,33 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
                 {
                     p.UsePipeline(skinPipe);
                     p.Read(verticesBuf, RenderGraph::RGBufferRead::Storage);
-                    p.Read(skinVertBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(staticSkinsBuf, RenderGraph::RGBufferRead::Storage);
                     p.Read(paletteBuf, RenderGraph::RGBufferRead::Storage);
                     p.Read(skinDispatchBuf, RenderGraph::RGBufferRead::Storage);
-                    p.Read(deformedVertBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(staticMorphHeadersBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(staticMorphDeltasBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(morphWeightBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
+                    p.Read(nodesBuf, RenderGraph::RGBufferRead::Storage);
                     p.Write(deformedVertBuf, RenderGraph::RGBufferWrite::Storage);
                     p.Write(deformedClusterBuf, RenderGraph::RGBufferWrite::Storage);
+                    p.Write(deformedNodesBuf, RenderGraph::RGBufferWrite::Storage);
                 },
-                [this, verticesBuf, skinVertBuf, paletteBuf, skinDispatchBuf, deformedVertBuf, deformedClusterBuf,
-                 vertBytes, skinVertBytes, paletteBytes, skinDispatchBytes, clusterBytes, dispatches](
-                    RenderGraph::RGContext& ctx)
+                [this, makeSkinInputs, dispatches](RenderGraph::RGContext& ctx)
                 {
                     if (!ctx.Cmd)
                         return;
-                    ClusterLODSkinInputs sin{};
-                    sin.RestVerticesBuffer = ctx.GetBuffer(verticesBuf);
-                    sin.RestVerticesSize = vertBytes;
-                    sin.VertexSkinsBuffer = ctx.GetBuffer(skinVertBuf);
-                    sin.VertexSkinsSize = skinVertBytes;
-                    sin.BonePaletteAtlasBuffer = ctx.GetBuffer(paletteBuf);
-                    sin.BonePaletteAtlasSize = paletteBytes;
-                    sin.SkinDispatchesBuffer = ctx.GetBuffer(skinDispatchBuf);
-                    sin.SkinDispatchesSize = skinDispatchBytes;
-                    sin.DeformedVerticesBuffer = ctx.GetBuffer(deformedVertBuf);
-                    sin.DeformedVerticesSize = vertBytes;
-                    sin.ClustersBuffer = ctx.GetBuffer(deformedClusterBuf);
-                    sin.ClustersSize = clusterBytes;
+                    const ClusterLODSkinInputs sin = makeSkinInputs(ctx);
                     for (uint32 di = 0u; di < static_cast<uint32>(dispatches.size()); ++di)
                         m_Rasterizer.RecordRefitSkinnedClusterBounds(*ctx.Cmd, sin, di, dispatches[di].clusterCount);
                 });
 
+            effectiveNodesBuf = deformedNodesBuf;
             effectiveVerticesBuf = deformedVertBuf;
             effectiveClustersBuf = deformedClusterBuf;
+            effectiveNodeBytes = deformedNodeBytes;
+            effectiveVertBytes = deformedVertBytes;
+            effectiveClusterBytes = deformedClusterBytes;
         }
     }
 
@@ -822,7 +994,7 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
                 p.UsePipeline(dagPipe);
                 p.Read(viewUniformBuf, RenderGraph::RGBufferRead::Uniform);
                 p.Read(instancesBuf, RenderGraph::RGBufferRead::Storage);
-                p.Read(nodesBuf, RenderGraph::RGBufferRead::Storage);
+                p.Read(effectiveNodesBuf, RenderGraph::RGBufferRead::Storage);
                 p.Read(qIn, RenderGraph::RGBufferRead::Storage);
                 if (hasHzb)
                     p.Read(hzbTex, RenderGraph::RGTextureRead::SampledCompute);
@@ -835,8 +1007,8 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
                 p.Write(visitedBuf, RenderGraph::RGBufferWrite::Storage);
             },
             [this, lvl, instCount, hasHzb, hzbTex, pointClamp, fallbackBlack, viewUniformBuf,
-             instancesBuf, nodesBuf, qIn, dagStateBuf, qOut, candBuf, pageReqBuf, visitedBuf,
-             indirectBuf, instBytes, nodeBytes, queueBytes, candBytes, pageBytes, visitedBytes](
+             instancesBuf, effectiveNodesBuf, qIn, dagStateBuf, qOut, candBuf, pageReqBuf, visitedBuf,
+             indirectBuf, instBytes, effectiveNodeBytes, queueBytes, candBytes, pageBytes, visitedBytes](
                 RenderGraph::RGContext& ctx)
             {
                 if (!ctx.Cmd)
@@ -845,8 +1017,8 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
                 din.ViewBuffer = ctx.GetBuffer(viewUniformBuf);
                 din.InstancesBuffer = ctx.GetBuffer(instancesBuf);
                 din.InstancesSize = instBytes;
-                din.NodesBuffer = ctx.GetBuffer(nodesBuf);
-                din.NodesSize = nodeBytes;
+                din.NodesBuffer = ctx.GetBuffer(effectiveNodesBuf);
+                din.NodesSize = effectiveNodeBytes;
                 din.QueueInBuffer = ctx.GetBuffer(qIn);
                 din.QueueInSize = queueBytes;
                 din.HzbTexture = hasHzb ? ctx.GetTexture(hzbTex) : fallbackBlack;
@@ -880,7 +1052,7 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
                 p.Write(hwDrawsBuf, RenderGraph::RGBufferWrite::Storage);
             },
             [this, effectiveClustersBuf, visEntriesBuf, dagStateBuf, cullStateBuf, indirectBuf, hwDrawsBuf,
-             clusterBytes, visEntryBytes, hwDrawBytes](RenderGraph::RGContext& ctx)
+             effectiveClusterBytes, visEntryBytes, hwDrawBytes](RenderGraph::RGContext& ctx)
             {
                 if (!ctx.Cmd)
                     return;
@@ -888,7 +1060,7 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
                 bin.DagStateBuffer = ctx.GetBuffer(dagStateBuf);
                 bin.CullStateBuffer = ctx.GetBuffer(cullStateBuf);
                 bin.ClustersBuffer = ctx.GetBuffer(effectiveClustersBuf);
-                bin.ClustersSize = clusterBytes;
+                bin.ClustersSize = effectiveClusterBytes;
                 bin.VisibleBuffer = ctx.GetBuffer(visEntriesBuf);
                 bin.VisibleSize = visEntryBytes;
                 bin.IndirectArgsBuffer = ctx.GetBuffer(indirectBuf);
@@ -905,7 +1077,7 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
         rin.InstancesBuffer = ctx.GetBuffer(instancesBuf);
         rin.InstancesSize = instBytes;
         rin.ClustersBuffer = ctx.GetBuffer(effectiveClustersBuf);
-        rin.ClustersSize = clusterBytes;
+        rin.ClustersSize = effectiveClusterBytes;
         rin.CandidatesBuffer = ctx.GetBuffer(candBuf);
         rin.CandidatesSize = candBytes;
         rin.StateBuffer = ctx.GetBuffer(cullStateBuf);
@@ -929,9 +1101,9 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
         rin.InstancesBuffer = ctx.GetBuffer(instancesBuf);
         rin.InstancesSize = instBytes;
         rin.ClustersBuffer = ctx.GetBuffer(effectiveClustersBuf);
-        rin.ClustersSize = clusterBytes;
+        rin.ClustersSize = effectiveClusterBytes;
         rin.VerticesBuffer = ctx.GetBuffer(effectiveVerticesBuf);
-        rin.VerticesSize = vertBytes;
+        rin.VerticesSize = effectiveVertBytes;
         rin.IndicesBuffer = ctx.GetBuffer(indicesBuf);
         rin.IndicesSize = idxBytes;
         rin.CompressedDescBuffer = ctx.GetBuffer(compDescBuf);
@@ -955,9 +1127,9 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
         rin.InstancesBuffer = ctx.GetBuffer(instancesBuf);
         rin.InstancesSize = instBytes;
         rin.ClustersBuffer = ctx.GetBuffer(effectiveClustersBuf);
-        rin.ClustersSize = clusterBytes;
+        rin.ClustersSize = effectiveClusterBytes;
         rin.VerticesBuffer = ctx.GetBuffer(effectiveVerticesBuf);
-        rin.VerticesSize = vertBytes;
+        rin.VerticesSize = effectiveVertBytes;
         rin.IndicesBuffer = ctx.GetBuffer(indicesBuf);
         rin.IndicesSize = idxBytes;
         rin.CompressedDescBuffer = ctx.GetBuffer(compDescBuf);
@@ -1132,9 +1304,9 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
     };
     publishRgBuf(m_ViewOutRef, viewUniformBuf, sizeof(ClusterLODCullViewGPU));
     publishRgBuf(m_InstancesOutRef, instancesBuf, instBytes);
-    publishRgBuf(m_ClustersOutRef, effectiveClustersBuf, clusterBytes);
+    publishRgBuf(m_ClustersOutRef, effectiveClustersBuf, effectiveClusterBytes);
     publishRgBuf(m_CandidatesOutRef, candBuf, candBytes);
-    publishRgBuf(m_VerticesOutRef, effectiveVerticesBuf, vertBytes);
+    publishRgBuf(m_VerticesOutRef, effectiveVerticesBuf, effectiveVertBytes);
     publishRgBuf(m_IndicesOutRef, indicesBuf, idxBytes);
     publishRgBuf(m_CompressedDescOutRef, compDescBuf, compDescBytes);
     publishRgBuf(m_CompressedWordsOutRef, compWordsBuf, compWordsBytes);

@@ -22,8 +22,60 @@ struct ClusterRange
     bool HasMissingChildPage = false;
 };
 
+void AppendUnitPayload(const ClusterLODGpuUnitPayload& payload, float selfError, float parentError,
+                       uint32 pageIndex, bool childrenMissing, ClusterLODGpuHierarchy& out)
+{
+    if (payload.Clusters.empty())
+        return;
+    const uint32 vBase = static_cast<uint32>(out.Vertices.size());
+    const uint32 iBase = static_cast<uint32>(out.Indices.size());
+    const uint32 dBase = static_cast<uint32>(out.MorphDeltas.size());
+    const bool hasAnySkin = !payload.VertexSkins.empty() || !out.VertexSkins.empty();
+    const bool hasAnyMorph = !payload.MorphHeaders.empty() || !out.MorphHeaders.empty();
+
+    if (hasAnySkin && out.VertexSkins.size() < out.Vertices.size())
+        out.VertexSkins.resize(out.Vertices.size());
+    if (hasAnyMorph && out.MorphHeaders.size() < out.Vertices.size())
+        out.MorphHeaders.resize(out.Vertices.size());
+
+    out.Vertices.insert(out.Vertices.end(), payload.Vertices.begin(), payload.Vertices.end());
+    if (hasAnySkin)
+    {
+        if (!payload.VertexSkins.empty())
+            out.VertexSkins.insert(out.VertexSkins.end(), payload.VertexSkins.begin(), payload.VertexSkins.end());
+        else
+            out.VertexSkins.resize(out.Vertices.size());
+    }
+    if (hasAnyMorph)
+    {
+        if (!payload.MorphHeaders.empty())
+        {
+            for (const ClusterLODMorphHeaderGPU& hdr : payload.MorphHeaders)
+                out.MorphHeaders.push_back(ClusterLODMorphHeaderGPU{hdr.firstDelta + dBase, hdr.deltaCount});
+            out.MorphDeltas.insert(out.MorphDeltas.end(), payload.MorphDeltas.begin(), payload.MorphDeltas.end());
+        }
+        else
+        {
+            out.MorphHeaders.resize(out.Vertices.size());
+        }
+    }
+    out.Indices.insert(out.Indices.end(), payload.Indices.begin(), payload.Indices.end());
+
+    const uint32 flags = childrenMissing ? kClusterLODFlagChildrenMissing : 0u;
+    for (ClusterLODClusterGPU cg : payload.Clusters)
+    {
+        cg.geomRange[0] += vBase;
+        cg.geomRange[2] += iBase;
+        cg.lodErrorAndFlags[0] = selfError;
+        cg.lodErrorAndFlags[1] = parentError;
+        std::memcpy(&cg.lodErrorAndFlags[2], &pageIndex, sizeof(uint32));
+        std::memcpy(&cg.lodErrorAndFlags[3], &flags, sizeof(uint32));
+        out.Clusters.push_back(cg);
+    }
+}
+
 void AppendBoundedClusters(const Mesh& unitMesh, float selfError, float parentError, uint32 pageIndex,
-                           bool childrenMissing, ClusterLODGpuHierarchy& out)
+                           bool childrenMissing, ClusterLODGpuUnitPayload& out)
 {
     if (unitMesh.Vertices.empty() || unitMesh.Indices.size() < 3)
         return;
@@ -34,6 +86,39 @@ void AppendBoundedClusters(const Mesh& unitMesh, float selfError, float parentEr
     localRemap.Reserve(kClusterLODMaxVertices);
     localVertIndices.reserve(kClusterLODMaxVertices);
     localTriIndices.reserve(kClusterLODMaxTriangles * 3u);
+
+    // Pre-index sparse morph deltas by source vertex once per unit mesh.
+    const bool copyMorph = unitMesh.HasMorphTargets();
+    struct PerVertMorphDelta
+    {
+        uint32 TargetIndex = 0u;
+        Mathematics::Vector3 PosDelta{};
+        Mathematics::Vector3 NormalDelta{};
+    };
+    FlatMap<uint32, std::vector<PerVertMorphDelta>> morphByVertex;
+    if (copyMorph)
+    {
+        for (uint32 ti = 0u; ti < static_cast<uint32>(unitMesh.MorphTargets.size()); ++ti)
+        {
+            const MorphTarget& target = unitMesh.MorphTargets[ti];
+            const bool hasNorm = target.NormalDeltas.size() == target.VertexIndices.size() * 3u;
+            for (size_t i = 0u; i < target.VertexIndices.size(); ++i)
+            {
+                PerVertMorphDelta md{};
+                md.TargetIndex = ti;
+                md.PosDelta = {target.PositionDeltas[i * 3u + 0u],
+                               target.PositionDeltas[i * 3u + 1u],
+                               target.PositionDeltas[i * 3u + 2u]};
+                if (hasNorm)
+                {
+                    md.NormalDelta = {target.NormalDeltas[i * 3u + 0u],
+                                      target.NormalDeltas[i * 3u + 1u],
+                                      target.NormalDeltas[i * 3u + 2u]};
+                }
+                morphByVertex.GetOrInsert(target.VertexIndices[i]).push_back(md);
+            }
+        }
+    }
 
     auto flushCluster = [&]()
     {
@@ -49,6 +134,7 @@ void AppendBoundedClusters(const Mesh& unitMesh, float selfError, float parentEr
         Mathematics::Vector3 maxB(kFLow, kFLow, kFLow);
 
         const bool copySkin = unitMesh.IsSkinned();
+        const bool copySkin1 = unitMesh.HasSkinning1();
         for (uint32 srcVert : localVertIndices)
         {
             const Vertex& sv = unitMesh.Vertices[srcVert];
@@ -67,10 +153,37 @@ void AppendBoundedClusters(const Mesh& unitMesh, float selfError, float parentEr
                 ClusterLODVertexSkinGPU sk{};
                 for (size_t c = 0; c < 4; ++c)
                 {
-                    sk.joints[c] = unitMesh.Joints0[srcVert * 4u + c];
-                    sk.weights[c] = unitMesh.Weights0[srcVert * 4u + c];
+                    sk.joints0[c] = unitMesh.Joints0[srcVert * 4u + c];
+                    sk.weights0[c] = unitMesh.Weights0[srcVert * 4u + c];
+                    if (copySkin1)
+                    {
+                        sk.joints1[c] = unitMesh.Joints1[srcVert * 4u + c];
+                        sk.weights1[c] = unitMesh.Weights1[srcVert * 4u + c];
+                    }
                 }
                 out.VertexSkins.push_back(sk);
+            }
+            if (copyMorph)
+            {
+                ClusterLODMorphHeaderGPU hdr{};
+                hdr.firstDelta = static_cast<uint32>(out.MorphDeltas.size());
+                if (const auto* list = morphByVertex.Find(srcVert))
+                {
+                    hdr.deltaCount = static_cast<uint32>(list->size());
+                    for (const PerVertMorphDelta& md : *list)
+                    {
+                        ClusterLODMorphDeltaGPU gd{};
+                        gd.posDelta[0] = md.PosDelta.x;
+                        gd.posDelta[1] = md.PosDelta.y;
+                        gd.posDelta[2] = md.PosDelta.z;
+                        gd.normalDeltaAndTarget[0] = md.NormalDelta.x;
+                        gd.normalDeltaAndTarget[1] = md.NormalDelta.y;
+                        gd.normalDeltaAndTarget[2] = md.NormalDelta.z;
+                        std::memcpy(&gd.normalDeltaAndTarget[3], &md.TargetIndex, sizeof(uint32));
+                        out.MorphDeltas.push_back(gd);
+                    }
+                }
+                out.MorphHeaders.push_back(hdr);
             }
 
             minB.x = std::min(minB.x, sv.Position[0]);
@@ -196,10 +309,18 @@ bool AreGroupUnitsResident(const MeshClusterLODManifest& manifest, uint32 absGro
 
 } // namespace
 
+void BuildClusterLODUnitPayload(const Mesh& unitMesh, float selfError, float parentError, uint32 pageIndex,
+                                bool childrenMissing, ClusterLODGpuUnitPayload& outPayload)
+{
+    outPayload = {};
+    AppendBoundedClusters(unitMesh, selfError, parentError, pageIndex, childrenMissing, outPayload);
+}
+
 bool BuildClusterLODGpuHierarchy(const MeshClusterLODManifest& manifest, uint32 meshIndex,
                                  const Mesh& coarseMesh,
                                  std::span<const Mesh* const> residentFineUnitMeshes,
-                                 ClusterLODGpuHierarchy& outHierarchy, uint32 basePageOffset)
+                                 ClusterLODGpuHierarchy& outHierarchy, uint32 basePageOffset,
+                                 std::span<const ClusterLODGpuUnitPayload* const> prebuiltFineUnits)
 {
     outHierarchy = {};
     outHierarchy.BasePageOffset = basePageOffset;
@@ -275,12 +396,20 @@ bool BuildClusterLODGpuHierarchy(const MeshClusterLODManifest& manifest, uint32 
             const auto& unit = manifest.Units[u];
             if (unit.Producer != kMeshClusterLODSourceGroup)
                 continue;
+            const uint32 localU = u - range.FirstUnit;
+            if (unit.IsStreamed() && localU < prebuiltFineUnits.size() && prebuiltFineUnits[localU] != nullptr)
+            {
+                AppendUnitPayload(*prebuiltFineUnits[localU], 0.0f, parentErr, basePageOffset + localU, false,
+                                  outHierarchy);
+                continue;
+            }
             const Mesh* src =
-                ResolveUnitMesh(coarseMesh, unit, u - range.FirstUnit, residentFineUnitMeshes, scratchResident);
+                ResolveUnitMesh(coarseMesh, unit, localU, residentFineUnitMeshes, scratchResident);
             if (!src)
                 continue;
-            AppendBoundedClusters(*src, 0.0f, parentErr, basePageOffset + (u - range.FirstUnit), false,
-                                  outHierarchy);
+            ClusterLODGpuUnitPayload payload;
+            BuildClusterLODUnitPayload(*src, 0.0f, parentErr, basePageOffset + localU, false, payload);
+            AppendUnitPayload(payload, 0.0f, parentErr, basePageOffset + localU, false, outHierarchy);
         }
         cr.PermanentCount = static_cast<uint32>(outHierarchy.Clusters.size()) - cr.Start;
 
@@ -290,11 +419,7 @@ bool BuildClusterLODGpuHierarchy(const MeshClusterLODManifest& manifest, uint32 
             const auto& unit = manifest.Units[u];
             if (unit.Producer == kMeshClusterLODSourceGroup)
                 continue;
-            const Mesh* src =
-                ResolveUnitMesh(coarseMesh, unit, u - range.FirstUnit, residentFineUnitMeshes, scratchResident);
-            if (!src)
-                continue;
-
+            const uint32 localU = u - range.FirstUnit;
             uint32 missingPage = 0u;
             const bool prodResident = AreGroupUnitsResident(manifest, unit.Producer, range.FirstUnit,
                                                             residentFineUnitMeshes, basePageOffset, missingPage);
@@ -304,9 +429,24 @@ bool BuildClusterLODGpuHierarchy(const MeshClusterLODManifest& manifest, uint32 
                 cr.FirstMissingPage = missingPage;
             }
             const float selfErr = prodResident ? manifest.Groups[unit.Producer].Error : 0.0f;
-            AppendBoundedClusters(*src, selfErr, parentErr,
-                                  prodResident ? (basePageOffset + (u - range.FirstUnit)) : missingPage,
+            if (unit.IsStreamed() && localU < prebuiltFineUnits.size() && prebuiltFineUnits[localU] != nullptr)
+            {
+                AppendUnitPayload(*prebuiltFineUnits[localU], selfErr, parentErr,
+                                  prodResident ? (basePageOffset + localU) : missingPage,
                                   !prodResident, outHierarchy);
+                continue;
+            }
+            const Mesh* src =
+                ResolveUnitMesh(coarseMesh, unit, localU, residentFineUnitMeshes, scratchResident);
+            if (!src)
+                continue;
+            ClusterLODGpuUnitPayload payload;
+            BuildClusterLODUnitPayload(*src, selfErr, parentErr,
+                                       prodResident ? (basePageOffset + localU) : missingPage,
+                                       !prodResident, payload);
+            AppendUnitPayload(payload, selfErr, parentErr,
+                              prodResident ? (basePageOffset + localU) : missingPage,
+                              !prodResident, outHierarchy);
         }
         cr.Count = static_cast<uint32>(outHierarchy.Clusters.size()) - cr.Start;
         groupClusters[lg] = cr;

@@ -72,7 +72,7 @@ Engine/Include/Engine/PageResources/PageRenderResources.h:raw_array:5  # WebLibr
 Engine/Include/Engine/PageResources/PageResourceContext.h:float_ptr:2  # WebLibrary C ABI boundary: raw float pointers passed to AddMesh positions and CreateSkin pose matrices
 Engine/Include/Engine/PageResources/PageResourceContext.h:raw_array:1  # WebLibrary C ABI boundary: viewport[4], scissor[4], and clear[4] C ABI arrays in RecordFrameView
 Engine/Include/Engine/PageResources/PageSkins.h:float_ptr:1  # WebLibrary C ABI boundary: raw float matrix pointer passed to SetPose from C ABI
-Engine/Include/Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h:raw_array:13  # GPU upload struct: the shader's layout
+Engine/Include/Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h:raw_array:16  # GPU upload struct: the shader's layout
 Engine/Source/Assets/ClusterLOD/MeshClusterLODAsset.cpp:raw_array:1  # binary format struct: PackedSkinInfluence layout (24 bytes)
 Engine/Include/Engine/Rendering/MaterialCollectionValues.h:free_functions_beside_hub:1  # per-world gameplay writes and extraction are callable before a MaterialSystem exists
 Engine/Include/Engine/Rendering/PathTracingService.h:raw_array:4  # GPU upload struct: EmissiveTriGPU matches GE_PTEmissiveTri in path_trace.comp

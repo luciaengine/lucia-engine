@@ -1439,8 +1439,7 @@ void PathTracingService::Schedule(Rendering::RenderGraph::RGFrame& frame,
             {
                 Rendering::MeshGPURegistry::TableScope scope(*m_MeshRegistry);
                 m_MeshRegistry->ForEachEntry([&](const Rendering::MeshGPUEntry& cand) {
-                    if (!meshEntry && cand.gpuMeshIndex == inst.meshIndex &&
-                        cand.StorageDomain != Rendering::MeshGPUStorageDomain::ClusterFine)
+                    if (!meshEntry && cand.gpuMeshIndex == inst.meshIndex)
                     {
                         meshEntry = &cand;
                     }

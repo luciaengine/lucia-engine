@@ -11,6 +11,9 @@ struct ClusterLODVisMaterialGPU
     vec4 emissiveAndRoughness;
     vec4 metallicAoAndFlags;
     vec4 uvScaleOffset;
+    vec4 coatAndTransmission;
+    vec4 sheenColorAndRoughness;
+    vec4 subsurfaceColorAndThickness;
     uvec4 textureIndices; // x = albedoTexIdx, y = normalTexIdx, z = metalRoughTexIdx, w = samplerIdx | (flags << 8)
 };
 
@@ -38,6 +41,8 @@ void main()
     {
         const ClusterLODVisMaterialGPU mat = uMaterials.materials[min(pMatIdx, pc.materialCount - 1u)];
         const uint matFlags = mat.textureIndices.w >> 8u;
+        if ((matFlags & GE_CLOD_MAT_FLAG_TRANSLUCENT) != 0u)
+            discard;
         if ((matFlags & GE_CLOD_MAT_FLAG_ALPHA_MASK) != 0u)
         {
             float alpha = mat.baseColorAndAlpha.a;

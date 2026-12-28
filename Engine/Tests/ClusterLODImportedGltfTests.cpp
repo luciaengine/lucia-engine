@@ -177,14 +177,23 @@ TEST_F(ClusterLODImportedGltfTest, StaticHierarchyCooksBothPlacementsIntoTheCoar
     ExpectPlacedTriangles(ExtractMeshClusterLODResidentUnit(cooked.GetMesh(0), manifest->Units.front()));
 }
 
-TEST_F(ClusterLODImportedGltfTest, RigidAnimationIsRefusedWithoutReplacingThePublishedAsset)
+TEST_F(ClusterLODImportedGltfTest, RigidAnimationCooksIntoClusterAsset)
 {
     ModelAsset source(GUID::Generate(), m_Temporary.Path()/"animated.glb");
     ASSERT_TRUE(source.LoadFromData(ImportedTriangle(GltfMotion::Animated)));
     ASSERT_TRUE(source.HasAnimations());
     ASSERT_EQ(source.GetMeshCount(), 1u);
     ASSERT_FALSE(source.GetMesh(0).Skinned);
-    ExpectRefusedWithoutReplacingOutput(source);
+    String error;
+    const auto path = m_Temporary.Path()/"animated.gecluster";
+    ASSERT_TRUE(CookMeshClusterLODAsset(source, path, {}, error)) << error;
+    ModelAsset cooked(GUID::Generate(), path);
+    ASSERT_TRUE(cooked.Load());
+    const auto manifest = cooked.GetClusterLODManifest();
+    ASSERT_NE(manifest, nullptr);
+    ASSERT_FALSE(manifest->Meshes.empty());
+    EXPECT_EQ(cooked.GetMeshCount(), 1u);
+    EXPECT_FALSE(cooked.GetMesh(0).IsSkinned());
 }
 
 TEST_F(ClusterLODImportedGltfTest, UnanimatedSkinCooksIntoSkinnedClusterAsset)

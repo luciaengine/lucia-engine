@@ -36,6 +36,7 @@ void ClusterLODVisPipelineFeature::ResetCachedResources()
     m_LoadAttempted = false;
     m_ShadersReady = false;
     m_MeshPipelineReady = false;
+    m_TranslucentPipelineReady = false;
     for (auto& prog : m_Programs)
     {
         prog.Pipeline = {};
@@ -44,6 +45,8 @@ void ClusterLODVisPipelineFeature::ResetCachedResources()
     }
     m_MeshPipeline = {};
     m_MeshSet0Layout = {};
+    m_TranslucentPipeline = {};
+    m_TranslucentSet0Layout = {};
     m_PointSampler = {};
     m_FallbackCompDesc = {};
     m_FallbackCompWords = {};
@@ -197,6 +200,76 @@ bool ClusterLODVisPipelineFeature::EnsureResources(IDevice& device)
         }
     }
 
+    m_TranslucentPipelineReady = false;
+    {
+        ShaderPackage transPkg{};
+        std::string transErr;
+        if (LoadShaderPkg("Shaders/cluster_lod_translucent.shaderpkg", device.PreferredShaderSource(), transPkg,
+                          &transErr))
+        {
+            const auto vsIt = transPkg.stageBytes.find("vs");
+            const auto fsIt = transPkg.stageBytes.find("fs");
+            if (vsIt != transPkg.stageBytes.end() && !vsIt->second.empty() &&
+                fsIt != transPkg.stageBytes.end() && !fsIt->second.empty())
+            {
+                DescriptorSetLayoutDesc tLayout{};
+                tLayout.debugName = "ClusterLOD_Translucent_Set0";
+                const uint32_t vsFsStages = kShaderStageVertex | kShaderStageFragment;
+                tLayout.bindings.push_back(DescriptorBinding{0u, DescriptorType::UniformBuffer, 1u, vsFsStages,
+                                                             "uView", 0u, false, false, false, false, false});
+                auto addRo = [&](uint32_t binding, const char* bname, uint32_t stages)
+                {
+                    tLayout.bindings.push_back(DescriptorBinding{
+                        binding, DescriptorType::StorageBuffer, 1u, stages, bname, kDescriptorBindingReadOnlyStorage,
+                        false, false, false, false, false});
+                };
+                addRo(1u, "InstancesBlock", kShaderStageVertex);
+                addRo(2u, "ClustersBlock", kShaderStageVertex);
+                addRo(3u, "VerticesBlock", kShaderStageVertex);
+                addRo(4u, "IndicesBlock", kShaderStageVertex);
+                tLayout.bindings.push_back(DescriptorBinding{5u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment,
+                                                             "ShadeParamsBlock", 0u, false, false, false, false, false});
+                addRo(6u, "MaterialsBlock", kShaderStageFragment);
+                tLayout.bindings.push_back(DescriptorBinding{7u, DescriptorType::CombinedImageSampler, 1u,
+                                                             kShaderStageFragment, "uOpaqueDepth", 0u, true, false,
+                                                             false, false, false});
+                m_TranslucentSet0Layout = tLayout;
+
+                GraphicsPipelineDesc gd{};
+                gd.Kind = GraphicsPipelineKind::VertexFragment;
+                gd.VertexShader = std::make_shared<const std::vector<uint8_t>>(vsIt->second);
+                gd.PixelShader = std::make_shared<const std::vector<uint8_t>>(fsIt->second);
+                gd.DescriptorSetLayouts = {device.InternDescriptorSetLayout(tLayout)};
+                gd.PushConstants.Offset = 0u;
+                gd.PushConstants.Size = 16u;
+                gd.PushConstants.StageMask = kShaderStageVertex;
+                gd.Rasterization.cullMode = CullModeFlagBits::None;
+                gd.DepthStencil.depthTestEnable = false;
+                gd.DepthStencil.depthWriteEnable = false;
+                ColorBlendAttachmentState blend{};
+                blend.blendEnable = true;
+                blend.srcColorBlendFactor = BlendFactor::SrcAlpha;
+                blend.dstColorBlendFactor = BlendFactor::OneMinusSrcAlpha;
+                blend.colorBlendOp = BlendOp::Add;
+                blend.srcAlphaBlendFactor = BlendFactor::One;
+                blend.dstAlphaBlendFactor = BlendFactor::OneMinusSrcAlpha;
+                blend.alphaBlendOp = BlendOp::Add;
+                blend.colorWriteMask = 0xFu;
+                gd.ColorBlend.attachments = {blend};
+                DynamicStateInfo dyn{};
+                dyn.states = {DynamicState::Viewport, DynamicState::Scissor};
+                gd.DynamicState = dyn;
+                gd.DebugName = "ClusterLOD_TranslucentForward";
+                m_TranslucentPipeline = device.InternGraphicsPipeline(std::move(gd));
+                m_TranslucentPipelineReady = m_TranslucentPipeline.IsValid();
+            }
+        }
+        else
+        {
+            Logger::Log::Warning("ClusterLODVisPipelineFeature: failed to load cluster_lod_translucent: {}", transErr);
+        }
+    }
+
     m_ShadersReady = ok && m_PointSampler.IsValid();
     return m_ShadersReady;
 }
@@ -219,6 +292,14 @@ void ClusterLODVisPipelineFeature::RequestPipelinesAhead(IDevice& device)
         meshKey.DepthFormat = TextureFormat::D32_FLOAT;
         meshKey.RasterizationSamples = 1u;
         device.RequestGraphicsPipeline(m_MeshPipeline, meshKey);
+    }
+    if (m_TranslucentPipelineReady && m_TranslucentPipeline.IsValid())
+    {
+        PipelineFormatKey transKey{};
+        transKey.ColorFormats[0] = TextureFormat::R16G16B16A16_FLOAT;
+        transKey.ColorCount = 1u;
+        transKey.RasterizationSamples = 1u;
+        device.RequestGraphicsPipeline(m_TranslucentPipeline, transKey);
     }
 }
 
@@ -816,6 +897,19 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
     shadeInputs.IblPrefilter = inputs.IblPrefilter;
     shadeInputs.IblBrdfLut = inputs.IblBrdfLut;
     shadeInputs.DdgiIrradiance = inputs.DdgiIrradiance;
+    shadeInputs.SpotShadowDataBuffer = inputs.SpotShadowDataBuffer;
+    shadeInputs.SpotShadowDataRaw = inputs.SpotShadowDataRaw;
+    shadeInputs.SpotShadowDataOffset = inputs.SpotShadowDataOffset;
+    shadeInputs.SpotShadowDataBytes = inputs.SpotShadowDataBytes;
+    shadeInputs.SpotShadowMap = inputs.SpotShadowMap;
+    shadeInputs.PointShadowDataBuffer = inputs.PointShadowDataBuffer;
+    shadeInputs.PointShadowDataRaw = inputs.PointShadowDataRaw;
+    shadeInputs.PointShadowDataOffset = inputs.PointShadowDataOffset;
+    shadeInputs.PointShadowDataBytes = inputs.PointShadowDataBytes;
+    shadeInputs.PointShadowMap = inputs.PointShadowMap;
+    shadeInputs.WrcIrradiance = inputs.WrcIrradiance;
+    shadeInputs.RestirDirect = inputs.RestirDirect;
+    shadeInputs.RestirSpecular = inputs.RestirSpecular;
     shadeInputs.BindlessSet = inputs.BindlessSet;
     shadeInputs.Width = width;
     shadeInputs.Height = height;
@@ -825,10 +919,112 @@ ClusterLODVisPipelineOutputs ClusterLODVisPipelineFeature::DeclarePasses(
     shadeInputs.HasIblIrradiance = inputs.HasIblIrradiance;
     shadeInputs.HasIblSpecular = inputs.HasIblSpecular;
     shadeInputs.HasDdgiIrradiance = inputs.HasDdgiIrradiance;
+    shadeInputs.HasLocalShadows = inputs.HasLocalShadows;
+    shadeInputs.HasWrcGi = inputs.HasWrcGi;
+    shadeInputs.HasRestirDirect = inputs.HasRestirDirect;
+    shadeInputs.HasRestirSpecular = inputs.HasRestirSpecular;
     shadeInputs.Params = inputs.Params;
 
     const ClusterLODVisShadeOutputs shadeOut =
         m_MaterialShade.DeclarePasses(frame, device, shadeInputs, shadeSettings);
+
+    if (!inputs.TranslucentDraws.empty() && m_TranslucentPipelineReady && m_TranslucentPipeline.IsValid() &&
+        shadeOut.ShadedColor.IsValid() && shadeOut.Depth.IsValid())
+    {
+        auto paramsAlloc = frame.AllocUpload<ClusterLODVisShadeParamsGPU>();
+        if (paramsAlloc.Valid())
+        {
+            ClusterLODVisShadeParamsGPU tp = inputs.Params;
+            tp.ViewportAndMaterialCount[0] = width;
+            tp.ViewportAndMaterialCount[1] = height;
+            tp.ViewportAndMaterialCount[2] = std::max(1u, inputs.MaterialCount);
+            tp.ViewportAndMaterialCount[3] = 0u;
+            *paramsAlloc.Ptr = tp;
+
+            std::vector<ClusterLODTranslucentDraw> sortedDraws(
+                inputs.TranslucentDraws.begin(), inputs.TranslucentDraws.end());
+            std::stable_sort(sortedDraws.begin(), sortedDraws.end(),
+                             [](const ClusterLODTranslucentDraw& a, const ClusterLODTranslucentDraw& b)
+                             { return a.SortDepth > b.SortDepth; });
+
+            const RenderGraph::RGTexture targetColor = shadeOut.ShadedColor;
+            const RenderGraph::RGTexture opaqueDepth = shadeOut.Depth;
+            const BufferHandle paramsBuf = paramsAlloc.Buffer;
+            const uint64_t paramsOffset = paramsAlloc.Offset;
+            const uint32_t matCount = std::max(1u, inputs.MaterialCount);
+
+            frame.AddPass(
+                "CLODPipe.TranslucentForward", PassPhase::kDefault,
+                [&](RenderGraph::RGPassBuilder& builder)
+                {
+                    builder.UsePipeline(m_TranslucentPipeline);
+                    RenderGraph::RGAttachmentOps colorOps{};
+                    colorOps.Load = RenderGraph::RGLoadOp::Load;
+                    colorOps.Store = RenderGraph::RGStoreOp::Store;
+                    builder.AttachColor(0u, targetColor, colorOps);
+                    builder.Read(viewBuf, RenderGraph::RGBufferRead::Uniform);
+                    builder.Read(instancesBuf, RenderGraph::RGBufferRead::Storage);
+                    builder.Read(clustersBuf, RenderGraph::RGBufferRead::Storage);
+                    builder.Read(verticesBuf, RenderGraph::RGBufferRead::Storage);
+                    builder.Read(indicesBuf, RenderGraph::RGBufferRead::Storage);
+                    builder.Read(materialsBuf, RenderGraph::RGBufferRead::Storage);
+                    builder.Read(opaqueDepth, RenderGraph::RGTextureRead::Sampled);
+                },
+                [this, viewBuf, viewBytes, instancesBuf, instancesBytes, clustersBuf, clustersBytes, verticesBuf,
+                 verticesBytes, indicesBuf, indicesBytes, materialsBuf, materialsBytes, opaqueDepth, paramsBuf,
+                 paramsOffset, sortedDraws = std::move(sortedDraws), matCount, width, height](RenderGraph::RGContext& ctx)
+                {
+                    IDevice* dev = ctx.GetDevice();
+                    CommandList* cl = ctx.Cmd;
+                    if (!dev || !cl)
+                        return;
+                    const PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_TranslucentPipeline);
+                    if (!pipe.IsValid())
+                        return;
+                    const DescriptorWrite bindings[] = {
+                        {.Binding = 0u, .Type = DescriptorType::UniformBuffer,
+                         .Buffer = ctx.GetBuffer(viewBuf), .Offset = 0u, .Range = viewBytes},
+                        {.Binding = 1u, .Type = DescriptorType::StorageBuffer,
+                         .Buffer = ctx.GetBuffer(instancesBuf), .Offset = 0u, .Range = instancesBytes},
+                        {.Binding = 2u, .Type = DescriptorType::StorageBuffer,
+                         .Buffer = ctx.GetBuffer(clustersBuf), .Offset = 0u, .Range = clustersBytes},
+                        {.Binding = 3u, .Type = DescriptorType::StorageBuffer,
+                         .Buffer = ctx.GetBuffer(verticesBuf), .Offset = 0u, .Range = verticesBytes},
+                        {.Binding = 4u, .Type = DescriptorType::StorageBuffer,
+                         .Buffer = ctx.GetBuffer(indicesBuf), .Offset = 0u, .Range = indicesBytes},
+                        {.Binding = 5u, .Type = DescriptorType::UniformBuffer,
+                         .Buffer = paramsBuf, .Offset = paramsOffset, .Range = sizeof(ClusterLODVisShadeParamsGPU)},
+                        {.Binding = 6u, .Type = DescriptorType::StorageBuffer,
+                         .Buffer = ctx.GetBuffer(materialsBuf), .Offset = 0u, .Range = materialsBytes},
+                        {.Binding = 7u, .Type = DescriptorType::CombinedImageSampler,
+                         .Texture = ctx.GetTexture(opaqueDepth), .Sampler = m_PointSampler},
+                    };
+                    const DescriptorSetHandle set = dev->GetOrCreateDescriptorSet(
+                        m_TranslucentSet0Layout, bindings, "CLODPipe.TranslucentForward.Set0");
+                    if (!set.IsValid())
+                        return;
+                    cl->SetPipeline(pipe);
+                    cl->SetViewport(0.0f, 0.0f, static_cast<float>(width), static_cast<float>(height));
+                    cl->SetScissor(0u, 0u, width, height);
+                    cl->BindDescriptorSet(0u, set, pipe);
+                    struct TranslucentPC
+                    {
+                        uint32_t InstanceIndex;
+                        uint32_t ClusterIndex;
+                        uint32_t MaterialIndex;
+                        uint32_t MaterialCount;
+                    };
+                    for (const ClusterLODTranslucentDraw& draw : sortedDraws)
+                    {
+                        if (draw.IndexCount == 0u)
+                            continue;
+                        const TranslucentPC pc{draw.InstanceIndex, draw.ClusterIndex, draw.MaterialIndex, matCount};
+                        cl->SetPushConstants(pc);
+                        cl->Draw(draw.IndexCount, 1u, 0u, 0u);
+                    }
+                });
+        }
+    }
 
     ClusterLODVisPipelineOutputs out{};
     out.ShadedColor = shadeOut.ShadedColor;

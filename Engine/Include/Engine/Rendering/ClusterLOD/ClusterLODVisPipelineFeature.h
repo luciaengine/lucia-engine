@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <span>
 
 namespace GameEngine::Rendering
 {
@@ -27,6 +28,16 @@ struct alignas(16) ClusterLODOcclusionStatsGPU
     uint32_t Pad0 = 0u;
 };
 static_assert(sizeof(ClusterLODOcclusionStatsGPU) == 16u, "ClusterLODOcclusionStatsGPU must match std430");
+
+/// Draw record emitted for translucent ClusterLOD clusters rendered in the forward overlay pass.
+struct ClusterLODTranslucentDraw
+{
+    uint32_t InstanceIndex = 0u;
+    uint32_t ClusterIndex = 0u;
+    uint32_t IndexCount = 0u;
+    uint32_t MaterialIndex = 0u;
+    float SortDepth = 0.0f;
+};
 
 /// End-to-end dual-path (SW micro-cluster + HW macro-cluster) ClusterLOD VisBuffer inputs.
 #ifdef _MSC_VER
@@ -72,9 +83,23 @@ struct ClusterLODVisPipelineInputs
     Rendering::RenderGraph::RGTexture IblPrefilter{};
     Rendering::RenderGraph::RGTexture IblBrdfLut{};
     Rendering::RenderGraph::RGTexture DdgiIrradiance{};
+    Rendering::RenderGraph::RGBuffer SpotShadowDataBuffer{};
+    Rendering::BufferHandle SpotShadowDataRaw{};
+    uint64_t SpotShadowDataOffset = 0u;
+    uint64_t SpotShadowDataBytes = 0u;
+    Rendering::RenderGraph::RGTexture SpotShadowMap{};
+    Rendering::RenderGraph::RGBuffer PointShadowDataBuffer{};
+    Rendering::BufferHandle PointShadowDataRaw{};
+    uint64_t PointShadowDataOffset = 0u;
+    uint64_t PointShadowDataBytes = 0u;
+    Rendering::RenderGraph::RGTexture PointShadowMap{};
+    Rendering::RenderGraph::RGTexture WrcIrradiance{};
+    Rendering::RenderGraph::RGTexture RestirDirect{};
+    Rendering::RenderGraph::RGTexture RestirSpecular{};
     Rendering::RenderGraph::RGTexture Phase1HzbTexture{};
     Rendering::RenderGraph::RGTexture HzbTexture{};
     Rendering::DescriptorSetHandle BindlessSet{};
+    std::span<const ClusterLODTranslucentDraw> TranslucentDraws{};
     uint32_t CandidateCount = 0u;
     uint32_t VisibleCapacity = 4096u;
     uint32_t MaterialCount = 1u;
@@ -88,6 +113,10 @@ struct ClusterLODVisPipelineInputs
     bool HasIblIrradiance = false;
     bool HasIblSpecular = false;
     bool HasDdgiIrradiance = false;
+    bool HasLocalShadows = false;
+    bool HasWrcGi = false;
+    bool HasRestirDirect = false;
+    bool HasRestirSpecular = false;
     ClusterLODVisShadeParamsGPU Params{};
 };
 #ifdef _MSC_VER
@@ -169,9 +198,12 @@ class ClusterLODVisPipelineFeature : public IRenderFeature
     bool m_LoadAttempted = false;
     bool m_ShadersReady = false;
     bool m_MeshPipelineReady = false;
+    bool m_TranslucentPipelineReady = false;
     std::array<ComputeProgram, ProgramCount> m_Programs{};
     Rendering::GraphicsPipelineId m_MeshPipeline{};
     Rendering::DescriptorSetLayoutDesc m_MeshSet0Layout{};
+    Rendering::GraphicsPipelineId m_TranslucentPipeline{};
+    Rendering::DescriptorSetLayoutDesc m_TranslucentSet0Layout{};
     Rendering::BufferHandle m_FallbackCompDesc{};
     Rendering::BufferHandle m_FallbackCompWords{};
     Rendering::SamplerHandle m_PointSampler{};

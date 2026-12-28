@@ -1226,6 +1226,18 @@ class RenderServices
                                     Rendering::ViewId viewId, const VirtualShadowViewInputs& inputs);
     bool HasVirtualShadowInputs(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const;
 
+    struct LocalShadowViewRG
+    {
+        Rendering::RenderGraph::RGTexture SpotShadowMap{};
+        Rendering::RenderGraph::RGFrame::TypedUpload<SpotShadowDataGPU> SpotShadowData{};
+        Rendering::RenderGraph::RGTexture PointShadowMap{};
+        Rendering::BufferHandle PointShadowDataBuffer{};
+        uint64_t PointShadowDataOffset = 0u;
+        uint64_t PointShadowDataBytes = 0u;
+    };
+    LocalShadowViewRG GetLocalShadowViewRG(const Rendering::RenderGraph::RGFrame& frame,
+                                           Rendering::ViewId viewId) const;
+
     // The virtual material pool textures, sampler and page table slice of this view and frame.
     void PublishVirtualMaterialInputs(Rendering::RenderGraph::RGFrame& frame,
                                       Rendering::ViewId viewId,

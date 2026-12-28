@@ -218,7 +218,20 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
         return frame.CreateTexture(name, td);
     };
 
-    const RenderGraph::RGTexture shadedOut = makeOutTex("CLOD.ShadedColor", TextureFormat::R16G16B16A16_FLOAT);
+    const RenderGraph::RGTexture shadedOut = [&]()
+    {
+        TextureDesc td{};
+        td.width = width;
+        td.height = height;
+        td.mipLevels = 1u;
+        td.arrayLayers = 1u;
+        td.sampleCount = 1u;
+        td.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+        td.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource |
+                                         TextureUsage::TransferSrc | TextureUsage::RenderTarget);
+        td.debugName = "CLOD.ShadedColor";
+        return frame.CreateTexture("CLOD.ShadedColor", td);
+    }();
     const RenderGraph::RGTexture depthOut = makeOutTex("CLOD.Depth", TextureFormat::R32_FLOAT);
     const RenderGraph::RGTexture normRoughOut = makeOutTex("CLOD.NormalRoughness", TextureFormat::R16G16B16A16_FLOAT);
 
@@ -233,6 +246,16 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
         inputs.ViewParamsBuffer.IsValid();
     const bool hasIbl = inputs.HasIblIrradiance && inputs.IblIrradiance.IsValid();
     const bool hasDdgi = inputs.HasDdgiIrradiance && inputs.DdgiIrradiance.IsValid();
+    const bool hasSpotShadow = inputs.HasLocalShadows && inputs.SpotShadowMap.IsValid() &&
+        ((inputs.SpotShadowDataBuffer.IsValid() && inputs.SpotShadowDataBytes > 0u) ||
+         (inputs.SpotShadowDataRaw.IsValid() && inputs.SpotShadowDataBytes > 0u));
+    const bool hasPointShadow = inputs.HasLocalShadows && inputs.PointShadowMap.IsValid() &&
+        ((inputs.PointShadowDataBuffer.IsValid() && inputs.PointShadowDataBytes > 0u) ||
+         (inputs.PointShadowDataRaw.IsValid() && inputs.PointShadowDataBytes > 0u));
+    const bool hasLocalShadows = hasSpotShadow || hasPointShadow;
+    const bool hasWrcGi = inputs.HasWrcGi && inputs.WrcIrradiance.IsValid();
+    const bool hasRestirDirect = inputs.HasRestirDirect && inputs.RestirDirect.IsValid();
+    const bool hasRestirSpecular = inputs.HasRestirSpecular && inputs.RestirSpecular.IsValid();
 
     uint32_t shadeFlags = 0u;
     if (useBindless) shadeFlags |= kClusterLODShadeFlagBindless;
@@ -241,6 +264,10 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
     if (hasIbl) shadeFlags |= kClusterLODShadeFlagIbl;
     if (hasDdgi) shadeFlags |= kClusterLODShadeFlagDdgi;
     if (hasIblSpec) shadeFlags |= kClusterLODShadeFlagIblSpecular;
+    if (hasLocalShadows) shadeFlags |= kClusterLODShadeFlagLocalShadows;
+    if (hasWrcGi) shadeFlags |= kClusterLODShadeFlagWrcGi;
+    if (hasRestirDirect) shadeFlags |= kClusterLODShadeFlagRestirDirect;
+    if (hasRestirSpecular) shadeFlags |= kClusterLODShadeFlagRestirSpecular;
 
     ClusterLODVisShadeParamsGPU params = inputs.Params;
     params.ViewportAndMaterialCount[0] = width;
@@ -309,6 +336,60 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
                    : Pipeline::Nodes::Detail::CreateClearedFallbackTexture(
                          frame, "CLODVisShade.FallbackBrdfLut", TextureFormat::R16G16B16A16_FLOAT);
 
+    auto makeFallbackTex2DArray = [&](const char* texName, const char* passName)
+    {
+        TextureDesc ad{};
+        ad.width = 1u;
+        ad.height = 1u;
+        ad.depth = 1u;
+        ad.mipLevels = 1u;
+        ad.arrayLayers = 6u;
+        ad.sampleCount = 1u;
+        ad.format = static_cast<uint32_t>(TextureFormat::R32_FLOAT);
+        ad.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+        ad.flags = TextureCreateFlags::ForceArrayView;
+        ad.debugName = texName;
+        const auto arr = frame.CreateTexture(texName, ad);
+        const auto zeroUp = frame.AllocUpload(24u, 16u);
+        if (zeroUp.Valid())
+        {
+            std::memset(zeroUp.Ptr, 0, 24u);
+            frame.AddPass(
+                passName, PassPhase::kDefault,
+                [arr](RenderGraph::RGPassBuilder& b)
+                { b.Write(arr, RenderGraph::RGTextureWrite::CopyDst); },
+                [arr, zeroUp](RenderGraph::RGContext& ctx)
+                {
+                    if (!ctx.Cmd)
+                        return;
+                    const TextureHandle tex = ctx.GetTexture(arr);
+                    for (uint32_t layer = 0u; layer < 6u; ++layer)
+                        ctx.Cmd->CopyBufferToTextureSubresource(zeroUp.Buffer, tex, 0u, layer, 1u, 1u, zeroUp.Offset + layer * 4u);
+                });
+        }
+        return arr;
+    };
+    const RenderGraph::RGTexture effectiveSpotShadowMap =
+        hasSpotShadow ? inputs.SpotShadowMap
+                      : Pipeline::Nodes::Detail::CreateClearedFallbackTexture(
+                            frame, "CLODVisShade.FallbackSpotShadow", TextureFormat::R32_FLOAT);
+    const RenderGraph::RGTexture effectivePointShadowMap =
+        hasPointShadow ? inputs.PointShadowMap
+                       : makeFallbackTex2DArray("CLODVisShade.FallbackPointShadow",
+                                                "CLODVisShade.ClearFallbackPointShadow");
+    const RenderGraph::RGTexture effectiveWrcGi =
+        hasWrcGi ? inputs.WrcIrradiance
+                 : Pipeline::Nodes::Detail::CreateClearedFallbackTexture(
+                       frame, "CLODVisShade.FallbackWrcGi", TextureFormat::R16G16B16A16_FLOAT);
+    const RenderGraph::RGTexture effectiveRestirDirect =
+        hasRestirDirect ? inputs.RestirDirect
+                        : Pipeline::Nodes::Detail::CreateClearedFallbackTexture(
+                              frame, "CLODVisShade.FallbackRestirDirect", TextureFormat::R16G16B16A16_FLOAT);
+    const RenderGraph::RGTexture effectiveRestirSpecular =
+        hasRestirSpecular ? inputs.RestirSpecular
+                          : Pipeline::Nodes::Detail::CreateClearedFallbackTexture(
+                                frame, "CLODVisShade.FallbackRestirSpecular", TextureFormat::R16G16B16A16_FLOAT);
+
     auto makeFallbackSsbo = [&](const char* name, uint64_t size)
     {
         BufferDesc bd{};
@@ -347,6 +428,20 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
     const uint64_t compDescBytes = hasComp ? inputs.CompressedDescBytes : 64u;
     const RenderGraph::RGBuffer compWordsBuf = hasComp ? inputs.CompressedWordsBuffer : makeFallbackSsbo("CLODVis.FbCompWords", 16u);
     const uint64_t compWordsBytes = hasComp ? inputs.CompressedWordsBytes : 16u;
+    const bool spotShadowUsesRg = hasSpotShadow && inputs.SpotShadowDataBuffer.IsValid();
+    const RenderGraph::RGBuffer spotShadowDataBuf = spotShadowUsesRg
+        ? inputs.SpotShadowDataBuffer
+        : makeFallbackUbo("CLODVis.FbSpotShadowData", 96u);
+    const BufferHandle spotShadowDataRaw = (hasSpotShadow && !spotShadowUsesRg) ? inputs.SpotShadowDataRaw : BufferHandle{};
+    const uint64_t spotShadowDataOffset = (hasSpotShadow && !spotShadowUsesRg) ? inputs.SpotShadowDataOffset : 0u;
+    const uint64_t spotShadowDataBytes = hasSpotShadow ? inputs.SpotShadowDataBytes : 96u;
+    const bool pointShadowUsesRg = hasPointShadow && inputs.PointShadowDataBuffer.IsValid();
+    const RenderGraph::RGBuffer pointShadowDataBuf = pointShadowUsesRg
+        ? inputs.PointShadowDataBuffer
+        : makeFallbackSsbo("CLODVis.FbPointShadowData", 416u);
+    const BufferHandle pointShadowDataRaw = (hasPointShadow && !pointShadowUsesRg) ? inputs.PointShadowDataRaw : BufferHandle{};
+    const uint64_t pointShadowDataOffset = (hasPointShadow && !pointShadowUsesRg) ? inputs.PointShadowDataOffset : 0u;
+    const uint64_t pointShadowDataBytes = hasPointShadow ? inputs.PointShadowDataBytes : 416u;
 
     const RenderGraph::RGBuffer viewBuffer = inputs.ViewBuffer;
     const uint64_t viewBufferBytes = inputs.ViewBufferBytes;
@@ -459,11 +554,20 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
             builder.Read(viewParamsBuf, RenderGraph::RGBufferRead::Uniform);
             builder.Read(compDescBuf, RenderGraph::RGBufferRead::Storage);
             builder.Read(compWordsBuf, RenderGraph::RGBufferRead::Storage);
+            if (spotShadowUsesRg || !hasSpotShadow)
+                builder.Read(spotShadowDataBuf, RenderGraph::RGBufferRead::Uniform);
+            if (pointShadowUsesRg || !hasPointShadow)
+                builder.Read(pointShadowDataBuf, RenderGraph::RGBufferRead::Storage);
             builder.Read(effectiveVsmMask, RenderGraph::RGTextureRead::Sampled);
             builder.Read(effectiveIbl, RenderGraph::RGTextureRead::Sampled);
             builder.Read(effectiveIblPrefilter, RenderGraph::RGTextureRead::Sampled);
             builder.Read(effectiveBrdfLut, RenderGraph::RGTextureRead::Sampled);
             builder.Read(effectiveDdgi, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(effectiveSpotShadowMap, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(effectivePointShadowMap, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(effectiveWrcGi, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(effectiveRestirDirect, RenderGraph::RGTextureRead::Sampled);
+            builder.Read(effectiveRestirSpecular, RenderGraph::RGTextureRead::Sampled);
             builder.Write(shadedOut, RenderGraph::RGTextureWrite::Storage);
             builder.Write(depthOut, RenderGraph::RGTextureWrite::Storage);
             builder.Write(normRoughOut, RenderGraph::RGTextureWrite::Storage);
@@ -473,8 +577,11 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
          indicesBuffer, indicesBytes, visibleBuffer, visibleBytes, visBuffer, visBufferBytes, materialsBuffer,
          materialsBytes, tileListRg, tileBytes, indirectArgsRg, lightIdxBuf, lightIdxBytes, clusterBuf, clusterBytes,
          clusterParamsBuf, clusterParamsBytes, lightBuf, lightBytes, viewParamsBuf, viewParamsBytes,
-         compDescBuf, compDescBytes, compWordsBuf, compWordsBytes, effectiveVsmMask, effectiveIbl,
-         effectiveIblPrefilter, effectiveBrdfLut, effectiveDdgi,
+         compDescBuf, compDescBytes, compWordsBuf, compWordsBytes, spotShadowUsesRg, spotShadowDataBuf,
+         spotShadowDataRaw, spotShadowDataOffset, spotShadowDataBytes, pointShadowUsesRg, pointShadowDataBuf,
+         pointShadowDataRaw, pointShadowDataOffset, pointShadowDataBytes, effectiveVsmMask, effectiveIbl,
+         effectiveIblPrefilter, effectiveBrdfLut, effectiveDdgi, effectiveSpotShadowMap, effectivePointShadowMap,
+         effectiveWrcGi, effectiveRestirDirect, effectiveRestirSpecular,
          shadedOut, depthOut, normRoughOut](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
@@ -513,6 +620,17 @@ ClusterLODVisShadeOutputs ClusterLODVisMaterialShadeFeature::DeclarePasses(
             wd.AddCombinedImageSampler("uDdgiIrradiance", ctx.GetTexture(effectiveDdgi), m_LinearSampler);
             wd.AddStorageBuffer("CompressedDescBlock", ctx.GetBuffer(compDescBuf), 0u, compDescBytes);
             wd.AddStorageBuffer("CompressedWordsBlock", ctx.GetBuffer(compWordsBuf), 0u, compWordsBytes);
+            wd.AddUniformBuffer("SpotShadowDataBlock",
+                                spotShadowDataRaw.IsValid() ? spotShadowDataRaw : ctx.GetBuffer(spotShadowDataBuf),
+                                spotShadowDataOffset, spotShadowDataBytes);
+            wd.AddCombinedImageSampler("uSpotShadowMap", ctx.GetTexture(effectiveSpotShadowMap), m_PointSampler);
+            wd.AddStorageBuffer("PointShadowDataBlock",
+                                pointShadowDataRaw.IsValid() ? pointShadowDataRaw : ctx.GetBuffer(pointShadowDataBuf),
+                                pointShadowDataOffset, pointShadowDataBytes);
+            wd.AddCombinedImageSampler("uPointShadowMap", ctx.GetTexture(effectivePointShadowMap), m_PointSampler);
+            wd.AddCombinedImageSampler("uWrcIrradiance", ctx.GetTexture(effectiveWrcGi), m_LinearSampler);
+            wd.AddCombinedImageSampler("uRestirDirect", ctx.GetTexture(effectiveRestirDirect), m_LinearSampler);
+            wd.AddCombinedImageSampler("uRestirSpecular", ctx.GetTexture(effectiveRestirSpecular), m_LinearSampler);
             wd.Flush();
 
             Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *prog.Meta, "oShadedColor",

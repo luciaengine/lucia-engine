@@ -1108,17 +1108,15 @@ TEST_F(MeshClusterLODAssetTest, ResolvesThePackagedStoreUnderTheAssetRoot)
     EXPECT_EQ(ResolveMeshClusterLODStore(assetRoot / "Models" / "generated.gecluster", assetRoot, *manifest), packageStore);
 }
 
-TEST_F(MeshClusterLODAssetTest, RefusesAnimatedModelsAndKeepsThePreviousGeneratedAsset)
+TEST_F(MeshClusterLODAssetTest, AcceptsAnimatedModelsAndPublishesValidAsset)
 {
     const auto path = m_Temporary.Path() / "generated.gecluster";
-    ASSERT_TRUE(Cook(path)) << m_Error;
-    Vector<uint8> before;
-    ASSERT_TRUE(Testing::ReadTestFileBytes(path, before));
     m_Source.SetHasAnimationsForTest(true);
-    EXPECT_FALSE(Cook(path));
-    Vector<uint8> after;
-    ASSERT_TRUE(Testing::ReadTestFileBytes(path, after));
-    EXPECT_EQ(before, after);
+    ASSERT_TRUE(Cook(path)) << m_Error;
+    ModelAsset loaded(GUID::Generate(), path);
+    ASSERT_TRUE(loaded.Load());
+    EXPECT_NE(loaded.GetClusterLODManifest(), nullptr);
+    EXPECT_EQ(loaded.GetMeshCount(), 1u);
 }
 
 TEST_F(MeshClusterLODAssetTest, PreservesMaterialFieldsAndOwnedImageBytes)
@@ -2027,6 +2025,117 @@ TEST_F(MeshClusterLODAssetTest, CooksAndDecodesSkinnedMeshWithFinePagesAndPreser
     Mesh badSkinned = skinned;
     std::fill(badSkinned.Weights0.begin(), badSkinned.Weights0.begin() + 4, 0.0f);
     ExpectRefusal(badSkinned, TestConfig());
+}
+
+TEST(MeshClusterLOD, CooksAndDecodesEightBoneSkinnedAndMorphedMeshWithFinePages)
+{
+    Mesh mesh = Testing::MakeClusterLODGrid();
+    mesh.MaterialIndex = 0;
+    mesh.Skinned = true;
+    const size_t vCount = mesh.Vertices.size();
+    mesh.Joints0.assign(vCount * 4u, 0u);
+    mesh.Weights0.assign(vCount * 4u, 0.0f);
+    mesh.Joints1.assign(vCount * 4u, 0u);
+    mesh.Weights1.assign(vCount * 4u, 0.0f);
+    for (size_t v = 0; v < vCount; ++v)
+    {
+        mesh.Joints0[v * 4u + 0u] = 0u;
+        mesh.Joints0[v * 4u + 1u] = 1u;
+        mesh.Weights0[v * 4u + 0u] = 0.4f;
+        mesh.Weights0[v * 4u + 1u] = 0.2f;
+        mesh.Joints1[v * 4u + 0u] = 4u;
+        mesh.Joints1[v * 4u + 1u] = 5u;
+        mesh.Weights1[v * 4u + 0u] = 0.25f;
+        mesh.Weights1[v * 4u + 1u] = 0.15f;
+    }
+
+    MorphTarget t0;
+    t0.Name = "Raise";
+    MorphTarget t1;
+    t1.Name = "Shift";
+    for (uint32 v = 0; v < static_cast<uint32>(vCount); ++v)
+    {
+        t0.VertexIndices.push_back(v);
+        t0.PositionDeltas.push_back(0.0f);
+        t0.PositionDeltas.push_back(0.5f);
+        t0.PositionDeltas.push_back(0.0f);
+        t0.NormalDeltas.push_back(0.0f);
+        t0.NormalDeltas.push_back(0.1f);
+        t0.NormalDeltas.push_back(0.0f);
+
+        if ((v % 2u) == 0u)
+        {
+            t1.VertexIndices.push_back(v);
+            t1.PositionDeltas.push_back(1.25f);
+            t1.PositionDeltas.push_back(0.0f);
+            t1.PositionDeltas.push_back(0.0f);
+        }
+    }
+    mesh.MorphTargets.push_back(std::move(t0));
+    mesh.MorphTargets.push_back(std::move(t1));
+    mesh.MorphTargetDefaultWeights = {0.25f, 0.75f};
+
+    TestUtils::ScopedTempDir temp{TestUtils::MakeUniqueTempDirectory("mesh_clod_skin8_morph")};
+    ModelAsset source(GUID::Generate(), temp.Path() / "skin8_morph.obj");
+    source.SetMeshesForTest({std::move(mesh)});
+    const auto path = temp.Path() / "skin8_morph.gecluster";
+    String error;
+    ASSERT_TRUE(CookMeshClusterLODAsset(source, path, TestConfig(), error)) << error;
+
+    ModelAsset loaded(GUID::Generate(), path);
+    ASSERT_TRUE(loaded.Load());
+    const auto manifest = loaded.GetClusterLODManifest();
+    ASSERT_NE(manifest, nullptr);
+    ASSERT_EQ(manifest->Meshes.size(), 1u);
+    EXPECT_TRUE(manifest->Meshes[0].Skinned);
+    EXPECT_TRUE(manifest->Meshes[0].HasSkinning1);
+    EXPECT_EQ(manifest->Meshes[0].MorphTargetCount, 2u);
+    ASSERT_TRUE(loaded.GetMeshes()[0].HasSkinning1());
+    ASSERT_EQ(loaded.GetMeshes()[0].MorphTargets.size(), 2u);
+    ASSERT_EQ(loaded.GetMeshes()[0].MorphTargetDefaultWeights.size(), 2u);
+    EXPECT_NEAR(loaded.GetMeshes()[0].MorphTargetDefaultWeights[1], 0.75f, 1.0e-5f);
+
+    bool checkedFinePage = false;
+    const auto storePath = ResolveMeshClusterLODStore(path, {}, *manifest);
+    for (const auto& unit : manifest->Units)
+    {
+        if (!unit.IsStreamed())
+            continue;
+        EXPECT_GT(unit.EncodedSkinBytes, 0u);
+        EXPECT_GT(unit.EncodedSkin1Bytes, 0u);
+        EXPECT_GT(unit.EncodedMorphBytes, 0u);
+        SharedFileReader reader(storePath);
+        ASSERT_TRUE(reader.IsOpen());
+        ASSERT_TRUE(reader.SeekTo(unit.Offset));
+        std::vector<uint8> pageBytes(static_cast<size_t>(unit.Bytes));
+        ASSERT_EQ(reader.Read(pageBytes.data(), pageBytes.size()), static_cast<int64>(pageBytes.size()));
+        Mesh decoded;
+        String err;
+        ASSERT_TRUE(DecodeMeshClusterLODFinePage(pageBytes, unit, loaded.GetMeshes()[0], decoded, err, true)) << err;
+        EXPECT_TRUE(decoded.HasSkinning1());
+        EXPECT_EQ(decoded.MorphTargets.size(), 2u);
+        for (size_t v = 0; v < decoded.Vertices.size(); ++v)
+        {
+            const float sum = decoded.Weights0[v * 4u + 0u] + decoded.Weights0[v * 4u + 1u] +
+                decoded.Weights0[v * 4u + 2u] + decoded.Weights0[v * 4u + 3u] +
+                decoded.Weights1[v * 4u + 0u] + decoded.Weights1[v * 4u + 1u] +
+                decoded.Weights1[v * 4u + 2u] + decoded.Weights1[v * 4u + 3u];
+            EXPECT_NEAR(sum, 1.0f, 1.0e-4f);
+        }
+        bool foundRaiseDelta = false;
+        for (size_t i = 0; i < decoded.MorphTargets[0].VertexIndices.size(); ++i)
+        {
+            EXPECT_LT(decoded.MorphTargets[0].VertexIndices[i], decoded.Vertices.size());
+            if (i > 0)
+                EXPECT_GT(decoded.MorphTargets[0].VertexIndices[i], decoded.MorphTargets[0].VertexIndices[i - 1]);
+            if (std::abs(decoded.MorphTargets[0].PositionDeltas[i * 3u + 1u] - 0.5f) < 1.0e-4f)
+                foundRaiseDelta = true;
+        }
+        EXPECT_TRUE(foundRaiseDelta);
+        checkedFinePage = true;
+        break;
+    }
+    EXPECT_TRUE(checkedFinePage);
 }
 
 } // namespace

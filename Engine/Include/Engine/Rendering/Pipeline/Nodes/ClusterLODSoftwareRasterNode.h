@@ -32,8 +32,10 @@ class ClusterLODSoftwareRasterNode final : public IRenderPipelineNode
   private:
     struct WorldPoolState
     {
-        std::array<std::string, 7> StaticBufferNames{};
-        std::array<uint64, 6> AllocatedBytes{};
+        std::array<std::string, 13> StaticBufferNames{};
+        std::array<uint64, 9> AllocatedBytes{};
+        std::array<uint64, 3> DeformedAllocatedBytes{};
+        uint64 DeformedStaticSyncedKey = 0u;
         uint64 LastAppliedPoolEpoch = 0u;
         uint64 LastAppliedPoolRevision = 0u;
         uint64 LastAppliedGeomKey = 0u;

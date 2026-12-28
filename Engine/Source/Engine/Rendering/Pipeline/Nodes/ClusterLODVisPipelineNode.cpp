@@ -1,11 +1,13 @@
 #include "Engine/Rendering/Pipeline/Nodes/ClusterLODVisPipelineNode.h"
 
+#include "Engine/Rendering/ClusterLOD/ClusterLODFeature.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODVisMaterialShade.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODVisPipelineFeature.h"
 #include "Engine/Rendering/IEnvironmentSource.h"
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SurfaceBlendFeature.h"
 #include "Engine/Rendering/TextureService.h"
@@ -14,6 +16,9 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <bit>
+#include <cmath>
+#include <vector>
 
 namespace GameEngine::Engine::Renderer::Pipeline::Nodes
 {
@@ -52,6 +57,12 @@ bool ClusterLODVisPipelineNode::Initialize(std::string nodeId, std::string nodeJ
             m_IndirectArgsBufferKey = j["indirectArgs"].get<std::string>();
         if (j.contains("virtualShadowMask") && j["virtualShadowMask"].is_string())
             m_VirtualShadowMaskKey = j["virtualShadowMask"].get<std::string>();
+        if (j.contains("wrcIrradiance") && j["wrcIrradiance"].is_string())
+            m_WrcIrradianceKey = j["wrcIrradiance"].get<std::string>();
+        if (j.contains("restirDirect") && j["restirDirect"].is_string())
+            m_RestirDirectKey = j["restirDirect"].get<std::string>();
+        if (j.contains("restirSpecular") && j["restirSpecular"].is_string())
+            m_RestirSpecularKey = j["restirSpecular"].get<std::string>();
         if (j.contains("hzb") && j["hzb"].is_string())
             m_HzbKey = j["hzb"].get<std::string>();
         if (j.contains("sceneColor") && j["sceneColor"].is_string())
@@ -203,6 +214,120 @@ void ClusterLODVisPipelineNode::DeclareForView(ViewDeclare& d)
         inputs.DdgiIrradiance = ddgiTex;
         inputs.HasDdgiIrradiance = true;
     }
+    if (!m_WrcIrradianceKey.empty())
+    {
+        if (const RenderGraph::RGTexture wrcTex = d.ResolveTexture(m_WrcIrradianceKey); wrcTex.IsValid())
+        {
+            inputs.WrcIrradiance = wrcTex;
+            inputs.HasWrcGi = true;
+        }
+    }
+    if (!m_RestirDirectKey.empty())
+    {
+        if (const RenderGraph::RGTexture rdTex = d.ResolveTexture(m_RestirDirectKey); rdTex.IsValid())
+        {
+            inputs.RestirDirect = rdTex;
+            inputs.HasRestirDirect = true;
+        }
+    }
+    if (!m_RestirSpecularKey.empty())
+    {
+        if (const RenderGraph::RGTexture rsTex = d.ResolveTexture(m_RestirSpecularKey); rsTex.IsValid())
+        {
+            inputs.RestirSpecular = rsTex;
+            inputs.HasRestirSpecular = true;
+        }
+    }
+    {
+        const auto localShadows = d.Services.GetLocalShadowViewRG(d.Frame, d.View.id);
+        if (localShadows.SpotShadowMap.IsValid() && localShadows.SpotShadowData.Valid())
+        {
+            inputs.SpotShadowMap = localShadows.SpotShadowMap;
+            inputs.SpotShadowDataRaw = localShadows.SpotShadowData.Buffer;
+            inputs.SpotShadowDataOffset = localShadows.SpotShadowData.Offset;
+            inputs.SpotShadowDataBytes = sizeof(SpotShadowDataGPU);
+            inputs.HasLocalShadows = true;
+        }
+        if (localShadows.PointShadowMap.IsValid() && localShadows.PointShadowDataBuffer.IsValid() &&
+            localShadows.PointShadowDataBytes > 0u)
+        {
+            inputs.PointShadowMap = localShadows.PointShadowMap;
+            inputs.PointShadowDataRaw = localShadows.PointShadowDataBuffer;
+            inputs.PointShadowDataOffset = localShadows.PointShadowDataOffset;
+            inputs.PointShadowDataBytes = localShadows.PointShadowDataBytes;
+            inputs.HasLocalShadows = true;
+        }
+    }
+    std::vector<ClusterLODTranslucentDraw> translucentDraws;
+    if (const auto* clodFeat = d.Services.GetFeature<ClusterLODFeature>())
+    {
+        const auto snap = clodFeat->GetCachedGpuSceneSnapshot(d.View.worldId);
+        if (snap && snap->Valid())
+        {
+            const CameraData* camera = d.Services.Views().FindCameraData(d.View.cameraId);
+            const auto eye = camera ? CameraEye(*camera) : Mathematics::WorldPosition{};
+            const auto originSector = camera ? CameraRenderOriginSector(*camera) : Mathematics::Vector3Int{};
+            const double ox = static_cast<double>(originSector.X) * Mathematics::kWorldSectorSize;
+            const double oy = static_cast<double>(originSector.Y) * Mathematics::kWorldSectorSize;
+            const double oz = static_cast<double>(originSector.Z) * Mathematics::kWorldSectorSize;
+            const float camX = static_cast<float>(eye.X - ox);
+            const float camY = static_cast<float>(eye.Y - oy);
+            const float camZ = static_cast<float>(eye.Z - oz);
+
+            std::vector<uint32_t> stack;
+            for (uint32_t instIdx = 0u; instIdx < static_cast<uint32_t>(snap->Instances.size()); ++instIdx)
+            {
+                const ClusterLODInstanceGPU& inst = snap->Instances[instIdx];
+                const uint32_t instFlags = static_cast<uint32_t>(inst.boundsScaleFlags[1]);
+                if ((instFlags & kClusterLODInstFlagTranslucent) == 0u)
+                    continue;
+                const uint32_t rootNode = std::bit_cast<uint32_t>(inst.boundsScaleFlags[2]);
+                if (rootNode >= static_cast<uint32_t>(snap->Nodes.size()))
+                    continue;
+                const uint32_t matIdx =
+                    instIdx < static_cast<uint32_t>(snap->InstanceMaterialIndices.size())
+                        ? snap->InstanceMaterialIndices[instIdx]
+                        : 0u;
+                const float dx = inst.modelMatrix[12] - camX;
+                const float dy = inst.modelMatrix[13] - camY;
+                const float dz = inst.modelMatrix[14] - camZ;
+                const float distSq = dx * dx + dy * dy + dz * dz;
+                stack.clear();
+                stack.push_back(rootNode);
+                while (!stack.empty())
+                {
+                    const uint32_t nodeIdx = stack.back();
+                    stack.pop_back();
+                    if (nodeIdx >= static_cast<uint32_t>(snap->Nodes.size()))
+                        continue;
+                    const ClusterLODNodeGPU& node = snap->Nodes[nodeIdx];
+                    const uint32_t clusterCount = node.childAndPage[3] & kClusterLODNodeClusterCountMask;
+                    const bool isLeaf = (node.childAndPage[3] & kClusterLODNodeFlagLeaf) != 0u;
+                    if (isLeaf || node.childAndPage[1] == 0u)
+                    {
+                        for (uint32_t ci = 0u; ci < clusterCount; ++ci)
+                        {
+                            const uint32_t clusterIdx = node.childAndPage[2] + ci;
+                            if (clusterIdx >= static_cast<uint32_t>(snap->Clusters.size()))
+                                continue;
+                            const uint32_t triCount = snap->Clusters[clusterIdx].geomRange[3];
+                            if (triCount > 0u)
+                            {
+                                translucentDraws.push_back(ClusterLODTranslucentDraw{
+                                    instIdx, clusterIdx, triCount * 3u, matIdx, distSq});
+                            }
+                        }
+                    }
+                    else
+                    {
+                        for (uint32_t ci = 0u; ci < node.childAndPage[1]; ++ci)
+                            stack.push_back(node.childAndPage[0] + ci);
+                    }
+                }
+            }
+        }
+    }
+    inputs.TranslucentDraws = translucentDraws;
     if (const auto* ibl = d.Services.GetFeature<ImageBasedLightingFeature>())
     {
         if (ibl->GetIrradianceCube().IsValid())
