@@ -698,7 +698,7 @@ bool AcousticScene::FindDiffractionEdge(const Mathematics::Vector3& listener,
     Mathematics::Vector3 up{};
     BuildOrthonormalBasis(dir, right, up);
 
-    auto isDetourClear = [this, &listener, &source](const Mathematics::Vector3& candidate) -> bool {
+    auto isDetourClear = [this, &listener, &source, &dir](const Mathematics::Vector3& candidate) -> bool {
         const Mathematics::Vector3 legA = candidate - listener;
         const float32 distA = legA.Length();
         if (distA > 1.0e-4f)
