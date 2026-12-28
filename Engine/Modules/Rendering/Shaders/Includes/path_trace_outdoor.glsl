@@ -247,7 +247,9 @@ vec3 PtDirectFFTNormal(vec2 p, vec3 rd, float distanceM)
                             OceanSampleFFTBand(source - dx.yx, i).y, OceanSampleFFTBand(source + dx.yx, i).y);
     }
     taps = clamp(taps * uWaveShape.y, -uWaveShape.x, uWaveShape.x);
-    return normalize(vec3(taps.x - taps.y, 2.0 * h, taps.z - taps.w));
+    // Use the surface shader's distant slope fade to limit subpixel horizon shimmer.
+    vec3 n = normalize(vec3(taps.x - taps.y, 2.0 * h, taps.z - taps.w));
+    return normalize(mix(n, vec3(0.0, 1.0, 0.0), smoothstep(140.0, 750.0, distanceM) * 0.72));
 }
 
 float PtWaterDistance(vec3 p)
