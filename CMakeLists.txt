@@ -1353,6 +1353,7 @@ add_subdirectory(Engine/Modules/ProceduralMaterial)
 # BlockCompression depends on Types: the engine's own BC7 and BC4 block codecs (owns bc7e)
 add_subdirectory(Engine/Modules/BlockCompression)
 add_subdirectory(Engine/Modules/Animation)     # Animation pose, graph nodes, retargeting primitives
+add_subdirectory(Engine/Modules/Sequencer)     # Cinematic shutter-blur accumulation and film export backends
 
 # ECSModules/Components: shared ECS/authoring component headers
 # (prevents Engine -> PhysicsECS -> Engine circular dependency)
