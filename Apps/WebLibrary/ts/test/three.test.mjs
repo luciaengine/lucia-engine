@@ -583,7 +583,7 @@ test('every moved mesh transform reaches the engine in one call per render', asy
     assert.ok([...enginePositions(abi).values()].some(([x, y]) => x === -1 && y === 4), 'the moved mesh is at (-1, 4, 0)');
 });
 
-test('an InstancedMesh draws one entity per instance with its matrix and color, sharing one mesh and material', async () => {
+test('an InstancedMesh uses a single bulk GPUScene instance batch without ECS entities', async () => {
     const { abi, renderer } = await startRenderer();
     const scene = new THREE.Scene();
     const instanced = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 3);
@@ -596,25 +596,37 @@ test('an InstancedMesh draws one entity per instance with its matrix and color, 
     const camera = new THREE.PerspectiveCamera();
     renderer.render(scene, camera);
 
-    const bindings = [...abi.renderers.values()];
-    assert.equal(bindings.length, 3, 'one entity per instance');
-    assert.equal(new Set(bindings.map((b) => b.mesh)).size, 1, 'one engine mesh');
-    assert.equal(new Set(bindings.map((b) => b.material)).size, 1, 'one engine material');
-    const positions = [...enginePositions(abi).values()].map((p) => p.join(',')).sort();
-    assert.deepEqual(positions, ['-1,1,0', '-2,1,0', '-3,1,0'], 'object matrix times instance matrix, mirrored');
-    const colors = [...abi.renderers.keys()].map((entity) => abi.floats(entity, 'InstanceColor', 'Color').slice(0, 3).join(',')).sort();
-    assert.deepEqual(colors, ['0,1,0', '0.5,1,0', '1,1,0']);
+    assert.equal(abi.renderers.size, 0, 'zero ECS entities for InstancedMesh');
+    assert.equal(abi.instanceBatches.size, 1, 'one bulk batch');
+    const [batchId, batch] = [...abi.instanceBatches.entries()][0];
+    assert.equal(batch.count, 3, 'batch holds all three instances');
+    assert.deepEqual(
+        abi.calls.filter((c) => c.startsWith('ge_instance_batch_')),
+        [
+            `ge_instance_batch_create(${batch.mesh}, ${batch.material}, 3, 0, 0)`,
+            `ge_instance_batch_set_transforms(${batchId}, 3)`,
+            `ge_instance_batch_set_colors(${batchId}, 3)`,
+        ],
+    );
+
+    abi.calls.length = 0;
+    renderer.render(scene, camera);
+    assert.deepEqual(abi.calls.filter((c) => c.startsWith('ge_instance_batch_')), [], 'unchanged batch does zero uploads');
 
     abi.calls.length = 0;
     instanced.setMatrixAt(2, new THREE.Matrix4().makeTranslation(9, 0, 0));
     instanced.instanceMatrix.needsUpdate = true;
     renderer.render(scene, camera);
-    assert.deepEqual(abi.calls.filter((c) => c.startsWith('ge_transforms_set')), ['ge_transforms_set(1)'], 'only the changed instance');
-    assert.equal(abi.calls.filter((c) => c === 'ge_field_set(Color)').length, 0, 'unchanged colors are not written');
+    assert.deepEqual(
+        abi.calls.filter((c) => c.startsWith('ge_instance_batch_')),
+        [`ge_instance_batch_set_transforms(${batchId}, 3)`],
+        'only transforms upload when colors did not change',
+    );
 
     instanced.count = 1;
     renderer.render(scene, camera);
-    assert.equal(abi.renderers.size, 1, 'instances past count lose their entities');
+    assert.equal(abi.instanceBatches.size, 1, 'batch resized to new count');
+    assert.equal([...abi.instanceBatches.values()][0].count, 1);
 });
 
 test('a BatchedMesh draws each visible instance with the mesh of its geometry range', async () => {

@@ -27,6 +27,7 @@ interface Entry {
     /** The binding key each slot of the engine material holds, by TextureSlot. */
     slots: string[];
     onDispose: () => void;
+    stamp: number;
 }
 
 export class MaterialCache {
@@ -43,17 +44,20 @@ export class MaterialCache {
     }
 
     /** The engine material of `material`, made, updated or made again as its values ask. */
-    handle(material: ThreeMaterial): number {
+    handle(material: ThreeMaterial, stamp?: number): number {
+        const existing = this.m_Entries.get(material);
+        if (stamp !== undefined && existing && existing.stamp === stamp) return existing.handle;
         this.warnUnsupported(material);
         const params = engineMaterialParamsOf(material);
         const shaderKey = pipelineKeyOf(params);
-        const entry = this.m_Entries.get(material);
+        const entry = existing;
         if (entry && entry.shaderKey === shaderKey) {
             if (!sameValues(entry.floats, params.floats)) {
                 this.m_Bridge.check(this.m_Bridge.abi.ge_material_update(entry.handle, this.write(params)), 'LuciaRenderer.render');
                 entry.floats = params.floats;
             }
             this.bindTextures(material, params, entry);
+            if (stamp !== undefined) entry.stamp = stamp;
             return entry.handle;
         }
         const handle = this.m_Bridge.abi.ge_material_create(this.write(params));
@@ -65,11 +69,12 @@ export class MaterialCache {
             entry.shaderKey = shaderKey;
             entry.floats = params.floats;
             entry.slots = [];
+            entry.stamp = stamp ?? -1;
             this.bindTextures(material, params, entry);
         } else {
             const onDispose = () => this.release(material);
             material.addEventListener('dispose', onDispose);
-            const created: Entry = { handle, shaderKey, floats: params.floats, slots: [], onDispose };
+            const created: Entry = { handle, shaderKey, floats: params.floats, slots: [], onDispose, stamp: stamp ?? -1 };
             this.m_Entries.set(material, created);
             this.bindTextures(material, params, created);
         }

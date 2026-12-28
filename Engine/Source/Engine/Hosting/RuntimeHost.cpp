@@ -801,26 +801,36 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
         params.DeltaTime = deltaTime;
         if (auto* pipeline = rs.Spine().PipelineInstanceForFrame(*m_RenderGraphStream.Frame))
         {
-            const std::weak_ptr<uint8_t> lifetime = m_UiPostProcessLifetime;
-            pipeline->SetBeforePostProcessCallback(this, [this, lifetime, hasHudDocuments](
-                Engine::Renderer::Pipeline::ViewDeclare& d) {
-                if (lifetime.expired() || !hasHudDocuments || !m_IncludeUIInPostProcessing ||
-                    d.View.id != m_ViewId || !d.ViewColor.IsValid() ||
-                    m_UiCompositedFrame == d.Frame.FrameIndex())
-                    return;
-                auto* services = EngineCore::GetInstance().GetRenderServices();
-                auto* dev = services ? services->GetDevice() : nullptr;
-                if (!dev)
-                    return;
-                const auto& desc = d.Frame.Graph().ResourceDesc(d.ViewColor.Id);
-                if (desc.SampleCount > 1)
-                    return;
-                m_GameUI->UpdateAndRender(d.Frame, d.ViewColor,
-                    UI::UITargetSpace::ForPipelineOutput(services->GetPipelineOutputSpaceRG(),
-                                                         dev->GetActiveHdrOutputMode()),
-                    desc.Width, desc.Height);
-                m_UiCompositedFrame = d.Frame.FrameIndex();
-            });
+#if defined(__EMSCRIPTEN__)
+            pipeline->SetCollectDeclareTimes(false);
+#endif
+            if (hasHudDocuments && m_IncludeUIInPostProcessing)
+            {
+                const std::weak_ptr<uint8_t> lifetime = m_UiPostProcessLifetime;
+                pipeline->SetBeforePostProcessCallback(this, [this, lifetime, hasHudDocuments](
+                    Engine::Renderer::Pipeline::ViewDeclare& d) {
+                    if (lifetime.expired() || !hasHudDocuments || !m_IncludeUIInPostProcessing ||
+                        d.View.id != m_ViewId || !d.ViewColor.IsValid() ||
+                        m_UiCompositedFrame == d.Frame.FrameIndex())
+                        return;
+                    auto* services = EngineCore::GetInstance().GetRenderServices();
+                    auto* dev = services ? services->GetDevice() : nullptr;
+                    if (!dev)
+                        return;
+                    const auto& desc = d.Frame.Graph().ResourceDesc(d.ViewColor.Id);
+                    if (desc.SampleCount > 1)
+                        return;
+                    m_GameUI->UpdateAndRender(d.Frame, d.ViewColor,
+                        UI::UITargetSpace::ForPipelineOutput(services->GetPipelineOutputSpaceRG(),
+                                                             dev->GetActiveHdrOutputMode()),
+                        desc.Width, desc.Height);
+                    m_UiCompositedFrame = d.Frame.FrameIndex();
+                });
+            }
+            else
+            {
+                pipeline->SetBeforePostProcessCallback(this, {});
+            }
         }
         rs.Spine().BuildFrameGraph(*m_RenderGraphStream.Frame, params);
 

@@ -181,6 +181,21 @@ void CpuDrawStreamBuilder::BuildView(Rendering::ViewId viewId, const WorldDrawBu
 void CpuDrawStreamBuilder::ResolveAndCullRange(CullInputs inputs, Candidate* candidates,
                                                size_t begin, size_t end)
 {
+    bool hasCachedMesh = false;
+    Rendering::MeshGPUHandle cachedMeshHandle{};
+    const Rendering::MeshGPUEntry* cachedMeshEntry = nullptr;
+    const Material* cachedMaterial = nullptr;
+    uint32_t cachedMaterialIndex = 0u;
+    const bool originZero = inputs.OriginSector.X == 0 && inputs.OriginSector.Y == 0 && inputs.OriginSector.Z == 0;
+    bool hasAnyDeformMargin = false;
+    for (float m : inputs.DeformationMargins)
+    {
+        if (m > 0.0f)
+        {
+            hasAnyDeformMargin = true;
+            break;
+        }
+    }
     for (size_t i = begin; i < end; ++i)
     {
         const WorldSubmissionRecord& rec = inputs.Records[i];
@@ -189,21 +204,37 @@ void CpuDrawStreamBuilder::ResolveAndCullRange(CullInputs inputs, Candidate* can
 
         if (!rec.material || !rec.material->GetGraphicsPipelineId().IsValid())
             continue;
-        const Rendering::MeshGPUEntry* entry = inputs.MeshRegistry->Find(rec.meshHandle);
+        if (!hasCachedMesh || rec.meshHandle != cachedMeshHandle)
+        {
+            hasCachedMesh = true;
+            cachedMeshHandle = rec.meshHandle;
+            cachedMeshEntry = inputs.MeshRegistry->Find(rec.meshHandle);
+        }
+        const Rendering::MeshGPUEntry* entry = cachedMeshEntry;
         if (!entry || entry->gpuMeshIndex == ~0u || entry->indexCount == 0u)
             continue;
         if (rec.instanceIndex >= inputs.InstanceCount)
             continue; // not resident in GPUScene yet (first frame after spawn)
+        if (rec.material != cachedMaterial)
+        {
+            cachedMaterial = rec.material;
+            cachedMaterialIndex = rec.material->GetGpuSceneMaterialIndex();
+        }
 
-        out.Key = MakeBatchKey(rec.material->GetGpuSceneMaterialIndex(), entry->gpuMeshIndex);
+        out.Key = MakeBatchKey(cachedMaterialIndex, entry->gpuMeshIndex);
         out.Instance = rec.instanceIndex;
 
         const Rendering::GPUInstance& inst = inputs.Instances[rec.instanceIndex];
-        const Rendering::Vector3 center = Rendering::SectorLocalPointRelativeTo(
-            inst.boundingCenter, inst.sectorPacked[0], inst.sectorPacked[1], inputs.OriginSector);
+        const Rendering::Vector3 center =
+            (originZero && inst.sectorPacked[0] == 0u && inst.sectorPacked[1] == 0u)
+                ? inst.boundingCenter
+                : Rendering::SectorLocalPointRelativeTo(
+                      inst.boundingCenter, inst.sectorPacked[0], inst.sectorPacked[1], inputs.OriginSector);
+        const float cullRadius =
+            hasAnyDeformMargin ? DeformedCullRadius(inst, inputs.DeformationMargins) : inst.boundingRadius;
         out.State = kResolvedBit;
         if (Rendering::InstanceInColorPass(rec.flags, inputs.DropEditorHidden) &&
-            Rendering::TestSphereFrustum(center, DeformedCullRadius(inst, inputs.DeformationMargins), inputs.Planes))
+            Rendering::TestSphereFrustum(center, cullRadius, inputs.Planes))
             out.State |= kVisibleBit;
         if (Rendering::InstanceInShadowPass(rec.flags, inputs.DropEditorHidden))
             out.State |= kCasterBit;
@@ -224,10 +255,13 @@ uint32_t CpuDrawStreamBuilder::EmitLists(ViewLists& view, InstanceSet set,
             return a.Key < b.Key;
         return a.Instance < b.Instance;
     };
-    if (entries.size() >= kSortThreshold)
-        JobSystem::ParallelSort(pool, entries.begin(), entries.end(), byKeyThenInstance);
-    else
-        std::sort(entries.begin(), entries.end(), byKeyThenInstance);
+    if (!std::is_sorted(entries.begin(), entries.end(), byKeyThenInstance))
+    {
+        if (entries.size() >= kSortThreshold)
+            JobSystem::ParallelSort(pool, entries.begin(), entries.end(), byKeyThenInstance);
+        else
+            std::sort(entries.begin(), entries.end(), byKeyThenInstance);
+    }
 
     auto& index = view.Index[static_cast<size_t>(set)];
     uint32_t batches = 0;

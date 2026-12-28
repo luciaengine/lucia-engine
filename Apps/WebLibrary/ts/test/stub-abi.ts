@@ -158,6 +158,8 @@ export class StubAbi implements Abi {
     readonly slots = new Map<number, Array<StubSlot | undefined>>();
     /** The mesh and material ge_entity_set_renderer bound, by entity. */
     readonly renderers = new Map<EntityId, { mesh: number; material: number }>();
+    /** The bulk instance batches ge_instance_batch_create made, by handle. */
+    readonly instanceBatches = new Map<number, { mesh: number; material: number; count: number; castShadow: number; receiveShadow: number }>();
     /** The skins ge_skin_create made, by handle. */
     readonly skins = new Map<number, StubSkin>();
     /** The skin ge_entity_set_skin bound, by entity. */
@@ -519,6 +521,34 @@ export class StubAbi implements Abi {
         }
         this.renderers.set(entity, { mesh, material });
         return 0;
+    }
+
+    ge_instance_batch_create(mesh: number, material: number, count: number, castShadow: number, receiveShadow: number): number {
+        this.calls.push(`ge_instance_batch_create(${mesh}, ${material}, ${count}, ${castShadow}, ${receiveShadow})`);
+        if (count <= 0 || !this.meshes.has(mesh) || !this.materials.has(material)) return 0;
+        const id = this.m_NextResource++;
+        this.instanceBatches.set(id, { mesh, material, count, castShadow, receiveShadow });
+        return id;
+    }
+
+    ge_instance_batch_set_transforms(batch: number, _matrices: Ptr, count: number, _parentMatrix: Ptr): number {
+        this.calls.push(`ge_instance_batch_set_transforms(${batch}, ${count})`);
+        return this.instanceBatches.has(batch) ? 0 : this.fail(`ge_instance_batch_set_transforms: dead batch ${batch}`);
+    }
+
+    ge_instance_batch_set_colors(batch: number, _colors: Ptr, count: number): number {
+        this.calls.push(`ge_instance_batch_set_colors(${batch}, ${count})`);
+        return this.instanceBatches.has(batch) ? 0 : this.fail(`ge_instance_batch_set_colors: dead batch ${batch}`);
+    }
+
+    ge_instance_batch_set_shadows(batch: number, castShadow: number, receiveShadow: number): number {
+        this.calls.push(`ge_instance_batch_set_shadows(${batch}, ${castShadow}, ${receiveShadow})`);
+        return this.instanceBatches.has(batch) ? 0 : this.fail(`ge_instance_batch_set_shadows: dead batch ${batch}`);
+    }
+
+    ge_instance_batch_destroy(batch: number): number {
+        this.calls.push(`ge_instance_batch_destroy(${batch})`);
+        return this.instanceBatches.delete(batch) ? 0 : this.fail(`ge_instance_batch_destroy: dead batch ${batch}`);
     }
 
     private materialParams(params: Ptr): StubMaterial {

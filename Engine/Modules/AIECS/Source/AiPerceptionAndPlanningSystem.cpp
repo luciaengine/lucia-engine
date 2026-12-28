@@ -45,6 +45,16 @@ const AiPerceptionAndPlanningSystem::WorldSensorState* AiPerceptionAndPlanningSy
     return it != m_WorldStates.end() ? &it->second : nullptr;
 }
 
+bool AiPerceptionAndPlanningSystem::HasScheduledWork(ECS::World& world)
+{
+    if (const WorldSensorState* state = FindWorldState(world.GetWorldId());
+        state != nullptr && !state->Profiles.empty())
+    {
+        return true;
+    }
+    return world.Query<ECS::Read<Components::AiAgent>>().Count() != 0u;
+}
+
 void AiPerceptionAndPlanningSystem::Update(ECS::World& world, float32 deltaTime)
 {
     WorldSensorState& state = GetOrCreateWorldState(world.GetWorldId());

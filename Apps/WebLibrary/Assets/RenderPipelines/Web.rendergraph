@@ -90,6 +90,8 @@
       },
       "enabled": true,
       "id": "DepthMinMax",
+      "idleElide": true,
+      "requiresLights": true,
       "inputUsages": {
         "DepthTex": "Sampled"
       },
@@ -106,14 +108,14 @@
     },
     {
       "buffer": "ShadowData",
-      "cascades": 4,
+      "cascades": 2,
       "depthBias": 0.0001,
       "enabled": true,
       "fitShadowDistanceToScene": true,
       "id": "CascadedShadowMap",
       "maxShadowDistance": 200.0,
       "normalBias": 0.5,
-      "resolution": 2048,
+      "resolution": 1024,
       "splitLambda": 0.75,
       "type": "ShadowMap"
     },
@@ -141,6 +143,7 @@
       },
       "enabled": true,
       "id": "ClusteredLightCull",
+      "idleElide": true,
       "requiresLights": true,
       "shaderPkg": "Shaders/clustered_light_cull.shaderpkg",
       "targetBuffer": "LightIndexBuffer",

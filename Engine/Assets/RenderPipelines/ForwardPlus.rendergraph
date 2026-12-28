@@ -133,6 +133,7 @@
       "enabled": true,
       "id": "DepthMinMax",
       "idleElide": true,
+      "requiresLights": true,
       "inputUsages": {
         "DepthTex": "Sampled"
       },

@@ -379,11 +379,13 @@ bool WebGpuSwapchain::Present(WebGpuDevice& device)
         }
     }
 
+#if !defined(__EMSCRIPTEN__)
     WGPUQueueWorkDoneCallbackInfo callbackInfo{};
     callbackInfo.mode = WGPUCallbackMode_AllowProcessEvents;
     callbackInfo.callback = &WebGpuSwapchain::OnSubmittedWorkDone;
     callbackInfo.userdata1 = this;
     wgpuQueueOnSubmittedWorkDone(device.m_Queue, callbackInfo);
+#endif
 
     return status == WGPUStatus_Success;
 }
@@ -431,10 +433,12 @@ void WebGpuSwapchain::PrepareFrame([[maybe_unused]] WebGpuDevice& device)
                                   [&](const PendingRelease& p) { return !shouldRetire(p); });
     for (auto it = m_PendingReleases.begin(); it != firstKeep; ++it)
     {
+#if !defined(__EMSCRIPTEN__)
         if (!it->completed)
         {
             ++m_OrphanedWorkDone;
         }
+#endif
         if (it->view != nullptr)    wgpuTextureViewRelease(it->view);
         if (it->texture != nullptr) wgpuTextureRelease(it->texture);
     }

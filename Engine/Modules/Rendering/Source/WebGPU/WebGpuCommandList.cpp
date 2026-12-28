@@ -67,7 +67,8 @@ void WebGpuCommandList::Begin()
     EnsureEncoder();
     m_IsRecording = true;
     m_CurrentPipeline = PipelineHandle{};
-    m_AppliedRenderPipeline = PipelineHandle{};
+    ResetRenderAppliedState();
+    ResetComputeAppliedState();
     m_IndexBuffer = BufferHandle{};
     m_VertexBuffers.fill(BufferHandle{});
     m_BindGroups.fill(nullptr);
@@ -144,6 +145,10 @@ bool WebGpuCommandList::BeginPassTimestampWrites(WGPUPassTimestampWrites& outWri
     auto* pool = static_cast<WebGpuQueryPool*>(m_Device.GetQueryPool());
     if (pool == nullptr || pool->QuerySet() == nullptr)
         return false;
+    // Skip pass-boundary timestamp writes unless the frame is actively profiling.
+    // Unconditional writes force a second queue submit + readback mapAsync every frame.
+    if (m_PendingBeginQuery == kNoTimestampQuery && !pool->HasWritesThisFrame())
+        return false;
     // The browser shim forwards the C-API "undefined" index verbatim and the
     // browser rejects it, so a pass always writes both ends: a scope begin
     // that is pending rides the beginning, otherwise the pass gets its own.
@@ -187,6 +192,29 @@ void WebGpuCommandList::ClosePasses()
     CloseComputePass();
 }
 
+void WebGpuCommandList::ResetRenderAppliedState()
+{
+    m_AppliedRenderPipeline = PipelineHandle{};
+    m_AppliedRenderPipelinePtr = nullptr;
+    m_AppliedIndexBufferHandle = BufferHandle{};
+    m_AppliedIndexBuffer = nullptr;
+    m_AppliedIndexType = IndexType::Uint16;
+    m_AppliedVertexBufferHandles.fill(BufferHandle{});
+    m_AppliedVertexBuffers.fill(nullptr);
+    m_AppliedRenderBindGroups.fill(nullptr);
+    m_AppliedViewportValid = false;
+    m_AppliedPushConstantSize = 0;
+    m_AppliedPushConstantValid = false;
+}
+
+void WebGpuCommandList::ResetComputeAppliedState()
+{
+    m_AppliedComputePipeline = nullptr;
+    m_AppliedComputeBindGroups.fill(nullptr);
+    m_AppliedPushConstantSize = 0;
+    m_AppliedPushConstantValid = false;
+}
+
 void WebGpuCommandList::CloseComputePass()
 {
     if (m_ComputePass != nullptr)
@@ -199,6 +227,7 @@ void WebGpuCommandList::CloseComputePass()
         wgpuComputePassEncoderEnd(m_ComputePass);
         wgpuComputePassEncoderRelease(m_ComputePass);
         m_ComputePass = nullptr;
+        ResetComputeAppliedState();
     }
 }
 
@@ -223,26 +252,33 @@ WGPUComputePassEncoder WebGpuCommandList::EnsureComputePass()
     if (BeginPassTimestampWrites(timestampWrites))
         desc.timestampWrites = &timestampWrites;
     m_ComputePass = wgpuCommandEncoderBeginComputePass(m_Encoder, &desc);
+    ResetComputeAppliedState();
+    return m_ComputePass;
+}
 
-    // Pass encoders start stateless: reapply what the caller bound earlier.
-    if (m_ComputePass != nullptr)
+void WebGpuCommandList::ApplyComputeState()
+{
+    if (m_ComputePass == nullptr)
     {
-        if (WebGpuPipeline* pipeline = m_Device.GetPipeline(m_CurrentPipeline))
+        return;
+    }
+    if (WebGpuPipeline* pipeline = m_Device.GetPipeline(m_CurrentPipeline);
+        pipeline != nullptr && pipeline->computePipeline != nullptr &&
+        m_AppliedComputePipeline != pipeline->computePipeline)
+    {
+        wgpuComputePassEncoderSetPipeline(m_ComputePass, pipeline->computePipeline);
+        m_AppliedComputePipeline = pipeline->computePipeline;
+        m_AppliedComputeBindGroups.fill(nullptr);
+        m_AppliedPushConstantValid = false;
+    }
+    for (uint32_t set = 0; set < kMaxBindGroups; ++set)
+    {
+        if (m_BindGroups[set] != nullptr && m_AppliedComputeBindGroups[set] != m_BindGroups[set])
         {
-            if (pipeline->computePipeline != nullptr)
-            {
-                wgpuComputePassEncoderSetPipeline(m_ComputePass, pipeline->computePipeline);
-            }
-        }
-        for (uint32_t set = 0; set < kMaxBindGroups; ++set)
-        {
-            if (m_BindGroups[set] != nullptr)
-            {
-                wgpuComputePassEncoderSetBindGroup(m_ComputePass, set, m_BindGroups[set], 0, nullptr);
-            }
+            wgpuComputePassEncoderSetBindGroup(m_ComputePass, set, m_BindGroups[set], 0, nullptr);
+            m_AppliedComputeBindGroups[set] = m_BindGroups[set];
         }
     }
-    return m_ComputePass;
 }
 
 void WebGpuCommandList::ReleaseTransientViews()
@@ -270,19 +306,6 @@ void WebGpuCommandList::ReleaseTransientBuffers()
 void WebGpuCommandList::SetPipeline(PipelineHandle pipeline)
 {
     m_CurrentPipeline = pipeline;
-    WebGpuPipeline* entry = m_Device.GetPipeline(pipeline);
-    if (entry == nullptr)
-    {
-        return;
-    }
-    if (entry->type == PipelineType::Compute && m_ComputePass != nullptr && entry->computePipeline != nullptr)
-    {
-        wgpuComputePassEncoderSetPipeline(m_ComputePass, entry->computePipeline);
-    }
-    else if (entry->type == PipelineType::Graphics && m_RenderPass != nullptr)
-    {
-        ApplyRenderState();
-    }
 }
 
 // `slot` is the engine's vertex binding (VertexLayoutBuilder.h). The WebGPU
@@ -301,14 +324,6 @@ void WebGpuCommandList::SetIndexBuffer(BufferHandle buffer, IndexType indexType)
 {
     m_IndexBuffer = buffer;
     m_IndexType = indexType;
-    if (m_RenderPass != nullptr)
-    {
-        if (WebGpuBuffer* entry = m_Device.GetBuffer(buffer))
-        {
-            wgpuRenderPassEncoderSetIndexBuffer(m_RenderPass, entry->buffer, WebGpu::ToWgpuIndexFormat(indexType), 0,
-                                                entry->size);
-        }
-    }
 }
 
 void WebGpuCommandList::ApplyRenderState()
@@ -318,7 +333,9 @@ void WebGpuCommandList::ApplyRenderState()
         return;
     }
 
-    WebGpuPipeline* pipeline = m_Device.GetPipeline(m_CurrentPipeline);
+    WebGpuPipeline* pipeline = (m_AppliedRenderPipeline == m_CurrentPipeline && m_AppliedRenderPipelinePtr != nullptr)
+                                   ? m_AppliedRenderPipelinePtr
+                                   : m_Device.GetPipeline(m_CurrentPipeline);
     if (pipeline != nullptr && pipeline->renderPipeline != nullptr && m_AppliedRenderPipeline != m_CurrentPipeline)
     {
         // A read-only-depth pass forces depth writes off for every pipeline it
@@ -330,6 +347,11 @@ void WebGpuCommandList::ApplyRenderState()
                 : pipeline->renderPipeline;
         wgpuRenderPassEncoderSetPipeline(m_RenderPass, bound);
         m_AppliedRenderPipeline = m_CurrentPipeline;
+        m_AppliedRenderPipelinePtr = pipeline;
+        m_AppliedVertexBufferHandles.fill(BufferHandle{});
+        m_AppliedVertexBuffers.fill(nullptr);
+        m_AppliedRenderBindGroups.fill(nullptr);
+        m_AppliedPushConstantValid = false;
     }
 
     if (pipeline != nullptr)
@@ -341,28 +363,50 @@ void WebGpuCommandList::ApplyRenderState()
             {
                 continue;
             }
-            if (WebGpuBuffer* entry = m_Device.GetBuffer(m_VertexBuffers[binding]))
+            const BufferHandle vbHandle = m_VertexBuffers[binding];
+            if (m_AppliedVertexBufferHandles[slot] == vbHandle && m_AppliedVertexBuffers[slot] != nullptr)
+                continue;
+            if (WebGpuBuffer* entry = m_Device.GetBuffer(vbHandle);
+                entry != nullptr && m_AppliedVertexBuffers[slot] != entry->buffer)
             {
                 wgpuRenderPassEncoderSetVertexBuffer(m_RenderPass, slot, entry->buffer, 0, entry->size);
+                m_AppliedVertexBuffers[slot] = entry->buffer;
+                m_AppliedVertexBufferHandles[slot] = vbHandle;
             }
         }
     }
-    if (WebGpuBuffer* entry = m_Device.GetBuffer(m_IndexBuffer))
+    if (m_AppliedIndexBufferHandle != m_IndexBuffer || m_AppliedIndexType != m_IndexType ||
+        m_AppliedIndexBuffer == nullptr)
     {
-        wgpuRenderPassEncoderSetIndexBuffer(m_RenderPass, entry->buffer, WebGpu::ToWgpuIndexFormat(m_IndexType), 0,
-                                            entry->size);
+        if (WebGpuBuffer* entry = m_Device.GetBuffer(m_IndexBuffer);
+            entry != nullptr && (m_AppliedIndexBuffer != entry->buffer || m_AppliedIndexType != m_IndexType))
+        {
+            wgpuRenderPassEncoderSetIndexBuffer(m_RenderPass, entry->buffer, WebGpu::ToWgpuIndexFormat(m_IndexType), 0,
+                                                entry->size);
+            m_AppliedIndexBuffer = entry->buffer;
+            m_AppliedIndexBufferHandle = m_IndexBuffer;
+            m_AppliedIndexType = m_IndexType;
+        }
     }
     for (uint32_t set = 0; set < kMaxBindGroups; ++set)
     {
-        if (m_BindGroups[set] != nullptr)
+        if (m_BindGroups[set] != nullptr && m_AppliedRenderBindGroups[set] != m_BindGroups[set])
         {
             wgpuRenderPassEncoderSetBindGroup(m_RenderPass, set, m_BindGroups[set], 0, nullptr);
+            m_AppliedRenderBindGroups[set] = m_BindGroups[set];
         }
     }
-    if (m_HasViewport)
+    if (m_HasViewport &&
+        (!m_AppliedViewportValid || m_AppliedViewportX != m_ViewportX || m_AppliedViewportY != m_ViewportY ||
+         m_AppliedViewportWidth != m_ViewportWidth || m_AppliedViewportHeight != m_ViewportHeight))
     {
         wgpuRenderPassEncoderSetViewport(m_RenderPass, m_ViewportX, m_ViewportY, m_ViewportWidth, m_ViewportHeight,
                                          0.0f, 1.0f);
+        m_AppliedViewportX = m_ViewportX;
+        m_AppliedViewportY = m_ViewportY;
+        m_AppliedViewportWidth = m_ViewportWidth;
+        m_AppliedViewportHeight = m_ViewportHeight;
+        m_AppliedViewportValid = true;
     }
 #if !defined(__EMSCRIPTEN__)
     // Immediates are a wgpu-native extension; SupportsImmediates() is always
@@ -405,10 +449,11 @@ bool WebGpuCommandList::ApplyPushConstantEmulation()
 
     // The pipeline layout padded groups [descriptorSetCount, emulation group)
     // with the shared empty layout; a draw needs a group bound at each index.
+    auto& appliedGroups = m_RenderPass != nullptr ? m_AppliedRenderBindGroups : m_AppliedComputeBindGroups;
     WGPUBindGroup emptyGroup = m_Device.GetOrCreateEmptyBindGroup();
     for (uint32_t set = pipeline->descriptorSetCount; set < WebGpuDevice::kPushConstantEmulationGroup; ++set)
     {
-        if (m_BindGroups[set] != nullptr)
+        if (m_BindGroups[set] != nullptr || appliedGroups[set] == emptyGroup)
         {
             continue;
         }
@@ -420,13 +465,28 @@ bool WebGpuCommandList::ApplyPushConstantEmulation()
         {
             wgpuComputePassEncoderSetBindGroup(m_ComputePass, set, emptyGroup, 0, nullptr);
         }
+        appliedGroups[set] = emptyGroup;
+    }
+
+    if (m_AppliedPushConstantValid && m_AppliedPushConstantSize == pipeline->pushConstantSize &&
+        std::memcmp(m_AppliedPushConstantData.data(), m_PushConstantData.data(), pipeline->pushConstantSize) == 0)
+    {
+        return true;
     }
 
     // Bind the per-frame push-constant ring at a dynamic offset. A new UBO per
     // draw would stay alive until queue-done, which on the browser path can
     // fail to fire and grow wasm linear memory without bound.
-    return m_Device.BindEmulatedPushConstants(m_RenderPass, m_ComputePass, m_PushConstantData.data(),
-                                              pipeline->pushConstantSize, m_EncoderScopeLabel, pipeline->debugName);
+    if (!m_Device.BindEmulatedPushConstants(m_RenderPass, m_ComputePass, m_PushConstantData.data(),
+                                            pipeline->pushConstantSize, m_EncoderScopeLabel, pipeline->debugName))
+    {
+        return false;
+    }
+    appliedGroups[WebGpuDevice::kPushConstantEmulationGroup] = nullptr;
+    std::memcpy(m_AppliedPushConstantData.data(), m_PushConstantData.data(), pipeline->pushConstantSize);
+    m_AppliedPushConstantSize = pipeline->pushConstantSize;
+    m_AppliedPushConstantValid = true;
+    return true;
 }
 
 void WebGpuCommandList::SetConstants(uint32_t slot, size_t size, const void* data)
@@ -500,15 +560,6 @@ void WebGpuCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle desc
         return;
     }
     m_BindGroups[set] = bindGroup;
-
-    if (m_RenderPass != nullptr)
-    {
-        wgpuRenderPassEncoderSetBindGroup(m_RenderPass, set, bindGroup, 0, nullptr);
-    }
-    else if (m_ComputePass != nullptr)
-    {
-        wgpuComputePassEncoderSetBindGroup(m_ComputePass, set, bindGroup, 0, nullptr);
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -663,6 +714,7 @@ void WebGpuCommandList::Dispatch(uint32_t x, uint32_t y, uint32_t z)
     {
         return;
     }
+    ApplyComputeState();
     if (!ApplyPushConstantEmulation())
     {
         return;
@@ -682,6 +734,7 @@ void WebGpuCommandList::DispatchIndirect(BufferHandle argsBuffer, size_t argsOff
     {
         return;
     }
+    ApplyComputeState();
     if (!ApplyPushConstantEmulation())
     {
         return;
@@ -1156,7 +1209,7 @@ void WebGpuCommandList::BeginRenderPass(const RenderPassDesc& desc)
         passDesc.timestampWrites = &timestampWrites;
 
     m_RenderPass = wgpuCommandEncoderBeginRenderPass(m_Encoder, &passDesc);
-    m_AppliedRenderPipeline = PipelineHandle{};
+    ResetRenderAppliedState();
     m_PassDepthReadOnly = hasDepth && desc.depthReadOnly;
     // Graphics bindings are pass-scoped and are dropped at the boundary rather
     // than replayed into the new encoder. A render pipeline is only valid for
@@ -1186,7 +1239,7 @@ void WebGpuCommandList::EndRenderPass()
     wgpuRenderPassEncoderEnd(m_RenderPass);
     wgpuRenderPassEncoderRelease(m_RenderPass);
     m_RenderPass = nullptr;
-    m_AppliedRenderPipeline = PipelineHandle{};
+    ResetRenderAppliedState();
     m_PassDepthReadOnly = false;
     // A cached viewport belongs to the attachment size of the pass that used it.
     // Later passes start with their attachment-sized default, unless set explicitly.
@@ -1218,10 +1271,6 @@ void WebGpuCommandList::SetViewport(float x, float y, float width, float height)
     m_ViewportWidth = width;
     m_ViewportHeight = height;
     m_HasViewport = true;
-    if (m_RenderPass != nullptr)
-    {
-        wgpuRenderPassEncoderSetViewport(m_RenderPass, x, y, width, height, 0.0f, 1.0f);
-    }
 }
 
 void WebGpuCommandList::SetScissor(uint32_t x, uint32_t y, uint32_t width, uint32_t height)

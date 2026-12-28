@@ -25,6 +25,7 @@ public:
     ~MorphTargetSystem() override;
 
     const char* GetName() const override { return "MorphTargetSystem"; }
+    bool HasScheduledWork(ECS::World& world) override;
     void Update(ECS::World& world, float32 deltaTime) override;
 
     // Test seam: the production path resolves models through the engine's

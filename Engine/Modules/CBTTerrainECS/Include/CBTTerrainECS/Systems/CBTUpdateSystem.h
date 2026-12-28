@@ -52,6 +52,7 @@ class CBTUpdateSystem : public ECS::ISystem
     }
 
     const char* GetName() const override { return "CBTUpdateSystem"; }
+    bool HasScheduledWork(ECS::World& world) override;
     void Update(ECS::World& world, float32 deltaTime) override;
 
     // Fills `classify`'s dirty UV rect from CBT's cursor into the first terrain's

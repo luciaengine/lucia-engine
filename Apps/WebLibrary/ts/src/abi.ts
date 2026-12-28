@@ -203,6 +203,16 @@ export interface Abi {
     ge_material_set_texture(material: number, slot: number, texture: number, sampling: Ptr): number;
     /** Makes the entity draw `mesh` with `material`: a MeshRenderer and the mesh's LocalBounds. */
     ge_entity_set_renderer(entity: EntityId, mesh: number, material: number): number;
+    /** Creates a bulk GPUScene instance batch without ECS entities; returns its handle, or 0. */
+    ge_instance_batch_create(mesh: number, material: number, count: number, castShadow: number, receiveShadow: number): number;
+    /** Writes `count` column-major float32 three.js instance matrices (with optional parent matrix) into the batch. */
+    ge_instance_batch_set_transforms(batch: number, matrices: Ptr, count: number, parentMatrix: Ptr): number;
+    /** Writes `count` linear RGB float32 colors into the batch's instance custom0 payload. */
+    ge_instance_batch_set_colors(batch: number, colors: Ptr, count: number): number;
+    /** Updates cast/receive shadow flags on every instance in the batch. */
+    ge_instance_batch_set_shadows(batch: number, castShadow: number, receiveShadow: number): number;
+    /** Releases an instance batch and frees its GPUScene slots. */
+    ge_instance_batch_destroy(batch: number): number;
     /** A skin of `jointCount` joints (1 to 65536) that the page poses; its handle, or 0. */
     ge_skin_create(jointCount: number): number;
     /** Ends a skin handle; entities bound to it keep its last pose until they lose it. */

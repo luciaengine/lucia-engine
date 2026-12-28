@@ -48,6 +48,7 @@ interface Entry {
     /** The parts drawn so far, by a key of the layout or geometry range and the faces. */
     layouts: Map<string, GeometryPart[]>;
     onDispose: () => void;
+    stamp: number;
 }
 
 /** The vertices an upload takes, and its corner spans: index positions, or vertex positions without an index. */
@@ -184,9 +185,9 @@ export class GeometryCache {
      * uploaded or uploaded again as needed; empty when it has nothing to draw. Both faces list the
      * same parts in the same order.
      */
-    parts(geometry: ThreeBufferGeometry, layout: GeometryLayout, primitive: GeometryPrimitive, faces: GeometryFaces): GeometryPart[] {
+    parts(geometry: ThreeBufferGeometry, layout: GeometryLayout, primitive: GeometryPrimitive, faces: GeometryFaces, stamp?: number): GeometryPart[] {
         return this.cached(geometry, `${layout}/${primitive}/${faces}`,
-            () => this.upload(geometry, primitive, faces, drawWindow(geometry, layout)));
+            () => this.upload(geometry, primitive, faces, drawWindow(geometry, layout)), stamp);
     }
 
     /** The engine mesh of BatchedMesh geometry `geometryId` showing `faces`; null when it has no triangles. */
@@ -202,14 +203,21 @@ export class GeometryCache {
             () => this.upload(geometry, GeometryPrimitive.Triangles, faces, window))[0] ?? null;
     }
 
-    private cached(geometry: ThreeBufferGeometry, slot: string, upload: () => GeometryPart[]): GeometryPart[] {
-        const signature = signatureOf(geometry);
+    private cached(geometry: ThreeBufferGeometry, slot: string, upload: () => GeometryPart[], stamp?: number): GeometryPart[] {
         const existing = this.m_Entries.get(geometry);
+        if (stamp !== undefined && existing && existing.stamp === stamp) {
+            const memoized = existing.layouts.get(slot);
+            if (memoized) return memoized;
+        }
+        const signature = signatureOf(geometry);
         const attributes = uploadAttributes(geometry);
         const unchanged = existing && existing.signature === signature &&
             attributes.every((attribute, index) => attribute === existing.attributes[index]);
         const known = unchanged ? existing.layouts.get(slot) : undefined;
-        if (known) return known;
+        if (known) {
+            if (stamp !== undefined) existing!.stamp = stamp;
+            return known;
+        }
         if (existing && !unchanged) {
             existing.attributes = attributes;
             this.releaseMeshes(existing);
@@ -218,10 +226,11 @@ export class GeometryCache {
         const parts = upload();
         if (existing) {
             existing.layouts.set(slot, parts);
+            existing.stamp = stamp ?? -1;
         } else {
             const onDispose = () => this.release(geometry);
             geometry.addEventListener('dispose', onDispose);
-            this.m_Entries.set(geometry, { signature, attributes, layouts: new Map([[slot, parts]]), onDispose });
+            this.m_Entries.set(geometry, { signature, attributes, layouts: new Map([[slot, parts]]), onDispose, stamp: stamp ?? -1 });
         }
         return parts;
     }

@@ -59,6 +59,16 @@ void DropPageRenderResources()
     g_Textures.Clear();
 }
 
+GUID PageMeshGuid(uint32_t mesh, std::string_view call)
+{
+    return g_Resources.MeshGuid(mesh, call);
+}
+
+GUID PageMaterialGuid(uint32_t material, std::string_view call)
+{
+    return g_Resources.MaterialGuid(material, call);
+}
+
 Engine::Renderer::RenderTargetTextureHandle PageRenderTarget(uint32_t texture, std::string_view call)
 {
     return g_Textures.RenderTarget(texture, call);

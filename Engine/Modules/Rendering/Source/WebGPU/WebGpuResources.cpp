@@ -361,6 +361,7 @@ void WebGpuDevice::FlushMappedShadows()
         }
         totalBytes += FlushBufferShadow(*buffer);
     }
+    FlushPushConstants();
     ReportShadowFlushVolume(totalBytes);
 }
 
@@ -523,7 +524,10 @@ void WebGpuDevice::UpdateBuffer(BufferHandle handle, size_t offset, size_t size,
     // Keep the CPU shadow coherent for every buffer whose MapBuffer hands the
     // shadow out (everything but Readback) — materialized here on first
     // write, not only in MapBuffer, or a map-after-update reads zeros.
-    if (buffer->memoryUsage != BufferMemoryUsage::Readback)
+    // Skip mirroring DeviceLocal buffers that were never mapped for CPU access;
+    // wgpuQueueWriteBuffer updates the GPU buffer directly without a redundant memcpy.
+    if (buffer->memoryUsage != BufferMemoryUsage::Readback &&
+        (buffer->memoryUsage != BufferMemoryUsage::DeviceLocal || !buffer->shadow.empty()))
     {
         if (buffer->shadow.size() != buffer->size)
         {

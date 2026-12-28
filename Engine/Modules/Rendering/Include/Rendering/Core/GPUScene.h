@@ -537,6 +537,13 @@ class GPUScene
     // GPUScene mutator may run until it returns: debug builds assert that.
     void UpdateInstances(std::span<const InstanceWrite> writes, RangeRunner runRanges);
 
+    // Direct in-place bulk row update (no staging vector, no full-row memcmp).
+    // Callers mutate transform/bounds/normal/flag fields of existing live rows
+    // (never changing materialIndex, meshIndex, or mirrored-winding membership)
+    // and then commit the touched slot indices.
+    std::span<GPUInstance> BeginDirectInstanceWrite() { return m_Instances; }
+    void CommitDirectInstanceWrites(std::span<const uint32_t> slots);
+
     // Tombstones and frees a whole span in one pass; the trailing trim runs once at the end.
     // Out-of-range and already-free indices are skipped; a slot twice in the span is removed once.
     // RemoveInstance delegates here with a span of one.
@@ -1010,6 +1017,7 @@ class GPUScene
 
     // Frame state -- per-slot dirty flags so each frame-in-flight slot gets its own upload
     bool m_InstancesDirtySlots[kMaxFramesInFlight]{};
+    bool m_ImpostorOwnersDirtySlots[kMaxFramesInFlight]{};
     bool m_MeshesDirtySlots[kMaxFramesInFlight]{};
 
     // Latched mesh-table diagnostic: set on the first flush that finds more CPU

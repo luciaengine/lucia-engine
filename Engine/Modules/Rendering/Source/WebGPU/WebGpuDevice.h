@@ -392,6 +392,9 @@ class WebGpuDevice : public IDevice
     bool BindEmulatedPushConstants(WGPURenderPassEncoder renderPass, WGPUComputePassEncoder computePass,
                                    const void* data, uint32_t size, const std::string& passLabel,
                                    const std::string& pipelineName);
+    // Uploads the current frame slice's written push-constant bytes in one queue write
+    // right before command submission.
+    void FlushPushConstants();
     // Logs the frame's ring refusals: once when a run of refusing frames
     // starts, and again whenever a frame refuses more than any before it in
     // that run, so a steady overflow does not flood the console.
@@ -488,6 +491,8 @@ class WebGpuDevice : public IDevice
     uint32_t m_PushConstantSlotBytes = 256;
     uint64_t m_PushConstantSliceBytes = 0;
     uint64_t m_PushConstantOffset = 0;
+    uint64_t m_PushConstantFlushedOffset = 0;
+    std::vector<uint8_t> m_PushConstantShadow;
     // Refusals in the frame being recorded, the first refused draw's pass and
     // pipeline, and the largest count reported in the current refusing run.
     uint32_t m_PushConstantRefusals = 0;

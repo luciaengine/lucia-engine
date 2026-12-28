@@ -40,6 +40,10 @@ using ::GameEngine::Rendering::ViewId;
 
 namespace GameEngine::Engine::Renderer::Pipeline
 {
+namespace Nodes
+{
+class DepthResolveNode;
+}
 enum class PipelineIssueSeverity : uint8_t
 {
     Info = 0,
@@ -218,6 +222,7 @@ class RenderPipelineInstance
         double LateMs = 0.0;        // the late declares after the node loop
     };
     const DeclareTimes& GetLastDeclareTimes() const { return m_LastDeclareTimes; }
+    void SetCollectDeclareTimes(bool enabled) { m_CollectDeclareTimes = enabled; }
     // Resolve a pipeline output (e.g. "FinalColor") against the CURRENT
     // frame's blackboard. Invalid when the producing node didn't declare.
     Rendering::RenderGraph::RGTexture GetOutputRG(Rendering::ViewId viewId,
@@ -242,8 +247,12 @@ class RenderPipelineInstance
     using BeforePostProcessFn = std::function<void(ViewDeclare&)>;
     void SetBeforePostProcessCallback(const void* owner, BeforePostProcessFn fn)
     {
-        if (owner && fn)
+        if (!owner)
+            return;
+        if (fn)
             m_BeforePostProcessCallbacks[owner] = std::move(fn);
+        else
+            m_BeforePostProcessCallbacks.erase(owner);
     }
     bool HasBeforePostProcessCallbacks() const { return !m_BeforePostProcessCallbacks.empty(); }
     Engine::Renderer::RenderServices& GetRenderServices() const { return m_Rs; }
@@ -424,6 +433,7 @@ class RenderPipelineInstance
 
     RenderPipelineBlueprint m_Blueprint{};
     DeclareTimes m_LastDeclareTimes{};
+    bool m_CollectDeclareTimes = true;
     // Descriptions belong to this blueprint generation, keyed by its resource names.
     // SetBlueprint rebuilds them, including cached refusals of invalid descriptions.
     FastHashMap<std::string, std::unique_ptr<ResourceDescription>, StringHash, std::equal_to<>> m_ResourceDescriptions;
@@ -444,6 +454,18 @@ class RenderPipelineInstance
 
     // Node instances keyed by node id
     FlatMap<std::string, std::unique_ptr<IRenderPipelineNode>> m_Nodes;
+    // Blueprint-index-aligned non-owning pointers into m_Nodes (rebuilt with m_Nodes).
+    std::vector<IRenderPipelineNode*> m_NodePtrs;
+    // Blueprint-invariant scan flags computed once in EnsureNodeInstances().
+    RenderScaleSplitNodes m_SplitNodes{};
+    bool m_HasPixelPerfectCrossing = false;
+    uint32_t m_PixelationNodeIndex = UINT32_MAX;
+    bool m_HasTransmissivePass = false;
+    bool m_HasSortedTransparentPass = false;
+    uint32_t m_LastColourPassNode = UINT32_MAX;
+    Nodes::DepthResolveNode* m_SceneDepthResolve = nullptr;
+    // Incremented whenever a node mutates m_FrameResources.Textures so Declare() refreshes cached view handles.
+    uint64_t m_TextureTableGen = 0;
 
     // Outputs cached as name -> resourceRef string
     FlatMap<std::string, std::string> m_Outputs;
@@ -502,6 +524,9 @@ class RenderPipelineInstance
     // Per entry of the current Declare's targets: the signature of the target formats and of the passes
     // that each node declares for the view. Written in Declare, read by RequestPipelinesOfNewPassSets.
     std::vector<uint64_t> m_DeclaredPassSets;
+    // Reusable per-stage view state cache so warm Declare() calls allocate no memory.
+    struct StageViewStateCache;
+    std::unique_ptr<StageViewStateCache> m_StageViewStates;
     // Per view that draws its world: the pass-set signatures whose pipelines the nodes asked for.
     // Cleared with the node instances.
     FlatMap<Rendering::ViewId, std::vector<uint64_t>> m_RequestedPassSets;

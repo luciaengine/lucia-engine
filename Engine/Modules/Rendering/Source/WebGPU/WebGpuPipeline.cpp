@@ -483,6 +483,8 @@ void WebGpuDevice::ReleasePushConstantRing()
     }
     m_PushConstantSliceBytes = 0;
     m_PushConstantOffset = 0;
+    m_PushConstantFlushedOffset = 0;
+    m_PushConstantShadow.clear();
 }
 
 bool WebGpuDevice::EnsurePushConstantRing()
@@ -530,8 +532,31 @@ bool WebGpuDevice::EnsurePushConstantRing()
         ReleasePushConstantRing();
         return false;
     }
+    m_PushConstantShadow.assign(static_cast<size_t>(m_PushConstantSliceBytes), 0);
     m_PushConstantOffset = static_cast<uint64_t>(m_FrameIndex) * m_PushConstantSliceBytes;
+    m_PushConstantFlushedOffset = m_PushConstantOffset;
     return true;
+}
+
+void WebGpuDevice::FlushPushConstants()
+{
+    if (m_PushConstantRing == nullptr || m_Queue == nullptr || m_PushConstantSliceBytes == 0 ||
+        m_PushConstantOffset <= m_PushConstantFlushedOffset)
+    {
+        return;
+    }
+    const uint64_t sliceStart = static_cast<uint64_t>(m_FrameIndex) * m_PushConstantSliceBytes;
+    if (m_PushConstantFlushedOffset < sliceStart ||
+        m_PushConstantOffset > sliceStart + m_PushConstantSliceBytes)
+    {
+        m_PushConstantFlushedOffset = m_PushConstantOffset;
+        return;
+    }
+    const uint64_t localOffset = m_PushConstantFlushedOffset - sliceStart;
+    const uint64_t bytes = m_PushConstantOffset - m_PushConstantFlushedOffset;
+    wgpuQueueWriteBuffer(m_Queue, m_PushConstantRing, m_PushConstantFlushedOffset,
+                         m_PushConstantShadow.data() + localOffset, static_cast<size_t>(bytes));
+    m_PushConstantFlushedOffset = m_PushConstantOffset;
 }
 
 bool WebGpuDevice::BindEmulatedPushConstants(WGPURenderPassEncoder renderPass, WGPUComputePassEncoder computePass,
@@ -548,8 +573,8 @@ bool WebGpuDevice::BindEmulatedPushConstants(WGPURenderPassEncoder renderPass, W
                            m_PushConstantSlotBytes);
         return false;
     }
-    const uint64_t sliceEnd =
-        static_cast<uint64_t>(m_FrameIndex) * m_PushConstantSliceBytes + m_PushConstantSliceBytes;
+    const uint64_t sliceStart = static_cast<uint64_t>(m_FrameIndex) * m_PushConstantSliceBytes;
+    const uint64_t sliceEnd = sliceStart + m_PushConstantSliceBytes;
     if (m_PushConstantOffset + m_PushConstantSlotBytes > sliceEnd)
     {
         if (m_PushConstantRefusals++ == 0)
@@ -560,15 +585,17 @@ bool WebGpuDevice::BindEmulatedPushConstants(WGPURenderPassEncoder renderPass, W
         return false;
     }
 
-    uint8_t slot[512];
     const uint32_t writeBytes = m_PushConstantSlotBytes;
-    if (writeBytes > sizeof(slot))
+    if (m_PushConstantShadow.size() < m_PushConstantSliceBytes)
     {
         return false;
     }
-    std::memset(slot, 0, writeBytes);
-    std::memcpy(slot, data, size);
-    wgpuQueueWriteBuffer(m_Queue, m_PushConstantRing, m_PushConstantOffset, slot, writeBytes);
+    uint8_t* dst = m_PushConstantShadow.data() + (m_PushConstantOffset - sliceStart);
+    std::memcpy(dst, data, size);
+    if (size < writeBytes)
+    {
+        std::memset(dst + size, 0, writeBytes - size);
+    }
 
     const uint32_t dynamicOffset = static_cast<uint32_t>(m_PushConstantOffset);
     m_PushConstantOffset += m_PushConstantSlotBytes;

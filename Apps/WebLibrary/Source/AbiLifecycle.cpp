@@ -6,6 +6,7 @@
 #include "AbiAssets.h"
 #include "AbiDeformation.h"
 #include "AbiErrors.h"
+#include "AbiInstancing.h"
 #include "AbiQuery.h"
 #include "AbiRenderResources.h"
 #include "WebLibraryApplication.h"
@@ -325,6 +326,7 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_shutdown()
     if (RefuseUnlessRunning("ge_shutdown"))
         return kFailed;
     DropAssetLoads();
+    DropPageInstances();
     DropPageRenderResources();
     DropPageSkins();
     ReleaseQueries();

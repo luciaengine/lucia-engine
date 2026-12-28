@@ -2294,9 +2294,37 @@ struct RenderPipelineInstance::ResourceDescription
     }
 };
 
+struct RenderPipelineInstance::StageViewStateCache
+{
+    struct Entry
+    {
+        const Rendering::ViewDesc* View = nullptr;
+        size_t TargetIndex = 0;
+        Rendering::RenderGraph::RGTexture ViewColor{};
+        Rendering::RenderGraph::RGTexture ViewDepth{};
+        Rendering::RenderGraph::RGTexture ViewResolve{};
+        Rendering::RenderGraph::RGTexture ViewBloomSampleDelta{};
+        Rendering::RenderGraph::RGTexture ViewDepthResolved{};
+        Rendering::RenderGraph::RGTexture ViewOccluderDepthResolved{};
+        Rendering::RenderGraph::RGTexture ViewOutputColor{};
+        Rendering::RenderGraph::RGTexture ViewOutputDepth{};
+        bool ResolveFromPipeline = false;
+        uint32_t RenderWidth = 0;
+        uint32_t RenderHeight = 0;
+        uint32_t OutputWidth = 0;
+        uint32_t OutputHeight = 0;
+        bool PixelPerfectCrossing = false;
+        uint64_t TableGen = 0;
+        bool CompositeOnly = false;
+        Engine::Renderer::PostProcessSettings PostProcess{};
+    };
+    std::vector<Entry> Entries;
+};
+
 RenderPipelineInstance::RenderPipelineInstance(Engine::Renderer::RenderServices& rs,
                                                const RenderPipelineNodeRegistry& registry)
     : m_Rs(rs), m_Registry(registry),
+      m_StageViewStates(std::make_unique<StageViewStateCache>()),
       m_ViewReleased(rs.Views().RegisterViewReleased([this](Rendering::ViewId viewId) { ReleaseView(viewId); }))
 {
 }
@@ -2376,6 +2404,8 @@ void RenderPipelineInstance::EnsureNodeInstances()
     }
 
     m_Nodes.Clear();
+    m_NodePtrs.clear();
+    m_NodePtrs.reserve(m_Blueprint.passes.size());
     for (const auto& nb : m_Blueprint.passes)
     {
         const auto* typeInfo = m_Registry.Find(nb.type);
@@ -2384,20 +2414,29 @@ void RenderPipelineInstance::EnsureNodeInstances()
             Logger::Log::Error(
                 "RenderPipeline: unknown pass type '{}' for node '{}' (pass will be skipped)",
                 nb.type, nb.id);
+            m_NodePtrs.push_back(nullptr);
             continue;
         }
         auto node = typeInfo->factory();
         if (!node)
+        {
+            m_NodePtrs.push_back(nullptr);
             continue;
+        }
         std::string err;
         if (!node->Initialize(nb.id, nb.passJson, &err))
         {
             Logger::Log::Error("RenderPipeline: node '{}' (type '{}') failed to initialize: {}",
                                nb.id, nb.type, err);
+            m_NodePtrs.push_back(nullptr);
             continue;
         }
+        IRenderPipelineNode* raw = node.get();
         if (!m_Nodes.Contains(nb.id))
             m_Nodes.InsertOrAssign(nb.id, std::move(node));
+        else
+            raw = m_Nodes.Find(nb.id)->get();
+        m_NodePtrs.push_back(raw);
     }
     for (const auto& nb : m_Blueprint.passes)
     {
@@ -2430,6 +2469,46 @@ void RenderPipelineInstance::EnsureNodeInstances()
         ForEachWrite(ResourceFieldsForType(m_Registry, nb.type), nlohmann::json::parse(nb.passJson, nullptr, false),
                      [&heightFogParamsWritten](const std::string& name)
                      { heightFogParamsWritten = heightFogParamsWritten || name == Names::Res::HeightFogParams; });
+    }
+
+    m_SplitNodes = FindRenderScaleSplitNodes();
+    m_HasPixelPerfectCrossing = false;
+    m_HasTransmissivePass = false;
+    m_HasSortedTransparentPass = false;
+    for (const auto& [id, node] : m_Nodes)
+    {
+        if (!node)
+            continue;
+        const char* typeName = node->GetTypeName();
+        if (std::strcmp(typeName, "PixelPerfectUpscale") == 0)
+            m_HasPixelPerfectCrossing = true;
+        else if (std::strcmp(typeName, "TransmissiveRender") == 0)
+            m_HasTransmissivePass = true;
+        else if (std::strcmp(typeName, "SortedTransparent") == 0)
+            m_HasSortedTransparentPass = true;
+    }
+
+    m_PixelationNodeIndex = static_cast<uint32_t>(m_Blueprint.passes.size());
+    m_LastColourPassNode = UINT32_MAX;
+    m_SceneDepthResolve = nullptr;
+    for (uint32_t nodeIdx = 0; nodeIdx < static_cast<uint32_t>(m_Blueprint.passes.size()); ++nodeIdx)
+    {
+        const auto& nb = m_Blueprint.passes[nodeIdx];
+        if (!nb.enabled)
+            continue;
+        if (m_PixelationNodeIndex == static_cast<uint32_t>(m_Blueprint.passes.size()) &&
+            nb.type == "DepthPixelation")
+            m_PixelationNodeIndex = nodeIdx;
+        IRenderPipelineNode* node = nodeIdx < m_NodePtrs.size() ? m_NodePtrs[nodeIdx] : nullptr;
+        if (!nb.perView || !node)
+            continue;
+        const char* type = node->GetTypeName();
+        if (std::strcmp(type, "WorldRender") == 0 || std::strcmp(type, "ScatterB") == 0)
+            m_LastColourPassNode = nodeIdx;
+        else if (!m_SceneDepthResolve && m_LastColourPassNode == UINT32_MAX &&
+                 std::strcmp(type, "DepthResolve") == 0 &&
+                 static_cast<Nodes::DepthResolveNode*>(node)->PublishesSceneDepth())
+            m_SceneDepthResolve = static_cast<Nodes::DepthResolveNode*>(node);
     }
 
     m_PassNames.Clear(); // names rebuilt lazily by DeclarePassName
@@ -2550,7 +2629,8 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
                                      std::span<const Rendering::ViewDesc> views,
                                      float deltaTimeSeconds, const ViewStagesRG& stages)
 {
-    const auto declareBegin = std::chrono::steady_clock::now();
+    const auto declareBegin = m_CollectDeclareTimes ? std::chrono::steady_clock::now()
+                                                    : std::chrono::steady_clock::time_point{};
     m_DeclaredViewDescs.assign(views.begin(), views.end());
     views = m_DeclaredViewDescs;
 
@@ -2579,27 +2659,15 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
         return nullptr;
     };
 
-    const RenderScaleSplitNodes splitNodes = FindRenderScaleSplitNodes();
+    const RenderScaleSplitNodes& splitNodes = m_SplitNodes;
 
     // Same rule for the pixel-perfect crossing: without the node there is
     // nowhere to zoom inside the graph, so its output stays at caller extent.
     // The Game View retains its terminal nearest-upscale fallback in this case.
-    bool hasPixelPerfectCrossing = false;
-    for (const auto& [id, node] : m_Nodes)
-        if (node && std::strcmp(node->GetTypeName(), "PixelPerfectUpscale") == 0)
-        {
-            hasPixelPerfectCrossing = true;
-            break;
-        }
+    const bool hasPixelPerfectCrossing = m_HasPixelPerfectCrossing;
     // Pixelated parent views only compose their band renders. No parent
     // scene raster, depth prepass, or pre-composite post effects are needed.
-    uint32_t pixelationNode = static_cast<uint32_t>(m_Blueprint.passes.size());
-    for (uint32_t i = 0; i < m_Blueprint.passes.size(); ++i)
-        if (m_Blueprint.passes[i].enabled && m_Blueprint.passes[i].type == "DepthPixelation")
-        {
-            pixelationNode = i;
-            break;
-        }
+    const uint32_t pixelationNode = m_PixelationNodeIndex;
     std::unordered_set<Rendering::ViewId> compositeOnlyViews;
     if (pixelationNode < m_Blueprint.passes.size())
         for (const auto& vt : targets)
@@ -2818,48 +2886,18 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
 
     PipelineDeclareContext declareContext{m_Rs, frame, views, deltaTimeSeconds};
 
-    // Whether this pipeline draws transmissive glass in a dedicated pass. If not, the world pass
-    // must NOT peel glass (it would vanish). Cheap scan of the node table (a handful of nodes).
-    bool hasTransmissivePass = false;
-    for (const auto& [id, node] : m_Nodes)
-        if (node && std::strcmp(node->GetTypeName(), "TransmissiveRender") == 0)
-        {
-            hasTransmissivePass = true;
-            break;
-        }
+    // Whether this pipeline draws transmissive glass in a dedicated pass, or drains sorted
+    // transparents in a dedicated node (cached in EnsureNodeInstances).
+    const bool hasTransmissivePass = m_HasTransmissivePass;
+    const bool hasSortedTransparentPass = m_HasSortedTransparentPass;
 
-    // Whether this pipeline drains sorted transparents in a dedicated node. If not, the world pass
-    // must NOT build the sorted set (the opaque peel would drop order-dependent Blend and nothing
-    // would draw it → vanish). Same cheap node-table scan as the transmissive gate above.
-    bool hasSortedTransparentPass = false;
-    for (const auto& [id, node] : m_Nodes)
-        if (node && std::strcmp(node->GetTypeName(), "SortedTransparent") == 0)
-        {
-            hasSortedTransparentPass = true;
-            break;
-        }
-
-    m_LastDeclareTimes.SetupMs = MillisecondsSince(declareBegin);
+    m_LastDeclareTimes.SetupMs = m_CollectDeclareTimes ? MillisecondsSince(declareBegin) : 0.0;
     m_LastDeclareTimes.NodeMs.assign(m_Blueprint.passes.size(), 0.0);
 
     // The last node of the opaque colour pass (the world pass and its phase-B recover), and the DepthResolve
-    // declared before it that publishes View.DepthResolved. That node retakes the copy after the colour pass
-    // when the colour pass wrote depth of its own, so every later node reads the depth the colour shows.
-    uint32_t lastColourPassNode = UINT32_MAX;
-    Nodes::DepthResolveNode* sceneDepthResolve = nullptr;
-    for (uint32_t nodeIdx = 0; nodeIdx < static_cast<uint32_t>(m_Blueprint.passes.size()); ++nodeIdx)
-    {
-        const auto& nb = m_Blueprint.passes[nodeIdx];
-        const auto* node = m_Nodes.Find(nb.id);
-        if (!nb.enabled || !nb.perView || !node || !*node)
-            continue;
-        const char* type = (*node)->GetTypeName();
-        if (std::strcmp(type, "WorldRender") == 0 || std::strcmp(type, "ScatterB") == 0)
-            lastColourPassNode = nodeIdx;
-        else if (!sceneDepthResolve && lastColourPassNode == UINT32_MAX && std::strcmp(type, "DepthResolve") == 0 &&
-                 static_cast<Nodes::DepthResolveNode*>(node->get())->PublishesSceneDepth())
-            sceneDepthResolve = static_cast<Nodes::DepthResolveNode*>(node->get());
-    }
+    // declared before it that publishes View.DepthResolved (cached in EnsureNodeInstances).
+    const uint32_t lastColourPassNode = m_LastColourPassNode;
+    Nodes::DepthResolveNode* sceneDepthResolve = m_SceneDepthResolve;
 
     // Node loop: blueprint array order IS the declaration order IS the
     // ordering (per-cell hazard tracking derives the edges; phase is only the
@@ -2870,62 +2908,106 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
     if (stages.OnFrameDeclared)
         stages.OnFrameDeclared(frame);
     double lateMs = 0.0;
+    using CachedViewDeclareState = StageViewStateCache::Entry;
+    std::vector<CachedViewDeclareState>& stageViewStates = m_StageViewStates->Entries;
     for (size_t stage = 0; stage < stageCount; ++stage)
     {
         const size_t stageBegin = stage == 0 ? 0u : stageEnds[stage - 1];
         const size_t stageEnd = stageEnds.empty() ? targets.size() : stageEnds[stage];
         const std::span<const ViewTargetsRG> stageTargets = targets.subspan(stageBegin, stageEnd - stageBegin);
+        stageViewStates.clear();
+        stageViewStates.reserve(stageTargets.size());
+        for (const auto& vt : stageTargets)
+        {
+            const Rendering::ViewDesc* v = findView(vt.View);
+            if (!v || !v->RenderedByPipeline())
+                continue;
+            CachedViewDeclareState s{};
+            s.View = v;
+            s.TargetIndex = static_cast<size_t>(&vt - targets.data());
+            s.CompositeOnly = compositeOnlyViews.contains(v->id);
+            if (auto vi = m_FrameResources.Views.find(v->id); vi != m_FrameResources.Views.end())
+            {
+                s.ResolveFromPipeline = vi->second.ResolveFromPipeline;
+                s.RenderWidth = vi->second.RenderWidth;
+                s.RenderHeight = vi->second.RenderHeight;
+                s.OutputWidth = vi->second.OutputWidth;
+                s.OutputHeight = vi->second.OutputHeight;
+                s.PixelPerfectCrossing = vi->second.PixelPerfectCrossing;
+            }
+            s.PostProcess = m_Rs.GetEffectivePostProcessSettings(v->id, v->worldId);
+            s.PostProcess.ResolveDerivedForRenderHeight(s.RenderHeight);
+            stageViewStates.push_back(std::move(s));
+        }
+        auto refreshViewTextures = [this](CachedViewDeclareState& s)
+        {
+            const Rendering::ViewId vid = s.View->id;
+            s.ViewColor = TableTexture(vid, Names::View::Color);
+            s.ViewDepth = TableTexture(vid, Names::View::Depth);
+            s.ViewResolve = TableTexture(vid, Names::View::Resolve);
+            s.ViewBloomSampleDelta = TableTexture(vid, Names::View::BloomSampleDelta);
+            s.ViewDepthResolved = TableTexture(vid, Names::View::DepthResolved);
+            s.ViewOccluderDepthResolved = TableTexture(vid, Names::View::OccluderDepthResolved);
+            if (!s.ViewOccluderDepthResolved.IsValid())
+                s.ViewOccluderDepthResolved = s.ViewDepthResolved;
+            s.ViewOutputColor = TableTexture(vid, Names::View::OutputColor);
+            s.ViewOutputDepth = TableTexture(vid, Names::View::OutputDepth);
+            s.TableGen = m_TextureTableGen;
+        };
+        for (CachedViewDeclareState& s : stageViewStates)
+            refreshViewTextures(s);
+
         for (uint32_t nodeIdx = 0; nodeIdx < static_cast<uint32_t>(m_Blueprint.passes.size());
              ++nodeIdx)
         {
             const auto& nb = m_Blueprint.passes[nodeIdx];
             if (!nb.enabled)
                 continue;
-            const auto* node = m_Nodes.Find(nb.id);
-            if (!node || !*node)
+            IRenderPipelineNode* node = nodeIdx < m_NodePtrs.size() ? m_NodePtrs[nodeIdx] : nullptr;
+            if (!node)
                 continue;
 
-            const auto nodeBegin = std::chrono::steady_clock::now();
+            const auto nodeBegin = m_CollectDeclareTimes ? std::chrono::steady_clock::now()
+                                                         : std::chrono::steady_clock::time_point{};
             if (stage == 0)
-                (*node)->Declare(*this, declareContext);
+                node->Declare(*this, declareContext);
 
             if (!nb.perView)
             {
-                m_LastDeclareTimes.NodeMs[nodeIdx] += MillisecondsSince(nodeBegin);
+                if (m_CollectDeclareTimes)
+                    m_LastDeclareTimes.NodeMs[nodeIdx] += MillisecondsSince(nodeBegin);
                 continue;
             }
-            for (const auto& vt : stageTargets)
+            for (CachedViewDeclareState& s : stageViewStates)
             {
-                const Rendering::ViewDesc* v = findView(vt.View);
-                if (!v || !v->RenderedByPipeline() || (v->worldPaused && !(*node)->DeclaresForPausedView()))
+                const Rendering::ViewDesc* v = s.View;
+                if (v->worldPaused && !node->DeclaresForPausedView())
                     continue;
-                if (compositeOnlyViews.contains(v->id) && nodeIdx < pixelationNode)
+                if (s.CompositeOnly && nodeIdx < pixelationNode)
                     continue;
+                if (s.TableGen != m_TextureTableGen)
+                    refreshViewTextures(s);
                 ViewDeclare d(frame, *v, m_Rs, nb.id.c_str());
                 d.m_Instance = this;
                 d.m_NodeIdx = nodeIdx;
                 d.PipelineHasTransmissivePass = hasTransmissivePass;
                 d.PipelineHasSortedTransparentPass = hasSortedTransparentPass;
-                d.ViewColor = TableTexture(v->id, Names::View::Color);
-                d.ViewDepth = TableTexture(v->id, Names::View::Depth);
-                d.ViewResolve = TableTexture(v->id, Names::View::Resolve);
-                d.ViewBloomSampleDelta = TableTexture(v->id, Names::View::BloomSampleDelta);
-                d.ViewDepthResolved = TableTexture(v->id, Names::View::DepthResolved);
-                d.ViewOccluderDepthResolved = TableTexture(v->id, Names::View::OccluderDepthResolved);
-                if (!d.ViewOccluderDepthResolved.IsValid())
-                    d.ViewOccluderDepthResolved = d.ViewDepthResolved;
-                d.ViewOutputColor = TableTexture(v->id, Names::View::OutputColor);
-                d.ViewOutputDepth = TableTexture(v->id, Names::View::OutputDepth);
-                if (auto vi = m_FrameResources.Views.find(v->id); vi != m_FrameResources.Views.end())
-                {
-                    d.ResolveFromPipeline = vi->second.ResolveFromPipeline;
-                    d.RenderWidth = vi->second.RenderWidth;
-                    d.RenderHeight = vi->second.RenderHeight;
-                    d.OutputWidth = vi->second.OutputWidth;
-                    d.OutputHeight = vi->second.OutputHeight;
-                    d.PixelPerfectCrossing = vi->second.PixelPerfectCrossing;
-                }
-                if ((*node)->IsViewColorPostEffect())
+                d.ViewColor = s.ViewColor;
+                d.ViewDepth = s.ViewDepth;
+                d.ViewResolve = s.ViewResolve;
+                d.ViewBloomSampleDelta = s.ViewBloomSampleDelta;
+                d.ViewDepthResolved = s.ViewDepthResolved;
+                d.ViewOccluderDepthResolved = s.ViewOccluderDepthResolved;
+                d.ViewOutputColor = s.ViewOutputColor;
+                d.ViewOutputDepth = s.ViewOutputDepth;
+                d.ResolveFromPipeline = s.ResolveFromPipeline;
+                d.RenderWidth = s.RenderWidth;
+                d.RenderHeight = s.RenderHeight;
+                d.OutputWidth = s.OutputWidth;
+                d.OutputHeight = s.OutputHeight;
+                d.PixelPerfectCrossing = s.PixelPerfectCrossing;
+                d.CachedPostProcess = &s.PostProcess;
+                if (node->IsViewColorPostEffect())
                 {
                     for (const auto& [owner, callback] : m_BeforePostProcessCallbacks)
                     {
@@ -2935,22 +3017,25 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
                     }
                 }
                 const size_t passesBefore = frame.Graph().PassCount();
-                (*node)->DeclareForView(d);
+                node->DeclareForView(d);
                 if (nodeIdx == lastColourPassNode && sceneDepthResolve)
                     sceneDepthResolve->RetakeAfterColourPass(d);
                 const size_t passesAdded = frame.Graph().PassCount() - passesBefore;
                 if (passesAdded != 0 && !v->worldPaused)
                 {
-                    uint64_t& passSet = m_DeclaredPassSets[static_cast<size_t>(&vt - targets.data())];
+                    uint64_t& passSet = m_DeclaredPassSets[s.TargetIndex];
                     passSet = Hashing::Fnv1a64Value(Hashing::Fnv1a64Value(passSet, nodeIdx), static_cast<uint64_t>(passesAdded));
                 }
             }
-            m_LastDeclareTimes.NodeMs[nodeIdx] += MillisecondsSince(nodeBegin);
+            if (m_CollectDeclareTimes)
+                m_LastDeclareTimes.NodeMs[nodeIdx] += MillisecondsSince(nodeBegin);
         }
+        stageViewStates.clear();
 
         // Late declares run once the stage's views have their final outputs. Index-based: a deferred
         // declare can defer again, so the vector grows during the drain.
-        const auto lateBegin = std::chrono::steady_clock::now();
+        const auto lateBegin = m_CollectDeclareTimes ? std::chrono::steady_clock::now()
+                                                     : std::chrono::steady_clock::time_point{};
         for (size_t i = 0; i < m_DeferredDeclares.size(); ++i)
             m_DeferredDeclares[i](frame, *this);
         // A hidden view has declared its whole world chain; only now its outputs name the cleared target.
@@ -2961,7 +3046,8 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
                 DeclareHiddenView(frame, *view);
         }
         m_DeferredDeclares.clear();
-        lateMs += MillisecondsSince(lateBegin);
+        if (m_CollectDeclareTimes)
+            lateMs += MillisecondsSince(lateBegin);
         if (stages.OnStageDeclared)
             stages.OnStageDeclared(frame, static_cast<uint32_t>(stage));
     }
@@ -3028,6 +3114,7 @@ void RenderPipelineInstance::DeclareBloomSampleDelta(Rendering::RenderGraph::RGF
     if (!delta.IsValid())
         return;
     m_FrameResources.Textures[{viewId, Names::View::BloomSampleDelta}] = delta;
+    ++m_TextureTableGen;
     m_FrameResources.PreExposedTextures[delta.Id] = viewId;
 }
 
@@ -3085,7 +3172,10 @@ Rendering::RenderGraph::RGTexture RenderPipelineInstance::MaterializeTexture(
     if (t.IsValid())
     {
         if (resource->VersionProducer.empty())
+        {
             m_FrameResources.Textures[{scopeView, name}] = t;
+            ++m_TextureTableGen;
+        }
         if (resource->PreExposed && perView)
             m_FrameResources.PreExposedTextures[t.Id] = viewId;
     }
@@ -3475,16 +3565,15 @@ void RenderPipelineInstance::RequestPipelinesAhead(const Rendering::RenderGraph:
                                                    const Rendering::ViewDesc& view, const ViewTargetsRG& vt)
 {
     // The live frame renders at the split extent when the split's target imports succeed.
-    const ViewRasterExtent extent = FindViewRasterExtent(frame, view, vt, FindRenderScaleSplitNodes());
+    const ViewRasterExtent extent = FindViewRasterExtent(frame, view, vt, m_SplitNodes);
     const ViewPipelinesAhead ahead(m_Rs, view, extent.SplitWidth, extent.SplitHeight, extent.Width, extent.Height,
                                    frame, vt, *this);
-    for (const auto& nb : m_Blueprint.passes)
+    for (uint32_t nodeIdx = 0; nodeIdx < static_cast<uint32_t>(m_Blueprint.passes.size()); ++nodeIdx)
     {
-        if (!nb.enabled)
+        if (!m_Blueprint.passes[nodeIdx].enabled)
             continue;
-        const auto* node = m_Nodes.Find(nb.id);
-        if (node && *node)
-            (*node)->RequestPipelinesAhead(ahead);
+        if (IRenderPipelineNode* node = nodeIdx < m_NodePtrs.size() ? m_NodePtrs[nodeIdx] : nullptr)
+            node->RequestPipelinesAhead(ahead);
     }
 }
 
@@ -3521,14 +3610,14 @@ RenderPipelineInstance::RenderScaleSplitNodes RenderPipelineInstance::FindRender
 {
     RenderScaleSplitNodes nodes{};
     // m_Nodes also holds disabled passes; only a pass that Declare runs counts.
-    for (const auto& pass : m_Blueprint.passes)
+    for (uint32_t nodeIdx = 0; nodeIdx < static_cast<uint32_t>(m_Blueprint.passes.size()); ++nodeIdx)
     {
-        if (!pass.enabled)
+        if (!m_Blueprint.passes[nodeIdx].enabled)
             continue;
-        const auto* node = m_Nodes.Find(pass.id);
-        if (!node || !*node)
+        IRenderPipelineNode* node = nodeIdx < m_NodePtrs.size() ? m_NodePtrs[nodeIdx] : nullptr;
+        if (!node)
             continue;
-        const char* typeName = (*node)->GetTypeName();
+        const char* typeName = node->GetTypeName();
         nodes.HasRenderScaleUpscale = nodes.HasRenderScaleUpscale || std::strcmp(typeName, "RenderScaleUpscale") == 0;
         nodes.HasDepthResolve = nodes.HasDepthResolve || std::strcmp(typeName, "DepthResolve") == 0;
         nodes.HasPixelPerfectUpscale = nodes.HasPixelPerfectUpscale || std::strcmp(typeName, "PixelPerfectUpscale") == 0;
@@ -3840,6 +3929,7 @@ void ViewDeclare::PublishTexture(std::string_view name, Rendering::RenderGraph::
             resource && !resource->VersionProducer.empty() && resource->VersionProducer != (NodeId ? NodeId : ""))
             return;
     m_Instance->m_FrameResources.Textures[{View.id, name}] = t;
+    ++m_Instance->m_TextureTableGen;
 }
 
 void ViewDeclare::MarkPreExposed(Rendering::RenderGraph::RGTexture t)

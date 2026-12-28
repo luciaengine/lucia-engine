@@ -262,7 +262,7 @@ GPUScene::GPUScene(IDevice* device)
       m_FrameIndex(0),
       m_FrameSlot(0),
       m_FramesInFlight(device ? device->GetFramesInFlight() : 1u),
-      m_ScatterHotEnabled(ScatterHotEnabledFromEnv()),
+      m_ScatterHotEnabled(ScatterHotEnabledFromEnv() && device != nullptr && device->GetAPI() != GraphicsAPI::WebGPU),
       m_CullingPipeline(INVALID_PIPELINE_HANDLE),
       m_CullingSetDesc{MakeCullingDescriptorSetLayout(), "GPUScene_Culling_DS0", true}
 {
@@ -340,7 +340,9 @@ BufferHandle CreateSlotBuffer(IDevice& device, size_t minimumBytes, size_t rowBy
     BufferDesc d{};
     d.size = std::max(minimumBytes, static_cast<size_t>(rowCapacity) * rowBytes);
     d.usage = usage;
-    d.memoryUsage = BufferMemoryUsage::Upload;
+    d.memoryUsage = device.GetAPI() == GraphicsAPI::WebGPU
+                        ? BufferMemoryUsage::DeviceLocal
+                        : BufferMemoryUsage::Upload;
     // FrameSlotted: one element of a ring as deep as the device paces, so the CPU writes it
     // only behind BeginFrame, where UpdateGPUBuffers runs.
     d.flags = BufferCreateFlags::FrameSlotted;
@@ -622,6 +624,8 @@ uint32_t GPUScene::AddInstance(const GPUInstance& instance)
         m_ImpostorOwners[index] = kNoImpostorOwner;
     else
         m_ImpostorOwners.push_back(kNoImpostorOwner);
+    for (uint32_t s = 0; s < m_FramesInFlight; ++s)
+        m_ImpostorOwnersDirtySlots[s] = true;
 
     // Continuity stamp: sized to the high-water mark, never trimmed, so a
     // recycled slot AND a re-appended trimmed index both continue the prior
@@ -888,6 +892,44 @@ void GPUScene::UpdateInstances(std::span<const InstanceWrite> writes, RangeRunne
     for (uint32_t s = 0; s < m_FramesInFlight; ++s) m_InstancesDirtySlots[s] = true;
 }
 
+void GPUScene::CommitDirectInstanceWrites(std::span<const uint32_t> slots)
+{
+    if (slots.empty())
+        return;
+    const size_t rowCount = m_Instances.size();
+    const bool markAll = slots.size() * 4u >= rowCount;
+    if (m_ScatterHotEnabled)
+    {
+        const size_t hotCount = m_ScatterHot.size();
+        for (const uint32_t slot : slots)
+        {
+            if (slot < hotCount)
+                m_ScatterHot[slot] = MakeScatterHot(m_Instances[slot]);
+        }
+    }
+    if (markAll)
+    {
+        for (uint32_t s = 0; s < m_FramesInFlight; ++s)
+        {
+            m_InstanceDirtyAllSlots[s] = true;
+            m_InstancesDirtySlots[s] = true;
+        }
+    }
+    else
+    {
+        for (const uint32_t slot : slots)
+        {
+            if (slot >= rowCount)
+                continue;
+            MarkInstanceDirtyAllSlots(slot);
+        }
+        for (uint32_t s = 0; s < m_FramesInFlight; ++s)
+            m_InstancesDirtySlots[s] = true;
+    }
+    m_InstancesDirty = true;
+    m_InstancesAABBDirty = true;
+}
+
 void GPUScene::CopyInstanceRows(std::span<const InstanceWrite> writes, size_t begin, size_t end)
 {
     // Touches only the rows of writes [begin, end) (indices are unique across
@@ -1035,6 +1077,8 @@ void GPUScene::RemoveInstances(std::span<const uint32_t> instanceIndices)
             m_ScatterHot[index] = MakeScatterHot(m_Instances[index]);
         if (index < m_ImpostorOwners.size())
             m_ImpostorOwners[index] = kNoImpostorOwner;
+        for (uint32_t s = 0; s < m_FramesInFlight; ++s)
+            m_ImpostorOwnersDirtySlots[s] = true;
         MarkInstanceDirtyAllSlots(index);
         m_FreeInstanceSlots.Set(index);
         m_ReleaseLog.push_back(index);
@@ -1267,7 +1311,10 @@ void GPUScene::SetInstanceImpostorOwner(uint32_t instanceIndex, uint32_t ownerIn
     m_InstancesDirty = true;
     MarkInstanceDirtyAllSlots(instanceIndex);
     for (uint32_t s = 0; s < m_FramesInFlight; ++s)
+    {
         m_InstancesDirtySlots[s] = true;
+        m_ImpostorOwnersDirtySlots[s] = true;
+    }
 }
 
 void GPUScene::RemoveMesh(uint32_t meshIndex)
@@ -1502,7 +1549,9 @@ void GPUScene::CreateBuffers()
         const size_t maxMeshBytes = static_cast<size_t>(m_MaxMeshes) * sizeof(GPUMesh);
         d.size = std::max(kMinMeshBufferSize, maxMeshBytes);
         d.usage = static_cast<uint32_t>(BufferUsage::Vertex | BufferUsage::Index | BufferUsage::Storage | BufferUsage::TransferDst);
-        d.memoryUsage = BufferMemoryUsage::Upload;
+        d.memoryUsage = m_Device->GetAPI() == GraphicsAPI::WebGPU
+                        ? BufferMemoryUsage::DeviceLocal
+                        : BufferMemoryUsage::Upload;
         d.flags = BufferCreateFlags::None;
         d.debugName = "GPUScene_MeshBuffer";
         m_MeshBuffer = m_Device->CreateBuffer(d);
@@ -1528,7 +1577,9 @@ void GPUScene::CreateBuffers()
             const size_t maxMeshBytes = static_cast<size_t>(m_MaxMeshes) * sizeof(GPUMesh);
             d.size = std::max(kMinMeshBufferSize, maxMeshBytes);
             d.usage = static_cast<uint32_t>(BufferUsage::Vertex | BufferUsage::Index | BufferUsage::Storage | BufferUsage::TransferDst);
-            d.memoryUsage = BufferMemoryUsage::Upload;
+            d.memoryUsage = m_Device->GetAPI() == GraphicsAPI::WebGPU
+                        ? BufferMemoryUsage::DeviceLocal
+                        : BufferMemoryUsage::Upload;
             d.flags = BufferCreateFlags::FrameSlotted;
             d.debugName = "GPUScene_MeshBuffer_PerFrame";
             m_Frames[i].meshBuffer = m_Device->CreateBuffer(d);
@@ -1598,6 +1649,7 @@ void GPUScene::GrowInstanceBuffers(uint32_t rowCount)
     frame.instanceCapacity = std::min(std::bit_ceil(rowCount), m_MaxInstances);
     CreateInstanceBuffers(m_FrameSlot);
     m_InstanceDirtyAllSlots[m_FrameSlot] = true;
+    m_ImpostorOwnersDirtySlots[m_FrameSlot] = true;
     ++m_ContentEpoch;
     const bool farSpheres = !m_FarSpheres.empty();
     if (!frame.instanceBuffer.IsValid() || (m_ScatterHotEnabled && !frame.scatterHotBuffer.IsValid()) ||
@@ -1660,10 +1712,13 @@ void GPUScene::UpdateGPUBuffers()
                     {hotOffset, hotBytes, m_ScatterHot.data() + firstInstance});
                 uploadedBytes += hotBytes;
             }
-            const size_t ownerOffset = static_cast<size_t>(firstInstance) * sizeof(uint32_t);
-            const size_t ownerBytes = static_cast<size_t>(instanceCount) * sizeof(uint32_t);
-            m_ImpostorOwnerUploadRanges.push_back({ownerOffset, ownerBytes, m_ImpostorOwners.data() + firstInstance});
-            uploadedBytes += ownerBytes;
+            if (m_ImpostorOwnersDirtySlots[m_FrameSlot])
+            {
+                const size_t ownerOffset = static_cast<size_t>(firstInstance) * sizeof(uint32_t);
+                const size_t ownerBytes = static_cast<size_t>(instanceCount) * sizeof(uint32_t);
+                m_ImpostorOwnerUploadRanges.push_back({ownerOffset, ownerBytes, m_ImpostorOwners.data() + firstInstance});
+                uploadedBytes += ownerBytes;
+            }
             if (!m_FarSpheres.empty())
             {
                 const size_t farOffset = static_cast<size_t>(firstInstance) * sizeof(GPUFarSphere);
@@ -1737,7 +1792,8 @@ void GPUScene::UpdateGPUBuffers()
         m_Device->UpdateBufferRanges(GetInstanceBuffer(), m_InstanceUploadRanges);
         if (m_ScatterHotEnabled)
             m_Device->UpdateBufferRanges(GetScatterHotBuffer(), m_ScatterHotUploadRanges);
-        if (GetImpostorOwnerBuffer().IsValid())
+        if (m_ImpostorOwnersDirtySlots[m_FrameSlot] && GetImpostorOwnerBuffer().IsValid() &&
+            !m_ImpostorOwnerUploadRanges.empty())
             m_Device->UpdateBufferRanges(GetImpostorOwnerBuffer(), m_ImpostorOwnerUploadRanges);
         if (!m_FarSpheres.empty() && GetFarSphereBuffer().IsValid())
             m_Device->UpdateBufferRanges(GetFarSphereBuffer(), m_FarSphereUploadRanges);
@@ -1746,6 +1802,7 @@ void GPUScene::UpdateGPUBuffers()
             m_InstanceDirtyBits[m_FrameSlot][word] = 0;
         m_InstanceDirtyWords[m_FrameSlot].clear();
         m_InstanceDirtyAllSlots[m_FrameSlot] = false;
+        m_ImpostorOwnersDirtySlots[m_FrameSlot] = false;
         m_InstancesDirtySlots[m_FrameSlot] = false;
     }
 
