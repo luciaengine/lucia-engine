@@ -1,0 +1,295 @@
+{
+  "schema_version": 1,
+  "feature_flags": {
+    "asan": "ENABLE_ASAN",
+    "benchmarks": "BUILD_BENCHMARKS",
+    "cpu_profiling": "ENABLE_CPU_PROFILING",
+    "detour_pathfinding": "GE_PATHFINDING_BACKEND_DETOUR",
+    "editor": "BUILD_EDITOR",
+    "examples": "BUILD_EXAMPLES",
+    "gpu_culling": "RENDERING_ENABLE_GPU_CULLING",
+    "gpu_profiling": "ENABLE_GPU_PROFILING",
+    "jolt_physics": "GE_PHYSICS_BACKEND_JOLT",
+    "metal_backend": "RENDERING_BUILD_METAL",
+    "metrics": "ENABLE_METRICS",
+    "movie_recorder": "PLAYER_MOVIE_RECORDER",
+    "nvtx": "ENABLE_NVTX",
+    "player": "BUILD_PLAYER",
+    "profiling": "ENABLE_PROFILING",
+    "scripting": "ENABLE_SCRIPTING",
+    "spirv_reflection": "RENDERING_ENABLE_SPIRV_REFLECTION",
+    "testing": "BUILD_TESTING",
+    "tools": "BUILD_TOOLS",
+    "tsan": "ENABLE_TSAN",
+    "unity_build": "CMAKE_UNITY_BUILD",
+    "usd_import": "GE_WITH_USD",
+    "vulkan_backend": "RENDERING_BUILD_VULKAN",
+    "wasm": "GE_WASM",
+    "wasm_assertions": "GE_WASM_ASSERTIONS",
+    "wasm_single_thread": "GE_WASM_SINGLE_THREAD",
+    "wasm_symbol_names": "GE_WASM_SYMBOL_NAMES",
+    "webgpu_backend": "RENDERING_BUILD_WEBGPU",
+    "werror_non_msvc": "ENABLE_WERROR_NON_MSVC"
+  },
+  "profiles": {
+    "base-common": {
+      "abstract": true,
+      "description": "Shared defaults inherited by all named build profiles.",
+      "cmake_flags": {
+        "CMAKE_CXX_STANDARD": "20",
+        "RENDERING_BUILD_TESTS": "OFF"
+      },
+      "features": {
+        "asan": false,
+        "benchmarks": false,
+        "examples": false,
+        "gpu_culling": false,
+        "movie_recorder": false,
+        "testing": false,
+        "tools": false,
+        "tsan": false,
+        "usd_import": false
+      },
+      "auto_trim": {
+        "enabled": false
+      }
+    },
+    "desktop-debugfast": {
+      "extends": "base-common",
+      "description": "Daily desktop development build with assertions enabled and fast iteration.",
+      "build_type": "DebugFast",
+      "features": {
+        "cpu_profiling": true,
+        "editor": true,
+        "gpu_profiling": true,
+        "metrics": true,
+        "player": true,
+        "profiling": true,
+        "scripting": true,
+        "spirv_reflection": true
+      },
+      "targets": {
+        "linux": {
+          "cmake_preset": "linux-x64-local",
+          "features": {
+            "metal_backend": false,
+            "vulkan_backend": true,
+            "webgpu_backend": true
+          }
+        },
+        "macos": {
+          "cmake_preset": "macos-arm64-ninja",
+          "features": {
+            "metal_backend": true,
+            "vulkan_backend": true,
+            "webgpu_backend": true
+          }
+        },
+        "windows": {
+          "cmake_preset": "vs2026-x64-local",
+          "features": {
+            "metal_backend": false,
+            "vulkan_backend": true,
+            "webgpu_backend": true
+          }
+        }
+      },
+      "auto_trim": {
+        "enabled": false,
+        "target": "desktop"
+      }
+    },
+    "desktop-release": {
+      "extends": "desktop-debugfast",
+      "description": "Optimized standalone desktop Player release build.",
+      "build_type": "Release",
+      "features": {
+        "cpu_profiling": false,
+        "editor": false,
+        "gpu_profiling": false,
+        "metrics": false,
+        "nvtx": false,
+        "player": true,
+        "profiling": false,
+        "testing": false
+      },
+      "locked_features": [
+        "asan",
+        "tsan"
+      ],
+      "auto_trim": {
+        "enabled": true,
+        "target": "desktop"
+      }
+    },
+    "low-spec-editor": {
+      "extends": "desktop-debugfast",
+      "description": "Reduced-footprint editor configuration for constrained laptops and integrated GPUs.",
+      "build_type": "DebugFast",
+      "features": {
+        "benchmarks": false,
+        "cpu_profiling": false,
+        "editor": true,
+        "examples": false,
+        "gpu_culling": false,
+        "gpu_profiling": false,
+        "metrics": false,
+        "nvtx": false,
+        "player": false,
+        "profiling": false,
+        "testing": false,
+        "unity_build": false
+      },
+      "cmake_flags": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "GE_SKIP_VCPKG_VERIFY": "ON"
+      },
+      "targets": {
+        "linux": {
+          "cmake_preset": "linux-x64-local"
+        },
+        "macos": {
+          "cmake_preset": "macos-arm64-editor-fast"
+        },
+        "windows": {
+          "cmake_preset": "vs2026-x64-local"
+        }
+      }
+    },
+    "mobile-high": {
+      "extends": "base-common",
+      "description": "High-tier mobile Player build with physics, pathfinding, and full runtime rendering.",
+      "build_type": "Release",
+      "features": {
+        "detour_pathfinding": true,
+        "editor": false,
+        "gpu_culling": false,
+        "jolt_physics": true,
+        "player": true,
+        "profiling": false,
+        "scripting": false,
+        "testing": false,
+        "webgpu_backend": false
+      },
+      "cmake_flags": {
+        "CMAKE_POSITION_INDEPENDENT_CODE": "ON",
+        "GE_SKIP_VCPKG_VERIFY": "ON",
+        "VCPKG_MANIFEST_FEATURES": "physics;nav;ui-extras",
+        "VCPKG_MANIFEST_NO_DEFAULT_FEATURES": "ON"
+      },
+      "locked_features": [
+        "editor",
+        "scripting",
+        "webgpu_backend"
+      ],
+      "targets": {
+        "android": {
+          "cmake_flags": {
+            "ANDROID_ABI": "arm64-v8a",
+            "ANDROID_PLATFORM": "android-28",
+            "ANDROID_STL": "c++_shared",
+            "VCPKG_TARGET_TRIPLET": "arm64-android"
+          },
+          "features": {
+            "metal_backend": false,
+            "vulkan_backend": true
+          }
+        },
+        "ios": {
+          "cmake_flags": {
+            "CMAKE_OSX_ARCHITECTURES": "arm64",
+            "CMAKE_OSX_DEPLOYMENT_TARGET": "16.3",
+            "CMAKE_OSX_SYSROOT": "iphoneos",
+            "CMAKE_SYSTEM_NAME": "iOS",
+            "VCPKG_TARGET_TRIPLET": "arm64-ios"
+          },
+          "features": {
+            "metal_backend": true,
+            "vulkan_backend": false
+          }
+        }
+      },
+      "auto_trim": {
+        "enabled": true,
+        "target": "android"
+      }
+    },
+    "mobile-low-spec": {
+      "extends": "mobile-high",
+      "description": "Memory- and binary-size-constrained mobile Player profile with auto-trim enabled.",
+      "build_type": "MinSizeRel",
+      "features": {
+        "cpu_profiling": false,
+        "detour_pathfinding": false,
+        "gpu_profiling": false,
+        "metrics": false,
+        "nvtx": false,
+        "spirv_reflection": false
+      },
+      "cmake_flags": {
+        "VCPKG_MANIFEST_FEATURES": "physics;ui-extras"
+      },
+      "auto_trim": {
+        "enabled": true,
+        "target": "android"
+      }
+    },
+    "web-compact": {
+      "extends": "base-common",
+      "description": "Compact single-threaded WebAssembly Player build without COOP/COEP requirements.",
+      "build_type": "Release",
+      "cmake_preset": "wasm-release-singlethread",
+      "features": {
+        "editor": false,
+        "metal_backend": false,
+        "player": true,
+        "profiling": false,
+        "scripting": false,
+        "testing": false,
+        "vulkan_backend": false,
+        "wasm": true,
+        "wasm_assertions": false,
+        "wasm_single_thread": true,
+        "wasm_symbol_names": false,
+        "webgpu_backend": true
+      },
+      "locked_features": [
+        "editor",
+        "scripting",
+        "wasm"
+      ],
+      "targets": {
+        "web": {
+          "cmake_preset": "wasm-release-singlethread",
+          "cmake_flags": {
+            "VCPKG_TARGET_TRIPLET": "wasm32-emscripten-nothreads"
+          }
+        }
+      },
+      "auto_trim": {
+        "enabled": true,
+        "target": "web"
+      }
+    },
+    "web-threaded": {
+      "extends": "web-compact",
+      "description": "Multi-threaded WebAssembly Player build using shared memory workers.",
+      "cmake_preset": "wasm-release",
+      "features": {
+        "wasm_single_thread": false
+      },
+      "targets": {
+        "web": {
+          "cmake_preset": "wasm-release",
+          "cmake_flags": {
+            "VCPKG_TARGET_TRIPLET": "wasm32-emscripten"
+          }
+        }
+      },
+      "auto_trim": {
+        "enabled": true,
+        "target": "web"
+      }
+    }
+  }
+}
