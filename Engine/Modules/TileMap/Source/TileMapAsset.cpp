@@ -558,12 +558,12 @@ bool TileMapAsset::ParseJson(const std::string& text)
             if (const json* tileSet = JsonRead::Member(layerJson, "tileset");
                 tileSet && tileSet->is_string())
             {
-                const std::string text = tileSet->get<std::string>();
-                const GUID parsed(text);
+                const std::string tileSetText = tileSet->get<std::string>();
+                const GUID parsed(tileSetText);
                 if (!parsed.IsNull())
                     layer.TileSetGuid = parsed;
-                else if (!text.empty())
-                    layer.TileSetPath = text;
+                else if (!tileSetText.empty() && tileSetText != GUID().ToString())
+                    layer.TileSetPath = tileSetText;
             }
             if (layer.TileSetPath.empty())
             {

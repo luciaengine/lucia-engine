@@ -172,12 +172,19 @@ WdfPrimitiveGPU TransformLocalPrimitive(const WdfPrimitiveGPU& local, const Extr
     return MakeWdfBox(worldCenter, worldHalf, t.Rotation, smoothK);
 }
 
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324) // WdfPrimitiveGPU is 16-byte aligned for GPU upload
+#endif
 struct CandidatePrimitive
 {
     uint64_t EntityBits = 0u;
     float DistanceSq = 0.0f;
     WdfPrimitiveGPU Primitive{};
 };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 void AppendWorldPrimitives(
     ECS::World& world,

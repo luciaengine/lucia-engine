@@ -477,6 +477,10 @@ private:
         uint64_t contentHash = 0u;
     };
 
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324) // WdfCascadeGPU is 16-byte aligned for GPU upload
+#endif
     struct PersistentClipmapState
     {
         uint64_t WorldId = 0u;
@@ -491,6 +495,9 @@ private:
         std::vector<WdfPrimitiveGPU> LastPrimitives;
         bool Initialized = false;
     };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
     struct ViewLocalShadowRG
     {

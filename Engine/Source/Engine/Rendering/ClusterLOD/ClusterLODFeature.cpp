@@ -36,6 +36,7 @@
 #include "Rendering/Core/RenderGraph/RGReadbackRing.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
 #include "Engine/Rendering/RenderOrigin.h"
+#include "Types/Color.h"
 #include "Types/FlatMap.h"
 #include "Types/Fnv1a.h"
 #include "Types/Types.h"
@@ -177,15 +178,17 @@ double Demand(std::span<const DemandView> views, const Components::MeshRenderer&
               uint64 worldId, bool wasRefined, float lodBias)
 {
     constexpr double kMustRefine = std::numeric_limits<double>::infinity();
-    std::array<double, 3> offset{};
-    const std::array<double, 3> localCenter{center.x, center.y, center.z};
-    for (uint32 row = 0; row < 3; ++row)
-        for (uint32 column = 0; column < 3; ++column)
-            offset[row] += static_cast<double>(transform.Basis.Data()[column * 3 + row]) * localCenter[column];
+    const double cx = static_cast<double>(center.x);
+    const double cy = static_cast<double>(center.y);
+    const double cz = static_cast<double>(center.z);
+    const float* b = transform.Basis.Data();
+    const double offsetX = static_cast<double>(b[0]) * cx + static_cast<double>(b[3]) * cy + static_cast<double>(b[6]) * cz;
+    const double offsetY = static_cast<double>(b[1]) * cx + static_cast<double>(b[4]) * cy + static_cast<double>(b[7]) * cz;
+    const double offsetZ = static_cast<double>(b[2]) * cx + static_cast<double>(b[5]) * cy + static_cast<double>(b[8]) * cz;
     const double scale = ScaleBound(transform);
     const double worldRadius = static_cast<double>(radius) * scale;
     if (!std::isfinite(scale) || !std::isfinite(worldRadius) ||
-        !std::isfinite(offset[0]) || !std::isfinite(offset[1]) || !std::isfinite(offset[2]))
+        !std::isfinite(offsetX) || !std::isfinite(offsetY) || !std::isfinite(offsetZ))
         return 0.0;
     double demand = 0.0;
     for (const DemandView& view : views)
@@ -198,9 +201,9 @@ double Demand(std::span<const DemandView> views, const Components::MeshRenderer&
             continue;
         if (view.Unusable)
             return kMustRefine;
-        const double centerDistance = std::hypot((transform.Position.X - view.EyeX) + offset[0],
-                                                 (transform.Position.Y - view.EyeY) + offset[1],
-                                                 (transform.Position.Z - view.EyeZ) + offset[2]);
+        const double centerDistance = std::hypot((transform.Position.X - view.EyeX) + offsetX,
+                                                 (transform.Position.Y - view.EyeY) + offsetY,
+                                                 (transform.Position.Z - view.EyeZ) + offsetZ);
         const double errorPixels = ClusterGroupErrorPx(error, scale, centerDistance, worldRadius, view.ProjectionScaleY,
                                                        view.Height, lodBias, view.Orthographic);
         if (!std::isfinite(errorPixels))
@@ -303,22 +306,22 @@ ClusterLODVisMaterialGPU BuildVisMaterialGPU(const Material* mat,
     uint32 samplerIdx = 0u;
     if (mat)
     {
-        std::array<float, 4> rgba{out.BaseColorAndAlpha.x, out.BaseColorAndAlpha.y, out.BaseColorAndAlpha.z, out.BaseColorAndAlpha.w};
-        if (mat->GetVector(HashStringId("baseColor"), rgba.data(), 4))
-            out.BaseColorAndAlpha = Mathematics::Vector4{rgba[0], rgba[1], rgba[2], rgba[3]};
-        std::array<float, 3> emissive{0.0f, 0.0f, 0.0f};
-        if (mat->GetVector(HashStringId("emissiveColor"), emissive.data(), 3))
+        Mathematics::Vector4 rgba = out.BaseColorAndAlpha;
+        if (mat->GetVector(HashStringId("baseColor"), &rgba.x, 4))
+            out.BaseColorAndAlpha = rgba;
+        ColorLinear emissive(0.0f, 0.0f, 0.0f, 1.0f);
+        if (mat->GetVector(HashStringId("emissiveColor"), &emissive.r, 3))
         {
-            out.EmissiveAndRoughness.x = emissive[0];
-            out.EmissiveAndRoughness.y = emissive[1];
-            out.EmissiveAndRoughness.z = emissive[2];
+            out.EmissiveAndRoughness.x = emissive.r;
+            out.EmissiveAndRoughness.y = emissive.g;
+            out.EmissiveAndRoughness.z = emissive.b;
         }
-        else if (mat->GetVector(HashStringId("emissive"), emissive.data(), 3))
+        else if (mat->GetVector(HashStringId("emissive"), &emissive.r, 3))
         {
             const float lumScale = std::max(0.0f, mat->GetFloat(HashStringId("emissionLuminance"), 0.0f)) / 203.0f;
-            out.EmissiveAndRoughness.x = emissive[0] * lumScale;
-            out.EmissiveAndRoughness.y = emissive[1] * lumScale;
-            out.EmissiveAndRoughness.z = emissive[2] * lumScale;
+            out.EmissiveAndRoughness.x = emissive.r * lumScale;
+            out.EmissiveAndRoughness.y = emissive.g * lumScale;
+            out.EmissiveAndRoughness.z = emissive.b * lumScale;
         }
         out.EmissiveAndRoughness.w = std::clamp(mat->GetFloat(HashStringId("roughness"), 0.5f), 0.04f, 1.0f);
         out.MetallicAoAndFlags.x = Math::Clamp01(mat->GetFloat(HashStringId("metallic"), 0.0f));
@@ -347,17 +350,17 @@ ClusterLODVisMaterialGPU BuildVisMaterialGPU(const Material* mat,
         const float coatIor = std::clamp(mat->GetFloat(HashStringId("coatIor"), 1.5f), 1.0f, 3.0f);
         out.CoatAndTransmission = Mathematics::Vector4{coatWeight, coatRough, transmissionWeight, coatIor};
 
-        std::array<float, 3> sheenRgb{0.0f, 0.0f, 0.0f};
-        mat->GetVector(HashStringId("sheenColor"), sheenRgb.data(), 3);
+        ColorLinear sheenRgb(0.0f, 0.0f, 0.0f, 1.0f);
+        mat->GetVector(HashStringId("sheenColor"), &sheenRgb.r, 3);
         const float sheenRough = std::clamp(mat->GetFloat(HashStringId("sheenRoughness"), 0.3f), 0.04f, 1.0f);
         out.SheenColorAndRoughness = Mathematics::Vector4{
-            std::max(0.0f, sheenRgb[0]), std::max(0.0f, sheenRgb[1]), std::max(0.0f, sheenRgb[2]), sheenRough};
+            std::max(0.0f, sheenRgb.r), std::max(0.0f, sheenRgb.g), std::max(0.0f, sheenRgb.b), sheenRough};
 
-        std::array<float, 3> sssRgb{0.0f, 0.0f, 0.0f};
-        mat->GetVector(HashStringId("subsurfaceColor"), sssRgb.data(), 3);
+        ColorLinear sssRgb(0.0f, 0.0f, 0.0f, 1.0f);
+        mat->GetVector(HashStringId("subsurfaceColor"), &sssRgb.r, 3);
         const float thickness = std::max(0.0f, mat->GetFloat(HashStringId("thickness"), 0.0f));
         out.SubsurfaceColorAndThickness = Mathematics::Vector4{
-            std::max(0.0f, sssRgb[0]), std::max(0.0f, sssRgb[1]), std::max(0.0f, sssRgb[2]), thickness};
+            std::max(0.0f, sssRgb.r), std::max(0.0f, sssRgb.g), std::max(0.0f, sssRgb.b), thickness};
     }
     else if (imported)
     {

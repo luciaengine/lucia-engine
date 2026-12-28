@@ -1193,7 +1193,7 @@ class DepthPassPreparation
             if (worldPassKeywords && colorFormat.ColorCount != 0)
             {
                 const uint32_t samples = std::max(1u, m_Data.Params.RasterizationSamples);
-                colorFormat.RasterizationSamples = samples;
+                colorFormat.RasterizationSamples = static_cast<uint8_t>(samples);
                 ReliefDepthSource relief = m_Services.Views.GetViewWorldReliefDepthSource(m_Data.Params.ViewId);
                 if (samples == 1u && relief == ReliefDepthSource::PrepassReadableMultisample)
                     relief = ReliefDepthSource::PrepassReadable;

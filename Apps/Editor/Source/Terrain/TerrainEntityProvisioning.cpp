@@ -115,20 +115,20 @@ std::vector<ECS::EntityHandle> AddTerrainEntities(ECS::World& world, const Compo
                 rules->RuleCount = 4;
 
                 // 0 · Alpine slate rock base so high gentle peaks never revert to green grass.
-                rules->Rules[0] = {};
+                rules->Rules[0] = Components::TerrainSurfaceRule{};
                 rules->Rules[0].MaterialSlot = TerrainECS::kDefaultRockSlot;
                 rules->Rules[0].Replace = true;
                 rules->Rules[0].ConditionCount = 0;
 
                 // 1 · Subtle sandy/pebble shoreline rim around ocean coastlines and shallow lagoons.
-                rules->Rules[1] = {};
+                rules->Rules[1] = Components::TerrainSurfaceRule{};
                 rules->Rules[1].MaterialSlot = TerrainECS::kDefaultDirtSlot;
                 rules->Rules[1].Replace = true;
                 rules->Rules[1].ConditionCount = 1;
                 rules->Rules[1].Conditions[0] = TerrainECS::HeightBandMeters(0.0f, seabedDepth + 1.8f, 2.2f);
 
                 // 2 · Lush moss green grass strictly in sheltered lower valleys, saddles, and foothills.
-                rules->Rules[2] = {};
+                rules->Rules[2] = Components::TerrainSurfaceRule{};
                 rules->Rules[2].MaterialSlot = TerrainECS::kDefaultGrassSlot;
                 rules->Rules[2].Replace = true;
                 rules->Rules[2].ConditionCount = 2;
@@ -137,7 +137,7 @@ std::vector<ECS::EntityHandle> AddTerrainEntities(ECS::World& world, const Compo
                 rules->Rules[2].Conditions[1] = TerrainECS::SlopeBand(0.0f, 24.0f, 10.0f);
 
                 // 3 · Delicate crisp snow dusting restricted to the highest peaks and ridge crests.
-                rules->Rules[3] = {};
+                rules->Rules[3] = Components::TerrainSurfaceRule{};
                 rules->Rules[3].MaterialSlot = TerrainECS::kDefaultSnowSlot;
                 rules->Rules[3].Replace = true;
                 rules->Rules[3].ConditionCount = 2;
