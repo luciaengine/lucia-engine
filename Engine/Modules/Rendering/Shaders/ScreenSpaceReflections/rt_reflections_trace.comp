@@ -7,6 +7,7 @@
 #define GE_EXPOSURE_HISTORY_BINDING 8
 #include "Includes/exposure_history.glsl"
 #include "Includes/masked_bilinear.glsl"
+#include "Includes/owen_sobol.glsl"
 #include "ScreenSpaceReflections/sssr_common.glsl"
 #include "ScreenSpaceReflections/sssr_sampling.glsl"
 #include "ScreenSpaceReflections/sssr_history_policy.glsl"
@@ -84,6 +85,46 @@ vec3 ShadeHiddenHit(RtInstanceMaterialGPU mat, vec3 origin, vec3 direction, floa
     return light * GE_PreExposure();
 }
 
+bool GE_CanReuseScreenSpaceHit(bool screenHitValid, float screenConfidence, float minConfidence,
+                               float roughness, float maxReuseRoughness)
+{
+    return screenHitValid &&
+           screenConfidence > 0.0 &&
+           screenConfidence >= clamp(minConfidence, 0.0, 1.0) &&
+           clamp(roughness, 0.0, 1.0) <= clamp(maxReuseRoughness, 0.0, 1.0);
+}
+
+float GE_ComputeDepthEdgeFactor(ivec2 px, ivec2 size, float centerDepth)
+{
+    ivec2 maxPx = size - 1;
+    float dL = texelFetch(uDepth, clamp(px + ivec2(-1, 0), ivec2(0), maxPx), 0).r;
+    float dR = texelFetch(uDepth, clamp(px + ivec2(1, 0), ivec2(0), maxPx), 0).r;
+    float dD = texelFetch(uDepth, clamp(px + ivec2(0, -1), ivec2(0), maxPx), 0).r;
+    float dU = texelFetch(uDepth, clamp(px + ivec2(0, 1), ivec2(0), maxPx), 0).r;
+    float maxDiff = max(max(abs(dL - centerDepth), abs(dR - centerDepth)),
+                        max(abs(dD - centerDepth), abs(dU - centerDepth)));
+    float scale = max(centerDepth * 0.05, 1e-5);
+    return clamp(maxDiff / scale, 0.0, 1.0);
+}
+
+uint GE_SelectAdaptiveReflectionSampleCount(float roughness, float depthEdgeFactor, uint maxSamples)
+{
+    uint minCount = 1u;
+    uint maxCount = max(minCount, maxSamples);
+    float clampedRough = clamp(roughness, 0.0, 1.0);
+    float clampedEdge = clamp(depthEdgeFactor, 0.0, 1.0);
+    float roughT = clamp((clampedRough - 0.08) / (0.45 - 0.08), 0.0, 1.0);
+    float adaptive = clampedRough <= 0.08
+        ? float(minCount)
+        : mix(float(minCount), float(maxCount), roughT);
+    if (clampedEdge >= 0.25 && maxCount > minCount)
+    {
+        float edgeT = clamp((clampedEdge - 0.25) / 0.75, 0.0, 1.0);
+        adaptive += edgeT * float(maxCount - minCount) * 0.5;
+    }
+    return clamp(uint(floor(adaptive + 0.5)), minCount, maxCount);
+}
+
 void main()
 {
     ivec2 px = ivec2(gl_GlobalInvocationID.xy);
@@ -104,83 +145,134 @@ void main()
         vec3 receiver = GE_ViewPosition(uv, depth);
         vec3 N = GE_DecodeNormalVS(nr);
         vec3 V = normalize(-receiver);
-        vec3 H = N;
         float alpha = roughness * roughness;
         if (roughness < kSssrCurvatureLimit && !GE_SssrIsMirrorLobe(roughness))
             alpha = GE_SssrRayAlpha(roughness, GE_SssrNormalVariance(uNormalRoughness, px, size, N));
-        if (!GE_SssrIsMirrorLobe(sqrt(alpha)))
-        {
-            mat3 basis = TangentFrame(N);
-            H = basis * SampleGGXVNDF(transpose(basis) * V, alpha,
-                                      GE_BlueNoise(uBlueNoise, uvec2(px), sssr.frameIndex));
-        }
-        vec3 L = reflect(-V, H);
-        if (dot(L, N) <= 0.0)
-            L = reflect(-V, N);
+
+        bool isMirror = GE_SssrIsMirrorLobe(sqrt(alpha));
+        float depthEdge = isMirror ? 0.0 : GE_ComputeDepthEdgeFactor(px, size, depth);
+        uint sampleCount = isMirror ? 1u : GE_SelectAdaptiveReflectionSampleCount(roughness, depthEdge, 4u);
+        mat3 basis = TangentFrame(N);
+        vec3 localV = transpose(basis) * V;
+        vec2 xiBlue = GE_BlueNoise(uBlueNoise, uvec2(px), sssr.frameIndex);
+        uint owenSeed = GE_OwenSobolSeed(uvec2(px), 0u, 0u);
 
         float bias = sssr.sunColorRayBias.w;
         vec3 start = receiver + N * bias;
         vec3 origin = (ge_invViewRel * vec4(start, 1.0)).xyz + ge_renderOrigin.xyz * ge_renderOrigin.w;
-        vec3 direction = normalize(mat3(ge_invViewRel) * L);
-        // A visible endpoint already includes the forward glass pass. For a
-        // hidden pane, trace once more to the opaque background. Both queries
-        // share the origin so the distance budget and reprojection agree.
-        vec3 throughput = vec3(1.0);
-        vec3 front = vec3(0.0);
-        float minT = bias;
-        for (int layer = 0; layer < 2; ++layer)
+
+        vec3 validRadSum = vec3(0.0);
+        float validConfSum = 0.0;
+        float validCount = 0.0;
+        uint envMissCount = 0u;
+        vec4 bestHit = vec4(0.0);
+        bool hasBestHit = false;
+
+        for (uint sampleIdx = 0u; sampleIdx < sampleCount; ++sampleIdx)
         {
-            uint mask = layer == 0 ? 0xFFu : 1u;
-            rayQueryEXT rq;
-            rayQueryInitializeEXT(rq, uTlas, gl_RayFlagsOpaqueEXT, mask, origin, minT, direction, sssr.sunDirMaxDist.w);
-            while (rayQueryProceedEXT(rq)) {}
-            if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT)
+            vec3 H = N;
+            if (!isMirror)
             {
-                if (layer == 0)
+                vec2 xiSobol = GE_SampleOwenSobol2D(sssr.frameIndex * sampleCount + sampleIdx, owenSeed);
+                vec2 xi = fract(xiBlue + xiSobol);
+                H = basis * SampleGGXVNDF(localV, alpha, xi);
+            }
+            vec3 L = reflect(-V, H);
+            if (dot(L, N) <= 0.0)
+                L = reflect(-V, N);
+
+            vec3 direction = normalize(mat3(ge_invViewRel) * L);
+            // A visible endpoint already includes the forward glass pass. For a
+            // hidden pane, trace once more to the opaque background. Both queries
+            // share the origin so the distance budget and reprojection agree.
+            vec3 throughput = vec3(1.0);
+            vec3 front = vec3(0.0);
+            float minT = bias;
+            vec4 sampleRad = vec4(0.0);
+            vec4 sampleHit = vec4(0.0);
+            for (int layer = 0; layer < 2; ++layer)
+            {
+                uint mask = layer == 0 ? 0xFFu : 1u;
+                rayQueryEXT rq;
+                rayQueryInitializeEXT(rq, uTlas, gl_RayFlagsOpaqueEXT, mask, origin, minT, direction, sssr.sunDirMaxDist.w);
+                while (rayQueryProceedEXT(rq)) {}
+                if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT)
                 {
-                    radiance.a = -1.0;
-                    hit = vec4(-1.0, -1.0, 0.0, 1.0);
+                    if (layer == 0)
+                    {
+                        sampleRad.a = -1.0;
+                        sampleHit = vec4(-1.0, -1.0, 0.0, 1.0);
+                    }
+                    break;
                 }
-                break;
+
+                float t = rayQueryGetIntersectionTEXT(rq, true);
+                vec3 endpoint = start + L * t;
+                float hitDepth;
+                vec2 hitUv = GE_ProjectView(endpoint, hitDepth);
+                bool visible = endpoint.z > 0.0 && hitDepth > 0.0 && hitDepth <= 1.0 &&
+                    all(greaterThanEqual(hitUv, sssr.viewportRect.xy)) &&
+                    all(lessThan(hitUv, sssr.viewportRect.xy + sssr.viewportRect.zw));
+                vec3 color;
+                bool sampledOk = visible && SampleVisibleHit(hitUv, hitDepth, size, color);
+                float screenConfidence = visible ? GE_EdgeConfidence(hitUv) : 0.0;
+                if (GE_CanReuseScreenSpaceHit(sampledOk, screenConfidence, 0.05, roughness, kSssrMaxRoughness))
+                {
+                    sampleRad = vec4(front + throughput * color, 1.0);
+                    sampleHit = vec4(hitUv, t, 1.0);
+                    break;
+                }
+
+                uint index = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true);
+                if (index >= materials.length())
+                    break;
+                RtInstanceMaterialGPU mat = materials[index];
+                vec4 transmission = unpackUnorm4x8(mat.transmissionArgb).bgra;
+                vec3 light = ShadeHiddenHit(mat, origin, direction, t, bias, transmission.a);
+                float confidence = any(greaterThan(mat.emissiveMetallic.rgb, vec3(0.0)))
+                    ? 1.0 : kEnvFallbackConfidence;
+                sampleRad = vec4(front + throughput * light, confidence);
+                sampleHit = vec4(-1.0, -1.0, t, confidence);
+                if (layer != 0 || transmission.a == 0.0)
+                    break;
+
+                front = light;
+                throughput = transmission.rgb * transmission.a;
+                // The composited probe alone cannot carry the pane's tint. Use
+                // the same pre-exposed incident radiance as screen-space misses.
+                sampleRad = vec4(front + throughput * texelFetch(uSpecularRadiance, px, 0).rgb, 1.0);
+                sampleHit.w = 1.0;
+                minT = t + bias;
+                if (minT >= sssr.sunDirMaxDist.w)
+                    break;
             }
 
-            float t = rayQueryGetIntersectionTEXT(rq, true);
-            vec3 endpoint = start + L * t;
-            float hitDepth;
-            vec2 hitUv = GE_ProjectView(endpoint, hitDepth);
-            bool visible = endpoint.z > 0.0 && hitDepth > 0.0 && hitDepth <= 1.0 &&
-                all(greaterThanEqual(hitUv, sssr.viewportRect.xy)) &&
-                all(lessThan(hitUv, sssr.viewportRect.xy + sssr.viewportRect.zw));
-            vec3 color;
-            if (visible && SampleVisibleHit(hitUv, hitDepth, size, color))
+            if (sampleRad.a > 0.0)
             {
-                radiance = vec4(front + throughput * color, 1.0);
-                hit = vec4(hitUv, t, 1.0);
-                break;
+                validRadSum += sampleRad.rgb;
+                validConfSum += sampleRad.a;
+                validCount += 1.0;
+                if (!hasBestHit)
+                {
+                    bestHit = sampleHit;
+                    hasBestHit = true;
+                }
             }
+            else if (sampleRad.a < 0.0)
+            {
+                envMissCount += 1u;
+            }
+        }
 
-            uint index = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true);
-            if (index >= materials.length())
-                break;
-            RtInstanceMaterialGPU mat = materials[index];
-            vec4 transmission = unpackUnorm4x8(mat.transmissionArgb).bgra;
-            vec3 light = ShadeHiddenHit(mat, origin, direction, t, bias, transmission.a);
-            float confidence = any(greaterThan(mat.emissiveMetallic.rgb, vec3(0.0)))
-                ? 1.0 : kEnvFallbackConfidence;
-            radiance = vec4(front + throughput * light, confidence);
-            hit = vec4(-1.0, -1.0, t, confidence);
-            if (layer != 0 || transmission.a == 0.0)
-                break;
-
-            front = light;
-            throughput = transmission.rgb * transmission.a;
-            // The composited probe alone cannot carry the pane's tint. Use
-            // the same pre-exposed incident radiance as screen-space misses.
-            radiance = vec4(front + throughput * texelFetch(uSpecularRadiance, px, 0).rgb, 1.0);
-            hit.w = 1.0;
-            minT = t + bias;
-            if (minT >= sssr.sunDirMaxDist.w)
-                break;
+        if (validCount > 0.0)
+        {
+            radiance = vec4(validRadSum / validCount, validConfSum / validCount);
+            hit = bestHit;
+        }
+        else if (envMissCount > 0u)
+        {
+            radiance = vec4(0.0, 0.0, 0.0, -1.0);
+            hit = vec4(-1.0, -1.0, 0.0, 1.0);
         }
     }
     imageStore(uRadianceOut, px, radiance);
