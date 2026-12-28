@@ -59,8 +59,9 @@ std::string ResolveArchitecture(std::string_view target)
     if (target != "native")
         return std::string(target);
     auto device = NS::TransferPtr(MTL::CreateSystemDefaultDevice());
+    // A headless host can still produce the distribution archive.
     if (!device || !device->architecture() || !device->architecture()->name())
-        throw std::runtime_error("Specify GE_EDITOR_METAL_ARCHITECTURE when building without a Metal device");
+        return {};
     return device->architecture()->name()->utf8String();
 }
 

@@ -2518,6 +2518,10 @@ if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
         VERBATIM)
 endif()
 
+if(APPLE AND NOT GE_MOBILE AND NOT CMAKE_CROSSCOMPILING AND VCPKG_TARGET_TRIPLET MATCHES "^arm64-osx($|-)")
+	include(cmake/StageEditorMetal.cmake)
+endif()
+
 set(_ge_macos_media_workspaces OFF)
 if(APPLE AND NOT GE_MOBILE AND VCPKG_TARGET_TRIPLET MATCHES "^arm64-osx($|-)" AND
    (NOT VCPKG_MANIFEST_NO_DEFAULT_FEATURES OR "editor-workspaces" IN_LIST VCPKG_MANIFEST_FEATURES))
@@ -2662,7 +2666,7 @@ if(ENABLE_SCRIPTING)
 					"-DGE_APP_EXECUTABLE=${_editor_bundle}/Contents/MacOS/Editor"
 					"-DGE_CODESIGN_ENTITLEMENTS=${CMAKE_CURRENT_SOURCE_DIR}/cmake/EditorCoreClr.entitlements"
 					-P "${CMAKE_SOURCE_DIR}/cmake/CodesignMacAppBundle.cmake"
-				DEPENDS "${_stage_stamp}"
+				DEPENDS "${_stage_stamp}" ${_ge_metal_files}
 					"${_editor_bundle}/Contents/Resources/Assets/.stage-assets.stamp"
 					"${_editor_bundle}/Contents/Resources/Assets/Shaders/.stage-shaders.stamp"
 					"${CMAKE_CURRENT_SOURCE_DIR}/cmake/EditorCoreClr.entitlements"
@@ -2672,6 +2676,9 @@ if(ENABLE_SCRIPTING)
 			add_custom_target(StageEditorBundleResources DEPENDS "${_sign_stamp}")
 			add_dependencies(StageEditorBundleResources
 				StageEditorManaged StageEditorAssets StageEditorShaders)
+			if(TARGET StageEditorMetal)
+				add_dependencies(StageEditorBundleResources StageEditorMetal)
+			endif()
 			set_target_properties(StageEditorBundleResources PROPERTIES FOLDER "Apps/Editor")
 			add_dependencies(Editor StageEditorBundleResources)
 		endfunction()
@@ -3108,45 +3115,6 @@ if(TARGET CBTCompileShaders)
 	add_dependencies(StageEditorShaders CBTCompileShaders)
 endif()
 add_dependencies(Editor StageEditorShaders)
-
-# The single-dispatch tracer can take tens of seconds to specialize on first use.
-# Build its native library and pipeline before signing the editor. Command Line
-# Tools installations without the offline compiler keep the runtime fallback.
-if(APPLE AND RENDERING_BUILD_METAL AND NOT CMAKE_CROSSCOMPILING AND TARGET CompileShaderPkgs)
-	set(GE_EDITOR_METAL_ARCHITECTURE "native" CACHE STRING
-		"Editor pipeline target: native, a Metal GPU architecture, all for distribution, or off")
-	execute_process(COMMAND xcrun -sdk macosx metal-tt -version
-		RESULT_VARIABLE _ge_metal_tt OUTPUT_QUIET ERROR_QUIET)
-	if(_ge_metal_tt EQUAL 0 AND GE_EDITOR_METAL_ARCHITECTURE)
-		add_executable(MetalEditorCook "${CMAKE_SOURCE_DIR}/Tools/MetalEditorCook/MetalEditorCook.cpp")
-		set_target_properties(MetalEditorCook PROPERTIES FOLDER "Tools")
-		target_compile_features(MetalEditorCook PRIVATE cxx_std_20)
-		target_include_directories(MetalEditorCook SYSTEM PRIVATE "${CMAKE_SOURCE_DIR}/ThirdParty/metal-cpp")
-		target_link_libraries(MetalEditorCook PRIVATE Engine "-framework Metal" "-framework Foundation" objc)
-		ge_set_output_tools(MetalEditorCook)
-		ge_stage_runtime_dependencies(MetalEditorCook)
-
-		set(_ge_metal_work "${CMAKE_BINARY_DIR}/EditorMetal/$<CONFIG>")
-		set(_ge_metal_dir "${CMAKE_BINARY_DIR}/bin/$<CONFIG>/Apps/Editor/Editor.app/Contents/Resources/EditorMetal")
-		# Put the small kernel first for the compiler's architecture probe.
-		set(_ge_metal_inputs "${CMAKE_BINARY_DIR}/Shaders/path_trace_cache_decay.shaderpkg"
-			"${CMAKE_BINARY_DIR}/Shaders/path_trace.shaderpkg")
-		set(_ge_metal_files "${_ge_metal_dir}/MetalLibraries.bin" "${_ge_metal_dir}/MetalPipelines.metallib")
-		add_custom_command(OUTPUT ${_ge_metal_files}
-			COMMAND MetalEditorCook "${_ge_metal_work}" "${_ge_metal_dir}" "${GE_EDITOR_METAL_ARCHITECTURE}" ${_ge_metal_inputs}
-			DEPENDS ${_ge_metal_inputs} "${CMAKE_SOURCE_DIR}/Tools/MetalEditorCook/MetalEditorCook.cpp"
-				"${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering/Source/Metal/MetalLibraryBake.cpp"
-				"${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering/Source/Metal/MetalShaderTranslator.cpp"
-				"${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering/Source/Metal/MetalPipeline/MetalPipelineArchiveBake.cpp"
-				"${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering/Source/Metal/MetalPipeline/MetalPipelineRecord.cpp"
-			COMMENT "Compiling native editor path tracing pipelines"
-			VERBATIM)
-		add_custom_target(StageEditorMetal DEPENDS ${_ge_metal_files})
-		add_dependencies(StageEditorMetal CompileShaderPkgs)
-		add_dependencies(Editor StageEditorMetal)
-		set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS ${_ge_metal_files})
-	endif()
-endif()
 
 # macOS: stage MoltenVK (Vulkan-on-Metal) into the Editor.app bundle at *build time*
 # so Finder/Dock launches succeed even when VULKAN_SDK wasn't exported during CMake configure.
