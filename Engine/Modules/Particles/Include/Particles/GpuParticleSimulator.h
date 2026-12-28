@@ -16,6 +16,7 @@
 namespace GameEngine::Rendering
 {
 class CommandList;
+struct ResourceBarrier;
 }
 
 namespace GameEngine::Particles

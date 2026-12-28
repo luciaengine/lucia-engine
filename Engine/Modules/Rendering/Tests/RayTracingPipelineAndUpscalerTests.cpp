@@ -116,7 +116,7 @@ class StubCommandList final : public CommandList
     void CopyTextureToBuffer(TextureHandle, BufferHandle, uint32_t, uint32_t, uint32_t, uint32_t, size_t, size_t) override {}
     void CopyTextureSubresourceToBuffer(TextureHandle, uint32_t, uint32_t, BufferHandle, uint32_t, uint32_t,
                                         uint32_t, uint32_t, size_t, size_t, uint32_t, size_t) override {}
-    void ClearColorImageSubresource(TextureHandle, uint32_t, uint32_t, const ColorLinear&) override {}
+    void ClearColorImageSubresource(TextureHandle, uint32_t, uint32_t, const GameEngine::ColorLinear&) override {}
     void CopyBufferToTextureSubresource(BufferHandle, TextureHandle, uint32_t, uint32_t, uint32_t, uint32_t,
                                         size_t, size_t, uint32_t, size_t, uint32_t, uint32_t, ResourceState) override {}
     void BlitImageMip(TextureHandle, uint32_t, uint32_t, uint32_t) override {}

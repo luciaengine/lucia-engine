@@ -1,3 +1,4 @@
+#include "AI/RecordStore.h"
 #include "AIECS/AiGroupKnowledge.h"
 #include "AIECS/Components/AiClock.h"
 #include "AIECS/Components/AiGroup.h"
@@ -47,7 +48,8 @@ TEST(AiPerceptionEcsTests, SightHearingDecayAndGroupMemoryUpdates)
     Components::AiGroup groupComp;
     groupComp.RecordCapacity = 16u;
     groupComp.ForgetTicks = 100u;
-    const ECS::EntityHandle groupEntity = world.Create(groupComp).GetHandle();
+    const ECS::EntityHandle groupEntity = world.CreateEntity();
+    world.AddComponentImmediate<Components::AiGroup>(groupEntity, groupComp);
 
     Components::AiPerceptionComponent observerCfg;
     observerCfg.Team = 0u;
@@ -60,16 +62,18 @@ TEST(AiPerceptionEcsTests, SightHearingDecayAndGroupMemoryUpdates)
     observerCfg.Config.AlertThreshold = 0.8f;
     observerCfg.Config.DecayDelaySeconds = 0.5f;
     observerCfg.Config.AwarenessDecayRate = 1.0f;
-    const ECS::EntityHandle observer =
-        world.Create(MakeTransform({0.0, 0.0, 0.0}), observerCfg).GetHandle();
+    const ECS::EntityHandle observer = world.CreateEntity();
+    world.AddComponentImmediate<Components::WorldTransform>(observer, MakeTransform({0.0, 0.0, 0.0}));
+    world.AddComponentImmediate<Components::AiPerceptionComponent>(observer, observerCfg);
 
     Components::AiPerceptionComponent targetCfg;
     targetCfg.Team = 1u;
     targetCfg.IsObserver = false;
     targetCfg.IsDetectable = true;
     targetCfg.Visibility = 1.0f;
-    const ECS::EntityHandle target =
-        world.Create(MakeTransform({0.0, 0.0, 6.0}), targetCfg).GetHandle();
+    const ECS::EntityHandle target = world.CreateEntity();
+    world.AddComponentImmediate<Components::WorldTransform>(target, MakeTransform({0.0, 0.0, 6.0}));
+    world.AddComponentImmediate<Components::AiPerceptionComponent>(target, targetCfg);
 
     AIECS::AiPerceptionSystem perceptionSystem;
     for (int i = 0; i < 4; ++i)
@@ -182,7 +186,8 @@ TEST(AiPlannerEcsTests, GoapPlanExecutesAndReplansOnFailureAndGoalChange)
     comp.CurrentFlags.Set(kBuiltShelter, false);
     comp.CurrentFlags.Set(kShortcutFailed, false);
     comp.GoalFlags.Set(kBuiltShelter, true);
-    const ECS::EntityHandle entity = world.Create(comp).GetHandle();
+    const ECS::EntityHandle entity = world.CreateEntity();
+    world.AddComponentImmediate<Components::AiPlannerComponent>(entity, comp);
 
     // Tick 1: plans [0, 1] and executes 0 (GatherWood).
     planner.Update(world, 0.1f);
@@ -265,7 +270,8 @@ TEST(AiPlannerEcsTests, HtnPlanExecutesWithCountersAndEffects)
     comp.DomainId = domainId;
     comp.RootCompoundIndex = cEngage;
     comp.CurrentFlags.Set(kTargetDownBit, false);
-    const ECS::EntityHandle entity = world.Create(comp).GetHandle();
+    const ECS::EntityHandle entity = world.CreateEntity();
+    world.AddComponentImmediate<Components::AiPlannerComponent>(entity, comp);
     planner.SetEntityCounter(entity, kAmmoKey, 0);
 
     planner.Update(world, 0.1f);
@@ -307,14 +313,17 @@ TEST(AiSmartObjectEcsTests, SyncsTransformsClaimsTimeoutsAndCleansUpOnDestroy)
     // Rotate 90 deg around +Y so local (2,0,0) maps to (0,0,-2).
     const Mathematics::Quaternion rotY90 =
         Mathematics::Quaternion::FromAxisAngle({0.0f, 1.0f, 0.0f}, 3.14159265f * 0.5f);
-    const ECS::EntityHandle stationEntity =
-        world.Create(MakeTransform({10.0, 0.0, 5.0}, rotY90), station).GetHandle();
+    const ECS::EntityHandle stationEntity = world.CreateEntity();
+    world.AddComponentImmediate<Components::WorldTransform>(stationEntity, MakeTransform({10.0, 0.0, 5.0}, rotY90));
+    world.AddComponentImmediate<Components::AiSmartObjectComponent>(stationEntity, station);
 
     Components::AiSmartObjectAgentComponent repairActorCfg;
     repairActorCfg.ActorTags[0] = kRepairTag;
     repairActorCfg.TagCount = 1u;
-    const ECS::EntityHandle actorA = world.Create(repairActorCfg).GetHandle();
-    const ECS::EntityHandle actorB = world.Create(repairActorCfg).GetHandle();
+    const ECS::EntityHandle actorA = world.CreateEntity();
+    world.AddComponentImmediate<Components::AiSmartObjectAgentComponent>(actorA, repairActorCfg);
+    const ECS::EntityHandle actorB = world.CreateEntity();
+    world.AddComponentImmediate<Components::AiSmartObjectAgentComponent>(actorB, repairActorCfg);
 
     AIECS::AiSmartObjectSystem smartObjectSystem;
     smartObjectSystem.Update(world, 0.016f);

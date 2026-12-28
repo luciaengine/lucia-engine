@@ -7,6 +7,7 @@
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "PhysicsECS/PhysicsWorldService.h"
 
+#include <algorithm>
 #include <atomic>
 
 namespace GameEngine::PhysicsECS
@@ -42,12 +43,13 @@ void OceanBuoyancySystem::Update(ECS::World& world, float32 deltaTime)
         return;
 
     const Physics::Vector3 gravity = PhysicsWorldService::GetSettings().gravity;
+    Physics::OceanBuoyancyConfig config;
     world.Query<ECS::Write<Components::BuoyancyComponent>, ECS::Read<Components::PhysicsBody>>().Each(
         [&](ECS::EntityHandle /*entity*/,
             Components::BuoyancyComponent& buoyancy,
             const Components::PhysicsBody& body)
         {
-            if (!body.initialized || !body.body.IsValid() || !buoyancy.Config.Enabled)
+            if (!body.initialized || !body.body.IsValid() || !buoyancy.Enabled || buoyancy.ProbeCount == 0u)
             {
                 buoyancy.SubmergedFraction = 0.0f;
                 buoyancy.SubmergedProbeCount = 0u;
@@ -56,11 +58,27 @@ void OceanBuoyancySystem::Update(ECS::World& world, float32 deltaTime)
                 return;
             }
 
+            const size_t probeCount =
+                std::min(static_cast<size_t>(buoyancy.ProbeCount), static_cast<size_t>(Components::BuoyancyComponent::kMaxInlineProbes));
+            config.Probes.assign(buoyancy.Probes.data(), buoyancy.Probes.data() + probeCount);
+            config.WaterDensity = buoyancy.WaterDensity;
+            config.BuoyancyMultiplier = buoyancy.BuoyancyMultiplier;
+            config.QuadraticDragCoefficient = buoyancy.QuadraticDragCoefficient;
+            config.LinearViscosity = buoyancy.LinearViscosity;
+            config.QuadraticAngularDrag = buoyancy.QuadraticAngularDrag;
+            config.LinearAngularDrag = buoyancy.LinearAngularDrag;
+            config.ReferenceAreaScale = buoyancy.ReferenceAreaScale;
+            config.MaxForcePerProbe = buoyancy.MaxForcePerProbe;
+            config.AngularStabilizationStiffness = buoyancy.AngularStabilizationStiffness;
+            config.AngularStabilizationDamping = buoyancy.AngularStabilizationDamping;
+            config.AlignStabilizationToWaveNormal = buoyancy.AlignStabilizationToWaveNormal;
+            config.Enabled = buoyancy.Enabled;
+
             const float32 mass = (buoyancy.MassOverride > 0.0f) ? buoyancy.MassOverride : body.mass;
             const Physics::OceanBuoyancyResult result = Physics::ApplyOceanBuoyancy(*physics,
                                                                                     body.body,
                                                                                     mass,
-                                                                                    buoyancy.Config,
+                                                                                    config,
                                                                                     *sampler,
                                                                                     gravity,
                                                                                     deltaTime,

@@ -177,6 +177,10 @@ if(BUILD_TESTING)
     )
     target_link_libraries(ParticleGpuSimulatorTests PRIVATE
         GameEngineRendering
+        FileSystemObjects
+        Memory
+        AssetCore
+        Image
         Mathematics
         Types
         Logger

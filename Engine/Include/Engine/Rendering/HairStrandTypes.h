@@ -158,11 +158,11 @@ constexpr HairLodTier SelectHairLodTier(
 
     const auto covBand = [&](float cStrands, float cCards, float cMesh) -> uint32_t
     {
-        if (c >= cStrands)
+        if (cov >= cStrands)
             return 0u;
-        if (c >= cCards)
+        if (cov >= cCards)
             return 1u;
-        if (c >= cMesh)
+        if (cov >= cMesh)
             return 2u;
         return 3u;
     };

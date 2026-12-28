@@ -14,12 +14,12 @@ struct InputValue
 {
     Mathematics::Vector2 Value{0.0f, 0.0f};
 
-    static constexpr InputValue FromScalar(float scalar) noexcept
+    static InputValue FromScalar(float scalar) noexcept
     {
         return InputValue{Mathematics::Vector2{scalar, 0.0f}};
     }
 
-    constexpr float Scalar() const noexcept { return Value.x; }
+    float Scalar() const noexcept { return Value.x; }
 };
 
 /// Dead-zone geometry applied by DeadZoneModifier.

@@ -451,12 +451,12 @@ TEST(PhysicsDepthTests, ArchimedesBuoyancyEquilibriumQuadraticDragAndStabilizati
     ecsWorld.AddComponentImmediate<Components::PhysicsBody>(entity, pb);
 
     Components::BuoyancyComponent buoy{};
-    buoy.Config.Probes = GenerateBoxBuoyancyProbes(Vector3(0.5f, 0.5f, 0.5f), 2u, 1u, 2u, 1.0f);
-    buoy.Config.WaterDensity = kWaterDensity;
-    buoy.Config.QuadraticDragCoefficient = 1.5f;
-    buoy.Config.LinearViscosity = 0.8f;
-    buoy.Config.QuadraticAngularDrag = 0.8f;
-    buoy.Config.LinearAngularDrag = 0.5f;
+    buoy.SetProbes(GenerateBoxBuoyancyProbes(Vector3(0.5f, 0.5f, 0.5f), 2u, 1u, 2u, 1.0f));
+    buoy.WaterDensity = kWaterDensity;
+    buoy.QuadraticDragCoefficient = 1.5f;
+    buoy.LinearViscosity = 0.8f;
+    buoy.QuadraticAngularDrag = 0.8f;
+    buoy.LinearAngularDrag = 0.5f;
     ecsWorld.AddComponentImmediate<Components::BuoyancyComponent>(entity, buoy);
 
     PhysicsECS::OceanBuoyancySystem system(&calmWater);
