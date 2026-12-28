@@ -1,5 +1,8 @@
 #include "SparseVoxelTree.h"
+#include "VoxImporter.h"
 #include "VoxelChunk.h"
+#include "VoxelDestruction.h"
+#include "VoxelIslandSplitter.h"
 #include "VoxelLighting.h"
 #include "VoxelRemesh.h"
 #include "VoxelWorldComponent.h"
@@ -27,6 +30,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <vector>
 
@@ -698,6 +702,435 @@ TEST(VoxelWorldTests, VoxelWorldExtractionSystemHeadlessAndResolveExternalMesh)
     Engine::Renderer::UnregisterExternalCpuMeshProvider(kVoxelWorldProviderId);
     ReleaseAllVoxelWorldColliders();
     Engine::Renderer::ProceduralMeshInstanceService::Get().ReleaseProvider(kVoxelWorldProviderId, nullptr);
+}
+
+void AppendU32Le(std::vector<std::uint8_t>& outBytes, std::uint32_t value)
+{
+    outBytes.push_back(static_cast<std::uint8_t>(value & 0xFFu));
+    outBytes.push_back(static_cast<std::uint8_t>((value >> 8) & 0xFFu));
+    outBytes.push_back(static_cast<std::uint8_t>((value >> 16) & 0xFFu));
+    outBytes.push_back(static_cast<std::uint8_t>((value >> 24) & 0xFFu));
+}
+
+void AppendTag(std::vector<std::uint8_t>& outBytes, const char tag[4])
+{
+    outBytes.insert(outBytes.end(), tag, tag + 4);
+}
+
+void AppendChunk(std::vector<std::uint8_t>& outBytes,
+                 const char tag[4],
+                 const std::vector<std::uint8_t>& content,
+                 const std::vector<std::uint8_t>& children = {})
+{
+    AppendTag(outBytes, tag);
+    AppendU32Le(outBytes, static_cast<std::uint32_t>(content.size()));
+    AppendU32Le(outBytes, static_cast<std::uint32_t>(children.size()));
+    outBytes.insert(outBytes.end(), content.begin(), content.end());
+    outBytes.insert(outBytes.end(), children.begin(), children.end());
+}
+
+std::vector<std::uint8_t> BuildVoxFileBytes(std::uint32_t version,
+                                            const std::vector<std::uint8_t>& mainChildren)
+{
+    std::vector<std::uint8_t> bytes;
+    AppendTag(bytes, "VOX ");
+    AppendU32Le(bytes, version);
+    AppendChunk(bytes, "MAIN", {}, mainChildren);
+    return bytes;
+}
+
+TEST(VoxelWorldTests, VoxImporterValidWithAndWithoutPaletteAndUnknownChunks)
+{
+    std::vector<std::uint8_t> sizeContent;
+    AppendU32Le(sizeContent, 8u);
+    AppendU32Le(sizeContent, 6u);
+    AppendU32Le(sizeContent, 5u);
+
+    std::vector<std::uint8_t> xyziContent;
+    AppendU32Le(xyziContent, 3u);
+    xyziContent.insert(xyziContent.end(), {1, 2, 3, 7});
+    xyziContent.insert(xyziContent.end(), {4, 1, 2, 12});
+    xyziContent.insert(xyziContent.end(), {7, 5, 4, 200});
+
+    std::vector<std::uint8_t> nestedChild;
+    AppendChunk(nestedChild, "SUBX", {0xAA, 0xBB, 0xCC});
+
+    std::vector<std::uint8_t> childrenNoPalette;
+    AppendChunk(childrenNoPalette, "SIZE", sizeContent);
+    AppendChunk(childrenNoPalette, "NOTE", {1, 2, 3, 4});
+    AppendChunk(childrenNoPalette, "XYZI", xyziContent);
+    AppendChunk(childrenNoPalette, "META", {9, 8}, nestedChild);
+
+    const std::vector<std::uint8_t> bytesNoPalette = BuildVoxFileBytes(150u, childrenNoPalette);
+    const VoxImportResult resultNoPalette = ImportVoxFromBytes(bytesNoPalette);
+    ASSERT_TRUE(resultNoPalette.Success) << resultNoPalette.Error;
+    EXPECT_EQ(resultNoPalette.Model.Version, 150u);
+    EXPECT_EQ(resultNoPalette.Model.Size, Mathematics::Vector3Int(8, 6, 5));
+    ASSERT_EQ(resultNoPalette.Model.Voxels.size(), 3u);
+    EXPECT_EQ(resultNoPalette.Model.Voxels[0].Position, Mathematics::Vector3Int(1, 2, 3));
+    EXPECT_EQ(resultNoPalette.Model.Voxels[0].ColorIndex, 7u);
+    EXPECT_EQ(resultNoPalette.Model.Voxels[2].Position, Mathematics::Vector3Int(7, 5, 4));
+    EXPECT_EQ(resultNoPalette.Model.Voxels[2].ColorIndex, 200u);
+    EXPECT_FALSE(resultNoPalette.Model.HasCustomPalette);
+    EXPECT_EQ(resultNoPalette.Model.SkippedChunkCount, 2u);
+    EXPECT_EQ(resultNoPalette.Model.Palette[7], GetDefaultVoxPalette()[7]);
+
+    // Custom RGBA palette (entry slot colorIndex - 1 maps to Palette[colorIndex]).
+    std::vector<std::uint8_t> rgbaContent(kVoxPaletteSize * 4u, 0u);
+    const std::size_t slotOffset = 11u * 4u; // colorIndex 12 -> slot 11
+    rgbaContent[slotOffset + 0] = 255u;
+    rgbaContent[slotOffset + 1] = 128u;
+    rgbaContent[slotOffset + 2] = 64u;
+    rgbaContent[slotOffset + 3] = 255u;
+
+    std::vector<std::uint8_t> childrenWithPalette = childrenNoPalette;
+    AppendChunk(childrenWithPalette, "RGBA", rgbaContent);
+    const std::vector<std::uint8_t> bytesWithPalette = BuildVoxFileBytes(200u, childrenWithPalette);
+
+    TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("vox_importer"));
+    const std::filesystem::path voxPath = temp.Path() / "sample.vox";
+    {
+        std::ofstream stream(voxPath, std::ios::binary);
+        ASSERT_TRUE(stream.is_open());
+        stream.write(reinterpret_cast<const char*>(bytesWithPalette.data()),
+                     static_cast<std::streamsize>(bytesWithPalette.size()));
+    }
+
+    const VoxImportResult resultWithPalette = ImportVoxFromFile(voxPath);
+    ASSERT_TRUE(resultWithPalette.Success) << resultWithPalette.Error;
+    EXPECT_EQ(resultWithPalette.Model.Version, 200u);
+    EXPECT_TRUE(resultWithPalette.Model.HasCustomPalette);
+    const ColorSRGB expectedColor = ColorSRGB::FromSRGB255(255u, 128u, 64u, 255u);
+    EXPECT_NEAR(resultWithPalette.Model.Palette[12].r, expectedColor.r, 1e-5f);
+    EXPECT_NEAR(resultWithPalette.Model.Palette[12].g, expectedColor.g, 1e-5f);
+    EXPECT_NEAR(resultWithPalette.Model.Palette[12].b, expectedColor.b, 1e-5f);
+    EXPECT_NEAR(resultWithPalette.Model.Palette[12].a, expectedColor.a, 1e-5f);
+
+    VoxChunkImportOptions buildOptions;
+    buildOptions.EmissivePaletteIndices = {12u};
+    const VoxChunkBuildResult built = BuildChunksFromVoxModel(resultWithPalette.Model, buildOptions);
+    EXPECT_EQ(built.Chunks.size(), 1u);
+    ASSERT_EQ(built.EmissivePositions.size(), 1u);
+    EXPECT_EQ(built.EmissivePositions[0], Mathematics::Vector3Int(4, 1, 2));
+    const auto chunkIt = built.Chunks.find(VoxelChunkCoord{0, 0, 0});
+    ASSERT_NE(chunkIt, built.Chunks.end());
+    EXPECT_EQ(chunkIt->second.Get(1, 2, 3), static_cast<VoxelMaterialId>(7u));
+    EXPECT_EQ(chunkIt->second.Get(4, 1, 2), kMaterialEmissive);
+}
+
+TEST(VoxelWorldTests, VoxImporterRejectsMalformedAndTruncatedBuffers)
+{
+    EXPECT_FALSE(ImportVoxFromBytes({}).Success);
+
+    const std::vector<std::uint8_t> badMagic = {'N', 'O', 'P', 'E', 150, 0, 0, 0};
+    EXPECT_FALSE(ImportVoxFromBytes(badMagic).Success);
+
+    const std::vector<std::uint8_t> badVersion = BuildVoxFileBytes(0u, {});
+    EXPECT_FALSE(ImportVoxFromBytes(badVersion).Success);
+
+    std::vector<std::uint8_t> nonMainRoot;
+    AppendTag(nonMainRoot, "VOX ");
+    AppendU32Le(nonMainRoot, 150u);
+    AppendChunk(nonMainRoot, "SIZE", {});
+    EXPECT_FALSE(ImportVoxFromBytes(nonMainRoot).Success);
+
+    std::vector<std::uint8_t> mainWithContent;
+    AppendTag(mainWithContent, "VOX ");
+    AppendU32Le(mainWithContent, 150u);
+    AppendChunk(mainWithContent, "MAIN", {1, 2, 3, 4});
+    EXPECT_FALSE(ImportVoxFromBytes(mainWithContent).Success);
+
+    // Overflowing childrenBytes must be rejected without crashing.
+    std::vector<std::uint8_t> overflowChildren;
+    AppendTag(overflowChildren, "VOX ");
+    AppendU32Le(overflowChildren, 150u);
+    AppendTag(overflowChildren, "MAIN");
+    AppendU32Le(overflowChildren, 0u);
+    AppendU32Le(overflowChildren, 0xFFFFFFFFu);
+    const VoxImportResult overflowResult = ImportVoxFromBytes(overflowChildren);
+    EXPECT_FALSE(overflowResult.Success);
+    EXPECT_FALSE(overflowResult.Error.empty());
+
+    // XYZI before SIZE must fail.
+    std::vector<std::uint8_t> xyziOnly;
+    AppendU32Le(xyziOnly, 0u);
+    std::vector<std::uint8_t> badOrderChildren;
+    AppendChunk(badOrderChildren, "XYZI", xyziOnly);
+    EXPECT_FALSE(ImportVoxFromBytes(BuildVoxFileBytes(150u, badOrderChildren)).Success);
+
+    // Missing SIZE must fail.
+    EXPECT_FALSE(ImportVoxFromBytes(BuildVoxFileBytes(150u, {})).Success);
+
+    // Truncated XYZI payload (declares 2 voxels but only contains 1).
+    std::vector<std::uint8_t> sizeContent;
+    AppendU32Le(sizeContent, 4u);
+    AppendU32Le(sizeContent, 4u);
+    AppendU32Le(sizeContent, 4u);
+    std::vector<std::uint8_t> badXyzi;
+    AppendU32Le(badXyzi, 2u);
+    badXyzi.insert(badXyzi.end(), {1, 1, 1, 5});
+    std::vector<std::uint8_t> truncChildren;
+    AppendChunk(truncChildren, "SIZE", sizeContent);
+    AppendChunk(truncChildren, "XYZI", badXyzi);
+    EXPECT_FALSE(ImportVoxFromBytes(BuildVoxFileBytes(150u, truncChildren)).Success);
+
+    // Out-of-bounds voxel coordinates.
+    std::vector<std::uint8_t> oobXyzi;
+    AppendU32Le(oobXyzi, 1u);
+    oobXyzi.insert(oobXyzi.end(), {4, 0, 0, 1});
+    std::vector<std::uint8_t> oobChildren;
+    AppendChunk(oobChildren, "SIZE", sizeContent);
+    AppendChunk(oobChildren, "XYZI", oobXyzi);
+    EXPECT_FALSE(ImportVoxFromBytes(BuildVoxFileBytes(150u, oobChildren)).Success);
+
+    // Wrong RGBA chunk size.
+    std::vector<std::uint8_t> badRgbaChildren;
+    AppendChunk(badRgbaChildren, "SIZE", sizeContent);
+    AppendChunk(badRgbaChildren, "RGBA", {1, 2, 3, 4});
+    EXPECT_FALSE(ImportVoxFromBytes(BuildVoxFileBytes(150u, badRgbaChildren)).Success);
+
+    // Missing file path.
+    EXPECT_FALSE(ImportVoxFromFile("/nonexistent/path/missing_model.vox").Success);
+}
+
+TEST(VoxelWorldTests, VoxelDestructionCarveSphereBoxAndCapsuleExactCounts)
+{
+    VoxelDestructionVolume volume;
+    VoxelChunk chunk({0, 0, 0});
+    chunk.Fill(kMaterialStone);
+    volume.InsertChunk(std::move(chunk), false);
+
+    // Sphere of radius 2 centered at voxel (4, 4, 4) center (4.5, 4.5, 4.5).
+    std::size_t expectedSphereCount = 0;
+    for (int z = 0; z < kChunkSize; ++z)
+    {
+        for (int y = 0; y < kChunkSize; ++y)
+        {
+            for (int x = 0; x < kChunkSize; ++x)
+            {
+                const int dx = x - 4;
+                const int dy = y - 4;
+                const int dz = z - 4;
+                if (dx * dx + dy * dy + dz * dz <= 4)
+                    ++expectedSphereCount;
+            }
+        }
+    }
+
+    ASSERT_NE(volume.GetChunk({0, 0, 0}), nullptr);
+    const std::size_t solidBefore = volume.GetChunk({0, 0, 0})->CountSolid();
+    const CarveResult sphereResult = volume.CarveSphere({4.5f, 4.5f, 4.5f}, 2.0f);
+    EXPECT_EQ(sphereResult.CarvedCount(), expectedSphereCount);
+    EXPECT_EQ(volume.GetChunk({0, 0, 0})->CountSolid(), solidBefore - expectedSphereCount);
+    EXPECT_FALSE(sphereResult.AffectedBounds.IsEmpty());
+    EXPECT_EQ(volume.GetVoxel({4, 4, 4}), kMaterialAir);
+
+    // Box centered at (11.5, 4.5, 4.5) with half-extents (1.0, 1.0, 1.0) carves exact 3x3x3 = 27 voxels.
+    const CarveResult boxResult = volume.CarveBox({11.5f, 4.5f, 4.5f}, {1.0f, 1.0f, 1.0f});
+    EXPECT_EQ(boxResult.CarvedCount(), 27u);
+    EXPECT_EQ(volume.GetVoxel({10, 3, 3}), kMaterialAir);
+    EXPECT_EQ(volume.GetVoxel({12, 5, 5}), kMaterialAir);
+    EXPECT_EQ(volume.GetVoxel({9, 4, 4}), kMaterialStone);
+
+    // Capsule from (4.5, 11.5, 4.5) to (8.5, 11.5, 4.5) radius 1.0: 5 interior centers + 6-neighbors = 5 + 2 + 4*5 = 27 voxels.
+    const CarveResult capsuleResult = volume.CarveCapsule({4.5f, 11.5f, 4.5f}, {8.5f, 11.5f, 4.5f}, 1.0f);
+    EXPECT_EQ(capsuleResult.CarvedCount(), 27u);
+    EXPECT_EQ(volume.GetVoxel({6, 12, 4}), kMaterialAir);
+    EXPECT_EQ(volume.GetVoxel({3, 11, 4}), kMaterialAir);
+    EXPECT_EQ(volume.GetVoxel({9, 11, 4}), kMaterialAir);
+    EXPECT_EQ(volume.GetVoxel({6, 13, 4}), kMaterialStone);
+}
+
+TEST(VoxelWorldTests, VoxelDestructionRemeshHitchBudgetThrottlesBacklog)
+{
+    VoxelDestructionVolume volume;
+    for (int chunkX = 0; chunkX < 6; ++chunkX)
+    {
+        VoxelChunk chunk({chunkX, 0, 0});
+        chunk.Fill(kMaterialStone);
+        volume.InsertChunk(std::move(chunk), true);
+    }
+
+    EXPECT_EQ(volume.PendingRemeshCount(), 6u);
+
+    const RemeshTickResult pausedTick = volume.TickRemesh({0u, std::chrono::microseconds{0}});
+    EXPECT_TRUE(pausedTick.RemeshedChunks.empty());
+    EXPECT_EQ(pausedTick.PendingRemaining, 6u);
+
+    const RemeshTickResult tick1 = volume.TickRemesh({2u, std::chrono::microseconds{0}});
+    ASSERT_EQ(tick1.RemeshedChunks.size(), 2u);
+    EXPECT_EQ(tick1.PendingRemaining, 4u);
+    const VoxelMesh* remeshedChunk = volume.GetChunkMesh(tick1.RemeshedChunks[0]);
+    ASSERT_NE(remeshedChunk, nullptr);
+    EXPECT_GT(remeshedChunk->CountQuads(), 0u);
+
+    const RemeshTickResult tick2 = volume.TickRemesh({2u, std::chrono::microseconds{0}});
+    EXPECT_EQ(tick2.RemeshedChunks.size(), 2u);
+    EXPECT_EQ(tick2.PendingRemaining, 2u);
+
+    const RemeshTickResult tick3 = volume.TickRemesh({4u, std::chrono::microseconds{0}});
+    EXPECT_EQ(tick3.RemeshedChunks.size(), 2u);
+    EXPECT_EQ(tick3.PendingRemaining, 0u);
+
+    // Carving on the border between chunks 0 and 1 must re-dirty both chunks.
+    const CarveResult borderCarve = volume.CarveBox({15.5f, 8.5f, 8.5f}, {0.25f, 0.25f, 0.25f});
+    EXPECT_EQ(borderCarve.CarvedCount(), 1u);
+    EXPECT_EQ(volume.PendingRemeshCount(), 2u);
+}
+
+TEST(VoxelWorldTests, VoxelIslandSplitterKeepsAnchoredAndDetachesFloatingIslands)
+{
+    VoxelDestructionVolume volume;
+    VoxelChunk chunk({0, 0, 0});
+
+    // Anchored pillar on ground Y=0.
+    for (int y = 0; y <= 6; ++y)
+        chunk.Set(2, y, 2, kMaterialStone);
+
+    // Diagonally adjacent single voxel (not 6-connected to the pillar -> must detach).
+    chunk.Set(3, 1, 3, kMaterialSoil);
+
+    // Floating 2x2x2 stone block (density 2) plus 1 soil voxel on top (density 1).
+    double expectedWeightedX = 0.0;
+    double expectedWeightedY = 0.0;
+    double expectedWeightedZ = 0.0;
+    double expectedMass = 0.0;
+    for (int z = 6; z <= 7; ++z)
+    {
+        for (int y = 5; y <= 6; ++y)
+        {
+            for (int x = 6; x <= 7; ++x)
+            {
+                chunk.Set(x, y, z, kMaterialStone);
+                expectedWeightedX += (static_cast<double>(x) + 0.5) * 2.0;
+                expectedWeightedY += (static_cast<double>(y) + 0.5) * 2.0;
+                expectedWeightedZ += (static_cast<double>(z) + 0.5) * 2.0;
+                expectedMass += 2.0;
+            }
+        }
+    }
+    chunk.Set(6, 7, 6, kMaterialSoil);
+    expectedWeightedX += 6.5 * 1.0;
+    expectedWeightedY += 7.5 * 1.0;
+    expectedWeightedZ += 6.5 * 1.0;
+    expectedMass += 1.0;
+
+    volume.InsertChunk(std::move(chunk), false);
+
+    IslandSplitOptions options;
+    options.RegionMin = {0, 0, 0};
+    options.RegionMax = {15, 15, 15};
+    options.GroundY = 0;
+    options.DetachFromVolume = true;
+    options.DensityForMaterial = [](VoxelMaterialId material) {
+        return material == kMaterialStone ? 2.0f : 1.0f;
+    };
+
+    const IslandSplitResult split = SplitFloatingIslands(volume, options);
+    EXPECT_EQ(split.AnchoredComponentCount, 1u);
+    ASSERT_EQ(split.FloatingIslands.size(), 2u);
+
+    // Anchored pillar remains solid; detached voxels are cleared.
+    EXPECT_EQ(volume.GetVoxel({2, 0, 2}), kMaterialStone);
+    EXPECT_EQ(volume.GetVoxel({2, 6, 2}), kMaterialStone);
+    EXPECT_EQ(volume.GetVoxel({3, 1, 3}), kMaterialAir);
+    EXPECT_EQ(volume.GetVoxel({6, 5, 6}), kMaterialAir);
+    EXPECT_EQ(volume.GetVoxel({6, 7, 6}), kMaterialAir);
+
+    const VoxelIslandDescriptor* largeIsland = nullptr;
+    for (const VoxelIslandDescriptor& island : split.FloatingIslands)
+    {
+        if (island.VoxelCount() == 9u)
+            largeIsland = &island;
+    }
+    ASSERT_NE(largeIsland, nullptr);
+    EXPECT_NEAR(largeIsland->TotalMass, static_cast<float>(expectedMass), 1e-4f);
+    EXPECT_NEAR(largeIsland->CenterOfMass.x, static_cast<float>(expectedWeightedX / expectedMass), 1e-4f);
+    EXPECT_NEAR(largeIsland->CenterOfMass.y, static_cast<float>(expectedWeightedY / expectedMass), 1e-4f);
+    EXPECT_NEAR(largeIsland->CenterOfMass.z, static_cast<float>(expectedWeightedZ / expectedMass), 1e-4f);
+    EXPECT_NEAR(largeIsland->WorldBounds.min.x, 6.0f, 1e-4f);
+    EXPECT_NEAR(largeIsland->WorldBounds.max.x, 8.0f, 1e-4f);
+    EXPECT_NEAR(largeIsland->WorldBounds.min.y, 5.0f, 1e-4f);
+    EXPECT_NEAR(largeIsland->WorldBounds.max.y, 8.0f, 1e-4f);
+    EXPECT_NEAR(largeIsland->LocalBounds.min.x, 6.0f - largeIsland->CenterOfMass.x, 1e-4f);
+    EXPECT_NEAR(largeIsland->LocalBounds.max.y, 8.0f - largeIsland->CenterOfMass.y, 1e-4f);
+
+    // Boundary anchoring keeps a floating bridge anchored when solid voxels sit outside the scan region.
+    volume.SetVoxel({10, 8, 10}, kMaterialStone);
+    volume.SetVoxel({11, 8, 10}, kMaterialStone);
+    IslandSplitOptions boundaryOptions;
+    boundaryOptions.RegionMin = {10, 8, 10};
+    boundaryOptions.RegionMax = {10, 8, 10};
+    boundaryOptions.GroundY = 0;
+    boundaryOptions.TreatRegionBoundaryAsAnchored = true;
+    boundaryOptions.DetachFromVolume = true;
+    const IslandSplitResult anchoredSplit = SplitFloatingIslands(volume, boundaryOptions);
+    EXPECT_EQ(anchoredSplit.AnchoredComponentCount, 1u);
+    EXPECT_TRUE(anchoredSplit.FloatingIslands.empty());
+    EXPECT_EQ(volume.GetVoxel({10, 8, 10}), kMaterialStone);
+}
+
+TEST(VoxelWorldTests, EmissiveVoxelClusterLightingInjectAndCarve)
+{
+    VoxelLightVolume lights(16, 16, 16);
+    VoxelDestructionVolume volume;
+    volume.AttachLightVolume(&lights, {0, 0, 0}, {15, 13, 9});
+
+    VoxelChunk baseChunk({0, 0, 0});
+    baseChunk.Set(4, 4, 5, kMaterialStone);
+    volume.InsertChunk(std::move(baseChunk), false);
+    volume.SyncLightVolumeFromChunks();
+    EXPECT_EQ(lights.GetLight(7, 5, 5).Red, 0u);
+
+    // Inject an emissive cluster via VoxChunkBuildResult and verify neighbor luminance rises.
+    VoxChunkBuildResult imported;
+    VoxelChunk importedChunk({0, 0, 0});
+    importedChunk.Set(4, 4, 5, kMaterialStone);
+    importedChunk.Set(5, 5, 5, kMaterialEmissive);
+    importedChunk.Set(6, 5, 5, kMaterialEmissive);
+    imported.Chunks.emplace(VoxelChunkCoord{0, 0, 0}, std::move(importedChunk));
+    imported.EmissivePositions = {{5, 5, 5}, {6, 5, 5}};
+    volume.LoadFromVoxBuildResult(imported, true);
+
+    EXPECT_EQ(lights.GetLight(7, 5, 5).Red, 14u);
+    EXPECT_EQ(lights.GetLight(7, 5, 5).Green, 12u);
+    EXPECT_EQ(lights.GetLight(7, 5, 5).Blue, 8u);
+
+    // Carve the nearer emissive voxel; neighbor luminance must step down to the farther emitter.
+    const CarveResult firstCarve = volume.CarveSphere({6.5f, 5.5f, 5.5f}, 0.4f);
+    EXPECT_EQ(firstCarve.EmissiveRemovedCount, 1u);
+    EXPECT_EQ(lights.GetLight(7, 5, 5).Red, 13u);
+    EXPECT_EQ(lights.GetLight(7, 5, 5).Green, 11u);
+    EXPECT_EQ(lights.GetLight(7, 5, 5).Blue, 7u);
+
+    // Carve the remaining emissive voxel; neighbor luminance must return to zero.
+    const CarveResult secondCarve = volume.CarveSphere({5.5f, 5.5f, 5.5f}, 0.4f);
+    EXPECT_EQ(secondCarve.EmissiveRemovedCount, 1u);
+    EXPECT_EQ(lights.GetLight(7, 5, 5).Red, 0u);
+    EXPECT_EQ(lights.GetLight(7, 5, 5).Green, 0u);
+    EXPECT_EQ(lights.GetLight(7, 5, 5).Blue, 0u);
+
+    // Direct cluster inject/remove matches a full recompute bit-for-bit.
+    VoxelLightVolume direct(12, 12, 12);
+    const std::vector<Mathematics::Vector3Int> cluster = {{3, 5, 5}, {7, 5, 5}};
+    direct.InjectEmissiveCluster(cluster, {15, 10, 6});
+    direct.RemoveEmissiveVoxel(3, 5, 5, false);
+
+    VoxelLightVolume reference(12, 12, 12);
+    reference.SetEmitter(7, 5, 5, {15, 10, 6});
+    reference.RecomputeAll();
+    for (int z = 0; z < 12; ++z)
+    {
+        for (int y = 0; y < 12; ++y)
+        {
+            for (int x = 0; x < 12; ++x)
+            {
+                EXPECT_EQ(direct.GetLight(x, y, z).Red, reference.GetLight(x, y, z).Red);
+                EXPECT_EQ(direct.GetLight(x, y, z).Green, reference.GetLight(x, y, z).Green);
+                EXPECT_EQ(direct.GetLight(x, y, z).Blue, reference.GetLight(x, y, z).Blue);
+            }
+        }
+    }
 }
 
 } // namespace

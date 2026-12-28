@@ -1,6 +1,7 @@
 #include "VoxelLighting.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace GameEngine::VoxelWorld
@@ -96,7 +97,7 @@ void VoxelLightVolume::LoadFromChunk(const VoxelChunk& chunk, bool seedEmissiveV
                 {
                     // Emissive lamps act as transparent bright warm light sources.
                     m_Opaque[idx] = 0;
-                    m_Emitters[idx] = LightColor{15, 13, 9};
+                    m_Emitters[idx] = kDefaultEmissiveLight;
                 }
                 else if (mat != kMaterialAir)
                 {
@@ -432,6 +433,73 @@ void VoxelLightVolume::SetEmitter(int x, int y, int z, LightColor emission)
 void VoxelLightVolume::RemoveEmitter(int x, int y, int z)
 {
     SetEmitter(x, y, z, LightColor{});
+}
+
+void VoxelLightVolume::InjectEmissiveVoxel(int x, int y, int z, LightColor emission)
+{
+    if (!IsInBounds(x, y, z))
+        return;
+
+    if (IsOpaque(x, y, z))
+        SetOpaque(x, y, z, false);
+    SetEmitter(x, y, z, emission);
+}
+
+void VoxelLightVolume::RemoveEmissiveVoxel(int x, int y, int z, bool replaceWithOpaque)
+{
+    if (!IsInBounds(x, y, z))
+        return;
+
+    RemoveEmitter(x, y, z);
+    if (replaceWithOpaque)
+        SetOpaque(x, y, z, true);
+}
+
+void VoxelLightVolume::InjectEmissiveCluster(std::span<const Mathematics::Vector3Int> positions,
+                                             LightColor emission)
+{
+    emission.Red = std::min(emission.Red, kMaxLightLevel);
+    emission.Green = std::min(emission.Green, kMaxLightLevel);
+    emission.Blue = std::min(emission.Blue, kMaxLightLevel);
+
+    std::array<std::vector<Coord>, 3> queues;
+    const std::array<std::uint8_t, 3> targetLevels = {emission.Red, emission.Green, emission.Blue};
+
+    for (const Mathematics::Vector3Int& position : positions)
+    {
+        if (!IsInBounds(position.X, position.Y, position.Z))
+            continue;
+
+        if (IsOpaque(position.X, position.Y, position.Z))
+            SetOpaque(position.X, position.Y, position.Z, false);
+
+        const std::size_t cellIndex = ToIndex(position.X, position.Y, position.Z);
+        const LightColor previous = m_Emitters[cellIndex];
+        const bool needsDimming = emission.Red < previous.Red ||
+                                  emission.Green < previous.Green ||
+                                  emission.Blue < previous.Blue;
+        if (needsDimming)
+        {
+            SetEmitter(position.X, position.Y, position.Z, emission);
+            continue;
+        }
+
+        m_Emitters[cellIndex] = emission;
+        for (int channel = 0; channel < 3; ++channel)
+        {
+            if (targetLevels[channel] > m_Light[cellIndex].Channel(channel))
+            {
+                m_Light[cellIndex].SetChannel(channel, targetLevels[channel]);
+                queues[channel].push_back({position.X, position.Y, position.Z});
+            }
+        }
+    }
+
+    for (std::size_t channel = 0; channel < 3; ++channel)
+    {
+        if (!queues[channel].empty())
+            PropagateChannel(static_cast<int>(channel), queues[channel]);
+    }
 }
 
 void VoxelLightVolume::RecomputeAll()

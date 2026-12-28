@@ -1,10 +1,12 @@
 #pragma once
 
 #include "Mathematics/Vector3.h"
+#include "Mathematics/Vector3Int.h"
 #include "VoxelChunk.h"
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 namespace GameEngine::VoxelWorld
@@ -21,6 +23,8 @@ struct LightColor
     bool IsZero() const noexcept { return Red == 0 && Green == 0 && Blue == 0; }
     bool operator==(const LightColor&) const = default;
 };
+
+inline constexpr LightColor kDefaultEmissiveLight{15, 13, 9};
 
 struct LightSample
 {
@@ -78,6 +82,10 @@ public:
     LightColor GetEmitter(int x, int y, int z) const noexcept;
     void SetEmitter(int x, int y, int z, LightColor emission);
     void RemoveEmitter(int x, int y, int z);
+    void InjectEmissiveVoxel(int x, int y, int z, LightColor emission = kDefaultEmissiveLight);
+    void RemoveEmissiveVoxel(int x, int y, int z, bool replaceWithOpaque = false);
+    void InjectEmissiveCluster(std::span<const Mathematics::Vector3Int> positions,
+                               LightColor emission = kDefaultEmissiveLight);
 
     LightSample GetLight(int x, int y, int z) const noexcept;
     LightSampleFloat SampleTrilinear(const Mathematics::Vector3& position) const noexcept;
