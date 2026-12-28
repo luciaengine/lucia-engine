@@ -177,10 +177,7 @@ VisBufferDecalOutputs VisBufferDecalFeature::DeclarePasses(
     const RenderGraph::RGTexture normalTex = hasNormal ? inputs.NormalRoughness : fallbackRgba;
 
     std::vector<VisBufferDecalGPU> sorted(inputs.Decals.begin(), inputs.Decals.end());
-    std::stable_sort(sorted.begin(), sorted.end(), [](const VisBufferDecalGPU& a, const VisBufferDecalGPU& b)
-    {
-        return a.EmissiveAndOrder.w < b.EmissiveAndOrder.w;
-    });
+    SortVisBufferDecals(sorted);
 
     const uint32_t decalCount = static_cast<uint32_t>(sorted.size());
     const uint64_t decalBytes = static_cast<uint64_t>(decalCount) * sizeof(VisBufferDecalGPU);
@@ -190,11 +187,12 @@ VisBufferDecalOutputs VisBufferDecalFeature::DeclarePasses(
         return {};
 
     std::memcpy(decalsUpload.Ptr, sorted.data(), decalBytes);
+    const uint32_t channelBits = (static_cast<uint32_t>(inputs.ActiveChannels) & 0x0Fu) << 4u;
     *paramsUpload.Ptr = VisBufferDecalParamsGPU{
         inputs.InvViewProj,
         Mathematics::Vector4(inputs.CameraPos.x, inputs.CameraPos.y, inputs.CameraPos.z, inputs.NearPlane),
         glm::uvec4(inputs.Width, inputs.Height, decalCount,
-                   (hasWorldPos ? 1u : 0u) | (hasNormal ? 2u : 0u) | (hasDepth ? 4u : 0u)),
+                   (hasWorldPos ? 1u : 0u) | (hasNormal ? 2u : 0u) | (hasDepth ? 4u : 0u) | channelBits),
     };
 
     const BufferHandle paramsBuf = paramsUpload.Buffer;
@@ -250,7 +248,12 @@ VisBufferDecalOutputs VisBufferDecalFeature::DeclarePasses(
             cl->Dispatch(groupsX, groupsY, 1u);
         });
 
-    return {outTex};
+    DBufferContract contract{};
+    contract.Width = inputs.Width;
+    contract.Height = inputs.Height;
+    contract.ActiveChannels = inputs.ActiveChannels;
+    contract.PreLightingPass = true;
+    return {outTex, contract};
 }
 
 } // namespace GameEngine::Engine::Renderer

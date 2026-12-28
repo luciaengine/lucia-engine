@@ -698,6 +698,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/Pipeline/DeviceTemporalUpscale.cpp
 	Source/Engine/Rendering/Pipeline/Features/FrameInterpolationFeature.cpp
 	Source/Engine/Rendering/Pipeline/Features/HairRenderFeature.cpp
+	Source/Engine/Rendering/HairAlembicImporter.cpp
 	Source/Engine/Rendering/Pipeline/Features/NextGenDebugOverlayFeature.cpp
 	Source/Engine/Rendering/Pipeline/Features/ReactiveMaskFeature.cpp
 	Source/Engine/Rendering/Pipeline/Features/VisBufferDecalFeature.cpp
@@ -3185,6 +3186,15 @@ endif()
                 ge_set_output_tests(HairTileBinningTests)
                 ge_stage_runtime_dependencies(HairTileBinningTests)
                 add_test(NAME HairTileBinningTests COMMAND $<TARGET_FILE:HairTileBinningTests>)
+
+                add_executable(CharacterShadingAndHairTests
+                    Tests/CharacterShadingAndHairTests.cpp)
+                target_link_libraries(CharacterShadingAndHairTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+                set_target_properties(CharacterShadingAndHairTests PROPERTIES
+                    CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Engine/Tests")
+                ge_set_output_tests(CharacterShadingAndHairTests)
+                ge_stage_runtime_dependencies(CharacterShadingAndHairTests)
+                add_test(NAME CharacterShadingAndHairTests COMMAND $<TARGET_FILE:CharacterShadingAndHairTests>)
             endif()
 
 			endif()

@@ -105,13 +105,9 @@ void VisBufferDecalNode::DeclareForView(ViewDeclare& d)
                 if (comp.DrawDistance > 0.0f)
                 {
                     const float dist = (transform.Position - CameraEye(*cam)).Length();
-                    if (dist >= comp.DrawDistance)
+                    opacity *= EvaluateDecalDistanceFade(dist, comp.DrawDistance, comp.DistanceFadeStart);
+                    if (!(opacity > 0.0f))
                         return;
-                    if (dist > comp.DistanceFadeStart && comp.DrawDistance > comp.DistanceFadeStart)
-                    {
-                        const float t = (dist - comp.DistanceFadeStart) / (comp.DrawDistance - comp.DistanceFadeStart);
-                        opacity *= Math::Clamp01(1.0f - t);
-                    }
                 }
 
                 const Mathematics::Matrix4x4 localToWorld =
@@ -130,7 +126,9 @@ void VisBufferDecalNode::DeclareForView(ViewDeclare& d)
                     transform.Basis.Transform(Mathematics::Vector3(0.0f, 0.0f, 1.0f));
                 const Mathematics::Vector3 fwd =
                     rawFwd.NormalizeOr(Mathematics::Vector3(0.0f, 1.0f, 0.0f));
-                gpu.DecalForwardAndFlags = Mathematics::Vector4(fwd.x, fwd.y, fwd.z, 0.0f);
+                gpu.DecalForwardAndFlags = Mathematics::Vector4(
+                    fwd.x, fwd.y, fwd.z,
+                    PackDecalModeAndMaskFloat(DecalBlendMode::Alpha, DecalChannelMask::All));
                 gpu.EmissiveAndOrder = Mathematics::Vector4(0.0f, 0.0f, 0.0f, static_cast<float>(comp.SortOrder));
                 decals.push_back(gpu);
             });

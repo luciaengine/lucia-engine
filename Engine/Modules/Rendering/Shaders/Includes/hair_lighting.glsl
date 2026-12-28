@@ -12,6 +12,52 @@ const uint kHairKBufferCapacity = 8u;
 const float kHairMinClipW = 1e-4;
 const float kHairAaFilterWidthPx = 1.0;
 
+// Hair LOD tier identifiers mirroring Engine::Renderer::HairLodTier.
+const uint kHairLodStrands = 0u;
+const uint kHairLodCards = 1u;
+const uint kHairLodMesh = 2u;
+const uint kHairLodCulled = 3u;
+
+float HairComputeScreenCoverage(float boundingRadius, float cameraDistance, float projScaleY)
+{
+    return clamp((max(boundingRadius, 0.0) * max(projScaleY, 0.01)) / max(cameraDistance, 1e-4), 0.0, 1.0);
+}
+
+uint HairSelectLodTier(
+    float cameraDistance,
+    float screenCoverage,
+    uint previousTier,
+    vec3 maxDistances,
+    vec3 minCoverages,
+    float hysteresisRatio)
+{
+    const float h = clamp(hysteresisRatio, 0.0, 0.45);
+    const float d = max(cameraDistance, 0.0);
+    const float c = clamp(screenCoverage, 0.0, 1.0);
+
+    const float dS = max(maxDistances.x, 0.1);
+    const float dC = max(maxDistances.y, dS);
+    const float dM = max(maxDistances.z, dC);
+
+    const float cS = clamp(minCoverages.x, 0.0, 1.0);
+    const float cC = min(clamp(minCoverages.y, 0.0, 1.0), cS);
+    const float cM = min(clamp(minCoverages.z, 0.0, 1.0), cC);
+
+    const uint distDown = (d <= dS * (1.0 + h)) ? 0u : ((d <= dC * (1.0 + h)) ? 1u : ((d <= dM * (1.0 + h)) ? 2u : 3u));
+    const uint covDown = (c >= cS * (1.0 - h)) ? 0u : ((c >= cC * (1.0 - h)) ? 1u : ((c >= cM * (1.0 - h)) ? 2u : 3u));
+    const uint downTier = max(distDown, covDown);
+
+    const uint distUp = (d <= dS * (1.0 - h)) ? 0u : ((d <= dC * (1.0 - h)) ? 1u : ((d <= dM * (1.0 - h)) ? 2u : 3u));
+    const uint covUp = (c >= cS * (1.0 + h)) ? 0u : ((c >= cC * (1.0 + h)) ? 1u : ((c >= cM * (1.0 + h)) ? 2u : 3u));
+    const uint upTier = max(distUp, covUp);
+
+    if (downTier > previousTier)
+        return downTier;
+    if (upTier < previousTier)
+        return upTier;
+    return previousTier;
+}
+
 struct HairStrandVertexGPU
 {
     vec4 positionInvMass;

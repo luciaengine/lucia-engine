@@ -62,10 +62,15 @@ struct HairGroomBuffers
     std::vector<HairCapsuleColliderGPU> Colliders;
     HairSimSettings SimSettings{};
     Mathematics::Vector4 OpacityBounds{};
+    HairLodTier CurrentLod = HairLodTier::Strands;
+    HairLodThresholds LodThresholds{};
+    mutable HairCardGeometry CardsLod{};
+    mutable HairCardGeometry MeshLod{};
     uint64_t Revision = 0u;
     mutable uint64_t UploadedRevision = 0u;
     uint64_t MaterialRevision = 0u;
     mutable uint64_t UploadedMaterialRevision = 0u;
+    mutable uint64_t LodGeometryRevision = 0u;
 };
 
 /// Shared tile-binning and k-buffer constants matching Includes/hair_lighting.glsl.
@@ -136,6 +141,14 @@ class HairRenderFeature final : public IRenderFeature
         const HairSimSettings& simSettings = {},
         std::span<const uint8_t> materialFollowsWeather = {});
     void UpdateViewWeatherWetness(Rendering::ViewId viewId, float weatherWetness);
+    void SetViewHairLodThresholds(Rendering::ViewId viewId, const HairLodThresholds& thresholds);
+    HairLodTier EvaluateViewHairLod(
+        Rendering::ViewId viewId,
+        const Mathematics::Vector3& groomCenter,
+        float groomRadius,
+        const Mathematics::Vector3& cameraPos,
+        float projScaleY);
+    const HairCardGeometry* EnsureViewLodGeometry(Rendering::ViewId viewId, HairLodTier tier) const;
     void ClearViewGrooms(Rendering::ViewId viewId);
     bool HasViewGrooms(Rendering::ViewId viewId) const;
     const HairGroomBuffers* GetViewGroom(Rendering::ViewId viewId) const;
