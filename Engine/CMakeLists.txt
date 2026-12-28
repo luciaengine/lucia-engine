@@ -2276,6 +2276,7 @@ if(GTest_FOUND OR TARGET GTest::gtest)
         Tests/OceanAnchorReadbackTests.cpp
         Tests/OceanViewFrameTests.cpp
         Tests/OceanBuoyancyTests.cpp
+        Tests/OceanWaveSpectrumPresetsTests.cpp
         Tests/OceanAuthorMapLoadTests.cpp
         Tests/OceanCpuTextureCacheTests.cpp
         Tests/OceanPresetOverrideTests.cpp

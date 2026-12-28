@@ -4,6 +4,7 @@
 #include "Mathematics/WorldPosition.h"
 #include "Ocean/OceanAnchor.h"
 #include "Ocean/OceanClipSim.h"
+#include "Ocean/OceanCombineSim.h"
 #include "Ocean/OceanRenderFeature.h"
 #include "Ocean/OceanSplineRaster.h"
 #include "Ocean/OceanTypes.h"
@@ -774,6 +775,8 @@ TEST(OceanCombineParamsBlock, ReflectedBlockMatchesTheUploadedStruct)
     const BlockLayout* block = &*reflected;
     EXPECT_EQ(block->Size, sizeof(OceanCombineParamsGPU));
     uint32_t cursor = 0;
+    bool foundDynAvailable = false;
+    bool foundDynCascade = false;
     for (const auto& member : block->Members)
     {
         EXPECT_EQ(member.Offset, cursor) << member.Name;
@@ -781,9 +784,122 @@ TEST(OceanCombineParamsBlock, ReflectedBlockMatchesTheUploadedStruct)
             EXPECT_EQ(member.Offset, offsetof(OceanCombineParamsGPU, Cascade));
         if (member.Name == "uPatternOffsetX")
             EXPECT_EQ(member.Offset, offsetof(OceanCombineParamsGPU, PatternOffsetX));
+        if (member.Name == "uDynWavesAvailable")
+        {
+            foundDynAvailable = true;
+            EXPECT_EQ(member.Offset, offsetof(OceanCombineParamsGPU, DynWavesAvailable));
+        }
+        if (member.Name == "uDynWavesCascadeOriginScale")
+        {
+            foundDynCascade = true;
+            EXPECT_EQ(member.Offset, offsetof(OceanCombineParamsGPU, DynWavesCascade));
+        }
         cursor += member.Size;
     }
+    EXPECT_TRUE(foundDynAvailable);
+    EXPECT_TRUE(foundDynCascade);
     EXPECT_EQ(cursor, sizeof(OceanCombineParamsGPU));
+}
+
+TEST_F(OceanCascadeLayoutTest, CombineSimFoldsDynamicWavesIntoOutput)
+{
+    OceanCombineSim combine;
+    ASSERT_TRUE(combine.Initialize(m_Device.get()));
+
+    // 4x4 R32F probe texture with constant value 0.75 m.
+    CreateProbeTexture({0.75f, 0.75f, 0.75f, 0.75f});
+
+    // Zero 1x1x1 RGBA16F FFT displacement texture so only dynamic wave height contributes.
+    TextureDesc fftDesc{};
+    fftDesc.width = fftDesc.height = 1;
+    fftDesc.depth = fftDesc.mipLevels = fftDesc.arrayLayers = fftDesc.sampleCount = 1;
+    fftDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+    fftDesc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::TransferDst);
+    const TextureHandle fftTex = m_Device->CreateTexture(fftDesc);
+    ASSERT_TRUE(fftTex.IsValid());
+    const uint64_t zeroTexel = 0u;
+    const auto fftUpload = MakeBuffer(sizeof(zeroTexel), BufferUsage::TransferSrc, &zeroTexel);
+    ASSERT_TRUE(fftUpload.IsValid());
+    {
+        auto copy = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+        copy->Begin();
+        copy->Barrier(ResourceBarrier::CreateTextureBarrier(fftTex, ResourceState::Undefined, ResourceState::CopyDest));
+        copy->CopyBufferToTextureSubresource(fftUpload, fftTex, 0, 0, 1, 1);
+        copy->Barrier(ResourceBarrier::CreateTextureBarrier(fftTex, ResourceState::CopyDest, ResourceState::ShaderResource));
+        copy->End();
+        m_Device->ExecuteCommandLists({copy.get()});
+        m_Device->WaitForIdle();
+    }
+
+    combine.BeginFrame(OceanSnapEye{OceanAnchor{}, 0.0f, 0.0f});
+    combine.SetFrameInputs(fftTex, m_Sampler, 1u);
+
+    // Place a single 100 m dynamic-wave cascade centered on the origin.
+    OceanCascadeLayoutGPU dynLayout{};
+    dynLayout.CascadeOriginScale[0][0] = -50.0f;
+    dynLayout.CascadeOriginScale[0][1] = -50.0f;
+    dynLayout.CascadeOriginScale[0][2] = 25.0f;
+    dynLayout.CascadeOriginScale[0][3] = 1.0f;
+    dynLayout.LodCount = 1u;
+    combine.SetDynWavesInputs(m_Texture, m_Sampler, dynLayout, 2.0f, 0.0f, 4.0f, true);
+
+    OceanCombineParamsGPU params{};
+    combine.FillParams(params);
+    EXPECT_EQ(params.DynWavesAvailable, 1u);
+
+    const auto paramsBuffer = MakeBuffer(sizeof(params), BufferUsage::Uniform, &params);
+    ASSERT_TRUE(paramsBuffer.IsValid());
+
+    ASSERT_TRUE(m_Device->GetOrCreateComputePipeline(combine.GetPipelineId()).IsValid());
+    const OceanPreparedDispatch dispatch = combine.PrepareDispatch(m_Device.get(), paramsBuffer, 0);
+    ASSERT_TRUE(dispatch.IsValid());
+
+    BufferDesc readbackDesc{};
+    readbackDesc.size = 8; // 1 RGBA16F texel
+    readbackDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    readbackDesc.memoryUsage = BufferMemoryUsage::Readback;
+    const BufferHandle readbackBuffer = m_Device->CreateBuffer(readbackDesc);
+    ASSERT_TRUE(readbackBuffer.IsValid());
+
+    const uint32 center = combine.GetResolution() / 2u;
+    {
+        auto cmd = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+        cmd->Begin();
+        combine.RecordDispatch(cmd.get(), dispatch);
+        cmd->CopyTextureSubresourceToBuffer(combine.GetTexture(), 0, 0, readbackBuffer, 1, 1, center, center);
+        cmd->End();
+        m_Device->ExecuteCommandLists({cmd.get()});
+        m_Device->WaitForIdle();
+    }
+
+    auto halfToFloat = [](uint16_t h) -> float
+    {
+        const uint32_t sign = (static_cast<uint32_t>(h & 0x8000u)) << 16u;
+        const uint32_t exp = (h >> 10u) & 0x1Fu;
+        const uint32_t mant = h & 0x3FFu;
+        uint32_t bits = sign;
+        if (exp == 0u)
+            bits = sign;
+        else if (exp == 31u)
+            bits = sign | 0x7F800000u | (mant << 13u);
+        else
+            bits = sign | ((exp + 112u) << 23u) | (mant << 13u);
+        float out = 0.0f;
+        std::memcpy(&out, &bits, sizeof(out));
+        return out;
+    };
+
+    std::array<uint16_t, 4> texel{};
+    void* mapped = m_Device->MapBuffer(readbackBuffer);
+    ASSERT_NE(mapped, nullptr);
+    std::memcpy(texel.data(), mapped, sizeof(texel));
+    m_Device->UnmapBuffer(readbackBuffer);
+
+    m_Device->DestroyBuffer(readbackBuffer);
+    m_Device->DestroyTexture(fftTex);
+
+    // 0.75 m dynamic wave height * amplitude 2.0 = 1.5 m folded into combined .y.
+    EXPECT_NEAR(halfToFloat(texel[1]), 1.5f, 1e-2f);
 }
 
 // The wave-mask block ends with the local waves' anchor phases, where the CPU struct holds them.

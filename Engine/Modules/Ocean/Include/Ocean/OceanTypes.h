@@ -705,11 +705,17 @@ struct OceanCombineParamsGPU
     float32 FlowScale = 1.0f;
     float32 Time = 0.0f;
 
+    uint32 DynWavesAvailable = 0;
+    float32 DynWavesAmplitude = 1.0f;
+    float32 DynWavesHorizontalDisplacement = 0.0f;
+    float32 DynWavesDisplacementClamp = 4.0f;
+
     OceanCascadeLayoutGPU Cascade;
     OceanCascadeLayoutGPU FlowCascade;
+    OceanCascadeLayoutGPU DynWavesCascade;
 };
-static_assert(sizeof(OceanCombineParamsGPU) == 32 + 2u * sizeof(OceanCascadeLayoutGPU),
-              "OceanCombineParamsGPU must be std140 (two scalar lanes + two embedded cascade layouts)");
+static_assert(sizeof(OceanCombineParamsGPU) == 48 + 3u * sizeof(OceanCascadeLayoutGPU),
+              "OceanCombineParamsGPU must be std140 (three scalar lanes + three embedded cascade layouts)");
 
 // Maximum analytic seabeds baked into the sea-floor depth cascade in one frame.
 // Each is a sloped rectangular plane; the bake takes the shallowest (largest

@@ -1513,6 +1513,15 @@ struct OceanMeshDepthContributor
     float32 Roundness = 0.75f;
 };
 
+inline constexpr uint32 OceanBuoyancyProbeCapacity = 8u;
+
+enum class OceanBuoyancyMode : uint32
+{
+    FourCornerProbes = 0u,
+    CustomProbes = 1u,
+    AlignNormal = 2u,
+};
+
 // Makes a rigid body float on the ocean. The buoyancy system samples wave height
 // at probe points around the body and applies upward force (+ righting torque)
 // and drag through the physics force API. Requires a PhysicsBody on the entity.
@@ -1548,6 +1557,41 @@ struct OceanBuoyancy
     float32 LinearDrag = 1.0f;
     // @ge-range 0 10
     float32 AngularDrag = 1.0f;
+
+    // @ge-tooltip How buoyancy samples and aligns the body: FourCornerProbes uses four symmetric hull corners, CustomProbes uses ProbeOffsetX/Y/Z and ProbeWeight, and AlignNormal floats a single point and aligns up to the wave normal.
+    OceanBuoyancyMode Mode = OceanBuoyancyMode::FourCornerProbes;
+
+    // @ge-tooltip Enable per-axis hydrodynamic drag in the body's local frame (Right, Up, Forward) instead of isotropic LinearDrag.
+    bool UseAnisotropicDrag = false;
+    // @ge-tooltip Lateral (local X) hydrodynamic drag when UseAnisotropicDrag is enabled.
+    // @ge-range 0 20
+    float32 DragInWaterRight = 2.0f;
+    // @ge-tooltip Vertical (local Y) hydrodynamic drag when UseAnisotropicDrag is enabled.
+    // @ge-range 0 20
+    float32 DragInWaterUp = 1.0f;
+    // @ge-tooltip Longitudinal (local Z) hydrodynamic drag when UseAnisotropicDrag is enabled.
+    // @ge-range 0 20
+    float32 DragInWaterForward = 0.25f;
+
+    // @ge-tooltip Righting torque strength aligning the body's up axis to the sampled wave normal in AlignNormal mode.
+    // @ge-range 0 50
+    float32 NormalAlignStrength = 6.0f;
+
+    // @ge-tooltip Number of active custom hull probes in CustomProbes mode (1..8). Zero falls back to FourCornerProbes.
+    // @ge-range 0 8
+    uint32 ProbeCount = 0u;
+    // @ge-tooltip Local-space X offsets (meters) of custom hull probes.
+    // @ge-range -50 50
+    float32 ProbeOffsetX[OceanBuoyancyProbeCapacity] = {};
+    // @ge-tooltip Local-space Y offsets (meters) of custom hull probes.
+    // @ge-range -50 50
+    float32 ProbeOffsetY[OceanBuoyancyProbeCapacity] = {};
+    // @ge-tooltip Local-space Z offsets (meters) of custom hull probes.
+    // @ge-range -50 50
+    float32 ProbeOffsetZ[OceanBuoyancyProbeCapacity] = {};
+    // @ge-tooltip Positive relative lift weights for custom hull probes (normalized across active probes).
+    // @ge-range 0 10
+    float32 ProbeWeight[OceanBuoyancyProbeCapacity] = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f};
 };
 
 // Typed ocean input components. All share the same ordering, blend, geometry,

@@ -79,7 +79,7 @@ bool OceanCombineSim::Initialize(IDevice* device)
     }
     auto shaderBytes = std::make_shared<const std::vector<uint8_t>>(std::move(it->second));
 
-    // Layout: UBO(0), FFT-displacement sampler(1), output combined cascade(2), optional flow sampler(3).
+    // Layout: UBO(0), FFT-displacement sampler(1), output combined cascade(2), optional flow sampler(3), optional dyn-waves sampler(4).
     m_Layout = DescriptorSetLayoutDesc{};
     m_Layout.debugName = "OceanCombine_Set0";
     auto addBinding = [&](uint32 binding, DescriptorType type) {
@@ -94,6 +94,7 @@ bool OceanCombineSim::Initialize(IDevice* device)
     addBinding(1, DescriptorType::CombinedImageSampler);
     addBinding(2, DescriptorType::StorageImage);
     addBinding(3, DescriptorType::CombinedImageSampler);
+    addBinding(4, DescriptorType::CombinedImageSampler);
 
     ComputePipelineDesc cd{};
     cd.ComputeShader = shaderBytes;
@@ -133,6 +134,21 @@ void OceanCombineSim::SetFlowInputs(TextureHandle flowTexture, SamplerHandle flo
     m_Params.Time = time;
     m_Params.FlowAvailable =
         (available && flowTexture.IsValid() && flowSampler.IsValid()) ? 1u : 0u;
+}
+
+void OceanCombineSim::SetDynWavesInputs(TextureHandle dynWavesTexture, SamplerHandle dynWavesSampler,
+                                        const OceanCascadeLayoutGPU& dynWavesLayout,
+                                        float amplitude, float horizontalDisplacement,
+                                        float displacementClamp, bool available)
+{
+    m_DynWavesTexture = dynWavesTexture;
+    m_DynWavesSampler = dynWavesSampler;
+    m_Params.DynWavesCascade = dynWavesLayout;
+    m_Params.DynWavesAmplitude = amplitude;
+    m_Params.DynWavesHorizontalDisplacement = horizontalDisplacement;
+    m_Params.DynWavesDisplacementClamp = displacementClamp;
+    m_Params.DynWavesAvailable =
+        (available && dynWavesTexture.IsValid() && dynWavesSampler.IsValid()) ? 1u : 0u;
 }
 
 void OceanCombineSim::FillParams(OceanCombineParamsGPU& out)
@@ -181,6 +197,11 @@ OceanPreparedDispatch OceanCombineSim::PrepareDispatch(
     device->UpdateCombinedImageSamplerBinding(
         ds, 3, bindFlow ? m_FlowTexture : m_FFTDisplacement,
         bindFlow ? m_FlowSampler : m_FFTSampler);
+    const bool bindDynWaves = m_Params.DynWavesAvailable != 0u && m_DynWavesTexture.IsValid() &&
+                              m_DynWavesSampler.IsValid();
+    device->UpdateCombinedImageSamplerBinding(
+        ds, 4, bindDynWaves ? m_DynWavesTexture : m_FFTDisplacement,
+        bindDynWaves ? m_DynWavesSampler : m_FFTSampler);
 
     const uint32 g8 = (m_Resolution + 7u) / 8u;
     return {pipe, ds, g8, g8, layers, combineTex};

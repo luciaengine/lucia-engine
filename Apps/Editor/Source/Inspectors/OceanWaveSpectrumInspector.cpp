@@ -9,13 +9,16 @@
 #include "Components/ComponentRegistration.h"
 #include "Components/Rendering/Ocean.h"
 #include "Ocean/OceanTypes.h"
+#include "Ocean/OceanWaveSpectrumPresets.h"
 #include "UI/StyleProperties.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <array>
 #include <cstddef>
+#include <memory>
 #include <sstream>
 #include <string>
+#include <utility>
 
 namespace GameEngine
 {
@@ -112,7 +115,8 @@ void SetOctaveRowDimmed(Slider* slider, FloatField* valueField, bool disabled)
         valueField->Style().Set(Style::Opacity, opacity);
 }
 
-void BuildOctaveRow(const InspectorContext& ctx, OceanWaveSpectrum& spec, std::size_t octave)
+void BuildOctaveRow(const InspectorContext& ctx, OceanWaveSpectrum& spec, std::size_t octave,
+                    std::pair<Slider*, FloatField*>& outControls)
 {
     using namespace InspectorDrag;
 
@@ -170,9 +174,10 @@ void BuildOctaveRow(const InspectorContext& ctx, OceanWaveSpectrum& spec, std::s
     ApplySpectrumValueFieldStyle(valueField);
 
     SetOctaveRowDimmed(slider, valueField, spec.OctaveDisabled[octave]);
+    outControls = {slider, valueField};
 
     toggle->SetOnValueChanged([w, e, n, undo, octave, slider, valueField](bool enabled) {
-        CommitComponentWithUndo<OceanWaveSpectrum>(
+        InspectorDrag::CommitComponentWithUndo<OceanWaveSpectrum>(
             w, e, n, undo, "Toggle Spectrum Octave",
             [octave, enabled](OceanWaveSpectrum& s) { s.OctaveDisabled[octave] = !enabled; });
         SetOctaveRowDimmed(slider, valueField, !enabled);
@@ -253,10 +258,83 @@ void RegisterOceanWaveSpectrumInspector()
         if (!spec)
             return;
 
+        // Shared pointers so the preset buttons sync all 14 band rows immediately on click.
+        using OctaveControlArray = std::array<std::pair<Slider*, FloatField*>, Ocean::kOceanSpectrumOctaves>;
+        auto controls = std::make_shared<OctaveControlArray>();
+
+        ECS::World* w = ctx.World;
+        ECS::EntityHandle e = ctx.Entity;
+        Editor::EditorChangeNotifications* n = ctx.ChangeNotifications;
+        Editor::UndoRedoService* undo = ctx.Undo;
+        constexpr float kDefaultJonswapFetchMeters = 100000.0f;
+
+        auto syncAllControls = [w, e, controls]()
+        {
+            const auto* updated = w->GetComponent<OceanWaveSpectrum>(e);
+            if (!updated)
+                return;
+            for (std::size_t i = 0; i < Ocean::kOceanSpectrumOctaves; ++i)
+            {
+                const float clamped =
+                    std::clamp(updated->SpectrumPower[i], kSpectrumPowerMin, kSpectrumPowerMax);
+                if ((*controls)[i].first)
+                    (*controls)[i].first->SetValueWithoutNotify(clamped);
+                if ((*controls)[i].second)
+                    (*controls)[i].second->SetValueWithoutNotify(clamped);
+            }
+        };
+
+        auto applyModel = [w, e, n, undo, syncAllControls](Ocean::OceanWaveSpectrumModel model,
+                                                           const char* label)
+        {
+            InspectorDrag::CommitComponentWithUndo<OceanWaveSpectrum>(
+                w, e, n, undo, label,
+                [model](OceanWaveSpectrum& s)
+                {
+                    Ocean::GenerateOceanWaveSpectrum(model, s.WindSpeed, kDefaultJonswapFetchMeters,
+                                                     s, s.OctaveDisabled);
+                });
+            syncAllControls();
+        };
+
+        InspectorUI::AddActionButtonRow(
+            ctx.Parent, "Generate Spectrum",
+            {
+                {"Pierson-Moskowitz",
+                 "Fill unlocked bands from a fully developed sea spectrum at the current wind speed.",
+                 [applyModel]()
+                 { applyModel(Ocean::OceanWaveSpectrumModel::PiersonMoskowitz, "Apply Pierson-Moskowitz Spectrum"); }},
+                {"JONSWAP",
+                 "Fill unlocked bands from a fetch-limited sea spectrum (100 km fetch) at the current wind speed.",
+                 [applyModel]()
+                 { applyModel(Ocean::OceanWaveSpectrumModel::JONSWAP, "Apply JONSWAP Spectrum"); }},
+                {"Phillips",
+                 "Fill unlocked bands from a gravity-wave wind equilibrium spectrum at the current wind speed.",
+                 [applyModel]()
+                 { applyModel(Ocean::OceanWaveSpectrumModel::Phillips, "Apply Phillips Spectrum"); }},
+                {"Reset",
+                 "Reset all unlocked wavelength bands to 1.0.",
+                 [w, e, n, undo, syncAllControls]()
+                 {
+                     InspectorDrag::CommitComponentWithUndo<OceanWaveSpectrum>(
+                         w, e, n, undo, "Reset Spectrum Bands",
+                         [](OceanWaveSpectrum& s)
+                         {
+                             for (std::size_t i = 0; i < Ocean::kOceanSpectrumOctaves; ++i)
+                             {
+                                 if (!s.OctaveDisabled[i])
+                                     s.SpectrumPower[i] = 1.0f;
+                             }
+                         });
+                     syncAllControls();
+                 }},
+            },
+            "Generate per-wavelength band powers from an oceanographic model. Muted bands remain unchanged.");
+
         InspectorUI::AddTextBlock(ctx.Parent, "Spectrum (per wavelength)", "inspector-section-subheader");
 
         for (std::size_t octave = 0; octave < Ocean::kOceanSpectrumOctaves; ++octave)
-            BuildOctaveRow(ctx, *spec, octave);
+            BuildOctaveRow(ctx, *spec, octave, (*controls)[octave]);
     };
 
     InspectorRegistry::Get().RegisterComponentInspector<OceanWaveSpectrum>(std::move(fn));
