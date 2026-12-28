@@ -393,6 +393,9 @@ struct ClusterLODFeature::State
         std::weak_ptr<const void> PayloadOwner;
         std::shared_ptr<const Mesh> MeshData;
         std::shared_ptr<const ClusterLODGpuUnitPayload> PrebuiltGpu;
+        BufferHandle DirectIoBuffer{};
+        IDevice* DirectIoDevice = nullptr;
+        bool DirectIoDone = false;
         bool Submitted = false;
         bool Failed = false;
     };
@@ -622,6 +625,7 @@ struct ClusterLODFeature::State
     mutable std::atomic<uint64> GeometryUploadCount{0u};
     mutable std::atomic<uint64> PagePatchCount{0u};
     mutable std::atomic<uint64> DirectStreamedPageCount{0u};
+    std::shared_ptr<std::atomic<uint64>> DirectGpuIoPageCount = std::make_shared<std::atomic<uint64>>(0u);
     mutable uint64 NextPoolEpoch = 1u;
 
     ~State()
@@ -660,20 +664,41 @@ struct ClusterLODFeature::State
             auto& page = *pointer;
             if (!page.Pending || !page.Request)
                 continue;
+            BufferHandle directBuf{};
+            IDevice* directDev = nullptr;
+            bool usedDirectIo = false;
             {
                 std::lock_guard lock(page.Request->Mutex);
-                if (!page.Request->PayloadOwner.expired() ||
-                    (!page.Request->Failed && (!page.Request->Submitted || !page.Request->Task.IsDone())))
+                const bool done = page.Request->Failed || page.Request->DirectIoDone ||
+                    (page.Request->Submitted && page.Request->Task.IsDone());
+                if (!page.Request->PayloadOwner.expired() || !done)
                     continue;
                 page.Decoded = std::move(page.Request->MeshData);
                 page.PrebuiltGpu = std::move(page.Request->PrebuiltGpu);
+                directBuf = page.Request->DirectIoBuffer;
+                directDev = page.Request->DirectIoDevice;
+                usedDirectIo = page.Request->DirectIoDone;
+                page.Request->DirectIoBuffer = {};
+                page.Request->DirectIoDevice = nullptr;
+            }
+            if (directDev && directBuf.IsValid())
+            {
+                directDev->UnmapBuffer(directBuf);
+                directDev->DestroyBuffer(directBuf);
             }
             page.Pending = false;
             --PendingReads;
             page.Request.reset();
             page.Failed = !page.Decoded;
             if (!page.Failed && page.PrebuiltGpu)
+            {
                 DirectStreamedPageCount.fetch_add(1u, std::memory_order_relaxed);
+                if (usedDirectIo)
+                {
+                    const uint64 count = DirectGpuIoPageCount->load(std::memory_order_relaxed);
+                    Debug::DebugMetrics::Get().PushSample("ClusterLOD.DirectGpuIoPages", static_cast<float>(count));
+                }
+            }
             if (page.Failed)
             {
                 ChargedBytes -= page.Charge;
@@ -708,6 +733,64 @@ struct ClusterLODFeature::State
         page.Request = read;
         const auto directory = page.Directory;
         const auto descriptor = std::make_shared<const Mesh>(page.Descriptor);
+        const auto cancel = page.Cancel;
+        const auto accounting = DecodedAccounting;
+        const auto payloadOwner = std::make_shared<const uint8>(0);
+        read->PayloadOwner = payloadOwner;
+
+        IDevice* dev = Services ? Services->GetDevice() : nullptr;
+        std::error_code existsErr;
+        if (dev && dev->GetCapabilities().supportsDirectGpuFileIo && directory.Bytes > 0u &&
+            !page.Store.empty() && std::filesystem::exists(page.Store, existsErr))
+        {
+            BufferDesc ioDesc{};
+            ioDesc.size = directory.Bytes;
+            ioDesc.usage = static_cast<uint32>(BufferUsage::TransferDst);
+            ioDesc.memoryUsage = BufferMemoryUsage::Readback;
+            ioDesc.debugName = "CLOD.DirectIoStaging";
+            const BufferHandle stagingBuf = dev->CreateBuffer(ioDesc);
+            void* mapped = stagingBuf.IsValid() ? dev->MapBuffer(stagingBuf) : nullptr;
+            if (stagingBuf.IsValid() && mapped != nullptr)
+            {
+                {
+                    std::lock_guard lock(read->Mutex);
+                    read->DirectIoBuffer = stagingBuf;
+                    read->DirectIoDevice = dev;
+                }
+                const std::string storePath = page.Store.string();
+                IDevice::DirectFileReadToBufferRequest ioReq{};
+                ioReq.FilePath = storePath.c_str();
+                ioReq.FileOffset = directory.Offset;
+                ioReq.ByteSize = directory.Bytes;
+                ioReq.DstBuffer = stagingBuf;
+                ioReq.DstOffset = 0u;
+                const auto directCounter = DirectGpuIoPageCount;
+                dev->ReadFileToBufferDirectAsync(
+                    ioReq,
+                    [read, directory, descriptor, cancel, payloadOwner, accounting, mapped, directCounter](
+                        IDevice::DirectFileIoStatus status, std::string)
+                    {
+                        (void)payloadOwner;
+                        if (status == IDevice::DirectFileIoStatus::Complete)
+                        {
+                            DecodePage(read, directory, *descriptor, cancel, accounting,
+                                       std::span<const uint8>(static_cast<const uint8*>(mapped), directory.Bytes));
+                            directCounter->fetch_add(1u, std::memory_order_relaxed);
+                            std::lock_guard lock(read->Mutex);
+                            read->DirectIoDone = true;
+                        }
+                        else
+                        {
+                            std::lock_guard lock(read->Mutex);
+                            read->Failed = true;
+                        }
+                    });
+                return;
+            }
+            if (stagingBuf.IsValid())
+                dev->DestroyBuffer(stagingBuf);
+        }
+
         AssetIOService::ReadRequest request;
         request.AssetGuid = page.Fine.assetGuid;
         request.Metadata = AssetMetadata(page.Fine.assetGuid, AssetType::Model, page.Store);
@@ -716,10 +799,6 @@ struct ClusterLODFeature::State
         request.RangeBytes = directory.Bytes;
         request.MaximumBytes = directory.Bytes;
         request.CancelRequested = page.Cancel;
-        const auto cancel = page.Cancel;
-        const auto accounting = DecodedAccounting;
-        const auto payloadOwner = std::make_shared<const uint8>(0);
-        read->PayloadOwner = payloadOwner;
         request.ProcessData = [read, directory, descriptor, cancel, payloadOwner, accounting](ByteBuffer bytes) -> SharedPtr<Asset>
         {
             (void)payloadOwner;
@@ -2147,6 +2226,7 @@ bool ClusterLODFeature::Initialize(RenderServices& services, AssetManager& asset
     metrics.RegisterMonitor("ClusterLOD.GpuGeometryUploads", Debug::MonitorType::Quantity, "uploads");
     metrics.RegisterMonitor("ClusterLOD.GpuPagePatches", Debug::MonitorType::Quantity, "patches");
     metrics.RegisterMonitor("ClusterLOD.DirectStreamedPages", Debug::MonitorType::Quantity, "pages");
+    metrics.RegisterMonitor("ClusterLOD.DirectGpuIoPages", Debug::MonitorType::Quantity, "pages");
     return true;
 }
 
@@ -2483,6 +2563,11 @@ uint64 ClusterLODFeature::GetGpuPagePatchCount() const
 uint64 ClusterLODFeature::GetDirectStreamedPageCount() const
 {
     return m_State->DirectStreamedPageCount.load(std::memory_order_relaxed);
+}
+
+uint64 ClusterLODFeature::GetDirectGpuIoPageCount() const
+{
+    return m_State->DirectGpuIoPageCount->load(std::memory_order_relaxed);
 }
 
 bool ClusterLODFeature::IsFineDomainSupported() const

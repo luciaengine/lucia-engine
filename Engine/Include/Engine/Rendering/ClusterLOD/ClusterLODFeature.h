@@ -134,6 +134,8 @@ class ClusterLODFeature final : public IRenderFeature
     uint64 GetGpuPagePatchCount() const;
     /// Count of fine pages pre-built off-thread on AssetIOService workers and streamed into GPU snapshots.
     uint64 GetDirectStreamedPageCount() const;
+    /// Count of fine pages loaded through IDevice::ReadFileToBufferDirectAsync (for example MTLIOCommandQueue).
+    uint64 GetDirectGpuIoPageCount() const;
     bool IsFineDomainSupported() const;
     bool IsGpuClusterLodSupported() const;
     void OnFrameSubmittedRG(Rendering::RenderGraph::RGFrame& frame,

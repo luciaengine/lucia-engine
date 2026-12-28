@@ -7,6 +7,8 @@
 #include "Engine/Rendering/FeatureDeclareContext.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/SkinPaletteAtlas.h"
+#include "Engine/Rendering/TextureService.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowFeedback.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowPageCache.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowSoftwareRaster.h"
@@ -582,7 +584,10 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
                     }
                 }
 
-                // Collect opaque, shadow-casting installed clusters from each instance's static DAG.
+                // Collect opaque, alpha-masked, and deformed shadow-casting clusters from each instance's DAG.
+                const uint32_t staticClusterCount = static_cast<uint32_t>(snap->Clusters.size());
+                const uint32_t staticVertexCount = static_cast<uint32_t>(snap->Vertices.size());
+                const uint32_t staticNodeCount = static_cast<uint32_t>(snap->Nodes.size());
                 std::vector<VsmSwWorkItemGPU> workItems;
                 std::vector<uint32_t> nodeStack;
                 for (uint32_t ii = 0u; ii < static_cast<uint32_t>(rebasedInst.size()) &&
@@ -590,22 +595,39 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
                 {
                     const auto& inst = rebasedInst[ii];
                     const uint32_t instFlags = static_cast<uint32_t>(std::max(inst.boundsScaleFlags[1], 0.0f) + 0.5f);
-                    if ((instFlags & (kClusterLODInstFlagNoShadowCast | kClusterLODInstFlagTranslucent |
-                                      kClusterLODInstFlagSkinned)) != 0u)
+                    if ((instFlags & (kClusterLODInstFlagNoShadowCast | kClusterLODInstFlagTranslucent)) != 0u)
                         continue;
+                    const bool isSkinned = (instFlags & kClusterLODInstFlagSkinned) != 0u;
+                    bool isAlphaMasked = false;
                     const uint32_t matIdx = ii < snap->InstanceMaterialIndices.size() ? snap->InstanceMaterialIndices[ii] : 0u;
                     if (matIdx < snap->Materials.size())
                     {
                         const uint32_t matFlags = snap->Materials[matIdx].TextureIndices[3] >> 8u;
-                        if ((matFlags & (kClusterLODMatFlagAlphaMask | kClusterLODMatFlagTranslucent)) != 0u)
+                        if ((matFlags & kClusterLODMatFlagTranslucent) != 0u)
                             continue;
+                        isAlphaMasked = (matFlags & kClusterLODMatFlagAlphaMask) != 0u;
                     }
                     uint32_t rootNode = 0u;
                     std::memcpy(&rootNode, &inst.boundsScaleFlags[2], sizeof(uint32_t));
+                    const ClusterLODSkinDispatchGPU* skinDispatch = nullptr;
+                    if (isSkinned)
+                    {
+                        for (const auto& sd : snap->SkinnedDispatches)
+                        {
+                            if (rootNode >= sd.dstNodeOffset && rootNode < sd.dstNodeOffset + sd.nodeCount)
+                            {
+                                skinDispatch = &sd;
+                                rootNode = sd.srcNodeOffset + (rootNode - sd.dstNodeOffset);
+                                break;
+                            }
+                        }
+                        if (!skinDispatch)
+                            continue;
+                    }
                     if (rootNode >= snap->Nodes.size())
                         continue;
-                    const uint32_t workFlags = (instFlags & kClusterLODInstFlagTwoSided) != 0u
-                        ? kVsmSwWorkItemFlagTwoSided : 0u;
+                    const uint32_t workFlags =
+                        PackVsmSwWorkItemFlags((instFlags & kClusterLODInstFlagTwoSided) != 0u, isAlphaMasked, matIdx);
                     const float instScale = std::max(inst.boundsScaleFlags[0], 1.0e-5f);
 
                     nodeStack.clear();
@@ -635,8 +657,8 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
                             continue;
                         for (uint32_t ci = 0u; ci < clusterCount && workItems.size() < kMaxVsmClodWorkItems; ++ci)
                         {
-                            const uint32_t clusterIdx = clusterStart + ci;
-                            const ClusterLODClusterGPU& cl = snap->Clusters[clusterIdx];
+                            const uint32_t srcClusterIdx = clusterStart + ci;
+                            const ClusterLODClusterGPU& cl = snap->Clusters[srcClusterIdx];
                             const float lx = cl.boundSphere[0], ly = cl.boundSphere[1], lz = cl.boundSphere[2];
                             const float wx = inst.modelMatrix[0] * lx + inst.modelMatrix[4] * ly +
                                              inst.modelMatrix[8] * lz + inst.modelMatrix[12];
@@ -644,7 +666,13 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
                                              inst.modelMatrix[9] * lz + inst.modelMatrix[13];
                             const float wz = inst.modelMatrix[2] * lx + inst.modelMatrix[6] * ly +
                                              inst.modelMatrix[10] * lz + inst.modelMatrix[14];
-                            const float radius = std::max(cl.boundSphere[3] * instScale, 1.0e-3f);
+                            // Slightly pad deformed bounds for conservative shadow frustum culling before GPU refit.
+                            const float boundPad = skinDispatch ? 2.0f : 1.0f;
+                            const float radius = std::max(cl.boundSphere[3] * instScale * boundPad, 1.0e-3f);
+                            const uint32_t workClusterIdx = skinDispatch
+                                ? (staticClusterCount + skinDispatch->dstClusterOffset +
+                                   (srcClusterIdx - skinDispatch->srcClusterOffset))
+                                : srcClusterIdx;
                             for (uint32_t ps = 0u; ps < static_cast<uint32_t>(pagePlanes.size()) &&
                                                    workItems.size() < kMaxVsmClodWorkItems; ++ps)
                             {
@@ -668,11 +696,11 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
                                 const float diamTexels = (std::abs(clipW) > 1.0e-4f)
                                     ? (radius * projScale / std::abs(clipW)) * static_cast<float>(kVirtualShadowPageTexels)
                                     : kVsmSwDefaultMaxMeshletDiameterTexels;
-                                if (!ClassifyMeshletForVsmSoftwareRaster(
-                                        std::max(diamTexels, 0.5f), true, false, false,
+                                if (!ClassifyClusterLODForVsmSoftwareRaster(
+                                        std::max(diamTexels, 0.5f), true,
                                         kVsmSwDefaultMaxTriangleSpanTexels))
                                     continue;
-                                workItems.push_back(VsmSwWorkItemGPU{ii, clusterIdx, ps, workFlags});
+                                workItems.push_back(VsmSwWorkItemGPU{ii, workClusterIdx, ps, workFlags});
                             }
                         }
                     }
@@ -691,11 +719,20 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
                         bd.debugName = name;
                         return frame.CreateBuffer(name, bd);
                     };
+                    const bool hasDeformed = !snap->SkinnedDispatches.empty() &&
+                                             snap->DeformedVertexCount > 0u && snap->DeformedClusterCount > 0u &&
+                                             EnsureClusterLodSoftwareRasterizer() != nullptr;
                     const uint64_t pvBytes = pageViews.size() * sizeof(VsmSwPageViewGPU);
                     const uint64_t instBytes = rebasedInst.size() * sizeof(ClusterLODInstanceGPU);
-                    const uint64_t clusBytes = snap->Clusters.size() * sizeof(ClusterLODClusterGPU);
-                    const uint64_t vertBytes = snap->Vertices.size() * sizeof(ClusterLODVertexGPU);
+                    const uint64_t staticClusBytes = snap->Clusters.size() * sizeof(ClusterLODClusterGPU);
+                    const uint64_t staticVertBytes = snap->Vertices.size() * sizeof(ClusterLODVertexGPU);
+                    const uint64_t clusBytes = staticClusBytes +
+                        (hasDeformed ? static_cast<uint64_t>(snap->DeformedClusterCount) * sizeof(ClusterLODClusterGPU) : 0ull);
+                    const uint64_t vertBytes = staticVertBytes +
+                        (hasDeformed ? static_cast<uint64_t>(snap->DeformedVertexCount) * sizeof(ClusterLODVertexGPU) : 0ull);
                     const uint64_t idxBytes = snap->Indices.size() * sizeof(uint32_t);
+                    const uint64_t matCount = std::max<uint64_t>(1ull, snap->Materials.size());
+                    const uint64_t matBytes = matCount * sizeof(ClusterLODVisMaterialGPU);
                     const uint64_t wiBytes = workItems.size() * sizeof(VsmSwWorkItemGPU);
                     const uint64_t scratchBytes = static_cast<uint64_t>(pageViews.size()) *
                         kVirtualShadowPageTexels * kVirtualShadowPageTexels * sizeof(uint32_t);
@@ -708,19 +745,24 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
 
                     const auto pvUp = frame.AllocUpload(pvBytes, 16u);
                     const auto instUp = frame.AllocUpload(instBytes, 16u);
-                    const auto clusUp = frame.AllocUpload(clusBytes, 16u);
-                    const auto vertUp = frame.AllocUpload(vertBytes, 16u);
+                    const auto clusUp = frame.AllocUpload(staticClusBytes, 16u);
+                    const auto vertUp = frame.AllocUpload(staticVertBytes, 16u);
                     const auto idxUp = frame.AllocUpload(idxBytes, 16u);
+                    const auto matUp = frame.AllocUpload(matBytes, 16u);
                     const auto wiUp = frame.AllocUpload(wiBytes, 16u);
                     const auto stUp = frame.AllocUpload(sizeof(dispatchState), 16u);
                     if (pvUp.Valid() && instUp.Valid() && clusUp.Valid() && vertUp.Valid() &&
-                        idxUp.Valid() && wiUp.Valid() && stUp.Valid())
+                        idxUp.Valid() && matUp.Valid() && wiUp.Valid() && stUp.Valid())
                     {
                         std::memcpy(pvUp.Ptr, pageViews.data(), pvBytes);
                         std::memcpy(instUp.Ptr, rebasedInst.data(), instBytes);
-                        std::memcpy(clusUp.Ptr, snap->Clusters.data(), clusBytes);
-                        std::memcpy(vertUp.Ptr, snap->Vertices.data(), vertBytes);
+                        std::memcpy(clusUp.Ptr, snap->Clusters.data(), staticClusBytes);
+                        std::memcpy(vertUp.Ptr, snap->Vertices.data(), staticVertBytes);
                         std::memcpy(idxUp.Ptr, snap->Indices.data(), idxBytes);
+                        if (!snap->Materials.empty())
+                            std::memcpy(matUp.Ptr, snap->Materials.data(), snap->Materials.size() * sizeof(ClusterLODVisMaterialGPU));
+                        else
+                            std::memset(matUp.Ptr, 0, matBytes);
                         std::memcpy(wiUp.Ptr, workItems.data(), wiBytes);
                         std::memcpy(stUp.Ptr, &dispatchState, sizeof(dispatchState));
 
@@ -729,6 +771,7 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
                         const auto clusBuf = makeBuf("CLOD.VsmSwClusters", clusBytes);
                         const auto vertBuf = makeBuf("CLOD.VsmSwVertices", vertBytes);
                         const auto idxBuf = makeBuf("CLOD.VsmSwIndices", idxBytes);
+                        const auto matBuf = makeBuf("CLOD.VsmSwMaterials", matBytes);
                         const auto wiBuf = makeBuf("CLOD.VsmSwWorkItems", wiBytes);
                         const auto stBuf = makeBuf("CLOD.VsmSwDispatchState", sizeof(dispatchState));
                         const auto scratchBuf = makeBuf("CLOD.VsmSwDepthScratch", scratchBytes);
@@ -742,6 +785,7 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
                                 b.Write(clusBuf, RenderGraph::RGBufferWrite::CopyDst);
                                 b.Write(vertBuf, RenderGraph::RGBufferWrite::CopyDst);
                                 b.Write(idxBuf, RenderGraph::RGBufferWrite::CopyDst);
+                                b.Write(matBuf, RenderGraph::RGBufferWrite::CopyDst);
                                 b.Write(wiBuf, RenderGraph::RGBufferWrite::CopyDst);
                                 b.Write(stBuf, RenderGraph::RGBufferWrite::CopyDst);
                                 b.Write(scratchBuf, RenderGraph::RGBufferWrite::CopyDst);
@@ -752,13 +796,196 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
                                     return;
                                 ctx.Cmd->CopyBuffer(pvUp.Buffer, ctx.GetBuffer(pvBuf), pvBytes, pvUp.Offset, 0u);
                                 ctx.Cmd->CopyBuffer(instUp.Buffer, ctx.GetBuffer(instBuf), instBytes, instUp.Offset, 0u);
-                                ctx.Cmd->CopyBuffer(clusUp.Buffer, ctx.GetBuffer(clusBuf), clusBytes, clusUp.Offset, 0u);
-                                ctx.Cmd->CopyBuffer(vertUp.Buffer, ctx.GetBuffer(vertBuf), vertBytes, vertUp.Offset, 0u);
+                                ctx.Cmd->CopyBuffer(clusUp.Buffer, ctx.GetBuffer(clusBuf), staticClusBytes, clusUp.Offset, 0u);
+                                ctx.Cmd->CopyBuffer(vertUp.Buffer, ctx.GetBuffer(vertBuf), staticVertBytes, vertUp.Offset, 0u);
                                 ctx.Cmd->CopyBuffer(idxUp.Buffer, ctx.GetBuffer(idxBuf), idxBytes, idxUp.Offset, 0u);
+                                ctx.Cmd->CopyBuffer(matUp.Buffer, ctx.GetBuffer(matBuf), matBytes, matUp.Offset, 0u);
                                 ctx.Cmd->CopyBuffer(wiUp.Buffer, ctx.GetBuffer(wiBuf), wiBytes, wiUp.Offset, 0u);
                                 ctx.Cmd->CopyBuffer(stUp.Buffer, ctx.GetBuffer(stBuf), sizeof(dispatchState), stUp.Offset, 0u);
                                 ctx.Cmd->FillBuffer(ctx.GetBuffer(scratchBuf), 0u, scratchBytes, 0u);
                             });
+
+                        if (hasDeformed)
+                        {
+                            ClusterLODSoftwareRasterizer* clodRaster = EnsureClusterLodSoftwareRasterizer();
+                            std::vector<ClusterLODSkinDispatchGPU> shiftedDispatches = snap->SkinnedDispatches;
+                            for (auto& d : shiftedDispatches)
+                            {
+                                d.dstVertexOffset += staticVertexCount;
+                                d.dstClusterOffset += staticClusterCount;
+                                d.dstNodeOffset += staticNodeCount;
+                            }
+                            const uint64_t skinBytes = std::max<uint64_t>(
+                                sizeof(ClusterLODVertexSkinGPU), snap->VertexSkins.size() * sizeof(ClusterLODVertexSkinGPU));
+                            const uint64_t mhBytes = std::max<uint64_t>(
+                                sizeof(ClusterLODMorphHeaderGPU), snap->MorphHeaders.size() * sizeof(ClusterLODMorphHeaderGPU));
+                            const uint64_t mdBytes = std::max<uint64_t>(
+                                sizeof(ClusterLODMorphDeltaGPU), snap->MorphDeltas.size() * sizeof(ClusterLODMorphDeltaGPU));
+                            const uint64_t mwBytes = std::max<uint64_t>(
+                                16ull, snap->MorphWeights.size() * sizeof(float));
+                            const uint64_t sdBytes = shiftedDispatches.size() * sizeof(ClusterLODSkinDispatchGPU);
+                            const uint64_t nodeBytes =
+                                static_cast<uint64_t>(staticNodeCount + snap->DeformedNodeCount) * sizeof(ClusterLODNodeGPU);
+
+                            const auto skinUp = frame.AllocUpload(skinBytes, 16u);
+                            const auto mhUp = frame.AllocUpload(mhBytes, 16u);
+                            const auto mdUp = frame.AllocUpload(mdBytes, 16u);
+                            const auto mwUp = frame.AllocUpload(mwBytes, 16u);
+                            const auto sdUp = frame.AllocUpload(sdBytes, 16u);
+                            const auto nodeUp = frame.AllocUpload(static_cast<uint64_t>(staticNodeCount) * sizeof(ClusterLODNodeGPU), 16u);
+
+                            if (skinUp.Valid() && mhUp.Valid() && mdUp.Valid() && mwUp.Valid() && sdUp.Valid() && nodeUp.Valid())
+                            {
+                                std::memset(skinUp.Ptr, 0, skinBytes);
+                                if (!snap->VertexSkins.empty())
+                                    std::memcpy(skinUp.Ptr, snap->VertexSkins.data(), snap->VertexSkins.size() * sizeof(ClusterLODVertexSkinGPU));
+                                std::memset(mhUp.Ptr, 0, mhBytes);
+                                if (!snap->MorphHeaders.empty())
+                                    std::memcpy(mhUp.Ptr, snap->MorphHeaders.data(), snap->MorphHeaders.size() * sizeof(ClusterLODMorphHeaderGPU));
+                                std::memset(mdUp.Ptr, 0, mdBytes);
+                                if (!snap->MorphDeltas.empty())
+                                    std::memcpy(mdUp.Ptr, snap->MorphDeltas.data(), snap->MorphDeltas.size() * sizeof(ClusterLODMorphDeltaGPU));
+                                std::memset(mwUp.Ptr, 0, mwBytes);
+                                if (!snap->MorphWeights.empty())
+                                    std::memcpy(mwUp.Ptr, snap->MorphWeights.data(), snap->MorphWeights.size() * sizeof(float));
+                                std::memcpy(sdUp.Ptr, shiftedDispatches.data(), sdBytes);
+                                std::memcpy(nodeUp.Ptr, snap->Nodes.data(), static_cast<uint64_t>(staticNodeCount) * sizeof(ClusterLODNodeGPU));
+
+                                const auto skinBuf = makeBuf("CLOD.VsmSkins", skinBytes);
+                                const auto mhBuf = makeBuf("CLOD.VsmMorphHeaders", mhBytes);
+                                const auto mdBuf = makeBuf("CLOD.VsmMorphDeltas", mdBytes);
+                                const auto mwBuf = makeBuf("CLOD.VsmMorphWeights", mwBytes);
+                                const auto sdBuf = makeBuf("CLOD.VsmSkinDispatches", sdBytes);
+                                const auto nodeBuf = makeBuf("CLOD.VsmNodes", nodeBytes);
+
+                                RenderGraph::RGBuffer palBuf{};
+                                uint64_t palBytes = 48ull;
+                                RenderGraph::RGUploadRing::Alloc idPalUp{};
+                                if (services.FrameRG().For.Frame == &frame && services.FrameRG().SkinPaletteAtlas.IsValid())
+                                {
+                                    palBuf = services.FrameRG().SkinPaletteAtlas;
+                                    palBytes = std::max<uint64_t>(services.GetSkinPaletteAtlas().GetBufferBytes(), 48ull);
+                                }
+                                else if (const Rendering::BufferHandle extPal = services.GetSkinPaletteAtlas().GetBuffer(); extPal.IsValid())
+                                {
+                                    palBuf = frame.ImportExternalBuffer("CLOD.VsmSkinPalette", extPal);
+                                    palBytes = std::max<uint64_t>(services.GetSkinPaletteAtlas().GetBufferBytes(), 48ull);
+                                }
+                                if (!palBuf.IsValid())
+                                {
+                                    palBuf = makeBuf("CLOD.VsmIdentityPalette", 48ull);
+                                    idPalUp = frame.AllocUpload(48ull, 16u);
+                                    if (idPalUp.Valid())
+                                    {
+                                        const float id3x4[12] = {1,0,0,0, 0,1,0,0, 0,0,1,0};
+                                        std::memcpy(idPalUp.Ptr, id3x4, sizeof(id3x4));
+                                    }
+                                }
+
+                                const std::string deformPrepName = "CLOD.VsmDeformPrep.View" + std::to_string(view);
+                                frame.AddPass(deformPrepName.c_str(), Rendering::PassPhase::kEarlySetup,
+                                    [=](RenderGraph::RGPassBuilder& b)
+                                    {
+                                        b.Write(skinBuf, RenderGraph::RGBufferWrite::CopyDst);
+                                        b.Write(mhBuf, RenderGraph::RGBufferWrite::CopyDst);
+                                        b.Write(mdBuf, RenderGraph::RGBufferWrite::CopyDst);
+                                        b.Write(mwBuf, RenderGraph::RGBufferWrite::CopyDst);
+                                        b.Write(sdBuf, RenderGraph::RGBufferWrite::CopyDst);
+                                        b.Write(nodeBuf, RenderGraph::RGBufferWrite::CopyDst);
+                                        if (idPalUp.Valid())
+                                            b.Write(palBuf, RenderGraph::RGBufferWrite::CopyDst);
+                                    },
+                                    [=](RenderGraph::RGContext& ctx)
+                                    {
+                                        if (!ctx.Cmd)
+                                            return;
+                                        ctx.Cmd->CopyBuffer(skinUp.Buffer, ctx.GetBuffer(skinBuf), skinBytes, skinUp.Offset, 0u);
+                                        ctx.Cmd->CopyBuffer(mhUp.Buffer, ctx.GetBuffer(mhBuf), mhBytes, mhUp.Offset, 0u);
+                                        ctx.Cmd->CopyBuffer(mdUp.Buffer, ctx.GetBuffer(mdBuf), mdBytes, mdUp.Offset, 0u);
+                                        ctx.Cmd->CopyBuffer(mwUp.Buffer, ctx.GetBuffer(mwBuf), mwBytes, mwUp.Offset, 0u);
+                                        ctx.Cmd->CopyBuffer(sdUp.Buffer, ctx.GetBuffer(sdBuf), sdBytes, sdUp.Offset, 0u);
+                                        ctx.Cmd->CopyBuffer(nodeUp.Buffer, ctx.GetBuffer(nodeBuf),
+                                                            static_cast<uint64_t>(staticNodeCount) * sizeof(ClusterLODNodeGPU),
+                                                            nodeUp.Offset, 0u);
+                                        if (idPalUp.Valid())
+                                            ctx.Cmd->CopyBuffer(idPalUp.Buffer, ctx.GetBuffer(palBuf), 48ull, idPalUp.Offset, 0u);
+                                    });
+
+                                auto makeVsmSkinInputs = [=](RenderGraph::RGContext& ctx)
+                                {
+                                    ClusterLODSkinInputs sin{};
+                                    sin.RestVerticesBuffer = ctx.GetBuffer(vertBuf);
+                                    sin.RestVerticesSize = vertBytes;
+                                    sin.VertexSkinsBuffer = ctx.GetBuffer(skinBuf);
+                                    sin.VertexSkinsSize = skinBytes;
+                                    sin.BonePaletteAtlasBuffer = ctx.GetBuffer(palBuf);
+                                    sin.BonePaletteAtlasSize = palBytes;
+                                    sin.SkinDispatchesBuffer = ctx.GetBuffer(sdBuf);
+                                    sin.SkinDispatchesSize = sdBytes;
+                                    sin.DeformedVerticesBuffer = ctx.GetBuffer(vertBuf);
+                                    sin.DeformedVerticesSize = vertBytes;
+                                    sin.ClustersBuffer = ctx.GetBuffer(clusBuf);
+                                    sin.ClustersSize = clusBytes;
+                                    sin.MorphHeadersBuffer = ctx.GetBuffer(mhBuf);
+                                    sin.MorphHeadersSize = mhBytes;
+                                    sin.MorphDeltasBuffer = ctx.GetBuffer(mdBuf);
+                                    sin.MorphDeltasSize = mdBytes;
+                                    sin.MorphWeightsBuffer = ctx.GetBuffer(mwBuf);
+                                    sin.MorphWeightsSize = mwBytes;
+                                    sin.StaticClustersBuffer = ctx.GetBuffer(clusBuf);
+                                    sin.StaticClustersSize = clusBytes;
+                                    sin.StaticNodesBuffer = ctx.GetBuffer(nodeBuf);
+                                    sin.StaticNodesSize = nodeBytes;
+                                    sin.DeformedNodesBuffer = ctx.GetBuffer(nodeBuf);
+                                    sin.DeformedNodesSize = nodeBytes;
+                                    return sin;
+                                };
+
+                                const std::string deformPassName = "CLOD.VsmDeform.View" + std::to_string(view);
+                                frame.AddComputePass(deformPassName.c_str(), Rendering::PassPhase::kEarlySetup,
+                                    [=](RenderGraph::RGPassBuilder& b)
+                                    {
+                                        b.UsePipeline(clodRaster->GetSkinPipelineId());
+                                        b.Read(skinBuf, RenderGraph::RGBufferRead::Storage);
+                                        b.Read(mhBuf, RenderGraph::RGBufferRead::Storage);
+                                        b.Read(mdBuf, RenderGraph::RGBufferRead::Storage);
+                                        b.Read(mwBuf, RenderGraph::RGBufferRead::Storage);
+                                        b.Read(sdBuf, RenderGraph::RGBufferRead::Storage);
+                                        b.Read(palBuf, RenderGraph::RGBufferRead::Storage);
+                                        b.Write(nodeBuf, RenderGraph::RGBufferWrite::Storage);
+                                        b.Write(clusBuf, RenderGraph::RGBufferWrite::Storage);
+                                        b.Write(vertBuf, RenderGraph::RGBufferWrite::Storage);
+                                    },
+                                    [clodRaster, makeVsmSkinInputs, shiftedDispatches](RenderGraph::RGContext& ctx)
+                                    {
+                                        if (!ctx.Cmd)
+                                            return;
+                                        const ClusterLODSkinInputs sin = makeVsmSkinInputs(ctx);
+                                        for (uint32_t di = 0u; di < static_cast<uint32_t>(shiftedDispatches.size()); ++di)
+                                        {
+                                            const uint32_t elemCount = std::max(shiftedDispatches[di].clusterCount,
+                                                                                shiftedDispatches[di].nodeCount);
+                                            clodRaster->RecordPrepareDeformedSlices(*ctx.Cmd, sin, di, elemCount);
+                                        }
+                                        ctx.Cmd->Barrier(Rendering::ResourceBarrier::CreateBufferBarrier(
+                                            sin.ClustersBuffer, Rendering::ResourceState::UnorderedAccess,
+                                            Rendering::ResourceState::UnorderedAccess));
+                                        for (uint32_t di = 0u; di < static_cast<uint32_t>(shiftedDispatches.size()); ++di)
+                                        {
+                                            clodRaster->RecordSkinVertices(*ctx.Cmd, sin, di,
+                                                                           shiftedDispatches[di].vertexCount);
+                                        }
+                                        ctx.Cmd->Barrier(Rendering::ResourceBarrier::CreateBufferBarrier(
+                                            sin.DeformedVerticesBuffer, Rendering::ResourceState::UnorderedAccess,
+                                            Rendering::ResourceState::UnorderedAccess));
+                                        for (uint32_t di = 0u; di < static_cast<uint32_t>(shiftedDispatches.size()); ++di)
+                                        {
+                                            clodRaster->RecordRefitSkinnedClusterBounds(*ctx.Cmd, sin, di,
+                                                                                        shiftedDispatches[di].clusterCount);
+                                        }
+                                    });
+                            }
+                        }
 
                         VsmSwRenderGraphInputs swInputs{};
                         swInputs.pageViews = pvBuf;
@@ -769,6 +996,11 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
                         swInputs.workItems = wiBuf;
                         swInputs.dispatchState = stBuf;
                         swInputs.depthScratch = scratchBuf;
+                        swInputs.materials = matBuf;
+                        swInputs.materialCount = static_cast<uint32_t>(matCount);
+                        swInputs.bindlessSet = services.Textures().IsBindlessEnabled()
+                            ? services.Textures().BindlessTextureSet()
+                            : Rendering::DescriptorSetHandle{};
                         swInputs.workItemCount = static_cast<uint32_t>(workItems.size());
                         swInputs.pageTexels = kVirtualShadowPageTexels;
                         swInputs.pageSlots = pageSlots;
@@ -848,10 +1080,12 @@ bool VirtualShadowRenderFeature::DeclareSoftwareRasterPages(RenderGraph::RGFrame
     const std::string rasterPassName = "VirtualShadowSwRaster.View" + std::to_string(view);
     const std::string viewPrefix = "VirtualShadowSwMerge.View" + std::to_string(view) + ".Tile";
 
+    const bool useBindless = inputs.bindlessSet.IsValid() && rasterizer->SupportsBindless();
     frame.AddComputePass(rasterPassName.c_str(), Rendering::PassPhase::kEarlySetup,
-        [rasterizer, inputs](RenderGraph::RGPassBuilder& builder)
+        [rasterizer, inputs, useBindless](RenderGraph::RGPassBuilder& builder)
         {
-            builder.UsePipeline(rasterizer->RasterPipelineId());
+            builder.UsePipeline(useBindless ? rasterizer->RasterBindlessPipelineId()
+                                            : rasterizer->RasterPipelineId());
             builder.Read(inputs.pageViews, RenderGraph::RGBufferRead::Storage);
             builder.Read(inputs.instances, RenderGraph::RGBufferRead::Storage);
             builder.Read(inputs.clusters, RenderGraph::RGBufferRead::Storage);
@@ -859,6 +1093,8 @@ bool VirtualShadowRenderFeature::DeclareSoftwareRasterPages(RenderGraph::RGFrame
             builder.Read(inputs.indices, RenderGraph::RGBufferRead::Storage);
             builder.Read(inputs.workItems, RenderGraph::RGBufferRead::Storage);
             builder.Read(inputs.dispatchState, RenderGraph::RGBufferRead::Storage);
+            if (inputs.materials.IsValid())
+                builder.Read(inputs.materials, RenderGraph::RGBufferRead::Storage);
             builder.Write(inputs.depthScratch, RenderGraph::RGBufferWrite::Storage);
         },
         [rasterizer, inputs, pageTexels](RenderGraph::RGContext& recording)
@@ -874,6 +1110,10 @@ bool VirtualShadowRenderFeature::DeclareSoftwareRasterPages(RenderGraph::RGFrame
             bindings.workItems = {recording.GetBuffer(inputs.workItems), 0u, 0u};
             bindings.dispatchState = {recording.GetBuffer(inputs.dispatchState), 0u, 0u};
             bindings.depthScratch = {recording.GetBuffer(inputs.depthScratch), 0u, 0u};
+            if (inputs.materials.IsValid())
+                bindings.materials = {recording.GetBuffer(inputs.materials), 0u, 0u};
+            bindings.materialCount = std::max(1u, inputs.materialCount);
+            bindings.bindlessSet = inputs.bindlessSet;
             rasterizer->RecordRasterize(*recording.Cmd, bindings, inputs.workItemCount, pageTexels);
         });
 

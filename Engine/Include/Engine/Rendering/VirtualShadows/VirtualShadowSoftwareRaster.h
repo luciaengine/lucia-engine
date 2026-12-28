@@ -25,6 +25,14 @@ namespace GameEngine::Engine::Renderer
 inline constexpr float kVsmSwDefaultMaxMeshletDiameterTexels = 24.0f;
 inline constexpr float kVsmSwDefaultMaxTriangleSpanTexels = 64.0f;
 inline constexpr uint32 kVsmSwWorkItemFlagTwoSided = 1u;
+inline constexpr uint32 kVsmSwWorkItemFlagAlphaMasked = 2u;
+
+inline constexpr uint32 PackVsmSwWorkItemFlags(bool twoSided, bool alphaMasked, uint32 materialIndex)
+{
+    return (twoSided ? kVsmSwWorkItemFlagTwoSided : 0u) |
+           (alphaMasked ? kVsmSwWorkItemFlagAlphaMasked : 0u) |
+           ((materialIndex & 0xFFFFu) << 16u);
+}
 
 struct alignas(16) VsmSwPageViewGPU
 {
@@ -89,6 +97,9 @@ struct VsmSwRasterBindings
     VsmSwBufferSlice workItems{};
     VsmSwBufferSlice dispatchState{};
     VsmSwBufferSlice depthScratch{};
+    VsmSwBufferSlice materials{};
+    uint32 materialCount = 1u;
+    Rendering::DescriptorSetHandle bindlessSet{};
 };
 
 struct VsmSwMergeBindings
@@ -112,6 +123,9 @@ struct VsmSwRenderGraphInputs
     Rendering::RenderGraph::RGBuffer workItems{};
     Rendering::RenderGraph::RGBuffer dispatchState{};
     Rendering::RenderGraph::RGBuffer depthScratch{};
+    Rendering::RenderGraph::RGBuffer materials{};
+    uint32 materialCount = 1u;
+    Rendering::DescriptorSetHandle bindlessSet{};
     uint32 workItemCount = 0u;
     uint32 pageTexels = kVirtualShadowPageTexels;
     std::span<const VsmSwPageSlotTarget> pageSlots{};
@@ -121,6 +135,11 @@ struct VsmSwRenderGraphInputs
 bool ClassifyMeshletForVsmSoftwareRaster(
     float projectedDiameterTexels, bool opaque, bool alphaTested, bool deformed,
     float maxDiameterTexels = kVsmSwDefaultMaxMeshletDiameterTexels);
+
+/// Returns true iff an opaque or alpha-masked ClusterLOD meshlet (static or deformed) fits within the VSM SW raster threshold.
+bool ClassifyClusterLODForVsmSoftwareRaster(
+    float projectedDiameterTexels, bool opaqueOrAlphaMasked,
+    float maxDiameterTexels = kVsmSwDefaultMaxTriangleSpanTexels);
 
 /// Builds a std430 VsmSwPageViewGPU record from a render-origin relative light projection.
 VsmSwPageViewGPU MakeVsmSwPageView(const Mathematics::Matrix4x4& viewProjRel, uint32 physicalTile, uint32 pageSlot,
@@ -149,14 +168,18 @@ class VirtualShadowSoftwareRasterizer
                      uint32 pageTexels = kVirtualShadowPageTexels);
 
     Rendering::ComputePipelineId RasterPipelineId() const { return m_RasterPipeId; }
+    Rendering::ComputePipelineId RasterBindlessPipelineId() const { return m_RasterBindlessPipeId; }
     Rendering::GraphicsPipelineId MergePipelineId() const { return m_MergePipeId; }
+    bool SupportsBindless() const { return m_RasterBindlessPipeId.IsValid(); }
 
   private:
     Rendering::IDevice* m_Device = nullptr;
     Rendering::DescriptorSetLayoutDesc m_RasterLayout{};
     Rendering::DescriptorSetLayoutDesc m_MergeLayout{};
     Rendering::ComputePipelineId m_RasterPipeId{};
+    Rendering::ComputePipelineId m_RasterBindlessPipeId{};
     Rendering::GraphicsPipelineId m_MergePipeId{};
+    Rendering::BufferHandle m_FallbackMaterials{};
     bool m_Initialized = false;
 };
 

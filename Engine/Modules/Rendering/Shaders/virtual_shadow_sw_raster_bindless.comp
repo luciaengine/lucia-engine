@@ -1,0 +1,5 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#define GE_VSM_SW_BINDLESS 1
+#include "Includes/vsm_sw_raster_body.glsl"

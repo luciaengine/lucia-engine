@@ -20,6 +20,7 @@ class RenderServices;
 struct VirtualShadowFeedbackLayout;
 struct VirtualShadowPageWork;
 class VirtualShadowSoftwareRasterizer;
+class ClusterLODSoftwareRasterizer;
 class VirtualShadowSunMask;
 struct VirtualShadowSunMaskRequest;
 struct VsmSwRenderGraphInputs;
@@ -79,6 +80,8 @@ class VirtualShadowRenderFeature final : public IRenderFeature
 
     /// Returns the compute software rasterizer (initializes lazily if device is set).
     VirtualShadowSoftwareRasterizer* EnsureSoftwareRasterizer();
+    /// Returns the ClusterLOD compute skinning/refit helper for deformed VSM casters.
+    ClusterLODSoftwareRasterizer* EnsureClusterLodSoftwareRasterizer();
 
     /// Declare compute software rasterization and per-tile Reverse-Z depth merge into `plan.Atlas`.
     bool DeclareSoftwareRasterPages(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId view,
@@ -126,6 +129,7 @@ class VirtualShadowRenderFeature final : public IRenderFeature
     std::vector<std::unique_ptr<ViewState>> m_RetiredViews;
     std::shared_ptr<MinMaxState> m_MinMax;
     std::unique_ptr<VirtualShadowSoftwareRasterizer> m_SoftwareRaster;
+    std::unique_ptr<ClusterLODSoftwareRasterizer> m_ClusterLodRaster;
     std::unique_ptr<VirtualShadowSunMask> m_SunMask;
 };
 } // namespace GameEngine::Engine::Renderer

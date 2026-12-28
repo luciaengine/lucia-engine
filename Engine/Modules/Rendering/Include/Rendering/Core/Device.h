@@ -1007,6 +1007,7 @@ struct RenderingDeviceCapabilities
     uint32_t vrsTileWidth = 0;
     uint32_t vrsTileHeight = 0;
     bool supportsBindlessResources = false;
+    bool supportsDirectGpuFileIo = false;
     // True when the backend advertises a descriptor-buffer extension
     // and the device reports the feature bit. Used to gate the descriptor-buffer code
     // paths added during the descriptor-buffer migration.
@@ -2240,6 +2241,40 @@ class IDevice
         (void)nativeExternalQueue;
         (void)queue;
         return false;
+    }
+
+    enum class DirectFileIoStatus : uint8_t
+    {
+        Complete,
+        Unsupported,
+        Failed,
+    };
+
+    struct DirectFileReadToBufferRequest
+    {
+        const char* FilePath = nullptr;
+        uint64_t FileOffset = 0u;
+        uint64_t ByteSize = 0u;
+        BufferHandle DstBuffer{};
+        uint64_t DstOffset = 0u;
+    };
+
+    virtual DirectFileIoStatus ReadFileToBufferDirect(const DirectFileReadToBufferRequest& request,
+                                                        std::string* outError = nullptr)
+    {
+        (void)request;
+        if (outError)
+            *outError = "Direct GPU file IO unsupported on this device";
+        return DirectFileIoStatus::Unsupported;
+    }
+
+    virtual void ReadFileToBufferDirectAsync(
+        const DirectFileReadToBufferRequest& request,
+        std::function<void(DirectFileIoStatus, std::string)> onComplete)
+    {
+        (void)request;
+        if (onComplete)
+            onComplete(DirectFileIoStatus::Unsupported, "Direct GPU file IO unsupported on this device");
     }
     virtual SamplerHandle CreateSampler(const SamplerDesc& desc) = 0;
 
