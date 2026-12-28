@@ -1,4 +1,5 @@
 #include "BranchingSdf.h"
+#include "DualContourMesher.h"
 #include "OrganismGrowth.h"
 #include "RoadJunction.h"
 #include "RockFormation.h"
@@ -126,6 +127,273 @@ TEST(SdfSceneTest, SmoothUnionProducesLowerDistanceThanHardUnion)
     const Mathematics::Vector3 bridge(0.0f, 0.0f, 0.0f);
     EXPECT_LT(EvaluateSdfProgram(smoothProg, bridge).Distance,
               EvaluateSdfProgram(hardProg, bridge).Distance);
+}
+
+TEST(SdfSceneTest, RoundedBoxAndCylinderMatchAnalyticDistances)
+{
+    SdfSceneBuilder roundedBuilder;
+    roundedBuilder.RoundedBox(Mathematics::Vector3(1.0f, 1.0f, 1.0f), 0.2f, 5);
+    const SdfProgram roundedBox = roundedBuilder.Build();
+    ASSERT_TRUE(roundedBox.IsValid());
+    EXPECT_NEAR(EvaluateSdfProgram(roundedBox, Mathematics::Vector3(1.0f, 0.0f, 0.0f)).Distance, 0.0f, 1.0e-5f);
+    EXPECT_NEAR(EvaluateSdfProgram(roundedBox, Mathematics::Vector3(0.0f, 0.0f, 0.0f)).Distance, -1.0f, 1.0e-5f);
+    EXPECT_NEAR(EvaluateSdfProgram(roundedBox, Mathematics::Vector3(1.0f, 1.0f, 1.0f)).Distance,
+                0.2f * std::sqrt(3.0f) - 0.2f, 1.0e-4f);
+    EXPECT_EQ(EvaluateSdfProgram(roundedBox, Mathematics::Vector3(1.0f, 0.0f, 0.0f)).MaterialId, 5u);
+
+    SdfSceneBuilder cylinderBuilder;
+    cylinderBuilder.Cylinder(1.5f, 0.5f, 0.0f, 6);
+    const SdfProgram cylinder = cylinderBuilder.Build();
+    ASSERT_TRUE(cylinder.IsValid());
+    EXPECT_NEAR(EvaluateSdfProgram(cylinder, Mathematics::Vector3(0.5f, 0.0f, 0.0f)).Distance, 0.0f, 1.0e-5f);
+    EXPECT_NEAR(EvaluateSdfProgram(cylinder, Mathematics::Vector3(0.0f, 1.5f, 0.0f)).Distance, 0.0f, 1.0e-5f);
+    EXPECT_NEAR(EvaluateSdfProgram(cylinder, Mathematics::Vector3(0.0f, 0.0f, 0.0f)).Distance, -0.5f, 1.0e-5f);
+    EXPECT_EQ(EvaluateSdfProgram(cylinder, Mathematics::Vector3(0.5f, 0.0f, 0.0f)).MaterialId, 6u);
+}
+
+TEST(SdfSceneTest, SmoothAndChamferBooleansProduceExpectedDistances)
+{
+    SdfSceneBuilder hardSubBuilder;
+    hardSubBuilder.BeginSubtract()
+        .Box(Mathematics::Vector3(1.0f, 1.0f, 1.0f), 1)
+        .BeginTransform(Mathematics::Vector3(0.0f, 0.0f, 1.0f)).Sphere(0.6f, 2).End()
+    .End();
+    const SdfProgram hardSub = hardSubBuilder.Build();
+
+    SdfSceneBuilder smoothSubBuilder;
+    smoothSubBuilder.BeginSmoothSubtract(0.3f)
+        .Box(Mathematics::Vector3(1.0f, 1.0f, 1.0f), 1)
+        .BeginTransform(Mathematics::Vector3(0.0f, 0.0f, 1.0f)).Sphere(0.6f, 2).End()
+    .End();
+    const SdfProgram smoothSub = smoothSubBuilder.Build();
+
+    const Mathematics::Vector3 lipPoint(0.0f, 0.6f, 1.0f);
+    EXPECT_GT(EvaluateSdfProgram(smoothSub, lipPoint).Distance,
+              EvaluateSdfProgram(hardSub, lipPoint).Distance);
+
+    SdfSceneBuilder smoothIntBuilder;
+    smoothIntBuilder.BeginSmoothIntersect(0.25f)
+        .Box(Mathematics::Vector3(1.0f, 1.0f, 1.0f), 1)
+        .Sphere(1.1f, 2)
+    .End();
+    const SdfProgram smoothInt = smoothIntBuilder.Build();
+    ASSERT_TRUE(smoothInt.IsValid());
+    EXPECT_GT(EvaluateSdfProgram(smoothInt, Mathematics::Vector3(0.7f, 0.7f, 0.0f)).Distance,
+              EvaluateSdfProgram(smoothInt, Mathematics::Vector3(0.0f, 0.0f, 0.0f)).Distance);
+
+    SdfSceneBuilder chamferUnionBuilder;
+    chamferUnionBuilder.BeginChamferUnion(0.5f)
+        .BeginTransform(Mathematics::Vector3(-0.5f, 0.0f, 0.0f)).Box(Mathematics::Vector3(0.5f, 0.5f, 0.5f), 1).End()
+        .BeginTransform(Mathematics::Vector3(0.5f, 0.0f, 0.0f)).Box(Mathematics::Vector3(0.5f, 0.5f, 0.5f), 2).End()
+    .End();
+    const SdfProgram chamferUnion = chamferUnionBuilder.Build();
+    ASSERT_TRUE(chamferUnion.IsValid());
+    EXPECT_NEAR(EvaluateSdfProgram(chamferUnion, Mathematics::Vector3(0.0f, 0.0f, 0.0f)).Distance,
+                -0.5f * std::sqrt(0.5f), 1.0e-3f);
+
+    SdfSceneBuilder chamferSubBuilder;
+    chamferSubBuilder.BeginChamferSubtract(0.4f)
+        .Box(Mathematics::Vector3(1.0f, 1.0f, 1.0f), 1)
+        .BeginTransform(Mathematics::Vector3(1.0f, 1.0f, 0.0f)).Box(Mathematics::Vector3(0.5f, 0.5f, 2.0f), 2).End()
+    .End();
+    const SdfProgram chamferSub = chamferSubBuilder.Build();
+    ASSERT_TRUE(chamferSub.IsValid());
+    // At (0.4, 0.8, 0): main box d = -0.2, cut box d = +0.1 (hard subtract is -0.1), chamfer = +0.1 / sqrt(2) > 0.
+    EXPECT_GT(EvaluateSdfProgram(chamferSub, Mathematics::Vector3(0.4f, 0.8f, 0.0f)).Distance, 0.0f);
+
+    SdfSceneBuilder chamferIntBuilder;
+    chamferIntBuilder.BeginChamferIntersect(0.4f)
+        .Box(Mathematics::Vector3(1.0f, 1.0f, 1.0f), 1)
+        .BeginTransform(Mathematics::Vector3(0.5f, 0.0f, 0.0f)).Box(Mathematics::Vector3(1.0f, 1.0f, 1.0f), 2).End()
+    .End();
+    const SdfProgram chamferInt = chamferIntBuilder.Build();
+    ASSERT_TRUE(chamferInt.IsValid());
+    EXPECT_NEAR(EvaluateSdfProgram(chamferInt, Mathematics::Vector3(1.0f, 0.0f, 0.0f)).Distance, 0.0f, 1.0e-4f);
+}
+
+TEST(SdfSceneTest, DomainModifiersBendTwistGridRepeatAndPolarRepeatTransformSpace)
+{
+    SdfSceneBuilder bendBuilder;
+    bendBuilder.BeginBend(1.0f)
+        .Box(Mathematics::Vector3(kPi * 0.5f, 0.1f, 0.2f), 1)
+    .End();
+    const SdfProgram bent = bendBuilder.Build();
+    ASSERT_TRUE(bent.IsValid());
+    EXPECT_NEAR(EvaluateSdfProgram(bent, Mathematics::Vector3(std::sin(0.5f), 1.0f - std::cos(0.5f), 0.0f)).Distance,
+                -0.1f, 1.0e-3f);
+    EXPECT_NEAR(EvaluateSdfProgram(bent, Mathematics::Vector3(1.0f, 1.0f, 0.0f)).Distance, 0.0f, 1.0e-3f);
+
+    SdfSceneBuilder twistBuilder;
+    twistBuilder.BeginTwist(kPi * 0.5f)
+        .Box(Mathematics::Vector3(1.0f, 2.0f, 0.2f), 1)
+    .End();
+    const SdfProgram twisted = twistBuilder.Build();
+    ASSERT_TRUE(twisted.IsValid());
+    EXPECT_NEAR(EvaluateSdfProgram(twisted, Mathematics::Vector3(0.0f, 1.0f, -1.0f)).Distance, 0.0f, 1.0e-3f);
+
+    SdfSceneBuilder gridBuilder;
+    gridBuilder.BeginGridRepeat(Mathematics::Vector3(2.0f, 0.0f, 0.0f), Mathematics::Vector3(1.0f, 0.0f, 0.0f))
+        .Sphere(0.4f, 1)
+    .End();
+    const SdfProgram grid = gridBuilder.Build();
+    ASSERT_TRUE(grid.IsValid());
+    EXPECT_NEAR(EvaluateSdfProgram(grid, Mathematics::Vector3(2.0f, 0.0f, 0.0f)).Distance, -0.4f, 1.0e-5f);
+    EXPECT_NEAR(EvaluateSdfProgram(grid, Mathematics::Vector3(-2.0f, 0.0f, 0.0f)).Distance, -0.4f, 1.0e-5f);
+    EXPECT_NEAR(EvaluateSdfProgram(grid, Mathematics::Vector3(4.0f, 0.0f, 0.0f)).Distance, 1.6f, 1.0e-5f);
+
+    SdfSceneBuilder polarBuilder;
+    polarBuilder.BeginPolarRepeat(4u)
+        .BeginTransform(Mathematics::Vector3(2.0f, 0.0f, 0.0f)).Sphere(0.25f, 1).End()
+    .End();
+    const SdfProgram polar = polarBuilder.Build();
+    ASSERT_TRUE(polar.IsValid());
+    EXPECT_NEAR(EvaluateSdfProgram(polar, Mathematics::Vector3(2.0f, 0.0f, 0.0f)).Distance, -0.25f, 1.0e-4f);
+    EXPECT_NEAR(EvaluateSdfProgram(polar, Mathematics::Vector3(0.0f, 0.0f, 2.0f)).Distance, -0.25f, 1.0e-4f);
+    EXPECT_NEAR(EvaluateSdfProgram(polar, Mathematics::Vector3(-2.0f, 0.0f, 0.0f)).Distance, -0.25f, 1.0e-4f);
+    EXPECT_NEAR(EvaluateSdfProgram(polar, Mathematics::Vector3(0.0f, 0.0f, -2.0f)).Distance, -0.25f, 1.0e-4f);
+}
+
+TEST(SdfSceneTest, TwoDToThreeDExtrudeRevolveAndSweepMatchAnalyticDistances)
+{
+    const std::vector<Mathematics::Vector2> square = {
+        Mathematics::Vector2(-1.0f, -1.0f),
+        Mathematics::Vector2(1.0f, -1.0f),
+        Mathematics::Vector2(1.0f, 1.0f),
+        Mathematics::Vector2(-1.0f, 1.0f)
+    };
+    SdfSceneBuilder extrudeBuilder;
+    extrudeBuilder.Extrude(square, 2.0f, 0.0f, 3);
+    const SdfProgram extruded = extrudeBuilder.Build();
+    ASSERT_TRUE(extruded.IsValid());
+    EXPECT_NEAR(EvaluateSdfProgram(extruded, Mathematics::Vector3(0.0f, 0.0f, 0.0f)).Distance, -1.0f, 1.0e-5f);
+    EXPECT_NEAR(EvaluateSdfProgram(extruded, Mathematics::Vector3(0.0f, 0.0f, 2.0f)).Distance, 0.0f, 1.0e-5f);
+    EXPECT_NEAR(EvaluateSdfProgram(extruded, Mathematics::Vector3(2.0f, 0.0f, 3.0f)).Distance,
+                std::sqrt(2.0f), 1.0e-4f);
+
+    const std::vector<Mathematics::Vector2> rect = {
+        Mathematics::Vector2(0.0f, -1.0f),
+        Mathematics::Vector2(1.0f, -1.0f),
+        Mathematics::Vector2(1.0f, 1.0f),
+        Mathematics::Vector2(0.0f, 1.0f)
+    };
+    SdfSceneBuilder revolveBuilder;
+    revolveBuilder.Revolve(rect, 0.0f, 0.0f, 4);
+    const SdfProgram revolved = revolveBuilder.Build();
+    ASSERT_TRUE(revolved.IsValid());
+    EXPECT_NEAR(EvaluateSdfProgram(revolved, Mathematics::Vector3(1.0f, 0.0f, 0.0f)).Distance, 0.0f, 1.0e-5f);
+    EXPECT_NEAR(EvaluateSdfProgram(revolved, Mathematics::Vector3(0.5f, 0.5f, 0.0f)).Distance, -0.5f, 1.0e-5f);
+
+    const std::vector<Mathematics::Vector3> path = {
+        Mathematics::Vector3(-1.0f, 0.0f, 0.0f),
+        Mathematics::Vector3(1.0f, 0.0f, 0.0f),
+        Mathematics::Vector3(1.0f, 1.0f, 0.0f)
+    };
+    SdfSceneBuilder sweepBuilder;
+    sweepBuilder.Sweep(path, 0.25f, false, 7);
+    const SdfProgram swept = sweepBuilder.Build();
+    ASSERT_TRUE(swept.IsValid());
+    EXPECT_NEAR(EvaluateSdfProgram(swept, Mathematics::Vector3(0.0f, 0.0f, 0.0f)).Distance, -0.25f, 1.0e-5f);
+    EXPECT_NEAR(EvaluateSdfProgram(swept, Mathematics::Vector3(1.0f, 0.5f, 0.25f)).Distance, 0.0f, 1.0e-5f);
+}
+
+TEST(SdfSceneTest, SculptBrushesComposeFlatlyAndPreserveValidity)
+{
+    SdfSceneBuilder baseBuilder;
+    baseBuilder.Sphere(0.6f, 1);
+    SdfProgram sculpted = baseBuilder.Build();
+    for (int strokeIndex = 0; strokeIndex < 40; ++strokeIndex)
+    {
+        SdfSculptBrush brush;
+        brush.Mode = SdfBrushMode::SmoothAdd;
+        brush.Center = Mathematics::Vector3(0.05f * static_cast<float>(strokeIndex), 0.0f, 0.0f);
+        brush.Radius = 0.25f;
+        brush.BlendRadius = 0.1f;
+        brush.MaterialId = 2;
+        sculpted = ApplySdfSculptBrush(sculpted, brush);
+    }
+    ASSERT_TRUE(sculpted.IsValid());
+    EXPECT_LT(EvaluateSdfProgram(sculpted, Mathematics::Vector3(1.95f, 0.0f, 0.0f)).Distance, 0.0f);
+
+    SdfSculptBrush carveBrush;
+    carveBrush.Mode = SdfBrushMode::Subtract;
+    carveBrush.Center = Mathematics::Vector3(0.0f, 0.0f, 0.0f);
+    carveBrush.Radius = 0.4f;
+    carveBrush.MaterialId = 3;
+    const SdfProgram carved = ApplySdfSculptBrush(sculpted, carveBrush);
+    ASSERT_TRUE(carved.IsValid());
+    EXPECT_GT(EvaluateSdfProgram(carved, Mathematics::Vector3(0.0f, 0.0f, 0.0f)).Distance, 0.3f);
+}
+
+TEST(DualContourMesherTest, QefAccumulatorRecoversExactCornerAndClampsOutOfCell)
+{
+    QefAccumulator cornerQef;
+    cornerQef.AddSample(Mathematics::Vector3(0.5f, 0.2f, 0.3f), Mathematics::Vector3(1.0f, 0.0f, 0.0f));
+    cornerQef.AddSample(Mathematics::Vector3(0.1f, 0.5f, 0.2f), Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    cornerQef.AddSample(Mathematics::Vector3(0.2f, 0.1f, 0.5f), Mathematics::Vector3(0.0f, 0.0f, 1.0f));
+    const QefSolveResult exactCorner = cornerQef.Solve(
+        Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+        Mathematics::Vector3(1.0f, 1.0f, 1.0f),
+        0.0f,
+        true);
+    EXPECT_FALSE(exactCorner.Clamped);
+    EXPECT_NEAR(exactCorner.Position.x, 0.5f, 1.0e-4f);
+    EXPECT_NEAR(exactCorner.Position.y, 0.5f, 1.0e-4f);
+    EXPECT_NEAR(exactCorner.Position.z, 0.5f, 1.0e-4f);
+    EXPECT_NEAR(exactCorner.Residual, 0.0f, 1.0e-4f);
+
+    QefAccumulator runawayQef;
+    runawayQef.AddSample(Mathematics::Vector3(5.0f, 0.0f, 0.0f), Mathematics::Vector3(1.0f, 0.0f, 0.0f));
+    runawayQef.AddSample(Mathematics::Vector3(0.0f, 5.0f, 0.0f), Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    runawayQef.AddSample(Mathematics::Vector3(0.0f, 0.0f, 5.0f), Mathematics::Vector3(0.0f, 0.0f, 1.0f));
+    const QefSolveResult clamped = runawayQef.Solve(
+        Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+        Mathematics::Vector3(1.0f, 1.0f, 1.0f),
+        0.01f,
+        true);
+    EXPECT_TRUE(clamped.Clamped);
+    EXPECT_LE(clamped.Position.x, 1.0f);
+    EXPECT_LE(clamped.Position.y, 1.0f);
+    EXPECT_LE(clamped.Position.z, 1.0f);
+}
+
+TEST(DualContourMesherTest, ExtractsWatertightSharpBoxWithPositiveVolumeAndCornerAccuracy)
+{
+    SdfSceneBuilder boxBuilder;
+    boxBuilder.Box(Mathematics::Vector3(0.9f, 0.9f, 0.9f), 2);
+    const SdfProgram boxProgram = boxBuilder.Build();
+
+    DualContourSettings settings;
+    settings.Bounds = Bounds3D{
+        Mathematics::Vector3(-1.6f, -1.6f, -1.6f),
+        Mathematics::Vector3(1.6f, 1.6f, 1.6f),
+        true};
+    settings.Resolution = 12u;
+    settings.QefRegularization = 0.01f;
+    settings.ClampToCellBounds = true;
+    settings.RootFindIterations = 6u;
+
+    const DualContourResult result = ExtractDualContourMesh(boxProgram, settings);
+    ASSERT_FALSE(result.Mesh.IsEmpty());
+    EXPECT_TRUE(result.Topology.IsWatertight())
+        << "boundary=" << result.Topology.BoundaryEdges
+        << " nonManifold=" << result.Topology.NonManifoldEdges
+        << " inconsistent=" << result.Topology.InconsistentEdges;
+    EXPECT_EQ(result.Topology.DegenerateTriangles, 0u);
+    EXPECT_TRUE(result.Mesh.HasValidNormals());
+    EXPECT_GT(result.Mesh.ComputeSignedVolume(), 5.0f);
+    EXPECT_EQ(result.Mesh.MaterialIds.size(), result.Mesh.Vertices.size());
+
+    float bestCornerError = 1.0e6f;
+    for (const Mathematics::Vector3& vertex : result.Mesh.Vertices)
+    {
+        const float dx = std::abs(vertex.x) - 0.9f;
+        const float dy = std::abs(vertex.y) - 0.9f;
+        const float dz = std::abs(vertex.z) - 0.9f;
+        const float cornerDist = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (cornerDist < bestCornerError)
+            bestCornerError = cornerDist;
+    }
+    EXPECT_LT(bestCornerError, 0.03f);
 }
 
 // ---------------------------------------------------------------------------
