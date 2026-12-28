@@ -212,7 +212,7 @@ void main()
                         gHitPos = primaryHs.HitPos;
                         gPrevHitPos = primaryHs.PrevHitPos;
                         gNormal = (primaryHs.Surf.ClearCoat > 0.25) ? primaryHs.Surf.CoatN : primaryHs.Surf.N;
-                        gDepth = length(primaryHs.HitPos - uCameraPos.xyz);
+                        gDepth = PtPrimaryGuideDepth(primaryHs, centerUv);
                         gIsGlass = (primaryHs.TransWeight > 0.05);
                         bool noDemod = (primaryHs.EmissivePeak > 0.05 || gIsGlass);
                         bool hasFiber = (primaryHs.Surf.SheenWeight > 0.0 || primaryHs.Surf.FuzzWeight > 0.0);

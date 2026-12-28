@@ -3159,6 +3159,27 @@ bool PtConfirmedSky(uint pixel)
     return ge_ptPrevGuide[pixel].Surface.w <= 0.0;
 }
 
+float PtPrimaryGuideDepth(GE_HitSurface hs, vec2 centerUv)
+{
+    vec3 offset = hs.HitPos - uCameraPos.xyz;
+    float depth = length(offset);
+    if (!hs.IsOcean || !PtUsesDirectFFT() || uInvProj[2].w == 0.0)
+        return depth;
+
+    // Fog uses the center ray. At the horizon even half a pixel of jitter
+    // moves a hit hundreds of meters. Reproject the sampled wave height
+    // onto that ray for the guide only, leaving path lengths untouched.
+    float weight = smoothstep(4.0, 16.0, PtOceanFootprint(hs.HitPos.xz));
+    if (weight <= 0.0)
+        return depth;
+    vec2 ndc = centerUv * vec2(2.0, -2.0) + vec2(-1.0, 1.0);
+    vec3 view = (uInvProj * vec4(ndc, 1.0, 1.0)).xyz;
+    float vertical = normalize(mat3(uInvView) * view).y;
+    if (offset.y * vertical <= 0.0)
+        return depth;
+    return mix(depth, min(offset.y / vertical, 10000.0), weight);
+}
+
 float PtSpecularGuideRoughness(GE_HitSurface hs, bool glass)
 {
     // At grazing angles a pixel averages many wave facets. Give the

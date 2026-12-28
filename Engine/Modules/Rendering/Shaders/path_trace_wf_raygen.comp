@@ -258,7 +258,7 @@ void main()
                 gHitPos = primaryHs.HitPos;
                 gPrevHitPos = primaryHs.PrevHitPos;
                 gNormal = (primaryHs.Surf.ClearCoat > 0.25) ? primaryHs.Surf.CoatN : primaryHs.Surf.N;
-                gDepth = length(primaryHs.HitPos - uCameraPos.xyz);
+                gDepth = PtPrimaryGuideDepth(primaryHs, centerUv);
                 if (primaryHs.TransWeight > 0.05)
                     stateFlags |= kWfStateIsGlass;
                 bool isGlassPx = (primaryHs.TransWeight > 0.05);

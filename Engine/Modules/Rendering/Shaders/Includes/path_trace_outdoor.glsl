@@ -306,7 +306,7 @@ int PtOceanMarchStep(int stepIndex, int steps, float traveled, float span, float
 {
     if (stride == 0.0)
         return stepIndex + 1;
-    float reach = traveled + min(2.0, abs(clearance) * stride);
+    float reach = traveled + abs(clearance) * stride;
     float fraction = min(reach / span, 1.0);
     if (span > 12.0)
         fraction = pow(fraction, 1.0 / 3.0);
@@ -314,10 +314,10 @@ int PtOceanMarchStep(int stepIndex, int steps, float traveled, float span, float
 }
 
 // Near a tangent a crest can cross the ray more than once. Bisect wide
-// or shallow brackets and any that pin one endpoint after four trials.
+// or shallow brackets and any that pin one endpoint after six trials.
 float PtOceanRefineStep(float lo, float hi, float dLo, float dHi, int iteration)
 {
-    if (iteration < 4 && hi - lo <= 0.5 && abs(dLo - dHi) > 0.02 * (hi - lo))
+    if (iteration < 6 && hi - lo <= 0.5 && abs(dLo - dHi) > 0.02 * (hi - lo))
         return lo + (hi - lo) * (dLo / (dLo - dHi));
     return 0.5 * (lo + hi);
 }
@@ -412,7 +412,7 @@ bool PtIntersectOceanWater(vec3 ro, vec3 rd, float tMin, float tMax,
     {
         float mid = directFFT ? PtOceanRefineStep(lo, hi, prev, next, j) : 0.5 * (lo + hi);
         float gap = PtWaterDistance(ro + rd * mid);
-        if (directFFT && abs(gap) <= 1e-5)
+        if (directFFT && abs(gap) <= 5e-5)
         {
             lo = hi = mid;
             break;
