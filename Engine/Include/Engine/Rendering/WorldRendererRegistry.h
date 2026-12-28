@@ -17,6 +17,7 @@ class WorldRendererRegistry
 {
   public:
     static constexpr std::string_view kDefaultRendererId = "default";
+    static constexpr std::string_view kLayered2DRendererId = "layered-2d";
 
     static WorldRendererRegistry& Get();
 

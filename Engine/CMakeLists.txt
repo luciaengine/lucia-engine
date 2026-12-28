@@ -211,6 +211,8 @@ set(ENGINE_SOURCES
 	Source/Assets/AnimationClipSchema.cpp
 	Source/Engine/Rendering/RenderingLoop.cpp
 	Source/Engine/Rendering/DefaultWorldRenderer.cpp
+	Source/Engine/Rendering/Layered2DWorldRenderer.cpp
+	Source/Engine/Rendering/RenderSceneDeltaExtractor.cpp
 	Source/Engine/Rendering/WorldRendererRegistry.cpp
 	Source/Engine/Rendering/DeviceLostEcsRecovery.cpp
 	Source/Engine/Rendering/MeshReloadBoundsRefresh.cpp
@@ -418,6 +420,9 @@ set(ENGINE_HEADERS
 	Include/Engine/Rendering/RenderDeviceContext.h
 	Include/Engine/Rendering/IWorldRenderer.h
 	Include/Engine/Rendering/DefaultWorldRenderer.h
+	Include/Engine/Rendering/Layered2DWorldRenderer.h
+	Include/Engine/Rendering/RenderSceneDeltaAbi.h
+	Include/Engine/Rendering/RenderSceneDeltaExtractor.h
 	Include/Engine/Rendering/WorldRendererExtension.h
 	Include/Engine/Rendering/WorldRendererRegistry.h
 	Include/Engine/Rendering/StagingView.h

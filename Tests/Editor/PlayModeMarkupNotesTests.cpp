@@ -78,7 +78,7 @@ class PlayModeMarkupNotesAfterTheRenderingLoopTests : public PlayModeMarkupNotes
     void SetUp() override
     {
         EngineCore& engine = EngineCore::GetInstance();
-        ASSERT_TRUE(engine.EnableRenderingLoop(static_cast<Engine::Renderer::IWorldRenderer*>(nullptr)));
+        ASSERT_TRUE(engine.EnableRenderingLoop(static_cast<GameEngine::Engine::Renderer::IWorldRenderer*>(nullptr)));
         engine.DisableRenderingLoop();
         PlayModeMarkupNotesTests::SetUp();
     }
