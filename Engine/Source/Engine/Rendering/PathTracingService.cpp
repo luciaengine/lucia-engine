@@ -1270,11 +1270,11 @@ void PathTracingService::LoadShaders(bool editorWarmup)
         if (!desc)
             continue;
         auto standard = *desc;
-        SetStandardPathTracingMaterial(standard.Specialization.emplace());
+        standard.Specialization.emplace().AddConstant(kPathTracingMaterialMaskId, kTransmissionFlag);
         standard.DebugName += ".Standard";
         StandardPipelines variants{};
         variants.General = m_Device->InternComputePipeline(standard);
-        SetPathTracingMeshOnly(*standard.Specialization);
+        standard.Specialization->AddConstant(kPathTracingMeshOnlyId, 1u);
         standard.DebugName += ".MeshOnly";
         variants.MeshOnly = m_Device->InternComputePipeline(standard);
         m_StandardPipelines.InsertOrAssign(full.Value, variants);

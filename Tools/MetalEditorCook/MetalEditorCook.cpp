@@ -2,6 +2,7 @@
 #include "Engine/Build/CancellableShellProcess.h"
 #include "Engine/Rendering/TextureService.h"
 #include "PathTracingSpecialization.h"
+#include "Rendering/Core/SpecializationConstants.h"
 #include "Rendering/Materials/MaterialBuilder.h"
 #include "Rendering/ShaderCache/MetalLibraryArchive.h"
 #include "Rendering/ShaderCache/MetalPipelineArchive.h"
@@ -74,9 +75,9 @@ void Cook(const fs::path& work, const fs::path& destination, std::string_view ta
     const fs::path stages = work / "Stages.txt";
     std::ofstream stageList(stages);
     SpecializationConstants standard;
-    Engine::Renderer::SetStandardPathTracingMaterial(standard);
+    standard.AddConstant(Engine::Renderer::kPathTracingMaterialMaskId, Engine::Renderer::kTransmissionFlag);
     auto meshOnly = standard;
-    Engine::Renderer::SetPathTracingMeshOnly(meshOnly);
+    meshOnly.AddConstant(Engine::Renderer::kPathTracingMeshOnlyId, 1u);
     size_t expected = 0;
     for (const char* path : packages)
     {
