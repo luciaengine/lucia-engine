@@ -81,7 +81,6 @@ enum class GraphicsAPI
     Vulkan,
     Metal,
     WebGPU, // wgpu-native on desktop, the browser's WebGPU under Emscripten
-    DX12,   // Native DirectX 12 backend on Windows
     Auto    // Automatically select best available
 };
 

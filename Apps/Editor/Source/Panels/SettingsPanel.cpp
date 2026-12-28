@@ -9700,7 +9700,6 @@ void SettingsPanel::CreatePerformanceSettingsContent()
                     case Rendering::GraphicsAPI::Vulkan: activeApi = "Vulkan"; break;
                     case Rendering::GraphicsAPI::Metal: activeApi = "Metal"; break;
                     case Rendering::GraphicsAPI::WebGPU: activeApi = "WebGPU"; break;
-                    case Rendering::GraphicsAPI::DX12: activeApi = "DX12"; break;
                     case Rendering::GraphicsAPI::Auto: activeApi = "Auto"; break;
                 }
             }
