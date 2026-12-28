@@ -111,7 +111,9 @@ TEST(LoudnessMeterTest, AppliesBs1770AbsoluteAndRelativeGating)
     AppendSineSegmentStereo(absProgram, 1000.0, -20.0, 2.0, kDefaultSampleRate);
     AppendSineSegmentStereo(absProgram, 1000.0, -75.0, 2.0, kDefaultSampleRate);
     meter.ProcessInterleaved(absProgram, 2u);
-    EXPECT_NEAR(-20.0, meter.GetIntegratedLufs(), 0.25);
+    // 17 full -20 LUFS blocks + 3 overlapping 400 ms/100 ms-hop tail blocks (0.75, 0.50, 0.25 power):
+    // 10 * log10(18.5 / 20) - 20.0 = -20.3386 LUFS (all 3 tail blocks exceed -70 LUFS and -30 LUFS gates).
+    EXPECT_NEAR(-20.339, meter.GetIntegratedLufs(), 0.05);
 
     // Program: 2 s at -20 LUFS followed by 2 s at -35 LUFS (below -30 LUFS relative gate).
     meter.Reset();
@@ -184,7 +186,7 @@ TEST(LoudnessMeterTest, DetectsInterSampleTruePeakOvershootAndLimitsCleanly)
     float32 maxSamplePeak = 0.0f;
     for (float32 sample : quarterFs)
         maxSamplePeak = std::max(maxSamplePeak, std::fabs(sample));
-    EXPECT_NEAR(std::numbers::inv_sqrt2_v<float64>, maxSamplePeak, 1.0e-5);
+    EXPECT_NEAR(1.0 / std::numbers::sqrt2_v<float64>, maxSamplePeak, 1.0e-5);
 
     TruePeakDetector detector;
     detector.ProcessInterleaved(quarterFs, 1u);
