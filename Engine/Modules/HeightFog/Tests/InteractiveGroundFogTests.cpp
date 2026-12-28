@@ -1,10 +1,16 @@
 #include <gtest/gtest.h>
 
 #include "HeightFog/InteractiveGroundFog.h"
+#include "HeightFog/InteractiveGroundFogSystem.h"
+#include "ECS/WorldTemplateImplementations.inl"
+
+#include "Components/Transform.h"
+#include "ECS/World.h"
 
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3.h"
 
+#include <algorithm>
 #include <cmath>
 #include <limits>
 #include <vector>
@@ -241,4 +247,71 @@ TEST(InteractiveGroundFogTests, MultiFrameStepWithQueuedImpulsesStaysFiniteAndRe
     // Guard against NaN deltaTime.
     solver.Step(std::numeric_limits<float>::quiet_NaN());
     EXPECT_TRUE(std::isfinite(solver.ComputeTotalDensityMass()));
+}
+
+TEST(InteractiveGroundFogTests, SystemTicksMovingEntitiesAndPublishesSnapshot)
+{
+    InteractiveGroundFogSystemConfig sysCfg{};
+    sysCfg.SolverConfig = MakeDefaultConfig(24);
+    sysCfg.SolverConfig.curlNoiseStrength = 0.0f;
+    sysCfg.EntityWakeRadius = 3.0f;
+    sysCfg.EntityWakeStrength = 1.5f;
+    sysCfg.EntityDensityClearing = 0.8f;
+
+    InteractiveGroundFogSystem system(sysCfg);
+    EXPECT_STREQ(system.GetName(), "InteractiveGroundFogSystem");
+    const uint64 initialGen = system.GetSnapshotGeneration();
+    ASSERT_GE(initialGen, 1u);
+
+    ECS::World world;
+    const ECS::EntityHandle mover = world.CreateEntity();
+    Components::WorldTransform xform{};
+    xform.Position = Mathematics::WorldPosition{ 0.0, 0.0, 0.0 };
+    xform.Version = 1u;
+    world.AddComponentImmediate(mover, xform);
+
+    // First frame registers entity pose without waking fog.
+    system.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(system.GetLastWakeCount(), 0u);
+
+    // Move entity along +X; system emits a directional drag wake and updates snapshot.
+    auto* mutXform = world.GetComponentForWrite<Components::WorldTransform>(mover);
+    ASSERT_NE(mutXform, nullptr);
+    mutXform->Position = Mathematics::WorldPosition{ 1.5, 0.0, 0.0 };
+    mutXform->Version = 2u;
+
+    const auto prevSnapshot = system.AcquireSnapshot();
+    ASSERT_NE(prevSnapshot, nullptr);
+
+    system.Update(world, 1.0f / 30.0f);
+    EXPECT_EQ(system.GetLastWakeCount(), 1u);
+    EXPECT_GT(system.GetSnapshotGeneration(), initialGen);
+
+    const auto nextSnapshot = system.AcquireSnapshot();
+    ASSERT_NE(nextSnapshot, nullptr);
+    EXPECT_GT(nextSnapshot->Generation, prevSnapshot->Generation);
+    EXPECT_EQ(nextSnapshot->Width, 24u);
+    EXPECT_EQ(nextSnapshot->Height, 24u);
+    EXPECT_EQ(nextSnapshot->Cells.size(), 24u * 24u);
+
+    float maxSpeedInSnapshot = 0.0f;
+    for (const Mathematics::Vector4& cell : nextSnapshot->Cells)
+    {
+        EXPECT_TRUE(std::isfinite(cell.x));
+        EXPECT_TRUE(std::isfinite(cell.y));
+        EXPECT_TRUE(std::isfinite(cell.z));
+        EXPECT_TRUE(std::isfinite(cell.w));
+        maxSpeedInSnapshot = std::max(maxSpeedInSnapshot, std::hypot(cell.x, cell.y));
+    }
+    EXPECT_GT(maxSpeedInSnapshot, 0.5f);
+
+    // Queued radial burst advances snapshot even with zero moving entities.
+    GroundFogRadialBurst burst{};
+    burst.worldPosition = Mathematics::Vector2(0.0f, 0.0f);
+    burst.radius = 4.0f;
+    burst.velocityStrength = 8.0f;
+    const uint64 genBeforeBurst = system.GetSnapshotGeneration();
+    system.EnqueueRadialBurst(burst);
+    system.Update(world, 0.0f);
+    EXPECT_GT(system.GetSnapshotGeneration(), genBeforeBurst);
 }

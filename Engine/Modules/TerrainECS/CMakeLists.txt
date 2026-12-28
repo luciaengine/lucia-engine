@@ -92,6 +92,7 @@ add_library(TerrainECS OBJECT
     Source/GroundDeformationBuffer.cpp
     Source/TrampledVegetationTrails.cpp
     Source/GpuTerrainReadbackQueue.cpp
+    Source/TerrainDynamicSystems.cpp
     # MPL-2.0, isolated: the description-derived erosion technique lives here
     # and nowhere else. See ThirdParty/RunevisionErosionFilter/UPSTREAM.md.
     Source/Erosion/ErosionFilter.cpp
@@ -195,11 +196,19 @@ if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
     add_executable(GroundDeformationTests
         Tests/GroundDeformationTests.cpp
         Source/GroundDeformationBuffer.cpp
+        Source/TrampledVegetationTrails.cpp
+        Source/GpuTerrainReadbackQueue.cpp
+        Source/TerrainDynamicSystems.cpp
     )
     target_include_directories(GroundDeformationTests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/Include
     )
     target_link_libraries(GroundDeformationTests PRIVATE
+        ECS
+        ECSComponents
+        Logger
+        JobSystem
+        Memory
         Types
         Mathematics
         GTest::gtest
@@ -218,11 +227,18 @@ if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
         Tests/VegetationAndReadbackTests.cpp
         Source/TrampledVegetationTrails.cpp
         Source/GpuTerrainReadbackQueue.cpp
+        Source/GroundDeformationBuffer.cpp
+        Source/TerrainDynamicSystems.cpp
     )
     target_include_directories(VegetationAndReadbackTests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/Include
     )
     target_link_libraries(VegetationAndReadbackTests PRIVATE
+        ECS
+        ECSComponents
+        Logger
+        JobSystem
+        Memory
         Types
         Mathematics
         GTest::gtest
