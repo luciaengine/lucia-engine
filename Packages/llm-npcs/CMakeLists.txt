@@ -6,7 +6,8 @@ if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
         MODULE_NAME LlmNpcs
         SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/Native"
         KIND runtime
-        PREBUILT_SUBDIR Binaries/Runtime)
+        PREBUILT_SUBDIR Binaries/Runtime
+        EXTRA_INCLUDE_DIRS "${CMAKE_SOURCE_DIR}/Engine/Modules/Platform/Include")
 endif()
 
 if(BUILD_EDITOR)
@@ -26,12 +27,14 @@ if(BUILD_TESTING)
     add_executable(LlmNpcsTests
         Tests/LlmNpcsTests.cpp
         Native/LlmNpc.cpp
-        Native/LlmNpcSceneSchema.cpp)
+        Native/LlmNpcSceneSchema.cpp
+        Native/LlmNpcSystem.cpp)
     set_target_properties(LlmNpcsTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")
     target_include_directories(LlmNpcsTests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/Native"
+        "${CMAKE_SOURCE_DIR}/Engine/Modules/Platform/Include"
         "${CMAKE_SOURCE_DIR}/Engine/Tests"
         "${CMAKE_SOURCE_DIR}/Tests")
     target_link_libraries(LlmNpcsTests PRIVATE Engine GTest::gtest GTest::gtest_main)

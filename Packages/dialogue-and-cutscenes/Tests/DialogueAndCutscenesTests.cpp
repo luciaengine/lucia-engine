@@ -1,4 +1,7 @@
+#include "CutscenePlayerComponent.h"
+#include "CutscenePlayerSceneSchema.h"
 #include "CutsceneSequencer.h"
+#include "CutsceneSequencerSystem.h"
 #include "DialogueComponent.h"
 #include "DialogueSceneBuilder.h"
 #include "DialogueVm.h"
@@ -7,14 +10,20 @@
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/Light.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Transform.h"
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "Scene/SceneIOContext.h"
+#include "Scene/SceneSchemaRegistry.h"
 #include "TestTempDir.h"
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <filesystem>
 
 #include <string>
@@ -691,4 +700,84 @@ TEST(DialogueSceneBuilderTest, ExportsAssetsSpawnsStageWithOverridesAndAppliesLi
     const auto* light = world.GetComponent<Components::Light>(report.KeyLightEntity);
     ASSERT_NE(light, nullptr);
     EXPECT_FLOAT_EQ(light->Intensity, 20.0f);
+}
+
+TEST(CutscenePlayerSystemTest, SchemaRoundTripAndSystemDrivesCuesAndTransform)
+{
+    namespace Components = GameEngine::Components;
+    namespace ECS = GameEngine::ECS;
+    namespace Scene = GameEngine::Scene;
+
+    CutsceneSequencerSystem::ReleaseAll();
+    RegisterCutscenePlayerSceneSchemas();
+    const Components::CutscenePlayer defaults{};
+    const ECS::ComponentTypeId typeId = ECS::GetComponentTypeId<Components::CutscenePlayer>();
+    ECS::ComponentFactory::RegisterDefaultBytes(typeId, &defaults, sizeof(defaults), /*addable=*/true);
+
+    const auto* schema = Scene::SceneSchemaRegistry::Find("CutscenePlayer");
+    ASSERT_NE(schema, nullptr);
+
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    ASSERT_TRUE(ECS::ComponentFactory::Create(world, entity, typeId));
+    auto* comp = world.GetComponentForWrite<Components::CutscenePlayer>(entity);
+    ASSERT_NE(comp, nullptr);
+    comp->Playing = true;
+    comp->Looping = false;
+    comp->CurrentTimeSec = 0.0f;
+    comp->DurationSec = 2.0f;
+    comp->PlaybackRate = 1.0f;
+    CopyFixedString(comp->CutsceneId, "intro.arrival");
+    comp->TargetEntityBits = entity.Bits();
+
+    std::vector<std::string> lines;
+    schema->Serialize(world, entity, Scene::SceneWriteContext::WithoutWorld(), lines);
+    ASSERT_FALSE(lines.empty());
+
+    const ECS::EntityHandle loaded = world.CreateEntity();
+    const Scene::SceneReadContext readCtx{};
+    for (const std::string& line : lines)
+    {
+        const std::size_t eq = line.find(" = ");
+        ASSERT_NE(eq, std::string::npos);
+        const std::size_t dot = line.find('.');
+        ASSERT_NE(dot, std::string::npos);
+        const std::string_view prop = std::string_view(line).substr(dot + 1, eq - (dot + 1));
+        const std::string_view val = std::string_view(line).substr(eq + 3);
+        std::string err;
+        EXPECT_TRUE(schema->ApplyProperty(world, loaded, readCtx, prop, val, &err)) << err;
+    }
+
+    const auto* loadedComp = world.GetComponent<Components::CutscenePlayer>(loaded);
+    ASSERT_NE(loadedComp, nullptr);
+    EXPECT_TRUE(loadedComp->Playing);
+    EXPECT_FALSE(loadedComp->Looping);
+    EXPECT_FLOAT_EQ(loadedComp->DurationSec, 2.0f);
+    EXPECT_EQ(ReadFixedString(loadedComp->CutsceneId, sizeof(loadedComp->CutsceneId)), "intro.arrival");
+    EXPECT_EQ(loadedComp->TargetEntityBits, entity.Bits());
+
+    // Drive CutsceneSequencerSystem on entity with Transform and timed cues.
+    world.RemoveComponentImmediate<Components::CutscenePlayer>(loaded);
+    world.AddComponentImmediate(entity, Components::Transform{});
+    CutsceneSequencerSystem::SetCues(world, entity, {
+        CueDefinition{"camera", "pan", 0.0f, "", 0.5f},
+    });
+
+    CutsceneSequencerSystem system;
+    system.Update(world, 0.25f);
+    EXPECT_EQ(CutsceneSequencerSystem::GetLiveCueCount(world, entity), 1u);
+    EXPECT_NEAR(world.GetComponent<Components::CutscenePlayer>(entity)->CurrentTimeSec, 0.25f, 1e-4f);
+
+    const auto* tr = world.GetComponent<Components::Transform>(entity);
+    ASSERT_NE(tr, nullptr);
+    EXPECT_GT(std::abs(tr->Position.X), 0.01);
+
+    // Completing past duration retires cues and stops non-looping player.
+    system.Update(world, 2.0f);
+    EXPECT_EQ(CutsceneSequencerSystem::GetCompletedCueCount(world, entity), 1u);
+    EXPECT_FALSE(world.GetComponent<Components::CutscenePlayer>(entity)->Playing);
+
+    CutsceneSequencerSystem::ReleaseEntity(world, entity);
+    EXPECT_EQ(CutsceneSequencerSystem::GetCompletedCueCount(world, entity), 0u);
+    CutsceneSequencerSystem::ReleaseAll();
 }

@@ -5,6 +5,7 @@ project(Scene LANGUAGES CXX)
 add_library(Scene OBJECT
     Source/BlasSharingClassifier.cpp
     Source/CityMeshStreamer.cpp
+    Source/CityMeshStreamingSystem.cpp
     Source/SceneTlas.cpp
     Source/TlasBuilder.cpp
     Source/TlasRefit.cpp
@@ -97,6 +98,7 @@ if(BUILD_TESTING)
 
     add_executable(CityMeshStreamingTests
         Tests/CityMeshStreamingTests.cpp
+        Tests/CityMeshStreamingSystemTests.cpp
     )
     target_include_directories(CityMeshStreamingTests PRIVATE
         ${CMAKE_SOURCE_DIR}/Engine/Include

@@ -1,8 +1,13 @@
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/Component/ComponentRegistry.h"
+#include "ECS/SystemScheduling.h"
+#include "ECS/World.h"
 #include "GameplayAbilitiesComponent.h"
 #include "GameplayAbilitiesSceneSchema.h"
+#include "GameplayAbilitiesSystem.h"
 #include "PluginAPI/EnginePlugin.h"
+#include "Types/FlatMap.h"
+#include "Types/ScopedSubscription.h"
 
 #include <type_traits>
 
@@ -10,6 +15,13 @@ namespace GameEngine::GameplayAbilities
 {
 namespace
 {
+
+void ReleaseOnRemove(const ECS::World& world,
+                     ECS::EntityHandle entity,
+                     Components::GameplayAbilities& /*comp*/)
+{
+    GameplayAbilitiesSystem::ReleaseEntity(world.GetWorldId(), entity.Bits());
+}
 
 class GameplayAbilitiesEnginePlugin final : public Plugins::IEnginePlugin
 {
@@ -38,6 +50,32 @@ public:
     {
         RegisterGameplayAbilitiesSceneSchemas();
     }
+
+    void RegisterWorldHooks(ECS::World& world) override
+    {
+        m_RemoveHooks.InsertOrAssign(
+            world.GetWorldId(),
+            world.SubscribeOnRemove<Components::GameplayAbilities>(&ReleaseOnRemove));
+    }
+
+    void AddSystemsToSchedule(ECS::SystemScheduleBuilder& builder,
+                              Plugins::EnginePluginContext& /*context*/) override
+    {
+        builder.Add<GameplayAbilitiesSystem>(
+            "GameplayAbilitiesSystem",
+            ECS::SystemPhase::Early,
+            16,
+            {});
+    }
+
+    void OnRuntimeShutdown() override
+    {
+        m_RemoveHooks.Clear();
+        GameplayAbilitiesSystem::ReleaseAll();
+    }
+
+private:
+    FlatMap<std::uint64_t, ScopedSubscription> m_RemoveHooks;
 };
 
 GameplayAbilitiesEnginePlugin& GetPlugin()

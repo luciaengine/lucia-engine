@@ -1,4 +1,5 @@
 #include "SpecialtyShowcasePanel.h"
+#include "ShowcaseSceneSpawner.h"
 
 #include "AssetCore/AssetTypes.h"
 #include "Assets/AssetManager.h"
@@ -294,6 +295,9 @@ void SpecialtyShowcasePanel::OnLayoutBound()
     if (auto* spawnBtn = FindById<Button>("SpecialtySpawnSelectedButton"_sid).Get())
         spawnBtn->SetOnClick([this](UIEvent&) { SpawnDemoInScene(m_Selection->SelectedIndex); });
 
+    if (auto* spawnRingBtn = FindById<Button>("SpecialtySpawnLiveRingButton"_sid).Get())
+        spawnRingBtn->SetOnClick([this](UIEvent&) { SpawnLiveRingInScene(); });
+
     if (auto* clearBtn = FindById<Button>("SpecialtyClearSceneButton"_sid).Get())
         clearBtn->SetOnClick([this](UIEvent&) { ClearSpawnedDemo(); });
 
@@ -418,6 +422,27 @@ void SpecialtyShowcasePanel::SpawnDemoInScene(int catalogIndex)
         m_Undo->Execute(std::move(cmd));
     else
         cmd->Do();
+}
+
+void SpecialtyShowcasePanel::SpawnLiveRingInScene()
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world)
+    {
+        SetSceneStatus("No active scene world available.");
+        return;
+    }
+
+    const std::size_t spawned = SpawnLiveShowcaseRing(*world);
+    if (spawned == 0u)
+    {
+        SetSceneStatus("No registered BlueprintBin showcase components found.");
+        return;
+    }
+
+    Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+    SetSceneStatus("Spawned " + std::to_string(spawned) +
+                   " live showcase entities in a ring around the origin.");
 }
 
 void SpecialtyShowcasePanel::ClearSpawnedDemo()

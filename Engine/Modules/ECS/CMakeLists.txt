@@ -20,6 +20,7 @@ set(ECS_SOURCES
     Source/BlobComponent.cpp
     Source/CachedQuery.cpp
     Source/CompiledRelationQuery.cpp
+    Source/RelationQueryWorldBridge.cpp
     Source/UnresolvedComponentStore.cpp
     Source/OrderedHandleSet.cpp
     Source/SystemWaveTrace.cpp
@@ -52,6 +53,7 @@ set(ECS_HEADERS
     Include/ECS/BlobComponent.h
     Include/ECS/CachedQuery.h
     Include/ECS/CompiledRelationQuery.h
+    Include/ECS/RelationQueryWorldBridge.h
     Include/ECS/ChangeFilter.h
     Include/ECS/Component/ComponentConcepts.h
     Include/ECS/QueryAccessProbe.h

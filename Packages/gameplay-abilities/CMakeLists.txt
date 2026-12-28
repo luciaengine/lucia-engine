@@ -28,7 +28,8 @@ if(BUILD_TESTING)
         Tests/GameplayAbilitiesTests.cpp
         Native/GameplayAbilities.cpp
         Native/AbilityGraph.cpp
-        Native/GameplayAbilitiesSceneSchema.cpp)
+        Native/GameplayAbilitiesSceneSchema.cpp
+        Native/GameplayAbilitiesSystem.cpp)
     set_target_properties(GameplayAbilitiesTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")

@@ -4,6 +4,7 @@ project(PathfindingECS LANGUAGES CXX)
 
 add_library(PathfindingECS OBJECT
     Source/Navigation.cpp
+    Source/CrowdSteeringSystem.cpp
     Source/NavigationAgentRequests.cpp
     Source/NavigationBakedData.cpp
     Source/NavigationComponentInstantiations.cpp
@@ -79,6 +80,7 @@ if(BUILD_TESTING)
         Tests/NavigationInitialOccupancyTests.cpp
         Tests/NavigationOccupiedStartTests.cpp
         Tests/AssetSerializationTests.cpp
+        Tests/CrowdSteeringSystemTests.cpp
         Tests/PathfindingScheduleTests.cpp
         Tests/NavigationSurfaceGatingTests.cpp
         Tests/NavigationSurfaceOwnershipTests.cpp

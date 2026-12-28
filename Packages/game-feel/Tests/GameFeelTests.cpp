@@ -1,13 +1,18 @@
 #include "GameFeel.h"
 #include "GameFeelComponent.h"
 #include "GameFeelSceneSchema.h"
+#include "GameFeelSystem.h"
+
+#include "Components/Transform.h"
 
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/Component/ComponentRegistry.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
 #include "Scene/SceneIOContext.h"
 #include "Scene/SceneSchemaRegistry.h"
+#include "Types/ScopedSubscription.h"
 
 #include <gtest/gtest.h>
 
@@ -383,6 +388,67 @@ TEST(GameFeelComponent, ComponentFactoryAndSceneSchemaRoundTrip)
 
     EXPECT_TRUE(schema->Remove(world, loadedEntity));
     EXPECT_FALSE(schema->IsPresent(world, loadedEntity));
+}
+
+TEST(GameFeelSystemTests, SimulationTicksTransformScaleRelativeToRestAndRespectsEnabled)
+{
+    GameFeelSystem::ReleaseAll();
+
+    ECS::World world;
+    const ScopedSubscription removeHook = world.SubscribeOnRemove<Components::GameFeel>(
+        [](const ECS::World& w, ECS::EntityHandle e, Components::GameFeel&) {
+            GameFeelSystem::ReleaseEntity(w.GetWorldId(), e.Bits());
+        });
+
+    const ECS::EntityHandle entity = world.CreateEntity();
+    Components::GameFeel comp{};
+    comp.Enabled = true;
+    comp.HitstopMs = 80.0f;
+    comp.HitstopRecoveryMs = 40.0f;
+    comp.HitstopTimeScale = 0.05f;
+    world.AddComponentImmediate(entity, comp);
+
+    const Mathematics::Vector3 restScale(2.0f, 3.0f, 4.0f);
+    const Mathematics::WorldPosition restPos = Mathematics::WorldPosition::FromVector3(
+        Mathematics::Vector3(1.0f, 2.0f, 3.0f));
+    world.AddComponentImmediate(
+        entity,
+        Components::Transform::FromTRS(restPos, Mathematics::Quaternion{}, restScale));
+
+    GameFeelSystem system;
+    system.Update(world, 1.0f / 60.0f);
+    EXPECT_FLOAT_EQ(GameFeelSystem::GetActiveTimeScale(world, entity), 1.0f);
+
+    GameFeelSystem::TriggerHeavyCrit(world, entity);
+    EXPECT_LT(GameFeelSystem::GetActiveTimeScale(world, entity), 0.2f);
+
+    system.Update(world, 1.0f / 60.0f);
+    const auto out = GameFeelSystem::GetLastOutput(world, entity);
+    ASSERT_TRUE(out.has_value());
+    EXPECT_TRUE(out->HitstopActive);
+    EXPECT_NEAR(out->VisualVolume, 1.0f, 1e-4f);
+
+    const auto* tr = world.GetComponent<Components::Transform>(entity);
+    ASSERT_NE(tr, nullptr);
+    const Mathematics::Vector3 currentScale = tr->GetScale();
+    EXPECT_NEAR(currentScale.x, restScale.x * out->VisualScale.x, 1e-4f);
+    EXPECT_NEAR(currentScale.y, restScale.y * out->VisualScale.y, 1e-4f);
+    EXPECT_NEAR(currentScale.z, restScale.z * out->VisualScale.z, 1e-4f);
+
+    // Disabling pauses updates, restores rest scale, and reports neutral time scale.
+    world.GetComponentForWrite<Components::GameFeel>(entity)->Enabled = false;
+    system.Update(world, 1.0f / 60.0f);
+    EXPECT_FLOAT_EQ(GameFeelSystem::GetActiveTimeScale(world, entity), 1.0f);
+    const Mathematics::Vector3 restoredScale = world.GetComponent<Components::Transform>(entity)->GetScale();
+    EXPECT_NEAR(restoredScale.x, restScale.x, 1e-4f);
+    EXPECT_NEAR(restoredScale.y, restScale.y, 1e-4f);
+    EXPECT_NEAR(restoredScale.z, restScale.z, 1e-4f);
+
+    // Removing the component releases per-entity runtime state.
+    world.RemoveComponentImmediate<Components::GameFeel>(entity);
+    EXPECT_FALSE(GameFeelSystem::GetLastOutput(world, entity).has_value());
+
+    GameFeelSystem::ReleaseAll();
 }
 
 } // namespace

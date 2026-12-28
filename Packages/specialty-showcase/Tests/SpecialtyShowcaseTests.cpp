@@ -2,12 +2,17 @@
 #include "MediaAndSprites.h"
 #include "OpticalAndSpectral.h"
 #include "PhysicsCameraAndGeometry.h"
+#include "ShowcaseSceneSpawner.h"
 #include "SpecialtyShowcaseCatalog.h"
 #include "SpecialtyShowcaseSceneBuilder.h"
 
+#include "Components/Name.h"
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/Sprite2D.h"
+#include "Components/Transform.h"
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentRegistry.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
@@ -566,4 +571,88 @@ TEST(SpecialtyShowcaseSceneBuilder, SpawnsAll38DemosAndRespectsOverrides)
     EXPECT_TRUE(std::filesystem::exists(temp.Path() / "procedural-pixel-creatures" / "pixel_creature.png"));
     EXPECT_TRUE(std::filesystem::exists(temp.Path() / "procedural-reef-organisms" / "coral_reef.obj"));
     EXPECT_TRUE(std::filesystem::exists(temp.Path() / "physarum-slime-mold" / "physarum_trail.png"));
+}
+
+TEST(ShowcaseSceneSpawner, SkipsUnregisteredAndSpawnsRegisteredComponentsOnRing)
+{
+    namespace Components = GameEngine::Components;
+    namespace ECS = GameEngine::ECS;
+
+    struct TestSdfProceduralGeometry
+    {
+        float Value = 1.0f;
+    };
+    struct TestBotanicalGrowth
+    {
+        float Height = 2.5f;
+    };
+
+    const ECS::ComponentTypeId sdfId = ECS::GetComponentTypeId<TestSdfProceduralGeometry>();
+    const ECS::ComponentTypeId botId = ECS::GetComponentTypeId<TestBotanicalGrowth>();
+
+    struct ScopedUnregister
+    {
+        std::vector<ECS::ComponentTypeId> Ids;
+        ~ScopedUnregister()
+        {
+            for (const ECS::ComponentTypeId id : Ids)
+            {
+                ECS::ComponentFactory::UnregisterForTests(id);
+                ECS::ComponentRegistry::UnregisterComponentForTests(id);
+            }
+        }
+    } guard;
+
+    {
+        ECS::World emptyWorld;
+        EXPECT_EQ(SpawnLiveShowcaseRing(emptyWorld, 10.0f), 0u);
+    }
+
+    ECS::ComponentRegistry::RegisterComponent<TestSdfProceduralGeometry>("SdfProceduralGeometry");
+    guard.Ids.push_back(sdfId);
+    const TestSdfProceduralGeometry sdfDefaults{};
+    ECS::ComponentFactory::RegisterDefaultBytes(sdfId, &sdfDefaults, sizeof(sdfDefaults), /*addable=*/true);
+
+    // Register the second component with a namespace prefix to verify suffix fallback matching.
+    ECS::ComponentRegistry::RegisterComponent<TestBotanicalGrowth>("GameEngine::Components::BotanicalGrowth");
+    guard.Ids.push_back(botId);
+    const TestBotanicalGrowth botDefaults{};
+    ECS::ComponentFactory::RegisterDefaultBytes(botId, &botDefaults, sizeof(botDefaults), /*addable=*/true);
+
+    ECS::World world;
+    constexpr float kRadius = 12.0f;
+    const std::size_t spawned = SpawnLiveShowcaseRing(world, kRadius);
+    EXPECT_EQ(spawned, 2u);
+
+    bool sawSdf = false;
+    bool sawBot = false;
+    std::vector<Mathematics::Vector3> positions;
+    world.Query<ECS::Read<Components::Name>, ECS::Read<Components::Transform>>().Each(
+        [&](ECS::EntityHandle entity, const Components::Name& name, const Components::Transform& xf) {
+            const Mathematics::WorldPosition wp = xf.GetPosition();
+            const Mathematics::Vector3 pos(static_cast<float>(wp.X),
+                                           static_cast<float>(wp.Y),
+                                           static_cast<float>(wp.Z));
+            positions.push_back(pos);
+            EXPECT_NEAR(std::hypot(pos.x, pos.z), kRadius, 1e-3f);
+            EXPECT_NEAR(pos.y, 0.0f, 1e-4f);
+
+            const std::string_view view = name.View();
+            if (view == "Showcase_SdfProceduralGeometry")
+            {
+                sawSdf = true;
+                EXPECT_TRUE(world.HasComponent(entity, sdfId));
+            }
+            else if (view == "Showcase_BotanicalGrowth")
+            {
+                sawBot = true;
+                EXPECT_TRUE(world.HasComponent(entity, botId));
+            }
+        });
+
+    EXPECT_EQ(positions.size(), 2u);
+    EXPECT_TRUE(sawSdf);
+    EXPECT_TRUE(sawBot);
+    if (positions.size() == 2u)
+        EXPECT_NEAR((positions[0] - positions[1]).Length(), 2.0f * kRadius, 1e-3f);
 }
