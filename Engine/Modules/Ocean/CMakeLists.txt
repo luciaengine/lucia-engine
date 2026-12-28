@@ -55,7 +55,7 @@ add_library(Ocean OBJECT
     Source/OceanCaustics.cpp
     Source/OceanForwardContributor.cpp
     Source/OceanSurfaceMaterial.cpp
-    Source/OceanSurfaceDetail.cpp
+    Source/Detail/OceanSurfaceDetail.cpp
     Source/OceanCutoutSpray.cpp
     Source/OceanBuoyancyHook.cpp
     Source/OceanPlanarReflection.cpp
@@ -125,7 +125,7 @@ if(BUILD_TESTING AND NOT TARGET OceanAddonsTests)
         Tests/OceanSurfaceDetailTests.cpp
         Tests/OceanCutoutSprayTests.cpp
         Tests/OceanBuoyancyHookTests.cpp
-        Source/OceanSurfaceDetail.cpp
+        Source/Detail/OceanSurfaceDetail.cpp
         Source/OceanCutoutSpray.cpp
         Source/OceanBuoyancyHook.cpp
     )

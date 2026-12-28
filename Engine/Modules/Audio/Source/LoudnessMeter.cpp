@@ -53,13 +53,6 @@ float64 NormalizedSinc(float64 value)
     return std::sin(scaled) / scaled;
 }
 
-float32 TimeMsToCoeff(float32 timeMs, uint32 sampleRate)
-{
-    const float64 seconds = std::max(0.0001, static_cast<float64>(timeMs) * 0.001);
-    const float64 sr = static_cast<float64>(std::max(kMinSampleRate, sampleRate));
-    return static_cast<float32>(std::exp(-1.0 / (seconds * sr)));
-}
-
 float64 DbToLinearDouble(float64 decibels)
 {
     if (!std::isfinite(decibels) || decibels <= kMinLoudnessLufs)

@@ -25,17 +25,6 @@ constexpr float64 kObliqueSin = 0.529919264233205;  // sin(32 deg)
 constexpr float64 kSquallCos = 0.754709580222772;   // cos(-41 deg)
 constexpr float64 kSquallSin = -0.656059028990507;  // sin(-41 deg)
 
-Mathematics::Vector2 SafeNormalizeWind(const Mathematics::Vector2& windDirection)
-{
-    if (!std::isfinite(windDirection.x) || !std::isfinite(windDirection.y))
-        return Mathematics::Vector2(1.0f, 0.0f);
-    const float32 lengthSq = windDirection.x * windDirection.x + windDirection.y * windDirection.y;
-    if (lengthSq < kMinDirectionLengthSq)
-        return Mathematics::Vector2(1.0f, 0.0f);
-    const float32 invLength = 1.0f / std::sqrt(lengthSq);
-    return Mathematics::Vector2(windDirection.x * invLength, windDirection.y * invLength);
-}
-
 float32 EvaluateSheetWave(float64 projectionMeters,
                           float64 spatialFrequency,
                           float64 timeSeconds,
@@ -48,6 +37,17 @@ float32 EvaluateSheetWave(float64 projectionMeters,
     return Math::Clamp01(wave);
 }
 } // namespace
+
+Mathematics::Vector2 OceanSurfaceDetail::NormalizeWindDirection(const Mathematics::Vector2& windDirection)
+{
+    if (!std::isfinite(windDirection.x) || !std::isfinite(windDirection.y))
+        return Mathematics::Vector2(1.0f, 0.0f);
+    const float32 lengthSq = windDirection.x * windDirection.x + windDirection.y * windDirection.y;
+    if (lengthSq < kMinDirectionLengthSq)
+        return Mathematics::Vector2(1.0f, 0.0f);
+    const float32 invLength = 1.0f / std::sqrt(lengthSq);
+    return Mathematics::Vector2(windDirection.x * invLength, windDirection.y * invLength);
+}
 
 float32 OceanSurfaceDetail::ComputeNormalVariance(float32 averageNormalLength, float32 varianceScale)
 {
@@ -85,7 +85,7 @@ Mathematics::Vector3 OceanSurfaceDetail::EvaluateGustSheets(const Mathematics::V
     const float64 baseSpeed =
         std::isfinite(params.GustTemporalSpeed) ? static_cast<float64>(params.GustTemporalSpeed) : 0.0;
 
-    const Mathematics::Vector2 unitWind = SafeNormalizeWind(windDirection);
+    const Mathematics::Vector2 unitWind = NormalizeWindDirection(windDirection);
     const float64 windX = static_cast<float64>(unitWind.x);
     const float64 windZ = static_cast<float64>(unitWind.y);
     const float64 crossX = -windZ;

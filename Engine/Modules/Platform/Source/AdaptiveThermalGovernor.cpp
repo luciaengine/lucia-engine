@@ -23,7 +23,7 @@
 #include <windows.h>
 #elif defined(__linux__) && !defined(__EMSCRIPTEN__)
 #include <cerrno>
-#include <cstdio>
+#include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
 #include <string_view>
@@ -93,6 +93,30 @@ float ExitThresholdForLevel(ThermalLevel currentLevel,
 
 #if defined(__linux__) && !defined(__EMSCRIPTEN__)
 
+bool BuildSysfsPath(char (&outBuffer)[512],
+                    std::string_view directoryPrefix,
+                    std::string_view entryName,
+                    std::string_view attributeSuffix) noexcept
+{
+    constexpr std::size_t kMaxLength = sizeof(outBuffer) - 1u;
+    const std::size_t prefixSize = directoryPrefix.size();
+    const std::size_t entrySize = entryName.size();
+    const std::size_t suffixSize = attributeSuffix.size();
+    if (prefixSize > kMaxLength || suffixSize > kMaxLength - prefixSize ||
+        entrySize > kMaxLength - prefixSize - suffixSize)
+    {
+        return false;
+    }
+    if (prefixSize > 0u)
+        std::memcpy(outBuffer, directoryPrefix.data(), prefixSize);
+    if (entrySize > 0u)
+        std::memcpy(outBuffer + prefixSize, entryName.data(), entrySize);
+    if (suffixSize > 0u)
+        std::memcpy(outBuffer + prefixSize + entrySize, attributeSuffix.data(), suffixSize);
+    outBuffer[prefixSize + entrySize + suffixSize] = '\0';
+    return true;
+}
+
 std::size_t ReadPosixSmallFile(const char* path, char* outBuffer, std::size_t capacity) noexcept
 {
     if (path == nullptr || outBuffer == nullptr || capacity <= 1u)
@@ -160,9 +184,7 @@ bool SampleLinuxThermalZones(ThermalSample& outSample) noexcept
             continue;
 
         char typePath[512];
-        const int typeWritten =
-            std::snprintf(typePath, sizeof(typePath), "/sys/class/thermal/%s/type", entry->d_name);
-        if (typeWritten <= 0 || static_cast<std::size_t>(typeWritten) >= sizeof(typePath))
+        if (!BuildSysfsPath(typePath, "/sys/class/thermal/", entryName, "/type"))
             continue;
 
         char typeBuffer[128];
@@ -175,9 +197,7 @@ bool SampleLinuxThermalZones(ThermalSample& outSample) noexcept
             continue;
 
         char tempPath[512];
-        const int tempWritten =
-            std::snprintf(tempPath, sizeof(tempPath), "/sys/class/thermal/%s/temp", entry->d_name);
-        if (tempWritten <= 0 || static_cast<std::size_t>(tempWritten) >= sizeof(tempPath))
+        if (!BuildSysfsPath(tempPath, "/sys/class/thermal/", entryName, "/temp"))
             continue;
 
         char tempBuffer[64];
@@ -226,9 +246,7 @@ bool SampleLinuxBattery(ThermalSample& outSample) noexcept
             continue;
 
         char typePath[512];
-        const int typeWritten =
-            std::snprintf(typePath, sizeof(typePath), "/sys/class/power_supply/%s/type", entry->d_name);
-        if (typeWritten <= 0 || static_cast<std::size_t>(typeWritten) >= sizeof(typePath))
+        if (!BuildSysfsPath(typePath, "/sys/class/power_supply/", entryName, "/type"))
             continue;
 
         char typeBuffer[64];
@@ -242,9 +260,7 @@ bool SampleLinuxBattery(ThermalSample& outSample) noexcept
 
         // Ignore peripheral batteries (controllers, mice, headsets) that report scope "Device".
         char scopePath[512];
-        const int scopeWritten =
-            std::snprintf(scopePath, sizeof(scopePath), "/sys/class/power_supply/%s/scope", entry->d_name);
-        if (scopeWritten > 0 && static_cast<std::size_t>(scopeWritten) < sizeof(scopePath))
+        if (BuildSysfsPath(scopePath, "/sys/class/power_supply/", entryName, "/scope"))
         {
             char scopeBuffer[64];
             const std::size_t scopeBytes = ReadPosixSmallFile(scopePath, scopeBuffer, sizeof(scopeBuffer));
@@ -260,9 +276,7 @@ bool SampleLinuxBattery(ThermalSample& outSample) noexcept
         foundBattery = true;
 
         char statusPath[512];
-        const int statusWritten =
-            std::snprintf(statusPath, sizeof(statusPath), "/sys/class/power_supply/%s/status", entry->d_name);
-        if (statusWritten > 0 && static_cast<std::size_t>(statusWritten) < sizeof(statusPath))
+        if (BuildSysfsPath(statusPath, "/sys/class/power_supply/", entryName, "/status"))
         {
             char statusBuffer[64];
             const std::size_t statusBytes = ReadPosixSmallFile(statusPath, statusBuffer, sizeof(statusBuffer));
@@ -276,9 +290,7 @@ bool SampleLinuxBattery(ThermalSample& outSample) noexcept
         }
 
         char capacityPath[512];
-        const int capacityWritten = std::snprintf(capacityPath, sizeof(capacityPath),
-                                                  "/sys/class/power_supply/%s/capacity", entry->d_name);
-        if (capacityWritten > 0 && static_cast<std::size_t>(capacityWritten) < sizeof(capacityPath))
+        if (BuildSysfsPath(capacityPath, "/sys/class/power_supply/", entryName, "/capacity"))
         {
             char capacityBuffer[64];
             const std::size_t capacityBytes =
