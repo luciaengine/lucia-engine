@@ -4,6 +4,7 @@
 #include "AbiLifecycle.h"
 
 #include "AbiAssets.h"
+#include "AbiClusterLod.h"
 #include "AbiDeformation.h"
 #include "AbiErrors.h"
 #include "AbiInstancing.h"
@@ -327,6 +328,7 @@ EMSCRIPTEN_KEEPALIVE int32_t ge_shutdown()
         return kFailed;
     DropAssetLoads();
     DropPageInstances();
+    DropPageClusterLod();
     DropPageRenderResources();
     DropPageSkins();
     ReleaseQueries();

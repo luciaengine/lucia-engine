@@ -232,6 +232,33 @@ export interface Abi {
     /** Writes `count` (up to 64) float32 morph target weights of an entity's mesh; the rest are 0. */
     ge_entity_set_morph_weights(entity: EntityId, weights: Ptr, count: number): number;
 
+    /**
+     * Registers a ClusterLOD streaming asset with `pageCount` addressable pages and a `byteBudget`
+     * residency cap; returns its handle (1 or greater), or 0 on failure.
+     */
+    ge_cluster_lod_register(pageCount: number, byteBudget: number): number;
+    /**
+     * Feeds streamed page bytes into the asset's residency pool, validating bounds, byte budget
+     * and optional FNV-1a 64 hash (`expectedHashLo`, `expectedHashHi`; pass 0, 0 to skip). Evicts
+     * least-recently-used pages when needed to stay within the budget.
+     */
+    ge_cluster_lod_push_page(handle: number, pageIndex: number, bytes: Ptr, byteCount: number,
+        expectedHashLo: number, expectedHashHi: number): number;
+    /** Marks `pageIndex` as most recently used in `handle` when resident. */
+    ge_cluster_lod_touch_page(handle: number, pageIndex: number): number;
+    /** Evicts `pageIndex` from `handle` if resident. */
+    ge_cluster_lod_evict_page(handle: number, pageIndex: number): number;
+    /** Records the number of bytes currently queued or in flight for `handle`. */
+    ge_cluster_lod_set_queued(handle: number, queuedBytes: number): number;
+    /** Releases a ClusterLOD streaming asset and all of its resident pages. */
+    ge_cluster_lod_release(handle: number): number;
+    /**
+     * Writes residency stats for `handle` (or aggregated across all live assets when `handle` is 0)
+     * into the 32-byte block at `outStats`: eight uint32 values (residentPages, residentBytes,
+     * queuedBytes, evictedPages, droppedPages, budgetBytes, pageCount, assetCount).
+     */
+    ge_cluster_lod_get_stats(handle: number, outStats: Ptr): number;
+
     /** Adds the component with its defaults. */
     ge_component_add(entity: EntityId, typeId: TypeId): number;
     ge_component_remove(entity: EntityId, typeId: TypeId): number;

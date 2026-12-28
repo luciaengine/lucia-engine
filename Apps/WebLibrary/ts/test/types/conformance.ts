@@ -15,4 +15,5 @@ export const conformance: {
     SkyEnvironment: typeof Api.SkyEnvironment;
     LuciaRenderer: typeof Api.LuciaRenderer;
     CompatAuditor: typeof Api.CompatAuditor;
+    ClusterLodStream: typeof Api.ClusterLodStream;
 } = Impl;

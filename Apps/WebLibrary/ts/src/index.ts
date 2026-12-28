@@ -9,3 +9,4 @@ export { Transform, Light, LocalBounds, MeshRenderer, Camera, SkyEnvironment, DD
 export { LuciaRenderer } from './three/lucia-renderer.js';
 export { CompatAuditor, type CompatAuditReport, type CompatDrawPath, type CompatFinding, type CompatFindingInput,
     type CompatFrameDrift, type CompatObjectSummary, type CompatSeverity } from './three/compat-auditor.js';
+export { ClusterLodStream } from './three/cluster-stream.js';
