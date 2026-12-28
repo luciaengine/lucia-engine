@@ -39,9 +39,39 @@ layout(std430, set = 0, binding = 5) buffer ClustersBlock
     ClusterLODClusterGPU clusters[];
 };
 
+layout(std430, set = 0, binding = 6) readonly buffer MorphHeadersBlock
+{
+    ClusterLODMorphHeaderGPU morphHeaders[];
+};
+
+layout(std430, set = 0, binding = 7) readonly buffer MorphDeltasBlock
+{
+    ClusterLODMorphDeltaGPU morphDeltas[];
+};
+
+layout(std430, set = 0, binding = 8) readonly buffer MorphWeightsBlock
+{
+    float morphWeights[];
+};
+
+layout(std430, set = 0, binding = 9) readonly buffer StaticClustersBlock
+{
+    ClusterLODClusterGPU staticClusters[];
+};
+
+layout(std430, set = 0, binding = 10) readonly buffer StaticNodesBlock
+{
+    ClusterLODNodeGPU staticNodes[];
+};
+
+layout(std430, set = 0, binding = 11) buffer DeformedNodesBlock
+{
+    ClusterLODNodeGPU deformedNodes[];
+};
+
 layout(push_constant) uniform SkinPushConstants
 {
-    uint mode;          // 0 = skin vertices, 1 = refit cluster bounding spheres
+    uint mode;          // 0 = morph + skin vertices, 1 = refit cluster bounding spheres, 2 = prepare deformed headers
     uint dispatchIndex;
     uint count;
     uint pad0;
@@ -56,6 +86,29 @@ void main()
 {
     ClusterLODSkinDispatchGPU item = skinDispatches[pc.dispatchIndex];
 
+    if (pc.mode == 2u)
+    {
+        uint idx = gl_GlobalInvocationID.x;
+        if (idx < item.clusterCount)
+        {
+            ClusterLODClusterGPU cg = staticClusters[item.srcClusterOffset + idx];
+            cg.geomRange.x = (cg.geomRange.x - item.srcVertexOffset) + item.dstVertexOffset;
+            clusters[item.dstClusterOffset + idx] = cg;
+        }
+        if (idx < item.nodeCount)
+        {
+            ClusterLODNodeGPU node = staticNodes[item.srcNodeOffset + idx];
+            if (node.childAndPage.x != 0u || (node.childAndPage.y != 0u &&
+                (node.childAndPage.w & GE_CLOD_NODE_FLAG_INSTALLED) != 0u))
+            {
+                node.childAndPage.x = (node.childAndPage.x - item.srcNodeOffset) + item.dstNodeOffset;
+            }
+            node.childAndPage.z = (node.childAndPage.z - item.srcClusterOffset) + item.dstClusterOffset;
+            deformedNodes[item.dstNodeOffset + idx] = node;
+        }
+        return;
+    }
+
     if (pc.mode == 0u)
     {
         uint idx = gl_GlobalInvocationID.x;
@@ -65,11 +118,46 @@ void main()
         uint srcIdx = item.srcVertexOffset + idx;
         uint dstIdx = item.dstVertexOffset + idx;
         ClusterLODVertexGPU v = restVertices[srcIdx];
-        ClusterLODVertexSkinGPU s = vertexSkins[srcIdx];
 
         vec3 pos = v.posU.xyz;
         vec3 norm = v.normalV.xyz;
-        ge_ApplyBonePalette(pos, norm, s.joints, s.weights, item.atlasBoneOffset);
+
+        if ((item.flags & GE_CLOD_DEFORM_FLAG_MORPHED) != 0u && item.morphTargetCount > 0u)
+        {
+            ClusterLODMorphHeaderGPU hdr = morphHeaders[srcIdx];
+            for (uint di = 0u; di < hdr.deltaCount; ++di)
+            {
+                ClusterLODMorphDeltaGPU md = morphDeltas[hdr.firstDelta + di];
+                uint targetIdx = floatBitsToUint(md.normalDeltaAndTarget.w);
+                if (targetIdx < item.morphTargetCount)
+                {
+                    float w = morphWeights[item.morphWeightOffset + targetIdx];
+                    pos += md.posDelta.xyz * w;
+                    norm += md.normalDeltaAndTarget.xyz * w;
+                }
+            }
+            float mnLenSq = dot(norm, norm);
+            if (mnLenSq > 1.0e-10)
+                norm *= inversesqrt(mnLenSq);
+        }
+
+        if ((item.flags & GE_CLOD_DEFORM_FLAG_SKINNED) != 0u)
+        {
+            ClusterLODVertexSkinGPU s = vertexSkins[srcIdx];
+            if ((item.flags & GE_CLOD_DEFORM_FLAG_8BONE) != 0u)
+            {
+                vec4 r0, r1, r2;
+                ge_BlendBonePaletteRows8(item.atlasBoneOffset, s.joints0, s.weights0, s.joints1, s.weights1, r0, r1, r2);
+                vec4 ph = vec4(pos, 1.0);
+                pos = vec3(dot(r0, ph), dot(r1, ph), dot(r2, ph));
+                norm = vec3(dot(r0.xyz, norm), dot(r1.xyz, norm), dot(r2.xyz, norm));
+            }
+            else
+            {
+                ge_ApplyBonePalette(pos, norm, s.joints0, s.weights0, item.atlasBoneOffset);
+            }
+        }
+
         float nLenSq = dot(norm, norm);
         if (nLenSq > 1.0e-10)
             norm *= inversesqrt(nLenSq);
@@ -87,7 +175,7 @@ void main()
     uint localCluster = gl_WorkGroupID.x;
     if (localCluster >= item.clusterCount)
         return;
-    uint clusterIdx = item.firstCluster + localCluster;
+    uint clusterIdx = item.dstClusterOffset + localCluster;
     ClusterLODClusterGPU c = clusters[clusterIdx];
     uint vBase = c.geomRange.x;
     uint vCount = c.geomRange.y;

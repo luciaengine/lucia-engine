@@ -340,6 +340,22 @@ bool RenderServices::HasVirtualShadowInputs(Rendering::RenderGraph::RGFrame& fra
     return vfr && vfr->VirtualShadows.IsValid();
 }
 
+RenderServices::LocalShadowViewRG RenderServices::GetLocalShadowViewRG(
+    const Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId) const
+{
+    const ViewFrameRG* vfr = FindViewFrameRGFor(frame, viewId);
+    if (!vfr)
+        return {};
+    LocalShadowViewRG out{};
+    out.SpotShadowMap = vfr->SpotShadowMap;
+    out.SpotShadowData = vfr->SpotShadowData;
+    out.PointShadowMap = vfr->PointShadowMap;
+    out.PointShadowDataBuffer = vfr->PointShadowData.Buffer;
+    out.PointShadowDataOffset = vfr->PointShadowData.Offset;
+    out.PointShadowDataBytes = vfr->PointShadowData.Bytes;
+    return out;
+}
+
 void RenderServices::PublishVirtualMaterialInputs(Rendering::RenderGraph::RGFrame& frame,
                                                   Rendering::ViewId viewId,
                                                   const VirtualMaterialViewInputs& inputs)

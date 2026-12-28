@@ -209,13 +209,14 @@ void SceneAccelerationStructureService::SweepRegistryForNewBlas()
         }
     }
     size_t created = 0;
+    FlatSet<uint32_t> seenMeshIndices;
     m_MeshRegistry->ForEachEntry(
         [&](const Rendering::MeshGPUEntry& entry)
         {
             if (entry.gpuMeshIndex == ~0u ||
-                entry.StorageDomain == Rendering::MeshGPUStorageDomain::ClusterFine ||
                 m_SourceOfDerivedRow.Find(entry.gpuMeshIndex) != nullptr)
                 return;
+            seenMeshIndices.Insert(entry.gpuMeshIndex);
             const BlasSourceKey source = MakeSourceKey(entry);
             const auto existing        = m_BlasByMeshIndex.find(entry.gpuMeshIndex);
             if (existing != m_BlasByMeshIndex.end())
@@ -367,6 +368,18 @@ void SceneAccelerationStructureService::SweepRegistryForNewBlas()
             m_BlasByMeshIndex.emplace(entry.gpuMeshIndex, std::move(blas));
             ++created;
         });
+
+    // Drop BLASes and geometry rows whose registry entries (for example retired ClusterFine pages)
+    // are absent from the active registry so deferred GPU destruction reclaims them.
+    std::erase_if(m_BlasByMeshIndex, [&](const auto& pair)
+    {
+        if (seenMeshIndices.Contains(pair.first))
+            return false;
+        m_Backend->DestroyBlas(pair.second.Handle);
+        m_AttributeRows.erase(pair.first);
+        m_MeshGeometryPublished.erase(pair.first);
+        return true;
+    });
 }
 
 bool SceneAccelerationStructureService::ConfirmExecutedBuilds()
@@ -404,7 +417,6 @@ bool SceneAccelerationStructureService::ConfirmExecutedBuilds()
         {
             const auto found = m_BlasByMeshIndex.find(entry.gpuMeshIndex);
             if (found == m_BlasByMeshIndex.end() || entry.contentHash == 0 ||
-                entry.StorageDomain == Rendering::MeshGPUStorageDomain::ClusterFine ||
                 entry.topology != Rendering::PrimitiveTopology::TriangleList ||
                 (entry.vertexFlags & Rendering::VertexAttributeFlags::Skinned) != Rendering::VertexAttributeFlags::None)
                 return;

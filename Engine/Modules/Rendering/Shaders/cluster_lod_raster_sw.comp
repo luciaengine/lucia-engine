@@ -112,7 +112,12 @@ void main()
         entry = visible[item];
         inst = instances[entry.instanceIndex];
         cluster = clusters[entry.clusterIndex];
-
+        if (GE_InstTranslucent(inst.boundsScaleFlags.y))
+        {
+            validItem = false;
+        }
+        else
+        {
         uint vertOffset = cluster.geomRange.x;
         vertCount = min(cluster.geomRange.y, GE_CLOD_MAX_CLUSTER_VERTICES);
         bool useCompressed = ((floatBitsToUint(uView.extraParams.z) & GE_CLOD_VIEW_FLAG_COMPRESSED) != 0u) &&
@@ -141,6 +146,7 @@ void main()
                 vec3 ndc = clip.xyz / clip.w;
                 sScreen[v] = vec4(GE_ClusterNdcToPixel(ndc.xy, viewport), ndc.z, clip.w);
             }
+        }
         }
     }
     barrier();

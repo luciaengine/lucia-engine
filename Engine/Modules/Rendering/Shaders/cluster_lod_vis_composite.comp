@@ -25,12 +25,13 @@ void main()
     const vec4 clodCol = texelFetch(uClodColor, px, 0);
     const float clodD = texelFetch(uClodDepth, px, 0).r;
 
-    if (clodD > 0.0 && clodD >= sceneD && clodCol.a > 0.0)
+    if (clodCol.a > 0.0 && ((clodD > 0.0 && clodD >= sceneD) || (clodD == 0.0 && sceneD == 0.0)))
     {
         const float a = clamp(clodCol.a, 0.0, 1.0);
-        const vec3 merged = mix(sceneCol.rgb, clodCol.rgb, a);
+        // Opaque VisShade outputs (rgb, 1.0); translucent forward blends straight over dst (premultiplied on empty pixels).
+        const vec3 merged = clodCol.rgb + sceneCol.rgb * (1.0 - a);
         imageStore(oCompositeColor, px, vec4(merged, max(sceneCol.a, a)));
-        imageStore(oCompositeDepth, px, vec4(clodD, 0.0, 0.0, 0.0));
+        imageStore(oCompositeDepth, px, vec4(a >= 0.999 ? clodD : sceneD, 0.0, 0.0, 0.0));
     }
     else
     {

@@ -61,6 +61,9 @@ class ClusterLODFeature final : public IRenderFeature
             Indices,
             CompressedDesc,
             CompressedWords,
+            VertexSkins,
+            MorphHeaders,
+            MorphDeltas,
         };
 
         struct BufferPatch
@@ -81,6 +84,9 @@ class ClusterLODFeature final : public IRenderFeature
         uint32 MaxDepth = 0u;
         uint32 PageCount = 0u;
         uint32 MaxGroupsPerInstance = 0u;
+        uint32 DeformedVertexCount = 0u;
+        uint32 DeformedClusterCount = 0u;
+        uint32 DeformedNodeCount = 0u;
         std::vector<ClusterLODInstanceGPU> Instances;
         std::vector<Mathematics::WorldPosition> InstanceWorldPositions;
         std::vector<uint32> InstanceMaterialIndices;
@@ -89,6 +95,9 @@ class ClusterLODFeature final : public IRenderFeature
         std::vector<ClusterLODClusterGPU> Clusters;
         std::vector<ClusterLODVertexGPU> Vertices;
         std::vector<ClusterLODVertexSkinGPU> VertexSkins;
+        std::vector<ClusterLODMorphHeaderGPU> MorphHeaders;
+        std::vector<ClusterLODMorphDeltaGPU> MorphDeltas;
+        std::vector<float> MorphWeights;
         std::vector<ClusterLODSkinDispatchGPU> SkinnedDispatches;
         std::vector<uint32> Indices;
         CompressedMeshletStream Compressed;
@@ -123,6 +132,10 @@ class ClusterLODFeature final : public IRenderFeature
     uint64 GetGpuGeometryUploadCount() const;
     void RecordGpuPagePatch() const;
     uint64 GetGpuPagePatchCount() const;
+    /// Count of fine pages pre-built off-thread on AssetIOService workers and streamed into GPU snapshots.
+    uint64 GetDirectStreamedPageCount() const;
+    bool IsFineDomainSupported() const;
+    bool IsGpuClusterLodSupported() const;
     void OnFrameSubmittedRG(Rendering::RenderGraph::RGFrame& frame,
                             const Rendering::IDevice::GpuSyncToken& token) override;
     void OnFrameStreamRetiredRG(Rendering::RenderGraph::RGFrame& frame) override;

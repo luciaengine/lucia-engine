@@ -1756,6 +1756,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_compute(cluster_lod_raster_hw cluster_lod_raster_hw.comp)
     _ge_add_shaderpkg_compute(cluster_lod_vis_merge_hw cluster_lod_vis_merge_hw.comp)
     _ge_add_shaderpkg_compute(cluster_lod_vis_composite cluster_lod_vis_composite.comp)
+    _ge_add_shaderpkg_graphics(cluster_lod_translucent cluster_lod_translucent.vert cluster_lod_translucent.frag)
     _ge_add_shaderpkg_compute(cluster_lod_vis_hzb_p2 cluster_lod_vis_hzb_p2.comp)
     if(NOT EMSCRIPTEN)
         add_custom_command(

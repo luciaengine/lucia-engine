@@ -1,5 +1,8 @@
 #include "Engine/Rendering/VirtualShadows/VirtualShadowRenderFeature.h"
 
+#include "Engine/Rendering/ClusterLOD/ClusterLODFeature.h"
+#include "Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h"
+#include "Engine/Rendering/ClusterLOD/ClusterLODVisMaterialShade.h"
 #include "Engine/Rendering/DepthDrawRecorder.h"
 #include "Engine/Rendering/FeatureDeclareContext.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
@@ -9,15 +12,19 @@
 #include "Engine/Rendering/VirtualShadows/VirtualShadowSoftwareRaster.h"
 #include "Engine/Rendering/VirtualShadows/VirtualShadowSunMask.h"
 #include "Logger/Logger.h"
+#include "Mathematics/WorldPosition.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/ReverseZ.h"
 #include "Rendering/Materials/MaterialHelper.h"
+#include "Rendering/Passes/NextGenRenderOptions.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <vector>
@@ -524,6 +531,254 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
                 });
         }
     }
+    // Rasterize opaque ClusterLOD meshlets directly into dirty VSM tiles before MinMax builds.
+    if (!dirtyPages->empty())
+    {
+        const auto* clod = services.GetFeature<ClusterLODFeature>();
+        const bool clodActive = clod &&
+            (clod->IsGpuSoftwareRasterEnabled() ||
+             Rendering::Passes::GetClusterLodMode() != Rendering::Passes::ClusterLodMode::Off);
+        const std::shared_ptr<const ClusterLODFeature::GpuSceneSnapshot> snap =
+            clodActive ? clod->GetCachedGpuSceneSnapshot(layout.World) : nullptr;
+        if (snap && snap->Valid())
+        {
+            constexpr uint32_t kMaxVsmClodWorkItems = 65536u;
+            std::vector<VsmSwPageViewGPU> pageViews;
+            std::vector<VsmSwPageSlotTarget> pageSlots;
+            std::vector<std::array<Mathematics::Vector4, 6>> pagePlanes;
+            pageViews.reserve(dirtyPages->size());
+            pageSlots.reserve(dirtyPages->size());
+            pagePlanes.reserve(dirtyPages->size());
+
+            for (const PreparedPage* packet : *dirtyPages)
+            {
+                const auto candIt = std::find_if(candidates.begin(), candidates.end(),
+                    [packet](const PageCandidate& cand) { return cand.Work->Tile == packet->Work.Tile; });
+                if (candIt == candidates.end())
+                    continue;
+                const uint32_t pageSlot = static_cast<uint32_t>(pageViews.size());
+                const bool isDirectional = packet->Work.Page.Family == VirtualShadowLight::Directional;
+                pageViews.push_back(MakeVsmSwPageView(
+                    candIt->Camera.viewProjRel, packet->Work.Tile, pageSlot, isDirectional, 0.0f, 0.0f));
+                pageSlots.push_back({packet->Work.Tile, pageSlot});
+                pagePlanes.push_back(VirtualShadowPageCasterPlanes(candIt->Camera.viewProjRel, packet->Work.Page.Family));
+            }
+
+            if (!pageViews.empty())
+            {
+                const double originX = static_cast<double>(sector[0]) * Mathematics::kWorldSectorSize;
+                const double originY = static_cast<double>(sector[1]) * Mathematics::kWorldSectorSize;
+                const double originZ = static_cast<double>(sector[2]) * Mathematics::kWorldSectorSize;
+
+                std::vector<ClusterLODInstanceGPU> rebasedInst = snap->Instances;
+                for (size_t ii = 0u; ii < rebasedInst.size(); ++ii)
+                {
+                    if (ii < snap->InstanceWorldPositions.size())
+                    {
+                        const auto& wp = snap->InstanceWorldPositions[ii];
+                        rebasedInst[ii].modelMatrix[12] = static_cast<float>(wp.X - originX);
+                        rebasedInst[ii].modelMatrix[13] = static_cast<float>(wp.Y - originY);
+                        rebasedInst[ii].modelMatrix[14] = static_cast<float>(wp.Z - originZ);
+                    }
+                }
+
+                // Collect opaque, shadow-casting installed clusters from each instance's static DAG.
+                std::vector<VsmSwWorkItemGPU> workItems;
+                std::vector<uint32_t> nodeStack;
+                for (uint32_t ii = 0u; ii < static_cast<uint32_t>(rebasedInst.size()) &&
+                                       workItems.size() < kMaxVsmClodWorkItems; ++ii)
+                {
+                    const auto& inst = rebasedInst[ii];
+                    const uint32_t instFlags = static_cast<uint32_t>(std::max(inst.boundsScaleFlags[1], 0.0f) + 0.5f);
+                    if ((instFlags & (kClusterLODInstFlagNoShadowCast | kClusterLODInstFlagTranslucent |
+                                      kClusterLODInstFlagSkinned)) != 0u)
+                        continue;
+                    const uint32_t matIdx = ii < snap->InstanceMaterialIndices.size() ? snap->InstanceMaterialIndices[ii] : 0u;
+                    if (matIdx < snap->Materials.size())
+                    {
+                        const uint32_t matFlags = snap->Materials[matIdx].TextureIndices[3] >> 8u;
+                        if ((matFlags & (kClusterLODMatFlagAlphaMask | kClusterLODMatFlagTranslucent)) != 0u)
+                            continue;
+                    }
+                    uint32_t rootNode = 0u;
+                    std::memcpy(&rootNode, &inst.boundsScaleFlags[2], sizeof(uint32_t));
+                    if (rootNode >= snap->Nodes.size())
+                        continue;
+                    const uint32_t workFlags = (instFlags & kClusterLODInstFlagTwoSided) != 0u
+                        ? kVsmSwWorkItemFlagTwoSided : 0u;
+                    const float instScale = std::max(inst.boundsScaleFlags[0], 1.0e-5f);
+
+                    nodeStack.clear();
+                    nodeStack.push_back(rootNode);
+                    while (!nodeStack.empty() && workItems.size() < kMaxVsmClodWorkItems)
+                    {
+                        const uint32_t nodeIdx = nodeStack.back();
+                        nodeStack.pop_back();
+                        if (nodeIdx >= snap->Nodes.size())
+                            continue;
+                        const ClusterLODNodeGPU& node = snap->Nodes[nodeIdx];
+                        const uint32_t nodeFlags = node.childAndPage[3];
+                        const bool isLeaf = (nodeFlags & kClusterLODNodeFlagLeaf) != 0u;
+                        const bool isInstalled = (nodeFlags & kClusterLODNodeFlagInstalled) != 0u;
+                        const uint32_t firstChild = node.childAndPage[0];
+                        const uint32_t childCount = node.childAndPage[1];
+                        if (!isLeaf && isInstalled && firstChild != 0u && childCount > 0u &&
+                            firstChild + childCount <= snap->Nodes.size())
+                        {
+                            for (uint32_t ci = 0u; ci < childCount; ++ci)
+                                nodeStack.push_back(firstChild + ci);
+                            continue;
+                        }
+                        const uint32_t clusterStart = node.childAndPage[2];
+                        const uint32_t clusterCount = nodeFlags & kClusterLODNodeClusterCountMask;
+                        if (clusterStart + clusterCount > snap->Clusters.size())
+                            continue;
+                        for (uint32_t ci = 0u; ci < clusterCount && workItems.size() < kMaxVsmClodWorkItems; ++ci)
+                        {
+                            const uint32_t clusterIdx = clusterStart + ci;
+                            const ClusterLODClusterGPU& cl = snap->Clusters[clusterIdx];
+                            const float lx = cl.boundSphere[0], ly = cl.boundSphere[1], lz = cl.boundSphere[2];
+                            const float wx = inst.modelMatrix[0] * lx + inst.modelMatrix[4] * ly +
+                                             inst.modelMatrix[8] * lz + inst.modelMatrix[12];
+                            const float wy = inst.modelMatrix[1] * lx + inst.modelMatrix[5] * ly +
+                                             inst.modelMatrix[9] * lz + inst.modelMatrix[13];
+                            const float wz = inst.modelMatrix[2] * lx + inst.modelMatrix[6] * ly +
+                                             inst.modelMatrix[10] * lz + inst.modelMatrix[14];
+                            const float radius = std::max(cl.boundSphere[3] * instScale, 1.0e-3f);
+                            for (uint32_t ps = 0u; ps < static_cast<uint32_t>(pagePlanes.size()) &&
+                                                   workItems.size() < kMaxVsmClodWorkItems; ++ps)
+                            {
+                                bool inside = true;
+                                for (const Mathematics::Vector4& plane : pagePlanes[ps])
+                                {
+                                    if (plane.x * wx + plane.y * wy + plane.z * wz + plane.w < -radius)
+                                    {
+                                        inside = false;
+                                        break;
+                                    }
+                                }
+                                if (!inside)
+                                    continue;
+                                const float clipW = pageViews[ps].viewProjRel[0][3] * wx +
+                                                    pageViews[ps].viewProjRel[1][3] * wy +
+                                                    pageViews[ps].viewProjRel[2][3] * wz +
+                                                    pageViews[ps].viewProjRel[3][3];
+                                const float projScale = std::max(std::abs(pageViews[ps].viewProjRel[0][0]),
+                                                                 std::abs(pageViews[ps].viewProjRel[1][1]));
+                                const float diamTexels = (std::abs(clipW) > 1.0e-4f)
+                                    ? (radius * projScale / std::abs(clipW)) * static_cast<float>(kVirtualShadowPageTexels)
+                                    : kVsmSwDefaultMaxMeshletDiameterTexels;
+                                if (!ClassifyMeshletForVsmSoftwareRaster(
+                                        std::max(diamTexels, 0.5f), true, false, false,
+                                        kVsmSwDefaultMaxTriangleSpanTexels))
+                                    continue;
+                                workItems.push_back(VsmSwWorkItemGPU{ii, clusterIdx, ps, workFlags});
+                            }
+                        }
+                    }
+                }
+
+                if (!workItems.empty())
+                {
+                    auto makeBuf = [&](const char* name, uint64_t bytes)
+                    {
+                        Rendering::BufferDesc bd{};
+                        bd.size = std::max<uint64_t>(bytes, 16ull);
+                        bd.stride = sizeof(uint32_t);
+                        bd.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage |
+                                                         Rendering::BufferUsage::TransferDst);
+                        bd.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
+                        bd.debugName = name;
+                        return frame.CreateBuffer(name, bd);
+                    };
+                    const uint64_t pvBytes = pageViews.size() * sizeof(VsmSwPageViewGPU);
+                    const uint64_t instBytes = rebasedInst.size() * sizeof(ClusterLODInstanceGPU);
+                    const uint64_t clusBytes = snap->Clusters.size() * sizeof(ClusterLODClusterGPU);
+                    const uint64_t vertBytes = snap->Vertices.size() * sizeof(ClusterLODVertexGPU);
+                    const uint64_t idxBytes = snap->Indices.size() * sizeof(uint32_t);
+                    const uint64_t wiBytes = workItems.size() * sizeof(VsmSwWorkItemGPU);
+                    const uint64_t scratchBytes = static_cast<uint64_t>(pageViews.size()) *
+                        kVirtualShadowPageTexels * kVirtualShadowPageTexels * sizeof(uint32_t);
+
+                    const VsmSwDispatchStateGPU dispatchState{
+                        static_cast<uint32_t>(workItems.size()),
+                        static_cast<uint32_t>(workItems.size()),
+                        static_cast<uint32_t>(pageViews.size()),
+                        0u};
+
+                    const auto pvUp = frame.AllocUpload(pvBytes, 16u);
+                    const auto instUp = frame.AllocUpload(instBytes, 16u);
+                    const auto clusUp = frame.AllocUpload(clusBytes, 16u);
+                    const auto vertUp = frame.AllocUpload(vertBytes, 16u);
+                    const auto idxUp = frame.AllocUpload(idxBytes, 16u);
+                    const auto wiUp = frame.AllocUpload(wiBytes, 16u);
+                    const auto stUp = frame.AllocUpload(sizeof(dispatchState), 16u);
+                    if (pvUp.Valid() && instUp.Valid() && clusUp.Valid() && vertUp.Valid() &&
+                        idxUp.Valid() && wiUp.Valid() && stUp.Valid())
+                    {
+                        std::memcpy(pvUp.Ptr, pageViews.data(), pvBytes);
+                        std::memcpy(instUp.Ptr, rebasedInst.data(), instBytes);
+                        std::memcpy(clusUp.Ptr, snap->Clusters.data(), clusBytes);
+                        std::memcpy(vertUp.Ptr, snap->Vertices.data(), vertBytes);
+                        std::memcpy(idxUp.Ptr, snap->Indices.data(), idxBytes);
+                        std::memcpy(wiUp.Ptr, workItems.data(), wiBytes);
+                        std::memcpy(stUp.Ptr, &dispatchState, sizeof(dispatchState));
+
+                        const auto pvBuf = makeBuf("CLOD.VsmSwPageViews", pvBytes);
+                        const auto instBuf = makeBuf("CLOD.VsmSwInstances", instBytes);
+                        const auto clusBuf = makeBuf("CLOD.VsmSwClusters", clusBytes);
+                        const auto vertBuf = makeBuf("CLOD.VsmSwVertices", vertBytes);
+                        const auto idxBuf = makeBuf("CLOD.VsmSwIndices", idxBytes);
+                        const auto wiBuf = makeBuf("CLOD.VsmSwWorkItems", wiBytes);
+                        const auto stBuf = makeBuf("CLOD.VsmSwDispatchState", sizeof(dispatchState));
+                        const auto scratchBuf = makeBuf("CLOD.VsmSwDepthScratch", scratchBytes);
+
+                        const std::string prepName = "CLOD.VsmSwPrep.View" + std::to_string(view);
+                        frame.AddPass(prepName.c_str(), Rendering::PassPhase::kEarlySetup,
+                            [=](RenderGraph::RGPassBuilder& b)
+                            {
+                                b.Write(pvBuf, RenderGraph::RGBufferWrite::CopyDst);
+                                b.Write(instBuf, RenderGraph::RGBufferWrite::CopyDst);
+                                b.Write(clusBuf, RenderGraph::RGBufferWrite::CopyDst);
+                                b.Write(vertBuf, RenderGraph::RGBufferWrite::CopyDst);
+                                b.Write(idxBuf, RenderGraph::RGBufferWrite::CopyDst);
+                                b.Write(wiBuf, RenderGraph::RGBufferWrite::CopyDst);
+                                b.Write(stBuf, RenderGraph::RGBufferWrite::CopyDst);
+                                b.Write(scratchBuf, RenderGraph::RGBufferWrite::CopyDst);
+                            },
+                            [=](RenderGraph::RGContext& ctx)
+                            {
+                                if (!ctx.Cmd)
+                                    return;
+                                ctx.Cmd->CopyBuffer(pvUp.Buffer, ctx.GetBuffer(pvBuf), pvBytes, pvUp.Offset, 0u);
+                                ctx.Cmd->CopyBuffer(instUp.Buffer, ctx.GetBuffer(instBuf), instBytes, instUp.Offset, 0u);
+                                ctx.Cmd->CopyBuffer(clusUp.Buffer, ctx.GetBuffer(clusBuf), clusBytes, clusUp.Offset, 0u);
+                                ctx.Cmd->CopyBuffer(vertUp.Buffer, ctx.GetBuffer(vertBuf), vertBytes, vertUp.Offset, 0u);
+                                ctx.Cmd->CopyBuffer(idxUp.Buffer, ctx.GetBuffer(idxBuf), idxBytes, idxUp.Offset, 0u);
+                                ctx.Cmd->CopyBuffer(wiUp.Buffer, ctx.GetBuffer(wiBuf), wiBytes, wiUp.Offset, 0u);
+                                ctx.Cmd->CopyBuffer(stUp.Buffer, ctx.GetBuffer(stBuf), sizeof(dispatchState), stUp.Offset, 0u);
+                                ctx.Cmd->FillBuffer(ctx.GetBuffer(scratchBuf), 0u, scratchBytes, 0u);
+                            });
+
+                        VsmSwRenderGraphInputs swInputs{};
+                        swInputs.pageViews = pvBuf;
+                        swInputs.instances = instBuf;
+                        swInputs.clusters = clusBuf;
+                        swInputs.vertices = vertBuf;
+                        swInputs.indices = idxBuf;
+                        swInputs.workItems = wiBuf;
+                        swInputs.dispatchState = stBuf;
+                        swInputs.depthScratch = scratchBuf;
+                        swInputs.workItemCount = static_cast<uint32_t>(workItems.size());
+                        swInputs.pageTexels = kVirtualShadowPageTexels;
+                        swInputs.pageSlots = pageSlots;
+                        DeclareSoftwareRasterPages(frame, context.View, plan, swInputs);
+                    }
+                }
+            }
+        }
+    }
+
     if (!dirtyTiles.empty() && plan.MinMaxAtlas.IsValid() && EnsureMinMaxPipeline())
     {
         const size_t dirtyBytes = dirtyTiles.size() * sizeof(uint32_t);

@@ -32,14 +32,24 @@ inline constexpr uint32 kClusterLODNodeClusterCountMask = 0x3FFFFFFFu;
 inline constexpr uint32 kClusterLODCandidateFlagPreSelected = 1u;
 inline constexpr uint32 kClusterLODMatFlagAlphaMask = 1u;
 inline constexpr uint32 kClusterLODMatFlagTwoSided = 2u;
+inline constexpr uint32 kClusterLODMatFlagTranslucent = 4u;
 inline constexpr uint32 kClusterLODShadeFlagBindless = 1u;
 inline constexpr uint32 kClusterLODShadeFlagClusteredLights = 2u;
 inline constexpr uint32 kClusterLODShadeFlagIbl = 4u;
 inline constexpr uint32 kClusterLODShadeFlagDdgi = 8u;
 inline constexpr uint32 kClusterLODShadeFlagIblSpecular = 16u;
+inline constexpr uint32 kClusterLODShadeFlagLocalShadows = 32u;
+inline constexpr uint32 kClusterLODShadeFlagWrcGi = 64u;
+inline constexpr uint32 kClusterLODShadeFlagRestirDirect = 128u;
+inline constexpr uint32 kClusterLODShadeFlagRestirSpecular = 256u;
 inline constexpr uint32 kClusterLODViewFlagCompressed = 1u;
 inline constexpr uint32 kClusterLODInstFlagTwoSided = 1u;
 inline constexpr uint32 kClusterLODInstFlagSkinned = 2u;
+inline constexpr uint32 kClusterLODInstFlagTranslucent = 4u;
+inline constexpr uint32 kClusterLODInstFlagNoShadowCast = 8u;
+inline constexpr uint32 kClusterLODDeformFlagSkinned = 1u;
+inline constexpr uint32 kClusterLODDeformFlagMorphed = 2u;
+inline constexpr uint32 kClusterLODDeformFlag8Bone = 4u;
 
 struct alignas(16) ClusterLODInstanceGPU
 {
@@ -145,10 +155,26 @@ static_assert(sizeof(ClusterLODDrawIndexedIndirectGPU) == 20, "ClusterLODDrawInd
 
 struct alignas(16) ClusterLODVertexSkinGPU
 {
-    uint32 joints[4] = {0u, 0u, 0u, 0u};
-    float weights[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    uint32 joints0[4] = {0u, 0u, 0u, 0u};
+    float weights0[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    uint32 joints1[4] = {0u, 0u, 0u, 0u};
+    float weights1[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 };
-static_assert(sizeof(ClusterLODVertexSkinGPU) == 32, "ClusterLODVertexSkinGPU must match std430");
+static_assert(sizeof(ClusterLODVertexSkinGPU) == 64, "ClusterLODVertexSkinGPU must match std430");
+
+struct ClusterLODMorphHeaderGPU
+{
+    uint32 firstDelta = 0u;
+    uint32 deltaCount = 0u;
+};
+static_assert(sizeof(ClusterLODMorphHeaderGPU) == 8, "ClusterLODMorphHeaderGPU must match std430");
+
+struct alignas(16) ClusterLODMorphDeltaGPU
+{
+    float posDelta[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    float normalDeltaAndTarget[4] = {0.0f, 0.0f, 0.0f, 0.0f}; // w = targetIndex (uint bits)
+};
+static_assert(sizeof(ClusterLODMorphDeltaGPU) == 32, "ClusterLODMorphDeltaGPU must match std430");
 
 struct alignas(16) ClusterLODSkinDispatchGPU
 {
@@ -156,12 +182,20 @@ struct alignas(16) ClusterLODSkinDispatchGPU
     uint32 dstVertexOffset = 0u;
     uint32 vertexCount = 0u;
     uint32 atlasBoneOffset = 0u;
-    uint32 firstCluster = 0u;
+    uint32 srcClusterOffset = 0u;
+    uint32 dstClusterOffset = 0u;
     uint32 clusterCount = 0u;
+    uint32 srcNodeOffset = 0u;
+    uint32 dstNodeOffset = 0u;
+    uint32 nodeCount = 0u;
+    uint32 morphWeightOffset = 0u;
+    uint32 morphTargetCount = 0u;
+    uint32 flags = 0u;
     uint32 pad0 = 0u;
     uint32 pad1 = 0u;
+    uint32 pad2 = 0u;
 };
-static_assert(sizeof(ClusterLODSkinDispatchGPU) == 32, "ClusterLODSkinDispatchGPU must match std430");
+static_assert(sizeof(ClusterLODSkinDispatchGPU) == 64, "ClusterLODSkinDispatchGPU must match std430");
 
 struct alignas(16) ClusterLODCullViewGPU
 {
@@ -266,6 +300,18 @@ struct ClusterLODSkinInputs
     uint64 DeformedVerticesSize = 0;
     Rendering::BufferHandle ClustersBuffer;
     uint64 ClustersSize = 0;
+    Rendering::BufferHandle MorphHeadersBuffer;
+    uint64 MorphHeadersSize = 0;
+    Rendering::BufferHandle MorphDeltasBuffer;
+    uint64 MorphDeltasSize = 0;
+    Rendering::BufferHandle MorphWeightsBuffer;
+    uint64 MorphWeightsSize = 0;
+    Rendering::BufferHandle StaticClustersBuffer;
+    uint64 StaticClustersSize = 0;
+    Rendering::BufferHandle StaticNodesBuffer;
+    uint64 StaticNodesSize = 0;
+    Rendering::BufferHandle DeformedNodesBuffer;
+    uint64 DeformedNodesSize = 0;
 };
 
 class ClusterLODSoftwareRasterizer
@@ -288,6 +334,8 @@ class ClusterLODSoftwareRasterizer
     static void ExtractReverseZFrustumPlanes(const Mathematics::Matrix4x4& viewProj,
                                              float outPlanes[6][4]);
 
+    void RecordPrepareDeformedSlices(Rendering::CommandList& cmd, const ClusterLODSkinInputs& in,
+                                     uint32 dispatchIndex, uint32 elemCount);
     void RecordSkinVertices(Rendering::CommandList& cmd, const ClusterLODSkinInputs& in,
                             uint32 dispatchIndex, uint32 vertexCount);
     void RecordRefitSkinnedClusterBounds(Rendering::CommandList& cmd, const ClusterLODSkinInputs& in,

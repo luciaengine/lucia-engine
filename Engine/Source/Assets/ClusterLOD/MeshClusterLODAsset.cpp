@@ -32,8 +32,11 @@ namespace
 {
 
 constexpr uint64 kMagic = 0x315453554c434547ull;
-constexpr uint32 kVersion = 6;
+constexpr uint32 kVersion = 7;
 constexpr uint32 kMeshFlagSkinned = 1u;
+constexpr uint32 kMeshFlagSkinning1 = 2u;
+constexpr uint32 kMeshFlagMorphTargets = 4u;
+constexpr uint32 kMaximumMorphTargets = 64u;
 struct PackedSkinInfluence
 {
     uint16 Joints[4]{0u, 0u, 0u, 0u};
@@ -337,6 +340,9 @@ bool ValidSkinning(const Mesh& mesh)
 {
     if (!mesh.IsSkinned())
         return false;
+    const bool hasSkin1 = mesh.HasSkinning1();
+    if ((!mesh.Joints1.empty() || !mesh.Weights1.empty()) && !hasSkin1)
+        return false;
     for (size_t v = 0; v < mesh.Vertices.size(); ++v)
     {
         float sum = 0.0f;
@@ -346,6 +352,13 @@ bool ValidSkinning(const Mesh& mesh)
             if (!std::isfinite(w) || w < 0.0f)
                 return false;
             sum += w;
+            if (hasSkin1)
+            {
+                const float w1 = mesh.Weights1[v * 4u + c];
+                if (!std::isfinite(w1) || w1 < 0.0f)
+                    return false;
+                sum += w1;
+            }
         }
         if (sum <= 0.0f)
             return false;
@@ -353,32 +366,165 @@ bool ValidSkinning(const Mesh& mesh)
     return true;
 }
 
-bool WriteSkinning(Writer& writer, const Mesh& mesh)
+bool WriteSkinning(Writer& writer, const Mesh& mesh, bool writeSkin1)
 {
     if (!mesh.IsSkinned())
         return false;
-    return writer.Bytes(mesh.Joints0.data(), mesh.Joints0.size() * sizeof(uint16)) &&
-        writer.Bytes(mesh.Weights0.data(), mesh.Weights0.size() * sizeof(float));
+    if (!writer.Bytes(mesh.Joints0.data(), mesh.Joints0.size() * sizeof(uint16)) ||
+        !writer.Bytes(mesh.Weights0.data(), mesh.Weights0.size() * sizeof(float)))
+        return false;
+    if (writeSkin1)
+    {
+        if (!mesh.HasSkinning1())
+            return false;
+        if (!writer.Bytes(mesh.Joints1.data(), mesh.Joints1.size() * sizeof(uint16)) ||
+            !writer.Bytes(mesh.Weights1.data(), mesh.Weights1.size() * sizeof(float)))
+            return false;
+    }
+    return true;
 }
 
-bool ReadSkinning(Reader& reader, Mesh& mesh)
+bool ReadSkinning(Reader& reader, Mesh& mesh, bool readSkin1)
 {
     const size_t count = mesh.Vertices.size() * 4u;
-    if (static_cast<uint64>(count) * (sizeof(uint16) + sizeof(float)) > reader.Remaining())
+    const uint64 streamBytes = static_cast<uint64>(count) * (sizeof(uint16) + sizeof(float));
+    if (streamBytes * (readSkin1 ? 2ull : 1ull) > reader.Remaining())
         return false;
     mesh.Joints0.resize(count);
     mesh.Weights0.resize(count);
     if (!reader.Bytes(mesh.Joints0.data(), count * sizeof(uint16)) ||
         !reader.Bytes(mesh.Weights0.data(), count * sizeof(float)))
         return false;
+    if (readSkin1)
+    {
+        mesh.Joints1.resize(count);
+        mesh.Weights1.resize(count);
+        if (!reader.Bytes(mesh.Joints1.data(), count * sizeof(uint16)) ||
+            !reader.Bytes(mesh.Weights1.data(), count * sizeof(float)))
+            return false;
+    }
     mesh.Skinned = true;
     return ValidSkinning(mesh);
 }
 
-uint64 EncodedPageBound(uint32 vertices, uint32 indices, bool skinned)
+bool WriteMorphTargets(Writer& writer, const Mesh& mesh, bool allowEmptyTargetDeltas)
 {
+    const uint32 targetCount = static_cast<uint32>(mesh.MorphTargets.size());
+    if (targetCount == 0u || targetCount > kMaximumMorphTargets)
+        return false;
+    if (!writer.Value(targetCount))
+        return false;
+    const uint32 defaultWeightCount = static_cast<uint32>(mesh.MorphTargetDefaultWeights.size());
+    if (defaultWeightCount != 0u && defaultWeightCount != targetCount)
+        return false;
+    if (!writer.Value(defaultWeightCount) ||
+        (defaultWeightCount > 0u &&
+         !writer.Bytes(mesh.MorphTargetDefaultWeights.data(), defaultWeightCount * sizeof(float))))
+        return false;
+    for (const MorphTarget& target : mesh.MorphTargets)
+    {
+        const uint32 nameLen = static_cast<uint32>(target.Name.size());
+        const uint32 deltaCount = static_cast<uint32>(target.VertexIndices.size());
+        if (nameLen > 256u || (!allowEmptyTargetDeltas && deltaCount == 0u) ||
+            target.PositionDeltas.size() != static_cast<size_t>(deltaCount) * 3u)
+            return false;
+        const uint32 hasNormals = !target.NormalDeltas.empty() ? 1u : 0u;
+        const uint32 hasTangents = !target.TangentDeltas.empty() ? 1u : 0u;
+        if ((hasNormals && target.NormalDeltas.size() != static_cast<size_t>(deltaCount) * 3u) ||
+            (hasTangents && target.TangentDeltas.size() != static_cast<size_t>(deltaCount) * 3u))
+            return false;
+        if (!writer.Value(nameLen) || (nameLen > 0u && !writer.Bytes(target.Name.data(), nameLen)) ||
+            !writer.Value(deltaCount) ||
+            (deltaCount > 0u && !writer.Bytes(target.VertexIndices.data(), deltaCount * sizeof(uint32))) ||
+            (deltaCount > 0u && !writer.Bytes(target.PositionDeltas.data(), deltaCount * 3u * sizeof(float))) ||
+            !writer.Value(hasNormals) ||
+            (hasNormals && deltaCount > 0u && !writer.Bytes(target.NormalDeltas.data(), deltaCount * 3u * sizeof(float))) ||
+            !writer.Value(hasTangents) ||
+            (hasTangents && deltaCount > 0u && !writer.Bytes(target.TangentDeltas.data(), deltaCount * 3u * sizeof(float))))
+            return false;
+    }
+    return true;
+}
+
+bool ReadMorphTargets(Reader& reader, Mesh& mesh, uint32 expectedCount = 0u)
+{
+    uint32 targetCount = 0u;
+    if (!reader.Value(targetCount) || targetCount == 0u || targetCount > kMaximumMorphTargets ||
+        (expectedCount != 0u && targetCount != expectedCount))
+        return false;
+    uint32 defaultWeightCount = 0u;
+    if (!reader.Value(defaultWeightCount) || (defaultWeightCount != 0u && defaultWeightCount != targetCount))
+        return false;
+    if (defaultWeightCount > 0u)
+    {
+        if (static_cast<uint64>(defaultWeightCount) * sizeof(float) > reader.Remaining())
+            return false;
+        mesh.MorphTargetDefaultWeights.resize(defaultWeightCount);
+        if (!reader.Bytes(mesh.MorphTargetDefaultWeights.data(), defaultWeightCount * sizeof(float)) ||
+            !ValidFloats(mesh.MorphTargetDefaultWeights))
+            return false;
+    }
+    mesh.MorphTargets.resize(targetCount);
+    for (uint32 ti = 0u; ti < targetCount; ++ti)
+    {
+        MorphTarget& target = mesh.MorphTargets[ti];
+        uint32 nameLen = 0u;
+        if (!reader.Value(nameLen) || nameLen > 256u || nameLen > reader.Remaining())
+            return false;
+        target.Name.resize(nameLen);
+        if (nameLen > 0u && !reader.Bytes(target.Name.data(), nameLen))
+            return false;
+        uint32 deltaCount = 0u;
+        if (!reader.Value(deltaCount) || deltaCount > mesh.Vertices.size())
+            return false;
+        const uint64 idxBytes = static_cast<uint64>(deltaCount) * sizeof(uint32);
+        const uint64 vecBytes = static_cast<uint64>(deltaCount) * 3u * sizeof(float);
+        if (idxBytes + vecBytes > reader.Remaining())
+            return false;
+        target.VertexIndices.resize(deltaCount);
+        target.PositionDeltas.resize(static_cast<size_t>(deltaCount) * 3u);
+        if (deltaCount > 0u &&
+            (!reader.Bytes(target.VertexIndices.data(), idxBytes) ||
+             !reader.Bytes(target.PositionDeltas.data(), vecBytes) ||
+             !ValidFloats(target.PositionDeltas)))
+            return false;
+        for (uint32 i = 0u; i < deltaCount; ++i)
+            if (target.VertexIndices[i] >= mesh.Vertices.size() ||
+                (i > 0u && target.VertexIndices[i] <= target.VertexIndices[i - 1u]))
+                return false;
+        uint32 hasNormals = 0u;
+        if (!reader.Value(hasNormals) || hasNormals > 1u)
+            return false;
+        if (hasNormals)
+        {
+            if (vecBytes > reader.Remaining())
+                return false;
+            target.NormalDeltas.resize(static_cast<size_t>(deltaCount) * 3u);
+            if (deltaCount > 0u && (!reader.Bytes(target.NormalDeltas.data(), vecBytes) || !ValidFloats(target.NormalDeltas)))
+                return false;
+        }
+        uint32 hasTangents = 0u;
+        if (!reader.Value(hasTangents) || hasTangents > 1u)
+            return false;
+        if (hasTangents)
+        {
+            if (vecBytes > reader.Remaining())
+                return false;
+            target.TangentDeltas.resize(static_cast<size_t>(deltaCount) * 3u);
+            if (deltaCount > 0u && (!reader.Bytes(target.TangentDeltas.data(), vecBytes) || !ValidFloats(target.TangentDeltas)))
+                return false;
+        }
+    }
+    return true;
+}
+
+uint64 EncodedPageBound(uint32 vertices, uint32 indices, bool skinned, bool hasSkin1, bool hasMorphs)
+{
+    if (hasMorphs)
+        return kMaximumFileBytes;
     return meshopt_encodeVertexBufferBound(vertices, sizeof(Vertex)) +
         (skinned ? meshopt_encodeVertexBufferBound(vertices, sizeof(PackedSkinInfluence)) : 0ull) +
+        (hasSkin1 ? meshopt_encodeVertexBufferBound(vertices, sizeof(PackedSkinInfluence)) : 0ull) +
         static_cast<uint64>(indices) * (sizeof(uint32) + sizeof(uint8)) +
         static_cast<uint64>(indices / 3) * kMeshletHeaderBytes;
 }
@@ -422,7 +568,7 @@ bool WriteMeshlets(Writer& writer, std::span<const uint16> triangleCounts, std::
 
 bool WriteEncodedPage(Writer& writer, const Mesh& mesh, std::span<const uint16> triangleCounts,
                       MeshClusterLODManifest::Unit& unit, std::span<uint32> local, uint64& geometryBytes,
-                      bool skinned)
+                      bool skinned, bool hasSkin1, bool hasMorphs, uint32 expectedMorphCount)
 {
     Vector<uint8> encoded(meshopt_encodeVertexBufferBound(mesh.Vertices.size(), sizeof(Vertex)));
     const size_t vertexBytes = meshopt_encodeVertexBufferLevel(encoded.data(), encoded.size(), mesh.Vertices.data(),
@@ -431,6 +577,8 @@ bool WriteEncodedPage(Writer& writer, const Mesh& mesh, std::span<const uint16> 
     if (vertexBytes == 0 || !writer.Bytes(encoded.data(), vertexBytes))
         return false;
     unit.EncodedSkinBytes = 0u;
+    unit.EncodedSkin1Bytes = 0u;
+    unit.EncodedMorphBytes = 0u;
     if (skinned)
     {
         if (!mesh.IsSkinned())
@@ -450,6 +598,59 @@ bool WriteEncodedPage(Writer& writer, const Mesh& mesh, std::span<const uint16> 
             return false;
         unit.EncodedSkinBytes = static_cast<uint32>(skinBytes);
         geometryBytes += skinBytes;
+    }
+    if (hasSkin1)
+    {
+        if (!mesh.HasSkinning1())
+            return false;
+        Vector<PackedSkinInfluence> packed1(mesh.Vertices.size());
+        for (size_t v = 0; v < mesh.Vertices.size(); ++v)
+            for (size_t c = 0; c < 4; ++c)
+            {
+                packed1[v].Joints[c] = mesh.Joints1[v * 4u + c];
+                packed1[v].Weights[c] = mesh.Weights1[v * 4u + c];
+            }
+        Vector<uint8> skin1Encoded(meshopt_encodeVertexBufferBound(packed1.size(), sizeof(PackedSkinInfluence)));
+        const size_t skin1Bytes = meshopt_encodeVertexBufferLevel(
+            skin1Encoded.data(), skin1Encoded.size(), packed1.data(), packed1.size(), sizeof(PackedSkinInfluence),
+            kPageVertexLevel, kPageVertexVersion);
+        if (skin1Bytes == 0 || !writer.Bytes(skin1Encoded.data(), skin1Bytes))
+            return false;
+        unit.EncodedSkin1Bytes = static_cast<uint32>(skin1Bytes);
+        geometryBytes += skin1Bytes;
+    }
+    if (hasMorphs)
+    {
+        // Pad fine-page morph target list to match source target count/order so target indices stay aligned.
+        Writer morphWriter;
+        const uint32 defaultWeightCount = static_cast<uint32>(mesh.MorphTargetDefaultWeights.size());
+        if (!morphWriter.Value(expectedMorphCount) ||
+            !morphWriter.Value(defaultWeightCount == expectedMorphCount ? defaultWeightCount : 0u) ||
+            (defaultWeightCount == expectedMorphCount && defaultWeightCount > 0u &&
+             !morphWriter.Bytes(mesh.MorphTargetDefaultWeights.data(), defaultWeightCount * sizeof(float))))
+            return false;
+        for (uint32 ti = 0u; ti < expectedMorphCount; ++ti)
+        {
+            const MorphTarget* src = (ti < mesh.MorphTargets.size()) ? &mesh.MorphTargets[ti] : nullptr;
+            const uint32 nameLen = src ? static_cast<uint32>(src->Name.size()) : 0u;
+            const uint32 deltaCount = src ? static_cast<uint32>(src->VertexIndices.size()) : 0u;
+            const uint32 hasNormals = (src && !src->NormalDeltas.empty()) ? 1u : 0u;
+            const uint32 hasTangents = (src && !src->TangentDeltas.empty()) ? 1u : 0u;
+            if (!morphWriter.Value(nameLen) || (nameLen > 0u && !morphWriter.Bytes(src->Name.data(), nameLen)) ||
+                !morphWriter.Value(deltaCount) ||
+                (deltaCount > 0u && !morphWriter.Bytes(src->VertexIndices.data(), deltaCount * sizeof(uint32))) ||
+                (deltaCount > 0u && !morphWriter.Bytes(src->PositionDeltas.data(), deltaCount * 3u * sizeof(float))) ||
+                !morphWriter.Value(hasNormals) ||
+                (hasNormals && deltaCount > 0u && !morphWriter.Bytes(src->NormalDeltas.data(), deltaCount * 3u * sizeof(float))) ||
+                !morphWriter.Value(hasTangents) ||
+                (hasTangents && deltaCount > 0u && !morphWriter.Bytes(src->TangentDeltas.data(), deltaCount * 3u * sizeof(float))))
+                return false;
+        }
+        const auto morphData = morphWriter.Data();
+        if (!writer.Bytes(morphData.data(), morphData.size()))
+            return false;
+        unit.EncodedMorphBytes = static_cast<uint32>(morphData.size());
+        geometryBytes += morphData.size();
     }
     if (!WriteMeshlets(writer, triangleCounts, mesh.Indices, mesh.Vertices, local, geometryBytes))
         return false;
@@ -504,33 +705,48 @@ bool WriteUnitHeader(Writer& writer, uint32 group, uint32 producer, const MeshCl
         writer.Value(unit.IndexCount) && writer.Value(static_cast<uint32>(streamed ? 1 : 0));
 }
 
-bool WritePage(Writer& writer, const MeshClusterLODManifest::Unit& unit, bool skinned)
+bool WritePage(Writer& writer, const MeshClusterLODManifest::Unit& unit,
+               bool skinned, bool hasSkin1, bool hasMorphs)
 {
     const bool ok = writer.Value(unit.Offset) && writer.Value(unit.Bytes) && writer.Value(unit.ContentHash) &&
         writer.Value(unit.EncodedVertexBytes) && writer.Value(unit.VertexCount);
-    return ok && (!skinned || writer.Value(unit.EncodedSkinBytes));
+    return ok &&
+        (!skinned || writer.Value(unit.EncodedSkinBytes)) &&
+        (!hasSkin1 || writer.Value(unit.EncodedSkin1Bytes)) &&
+        (!hasMorphs || writer.Value(unit.EncodedMorphBytes));
 }
 
 // Pages follow each other in the fine store in unit order.
 bool ReadPage(Reader& reader, uint64 storeBytes, uint64 expectedOffset, MeshClusterLODManifest::Unit& unit,
-              bool skinned)
+              bool skinned, bool hasSkin1, bool hasMorphs)
 {
     if (!reader.Value(unit.Offset) || !reader.Value(unit.Bytes) || !reader.Value(unit.ContentHash) ||
         !reader.Value(unit.EncodedVertexBytes) || !reader.Value(unit.VertexCount))
         return false;
     unit.EncodedSkinBytes = 0u;
+    unit.EncodedSkin1Bytes = 0u;
+    unit.EncodedMorphBytes = 0u;
     if (skinned && !reader.Value(unit.EncodedSkinBytes))
         return false;
-    const uint64 encodedTotal = static_cast<uint64>(unit.EncodedVertexBytes) + static_cast<uint64>(unit.EncodedSkinBytes);
+    if (hasSkin1 && !reader.Value(unit.EncodedSkin1Bytes))
+        return false;
+    if (hasMorphs && !reader.Value(unit.EncodedMorphBytes))
+        return false;
+    const uint64 encodedTotal = static_cast<uint64>(unit.EncodedVertexBytes) +
+        static_cast<uint64>(unit.EncodedSkinBytes) +
+        static_cast<uint64>(unit.EncodedSkin1Bytes) +
+        static_cast<uint64>(unit.EncodedMorphBytes);
     return unit.Offset == expectedOffset && unit.Offset <= storeBytes && unit.Bytes != 0 &&
         unit.Bytes <= storeBytes - unit.Offset && unit.VertexCount != 0 && unit.VertexCount <= kMaximumPageVertices &&
         static_cast<uint64>(unit.VertexCount) * sizeof(Vertex) + static_cast<uint64>(unit.IndexCount) * sizeof(uint32) <=
             kMaximumFileBytes &&
         unit.EncodedVertexBytes != 0 && (!skinned || unit.EncodedSkinBytes != 0) &&
+        (!hasSkin1 || unit.EncodedSkin1Bytes != 0) && (!hasMorphs || unit.EncodedMorphBytes != 0) &&
         encodedTotal < unit.Bytes &&
         unit.EncodedVertexBytes <= meshopt_encodeVertexBufferBound(unit.VertexCount, sizeof(Vertex)) &&
         (!skinned || unit.EncodedSkinBytes <= meshopt_encodeVertexBufferBound(unit.VertexCount, sizeof(PackedSkinInfluence))) &&
-        unit.Bytes <= EncodedPageBound(unit.VertexCount, unit.IndexCount, skinned);
+        (!hasSkin1 || unit.EncodedSkin1Bytes <= meshopt_encodeVertexBufferBound(unit.VertexCount, sizeof(PackedSkinInfluence))) &&
+        unit.Bytes <= EncodedPageBound(unit.VertexCount, unit.IndexCount, skinned, hasSkin1, hasMorphs);
 }
 
 // Coarse indices of a resident unit: in range, positive area and inside the unit bounds.
@@ -904,7 +1120,7 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
     MeshClusterLODAssetData decoded;
     auto& manifest = decoded.Manifest;
     if (!reader.Value(magic) || magic != kMagic || !reader.Value(version) ||
-        (version != 4 && version != 5 && version != kVersion) ||
+        (version != 4 && version != 5 && version != 6 && version != kVersion) ||
         !reader.Value(manifest.Incarnation) ||
         Hashing::Fnv1a64(bytes.data() + bytes.size() - reader.Remaining(), reader.Remaining()) != manifest.Incarnation)
         return false;
@@ -949,18 +1165,30 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
             return false;
         }
         uint32 meshFlags = 0u;
-        if (version >= 6 && (!reader.Value(meshFlags) || (meshFlags & ~kMeshFlagSkinned) != 0u))
+        const uint32 allowedFlags = (version >= 7)
+            ? (kMeshFlagSkinned | kMeshFlagSkinning1 | kMeshFlagMorphTargets)
+            : kMeshFlagSkinned;
+        if (version >= 6 && (!reader.Value(meshFlags) || (meshFlags & ~allowedFlags) != 0u))
         {
             error = std::format("Cluster mesh {} has invalid mesh flags", meshIndex);
             return false;
         }
         range.Skinned = (meshFlags & kMeshFlagSkinned) != 0u;
+        range.HasSkinning1 = (meshFlags & kMeshFlagSkinning1) != 0u;
+        const bool hasMorphs = (meshFlags & kMeshFlagMorphTargets) != 0u;
+        if (range.HasSkinning1 && !range.Skinned)
+        {
+            error = std::format("Cluster mesh {} sets secondary skinning without primary skinning", meshIndex);
+            return false;
+        }
         if (!reader.Value(vertices) || !ReadVertices(reader, vertices, mesh) ||
-            (range.Skinned && !ReadSkinning(reader, mesh)))
+            (range.Skinned && !ReadSkinning(reader, mesh, range.HasSkinning1)) ||
+            (hasMorphs && !ReadMorphTargets(reader, mesh)))
         {
             error = std::format("Cluster mesh {} has invalid coarse vertices", meshIndex);
             return false;
         }
+        range.MorphTargetCount = static_cast<uint32>(mesh.MorphTargets.size());
         uint32 groups = 0;
         if (!reader.Value(groups) || groups == 0 || groups > kMaximumDagGroups - manifest.Groups.size())
             return false;
@@ -1005,7 +1233,7 @@ bool DecodeMeshClusterLODAsset(std::span<const uint8> bytes, MeshClusterLODAsset
             const auto& owner = manifest.Groups[unit.Group];
             unit.FirstMeshlet = streamed ? 0u : static_cast<uint32>(meshlets->Ranges.size());
             const bool payload = streamed != 0
-                ? ReadPage(reader, manifest.StoreBytes, offset, unit, range.Skinned)
+                ? ReadPage(reader, manifest.StoreBytes, offset, unit, range.Skinned, range.HasSkinning1, hasMorphs)
                 : version == 4 ? ReadResidentIndices(reader, mesh, unit, residentIndices[local])
                                : ReadMeshlets(reader, unit, mesh.Vertices, meshlets.get(), residentIndices[local]);
             if (!payload || (streamed != 0) == IsResident(owner.Depth, owner.Terminal, range.ResidentDepth))
@@ -1089,6 +1317,7 @@ Mesh BuildResidentVertices(const Mesh& source, const MeshClusterLODDag& dag, uin
     Mesh coarse;
     CopyMeshClusterLODPlacement(source, coarse);
     const bool copySkin = source.IsSkinned();
+    const bool copySkin1 = source.HasSkinning1();
     if (copySkin)
         coarse.Skinned = true;
     remap.assign(source.Vertices.size(), kMeshClusterLODUnusedVertex);
@@ -1108,9 +1337,45 @@ Mesh BuildResidentVertices(const Mesh& source, const MeshClusterLODDag& dag, uin
                     {
                         coarse.Joints0.push_back(source.Joints0[index * 4u + c]);
                         coarse.Weights0.push_back(source.Weights0[index * 4u + c]);
+                        if (copySkin1)
+                        {
+                            coarse.Joints1.push_back(source.Joints1[index * 4u + c]);
+                            coarse.Weights1.push_back(source.Weights1[index * 4u + c]);
+                        }
                     }
                 }
             }
+    }
+    if (source.HasMorphTargets())
+    {
+        coarse.MorphTargetDefaultWeights = source.MorphTargetDefaultWeights;
+        coarse.MorphTargets.reserve(source.MorphTargets.size());
+        for (const MorphTarget& target : source.MorphTargets)
+        {
+            MorphTarget outTarget;
+            outTarget.Name = target.Name;
+            const bool copyNormals = !target.NormalDeltas.empty();
+            const bool copyTangents = !target.TangentDeltas.empty();
+            Vector<size_t> order;
+            for (size_t i = 0; i < target.VertexIndices.size(); ++i)
+                if (target.VertexIndices[i] < remap.size() && remap[target.VertexIndices[i]] != kMeshClusterLODUnusedVertex)
+                    order.push_back(i);
+            std::sort(order.begin(), order.end(), [&](size_t a, size_t b)
+            { return remap[target.VertexIndices[a]] < remap[target.VertexIndices[b]]; });
+            for (const size_t i : order)
+            {
+                outTarget.VertexIndices.push_back(remap[target.VertexIndices[i]]);
+                for (size_t axis = 0; axis < 3; ++axis)
+                {
+                    outTarget.PositionDeltas.push_back(target.PositionDeltas[i * 3u + axis]);
+                    if (copyNormals)
+                        outTarget.NormalDeltas.push_back(target.NormalDeltas[i * 3u + axis]);
+                    if (copyTangents)
+                        outTarget.TangentDeltas.push_back(target.TangentDeltas[i * 3u + axis]);
+                }
+            }
+            coarse.MorphTargets.push_back(std::move(outTarget));
+        }
     }
     // The coarse bounds cover the source, so they cover every streamed unit too.
     Mathematics::AABB bounds = Mathematics::AABB::Empty();
@@ -1146,9 +1411,7 @@ bool CookMeshClusterLODAsset(const ModelAsset& source, const std::filesystem::pa
                             const MeshClusterLODConfig& config, String& error)
 {
     error = "Cluster cooking requires a loaded model and a .gecluster output path";
-    const bool anySkinned = std::ranges::any_of(source.GetMeshes(), [](const Mesh& m) { return m.IsSkinned(); });
     if (!source.IsLoaded() || source.GetClusterLODManifest() || source.GetMeshCount() == 0 || source.GetMeshCount() > kMaximumGroups ||
-        (source.HasAnimations() && !anySkinned) ||
         source.GetMaterials().size() > kMaximumMaterials ||
         ModelAsset::FormatFromPath(output) != ModelFormat::ClusterLOD)
         return false;
@@ -1228,11 +1491,17 @@ bool CookMeshClusterLODAsset(const ModelAsset& source, const std::filesystem::pa
         }
         metadataBytes += meshMetadata;
         const bool meshSkinned = coarse.IsSkinned();
-        const uint32 meshFlags = meshSkinned ? kMeshFlagSkinned : 0u;
+        const bool meshSkin1 = coarse.HasSkinning1();
+        const bool meshMorphs = activeMesh->HasMorphTargets();
+        const uint32 expectedMorphCount = static_cast<uint32>(activeMesh->MorphTargets.size());
+        const uint32 meshFlags = (meshSkinned ? kMeshFlagSkinned : 0u) |
+            (meshSkin1 ? kMeshFlagSkinning1 : 0u) |
+            (meshMorphs ? kMeshFlagMorphTargets : 0u);
         if (!WritePlacement(meshes, coarse) || !meshes.Value(residentDepth) || !meshes.Value(meshFlags) ||
             !meshes.Value(static_cast<uint32>(coarse.Vertices.size())) ||
             !meshes.Bytes(coarse.Vertices.data(), coarse.Vertices.size() * sizeof(Vertex)) ||
-            (meshSkinned && !WriteSkinning(meshes, coarse)) ||
+            (meshSkinned && !WriteSkinning(meshes, coarse, meshSkin1)) ||
+            (meshMorphs && !WriteMorphTargets(meshes, coarse, true)) ||
             !meshes.Value(static_cast<uint32>(dag.Groups.size())))
         {
             error = "Cluster groups exceed their serialized file limit";
@@ -1306,7 +1575,8 @@ bool CookMeshClusterLODAsset(const ModelAsset& source, const std::filesystem::pa
                 continue;
             }
             unit.Offset = fine.Data().size();
-            if (!WriteEncodedPage(fine, page, counts, unit, pageRemap, geometryBytes, meshSkinned))
+            if (!WriteEncodedPage(fine, page, counts, unit, pageRemap, geometryBytes,
+                                  meshSkinned, meshSkin1, meshMorphs, expectedMorphCount))
             {
                 error = "Cluster fine store exceeds its serialized file limit";
                 return false;
@@ -1318,7 +1588,7 @@ bool CookMeshClusterLODAsset(const ModelAsset& source, const std::filesystem::pa
             }
             const auto payload = fine.Data().subspan(static_cast<size_t>(unit.Offset), static_cast<size_t>(unit.Bytes));
             unit.ContentHash = Hashing::Fnv1a64(payload.data(), payload.size());
-            if (!WritePage(meshes, unit, meshSkinned))
+            if (!WritePage(meshes, unit, meshSkinned, meshSkin1, meshMorphs))
             {
                 error = "Cluster units exceed their serialized file limit";
                 return false;
@@ -1395,7 +1665,10 @@ bool DecodeMeshClusterLODFinePage(std::span<const uint8> bytes, const MeshCluste
                                  const Mesh& coarse, Mesh& output, String& error, bool retainMeshlets)
 {
     error.clear();
-    const uint64 encodedTotal = static_cast<uint64>(unit.EncodedVertexBytes) + static_cast<uint64>(unit.EncodedSkinBytes);
+    const uint64 encodedTotal = static_cast<uint64>(unit.EncodedVertexBytes) +
+        static_cast<uint64>(unit.EncodedSkinBytes) +
+        static_cast<uint64>(unit.EncodedSkin1Bytes) +
+        static_cast<uint64>(unit.EncodedMorphBytes);
     if (!unit.IsStreamed() || unit.VertexCount == 0 || unit.VertexCount > kMaximumPageVertices ||
         unit.IndexCount == 0 || unit.IndexCount % 3 != 0 ||
         static_cast<uint64>(unit.IndexCount) * sizeof(uint32) + static_cast<uint64>(unit.VertexCount) * sizeof(Vertex) > kMaximumFileBytes ||
@@ -1406,8 +1679,17 @@ bool DecodeMeshClusterLODFinePage(std::span<const uint8> bytes, const MeshCluste
         return false;
     }
     const auto vertexStream = bytes.first(unit.EncodedVertexBytes);
+    const size_t skin0Off = unit.EncodedVertexBytes;
+    const size_t skin1Off = skin0Off + unit.EncodedSkinBytes;
+    const size_t morphOff = skin1Off + unit.EncodedSkin1Bytes;
     const auto skinStream = unit.EncodedSkinBytes != 0u
-        ? bytes.subspan(unit.EncodedVertexBytes, unit.EncodedSkinBytes)
+        ? bytes.subspan(skin0Off, unit.EncodedSkinBytes)
+        : std::span<const uint8>{};
+    const auto skin1Stream = unit.EncodedSkin1Bytes != 0u
+        ? bytes.subspan(skin1Off, unit.EncodedSkin1Bytes)
+        : std::span<const uint8>{};
+    const auto morphStream = unit.EncodedMorphBytes != 0u
+        ? bytes.subspan(morphOff, unit.EncodedMorphBytes)
         : std::span<const uint8>{};
     const auto indexStream = bytes.subspan(static_cast<size_t>(encodedTotal));
     Mesh decoded;
@@ -1438,9 +1720,37 @@ bool DecodeMeshClusterLODFinePage(std::span<const uint8> bytes, const MeshCluste
                 decoded.Joints0[static_cast<size_t>(v) * 4u + c] = packed[v].Joints[c];
                 decoded.Weights0[static_cast<size_t>(v) * 4u + c] = packed[v].Weights[c];
             }
+        if (unit.EncodedSkin1Bytes != 0u)
+        {
+            Vector<PackedSkinInfluence> packed1(unit.VertexCount);
+            if (meshopt_decodeVertexBuffer(packed1.data(), unit.VertexCount, sizeof(PackedSkinInfluence),
+                                           skin1Stream.data(), skin1Stream.size()) != 0)
+            {
+                error = "Cluster fine page has invalid secondary skinning data";
+                return false;
+            }
+            decoded.Joints1.resize(static_cast<size_t>(unit.VertexCount) * 4u);
+            decoded.Weights1.resize(static_cast<size_t>(unit.VertexCount) * 4u);
+            for (uint32 v = 0u; v < unit.VertexCount; ++v)
+                for (size_t c = 0; c < 4; ++c)
+                {
+                    decoded.Joints1[static_cast<size_t>(v) * 4u + c] = packed1[v].Joints[c];
+                    decoded.Weights1[static_cast<size_t>(v) * 4u + c] = packed1[v].Weights[c];
+                }
+        }
         if (!ValidSkinning(decoded))
         {
             error = "Cluster fine page has invalid skin weights";
+            return false;
+        }
+    }
+    if (unit.EncodedMorphBytes != 0u)
+    {
+        Reader morphReader(morphStream);
+        if (!ReadMorphTargets(morphReader, decoded, static_cast<uint32>(coarse.MorphTargets.size())) ||
+            morphReader.Remaining() != 0u)
+        {
+            error = "Cluster fine page has invalid morph target data";
             return false;
         }
     }

@@ -65,18 +65,21 @@ bool ValidateInput(const Mesh& mesh, const MeshClusterLODConfig& config, String&
         return false;
     }
     const bool hasAnySkinStream = mesh.Skinned || !mesh.Joints0.empty() || !mesh.Weights0.empty();
+    const bool hasAnySkin1Stream = !mesh.Joints1.empty() || !mesh.Weights1.empty();
     const bool validSkin = !hasAnySkinStream || mesh.IsSkinned();
+    const bool validSkin1 = !hasAnySkin1Stream || mesh.HasSkinning1();
     if (mesh.PrimitiveTopology != MeshPrimitiveTopology::Triangles || mesh.Vertices.empty() ||
         mesh.Indices.empty() || mesh.Indices.size() % 3 != 0 || mesh.HasAuthoredLODs() ||
-        !validSkin || !mesh.Joints1.empty() || !mesh.Weights1.empty() || mesh.HasMorphTargets() ||
+        !validSkin || !validSkin1 ||
         (!config.KeepOptionalVertexStreams &&
          (!mesh.Color0.empty() || !mesh.TexCoords1.empty() || !mesh.ExtraTexCoords.empty())))
     {
-        error = "Cluster LOD requires static or 4-influence skinned triangles without authored LODs or optional vertex streams";
+        error = "Cluster LOD requires static, skinned (4 or 8 influences), or morphed triangles without authored LODs or optional vertex streams";
         return false;
     }
     if (mesh.IsSkinned())
     {
+        const bool checkSkin1 = mesh.HasSkinning1();
         for (size_t v = 0; v < mesh.Vertices.size(); ++v)
         {
             float weightSum = 0.0f;
@@ -89,11 +92,56 @@ bool ValidateInput(const Mesh& mesh, const MeshClusterLODConfig& config, String&
                     return false;
                 }
                 weightSum += w;
+                if (checkSkin1)
+                {
+                    const float w1 = mesh.Weights1[v * 4 + c];
+                    if (!std::isfinite(w1) || w1 < 0.0f)
+                    {
+                        error = "Cluster source has invalid secondary skin weights";
+                        return false;
+                    }
+                    weightSum += w1;
+                }
             }
             if (weightSum <= 0.0f)
             {
                 error = "Cluster source has a vertex with zero total skin weight";
                 return false;
+            }
+        }
+    }
+    if (mesh.HasMorphTargets())
+    {
+        if (mesh.MorphTargets.size() > 64u ||
+            (!mesh.MorphTargetDefaultWeights.empty() &&
+             (mesh.MorphTargetDefaultWeights.size() != mesh.MorphTargets.size() ||
+              !ValidComponents(mesh.MorphTargetDefaultWeights))))
+        {
+            error = "Cluster source has invalid morph target table";
+            return false;
+        }
+        for (const MorphTarget& target : mesh.MorphTargets)
+        {
+            const size_t deltaCount = target.VertexIndices.size();
+            if (deltaCount == 0u || target.Name.size() > 256u ||
+                target.PositionDeltas.size() != deltaCount * 3u ||
+                !ValidComponents(target.PositionDeltas) ||
+                (!target.NormalDeltas.empty() &&
+                 (target.NormalDeltas.size() != deltaCount * 3u || !ValidComponents(target.NormalDeltas))) ||
+                (!target.TangentDeltas.empty() &&
+                 (target.TangentDeltas.size() != deltaCount * 3u || !ValidComponents(target.TangentDeltas))))
+            {
+                error = "Cluster source has malformed morph target deltas";
+                return false;
+            }
+            for (size_t i = 0; i < deltaCount; ++i)
+            {
+                if (target.VertexIndices[i] >= mesh.Vertices.size() ||
+                    (i > 0 && target.VertexIndices[i] <= target.VertexIndices[i - 1]))
+                {
+                    error = "Cluster source has unsorted or out-of-range morph target vertex indices";
+                    return false;
+                }
             }
         }
     }
@@ -699,7 +747,7 @@ bool DagBuilder::CommitThinnedVertices(const ClusterLODInternal::ThinnedPieceRes
 // terminal and keeps its clusters.
 bool DagBuilder::Simplify(std::span<const uint32> merged, Vector<uint32>& output, float& error)
 {
-    if (m_Config.PreserveThinPieceArea && !m_Mesh.IsSkinned())
+    if (m_Config.PreserveThinPieceArea && !m_Mesh.IsSkinned() && !m_Mesh.HasMorphTargets())
     {
         if (m_ScratchPositionToLocal.size() < m_SourceLocks.size())
             m_ScratchPositionToLocal.resize(m_SourceLocks.size(), kMeshClusterLODUnusedVertex);
@@ -984,11 +1032,17 @@ Mesh CompactMeshClusterLODTriangles(const Mesh& source, std::span<const uint32> 
     }
     result.Vertices.reserve(sourceVertices.size());
     const bool copySkin = source.IsSkinned();
+    const bool copySkin1 = source.HasSkinning1();
     if (copySkin)
     {
         result.Skinned = true;
         result.Joints0.reserve(sourceVertices.size() * 4u);
         result.Weights0.reserve(sourceVertices.size() * 4u);
+        if (copySkin1)
+        {
+            result.Joints1.reserve(sourceVertices.size() * 4u);
+            result.Weights1.reserve(sourceVertices.size() * 4u);
+        }
     }
     Mathematics::AABB bounds = Mathematics::AABB::Empty();
     for (const uint32 index : sourceVertices)
@@ -1000,10 +1054,73 @@ Mesh CompactMeshClusterLODTriangles(const Mesh& source, std::span<const uint32> 
             {
                 result.Joints0.push_back(source.Joints0[index * 4u + c]);
                 result.Weights0.push_back(source.Weights0[index * 4u + c]);
+                if (copySkin1)
+                {
+                    result.Joints1.push_back(source.Joints1[index * 4u + c]);
+                    result.Weights1.push_back(source.Weights1[index * 4u + c]);
+                }
             }
         }
         const auto& position = source.Vertices[index].Position;
         bounds.Expand({position[0], position[1], position[2]});
+    }
+    if (source.HasMorphTargets())
+    {
+        result.MorphTargetDefaultWeights = source.MorphTargetDefaultWeights;
+        result.MorphTargets.reserve(source.MorphTargets.size());
+        for (const MorphTarget& target : source.MorphTargets)
+        {
+            MorphTarget outTarget;
+            outTarget.Name = target.Name;
+            const bool copyNormals = !target.NormalDeltas.empty();
+            const bool copyTangents = !target.TangentDeltas.empty();
+            for (size_t i = 0; i < target.VertexIndices.size(); ++i)
+            {
+                const uint32 srcVertex = target.VertexIndices[i];
+                const uint32 dstVertex = srcVertex < remap.size() ? remap[srcVertex] : kMeshClusterLODUnusedVertex;
+                if (dstVertex == kMeshClusterLODUnusedVertex)
+                    continue;
+                outTarget.VertexIndices.push_back(dstVertex);
+                for (size_t axis = 0; axis < 3; ++axis)
+                {
+                    outTarget.PositionDeltas.push_back(target.PositionDeltas[i * 3u + axis]);
+                    if (copyNormals)
+                        outTarget.NormalDeltas.push_back(target.NormalDeltas[i * 3u + axis]);
+                    if (copyTangents)
+                        outTarget.TangentDeltas.push_back(target.TangentDeltas[i * 3u + axis]);
+                }
+            }
+            if (!outTarget.VertexIndices.empty())
+            {
+                // Keep VertexIndices strictly ascending after remapping to local vertex order.
+                Vector<size_t> order(outTarget.VertexIndices.size());
+                for (size_t i = 0; i < order.size(); ++i)
+                    order[i] = i;
+                std::sort(order.begin(), order.end(), [&](size_t a, size_t b)
+                { return outTarget.VertexIndices[a] < outTarget.VertexIndices[b]; });
+                MorphTarget sortedTarget;
+                sortedTarget.Name = std::move(outTarget.Name);
+                sortedTarget.VertexIndices.reserve(order.size());
+                sortedTarget.PositionDeltas.reserve(order.size() * 3u);
+                if (copyNormals)
+                    sortedTarget.NormalDeltas.reserve(order.size() * 3u);
+                if (copyTangents)
+                    sortedTarget.TangentDeltas.reserve(order.size() * 3u);
+                for (const size_t idx : order)
+                {
+                    sortedTarget.VertexIndices.push_back(outTarget.VertexIndices[idx]);
+                    for (size_t axis = 0; axis < 3; ++axis)
+                    {
+                        sortedTarget.PositionDeltas.push_back(outTarget.PositionDeltas[idx * 3u + axis]);
+                        if (copyNormals)
+                            sortedTarget.NormalDeltas.push_back(outTarget.NormalDeltas[idx * 3u + axis]);
+                        if (copyTangents)
+                            sortedTarget.TangentDeltas.push_back(outTarget.TangentDeltas[idx * 3u + axis]);
+                    }
+                }
+                result.MorphTargets.push_back(std::move(sortedTarget));
+            }
+        }
     }
     for (const uint32 index : indices)
         result.Indices.push_back(remap[index]);

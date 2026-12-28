@@ -22,10 +22,13 @@ struct alignas(16) ClusterLODVisMaterialGPU
     Mathematics::Vector4 EmissiveAndRoughness{0.0f, 0.0f, 0.0f, 0.5f};
     Mathematics::Vector4 MetallicAoAndFlags{0.0f, 1.0f, 1.0f, 0.0f};
     Mathematics::Vector4 UvScaleOffset{1.0f, 1.0f, 0.0f, 0.0f};
+    Mathematics::Vector4 CoatAndTransmission{0.0f, 0.08f, 0.0f, 0.0f};      // x=coatWeight, y=coatRoughness, z=transmissionWeight, w=coatIor
+    Mathematics::Vector4 SheenColorAndRoughness{0.0f, 0.0f, 0.0f, 0.3f};   // rgb=sheenColor, w=sheenRoughness
+    Mathematics::Vector4 SubsurfaceColorAndThickness{0.0f, 0.0f, 0.0f, 0.0f}; // rgb=subsurfaceColor, w=thickness
     uint32_t TextureIndices[4]{kClusterLODInvalidTextureIndex, kClusterLODInvalidTextureIndex,
                                kClusterLODInvalidTextureIndex, 0u};
 };
-static_assert(sizeof(ClusterLODVisMaterialGPU) == 80u, "ClusterLODVisMaterialGPU must match std430");
+static_assert(sizeof(ClusterLODVisMaterialGPU) == 128u, "ClusterLODVisMaterialGPU must match std430");
 
 /// Uniform lighting + VirtualShadow toggle block for ClusterLOD visibility-buffer shading.
 struct alignas(16) ClusterLODVisShadeParamsGPU

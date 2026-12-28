@@ -10,6 +10,7 @@
 #include "Components/Rendering/ReflectionProbe.h"
 #include "Components/Hierarchy.h"
 #include "Components/Rendering/LocalBounds.h"
+#include "Components/Rendering/MorphTargetWeights.h"
 #include "Components/Rendering/HLODVolume.h"
 #include "Components/Rendering/MeshGPUData.h"
 #include "Components/Rendering/MeshRenderer.h"
@@ -27,6 +28,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RenderOrigin.h"
+#include "Engine/Rendering/SceneAccelerationStructureService.h"
 #include "Rendering/Passes/NextGenRenderOptions.h"
 #include "FileSystem/FileReadQueue.h"
 #include "JobSystem/WorkStealingThreadPool.h"
@@ -2072,6 +2074,235 @@ TEST_F(ClusterLODRuntimeTest, SkinnedClusterEntityPopulatesGpuSnapshotDispatches
     EXPECT_TRUE(foundSkinnedInst);
 
     m_Feature->SetGpuSoftwareRasterEnabled(false);
+}
+
+TEST_F(ClusterLODRuntimeTest, ShadowCastFlagTracksLocalBoundsCastShadows)
+{
+    Components::LocalBounds noShadow{};
+    noShadow.CastShadows = false;
+    ECS::Entity(&m_World, m_Entity).Set<Components::LocalBounds>(noShadow);
+    m_World.ProcessCommands();
+    m_Feature->SetGpuSoftwareRasterEnabled(true);
+    Prepare();
+    auto snap = m_Feature->GetCachedGpuSceneSnapshot(m_World.GetWorldId());
+    ASSERT_NE(snap, nullptr);
+    ASSERT_FALSE(snap->Instances.empty());
+    uint32 flags = static_cast<uint32>(std::max(snap->Instances[0].boundsScaleFlags[1], 0.0f) + 0.5f);
+    EXPECT_NE(flags & kClusterLODInstFlagNoShadowCast, 0u);
+
+    noShadow.CastShadows = true;
+    ECS::Entity(&m_World, m_Entity).Set<Components::LocalBounds>(noShadow);
+    m_World.ProcessCommands();
+    Prepare();
+    snap = m_Feature->GetCachedGpuSceneSnapshot(m_World.GetWorldId());
+    ASSERT_NE(snap, nullptr);
+    ASSERT_FALSE(snap->Instances.empty());
+    flags = static_cast<uint32>(std::max(snap->Instances[0].boundsScaleFlags[1], 0.0f) + 0.5f);
+    EXPECT_EQ(flags & kClusterLODInstFlagNoShadowCast, 0u);
+
+    m_Feature->SetGpuSoftwareRasterEnabled(false);
+}
+
+TEST_F(ClusterLODRuntimeTest, ClusterFineMeshBuildsAndRetiresAccelerationStructureEntry)
+{
+    std::unique_ptr<IDevice> metalDevice;
+    std::unique_ptr<RenderServices> metalServices;
+    IDevice* device = m_Device.get();
+    RenderServices* services = &m_Services;
+    if (!device || !device->GetCapabilities().supportsRayQuery)
+    {
+        DeviceDesc desc{};
+        desc.preferredAPI = GraphicsAPI::Metal;
+        metalDevice = DeviceFactory::CreateDevice(desc);
+        if (!metalDevice || !metalDevice->Initialize(desc) ||
+            metalDevice->GetAPI() != GraphicsAPI::Metal ||
+            !metalDevice->GetCapabilities().supportsRayQuery)
+        {
+            GTEST_SKIP() << "Neither Vulkan nor Metal device exposes ray-query BLAS support";
+        }
+        metalServices = std::make_unique<RenderServices>();
+        ASSERT_TRUE(metalServices->Initialize(metalDevice.get()));
+        device = metalDevice.get();
+        services = metalServices.get();
+    }
+
+    {
+        SceneAccelerationStructureService scene(device, &services->GetMeshGPURegistry(),
+                                                services->GetGPUScene());
+        const Rendering::TlasSlotHandle channel = scene.AcquireTlasChannel("Test.ClusterFineRT");
+        ASSERT_TRUE(channel.IsValid());
+
+        Mesh fine = Testing::MakeClusterLODGrid();
+        fine.MaterialIndex = 0;
+        const MeshGPUKey key{GUID::Generate(), 0u};
+        const MeshGPUHandle handle =
+            services->GetMeshGPURegistry().RegisterSubmesh(key, fine, false, MeshGPUStorageDomain::ClusterFine);
+        ASSERT_TRUE(handle.IsValid());
+        const auto* entry = services->GetMeshGPURegistry().Find(handle);
+        ASSERT_NE(entry, nullptr);
+        EXPECT_EQ(entry->StorageDomain, MeshGPUStorageDomain::ClusterFine);
+        const uint32_t gpuMeshIndex = entry->gpuMeshIndex;
+
+        scene.BeginFrame();
+        std::shared_ptr<SceneAccelerationStructureService::BuildConfirmToken> token;
+        const auto pending = scene.CollectPendingBuilds(token);
+        bool foundFine = false;
+        for (const auto& build : pending)
+        {
+            if (build.MeshIndex == gpuMeshIndex)
+                foundFine = true;
+        }
+        EXPECT_TRUE(foundFine) << "ClusterFine mesh must be swept for BLAS build";
+        if (token)
+            token->MarkExecuted();
+        scene.BeginFrame();
+        EXPECT_TRUE(scene.IsBlasReady(gpuMeshIndex));
+        EXPECT_NE(scene.GetBlasAddress(gpuMeshIndex), 0u);
+        const uint32_t countBefore = scene.GetBlasCount();
+        EXPECT_GE(countBefore, 1u);
+
+        ASSERT_TRUE(services->GetMeshGPURegistry().UnregisterSubmesh(key));
+        scene.BeginFrame();
+        EXPECT_FALSE(scene.IsBlasReady(gpuMeshIndex));
+        EXPECT_LT(scene.GetBlasCount(), countBefore);
+        scene.ReleaseTlasChannel(channel);
+    }
+
+    if (metalServices)
+        metalServices->Shutdown();
+}
+
+TEST_F(ClusterLODRuntimeTest, SkinnedAndMorphedEntitiesPreserveIncrementalStaticPoolPatchingAndPrebuildPages)
+{
+    Mesh morphed = Testing::MakeClusterLODGrid();
+    morphed.MaterialIndex = 0;
+    morphed.Skinned = true;
+    const size_t vCount = morphed.Vertices.size();
+    morphed.Joints0.assign(vCount * 4u, 0u);
+    morphed.Weights0.assign(vCount * 4u, 0.0f);
+    for (size_t v = 0; v < vCount; ++v)
+        morphed.Weights0[v * 4u + 0u] = 1.0f;
+    MorphTarget mt;
+    mt.Name = "Shift";
+    mt.VertexIndices = {0u, 1u};
+    mt.PositionDeltas = {0.2f, 0.0f, 0.0f, 0.3f, 0.0f, 0.0f};
+    morphed.MorphTargets.push_back(std::move(mt));
+    morphed.MorphTargetDefaultWeights = {0.5f};
+
+    ModelAsset source(GUID::Generate(), m_Temporary.Path() / "skinned_morph_src.obj");
+    source.SetMeshesForTest({std::move(morphed)});
+    const auto path = m_Temporary.Path() / "skinned_morph.gecluster";
+    MeshClusterLODConfig cfg;
+    cfg.MeshletsPerGroup = MeshletsPerGroup();
+    String error;
+    ASSERT_TRUE(CookMeshClusterLODAsset(source, path, cfg, error)) << error;
+
+    auto model = std::make_shared<ModelAsset>(GUID::Generate(), path);
+    ASSERT_TRUE(model->Load());
+    m_Assets.RegisterLoadedAsset(model->GetGUID(), model);
+    const auto handles = m_Services.GetMeshGPURegistry().RegisterModelMeshes(model->GetGUID(), *model);
+    ASSERT_EQ(handles.size(), 1u);
+
+    Components::MeshRenderer mr;
+    mr.meshId = 0;
+    mr.modelAssetGuid.Set(model->GetGUID());
+    mr.materialAssetGuid.Set(m_MaterialGuid);
+    mr.meshGpuHandleId = handles[0].id;
+    Components::SkinnedMeshRenderer smr;
+    smr.meshId = 0;
+    Components::MorphTargetWeights mw{};
+    mw.weightCount = 1u;
+    mw.weights[0] = 0.75f;
+    Components::WorldTransform wt{};
+    wt.Position.X = 5.0;
+    wt.Version = 1;
+    m_World.Create().Set<Components::MeshRenderer>(mr)
+        .Set<Components::SkinnedMeshRenderer>(smr)
+        .Set<Components::MorphTargetWeights>(mw)
+        .Set<Components::WorldTransform>(wt).GetHandle();
+    m_World.ProcessCommands();
+
+    Pipeline::RenderPipelineNodeRegistry registry;
+    Pipeline::Nodes::RegisterEngineNodeTypes(registry);
+    Pipeline::RenderPipelineBlueprint bp;
+    bp.pipelineName = "ClusterLODDeformedPatchTest";
+    Pipeline::RenderPipelineBlueprint::Pass p;
+    p.id = "ClusterLODSoftwareRaster";
+    p.type = "ClusterLODSoftwareRaster";
+    p.enabled = true;
+    p.perView = true;
+    p.passJson = R"({"id":"ClusterLODSoftwareRaster","type":"ClusterLODSoftwareRaster"})";
+    bp.passes.push_back(p);
+
+    Pipeline::RenderPipelineInstance instance(m_Services, registry);
+    instance.SetBlueprint(bp);
+
+    TextureDesc td{};
+    td.width = 64u; td.height = 64u; td.depth = 1u; td.mipLevels = 1u; td.arrayLayers = 1u; td.sampleCount = 1u;
+    td.format = static_cast<uint32>(TextureFormat::R16G16B16A16_FLOAT);
+    td.usage = static_cast<uint32>(TextureUsage::RenderTarget | TextureUsage::ShaderResource | TextureUsage::TransferSrc);
+    TextureDesc dd = td;
+    dd.format = static_cast<uint32>(TextureFormat::D32_FLOAT);
+    dd.usage = static_cast<uint32>(TextureUsage::DepthStencil | TextureUsage::ShaderResource);
+
+    RenderGraph::RGResourcePool persistent(m_Device.get());
+    RenderGraph::RGTransientPool transient(m_Device.get());
+    RenderGraph::RGUploadRing ring(m_Device.get(), 2u, 4u * 1024u * 1024u);
+
+    const auto prevClodMode = Rendering::Passes::GetClusterLodMode();
+    Rendering::Passes::SetClusterLodMode(Rendering::Passes::ClusterLodMode::Off);
+    m_Feature->SetGpuSoftwareRasterEnabled(true);
+    EXPECT_TRUE(m_Feature->IsGpuClusterLodSupported());
+
+    const uint64 baseUploads = m_Feature->GetGpuGeometryUploadCount();
+    const uint64 basePatches = m_Feature->GetGpuPagePatchCount();
+    const uint64 basePrebuilt = m_Feature->GetDirectStreamedPageCount();
+    uint64 frameIndex = 1ull;
+    auto runFrame = [&](bool prepare)
+    {
+        if (prepare)
+            Prepare();
+        RenderGraph::RGFrame frame(m_Device.get(), &persistent, &transient, &ring);
+        frame.BeginFrame(frameIndex++);
+        const Pipeline::ViewTargetsRG vt{
+            m_View,
+            frame.ImportPersistentTexture("Test.DeformColor", td),
+            frame.ImportPersistentTexture("Test.DeformDepth", dd),
+            {},
+        };
+        const std::vector<Rendering::ViewDesc> views(
+            m_Services.Views().GetViews().begin(),
+            m_Services.Views().GetViews().end());
+        instance.Declare(frame, std::span(&vt, 1), views, 0.016f);
+        frame.Execute();
+        m_Feature->OnFrameSubmittedRG(frame, frame.SubmissionToken());
+        m_Device->WaitForIdle();
+    };
+
+    runFrame(true);
+    ASSERT_EQ(m_Feature->GetGpuGeometryUploadCount(), baseUploads + 1u);
+    const auto snap1 = m_Feature->GetCachedGpuSceneSnapshot(m_World.GetWorldId());
+    ASSERT_NE(snap1, nullptr);
+    EXPECT_GT(snap1->DeformedVertexCount, 0u);
+    EXPECT_FALSE(snap1->MorphDeltas.empty());
+    ASSERT_FALSE(snap1->MorphWeights.empty());
+    EXPECT_NEAR(snap1->MorphWeights[0], 0.75f, 1.0e-5f);
+
+    const bool streamed = GameEngine::Tests::WaitUntil([this]
+    {
+        Prepare();
+        return CurrentHandle() != m_Coarse;
+    }, std::chrono::seconds(20));
+    ASSERT_TRUE(streamed);
+    EXPECT_GT(m_Feature->GetDirectStreamedPageCount(), basePrebuilt);
+
+    runFrame(false);
+    EXPECT_EQ(m_Feature->GetGpuGeometryUploadCount(), baseUploads + 1u);
+    EXPECT_GE(m_Feature->GetGpuPagePatchCount(), basePatches + 1u);
+
+    m_Device->WaitForIdle();
+    m_Feature->SetGpuSoftwareRasterEnabled(false);
+    Rendering::Passes::SetClusterLodMode(prevClodMode);
 }
 
 } // namespace

@@ -60,6 +60,19 @@ struct ClusterLODVisShadeInputs
     Rendering::RenderGraph::RGTexture IblPrefilter{};
     Rendering::RenderGraph::RGTexture IblBrdfLut{};
     Rendering::RenderGraph::RGTexture DdgiIrradiance{};
+    Rendering::RenderGraph::RGBuffer SpotShadowDataBuffer{};
+    Rendering::BufferHandle SpotShadowDataRaw{};
+    uint64_t SpotShadowDataOffset = 0u;
+    uint64_t SpotShadowDataBytes = 0u;
+    Rendering::RenderGraph::RGTexture SpotShadowMap{};
+    Rendering::RenderGraph::RGBuffer PointShadowDataBuffer{};
+    Rendering::BufferHandle PointShadowDataRaw{};
+    uint64_t PointShadowDataOffset = 0u;
+    uint64_t PointShadowDataBytes = 0u;
+    Rendering::RenderGraph::RGTexture PointShadowMap{};
+    Rendering::RenderGraph::RGTexture WrcIrradiance{};
+    Rendering::RenderGraph::RGTexture RestirDirect{};
+    Rendering::RenderGraph::RGTexture RestirSpecular{};
     Rendering::DescriptorSetHandle BindlessSet{};
     uint32_t Width = 0u;
     uint32_t Height = 0u;
@@ -69,6 +82,10 @@ struct ClusterLODVisShadeInputs
     bool HasIblIrradiance = false;
     bool HasIblSpecular = false;
     bool HasDdgiIrradiance = false;
+    bool HasLocalShadows = false;
+    bool HasWrcGi = false;
+    bool HasRestirDirect = false;
+    bool HasRestirSpecular = false;
     ClusterLODVisShadeParamsGPU Params{};
 };
 #ifdef _MSC_VER

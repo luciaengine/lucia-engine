@@ -31,6 +31,9 @@ class ClusterLODVisPipelineNode final : public IRenderPipelineNode
     std::string m_CullStateBufferKey = "ClusterLODCullState";
     std::string m_IndirectArgsBufferKey = "ClusterLODIndirectArgs";
     std::string m_VirtualShadowMaskKey = "View.VirtualShadowMask";
+    std::string m_WrcIrradianceKey = "HDRWorldRadiance";
+    std::string m_RestirDirectKey = "HDRRestirDirect";
+    std::string m_RestirSpecularKey = "HDRSpecularGI";
     std::string m_HzbKey = "View.HZB";
     std::string m_SceneColorKey = "SceneColor";
     std::string m_SceneDepthKey = "View.DepthResolved";

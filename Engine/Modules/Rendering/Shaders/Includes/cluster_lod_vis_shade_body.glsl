@@ -23,7 +23,24 @@ struct ClusterLODVisMaterialGPU
     vec4 emissiveAndRoughness;
     vec4 metallicAoAndFlags;
     vec4 uvScaleOffset;
-    uvec4 textureIndices; // x = albedoTexIdx, y = normalTexIdx, z = metallicRoughnessTexIdx, w = samplerPresetIdx
+    vec4 coatAndTransmission;       // x=coatWeight, y=coatRoughness, z=transmissionWeight, w=coatIor
+    vec4 sheenColorAndRoughness;    // rgb=sheenColor, w=sheenRoughness
+    vec4 subsurfaceColorAndThickness; // rgb=subsurfaceColor, w=thickness
+    uvec4 textureIndices; // x = albedoTexIdx, y = normalTexIdx, z = metallicRoughnessTexIdx, w = samplerPresetIdx | (flags << 8)
+};
+
+struct GE_ClodSpotShadowData
+{
+    mat4 spotShadowVP;
+    vec4 spotShadowParams;  // x=enabled, y=cluster-light index, z=depthBias, w=normalBias
+    vec4 spotShadowParams2; // x=resolution, y=near, z=far, w=unused
+};
+
+struct GE_ClodPointShadowSlot
+{
+    mat4 pointShadowVP[6];
+    vec4 pointShadowParams;  // x=enabled, y=baseLayer, z=depthBias, w=normalBias
+    vec4 pointShadowParams2; // x=tileResolution, y=near, z=far, w=tileScale
 };
 
 layout(set = 0, binding = 0, std140) uniform CullViewBlock
@@ -125,6 +142,117 @@ layout(std430, set = 0, binding = 22) readonly buffer CompressedWordsBlock
 {
     uint compWords[];
 };
+
+layout(set = 0, binding = 25, std140) uniform SpotShadowDataBlock
+{
+    GE_ClodSpotShadowData uSpotShadow;
+};
+
+layout(set = 0, binding = 26) uniform sampler2D uSpotShadowMap;
+
+layout(std430, set = 0, binding = 27) readonly buffer PointShadowDataBlock
+{
+    GE_ClodPointShadowSlot uPointShadowSlots[];
+};
+
+layout(set = 0, binding = 28) uniform sampler2DArray uPointShadowMap;
+layout(set = 0, binding = 29) uniform sampler2D uWrcIrradiance;
+layout(set = 0, binding = 30) uniform sampler2D uRestirDirect;
+layout(set = 0, binding = 31) uniform sampler2D uRestirSpecular;
+
+float GE_VisSampleSpotShadow(uint lightIndex, vec3 worldPos, vec3 worldN)
+{
+    if (uSpotShadow.spotShadowParams.x < 0.5 || uint(max(uSpotShadow.spotShadowParams.y, 0.0) + 0.5) != lightIndex)
+        return 1.0;
+    const vec3 biasedPos = worldPos + worldN * uSpotShadow.spotShadowParams.w;
+    const vec4 clip = uSpotShadow.spotShadowVP * vec4(biasedPos, 1.0);
+    if (clip.w <= 1e-4)
+        return 1.0;
+    const vec3 ndc = clip.xyz / clip.w;
+    const vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0)
+        return 1.0;
+    const float mapDepth = textureLod(uSpotShadowMap, uv, 0.0).r;
+    return (ndc.z + uSpotShadow.spotShadowParams.z >= mapDepth) ? 1.0 : 0.0;
+}
+
+float GE_VisSamplePointShadow(int slot, vec3 lightPos, vec3 worldPos, vec3 worldN)
+{
+    if (slot < 0 || slot >= int(uPointShadowSlots.length()))
+        return 1.0;
+    const GE_ClodPointShadowSlot ps = uPointShadowSlots[slot];
+    if (ps.pointShadowParams.x < 0.5)
+        return 1.0;
+    const vec3 toFrag = worldPos - lightPos;
+    const vec3 a = abs(toFrag);
+    uint face = 0u;
+    if (a.x >= a.y && a.x >= a.z)
+        face = (toFrag.x >= 0.0) ? 0u : 1u;
+    else if (a.y >= a.x && a.y >= a.z)
+        face = (toFrag.y >= 0.0) ? 2u : 3u;
+    else
+        face = (toFrag.z >= 0.0) ? 4u : 5u;
+    const vec3 biasedPos = worldPos + worldN * ps.pointShadowParams.w;
+    const vec4 clip = ps.pointShadowVP[face] * vec4(biasedPos, 1.0);
+    if (clip.w <= 1e-4)
+        return 1.0;
+    const vec3 ndc = clip.xyz / clip.w;
+    const vec2 uv = vec2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0)
+        return 1.0;
+    const float layer = ps.pointShadowParams.y + float(face);
+    const float mapDepth = textureLod(uPointShadowMap, vec3(uv, layer), 0.0).r;
+    return (ndc.z + ps.pointShadowParams.z >= mapDepth) ? 1.0 : 0.0;
+}
+
+vec3 GE_VisEvalExtendedLayers(ClusterLODVisMaterialGPU mat, vec3 albedo, vec3 worldN, vec3 V, vec3 L, float NdotL)
+{
+    vec3 extra = vec3(0.0);
+    const float NdotV = max(dot(worldN, V), 1e-4);
+    const vec3 H = normalize(V + L);
+    const float NdotH = max(dot(worldN, H), 0.0);
+    const float VdotH = max(dot(V, H), 0.0);
+
+    // Clearcoat GGX lobe + coat darkening approximation.
+    const float coatWeight = clamp(mat.coatAndTransmission.x, 0.0, 1.0);
+    if (coatWeight > 1e-4 && NdotL > 0.0)
+    {
+        const float coatR = clamp(mat.coatAndTransmission.y, 0.04, 1.0);
+        const float coatA2 = coatR * coatR * coatR * coatR;
+        const float denom = NdotH * NdotH * (coatA2 - 1.0) + 1.0;
+        const float D = coatA2 / max(3.14159265 * denom * denom, 1e-5);
+        const float coatIor = max(mat.coatAndTransmission.w, 1.0);
+        const float f0Coat = pow((coatIor - 1.0) / (coatIor + 1.0), 2.0);
+        const float Fc = f0Coat + (1.0 - f0Coat) * pow(clamp(1.0 - VdotH, 0.0, 1.0), 5.0);
+        const float lambdaV = NdotL * sqrt(NdotV * NdotV * (1.0 - coatA2) + coatA2);
+        const float lambdaL = NdotV * sqrt(NdotL * NdotL * (1.0 - coatA2) + coatA2);
+        const float Vis = 0.5 / max(lambdaV + lambdaL, 1e-4);
+        extra += vec3(coatWeight * Fc * D * Vis * NdotL);
+    }
+
+    // Charlie sheen grazing retro-reflection lobe.
+    const vec3 sheenColor = max(mat.sheenColorAndRoughness.rgb, vec3(0.0));
+    if (dot(sheenColor, sheenColor) > 1e-6 && NdotL > 0.0)
+    {
+        const float sheenR = clamp(mat.sheenColorAndRoughness.w, 0.04, 1.0);
+        const float invR = 1.0 / sheenR;
+        const float sin2h = max(1.0 - NdotH * NdotH, 1e-4);
+        const float D = (2.0 + invR) * pow(sin2h, 0.5 * invR) / (2.0 * 3.14159265);
+        const float Vis = 1.0 / max(4.0 * (NdotL + NdotV - NdotL * NdotV), 1e-4);
+        extra += sheenColor * (D * Vis * NdotL);
+    }
+
+    // Subsurface wrap + back-lit transmission approximation.
+    const vec3 sssColor = max(mat.subsurfaceColorAndThickness.rgb, vec3(0.0));
+    const float thickness = max(mat.subsurfaceColorAndThickness.w, 0.0);
+    if (thickness > 1e-4 && dot(sssColor, sssColor) > 1e-6)
+    {
+        const float back = pow(clamp(dot(V, -L), 0.0, 1.0), 3.0);
+        const float wrap = clamp((dot(worldN, L) + 0.5) / 1.5, 0.0, 1.0);
+        extra += sssColor * albedo * ((back * 0.65 + wrap * 0.25) * thickness * 0.318309886);
+    }
+    return extra;
+}
 
 float GE_VisSmoothRangeAttenuation(float dist, float range)
 {
@@ -337,10 +465,18 @@ void main()
     const float alpha2 = alphaR * alphaR;
     const vec3 F0 = mix(vec3(0.04), albedo, metallic);
 
-    vec3 direct = GE_VisEvalGGX(albedo, metallic, alpha2, F0, worldN, V, L) *
-                  uShadeParams.sunColorAndHasVsm.rgb * (uShadeParams.sunDirAndIntensity.w * sunVisibility);
+    const float coatDarken = 1.0 - 0.18 * clamp(mat.coatAndTransmission.x, 0.0, 1.0);
+    const vec3 sunRadiance = uShadeParams.sunColorAndHasVsm.rgb * (uShadeParams.sunDirAndIntensity.w * sunVisibility);
+    const float sunNdotL = max(dot(worldN, L), 0.0);
+    vec3 direct = (GE_VisEvalGGX(albedo * coatDarken, metallic, alpha2, F0, worldN, V, L) +
+                   GE_VisEvalExtendedLayers(mat, albedo, worldN, V, L, sunNdotL)) * sunRadiance;
 
-    if ((shadeFlags & GE_CLOD_SHADE_FLAG_CLUSTERED_LIGHTS) != 0u && ge_lightHeader.x > 0u)
+    const vec2 screenUv = (vec2(pixel) + 0.5) / max(viewport, vec2(1.0));
+    if ((shadeFlags & GE_CLOD_SHADE_FLAG_RESTIR_DIRECT) != 0u)
+    {
+        direct = max(textureLod(uRestirDirect, screenUv, 0.0).rgb, vec3(0.0));
+    }
+    else if ((shadeFlags & GE_CLOD_SHADE_FLAG_CLUSTERED_LIGHTS) != 0u && ge_lightHeader.x > 0u)
     {
         const uint tileX = max(ge_clusterParams0.x, 1u);
         const uint tileY = max(ge_clusterParams0.y, 1u);
@@ -379,17 +515,30 @@ void main()
                 const float cosAngle = dot(lightToFragN, lp.dirIntensity.xyz);
                 atten *= clamp((cosAngle - lp.spotParams.x) / max(lp.areaParams.w - lp.spotParams.x, 1e-4), 0.0, 1.0);
             }
+            if ((shadeFlags & GE_CLOD_SHADE_FLAG_LOCAL_SHADOWS) != 0u && lp.meta.y != 0u)
+            {
+                if (lightType == 2u)
+                    atten *= GE_VisSampleSpotShadow(lightIdx, worldPos, worldN);
+                else if (lightType == 1u)
+                    atten *= GE_VisSamplePointShadow(lp.shadowSlots.x, lp.posRange.xyz, worldPos, worldN);
+            }
             if (atten <= 0.0)
                 continue;
+            const vec3 lightL = -lightToFragN;
+            const float localNdotL = max(dot(worldN, lightL), 0.0);
             const vec3 lightColor = lp.colorAreaWidth.rgb * lp.dirIntensity.w;
-            direct += GE_VisEvalGGX(albedo, metallic, alpha2, F0, worldN, V, -lightToFragN) * lightColor * atten;
+            direct += (GE_VisEvalGGX(albedo * coatDarken, metallic, alpha2, F0, worldN, V, lightL) +
+                       GE_VisEvalExtendedLayers(mat, albedo, worldN, V, lightL, localNdotL)) * lightColor * atten;
         }
     }
 
     vec3 indirectIrradiance;
-    if ((shadeFlags & GE_CLOD_SHADE_FLAG_DDGI) != 0u)
+    if ((shadeFlags & GE_CLOD_SHADE_FLAG_WRC_GI) != 0u)
     {
-        const vec2 screenUv = (vec2(pixel) + 0.5) / max(viewport, vec2(1.0));
+        indirectIrradiance = max(textureLod(uWrcIrradiance, screenUv, 0.0).rgb, vec3(0.0));
+    }
+    else if ((shadeFlags & GE_CLOD_SHADE_FLAG_DDGI) != 0u)
+    {
         indirectIrradiance = max(textureLod(uDdgiIrradiance, screenUv, 0.0).rgb, vec3(0.0));
     }
     else if ((shadeFlags & GE_CLOD_SHADE_FLAG_IBL) != 0u)
@@ -405,7 +554,11 @@ void main()
     const float NdotV = max(dot(worldN, V), 0.001);
     vec3 kDIndirect = vec3(1.0 - metallic);
     vec3 indirectSpec = vec3(0.0);
-    if ((shadeFlags & GE_CLOD_SHADE_FLAG_IBL_SPECULAR) != 0u)
+    if ((shadeFlags & GE_CLOD_SHADE_FLAG_RESTIR_SPECULAR) != 0u)
+    {
+        indirectSpec = max(textureLod(uRestirSpecular, screenUv, 0.0).rgb, vec3(0.0)) * ao;
+    }
+    else if ((shadeFlags & GE_CLOD_SHADE_FLAG_IBL_SPECULAR) != 0u)
     {
         const vec3 R = reflect(-V, worldN);
         const float maxMip = max(float(textureQueryLevels(uIblPrefilter) - 1), 0.0);
@@ -415,7 +568,9 @@ void main()
         kDIndirect = (vec3(1.0) - fIbl) * (1.0 - metallic);
         indirectSpec = prefiltered * (fIbl * brdf.x + brdf.y) * ao;
     }
-    const vec3 ambient = albedo * ao * kDIndirect * indirectIrradiance + indirectSpec;
+    const float transmissionWeight = clamp(mat.coatAndTransmission.z, 0.0, 1.0);
+    const vec3 ambient = albedo * (1.0 - transmissionWeight) * coatDarken * ao * kDIndirect * indirectIrradiance +
+        indirectSpec;
     const vec3 shaded = direct + ambient + mat.emissiveAndRoughness.rgb;
 
     imageStore(oShadedColor, pixel, vec4(shaded, alpha));
