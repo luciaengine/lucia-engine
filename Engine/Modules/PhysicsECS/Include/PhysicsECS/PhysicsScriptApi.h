@@ -247,4 +247,11 @@ void AddRagdollImpulse(ECS::World& world, ECS::EntityHandle entity, Mathematics:
 // @ge-script @ge-context
 void SetClothWind(ECS::World& world, ECS::EntityHandle entity, Mathematics::Vector3 windVelocity);
 
+/// Applies a radial damage and fracture impulse to an entity's DestructibleGeometryCollection.
+/// Returns true when the entity holds an initialized destructible collection and the impulse was applied.
+// @ge-script @ge-context
+bool ApplyDestructibleImpulse(ECS::World& world, ECS::EntityHandle entity,
+                              Mathematics::Vector3 worldPoint, Mathematics::Vector3 impulse,
+                              float radius = 1.5f);
+
 } // namespace GameEngine::PhysicsECS::Script

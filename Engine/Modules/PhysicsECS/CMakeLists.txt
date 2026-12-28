@@ -58,3 +58,19 @@ target_link_libraries(PhysicsECS
         JobSystem
 )
 
+if(BUILD_TESTING)
+    find_package(GTest REQUIRED)
+    add_executable(PhysicsAdvancedMeshSyncTests
+        Tests/PhysicsAdvancedMeshSyncTests.cpp
+    )
+    target_link_libraries(PhysicsAdvancedMeshSyncTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(PhysicsAdvancedMeshSyncTests)
+    ge_stage_runtime_dependencies(PhysicsAdvancedMeshSyncTests)
+    add_test(NAME PhysicsAdvancedMeshSyncTests COMMAND $<TARGET_FILE:PhysicsAdvancedMeshSyncTests>)
+    set_tests_properties(PhysicsAdvancedMeshSyncTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+endif()
+

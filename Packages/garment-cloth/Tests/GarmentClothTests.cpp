@@ -1,11 +1,16 @@
 #include "GarmentCloth.h"
 #include "GarmentClothComponent.h"
 #include "GarmentClothSceneSchema.h"
+#include "GarmentClothSystem.h"
 
+#include "Assets/ModelAsset.h"
+#include "Components/Transform.h"
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/Component/ComponentRegistry.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
+#include "Engine/Rendering/ExternalProceduralProviders.h"
+#include "Engine/Rendering/ProceduralMeshInstanceService.h"
 #include "Scene/SceneIOContext.h"
 #include "Scene/SceneSchemaRegistry.h"
 
@@ -358,4 +363,90 @@ TEST(GarmentClothComponentTests, ComponentRegistrationFactoryAndSceneSchemaRound
     EXPECT_FALSE(roundTripped->IncludeDartSeams);
     EXPECT_FALSE(roundTripped->EnableHandProbe);
     EXPECT_FLOAT_EQ(roundTripped->HandProbeStrength, 0.45f);
+}
+
+TEST(GarmentClothSystemTests, HeadlessExtractionPublishesDeformingMeshWithValidNormals)
+{
+    namespace ECS = GameEngine::ECS;
+    namespace Components = GameEngine::Components;
+    namespace Mathematics = GameEngine::Mathematics;
+    namespace Renderer = GameEngine::Engine::Renderer;
+
+    ECS::World world(nullptr);
+    const std::uint64_t worldId = world.GetWorldId();
+    GarmentClothSystem::ClearWorld(worldId);
+
+    const ECS::EntityHandle entity = world.CreateEntity();
+    Components::WorldTransform wt{};
+    wt.Position = Mathematics::WorldPosition{0.0, 0.0, 0.0};
+    wt.Basis = Mathematics::Matrix3x3::Identity();
+    wt.Version = 1u;
+    world.AddComponentImmediate(entity, wt);
+
+    Components::GarmentCloth comp{};
+    comp.Enabled = true;
+    comp.Preset = Components::GarmentClothPreset::PanelSkirt;
+    comp.HandleCount = 16u;
+    comp.VbdIterations = 6u;
+    world.AddComponentImmediate(entity, comp);
+
+    GarmentClothSystem system(nullptr);
+    system.Update(world, 0.0f);
+
+    Renderer::ExternalProceduralMeshInfo initialInfo{};
+    ASSERT_TRUE(Renderer::ProceduralMeshInstanceService::Get().ResolveExternalMesh(
+        kProceduralProviderId, world, entity, initialInfo));
+    ASSERT_NE(initialInfo.CpuMesh, nullptr);
+    ASSERT_GT(initialInfo.CpuMesh->Vertices.size(), 10u);
+    ASSERT_EQ(initialInfo.CpuMesh->Indices.size() % 3u, 0u);
+    EXPECT_GT(initialInfo.GeometryRevision, 0u);
+    EXPECT_GT(initialInfo.LocalBoundingRadiusMeters, 0.05f);
+
+    for (const GameEngine::Vertex& v : initialInfo.CpuMesh->Vertices)
+    {
+        const float nLen = std::sqrt(v.Normal[0] * v.Normal[0] + v.Normal[1] * v.Normal[1] + v.Normal[2] * v.Normal[2]);
+        EXPECT_TRUE(std::isfinite(nLen));
+        EXPECT_NEAR(nLen, 1.0f, 1.0e-2f);
+    }
+
+    const auto initialPositions = initialInfo.CpuMesh->Vertices;
+    const std::uint64_t rev0 = initialInfo.GeometryRevision;
+
+    for (int step = 0; step < 12; ++step)
+        system.Update(world, 1.0f / 60.0f);
+
+    Renderer::ExternalProceduralMeshInfo steppedInfo{};
+    ASSERT_TRUE(Renderer::ProceduralMeshInstanceService::Get().ResolveExternalMesh(
+        kProceduralProviderId, world, entity, steppedInfo));
+    ASSERT_NE(steppedInfo.CpuMesh, nullptr);
+    EXPECT_GT(steppedInfo.GeometryRevision, rev0);
+    ASSERT_EQ(steppedInfo.CpuMesh->Vertices.size(), initialPositions.size());
+
+    float maxDisp = 0.0f;
+    for (std::size_t i = 0; i < initialPositions.size(); ++i)
+    {
+        const float dx = steppedInfo.CpuMesh->Vertices[i].Position[0] - initialPositions[i].Position[0];
+        const float dy = steppedInfo.CpuMesh->Vertices[i].Position[1] - initialPositions[i].Position[1];
+        const float dz = steppedInfo.CpuMesh->Vertices[i].Position[2] - initialPositions[i].Position[2];
+        maxDisp = std::max(maxDisp, std::sqrt(dx * dx + dy * dy + dz * dz));
+    }
+    EXPECT_GT(maxDisp, 1.0e-4f);
+
+    // Changing preset rebuilds mesh cleanly.
+    Components::GarmentCloth cape = comp;
+    cape.Preset = Components::GarmentClothPreset::TunicCape;
+    world.AddComponentImmediate(entity, cape);
+    system.Update(world, 1.0f / 60.0f);
+
+    Renderer::ExternalProceduralMeshInfo rebuiltInfo{};
+    ASSERT_TRUE(Renderer::ProceduralMeshInstanceService::Get().ResolveExternalMesh(
+        kProceduralProviderId, world, entity, rebuiltInfo));
+    EXPECT_GT(rebuiltInfo.GeometryRevision, steppedInfo.GeometryRevision);
+
+    // Clean up entity via Remove/Release.
+    world.DestroyEntityImmediate(entity);
+    system.Update(world, 1.0f / 60.0f);
+    Renderer::ExternalProceduralMeshInfo goneInfo{};
+    EXPECT_FALSE(Renderer::ProceduralMeshInstanceService::Get().ResolveExternalMesh(
+        kProceduralProviderId, world, entity, goneInfo));
 }
