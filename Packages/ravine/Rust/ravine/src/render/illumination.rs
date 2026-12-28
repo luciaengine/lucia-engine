@@ -38,6 +38,7 @@ impl LightBake {
             format: HDR,
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::STORAGE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         };
         let raw = d
             .create_texture_with_data(

@@ -11,4 +11,4 @@ crate-type = ["staticlib"]
 
 [dependencies]
 ravine = { path = "../ravine" }
-bytemuck = { version = "1.25", features = ["derive"] }
+bytemuck = { version = "1.25.2", features = ["derive"] }

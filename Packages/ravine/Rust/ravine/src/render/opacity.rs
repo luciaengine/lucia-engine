@@ -72,6 +72,7 @@ impl Opacity {
             sample_count: 1,
             usage: TextureUsages::STORAGE_BINDING | TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let output = d
             .create_texture(&TextureDescriptor {
@@ -83,6 +84,7 @@ impl Opacity {
                 sample_count: 1,
                 usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
             .create_view(&Default::default());
         let module = shader(

@@ -46,6 +46,7 @@ impl Aeration {
             format: Format::R8Unorm,
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         };
         let mask = d
             .create_texture_with_data(q, &desc, util::TextureDataOrder::LayerMajor, cavity)

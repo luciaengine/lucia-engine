@@ -85,4 +85,4 @@ renderer.setAnimationLoop(() => {
     renderer.setRenderTarget(null);
     renderer.render(scene, front);
 });
-globalThis.demo = { renderer, scene, front, top, target };
+/** @type {any} */ (globalThis).demo = { renderer, scene, front, top, target };

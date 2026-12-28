@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
-import { zodToJsonSchema } from "zod-to-json-schema";
 import { callServedTool, servedTools, type ToolContent } from "./assistant.js";
 import { ipc } from "./ipc-singleton.js";
 
@@ -69,7 +68,7 @@ async function main(): Promise<number> {
     await print(tools.map(tool => ({
       name: tool.name,
       description: tool.description,
-      inputSchema: zodToJsonSchema(z.object(tool.schema), { target: "openApi3" }),
+      inputSchema: z.toJSONSchema(z.object(tool.schema), { target: "openapi-3.0" }),
     })));
     return 0;
   }

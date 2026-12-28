@@ -60,6 +60,7 @@ impl Wind {
             format: Format::Rgba8Unorm,
             usage: TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         };
         let site = d
             .create_texture_with_data(

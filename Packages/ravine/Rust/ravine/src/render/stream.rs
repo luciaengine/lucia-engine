@@ -28,6 +28,7 @@ impl Stream {
             format: TextureFormat::Rg32Float,
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         };
         let terrain = device
             .create_texture_with_data(q, &desc, util::TextureDataOrder::LayerMajor, field)

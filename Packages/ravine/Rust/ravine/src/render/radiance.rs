@@ -44,20 +44,21 @@ impl Renderer {
             format: HDR,
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let color = cube.create_view(&Default::default());
         let depth = target(&self.d, WIDTH, size.height, DEPTH);
         let layout = self.program.mirror_ground.get_bind_group_layout(0);
         let w = FACE as f32;
         let half_angle = (w / (w - 2.)).atan();
-        let proj = Mat4::perspective_rh(2. * half_angle, 1., 0.015, 60.);
+        let proj = glam::camera::rh::proj::directx::perspective(2. * half_angle, 1., 0.015, 60.);
         let mut pass = begin(enc, Some(&color), Some(&depth));
         pass.set_bind_group(1, &self.samples, &[]);
         for (row, eye) in REACH.into_iter().enumerate() {
             let axes = [V::X, -V::X, V::Y, -V::Y, V::Z, -V::Z];
             for (col, dir) in axes.into_iter().enumerate() {
                 let up = if dir.y == 0. { V::Y } else { V::Z };
-                let vp = proj * Mat4::look_to_rh(eye, dir, up);
+                let vp = proj * glam::camera::rh::view::look_to_mat4(eye, dir, up);
                 let mut view = base;
                 view.vp = vp.to_cols_array();
                 view.inv = vp.inverse().to_cols_array();

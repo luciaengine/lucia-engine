@@ -120,6 +120,7 @@ impl SplashRims {
             format: HDR,
             usage: TextureUsages::STORAGE_BINDING | TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let pipeline = device.create_compute_pipeline(&ComputePipelineDescriptor {
             label: Some("Free surface tension"),
@@ -200,6 +201,7 @@ impl RippleField {
             format: Format::R8Unorm,
             usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         };
         let mask = shore.map(|shore| {
             device

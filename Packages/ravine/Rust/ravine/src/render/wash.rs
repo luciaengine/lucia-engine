@@ -46,6 +46,7 @@ impl Wash {
                     format: HDR,
                     usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 })
                 .create_view(&Default::default())
         });

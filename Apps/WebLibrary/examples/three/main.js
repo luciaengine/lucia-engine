@@ -82,4 +82,4 @@ renderer.setAnimationLoop(() => {
     controls.update();
     renderer.render(scene, camera);
 });
-globalThis.demo = { renderer, scene, camera };
+/** @type {any} */ (globalThis).demo = { renderer, scene, camera };

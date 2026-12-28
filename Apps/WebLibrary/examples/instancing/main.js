@@ -34,7 +34,7 @@ function place(entity, index) {
 }
 scene.camera.transform.position.set(0, 1.5, -4);   // the orbit starts 20 degrees above the spiral
 const controls = new OrbitControls(scene.camera, canvas);
-globalThis.demo = { engine, controls, instances, get turning() { return turning; } };   // for the browser console and the gate
+/** @type {any} */ (globalThis).demo = { engine, controls, instances, get turning() { return turning; } };   // for the browser console and the gate
 const copies = scene.query([MeshRenderer], { write: [Transform] });   // the model's mesh and every copy
 /** Adds or destroys copies until there are `count`; the model viewer's fit puts the spiral's sphere in the free area. @param {number} count */
 function setCount(count) {

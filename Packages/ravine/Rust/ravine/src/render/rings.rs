@@ -33,6 +33,7 @@ fn impulse(d: &Device, q: &Queue) -> TextureView {
             sample_count: 1,
             usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
         .create_view(&Default::default());
     let module = shader(d, &[include_str!("../../shaders/impulse.wgsl")]);
@@ -86,6 +87,7 @@ impl Rings {
                 sample_count: 1,
                 usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
             .create_view(&Default::default());
         let module = shader(

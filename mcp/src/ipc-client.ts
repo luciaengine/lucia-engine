@@ -105,7 +105,7 @@ export class IpcClient extends EventEmitter {
           });
       });
 
-      this.socket.on("data", (data) => this.onData(data));
+      this.socket.on("data", (data) => this.onData(typeof data === "string" ? Buffer.from(data) : data));
 
       this.socket.on("close", () => {
         this.connected = false;

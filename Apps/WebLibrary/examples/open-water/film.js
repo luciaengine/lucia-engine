@@ -120,7 +120,7 @@ function fbm(x, y, octaves) {
 /** A seeded random, so the film looks the same on every load. */
 /**
  * @param {number} seed
- * @returns {function(): number}
+ * @returns {() => number}
  */
 function seeded(seed) {
     let s = seed >>> 0;
@@ -130,7 +130,7 @@ function seeded(seed) {
 /**
  * @param {number} width
  * @param {number} height
- * @param {function(Uint8Array, number, number): void} fill
+ * @param {(data: Uint8Array, width: number, height: number) => void} fill
  */
 function dataTexture(width, height, fill) {
     const data = new Uint8Array(width * height * 4);
@@ -202,7 +202,7 @@ function waveNormalTexture() {
 /** A seamless relief field: fbm height as a normal map, for coral cups, sponge pores and sand. */
 function reliefTexture() {
     return dataTexture(256, 256, (data, width, height) => {
-        /** @type {function(number, number): number} */
+        /** @type {(x: number, y: number) => number} */
         const field = (x, y) => fbm(x * 6, y * 6, 4) + 0.35 * fbm(x * 17 + 31, y * 17 + 7, 3);
         for (let y = 0; y < height; ++y) {
             for (let x = 0; x < width; ++x) {
@@ -299,7 +299,7 @@ function makeSeabed(relief) {
 /** Two silhouette ridges standing in for the layered coastal terrain. */
 function makeCoast() {
     const group = new THREE.Group();
-    /** @type {function(number, number, number, number, number): void} */
+    /** @type {(width: number, height: number, z: number, color: number, seed: number) => void} */
     const ridge = (width, height, z, color, seed) => {
         const geometry = new THREE.PlaneGeometry(width, height, 72, 6);
         const position = geometry.attributes.position;

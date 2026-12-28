@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { zodToJsonSchema } from "zod-to-json-schema";
 import { ToolError, type ToolDef } from "../registry.js";
 
 /**
@@ -110,7 +109,7 @@ function classify(key: string, prop: any, required: boolean): ArgSpec {
 }
 
 export function argSpecs(tool: ToolDef): ArgSpec[] {
-  const schema = zodToJsonSchema(z.object(tool.schema), { $refStrategy: "none" }) as any;
+  const schema = z.toJSONSchema(z.object(tool.schema), { reused: "inline" }) as any;
   const props: Record<string, any> = schema.properties ?? {};
   const required: string[] = schema.required ?? [];
   return Object.entries(props).map(([key, prop]) => classify(key, prop, required.includes(key)));

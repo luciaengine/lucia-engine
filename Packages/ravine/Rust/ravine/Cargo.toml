@@ -13,16 +13,16 @@ crate-type = ["rlib"]
 probes = []
 
 [dependencies]
-glam = "0.30.10"
-bytemuck = { version = "1.25", features = ["derive"] }
-wgpu = { version = "30.0.2", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12"] }
+glam = "0.34.4"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "wgsl", "metal", "vulkan", "dx12"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wgpu = { version = "30.0.2", default-features = false, features = ["std", "webgpu", "wgsl"] }
-wasm-bindgen = "=0.2.129"
-wasm-bindgen-futures = "0.4"
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "webgpu", "wgsl"] }
+wasm-bindgen = "=0.2.131"
+wasm-bindgen-futures = "0.4.81"
 console_error_panic_hook = "0.1.7"
-web-sys = { version = "0.3", features = ["HtmlCanvasElement"] }
+web-sys = { version = "0.3.108", features = ["HtmlCanvasElement"] }
 
 [dev-dependencies]
-naga = { version = "30.0.2", features = ["wgsl-in"] }
+naga = { version = "31.0.1", features = ["wgsl-in"] }

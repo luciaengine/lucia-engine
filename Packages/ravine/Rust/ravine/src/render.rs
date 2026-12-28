@@ -89,6 +89,7 @@ impl OutputSlot {
             format: HDR,
             usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let depth_tex = d.create_texture(&TextureDescriptor {
             label: Some("Ravine Linear Depth Output"),
@@ -103,6 +104,7 @@ impl OutputSlot {
             format: Format::R32Float,
             usage,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let hdr_view = hdr_tex.create_view(&Default::default());
         let depth_view = depth_tex.create_view(&Default::default());
@@ -473,6 +475,7 @@ fn attachments(d: &Device, w: u32, h: u32, format: Format, layers: u32) -> Textu
         format,
         usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     })
 }
 fn shader(d: &Device, code: &[&str]) -> ShaderModule {
@@ -528,6 +531,7 @@ fn generate_cache(d: &Device, q: &Queue) -> TextureView {
         format: Format::Rgba8Unorm,
         usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let compile = |code: &str| {
         d.create_compute_pipeline(&ComputePipelineDescriptor {
@@ -608,6 +612,7 @@ fn mineral_volume(d: &Device, q: &Queue) -> TextureView {
         format: Format::Rgba8Unorm,
         usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
         view_formats: &[],
+        texture_binding_view_dimension: None,
     });
     let module = shader(d, &[include_str!("../shaders/minerals.wgsl")]);
     let stage = |name| {
@@ -664,6 +669,7 @@ fn generate_eddies(d: &Device, q: &Queue) -> TextureView {
             format: Format::Rgba8Unorm,
             usage: TextureUsages::STORAGE_BINDING | TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         })
         .create_view(&Default::default());
     let pipeline = d.create_compute_pipeline(&ComputePipelineDescriptor {
@@ -1574,6 +1580,7 @@ impl Renderer {
             experimental_features: ExperimentalFeatures::disabled(),
             memory_hints: MemoryHints::Performance,
             trace: Trace::Off,
+            default_queue: Default::default(),
         }))
         .map_err(|e| format!("Failed to request GPU device: {e}"))?;
         let config = OffscreenConfig {
@@ -1680,6 +1687,7 @@ impl Renderer {
                     format: Format::R8Unorm,
                     usage: TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 },
                 util::TextureDataOrder::LayerMajor,
                 ground_cover,
@@ -1699,6 +1707,7 @@ impl Renderer {
                 format: DEPTH,
                 usage: TextureUsages::RENDER_ATTACHMENT | usage,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
             .create_view(&Default::default())
         };
@@ -1719,6 +1728,7 @@ impl Renderer {
             format: DEPTH,
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         let atlas = vault.create_view(&Default::default());
         let sky = std::array::from_fn(|layer| {
@@ -1841,6 +1851,7 @@ impl Renderer {
             format: config.format,
             usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
         #[cfg(not(target_arch = "wasm32"))]
         let preview_view = preview_tex.create_view(&Default::default());
@@ -1962,6 +1973,7 @@ impl Renderer {
                     format: self.config.format,
                     usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
                     view_formats: &[],
+                    texture_binding_view_dimension: None,
                 });
                 self.preview_view = self.preview_tex.create_view(&Default::default());
                 self.last_render_has_preview = false;
@@ -2134,8 +2146,8 @@ impl Renderer {
         let light = v(-0.234, 1., -0.384).normalize();
         let center = v(0., 2., -4.);
         let shadow = |dir: V| {
-            Mat4::orthographic_rh(-16., 16., -28., 28., 1., 64.)
-                * Mat4::look_at_rh(center + dir * 32., center, -V::Z)
+            glam::camera::rh::proj::directx::orthographic(-16., 16., -28., 28., 1., 64.)
+                * glam::camera::rh::view::look_at_mat4(center + dir * 32., center, -V::Z)
         };
         let sun = shadow(light);
         let sky = shadow(V::Y);
@@ -2161,11 +2173,11 @@ impl Renderer {
         let windows = std::array::from_fn(|id| {
             let origin = sources[id];
             let aim = destinations[id];
-            Mat4::perspective_rh(1.901, 1., 0.21, 21.)
-                * Mat4::look_at_rh(origin.truncate(), aim, V::Y)
+            glam::camera::rh::proj::directx::perspective(1.901, 1., 0.21, 21.)
+                * glam::camera::rh::view::look_at_mat4(origin.truncate(), aim, V::Y)
         });
-        let mut proj = Mat4::perspective_rh(fov_y.clamp(0.1, 2.5), w / h, 0.038, 105.);
-        let camera = Mat4::look_to_rh(c.eye, c.front(), override_up.unwrap_or(V::Y));
+        let mut proj = glam::camera::rh::proj::directx::perspective(fov_y.clamp(0.1, 2.5), w / h, 0.038, 105.);
+        let camera = glam::camera::rh::view::look_to_mat4(c.eye, c.front(), override_up.unwrap_or(V::Y));
         let stable = proj * camera;
         let jitter = [
             (0., -0.1667),
@@ -2216,8 +2228,8 @@ impl Renderer {
         let mirror = plane * Mat4::from_scale(v(1., -1., 1.));
         // The circular view uses nonlinear projection in the vertex shader.
         // Its linear bounding box is only used for broad-phase culling.
-        let dome = Mat4::orthographic_rh(-17., 17., -17., 17., 0.01, 28.)
-            * Mat4::look_to_rh(c.eye - V::Y, V::Y, V::Z);
+        let dome = glam::camera::rh::proj::directx::orthographic(-17., 17., -17., 17., 0.01, 28.)
+            * glam::camera::rh::view::look_to_mat4(c.eye - V::Y, V::Y, V::Z);
         let mut dome_shift = V::ZERO;
         let capture_channel = self.bake.is_some();
         for (i, vp) in [

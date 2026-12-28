@@ -17,7 +17,7 @@ scene.camera.transform.position.set(0.55, 0.15, 0.78);   // the orbit starts at 
 const controls = new OrbitControls(scene.camera, canvas), startPitch = controls.pitch;   // every model starts at this elevation unless its entry gives one
 let model = /** @type {import('@lucia/web').Model | null} */ (null), shape = /** @type {import('../shared/page-status.js').Shape | null} */ (null), fitted = 1;   // fitted: the distance the last fit chose; the visitor's zoom is distance / fitted
 const stage = /** @type {Record<'floor' | 'gi', import('@lucia/web').Entity | null>} */ ({ floor: null, gi: null });   // the floor and the GI volume, each null while off
-globalThis.viewer = { engine, controls, model: () => model, shape: () => shape, stage };   // for the browser console and the gate
+/** @type {any} */ (globalThis).viewer = { engine, controls, model: () => model, shape: () => shape, stage };   // for the browser console and the gate
 
 /** Shows the model at `url` in place of the current one: the orbit at its starting elevation (`pitch`), the model at its starting turn (`yaw`), degrees, its emission `emissiveStrength` times the file's. @param {string} url @param {(progress: import('@lucia/web').LoadProgress) => void} onProgress @param {{ pitch?: number, yaw?: number, emissiveStrength?: number }} [look] */
 async function show(url, onProgress, { pitch = startPitch, yaw = 0, emissiveStrength } = {}) {

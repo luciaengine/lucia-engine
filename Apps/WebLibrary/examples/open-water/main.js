@@ -38,4 +38,4 @@ renderer.setAnimationLoop((time) => {
     }
 });
 
-globalThis.demo = { renderer, scene, camera, ...film.demo };
+/** @type {any} */ (globalThis).demo = { renderer, scene, camera, ...film.demo };

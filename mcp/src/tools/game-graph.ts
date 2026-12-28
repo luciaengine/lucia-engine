@@ -52,7 +52,7 @@ export const tools: ToolDef[] = [
       nodeId: z.string().optional().describe("Optional explicit node id. Defaults to next node_N."),
       x: z.coerce.number().optional().describe("Graph X position"),
       y: z.coerce.number().optional().describe("Graph Y position"),
-      parameters: z.record(z.string()).optional().describe("Parameter overrides as string values"),
+      parameters: z.record(z.string(), z.string()).optional().describe("Parameter overrides as string values"),
     },
     run: async ({ path: graphPath, typeId, nodeId, x, y, parameters }) => {
       const model = readGameGraph(graphPath);
@@ -77,7 +77,7 @@ export const tools: ToolDef[] = [
       typeId: z.string().optional().describe("Optional new action type id"),
       x: z.coerce.number().optional().describe("Optional new graph X position"),
       y: z.coerce.number().optional().describe("Optional new graph Y position"),
-      parameters: z.record(z.string()).optional().describe("Parameter values to merge into the node"),
+      parameters: z.record(z.string(), z.string()).optional().describe("Parameter values to merge into the node"),
       replaceParameters: z.coerce.boolean().optional().describe("If true, replace parameters instead of merging"),
     },
     run: async ({ path: graphPath, nodeId, typeId, x, y, parameters, replaceParameters }) => {

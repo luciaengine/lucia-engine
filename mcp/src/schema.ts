@@ -12,7 +12,7 @@ export const flexibleObject = z.preprocess(
     }
     return val;
   },
-  z.record(z.unknown()),
+  z.record(z.string(), z.unknown()),
 );
 
 export const vec3Schema = z.object({

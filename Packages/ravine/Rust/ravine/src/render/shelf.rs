@@ -44,6 +44,7 @@ impl Shelf {
                     | TextureUsages::STORAGE_BINDING
                     | TextureUsages::COPY_SRC,
                 view_formats: &[],
+                texture_binding_view_dimension: None,
             })
         });
         let views = waves.each_ref().map(|t| t.create_view(&Default::default()));
