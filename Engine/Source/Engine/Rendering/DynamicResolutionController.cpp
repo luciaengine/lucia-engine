@@ -141,14 +141,34 @@ void DynamicResolutionController::Configure(const DynamicResolutionConfig& confi
     m_Config.ResponseDecay = std::clamp(m_Config.ResponseDecay, 0.5f, 0.999f);
     m_Config.RelatchCostFraction = std::max(m_Config.RelatchCostFraction, 0.01f);
 
-    m_Scale = std::clamp(m_Scale, m_Config.MinScale, m_Config.MaxScale);
+    m_Scale = std::clamp(m_Scale, m_Config.MinScale, EffectiveMaxScale());
+}
+
+void DynamicResolutionController::SetExternalScaleCeiling(float ceiling)
+{
+    if (!std::isfinite(ceiling))
+        return;
+    m_ExternalScaleCeiling = std::clamp(ceiling, m_Config.MinScale, m_Config.MaxScale);
+    const float effectiveMax = EffectiveMaxScale();
+    if (m_Scale > effectiveMax)
+    {
+        m_Scale = effectiveMax;
+        m_SecondsSinceChange = 0.0f;
+        m_ObservedThisPosition = false;
+        m_Stats.LastRequestedScale = std::min(m_Stats.LastRequestedScale, effectiveMax);
+    }
+}
+
+float DynamicResolutionController::EffectiveMaxScale() const
+{
+    return std::clamp(m_ExternalScaleCeiling, m_Config.MinScale, m_Config.MaxScale);
 }
 
 void DynamicResolutionController::Reset(float scale)
 {
     if (!std::isfinite(scale) || scale <= 0.0f)
         scale = 1.0f;
-    m_Scale = std::clamp(scale, m_Config.MinScale, m_Config.MaxScale);
+    m_Scale = std::clamp(scale, m_Config.MinScale, EffectiveMaxScale());
     m_SmoothedGpuMs = 0.0f;
     m_DwellRemaining = 0.0f;
     m_SecondsSinceChange = 0.0f;
@@ -194,6 +214,15 @@ float DynamicResolutionController::Update(const DynamicResolutionSample& sample,
     // Capped so a long quiet stretch cannot bank unbounded travel and let the
     // scale teleport on the first frame the load changes.
     m_SecondsSinceChange = std::min(m_SecondsSinceChange + deltaSeconds, kMaxSlewAccrualSeconds);
+
+    const float effectiveMax = EffectiveMaxScale();
+    if (m_Scale > effectiveMax)
+    {
+        m_Scale = effectiveMax;
+        m_SecondsSinceChange = 0.0f;
+        m_ObservedThisPosition = false;
+        m_Stats.LastRequestedScale = std::min(m_Stats.LastRequestedScale, effectiveMax);
+    }
 
     // A missing or nonsensical sample holds the current scale. The measurement
     // resolves several frames late and can legitimately drop out (query pool
@@ -281,12 +310,12 @@ float DynamicResolutionController::Update(const DynamicResolutionSample& sample,
     }
     m_Stats.ScalingIneffective = m_ScalingIneffective;
 
-    if (m_ScalingIneffective && m_Scale >= m_Config.MaxScale - 1e-4f)
+    if (m_ScalingIneffective && m_Scale >= effectiveMax - 1e-4f)
     {
-        m_Stats.LastRequestedScale = m_Config.MaxScale;
+        m_Stats.LastRequestedScale = effectiveMax;
         m_Stats.SaturatedLow = false;
         m_Stats.SaturatedHigh = false;
-        return m_Scale; // already native; nothing to give back
+        return m_Scale; // already at effective ceiling; nothing to give back
     }
 
     // The deadband is about not chasing noise. It must not gate the walk back
@@ -330,7 +359,7 @@ float DynamicResolutionController::Update(const DynamicResolutionSample& sample,
         // cost. Reduced resolution is then pure quality loss, so give it back
         // regardless of whether we are over budget — being over budget is not
         // a reason to pay a price that buys nothing.
-        ideal = m_Config.MaxScale;
+        ideal = effectiveMax;
     }
     else if (scalableTarget <= kMinScalableMs)
     {
@@ -344,7 +373,7 @@ float DynamicResolutionController::Update(const DynamicResolutionSample& sample,
     {
         ideal = m_Scale * std::sqrt(scalableTarget / scalableCost);
     }
-    ideal = std::clamp(ideal, m_Config.MinScale, m_Config.MaxScale);
+    ideal = std::clamp(ideal, m_Config.MinScale, effectiveMax);
     m_Stats.LastRequestedScale = ideal;
 
     // ── Gain, slew limit, clamp ────────────────────────────────────────────
@@ -361,9 +390,9 @@ float DynamicResolutionController::Update(const DynamicResolutionSample& sample,
     const float maxStep =
         (dropping ? m_Config.MaxDropPerSecond : m_Config.MaxRisePerSecond) * m_SecondsSinceChange;
     desired = Math::MoveTowards(m_Scale, desired, maxStep);
-    desired = std::clamp(desired, m_Config.MinScale, m_Config.MaxScale);
+    desired = std::clamp(desired, m_Config.MinScale, effectiveMax);
 
-    float quantized = QuantizeScale(desired);
+    float quantized = std::min(QuantizeScale(desired), effectiveMax);
 
     // Rounding to the NEAREST rung can land up to half a step beyond the slew
     // bound, and with frequent changes that half-step bias accumulates into a
@@ -374,7 +403,7 @@ float DynamicResolutionController::Update(const DynamicResolutionSample& sample,
     {
         const float back = quantized > m_Scale ? quantized - m_Config.QuantizeStep
                                                : quantized + m_Config.QuantizeStep;
-        quantized = std::clamp(back, m_Config.MinScale, m_Config.MaxScale);
+        quantized = std::clamp(back, m_Config.MinScale, effectiveMax);
         if (std::fabs(quantized - m_Scale) > maxStep + 1e-6f)
             quantized = m_Scale;
     }
@@ -392,7 +421,7 @@ float DynamicResolutionController::Update(const DynamicResolutionSample& sample,
         const bool overshoots = ideal < m_Scale ? rung < ideal : rung > ideal;
         const bool withinSlew = std::fabs(rung - m_Scale) <= maxStep + 1e-6f;
         if (!overshoots && withinSlew)
-            quantized = std::clamp(rung, m_Config.MinScale, m_Config.MaxScale);
+            quantized = std::clamp(rung, m_Config.MinScale, effectiveMax);
     }
 
     // Saturation is "pinned against a limit and the error still points past
@@ -402,7 +431,7 @@ float DynamicResolutionController::Update(const DynamicResolutionSample& sample,
     // resolution.
     m_Stats.SaturatedLow =
         !m_ScalingIneffective && m_Scale <= m_Config.MinScale + 1e-4f && error > 0.0f;
-    m_Stats.SaturatedHigh = m_Scale >= m_Config.MaxScale - 1e-4f && error < 0.0f;
+    m_Stats.SaturatedHigh = m_Scale >= effectiveMax - 1e-4f && error < 0.0f;
 
     // Only accept a change that moves the way the error asked. Quantization
     // snaps to the ladder, and when the current scale is off-ladder (right
