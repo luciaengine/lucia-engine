@@ -1,5 +1,5 @@
 diff --git a/packages/vue/src/shared/input/move/snap.ts b/packages/vue/src/shared/input/move/snap.ts
-index e619b73..efc9af4 100644
+index 83e71846..efc9af42 100644
 --- a/packages/vue/src/shared/input/move/snap.ts
 +++ b/packages/vue/src/shared/input/move/snap.ts
 @@ -1,7 +1,7 @@
@@ -11,7 +11,7 @@ index e619b73..efc9af4 100644
  
  import { explicitSnapTargets } from '#vue/shared/input/snap/explicit-targets'
  import {
-@@ -11,27 +11,16 @@ import {
+@@ -11,28 +11,16 @@ import {
  } from '#vue/shared/input/snap/resolve'
  import type { DragMove } from '#vue/shared/input/types'
  
@@ -33,6 +33,7 @@ index e619b73..efc9af4 100644
 -      width: bounds.width,
 -      height: bounds.height,
 -      rotation: 0,
+-      skew: 0,
 -      flipX: false,
 -      flipY: false
 -    })
@@ -45,7 +46,7 @@ index e619b73..efc9af4 100644
  }
  
  function moveParentId(drag: DragMove, editor: Editor): string {
-@@ -41,9 +30,10 @@ function moveParentId(drag: DragMove, editor: Editor): string {
+@@ -42,9 +30,10 @@ function moveParentId(drag: DragMove, editor: Editor): string {
  }
  
  function parentTargets(parentId: string, editor: Editor): SceneNode[] {
@@ -57,7 +58,7 @@ index e619b73..efc9af4 100644
      .map((node) => worldBoundsNode(node, editor))
  }
  
-@@ -56,8 +46,8 @@ export function applyMoveSnap(
+@@ -57,8 +46,8 @@ export function applyMoveSnap(
  ): { dx: number; dy: number } {
    const parentId = moveParentId(drag, editor)
    const localDelta = worldDeltaToParentLocal({ x: dx, y: dy }, parentId, editor)
@@ -69,7 +70,7 @@ index e619b73..efc9af4 100644
      return { dx: localDelta.x, dy: localDelta.y }
    }
 diff --git a/packages/vue/tests/shared/input/move/threshold.test.ts b/packages/vue/tests/shared/input/move/threshold.test.ts
-index 279be7b..ec0a36c 100644
+index 279be7b6..ec0a36c4 100644
 --- a/packages/vue/tests/shared/input/move/threshold.test.ts
 +++ b/packages/vue/tests/shared/input/move/threshold.test.ts
 @@ -1,4 +1,4 @@

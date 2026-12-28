@@ -1,5 +1,5 @@
 diff --git a/src/components/LayerTree/LayerTree.vue b/src/components/LayerTree/LayerTree.vue
-index d9cb1b8..4baf36e 100644
+index 03bbb92f..f8406829 100644
 --- a/src/components/LayerTree/LayerTree.vue
 +++ b/src/components/LayerTree/LayerTree.vue
 @@ -1,5 +1,5 @@
@@ -9,7 +9,7 @@ index d9cb1b8..4baf36e 100644
  import { isEqual } from 'es-toolkit'
  import { TreeItem, TreeVirtualizer, ContextMenuPortal } from 'reka-ui'
  import { tv } from 'tailwind-variants'
-@@ -26,7 +26,7 @@ import AppContextMenuTrigger from '@/components/ui/menu/AppContextMenuTrigger.vu
+@@ -27,7 +27,7 @@ import AppContextMenuTrigger from '@/components/ui/menu/AppContextMenuTrigger.vu
  import layerTreeTheme from '@/theme/layer-tree'
  
  import CanvasMenu from '../canvas/CanvasMenu.vue'
@@ -18,7 +18,7 @@ index d9cb1b8..4baf36e 100644
  import LayerTreeNodeRow from './LayerTreeNodeRow.vue'
  import LayerTreeRenameRow from './LayerTreeRenameRow.vue'
  import LayerTreeStickyRow from './LayerTreeStickyRow.vue'
-@@ -54,8 +54,17 @@ defineOptions({ inheritAttrs: false })
+@@ -61,8 +61,17 @@ defineOptions({ inheritAttrs: false })
  
  const { ui } = defineProps<{ ui?: LayerTreeUI }>()
  
@@ -36,7 +36,7 @@ index d9cb1b8..4baf36e 100644
    indent,
    nameStart,
    rowEnd,
-@@ -65,11 +74,23 @@ const {
+@@ -72,7 +81,8 @@ const {
    badge,
    nameFadeWidth,
    badgeTextSize
@@ -46,6 +46,9 @@ index d9cb1b8..4baf36e 100644
  const styles = tv(layerTreeTheme)()
  provideLayerTreeUI(() => ui)
  const store = useEditorStore()
+@@ -82,6 +92,17 @@ provideLayerModes((variableModes) => {
+   return layerAppliedModes(store.graph, variableModes, variables.value.numberedCollection)
+ })
  const viewport = useTemplateRef<HTMLElement>('viewport')
 +const mac = /Mac/.test(globalThis.navigator?.platform ?? '')
 +function resizeLayerIcons(event: WheelEvent) {
@@ -61,7 +64,7 @@ index d9cb1b8..4baf36e 100644
  /** How far the rows are scrolled, for the pinned top-level row. */
  const { y: scrollTop } = useScroll(viewport)
  const { width: viewportWidth } = useElementSize(viewport)
-@@ -301,7 +322,9 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
+@@ -313,7 +334,9 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
          <div
            v-bind="$attrs"
            class="relative min-h-0 flex-1 overflow-hidden px-1"
@@ -72,7 +75,7 @@ index d9cb1b8..4baf36e 100644
            @focusout="onFocusOut($event, scope.actions)"
          >
 diff --git a/src/components/LayerTree/geometry.ts b/src/components/LayerTree/geometry.ts
-index c5451af..0f18ad5 100644
+index c5451af7..0f18ad5d 100644
 --- a/src/components/LayerTree/geometry.ts
 +++ b/src/components/LayerTree/geometry.ts
 @@ -1,10 +1,16 @@
@@ -117,7 +120,7 @@ index c5451af..0f18ad5 100644
      /** After the trailing block's last part: its end padding and the row's gap before it. */
      rowEnd: computed(() => remToPx(2 * rowPartRem['--layer-row-gap'])),
 diff --git a/src/theme/layer-tree.ts b/src/theme/layer-tree.ts
-index efff811..b3d20cb 100644
+index efff8110..b3d20cb9 100644
 --- a/src/theme/layer-tree.ts
 +++ b/src/theme/layer-tree.ts
 @@ -12,7 +12,7 @@ const layerTreeTheme = {

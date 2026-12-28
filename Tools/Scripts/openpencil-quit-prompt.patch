@@ -1,5 +1,5 @@
 diff --git a/src/app/document/io/lucia.ts b/src/app/document/io/lucia.ts
-index c4f2b94..3c0f559 100644
+index c4f2b946..3c0f559d 100644
 --- a/src/app/document/io/lucia.ts
 +++ b/src/app/document/io/lucia.ts
 @@ -27,3 +27,14 @@ export async function saveThroughLucia(
@@ -18,7 +18,7 @@ index c4f2b94..3c0f559 100644
 +  return handler && ((name) => handler.postMessage(name))
 +}
 diff --git a/src/app/tabs/state.ts b/src/app/tabs/state.ts
-index ad1e939..e1afc5c 100644
+index 8f2530fc..d6dd61cd 100644
 --- a/src/app/tabs/state.ts
 +++ b/src/app/tabs/state.ts
 @@ -7,6 +7,7 @@ import { setOpenPencilStore } from '@/app/browser-bridge'
@@ -29,7 +29,7 @@ index ad1e939..e1afc5c 100644
  import { fitPageToViewport } from '@/app/document/io/browser'
  import { setActiveEditorStore } from '@/app/editor/active-store'
  import { createEditorStore } from '@/app/editor/session'
-@@ -304,12 +305,19 @@ export function documentStores(): EditorStore[] {
+@@ -299,12 +300,19 @@ export function documentStores(): EditorStore[] {
    return tabsRef.value.filter((tab) => tab.kind === 'document').map((tab) => tab.store)
  }
  

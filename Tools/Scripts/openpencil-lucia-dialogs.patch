@@ -1,5 +1,5 @@
 diff --git a/src/app/document/close/prompt.ts b/src/app/document/close/prompt.ts
-index a4fda63..f6a55b1 100644
+index a4fda638..f6a55b15 100644
 --- a/src/app/document/close/prompt.ts
 +++ b/src/app/document/close/prompt.ts
 @@ -1,6 +1,7 @@

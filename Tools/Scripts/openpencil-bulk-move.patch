@@ -1,5 +1,5 @@
 diff --git a/packages/vue/src/controls/constraints/use.ts b/packages/vue/src/controls/constraints/use.ts
-index a9e99a1..075d5a6 100644
+index a9e99a13..075d5a64 100644
 --- a/packages/vue/src/controls/constraints/use.ts
 +++ b/packages/vue/src/controls/constraints/use.ts
 @@ -34,7 +34,9 @@ export function useConstraints() {
@@ -14,7 +14,7 @@ index a9e99a1..075d5a6 100644
    })
    const horizontal = computed<ConstraintValue>(
 diff --git a/packages/vue/src/editor/selection-state/nodes.ts b/packages/vue/src/editor/selection-state/nodes.ts
-index f860f2c..c0f85ad 100644
+index f860f2c7..c0f85adf 100644
 --- a/packages/vue/src/editor/selection-state/nodes.ts
 +++ b/packages/vue/src/editor/selection-state/nodes.ts
 @@ -1,5 +1,5 @@
@@ -84,7 +84,7 @@ index f860f2c..c0f85ad 100644
 +  return { ...shared.state, dispose }
  }
 diff --git a/packages/vue/tests/editor/selection-state/nodes.test.ts b/packages/vue/tests/editor/selection-state/nodes.test.ts
-index 9fce895..1e7664b 100644
+index 9fce895a..1e7664b7 100644
 --- a/packages/vue/tests/editor/selection-state/nodes.test.ts
 +++ b/packages/vue/tests/editor/selection-state/nodes.test.ts
 @@ -252,6 +252,35 @@ describe('selected-node preview projections', () => {

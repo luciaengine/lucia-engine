@@ -1,8 +1,8 @@
 diff --git a/packages/core/src/canvas/renderer/pipeline.ts b/packages/core/src/canvas/renderer/pipeline.ts
-index ecca8da..5ce5c33 100644
+index 8b46ce40..843983fe 100644
 --- a/packages/core/src/canvas/renderer/pipeline.ts
 +++ b/packages/core/src/canvas/renderer/pipeline.ts
-@@ -166,7 +166,7 @@ export function renderFromEditorState(
+@@ -168,7 +168,7 @@ export function renderFromEditorState(
    render(
      r,
      graph,
@@ -10,9 +10,9 @@ index ecca8da..5ce5c33 100644
 +    editChrome ? (state.marqueePreviewIds ?? state.selectedIds) : new Set<string>(),
      {
        playing: !editChrome,
-       playIslands: live ? new Set(playIslandRoots(graph, state.currentPageId)) : undefined,
+       playIslands,
 diff --git a/packages/core/src/editor/selection.ts b/packages/core/src/editor/selection.ts
-index 533cb05..02fef01 100644
+index 533cb056..02fef010 100644
 --- a/packages/core/src/editor/selection.ts
 +++ b/packages/core/src/editor/selection.ts
 @@ -1,4 +1,5 @@
@@ -41,11 +41,11 @@ index 533cb05..02fef01 100644
      ...readActions,
      ...hitTestActions
 diff --git a/packages/core/src/editor/selection/overlays.ts b/packages/core/src/editor/selection/overlays.ts
-index 9312143..d5aa803 100644
+index 59bb31fd..2fab4654 100644
 --- a/packages/core/src/editor/selection/overlays.ts
 +++ b/packages/core/src/editor/selection/overlays.ts
-@@ -8,8 +8,9 @@ import type { ConnectorTarget } from '#core/editor/connectors/attach'
- import type { ShapeHandleHover, EditorContext } from '#core/editor/types'
+@@ -9,8 +9,9 @@ import type { ShapeHandleHover, EditorContext } from '#core/editor/types'
+ import type { QuickAddHover } from '#core/geometry'
  
  export function createSelectionOverlayActions(ctx: EditorContext) {
 -  function setMarquee(rect: Rect | null) {
@@ -56,7 +56,7 @@ index 9312143..d5aa803 100644
    }
  
 diff --git a/packages/core/src/editor/state/view.ts b/packages/core/src/editor/state/view.ts
-index 2232cf6..4672ad3 100644
+index 220a9859..3cfe7a6b 100644
 --- a/packages/core/src/editor/state/view.ts
 +++ b/packages/core/src/editor/state/view.ts
 @@ -7,6 +7,7 @@ export function createDefaultEditorViewState(pageId: string): EditorViewState {
@@ -67,7 +67,7 @@ index 2232cf6..4672ad3 100644
      snapGuides: [],
      snapTargets: { points: [] },
      guides: createGuideOverlayState(),
-@@ -48,6 +49,7 @@ export function copyEditorViewState(source: EditorViewState): EditorViewState {
+@@ -52,6 +53,7 @@ export function copyEditorViewState(source: EditorViewState): EditorViewState {
      ...source,
      selectedIds: new Set(source.selectedIds),
      marquee: structuredClone(source.marquee),
@@ -76,10 +76,10 @@ index 2232cf6..4672ad3 100644
      snapTargets: structuredClone(source.snapTargets),
      guides: structuredClone(source.guides),
 diff --git a/packages/core/src/editor/types.ts b/packages/core/src/editor/types.ts
-index 01f1605..4ad56fa 100644
+index 1dfe8432..7ce7cec2 100644
 --- a/packages/core/src/editor/types.ts
 +++ b/packages/core/src/editor/types.ts
-@@ -222,6 +222,7 @@ export interface EditorViewState {
+@@ -235,6 +235,7 @@ export interface EditorViewState {
    currentPageId: string
    selectedIds: Set<string>
    marquee: Rect | null
@@ -88,7 +88,7 @@ index 01f1605..4ad56fa 100644
    /**
     * Points the host adds to what the pen and vector edit mode snap to, on the current page
 diff --git a/packages/vue/src/canvas/pointer/drag.ts b/packages/vue/src/canvas/pointer/drag.ts
-index 934d602..a57205c 100644
+index e0e0f414..1031ec4e 100644
 --- a/packages/vue/src/canvas/pointer/drag.ts
 +++ b/packages/vue/src/canvas/pointer/drag.ts
 @@ -23,6 +23,7 @@ type DragType = DragState['type']
@@ -99,15 +99,8 @@ index 934d602..a57205c 100644
    'gradient',
    'mesh',
    'blur-ramp',
-@@ -226,5 +227,6 @@ export function discardCanvasDrag(d: DragState, editor: Editor): void {
-   discardDrawnPreview(d, editor)
-   if (d.type === 'move') cancelMove(d, editor)
-   else if (d.type === 'rotate' || d.type === 'rotate-selection') cancelRotationDrag(editor, d)
-+  else if (d.type === 'marquee') editor.setMarquee(null)
-   else cancelNodeEditDrag(d, editor)
- }
 diff --git a/packages/vue/src/canvas/transform/marquee.ts b/packages/vue/src/canvas/transform/marquee.ts
-index 0741e5e..232017f 100644
+index 0741e5e6..232017f9 100644
 --- a/packages/vue/src/canvas/transform/marquee.ts
 +++ b/packages/vue/src/canvas/transform/marquee.ts
 @@ -39,8 +39,7 @@ export function handleMarqueeMove(editor: Editor, d: DragMarquee, cx: number, cy
@@ -131,10 +124,10 @@ index 0741e5e..232017f 100644
 +  else if (hits) editor.select([...hits])
  }
 diff --git a/packages/vue/src/canvas/useCanvasInput.ts b/packages/vue/src/canvas/useCanvasInput.ts
-index d8ff7d6..7d0978f 100644
+index 50ec1c80..b7756f07 100644
 --- a/packages/vue/src/canvas/useCanvasInput.ts
 +++ b/packages/vue/src/canvas/useCanvasInput.ts
-@@ -535,7 +535,8 @@ export function useCanvasInput(
+@@ -554,7 +554,8 @@ export function useCanvasInput(
      (event) =>
        editor.onEditorEvent(event, () => {
          const type = drag.value?.type
@@ -145,7 +138,7 @@ index d8ff7d6..7d0978f 100644
    )
    onScopeDispose(() => {
 diff --git a/src/app/editor/panes/state.ts b/src/app/editor/panes/state.ts
-index 2f4efad..e0a509c 100644
+index 1535ddc6..1ce2db17 100644
 --- a/src/app/editor/panes/state.ts
 +++ b/src/app/editor/panes/state.ts
 @@ -37,6 +37,7 @@ export function cloneCanvasPaneState(id: string, source: CanvasPaneState): Canva
@@ -157,7 +150,7 @@ index 2f4efad..e0a509c 100644
      guides: { preview: null, hovered: null, selected: null, redline: null },
      rotationPreview: null,
 diff --git a/tests/e2e/canvas/marquee-visual.spec.ts b/tests/e2e/canvas/marquee-visual.spec.ts
-index 76eba8a..bb7b426 100644
+index 76eba8a2..bb7b4269 100644
 --- a/tests/e2e/canvas/marquee-visual.spec.ts
 +++ b/tests/e2e/canvas/marquee-visual.spec.ts
 @@ -27,7 +27,11 @@ test('the marquee border stays one pixel wide at 5% zoom', async () => {

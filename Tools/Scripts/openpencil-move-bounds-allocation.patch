@@ -1,8 +1,8 @@
 diff --git a/packages/scene-graph/src/coordinate.ts b/packages/scene-graph/src/coordinate.ts
-index fe8a75d6..bd9b513a 100644
+index c2205394..b7af7e50 100644
 --- a/packages/scene-graph/src/coordinate.ts
 +++ b/packages/scene-graph/src/coordinate.ts
-@@ -10,7 +10,11 @@ import { FITTED_CONTAINER_TYPES } from './node-defaults'
+@@ -11,7 +11,11 @@ import { FITTED_CONTAINER_TYPES } from './node-defaults'
  import type { Rect, Vector } from './primitives'
  import type { SceneNode } from './types'
  
@@ -15,7 +15,7 @@ index fe8a75d6..bd9b513a 100644
    const chain: SceneNode[] = []
    let current: SceneNode | undefined = node
  
-@@ -23,7 +27,7 @@ export function getWorldMatrix(node: SceneNode, graph: Pick<SceneGraph, 'getNode
+@@ -24,7 +28,7 @@ export function getWorldMatrix(node: SceneNode, graph: Pick<SceneGraph, 'getNode
    let matrix = Matrix.identity()
  
    for (const n of chain) {
@@ -24,7 +24,7 @@ index fe8a75d6..bd9b513a 100644
      matrix = Matrix.multiply(matrix, local)
    }
  
-@@ -34,8 +38,12 @@ function localBox(node: Pick<SceneNode, 'width' | 'height'>): Rect {
+@@ -35,8 +39,12 @@ function localBox(node: Pick<SceneNode, 'width' | 'height'>): Rect {
    return { x: 0, y: 0, width: node.width, height: node.height }
  }
  

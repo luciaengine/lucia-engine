@@ -1,8 +1,8 @@
 diff --git a/src/components/LayerTree/LayerTree.vue b/src/components/LayerTree/LayerTree.vue
-index 865f2fa..6f0a3ef 100644
+index 18d23a2b..8ea7f573 100644
 --- a/src/components/LayerTree/LayerTree.vue
 +++ b/src/components/LayerTree/LayerTree.vue
-@@ -62,7 +62,9 @@ const bundledInLucia =
+@@ -69,7 +69,9 @@ const bundledInLucia =
    location?.origin === 'https://lucia-editor.invalid'
  const storedIconSize = useLocalStorage('lucia-layer-tree-icon-size', 0)
  const iconOverride = computed(() =>
@@ -13,7 +13,7 @@ index 865f2fa..6f0a3ef 100644
  )
  const {
    rowHeight,
-@@ -90,7 +92,7 @@ function resizeLayerIcons(event: WheelEvent) {
+@@ -102,7 +104,7 @@ function resizeLayerIcons(event: WheelEvent) {
    const unit = event.deltaMode === 1 ? 40 : event.deltaMode === 2 ? viewport.value?.clientHeight ?? 1 : 1
    const current = storedIconSize.value > 0 ? storedIconSize.value : iconSize.value
    // Match the Hierarchy's one icon pixel per forty wheel pixels.
@@ -22,7 +22,7 @@ index 865f2fa..6f0a3ef 100644
  }
  
  /** How far the rows are scrolled, for the pinned top-level row. */
-@@ -324,6 +326,7 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
+@@ -336,6 +338,7 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
          <div
            v-bind="$attrs"
            class="relative flex min-h-0 flex-1 flex-col overflow-hidden px-1"
@@ -30,7 +30,7 @@ index 865f2fa..6f0a3ef 100644
            :style="{ '--lucia-layer-icon-size': bundledInLucia ? `${iconSize}px` : undefined }"
            :data-overflow-end="overflowEnd || undefined"
            @wheel="resizeLayerIcons"
-@@ -413,10 +416,15 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
+@@ -425,10 +428,15 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
              @rename-start="renamePinned"
            />
            <div v-if="bundledInLucia" class="flex h-8 shrink-0 items-center gap-2 border-t border-border px-2">
@@ -48,7 +48,7 @@ index 865f2fa..6f0a3ef 100644
                :max="64"
                :step="1"
                class="relative flex h-6 min-w-0 flex-1 touch-none items-center"
-@@ -440,3 +448,49 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
+@@ -452,3 +460,49 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
      </AppContextMenuRoot>
    </LayerTreeRoot>
  </template>
@@ -99,7 +99,7 @@ index 865f2fa..6f0a3ef 100644
 +}
 +</style>
 diff --git a/src/components/LayerTree/geometry.ts b/src/components/LayerTree/geometry.ts
-index 0f18ad5..8748325 100644
+index 0f18ad5d..87483250 100644
 --- a/src/components/LayerTree/geometry.ts
 +++ b/src/components/LayerTree/geometry.ts
 @@ -36,9 +36,14 @@ export const layerRowPartSizes: Record<string, string> = {

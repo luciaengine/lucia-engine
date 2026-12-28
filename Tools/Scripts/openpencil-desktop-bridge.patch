@@ -1,5 +1,5 @@
 diff --git a/src/app/document/io/lucia.ts b/src/app/document/io/lucia.ts
-index 3c0f559..25335db 100644
+index 3c0f559d..25335dbe 100644
 --- a/src/app/document/io/lucia.ts
 +++ b/src/app/document/io/lucia.ts
 @@ -2,12 +2,58 @@ type LuciaSaveBridge = {
@@ -86,7 +86,7 @@ index 3c0f559..25335db 100644
    return handler && ((name) => handler.postMessage(name))
  }
 diff --git a/src/router.ts b/src/router.ts
-index c8a7d61..8dcd68b 100644
+index c8a7d615..8dcd68b6 100644
 --- a/src/router.ts
 +++ b/src/router.ts
 @@ -1,5 +1,5 @@

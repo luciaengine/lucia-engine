@@ -1,5 +1,5 @@
 diff --git a/src/boot.ts b/src/boot.ts
-index 0d23343..882f57f 100644
+index 0d233439..882f57f0 100644
 --- a/src/boot.ts
 +++ b/src/boot.ts
 @@ -6,6 +6,8 @@ import { messageStores } from '@open-pencil/vue/i18n'
@@ -25,10 +25,10 @@ index 0d23343..882f57f 100644
    if (IS_TAURI) {
      installNativeFigArchives()
 diff --git a/src/components/PropertiesPanel.vue b/src/components/PropertiesPanel.vue
-index 68a888e..ad4eee0 100644
+index 201ac8d9..1e369e62 100644
 --- a/src/components/PropertiesPanel.vue
 +++ b/src/components/PropertiesPanel.vue
-@@ -128,6 +128,7 @@ const problemCount = computed(() => {
+@@ -124,6 +124,7 @@ const problemCount = computed(() => {
        </TabsList>
  
        <TabsContent

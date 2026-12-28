@@ -1,5 +1,5 @@
 diff --git a/packages/vue/src/canvas/transform/pan.ts b/packages/vue/src/canvas/transform/pan.ts
-index 457e09b..476ab6d 100644
+index 457e09bd..476ab6dc 100644
 --- a/packages/vue/src/canvas/transform/pan.ts
 +++ b/packages/vue/src/canvas/transform/pan.ts
 @@ -3,9 +3,8 @@ import type { Editor } from '@open-pencil/core'
@@ -17,10 +17,10 @@ index 457e09b..476ab6d 100644
 +  editor.pan(dx, dy)
  }
 diff --git a/packages/vue/src/canvas/useCanvasInput.ts b/packages/vue/src/canvas/useCanvasInput.ts
-index 37bd9ab..f592366 100644
+index 5b2263f2..6e656ccd 100644
 --- a/packages/vue/src/canvas/useCanvasInput.ts
 +++ b/packages/vue/src/canvas/useCanvasInput.ts
-@@ -276,7 +276,7 @@ export function useCanvasInput(
+@@ -295,7 +295,7 @@ export function useCanvasInput(
      }
      // Safari treats an unprevented press as the start of a text selection drag and freezes the
      // cursor until the pointer leaves the canvas; the canvas handles its own drags.
@@ -29,7 +29,7 @@ index 37bd9ab..f592366 100644
      editor.setMeasurementMode('off')
      const openValueEdit = valueEdit.edit.value
      if (openValueEdit) valueEdit.commit(openValueEdit.value)
-@@ -339,25 +339,30 @@ export function useCanvasInput(
+@@ -356,25 +356,30 @@ export function useCanvasInput(
    }
  
    function applyMouseMove(e: MouseEvent) {
@@ -55,7 +55,7 @@ index 37bd9ab..f592366 100644
 -      const { cx, cy, sx, sy } = coords
 +      const { cx, cy, sx, sy } = position
        updateNodeEditHover(editor, cx, cy)
-       editor.setShapeHandleHover(shapeHandleHoverAt(sx, sy, e.altKey))
+       hoverHandles(editor, { sx, sy }, e.altKey)
 -      hoverCanvasTool({ event: e, ...coords }, toolContext)
 +      hoverCanvasTool({ event: e, ...position }, toolContext)
      }
@@ -67,25 +67,17 @@ index 37bd9ab..f592366 100644
    }
  
    function onMouseUp() {
-@@ -417,7 +422,7 @@ export function useCanvasInput(
-   }
- 
-   function onPointerDown(e: PointerEvent) {
--    if (e.pointerType !== 'mouse' || e.button !== 0) return
-+    if (e.pointerType !== 'mouse' || (e.button !== 0 && e.button !== 1)) return
-     canvasRef.value?.setPointerCapture(e.pointerId)
-   }
- 
 diff --git a/packages/vue/src/shared/input/wheel.ts b/packages/vue/src/shared/input/wheel.ts
-index 1481f63..a201058 100644
+index 7f2b8aa4..92a53dea 100644
 --- a/packages/vue/src/shared/input/wheel.ts
 +++ b/packages/vue/src/shared/input/wheel.ts
-@@ -1,11 +1,11 @@
+@@ -1,4 +1,4 @@
 -import { useEventListener } from '@vueuse/core'
 +import { tryOnScopeDispose, useEventListener } from '@vueuse/core'
  import type { Ref } from 'vue'
  
  import type { Editor } from '@open-pencil/core'
+@@ -6,7 +6,7 @@ import { IS_WEBKITGTK } from '@open-pencil/core/constants'
  import { emitNavigationTrace } from '@open-pencil/core/profiler'
  
  import { useNavigationSettle } from '#vue/shared/input/navigation-settle'
@@ -94,7 +86,7 @@ index 1481f63..a201058 100644
  
  const WHEEL_DELTA_LINE = 1
  const WHEEL_DELTA_PAGE = 2
-@@ -218,6 +218,8 @@ export function setupWheelPanZoom(
+@@ -212,6 +212,8 @@ export function setupWheelPanZoom(
  
    const wheelStep = createWheelSteps(currentWheelPlatform(), zoomSpeed)
    const { navigate, scheduleSettle } = useNavigationSettle(editor)
@@ -103,7 +95,7 @@ index 1481f63..a201058 100644
  
    function flushWheel() {
      emitNavigationTrace('wheel:flush', {
-@@ -227,6 +229,7 @@ export function setupWheelPanZoom(
+@@ -221,6 +223,7 @@ export function setupWheelPanZoom(
        zoom: wheelAccum.hasZoom
      })
      editor.setHoveredNode(null)
@@ -111,7 +103,7 @@ index 1481f63..a201058 100644
      if (wheelAccum.hasZoom) {
        editor.setZoomAroundPoint(
          editor.state.zoom * wheelAccum.zoomScale,
-@@ -243,8 +246,6 @@ export function setupWheelPanZoom(
+@@ -237,8 +240,6 @@ export function setupWheelPanZoom(
      scheduleSettle()
    }
  
@@ -120,7 +112,7 @@ index 1481f63..a201058 100644
    function onWheel(event: WheelEvent) {
      const canvas = canvasRef.value
      if (!canvas) return
-@@ -262,7 +263,7 @@ export function setupWheelPanZoom(
+@@ -256,7 +257,7 @@ export function setupWheelPanZoom(
      })
  
      const step = wheelStep(event)
@@ -129,7 +121,7 @@ index 1481f63..a201058 100644
  
      if (step.kind === 'zoom') {
        const rect = canvas.getBoundingClientRect()
-@@ -274,7 +275,7 @@ export function setupWheelPanZoom(
+@@ -268,7 +269,7 @@ export function setupWheelPanZoom(
        wheelAccum.deltaX -= step.dx
        wheelAccum.deltaY -= step.dy
      }
@@ -138,7 +130,7 @@ index 1481f63..a201058 100644
    }
  
    useEventListener(
-@@ -286,4 +287,6 @@ export function setupWheelPanZoom(
+@@ -280,4 +281,6 @@ export function setupWheelPanZoom(
      },
      { passive: false }
    )
@@ -146,7 +138,7 @@ index 1481f63..a201058 100644
 +  tryOnScopeDispose(() => scheduler.cancel(flushWheel))
  }
 diff --git a/packages/vue/tests/canvas/surface/render-loop.test.ts b/packages/vue/tests/canvas/surface/render-loop.test.ts
-index 10ea6b5..eae02de 100644
+index 1d3447d7..8087264c 100644
 --- a/packages/vue/tests/canvas/surface/render-loop.test.ts
 +++ b/packages/vue/tests/canvas/surface/render-loop.test.ts
 @@ -1,8 +1,10 @@
@@ -160,7 +152,7 @@ index 10ea6b5..eae02de 100644
  
  type EditorEventName = keyof EditorEvents
  
-@@ -337,6 +339,46 @@ describe('canvas render loop', () => {
+@@ -378,6 +380,46 @@ describe('canvas render loop', () => {
      }
    })
  

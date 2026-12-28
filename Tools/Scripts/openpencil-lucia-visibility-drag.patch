@@ -1,9 +1,9 @@
 diff --git a/src/components/LayerTree/LayerTree.vue b/src/components/LayerTree/LayerTree.vue
-index 6f0a3ef..1729c82 100644
+index 8ea7f573..c91286a9 100644
 --- a/src/components/LayerTree/LayerTree.vue
 +++ b/src/components/LayerTree/LayerTree.vue
-@@ -85,6 +85,50 @@ provideLayerTreeUI(() => ui)
- const store = useEditorStore()
+@@ -97,6 +97,50 @@ provideLayerModes((variableModes) => {
+ })
  const viewport = useTemplateRef<HTMLElement>('viewport')
  const mac = /Mac/.test(globalThis.navigator?.platform ?? '')
 +
@@ -53,7 +53,7 @@ index 6f0a3ef..1729c82 100644
  function resizeLayerIcons(event: WheelEvent) {
    if (!bundledInLucia || event.shiftKey || event.altKey ||
        !(event.ctrlKey || (mac && event.metaKey)) || !event.deltaY) return
-@@ -330,6 +374,12 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
+@@ -342,6 +386,12 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
            :style="{ '--lucia-layer-icon-size': bundledInLucia ? `${iconSize}px` : undefined }"
            :data-overflow-end="overflowEnd || undefined"
            @wheel="resizeLayerIcons"
@@ -66,7 +66,7 @@ index 6f0a3ef..1729c82 100644
            @focusin="scope.actions.setFocused(true)"
            @focusout="onFocusOut($event, scope.actions)"
          >
-@@ -485,6 +535,9 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
+@@ -497,6 +547,9 @@ function onFocusOut(event: FocusEvent, actions: LayerTreeRootActions) {
    column-gap: 6px;
    opacity: 1;
  }
@@ -77,7 +77,7 @@ index 6f0a3ef..1729c82 100644
    opacity: 0.7;
  }
 diff --git a/src/components/LayerTree/LayerTreeActions.vue b/src/components/LayerTree/LayerTreeActions.vue
-index 1e1cac0..b82b94d 100644
+index 1e1cac02..b82b94d3 100644
 --- a/src/components/LayerTree/LayerTreeActions.vue
 +++ b/src/components/LayerTree/LayerTreeActions.vue
 @@ -41,6 +41,7 @@ const t = useMessages('menu')

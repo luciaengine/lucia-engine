@@ -1,8 +1,8 @@
 diff --git a/packages/vue/src/shared/input/draw.ts b/packages/vue/src/shared/input/draw.ts
-index 7258faf..7976012 100644
+index ee7e13fa..0b3ffed7 100644
 --- a/packages/vue/src/shared/input/draw.ts
 +++ b/packages/vue/src/shared/input/draw.ts
-@@ -138,6 +138,7 @@ function createDraw(
+@@ -133,6 +133,7 @@ function createDraw(
    const graph = editor.graph
    const preview = editor.beginNodePreview('Draw dimensions')
    let finished = false
@@ -10,7 +10,7 @@ index 7258faf..7976012 100644
  
    function cancel() {
      if (finished) return
-@@ -194,7 +195,13 @@ function createDraw(
+@@ -189,7 +190,13 @@ function createDraw(
      snap,
      nodeId,
      update: (changes) => {

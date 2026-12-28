@@ -13,7 +13,7 @@ if [[ -e "$output" ]]; then
     exit 2
 fi
 
-version=0.18.0
+version=0.19.0
 bun_version=1.4.4
 platform="$(uname -s)-$(uname -m)"
 scratch=$(mktemp -d)
@@ -65,8 +65,8 @@ curl -fLsS --retry 2 "https://registry.npmjs.org/@open-pencil/html-engine/-/html
 (
     cd "$scratch"
     shasum -a 256 -c <<'SUMS'
-13862b1045c2ab5f9c2fa9a4663670b5d946022a71720cfeebf568bb1eb0586d  source.tar.gz
-c9ecee3e09dec4113b9739ddc5de06257845656d8f9df97a9f5b1559a1561e96  html-engine.tgz
+3afe55da0a5a88965e6b900781a949175f8975338e95dc8d973529387ddc3b26  source.tar.gz
+3b326073957351d6d29d2d6e7dbf7c3a80d5a5d6aa1079575ae258489aeff671  html-engine.tgz
 SUMS
     mkdir source
     tar -xf source.tar.gz -C source --strip-components 1
