@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Foundation/NSSharedPtr.hpp>
+#include <dispatch/dispatch.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -53,7 +55,9 @@ public:
 
     // Flushes the dev binary archive once compilation settles (settleDelay since last miss) or
     // periodicInterval has elapsed since the last flush. Fast no-op when clean or disabled.
+    // With a queue, true means one write was submitted. A null queue writes synchronously.
     bool MaybeFlushDevCache(
+        dispatch_queue_t queue,
         std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now(),
         std::chrono::milliseconds settleDelay = std::chrono::milliseconds(5000),
         std::chrono::milliseconds periodicInterval = std::chrono::milliseconds(60000));
@@ -90,8 +94,15 @@ private:
     std::filesystem::path m_ArchivePath;
     NS::SharedPtr<MTL::BinaryArchive> m_Archive;
 
+    // Archive clients may skip a save in progress, but must still serialize with each other.
+    std::shared_mutex m_DevSaveMutex;
     mutable std::shared_mutex m_DevArchiveMutex;
+    dispatch_group_t m_DevFlushGroup = nullptr; // guarded by m_DevArchiveMutex, drained before teardown
     std::filesystem::path m_DevArchivePath;
+    // Keep the first startup batch and rotate later saves. Each writer is serialized once.
+    static constexpr size_t kDevArchiveCount = 8;
+    std::array<NS::SharedPtr<MTL::BinaryArchive>, kDevArchiveCount> m_SavedDevArchives;
+    size_t m_NextDevArchive = 0;
     NS::SharedPtr<MTL::BinaryArchive> m_DevArchive;
     std::chrono::steady_clock::time_point m_LastDevMissTime{};
     std::chrono::steady_clock::time_point m_LastDevFlushTime{};

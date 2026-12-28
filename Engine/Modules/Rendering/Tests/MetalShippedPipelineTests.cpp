@@ -554,6 +554,162 @@ TEST(MetalShippedPipelines, PersistentDevBinaryArchiveServesPipelinesAcrossDevic
     }
 }
 
+TEST(MetalShippedPipelines, FrameQueuesOneDevArchiveWriteAndShutdownDrainsIt)
+{
+    const Stages stages = MakeStages();
+    DeviceDesc desc{};
+    desc.preferredAPI = GraphicsAPI::Metal;
+    desc.enableSwapchain = false;
+    desc.pipelineCacheDirectory = TestDirectory("dev-binary-archive-queued");
+    auto device = DeviceFactory::CreateDevice(desc);
+    ASSERT_NE(device, nullptr);
+    ASSERT_TRUE(device->Initialize(desc));
+    ASSERT_EQ(device->GetAPI(), GraphicsAPI::Metal);
+    auto& metal = static_cast<MetalDevice&>(*device);
+    const auto path = metal.GetDevPipelineCachePath();
+    ASSERT_FALSE(path.empty());
+    ASSERT_TRUE(BuildKernel(*device, stages, 21).IsValid());
+    ASSERT_GT(metal.GetDevPipelineCacheDirtyCount(), 0u);
+
+    // Keep the worker queued across two frame checks. An inline save would already have
+    // published the archive. Never leave the queue suspended on an assertion failure.
+    dispatch_queue_t queue = dispatch_queue_create("Lucia.Metal.CacheTest", DISPATCH_QUEUE_SERIAL);
+    ASSERT_NE(queue, nullptr);
+    const auto now = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    auto request = [&metal, now, queue] {
+        return metal.MaybeFlushDevPipelineCache(now, std::chrono::seconds(5), std::chrono::seconds(60), queue);
+    };
+    dispatch_suspend(queue);
+    const bool first = request();
+    const bool second = request();
+    const auto dirty = metal.GetDevPipelineCacheDirtyCount();
+    const auto written = metal.GetDevPipelineCacheFlushCount();
+    dispatch_resume(queue);
+    dispatch_release(queue);
+    EXPECT_TRUE(first);
+    EXPECT_FALSE(second);
+    EXPECT_GT(dirty, 0u);
+    EXPECT_EQ(written, 0u);
+
+    device->Shutdown();
+    EXPECT_EQ(metal.GetDevPipelineCacheFlushCount(), 1u);
+    ASSERT_TRUE(std::filesystem::exists(path));
+    device.reset();
+    auto next = DeviceFactory::CreateDevice(desc);
+    ASSERT_NE(next, nullptr);
+    ASSERT_TRUE(next->Initialize(desc));
+    ASSERT_EQ(next->GetAPI(), GraphicsAPI::Metal);
+    ASSERT_TRUE(BuildKernel(*next, stages, 21).IsValid());
+    EXPECT_EQ(static_cast<MetalDevice&>(*next).GetPipelineArchiveCounts().DevArchived, 1u);
+}
+
+TEST(MetalShippedPipelines, IncrementalDevArchiveSavesBothFragmentsWithASharedVertex)
+{
+    const Stages first = MakeStages();
+    Stages second = first;
+    second.Fragment = CompileStage(R"(#version 450
+layout(location = 0) out vec4 color;
+void main() { color = vec4(0.5); }
+)", shaderc_fragment_shader, "alternate.frag");
+
+    DeviceDesc desc{};
+    desc.preferredAPI = GraphicsAPI::Metal;
+    desc.enableSwapchain = false;
+    desc.pipelineCacheDirectory = TestDirectory("dev-binary-archive-two-fragments");
+    {
+        auto device = DeviceFactory::CreateDevice(desc);
+        ASSERT_NE(device, nullptr);
+        ASSERT_TRUE(device->Initialize(desc));
+        ASSERT_EQ(device->GetAPI(), GraphicsAPI::Metal);
+        auto& metal = static_cast<MetalDevice&>(*device);
+        for (const Stages& stages : {first, second})
+        {
+            ASSERT_TRUE(BuildTriangle(*device, stages).IsValid());
+            ASSERT_TRUE(metal.MaybeFlushDevPipelineCache(std::chrono::steady_clock::now() +
+                                                         std::chrono::seconds(10)));
+        }
+        EXPECT_EQ(metal.GetDevPipelineCacheFlushCount(), 2u);
+    }
+
+    auto next = DeviceFactory::CreateDevice(desc);
+    ASSERT_NE(next, nullptr);
+    ASSERT_TRUE(next->Initialize(desc));
+    ASSERT_EQ(next->GetAPI(), GraphicsAPI::Metal);
+    ASSERT_TRUE(BuildTriangle(*next, first).IsValid());
+    ASSERT_TRUE(BuildTriangle(*next, second).IsValid());
+    EXPECT_EQ(static_cast<MetalDevice&>(*next).GetPipelineArchiveCounts().DevArchived, 2u);
+
+    // Fill the cache past its limit with new work on the restarted device.
+    auto& metal = static_cast<MetalDevice&>(*next);
+    for (uint32_t value = 1; value <= 10; ++value)
+    {
+        ASSERT_TRUE(BuildKernel(*next, first, value).IsValid());
+        ASSERT_TRUE(metal.MaybeFlushDevPipelineCache(std::chrono::steady_clock::now() +
+                                                     std::chrono::seconds(10)));
+    }
+    next.reset();
+    size_t files = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(desc.pipelineCacheDirectory))
+        if (entry.path().extension() == ".metallib")
+            ++files;
+    EXPECT_LE(files, 8u);
+
+    auto restarted = DeviceFactory::CreateDevice(desc);
+    ASSERT_NE(restarted, nullptr);
+    ASSERT_TRUE(restarted->Initialize(desc));
+    ASSERT_EQ(restarted->GetAPI(), GraphicsAPI::Metal);
+    ASSERT_TRUE(BuildTriangle(*restarted, first).IsValid());
+    ASSERT_TRUE(BuildKernel(*restarted, first, 10).IsValid());
+    EXPECT_EQ(static_cast<MetalDevice&>(*restarted).GetPipelineArchiveCounts().DevArchived, 2u);
+}
+
+TEST(MetalShippedPipelines, DevArchiveRecoversFromPublishFailureAndFillsHolesBeforeEvicting)
+{
+    const Stages stages = MakeStages();
+    DeviceDesc desc{};
+    desc.preferredAPI = GraphicsAPI::Metal;
+    desc.enableSwapchain = false;
+    desc.pipelineCacheDirectory = TestDirectory("dev-binary-archive-recovery");
+    auto device = DeviceFactory::CreateDevice(desc);
+    ASSERT_NE(device, nullptr);
+    ASSERT_TRUE(device->Initialize(desc));
+    ASSERT_EQ(device->GetAPI(), GraphicsAPI::Metal);
+    auto& metal = static_cast<MetalDevice&>(*device);
+    auto path = metal.GetDevPipelineCachePath();
+    ASSERT_FALSE(path.empty());
+    ASSERT_TRUE(std::filesystem::create_directories(path));
+    ASSERT_TRUE(BuildKernel(*device, stages, 1).IsValid());
+    EXPECT_FALSE(metal.MaybeFlushDevPipelineCache(std::chrono::steady_clock::now() +
+                                                 std::chrono::seconds(10)));
+    EXPECT_EQ(metal.GetDevPipelineCacheDirtyCount(), 0u);
+    ASSERT_TRUE(std::filesystem::is_directory(path));
+    ASSERT_TRUE(std::filesystem::remove(path));
+
+    for (uint32_t value = 2; value <= 6; ++value)
+    {
+        if (value == 5)
+        {
+            device.reset();
+            ASSERT_TRUE(std::filesystem::remove(path.replace_extension("1.metallib")));
+            device = DeviceFactory::CreateDevice(desc);
+            ASSERT_NE(device, nullptr);
+            ASSERT_TRUE(device->Initialize(desc));
+            ASSERT_EQ(device->GetAPI(), GraphicsAPI::Metal);
+        }
+        ASSERT_TRUE(BuildKernel(*device, stages, value).IsValid());
+        ASSERT_TRUE(static_cast<MetalDevice&>(*device).MaybeFlushDevPipelineCache(
+            std::chrono::steady_clock::now() + std::chrono::seconds(10)));
+    }
+    device.reset();
+    device = DeviceFactory::CreateDevice(desc);
+    ASSERT_NE(device, nullptr);
+    ASSERT_TRUE(device->Initialize(desc));
+    ASSERT_EQ(device->GetAPI(), GraphicsAPI::Metal);
+    for (uint32_t value : {2u, 4u, 5u, 6u})
+        ASSERT_TRUE(BuildKernel(*device, stages, value).IsValid());
+    EXPECT_EQ(static_cast<MetalDevice&>(*device).GetPipelineArchiveCounts().DevArchived, 4u);
+}
+
 // Depth-only render pipelines (no fragment stage) and mesh render pipelines (no vertex stage)
 // are excluded from the dev binary archive so MTLBinaryArchive::serializeToURL does not fail
 // with "expecting 'fragment' stage" or "missing 'vertex' stage".

@@ -6,10 +6,10 @@
 #include <Metal/Metal.hpp>
 
 #include <cctype>
-#include <cstring>
 #include <format>
 #include <string>
 #include <unistd.h>
+#include <utility>
 
 namespace GameEngine::Rendering
 {
@@ -68,6 +68,23 @@ bool CanUseDevArchive(const MTL::MeshRenderPipelineDescriptor* /*descriptor*/)
 bool CanUseDevArchive(const MTL::ComputePipelineDescriptor* descriptor)
 {
     return descriptor != nullptr;
+}
+
+NS::SharedPtr<MTL::BinaryArchive> OpenBinaryArchive(MTL::Device* device, const std::filesystem::path& path,
+                                                    NS::Error** error)
+{
+    const auto descriptor = NS::TransferPtr(MTL::BinaryArchiveDescriptor::alloc()->init());
+    if (!path.empty())
+        descriptor->setUrl(NS::URL::fileURLWithPath(NS::String::string(path.c_str(), NS::UTF8StringEncoding)));
+    return NS::TransferPtr(device->newBinaryArchive(descriptor.get(), error));
+}
+
+std::filesystem::path DevArchivePath(const std::filesystem::path& base, size_t index)
+{
+    if (index == 0)
+        return base;
+    auto path = base;
+    return path.replace_extension(std::to_string(index) + ".metallib");
 }
 
 std::string SanitizeFilenameToken(std::string_view input)
@@ -131,26 +148,8 @@ bool MetalShippedPipelines::InitializeDevCache(MTL::Device* device, const std::f
     }
 
     const std::filesystem::path cachePath = BuildDevCacheFilePath(device, cacheDirectory, optionsHash);
-    MTL::BinaryArchiveDescriptor* descriptor = MTL::BinaryArchiveDescriptor::alloc()->init();
-    const bool existingFile = std::filesystem::is_regular_file(cachePath, ec) && !ec;
-    if (existingFile)
-    {
-        descriptor->setUrl(NS::URL::fileURLWithPath(NS::String::string(cachePath.c_str(), NS::UTF8StringEncoding)));
-    }
-
     NS::Error* loadError = nullptr;
-    NS::SharedPtr<MTL::BinaryArchive> archive = NS::TransferPtr(device->newBinaryArchive(descriptor, &loadError));
-    if (!archive && existingFile)
-    {
-        Logger::Log::Warning(
-            "MetalDevPipelineCache: cannot load '{}', starting a fresh archive: {}", cachePath.string(),
-            loadError != nullptr ? loadError->localizedDescription()->utf8String() : "unknown error");
-        descriptor->setUrl(nullptr);
-        loadError = nullptr;
-        archive = NS::TransferPtr(device->newBinaryArchive(descriptor, &loadError));
-    }
-    descriptor->release();
-
+    auto archive = OpenBinaryArchive(device, {}, &loadError);
     if (!archive)
     {
         Logger::Log::Warning(
@@ -159,9 +158,45 @@ bool MetalShippedPipelines::InitializeDevCache(MTL::Device* device, const std::f
         return false;
     }
 
+    // Mixing a saved vertex stage and a new fragment in the same writer can cause
+    // serialization to fail. Search immutable batches and append to an empty writer.
+    decltype(m_SavedDevArchives) saved;
+    auto oldest = std::filesystem::file_time_type::max();
+    size_t next = 1;
+    size_t available = kDevArchiveCount;
+    for (size_t i = 0; i < saved.size(); ++i)
+    {
+        const auto path = DevArchivePath(cachePath, i);
+        if (std::filesystem::is_regular_file(path, ec))
+        {
+            loadError = nullptr;
+            saved[i] = OpenBinaryArchive(device, path, &loadError);
+            if (!saved[i])
+                Logger::Log::Warning("MetalDevPipelineCache: cannot load '{}': {}", path.string(),
+                                     loadError ? loadError->localizedDescription()->utf8String() : "unknown error");
+        }
+        if (!saved[i])
+        {
+            if (available == kDevArchiveCount)
+                available = i;
+        }
+        else if (i != 0)
+        {
+            const auto time = std::filesystem::last_write_time(path, ec);
+            if (!ec && time < oldest)
+            {
+                oldest = time;
+                next = i;
+            }
+        }
+    }
+    const bool existingFile = saved[0].get() != nullptr;
     {
         std::unique_lock<std::shared_mutex> lock(m_DevArchiveMutex);
+        m_DevFlushGroup = dispatch_group_create();
         m_DevArchivePath = cachePath;
+        m_SavedDevArchives = std::move(saved);
+        m_NextDevArchive = available < kDevArchiveCount ? available : next;
         m_DevArchive = std::move(archive);
         const auto now = std::chrono::steady_clock::now();
         m_LastDevFlushTime = now;
@@ -180,22 +215,36 @@ bool MetalShippedPipelines::FlushDevCache()
         return false;
 
     const NS::SharedPtr<NS::AutoreleasePool> autoreleasePool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
+    std::unique_lock saveLock(m_DevSaveMutex);
     std::unique_lock<std::shared_mutex> lock(m_DevArchiveMutex);
     if (!m_DevArchive || m_DevArchivePath.empty())
         return false;
 
-    const uint32_t dirtySnapshot = m_DirtyDevPipelines.load(std::memory_order_acquire);
-    if (dirtySnapshot == 0)
+    if (m_DirtyDevPipelines.load(std::memory_order_acquire) == 0)
         return true;
 
     std::error_code dirEc;
     std::filesystem::create_directories(m_DevArchivePath.parent_path(), dirEc);
 
-    std::filesystem::path tempPath = m_DevArchivePath;
-    tempPath += "." + std::to_string(static_cast<unsigned long>(getpid())) + ".tmp";
+    NS::Error* createError = nullptr;
+    auto writer = OpenBinaryArchive(m_DevArchive->device(), {}, &createError);
+    if (!writer)
+    {
+        m_LastDevFlushTime = m_LastDevMissTime = std::chrono::steady_clock::now();
+        Logger::Log::Warning("MetalDevPipelineCache: failed to create the next writer: {}",
+                             createError ? createError->localizedDescription()->utf8String() : "unknown error");
+        return false;
+    }
+    const auto destination = DevArchivePath(m_DevArchivePath, m_NextDevArchive);
+    std::filesystem::path tempPath = destination;
+    static std::atomic<uint64_t> s_NextTempFile{0};
+    tempPath += std::format(".{}.{}.tmp", getpid(), s_NextTempFile.fetch_add(1, std::memory_order_relaxed));
 
+    // Never mutate a batch after serialization, even if publishing the file fails.
+    auto batch = std::exchange(m_DevArchive, std::move(writer));
+    const uint32_t dirtySnapshot = m_DirtyDevPipelines.exchange(0, std::memory_order_acq_rel);
     NS::Error* saveError = nullptr;
-    const bool serialized = m_DevArchive->serializeToURL(
+    const bool serialized = batch->serializeToURL(
         NS::URL::fileURLWithPath(NS::String::string(tempPath.c_str(), NS::UTF8StringEncoding)), &saveError);
     if (!serialized)
     {
@@ -205,40 +254,43 @@ bool MetalShippedPipelines::FlushDevCache()
         const auto now = std::chrono::steady_clock::now();
         m_LastDevFlushTime = now;
         m_LastDevMissTime = now;
-        if (reason != nullptr && std::strstr(reason, "Nothing to serialize") != nullptr)
-        {
-            m_DirtyDevPipelines.store(0, std::memory_order_release);
-        }
-        else
-        {
-            // Back off to avoid hammering Metal's archiver every frame after a pipeline error.
-            m_DirtyDevPipelines.fetch_sub(dirtySnapshot, std::memory_order_acq_rel);
-        }
         Logger::Log::Warning(
             "MetalDevPipelineCache: serializeToURL failed for '{}': {}", tempPath.string(), reason);
         return false;
     }
 
     std::error_code renameEc;
-    std::filesystem::rename(tempPath, m_DevArchivePath, renameEc);
+    std::filesystem::rename(tempPath, destination, renameEc);
     if (renameEc)
     {
         std::error_code removeEc;
         std::filesystem::remove(tempPath, removeEc);
+        m_LastDevFlushTime = m_LastDevMissTime = std::chrono::steady_clock::now();
         Logger::Log::Warning("MetalDevPipelineCache: atomic publish failed ({} -> {}): {}", tempPath.string(),
-                             m_DevArchivePath.string(), renameEc.message());
+                             destination.string(), renameEc.message());
         return false;
     }
 
-    m_DirtyDevPipelines.fetch_sub(dirtySnapshot, std::memory_order_acq_rel);
+    m_SavedDevArchives[m_NextDevArchive] = std::move(batch);
+    if (++m_NextDevArchive == kDevArchiveCount)
+        m_NextDevArchive = 1;
+    for (size_t i = 1; i < kDevArchiveCount; ++i)
+    {
+        if (!m_SavedDevArchives[i])
+        {
+            m_NextDevArchive = i;
+            break;
+        }
+    }
     m_LastDevFlushTime = std::chrono::steady_clock::now();
     m_DevFlushCount.fetch_add(1, std::memory_order_relaxed);
     Logger::Log::Info("MetalDevPipelineCache: flushed {} new pipeline(s) to '{}'", dirtySnapshot,
-                      m_DevArchivePath.string());
+                      destination.string());
     return true;
 }
 
-bool MetalShippedPipelines::MaybeFlushDevCache(std::chrono::steady_clock::time_point now,
+bool MetalShippedPipelines::MaybeFlushDevCache(dispatch_queue_t queue,
+                                               std::chrono::steady_clock::time_point now,
                                                std::chrono::milliseconds settleDelay,
                                                std::chrono::milliseconds periodicInterval)
 {
@@ -248,24 +300,48 @@ bool MetalShippedPipelines::MaybeFlushDevCache(std::chrono::steady_clock::time_p
         return false;
     }
 
-    std::chrono::steady_clock::time_point lastMissTime{};
-    std::chrono::steady_clock::time_point lastFlushTime{};
-    {
-        std::shared_lock<std::shared_mutex> lock(m_DevArchiveMutex);
-        lastMissTime = m_LastDevMissTime;
-        lastFlushTime = m_LastDevFlushTime;
-    }
+    // A frame must never queue behind archive lookup, recording, or the previous write.
+    std::unique_lock lock(m_DevArchiveMutex, std::defer_lock);
+    if (!queue)
+        lock.lock();
+    else if (!lock.try_lock())
+        return false;
+    if (!m_DevFlushGroup || dispatch_group_wait(m_DevFlushGroup, DISPATCH_TIME_NOW) != 0 ||
+        m_DirtyDevPipelines.load(std::memory_order_acquire) == 0)
+        return false;
 
-    const bool settled = now >= lastMissTime && (now - lastMissTime) >= settleDelay;
-    const bool periodicDue = now >= lastFlushTime && (now - lastFlushTime) >= periodicInterval;
+    const bool settled = now >= m_LastDevMissTime && (now - m_LastDevMissTime) >= settleDelay;
+    const bool periodicDue = now >= m_LastDevFlushTime && (now - m_LastDevFlushTime) >= periodicInterval;
     if (!settled && !periodicDue)
         return false;
 
-    return FlushDevCache();
+    if (!queue)
+    {
+        lock.unlock();
+        return FlushDevCache();
+    }
+
+    // Enter the group under the same lock that closes it at shutdown. FlushDevCache owns
+    // an autorelease pool and holds the archive exclusively through serialization and rename.
+    dispatch_group_async_f(m_DevFlushGroup, queue, this, [](void* context) {
+        (void)static_cast<MetalShippedPipelines*>(context)->FlushDevCache();
+    });
+    return true;
 }
 
 void MetalShippedPipelines::ShutdownDevCache()
 {
+    dispatch_group_t group;
+    {
+        std::unique_lock lock(m_DevArchiveMutex);
+        group = std::exchange(m_DevFlushGroup, nullptr);
+    }
+    // A queued write still needs the archive lock. Drain outside it, then persist any later misses.
+    if (group)
+    {
+        (void)dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
+        dispatch_release(group);
+    }
     if (m_DevCacheEnabled.load(std::memory_order_acquire) &&
         m_DirtyDevPipelines.load(std::memory_order_acquire) > 0)
     {
@@ -275,6 +351,7 @@ void MetalShippedPipelines::ShutdownDevCache()
     {
         std::unique_lock<std::shared_mutex> lock(m_DevArchiveMutex);
         m_DevArchive.reset();
+        m_SavedDevArchives = {};
         m_DevArchivePath.clear();
     }
     {
@@ -323,6 +400,9 @@ MetalShippedPipelines::Counts MetalShippedPipelines::GetCounts() const
 template <typename Descriptor>
 void MetalShippedPipelines::RecordIntoDevArchive(Descriptor* descriptor)
 {
+    std::shared_lock saveLock(m_DevSaveMutex, std::try_to_lock);
+    if (!saveLock.owns_lock())
+        return;
     std::unique_lock<std::shared_mutex> lock(m_DevArchiveMutex);
     if (!m_DevArchive)
         return;
@@ -359,10 +439,20 @@ State* MetalShippedPipelines::NewState(MTL::Device* device, const std::filesyste
     const bool devEnabled = m_DevCacheEnabled.load(std::memory_order_acquire) && CanUseDevArchive(descriptor);
     if (devEnabled)
     {
-        std::shared_lock<std::shared_mutex> readLock(m_DevArchiveMutex);
-        if (m_DevArchive)
+        // A cache miss is cheaper than waiting for disk I/O on the calling thread.
+        std::shared_lock saveLock(m_DevSaveMutex, std::try_to_lock);
+        std::shared_lock readLock(m_DevArchiveMutex, std::defer_lock);
+        if (saveLock.owns_lock())
+            readLock.lock();
+        if (readLock.owns_lock() && m_DevArchive)
         {
-            descriptor->setBinaryArchives(NS::Array::array(m_DevArchive.get()));
+            std::array<const NS::Object*, kDevArchiveCount + 1> archives{};
+            size_t count = 0;
+            for (const auto& saved : m_SavedDevArchives)
+                if (saved)
+                    archives[count++] = saved.get();
+            archives[count++] = m_DevArchive.get();
+            descriptor->setBinaryArchives(NS::Array::array(archives.data(), count));
             NS::Error* missError = nullptr;
             if (State* state =
                     NewDeviceState(device, descriptor, MTL::PipelineOptionFailOnBinaryArchiveMiss, &missError))
@@ -395,11 +485,8 @@ NS::SharedPtr<MTL::BinaryArchive> MetalShippedPipelines::Acquire(MTL::Device* de
     std::error_code ec;
     if (archive.empty() || !std::filesystem::is_regular_file(archive, ec))
         return m_Archive;
-    MTL::BinaryArchiveDescriptor* descriptor = MTL::BinaryArchiveDescriptor::alloc()->init();
-    descriptor->setUrl(NS::URL::fileURLWithPath(NS::String::string(archive.c_str(), NS::UTF8StringEncoding)));
     NS::Error* loadError = nullptr;
-    m_Archive = NS::TransferPtr(device->newBinaryArchive(descriptor, &loadError));
-    descriptor->release();
+    m_Archive = OpenBinaryArchive(device, archive, &loadError);
     if (!m_Archive)
         Logger::Log::Warning("MetalShippedPipelines: cannot load '{}', every pipeline compiles at run time: {}",
                              archive.string(),
