@@ -326,7 +326,7 @@ bool RuntimeHost::InitRendering()
     if (m_Application.GetConfig().Headless)
     {
         auto& engine = EngineCore::GetInstance();
-        if (!engine.EnableRenderingLoop(nullptr))
+        if (!engine.EnableRenderingLoop(static_cast<Engine::Renderer::IWorldRenderer*>(nullptr)))
         {
             Logger::Log::Error("Runtime: Failed to enable the engine's system schedule");
             return false;
@@ -350,7 +350,9 @@ bool RuntimeHost::InitRendering()
     params.width = static_cast<uint32>(fbW > 0 ? fbW : m_Desc.WindowWidth);
     params.height = static_cast<uint32>(fbH > 0 ? fbH : m_Desc.WindowHeight);
     params.windowTargetChannel = &EngineCore::GetInstance().GetStartupChannel();
-    params.createRenderServices = true;
+    params.createWorldRenderer = true;
+    params.worldRendererId = m_Desc.WorldRenderer;
+    params.customWorldRendererFactory = m_Desc.WorldRendererFactory;
 
     if (!m_RenderCtx->Initialize(params))
     {
@@ -375,22 +377,27 @@ bool RuntimeHost::InitRendering()
             });
     }
 
-    auto* rs = m_RenderCtx->GetRenderServices();
-    if (!rs)
+    auto* worldRenderer = m_RenderCtx->GetWorldRenderer();
+    if (!worldRenderer)
     {
-        Logger::Log::Error("Runtime: RenderServices was not created");
+        Logger::Log::Error("Runtime: IWorldRenderer was not created");
         return false;
     }
-    m_HostViews = std::make_unique<HostViews>(*rs);
+    auto* rs = m_RenderCtx->GetRenderServices();
+    if (rs)
+        m_HostViews = std::make_unique<HostViews>(*rs);
 
-    // Enable the engine-managed rendering loop (ECS extraction, culling, draw list build).
+    // Enable the engine-managed rendering loop for the active world renderer.
     auto& engine = EngineCore::GetInstance();
-    if (!engine.EnableRenderingLoop(rs))
+    if (!engine.EnableRenderingLoop(worldRenderer))
     {
         Logger::Log::Error("Runtime: Failed to enable engine-managed rendering loop");
         return false;
     }
     engine.SetRenderingLoopAutoDrive(true);
+
+    if (!rs)
+        return true;
 
     // The host owns BeginFrame / BuildFrameGraph / blit / Present in Render().
     // Keep ECS housekeeping (extraction, batch keys, buffer finalize) in the loop
@@ -453,9 +460,11 @@ Engine::Renderer::PipelineResolveFailure RuntimeHost::LoadRenderPipeline()
     // Headless: nothing renders, so there is no pipeline to resolve.
     if (m_Application.GetConfig().Headless)
         return Engine::Renderer::PipelineResolveFailure::None;
+    if (!m_RenderCtx || !m_RenderCtx->GetWorldRenderer())
+        return Engine::Renderer::PipelineResolveFailure::LoadFailed;
     auto* rs = m_RenderCtx->GetRenderServices();
     if (!rs)
-        return Engine::Renderer::PipelineResolveFailure::LoadFailed;
+        return Engine::Renderer::PipelineResolveFailure::None;
 
     // Without the key the host renders with the engine's default pipeline,
     // the one the editor renders with.
@@ -511,9 +520,10 @@ RuntimeFrameResult RuntimeHost::RenderHostFrame(float deltaTime)
     // A device job that InitRendering has not joined yet is not usable.
     if ((!m_Window && !m_Application.GetConfig().Offscreen) || !GetRenderDeviceContext())
         return RuntimeFrameResult::NoRenderDevice;
+    auto* worldRenderer = m_RenderCtx->GetWorldRenderer();
     auto* rs = m_RenderCtx->GetRenderServices();
     auto* device = m_RenderCtx->GetDevice();
-    if (!rs || !device)
+    if (!worldRenderer || !device)
         return RuntimeFrameResult::NoRenderDevice;
 
     // Drive the device-loss rebuild retry every tick (the editor does this in its
@@ -555,6 +565,19 @@ RuntimeFrameResult RuntimeHost::RenderHostFrame(float deltaTime)
     const uint32_t h = fbH > 0 ? static_cast<uint32_t>(fbH) : 1u;
     // Read every frame: a move to a screen of another density changes the world's scale on this frame.
     // Each supported platform scales both axes by one factor, so X is the density.
+    if (!rs)
+    {
+        if (m_ViewId == 0)
+            m_ViewId = worldRenderer->CreateView("RuntimeHost View");
+        RenderCustomWorldRendererFrameRG(*worldRenderer, *device, world, w, h,
+                                         ColorLinear(0.02f, 0.02f, 0.02f, 1.0f), deltaTime);
+        if (m_Application.GetConfig().Offscreen)
+            device->FinalizeFrame();
+        else
+            device->Present();
+        return RuntimeFrameResult::Rendered;
+    }
+
     float densityX = 1.0f;
     float densityY = 1.0f;
     if (m_Window)
@@ -922,6 +945,156 @@ void RuntimeHost::RenderFrameRG(Engine::Renderer::RenderServices& rs,
     }
 }
 
+void RuntimeHost::RenderCustomWorldRendererFrameRG(Engine::Renderer::IWorldRenderer& worldRenderer,
+                                                   Rendering::IDevice& device, ECS::World* world,
+                                                   uint32_t w, uint32_t h,
+                                                   const ColorLinear& clearColor, float deltaTime)
+{
+    using namespace Rendering;
+
+    if (!m_RenderGraphStream.Frame)
+        m_RenderGraphStream = RenderGraph::MakeWindowRGFrame(device);
+    const uint64_t frameIndex = m_RGFrameIndex++;
+    m_RenderGraphStream.Frame->BeginFrame(frameIndex);
+
+    if (!m_GameUI)
+    {
+        m_GameUI = GameUIHost::CreateForHost(
+            &device, &EngineCore::GetInstance().GetAssetManager(),
+            &EngineCore::GetInstance().GetJobSystem(),
+            EngineCore::GetInstance().GetResolvedAssetRoot(), /*neverClearTarget=*/false);
+        m_GameUI->GetUIManager()->SetScaleSettings(m_Desc.UIScale);
+    }
+    GameUI::SetHost(m_GameUI.get());
+    m_GameUI->SetWorldSpaceCameraId(m_CameraId);
+    const bool hasHudDocuments = m_GameUI->SyncDocuments(world);
+
+    const TextureFormat presentedFormat = m_Application.GetConfig().Offscreen
+        ? TextureFormat::BGRA8_UNORM
+        : device.GetWindowTargetSwapchainFormat(m_RenderCtx->GetWindowTarget());
+    RenderGraph::RGTexture backbuffer{};
+    if (m_Application.GetConfig().Offscreen)
+    {
+        constexpr auto usage = static_cast<uint32_t>(TextureUsage::RenderTarget) |
+                               static_cast<uint32_t>(TextureUsage::TransferSrc);
+        backbuffer = m_RenderGraphStream.Frame->CreateTexture(
+            "OffscreenOutput", Engine::Renderer::Pipeline::MakeViewTargetDescRG(
+                "OffscreenOutput", w, h, presentedFormat, usage, 1u));
+        m_RenderGraphStream.Frame->MarkOutput(backbuffer);
+    }
+    else
+    {
+        backbuffer = m_RenderGraphStream.Frame->ImportBackbuffer();
+    }
+
+    if (device.BuildsPipelineRequestsOffCallingThread())
+    {
+        Engine::Renderer::RequestViewFinalizePipelineAhead(&device, TextureFormat::R16G16B16A16_FLOAT);
+        if (backbuffer.IsValid())
+        {
+            const TextureFormat bbFormat = presentedFormat != TextureFormat::Unknown
+                                               ? presentedFormat
+                                               : device.GetSwapchainTextureFormat();
+            if (bbFormat != TextureFormat::Unknown)
+            {
+                PipelineFormatKey bbFormats{};
+                bbFormats.ColorFormats[0] = bbFormat;
+                bbFormats.ColorCount = 1u;
+                bbFormats.RasterizationSamples = 1u;
+                Passes::RequestSRGBEncodePipeline(device, bbFormats);
+            }
+        }
+    }
+
+    Engine::Renderer::ViewRenderRequest request{};
+    request.View = m_ViewId;
+    request.World = world;
+    request.Width = w;
+    request.Height = h;
+    request.SampleCount = 1u;
+    request.ClearColor = clearColor;
+
+    const Engine::Renderer::FrameRenderContext renderContext{deltaTime, frameIndex};
+    const std::span<const Engine::Renderer::ViewRenderOutput> outputs =
+        worldRenderer.RenderViews(*m_RenderGraphStream.Frame,
+                                  std::span<const Engine::Renderer::ViewRenderRequest>(&request, 1),
+                                  renderContext);
+
+    RenderGraph::RGTexture renderedColor{};
+    UI::UITextureSpace outputSpace = UI::UITextureSpace::DisplayLinearSdr();
+    if (!outputs.empty())
+    {
+        renderedColor = outputs[0].FinalColor;
+        outputSpace = outputs[0].ColorSpace;
+    }
+
+    RenderGraph::RGTexture presentSrc = renderedColor;
+    auto finalizeInput = Passes::FinalizeInputSpace::Linear;
+    if (renderedColor.IsValid())
+    {
+        const Engine::Renderer::ViewFinalizeResult view = Engine::Renderer::DeclareViewFinalize(
+            *m_RenderGraphStream.Frame, renderedColor,
+            backbuffer.IsValid() ? backbuffer : renderedColor,
+            outputSpace, "RuntimeHost", /*debandThresholdLsb=*/0.0f, presentedFormat,
+            /*hostRefusal=*/false);
+        if (view.Step.has_value())
+        {
+            presentSrc = view.Image;
+            finalizeInput = Passes::FinalizeInputSpace::EncodedSrgb;
+        }
+        if (hasHudDocuments && m_UiCompositedFrame != m_RenderGraphStream.Frame->FrameIndex())
+        {
+            const auto& uiDesc = m_RenderGraphStream.Frame->Graph().ResourceDesc(view.Image.Id);
+            m_GameUI->UpdateAndRender(
+                *m_RenderGraphStream.Frame, view.Image,
+                UI::UITargetSpace::ForPipelineOutput(view.Space, device.GetActiveHdrOutputMode()),
+                uiDesc.Width, uiDesc.Height);
+        }
+    }
+
+    RuntimeFrameReadback readback(
+        *m_RenderGraphStream.Frame, device,
+        {.PresentSrc = presentSrc,
+         .PresentInput = finalizeInput,
+         .PresentSpace = finalizeInput == Passes::FinalizeInputSpace::EncodedSrgb
+                             ? UI::UITextureSpace::SrgbAuthored()
+                             : outputSpace,
+         .PresentedFormat = presentedFormat,
+         .DebandThresholdLsb = 0.0f});
+    if (m_Hooks.OnFrameComposited)
+        m_Hooks.OnFrameComposited(readback);
+
+    if (presentSrc.IsValid() && backbuffer.IsValid())
+    {
+        const auto terminalQuantizer = Passes::SelectTransferQuantizer(
+            finalizeInput == Passes::FinalizeInputSpace::EncodedSrgb, presentedFormat,
+            presentedFormat);
+        Passes::AddSRGBEncodePassRG(
+            *m_RenderGraphStream.Frame, presentSrc, backbuffer,
+            {.InputSpace = finalizeInput,
+             .Quantizer = terminalQuantizer,
+             .VolumeDebandThresholdLsb = 0.0f,
+             .DitherPhase = Passes::ScreenDitherPhase(m_RenderGraphStream.Frame->FrameIndex())});
+    }
+    else if (!m_WarnedNoOutput)
+    {
+        Logger::Log::Error(
+            "Runtime(CustomWorldRenderer): no FinalColor output for view {} — nothing reaches the swapchain",
+            m_ViewId);
+        m_WarnedNoOutput = true;
+    }
+
+    const uint64_t submittedFramesBefore = m_RenderGraphStream.Frame->SubmittedFrameCount();
+    m_RenderGraphStream.Frame->Execute();
+    Engine::Renderer::NotifyRenderGraphExecution(*m_RenderGraphStream.Frame, submittedFramesBefore,
+                                                   nullptr);
+    if (m_RenderGraphStream.Frame->SubmittedFrameCount() != submittedFramesBefore)
+    {
+        worldRenderer.OnFrameSubmitted(*m_RenderGraphStream.Frame,
+                                       m_RenderGraphStream.Frame->SubmissionToken());
+    }
+}
+
 void RuntimeHost::Shutdown()
 {
     Settings::PlayerSettingsHost::SetTargets(EngineCore::GetInstance().GetPlayerSettings(), {});
@@ -939,6 +1112,8 @@ void RuntimeHost::Shutdown()
     {
         if (auto* rs = m_RenderCtx->GetRenderServices())
             rs->Spine().RemovePipelineInstanceForFrame(m_RenderGraphStream.Frame.get());
+        else if (auto* worldRenderer = m_RenderCtx->GetWorldRenderer())
+            worldRenderer->OnFrameStreamRetired(*m_RenderGraphStream.Frame);
     }
     m_RenderGraphStream.Frame.reset();
     m_RenderGraphStream.UploadRing.reset();
@@ -957,6 +1132,14 @@ void RuntimeHost::Shutdown()
         {
             rs->Views().ReleaseCamera(m_CameraId);
             m_CameraId = 0;
+        }
+    }
+    else if (auto* worldRenderer = m_RenderCtx ? m_RenderCtx->GetWorldRenderer() : nullptr)
+    {
+        if (m_ViewId != 0)
+        {
+            worldRenderer->DestroyView(m_ViewId);
+            m_ViewId = 0;
         }
     }
 

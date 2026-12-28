@@ -181,7 +181,7 @@ TEST_F(PlayModePauseTests, StopPutsTheClockBackAsPlayFoundItWithNoPause)
 TEST_F(PlayModePauseTests, PauseStopsThePhysicsSystemsAndKeepsTheAnimationSystemOn)
 {
     EngineCore& engine = EngineCore::GetInstance();
-    ASSERT_TRUE(engine.EnableRenderingLoop(nullptr));
+    ASSERT_TRUE(engine.EnableRenderingLoop(static_cast<Engine::Renderer::IWorldRenderer*>(nullptr)));
     GameEngine::ECS::SystemManager* systems = engine.GetRenderingLoop()->GetSystemManager();
     ASSERT_NE(systems, nullptr);
     const GameEngine::ECS::ISystem* physics = systems->GetSystem<GameEngine::PhysicsECS::PhysicsWritebackSystem>();
@@ -222,7 +222,7 @@ TEST_F(PlayModePauseTests, PauseStopsThePhysicsSystemsAndKeepsTheAnimationSystem
 TEST_F(PlayModePauseTests, PlayEnablesTheBridgeAndPauseAndStopTurnItOff)
 {
     EngineCore& engine = EngineCore::GetInstance();
-    ASSERT_TRUE(engine.EnableRenderingLoop(nullptr));
+    ASSERT_TRUE(engine.EnableRenderingLoop(static_cast<Engine::Renderer::IWorldRenderer*>(nullptr)));
     GameEngine::ECS::SystemManager* systems = engine.GetRenderingLoop()->GetSystemManager();
     ASSERT_NE(systems, nullptr);
     GameEngine::Editor::UndoRedoService undo;

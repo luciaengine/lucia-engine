@@ -5,6 +5,7 @@
 #include "Core/WindowInputRouter.h"
 #include "Engine/Build/GameConfig.h"
 #include "Engine/Rendering/AntiAliasingProjectSettings.h"
+#include "Engine/Rendering/IWorldRenderer.h"
 #include "Engine/Rendering/LodProjectSettings.h"
 #include "Engine/Rendering/SurfaceBlend.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialProjectSettings.h"
@@ -76,6 +77,10 @@ struct RuntimeHostDesc
     /// Asset-relative path of the .rendergraph to render with; empty selects the engine's
     /// default pipeline.
     std::string RenderPipeline;
+    /// Registered IWorldRenderer identifier; empty selects the default RenderServices renderer.
+    std::string WorldRenderer;
+    /// Optional factory overriding WorldRenderer registry lookup for this host.
+    Engine::Renderer::WorldRendererFactory WorldRendererFactory;
     /// The HUD's scale policy.
     UI::UIScaleSettings UIScale;
     /// Lets the render device read its fault injection from the environment
@@ -216,6 +221,10 @@ private:
     // frame finalizes its canvas image.
     void RenderFrameRG(Engine::Renderer::RenderServices& rs, Rendering::IDevice& device,
                        uint32_t w, uint32_t h, const ColorLinear& clear, bool composited, float deltaTime);
+    void RenderCustomWorldRendererFrameRG(Engine::Renderer::IWorldRenderer& worldRenderer,
+                                          Rendering::IDevice& device, ECS::World* world,
+                                          uint32_t w, uint32_t h, const ColorLinear& clear,
+                                          float deltaTime);
     // Reconcile changes to the request and monitor on the active target before acquiring an image.
     void RefreshWindowOutput(Rendering::IDevice& device);
     // Recreates the window's swapchain at a positive framebuffer size.

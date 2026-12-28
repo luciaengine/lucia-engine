@@ -210,6 +210,8 @@ set(ENGINE_SOURCES
 	Source/Assets/AnimationClip.cpp
 	Source/Assets/AnimationClipSchema.cpp
 	Source/Engine/Rendering/RenderingLoop.cpp
+	Source/Engine/Rendering/DefaultWorldRenderer.cpp
+	Source/Engine/Rendering/WorldRendererRegistry.cpp
 	Source/Engine/Rendering/DeviceLostEcsRecovery.cpp
 	Source/Engine/Rendering/MeshReloadBoundsRefresh.cpp
 	Source/Engine/Rendering/RenderDeviceContext.cpp
@@ -414,6 +416,10 @@ set(ENGINE_HEADERS
 	# Rendering hot-reload bridge header
 	Include/Engine/RenderingHotReloadBridge.h
 	Include/Engine/Rendering/RenderDeviceContext.h
+	Include/Engine/Rendering/IWorldRenderer.h
+	Include/Engine/Rendering/DefaultWorldRenderer.h
+	Include/Engine/Rendering/WorldRendererExtension.h
+	Include/Engine/Rendering/WorldRendererRegistry.h
 	Include/Engine/Rendering/StagingView.h
 	Include/Engine/Rendering/StagingViewPool.h
 	Include/Engine/Rendering/RenderTargetTextures.h
@@ -3890,6 +3896,7 @@ endif()
 			if((GTest_FOUND OR TARGET GTest::gtest) AND NOT EMSCRIPTEN)
 			    add_executable(RuntimeHostTests
 			        Tests/RuntimeHostTests.cpp
+			        Tests/WorldRendererTests.cpp
 			        Tests/HudPointerTests.cpp
 			        Tests/ManagedSystemBridgeTests.cpp
 			        Tests/SteadyFrameAllocationTests.cpp

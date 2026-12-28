@@ -1,6 +1,8 @@
 #include "Engine/Rendering/RenderDeviceContext.h"
 
+#include "Engine/Rendering/DefaultWorldRenderer.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/WorldRendererRegistry.h"
 #include "JobSystem/JobChannel.h"
 #include "Logger/Logger.h"
 #include "Platform/Capabilities.h"
@@ -162,25 +164,36 @@ bool RenderDeviceContext::Initialize(const InitParams& params)
         Logger::Log::Info("[Startup]   Swapchain: {:.1f}ms", MsSince(tSwap));
     }
 
-    if (params.createRenderServices)
+    if (params.createWorldRenderer || params.createRenderServices)
     {
         auto tRS = std::chrono::high_resolution_clock::now();
-        m_RenderServices = std::make_unique<GameEngine::Engine::Renderer::RenderServices>();
-        if (!m_RenderServices)
+        if (params.customWorldRendererFactory)
         {
-            Logger::Log::Error("RenderDeviceContext::Initialize: failed to allocate RenderServices");
+            m_WorldRenderer = params.customWorldRendererFactory();
+        }
+        else
+        {
+            m_WorldRenderer = WorldRendererRegistry::Get().Create(params.worldRendererId);
+        }
+        if (!m_WorldRenderer)
+        {
+            Logger::Log::Error("RenderDeviceContext::Initialize: failed to create world renderer '{}'",
+                               params.worldRendererId.empty() ? WorldRendererRegistry::kDefaultRendererId
+                                                              : std::string_view(params.worldRendererId));
             Shutdown();
             return false;
         }
 
-        if (!m_RenderServices->Initialize(device))
+        RendererInitContext initContext{};
+        initContext.Device = device;
+        if (!m_WorldRenderer->Initialize(initContext))
         {
-            Logger::Log::Error("RenderDeviceContext::Initialize: RenderServices::Initialize failed");
+            Logger::Log::Error("RenderDeviceContext::Initialize: IWorldRenderer::Initialize failed");
             Shutdown();
             return false;
         }
 
-        Logger::Log::Info("[Startup]   RenderServices: {:.1f}ms", MsSince(tRS));
+        Logger::Log::Info("[Startup]   WorldRenderer: {:.1f}ms", MsSince(tRS));
     }
 
     Logger::Log::Info("[Startup] RenderDeviceContext TOTAL: {:.1f}ms", MsSince(tCtxStart));
@@ -195,7 +208,7 @@ void RenderDeviceContext::Shutdown()
     // The next Initialize reads its own params, not this creation's description.
     m_CreationDesc.reset();
 
-    if (!GetDevice() && !m_RenderServices)
+    if (!GetDevice() && !m_WorldRenderer)
     {
         m_Initialized = false;
         return;
@@ -208,12 +221,12 @@ void RenderDeviceContext::Shutdown()
             device->WaitForIdle();
     }
 
-    // Tear down RenderServices first so it can release device-backed resources
+    // Tear down the world renderer first so it can release device-backed resources
     // while the device is still valid.
-    if (m_RenderServices)
+    if (m_WorldRenderer)
     {
-        m_RenderServices->Shutdown();
-        m_RenderServices.reset();
+        m_WorldRenderer->Shutdown();
+        m_WorldRenderer.reset();
     }
 
     // Detach/destroy this context's window target before device shutdown.
@@ -234,16 +247,35 @@ void RenderDeviceContext::Shutdown()
     m_Initialized = false;
 }
 
+RenderServices* RenderDeviceContext::GetRenderServices() const
+{
+    if (!m_WorldRenderer)
+        return nullptr;
+    auto* ext = m_WorldRenderer->GetExtension<DefaultRendererExtension>();
+    return ext ? &ext->Services : nullptr;
+}
+
 std::unique_ptr<GameEngine::Rendering::IDevice> RenderDeviceContext::ReleaseDevice()
 {
     m_Initialized = false;
     return std::move(m_Device);
 }
 
+std::unique_ptr<IWorldRenderer> RenderDeviceContext::ReleaseWorldRenderer()
+{
+    m_Initialized = false;
+    return std::move(m_WorldRenderer);
+}
+
 std::unique_ptr<GameEngine::Engine::Renderer::RenderServices> RenderDeviceContext::ReleaseRenderServices()
 {
     m_Initialized = false;
-    return std::move(m_RenderServices);
+    auto* defaultRenderer = dynamic_cast<DefaultWorldRenderer*>(m_WorldRenderer.get());
+    if (!defaultRenderer)
+        return nullptr;
+    auto released = defaultRenderer->ReleaseRenderServices();
+    m_WorldRenderer.reset();
+    return released;
 }
 
 bool RenderDeviceContext::ActivateWindowTarget() const

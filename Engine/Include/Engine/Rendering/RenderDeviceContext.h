@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/Rendering/IWorldRenderer.h"
 #include "JobSystem/TaskHandle.h"
 #include "Rendering/Core/Device.h"
 #include "Types/Types.h"
@@ -7,6 +8,7 @@
 #include <cassert>
 #include <memory>
 #include <optional>
+#include <string>
 #include "Rendering/Camera/CameraDerivation.h"
 
 namespace JobSystem
@@ -60,8 +62,12 @@ class RenderDeviceContext final
         // waits for it before the first frame. Null creates it on the calling thread.
         JobSystem::JobChannel* windowTargetChannel = nullptr;
 
-        // Create and own RenderServices for this device.
+        // Create and own RenderServices (via DefaultWorldRenderer) for this device.
         bool createRenderServices = false;
+        // Create and own an IWorldRenderer selected by worldRendererId or customWorldRendererFactory.
+        bool createWorldRenderer = false;
+        std::string worldRendererId;
+        WorldRendererFactory customWorldRendererFactory;
     };
 
     RenderDeviceContext();
@@ -88,7 +94,8 @@ class RenderDeviceContext final
         assert(!m_DeviceCreation.IsValid() && "RenderDeviceContext::GetDevice before Initialize joined the device creation");
         return m_OwnsDevice ? m_Device.get() : m_AttachedDevice;
     }
-    RenderServices* GetRenderServices() const { return m_RenderServices.get(); }
+    IWorldRenderer* GetWorldRenderer() const { return m_WorldRenderer.get(); }
+    RenderServices* GetRenderServices() const;
     Rendering::WindowTargetHandle GetWindowTarget() const { return m_WindowTarget; }
     bool HasWindowTarget() const { return m_WindowTarget.IsValid(); }
     bool ActivateWindowTarget() const;
@@ -96,6 +103,7 @@ class RenderDeviceContext final
 
     // Advanced: release ownership (callers take over lifetime).
     std::unique_ptr<Rendering::IDevice> ReleaseDevice();
+    std::unique_ptr<IWorldRenderer> ReleaseWorldRenderer();
     std::unique_ptr<RenderServices> ReleaseRenderServices();
 
   private:
@@ -121,7 +129,7 @@ class RenderDeviceContext final
     JobSystem::TaskHandle m_DeviceCreation;
     Rendering::IDevice* m_AttachedDevice = nullptr; // not owned
     Rendering::WindowTargetHandle m_WindowTarget{};
-    std::unique_ptr<RenderServices> m_RenderServices;
+    std::unique_ptr<IWorldRenderer> m_WorldRenderer;
 };
 
 } // namespace GameEngine::Engine::Renderer

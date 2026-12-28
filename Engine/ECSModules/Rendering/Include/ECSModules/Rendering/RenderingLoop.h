@@ -1,20 +1,19 @@
 #pragma once
 
-#include "ECS/ChangeFilter.h"
 #include "ECS/Systems.h"
 #include "Core/Engine.h"
-#include "ECSModules/Rendering/Systems/RegisterRenderingSystems.h"
 #include "ECS/SystemScheduling.h"
 #include "Engine/Rendering/SceneResolveService.h"
-#include "Engine/Rendering/SkeletonResolveState.h"
 
 #include <chrono>
+#include <memory>
 
 namespace GameEngine {
 struct SceneLoaderTestAccess;
 
 namespace Engine::Renderer {
 
+class IWorldRenderer;
 class RenderServices;
 struct RenderExtractionStats;
 
@@ -24,10 +23,11 @@ public:
     // binding models and materials that have landed (SceneResolveService::Step).
     static constexpr std::chrono::microseconds kResolveFrameSlice{2000};
 
-    RenderingLoop() = default;
-    ~RenderingLoop() = default;
+    RenderingLoop();
+    ~RenderingLoop();
 
-    // Initialize the shared schedule and contribute rendering systems.
+    // Initialize the shared schedule and bind the active world renderer.
+    bool Initialize(IWorldRenderer* worldRenderer);
     bool Initialize(RenderServices* renderServices);
 
     // Modules add systems to the shared schedule before building it.
@@ -74,26 +74,13 @@ private:
 
     std::unique_ptr<ECS::SystemManager> m_Systems;
     std::unique_ptr<ECS::SystemScheduleBuilder> m_Schedule;
-    RenderServices* m_RenderServices = nullptr; // non-owning, for per-frame setup
+    std::unique_ptr<IWorldRenderer> m_OwnedAdapter;
+    IWorldRenderer* m_WorldRenderer = nullptr;
     bool m_Initialized = false;
     bool m_ScheduleBuilt = false;
-    // Q6 slice 3b: last observed device rebuild generation. When the device's
-    // generation moves, the ECS component-handle recovery pass runs once on the
-    // world before extraction resumes (see Update).
-    uint64 m_LastDeviceRebuildGeneration = 0;
-    // Q6 slice 4: whether the previous tick suppressed the render-services frame
-    // while the device was rebuilding, and when suppression began — so the first
-    // resumed tick can log the observed recovery wall-time (loss -> first frame).
-    bool m_RenderSuppressed = false;
-    std::chrono::steady_clock::time_point m_SuppressionStart{};
-    // Main-thread bind of Changed MeshRenderers (play spawn). Must not live
-    // inside RenderExtractionSystem — that Update runs on a job worker and
-    // RegisterAndPrewarmMaterial asserts the owner thread.
-    ECS::ChangeGate m_MeshBindGate{};
     SceneResolveService m_SceneResolves;
     std::chrono::microseconds m_ResolveSlice = kResolveFrameSlice;
     std::chrono::microseconds m_LastResolveStepTime{0};
-    SkeletonResolveState m_SkeletonResolveState{};
 };
 
 } } // namespace GameEngine::Engine::Renderer

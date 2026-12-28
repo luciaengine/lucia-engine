@@ -15,7 +15,13 @@ class World;
 
 namespace GameEngine::Engine::Renderer
 {
+class IWorldRenderer;
 class RenderServices;
+}
+
+namespace GameEngine::Rendering
+{
+class IDevice;
 }
 
 namespace GameEngine::Plugins
@@ -32,6 +38,8 @@ struct PluginDescriptor
 struct EnginePluginContext
 {
     Engine::Renderer::RenderServices* RenderServices = nullptr;
+    Engine::Renderer::IWorldRenderer* WorldRenderer = nullptr;
+    Rendering::IDevice* Device = nullptr;
 };
 
 class IEnginePlugin

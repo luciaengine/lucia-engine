@@ -1,0 +1,316 @@
+---
+title: Swappable renderer architecture
+description: Architecture for decoupling world renderers from the engine host through an IWorldRenderer boundary and a C ABI scene delta stream.
+---
+
+Status: PROPOSED.
+
+## Overview
+
+This document defines an architecture that lets Lucia swap world renderers without sacrificing native GPU performance or multiplying platform validation cost. The design keeps Lucia's graphics device abstraction (`Rendering::IDevice`), render graph (`RGFrame` and `RGGraph`), and UI stack (`UIManager`) unchanged. It separates high-speed native rendering from external backends through two narrow seams:
+
+1. `IWorldRenderer` for native C++ renderers that execute directly on `Rendering::IDevice` and `RGFrame` (Vulkan, Metal, and WebGPU).
+2. `RenderSceneDelta` (a versioned C ABI change stream) for foreign-device backends such as Rust (`wgpu` or `ash`), Three.js, and external CPU, CUDA, or OptiX path tracers.
+
+The design also keeps the fast-path rule for Three.js explicit. Applications can use Three.js as the feature-rich JavaScript scene, loader, and addon layer while Lucia's native Vulkan, Metal, or WebGPU renderer performs the heavy GPU rendering work. When a target needs Three.js itself to draw pixels (such as a browser fallback or preview), the same `RenderSceneDelta` stream drives Three.js in reverse without adding overhead to native builds.
+
+## Swap boundaries
+
+A swappable renderer can be cut at three levels. Each level trades flexibility against refactor scope, UI coupling, and asset portability.
+
+| Level | Shared foundation | Swapped layer | Fit for Lucia |
+| --- | --- | --- | --- |
+| Level A: Render pipeline swap | `IDevice`, `RGFrame`, `TextureService`, `MeshGPURegistry`, `MaterialSystem`, `GPUScene`, `UIManager` | Pass graph, lighting model, shadows, and post-processing through `.rendergraph` and `IRenderPipelineNode` | Mostly exists today inside `DefaultWorldRenderer`. It does not let a lean 2D renderer or standalone path tracer skip the GPU-driven Forward+ spine. |
+| Level B: World renderer swap (recommended native target) | `IDevice`, `RGFrame`, `UIManager`, ECS, `AssetManager`, `RuntimeHost`, and editor chrome | Entire world renderer: scene sync, culling, GPU scene layout, material compilation, shadows, lighting, and passes | Cleanest native seam. Gives zero per-draw overhead, preserves Vulkan, Metal, and WebGPU support, and composes directly into `UIManager`. |
+| Level C: Foreign RHI swap | ECS, assets, and windowing | Replaces `IDevice` and `RGFrame` directly | Rejected as a general engine contract. `UIManager` has 172 includes of `Rendering/` and renders through `IDevice` and `RGFrame`, so replacing `IDevice` forces cross-API interop or a second UI backend. |
+
+Level B is the recommended native architecture. It keeps Level A inside `DefaultWorldRenderer` so existing `.rendergraph` customization continues to work. Foreign-device backends avoid Level C by consuming `RenderSceneDelta` and optionally handing finished frames back through external texture import.
+
+## Current architecture and coupling points
+
+### What is already decoupled
+
+Several foundations in the repository already support swappable renderers:
+
+- `Rendering::IDevice` (`Engine/Modules/Rendering/Include/Rendering/Core/Device.h`, 3,596 lines) abstracts Vulkan, Metal, and WebGPU behind `IDevice::CreateDevice(DeviceDesc)`.
+- `UIManager` (`Engine/Modules/UI/Include/UI/UIManager.h`) requires only `IDevice*`, `RGFrame&`, a target `RGTexture`, and `UI::UITextureSpace`. It does not depend on `RenderServices`.
+- `RGFrame` and `RGGraph` (`Engine/Modules/Rendering/Include/Rendering/Core/RenderGraph/`) manage pass barriers, transient allocation, and upload rings with no Forward+ assumptions.
+- `MaterialSystem` (`Engine/Include/Engine/Rendering/MaterialSystem.h`) and `FrameOrchestrator` (`Engine/Include/Engine/Rendering/FrameOrchestrator.h`) already extract major responsibilities out of `RenderServices`.
+- `EnginePluginRegistry` (`Engine/Modules/PluginAPI/Include/PluginAPI/EnginePlugin.h`) handles late plugin registration, replace-forward reloads, and world hooks.
+
+### Current blockers
+
+One concrete class sits between the host and the rendering backends: `Engine::Renderer::RenderServices` (`Engine/Include/Engine/Rendering/RenderServices.h`, 2,899 lines). It fuses reusable GPU infrastructure with Forward+ GPU-driven policy and has roughly 3,200 references across `Engine/`, `Apps/Editor/`, `Apps/Player/`, `Apps/WebLibrary/`, and feature modules.
+
+The main coupling points are:
+
+- `EngineCore` (`Engine/Include/Core/Engine.h`) stores `RenderServices*` and exposes `EnableRenderingLoop(RenderServices*)` and `GetRenderServices()`.
+- `RenderDeviceContext` (`Engine/Include/Engine/Rendering/RenderDeviceContext.h`) constructs and owns `std::unique_ptr<RenderServices>`.
+- `RuntimeHost` (`Engine/Include/Engine/Hosting/RuntimeHost.h`) embeds default-renderer settings (`RenderPipeline`, `LodProjectSettings`, `VirtualMaterialProjectSettings`, and `SurfaceBlendProjectSettings`) inside `RuntimeHostDesc` and calls `rs.GetPipelineOutputRG(...)`.
+- `RenderingLoop` (`Engine/Source/Engine/Rendering/RenderingLoop.cpp`) resets `PerFrameWritePool`, `SkinPaletteAtlas`, `GPUAnimationDataStore`, and `RetargetRenderFeature` directly. It also invokes `BindChangedMeshRenderers`, `m_SceneResolves.Step()`, and `RecoverEcsComponentHandlesAfterDeviceRebuild`.
+- `RenderWorldHooks` (`Engine/Include/Engine/Rendering/RenderWorldHooks.h`) couples `Components::MeshGPUData` directly to `GPUScene` instance slots on component removal.
+- Feature modules (`Ocean`, `CBTTerrainECS`, `TerrainECS`, `TerrainGrass`, `SplineRecipes`, `TileMapECS`, `Particles`, and `VolumetricFog`) depend directly on `RenderServices` and `IRenderFeature` (`Engine/Include/Engine/Rendering/IRenderFeature.h`), which passes `RenderServices&`, `GPUCullingPipeline*`, and `GPUScene*` into its hooks.
+- Editor controllers, thumbnails, inspectors, and debug handlers (`SceneViewController`, `GameViewController`, `ModelThumbnailRenderLanes`, `MaterialInspector`, `LightInspector`, `DebugHandlers`, and `RenderProjectSettings`) reach into `RenderServices` directly.
+
+## Two-seam target architecture
+
+The target architecture introduces zero per-entity or per-draw virtual dispatch. It splits responsibilities into two coarse-grained seams so every backend gets the path that matches its execution model.
+
+```mermaid
+flowchart TD
+    ECS["ECS World and Renderer-Agnostic Assets"]
+    Native["Native IWorldRenderer (IDevice and RGFrame)"]
+    Default["DefaultWorldRenderer (RenderServices and .rendergraph)"]
+    PT["Native GPU Path Tracer (PathTracingService)"]
+    R2D["Lean 2D Renderer (Retained Bindless Sprites)"]
+    Delta["RenderSceneDelta (Versioned C ABI Change Stream)"]
+    Rust["Rust Backend (wgpu or ash)"]
+    Three["Three.js Backend (WebGL2 or WebGPU)"]
+    ExtPT["External Path Tracer (CPU, CUDA, or OptiX)"]
+    UI["UIManager and Editor Viewport (RGTexture)"]
+    Swap["Foreign Swapchain or Browser Canvas"]
+
+    ECS --> Native
+    Native --> Default
+    Native --> PT
+    Native --> R2D
+    Default -->|"Zero-copy RGTexture"| UI
+    PT -->|"Zero-copy RGTexture"| UI
+    R2D -->|"Zero-copy RGTexture"| UI
+
+    ECS --> Delta
+    Delta -->|"C ABI"| Rust
+    Delta -->|"WASM or JS"| Three
+    Delta -->|"C ABI"| ExtPT
+    Rust -->|"Player"| Swap
+    Three -->|"Web Player"| Swap
+    Rust -->|"ImportExternalTexture"| UI
+    ExtPT -->|"Shared texture or upload"| UI
+```
+
+*Two-seam architecture separating native `IWorldRenderer` implementations on `IDevice` from foreign-device backends driven by `RenderSceneDelta`.*
+
+### Seam 1: `IWorldRenderer` (native C++ contract)
+
+Native renderers run in-process on Lucia's `Rendering::IDevice` and `RGFrame`. They execute with direct Metal, Vulkan, and WebGPU performance because `IWorldRenderer` is only called at lifecycle, world-tick, and per-frame view boundaries.
+
+```cpp title="Engine/Include/Engine/Rendering/IWorldRenderer.h (proposed)"
+#pragma once
+
+#include "Engine/Rendering/IWorldRendererExtension.h"
+#include "Rendering/Camera/CameraTypes.h"
+#include "Rendering/Core/Device.h"
+#include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "UI/UITextureSpace.h"
+
+#include <span>
+
+namespace GameEngine
+{
+class AssetManager;
+namespace ECS
+{
+class SystemScheduleBuilder;
+class World;
+} // namespace ECS
+} // namespace GameEngine
+
+namespace GameEngine::Engine::Renderer
+{
+
+struct RendererInitContext
+{
+    Rendering::IDevice& Device;
+    AssetManager& Assets;
+    const void* ConfigData = nullptr;
+    size_t ConfigSize = 0;
+};
+
+struct ViewRenderRequest
+{
+    Rendering::ViewId View = 0;
+    ECS::World* World = nullptr;
+    Rendering::CameraData Camera{};
+    uint32_t Width = 0;
+    uint32_t Height = 0;
+    uint32_t SampleCount = 1;
+    Rendering::RenderGraph::RGTexture OptionalColorTarget{};
+    Rendering::RenderGraph::RGTexture OptionalDepthTarget{};
+    uint32_t UsageFlags = 0;
+};
+
+struct ViewRenderOutput
+{
+    Rendering::RenderGraph::RGTexture FinalColor{};
+    Rendering::RenderGraph::RGTexture Depth{};
+    UI::UITextureSpace ColorSpace = UI::UITextureSpace::DisplayLinearSdr();
+    bool PixelPerfectCrossing = false;
+};
+
+struct FrameRenderContext
+{
+    float DeltaTimeSeconds = 0.0f;
+    uint64_t FrameIndex = 0;
+};
+
+class IWorldRenderer
+{
+  public:
+    virtual ~IWorldRenderer() = default;
+
+    virtual bool Initialize(const RendererInitContext& context) = 0;
+    virtual void Shutdown() = 0;
+    virtual void OnDeviceRebuilt(Rendering::IDevice& device) = 0;
+    virtual void OnDeviceHealthChanged(Rendering::DeviceHealth health) = 0;
+
+    virtual void RegisterWorldHooks(ECS::World& world) = 0;
+    virtual void AddExtractionSystems(ECS::SystemScheduleBuilder& schedule) = 0;
+    virtual void BeginWorldUpdate(ECS::World& world, float deltaTimeSeconds) = 0;
+    virtual void EndWorldUpdate(ECS::World& world) = 0;
+
+    virtual Rendering::ViewId CreateView(const Rendering::ViewDesc& desc) = 0;
+    virtual void UpdateView(Rendering::ViewId viewId, const Rendering::ViewDesc& desc) = 0;
+    virtual void DestroyView(Rendering::ViewId viewId) = 0;
+
+    virtual std::span<const ViewRenderOutput> RenderViews(
+        Rendering::RenderGraph::RGFrame& frame,
+        std::span<const ViewRenderRequest> requests,
+        const FrameRenderContext& context) = 0;
+
+    virtual void* QueryExtension(RendererExtensionId id) = 0;
+
+    template <typename T>
+    T* GetExtension()
+    {
+        return static_cast<T*>(QueryExtension(T::kExtensionId));
+    }
+};
+
+} // namespace GameEngine::Engine::Renderer
+```
+
+`RenderServices` is never wrapped in a large mirrored interface. Instead, optional capabilities live behind four typed extensions queried via `GetExtension<T>()`:
+
+- `IEditorViewportExtension`: provides gizmo and grid depth composite hooks, entity ID picking, debug view modes, and thumbnail preview world support.
+- `IRenderPipelineHostExtension`: implemented by `DefaultWorldRenderer` to expose `IRenderFeature` registration and `RenderPipelineNodeRegistry`. Modules such as `Ocean`, `CBTTerrainECS`, `VolumetricFog`, and `GaussianSplatting` attach through this extension and safely no-op on renderers that do not host the default pipeline.
+- `IRendererSettingsExtension`: lets each renderer register its own Project Settings categories through `Editor::EditorSettingsRegistry`.
+- `IRendererDiagnosticsExtension`: exposes pass timings, pipeline compile reports for the render graph panel, and GPU tooling metadata.
+
+Reusable rendering subsystems (`MeshGPURegistry`, `TextureService`, `GPUScene`, `GPUCullingPipeline`, `GPUDrawStreamBuilder`, `PerFrameWritePool`, `SkinPaletteAtlas`, `MaterialSystem`, and `RenderPipelineInstance`) stay plain C++ libraries. A custom native renderer composes only the pieces it needs.
+
+### Seam 2: `RenderSceneDelta` (C ABI stream) and external texture import
+
+Foreign-device backends own their own GPU context or JavaScript canvas. Asking them to implement `Rendering::IDevice` creates needless interop and lifetime risk. Instead, Lucia exports a flat, versioned, per-frame delta stream over a C ABI. This follows the same incremental resource-sync model already proven in `Apps/WebLibrary/Source/AbiRenderResources.cpp` and documented in [three.js compatibility](threejs-compatibility.mdx).
+
+Each frame packet contains POD slices with explicit generation stamps:
+
+- Resource deltas: create, update, and destroy records for meshes, images, samplers, and renderer-agnostic material parameter blocks.
+- World deltas: instance additions and removals, contiguous dirty world transforms (double-precision sector plus local offset), skinning joint matrices, lights, and sky or environment descriptors.
+- View deltas: active cameras, projections, viewport rects, scissor rects, clear policy, and target IDs.
+
+For standalone player builds, a foreign backend owns the swapchain or browser canvas directly. For editor viewports and HUD compositing, `Rendering::IDevice` adds an optional `ImportExternalTexture` hook backed by platform shared handles:
+
+- `IOSurface` on macOS (Metal).
+- DXGI shared handles on Windows (Vulkan external memory interop).
+- `VK_KHR_external_memory` file descriptors on Linux (Vulkan).
+- A progressive CPU staging upload fallback for external CPU path tracers or devices without shared-handle support.
+
+Once imported as an `RGTexture`, the frame passes straight into `UIManager` and the editor viewport with no changes to UI code.
+
+### Getting the best of both worlds with Three.js
+
+Three.js is slower at raw GPU submission than Lucia's GPU-driven Vulkan and Metal renderer, but it offers a large ecosystem of loaders, animation mixers, scene helpers, and community packages. The architecture keeps each side doing what it does best:
+
+- **Default high-performance path (Three.js authors, Lucia renders)**: as documented in [three.js compatibility](threejs-compatibility.mdx), `LuciaRenderer` implements the public `WebGLRenderer` surface in JavaScript. Heavy GPU work never runs in Three.js. Instead, Lucia's native Vulkan, Metal, or WebGPU renderer runs GPU-driven batching, culling, shadows, and post-processing. The editor's **Use Shared Scene** option promotes Three.js `InstancedMesh` groups directly into Lucia's native ECS and renderer.
+- **Optional foreign-output path (Lucia authors, Three.js renders)**: when a browser export or specialized preview wants native Three.js shaders or addons that are not yet ported to Lucia, a thin JavaScript adapter reads `RenderSceneDelta` across WASM, updates a `THREE.Scene`, and calls Three.js to draw. Native desktop builds compile none of this path and pay zero overhead.
+
+## Backend mapping
+
+The table below shows which seam each backend uses, which platforms it targets, and how its output reaches the screen.
+
+| Backend | Seam | GPU device | Supported platforms | Presentation path |
+| --- | --- | --- | --- | --- |
+| Default Forward+ (`DefaultWorldRenderer`) | `IWorldRenderer` | Lucia `IDevice` | Vulkan, Metal, and WebGPU | Zero-copy `RGTexture` into `UIManager` |
+| Native GPU path tracer | `IWorldRenderer` (wrapping `Engine/Include/Engine/Rendering/PathTracingService.h`) | Lucia `IDevice` | Ray-tracing Vulkan and Metal | Zero-copy `RGTexture` into `UIManager` |
+| Lean 2D renderer | `IWorldRenderer` | Lucia `IDevice` | Vulkan, Metal, and WebGPU | Zero-copy `RGTexture` into `UIManager` |
+| Rust renderer (`wgpu` or `ash`) | `RenderSceneDelta` (C ABI) | Rust device | Backend-owned platforms | Own swapchain, or `ImportExternalTexture` in editor |
+| Three.js renderer (reverse direction of `kStandaloneThreeBuildPlatformName` in `Engine/Include/Engine/Build/BuildPlatforms.h`) | `RenderSceneDelta` (WASM and JS) | Browser WebGL2 or WebGPU | Browser targets | Direct `<canvas>`, or embedded webview in editor |
+| External path tracer (CPU, CUDA, or OptiX) | `RenderSceneDelta` (C ABI) | External or CPU | Backend-owned platforms | Shared handle via `ImportExternalTexture`, or progressive staging upload |
+
+This split prevents an `N renderers` by `3 RHIs` test explosion. Native renderers test only on the `IDevice` backends they support (for example, the GPU path tracer skips WebGPU). Foreign backends validate the `RenderSceneDelta` C ABI once against a golden scene snapshot, and each foreign runtime owns its own internal portability tests.
+
+## Authored content portability and trade-offs
+
+The rule that prevents ecosystem fragmentation is strict separation between authored data and GPU representation:
+
+- **Shared across every renderer**: ECS components (`Transform`, `MeshRenderer`, `Camera`, `Light`, `PostProcessVolume`, `Sprite2D`, `AnimatedSprite2D`, and `TileMap`) and `MaterialAsset` (GUID, property map, texture references, and surface or alpha flags).
+- **Private to each renderer**: GPU scene layout, culling strategy, shader composition, keyword variants, descriptor layouts, shadow strategy, and pass graph.
+
+Switching renderers on a scene preserves all authored entities and material data. Unsupported features degrade cleanly instead of invalidating project assets.
+
+### Known trade-offs and mitigations
+
+Every architectural seam carries real costs. The table below lists each downside and the specific rule that prevents it from hurting the engine.
+
+| Trade-off | Impact | Mitigation in this design |
+| --- | --- | --- |
+| Refactor churn | Roughly 3,200 `RenderServices` references across `Engine/`, `Apps/Editor/`, and feature modules must migrate gradually. | Keep a temporary `DefaultRendererExtension` returning `RenderServices&` during migration so modules move in independent slices with no freeze. |
+| Feature ecosystem split | Modules written against `IRenderFeature` (`Ocean`, `CBTTerrainECS`, `TerrainGrass`, `VolumetricFog`, and `GaussianSplatting`) do not run automatically on a second renderer. | Keep ECS data components renderer-agnostic. Bind GPU features to `IRenderPipelineHostExtension` so non-default renderers either opt in explicitly or skip them cleanly. |
+| Material and shader multiplier | Each renderer maintains its own shader adapters, keyword variants, and binding layouts. | Keep `MaterialAsset` pure data, and use `RenderSceneDelta` with shared engine-owned PBR definitions so simple and foreign renderers do not rebuild every material variant. |
+| Editor parity versus extension bloat | Gizmos, picking, outlines, thumbnails, and diagnostics can push `IEditorViewportExtension` to regrow into `RenderServices`. | Cap extensions at four small contracts, and move renderer-specific settings and panels (`RenderProjectSettings`, render graph diagnostics) to self-register from `DefaultWorldRenderer`. |
+| Speculative seam and test cost | Designing an interface for one consumer risks cutting the boundary in the wrong place and enlarging the test matrix. | Keep `IWorldRenderer` unshipped until a real second renderer drives Phase 3, and scope each backend's test matrix to its actual target platforms. |
+
+## ECS performance and dedicated 2D rendering
+
+Lucia's ECS is not a performance bottleneck for either 3D or 2D rendering.
+
+### Current ECS characteristics
+
+- **Cache-friendly SoA storage**: `Engine/Modules/ECS/Include/ECS/Archetype/ArchetypeTable.h` packs components into 16 KiB chunks (`kArchetypeChunkBytes`) with 16-byte column alignment (`kColumnAlignment`).
+- **Low-overhead change tracking**: `Engine/Modules/ECS/Include/ECS/ChangeFilter.h` stamps 64-bit per-chunk-column write-grant versions so consumers skip unchanged chunks with `Changed<T>`.
+- **Cached and parallel iteration**: `Engine/Modules/ECS/Include/ECS/CachedQuery.h` caches matching archetypes across frames, and `Engine/Modules/ECS/Include/ECS/Query.h` provides `ForEachChunk` and `ParallelChunks`.
+
+Release measurements from [ECS projectile storage measurements](ecs-projectile-storage.mdx) (December 3, 2026) confirm steady-state speed:
+
+- Synthetic iteration on AMD Steam Machine (Custom CPU 1772, Clang 21.1.8, Release, 16,384 entities, 3 fresh processes, 128 frames after 32 warm-up frames): `7.174 µs` p99 at 0 membership toggles per frame, compared to `56.176 µs` p99 for the pinned sparse-set reference.
+- Terrain FPS simulation tick (29-entity scene, 3,600 fixed 60 Hz ticks, 10 pairs of fresh Release processes, including hierarchy, Jolt physics stepping, and transform writeback): `21.188 µs` median p50 on Apple M1 Max and `17.448 µs` median p50 on AMD Steam Machine.
+- Structural churn limit (same AMD Steam Machine synthetic benchmark, December 3, 2026): `117.480 µs` p99 at 1,024 membership toggles per frame and `770.212 µs` p99 at 8,192 toggles per frame (compared to `93.265 µs` and `164.888 µs` for the sparse-set reference). Keep high-churn state (visibility, tint, alive flags, and animation state) as fields inside components instead of adding or removing tag components.
+
+One scheduling coupling limits ECS parallelism today. `Engine/Source/Engine/Rendering/RenderingLoop.cpp` calls `m_Systems->SetParallelWavesEnabled(false)` whenever `!device->GetCapabilities().supportsMultithreadedResourceCreation` because rendering systems can lazily allocate GPU objects mid-update. Moving GPU resource allocation out of ECS extraction waves removes this global lock-out.
+
+### Current 2D bottlenecks and lean 2D renderer design
+
+The current 2D performance limit sits in sprite extraction and submission, not in the ECS:
+
+- `Engine/Source/Engine/Rendering/2D/Systems/SpriteAnimationSystem.cpp` runs single-threaded and clears and rebuilds every `Sprite2D` and `AnimatedSprite2D` draw each frame without `Changed<T>` filtering or a retained GPU buffer.
+- Inside the per-sprite loop, it calls `AssetManager::GetAsset`, `std::dynamic_pointer_cast`, `ResolveTextureSize`, `ResolveRenderSortingForBatch`, and `MaterialAsset` string map lookups (`"albedoMap"` and `"baseColor"`).
+- `Engine/Source/Engine/Rendering/2D/SpriteRenderFeature.cpp` performs per-view CPU frustum culling, calls `std::sort` on every visible sprite, resolves `rs.Textures().GetOrUpload(...)` per sprite, and breaks draw batches whenever the atlas or normal map changes instead of indexing textures bindlessly.
+- `SpriteRenderFeature` registers through `RegisterForwardEmit`, so pure 2D scenes still pay for the 3D Forward+ spine and `RenderServices` setup.
+
+A dedicated lean 2D `IWorldRenderer` fixes every item above while reusing the existing ECS:
+
+1. Maintain a retained GPU sprite instance buffer updated only for dirty chunks detected via `Changed<T>`.
+2. Pre-resolve texture sizes, sorting keys, material tints, and bindless atlas indices when components change or assets reload, never inside the per-frame loop.
+3. Submit sorted instanced batches with bindless texture indices so atlas switches do not break draws.
+4. Execute a minimal 2D render-graph pass (unlit or 2D-lit) directly into `RGTexture` without constructing `GPUScene`, `ShadowMapRenderFeature`, or 3D Forward+ buffers.
+
+## Phased migration plan
+
+Each phase is independently shippable and leaves existing rendering behavior intact.
+
+:::steps
+1. **Invert `RenderingLoop` and `RenderWorldHooks` ownership.** Move the per-frame pool resets, `RetargetRenderFeature` begin hook, `m_SceneResolves.Step()`, and device-rebuild recovery out of `Engine/Source/Engine/Rendering/RenderingLoop.cpp` into lifecycle methods on `RenderServices`. Move GPU resource creation out of ECS update waves so parallel waves stay enabled. No behavior change for existing scenes.
+2. **Introduce `IWorldRenderer` and `IRendererFactory` at the host seam.** Update `EngineCore`, `RenderDeviceContext`, and `RuntimeHost` to hold `IWorldRenderer*` selected from project configuration or a registered `IEnginePlugin` factory. Implement `DefaultWorldRenderer` as a thin wrapper around `RenderServices` with a temporary `DefaultRendererExtension` so existing modules keep compiling.
+3. **Validate the seam with a concrete second renderer.** Build a small `MinimalUnlitRenderer` in a test target to expose any hidden `RenderServices` assumptions in `EngineCore`, `RenderingLoop`, and `RuntimeHost`. Follow with the first production second renderer: either the lean 2D `IWorldRenderer` or a standalone GPU path tracer built on `PathTracingService`.
+4. **Migrate editor surfaces to extensions.** Move `SceneViewController`, `GameViewController`, and `ModelThumbnailRenderLanes` to `IWorldRenderer::RenderViews` plus `IEditorViewportExtension`. Move `RenderProjectSettings` and render-graph diagnostics to self-register through `IRendererSettingsExtension` and `IRendererDiagnosticsExtension`.
+5. **Decouple shared components and plugin context.** Move `GPUScene` instance slot ownership out of shared `Components::MeshGPUData` into renderer-owned hooks or side tables registered through `RegisterWorldHooks`. Update `EnginePluginContext` to pass `IWorldRenderer*` and `IDevice*` so feature modules bind through `GetExtension<IRenderPipelineHostExtension>()`.
+6. **Add the `RenderSceneDelta` C ABI and external texture import.** Extract the flat C ABI delta stream beside `Apps/WebLibrary/Source/AbiRenderResources.cpp` and add `IDevice::ImportExternalTexture` for macOS (`IOSurface`), Windows (DXGI), and Linux (`VK_KHR_external_memory`), plus a CPU staging fallback. Connect Rust, reverse Three.js, and external path tracer adapters against this contract.
+:::
+
+## Verification
+
+- **Native seam validation**: Run `RuntimeHost` and editor viewport compositing against both `DefaultWorldRenderer` and the second `IWorldRenderer` implementation. Confirm `UIManager` overlays, resize handling, and `OnDeviceRebuilt` device-lost recovery pass on each supported `IDevice` backend (Vulkan, Metal, and WebGPU).
+- **Performance parity**: Measure `DefaultWorldRenderer` frame time before and after Phases 1 and 2 in Release on the same scene and camera pose. Confirm zero measurable regression from coarse-grained `IWorldRenderer` dispatch.
+- **`RenderSceneDelta` golden snapshot**: Serialize a deterministic scene covering static meshes, `InstancedMesh` updates, skinned poses, lights, sky changes, and multiple cameras. Verify byte-stable delta packets, dirty-only updates, and axis conversion against [three.js compatibility](threejs-compatibility.mdx).
+- **2D renderer benchmark**: Compare the current `SpriteAnimationSystem` and `SpriteRenderFeature` path against the retained bindless 2D `IWorldRenderer` in Release at high sprite counts (steady state and moving sprites). Measure CPU extraction time, GPU pass time, draw-call count, and peak VRAM.
+- **Platform-scoped test matrix**: Validate each renderer only on its supported targets. Test `DefaultWorldRenderer` and the lean 2D renderer on Vulkan, Metal, and WebGPU. Test the native GPU path tracer on ray-tracing Vulkan and Metal. Test the Three.js adapter on browser targets. Test Rust and external path tracer adapters against the `RenderSceneDelta` C ABI contract.

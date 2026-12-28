@@ -191,7 +191,7 @@ class PlayModeEditingWorldFixture : public ::testing::Test
         m_Document.SetWorld(&m_World);
         ASSERT_TRUE(m_Document.OpenSceneReplace(m_Scene));
 
-        ASSERT_TRUE(EngineCore::GetInstance().EnableRenderingLoop(nullptr));
+        ASSERT_TRUE(EngineCore::GetInstance().EnableRenderingLoop(static_cast<Engine::Renderer::IWorldRenderer*>(nullptr)));
         m_PlayMode.SetUndoRedo(&m_History);
         m_PlayMode.SetChangeNotifications(&m_Notifications);
         m_PlayMode.SetWorld(&m_World);
