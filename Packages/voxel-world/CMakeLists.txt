@@ -34,6 +34,9 @@ if(BUILD_TESTING)
         Native/SparseVoxelTree.cpp
         Native/VoxelLighting.cpp
         Native/VoxelRemesh.cpp
+        Native/VoxImporter.cpp
+        Native/VoxelDestruction.cpp
+        Native/VoxelIslandSplitter.cpp
         Native/VoxelWorldSceneBuilder.cpp
         Native/VoxelWorldSceneSchema.cpp
         Native/VoxelWorldMeshBuilder.cpp
