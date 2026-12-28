@@ -38,6 +38,37 @@ namespace Rendering
 
 namespace
 {
+// Each native I/O queue can keep several dispatch workers alive beyond device teardown.
+// Reuse the concurrent queue while the default GPU is unchanged. Each caller owns a retain.
+MTL::IOCommandQueue* AcquireDirectFileQueue(MTL::Device* device)
+{
+    static std::mutex s_Mutex;
+    static NS::SharedPtr<MTL::Device> s_Device;
+    static NS::SharedPtr<MTL::IOCommandQueue> s_Queue;
+    std::lock_guard lock(s_Mutex);
+    if (s_Device.get() == device && s_Queue)
+        return s_Queue->retain();
+
+    const auto descriptor = NS::TransferPtr(MTL::IOCommandQueueDescriptor::alloc()->init());
+    if (!descriptor)
+        return nullptr;
+    descriptor->setType(MTL::IOCommandQueueTypeConcurrent);
+    descriptor->setPriority(MTL::IOPriorityNormal);
+    NS::Error* error = nullptr;
+    auto queue = NS::TransferPtr(device->newIOCommandQueue(descriptor.get(), &error));
+    if (!queue)
+    {
+        if (error)
+            Logger::Log::Warning("MetalDevice: MTLIOCommandQueue unavailable: {}",
+                                 error->localizedDescription()->utf8String());
+        return nullptr;
+    }
+    queue->setLabel(NS::String::string("GE Direct File IO Queue", NS::UTF8StringEncoding));
+    s_Device = NS::RetainPtr(device);
+    s_Queue = std::move(queue);
+    return s_Queue->retain();
+}
+
 // GE_FRAME_TRACE: log each frame's waits and each command buffer enqueued between frames.
 bool IsFrameTraceEnabled()
 {
@@ -147,24 +178,8 @@ bool MetalDevice::Initialize(const DeviceDesc& desc)
     m_Capabilities.supportsBindlessResources = tier2ArgumentBuffers;
     m_Capabilities.maxBindlessTextures = tier2ArgumentBuffers ? 16384 : 0;
     m_Capabilities.maxBindlessBuffers = tier2ArgumentBuffers ? 16384 : 0;
-    if (MTL::IOCommandQueueDescriptor* ioDesc = MTL::IOCommandQueueDescriptor::alloc()->init())
-    {
-        ioDesc->setType(MTL::IOCommandQueueTypeConcurrent);
-        ioDesc->setPriority(MTL::IOPriorityNormal);
-        NS::Error* ioErr = nullptr;
-        m_IoCommandQueue = m_Device->newIOCommandQueue(ioDesc, &ioErr);
-        ioDesc->release();
-        if (m_IoCommandQueue != nullptr)
-        {
-            m_IoCommandQueue->setLabel(NS::String::string("GE Direct File IO Queue", NS::UTF8StringEncoding));
-            m_Capabilities.supportsDirectGpuFileIo = true;
-        }
-        else if (ioErr != nullptr)
-        {
-            Logger::Log::Warning("MetalDevice: MTLIOCommandQueue unavailable: {}",
-                                 ioErr->localizedDescription()->utf8String());
-        }
-    }
+    m_IoCommandQueue = AcquireDirectFileQueue(m_Device);
+    m_Capabilities.supportsDirectGpuFileIo = m_IoCommandQueue != nullptr;
     // MTLBuffer::gpuAddress + per-encoder useResource residency (see
     // DeclareDeviceAddressResidency) back the engine's BDA contract.
     m_Capabilities.supportsBufferDeviceAddress = tier2ArgumentBuffers;

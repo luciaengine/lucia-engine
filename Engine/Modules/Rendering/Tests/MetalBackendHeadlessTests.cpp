@@ -128,6 +128,11 @@ struct MetalCommandListTestAccess
 
 struct MetalDeviceTestAccess
 {
+    static MTL::IOCommandQueue* DirectFileQueue(IDevice& device)
+    {
+        return static_cast<MetalDevice&>(device).m_IoCommandQueue;
+    }
+
     static void FailSubmission(MetalDevice& device) { device.RecordSubmissionFailure(); }
 
     static bool UsesMetal4(IDevice& device) { return static_cast<MetalDevice&>(device).UsesMetal4(); }
@@ -623,6 +628,24 @@ TEST_P(MetalTextureBatchUpload, PaddedAndTightSourcesEndAtTheLastStoredByte)
 INSTANTIATE_TEST_SUITE_P(Metal, MetalTextureBatchUpload, ::testing::Values(
     TextureFormat::RGBA8_UNORM, TextureFormat::BC1_UNORM, TextureFormat::BC3_UNORM, TextureFormat::BC3_SRGB,
     TextureFormat::BC7_UNORM, TextureFormat::ASTC_4x4_UNORM, TextureFormat::ETC2_RGBA8_UNORM));
+
+TEST(MetalDeviceCapabilities, ReopeningTheSameGpuReusesItsConcurrentFileQueue)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device || !device->GetCapabilities().supportsDirectGpuFileIo)
+        GTEST_SKIP() << "Metal direct file reads unavailable";
+
+    const auto queue = NS::RetainPtr(MetalDeviceTestAccess::DirectFileQueue(*device));
+    ASSERT_TRUE(queue);
+    const auto gpu = device->GetNativeDeviceHandle();
+    device.reset();
+    device = CreateHeadlessMetalDevice();
+    ASSERT_TRUE(device);
+    if (device->GetNativeDeviceHandle() != gpu)
+        GTEST_SKIP() << "Default GPU changed during the test";
+    EXPECT_TRUE(device->GetCapabilities().supportsDirectGpuFileIo);
+    EXPECT_EQ(MetalDeviceTestAccess::DirectFileQueue(*device), queue.get());
+}
 
 // The texture service publishes this capability to the asset layer, which
 // adopts a block-compressed cook artifact only when it is true: a device that
