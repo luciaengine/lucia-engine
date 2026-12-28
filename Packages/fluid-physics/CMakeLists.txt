@@ -7,6 +7,8 @@ if(NOT EMSCRIPTEN AND (BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE)))
         Native/FlipGridSolver.h
         Native/GranularSoilDeposition.cpp
         Native/GranularSoilDeposition.h
+        Native/MlsMpmSolver.cpp
+        Native/MlsMpmSolver.h
         Native/StiffRodSolver.cpp
         Native/StiffRodSolver.h)
     set_target_properties(FluidPhysicsCore PROPERTIES
@@ -38,6 +40,7 @@ if(NOT EMSCRIPTEN AND (BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE)))
     if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
         add_executable(FluidPhysicsTests
             Tests/FluidPhysicsTests.cpp
+            Tests/MlsMpmSolverTests.cpp
             Native/FluidPhysicsSceneSchema.cpp
             Native/FluidPhysicsSystem.cpp)
         set_target_properties(FluidPhysicsTests PROPERTIES
