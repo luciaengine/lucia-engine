@@ -237,19 +237,82 @@ ID3D12Resource* DX12Swapchain::GetBackBufferResource(uint32_t index) const
     return m_BackBuffers[index].Resource.Get();
 }
 
-bool DX12Swapchain::SetHdrMode(HdrOutputMode mode, const HdrStaticMetadata* /*metadata*/,
-                               HdrSwapchainBitDepth /*bitDepth*/)
+bool DX12Swapchain::SetHdrMode(HdrOutputMode mode, const HdrStaticMetadata* metadata,
+                               HdrSwapchainBitDepth bitDepth)
 {
     m_RequestedHdrMode = mode;
+    if (!m_SwapChain)
+    {
+        m_ActiveHdrMode = HdrOutputMode::Off;
+        m_HdrStatusReason = "Swapchain is not initialized.";
+        return false;
+    }
+
+    Microsoft::WRL::ComPtr<IDXGISwapChain4> swapChain4;
+    if (FAILED(m_SwapChain.As(&swapChain4)) || !swapChain4)
+    {
+        m_ActiveHdrMode = HdrOutputMode::Off;
+        m_HdrStatusReason = "IDXGISwapChain4 is unavailable on this DXGI runtime.";
+        return mode == HdrOutputMode::Off;
+    }
+
     if (mode == HdrOutputMode::Off)
     {
+        swapChain4->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
         m_ActiveHdrMode = HdrOutputMode::Off;
         m_HdrStatusReason = "HDR display output is off.";
         return true;
     }
-    m_ActiveHdrMode = HdrOutputMode::Off;
-    m_HdrStatusReason = "HDR swapchain color-space negotiation is not yet active on the DX12 backend.";
-    return false;
+
+    UINT pqSupport = 0u;
+    UINT scRgbSupport = 0u;
+    const bool supportsPq = SUCCEEDED(swapChain4->CheckColorSpaceSupport(
+                                DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, &pqSupport)) &&
+                            ((pqSupport & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) != 0u);
+    const bool supportsScRgb = SUCCEEDED(swapChain4->CheckColorSpaceSupport(
+                                   DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709, &scRgbSupport)) &&
+                               ((scRgbSupport & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) != 0u);
+
+    const DX12::HdrNegotiationPlan plan = DX12::PlanDx12HdrSwapchain(mode, bitDepth, supportsPq, supportsScRgb);
+    if (!plan.Valid)
+    {
+        m_ActiveHdrMode = HdrOutputMode::Off;
+        m_HdrStatusReason = "Display/swapchain does not support requested HDR color space.";
+        return false;
+    }
+
+    const auto dxgiSpace = static_cast<DXGI_COLOR_SPACE_TYPE>(plan.ColorSpace);
+    const HRESULT hr = swapChain4->SetColorSpace1(dxgiSpace);
+    if (FAILED(hr))
+    {
+        m_ActiveHdrMode = HdrOutputMode::Off;
+        m_HdrStatusReason = "IDXGISwapChain4::SetColorSpace1 rejected the requested HDR color space.";
+        return false;
+    }
+
+    if (metadata != nullptr && plan.ResolvedMode == HdrOutputMode::HDR10_PQ)
+    {
+        DXGI_HDR_METADATA_HDR10 hdr10{};
+        hdr10.RedPrimary[0] = static_cast<UINT16>(metadata->redPrimary[0] * 50000.0f);
+        hdr10.RedPrimary[1] = static_cast<UINT16>(metadata->redPrimary[1] * 50000.0f);
+        hdr10.GreenPrimary[0] = static_cast<UINT16>(metadata->greenPrimary[0] * 50000.0f);
+        hdr10.GreenPrimary[1] = static_cast<UINT16>(metadata->greenPrimary[1] * 50000.0f);
+        hdr10.BluePrimary[0] = static_cast<UINT16>(metadata->bluePrimary[0] * 50000.0f);
+        hdr10.BluePrimary[1] = static_cast<UINT16>(metadata->bluePrimary[1] * 50000.0f);
+        hdr10.WhitePoint[0] = static_cast<UINT16>(metadata->whitePoint[0] * 50000.0f);
+        hdr10.WhitePoint[1] = static_cast<UINT16>(metadata->whitePoint[1] * 50000.0f);
+        hdr10.MaxMasteringLuminance = static_cast<UINT>(metadata->maxMasteringLuminance * 10000.0f);
+        hdr10.MinMasteringLuminance = static_cast<UINT>(metadata->minMasteringLuminance * 10000.0f);
+        hdr10.MaxContentLightLevel = static_cast<UINT16>(metadata->maxContentLightLevel);
+        hdr10.MaxFrameAverageLightLevel = static_cast<UINT16>(metadata->maxFrameAverageLightLevel);
+        swapChain4->SetHDRMetaData(DXGI_HDR_METADATA_TYPE_HDR10, sizeof(hdr10), &hdr10);
+    }
+
+    m_ActiveHdrMode = plan.ResolvedMode;
+    m_HdrStatusReason = (plan.ResolvedMode == HdrOutputMode::ScRGB)
+                            ? "HDR scRGB (linear FP16) negotiated on DX12 swapchain."
+                            : "HDR10 PQ (Rec.2020) negotiated on DX12 swapchain.";
+    return true;
 }
 
 HdrDisplayInfo DX12Swapchain::GetHdrDisplayInfo() const
@@ -261,6 +324,37 @@ HdrDisplayInfo DX12Swapchain::GetHdrDisplayInfo() const
     info.height = m_Height;
     info.requestedMode = m_RequestedHdrMode;
     info.resolvedMode = m_ActiveHdrMode;
+    info.hdrActive = (m_ActiveHdrMode != HdrOutputMode::Off);
+    info.colorSpaces.emplace_back("RGB_FULL_G22_NONE_P709");
+
+    if (m_SwapChain)
+    {
+        Microsoft::WRL::ComPtr<IDXGIOutput> output;
+        if (SUCCEEDED(m_SwapChain->GetContainingOutput(&output)) && output)
+        {
+            Microsoft::WRL::ComPtr<IDXGIOutput6> output6;
+            if (SUCCEEDED(output.As(&output6)) && output6)
+            {
+                DXGI_OUTPUT_DESC1 desc1{};
+                if (SUCCEEDED(output6->GetDesc1(&desc1)))
+                {
+                    info.maxLuminance = desc1.MaxLuminance;
+                    info.minLuminance = desc1.MinLuminance;
+                    info.maxFullFrameLuminance = desc1.MaxFullFrameLuminance;
+                    info.hdrAvailable = (desc1.ColorSpace == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+                    info.supportsHDR10_PQ = info.hdrAvailable;
+                    info.supportsScRGB = info.hdrAvailable;
+                    info.nativeColorSpace = static_cast<uint32_t>(desc1.ColorSpace);
+                    if (info.hdrAvailable)
+                    {
+                        info.colorSpaces.emplace_back("RGB_FULL_G2084_NONE_P2020");
+                        info.colorSpaces.emplace_back("RGB_FULL_G10_NONE_P709");
+                    }
+                }
+            }
+        }
+    }
+
     info.diagnosticHints.push_back(m_HdrStatusReason);
     return info;
 }

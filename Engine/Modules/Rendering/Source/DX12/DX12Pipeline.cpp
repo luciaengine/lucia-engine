@@ -3,6 +3,7 @@
 #if defined(_WIN32) && defined(GE_RENDERING_DX12)
 
 #include "DX12DxilContract.h"
+#include "DX12ShaderTranslator.h"
 #include "Logger/Logger.h"
 #include "Types/Fnv1a.h"
 
@@ -41,6 +42,15 @@ static_assert(DX12::ResourceStateBits::kShadingRateSource == D3D12_RESOURCE_STAT
 static_assert(static_cast<uint32_t>(DX12::AddressModeId::Clamp) == D3D12_TEXTURE_ADDRESS_MODE_CLAMP);
 static_assert(static_cast<uint32_t>(DX12::FilterId::Anisotropic) == D3D12_FILTER_ANISOTROPIC);
 static_assert(static_cast<uint32_t>(DX12::FilterId::ComparisonMinMagMipLinear) == D3D12_FILTER_COMPARISON_MIN_MAG_MIP_LINEAR);
+static_assert(DX12::RootSignatureFlagBits::kAllowInputAssemblerInputLayout ==
+              D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT);
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS)
+static_assert(DX12::RootSignatureFlagBits::kCbvSrvUavHeapDirectlyIndexed ==
+              D3D12_ROOT_SIGNATURE_FLAG_CBV_SRV_UAV_HEAP_DIRECTLY_INDEXED);
+static_assert(DX12::RootSignatureFlagBits::kSamplerHeapDirectlyIndexed ==
+              D3D12_ROOT_SIGNATURE_FLAG_SAMPLER_HEAP_DIRECTLY_INDEXED);
+static_assert(sizeof(D3D12_DISPATCH_MESH_ARGUMENTS) == 12u);
+#endif
 
 namespace
 {
@@ -59,6 +69,15 @@ void SetObjectDebugName(ID3D12Object* object, const char* name)
     ::MultiByteToWideChar(CP_UTF8, 0, name, -1, wide.data(), wideCount);
     object->SetName(wide.c_str());
 }
+
+#if defined(__ID3D12Device2_INTERFACE_DEFINED__)
+template <D3D12_PIPELINE_STATE_SUBOBJECT_TYPE TypeEnum, typename T>
+struct alignas(void*) PipelineStateSubobject
+{
+    D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type = TypeEnum;
+    T Inner{};
+};
+#endif
 
 void PopulatePushRanges(const PushConstantRange& primary,
                         const std::vector<NamedPushConstantRange>& named,
@@ -92,6 +111,8 @@ uint64_t DX12RootSignatureCache::HashPlan(const DX12::RootSignaturePlan& plan) n
     uint64_t h = Hashing::kFnv1a64OffsetBasis;
     auto mix = [&h](uint32_t v) { h = Hashing::Fnv1a64Value(h, v); };
     mix(plan.AllowInputAssembler ? 1u : 0u);
+    mix(plan.EnableDirectHeapIndexing ? 1u : 0u);
+    mix(plan.Flags);
     mix(static_cast<uint32_t>(plan.Parameters.size()));
     for (const DX12::RootParameterPlan& param : plan.Parameters)
     {
@@ -102,6 +123,7 @@ uint64_t DX12RootSignatureCache::HashPlan(const DX12::RootSignaturePlan& plan) n
         mix(param.ConstantCount32Bit);
         mix(param.DescriptorSetIndex);
         mix(param.IsSamplerTable ? 1u : 0u);
+        mix(param.HasUnboundedRange ? 1u : 0u);
         mix(static_cast<uint32_t>(param.Ranges.size()));
         for (const DX12::RootDescriptorRangePlan& range : param.Ranges)
         {
@@ -161,58 +183,124 @@ bool CreateRootSignature(ID3D12Device* device,
         return false;
     }
 
-    std::vector<D3D12_ROOT_PARAMETER> rootParams;
-    std::vector<std::vector<D3D12_DESCRIPTOR_RANGE>> rangeStorage;
-    rootParams.reserve(plan.Parameters.size());
-    rangeStorage.reserve(plan.Parameters.size());
-
+    bool requiresVersion1_1 = plan.EnableDirectHeapIndexing;
     for (const DX12::RootParameterPlan& param : plan.Parameters)
     {
-        D3D12_ROOT_PARAMETER native{};
-        native.ShaderVisibility = static_cast<D3D12_SHADER_VISIBILITY>(param.Visibility);
-
-        if (param.Kind == DX12::RootParameterKind::RootConstants)
-        {
-            native.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-            native.Constants.ShaderRegister = param.ConstantRegister;
-            native.Constants.RegisterSpace = param.ConstantSpace;
-            native.Constants.Num32BitValues = param.ConstantCount32Bit;
-        }
-        else
-        {
-            std::vector<D3D12_DESCRIPTOR_RANGE> ranges;
-            ranges.reserve(param.Ranges.size());
-            for (const DX12::RootDescriptorRangePlan& r : param.Ranges)
-            {
-                D3D12_DESCRIPTOR_RANGE nativeRange{};
-                nativeRange.RangeType = static_cast<D3D12_DESCRIPTOR_RANGE_TYPE>(r.RangeType);
-                nativeRange.NumDescriptors = r.DescriptorCount;
-                nativeRange.BaseShaderRegister = r.BaseRegister;
-                nativeRange.RegisterSpace = r.RegisterSpace;
-                nativeRange.OffsetInDescriptorsFromTableStart = r.OffsetInTable;
-                ranges.push_back(nativeRange);
-            }
-            rangeStorage.push_back(std::move(ranges));
-            native.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
-            native.DescriptorTable.NumDescriptorRanges = static_cast<UINT>(rangeStorage.back().size());
-            native.DescriptorTable.pDescriptorRanges = rangeStorage.back().data();
-        }
-        rootParams.push_back(native);
+        requiresVersion1_1 = requiresVersion1_1 || param.HasUnboundedRange;
     }
-
-    D3D12_ROOT_SIGNATURE_DESC rsDesc{};
-    rsDesc.NumParameters = static_cast<UINT>(rootParams.size());
-    rsDesc.pParameters = rootParams.empty() ? nullptr : rootParams.data();
-    rsDesc.Flags = plan.AllowInputAssembler ? D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT
-                                            : D3D12_ROOT_SIGNATURE_FLAG_NONE;
 
     Microsoft::WRL::ComPtr<ID3DBlob> serialized;
     Microsoft::WRL::ComPtr<ID3DBlob> errorBlob;
-    HRESULT hr = D3D12SerializeRootSignature(&rsDesc, D3D_ROOT_SIGNATURE_VERSION_1_0, &serialized, &errorBlob);
+    HRESULT hr = E_FAIL;
+
+    if (requiresVersion1_1)
+    {
+        std::vector<D3D12_ROOT_PARAMETER1> rootParams1;
+        std::vector<std::vector<D3D12_DESCRIPTOR_RANGE1>> rangeStorage1;
+        rootParams1.reserve(plan.Parameters.size());
+        rangeStorage1.reserve(plan.Parameters.size());
+
+        for (const DX12::RootParameterPlan& param : plan.Parameters)
+        {
+            D3D12_ROOT_PARAMETER1 native{};
+            native.ShaderVisibility = static_cast<D3D12_SHADER_VISIBILITY>(param.Visibility);
+
+            if (param.Kind == DX12::RootParameterKind::RootConstants)
+            {
+                native.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+                native.Constants.ShaderRegister = param.ConstantRegister;
+                native.Constants.RegisterSpace = param.ConstantSpace;
+                native.Constants.Num32BitValues = param.ConstantCount32Bit;
+            }
+            else
+            {
+                std::vector<D3D12_DESCRIPTOR_RANGE1> ranges;
+                ranges.reserve(param.Ranges.size());
+                for (const DX12::RootDescriptorRangePlan& r : param.Ranges)
+                {
+                    D3D12_DESCRIPTOR_RANGE1 nativeRange{};
+                    nativeRange.RangeType = static_cast<D3D12_DESCRIPTOR_RANGE_TYPE>(r.RangeType);
+                    nativeRange.NumDescriptors = r.IsUnbounded ? UINT_MAX : r.DescriptorCount;
+                    nativeRange.BaseShaderRegister = r.BaseRegister;
+                    nativeRange.RegisterSpace = r.RegisterSpace;
+                    nativeRange.Flags = r.IsUnbounded
+                                            ? D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE
+                                            : D3D12_DESCRIPTOR_RANGE_FLAG_DATA_VOLATILE;
+                    if (r.RangeType == DX12::DescriptorRangeTypeId::Sampler)
+                    {
+                        nativeRange.Flags = D3D12_DESCRIPTOR_RANGE_FLAG_DESCRIPTORS_VOLATILE;
+                    }
+                    nativeRange.OffsetInDescriptorsFromTableStart = r.OffsetInTable;
+                    ranges.push_back(nativeRange);
+                }
+                rangeStorage1.push_back(std::move(ranges));
+                native.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+                native.DescriptorTable.NumDescriptorRanges = static_cast<UINT>(rangeStorage1.back().size());
+                native.DescriptorTable.pDescriptorRanges = rangeStorage1.back().data();
+            }
+            rootParams1.push_back(native);
+        }
+
+        D3D12_VERSIONED_ROOT_SIGNATURE_DESC verDesc{};
+        verDesc.Version = D3D_ROOT_SIGNATURE_VERSION_1_1;
+        verDesc.Desc_1_1.NumParameters = static_cast<UINT>(rootParams1.size());
+        verDesc.Desc_1_1.pParameters = rootParams1.empty() ? nullptr : rootParams1.data();
+        verDesc.Desc_1_1.Flags = static_cast<D3D12_ROOT_SIGNATURE_FLAGS>(plan.Flags);
+        hr = D3D12SerializeVersionedRootSignature(&verDesc, &serialized, &errorBlob);
+    }
+    else
+    {
+        std::vector<D3D12_ROOT_PARAMETER> rootParams;
+        std::vector<std::vector<D3D12_DESCRIPTOR_RANGE>> rangeStorage;
+        rootParams.reserve(plan.Parameters.size());
+        rangeStorage.reserve(plan.Parameters.size());
+
+        for (const DX12::RootParameterPlan& param : plan.Parameters)
+        {
+            D3D12_ROOT_PARAMETER native{};
+            native.ShaderVisibility = static_cast<D3D12_SHADER_VISIBILITY>(param.Visibility);
+
+            if (param.Kind == DX12::RootParameterKind::RootConstants)
+            {
+                native.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+                native.Constants.ShaderRegister = param.ConstantRegister;
+                native.Constants.RegisterSpace = param.ConstantSpace;
+                native.Constants.Num32BitValues = param.ConstantCount32Bit;
+            }
+            else
+            {
+                std::vector<D3D12_DESCRIPTOR_RANGE> ranges;
+                ranges.reserve(param.Ranges.size());
+                for (const DX12::RootDescriptorRangePlan& r : param.Ranges)
+                {
+                    D3D12_DESCRIPTOR_RANGE nativeRange{};
+                    nativeRange.RangeType = static_cast<D3D12_DESCRIPTOR_RANGE_TYPE>(r.RangeType);
+                    nativeRange.NumDescriptors = r.DescriptorCount;
+                    nativeRange.BaseShaderRegister = r.BaseRegister;
+                    nativeRange.RegisterSpace = r.RegisterSpace;
+                    nativeRange.OffsetInDescriptorsFromTableStart = r.OffsetInTable;
+                    ranges.push_back(nativeRange);
+                }
+                rangeStorage.push_back(std::move(ranges));
+                native.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+                native.DescriptorTable.NumDescriptorRanges = static_cast<UINT>(rangeStorage.back().size());
+                native.DescriptorTable.pDescriptorRanges = rangeStorage.back().data();
+            }
+            rootParams.push_back(native);
+        }
+
+        D3D12_ROOT_SIGNATURE_DESC rsDesc{};
+        rsDesc.NumParameters = static_cast<UINT>(rootParams.size());
+        rsDesc.pParameters = rootParams.empty() ? nullptr : rootParams.data();
+        rsDesc.Flags = plan.AllowInputAssembler ? D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT
+                                                : D3D12_ROOT_SIGNATURE_FLAG_NONE;
+        hr = D3D12SerializeRootSignature(&rsDesc, D3D_ROOT_SIGNATURE_VERSION_1_0, &serialized, &errorBlob);
+    }
+
     if (FAILED(hr))
     {
         const char* errText = errorBlob ? static_cast<const char*>(errorBlob->GetBufferPointer()) : "unknown";
-        Logger::Log::Error("DX12Pipeline: D3D12SerializeRootSignature failed (hr=0x{:08x}): {}",
+        Logger::Log::Error("DX12Pipeline: root signature serialization failed (hr=0x{:08x}): {}",
                            static_cast<uint32_t>(hr), errText);
         return false;
     }
@@ -235,34 +323,23 @@ bool BuildGraphicsPipeline(ID3D12Device* device,
                            std::span<const DescriptorSetLayoutDesc> setLayouts,
                            const PipelineFormatKey& formatKey,
                            DX12PipelineObject& outPipeline,
-                           std::string& outError)
+                           std::string& outError,
+                           bool enableDirectHeapIndexing)
 {
     if (device == nullptr)
     {
         outError = "DX12 device is null";
         return false;
     }
+    if (desc.Kind == GraphicsPipelineKind::MeshFragment || (desc.MeshShader && !desc.MeshShader->empty()))
+    {
+        return BuildMeshGraphicsPipeline(device, rootSigCache, desc, setLayouts, formatKey,
+                                         outPipeline, outError, enableDirectHeapIndexing);
+    }
     if (!desc.VertexShader || desc.VertexShader->empty())
     {
-        outError = "DX12 graphics pipeline missing vertex shader DXIL bytecode";
+        outError = "DX12 graphics pipeline missing vertex shader bytecode";
         return false;
-    }
-
-    const DX12::DxilContainerMetadata vsMeta = DX12::ValidateDxilContainer(*desc.VertexShader);
-    if (!vsMeta.Valid)
-    {
-        outError = "DX12 vertex shader rejected: " + vsMeta.ErrorMessage;
-        return false;
-    }
-
-    if (desc.PixelShader && !desc.PixelShader->empty())
-    {
-        const DX12::DxilContainerMetadata psMeta = DX12::ValidateDxilContainer(*desc.PixelShader);
-        if (!psMeta.Valid)
-        {
-            outError = "DX12 pixel shader rejected: " + psMeta.ErrorMessage;
-            return false;
-        }
     }
 
     outPipeline = {};
@@ -272,9 +349,33 @@ bool BuildGraphicsPipeline(ID3D12Device* device,
     outPipeline.DebugName = desc.DebugName;
     PopulatePushRanges(desc.PushConstants, desc.NamedPushConstantRanges, outPipeline);
 
+    DX12::Dx12ShaderTranslationOptions vsOpts{};
+    vsOpts.Stage = DX12::Dx12ShaderStage::Vertex;
+    vsOpts.PushConstantSizeBytes = outPipeline.PushConstantSize;
+    vsOpts.EnableBindlessDirectHeap = enableDirectHeapIndexing;
+    vsOpts.SetLayouts.assign(setLayouts.begin(), setLayouts.end());
+    std::vector<uint8_t> vsDxil;
+    if (!DX12::TranslateAndCompileSpirvToDxil(*desc.VertexShader, vsOpts, false, vsDxil, outError))
+    {
+        outError = "DX12 vertex shader rejected: " + outError;
+        return false;
+    }
+
+    std::vector<uint8_t> psDxil;
+    if (desc.PixelShader && !desc.PixelShader->empty())
+    {
+        DX12::Dx12ShaderTranslationOptions psOpts = vsOpts;
+        psOpts.Stage = DX12::Dx12ShaderStage::Pixel;
+        if (!DX12::TranslateAndCompileSpirvToDxil(*desc.PixelShader, psOpts, false, psDxil, outError))
+        {
+            outError = "DX12 pixel shader rejected: " + outError;
+            return false;
+        }
+    }
+
     outPipeline.RootPlan = DX12::BuildRootSignaturePlan(
         setLayouts, outPipeline.PushConstantSize, outPipeline.PushConstantStagesMask,
-        !desc.VertexAttributes.empty());
+        !desc.VertexAttributes.empty(), 99u, enableDirectHeapIndexing);
     if (!outPipeline.RootPlan.Valid)
     {
         outError = outPipeline.RootPlan.ErrorMessage;
@@ -290,10 +391,10 @@ bool BuildGraphicsPipeline(ID3D12Device* device,
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC psoDesc{};
     psoDesc.pRootSignature = outPipeline.RootSignature.Get();
-    psoDesc.VS = {desc.VertexShader->data(), desc.VertexShader->size()};
-    if (desc.PixelShader && !desc.PixelShader->empty())
+    psoDesc.VS = {vsDxil.data(), vsDxil.size()};
+    if (!psDxil.empty())
     {
-        psoDesc.PS = {desc.PixelShader->data(), desc.PixelShader->size()};
+        psoDesc.PS = {psDxil.data(), psDxil.size()};
     }
 
     // Vertex input layout (uses TEXCOORD<location> semantics matching compiled DXIL convention).
@@ -415,12 +516,217 @@ bool BuildGraphicsPipeline(ID3D12Device* device,
     return true;
 }
 
+bool BuildMeshGraphicsPipeline(ID3D12Device* device,
+                               DX12RootSignatureCache& rootSigCache,
+                               const GraphicsPipelineDesc& desc,
+                               std::span<const DescriptorSetLayoutDesc> setLayouts,
+                               const PipelineFormatKey& formatKey,
+                               DX12PipelineObject& outPipeline,
+                               std::string& outError,
+                               bool enableDirectHeapIndexing)
+{
+#if !defined(__ID3D12Device2_INTERFACE_DEFINED__)
+    (void)device;
+    (void)rootSigCache;
+    (void)desc;
+    (void)setLayouts;
+    (void)formatKey;
+    (void)outPipeline;
+    (void)enableDirectHeapIndexing;
+    outError = "DX12 mesh pipeline requires ID3D12Device2 headers";
+    return false;
+#else
+    if (device == nullptr)
+    {
+        outError = "DX12 device is null";
+        return false;
+    }
+
+    const bool hasAs = desc.AmplificationShader && !desc.AmplificationShader->empty();
+    const bool hasMs = desc.MeshShader && !desc.MeshShader->empty();
+    const bool hasPs = desc.PixelShader && !desc.PixelShader->empty();
+    const DX12::MeshPipelineStreamPlan streamPlan = DX12::ValidateMeshPipelineStream(
+        hasAs, hasMs, hasPs, formatKey.ColorCount, formatKey.DepthFormat != TextureFormat::Unknown,
+        std::max<uint32_t>(1u, formatKey.RasterizationSamples));
+    if (!streamPlan.Valid)
+    {
+        outError = streamPlan.ErrorMessage;
+        return false;
+    }
+
+    Microsoft::WRL::ComPtr<ID3D12Device2> device2;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&device2))) || !device2)
+    {
+        outError = "DX12 mesh pipeline requires ID3D12Device2";
+        return false;
+    }
+
+    outPipeline = {};
+    outPipeline.Type = PipelineType::Mesh;
+    outPipeline.FormatKey = formatKey;
+    outPipeline.Topology = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+    outPipeline.DebugName = desc.DebugName;
+    PopulatePushRanges(desc.PushConstants, desc.NamedPushConstantRanges, outPipeline);
+
+    DX12::Dx12ShaderTranslationOptions opts{};
+    opts.PushConstantSizeBytes = outPipeline.PushConstantSize;
+    opts.EnableBindlessDirectHeap = enableDirectHeapIndexing;
+    opts.SetLayouts.assign(setLayouts.begin(), setLayouts.end());
+
+    std::vector<uint8_t> asDxil;
+    if (hasAs)
+    {
+        opts.Stage = DX12::Dx12ShaderStage::Amplification;
+        if (!DX12::TranslateAndCompileSpirvToDxil(*desc.AmplificationShader, opts, false, asDxil, outError))
+        {
+            outError = "DX12 amplification shader rejected: " + outError;
+            return false;
+        }
+    }
+
+    std::vector<uint8_t> msDxil;
+    opts.Stage = DX12::Dx12ShaderStage::Mesh;
+    if (!DX12::TranslateAndCompileSpirvToDxil(*desc.MeshShader, opts, false, msDxil, outError))
+    {
+        outError = "DX12 mesh shader rejected: " + outError;
+        return false;
+    }
+
+    std::vector<uint8_t> psDxil;
+    if (hasPs)
+    {
+        opts.Stage = DX12::Dx12ShaderStage::Pixel;
+        if (!DX12::TranslateAndCompileSpirvToDxil(*desc.PixelShader, opts, false, psDxil, outError))
+        {
+            outError = "DX12 pixel shader rejected: " + outError;
+            return false;
+        }
+    }
+
+    outPipeline.RootPlan = DX12::BuildRootSignaturePlan(
+        setLayouts, outPipeline.PushConstantSize, outPipeline.PushConstantStagesMask,
+        false, 99u, enableDirectHeapIndexing);
+    if (!outPipeline.RootPlan.Valid)
+    {
+        outError = outPipeline.RootPlan.ErrorMessage;
+        return false;
+    }
+    outPipeline.RootSignature = rootSigCache.GetOrCreate(device, outPipeline.RootPlan, desc.DebugName.c_str());
+    if (!outPipeline.RootSignature)
+    {
+        outError = "DX12 mesh root signature creation failed";
+        return false;
+    }
+
+    struct MeshPsoStream
+    {
+        PipelineStateSubobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_ROOT_SIGNATURE, ID3D12RootSignature*> RootSig;
+        PipelineStateSubobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_AS, D3D12_SHADER_BYTECODE> AS;
+        PipelineStateSubobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_MS, D3D12_SHADER_BYTECODE> MS;
+        PipelineStateSubobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_PS, D3D12_SHADER_BYTECODE> PS;
+        PipelineStateSubobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_BLEND, D3D12_BLEND_DESC> Blend;
+        PipelineStateSubobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_MASK, UINT> SampleMask;
+        PipelineStateSubobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RASTERIZER, D3D12_RASTERIZER_DESC> Rasterizer;
+        PipelineStateSubobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL, D3D12_DEPTH_STENCIL_DESC> DepthStencil;
+        PipelineStateSubobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_RENDER_TARGET_FORMATS, D3D12_RT_FORMAT_ARRAY> RtFormats;
+        PipelineStateSubobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_DEPTH_STENCIL_FORMAT, DXGI_FORMAT> DsFormat;
+        PipelineStateSubobject<D3D12_PIPELINE_STATE_SUBOBJECT_TYPE_SAMPLE_DESC, DXGI_SAMPLE_DESC> SampleDesc;
+    } stream{};
+
+    stream.RootSig.Inner = outPipeline.RootSignature.Get();
+    if (!asDxil.empty())
+    {
+        stream.AS.Inner = {asDxil.data(), asDxil.size()};
+    }
+    stream.MS.Inner = {msDxil.data(), msDxil.size()};
+    if (!psDxil.empty())
+    {
+        stream.PS.Inner = {psDxil.data(), psDxil.size()};
+    }
+    stream.SampleMask.Inner = UINT_MAX;
+    stream.Rasterizer.Inner.FillMode = static_cast<D3D12_FILL_MODE>(DX12::ToDx12FillMode(desc.Rasterization.polygonMode));
+    stream.Rasterizer.Inner.CullMode = static_cast<D3D12_CULL_MODE>(DX12::ToDx12CullMode(desc.Rasterization.cullMode));
+    stream.Rasterizer.Inner.FrontCounterClockwise =
+        DX12::ToDx12FrontCounterClockwise(desc.Rasterization.frontFace) ? TRUE : FALSE;
+    stream.Rasterizer.Inner.DepthClipEnable = desc.Rasterization.depthClampEnable ? FALSE : TRUE;
+    stream.Rasterizer.Inner.MultisampleEnable = formatKey.RasterizationSamples > 1u ? TRUE : FALSE;
+    stream.Rasterizer.Inner.ConservativeRaster = D3D12_CONSERVATIVE_RASTERIZATION_MODE_OFF;
+
+    stream.DepthStencil.Inner.DepthEnable = desc.DepthStencil.depthTestEnable ? TRUE : FALSE;
+    stream.DepthStencil.Inner.DepthWriteMask =
+        desc.DepthStencil.depthWriteEnable ? D3D12_DEPTH_WRITE_MASK_ALL : D3D12_DEPTH_WRITE_MASK_ZERO;
+    stream.DepthStencil.Inner.DepthFunc =
+        static_cast<D3D12_COMPARISON_FUNC>(DX12::ToDx12ComparisonFunc(desc.DepthStencil.depthCompareOp));
+    stream.DepthStencil.Inner.StencilEnable = desc.DepthStencil.stencilTestEnable ? TRUE : FALSE;
+    stream.DepthStencil.Inner.StencilReadMask = D3D12_DEFAULT_STENCIL_READ_MASK;
+    stream.DepthStencil.Inner.StencilWriteMask = D3D12_DEFAULT_STENCIL_WRITE_MASK;
+    const D3D12_DEPTH_STENCILOP_DESC defaultOp{
+        D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_STENCIL_OP_KEEP, D3D12_COMPARISON_FUNC_ALWAYS};
+    stream.DepthStencil.Inner.FrontFace = defaultOp;
+    stream.DepthStencil.Inner.BackFace = defaultOp;
+
+    stream.Blend.Inner.AlphaToCoverageEnable = desc.ColorBlend.alphaToCoverageEnable ? TRUE : FALSE;
+    stream.Blend.Inner.IndependentBlendEnable = desc.ColorBlend.attachments.size() > 1u ? TRUE : FALSE;
+    for (UINT i = 0u; i < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; ++i)
+    {
+        D3D12_RENDER_TARGET_BLEND_DESC& dst = stream.Blend.Inner.RenderTarget[i];
+        if (i < desc.ColorBlend.attachments.size())
+        {
+            const ColorBlendAttachmentState& src = desc.ColorBlend.attachments[i];
+            dst.BlendEnable = src.blendEnable ? TRUE : FALSE;
+            dst.LogicOpEnable = desc.ColorBlend.logicOpEnable ? TRUE : FALSE;
+            dst.SrcBlend = static_cast<D3D12_BLEND>(DX12::ToDx12BlendFactor(src.srcColorBlendFactor));
+            dst.DestBlend = static_cast<D3D12_BLEND>(DX12::ToDx12BlendFactor(src.dstColorBlendFactor));
+            dst.BlendOp = static_cast<D3D12_BLEND_OP>(DX12::ToDx12BlendOp(src.colorBlendOp));
+            dst.SrcBlendAlpha = static_cast<D3D12_BLEND>(DX12::ToDx12BlendFactor(src.srcAlphaBlendFactor));
+            dst.DestBlendAlpha = static_cast<D3D12_BLEND>(DX12::ToDx12BlendFactor(src.dstAlphaBlendFactor));
+            dst.BlendOpAlpha = static_cast<D3D12_BLEND_OP>(DX12::ToDx12BlendOp(src.alphaBlendOp));
+            dst.LogicOp = D3D12_LOGIC_OP_NOOP;
+            dst.RenderTargetWriteMask = DX12::ToDx12ColorWriteMask(src.colorWriteMask);
+        }
+        else
+        {
+            dst.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        }
+    }
+
+    stream.RtFormats.Inner.NumRenderTargets =
+        std::min<UINT>(formatKey.ColorCount, D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT);
+    for (UINT i = 0u; i < stream.RtFormats.Inner.NumRenderTargets; ++i)
+    {
+        stream.RtFormats.Inner.RTFormats[i] = static_cast<DXGI_FORMAT>(DX12::ToDxgiFormat(formatKey.ColorFormats[i]));
+    }
+    stream.DsFormat.Inner = formatKey.DepthFormat != TextureFormat::Unknown
+                                ? static_cast<DXGI_FORMAT>(DX12::ToDxgiDepthDsvFormat(formatKey.DepthFormat))
+                                : DXGI_FORMAT_UNKNOWN;
+    stream.SampleDesc.Inner.Count = std::max<UINT>(1u, formatKey.RasterizationSamples);
+    stream.SampleDesc.Inner.Quality = 0u;
+
+    D3D12_PIPELINE_STATE_STREAM_DESC streamDesc{};
+    streamDesc.SizeInBytes = sizeof(stream);
+    streamDesc.pPipelineStateSubobjectStream = &stream;
+
+    const HRESULT hr = device2->CreatePipelineState(&streamDesc, IID_PPV_ARGS(&outPipeline.PipelineState));
+    if (FAILED(hr))
+    {
+        outError = "CreatePipelineState(Mesh) failed (hr=0x" + std::to_string(static_cast<uint32_t>(hr)) + ")";
+        Logger::Log::Error("DX12Pipeline: CreatePipelineState(Mesh '{}') failed (hr=0x{:08x})",
+                           desc.DebugName, static_cast<uint32_t>(hr));
+        return false;
+    }
+
+    SetObjectDebugName(outPipeline.PipelineState.Get(), desc.DebugName.c_str());
+    return true;
+#endif
+}
+
 bool BuildComputePipeline(ID3D12Device* device,
                           DX12RootSignatureCache& rootSigCache,
                           const ComputePipelineDesc& desc,
                           std::span<const DescriptorSetLayoutDesc> setLayouts,
                           DX12PipelineObject& outPipeline,
-                          std::string& outError)
+                          std::string& outError,
+                          bool enableDirectHeapIndexing)
 {
     if (device == nullptr)
     {
@@ -429,14 +735,7 @@ bool BuildComputePipeline(ID3D12Device* device,
     }
     if (!desc.ComputeShader || desc.ComputeShader->empty())
     {
-        outError = "DX12 compute pipeline missing compute shader DXIL bytecode";
-        return false;
-    }
-
-    const DX12::DxilContainerMetadata csMeta = DX12::ValidateDxilContainer(*desc.ComputeShader);
-    if (!csMeta.Valid)
-    {
-        outError = "DX12 compute shader rejected: " + csMeta.ErrorMessage;
+        outError = "DX12 compute pipeline missing compute shader bytecode";
         return false;
     }
 
@@ -445,8 +744,21 @@ bool BuildComputePipeline(ID3D12Device* device,
     outPipeline.DebugName = desc.DebugName;
     PopulatePushRanges(desc.PushConstants, desc.NamedPushConstantRanges, outPipeline);
 
+    DX12::Dx12ShaderTranslationOptions csOpts{};
+    csOpts.Stage = DX12::Dx12ShaderStage::Compute;
+    csOpts.PushConstantSizeBytes = outPipeline.PushConstantSize;
+    csOpts.EnableBindlessDirectHeap = enableDirectHeapIndexing;
+    csOpts.SetLayouts.assign(setLayouts.begin(), setLayouts.end());
+    std::vector<uint8_t> csDxil;
+    if (!DX12::TranslateAndCompileSpirvToDxil(*desc.ComputeShader, csOpts, false, csDxil, outError))
+    {
+        outError = "DX12 compute shader rejected: " + outError;
+        return false;
+    }
+
     outPipeline.RootPlan = DX12::BuildRootSignaturePlan(
-        setLayouts, outPipeline.PushConstantSize, outPipeline.PushConstantStagesMask, false);
+        setLayouts, outPipeline.PushConstantSize, outPipeline.PushConstantStagesMask,
+        false, 99u, enableDirectHeapIndexing);
     if (!outPipeline.RootPlan.Valid)
     {
         outError = outPipeline.RootPlan.ErrorMessage;
@@ -462,7 +774,7 @@ bool BuildComputePipeline(ID3D12Device* device,
 
     D3D12_COMPUTE_PIPELINE_STATE_DESC psoDesc{};
     psoDesc.pRootSignature = outPipeline.RootSignature.Get();
-    psoDesc.CS = {desc.ComputeShader->data(), desc.ComputeShader->size()};
+    psoDesc.CS = {csDxil.data(), csDxil.size()};
 
     const HRESULT hr = device->CreateComputePipelineState(&psoDesc, IID_PPV_ARGS(&outPipeline.PipelineState));
     if (FAILED(hr))

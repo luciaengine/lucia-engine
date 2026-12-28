@@ -339,4 +339,121 @@ void DescriptorHeapAllocator::CoalesceFreeListLocked()
     m_FreeBlocks.resize(write + 1u);
 }
 
+bool BindlessSlotPool::Initialize(uint32_t capacity)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (capacity == 0u)
+    {
+        return false;
+    }
+    m_Capacity = capacity;
+    m_NextFreshSlot = 0u;
+    m_LiveCount = 0u;
+    m_HighWaterMark = 0u;
+    m_Generations.assign(capacity, 1u);
+    m_LiveFlags.assign(capacity, 0u);
+    m_FreeList.clear();
+    m_PendingRetire.clear();
+    return true;
+}
+
+void BindlessSlotPool::Shutdown()
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_Capacity = 0u;
+    m_NextFreshSlot = 0u;
+    m_LiveCount = 0u;
+    m_HighWaterMark = 0u;
+    m_Generations.clear();
+    m_LiveFlags.clear();
+    m_FreeList.clear();
+    m_PendingRetire.clear();
+}
+
+bool BindlessSlotPool::Allocate(uint32_t& outSlot, uint32_t& outGeneration)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    uint32_t slot = 0u;
+    if (!m_FreeList.empty())
+    {
+        slot = m_FreeList.back();
+        m_FreeList.pop_back();
+    }
+    else if (m_NextFreshSlot < m_Capacity)
+    {
+        slot = m_NextFreshSlot++;
+    }
+    else
+    {
+        outSlot = 0u;
+        outGeneration = 0u;
+        return false;
+    }
+
+    m_LiveFlags[slot] = 1u;
+    ++m_LiveCount;
+    m_HighWaterMark = std::max(m_HighWaterMark, m_LiveCount);
+    outSlot = slot;
+    outGeneration = m_Generations[slot];
+    return true;
+}
+
+bool BindlessSlotPool::IsLive(uint32_t slot, uint32_t generation) const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return slot < m_Capacity && m_LiveFlags[slot] != 0u && m_Generations[slot] == generation;
+}
+
+bool BindlessSlotPool::Retire(uint32_t slot, uint32_t generation, uint64_t fenceValue)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (slot >= m_Capacity || m_LiveFlags[slot] == 0u || m_Generations[slot] != generation)
+    {
+        return false;
+    }
+    m_LiveFlags[slot] = 0u;
+    if (m_LiveCount > 0u)
+    {
+        --m_LiveCount;
+    }
+    m_PendingRetire.push_back({slot, fenceValue});
+    return true;
+}
+
+uint32_t BindlessSlotPool::ReclaimCompleted(uint64_t completedFenceValue)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    uint32_t reclaimed = 0u;
+    size_t write = 0u;
+    for (size_t read = 0u; read < m_PendingRetire.size(); ++read)
+    {
+        const RetiredEntry entry = m_PendingRetire[read];
+        if (entry.FenceValue <= completedFenceValue)
+        {
+            uint32_t nextGen = m_Generations[entry.Slot] + 1u;
+            m_Generations[entry.Slot] = nextGen == 0u ? 1u : nextGen;
+            m_FreeList.push_back(entry.Slot);
+            ++reclaimed;
+        }
+        else
+        {
+            m_PendingRetire[write++] = entry;
+        }
+    }
+    m_PendingRetire.resize(write);
+    return reclaimed;
+}
+
+BindlessPoolStats BindlessSlotPool::GetStats() const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    BindlessPoolStats stats{};
+    stats.Capacity = m_Capacity;
+    stats.LiveCount = m_LiveCount;
+    stats.PendingRetireCount = static_cast<uint32_t>(m_PendingRetire.size());
+    stats.FreeCount = (m_Capacity - m_NextFreshSlot) + static_cast<uint32_t>(m_FreeList.size());
+    stats.HighWaterMark = m_HighWaterMark;
+    return stats;
+}
+
 } // namespace GameEngine::Rendering::DX12

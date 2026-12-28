@@ -2,13 +2,17 @@
 
 #if defined(_WIN32) && defined(GE_RENDERING_DX12)
 
+#include "DX12AccelerationStructure.h"
 #include "DX12CommandList.h"
+#include "DX12RayTracingPipeline.h"
 #include "DX12Swapchain.h"
+#include "DX12UpscalerHooks.h"
 #include "Core/TextureCreateGates.h"
 #include "Logger/Logger.h"
 #include "Rendering/Core/ReverseZ.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <string>
@@ -164,6 +168,24 @@ bool DX12Device::Initialize(const DeviceDesc& desc)
     }
 #endif
 
+    // Enable DRED before D3D12CreateDevice when validation is enabled or GE_DX12_DRED=1.
+    const char* dredEnv = std::getenv("GE_DX12_DRED");
+    const bool enableDred = desc.enableValidation || (dredEnv != nullptr && dredEnv[0] == '1');
+#if defined(__ID3D12DeviceRemovedExtendedDataSettings1_INTERFACE_DEFINED__)
+    if (enableDred)
+    {
+        Microsoft::WRL::ComPtr<ID3D12DeviceRemovedExtendedDataSettings1> dredSettings;
+        if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dredSettings))) && dredSettings)
+        {
+            dredSettings->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+            dredSettings->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+            dredSettings->SetBreadcrumbContextEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+        }
+    }
+#else
+    (void)enableDred;
+#endif
+
     if (!CreateFactoryAndSelectAdapter(desc) ||
         !CreateLogicalDevice() ||
         !CreateQueuesAndFences() ||
@@ -174,7 +196,17 @@ bool DX12Device::Initialize(const DeviceDesc& desc)
         return false;
     }
 
+    m_BindlessResourcePool.Initialize(DX12::kMaxBindlessTier3Resources);
+    m_BindlessSamplerPool.Initialize(DX12::kMaxBindlessTier3Samplers);
+
+    m_AccelerationStructures = std::make_unique<DX12AccelerationStructures>(*this);
+    if (!m_AccelerationStructures->Initialize())
+    {
+        m_AccelerationStructures.reset();
+    }
+
     PopulateCapabilities();
+    DX12::RegisterDefaultDx12UpscalingProviders(m_Capabilities.vendorId);
     m_Initialized = true;
     Logger::Log::Info("DX12Device: initialized ({})", m_HardwareDescription);
     return true;
@@ -207,6 +239,14 @@ void DX12Device::Shutdown()
     m_RetiredObjects.clear();
     m_RootSigCache.Clear();
 
+    if (m_AccelerationStructures)
+    {
+        m_AccelerationStructures->Shutdown();
+        m_AccelerationStructures.reset();
+    }
+    m_BindlessResourcePool.Shutdown();
+    m_BindlessSamplerPool.Shutdown();
+
     m_Pipelines.Clear();
     m_DescriptorSets.Clear();
     m_TextureViews.Clear();
@@ -233,6 +273,7 @@ void DX12Device::Shutdown()
     m_DrawIndirectSig.Reset();
     m_DrawIndexedIndirectSig.Reset();
     m_DispatchIndirectSig.Reset();
+    m_DispatchMeshIndirectSig.Reset();
 
     m_RtvHeap.Reset();
     m_DsvHeap.Reset();
@@ -507,7 +548,29 @@ bool DX12Device::CreateCommandSignatures()
     dispDesc.ByteStride = sizeof(D3D12_DISPATCH_ARGUMENTS);
     dispDesc.NumArgumentDescs = 1u;
     dispDesc.pArgumentDescs = &dispArg;
-    return SUCCEEDED(m_Device->CreateCommandSignature(&dispDesc, nullptr, IID_PPV_ARGS(&m_DispatchIndirectSig)));
+    if (FAILED(m_Device->CreateCommandSignature(&dispDesc, nullptr, IID_PPV_ARGS(&m_DispatchIndirectSig))))
+    {
+        return false;
+    }
+
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList6_INTERFACE_DEFINED__)
+    D3D12_FEATURE_DATA_D3D12_OPTIONS7 opts7{};
+    if (SUCCEEDED(m_Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &opts7, sizeof(opts7))) &&
+        opts7.MeshShaderTier >= D3D12_MESH_SHADER_TIER_1)
+    {
+        D3D12_INDIRECT_ARGUMENT_DESC meshArg{};
+        meshArg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH;
+        D3D12_COMMAND_SIGNATURE_DESC meshDesc{};
+        meshDesc.ByteStride = sizeof(D3D12_DISPATCH_MESH_ARGUMENTS);
+        meshDesc.NumArgumentDescs = 1u;
+        meshDesc.pArgumentDescs = &meshArg;
+        if (FAILED(m_Device->CreateCommandSignature(&meshDesc, nullptr, IID_PPV_ARGS(&m_DispatchMeshIndirectSig))))
+        {
+            Logger::Log::Warning("DX12Device: DispatchMesh indirect command signature creation failed");
+        }
+    }
+#endif
+    return true;
 }
 
 void DX12Device::PopulateCapabilities()
@@ -554,6 +617,27 @@ void DX12Device::PopulateCapabilities()
         m_HardwareMeshShaderTier = static_cast<uint32_t>(opts7.MeshShaderTier);
     }
 
+    D3D12_FEATURE_DATA_SHADER_MODEL smData{D3D_SHADER_MODEL_6_6};
+    if (SUCCEEDED(m_Device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &smData, sizeof(smData))))
+    {
+        m_ShaderModel = static_cast<uint32_t>(smData.HighestShaderModel);
+    }
+
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS)
+    D3D12_FEATURE_DATA_D3D12_OPTIONS9 opts9{};
+    if (SUCCEEDED(m_Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS9, &opts9, sizeof(opts9))))
+    {
+        m_SupportsAtomicInt64 = (opts9.AtomicInt64OnTypedResourceSupported == TRUE) ||
+                                (opts9.AtomicInt64OnGroupSharedSupported == TRUE);
+    }
+
+    D3D12_FEATURE_DATA_D3D12_OPTIONS12 opts12{};
+    if (SUCCEEDED(m_Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS12, &opts12, sizeof(opts12))))
+    {
+        m_SupportsEnhancedBarriers = (opts12.EnhancedBarriersSupported == TRUE);
+    }
+#endif
+
     D3D12_FEATURE_DATA_ARCHITECTURE1 arch{};
     if (SUCCEEDED(m_Device->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, &arch, sizeof(arch))))
     {
@@ -563,11 +647,26 @@ void DX12Device::PopulateCapabilities()
         m_Capabilities.memoryTopology = topology;
     }
 
-    // Ray-tracing / mesh / bindless pipeline tiers stay disabled on IDevice until wired end-to-end.
-    m_Capabilities.supportsRayTracing = false;
-    m_Capabilities.supportsRayQuery = false;
-    m_Capabilities.supportsMeshShaders = false;
-    m_Capabilities.supportsBindlessResources = false;
+    Microsoft::WRL::ComPtr<ID3D12Device2> device2;
+    const bool hasDevice2 = SUCCEEDED(m_Device.As(&device2)) && (device2 != nullptr);
+
+    const bool hasSm66Bindless = (m_ShaderModel >= static_cast<uint32_t>(D3D_SHADER_MODEL_6_6)) &&
+                                 (m_ResourceBindingTier >= static_cast<uint32_t>(D3D12_RESOURCE_BINDING_TIER_3)) &&
+                                 !m_Desc.forceDisableBindlessResources;
+    const bool hasDxr11 = (m_HardwareRayTracingTier >= static_cast<uint32_t>(D3D12_RAYTRACING_TIER_1_1)) &&
+                          (m_AccelerationStructures != nullptr);
+    const bool hasMesh = (m_HardwareMeshShaderTier >= static_cast<uint32_t>(D3D12_MESH_SHADER_TIER_1)) &&
+                         hasDevice2;
+
+    m_Capabilities.supportsBindlessResources = hasSm66Bindless;
+    m_Capabilities.maxBindlessTextures = hasSm66Bindless ? DX12::kMaxBindlessTier3Resources : 0u;
+    m_Capabilities.maxBindlessBuffers = hasSm66Bindless ? DX12::kMaxBindlessTier3Resources : 0u;
+    m_Capabilities.supportsBufferDeviceAddress = true;
+    m_Capabilities.supportsRayTracing = hasDxr11;
+    m_Capabilities.supportsRayQuery = hasDxr11;
+    m_Capabilities.supportsMeshShaders = hasMesh;
+    m_Capabilities.supportsTemporalMeshlets = hasMesh;
+    m_Capabilities.supportsIndirectMeshTasks = hasMesh && (m_DispatchMeshIndirectSig != nullptr);
     m_Capabilities.supportsDrawIndirectCountNative = true;
     m_Capabilities.supportsTextureCompressionBC = true;
     m_Capabilities.supportsDualSourceBlending = true;
@@ -588,10 +687,11 @@ void DX12Device::PopulateCapabilities()
 void DX12Device::PrintCapabilityReport() const
 {
     Logger::Log::Info(
-        "DX12Device capabilities: {} | ResourceBindingTier={} | RayTracingTier={} | MeshShaderTier={} | "
-        "Int64={} | Float64={}",
-        m_HardwareDescription, m_ResourceBindingTier, m_HardwareRayTracingTier, m_HardwareMeshShaderTier,
-        m_Capabilities.supportsShaderInt64, m_Capabilities.supportsShaderFloat64);
+        "DX12Device capabilities: {} | SM=0x{:x} | ResourceBindingTier={} | Bindless={} | "
+        "RayTracingTier={} | MeshShaderTier={} | EnhancedBarriers={} | Int64={} | AtomicInt64={} | Float64={}",
+        m_HardwareDescription, m_ShaderModel, m_ResourceBindingTier, m_Capabilities.supportsBindlessResources,
+        m_HardwareRayTracingTier, m_HardwareMeshShaderTier, m_SupportsEnhancedBarriers,
+        m_Capabilities.supportsShaderInt64, m_SupportsAtomicInt64, m_Capabilities.supportsShaderFloat64);
 }
 
 uint32_t DX12Device::GetPipelinePushConstantRangeCount(PipelineHandle pipeline) const
@@ -1155,7 +1255,8 @@ PipelineHandle DX12Device::CreateConcreteGraphicsPipeline(const GraphicsPipeline
     const std::vector<DescriptorSetLayoutDesc> setLayouts = CopyDescriptorSetLayouts(gd.DescriptorSetLayouts);
     DX12PipelineObject obj{};
     std::string error;
-    if (!DX12PipelineBuilder::BuildGraphicsPipeline(m_Device.Get(), m_RootSigCache, gd, setLayouts, fk, obj, error))
+    if (!DX12PipelineBuilder::BuildGraphicsPipeline(m_Device.Get(), m_RootSigCache, gd, setLayouts, fk, obj, error,
+                                                    m_Capabilities.supportsBindlessResources))
     {
         SetLastGraphicsPipelineFailure(std::move(error));
         return INVALID_PIPELINE_HANDLE;
@@ -1169,13 +1270,47 @@ PipelineHandle DX12Device::CreateConcreteComputePipeline(const ComputePipelineDe
     const std::vector<DescriptorSetLayoutDesc> setLayouts = CopyDescriptorSetLayouts(cd.DescriptorSetLayouts);
     DX12PipelineObject obj{};
     std::string error;
-    if (!DX12PipelineBuilder::BuildComputePipeline(m_Device.Get(), m_RootSigCache, cd, setLayouts, obj, error))
+    if (!DX12PipelineBuilder::BuildComputePipeline(m_Device.Get(), m_RootSigCache, cd, setLayouts, obj, error,
+                                                   m_Capabilities.supportsBindlessResources))
     {
         Logger::Log::Error("DX12Device::CreateConcreteComputePipeline('{}'): {}", cd.DebugName, error);
         return INVALID_PIPELINE_HANDLE;
     }
     std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
     return FromGeneric<PipelineTag>(m_Pipelines.Create(std::move(obj)));
+}
+
+IAccelerationStructureBackend* DX12Device::GetAccelerationStructureBackend()
+{
+    return m_Capabilities.supportsRayQuery ? m_AccelerationStructures.get() : nullptr;
+}
+
+RayTracingPipelineCapabilities DX12Device::GetRayTracingPipelineCapabilities() const
+{
+    RayTracingPipelineCapabilities caps{};
+    caps.SupportsRayQuery = m_Capabilities.supportsRayQuery;
+    caps.SupportsRayTracingPipeline = m_Capabilities.supportsRayTracing;
+    caps.SupportsShaderExecutionReordering = m_SupportsSer;
+    caps.SupportsOpacityMicromap = m_SupportsOmm;
+    if (caps.SupportsRayTracingPipeline)
+    {
+        caps.ShaderGroupHandleSize = D3D12_SHADER_IDENTIFIER_SIZE_IN_BYTES;
+        caps.ShaderGroupHandleAlignment = D3D12_RAYTRACING_SHADER_RECORD_BYTE_ALIGNMENT;
+        caps.ShaderGroupBaseAlignment = D3D12_RAYTRACING_SHADER_TABLE_BYTE_ALIGNMENT;
+        caps.MaxRayRecursionDepth = D3D12_RAYTRACING_MAX_DECLARABLE_TRACE_RECURSION_DEPTH;
+        caps.MaxDispatchRaysDimension = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+    }
+    return caps;
+}
+
+std::unique_ptr<IRayTracingPipeline> DX12Device::CreateRayTracingPipeline(const RayTracingPipelineDesc& desc)
+{
+    if (!m_Capabilities.supportsRayTracing)
+    {
+        return nullptr;
+    }
+    auto pipeline = std::make_unique<DX12RayTracingPipeline>(*this, desc);
+    return pipeline->IsValid() ? std::move(pipeline) : nullptr;
 }
 
 DescriptorSetHandle DX12Device::CreateDescriptorSet(const DescriptorSetDesc& desc)
@@ -1201,37 +1336,46 @@ void DX12Device::UpdateDescriptorSet(DescriptorSetHandle descriptorSet, const De
     }
 
     auto it = std::find_if(set->Entries.begin(), set->Entries.end(),
-                           [&update](const DX12DescriptorBindingEntry& e) { return e.Binding == update.binding; });
-    DX12DescriptorBindingEntry entry{};
-    entry.Binding = update.binding;
-    entry.Type = update.type;
-    if (!update.buffers.empty())
+                           [&update](const DX12DescriptorBindingEntry& e)
+                           { return e.Binding == update.binding; });
+    if (it == set->Entries.end())
     {
-        entry.Buffer = update.buffers[0];
-        entry.BufferOffset = update.bufferOffsets.empty() ? 0u : update.bufferOffsets[0];
-        entry.BufferRange = update.bufferRanges.empty() ? 0u : update.bufferRanges[0];
-    }
-    if (!update.textureViews.empty())
-    {
-        entry.TextureView = update.textureViews[0];
-    }
-    else if (!update.textures.empty())
-    {
-        entry.Texture = update.textures[0];
-    }
-    if (!update.samplers.empty())
-    {
-        entry.Sampler = update.samplers[0];
+        DX12DescriptorBindingEntry created{};
+        created.Binding = update.binding;
+        created.ArrayElement = update.arrayElement;
+        created.Type = update.type;
+        set->Entries.push_back(std::move(created));
+        it = set->Entries.end() - 1;
     }
 
-    if (it != set->Entries.end())
+    DX12DescriptorBindingEntry& entry = *it;
+    entry.Type = update.type;
+    entry.ArrayElement = update.arrayElement;
+
+    auto writeRange = [&update]<typename T>(std::vector<T>& dst, const std::vector<T>& src)
     {
-        *it = entry;
-    }
-    else
-    {
-        set->Entries.push_back(entry);
-    }
+        if (src.empty())
+        {
+            return;
+        }
+        const size_t end = static_cast<size_t>(update.arrayElement) + src.size();
+        if (dst.size() < end)
+        {
+            dst.resize(end);
+        }
+        for (size_t i = 0u; i < src.size(); ++i)
+        {
+            dst[static_cast<size_t>(update.arrayElement) + i] = src[i];
+        }
+    };
+
+    writeRange(entry.Buffers, update.buffers);
+    writeRange(entry.BufferOffsets, update.bufferOffsets);
+    writeRange(entry.BufferRanges, update.bufferRanges);
+    writeRange(entry.Textures, update.textures);
+    writeRange(entry.TextureViews, update.textureViews);
+    writeRange(entry.Samplers, update.samplers);
+    writeRange(entry.AccelerationStructures, update.accelerationStructures);
 }
 
 void DX12Device::DestroyDescriptorSet(DescriptorSetHandle descriptorSet)
@@ -1245,7 +1389,35 @@ D3D12_GPU_DESCRIPTOR_HANDLE DX12Device::ResolveDescriptorTableGpuHandle(
 {
     std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
     DX12DescriptorSetObject* set = m_DescriptorSets.Get(ToGeneric(setHandle));
-    if (set == nullptr || param.TotalDescriptors == 0u)
+    if (set == nullptr)
+    {
+        return {};
+    }
+
+    uint32_t tableDescriptorCount = param.TotalDescriptors;
+    if (param.HasUnboundedRange)
+    {
+        for (const DX12::RootDescriptorRangePlan& range : param.Ranges)
+        {
+            if (!range.IsUnbounded)
+            {
+                continue;
+            }
+            const auto entryIt = std::find_if(
+                set->Entries.begin(), set->Entries.end(),
+                [&range](const DX12DescriptorBindingEntry& e) { return e.Binding == range.EngineBinding; });
+            if (entryIt == set->Entries.end())
+            {
+                continue;
+            }
+            const size_t arrayLen = std::max({entryIt->Buffers.size(), entryIt->Textures.size(),
+                                              entryIt->TextureViews.size(), entryIt->Samplers.size(),
+                                              entryIt->AccelerationStructures.size(), size_t{1u}});
+            tableDescriptorCount = std::max(tableDescriptorCount,
+                                            range.OffsetInTable + static_cast<uint32_t>(arrayLen));
+        }
+    }
+    if (tableDescriptorCount == 0u)
     {
         return {};
     }
@@ -1253,7 +1425,7 @@ D3D12_GPU_DESCRIPTOR_HANDLE DX12Device::ResolveDescriptorTableGpuHandle(
     DX12::DescriptorHeapAllocator& dstAlloc =
         param.IsSamplerTable ? m_ShaderSamplerAllocator : m_ShaderResourceAllocator;
     DX12::DescriptorAllocation tableAlloc{};
-    if (!dstAlloc.AllocateTransient(param.TotalDescriptors, tableAlloc))
+    if (!dstAlloc.AllocateTransient(tableDescriptorCount, tableAlloc))
     {
         Logger::Log::Warning("DX12Device: shader-visible {} descriptor ring exhausted",
                              param.IsSamplerTable ? "sampler" : "CBV/SRV/UAV");
@@ -1267,8 +1439,6 @@ D3D12_GPU_DESCRIPTOR_HANDLE DX12Device::ResolveDescriptorTableGpuHandle(
 
     for (const DX12::RootDescriptorRangePlan& range : param.Ranges)
     {
-        const D3D12_CPU_DESCRIPTOR_HANDLE dstHandle{
-            static_cast<SIZE_T>(tableAlloc.CpuHandle + static_cast<uint64_t>(range.OffsetInTable) * stride)};
         const auto entryIt = std::find_if(
             set->Entries.begin(), set->Entries.end(),
             [&range](const DX12DescriptorBindingEntry& e) { return e.Binding == range.EngineBinding; });
@@ -1277,55 +1447,118 @@ D3D12_GPU_DESCRIPTOR_HANDLE DX12Device::ResolveDescriptorTableGpuHandle(
             continue;
         }
         const DX12DescriptorBindingEntry& entry = *entryIt;
+        const size_t count = range.IsUnbounded
+                                 ? (tableDescriptorCount > range.OffsetInTable
+                                        ? static_cast<size_t>(tableDescriptorCount - range.OffsetInTable)
+                                        : size_t{0u})
+                                 : static_cast<size_t>(range.DescriptorCount);
 
-        if (param.IsSamplerTable)
+        for (size_t i = 0u; i < count; ++i)
         {
-            if (const DX12SamplerObject* samp = m_Samplers.Get(ToGeneric(entry.Sampler)))
-            {
-                m_Device->CopyDescriptorsSimple(
-                    1u, dstHandle,
-                    D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(samp->CpuAlloc.CpuHandle)},
-                    heapType);
-            }
-            continue;
-        }
+            const D3D12_CPU_DESCRIPTOR_HANDLE dstHandle{
+                static_cast<SIZE_T>(tableAlloc.CpuHandle +
+                                    static_cast<uint64_t>(range.OffsetInTable + i) * stride)};
 
-        if (range.RangeType == DX12::DescriptorRangeTypeId::Cbv)
-        {
-            if (const DX12BufferObject* buf = m_Buffers.Get(ToGeneric(entry.Buffer)); buf && buf->Resource)
+            if (param.IsSamplerTable)
             {
-                const uint64_t rangeBytes = entry.BufferRange > 0u
-                                                ? static_cast<uint64_t>(entry.BufferRange)
-                                                : (buf->SizeBytes - entry.BufferOffset);
-                D3D12_CONSTANT_BUFFER_VIEW_DESC cbv{};
-                cbv.BufferLocation = buf->Resource->GetGPUVirtualAddress() + entry.BufferOffset;
-                cbv.SizeInBytes = static_cast<UINT>(AlignUpBytes(rangeBytes, DX12::kConstantBufferAlignmentBytes));
-                m_Device->CreateConstantBufferView(&cbv, dstHandle);
-            }
-        }
-        else if (entry.TextureView.IsValid())
-        {
-            if (const DX12TextureViewObject* view = m_TextureViews.Get(ToGeneric(entry.TextureView)))
-            {
-                const DX12::DescriptorAllocation& src =
-                    range.RangeType == DX12::DescriptorRangeTypeId::Uav ? view->UavAlloc : view->SrvAlloc;
-                if (src.IsValid())
+                if (i < entry.Samplers.size())
                 {
-                    m_Device->CopyDescriptorsSimple(
-                        1u, dstHandle, D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(src.CpuHandle)}, heapType);
+                    if (const DX12SamplerObject* samp = m_Samplers.Get(ToGeneric(entry.Samplers[i])))
+                    {
+                        m_Device->CopyDescriptorsSimple(
+                            1u, dstHandle,
+                            D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(samp->CpuAlloc.CpuHandle)},
+                            heapType);
+                    }
+                }
+                continue;
+            }
+
+            if (entry.Type == DescriptorType::AccelerationStructure)
+            {
+                if (i < entry.AccelerationStructures.size() && m_AccelerationStructures)
+                {
+                    m_AccelerationStructures->WriteTlasSrvDescriptor(entry.AccelerationStructures[i], dstHandle);
+                }
+                continue;
+            }
+
+            if (range.RangeType == DX12::DescriptorRangeTypeId::Cbv)
+            {
+                if (i < entry.Buffers.size())
+                {
+                    if (const DX12BufferObject* buf = m_Buffers.Get(ToGeneric(entry.Buffers[i])); buf && buf->Resource)
+                    {
+                        const size_t offset = i < entry.BufferOffsets.size() ? entry.BufferOffsets[i] : 0u;
+                        const size_t rawRange = i < entry.BufferRanges.size() ? entry.BufferRanges[i] : 0u;
+                        const uint64_t rangeBytes = rawRange > 0u
+                                                        ? static_cast<uint64_t>(rawRange)
+                                                        : (buf->SizeBytes - offset);
+                        D3D12_CONSTANT_BUFFER_VIEW_DESC cbv{};
+                        cbv.BufferLocation = buf->Resource->GetGPUVirtualAddress() + offset;
+                        cbv.SizeInBytes = static_cast<UINT>(
+                            AlignUpBytes(rangeBytes, DX12::kConstantBufferAlignmentBytes));
+                        m_Device->CreateConstantBufferView(&cbv, dstHandle);
+                    }
                 }
             }
-        }
-        else if (entry.Texture.IsValid())
-        {
-            if (const DX12TextureObject* tex = m_Textures.Get(ToGeneric(entry.Texture)))
+            else if (i < entry.TextureViews.size() && entry.TextureViews[i].IsValid())
             {
-                const DX12::DescriptorAllocation& src =
-                    range.RangeType == DX12::DescriptorRangeTypeId::Uav ? tex->UavAlloc : tex->SrvAlloc;
-                if (src.IsValid())
+                if (const DX12TextureViewObject* view = m_TextureViews.Get(ToGeneric(entry.TextureViews[i])))
                 {
-                    m_Device->CopyDescriptorsSimple(
-                        1u, dstHandle, D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(src.CpuHandle)}, heapType);
+                    const DX12::DescriptorAllocation& src =
+                        range.RangeType == DX12::DescriptorRangeTypeId::Uav ? view->UavAlloc : view->SrvAlloc;
+                    if (src.IsValid())
+                    {
+                        m_Device->CopyDescriptorsSimple(
+                            1u, dstHandle, D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(src.CpuHandle)}, heapType);
+                    }
+                }
+            }
+            else if (i < entry.Textures.size() && entry.Textures[i].IsValid())
+            {
+                if (const DX12TextureObject* tex = m_Textures.Get(ToGeneric(entry.Textures[i])))
+                {
+                    const DX12::DescriptorAllocation& src =
+                        range.RangeType == DX12::DescriptorRangeTypeId::Uav ? tex->UavAlloc : tex->SrvAlloc;
+                    if (src.IsValid())
+                    {
+                        m_Device->CopyDescriptorsSimple(
+                            1u, dstHandle, D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(src.CpuHandle)}, heapType);
+                    }
+                }
+            }
+            else if (i < entry.Buffers.size() && entry.Buffers[i].IsValid())
+            {
+                if (const DX12BufferObject* buf = m_Buffers.Get(ToGeneric(entry.Buffers[i])); buf && buf->Resource)
+                {
+                    const size_t offset = i < entry.BufferOffsets.size() ? entry.BufferOffsets[i] : 0u;
+                    const size_t rawRange = i < entry.BufferRanges.size() ? entry.BufferRanges[i] : 0u;
+                    const uint64_t rangeBytes = rawRange > 0u
+                                                    ? static_cast<uint64_t>(rawRange)
+                                                    : (buf->SizeBytes - offset);
+                    const UINT dwordCount = static_cast<UINT>(rangeBytes / sizeof(uint32_t));
+                    if (range.RangeType == DX12::DescriptorRangeTypeId::Uav)
+                    {
+                        D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
+                        uav.Format = DXGI_FORMAT_R32_TYPELESS;
+                        uav.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+                        uav.Buffer.FirstElement = offset / sizeof(uint32_t);
+                        uav.Buffer.NumElements = dwordCount;
+                        uav.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+                        m_Device->CreateUnorderedAccessView(buf->Resource.Get(), nullptr, &uav, dstHandle);
+                    }
+                    else
+                    {
+                        D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+                        srv.Format = DXGI_FORMAT_R32_TYPELESS;
+                        srv.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+                        srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+                        srv.Buffer.FirstElement = offset / sizeof(uint32_t);
+                        srv.Buffer.NumElements = dwordCount;
+                        srv.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+                        m_Device->CreateShaderResourceView(buf->Resource.Get(), &srv, dstHandle);
+                    }
                 }
             }
         }
@@ -1974,6 +2207,21 @@ void DX12Device::LogDeviceRemovedDiagnostics()
     Microsoft::WRL::ComPtr<ID3D12DeviceRemovedExtendedData1> dred;
     if (SUCCEEDED(m_Device->QueryInterface(IID_PPV_ARGS(&dred))))
     {
+        D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT1 breadcrumbs{};
+        if (SUCCEEDED(dred->GetAutoBreadcrumbsOutput1(&breadcrumbs)))
+        {
+            for (const D3D12_AUTO_BREADCRUMB_NODE1* node = breadcrumbs.pHeadAutoBreadcrumbNode;
+                 node != nullptr;
+                 node = node->pNext)
+            {
+                const uint32_t lastCompleted = node->pLastBreadcrumbValue ? *node->pLastBreadcrumbValue : 0u;
+                Logger::Log::Error(
+                    "DX12Device DRED breadcrumb: list='{}' queue='{}' completed={}/{}",
+                    node->pCommandListDebugNameA ? node->pCommandListDebugNameA : "<unnamed>",
+                    node->pCommandQueueDebugNameA ? node->pCommandQueueDebugNameA : "<unnamed>",
+                    lastCompleted, node->BreadcrumbCount);
+            }
+        }
         D3D12_DRED_PAGE_FAULT_OUTPUT1 pageFault{};
         if (SUCCEEDED(dred->GetPageFaultAllocationOutput1(&pageFault)))
         {

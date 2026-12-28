@@ -59,7 +59,15 @@ void AppendRange(RootParameterPlan& param, DescriptorRangeTypeId type, uint32_t 
     range.DescriptorCount = count;
     range.OffsetInTable = param.TotalDescriptors;
     range.EngineBinding = engineBinding;
-    param.TotalDescriptors += count;
+    range.IsUnbounded = (count == kUnboundedDescriptorCount);
+    if (range.IsUnbounded)
+    {
+        param.HasUnboundedRange = true;
+    }
+    else
+    {
+        param.TotalDescriptors += count;
+    }
     param.Ranges.push_back(range);
 }
 
@@ -581,10 +589,19 @@ RootSignaturePlan BuildRootSignaturePlan(std::span<const DescriptorSetLayoutDesc
                                          uint32_t pushConstantSizeBytes,
                                          uint32_t pushConstantStagesMask,
                                          bool allowInputAssembler,
-                                         uint32_t pushConstantRegisterSpace)
+                                         uint32_t pushConstantRegisterSpace,
+                                         bool enableDirectHeapIndexing)
 {
     RootSignaturePlan plan{};
     plan.AllowInputAssembler = allowInputAssembler;
+    plan.EnableDirectHeapIndexing = enableDirectHeapIndexing;
+    plan.Flags = allowInputAssembler ? RootSignatureFlagBits::kAllowInputAssemblerInputLayout
+                                     : RootSignatureFlagBits::kNone;
+    if (enableDirectHeapIndexing)
+    {
+        plan.Flags |= RootSignatureFlagBits::kCbvSrvUavHeapDirectlyIndexed |
+                      RootSignatureFlagBits::kSamplerHeapDirectlyIndexed;
+    }
     plan.RootConstantSizeBytes = pushConstantSizeBytes;
 
     // Emit 32-bit root constants first so hot per-draw updates sit at root slot 0.
@@ -657,8 +674,22 @@ RootSignaturePlan BuildRootSignaturePlan(std::span<const DescriptorSetLayoutDesc
             };
 
             const bool readOnlyStorageBuffer = HasFlag(binding.flags, kDescriptorBindingReadOnlyStorage);
-            const uint64_t nextResCount = static_cast<uint64_t>(resourceTable.TotalDescriptors) + binding.count;
-            const uint64_t nextSampCount = static_cast<uint64_t>(samplerTable.TotalDescriptors) + binding.count;
+            const bool isUnbounded = (binding.count == kUnboundedDescriptorCount);
+            const uint64_t nextResCount = isUnbounded
+                                              ? static_cast<uint64_t>(resourceTable.TotalDescriptors)
+                                              : static_cast<uint64_t>(resourceTable.TotalDescriptors) + binding.count;
+            const uint64_t nextSampCount = isUnbounded
+                                               ? static_cast<uint64_t>(samplerTable.TotalDescriptors)
+                                               : static_cast<uint64_t>(samplerTable.TotalDescriptors) + binding.count;
+            const bool resAlreadyUnbounded = resourceTable.HasUnboundedRange;
+            const bool sampAlreadyUnbounded = samplerTable.HasUnboundedRange;
+            if ((resAlreadyUnbounded && binding.type != DescriptorType::Sampler) ||
+                (sampAlreadyUnbounded &&
+                 (binding.type == DescriptorType::Sampler || binding.type == DescriptorType::CombinedImageSampler)))
+            {
+                plan.ErrorMessage = "DX12 unbounded descriptor range must be the last range in its table";
+                return plan;
+            }
 
             switch (binding.type)
             {
@@ -758,6 +789,108 @@ RootSignaturePlan BuildRootSignaturePlan(std::span<const DescriptorSetLayoutDesc
 
     plan.Valid = true;
     return plan;
+}
+
+IndirectSignatureSpec GetIndirectSignatureSpec(IndirectSignatureKind kind) noexcept
+{
+    switch (kind)
+    {
+    case IndirectSignatureKind::Draw:             return {kind, 16u, 1u};
+    case IndirectSignatureKind::DrawIndexed:      return {kind, 20u, 1u};
+    case IndirectSignatureKind::Dispatch:         return {kind, 12u, 1u};
+    case IndirectSignatureKind::DispatchMesh:     return {kind, 12u, 1u};
+    case IndirectSignatureKind::DrawIndexedCount: return {kind, 20u, 1u};
+    }
+    return {kind, 0u, 0u};
+}
+
+MeshPipelineStreamPlan ValidateMeshPipelineStream(bool hasAmplificationShader,
+                                                  bool hasMeshShader,
+                                                  bool hasPixelShader,
+                                                  uint32_t colorTargetCount,
+                                                  bool hasDepthTarget,
+                                                  uint32_t sampleCount)
+{
+    MeshPipelineStreamPlan plan{};
+    plan.HasAmplificationShader = hasAmplificationShader;
+    plan.HasMeshShader = hasMeshShader;
+    plan.HasPixelShader = hasPixelShader;
+    plan.ColorTargetCount = colorTargetCount;
+    plan.HasDepthTarget = hasDepthTarget;
+    plan.SampleCount = sampleCount;
+
+    if (!hasMeshShader)
+    {
+        plan.ErrorMessage = "DX12 mesh pipeline requires a MeshShader stage";
+        return plan;
+    }
+    if (colorTargetCount > 8u)
+    {
+        plan.ErrorMessage = "DX12 mesh pipeline exceeds 8 simultaneous render targets";
+        return plan;
+    }
+    if (sampleCount == 0u || (sampleCount != 1u && sampleCount != 2u && sampleCount != 4u && sampleCount != 8u))
+    {
+        plan.ErrorMessage = "DX12 mesh pipeline sample count must be 1, 2, 4, or 8";
+        return plan;
+    }
+    if (colorTargetCount == 0u && !hasDepthTarget)
+    {
+        plan.ErrorMessage = "DX12 mesh pipeline requires at least one color or depth target";
+        return plan;
+    }
+    plan.Valid = true;
+    return plan;
+}
+
+HdrNegotiationPlan PlanDx12HdrSwapchain(HdrOutputMode requestedMode,
+                                        HdrSwapchainBitDepth bitDepth,
+                                        bool supportsHdr10Pq,
+                                        bool supportsScRgb) noexcept
+{
+    HdrNegotiationPlan out{};
+    if (requestedMode == HdrOutputMode::Off)
+    {
+        out.Valid = true;
+        return out;
+    }
+
+    const bool wantsScRgb = (requestedMode == HdrOutputMode::ScRGB) ||
+                            (requestedMode == HdrOutputMode::Auto && bitDepth == HdrSwapchainBitDepth::Float16);
+    if (wantsScRgb && supportsScRgb)
+    {
+        out.Valid = true;
+        out.Format = DxgiFormatId::R16G16B16A16Float;
+        out.EngineFormat = TextureFormat::R16G16B16A16_FLOAT;
+        out.ColorSpace = DxgiColorSpaceId::RgbFullG10NoneP709;
+        out.ResolvedMode = HdrOutputMode::ScRGB;
+        return out;
+    }
+
+    if ((requestedMode == HdrOutputMode::HDR10_PQ || requestedMode == HdrOutputMode::HDR10Plus ||
+         requestedMode == HdrOutputMode::Auto || requestedMode == HdrOutputMode::ScRGB) &&
+        supportsHdr10Pq)
+    {
+        out.Valid = true;
+        out.Format = DxgiFormatId::R10G10B10A2Unorm;
+        out.EngineFormat = TextureFormat::RGB10A2_UNORM;
+        out.ColorSpace = DxgiColorSpaceId::RgbFullG2084NoneP2020;
+        out.ResolvedMode = HdrOutputMode::HDR10_PQ;
+        return out;
+    }
+
+    if (requestedMode == HdrOutputMode::Auto && supportsScRgb)
+    {
+        out.Valid = true;
+        out.Format = DxgiFormatId::R16G16B16A16Float;
+        out.EngineFormat = TextureFormat::R16G16B16A16_FLOAT;
+        out.ColorSpace = DxgiColorSpaceId::RgbFullG10NoneP709;
+        out.ResolvedMode = HdrOutputMode::ScRGB;
+        return out;
+    }
+
+    out.Valid = false;
+    return out;
 }
 
 } // namespace GameEngine::Rendering::DX12

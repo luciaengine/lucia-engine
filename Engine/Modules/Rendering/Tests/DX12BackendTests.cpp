@@ -1,9 +1,13 @@
 #include <gtest/gtest.h>
 
+#include "Rendering/Core/AccelerationStructure.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/RayTracing/RayTracingPipeline.h"
 #include "Source/DX12/DX12DescriptorHeap.h"
 #include "Source/DX12/DX12DxilContract.h"
 #include "Source/DX12/DX12Mappings.h"
+#include "Source/DX12/DX12ShaderTranslator.h"
+#include "Source/DX12/DX12UpscalerHooks.h"
 
 #include <array>
 #include <cstdint>
@@ -427,4 +431,224 @@ TEST(DX12DeviceFactoryTests, SupportFlagMatchesPlatformBuildAndHandlesEnvOverrid
             EXPECT_EQ(DeviceFactory::CreateDevice(desc), nullptr);
         }
     }
+}
+
+namespace
+{
+// Minimal valid SPIR-V 1.3 compute shader with LocalSize(8, 4, 1) and a uniform buffer at set=0, binding=0.
+std::vector<uint8_t> BuildMinimalComputeSpirv(uint32_t localSizeX = 8u, uint32_t localSizeY = 4u)
+{
+    // IDs:
+    // 1: main (fn), 2: void, 3: fn()->void, 4: label, 5: u32, 6: struct{u32}, 7: ptr Uniform struct, 8: var ubo
+    std::vector<uint32_t> w;
+    auto op = [&w](uint16_t opcode, std::initializer_list<uint32_t> operands)
+    {
+        const uint32_t wordCount = static_cast<uint32_t>(1u + operands.size());
+        w.push_back((wordCount << 16u) | opcode);
+        for (uint32_t operand : operands)
+        {
+            w.push_back(operand);
+        }
+    };
+
+    // Header: Magic, Version 1.3, Generator, Bound, Schema.
+    w.push_back(0x07230203u);
+    w.push_back(0x00010300u);
+    w.push_back(0u);
+    w.push_back(9u);
+    w.push_back(0u);
+
+    op(17u, {1u});                                 // OpCapability Shader
+    op(14u, {0u, 1u});                             // OpMemoryModel Logical GLSL450
+    op(15u, {5u, 1u, 0x6E69616Du, 0u, 8u});        // OpEntryPoint GLCompute %1 "main" %8
+    op(16u, {1u, 17u, localSizeX, localSizeY, 1u}); // OpExecutionMode LocalSize
+    op(71u, {6u, 2u});                             // OpDecorate %6 Block
+    op(72u, {6u, 0u, 35u, 0u});                    // OpMemberDecorate %6 0 Offset 0
+    op(71u, {8u, 34u, 0u});                        // OpDecorate %8 DescriptorSet 0
+    op(71u, {8u, 33u, 0u});                        // OpDecorate %8 Binding 0
+    op(19u, {2u});                                 // OpTypeVoid
+    op(33u, {3u, 2u});                             // OpTypeFunction %3 %2
+    op(21u, {5u, 32u, 0u});                        // OpTypeInt 32 0
+    op(30u, {6u, 5u});                             // OpTypeStruct %5
+    op(32u, {7u, 2u, 6u});                         // OpTypePointer Uniform %6
+    op(59u, {7u, 8u, 2u});                         // OpVariable %7 %8 Uniform
+    op(54u, {2u, 1u, 0u, 3u});                     // OpFunction
+    op(248u, {4u});                                // OpLabel
+    op(253u, {});                                  // OpReturn
+    op(56u, {});                                   // OpFunctionEnd
+
+    std::vector<uint8_t> bytes(w.size() * sizeof(uint32_t));
+    std::memcpy(bytes.data(), w.data(), bytes.size());
+    return bytes;
+}
+} // namespace
+
+TEST(DX12ShaderTranslatorTests, TranslatesSpirvToHlslSm66WithDeterministicCache)
+{
+    ClearDx12ShaderTranslationCache();
+    const std::vector<uint8_t> spirv = BuildMinimalComputeSpirv(8u, 4u);
+    ASSERT_TRUE(IsSpirvBlob(spirv));
+    EXPECT_FALSE(IsSpirvBlob(BuildSyntheticDxilContainer(DxilShaderStage::Compute, 6u, 6u)));
+
+    DescriptorSetLayoutDesc set0{};
+    set0.bindings.push_back({0u, DescriptorType::UniformBuffer, 1u, kShaderStageCompute});
+
+    Dx12ShaderTranslationOptions opts{};
+    opts.Stage = Dx12ShaderStage::Compute;
+    opts.EntryPoint = "main";
+    opts.SetLayouts.push_back(set0);
+    opts.PushConstantSizeBytes = 16u;
+
+    const uint64_t hashA = ComputeDx12TranslationHash(spirv, opts);
+    const uint64_t hashB = ComputeDx12TranslationHash(spirv, opts);
+    EXPECT_EQ(hashA, hashB);
+
+    Dx12ShaderTranslationOptions changedOpts = opts;
+    changedOpts.ShaderModelMinor = 7u;
+    EXPECT_NE(hashA, ComputeDx12TranslationHash(spirv, changedOpts));
+
+    // Oversized push constants fail immediately even without a compiler.
+    Dx12ShaderTranslationOptions hugePush = opts;
+    hugePush.PushConstantSizeBytes = 300u;
+    EXPECT_FALSE(TranslateSpirvToHlslSm66(spirv, hugePush).Success);
+
+    if (!IsSpirvToHlslTranslatorAvailable())
+    {
+        GTEST_SKIP() << "SPIRV-Cross HLSL is not linked in this build configuration";
+    }
+
+    const Dx12ShaderTranslationResult first = TranslateSpirvToHlslSm66(spirv, opts);
+    ASSERT_TRUE(first.Success) << first.Error;
+    EXPECT_FALSE(first.CacheHit);
+    EXPECT_EQ(first.TargetProfile, "cs_6_6");
+    EXPECT_EQ(first.LocalSizeX, 8u);
+    EXPECT_EQ(first.LocalSizeY, 4u);
+    EXPECT_EQ(first.LocalSizeZ, 1u);
+    EXPECT_NE(first.Hlsl.find("numthreads(8, 4, 1)"), std::string::npos);
+
+    const Dx12ShaderTranslationResult second = TranslateSpirvToHlslSm66(spirv, opts);
+    ASSERT_TRUE(second.Success) << second.Error;
+    EXPECT_TRUE(second.CacheHit);
+    EXPECT_EQ(second.Hlsl, first.Hlsl);
+
+    // Injectable compiler hook produces a validated DXIL container.
+    std::vector<uint8_t> dxilOut;
+    std::string errOut;
+    const std::vector<uint8_t> fakeDxil = BuildSyntheticDxilContainer(DxilShaderStage::Compute, 6u, 6u);
+    const DxilCompilerHook hook = [&](std::string_view src, const DxilCompileOptions& compileOpts) -> DxilCompileResult
+    {
+        EXPECT_FALSE(src.empty());
+        EXPECT_EQ(compileOpts.Stage, DxilShaderStage::Compute);
+        EXPECT_EQ(compileOpts.ShaderModelMajor, 6u);
+        EXPECT_EQ(compileOpts.ShaderModelMinor, 6u);
+        return {true, fakeDxil, {}};
+    };
+    ASSERT_TRUE(TranslateAndCompileSpirvToDxil(spirv, opts, false, dxilOut, errOut, hook)) << errOut;
+    EXPECT_TRUE(ValidateDxilContainer(dxilOut).Valid);
+}
+
+TEST(DX12BindlessAndMeshTests, UnboundedRootSignatureAndGenerationalBindlessPool)
+{
+    DescriptorSetLayoutDesc bindlessSet{};
+    bindlessSet.bindings.push_back({0u, DescriptorType::Texture, kUnboundedDescriptorCount, kShaderStageFragment});
+
+    const std::array<DescriptorSetLayoutDesc, 1> layouts{bindlessSet};
+    const RootSignaturePlan plan = BuildRootSignaturePlan(
+        layouts, 16u, kShaderStageVertex | kShaderStageFragment, false, 99u, true);
+    ASSERT_TRUE(plan.Valid) << plan.ErrorMessage;
+    EXPECT_TRUE(plan.EnableDirectHeapIndexing);
+    EXPECT_NE(plan.Flags & RootSignatureFlagBits::kCbvSrvUavHeapDirectlyIndexed, 0u);
+    EXPECT_NE(plan.Flags & RootSignatureFlagBits::kSamplerHeapDirectlyIndexed, 0u);
+    ASSERT_EQ(plan.Parameters.size(), 2u);
+    EXPECT_TRUE(plan.Parameters[1].HasUnboundedRange);
+    EXPECT_TRUE(plan.Parameters[1].Ranges[0].IsUnbounded);
+
+    // Reject trailing bindings after an unbounded range in the same table.
+    DescriptorSetLayoutDesc invalidSet = bindlessSet;
+    invalidSet.bindings.push_back({1u, DescriptorType::Texture, 1u, kShaderStageFragment});
+    const std::array<DescriptorSetLayoutDesc, 1> badLayouts{invalidSet};
+    EXPECT_FALSE(BuildRootSignaturePlan(badLayouts, 0u, kShaderStageFragment).Valid);
+
+    // Generational bindless slot pool defers reuse until fence completes and bumps generation.
+    BindlessSlotPool pool;
+    ASSERT_TRUE(pool.Initialize(4u));
+    uint32_t s0 = 0u, g0 = 0u, s1 = 0u, g1 = 0u;
+    ASSERT_TRUE(pool.Allocate(s0, g0));
+    ASSERT_TRUE(pool.Allocate(s1, g1));
+    EXPECT_TRUE(pool.IsLive(s0, g0));
+    ASSERT_TRUE(pool.Retire(s0, g0, 10u));
+    EXPECT_FALSE(pool.IsLive(s0, g0));
+    EXPECT_EQ(pool.ReclaimCompleted(9u), 0u);
+    EXPECT_EQ(pool.ReclaimCompleted(10u), 1u);
+
+    uint32_t s2 = 0u, g2 = 0u;
+    ASSERT_TRUE(pool.Allocate(s2, g2));
+    EXPECT_EQ(s2, s0);
+    EXPECT_NE(g2, g0);
+    EXPECT_FALSE(pool.IsLive(s0, g0));
+    EXPECT_TRUE(pool.IsLive(s2, g2));
+
+    // Mesh indirect signature and stream plan validation.
+    const IndirectSignatureSpec meshSpec = GetIndirectSignatureSpec(IndirectSignatureKind::DispatchMesh);
+    EXPECT_EQ(meshSpec.StrideBytes, 12u);
+    EXPECT_TRUE(ValidateMeshPipelineStream(true, true, true, 1u, true, 1u).Valid);
+    EXPECT_FALSE(ValidateMeshPipelineStream(true, false, true, 1u, true, 1u).Valid);
+    EXPECT_FALSE(ValidateMeshPipelineStream(false, true, false, 0u, false, 1u).Valid);
+    EXPECT_FALSE(ValidateMeshPipelineStream(false, true, true, 9u, false, 1u).Valid);
+}
+
+TEST(DX12ParityContractsTests, RayTracingSbtHdrAndUpscalerFallback)
+{
+    // DXR 1.1 SBT alignment and TLAS instance contract.
+    EXPECT_EQ(sizeof(TlasInstanceData), 64u);
+    RayTracingPipelineCapabilities rtCaps{};
+    rtCaps.SupportsRayQuery = true;
+    rtCaps.SupportsRayTracingPipeline = true;
+    rtCaps.ShaderGroupHandleSize = 32u;
+    rtCaps.ShaderGroupHandleAlignment = 32u;
+    rtCaps.ShaderGroupBaseAlignment = 64u;
+    rtCaps.MaxRayRecursionDepth = 31u;
+
+    ShaderBindingTableLayout sbt{};
+    ShaderBindingTableCounts counts{1u, 1u, 2u, 0u, 0u};
+    std::string err;
+    ASSERT_TRUE(ComputeShaderBindingTableLayout(rtCaps, counts, sbt, &err)) << err;
+    EXPECT_EQ(sbt.RayGen.Offset % 64u, 0u);
+    EXPECT_EQ(sbt.Miss.Offset % 64u, 0u);
+    EXPECT_EQ(sbt.HitGroup.Offset % 64u, 0u);
+
+    // HDR10 / scRGB negotiation plan.
+    const HdrNegotiationPlan pq = PlanDx12HdrSwapchain(
+        HdrOutputMode::HDR10_PQ, HdrSwapchainBitDepth::Bit10, true, false);
+    ASSERT_TRUE(pq.Valid);
+    EXPECT_EQ(pq.Format, DxgiFormatId::R10G10B10A2Unorm);
+    EXPECT_EQ(pq.ColorSpace, DxgiColorSpaceId::RgbFullG2084NoneP2020);
+    EXPECT_EQ(pq.ResolvedMode, HdrOutputMode::HDR10_PQ);
+
+    const HdrNegotiationPlan scrgb = PlanDx12HdrSwapchain(
+        HdrOutputMode::ScRGB, HdrSwapchainBitDepth::Float16, true, true);
+    ASSERT_TRUE(scrgb.Valid);
+    EXPECT_EQ(scrgb.Format, DxgiFormatId::R16G16B16A16Float);
+    EXPECT_EQ(scrgb.ColorSpace, DxgiColorSpaceId::RgbFullG10NoneP709);
+    EXPECT_EQ(scrgb.ResolvedMode, HdrOutputMode::ScRGB);
+
+    EXPECT_FALSE(PlanDx12HdrSwapchain(HdrOutputMode::HDR10_PQ, HdrSwapchainBitDepth::Bit10, false, false).Valid);
+
+    // Upscaling hooks honestly fall back to BuiltInTaa / None when external DLLs are absent.
+    UpscalingProviderRegistry registry;
+    Dx12ExternalUpscalerRuntimeStatus absent{};
+    RegisterDx12UpscalingProviders(registry, absent);
+    EXPECT_EQ(registry.ResolveTemporalUpscalerBackend(TemporalUpscalerBackend::Fsr),
+              TemporalUpscalerBackend::BuiltInTaa);
+    EXPECT_EQ(registry.ResolveFrameGenerationBackend(FrameGenerationBackend::FsrFrameGen),
+              FrameGenerationBackend::None);
+
+    Dx12ExternalUpscalerRuntimeStatus present{};
+    present.FsrLibraryPresent = true;
+    present.FsrFrameGenLibraryPresent = true;
+    RegisterDx12UpscalingProviders(registry, present);
+    EXPECT_EQ(registry.ResolveTemporalUpscalerBackend(TemporalUpscalerBackend::Fsr),
+              TemporalUpscalerBackend::Fsr);
+    EXPECT_EQ(registry.ResolveFrameGenerationBackend(FrameGenerationBackend::FsrFrameGen),
+              FrameGenerationBackend::FsrFrameGen);
 }

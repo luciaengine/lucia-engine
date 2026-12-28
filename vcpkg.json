@@ -81,7 +81,15 @@
     "spirv-reflect",
     {
       "name": "spirv-cross",
-      "platform": "osx | ios"
+      "platform": "osx | ios | windows"
+    },
+    {
+      "name": "directx-headers",
+      "platform": "windows & !uwp"
+    },
+    {
+      "name": "directx-dxc",
+      "platform": "windows & !uwp"
     },
     "ktx",
     {

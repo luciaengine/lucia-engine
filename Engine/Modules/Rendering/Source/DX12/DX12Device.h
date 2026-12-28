@@ -24,6 +24,7 @@ namespace GameEngine::Rendering
 {
 
 class DX12Swapchain;
+class DX12AccelerationStructures;
 
 struct DX12BufferObject
 {
@@ -75,13 +76,15 @@ struct DX12SamplerObject
 struct DX12DescriptorBindingEntry
 {
     uint32_t Binding = 0;
+    uint32_t ArrayElement = 0;
     DescriptorType Type = DescriptorType::UniformBuffer;
-    BufferHandle Buffer{};
-    size_t BufferOffset = 0;
-    size_t BufferRange = 0;
-    TextureHandle Texture{};
-    TextureViewHandle TextureView{};
-    SamplerHandle Sampler{};
+    std::vector<BufferHandle> Buffers;
+    std::vector<size_t> BufferOffsets;
+    std::vector<size_t> BufferRanges;
+    std::vector<TextureHandle> Textures;
+    std::vector<TextureViewHandle> TextureViews;
+    std::vector<SamplerHandle> Samplers;
+    std::vector<TlasSlotHandle> AccelerationStructures;
 };
 
 struct DX12DescriptorSetObject
@@ -182,6 +185,9 @@ class DX12Device final : public IDevice
                           HdrSwapchainBitDepth bitDepth = HdrSwapchainBitDepth::Bit10) override;
 
     IQueryPool* GetQueryPool() override { return nullptr; }
+    IAccelerationStructureBackend* GetAccelerationStructureBackend() override;
+    RayTracingPipelineCapabilities GetRayTracingPipelineCapabilities() const override;
+    std::unique_ptr<IRayTracingPipeline> CreateRayTracingPipeline(const RayTracingPipelineDesc& desc) override;
 
     TextureFormat GetTextureFormat(TextureHandle texture) const override;
     uint32_t GetTextureSampleCount(TextureHandle texture) const override;
@@ -216,6 +222,13 @@ class DX12Device final : public IDevice
     ID3D12CommandSignature* GetDrawIndirectSignature() const noexcept { return m_DrawIndirectSig.Get(); }
     ID3D12CommandSignature* GetDrawIndexedIndirectSignature() const noexcept { return m_DrawIndexedIndirectSig.Get(); }
     ID3D12CommandSignature* GetDispatchIndirectSignature() const noexcept { return m_DispatchIndirectSig.Get(); }
+    ID3D12CommandSignature* GetDispatchMeshIndirectSignature() const noexcept { return m_DispatchMeshIndirectSig.Get(); }
+    bool SupportsEnhancedBarriers() const noexcept { return m_SupportsEnhancedBarriers; }
+    bool SupportsDirectHeapIndexing() const noexcept { return m_Capabilities.supportsBindlessResources; }
+    DX12::DescriptorHeapAllocator& GetCpuResourceAllocator() noexcept { return m_CpuResourceAllocator; }
+    DX12::DescriptorHeapAllocator& GetShaderResourceAllocator() noexcept { return m_ShaderResourceAllocator; }
+    DX12::BindlessSlotPool& GetBindlessResourcePool() noexcept { return m_BindlessResourcePool; }
+    DX12::BindlessSlotPool& GetBindlessSamplerPool() noexcept { return m_BindlessSamplerPool; }
 
     DX12BufferObject* GetBufferObject(BufferHandle handle);
     DX12TextureObject* GetTextureObject(TextureHandle handle);
@@ -305,8 +318,12 @@ class DX12Device final : public IDevice
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_DrawIndirectSig;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_DrawIndexedIndirectSig;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_DispatchIndirectSig;
+    Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_DispatchMeshIndirectSig;
 
     DX12RootSignatureCache m_RootSigCache;
+    DX12::BindlessSlotPool m_BindlessResourcePool;
+    DX12::BindlessSlotPool m_BindlessSamplerPool;
+    std::unique_ptr<DX12AccelerationStructures> m_AccelerationStructures;
 
     FenceState m_DirectFence{};
     FenceState m_ComputeFence{};
@@ -320,9 +337,14 @@ class DX12Device final : public IDevice
     bool m_Initialized = false;
 
     D3D_FEATURE_LEVEL m_FeatureLevel = D3D_FEATURE_LEVEL_12_0;
+    uint32_t m_ShaderModel = 0x60u;
     uint32_t m_HardwareRayTracingTier = 0;
     uint32_t m_HardwareMeshShaderTier = 0;
     uint32_t m_ResourceBindingTier = 0;
+    bool m_SupportsEnhancedBarriers = false;
+    bool m_SupportsAtomicInt64 = false;
+    bool m_SupportsSer = false;
+    bool m_SupportsOmm = false;
 
     mutable std::recursive_mutex m_ResourceMutex;
     GenerationalVector<DX12BufferObject> m_Buffers;

@@ -324,10 +324,67 @@ enum class RootParameterKind : uint8_t
     DescriptorTable = 1,
 };
 
+// Matches D3D12_ROOT_SIGNATURE_FLAGS bitmasks from d3d12.h.
+namespace RootSignatureFlagBits
+{
+inline constexpr uint32_t kNone = 0x0u;
+inline constexpr uint32_t kAllowInputAssemblerInputLayout = 0x1u;
+inline constexpr uint32_t kCbvSrvUavHeapDirectlyIndexed = 0x400u;
+inline constexpr uint32_t kSamplerHeapDirectlyIndexed = 0x800u;
+} // namespace RootSignatureFlagBits
+
+// Matches DXGI_COLOR_SPACE_TYPE values from dxgicommon.h.
+enum class DxgiColorSpaceId : uint32_t
+{
+    RgbFullG22NoneP709 = 0u,
+    RgbFullG10NoneP709 = 1u,
+    RgbFullG2084NoneP2020 = 12u,
+};
+
+enum class IndirectSignatureKind : uint8_t
+{
+    Draw = 0,
+    DrawIndexed = 1,
+    Dispatch = 2,
+    DispatchMesh = 3,
+    DrawIndexedCount = 4,
+};
+
+struct IndirectSignatureSpec
+{
+    IndirectSignatureKind Kind = IndirectSignatureKind::Draw;
+    uint32_t StrideBytes = 0u;
+    uint32_t ArgumentCount = 1u;
+};
+
+struct MeshPipelineStreamPlan
+{
+    bool Valid = false;
+    std::string ErrorMessage;
+    bool HasAmplificationShader = false;
+    bool HasMeshShader = false;
+    bool HasPixelShader = false;
+    uint32_t ColorTargetCount = 0u;
+    bool HasDepthTarget = false;
+    uint32_t SampleCount = 1u;
+};
+
+struct HdrNegotiationPlan
+{
+    bool Valid = false;
+    DxgiFormatId Format = DxgiFormatId::R8G8B8A8Unorm;
+    TextureFormat EngineFormat = TextureFormat::RGBA8_UNORM;
+    DxgiColorSpaceId ColorSpace = DxgiColorSpaceId::RgbFullG22NoneP709;
+    HdrOutputMode ResolvedMode = HdrOutputMode::Off;
+};
+
+inline constexpr uint32_t kUnboundedDescriptorCount = 0xFFFFFFFFu;
 inline constexpr uint32_t kMaxRootSignatureDwords = 64u;
 inline constexpr uint32_t kConstantBufferAlignmentBytes = 256u;
 inline constexpr uint32_t kTextureCopyRowPitchAlignmentBytes = 256u;
 inline constexpr uint32_t kTextureCopyPlacementAlignmentBytes = 512u;
+inline constexpr uint32_t kMaxBindlessTier3Resources = 1000000u;
+inline constexpr uint32_t kMaxBindlessTier3Samplers = 2048u;
 
 struct RootDescriptorRangePlan
 {
@@ -337,6 +394,7 @@ struct RootDescriptorRangePlan
     uint32_t DescriptorCount = 1;
     uint32_t OffsetInTable = 0;
     uint32_t EngineBinding = 0;
+    bool IsUnbounded = false;
 };
 
 struct RootParameterPlan
@@ -350,6 +408,7 @@ struct RootParameterPlan
     // For DescriptorTable:
     uint32_t DescriptorSetIndex = 0;
     bool IsSamplerTable = false;
+    bool HasUnboundedRange = false;
     uint32_t TotalDescriptors = 0;
     std::vector<RootDescriptorRangePlan> Ranges;
 
@@ -369,6 +428,8 @@ struct RootSignaturePlan
     uint32_t RootConstantCount32Bit = 0;
     uint32_t RootConstantSizeBytes = 0;
     bool AllowInputAssembler = true;
+    bool EnableDirectHeapIndexing = false;
+    uint32_t Flags = RootSignatureFlagBits::kNone;
 };
 
 // Format queries and round-trip mappings.
@@ -404,10 +465,29 @@ FilterId ToDx12Filter(uint32_t minFilter, uint32_t magFilter, uint32_t mipFilter
 
 // Plans a D3D12 root signature from engine descriptor-set layouts and push constants.
 // Rejects layouts exceeding the 64-DWORD hardware root-signature limit or invalid counts.
+// Supports SM 6.6 direct heap indexing and unbounded descriptor ranges (kUnboundedDescriptorCount).
 RootSignaturePlan BuildRootSignaturePlan(std::span<const DescriptorSetLayoutDesc> setLayouts,
                                          uint32_t pushConstantSizeBytes,
                                          uint32_t pushConstantStagesMask,
                                          bool allowInputAssembler = true,
-                                         uint32_t pushConstantRegisterSpace = 99u);
+                                         uint32_t pushConstantRegisterSpace = 99u,
+                                         bool enableDirectHeapIndexing = false);
+
+// Returns ABI stride/argument metadata for ExecuteIndirect command signatures.
+IndirectSignatureSpec GetIndirectSignatureSpec(IndirectSignatureKind kind) noexcept;
+
+// Validates a D3D12 mesh-shader pipeline state stream configuration.
+MeshPipelineStreamPlan ValidateMeshPipelineStream(bool hasAmplificationShader,
+                                                  bool hasMeshShader,
+                                                  bool hasPixelShader,
+                                                  uint32_t colorTargetCount,
+                                                  bool hasDepthTarget,
+                                                  uint32_t sampleCount);
+
+// Selects DXGI format + color space for HDR10 (PQ / Rec.2020), scRGB (linear FP16), or SDR fallback.
+HdrNegotiationPlan PlanDx12HdrSwapchain(HdrOutputMode requestedMode,
+                                        HdrSwapchainBitDepth bitDepth,
+                                        bool supportsHdr10Pq,
+                                        bool supportsScRgb) noexcept;
 
 } // namespace GameEngine::Rendering::DX12

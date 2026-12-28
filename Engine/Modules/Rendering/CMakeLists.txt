@@ -1228,6 +1228,8 @@ set(RENDERING_DX12_PORTABLE_SOURCES
     Source/DX12/DX12Mappings.cpp
     Source/DX12/DX12DescriptorHeap.cpp
     Source/DX12/DX12DxilContract.cpp
+    Source/DX12/DX12ShaderTranslator.cpp
+    Source/DX12/DX12UpscalerHooks.cpp
 )
 
 set(RENDERING_DX12_SOURCES
@@ -1235,6 +1237,8 @@ set(RENDERING_DX12_SOURCES
     Source/DX12/DX12CommandList.cpp
     Source/DX12/DX12Swapchain.cpp
     Source/DX12/DX12Pipeline.cpp
+    Source/DX12/DX12AccelerationStructure.cpp
+    Source/DX12/DX12RayTracingPipeline.cpp
 )
 
 # Create main library
@@ -1575,6 +1579,19 @@ if(RENDERING_HAS_METAL)
         spirv-cross-msl spirv-cross-glsl spirv-cross-core)
 endif()
 
+# SPIRV-Cross HLSL SM 6.6 translation (portable across desktop targets when installed).
+if(NOT EMSCRIPTEN)
+    find_package(spirv_cross_core CONFIG QUIET)
+    find_package(spirv_cross_glsl CONFIG QUIET)
+    find_package(spirv_cross_hlsl CONFIG QUIET)
+    if(spirv_cross_core_FOUND AND spirv_cross_glsl_FOUND AND spirv_cross_hlsl_FOUND)
+        target_link_libraries(GameEngineRendering PRIVATE
+            spirv-cross-hlsl spirv-cross-glsl spirv-cross-core)
+        target_compile_definitions(GameEngineRendering PRIVATE GE_HAS_SPIRV_CROSS_HLSL=1)
+        message(STATUS "DX12 shader translation: SPIRV-Cross HLSL enabled")
+    endif()
+endif()
+
 if(RENDERING_PLATFORM_WINDOWS AND RENDERING_HAS_DX12)
     target_sources(GameEngineRendering PRIVATE ${RENDERING_DX12_SOURCES})
     target_compile_definitions(GameEngineRendering PRIVATE GE_RENDERING_DX12=1)
@@ -1582,6 +1599,18 @@ if(RENDERING_PLATFORM_WINDOWS AND RENDERING_HAS_DX12)
         ${DX12_D3D12_LIBRARY}
         ${DX12_DXGI_LIBRARY}
         ${DX12_DXGUID_LIBRARY})
+    find_package(directx-headers CONFIG QUIET)
+    if(directx-headers_FOUND)
+        target_link_libraries(GameEngineRendering PUBLIC Microsoft::DirectX-Headers)
+        target_compile_definitions(GameEngineRendering PUBLIC GE_DX12_HAS_DIRECTX_HEADERS=1)
+        message(STATUS "DirectX 12: DirectX-Headers enabled")
+    endif()
+    find_package(directx-dxc CONFIG QUIET)
+    if(directx-dxc_FOUND)
+        target_link_libraries(GameEngineRendering PRIVATE Microsoft::DirectXShaderCompiler)
+        target_compile_definitions(GameEngineRendering PRIVATE GE_DX12_HAS_DXC=1)
+        message(STATUS "DirectX 12: DirectXShaderCompiler (DXC) enabled")
+    endif()
 endif()
 
 # Include directories

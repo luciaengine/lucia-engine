@@ -118,4 +118,49 @@ class DescriptorHeapAllocator
     uint32_t m_FailedAllocations = 0;
 };
 
+struct BindlessPoolStats
+{
+    uint32_t Capacity = 0u;
+    uint32_t LiveCount = 0u;
+    uint32_t PendingRetireCount = 0u;
+    uint32_t FreeCount = 0u;
+    uint32_t HighWaterMark = 0u;
+};
+
+// Thread-safe generational bindless slot pool with fence-based deferred reclamation.
+// Ensures recycled descriptor indices advance their generation counter so stale handles
+// never alias newly registered textures or buffers while earlier frames are in flight.
+class BindlessSlotPool
+{
+  public:
+    BindlessSlotPool() = default;
+
+    bool Initialize(uint32_t capacity);
+    void Shutdown();
+
+    bool Allocate(uint32_t& outSlot, uint32_t& outGeneration);
+    bool IsLive(uint32_t slot, uint32_t generation) const;
+    bool Retire(uint32_t slot, uint32_t generation, uint64_t fenceValue);
+    uint32_t ReclaimCompleted(uint64_t completedFenceValue);
+
+    BindlessPoolStats GetStats() const;
+
+  private:
+    struct RetiredEntry
+    {
+        uint32_t Slot = 0u;
+        uint64_t FenceValue = 0u;
+    };
+
+    mutable std::mutex m_Mutex;
+    uint32_t m_Capacity = 0u;
+    uint32_t m_NextFreshSlot = 0u;
+    uint32_t m_LiveCount = 0u;
+    uint32_t m_HighWaterMark = 0u;
+    std::vector<uint32_t> m_Generations;
+    std::vector<uint8_t> m_LiveFlags;
+    std::vector<uint32_t> m_FreeList;
+    std::vector<RetiredEntry> m_PendingRetire;
+};
+
 } // namespace GameEngine::Rendering::DX12

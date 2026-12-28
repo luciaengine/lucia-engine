@@ -70,14 +70,25 @@ bool BuildGraphicsPipeline(ID3D12Device* device,
                            std::span<const DescriptorSetLayoutDesc> setLayouts,
                            const PipelineFormatKey& formatKey,
                            DX12PipelineObject& outPipeline,
-                           std::string& outError);
+                           std::string& outError,
+                           bool enableDirectHeapIndexing = false);
+
+bool BuildMeshGraphicsPipeline(ID3D12Device* device,
+                               DX12RootSignatureCache& rootSigCache,
+                               const GraphicsPipelineDesc& desc,
+                               std::span<const DescriptorSetLayoutDesc> setLayouts,
+                               const PipelineFormatKey& formatKey,
+                               DX12PipelineObject& outPipeline,
+                               std::string& outError,
+                               bool enableDirectHeapIndexing = false);
 
 bool BuildComputePipeline(ID3D12Device* device,
                           DX12RootSignatureCache& rootSigCache,
                           const ComputePipelineDesc& desc,
                           std::span<const DescriptorSetLayoutDesc> setLayouts,
                           DX12PipelineObject& outPipeline,
-                          std::string& outError);
+                          std::string& outError,
+                          bool enableDirectHeapIndexing = false);
 
 } // namespace DX12PipelineBuilder
 

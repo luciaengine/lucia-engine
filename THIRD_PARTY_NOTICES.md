@@ -404,6 +404,11 @@ See [`Apps/Editor/Assets/Fonts/LICENSE.txt`](Apps/Editor/Assets/Fonts/LICENSE.tx
 The `Duck.glb` test fixture is used under the SCEA Shared Source License 1.0 (test harness
 content only; not bundled in `Apps/Editor/Assets/`).
 
+## DirectX Headers and DirectX Shader Compiler (Windows DX12 backend)
+
+- **DirectX-Headers (`microsoft/DirectX-Headers`):** Used via vcpkg on Windows for the optional DirectX 12 backend under the MIT License (`Copyright (c) Microsoft Corporation`).
+- **DirectX Shader Compiler (`microsoft/DirectXShaderCompiler`):** Used via vcpkg on Windows for HLSL Shader Model 6.6 to DXIL compilation under the University of Illinois/NCSA Open Source License (`Copyright (c) Microsoft Corporation`).
+
 ## Trademarks
 
 All third-party product names, trademarks, and registered trademarks referenced in notices or

@@ -48,6 +48,7 @@ class DX12CommandList final : public CommandList
     void DrawIndexed(uint32_t indexCount, uint32_t instanceCount, uint32_t firstIndex, int32_t vertexOffset,
                      uint32_t firstInstance = 0) override;
     void DrawMeshTasks(uint32_t taskCount) override;
+    void DrawMeshTasksIndirect(BufferHandle argsBuffer, size_t argsOffsetBytes = 0) override;
     void DrawIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride) override;
     void DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride) override;
     void DrawIndexedIndirectCount(BufferHandle commandBuffer, BufferHandle countBuffer, uint32_t maxDrawCount,
@@ -116,17 +117,29 @@ class DX12CommandList final : public CommandList
     std::array<Microsoft::WRL::ComPtr<ID3D12CommandAllocator>, IDevice::kMaxSupportedFramesInFlight> m_Allocators;
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> m_CommandList;
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList1> m_CommandList1;
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList4> m_CommandList4;
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList6_INTERFACE_DEFINED__)
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList6> m_CommandList6;
+#endif
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList7_INTERFACE_DEFINED__)
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList7> m_CommandList7;
+#endif
 
     uint32_t m_ActiveAllocatorSlot = 0;
     bool m_IsRecording = false;
     bool m_Recorded = false;
     bool m_InRenderPass = false;
     bool m_DescriptorHeapsBound = false;
-    bool m_LoggedDxrNoop = false;
+    bool m_IsRayTracingPipelineBound = false;
     bool m_LoggedMeshNoop = false;
-    bool m_LoggedFillBufferNoop = false;
+    bool m_LoggedDxrNoop = false;
 
     std::vector<D3D12_RESOURCE_BARRIER> m_PendingBarriers;
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList7_INTERFACE_DEFINED__)
+    std::vector<D3D12_BUFFER_BARRIER> m_PendingBufferBarriers;
+    std::vector<D3D12_TEXTURE_BARRIER> m_PendingTextureBarriers;
+    std::vector<D3D12_GLOBAL_BARRIER> m_PendingGlobalBarriers;
+#endif
 
     PipelineHandle m_CurrentPipeline{};
     bool m_IsComputePipelineBound = false;

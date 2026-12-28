@@ -5,16 +5,34 @@
 #include "DX12Device.h"
 #include "DX12Mappings.h"
 #include "DX12Pipeline.h"
+#include "DX12RayTracingPipeline.h"
 #include "Logger/Logger.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 
 namespace GameEngine::Rendering
 {
 
+static_assert(sizeof(ColorLinear) == 4u * sizeof(float) &&
+              offsetof(ColorLinear, r) == 0u &&
+              offsetof(ColorLinear, g) == sizeof(float) &&
+              offsetof(ColorLinear, b) == 2u * sizeof(float) &&
+              offsetof(ColorLinear, a) == 3u * sizeof(float),
+              "ColorLinear must match D3D12 ClearRenderTargetView FLOAT[4] layout");
+
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList7_INTERFACE_DEFINED__)
+static_assert(DX12::BarrierSyncBits::kComputeShading == D3D12_BARRIER_SYNC_COMPUTE_SHADING);
+static_assert(DX12::BarrierSyncBits::kRenderTarget == D3D12_BARRIER_SYNC_RENDER_TARGET);
+static_assert(DX12::BarrierAccessBits::kUnorderedAccess == D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+static_assert(static_cast<uint32_t>(DX12::BarrierLayoutId::RenderTarget) == D3D12_BARRIER_LAYOUT_RENDER_TARGET);
+static_assert(static_cast<uint32_t>(DX12::BarrierLayoutId::UnorderedAccess) == D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS);
+#endif
+
 namespace
 {
+constexpr UINT kPixEventAnsiVersion = 2u;
 uint32_t ComputeSubresourceIndex(uint32_t mip, uint32_t layer, uint32_t mipLevels) noexcept
 {
     return mip + layer * std::max(1u, mipLevels);
@@ -83,6 +101,13 @@ bool DX12CommandList::EnsureNativeObjects()
             return false;
         }
         m_CommandList.As(&m_CommandList1);
+        m_CommandList.As(&m_CommandList4);
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList6_INTERFACE_DEFINED__)
+        m_CommandList.As(&m_CommandList6);
+#endif
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList7_INTERFACE_DEFINED__)
+        m_CommandList.As(&m_CommandList7);
+#endif
         m_CommandList->Close();
     }
     return true;
@@ -111,8 +136,14 @@ void DX12CommandList::Begin()
     }
 
     m_PendingBarriers.clear();
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList7_INTERFACE_DEFINED__)
+    m_PendingBufferBarriers.clear();
+    m_PendingTextureBarriers.clear();
+    m_PendingGlobalBarriers.clear();
+#endif
     m_CurrentPipeline = INVALID_PIPELINE_HANDLE;
     m_IsComputePipelineBound = false;
+    m_IsRayTracingPipelineBound = false;
     m_ActiveVertexStrides.clear();
     m_DescriptorHeapsBound = false;
     m_InRenderPass = false;
@@ -171,12 +202,51 @@ void DX12CommandList::BindActiveDescriptorHeaps()
 
 void DX12CommandList::FlushBarriers()
 {
-    if (!m_IsRecording || m_PendingBarriers.empty())
+    if (!m_IsRecording)
     {
         return;
     }
-    m_CommandList->ResourceBarrier(static_cast<UINT>(m_PendingBarriers.size()), m_PendingBarriers.data());
-    m_PendingBarriers.clear();
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList7_INTERFACE_DEFINED__)
+    if (m_CommandList7 && m_Device.SupportsEnhancedBarriers() &&
+        (!m_PendingBufferBarriers.empty() || !m_PendingTextureBarriers.empty() || !m_PendingGlobalBarriers.empty()))
+    {
+        std::vector<D3D12_BARRIER_GROUP> groups;
+        groups.reserve(3u);
+        if (!m_PendingGlobalBarriers.empty())
+        {
+            D3D12_BARRIER_GROUP g{};
+            g.Type = D3D12_BARRIER_TYPE_GLOBAL;
+            g.NumBarriers = static_cast<UINT32>(m_PendingGlobalBarriers.size());
+            g.pGlobalBarriers = m_PendingGlobalBarriers.data();
+            groups.push_back(g);
+        }
+        if (!m_PendingBufferBarriers.empty())
+        {
+            D3D12_BARRIER_GROUP g{};
+            g.Type = D3D12_BARRIER_TYPE_BUFFER;
+            g.NumBarriers = static_cast<UINT32>(m_PendingBufferBarriers.size());
+            g.pBufferBarriers = m_PendingBufferBarriers.data();
+            groups.push_back(g);
+        }
+        if (!m_PendingTextureBarriers.empty())
+        {
+            D3D12_BARRIER_GROUP g{};
+            g.Type = D3D12_BARRIER_TYPE_TEXTURE;
+            g.NumBarriers = static_cast<UINT32>(m_PendingTextureBarriers.size());
+            g.pTextureBarriers = m_PendingTextureBarriers.data();
+            groups.push_back(g);
+        }
+        m_CommandList7->Barrier(static_cast<UINT32>(groups.size()), groups.data());
+        m_PendingGlobalBarriers.clear();
+        m_PendingBufferBarriers.clear();
+        m_PendingTextureBarriers.clear();
+    }
+#endif
+    if (!m_PendingBarriers.empty())
+    {
+        m_CommandList->ResourceBarrier(static_cast<UINT>(m_PendingBarriers.size()), m_PendingBarriers.data());
+        m_PendingBarriers.clear();
+    }
 }
 
 void DX12CommandList::SetPipeline(PipelineHandle pipeline)
@@ -195,6 +265,7 @@ void DX12CommandList::SetPipeline(PipelineHandle pipeline)
     m_CommandList->SetPipelineState(obj->PipelineState.Get());
     m_CurrentPipeline = pipeline;
     m_IsComputePipelineBound = (obj->Type == PipelineType::Compute);
+    m_IsRayTracingPipelineBound = false;
 
     if (m_IsComputePipelineBound)
     {
@@ -399,13 +470,41 @@ void DX12CommandList::DrawIndexed(uint32_t indexCount, uint32_t instanceCount, u
     m_CommandList->DrawIndexedInstanced(indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
 }
 
-void DX12CommandList::DrawMeshTasks(uint32_t /*taskCount*/)
+void DX12CommandList::DrawMeshTasks(uint32_t taskCount)
 {
+    if (!m_IsRecording || m_IsComputePipelineBound || taskCount == 0u)
+    {
+        return;
+    }
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList6_INTERFACE_DEFINED__)
+    if (m_CommandList6 && m_Device.GetCapabilities().supportsMeshShaders)
+    {
+        FlushBarriers();
+        m_CommandList6->DispatchMesh(taskCount, 1u, 1u);
+        return;
+    }
+#endif
     if (!m_LoggedMeshNoop)
     {
-        Logger::Log::Warning("DX12CommandList::DrawMeshTasks is a no-op until mesh-shader PSO tier is wired");
+        Logger::Log::Warning("DX12CommandList::DrawMeshTasks skipped: hardware mesh shaders unavailable");
         m_LoggedMeshNoop = true;
     }
+}
+
+void DX12CommandList::DrawMeshTasksIndirect(BufferHandle argsBuffer, size_t argsOffsetBytes)
+{
+    if (!m_IsRecording || m_IsComputePipelineBound)
+    {
+        return;
+    }
+    DX12BufferObject* args = m_Device.GetBufferObject(argsBuffer);
+    ID3D12CommandSignature* sig = m_Device.GetDispatchMeshIndirectSignature();
+    if (args == nullptr || !args->Resource || sig == nullptr)
+    {
+        return;
+    }
+    FlushBarriers();
+    m_CommandList->ExecuteIndirect(sig, 1u, args->Resource.Get(), argsOffsetBytes, nullptr, 0u);
 }
 
 void DX12CommandList::DrawIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t /*stride*/)
@@ -486,22 +585,46 @@ void DX12CommandList::DispatchIndirect(BufferHandle argsBuffer, size_t argsOffse
     m_CommandList->ExecuteIndirect(sig, 1u, args->Resource.Get(), argsOffsetBytes, nullptr, 0u);
 }
 
-void DX12CommandList::BindRayTracingPipeline(IRayTracingPipeline* /*pipeline*/)
+void DX12CommandList::BindRayTracingPipeline(IRayTracingPipeline* pipeline)
 {
-    if (!m_LoggedDxrNoop)
+    if (!m_IsRecording)
     {
-        Logger::Log::Info("DX12CommandList::BindRayTracingPipeline is a graceful no-op until DXR tier is wired");
-        m_LoggedDxrNoop = true;
+        return;
     }
+    auto* dxPipeline = dynamic_cast<DX12RayTracingPipeline*>(pipeline);
+    if (dxPipeline == nullptr || !dxPipeline->IsValid() || !m_CommandList4)
+    {
+        m_IsRayTracingPipelineBound = false;
+        if (!m_LoggedDxrNoop)
+        {
+            Logger::Log::Info("DX12CommandList::BindRayTracingPipeline: DXR 1.1 pipeline unavailable");
+            m_LoggedDxrNoop = true;
+        }
+        return;
+    }
+    BindActiveDescriptorHeaps();
+    if (ID3D12RootSignature* rootSig = dxPipeline->GetGlobalRootSignature())
+    {
+        m_CommandList->SetComputeRootSignature(rootSig);
+    }
+    m_CommandList4->SetPipelineState1(dxPipeline->GetStateObject());
+    m_IsRayTracingPipelineBound = true;
+    m_IsComputePipelineBound = false;
 }
 
-void DX12CommandList::TraceRays(const DispatchRaysDesc& /*desc*/)
+void DX12CommandList::TraceRays(const DispatchRaysDesc& desc)
 {
-    if (!m_LoggedDxrNoop)
+    if (!m_IsRecording || !m_IsRayTracingPipelineBound || !m_CommandList4)
     {
-        Logger::Log::Info("DX12CommandList::TraceRays is a graceful no-op until DXR tier is wired");
-        m_LoggedDxrNoop = true;
+        return;
     }
+    D3D12_DISPATCH_RAYS_DESC nativeDesc{};
+    if (!DX12RayTracingPipeline::BuildNativeDispatchRaysDesc(m_Device, desc, nativeDesc))
+    {
+        return;
+    }
+    FlushBarriers();
+    m_CommandList4->DispatchRays(&nativeDesc);
 }
 
 void DX12CommandList::CopyBuffer(BufferHandle src, BufferHandle dst, size_t size, size_t srcOffset, size_t dstOffset)
@@ -602,13 +725,54 @@ bool DX12CommandList::CopyTextureRegions(TextureHandle src, TextureHandle dst,
     return true;
 }
 
-void DX12CommandList::FillBuffer(BufferHandle /*dst*/, size_t /*offset*/, size_t /*size*/, uint32_t /*value*/)
+void DX12CommandList::FillBuffer(BufferHandle dst, size_t offset, size_t size, uint32_t value)
 {
-    if (!m_LoggedFillBufferNoop)
+    if (!m_IsRecording || size == 0u || m_QueueType == IDevice::QueueType::Transfer)
     {
-        Logger::Log::Warning("DX12CommandList::FillBuffer requires a raw UAV clear descriptor; skipped for now");
-        m_LoggedFillBufferNoop = true;
+        return;
     }
+    DX12BufferObject* buf = m_Device.GetBufferObject(dst);
+    ID3D12Device* d3dDevice = m_Device.GetD3D12Device();
+    if (buf == nullptr || !buf->Resource || d3dDevice == nullptr ||
+        (offset % sizeof(uint32_t)) != 0u || (size % sizeof(uint32_t)) != 0u ||
+        offset >= buf->SizeBytes || size > (buf->SizeBytes - offset))
+    {
+        return;
+    }
+
+    DX12::DescriptorHeapAllocator& cpuAllocPool = m_Device.GetCpuResourceAllocator();
+    DX12::DescriptorHeapAllocator& gpuAllocPool = m_Device.GetShaderResourceAllocator();
+    DX12::DescriptorAllocation cpuAlloc{};
+    DX12::DescriptorAllocation gpuAlloc{};
+    if (!cpuAllocPool.AllocatePersistent(1u, cpuAlloc) || !gpuAllocPool.AllocateTransient(1u, gpuAlloc))
+    {
+        if (cpuAlloc.IsValid())
+        {
+            cpuAllocPool.FreePersistent(cpuAlloc);
+        }
+        return;
+    }
+
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
+    uav.Format = DXGI_FORMAT_R32_TYPELESS;
+    uav.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
+    uav.Buffer.FirstElement = offset / sizeof(uint32_t);
+    uav.Buffer.NumElements = static_cast<UINT>(size / sizeof(uint32_t));
+    uav.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
+
+    const D3D12_CPU_DESCRIPTOR_HANDLE cpuHandle{static_cast<SIZE_T>(cpuAlloc.CpuHandle)};
+    const D3D12_CPU_DESCRIPTOR_HANDLE gpuDstCpu{static_cast<SIZE_T>(gpuAlloc.CpuHandle)};
+    d3dDevice->CreateUnorderedAccessView(buf->Resource.Get(), nullptr, &uav, cpuHandle);
+    d3dDevice->CopyDescriptorsSimple(1u, gpuDstCpu, cpuHandle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+
+    BindActiveDescriptorHeaps();
+    FlushBarriers();
+    const UINT values[4] = {value, value, value, value};
+    m_CommandList->ClearUnorderedAccessViewUint(
+        D3D12_GPU_DESCRIPTOR_HANDLE{gpuAlloc.GpuHandle}, cpuHandle, buf->Resource.Get(), values, 0u, nullptr);
+    // ClearUnorderedAccessViewUint consumes the non-shader-visible CPU handle at record time;
+    // the shader-visible transient slot remains live until the frame fence retires.
+    cpuAllocPool.FreePersistent(cpuAlloc);
 }
 
 void DX12CommandList::CopyTextureToBuffer(TextureHandle srcTexture, BufferHandle dstBuffer,
@@ -691,9 +855,8 @@ void DX12CommandList::ClearColorImageSubresource(TextureHandle texture, uint32_t
         return;
     }
     FlushBarriers();
-    const float rgba[4]{color.r, color.g, color.b, color.a};
     m_CommandList->ClearRenderTargetView(
-        D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(tex->RtvAlloc.CpuHandle)}, rgba, 0u, nullptr);
+        D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(tex->RtvAlloc.CpuHandle)}, &color.r, 0u, nullptr);
 }
 
 void DX12CommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, TextureHandle dstTexture,
@@ -782,10 +945,7 @@ void DX12CommandList::BeginRenderPass(const RenderPassDesc& desc)
         }
         if (desc.colorLoadOp[i] == RenderPassDesc::LoadOp::Clear)
         {
-            const float rgba[4]{
-                desc.clearColorValue[i].r, desc.clearColorValue[i].g,
-                desc.clearColorValue[i].b, desc.clearColorValue[i].a};
-            m_CommandList->ClearRenderTargetView(rtv, rgba, 0u, nullptr);
+            m_CommandList->ClearRenderTargetView(rtv, &desc.clearColorValue[i].r, 0u, nullptr);
         }
     }
 
@@ -903,6 +1063,18 @@ void DX12CommandList::Barrier(const ResourceBarrier& barrier)
     }
     else if (barrier.type == ResourceBarrier::Memory)
     {
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList7_INTERFACE_DEFINED__)
+        if (m_CommandList7 && m_Device.SupportsEnhancedBarriers())
+        {
+            D3D12_GLOBAL_BARRIER gb{};
+            gb.SyncBefore = D3D12_BARRIER_SYNC_ALL;
+            gb.SyncAfter = D3D12_BARRIER_SYNC_ALL;
+            gb.AccessBefore = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+            gb.AccessAfter = D3D12_BARRIER_ACCESS_UNORDERED_ACCESS;
+            m_PendingGlobalBarriers.push_back(gb);
+            return;
+        }
+#endif
         D3D12_RESOURCE_BARRIER uav{};
         uav.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
         uav.UAV.pResource = nullptr;
@@ -914,6 +1086,44 @@ void DX12CommandList::Barrier(const ResourceBarrier& barrier)
     {
         return;
     }
+
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList7_INTERFACE_DEFINED__)
+    if (m_CommandList7 && m_Device.SupportsEnhancedBarriers())
+    {
+        const DX12::EnhancedBarrierState beforeE = DX12::ToDx12EnhancedBarrierState(barrier.stateBefore);
+        const DX12::EnhancedBarrierState afterE = DX12::ToDx12EnhancedBarrierState(barrier.stateAfter);
+        if (barrier.type == ResourceBarrier::Buffer)
+        {
+            D3D12_BUFFER_BARRIER bb{};
+            bb.SyncBefore = static_cast<D3D12_BARRIER_SYNC>(beforeE.Sync);
+            bb.SyncAfter = static_cast<D3D12_BARRIER_SYNC>(afterE.Sync);
+            bb.AccessBefore = static_cast<D3D12_BARRIER_ACCESS>(beforeE.Access);
+            bb.AccessAfter = static_cast<D3D12_BARRIER_ACCESS>(afterE.Access);
+            bb.pResource = resource;
+            bb.Offset = 0u;
+            bb.Size = UINT64_MAX;
+            m_PendingBufferBarriers.push_back(bb);
+        }
+        else
+        {
+            D3D12_TEXTURE_BARRIER tb{};
+            tb.SyncBefore = static_cast<D3D12_BARRIER_SYNC>(beforeE.Sync);
+            tb.SyncAfter = static_cast<D3D12_BARRIER_SYNC>(afterE.Sync);
+            tb.AccessBefore = static_cast<D3D12_BARRIER_ACCESS>(beforeE.Access);
+            tb.AccessAfter = static_cast<D3D12_BARRIER_ACCESS>(afterE.Access);
+            tb.LayoutBefore = static_cast<D3D12_BARRIER_LAYOUT>(beforeE.Layout);
+            tb.LayoutAfter = static_cast<D3D12_BARRIER_LAYOUT>(afterE.Layout);
+            tb.pResource = resource;
+            tb.Subresources.IndexOrFirstMipLevel =
+                (barrier.subresource.levelCount == 1u && barrier.subresource.layerCount == 1u)
+                    ? ComputeSubresourceIndex(barrier.subresource.baseMip, barrier.subresource.baseLayer, mipLevels)
+                    : 0xFFFFFFFFu;
+            tb.Flags = D3D12_TEXTURE_BARRIER_FLAG_NONE;
+            m_PendingTextureBarriers.push_back(tb);
+        }
+        return;
+    }
+#endif
 
     const D3D12_RESOURCE_STATES before = static_cast<D3D12_RESOURCE_STATES>(
         DX12::ToDx12ResourceState(barrier.stateBefore));
@@ -968,7 +1178,7 @@ void DX12CommandList::BeginEvent(const char* name)
     {
         return;
     }
-    m_CommandList->BeginEvent(0u, name, static_cast<UINT>(std::strlen(name) + 1u));
+    m_CommandList->BeginEvent(kPixEventAnsiVersion, name, static_cast<UINT>(std::strlen(name) + 1u));
 }
 
 void DX12CommandList::EndEvent()
@@ -985,7 +1195,7 @@ void DX12CommandList::SetMarker(const char* name)
     {
         return;
     }
-    m_CommandList->SetMarker(0u, name, static_cast<UINT>(std::strlen(name) + 1u));
+    m_CommandList->SetMarker(kPixEventAnsiVersion, name, static_cast<UINT>(std::strlen(name) + 1u));
 }
 
 void DX12CommandList::GetTextureSize(TextureHandle texture, uint32_t& outWidth, uint32_t& outHeight)
