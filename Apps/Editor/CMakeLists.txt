@@ -2518,6 +2518,10 @@ if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
         VERBATIM)
 endif()
 
+if(APPLE AND NOT GE_MOBILE AND NOT CMAKE_CROSSCOMPILING AND VCPKG_TARGET_TRIPLET MATCHES "^arm64-osx($|-)")
+	include(cmake/StageEditorMetal.cmake)
+endif()
+
 set(_ge_macos_media_workspaces OFF)
 if(APPLE AND NOT GE_MOBILE AND VCPKG_TARGET_TRIPLET MATCHES "^arm64-osx($|-)" AND
    (NOT VCPKG_MANIFEST_NO_DEFAULT_FEATURES OR "editor-workspaces" IN_LIST VCPKG_MANIFEST_FEATURES))
@@ -2662,7 +2666,7 @@ if(ENABLE_SCRIPTING)
 					"-DGE_APP_EXECUTABLE=${_editor_bundle}/Contents/MacOS/Editor"
 					"-DGE_CODESIGN_ENTITLEMENTS=${CMAKE_CURRENT_SOURCE_DIR}/cmake/EditorCoreClr.entitlements"
 					-P "${CMAKE_SOURCE_DIR}/cmake/CodesignMacAppBundle.cmake"
-				DEPENDS "${_stage_stamp}"
+				DEPENDS "${_stage_stamp}" ${_ge_metal_files}
 					"${_editor_bundle}/Contents/Resources/Assets/.stage-assets.stamp"
 					"${_editor_bundle}/Contents/Resources/Assets/Shaders/.stage-shaders.stamp"
 					"${CMAKE_CURRENT_SOURCE_DIR}/cmake/EditorCoreClr.entitlements"
@@ -2672,6 +2676,9 @@ if(ENABLE_SCRIPTING)
 			add_custom_target(StageEditorBundleResources DEPENDS "${_sign_stamp}")
 			add_dependencies(StageEditorBundleResources
 				StageEditorManaged StageEditorAssets StageEditorShaders)
+			if(TARGET StageEditorMetal)
+				add_dependencies(StageEditorBundleResources StageEditorMetal)
+			endif()
 			set_target_properties(StageEditorBundleResources PROPERTIES FOLDER "Apps/Editor")
 			add_dependencies(Editor StageEditorBundleResources)
 		endfunction()

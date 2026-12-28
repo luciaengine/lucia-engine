@@ -729,6 +729,7 @@ class MetalDevice : public IDevice
         uint32_t LocalSizeX = 0;
         uint32_t LocalSizeY = 0;
         uint32_t LocalSizeZ = 0;
+        bool Shipped = false;
     };
 
     MetalShippedLibraries m_ShippedLibraries;

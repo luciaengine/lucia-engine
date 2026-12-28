@@ -1,8 +1,10 @@
 #include "Engine/Rendering/PathTracingService.h"
+#include "PathTracingSpecialization.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -95,7 +97,6 @@ static_assert(!UseDenoiseStrips(Rendering::GraphicsAPI::Vulkan, Rendering::GpuVe
 static_assert(!UseDenoiseStrips(Rendering::GraphicsAPI::Metal, Rendering::GpuVendor::Unknown));
 
 constexpr float kMaxSaneWorldUnits = 1.0e6f;
-constexpr uint32_t kTransmissionFlag = 1u << 0;
 
 // Slots 0..2 are the three wavelet scales. Two passes share the first
 // scale and finish at stride two with adaptive convergence enabled.
@@ -143,8 +144,12 @@ struct alignas(16) TraceParamsUBO
     uint32_t NonAmbientCount{};
     Mathematics::Vector4 TransmissionBounds{};
     PathTracingWaveParams Waves{};
+    Mathematics::Vector4 OceanExtinction{};
+    Mathematics::Vector4 OceanBody{};
 };
-static_assert(sizeof(TraceParamsUBO) == 464 + 41 * 16, "Must match PathTraceParams in path_trace_core.glsl");
+static_assert(offsetof(TraceParamsUBO, OceanExtinction) == 1120);
+static_assert(offsetof(TraceParamsUBO, OceanBody) == 1136);
+static_assert(sizeof(TraceParamsUBO) == 1152, "Must match PathTraceParams in path_trace_core.glsl");
 
 struct alignas(16) DenoiseParamsUBO
 {
@@ -1265,11 +1270,11 @@ void PathTracingService::LoadShaders(bool editorWarmup)
         if (!desc)
             continue;
         auto standard = *desc;
-        standard.Specialization.emplace().AddConstant(0u, kTransmissionFlag);
+        standard.Specialization.emplace().AddConstant(kPathTracingMaterialMaskId, kTransmissionFlag);
         standard.DebugName += ".Standard";
         StandardPipelines variants{};
         variants.General = m_Device->InternComputePipeline(standard);
-        standard.Specialization->AddConstant(2u, 1u);
+        standard.Specialization->AddConstant(kPathTracingMeshOnlyId, 1u);
         standard.DebugName += ".MeshOnly";
         variants.MeshOnly = m_Device->InternComputePipeline(standard);
         m_StandardPipelines.InsertOrAssign(full.Value, variants);
@@ -2661,6 +2666,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         sceneHash = FnvMix(sceneHash, &effectiveOutdoor.WaterScatter, sizeof(effectiveOutdoor.WaterScatter));
         sceneHash = FnvMix(sceneHash, &effectiveOutdoor.WaterAbsorption, sizeof(effectiveOutdoor.WaterAbsorption));
         sceneHash = FnvMix(sceneHash, &effectiveOutdoor.Waves, sizeof(effectiveOutdoor.Waves));
+        sceneHash = FnvMix(sceneHash, &effectiveOutdoor.OceanExtinction, sizeof(effectiveOutdoor.OceanExtinction));
+        sceneHash = FnvMix(sceneHash, &effectiveOutdoor.OceanBody, sizeof(effectiveOutdoor.OceanBody));
     }
     uint64_t cameraHash = 14695981039346656037ull;
     cameraHash = FnvMix(cameraHash, invViewM.Data(), sizeof(float) * 16u);
@@ -3170,6 +3177,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.WaterWaveParams = Mathematics::Vector4(effectiveOutdoor.WaterTime, effectiveOutdoor.WaterWaveAmplitude,
                                                effectiveOutdoor.WaterWaveFreq, effectiveOutdoor.WaterFoamStrength);
     ubo.Waves = effectiveOutdoor.Waves;
+    ubo.OceanExtinction = effectiveOutdoor.OceanExtinction;
+    ubo.OceanBody = effectiveOutdoor.OceanBody;
     *traceUb.Ptr = ubo;
 
     if (decayCache)

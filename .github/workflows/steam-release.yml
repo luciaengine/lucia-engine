@@ -450,6 +450,7 @@ jobs:
         run: |
           sudo xcode-select -s "${{ matrix.xcode }}"
           xcodebuild -version
+          xcrun -sdk macosx metal-tt -version || xcodebuild -downloadComponent MetalToolchain
       - name: Install build dependencies
         run: brew install ninja pkg-config molten-vk autoconf autoconf-archive automake libtool
       - uses: actions/setup-node@v4
@@ -478,7 +479,7 @@ jobs:
           attempt=1
           for wait_s in 25 60 0; do
             if cmake --preset ${{ matrix.preset }} -B "$RUNNER_TEMP/lucia-steam-build" \
-              -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=ON \
+              -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_EDITOR=ON -DBUILD_PLAYER=ON -DBUILD_TOOLS=ON -DGE_EDITOR_METAL_ARCHITECTURE=all \
               -DGE_STEAM_DISTRIBUTION=ON -DGE_ENABLE_EDITOR_UPDATES=OFF \
               -DGE_EDITOR_DOTNET_ROOT="$RUNNER_TEMP/lucia-dotnet-mac"; then
               exit 0

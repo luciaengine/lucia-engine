@@ -20,6 +20,9 @@ inline constexpr std::string_view kMetalPipelineArchiveFileName = "MetalPipeline
 /// The file a development run on a Mac records the Metal pipelines it builds to, one line each.
 std::filesystem::path MetalPipelineRecordFile(const std::filesystem::path& workspaceRoot);
 
+/// One offline pipeline record for a compute stage that uses default descriptor options.
+std::string DefaultMetalComputePipelineRecord(uint64_t computeKey);
+
 /// Runs `xcrun -sdk macosx` with @p arguments, which start with a Metal Toolchain tool ("metal-tt") or an
 /// xcrun option ("--show-sdk-version"). Returns the exit code and writes the output and errors to @p output.
 using MetalToolRunner = std::function<int(std::span<const std::string> arguments, std::string& output)>;
@@ -41,6 +44,7 @@ struct MetalPipelineArchiveBake
 /// the results. The archive is empty when no pipeline compiled. Defined on Apple platforms only.
 MetalPipelineArchiveBake BakeMetalPipelineArchive(const std::filesystem::path& recordFile,
                                                   std::span<const MetalBakedLibrary> libraries,
-                                                  const std::filesystem::path& workDir, const MetalToolRunner& run);
+                                                  const std::filesystem::path& workDir, const MetalToolRunner& run,
+                                                  std::string_view targetArchitecture = {});
 
 } // namespace GameEngine::Rendering

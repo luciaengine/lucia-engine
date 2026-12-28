@@ -61,6 +61,7 @@
 #include "Rendering/Utils/CubeLut/CubeLutFileParser.h"
 #include "Rendering/Utils/CubeLut/CubeLutGpuUpload.h"
 #include "Rendering/Core/NamedPushConstantWriter.h"
+#include "SceneLoadTracker/SceneLoadTracker.h"
 #include "Types/StringId.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/MatrixOps.h"
@@ -586,6 +587,11 @@ PathTracingService* RenderServices::TakeEditorPathTracingWarmup(const Rendering:
         return nullptr;
     if (m_DeviceRenderBudget && (!m_DeviceRenderBudget->RayTracingEnabled ||
                                  !m_DeviceRenderBudget->RayTracingPathTracingAllowed))
+        return nullptr;
+    // A gap between first-frame compiles can precede the material publishes
+    // and draws that those compiles unblock.
+    auto& engine = EngineCore::GetInstance();
+    if (engine.IsInitialized() && !engine.GetSceneLoadTracker().IsReadyToShow())
         return nullptr;
     const auto foreground = Materials().GetPrewarmProgress();
     if (foreground.submitted != foreground.completed)

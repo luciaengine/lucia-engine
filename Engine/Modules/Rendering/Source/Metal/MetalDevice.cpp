@@ -1,4 +1,5 @@
 #include "MetalDevice.h"
+#include "Rendering/ShaderCache/MetalLibraryArchive.h"
 
 #include "MetalAccelerationStructures.h"
 #include "MetalCommand/MetalCommandEncoding.h"
@@ -176,7 +177,7 @@ bool MetalDevice::Initialize(const DeviceDesc& desc)
     // buffers where supported; descriptor writes are raw 8-byte slot
     // stores, so update-after-bind semantics hold trivially.
     m_Capabilities.supportsBindlessResources = tier2ArgumentBuffers;
-    m_Capabilities.maxBindlessTextures = tier2ArgumentBuffers ? 16384 : 0;
+    m_Capabilities.maxBindlessTextures = tier2ArgumentBuffers ? kMetalBindlessTextureCount : 0;
     m_Capabilities.maxBindlessBuffers = tier2ArgumentBuffers ? 16384 : 0;
     m_IoCommandQueue = AcquireDirectFileQueue(m_Device);
     m_Capabilities.supportsDirectGpuFileIo = m_IoCommandQueue != nullptr;

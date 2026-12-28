@@ -386,9 +386,10 @@ MTL::RenderPipelineState* MetalShippedPipelines::NewRenderPipelineState(MTL::Dev
 MTL::ComputePipelineState* MetalShippedPipelines::NewComputePipelineState(MTL::Device* device,
                                                                           const std::filesystem::path& archive,
                                                                           MTL::ComputePipelineDescriptor* descriptor,
-                                                                          NS::Error** error)
+                                                                          NS::Error** error, bool& archived)
 {
-    return NewState<MTL::ComputePipelineState>(device, archive, descriptor, error);
+    archived = false;
+    return NewState<MTL::ComputePipelineState>(device, archive, descriptor, error, &archived);
 }
 
 MetalShippedPipelines::Counts MetalShippedPipelines::GetCounts() const
@@ -421,7 +422,7 @@ void MetalShippedPipelines::RecordIntoDevArchive(Descriptor* descriptor)
 
 template <typename State, typename Descriptor>
 State* MetalShippedPipelines::NewState(MTL::Device* device, const std::filesystem::path& archive,
-                                       Descriptor* descriptor, NS::Error** error)
+                                       Descriptor* descriptor, NS::Error** error, bool* archived)
 {
     if (const NS::SharedPtr<MTL::BinaryArchive> loaded = Acquire(device, archive))
     {
@@ -430,6 +431,8 @@ State* MetalShippedPipelines::NewState(MTL::Device* device, const std::filesyste
         NS::Error* missError = nullptr;
         if (State* state = NewDeviceState(device, descriptor, MTL::PipelineOptionFailOnBinaryArchiveMiss, &missError))
         {
+            if (archived)
+                *archived = true;
             m_Archived.fetch_add(1, std::memory_order_relaxed);
             return state;
         }
@@ -477,13 +480,16 @@ State* MetalShippedPipelines::NewState(MTL::Device* device, const std::filesyste
 NS::SharedPtr<MTL::BinaryArchive> MetalShippedPipelines::Acquire(MTL::Device* device,
                                                                  const std::filesystem::path& archive)
 {
+    // Pipelines without shipped stages skip the archive without evicting it for other workers.
+    if (archive.empty())
+        return {};
     std::lock_guard lock(m_Mutex);
     if (archive == m_ArchivePath)
         return m_Archive;
     m_ArchivePath = archive;
     m_Archive.reset();
     std::error_code ec;
-    if (archive.empty() || !std::filesystem::is_regular_file(archive, ec))
+    if (!std::filesystem::is_regular_file(archive, ec))
         return m_Archive;
     NS::Error* loadError = nullptr;
     m_Archive = OpenBinaryArchive(device, archive, &loadError);

@@ -14,10 +14,26 @@ bool PtSegmentLighting()
     return (uFlags.z & 512u) != 0u || PtSubmerged();
 }
 
+vec3 PtWaterExtinction()
+{
+    if (uOceanExtinction.w > 0.5)
+        return uOceanExtinction.rgb;
+    vec3 tint = clamp(uWaterScatter.rgb, vec3(0.01), vec3(0.99));
+    return -log(tint) * clamp(uWaterScatter.w, 1e-4, 10.0);
+}
+
 vec3 PtWaterSource(vec3 rd, float depth, vec3 extinction)
 {
     // Homogeneous single scattering. Isotropic incident sky plus the first sun.
-    vec3 source = EvalBounceSky(vec3(0.0, 1.0, 0.0), 1.0);
+    vec3 sunTint = clamp(uWaterScatter.rgb, vec3(0.0), vec3(1.0));
+    vec3 skyTint = sunTint;
+    if (uOceanExtinction.w > 0.5)
+    {
+        // The ocean's diffuse body color scatters skylight. The subsurface
+        // lobe only tints direct sun. Both lose light with depth.
+        skyTint = clamp(uOceanBody.rgb, vec3(0.0), vec3(1.0)) * exp(-extinction * depth);
+    }
+    vec3 source = skyTint * EvalBounceSky(vec3(0.0, 1.0, 0.0), 1.0);
     for (uint i = 0u; i < uDims.w; ++i)
     {
         GE_PTLight light = ge_ptLights[i];
@@ -30,10 +46,10 @@ vec3 PtWaterSource(vec3 rd, float depth, vec3 extinction)
         const float g = 0.7;
         float d = 1.0 + g * g - 2.0 * g * mu;
         float phase = (1.0 - g * g) / (4.0 * kPi * d * sqrt(d));
-        source += light.ColorAndFalloff.rgb * phase * exp(-extinction * (depth / sun.y));
+        source += sunTint * light.ColorAndFalloff.rgb * phase * exp(-extinction * (depth / sun.y));
         break;
     }
-    return source * clamp(uWaterScatter.rgb, vec3(0.0), vec3(1.0));
+    return source;
 }
 
 // Integrate point and spot lights over the part of the reflected ray inside each light.
@@ -89,8 +105,7 @@ void PtIntegrateSegment(vec3 ro, vec3 rd, float distanceM, uint pxIdx,
     // PtTraceClosestHit splits every segment at the water plane, including exits.
     if (uWaterPlane.w > 0.5 && PtWaterDistance(ro + 0.5 * distanceM * rd) < 0.0)
     {
-        vec3 tint = clamp(uWaterScatter.rgb, vec3(0.01), vec3(0.99));
-        vec3 extinction = -log(tint) * clamp(uWaterScatter.w, 1e-4, 10.0);
+        vec3 extinction = PtWaterExtinction();
         transmission = exp(-extinction * distanceM);
         // Limit the midpoint to the visible portion of a long underwater segment.
         float meanFreePath = 3.0 / max(1e-5, dot(extinction, vec3(1.0)));

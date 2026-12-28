@@ -13,6 +13,9 @@ namespace GameEngine::Rendering
 /// compiled offline.
 inline constexpr std::string_view kMetalLibraryArchiveFileName = "MetalLibraries.bin";
 
+/// Tier 2 texture table size. Offline stage keys must match the runtime descriptor layout.
+inline constexpr uint32_t kMetalBindlessTextureCount = 16384;
+
 /// One stage compiled offline: a .metallib whose entry point is main0, found by the stage's
 /// translation key (ComputeTranslationHash). Compute, mesh and task stages carry their workgroup size.
 struct MetalLibraryArchiveEntry

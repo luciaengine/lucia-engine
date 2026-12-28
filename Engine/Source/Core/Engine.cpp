@@ -135,6 +135,8 @@
 #include "Engine/Rendering/Systems/LensFlareExtractionSystem.h"
 #include "AIECS/AiPerceptionAndPlanningSystem.h"
 #include "Animation/VatCrowdSystem.h"
+// The scripting ABI defines its own GE_API. The camera header needs the engine definition.
+#undef GE_API
 #include "Engine/Camera/VirtualCameraSystem.h"
 #include "Engine/Loading/PortalPreloaderSystem.h"
 #include "Engine/World/ProceduralGraphSystem.h"
@@ -279,27 +281,34 @@ static std::string ShaderPackageRebuildAction(const std::string& packageName)
     return Detail::ShaderPackageRebuildAction(packageName, ApplicationPaths::GetExecutableDirectory());
 }
 
-// An export reads the stages and pipelines it compiled offline from its bundled cache. A development run on a
-// Mac records the stage inputs and pipelines it uses in its project, where the next export of that project
-// reads them. Only a Mac
-// exports to Mac. A staging workspace or the executable's folder (a test's) is not a project.
+// The editor can ship a subset of pipelines while still recording the open project's
+// stages and pipelines for its next export. The staging workspace and test output are not projects.
 static void ApplyPrecompiledShaderFiles(const std::filesystem::path& bundleCache,
                                         [[maybe_unused]] const std::filesystem::path& workspaceRoot,
-                                        [[maybe_unused]] bool workspaceIsFallback)
+                                        [[maybe_unused]] bool workspaceIsFallback, [[maybe_unused]] bool editor)
 {
     Rendering::PrecompiledShaderFiles files;
-    if (!bundleCache.empty())
-    {
-        files.MetalLibraries = bundleCache / Rendering::kMetalLibraryArchiveFileName;
-        files.MetalPipelines = bundleCache / Rendering::kMetalPipelineArchiveFileName;
-    }
+    auto archiveRoot = bundleCache;
 #if defined(__APPLE__)
-    else if (!workspaceIsFallback && workspaceRoot != ResolveWorkspaceRoot({}))
+    if (editor)
+    {
+        const auto resources = ApplicationPaths::GetBundleResourcesDirectory(ApplicationPaths::GetExecutableDirectory());
+        std::error_code ec;
+        if (!resources.empty() &&
+            std::filesystem::is_regular_file(resources / "EditorMetal" / Rendering::kMetalLibraryArchiveFileName, ec))
+            archiveRoot = resources / "EditorMetal";
+    }
+    if ((editor || bundleCache.empty()) && !workspaceIsFallback && workspaceRoot != ResolveWorkspaceRoot({}))
     {
         files.StageRecord = Rendering::ShaderStageRecordFile(workspaceRoot);
         files.MetalPipelineRecord = Rendering::MetalPipelineRecordFile(workspaceRoot);
     }
 #endif
+    if (!archiveRoot.empty())
+    {
+        files.MetalLibraries = archiveRoot / Rendering::kMetalLibraryArchiveFileName;
+        files.MetalPipelines = archiveRoot / Rendering::kMetalPipelineArchiveFileName;
+    }
     Rendering::SetPrecompiledShaderFiles(std::move(files));
 }
 
@@ -926,7 +935,8 @@ bool EngineCore::Initialize(const ApplicationConfig& config)
             shaderCacheRoots.ReadOnly.push_back(m_BundledShaderCacheRoot);
         shaderCacheRoots.Writable = resolvedWorkspaceRoot / PathFromUtf8(Rendering::kShaderCacheEntryPrefix);
         ShaderProgramAsset::SetShaderCacheRoots(std::move(shaderCacheRoots));
-        ApplyPrecompiledShaderFiles(m_BundledShaderCacheRoot, resolvedWorkspaceRoot, config.WorkspaceDirectoryIsFallback);
+        ApplyPrecompiledShaderFiles(m_BundledShaderCacheRoot, resolvedWorkspaceRoot, config.WorkspaceDirectoryIsFallback,
+                                    config.EnableEditor);
     }
 
     // Initialize script manager (only when scripting is enabled at build time).
@@ -1378,7 +1388,8 @@ void EngineCore::SetWorkspaceRoot(const std::filesystem::path& newRoot)
     m_AssetDbCacheRoot = projectPaths.AssetDatabaseCacheRoot;
     // An editor on a Mac records the stage inputs of the project it opens, so the next export of it compiles them.
     if (m_ShaderHookState)
-        ApplyPrecompiledShaderFiles(m_BundledShaderCacheRoot, m_WorkspaceRoot, m_WorkspaceRootIsFallback);
+        ApplyPrecompiledShaderFiles(m_BundledShaderCacheRoot, m_WorkspaceRoot, m_WorkspaceRootIsFallback,
+                                    m_Config.EnableEditor);
 
     // Propagate to ScriptManager so it watches the new project's script directory.
     if (m_ScriptManager && m_ScriptManager->IsInitialized())

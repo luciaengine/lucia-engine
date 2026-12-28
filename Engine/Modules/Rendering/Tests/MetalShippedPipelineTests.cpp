@@ -303,6 +303,8 @@ TEST(MetalShippedPipelines, DevelopmentRunRecordsEachPipelineOnce)
     {
         const SpecializationConstants constants = ValueConstant(11 + i);
         EXPECT_EQ(records[i].Kind, MetalPipelineKind::Compute);
+        ASSERT_EQ(records[i].LibraryKeys.size(), 1u);
+        EXPECT_EQ(FormatMetalPipelineRecord(records[i]), DefaultMetalComputePipelineRecord(records[i].LibraryKeys[0]));
         EXPECT_EQ(records[i].LibraryKeys,
                   std::vector<uint64_t>{ComputeTranslationHash(*stages.Kernel, MetalShaderStage::Compute,
                                                                {&stages.KernelLayout}, &constants, bindless)});
@@ -340,6 +342,23 @@ TEST(MetalShippedPipelines, BakeBuildsEachGpuAtTheFirstMacOSVersionThatSupportsI
     EXPECT_EQ(builds[2][2], "27.0");
     EXPECT_EQ(builds[3][0], "metal-lipo");
     EXPECT_EQ(std::string(bake.Archive.begin(), bake.Archive.end()), "metal-lipo ");
+
+    FakeToolchain local;
+    auto run = [&local](std::span<const std::string> arguments, std::string& output) {
+        return local.Run(arguments, output);
+    };
+    const auto single = BakeMetalPipelineArchive(dir / "MetalPipelines.txt", std::span(&library, 1),
+                                                 dir / "Local", run, "applegpu_g17g");
+    ASSERT_TRUE(single.Error.empty()) << single.Error;
+    ASSERT_EQ(local.Builds.size(), 1u);
+    EXPECT_EQ(ArchitecturesOf(local.Builds.front()), std::vector<std::string>{"applegpu_g17g"});
+    EXPECT_EQ(local.Builds.front()[2], "26.0");
+    EXPECT_FALSE(single.Archive.empty());
+    const auto absent = BakeMetalPipelineArchive(dir / "MetalPipelines.txt", std::span(&library, 1),
+                                                 dir / "Absent", run, "unknown");
+    EXPECT_FALSE(absent.Error.empty());
+    EXPECT_TRUE(absent.Archive.empty());
+    EXPECT_EQ(local.Builds.size(), 1u);
 }
 
 // A pipeline whose stage libraries did not compile is not in the script.

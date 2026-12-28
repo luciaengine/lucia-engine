@@ -161,7 +161,8 @@ std::filesystem::path MetalPipelineRecordFile(const std::filesystem::path& works
 
 MetalPipelineArchiveBake BakeMetalPipelineArchive(const std::filesystem::path& recordFile,
                                                   std::span<const MetalBakedLibrary> libraries,
-                                                  const std::filesystem::path& workDir, const MetalToolRunner& run)
+                                                  const std::filesystem::path& workDir, const MetalToolRunner& run,
+                                                  std::string_view targetArchitecture)
 {
     MetalPipelineArchiveBake bake;
     FlatMap<uint64_t, std::filesystem::path> libraryFiles;
@@ -213,6 +214,8 @@ MetalPipelineArchiveBake BakeMetalPipelineArchive(const std::filesystem::path& r
         std::vector<std::string> added;
         for (std::string& architecture : ParseArchitectures(output))
         {
+            if (!targetArchitecture.empty() && architecture != targetArchitecture)
+                continue;
             if (std::ranges::find(bake.Architectures, architecture) == bake.Architectures.end())
                 added.push_back(std::move(architecture));
         }
@@ -235,7 +238,11 @@ MetalPipelineArchiveBake BakeMetalPipelineArchive(const std::filesystem::path& r
         }
         tierArchives.push_back(tierArchive);
         bake.Architectures.insert(bake.Architectures.end(), added.begin(), added.end());
+        if (!targetArchitecture.empty())
+            break;
     }
+    if (!targetArchitecture.empty() && tierArchives.empty() && bake.Error.empty())
+        bake.Error = "No compiler target for " + std::string(targetArchitecture);
     if (tierArchives.size() == 1)
     {
         bake.Archive = ReadBytes(tierArchives.front());

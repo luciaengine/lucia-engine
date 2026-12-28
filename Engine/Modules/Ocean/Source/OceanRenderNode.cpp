@@ -20,6 +20,7 @@
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/BackgroundPipelineRequest.h"
 #include "Rendering/Materials/Shader/ShaderProfileDefines.h"
+#include "SceneLoadTracker/SceneLoadTracker.h"
 
 #include <algorithm>
 #include <array>
@@ -187,7 +188,11 @@ Rendering::MaterialKeyword SurfacePassKeywords(Engine::Renderer::Pipeline::ViewD
 bool RequestEditorSurface(Engine::Renderer::Pipeline::ViewDeclare& d, OceanRenderFeature& feature)
 {
     auto& rs = d.Services;
-    if (!EngineCore::GetInstance().IsInitialized() || rs.Views().GetViewWorldColorSampleCount(d.View.id) == 0u)
+    auto& engine = EngineCore::GetInstance();
+    // Reserve the compile workers for the first visible frame. Only the absent
+    // surface waits here. A real ocean requests its shaders during the draw.
+    if (!engine.IsInitialized() || !engine.GetSceneLoadTracker().IsReadyToShow() ||
+        rs.Views().GetViewWorldColorSampleCount(d.View.id) == 0u)
         return false;
 
     // The world pass recorded the resolved color format and sample count. Its other outputs
@@ -199,8 +204,7 @@ bool RequestEditorSurface(Engine::Renderer::Pipeline::ViewDeclare& d, OceanRende
     if (formats.ColorCount < 1u + targets.ExtraColorCount)
         return false;
     formats.ColorCount = static_cast<uint8_t>(1u + targets.ExtraColorCount);
-    // Queue behind foreground compiles as soon as the target formats are known.
-    // Waiting for an empty queue can defer registration past the first ocean draw.
+    // Queue behind new foreground work without waiting for an empty queue.
     const Rendering::BackgroundPipelineRequest background;
     return feature.RequestSurfacePipeline(rs, d.View.id, keywords, formats);
 }

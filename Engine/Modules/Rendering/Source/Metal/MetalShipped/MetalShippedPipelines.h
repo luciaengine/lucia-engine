@@ -76,7 +76,8 @@ public:
     MTL::RenderPipelineState* NewRenderPipelineState(MTL::Device* device, const std::filesystem::path& archive,
                                                      MTL::MeshRenderPipelineDescriptor* descriptor, NS::Error** error);
     MTL::ComputePipelineState* NewComputePipelineState(MTL::Device* device, const std::filesystem::path& archive,
-                                                       MTL::ComputePipelineDescriptor* descriptor, NS::Error** error);
+                                                       MTL::ComputePipelineDescriptor* descriptor, NS::Error** error,
+                                                       bool& archived);
 
     Counts GetCounts() const;
 
@@ -85,7 +86,7 @@ private:
 
     template <typename State, typename Descriptor>
     State* NewState(MTL::Device* device, const std::filesystem::path& archive, Descriptor* descriptor,
-                    NS::Error** error);
+                    NS::Error** error, bool* archived = nullptr);
 
     template <typename Descriptor>
     void RecordIntoDevArchive(Descriptor* descriptor);

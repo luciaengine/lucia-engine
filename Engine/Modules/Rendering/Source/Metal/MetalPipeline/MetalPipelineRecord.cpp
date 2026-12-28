@@ -1,4 +1,5 @@
 #include "MetalPipelineRecord.h"
+#include "Rendering/ShaderCache/MetalPipelineArchive.h"
 #include "Types/ParseNumber.h"
 
 #include "Types/StringUtils.h"
@@ -205,6 +206,12 @@ bool IsMetalPipelineRecordLine(std::string_view line)
 {
     MetalPipelineRecord parsed;
     return ParseMetalPipelineRecord(line, parsed);
+}
+
+std::string DefaultMetalComputePipelineRecord(uint64_t computeKey)
+{
+    const auto descriptor = NS::TransferPtr(MTL::ComputePipelineDescriptor::alloc()->init());
+    return FormatMetalPipelineRecord(DescribeComputePipeline(*descriptor.get(), computeKey));
 }
 
 MetalPipelineRecord DescribeComputePipeline(const MTL::ComputePipelineDescriptor& descriptor, uint64_t computeKey)
