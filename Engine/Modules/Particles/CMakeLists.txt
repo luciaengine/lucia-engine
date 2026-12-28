@@ -61,6 +61,10 @@ target_link_libraries(Particles
 add_library(ParticlesAuthoring OBJECT
     Source/ParticleStack/ParticleStackAuthoring.cpp
     Include/Particles/ParticleStack/ParticleStackAuthoring.h
+    Source/VfxGraph/VfxGraph.cpp
+    Source/VfxGraph/VfxGraphCompiler.cpp
+    Include/Particles/VfxGraph/VfxGraph.h
+    Include/Particles/VfxGraph/VfxGraphCompiler.h
 )
 target_compile_features(ParticlesAuthoring PUBLIC cxx_std_20)
 target_link_libraries(ParticlesAuthoring PUBLIC Particles Serialization)
@@ -200,4 +204,22 @@ if(BUILD_TESTING)
     ge_set_output_tests(ParticleGpuSimulatorTests)
     ge_stage_runtime_dependencies(ParticleGpuSimulatorTests)
     add_test(NAME ParticleGpuSimulatorTests COMMAND ParticleGpuSimulatorTests)
+
+    add_executable(VfxGraphTests
+        Tests/VfxGraphTests.cpp
+        Source/VfxGraph/VfxGraph.cpp
+        Source/VfxGraph/VfxGraphCompiler.cpp
+    )
+    target_compile_features(VfxGraphTests PRIVATE cxx_std_20)
+    target_include_directories(VfxGraphTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
+    target_link_libraries(VfxGraphTests PRIVATE Mathematics Types Serialization GTest::gtest GTest::gtest_main)
+    if(MSVC)
+        target_compile_options(VfxGraphTests PRIVATE /W4)
+    else()
+        target_compile_options(VfxGraphTests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    set_target_properties(VfxGraphTests PROPERTIES FOLDER "Engine/Tests")
+    ge_set_output_tests(VfxGraphTests)
+    ge_stage_runtime_dependencies(VfxGraphTests)
+    add_test(NAME VfxGraphTests COMMAND VfxGraphTests)
 endif()

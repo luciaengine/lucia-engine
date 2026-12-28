@@ -1,0 +1,83 @@
+/* Feature stylesheet for VfxGraphPanel.
+ * Reuses Lucia's theme tokens and shared node-graph chrome classes from node-graph.css. */
+
+.vfx-graph-hidden {
+	display: none;
+}
+
+.vfx-graph-code-drawer {
+	display: flex;
+	flex-direction: column;
+	width: 380px;
+	min-width: 240px;
+	max-width: 52%;
+	height: 100%;
+	flex-shrink: 0;
+	background-color: var(--ui_color_bg_panel);
+	border-left-width: 1px;
+	border-left-style: solid;
+	border-color: var(--ui_color_border_subtle);
+}
+
+.vfx-graph-code-header {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	gap: 6px;
+	height: 32px;
+	min-height: 32px;
+	padding: 0 8px;
+	background-color: var(--ui_color_bg_toolbar);
+	border-bottom-width: 1px;
+	border-bottom-style: solid;
+	border-color: var(--ui_color_border_subtle);
+	flex-shrink: 0;
+}
+
+.vfx-graph-code-title {
+	flex: 1 1 auto;
+	min-width: 0;
+	font-size: 12px;
+	font-family: var(--ui_font_family);
+	color: var(--ui_color_text);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.vfx-graph-code-target {
+	min-width: 52px;
+	height: 22px;
+	min-height: 22px;
+	padding: 0 8px;
+	font-size: 12px;
+}
+
+.vfx-graph-code-target-active {
+	color: var(--ui_color_text_bright);
+	border-color: var(--ui_color_accent);
+}
+
+.vfx-graph-code-meta {
+	padding: 4px 8px;
+	font-size: 12px;
+	color: var(--ui_color_text_dim);
+	background-color: var(--ui_color_bg_panel);
+	border-bottom-width: 1px;
+	border-bottom-style: solid;
+	border-color: var(--ui_color_border_subtle);
+	flex-shrink: 0;
+}
+
+.vfx-graph-code-output {
+	flex: 1 1 0%;
+	width: 100%;
+	min-height: 0;
+	padding: 8px;
+	font-size: 12px;
+	font-family: var(--ui_font_family);
+	color: var(--ui_color_text);
+	background-color: var(--ui_color_bg_field);
+	border-width: 0;
+	border-style: none;
+}
