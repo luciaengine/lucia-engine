@@ -106,8 +106,10 @@ target_link_libraries(ParticlesSystems
 # Extraction + materials. Like Ocean: PUBLIC Particles, do NOT link Engine
 # (SHARED cycle). Reach Engine headers via INTERFACE include directories.
 add_library(ParticlesRendering OBJECT
+    Source/GpuParticleSimulator.cpp
     Source/Rendering/ParticleExtraction.cpp
     Source/Rendering/ParticleMaterials.cpp
+    Include/Particles/GpuParticleSimulator.h
     Include/Particles/Rendering/ParticleExtraction.h
     Include/Particles/Rendering/ParticleMaterials.h
     Include/Particles/Rendering/ParticleRenderData.h
@@ -126,6 +128,7 @@ target_link_libraries(ParticlesRendering
     PRIVATE
         PhysicsECS
         GPUFogParticles
+        GameEngineRendering
 )
 
 if(MSVC)
@@ -162,4 +165,35 @@ if(BUILD_TESTING)
     ge_set_output_tests(ParticleVmTests)
     ge_stage_runtime_dependencies(ParticleVmTests)
     add_test(NAME ParticleVmTests COMMAND ParticleVmTests)
+
+    add_executable(ParticleGpuSimulatorTests
+        Tests/ParticleGpuSimulatorTests.cpp
+        Source/GpuParticleSimulator.cpp
+    )
+    target_compile_features(ParticleGpuSimulatorTests PRIVATE cxx_std_20)
+    target_include_directories(ParticleGpuSimulatorTests PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/Include
+        ${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering/Include
+    )
+    target_link_libraries(ParticleGpuSimulatorTests PRIVATE
+        GameEngineRendering
+        Mathematics
+        Types
+        Logger
+        GTest::gtest
+        GTest::gtest_main
+    )
+    target_compile_definitions(ParticleGpuSimulatorTests PRIVATE
+        RENDERING_SHADER_OUTPUT_DIR="${CMAKE_BINARY_DIR}/Shaders"
+        RENDERING_SOURCE_DIR="${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering"
+    )
+    if(MSVC)
+        target_compile_options(ParticleGpuSimulatorTests PRIVATE /W4)
+    else()
+        target_compile_options(ParticleGpuSimulatorTests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    set_target_properties(ParticleGpuSimulatorTests PROPERTIES FOLDER "Engine/Tests")
+    ge_set_output_tests(ParticleGpuSimulatorTests)
+    ge_stage_runtime_dependencies(ParticleGpuSimulatorTests)
+    add_test(NAME ParticleGpuSimulatorTests COMMAND ParticleGpuSimulatorTests)
 endif()

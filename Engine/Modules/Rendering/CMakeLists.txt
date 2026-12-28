@@ -1739,6 +1739,10 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     # 3D Gaussian Splatting: projection, indirect compaction, hierarchical radix sort,
     # instanced EWA rasterizer, and procedural Storm Meadow generator/modifier.
     _ge_add_shaderpkg_compute(splat_project splat_project.comp)
+    _ge_add_shaderpkg_compute(particle_gpu_emit particle_gpu_emit.comp)
+    _ge_add_shaderpkg_compute(particle_gpu_simulate particle_gpu_simulate.comp)
+    _ge_add_shaderpkg_compute(particle_gpu_compact particle_gpu_compact.comp)
+    _ge_add_shaderpkg_compute(particle_gpu_ribbon particle_gpu_ribbon.comp)
     _ge_add_shaderpkg_compute(splat_prepare_indirect splat_prepare_indirect.comp)
     _ge_add_shaderpkg_compute(splat_radix_hist splat_radix_hist.comp)
     _ge_add_shaderpkg_compute(splat_radix_scan_blocks splat_radix_scan_blocks.comp)
