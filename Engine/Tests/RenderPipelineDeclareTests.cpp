@@ -50500,7 +50500,7 @@ TEST(RenderPipelineDeclareTests, ShortEmissiveListsKeepLowerBoundTies)
 TEST(RenderPipelineDeclareTests, FlatNormalFallbackPreservesTheGeometricShadingFrame)
 {
     const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
-    const auto start = core.find("GE_HitSurface UnpackHitSurfaceOpts(");
+    const auto start = core.find("GE_HitSurface UnpackHitSurfaceFromAttributes(");
     ASSERT_NE(start, std::string::npos);
     const auto hit = core.substr(start, core.find("\n}", start) - start);
     EXPECT_NE(hit.find("uint flatNormal = uExtraCounts.y - 1u;"), std::string::npos);
@@ -50515,7 +50515,7 @@ TEST(RenderPipelineDeclareTests, PathTracingSkipsOnlyWhiteDefaultsForMultiplicat
 {
     const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
     EXPECT_NE(core.find("return index == uDefaultWhite ? 0u : index;"), std::string::npos);
-    const auto start = core.find("GE_HitSurface UnpackHitSurfaceOpts(");
+    const auto start = core.find("GE_HitSurface UnpackHitSurfaceFromAttributes(");
     ASSERT_NE(start, std::string::npos);
     const auto hit = core.substr(start, core.find("bool needsUV", start) - start);
     for (int slot : {0, 2, 3, 4})
@@ -50527,7 +50527,7 @@ TEST(RenderPipelineDeclareTests, PathTracingSkipsOnlyWhiteDefaultsForMultiplicat
 TEST(RenderPipelineDeclareTests, UntexturedHitsSkipUvFetchUnlessTheMaterialNeedsCoordinates)
 {
     const auto core = GE::Tests::ReadSssrShaderSource("Includes/path_trace_core.glsl");
-    const auto start = core.find("GE_HitSurface UnpackHitSurfaceOpts(");
+    const auto start = core.find("GE_HitSurface UnpackHitSurfaceFromAttributes(");
     ASSERT_NE(start, std::string::npos);
     const auto hit = core.substr(start, core.find("\n}", start) - start);
     const auto guard = hit.find("bool hasUV = needsUV &&");

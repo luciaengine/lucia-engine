@@ -97,12 +97,15 @@ void DDGIEmitterAreas::Update(const Rendering::MeshGPURegistry& registry,
         std::shared_ptr<const Mesh> geometry = source.Geometry.lock();
         if (!geometry)
         {
-            auto owner = EngineCore::GetInstance().GetAssetManager().GetAsset(source.AssetGuid);
-            const auto* model = dynamic_cast<const ModelAsset*>(owner.get());
-            if (model && model->IsLoaded() && source.SubmeshIndex < model->GetMeshCount())
+            if (AssetManager* assetManager = EngineCore::GetInstance().TryGetAssetManager())
             {
-                geometry = std::shared_ptr<const Mesh>(owner, &model->GetMesh(source.SubmeshIndex));
-                source.Geometry = geometry;
+                auto owner = assetManager->GetAsset(source.AssetGuid);
+                const auto* model = dynamic_cast<const ModelAsset*>(owner.get());
+                if (model && model->IsLoaded() && source.SubmeshIndex < model->GetMeshCount())
+                {
+                    geometry = std::shared_ptr<const Mesh>(owner, &model->GetMesh(source.SubmeshIndex));
+                    source.Geometry = geometry;
+                }
             }
         }
         // No measurable triangle surface is different from a degenerate
