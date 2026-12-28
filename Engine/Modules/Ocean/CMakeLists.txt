@@ -55,6 +55,9 @@ add_library(Ocean OBJECT
     Source/OceanCaustics.cpp
     Source/OceanForwardContributor.cpp
     Source/OceanSurfaceMaterial.cpp
+    Source/OceanSurfaceDetail.cpp
+    Source/OceanCutoutSpray.cpp
+    Source/OceanBuoyancyHook.cpp
     Source/OceanPlanarReflection.cpp
     Source/OceanRasterDepthCapture.cpp
     Source/OceanUnderwater.cpp
@@ -114,4 +117,27 @@ if(MSVC)
     target_compile_options(Ocean PRIVATE /W4 /bigobj)
 else()
     target_compile_options(Ocean PRIVATE -Wall -Wextra -Wno-unused-parameter)
+endif()
+
+if(BUILD_TESTING AND NOT TARGET OceanAddonsTests)
+    find_package(GTest CONFIG REQUIRED)
+    add_executable(OceanAddonsTests
+        Tests/OceanSurfaceDetailTests.cpp
+        Tests/OceanCutoutSprayTests.cpp
+        Tests/OceanBuoyancyHookTests.cpp
+        Source/OceanSurfaceDetail.cpp
+        Source/OceanCutoutSpray.cpp
+        Source/OceanBuoyancyHook.cpp
+    )
+    target_include_directories(OceanAddonsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
+    target_link_libraries(OceanAddonsTests PRIVATE Mathematics Types GTest::gtest_main)
+    target_compile_features(OceanAddonsTests PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(OceanAddonsTests PRIVATE /W4)
+    else()
+        target_compile_options(OceanAddonsTests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    ge_set_output_tests(OceanAddonsTests)
+    add_test(NAME OceanAddonsTests COMMAND OceanAddonsTests)
+    set_tests_properties(OceanAddonsTests PROPERTIES LABELS "Headless;CPU" TIMEOUT 60)
 endif()
