@@ -267,12 +267,12 @@ bool TileSetAsset::ParseJson(const std::string& text)
 
     if (const json* atlas = JsonRead::Member(doc, "atlasTexture"); atlas && atlas->is_string())
     {
-        const std::string text = atlas->get<std::string>();
-        const GUID parsed(text);
+        const std::string atlasText = atlas->get<std::string>();
+        const GUID parsed(atlasText);
         if (!parsed.IsNull())
             m_AtlasTexture = parsed;
-        else if (!text.empty())
-            m_AtlasTexturePath = text;
+        else if (!atlasText.empty() && atlasText != GUID().ToString())
+            m_AtlasTexturePath = atlasText;
     }
     if (m_AtlasTexturePath.empty())
     {

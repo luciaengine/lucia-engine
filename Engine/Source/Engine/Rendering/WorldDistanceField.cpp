@@ -415,12 +415,19 @@ float WorldDistanceFieldFeature::EstimateSkyVisibility(const uint64_t worldId,
 WdfSelectedLocalLights SelectWdfLocalLights(const std::span<const ExtractedLight> lights,
                                             const Mathematics::Vector3& focusPos)
 {
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324) // WdfLocalLightGPU is 16-byte aligned for GPU upload
+#endif
     struct Candidate
     {
         uint32_t Index = 0u;
         float DistSq = 0.0f;
         WdfLocalLightGPU Gpu{};
     };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
     std::vector<Candidate> candidates;
     const size_t limit = std::min<size_t>(lights.size(), 255u);
     for (size_t i = 0u; i < limit; ++i)

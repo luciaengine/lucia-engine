@@ -2554,11 +2554,11 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     {
         const auto& t = effectiveOutdoor;
         const Mathematics::Vector4 bounds(t.TerrainCornerX, t.TerrainCornerZ, t.TerrainSizeX, t.TerrainSizeZ);
-        const Mathematics::Vector4 height(t.TerrainOriginY, t.TerrainHeightScale, t.TerrainMinY, t.TerrainMaxY);
+        const Mathematics::Vector4 terrainHeight(t.TerrainOriginY, t.TerrainHeightScale, t.TerrainMinY, t.TerrainMaxY);
         const std::array maps{t.TerrainHeightBindless, t.TerrainNormalBindless, t.TerrainColorBindless,
                               t.TerrainHeightNormalized ? 1u : 0u};
         sceneHash = FnvMix(sceneHash, &bounds, sizeof(bounds));
-        sceneHash = FnvMix(sceneHash, &height, sizeof(height));
+        sceneHash = FnvMix(sceneHash, &terrainHeight, sizeof(terrainHeight));
         sceneHash = FnvMix(sceneHash, maps.data(), sizeof(maps));
     }
     if (effectiveOutdoor.HasWater)

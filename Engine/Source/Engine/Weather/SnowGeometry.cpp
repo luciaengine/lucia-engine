@@ -360,7 +360,7 @@ struct SnowVolume
                     }
                     const auto p = support + delta;
                     ids[i] = static_cast<uint32>(cover.Result.Vertices.size());
-                    cover.Point(p, Vector3(normal.x, normal.y, normal.z), delta.y, foliage ? 1 : 0);
+                    cover.Point(p, Vector3(normal.x, normal.y, normal.z), delta.y, foliage ? 1.0f : 0.0f);
                     // Collapse toward the supporting sprays during a thaw.
                     for (float c : {delta.x, delta.z})
                         cover.Result.Color0.push_back(0.5f + 0.5f * std::clamp(c, -1.0f, 1.0f));

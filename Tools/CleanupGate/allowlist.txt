@@ -36,7 +36,7 @@ Apps/Editor/Source/Panels/Scribe/ScribePanel.cpp:add_child_calls:13  # one row p
 Apps/Editor/Source/Panels/Scribe/ScribePanel.cpp:control_creations:10  # one row per state, item and name of the open program, and the fields of the selected row; the .uxml holds the fixed parts
 Apps/Editor/Source/Panels/Scribe/ScribePanel.cpp:files_assembling_ui:1  # one row per state, item and name of the open program, and the fields of the selected row; the .uxml holds the fixed parts
 Apps/Editor/Source/PerformanceBudget/PerformanceBudgetPanel.cpp:add_child_calls:6  # one card per unsupported warning, cost category, and heavy mesh in the live report; the .uxml holds the fixed parts
-Apps/Editor/Source/PerformanceBudget/PerformanceBudgetPanel.cpp:control_creations:19  # one card per unsupported warning, cost category, and heavy mesh in the live report; the .uxml holds the fixed parts
+Apps/Editor/Source/PerformanceBudget/PerformanceBudgetPanel.cpp:control_creations:15  # one card per unsupported warning, cost category, and heavy mesh in the live report; the .uxml holds the fixed parts
 Apps/Editor/Source/PerformanceBudget/PerformanceBudgetPanel.cpp:files_assembling_ui:1  # one card per unsupported warning, cost category, and heavy mesh in the live report; the .uxml holds the fixed parts
 Apps/Editor/Source/Prefabs/PrefabEditorRegistration.cpp:add_child_calls:3  # the dialog attaches as the eight before it (modal mount #5071); the two Inspector banners mount their controls
 Apps/Editor/Source/Prefabs/PrefabEditorRegistration.cpp:files_assembling_ui:1  # attaches as the eight dialogs before it; the shared modal mount is #5071
@@ -82,7 +82,7 @@ Engine/Include/Engine/Rendering/WorldDrawBuilder.h:std_thread_id_info:1  # a thr
 Engine/Include/Scripting/ScriptingABI.h:float_ptr:1  # C ABI out-parameter: a scalar, the bar's max, as every GE_UIElement getter returns one
 Engine/Modules/Audio/Include/Audio/SurfaceAudioProfile.h:named_for_a_function:1  # the struct SurfaceAudioProfile; the rule ignores the classes a file defines (#5208)
 Engine/Modules/Audio/Source/AudioSlotVersion.h:one_free_function_file:1  # the host-only voice version rule for AudioSystem.cpp and its test; the game-facing header holds the handles
-Engine/Modules/CBTTerrain/Source/CBTInstance.cpp:manual_barrier:20  # the CBT shadow chain's resources and passes move into the render graph (#4809)
+Engine/Modules/CBTTerrain/Source/CBTInstance.cpp:manual_barrier:19  # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrain/Source/CBTResources.cpp:create_buffer:6  # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrain/Source/CBTResources.cpp:create_command_list:2  # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrain/Source/CBTResources.cpp:create_texture:6  # the CBT shadow chain's resources and passes move into the render graph (#4809)
@@ -122,7 +122,7 @@ Engine/Modules/Mathematics/Include/Mathematics/Vector3.h:loose_feature_file:1  #
 Engine/Modules/Mathematics/Include/Mathematics/Vector3F64.h:loose_feature_file:1  # the fp32 and fp64 vectors share one stem and two one-line bodies; one template or one folder is #6937
 Engine/Modules/Mathematics/Include/Mathematics/Vector3Int.h:loose_feature_file:1  # the int32, fp32 and fp64 vectors share one stem; one template or one folder is #6937
 Engine/Modules/Networking/Include/Networking/SimRecorder.h:local_hash:1  # data record struct SimTickHash (tick digest), not a hash functor
-Engine/Modules/Ocean/Include/Ocean/OceanTypes.h:raw_array:6  # GPU upload struct: the shader's layout (two vec4 pads, the shoreline pad and three per-octave float[16] runs)
+Engine/Modules/Ocean/Include/Ocean/OceanTypes.h:raw_array:5  # GPU upload struct: the shader's layout (two vec4 pads, the shoreline pad and three per-octave float[16] runs)
 Engine/Modules/Ocean/Include/Ocean/OceanWaterMaterial.h:raw_array:1  # GPU upload struct: the shader's layout (the pad after the point count)
 Engine/Modules/Ocean/Source/Systems/OceanExtractionSystem.cpp:raw_array:3  # the per-octave float[16] runs of OceanFFTParamsGPU, and the color out-array of Components::ResolveLightColorIntensity
 Engine/Modules/Physics/Source/Backend/JoltPoolJobSystem/JoltPoolJobSystem.cpp:raw_delete:1  # Jolt's job system boundary: FreeJob runs on any thread and returns a job to the job system's slab pool through the PooledEnvelope type that NewJob made
@@ -193,7 +193,6 @@ Engine/Source/Engine/Rendering/Layered2DWorldRenderer.cpp:destroy_resource:4  # 
 Engine/Source/Engine/Rendering/Layered2DWorldRenderer.cpp:manual_barrier:2  # Layered2DWorldRenderer transitions its 1x1 white fallback texture during one-shot init upload
 Engine/Source/Engine/Rendering/MaterialSystemTesting.h:free_functions_beside_hub:1  # test seams of MaterialSystem; the game-facing MaterialSystem.h holds no test-only symbol
 Engine/Source/Engine/Rendering/PathTracingService.cpp:raw_array:13  # GPU upload structs: TraceParamsUBO, DenoiseParamsUBO, PathTraceLightGPU match path_trace.comp
-Engine/Source/Engine/Rendering/Pipeline/Nodes/GaussianSplattingNode.cpp:manual_barrier:1  # GaussianSplattingNode transitions GPU sort indirect buffer before radix sort pass
 Engine/Source/Engine/Rendering/Pipeline/Nodes/RenderScaleUpscaleNode.cpp:raw_array:1  # GPU upload struct: the shader's layout
 Engine/Source/Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.cpp:raw_array:1  # GPU upload struct: the shader's layout
 Engine/Source/Scripting/UIElementABI.cpp:files_assembling_ui:1  # dynamic UI ABI forwards runtime script AppendChildByTag/AppendXml calls to ElementFactoryRegistry and XMLParser
