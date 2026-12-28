@@ -535,6 +535,7 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/SceneAccelerationStructureService.cpp
 	Source/Engine/Rendering/RTShadowMaskService.cpp
 	Source/Engine/Rendering/PathTracingService.cpp
+	Source/Engine/Rendering/PathTracingRtPipeline.cpp
 	Source/Engine/Rendering/RayDenoiser.cpp
 	Source/Engine/Rendering/FarRepresentation/FarCapturePass.cpp
 	Source/Engine/Rendering/FarRepresentation/FarDrawGroups.cpp

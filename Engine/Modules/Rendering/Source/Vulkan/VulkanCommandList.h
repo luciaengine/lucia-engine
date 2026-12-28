@@ -153,6 +153,7 @@ namespace Rendering {
         void Dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1) override;
         void DispatchIndirect(BufferHandle argsBuffer, size_t argsOffsetBytes = 0) override;
         void BindRayTracingPipeline(IRayTracingPipeline* pipeline) override;
+        void BindRayTracingDescriptorSet(uint32_t set, DescriptorSetHandle descriptorSet) override;
         void TraceRays(const DispatchRaysDesc& desc) override;
 
         // Render passes
@@ -285,6 +286,11 @@ namespace Rendering {
                              VkAccessFlags& access) const;
 
         void ApplyRasterState();
+        void BindDescriptorSetWithLayout(uint32_t set,
+                                         DescriptorSetHandle descriptorSet,
+                                         VkPipelineBindPoint bindPoint,
+                                         VkPipelineLayout vkLayout,
+                                         PipelineHandle cachePipeline);
         VkPipeline m_BoundGraphicsPipeline = VK_NULL_HANDLE;
         VkViewport m_Viewport{};
         VkRect2D m_Scissor{};

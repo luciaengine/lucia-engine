@@ -462,6 +462,11 @@ class CommandList
     {
         (void)pipeline;
     }
+    virtual void BindRayTracingDescriptorSet(uint32_t set, DescriptorSetHandle descriptorSet)
+    {
+        (void)set;
+        (void)descriptorSet;
+    }
     virtual void TraceRays(const DispatchRaysDesc& desc)
     {
         (void)desc;

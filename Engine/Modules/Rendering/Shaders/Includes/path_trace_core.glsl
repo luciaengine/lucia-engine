@@ -419,6 +419,7 @@ const uint kEmissiveLightBit    = 0x80000000u;
 const uint kRadCacheEntries     = 65536u;
 const uint kRadCacheMask        = kRadCacheEntries - 1u;
 
+#ifndef GE_PT_RT_PIPELINE
 shared GE_PTReservoir s_WgRes[32];
 shared vec4 s_WgPosD[32];
 shared vec4 s_WgNormR[32];
@@ -427,6 +428,7 @@ shared GE_PTGiReservoir s_WgGiRes[32];
 shared vec4 s_WgDiffOut[32];
 shared vec4 s_WgSpecOut[32];
 shared vec4 s_WgSpecAl[32];
+#endif
 
 struct GE_SurfacePbr
 {
@@ -1067,12 +1069,8 @@ vec2 FetchUV1(GE_PTFloats stream, uint localVertexIndex)
     return vec2(stream.values[base], stream.values[base + 1u]);
 }
 
-bool TestAlphaCutoutCandidate(rayQueryEXT rq)
+bool TestAlphaCutoutAt(uint instIdx, uint primIdx, vec2 bary)
 {
-    uint instIdx = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false));
-    uint primIdx = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false));
-    vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, false);
-
     uint row = GE_MATERIAL_ROW_INDEX(ge_ptMaterials, ge_ptInstances[instIdx].materialIndex);
     float cutoff = clamp(ge_ptMaterials[row].uParams[4].y, 0.01, 0.99);
 
@@ -1092,6 +1090,16 @@ bool TestAlphaCutoutCandidate(rayQueryEXT rq)
     }
     return alpha >= cutoff;
 }
+
+#ifndef GE_PT_RT_PIPELINE
+bool TestAlphaCutoutCandidate(rayQueryEXT rq)
+{
+    uint instIdx = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false));
+    uint primIdx = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false));
+    vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, false);
+    return TestAlphaCutoutAt(instIdx, primIdx, bary);
+}
+#endif
 
 // Match TraceVisibility in PathTracingService.
 uint PtColorMask()
@@ -1147,12 +1155,22 @@ vec3 EvalBounceSky(vec3 dir, float lobeRoughness)
     return sky * max(0.05, uScalarParams.x);
 }
 
+#ifndef GE_PT_RT_NO_TRACE
 bool PtTraceVisibility(vec3 origin, vec3 dir, float maxDist, uint visibilityMask)
 {
     if (maxDist <= 0.004)
         return false;
     if (uDims.z > 0u)
     {
+#ifdef GE_PT_RT_PIPELINE
+        uint flags = gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipClosestHitShaderEXT;
+        if (kPtOpaqueVisibility != 0u)
+            flags |= gl_RayFlagsOpaqueEXT;
+        ge_ptShadowPayload.Occluded = 1u;
+        traceRayEXT(uTlas, flags, visibilityMask, 0u, 0u, 1u, origin, 0.002, dir, maxDist, 1);
+        if (ge_ptShadowPayload.Occluded != 0u)
+            return true;
+#else
         rayQueryEXT srq;
         if (kPtOpaqueVisibility != 0u)
         {
@@ -1175,6 +1193,7 @@ bool PtTraceVisibility(vec3 origin, vec3 dir, float maxDist, uint visibilityMask
         }
         if (rayQueryGetIntersectionTypeEXT(srq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
             return true;
+#endif
     }
     return kPtMeshOnly == 0u && PtOccludedByOutdoor(origin, dir, maxDist);
 }
@@ -1192,6 +1211,11 @@ bool PtGiOccluded(vec3 origin, vec3 sender)
     float distanceToSender = length(delta);
     return distanceToSender > 0.009 && TraceShadowRay(origin, delta / distanceToSender, distanceToSender - 0.005);
 }
+#else
+bool PtTraceVisibility(vec3 origin, vec3 dir, float maxDist, uint visibilityMask) { return false; }
+bool TraceShadowRay(vec3 origin, vec3 dir, float maxDist) { return false; }
+bool PtGiOccluded(vec3 origin, vec3 sender) { return false; }
+#endif // !GE_PT_RT_NO_TRACE
 
 #include "path_trace_segments.glsl"
 
@@ -1303,9 +1327,25 @@ bool RunSubsurfaceWalk(vec3 entryPos, vec3 entryGeomN, vec3 inNormal, vec3 sssCo
     float sigmaT = 1.0 / max(0.02, thickness * 0.25);
     vec3 scatterAlbedo = clamp(sssColor, vec3(0.05), vec3(0.98));
 
+#ifndef GE_PT_RT_NO_TRACE
     for (uint step = 0u; step < 6u; ++step)
     {
         float d = -log(max(1e-5, Rand01(rng))) / sigmaT;
+        bool hasWalkHit = false;
+        float hitDist = 0.0;
+        uint instIdx = 0u;
+        uint primIdx = 0u;
+#ifdef GE_PT_RT_PIPELINE
+        ge_ptPayload.HitKind = 0u;
+        traceRayEXT(uTlas, gl_RayFlagsOpaqueEXT, PtColorMask(), 0u, 0u, 0u, walkRo, 0.002, walkRd, min(d, 50.0), 0);
+        if (ge_ptPayload.HitKind != 0u)
+        {
+            hasWalkHit = true;
+            hitDist = ge_ptPayload.HitT;
+            instIdx = ge_ptPayload.InstIdx;
+            primIdx = ge_ptPayload.PrimIdx;
+        }
+#else
         rayQueryEXT wrq;
         rayQueryInitializeEXT(wrq, uTlas, 0u, PtColorMask(), walkRo, 0.002, walkRd, min(d, 50.0));
         while (rayQueryProceedEXT(wrq))
@@ -1315,9 +1355,14 @@ bool RunSubsurfaceWalk(vec3 entryPos, vec3 entryGeomN, vec3 inNormal, vec3 sssCo
         }
         if (rayQueryGetIntersectionTypeEXT(wrq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
         {
-            float hitDist = rayQueryGetIntersectionTEXT(wrq, true);
-            uint instIdx = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(wrq, true));
-            uint primIdx = uint(rayQueryGetIntersectionPrimitiveIndexEXT(wrq, true));
+            hasWalkHit = true;
+            hitDist = rayQueryGetIntersectionTEXT(wrq, true);
+            instIdx = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(wrq, true));
+            primIdx = uint(rayQueryGetIntersectionPrimitiveIndexEXT(wrq, true));
+        }
+#endif
+        if (hasWalkHit)
+        {
             GE_MeshGeometryDesc mesh = FetchMeshDesc(instIdx, ge_ptInstances[instIdx].meshIndex);
             mat3 nMat = PtInstanceNormalMatrix(instIdx);
             uint v0 = mesh.FirstVertex + FetchIndex(mesh, primIdx * 3u + 0u);
@@ -1337,6 +1382,7 @@ bool RunSubsurfaceWalk(vec3 entryPos, vec3 entryGeomN, vec3 inNormal, vec3 sssCo
         walkRd = SampleIsotropicSphere(rng);
         throughput *= scatterAlbedo;
     }
+#endif // !GE_PT_RT_NO_TRACE
     exitPos = entryPos;
     exitN = inNormal;
     return true;
@@ -1722,11 +1768,12 @@ uint PtNonWhiteMap(uint index)
     return index == uDefaultWhite ? 0u : index;
 }
 
-GE_HitSurface UnpackHitSurfaceOpts(rayQueryEXT rq, vec3 ro, vec3 rd, bool primaryHit, bool diffuseBounce, float mipBias)
+GE_HitSurface UnpackHitSurfaceFromAttributes(float hitT, uint instIdx, uint primIdx, vec2 bary,
+                                             vec3 ro, vec3 rd, bool primaryHit, bool diffuseBounce, float mipBias)
 {
     GE_HitSurface hs;
     hs.IsOcean = false;
-    hs.HitT = rayQueryGetIntersectionTEXT(rq, true);
+    hs.HitT = hitT;
     float sampleLod = 0.0;
     if (!primaryHit)
     {
@@ -1735,9 +1782,6 @@ GE_HitSurface UnpackHitSurfaceOpts(rayQueryEXT rq, vec3 ro, vec3 rd, bool primar
         else if (mipBias > 0.0)
             sampleLod = clamp(log2(max(1.0, hs.HitT * mipBias)), 0.0, 5.0);
     }
-    uint instIdx = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true));
-    uint primIdx = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true));
-    vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, true);
 
     GE_MeshGeometryDesc mesh = FetchMeshDesc(instIdx, ge_ptInstances[instIdx].meshIndex);
     mat3 normalMat = PtInstanceNormalMatrix(instIdx);
@@ -2120,10 +2164,22 @@ GE_HitSurface UnpackHitSurfaceOpts(rayQueryEXT rq, vec3 ro, vec3 rd, bool primar
     return hs;
 }
 
+#ifndef GE_PT_RT_PIPELINE
+GE_HitSurface UnpackHitSurfaceOpts(rayQueryEXT rq, vec3 ro, vec3 rd, bool primaryHit, bool diffuseBounce, float mipBias)
+{
+    return UnpackHitSurfaceFromAttributes(
+        rayQueryGetIntersectionTEXT(rq, true),
+        uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true)),
+        uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true)),
+        rayQueryGetIntersectionBarycentricsEXT(rq, true),
+        ro, rd, primaryHit, diffuseBounce, mipBias);
+}
+
 GE_HitSurface UnpackHitSurface(rayQueryEXT rq, vec3 ro, vec3 rd)
 {
     return UnpackHitSurfaceOpts(rq, ro, rd, true, false, 0.0);
 }
+#endif
 
 // A polished interface already counts the emitter or sky on its delta
 // reflection. Analytic lights still need their own explicit connection.
@@ -2978,7 +3034,12 @@ bool SampleNextBounce(GE_HitSurface hs, uint bounce, inout uint seed, inout vec3
                       inout vec3 sampleDiff, inout vec3 sampleSpec)
 {
     uint unusedQueue = 0u;
-    return SampleNextBounceCoord(hs, bounce, ivec2(gl_GlobalInvocationID.xy), seed, ro, rd,
+#ifdef GE_PT_RT_PIPELINE
+    ivec2 launchCoord = ivec2(gl_LaunchIDEXT.xy);
+#else
+    ivec2 launchCoord = ivec2(gl_GlobalInvocationID.xy);
+#endif
+    return SampleNextBounceCoord(hs, bounce, launchCoord, seed, ro, rd,
                                  throughput, prevBsdfPdf, prevWasDelta, prevLobeRoughness,
                                  sampleTookPrimarySpec, sampleDiff, sampleSpec, unusedQueue);
 }
@@ -3042,6 +3103,7 @@ GE_HitSurface PtBuildOutdoorHitSurface(vec3 ro, vec3 rd, float hitT, vec3 hitN, 
     return hs;
 }
 
+#ifndef GE_PT_RT_NO_TRACE
 // Unified closest-hit across TLAS triangles, CBT heightfield terrain, and displaced water.
 bool PtTraceClosestHitInternal(vec3 ro, vec3 rd, float tMin, float tMax,
                                bool primaryHit, bool diffuseBounce, float mipBias,
@@ -3050,9 +3112,46 @@ bool PtTraceClosestHitInternal(vec3 ro, vec3 rd, float tMin, float tMax,
     outIsWater = false;
     float bestT = tMax;
     int hitKind = 0; // 0 = miss, 1 = TLAS, 2 = Terrain, 3 = Water
-    rayQueryEXT rq;
+    float hitT = 0.0;
+    uint hitInstIdx = 0u;
+    uint hitPrimIdx = 0u;
+    vec2 hitBary = vec2(0.0);
     if (uDims.z > 0u)
     {
+#ifdef GE_PT_RT_PIPELINE
+#ifdef GE_PT_OPAQUE_GEOMETRY
+        uint rayFlags = gl_RayFlagsOpaqueEXT;
+#else
+        uint rayFlags = 0u;
+#endif
+        ge_ptPayload.HitKind = 0u;
+#if defined(GE_PT_SER) && (GE_PT_SER != 0)
+        hitObjectNV hitObj;
+        hitObjectTraceRayNV(hitObj, uTlas, rayFlags, PtColorMask(), 0u, 0u, 0u,
+                            ro, tMin, rd, tMax, 0);
+        uint coherenceHint = 0u;
+        if (hitObjectIsHitNV(hitObj))
+        {
+            uint inst = uint(hitObjectGetInstanceCustomIndexNV(hitObj));
+            uint row = GE_MATERIAL_ROW_INDEX(ge_ptMaterials, ge_ptInstances[inst].materialIndex);
+            coherenceHint = 1u | ((row & 0x7Fu) << 1u);
+        }
+        reorderThreadNV(hitObj, coherenceHint, 8u);
+        hitObjectExecuteShaderNV(hitObj, 0);
+#else
+        traceRayEXT(uTlas, rayFlags, PtColorMask(), 0u, 0u, 0u, ro, tMin, rd, tMax, 0);
+#endif
+        if (ge_ptPayload.HitKind != 0u)
+        {
+            hitT = ge_ptPayload.HitT;
+            hitInstIdx = ge_ptPayload.InstIdx;
+            hitPrimIdx = ge_ptPayload.PrimIdx;
+            hitBary = ge_ptPayload.Bary;
+            bestT = hitT;
+            hitKind = 1;
+        }
+#else
+        rayQueryEXT rq;
 #ifdef GE_PT_OPAQUE_GEOMETRY
         rayQueryInitializeEXT(rq, uTlas, gl_RayFlagsOpaqueEXT, PtColorMask(), ro, tMin, rd, tMax);
         rayQueryProceedEXT(rq);
@@ -3069,9 +3168,14 @@ bool PtTraceClosestHitInternal(vec3 ro, vec3 rd, float tMin, float tMax,
 #endif
         if (rayQueryGetIntersectionTypeEXT(rq, true) != gl_RayQueryCommittedIntersectionNoneEXT)
         {
-            bestT = rayQueryGetIntersectionTEXT(rq, true);
+            hitT = rayQueryGetIntersectionTEXT(rq, true);
+            hitInstIdx = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true));
+            hitPrimIdx = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true));
+            hitBary = rayQueryGetIntersectionBarycentricsEXT(rq, true);
+            bestT = hitT;
             hitKind = 1;
         }
+#endif
     }
 
     float terrT = bestT;
@@ -3095,7 +3199,8 @@ bool PtTraceClosestHitInternal(vec3 ro, vec3 rd, float tMin, float tMax,
         return false;
     if (hitKind == 1)
     {
-        outHs = UnpackHitSurfaceOpts(rq, ro, rd, primaryHit, diffuseBounce, mipBias);
+        outHs = UnpackHitSurfaceFromAttributes(hitT, hitInstIdx, hitPrimIdx, hitBary,
+                                               ro, rd, primaryHit, diffuseBounce, mipBias);
         return true;
     }
     if (hitKind == 2)
@@ -3120,6 +3225,7 @@ bool PtTraceClosestHitBounce(vec3 ro, vec3 rd, float tMin, float tMax,
 {
     return PtTraceClosestHitInternal(ro, rd, tMin, tMax, false, diffuseBounce, mipBias, outHs, outIsWater);
 }
+#endif // !GE_PT_RT_NO_TRACE
 
 float PtRestirEmissiveSpecMis(GE_HitSurface hs, uint rSelKey, vec3 selDir, float selDist)
 {
@@ -3470,6 +3576,7 @@ bool PtReuseMatteLighting(ivec2 p, GE_HitSurface hit, vec3 normal, vec3 diffuse,
     return PtReuseMatteHistory(p, hit.PrevHitPos, normal, diffuse, specular, roughness);
 }
 
+#ifndef GE_PT_RT_PIPELINE
 // The motion clamp reads only traced neighbors. Reuse the GI surface tile
 // while other lanes may still be sampling it. Its negative depth for inactive
 // lanes agrees with the validity flag on the lighting samples.
@@ -3547,6 +3654,7 @@ void PtBoxClampMotionHistory(
         }
     }
 }
+#endif // !GE_PT_RT_PIPELINE
 
 void PtAccumulateMotionLobe(
     vec3 frameVal,

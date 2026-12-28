@@ -885,6 +885,21 @@ VkShaderStageFlags VulkanCommandList::ResolvePushConstantStageFlags(
         // (VUID-VkPushConstantRange-stageFlags-01304 enforcement at creation).
         resolved = VK_SHADER_STAGE_COMPUTE_BIT;
     }
+    else if (m_CurrentBindPoint == VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR)
+    {
+#ifdef VK_KHR_ray_tracing_pipeline
+        if (m_CurrentRayTracingPipeline)
+        {
+            const auto* vkRt = static_cast<const VulkanRayTracingPipeline*>(m_CurrentRayTracingPipeline);
+            const VkShaderStageFlags rtStages = vkRt->GetPushConstantStageFlags();
+            resolved = rtStages != 0u ? rtStages : metadataStages;
+        }
+        else
+#endif
+        {
+            resolved = metadataStages;
+        }
+    }
     else if (!pipeline || pipeline->type == PipelineType::Graphics)
     {
         // Classic graphics layouts carry the canonical range — the push flags
@@ -1251,22 +1266,13 @@ void VulkanCommandList::PushDescriptorSet(uint32_t set, PipelineHandle pipeline,
     m_Device->PushDescriptorSet(m_CommandBuffer, bindPoint, vkLayout, set, writes);
 }
 
-void VulkanCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle descriptorSet, PipelineHandle pipeline)
+void VulkanCommandList::BindDescriptorSetWithLayout(uint32_t set,
+                                                    DescriptorSetHandle descriptorSet,
+                                                    VkPipelineBindPoint bindPoint,
+                                                    VkPipelineLayout vkLayout,
+                                                    PipelineHandle cachePipeline)
 {
-    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording)
-    {
-        return;
-    }
-    if (!descriptorSet.IsValid() || !pipeline.IsValid())
-    {
-        return;
-    }
-    VkPipelineLayout vkLayout = m_Device->GetPipelineLayout(pipeline);
-    if (vkLayout == VK_NULL_HANDLE)
-    {
-        return;
-    }
-    VkPipelineBindPoint bindPoint = m_CurrentBindPoint;
+    const bool trackCache = (bindPoint != VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR) && cachePipeline.IsValid();
 
     // Descriptor-buffer handle? Bind the backing buffer (on first use in this command
     // buffer, or when the buffer differs from what's currently bound) then set the
@@ -1343,12 +1349,12 @@ void VulkanCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle desc
 
         if (bindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS)
             m_Device->DebugIncDescriptorBindGraphics(set);
-        else
+        else if (bindPoint == VK_PIPELINE_BIND_POINT_COMPUTE)
             m_Device->DebugIncDescriptorBindCompute(set);
-        if (set < m_BoundDescriptorSets.size())
+        if (trackCache && set < m_BoundDescriptorSets.size())
         {
             m_BoundDescriptorSets[set] = VK_NULL_HANDLE; // not a VkDescriptorSet
-            m_BoundSetPipelines[set] = pipeline;
+            m_BoundSetPipelines[set] = cachePipeline;
             uint32_t desired = set + 1;
             if (m_BoundDescriptorSetCount < desired)
                 m_BoundDescriptorSetCount = desired;
@@ -1380,13 +1386,13 @@ void VulkanCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle desc
     // Debug: count descriptor binds per frame
     if (bindPoint == VK_PIPELINE_BIND_POINT_GRAPHICS)
         m_Device->DebugIncDescriptorBindGraphics(set);
-    else
+    else if (bindPoint == VK_PIPELINE_BIND_POINT_COMPUTE)
         m_Device->DebugIncDescriptorBindCompute(set);
     // Cache for potential rebind on pipeline switches
-    if (set < m_BoundDescriptorSets.size())
+    if (trackCache && set < m_BoundDescriptorSets.size())
     {
         m_BoundDescriptorSets[set] = vkSet;
-        m_BoundSetPipelines[set] = pipeline;
+        m_BoundSetPipelines[set] = cachePipeline;
         // Maintain contiguous count from 0
         if (vkSet != VK_NULL_HANDLE)
         {
@@ -1396,7 +1402,7 @@ void VulkanCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle desc
         }
     }
 
-    if (GameEngine::Rendering::RenderingDebugFlags::Get().srgbDiag && m_LastMarkerName == "FinalSRGBEncode")
+    if (trackCache && GameEngine::Rendering::RenderingDebugFlags::Get().srgbDiag && m_LastMarkerName == "FinalSRGBEncode")
     {
         Logger::Log::Info(
             "[SRGBEncodeBindDiag] marker='{}' cmdBuf={} set={} vkSet={} pipelineHandle={} vkLayout={}",
@@ -1404,9 +1410,27 @@ void VulkanCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle desc
             reinterpret_cast<uint64_t>(m_CommandBuffer),
             set,
             reinterpret_cast<uint64_t>(vkSet),
-            static_cast<uint64_t>(pipeline),
+            static_cast<uint64_t>(cachePipeline),
             reinterpret_cast<uint64_t>(vkLayout));
     }
+}
+
+void VulkanCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle descriptorSet, PipelineHandle pipeline)
+{
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording)
+    {
+        return;
+    }
+    if (!descriptorSet.IsValid() || !pipeline.IsValid())
+    {
+        return;
+    }
+    VkPipelineLayout vkLayout = m_Device->GetPipelineLayout(pipeline);
+    if (vkLayout == VK_NULL_HANDLE)
+    {
+        return;
+    }
+    BindDescriptorSetWithLayout(set, descriptorSet, m_CurrentBindPoint, vkLayout, pipeline);
 }
 
 void VulkanCommandList::GetTextureSize(TextureHandle texture, uint32_t& outWidth, uint32_t& outHeight)
@@ -1450,6 +1474,26 @@ void VulkanCommandList::BindRayTracingPipeline(IRayTracingPipeline* pipeline)
 #else
     (void)pipeline;
     m_CurrentRayTracingPipeline = nullptr;
+#endif
+}
+
+void VulkanCommandList::BindRayTracingDescriptorSet(uint32_t set, DescriptorSetHandle descriptorSet)
+{
+    if (m_CommandBuffer == VK_NULL_HANDLE || !m_IsRecording)
+    {
+        return;
+    }
+#ifdef VK_KHR_ray_tracing_pipeline
+    if (!m_Device || !m_CurrentRayTracingPipeline || m_CurrentPipelineLayout == VK_NULL_HANDLE ||
+        !descriptorSet.IsValid())
+    {
+        return;
+    }
+    BindDescriptorSetWithLayout(set, descriptorSet, VK_PIPELINE_BIND_POINT_RAY_TRACING_KHR,
+                                m_CurrentPipelineLayout, INVALID_HANDLE);
+#else
+    (void)set;
+    (void)descriptorSet;
 #endif
 }
 

@@ -888,6 +888,34 @@ if(GLSLC_EXECUTABLE)
         endif()
     endforeach()
 
+    # Dedicated hardware ray-tracing pipeline path-tracer stages (VK_KHR_ray_tracing_pipeline
+    # + optional VK_NV_ray_tracing_invocation_reorder / SER).
+    foreach(_pt_rt_shader IN ITEMS
+            path_trace_rt.rgen
+            path_trace_rt.rchit
+            path_trace_rt.rahit
+            path_trace_rt.rmiss
+            path_trace_rt_shadow.rmiss)
+        set(_PT_RT_SRC "")
+        foreach(_shader_dir IN LISTS GE_SHADER_SOURCE_DIRS)
+            if(EXISTS "${_shader_dir}/${_pt_rt_shader}")
+                set(_PT_RT_SRC "${_shader_dir}/${_pt_rt_shader}")
+                break()
+            endif()
+        endforeach()
+        if(_PT_RT_SRC)
+            ge_compile_shader(VULKAN13
+                OUTPUT ${SHADER_OUTPUT_DIR}/${_pt_rt_shader}.spv SOURCE ${_PT_RT_SRC}
+                COMMENT "Compiling ray-tracing pipeline shader (vulkan1.3): ${_pt_rt_shader}")
+            if(_pt_rt_shader STREQUAL "path_trace_rt.rgen")
+                ge_compile_shader(VULKAN13
+                    OUTPUT ${SHADER_OUTPUT_DIR}/path_trace_rt_ser.rgen.spv SOURCE ${_PT_RT_SRC}
+                    DEFINES -DGE_PT_SER=1
+                    COMMENT "Compiling SER ray-tracing pipeline shader (vulkan1.3): path_trace_rt_ser.rgen")
+            endif()
+        endif()
+    endforeach()
+
     set(_PT_RDNN_SRC "")
     foreach(_shader_dir IN LISTS GE_SHADER_SOURCE_DIRS)
         if(EXISTS "${_shader_dir}/path_trace_rdnn.comp")

@@ -5028,6 +5028,16 @@ BufferHandle VulkanDevice::CreateBuffer(const BufferDesc& desc)
         // gate contract as the build-input bit above.
         vkUsage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
     }
+#ifdef VK_KHR_ray_tracing_pipeline
+    if (desc.usage & static_cast<uint32_t>(BufferUsage::ShaderBindingTable))
+    {
+        // Callers gate on RayTracingPipelineCapabilities::SupportsRayTracingPipeline.
+        // TraceRays reads SBT entries by device address, so enable BDA even when
+        // descriptor buffers are disabled.
+        vkUsage |= VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+        vulkanBuffer->usage = vulkanBuffer->usage | BufferUsage::ShaderDeviceAddress;
+    }
+#endif
 
     // Default to storage buffer if no specific usage
     if (desc.usage == 0 || desc.usage == static_cast<uint32_t>(BufferUsage::None))

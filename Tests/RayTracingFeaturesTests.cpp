@@ -1,4 +1,5 @@
 #include "Components/Rendering/PostProcessEffects/AmbientOcclusionEffect.h"
+#include "Engine/Rendering/PathTracingRtPipeline.h"
 #include "Engine/Rendering/SceneAccelerationStructureService.h"
 #include "Rendering/Core/AccelerationStructure.h"
 #include "Rendering/Core/CommandList.h"
@@ -372,6 +373,47 @@ TEST(RayTracingFeaturesTests, StaticBlasCompactionReducesMemoryOnRayQueryDevice)
     device->DestroyBuffer(vbDev);
     device->DestroyBuffer(ibDev);
     device->Shutdown();
+}
+
+TEST(RayTracingFeaturesTests, PathTracingRtPipelinePolicyAndShaders)
+{
+    using Engine::Renderer::PathTracingRtPipelineMode;
+    using Engine::Renderer::ResolvePathTracingRtPipelinePolicy;
+
+    Rendering::RayTracingPipelineCapabilities caps{};
+    EXPECT_EQ(ResolvePathTracingRtPipelinePolicy(caps, nullptr), PathTracingRtPipelineMode::Disabled);
+    EXPECT_EQ(ResolvePathTracingRtPipelinePolicy(caps, "1"), PathTracingRtPipelineMode::Disabled);
+
+    caps.SupportsRayTracingPipeline = true;
+    EXPECT_EQ(ResolvePathTracingRtPipelinePolicy(caps, nullptr), PathTracingRtPipelineMode::Disabled);
+    EXPECT_EQ(ResolvePathTracingRtPipelinePolicy(caps, "auto"), PathTracingRtPipelineMode::Disabled);
+    EXPECT_EQ(ResolvePathTracingRtPipelinePolicy(caps, "1"), PathTracingRtPipelineMode::RtPipeline);
+    EXPECT_EQ(ResolvePathTracingRtPipelinePolicy(caps, "true"), PathTracingRtPipelineMode::RtPipeline);
+    EXPECT_EQ(ResolvePathTracingRtPipelinePolicy(caps, "0"), PathTracingRtPipelineMode::Disabled);
+
+    caps.SupportsShaderExecutionReordering = true;
+    EXPECT_EQ(ResolvePathTracingRtPipelinePolicy(caps, nullptr), PathTracingRtPipelineMode::RtPipelineSer);
+    EXPECT_EQ(ResolvePathTracingRtPipelinePolicy(caps, "auto"), PathTracingRtPipelineMode::RtPipelineSer);
+    EXPECT_EQ(ResolvePathTracingRtPipelinePolicy(caps, "1"), PathTracingRtPipelineMode::RtPipelineSer);
+    EXPECT_EQ(ResolvePathTracingRtPipelinePolicy(caps, "0"), PathTracingRtPipelineMode::Disabled);
+    EXPECT_EQ(ResolvePathTracingRtPipelinePolicy(caps, "off"), PathTracingRtPipelineMode::Disabled);
+
+    const std::filesystem::path shaderDir(GE_BUILD_SHADER_DIR);
+    for (const char* name : {
+             "path_trace_rt.rgen.spv",
+             "path_trace_rt_ser.rgen.spv",
+             "path_trace_rt.rchit.spv",
+             "path_trace_rt.rahit.spv",
+             "path_trace_rt.rmiss.spv",
+             "path_trace_rt_shadow.rmiss.spv",
+         })
+    {
+        const std::vector<uint8_t> spv = ReadBinaryFile(shaderDir / name);
+        ASSERT_GE(spv.size(), 4u) << "Missing compiled RT shader: " << name;
+        uint32_t magic = 0u;
+        std::memcpy(&magic, spv.data(), sizeof(uint32_t));
+        EXPECT_EQ(magic, 0x07230203u) << "Invalid SPIR-V magic in: " << name;
+    }
 }
 
 } // namespace
