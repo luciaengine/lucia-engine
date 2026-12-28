@@ -274,7 +274,7 @@ float evalPocketCoreSuppression(vec3 worldPos)
         float roundedSdf = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - 0.28;
         float edgeDist = -roundedSdf;
         float feather = max(ubo.uPocketParams[i].x, 0.24);
-        suppress = max(suppress, smoothstep(feather * 0.90, feather * 1.05, edgeDist));
+        suppress = max(suppress, smoothstep(0.08, feather * 0.85, edgeDist));
     }
     return suppress;
 }
@@ -478,6 +478,8 @@ void main()
     vec2 screenUV = gl_FragCoord.xy * invRes;
     float sceneRevZ = texture(ge_sceneDepthTex, screenUV).r;
     float waterThickness = 60.0;
+    bool hasScenePos = false;
+    vec3 sceneWorldPos = vWorldPos;
     if (sceneRevZ > 0.00001)
     {
         vec2 ndcXY = screenUV * 2.0 - 1.0;
@@ -487,6 +489,8 @@ void main()
         {
             vec3 sceneRel = sceneRelH.xyz / sceneRelH.w;
             waterThickness = max(length(sceneRel - ubo.uEyeRelTime.xyz) - length(vRelPos - ubo.uEyeRelTime.xyz), 0.0);
+            sceneWorldPos = ubo.uEyeWorldScale.xyz + (sceneRel - ubo.uEyeRelTime.xyz);
+            hasScenePos = true;
         }
     }
 
@@ -582,9 +586,15 @@ void main()
     // never carve a sky-blue crescent below the obstacle's waterline.
     float horizonFade = 1.0 - smoothstep(horizon * 0.78, horizon * 0.98, vDistToCam);
     float alpha = clamp(horizonFade, 0.0, 1.0);
-    if (sceneRevZ > 0.00001 && waterThickness < 2.2)
+    if (sceneRevZ > 0.00001 && hasScenePos)
     {
-        alpha *= (1.0 - evalPocketCoreSuppression(vWorldPos));
+        float coreAtOcean = evalPocketCoreSuppression(vWorldPos);
+        float coreAtScene = evalPocketCoreSuppression(sceneWorldPos);
+        float nearWaterline = smoothstep(
+            ubo.uEntityOriginHorizon.y - 0.60,
+            ubo.uEntityOriginHorizon.y - 0.28,
+            sceneWorldPos.y);
+        alpha *= (1.0 - coreAtOcean * coreAtScene * nearWaterline);
     }
     if (alpha <= 0.002)
         discard;

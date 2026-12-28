@@ -508,9 +508,9 @@ std::vector<IntertidalAutoPocketCluster> ComputeAutoPocketClusters(
                 std::hypot(m.PositionW.x - centerX, m.PositionW.z - centerZ) + m.Radius);
         }
 
-        const float pocketScale = (clusterRadius <= safeScale * 0.46f)
+        const float pocketScale = (clusterRadius <= safeScale * 0.42f)
                                       ? safeScale
-                                      : std::clamp(clusterRadius / 0.46f, safeScale, safeScale * 1.5f);
+                                      : std::clamp(clusterRadius / 0.42f, safeScale, safeScale * 1.5f);
 
         IntertidalAutoPocketCluster cluster{};
         cluster.AnchorEntityKey = seed.EntityKey;
@@ -1724,7 +1724,7 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
                     ComputeAutoPocketClusters(seaLevelObjs, effectivePocketPos, avgWaterScale, 3u);
                 const Mathematics::Quaternion invWaterRot = waterWorldRot.Normalized().Conjugated();
                 const IntertidalQuality autoQuality = IntertidalQuality::Lite;
-                const float autoFeather = std::max(comp.BoundaryFeather, 0.28f);
+                const float autoFeather = std::max(comp.BoundaryFeather, 0.24f);
                 const float autoResScale =
                     (comp.ResolutionScale > 0.0f) ? std::min(comp.ResolutionScale, 0.55f) : 0.55f;
 
