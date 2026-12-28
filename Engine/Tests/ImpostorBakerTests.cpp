@@ -91,6 +91,7 @@ TEST_F(ImpostorBakerTests, AnAbortedSingleMipBakeRetriesBeforePublishingItsTextu
     const auto atlas = Baker->Request(request, Services);
     EXPECT_TRUE(atlas.Color.IsValid());
     EXPECT_TRUE(atlas.NormalDepth.IsValid());
+    EXPECT_TRUE(atlas.Surface.IsValid());
     EXPECT_FALSE(atlas.Silhouette.IsValid());
     EXPECT_EQ(Baker->Request(request, Services).Color, atlas.Color);
 }
@@ -172,8 +173,11 @@ TEST_F(ImpostorBakerTests, ARefusedMeshNeverPublishesEvenWhenAnotherCaptureCompl
         Rendering::ResourceState::ShaderResource, "Completed cube atlas");
     auto relief = Rendering::RequestDeviceTextureReadbackRG(Device.get(), *Graph, atlas.NormalDepth,
         Rendering::ResourceState::ShaderResource, "Completed cube normal and depth");
+    auto surfaceReadback = Rendering::RequestDeviceTextureReadbackRG(Device.get(), *Graph, atlas.Surface,
+        Rendering::ResourceState::ShaderResource, "Completed cube surface channels");
     ASSERT_TRUE(readback);
     ASSERT_TRUE(relief);
+    ASSERT_TRUE(surfaceReadback);
     Graph->Execute();
     Rendering::OnFrameSubmittedReadbacksRG(*Graph, Graph->SubmissionToken());
     Device->WaitForIdle();
@@ -235,13 +239,31 @@ TEST_F(ImpostorBakerTests, ARefusedMeshNeverPublishesEvenWhenAnotherCaptureCompl
     Rendering::ViewReadbackResult normalDepth{};
     ASSERT_TRUE(relief->TryGet(normalDepth));
     ASSERT_EQ(normalDepth.pixels.size(), 16u * 16u * 8u);
+    Rendering::ViewReadbackResult surfaceImage{};
+    ASSERT_TRUE(surfaceReadback->TryGet(surfaceImage));
+    ASSERT_EQ(surfaceImage.pixels.size(), 16u * 16u * 4u);
     RecordProperty("ColorHash", std::to_string(Hashing::Fnv1a64(image.pixels.data(), image.pixels.size())));
     RecordProperty("NormalDepthHash", std::to_string(Hashing::Fnv1a64(normalDepth.pixels.data(), normalDepth.pixels.size())));
     uint32 covered = 0;
-    for (size_t alpha = 3; alpha < image.pixels.size(); alpha += 4)
-        covered += image.pixels[alpha] != 0;
+    uint32 surfaceCovered = 0;
+    for (size_t px = 0; px < 256u; ++px)
+    {
+        const bool isCovered = image.pixels[px * 4u + 3u] != 0;
+        covered += isCovered;
+        if (isCovered)
+        {
+            EXPECT_GT(surfaceImage.pixels[px * 4u + 0u], 0u); // roughness >= 0.04
+            EXPECT_GT(surfaceImage.pixels[px * 4u + 2u], 0u); // AO > 0
+            ++surfaceCovered;
+        }
+        else
+        {
+            EXPECT_EQ(surfaceImage.pixels[px * 4u + 0u], 0u);
+        }
+    }
     EXPECT_GT(covered, 0u);
     EXPECT_LT(covered, 256u);
+    EXPECT_EQ(surfaceCovered, covered);
     RecordProperty("CoveredCubeTexels", static_cast<int>(covered));
 }
 } // namespace GameEngine::Engine::Renderer

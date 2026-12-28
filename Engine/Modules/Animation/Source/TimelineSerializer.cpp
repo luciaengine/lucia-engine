@@ -1,6 +1,7 @@
 #include "Animation/TimelineSerializer.h"
 
 #include "Animation/AnimationTimeline.h"
+#include "Mathematics/Easing.h"
 #include "Mathematics/Vector2.h"
 #include "Serialization/JsonRead.h"
 #include "Types/NearestName.h"
@@ -32,9 +33,10 @@ constexpr size_t kMaxComponentCount = 4;
 constexpr size_t kHandleComponentCount = 2;
 
 constexpr std::array<std::string_view, 4> kRootFields = {"schemaVersion", "assetType", "tracks", "editorOnly"};
-constexpr std::array<std::string_view, 18> kTrackFields = {
+constexpr std::array<std::string_view, 20> kTrackFields = {
     "type", "name", "targetPath", "propertyPath", "color", "enabled", "imported", "updateMode", "interpolation",
-    "loopWrap", "useBlend", "markers", "clips", "valueKeys", "methodKeys", "audioKeys", "animationKeys", "spriteKeys"};
+    "loopWrap", "useBlend", "markers", "clips", "valueKeys", "methodKeys", "audioKeys", "animationKeys", "spriteKeys",
+    "cameraCuts", "subSequences"};
 constexpr std::array<std::string_view, 2> kMarkerFields = {"time", "name"};
 constexpr std::array<std::string_view, 7> kValueKeyFields = {
     "time", "value", "componentCount", "label", "inHandle", "outHandle", "handleMode"};
@@ -49,12 +51,19 @@ constexpr std::array<std::string_view, 8> kSpriteKeyFields = {
 constexpr std::array<std::string_view, 11> kClipFields = {
     "clipGuid", "assetType", "name", "sourcePath", "offsetOnTimeline", "inTime", "outTime", "muted",
     "fadeInDuration", "fadeOutDuration", "markers"};
+constexpr std::array<std::string_view, 12> kCameraCutFields = {
+    "name", "cameraBindingId", "cameraEntityGuid", "startTime", "endTime",
+    "blendInDuration", "blendOutDuration", "blendInEasing", "blendOutEasing",
+    "priority", "lockToCut", "muted"};
+constexpr std::array<std::string_view, 12> kSubSequenceFields = {
+    "name", "sequenceGuid", "sourcePath", "targetPathPrefix", "startOffset",
+    "timeScale", "trimStart", "trimEnd", "loop", "durationOverride", "muted", "weight"};
 
-constexpr std::array<TimelineTrackType, 11> kTrackTypes = {
+constexpr std::array<TimelineTrackType, 13> kTrackTypes = {
     TimelineTrackType::Animation, TimelineTrackType::Audio, TimelineTrackType::Property,
     TimelineTrackType::Position3D, TimelineTrackType::Rotation3D, TimelineTrackType::Scale3D,
     TimelineTrackType::BlendShape, TimelineTrackType::Method, TimelineTrackType::Event, TimelineTrackType::Bezier,
-    TimelineTrackType::SpriteFrames};
+    TimelineTrackType::SpriteFrames, TimelineTrackType::CameraCut, TimelineTrackType::SubSequence};
 constexpr std::array<std::string_view, 1> kTimelineAssetTypes = {"Timeline"};
 constexpr std::array<std::string_view, 3> kUpdateModes = {"continuous", "discrete", "capture"};
 constexpr std::array<std::string_view, 3> kInterpolations = {"nearest", "linear", "cubic"};
@@ -570,6 +579,164 @@ json SaveClip(const TimelineClip& clip)
     return doc;
 }
 
+void ReadTweenEasingField(TimelineLoad& load, const json& doc, std::string_view key, std::string_view context,
+                          Math::TweenEasing& outEasing)
+{
+    const auto field = doc.find(key);
+    if (field == doc.end())
+        return;
+    std::string text;
+    load.Fields.ReadValue(*field, key, text);
+    if (load.Fields.Refused())
+        return;
+    Math::TweenEasing parsed = outEasing;
+    if (!Math::TryParseTweenEasingName(text, parsed))
+    {
+        std::array<std::string_view, Math::kTweenEasingEntries.size()> names{};
+        for (size_t i = 0; i < Math::kTweenEasingEntries.size(); ++i)
+            names[i] = Math::kTweenEasingEntries[i].Name;
+        load.Refuse(std::format("{} is {}{}; write a valid easing name such as Linear, Smooth, Fade, or QuadInOut",
+                                FieldName(context, key), Quoted(text), NearestNameSuffix(text, names)));
+        return;
+    }
+    outEasing = parsed;
+}
+
+CameraCutClip LoadCameraCut(TimelineLoad& load, const json& doc, std::string_view context)
+{
+    CameraCutClip cut;
+    if (!RequireObject(load, doc, context, "a camera cut clip"))
+        return cut;
+    load.Fields.SetContext(std::string(context));
+    RefuseUnknownFields(load, doc, kCameraCutFields, context, "a camera cut clip");
+    load.Fields.Read(doc, "name", cut.Name);
+    load.Fields.Read(doc, "cameraBindingId", cut.CameraBindingId);
+    cut.CameraEntityGuid = ReadGuid(load, doc, "cameraEntityGuid", context);
+
+    if (!doc.contains("startTime"))
+        load.Refuse(std::format("{} is missing; write it as a number of seconds", FieldName(context, "startTime")));
+    else
+        ReadFloatField(load, doc, "startTime", context, cut.StartTime);
+    RefuseNegativeTime(load, context, "startTime", cut.StartTime);
+
+    cut.EndTime = cut.StartTime;
+    ReadFloatField(load, doc, "endTime", context, cut.EndTime);
+    if (cut.EndTime < cut.StartTime)
+        load.Refuse(std::format("{} is {}, earlier than {} ({}); write an endTime >= startTime",
+                                FieldName(context, "endTime"), cut.EndTime,
+                                FieldName(context, "startTime"), cut.StartTime));
+
+    ReadFloatField(load, doc, "blendInDuration", context, cut.BlendInDuration);
+    ReadFloatField(load, doc, "blendOutDuration", context, cut.BlendOutDuration);
+    RefuseNegativeTime(load, context, "blendInDuration", cut.BlendInDuration);
+    RefuseNegativeTime(load, context, "blendOutDuration", cut.BlendOutDuration);
+
+    ReadTweenEasingField(load, doc, "blendInEasing", context, cut.BlendInEasing);
+    ReadTweenEasingField(load, doc, "blendOutEasing", context, cut.BlendOutEasing);
+
+    if (const auto priorityField = doc.find("priority"); priorityField != doc.end())
+    {
+        const std::optional<float64> priority = ReadNumber(load, *priorityField, context, "priority");
+        if (priority)
+        {
+            if (*priority != std::floor(*priority) ||
+                *priority < static_cast<float64>(std::numeric_limits<int32>::min()) ||
+                *priority > static_cast<float64>(std::numeric_limits<int32>::max()))
+            {
+                load.Refuse(std::format("{} is {}; write a 32-bit integer",
+                                        FieldName(context, "priority"), priorityField->dump()));
+            }
+            else
+            {
+                cut.Priority = static_cast<int32>(*priority);
+            }
+        }
+    }
+
+    load.Fields.Read(doc, "lockToCut", cut.LockToCut);
+    load.Fields.Read(doc, "muted", cut.Muted);
+    return cut;
+}
+
+json SaveCameraCut(const CameraCutClip& cut)
+{
+    return json{
+        {"name", cut.Name},
+        {"cameraBindingId", cut.CameraBindingId},
+        {"cameraEntityGuid", cut.CameraEntityGuid.ToString()},
+        {"startTime", cut.StartTime},
+        {"endTime", cut.EndTime},
+        {"blendInDuration", cut.BlendInDuration},
+        {"blendOutDuration", cut.BlendOutDuration},
+        {"blendInEasing", std::string(Math::ToTweenEasingName(cut.BlendInEasing))},
+        {"blendOutEasing", std::string(Math::ToTweenEasingName(cut.BlendOutEasing))},
+        {"priority", cut.Priority},
+        {"lockToCut", cut.LockToCut},
+        {"muted", cut.Muted}
+    };
+}
+
+SubSequenceClip LoadSubSequence(TimelineLoad& load, const json& doc, std::string_view context)
+{
+    SubSequenceClip clip;
+    if (!RequireObject(load, doc, context, "a sub-sequence clip"))
+        return clip;
+    load.Fields.SetContext(std::string(context));
+    RefuseUnknownFields(load, doc, kSubSequenceFields, context, "a sub-sequence clip");
+    load.Fields.Read(doc, "name", clip.Name);
+    clip.SequenceGuid = ReadGuid(load, doc, "sequenceGuid", context);
+    std::string sourcePath;
+    load.Fields.Read(doc, "sourcePath", sourcePath);
+    clip.SourcePath = sourcePath;
+    load.Fields.Read(doc, "targetPathPrefix", clip.TargetPathPrefix);
+
+    ReadFloatField(load, doc, "startOffset", context, clip.StartOffset);
+    RefuseNegativeTime(load, context, "startOffset", clip.StartOffset);
+
+    ReadFloatField(load, doc, "timeScale", context, clip.TimeScale);
+    if (clip.TimeScale < 0.0f)
+        load.Refuse(std::format("{} is {}; write a non-negative playback rate",
+                                FieldName(context, "timeScale"), clip.TimeScale));
+
+    ReadFloatField(load, doc, "trimStart", context, clip.TrimStart);
+    RefuseNegativeTime(load, context, "trimStart", clip.TrimStart);
+
+    ReadFloatField(load, doc, "trimEnd", context, clip.TrimEnd);
+    RefuseNegativeTime(load, context, "trimEnd", clip.TrimEnd);
+    if (clip.TrimEnd > 0.0f && clip.TrimEnd < clip.TrimStart)
+        load.Refuse(std::format("{} is {}, earlier than {} ({}); write 0 (full child) or trimEnd >= trimStart",
+                                FieldName(context, "trimEnd"), clip.TrimEnd,
+                                FieldName(context, "trimStart"), clip.TrimStart));
+
+    load.Fields.Read(doc, "loop", clip.Loop);
+    ReadFloatField(load, doc, "durationOverride", context, clip.DurationOverride);
+    RefuseNegativeTime(load, context, "durationOverride", clip.DurationOverride);
+    load.Fields.Read(doc, "muted", clip.Muted);
+
+    ReadFloatField(load, doc, "weight", context, clip.Weight);
+    if (clip.Weight < 0.0f)
+        load.Refuse(std::format("{} is {}; write a weight of 0 or more", FieldName(context, "weight"), clip.Weight));
+    return clip;
+}
+
+json SaveSubSequence(const SubSequenceClip& clip)
+{
+    return json{
+        {"name", clip.Name},
+        {"sequenceGuid", clip.SequenceGuid.ToString()},
+        {"sourcePath", clip.SourcePath.string()},
+        {"targetPathPrefix", clip.TargetPathPrefix},
+        {"startOffset", clip.StartOffset},
+        {"timeScale", clip.TimeScale},
+        {"trimStart", clip.TrimStart},
+        {"trimEnd", clip.TrimEnd},
+        {"loop", clip.Loop},
+        {"durationOverride", clip.DurationOverride},
+        {"muted", clip.Muted},
+        {"weight", clip.Weight}
+    };
+}
+
 // Reads the array field `key` of a track, one element at a time, through `loadElement`.
 template <typename Element, typename LoadElement>
 void LoadTrackList(TimelineLoad& load, const json& trackJson, std::string_view key, std::vector<Element>& out,
@@ -609,6 +776,10 @@ void SortTrackKeys(TimelineTrack& track)
     SortByTime(track.AnimationKeys);
     SortByTime(track.SpriteKeys);
     SortByTime(track.Markers);
+    std::stable_sort(track.CameraCuts.begin(), track.CameraCuts.end(),
+                     [](const CameraCutClip& a, const CameraCutClip& b) { return a.StartTime < b.StartTime; });
+    std::stable_sort(track.SubSequences.begin(), track.SubSequences.end(),
+                     [](const SubSequenceClip& a, const SubSequenceClip& b) { return a.StartOffset < b.StartOffset; });
     for (auto& clip : track.Clips)
         SortByTime(clip.Markers);
 }
@@ -666,6 +837,10 @@ TimelineTrack LoadTrack(TimelineLoad& load, const json& trackJson, size_t index)
                   [&load](const json& doc, std::string_view context) { return LoadAnimationKey(load, doc, context); });
     LoadTrackList(load, trackJson, "spriteKeys", track.SpriteKeys,
                   [&load](const json& doc, std::string_view context) { return LoadSpriteKey(load, doc, context); });
+    LoadTrackList(load, trackJson, "cameraCuts", track.CameraCuts,
+                  [&load](const json& doc, std::string_view context) { return LoadCameraCut(load, doc, context); });
+    LoadTrackList(load, trackJson, "subSequences", track.SubSequences,
+                  [&load](const json& doc, std::string_view context) { return LoadSubSequence(load, doc, context); });
     load.TakeFieldRefusal();
     SortTrackKeys(track);
     return track;
@@ -780,6 +955,22 @@ nlohmann::json SaveTimelineToJson(const Timeline& timeline)
             for (const auto& key : track.SpriteKeys)
                 spriteKeys.push_back(SaveSpriteKey(key));
             trackJson["spriteKeys"] = std::move(spriteKeys);
+        }
+
+        if (!track.CameraCuts.empty() || track.Type == TimelineTrackType::CameraCut)
+        {
+            json cameraCuts = json::array();
+            for (const auto& cut : track.CameraCuts)
+                cameraCuts.push_back(SaveCameraCut(cut));
+            trackJson["cameraCuts"] = std::move(cameraCuts);
+        }
+
+        if (!track.SubSequences.empty() || track.Type == TimelineTrackType::SubSequence)
+        {
+            json subSequences = json::array();
+            for (const auto& sub : track.SubSequences)
+                subSequences.push_back(SaveSubSequence(sub));
+            trackJson["subSequences"] = std::move(subSequences);
         }
 
         tracks.push_back(std::move(trackJson));

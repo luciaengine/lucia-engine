@@ -106,6 +106,37 @@ void ApplyFalloff(ma_sound& sound, const AudioFalloff& falloff)
     ma_sound_set_rolloff(&sound, f.rolloff);
 }
 
+// Mirrors the AudioFalloff formulas documented in AudioTypes.h for binaural distance gain
+// and voice-virtualization audibility scoring.
+float EvaluateFalloffGain(const AudioFalloff& falloff, float distance)
+{
+    const AudioFalloff f = SanitizeFalloff(falloff);
+    if (f.model == AudioAttenuationModel::None || f.maxDistance <= f.minDistance)
+        return 1.0f;
+    const float dc = std::clamp(std::isfinite(distance) ? distance : f.maxDistance, f.minDistance, f.maxDistance);
+    switch (f.model)
+    {
+    case AudioAttenuationModel::None:
+        return 1.0f;
+    case AudioAttenuationModel::Inverse:
+    {
+        const float denom = f.minDistance + f.rolloff * (dc - f.minDistance);
+        return (denom > 1.0e-6f) ? Math::Clamp01(f.minDistance / denom) : 1.0f;
+    }
+    case AudioAttenuationModel::Linear:
+    {
+        const float span = f.maxDistance - f.minDistance;
+        return Math::Clamp01(1.0f - f.rolloff * ((dc - f.minDistance) / span));
+    }
+    case AudioAttenuationModel::Exponential:
+    {
+        const float ratio = std::max(dc / f.minDistance, 1.0e-6f);
+        return Math::Clamp01(std::pow(ratio, -f.rolloff));
+    }
+    }
+    return 1.0f;
+}
+
 // A non-finite volume, pitch or pan makes every sample of the mix non-finite, not only the
 // voice's. False, with a warning naming the voice, for such a value.
 bool IsFiniteVoiceValue(float value, const char* what, std::uint32_t voiceIndex)
@@ -224,7 +255,8 @@ struct AudioSystem::Impl
     {
         Empty = 0,
         Pending,
-        Playing
+        Playing,
+        Virtual
     };
 
     enum class SourceType : std::uint8_t
@@ -232,6 +264,68 @@ struct AudioSystem::Impl
         None = 0,
         PcmBufferRef,
         Decoder
+    };
+
+    // Real-time-safe custom node running BinauralSpatializer per spatialized voice when opted in.
+    // Must keep ma_node_base as its first member for miniaudio's node graph C ABI.
+    struct BinauralVoiceNode
+    {
+        ma_node_base base{};
+        BinauralSpatializer spatializer{};
+        std::atomic<bool> enabled{false};
+        std::atomic<float> dirX{0.0f};
+        std::atomic<float> dirY{0.0f};
+        std::atomic<float> dirZ{1.0f};
+        std::atomic<bool> snapPending{true};
+    };
+
+    static void BinauralNodeProcess(ma_node* pNode,
+                                    const float** ppFramesIn,
+                                    ma_uint32* pFrameCountIn,
+                                    float** ppFramesOut,
+                                    ma_uint32* pFrameCountOut)
+    {
+        auto* node = reinterpret_cast<BinauralVoiceNode*>(pNode);
+        if (!node || !ppFramesIn || !ppFramesOut || !pFrameCountIn || !pFrameCountOut)
+            return;
+        const ma_uint32 frameCountIn = *pFrameCountIn;
+        const ma_uint32 frameCountOutCap = *pFrameCountOut;
+        if (frameCountIn == 0u || frameCountOutCap == 0u)
+            return;
+        const float* in = ppFramesIn[0];
+        float* out = ppFramesOut[0];
+        if (!in || !out)
+            return;
+
+        ma_uint32 channels = ma_node_get_input_channels(pNode, 0u);
+        if (channels == 0u)
+            channels = 1u;
+        const ma_uint32 framesToCopy = (frameCountIn < frameCountOutCap) ? frameCountIn : frameCountOutCap;
+        const std::size_t totalSamples = static_cast<std::size_t>(framesToCopy) * channels;
+        std::memcpy(out, in, totalSamples * sizeof(float));
+
+        if (node->enabled.load(std::memory_order_relaxed))
+        {
+            const Mathematics::Vector3 dir{
+                node->dirX.load(std::memory_order_relaxed),
+                node->dirY.load(std::memory_order_relaxed),
+                node->dirZ.load(std::memory_order_relaxed),
+            };
+            const bool snap = node->snapPending.exchange(false, std::memory_order_relaxed);
+            node->spatializer.SetDirection(dir, snap);
+            node->spatializer.ProcessInterleavedStereo(std::span<float>(out, totalSamples), channels);
+        }
+
+        *pFrameCountIn = framesToCopy;
+        *pFrameCountOut = framesToCopy;
+    }
+
+    static constexpr ma_node_vtable kBinauralNodeVtable = {
+        &Impl::BinauralNodeProcess,
+        nullptr,
+        1u, // inputBusCount
+        1u, // outputBusCount
+        0u  // flags
     };
 
     struct VoiceSlot
@@ -250,6 +344,12 @@ struct AudioSystem::Impl
         Mathematics::WorldPosition position;
         Mathematics::Vector3 velocity;
 
+        // Virtual voice cursor tracking (in clip data-source PCM frames).
+        double virtualCursorFrames = 0.0;
+        std::uint64_t clipFrameCount = 0u;
+        std::uint32_t clipSampleRate = 48000u;
+        bool clipKnownLength = false;
+
         SourceType sourceType = SourceType::None;
 
         // Miniaudio objects
@@ -258,6 +358,9 @@ struct AudioSystem::Impl
 
         std::unique_ptr<ma_lpf_node> lpfNode;
         bool lpfNodeInit = false;
+
+        std::unique_ptr<BinauralVoiceNode> binauralNode;
+        bool binauralNodeInit = false;
 
         ma_audio_buffer_ref bufferRef{};
         bool bufferRefInit = false;
@@ -279,6 +382,11 @@ struct AudioSystem::Impl
             ma_lpf_node_uninit(v.lpfNode.get(), nullptr);
             v.lpfNodeInit = false;
         }
+        if (v.binauralNodeInit && v.binauralNode)
+        {
+            ma_node_uninit(reinterpret_cast<ma_node*>(v.binauralNode.get()), nullptr);
+            v.binauralNodeInit = false;
+        }
         if (v.decoderInit)
         {
             ma_decoder_uninit(&v.decoder);
@@ -289,6 +397,39 @@ struct AudioSystem::Impl
             ma_audio_buffer_ref_uninit(&v.bufferRef);
             v.bufferRefInit = false;
         }
+    }
+
+    static void ReconnectVoiceGraph(MiniaudioBackend& backend, VoiceSlot& v)
+    {
+        if (!v.soundInit)
+            return;
+        ma_engine* eng = backend.GetEngine();
+        if (!eng)
+            return;
+
+        ma_sound_group* group = backend.GetBusGroup(v.opts.bus);
+        ma_node* target = group ? reinterpret_cast<ma_node*>(group)
+                                : reinterpret_cast<ma_node*>(ma_engine_get_endpoint(eng));
+        if (!target)
+            return;
+
+        ma_node* tail = reinterpret_cast<ma_node*>(&v.sound);
+        (void)ma_node_detach_output_bus(tail, 0u);
+        if (v.lpfNodeInit && v.lpfNode)
+        {
+            ma_node* filterNode = reinterpret_cast<ma_node*>(v.lpfNode.get());
+            (void)ma_node_detach_output_bus(filterNode, 0u);
+            if (ma_node_attach_output_bus(tail, 0u, filterNode, 0u) == MA_SUCCESS)
+                tail = filterNode;
+        }
+        if (v.binauralNodeInit && v.binauralNode && v.binauralNode->enabled.load(std::memory_order_relaxed))
+        {
+            ma_node* binNode = reinterpret_cast<ma_node*>(v.binauralNode.get());
+            (void)ma_node_detach_output_bus(binNode, 0u);
+            if (ma_node_attach_output_bus(tail, 0u, binNode, 0u) == MA_SUCCESS)
+                tail = binNode;
+        }
+        (void)ma_node_attach_output_bus(tail, 0u, target, 0u);
     }
 
     static void ApplyVoiceLowPass(MiniaudioBackend& backend, VoiceSlot& v)
@@ -320,26 +461,292 @@ struct AudioSystem::Impl
             if (!graph || ma_lpf_node_init(graph, &cfg, nullptr, v.lpfNode.get()) != MA_SUCCESS)
                 return;
 
-            ma_sound_group* group = backend.GetBusGroup(v.opts.bus);
-            ma_node* target = group ? reinterpret_cast<ma_node*>(group)
-                                    : reinterpret_cast<ma_node*>(ma_engine_get_endpoint(eng));
-            ma_node* soundNode = reinterpret_cast<ma_node*>(&v.sound);
-            ma_node* filterNode = reinterpret_cast<ma_node*>(v.lpfNode.get());
-            (void)ma_node_detach_output_bus(soundNode, 0u);
-            if (ma_node_attach_output_bus(soundNode, 0u, filterNode, 0u) != MA_SUCCESS ||
-                ma_node_attach_output_bus(filterNode, 0u, target, 0u) != MA_SUCCESS)
-            {
-                if (target)
-                    (void)ma_node_attach_output_bus(soundNode, 0u, target, 0u);
-                ma_lpf_node_uninit(v.lpfNode.get(), nullptr);
-                return;
-            }
             v.lpfNodeInit = true;
+            ReconnectVoiceGraph(backend, v);
         }
         else if (v.lpfNode)
         {
             (void)ma_lpf_node_reinit(&cfg.lpf, v.lpfNode.get());
         }
+    }
+
+    void ApplyVoiceSpatialization(MiniaudioBackend& backend,
+                                  VoiceSlot& v,
+                                  SpatializationMode mode,
+                                  bool snapBinaural)
+    {
+        if (!v.soundInit)
+            return;
+        const bool spatialized = IsSpatialized(v);
+        const bool useBinaural = spatialized && (mode == SpatializationMode::Binaural);
+
+        if (useBinaural)
+        {
+            ma_engine* eng = backend.GetEngine();
+            if (!eng)
+                return;
+            ma_uint32 channels = ma_engine_get_channels(eng);
+            if (channels == 0u)
+                channels = 2u;
+            ma_uint32 sampleRate = ma_engine_get_sample_rate(eng);
+            if (sampleRate == 0u)
+                sampleRate = 48000u;
+
+            const bool wasEnabled = v.binauralNodeInit && v.binauralNode &&
+                                    v.binauralNode->enabled.load(std::memory_order_relaxed);
+            if (!v.binauralNodeInit)
+            {
+                if (!v.binauralNode)
+                    v.binauralNode = std::make_unique<BinauralVoiceNode>();
+                BinauralConfig binCfg{};
+                binCfg.SampleRate = sampleRate;
+                v.binauralNode->spatializer.Configure(binCfg);
+                v.binauralNode->spatializer.Reset();
+
+                ma_node_config nodeCfg = ma_node_config_init();
+                nodeCfg.vtable = &kBinauralNodeVtable;
+                nodeCfg.pInputChannels = &channels;
+                nodeCfg.pOutputChannels = &channels;
+                ma_node_graph* graph = ma_engine_get_node_graph(eng);
+                if (!graph ||
+                    ma_node_init(graph, &nodeCfg, nullptr, reinterpret_cast<ma_node*>(v.binauralNode.get())) != MA_SUCCESS)
+                    return;
+                v.binauralNodeInit = true;
+            }
+
+            const ListenerState listener = listeners.empty() ? ListenerState{} : listeners[kAudioOriginListener];
+            const Mathematics::Vector3 worldOffset = v.position - audioOrigin;
+            const Mathematics::Vector3 localOffset =
+                BinauralSpatializer::WorldOffsetToListenerLocal(worldOffset, listener.Forward, listener.Up);
+            const float distance = worldOffset.Length();
+            const float distGain = EvaluateFalloffGain(v.opts.falloff, distance);
+
+            v.binauralNode->dirX.store(localOffset.x, std::memory_order_relaxed);
+            v.binauralNode->dirY.store(localOffset.y, std::memory_order_relaxed);
+            v.binauralNode->dirZ.store(localOffset.z, std::memory_order_relaxed);
+            if (snapBinaural || !wasEnabled)
+                v.binauralNode->snapPending.store(true, std::memory_order_relaxed);
+            v.binauralNode->enabled.store(true, std::memory_order_relaxed);
+
+            // Distance gain is handled manually when binaural replaces miniaudio's panner.
+            ma_sound_set_spatialization_enabled(&v.sound, MA_FALSE);
+            ma_sound_set_pan(&v.sound, 0.0f);
+            ma_sound_set_volume(&v.sound, v.opts.volume * distGain);
+
+            if (!wasEnabled)
+                ReconnectVoiceGraph(backend, v);
+            return;
+        }
+
+        const bool wasEnabled = v.binauralNodeInit && v.binauralNode &&
+                                v.binauralNode->enabled.exchange(false, std::memory_order_relaxed);
+        if (wasEnabled)
+            ReconnectVoiceGraph(backend, v);
+
+        if (spatialized)
+        {
+            ma_sound_set_spatialization_enabled(&v.sound, MA_TRUE);
+            ma_sound_set_volume(&v.sound, v.opts.volume);
+            HandVoicePosition(v);
+            ma_sound_set_velocity(&v.sound, v.velocity.x, v.velocity.y, v.velocity.z);
+            ApplyFalloff(v.sound, v.opts.falloff);
+        }
+    }
+
+    float ComputeVoiceAudibility(const VoiceSlot& v) const
+    {
+        if (!IsSpatialized(v))
+            return std::max(0.0f, v.opts.volume);
+        const float dist = (v.position - audioOrigin).Length();
+        return std::max(0.0f, v.opts.volume * EvaluateFalloffGain(v.opts.falloff, dist));
+    }
+
+    static void CaptureVirtualCursor(VoiceSlot& v)
+    {
+        if (!v.soundInit)
+            return;
+        ma_uint64 cursor = 0u;
+        if (ma_sound_get_cursor_in_pcm_frames(&v.sound, &cursor) == MA_SUCCESS)
+            v.virtualCursorFrames = static_cast<double>(cursor);
+
+        ma_uint64 length = 0u;
+        if (ma_sound_get_length_in_pcm_frames(&v.sound, &length) == MA_SUCCESS && length > 0u)
+        {
+            v.clipFrameCount = length;
+            v.clipKnownLength = true;
+        }
+    }
+
+    void DemoteVoiceToVirtual(VoiceSlot& v)
+    {
+        if (!v.soundInit)
+        {
+            v.state = VoiceState::Virtual;
+            return;
+        }
+        CaptureVirtualCursor(v);
+        UninitVoiceResources(v);
+        v.sourceType = SourceType::None;
+        v.state = VoiceState::Virtual;
+    }
+
+    bool IsClipReady(AudioClipHandle clip) const
+    {
+        if (!clip.IsValid() || clip.Index() >= clips.size())
+            return false;
+        const ClipSlot& c = clips[clip.Index()];
+        return c.alive && c.version == clip.Version() &&
+               (c.state == ClipState::ReadyPcm || c.state == ClipState::ReadyEncoded);
+    }
+
+    bool StartOrPromoteVoice(MiniaudioBackend& backend,
+                             VoiceSlot& v,
+                             std::uint32_t slot,
+                             SpatializationMode spatializationMode,
+                             std::uint64_t seekFrame,
+                             bool& outShouldStop)
+    {
+        outShouldStop = false;
+        if (!v.clip.IsValid() || v.clip.Index() >= clips.size())
+        {
+            outShouldStop = true;
+            return false;
+        }
+        auto& c = clips[v.clip.Index()];
+        if (!c.alive || c.version != v.clip.Version())
+        {
+            outShouldStop = true;
+            return false;
+        }
+        if (c.state == ClipState::Failed)
+        {
+            Logger::Log::Warning("Audio: Cannot play clip - state is Failed, error='{}'",
+                                 c.error.empty() ? "unknown" : c.error);
+            outShouldStop = true;
+            return false;
+        }
+        if (c.state != ClipState::ReadyPcm && c.state != ClipState::ReadyEncoded)
+            return false;
+
+        if (c.state == ClipState::ReadyPcm)
+        {
+            const ma_result br =
+                ma_audio_buffer_ref_init(c.pcmFormat, c.channels, c.pcmF32.data(), c.frameCount, &v.bufferRef);
+            if (br != MA_SUCCESS)
+            {
+                Logger::Log::Warning("Audio: ma_audio_buffer_ref_init failed (ma_result={})", (int)br);
+                outShouldStop = true;
+                return false;
+            }
+            v.bufferRef.sampleRate = c.sampleRate;
+            v.bufferRefInit = true;
+            v.sourceType = SourceType::PcmBufferRef;
+            v.clipFrameCount = c.frameCount;
+            v.clipSampleRate = c.sampleRate > 0u ? c.sampleRate : 48000u;
+            v.clipKnownLength = c.frameCount > 0u;
+        }
+        else
+        {
+            ma_decoder_config cfg = MakeDecoderConfig();
+            const ma_result dr =
+                ma_decoder_init_memory(c.encodedBytes.data(), c.encodedBytes.size(), &cfg, &v.decoder);
+            if (dr != MA_SUCCESS)
+            {
+                Logger::Log::Warning("Audio: ma_decoder_init_memory failed (ma_result={})", (int)dr);
+                outShouldStop = true;
+                return false;
+            }
+            v.decoderInit = true;
+            v.sourceType = SourceType::Decoder;
+            v.clipSampleRate = v.decoder.outputSampleRate > 0u ? v.decoder.outputSampleRate : 48000u;
+            ma_uint64 len = 0u;
+            if (ma_decoder_get_length_in_pcm_frames(&v.decoder, &len) == MA_SUCCESS && len > 0u)
+            {
+                v.clipFrameCount = len;
+                v.clipKnownLength = true;
+            }
+        }
+
+        ma_sound_group* group = backend.GetBusGroup(v.opts.bus);
+        ma_uint32 flags = 0;
+        if (!v.opts.spatialized && !v.is3D)
+            flags |= MA_SOUND_FLAG_NO_SPATIALIZATION;
+        if (v.opts.loop)
+            flags |= MA_SOUND_FLAG_LOOPING;
+
+        ma_engine* eng = backend.GetEngine();
+        ma_data_source* ds = (v.sourceType == SourceType::PcmBufferRef)
+                                 ? reinterpret_cast<ma_data_source*>(&v.bufferRef)
+                                 : reinterpret_cast<ma_data_source*>(&v.decoder);
+
+        const ma_result sr = ma_sound_init_from_data_source(eng, ds, flags, group, &v.sound);
+        if (sr != MA_SUCCESS)
+        {
+            Logger::Log::Warning("Audio: ma_sound_init_from_data_source failed (ma_result={} '{}')",
+                                 (int)sr, ma_result_description(sr));
+            outShouldStop = true;
+            return false;
+        }
+        v.soundInit = true;
+        MiniaudioBackend::ApplySoundHandedness(v.sound);
+
+        ma_sound_set_volume(&v.sound, v.opts.volume);
+        ma_sound_set_pitch(&v.sound, v.opts.pitch);
+        if (!IsSpatialized(v))
+            ma_sound_set_pan(&v.sound, v.opts.pan);
+        ApplyVoiceLowPass(backend, v);
+        ApplyVoiceSpatialization(backend, v, spatializationMode, /*snapBinaural*/ true);
+
+        if (seekFrame > 0u)
+        {
+            ma_uint64 targetFrame = seekFrame;
+            if (v.clipKnownLength && v.clipFrameCount > 0u)
+            {
+                if (v.opts.loop)
+                    targetFrame %= v.clipFrameCount;
+                else if (targetFrame >= v.clipFrameCount)
+                    targetFrame = v.clipFrameCount;
+            }
+            (void)ma_sound_seek_to_pcm_frame(&v.sound, targetFrame);
+        }
+
+        // Verify device is started before attempting to play sound
+        ma_device* dev = ma_engine_get_device(eng);
+        if (dev != nullptr)
+        {
+            const ma_device_state deviceState = ma_device_get_state(dev);
+            if (deviceState != ma_device_state_started)
+            {
+                Logger::Log::Warning("Audio: Device not started (state={}) when attempting to play sound. Attempting to start...",
+                                     (int)deviceState);
+                const ma_result startResult = ma_device_start(dev);
+                if (startResult != MA_SUCCESS)
+                    Logger::Log::Error("Audio: Failed to start device for playback (ma_result={} '{}')",
+                                       (int)startResult, ma_result_description(startResult));
+                else
+                    Logger::Log::Info("Audio: Device started successfully for playback");
+            }
+        }
+
+        if (!v.paused)
+        {
+            const ma_result startResult = ma_sound_start(&v.sound);
+            if (startResult != MA_SUCCESS)
+                Logger::Log::Warning("Audio: ma_sound_start failed (ma_result={} '{}')",
+                                     (int)startResult, ma_result_description(startResult));
+            else
+            {
+                Logger::Log::Debug("Audio: Sound started successfully (clip={}, volume={:.2f}, loop={})",
+                                   v.clip.Index(), v.opts.volume, v.opts.loop);
+                backend.PeakBusMeter(v.opts.bus, v.opts.volume);
+            }
+        }
+
+        (void)slot;
+        v.state = VoiceState::Playing;
+        if (v.startSeq == 0u)
+            v.startSeq = nextVoiceStartSeq++;
+        return true;
     }
 
     // The live slot a handle names, or nullptr for an invalid or stale handle.
@@ -408,6 +815,11 @@ struct AudioSystem::Impl
     AudioEmitterHandle windVoice{};
     float windTarget = 0.0f;
     float windLevel = 0.0f;
+
+    MixerSnapshotManager snapshotManager;
+    ReverbZoneManager reverbZones;
+    ReverbZoneParameters baseReverb{};
+    bool hasBaseReverb = false;
 };
 
 AudioSystem::AudioSystem(AssetManager& assets)
@@ -430,6 +842,7 @@ bool AudioSystem::Initialize(const AudioSystemConfig& config)
 
     m_Config = config;
     m_Config.output = ResolveAudioOutput(config.output, std::getenv(kAudioOutputEnvVar));
+    m_SpatializationMode = config.spatializationMode;
 
     m_Backend = std::make_unique<MiniaudioBackend>();
     if (!m_Backend->Initialize(m_Config))
@@ -444,9 +857,10 @@ bool AudioSystem::Initialize(const AudioSystemConfig& config)
     m_Backend->SetOutputMuted(m_MasterMuted);
     if (m_Impl)
     {
+        const std::uint32_t totalVoiceCap = EffectiveTotalVoiceCap();
         m_Impl->clips.reserve(256);
-        m_Impl->voices.reserve(config.maxVoices);
-        m_Impl->freeVoices.reserve(config.maxVoices);
+        m_Impl->voices.reserve(totalVoiceCap);
+        m_Impl->freeVoices.reserve(totalVoiceCap);
         m_Impl->audioOrigin = Mathematics::WorldPosition{};
         m_Impl->listeners.assign(ma_engine_get_listener_count(m_Backend->GetEngine()), ListenerState{});
     }
@@ -521,6 +935,10 @@ void AudioSystem::Shutdown()
         m_Impl->voices.clear();
         m_Impl->freeVoices.clear();
         m_Impl->listeners.clear();
+        m_Impl->snapshotManager.Clear();
+        m_Impl->reverbZones.Clear();
+        m_Impl->baseReverb = ReverbZoneParameters{};
+        m_Impl->hasBaseReverb = false;
     }
 
     m_Initialized = false;
@@ -543,6 +961,31 @@ void AudioSystem::Update(float dt)
 
     if (!m_Impl)
         return;
+
+    // Advance timed mixer snapshot crossfades (applied across bus gains, DSP racks, and reverb).
+    bool snapshotUpdatedReverb = false;
+    {
+        MixerSnapshot blended{};
+        if (m_Impl->snapshotManager.Advance(dt, blended))
+        {
+            ApplyMixerSnapshot(blended);
+            snapshotUpdatedReverb = true;
+        }
+    }
+
+    // Evaluate spatial reverb zones around listener 0 when registered.
+    if (!snapshotUpdatedReverb && !m_Impl->reverbZones.Empty())
+    {
+        const Mathematics::WorldPosition lp = GetListenerPosition(0u);
+        const Mathematics::Vector3 listenerVec{
+            static_cast<float>(lp.X),
+            static_cast<float>(lp.Y),
+            static_cast<float>(lp.Z),
+        };
+        const ReverbZoneParameters fallback = m_Impl->hasBaseReverb ? m_Impl->baseReverb : ReverbZoneParameters{};
+        const ReverbZoneParameters eval = m_Impl->reverbZones.Evaluate(listenerVec, fallback);
+        m_Backend->SetReverbParameters(eval.ComputeEffectiveRoomSize(), eval.Damping, eval.WetMix);
+    }
 
     // One ambient voice per mixer, independent of the number of views or overlapping zones.
     // Play2D pumps Update(0) to start pending voices. Only a timed tick consumes wind.
@@ -755,156 +1198,70 @@ void AudioSystem::Update(float dt)
         }
     }
 
-    // 2) Start any pending voices whose clips are ready.
-    for (std::uint32_t slot = 0; slot < m_Impl->voices.size(); ++slot)
+    // 2) Advance virtual voice cursors and reap finished virtual one-shots.
+    if (dt > 0.0f)
     {
-        auto& v = m_Impl->voices[slot];
-        if (!v.alive || v.state != Impl::VoiceState::Pending || v.paused)
-            continue;
-
-        const AudioEmitterHandle vh(slot, v.version);
-
-        if (!v.clip.IsValid())
+        for (std::uint32_t slot = 0; slot < m_Impl->voices.size(); ++slot)
         {
-            Stop(vh);
-            continue;
-        }
-
-        const std::uint32_t clipIdx = v.clip.Index();
-        if (clipIdx >= m_Impl->clips.size())
-        {
-            Stop(vh);
-            continue;
-        }
-
-        auto& c = m_Impl->clips[clipIdx];
-        if (!c.alive || c.version != v.clip.Version())
-        {
-            Stop(vh);
-            continue;
-        }
-
-        if (c.state == Impl::ClipState::Failed)
-        {
-            Logger::Log::Warning("Audio: Cannot play clip - state is Failed, error='{}'", c.error.empty() ? "unknown" : c.error);
-            Stop(vh);
-            continue;
-        }
-
-        if (c.state != Impl::ClipState::ReadyPcm && c.state != Impl::ClipState::ReadyEncoded)
-        {
-            // Clip is still loading or in an invalid state
-            if (c.state == Impl::ClipState::Loading)
-            {
-                Logger::Log::Debug("Audio: Clip still loading, waiting for asset load to complete (GUID={})", c.guid.ToString());
-            }
-            else
-            {
-                Logger::Log::Debug("Audio: Clip not ready for playback (state={})", (int)c.state);
-            }
-            continue;
-        }
-
-        if (c.state == Impl::ClipState::ReadyPcm)
-        {
-            // Initialize per-voice data source (buffer ref with its own cursor).
-            const ma_result br =
-                ma_audio_buffer_ref_init(c.pcmFormat, c.channels, c.pcmF32.data(), c.frameCount, &v.bufferRef);
-            if (br != MA_SUCCESS)
-            {
-                Logger::Log::Warning("Audio: ma_audio_buffer_ref_init failed (ma_result={})", (int)br);
-                Stop(vh);
+            auto& v = m_Impl->voices[slot];
+            if (!v.alive || v.state != Impl::VoiceState::Virtual || v.paused)
                 continue;
-            }
-            v.bufferRef.sampleRate = c.sampleRate;
-            v.bufferRefInit = true;
-            v.sourceType = Impl::SourceType::PcmBufferRef;
-        }
-        else
-        {
-            // Initialize per-voice decoder from in-memory encoded data.
-            ma_decoder_config cfg = MakeDecoderConfig();
-            const ma_result dr = ma_decoder_init_memory(c.encodedBytes.data(), c.encodedBytes.size(), &cfg, &v.decoder);
-            if (dr != MA_SUCCESS)
+            const double sr = static_cast<double>(std::max(1u, v.clipSampleRate));
+            const double pitch = static_cast<double>(std::max(0.0f, v.opts.pitch));
+            v.virtualCursorFrames += static_cast<double>(dt) * pitch * sr;
+            if (v.clipKnownLength && v.clipFrameCount > 0u)
             {
-                Logger::Log::Warning("Audio: ma_decoder_init_memory failed (ma_result={})", (int)dr);
-                Stop(vh);
-                continue;
-            }
-            v.decoderInit = true;
-            v.sourceType = Impl::SourceType::Decoder;
-        }
-
-        ma_sound_group* group = m_Backend->GetBusGroup(v.opts.bus);
-        ma_uint32 flags = 0;
-        if (!v.opts.spatialized && !v.is3D)
-            flags |= MA_SOUND_FLAG_NO_SPATIALIZATION;
-        if (v.opts.loop)
-            flags |= MA_SOUND_FLAG_LOOPING;
-
-        ma_engine* eng = m_Backend->GetEngine();
-        ma_data_source* ds = (v.sourceType == Impl::SourceType::PcmBufferRef)
-                                 ? reinterpret_cast<ma_data_source*>(&v.bufferRef)
-                                 : reinterpret_cast<ma_data_source*>(&v.decoder);
-
-        const ma_result sr = ma_sound_init_from_data_source(eng, ds, flags, group, &v.sound);
-        if (sr != MA_SUCCESS)
-        {
-            Logger::Log::Warning("Audio: ma_sound_init_from_data_source failed (ma_result={} '{}')", (int)sr, ma_result_description(sr));
-            Stop(vh);
-            continue;
-        }
-        v.soundInit = true;
-        MiniaudioBackend::ApplySoundHandedness(v.sound);
-
-        ma_sound_set_volume(&v.sound, v.opts.volume);
-        ma_sound_set_pitch(&v.sound, v.opts.pitch);
-        if (!Impl::IsSpatialized(v))
-            ma_sound_set_pan(&v.sound, v.opts.pan);
-        Impl::ApplyVoiceLowPass(*m_Backend, v);
-
-        if (v.is3D || v.opts.spatialized)
-        {
-            m_Impl->HandVoicePosition(v);
-            ma_sound_set_velocity(&v.sound, v.velocity.x, v.velocity.y, v.velocity.z);
-            ApplyFalloff(v.sound, v.opts.falloff);
-        }
-
-        // Verify device is started before attempting to play sound
-        ma_device* dev = ma_engine_get_device(eng);
-        if (dev != nullptr)
-        {
-            ma_device_state deviceState = ma_device_get_state(dev);
-            if (deviceState != ma_device_state_started)
-            {
-                Logger::Log::Warning("Audio: Device not started (state={}) when attempting to play sound. Attempting to start...", (int)deviceState);
-                const ma_result startResult = ma_device_start(dev);
-                if (startResult != MA_SUCCESS)
+                const double len = static_cast<double>(v.clipFrameCount);
+                if (v.opts.loop)
                 {
-                    Logger::Log::Error("Audio: Failed to start device for playback (ma_result={} '{}')", (int)startResult, ma_result_description(startResult));
+                    v.virtualCursorFrames = std::fmod(v.virtualCursorFrames, len);
                 }
-                else
+                else if (v.virtualCursorFrames >= len)
                 {
-                    Logger::Log::Info("Audio: Device started successfully for playback");
+                    v.alive = false;
+                    v.state = Impl::VoiceState::Empty;
+                    v.startSeq = 0;
+                    v.sourceType = Impl::SourceType::None;
+                    v.clip = AudioClipHandle{};
+                    v.virtualCursorFrames = 0.0;
+                    v.version = NextSlotVersion(v.version);
+                    m_Impl->freeVoices.push_back(slot);
                 }
             }
         }
-
-        const ma_result startResult = ma_sound_start(&v.sound);
-        if (startResult != MA_SUCCESS)
-        {
-            Logger::Log::Warning("Audio: ma_sound_start failed (ma_result={} '{}')", (int)startResult, ma_result_description(startResult));
-        }
-        else
-        {
-            Logger::Log::Debug("Audio: Sound started successfully (clip={}, volume={:.2f}, loop={})", v.clip.Index(), v.opts.volume, v.opts.loop);
-            m_Backend->PeakBusMeter(v.opts.bus, v.opts.volume);
-        }
-        v.state = Impl::VoiceState::Playing;
-        v.startSeq = m_Impl->nextVoiceStartSeq++;
     }
 
-    // 3) Reap finished voices (non-looping).
+    // 3) Start pending voices or rebalance physical/virtual voice residency.
+    if (IsVirtualizationEnabled())
+    {
+        RebalanceVoices();
+    }
+    else
+    {
+        for (std::uint32_t slot = 0; slot < m_Impl->voices.size(); ++slot)
+        {
+            auto& v = m_Impl->voices[slot];
+            if (!v.alive || v.state != Impl::VoiceState::Pending || v.paused)
+                continue;
+
+            bool shouldStop = false;
+            (void)m_Impl->StartOrPromoteVoice(*m_Backend, v, slot, m_SpatializationMode, 0u, shouldStop);
+            if (shouldStop)
+                Stop(AudioEmitterHandle(slot, v.version));
+        }
+    }
+
+    // Keep binaural direction/distance gain fresh for active spatialized voices.
+    if (m_SpatializationMode == SpatializationMode::Binaural)
+    {
+        for (auto& v : m_Impl->voices)
+        {
+            if (v.alive && v.state == Impl::VoiceState::Playing && v.soundInit && Impl::IsSpatialized(v))
+                m_Impl->ApplyVoiceSpatialization(*m_Backend, v, m_SpatializationMode, /*snapBinaural*/ false);
+        }
+    }
+
+    // 4) Reap finished physical voices (non-looping).
     for (std::uint32_t slot = 0; slot < m_Impl->voices.size(); ++slot)
     {
         auto& v = m_Impl->voices[slot];
@@ -919,6 +1276,7 @@ void AudioSystem::Update(float dt)
             v.startSeq = 0;
             v.sourceType = Impl::SourceType::None;
             v.clip = AudioClipHandle{};
+            v.virtualCursorFrames = 0.0;
             v.version = NextSlotVersion(v.version);
             m_Impl->freeVoices.push_back(slot);
         }
@@ -1136,8 +1494,14 @@ AudioEmitterHandle AudioSystem::Play2D(AudioClipHandle clip, const PlayOptions& 
     v.world = 0;
     v.position = Mathematics::WorldPosition{};
     v.velocity = Mathematics::Vector3{};
+    v.virtualCursorFrames = 0.0;
+    v.clipFrameCount = 0u;
+    v.clipSampleRate = 48000u;
+    v.clipKnownLength = false;
     v.sourceType = Impl::SourceType::None;
     v.soundInit = false;
+    v.lpfNodeInit = false;
+    v.binauralNodeInit = false;
     v.bufferRefInit = false;
     v.decoderInit = false;
 
@@ -1151,7 +1515,8 @@ AudioEmitterHandle AudioSystem::Play2D(AudioClipHandle clip, const PlayOptions& 
 
 std::optional<std::uint32_t> AudioSystem::TakeVoiceSlot()
 {
-    if (m_Impl->freeVoices.empty() && m_Impl->voices.size() < m_Config.maxVoices)
+    const std::uint32_t totalCap = EffectiveTotalVoiceCap();
+    if (m_Impl->freeVoices.empty() && m_Impl->voices.size() < totalCap)
     {
         m_Impl->voices.emplace_back();
         return static_cast<std::uint32_t>(m_Impl->voices.size() - 1);
@@ -1159,7 +1524,29 @@ std::optional<std::uint32_t> AudioSystem::TakeVoiceSlot()
 
     if (m_Impl->freeVoices.empty())
     {
-        std::optional<std::uint32_t> victim = m_Impl->FindOldestVoice(/*allowLooping*/ false);
+        std::optional<std::uint32_t> victim;
+        if (IsVirtualizationEnabled())
+        {
+            // When even virtual slots are saturated, evict the lowest-priority/quietest virtualizable voice.
+            std::uint8_t worstPrio = 255u;
+            float worstAud = std::numeric_limits<float>::infinity();
+            for (std::uint32_t slot = 0; slot < m_Impl->voices.size(); ++slot)
+            {
+                const Impl::VoiceSlot& voice = m_Impl->voices[slot];
+                if (!voice.alive || !voice.opts.allowVirtualization)
+                    continue;
+                const float aud = m_Impl->ComputeVoiceAudibility(voice);
+                if (!victim || voice.opts.priority < worstPrio ||
+                    (voice.opts.priority == worstPrio && aud < worstAud))
+                {
+                    victim = slot;
+                    worstPrio = voice.opts.priority;
+                    worstAud = aud;
+                }
+            }
+        }
+        if (!victim)
+            victim = m_Impl->FindOldestVoice(/*allowLooping*/ false);
         if (!victim)
             victim = m_Impl->FindOldestVoice(/*allowLooping*/ true);
         if (!victim)
@@ -1234,8 +1621,14 @@ AudioEmitterHandle AudioSystem::Play3D(AudioClipHandle clip,
     v.world = world;
     v.position = position;
     v.velocity = velocity;
+    v.virtualCursorFrames = 0.0;
+    v.clipFrameCount = 0u;
+    v.clipSampleRate = 48000u;
+    v.clipKnownLength = false;
     v.sourceType = Impl::SourceType::None;
     v.soundInit = false;
+    v.lpfNodeInit = false;
+    v.binauralNodeInit = false;
     v.bufferRefInit = false;
     v.decoderInit = false;
 
@@ -1270,7 +1663,12 @@ void AudioSystem::MoveAudioOrigin(const Mathematics::WorldPosition& origin)
     for (Impl::VoiceSlot& voice : m_Impl->voices)
     {
         if (voice.alive && voice.soundInit && Impl::IsSpatialized(voice))
-            m_Impl->HandVoicePosition(voice);
+        {
+            if (m_SpatializationMode == SpatializationMode::Binaural)
+                m_Impl->ApplyVoiceSpatialization(*m_Backend, voice, m_SpatializationMode, /*snapBinaural*/ false);
+            else
+                m_Impl->HandVoicePosition(voice);
+        }
     }
 }
 
@@ -1299,8 +1697,15 @@ void AudioSystem::SetEmitter3D(AudioEmitterHandle emitter,
 
     if (v.soundInit)
     {
-        m_Impl->HandVoicePosition(v);
-        ma_sound_set_velocity(&v.sound, v.velocity.x, v.velocity.y, v.velocity.z);
+        if (m_SpatializationMode == SpatializationMode::Binaural && m_Backend)
+        {
+            m_Impl->ApplyVoiceSpatialization(*m_Backend, v, m_SpatializationMode, /*snapBinaural*/ false);
+        }
+        else
+        {
+            m_Impl->HandVoicePosition(v);
+            ma_sound_set_velocity(&v.sound, v.velocity.x, v.velocity.y, v.velocity.z);
+        }
     }
 }
 
@@ -1326,6 +1731,9 @@ void AudioSystem::Stop(AudioEmitterHandle emitter)
     v.startSeq = 0;
     v.sourceType = Impl::SourceType::None;
     v.clip = AudioClipHandle{};
+    v.virtualCursorFrames = 0.0;
+    v.clipFrameCount = 0u;
+    v.clipKnownLength = false;
 
     v.version = NextSlotVersion(v.version);
     m_Impl->freeVoices.push_back(slotIndex);
@@ -1384,7 +1792,17 @@ void AudioSystem::SetVolume(AudioEmitterHandle emitter, float linearVolume)
         return;
     v->opts.volume = std::max(linearVolume, 0.0f);
     if (v->soundInit)
-        ma_sound_set_volume(&v->sound, v->opts.volume);
+    {
+        if (m_SpatializationMode == SpatializationMode::Binaural && Impl::IsSpatialized(*v))
+        {
+            const float dist = (v->position - m_Impl->audioOrigin).Length();
+            ma_sound_set_volume(&v->sound, v->opts.volume * EvaluateFalloffGain(v->opts.falloff, dist));
+        }
+        else
+        {
+            ma_sound_set_volume(&v->sound, v->opts.volume);
+        }
+    }
 }
 
 void AudioSystem::SetPitch(AudioEmitterHandle emitter, float pitch)
@@ -1412,6 +1830,8 @@ float AudioSystem::GetVolume(AudioEmitterHandle emitter) const
     const Impl::VoiceSlot* v = m_Impl ? m_Impl->FindVoice(emitter) : nullptr;
     if (!v)
         return 0.0f;
+    if (m_SpatializationMode == SpatializationMode::Binaural && Impl::IsSpatialized(*v))
+        return v->opts.volume;
     return v->soundInit ? ma_sound_get_volume(&v->sound) : v->opts.volume;
 }
 
@@ -1449,7 +1869,10 @@ void AudioSystem::Resume(AudioEmitterHandle emitter)
         return;
     v->paused = false;
     if (!v->soundInit)
-        return; // pending: starts in Update once its clip is ready
+    {
+        // A virtual one-shot already past its clip length is left for the reaper on the next Update.
+        return;
+    }
     // ma_sound_start rewinds a sound sitting at its end; a finished one-shot
     // is left for the reaper instead of replaying.
     if (!v->opts.loop && ma_sound_at_end(&v->sound))
@@ -1470,7 +1893,17 @@ void AudioSystem::SetFalloff(AudioEmitterHandle emitter, const AudioFalloff& fal
         return;
     v->opts.falloff = SanitizeFalloff(falloff);
     if (v->soundInit)
-        ApplyFalloff(v->sound, v->opts.falloff);
+    {
+        if (m_SpatializationMode == SpatializationMode::Binaural)
+        {
+            const float dist = (v->position - m_Impl->audioOrigin).Length();
+            ma_sound_set_volume(&v->sound, v->opts.volume * EvaluateFalloffGain(v->opts.falloff, dist));
+        }
+        else
+        {
+            ApplyFalloff(v->sound, v->opts.falloff);
+        }
+    }
 }
 
 AudioFalloff AudioSystem::GetFalloff(AudioEmitterHandle emitter) const
@@ -1478,7 +1911,7 @@ AudioFalloff AudioSystem::GetFalloff(AudioEmitterHandle emitter) const
     const Impl::VoiceSlot* v = m_Impl ? m_Impl->FindVoice(emitter) : nullptr;
     if (!v || !Impl::IsSpatialized(*v))
         return {};
-    if (!v->soundInit)
+    if (!v->soundInit || m_SpatializationMode == SpatializationMode::Binaural)
         return SanitizeFalloff(v->opts.falloff);
     AudioFalloff f{};
     f.model = FromMiniaudioModel(ma_sound_get_attenuation_model(&v->sound));
@@ -1647,6 +2080,405 @@ Mathematics::WorldPosition AudioSystem::GetListenerPosition(std::uint32_t listen
     if (!m_Impl || listenerIndex >= m_Impl->listeners.size())
         return Mathematics::WorldPosition{};
     return m_Impl->listeners[listenerIndex].Position;
+}
+
+std::size_t AudioSystem::GetPhysicalVoiceCount() const
+{
+    if (!m_Impl)
+        return 0u;
+    std::size_t count = 0u;
+    for (const auto& v : m_Impl->voices)
+    {
+        if (v.alive && v.state == Impl::VoiceState::Playing)
+            ++count;
+    }
+    return count;
+}
+
+std::size_t AudioSystem::GetVirtualVoiceCount() const
+{
+    if (!m_Impl)
+        return 0u;
+    std::size_t count = 0u;
+    for (const auto& v : m_Impl->voices)
+    {
+        if (v.alive && v.state == Impl::VoiceState::Virtual)
+            ++count;
+    }
+    return count;
+}
+
+void AudioSystem::SetPriority(AudioEmitterHandle emitter, std::uint8_t priority)
+{
+    Impl::VoiceSlot* v = m_Impl ? m_Impl->FindVoice(emitter) : nullptr;
+    if (!v)
+        return;
+    v->opts.priority = priority;
+}
+
+std::uint8_t AudioSystem::GetPriority(AudioEmitterHandle emitter) const
+{
+    const Impl::VoiceSlot* v = m_Impl ? m_Impl->FindVoice(emitter) : nullptr;
+    return v ? v->opts.priority : 0u;
+}
+
+bool AudioSystem::IsVirtual(AudioEmitterHandle emitter) const
+{
+    const Impl::VoiceSlot* v = m_Impl ? m_Impl->FindVoice(emitter) : nullptr;
+    return v && v->state == Impl::VoiceState::Virtual;
+}
+
+std::uint64_t AudioSystem::GetVoiceCursorFrames(AudioEmitterHandle emitter) const
+{
+    const Impl::VoiceSlot* v = m_Impl ? m_Impl->FindVoice(emitter) : nullptr;
+    if (!v)
+        return 0u;
+    if (v->soundInit)
+    {
+        ma_uint64 cursor = 0u;
+        if (ma_sound_get_cursor_in_pcm_frames(&v->sound, &cursor) == MA_SUCCESS)
+            return static_cast<std::uint64_t>(cursor);
+    }
+    return static_cast<std::uint64_t>(std::max(0.0, v->virtualCursorFrames));
+}
+
+void AudioSystem::SetMaxPhysicalVoices(std::uint32_t maxPhysicalVoices)
+{
+    if (m_Initialized && m_Impl)
+    {
+        const std::uint32_t maxAllowed = static_cast<std::uint32_t>(m_Impl->voices.capacity());
+        if (maxPhysicalVoices > maxAllowed)
+        {
+            Logger::Log::Warning(
+                "Audio: SetMaxPhysicalVoices({}) exceeded reserved voice capacity ({}); clamping.",
+                maxPhysicalVoices, maxAllowed);
+            maxPhysicalVoices = maxAllowed;
+        }
+    }
+    m_Config.maxPhysicalVoices = maxPhysicalVoices;
+    if (maxPhysicalVoices > 0u)
+        m_Config.enableVoiceVirtualization = true;
+    if (m_Initialized && m_Backend && m_Impl && IsVirtualizationEnabled())
+        RebalanceVoices();
+}
+
+std::uint32_t AudioSystem::GetMaxPhysicalVoices() const
+{
+    return EffectivePhysicalVoiceCap();
+}
+
+bool AudioSystem::IsVirtualizationEnabled() const
+{
+    return m_Config.enableVoiceVirtualization || m_Config.maxPhysicalVoices > 0u;
+}
+
+std::uint32_t AudioSystem::EffectivePhysicalVoiceCap() const
+{
+    if (!IsVirtualizationEnabled())
+        return m_Config.maxVoices;
+    if (m_Config.maxPhysicalVoices > 0u)
+        return m_Config.maxPhysicalVoices;
+    return m_Config.maxVoices;
+}
+
+std::uint32_t AudioSystem::EffectiveTotalVoiceCap() const
+{
+    if (!IsVirtualizationEnabled())
+        return m_Config.maxVoices;
+    const std::uint64_t combined =
+        static_cast<std::uint64_t>(EffectivePhysicalVoiceCap()) +
+        static_cast<std::uint64_t>(m_Config.maxVirtualVoices);
+    const std::uint32_t desired = static_cast<std::uint32_t>(
+        std::min<std::uint64_t>(std::max<std::uint64_t>(m_Config.maxVoices, combined),
+                                std::numeric_limits<std::uint32_t>::max()));
+    if (m_Initialized && m_Impl && m_Impl->voices.capacity() > 0u)
+        return std::min(desired, static_cast<std::uint32_t>(m_Impl->voices.capacity()));
+    return desired;
+}
+
+void AudioSystem::RebalanceVoices()
+{
+    if (!m_Backend || !m_Impl)
+        return;
+
+    struct Candidate
+    {
+        std::uint32_t slot = 0u;
+        bool pinned = false;
+        bool isPaused = false;
+        std::uint8_t priority = 0u;
+        float audibility = 0.0f;
+        std::uint64_t seq = 0u;
+    };
+
+    auto beats = [](const Candidate& a, const Candidate& b) -> bool {
+        if (a.pinned != b.pinned)
+            return a.pinned;
+        if (a.isPaused != b.isPaused)
+            return !a.isPaused;
+        if (a.priority != b.priority)
+            return a.priority > b.priority;
+        if (a.audibility != b.audibility)
+            return a.audibility > b.audibility;
+        return a.seq > b.seq;
+    };
+
+    const std::uint32_t physicalCap = EffectivePhysicalVoiceCap();
+    std::vector<Candidate> candidates;
+    candidates.reserve(m_Impl->voices.size());
+    std::uint32_t physicalCount = 0u;
+
+    for (std::uint32_t slot = 0u; slot < m_Impl->voices.size(); ++slot)
+    {
+        Impl::VoiceSlot& v = m_Impl->voices[slot];
+        if (!v.alive)
+            continue;
+        if (v.state == Impl::VoiceState::Pending && !m_Impl->IsClipReady(v.clip))
+        {
+            if (!v.clip.IsValid() || v.clip.Index() >= m_Impl->clips.size())
+            {
+                Stop(AudioEmitterHandle(slot, v.version));
+                continue;
+            }
+            const auto& c = m_Impl->clips[v.clip.Index()];
+            if (!c.alive || c.version != v.clip.Version() || c.state == Impl::ClipState::Failed)
+                Stop(AudioEmitterHandle(slot, v.version));
+            continue;
+        }
+        if (v.state == Impl::VoiceState::Playing)
+            ++physicalCount;
+
+        candidates.push_back(Candidate{
+            slot,
+            !v.opts.allowVirtualization,
+            v.paused,
+            v.opts.priority,
+            m_Impl->ComputeVoiceAudibility(v),
+            (v.startSeq > 0u) ? v.startSeq : (m_Impl->nextVoiceStartSeq + slot),
+        });
+    }
+
+    std::sort(candidates.begin(), candidates.end(), beats);
+
+    // Phase 1: demote excess physical virtualizable voices (weakest first).
+    if (physicalCount > physicalCap)
+    {
+        for (auto it = candidates.rbegin(); it != candidates.rend() && physicalCount > physicalCap; ++it)
+        {
+            Impl::VoiceSlot& v = m_Impl->voices[it->slot];
+            if (!v.alive || v.state != Impl::VoiceState::Playing || it->pinned)
+                continue;
+            m_Impl->DemoteVoiceToVirtual(v);
+            --physicalCount;
+        }
+    }
+
+    // Phase 2: promote or start highest-scoring waiting voices into free physical slots.
+    for (const Candidate& cand : candidates)
+    {
+        if (physicalCount >= physicalCap)
+            break;
+        Impl::VoiceSlot& v = m_Impl->voices[cand.slot];
+        if (!v.alive || v.state == Impl::VoiceState::Playing)
+            continue;
+        if (v.paused && !cand.pinned)
+            continue;
+        const std::uint64_t seekFrame =
+            (v.state == Impl::VoiceState::Virtual)
+                ? static_cast<std::uint64_t>(std::max(0.0, v.virtualCursorFrames))
+                : 0u;
+        bool shouldStop = false;
+        if (m_Impl->StartOrPromoteVoice(*m_Backend, v, cand.slot, m_SpatializationMode, seekFrame, shouldStop))
+            ++physicalCount;
+        else if (shouldStop)
+            Stop(AudioEmitterHandle(cand.slot, v.version));
+    }
+
+    // Phase 3: swap waiting higher-priority/more-audible voices over weaker physical voices.
+    for (std::size_t iter = 0u; iter < candidates.size(); ++iter)
+    {
+        const Candidate* bestVirt = nullptr;
+        const Candidate* worstPhys = nullptr;
+
+        for (const Candidate& cand : candidates)
+        {
+            const Impl::VoiceSlot& v = m_Impl->voices[cand.slot];
+            if (!v.alive)
+                continue;
+            if ((v.state == Impl::VoiceState::Virtual || v.state == Impl::VoiceState::Pending) &&
+                (!v.paused || cand.pinned))
+            {
+                if (!bestVirt)
+                    bestVirt = &cand;
+            }
+            else if (v.state == Impl::VoiceState::Playing && !cand.pinned)
+            {
+                worstPhys = &cand;
+            }
+        }
+
+        if (!bestVirt || !worstPhys)
+            break;
+
+        const bool strictlyHigherPriority = bestVirt->priority > worstPhys->priority;
+        const bool equalPriorityAudibilityWin =
+            bestVirt->priority == worstPhys->priority &&
+            bestVirt->audibility > worstPhys->audibility * 1.05f + 0.01f;
+        const bool pinOverride = bestVirt->pinned && !worstPhys->pinned;
+        const bool activeOverPaused = !bestVirt->isPaused && worstPhys->isPaused;
+
+        if (!pinOverride && !activeOverPaused && !strictlyHigherPriority && !equalPriorityAudibilityWin)
+            break;
+
+        Impl::VoiceSlot& demoteSlot = m_Impl->voices[worstPhys->slot];
+        Impl::VoiceSlot& promoteSlot = m_Impl->voices[bestVirt->slot];
+        m_Impl->DemoteVoiceToVirtual(demoteSlot);
+
+        const std::uint64_t seekFrame =
+            (promoteSlot.state == Impl::VoiceState::Virtual)
+                ? static_cast<std::uint64_t>(std::max(0.0, promoteSlot.virtualCursorFrames))
+                : 0u;
+        bool shouldStop = false;
+        if (!m_Impl->StartOrPromoteVoice(*m_Backend, promoteSlot, bestVirt->slot,
+                                         m_SpatializationMode, seekFrame, shouldStop))
+        {
+            if (shouldStop)
+                Stop(AudioEmitterHandle(bestVirt->slot, promoteSlot.version));
+            break;
+        }
+    }
+
+    // Phase 4: park any remaining ready Pending voices in Virtual state so IsAlive/IsVirtual hold.
+    for (const Candidate& cand : candidates)
+    {
+        Impl::VoiceSlot& v = m_Impl->voices[cand.slot];
+        if (!v.alive || v.state != Impl::VoiceState::Pending)
+            continue;
+        if (!m_Impl->IsClipReady(v.clip))
+            continue;
+
+        const auto& c = m_Impl->clips[v.clip.Index()];
+        v.state = Impl::VoiceState::Virtual;
+        v.virtualCursorFrames = 0.0;
+        v.clipSampleRate = c.sampleRate > 0u ? c.sampleRate : 48000u;
+        v.clipFrameCount = c.frameCount;
+        v.clipKnownLength = (c.state == Impl::ClipState::ReadyPcm && c.frameCount > 0u);
+        if (v.startSeq == 0u)
+            v.startSeq = m_Impl->nextVoiceStartSeq++;
+    }
+}
+
+void AudioSystem::SetSpatializationMode(SpatializationMode mode)
+{
+    if (m_SpatializationMode == mode)
+        return;
+    m_SpatializationMode = mode;
+    if (!m_Initialized || !m_Backend || !m_Impl)
+        return;
+    for (auto& v : m_Impl->voices)
+    {
+        if (v.alive && v.state == Impl::VoiceState::Playing && v.soundInit && Impl::IsSpatialized(v))
+            m_Impl->ApplyVoiceSpatialization(*m_Backend, v, m_SpatializationMode, /*snapBinaural*/ true);
+    }
+}
+
+void AudioSystem::SetBusDspSettings(AudioBusId bus, const BusDspSettings& settings)
+{
+    if (!m_Backend || !m_Initialized)
+        return;
+    m_Backend->SetBusDspSettings(bus, settings);
+}
+
+BusDspSettings AudioSystem::GetBusDspSettings(AudioBusId bus) const
+{
+    if (!m_Backend || !m_Initialized)
+        return BusDspSettings{};
+    return m_Backend->GetBusDspSettings(bus);
+}
+
+float AudioSystem::GetBusGainReductionDb(AudioBusId bus) const
+{
+    if (!m_Backend || !m_Initialized)
+        return 0.0f;
+    return m_Backend->GetBusGainReductionDb(bus);
+}
+
+MixerSnapshot AudioSystem::CaptureMixerSnapshot(std::string_view name) const
+{
+    MixerSnapshot snap{};
+    snap.Name = String(name);
+    for (AudioBusId bus = 0u; bus < kMixerBusCount; ++bus)
+    {
+        snap.Buses[bus] = GetBusDspSettings(bus);
+        snap.Buses[bus].Volume = GetBusVolume(bus);
+    }
+    GetReverbParameters(snap.ReverbRoomSize, snap.ReverbDamping, snap.ReverbWetMix);
+    return snap;
+}
+
+void AudioSystem::SaveMixerSnapshot(const MixerSnapshot& snapshot)
+{
+    if (m_Impl)
+        m_Impl->snapshotManager.SaveSnapshot(snapshot);
+}
+
+bool AudioSystem::TransitionToMixerSnapshot(std::string_view name, float durationSeconds)
+{
+    if (!m_Impl)
+        return false;
+    const MixerSnapshot current = CaptureMixerSnapshot("current");
+    if (!m_Impl->snapshotManager.TransitionTo(name, durationSeconds, current))
+        return false;
+    if (!(durationSeconds > 0.0f))
+    {
+        MixerSnapshot snapped{};
+        if (m_Impl->snapshotManager.Advance(0.0f, snapped))
+            ApplyMixerSnapshot(snapped);
+    }
+    return true;
+}
+
+void AudioSystem::ApplyMixerSnapshot(const MixerSnapshot& snapshot)
+{
+    if (!m_Backend || !m_Initialized)
+        return;
+    for (AudioBusId bus = 0u; bus < kMixerBusCount; ++bus)
+    {
+        SetBusVolume(bus, snapshot.Buses[bus].Volume);
+        SetBusDspSettings(bus, snapshot.Buses[bus]);
+    }
+    SetReverbParameters(snapshot.ReverbRoomSize, snapshot.ReverbDamping, snapshot.ReverbWetMix);
+}
+
+MixerSnapshotManager& AudioSystem::GetSnapshotManager()
+{
+    return m_Impl->snapshotManager;
+}
+
+const MixerSnapshotManager& AudioSystem::GetSnapshotManager() const
+{
+    return m_Impl->snapshotManager;
+}
+
+ReverbZoneManager& AudioSystem::GetReverbZoneManager()
+{
+    return m_Impl->reverbZones;
+}
+
+const ReverbZoneManager& AudioSystem::GetReverbZoneManager() const
+{
+    return m_Impl->reverbZones;
+}
+
+void AudioSystem::UpdateReverbFromZones(const Mathematics::Vector3& listenerPosition,
+                                        const ReverbZoneParameters& baseParameters)
+{
+    if (!m_Impl)
+        return;
+    m_Impl->baseReverb = baseParameters;
+    m_Impl->hasBaseReverb = true;
+    const ReverbZoneParameters blended = m_Impl->reverbZones.Evaluate(listenerPosition, baseParameters);
+    SetReverbParameters(blended.ComputeEffectiveRoomSize(), blended.Damping, blended.WetMix);
 }
 
 } // namespace GameEngine::Audio

@@ -12,6 +12,7 @@ namespace
 constexpr uint32 kMinimumMipTileSize = 4;
 constexpr uint64 kColorBytesPerPixel = 4;        // RGBA8
 constexpr uint64 kNormalDepthBytesPerPixel = 8;  // RGBA16F
+constexpr uint64 kSurfaceBytesPerPixel = 4;      // RGBA8 (roughness, metallic, AO, transmission)
 
 uint64 AtlasBytesForLevels(const ImpostorAtlasKey& key, uint32 mipCount)
 {
@@ -25,7 +26,7 @@ uint64 AtlasBytesForLevels(const ImpostorAtlasKey& key, uint32 mipCount)
     const uint64 pole = key.Layout == Mathematics::OctahedralLayout::Hemisphere &&
         key.FramesPerSide == 8u && key.FrameSize == 128u ? 1u : 0u;
     const uint64 stripBytes = (frames + pole) * kImpostorStripTexelsPerView * kColorBytesPerPixel;
-    return frames * pixels * (kColorBytesPerPixel + kNormalDepthBytesPerPixel) + stripBytes;
+    return frames * pixels * (kColorBytesPerPixel + kNormalDepthBytesPerPixel + kSurfaceBytesPerPixel) + stripBytes;
 }
 
 } // namespace

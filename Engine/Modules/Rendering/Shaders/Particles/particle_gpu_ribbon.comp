@@ -1,0 +1,115 @@
+#version 450
+
+// GPU particle ribbon expansion compute pass: expands alive trail segments into a single
+// camera-facing triangle-strip vertex buffer using degenerate stitch endpoints,
+// continuous age-derived UVs, and smooth age-based width/alpha taper.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+#include "particle_gpu_common.glsl"
+
+layout(std430, set = 0, binding = 0) readonly buffer ParticlesSSBO { GpuParticle particles[]; };
+layout(std430, set = 0, binding = 1) readonly buffer AliveListOutSSBO { uint aliveListOut[]; };
+layout(std430, set = 0, binding = 2) buffer CountersSSBO { GpuParticleCounters counters; };
+layout(std430, set = 0, binding = 3) writeonly buffer RibbonVerticesSSBO { GpuRibbonVertex ribbonVertices[]; };
+layout(std140, set = 0, binding = 4) uniform SimParamsUBO { GpuParticleSimParams params; };
+
+void main()
+{
+    uint gid = gl_GlobalInvocationID.x;
+    uint maxParticles = params.dispatchParams.x;
+    uint maxRibbonVerts = params.extraParams.x;
+    uint alive = min(counters.aliveCount, maxParticles);
+    if (gid >= alive || maxRibbonVerts < 6u)
+        return;
+
+    uint particleIdx = aliveListOut[gid];
+    if (particleIdx >= maxParticles)
+        return;
+
+    GpuParticle p = particles[particleIdx];
+    uint flags = floatBitsToUint(p.startEndSizeDragFlags.w);
+    uint ribbonId = floatBitsToUint(p.sizeRotSeedRibbon.w);
+    if ((flags & GE_GPU_PARTICLE_FLAG_ALIVE) == 0u ||
+        (flags & GE_GPU_PARTICLE_FLAG_HAS_RIBBON) == 0u ||
+        ribbonId == 0u)
+    {
+        return;
+    }
+
+    vec3 curPos = p.positionAge.xyz;
+    vec3 prevPos = p.prevPosAndRestitution.xyz;
+    vec3 segDelta = curPos - prevPos;
+    float segLenSq = dot(segDelta, segDelta);
+    if (segLenSq <= 1.0e-10)
+    {
+        // Fall back to a minimal velocity-aligned trail segment for newly spawned frames.
+        vec3 vel = p.velocityLife.xyz;
+        float dt = max(params.gravityDt.w, 1.0 / 60.0);
+        prevPos = curPos - vel * dt;
+        segDelta = curPos - prevPos;
+        if (dot(segDelta, segDelta) <= 1.0e-10)
+            return;
+    }
+
+    float dt = max(params.gravityDt.w, 0.0);
+    float lifetime = max(p.velocityLife.w, 1.0e-4);
+    float tCur = clamp(p.positionAge.w / lifetime, 0.0, 1.0);
+    float tPrev = clamp((p.positionAge.w - dt) / lifetime, 0.0, 1.0);
+
+    float widthScale = max(params.ribbonAndViewport.x, 0.0);
+    float uvScale = max(params.ribbonAndViewport.y, 1.0e-4);
+    float tailWidthFactor = clamp(params.ribbonAndViewport.z, 0.0, 1.0);
+    float fadeStart = clamp(params.ribbonAndViewport.w, 0.0, 0.999);
+
+    float halfWidthPrev = 0.5 * max(p.sizeRotSeedRibbon.x, 0.0) * widthScale * mix(1.0, tailWidthFactor, tPrev);
+    float halfWidthCur = 0.5 * max(p.sizeRotSeedRibbon.x, 0.0) * widthScale * mix(1.0, tailWidthFactor, tCur);
+
+    float alphaPrev = p.color.a * (1.0 - smoothstep(fadeStart, 1.0, tPrev));
+    float alphaCur = p.color.a * (1.0 - smoothstep(fadeStart, 1.0, tCur));
+    vec4 colorPrev = vec4(p.color.rgb, alphaPrev);
+    vec4 colorCur = vec4(p.color.rgb, alphaCur);
+
+    vec3 tangent = GpuParticleSafeNormalize(segDelta, vec3(0.0, 1.0, 0.0));
+    vec3 midPos = 0.5 * (prevPos + curPos);
+    vec3 toCam = GpuParticleSafeNormalize(params.cameraPosWS.xyz - midPos, vec3(0.0, 0.0, -1.0));
+    vec3 camRightFallback = GpuParticleSafeNormalize(params.cameraRightAndSdf.xyz, vec3(1.0, 0.0, 0.0));
+    vec3 side = GpuParticleSafeNormalize(cross(toCam, tangent), camRightFallback);
+
+    float ribbonBits = uintBitsToFloat(ribbonId);
+    float uPrev = tPrev * uvScale;
+    float uCur = tCur * uvScale;
+
+    GpuRibbonVertex left0;
+    left0.positionWidth = vec4(prevPos - side * halfWidthPrev, halfWidthPrev);
+    left0.color = colorPrev;
+    left0.uvRibbonAge = vec4(uPrev, 0.0, ribbonBits, tPrev);
+
+    GpuRibbonVertex right0;
+    right0.positionWidth = vec4(prevPos + side * halfWidthPrev, halfWidthPrev);
+    right0.color = colorPrev;
+    right0.uvRibbonAge = vec4(uPrev, 1.0, ribbonBits, tPrev);
+
+    GpuRibbonVertex left1;
+    left1.positionWidth = vec4(curPos - side * halfWidthCur, halfWidthCur);
+    left1.color = colorCur;
+    left1.uvRibbonAge = vec4(uCur, 0.0, ribbonBits, tCur);
+
+    GpuRibbonVertex right1;
+    right1.positionWidth = vec4(curPos + side * halfWidthCur, halfWidthCur);
+    right1.color = colorCur;
+    right1.uvRibbonAge = vec4(uCur, 1.0, ribbonBits, tCur);
+
+    // Reserve 6 vertices per segment: [left0, left0, right0, left1, right1, right1]
+    // so disconnected ribbon segments stitch cleanly via degenerate triangles in one strip draw.
+    uint baseVertex = atomicAdd(counters.ribbonVertexCount, 6u);
+    if (baseVertex + 6u > maxRibbonVerts)
+        return;
+
+    ribbonVertices[baseVertex + 0u] = left0;
+    ribbonVertices[baseVertex + 1u] = left0;
+    ribbonVertices[baseVertex + 2u] = right0;
+    ribbonVertices[baseVertex + 3u] = left1;
+    ribbonVertices[baseVertex + 4u] = right1;
+    ribbonVertices[baseVertex + 5u] = right1;
+}

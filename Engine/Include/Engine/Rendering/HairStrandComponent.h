@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/Rendering/HairStrandTypes.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/Vector4.h"
 
@@ -28,6 +29,11 @@ struct HairStrandGroom
     float WindSensitivity = 1.0f;
     float Wetness = 0.0f;
     bool FollowWeatherWetness = true;
+    Engine::Renderer::HairLodTier CurrentLod = Engine::Renderer::HairLodTier::Strands;
+    float LodStrandsDistance = 8.0f;
+    float LodCardsDistance = 24.0f;
+    float LodMeshDistance = 60.0f;
+    float LodHysteresis = 0.12f;
 };
 
 } // namespace GameEngine::Components

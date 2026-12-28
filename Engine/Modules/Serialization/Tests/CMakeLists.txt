@@ -5,6 +5,7 @@ add_executable(SerializationTests
     JsonMathTests.cpp
     JsonTextEditTests.cpp
     ParseJsonTests.cpp
+    SaveGameArchiveTests.cpp
 )
 target_compile_features(SerializationTests PUBLIC cxx_std_20)
 target_link_libraries(SerializationTests PRIVATE GTest::gtest GTest::gtest_main Serialization)

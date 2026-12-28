@@ -5,9 +5,12 @@
 
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector3.h"
+#include "Mathematics/WorldPosition.h"
 #include "Networking/NetConditioner.h"
 #include "Networking/NetTransport.h"
 #include "Networking/PhysicsRollback.h"
+#include "Networking/ReplicationGraph.h"
+#include "Networking/ReplicationSchema.h"
 #include "Networking/SimRecorder.h"
 #include "Networking/SteamLobby.h"
 #include "Types/FlatMap.h"
@@ -68,6 +71,14 @@ struct ReplicatedEntityRecord
     Mathematics::Vector3 AngularVelocity{};
     uint32 StateVersion = 0;
     std::vector<uint8> CustomState;
+    /// Optional exact 64-bit world position eliminating float32 truncation at large coordinates.
+    Mathematics::WorldPosition WorldPos{};
+    bool HasWorldPosition = false;
+    /// Replication bandwidth priority hint (0..255). Higher values accumulate priority faster.
+    uint8 Priority = 128u;
+    /// Optional schema ID and bit-packed schema delta payload complementing CustomState.
+    uint32 SchemaId = 0u;
+    std::vector<uint8> SchemaPayload;
 };
 
 struct NetRpcEvent
@@ -90,6 +101,14 @@ struct NetworkSessionConfig
     NetConditions Conditioner{};
     uint16 SteamVirtualPort = 0u;
     bool ListenOnLoopback = false; ///< Bind a UDP host to the local IPv4 loopback interface.
+    /// Spatial hash grid cell size (meters) for the replication graph.
+    float32 ReplicationCellSize = 50.0f;
+    /// Optional per-peer snapshot byte budget per tick (0 = unlimited).
+    uint32 SnapshotByteBudgetPerPeer = 0u;
+    /// Enables distance-tiered update frequency inside InterestRadius (default off for uniform cadence).
+    bool EnableReplicationTiers = false;
+    /// Optional custom distance tiers when EnableReplicationTiers is true.
+    std::vector<ReplicationFrequencyTier> ReplicationTiers;
 };
 
 struct NetworkSessionStats
@@ -134,8 +153,14 @@ class NetworkSession
     void ForEachEntity(const std::function<void(const ReplicatedEntityRecord&)>& fn) const;
 
     void SetPeerInterestOrigin(uint32 peerId, const Mathematics::Vector3& origin);
+    void SetPeerInterestOriginWorld(uint32 peerId, const Mathematics::WorldPosition& origin);
     void SetInterestRadius(float32 radiusMeters);
     float32 InterestRadius() const { return m_Config.InterestRadius; }
+
+    NetSchemaRegistry& SchemaRegistry() { return m_SchemaRegistry; }
+    const NetSchemaRegistry& SchemaRegistry() const { return m_SchemaRegistry; }
+    ReplicationGraph& GetReplicationGraph() { return m_ReplicationGraph; }
+    const ReplicationGraph& GetReplicationGraph() const { return m_ReplicationGraph; }
 
     bool SendRpc(uint64 targetNetId, uint32 methodHash, std::span<const uint8> payload,
                  uint32 targetPeerId = 0u);
@@ -174,6 +199,7 @@ class NetworkSession
         ConnectionId Connection = kInvalidConnectionId;
         uint32 PeerId = 0;
         Mathematics::Vector3 InterestOrigin{};
+        Mathematics::WorldPosition InterestOriginWorld{};
         bool HasInterestOrigin = false;
         uint32 LastAckedSequence = 0;
         uint32 NextSequence = 1;
@@ -191,7 +217,7 @@ class NetworkSession
         struct SentEntity
         {
             ReplicatedEntityRecord Value;
-            std::array<uint32, 5> ChangedAt{};
+            std::array<uint32, 7> ChangedAt{};
         };
         FlatMap<uint64, SentEntity> SentEntities;
     };
@@ -201,6 +227,7 @@ class NetworkSession
     void PumpTransportEvents();
     void HandleReliableMessage(ConnectionId conn, uint8 channel, std::span<const uint8> data);
     void HandleDatagram(ConnectionId conn, std::span<const uint8> data);
+    void SyncReplicationGraphConfig();
     void SendWelcome(PeerState& peer);
     bool SyncEntityIdentity(PeerState& peer, const ReplicatedEntityRecord& entity);
     void SendDespawnMessage(ConnectionId conn, uint64 netId);
@@ -228,6 +255,9 @@ class NetworkSession
     FlatMap<uint32, PeerState> m_Peers;
     FlatMap<uint64, ReplicatedEntityRecord> m_Entities;
     FlatMap<uint32, SimTickHash> m_HostTickHashes;
+    ReplicationGraph m_ReplicationGraph;
+    NetSchemaRegistry m_SchemaRegistry;
+    ReplicationQueryResult m_QueryScratch;
     std::deque<NetRpcEvent> m_PendingRpcs;
     std::deque<PhysicsWorldSnapshot> m_PendingCorrections;
     std::deque<SimDesyncReport> m_PendingDesyncs;

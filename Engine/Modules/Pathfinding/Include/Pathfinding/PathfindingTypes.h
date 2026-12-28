@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <vector>
 
 namespace GameEngine::Pathfinding
@@ -205,6 +206,103 @@ struct NavLink
     Mathematics::WorldPosition Target;
     float32 TraversalCost = 1.0f;
     bool Bidirectional = true;
+};
+
+/// Traversal semantic of an authored off-mesh connection baked into a Detour tile.
+enum class OffMeshLinkType : uint8
+{
+    Jump = 0,
+    Ladder = 1,
+    DropOff = 2,
+    Portal = 3,
+    Door = 4,
+};
+
+inline constexpr uint32 kOffMeshLinkTypeCount = 5u;
+/// Marker bit in Detour's 32-bit dtOffMeshConnection::userId indicating a packed OffMeshLinkType.
+inline constexpr uint32 kOffMeshTypedUserIdFlag = 1u << 31;
+inline constexpr uint32 kOffMeshTypeShift = 28u;
+inline constexpr uint32 kOffMeshTypeMask = 0x7u;
+/// Maximum caller-supplied identifier encodable alongside OffMeshLinkType inside Detour's 32-bit userId.
+inline constexpr uint32 kMaxOffMeshLinkUserId = (1u << kOffMeshTypeShift) - 1u;
+/// Default Detour walkable area id matching NavSurfaceFile's kNavAreaWalkable.
+inline constexpr uint8 kDefaultOffMeshArea = 63u;
+
+/// Packs an OffMeshLinkType and caller UserId into Detour's 32-bit dtOffMeshConnection::userId.
+/// Returns false when `type` is invalid or `userId` exceeds kMaxOffMeshLinkUserId.
+inline bool PackOffMeshUserId(OffMeshLinkType type, uint32 userId, uint32& outPacked)
+{
+    if (static_cast<uint32>(type) >= kOffMeshLinkTypeCount || userId > kMaxOffMeshLinkUserId)
+        return false;
+    outPacked = kOffMeshTypedUserIdFlag | (static_cast<uint32>(type) << kOffMeshTypeShift) | userId;
+    return true;
+}
+
+/// Unpacks Detour's 32-bit dtOffMeshConnection::userId into OffMeshLinkType and caller UserId.
+/// Untyped IDs (marker bit clear) decode as OffMeshLinkType::Jump with the raw ID preserved.
+/// Returns false only when the typed marker bit is set with an out-of-range OffMeshLinkType value.
+inline bool UnpackOffMeshUserId(uint32 packed, OffMeshLinkType& outType, uint32& outUserId)
+{
+    if ((packed & kOffMeshTypedUserIdFlag) == 0u)
+    {
+        outType = OffMeshLinkType::Jump;
+        outUserId = packed;
+        return true;
+    }
+    const uint32 rawType = (packed >> kOffMeshTypeShift) & kOffMeshTypeMask;
+    if (rawType >= kOffMeshLinkTypeCount)
+    {
+        outType = OffMeshLinkType::Jump;
+        outUserId = packed & kMaxOffMeshLinkUserId;
+        return false;
+    }
+    outType = static_cast<OffMeshLinkType>(rawType);
+    outUserId = packed & kMaxOffMeshLinkUserId;
+    return true;
+}
+
+/// Authoring and baking descriptor for an intra-chart point-to-point off-mesh connection.
+/// Endpoints are chart-local coordinates when passed to DetourNavMap::BuildTile, and world-space
+/// offsets when returned from DetourNavMap::CopyOffMeshLinks (shifted by the chart origin).
+struct OffMeshLink
+{
+    Mathematics::Vector3 Start;
+    Mathematics::Vector3 End;
+    float32 Radius = 0.5f;
+    OffMeshLinkType Type = OffMeshLinkType::Jump;
+    bool Bidirectional = true;
+    uint16 Flags = 1u;
+    uint8 Area = kDefaultOffMeshArea;
+    uint32 UserId = 0u;
+};
+
+/// Validates an OffMeshLink descriptor before baking into Detour tile bytes.
+/// Returns nullptr when valid, or a short reason string describing the invalid field.
+inline const char* ValidateOffMeshLink(const OffMeshLink& link)
+{
+    if (!std::isfinite(link.Start.x) || !std::isfinite(link.Start.y) || !std::isfinite(link.Start.z) ||
+        !std::isfinite(link.End.x) || !std::isfinite(link.End.y) || !std::isfinite(link.End.z))
+        return "an off-mesh link endpoint is not finite";
+    if (!std::isfinite(link.Radius) || link.Radius < 0.0f)
+        return "an off-mesh link radius is negative or not finite";
+    if (static_cast<uint32>(link.Type) >= kOffMeshLinkTypeCount)
+        return "an off-mesh link type is out of range";
+    if (link.Area >= 64u)
+        return "an off-mesh link area id exceeds Detour's limit";
+    if (link.UserId > kMaxOffMeshLinkUserId)
+        return "an off-mesh link user id exceeds the 28-bit packed limit";
+    return nullptr;
+}
+
+/// Metadata emitted when a solved path segment traverses an off-mesh connection.
+struct OffMeshLinkTraversal
+{
+    uint32 WaypointIndex = 0u; ///< Index of the link entry waypoint inside the returned path buffer.
+    uint32 UserId = 0u;        ///< Unpacked caller identifier associated with the link.
+    OffMeshLinkType Type = OffMeshLinkType::Jump;
+    Mathematics::WorldPosition Start;
+    Mathematics::WorldPosition End;
+    bool Forward = true;       ///< True when traveling from authored Start to End.
 };
 
 struct CellReservation

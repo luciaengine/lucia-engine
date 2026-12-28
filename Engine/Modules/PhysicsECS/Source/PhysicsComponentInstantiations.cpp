@@ -7,6 +7,7 @@
 // loaders (BuiltInSceneSchemas, TerrainPhysicsSystem) attach physics
 // components.
 #include "PhysicsECS/Components/BoxColliderShape.h"
+#include "PhysicsECS/Components/BuoyancyComponent.h"
 #include "PhysicsECS/Components/CapsuleColliderShape.h"
 #include "PhysicsECS/Components/CharacterController.h"
 #include "PhysicsECS/Components/ClothSurface.h"
@@ -30,6 +31,7 @@
 namespace GameEngine::ECS
 {
     GE_INSTANTIATE_ENGINE_COMPONENT(Components::BoxColliderShape);
+    GE_INSTANTIATE_ENGINE_COMPONENT(Components::BuoyancyComponent);
     GE_INSTANTIATE_ENGINE_COMPONENT(Components::CapsuleColliderShape);
     GE_INSTANTIATE_ENGINE_COMPONENT(Components::CharacterController);
     GE_INSTANTIATE_ENGINE_COMPONENT(Components::ClothSurface);

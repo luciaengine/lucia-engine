@@ -8,6 +8,9 @@
 #include "AIECS/Components/AiEntityParameters.h"
 #include "AIECS/Components/AiGroup.h"
 #include "AIECS/Components/AiPathTrace.h"
+#include "AIECS/Components/AiPerceptionComponent.h"
+#include "AIECS/Components/AiPlannerComponent.h"
+#include "AIECS/Components/AiSmartObjectComponent.h"
 #include "AIECS/Components/AiStateTree.h"
 #include "AIECS/Components/AiTrace.h"
 
@@ -23,6 +26,10 @@ namespace GameEngine::ECS
     GE_INSTANTIATE_ENGINE_COMPONENT(Components::AiEntityParameters);
     GE_INSTANTIATE_ENGINE_COMPONENT(Components::AiGroup);
     GE_INSTANTIATE_ENGINE_COMPONENT(Components::AiPathTrace);
+    GE_INSTANTIATE_ENGINE_COMPONENT(Components::AiPerceptionComponent);
+    GE_INSTANTIATE_ENGINE_COMPONENT(Components::AiPlannerComponent);
+    GE_INSTANTIATE_ENGINE_COMPONENT(Components::AiSmartObjectAgentComponent);
+    GE_INSTANTIATE_ENGINE_COMPONENT(Components::AiSmartObjectComponent);
     GE_INSTANTIATE_ENGINE_COMPONENT(Components::AiStateTree);
     GE_INSTANTIATE_ENGINE_COMPONENT(Components::AiTrace);
 } // namespace GameEngine::ECS

@@ -42,6 +42,10 @@ public:
 
     // INavigationMap
     PathStatus FindPath(const PathRequest& request, PathBuffer& pathBuffer, PathHandle& outPath) const override;
+    /// Solves a path and additionally returns metadata for every off-mesh link segment crossed.
+    /// Traversal metadata is also recorded on `pathBuffer` under `outPath`.
+    PathStatus FindPath(const PathRequest& request, PathBuffer& pathBuffer, PathHandle& outPath,
+                        std::vector<OffMeshLinkTraversal>& outTraversals) const;
     bool IsPointNavigable(const Mathematics::WorldPosition& point, float32 radius) const override;
     bool GetClosestNavigablePoint(const Mathematics::WorldPosition& point, float32 searchRadius,
                                   Mathematics::WorldPosition& outPoint) const override;
@@ -68,6 +72,9 @@ public:
         uint32 TriangleCount = 0;
         const CarvePrism* Carves = nullptr;
         uint32 CarveCount = 0;
+        /// Optional chart-local off-mesh connections (jump, ladder, drop-off, portal, door) baked into the tile.
+        const OffMeshLink* OffMeshLinks = nullptr;
+        uint32 OffMeshLinkCount = 0;
     };
 
     // Detour packs a polygon reference into 32 bits: 12 for the tile slot (the pool of
@@ -117,6 +124,10 @@ public:
 
     uint32 GetTileCount() const;
     uint32 GetPolygonCount() const;
+    uint32 GetOffMeshLinkCount() const;
+    /// Copies every active off-mesh link across all loaded tiles in chart-local coordinates relative to
+    /// GetChart().Origin, matching InputGeometry::OffMeshLinks.
+    void CopyOffMeshLinks(std::vector<OffMeshLink>& outLinks) const;
     uint64 GetTileDataBytes() const;
     // Every tile the mesh holds as it was added, empty ones included: its key, its bytes as built
     // (Detour links tiles in a copy of its own) and its content hash.

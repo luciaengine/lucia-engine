@@ -1,14 +1,16 @@
 // Surface shader: an impostor card that samples its baked atlas (Engine/Rendering/Impostors).
-// albedoMap holds base colour and opacity, normalMap the object normal * 0.5 + 0.5 and the depth
-// along the frame axis. custom0 of the instance: xy the octahedral code of its view direction,
-// zw the cosine and sine of its yaw, which turn the object normal into world space. The card blends
-// the three frames around the view direction at the surface point that the baked depth gives.
+// albedoMap holds base color and opacity, normalMap the object normal * 0.5 + 0.5 and the depth
+// along the frame axis, and metallicRoughnessMap (when impostorHasSurface > 0.5) holds roughness,
+// metallic, AO, and transmission/subsurface share premultiplied by coverage.
+// custom0.xy holds the octahedral code of the view direction. World-space normals and primary
+// light directions use the full 3D card frame from impostor_depth.glsl (vCardAxisX/Y/Z).
 //
 // @property vec4 impostorAtlas "Impostor Atlas" default=8,0,0,0 group=Impostor
 // impostorAtlas.y selects the layout: -1 packed hemisphere, 0 hemisphere, 1 sphere.
 // impostorAtlas.z enables the debug tint. impostorAtlas.w is the highest ready mip.
 // @property float impostorSilhouetteFrameSize default=0 hidden
 // @property float impostorNormalCoherenceWeight "Normal Coherence Weight" default=1 group=Impostor
+// @property float impostorHasSurface default=0 hidden
 //
 // The card shades its crown's own shadow toward the primary light:
 // @primaryLightOcclusion
@@ -16,6 +18,9 @@
 #include "Includes/impostor_frame.glsl"
 #include "Includes/impostor_depth.glsl"
 #include "Includes/mask_coverage.glsl"
+#ifdef GE_MATERIAL_TEXTURE_DEFINED
+#include "Includes/interleaved_gradient_noise.glsl"
+#endif
 
 vec2 GE_ImpostorClampTile(vec2 uv, vec4 rect, float gridSize, vec2 inset)
 {
@@ -28,12 +33,11 @@ vec2 GE_ImpostorClampTile(vec2 uv, vec4 rect, float gridSize, vec2 inset)
 // in front of the point, toward the light, the crown shadows it. lightWS: unit, surface to light,
 // world space, zero without a light. (c, s): the cosine and sine of the object's yaw. The lookups
 // read mip 0 inside each tile: a reprojected UV has no screen derivatives to pick a mip from.
-float GE_ImpostorCrownLight(vec3 surface, vec3 lightWS, float c, float s, vec4 impostorAtlas, vec2 halfTexel)
+float GE_ImpostorCrownLight(vec3 surface, vec3 lightWS, vec4 impostorAtlas, vec2 halfTexel)
 {
     if (dot(lightWS, lightWS) <= 0.0)
         return 1.0;
-    // The inverse of the yaw that turns the object normal into world space.
-    vec3 lightObject = vec3(c * lightWS.x - s * lightWS.z, lightWS.y, s * lightWS.x + c * lightWS.z);
+    vec3 lightObject = GE_ImpostorWorldToObjectDirection(lightWS);
     vec2 code = impostorAtlas.y < 0.5 ? GE_HemiOctEncode(lightObject) : GE_OctEncode(lightObject);
     vec2 frames[3];
     vec3 weights;
@@ -86,6 +90,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float gridSize = max(Props.impostorAtlas.x, 1.0);
     vec2 uvDx = dFdx(sIn.uv0);
     vec2 uvDy = dFdy(sIn.uv0);
+    vec3 offsetDx = dFdx(offset);
+    vec3 offsetDy = dFdy(offset);
     float mip = 0.0;
     vec2 halfTexel = vec2(0.0);
     if (filtered)
@@ -108,6 +114,19 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // to 32 pixels, so their boundaries also hold through the final baked mip.
     vec2 shadingInset = halfTexel * exp2(ceil(mip));
 
+    // Under jittered TAA, pick one deterministic frame per pixel (shared by prepass and color)
+    // using analytic derivatives so sampling stays valid across 2x2 quads while cutting fetches 3x.
+    bool taaSingleFrame = false;
+    int singleSlot = 0;
+#if defined(GE_MATERIAL_TEXTURE_DEFINED) && !defined(GE_COMPAT_PROFILE) && !defined(GE_DIRECTIONAL_CASCADE)
+    if (any(notEqual(ge_taaJitter, vec4(0.0))) || ge_mipBiasParams.y != 0.0)
+    {
+        float framePick = GE_CoverageThreshold(floor(gl_FragCoord.xy) + vec2(37.5, 17.5), ge_mipBiasParams.y);
+        singleSlot = framePick < weights.x ? 0 : (framePick < weights.x + weights.y ? 1 : 2);
+        taaSingleFrame = true;
+    }
+#endif
+
     // Atlas texels outside the tree hold 0 in every channel, so a filtered sample at a leaf edge is
     // already premultiplied by its coverage. Divide by the summed coverage; never multiply by it.
     // Coverage comes from the frames at the card point. Every pass reads the same coverage, so the
@@ -122,29 +141,65 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float cardDepth[3];
 #endif
     vec4 cardColor = vec4(0.0);
-    for (int i = 0; i < 3; ++i)
+    vec4 singleFrameRect = vec4(0.0);
+    vec3 singleFrameDir = vec3(0.0, 1.0, 0.0);
+    vec2 singleCardUv = vec2(0.0);
+    vec2 singleGradX = vec2(0.0);
+    vec2 singleGradY = vec2(0.0);
+    vec4 singleCardColor = vec4(0.0);
+    float singleCardDepth = 0.0;
+    if (taaSingleFrame)
     {
-        frameRect[i] = GE_ImpostorFrameRect(frames[i], Props.impostorAtlas);
-        frameDirection[i] = GE_ImpostorFrameDirection(frames[i], Props.impostorAtlas);
-        cardUv[i] = GE_ImpostorFrameUv(frameRect[i], frameDirection[i], offset, gridSize);
-        bool explicitLod = filtered || frameRect[i].z < 1.0;
-        vec2 clampedUv = GE_ImpostorClampTile(cardUv[i], frameRect[i], gridSize, shadingInset);
-        cardUv[i] = (explicitLod || silhouette) ? clampedUv : cardUv[i];
-        cardDx[i] = dFdx(cardUv[i]);
-        cardDy[i] = dFdy(cardUv[i]);
+        vec2 chosenFrame = singleSlot == 0 ? frames[0] : (singleSlot == 1 ? frames[1] : frames[2]);
+        singleFrameRect = GE_ImpostorFrameRect(chosenFrame, Props.impostorAtlas);
+        singleFrameDir = GE_ImpostorFrameDirection(chosenFrame, Props.impostorAtlas);
+        vec3 fRight;
+        vec3 fUp;
+        GE_ImpostorFrameAxes(singleFrameDir, fRight, fUp);
+        vec2 gradScale = (0.5 * singleFrameRect.zw) / gridSize;
+        singleGradX = vec2(dot(offsetDx, fRight), -dot(offsetDx, fUp)) * gradScale;
+        singleGradY = vec2(dot(offsetDy, fRight), -dot(offsetDy, fUp)) * gradScale;
+        singleCardUv = GE_ImpostorFrameUv(singleFrameRect, singleFrameDir, offset, gridSize);
+        bool explicitLod = filtered || singleFrameRect.z < 1.0;
+        vec2 clampedUv = GE_ImpostorClampTile(singleCardUv, singleFrameRect, gridSize, shadingInset);
+        singleCardUv = (explicitLod || silhouette) ? clampedUv : singleCardUv;
+        singleCardColor = explicitLod
+            ? textureLod(albedoMap, singleCardUv, mip)
+            : textureGrad(albedoMap, singleCardUv, singleGradX, singleGradY);
+#if defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_COMPAT_PROFILE)
+        if (!filtered)
+            singleCardDepth = explicitLod
+                ? textureLod(normalMap, singleCardUv, mip).w
+                : textureGrad(normalMap, singleCardUv, singleGradX, singleGradY).w;
+#endif
+        cardColor = singleCardColor;
+    }
+    else
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            frameRect[i] = GE_ImpostorFrameRect(frames[i], Props.impostorAtlas);
+            frameDirection[i] = GE_ImpostorFrameDirection(frames[i], Props.impostorAtlas);
+            cardUv[i] = GE_ImpostorFrameUv(frameRect[i], frameDirection[i], offset, gridSize);
+            bool explicitLod = filtered || frameRect[i].z < 1.0;
+            vec2 clampedUv = GE_ImpostorClampTile(cardUv[i], frameRect[i], gridSize, shadingInset);
+            cardUv[i] = (explicitLod || silhouette) ? clampedUv : cardUv[i];
+            cardDx[i] = dFdx(cardUv[i]);
+            cardDy[i] = dFdy(cardUv[i]);
 #if defined(GE_COMPAT_PROFILE)
-        frameColor[i] = explicitLod
-            ? textureLod(albedoMap, cardUv[i], mip)
-            : textureGrad(albedoMap, cardUv[i], cardDx[i], cardDy[i]);
+            frameColor[i] = explicitLod
+                ? textureLod(albedoMap, cardUv[i], mip)
+                : textureGrad(albedoMap, cardUv[i], cardDx[i], cardDy[i]);
 #else
-        frameColor[i] = explicitLod ? textureLod(albedoMap, cardUv[i], mip) : texture(albedoMap, cardUv[i]);
+            frameColor[i] = explicitLod ? textureLod(albedoMap, cardUv[i], mip) : texture(albedoMap, cardUv[i]);
 #endif
 #if defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_COMPAT_PROFILE)
-        // Base-level cards need implicit derivatives. Issue both reads together before the cutout.
-        if (!filtered)
-            cardDepth[i] = explicitLod ? textureLod(normalMap, cardUv[i], mip).w : texture(normalMap, cardUv[i]).w;
+            // Base-level cards need implicit derivatives. Issue both reads together before the cutout.
+            if (!filtered)
+                cardDepth[i] = explicitLod ? textureLod(normalMap, cardUv[i], mip).w : texture(normalMap, cardUv[i]).w;
 #endif
-        cardColor += frameColor[i] * weights[i];
+            cardColor += frameColor[i] * weights[i];
+        }
     }
     o.opacity = cardColor.a;
     if (mip > 0.5)
@@ -179,23 +234,40 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // near 1 radius in front of the center and far 1 radius behind it, so window depth d is at
     // 2d - 1 radii along the frame direction. A texel with no surface keeps the card point.
     vec3 surface = vec3(0.0);
-    for (int i = 0; i < 3; ++i)
+    if (taaSingleFrame)
     {
-#if defined(GE_COMPAT_PROFILE)
-        float storedDepth = (filtered || frameRect[i].z < 1.0)
-            ? textureLod(normalMap, cardUv[i], mip).w
-            : textureGrad(normalMap, cardUv[i], cardDx[i], cardDy[i]).w;
-#elif defined(GE_DEPTH_ONLY_FRAGMENT)
-        float storedDepth = filtered ? textureLod(normalMap, cardUv[i], mip).w : cardDepth[i];
+#if defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_COMPAT_PROFILE)
+        float storedDepth = filtered ? textureLod(normalMap, singleCardUv, mip).w : singleCardDepth;
 #else
-        float storedDepth = filtered || frameRect[i].z < 1.0
-            ? textureLod(normalMap, cardUv[i], mip).w : texture(normalMap, cardUv[i]).w;
+        float storedDepth = (filtered || singleFrameRect.z < 1.0)
+            ? textureLod(normalMap, singleCardUv, mip).w
+            : textureGrad(normalMap, singleCardUv, singleGradX, singleGradY).w;
 #endif
-        float coverage = frameColor[i].a;
-        vec3 direction = frameDirection[i];
+        float coverage = singleCardColor.a;
         float depth = storedDepth / max(coverage, 0.0001);
-        vec3 framePoint = offset - direction * dot(offset, direction) + direction * (2.0 * depth - 1.0);
-        surface += mix(offset, framePoint, smoothstep(0.25, 0.75, coverage)) * weights[i];
+        vec3 framePoint = offset - singleFrameDir * dot(offset, singleFrameDir) + singleFrameDir * (2.0 * depth - 1.0);
+        surface = mix(offset, framePoint, smoothstep(0.25, 0.75, coverage));
+    }
+    else
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+#if defined(GE_COMPAT_PROFILE)
+            float storedDepth = (filtered || frameRect[i].z < 1.0)
+                ? textureLod(normalMap, cardUv[i], mip).w
+                : textureGrad(normalMap, cardUv[i], cardDx[i], cardDy[i]).w;
+#elif defined(GE_DEPTH_ONLY_FRAGMENT)
+            float storedDepth = filtered ? textureLod(normalMap, cardUv[i], mip).w : cardDepth[i];
+#else
+            float storedDepth = filtered || frameRect[i].z < 1.0
+                ? textureLod(normalMap, cardUv[i], mip).w : texture(normalMap, cardUv[i]).w;
+#endif
+            float coverage = frameColor[i].a;
+            vec3 direction = frameDirection[i];
+            float depth = storedDepth / max(coverage, 0.0001);
+            vec3 framePoint = offset - direction * dot(offset, direction) + direction * (2.0 * depth - 1.0);
+            surface += mix(offset, framePoint, smoothstep(0.25, 0.75, coverage)) * weights[i];
+        }
     }
 
     gl_FragDepth = GE_ImpostorAttachmentDepth(sIn.positionRelWS, surface - offset);
@@ -211,32 +283,75 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     const float kOccludedWeight = 0.02;
     vec4 color = vec4(0.0);
     vec3 objectNormal = vec3(0.0);
+    vec4 surfacePbr = vec4(0.0);
     float weightSum = 0.0;
-    for (int i = 0; i < 3; ++i)
+    if (taaSingleFrame)
     {
-        vec2 uv = GE_ImpostorFrameUv(frameRect[i], frameDirection[i], surface, gridSize);
-        bool explicitLod = filtered || frameRect[i].z < 1.0;
+        vec2 uv = GE_ImpostorFrameUv(singleFrameRect, singleFrameDir, surface, gridSize);
+        bool explicitLod = filtered || singleFrameRect.z < 1.0;
         if (explicitLod || silhouette)
-            uv = GE_ImpostorClampTile(uv, frameRect[i], gridSize, shadingInset);
-#if defined(GE_COMPAT_PROFILE)
+            uv = GE_ImpostorClampTile(uv, singleFrameRect, gridSize, shadingInset);
         vec4 sampleColor = explicitLod
             ? textureLod(albedoMap, uv, mip)
-            : textureGrad(albedoMap, uv, cardDx[i], cardDy[i]);
+            : textureGrad(albedoMap, uv, singleGradX, singleGradY);
         vec4 sampleNormalDepth = explicitLod
             ? textureLod(normalMap, uv, mip)
-            : textureGrad(normalMap, uv, cardDx[i], cardDy[i]);
-#else
-        vec4 sampleColor = explicitLod ? textureLod(albedoMap, uv, mip) : texture(albedoMap, uv);
-        vec4 sampleNormalDepth = explicitLod ? textureLod(normalMap, uv, mip) : texture(normalMap, uv);
+            : textureGrad(normalMap, uv, singleGradX, singleGradY);
+        color = sampleColor;
+        objectNormal = sampleNormalDepth.xyz * 2.0 - sampleColor.a;
+        weightSum = 1.0;
+#ifdef GE_MATERIAL_TEXTURE_DEFINED
+        if (Props.impostorHasSurface > 0.5)
+        {
+            surfacePbr = explicitLod
+                ? textureLod(metallicRoughnessMap, uv, mip)
+                : textureGrad(metallicRoughnessMap, uv, singleGradX, singleGradY);
+        }
 #endif
-        float expectedDepth = dot(surface, frameDirection[i]) * 0.5 + 0.5;
-        float storedDepth = sampleNormalDepth.w / max(sampleColor.a, 0.0001);
-        float occluded = smoothstep(kOccluderDepth, kOccluderDepth + kOccluderFade, storedDepth - expectedDepth) *
-                         smoothstep(0.25, 0.75, sampleColor.a) * (1.0 - smoothstep(1.0, 3.0, mip));
-        float weight = weights[i] * max(1.0 - occluded, kOccludedWeight);
-        color += sampleColor * weight;
-        objectNormal += (sampleNormalDepth.xyz * 2.0 - sampleColor.a) * weight;
-        weightSum += weight;
+    }
+    else
+    {
+        for (int i = 0; i < 3; ++i)
+        {
+            vec2 uv = GE_ImpostorFrameUv(frameRect[i], frameDirection[i], surface, gridSize);
+            bool explicitLod = filtered || frameRect[i].z < 1.0;
+            if (explicitLod || silhouette)
+                uv = GE_ImpostorClampTile(uv, frameRect[i], gridSize, shadingInset);
+#if defined(GE_COMPAT_PROFILE)
+            vec4 sampleColor = explicitLod
+                ? textureLod(albedoMap, uv, mip)
+                : textureGrad(albedoMap, uv, cardDx[i], cardDy[i]);
+            vec4 sampleNormalDepth = explicitLod
+                ? textureLod(normalMap, uv, mip)
+                : textureGrad(normalMap, uv, cardDx[i], cardDy[i]);
+#else
+            vec4 sampleColor = explicitLod ? textureLod(albedoMap, uv, mip) : texture(albedoMap, uv);
+            vec4 sampleNormalDepth = explicitLod ? textureLod(normalMap, uv, mip) : texture(normalMap, uv);
+#endif
+            float expectedDepth = dot(surface, frameDirection[i]) * 0.5 + 0.5;
+            float storedDepth = sampleNormalDepth.w / max(sampleColor.a, 0.0001);
+            float occluded = smoothstep(kOccluderDepth, kOccluderDepth + kOccluderFade, storedDepth - expectedDepth) *
+                             smoothstep(0.25, 0.75, sampleColor.a) * (1.0 - smoothstep(1.0, 3.0, mip));
+            float weight = weights[i] * max(1.0 - occluded, kOccludedWeight);
+            color += sampleColor * weight;
+            objectNormal += (sampleNormalDepth.xyz * 2.0 - sampleColor.a) * weight;
+#ifdef GE_MATERIAL_TEXTURE_DEFINED
+            if (Props.impostorHasSurface > 0.5)
+            {
+#if defined(GE_COMPAT_PROFILE)
+                vec4 sampleSurface = explicitLod
+                    ? textureLod(metallicRoughnessMap, uv, mip)
+                    : textureGrad(metallicRoughnessMap, uv, cardDx[i], cardDy[i]);
+#else
+                vec4 sampleSurface = explicitLod
+                    ? textureLod(metallicRoughnessMap, uv, mip)
+                    : texture(metallicRoughnessMap, uv);
+#endif
+                surfacePbr += sampleSurface * weight;
+            }
+#endif
+            weightSum += weight;
+        }
     }
     color /= weightSum;
     objectNormal /= weightSum;
@@ -245,16 +360,26 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     if (Props.impostorAtlas.z > 0.5)
         o.baseColor = mix(o.baseColor, vec3(1.0, 0.15, 0.1), 0.65);
 
-    float c = sIn.custom0.z;
-    float s = sIn.custom0.w;
     // The blend of leaf normals is shorter than 1 where the leaves face different ways. A pixel of
     // the mesh averages the sun over those leaves, so the sun on the card scales with this length.
     float normalCoherence = clamp(length(objectNormal) / max(color.a, 0.0001), 0.0, 1.0);
     objectNormal = normalize(objectNormal + vec3(0.0, 1e-4, 0.0));
-    o.normalWS = normalize(vec3(c * objectNormal.x + s * objectNormal.z, objectNormal.y,
-                                -s * objectNormal.x + c * objectNormal.z));
+    o.normalWS = normalize(GE_ImpostorNormalMatrix() * objectNormal);
     o.roughness = 0.9;
     o.metallic = 0.0;
+#ifdef GE_MATERIAL_TEXTURE_DEFINED
+    if (Props.impostorHasSurface > 0.5 && color.a > 0.05)
+    {
+        vec4 pbr = (surfacePbr / weightSum) / color.a;
+        o.roughness = clamp(pbr.r, 0.04, 1.0);
+        o.metallic = clamp(pbr.g, 0.0, 1.0);
+        o.ao = clamp(pbr.b, 0.0, 1.0);
+#ifdef GE_SUBSURFACE_ENABLED
+        o.thickness = clamp(pbr.a, 0.0, 1.0);
+        o.subsurfaceColor = o.baseColor;
+#endif
+    }
+#endif
 #ifdef GE_PRIMARY_LIGHT_OCCLUSION
   #if defined(GE_FORWARD_EARLY_ALPHA_TEST) && !defined(GE_USER_CUSTOM_LIGHTING)
     // Keep the reprojected normal in every lane: specular AA takes its derivatives in the
@@ -268,7 +393,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         return o;
   #endif
     o.primaryLightOcclusion =
-        GE_ImpostorCrownLight(surface, sIn.primaryLightDirectionWS, c, s, Props.impostorAtlas, halfTexel) *
+        GE_ImpostorCrownLight(surface, sIn.primaryLightDirectionWS, Props.impostorAtlas, halfTexel) *
         mix(1.0, normalCoherence, Props.impostorNormalCoherenceWeight);
 #endif
     return o;

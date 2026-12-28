@@ -31,6 +31,7 @@ add_library(AIECS OBJECT
     Source/Scene/AiGroupSceneSchema.cpp
     Source/Scene/AiSceneText.cpp
     Source/Scene/AiStateTreeSceneSchema.cpp
+    Source/SmartObject/AiSmartObjectStore.cpp
     Source/StateTree/AiEntityParameterBinder.cpp
     Source/StateTree/Link/AiStateTreeLinker.cpp
     Source/StateTree/Save/AiStatePathRestorer.cpp
@@ -38,7 +39,11 @@ add_library(AIECS OBJECT
     Source/Systems/AiApplySystem.cpp
     Source/Systems/AiDecideSystem.cpp
     Source/Systems/AiKnowledgeSystem.cpp
+    Source/Systems/AiPerceptionSystem.cpp
+    Source/Systems/AiPlannerSystem.cpp
+    Source/Systems/AiSmartObjectSystem.cpp
     Source/Systems/AiTickSystem.cpp
+    Source/Systems/EnvironmentQuerySystem.cpp
     Source/Tasks/AiMoveToTask.cpp
     Source/Tasks/AiWaitTask.cpp
 )
@@ -91,6 +96,7 @@ if(BUILD_TESTING)
         Tests/AiOptionSetAssetTests.cpp
         Tests/AiOptionSetReloadTests.cpp
         Tests/AiPerceptionAndPlanningTests.cpp
+        Tests/AiPerceptionPlannerSmartObjectEcsTests.cpp
         Tests/AiRegistryTests.cpp
         Tests/AiSaveTests.cpp
         Tests/AiSceneProgramTests.cpp

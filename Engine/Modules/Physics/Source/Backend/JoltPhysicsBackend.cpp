@@ -24,6 +24,7 @@
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/StateRecorderImpl.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
 #include <Jolt/Physics/Body/MotionType.h>
@@ -80,6 +81,9 @@
 
 #include "GenerationalVector/GenerationalVector.h"
 #include "Types/FlatMap.h"
+#include "Types/Fnv1a.h"
+#include "Types/LittleEndianReader.h"
+#include "Types/LittleEndianWriter.h"
 
 namespace GameEngine::Physics
 {
@@ -555,6 +559,7 @@ struct JoltPhysicsBackend::Impl
     };
 
     bool initialized = false;
+    bool deterministicMode = false;
 
     // Debug contract: in-place shape mutation (UpdateHeightFieldRegion) is
     // only safe while no query runs concurrently (Jolt documents the race).
@@ -950,6 +955,16 @@ bool JoltPhysicsBackend::Initialize(const PhysicsWorldSettings& settings, JobSys
         m_Impl->jobSystem = m_Impl->steppingThreadJobSystem.get();
         Logger::Log::Info("[Physics] Jolt backend initialized: jobs on the stepping thread (numThreads {}, pool workers {})",
                           settings.numThreads, pool ? pool->GetWorkerCount() : size_t{0});
+    }
+
+    m_Impl->deterministicMode = settings.deterministicMode;
+    if (m_Impl->deterministicMode && !IsCrossPlatformDeterministicEnabled())
+    {
+        Logger::Log::Warning(
+            "[Physics] deterministicMode requested, but Jolt was compiled without "
+            "JPH_CROSS_PLATFORM_DETERMINISTIC. Same-platform replay and opaque state rollback remain "
+            "available; enable -DCROSS_PLATFORM_DETERMINISTIC=ON in cmake/ports/joltphysics/portfile.cmake "
+            "for cross-platform bit-exactness.");
     }
 
     m_Impl->initialized = true;
@@ -1926,6 +1941,304 @@ void JoltPhysicsBackend::SetAngularVelocity(BodyHandle body, const Vector3& velo
         return;
     auto& bi = m_Impl->physicsSystem.GetBodyInterface();
     bi.SetAngularVelocity(*id, JPH::Vec3(velocity.x, velocity.y, velocity.z));
+}
+
+namespace
+{
+constexpr uint32 kJoltSolverStateMagic = 0x4A535431u; // 'JST1'
+constexpr uint32 kJoltSolverStateVersion = 1u;
+constexpr uint8 kJoltStateFlagDoublePrecision = 1u << 0u;
+constexpr uint8 kJoltStateFlagCrossPlatformDeterministic = 1u << 1u;
+
+uint8 ExpectedJoltStateFlags() noexcept
+{
+    uint8 flags = 0u;
+#if defined(JPH_DOUBLE_PRECISION)
+    flags |= kJoltStateFlagDoublePrecision;
+#endif
+#if defined(JPH_CROSS_PLATFORM_DETERMINISTIC)
+    flags |= kJoltStateFlagCrossPlatformDeterministic;
+#endif
+    return flags;
+}
+
+JPH::EStateRecorderState ToJoltStateMask(SolverStateMask mask) noexcept
+{
+    JPH::EStateRecorderState out = JPH::EStateRecorderState::None;
+    if (SolverStateMaskHas(mask, SolverStateMask::Global))
+        out |= JPH::EStateRecorderState::Global;
+    if (SolverStateMaskHas(mask, SolverStateMask::Bodies))
+        out |= JPH::EStateRecorderState::Bodies;
+    if (SolverStateMaskHas(mask, SolverStateMask::Contacts))
+        out |= JPH::EStateRecorderState::Contacts;
+    if (SolverStateMaskHas(mask, SolverStateMask::Constraints))
+        out |= JPH::EStateRecorderState::Constraints;
+    return out;
+}
+
+struct ParsedJoltSolverHeader
+{
+    SolverStateMask Mask = SolverStateMask::None;
+    const uint8* Payload = nullptr;
+    uint32 PayloadSize = 0u;
+};
+
+bool ParseJoltSolverState(std::span<const uint8> bytes, ParsedJoltSolverHeader& outHeader)
+{
+    outHeader = {};
+    LittleEndianReader reader(bytes);
+    uint32 magic = 0u;
+    uint32 version = 0u;
+    uint8 maskByte = 0u;
+    uint8 flags = 0u;
+    uint16 reserved = 0u;
+    uint32 payloadSize = 0u;
+    uint64 payloadHash = 0u;
+    if (!reader.Read(magic) || magic != kJoltSolverStateMagic ||
+        !reader.Read(version) || version != kJoltSolverStateVersion ||
+        !reader.Read(maskByte) || !reader.Read(flags) ||
+        !reader.Read(reserved) || reserved != 0u ||
+        !reader.Read(payloadSize) || !reader.Read(payloadHash))
+    {
+        return false;
+    }
+
+    if (flags != ExpectedJoltStateFlags())
+        return false;
+    if (maskByte == 0u || (maskByte & ~static_cast<uint8>(SolverStateMask::All)) != 0u)
+        return false;
+
+    const uint8* payloadPtr = nullptr;
+    if (!reader.Take(payloadSize, payloadPtr) || !reader.AtEnd())
+        return false;
+    if (Hashing::Fnv1a64(payloadPtr, payloadSize) != payloadHash)
+        return false;
+
+    outHeader.Mask = static_cast<SolverStateMask>(maskByte);
+    outHeader.Payload = payloadPtr;
+    outHeader.PayloadSize = payloadSize;
+    return true;
+}
+
+float32 CanonicalZeroF32(float32 v) noexcept
+{
+    return (v == 0.0f) ? 0.0f : v;
+}
+
+float64 CanonicalZeroF64(float64 v) noexcept
+{
+    return (v == 0.0) ? 0.0 : v;
+}
+} // namespace
+
+bool JoltPhysicsBackend::IsBodyActive(BodyHandle body) const
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return false;
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(body.Value()));
+    const JPH::BodyID* id = m_Impl->bodies.Get(h);
+    if (!id)
+        return false;
+    return m_Impl->physicsSystem.GetBodyInterface().IsActive(*id);
+}
+
+void JoltPhysicsBackend::SetBodyActive(BodyHandle body, bool active)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return;
+    const auto h = GenerationalVector::Handle(static_cast<uint64_t>(body.Value()));
+    const JPH::BodyID* id = m_Impl->bodies.Get(h);
+    if (!id)
+        return;
+    auto& bi = m_Impl->physicsSystem.GetBodyInterface();
+    if (active)
+        bi.ActivateBody(*id);
+    else
+        bi.DeactivateBody(*id);
+}
+
+bool JoltPhysicsBackend::SaveSolverState(std::vector<uint8>& outBytes, SolverStateMask mask) const
+{
+    outBytes.clear();
+    if (!m_Impl || !m_Impl->initialized || mask == SolverStateMask::None)
+        return false;
+
+    JPH::StateRecorderImpl recorder;
+    m_Impl->physicsSystem.SaveState(recorder, ToJoltStateMask(mask), nullptr);
+    if (recorder.IsFailed())
+        return false;
+
+    const std::string payload = recorder.GetData();
+    if (payload.size() > std::numeric_limits<uint32>::max())
+        return false;
+
+    const uint32 payloadSize = static_cast<uint32>(payload.size());
+    const uint64 payloadHash = Hashing::Fnv1a64(payload.data(), payload.size());
+
+    outBytes.reserve(24u + payload.size());
+    LittleEndianWriter writer(outBytes);
+    writer.Write<uint32>(kJoltSolverStateMagic);
+    writer.Write<uint32>(kJoltSolverStateVersion);
+    writer.Write<uint8>(static_cast<uint8>(mask));
+    writer.Write<uint8>(ExpectedJoltStateFlags());
+    writer.Write<uint16>(0u);
+    writer.Write<uint32>(payloadSize);
+    writer.Write<uint64>(payloadHash);
+    if (!payload.empty())
+    {
+        const auto* begin = reinterpret_cast<const uint8*>(payload.data());
+        outBytes.insert(outBytes.end(), begin, begin + payload.size());
+    }
+    return true;
+}
+
+bool JoltPhysicsBackend::RestoreSolverState(std::span<const uint8> bytes)
+{
+    if (!m_Impl || !m_Impl->initialized)
+        return false;
+
+    ParsedJoltSolverHeader header{};
+    if (!ParseJoltSolverState(bytes, header))
+        return false;
+
+    JPH::StateRecorderImpl recorder;
+    if (header.PayloadSize > 0u)
+        recorder.WriteBytes(header.Payload, header.PayloadSize);
+    recorder.Rewind();
+
+    const bool restored = m_Impl->physicsSystem.RestoreState(recorder, nullptr);
+    return restored && !recorder.IsFailed();
+}
+
+bool JoltPhysicsBackend::ValidateSolverState(std::span<const uint8> expectedBytes,
+                                             PhysicsDeterminismCheckResult& outResult) const
+{
+    outResult = {};
+    if (!m_Impl || !m_Impl->initialized)
+        return false;
+
+    ParsedJoltSolverHeader expectedHeader{};
+    if (!ParseJoltSolverState(expectedBytes, expectedHeader))
+        return false;
+
+    std::vector<uint8> currentBytes;
+    if (!SaveSolverState(currentBytes, expectedHeader.Mask))
+        return false;
+
+    outResult.Valid = true;
+    outResult.RecordedBytes = static_cast<uint32>(currentBytes.size());
+    outResult.StateHash = Hashing::Fnv1a64(currentBytes.data(), currentBytes.size());
+
+    const size_t minSize = std::min(currentBytes.size(), expectedBytes.size());
+    for (size_t i = 0u; i < minSize; ++i)
+    {
+        if (currentBytes[i] != expectedBytes[i])
+        {
+            outResult.Matches = false;
+            outResult.MismatchOffset = static_cast<uint32>(i);
+            return true;
+        }
+    }
+
+    if (currentBytes.size() != expectedBytes.size())
+    {
+        outResult.Matches = false;
+        outResult.MismatchOffset = static_cast<uint32>(minSize);
+        return true;
+    }
+
+    outResult.Matches = true;
+    return true;
+}
+
+bool JoltPhysicsBackend::IsCrossPlatformDeterministicEnabled() const
+{
+#if defined(JPH_CROSS_PLATFORM_DETERMINISTIC)
+    return true;
+#else
+    return false;
+#endif
+}
+
+PhysicsDeterminismInfo JoltPhysicsBackend::GetDeterminismInfo() const
+{
+    PhysicsDeterminismInfo info{};
+    info.CrossPlatformDeterministic = IsCrossPlatformDeterministicEnabled();
+#if defined(JPH_DOUBLE_PRECISION)
+    info.DoublePrecisionPositions = true;
+#else
+    info.DoublePrecisionPositions = false;
+#endif
+    info.SupportsOpaqueSolverState = (m_Impl != nullptr && m_Impl->initialized);
+    info.SortedStepVerification = true;
+    return info;
+}
+
+uint64 JoltPhysicsBackend::ComputeDeterministicBodyChecksum(
+    std::vector<DeterministicBodyRecord>* outSortedBodies) const
+{
+    if (outSortedBodies)
+        outSortedBodies->clear();
+    if (!m_Impl || !m_Impl->initialized)
+        return 0u;
+
+    std::vector<DeterministicBodyRecord> records;
+    m_Impl->bodies.ForEach([&](GenerationalVector::Handle h, const JPH::BodyID& id)
+                           {
+                               const JPH::BodyLockRead lock(m_Impl->physicsSystem.GetBodyLockInterface(), id);
+                               if (!lock.Succeeded())
+                                   return;
+                               const JPH::Body& body = lock.GetBody();
+                               DeterministicBodyRecord rec{};
+                               rec.BodyHandleValue = static_cast<uint64>(h.Value());
+                               rec.UserData = static_cast<uint64>(body.GetUserData());
+                               rec.Position = FromJoltPos(body.GetPosition());
+                               const JPH::Quat jq = body.GetRotation();
+                               rec.Rotation = Quaternion(static_cast<float32>(jq.GetW()),
+                                                         static_cast<float32>(jq.GetX()),
+                                                         static_cast<float32>(jq.GetY()),
+                                                         static_cast<float32>(jq.GetZ()));
+                               rec.LinearVelocity = FromJoltVec3(body.GetLinearVelocity());
+                               rec.AngularVelocity = FromJoltVec3(body.GetAngularVelocity());
+                               rec.IsActive = body.IsActive();
+                               records.push_back(rec);
+                           });
+
+    std::sort(records.begin(),
+              records.end(),
+              [](const DeterministicBodyRecord& a, const DeterministicBodyRecord& b)
+              {
+                  if (a.UserData != b.UserData)
+                      return a.UserData < b.UserData;
+                  return a.BodyHandleValue < b.BodyHandleValue;
+              });
+
+    uint64 hash = Hashing::kFnv1a64OffsetBasis;
+    hash = Hashing::Fnv1a64Value(hash, static_cast<uint64>(records.size()));
+    for (const DeterministicBodyRecord& rec : records)
+    {
+        hash = Hashing::Fnv1a64Value(hash, rec.UserData);
+        hash = Hashing::Fnv1a64Value(hash, CanonicalZeroF64(rec.Position.X));
+        hash = Hashing::Fnv1a64Value(hash, CanonicalZeroF64(rec.Position.Y));
+        hash = Hashing::Fnv1a64Value(hash, CanonicalZeroF64(rec.Position.Z));
+        const auto& q = rec.Rotation.GetGLM();
+        hash = Hashing::Fnv1a64Value(hash, CanonicalZeroF32(q.w));
+        hash = Hashing::Fnv1a64Value(hash, CanonicalZeroF32(q.x));
+        hash = Hashing::Fnv1a64Value(hash, CanonicalZeroF32(q.y));
+        hash = Hashing::Fnv1a64Value(hash, CanonicalZeroF32(q.z));
+        hash = Hashing::Fnv1a64Value(hash, CanonicalZeroF32(rec.LinearVelocity.x));
+        hash = Hashing::Fnv1a64Value(hash, CanonicalZeroF32(rec.LinearVelocity.y));
+        hash = Hashing::Fnv1a64Value(hash, CanonicalZeroF32(rec.LinearVelocity.z));
+        hash = Hashing::Fnv1a64Value(hash, CanonicalZeroF32(rec.AngularVelocity.x));
+        hash = Hashing::Fnv1a64Value(hash, CanonicalZeroF32(rec.AngularVelocity.y));
+        hash = Hashing::Fnv1a64Value(hash, CanonicalZeroF32(rec.AngularVelocity.z));
+        const uint8 activeByte = rec.IsActive ? 1u : 0u;
+        hash = Hashing::Fnv1a64Value(hash, activeByte);
+    }
+
+    if (outSortedBodies)
+        *outSortedBodies = std::move(records);
+    return hash;
 }
 
 void JoltPhysicsBackend::AddForce(BodyHandle body, const Vector3& force)

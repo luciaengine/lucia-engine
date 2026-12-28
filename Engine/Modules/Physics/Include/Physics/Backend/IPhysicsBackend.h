@@ -91,6 +91,45 @@ public:
     virtual Vector3 GetAngularVelocity(BodyHandle body) const = 0;
     virtual void SetAngularVelocity(BodyHandle body, const Vector3& velocity) = 0;
 
+    virtual bool IsBodyActive(BodyHandle body) const
+    {
+        (void)body;
+        return true;
+    }
+    virtual void SetBodyActive(BodyHandle body, bool active)
+    {
+        (void)body;
+        (void)active;
+    }
+
+    // Opaque solver state serialization and determinism diagnostics.
+    virtual bool SaveSolverState(std::vector<uint8>& outBytes, SolverStateMask mask = SolverStateMask::All) const
+    {
+        outBytes.clear();
+        (void)mask;
+        return false;
+    }
+    virtual bool RestoreSolverState(std::span<const uint8> bytes)
+    {
+        (void)bytes;
+        return false;
+    }
+    virtual bool ValidateSolverState(std::span<const uint8> expectedBytes,
+                                     PhysicsDeterminismCheckResult& outResult) const
+    {
+        outResult = {};
+        (void)expectedBytes;
+        return false;
+    }
+    virtual bool IsCrossPlatformDeterministicEnabled() const { return false; }
+    virtual PhysicsDeterminismInfo GetDeterminismInfo() const { return {}; }
+    virtual uint64 ComputeDeterministicBodyChecksum(std::vector<DeterministicBodyRecord>* outSortedBodies = nullptr) const
+    {
+        if (outSortedBodies)
+            outSortedBodies->clear();
+        return 0u;
+    }
+
     // Continuous forces/torques accumulate and apply during the next Step;
     // impulses change velocity immediately. The "AtPosition" variants apply at
     // a world-space point, producing torque (used for buoyancy at probe points).

@@ -45,14 +45,16 @@ struct ImpostorBakeRequest
     std::vector<ImpostorBakePart> Parts;
 };
 
-/// A baked atlas with two square textures, each FramesPerSide * FrameSize pixels on a side.
+/// A baked atlas with three square textures, each FramesPerSide * FrameSize pixels on a side.
 /// The 8x8, 128-pixel hemisphere shares three tiles with a dedicated overhead view.
-/// Color: RGB base colour, A coverage. NormalDepth: RGB object normal * 0.5 + 0.5, A the depth along
-/// the frame axis (1 at the bounding sphere's near side, 0 at its far side).
+/// Color: RGB base color, A coverage. NormalDepth: RGB object normal * 0.5 + 0.5, A the depth along
+/// the frame axis (1 at the bounding sphere's near side, 0 at its far side). Surface: RGB roughness,
+/// metallic, and AO, A transmission/subsurface share, premultiplied by coverage.
 struct ImpostorAtlas
 {
     Rendering::TextureHandle Color;
     Rendering::TextureHandle NormalDepth;
+    Rendering::TextureHandle Surface;
     uint32 HighestReadyMip = 0;
     bool HasPoleFrame = false;
     Rendering::TextureHandle Silhouette; // Eight packed strip bounds per view.
@@ -97,7 +99,7 @@ private:
     struct AtlasTextures
     {
         ImpostorAtlas Atlas;
-        std::array<std::vector<Rendering::TextureViewHandle>, 2> SampleViews;
+        std::array<std::vector<Rendering::TextureViewHandle>, 3> SampleViews;
         uint32 MipCount = 1;
     };
     struct PendingBake
@@ -110,7 +112,7 @@ private:
         const bool* ClearSubmitted = nullptr;
         const bool* SilhouetteRecorded = nullptr;
         std::array<const bool*, kFramesPerRenderedFrame> TileSubmitted{};
-        std::array<const bool*, 2> Recorded{};
+        std::array<const bool*, 3> Recorded{};
     };
     // Draw commands and push constants live until the frame that declared them executes.
     static constexpr uint32 kFrameSlots = 4;
@@ -129,13 +131,14 @@ private:
                            const ImpostorAtlasKey& key, Rendering::RenderGraph::RGTexture color);
     bool DeclareMip(Rendering::RenderGraph::RGFrame& frame, RenderServices& services, AtlasTextures& textures,
                     const ImpostorAtlasKey& key,
-                    const std::array<Rendering::RenderGraph::RGTexture, 2>& resources);
+                    const std::array<Rendering::RenderGraph::RGTexture, 3>& resources);
     static void DestroyAtlas(Rendering::IDevice& device, AtlasTextures& textures);
     void FreeTextures(Rendering::IDevice* device, const ImpostorAtlasKey& key);
     uint32 SettledFrames(RenderServices& services, const BakeJob& job);
     void DeclareAtlasFrame(Rendering::RenderGraph::RGFrame& frame, RenderServices& services, const BakeJob& job,
                            Rendering::RenderGraph::RGTexture color, Rendering::RenderGraph::RGTexture normalDepth,
-                           Rendering::RenderGraph::RGTexture depth, uint32 atlasFrame, FrameSlot& slot, bool* submitted = nullptr);
+                           Rendering::RenderGraph::RGTexture surface, Rendering::RenderGraph::RGTexture depth,
+                           uint32 atlasFrame, FrameSlot& slot, bool* submitted = nullptr);
 
     std::mutex m_Mutex;
     ImpostorAtlasCache m_Cache{kDefaultBudgetBytes};

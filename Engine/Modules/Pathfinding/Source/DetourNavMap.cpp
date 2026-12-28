@@ -135,13 +135,16 @@ const char* RefuseTileData(const NavMeshTileData& tile)
         return "the tile is not Detour tile data of this version";
     if (header.x != tile.Key.X || header.y != tile.Key.Z || header.layer != 0)
         return "the tile's coordinates are not its key's";
-    const int32 counts[] = {header.polyCount, header.vertCount, header.maxLinkCount, header.detailMeshCount,
-                            header.detailVertCount, header.detailTriCount, header.bvNodeCount};
+    const int32 counts[] = {header.polyCount,       header.vertCount,      header.maxLinkCount,
+                            header.detailMeshCount, header.detailVertCount, header.detailTriCount,
+                            header.bvNodeCount,     header.offMeshConCount, header.offMeshBase};
     for (const int32 count : counts)
         if (count < 0 || count > (1 << 20))
             return "a count in the tile's header is out of range";
     if (header.polyCount > static_cast<int32>(DetourNavMap::kMaxPolygonsPerTile) || header.maxLinkCount < 1 ||
-        header.detailMeshCount != header.polyCount || header.offMeshConCount != 0 || header.offMeshBase != header.polyCount)
+        header.offMeshConCount > header.polyCount ||
+        header.offMeshBase != header.polyCount - header.offMeshConCount ||
+        header.detailMeshCount != header.offMeshBase)
         return "the tile's header does not describe a tile this engine builds";
 
     const size_t headerSize = static_cast<size_t>(dtAlign4(sizeof(dtMeshHeader)));
@@ -152,16 +155,19 @@ const char* RefuseTileData(const NavMeshTileData& tile)
     const size_t detailVertsSize = static_cast<size_t>(dtAlign4(sizeof(float) * 3 * header.detailVertCount));
     const size_t detailTrisSize = static_cast<size_t>(dtAlign4(sizeof(unsigned char) * 4 * header.detailTriCount));
     const size_t bvTreeSize = static_cast<size_t>(dtAlign4(sizeof(dtBVNode) * header.bvNodeCount));
+    const size_t offMeshConsSize = static_cast<size_t>(dtAlign4(sizeof(dtOffMeshConnection) * header.offMeshConCount));
     if (headerSize + vertsSize + polysSize + linksSize + detailMeshesSize + detailVertsSize + detailTrisSize +
-            bvTreeSize !=
+            bvTreeSize + offMeshConsSize !=
         data.size())
         return "the tile's sections do not add up to its size";
 
-    const uint8* polysAt = data.data() + headerSize + vertsSize;
+    const uint8* vertsAt = data.data() + headerSize;
+    const uint8* polysAt = vertsAt + vertsSize;
     const uint8* detailMeshesAt = polysAt + polysSize + linksSize;
     const uint8* detailTrisAt = detailMeshesAt + detailMeshesSize + detailVertsSize;
     const uint8* bvTreeAt = detailTrisAt + detailTrisSize;
-    for (int32 p = 0; p < header.polyCount; ++p)
+    const uint8* offMeshConsAt = bvTreeAt + bvTreeSize;
+    for (int32 p = 0; p < header.offMeshBase; ++p)
     {
         dtPoly poly;
         std::memcpy(&poly, polysAt + sizeof(dtPoly) * p, sizeof(poly));
@@ -172,7 +178,7 @@ const char* RefuseTileData(const NavMeshTileData& tile)
             if (poly.verts[v] >= header.vertCount)
                 return "a polygon of the tile names a vertex it does not have";
             const uint16 neighbour = poly.neis[v];
-            if (neighbour != 0 && (neighbour & DT_EXT_LINK) == 0 && neighbour > header.polyCount)
+            if (neighbour != 0 && (neighbour & DT_EXT_LINK) == 0 && neighbour > header.offMeshBase)
                 return "a polygon of the tile names a neighbor it does not have";
         }
         dtPolyDetail detail;
@@ -188,11 +194,64 @@ const char* RefuseTileData(const NavMeshTileData& tile)
                     return "a detail triangle of the tile names a vertex it does not have";
         }
     }
+    for (int32 p = header.offMeshBase; p < header.polyCount; ++p)
+    {
+        dtPoly poly;
+        std::memcpy(&poly, polysAt + sizeof(dtPoly) * p, sizeof(poly));
+        if (poly.vertCount != 2 || poly.getType() != DT_POLYTYPE_OFFMESH_CONNECTION)
+            return "an off-mesh connection polygon of the tile is malformed";
+        if (poly.verts[0] >= header.vertCount || poly.verts[1] >= header.vertCount)
+            return "an off-mesh connection polygon names a vertex it does not have";
+        if (poly.neis[0] != 0 || poly.neis[1] != 0)
+            return "an off-mesh connection polygon carries unexpected neighbor links";
+    }
+    if (header.offMeshConCount > 0)
+    {
+        std::vector<uint8> seenPolys(static_cast<size_t>(header.offMeshConCount), 0);
+        for (int32 c = 0; c < header.offMeshConCount; ++c)
+        {
+            dtOffMeshConnection con;
+            std::memcpy(&con, offMeshConsAt + sizeof(dtOffMeshConnection) * c, sizeof(con));
+            const int32 conPoly = static_cast<int32>(con.poly);
+            if (conPoly < header.offMeshBase || conPoly >= header.polyCount)
+                return "an off-mesh connection names a polygon it does not own";
+            const size_t localIdx = static_cast<size_t>(conPoly - header.offMeshBase);
+            if (seenPolys[localIdx] != 0)
+                return "two off-mesh connections reference the same polygon";
+            seenPolys[localIdx] = 1;
+            for (int32 axis = 0; axis < 6; ++axis)
+            {
+                if (!std::isfinite(con.pos[axis]))
+                    return "an off-mesh connection endpoint is not finite";
+            }
+            if (!std::isfinite(con.rad) || con.rad < 0.0f)
+                return "an off-mesh connection radius is negative or not finite";
+            if ((con.flags & ~static_cast<uint8>(DT_OFFMESH_CON_BIDIR)) != 0)
+                return "an off-mesh connection carries invalid direction flags";
+            OffMeshLinkType decodedType = OffMeshLinkType::Jump;
+            uint32 decodedUserId = 0;
+            if (!UnpackOffMeshUserId(con.userId, decodedType, decodedUserId))
+                return "an off-mesh connection user id encodes an unknown link type";
+            dtPoly poly;
+            std::memcpy(&poly, polysAt + sizeof(dtPoly) * con.poly, sizeof(poly));
+            float32 vertA[3]{};
+            float32 vertB[3]{};
+            std::memcpy(vertA, vertsAt + sizeof(float32) * 3 * poly.verts[0], sizeof(vertA));
+            std::memcpy(vertB, vertsAt + sizeof(float32) * 3 * poly.verts[1], sizeof(vertB));
+            constexpr float32 kEndpointEpsilon = 1.0e-3f;
+            for (int32 axis = 0; axis < 3; ++axis)
+            {
+                if (std::abs(vertA[axis] - con.pos[axis]) > kEndpointEpsilon ||
+                    std::abs(vertB[axis] - con.pos[axis + 3]) > kEndpointEpsilon)
+                    return "an off-mesh connection endpoint does not match its polygon vertices";
+            }
+        }
+    }
     for (int32 n = 0; n < header.bvNodeCount; ++n)
     {
         dtBVNode node;
         std::memcpy(&node, bvTreeAt + sizeof(dtBVNode) * n, sizeof(node));
-        if (node.i >= header.polyCount || node.i < -header.bvNodeCount)
+        if (node.i >= header.offMeshBase || node.i < -header.bvNodeCount)
             return "a bounding-volume node of the tile names a polygon it does not have";
     }
     return nullptr;
@@ -244,7 +303,10 @@ struct DetourNavMap::Impl
     // handler on the main thread before the frame's systems start (their waves join before the step ends).
     std::vector<dtPolyRef> PathPolys;
     std::vector<float32> StraightPath;
+    std::vector<uint8> StraightPathFlags;
+    std::vector<dtPolyRef> StraightPathRefs;
     std::vector<Mathematics::WorldPosition> PathPoints;
+    std::vector<OffMeshLinkTraversal> PathTraversals;
 
     // Rebuilt from the tiles on first access after AddTile or RemoveTile changed them.
     mutable std::vector<float32> DebugVertices;
@@ -454,8 +516,67 @@ bool DetourNavMap::BuildTile(const NavMeshSettings& settings, const NavTileKey& 
         outError = std::string("the navigation mesh settings are refused: ") + refusal;
         return false;
     }
+    if (geometry.OffMeshLinkCount > 0 && !geometry.OffMeshLinks)
+    {
+        outError = "off-mesh link count is non-zero but no descriptors were supplied";
+        return false;
+    }
     if (!geometry.Vertices || geometry.VertexCount == 0 || !geometry.Indices || geometry.TriangleCount == 0)
+    {
+        if (geometry.OffMeshLinkCount > 0)
+        {
+            outError = "off-mesh links require walkable geometry in the tile";
+            return false;
+        }
         return true;
+    }
+    if (geometry.OffMeshLinkCount > kMaxPolygonsPerTile)
+    {
+        outError = "the tile has more off-mesh links than a tile can hold";
+        return false;
+    }
+    std::vector<float32> offMeshVerts;
+    std::vector<float32> offMeshRadii;
+    std::vector<uint16> offMeshFlags;
+    std::vector<uint8> offMeshAreas;
+    std::vector<uint8> offMeshDirs;
+    std::vector<uint32> offMeshUserIds;
+    if (geometry.OffMeshLinkCount > 0)
+    {
+        const size_t linkCount = static_cast<size_t>(geometry.OffMeshLinkCount);
+        offMeshVerts.reserve(linkCount * 6);
+        offMeshRadii.reserve(linkCount);
+        offMeshFlags.reserve(linkCount);
+        offMeshAreas.reserve(linkCount);
+        offMeshDirs.reserve(linkCount);
+        offMeshUserIds.reserve(linkCount);
+        for (uint32 i = 0; i < geometry.OffMeshLinkCount; ++i)
+        {
+            const OffMeshLink& link = geometry.OffMeshLinks[i];
+            if (const char* reason = ValidateOffMeshLink(link))
+            {
+                outError = std::string("off-mesh link ") + std::to_string(i) + " refused: " + reason;
+                return false;
+            }
+            uint32 packedId = 0;
+            if (!PackOffMeshUserId(link.Type, link.UserId, packedId))
+            {
+                outError = std::string("off-mesh link ") + std::to_string(i) + " refused: could not pack type and user id";
+                return false;
+            }
+            offMeshVerts.push_back(link.Start.x);
+            offMeshVerts.push_back(link.Start.y);
+            offMeshVerts.push_back(link.Start.z);
+            offMeshVerts.push_back(link.End.x);
+            offMeshVerts.push_back(link.End.y);
+            offMeshVerts.push_back(link.End.z);
+            offMeshRadii.push_back(link.Radius);
+            offMeshFlags.push_back(link.Flags);
+            offMeshAreas.push_back(link.Area);
+            offMeshDirs.push_back(link.Bidirectional ? static_cast<uint8>(DT_OFFMESH_CON_BIDIR) : uint8{0});
+            offMeshUserIds.push_back(packedId);
+        }
+    }
 
     Mathematics::Vector3 geometryMin;
     Mathematics::Vector3 geometryMax;
@@ -549,10 +670,11 @@ bool DetourNavMap::BuildTile(const NavMeshSettings& settings, const NavTileKey& 
     rcPolyMesh& polyMesh = *scratch.PolyMesh;
     if (polyMesh.npolys == 0)
         return true;
-    if (static_cast<uint32>(polyMesh.npolys) > kMaxPolygonsPerTile)
+    if (static_cast<uint64>(polyMesh.npolys) + static_cast<uint64>(geometry.OffMeshLinkCount) > kMaxPolygonsPerTile)
     {
-        outError = "the tile has " + std::to_string(polyMesh.npolys) + " polygons and a tile holds " +
-                   std::to_string(kMaxPolygonsPerTile) + ": raise Cell Size";
+        outError = "the tile has " + std::to_string(polyMesh.npolys) + " polygons and " +
+                   std::to_string(geometry.OffMeshLinkCount) + " off-mesh links, and a tile holds " +
+                   std::to_string(kMaxPolygonsPerTile) + ": raise Cell Size or reduce off-mesh links";
         return false;
     }
     for (int32 i = 0; i < polyMesh.npolys; ++i)
@@ -571,6 +693,16 @@ bool DetourNavMap::BuildTile(const NavMeshSettings& settings, const NavTileKey& 
     params.detailVertsCount = scratch.DetailMesh->nverts;
     params.detailTris = scratch.DetailMesh->tris;
     params.detailTriCount = scratch.DetailMesh->ntris;
+    if (geometry.OffMeshLinkCount > 0)
+    {
+        params.offMeshConVerts = offMeshVerts.data();
+        params.offMeshConRad = offMeshRadii.data();
+        params.offMeshConFlags = offMeshFlags.data();
+        params.offMeshConAreas = offMeshAreas.data();
+        params.offMeshConDir = offMeshDirs.data();
+        params.offMeshConUserID = offMeshUserIds.data();
+        params.offMeshConCount = static_cast<int32>(geometry.OffMeshLinkCount);
+    }
     params.walkableHeight = settings.AgentHeight;
     params.walkableRadius = settings.AgentRadius;
     params.walkableClimb = CellClimbFor(settings);
@@ -590,8 +722,12 @@ bool DetourNavMap::BuildTile(const NavMeshSettings& settings, const NavTileKey& 
         outError = "Detour refused the tile's polygons";
         return false;
     }
+    dtMeshHeader builtHeader{};
+    if (navDataSize >= static_cast<int32>(sizeof(dtMeshHeader)))
+        std::memcpy(&builtHeader, navData, sizeof(builtHeader));
     outTile.Data.assign(navData, navData + navDataSize);
-    outTile.PolygonCount = static_cast<uint32>(polyMesh.npolys);
+    outTile.PolygonCount = builtHeader.polyCount > 0 ? static_cast<uint32>(builtHeader.polyCount)
+                                                     : static_cast<uint32>(polyMesh.npolys);
     dtFree(navData);
     return true;
 }
@@ -743,6 +879,52 @@ uint32 DetourNavMap::GetPolygonCount() const
     return count;
 }
 
+uint32 DetourNavMap::GetOffMeshLinkCount() const
+{
+    if (!IsBuilt())
+        return 0;
+    const dtNavMesh* navMesh = m_Impl->NavMesh;
+    uint32 count = 0;
+    for (int32 i = 0; i < navMesh->getMaxTiles(); ++i)
+    {
+        const dtMeshTile* tile = navMesh->getTile(i);
+        if (tile && tile->header)
+            count += static_cast<uint32>(tile->header->offMeshConCount);
+    }
+    return count;
+}
+
+void DetourNavMap::CopyOffMeshLinks(std::vector<OffMeshLink>& outLinks) const
+{
+    outLinks.clear();
+    if (!IsBuilt())
+        return;
+    const dtNavMesh* navMesh = m_Impl->NavMesh;
+    for (int32 i = 0; i < navMesh->getMaxTiles(); ++i)
+    {
+        const dtMeshTile* tile = navMesh->getTile(i);
+        if (!tile || !tile->header || !tile->offMeshCons)
+            continue;
+        for (int32 c = 0; c < tile->header->offMeshConCount; ++c)
+        {
+            const dtOffMeshConnection& con = tile->offMeshCons[c];
+            OffMeshLink link;
+            link.Start = Mathematics::Vector3(con.pos[0], con.pos[1], con.pos[2]);
+            link.End = Mathematics::Vector3(con.pos[3], con.pos[4], con.pos[5]);
+            link.Radius = con.rad;
+            link.Bidirectional = (con.flags & DT_OFFMESH_CON_BIDIR) != 0;
+            if (static_cast<int32>(con.poly) < tile->header->polyCount)
+            {
+                const dtPoly& poly = tile->polys[con.poly];
+                link.Flags = poly.flags;
+                link.Area = poly.getArea();
+            }
+            UnpackOffMeshUserId(con.userId, link.Type, link.UserId);
+            outLinks.push_back(link);
+        }
+    }
+}
+
 uint64 DetourNavMap::GetTileDataBytes() const
 {
     if (!IsBuilt())
@@ -770,6 +952,13 @@ void DetourNavMap::CopyTiles(std::vector<NavMeshTileData>& out) const
 
 PathStatus DetourNavMap::FindPath(const PathRequest& request, PathBuffer& pathBuffer, PathHandle& outPath) const
 {
+    return FindPath(request, pathBuffer, outPath, m_Impl->PathTraversals);
+}
+
+PathStatus DetourNavMap::FindPath(const PathRequest& request, PathBuffer& pathBuffer, PathHandle& outPath,
+                                  std::vector<OffMeshLinkTraversal>& outTraversals) const
+{
+    outTraversals.clear();
     if (!IsBuilt())
         return PathStatus::Failed;
 
@@ -800,15 +989,18 @@ PathStatus DetourNavMap::FindPath(const PathRequest& request, PathBuffer& pathBu
     if (dtStatusFailed(findPathStatus) || pathPolyCount == 0)
         return PathStatus::Failed;
 
-    // The straight path has at most one corner at each of the pathPolyCount - 1 polygon edges, plus its
-    // start and its end. The buffer holds one point more than that.
-    const int32 maxStraightPathPoints = pathPolyCount + 2;
+    // Off-mesh connections can contribute both entry and exit waypoints, so budget 2 per polygon plus endpoints.
+    const int32 maxStraightPathPoints = pathPolyCount * 2 + 2;
     std::vector<float32>& straightPath = m_Impl->StraightPath;
+    std::vector<uint8>& straightPathFlags = m_Impl->StraightPathFlags;
+    std::vector<dtPolyRef>& straightPathRefs = m_Impl->StraightPathRefs;
     straightPath.resize(static_cast<std::size_t>(maxStraightPathPoints) * 3);
+    straightPathFlags.resize(static_cast<std::size_t>(maxStraightPathPoints));
+    straightPathRefs.resize(static_cast<std::size_t>(maxStraightPathPoints));
     int32 straightPathCount = 0;
     const dtStatus straightStatus = m_Impl->NavQuery->findStraightPath(
-        nearestStartPos.v, nearestEndPos.v, pathPolys.data(), pathPolyCount, straightPath.data(), nullptr, nullptr,
-        &straightPathCount, maxStraightPathPoints);
+        nearestStartPos.v, nearestEndPos.v, pathPolys.data(), pathPolyCount, straightPath.data(),
+        straightPathFlags.data(), straightPathRefs.data(), &straightPathCount, maxStraightPathPoints);
     if (dtStatusFailed(straightStatus) || straightPathCount == 0)
         return PathStatus::Failed;
 
@@ -817,7 +1009,61 @@ PathStatus DetourNavMap::FindPath(const PathRequest& request, PathBuffer& pathBu
     for (int32 i = 0; i < straightPathCount; ++i)
         points[i] = m_Impl->ToWorld(&straightPath[i * 3]);
 
+    // Extract off-mesh link traversal metadata using the straight path vertex flags and polygon refs.
+    std::vector<OffMeshLinkTraversal> localTraversals;
+    int32 polyCursor = 0;
+    for (int32 i = 0; i < straightPathCount; ++i)
+    {
+        if ((straightPathFlags[static_cast<std::size_t>(i)] & DT_STRAIGHTPATH_OFFMESH_CONNECTION) == 0)
+            continue;
+        const dtPolyRef offMeshRef = straightPathRefs[static_cast<std::size_t>(i)];
+        const dtOffMeshConnection* con = m_Impl->NavMesh->getOffMeshConnectionByRef(offMeshRef);
+        if (!con)
+            continue;
+
+        dtPolyRef prevRef = 0;
+        for (int32 p = polyCursor; p < pathPolyCount; ++p)
+        {
+            if (pathPolys[static_cast<std::size_t>(p)] == offMeshRef)
+            {
+                prevRef = (p > 0) ? pathPolys[static_cast<std::size_t>(p - 1)] : 0;
+                polyCursor = p + 1;
+                break;
+            }
+        }
+
+        float32 linkStart[3]{con->pos[0], con->pos[1], con->pos[2]};
+        float32 linkEnd[3]{con->pos[3], con->pos[4], con->pos[5]};
+        if (prevRef != 0)
+        {
+            float32 epStart[3]{};
+            float32 epEnd[3]{};
+            if (dtStatusSucceed(m_Impl->NavMesh->getOffMeshConnectionPolyEndPoints(prevRef, offMeshRef, epStart, epEnd)))
+            {
+                std::memcpy(linkStart, epStart, sizeof(linkStart));
+                std::memcpy(linkEnd, epEnd, sizeof(linkEnd));
+            }
+        }
+
+        const Mathematics::Vector3 startVec(linkStart[0], linkStart[1], linkStart[2]);
+        const Mathematics::Vector3 authoredA(con->pos[0], con->pos[1], con->pos[2]);
+        const Mathematics::Vector3 authoredB(con->pos[3], con->pos[4], con->pos[5]);
+        const bool forward = (startVec - authoredA).LengthSquared() <= (startVec - authoredB).LengthSquared();
+
+        OffMeshLinkTraversal traversal;
+        traversal.WaypointIndex = static_cast<uint32>(i);
+        UnpackOffMeshUserId(con->userId, traversal.Type, traversal.UserId);
+        traversal.Start = m_Impl->ToWorld(linkStart);
+        traversal.End = m_Impl->ToWorld(linkEnd);
+        traversal.Forward = forward;
+        localTraversals.push_back(traversal);
+    }
+
     outPath = pathBuffer.AllocatePath(points.data(), static_cast<uint32>(points.size()));
+    if (!localTraversals.empty())
+        pathBuffer.SetTraversals(outPath, localTraversals);
+    if (&outTraversals != &m_Impl->PathTraversals)
+        outTraversals = std::move(localTraversals);
 
     // Partial: the search did not reach the end polygon, or a buffer cut the path short of it.
     const bool isPartial = dtStatusDetail(findPathStatus, DT_PARTIAL_RESULT) ||
@@ -1058,6 +1304,16 @@ uint32 DetourNavMap::GetPolygonCount() const
     return 0;
 }
 
+uint32 DetourNavMap::GetOffMeshLinkCount() const
+{
+    return 0;
+}
+
+void DetourNavMap::CopyOffMeshLinks(std::vector<OffMeshLink>& outLinks) const
+{
+    outLinks.clear();
+}
+
 uint64 DetourNavMap::GetTileDataBytes() const
 {
     return 0;
@@ -1070,6 +1326,13 @@ void DetourNavMap::CopyTiles(std::vector<NavMeshTileData>& out) const
 
 PathStatus DetourNavMap::FindPath(const PathRequest& /*request*/, PathBuffer& /*pathBuffer*/, PathHandle& /*outPath*/) const
 {
+    return PathStatus::Failed;
+}
+
+PathStatus DetourNavMap::FindPath(const PathRequest& /*request*/, PathBuffer& /*pathBuffer*/, PathHandle& /*outPath*/,
+                                  std::vector<OffMeshLinkTraversal>& outTraversals) const
+{
+    outTraversals.clear();
     return PathStatus::Failed;
 }
 

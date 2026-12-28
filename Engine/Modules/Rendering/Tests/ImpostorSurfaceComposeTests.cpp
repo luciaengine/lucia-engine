@@ -99,6 +99,22 @@ TEST(ImpostorSurfaceCompose, TheCardComposesWithTheMeshCrossfadeInColorAndPrepas
                    "crossfade depth prepass");
 }
 
+TEST(ImpostorSurfaceCompose, TheCardComposesWithSubsurfaceAndSurfaceAtlas)
+{
+    auto card = ImpostorDocument();
+    card.properties["impostorHasSurface"] = 1.0f;
+    card.textures["metallicRoughnessMap"] = std::string{};
+    ExpectCompiles(card,
+                   MaterialKeyword::Instanced | MaterialKeyword::ForwardPlus | MaterialKeyword::Shadows |
+                       MaterialKeyword::Subsurface,
+                   "subsurface scene card");
+    card.vertexModifier = "VertexModifiers/forest_impostor.glsl";
+    card.customVertexShader = true;
+    ExpectCompiles(card,
+                   MaterialKeyword::ForwardPlus | MaterialKeyword::Shadows | MaterialKeyword::Subsurface,
+                   "subsurface packed forest card");
+}
+
 TEST(ImpostorSurfaceCompose, ThePackedForestCardComposesForColorAndDepth)
 {
     struct RestoreProfile

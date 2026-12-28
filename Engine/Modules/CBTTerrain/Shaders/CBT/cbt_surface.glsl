@@ -220,6 +220,11 @@ layout(set = 2, binding = 33) uniform sampler2D cbt_NormalChain;
 
 #endif // GE_COMPAT_PROFILE
 
+#ifdef GE_CBT_HOLE_MASK
+// Opt-in terrain cutout mask (zero bindings and identical shading when undefined).
+#include "cbt_hole_mask.glsl"
+#endif
+
 
 // Requires: Includes/surface_io.glsl (included by the adapter)
 
@@ -1463,6 +1468,14 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         o.roughness = 1.0;
         o.emissive = vec3(0.0);
     }
+#ifdef GE_CBT_HOLE_MASK
+    // Discard after all derivatives in EvaluateSurface have executed in uniform quad control flow.
+    if (!isSphere && CBT_SampleHoleMaskDiscard(sIn.uv0))
+    {
+        o.opacity = 0.0;
+        discard;
+    }
+#endif
     return o;
 }
 #endif

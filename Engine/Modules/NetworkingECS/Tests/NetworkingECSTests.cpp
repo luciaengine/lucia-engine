@@ -10,6 +10,7 @@
 #include "NetworkingECS/Components/ReplicatedTransform.h"
 #include "NetworkingECS/NetworkPhysicsRollbackBridge.h"
 #include "NetworkingECS/NetworkWorldService.h"
+#include "NetworkingECS/Systems/NetworkReplicationSystem.h"
 #include "Physics/PhysicsBackend.h"
 #include "Physics/PhysicsShapes.h"
 #include "Physics/PhysicsWorld.h"
@@ -19,6 +20,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 using namespace GameEngine;
@@ -316,4 +318,146 @@ TEST(NetworkingECSTest, RestartHostRestoresExistingReplicatedEntity)
     systems.Update(world, 1.0f / 60.0f);
     EXPECT_NE(session.FindEntity(id), nullptr);
     NetworkWorldService::UnregisterWorldSession(world);
+}
+
+TEST(NetworkingECSTest, LargeWorldPositionPredictionReconciliationAndLagHistory)
+{
+    ECS::World hostWorld;
+    ECS::World clientWorld;
+    ECS::SystemManager hostSystems;
+    ECS::SystemManager clientSystems;
+    hostSystems.SetRunPlayOnlySystems(true);
+    clientSystems.SetRunPlayOnlySystems(true);
+
+    NetworkSession hostSession;
+    NetworkSession clientSession;
+    NetworkSessionConfig hostCfg{};
+    hostCfg.Role = NetworkRole::Host;
+    hostCfg.Transport = NetworkTransportKind::Loopback;
+    hostCfg.Port = 28945u;
+    hostCfg.TickRateHz = 60u;
+    ASSERT_TRUE(hostSession.StartHost(hostCfg));
+
+    NetworkSessionConfig clientCfg{};
+    clientCfg.Role = NetworkRole::Client;
+    clientCfg.Transport = NetworkTransportKind::Loopback;
+    clientCfg.Port = 28945u;
+    clientCfg.ConnectAddress = "loopback://127.0.0.1:28945";
+    clientCfg.TickRateHz = 60u;
+    ASSERT_TRUE(clientSession.Connect(clientCfg));
+
+    NetworkWorldService::RegisterWorldSession(hostWorld, &hostSession);
+    NetworkWorldService::RegisterWorldSession(clientWorld, &clientSession);
+
+    auto hostSystem = std::make_unique<NetworkReplicationSystem>();
+    LagCompensationHistory lagHistory(LagCompConfig{0.5, 32u});
+    hostSystem->SetLagCompensationHistory(&lagHistory);
+    hostSystems.InstallSystem(std::move(hostSystem),
+                              ECS::SystemManager::kAppendSystem,
+                              NetworkReplicationSystem::Cadence,
+                              NetworkReplicationSystem::Time,
+                              NetworkReplicationSystem::RunsIn);
+
+    auto clientSystem = std::make_unique<NetworkReplicationSystem>();
+    NetworkReplicationSystem* clientSystemPtr = clientSystem.get();
+    clientSystem->SetFixedSimulationStep(1.0f / 60.0f);
+    clientSystem->SetPredictionSimulator(
+        [](const PredictedEntityState& prev, const SimInputFrame& input, float32 dt) {
+            PredictedEntityState next = prev;
+            next.Tick = input.Tick;
+            next.Position = prev.Position + Mathematics::Vector3(input.MoveX * 6.0f * dt, 0.0f, 0.0f);
+            return next;
+        });
+    clientSystems.InstallSystem(std::move(clientSystem),
+                                ECS::SystemManager::kAppendSystem,
+                                NetworkReplicationSystem::Cadence,
+                                NetworkReplicationSystem::Time,
+                                NetworkReplicationSystem::RunsIn);
+
+    for (int i = 0; i < 6; ++i)
+    {
+        hostSession.StepNetworkTick();
+        clientSession.StepNetworkTick();
+    }
+
+    const Mathematics::WorldPosition farPos{1.0e8, 2.0, -5.0e7};
+    ECS::EntityHandle hostEntity = hostWorld.CreateEntity();
+    hostWorld.AddComponentImmediate<Components::Transform>(
+        hostEntity,
+        Components::Transform::FromTRS(farPos, Mathematics::Quaternion::Identity(),
+                                       Mathematics::Vector3(1.0f, 1.0f, 1.0f)));
+    NetIdentity hostId{};
+    hostId.AlwaysRelevant = true;
+    hostId.OwnerPeerId = clientSession.LocalPeerId();
+    hostWorld.AddComponentImmediate<NetIdentity>(hostEntity, hostId);
+    ReplicatedTransform hostRepl{};
+    hostRepl.InterpolationSpeed = 0.0f;
+    hostWorld.AddComponentImmediate<ReplicatedTransform>(hostEntity, hostRepl);
+    ReplicatedState hostState{};
+    ASSERT_TRUE(hostState.SetBytes(std::array<uint8, 1>{1u}));
+    hostWorld.AddComponentImmediate<ReplicatedState>(hostEntity, hostState);
+
+    for (int i = 0; i < 8; ++i)
+    {
+        hostSystems.Update(hostWorld, 1.0f / 60.0f);
+        hostSession.StepNetworkTick();
+        clientSession.StepNetworkTick();
+        clientSystems.Update(clientWorld, 1.0f / 60.0f);
+    }
+
+    EXPECT_GT(lagHistory.FrameCount(), 0u);
+    const uint64 netId = hostWorld.GetComponent<NetIdentity>(hostEntity)->NetId;
+
+    bool foundClient = false;
+    ECS::EntityHandle clientEntity{};
+    clientWorld.Query<ECS::Read<NetIdentity>>().Each([&](ECS::EntityHandle e, const NetIdentity& id) {
+        if (id.NetId == netId)
+        {
+            foundClient = true;
+            clientEntity = e;
+        }
+    });
+    ASSERT_TRUE(foundClient);
+    const auto* clientTx = clientWorld.GetComponent<Components::Transform>(clientEntity);
+    ASSERT_NE(clientTx, nullptr);
+    EXPECT_NEAR(clientTx->Position.X, farPos.X, 1.0e-3);
+    EXPECT_NEAR(clientTx->Position.Z, farPos.Z, 1.0e-3);
+
+    // Switch client proxy to ClientPredicted, seed divergent prediction history, and reconcile.
+    clientWorld.GetComponentForWrite<NetIdentity>(clientEntity)->Authority = NetAuthority::ClientPredicted;
+    PredictedEntityState badPred{};
+    badPred.Tick = 2u;
+    badPred.Position = farPos + Mathematics::Vector3(2.0f, 0.0f, 0.0f);
+    clientSystemPtr->RecordPredictedEntityState(netId, badPred);
+    SimInputFrame unacked{};
+    unacked.Tick = 3u;
+    unacked.MoveX = 1.0f;
+    clientSystemPtr->SubmitPredictedInput(netId, unacked);
+
+    // Advance host StateVersion to 2 and move sub-centimeter distance (0.25 m).
+    if (auto* tx = hostWorld.GetComponentForWrite<Components::Transform>(hostEntity))
+        tx->Position = farPos + Mathematics::Vector3(0.25f, 0.0f, 0.0f);
+    hostWorld.GetComponentForWrite<ReplicatedState>(hostEntity)->SetBytes(std::array<uint8, 1>{2u});
+
+    for (int i = 0; i < 8; ++i)
+    {
+        hostSystems.Update(hostWorld, 1.0f / 60.0f);
+        hostSession.StepNetworkTick();
+        clientSession.StepNetworkTick();
+        clientSystems.Update(clientWorld, 1.0f / 60.0f);
+    }
+
+    const PredictionReconciler* reconciler = clientSystemPtr->FindReconciler(netId);
+    ASSERT_NE(reconciler, nullptr);
+    EXPECT_EQ(reconciler->LastAckedTick(), 2u);
+    EXPECT_NEAR(clientWorld.GetComponent<ReplicatedTransform>(clientEntity)->TargetPosition.x,
+                static_cast<float32>(farPos.X + 0.35), 1.0e-1f);
+    const auto* reconciledAt3 = reconciler->FindPredictedState(3u);
+    ASSERT_NE(reconciledAt3, nullptr);
+    EXPECT_NEAR(reconciledAt3->Position.X - farPos.X, 0.35, 1.0e-3);
+
+    NetworkWorldService::UnregisterWorldSession(clientWorld);
+    NetworkWorldService::UnregisterWorldSession(hostWorld);
+    clientSession.Stop();
+    hostSession.Stop();
 }

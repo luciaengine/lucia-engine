@@ -1,10 +1,10 @@
 {
   "name": "lightmap-baking",
   "version": "0.1.0",
-  "displayName": "Lightmap Baking (Experimental)",
+  "displayName": "Lightmap Baking",
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/artwork.svg",
-  "description": "Bake static shadows into lightmaps for scene meshes. This experimental package adds the baking tools to the Editor.",
+  "description": "Bake static shadows into lightmaps for scene meshes. Adds the baking tools to the Editor.",
   "enabledByDefault": false,
   "assets": "Assets/",
   "modules": [

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/Rendering/Decals/DBufferDecal.h"
 #include "Engine/Rendering/IRenderFeature.h"
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector3.h"
@@ -30,10 +31,39 @@ struct alignas(16) VisBufferDecalGPU
     Mathematics::Matrix4x4 WorldToLocal{};
     Mathematics::Vector4 AlbedoOpacity{1.0f, 1.0f, 1.0f, 1.0f};
     Mathematics::Vector4 RoughnessMetallicEdge{0.5f, 0.0f, 0.08f, 0.25f}; // z = edgeFeather, w = minNdotD
-    Mathematics::Vector4 DecalForwardAndFlags{0.0f, 1.0f, 0.0f, 0.0f};  // w = blendMode (0=alpha, 1=mul, 2=add)
+    Mathematics::Vector4 DecalForwardAndFlags{0.0f, 1.0f, 0.0f, 0.0f};  // w = packed blendMode(0..3) | channelMask<<4
     Mathematics::Vector4 EmissiveAndOrder{0.0f, 0.0f, 0.0f, 0.0f};
 };
 static_assert(sizeof(VisBufferDecalGPU) == 128u, "VisBufferDecalGPU must match std430");
+
+/// Converts a VisBuffer decal record into the pre-lighting DBuffer contract struct.
+inline DBufferDecalGPU ToDBufferDecalGPU(const VisBufferDecalGPU& src)
+{
+    DBufferDecalGPU out{};
+    out.WorldToLocal = src.WorldToLocal;
+    out.AlbedoOpacity = src.AlbedoOpacity;
+    out.NormalAndAo = Mathematics::Vector4(src.DecalForwardAndFlags.x, src.DecalForwardAndFlags.y,
+                                           src.DecalForwardAndFlags.z, 1.0f);
+    out.OrmEdgeFade = src.RoughnessMetallicEdge;
+    out.ForwardFlags = src.DecalForwardAndFlags;
+    out.EmissiveAndOrder = src.EmissiveAndOrder;
+    return out;
+}
+
+/// Stable sort for VisBuffer decals by SortOrder ascending, breaking ties by blend-mode priority.
+inline void SortVisBufferDecals(std::span<VisBufferDecalGPU> decals)
+{
+    std::stable_sort(decals.begin(), decals.end(), [](const VisBufferDecalGPU& a, const VisBufferDecalGPU& b)
+    {
+        if (a.EmissiveAndOrder.w != b.EmissiveAndOrder.w)
+            return a.EmissiveAndOrder.w < b.EmissiveAndOrder.w;
+        const uint32_t prioA =
+            DecalBlendSortPriority(UnpackDecalBlendMode(UnpackDecalFlagsFromFloat(a.DecalForwardAndFlags.w)));
+        const uint32_t prioB =
+            DecalBlendSortPriority(UnpackDecalBlendMode(UnpackDecalFlagsFromFloat(b.DecalForwardAndFlags.w)));
+        return prioA < prioB;
+    });
+}
 
 struct VisBufferDecalInputs
 {
@@ -47,11 +77,13 @@ struct VisBufferDecalInputs
     uint32_t Width = 0u;
     uint32_t Height = 0u;
     std::span<const VisBufferDecalGPU> Decals{};
+    DecalChannelMask ActiveChannels = DecalChannelMask::All;
 };
 
 struct VisBufferDecalOutputs
 {
     Rendering::RenderGraph::RGTexture OutputColor{};
+    DBufferContract Contract{};
 };
 
 /// Projects deferred/VisBuffer OBB decals with edge feathering and angle fade in a single compute pass.

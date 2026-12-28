@@ -47,6 +47,9 @@ CompositeTrackType MapTimelineTrackType(TimelineTrackType type)
     case TimelineTrackType::Method: return CompositeTrackType::Method;
     case TimelineTrackType::Event: return CompositeTrackType::Event;
     case TimelineTrackType::Bezier: return CompositeTrackType::Bezier;
+    case TimelineTrackType::CameraCut:
+    case TimelineTrackType::SubSequence:
+        return CompositeTrackType::Animation;
     }
     return CompositeTrackType::Animation;
 }

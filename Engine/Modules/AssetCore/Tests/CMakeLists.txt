@@ -67,3 +67,25 @@ set_tests_properties(SharedFileReadTests PROPERTIES
     TIMEOUT 30
     LABELS "AssetCore;Unit"
 )
+
+add_executable(DerivedDataCacheTests
+    DerivedDataCacheTests.cpp
+)
+
+target_link_libraries(DerivedDataCacheTests
+    PRIVATE
+        AssetCore
+        FileSystemObjects
+        Logger
+        GTest::gtest
+        GTest::gtest_main
+)
+
+ge_set_output_tests(DerivedDataCacheTests)
+ge_stage_runtime_dependencies(DerivedDataCacheTests)
+
+add_test(NAME DerivedDataCacheTests COMMAND DerivedDataCacheTests)
+set_tests_properties(DerivedDataCacheTests PROPERTIES
+    TIMEOUT 30
+    LABELS "AssetCore;Unit"
+)

@@ -46,6 +46,15 @@ public:
 
     Vector3 GetAngularVelocity(BodyHandle body) const override;
     void SetAngularVelocity(BodyHandle body, const Vector3& velocity) override;
+    bool IsBodyActive(BodyHandle body) const override;
+    void SetBodyActive(BodyHandle body, bool active) override;
+    bool SaveSolverState(std::vector<uint8>& outBytes, SolverStateMask mask = SolverStateMask::All) const override;
+    bool RestoreSolverState(std::span<const uint8> bytes) override;
+    bool ValidateSolverState(std::span<const uint8> expectedBytes,
+                             PhysicsDeterminismCheckResult& outResult) const override;
+    bool IsCrossPlatformDeterministicEnabled() const override;
+    PhysicsDeterminismInfo GetDeterminismInfo() const override;
+    uint64 ComputeDeterministicBodyChecksum(std::vector<DeterministicBodyRecord>* outSortedBodies = nullptr) const override;
     void AddForce(BodyHandle body, const Vector3& force) override;
     void AddForceAtPosition(BodyHandle body, const Vector3& force, const WorldPosition& worldPosition) override;
     void AddTorque(BodyHandle body, const Vector3& torque) override;

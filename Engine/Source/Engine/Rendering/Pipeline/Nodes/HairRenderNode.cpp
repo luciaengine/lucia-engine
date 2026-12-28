@@ -165,7 +165,28 @@ void HairRenderNode::DeclareForView(ViewDeclare& d)
             });
 
             if (!headers.empty() && device)
+            {
                 feature.SetViewGroom(d.View.id, headers, vertices, materials, {}, sim, materialFollowsWeather);
+                if (ECS::World* worldPtr = ECS::World::FindLiveWorld(d.View.worldId))
+                {
+                    HairLodThresholds thresholds{};
+                    bool hasThresholds = false;
+                    worldPtr->Query<ECS::Read<Components::HairStrandGroom>>().Each(
+                        [&](ECS::EntityHandle, const Components::HairStrandGroom& g)
+                        {
+                            if (!hasThresholds && g.Enabled)
+                            {
+                                thresholds.StrandsMaxDistance = g.LodStrandsDistance;
+                                thresholds.CardsMaxDistance = g.LodCardsDistance;
+                                thresholds.MeshMaxDistance = g.LodMeshDistance;
+                                thresholds.HysteresisRatio = g.LodHysteresis;
+                                hasThresholds = true;
+                            }
+                        });
+                    if (hasThresholds)
+                        feature.SetViewHairLodThresholds(d.View.id, thresholds);
+                }
+            }
         }
     }
 
@@ -177,6 +198,26 @@ void HairRenderNode::DeclareForView(ViewDeclare& d)
     {
         d.PublishTexture(m_OutputKey, sceneColor);
         return;
+    }
+
+    if (const CameraData* cam = d.Services.Views().FindCameraData(d.View.cameraId);
+        cam != nullptr && groom->OpacityBounds.w > 0.0f)
+    {
+        const Mathematics::Vector3 groomCenter(
+            groom->OpacityBounds.x, groom->OpacityBounds.y, groom->OpacityBounds.z);
+        const float groomRadius = 0.5f / groom->OpacityBounds.w;
+        const Mathematics::Vector3 camPos = (cam->renderOriginSector[3] != 0)
+            ? CameraEyeRelativeToOrigin(*cam)
+            : Mathematics::Vector3(cam->cameraPos.x, cam->cameraPos.y, cam->cameraPos.z);
+        const float projScaleY = std::max(std::abs(cam->proj.Data()[5]), 0.01f);
+        const HairLodTier tier = feature.EvaluateViewHairLod(d.View.id, groomCenter, groomRadius, camPos, projScaleY);
+        if (tier == HairLodTier::Culled)
+        {
+            d.PublishTexture(m_OutputKey, sceneColor);
+            return;
+        }
+        if (tier == HairLodTier::Cards || tier == HairLodTier::Mesh)
+            (void)feature.EnsureViewLodGeometry(d.View.id, tier);
     }
 
     auto makePersistentDesc = [](uint64_t bytes, const char* name)

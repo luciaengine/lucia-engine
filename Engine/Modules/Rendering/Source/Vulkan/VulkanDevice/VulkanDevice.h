@@ -225,6 +225,7 @@ struct VulkanDescriptorSet
 class VulkanDlss;
 class VulkanFsr;
 class VulkanAccelerationStructures;
+class VulkanRayTracingPipeline;
 class VulkanCommandList;
 
 /**
@@ -233,6 +234,7 @@ class VulkanCommandList;
 class VulkanDevice : public IDevice
 {
     friend class VulkanCommandList; // destructor needs RecycleCmdBuffer
+    friend class VulkanRayTracingPipeline; // reuses layout caches and shader module creation
 
   public:
     // Pipeline creation result structure
@@ -390,6 +392,15 @@ class VulkanDevice : public IDevice
     bool SupportsMeshShadersEXT() const { return m_SupportsMeshShaderEXT; }
     PFN_vkCmdSetFragmentShadingRateKHR GetCmdSetFragmentShadingRateKHR() const { return m_FpCmdSetFragmentShadingRateKHR; }
     bool SupportsNegativeViewportHeight() const { return m_SupportsNegativeViewportHeight; }
+    bool SupportsRayTracingPipeline() const { return m_RayTracingPipelineEnabledAtInit; }
+    bool SupportsShaderExecutionReordering() const { return m_ShaderExecutionReorderingEnabledAtInit; }
+    bool SupportsOpacityMicromap() const { return m_OpacityMicromapEnabledAtInit; }
+    bool SupportsFsrShaders() const { return m_FsrShadersEnabled; }
+#ifdef VK_KHR_ray_tracing_pipeline
+    PFN_vkCreateRayTracingPipelinesKHR GetCmdCreateRayTracingPipelinesKHR() const { return m_FpCreateRayTracingPipelinesKHR; }
+    PFN_vkGetRayTracingShaderGroupHandlesKHR GetRayTracingShaderGroupHandlesKHR() const { return m_FpGetRayTracingShaderGroupHandlesKHR; }
+    PFN_vkCmdTraceRaysKHR GetCmdTraceRaysKHR() const { return m_FpCmdTraceRaysKHR; }
+#endif
 #if GE_ENABLE_DEBUG_BARRIERS
     // Debug capture of last emitted barriers (for tests)
     struct DebugBarrierInfo
@@ -513,6 +524,8 @@ class VulkanDevice : public IDevice
     void UpdateBufferRanges(BufferHandle handle, std::span<const BufferUpdateRange> ranges) override;
     uint64_t GetBufferDeviceAddress(BufferHandle handle) override;
     IAccelerationStructureBackend* GetAccelerationStructureBackend() override;
+    RayTracingPipelineCapabilities GetRayTracingPipelineCapabilities() const override;
+    std::unique_ptr<IRayTracingPipeline> CreateRayTracingPipeline(const RayTracingPipelineDesc& desc) override;
 
     // Command recording
     void ExecuteCommandLists(const std::vector<CommandList*>& commandLists) override;
@@ -2314,6 +2327,19 @@ class VulkanDevice : public IDevice
     // supportsRayQuery. Stays false on both vkCreateDevice fallback paths —
     // they drop optional extensions, so RT silently stays unavailable.
     bool m_RayQueryEnabledAtInit = false;
+    bool m_RayTracingPipelineEnabledAtInit = false;
+    bool m_ShaderExecutionReorderingEnabledAtInit = false;
+    bool m_OpacityMicromapEnabledAtInit = false;
+    uint32_t m_RtShaderGroupHandleSize = 0;
+    uint32_t m_RtShaderGroupHandleAlignment = 0;
+    uint32_t m_RtShaderGroupBaseAlignment = 0;
+    uint32_t m_RtMaxRayRecursionDepth = 0;
+    uint32_t m_RtMaxDispatchRaysDimension = 0;
+#ifdef VK_KHR_ray_tracing_pipeline
+    PFN_vkCreateRayTracingPipelinesKHR m_FpCreateRayTracingPipelinesKHR = nullptr;
+    PFN_vkGetRayTracingShaderGroupHandlesKHR m_FpGetRayTracingShaderGroupHandlesKHR = nullptr;
+    PFN_vkCmdTraceRaysKHR m_FpCmdTraceRaysKHR = nullptr;
+#endif
     bool m_CooperativeMatrix16x16FP16EnabledAtInit = false;
     bool m_CooperativeMatrix16x16x16INT8EnabledAtInit = false;
     bool m_CooperativeMatrix16x16x32INT8EnabledAtInit = false;

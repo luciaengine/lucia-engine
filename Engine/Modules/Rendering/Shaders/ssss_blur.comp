@@ -25,6 +25,10 @@ layout(push_constant) uniform SsssBlurPC
     float maxRadiusPx;
     uint hasMask;
     uint _pad0;
+    float weightR;
+    float weightG;
+    float weightB;
+    uint profileIndex;
 } pc;
 
 float LinearizeReverseZ(float rawDepth, float nearP, float farP)
@@ -122,6 +126,7 @@ void main()
     }
 
     const vec3 scattered = accumRGB / max(weightSum, vec3(1e-6));
-    const vec3 outRgb = mix(centerColor.rgb, scattered, clamp(centerMask.a, 0.0, 1.0));
+    const vec3 scatterWeights = clamp(vec3(pc.weightR, pc.weightG, pc.weightB), vec3(0.0), vec3(1.0));
+    const vec3 outRgb = mix(centerColor.rgb, scattered, clamp(centerMask.a * scatterWeights, vec3(0.0), vec3(1.0)));
     imageStore(uOutColor, pixel, vec4(outRgb, centerColor.a));
 }

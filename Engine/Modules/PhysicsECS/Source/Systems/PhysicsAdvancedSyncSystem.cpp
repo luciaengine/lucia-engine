@@ -945,6 +945,7 @@ Physics::Transform ExtractDestructibleRootTransform(const GameEngine::Components
 void SyncDestructibles(ECS::World& world,
                        Physics::PhysicsWorld& pw,
                        std::uint64_t gen,
+                       float32 deltaTime,
                        Engine::Renderer::RenderServices* renderServices)
 {
     EnsureExternalProvidersRegistered();
@@ -1020,6 +1021,9 @@ void SyncDestructibles(ECS::World& world,
                     dc.detachedPieceCount = entry->instance->GetDetachedPieceCount();
                     forcePublish = true;
                 }
+
+                if (entry && entry->instance && deltaTime > 0.0f)
+                    (void)entry->instance->UpdateDebrisSleep(deltaTime);
 
                 if (entry && entry->instance)
                 {
@@ -1267,7 +1271,7 @@ void PhysicsAdvancedSyncSystem::Update(ECS::World& world, float32 deltaTime)
     SyncConstraints(world, *pw, gen);
     SyncVehicles(world, *pw, gen);
     SyncRagdolls(world, *pw, gen);
-    SyncDestructibles(world, *pw, gen, m_RenderServices);
+    SyncDestructibles(world, *pw, gen, deltaTime, m_RenderServices);
 }
 
 void PhysicsAdvancedWritebackSystem::Update(ECS::World& world, float32 /*deltaTime*/)

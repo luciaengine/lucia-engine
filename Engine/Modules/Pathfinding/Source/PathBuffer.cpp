@@ -24,6 +24,7 @@ PathHandle PathBuffer::AllocatePath(const Mathematics::WorldPosition* points, ui
 
     Entry& entry = m_Entries[index];
     entry.Points.assign(points, points + count);
+    entry.Traversals.clear();
     entry.Generation = m_NextGeneration++;
     entry.Active = true;
 
@@ -43,6 +44,7 @@ void PathBuffer::FreePath(PathHandle handle)
 
     entry.Active = false;
     entry.Points.clear();
+    entry.Traversals.clear();
     m_FreeList.push_back(handle.Index);
 }
 
@@ -92,6 +94,54 @@ Mathematics::WorldPosition PathBuffer::GetPoint(PathHandle handle, uint32 index)
         return Mathematics::WorldPosition{};
 
     return entry.Points[index];
+}
+
+void PathBuffer::SetTraversals(PathHandle handle, std::span<const OffMeshLinkTraversal> traversals)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+
+    if (handle.Index >= m_Entries.size())
+        return;
+
+    Entry& entry = m_Entries[handle.Index];
+    if (entry.Generation != handle.Generation || !entry.Active)
+        return;
+
+    entry.Traversals.assign(traversals.begin(), traversals.end());
+}
+
+uint32 PathBuffer::GetTraversalCount(PathHandle handle) const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+
+    if (handle.Index >= m_Entries.size())
+        return 0;
+
+    const Entry& entry = m_Entries[handle.Index];
+    if (entry.Generation != handle.Generation || !entry.Active)
+        return 0;
+
+    return static_cast<uint32>(entry.Traversals.size());
+}
+
+void PathBuffer::CopyTraversals(PathHandle handle, std::vector<OffMeshLinkTraversal>& outTraversals) const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+
+    if (handle.Index >= m_Entries.size())
+    {
+        outTraversals.clear();
+        return;
+    }
+
+    const Entry& entry = m_Entries[handle.Index];
+    if (entry.Generation != handle.Generation || !entry.Active)
+    {
+        outTraversals.clear();
+        return;
+    }
+
+    outTraversals = entry.Traversals;
 }
 
 void PathBuffer::Clear()

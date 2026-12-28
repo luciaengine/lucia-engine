@@ -14,6 +14,7 @@ add_library(CBTTerrain OBJECT
     Source/CBTActivityReadback.cpp
     Source/CBTTreeAudit.cpp
     Source/TerrainShadowGrid.cpp
+    Source/TerrainHoleMask.cpp
     Source/CBTPlanetRelief.cpp
 )
 
@@ -337,8 +338,24 @@ if(BUILD_TESTING)
             COMMENT "Extracting the distant grass block from terrain_distant_grass.glsl"
             VERBATIM)
 
+        # The opt-in terrain hole-mask discard predicate (cbt_hole_mask.glsl), compiled directly on
+        # the host so CPU physics queries and GPU fragment discard execute the exact same rule.
+        set(CBT_HOLE_MASK_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/CBTHoleMaskExtracted.h)
+        add_custom_command(
+            OUTPUT ${CBT_HOLE_MASK_HEADER}
+            COMMAND ${CMAKE_COMMAND} -DSRC=${CBT_SHADER_DIR}/cbt_hole_mask.glsl
+                                     -DOUT=${CBT_HOLE_MASK_HEADER}
+                                     "-DBEGIN_MARKER=// GE_SHARED_CBT_HOLE_MASK_BEGIN"
+                                     "-DEND_MARKER=// GE_SHARED_CBT_HOLE_MASK_END"
+                                     -P ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            DEPENDS ${CBT_SHADER_DIR}/cbt_hole_mask.glsl
+                    ${CMAKE_SOURCE_DIR}/cmake/ExtractShaderBlock.cmake
+            COMMENT "Extracting the terrain hole-mask block from cbt_hole_mask.glsl"
+            VERBATIM)
+
         add_executable(CBTTerrainTests
             ${CBT_DISTANT_GRASS_HEADER}
+            ${CBT_HOLE_MASK_HEADER}
             ${CBT_PLANAR_DEMAND_HEADER}
             ${CBT_HEIGHT_CHAIN_HEADER}
             ${CBT_TERRAIN_SHADOW_HEADER}
@@ -390,6 +407,7 @@ if(BUILD_TESTING)
             Tests/CBTPlanarDemandTests.cpp
             Tests/DistantGrassShaderTests.cpp
             Tests/TerrainShadowMapTests.cpp
+            Tests/TerrainHoleMaskTests.cpp
         )
         set_target_properties(CBTTerrainTests PROPERTIES FOLDER "CBTTerrain/Tests")
         if(MSVC)

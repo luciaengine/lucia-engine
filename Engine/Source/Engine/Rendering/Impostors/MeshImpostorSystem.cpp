@@ -63,10 +63,8 @@ std::string_view MaterialRefusal(const Material& material)
     const MaterialAlphaMode alphaMode = material.GetAlphaMode();
     if (alphaMode != MaterialAlphaMode::Opaque && alphaMode != MaterialAlphaMode::Mask)
         return "a part material is not opaque or masked";
-    if (Rendering::HasKeyword(keywords, MaterialKeyword::Transmission)
-        || Rendering::HasKeyword(keywords, MaterialKeyword::DiffuseTransmission)
-        || Rendering::HasKeyword(keywords, MaterialKeyword::Subsurface))
-        return "a part material uses transmission or subsurface scattering";
+    if (Rendering::HasKeyword(keywords, MaterialKeyword::Transmission))
+        return "a part material uses refractive transmission";
     if (material.GetCompileSpec().customVertexShader)
         return "a part material has a custom vertex shader";
     if (!material.GetDepthWriteOverride().value_or(true) || !material.GetDepthTestOverride().value_or(true))
@@ -575,6 +573,7 @@ const Material* MeshImpostorSystem::UpdateModel(const GUID& model, ModelImpostor
     request.Radius = impostor.Radius;
     const auto& materials = m_RenderServices->Materials().Registry();
     bool hasTwoSidedCutout = false;
+    bool hasSubsurface = false;
     for (const Part& part : impostor.Parts)
     {
         const Material* material = part.Mesh.IsValid() && !part.Material.IsNull() ? materials.Find(part.Material) : nullptr;
@@ -590,6 +589,9 @@ const Material* MeshImpostorSystem::UpdateModel(const GUID& model, ModelImpostor
         request.Key.MaterialHash = Hashing::HashCombine(request.Key.MaterialHash, material->GetVersion());
         request.Parts.push_back({part.Mesh, part.Material});
         hasTwoSidedCutout |= material->IsDoubleSided() && material->GetAlphaMode() == MaterialAlphaMode::Mask;
+        const Rendering::MaterialKeyword partKeywords = material->GetVariantKey().materialKeywords;
+        hasSubsurface |= Rendering::HasKeyword(partKeywords, Rendering::MaterialKeyword::Subsurface) ||
+                         Rendering::HasKeyword(partKeywords, Rendering::MaterialKeyword::DiffuseTransmission);
     }
     // A request each frame keeps the atlas in the baker's least-recently-used budget.
     const ImpostorAtlas atlas = baker.Request(request, *m_RenderServices);
@@ -607,7 +609,8 @@ const Material* MeshImpostorSystem::UpdateModel(const GUID& model, ModelImpostor
     const Material* card = ImpostorStage::RegisterCardMaterial(*m_RenderServices, cardGuid, "Impostor", atlas,
                                                                impostor.Center, impostor.Radius,
                                                                request.Key.FramesPerSide, kLayout,
-                                                               ImpostorCardSource::SceneInstance, normalCoherenceWeight);
+                                                               ImpostorCardSource::SceneInstance,
+                                                               normalCoherenceWeight, hasSubsurface);
     // Every part must be resident: a part that is not would draw its mesh beside the card.
     const std::vector<uint32> meshes = card ? ImpostorStage::PartMeshIndices(*m_RenderServices, PartMeshes(impostor.Parts))
                                             : std::vector<uint32>{};
@@ -649,9 +652,20 @@ void MeshImpostorSystem::PublishForestCard(const GUID& model, const ModelImposto
         return;
     }
     const GUID cardGuid = GUID::Derive(model, "forest-impostor-" + std::to_string(request.Key.MaterialHash));
+    bool hasSubsurface = false;
+    const auto& registry = m_RenderServices->Materials().Registry();
+    for (const Part& part : impostor.Parts)
+    {
+        if (const Material* mat = registry.Find(part.Material))
+        {
+            const Rendering::MaterialKeyword kw = mat->GetVariantKey().materialKeywords;
+            hasSubsurface |= Rendering::HasKeyword(kw, Rendering::MaterialKeyword::Subsurface) ||
+                             Rendering::HasKeyword(kw, Rendering::MaterialKeyword::DiffuseTransmission);
+        }
+    }
     if (!ImpostorStage::RegisterCardMaterial(*m_RenderServices, cardGuid, "Forest Impostor", atlas, impostor.Center,
                                              impostor.Radius, request.Key.FramesPerSide, kLayout,
-                                             ImpostorCardSource::PackedForest, normalCoherenceWeight))
+                                             ImpostorCardSource::PackedForest, normalCoherenceWeight, hasSubsurface))
         return;
     const ForestImpostorCard card{cardGuid,
                                   {impostor.Center.x, impostor.Center.y, impostor.Center.z, impostor.Radius},

@@ -72,6 +72,29 @@ bool PickDominantAnimationClip(const Animation::TimelineEvaluationResult& evalua
                                AssetManager& assetManager,
                                ResolvedTimelineAnimationClip& outClip);
 
+struct ActiveCameraCut
+{
+    bool hasActiveCut = false;
+    bool isBlending = false;
+    bool lockToCut = false;
+    ECS::EntityHandle primaryCamera;
+    GUID primaryCameraGuid;
+    std::string primaryBindingId;
+    std::string primaryClipName;
+    float32 primaryLocalTime = 0.0f;
+    int32 primaryPriority = 0;
+
+    bool hasSecondaryCut = false;
+    ECS::EntityHandle secondaryCamera;
+    GUID secondaryCameraGuid;
+    std::string secondaryBindingId;
+    std::string secondaryClipName;
+    float32 secondaryLocalTime = 0.0f;
+    int32 secondaryPriority = 0;
+
+    float32 blendWeight = 0.0f; ///< 1.0 = full primary camera, 0.0 = secondary (or external camera).
+};
+
 struct TimelinePlaybackApplyContext
 {
     ECS::World* world = nullptr;
@@ -84,13 +107,39 @@ struct TimelinePlaybackApplyContext
     bool loop = true;
     uint32_t audioMaxPolyphony = 32;
     std::vector<::GameEngine::Audio::AudioEmitterHandle>* activeVoices = nullptr;
+    ActiveCameraCut* outActiveCameraCut = nullptr;
 };
+
+/// Resolves an evaluated CameraCutEvaluation into entity handles and metadata without allocating when inactive.
+void ResolveActiveCameraCut(ECS::World& world,
+                            ECS::EntityHandle rootEntity,
+                            const std::vector<ECS::EntityHandle>& subtree,
+                            std::string_view rootNodeOverride,
+                            const Animation::CameraCutEvaluation& cutEval,
+                            ActiveCameraCut& outCut);
 
 /// Applies `evaluation`, the result of an EvaluateTimeline call on `timeline`. Its samples name their tracks in
 /// `timeline`, so give the timeline of that call.
 void ApplyTimelineEvaluation(const Animation::Timeline& timeline,
                              const Animation::TimelineEvaluationResult& evaluation,
                              const TimelinePlaybackApplyContext& context);
+
+/// Applies a flattened sequence evaluation (direct tracks plus nested sub-sequences) to the scene.
+void ApplyFlattenedSequenceEvaluation(const Animation::FlattenedSequenceResult& evaluation,
+                                      const TimelinePlaybackApplyContext& context);
+
+/// Stores or clears the evaluated ActiveCameraCut state for a timeline player entity.
+void SetTimelineActiveCameraCut(ECS::EntityHandle playerEntity, const ActiveCameraCut& cut);
+
+/// Copies the last evaluated ActiveCameraCut for `playerEntity`. Returns true when that player has an active cut.
+bool TryGetTimelineActiveCameraCut(ECS::EntityHandle playerEntity, ActiveCameraCut& outCut);
+
+/// Copies the winning active camera cut across all playing timeline entities (highest priority, then latest handle).
+/// Returns true when any player has an active camera cut.
+bool TryGetActiveCameraCut(ActiveCameraCut& outCut);
+
+/// Clears all tracked active camera cut entries.
+void ClearTimelineActiveCameraCuts();
 
 using TimelineMethodCallback = std::function<void(ECS::World& world,
                                                   ECS::EntityHandle rootEntity,

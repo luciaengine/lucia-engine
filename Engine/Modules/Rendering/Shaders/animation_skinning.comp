@@ -78,9 +78,15 @@ layout(set = 0, binding = 4, std430) restrict readonly buffer AnimInstances {
     AnimInstance instances[];
 } animInstances;
 
+#if defined(GE_ENABLE_GPU_MORPH_TARGETS)
+layout(set = 0, binding = 5, std430) restrict buffer BonePaletteAtlasSSBO {
+    vec4 rows[];
+} BonePaletteAtlas;
+#else
 layout(set = 0, binding = 5, std430) restrict GE_STORAGE_WRITEONLY buffer BonePaletteAtlasSSBO {
     vec4 rows[];
 } BonePaletteAtlas;
+#endif
 
 // Phase 6-iii: per-runtime visibility flags written by runtime_visibility_aggregate.comp.
 // Non-zero iff any GPUInstance with this runtimeId was visible to any view this frame.
@@ -90,14 +96,76 @@ layout(set = 0, binding = 6, std430) restrict readonly buffer RuntimeVisibleSSBO
     uint runtimeVisible[];
 } RuntimeVisible;
 
+#if defined(GE_ENABLE_GPU_MORPH_TARGETS)
+struct MorphInstanceHeader {
+    uint vertexOffset;
+    uint vertexCount;
+    uint rangeOffset;
+    uint deltaOffset;
+    uint weightOffset;
+    uint targetCount;
+    uint _pad0;
+    uint _pad1;
+};
+
+struct MorphDelta {
+    vec4 posAndTarget;   // xyz = position delta, w = uintBitsToFloat(targetIndex)
+    vec4 normAndVertex;  // xyz = normal delta,   w = uintBitsToFloat(vertexIndex)
+    vec4 tanAndPad;      // xyz = tangent delta,  w = 0.0
+};
+
+struct SkinVertex {
+    vec4 position; // xyz = position, w = uv.x
+    vec4 normal;   // xyz = normal,   w = uv.y
+    vec4 tangent;  // xyz = tangent,  w = handedness
+    uvec4 joints;  // 4 bone indices
+    vec4 weights;  // 4 blend weights
+};
+
+layout(set = 0, binding = 7, std430) restrict readonly buffer MorphInstancesSSBO {
+    MorphInstanceHeader items[];
+} morphInstances;
+
+layout(set = 0, binding = 8, std430) restrict readonly buffer MorphVertexRangesSSBO {
+    uvec2 ranges[];
+} morphRanges;
+
+layout(set = 0, binding = 9, std430) restrict readonly buffer MorphDeltasSSBO {
+    MorphDelta deltas[];
+} morphDeltas;
+
+layout(set = 0, binding = 10, std430) restrict readonly buffer MorphWeightsSSBO {
+    float weights[];
+} morphWeights;
+
+layout(set = 0, binding = 11, std430) restrict readonly buffer BaseSkinVerticesSSBO {
+    SkinVertex vertices[];
+} baseVertices;
+
+layout(set = 0, binding = 12, std430) restrict GE_STORAGE_WRITEONLY buffer OutputSkinVerticesSSBO {
+    SkinVertex vertices[];
+} outVertices;
+#endif
+
 #define GE_BONE_PALETTE_WRITABLE
+#if defined(GE_ENABLE_GPU_MORPH_TARGETS)
+#define GE_BONE_PALETTE_READABLE
+#endif
 #include "Includes/bone_palette.glsl"
 
 layout(push_constant) uniform PushConstants {
     uint instanceCount;
-    uint gateEnabled;        // Phase 6-iii: 1 to enable visibility-gated early-out, 0 to disable
+    // Bitmask flags (backward-compatible with callers passing 0 or 1):
+    //   bit 0 (1): enable visibility-gated early-out
+    //   bit 1 (2): emit normalized dual-quaternion + scale triples instead of mat3x4 LBS rows
+    //   bit 2 (4): apply fused CSR sparse morph deltas before skinning (GE_ENABLE_GPU_MORPH_TARGETS)
+    uint gateEnabled;
     uint runtimeVisibleCap;  // Phase 6-iii: capacity of RuntimeVisible[] in element units (bounds-check)
 };
+
+const uint kSkinFlagVisibilityGate = 1u;
+const uint kSkinFlagDualQuaternion = 2u;
+const uint kSkinFlagMorphTargets   = 4u;
 
 // ---------------------------------------------------------------------------
 // Shared memory
@@ -164,6 +232,136 @@ mat3 quatToMat3(vec4 q) {
         xz + wy,          yz - wx,          1.0 - (xx + yy)
     );
 }
+
+// Orthonormal rotation matrix to unit quaternion (x,y,z,w), canonicalized to w >= 0.
+#if defined(GE_ENABLE_DUAL_QUATERNION_SKINNING)
+vec4 mat3ToQuat(mat3 R) {
+    float trace = R[0][0] + R[1][1] + R[2][2];
+    vec4 q;
+    if (trace > 0.0) {
+        float s = sqrt(trace + 1.0) * 2.0;
+        q = vec4((R[1][2] - R[2][1]) / s,
+                 (R[2][0] - R[0][2]) / s,
+                 (R[0][1] - R[1][0]) / s,
+                 0.25 * s);
+    } else if (R[0][0] > R[1][1] && R[0][0] > R[2][2]) {
+        float s = sqrt(max(1.0 + R[0][0] - R[1][1] - R[2][2], 1e-8)) * 2.0;
+        q = vec4(0.25 * s,
+                 (R[1][0] + R[0][1]) / s,
+                 (R[2][0] + R[0][2]) / s,
+                 (R[1][2] - R[2][1]) / s);
+    } else if (R[1][1] > R[2][2]) {
+        float s = sqrt(max(1.0 + R[1][1] - R[0][0] - R[2][2], 1e-8)) * 2.0;
+        q = vec4((R[1][0] + R[0][1]) / s,
+                 0.25 * s,
+                 (R[2][1] + R[1][2]) / s,
+                 (R[2][0] - R[0][2]) / s);
+    } else {
+        float s = sqrt(max(1.0 + R[2][2] - R[0][0] - R[1][1], 1e-8)) * 2.0;
+        q = vec4((R[2][0] + R[0][2]) / s,
+                 (R[2][1] + R[1][2]) / s,
+                 0.25 * s,
+                 (R[0][1] - R[1][0]) / s);
+    }
+    float qLen = length(q);
+    q = qLen > 1e-8 ? (q / qLen) : vec4(0.0, 0.0, 0.0, 1.0);
+    if (q.w < 0.0) {
+        q = -q;
+    }
+    return q;
+}
+
+// Decompose an affine skin matrix into a unit dual quaternion (real, dual) plus scale.
+// Preserves the 3-vec4 slot layout of BonePaletteAtlas: row0 = real, row1 = dual, row2 = vec4(scale, 1.0).
+void mat4ToDualQuat(mat4 m, out vec4 dqReal, out vec4 dqDual, out vec4 scaleOut) {
+    vec3 c0 = m[0].xyz;
+    vec3 c1 = m[1].xyz;
+    vec3 c2 = m[2].xyz;
+    float sx = length(c0);
+    float sy = length(c1);
+    float sz = length(c2);
+    vec3 r0 = sx > 1e-6 ? (c0 / sx) : vec3(1.0, 0.0, 0.0);
+    vec3 r1 = sy > 1e-6 ? (c1 / sy) : vec3(0.0, 1.0, 0.0);
+    vec3 r2 = sz > 1e-6 ? (c2 / sz) : vec3(0.0, 0.0, 1.0);
+    if (dot(cross(r0, r1), r2) < 0.0) {
+        sx = -sx;
+        r0 = -r0;
+    }
+    // Gram-Schmidt orthonormalization removes mild shear from non-uniform parent scale.
+    r1 = r1 - r0 * dot(r0, r1);
+    float r1Len = length(r1);
+    if (r1Len > 1e-6) {
+        r1 /= r1Len;
+    } else {
+        vec3 fallback = abs(r0.x) < 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+        r1 = normalize(cross(r0, fallback));
+    }
+    r2 = cross(r0, r1);
+
+    dqReal = mat3ToQuat(mat3(r0, r1, r2));
+    vec3 t = m[3].xyz;
+    dqDual = 0.5 * vec4(dqReal.w * t + cross(t, dqReal.xyz), -dot(t, dqReal.xyz));
+    scaleOut = vec4(sx, sy, sz, 1.0);
+}
+#endif
+
+#if defined(GE_ENABLE_GPU_MORPH_TARGETS) && defined(GE_ENABLE_DUAL_QUATERNION_SKINNING)
+vec3 dqRotateVec(vec4 qr, vec3 v) {
+    return v + 2.0 * cross(qr.xyz, cross(qr.xyz, v) + qr.w * v);
+}
+
+vec3 dqTransformPoint(vec4 qr, vec4 qd, vec3 p) {
+    vec3 t = 2.0 * (qr.w * qd.xyz - qd.w * qr.xyz + cross(qr.xyz, qd.xyz));
+    return dqRotateVec(qr, p) + t;
+}
+
+void skinVertexDualQuat(uint atlasOffset, uvec4 joints, vec4 weights,
+                        inout vec3 pos, inout vec3 nrm, inout vec3 tan) {
+    vec4 qRef = vec4(0.0, 0.0, 0.0, 1.0);
+    bool haveRef = false;
+    vec4 blendQr = vec4(0.0);
+    vec4 blendQd = vec4(0.0);
+    vec3 blendScale = vec3(0.0);
+    float weightSum = 0.0;
+
+    for (uint i = 0u; i < 4u; ++i) {
+        float w = weights[i];
+        if (w <= 0.0) continue;
+        vec4 qr, qd, sc;
+        ge_LoadBoneRows(atlasOffset, joints[i], qr, qd, sc);
+        if (!haveRef) {
+            qRef = qr;
+            haveRef = true;
+        }
+        float qSign = dot(qr, qRef) < 0.0 ? -1.0 : 1.0;
+        blendQr += (qSign * w) * qr;
+        blendQd += (qSign * w) * qd;
+        blendScale += w * sc.xyz;
+        weightSum += w;
+    }
+
+    if (weightSum <= 1e-6) return;
+    float qLen = length(blendQr);
+    float invLen = qLen > 1e-8 ? (1.0 / qLen) : 1.0;
+    blendQr *= invLen;
+    blendQd *= invLen;
+    // Enforce dual-quaternion orthogonality after linear blending.
+    blendQd -= blendQr * dot(blendQr, blendQd);
+
+    pos = dqTransformPoint(blendQr, blendQd, pos * blendScale);
+    vec3 invScale = vec3(
+        abs(blendScale.x) > 1e-6 ? (1.0 / blendScale.x) : 1.0,
+        abs(blendScale.y) > 1e-6 ? (1.0 / blendScale.y) : 1.0,
+        abs(blendScale.z) > 1e-6 ? (1.0 / blendScale.z) : 1.0
+    );
+    nrm = dqRotateVec(blendQr, nrm * invScale);
+    float nLen = length(nrm);
+    if (nLen > 1e-6) nrm /= nLen;
+    tan = dqRotateVec(blendQr, tan * blendScale);
+    float tLen = length(tan);
+    if (tLen > 1e-6) tan /= tLen;
+}
+#endif
 
 // Build T * R * S local matrix from TRS components.
 mat4 buildLocalTRS(vec3 t, vec4 r_xyzw, vec3 s) {
@@ -337,7 +535,7 @@ void main() {
     // runtime id against the buffer capacity so a sparse-id mismatch never
     // reads OOB. runtimeId == 0 means "unskinned" / "no runtime" — treat as
     // visible (don't skip) to avoid breaking degenerate inputs.
-    if (gateEnabled != 0u && inst.runtimeId != 0u && inst.runtimeId < runtimeVisibleCap) {
+    if ((gateEnabled & kSkinFlagVisibilityGate) != 0u && inst.runtimeId != 0u && inst.runtimeId < runtimeVisibleCap) {
         if (RuntimeVisible.runtimeVisible[inst.runtimeId] == 0u) {
 #if defined(GE_COMPAT_PROFILE)
             instanceActive = false;
@@ -428,16 +626,102 @@ void main() {
     uint jointCount = skel.skinJointCount;
 #endif
     mat4 meshRootInv = skel.meshRootInverse;
+#if defined(GE_ENABLE_DUAL_QUATERNION_SKINNING)
+    bool useDualQuat = (gateEnabled & kSkinFlagDualQuaternion) != 0u;
+#endif
     for (uint joint = tid; joint < jointCount; joint += 64u) {
         uint bone = skelData.data[skel.jointBonesOffset + joint];
         if (bone < boneCount) {
             mat4 inverseBind = readMat4(skel.inverseBindOffset + joint * 16u);
             mat4 skinMat = meshRootInv * loadBoneMatrix(bone) * inverseBind;
-            // Write packed (mat3x4) row form into the shared atlas. The
-            // bottom row of skinMat is implicitly (0,0,0,1) for affine
-            // transforms; ge_StoreBonePalette drops it (lossless 25%
-            // bandwidth saving). Layout matches BonePaletteLayout in C++.
-            ge_StoreBonePalette(inst.atlasOutputOffset, joint, skinMat);
+#if defined(GE_ENABLE_DUAL_QUATERNION_SKINNING)
+            if (useDualQuat) {
+                vec4 dqReal, dqDual, dqScale;
+                mat4ToDualQuat(skinMat, dqReal, dqDual, dqScale);
+                uint base = ge_BoneRowBase(inst.atlasOutputOffset, joint);
+                BonePaletteAtlas.rows[base + 0u] = dqReal;
+                BonePaletteAtlas.rows[base + 1u] = dqDual;
+                BonePaletteAtlas.rows[base + 2u] = dqScale;
+            } else
+#endif
+            {
+                // Write packed (mat3x4) row form into the shared atlas. The
+                // bottom row of skinMat is implicitly (0,0,0,1) for affine
+                // transforms; ge_StoreBonePalette drops it (lossless 25%
+                // bandwidth saving). Layout matches BonePaletteLayout in C++.
+                ge_StoreBonePalette(inst.atlasOutputOffset, joint, skinMat);
+            }
         }
     }
+
+#if defined(GE_ENABLE_GPU_MORPH_TARGETS)
+    // Make Phase 3 BonePaletteAtlas writes visible to all threads in this workgroup
+    // before Phase 4 reads them for fused morph + skinning vertex evaluation.
+    memoryBarrierBuffer();
+    barrier();
+
+    bool runMorphSkin = (gateEnabled & kSkinFlagMorphTargets) != 0u;
+#if defined(GE_COMPAT_PROFILE)
+    if (instanceActive && runMorphSkin)
+#else
+    if (runMorphSkin)
+#endif
+    {
+        MorphInstanceHeader morph = morphInstances.items[instanceIdx];
+        for (uint v = tid; v < morph.vertexCount; v += 64u) {
+            SkinVertex vert = baseVertices.vertices[morph.vertexOffset + v];
+            vec3 pos = vert.position.xyz;
+            vec3 nrm = vert.normal.xyz;
+            vec3 tan = vert.tangent.xyz;
+
+            uvec2 range = morphRanges.ranges[morph.rangeOffset + v];
+            bool morphed = false;
+            for (uint d = 0u; d < range.y; ++d) {
+                MorphDelta delta = morphDeltas.deltas[morph.deltaOffset + range.x + d];
+                uint targetIdx = floatBitsToUint(delta.posAndTarget.w);
+                if (targetIdx < morph.targetCount) {
+                    float w = morphWeights.weights[morph.weightOffset + targetIdx];
+                    if (abs(w) > 1e-6) {
+                        pos += delta.posAndTarget.xyz * w;
+                        nrm += delta.normAndVertex.xyz * w;
+                        tan += delta.tanAndPad.xyz * w;
+                        morphed = true;
+                    }
+                }
+            }
+            if (morphed) {
+                float nLen = length(nrm);
+                if (nLen > 1e-6) nrm /= nLen;
+                float tLen = length(tan);
+                if (tLen > 1e-6) tan /= tLen;
+            }
+
+#if defined(GE_ENABLE_DUAL_QUATERNION_SKINNING)
+            if (useDualQuat) {
+                skinVertexDualQuat(inst.atlasOutputOffset, vert.joints, vert.weights, pos, nrm, tan);
+            } else
+#endif
+            {
+                vec4 r0, r1, r2;
+                ge_BlendBonePaletteRows(inst.atlasOutputOffset, vert.joints, vert.weights, r0, r1, r2);
+                vec4 ph = vec4(pos, 1.0);
+                pos = vec3(dot(r0, ph), dot(r1, ph), dot(r2, ph));
+                nrm = vec3(dot(r0.xyz, nrm), dot(r1.xyz, nrm), dot(r2.xyz, nrm));
+                tan = vec3(dot(r0.xyz, tan), dot(r1.xyz, tan), dot(r2.xyz, tan));
+                float nLen = length(nrm);
+                if (nLen > 1e-6) nrm /= nLen;
+                float tLen = length(tan);
+                if (tLen > 1e-6) tan /= tLen;
+            }
+
+            SkinVertex outVert;
+            outVert.position = vec4(pos, vert.position.w);
+            outVert.normal = vec4(nrm, vert.normal.w);
+            outVert.tangent = vec4(tan, vert.tangent.w);
+            outVert.joints = vert.joints;
+            outVert.weights = vert.weights;
+            outVertices.vertices[morph.vertexOffset + v] = outVert;
+        }
+    }
+#endif
 }
