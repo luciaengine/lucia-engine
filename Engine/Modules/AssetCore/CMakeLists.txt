@@ -16,6 +16,7 @@ set(ASSETCORE_SOURCES
     Source/PathNormalization.cpp
     Source/Result.cpp
     Source/DepEdge.cpp
+    Source/DerivedDataCache.cpp
     Source/SnapshotFingerprint.cpp
 )
 
@@ -34,6 +35,7 @@ set(ASSETCORE_HEADERS
     Include/AssetCore/PathNormalization.h
     Include/AssetCore/Result.h
     Include/AssetCore/DepEdge.h
+    Include/AssetCore/DerivedDataCache.h
     Include/AssetCore/NineSlice.h
     Include/AssetCore/SnapshotFingerprint.h
 )

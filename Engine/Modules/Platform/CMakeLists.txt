@@ -4,6 +4,7 @@ project(Platform VERSION 1.0.0 LANGUAGES CXX)
 
 set(PLATFORM_SOURCES
 	Source/Capabilities.cpp
+	Source/CrashDump.cpp
 	Source/DeviceModel.cpp
 	Source/Thread.cpp
 )
@@ -511,6 +512,15 @@ if(BUILD_TESTING)
     ge_set_output_tests(PlatformCapabilitiesTests)
     ge_stage_runtime_dependencies(PlatformCapabilitiesTests)
     add_test(NAME PlatformCapabilitiesTests COMMAND PlatformCapabilitiesTests)
+
+    if(NOT EMSCRIPTEN)
+        add_executable(PlatformCrashDumpTests Tests/CrashDumpTests.cpp)
+        target_link_libraries(PlatformCrashDumpTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+        ge_set_output_tests(PlatformCrashDumpTests)
+        ge_stage_runtime_dependencies(PlatformCrashDumpTests)
+        add_test(NAME PlatformCrashDumpTests COMMAND PlatformCrashDumpTests)
+        set_tests_properties(PlatformCrashDumpTests PROPERTIES TIMEOUT 30 RUN_SERIAL TRUE)
+    endif()
 
     # The loopback HTTP server (TestSupport/LoopbackServer.h) every suite that
     # drives HttpClient end to end serves its replies from, and the open-descriptor
