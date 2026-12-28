@@ -87,6 +87,8 @@ layout(std140, set = 0, binding = 1) uniform PathTraceParams
     vec4 uWaveLayers[7];
     vec4 uOceanExtinction; // RGB extinction per meter, w = ocean optics enabled
     vec4 uOceanBody;       // RGB sky scatter albedo, w = reflection strength
+    vec4 uOceanShallow;    // RGB near-surface tint, w = depth fog start
+    vec4 uOceanInscatter;  // enabled, strength, phase g, depth fog end (0 = automatic)
 };
 
 layout(std430, set = 0, binding = 2) readonly buffer PTInstanceBuffer

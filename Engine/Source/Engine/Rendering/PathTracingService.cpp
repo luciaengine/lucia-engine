@@ -146,10 +146,14 @@ struct alignas(16) TraceParamsUBO
     PathTracingWaveParams Waves{};
     Mathematics::Vector4 OceanExtinction{};
     Mathematics::Vector4 OceanBody{};
+    Mathematics::Vector4 OceanShallow{};
+    Mathematics::Vector4 OceanInscatter{};
 };
 static_assert(offsetof(TraceParamsUBO, OceanExtinction) == 1120);
 static_assert(offsetof(TraceParamsUBO, OceanBody) == 1136);
-static_assert(sizeof(TraceParamsUBO) == 1152, "Must match PathTraceParams in path_trace_core.glsl");
+static_assert(offsetof(TraceParamsUBO, OceanShallow) == 1152);
+static_assert(offsetof(TraceParamsUBO, OceanInscatter) == 1168);
+static_assert(sizeof(TraceParamsUBO) == 1184, "Must match PathTraceParams in path_trace_core.glsl");
 
 struct alignas(16) DenoiseParamsUBO
 {
@@ -2668,6 +2672,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         sceneHash = FnvMix(sceneHash, &effectiveOutdoor.Waves, sizeof(effectiveOutdoor.Waves));
         sceneHash = FnvMix(sceneHash, &effectiveOutdoor.OceanExtinction, sizeof(effectiveOutdoor.OceanExtinction));
         sceneHash = FnvMix(sceneHash, &effectiveOutdoor.OceanBody, sizeof(effectiveOutdoor.OceanBody));
+        sceneHash = FnvMix(sceneHash, &effectiveOutdoor.OceanShallow, sizeof(effectiveOutdoor.OceanShallow));
+        sceneHash = FnvMix(sceneHash, &effectiveOutdoor.OceanInscatter, sizeof(effectiveOutdoor.OceanInscatter));
     }
     uint64_t cameraHash = 14695981039346656037ull;
     cameraHash = FnvMix(cameraHash, invViewM.Data(), sizeof(float) * 16u);
@@ -3179,6 +3185,8 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     ubo.Waves = effectiveOutdoor.Waves;
     ubo.OceanExtinction = effectiveOutdoor.OceanExtinction;
     ubo.OceanBody = effectiveOutdoor.OceanBody;
+    ubo.OceanShallow = effectiveOutdoor.OceanShallow;
+    ubo.OceanInscatter = effectiveOutdoor.OceanInscatter;
     *traceUb.Ptr = ubo;
 
     if (decayCache)

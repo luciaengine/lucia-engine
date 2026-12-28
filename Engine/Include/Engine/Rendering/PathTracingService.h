@@ -93,6 +93,8 @@ struct PathTracingOutdoorDesc
     PathTracingWaveParams Waves{};
     Mathematics::Vector4 OceanExtinction{}; // RGB extinction per meter, w = ocean optics enabled
     Mathematics::Vector4 OceanBody{};       // RGB sky scatter albedo, w = reflection strength
+    Mathematics::Vector4 OceanShallow{};    // RGB near-surface tint, w = depth fog start
+    Mathematics::Vector4 OceanInscatter{};  // enabled, strength, phase g, depth fog end (0 = automatic)
     Rendering::RenderGraph::RGTexture Displacement{};
     Rendering::RenderGraph::RGTexture Combined{};
     Rendering::SamplerHandle DisplacementSampler{};

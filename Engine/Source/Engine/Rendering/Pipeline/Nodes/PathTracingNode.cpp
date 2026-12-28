@@ -141,6 +141,14 @@ PathTracingOutdoorDesc ResolveOutdoor(RenderServices& services, ViewDeclare* vie
                                                            std::max(density.z, 0.0f), 1.0f);
         outdoorDesc.OceanBody = Mathematics::Vector4(op.DeepColor.r + op.Diffuse.r, op.DeepColor.g + op.Diffuse.g,
                                                      op.DeepColor.b + op.Diffuse.b, std::max(op.ReflectionStrength, 0.0f));
+        const auto& shallow = op.SubSurfaceShallowCol;
+        const auto underwater = oceanFeat->GetUnderwaterSettings();
+        outdoorDesc.OceanShallow = Mathematics::Vector4(shallow.r, shallow.g, shallow.b,
+                                                        std::max(op.DepthFogStartDistance, 0.0f));
+        outdoorDesc.OceanInscatter = Mathematics::Vector4(underwater.Inscatter ? 1.0f : 0.0f,
+                                                          std::max(underwater.Inscatter_Strength, 0.0f),
+                                                          std::clamp(underwater.Inscatter_PhaseG, -0.99f, 0.99f),
+                                                          op.DepthFogEndDistance);
         outdoorDesc.WaterScatter = Mathematics::Vector3(op.SubSurfaceColour.r, op.SubSurfaceColour.g,
                                                          op.SubSurfaceColour.b) * std::max(op.SubsurfaceStrength, 0.0f);
         outdoorDesc.WaterTime = op.Time;

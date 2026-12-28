@@ -38,14 +38,20 @@ struct OceanIntersectionLoops
     uint32_t Intersection = 0;
     uint32_t Height = 0;
     uint32_t GeometryWaveSizes = 0;
+    uint32_t Footprint = 0;
     uint32_t FilteredFFT = 0;
+    uint32_t MarchStep = 0;
+    uint32_t RefineStep = 0;
     uint32_t Function = 0;
     uint32_t Merge = 0;
     uint32_t SeparateLoops = 0;
     uint32_t NormalTaps = 0;
     bool UsesRingBands = false;
+    bool FiltersDistantGeometry = false;
     bool FiltersHeight = false;
     bool QueriesFullStack = false;
+    bool AdvancesByClearance = false;
+    bool RefinesFromBracket = false;
 
     bool operator()(uint32_t opcode, std::span<const uint32_t> operands)
     {
@@ -60,8 +66,14 @@ struct OceanIntersectionLoops
                 Height = operands[0];
             if (name.starts_with("OceanGeometryWaveSizes("))
                 GeometryWaveSizes = operands[0];
+            if (name.starts_with("PtOceanFootprint("))
+                Footprint = operands[0];
             if (name.starts_with("OceanFilteredFFT("))
                 FilteredFFT = operands[0];
+            if (name.starts_with("PtOceanMarchStep("))
+                MarchStep = operands[0];
+            if (name.starts_with("PtOceanRefineStep("))
+                RefineStep = operands[0];
         }
         if (opcode == Spirv::kOpFunction && operands.size() >= 2)
             Function = operands[1];
@@ -70,6 +82,7 @@ struct OceanIntersectionLoops
             if (opcode == Spirv::kOpFunctionCall && operands.size() >= 3)
             {
                 UsesRingBands |= operands[2] == GeometryWaveSizes;
+                FiltersDistantGeometry |= operands[2] == Footprint;
                 FiltersHeight |= operands[2] == FilteredFFT;
             }
             QueriesFullStack |= opcode == Spirv::kOpImageQuerySizeLod;
@@ -83,6 +96,11 @@ struct OceanIntersectionLoops
         }
         if (opcode == Spirv::kOpLabel && !operands.empty() && operands[0] == Merge)
             Merge = 0;
+        if (opcode == Spirv::kOpFunctionCall && operands.size() >= 3 && Merge != 0)
+        {
+            AdvancesByClearance |= SeparateLoops == 1 && operands[2] == MarchStep;
+            RefinesFromBracket |= SeparateLoops == 2 && operands[2] == RefineStep;
+        }
         if (opcode == Spirv::kOpFunctionCall && operands.size() >= 3 && operands[2] == Height &&
             Merge == 0 && SeparateLoops == 2)
             ++NormalTaps;
@@ -107,8 +125,8 @@ TEST(OceanShaderPackages, OceanOpticsFollowWaveDataInBothPathTracers)
         ASSERT_TRUE(words);
 
         // std140 offsets must match TraceParamsUBO, including the complete wave table.
-        uint32_t block = 0, extinction = 0, body = 0;
-        uint32_t extinctionOffset = 0, bodyOffset = 0;
+        uint32_t block = 0, extinction = 0, body = 0, shallow = 0, inscatter = 0;
+        uint32_t extinctionOffset = 0, bodyOffset = 0, shallowOffset = 0, inscatterOffset = 0;
         auto inspect = [&](uint32_t opcode, std::span<const uint32_t> operands)
         {
             constexpr uint32_t kOpMemberName = 6;
@@ -124,6 +142,10 @@ TEST(OceanShaderPackages, OceanOpticsFollowWaveDataInBothPathTracers)
                 }
                 if (name.starts_with("uOceanBody"))
                     body = operands[1];
+                if (name.starts_with("uOceanShallow"))
+                    shallow = operands[1];
+                if (name.starts_with("uOceanInscatter"))
+                    inscatter = operands[1];
             }
             if (opcode == Spirv::kOpMemberDecorate && operands.size() >= 4 &&
                 operands[0] == block && operands[2] == kOffset)
@@ -132,12 +154,18 @@ TEST(OceanShaderPackages, OceanOpticsFollowWaveDataInBothPathTracers)
                     extinctionOffset = operands[3];
                 if (operands[1] == body)
                     bodyOffset = operands[3];
+                if (operands[1] == shallow)
+                    shallowOffset = operands[3];
+                if (operands[1] == inscatter)
+                    inscatterOffset = operands[3];
             }
             return true;
         };
         ASSERT_TRUE(ForEachSpirvInstruction(*words, inspect));
         EXPECT_EQ(extinctionOffset, 1120u);
         EXPECT_EQ(bodyOffset, 1136u);
+        EXPECT_EQ(shallowOffset, 1152u);
+        EXPECT_EQ(inscatterOffset, 1168u);
     }
 }
 
@@ -161,8 +189,11 @@ TEST(OceanShaderPackages, PathTraceRaysRejoinBeforeRefiningAndSamplingTheNormal)
         ASSERT_NE(loops.Intersection, 0u) << "Missing PtIntersectOceanWater in the test package";
         ASSERT_NE(loops.Height, 0u) << "Missing PtWaterHeight in the test package";
         EXPECT_TRUE(loops.UsesRingBands);
+        EXPECT_TRUE(loops.FiltersDistantGeometry) << "Distant silhouettes must filter the displaced height as well as the normal";
         EXPECT_TRUE(loops.FiltersHeight);
         EXPECT_TRUE(loops.QueriesFullStack) << "Inactive slices do not change the coarsest wave band";
+        EXPECT_TRUE(loops.AdvancesByClearance) << "Use the sampled distance to skip empty water and air";
+        EXPECT_TRUE(loops.RefinesFromBracket) << "Reuse both endpoint heights when narrowing a crossing";
         EXPECT_EQ(loops.SeparateLoops, 2u);
         EXPECT_EQ(loops.NormalTaps, 4u);
     }
