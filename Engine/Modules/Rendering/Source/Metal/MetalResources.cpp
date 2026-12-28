@@ -970,6 +970,8 @@ MTL::Function* MetalDevice::NewStageFunction(const std::vector<uint8_t>& source,
                     outTranslation.LocalSizeZ = cached.LocalSizeZ;
                     outTranslation.Key = translationKey;
                     outTranslation.Success = true;
+                    if (cached.Shipped)
+                        ++timing.ShippedStages;
                     m_CachedStageCount.fetch_add(1, std::memory_order_relaxed);
                     return cached.Function;
                 }
@@ -989,6 +991,7 @@ MTL::Function* MetalDevice::NewStageFunction(const std::vector<uint8_t>& source,
             StageFunctionKey Key;
             MTL::Function*& Built;
             const MetalShaderTranslation& Translation;
+            bool Shipped = false;
 
             ~InFlightGuard()
             {
@@ -998,7 +1001,7 @@ MTL::Function* MetalDevice::NewStageFunction(const std::vector<uint8_t>& source,
                     Built->retain();
                     Self->m_StageFunctions.emplace(
                         Key, CachedStageFunction{Built, Translation.EntryPoint, Translation.LocalSizeX,
-                                                 Translation.LocalSizeY, Translation.LocalSizeZ});
+                                                 Translation.LocalSizeY, Translation.LocalSizeZ, Shipped});
                 }
                 Self->m_StageFunctionsInFlight.erase(Key);
                 Self->m_StageFunctionCv.notify_all();
@@ -1014,6 +1017,7 @@ MTL::Function* MetalDevice::NewStageFunction(const std::vector<uint8_t>& source,
             timing.LibraryMs += msSince(lookupStart);
             if (shipped != nullptr)
             {
+                guard.Shipped = true;
                 m_ShippedStageCount.fetch_add(1, std::memory_order_relaxed);
                 ++timing.ShippedStages;
                 outTranslation.Key = translationKey;
@@ -1162,7 +1166,6 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
 
     // GE_METAL_DUMP_PIPELINE_TIMING=1: per-pipeline stage costs (translate /
     // newLibrary / PSO) for attributing first-frame creation hitches.
-    static const bool kDumpPipelineTiming = Platform::EnvironmentSwitchEnabled("GE_METAL_DUMP_PIPELINE_TIMING", false);
     const auto creationStart = std::chrono::steady_clock::now();
     StageBuildTiming timing;
     std::vector<MetalWrittenBinding> writtenStorage;
@@ -1175,11 +1178,16 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
 
     // Each stage is either SPIR-V (a shipped library, or translated through SPIRV-Cross; entry
     // "main0") or raw MSL text (bring-up/test path, entry "<stage>_main").
+    PrecompiledShaderFiles files = GetPrecompiledShaderFiles();
     auto compileStage = [&](const std::vector<uint8_t>& source, MetalShaderStage stage, const char* rawEntry,
                             std::optional<uint64_t>& outKey) -> MTL::Function* {
         MetalShaderTranslation translation;
+        const auto shippedBefore = timing.ShippedStages;
         MTL::Function* fn =
             NewStageFunction(source, stage, rawEntry, setLayouts, specialization, gd.DebugName, timing, translation);
+        // The archive builder can only include a pipeline if it has every stage.
+        if (timing.ShippedStages == shippedBefore)
+            files.MetalPipelines.clear();
         outKey = translation.Key;
 #ifndef NDEBUG
         if (fn != nullptr && IsSpirvModule(source))
@@ -1196,7 +1204,6 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
         return fn;
     };
 
-    const PrecompiledShaderFiles files = GetPrecompiledShaderFiles();
     // A stage given as MSL text has no key; a pipeline with one is not recorded.
     std::optional<uint64_t> firstKey;
     std::optional<uint64_t> objectKey;
@@ -1532,11 +1539,14 @@ PipelineHandle MetalDevice::CreateConcreteComputePipeline(const ComputePipelineD
 
     NS::Error* error = nullptr;
     const auto psoStart = std::chrono::steady_clock::now();
-    const PrecompiledShaderFiles files = GetPrecompiledShaderFiles();
+    PrecompiledShaderFiles files = GetPrecompiledShaderFiles();
+    if (timing.ShippedStages == 0)
+        files.MetalPipelines.clear();
     MTL::ComputePipelineDescriptor* descriptor = MTL::ComputePipelineDescriptor::alloc()->init();
     descriptor->setComputeFunction(fn);
+    bool archived = false;
     MTL::ComputePipelineState* pso =
-        m_ShippedPipelines.NewComputePipelineState(m_Device, files.MetalPipelines, descriptor, &error);
+        m_ShippedPipelines.NewComputePipelineState(m_Device, files.MetalPipelines, descriptor, &error, archived);
     if (pso != nullptr && translation.Key && !files.MetalPipelineRecord.empty())
         m_PipelineRecorder.Record(files.MetalPipelineRecord,
                                   FormatMetalPipelineRecord(DescribeComputePipeline(*descriptor, *translation.Key)));
@@ -1547,9 +1557,9 @@ PipelineHandle MetalDevice::CreateConcreteComputePipeline(const ComputePipelineD
         const auto ms = [](auto from, auto to) { return std::chrono::duration<double, std::milli>(to - from).count(); };
         const auto now = std::chrono::steady_clock::now();
         Logger::Log::Warning("MetalPipelineTiming: compute '{}' total={:.1f}ms translate={:.1f}ms library={:.1f}ms "
-                             "pso={:.1f}ms shipped={}",
+                             "pso={:.1f}ms shipped={} archived={}",
                              cd.DebugName, ms(creationStart, now), timing.TranslateMs, timing.LibraryMs,
-                             ms(psoStart, now), timing.ShippedStages);
+                             ms(psoStart, now), timing.ShippedStages, archived ? 1 : 0);
     }
     if (pso == nullptr)
     {
