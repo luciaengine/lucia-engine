@@ -1309,6 +1309,7 @@ if(EMSCRIPTEN)
     add_subdirectory(Engine/Modules/LevelDesign)
     add_subdirectory(Engine/Modules/SurfaceAging)
     add_subdirectory(Engine/Modules/GaussianSplatting)
+    add_subdirectory(Engine/Modules/Simulation)
     # This list must cover every entry of Engine/CMakeLists.txt's
     # GE_ENGINE_MODULES: Engine splices each one's objects in, so a module
     # added there but not added here fails at generate time with only
@@ -1409,6 +1410,7 @@ add_subdirectory(Engine/Modules/WindECS)
 add_subdirectory(Engine/Modules/MeshPicking)
 add_subdirectory(Engine/Modules/LevelDesign)
 add_subdirectory(Engine/Modules/GaussianSplatting)
+add_subdirectory(Engine/Modules/Simulation)
 
 # Scene-level CPU spatial index (TLAS over per-entity AABBs). Shared by
 # picking, marquee select, AI line-of-sight, audio occlusion, streaming.
