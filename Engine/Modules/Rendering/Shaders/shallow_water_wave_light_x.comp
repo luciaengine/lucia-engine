@@ -1,0 +1,51 @@
+#version 450
+
+// Provenance: Adapted from dxu/wobble-fx/realistic-water (docs/wave-light.mjs,
+// commit d5b1d662859a0cbd421bcb8e885ae4158655eb4d) under the MIT License
+// (Copyright (c) 2026 dxu). Implements Pass 1 of the two-pass heightfield
+// caustics method by Cem Yuksel and John Keyser (2009).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uWaveField; // r=height, g=foam, b=dh/dx, a=dh/dz
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D uBehind;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D uAhead;
+
+layout(set = 0, binding = 3, std140) uniform WaveLightParams
+{
+    vec4 SunRayDepth;   // xyz = local incoming sun ray, w = reference depth
+    vec4 SlantCellSize; // xy = local flat-water slant, zw = spacingX, spacingZ
+    uvec4 GridSize;     // x = side
+} uWL;
+
+vec2 Aside(ivec2 cell, int maxCoord)
+{
+    ivec2 clamped = clamp(cell, ivec2(0), ivec2(maxCoord));
+    vec4 wave = texelFetch(uWaveField, clamped, 0);
+    vec3 N = normalize(vec3(-wave.b, 1.0, -wave.a));
+    vec3 ray = refract(uWL.SunRayDepth.xyz, N, 1.0 / 1.333);
+    float invNegY = 1.0 / max(0.05, -ray.y);
+    float depthAtCell = max(0.0, uWL.SunRayDepth.w + wave.r);
+    return (ray.xz * invNegY - uWL.SlantCellSize.xy) * depthAtCell / max(uWL.SlantCellSize.zw, vec2(1.0e-4));
+}
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    int side = int(uWL.GridSize.x);
+    if (cell.x >= side || cell.y >= side)
+        return;
+
+    int maxCoord = side - 1;
+    vec4 behind = vec4(0.0);
+    vec4 ahead = vec4(0.0);
+    for (int i = -3; i <= 3; ++i)
+    {
+        vec2 moved = Aside(cell + ivec2(i, 0), maxCoord);
+        float overlap = max(0.0, 1.0 - abs(float(i) + moved.x));
+        behind += overlap * max(vec4(0.0), 1.0 - abs(vec4(-3.0, -2.0, -1.0, 0.0) - moved.y));
+        ahead.rgb += overlap * max(vec3(0.0), 1.0 - abs(vec3(1.0, 2.0, 3.0) - moved.y));
+    }
+    imageStore(uBehind, cell, behind);
+    imageStore(uAhead, cell, ahead);
+}

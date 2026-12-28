@@ -1,0 +1,41 @@
+#version 450
+
+// Provenance: Adapted from dxu/wobble-fx/realistic-water (docs/wave-light.mjs,
+// commit d5b1d662859a0cbd421bcb8e885ae4158655eb4d) under the MIT License
+// (Copyright (c) 2026 dxu). Implements Pass 2 of the two-pass heightfield
+// caustics method by Cem Yuksel and John Keyser (2009).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uBehind;
+layout(set = 0, binding = 1) uniform sampler2D uAhead;
+layout(set = 0, binding = 2, rgba16f) uniform writeonly image2D uWaveLight;
+
+layout(set = 0, binding = 3, std140) uniform WaveLightZParams
+{
+    uvec4 GridSize; // x = side
+} uWLZ;
+
+vec4 Row(sampler2D sums, ivec2 cell, int dz, int maxCoord)
+{
+    ivec2 clamped = clamp(cell + ivec2(0, dz), ivec2(0), ivec2(maxCoord));
+    return texelFetch(sums, clamped, 0);
+}
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    int side = int(uWLZ.GridSize.x);
+    if (cell.x >= side || cell.y >= side)
+        return;
+
+    int maxCoord = side - 1;
+    float sum = Row(uBehind, cell, 3, maxCoord).r
+              + Row(uBehind, cell, 2, maxCoord).g
+              + Row(uBehind, cell, 1, maxCoord).b
+              + Row(uBehind, cell, 0, maxCoord).a
+              + Row(uAhead, cell, -1, maxCoord).r
+              + Row(uAhead, cell, -2, maxCoord).g
+              + Row(uAhead, cell, -3, maxCoord).b;
+    imageStore(uWaveLight, cell, vec4(sum, 0.0, 0.0, 1.0));
+}

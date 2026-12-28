@@ -122,6 +122,13 @@ struct ShallowWater
     // @ge-tooltip Interval in seconds between automatic ambient splashes (0 disables).
     // @ge-range 0 10
     float32 AmbientSplashInterval = 0.0f;
+
+    // @ge-tooltip Reference bed depth in meters for two-pass refracted wave caustics (splash/wake rings).
+    // @ge-range 0.1 4
+    float32 CausticReferenceDepth = 0.58f;
+
+    // @ge-tooltip Runs 2D heightfield wave propagation and gradient packing on the GPU via compute shaders.
+    bool UseGpuWaveSolver = true;
 };
 
 } // namespace GameEngine::Components

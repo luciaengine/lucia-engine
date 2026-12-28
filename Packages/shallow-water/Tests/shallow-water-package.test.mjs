@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Surface, swells } from '../upstream/waves.js';
 import { createShallowWaterBodyTracker } from '../web/tracker.mjs';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import path from 'node:path';
 
 test('upstream Surface propagates waves, creates breaking crests, and decays foam', () => {
   const ground = () => -0.5;
@@ -40,4 +43,16 @@ test('createShallowWaterBodyTracker automatically detects entry splashes and wak
   assert.equal(enteredCount, 1, 'falling body crossing surface must trigger entry splash');
   assert.equal(movedCount, 1, 'moving body in water band must trigger wake update');
   assert.ok(primary && primary.worldX === 0.35, 'primary body must be returned for meniscus');
+});
+
+test('realistic-water waveLight caustics and planar mirror spray parity are wired', () => {
+  const pkgRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const waveLightSrc = readFileSync(path.join(pkgRoot, 'upstream/wave-light.mjs'), 'utf8');
+  assert.match(waveLightSrc, /export\s+function\s+waveLight\s*\(/, 'upstream/wave-light.mjs must export waveLight');
+  const webIndex = readFileSync(path.join(pkgRoot, 'web/index.mjs'), 'utf8');
+  assert.match(webIndex, /export\s*\{[^}]*\bwaveLight\b[^}]*\}/, 'web/index.mjs must re-export waveLight');
+  assert.match(webIndex, /uniform\s+sampler2D\s+waveLight\s*;/, 'water fragment shader must declare waveLight sampler');
+  assert.match(webIndex, /bed\s*\*=\s*1\.0\s*-\s*0\.8\s*\*\s*max\(0\.0,\s*1\.0\s*-\s*light\)/, 'water fragment shader must darken troughs between caustic rings');
+  assert.match(webIndex, /spray\.background\(baseTarget\.texture,\s*true/, 'preRender must render airborne spray into planar mirror pass');
+  assert.match(webIndex, /z\s*<\s*1\.15\s*&&\s*texture2D\(reflectedDepth,\s*ruv\)\.r\s*>=\s*0\.99999/, 'water fragment shader must keep close-range reflectedDepth fallback');
 });

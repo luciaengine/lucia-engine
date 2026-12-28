@@ -1,6 +1,7 @@
 #version 450
 
-// Provenance: Adapted from dxu/water-shader-lab (docs/pond.mjs,
+// Provenance: Adapted from dxu/wobble-fx/realistic-water (docs/pond.mjs,
+// commit d5b1d662859a0cbd421bcb8e885ae4158655eb4d; successor to dxu/water-shader-lab
 // commit bf1067cab3e03102cfd21e085b76300ed6147f71) under the MIT License
 // (Copyright (c) 2026 dxu). Procedural hash functions from "Hash without Sine"
 // by David Hoskins (Copyright (c) 2014 David Hoskins, MIT License).
@@ -20,6 +21,8 @@ layout(set = 0, binding = 2) uniform sampler2D uSceneDepth;
 layout(set = 0, binding = 3) uniform sampler2D uPlanarReflection;
 layout(set = 0, binding = 4) uniform sampler2DArrayShadow shadowMap;
 layout(set = 0, binding = 5) uniform sampler2D uSkyBackdrop;
+layout(set = 0, binding = 6) uniform sampler2D uWaveLight;
+layout(set = 0, binding = 12) uniform sampler2D uPlanarReflectionDepth;
 
 layout(set = 0, binding = 8, std140) uniform ShallowWaterParams
 {
@@ -41,6 +44,8 @@ layout(set = 0, binding = 8, std140) uniform ShallowWaterParams
     vec4 SkyZenith;
     vec4 Swells[3];
     vec4 Winter;
+    vec4 WaveLightParams; // xy = slantLocal, z = depth, w = waveLightAvail
+    vec4 PlanarParams;    // x = planarDepthAvail
 } uSW;
 
 layout(set = 0, binding = 10, std140) uniform ShallowShadowData
@@ -254,6 +259,8 @@ void main()
         float border = min(min(ruv.x, ruv.y), min(1.0 - ruv.x, 1.0 - ruv.y));
         ruv = mix(calmUV, ruv, 0.38 + 0.62 * smoothstep(0.0, 0.06, border));
         ruv = clamp(mix(calmUV, ruv, smoothstep(0.012, 0.62, z)), 0.002, 0.998);
+        if (uSW.PlanarParams.x > 0.5 && z < 1.15 && GE_TAP_LOD0(uPlanarReflectionDepth, ruv).r <= 1.0e-5)
+            ruv = calmUV;
         vec4 planarSample = GE_TAP_LOD0(uPlanarReflection, ruv);
         if (planarSample.a < 0.01)
             planarSample = GE_TAP_LOD0(uPlanarReflection, clamp(calmUV, 0.002, 0.998));
@@ -301,8 +308,21 @@ void main()
     bed *= mix(vec3(1.0), vec3(1.14, 1.33, 1.32), depthLayer);
     if (causticLayer > 0.0)
     {
-        float focused = SWCaustic(q * 2.86 + vec2(0.052, -0.067) * t, t) * (0.32 + 0.9 * SWNoise(q * 2.0 + 0.19 * t));
-        bed += (bed + vec3(0.15, 0.26, 0.23)) * vec3(0.88, 1.78, 1.56) * focused * (0.32 + 0.68 * shade) * shore * causticLayer * sunVis;
+        float light = 1.0 + SWCaustic(q * 2.86 + vec2(0.052, -0.067) * t, t) * (0.32 + 0.9 * SWNoise(q * 2.0 + 0.19 * t));
+        if (uSW.WaveLightParams.w > 0.5)
+        {
+            vec2 bottomRelXZ = bottomWorld.xz - uSW.CenterYaw.xz;
+            vec2 bottomLocalXZ = vec2(cYaw * bottomRelXZ.x + sYaw * bottomRelXZ.y,
+                                      -sYaw * bottomRelXZ.x + cYaw * bottomRelXZ.y);
+            float bottomLocalY = bottomWorld.y - uSW.CenterYaw.y;
+            vec2 entryLocal = bottomLocalXZ + uSW.WaveLightParams.xy * bottomLocalY;
+            vec2 wlUv = entryLocal / max(2.0 * uSW.ExtentsSin.xy, vec2(1.0e-3)) + 0.5;
+            float wl = GE_TAP_LOD0(uWaveLight, clamp(wlUv, vec2(0.001), vec2(0.999))).r;
+            float depthFade = clamp(-bottomLocalY / max(uSW.WaveLightParams.z, 0.05), 0.0, 1.0);
+            light *= mix(1.0, wl, waveLayer * depthFade);
+        }
+        bed *= 1.0 - 0.8 * max(0.0, 1.0 - light) * causticLayer * sunVis;
+        bed += (bed + vec3(0.15, 0.26, 0.23)) * vec3(0.88, 1.78, 1.56) * max(0.0, light - 1.0) * (0.32 + 0.68 * shade) * shore * causticLayer * sunVis;
     }
 
     vec3 absorption = exp(-lengthInWater * uSW.AbsorptionPad.rgb);
