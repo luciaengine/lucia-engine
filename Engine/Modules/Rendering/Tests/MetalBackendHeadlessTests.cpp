@@ -4211,6 +4211,8 @@ void main() { outColor = vec4(0.0, 1.0, 0.0, 1.0); }
     cl->SetPipeline(computePipeline);
     cl->BindDescriptorSet(0, set, computePipeline);
     cl->Dispatch(1, 1, 1);
+    if (MetalDeviceTestAccess::UsesMetal4(*device))
+        static_cast<Metal4CommandList&>(*cl).StageBarrier(MTL::StageDispatch, MTL::StageDispatch);
 
     RenderPassDesc pass{};
     pass.colorTargets[0] = rt;
@@ -5373,6 +5375,9 @@ void main() { uCounts.values[0] = 7u; }
     cl->SetPipeline(computePipeline);
     cl->BindDescriptorSet(0, set, computePipeline);
     cl->Dispatch(1, 1, 1);
+    // Order the write without sealing the previous translation through a resource barrier.
+    if (MetalDeviceTestAccess::UsesMetal4(*device))
+        static_cast<Metal4CommandList&>(*cl).StageBarrier(MTL::StageDispatch, MTL::StageDispatch);
     BeginCellPass(*cl, target, pipeline, indexBuffer, IndexType::Uint16);
     cl->DrawIndexedIndirectCount(recordBuffer, countBuffer, kMaxDrawCount, sizeof(DrawRecord), 0, 0);
     cl->EndRenderPass();
