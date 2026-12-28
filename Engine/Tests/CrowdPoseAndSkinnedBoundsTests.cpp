@@ -24,7 +24,10 @@
 #include <cmath>
 #include <cstring>
 #include <filesystem>
+#include <initializer_list>
+#include <limits>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include <glm/glm.hpp>
@@ -195,6 +198,152 @@ glm::mat4 ToGlm(const Mathematics::Matrix4x4& m)
     glm::mat4 out(1.0f);
     std::memcpy(glm::value_ptr(out), m.Data(), sizeof(float) * 16u);
     return out;
+}
+
+SkinnedMeshletDescGPU MakeTestMeshletDesc(const Mathematics::Vector3& restMin,
+                                            const Mathematics::Vector3& restMax,
+                                            std::initializer_list<uint32> bones,
+                                            float paddingRadius = 0.0f,
+                                            float baseLodError = 0.0f)
+{
+    SkinnedMeshletDescGPU desc{};
+    desc.restMin = restMin;
+    desc.restMax = restMax;
+    desc.paddingRadius = paddingRadius;
+    desc.baseLodError = baseLodError;
+    desc.boneCount = static_cast<uint32>(std::min<size_t>(bones.size(), kSkinnedMeshletMaxBones));
+    uint32 slot = 0u;
+    for (const uint32 boneIndex : bones)
+    {
+        if (slot >= kSkinnedMeshletMaxBones)
+            break;
+        desc.boneIndices[slot++] = boneIndex;
+    }
+    return desc;
+}
+
+bool DispatchSkinnedBoundsForTest(IDevice& device,
+                                  std::span<const SkinnedMeshletDescGPU> descs,
+                                  std::span<const SkinnedMeshletWorkItemGPU> workItems,
+                                  std::span<const glm::mat4> boneMatrices,
+                                  uint32 totalOutputBounds,
+                                  std::vector<SkinnedMeshletBoundsGPU>& outBounds)
+{
+    SkinnedMeshletBoundsPass boundsPass;
+    if (!boundsPass.Initialize(device))
+        return false;
+
+    BufferDesc descBufInfo{};
+    descBufInfo.size = descs.size() * sizeof(SkinnedMeshletDescGPU);
+    descBufInfo.usage = static_cast<uint32>(BufferUsage::Storage);
+    descBufInfo.memoryUsage = BufferMemoryUsage::Upload;
+    const BufferHandle descBuf = device.CreateBuffer(descBufInfo);
+    if (!descBuf.IsValid())
+    {
+        boundsPass.Shutdown();
+        return false;
+    }
+    {
+        void* mapped = device.MapBuffer(descBuf);
+        if (!mapped)
+        {
+            device.DestroyBuffer(descBuf);
+            boundsPass.Shutdown();
+            return false;
+        }
+        std::memcpy(mapped, descs.data(), descBufInfo.size);
+        device.UnmapBuffer(descBuf);
+    }
+
+    // Slot 0 is reserved by bone_palette.glsl as the bind-pose fallback slot.
+    constexpr uint32 kReservedSlots = 1u;
+    const size_t atlasSlotCount = kReservedSlots + std::max<size_t>(boneMatrices.size(), 1u);
+    std::vector<float> atlasRows(atlasSlotCount * BonePaletteLayout::kFloatsPerBone, 0.0f);
+    const glm::mat4 identityMat(1.0f);
+    BonePaletteLayout::PackMat4ToRows(glm::value_ptr(identityMat), atlasRows.data());
+    for (size_t boneIndex = 0u; boneIndex < boneMatrices.size(); ++boneIndex)
+    {
+        const size_t rowOffset = (kReservedSlots + boneIndex) * BonePaletteLayout::kFloatsPerBone;
+        BonePaletteLayout::PackMat4ToRows(glm::value_ptr(boneMatrices[boneIndex]), &atlasRows[rowOffset]);
+    }
+
+    BufferDesc atlasDesc{};
+    atlasDesc.size = atlasRows.size() * sizeof(float);
+    atlasDesc.usage = static_cast<uint32>(BufferUsage::Storage);
+    atlasDesc.memoryUsage = BufferMemoryUsage::Upload;
+    const BufferHandle atlas = device.CreateBuffer(atlasDesc);
+    if (!atlas.IsValid())
+    {
+        device.DestroyBuffer(descBuf);
+        boundsPass.Shutdown();
+        return false;
+    }
+    {
+        void* mapped = device.MapBuffer(atlas);
+        if (!mapped)
+        {
+            device.DestroyBuffer(atlas);
+            device.DestroyBuffer(descBuf);
+            boundsPass.Shutdown();
+            return false;
+        }
+        std::memcpy(mapped, atlasRows.data(), atlasDesc.size);
+        device.UnmapBuffer(atlas);
+    }
+
+    BufferDesc outDesc{};
+    outDesc.size = static_cast<size_t>(totalOutputBounds) * sizeof(SkinnedMeshletBoundsGPU);
+    outDesc.usage = static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferSrc | BufferUsage::TransferDst);
+    outDesc.memoryUsage = BufferMemoryUsage::Readback;
+    outDesc.flags = BufferCreateFlags::PersistentlyMapped;
+    const BufferHandle outBuf = device.CreateBuffer(outDesc);
+    if (!outBuf.IsValid())
+    {
+        device.DestroyBuffer(atlas);
+        device.DestroyBuffer(descBuf);
+        boundsPass.Shutdown();
+        return false;
+    }
+
+    bool ok = false;
+    {
+        RG::RGResourcePool persistent(&device);
+        RG::RGTransientPool transient(&device);
+        RG::RGUploadRing ring(&device, 2u, 64u * 1024u);
+        RG::RGFrame frame(&device, &persistent, &transient, &ring);
+        frame.BeginFrame(0);
+        const RG::RGBuffer atlasRG = frame.ImportExternalBuffer("BoundsUnitTest.Atlas", atlas, atlasDesc.size);
+        const RG::RGBuffer descsRG = frame.ImportExternalBuffer("BoundsUnitTest.Descs", descBuf, descBufInfo.size);
+        const RG::RGBuffer outRG = frame.ImportExternalBuffer("BoundsUnitTest.Out", outBuf, outDesc.size);
+        ok = boundsPass.Declare(frame, descsRG, workItems, atlasRG, outRG);
+        if (ok)
+        {
+            frame.MarkOutput(outRG);
+            frame.Execute();
+            device.WaitForIdle();
+        }
+    }
+
+    if (ok)
+    {
+        outBounds.resize(totalOutputBounds);
+        void* mapped = device.MapBuffer(outBuf);
+        if (mapped)
+        {
+            std::memcpy(outBounds.data(), mapped, outDesc.size);
+            device.UnmapBuffer(outBuf);
+        }
+        else
+        {
+            ok = false;
+        }
+    }
+
+    boundsPass.Shutdown();
+    device.DestroyBuffer(outBuf);
+    device.DestroyBuffer(atlas);
+    device.DestroyBuffer(descBuf);
+    return ok;
 }
 
 } // namespace
@@ -469,34 +618,304 @@ TEST(CrowdPoseBlendTest, VisibilityGateSkipsInvisibleCrowdRuntime)
     device->Shutdown();
 }
 
-TEST(SkinnedMeshletBoundsTest, BuildSkinnedMeshletDescsSelectsTopFourBones)
+TEST(SkinnedMeshletBoundsTest, StructLayoutsMatchStd430Contract)
+{
+    EXPECT_EQ(kSkinnedMeshletMaxBones, 32u);
+    EXPECT_EQ(kSkinnedMeshletBoneIndexWords, 8u);
+    EXPECT_EQ(sizeof(SkinnedMeshletDescGPU), 176u);
+    EXPECT_EQ(alignof(SkinnedMeshletDescGPU), 16u);
+    EXPECT_EQ(offsetof(SkinnedMeshletDescGPU, restMin), 0u);
+    EXPECT_EQ(offsetof(SkinnedMeshletDescGPU, boneCount), 12u);
+    EXPECT_EQ(offsetof(SkinnedMeshletDescGPU, restMax), 16u);
+    EXPECT_EQ(offsetof(SkinnedMeshletDescGPU, paddingRadius), 28u);
+    EXPECT_EQ(offsetof(SkinnedMeshletDescGPU, baseLodError), 32u);
+    EXPECT_EQ(offsetof(SkinnedMeshletDescGPU, boneIndices), 48u);
+
+    EXPECT_EQ(sizeof(SkinnedMeshletWorkItemGPU), 96u);
+    EXPECT_EQ(alignof(SkinnedMeshletWorkItemGPU), 16u);
+    EXPECT_EQ(offsetof(SkinnedMeshletWorkItemGPU, atlasBoneOffset), 64u);
+    EXPECT_EQ(offsetof(SkinnedMeshletWorkItemGPU, firstMeshlet), 68u);
+    EXPECT_EQ(offsetof(SkinnedMeshletWorkItemGPU, meshletCount), 72u);
+    EXPECT_EQ(offsetof(SkinnedMeshletWorkItemGPU, outputOffset), 76u);
+    EXPECT_EQ(offsetof(SkinnedMeshletWorkItemGPU, prefixStart), 80u);
+    EXPECT_EQ(offsetof(SkinnedMeshletWorkItemGPU, DisplacementPadding), 84u);
+
+    EXPECT_EQ(sizeof(SkinnedMeshletBoundsGPU), 48u);
+    EXPECT_EQ(alignof(SkinnedMeshletBoundsGPU), 16u);
+    EXPECT_EQ(offsetof(SkinnedMeshletBoundsGPU, worldSphere), 0u);
+    EXPECT_EQ(offsetof(SkinnedMeshletBoundsGPU, worldMin), 16u);
+    EXPECT_EQ(offsetof(SkinnedMeshletBoundsGPU, flags), 28u);
+    EXPECT_EQ(offsetof(SkinnedMeshletBoundsGPU, worldMax), 32u);
+    EXPECT_EQ(offsetof(SkinnedMeshletBoundsGPU, worldLodError), 44u);
+
+    const SkinnedMeshletWorkItemGPU defaultItem{};
+    EXPECT_FLOAT_EQ(defaultItem.DisplacementPadding, 0.0f);
+    const SkinnedMeshletDescGPU defaultDesc{};
+    EXPECT_EQ(defaultDesc.boneCount, 0u);
+    EXPECT_FLOAT_EQ(defaultDesc.baseLodError, 0.0f);
+    const SkinnedMeshletBoundsGPU defaultBounds{};
+    EXPECT_FLOAT_EQ(defaultBounds.worldLodError, 0.0f);
+}
+
+TEST(SkinnedMeshletBoundsTest, BuildSkinnedMeshletDescsCollectsUpTo32BonesSortedByWeight)
 {
     MeshletGeometry geom{};
-    MeshletGeometry::Range r{};
-    r.MinBounds = {-1.0f, -2.0f, -0.5f};
-    r.MaxBounds = {1.5f, 2.5f, 0.75f};
-    r.FirstVertex = 0u;
-    r.VertexCount = 2u;
-    geom.Ranges.push_back(r);
+    MeshletGeometry::Range range{};
+    range.MinBounds = {-1.0f, -2.0f, -0.5f};
+    range.MaxBounds = {1.5f, 2.5f, 0.75f};
+    range.FirstVertex = 0u;
+    range.VertexCount = 2u;
+    geom.Ranges.push_back(range);
     geom.Vertices = {0u, 1u};
 
     // Vertex 0 & 1 weights reference 5 bones: 4(0.8), 2(0.5), 1(0.35), 3(0.25), 0(0.1).
-    const std::array<std::array<uint32, 4>, 2> jIdx{{{4u, 2u, 1u, 0u}, {4u, 2u, 3u, 0u}}};
-    const std::array<Mathematics::Vector4, 2> jWt{
+    const std::array<std::array<uint32, 4>, 2> jointIndices{{{4u, 2u, 1u, 0u}, {4u, 2u, 3u, 0u}}};
+    const std::array<Mathematics::Vector4, 2> jointWeights{
         Mathematics::Vector4(0.4f, 0.25f, 0.35f, 0.0f),
         Mathematics::Vector4(0.4f, 0.25f, 0.25f, 0.1f),
     };
 
-    const auto descs = BuildSkinnedMeshletDescs(geom, jIdx, jWt, 0.15f);
+    const auto descs = BuildSkinnedMeshletDescs(geom, jointIndices, jointWeights, 0.15f, 0.05f);
     ASSERT_EQ(descs.size(), 1u);
-    EXPECT_EQ(descs[0].boneCount, 4u);
+    EXPECT_EQ(descs[0].boneCount, 5u);
     EXPECT_EQ(descs[0].boneIndices[0], 4u);
     EXPECT_EQ(descs[0].boneIndices[1], 2u);
     EXPECT_EQ(descs[0].boneIndices[2], 1u);
     EXPECT_EQ(descs[0].boneIndices[3], 3u);
+    EXPECT_EQ(descs[0].boneIndices[4], 0u);
+    EXPECT_EQ(descs[0].boneIndices[5], 0u);
     EXPECT_FLOAT_EQ(descs[0].paddingRadius, 0.15f);
+    EXPECT_FLOAT_EQ(descs[0].baseLodError, 0.05f);
     EXPECT_FLOAT_EQ(descs[0].restMin[0], -1.0f);
     EXPECT_FLOAT_EQ(descs[0].restMax[1], 2.5f);
+}
+
+TEST(SkinnedMeshletBoundsTest, BuildSkinnedMeshletDescsClampsOverflowBeyond32BonesAndSanitizesWeights)
+{
+    constexpr uint32 kVertexCount = 10u; // 9 vertices * 4 unique joints = 36 unique joints + 1 invalid vertex
+    MeshletGeometry geom{};
+    MeshletGeometry::Range range{};
+    range.MinBounds = {0.0f, 0.0f, 0.0f};
+    range.MaxBounds = {1.0f, 1.0f, 1.0f};
+    range.FirstVertex = 0u;
+    range.VertexCount = kVertexCount;
+    geom.Ranges.push_back(range);
+    geom.Vertices.resize(kVertexCount);
+
+    std::vector<std::array<uint32, 4>> jointIndices(kVertexCount);
+    std::vector<Mathematics::Vector4> jointWeights(kVertexCount);
+    for (uint32 vertex = 0u; vertex < 9u; ++vertex)
+    {
+        geom.Vertices[vertex] = vertex;
+        const uint32 baseJoint = vertex * 4u;
+        jointIndices[vertex] = {baseJoint + 0u, baseJoint + 1u, baseJoint + 2u, baseJoint + 3u};
+        // Last vertex (joints 32..35) uses smaller relative shares on joints 33..35,
+        // while an inflated raw scale on vertex 0 must not distort per-vertex normalization.
+        if (vertex == 0u)
+            jointWeights[vertex] = Mathematics::Vector4(100.0f, 100.0f, 100.0f, 100.0f);
+        else if (vertex == 8u)
+            jointWeights[vertex] = Mathematics::Vector4(0.90f, 0.04f, 0.04f, 0.02f);
+        else
+            jointWeights[vertex] = Mathematics::Vector4(0.25f, 0.25f, 0.25f, 0.25f);
+    }
+
+    // Inject NaN, Inf, and negative weights targeting bogus joints that must be dropped.
+    geom.Vertices[9] = 9u;
+    jointIndices[9] = {90u, 91u, 92u, 93u};
+    jointWeights[9] = Mathematics::Vector4(
+        std::numeric_limits<float>::quiet_NaN(),
+        std::numeric_limits<float>::infinity(),
+        -10.0f,
+        0.0f);
+
+    const auto descs = BuildSkinnedMeshletDescs(
+        geom, jointIndices, jointWeights, -0.5f, std::numeric_limits<float>::quiet_NaN());
+    ASSERT_EQ(descs.size(), 1u);
+    EXPECT_EQ(descs[0].boneCount, kSkinnedMeshletMaxBones);
+    EXPECT_FLOAT_EQ(descs[0].paddingRadius, 0.0f);
+    EXPECT_FLOAT_EQ(descs[0].baseLodError, 0.0f);
+
+    // Joint 32 (weight 0.90) must rank first; equal-weight joints 0..30 fill the remaining 31 slots
+    // in ascending index order; joints 31, 33..35, and bogus 90..93 must be excluded.
+    EXPECT_EQ(descs[0].boneIndices[0], 32u);
+    for (uint32 slot = 1u; slot < kSkinnedMeshletMaxBones; ++slot)
+        EXPECT_EQ(descs[0].boneIndices[slot], slot - 1u);
+}
+
+TEST(SkinnedMeshletBoundsTest, ComputeBoundsSupport32JointCluster)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    constexpr uint32 kBoneCount = 32u;
+    std::vector<glm::mat4> bones(kBoneCount, glm::mat4(1.0f));
+    SkinnedMeshletDescGPU desc{};
+    desc.restMin = {-0.25f, -0.25f, -0.25f};
+    desc.restMax = {0.25f, 0.25f, 0.25f};
+    desc.boneCount = kBoneCount;
+    for (uint32 boneIndex = 0u; boneIndex < kBoneCount; ++boneIndex)
+    {
+        desc.boneIndices[boneIndex] = boneIndex;
+        // Place the final joint (slot 31) far from the origin so bounds must cover every slot.
+        const float offsetX = (boneIndex == 31u) ? 40.0f : static_cast<float>(boneIndex) * 0.25f;
+        bones[boneIndex] = glm::translate(glm::mat4(1.0f), glm::vec3(offsetX, 0.0f, 0.0f));
+    }
+
+    SkinnedMeshletWorkItemGPU workItem{};
+    workItem.atlasBoneOffset = 1u;
+    workItem.firstMeshlet = 0u;
+    workItem.meshletCount = 1u;
+    workItem.outputOffset = 0u;
+
+    std::vector<SkinnedMeshletBoundsGPU> outBounds;
+    ASSERT_TRUE(DispatchSkinnedBoundsForTest(*device, {&desc, 1u}, {&workItem, 1u}, bones, 1u, outBounds));
+    ASSERT_EQ(outBounds.size(), 1u);
+    const SkinnedMeshletBoundsGPU& bounds = outBounds[0];
+    EXPECT_EQ(bounds.flags, 1u);
+    EXPECT_NEAR(bounds.worldMin[0], -0.25f, kTolerance);
+    EXPECT_NEAR(bounds.worldMax[0], 40.25f, kTolerance);
+
+    const glm::vec3 sphereCenter(bounds.worldSphere[0], bounds.worldSphere[1], bounds.worldSphere[2]);
+    const float sphereRadius = bounds.worldSphere[3];
+    for (uint32 boneIndex = 0u; boneIndex < kBoneCount; ++boneIndex)
+    {
+        for (uint32 cornerBits = 0u; cornerBits < 8u; ++cornerBits)
+        {
+            const glm::vec3 restCorner(
+                (cornerBits & 1u) ? desc.restMax[0] : desc.restMin[0],
+                (cornerBits & 2u) ? desc.restMax[1] : desc.restMin[1],
+                (cornerBits & 4u) ? desc.restMax[2] : desc.restMin[2]);
+            const glm::vec3 worldCorner = glm::vec3(bones[boneIndex] * glm::vec4(restCorner, 1.0f));
+            EXPECT_GE(worldCorner.x, bounds.worldMin[0] - kTolerance);
+            EXPECT_GE(worldCorner.y, bounds.worldMin[1] - kTolerance);
+            EXPECT_GE(worldCorner.z, bounds.worldMin[2] - kTolerance);
+            EXPECT_LE(worldCorner.x, bounds.worldMax[0] + kTolerance);
+            EXPECT_LE(worldCorner.y, bounds.worldMax[1] + kTolerance);
+            EXPECT_LE(worldCorner.z, bounds.worldMax[2] + kTolerance);
+            EXPECT_LE(glm::distance(worldCorner, sphereCenter), sphereRadius + kTolerance);
+        }
+    }
+
+    device->Shutdown();
+}
+
+TEST(SkinnedMeshletBoundsTest, ComputeBoundsScaleLodErrorByMaxJointStretchAndNeverShrink)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    constexpr float kBaseError = 0.05f;
+    // Bone 0: pure rotation (exact scale 1.0).
+    // Bone 1: non-uniform stretch 3.5 on Y.
+    // Bone 2: unit shear (true max singular value = (1 + sqrt(5)) / 2 ~= 1.618034, Gershgorin bound = sqrt(3)).
+    // Bone 3: compressed uniform scale 0.25.
+    glm::mat4 shearMat(1.0f);
+    shearMat[1][0] = 1.0f;
+    const std::vector<glm::mat4> bones{
+        glm::mat4_cast(glm::angleAxis(0.75f, glm::vec3(0.0f, 1.0f, 0.0f))),
+        glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 3.5f, 1.0f)),
+        shearMat,
+        glm::scale(glm::mat4(1.0f), glm::vec3(0.25f, 0.25f, 0.25f)),
+    };
+
+    const std::array<SkinnedMeshletDescGPU, 5> descs{
+        MakeTestMeshletDesc({-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}, {0u}, 0.0f, kBaseError),
+        MakeTestMeshletDesc({-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}, {0u, 1u}, 0.0f, kBaseError),
+        MakeTestMeshletDesc({-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}, {2u}, 0.0f, kBaseError),
+        MakeTestMeshletDesc({-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}, {3u}, 0.0f, kBaseError),
+        MakeTestMeshletDesc({-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}, {}, 0.0f, kBaseError),
+    };
+
+    std::array<SkinnedMeshletWorkItemGPU, 2> workItems{};
+    workItems[0].atlasBoneOffset = 1u;
+    workItems[0].firstMeshlet = 0u;
+    workItems[0].meshletCount = 4u;
+    workItems[0].outputOffset = 0u;
+
+    workItems[1].worldMatrix = Mathematics::MakeScale({2.0f, 1.0f, 1.0f});
+    workItems[1].atlasBoneOffset = 1u;
+    workItems[1].firstMeshlet = 4u;
+    workItems[1].meshletCount = 1u;
+    workItems[1].outputOffset = 4u;
+
+    std::vector<SkinnedMeshletBoundsGPU> outBounds;
+    ASSERT_TRUE(DispatchSkinnedBoundsForTest(*device, descs, workItems, bones, 5u, outBounds));
+    ASSERT_EQ(outBounds.size(), 5u);
+
+    constexpr float kGoldenRatio = 1.61803398875f;
+    EXPECT_NEAR(outBounds[0].worldLodError, kBaseError, kTolerance);
+    EXPECT_NEAR(outBounds[1].worldLodError, kBaseError * 3.5f, kTolerance);
+    EXPECT_GE(outBounds[2].worldLodError, kBaseError * kGoldenRatio - kTolerance);
+    EXPECT_NEAR(outBounds[2].worldLodError, kBaseError * std::sqrt(3.0f), kTolerance);
+    EXPECT_NEAR(outBounds[3].worldLodError, kBaseError, kTolerance);
+    EXPECT_NEAR(outBounds[4].worldLodError, kBaseError * 2.0f, kTolerance);
+
+    device->Shutdown();
+}
+
+TEST(SkinnedMeshletBoundsTest, ComputeBoundsExpandByDisplacementPaddingWithoutShrinking)
+{
+    std::unique_ptr<IDevice> device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    const std::vector<glm::mat4> bones{glm::mat4(1.0f)};
+    const std::array<SkinnedMeshletDescGPU, 2> descs{
+        MakeTestMeshletDesc({-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, 1.0f}, {0u}, 0.0f, 0.0f),
+        MakeTestMeshletDesc({-1.0f, -1.0f, -1.0f}, {1.0f, 1.0f, 1.0f}, {0u}, 0.25f, 0.0f),
+    };
+
+    std::array<SkinnedMeshletWorkItemGPU, 5> workItems{};
+    // 0: baseline (0 pad, 0 disp)
+    workItems[0].atlasBoneOffset = 1u;
+    workItems[0].firstMeshlet = 0u;
+    workItems[0].meshletCount = 1u;
+    workItems[0].outputOffset = 0u;
+    // 1: positive wind displacement
+    workItems[1] = workItems[0];
+    workItems[1].outputOffset = 1u;
+    workItems[1].DisplacementPadding = 0.75f;
+    // 2: negative displacement must clamp to 0 (never shrink)
+    workItems[2] = workItems[0];
+    workItems[2].outputOffset = 2u;
+    workItems[2].DisplacementPadding = -2.0f;
+    // 3: NaN displacement must clamp to 0 (never shrink)
+    workItems[3] = workItems[0];
+    workItems[3].outputOffset = 3u;
+    workItems[3].DisplacementPadding = std::numeric_limits<float>::quiet_NaN();
+    // 4: rest paddingRadius (0.25) + DisplacementPadding (0.75) = 1.0 total expansion
+    workItems[4].atlasBoneOffset = 1u;
+    workItems[4].firstMeshlet = 1u;
+    workItems[4].meshletCount = 1u;
+    workItems[4].outputOffset = 4u;
+    workItems[4].DisplacementPadding = 0.75f;
+
+    std::vector<SkinnedMeshletBoundsGPU> outBounds;
+    ASSERT_TRUE(DispatchSkinnedBoundsForTest(*device, descs, workItems, bones, 5u, outBounds));
+    ASSERT_EQ(outBounds.size(), 5u);
+
+    for (uint32 axis = 0u; axis < 3u; ++axis)
+    {
+        EXPECT_NEAR(outBounds[0].worldMin[axis], -1.0f, kTolerance);
+        EXPECT_NEAR(outBounds[0].worldMax[axis], 1.0f, kTolerance);
+        EXPECT_NEAR(outBounds[1].worldMin[axis], -1.75f, kTolerance);
+        EXPECT_NEAR(outBounds[1].worldMax[axis], 1.75f, kTolerance);
+        EXPECT_NEAR(outBounds[2].worldMin[axis], outBounds[0].worldMin[axis], kTolerance);
+        EXPECT_NEAR(outBounds[2].worldMax[axis], outBounds[0].worldMax[axis], kTolerance);
+        EXPECT_NEAR(outBounds[3].worldMin[axis], outBounds[0].worldMin[axis], kTolerance);
+        EXPECT_NEAR(outBounds[3].worldMax[axis], outBounds[0].worldMax[axis], kTolerance);
+        EXPECT_NEAR(outBounds[4].worldMin[axis], -2.0f, kTolerance);
+        EXPECT_NEAR(outBounds[4].worldMax[axis], 2.0f, kTolerance);
+    }
+    EXPECT_NEAR(outBounds[0].worldSphere[3], std::sqrt(3.0f), kTolerance);
+    EXPECT_NEAR(outBounds[1].worldSphere[3], std::sqrt(3.0f) * 1.75f, kTolerance);
+    EXPECT_NEAR(outBounds[2].worldSphere[3], outBounds[0].worldSphere[3], kTolerance);
+    EXPECT_NEAR(outBounds[3].worldSphere[3], outBounds[0].worldSphere[3], kTolerance);
+    EXPECT_NEAR(outBounds[4].worldSphere[3], std::sqrt(3.0f) * 2.0f, kTolerance);
+
+    device->Shutdown();
 }
 
 TEST(SkinnedMeshletBoundsTest, ComputeBoundsContainAllSkinnedCornersAndEnforceRawSync)
@@ -529,9 +948,9 @@ TEST(SkinnedMeshletBoundsTest, ComputeBoundsContainAllSkinnedCornersAndEnforceRa
 
     // Three meshlets with 1, 2, and 3 bones respectively.
     std::vector<SkinnedMeshletDescGPU> descs(3u);
-    descs[0] = {{-0.5f, -0.5f, -0.5f}, 1u, {0.5f, 0.5f, 0.5f}, 0.0f, {0u, 0u, 0u, 0u}};
-    descs[1] = {{-0.4f, 0.5f, -0.4f}, 2u, {0.6f, 1.5f, 0.4f}, 0.05f, {0u, 1u, 0u, 0u}};
-    descs[2] = {{-0.3f, 1.2f, -0.3f}, 3u, {0.4f, 2.2f, 0.3f}, 0.1f, {0u, 1u, 2u, 0u}};
+    descs[0] = MakeTestMeshletDesc({-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}, {0u}, 0.0f);
+    descs[1] = MakeTestMeshletDesc({-0.4f, 0.5f, -0.4f}, {0.6f, 1.5f, 0.4f}, {0u, 1u}, 0.05f);
+    descs[2] = MakeTestMeshletDesc({-0.3f, 1.2f, -0.3f}, {0.4f, 2.2f, 0.3f}, {0u, 1u, 2u}, 0.1f);
 
     BufferDesc descBufInfo{};
     descBufInfo.size = descs.size() * sizeof(SkinnedMeshletDescGPU);
@@ -713,7 +1132,8 @@ TEST(SkinnedMeshletBoundsTest, AnimationComputePassOrchestratesCrowdBlendAndSkin
         GTEST_SKIP() << "Aux crowd/bounds shaderpkg unavailable in this test environment";
     }
 
-    const SkinnedMeshletDescGPU desc = {{-0.5f, -0.5f, -0.5f}, 2u, {0.5f, 0.5f, 0.5f}, 0.0f, {0u, 1u, 0u, 0u}};
+    const SkinnedMeshletDescGPU desc =
+        MakeTestMeshletDesc({-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f}, {0u, 1u}, 0.0f);
     BufferDesc descBufInfo{};
     descBufInfo.size = sizeof(SkinnedMeshletDescGPU);
     descBufInfo.usage = static_cast<uint32>(BufferUsage::Storage);

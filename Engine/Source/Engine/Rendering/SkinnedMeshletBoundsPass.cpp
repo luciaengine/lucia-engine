@@ -1,11 +1,13 @@
 #include "Engine/Rendering/SkinnedMeshletBoundsPass.h"
 
+#include "Mathematics/Interpolation.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <string>
 #include <utility>
@@ -19,62 +21,88 @@ std::vector<SkinnedMeshletDescGPU> BuildSkinnedMeshletDescs(
     const MeshletGeometry& geometry,
     const std::span<const std::array<uint32, 4>> vertexJointIndices,
     const std::span<const Mathematics::Vector4> vertexJointWeights,
-    const float paddingRadius)
+    const float paddingRadius,
+    const float baseLodError)
 {
+    constexpr uint32 kVertexInfluenceCount = 4u;
+    const float safePaddingRadius =
+        (std::isfinite(paddingRadius) && paddingRadius > 0.0f) ? paddingRadius : 0.0f;
+    const float safeBaseLodError =
+        (std::isfinite(baseLodError) && baseLodError > 0.0f) ? baseLodError : 0.0f;
+
     std::vector<SkinnedMeshletDescGPU> result;
     result.reserve(geometry.Ranges.size());
 
     const size_t vertexCount = std::min(vertexJointIndices.size(), vertexJointWeights.size());
-    std::vector<std::pair<uint32, float>> jointWeights;
+    std::vector<std::pair<uint32, double>> jointWeights;
     for (const MeshletGeometry::Range& range : geometry.Ranges)
     {
         SkinnedMeshletDescGPU desc{};
         desc.restMin = range.MinBounds;
         desc.restMax = range.MaxBounds;
-        desc.paddingRadius = paddingRadius;
+        desc.paddingRadius = safePaddingRadius;
+        desc.baseLodError = safeBaseLodError;
 
         if (vertexCount > 0u && range.VertexCount > 0u)
         {
             jointWeights.clear();
-            const uint32 vEnd = std::min<uint32>(
+            const uint32 vertexEnd = std::min<uint32>(
                 range.FirstVertex + range.VertexCount,
                 static_cast<uint32>(geometry.Vertices.size()));
-            for (uint32 vCursor = range.FirstVertex; vCursor < vEnd; ++vCursor)
+            for (uint32 vertexCursor = range.FirstVertex; vertexCursor < vertexEnd; ++vertexCursor)
             {
-                const uint32 vertIdx = geometry.Vertices[vCursor];
-                if (vertIdx >= vertexCount)
+                const uint32 vertexIndex = geometry.Vertices[vertexCursor];
+                if (vertexIndex >= vertexCount)
                     continue;
 
-                const std::array<uint32, 4>& jSet = vertexJointIndices[vertIdx];
-                const Mathematics::Vector4& wVec = vertexJointWeights[vertIdx];
-                for (uint32 lane = 0u; lane < 4u; ++lane)
+                const std::array<uint32, 4>& jointSet = vertexJointIndices[vertexIndex];
+                const Mathematics::Vector4& weightVec = vertexJointWeights[vertexIndex];
+                double vertexWeightSum = 0.0;
+                for (uint32 lane = 0u; lane < kVertexInfluenceCount; ++lane)
                 {
-                    const float w = wVec[lane];
-                    if (w <= 0.0f)
+                    const float rawWeight = weightVec[lane];
+                    if (std::isfinite(rawWeight) && rawWeight > 0.0f)
+                        vertexWeightSum += static_cast<double>(rawWeight);
+                }
+                if (!(vertexWeightSum > 0.0) || !std::isfinite(vertexWeightSum))
+                    continue;
+
+                const double invVertexWeightSum = 1.0 / vertexWeightSum;
+                for (uint32 lane = 0u; lane < kVertexInfluenceCount; ++lane)
+                {
+                    const float rawWeight = weightVec[lane];
+                    if (!std::isfinite(rawWeight) || rawWeight <= 0.0f)
                         continue;
 
-                    const uint32 j = jSet[lane];
-                    auto it = std::find_if(jointWeights.begin(), jointWeights.end(),
-                                           [j](const auto& kv) { return kv.first == j; });
-                    if (it != jointWeights.end())
-                        it->second += w;
+                    // Normalize each vertex's influence sum so unnormalized weights cannot skew ranking.
+                    const float normalizedWeight =
+                        Math::Clamp01(static_cast<float>(static_cast<double>(rawWeight) * invVertexWeightSum));
+                    if (normalizedWeight <= 0.0f)
+                        continue;
+
+                    const uint32 jointIndex = jointSet[lane];
+                    auto existing = std::find_if(jointWeights.begin(), jointWeights.end(),
+                                                 [jointIndex](const auto& entry) { return entry.first == jointIndex; });
+                    if (existing != jointWeights.end())
+                        existing->second += static_cast<double>(normalizedWeight);
                     else
-                        jointWeights.emplace_back(j, w);
+                        jointWeights.emplace_back(jointIndex, static_cast<double>(normalizedWeight));
                 }
             }
 
             std::sort(jointWeights.begin(), jointWeights.end(),
-                      [](const auto& a, const auto& b)
+                      [](const auto& left, const auto& right)
                       {
-                          if (a.second != b.second)
-                              return a.second > b.second;
-                          return a.first < b.first;
+                          if (left.second != right.second)
+                              return left.second > right.second;
+                          return left.first < right.first;
                       });
 
-            const uint32 pickCount = static_cast<uint32>(std::min<size_t>(jointWeights.size(), 4u));
+            const uint32 pickCount = static_cast<uint32>(
+                std::min<size_t>(jointWeights.size(), kSkinnedMeshletMaxBones));
             desc.boneCount = pickCount;
-            for (uint32 k = 0u; k < pickCount; ++k)
-                desc.boneIndices[k] = jointWeights[k].first;
+            for (uint32 slot = 0u; slot < pickCount; ++slot)
+                desc.boneIndices[slot] = jointWeights[slot].first;
         }
 
         result.push_back(desc);
