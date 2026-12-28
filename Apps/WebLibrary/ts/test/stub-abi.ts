@@ -160,6 +160,17 @@ export class StubAbi implements Abi {
     readonly renderers = new Map<EntityId, { mesh: number; material: number }>();
     /** The skins ge_skin_create made, by handle. */
     readonly skins = new Map<number, StubSkin>();
+    /** The ClusterLOD streaming assets ge_cluster_lod_register made, by handle. */
+    readonly clusterLodAssets = new Map<number, {
+        pageCount: number;
+        budgetBytes: number;
+        residentBytes: number;
+        queuedBytes: number;
+        evictedPages: number;
+        droppedPages: number;
+        accessCounter: number;
+        pages: Map<number, { byteSize: number; lastAccess: number; payload: Uint8Array }>;
+    }>();
     /** The skin ge_entity_set_skin bound, by entity. */
     readonly skinBindings = new Map<EntityId, number>();
     /** The morph weights ge_entity_set_morph_weights wrote last, by entity. */
@@ -402,6 +413,160 @@ export class StubAbi implements Abi {
         this.calls.push(`ge_entity_set_morph_weights(${entity}, ${count})`);
         if (!this.m_World.has(entity)) return this.fail(`ge_entity_set_morph_weights: entity ${entity} does not exist`);
         this.morphWeights.set(entity, Array.from(new Float32Array(this.m_Buffer, weights, count)));
+        return 0;
+    }
+
+    ge_cluster_lod_register(pageCount: number, byteBudget: number): number {
+        this.calls.push(`ge_cluster_lod_register(${pageCount}, ${byteBudget})`);
+        if (pageCount <= 0 || pageCount > 65536) {
+            this.fail(`ge_cluster_lod_register: invalid pageCount ${pageCount}`);
+            return 0;
+        }
+        if (byteBudget <= 0 || byteBudget > 1024 * 1024 * 1024) {
+            this.fail(`ge_cluster_lod_register: invalid byteBudget ${byteBudget}`);
+            return 0;
+        }
+        const handle = this.m_NextResource++;
+        this.clusterLodAssets.set(handle, {
+            pageCount,
+            budgetBytes: byteBudget,
+            residentBytes: 0,
+            queuedBytes: 0,
+            evictedPages: 0,
+            droppedPages: 0,
+            accessCounter: 0,
+            pages: new Map(),
+        });
+        return handle;
+    }
+
+    ge_cluster_lod_push_page(handle: number, pageIndex: number, bytes: Ptr, byteCount: number,
+        expectedHashLo: number, expectedHashHi: number): number {
+        this.calls.push(`ge_cluster_lod_push_page(${handle}, ${pageIndex}, ${byteCount})`);
+        const asset = this.clusterLodAssets.get(handle);
+        if (!asset) return this.fail(`ge_cluster_lod_push_page: ${handle} is not a live ClusterLOD asset handle.`);
+        if (pageIndex < 0 || pageIndex >= asset.pageCount) {
+            ++asset.droppedPages;
+            return this.fail(`ge_cluster_lod_push_page: pageIndex ${pageIndex} out of range.`);
+        }
+        if (bytes === 0 || byteCount <= 0) {
+            ++asset.droppedPages;
+            return this.fail('ge_cluster_lod_push_page: page payload must be non-empty.');
+        }
+        if (byteCount > asset.budgetBytes) {
+            ++asset.droppedPages;
+            return this.fail(`ge_cluster_lod_push_page: page ${pageIndex} exceeds budget.`);
+        }
+        const payload = new Uint8Array(this.m_Buffer, bytes, byteCount).slice();
+        let hash = 0xcbf29ce484222325n;
+        for (const byte of payload) hash = ((hash ^ BigInt(byte)) * 0x100000001b3n) & 0xffffffffffffffffn;
+        const expected = BigInt(expectedHashLo >>> 0) | (BigInt(expectedHashHi >>> 0) << 32n);
+        if (expected !== 0n && hash !== expected) {
+            ++asset.droppedPages;
+            return this.fail(`ge_cluster_lod_push_page: page ${pageIndex} hash mismatch.`);
+        }
+        const existing = asset.pages.get(pageIndex);
+        const existingBytes = existing?.byteSize ?? 0;
+        while ((asset.residentBytes - existingBytes) + byteCount > asset.budgetBytes) {
+            let victimKey: number | null = null;
+            let oldest = Number.POSITIVE_INFINITY;
+            for (const [key, entry] of asset.pages) {
+                if (key === pageIndex) continue;
+                if (entry.lastAccess < oldest) {
+                    oldest = entry.lastAccess;
+                    victimKey = key;
+                }
+            }
+            if (victimKey === null) {
+                ++asset.droppedPages;
+                return this.fail('ge_cluster_lod_push_page: could not free enough bytes.');
+            }
+            const victim = asset.pages.get(victimKey)!;
+            asset.residentBytes -= victim.byteSize;
+            asset.pages.delete(victimKey);
+            ++asset.evictedPages;
+        }
+        if (existing) asset.residentBytes -= existing.byteSize;
+        asset.pages.set(pageIndex, { byteSize: byteCount, lastAccess: ++asset.accessCounter, payload });
+        asset.residentBytes += byteCount;
+        return 0;
+    }
+
+    ge_cluster_lod_touch_page(handle: number, pageIndex: number): number {
+        this.calls.push(`ge_cluster_lod_touch_page(${handle}, ${pageIndex})`);
+        const asset = this.clusterLodAssets.get(handle);
+        if (!asset) return this.fail(`ge_cluster_lod_touch_page: ${handle} is not a live ClusterLOD asset handle.`);
+        if (pageIndex < 0 || pageIndex >= asset.pageCount) {
+            return this.fail(`ge_cluster_lod_touch_page: pageIndex ${pageIndex} out of range.`);
+        }
+        const existing = asset.pages.get(pageIndex);
+        if (existing) existing.lastAccess = ++asset.accessCounter;
+        return 0;
+    }
+
+    ge_cluster_lod_evict_page(handle: number, pageIndex: number): number {
+        this.calls.push(`ge_cluster_lod_evict_page(${handle}, ${pageIndex})`);
+        const asset = this.clusterLodAssets.get(handle);
+        if (!asset) return this.fail(`ge_cluster_lod_evict_page: ${handle} is not a live ClusterLOD asset handle.`);
+        if (pageIndex < 0 || pageIndex >= asset.pageCount) {
+            return this.fail(`ge_cluster_lod_evict_page: pageIndex ${pageIndex} out of range.`);
+        }
+        const existing = asset.pages.get(pageIndex);
+        if (existing) {
+            asset.residentBytes -= existing.byteSize;
+            asset.pages.delete(pageIndex);
+            ++asset.evictedPages;
+        }
+        return 0;
+    }
+
+    ge_cluster_lod_set_queued(handle: number, queuedBytes: number): number {
+        const asset = this.clusterLodAssets.get(handle);
+        if (!asset) return this.fail(`ge_cluster_lod_set_queued: ${handle} is not a live ClusterLOD asset handle.`);
+        asset.queuedBytes = queuedBytes >>> 0;
+        return 0;
+    }
+
+    ge_cluster_lod_release(handle: number): number {
+        this.calls.push(`ge_cluster_lod_release(${handle})`);
+        return this.clusterLodAssets.delete(handle) ? 0 : this.fail(`ge_cluster_lod_release: ${handle} is not a live ClusterLOD asset handle.`);
+    }
+
+    ge_cluster_lod_get_stats(handle: number, outStats: Ptr): number {
+        if (outStats === 0) return this.fail('ge_cluster_lod_get_stats needs an output stats block.');
+        const out = new Uint32Array(this.m_Buffer, outStats, 8);
+        if (handle !== 0) {
+            const asset = this.clusterLodAssets.get(handle);
+            if (!asset) return this.fail(`ge_cluster_lod_get_stats: ${handle} is not a live ClusterLOD asset handle.`);
+            out.set([
+                asset.pages.size,
+                asset.residentBytes,
+                asset.queuedBytes,
+                asset.evictedPages,
+                asset.droppedPages,
+                asset.budgetBytes,
+                asset.pageCount,
+                1,
+            ]);
+            return 0;
+        }
+        let residentPages = 0;
+        let residentBytes = 0;
+        let queuedBytes = 0;
+        let evictedPages = 0;
+        let droppedPages = 0;
+        let budgetBytes = 0;
+        let pageCount = 0;
+        for (const asset of this.clusterLodAssets.values()) {
+            residentPages += asset.pages.size;
+            residentBytes += asset.residentBytes;
+            queuedBytes += asset.queuedBytes;
+            evictedPages += asset.evictedPages;
+            droppedPages += asset.droppedPages;
+            budgetBytes += asset.budgetBytes;
+            pageCount += asset.pageCount;
+        }
+        out.set([residentPages, residentBytes, queuedBytes, evictedPages, droppedPages, budgetBytes, pageCount, this.clusterLodAssets.size]);
         return 0;
     }
 

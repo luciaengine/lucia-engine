@@ -16,6 +16,8 @@ add_library(WebLibraryAbi OBJECT
     Source/AbiAnimation.cpp
     Source/AbiAssets.cpp
     Source/AbiAssets.h
+    Source/AbiClusterLod.cpp
+    Source/AbiClusterLod.h
     Source/AbiComponents.cpp
     Source/AbiDeformation.cpp
     Source/AbiDeformation.h
@@ -48,6 +50,7 @@ set(GE_WEB_LIBRARY_EXPORTS
     _ge_render_target_create _ge_render_target_resize _ge_frame_view
     _ge_entity_set_renderer
     _ge_skin_create _ge_skin_destroy _ge_skin_set_pose _ge_entity_set_skin _ge_entity_set_morph_weights
+    _ge_cluster_lod_register _ge_cluster_lod_push_page _ge_cluster_lod_touch_page _ge_cluster_lod_evict_page _ge_cluster_lod_set_queued _ge_cluster_lod_release _ge_cluster_lod_get_stats
     _ge_component_add _ge_component_remove _ge_component_has
     _ge_field_get _ge_field_set
     _ge_query_begin _ge_query_next_chunk _ge_query_end

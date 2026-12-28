@@ -604,3 +604,69 @@ export declare class LuciaError extends Error {
     constructor(code: LuciaErrorCode, message: string);
     readonly code: LuciaErrorCode;
 }
+
+export interface ClusterLodPageDescriptor {
+    pageIndex: number;
+    lodLevel: number;
+    offset: number;
+    byteLength: number;
+    vertexBytes: number;
+    indexBytes: number;
+    fnv1a64?: string;
+    crc32?: string;
+    boundsMin?: [number, number, number];
+    boundsMax?: [number, number, number];
+    url?: string;
+}
+
+export interface ClusterLodManifest {
+    format?: string;
+    version?: number;
+    containerUrl?: string;
+    pageCount: number;
+    pages: ClusterLodPageDescriptor[];
+}
+
+export interface ClusterLodResidencyStats {
+    residentPages: number;
+    residentBytes: number;
+    queuedBytes: number;
+    evictedPages: number;
+    droppedPages: number;
+    budgetBytes: number;
+    pageCount: number;
+    assetCount: number;
+}
+
+export interface ClusterLodTarget {
+    name?: string;
+    userData?: Record<string, unknown>;
+}
+
+export interface ClusterLodStreamOptions {
+    abi: unknown;
+    manifest: ClusterLodManifest;
+    byteBudget: number;
+    maxConcurrency?: number;
+    fetch?: typeof globalThis.fetch;
+    onPageLoaded?: (page: ClusterLodPageDescriptor, payload: Uint8Array) => void;
+    onPageEvicted?: (pageIndex: number) => void;
+    target?: ClusterLodTarget;
+}
+
+/**
+ * Progressive ClusterLOD page streamer for Three.js meshes and groups. Fetches pages with a
+ * concurrency cap, enforces LRU eviction under a byte budget, forwards payloads through the
+ * WebLibrary C ABI, and reports residency statistics.
+ */
+export declare class ClusterLodStream {
+    constructor(options: ClusterLodStreamOptions);
+    readonly handle: number;
+    readonly disposed: boolean;
+    isPageResident(pageIndex: number): boolean;
+    requestPages(pageIndices: readonly number[]): Promise<ClusterLodResidencyStats>;
+    evictPage(pageIndex: number): void;
+    getStats(): ClusterLodResidencyStats;
+    abort(): void;
+    dispose(): void;
+}

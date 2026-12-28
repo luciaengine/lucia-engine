@@ -14,4 +14,5 @@ export const conformance: {
     Camera: typeof Api.Camera;
     SkyEnvironment: typeof Api.SkyEnvironment;
     LuciaRenderer: typeof Api.LuciaRenderer;
+    ClusterLodStream: typeof Api.ClusterLodStream;
 } = Impl;

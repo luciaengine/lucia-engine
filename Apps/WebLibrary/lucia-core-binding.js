@@ -7,6 +7,7 @@
 const kUnsignedExports = [
     'ge_load_asset', 'ge_reflection_json', 'ge_last_error', 'ge_animation_clips',
     'ge_mesh_create', 'ge_material_create', 'ge_texture_create', 'ge_render_target_create', 'ge_skin_create',
+    'ge_cluster_lod_register',
 ];
 // These return a 64-bit entity id, which reaches JavaScript as a signed BigInt; it is read back
 // as the unsigned 64-bit value, whole. An entity id argument is a bigint too, as a type id is.
@@ -21,6 +22,8 @@ const kSignedExports = [
     'ge_mesh_destroy', 'ge_material_update', 'ge_material_destroy', 'ge_entity_set_renderer', 'ge_texture_update',
     'ge_texture_destroy', 'ge_material_set_texture', 'ge_render_target_resize', 'ge_frame_view',
     'ge_skin_destroy', 'ge_skin_set_pose', 'ge_entity_set_skin', 'ge_entity_set_morph_weights',
+    'ge_cluster_lod_push_page', 'ge_cluster_lod_touch_page', 'ge_cluster_lod_evict_page', 'ge_cluster_lod_set_queued',
+    'ge_cluster_lod_release', 'ge_cluster_lod_get_stats',
 ];
 // The position of each entity id argument, by export. A wasm i64 argument takes any bigint modulo
 // 2^64 and refuses a number with a text that names no export, so the binding checks these first.
