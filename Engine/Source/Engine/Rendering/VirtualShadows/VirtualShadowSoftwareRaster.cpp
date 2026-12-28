@@ -118,10 +118,12 @@ bool VirtualShadowSoftwareRasterizer::Initialize(IDevice& device)
         {6u, DescriptorType::StorageBuffer, 1u, kCompute},
         {7u, DescriptorType::StorageBuffer, 1u, kCompute},
         {8u, DescriptorType::StorageBuffer, 1u, kCompute},
+        {9u, DescriptorType::StorageBuffer, 1u, kCompute},
     };
     for (uint32 i = 0u; i <= 6u; ++i)
         m_RasterLayout.bindings[i].storageReadOnly = true;
     m_RasterLayout.bindings[8].storageReadOnly = true;
+    m_RasterLayout.bindings[9].storageReadOnly = true;
     m_RasterLayout.debugName = "VirtualShadow.SwRaster.Set0";
 
     m_MergeLayout = {};
@@ -254,6 +256,8 @@ void VirtualShadowSoftwareRasterizer::RecordRasterize(CommandList& cmd, const Vs
 
     const VsmSwBufferSlice matSlice =
         bindings.materials.buffer.IsValid() ? bindings.materials : VsmSwBufferSlice{m_FallbackMaterials, 0u, 128u};
+    const VsmSwBufferSlice brickSlice =
+        bindings.voxelBricks.buffer.IsValid() ? bindings.voxelBricks : VsmSwBufferSlice{m_FallbackMaterials, 0u, 32u};
     if (!BindSlice(*m_Device, ds, 0u, bindings.pageViews) ||
         !BindSlice(*m_Device, ds, 1u, bindings.instances) ||
         !BindSlice(*m_Device, ds, 2u, bindings.clusters) ||
@@ -262,11 +266,18 @@ void VirtualShadowSoftwareRasterizer::RecordRasterize(CommandList& cmd, const Vs
         !BindSlice(*m_Device, ds, 5u, bindings.workItems) ||
         !BindSlice(*m_Device, ds, 6u, bindings.dispatchState) ||
         !BindSlice(*m_Device, ds, 7u, bindings.depthScratch) ||
-        !BindSlice(*m_Device, ds, 8u, matSlice))
+        !BindSlice(*m_Device, ds, 8u, matSlice) ||
+        !BindSlice(*m_Device, ds, 9u, brickSlice))
         return;
 
+    const uint32 packedMatCount =
+        std::clamp(bindings.materialCount, 1u, kVsmSwPcMaterialCountMask) |
+        (useBindless ? kVsmSwPcFlagBindless : 0u);
     const VsmSwRasterPushConstants pc{
-        pageTexels, workItemCount, std::max(1u, bindings.materialCount), useBindless ? 1u : 0u};
+        pageTexels,
+        workItemCount,
+        packedMatCount,
+        bindings.voxelBricks.buffer.IsValid() ? bindings.voxelBrickCount : 0u};
     cmd.SetPipeline(pipe);
     cmd.BindDescriptorSet(0u, ds, pipe);
     if (useBindless)
