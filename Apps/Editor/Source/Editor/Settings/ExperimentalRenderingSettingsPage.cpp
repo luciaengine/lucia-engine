@@ -65,13 +65,12 @@ void RegisterExperimentalRenderingSettingsCategory()
 {
     SettingsCategoryDescriptor experimental;
     experimental.CategoryId = "experimental";
-    experimental.Title = "Experimental";
+    experimental.Title = "Advanced Rendering";
     experimental.Group = SettingsCategoryGroup::UserSettings;
     experimental.TreeRowClass = "experimental-row";
-    experimental.SearchKeywords = "experimental temporal dither banding grain noise taa subpixel";
+    experimental.SearchKeywords = "advanced rendering temporal dither banding grain noise taa subpixel";
     experimental.Description =
-        "Renderer switches under evaluation. They are per-user (defaults noted per switch) and "
-        "may change or be removed once their A/B lands.";
+        "Per-user advanced renderer switches (defaults noted per switch).";
 
     experimental.Fields.push_back(MakeToggle(
         "Temporal Movie Dither", kMovieDitherPrefKey,

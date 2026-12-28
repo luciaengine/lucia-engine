@@ -11,13 +11,13 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 option(RENDERING_BUILD_VULKAN "Build Vulkan backend" ON)
 # Native Metal backend (macOS only). GraphicsAPI::Auto resolves to Metal on
 # macOS (DeviceFactory); GE_GFX_API=vulkan is the explicit MoltenVK pick.
-option(RENDERING_BUILD_METAL "Build Metal backend (experimental)" ON)
+option(RENDERING_BUILD_METAL "Build Metal backend" ON)
 # WebGPU backend: wgpu-native on desktop (development/debugging of the web
 # renderer), emdawnwebgpu in the browser. Opt in at runtime via
 # GE_GFX_API=webgpu; Vulkan stays the default everywhere but wasm.
-option(RENDERING_BUILD_WEBGPU "Build WebGPU backend (experimental)" ON)
+option(RENDERING_BUILD_WEBGPU "Build WebGPU backend" ON)
 if(EMSCRIPTEN)
-    set(RENDERING_BUILD_WEBGPU ON CACHE BOOL "Build WebGPU backend (experimental)" FORCE)
+    set(RENDERING_BUILD_WEBGPU ON CACHE BOOL "Build WebGPU backend" FORCE)
     set(RENDERING_BUILD_VULKAN OFF CACHE BOOL "Build Vulkan backend" FORCE)
 endif()
 option(RENDERING_BUILD_TESTS "Build unit tests" ON)

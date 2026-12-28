@@ -17,15 +17,15 @@ This page is generated from `Engine/Modules/Rendering/Include/Rendering/Core/Ren
 | `Int64Compute` | Profile | 64-bit integer compute | FullOnly | Active | `GE_FORCE_COMPAT` | Used by CBT terrain and 64-bit atomic passes. |
 | `VrsAdaptive` | Shading | Adaptive variable rate shading | FullOnly | OptIn | `GE_VRS_MODE=adaptive` | Lowers shading rate in flat regions where supported. |
 | `VrsFoveated` | Shading | Foveated variable rate shading | FullOnly | OptIn | `GE_VRS_MODE=foveated` | Preserves center acuity while lowering edge shading rate. |
-| `AdaptiveVoxelOit` | Transparency | Adaptive voxel OIT | FullOnly | Experimental | `GE_OIT_MODE=avboit` | Order-independent transparency for dense overlapping volumes. |
-| `RestirDI` | Lighting | ReSTIR direct lighting | FullOnly | Experimental | `GE_DIRECT_LIGHTING_MODE=restir` | Reservoir resampling for many dynamic lights. |
-| `WorldRadianceCache` | GI | World radiance cache | FullOnly | Experimental | `GE_GI_MODE=wrc` | Hash-grid indirect radiance cache replacing default DDGI. |
-| `RestirSpecularGI` | GI | ReSTIR specular GI | FullOnly | Experimental | `GE_SPECULAR_GI_MODE=restir` | Resampled indirect specular reflections replacing SSSR. |
+| `AdaptiveVoxelOit` | Transparency | Adaptive voxel OIT | FullOnly | OptIn | `GE_OIT_MODE=avboit` | Order-independent transparency for dense overlapping volumes. |
+| `RestirDI` | Lighting | ReSTIR direct lighting | FullOnly | OptIn | `GE_DIRECT_LIGHTING_MODE=restir` | Reservoir resampling for many dynamic lights. |
+| `WorldRadianceCache` | GI | World radiance cache | FullOnly | OptIn | `GE_GI_MODE=wrc` | Hash-grid indirect radiance cache replacing default DDGI. |
+| `RestirSpecularGI` | GI | ReSTIR specular GI | FullOnly | OptIn | `GE_SPECULAR_GI_MODE=restir` | Resampled indirect specular reflections replacing SSSR. |
 | `DenoiserSvgf` | Denoising | Spatiotemporal SVGF denoiser | Any | OptIn | `GE_DENOISER_MODE=svgf` | Temporal and a-trous filtering for stochastic passes. |
-| `DenoisedUpscale` | Upscaling | Denoised temporal upscale | FullOnly | Experimental | `GE_DENOISED_UPSCALE_MODE=auto` | Requires MetalFX or compatible temporal upscaler path. |
-| `FrameGenMetalFx` | Upscaling | MetalFX frame generation | FullOnly | Experimental | `GE_FRAME_GEN_MODE=metalfx` | Optical frame interpolation on supported Apple hardware. |
+| `DenoisedUpscale` | Upscaling | Denoised temporal upscale | FullOnly | OptIn | `GE_DENOISED_UPSCALE_MODE=auto` | Requires MetalFX or compatible temporal upscaler path. |
+| `FrameGenMetalFx` | Upscaling | MetalFX frame generation | FullOnly | OptIn | `GE_FRAME_GEN_MODE=metalfx` | Optical frame interpolation on supported Apple hardware. |
 | `ClusterLodCompute` | Geometry | Cluster LOD (compute) | FullOnly | OptIn | `GE_CLUSTER_LOD_MODE=compute` | Compute visibility-buffer rasterization path. |
-| `ClusterLodMeshShader` | Geometry | Cluster LOD (mesh shader) | FullOnly | Experimental | `GE_CLUSTER_LOD_MODE=mesh` | Mesh-shader visibility-buffer path; requires mesh shaders. |
+| `ClusterLodMeshShader` | Geometry | Cluster LOD (mesh shader) | FullOnly | OptIn | `GE_CLUSTER_LOD_MODE=mesh` | Mesh-shader visibility-buffer path; requires mesh shaders. |
 
 ## Pair restrictions and conflicts
 
