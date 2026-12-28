@@ -982,6 +982,51 @@ TEST(RenderPipelineDeclareTests, SceneViewCompilesNewOceanMaterialsOnAWorker)
     EXPECT_TRUE(builds->AlternateFogCompileOnWorker) << "the first fog toggle would hide the water during compilation";
 }
 
+TEST(RenderPipelineDeclareTests, EditorDefersSpeculativeOceanAndTracingWhileASceneIsLoading)
+{
+    const auto workspace = std::filesystem::temp_directory_path() /
+                           ("ge_editor_loading_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(workspace / "Assets");
+    GameEngine::Testing::ScopedScriptingFreeEngine engine("EditorLoadingTest", workspace);
+    ASSERT_TRUE(engine.Up());
+    MeteringDepthFixture f;
+    f.Purpose = Rendering::ViewPurpose::EditorScene;
+    if (!f.Up(0.0f, false, Components::ExposureMeter::Picture, false, true))
+        GTEST_SKIP() << "No graphics device available";
+    {
+        auto& tracker = EngineCore::GetInstance().GetSceneLoadTracker();
+        auto category = tracker.RegisterCategory({.Id = "test.scene", .Label = "Preparing the scene"});
+        auto required = category.BeginWork(tracker.Intern("First frame"), 1.0);
+        EXPECT_FALSE(TickReadyToShow(tracker));
+        auto& materials = f.Rs->Materials();
+        RenderPipelineInstance instance(*f.Rs, f.Registry);
+        instance.SetBlueprint(f.Blueprint(true, false, true));
+        const auto initial = materials.GetProjectWarmUpProgress().submitted;
+        (void)DeclareOneFrame(f, instance, 0u);
+        EXPECT_EQ(materials.GetProjectWarmUpProgress().submitted, initial);
+        EXPECT_EQ(materials.Registry().Find(SurfaceMaterialGuid(f)), nullptr);
+        EXPECT_EQ(materials.Registry().Find(SurfaceMaterialGuid(f, true)), nullptr);
+
+        materials.FlushAsyncMaterialCompiles();
+        FramePools pools(f.Device);
+        RenderGraph::RGFrame frame(f.Device, &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(1u);
+        f.Rs->RequestEditorPathTracingWarmup(frame);
+        EXPECT_EQ(f.Rs->TakeEditorPathTracingWarmup(frame), nullptr);
+        required.Complete();
+        EXPECT_TRUE(TickReadyToShow(tracker)) << tracker.Describe();
+        if (f.Device->GetCapabilities().supportsRayQuery && f.Device->BuildsPipelineRequestsOffCallingThread())
+        {
+            f.Rs->RequestEditorPathTracingWarmup(frame);
+            EXPECT_NE(f.Rs->TakeEditorPathTracingWarmup(frame), nullptr);
+        }
+        (void)DeclareOneFrame(f, instance, 2u);
+        EXPECT_TRUE(IsSurfaceCompileOnWorker(f));
+        materials.FlushAsyncMaterialCompiles();
+    }
+    f.Down();
+}
+
 TEST(RenderPipelineDeclareTests, SceneViewPreparesTheSurfaceBeforeOceanCreation)
 {
     const auto workspace = std::filesystem::temp_directory_path() /
