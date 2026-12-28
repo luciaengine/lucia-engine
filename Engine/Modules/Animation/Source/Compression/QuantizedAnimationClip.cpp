@@ -175,7 +175,7 @@ DenseSample SampleAuthoringChannel(const AnimChannel& channel, float time)
         }
         else if (channel.path == AnimPath::Rotation)
         {
-            float comps[4]{};
+            Mathematics::Vector4 comps{};
             for (uint32_t c = 0u; c < 4u; ++c)
                 comps[c] = EvalCubicHermite(k0.rotation[c], k0.outTangent[c], k0.outWeight[c],
                                             k1.rotation[c], k1.inTangent[c], k1.inWeight[c], dt, alpha);
@@ -453,7 +453,7 @@ size_t QuantizedAnimationClip::GetMemoryUsage() const
 PackedQuaternion48 PackQuaternion48(const Mathematics::Quaternion& rotation)
 {
     const glm::quat g = rotation.Normalized().GetGLM();
-    float comps[4] = {g.x, g.y, g.z, g.w};
+    Mathematics::Vector4 comps(g.x, g.y, g.z, g.w);
 
     uint32_t largestIdx = 0u;
     float largestAbs = std::abs(comps[0]);
@@ -469,8 +469,8 @@ PackedQuaternion48 PackQuaternion48(const Mathematics::Quaternion& rotation)
 
     if (comps[largestIdx] < 0.0f)
     {
-        for (float& c : comps)
-            c = -c;
+        for (uint32_t i = 0u; i < 4u; ++i)
+            comps[i] = -comps[i];
     }
 
     PackedQuaternion48 packed{};
@@ -496,7 +496,7 @@ Mathematics::Quaternion UnpackQuaternion48(const PackedQuaternion48& packed)
         ((packed.Words[0] & kOmittedIndexBit) ? 1u : 0u) |
         ((packed.Words[1] & kOmittedIndexBit) ? 2u : 0u);
 
-    float small[3]{};
+    Mathematics::Vector3 small{};
     float sumSq = 0.0f;
     for (uint32_t i = 0u; i < 3u; ++i)
     {
@@ -507,7 +507,7 @@ Mathematics::Quaternion UnpackQuaternion48(const PackedQuaternion48& packed)
     }
 
     const float omitted = std::sqrt(std::max(0.0f, 1.0f - sumSq));
-    float comps[4]{};
+    Mathematics::Vector4 comps{};
     uint32_t inSlot = 0u;
     for (uint32_t i = 0u; i < 4u; ++i)
         comps[i] = (i == largestIdx) ? omitted : small[inSlot++];

@@ -3,6 +3,7 @@
 #include "Mathematics/Vector3.h"
 #include "Mathematics/WorldPosition.h"
 
+#include <cmath>
 #include <cstdint>
 
 namespace GameEngine::Audio
@@ -56,7 +57,7 @@ struct AudioSystemConfig
     // Additional virtualized voice slots retained beyond maxPhysicalVoices when enabled.
     std::uint32_t maxVirtualVoices = 256;
     // Enables priority- and audibility-based voice virtualization beyond the physical cap.
-    // Defaults to false to preserve legacy oldest-non-looping voice stealing when unconfigured.
+    // Defaults to false so voices past the physical cap drop the oldest non-looping sound.
     bool enableVoiceVirtualization = false;
     // Opt-in spatialization path for 3D voices.
     SpatializationMode spatializationMode = SpatializationMode::Standard;
@@ -121,6 +122,11 @@ struct PlayOptions
     std::uint8_t priority = 128; // 0 (lowest) .. 255 (highest) for voice virtualization
     bool allowVirtualization = true; // false pins voice physically when virtualization is enabled
 };
+
+inline float FlushSubnormal(float value) noexcept
+{
+    return (std::fabs(value) < 1.0e-18f) ? 0.0f : value;
+}
 
 } // namespace GameEngine::Audio
 

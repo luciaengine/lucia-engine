@@ -102,7 +102,7 @@ Mathematics::Vector4 PackQuaternion(const Mathematics::Quaternion& rotation)
 
 float32 QuaternionAngleRadians(const Mathematics::Quaternion& a, const Mathematics::Quaternion& b)
 {
-    const float32 absDot = std::clamp(std::abs(glm::dot(a.GetGLM(), b.GetGLM())), 0.0f, 1.0f);
+    const float32 absDot = Math::Clamp01(std::abs(glm::dot(a.GetGLM(), b.GetGLM())));
     return 2.0f * std::acos(absDot);
 }
 
@@ -683,13 +683,13 @@ void CollectCameraCutCandidates(const Timeline& timeline,
             if (cut.BlendInDuration > 0.0f)
             {
                 const float32 u = Math::Clamp01(elapsed / cut.BlendInDuration);
-                inWeight = std::clamp(Math::EvalTweenEasing(cut.BlendInEasing, u), 0.0f, 1.0f);
+                inWeight = Math::Clamp01(Math::EvalTweenEasing(cut.BlendInEasing, u));
             }
             float32 outWeight = 1.0f;
             if (cut.BlendOutDuration > 0.0f)
             {
                 const float32 progress = Math::Clamp01(1.0f - (remaining / cut.BlendOutDuration));
-                outWeight = std::clamp(1.0f - Math::EvalTweenEasing(cut.BlendOutEasing, progress), 0.0f, 1.0f);
+                outWeight = Math::Clamp01(1.0f - Math::EvalTweenEasing(cut.BlendOutEasing, progress));
             }
 
             CameraCutCandidate candidate;
@@ -741,7 +741,7 @@ void FinalizeCameraCutSelection(std::vector<CameraCutCandidate>& candidates, Cam
     outCut.PrimaryClipName.assign(primary.ClipName);
     outCut.PrimaryLocalTime = primary.LocalTime;
     outCut.PrimaryPriority = primary.Priority;
-    outCut.BlendWeight = std::clamp(primary.RawWeight, 0.0f, 1.0f);
+    outCut.BlendWeight = Math::Clamp01(primary.RawWeight);
     outCut.IsBlending = (outCut.BlendWeight < 1.0f - 1e-6f);
 
     if (candidates.size() >= 2)

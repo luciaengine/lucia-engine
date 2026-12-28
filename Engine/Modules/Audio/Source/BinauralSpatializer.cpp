@@ -1,5 +1,6 @@
 #include "Audio/BinauralSpatializer.h"
 
+#include "Audio/AudioTypes.h"
 #include "Audio/SpatializerHandedness.h"
 #include "Mathematics/Interpolation.h"
 
@@ -20,11 +21,6 @@ constexpr float32 kIpsilateralBoost = 0.12f;
 constexpr float32 kContralateralAttenuation = 0.42f;
 constexpr float32 kMaxDelaySamples = static_cast<float32>(BinauralSpatializer::kDelayBufferSize - 4u);
 constexpr float32 kSlewTimeSeconds = 0.008f;
-
-float32 FlushSubnormal(float32 value)
-{
-    return (std::fabs(value) < 1.0e-18f) ? 0.0f : value;
-}
 
 } // namespace
 

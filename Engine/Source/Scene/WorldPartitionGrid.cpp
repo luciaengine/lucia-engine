@@ -21,13 +21,6 @@ using Mathematics::WorldPosition;
 constexpr int kDescriptorFormatVersion = 1;
 constexpr double kMaxSafeCellCoord = 4.6116860184273879e18; // ~INT64_MAX / 2
 
-bool IsFinitePoint(const WorldPosition& point, PartitionMode mode)
-{
-    if (!std::isfinite(point.X) || !std::isfinite(point.Z))
-        return false;
-    return mode == PartitionMode::Grid2D || std::isfinite(point.Y);
-}
-
 int64_t FloorToCellAxis(double value, double cellSizeMeters) noexcept
 {
     if (!std::isfinite(value) || !std::isfinite(cellSizeMeters) || !(cellSizeMeters > 0.0))
@@ -65,6 +58,14 @@ bool DeserializePoint(const nlohmann::json& node, WorldPosition& outPoint)
     outPoint = WorldPosition{node[0].get<double>(), node[1].get<double>(), node[2].get<double>()};
     return std::isfinite(outPoint.X) && std::isfinite(outPoint.Y) && std::isfinite(outPoint.Z);
 }
+} // namespace
+
+bool IsFinitePoint(const WorldPosition& point, PartitionMode mode) noexcept
+{
+    if (!std::isfinite(point.X) || !std::isfinite(point.Z))
+        return false;
+    return mode == PartitionMode::Grid2D || std::isfinite(point.Y);
+}
 
 const char* PartitionModeName(PartitionMode mode) noexcept
 {
@@ -80,7 +81,6 @@ std::optional<PartitionMode> ParsePartitionMode(std::string_view text) noexcept
         return PartitionMode::Grid3D;
     return std::nullopt;
 }
-} // namespace
 
 const char* StreamingLayerName(StreamingLayer layer) noexcept
 {

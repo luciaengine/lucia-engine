@@ -1,10 +1,10 @@
 #include "Networking/NatTraversal.h"
 
 #include "Networking/NetCrypto.h"
+#include "Types/FormatNumber.h"
 
 #include <algorithm>
 #include <array>
-#include <cstdio>
 #include <cstring>
 
 namespace GameEngine::Networking
@@ -197,24 +197,26 @@ NetEndpointAddress NetEndpointAddress::FromIPv6(const std::array<uint8, 16>& byt
 
 std::string NetEndpointAddress::Format() const
 {
-    char buf[96]{};
     if (AddressFamily == Family::IPv4)
     {
-        std::snprintf(buf, sizeof(buf), "%u.%u.%u.%u:%u",
-                      static_cast<unsigned>(Bytes[0]), static_cast<unsigned>(Bytes[1]),
-                      static_cast<unsigned>(Bytes[2]), static_cast<unsigned>(Bytes[3]),
-                      static_cast<unsigned>(Port));
-        return std::string(buf);
+        return std::to_string(Bytes[0]) + "." + std::to_string(Bytes[1]) + "." +
+               std::to_string(Bytes[2]) + "." + std::to_string(Bytes[3]) + ":" +
+               std::to_string(Port);
     }
     if (AddressFamily == Family::IPv6)
     {
-        std::snprintf(buf, sizeof(buf), "[%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x:%02x%02x]:%u",
-                      Bytes[0], Bytes[1], Bytes[2], Bytes[3],
-                      Bytes[4], Bytes[5], Bytes[6], Bytes[7],
-                      Bytes[8], Bytes[9], Bytes[10], Bytes[11],
-                      Bytes[12], Bytes[13], Bytes[14], Bytes[15],
-                      static_cast<unsigned>(Port));
-        return std::string(buf);
+        std::string out = "[";
+        out.reserve(48u);
+        for (size_t i = 0u; i < 16u; i += 2u)
+        {
+            if (i > 0u)
+                out.push_back(':');
+            out += GameEngine::FormatHex(Bytes[i], 2);
+            out += GameEngine::FormatHex(Bytes[i + 1u], 2);
+        }
+        out += "]:";
+        out += std::to_string(Port);
+        return out;
     }
     return {};
 }

@@ -36,7 +36,7 @@ struct alignas(16) VisBufferDecalGPU
 };
 static_assert(sizeof(VisBufferDecalGPU) == 128u, "VisBufferDecalGPU must match std430");
 
-/// Converts a legacy VisBuffer decal record into the full pre-lighting DBuffer contract struct.
+/// Converts a VisBuffer decal record into the pre-lighting DBuffer contract struct.
 inline DBufferDecalGPU ToDBufferDecalGPU(const VisBufferDecalGPU& src)
 {
     DBufferDecalGPU out{};

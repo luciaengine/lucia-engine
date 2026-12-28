@@ -1,6 +1,8 @@
 #include "CBTTerrain/TerrainHoleMask.h"
 
 #include "CBTTerrain/CBTLayout.h"
+#include "Mathematics/Interpolation.h"
+#include "Rendering/Common/Utils.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 
@@ -17,11 +19,6 @@ constexpr uint8_t kSolidValue = 0u;
 constexpr uint8_t kCutoutValue = 255u;
 constexpr size_t kStagingOffsetAlign = 256u;
 constexpr size_t kRowPitchAlign = 4u;
-
-constexpr size_t AlignUp(size_t value, size_t alignment)
-{
-    return (value + alignment - 1u) & ~(alignment - 1u);
-}
 
 bool IsFinitePointXZ(const Mathematics::WorldPosition& point)
 {
@@ -78,9 +75,9 @@ float SampleBilinearNormalized(std::span<const uint8_t> texels, uint32_t width, 
     const float s01 = static_cast<float>(texels[static_cast<size_t>(z1) * width + x0]) * kInv255;
     const float s11 = static_cast<float>(texels[static_cast<size_t>(z1) * width + x1]) * kInv255;
 
-    const float top = s00 + (s10 - s00) * tx;
-    const float bottom = s01 + (s11 - s01) * tx;
-    return top + (bottom - top) * tz;
+    const float top = Math::Lerp(s00, s10, tx);
+    const float bottom = Math::Lerp(s01, s11, tx);
+    return Math::Lerp(top, bottom, tz);
 }
 } // namespace
 
@@ -460,8 +457,8 @@ bool TerrainHoleMask::EnsureGpuResources(Rendering::IDevice& device)
 
     m_GpuSampler = device.CreateSampler(Rendering::SamplerDesc::MaterialLinearClamp("CBT.HoleMaskSampler"));
 
-    const size_t maxRowPitch = AlignUp(static_cast<size_t>(m_Desc.Width), kRowPitchAlign);
-    m_StagingSlotBytes = AlignUp(maxRowPitch * static_cast<size_t>(m_Desc.Height), kStagingOffsetAlign);
+    const size_t maxRowPitch = Rendering::Utils::AlignUp(static_cast<size_t>(m_Desc.Width), kRowPitchAlign);
+    m_StagingSlotBytes = Rendering::Utils::AlignUp(maxRowPitch * static_cast<size_t>(m_Desc.Height), kStagingOffsetAlign);
     Rendering::BufferDesc staging{};
     staging.size = m_StagingSlotBytes * static_cast<size_t>(kCBTFrameParamsRing);
     staging.usage = static_cast<uint32_t>(Rendering::BufferUsage::TransferSrc);
@@ -520,7 +517,7 @@ bool TerrainHoleMask::PackDirtyRegion(uint32_t slot, size_t& outOffsetBytes, siz
     outMinZ = m_DirtyRegion.MinZ;
     outWidth = m_DirtyRegion.Width();
     outHeight = m_DirtyRegion.Height();
-    outRowPitchBytes = AlignUp(static_cast<size_t>(outWidth), kRowPitchAlign);
+    outRowPitchBytes = Rendering::Utils::AlignUp(static_cast<size_t>(outWidth), kRowPitchAlign);
     outOffsetBytes = static_cast<size_t>(slot) * m_StagingSlotBytes;
 
     void* mapped = m_Device->MapBuffer(m_StagingBuffer);

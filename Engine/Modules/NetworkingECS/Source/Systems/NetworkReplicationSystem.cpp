@@ -142,7 +142,7 @@ void NetworkReplicationSystem::StepHost(ECS::World& world,
             rec.OwnerPeerId = (id.OwnerPeerId != 0u) ? id.OwnerPeerId : session.LocalPeerId();
             rec.ArchetypeHash = id.ArchetypeHash;
             rec.AlwaysRelevant = id.AlwaysRelevant;
-            // Preserve exact 64-bit WorldPosition alongside legacy float32 Position.
+            // Store exact 64-bit WorldPosition alongside narrowed float32 Position.
             rec.WorldPos = transform.Position;
             rec.HasWorldPosition = true;
             rec.Position = ToVec3(transform.Position);

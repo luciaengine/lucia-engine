@@ -15,21 +15,6 @@ namespace
 constexpr float kMinVectorLenSq = 1e-10f;
 constexpr float kBalanceIterationDamping = 0.5f;
 
-Mathematics::Quaternion RotationBetweenVectors(const Mathematics::Vector3& from,
-                                               const Mathematics::Vector3& to)
-{
-    const float dot = std::clamp(Mathematics::Vector3::Dot(from, to), -1.0f, 1.0f);
-    if (dot < -0.9999f)
-    {
-        Mathematics::Vector3 perp = Mathematics::Vector3::Cross(Mathematics::Vector3(1.0f, 0.0f, 0.0f), from);
-        if (perp.LengthSquared() < 1e-6f)
-            perp = Mathematics::Vector3::Cross(Mathematics::Vector3(0.0f, 1.0f, 0.0f), from);
-        return Mathematics::Quaternion::FromAxisAngle(perp.Normalize(), std::numbers::pi_v<float>);
-    }
-    const Mathematics::Vector3 axis = Mathematics::Vector3::Cross(from, to);
-    return Mathematics::Quaternion(1.0f + dot, axis.x, axis.y, axis.z).Normalized();
-}
-
 Mathematics::Quaternion ClampDeltaAngle(const Mathematics::Quaternion& q, float maxAngleRadians)
 {
     glm::quat g = q.Normalized().GetGLM();

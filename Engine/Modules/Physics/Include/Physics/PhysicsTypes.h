@@ -289,7 +289,7 @@ struct PhysicsDeterminismInfo
     bool SortedStepVerification = false;
 };
 
-/// Outcome of validating current solver state against a previously recorded snapshot.
+/// Outcome of comparing current solver state against a recorded snapshot.
 struct PhysicsDeterminismCheckResult
 {
     bool Valid = false;

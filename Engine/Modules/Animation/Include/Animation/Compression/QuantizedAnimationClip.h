@@ -126,11 +126,7 @@ QuantizedAnimationClip CompressClip(std::span<const AnimChannel> channels,
 QuantizedAnimationClip CompressClip(const AnimationClipData& source,
                                     const QuantizationOptions& options = {});
 
-/// Sample a single track from a quantized clip.
-/// Output format matches AnimationClipData::Sample:
-///   Translation: (x, y, z, 0)
-///   Rotation:    (x, y, z, w)
-///   Scale:       (x, y, z, 0)
+/// Sample a single track into AnimationClipData::Sample layout (T/S: xyz0, R: xyzw).
 ///   MorphWeight: (w, 0, 0, 0)
 bool SampleQuantizedClip(const QuantizedAnimationClip& clip,
                          size_t trackIndex,

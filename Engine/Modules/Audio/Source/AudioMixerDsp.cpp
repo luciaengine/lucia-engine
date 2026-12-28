@@ -18,11 +18,6 @@ constexpr float32 kMaxQ = 24.0f;
 constexpr float32 kMinLinearLevel = 1.0e-6f;
 constexpr float32 kMinDbLevel = -120.0f;
 
-float32 FlushSubnormal(float32 value)
-{
-    return (std::fabs(value) < 1.0e-18f) ? 0.0f : value;
-}
-
 float32 DbToLinear(float32 db)
 {
     if (db <= kMinDbLevel)

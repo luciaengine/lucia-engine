@@ -261,7 +261,7 @@ bool NetBitWriter::WriteQuaternion48(const Mathematics::Quaternion& value)
     const glm::quat& raw = value.GetGLM();
     const float64 normSq = static_cast<float64>(raw.x) * raw.x + static_cast<float64>(raw.y) * raw.y +
                            static_cast<float64>(raw.z) * raw.z + static_cast<float64>(raw.w) * raw.w;
-    float32 comps[4]{0.0f, 0.0f, 0.0f, 1.0f};
+    Mathematics::Vector4 comps(0.0f, 0.0f, 0.0f, 1.0f);
     if (std::isfinite(normSq) && normSq > 1.0e-12)
     {
         const float64 invLen = 1.0 / std::sqrt(normSq);
@@ -649,7 +649,7 @@ bool NetBitReader::ReadQuaternion48(Mathematics::Quaternion& outValue)
 
     const uint32 largestIndex = static_cast<uint32>(packed & 0x3ull);
     uint32 shift = 2u;
-    float32 comps[4]{0.0f, 0.0f, 0.0f, 0.0f};
+    Mathematics::Vector4 comps{};
     float64 sumSq = 0.0;
     for (uint32 i = 0u; i < 4u; ++i)
     {

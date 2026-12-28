@@ -79,7 +79,18 @@ Engine/Include/Engine/Rendering/PathTracingService.h:raw_array:4  # GPU upload s
 Engine/Include/Engine/Rendering/RenderSceneDeltaAbi.h:free_functions_beside_hub:1  # C ABI boundary: opaque extractor lifecycle and packet functions
 Engine/Include/Engine/Rendering/RenderSceneDeltaAbi.h:raw_array:12  # C ABI boundary: fixed POD arrays in extern "C" delta structs
 Engine/Include/Engine/Rendering/WorldDrawBuilder.h:std_thread_id_info:1  # a thread-affinity check: the one off-pool submitter
+Engine/Include/Scene/OfpaTileManifest.h:std_map:2  # deterministic ordered iteration over GUID and WorldCellCoord for manifest digests and JSON output
+Engine/Include/Scene/OfpaTileManifest.h:string_key_unordered_map:1  # case-insensitive uniqueness index keyed by normalized lowercase relative actor path
+Engine/Include/Scene/WorldPartitionGrid.h:local_hash:1  # spatial cell coordinate hash functor forwarding to HashWorldCellCoord (FNV-1a)
 Engine/Include/Scripting/ScriptingABI.h:float_ptr:1  # C ABI out-parameter: a scalar, the bar's max, as every GE_UIElement getter returns one
+Engine/Modules/Animation/Include/Animation/GpuMorphTargetBuffer.h:raw_array:3  # GPU upload struct: std430 layout matching MorphDelta in animation_skinning.comp
+Engine/Modules/Animation/Source/Compression/AnimationClipArchive.cpp:loose_feature_file:1  # pre-existing sibling in Compression/ alongside QuantizedAnimationClip.cpp
+Engine/Modules/Animation/Source/Compression/AnimationClipData.cpp:loose_feature_file:1  # pre-existing sibling in Compression/ alongside QuantizedAnimationClip.cpp
+Engine/Modules/Animation/Source/Compression/AnimationClipStorage.cpp:loose_feature_file:1  # pre-existing sibling in Compression/ alongside QuantizedAnimationClip.cpp
+Engine/Modules/Animation/Source/PoseUtilities.cpp:duplicate_helper_bodies:1  # IsFiniteVec3 matches local helpers in Animation/Particles/Physics; Mathematics/Vector3.h left untouched to avoid core-header churn
+Engine/Modules/AssetCore/Include/AssetCore/DerivedDataCache.h:condition_variable:1  # async completion wait for caller-provided task dispatcher
+Engine/Modules/AssetCore/Include/AssetCore/DerivedDataCache.h:std_list:2  # O(1) splice/evict LRU doubly-linked list paired with iterator map
+Engine/Modules/AssetCore/Source/DerivedDataCache.cpp:path_join_literal:1  # HTTP URL path (/v1/ddc/...), not a filesystem path
 Engine/Modules/Audio/Include/Audio/SurfaceAudioProfile.h:named_for_a_function:1  # the struct SurfaceAudioProfile; the rule ignores the classes a file defines (#5208)
 Engine/Modules/Audio/Source/AudioSlotVersion.h:one_free_function_file:1  # the host-only voice version rule for AudioSystem.cpp and its test; the game-facing header holds the handles
 Engine/Modules/CBTTerrain/Source/CBTInstance.cpp:manual_barrier:19  # the CBT shadow chain's resources and passes move into the render graph (#4809)
@@ -88,6 +99,13 @@ Engine/Modules/CBTTerrain/Source/CBTResources.cpp:create_command_list:2  # the C
 Engine/Modules/CBTTerrain/Source/CBTResources.cpp:create_texture:6  # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrain/Source/CBTResources.cpp:destroy_resource:27  # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrain/Source/CBTResources.cpp:manual_barrier:1  # the CBT shadow chain's resources and passes move into the render graph (#4809)
+Engine/Modules/CBTTerrain/Source/TerrainHoleMask.cpp:create_buffer:1  # TerrainHoleMask owns its persistent staging ring buffer across frames
+Engine/Modules/CBTTerrain/Source/TerrainHoleMask.cpp:create_command_list:1  # TerrainHoleMask records one-shot immediate uploads when called outside a graph pass
+Engine/Modules/CBTTerrain/Source/TerrainHoleMask.cpp:create_texture:1  # TerrainHoleMask owns its persistent R8_UNORM cutout mask texture across frames
+Engine/Modules/CBTTerrain/Source/TerrainHoleMask.cpp:destroy_resource:2  # TerrainHoleMask releases its persistent mask texture and staging buffer on shutdown/reprovision
+Engine/Modules/CBTTerrain/Source/TerrainHoleMask.cpp:manual_barrier:1  # TerrainHoleMask transitions its persistent mask texture around CopyBufferToTextureSubresource
+Engine/Modules/CBTTerrain/Source/TerrainHoleMask.cpp:queue_submit:1  # TerrainHoleMask submits its one-shot immediate upload command list
+Engine/Modules/CBTTerrain/Source/TerrainHoleMask.cpp:saturate_std_clamp01:5  # doubles: terrain coordinates and UV clamping use double precision; Math::Clamp01 takes float (#7007)
 Engine/Modules/CBTTerrainECS/Source/TerrainShadowFieldLit.cpp:create_texture:1  # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrainECS/Source/TerrainShadowFieldLit.cpp:destroy_resource:1  # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrainECS/Source/TerrainShadowFieldLit.cpp:manual_barrier:1  # the CBT shadow chain's resources and passes move into the render graph (#4809)
@@ -121,7 +139,14 @@ Engine/Modules/Logger/Source/LoggerInternals.h:std_thread_id_info:2  # the log f
 Engine/Modules/Mathematics/Include/Mathematics/Vector3.h:loose_feature_file:1  # the fp32 and fp64 vectors share one stem and two one-line bodies; one template or one folder is #6937
 Engine/Modules/Mathematics/Include/Mathematics/Vector3F64.h:loose_feature_file:1  # the fp32 and fp64 vectors share one stem and two one-line bodies; one template or one folder is #6937
 Engine/Modules/Mathematics/Include/Mathematics/Vector3Int.h:loose_feature_file:1  # the int32, fp32 and fp64 vectors share one stem; one template or one folder is #6937
+Engine/Modules/Networking/Include/Networking/ReplicationGraph.h:local_hash:1  # spatial cell coordinate hash functor forwarding to engine integer hash
 Engine/Modules/Networking/Include/Networking/SimRecorder.h:local_hash:1  # data record struct SimTickHash (tick digest), not a hash functor
+Engine/Modules/Particles/Source/GpuParticleSimulator.cpp:create_buffer:1  # GpuParticleSimulator owns persistent ping-pong alive/dead/particle/indirect GPU buffers
+Engine/Modules/Particles/Source/GpuParticleSimulator.cpp:create_texture:1  # GpuParticleSimulator owns a persistent 1x1 dummy depth fallback texture
+Engine/Modules/Particles/Source/GpuParticleSimulator.cpp:destroy_resource:2  # GpuParticleSimulator releases its persistent GPU pool buffers and dummy texture on shutdown
+Engine/Modules/Particles/Source/GpuParticleSimulator.cpp:duplicate_helper_bodies:1  # local IsFiniteVec3 matches PoseUtilities.cpp; Mathematics/Vector3.h left untouched to avoid core-header churn
+Engine/Modules/Particles/Source/GpuParticleSimulator.cpp:manual_barrier:10  # GpuParticleSimulator records compute UAV/indirect barriers inside its command list helper
+Engine/Modules/Pathfinding/Source/DetourNavMap.cpp:raw_array:6  # Detour third-party C API float[3] vertex and endpoint boundary
 Engine/Modules/Ocean/Include/Ocean/OceanTypes.h:raw_array:5  # GPU upload struct: the shader's layout (two vec4 pads, the shoreline pad and three per-octave float[16] runs)
 Engine/Modules/Ocean/Include/Ocean/OceanWaterMaterial.h:raw_array:1  # GPU upload struct: the shader's layout (the pad after the point count)
 Engine/Modules/Ocean/Source/Systems/OceanExtractionSystem.cpp:raw_array:3  # the per-octave float[16] runs of OceanFFTParamsGPU, and the color out-array of Components::ResolveLightColorIntensity
@@ -141,6 +166,7 @@ Engine/Modules/Rendering/Include/Rendering/Core/TextureManager.h:create_texture:
 Engine/Modules/Rendering/Include/Rendering/Core/TextureManager.h:destroy_resource:1  # the resource manager that owns the resource
 Engine/Modules/Rendering/Include/Rendering/Core/ViewParamsLayout.h:raw_array:2  # GPU upload struct: the shader's layout
 Engine/Modules/Rendering/Include/Rendering/Sky/SkyRenderer.h:raw_array:1  # GPU upload struct: the std140 pad before AtmosphereUBO mieAbsorption, implicit in GLSL
+Engine/Modules/Rendering/Source/Core/EulerianFlowSolver.cpp:duplicate_helper_bodies:1  # IsFiniteVec4 matches local helper in GpuParticleSimulator.cpp; Mathematics/Vector4.h left untouched to avoid core-header churn
 Engine/Modules/Rendering/Source/Core/GPUScene.cpp:create_buffer:5  # GPUScene owns the scene's per-slot instance buffers and its mesh table
 Engine/Modules/Rendering/Source/Core/GPUScene.cpp:destroy_resource:5   # GPUScene owns the scene's per-slot instance buffers and its mesh table
 Engine/Modules/Rendering/Source/Metal/MetalClearTexel.h:raw_array:5  # a GPU backend: the graphics API's own form, or the CommandList interface's signature it overrides
@@ -156,6 +182,9 @@ Engine/Modules/Rendering/Source/Vulkan/VulkanSharedInstance.cpp:raw_new:1  # a p
 Engine/Modules/Rendering/Source/WebGPU/WebGpuDevice.cpp:raw_delete:1  # user data for a WebGPU C callback, freed by that callback
 Engine/Modules/Rendering/Source/WebGPU/WebGpuDevice.cpp:raw_new:1  # user data for a WebGPU C callback, freed by that callback
 Engine/Modules/Serialization/Include/Serialization/JsonTextEdit.h:path_sep_literal_backslash:1  # the escape character of a JSON string, not a path separator
+Engine/Modules/Serialization/Include/Serialization/SaveGameArchive.h:duplicate_helper_bodies:1  # 2-line RemoveQuietly helper shared in concept with DerivedDataCache.cpp without adding a cross-module dependency
+Engine/Modules/Serialization/Include/Serialization/SaveGameArchive.h:named_for_a_function:1  # the class SaveGameArchive; the rule ignores the classes a file defines (#5208)
+Engine/Modules/Serialization/Include/Serialization/SaveGameArchive.h:system_clock_now:1  # real wall-clock Unix timestamp stored in save-slot metadata
 Engine/Modules/SpatialGrid/Include/SpatialGrid/GridOverlap.h:saturate_std_clamp01:1  # a double: the shape tests use doubles only, and Math::Clamp01 takes a float (#7007)
 Engine/Modules/SplineRecipes/Include/SplineRecipes/SplineChunkCommit.h:std_unordered_map:1  # a key with a hash and no ordering; the scene-wide chunk map would insert quadratically into a flat map
 Engine/Modules/TerrainECS/Include/TerrainECS/TerrainService.h:std_thread_id_info:2  # a thread-affinity check: one caller of the heightmap cache and the zone store

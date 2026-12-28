@@ -165,11 +165,10 @@ LocalHit IntersectLocalRayCapsule(const Mathematics::Vector3& origin,
             const float32 sqrtDisc = std::sqrt(disc);
             const float32 t0 = (-b - sqrtDisc) / a;
             const float32 t1 = (-b + sqrtDisc) / a;
-            const std::array<float32, 2> roots{t0, t1};
-            for (float32 t : roots)
+            auto tryCylinderRoot = [&](float32 t)
             {
                 if (t < 0.0f || t > maxDistance)
-                    continue;
+                    return;
                 const Mathematics::Vector3 p = origin + dir * t;
                 if (p.y >= -hh && p.y <= hh)
                 {
@@ -180,7 +179,9 @@ LocalHit IntersectLocalRayCapsule(const Mathematics::Vector3& origin,
                         Mathematics::Vector3(1.0f, 0.0f, 0.0f));
                     considerHit(cylHit);
                 }
-            }
+            };
+            tryCylinderRoot(t0);
+            tryCylinderRoot(t1);
         }
     }
 

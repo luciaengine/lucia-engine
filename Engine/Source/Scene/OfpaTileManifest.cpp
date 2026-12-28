@@ -3,13 +3,14 @@
 #include "FileSystem/FileSystem.h"
 #include "FileSystem/SharedFileRead.h"
 #include "Types/Fnv1a.h"
+#include "Types/FormatNumber.h"
+#include "Types/ParseNumber.h"
+#include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
+#include "Types/Types.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cmath>
-#include <cstdio>
-#include <set>
 
 #include <nlohmann/json.hpp>
 
@@ -22,20 +23,13 @@ using Mathematics::WorldPosition;
 constexpr int kManifestFormatVersion = 1;
 constexpr size_t kMaxManifestReadBytes = 64u * 1024u * 1024u;
 
-bool IsFinitePoint(const WorldPosition& point, PartitionMode mode)
-{
-    if (!std::isfinite(point.X) || !std::isfinite(point.Z))
-        return false;
-    return mode == PartitionMode::Grid2D || std::isfinite(point.Y);
-}
-
 bool IsSafeRelativePath(std::string_view path)
 {
     if (path.empty() || path.front() == '/' || path.back() == '/')
         return false;
     for (unsigned char ch : path)
     {
-        if (ch < 0x20u || ch == '\\' || ch == ':')
+        if (ch < 0x20u || ch == static_cast<unsigned char>(kWindowsPathSeparator) || ch == ':')
             return false;
     }
 
@@ -56,41 +50,23 @@ bool IsSafeRelativePath(std::string_view path)
 
 std::string FormatHex64(uint64_t value)
 {
-    char buffer[17] = {};
-    std::snprintf(buffer, sizeof(buffer), "%016llx", static_cast<unsigned long long>(value));
-    return std::string(buffer, 16u);
+    return FormatHex(value, 16);
 }
 
 bool ParseHex64(std::string_view text, uint64_t& outValue)
 {
     if (text.size() != 16u)
         return false;
-    uint64_t parsed = 0u;
-    const auto [ptr, ec] = std::from_chars(text.data(), text.data() + text.size(), parsed, 16);
-    if (ec != std::errc{} || ptr != text.data() + text.size())
+    const auto parsed = ParseUnsigned(text, 16);
+    if (!parsed.has_value())
         return false;
-    outValue = parsed;
+    outValue = *parsed;
     return true;
 }
 
 std::string FormatCellKey(const WorldCellCoord& cell)
 {
     return std::to_string(cell.X) + "_" + std::to_string(cell.Y) + "_" + std::to_string(cell.Z);
-}
-
-const char* PartitionModeName(PartitionMode mode) noexcept
-{
-    return mode == PartitionMode::Grid3D ? "grid3d" : "grid2d";
-}
-
-std::optional<PartitionMode> ParsePartitionMode(std::string_view text) noexcept
-{
-    const std::string lower = ToLowerAscii(text);
-    if (lower == "grid2d")
-        return PartitionMode::Grid2D;
-    if (lower == "grid3d")
-        return PartitionMode::Grid3D;
-    return std::nullopt;
 }
 
 nlohmann::json SerializeActorJson(const OfpaActorEntry& actor)
@@ -231,8 +207,8 @@ WorldCellCoord OfpaTileManifest::NormalizeCell(const WorldCellCoord& cell) const
 std::string OfpaTileManifest::BuildActorRelativePath(const WorldCellCoord& cell, const GUID& guid) const
 {
     const WorldCellCoord normalized = NormalizeCell(cell);
-    return m_RootDir + "/" + FormatCellKey(normalized) + "/" +
-           ToLowerAscii(guid.ToCompactString()) + ".actor";
+    return (std::filesystem::path(m_RootDir) / FormatCellKey(normalized) /
+            (ToLowerAscii(guid.ToCompactString()) + ".actor")).generic_string();
 }
 
 std::string OfpaTileManifest::BuildTileRelativePath(const WorldCellCoord& cell) const
@@ -408,9 +384,12 @@ std::vector<OfpaTileDescriptor> OfpaTileManifest::GetDirtyTiles() const
 
 std::vector<OfpaTileDescriptor> OfpaTileManifest::GetTilesForCells(std::span<const WorldCellCoord> cells) const
 {
-    std::set<WorldCellCoord> uniqueCells;
+    std::vector<WorldCellCoord> uniqueCells;
+    uniqueCells.reserve(cells.size());
     for (const WorldCellCoord& cell : cells)
-        uniqueCells.insert(NormalizeCell(cell));
+        uniqueCells.push_back(NormalizeCell(cell));
+    std::sort(uniqueCells.begin(), uniqueCells.end());
+    uniqueCells.erase(std::unique(uniqueCells.begin(), uniqueCells.end()), uniqueCells.end());
 
     std::vector<OfpaTileDescriptor> result;
     for (const WorldCellCoord& cell : uniqueCells)
@@ -533,7 +512,7 @@ bool OfpaTileManifest::DeserializeJson(std::string_view jsonText, OfpaTileManife
             return false;
         }
 
-        std::set<GUID> seenGuids;
+        FastHashSet<GUID> seenGuids;
         for (const auto& node : actors)
         {
             OfpaActorEntry actor{};
@@ -675,8 +654,8 @@ bool OfpaTileManifest::ApplyTileJson(std::string_view tileJson, std::string& out
         }
 
         std::vector<OfpaActorEntry> incoming;
-        std::set<GUID> seenGuids;
-        std::set<std::string> seenLowerPaths;
+        FastHashSet<GUID> seenGuids;
+        FastHashSet<std::string> seenLowerPaths;
         incoming.reserve(actorsNode.size());
 
         for (const auto& node : actorsNode)

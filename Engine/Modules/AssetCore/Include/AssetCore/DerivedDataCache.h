@@ -229,13 +229,8 @@ class DerivedDataAsyncOp
     T m_Result{};
 };
 
-/**
- * @brief Content-addressed local-disk Derived Data Cache with atomic writes, LRU eviction,
- * pluggable remote tier fallback/write-through, metrics, and JobSystem-safe async entry points.
- *
- * Thread affinity: every method is thread-safe. Remote I/O runs outside the local index mutex so
- * concurrent workers do not stall local cache hits.
- */
+/// Thread-safe content-addressed local-disk Derived Data Cache with atomic writes, LRU eviction,
+/// pluggable remote tier, metrics, and JobSystem-compatible async entry points.
 class DerivedDataCache
 {
   public:

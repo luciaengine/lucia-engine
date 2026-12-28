@@ -33,7 +33,7 @@ class NetworkReplicationSystem : public ECS::ISystem
 
     /// Configures reconciliation thresholds/smoothing for newly created entity reconcilers.
     void SetPredictionConfig(const Networking::PredictionReconcileConfig& config);
-    /// Installs the fixed-step simulation callback used to replay unacked inputs on misprediction.
+    /// Installs the fixed-step simulation callback that replays unacked inputs on misprediction.
     void SetPredictionSimulator(Networking::PredictionSimulateFn simulateFn);
     void SetFixedSimulationStep(float32 fixedDt);
 

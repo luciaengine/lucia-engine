@@ -57,6 +57,9 @@ constexpr bool IsHlodProxyVisible(WorldCellState state) noexcept
 
 const char* StreamingLayerName(StreamingLayer layer) noexcept;
 std::optional<StreamingLayer> ParseStreamingLayer(std::string_view text) noexcept;
+const char* PartitionModeName(PartitionMode mode) noexcept;
+std::optional<PartitionMode> ParsePartitionMode(std::string_view text) noexcept;
+bool IsFinitePoint(const Mathematics::WorldPosition& point, PartitionMode mode) noexcept;
 const char* WorldCellStateName(WorldCellState state) noexcept;
 
 /// 64-bit signed spatial cell coordinate, safe at planetary world magnitudes.
@@ -175,7 +178,7 @@ class WorldPartitionGrid
     WorldPartitionGrid() = default;
 
     /// Configures grid dimensions, mode, prediction parameters, and per-layer budgets.
-    /// Clears any previously registered cells.
+    /// Clears registered cells.
     bool Configure(const WorldPartitionGridConfig& config, std::string* outError = nullptr);
 
     const WorldPartitionGridConfig& GetConfig() const { return m_Config; }

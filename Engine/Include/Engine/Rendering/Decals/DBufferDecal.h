@@ -74,7 +74,7 @@ constexpr uint32_t DecalBlendSortPriority(DecalBlendMode mode)
 }
 
 /// Packs blend mode (bits 0..3) and channel mask (bits 4..7) into an integer-exact float.
-/// Legacy callers passing raw 0.0 / 1.0 / 2.0 keep bits 4..7 as zero, which decodes as All channels.
+/// Raw 0.0 / 1.0 / 2.0 values keep bits 4..7 as zero, which decodes as All channels.
 constexpr uint32_t PackDecalModeAndMask(DecalBlendMode mode, DecalChannelMask channels)
 {
     const uint32_t modeBits = static_cast<uint32_t>(mode) & 0x0Fu;
@@ -98,7 +98,7 @@ constexpr DecalBlendMode UnpackDecalBlendMode(uint32_t packed)
 constexpr DecalChannelMask UnpackDecalChannelMask(uint32_t packed)
 {
     const uint32_t maskBits = (packed >> 4u) & 0x0Fu;
-    // Zero upper nibble preserves backward compatibility for legacy records encoding only blend mode.
+    // Zero upper nibble decodes as All channels when only blend mode is encoded.
     return (maskBits == 0u) ? DecalChannelMask::All : static_cast<DecalChannelMask>(maskBits);
 }
 

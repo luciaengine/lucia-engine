@@ -234,6 +234,7 @@ mat3 quatToMat3(vec4 q) {
 }
 
 // Orthonormal rotation matrix to unit quaternion (x,y,z,w), canonicalized to w >= 0.
+#if defined(GE_ENABLE_DUAL_QUATERNION_SKINNING)
 vec4 mat3ToQuat(mat3 R) {
     float trace = R[0][0] + R[1][1] + R[2][2];
     vec4 q;
@@ -302,8 +303,9 @@ void mat4ToDualQuat(mat4 m, out vec4 dqReal, out vec4 dqDual, out vec4 scaleOut)
     dqDual = 0.5 * vec4(dqReal.w * t + cross(t, dqReal.xyz), -dot(t, dqReal.xyz));
     scaleOut = vec4(sx, sy, sz, 1.0);
 }
+#endif
 
-#if defined(GE_ENABLE_GPU_MORPH_TARGETS)
+#if defined(GE_ENABLE_GPU_MORPH_TARGETS) && defined(GE_ENABLE_DUAL_QUATERNION_SKINNING)
 vec3 dqRotateVec(vec4 qr, vec3 v) {
     return v + 2.0 * cross(qr.xyz, cross(qr.xyz, v) + qr.w * v);
 }
@@ -624,12 +626,15 @@ void main() {
     uint jointCount = skel.skinJointCount;
 #endif
     mat4 meshRootInv = skel.meshRootInverse;
+#if defined(GE_ENABLE_DUAL_QUATERNION_SKINNING)
     bool useDualQuat = (gateEnabled & kSkinFlagDualQuaternion) != 0u;
+#endif
     for (uint joint = tid; joint < jointCount; joint += 64u) {
         uint bone = skelData.data[skel.jointBonesOffset + joint];
         if (bone < boneCount) {
             mat4 inverseBind = readMat4(skel.inverseBindOffset + joint * 16u);
             mat4 skinMat = meshRootInv * loadBoneMatrix(bone) * inverseBind;
+#if defined(GE_ENABLE_DUAL_QUATERNION_SKINNING)
             if (useDualQuat) {
                 vec4 dqReal, dqDual, dqScale;
                 mat4ToDualQuat(skinMat, dqReal, dqDual, dqScale);
@@ -637,7 +642,9 @@ void main() {
                 BonePaletteAtlas.rows[base + 0u] = dqReal;
                 BonePaletteAtlas.rows[base + 1u] = dqDual;
                 BonePaletteAtlas.rows[base + 2u] = dqScale;
-            } else {
+            } else
+#endif
+            {
                 // Write packed (mat3x4) row form into the shared atlas. The
                 // bottom row of skinMat is implicitly (0,0,0,1) for affine
                 // transforms; ge_StoreBonePalette drops it (lossless 25%
@@ -689,9 +696,12 @@ void main() {
                 if (tLen > 1e-6) tan /= tLen;
             }
 
+#if defined(GE_ENABLE_DUAL_QUATERNION_SKINNING)
             if (useDualQuat) {
                 skinVertexDualQuat(inst.atlasOutputOffset, vert.joints, vert.weights, pos, nrm, tan);
-            } else {
+            } else
+#endif
+            {
                 vec4 r0, r1, r2;
                 ge_BlendBonePaletteRows(inst.atlasOutputOffset, vert.joints, vert.weights, r0, r1, r2);
                 vec4 ph = vec4(pos, 1.0);

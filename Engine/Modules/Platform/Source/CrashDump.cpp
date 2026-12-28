@@ -533,7 +533,7 @@ LONG WINAPI WindowsUnhandledExceptionFilter(EXCEPTION_POINTERS* exceptionPointer
         ++len;
     }
     if (len + 1u < fullPath.size())
-        fullPath[len++] = L'\\';
+        fullPath[len++] = std::filesystem::path::preferred_separator;
     for (std::size_t i = 0u; i < nameLength && len + 1u < fullPath.size(); ++i)
         fullPath[len++] = static_cast<wchar_t>(static_cast<unsigned char>(filenameBuffer[i]));
     fullPath[len] = L'\0';

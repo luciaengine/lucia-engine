@@ -432,13 +432,8 @@ inline std::uint32_t ComputeCrc32(std::span<const std::uint8_t> bytes) noexcept
     return SaveArchiveDetail::ComputeCrc32Bytes(bytes);
 }
 
-/**
- * @brief Versioned binary/JSON save slot archive with integrity checks, metadata-only header reads,
- * pluggable schema migration chains, atomic temp-file-write + rename persistence, and `.bak` rotation.
- *
- * Thread affinity: RegisterMigration() is intended for setup before concurrent reads. Once configured,
- * Encode*, Decode*, Read*, and Write* to distinct paths are safe to call concurrently.
- */
+/// Versioned binary/JSON save slot archive with integrity checks, header-only reads,
+/// schema migration chains, and atomic `.bak` writes (configure RegisterMigration before reads).
 class SaveGameArchive
 {
   public:

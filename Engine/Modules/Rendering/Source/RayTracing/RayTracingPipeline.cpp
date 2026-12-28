@@ -1,5 +1,6 @@
 #include "Rendering/RayTracing/RayTracingPipeline.h"
 
+#include <bit>
 #include <limits>
 #include <string_view>
 
@@ -16,11 +17,6 @@ void SetError(std::string* outError, std::string_view message)
     {
         outError->assign(message);
     }
-}
-
-bool IsPowerOfTwo(uint32_t value)
-{
-    return value != 0u && (value & (value - 1u)) == 0u;
 }
 
 bool AddChecked(uint64_t a, uint64_t b, uint64_t& out)
@@ -297,12 +293,12 @@ bool ComputeShaderBindingTableLayout(const RayTracingPipelineCapabilities& caps,
         SetError(outError, "ShaderGroupHandleSize must be greater than zero");
         return false;
     }
-    if (!IsPowerOfTwo(caps.ShaderGroupHandleAlignment))
+    if (!std::has_single_bit(caps.ShaderGroupHandleAlignment))
     {
         SetError(outError, "ShaderGroupHandleAlignment must be a non-zero power of two");
         return false;
     }
-    if (!IsPowerOfTwo(caps.ShaderGroupBaseAlignment))
+    if (!std::has_single_bit(caps.ShaderGroupBaseAlignment))
     {
         SetError(outError, "ShaderGroupBaseAlignment must be a non-zero power of two");
         return false;

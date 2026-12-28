@@ -1,5 +1,6 @@
 #include "Networking/ReplicationGraph.h"
 
+#include "Mathematics/Interpolation.h"
 #include "Types/Fnv1a.h"
 
 #include <algorithm>
@@ -331,7 +332,7 @@ void ReplicationGraph::QueryRelevantForPeer(uint32 peerId,
             std::max(1.0f, static_cast<float32>(stored.Node.Priority)) / 128.0f;
         const float32 proximityBoost =
             (activeRadius > 0.0f && !stored.Node.AlwaysRelevant)
-                ? (1.0f + std::clamp(1.0f - (distF32 / activeRadius), 0.0f, 1.0f))
+                ? (1.0f + Math::Clamp01(1.0f - (distF32 / activeRadius)))
                 : 1.5f;
         if (!state.HasBeenTouched || state.LastTouchedTick != currentTick)
         {

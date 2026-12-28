@@ -44,7 +44,7 @@ struct CrashHandlerConfig
     std::string ApplicationName = "LuciaEngine";
     /// Installs an alternate signal stack on POSIX targets so stack-overflow faults can still log.
     bool UseAlternateStack = true;
-    /// When true on POSIX targets, chains to the previously registered signal handler after writing.
+    /// When true on POSIX targets, chains to the registered signal handler after writing.
     bool ChainPreviousHandler = false;
     /// Mirrors the formatted report and backtrace to stderr when true.
     bool WriteToStderr = true;
@@ -79,7 +79,7 @@ std::string FormatCrashReport(const CrashReportInfo& info);
 /// unhandled exception filter on Windows). Safe to call again to update configuration.
 bool InstallCrashHandler(const CrashHandlerConfig& config);
 
-/// Restores previously installed handlers and releases any alternate signal stack allocated at install time.
+/// Restores prior handlers and releases any alternate signal stack.
 void UninstallCrashHandler();
 
 /// Returns true while this module's crash handler is actively installed.
