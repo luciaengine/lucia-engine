@@ -820,7 +820,14 @@ std::shared_ptr<MetalSubmitQueue::Submit::TrackedBuffer> MetalDevice::TrackFrame
 void MetalDevice::RecordSubmissionFailure()
 {
     if (!m_SubmissionFailed.exchange(true, std::memory_order_acq_rel))
-        Logger::Log::Error("MetalDevice: GPU submission failed; rendering is stopped. Restart the editor to recreate the Metal device.");
+    {
+        Logger::Log::Error(
+            "MetalDevice: GPU submission failed; rendering is stopped. Restart the editor to recreate the Metal "
+            "device.");
+        m_GraphicsSubmitQueue.CancelAllHeld();
+        m_ComputeSubmitQueue.CancelAllHeld();
+        m_TransferSubmitQueue.CancelAllHeld();
+    }
 }
 
 void MetalDevice::RetireTrackedCommandBuffer(const MetalSubmitQueue::Submit::TrackedBuffer& tracked,
@@ -899,14 +906,43 @@ void MetalDevice::WaitForSlotCommandBuffers(uint32_t slot)
     }
     std::unique_lock<std::mutex> lock(m_SlotCbMutex);
     int waitedSeconds = 0;
+    int failedGraceSeconds = 0;
     while (!m_SlotCbCv.wait_for(lock, std::chrono::seconds(1), [this, slot]() {
         return m_SlotInFlightCbs[slot].load(std::memory_order_acquire) == 0;
     }))
     {
-        if (++waitedSeconds == 3)
+        ++waitedSeconds;
+        if (GetDeviceHealth() != DeviceHealth::Healthy)
         {
-            Logger::Log::Warning("MetalDevice: still waiting on {} command buffer(s) from frame slot {}",
-                                 m_SlotInFlightCbs[slot].load(), slot);
+            lock.unlock();
+            m_GraphicsSubmitQueue.CancelAllHeld();
+            m_ComputeSubmitQueue.CancelAllHeld();
+            m_TransferSubmitQueue.CancelAllHeld();
+            lock.lock();
+            if (m_SlotInFlightCbs[slot].load(std::memory_order_acquire) == 0)
+            {
+                break;
+            }
+            if (++failedGraceSeconds >= 3)
+            {
+                Logger::Log::Error(
+                    "MetalDevice: aborting wait for {} command buffer(s) on frame slot {} after device failure "
+                    "(gfx=[{}] compute=[{}] transfer=[{}])",
+                    m_SlotInFlightCbs[slot].load(std::memory_order_acquire), slot,
+                    m_GraphicsSubmitQueue.DescribePendingState(), m_ComputeSubmitQueue.DescribePendingState(),
+                    m_TransferSubmitQueue.DescribePendingState());
+                break;
+            }
+            continue;
+        }
+        if (waitedSeconds == 3 || (waitedSeconds > 3 && (waitedSeconds - 3) % 15 == 0))
+        {
+            Logger::Log::Warning(
+                "MetalDevice: still waiting on {} command buffer(s) from frame slot {} "
+                "(gfx=[{}] compute=[{}] transfer=[{}])",
+                m_SlotInFlightCbs[slot].load(std::memory_order_acquire), slot,
+                m_GraphicsSubmitQueue.DescribePendingState(), m_ComputeSubmitQueue.DescribePendingState(),
+                m_TransferSubmitQueue.DescribePendingState());
         }
     }
 }
@@ -2119,7 +2155,35 @@ void MetalDevice::ReportSkippedIndirectDraws()
 void MetalDevice::RecycleFrameSlot(uint32_t slot)
 {
     const auto waitStart = std::chrono::steady_clock::now();
-    dispatch_semaphore_wait(m_FrameSemaphore, DISPATCH_TIME_FOREVER);
+    int waitedSeconds = 0;
+    while (dispatch_semaphore_wait(m_FrameSemaphore, dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(NSEC_PER_SEC))) != 0)
+    {
+        ++waitedSeconds;
+        if (GetDeviceHealth() != DeviceHealth::Healthy)
+        {
+            m_GraphicsSubmitQueue.CancelAllHeld();
+            m_ComputeSubmitQueue.CancelAllHeld();
+            m_TransferSubmitQueue.CancelAllHeld();
+            Logger::Log::Error(
+                "MetalDevice: aborting frame-slot {} semaphore wait after {}s because device health failed "
+                "(slotCbs={} graphicsCbs={} gfx=[{}] compute=[{}] transfer=[{}])",
+                slot, waitedSeconds, m_SlotInFlightCbs[slot].load(std::memory_order_acquire),
+                m_GraphicsCbsInFlight.load(std::memory_order_acquire),
+                m_GraphicsSubmitQueue.DescribePendingState(), m_ComputeSubmitQueue.DescribePendingState(),
+                m_TransferSubmitQueue.DescribePendingState());
+            break;
+        }
+        if (waitedSeconds == 5 || (waitedSeconds > 5 && (waitedSeconds - 5) % 15 == 0))
+        {
+            Logger::Log::Warning(
+                "MetalDevice: waiting {}s on frame-slot {} semaphore "
+                "(slotCbs={} graphicsCbs={} gfx=[{}] compute=[{}] transfer=[{}])",
+                waitedSeconds, slot, m_SlotInFlightCbs[slot].load(std::memory_order_acquire),
+                m_GraphicsCbsInFlight.load(std::memory_order_acquire),
+                m_GraphicsSubmitQueue.DescribePendingState(), m_ComputeSubmitQueue.DescribePendingState(),
+                m_TransferSubmitQueue.DescribePendingState());
+        }
+    }
     m_SlotCbsAtWait = m_SlotInFlightCbs[slot].load(std::memory_order_acquire);
     WaitForSlotCommandBuffers(slot);
     m_SlotWaitMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - waitStart).count();

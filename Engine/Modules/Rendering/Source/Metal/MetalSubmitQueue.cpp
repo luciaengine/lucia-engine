@@ -8,6 +8,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <deque>
+#include <format>
 #include <mutex>
 #include <utility>
 
@@ -207,6 +208,48 @@ void MetalSubmitQueue::Flush()
     }
 }
 
+void MetalSubmitQueue::CancelAllHeld()
+{
+    std::shared_ptr<State> state = m_State;
+    if (state == nullptr)
+    {
+        return;
+    }
+    std::deque<Submit> cancelled;
+    {
+        std::lock_guard<std::mutex> lock(state->Mutex);
+        cancelled.swap(state->Held);
+        if (!cancelled.empty())
+        {
+            state->IdleCv.notify_all();
+        }
+    }
+    for (Submit& submit : cancelled)
+    {
+        Cancel(*state->Device, submit);
+    }
+}
+
+std::string MetalSubmitQueue::DescribePendingState() const
+{
+    std::shared_ptr<State> state = m_State;
+    if (state == nullptr)
+    {
+        return "stopped";
+    }
+    std::lock_guard<std::mutex> lock(state->Mutex);
+    if (state->Held.empty() && !state->Committing)
+    {
+        return "idle";
+    }
+    if (const EventSignal* wait = state->Held.empty() ? nullptr : FirstUnmetWait(state->Held.front()))
+    {
+        return std::format("held={} committing={} frontWait={}/{}", state->Held.size(), state->Committing,
+                           wait->Event->signaledValue(), wait->Value);
+    }
+    return std::format("held={} committing={}", state->Held.size(), state->Committing);
+}
+
 void MetalSubmitQueue::State::CommitReady(const std::shared_ptr<State>& state)
 {
     std::unique_lock<std::mutex> lock(state->Mutex);
@@ -290,7 +333,14 @@ void MetalSubmitQueue::State::Commit(Submit& submit)
                 copy->commit();
                 copy->release();
             });
+            submit.PresentLayer.reset();
+            submit.PresentSource.reset();
+            submit.PresentReady = nullptr;
+            submit.PresentValue = 0;
+            submit.PresentWorker = nullptr;
+            submit.Waits.Clear();
             submit.Buffers.clear();
+            submit.Signals.Clear();
             return;
         }
         bool skipTimelineSignal = false;
@@ -418,6 +468,11 @@ void MetalSubmitQueue::Cancel(MetalDevice& device, Submit& submit)
         wait.Event->release();
     for (const EventSignal& signal : submit.Signals)
         signal.Event->release();
+    submit.PresentLayer.reset();
+    submit.PresentSource.reset();
+    submit.PresentReady = nullptr;
+    submit.PresentValue = 0;
+    submit.PresentWorker = nullptr;
     submit.Buffers.clear();
     submit.Waits.Clear();
     submit.Signals.Clear();
