@@ -123,7 +123,22 @@ void main()
     float filterRadius = max(vShape.x, 0.45);
     float tone = 1.0;
 
-    if (kind > 4.5)
+    if (kind > 6.5)
+    {
+        // Ground-hugging spindrift veil strip (dxu/wobble-fx snow/docs/snow/stream.mjs).
+        float ends = 1.0 - vCoord.x * vCoord.x;
+        float body = ends * ends * max(0.0, 1.0 - vCoord.y * vCoord.y);
+        body *= 0.80 + 1.3 * GE_SnowLayered(vec2(vCoord.x * 3.4, vCoord.y * 1.1) + vEffect.z, 3);
+        alpha = clamp(body, 0.0, 1.0) * vShape.z;
+        tone = 1.15;
+    }
+    else if (kind > 5.5)
+    {
+        // Ground-hugging airborne spindrift hopping grain (dxu/wobble-fx snow/docs/snow/stream.mjs).
+        alpha = smoothstep(1.0, 0.2, dot(vCoord, vCoord)) * vShape.z;
+        tone = 1.25;
+    }
+    else if (kind > 4.5)
     {
         // A crystal loses its arms first, leaving a shrinking bead on the lens.
         float age = vEffect.x;

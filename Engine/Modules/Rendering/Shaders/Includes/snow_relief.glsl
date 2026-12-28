@@ -44,6 +44,9 @@ float GE_SnowDrift(vec2 xz)
     relief += 0.060 * GE_SnowLedges(xz, relief) * smoothstep(0.20, 0.85, carved);
     relief += 0.025 * GE_SnowLeaning(xz, 0.75, 0.5, 60.0)
             + 0.015 * GE_SnowLayered(xz * 1.3 + 7.0, 2);
+#ifdef GE_SNOW_FIELD_SAMPLE
+    relief += GE_SnowTrunkHollow(xz, kGE_SnowDefaultWind) * 2.5;
+#endif
     return max(0.25, 1.0 + 0.45 * relief);
 }
 
@@ -59,45 +62,54 @@ float GE_SnowSoleSdf(vec2 q)
 // Returns vec3(heightDeltaMeters, compaction01, looseRim01) for all active boot prints.
 vec3 GE_SnowPrintEx(vec3 world)
 {
+    vec3 fieldTrack = vec3(0.0);
+    float fieldMask = 0.0;
+#ifdef GE_SNOW_FIELD_SAMPLE
+    fieldMask = GE_SampleSnowTrackField(world, fieldTrack);
+#endif
     float press = 0.0;
     float rim = 0.0;
     float compaction = 0.0;
     float looseRim = 0.0;
-    for (int i = 0; i < int(Light.uSnowOptics.z); ++i)
+    if (fieldMask < 0.999)
     {
-        vec4 mark = Light.uSnowPrints[i];
-        vec3 d = world - mark.xyz;
-        if (dot(d.xz, d.xz) > 0.11 || abs(d.y) > 0.8)
-            continue;
-        float a = floor(mark.w) * 0.09817477;
-        vec2 f = vec2(sin(a), cos(a));
-        vec2 q = vec2(dot(d.xz, vec2(f.y, -f.x)), dot(d.xz, f));
-        float relief = fract(mark.w) * (1.0 - smoothstep(0.24, 0.8, abs(d.y)));
-        float edge = GE_SnowSoleSdf(q) + 0.006 * GE_SnowWave(world.xz * 13.0) + 0.0012 * GE_SnowWave(world.xz * 41.0);
-        float ahead = smoothstep(0.0, 0.16, q.y);
-        if (edge < 0.0)
+        for (int i = 0; i < int(Light.uSnowOptics.z); ++i)
         {
-            float inside = smoothstep(0.0, -0.016, edge);
-            float tread = 1.0 - 0.085 * smoothstep(0.0, 0.5, sin(q.y * 260.0 + 2.2 * abs(q.x) * 60.0))
-                        * smoothstep(0.0, -0.010, edge);
-            press = max(press, relief * inside * tread);
-            compaction = max(compaction, inside * smoothstep(0.0, 0.05, relief));
-        }
-        else if (edge < 0.13)
-        {
-            float rough = 0.30 + 1.15 * smoothstep(-0.5, 0.6, GE_SnowLayered(world.xz * 3.6, 3))
-                        + 0.30 * GE_SnowLayered(world.xz * 11.0, 3);
-            float roughPos = max(0.0, rough);
-            float outward = edge / (0.026 + 0.022 * ahead);
-            float ragged = 0.25 + 0.55 * min(1.7, roughPos * roughPos)
-                         + 0.7 * max(0.0, GE_SnowLayered(world.xz * 34.0, 2));
-            ragged *= smoothstep(0.13, 0.035, edge + 0.03 * GE_SnowLayered(world.xz * 9.0, 2));
-            float lip = (0.14 + 0.24 * ahead) * outward * exp(1.0 - outward) * ragged;
-            rim = max(rim, relief * lip);
-            looseRim = max(looseRim, clamp(0.60 * exp(-outward * 0.7) * ragged * smoothstep(0.0, 0.03, relief), 0.0, 1.0));
+            vec4 mark = Light.uSnowPrints[i];
+            vec3 d = world - mark.xyz;
+            if (dot(d.xz, d.xz) > 0.11 || abs(d.y) > 0.8)
+                continue;
+            float a = floor(mark.w) * 0.09817477;
+            vec2 f = vec2(sin(a), cos(a));
+            vec2 q = vec2(dot(d.xz, vec2(f.y, -f.x)), dot(d.xz, f));
+            float relief = fract(mark.w) * (1.0 - smoothstep(0.24, 0.8, abs(d.y)));
+            float edge = GE_SnowSoleSdf(q) + 0.006 * GE_SnowWave(world.xz * 13.0) + 0.0012 * GE_SnowWave(world.xz * 41.0);
+            float ahead = smoothstep(0.0, 0.16, q.y);
+            if (edge < 0.0)
+            {
+                float inside = smoothstep(0.0, -0.016, edge);
+                float tread = 1.0 - 0.085 * smoothstep(0.0, 0.5, sin(q.y * 260.0 + 2.2 * abs(q.x) * 60.0))
+                            * smoothstep(0.0, -0.010, edge);
+                press = max(press, relief * inside * tread);
+                compaction = max(compaction, inside * smoothstep(0.0, 0.05, relief));
+            }
+            else if (edge < 0.13)
+            {
+                float rough = 0.30 + 1.15 * smoothstep(-0.5, 0.6, GE_SnowLayered(world.xz * 3.6, 3))
+                            + 0.30 * GE_SnowLayered(world.xz * 11.0, 3);
+                float roughPos = max(0.0, rough);
+                float outward = edge / (0.026 + 0.022 * ahead);
+                float ragged = 0.25 + 0.55 * min(1.7, roughPos * roughPos)
+                             + 0.7 * max(0.0, GE_SnowLayered(world.xz * 34.0, 2));
+                ragged *= smoothstep(0.13, 0.035, edge + 0.03 * GE_SnowLayered(world.xz * 9.0, 2));
+                float lip = (0.14 + 0.24 * ahead) * outward * exp(1.0 - outward) * ragged;
+                rim = max(rim, relief * lip);
+                looseRim = max(looseRim, clamp(0.60 * exp(-outward * 0.7) * ragged * smoothstep(0.0, 0.03, relief), 0.0, 1.0));
+            }
         }
     }
-    return vec3(rim - press, compaction, looseRim);
+    vec3 analytic = vec3(rim - press, compaction, looseRim);
+    return mix(analytic, fieldTrack, fieldMask);
 }
 
 // A boot's sole displaces a shallow ragged lip of snow. Keep the impression at the contact elevation.

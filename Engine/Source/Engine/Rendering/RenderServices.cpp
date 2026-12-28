@@ -627,6 +627,14 @@ void RenderServices::CreateFallbackBuffers()
             m_FallbackBuffers[HashStringId("WaterRipplePoolUBO")] =
                 m_FallbackBuffers[HashStringId("WaterRipplePool")];
         }
+        {
+            const SnowFieldGPU snowFieldFallback{};
+            registerFallback("SnowField", Rendering::BufferUsage::Uniform,
+                             sizeof(snowFieldFallback), "RenderServices.Fallback.SnowField",
+                             &snowFieldFallback);
+            m_FallbackBuffers[HashStringId("SnowFieldUBO")] =
+                m_FallbackBuffers[HashStringId("SnowField")];
+        }
 
         // A material compiled with GE_RUNTIME_VIRTUAL_TEXTURE_ENABLED always has a descriptor for
         // the page table. Without a resident volume the header is invalid and sampling returns

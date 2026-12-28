@@ -598,6 +598,15 @@ void RenderServices::SetViewRainWindowField(Rendering::RenderGraph::RGFrame& fra
     m_ViewRainWindowBindless.InsertOrAssign(static_cast<uint32_t>(viewId), bindlessIndex);
 }
 
+void RenderServices::SetViewSnowField(Rendering::RenderGraph::RGFrame& frame, ViewId viewId,
+                                      Rendering::RenderGraph::RGTexture tex,
+                                      Rendering::RenderGraph::RGFrame::TypedUpload<SnowFieldGPU> data)
+{
+    auto& vfr = ViewFrameRGFor(frame, viewId);
+    vfr.SnowTrackFieldTex = tex;
+    vfr.SnowFieldData = data;
+}
+
 void RenderServices::PackViewMaterialGlobals(ViewId viewId, uint64 worldId, ForwardLightUBO& ubo) const
 {
     const auto& settings = GetEffectivePostProcessSettings(viewId, worldId);

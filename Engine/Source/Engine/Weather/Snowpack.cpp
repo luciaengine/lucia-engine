@@ -12,7 +12,19 @@
 
 namespace GameEngine::Engine
 {
+using Mathematics::Vector2;
 using Mathematics::Vector3;
+
+float32 ComputeIceHaloIntensity(const SnowGPU& snow, float32 sunElevationY)
+{
+    if (snow.Optics.w <= 0.0f || snow.Cover.x <= 0.001f)
+        return 0.0f;
+    const float32 horizon = Math::SmoothStep(-0.02f, 0.08f, sunElevationY);
+    if (horizon <= 0.0f)
+        return 0.0f;
+    const float32 crystalHaze = Math::Clamp01(0.35f * Math::Clamp01(snow.Cover.y) + 0.65f * Math::Clamp01(snow.Cover.z));
+    return Math::Clamp01(snow.Optics.w * crystalHaze * horizon);
+}
 
 void Snowpack::Advance(const Components::SnowEffect& s, float32 seconds, float32 weight)
 {
@@ -127,7 +139,9 @@ float32 Snowpack::GroundSpeedScale(const Vector3& foot) const
     return 1.0f / (1.0f + 1.6f * loose);
 }
 
-SnowGPU SnowExtraction::Extract(ECS::World& world, float32 seconds, ECS::EntityHandle owner)
+SnowGPU SnowExtraction::Extract(ECS::World& world, float32 seconds, ECS::EntityHandle owner,
+                                 const Vector2& windDirection, float32 windSpeed,
+                                 SnowTrackField* externalTrackField)
 {
     const auto id = world.GetWorldId();
     const auto* volume = owner.IsValid() ? world.GetComponent<Components::PostProcessVolume>(owner) : nullptr;
@@ -143,11 +157,16 @@ SnowGPU SnowExtraction::Extract(ECS::World& world, float32 seconds, ECS::EntityH
     {
         state = {};
         state.Volume = owner;
+        if (externalTrackField)
+            externalTrackField->Clear();
     }
+    SnowTrackField& trackField = externalTrackField ? *externalTrackField : state.TrackField;
     state.Pack.Advance(settings, seconds, volume->Weight);
+    const float32 dt = std::clamp(seconds, 0.0f, 0.25f);
+    const float32 baseDepth = state.Pack.Data().Cover.x;
     for (auto& pair : state.Walkers)
         pair.second.Seen = false;
-    if (settings.Tracks > 0 && state.Pack.Data().Cover.x > 0.001f)
+    if (settings.Tracks > 0 && baseDepth > 0.001f)
     {
         const auto& shelters = CollectRainShelters(world);
         world.Query<ECS::Write<Components::CharacterController>, ECS::Read<Components::WorldTransform>>()
@@ -160,6 +179,17 @@ SnowGPU SnowExtraction::Extract(ECS::World& world, float32 seconds, ECS::EntityH
                 const Vector3 foot(static_cast<float>(p.X), static_cast<float>(p.Y), static_cast<float>(p.Z));
                 if (shelters.Covers(foot + Vector3(0, 0.15f, 0), e.Bits()))
                     return;
+                if (!state.TrackCentered)
+                {
+                    trackField.RecenterSnapped({foot.x, foot.z});
+                    state.TrackCentered = true;
+                }
+                else
+                {
+                    const Vector2 center = trackField.GetCenter();
+                    if (std::hypot(foot.x - center.x, foot.z - center.y) > kSnowTrackWorldSizeMeters * 0.3f)
+                        trackField.RecenterSnapped({foot.x, foot.z});
+                }
                 auto* walker = state.Walkers.Find(e);
                 if (!walker)
                 {
@@ -188,13 +218,40 @@ SnowGPU SnowExtraction::Extract(ECS::World& world, float32 seconds, ECS::EntityH
                     const float speed = std::min(8.0f, distance / std::max(0.001f, seconds));
                     const float load = std::clamp(motor.mass / 80.0f, 0.25f, 2.0f) * (0.72f + speed * 0.1f);
                     if (!shelters.Covers(contact + Vector3(0, 0.15f, 0), e.Bits()))
-                        state.Pack.Step(contact, std::atan2(delta.x, delta.z), settings.Tracks * load,
-                                        speed, walker->Left ? -1.0f : 1.0f);
+                    {
+                        const float heading = std::atan2(delta.x, delta.z);
+                        const float compression = settings.Tracks * load;
+                        state.Pack.Step(contact, heading, compression, speed, walker->Left ? -1.0f : 1.0f);
+                        const float soleElevation = std::max(0.0f, baseDepth - compression);
+                        trackField.PressBoot(contact, soleElevation, heading, walker->Left, baseDepth);
+                    }
                     walker->Left = !walker->Left;
                 }
             });
     }
     state.Walkers.EraseIf([](const ECS::EntityHandle&, const Walker& walker) { return !walker.Seen; });
+
+    if (trackField.HasMarked() && dt > 0.0f)
+    {
+        trackField.StepSlump(1u, std::max(baseDepth, 0.02f));
+        const float coldFraction = Math::Clamp01(1.0f - settings.Temperature * 0.5f);
+        const float snowFlux = Math::Clamp01(settings.Snowfall) * coldFraction * Math::Clamp01(volume->Weight);
+        const float windTransport = Math::SmoothStep(1.5f, 8.0f, windSpeed) * 0.5f;
+        const float buryAmount = dt * (snowFlux * 0.08f + windTransport * 0.06f);
+        if (buryAmount > 0.0f)
+            trackField.StepBury(buryAmount, windDirection);
+    }
     return state.Pack.Data();
+}
+
+const SnowTrackField* SnowExtraction::FindTrackField(uint64 worldId) const
+{
+    const State* state = m_Worlds.Find(worldId);
+    return state ? &state->TrackField : nullptr;
+}
+
+std::vector<SnowPowderEvent> SnowExtraction::ConsumePowderEvents(uint64 /*worldId*/)
+{
+    return {};
 }
 }

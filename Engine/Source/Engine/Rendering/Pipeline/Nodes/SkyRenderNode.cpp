@@ -1501,7 +1501,7 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
             if (blur.Import.IsValid())
                 p.Read(blur.Import, RenderGraph::RGTextureRead::Sampled);
         },
-        [this, rendererPtr, skyPtr, rsPtr, viewId, viewKey, vpX, vpY, vpW, vpH, exposure,
+        [this, rendererPtr, skyPtr, rsPtr, viewId, viewKey, worldId = d.View.worldId, vpX, vpY, vpW, vpH, exposure,
          starsUndoCompensation, fixedNightWeight, fog, blur, fogBackdrop, skySourceTex,
          milkyWay](RenderGraph::RGContext& passCtx)
         {
@@ -1558,6 +1558,13 @@ void SkyRenderNode::DeclareForView(ViewDeclare& d)
             skyUbo.viewportResolution[1] = vh;
             skyUbo.starsUndoCompensation = starsUndoCompensation ? 1.0f : 0.0f;
             skyUbo.moonUboPad1 = fixedNightWeight;
+            if (const auto* ww = rsPtr->FindWorldWeatherWind(worldId))
+            {
+                skyUbo.fallingStarParams[2] = Engine::ComputeIceHaloIntensity(ww->Snow, skyUbo.sunDirection[1]);
+                skyUbo.fallingStarParams[3] = skyUbo.fallingStarParams[2] > 0.0f
+                                                  ? Math::Clamp01(ww->Snow.Cover.z)
+                                                  : 0.0f;
+            }
             if (blur.Lod >= 0.0f)
             {
                 skyUbo.skyboxParams[0] = blur.RotationRadians;

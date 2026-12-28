@@ -167,8 +167,90 @@ SnowTrackField::SnowTrackField(uint32 resolution, float32 worldSizeMeters, const
 
 void SnowTrackField::Clear()
 {
+    const bool hadChange = m_HasMarked || m_DirtyRect.Valid;
     m_Cells.assign(m_Cells.size(), SnowTrackCell{});
     m_HasMarked = false;
+    m_ActiveRect = {};
+    if (hadChange)
+    {
+        ++m_Revision;
+        ExpandDirtyRect(0u, 0u, m_Resolution - 1u, m_Resolution - 1u);
+    }
+}
+
+bool SnowTrackField::RecenterSnapped(const Vector2& worldCenter)
+{
+    const int32 shiftX = static_cast<int32>(std::round((worldCenter.x - m_Center.x) / m_CellSize));
+    const int32 shiftZ = static_cast<int32>(std::round((worldCenter.y - m_Center.y) / m_CellSize));
+    if (shiftX == 0 && shiftZ == 0)
+        return false;
+
+    m_Center.x += static_cast<float32>(shiftX) * m_CellSize;
+    m_Center.y += static_cast<float32>(shiftZ) * m_CellSize;
+    if (!m_HasMarked)
+        return true;
+
+    EnsureScratch();
+    m_Scratch.assign(m_Cells.size(), SnowTrackCell{});
+    bool anyMarked = false;
+    m_ActiveRect = {};
+    for (uint32 z = 0u; z < m_Resolution; ++z)
+    {
+        const int32 srcZ = static_cast<int32>(z) + shiftZ;
+        if (srcZ < 0 || srcZ >= static_cast<int32>(m_Resolution))
+            continue;
+        for (uint32 x = 0u; x < m_Resolution; ++x)
+        {
+            const int32 srcX = static_cast<int32>(x) + shiftX;
+            if (srcX < 0 || srcX >= static_cast<int32>(m_Resolution))
+                continue;
+            const SnowTrackCell& cell = m_Cells[CellIndex(static_cast<uint32>(srcX), static_cast<uint32>(srcZ))];
+            m_Scratch[CellIndex(x, z)] = cell;
+            if (std::abs(cell.HeightDelta) > 1e-5f || cell.Compaction > 1e-4f || cell.LooseRim > 1e-4f)
+            {
+                anyMarked = true;
+                ExpandActiveRect(x, z, x, z);
+            }
+        }
+    }
+    m_Cells.swap(m_Scratch);
+    m_HasMarked = anyMarked;
+    ++m_Revision;
+    ExpandDirtyRect(0u, 0u, m_Resolution - 1u, m_Resolution - 1u);
+    return true;
+}
+
+SnowTrackDirtyRect SnowTrackField::ConsumeDirtyRect()
+{
+    const SnowTrackDirtyRect out = m_DirtyRect;
+    m_DirtyRect = {};
+    return out;
+}
+
+void SnowTrackField::ExpandDirtyRect(uint32 minX, uint32 minZ, uint32 maxX, uint32 maxZ)
+{
+    if (!m_DirtyRect.Valid)
+    {
+        m_DirtyRect = {minX, minZ, maxX, maxZ, true};
+        return;
+    }
+    m_DirtyRect.MinX = std::min(m_DirtyRect.MinX, minX);
+    m_DirtyRect.MinZ = std::min(m_DirtyRect.MinZ, minZ);
+    m_DirtyRect.MaxX = std::max(m_DirtyRect.MaxX, maxX);
+    m_DirtyRect.MaxZ = std::max(m_DirtyRect.MaxZ, maxZ);
+}
+
+void SnowTrackField::ExpandActiveRect(uint32 minX, uint32 minZ, uint32 maxX, uint32 maxZ)
+{
+    if (!m_ActiveRect.Valid)
+    {
+        m_ActiveRect = {minX, minZ, maxX, maxZ, true};
+        return;
+    }
+    m_ActiveRect.MinX = std::min(m_ActiveRect.MinX, minX);
+    m_ActiveRect.MinZ = std::min(m_ActiveRect.MinZ, minZ);
+    m_ActiveRect.MaxX = std::max(m_ActiveRect.MaxX, maxX);
+    m_ActiveRect.MaxZ = std::max(m_ActiveRect.MaxZ, maxZ);
 }
 
 float32 SnowTrackField::BootSoleSdf(const Vector2& q)
@@ -198,6 +280,11 @@ void SnowTrackField::PressBoot(const Vector3& worldFoot, float32 soleElevation, 
 
     const float32 cosA = std::cos(headingRadians);
     const float32 sinA = std::sin(headingRadians);
+    bool modified = false;
+    uint32 dirtyMinX = m_Resolution;
+    uint32 dirtyMinZ = m_Resolution;
+    uint32 dirtyMaxX = 0u;
+    uint32 dirtyMaxZ = 0u;
 
     for (int32 z = minZ; z <= maxZ; ++z)
     {
@@ -230,6 +317,11 @@ void SnowTrackField::PressBoot(const Vector3& worldFoot, float32 soleElevation, 
                     height = Math::Lerp(height, floorHeight, Math::SmoothStep(0.0f, -0.016f, edge));
                     cell.HeightDelta = height - baseSnowHeight;
                     m_HasMarked = true;
+                    modified = true;
+                    dirtyMinX = std::min(dirtyMinX, static_cast<uint32>(x));
+                    dirtyMinZ = std::min(dirtyMinZ, static_cast<uint32>(z));
+                    dirtyMaxX = std::max(dirtyMaxX, static_cast<uint32>(x));
+                    dirtyMaxZ = std::max(dirtyMaxZ, static_cast<uint32>(z));
                 }
             }
             else
@@ -248,8 +340,19 @@ void SnowTrackField::PressBoot(const Vector3& worldFoot, float32 soleElevation, 
                 cell.LooseRim = Math::Clamp01(cell.LooseRim + 0.60f * std::exp(-outward * 0.7f) * ragged);
                 cell.HeightDelta = height - baseSnowHeight;
                 m_HasMarked = true;
+                modified = true;
+                dirtyMinX = std::min(dirtyMinX, static_cast<uint32>(x));
+                dirtyMinZ = std::min(dirtyMinZ, static_cast<uint32>(z));
+                dirtyMaxX = std::max(dirtyMaxX, static_cast<uint32>(x));
+                dirtyMaxZ = std::max(dirtyMaxZ, static_cast<uint32>(z));
             }
         }
+    }
+    if (modified)
+    {
+        ++m_Revision;
+        ExpandDirtyRect(dirtyMinX, dirtyMinZ, dirtyMaxX, dirtyMaxZ);
+        ExpandActiveRect(dirtyMinX, dirtyMinZ, dirtyMaxX, dirtyMaxZ);
     }
 }
 
@@ -281,6 +384,11 @@ void SnowTrackField::PressSphere(const Vector3& fromWorld, const Vector3& toWorl
     const float32 rimTerm = std::max(0.0f, radiusMeters - deep);
     const float32 mouth = std::sqrt(std::max(1e-6f, radiusMeters * radiusMeters - rimTerm * rimTerm));
 
+    bool modified = false;
+    uint32 dirtyMinX = m_Resolution;
+    uint32 dirtyMinZ = m_Resolution;
+    uint32 dirtyMaxX = 0u;
+    uint32 dirtyMaxZ = 0u;
     for (int32 z = minZ; z <= maxZ; ++z)
     {
         for (int32 x = minX; x <= maxX; ++x)
@@ -326,23 +434,44 @@ void SnowTrackField::PressSphere(const Vector3& fromWorld, const Vector3& toWorl
             {
                 cell.HeightDelta = height - baseSnowHeight;
                 m_HasMarked = true;
+                modified = true;
+                dirtyMinX = std::min(dirtyMinX, static_cast<uint32>(x));
+                dirtyMinZ = std::min(dirtyMinZ, static_cast<uint32>(z));
+                dirtyMaxX = std::max(dirtyMaxX, static_cast<uint32>(x));
+                dirtyMaxZ = std::max(dirtyMaxZ, static_cast<uint32>(z));
             }
         }
+    }
+    if (modified)
+    {
+        ++m_Revision;
+        ExpandDirtyRect(dirtyMinX, dirtyMinZ, dirtyMaxX, dirtyMaxZ);
+        ExpandActiveRect(dirtyMinX, dirtyMinZ, dirtyMaxX, dirtyMaxZ);
     }
 }
 
 void SnowTrackField::StepSlump(uint32 iterations, float32 baseSnowHeight)
 {
-    if (!m_HasMarked || iterations == 0u)
+    if (!m_HasMarked || !m_ActiveRect.Valid || iterations == 0u)
         return;
 
     EnsureScratch();
+    m_Scratch = m_Cells;
     const int32 last = static_cast<int32>(m_Resolution) - 1;
+    const uint32 spanMinX = m_ActiveRect.MinX > 2u ? m_ActiveRect.MinX - 2u : 0u;
+    const uint32 spanMinZ = m_ActiveRect.MinZ > 2u ? m_ActiveRect.MinZ - 2u : 0u;
+    const uint32 spanMaxX = std::min(m_Resolution - 1u, m_ActiveRect.MaxX + 2u);
+    const uint32 spanMaxZ = std::min(m_Resolution - 1u, m_ActiveRect.MaxZ + 2u);
+    bool modified = false;
+    uint32 dirtyMinX = m_Resolution;
+    uint32 dirtyMinZ = m_Resolution;
+    uint32 dirtyMaxX = 0u;
+    uint32 dirtyMaxZ = 0u;
     for (uint32 iter = 0u; iter < iterations; ++iter)
     {
-        for (uint32 z = 0u; z < m_Resolution; ++z)
+        for (uint32 z = spanMinZ; z <= spanMaxZ; ++z)
         {
-            for (uint32 x = 0u; x < m_Resolution; ++x)
+            for (uint32 x = spanMinX; x <= spanMaxX; ++x)
             {
                 const Vector2 p = CellToWorld(x, z);
                 const SnowTrackCell& here = m_Cells[CellIndex(x, z)];
@@ -365,28 +494,64 @@ void SnowTrackField::StepSlump(uint32 iterations, float32 baseSnowHeight)
                     gained += (drop >= 0.0f ? 1.0f : -1.0f) * slides;
                 }
                 SnowTrackCell updated = here;
-                updated.HeightDelta += gained;
-                updated.LooseRim = Math::Clamp01(updated.LooseRim + std::abs(gained) * 90.0f);
+                if (std::abs(gained) > 1e-6f)
+                {
+                    updated.HeightDelta += gained;
+                    updated.LooseRim = Math::Clamp01(updated.LooseRim + std::abs(gained) * 90.0f);
+                    modified = true;
+                    dirtyMinX = std::min(dirtyMinX, x);
+                    dirtyMinZ = std::min(dirtyMinZ, z);
+                    dirtyMaxX = std::max(dirtyMaxX, x);
+                    dirtyMaxZ = std::max(dirtyMaxZ, z);
+                }
                 m_Scratch[CellIndex(x, z)] = updated;
             }
         }
         m_Cells.swap(m_Scratch);
+        if (iter + 1u < iterations)
+        {
+            for (uint32 z = spanMinZ; z <= spanMaxZ; ++z)
+                std::copy(m_Cells.begin() + CellIndex(spanMinX, z),
+                          m_Cells.begin() + CellIndex(spanMaxX, z) + 1,
+                          m_Scratch.begin() + CellIndex(spanMinX, z));
+        }
+    }
+    if (modified)
+    {
+        ++m_Revision;
+        ExpandDirtyRect(dirtyMinX, dirtyMinZ, dirtyMaxX, dirtyMaxZ);
+        ExpandActiveRect(dirtyMinX, dirtyMinZ, dirtyMaxX, dirtyMaxZ);
     }
 }
 
 void SnowTrackField::StepBury(float32 amount, const Vector2& windDirection)
 {
-    if (!m_HasMarked || amount <= 0.0f)
+    if (!m_HasMarked || !m_ActiveRect.Valid || amount <= 0.0f)
         return;
 
     EnsureScratch();
+    m_Scratch = m_Cells;
     const float32 windLen = std::hypot(windDirection.x, windDirection.y);
     const Vector2 wind = windLen > 1e-6f ? Vector2{windDirection.x / windLen, windDirection.y / windLen} : Vector2{0.93f, 0.37f};
     const float32 smoothBlend = std::min(0.6f, amount * 2.4f);
+    const uint32 spanMinX = m_ActiveRect.MinX > 4u ? m_ActiveRect.MinX - 4u : 0u;
+    const uint32 spanMinZ = m_ActiveRect.MinZ > 4u ? m_ActiveRect.MinZ - 4u : 0u;
+    const uint32 spanMaxX = std::min(m_Resolution - 1u, m_ActiveRect.MaxX + 4u);
+    const uint32 spanMaxZ = std::min(m_Resolution - 1u, m_ActiveRect.MaxZ + 4u);
+    bool modified = false;
+    bool anyRemaining = false;
+    uint32 nextActiveMinX = m_Resolution;
+    uint32 nextActiveMinZ = m_Resolution;
+    uint32 nextActiveMaxX = 0u;
+    uint32 nextActiveMaxZ = 0u;
+    uint32 dirtyMinX = m_Resolution;
+    uint32 dirtyMinZ = m_Resolution;
+    uint32 dirtyMaxX = 0u;
+    uint32 dirtyMaxZ = 0u;
 
-    for (uint32 z = 0u; z < m_Resolution; ++z)
+    for (uint32 z = spanMinZ; z <= spanMaxZ; ++z)
     {
-        for (uint32 x = 0u; x < m_Resolution; ++x)
+        for (uint32 x = spanMinX; x <= spanMaxX; ++x)
         {
             const Vector2 p = CellToWorld(x, z);
             const SnowTrackCell& here = m_Cells[CellIndex(x, z)];
@@ -419,10 +584,39 @@ void SnowTrackField::StepBury(float32 amount, const Vector2& windDirection)
                 updated.HeightDelta -= std::min(updated.HeightDelta, amount * updated.HeightDelta * 0.55f);
             updated.Compaction = std::max(0.0f, updated.Compaction - amount * 1.4f);
             updated.LooseRim = std::max(0.0f, updated.LooseRim - amount * 1.5f);
+            if (std::abs(updated.HeightDelta) < 1e-4f && updated.Compaction < 1e-3f && updated.LooseRim < 1e-3f)
+                updated = {};
+            else
+            {
+                anyRemaining = true;
+                nextActiveMinX = std::min(nextActiveMinX, x);
+                nextActiveMinZ = std::min(nextActiveMinZ, z);
+                nextActiveMaxX = std::max(nextActiveMaxX, x);
+                nextActiveMaxZ = std::max(nextActiveMaxZ, z);
+            }
+            if (std::abs(updated.HeightDelta - here.HeightDelta) > 1e-6f ||
+                std::abs(updated.Compaction - here.Compaction) > 1e-5f ||
+                std::abs(updated.LooseRim - here.LooseRim) > 1e-5f)
+            {
+                modified = true;
+                dirtyMinX = std::min(dirtyMinX, x);
+                dirtyMinZ = std::min(dirtyMinZ, z);
+                dirtyMaxX = std::max(dirtyMaxX, x);
+                dirtyMaxZ = std::max(dirtyMaxZ, z);
+            }
             m_Scratch[CellIndex(x, z)] = updated;
         }
     }
     m_Cells.swap(m_Scratch);
+    m_HasMarked = anyRemaining;
+    m_ActiveRect = anyRemaining
+                       ? SnowTrackDirtyRect{nextActiveMinX, nextActiveMinZ, nextActiveMaxX, nextActiveMaxZ, true}
+                       : SnowTrackDirtyRect{};
+    if (modified)
+    {
+        ++m_Revision;
+        ExpandDirtyRect(dirtyMinX, dirtyMinZ, dirtyMaxX, dirtyMaxZ);
+    }
 }
 
 const SnowTrackCell& SnowTrackField::SampleCell(uint32 x, uint32 z) const

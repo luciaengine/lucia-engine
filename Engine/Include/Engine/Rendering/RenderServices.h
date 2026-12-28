@@ -1724,6 +1724,9 @@ class RenderServices
     }
     void SetViewRainWindowField(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId,
                                 Rendering::RenderGraph::RGTexture tex, uint32_t bindlessIndex);
+    void SetViewSnowField(Rendering::RenderGraph::RGFrame& frame, Rendering::ViewId viewId,
+                          Rendering::RenderGraph::RGTexture tex,
+                          Rendering::RenderGraph::RGFrame::TypedUpload<SnowFieldGPU> data);
     void PackViewMaterialGlobals(Rendering::ViewId viewId, uint64 worldId, ForwardLightUBO& ubo) const;
 
     // Sort a world's submitted lights strongest-first (view-independent
@@ -2552,6 +2555,8 @@ class RenderServices
         Rendering::RenderGraph::RGFrame::TypedUpload<WaterRipplePoolGPU> WaterRipplePoolData{};
         Rendering::RenderGraph::RGTexture RainWindowFieldTex{};
         uint32_t RainWindowFieldBindlessIndex = 0u;
+        Rendering::RenderGraph::RGTexture SnowTrackFieldTex{};
+        Rendering::RenderGraph::RGFrame::TypedUpload<SnowFieldGPU> SnowFieldData{};
         Rendering::RenderGraph::RGTexture RuntimeVirtualTextureCache{};
         // A variable-length buffer range bound by name over handle+offset+bytes
         // (not a single TypedUpload).

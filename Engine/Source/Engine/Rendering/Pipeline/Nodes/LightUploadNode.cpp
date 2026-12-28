@@ -3,6 +3,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/LightProfileCache.h"
 #include "Engine/Rendering/RainWindowFieldFeature.h"
+#include "Engine/Rendering/SnowFieldFeature.h"
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Components/Rendering/IesProfile.h"
@@ -312,6 +313,30 @@ void LightUploadNode::DeclareForView(ViewDeclare& declare)
             else
             {
                 declare.Services.SetViewRainWindowField(declare.Frame, declare.View.id, {}, 0u);
+            }
+            const auto* weatherWind = declare.Services.FindWorldWeatherWind(worldId);
+            const bool snowActive = weatherWind && weatherWind->Snow.Cover.x * weatherWind->Snow.Optics.w > 0.001f;
+            if (snowActive)
+            {
+                if (auto* snowFeature = declare.Services.GetFeature<SnowFieldFeature>())
+                {
+                    Rendering::RenderGraph::RGTexture snowTrackTex{};
+                    SnowFieldGPU snowFieldUbo{};
+                    if (snowFeature->DeclareTrackField(declare.Frame, declare.Services, worldId,
+                                                       snowTrackTex, snowFieldUbo))
+                    {
+                        auto snowUpload = declare.Frame.AllocUpload<SnowFieldGPU>();
+                        if (snowUpload.Valid())
+                        {
+                            *snowUpload.Ptr = snowFieldUbo;
+                            declare.Services.SetViewSnowField(declare.Frame, declare.View.id, snowTrackTex, snowUpload);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                declare.Services.SetViewSnowField(declare.Frame, declare.View.id, {}, {});
             }
             declare.Services.PackViewMaterialGlobals(declare.View.id, worldId, ubo);
             std::memcpy(forward.Ptr, &ubo, sizeof(ubo));

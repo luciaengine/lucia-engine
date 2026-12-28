@@ -567,6 +567,9 @@ vec3 ge_PreviousSkinnedPosition(uint instanceIndex, vec3 currentSkinned)
 #ifdef HAS_VERTEX_OUTPUT_MODIFIER
 #include GE_VERTEX_MODIFIER_PATH
 #elif defined(HAS_VERTEX_MODIFIER)
+#if !defined(GE_COMPAT_PROFILE)
+#define GE_SNOW_FIELD_VERTEX 1
+#endif
 #include GE_VERTEX_MODIFIER_PATH
 #endif
 

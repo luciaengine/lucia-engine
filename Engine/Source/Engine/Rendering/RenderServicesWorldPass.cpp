@@ -1071,6 +1071,13 @@ ResolvedPassResources RenderServices::BuildPassResourcesRG(
         UpsertPassBuffer(resources, HashStringId("WaterRipplePoolUBO"), vfr->WaterRipplePoolData.Buffer,
             vfr->WaterRipplePoolData.Offset, sizeof(ViewFrameRG::WaterRipplePoolGPU));
     }
+    if (vfr && vfr->SnowFieldData.Valid())
+    {
+        UpsertPassBuffer(resources, HashStringId("SnowField"), vfr->SnowFieldData.Buffer,
+            vfr->SnowFieldData.Offset, sizeof(SnowFieldGPU));
+        UpsertPassBuffer(resources, HashStringId("SnowFieldUBO"), vfr->SnowFieldData.Buffer,
+            vfr->SnowFieldData.Offset, sizeof(SnowFieldGPU));
+    }
     // MotionParams: the motion variant's per-view block, written at the
     // producer arm's declaration. Bound by the block's reflected INSTANCE
     // name; the zero fallback above covers every view whose producer did not
@@ -3166,6 +3173,8 @@ RenderServices::WorldPassRG RenderServices::AddWorldPassImpl(
             }
             if (vfr.RainWindowFieldTex.IsValid())
                 p.Read(vfr.RainWindowFieldTex, RenderGraph::RGTextureRead::Sampled);
+            if (vfr.SnowTrackFieldTex.IsValid())
+                p.Read(vfr.SnowTrackFieldTex, RenderGraph::RGTextureRead::SampledVertex);
             if (vfr.RuntimeVirtualTextureCache.IsValid())
                 p.Read(vfr.RuntimeVirtualTextureCache, RenderGraph::RGTextureRead::Sampled);
             // ge_gtao samples the AO node's storage-written output: this read is
@@ -3652,6 +3661,8 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
             }
             if (vfr.RainWindowFieldTex.IsValid())
                 p.Read(vfr.RainWindowFieldTex, RenderGraph::RGTextureRead::Sampled);
+            if (vfr.SnowTrackFieldTex.IsValid())
+                p.Read(vfr.SnowTrackFieldTex, RenderGraph::RGTextureRead::SampledVertex);
             if (vfr.RuntimeVirtualTextureCache.IsValid())
                 p.Read(vfr.RuntimeVirtualTextureCache, RenderGraph::RGTextureRead::Sampled);
             // ge_gtao: same compute->fragment edge + General->ShaderReadOnly

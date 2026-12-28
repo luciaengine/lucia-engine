@@ -78,6 +78,8 @@ kNotCookedForWeb: dict[str, str] = {
     "mesh_decal_mask_skinned": "optional mesh decal pipeline in DecalProjectorNode; box decals run via decal_projector without it",
     "mesh_decal_skinned": "optional mesh decal pipeline in DecalProjectorNode; box decals run via decal_projector without it",
     "weather_particles": "optional particle pass in RainStreaksNode; rain streaks render via rain_streaks when absent",
+    "snow_crystals": "optional near-lens 3D ice crystal pass in RainStreaksNode; skipped when snow is inactive or absent",
+    "snow_powder_cloud": "optional volumetric 3D powder plume pass in RainStreaksNode; skipped when snow powder is idle or absent",
 }
 
 # Stage shaders that engine code loads only on desktop/SPIR-V/ray-query paths, with the reason
