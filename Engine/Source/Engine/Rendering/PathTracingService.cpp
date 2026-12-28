@@ -2184,7 +2184,8 @@ void PathTracingService::WarmEditorPipelines(const RenderServices& services, uin
         request(m_DenoisePipeline);
     request(m_GuidePackPipeline);
     request(m_RestorePipeline);
-    request(m_TracePipeline);
+    // Leave the large single-kernel pipeline to its first explicit request.
+    // Shutdown must drain even speculative builds that have entered the driver.
     if (count == 0)
         m_WarmedEditorPipelines = key;
 }

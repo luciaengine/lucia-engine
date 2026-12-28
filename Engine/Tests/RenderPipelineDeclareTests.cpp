@@ -50684,7 +50684,7 @@ TEST(RenderPipelineDeclareTests, PathTracingSubresolutionFallbackWaitsForBothTem
     device->Shutdown();
 }
 
-TEST(RenderPipelineDeclareTests, OnlyTheLiveEditingSceneWarmsBothPathTracingModesWhileRasterizing)
+TEST(RenderPipelineDeclareTests, OnlyTheLiveEditingSceneWarmsWavefrontWithoutStartingSingleKernelTracing)
 {
     auto device = CreateRayQueryDevice();
     if (!device || !device->GetCapabilities().supportsRayQuery)
@@ -50775,7 +50775,7 @@ TEST(RenderPipelineDeclareTests, OnlyTheLiveEditingSceneWarmsBothPathTracingMode
         EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Resolve"));
         EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.Denoise"));
         EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.CacheDecay"));
-        EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.Trace"));
+        EXPECT_FALSE(IsComputePipelineWarm(*device, "PathTracing.Trace"));
         EXPECT_FALSE(IsComputePipelineWarm(*device, "PathTracing.WF.RayGen.Standard.MeshOnly"));
         EXPECT_FALSE(IsComputePipelineWarm(*device, "PathTracing.WF.RayGen.Direct.Opaque.Standard"));
         ASSERT_NE(rs.GetPathTracingService(), nullptr);
