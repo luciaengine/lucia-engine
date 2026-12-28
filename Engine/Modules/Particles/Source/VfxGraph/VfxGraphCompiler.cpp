@@ -640,7 +640,7 @@ VfxGraphCompileResult VfxGraphCompiler::Compile(const VfxGraph& graph,
     }
     for (const VfxLink& link : graph.Links())
     {
-        if (!reachable.contains(link.SourceNodeId) || !reachable.contains(link.TargetNodeId))
+        if (!reachable.Contains(link.SourceNodeId) || !reachable.Contains(link.TargetNodeId))
             continue;
         if (std::vector<uint32_t>* targets = outgoing.Find(link.SourceNodeId))
             targets->push_back(link.TargetNodeId);
@@ -655,7 +655,7 @@ VfxGraphCompileResult VfxGraphCompiler::Compile(const VfxGraph& graph,
             ready.push(nodeId);
     }
 
-    result.ExecutionOrder.reserve(reachable.size());
+    result.ExecutionOrder.reserve(reachable.Size());
     while (!ready.empty())
     {
         const uint32_t current = ready.top();
@@ -675,7 +675,7 @@ VfxGraphCompileResult VfxGraphCompiler::Compile(const VfxGraph& graph,
         }
     }
 
-    if (result.ExecutionOrder.size() != reachable.size())
+    if (result.ExecutionOrder.size() != reachable.Size())
     {
         AppendDiagnostic(result,
                          VfxDiagnostic::Severity::Error,

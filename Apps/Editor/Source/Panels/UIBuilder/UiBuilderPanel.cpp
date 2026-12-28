@@ -215,7 +215,7 @@ void UiBuilderPanel::OnLayoutReconciled()
 
 void UiBuilderPanel::BindPaletteButton(const char* id, UiWidgetKind kind)
 {
-    if (Button* button = FindById<Button>(HashStringId(id)))
+    if (Button* button = FindById<Button>(HashStringId(id)).Get())
         button->SetOnClick([this, kind](UIEvent&) { AddWidgetFromPalette(kind); });
 }
 
