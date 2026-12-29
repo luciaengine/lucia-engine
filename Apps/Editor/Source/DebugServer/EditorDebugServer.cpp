@@ -113,6 +113,28 @@ static void SetSocketNonBlocking(SocketType sock)
 #endif
 }
 
+static void SetSocketCloseOnExec([[maybe_unused]] SocketType sock)
+{
+#ifndef _WIN32
+    if (sock == kInvalidSock)
+        return;
+    const int fdFlags = ::fcntl(sock, F_GETFD, 0);
+    if (fdFlags >= 0)
+        ::fcntl(sock, F_SETFD, fdFlags | FD_CLOEXEC);
+#endif
+}
+
+static SocketType CreateTcpSocket()
+{
+#if !defined(_WIN32) && defined(SOCK_CLOEXEC)
+    return ::socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, IPPROTO_TCP);
+#else
+    SocketType sock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    SetSocketCloseOnExec(sock);
+    return sock;
+#endif
+}
+
 #ifdef _WIN32
 // Loopback UDP socket the network thread parks in its select() set. Responses
 // are produced on the main thread while the network thread sleeps in select()
@@ -543,7 +565,7 @@ struct ClientState
 void EditorDebugServer::NetworkThreadFunc(uint16_t port)
 try
 {
-    SocketType listenSock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    SocketType listenSock = CreateTcpSocket();
     if (listenSock == kInvalidSock)
     {
         LOG_ERROR("EditorDebugServer: Failed to create listen socket");
@@ -564,7 +586,7 @@ try
     if (!bound)
     {
         SocketClose(listenSock);
-        listenSock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        listenSock = CreateTcpSocket();
         if (listenSock == kInvalidSock)
         {
             LOG_ERROR("EditorDebugServer: Failed to create listen socket");
@@ -709,7 +731,7 @@ try
             if (listenDead)
             {
                 SocketClose(listenSock);
-                listenSock = ::socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+                listenSock = CreateTcpSocket();
                 bool revived = listenSock != kInvalidSock;
                 if (revived)
                 {
@@ -781,6 +803,7 @@ try
             SocketType newSock = accept(listenSock, nullptr, nullptr);
             if (newSock != kInvalidSock)
             {
+                SetSocketCloseOnExec(newSock);
                 if (static_cast<int>(clients.size()) >= kMaxClients)
                 {
                     LOG_WARNING("EditorDebugServer: Max clients reached, rejecting connection");
