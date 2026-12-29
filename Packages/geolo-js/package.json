@@ -1,0 +1,33 @@
+{
+  "name": "geolo-js",
+  "version": "0.1.0",
+  "displayName": "GeoloJS Formations & Stone",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "upstream": {
+    "name": "GeoloJS",
+    "url": "https://github.com/maxliebscher/GeoloJS.git",
+    "ref": "HEAD",
+    "commit": "721c06d0eb9170218f06ad63edb15b833b31c187",
+    "track": "ref"
+  },
+  "description": "Procedural geological formations, bedrock outcrops, fractured slabs, stratified boulders, river cobbles, gravel beds, basalt columns, hoodoos, natural arches, concretions, karst blades, tufa, and tileable stone surfaces for native C++20 and web exports. Includes MIT-licensed code adapted from GeoloJS; not affiliated with its upstream authors.",
+  "enabledByDefault": true,
+  "assets": "",
+  "modules": [
+    {
+      "name": "GeoloJs",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "GeoloJs.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

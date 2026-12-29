@@ -32,6 +32,8 @@ set(EDITOR_SOURCES
     Source/SceneView/SurfaceBlend/SurfaceBlendTool.cpp
     Source/SceneView/Moss/MossTufts.cpp
     Source/SceneView/Moss/MossBakeQueue.cpp
+    Source/SceneView/Moss/NativeMossField.cpp
+    Source/SceneView/Moss/NativeMossGlb.cpp
     Source/SceneView/TileMapPaintToolStripEntry.cpp
     Source/Thumbnails/TileMapThumbnailComposite.cpp
     Source/Thumbnails/TileThumbnailHandler.cpp

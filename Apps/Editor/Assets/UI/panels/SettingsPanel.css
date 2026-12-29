@@ -97,6 +97,10 @@
     background-image: url("editor:Icons/SettingsVirtualMaterials.svg");
 }
 
+.settings-tree-pane .surface-blending-row .tree-title {
+    background-image: url("editor:Icons/SurfaceBlending.svg");
+}
+
 .settings-tree-pane .mobile-build-row .tree-title {
     background-image: url("editor:Icons/SettingsMobileBuild.svg");
 }

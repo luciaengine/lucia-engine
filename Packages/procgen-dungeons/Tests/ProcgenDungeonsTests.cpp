@@ -625,4 +625,35 @@ TEST(ProcgenDungeonSpawnerTests, HeadlessExtractionResolvesExternalMesh)
         kProcgenDungeonProviderId, world.GetWorldId(), entity, nullptr);
 }
 
+TEST(ProcgenDungeonSpawnerTests, MeshBuilderReactsDeterministicallyToIntAndFloatEdits)
+{
+    GameEngine::Components::ProcgenDungeon base{};
+    base.Seed = 1337;
+    base.MapWidth = 28;
+    base.MapHeight = 20;
+    base.TargetRooms = 5;
+    base.TileSize = 2.0f;
+    base.WallHeight = 3.0f;
+
+    const ProcgenDungeonCpuMesh meshA = BuildProcgenDungeon(base);
+    const ProcgenDungeonCpuMesh meshARepeat = BuildProcgenDungeon(base);
+    ASSERT_NE(meshA.CpuMesh, nullptr);
+    ASSERT_NE(meshARepeat.CpuMesh, nullptr);
+    EXPECT_EQ(meshA.Revision, meshARepeat.Revision);
+    EXPECT_EQ(meshA.CpuMesh->Indices.size(), meshARepeat.CpuMesh->Indices.size());
+
+    GameEngine::Components::ProcgenDungeon intEdited = base;
+    intEdited.TargetRooms = 10;
+    const ProcgenDungeonCpuMesh meshInt = BuildProcgenDungeon(intEdited);
+    ASSERT_NE(meshInt.CpuMesh, nullptr);
+    EXPECT_NE(meshInt.Revision, meshA.Revision);
+
+    GameEngine::Components::ProcgenDungeon floatEdited = base;
+    floatEdited.WallHeight = 6.0f;
+    const ProcgenDungeonCpuMesh meshFloat = BuildProcgenDungeon(floatEdited);
+    ASSERT_NE(meshFloat.CpuMesh, nullptr);
+    EXPECT_NE(meshFloat.Revision, meshA.Revision);
+    EXPECT_GT(meshFloat.LocalBounds.halfExtents.y, meshA.LocalBounds.halfExtents.y);
+}
+
 } // namespace

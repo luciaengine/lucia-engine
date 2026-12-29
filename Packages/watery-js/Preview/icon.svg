@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>WateryJS Water Bodies</title>
+  <defs>
+    <linearGradient id="watery-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#152E42"/>
+      <stop offset="1" stop-color="#0E1D2B"/>
+    </linearGradient>
+    <linearGradient id="watery-wave" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8FD8E8"/>
+      <stop offset="1" stop-color="#3E9CB8"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#watery-bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#8FD8E8" stroke-opacity="0.18"/>
+  <path d="M12 31c5-6 11-6 16 0s11 6 16 0 6-4 8-2" fill="none" stroke="url(#watery-wave)" stroke-width="2.8" stroke-linecap="round"/>
+  <path d="M12 40c5-5 11-5 16 0s11 5 16 0 6-3 8-1" fill="none" stroke="#75C2D9" stroke-opacity="0.72" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M17 48c4-3.5 9-3.5 13 0s9 3.5 13 0" fill="none" stroke="#75C2D9" stroke-opacity="0.4" stroke-width="2" stroke-linecap="round"/>
+  <path d="M24 22c3-5.5 7-7 11-5.5 2.6 1 4.2 3 4.8 5.2-1.8-.9-3.5-1.1-5-.6-2.5.8-3.8 2.4-6 2.4-1.8 0-3.3-.5-4.8-1.5Z" fill="#B6E9F2" fill-opacity="0.28" stroke="#B6E9F2" stroke-width="1.6" stroke-linejoin="round"/>
+</svg>

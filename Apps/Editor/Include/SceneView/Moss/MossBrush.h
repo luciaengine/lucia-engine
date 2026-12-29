@@ -19,8 +19,10 @@ struct MossBrushRegion
     float Radius;
 };
 
-void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std::span<const GUID> brushTextures,
-                     std::span<const MossBrushRegion> regions);
+// Returns true when the bake completed synchronously; returns false when deferred to the async
+// procedural-boulder fallback (or when allowAsyncFallback is false for such a host).
+bool BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std::span<const GUID> brushTextures,
+                     std::span<const MossBrushRegion> regions, bool allowAsyncFallback = true);
 void RegisterMossBrush();
 void UpdateMossBrushPalette(UIElement& toolbar, SceneViewController& view);
 } // namespace GameEngine::Editor

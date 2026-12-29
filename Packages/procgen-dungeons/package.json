@@ -5,7 +5,7 @@
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/artwork.svg",
   "description": "Clean-room procedural dungeon and level-layout toolkit: wave function collapse, Markov 2D rewrite rules, BSP/Poisson/cavern generators with guaranteed connectivity, room graph chain decomposition, door configuration spaces, and minimum rectilinear polygon partitioning.",
-  "enabledByDefault": true,
+  "enabledByDefault": false,
   "assets": "Assets/",
   "modules": [
     {

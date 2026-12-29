@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
+#include <numbers>
 
 namespace GameEngine::ProcgenCities
 {
@@ -197,6 +199,164 @@ void AppendFallbackBlock(Mesh& mesh, float halfW, float height, float halfD)
     AppendQuad(mesh, v000, v001, v011, v010, {-1, 0, 0}, {0, 0, 1}, 1.0f, 1.0f);
 }
 
+void AppendTri(Mesh& mesh,
+               const Mathematics::Vector3& p0,
+               const Mathematics::Vector3& p1,
+               const Mathematics::Vector3& p2)
+{
+    const Mathematics::Vector3 e1 = p1 - p0;
+    const Mathematics::Vector3 e2 = p2 - p0;
+    Mathematics::Vector3 n = Mathematics::Vector3::Cross(e1, e2);
+    const float len = n.Length();
+    if (!std::isfinite(len) || len < 1e-5f)
+        return;
+    n = n / len;
+    const Mathematics::Vector3 t = (e1.Length() > 1e-5f) ? (e1 / e1.Length()) : Mathematics::Vector3(1.0f, 0.0f, 0.0f);
+    const uint32_t base = static_cast<uint32_t>(mesh.Vertices.size());
+    auto push = [&](const Mathematics::Vector3& p, float u, float v) {
+        Vertex vert{};
+        vert.Position[0] = p.x;
+        vert.Position[1] = p.y;
+        vert.Position[2] = p.z;
+        vert.Normal[0] = n.x;
+        vert.Normal[1] = n.y;
+        vert.Normal[2] = n.z;
+        vert.TexCoords[0] = u;
+        vert.TexCoords[1] = v;
+        vert.Tangent[0] = t.x;
+        vert.Tangent[1] = t.y;
+        vert.Tangent[2] = t.z;
+        vert.Tangent[3] = 1.0f;
+        mesh.Vertices.push_back(vert);
+    };
+    push(p0, 0.0f, 0.0f);
+    push(p1, 1.0f, 0.0f);
+    push(p2, 0.5f, 1.0f);
+    mesh.Indices.push_back(base + 0u);
+    mesh.Indices.push_back(base + 1u);
+    mesh.Indices.push_back(base + 2u);
+}
+
+void AppendRingSection(Mesh& mesh,
+                       const Mathematics::Vector2& center,
+                       float bottomY,
+                       float topY,
+                       float lowerR,
+                       float upperR,
+                       int sides = 6)
+{
+    const float step = 2.0f * std::numbers::pi_v<float> / static_cast<float>(sides);
+    auto ringPt = [&](int i, float y, float r) {
+        const float a = static_cast<float>(i % sides) * step;
+        return Mathematics::Vector3(center.x + r * std::cos(a), y, center.y + r * std::sin(a));
+    };
+    for (int i = 0; i < sides; ++i)
+    {
+        const Mathematics::Vector3 p0 = ringPt(i, bottomY, lowerR);
+        const Mathematics::Vector3 p1 = ringPt(i, topY, upperR);
+        const Mathematics::Vector3 p2 = ringPt(i + 1, topY, upperR);
+        const Mathematics::Vector3 p3 = ringPt(i + 1, bottomY, lowerR);
+        AppendTri(mesh, p0, p1, p2);
+        AppendTri(mesh, p0, p2, p3);
+    }
+}
+
+void AppendParkTree(Mesh& mesh, const Mathematics::Vector2& center, float canopyRadius, float trunkHeight)
+{
+    // Trunk
+    AppendRingSection(mesh, center, 0.0f, trunkHeight + 0.35f, 0.22f, 0.14f, 6);
+    // Multi-tier canopy
+    const float r = std::max(0.8f, canopyRadius);
+    AppendRingSection(mesh, center, trunkHeight, trunkHeight + r * 0.45f, r * 0.15f, r, 6);
+    AppendRingSection(mesh, center, trunkHeight + r * 0.45f, trunkHeight + r * 1.25f, r, r * 0.72f, 6);
+    AppendRingSection(mesh, center, trunkHeight + r * 1.25f, trunkHeight + r * 1.65f, r * 0.72f, 0.02f, 6);
+}
+
+void AppendPitchedHouse(Mesh& mesh,
+                        const Mathematics::Vector2& center,
+                        float halfW,
+                        float halfD,
+                        float wallH,
+                        float roofH)
+{
+    const Mathematics::Vector3 b00(center.x - halfW, 0.0f, center.y - halfD);
+    const Mathematics::Vector3 b10(center.x + halfW, 0.0f, center.y - halfD);
+    const Mathematics::Vector3 b11(center.x + halfW, 0.0f, center.y + halfD);
+    const Mathematics::Vector3 b01(center.x - halfW, 0.0f, center.y + halfD);
+
+    const Mathematics::Vector3 t00(center.x - halfW, wallH, center.y - halfD);
+    const Mathematics::Vector3 t10(center.x + halfW, wallH, center.y - halfD);
+    const Mathematics::Vector3 t11(center.x + halfW, wallH, center.y + halfD);
+    const Mathematics::Vector3 t01(center.x - halfW, wallH, center.y + halfD);
+
+    const Mathematics::Vector3 r0(center.x - halfW, wallH + roofH, center.y);
+    const Mathematics::Vector3 r1(center.x + halfW, wallH + roofH, center.y);
+
+    // Walls
+    AppendQuad(mesh, b01, b11, t11, t01, {0, 0, 1}, {1, 0, 0}, 1.0f, 1.0f);
+    AppendQuad(mesh, b10, b00, t00, t10, {0, 0, -1}, {-1, 0, 0}, 1.0f, 1.0f);
+    AppendQuad(mesh, b11, b10, t10, t11, {1, 0, 0}, {0, 0, -1}, 1.0f, 1.0f);
+    AppendQuad(mesh, b00, b01, t01, t00, {-1, 0, 0}, {0, 0, 1}, 1.0f, 1.0f);
+
+    // Gable triangles
+    AppendTri(mesh, t11, t10, r1);
+    AppendTri(mesh, t00, t01, r0);
+
+    // Sloped pitched roof planes
+    AppendTri(mesh, t01, t11, r1);
+    AppendTri(mesh, t01, r1, r0);
+    AppendTri(mesh, t10, t00, r0);
+    AppendTri(mesh, t10, r0, r1);
+}
+
+void AppendFlatResidentialPitchedRoof(Mesh& mesh, const GeneratedBuilding& building)
+{
+    if (building.Zone != ZoneType::Residential || building.Roof != RoofType::Flat || building.Floors.empty())
+        return;
+    const OrientedBox2D& top = building.Floors.back().Footprint;
+    const float topY = building.TotalHeight;
+    const float overhang = 0.25f;
+    const float hw = top.HalfWidth + overhang;
+    const float hd = top.HalfDepth + overhang;
+    const float ridgeH = std::clamp(std::min(hw, hd) * 0.45f, 1.0f, 3.2f);
+    const Mathematics::Vector2 u = top.AxisU;
+    const Mathematics::Vector2 v = top.AxisV;
+    auto pt = [&](float su, float sv, float y) {
+        const Mathematics::Vector2 p = top.Center + u * su + v * sv;
+        return Mathematics::Vector3(p.x, y, p.y);
+    };
+    const Mathematics::Vector3 c00 = pt(-hw, -hd, topY);
+    const Mathematics::Vector3 c10 = pt(hw, -hd, topY);
+    const Mathematics::Vector3 c11 = pt(hw, hd, topY);
+    const Mathematics::Vector3 c01 = pt(-hw, hd, topY);
+    const Mathematics::Vector3 r0 = pt(-hw, 0.0f, topY + ridgeH);
+    const Mathematics::Vector3 r1 = pt(hw, 0.0f, topY + ridgeH);
+
+    AppendTri(mesh, c01, c11, r1);
+    AppendTri(mesh, c01, r1, r0);
+    AppendTri(mesh, c10, c00, r0);
+    AppendTri(mesh, c10, r0, r1);
+    AppendTri(mesh, c11, c10, r1);
+    AppendTri(mesh, c00, c01, r0);
+}
+
+float EstimateParkSize(const CityBlock& block)
+{
+    if (block.InsetBoundary.empty() || !PointInPolygon(block.InsetBoundary, block.Centroid))
+        return 0.0f;
+    float clearance = std::numeric_limits<float>::max();
+    Mathematics::Vector2 start = block.InsetBoundary.back();
+    for (const Mathematics::Vector2& end : block.InsetBoundary)
+    {
+        const Mathematics::Vector2 edge = end - start;
+        const float lenSq = Dot2(edge, edge);
+        const float t = lenSq > 0.0f ? std::clamp(Dot2(block.Centroid - start, edge) / lenSq, 0.0f, 1.0f) : 0.0f;
+        clearance = std::min(clearance, Length2(block.Centroid - (start + edge * t)));
+        start = end;
+    }
+    return clearance * 1.4f;
+}
+
 } // namespace
 
 uint64_t HashProcgenCity(const Components::ProcgenCity& comp)
@@ -256,11 +416,37 @@ ProcgenCityCpuMesh BuildProcgenCity(const Components::ProcgenCity& comp)
                         clean.RoadThickness);
     }
 
-    // Extruded building lots/blocks
+    // Extruded building lots/blocks with pitched roofs for residential structures
     const std::size_t buildingLimit =
         std::min(city.Buildings.size(), static_cast<std::size_t>(std::max(1, clean.MaxBuildings)));
     for (std::size_t i = 0; i < buildingLimit; ++i)
+    {
         AppendBuildingMesh(*mesh, city.Buildings[i]);
+        AppendFlatResidentialPitchedRoof(*mesh, city.Buildings[i]);
+    }
+
+    // Park trees/canopies and small pitched-roof park pavilions
+    for (const CityBlock& block : city.BlocksAndLots.Blocks)
+    {
+        if (block.Zone != ZoneType::Park)
+            continue;
+        const float size = EstimateParkSize(block);
+        if (size < 4.0f)
+            continue;
+        DeterministicRng rng(clean.Seed ^ (block.Id * 2654435761u));
+        for (float sx : {-0.26f, 0.26f})
+        {
+            for (float sz : {-0.26f, 0.26f})
+            {
+                const Mathematics::Vector2 base = block.Centroid + Mathematics::Vector2(sx, sz) * size;
+                const float radius = std::clamp(size * 0.16f, 0.9f, 2.4f) * rng.Range(0.75f, 1.05f);
+                const float trunkH = rng.Range(1.8f, 3.0f);
+                AppendParkTree(*mesh, base, radius, trunkH);
+            }
+        }
+        if (size >= 10.0f)
+            AppendPitchedHouse(*mesh, block.Centroid, 1.8f, 1.5f, 2.6f, 1.4f);
+    }
 
     // Fallback city block if pipeline produced nothing
     if (mesh->Vertices.empty())

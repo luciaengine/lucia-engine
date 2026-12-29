@@ -1,0 +1,26 @@
+{
+  "name": "afntc",
+  "version": "0.1.0",
+  "displayName": "AF-NTC Neural Texture Compression",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "upstream": {
+    "name": "AF-NTC",
+    "url": "https://github.com/maxliebscher/afntc.git",
+    "ref": "HEAD",
+    "commit": "b5b3e2cd9fd3c6d35b8935ad74318cdbdba06703",
+    "track": "ref"
+  },
+  "description": "Anisotropic footprint-conditioned neural texture compression (AF-NTC) codec for joint 5-channel PBR materials, including binary .afntc encode/decode, LOCO-I MED planar residual coding, native C++20 runtime evaluation, GLSL shader helpers, and vendored WebGPU/TSL node materials. Includes MIT-licensed code adapted from afntc; not affiliated with its upstream authors.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "Afntc",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    }
+  ]
+}

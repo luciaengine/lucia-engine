@@ -1364,5 +1364,101 @@ TEST(ProcgenCitySpawnerTests, HeadlessExtractionResolvesExternalMesh)
         kProcgenCityProviderId, world.GetWorldId(), entity, nullptr);
 }
 
+TEST(ProcgenCitiesTests, NormalCityGeneratesSceneryHousesAndCachedPbrDefaults)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-city-pbr-scenery"));
+    ECS::World world;
+    CitySettings settings = LoadCityPlan(CityPlan::Garden);
+    settings.RaceCircuit = false;
+    settings.Coverage = {0.8f, 0.7f, 0.7f, 0.8f};
+
+    CitySceneOverrides overrides;
+    overrides.MaxBuildings = 24;
+
+    const CitySceneSpawnReport report = SpawnCityInWorld(
+        world, settings, overrides, temp.Path(), {}, nullptr);
+    ASSERT_TRUE(report.RootEntity.IsValid()) << report.Summary;
+    EXPECT_FALSE(settings.RaceCircuit);
+
+    const std::string prefix = "city_" + std::to_string(settings.Seed);
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / (prefix + "_trees.obj")));
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / (prefix + "_stones.obj")));
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / (prefix + "_leaves.obj")));
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / (prefix + "_grass.obj")));
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / (prefix + "_houses.obj")));
+    EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / (prefix + "_roofs.obj")));
+
+    const auto defaultsDir = temp.Path() / "Defaults";
+    for (const char* name : {"default_road", "default_building", "default_stone", "default_bark"})
+    {
+        EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / (std::string(name) + "_albedo.png")));
+        EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / (std::string(name) + "_normal.png")));
+        EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / (std::string(name) + "_roughness.png")));
+        EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / (std::string(name) + ".material")));
+    }
+    EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / "default_tree.obj"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / "default_stone.obj"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / "default_leaves.obj"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / "default_grass.obj"));
+    EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / "default_house.obj"));
+
+    // Calling EnsureCityDefaultAssets a second time reuses cached files without rewriting them.
+    const CityDefaultAssets cached = EnsureCityDefaultAssets(defaultsDir, nullptr, nullptr);
+    EXPECT_TRUE(cached.WrittenFiles.empty());
+    EXPECT_FALSE(cached.RoadMaterial.IsNull());
+    EXPECT_FALSE(cached.BuildingMaterial.IsNull());
+    EXPECT_FALSE(cached.TreeProp.IsNull());
+    EXPECT_FALSE(cached.HouseProp.IsNull());
+}
+
+TEST(ProcgenCitySpawnerTests, MeshBuilderIncludesVariedGeometryAndReactsToIntAndFloatEdits)
+{
+    Components::ProcgenCity base{};
+    base.Seed = 2026u;
+    base.WorldRadius = 110.0f;
+    base.FloorHeight = 3.2f;
+    base.CommercialMaxFloors = 8;
+    base.ResidentialMaxFloors = 4;
+    base.MaxBuildings = 24;
+
+    const ProcgenCityCpuMesh meshA = BuildProcgenCity(base);
+    const ProcgenCityCpuMesh meshARepeat = BuildProcgenCity(base);
+    ASSERT_NE(meshA.CpuMesh, nullptr);
+    ASSERT_NE(meshARepeat.CpuMesh, nullptr);
+    EXPECT_EQ(meshA.Revision, meshARepeat.Revision);
+    EXPECT_EQ(meshA.CpuMesh->Vertices.size(), meshARepeat.CpuMesh->Vertices.size());
+    EXPECT_EQ(meshA.CpuMesh->Indices.size(), meshARepeat.CpuMesh->Indices.size());
+
+    // Int edit (MaxBuildings) changes revision and geometry deterministically.
+    const CityGenerationResult baseCity = GenerateCityPipeline(ToCitySettings(base));
+    ASSERT_GT(baseCity.Buildings.size(), 1u);
+    Components::ProcgenCity intEdited = base;
+    intEdited.MaxBuildings = 1;
+    const ProcgenCityCpuMesh meshInt = BuildProcgenCity(intEdited);
+    ASSERT_NE(meshInt.CpuMesh, nullptr);
+    EXPECT_NE(meshInt.Revision, meshA.Revision);
+    EXPECT_NE(meshInt.CpuMesh->Indices.size(), meshA.CpuMesh->Indices.size());
+
+    // Float edit (FloorHeight) changes revision and building height bounds deterministically.
+    Components::ProcgenCity floatEdited = base;
+    floatEdited.FloorHeight = 5.0f;
+    const ProcgenCityCpuMesh meshFloat = BuildProcgenCity(floatEdited);
+    ASSERT_NE(meshFloat.CpuMesh, nullptr);
+    EXPECT_NE(meshFloat.Revision, meshA.Revision);
+    EXPECT_GT(meshFloat.LocalBounds.halfExtents.y, meshA.LocalBounds.halfExtents.y);
+
+    // Park trees/canopies and pitched roofs yield sloped/non-axis-aligned normals.
+    bool sawSlopedNormal = false;
+    for (const auto& v : meshA.CpuMesh->Vertices)
+    {
+        const float nLen = std::sqrt(
+            v.Normal[0] * v.Normal[0] + v.Normal[1] * v.Normal[1] + v.Normal[2] * v.Normal[2]);
+        EXPECT_NEAR(nLen, 1.0f, 1e-3f);
+        if (std::fabs(v.Normal[1]) > 0.15f && std::fabs(v.Normal[1]) < 0.95f)
+            sawSlopedNormal = true;
+    }
+    EXPECT_TRUE(sawSlopedNormal);
+}
+
 } // namespace
 } // namespace GameEngine::ProcgenCities

@@ -9,7 +9,7 @@ The Filmic mode retains discrete overlapping grain particles for more explicit
 shape and density art direction. Both modes use bounded display-range
 compositing and the package's shadow, midtone, and highlight response controls.
 
-FidelityFX source: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v1.1.3
+FidelityFX source: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v1.1.4
 The adapted FidelityFX code is MIT-licensed; see `LICENSE.txt`.
 
 The render pipeline and extraction path require this package to be mounted.

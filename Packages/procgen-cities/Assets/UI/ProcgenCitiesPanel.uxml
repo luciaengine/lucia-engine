@@ -1,7 +1,7 @@
 <UIElement class="procgen-cities-root">
   <UIElement class="procgen-cities-header">
-    <Button id="ProcgenCitiesSpawnComponentButton" class="small primary" text="Spawn into Active Scene" tooltip="Spawn a live Procedural City entity into the active scene" />
-    <Button id="ProcgenCitiesGenerateButton" class="small secondary" text="Generate City" tooltip="Build the current plan in the active scene" />
+    <Button id="ProcgenCitiesSpawnComponentButton" class="small secondary procgen-cities-action-button" text="Spawn into Active Scene" tooltip="Spawn a live Procedural City entity into the active scene" />
+    <Button id="ProcgenCitiesGenerateButton" class="small secondary procgen-cities-action-button" text="Generate City" tooltip="Build the current plan in the active scene" />
     <Button id="ProcgenCitiesClearButton" class="small secondary" text="Remove Last" tooltip="Remove the last generated city from the scene" />
   </UIElement>
   <Label id="ProcgenCitiesStatus" class="procgen-cities-status" text="Generate City adds roads, buildings and parks to the scene." />

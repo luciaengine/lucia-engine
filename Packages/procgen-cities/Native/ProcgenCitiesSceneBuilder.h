@@ -59,7 +59,30 @@ struct CitySceneSpawnReport
     std::string Summary;
 };
 
+struct CityDefaultAssets
+{
+    GUID RoadMaterial;
+    GUID BuildingMaterial;
+    GUID StoneMaterial;
+    GUID BarkMaterial;
+    GUID TreeProp;
+    GUID StoneProp;
+    GUID LeafLitterProp;
+    GUID GrassProp;
+    GUID HouseProp;
+    std::vector<std::filesystem::path> WrittenFiles;
+};
+
 using RegisterAssetsFn = std::function<void(const std::vector<std::filesystem::path>&)>;
+
+// Ensures cached procedural PBR materials and starter prop assets exist under defaultsDir.
+// Skips regenerating any file already present on disk.
+CityDefaultAssets EnsureCityDefaultAssets(
+    const std::filesystem::path& defaultsDir,
+    const RegisterAssetsFn& registerAssets,
+    AssetRegistry* registry,
+    std::uint32_t textureSize = 256u,
+    std::uint32_t seed = 2026u);
 
 // Builds a Wavefront OBJ string containing raised 3D road ribbons for the generated road network.
 // Outputs local AABB min/max bounds in Lucia coordinates.

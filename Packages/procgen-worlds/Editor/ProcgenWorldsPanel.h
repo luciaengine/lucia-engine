@@ -56,6 +56,9 @@ private:
     void BeginEdit(const std::string& label);
     void CommitEdit();
     void ApplyImmediateEdit(const std::string& label, const ProcgenWorldsSettings& nextSettings);
+    ECS::EntityHandle FindLiveEntity(ECS::World* world);
+    void PushSettingsToLiveEntity(bool bumpRevision);
+    void AutoRegenerateInPlace();
     void AddFloatSlider(UIElement& body,
                         const std::string& label,
                         float current,
@@ -87,11 +90,13 @@ private:
     WorldSceneOverrides m_Overrides;
     std::shared_ptr<bool> m_Alive;
     ProcgenSummaryMetrics m_LastMetrics;
+    ECS::EntityHandle m_LastLiveEntity{};
     ECS::EntityHandle m_LastGeneratedRoot{};
     WorldSpawnKind m_LastGeneratedKind = WorldSpawnKind::WorldMapTerrain;
     ProcgenWorldsSettings m_LastGeneratedSettings{};
     WorldSceneOverrides m_LastGeneratedOverrides{};
     bool m_HasLastGeneratedSnapshot = false;
+    bool m_IsAutoRegenerating = false;
     Editor::UndoRedoService* m_Undo = nullptr;
     Editor::UndoRedoService::InteractiveEdit m_ActiveEdit;
 };

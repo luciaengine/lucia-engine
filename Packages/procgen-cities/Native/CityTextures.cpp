@@ -1,9 +1,14 @@
 #include "CityTextures.h"
 
 #include "Image/Encode.h"
+#include "ProceduralMaterial/MaterialGraphCompiler.h"
+#include "ProceduralMaterial/MaterialGraphEvaluator.h"
+#include "ProceduralMaterial/MaterialGraphPresets.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace GameEngine::ProcgenCities
@@ -27,6 +32,91 @@ void Paint(std::vector<std::uint8_t>& pixels, int tile, int x, int y, int width,
         }
     }
 }
+
+std::uint8_t LinearToSrgbByte(float v)
+{
+    const float c = std::clamp(v, 0.0f, 1.0f);
+    const float s = c <= 0.0031308f ? (c * 12.92f)
+                                    : (1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f);
+    return static_cast<std::uint8_t>(std::lround(std::clamp(s, 0.0f, 1.0f) * 255.0f));
+}
+
+std::uint8_t LinearToByte(float v)
+{
+    return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
+}
+
+ProceduralMaterial::ProceduralMaterialPreset ToEnginePreset(CityPbrPreset preset)
+{
+    switch (preset)
+    {
+    case CityPbrPreset::Road: return ProceduralMaterial::ProceduralMaterialPreset::Cobblestone;
+    case CityPbrPreset::Building: return ProceduralMaterial::ProceduralMaterialPreset::BrickWall;
+    case CityPbrPreset::Stone: return ProceduralMaterial::ProceduralMaterialPreset::MossyStone;
+    case CityPbrPreset::Bark: return ProceduralMaterial::ProceduralMaterialPreset::WoodPlanks;
+    }
+    return ProceduralMaterial::ProceduralMaterialPreset::Cobblestone;
+}
+
+bool WriteColorBufferPng(const std::filesystem::path& path,
+                         const ProceduralMaterial::MaterialImageBuffer& buf,
+                         bool encodeSrgb)
+{
+    if (buf.Empty())
+        return false;
+    std::vector<std::uint8_t> rgba(static_cast<std::size_t>(buf.Width) * buf.Height * 4u, 255u);
+    for (std::uint32_t y = 0; y < buf.Height; ++y)
+    {
+        for (std::uint32_t x = 0; x < buf.Width; ++x)
+        {
+            const ColorLinear c = buf.ColorAt(x, y);
+            const std::size_t dst = (static_cast<std::size_t>(y) * buf.Width + x) * 4u;
+            rgba[dst + 0u] = encodeSrgb ? LinearToSrgbByte(c.r) : LinearToByte(c.r);
+            rgba[dst + 1u] = encodeSrgb ? LinearToSrgbByte(c.g) : LinearToByte(c.g);
+            rgba[dst + 2u] = encodeSrgb ? LinearToSrgbByte(c.b) : LinearToByte(c.b);
+            rgba[dst + 3u] = 255u;
+        }
+    }
+    return Image::WritePngFile(path, rgba, buf.Width, buf.Height);
+}
+
+bool WriteScalarBufferPng(const std::filesystem::path& path,
+                          const ProceduralMaterial::MaterialImageBuffer& buf,
+                          std::uint32_t fallbackSize,
+                          float fallbackValue)
+{
+    const std::uint32_t w = !buf.Empty() ? buf.Width : fallbackSize;
+    const std::uint32_t h = !buf.Empty() ? buf.Height : fallbackSize;
+    std::vector<std::uint8_t> rgba(static_cast<std::size_t>(w) * h * 4u, 255u);
+    for (std::uint32_t y = 0; y < h; ++y)
+    {
+        for (std::uint32_t x = 0; x < w; ++x)
+        {
+            const float val = !buf.Empty() ? buf.ValueAt(x, y) : fallbackValue;
+            const std::uint8_t byteVal = LinearToByte(val);
+            const std::size_t dst = (static_cast<std::size_t>(y) * w + x) * 4u;
+            rgba[dst + 0u] = byteVal;
+            rgba[dst + 1u] = byteVal;
+            rgba[dst + 2u] = byteVal;
+            rgba[dst + 3u] = 255u;
+        }
+    }
+    return Image::WritePngFile(path, rgba, w, h);
+}
+
+bool WriteFlatNormalPng(const std::filesystem::path& path, std::uint32_t size)
+{
+    std::vector<std::uint8_t> rgba(static_cast<std::size_t>(size) * size * 4u, 255u);
+    for (std::size_t i = 0; i < static_cast<std::size_t>(size) * size; ++i)
+    {
+        rgba[i * 4u + 0u] = 128u;
+        rgba[i * 4u + 1u] = 128u;
+        rgba[i * 4u + 2u] = 255u;
+        rgba[i * 4u + 3u] = 255u;
+    }
+    return Image::WritePngFile(path, rgba, size, size);
+}
+
 } // namespace
 
 bool WriteFacadeAtlas(const std::filesystem::path& path)
@@ -148,4 +238,89 @@ bool WriteRoadSurface(const std::filesystem::path& path, RoadSurface surface, fl
     }
     return Image::WritePngFile(path, pixels, kSize, kSize);
 }
+
+bool WriteProceduralPbrMaps(const std::filesystem::path& outputDir,
+                            std::string_view baseName,
+                            CityPbrPreset preset,
+                            std::uint32_t size,
+                            std::uint32_t seed,
+                            PbrTextureSetPaths& outPaths,
+                            std::vector<std::filesystem::path>& outWrittenFiles)
+{
+    if (baseName.empty())
+        return false;
+    const std::uint32_t clampedSize = std::clamp(size, 64u, 1024u);
+    std::error_code ec;
+    std::filesystem::create_directories(outputDir, ec);
+
+    const std::string stem(baseName);
+    outPaths.AlbedoPath = outputDir / (stem + "_albedo.png");
+    outPaths.NormalPath = outputDir / (stem + "_normal.png");
+    outPaths.RoughnessPath = outputDir / (stem + "_roughness.png");
+
+    const bool needAlbedo = !std::filesystem::is_regular_file(outPaths.AlbedoPath, ec);
+    const bool needNormal = !std::filesystem::is_regular_file(outPaths.NormalPath, ec);
+    const bool needRoughness = !std::filesystem::is_regular_file(outPaths.RoughnessPath, ec);
+    if (!needAlbedo && !needNormal && !needRoughness)
+        return true;
+
+    const auto doc = ProceduralMaterial::BuildProceduralMaterialPreset(
+        ToEnginePreset(preset), clampedSize, seed);
+    ProceduralMaterial::CompiledMaterialGraph compiled;
+    std::string error;
+    if (!ProceduralMaterial::CompileMaterialGraph(doc, compiled, error))
+        return false;
+
+    ProceduralMaterial::BakedMaterialOutputs baked;
+    ProceduralMaterial::MaterialEvalOptions opts{};
+    opts.SizeOverride = clampedSize;
+    if (!ProceduralMaterial::EvaluateMaterialGraph(compiled, baked, opts))
+        return false;
+
+    bool ok = true;
+    if (needAlbedo)
+    {
+        if (WriteColorBufferPng(outPaths.AlbedoPath, baked.BaseColor, true))
+            outWrittenFiles.push_back(outPaths.AlbedoPath);
+        else
+            ok = false;
+    }
+    if (needNormal)
+    {
+        const bool wrote = !baked.Normal.Empty()
+                               ? WriteColorBufferPng(outPaths.NormalPath, baked.Normal, false)
+                               : WriteFlatNormalPng(outPaths.NormalPath, clampedSize);
+        if (wrote)
+            outWrittenFiles.push_back(outPaths.NormalPath);
+        else
+            ok = false;
+    }
+    if (needRoughness)
+    {
+        if (WriteScalarBufferPng(outPaths.RoughnessPath, baked.Roughness, clampedSize, 0.82f))
+            outWrittenFiles.push_back(outPaths.RoughnessPath);
+        else
+            ok = false;
+    }
+    return ok;
+}
+
+bool WriteCityDefaultTextures(const std::filesystem::path& defaultsDir,
+                              std::uint32_t size,
+                              std::uint32_t seed,
+                              CityDefaultTextureSets& outSets)
+{
+    outSets = CityDefaultTextureSets{};
+    bool ok = true;
+    ok &= WriteProceduralPbrMaps(defaultsDir, "default_road", CityPbrPreset::Road, size, seed + 1u,
+                                 outSets.Road, outSets.WrittenFiles);
+    ok &= WriteProceduralPbrMaps(defaultsDir, "default_building", CityPbrPreset::Building, size, seed + 2u,
+                                 outSets.Building, outSets.WrittenFiles);
+    ok &= WriteProceduralPbrMaps(defaultsDir, "default_stone", CityPbrPreset::Stone, size, seed + 3u,
+                                 outSets.Stone, outSets.WrittenFiles);
+    ok &= WriteProceduralPbrMaps(defaultsDir, "default_bark", CityPbrPreset::Bark, size, seed + 4u,
+                                 outSets.Bark, outSets.WrittenFiles);
+    return ok;
+}
+
 } // namespace GameEngine::ProcgenCities

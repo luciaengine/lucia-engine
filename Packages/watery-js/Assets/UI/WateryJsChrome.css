@@ -1,0 +1,6 @@
+/* Editor-chrome classes contributed by the watery-js package.
+   Strict single-selector rules per editor UI guidelines. */
+
+.watery-js-inspector-icon {
+    background-image: url("watery-js:UI/watery-js-icon.svg");
+}

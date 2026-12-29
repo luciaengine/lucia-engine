@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360" viewBox="0 0 640 360">
+  <title>GroundsJS Surfaces and Deformation</title>
+  <defs>
+    <linearGradient id="gja-sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1E2024"/>
+      <stop offset="1" stop-color="#2B2E33"/>
+    </linearGradient>
+    <linearGradient id="gja-snow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#DCE0E4"/>
+      <stop offset="1" stop-color="#9CA4AC"/>
+    </linearGradient>
+    <linearGradient id="gja-mud" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#765B43"/>
+      <stop offset="1" stop-color="#4A392B"/>
+    </linearGradient>
+    <linearGradient id="gja-sand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#CBB38E"/>
+      <stop offset="1" stop-color="#9D835E"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="360" fill="url(#gja-sky)"/>
+  <!-- Three material bands representing reactive snow, mud, and wind-rippled sand -->
+  <path d="M0 165 Q120 140 240 160 T480 155 T640 165 L640 360 L0 360 Z" fill="url(#gja-snow)" fill-opacity="0.92"/>
+  <path d="M0 218 Q160 198 320 222 T640 210 L640 360 L0 360 Z" fill="url(#gja-mud)" fill-opacity="0.95"/>
+  <path d="M0 278 Q180 262 360 282 T640 272 L640 360 L0 360 Z" fill="url(#gja-sand)"/>
+  <!-- Boot prints in snow -->
+  <g fill="#6E7884" fill-opacity="0.65" stroke="#EEF1F4" stroke-opacity="0.55" stroke-width="1.2">
+    <ellipse cx="145" cy="186" rx="18" ry="8" transform="rotate(-10 145 186)"/>
+    <ellipse cx="215" cy="178" rx="18" ry="8" transform="rotate(8 215 178)"/>
+    <ellipse cx="290" cy="188" rx="18" ry="8" transform="rotate(-6 290 188)"/>
+    <ellipse cx="365" cy="180" rx="18" ry="8" transform="rotate(6 365 180)"/>
+    <ellipse cx="445" cy="186" rx="18" ry="8" transform="rotate(-9 445 186)"/>
+  </g>
+  <!-- Tyre ruts in mud -->
+  <path d="M0 244 Q180 232 340 250 T640 238" fill="none" stroke="#2C2118" stroke-width="11" stroke-opacity="0.62"/>
+  <path d="M0 259 Q180 247 340 265 T640 253" fill="none" stroke="#2C2118" stroke-width="11" stroke-opacity="0.62"/>
+  <path d="M0 244 Q180 232 340 250 T640 238" fill="none" stroke="#8C735B" stroke-width="1.5" stroke-opacity="0.45" stroke-dasharray="10 8"/>
+  <!-- Wind ripples in sand -->
+  <g fill="none" stroke="#E5CFA8" stroke-opacity="0.4" stroke-width="2">
+    <path d="M20 302 Q150 294 280 304 T620 298"/>
+    <path d="M20 322 Q170 314 310 324 T620 318"/>
+    <path d="M20 342 Q140 336 270 344 T620 338"/>
+  </g>
+  <text x="36" y="64" font-family="ui-sans-serif, system-ui, sans-serif" font-size="30" font-weight="600" fill="#ECEEF0">GroundsJS</text>
+  <text x="36" y="92" font-family="ui-sans-serif, system-ui, sans-serif" font-size="14" fill="#A9B0B8">58 Procedural Surfaces · Reactive Snow, Mud, and Sand Deformation</text>
+</svg>

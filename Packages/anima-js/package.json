@@ -1,0 +1,33 @@
+{
+  "name": "anima-js",
+  "version": "0.1.0",
+  "displayName": "AnimaJS Wildlife",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "upstream": {
+    "name": "animaJS",
+    "url": "https://github.com/maxliebscher/animaJS.git",
+    "ref": "HEAD",
+    "commit": "197ab39a698a46cbd7163c89ca0271f3b1c533d0",
+    "track": "ref"
+  },
+  "description": "Procedural wildlife taxonomy, articulated body/limb/wing/tail mesh generation, and gait/flight/swim phase animation covering 318 species across birds, insects, mammals, amphibians, reptiles, fish, molluscs, and annelids for native C++20 and Three.js web exports. Includes MIT-licensed code adapted from animaJS; not affiliated with its upstream authors.",
+  "enabledByDefault": true,
+  "assets": "",
+  "modules": [
+    {
+      "name": "AnimaJs",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "AnimaJs.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

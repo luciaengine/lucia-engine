@@ -304,6 +304,24 @@ test('exports ShallowWater scene entity and ships WATER-SHADER-LAB-LICENSE.txt',
     });
 });
 
+test('bundles lucia:optimize-three and ships OPTIMIZE-THREE-LICENSE.txt', async () => {
+    await withProject(async ({ project, output, runExport }) => {
+        const gamePath = join(project, 'Assets', 'Scripts', 'game.mjs');
+        const original = await readFile(gamePath, 'utf8');
+        await writeFile(
+            gamePath,
+            `import { attachLuciaOptimizeThree } from 'lucia:optimize-three';\n` +
+            `export function startGame(context) {\n` +
+            `  globalThis.__opt = attachLuciaOptimizeThree;\n` +
+            `  return origStart(context);\n` +
+            `}\n` +
+            original.replace(/export\s+function\s+startGame/, 'function origStart'),
+        );
+        runExport();
+        assert.deepEqual((await readdir(output)).sort(), ['OPTIMIZE-THREE-LICENSE.txt', 'THREE-LICENSE.txt', 'game.js', 'index.html']);
+    });
+});
+
 test('exports TopDownRTS2D tilemap, sprites, game logic graphs, audio, and multiplayer', async () => {
     await withProject(async ({ output, runExport }) => {
         runExport();

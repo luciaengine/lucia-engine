@@ -929,6 +929,8 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/GeoloResolutionInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/Moss/MossTufts.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/Moss/MossBakeQueue.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/Moss/NativeMossField.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/SceneView/Moss/NativeMossGlb.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/RenderPipeline/RenderPipelineInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/RenderPipeline/ShadowMapPassFields.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Assets/AssetRelativePath.cpp
@@ -1621,8 +1623,9 @@ add_executable(LucAiCanvasTests
 target_include_directories(LucAiCanvasTests PRIVATE
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Modules)
-target_link_libraries(LucAiCanvasTests PRIVATE Engine EditorSDK GTest::gtest_main)
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Modules
+	${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering/TestSupport)
+target_link_libraries(LucAiCanvasTests PRIVATE Engine EditorSDK SharedHeadlessDeviceTestSupport GTest::gtest_main)
 target_compile_features(LucAiCanvasTests PRIVATE cxx_std_20)
 ge_set_output_tests(LucAiCanvasTests)
 ge_stage_runtime_dependencies(LucAiCanvasTests)

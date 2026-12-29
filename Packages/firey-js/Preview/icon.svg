@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>FireyJS</title>
+  <defs>
+    <linearGradient id="fj-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#201614"/>
+      <stop offset="1" stop-color="#2B1810"/>
+    </linearGradient>
+    <linearGradient id="fj-outer" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#D9480F"/>
+      <stop offset="0.6" stop-color="#F76707"/>
+      <stop offset="1" stop-color="#FFD43B"/>
+    </linearGradient>
+    <linearGradient id="fj-core" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#FF922B"/>
+      <stop offset="1" stop-color="#FFF3BF"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#fj-bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#FFA94D" stroke-opacity="0.22"/>
+  <path d="M32 10c4 8 13 14 13 26a13 13 0 0 1-26 0c0-6 3-11 6-14-.3 4 1.5 7 4 7-2-7 1-14 3-19Z" fill="url(#fj-outer)"/>
+  <path d="M32 25c2.5 5 6.5 8.5 6.5 14a6.5 6.5 0 0 1-13 0c0-4 2.5-7 6.5-14Z" fill="url(#fj-core)"/>
+</svg>

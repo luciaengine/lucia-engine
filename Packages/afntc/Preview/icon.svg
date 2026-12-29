@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>AF-NTC Neural Texture Compression</title>
+  <defs>
+    <linearGradient id="afntc-bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1A2440"/>
+      <stop offset="1" stop-color="#101829"/>
+    </linearGradient>
+    <linearGradient id="afntc-accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5CE1E6"/>
+      <stop offset="1" stop-color="#6C8BFF"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#afntc-bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#5CE1E6" stroke-opacity="0.24"/>
+  <ellipse cx="32" cy="32" rx="20" ry="8.5" transform="rotate(-24 32 32)" fill="url(#afntc-accent)" fill-opacity="0.18" stroke="url(#afntc-accent)" stroke-width="2.2"/>
+  <line x1="14" y1="40" x2="50" y2="24" stroke="#A5F3FC" stroke-width="1.4" stroke-dasharray="2.5 2.5" opacity="0.7"/>
+  <circle cx="19" cy="37.8" r="2.6" fill="#5CE1E6"/>
+  <circle cx="27.5" cy="34" r="3" fill="#E0F2FE"/>
+  <circle cx="36.5" cy="30" r="3" fill="#E0F2FE"/>
+  <circle cx="45" cy="26.2" r="2.6" fill="#6C8BFF"/>
+</svg>

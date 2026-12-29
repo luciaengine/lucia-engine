@@ -1,0 +1,33 @@
+{
+  "name": "weeds-js",
+  "version": "0.1.0",
+  "displayName": "Procedural Grass & Vegetation",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "upstream": {
+    "name": "WeedsJS",
+    "url": "https://github.com/maxliebscher/WeedsJS.git",
+    "ref": "HEAD",
+    "commit": "67726edff2b001a8e9339b94774af5aaf0f39a2b",
+    "track": "ref"
+  },
+  "description": "Procedural grass meadows, row crops, vineyards, wildflower habitats, surface moss and lichens, and wind-coupled vegetation fields for native C++ scenes and Three.js web exports. Includes MIT-licensed code adapted from WeedsJS; not affiliated with its upstream authors.",
+  "enabledByDefault": true,
+  "assets": "",
+  "modules": [
+    {
+      "name": "WeedsJs",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "WeedsJs.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

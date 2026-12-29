@@ -253,6 +253,10 @@ function publish(bytes, prefix = '') {
 }
 for (const batch of tufts) {
     const { template } = batch;
+    let templateScale = 1;
+    for (let j = 0; j < template.color.length; ++j)
+        if (Number.isFinite(template.color[j]) && template.color[j] > templateScale)
+            templateScale = template.color[j];
     let file;
     for (let i = 0; i < batch.count; ++i) {
         const matrix = new Matrix4().fromArray(batch.matrix, 16 * i);
@@ -274,7 +278,7 @@ for (const batch of tufts) {
                 vertices.push({
                     p: v().fromArray(template.position, j),
                     n: v().fromArray(template.normal, j),
-                    rgba: [...template.color.slice(j, j + 3)].map(x => x / 4).concat(1)
+                    rgba: [...template.color.slice(j, j + 3)].map(x => x / templateScale).concat(1)
                 });
             const triangles = [];
             for (let j = 0; j < template.index.length; j += 3)
@@ -282,10 +286,17 @@ for (const batch of tufts) {
             const identity = { center: v(), inverse: new Matrix3(), toLocalNormal: new Matrix3() };
             file = publish(encodePatch(triangles, identity, surfaceInk), 'Tuft-');
         }
+        const rawColor = [
+            batch.color[3 * i] * templateScale,
+            batch.color[3 * i + 1] * templateScale,
+            batch.color[3 * i + 2] * templateScale
+        ].map((x) => (Number.isFinite(x) ? Math.max(0, x) : 0));
+        const maxChannel = Math.max(rawColor[0], rawColor[1], rawColor[2]);
+        const color = maxChannel > 1 ? rawColor.map((x) => x / maxChannel) : rawColor;
         const instances = owner.tufts ??= [];
         const basis = new Matrix3().setFromMatrix4(matrix).premultiply(owner.inverse);
         instances.push({ model: file, position: center.sub(owner.center).applyMatrix3(owner.inverse).toArray(),
-            basis: basis.toArray(), color: [...batch.color.slice(3*i, 3*i+3)].map(x => 4*x) });
+            basis: basis.toArray(), color });
     }
 }
 if (coatTargets.length) {

@@ -129,12 +129,24 @@ struct ProcgenDungeonsPanel::SettingsSnapshotState
     {
         if (!state.Alive.lock() || !state.Panel)
             return;
+        const bool isCommit = (kind == Editor::EditChangeKind::Commit);
+        const bool isUndoRedo = (kind == Editor::EditChangeKind::UndoRedo);
+        state.Panel->PushSettingsToLiveEntity(isCommit || isUndoRedo);
         state.Panel->RefreshMetrics();
-        if (kind == Editor::EditChangeKind::UndoRedo)
+        if (isCommit)
+        {
+            state.Panel->PostSafeAction([alive = state.Alive, panel = state.Panel] {
+                if (alive.lock())
+                    panel->AutoRegenerateInPlace();
+            });
+        }
+        else if (isUndoRedo)
+        {
             state.Panel->PostSafeAction([alive = state.Alive, panel = state.Panel] {
                 if (alive.lock())
                     panel->RebuildControls();
             });
+        }
     }
 };
 
@@ -316,10 +328,69 @@ void ProcgenDungeonsPanel::SpawnComponentInScene()
     const Components::ProcgenDungeon comp = MakeDungeonComponent(
         *m_Settings, m_Overrides.TileSize, m_Overrides.WallHeight);
     world->AddComponent<Components::ProcgenDungeon>(entity, comp);
+    m_LastLiveEntity = entity;
 
     Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
     Editor::EditorSceneCommands::Get().SelectEntity(entity);
     SetStatus("Spawned live Procedural Dungeon entity into active scene.");
+}
+
+ECS::EntityHandle ProcgenDungeonsPanel::FindLiveEntity(ECS::World* world)
+{
+    if (!world)
+        return {};
+    if (m_LastLiveEntity.IsValid() && world->IsValid(m_LastLiveEntity) &&
+        world->GetComponent<Components::ProcgenDungeon>(m_LastLiveEntity))
+        return m_LastLiveEntity;
+
+    ECS::EntityHandle found{};
+    world->Query<ECS::Read<Components::ProcgenDungeon>>().Each(
+        [&](ECS::EntityHandle entity, const Components::ProcgenDungeon&) {
+            if (!found.IsValid())
+                found = entity;
+        });
+    m_LastLiveEntity = found;
+    return found;
+}
+
+void ProcgenDungeonsPanel::PushSettingsToLiveEntity(bool bumpRevision)
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    const ECS::EntityHandle entity = FindLiveEntity(world);
+    if (!world || !entity.IsValid())
+        return;
+    const auto* existing = world->GetComponent<Components::ProcgenDungeon>(entity);
+    if (!existing)
+        return;
+    Components::ProcgenDungeon next = MakeDungeonComponent(
+        *m_Settings, m_Overrides.TileSize, m_Overrides.WallHeight);
+    next.CastsShadows = existing->CastsShadows;
+    next.FloorThickness = existing->FloorThickness;
+    next.Revision = bumpRevision ? (existing->Revision + 1u) : existing->Revision;
+    SanitizeDungeonComponent(next);
+    world->AddComponentImmediate(entity, next);
+}
+
+void ProcgenDungeonsPanel::AutoRegenerateInPlace()
+{
+    if (m_IsAutoRegenerating || !m_Overrides.ReplacePrevious)
+        return;
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world || !m_LastGeneratedRoot.IsValid() || !world->IsValid(m_LastGeneratedRoot))
+        return;
+
+    m_IsAutoRegenerating = true;
+    Components::Transform rootTransform{};
+    if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastGeneratedRoot))
+        rootTransform = *existingXf;
+    DestroyDungeonRoot(world, m_LastGeneratedRoot);
+    const DungeonSceneSpawnReport report = ExecuteDungeonSpawn(*m_Settings, m_Overrides, rootTransform);
+    m_LastGeneratedRoot = report.RootEntity;
+    m_LastGeneratedSettings = *m_Settings;
+    m_LastGeneratedOverrides = m_Overrides;
+    m_HasLastGeneratedSnapshot = m_LastGeneratedRoot.IsValid();
+    SetStatus(report.Summary);
+    m_IsAutoRegenerating = false;
 }
 
 void ProcgenDungeonsPanel::GenerateInScene()
@@ -429,6 +500,8 @@ void ProcgenDungeonsPanel::ApplyImmediateEdit(const std::string& label,
     {
         *m_Settings = nextSettings;
         m_Settings->Sanitize();
+        PushSettingsToLiveEntity(true);
+        AutoRegenerateInPlace();
     }
     RefreshMetrics();
 }
@@ -611,6 +684,7 @@ void ProcgenDungeonsPanel::BuildDungeonSection(UIElement& fields)
             else
             {
                 *memberPtr = rounded;
+                PushSettingsToLiveEntity(false);
                 RefreshMetrics();
             }
         };
@@ -619,7 +693,11 @@ void ProcgenDungeonsPanel::BuildDungeonSection(UIElement& fields)
             if (m_ActiveEdit)
                 m_ActiveEdit.Preview([memberPtr, rounded] { *memberPtr = rounded; });
             else
+            {
                 *memberPtr = rounded;
+                PushSettingsToLiveEntity(true);
+                AutoRegenerateInPlace();
+            }
             m_Settings->Sanitize();
             CommitEdit();
             RefreshMetrics();
@@ -644,6 +722,7 @@ void ProcgenDungeonsPanel::BuildDungeonSection(UIElement& fields)
         else
         {
             m_Settings->LoopEdgeRatio = value;
+            PushSettingsToLiveEntity(false);
             RefreshMetrics();
         }
     };
@@ -651,7 +730,11 @@ void ProcgenDungeonsPanel::BuildDungeonSection(UIElement& fields)
         if (m_ActiveEdit)
             m_ActiveEdit.Preview([this, value] { m_Settings->LoopEdgeRatio = value; });
         else
+        {
             m_Settings->LoopEdgeRatio = value;
+            PushSettingsToLiveEntity(true);
+            AutoRegenerateInPlace();
+        }
         m_Settings->Sanitize();
         CommitEdit();
         RefreshMetrics();
@@ -694,6 +777,7 @@ void ProcgenDungeonsPanel::BuildSolverSection(UIElement& fields)
             else
             {
                 *memberPtr = rounded;
+                PushSettingsToLiveEntity(false);
                 RefreshMetrics();
             }
         };
@@ -702,7 +786,11 @@ void ProcgenDungeonsPanel::BuildSolverSection(UIElement& fields)
             if (m_ActiveEdit)
                 m_ActiveEdit.Preview([memberPtr, rounded] { *memberPtr = rounded; });
             else
+            {
                 *memberPtr = rounded;
+                PushSettingsToLiveEntity(true);
+                AutoRegenerateInPlace();
+            }
             m_Settings->Sanitize();
             CommitEdit();
             RefreshMetrics();

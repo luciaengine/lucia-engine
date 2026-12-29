@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400" viewBox="0 0 640 400">
+  <defs>
+    <linearGradient id="preview-bg" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="afntc-accent" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#5CE1E6"/>
+      <stop offset="1" stop-color="#6C8BFF"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="400" fill="url(#preview-bg)"/>
+  <g fill="none" stroke="#5CE1E6" opacity="0.16">
+    <ellipse cx="320" cy="200" rx="260" ry="70" transform="rotate(-18 320 200)" stroke-width="1.5"/>
+    <ellipse cx="320" cy="200" rx="190" ry="52" transform="rotate(-18 320 200)" stroke-width="1.2"/>
+    <rect x="208" y="88" width="224" height="224" rx="58" opacity="0.7"/>
+  </g>
+  <g transform="translate(224 104) scale(3)">
+    <rect x="1" y="1" width="62" height="62" rx="14" fill="#131e36"/>
+    <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#5CE1E6" stroke-opacity="0.24"/>
+    <ellipse cx="32" cy="32" rx="20" ry="8.5" transform="rotate(-24 32 32)" fill="url(#afntc-accent)" fill-opacity="0.18" stroke="url(#afntc-accent)" stroke-width="2.2"/>
+    <line x1="14" y1="40" x2="50" y2="24" stroke="#A5F3FC" stroke-width="1.4" stroke-dasharray="2.5 2.5" opacity="0.7"/>
+    <circle cx="19" cy="37.8" r="2.6" fill="#5CE1E6"/>
+    <circle cx="27.5" cy="34" r="3" fill="#E0F2FE"/>
+    <circle cx="36.5" cy="30" r="3" fill="#E0F2FE"/>
+    <circle cx="45" cy="26.2" r="2.6" fill="#6C8BFF"/>
+  </g>
+</svg>
