@@ -111,6 +111,15 @@ void MetalDevice::CommitTrackedRecording(MTL4::CommandQueue* queue,
     // New allocations must be resident before the GPU reads them.
     m_Metal4->CommitResidency();
     Metal4Recording& recording = *tracked->Recording;
+    if (recording.Segments.empty())
+    {
+        if (!tracked->RetirementClaimed.exchange(true, std::memory_order_acq_rel))
+        {
+            recording.Recycle(*m_Metal4);
+            RetireTrackedCommandBuffer(*tracked, nullptr);
+        }
+        return;
+    }
     auto completion = std::make_shared<RecordingCompletion>(recording.Segments.size());
     std::shared_ptr<Metal4Context> context = m_Metal4;
     for (Metal4Recording::Segment& segment : recording.Segments)

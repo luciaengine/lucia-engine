@@ -26,6 +26,8 @@
 #include "Platform/Environment.h"
 
 #include "../Source/Metal/Metal4/Metal4CommandList.h"
+#include "../Source/Metal/Metal4/Metal4Context.h"
+#include "../Source/Metal/Metal4/Metal4Recording.h"
 #include "../Source/Metal/MetalArgumentBufferLayout.h"
 #include "../Source/Metal/MetalDirectBindings.h"
 #include "../Source/Metal/MetalCommand/MetalCommandList.h"
@@ -180,6 +182,28 @@ struct MetalDeviceTestAccess
         for (uint32_t i = 0; i < count; ++i)
             dispatch_semaphore_signal(device.m_FrameSemaphore);
         return count;
+    }
+
+    static bool TryAcquireFramePermit(MetalDevice& device)
+    {
+        return dispatch_semaphore_wait(device.m_FrameSemaphore, DISPATCH_TIME_NOW) == 0;
+    }
+
+    static std::shared_ptr<MetalSubmitQueue::Submit::TrackedBuffer> CommitEmptyMetal4Recording(MetalDevice& device)
+    {
+        auto recording = std::make_unique<Metal4Recording>();
+        auto tracked =
+            device.TrackFrameRecording(std::move(recording), IDevice::QueueType::Graphics, device.m_FrameSemaphore);
+        device.CommitTrackedRecording(device.GetMetal4Context()->GetQueue(IDevice::QueueType::Graphics), tracked);
+        return tracked;
+    }
+
+    static void RetireTrackedIfUnclaimed(MetalDevice& device, MetalSubmitQueue::Submit::TrackedBuffer& tracked)
+    {
+        if (!tracked.RetirementClaimed.exchange(true, std::memory_order_acq_rel))
+        {
+            device.RetireTrackedCommandBuffer(tracked, nullptr);
+        }
     }
 };
 } // namespace GameEngine::Rendering
@@ -1101,6 +1125,56 @@ TEST(MetalResources, FailedSubmissionCancelsDependentCopiesAndReturnsFramePermit
     device.reset();
     // The native completion can run after the device has been destroyed.
     deferredBuffer.reset();
+}
+
+TEST(MetalResources, FailedSubmissionImmediatelyCancelsHeldSubmitsAndReturnsFramePermits)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+        GTEST_SKIP() << "Metal backend unavailable";
+    auto& metal = static_cast<MetalDevice&>(*device);
+    const SemaphoreHandle gate = device->CreateTimelineSemaphore(0);
+    ASSERT_TRUE(gate.IsValid());
+    ASSERT_TRUE(device->BeginFrame());
+    auto cmd = device->CreateCommandList(IDevice::QueueType::Graphics);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    cmd->End();
+    ASSERT_TRUE(device->QueueSubmit(IDevice::QueueType::Graphics, {cmd.get()}, {{gate, 1}}, {}));
+    device->FinalizeFrame();
+    ASSERT_FALSE(MetalDeviceTestAccess::AllBuffersRetired(metal));
+    ASSERT_EQ(MetalDeviceTestAccess::FramePermits(metal), MetalDeviceTestAccess::FramesQueuedOnGpu() - 1);
+
+    // Without calling WaitForIdle(), failing the device must cancel held submits and return the permit immediately.
+    MetalDeviceTestAccess::FailSubmission(metal);
+    EXPECT_TRUE(MetalDeviceTestAccess::AllBuffersRetired(metal));
+    EXPECT_EQ(MetalDeviceTestAccess::FramePermits(metal), MetalDeviceTestAccess::FramesQueuedOnGpu());
+
+    device->WaitForIdle();
+    device->DestroySemaphore(gate);
+    device->Shutdown();
+}
+
+TEST(MetalResources, EmptyMetal4RecordingRetiresAndReturnsFramePermit)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+        GTEST_SKIP() << "Metal backend unavailable";
+    auto& metal = static_cast<MetalDevice&>(*device);
+    if (!metal.UsesMetal4())
+    {
+        device->Shutdown();
+        GTEST_SKIP() << "Metal 4 command path unavailable";
+    }
+    ASSERT_TRUE(MetalDeviceTestAccess::TryAcquireFramePermit(metal));
+    ASSERT_EQ(MetalDeviceTestAccess::FramePermits(metal), MetalDeviceTestAccess::FramesQueuedOnGpu() - 1);
+
+    auto tracked = MetalDeviceTestAccess::CommitEmptyMetal4Recording(metal);
+    EXPECT_TRUE(MetalDeviceTestAccess::AllBuffersRetired(metal));
+    EXPECT_EQ(MetalDeviceTestAccess::FramePermits(metal), MetalDeviceTestAccess::FramesQueuedOnGpu());
+
+    MetalDeviceTestAccess::RetireTrackedIfUnclaimed(metal, *tracked);
+    device->Shutdown();
 }
 
 namespace

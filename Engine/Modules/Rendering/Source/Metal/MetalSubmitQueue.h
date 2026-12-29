@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 namespace GameEngine
@@ -78,6 +79,10 @@ class MetalSubmitQueue
     void Enqueue(Submit&& submit);
     // Blocks until every queued submit has been committed.
     void Flush();
+    // Cancels every currently held submit without waiting for unmet events (used on device failure).
+    void CancelAllHeld();
+    // Concise diagnostic summary of held/committing state and the front unmet wait, if any.
+    std::string DescribePendingState() const;
     // The timeline value of the newest enqueued submit. It is kept across Stop and Start.
     uint64_t LastTimelineValue() const { return m_LastTimelineValue.load(std::memory_order_acquire); }
 
