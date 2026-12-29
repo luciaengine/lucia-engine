@@ -5,7 +5,7 @@
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/artwork.svg",
   "description": "Clean-room UV mesh texture baking (AO, curvature, emission/albedo), multiview projective texture baking with hole inpainting, layered 2D art auto-rigging, and CAD-to-primitive analytic fitting.",
-  "enabledByDefault": true,
+  "enabledByDefault": false,
   "assets": "Assets/",
   "modules": [
     {
