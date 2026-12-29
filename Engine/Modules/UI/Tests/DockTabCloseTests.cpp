@@ -1,17 +1,21 @@
 #include <gtest/gtest.h>
 
 #include "Input/KeyCodes.h"
+#include "UI/Controls/DockLeaf.h"
 #include "UI/Controls/DockTab.h"
 #include "UI/Controls/DockTabBar.h"
 #include "UI/Controls/DockspaceElement.h"
+#include "UI/Controls/Mount.h"
 #include "UI/Internal/LayoutAccess.h"
 #include "UI/Layout/Docking.h"
 #include "UI/Registration/ElementRegistration.h"
 #include "UI/StyleProperties.h"
 #include "UI/UIEvents.h"
 
+#include <functional>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 using namespace GameEngine;
@@ -304,4 +308,340 @@ TEST_F(DockTabCloseTests, CancelledMiddlePressStopsPanningAnOverflowingStrip)
     bar->DispatchEvent(move);
 
     EXPECT_FALSE(m_TabA->Style().Get(Style::PositionLeft).has_value());
+}
+
+namespace
+{
+
+class DispatchDepthGuard
+{
+  public:
+    DispatchDepthGuard() { UIElement::SetInEventDispatch(true); }
+    ~DispatchDepthGuard() { UIElement::SetInEventDispatch(false); }
+};
+
+struct EditorLikeDockFixture
+{
+    DockingManager model;
+    DockspaceElement dock;
+    std::vector<std::unique_ptr<UIElement>> panels;
+
+    UIElement* AddPanel(const std::string& id)
+    {
+        auto panel = std::make_unique<UIElement>(id);
+        UIElement* raw = panel.get();
+        model.RegisterPanel(id, raw);
+        panels.push_back(std::move(panel));
+        return raw;
+    }
+
+    // Mirrors Apps/Editor/Assets/UI/layout.uxml so sibling subtree promotion
+    // reuses leaf paths ("01" and "1") when bottom or right leaves collapse.
+    void BuildDefaultLayout()
+    {
+        UIRegistration::RegisterBuiltInControls();
+        for (const char* id : {"Hierarchy", "SceneView", "GameView", "Settings", "Assets", "Log", "ScriptErrors",
+                               "ShaderErrors", "Monitors", "AssetView", "Inspector", "Build"})
+        {
+            AddPanel(id);
+        }
+
+        auto root = DockNode::MakeSplit(DockPosition::Left, 0.80f);
+        root->First()->SetSplit(DockPosition::Top, 0.75f, DockNode::MakeLeaf(), DockNode::MakeLeaf());
+        root->First()->First()->SetSplit(DockPosition::Left, 0.25f, DockNode::MakeLeaf(), DockNode::MakeLeaf());
+        root->First()->First()->First()->AddTab("Hierarchy");
+        auto* sceneLeaf = root->First()->First()->Second();
+        sceneLeaf->AddTab("SceneView");
+        sceneLeaf->AddTab("GameView");
+        sceneLeaf->AddTab("Settings");
+
+        root->First()->Second()->SetSplit(DockPosition::Left, 0.705f, DockNode::MakeLeaf(), DockNode::MakeLeaf());
+        auto* assetsLeaf = root->First()->Second()->First();
+        assetsLeaf->AddTab("Assets");
+        assetsLeaf->AddTab("Log");
+        assetsLeaf->AddTab("ScriptErrors");
+        assetsLeaf->AddTab("ShaderErrors");
+        assetsLeaf->AddTab("Monitors");
+        root->First()->Second()->Second()->AddTab("AssetView");
+
+        root->Second()->AddTab("Inspector");
+        root->Second()->AddTab("Build");
+
+        model.SetRoot(std::move(root));
+        dock.BindModel(&model);
+        dock.RebuildFromModel();
+    }
+};
+
+void AssertAllLeavesConsistent(DockspaceElement& dock, const DockingManager& model)
+{
+    std::unordered_set<UIElement*> seenTargets;
+    std::function<void(UIElement*)> walk = [&walk, &model, &seenTargets](UIElement* el)
+    {
+        if (!el)
+            return;
+        if (auto* leaf = dynamic_cast<DockLeaf*>(el))
+        {
+            const std::string leafId = leaf->GetId();
+            ASSERT_EQ(leafId.rfind("leaf:", 0), 0u) << leafId;
+            const std::string path = leafId.substr(5);
+            const DockNode* modelLeaf = model.FindNodeByPath(path);
+            ASSERT_NE(modelLeaf, nullptr) << "UI leaf missing from model: " << leafId;
+            ASSERT_TRUE(modelLeaf->IsLeaf()) << "UI leaf path is a split in model: " << leafId;
+
+            std::vector<std::string> expectedRegistered;
+            for (const std::string& id : modelLeaf->GetTabs())
+            {
+                if (model.GetPanel(id))
+                    expectedRegistered.push_back(id);
+            }
+            ASSERT_FALSE(expectedRegistered.empty()) << "empty leaf should have collapsed: " << leafId;
+            const std::string& modelActive = modelLeaf->GetActivePanelId();
+            const std::string expectedActive =
+                std::find(expectedRegistered.begin(), expectedRegistered.end(), modelActive) != expectedRegistered.end()
+                    ? modelActive
+                    : expectedRegistered.front();
+
+            UIElement* tabBar = nullptr;
+            UIElement* content = nullptr;
+            for (const auto& child : leaf->GetChildren())
+            {
+                if (child->HasClass("tabbar"))
+                    tabBar = child.get();
+                if (child->HasClass("dock-content"))
+                    content = child.get();
+            }
+            ASSERT_NE(tabBar, nullptr) << "missing tabbar on " << leafId;
+            ASSERT_NE(content, nullptr) << "missing dock-content on " << leafId;
+
+            std::vector<std::string> uiTabs;
+            std::string activeTabId;
+            for (const auto& tabChild : tabBar->GetChildren())
+            {
+                if (!tabChild->HasClass("tab"))
+                    continue;
+                const std::string id = tabChild->GetId();
+                ASSERT_EQ(id.rfind("tab:", 0), 0u);
+                uiTabs.push_back(id.substr(4));
+                if (tabChild->HasClass("active"))
+                    activeTabId = id.substr(4);
+            }
+            EXPECT_EQ(uiTabs, expectedRegistered) << "tab list mismatch on " << leafId;
+            EXPECT_EQ(activeTabId, expectedActive) << "active tab mismatch on " << leafId;
+
+            std::vector<std::string> panelClasses;
+            for (const std::string& cls : content->GetClasses())
+            {
+                if (cls.rfind("dock-content-", 0) == 0)
+                    panelClasses.push_back(cls);
+            }
+            EXPECT_EQ(panelClasses, std::vector<std::string>{"dock-content-" + expectedActive})
+                << "dock-content-<panelId> class mismatch on " << leafId;
+
+            Mount* mount = nullptr;
+            for (const auto& contentChild : content->GetChildren())
+            {
+                if (auto* candidateMount = dynamic_cast<Mount*>(contentChild.get()))
+                {
+                    mount = candidateMount;
+                    break;
+                }
+            }
+            ASSERT_NE(mount, nullptr) << "missing mount on " << leafId;
+            EXPECT_EQ(mount->GetId(), "mount:" + expectedActive) << "mount id mismatch on " << leafId;
+            UIElement* expectedTarget = model.GetPanel(expectedActive);
+            EXPECT_EQ(mount->GetTarget(), expectedTarget) << "mount target mismatch on " << leafId;
+            if (expectedTarget)
+                EXPECT_TRUE(seenTargets.insert(expectedTarget).second)
+                    << "panel mounted in multiple leaves: " << expectedActive;
+            return;
+        }
+        for (const auto& child : el->GetChildren())
+            walk(child.get());
+    };
+    walk(&dock);
+}
+
+void ClosePanelExpectingRebuildOnFallback(EditorLikeDockFixture& f, const std::string& panelId)
+{
+    if (!f.dock.RequestTabRemoval(panelId))
+        f.dock.RebuildFromModel();
+}
+
+} // namespace
+
+TEST(DockTabCloseRegressionTests, ClosingLastTabWhenSiblingSubtreeReusesLeafPathFallsBackAndPreservesSiblingMount)
+{
+    // Sequence A: collapse "010" (Assets..Monitors), then close AssetView at "01"
+    // so "001" [SceneView, GameView, Settings] shifts onto path "01".
+    {
+        EditorLikeDockFixture f;
+        f.BuildDefaultLayout();
+        for (const char* id : {"Log", "ScriptErrors", "ShaderErrors", "Monitors", "Assets"})
+            ClosePanelExpectingRebuildOnFallback(f, id);
+
+        const auto before = f.dock.GetInstrumentation();
+        const bool patched = f.dock.RequestTabRemoval("AssetView");
+        EXPECT_FALSE(patched);
+        EXPECT_EQ(f.dock.GetInstrumentation().patchFallbacks, before.patchFallbacks + 1u);
+        EXPECT_EQ(f.dock.GetInstrumentation().lastFallbackReason, DockPatchFallbackReason::SourceLeafCollapsed);
+        f.dock.RebuildFromModel();
+        AssertAllLeavesConsistent(f.dock, f.model);
+    }
+
+    // Sequence B: collapse "011" (AssetView), close Log..Monitors, then close Assets at "01"
+    // so "001" [SceneView, GameView, Settings] shifts onto path "01".
+    {
+        EditorLikeDockFixture f;
+        f.BuildDefaultLayout();
+        for (const char* id : {"AssetView", "Log", "ScriptErrors", "ShaderErrors", "Monitors"})
+            ClosePanelExpectingRebuildOnFallback(f, id);
+
+        const auto before = f.dock.GetInstrumentation();
+        const bool patched = f.dock.RequestTabRemoval("Assets");
+        EXPECT_FALSE(patched);
+        EXPECT_EQ(f.dock.GetInstrumentation().patchFallbacks, before.patchFallbacks + 1u);
+        EXPECT_EQ(f.dock.GetInstrumentation().lastFallbackReason, DockPatchFallbackReason::SourceLeafCollapsed);
+        f.dock.RebuildFromModel();
+        AssertAllLeavesConsistent(f.dock, f.model);
+    }
+
+    // Sequence C: collapse "011" (AssetView) and close Build, then close Inspector at "1"
+    // so "01" [Assets..Monitors] shifts onto path "1".
+    {
+        EditorLikeDockFixture f;
+        f.BuildDefaultLayout();
+        ClosePanelExpectingRebuildOnFallback(f, "AssetView");
+        ClosePanelExpectingRebuildOnFallback(f, "Build");
+
+        const auto before = f.dock.GetInstrumentation();
+        const bool patched = f.dock.RequestTabRemoval("Inspector");
+        EXPECT_FALSE(patched);
+        EXPECT_EQ(f.dock.GetInstrumentation().patchFallbacks, before.patchFallbacks + 1u);
+        EXPECT_EQ(f.dock.GetInstrumentation().lastFallbackReason, DockPatchFallbackReason::SourceLeafCollapsed);
+        f.dock.RebuildFromModel();
+        AssertAllLeavesConsistent(f.dock, f.model);
+    }
+}
+
+TEST(DockTabCloseRegressionTests, ClosingAllSiblingTabsNextToAssetsKeepsAssetsMountedWithContent)
+{
+    // (a) Assets stays active while all sibling tabs close.
+    {
+        EditorLikeDockFixture f;
+        f.BuildDefaultLayout();
+        for (const char* id : {"Log", "ScriptErrors", "ShaderErrors", "Monitors"})
+        {
+            EXPECT_TRUE(f.dock.RequestTabRemoval(id));
+            AssertAllLeavesConsistent(f.dock, f.model);
+        }
+    }
+
+    // (b) Activate Log, then close Log..Monitors returning to Assets; dock-content class must return to Assets.
+    {
+        EditorLikeDockFixture f;
+        f.BuildDefaultLayout();
+        ASSERT_TRUE(f.dock.RequestActivationPatch("Log"));
+        AssertAllLeavesConsistent(f.dock, f.model);
+        for (const char* id : {"Log", "ScriptErrors", "ShaderErrors", "Monitors"})
+        {
+            EXPECT_TRUE(f.dock.RequestTabRemoval(id));
+            AssertAllLeavesConsistent(f.dock, f.model);
+        }
+    }
+
+    // (c) Close AssetView first (collapsing "011" so bottom becomes "01"), then close Log..Monitors.
+    {
+        EditorLikeDockFixture f;
+        f.BuildDefaultLayout();
+        ClosePanelExpectingRebuildOnFallback(f, "AssetView");
+        AssertAllLeavesConsistent(f.dock, f.model);
+        for (const char* id : {"Log", "ScriptErrors", "ShaderErrors", "Monitors"})
+        {
+            EXPECT_TRUE(f.dock.RequestTabRemoval(id));
+            AssertAllLeavesConsistent(f.dock, f.model);
+        }
+    }
+}
+
+TEST(DockTabCloseRegressionTests, ClosingOnlyVisibleTabWithUnregisteredSiblingFallsBackToRebuild)
+{
+    UIRegistration::RegisterBuiltInControls();
+    DockingManager model;
+    UIElement assets("Assets");
+    model.RegisterPanel("Assets", &assets);
+    auto leaf = DockNode::MakeLeaf();
+    leaf->AddTab("Assets");
+    leaf->AddTab("UnregisteredPanel");
+    model.SetRoot(std::move(leaf));
+
+    DockspaceElement dock;
+    dock.BindModel(&model);
+    dock.RebuildFromModel();
+
+    const bool patched = dock.RequestTabRemoval("Assets");
+    EXPECT_FALSE(patched);
+    EXPECT_EQ(dock.GetInstrumentation().lastFallbackReason, DockPatchFallbackReason::SourceLeafCollapsed);
+    dock.RebuildFromModel();
+    EXPECT_EQ(dock.FindById("tab:Assets"_sid), nullptr);
+    EXPECT_EQ(model.GetRoot()->GetTabs(), std::vector<std::string>{"UnregisteredPanel"});
+}
+
+TEST(DockTabCloseRegressionTests, ClosingTabWhileRebuildPendingMutatesModelWithoutPatchingStaleUI)
+{
+    UIRegistration::RegisterBuiltInControls();
+    DockingManager model;
+    UIElement a("A"), b("B"), c("C");
+    model.RegisterPanel("A", &a);
+    model.RegisterPanel("B", &b);
+    model.RegisterPanel("C", &c);
+    auto leaf = DockNode::MakeLeaf();
+    leaf->AddTab("A");
+    leaf->AddTab("B");
+    leaf->AddTab("C");
+    model.SetRoot(std::move(leaf));
+
+    DockspaceElement dock;
+    dock.BindModel(&model);
+    dock.RebuildFromModel();
+    dock.RequestRebuildFromModel();
+
+    const bool patched = dock.RequestTabRemoval("C");
+    EXPECT_FALSE(patched);
+    EXPECT_EQ(dock.GetInstrumentation().lastFallbackReason, DockPatchFallbackReason::TargetPathInvalidated);
+    EXPECT_EQ(model.GetRoot()->GetTabs(), (std::vector<std::string>{"A", "B"}));
+    EXPECT_NE(dock.FindById("tab:C"_sid), nullptr);
+
+    dock.RebuildFromModel();
+    AssertAllLeavesConsistent(dock, model);
+}
+
+TEST(DockTabCloseRegressionTests, ClosingSecondTabWhileFirstRemovalDeferredInEventDispatchFallsBackCleanly)
+{
+    UIRegistration::RegisterBuiltInControls();
+    DockingManager model;
+    UIElement a("A"), b("B"), c("C");
+    model.RegisterPanel("A", &a);
+    model.RegisterPanel("B", &b);
+    model.RegisterPanel("C", &c);
+    auto leaf = DockNode::MakeLeaf();
+    leaf->AddTab("A");
+    leaf->AddTab("B");
+    leaf->AddTab("C");
+    model.SetRoot(std::move(leaf));
+
+    DockspaceElement dock;
+    dock.BindModel(&model);
+    dock.RebuildFromModel();
+
+    {
+        DispatchDepthGuard guard;
+        EXPECT_TRUE(dock.RequestTabRemoval("C"));
+        const bool secondPatched = dock.RequestTabRemoval("B");
+        EXPECT_FALSE(secondPatched);
+        EXPECT_EQ(dock.GetInstrumentation().lastFallbackReason, DockPatchFallbackReason::TabVectorMismatch);
+    }
+
+    dock.RebuildFromModel();
+    AssertAllLeavesConsistent(dock, model);
 }

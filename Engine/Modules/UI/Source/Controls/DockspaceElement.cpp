@@ -37,6 +37,43 @@ bool IsFloatingDockspace(const DockspaceElement* dockspace)
     }
     return false;
 }
+
+void UpdateDockContentPanelClass(UIElement* content, const std::string& activePanelId)
+{
+    if (!content)
+        return;
+
+    // Keep "dock-content" and replace only panel-specific "dock-content-<id>" classes.
+    const std::vector<std::string> classes = content->GetClasses();
+    for (const std::string& cls : classes)
+    {
+        if (cls.starts_with("dock-content-"))
+            content->RemoveClass(cls);
+    }
+    if (!activePanelId.empty())
+        content->AddClass("dock-content-" + activePanelId);
+}
+
+std::vector<std::string> CollectRegisteredLeafTabs(const DockingManager& model, const DockNode& leaf)
+{
+    std::vector<std::string> registered;
+    for (const std::string& id : leaf.GetTabs())
+    {
+        if (model.GetPanel(id))
+            registered.push_back(id);
+    }
+    return registered;
+}
+
+std::string ResolveShownTabId(const DockNode& leaf, const std::vector<std::string>& registeredTabs)
+{
+    if (registeredTabs.empty())
+        return {};
+    const std::string& activePanelId = leaf.GetActivePanelId();
+    if (std::ranges::find(registeredTabs, activePanelId) != registeredTabs.end())
+        return activePanelId;
+    return registeredTabs.front();
+}
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -60,36 +97,45 @@ DockspaceElement::LeafView DockspaceElement::ResolveLeafByPanelId(const std::str
             return;
         if (auto* leaf = dynamic_cast<DockLeaf*>(el))
         {
+            UIElement* leafTabBar = nullptr;
+            UIElement* leafContent = nullptr;
+            bool matched = false;
+            const std::string targetTabId = std::string("tab:") + panelId;
             for (auto& child : leaf->GetChildren())
             {
                 if (child->HasClass("tabbar"))
                 {
                     for (auto& tabChild : child->GetChildren())
                     {
-                        if (tabChild->GetId() == std::string("tab:") + panelId)
+                        if (tabChild->GetId() == targetTabId)
                         {
-                            view.leaf = leaf;
-                            view.tabBar = child.get();
-
-                            const std::string leafId = leaf->GetId();
-                            const std::string prefix = "leaf:";
-                            if (leafId.rfind(prefix, 0) == 0)
-                                view.leafPath = leafId.substr(prefix.size());
+                            leafTabBar = child.get();
+                            matched = true;
                             break;
                         }
                     }
                 }
                 if (child->HasClass("dock-content"))
-                    view.content = child.get();
+                    leafContent = child.get();
             }
-            if (view.leaf && view.content)
+            if (matched)
             {
-                for (auto& contentChild : view.content->GetChildren())
+                view.leaf = leaf;
+                view.tabBar = leafTabBar;
+                view.content = leafContent;
+                const std::string leafId = leaf->GetId();
+                const std::string prefix = "leaf:";
+                if (leafId.starts_with(prefix))
+                    view.leafPath = leafId.substr(prefix.size());
+                if (view.content)
                 {
-                    if (auto* m = dynamic_cast<Mount*>(contentChild.get()))
+                    for (auto& contentChild : view.content->GetChildren())
                     {
-                        view.mount = m;
-                        break;
+                        if (auto* mount = dynamic_cast<Mount*>(contentChild.get()))
+                        {
+                            view.mount = mount;
+                            break;
+                        }
                     }
                 }
             }
@@ -163,6 +209,7 @@ void DockspaceElement::ApplyActiveTabVisuals(const LeafView& view, const std::st
 
     view.content->RemoveClass("overflow-visible");
     view.leaf->RemoveClass("overflow-visible");
+    UpdateDockContentPanelClass(view.content, activePanelId);
     UIElement* panel = m_Model->GetPanel(activePanelId);
     if (panel)
     {
@@ -176,12 +223,23 @@ void DockspaceElement::ApplyActiveTabVisuals(const LeafView& view, const std::st
         }
     }
 
-    if (view.mount && panel)
+    if (panel)
     {
         if (UIManager* owner = GetOwnerManager())
             panel->SetOwnerManager(owner);
-        view.mount->SwapTargetForActivation(panel);
-        view.mount->SetId(std::string("mount:") + activePanelId);
+        if (view.mount)
+        {
+            view.mount->SwapTargetForActivation(panel);
+            view.mount->SetId(std::string("mount:") + activePanelId);
+        }
+        else
+        {
+            auto mount = std::make_unique<Mount>();
+            mount->SetId(std::string("mount:") + activePanelId);
+            mount->AddClass("mount");
+            mount->SetTarget(panel);
+            view.content->AddChild(std::move(mount));
+        }
     }
 }
 
@@ -197,6 +255,9 @@ bool DockspaceElement::RequestActivationPatch(const std::string& panelId)
     if (!m_Model->ActivateTab(panelId))
         return false;
 
+    if (m_NeedsRebuild)
+        return false;
+
     if (PatchActiveTabInLeaf(panelId))
     {
         ++m_Instrumentation.activationPatches;
@@ -210,122 +271,14 @@ bool DockspaceElement::RequestActivationPatch(const std::string& panelId)
 
 bool DockspaceElement::PatchActiveTabInLeaf(const std::string& panelId)
 {
-    if (!m_Model)
+    if (!m_Model || !m_Model->GetPanel(panelId))
         return false;
 
-    UIElement* panel = m_Model->GetPanel(panelId);
-    if (!panel)
+    LeafView view = ResolveLeafByPanelId(panelId);
+    if (!view.leaf || !view.tabBar || !view.content)
         return false;
 
-    // Find the Mount element whose content area contains this panel's leaf.
-    // Mount IDs have the format "mount:<panelId>". The old mount has the
-    // previously active panel's ID; we need to find it by searching leaf content areas.
-    // Strategy: find all mount elements, locate the one in the same leaf as panelId.
-
-    // Find the leaf containing this panel by checking all leaf elements
-    UIElement* targetLeaf = nullptr;
-    UIElement* targetTabBar = nullptr;
-    UIElement* targetContent = nullptr;
-    Mount* targetMount = nullptr;
-
-    std::function<void(UIElement*)> findLeaf = [&](UIElement* el)
-    {
-        if (targetLeaf)
-            return;
-        if (!el)
-            return;
-        auto* leaf = dynamic_cast<DockLeaf*>(el);
-        if (leaf)
-        {
-            // Check if this leaf's tab bar contains a tab for panelId
-            for (auto& child : leaf->GetChildren())
-            {
-                if (child->HasClass("tabbar"))
-                {
-                    for (auto& tabChild : child->GetChildren())
-                    {
-                        const std::string& tabId = tabChild->GetId();
-                        if (tabId == std::string("tab:") + panelId)
-                        {
-                            targetLeaf = leaf;
-                            targetTabBar = child.get();
-                            break;
-                        }
-                    }
-                }
-                if (child->HasClass("dock-content"))
-                    targetContent = child.get();
-            }
-            if (targetLeaf)
-            {
-                // Find the existing mount in the content area
-                if (targetContent)
-                {
-                    for (auto& contentChild : targetContent->GetChildren())
-                    {
-                        if (auto* m = dynamic_cast<Mount*>(contentChild.get()))
-                        {
-                            targetMount = m;
-                            break;
-                        }
-                    }
-                }
-            }
-            return;
-        }
-        for (auto& child : el->GetChildren())
-            findLeaf(child.get());
-    };
-    findLeaf(this);
-
-    if (!targetLeaf || !targetTabBar || !targetContent)
-        return false;
-
-    // Update tab "active" classes
-    for (auto& tabChild : targetTabBar->GetChildren())
-    {
-        const std::string& tabId = tabChild->GetId();
-        bool isActive = (tabId == std::string("tab:") + panelId);
-        if (isActive && !tabChild->HasClass("active"))
-            tabChild->AddClass("active");
-        else if (!isActive && tabChild->HasClass("active"))
-            tabChild->RemoveClass("active");
-    }
-    if (auto* tabBar = dynamic_cast<DockTabBar*>(targetTabBar))
-        tabBar->EnsureTabVisible(panelId);
-
-    // Update overflow-visible classes
-    targetContent->RemoveClass("overflow-visible");
-    targetLeaf->RemoveClass("overflow-visible");
-    if (auto* dp = dynamic_cast<DockPanel*>(panel))
-    {
-        if (dp->WantsDockContentOverflowVisible())
-        {
-            targetContent->AddClass("overflow-visible");
-            targetLeaf->AddClass("overflow-visible");
-        }
-    }
-
-    // Swap mount target
-    if (targetMount)
-    {
-        if (UIManager* owner = GetOwnerManager())
-            panel->SetOwnerManager(owner);
-        targetMount->SwapTargetForActivation(panel);
-        targetMount->SetId(std::string("mount:") + panelId);
-    }
-    else
-    {
-        // No existing mount — create one (shouldn't normally happen for activation)
-        auto mount = std::make_unique<Mount>();
-        mount->SetId(std::string("mount:") + panelId);
-        mount->AddClass("mount");
-        if (UIManager* owner = GetOwnerManager())
-            panel->SetOwnerManager(owner);
-        mount->SetTarget(panel);
-        targetContent->AddChild(std::move(mount));
-    }
-
+    ApplyActiveTabVisuals(view, panelId);
     return true;
 }
 
@@ -342,6 +295,11 @@ bool DockspaceElement::RequestTabReorder(const std::string& leafPath)
 {
     if (!m_Model)
         return false;
+    if (m_NeedsRebuild)
+    {
+        Fallback(DockPatchFallbackReason::TargetPathInvalidated);
+        return false;
+    }
 
     LeafView view = ResolveLeafByPath(leafPath);
     if (!view.leaf || !view.tabBar)
@@ -447,6 +405,14 @@ bool DockspaceElement::RequestTabRemoval(const std::string& panelId)
     if (!m_Model)
         return false;
 
+    if (m_NeedsRebuild)
+    {
+        if (!m_Model->RemoveTab(panelId))
+            return false;
+        Fallback(DockPatchFallbackReason::TargetPathInvalidated);
+        return false;
+    }
+
     // Pre-mutation snapshot.
     LeafView view = ResolveLeafByPanelId(panelId);
     if (!view.leaf || !view.tabBar || !view.content)
@@ -455,27 +421,55 @@ bool DockspaceElement::RequestTabRemoval(const std::string& panelId)
         return false;
     }
 
+    const std::string targetTabId = std::string("tab:") + panelId;
     size_t tabCountBefore = 0;
-    for (auto& ch : view.tabBar->GetChildren())
-        if (ch->HasClass("tab")) ++tabCountBefore;
-
     bool wasActive = false;
+    bool uiTabsValid = true;
+    UIElement* tabToRemove = nullptr;
+    std::vector<std::string> expectedRemainingUiTabs;
     for (auto& ch : view.tabBar->GetChildren())
     {
-        if (ch->GetId() == std::string("tab:") + panelId && ch->HasClass("active"))
+        if (!ch || !ch->HasClass("tab"))
+            continue;
+        ++tabCountBefore;
+        const std::string& id = ch->GetId();
+        if (id == targetTabId)
         {
-            wasActive = true;
-            break;
+            tabToRemove = ch.get();
+            if (ch->HasClass("active"))
+                wasActive = true;
+            continue;
         }
+        if (id.starts_with("tab:"))
+            expectedRemainingUiTabs.push_back(id.substr(4));
+        else
+            uiTabsValid = false;
     }
 
     // Floating dockspaces with 2->1 tab transition need tabbar visibility change.
     const bool isFloating = IsFloatingDockspace(this);
     if (isFloating && tabCountBefore <= 2)
     {
+        SyncSplitRatiosFromUI();
         if (!m_Model->RemoveTab(panelId))
             return false;
         Fallback(DockPatchFallbackReason::FloatingTabbarTransition);
+        return false;
+    }
+
+    // Closing the last tab collapses the leaf; sibling subtree promotion can reuse
+    // view.leafPath, so check collapse before mutating the model.
+    const DockNode* preLeaf = m_Model->FindNodeByPath(view.leafPath);
+    const bool preLeafMatches = preLeaf && preLeaf->IsLeaf() &&
+        std::ranges::find(preLeaf->GetTabs(), panelId) != preLeaf->GetTabs().end();
+    const bool sourceLeafWillCollapse =
+        !preLeafMatches || preLeaf->GetTabs().size() <= 1 || tabCountBefore <= 1;
+    if (sourceLeafWillCollapse)
+    {
+        SyncSplitRatiosFromUI();
+        if (!m_Model->RemoveTab(panelId))
+            return false;
+        Fallback(DockPatchFallbackReason::SourceLeafCollapsed);
         return false;
     }
 
@@ -483,38 +477,32 @@ bool DockspaceElement::RequestTabRemoval(const std::string& panelId)
     if (!m_Model->RemoveTab(panelId))
         return false;
 
-    // Post-mutation: check if the leaf still exists.
+    // Post-mutation: verify the leaf and remaining visible tab list still match.
     const DockNode* postLeaf = m_Model->FindNodeByPath(view.leafPath);
     if (!postLeaf || !postLeaf->IsLeaf() || postLeaf->GetTabs().empty())
     {
         Fallback(DockPatchFallbackReason::SourceLeafCollapsed);
         return false;
     }
-    if (wasActive && !m_Model->GetPanel(postLeaf->GetActivePanelId()))
+    const std::vector<std::string> postRegisteredTabs = CollectRegisteredLeafTabs(*m_Model, *postLeaf);
+    if (postRegisteredTabs.empty() || !uiTabsValid || postRegisteredTabs != expectedRemainingUiTabs)
+    {
+        Fallback(DockPatchFallbackReason::TabVectorMismatch);
+        return false;
+    }
+    const std::string shownId = ResolveShownTabId(*postLeaf, postRegisteredTabs);
+    UIElement* expectedActivePanel = m_Model->GetPanel(shownId);
+    if (!expectedActivePanel || !view.mount)
     {
         Fallback(DockPatchFallbackReason::TabVectorMismatch);
         return false;
     }
 
-    // Remove the DockTab element from the tab bar.
-    UIElement* tabToRemove = nullptr;
-    for (auto& ch : view.tabBar->GetChildren())
-    {
-        if (ch->GetId() == std::string("tab:") + panelId)
-        {
-            tabToRemove = ch.get();
-            break;
-        }
-    }
     if (tabToRemove)
         view.tabBar->RemoveChild(tabToRemove);
 
-    // If the closed tab was active, activate the model's new active tab.
-    if (wasActive)
-    {
-        const std::string& newActive = postLeaf->GetActivePanelId();
-        ApplyActiveTabVisuals(view, newActive);
-    }
+    if (wasActive || view.mount->GetTarget() != expectedActivePanel)
+        ApplyActiveTabVisuals(view, shownId);
 
     ++m_Instrumentation.tabRemovalPatches;
     return true;
@@ -524,6 +512,14 @@ bool DockspaceElement::RequestTabAddition(const std::string& leafPath, const std
 {
     if (!m_Model)
         return false;
+    if (m_NeedsRebuild)
+    {
+        if (!m_Model->DockAsTabInLeafByPath(leafPath, panelId))
+            return false;
+        m_Model->ActivateTab(panelId);
+        Fallback(DockPatchFallbackReason::TargetPathInvalidated);
+        return false;
+    }
 
     // Floating dockspaces with 1->2 tab transition need tabbar creation.
     const bool isFloating = IsFloatingDockspace(this);
@@ -638,6 +634,7 @@ void DockspaceElement::CancelQueuedRebuild()
 }
 
 void DockspaceElement::RebuildFromModel() {
+    m_NeedsRebuild = false;
     ++m_Instrumentation.fullRebuilds;
 
     m_DragGhost = nullptr; // About to be destroyed with children
@@ -851,7 +848,7 @@ void DockspaceElement::SyncSplitRatiosRecursive(UIElement* el, const std::string
             // Extract split path from splitter ID (format: "split:<path>")
             const std::string& splitterId = splitter->GetId();
             const std::string prefix = "split:";
-            if (splitterId.rfind(prefix, 0) == 0)
+            if (splitterId.starts_with(prefix))
             {
                 std::string splitPath = splitterId.substr(prefix.size());
                 
