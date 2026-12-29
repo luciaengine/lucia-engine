@@ -193,12 +193,18 @@ class EditorDebugServer
     std::atomic<bool> m_Running{false};
     std::atomic<bool> m_ShutdownRequested{false};
     std::atomic<int> m_ClientCount{0};
+#ifdef _WIN32
     // UDP port of the network thread's self-wake socket (0 = not available).
     std::atomic<uint16_t> m_WakePort{0};
-    // Persistent loopback sender for WakeNetworkThread (-1 = none). intptr_t
-    // holds both POSIX fds and Windows SOCKET handles; INVALID_SOCKET maps to
-    // -1 through the cast.
+#endif
+    // Persistent loopback sender / POSIX wake pipe write fd (-1 = none).
+    // intptr_t holds both POSIX fds and Windows SOCKET handles; INVALID_SOCKET
+    // maps to -1 through the cast.
     std::atomic<intptr_t> m_WakeSendSocket{-1};
+#ifndef _WIN32
+    // Read end of the POSIX self-wake pipe (eliminates UDP sockets on macOS/Linux).
+    std::atomic<intptr_t> m_WakeReadFd{-1};
+#endif
     // True while a wake datagram is in flight — coalesces a burst of
     // per-response wakes into one. Cleared by the network thread every loop
     // iteration, so a lost datagram degrades to the poll timeout, not a wedge.
