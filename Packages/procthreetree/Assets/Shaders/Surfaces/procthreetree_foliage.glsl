@@ -29,6 +29,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     SurfaceOutput o = DefaultSurfaceOutput();
 
     vec2 uvAlbedo = GE_TransformUV(sIn.uv0, sIn.textureST[0], sIn.textureST2[0]);
+#if defined(GE_WGSL_COOK)
     vec2 uvDx = dFdx(uvAlbedo);
     vec2 uvDy = dFdy(uvAlbedo);
     float pixelFootprint = max(length(dFdx(sIn.positionRelWS)), length(dFdy(sIn.positionRelWS)));
@@ -62,6 +63,46 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             o.opacity, branchFineness, pixelFootprint, 0.28, 0.015, 0.06, silSeed);
         o.opacity = mix(o.opacity, silOpacity, clamp(Props.silhouetteBranchBlend, 0.0, 1.0));
     }
+#endif
+#else
+    vec4 albedo;
+    if (Mat.AlbedoCoverageKept != 0u)
+    {
+        albedo = texture(albedoMap, uvAlbedo);
+        o.opacity = albedo.a * Props.baseColor.a;
+    }
+    else
+    {
+        vec2 uvDx = dFdx(uvAlbedo);
+        vec2 uvDy = dFdy(uvAlbedo);
+        albedo = textureGrad(albedoMap, uvAlbedo, uvDx, uvDy);
+        float footprint = GE_MaskCoverageMajorFootprint(uvDx, uvDy, GE_MATERIAL_MIP_BIAS);
+        float tailWeight = GE_MaskCoverageTailWeight(footprint);
+        float seed = 0.5;
+#ifdef HAS_UV1
+        seed = sIn.uv1.y;
+#endif
+        o.opacity = GE_MaskCoverageLeafOpacity(
+            albedo.a, Props.baseColor.a, clamp(Props.alphaCutoff, 0.0, 1.0), tailWeight, seed);
+    }
+#if !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE) && defined(GE_TREE_LOD_SILHOUETTE_GLSL)
+    if (Props.silhouetteBranchBlend > 0.001)
+    {
+        float pixelFootprint = max(length(dFdx(sIn.positionRelWS)), length(dFdy(sIn.positionRelWS)));
+        if (o.opacity > 0.0)
+        {
+            float branchFineness = 0.65;
+            float silSeed = 0.5;
+#ifdef HAS_UV1
+            branchFineness = mix(0.35, 1.0, clamp(sIn.uv1.x, 0.0, 1.0));
+            silSeed = sIn.uv1.y;
+#endif
+            float silOpacity = GE_TreeSilhouetteOpacity(
+                o.opacity, branchFineness, pixelFootprint, 0.28, 0.015, 0.06, silSeed);
+            o.opacity = mix(o.opacity, silOpacity, clamp(Props.silhouetteBranchBlend, 0.0, 1.0));
+        }
+    }
+#endif
 #endif
 
 #if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)

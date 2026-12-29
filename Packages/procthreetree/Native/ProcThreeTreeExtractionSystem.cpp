@@ -29,6 +29,7 @@
 #include "Types/Fnv1a.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <numbers>
@@ -698,27 +699,27 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                 stateDirty = true;
             }
 
-            if (comp.ImpostorEnabled && !isInteractive)
+            if (comp.ImpostorEnabled && !isInteractive && !info.IsGrassTile)
             {
                 std::size_t expectedParts = 0;
-                std::vector<uint32_t> entityInstances;
-                entityInstances.reserve(3);
+                std::array<uint32_t, 3> entityInstances{};
+                std::size_t instanceCount = 0;
                 auto trackPart = [&](Rendering::MeshGPUHandle handle, uint32_t instanceIdx) {
                     if (!handle.IsValid())
                         return;
                     ++expectedParts;
-                    if (instanceIdx != Rendering::GPUScene::kInvalidInstanceIndex)
-                        entityInstances.push_back(instanceIdx);
+                    if (instanceIdx != Rendering::GPUScene::kInvalidInstanceIndex && instanceCount < entityInstances.size())
+                        entityInstances[instanceCount++] = instanceIdx;
                 };
                 trackPart(info.Wood, state.WoodInstanceIndex);
                 trackPart(info.CutWood, state.CutWoodInstanceIndex);
                 trackPart(info.Foliage, state.FoliageInstanceIndex);
 
-                if (expectedParts > 0 && entityInstances.size() == expectedParts)
+                if (expectedParts > 0 && instanceCount == expectedParts)
                 {
-                    const uint32_t owner = entityInstances.front();
-                    for (uint32_t instIdx : entityInstances)
-                        desiredOwners.InsertOrAssign(instIdx, owner);
+                    const uint32_t owner = entityInstances[0];
+                    for (std::size_t i = 0; i < instanceCount; ++i)
+                        desiredOwners.InsertOrAssign(entityInstances[i], owner);
 
                     const float coverage =
                         static_cast<float>(std::clamp<uint32_t>(comp.ImpostorScreenHeightPercent, 0u, 100u)) / 100.0f;
@@ -776,7 +777,10 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                 gpuScene->SetInstanceImpostorOwner(instIdx, Rendering::GPUScene::kNoImpostorOwner);
         }
         for (const auto& [instIdx, owner] : desiredOwners)
-            gpuScene->SetInstanceImpostorOwner(instIdx, owner);
+        {
+            if (const uint32_t* prev = m_ImpostorOwners.Find(instIdx); !prev || *prev != owner)
+                gpuScene->SetInstanceImpostorOwner(instIdx, owner);
+        }
         m_ImpostorOwners = std::move(desiredOwners);
     }
 

@@ -51,7 +51,7 @@ struct ProcThreeTree
     ProcThreeTreeLodProfile LodProfile = ProcThreeTreeLodProfile::Balanced;
     bool GenerateColliders = true;
     ProcThreeTreeColliderMode ColliderMode = ProcThreeTreeColliderMode::Trunk;
-    bool ImpostorEnabled = false;
+    bool ImpostorEnabled = true;
     uint8_t ImpostorScreenHeightPercent = 0; // 0 = automatic (one atlas pixel per screen pixel), 1..100
 
     // Cached variant & GPU runtime state (not serialized)

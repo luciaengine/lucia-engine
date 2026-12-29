@@ -40,8 +40,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
     SurfaceOutput o = DefaultSurfaceOutput();
 
+    o.opacity = 1.0;
+#if (!defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)) || defined(ALPHA_TEST)
     vec2 uvBase = GE_TransformUV(sIn.uv0, sIn.textureST[0], sIn.textureST2[0]);
-    float pixelFootprint = max(length(dFdx(sIn.positionRelWS)), length(dFdy(sIn.positionRelWS)));
 
     // Packed vertex metadata (Color0):
     //   useVertexColor < 0.5: x = branch junction blend weight, y = youngSkin smoothing, z = rootPin.
@@ -60,9 +61,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         jointWeight = clamp(1.0 - sIn.vertexColor.a, 0.0, 1.0);
     }
 #endif
+#endif
 
-    o.opacity = 1.0;
 #if defined(ALPHA_TEST) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE) && defined(GE_TREE_LOD_SILHOUETTE_GLSL)
+    float pixelFootprint = max(length(dFdx(sIn.positionRelWS)), length(dFdy(sIn.positionRelWS)));
     o.opacity = GE_TreeSilhouetteOpacity(
         1.0, youngSkin, pixelFootprint, 0.28, 0.015, 0.06, GE_MaskCoverageScreenThreshold(gl_FragCoord.xy));
 #endif

@@ -722,8 +722,9 @@ std::vector<MeshLayoutPair> ParseMeshLayoutPairs(std::string_view text, std::str
                     "' is not '<layout>\\t<material>'. Export again: the export writes this file before each cook.";
             return {};
         }
-        // Every flag through HasUV7; a mesh always has a position.
-        constexpr uint64_t kKnownLayoutBits = (static_cast<uint64_t>(Rendering::VertexAttributeFlags::HasUV7) << 1) - 1;
+        // Every flag through HasSmoothNormal; a mesh always has a position.
+        constexpr uint64_t kKnownLayoutBits =
+            (static_cast<uint64_t>(Rendering::VertexAttributeFlags::HasSmoothNormal) << 1) - 1;
         if ((*layout & ~kKnownLayoutBits) != 0 ||
             (*layout & static_cast<uint64_t>(Rendering::VertexAttributeFlags::HasPosition)) == 0)
         {

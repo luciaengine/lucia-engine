@@ -1319,6 +1319,7 @@ bool ProcThreeTreeService::FindRuntimeRenderInfo(uint64_t worldId,
     outInfo.Foliage = v->Foliage;
     outInfo.GeometryHash = v->GeometryHash;
     outInfo.IsRigid = v->IsRigid;
+    outInfo.IsGrassTile = v->IsGrassTile;
     outInfo.HasColliders = !v->Colliders.empty();
     outInfo.Bounds = v->Bounds;
     outInfo.VertexCount = v->VertexCount;

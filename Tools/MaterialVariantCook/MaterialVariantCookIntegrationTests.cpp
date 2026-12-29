@@ -1541,9 +1541,10 @@ TEST(MaterialVariantCookIntegration, TheBundleServesEveryDrawOfTheMeshLayoutsThe
         {materials / "Painted.material", Rendering::MeshVertexFlags(painted, ResolveMeshLODGeometry(painted))},
         {materials / "Leaves.material", Rendering::MeshVertexFlags(leaves, ResolveMeshLODGeometry(leaves))},
         {materials / "Painted.material", Rendering::MeshVertexFlags(leaves, ResolveMeshLODGeometry(leaves))}};
-    ASSERT_EQ(draws[0].second, VertexAttributeFlags::StandardMeshWithTangent | VertexAttributeFlags::HasColor);
+    ASSERT_EQ(draws[0].second, VertexAttributeFlags::StandardMeshWithTangent | VertexAttributeFlags::HasColor |
+                                   VertexAttributeFlags::HasSmoothNormal);
     ASSERT_EQ(draws[1].second, VertexAttributeFlags::StandardMesh | VertexAttributeFlags::Skinned8 |
-                                   VertexAttributeFlags::HasUV1);
+                                   VertexAttributeFlags::HasUV1 | VertexAttributeFlags::HasSmoothNormal);
 
     const fs::path fixtures = TestPaths::StagedRoot();
     DesktopMaterialCookInputs without;

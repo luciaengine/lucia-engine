@@ -106,6 +106,7 @@ struct ProcThreeTreeRenderInfo
     Rendering::MeshGPUHandle Foliage;
     uint64_t GeometryHash = 0;
     bool IsRigid = false;
+    bool IsGrassTile = false;
     bool HasColliders = false;
     Mathematics::BoundingBox Bounds{};
     uint32_t VertexCount = 0;

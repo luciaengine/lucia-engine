@@ -1302,11 +1302,11 @@ TEST(ProcThreeTreeComponentTest, ImpostorSettingsRoundTripSceneSchema)
     ECS::EntityHandle src = world.CreateEntity();
 
     Components::ProcThreeTree comp{};
-    EXPECT_FALSE(comp.ImpostorEnabled);
+    EXPECT_TRUE(comp.ImpostorEnabled);
     EXPECT_EQ(comp.ImpostorScreenHeightPercent, 0u);
 
-    comp.ImpostorEnabled = true;
-    comp.ImpostorScreenHeightPercent = 12u;
+    // Verify false round-trips explicitly when toggled off.
+    comp.ImpostorEnabled = false;
     world.AddComponentImmediate(src, comp);
 
     const auto* schema = Scene::SceneSchemaRegistry::Find("ProcThreeTree");
@@ -1337,6 +1337,13 @@ TEST(ProcThreeTreeComponentTest, ImpostorSettingsRoundTripSceneSchema)
     EXPECT_TRUE(sawPercent);
 
     const auto* restored = world.GetComponent<Components::ProcThreeTree>(dst);
+    ASSERT_NE(restored, nullptr);
+    EXPECT_FALSE(restored->ImpostorEnabled);
+    EXPECT_EQ(restored->ImpostorScreenHeightPercent, 0u);
+
+    ASSERT_TRUE(schema->ApplyProperty(world, dst, rctx, "impostorEnabled", "true", &err)) << err;
+    ASSERT_TRUE(schema->ApplyProperty(world, dst, rctx, "impostorScreenHeightPercent", "12", &err)) << err;
+    restored = world.GetComponent<Components::ProcThreeTree>(dst);
     ASSERT_NE(restored, nullptr);
     EXPECT_TRUE(restored->ImpostorEnabled);
     EXPECT_EQ(restored->ImpostorScreenHeightPercent, 12u);
