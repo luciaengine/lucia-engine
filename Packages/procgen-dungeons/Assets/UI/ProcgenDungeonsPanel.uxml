@@ -1,7 +1,7 @@
 <UIElement class="procgen-root">
   <UIElement class="procgen-header">
-    <Button id="ProcgenSpawnComponentButton" class="small primary" text="Spawn into Active Scene" tooltip="Spawn a live Procedural Dungeon entity into the active scene" />
-    <Button id="ProcgenGenerateButton" class="small secondary" text="Generate Dungeon" tooltip="Create 3D floors, walls, doors, and markers in the active scene" />
+    <Button id="ProcgenSpawnComponentButton" class="small secondary procgen-action-button" text="Spawn into Active Scene" tooltip="Spawn a live Procedural Dungeon entity into the active scene" />
+    <Button id="ProcgenGenerateButton" class="small secondary procgen-action-button" text="Generate Dungeon" tooltip="Create 3D floors, walls, doors, and markers in the active scene" />
     <Button id="ProcgenClearButton" class="small secondary" text="Remove Last" tooltip="Remove the last generated dungeon from the scene" />
   </UIElement>
   <Label id="ProcgenStatus" class="procgen-status" text="Generate Dungeon adds floors, walls and doors to the scene." />

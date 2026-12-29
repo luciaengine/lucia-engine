@@ -60,6 +60,8 @@ constexpr auto kHideWires = "hideWires";
 constexpr auto kShowGrid = "showGrid";
 constexpr auto kWorkflowFile = "LucAiCanvas.graph";
 constexpr float kNodeGap = GraphCanvas::kNodeWidth + 4.0f * GraphCanvas::kGridSizeGraph;
+constexpr float kFramePadding = 12.0f;
+constexpr float kFrameHeaderHeight = 36.0f;
 constexpr auto kAssetSource = "editor";
 const std::vector<std::string> kRatios{kDefaultRatio, "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"};
 const std::vector<std::string> kImageBackends{kCloudImageBackend, kLocalImageBackend};
@@ -1180,8 +1182,9 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
             if (!m_FrameResize || m_FrameResize->Id != id)
                 return;
             const auto& drag = *m_FrameResize;
-            m_Graph.Extensions["frameWidth:" + id] = std::max(0.0f, (drag.Width + e.X - 24.0f) / drag.Zoom);
-            m_Graph.Extensions["frameHeight:" + id] = std::max(0.0f, (drag.Height + e.Y - 50.0f) / drag.Zoom);
+            m_Graph.Extensions["frameWidth:" + id] = std::max(0.0f, (drag.Width + e.X - 2.0f * kFramePadding) / drag.Zoom);
+            m_Graph.Extensions["frameHeight:" + id] =
+                std::max(0.0f, (drag.Height + e.Y - (2.0f * kFramePadding + kFrameHeaderHeight)) / drag.Zoom);
             OnGraphChanged();
             RefreshFrames(false);
             e.Stop();
@@ -1323,8 +1326,6 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
 
     float panX, panY, zoom;
     canvas->GetPanZoom(panX, panY, zoom);
-    constexpr float padding = 12.0f;
-    constexpr float header = 26.0f;
     for (const auto& [id, rect] : bounds)
     {
         auto* frame = layer->FindById(HashStringId(id));
@@ -1342,10 +1343,10 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
             BoardLayout::Mount(*outlines, std::move(outline));
         }
         const Mathematics::Rect rectOnCanvas{
-            panX + rect.Left * zoom - padding,
-            panY + rect.Top * zoom - padding - header,
-            std::max(rect.Right - rect.Left, static_cast<float>(m_Graph.Extensions.GetFloat("frameWidth:" + id))) * zoom + 2.0f * padding,
-            std::max(rect.Bottom - rect.Top, static_cast<float>(m_Graph.Extensions.GetFloat("frameHeight:" + id))) * zoom + 2.0f * padding + header
+            panX + rect.Left * zoom - kFramePadding,
+            panY + rect.Top * zoom - kFramePadding - kFrameHeaderHeight,
+            std::max(rect.Right - rect.Left, static_cast<float>(m_Graph.Extensions.GetFloat("frameWidth:" + id))) * zoom + 2.0f * kFramePadding,
+            std::max(rect.Bottom - rect.Top, static_cast<float>(m_Graph.Extensions.GetFloat("frameHeight:" + id))) * zoom + 2.0f * kFramePadding + kFrameHeaderHeight
         };
         GraphCanvas::SetDecorationRect(*frame, rectOnCanvas);
         if (reconcile)

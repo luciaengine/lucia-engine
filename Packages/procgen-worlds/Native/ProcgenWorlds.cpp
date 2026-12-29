@@ -187,7 +187,7 @@ void BuildIcosphere(int subdivisions,
         {4u, 9u, 5u},  {2u, 4u, 11u}, {6u, 2u, 10u}, {8u, 6u, 7u},  {9u, 8u, 1u}
     };
 
-    const int clampedSubdiv = std::clamp(subdivisions, 0, 4);
+    const int clampedSubdiv = std::clamp(subdivisions, 0, 5);
     for (int level = 0; level < clampedSubdiv; ++level)
     {
         std::unordered_map<std::uint64_t, std::uint32_t> midpointCache;
@@ -886,7 +886,7 @@ ColorLinear PlanetBiomeColor(PlanetBiome biome)
 
 void PlanetParams::Sanitize()
 {
-    Subdivisions = std::clamp(Subdivisions, 0, 4);
+    Subdivisions = std::clamp(Subdivisions, 0, 5);
     Octaves = std::clamp(Octaves, 1, 8);
     NoiseFrequency = std::clamp(SanitizeFloat(NoiseFrequency, 2.1f), 0.5f, 8.0f);
     SeaLevel = std::clamp(SanitizeFloat(SeaLevel, 0.48f), 0.05f, 0.95f);

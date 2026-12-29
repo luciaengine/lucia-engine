@@ -1509,6 +1509,15 @@ add_subdirectory(Packages/asset-bakers)
 add_subdirectory(Packages/specialty-showcase)
 add_subdirectory(Packages/sdf-and-procgeo)
 add_subdirectory(Packages/pixel-and-tile-tools)
+add_subdirectory(Packages/weeds-js)
+add_subdirectory(Packages/geolo-js)
+add_subdirectory(Packages/watery-js)
+add_subdirectory(Packages/grounds-js)
+add_subdirectory(Packages/konstrukt-js)
+add_subdirectory(Packages/firey-js)
+add_subdirectory(Packages/alltag-js)
+add_subdirectory(Packages/anima-js)
+add_subdirectory(Packages/afntc)
 
 # Managed (.NET) assembly targets. Included here, ahead of every subdirectory
 # that declares a dependency on them (Apps/Editor, Apps/Player, Tests), because

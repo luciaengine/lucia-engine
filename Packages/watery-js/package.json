@@ -1,0 +1,33 @@
+{
+  "name": "watery-js",
+  "version": "0.1.0",
+  "displayName": "WateryJS Water Bodies",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "upstream": {
+    "name": "WateryJS",
+    "url": "https://github.com/maxliebscher/WateryJS.git",
+    "ref": "HEAD",
+    "commit": "650551bb4cb1cf0032b1c7b107a3aa0a3a06396f",
+    "track": "ref"
+  },
+  "description": "Procedural rivers, lakes, breaking waves, optical refraction/absorption, caustics, buoyancy, Kelvin wakes, and seasonal ice sheets for native scenes and Three.js web exports. Includes MIT-licensed code adapted from WateryJS; not affiliated with its upstream authors.",
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {
+      "name": "WateryJs",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "WateryJs.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

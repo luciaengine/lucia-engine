@@ -1,0 +1,33 @@
+{
+  "name": "alltag-js",
+  "version": "0.1.0",
+  "displayName": "AlltagJS Props & Fixtures",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "upstream": {
+    "name": "AlltagJS",
+    "url": "https://github.com/maxliebscher/AlltagJS.git",
+    "ref": "HEAD",
+    "commit": "2cb879cbbdcdab5b212a001b0516d18e1a7cec39",
+    "track": "ref"
+  },
+  "description": "Procedural tools, folding furniture, market goods, and street fixtures (460 models across 50 collections) with working articulated joints, water-plane simulation, host-driven effects, and site-aware placement for native rendering and Three.js web exports. Includes MIT-licensed code adapted from AlltagJS; not affiliated with its upstream authors.",
+  "enabledByDefault": true,
+  "assets": "",
+  "modules": [
+    {
+      "name": "AlltagJs",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "AlltagJs.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

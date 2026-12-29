@@ -1,0 +1,34 @@
+{
+  "name": "grounds-js",
+  "version": "0.3.0",
+  "type": "module",
+  "displayName": "GroundsJS",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "upstream": {
+    "name": "GroundsJS",
+    "url": "https://github.com/maxliebscher/GroundsJS.git",
+    "ref": "HEAD",
+    "commit": "eee4dfd0efb38089d8eda4dfe4fd87df71a79129",
+    "track": "ref"
+  },
+  "description": "Procedural ground surfaces (58 catalog presets) and reactive heightfield deformation for snow, mud, dry sand, and wet sand with footprints, wheel ruts, slope relaxation, seepage films, and weathering refill. Includes Apache-2.0 code adapted from GroundsJS; not affiliated with its upstream authors.",
+  "enabledByDefault": true,
+  "assets": "",
+  "modules": [
+    {
+      "name": "GroundsJs",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "GroundsJs.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

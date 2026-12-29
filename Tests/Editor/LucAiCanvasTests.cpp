@@ -12,7 +12,9 @@
 #include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
 #include "Editor/Assets/EditorAssetActions.h"
+#include "Editor/EditorPaths.h"
 #include "Graph/GraphNode/GraphNodeOverlap.h"
+#include "SharedHeadlessDevice.h"
 #include "Types/StringUtils.h"
 #include "UI/Controls/Label.h"
 #include "UI/Internal/LayoutAccess.h"
@@ -1032,6 +1034,186 @@ TEST(LucAiCanvasTests, FrameHeaderDragStopsWhenMouseCaptureIsLost)
     dragHandle->DispatchEvent(move2);
     EXPECT_FLOAT_EQ(modelNode->PositionX, movedX);
     EXPECT_FLOAT_EQ(modelNode->PositionY, movedY);
+}
+
+TEST(LucAiCanvasTests, FrameHeaderDragCoversFullWidthAndCentersFourGripDots)
+{
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("frame-drag-full-width"));
+    std::filesystem::create_directories(workspace.Path() / "Assets");
+    std::filesystem::create_directories(workspace.Path() / ".Editor");
+
+    auto graph = Workflow();
+    auto* prompt = graph.FindNode("prompt-input");
+    ASSERT_NE(prompt, nullptr);
+    prompt->PositionX = 100.0f;
+    prompt->PositionY = 100.0f;
+    prompt->Parameters[kFrame] = "frame-1";
+    graph.Extensions[kFrames].AsObject()["frame-1"] = "Shot 1";
+    graph.Extensions["frameWidth:frame-1"] = 520.0f;
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(workspace.Path() / ".Editor/LucAiCanvas.graph", Graph::ToJson(graph)));
+
+    UIRegistration::RegisterBuiltInControls();
+    EngineCore& engine = EngineCore::GetInstance();
+    const bool initializedHere = !engine.IsInitialized();
+    if (initializedHere)
+    {
+        ApplicationConfig config{};
+        config.AssetDirectory = (workspace.Path() / "Assets").string();
+        config.WorkspaceDirectory = workspace.Path().string();
+        config.EnableEditor = true;
+        ASSERT_TRUE(engine.Initialize(config));
+    }
+    const auto editorRoot = GetCurrentEditorProjectPaths().projectEditorRoot;
+    std::filesystem::create_directories(editorRoot);
+    const auto workflowPath = editorRoot / "LucAiCanvas.graph";
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(workflowPath, Graph::ToJson(graph)));
+    struct WorkflowCleanup
+    {
+        std::filesystem::path Path;
+        bool Active;
+        ~WorkflowCleanup()
+        {
+            if (Active)
+            {
+                std::error_code ec;
+                std::filesystem::remove(Path, ec);
+            }
+        }
+    } cleanup{workflowPath, !initializedHere};
+
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "no headless graphics device";
+    AssetManager& assets = engine.GetAssetManager();
+    AssetSourceDesc editorSource;
+    editorSource.Alias = "editor";
+    editorSource.Root = ApplicationPaths::GetInstallAssetsRoot();
+    assets.RegisterSource(editorSource);
+    assets.WaitForStartupScan("editor");
+
+    UIManager manager{device, &assets};
+    auto ownedPanel = std::make_unique<LucAiCanvasPanel>();
+    auto* panel = ownedPanel.get();
+    manager.SetRoot(std::move(ownedPanel));
+    manager.SetLayoutSizeOverride(1280, 720);
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 1280.0f, 720.0f);
+    panel->OnPostLayout();
+    for (int i = 0; i < 200 && !panel->FindById("LucAiDragFrame:frame-1"_sid); ++i)
+    {
+        assets.Update();
+        manager.DrainDeferredActionsOnce();
+        if (!panel->FindById("LucAiDragFrame:frame-1"_sid))
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    for (int i = 0; i < 6; ++i)
+    {
+        assets.Update();
+        manager.DrainDeferredActionsOnce();
+        manager.Update(1.0f / 60.0f, /*interactive=*/true);
+    }
+
+    UIElement* dragHandle = panel->FindById("LucAiDragFrame:frame-1"_sid);
+    ASSERT_NE(dragHandle, nullptr);
+    UIElement* header = dragHandle->GetParent();
+    ASSERT_NE(header, nullptr);
+    UIElement* frame = header->GetParent();
+    ASSERT_NE(frame, nullptr);
+
+    // Drag backdrop sits behind the header row so the title field and action buttons stay clickable.
+    ASSERT_GE(header->GetChildren().size(), 2u);
+    EXPECT_EQ(header->GetChildren().front().get(), dragHandle);
+    UIElement* title = panel->FindById("LucAiFrameTitle:frame-1"_sid);
+    ASSERT_NE(title, nullptr);
+    EXPECT_TRUE(title->GetResolvedStyle().Visual.PointerEvents);
+
+    // Drag handle spans the entire frame header width with generous height and grab cursor feedback.
+    EXPECT_NEAR(dragHandle->GetLayoutX(), header->GetLayoutX(), 1.0f);
+    EXPECT_NEAR(dragHandle->GetLayoutWidth(), header->GetLayoutWidth(), 1.0f);
+    EXPECT_NEAR(dragHandle->GetLayoutWidth(), frame->GetLayoutWidth() - 2.0f, 2.0f);
+    EXPECT_GE(dragHandle->GetLayoutHeight(), 28.0f);
+    EXPECT_LE(dragHandle->GetLayoutHeight(), 36.0f);
+    EXPECT_TRUE(dragHandle->GetResolvedStyle().Visual.PointerEvents);
+    EXPECT_EQ(dragHandle->GetResolvedStyle().Visual.Cursor, CursorStyle::Grab);
+
+    const float leftX = dragHandle->GetLayoutX() + 4.0f;
+    const float centerX = dragHandle->GetLayoutX() + dragHandle->GetLayoutWidth() * 0.5f;
+    const float rightX = dragHandle->GetLayoutX() + dragHandle->GetLayoutWidth() - 4.0f;
+    const float probeY = dragHandle->GetLayoutY() + 4.0f;
+    EXPECT_TRUE(dragHandle->ContainsPoint(leftX, probeY));
+    EXPECT_TRUE(dragHandle->ContainsPoint(centerX, probeY));
+    EXPECT_TRUE(dragHandle->ContainsPoint(rightX, probeY));
+
+    // Verify four centered grip dots inside the draggable header bar.
+    UIElement* gripDots = nullptr;
+    for (const auto& child : dragHandle->GetChildren())
+    {
+        if (child && child->HasClass("lucai-frame-grip-dots"))
+        {
+            gripDots = child.get();
+            break;
+        }
+    }
+    ASSERT_NE(gripDots, nullptr);
+    std::vector<const UIElement*> dots;
+    for (const auto& child : gripDots->GetChildren())
+    {
+        if (child && child->HasClass("lucai-frame-grip-dot"))
+            dots.push_back(child.get());
+    }
+    ASSERT_EQ(dots.size(), 4u);
+
+    float minDotLeft = dots.front()->GetLayoutX();
+    float maxDotRight = dots.front()->GetLayoutX() + dots.front()->GetLayoutWidth();
+    const float firstDotCenterY = dots.front()->GetLayoutY() + dots.front()->GetLayoutHeight() * 0.5f;
+    for (const UIElement* dot : dots)
+    {
+        EXPECT_GT(dot->GetLayoutWidth(), 0.0f);
+        EXPECT_GT(dot->GetLayoutHeight(), 0.0f);
+        minDotLeft = std::min(minDotLeft, dot->GetLayoutX());
+        maxDotRight = std::max(maxDotRight, dot->GetLayoutX() + dot->GetLayoutWidth());
+        const float dotCenterY = dot->GetLayoutY() + dot->GetLayoutHeight() * 0.5f;
+        EXPECT_NEAR(dotCenterY, firstDotCenterY, 1.0f);
+    }
+    const float dotsCenterX = (minDotLeft + maxDotRight) * 0.5f;
+    EXPECT_NEAR(dotsCenterX, centerX, 1.5f);
+
+    // Dragging from left, center, and right of the header moves the grouped node.
+    GraphCanvas* canvas = nullptr;
+    for (UIElement* ancestor = dragHandle->GetParent(); ancestor && !canvas; ancestor = ancestor->GetParent())
+        canvas = dynamic_cast<GraphCanvas*>(ancestor);
+    ASSERT_NE(canvas, nullptr);
+    ASSERT_NE(canvas->GetModel(), nullptr);
+    const Graph::Node* modelNode = canvas->GetModel()->FindNode("prompt-input");
+    ASSERT_NE(modelNode, nullptr);
+
+    for (float startX : {leftX, centerX, rightX})
+    {
+        const float beforeX = modelNode->PositionX;
+        UIEvent down{};
+        down.Id = kEventMouseDown;
+        down.Button = 0;
+        down.X = startX;
+        down.Y = probeY;
+        down.Target = dragHandle;
+        dragHandle->DispatchEvent(down);
+
+        UIEvent move{};
+        move.Id = kEventMouseMove;
+        move.X = startX + 20.0f;
+        move.Y = probeY;
+        move.Target = dragHandle;
+        dragHandle->DispatchEvent(move);
+
+        UIEvent up{};
+        up.Id = kEventMouseUp;
+        up.Button = 0;
+        up.X = startX + 20.0f;
+        up.Y = probeY;
+        up.Target = dragHandle;
+        dragHandle->DispatchEvent(up);
+
+        EXPECT_GT(modelNode->PositionX, beforeX);
+    }
 }
 
 TEST(LucAiCanvasTests, LocalQwenImagePlansWithoutACloudBackendAndCarriesStepsAndLora)

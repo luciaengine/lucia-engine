@@ -531,8 +531,18 @@ struct ProcgenCitiesPanel::SettingsSnapshotState
     {
         if (!state.Alive.lock() || !state.Panel)
             return;
+        const bool isCommit = (kind == Editor::EditChangeKind::Commit);
+        const bool isUndoRedo = (kind == Editor::EditChangeKind::UndoRedo);
+        state.Panel->PushSettingsToLiveEntity(isCommit || isUndoRedo);
         state.Panel->RefreshMetrics();
-        if (kind == Editor::EditChangeKind::UndoRedo)
+        if (isCommit)
+        {
+            state.Panel->PostSafeAction([alive = state.Alive, panel = state.Panel] {
+                if (alive.lock())
+                    panel->AutoRegenerateInPlace();
+            });
+        }
+        else if (isUndoRedo)
         {
             state.Panel->PostSafeAction([alive = state.Alive, panel = state.Panel] {
                 if (alive.lock())
@@ -825,6 +835,7 @@ void ProcgenCitiesPanel::OnLayoutBound()
     if (auto* reset = FindById<Button>("ProcgenCitiesResetButton"_sid).Get())
         reset->SetOnClick([this](UIEvent&) { ApplyPreset(m_Settings->Plan); });
 
+    EnsureProceduralDefaults();
     RebuildControls();
 }
 
@@ -856,10 +867,106 @@ void ProcgenCitiesPanel::SpawnComponentInScene()
     const Components::ProcgenCity comp = MakeCityComponent(
         *m_Settings, m_Overrides.MaxBuildings);
     world->AddComponent<Components::ProcgenCity>(entity, comp);
+    m_LastLiveEntity = entity;
 
     Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
     Editor::EditorSceneCommands::Get().SelectEntity(entity);
     SetStatus("Spawned live Procedural City entity into active scene.");
+}
+
+void ProcgenCitiesPanel::EnsureProceduralDefaults()
+{
+    auto& am = EngineCore::GetInstance().GetAssetManager();
+    const std::filesystem::path root = am.GetAssetRoot();
+    if (root.empty())
+        return;
+
+    const std::filesystem::path defaultsDir = root / "Procedural" / "ProcgenCities" / "Defaults";
+    const auto registerAssets = [](const std::vector<std::filesystem::path>& files) {
+        Editor::EditorSceneCommands::Get().RegisterImportedAssets(files);
+    };
+    const CityDefaultAssets defaults = EnsureCityDefaultAssets(defaultsDir, registerAssets, &am.GetRegistry());
+
+    // Populate empty override slots only; keep every slot editable/clearable and never overwrite scenes.
+    if (m_Overrides.RoadMaterialAsset.IsNull())
+        m_Overrides.RoadMaterialAsset = defaults.RoadMaterial;
+    if (m_Overrides.BuildingMaterialAsset.IsNull())
+        m_Overrides.BuildingMaterialAsset = defaults.BuildingMaterial;
+    if (m_Overrides.ParkPropAsset.IsNull())
+        m_Overrides.ParkPropAsset = defaults.TreeProp;
+    if (m_Overrides.VergeAssets[0].IsNull())
+        m_Overrides.VergeAssets[0] = defaults.TreeProp;
+    if (m_Overrides.VergeAssets[1].IsNull())
+        m_Overrides.VergeAssets[1] = defaults.StoneProp;
+    if (m_Overrides.VergeAssets[2].IsNull())
+        m_Overrides.VergeAssets[2] = defaults.LeafLitterProp;
+    if (m_Overrides.VergeAssets[3].IsNull())
+        m_Overrides.VergeAssets[3] = defaults.GrassProp;
+}
+
+ECS::EntityHandle ProcgenCitiesPanel::FindLiveEntity(ECS::World* world)
+{
+    if (!world)
+        return {};
+    if (m_LastLiveEntity.IsValid() && world->IsValid(m_LastLiveEntity) &&
+        world->GetComponent<Components::ProcgenCity>(m_LastLiveEntity))
+        return m_LastLiveEntity;
+
+    ECS::EntityHandle found{};
+    world->Query<ECS::Read<Components::ProcgenCity>>().Each(
+        [&](ECS::EntityHandle entity, const Components::ProcgenCity&) {
+            if (!found.IsValid())
+                found = entity;
+        });
+    m_LastLiveEntity = found;
+    return found;
+}
+
+void ProcgenCitiesPanel::PushSettingsToLiveEntity(bool bumpRevision)
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    const ECS::EntityHandle entity = FindLiveEntity(world);
+    if (!world || !entity.IsValid())
+        return;
+    const auto* existing = world->GetComponent<Components::ProcgenCity>(entity);
+    if (!existing)
+        return;
+    Components::ProcgenCity next = MakeCityComponent(*m_Settings, m_Overrides.MaxBuildings);
+    next.CastsShadows = existing->CastsShadows;
+    next.RoadThickness = existing->RoadThickness;
+    next.Revision = bumpRevision ? (existing->Revision + 1u) : existing->Revision;
+    SanitizeCityComponent(next);
+    world->AddComponentImmediate(entity, next);
+}
+
+void ProcgenCitiesPanel::AutoRegenerateInPlace()
+{
+    if (m_IsAutoRegenerating || !m_Overrides.ReplacePrevious)
+        return;
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world || !m_LastGeneratedRoot.IsValid() || !world->IsValid(m_LastGeneratedRoot))
+        return;
+
+    m_IsAutoRegenerating = true;
+    Components::Transform rootTransform{};
+    if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastGeneratedRoot))
+        rootTransform = *existingXf;
+    CitySceneOverrides nextOverrides = m_Overrides;
+    if (m_Settings->Terrain == TrackTerrain::Scene)
+        nextOverrides.OriginalTerrain = m_LastGeneratedOverrides.OriginalTerrain;
+    const CitySceneSpawnReport report = ExecuteCitySpawn(*m_Settings, nextOverrides, rootTransform);
+    if (report.RootEntity.IsValid())
+    {
+        if (m_LastGeneratedRoot.IsValid() && world->IsValid(m_LastGeneratedRoot))
+            DestroyCityRoot(world, m_LastGeneratedRoot);
+        nextOverrides.OriginalTerrain = report.OriginalTerrain;
+        m_LastGeneratedRoot = report.RootEntity;
+        m_LastGeneratedSettings = *m_Settings;
+        m_LastGeneratedOverrides = nextOverrides;
+        m_HasLastGeneratedSnapshot = true;
+    }
+    SetStatus(report.Summary);
+    m_IsAutoRegenerating = false;
 }
 
 void ProcgenCitiesPanel::GenerateInScene()
@@ -970,6 +1077,8 @@ void ProcgenCitiesPanel::ApplyImmediateEdit(const std::string& label, const City
     {
         *m_Settings = nextSettings;
         m_Settings->Sanitize();
+        PushSettingsToLiveEntity(true);
+        AutoRegenerateInPlace();
     }
     RefreshMetrics();
 }
@@ -990,6 +1099,7 @@ void ProcgenCitiesPanel::AddFloatSlider(
         else
         {
             *memberPtr = value;
+            PushSettingsToLiveEntity(false);
             RefreshMetrics();
         }
     };
@@ -997,7 +1107,11 @@ void ProcgenCitiesPanel::AddFloatSlider(
         if (m_ActiveEdit)
             m_ActiveEdit.Preview([memberPtr, value] { *memberPtr = value; });
         else
+        {
             *memberPtr = value;
+            PushSettingsToLiveEntity(true);
+            AutoRegenerateInPlace();
+        }
         m_Settings->Sanitize();
         CommitEdit();
         RefreshMetrics();
@@ -1023,6 +1137,7 @@ void ProcgenCitiesPanel::AddIntSlider(
         else
         {
             *memberPtr = rounded;
+            PushSettingsToLiveEntity(false);
             RefreshMetrics();
         }
     };
@@ -1031,7 +1146,11 @@ void ProcgenCitiesPanel::AddIntSlider(
         if (m_ActiveEdit)
             m_ActiveEdit.Preview([memberPtr, rounded] { *memberPtr = rounded; });
         else
+        {
             *memberPtr = rounded;
+            PushSettingsToLiveEntity(true);
+            AutoRegenerateInPlace();
+        }
         m_Settings->Sanitize();
         CommitEdit();
         RefreshMetrics();
@@ -1047,8 +1166,12 @@ void ProcgenCitiesPanel::RefreshBrush()
     auto select = [this](StringId id, std::optional<ZoneType> zone) {
         if (auto* button = FindById<Button>(id).Get())
         {
-            button->RemoveClass(zone == m_Brush ? "secondary" : "primary");
-            button->AddClass(zone == m_Brush ? "primary" : "secondary");
+            button->AddClass("secondary");
+            button->RemoveClass("primary");
+            if (zone == m_Brush)
+                button->AddClass("procgen-cities-toggle-active");
+            else
+                button->RemoveClass("procgen-cities-toggle-active");
         }
     };
     select("CityHomes"_sid, ZoneType::Residential);
@@ -1077,8 +1200,12 @@ void ProcgenCitiesPanel::RefreshTrackTools()
     auto active = [this](StringId id, bool selected) {
         if (auto* button = FindById<Button>(id).Get())
         {
-            button->RemoveClass(selected ? "secondary" : "primary");
-            button->AddClass(selected ? "primary" : "secondary");
+            button->AddClass("secondary");
+            button->RemoveClass("primary");
+            if (selected)
+                button->AddClass("procgen-cities-toggle-active");
+            else
+                button->RemoveClass("procgen-cities-toggle-active");
         }
     };
     visible("TrackTools"_sid, enabled);
@@ -1236,8 +1363,7 @@ void ProcgenCitiesPanel::RebuildControls()
     if (m_Settings->RaceCircuit)
         BuildTerrainSection(*fields);
     BuildSurfaceSection(*fields);
-    if (m_Settings->RaceCircuit)
-        BuildVergeSection(*fields);
+    BuildVergeSection(*fields);
     BuildBlockLotSection(*fields);
     BuildBuildingSection(*fields);
     BuildSceneOutputSection(*fields);
@@ -1323,7 +1449,7 @@ void ProcgenCitiesPanel::BuildSurfaceSection(UIElement& fields)
 
 void ProcgenCitiesPanel::BuildVergeSection(UIElement& fields)
 {
-    UIElement& body = AddSection(fields, "Trackside scenery");
+    UIElement& body = AddSection(fields, m_Settings->RaceCircuit ? "Trackside scenery" : "City scenery");
     AddHintLine(body, "Set coverage to zero to remove a layer. Assign a model or prefab to replace it.");
     AddFloatSlider(body, "Extra Setback", m_Settings->VergeOffset, 0, 20, &m_Settings->VergeOffset,
                    "Move scenery farther from the road in meters. Allow room for large replacements.");

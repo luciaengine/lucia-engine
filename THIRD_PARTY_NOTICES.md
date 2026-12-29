@@ -489,6 +489,44 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Procedural World & Rendering Packages (`maxliebscher/*`)
+
+Lucia Engine vendors and ports the following MIT- and Apache-2.0-licensed packages under
+`Packages/` (with full upstream license texts in each package's `Licenses/` folder and sync
+metadata in `UPSTREAM.md`):
+
+- **WeedsJS (`Packages/weeds-js/`, `Tools/Web/StandaloneThree/moss/upstream/`, `Apps/Editor/Include/SceneView/Moss/NativeMossBaker.h`, `Apps/Editor/Source/SceneView/Moss/NativeMossField.cpp`, `Apps/Editor/Source/SceneView/Moss/NativeMossGlb.cpp`):**
+  [maxliebscher/WeedsJS](https://github.com/maxliebscher/WeedsJS/tree/67726edff2b001a8e9339b94774af5aaf0f39a2b) (commit `67726edff2b001a8e9339b94774af5aaf0f39a2b`; moss-brush subset from `61e89963`).
+  Copyright (c) 2026 maxliebscher. MIT License — see [`Packages/weeds-js/Licenses/LICENSE.txt`](Packages/weeds-js/Licenses/LICENSE.txt).
+- **GeoloJS (`Packages/geolo-js/`):**
+  [maxliebscher/GeoloJS](https://github.com/maxliebscher/GeoloJS/tree/721c06d0eb9170218f06ad63edb15b833b31c187) (commit `721c06d0eb9170218f06ad63edb15b833b31c187`).
+  Copyright (c) 2026 Max Liebscher. MIT License — see [`Packages/geolo-js/Licenses/LICENSE.txt`](Packages/geolo-js/Licenses/LICENSE.txt).
+- **WateryJS (`Packages/watery-js/`):**
+  [maxliebscher/WateryJS](https://github.com/maxliebscher/WateryJS/tree/650551bb4cb1cf0032b1c7b107a3aa0a3a06396f) (commit `650551bb4cb1cf0032b1c7b107a3aa0a3a06396f`).
+  Copyright (c) 2026 Max Liebscher and WateryJS contributors. MIT License — see [`Packages/watery-js/Licenses/LICENSE.txt`](Packages/watery-js/Licenses/LICENSE.txt).
+- **GroundsJS (`Packages/grounds-js/`):**
+  [maxliebscher/GroundsJS](https://github.com/maxliebscher/GroundsJS/tree/eee4dfd0efb38089d8eda4dfe4fd87df71a79129) (commit `eee4dfd0efb38089d8eda4dfe4fd87df71a79129`).
+  Copyright 2026 Max Liebscher. Apache License 2.0 — see [`Packages/grounds-js/Licenses/LICENSE.txt`](Packages/grounds-js/Licenses/LICENSE.txt) and [`Packages/grounds-js/Licenses/NOTICE.txt`](Packages/grounds-js/Licenses/NOTICE.txt).
+- **KonstruktJS (`Packages/konstrukt-js/`):**
+  [maxliebscher/KonstruktJS](https://github.com/maxliebscher/KonstruktJS/tree/05b9cf5c39d4513c89bf5618be7c2c1feae9a08b) (commit `05b9cf5c39d4513c89bf5618be7c2c1feae9a08b`).
+  Copyright (c) 2026 maxliebscher. MIT License — see [`Packages/konstrukt-js/Licenses/LICENSE.txt`](Packages/konstrukt-js/Licenses/LICENSE.txt).
+  Includes Split Rail Fence Lab code under MIT License — see [`Packages/konstrukt-js/Licenses/SPLIT-RAIL-LICENSE.txt`](Packages/konstrukt-js/Licenses/SPLIT-RAIL-LICENSE.txt).
+- **FireyJS (`Packages/firey-js/`):**
+  [maxliebscher/FireyJS](https://github.com/maxliebscher/FireyJS/tree/d3d525f7a61bf79b019858e063eab95c5f26e527) (commit `d3d525f7a61bf79b019858e063eab95c5f26e527`).
+  Copyright (c) 2026 Max Liebscher and FireyJS contributors. MIT License — see [`Packages/firey-js/Licenses/LICENSE.txt`](Packages/firey-js/Licenses/LICENSE.txt).
+- **AlltagJS (`Packages/alltag-js/`):**
+  [maxliebscher/AlltagJS](https://github.com/maxliebscher/AlltagJS/tree/2cb879cbbdcdab5b212a001b0516d18e1a7cec39) (commit `2cb879cbbdcdab5b212a001b0516d18e1a7cec39`).
+  Copyright (c) 2026 maxliebscher. MIT License — see [`Packages/alltag-js/Licenses/LICENSE.txt`](Packages/alltag-js/Licenses/LICENSE.txt).
+- **animaJS (`Packages/anima-js/`):**
+  [maxliebscher/animaJS](https://github.com/maxliebscher/animaJS/tree/197ab39a698a46cbd7163c89ca0271f3b1c533d0) (commit `197ab39a698a46cbd7163c89ca0271f3b1c533d0`).
+  Copyright (c) 2026 maxliebscher. MIT License — see [`Packages/anima-js/Licenses/LICENSE.txt`](Packages/anima-js/Licenses/LICENSE.txt) and [`Packages/anima-js/Licenses/THIRD_PARTY.md`](Packages/anima-js/Licenses/THIRD_PARTY.md).
+- **optimize-three (`Packages/optimize-three/`):**
+  [maxliebscher/optimize-three](https://github.com/maxliebscher/optimize-three/tree/58d87e7f330bd6be99c17ae641c2628914ceee8d) (commit `58d87e7f330bd6be99c17ae641c2628914ceee8d`).
+  Copyright (c) 2026 Max Liebscher. MIT License — see [`Packages/optimize-three/Licenses/LICENSE.txt`](Packages/optimize-three/Licenses/LICENSE.txt).
+- **AF-NTC (`Packages/afntc/`):**
+  [maxliebscher/afntc](https://github.com/maxliebscher/afntc/tree/b5b3e2cd9fd3c6d35b8935ad74318cdbdba06703) (commit `b5b3e2cd9fd3c6d35b8935ad74318cdbdba06703`).
+  Copyright (c) 2026 wrong-nebula. MIT License — see [`Packages/afntc/Licenses/LICENSE.txt`](Packages/afntc/Licenses/LICENSE.txt).
+
 ## Trademarks
 
 All third-party product names, trademarks, and registered trademarks referenced in notices or

@@ -329,7 +329,7 @@ class MossBrush final : public ISceneTool, public IGizmo
         m_Edited.Clear();
         m_Last.reset();
     }
-    void Paint(const Scene::PickHit& hit, float radius, float opacity)
+    void Paint(const Scene::PickHit& hit, float radius, float opacity, bool bakeImmediately = true)
     {
         auto& world = m_View.GetWorld();
         const auto* parent = world.GetComponent<Components::WorldTransform>(hit.Entity);
@@ -369,10 +369,19 @@ class MossBrush final : public ISceneTool, public IGizmo
         Components::MossPatch patch;
         patch.Density = ClampMossDensity(m_Settings->Density);
         patch.MossOnly = m_Settings->MossOnly;
-        m_Receivers.GetOrInsert(hit.Entity).push_back({hit.Point, radius});
+        const MossBrushRegion region{hit.Point, radius};
         m_View.GetUndoRedoService()->Execute(std::make_unique<MossStampCommand>(world, m_View.GetChangeNotifications(),
                                                                                 hit.Entity, local, decal, patch,
                                                                                 m_Models[m_Settings->Preset]));
+        if (bakeImmediately)
+        {
+            if (!BakeMossSurface(m_View, hit.Entity, m_BrushTextures, std::span<const MossBrushRegion>(&region, 1), false))
+                m_Receivers.GetOrInsert(hit.Entity).push_back(region);
+        }
+        else
+        {
+            m_Receivers.GetOrInsert(hit.Entity).push_back(region);
+        }
     }
     bool ChangePatch(ECS::World& world, ECS::EntityHandle entity)
     {
@@ -506,9 +515,15 @@ class MossBrush final : public ISceneTool, public IGizmo
             const auto local = hit.Best.Point - origin;
             const float coverage = MossCoverage(hit.Best.WorldNormal.y, local.x, local.y, local.z, m_Settings->Seed);
             if (coverage > 0.34f)
-                Paint(hit.Best, radius * 0.26f, coverage);
+                Paint(hit.Best, radius * 0.26f, coverage, false);
             else
                 EditPatches(hit.Best, radius * 0.28f, 0.34f - coverage);
+        }
+        // Batch all AutoPlace dabs into a single native bake call.
+        if (auto* regions = m_Receivers.Find(center.Entity); regions && !regions->empty())
+        {
+            if (BakeMossSurface(m_View, center.Entity, m_BrushTextures, *regions, false))
+                m_Receivers.Erase(center.Entity);
         }
     }
 

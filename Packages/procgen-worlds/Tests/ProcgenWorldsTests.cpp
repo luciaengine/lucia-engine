@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <vector>
 
@@ -359,7 +360,7 @@ TEST(ProcgenWorldsTests, SanitizeHandlesNaNAndInfParametersSafely)
     EXPECT_LE(settings.WorldMap.Height, 256u);
     EXPECT_TRUE(std::isfinite(settings.WorldMap.SeaLevel));
     EXPECT_TRUE(std::isfinite(settings.WorldMap.RadialFalloff));
-    EXPECT_LE(settings.Planet.Subdivisions, 4);
+    EXPECT_LE(settings.Planet.Subdivisions, 5);
     EXPECT_TRUE(std::isfinite(settings.Planet.TargetOceanFraction));
     EXPECT_TRUE(std::isfinite(settings.BorderSdf.OutlineWidth));
     EXPECT_TRUE(std::isfinite(settings.BorderSdf.MaxDistance));
@@ -574,6 +575,56 @@ TEST(ProcgenWorldSpawnerTests, HeadlessExtractionResolvesExternalMesh)
 
     Engine::Renderer::ProceduralMeshInstanceService::Get().ReleaseEntity(
         kProcgenWorldProviderId, world.GetWorldId(), entity, nullptr);
+}
+
+TEST(ProcgenWorldsTests, SpawnPlanetWrites1024x512TextureAndSupportsSubdivision5)
+{
+    const TestUtils::ScopedTempDir temp(
+        TestUtils::MakeUniqueTempDirectory("procgen-worlds-planet-hires"));
+    ECS::World world;
+    ProcgenWorldsSettings settings;
+    settings.Planet.Seed = 4096u;
+    settings.Planet.Subdivisions = 5;
+    settings.Sanitize();
+    EXPECT_EQ(settings.Planet.Subdivisions, 5);
+
+    const WorldSceneSpawnReport report = SpawnPlanetInWorld(
+        world, settings, {}, temp.Path(), nullptr, nullptr);
+    ASSERT_TRUE(report.RootEntity.IsValid());
+    // Icosphere level 5: 10 * 4^5 + 2 = 10,242 vertices, 20 * 4^5 = 20,480 triangles.
+    EXPECT_EQ(report.VertexCount, 10242);
+    EXPECT_EQ(report.TriangleCount, 20480);
+
+    const auto texPath = temp.Path() / "planet_4096_biomes.tga";
+    ASSERT_TRUE(std::filesystem::is_regular_file(texPath));
+    std::ifstream in(texPath, std::ios::binary);
+    std::uint8_t header[18]{};
+    ASSERT_TRUE(static_cast<bool>(in.read(reinterpret_cast<char*>(header), sizeof(header))));
+    const std::uint32_t width = static_cast<std::uint32_t>(header[12]) |
+                                (static_cast<std::uint32_t>(header[13]) << 8u);
+    const std::uint32_t height = static_cast<std::uint32_t>(header[14]) |
+                                 (static_cast<std::uint32_t>(header[15]) << 8u);
+    EXPECT_EQ(width, 1024u);
+    EXPECT_EQ(height, 512u);
+
+    // World map texture uses std::max(512u, w * 4u) resolution.
+    settings.WorldMap.Seed = 4097u;
+    settings.WorldMap.Width = 40u;
+    settings.WorldMap.Height = 28u;
+    const WorldSceneSpawnReport mapReport = SpawnWorldMapInWorld(
+        world, settings, {}, temp.Path(), nullptr, nullptr);
+    ASSERT_TRUE(mapReport.RootEntity.IsValid());
+    const auto mapTexPath = temp.Path() / "world_4097_biomes.tga";
+    ASSERT_TRUE(std::filesystem::is_regular_file(mapTexPath));
+    std::ifstream mapIn(mapTexPath, std::ios::binary);
+    std::uint8_t mapHeader[18]{};
+    ASSERT_TRUE(static_cast<bool>(mapIn.read(reinterpret_cast<char*>(mapHeader), sizeof(mapHeader))));
+    const std::uint32_t mapW = static_cast<std::uint32_t>(mapHeader[12]) |
+                               (static_cast<std::uint32_t>(mapHeader[13]) << 8u);
+    const std::uint32_t mapH = static_cast<std::uint32_t>(mapHeader[14]) |
+                               (static_cast<std::uint32_t>(mapHeader[15]) << 8u);
+    EXPECT_EQ(mapW, 512u);
+    EXPECT_EQ(mapH, 512u);
 }
 
 } // namespace

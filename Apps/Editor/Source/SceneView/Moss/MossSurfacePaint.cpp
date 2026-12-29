@@ -24,16 +24,16 @@
 #include "SceneView/Moss/MossBakeQueue.h"
 #include "SceneView/Moss/MossDistribution.h"
 #include "SceneView/Moss/MossTufts.h"
+#include "SceneView/Moss/NativeMossBaker.h"
 #include "SceneView/SceneViewController.h"
 #include "Types/PathUtils.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
-#include <mutex>
 #include <nlohmann/json.hpp>
-#include <unordered_map>
 
 namespace GameEngine::Editor
 {
@@ -155,14 +155,14 @@ class SurfaceBakeCommand final : public IEditorCommand
 
 } // namespace
 
-void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std::span<const GUID> brushTextures,
-                     std::span<const MossBrushRegion> regions)
+bool BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std::span<const GUID> brushTextures,
+                     std::span<const MossBrushRegion> regions, bool allowAsyncFallback)
 {
     auto& world = view.GetWorld();
     const auto* renderer = world.GetComponent<Components::MeshRenderer>(receiver);
     const auto* host = world.GetComponent<Components::WorldTransform>(receiver);
     if (!host)
-        return;
+        return true;
     auto& engine = EngineCore::GetInstance();
     auto& assets = engine.GetAssetManager();
     GUID guid{};
@@ -194,7 +194,7 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
         }
     }
     if (!mesh || mesh->Indices.empty())
-        return;
+        return true;
     std::vector<Dab> dabs;
     world.Query<ECS::Read<Components::Parent>, ECS::Read<Components::Transform>, ECS::Read<Components::DecalProjector>>()
         .Each([&](ECS::EntityHandle entity, const Components::Parent& parent, const Components::Transform& local,
@@ -214,81 +214,132 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
                   dabs.push_back({entity, pose, static_cast<size_t>(preset - brushTextures.begin()), decal.Opacity,
                                   density, mossOnly, bake}); });
     if (std::ranges::none_of(dabs, &Dab::Bake))
-        return;
+        return true;
     // Entity order is stable across archetype changes and deterministic for overlapping species.
     std::sort(dabs.begin(), dabs.end(), [](const Dab& a, const Dab& b)
               { return a.Entity < b.Entity; });
-    nlohmann::json request{{"instanceData", true}};
     const auto assetsRoot = engine.GetResolvedAssetRoot();
     const auto modelPath = model ? assets.ResolveAssetPath(model->GetPath()) : std::filesystem::path{};
     std::error_code ec;
     const bool generatedRock = !modelPath.empty() && std::filesystem::equivalent(
                                                          modelPath.parent_path(), assetsRoot / "Models/GeoloJS/Generated", ec);
-    if (generatedRock)
+    const auto directory = engine.GetResolvedAssetRoot() / "Models/Moss/Surfaces";
+
+    if (!generatedRock)
     {
-        request["assets"] = PathToUtf8(assetsRoot);
-        request["current"] = PathToUtf8(modelPath);
-        AssetMetadata original{};
-        if (!assets.GetRegistry().TryGetAssetMetadata(GUID{"5723f483-8ede-468c-a295-bb217e01d620"}, original))
-            return;
-        request["original"] = PathToUtf8(assets.ResolveAssetPath(original.Path));
-        auto& basis = request["hostBasis"] = nlohmann::json::array();
-        for (int i = 0; i < 3; ++i)
-            for (int j = 0; j < 3; ++j)
-                basis.push_back(host->Basis.GetGLM()[i][j]);
-    }
-    else
-    {
-        // Cache transformed mesh geometry per (guid, revision, basis) so repeated brush dabs
-        // avoid re-serializing dense meshes across the Node IPC boundary.
-        static std::mutex s_MeshCacheMutex;
-        static std::unordered_map<std::string, std::filesystem::path> s_MeshCachePaths;
-        std::string cacheKey = guid.ToString() + "#" + std::to_string(geometryRevision);
-        const auto& hostBasis = host->Basis.GetGLM();
-        for (int i = 0; i < 3; ++i)
-            for (int j = 0; j < 3; ++j)
-                cacheKey += "," + std::to_string(static_cast<int>(std::lround(hostBasis[i][j] * 1000.0f)));
-        std::filesystem::path cachedMeshPath;
+        // Fast synchronous native C++20 WeedsJS surface bake (zero Node.js dependency).
+        std::vector<float> rawPositions;
+        rawPositions.reserve(mesh->Vertices.size() * 3);
+        for (const auto& vertex : mesh->Vertices)
         {
-            std::lock_guard<std::mutex> lock(s_MeshCacheMutex);
-            auto it = s_MeshCachePaths.find(cacheKey);
-            std::error_code cacheEc;
-            if (it != s_MeshCachePaths.end() && std::filesystem::exists(it->second, cacheEc))
-            {
-                cachedMeshPath = it->second;
-            }
-            else
-            {
-                nlohmann::json meshJson;
-                auto& positions = meshJson["position"] = nlohmann::json::array();
-                for (const auto& vertex : mesh->Vertices)
-                {
-                    const auto p = hostBasis * glm::vec3(vertex.Position[0], vertex.Position[1], vertex.Position[2]);
-                    positions.push_back(p.x);
-                    positions.push_back(p.y);
-                    positions.push_back(p.z);
-                }
-                auto indices = mesh->Indices;
-                if (glm::determinant(hostBasis) < 0)
-                    for (size_t i = 0; i + 2 < indices.size(); i += 3)
-                        std::swap(indices[i + 1], indices[i + 2]);
-                meshJson["indices"] = std::move(indices);
-                const auto path = std::filesystem::temp_directory_path() /
-                                  ("lucia-moss-mesh-" + GUID::Generate().ToString() + ".json");
-                std::ofstream out(path, std::ios::binary);
-                out << meshJson;
-                if (out)
-                {
-                    cachedMeshPath = path;
-                    s_MeshCachePaths[cacheKey] = path;
-                }
-            }
+            rawPositions.push_back(vertex.Position[0]);
+            rawPositions.push_back(vertex.Position[1]);
+            rawPositions.push_back(vertex.Position[2]);
         }
-        if (!cachedMeshPath.empty())
-            request["meshFile"] = PathToUtf8(cachedMeshPath);
-        else
-            return;
+        NativeMossHostMesh hostMesh{};
+        hostMesh.MeshGuid = guid;
+        hostMesh.GeometryRevision = geometryRevision;
+        const auto& hostBasis = host->Basis.GetGLM();
+        for (int col = 0; col < 3; ++col)
+            for (int row = 0; row < 3; ++row)
+                hostMesh.HostBasis[col * 3 + row] = hostBasis[col][row];
+        hostMesh.Positions = rawPositions;
+        hostMesh.Indices = mesh->Indices;
+
+        std::vector<NativeMossStamp> nativeStamps;
+        nativeStamps.reserve(dabs.size());
+        for (const auto& dab : dabs)
+        {
+            NativeMossStamp stamp{};
+            const auto p = dab.Pose.Position - host->Position;
+            stamp.Position = {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)};
+            const auto& basis = dab.Pose.Basis.GetGLM();
+            for (int col = 0; col < 3; ++col)
+                for (int row = 0; row < 3; ++row)
+                    stamp.Basis[col * 3 + row] = basis[col][row];
+            stamp.Opacity = dab.Opacity;
+            stamp.Preset = dab.Species;
+            stamp.Density = dab.Density;
+            stamp.MossOnly = dab.MossOnly;
+            stamp.Bake = dab.Bake;
+            if (dab.Bake && !dab.MossOnly)
+            {
+                const auto* previous = world.GetComponent<Components::MeshRenderer>(dab.Entity);
+                AssetMetadata metadata{};
+                if (previous && assets.GetRegistry().TryGetAssetMetadata(previous->modelAssetGuid.ToGuid(), metadata))
+                    stamp.PreviousModelFile = PathToUtf8(metadata.Path.filename());
+            }
+            const Mathematics::Vector3 normal = Mathematics::Vector3(basis[1]).Normalize();
+            Scene::PickOptions options;
+            options.RestrictToEntity = receiver;
+            options.MaxDistance = .008f;
+            const auto pick = Editor::Picking::PickScene({dab.Pose.Position + normal * .004f, normal * -1.0f}, world, options);
+            if (pick.Hit && pick.Best.TriangleIndex < mesh->Indices.size() / 3)
+                stamp.FaceIndex = static_cast<uint32_t>(pick.Best.TriangleIndex);
+            nativeStamps.push_back(std::move(stamp));
+        }
+
+        std::vector<NativeMossBakeResult> baked;
+        std::string bakeError;
+        if (!NativeMossBaker::Bake(hostMesh, nativeStamps, directory, baked, &bakeError))
+        {
+            Logger::Log::Warning("Moss brush: native surface bake failed: {}", bakeError);
+            return true;
+        }
+
+        auto result = std::make_shared<SurfaceBake>();
+        result->Run = world.GetEntityHandleRun();
+        result->Receiver = receiver;
+        result->Rock = guid;
+        result->Changes = view.GetChangeNotifications();
+        result->Directory = directory;
+        auto& registry = assets.GetRegistry();
+        for (size_t i = 0; i < dabs.size(); ++i)
+        {
+            if (!dabs[i].Bake)
+                continue;
+            GUID coatModel;
+            if (!baked[i].ModelFile.empty())
+            {
+                const auto path = directory / baked[i].ModelFile;
+                const auto registered = registry.RegisterAssetByPath(path);
+                if (!registered.IsOk() || !registry.SetMetaValue(path, LodAssetSettings::kUseGlobalKey, "0") ||
+                    !registry.SetMetaValue(path, LodAssetSettings::kGenerateKey, "0"))
+                {
+                    Logger::Log::Warning("Moss brush: cannot register painted coat {}", PathToUtf8(path));
+                    return true;
+                }
+                coatModel = registered.Value();
+            }
+            nlohmann::json tufts = nlohmann::json::array();
+            for (const auto& t : baked[i].Tufts)
+                tufts.push_back({{"model", t.ModelFile}, {"position", t.Position}, {"basis", t.Basis}, {"color", t.Color}});
+            SurfaceBake::Patch patch{};
+            patch.Entity = dabs[i].Entity;
+            patch.Model = coatModel;
+            patch.Tufts = std::move(tufts);
+            result->Patches.push_back(std::move(patch));
+        }
+        view.GetUndoRedoService()->Execute(std::make_unique<SurfaceBakeCommand>(result));
+        return true;
     }
+
+    // Procedural boulder meshes require geolo/paint.mjs deformation against the original base rock.
+    if (!allowAsyncFallback)
+        return false;
+
+    nlohmann::json request{{"instanceData", true}};
+    request["assets"] = PathToUtf8(assetsRoot);
+    request["current"] = PathToUtf8(modelPath);
+    AssetMetadata original{};
+    if (!assets.GetRegistry().TryGetAssetMetadata(GUID{"5723f483-8ede-468c-a295-bb217e01d620"}, original))
+        return true;
+    request["original"] = PathToUtf8(assets.ResolveAssetPath(original.Path));
+    auto& hostBasisJson = request["hostBasis"] = nlohmann::json::array();
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j)
+            hostBasisJson.push_back(host->Basis.GetGLM()[i][j]);
+
     auto& stamps = request["stamps"] = nlohmann::json::array();
     for (const auto& dab : dabs)
     {
@@ -312,22 +363,10 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
         for (int i = 0; i < 3; ++i)
             for (int j = 0; j < 3; ++j)
                 columns.push_back(basis[i][j]);
-        if (!generatedRock)
-        {
-            const Mathematics::Vector3 normal = Mathematics::Vector3(basis[1]).Normalize();
-            Scene::PickOptions options;
-            options.RestrictToEntity = receiver;
-            options.MaxDistance = .008f;
-            const auto pick = Editor::Picking::PickScene({dab.Pose.Position + normal * .004f, normal * -1.0f}, world, options);
-            if (pick.Hit && pick.Best.TriangleIndex < mesh->Indices.size() / 3)
-                stamp["face"] = pick.Best.TriangleIndex;
-        }
         stamps.push_back(std::move(stamp));
     }
 
-    const auto directory = engine.GetResolvedAssetRoot() / "Models/Moss/Surfaces";
-    const auto script = ApplicationPaths::GetInstallAssetsRoot().parent_path() / "Tools/StandaloneThree" /
-                        (generatedRock ? "geolo/paint.mjs" : "moss/paint.mjs");
+    const auto script = ApplicationPaths::GetInstallAssetsRoot().parent_path() / "Tools/StandaloneThree/geolo/paint.mjs";
     auto result = std::make_shared<SurfaceBake>();
     result->Run = world.GetEntityHandleRun();
     result->Receiver = receiver;
@@ -353,14 +392,14 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
     const auto node = std::ranges::find(programs, Platform::FoundProgramKind::Executable, &Platform::FoundProgram::Kind);
     if (node == programs.end())
     {
-        Logger::Log::Warning("Moss brush: Node.js is required to bake the WeedsJS surface.");
+        Logger::Log::Warning("Moss brush: Node.js is required to bake the GeoloJS boulder surface.");
         return {};
     }
     const auto process = RunProcessCaptured(PathToUtf8(node->Path), {PathToUtf8(script), PathToUtf8(scratch.Path), PathToUtf8(directory)},
                                             std::chrono::minutes(2));
     if (process.exitCode != 0)
     {
-        Logger::Log::Warning("Moss brush: WeedsJS surface bake failed: {}", process.output);
+        Logger::Log::Warning("Moss brush: GeoloJS surface bake failed: {}", process.output);
         return {};
     }
     std::ifstream input(scratch.Path);
@@ -393,5 +432,6 @@ void BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
         }
         result->SetActive(result->Active);
     }; });
+    return true;
 }
 } // namespace GameEngine::Editor
