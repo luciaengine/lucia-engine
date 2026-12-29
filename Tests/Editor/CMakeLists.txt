@@ -1267,6 +1267,7 @@ set(EDITOR_TEST_SOURCES
 	# A cancelled color-grade wheel drag keeps the band offset and adds no undo step.
 	ColorGradeWheelCancelTests.cpp
 	RainPresetTests.cpp
+	FilmStockTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/PostProcessEffects/RainSettingsEffectInspector.cpp
 	# A color-grade band's hex field shows and reads the band's tint as #RRGGBB.
 	ColorGradeHexFieldTests.cpp
@@ -1291,7 +1292,8 @@ set(EDITOR_TEST_SOURCES
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/PostProcessEffects/BloomEffectInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/PostProcessEffects/ColorFilterEffectInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/AtmosphericCloudLayerInspector.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/PostProcessEffects/FilmSimulationEffectInspector.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/PostProcessEffects/FilmSimulation/FilmSimulationEffectInspector.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/PostProcessEffects/FilmSimulation/FilmStockPicker.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/PostProcessEffects/HeightFogEffectInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/PostProcessEffects/VolumetricFogEffectInspector.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/PostProcessEffects/VhsEffectInspector.cpp

@@ -1,12 +1,12 @@
 #include "Inspectors/PostProcessEffects/FilmSimulationEffectInspector.h"
 
 #include "InspectorRegistry.h"
-
 #include "Components/Rendering/PostProcessEffects/FilmSimulationEffect.h"
 #include "Editor/Entities/EditorECSHelpers.h"
 #include "Inspectors/InspectorComponent/InspectorColorPickerEdit.h"
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
 #include "Inspectors/InspectorDragHelpers.h"
+#include "Inspectors/PostProcessEffects/FilmSimulation/FilmStockPicker.h"
 #include "Mathematics/Interpolation.h"
 #include "UI/Controls/Foldout.h"
 #include "UI/StyleProperties.h"
@@ -332,6 +332,7 @@ void RegisterFilmSimulationEffectInspector()
                                { setter(film, next); }); }, tooltip);
         };
 
+        FilmStockPicker(*c).AddRows(ctx);
         AddComponentFloatRowWithDrag<Film>(
             ctx.Parent, "Film Frame Rate", c->FilmFrameRate,
             w, e, n, undo, "Change Film Frame Rate",

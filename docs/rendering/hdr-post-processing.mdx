@@ -131,6 +131,24 @@ CubeLutEffect.stage = Grade
 CubeLutEffect.lutAsset = [path="Luts/Grade.cube"]
 ```
 
+## Film stocks
+
+**Film Simulation** keeps its existing look when **Film Stock** is **Original**.
+Select a stock to grade the image without changing grain, halation, gate weave, or scratches.
+
+1. Add the **Film Simulation** package to the project.
+2. Place display LUTs in `Assets/Film Stocks`. Name each file `Stock + Process.cube`.
+   For example, `Daylight + Lab Scan.cube` and `Daylight + Warm Print.cube` define two processes for **Daylight**.
+3. Add **Film Simulation** to a Post Process Volume.
+4. Choose **Film Stock**, then **Process**. The inspector keeps the current process when the new stock has it.
+   Otherwise it selects **Lab Scan** or the first available process.
+5. Adjust **Stock Mix** from zero to one. Choose **Original** to remove the stock.
+
+Each volume has one LUT slot. A film stock uses the **Finish** stage.
+If the volume also has a **LUT** effect, the stock takes precedence.
+Choose **Original**, set **Stock Mix** to zero, or disable **Film Simulation** to use the separate LUT again.
+The scene stores the selected asset reference and strength. Keep the LUT in the project when you share the scene.
+
 ## Bloom controls
 
 Bloom adds a glow effect around bright areas of the image.
