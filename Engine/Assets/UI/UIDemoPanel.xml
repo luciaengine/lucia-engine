@@ -22,11 +22,6 @@
                 <Button class="segmented-button" text="Details" />
                 <Button class="segmented-button" text="Advanced" />
             </UIElement>
-            <UIElement class="inspector-subtab-row ui-demo-segmented-row">
-                <Button class="segmented-button segmented-button-accent segmented-button-selected" text="Raise" />
-                <Button class="segmented-button segmented-button-accent" text="Lower" />
-                <Button class="segmented-button segmented-button-accent" text="Paint" />
-            </UIElement>
 
             <Label class="ui-demo-section-header">Selection &amp; Dropdowns</Label>
             <Checkbox id="UIDemoCheckbox" class="ui-demo-checkbox" checked="true" text="Enable debug flag" />

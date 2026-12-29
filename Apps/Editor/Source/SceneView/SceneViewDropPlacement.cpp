@@ -130,12 +130,13 @@ void PlaceDroppedRoot(ECS::World& world, ECS::EntityHandle root, const Mathemati
 
 SceneViewDropMesh PickSceneViewDropMesh(const Mathematics::WorldRay& cameraRay,
                                         ECS::World& world,
-                                        std::span<const ECS::EntityHandle> ignoreEntities)
+                                        std::span<const ECS::EntityHandle> ignoreEntities,
+                                        bool includeTerrain)
 {
     const Mathematics::WorldRay ray{cameraRay.Origin, NormalizeDir(cameraRay.Direction)};
 
     Scene::PickOptions pickOpts;
-    pickOpts.IncludeTerrain = false;
+    pickOpts.IncludeTerrain = includeTerrain;
     pickOpts.IncludeBoundsFallback = true;
     pickOpts.IgnoreEntities = ignoreEntities;
     const auto pick = Picking::PickScene(ray, world, pickOpts);

@@ -4,9 +4,9 @@
      and shows the state line alone in its narrowest forms. -->
 <UIElement class="terrain-brush-bar">
   <UIElement class="terrain-brush-bar-modes">
-    <Button id="terrain-brush-raise" class="segmented-button segmented-button-accent terrain-brush-bar-mode" />
-    <Button id="terrain-brush-lower" class="segmented-button segmented-button-accent terrain-brush-bar-mode" />
-    <Button id="terrain-brush-paint" class="segmented-button segmented-button-accent terrain-brush-bar-mode" />
+    <Button id="terrain-brush-raise" class="segmented-button terrain-brush-bar-mode" />
+    <Button id="terrain-brush-lower" class="segmented-button terrain-brush-bar-mode" />
+    <Button id="terrain-brush-paint" class="segmented-button terrain-brush-bar-mode" />
   </UIElement>
   <UIElement class="terrain-brush-bar-group">
     <Label id="terrain-brush-size-caption" class="terrain-brush-bar-caption" text="Radius" />

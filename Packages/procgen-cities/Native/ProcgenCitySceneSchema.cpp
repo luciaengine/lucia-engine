@@ -115,6 +115,7 @@ public:
         outLines.push_back("ProcgenCity.residentialMaxFloors = " + std::to_string(comp->ResidentialMaxFloors));
         outLines.push_back("ProcgenCity.maxBuildings = " + std::to_string(comp->MaxBuildings));
         outLines.push_back(std::string("ProcgenCity.castsShadows = ") + (comp->CastsShadows ? "true" : "false"));
+        outLines.push_back(std::string("ProcgenCity.useRichSceneHierarchy = ") + (comp->UseRichSceneHierarchy ? "true" : "false"));
         outLines.push_back("ProcgenCity.revision = " + std::to_string(comp->Revision));
     }
 
@@ -203,6 +204,8 @@ public:
         }
         else if (key == "castsshadows")
             ok = ParseBool(value, comp.CastsShadows, outError);
+        else if (key == "userichscenehierarchy")
+            ok = ParseBool(value, comp.UseRichSceneHierarchy, outError);
         else if (key == "revision")
         {
             ok = ParseInt(value, tmpInt, outError);

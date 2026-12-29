@@ -533,6 +533,7 @@ set(EDITOR_SOURCES
 	Source/Terrain/TerrainGrass/TerrainGrassRegionRows.cpp
 	Source/Terrain/TerrainColorZoneInspector.cpp
 	Source/Terrain/TerrainMaterialLibraryMint.cpp
+	Source/Terrain/TerrainMaterialDropModal.cpp
 	Source/Terrain/TerrainMaterialLibraryInspector.cpp
 	Source/Navigation/NavigationBakedDataSave.cpp
 	Source/Terrain/TerrainGrass/TerrainGrassVocabulary.cpp

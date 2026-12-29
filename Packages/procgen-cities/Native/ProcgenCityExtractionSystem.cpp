@@ -38,6 +38,12 @@ void ProcgenCityExtractionSystem::Update(ECS::World& world, float /*deltaTime*/)
     world.Query<ECS::Read<Components::ProcgenCity>>().Each(
         [&](ECS::EntityHandle entity, const Components::ProcgenCity& comp)
         {
+            if (comp.UseRichSceneHierarchy)
+            {
+                Engine::Renderer::ProceduralMeshInstanceService::Get().ReleaseEntity(
+                    kProcgenCityProviderId, worldId, entity, m_RenderServices);
+                return;
+            }
             const uint64_t entityBits = entity.Bits();
             seenEntities.insert(entityBits);
 

@@ -14,6 +14,8 @@
 #include "Editor/EditorPaths.h"
 #include "Editor/Materials/MaterialFile.h"
 #include "Engine/Rendering/MaterialCompiler.h"
+#include "Engine/Rendering/MaterialRegistry.h"
+#include "Engine/Rendering/ProceduralMeshInstanceService.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "FileSystem/FileSystem.h"
 #include "Logger/Logger.h"
@@ -122,10 +124,12 @@ GUID CreateAndAssignFreshMaterial(ECS::World& world, ECS::EntityHandle entity,
         rs->RegisterAndPrewarmMaterial(newGuid, doc);
     }
 
-    auto* mr = world.GetComponentForWrite<Components::MeshRenderer>(entity);
-    if (!mr)
+    if (auto* mr = world.GetComponentForWrite<Components::MeshRenderer>(entity))
+        mr->materialAssetGuid.Set(newGuid);
+    else if (Engine::Renderer::ProceduralMeshInstanceService::Get().HasEntity(world.GetWorldId(), entity))
+        SetEntityMaterialPointer(world, entity, newGuid);
+    else
         return GUID::Null();
-    mr->materialAssetGuid.Set(newGuid);
 
     return newGuid;
 }
@@ -214,20 +218,47 @@ bool RecreateMaterialFile(const std::filesystem::path& path, const std::string& 
     return true;
 }
 
+GUID GetEntityMaterialPointer(ECS::World& world, ECS::EntityHandle entity)
+{
+    if (!entity.IsValid() || !world.IsValid(entity))
+        return GUID::Null();
+    if (const auto* mr = world.GetComponent<Components::MeshRenderer>(entity))
+        return mr->materialAssetGuid.ToGuid();
+    return Engine::Renderer::ProceduralMeshInstanceService::Get().GetEntityMaterialOverride(
+        world.GetWorldId(), entity);
+}
+
 void SetEntityMaterialPointer(ECS::World& world,
                               ECS::EntityHandle entity,
                               const GUID& matGuid)
 {
     if (!entity.IsValid() || !world.IsValid(entity))
         return;
-    auto* mr = world.GetComponentForWrite<Components::MeshRenderer>(entity);
-    if (!mr)
+    if (auto* mr = world.GetComponentForWrite<Components::MeshRenderer>(entity))
+    {
+        if (matGuid.IsNull())
+            mr->materialAssetGuid.Clear();
+        else
+            mr->materialAssetGuid.Set(matGuid);
+        return;
+    }
+
+    auto& procedural = Engine::Renderer::ProceduralMeshInstanceService::Get();
+    if (!procedural.HasEntity(world.GetWorldId(), entity))
         return;
 
-    if (matGuid.IsNull())
-        mr->materialAssetGuid.Clear();
-    else
-        mr->materialAssetGuid.Set(matGuid);
+    Engine::Renderer::RenderServices* rs =
+        EngineCore::GetInstance().IsInitialized() ? EngineCore::GetInstance().GetRenderServices() : nullptr;
+    if (!matGuid.IsNull() && rs && rs->Materials().Registry().Find(matGuid) == nullptr)
+    {
+        auto& am = EngineCore::GetInstance().GetAssetManager();
+        SharedPtr<Asset> asset = am.GetAsset(matGuid);
+        if (!asset)
+            asset = am.LoadAssetAsync(matGuid, AssetLoadPriority::High).get();
+        if (auto* matAsset = dynamic_cast<MaterialAsset*>(asset.get()))
+            rs->RegisterAndPrewarmMaterial(matGuid, matAsset->GetDocument());
+    }
+    (void)procedural.SetEntityMaterialOverride(world.GetWorldId(), entity, matGuid, rs);
 }
 
 bool RewriteMaterialTextureSlot(const GUID& matGuid,
@@ -294,8 +325,10 @@ bool AssignTextureToEntityMaterialSlot(ECS::World& world,
     if (!entity.IsValid() || !world.IsValid(entity))
         return false;
 
-    auto* mr = world.GetComponent<Components::MeshRenderer>(entity);
-    if (!mr)
+    const auto* mr = world.GetComponent<Components::MeshRenderer>(entity);
+    const bool isProcedural =
+        !mr && Engine::Renderer::ProceduralMeshInstanceService::Get().HasEntity(world.GetWorldId(), entity);
+    if (!mr && !isProcedural)
         return false;
 
     // Capture MeshRenderer fields as they were before we touch anything.

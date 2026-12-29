@@ -7,6 +7,7 @@
 #include "ProcgenCitySceneSchema.h"
 
 #include "Assets/ModelAsset.h"
+#include "Components/Name.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
@@ -1157,7 +1158,7 @@ TEST_F(CityDrivingTest, CircuitClosesWithClearWheelPathsAndFourCityConnections)
             ray.maxDistance = 51.0f;
             Physics::RayCastResult hit{};
             ASSERT_TRUE(PhysicsECS::PhysicsWorldService::Get().RayCast(ray, hit)) << a.Id;
-            ASSERT_NEAR(hit.hitPoint.Y, 0.0, 0.001) << a.Id;
+            ASSERT_NEAR(hit.hitPoint.Y, static_cast<double>(kGroundClearance), 0.001) << a.Id;
         }
     }
     ASSERT_NE(first, nullptr);
@@ -1389,12 +1390,14 @@ TEST(ProcgenCitiesTests, NormalCityGeneratesSceneryHousesAndCachedPbrDefaults)
     EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / (prefix + "_roofs.obj")));
 
     const auto defaultsDir = temp.Path() / "Defaults";
-    for (const char* name : {"default_road", "default_building", "default_stone", "default_bark"})
+    for (const char* name : {"default_road", "default_building", "default_commercial", "default_roof",
+                             "default_sidewalk", "default_grass", "default_stone", "default_bark",
+                             "default_foliage", "default_leaves"})
     {
-        EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / (std::string(name) + "_albedo.png")));
-        EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / (std::string(name) + "_normal.png")));
-        EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / (std::string(name) + "_roughness.png")));
-        EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / (std::string(name) + ".material")));
+        EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / (std::string(name) + "_albedo.png"))) << name;
+        EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / (std::string(name) + "_normal.png"))) << name;
+        EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / (std::string(name) + "_roughness.png"))) << name;
+        EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / (std::string(name) + ".material"))) << name;
     }
     EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / "default_tree.obj"));
     EXPECT_TRUE(std::filesystem::is_regular_file(defaultsDir / "default_stone.obj"));
@@ -1407,13 +1410,226 @@ TEST(ProcgenCitiesTests, NormalCityGeneratesSceneryHousesAndCachedPbrDefaults)
     EXPECT_TRUE(cached.WrittenFiles.empty());
     EXPECT_FALSE(cached.RoadMaterial.IsNull());
     EXPECT_FALSE(cached.BuildingMaterial.IsNull());
+    EXPECT_FALSE(cached.CommercialMaterial.IsNull());
+    EXPECT_FALSE(cached.RoofMaterial.IsNull());
+    EXPECT_FALSE(cached.SidewalkMaterial.IsNull());
+    EXPECT_FALSE(cached.GrassMaterial.IsNull());
+    EXPECT_FALSE(cached.FoliageMaterial.IsNull());
+    EXPECT_FALSE(cached.LeavesMaterial.IsNull());
     EXPECT_FALSE(cached.TreeProp.IsNull());
     EXPECT_FALSE(cached.HouseProp.IsNull());
+}
+
+TEST(ProcgenCitiesTests, BuildingObjNonAtlasUsesFaceAlignedUvsOnAllWallsAndRoofs)
+{
+    BuildingLot lot{};
+    lot.Id = 7u;
+    lot.Zone = ZoneType::Residential;
+    const float angle = 0.52f; // ~30 degrees rotated lot
+    lot.Footprint.Center = {12.0f, -8.0f};
+    lot.Footprint.HalfWidth = 6.0f;
+    lot.Footprint.HalfDepth = 5.0f;
+    lot.Footprint.AxisU = {std::cos(angle), std::sin(angle)};
+    lot.Footprint.AxisV = {-std::sin(angle), std::cos(angle)};
+
+    BuildingGrammarParams params{};
+    params.ResidentialMinFloors = 3;
+    params.ResidentialMaxFloors = 3;
+    params.EnableRoofVariety = true;
+
+    GeneratedBuilding flatBldg{};
+    bool foundFlat = false;
+    for (std::uint32_t seed = 1u; seed < 50u; ++seed)
+    {
+        GeneratedBuilding candidate = GenerateBuilding(lot, params, seed);
+        if (candidate.Roof == RoofType::Flat && candidate.Mesh.IsValid())
+        {
+            flatBldg = std::move(candidate);
+            foundFlat = true;
+            break;
+        }
+    }
+    ASSERT_TRUE(foundFlat);
+
+    Mathematics::Vector3 bMin{}, bMax{};
+    const std::string obj = BuildBuildingObj(
+        flatBldg, lot.Footprint.Center, bMin, bMax, /*useAtlas=*/false);
+
+    std::vector<Mathematics::Vector2> uvs;
+    std::vector<Mathematics::Vector3> norms;
+    std::istringstream in(obj);
+    std::string line;
+    while (std::getline(in, line))
+    {
+        std::istringstream ls(line);
+        std::string tag;
+        ls >> tag;
+        if (tag == "vt")
+        {
+            float u = 0.0f, v = 0.0f;
+            ls >> u >> v;
+            uvs.emplace_back(u, v);
+        }
+        else if (tag == "vn")
+        {
+            float x = 0.0f, y = 0.0f, z = 0.0f;
+            ls >> x >> y >> z;
+            norms.emplace_back(x, y, z);
+        }
+    }
+    ASSERT_EQ(uvs.size(), norms.size());
+    ASSERT_GT(uvs.size(), 12u);
+
+    auto checkSpread = [](float minVal, float maxVal, const char* label) {
+        EXPECT_GT(maxVal - minVal, 0.25f) << label;
+    };
+
+    float roofMinU = 1e9f, roofMaxU = -1e9f, roofMinV = 1e9f, roofMaxV = -1e9f;
+    int roofVerts = 0;
+    struct WallGroup
+    {
+        Mathematics::Vector3 Normal;
+        float MinU = 1e9f, MaxU = -1e9f, MinV = 1e9f, MaxV = -1e9f;
+    };
+    std::vector<WallGroup> walls;
+
+    for (std::size_t i = 0; i < norms.size(); ++i)
+    {
+        const auto& n = norms[i];
+        const auto& uv = uvs[i];
+        if (n.y > 0.75f)
+        {
+            ++roofVerts;
+            roofMinU = std::min(roofMinU, uv.x);
+            roofMaxU = std::max(roofMaxU, uv.x);
+            roofMinV = std::min(roofMinV, uv.y);
+            roofMaxV = std::max(roofMaxV, uv.y);
+        }
+        else if (std::abs(n.y) < 0.25f)
+        {
+            bool matched = false;
+            for (auto& g : walls)
+            {
+                if (Mathematics::Vector3::Dot(g.Normal, n) > 0.98f)
+                {
+                    g.MinU = std::min(g.MinU, uv.x);
+                    g.MaxU = std::max(g.MaxU, uv.x);
+                    g.MinV = std::min(g.MinV, uv.y);
+                    g.MaxV = std::max(g.MaxV, uv.y);
+                    matched = true;
+                    break;
+                }
+            }
+            if (!matched)
+                walls.push_back({n, uv.x, uv.x, uv.y, uv.y});
+        }
+    }
+
+    ASSERT_GT(roofVerts, 0);
+    checkSpread(roofMinU, roofMaxU, "flat roof U");
+    checkSpread(roofMinV, roofMaxV, "flat roof V");
+    ASSERT_GE(walls.size(), 4u);
+    for (std::size_t i = 0; i < walls.size(); ++i)
+    {
+        checkSpread(walls[i].MinU, walls[i].MaxU, "wall U");
+        checkSpread(walls[i].MinV, walls[i].MaxV, "wall V");
+    }
+}
+
+TEST(ProcgenCitiesTests, FlatCityAppliesFiveMillimeterGroundClearanceAndSmoothHillsTerrain)
+{
+    // 1. Flat city: 5mm clearance above y=0 and split building roofs/windows/trim when overriding material.
+    {
+        const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-city-flat-lift"));
+        ECS::World world;
+        CitySettings settings = LoadCityPlan(CityPlan::Downtown);
+        settings.RaceCircuit = false;
+        CitySceneOverrides overrides;
+        overrides.MaxBuildings = 12;
+        overrides.BuildingMaterialAsset = GUID::Derive(GUID::Null(), "test-override-mat");
+
+        const CitySceneSpawnReport report = SpawnCityInWorld(world, settings, overrides, temp.Path(), {}, nullptr);
+        ASSERT_TRUE(report.RootEntity.IsValid()) << report.Summary;
+
+        const std::string prefix = "city_" + std::to_string(settings.Seed);
+        EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / (prefix + "_building_roofs.obj")));
+        EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / (prefix + "_building_windows.obj")));
+        EXPECT_TRUE(std::filesystem::is_regular_file(temp.Path() / (prefix + "_building_trim.obj")));
+
+        bool sawDrivingSurface = false;
+        bool sawBuilding = false;
+        world.Query<ECS::Read<Components::Name>, ECS::Read<Components::Transform>>().Each(
+            [&](ECS::EntityHandle, const Components::Name& name, const Components::Transform& xf) {
+                const std::string_view label(name.value);
+                if (label == "Driving Surface")
+                {
+                    sawDrivingSurface = true;
+                    EXPECT_NEAR(static_cast<float>(xf.Position.Y) + 0.5f, kGroundClearance, 1e-4f);
+                }
+                else if (label.rfind("Building_", 0) == 0)
+                {
+                    sawBuilding = true;
+                    EXPECT_NEAR(static_cast<float>(xf.Position.Y), kGroundClearance, 1e-4f);
+                }
+            });
+        EXPECT_TRUE(sawDrivingSurface);
+        EXPECT_TRUE(sawBuilding);
+    }
+
+    // 2. Hills circuit: shared-vertex indexed terrain mesh with smooth non-axis-aligned normals.
+    {
+        const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("procgen-city-smooth-hills"));
+        ECS::World world;
+        CitySettings settings = LoadCityPlan(CityPlan::RaceTrack);
+        settings.Terrain = TrackTerrain::Hills;
+        CitySceneOverrides overrides;
+        overrides.MaxBuildings = 8;
+
+        const CitySceneSpawnReport report = SpawnCityInWorld(world, settings, overrides, temp.Path(), {}, nullptr);
+        ASSERT_TRUE(report.RootEntity.IsValid()) << report.Summary;
+
+        std::filesystem::path landscapePath;
+        for (const auto& file : report.WrittenFiles)
+        {
+            if (file.filename().string().find("_landscape.obj") != std::string::npos)
+            {
+                landscapePath = file;
+                break;
+            }
+        }
+        ASSERT_FALSE(landscapePath.empty());
+        std::ifstream in(landscapePath);
+        ASSERT_TRUE(in.is_open());
+
+        std::size_t vertCount = 0;
+        std::size_t faceCount = 0;
+        std::size_t slopedNorms = 0;
+        std::string line;
+        while (std::getline(in, line))
+        {
+            if (line.rfind("v ", 0) == 0)
+                ++vertCount;
+            else if (line.rfind("f ", 0) == 0)
+                ++faceCount;
+            else if (line.rfind("vn ", 0) == 0)
+            {
+                std::istringstream ls(line.substr(3));
+                float nx = 0.0f, ny = 0.0f, nz = 0.0f;
+                ls >> nx >> ny >> nz;
+                if (ny < 0.99f)
+                    ++slopedNorms;
+            }
+        }
+        ASSERT_GT(vertCount, 6000u);
+        EXPECT_GT(faceCount * 3u, vertCount * 4u);
+        EXPECT_GT(slopedNorms, 100u);
+    }
 }
 
 TEST(ProcgenCitySpawnerTests, MeshBuilderIncludesVariedGeometryAndReactsToIntAndFloatEdits)
 {
     Components::ProcgenCity base{};
+    EXPECT_FLOAT_EQ(base.RoadThickness, 0.02f);
     base.Seed = 2026u;
     base.WorldRadius = 110.0f;
     base.FloorHeight = 3.2f;
@@ -1425,6 +1641,7 @@ TEST(ProcgenCitySpawnerTests, MeshBuilderIncludesVariedGeometryAndReactsToIntAnd
     const ProcgenCityCpuMesh meshARepeat = BuildProcgenCity(base);
     ASSERT_NE(meshA.CpuMesh, nullptr);
     ASSERT_NE(meshARepeat.CpuMesh, nullptr);
+    EXPECT_GE(meshA.LocalBounds.center.y - meshA.LocalBounds.halfExtents.y, 0.0049f);
     EXPECT_EQ(meshA.Revision, meshARepeat.Revision);
     EXPECT_EQ(meshA.CpuMesh->Vertices.size(), meshARepeat.CpuMesh->Vertices.size());
     EXPECT_EQ(meshA.CpuMesh->Indices.size(), meshARepeat.CpuMesh->Indices.size());

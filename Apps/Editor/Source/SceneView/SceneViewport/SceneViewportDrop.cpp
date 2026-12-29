@@ -13,6 +13,7 @@
 #include "Components/Rendering/GaussianSplatRenderer.h"
 #include "Components/Rendering/LensFlareSource.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Terrain/Terrain.h"
 #include "Components/Transform.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
@@ -35,6 +36,7 @@
 #include "SceneView/SceneViewport/SceneViewportDropRegistry.h"
 #include "SceneView/SceneViewport/SceneViewportDropServices.h"
 #include "SceneView/SceneViewport/SceneViewportEdits.h"
+#include "Terrain/TerrainMaterialDropModal.h"
 #include "Types/StringUtils.h"
 #include "UI/Interaction/DragDrop/DragDropManager.h"
 #include "UI/Interaction/Payload.h"
@@ -734,14 +736,36 @@ void SceneViewportDrop::PerformDrop(const UI::Interaction::DropRequest& request)
         }
 
         const AssetType assetType = GetAssetTypeFromExtension(filePath.extension().string());
+        auto openTerrainLayerPicker = [this, ui, world, filePath, assetType, &binding](ECS::EntityHandle terrainEntity) {
+            UIElement* root = ui ? ui->GetRootElement() : nullptr;
+            if (!root)
+                return;
+            auto* modal = TerrainMaterialDropModal::FindOrCreate(*root);
+            if (!modal)
+                return;
+            const auto layers = TerrainMaterialDropModal::BuildLayerOptions(*world, terrainEntity);
+            ECS::World* worldPtr = world;
+            const SceneViewportBinding& b = binding;
+            modal->Show(filePath.filename().string(), assetType, layers,
+                        [this, worldPtr, terrainEntity, filePath, assetType,
+                         undo = b.Undo, notifications = b.Notifications, onDirty = b.OnDirty](uint32_t role) {
+                            if (m_Pane.GetWorld() != worldPtr || !worldPtr->IsValid(terrainEntity))
+                                return;
+                            (void)ApplyAssetToTerrainLayer(
+                                *worldPtr, terrainEntity, role, filePath, assetType, undo, notifications, onDirty);
+                        });
+        };
         if (assetType == AssetType::Material)
         {
-            const Editor::SceneViewDropMesh dropMesh = Editor::PickSceneViewDropMesh(ray, *world, PreviewEntities());
+            const Editor::SceneViewDropMesh dropMesh =
+                Editor::PickSceneViewDropMesh(ray, *world, PreviewEntities(), /*includeTerrain=*/true);
             if (dropMesh.Pending)
             {
                 ECS::World* worldPtr = world;
                 Editor::RunWhenReady(
-                    [worldPtr, ray] { return !Editor::PickSceneViewDropMesh(ray, *worldPtr).Pending; },
+                    [worldPtr, ray] {
+                        return !Editor::PickSceneViewDropMesh(ray, *worldPtr, {}, /*includeTerrain=*/true).Pending;
+                    },
                     &m_Pane, worldPtr,
                     [this, worldPtr, ray, filePath]
                     {
@@ -751,9 +775,31 @@ void SceneViewportDrop::PerformDrop(const UI::Interaction::DropRequest& request)
                         if (!svc || !svc->Context || !svc->Context->Assets)
                             return;
                         const Editor::SceneViewDropMesh resolved =
-                            Editor::PickSceneViewDropMesh(ray, *worldPtr, PreviewEntities());
+                            Editor::PickSceneViewDropMesh(ray, *worldPtr, PreviewEntities(), /*includeTerrain=*/true);
                         if (!resolved.Entity.IsValid())
                             return;
+                        if (worldPtr->HasComponent<Components::Terrain>(resolved.Entity))
+                        {
+                            UIManager* ownerUi = m_Pane.GetOwnerManager();
+                            UIElement* root = ownerUi ? ownerUi->GetRootElement() : nullptr;
+                            if (auto* modal = root ? TerrainMaterialDropModal::FindOrCreate(*root) : nullptr)
+                            {
+                                const auto layers =
+                                    TerrainMaterialDropModal::BuildLayerOptions(*worldPtr, resolved.Entity);
+                                const SceneViewportBinding& b = m_Pane.GetBinding();
+                                modal->Show(
+                                    filePath.filename().string(), AssetType::Material, layers,
+                                    [this, worldPtr, terrainEntity = resolved.Entity, filePath,
+                                     undo = b.Undo, notifications = b.Notifications, onDirty = b.OnDirty](uint32_t role) {
+                                        if (m_Pane.GetWorld() != worldPtr || !worldPtr->IsValid(terrainEntity))
+                                            return;
+                                        (void)ApplyAssetToTerrainLayer(
+                                            *worldPtr, terrainEntity, role, filePath, AssetType::Material,
+                                            undo, notifications, onDirty);
+                                    });
+                            }
+                            return;
+                        }
                         auto& assetMgr = *svc->Context->Assets;
                         const GUID materialGuid = assetMgr.ResolveAssetGuid(filePath);
                         if (materialGuid.IsNull())
@@ -773,6 +819,11 @@ void SceneViewportDrop::PerformDrop(const UI::Interaction::DropRequest& request)
                 return;
             }
             const ECS::EntityHandle hitEntity = dropMesh.Entity;
+            if (hitEntity.IsValid() && world->HasComponent<Components::Terrain>(hitEntity))
+            {
+                openTerrainLayerPicker(hitEntity);
+                return;
+            }
             const bool onMesh = hitEntity.IsValid();
             if (onMesh)
             {
@@ -797,12 +848,15 @@ void SceneViewportDrop::PerformDrop(const UI::Interaction::DropRequest& request)
 
         if (assetType == AssetType::Texture)
         {
-            const Editor::SceneViewDropMesh dropMesh = Editor::PickSceneViewDropMesh(ray, *world, PreviewEntities());
+            const Editor::SceneViewDropMesh dropMesh =
+                Editor::PickSceneViewDropMesh(ray, *world, PreviewEntities(), /*includeTerrain=*/true);
             if (dropMesh.Pending)
             {
                 ECS::World* worldPtr = world;
                 Editor::RunWhenReady(
-                    [worldPtr, ray] { return !Editor::PickSceneViewDropMesh(ray, *worldPtr).Pending; },
+                    [worldPtr, ray] {
+                        return !Editor::PickSceneViewDropMesh(ray, *worldPtr, {}, /*includeTerrain=*/true).Pending;
+                    },
                     &m_Pane, worldPtr,
                     [this, worldPtr, ray, filePath]
                     {
@@ -812,9 +866,31 @@ void SceneViewportDrop::PerformDrop(const UI::Interaction::DropRequest& request)
                         if (!svc || !svc->Context || !svc->Context->Assets)
                             return;
                         const Editor::SceneViewDropMesh resolved =
-                            Editor::PickSceneViewDropMesh(ray, *worldPtr, PreviewEntities());
+                            Editor::PickSceneViewDropMesh(ray, *worldPtr, PreviewEntities(), /*includeTerrain=*/true);
                         if (!resolved.Entity.IsValid())
                             return;
+                        if (worldPtr->HasComponent<Components::Terrain>(resolved.Entity))
+                        {
+                            UIManager* ownerUi = m_Pane.GetOwnerManager();
+                            UIElement* root = ownerUi ? ownerUi->GetRootElement() : nullptr;
+                            if (auto* modal = root ? TerrainMaterialDropModal::FindOrCreate(*root) : nullptr)
+                            {
+                                const auto layers =
+                                    TerrainMaterialDropModal::BuildLayerOptions(*worldPtr, resolved.Entity);
+                                const SceneViewportBinding& b = m_Pane.GetBinding();
+                                modal->Show(
+                                    filePath.filename().string(), AssetType::Texture, layers,
+                                    [this, worldPtr, terrainEntity = resolved.Entity, filePath,
+                                     undo = b.Undo, notifications = b.Notifications, onDirty = b.OnDirty](uint32_t role) {
+                                        if (m_Pane.GetWorld() != worldPtr || !worldPtr->IsValid(terrainEntity))
+                                            return;
+                                        (void)ApplyAssetToTerrainLayer(
+                                            *worldPtr, terrainEntity, role, filePath, AssetType::Texture,
+                                            undo, notifications, onDirty);
+                                    });
+                            }
+                            return;
+                        }
                         const GUID textureGuid = svc->Context->Assets->ResolveAssetGuid(filePath);
                         if (textureGuid.IsNull())
                             return;
@@ -831,6 +907,11 @@ void SceneViewportDrop::PerformDrop(const UI::Interaction::DropRequest& request)
                 return;
             }
             const ECS::EntityHandle hitEntity = dropMesh.Entity;
+            if (hitEntity.IsValid() && world->HasComponent<Components::Terrain>(hitEntity))
+            {
+                openTerrainLayerPicker(hitEntity);
+                return;
+            }
             const bool onMesh = hitEntity.IsValid();
 
             if (onMesh)
@@ -1553,7 +1634,7 @@ void SceneViewportDrop::SetAssetFilesDropPreview(UI::Interaction::DragDropManage
 
             const ECS::EntityHandle hitEntity =
                 Editor::PickSceneViewDropMesh(PointerRay(controller, DragPointerInPane(dragDrop)), *world,
-                                              PreviewEntities())
+                                              PreviewEntities(), /*includeTerrain=*/true)
                     .Entity;
 
             if (hitEntity != m_DropTargetHighlight)

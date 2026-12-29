@@ -137,3 +137,26 @@
     border-bottom: 1px solid rgba(255, 255, 255, 0.2);
     padding-bottom: 4px;
 }
+
+/* Match Inspector foldout and accordion headers instead of the default bright plate / blue tint. */
+.ui-demo-panel .foldout > .foldout-header {
+    background-color: rgba(0, 0, 0, 0.13);
+    border-radius: 0;
+    padding: 4px 12px;
+}
+
+.ui-demo-panel .foldout > .foldout-header:hover {
+    background-color: rgba(0, 0, 0, 0.18);
+}
+
+.ui-demo-panel .foldout > .foldout-header.pressed {
+    background-color: rgba(0, 0, 0, 0.23);
+}
+
+.ui-demo-panel .foldout .foldout-content {
+    color: var(--ui_color_text_dim);
+}
+
+.ui-demo-panel .accordion[mode="exclusive"] > .foldout.expanded .foldout-header {
+    background-color: rgba(0, 0, 0, 0.18);
+}

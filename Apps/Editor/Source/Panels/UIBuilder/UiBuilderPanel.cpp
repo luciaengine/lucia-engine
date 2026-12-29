@@ -3,6 +3,7 @@
 #include "Assets/AssetRegistry.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Input/InputSystem.h"
+#include "Inspectors/InspectorDragHelpers.h"
 #include "Input/KeyCodes.h"
 #include "Types/ColorUtils.h"
 #include "Types/StringId.h"
@@ -148,6 +149,24 @@ std::string BuildExportBundle(const UiBuilderDocument& document)
     return "<!-- XML -->\n" + document.ExportXml() + "\n/* CSS */\n" + document.ExportCss();
 }
 
+Label* FindRowLabelForField(UIElement* field)
+{
+    if (!field)
+        return nullptr;
+    UIElement* fieldContainer = field->GetParent();
+    UIElement* row = fieldContainer ? fieldContainer->GetParent() : nullptr;
+    if (!row || row->GetChildren().empty())
+        return nullptr;
+    UIElement* labelCell = row->GetChildren()[0].get();
+    if (!labelCell)
+        return nullptr;
+    if (auto* direct = dynamic_cast<Label*>(labelCell))
+        return direct;
+    if (!labelCell->GetChildren().empty())
+        return dynamic_cast<Label*>(labelCell->GetChildren()[0].get());
+    return nullptr;
+}
+
 } // namespace
 
 void UiBuilderPanel::Register()
@@ -227,6 +246,12 @@ void UiBuilderPanel::BindFloatPropertyField(WeakRef<FloatField>& outField, const
     if (!field)
         return;
     field->SetValueRange(0.0f, 4096.0f);
+    field->EnableDragToChange();
+    if (Label* label = FindRowLabelForField(field))
+        InspectorDrag::SetupLabelDragFloat(label, field,
+                                           [field]() { field->NotifyValueChanged(); },
+                                           [field]() { field->NotifyValueChanged(); },
+                                           0.0f, 0.0f, 4096.0f);
     field->SetOnValueChanged([this, applyValue = std::move(applyValue)](const float& value) {
         if (m_SyncingProperties)
             return;
@@ -509,6 +534,12 @@ void UiBuilderPanel::BindElements()
     m_ValueField = FindById<FloatField>("UiBuilderPropValue"_sid);
     if (FloatField* valueField = m_ValueField.Get())
     {
+        valueField->EnableDragToChange();
+        if (Label* label = FindRowLabelForField(valueField))
+            InspectorDrag::SetupLabelDragFloat(label, valueField,
+                                               [valueField]() { valueField->NotifyValueChanged(); },
+                                               [valueField]() { valueField->NotifyValueChanged(); },
+                                               0.0f);
         valueField->SetOnValueChanged([this](const float& value) {
             if (m_SyncingProperties)
                 return;

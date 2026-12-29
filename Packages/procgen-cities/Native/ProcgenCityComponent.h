@@ -27,7 +27,7 @@ struct ProcgenCity
 
     float HighwayHalfWidth = 5.0f;
     float LocalHalfWidth = 2.8f;
-    float RoadThickness = 0.25f;
+    float RoadThickness = 0.02f;
 
     float FloorHeight = 3.2f;
     int32_t CommercialMinFloors = 4;
@@ -37,7 +37,8 @@ struct ProcgenCity
     int32_t MaxBuildings = 80;
 
     bool CastsShadows = true;
-    uint8_t Padding0[3] = {0u, 0u, 0u};
+    bool UseRichSceneHierarchy = false;
+    uint8_t Padding0[2] = {0u, 0u};
     uint32_t Revision = 1u;
 
     bool operator==(const ProcgenCity&) const = default;
@@ -102,7 +103,7 @@ inline Components::ProcgenCity MakeCityComponent(const CitySettings& settings, i
     comp.LocalSpacing = clean.Roads.LocalSpacing;
     comp.HighwayHalfWidth = clean.Lots.HighwayHalfWidth;
     comp.LocalHalfWidth = clean.Lots.LocalHalfWidth;
-    comp.RoadThickness = 0.25f;
+    comp.RoadThickness = 0.02f;
     comp.FloorHeight = clean.Buildings.FloorHeight;
     comp.CommercialMinFloors = clean.Buildings.CommercialMinFloors;
     comp.CommercialMaxFloors = clean.Buildings.CommercialMaxFloors;
@@ -136,7 +137,7 @@ inline void SanitizeCityComponent(Components::ProcgenCity& comp)
     comp.CommercialMaxFloors = clean.Buildings.CommercialMaxFloors;
     comp.ResidentialMinFloors = clean.Buildings.ResidentialMinFloors;
     comp.ResidentialMaxFloors = clean.Buildings.ResidentialMaxFloors;
-    if (comp.RoadThickness < 0.05f) comp.RoadThickness = 0.05f;
+    if (comp.RoadThickness < 0.01f) comp.RoadThickness = 0.01f;
     if (comp.RoadThickness > 2.0f) comp.RoadThickness = 2.0f;
     if (comp.MaxBuildings < 1) comp.MaxBuildings = 1;
     if (comp.MaxBuildings > 256) comp.MaxBuildings = 256;

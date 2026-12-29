@@ -65,11 +65,12 @@ struct SceneViewDropMesh
     bool Pending = false;
 };
 
-// Picks the closest enabled MeshRenderer entity along `cameraRay`, any surface orientation,
-// because a texture drop should land on whichever mesh is directly under the cursor.
+// Picks the closest enabled MeshRenderer (or procedural / optional Terrain) entity along `cameraRay`,
+// any surface orientation, because a texture or material drop lands on whichever surface is under the cursor.
 SceneViewDropMesh PickSceneViewDropMesh(const Mathematics::WorldRay& cameraRay,
                                         ECS::World& world,
-                                        std::span<const ECS::EntityHandle> ignoreEntities = {});
+                                        std::span<const ECS::EntityHandle> ignoreEntities = {},
+                                        bool includeTerrain = false);
 
 // The render services a Scene View drop builds with: the controller's, else the context's, else the engine's.
 // Either argument may be null.

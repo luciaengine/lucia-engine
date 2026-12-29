@@ -1,11 +1,22 @@
 #include <gtest/gtest.h>
 
+#include "Assets/AssetManager.h"
+#include "Core/Engine.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Panels/UIBuilder/UiBuilderDocument.h"
 #include "Panels/UIBuilder/UiBuilderPanel.h"
+#include "StagedTestPaths.h"
+#include "UI/Controls/FloatField.h"
+#include "UI/Controls/Label.h"
+#include "UI/UIManager.h"
+#include "UI/Internal/LayoutAccess.h"
+#include "UI/UIEvents.h"
+#include "UI/UiDispatcher.h"
 
+#include <chrono>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace GameEngine::Editor
@@ -319,6 +330,106 @@ TEST(UiBuilderPanelTests, RegistersDescriptorAndConstructsStandalonePanel)
     auto* builderPanel = dynamic_cast<UiBuilderPanel*>(panelElement.get());
     ASSERT_NE(builderPanel, nullptr);
     EXPECT_EQ(builderPanel->GetSelectedNodeId(), builderPanel->GetDocument().GetRootId());
+}
+
+TEST(UiBuilderPanelTests, FloatPropertyFieldsAndLabelsSupportDragScrubbing)
+{
+    auto& engine = EngineCore::GetInstance();
+    if (!engine.IsInitialized())
+    {
+        ApplicationConfig cfg{};
+        cfg.AssetDirectory = ".";
+        cfg.WorkspaceDirectory = ".";
+        cfg.EnableEditor = true;
+        ASSERT_TRUE(engine.Initialize(cfg));
+    }
+    AssetManager& assets = engine.GetAssetManager();
+    AssetSourceDesc source{};
+    source.Alias = std::string(kAssetSourceAliasEditor);
+    source.Root = TestPaths::ExecutableDirectory() / "Assets";
+    (void)assets.RegisterSource(source);
+    assets.WaitForStartupScan(kAssetSourceAliasEditor);
+
+    UIManager ui{nullptr, &assets};
+    ui.SetLayoutSizeOverride(1280, 720);
+    auto panel = std::make_unique<UiBuilderPanel>();
+    UiBuilderPanel* rawPanel = panel.get();
+    ui.SetRoot(std::move(panel));
+    UILayoutAccess::SetLastLayoutRect(*rawPanel, 0.0f, 0.0f, 1280.0f, 720.0f);
+    rawPanel->OnPostLayout();
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!rawPanel->FindById(HashStringId("UiBuilderPropGap")) &&
+           std::chrono::steady_clock::now() < deadline)
+    {
+        if (auto* disp = ui.GetDispatcher())
+            disp->Drain();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    constexpr const char* kFloatIds[] = {
+        "UiBuilderPropGap",
+        "UiBuilderPropPadding",
+        "UiBuilderPropMargin",
+        "UiBuilderPropWidth",
+        "UiBuilderPropHeight",
+        "UiBuilderPropFontSize",
+        "UiBuilderPropRadius",
+        "UiBuilderPropValue",
+    };
+    for (const char* id : kFloatIds)
+    {
+        auto* field = dynamic_cast<FloatField*>(rawPanel->FindById(HashStringId(id)));
+        ASSERT_NE(field, nullptr) << id;
+        EXPECT_TRUE(field->IsDragToChangeEnabled()) << id;
+        UIElement* fieldContainer = field->GetParent();
+        ASSERT_NE(fieldContainer, nullptr) << id;
+        UIElement* row = fieldContainer->GetParent();
+        ASSERT_NE(row, nullptr) << id;
+        ASSERT_FALSE(row->GetChildren().empty()) << id;
+        UIElement* labelCell = row->GetChildren()[0].get();
+        ASSERT_NE(labelCell, nullptr) << id;
+        ASSERT_FALSE(labelCell->GetChildren().empty()) << id;
+        auto* label = dynamic_cast<Label*>(labelCell->GetChildren()[0].get());
+        ASSERT_NE(label, nullptr) << id;
+        EXPECT_TRUE(label->HasClass("inspector-label-draggable")) << id;
+    }
+
+    // Scrub the Gap label and confirm the document style updates live.
+    auto* gapField = dynamic_cast<FloatField*>(rawPanel->FindById(HashStringId("UiBuilderPropGap")));
+    ASSERT_NE(gapField, nullptr);
+    auto* gapLabel = dynamic_cast<Label*>(gapField->GetParent()->GetParent()->GetChildren()[0]->GetChildren()[0].get());
+    ASSERT_NE(gapLabel, nullptr);
+
+    UIEvent down{};
+    down.Id = kEventMouseDown;
+    down.Button = 0;
+    down.ButtonDown = true;
+    down.X = 10.0f;
+    down.Y = 10.0f;
+    ui.OnMouseButton(0, true);
+    gapLabel->DispatchEvent(down);
+
+    UIEvent move{};
+    move.Id = kEventMouseMove;
+    move.Button = 0;
+    move.ButtonDown = true;
+    move.X = 80.0f;
+    move.Y = 10.0f;
+    gapLabel->DispatchEvent(move);
+
+    UIEvent up{};
+    up.Id = kEventMouseUp;
+    up.Button = 0;
+    up.ButtonDown = false;
+    up.X = 80.0f;
+    up.Y = 10.0f;
+    gapLabel->DispatchEvent(up);
+    ui.OnMouseButton(0, false);
+
+    const UiBuilderNode* root = rawPanel->GetDocument().FindNode(rawPanel->GetDocument().GetRootId());
+    ASSERT_NE(root, nullptr);
+    EXPECT_GT(root->Style.Gap, 0.0f);
 }
 
 } // namespace

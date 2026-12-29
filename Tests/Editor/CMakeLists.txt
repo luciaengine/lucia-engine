@@ -1405,6 +1405,7 @@ set(EDITOR_TEST_SOURCES
 	# edit and its add path from.
 	TerrainRoleMaterialsTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Terrain/TerrainRoleMaterials.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Terrain/TerrainMaterialDropModal.cpp
 	# TerrainRoleMaterials calls InspectorUI::AddComponentSection, which lives here.
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Inspectors/InspectorComponent/InspectorComponentSection.cpp
 	# The material-library mint, reached from SceneDocumentManager::Save above. Its file

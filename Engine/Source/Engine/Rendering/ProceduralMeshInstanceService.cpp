@@ -288,7 +288,15 @@ void ProceduralMeshInstanceService::UpsertEntityMesh(std::string_view providerId
         gpuMeshIndex = meshEntry->gpuMeshIndex;
     }
 
-    const GUID matGuid = EnsureDefaultMaterial(providerId, *renderServices, payload);
+    const GUID defaultMatGuid = EnsureDefaultMaterial(providerId, *renderServices, payload);
+    entry.DefaultMaterialGuid = defaultMatGuid;
+    GUID matGuid = defaultMatGuid;
+    if (const GUID* overrideGuid = m_EntityMaterialOverrides.Find(WorldEntityKey{key.WorldId, key.EntityBits});
+        overrideGuid != nullptr && !overrideGuid->IsNull())
+    {
+        if (renderServices->Materials().Registry().Find(*overrideGuid) != nullptr)
+            matGuid = *overrideGuid;
+    }
     entry.MaterialGuid = matGuid;
     const Material* material = renderServices->Materials().Registry().Find(matGuid);
     if (!material || !material->GetGraphicsPipelineId().IsValid())
@@ -398,6 +406,17 @@ void ProceduralMeshInstanceService::ReleaseEntity(std::string_view providerId,
         return;
     ReleaseGpuEntry(*entry, renderServices);
     m_Entries.Erase(key);
+    bool stillPresent = false;
+    for (const auto& [otherKey, _] : m_Entries)
+    {
+        if (otherKey.WorldId == worldId && otherKey.EntityBits == entity.Bits())
+        {
+            stillPresent = true;
+            break;
+        }
+    }
+    if (!stillPresent)
+        m_EntityMaterialOverrides.Erase(WorldEntityKey{worldId, entity.Bits()});
 }
 
 void ProceduralMeshInstanceService::ReleaseProvider(std::string_view providerId,
@@ -411,6 +430,94 @@ void ProceduralMeshInstanceService::ReleaseProvider(std::string_view providerId,
         ReleaseGpuEntry(entry, renderServices);
         return true;
     });
+}
+
+bool ProceduralMeshInstanceService::HasEntity(uint64_t worldId, ECS::EntityHandle entity) const
+{
+    if (!entity.IsValid())
+        return false;
+    const uint64_t bits = entity.Bits();
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    for (const auto& [key, _] : m_Entries)
+    {
+        if (key.WorldId == worldId && key.EntityBits == bits)
+            return true;
+    }
+    return false;
+}
+
+GUID ProceduralMeshInstanceService::GetEntityMaterialOverride(uint64_t worldId, ECS::EntityHandle entity) const
+{
+    if (!entity.IsValid())
+        return GUID::Null();
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const GUID* found = m_EntityMaterialOverrides.Find(WorldEntityKey{worldId, entity.Bits()});
+    return found ? *found : GUID::Null();
+}
+
+bool ProceduralMeshInstanceService::SetEntityMaterialOverride(uint64_t worldId,
+                                                              ECS::EntityHandle entity,
+                                                              const GUID& materialGuid,
+                                                              RenderServices* renderServices)
+{
+    if (!entity.IsValid())
+        return false;
+    const uint64_t bits = entity.Bits();
+    std::lock_guard<std::mutex> lock(m_Mutex);
+
+    bool foundAny = false;
+    for (const auto& [key, _] : m_Entries)
+    {
+        if (key.WorldId == worldId && key.EntityBits == bits)
+        {
+            foundAny = true;
+            break;
+        }
+    }
+    if (!foundAny)
+        return false;
+
+    const WorldEntityKey overrideKey{worldId, bits};
+    if (materialGuid.IsNull())
+        m_EntityMaterialOverrides.Erase(overrideKey);
+    else
+        m_EntityMaterialOverrides.GetOrInsert(overrideKey) = materialGuid;
+
+    if (!renderServices)
+        return true;
+    auto* scene = renderServices->GetGPUScene();
+    if (!scene)
+        return true;
+
+    for (auto& [key, entry] : m_Entries)
+    {
+        if (key.WorldId != worldId || key.EntityBits != bits)
+            continue;
+        const GUID targetGuid = materialGuid.IsNull() ? entry.DefaultMaterialGuid : materialGuid;
+        if (targetGuid.IsNull())
+            continue;
+        const Material* material = renderServices->Materials().Registry().Find(targetGuid);
+        if (!material || !material->GetGraphicsPipelineId().IsValid())
+            continue;
+        const uint32_t materialIndex = material->GetGpuSceneMaterialIndex();
+        if (materialIndex == 0xFFFFFFFFu)
+            continue;
+        entry.MaterialGuid = targetGuid;
+        if (entry.GpuInstanceIndex == Rendering::GPUScene::kInvalidInstanceIndex ||
+            entry.GpuInstanceIndex >= scene->GetInstances().size())
+            continue;
+        Rendering::GPUInstance updated = scene->GetInstances()[entry.GpuInstanceIndex];
+        updated.materialIndex = materialIndex;
+        const uint32_t depthClear = ~(Rendering::kInstanceFlagDepthMaterialDependent |
+                                      Rendering::kInstanceFlagDepthDoubleSided);
+        updated.flags = (updated.flags & depthClear) |
+                        Rendering::DepthClassInstanceFlagBits(
+                            renderServices->Materials().GetMaterialDepthClass(materialIndex));
+        if (MaterialDeformsVertices(*material))
+            updated.flags |= Rendering::kInstanceFlagShadowDynamic;
+        scene->UpdateInstance(entry.GpuInstanceIndex, updated);
+    }
+    return true;
 }
 
 bool ProceduralMeshInstanceService::ResolveExternalMesh(std::string_view providerId,

@@ -46,16 +46,522 @@ std::uint8_t LinearToByte(float v)
     return static_cast<std::uint8_t>(std::lround(std::clamp(v, 0.0f, 1.0f) * 255.0f));
 }
 
-ProceduralMaterial::ProceduralMaterialPreset ToEnginePreset(CityPbrPreset preset)
+ProceduralMaterial::GraphParamValue NumParam(float v)
+{
+    ProceduralMaterial::GraphParamValue p;
+    p.Kind = ProceduralMaterial::GraphParamKind::Number;
+    p.NumberValue = v;
+    return p;
+}
+
+ProceduralMaterial::GraphParamValue IntParam(int v)
+{
+    ProceduralMaterial::GraphParamValue p;
+    p.Kind = ProceduralMaterial::GraphParamKind::Int;
+    p.IntValue = v;
+    return p;
+}
+
+ProceduralMaterial::GraphParamValue ChoiceParam(std::string v)
+{
+    ProceduralMaterial::GraphParamValue p;
+    p.Kind = ProceduralMaterial::GraphParamKind::Choice;
+    p.ChoiceValue = std::move(v);
+    return p;
+}
+
+ProceduralMaterial::GraphParamValue ColorParam(ColorLinear c)
+{
+    ProceduralMaterial::GraphParamValue p;
+    p.Kind = ProceduralMaterial::GraphParamKind::Color;
+    p.ColorValue = c;
+    return p;
+}
+
+ProceduralMaterial::GraphParamValue StopsParam(std::vector<ProceduralMaterial::GradientStop> stops)
+{
+    ProceduralMaterial::GraphParamValue p;
+    p.Kind = ProceduralMaterial::GraphParamKind::Stops;
+    p.StopsValue = std::move(stops);
+    return p;
+}
+
+ProceduralMaterial::GraphNodeDesc& PushGraphNode(ProceduralMaterial::MaterialGraphDocument& doc,
+                                                 std::uint32_t id,
+                                                 std::string type,
+                                                 float x,
+                                                 float y)
+{
+    ProceduralMaterial::GraphNodeDesc node;
+    node.Id = id;
+    node.Type = std::move(type);
+    node.PosX = x;
+    node.PosY = y;
+    doc.Nodes.push_back(std::move(node));
+    return doc.Nodes.back();
+}
+
+void PushGraphLink(ProceduralMaterial::MaterialGraphDocument& doc,
+                   std::uint32_t fromNode,
+                   std::string fromPort,
+                   std::uint32_t toNode,
+                   std::string toPort)
+{
+    doc.Links.push_back(
+        ProceduralMaterial::GraphLink{fromNode, std::move(fromPort), toNode, std::move(toPort)});
+}
+
+ProceduralMaterial::MaterialGraphDocument BuildCityBrickGraph(std::uint32_t size, std::uint32_t seed)
+{
+    ProceduralMaterial::MaterialGraphDocument doc;
+    doc.Name = "city_brick";
+    doc.Size = size;
+    doc.Seed = seed;
+    doc.Material.Metallic = 0.0f;
+    doc.Material.Roughness = 0.84f;
+
+    auto& bricks = PushGraphNode(doc, 1, "bricks", 0.0f, 0.0f);
+    bricks.Params.InsertOrAssign("columns", IntParam(8));
+    bricks.Params.InsertOrAssign("rows", IntParam(16));
+    bricks.Params.InsertOrAssign("mortar", NumParam(0.045f));
+    bricks.Params.InsertOrAssign("offset", NumParam(0.5f));
+    bricks.Params.InsertOrAssign("variation", NumParam(0.30f));
+    bricks.Params.InsertOrAssign("mortarValue", NumParam(0.08f));
+
+    auto& detail = PushGraphNode(doc, 2, "fbm", 0.0f, 180.0f);
+    detail.Params.InsertOrAssign("cells", IntParam(14));
+    detail.Params.InsertOrAssign("octaves", IntParam(4));
+    detail.Params.InsertOrAssign("gain", NumParam(0.55f));
+
+    auto& heightBlend = PushGraphNode(doc, 3, "blend", 220.0f, 80.0f);
+    heightBlend.Params.InsertOrAssign("mode", ChoiceParam("overlay"));
+    heightBlend.Params.InsertOrAssign("opacity", NumParam(0.24f));
+
+    auto& albedoRamp = PushGraphNode(doc, 4, "ramp", 460.0f, -40.0f);
+    albedoRamp.Params.InsertOrAssign(
+        "stops", StopsParam({
+                     {0.00f, {0.34f, 0.32f, 0.29f, 1.0f}},
+                     {0.18f, {0.26f, 0.14f, 0.11f, 1.0f}},
+                     {0.62f, {0.41f, 0.21f, 0.15f, 1.0f}},
+                     {1.00f, {0.50f, 0.29f, 0.21f, 1.0f}},
+                 }));
+
+    auto& normal = PushGraphNode(doc, 5, "normal_from_height", 460.0f, 120.0f);
+    normal.Params.InsertOrAssign("strength", NumParam(3.2f));
+
+    auto& ao = PushGraphNode(doc, 6, "ambient_occlusion", 460.0f, 240.0f);
+    ao.Params.InsertOrAssign("radius", NumParam(8.0f));
+    ao.Params.InsertOrAssign("strength", NumParam(1.1f));
+
+    PushGraphNode(doc, 7, "invert", 220.0f, 260.0f);
+    auto& roughLevels = PushGraphNode(doc, 8, "levels", 460.0f, 360.0f);
+    roughLevels.Params.InsertOrAssign("outLow", NumParam(0.68f));
+    roughLevels.Params.InsertOrAssign("outHigh", NumParam(0.94f));
+
+    auto& metal = PushGraphNode(doc, 9, "uniform", 460.0f, 460.0f);
+    metal.Params.InsertOrAssign("color", ColorParam({0.0f, 0.0f, 0.0f, 1.0f}));
+
+    PushGraphNode(doc, 10, "output", 760.0f, 160.0f);
+
+    PushGraphLink(doc, 1, "value", 3, "a");
+    PushGraphLink(doc, 2, "out", 3, "b");
+    PushGraphLink(doc, 1, "mask", 3, "mask");
+    PushGraphLink(doc, 3, "out", 4, "in");
+    PushGraphLink(doc, 3, "out", 5, "height");
+    PushGraphLink(doc, 3, "out", 6, "height");
+    PushGraphLink(doc, 1, "mask", 7, "in");
+    PushGraphLink(doc, 7, "out", 8, "in");
+    PushGraphLink(doc, 4, "out", 10, "baseColor");
+    PushGraphLink(doc, 5, "normal", 10, "normal");
+    PushGraphLink(doc, 9, "out", 10, "metallic");
+    PushGraphLink(doc, 8, "out", 10, "roughness");
+    PushGraphLink(doc, 6, "out", 10, "occlusion");
+    PushGraphLink(doc, 3, "out", 10, "height");
+    return doc;
+}
+
+ProceduralMaterial::MaterialGraphDocument BuildCityCladdingGraph(std::uint32_t size, std::uint32_t seed)
+{
+    ProceduralMaterial::MaterialGraphDocument doc;
+    doc.Name = "city_commercial";
+    doc.Size = size;
+    doc.Seed = seed;
+    doc.Material.Metallic = 0.05f;
+    doc.Material.Roughness = 0.72f;
+
+    auto& panels = PushGraphNode(doc, 1, "bricks", 0.0f, 0.0f);
+    panels.Params.InsertOrAssign("columns", IntParam(3));
+    panels.Params.InsertOrAssign("rows", IntParam(4));
+    panels.Params.InsertOrAssign("mortar", NumParam(0.025f));
+    panels.Params.InsertOrAssign("offset", NumParam(0.0f));
+    panels.Params.InsertOrAssign("variation", NumParam(0.18f));
+    panels.Params.InsertOrAssign("mortarValue", NumParam(0.12f));
+
+    auto& noise = PushGraphNode(doc, 2, "fbm", 0.0f, 180.0f);
+    noise.Params.InsertOrAssign("cells", IntParam(10));
+    noise.Params.InsertOrAssign("octaves", IntParam(4));
+    noise.Params.InsertOrAssign("gain", NumParam(0.50f));
+
+    auto& blend = PushGraphNode(doc, 3, "blend", 220.0f, 80.0f);
+    blend.Params.InsertOrAssign("mode", ChoiceParam("overlay"));
+    blend.Params.InsertOrAssign("opacity", NumParam(0.16f));
+
+    auto& albedo = PushGraphNode(doc, 4, "ramp", 460.0f, -40.0f);
+    albedo.Params.InsertOrAssign(
+        "stops", StopsParam({
+                     {0.00f, {0.20f, 0.21f, 0.22f, 1.0f}},
+                     {0.25f, {0.36f, 0.37f, 0.38f, 1.0f}},
+                     {0.75f, {0.48f, 0.49f, 0.49f, 1.0f}},
+                     {1.00f, {0.58f, 0.58f, 0.56f, 1.0f}},
+                 }));
+
+    auto& normal = PushGraphNode(doc, 5, "normal_from_height", 460.0f, 120.0f);
+    normal.Params.InsertOrAssign("strength", NumParam(2.0f));
+
+    auto& rough = PushGraphNode(doc, 6, "levels", 460.0f, 280.0f);
+    rough.Params.InsertOrAssign("outLow", NumParam(0.60f));
+    rough.Params.InsertOrAssign("outHigh", NumParam(0.85f));
+
+    auto& metal = PushGraphNode(doc, 7, "uniform", 460.0f, 400.0f);
+    metal.Params.InsertOrAssign("color", ColorParam({0.05f, 0.05f, 0.05f, 1.0f}));
+
+    PushGraphNode(doc, 8, "output", 760.0f, 160.0f);
+
+    PushGraphLink(doc, 1, "value", 3, "a");
+    PushGraphLink(doc, 2, "out", 3, "b");
+    PushGraphLink(doc, 1, "mask", 3, "mask");
+    PushGraphLink(doc, 3, "out", 4, "in");
+    PushGraphLink(doc, 3, "out", 5, "height");
+    PushGraphLink(doc, 2, "out", 6, "in");
+    PushGraphLink(doc, 4, "out", 8, "baseColor");
+    PushGraphLink(doc, 5, "normal", 8, "normal");
+    PushGraphLink(doc, 7, "out", 8, "metallic");
+    PushGraphLink(doc, 6, "out", 8, "roughness");
+    PushGraphLink(doc, 3, "out", 8, "height");
+    return doc;
+}
+
+ProceduralMaterial::MaterialGraphDocument BuildCityRoofGraph(std::uint32_t size, std::uint32_t seed)
+{
+    ProceduralMaterial::MaterialGraphDocument doc;
+    doc.Name = "city_roof";
+    doc.Size = size;
+    doc.Seed = seed;
+    doc.Material.Metallic = 0.0f;
+    doc.Material.Roughness = 0.82f;
+
+    auto& tiles = PushGraphNode(doc, 1, "bricks", 0.0f, 0.0f);
+    tiles.Params.InsertOrAssign("columns", IntParam(6));
+    tiles.Params.InsertOrAssign("rows", IntParam(12));
+    tiles.Params.InsertOrAssign("mortar", NumParam(0.035f));
+    tiles.Params.InsertOrAssign("offset", NumParam(0.5f));
+    tiles.Params.InsertOrAssign("variation", NumParam(0.28f));
+    tiles.Params.InsertOrAssign("mortarValue", NumParam(0.05f));
+
+    auto& weather = PushGraphNode(doc, 2, "fbm", 0.0f, 180.0f);
+    weather.Params.InsertOrAssign("cells", IntParam(12));
+    weather.Params.InsertOrAssign("octaves", IntParam(4));
+    weather.Params.InsertOrAssign("gain", NumParam(0.55f));
+
+    auto& blend = PushGraphNode(doc, 3, "blend", 220.0f, 80.0f);
+    blend.Params.InsertOrAssign("mode", ChoiceParam("overlay"));
+    blend.Params.InsertOrAssign("opacity", NumParam(0.28f));
+
+    auto& albedo = PushGraphNode(doc, 4, "ramp", 460.0f, -40.0f);
+    albedo.Params.InsertOrAssign(
+        "stops", StopsParam({
+                     {0.00f, {0.06f, 0.07f, 0.08f, 1.0f}},
+                     {0.35f, {0.12f, 0.13f, 0.15f, 1.0f}},
+                     {0.75f, {0.18f, 0.19f, 0.21f, 1.0f}},
+                     {1.00f, {0.25f, 0.26f, 0.28f, 1.0f}},
+                 }));
+
+    auto& normal = PushGraphNode(doc, 5, "normal_from_height", 460.0f, 120.0f);
+    normal.Params.InsertOrAssign("strength", NumParam(3.4f));
+
+    auto& rough = PushGraphNode(doc, 6, "levels", 460.0f, 280.0f);
+    rough.Params.InsertOrAssign("outLow", NumParam(0.72f));
+    rough.Params.InsertOrAssign("outHigh", NumParam(0.92f));
+
+    auto& metal = PushGraphNode(doc, 7, "uniform", 460.0f, 400.0f);
+    metal.Params.InsertOrAssign("color", ColorParam({0.0f, 0.0f, 0.0f, 1.0f}));
+
+    PushGraphNode(doc, 8, "output", 760.0f, 160.0f);
+
+    PushGraphLink(doc, 1, "value", 3, "a");
+    PushGraphLink(doc, 2, "out", 3, "b");
+    PushGraphLink(doc, 1, "mask", 3, "mask");
+    PushGraphLink(doc, 3, "out", 4, "in");
+    PushGraphLink(doc, 3, "out", 5, "height");
+    PushGraphLink(doc, 2, "out", 6, "in");
+    PushGraphLink(doc, 4, "out", 8, "baseColor");
+    PushGraphLink(doc, 5, "normal", 8, "normal");
+    PushGraphLink(doc, 7, "out", 8, "metallic");
+    PushGraphLink(doc, 6, "out", 8, "roughness");
+    PushGraphLink(doc, 3, "out", 8, "height");
+    return doc;
+}
+
+ProceduralMaterial::MaterialGraphDocument BuildCitySidewalkGraph(std::uint32_t size, std::uint32_t seed)
+{
+    ProceduralMaterial::MaterialGraphDocument doc;
+    doc.Name = "city_sidewalk";
+    doc.Size = size;
+    doc.Seed = seed;
+    doc.Material.Metallic = 0.0f;
+    doc.Material.Roughness = 0.85f;
+
+    auto& slabs = PushGraphNode(doc, 1, "bricks", 0.0f, 0.0f);
+    slabs.Params.InsertOrAssign("columns", IntParam(4));
+    slabs.Params.InsertOrAssign("rows", IntParam(4));
+    slabs.Params.InsertOrAssign("mortar", NumParam(0.025f));
+    slabs.Params.InsertOrAssign("offset", NumParam(0.0f));
+    slabs.Params.InsertOrAssign("variation", NumParam(0.14f));
+    slabs.Params.InsertOrAssign("mortarValue", NumParam(0.10f));
+
+    auto& grain = PushGraphNode(doc, 2, "fbm", 0.0f, 180.0f);
+    grain.Params.InsertOrAssign("cells", IntParam(14));
+    grain.Params.InsertOrAssign("octaves", IntParam(4));
+    grain.Params.InsertOrAssign("gain", NumParam(0.52f));
+
+    auto& blend = PushGraphNode(doc, 3, "blend", 220.0f, 80.0f);
+    blend.Params.InsertOrAssign("mode", ChoiceParam("overlay"));
+    blend.Params.InsertOrAssign("opacity", NumParam(0.20f));
+
+    auto& albedo = PushGraphNode(doc, 4, "ramp", 460.0f, -40.0f);
+    albedo.Params.InsertOrAssign(
+        "stops", StopsParam({
+                     {0.00f, {0.22f, 0.21f, 0.19f, 1.0f}},
+                     {0.25f, {0.38f, 0.37f, 0.34f, 1.0f}},
+                     {0.75f, {0.49f, 0.48f, 0.44f, 1.0f}},
+                     {1.00f, {0.58f, 0.56f, 0.52f, 1.0f}},
+                 }));
+
+    auto& normal = PushGraphNode(doc, 5, "normal_from_height", 460.0f, 120.0f);
+    normal.Params.InsertOrAssign("strength", NumParam(2.2f));
+
+    auto& rough = PushGraphNode(doc, 6, "levels", 460.0f, 280.0f);
+    rough.Params.InsertOrAssign("outLow", NumParam(0.78f));
+    rough.Params.InsertOrAssign("outHigh", NumParam(0.92f));
+
+    auto& metal = PushGraphNode(doc, 7, "uniform", 460.0f, 400.0f);
+    metal.Params.InsertOrAssign("color", ColorParam({0.0f, 0.0f, 0.0f, 1.0f}));
+
+    PushGraphNode(doc, 8, "output", 760.0f, 160.0f);
+
+    PushGraphLink(doc, 1, "value", 3, "a");
+    PushGraphLink(doc, 2, "out", 3, "b");
+    PushGraphLink(doc, 1, "mask", 3, "mask");
+    PushGraphLink(doc, 3, "out", 4, "in");
+    PushGraphLink(doc, 3, "out", 5, "height");
+    PushGraphLink(doc, 2, "out", 6, "in");
+    PushGraphLink(doc, 4, "out", 8, "baseColor");
+    PushGraphLink(doc, 5, "normal", 8, "normal");
+    PushGraphLink(doc, 7, "out", 8, "metallic");
+    PushGraphLink(doc, 6, "out", 8, "roughness");
+    PushGraphLink(doc, 3, "out", 8, "height");
+    return doc;
+}
+
+ProceduralMaterial::MaterialGraphDocument BuildCityGrassGraph(std::uint32_t size, std::uint32_t seed)
+{
+    ProceduralMaterial::MaterialGraphDocument doc;
+    doc.Name = "city_grass";
+    doc.Size = size;
+    doc.Seed = seed;
+    doc.Material.Metallic = 0.0f;
+    doc.Material.Roughness = 0.90f;
+
+    auto& macro = PushGraphNode(doc, 1, "fbm", 0.0f, 0.0f);
+    macro.Params.InsertOrAssign("cells", IntParam(6));
+    macro.Params.InsertOrAssign("octaves", IntParam(5));
+    macro.Params.InsertOrAssign("gain", NumParam(0.55f));
+
+    auto& micro = PushGraphNode(doc, 2, "fbm", 0.0f, 180.0f);
+    micro.Params.InsertOrAssign("cells", IntParam(24));
+    micro.Params.InsertOrAssign("octaves", IntParam(4));
+    micro.Params.InsertOrAssign("gain", NumParam(0.62f));
+
+    auto& blend = PushGraphNode(doc, 3, "blend", 220.0f, 80.0f);
+    blend.Params.InsertOrAssign("mode", ChoiceParam("overlay"));
+    blend.Params.InsertOrAssign("opacity", NumParam(0.45f));
+
+    auto& albedo = PushGraphNode(doc, 4, "ramp", 460.0f, -40.0f);
+    albedo.Params.InsertOrAssign(
+        "stops", StopsParam({
+                     {0.00f, {0.09f, 0.13f, 0.05f, 1.0f}},
+                     {0.35f, {0.14f, 0.22f, 0.07f, 1.0f}},
+                     {0.72f, {0.20f, 0.29f, 0.09f, 1.0f}},
+                     {1.00f, {0.28f, 0.34f, 0.14f, 1.0f}},
+                 }));
+
+    auto& normal = PushGraphNode(doc, 5, "normal_from_height", 460.0f, 120.0f);
+    normal.Params.InsertOrAssign("strength", NumParam(1.8f));
+
+    auto& rough = PushGraphNode(doc, 6, "levels", 460.0f, 280.0f);
+    rough.Params.InsertOrAssign("outLow", NumParam(0.85f));
+    rough.Params.InsertOrAssign("outHigh", NumParam(0.96f));
+
+    auto& metal = PushGraphNode(doc, 7, "uniform", 460.0f, 400.0f);
+    metal.Params.InsertOrAssign("color", ColorParam({0.0f, 0.0f, 0.0f, 1.0f}));
+
+    PushGraphNode(doc, 8, "output", 760.0f, 160.0f);
+
+    PushGraphLink(doc, 1, "out", 3, "a");
+    PushGraphLink(doc, 2, "out", 3, "b");
+    PushGraphLink(doc, 3, "out", 4, "in");
+    PushGraphLink(doc, 3, "out", 5, "height");
+    PushGraphLink(doc, 2, "out", 6, "in");
+    PushGraphLink(doc, 4, "out", 8, "baseColor");
+    PushGraphLink(doc, 5, "normal", 8, "normal");
+    PushGraphLink(doc, 7, "out", 8, "metallic");
+    PushGraphLink(doc, 6, "out", 8, "roughness");
+    PushGraphLink(doc, 3, "out", 8, "height");
+    return doc;
+}
+
+ProceduralMaterial::MaterialGraphDocument BuildCityFoliageGraph(std::uint32_t size, std::uint32_t seed)
+{
+    ProceduralMaterial::MaterialGraphDocument doc;
+    doc.Name = "city_foliage";
+    doc.Size = size;
+    doc.Seed = seed;
+    doc.Material.Metallic = 0.0f;
+    doc.Material.Roughness = 0.86f;
+
+    auto& cells = PushGraphNode(doc, 1, "voronoi", 0.0f, 0.0f);
+    cells.Params.InsertOrAssign("cells", IntParam(16));
+    cells.Params.InsertOrAssign("mode", ChoiceParam("f1"));
+
+    auto& dapple = PushGraphNode(doc, 2, "fbm", 0.0f, 180.0f);
+    dapple.Params.InsertOrAssign("cells", IntParam(10));
+    dapple.Params.InsertOrAssign("octaves", IntParam(4));
+    dapple.Params.InsertOrAssign("gain", NumParam(0.56f));
+
+    auto& blend = PushGraphNode(doc, 3, "blend", 220.0f, 80.0f);
+    blend.Params.InsertOrAssign("mode", ChoiceParam("overlay"));
+    blend.Params.InsertOrAssign("opacity", NumParam(0.45f));
+
+    auto& albedo = PushGraphNode(doc, 4, "ramp", 460.0f, -40.0f);
+    albedo.Params.InsertOrAssign(
+        "stops", StopsParam({
+                     {0.00f, {0.04f, 0.11f, 0.04f, 1.0f}},
+                     {0.35f, {0.08f, 0.21f, 0.07f, 1.0f}},
+                     {0.72f, {0.14f, 0.30f, 0.09f, 1.0f}},
+                     {1.00f, {0.22f, 0.38f, 0.12f, 1.0f}},
+                 }));
+
+    auto& normal = PushGraphNode(doc, 5, "normal_from_height", 460.0f, 120.0f);
+    normal.Params.InsertOrAssign("strength", NumParam(2.2f));
+
+    auto& rough = PushGraphNode(doc, 6, "levels", 460.0f, 280.0f);
+    rough.Params.InsertOrAssign("outLow", NumParam(0.78f));
+    rough.Params.InsertOrAssign("outHigh", NumParam(0.94f));
+
+    auto& metal = PushGraphNode(doc, 7, "uniform", 460.0f, 400.0f);
+    metal.Params.InsertOrAssign("color", ColorParam({0.0f, 0.0f, 0.0f, 1.0f}));
+
+    PushGraphNode(doc, 8, "output", 760.0f, 160.0f);
+
+    PushGraphLink(doc, 1, "out", 3, "a");
+    PushGraphLink(doc, 2, "out", 3, "b");
+    PushGraphLink(doc, 3, "out", 4, "in");
+    PushGraphLink(doc, 3, "out", 5, "height");
+    PushGraphLink(doc, 2, "out", 6, "in");
+    PushGraphLink(doc, 4, "out", 8, "baseColor");
+    PushGraphLink(doc, 5, "normal", 8, "normal");
+    PushGraphLink(doc, 7, "out", 8, "metallic");
+    PushGraphLink(doc, 6, "out", 8, "roughness");
+    PushGraphLink(doc, 3, "out", 8, "height");
+    return doc;
+}
+
+ProceduralMaterial::MaterialGraphDocument BuildCityLeavesGraph(std::uint32_t size, std::uint32_t seed)
+{
+    ProceduralMaterial::MaterialGraphDocument doc;
+    doc.Name = "city_leaves";
+    doc.Size = size;
+    doc.Seed = seed;
+    doc.Material.Metallic = 0.0f;
+    doc.Material.Roughness = 0.88f;
+
+    auto& cells = PushGraphNode(doc, 1, "voronoi", 0.0f, 0.0f);
+    cells.Params.InsertOrAssign("cells", IntParam(14));
+    cells.Params.InsertOrAssign("mode", ChoiceParam("f1"));
+
+    auto& noise = PushGraphNode(doc, 2, "fbm", 0.0f, 180.0f);
+    noise.Params.InsertOrAssign("cells", IntParam(12));
+    noise.Params.InsertOrAssign("octaves", IntParam(4));
+    noise.Params.InsertOrAssign("gain", NumParam(0.58f));
+
+    auto& blend = PushGraphNode(doc, 3, "blend", 220.0f, 80.0f);
+    blend.Params.InsertOrAssign("mode", ChoiceParam("overlay"));
+    blend.Params.InsertOrAssign("opacity", NumParam(0.45f));
+
+    auto& albedo = PushGraphNode(doc, 4, "ramp", 460.0f, -40.0f);
+    albedo.Params.InsertOrAssign(
+        "stops", StopsParam({
+                     {0.00f, {0.14f, 0.08f, 0.03f, 1.0f}},
+                     {0.35f, {0.31f, 0.16f, 0.05f, 1.0f}},
+                     {0.72f, {0.48f, 0.25f, 0.07f, 1.0f}},
+                     {1.00f, {0.62f, 0.36f, 0.10f, 1.0f}},
+                 }));
+
+    auto& normal = PushGraphNode(doc, 5, "normal_from_height", 460.0f, 120.0f);
+    normal.Params.InsertOrAssign("strength", NumParam(2.0f));
+
+    auto& rough = PushGraphNode(doc, 6, "levels", 460.0f, 280.0f);
+    rough.Params.InsertOrAssign("outLow", NumParam(0.82f));
+    rough.Params.InsertOrAssign("outHigh", NumParam(0.95f));
+
+    auto& metal = PushGraphNode(doc, 7, "uniform", 460.0f, 400.0f);
+    metal.Params.InsertOrAssign("color", ColorParam({0.0f, 0.0f, 0.0f, 1.0f}));
+
+    PushGraphNode(doc, 8, "output", 760.0f, 160.0f);
+
+    PushGraphLink(doc, 1, "out", 3, "a");
+    PushGraphLink(doc, 2, "out", 3, "b");
+    PushGraphLink(doc, 3, "out", 4, "in");
+    PushGraphLink(doc, 3, "out", 5, "height");
+    PushGraphLink(doc, 2, "out", 6, "in");
+    PushGraphLink(doc, 4, "out", 8, "baseColor");
+    PushGraphLink(doc, 5, "normal", 8, "normal");
+    PushGraphLink(doc, 7, "out", 8, "metallic");
+    PushGraphLink(doc, 6, "out", 8, "roughness");
+    PushGraphLink(doc, 3, "out", 8, "height");
+    return doc;
+}
+
+ProceduralMaterial::MaterialGraphDocument BuildCityPresetGraph(CityPbrPreset preset, std::uint32_t size, std::uint32_t seed)
 {
     switch (preset)
     {
-    case CityPbrPreset::Road: return ProceduralMaterial::ProceduralMaterialPreset::Cobblestone;
-    case CityPbrPreset::Building: return ProceduralMaterial::ProceduralMaterialPreset::BrickWall;
-    case CityPbrPreset::Stone: return ProceduralMaterial::ProceduralMaterialPreset::MossyStone;
-    case CityPbrPreset::Bark: return ProceduralMaterial::ProceduralMaterialPreset::WoodPlanks;
+    case CityPbrPreset::Road:
+        return ProceduralMaterial::BuildProceduralMaterialPreset(
+            ProceduralMaterial::ProceduralMaterialPreset::Cobblestone, size, seed);
+    case CityPbrPreset::Building:
+        return BuildCityBrickGraph(size, seed);
+    case CityPbrPreset::Commercial:
+        return BuildCityCladdingGraph(size, seed);
+    case CityPbrPreset::Roof:
+        return BuildCityRoofGraph(size, seed);
+    case CityPbrPreset::Sidewalk:
+        return BuildCitySidewalkGraph(size, seed);
+    case CityPbrPreset::Grass:
+        return BuildCityGrassGraph(size, seed);
+    case CityPbrPreset::Stone:
+        return ProceduralMaterial::BuildProceduralMaterialPreset(
+            ProceduralMaterial::ProceduralMaterialPreset::MossyStone, size, seed);
+    case CityPbrPreset::Bark:
+        return ProceduralMaterial::BuildProceduralMaterialPreset(
+            ProceduralMaterial::ProceduralMaterialPreset::WoodPlanks, size, seed);
+    case CityPbrPreset::Foliage:
+        return BuildCityFoliageGraph(size, seed);
+    case CityPbrPreset::Leaves:
+        return BuildCityLeavesGraph(size, seed);
     }
-    return ProceduralMaterial::ProceduralMaterialPreset::Cobblestone;
+    return ProceduralMaterial::BuildProceduralMaterialPreset(
+        ProceduralMaterial::ProceduralMaterialPreset::Cobblestone, size, seed);
 }
 
 bool WriteColorBufferPng(const std::filesystem::path& path,
@@ -245,7 +751,8 @@ bool WriteProceduralPbrMaps(const std::filesystem::path& outputDir,
                             std::uint32_t size,
                             std::uint32_t seed,
                             PbrTextureSetPaths& outPaths,
-                            std::vector<std::filesystem::path>& outWrittenFiles)
+                            std::vector<std::filesystem::path>& outWrittenFiles,
+                            bool forceRegenerate)
 {
     if (baseName.empty())
         return false;
@@ -258,14 +765,13 @@ bool WriteProceduralPbrMaps(const std::filesystem::path& outputDir,
     outPaths.NormalPath = outputDir / (stem + "_normal.png");
     outPaths.RoughnessPath = outputDir / (stem + "_roughness.png");
 
-    const bool needAlbedo = !std::filesystem::is_regular_file(outPaths.AlbedoPath, ec);
-    const bool needNormal = !std::filesystem::is_regular_file(outPaths.NormalPath, ec);
-    const bool needRoughness = !std::filesystem::is_regular_file(outPaths.RoughnessPath, ec);
+    const bool needAlbedo = forceRegenerate || !std::filesystem::is_regular_file(outPaths.AlbedoPath, ec);
+    const bool needNormal = forceRegenerate || !std::filesystem::is_regular_file(outPaths.NormalPath, ec);
+    const bool needRoughness = forceRegenerate || !std::filesystem::is_regular_file(outPaths.RoughnessPath, ec);
     if (!needAlbedo && !needNormal && !needRoughness)
         return true;
 
-    const auto doc = ProceduralMaterial::BuildProceduralMaterialPreset(
-        ToEnginePreset(preset), clampedSize, seed);
+    const auto doc = BuildCityPresetGraph(preset, clampedSize, seed);
     ProceduralMaterial::CompiledMaterialGraph compiled;
     std::string error;
     if (!ProceduralMaterial::CompileMaterialGraph(doc, compiled, error))
@@ -308,18 +814,31 @@ bool WriteProceduralPbrMaps(const std::filesystem::path& outputDir,
 bool WriteCityDefaultTextures(const std::filesystem::path& defaultsDir,
                               std::uint32_t size,
                               std::uint32_t seed,
-                              CityDefaultTextureSets& outSets)
+                              CityDefaultTextureSets& outSets,
+                              bool forceRegenerate)
 {
     outSets = CityDefaultTextureSets{};
     bool ok = true;
     ok &= WriteProceduralPbrMaps(defaultsDir, "default_road", CityPbrPreset::Road, size, seed + 1u,
-                                 outSets.Road, outSets.WrittenFiles);
+                                 outSets.Road, outSets.WrittenFiles, forceRegenerate);
     ok &= WriteProceduralPbrMaps(defaultsDir, "default_building", CityPbrPreset::Building, size, seed + 2u,
-                                 outSets.Building, outSets.WrittenFiles);
-    ok &= WriteProceduralPbrMaps(defaultsDir, "default_stone", CityPbrPreset::Stone, size, seed + 3u,
-                                 outSets.Stone, outSets.WrittenFiles);
-    ok &= WriteProceduralPbrMaps(defaultsDir, "default_bark", CityPbrPreset::Bark, size, seed + 4u,
-                                 outSets.Bark, outSets.WrittenFiles);
+                                 outSets.Building, outSets.WrittenFiles, forceRegenerate);
+    ok &= WriteProceduralPbrMaps(defaultsDir, "default_commercial", CityPbrPreset::Commercial, size, seed + 3u,
+                                 outSets.Commercial, outSets.WrittenFiles, forceRegenerate);
+    ok &= WriteProceduralPbrMaps(defaultsDir, "default_roof", CityPbrPreset::Roof, size, seed + 4u,
+                                 outSets.Roof, outSets.WrittenFiles, forceRegenerate);
+    ok &= WriteProceduralPbrMaps(defaultsDir, "default_sidewalk", CityPbrPreset::Sidewalk, size, seed + 5u,
+                                 outSets.Sidewalk, outSets.WrittenFiles, forceRegenerate);
+    ok &= WriteProceduralPbrMaps(defaultsDir, "default_grass", CityPbrPreset::Grass, size, seed + 6u,
+                                 outSets.Grass, outSets.WrittenFiles, forceRegenerate);
+    ok &= WriteProceduralPbrMaps(defaultsDir, "default_stone", CityPbrPreset::Stone, size, seed + 7u,
+                                 outSets.Stone, outSets.WrittenFiles, forceRegenerate);
+    ok &= WriteProceduralPbrMaps(defaultsDir, "default_bark", CityPbrPreset::Bark, size, seed + 8u,
+                                 outSets.Bark, outSets.WrittenFiles, forceRegenerate);
+    ok &= WriteProceduralPbrMaps(defaultsDir, "default_foliage", CityPbrPreset::Foliage, size, seed + 9u,
+                                 outSets.Foliage, outSets.WrittenFiles, forceRegenerate);
+    ok &= WriteProceduralPbrMaps(defaultsDir, "default_leaves", CityPbrPreset::Leaves, size, seed + 10u,
+                                 outSets.Leaves, outSets.WrittenFiles, forceRegenerate);
     return ok;
 }
 

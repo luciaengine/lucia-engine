@@ -28,6 +28,7 @@
 #include "SceneView/SceneViewNoticeOverlay.h"
 #include "SceneView/SceneViewport/SceneViewportEdits.h"
 #include "SceneView/SplineTool/SplineTool.h"
+#include "Terrain/TerrainMaterialDropModal.h"
 
 namespace GameEngine
 {
@@ -240,7 +241,8 @@ SceneViewDropPoint ResolveSceneViewDropPoint(const Mathematics::WorldRay&, ECS::
     return point;
 }
 void PlaceDroppedRoot(ECS::World&, ECS::EntityHandle, const Mathematics::WorldPosition&) {}
-SceneViewDropMesh PickSceneViewDropMesh(const Mathematics::WorldRay&, ECS::World&, std::span<const ECS::EntityHandle>)
+SceneViewDropMesh PickSceneViewDropMesh(const Mathematics::WorldRay&, ECS::World&, std::span<const ECS::EntityHandle>,
+                                        bool)
 {
     return {};
 }
@@ -270,6 +272,10 @@ bool AssignTextureToEntityMaterialSlot(ECS::World&, ECS::EntityHandle, const GUI
 {
     return false;
 }
+GUID GetEntityMaterialPointer(ECS::World&, ECS::EntityHandle)
+{
+    return GUID::Null();
+}
 void SetEntityMaterialPointer(ECS::World&, ECS::EntityHandle, const GUID&) {}
 void RemoveCreatedMaterialFile(const GUID&, const std::filesystem::path&) {}
 bool RewriteMaterialTextureSlot(const GUID&, std::string_view, std::string_view)
@@ -281,4 +287,26 @@ bool ReplayTextureOnMeshAssign(ECS::World&, const TextureOnMeshAssignState&)
     return false;
 }
 } // namespace Editor
+
+bool ApplyAssetToTerrainLayer(ECS::World&, ECS::EntityHandle, uint32_t, const std::filesystem::path&, AssetType,
+                              Editor::UndoRedoService*, Editor::EditorChangeNotifications*,
+                              const std::function<void()>&)
+{
+    return false;
+}
+TerrainMaterialDropModal::TerrainMaterialDropModal() = default;
+TerrainMaterialDropModal* TerrainMaterialDropModal::FindOrCreate(UIElement&, const char*)
+{
+    return nullptr;
+}
+std::vector<TerrainMaterialDropModal::LayerOption> TerrainMaterialDropModal::BuildLayerOptions(
+    const ECS::World&, ECS::EntityHandle)
+{
+    return {};
+}
+void TerrainMaterialDropModal::Show(const std::string&, AssetType, const std::vector<LayerOption>&,
+                                    std::function<void(uint32_t)>) {}
+void TerrainMaterialDropModal::Hide() {}
+void TerrainMaterialDropModal::ChooseRole(uint32_t) {}
+
 } // namespace GameEngine

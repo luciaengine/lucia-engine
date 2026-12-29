@@ -1,4 +1,4 @@
-#include "ProcgenCitiesPanel.h"
+#include "ProcgenCitiesPipeline.h"
 #include "ProcgenCityComponent.h"
 #include "ProcgenCityInspector.h"
 #include "ProcgenCityMeshBuilder.h"
@@ -8,15 +8,16 @@
 #include "ECS/WorldTemplateImplementations.inl"
 #include "Editor/Entities/EditorComponentTraits.h"
 #include "Editor/Registries/EditorAssetsVirtualLibraryRegistry.h"
-#include "Editor/Registries/EditorMenuRegistry.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
 #include "Engine/Rendering/ExternalProceduralProviders.h"
 #include "Engine/Rendering/ProceduralMeshInstanceService.h"
 #include "InspectorRegistry.h"
 #include "Picking/EditorPickProviders.h"
+#include "Platform/ContextMenu.h"
 #include "PluginAPI/EnginePlugin.h"
 #include "Types/ScopedSubscription.h"
+#include "UI/EditorIcons.h"
 
 #include <memory>
 
@@ -25,15 +26,13 @@ namespace GameEngine::ProcgenCities
 namespace
 {
 
-std::unique_ptr<UIElement> MakeProcgenCitiesPanel()
-{
-    return std::make_unique<ProcgenCitiesPanel>();
-}
+constexpr uint32_t kCmdCreateProceduralCity = 0x5C100001u;
 
 bool ResolvePick(ECS::World& world, ECS::EntityHandle entity,
                  Editor::Picking::SyntheticMeshPick& outPick)
 {
-    if (!world.HasComponent<Components::ProcgenCity>(entity) ||
+    const auto* comp = world.GetComponent<Components::ProcgenCity>(entity);
+    if (!comp || comp->UseRichSceneHierarchy ||
         !ECS::Entity(&world, entity).IsEnabled<Components::ProcgenCity>())
         return false;
     const uint64_t handleId =
@@ -69,13 +68,33 @@ public:
             [](const InspectorContext& ctx) { BuildProcgenCityInspector(ctx); });
     }
 
+    void BuildHierarchyContextMenu(ContextMenuBuilder& builder,
+                                   const Editor::HierarchyContextMenuContext& /*context*/) override
+    {
+        builder.AddItem("Create/Procedural City", kCmdCreateProceduralCity,
+                        MenuItemFlag_None, -82, EditorIcons::kNavGrid);
+    }
+
+    bool HandleHierarchyCommand(uint32_t commandId,
+                                const Editor::HierarchyCommandContext& context) override
+    {
+        if (commandId != kCmdCreateProceduralCity || !context.World)
+            return false;
+        const ECS::EntityHandle parent = context.HasTargetEntity ? context.TargetEntity : ECS::EntityHandle{};
+        (void)CreateProceduralCityEntity(
+            *context.World, parent, CityPlan::Downtown, context.Undo,
+            context.NotifyWorldStructureChanged, context.SelectEntity);
+        return true;
+    }
+
     bool ContributesSelectionMask() const override { return true; }
 
     void CollectSelectionMaskParts(ECS::World& world,
                                    ECS::EntityHandle entity,
                                    std::vector<Editor::SelectionMaskPart>& outParts) override
     {
-        if (!world.HasComponent<Components::ProcgenCity>(entity) ||
+        const auto* comp = world.GetComponent<Components::ProcgenCity>(entity);
+        if (!comp || comp->UseRichSceneHierarchy ||
             !ECS::Entity(&world, entity).IsEnabled<Components::ProcgenCity>())
             return;
         const uint64_t handleId =
@@ -98,7 +117,6 @@ ProcgenCitiesEditorPlugin& GetEditorPlugin()
 
 struct ProcgenCitiesEditorRegistrar
 {
-    ScopedSubscription MenuSubscription;
     ScopedSubscription Presets;
     ScopedSubscription Examples;
 
@@ -128,23 +146,14 @@ struct ProcgenCitiesEditorRegistrar
         };
         Editor::Picking::EditorPickProviderRegistry::Get().Register(typeId, std::move(pickProvider));
 
+        // Styles remain registered globally so CityPlanView and preset thumbnails style properly in Inspector.
         Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
-            {ProcgenCitiesPanel::kAssetSourceAlias, ProcgenCitiesPanel::kChromeStyleAssetPath});
+            {kCityAssetSourceAlias, kCityChromeStyleAssetPath});
+        Editor::EditorPanelRegistry::Get().RegisterEditorStyleSheet(
+            {kCityAssetSourceAlias, kCityStyleAssetPath});
 
-        Editor::EditorPanelDescriptor panel;
-        panel.PanelId = ProcgenCitiesPanel::kPanelId;
-        panel.Title = "Procgen Cities";
-        panel.TabIconClass = ProcgenCitiesPanel::kTabIconClass;
-        panel.AssetSourceAlias = ProcgenCitiesPanel::kAssetSourceAlias;
-        panel.LayoutAssetPath = ProcgenCitiesPanel::kLayoutAssetPath;
-        panel.StyleAssetPath = ProcgenCitiesPanel::kStyleAssetPath;
-        panel.DefaultDockAnchorPanelId = "Inspector";
-        panel.ShowOnTopToolbarByDefault = false;
-        panel.Factory = &MakeProcgenCitiesPanel;
-        Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
-
-        Editor::EditorPresetFolder folder{"cities", "Cities & Tracks", ProcgenCitiesPanel::kAssetSourceAlias, {}};
-        Editor::EditorPresetFolder examples{"drawn-tracks", "Drawn Tracks", ProcgenCitiesPanel::kAssetSourceAlias, {}};
+        Editor::EditorPresetFolder folder{"cities", "Cities & Tracks", kCityAssetSourceAlias, {}};
+        Editor::EditorPresetFolder examples{"drawn-tracks", "Drawn Tracks", kCityAssetSourceAlias, {}};
         for (std::size_t i = 0; i < kCityPresets.size(); ++i)
         {
             const auto& preset = kCityPresets[i];
@@ -152,17 +161,10 @@ struct ProcgenCitiesEditorRegistrar
             target.Items.push_back({preset.Key, preset.Label, preset.Description,
                                     std::string("city-preset-") + preset.Key,
                                     std::string("UI/Presets/") + preset.Key + ".png",
-                                    [i] { ProcgenCitiesPanel::OpenPreset(static_cast<CityPlan>(i)); }});
+                                    [i] { OpenCityPresetInScene(static_cast<CityPlan>(i)); }});
         }
         Presets = Editor::EditorAssetsVirtualLibraryRegistry::Get().RegisterPresetFolder(std::move(folder));
-
         Examples = Editor::EditorAssetsVirtualLibraryRegistry::Get().RegisterPresetFolder(std::move(examples));
-
-        MenuSubscription = Editor::EditorMenuRegistry::Get().RegisterMenuItem({
-            "Tools/Procgen Cities",
-            0,
-            [] { Editor::EditorPanelRegistry::Get().OpenPanel(ProcgenCitiesPanel::kPanelId); }
-        });
 
         Editor::EditorPluginRegistry::Get().RegisterPlugin(GetEditorPlugin());
     }

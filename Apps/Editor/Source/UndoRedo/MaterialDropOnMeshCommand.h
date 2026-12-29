@@ -44,8 +44,7 @@ class MaterialDropOnMeshCommand final : public IEditorCommand
     {
         if (!m_World)
             return;
-        if (const auto* mr = m_World->GetComponent<Components::MeshRenderer>(m_Entity))
-            m_PrevMaterialGuid = mr->materialAssetGuid.ToGuid();
+        m_PrevMaterialGuid = GetEntityMaterialPointer(*m_World, m_Entity);
         SetEntityMaterialPointer(*m_World, m_Entity, m_NewMaterialGuid);
         NotifyChanged(EditorChangeNotifications::ChangeKind::Commit);
         m_OnSceneDirty();

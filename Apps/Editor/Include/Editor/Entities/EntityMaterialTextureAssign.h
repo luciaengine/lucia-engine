@@ -99,8 +99,12 @@ bool AssignTextureToEntityMaterialSlot(ECS::World& world,
                                        TextureOnMeshAssignState* outState,
                                        const char* surfaceShaderOverride);
 
-// Sets the MeshRenderer material GUID on the entity. Used by the undo
-// command to restore/replay the pointer without touching material documents.
+// Returns the entity's assigned material GUID: MeshRenderer::materialAssetGuid if present,
+// otherwise the procedural mesh entity material override.
+GUID GetEntityMaterialPointer(ECS::World& world, ECS::EntityHandle entity);
+
+// Sets the MeshRenderer material GUID on the entity, or the entity-level override on a
+// procedural mesh entity. Used by drag-and-drop and undo/redo commands.
 void SetEntityMaterialPointer(ECS::World& world,
                               ECS::EntityHandle entity,
                               const GUID& matGuid);

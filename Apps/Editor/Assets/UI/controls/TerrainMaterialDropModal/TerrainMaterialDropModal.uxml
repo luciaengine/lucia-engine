@@ -1,0 +1,16 @@
+<!-- TerrainMaterialDropModal (Apps/Editor/Include/Terrain/TerrainMaterialDropModal.h): chooses which terrain
+     splat layer receives a dropped material or texture asset. -->
+<UIElement class="modal-backdrop">
+  <UIElement id="terrain-material-drop-window" class="modal-window modal-window-shadow modal-window-bounded modal-window-480">
+    <UIElement class="modal-header">
+      <Label id="terrain-material-drop-title" class="modal-title modal-title-compact" text="Assign to Terrain Layer" />
+    </UIElement>
+    <UIElement class="modal-content modal-content-column">
+      <Label id="terrain-material-drop-message" class="modal-message modal-message-breakable" />
+      <UIElement id="terrain-material-drop-layers" class="modal-content-column" />
+    </UIElement>
+    <UIElement class="modal-footer">
+      <Button id="terrain-material-drop-cancel" class="secondary" text="Cancel" />
+    </UIElement>
+  </UIElement>
+</UIElement>

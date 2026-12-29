@@ -6,6 +6,7 @@
 #include "Assets/MaterialAsset.h"
 #include "Assets/LodAssetSettings.h"
 #include "Components/Hierarchy.h"
+#include "Components/HierarchyQueries.h"
 #include "Components/Name.h"
 #include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
@@ -274,6 +275,56 @@ struct ObjWriter
         VertexCount += 4u;
     }
 
+    void AddQuadWorldUv(const Mathematics::Vector3& p0,
+                        const Mathematics::Vector3& p1,
+                        const Mathematics::Vector3& p2,
+                        const Mathematics::Vector3& p3,
+                        const Mathematics::Vector3& n,
+                        float uvScale)
+    {
+        Mathematics::Vector3 uAxis = (p1 - p0).NormalizeOr(Mathematics::Vector3(1.0f, 0.0f, 0.0f));
+        Mathematics::Vector3 vAxis = Mathematics::Vector3::Cross(n, uAxis).NormalizeOr(Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        if (std::abs(n.y) < 0.7f)
+        {
+            uAxis = Mathematics::Vector3(-n.z, 0.0f, n.x).NormalizeOr(Mathematics::Vector3(1.0f, 0.0f, 0.0f));
+            vAxis = Mathematics::Vector3::Cross(n, uAxis).NormalizeOr(Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+            if (vAxis.y < 0.0f)
+                vAxis = vAxis * -1.0f;
+        }
+        auto emitVertex = [&](const Mathematics::Vector3& p) {
+            const float u = Mathematics::Vector3::Dot(p - p0, uAxis) * uvScale;
+            const float v = Mathematics::Vector3::Dot(p - p0, vAxis) * uvScale;
+            Vertices << "v " << p.x << " " << p.y << " " << p.z << "\n";
+            Uvs << "vt " << u << " " << (1.0f - v) << "\n";
+            Normals << "vn " << n.x << " " << n.y << " " << n.z << "\n";
+        };
+
+        const std::uint32_t base = VertexCount + 1u;
+        const bool isTri = (p3 - p2).Length() < 1e-4f;
+        if (isTri)
+        {
+            emitVertex(p0);
+            emitVertex(p1);
+            emitVertex(p2);
+            Faces << "f " << base << "/" << base << "/" << base << " "
+                  << (base + 1u) << "/" << (base + 1u) << "/" << (base + 1u) << " "
+                  << (base + 2u) << "/" << (base + 2u) << "/" << (base + 2u) << "\n";
+            VertexCount += 3u;
+            return;
+        }
+        emitVertex(p0);
+        emitVertex(p1);
+        emitVertex(p2);
+        emitVertex(p3);
+        Faces << "f " << base << "/" << base << "/" << base << " "
+              << (base + 1u) << "/" << (base + 1u) << "/" << (base + 1u) << " "
+              << (base + 2u) << "/" << (base + 2u) << "/" << (base + 2u) << "\n";
+        Faces << "f " << base << "/" << base << "/" << base << " "
+              << (base + 2u) << "/" << (base + 2u) << "/" << (base + 2u) << " "
+              << (base + 3u) << "/" << (base + 3u) << "/" << (base + 3u) << "\n";
+        VertexCount += 4u;
+    }
+
     std::string Finish(const std::string& objectName, const std::string& materialName) const
     {
         return "o " + objectName + "\nusemtl " + materialName + "\n" +
@@ -310,7 +361,8 @@ struct StreetMesh
 
     std::function<float(Mathematics::Vector2)> Height;
 
-    void Face(Mathematics::Vector3 a, Mathematics::Vector3 b, Mathematics::Vector3 c, Mathematics::Vector3 d)
+    void Face(Mathematics::Vector3 a, Mathematics::Vector3 b, Mathematics::Vector3 c, Mathematics::Vector3 d,
+              float uvScale = kBuildingWallUvScale)
     {
         if (Height)
             for (auto* point : {&a, &b, &c, &d})
@@ -318,7 +370,7 @@ struct StreetMesh
         for (const auto& point : {a, b, c, d})
             ExpandBounds(Min, Max, point);
         const auto normal = Mathematics::Vector3::Cross(b - a, c - a).NormalizeOr({0, 1, 0});
-        Writer.AddQuad(a, b, c, d, normal, 0, 0, 1, 1);
+        Writer.AddQuadWorldUv(a, b, c, d, normal, uvScale);
     }
 
     void Strip(Mathematics::Vector2 a, Mathematics::Vector2 b, Mathematics::Vector2 offset, float y)
@@ -476,30 +528,72 @@ struct CourseSurface
 
 void BuildCourseGround(const CourseSurface& surface, StreetMesh& earth)
 {
-    float minX, minZ, maxX, maxZ;
-    TerrainECS::RoutePolylineBoundsXZ(surface.Bed, 85, minX, minZ, maxX, maxZ);
     float radius = 0;
     for (const auto& node : surface.Graph.Nodes)
         radius = std::max(radius, Length2(node.Position));
-    const float step = std::max(3.0f, std::max(maxX - minX, maxZ - minZ) / 448);
-    auto point = [&](float x, float z) {
-        const float y = surface.Settings.Terrain == TrackTerrain::Hills ? RidgeHeight({x, z}) : 0.0f;
-        const float fade = Math::Clamp01((std::hypot(x, z) - radius - 25.0f) / 34.0f);
-        return Mathematics::Vector3(x, std::lerp(surface.Ground({x, z}, y), -1.0f, fade), z);
-    };
-    // Continue the low ground all the way to the surrounding foothills.
-    const float limit = radius + 100;
-    for (float z = -limit; z < limit; z += step)
+    const float limit = radius + 100.0f;
+    const float span = 2.0f * limit;
+    const int cells = std::clamp(static_cast<int>(std::ceil(span / 2.5f)), 80, 220);
+    const int stride = cells + 1;
+    const float step = span / static_cast<float>(cells);
+
+    std::vector<float> heights(static_cast<std::size_t>(stride) * stride, 0.0f);
+    for (int iz = 0; iz <= cells; ++iz)
     {
-        auto a = point(-limit, z);
-        auto b = point(-limit, z + step);
-        for (float x = -limit; x < limit; x += step)
+        const float z = -limit + static_cast<float>(iz) * step;
+        for (int ix = 0; ix <= cells; ++ix)
         {
-            const auto c = point(x + step, z + step);
-            const auto d = point(x + step, z);
-            earth.Face(a, b, c, d);
-            a = d;
-            b = c;
+            const float x = -limit + static_cast<float>(ix) * step;
+            const float y = surface.Settings.Terrain == TrackTerrain::Hills ? RidgeHeight({x, z}) : 0.0f;
+            const float fade = Math::Clamp01((std::hypot(x, z) - radius - 25.0f) / 34.0f);
+            heights[static_cast<std::size_t>(iz) * stride + ix] = std::lerp(surface.Ground({x, z}, y), -1.0f, fade);
+        }
+    }
+
+    auto& writer = earth.Writer;
+    const std::uint32_t base = writer.VertexCount + 1u;
+    constexpr float kTerrainUvScale = 0.08f;
+    for (int iz = 0; iz <= cells; ++iz)
+    {
+        const float z = -limit + static_cast<float>(iz) * step;
+        const int zPrev = std::max(iz - 1, 0);
+        const int zNext = std::min(iz + 1, cells);
+        const float spanZ = static_cast<float>(zNext - zPrev) * step;
+        for (int ix = 0; ix <= cells; ++ix)
+        {
+            const float x = -limit + static_cast<float>(ix) * step;
+            const int xPrev = std::max(ix - 1, 0);
+            const int xNext = std::min(ix + 1, cells);
+            const float spanX = static_cast<float>(xNext - xPrev) * step;
+            const float h = heights[static_cast<std::size_t>(iz) * stride + ix];
+            const float dx = heights[static_cast<std::size_t>(iz) * stride + xNext] -
+                             heights[static_cast<std::size_t>(iz) * stride + xPrev];
+            const float dz = heights[static_cast<std::size_t>(zNext) * stride + ix] -
+                             heights[static_cast<std::size_t>(zPrev) * stride + ix];
+            const Mathematics::Vector3 p(x, h, z);
+            const Mathematics::Vector3 n =
+                Mathematics::Vector3(-dx / spanX, 1.0f, -dz / spanZ).NormalizeOr({0.0f, 1.0f, 0.0f});
+            ExpandBounds(earth.Min, earth.Max, p);
+            writer.Vertices << "v " << p.x << " " << p.y << " " << p.z << "\n";
+            writer.Uvs << "vt " << x * kTerrainUvScale << " " << z * kTerrainUvScale << "\n";
+            writer.Normals << "vn " << n.x << " " << n.y << " " << n.z << "\n";
+            ++writer.VertexCount;
+        }
+    }
+    for (int iz = 0; iz < cells; ++iz)
+    {
+        for (int ix = 0; ix < cells; ++ix)
+        {
+            const std::uint32_t v00 = base + static_cast<std::uint32_t>(iz * stride + ix);
+            const std::uint32_t v10 = v00 + 1u;
+            const std::uint32_t v01 = v00 + static_cast<std::uint32_t>(stride);
+            const std::uint32_t v11 = v01 + 1u;
+            writer.Faces << "f " << v00 << "/" << v00 << "/" << v00 << " "
+                         << v01 << "/" << v01 << "/" << v01 << " "
+                         << v11 << "/" << v11 << "/" << v11 << "\n";
+            writer.Faces << "f " << v00 << "/" << v00 << "/" << v00 << " "
+                         << v11 << "/" << v11 << "/" << v11 << " "
+                         << v10 << "/" << v10 << "/" << v10 << "\n";
         }
     }
 }
@@ -849,21 +943,73 @@ void PaintApproaches(const CityGenerationResult& city, const LaneGraphParams& la
 
 void BuildBackdrop(StreetMesh& ridges, float radius)
 {
-    // Layers beyond the run-off give low cameras a horizon even on a flat standalone deck.
+    // Shared-vertex horizon rings with smooth averaged normals.
     constexpr int kSectors = 128;
-    auto vertex = [radius](int index, int ring) {
-        const float angle = (index % kSectors) * (2.0f * std::numbers::pi_v<float> / kSectors);
-        const float phase = angle * 5 + ring * 0.7f;
-        const float ridge = 0.56f + 0.21f * std::sin(phase) + 0.11f * std::cos(angle * 13 + ring) +
-                            0.07f * std::sin(29 * angle + ring);
-        const float distance = radius + 64.0f + ring * 24.0f + ridge * 14.0f;
-        const float height = ring == 0 ? -0.5f : ridge * (ring == 3 ? 33.0f : ring * 17.0f);
-        return Mathematics::Vector3(std::cos(angle) * distance, height, std::sin(angle) * distance);
+    constexpr int kRings = 7;
+    std::vector<Mathematics::Vector3> positions(static_cast<std::size_t>(kRings) * kSectors);
+    std::vector<Mathematics::Vector3> normals(positions.size(), Mathematics::Vector3(0.0f, 0.0f, 0.0f));
+    auto idx = [](int ring, int sector) {
+        return static_cast<std::size_t>(ring) * kSectors + ((sector % kSectors + kSectors) % kSectors);
     };
-    for (int ring = 0; ring < 6; ++ring)
+    for (int ring = 0; ring < kRings; ++ring)
     {
         for (int i = 0; i < kSectors; ++i)
-            ridges.Face(vertex(i, ring), vertex(i + 1, ring), vertex(i + 1, ring + 1), vertex(i, ring + 1));
+        {
+            const float angle = i * (2.0f * std::numbers::pi_v<float> / kSectors);
+            const float phase = angle * 5 + ring * 0.7f;
+            const float ridge = 0.56f + 0.21f * std::sin(phase) + 0.11f * std::cos(angle * 13 + ring) +
+                                0.07f * std::sin(29 * angle + ring);
+            const float distance = radius + 64.0f + ring * 24.0f + ridge * 14.0f;
+            const float height = ring == 0 ? -0.5f : ridge * (ring == 3 ? 33.0f : ring * 17.0f);
+            positions[idx(ring, i)] = Mathematics::Vector3(std::cos(angle) * distance, height, std::sin(angle) * distance);
+        }
+    }
+    auto accumulateTri = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
+        const Mathematics::Vector3 fn =
+            Mathematics::Vector3::Cross(positions[i1] - positions[i0], positions[i2] - positions[i0]);
+        normals[i0] = normals[i0] + fn;
+        normals[i1] = normals[i1] + fn;
+        normals[i2] = normals[i2] + fn;
+    };
+    for (int ring = 0; ring < kRings - 1; ++ring)
+    {
+        for (int i = 0; i < kSectors; ++i)
+        {
+            const std::size_t v00 = idx(ring, i);
+            const std::size_t v10 = idx(ring, i + 1);
+            const std::size_t v11 = idx(ring + 1, i + 1);
+            const std::size_t v01 = idx(ring + 1, i);
+            accumulateTri(v00, v10, v11);
+            accumulateTri(v00, v11, v01);
+        }
+    }
+    auto& writer = ridges.Writer;
+    const std::uint32_t base = writer.VertexCount + 1u;
+    for (std::size_t k = 0; k < positions.size(); ++k)
+    {
+        const auto& p = positions[k];
+        const Mathematics::Vector3 n = normals[k].NormalizeOr({0.0f, 1.0f, 0.0f});
+        ExpandBounds(ridges.Min, ridges.Max, p);
+        writer.Vertices << "v " << p.x << " " << p.y << " " << p.z << "\n";
+        writer.Uvs << "vt " << p.x * 0.04f << " " << p.z * 0.04f << "\n";
+        writer.Normals << "vn " << n.x << " " << n.y << " " << n.z << "\n";
+        ++writer.VertexCount;
+    }
+    for (int ring = 0; ring < kRings - 1; ++ring)
+    {
+        for (int i = 0; i < kSectors; ++i)
+        {
+            const std::uint32_t v00 = base + static_cast<std::uint32_t>(idx(ring, i));
+            const std::uint32_t v10 = base + static_cast<std::uint32_t>(idx(ring, i + 1));
+            const std::uint32_t v11 = base + static_cast<std::uint32_t>(idx(ring + 1, i + 1));
+            const std::uint32_t v01 = base + static_cast<std::uint32_t>(idx(ring + 1, i));
+            writer.Faces << "f " << v00 << "/" << v00 << "/" << v00 << " "
+                         << v10 << "/" << v10 << "/" << v10 << " "
+                         << v11 << "/" << v11 << "/" << v11 << "\n";
+            writer.Faces << "f " << v00 << "/" << v00 << "/" << v00 << " "
+                         << v11 << "/" << v11 << "/" << v11 << " "
+                         << v01 << "/" << v01 << "/" << v01 << "\n";
+        }
     }
 }
 
@@ -1482,12 +1628,97 @@ std::string BuildRoadNetworkObj(
     return writer.Finish("CityRoads", "city_road");
 }
 
+void ComputePlanarBuildingUv(const Mathematics::Vector3& localPos,
+                             const Mathematics::Vector3& normal,
+                             MeshPartTag tag,
+                             float& outU,
+                             float& outV)
+{
+    const bool isRoof = (tag == MeshPartTag::Roof);
+    const float scale = isRoof ? kBuildingRoofUvScale : kBuildingWallUvScale;
+    if (std::abs(normal.y) > 0.75f)
+    {
+        outU = localPos.x * scale;
+        outV = localPos.z * scale;
+    }
+    else if (isRoof)
+    {
+        const Mathematics::Vector3 t =
+            Mathematics::Vector3(-normal.z, 0.0f, normal.x).NormalizeOr({1.0f, 0.0f, 0.0f});
+        const Mathematics::Vector3 b =
+            Mathematics::Vector3::Cross(normal, t).NormalizeOr({0.0f, 1.0f, 0.0f});
+        outU = Mathematics::Vector3::Dot(localPos, t) * scale;
+        outV = Mathematics::Vector3::Dot(localPos, b) * scale;
+    }
+    else
+    {
+        const Mathematics::Vector3 t =
+            Mathematics::Vector3(-normal.z, 0.0f, normal.x).NormalizeOr({1.0f, 0.0f, 0.0f});
+        outU = Mathematics::Vector3::Dot(localPos, t) * scale;
+        outV = 1.0f - localPos.y * scale;
+    }
+}
+
+void AppendBuildingTrianglesByTag(StreetMesh& dest,
+                                  const GeneratedBuilding& building,
+                                  float yOffset,
+                                  auto&& predicate)
+{
+    const std::size_t triCount = building.Mesh.Indices.size() / 3u;
+    auto& writer = dest.Writer;
+    for (std::size_t t = 0; t < triCount; ++t)
+    {
+        const MeshPartTag tag = t < building.Mesh.TriangleTags.size()
+                                    ? building.Mesh.TriangleTags[t]
+                                    : MeshPartTag::Wall;
+        if (!predicate(tag))
+            continue;
+        const std::uint32_t first = writer.VertexCount + 1u;
+        for (std::size_t c = 0; c < 3u; ++c)
+        {
+            const std::uint32_t srcIdx = building.Mesh.Indices[t * 3u + c];
+            const Mathematics::Vector3& srcPos = building.Mesh.Positions[srcIdx];
+            const Mathematics::Vector3 p(srcPos.x, srcPos.y + yOffset, srcPos.z);
+            const Mathematics::Vector3& n = building.Mesh.Normals[srcIdx];
+            float u = 0.0f, v = 0.0f;
+            ComputePlanarBuildingUv(p, n, tag, u, v);
+            ExpandBounds(dest.Min, dest.Max, p);
+            writer.Vertices << "v " << p.x << " " << p.y << " " << p.z << "\n";
+            writer.Uvs << "vt " << u << " " << v << "\n";
+            writer.Normals << "vn " << n.x << " " << n.y << " " << n.z << "\n";
+            ++writer.VertexCount;
+        }
+        writer.Faces << "f " << first << "/" << first << "/" << first << " "
+                     << (first + 1u) << "/" << (first + 1u) << "/" << (first + 1u) << " "
+                     << (first + 2u) << "/" << (first + 2u) << "/" << (first + 2u) << "\n";
+    }
+}
+
+GUID DefaultPropMaterial(const GUID& assetGuid, const CityDefaultAssets& defaults)
+{
+    if (assetGuid.IsNull())
+        return GUID::Null();
+    if (assetGuid == defaults.TreeProp)
+        return defaults.FoliageMaterial;
+    if (assetGuid == defaults.StoneProp)
+        return defaults.StoneMaterial;
+    if (assetGuid == defaults.LeafLitterProp)
+        return defaults.LeavesMaterial;
+    if (assetGuid == defaults.GrassProp)
+        return defaults.GrassMaterial;
+    if (assetGuid == defaults.HouseProp)
+        return defaults.BuildingMaterial;
+    return GUID::Null();
+}
+
 std::string BuildBuildingObj(
     const GeneratedBuilding& building,
     const Mathematics::Vector2& pivotXZ,
     Mathematics::Vector3& outMin,
     Mathematics::Vector3& outMax,
-    bool useAtlas)
+    bool useAtlas,
+    bool includeRoof,
+    bool includeOpenings)
 {
     outMin = Mathematics::Vector3(std::numeric_limits<float>::max(),
                                   std::numeric_limits<float>::max(),
@@ -1496,61 +1727,80 @@ std::string BuildBuildingObj(
                                   std::numeric_limits<float>::lowest(),
                                   std::numeric_limits<float>::lowest());
 
-    std::ostringstream ss;
-    ss << std::fixed << std::setprecision(4);
-    ss << "o Building_" << building.Id << "\n";
-    ss << "usemtl building\n";
+    std::ostringstream verts;
+    std::ostringstream uvs;
+    std::ostringstream norms;
+    std::ostringstream faces;
+    verts << std::fixed << std::setprecision(4);
+    uvs << std::fixed << std::setprecision(4);
+    norms << std::fixed << std::setprecision(4);
 
-    for (const Mathematics::Vector3& pos : building.Mesh.Positions)
-    {
-        const Mathematics::Vector3 local(pos.x - pivotXZ.x, pos.y, pos.z - pivotXZ.y);
-        ExpandBounds(outMin, outMax, local);
-        ss << "v " << local.x << " " << local.y << " " << local.z << "\n";
-    }
     // Each facade quad is two independent triangles in bottom-left, top-left, top-right order.
     static constexpr int kU[] = {0, 0, 1, 0, 1, 1};
     static constexpr int kV[] = {1, 0, 0, 1, 0, 1};
-    for (std::size_t i = 0; i < building.Mesh.Positions.size(); ++i)
+    const std::size_t triCount = building.Mesh.Indices.size() / 3u;
+    std::uint32_t outVert = 0u;
+    for (std::size_t t = 0; t < triCount; ++t)
     {
-        if (!useAtlas)
-        {
-            const auto& p = building.Mesh.Positions[i];
-            ss << "vt " << (p.x - pivotXZ.x) * 0.2f << " " << 1.0f - p.y * 0.2f << "\n";
+        const MeshPartTag tag = t < building.Mesh.TriangleTags.size()
+                                    ? building.Mesh.TriangleTags[t]
+                                    : MeshPartTag::Wall;
+        if (tag == MeshPartTag::Roof && !includeRoof)
             continue;
-        }
-        int tile = 0;
-        switch (building.Mesh.TriangleTags[i / 3])
-        {
-        case MeshPartTag::Reveal: tile = 1; break;
-        case MeshPartTag::Mullion: tile = 2; break;
-        case MeshPartTag::Door: tile = 3; break;
-        case MeshPartTag::Window: tile = 4 + static_cast<int>((building.Id + i / 6) % 4); break;
-        default: break;
-        }
-        if (tile == 0)
-        {
-            const auto finish = building.Mesh.TriangleTags[i / 3] == MeshPartTag::Roof ? 0u : building.Id % 4;
-            ss << "vt " << (finish % 2 + 0.5f) / 8.0f << " " << (finish / 2 + 0.5f) / 4.0f << "\n";
+        if (!includeOpenings &&
+            (tag == MeshPartTag::Window || tag == MeshPartTag::Door ||
+             tag == MeshPartTag::Reveal || tag == MeshPartTag::Mullion))
             continue;
+
+        const std::uint32_t first = outVert + 1u;
+        for (std::size_t c = 0; c < 3u; ++c)
+        {
+            const std::uint32_t srcIdx = building.Mesh.Indices[t * 3u + c];
+            const Mathematics::Vector3& pos = building.Mesh.Positions[srcIdx];
+            const Mathematics::Vector3 local(pos.x - pivotXZ.x, pos.y, pos.z - pivotXZ.y);
+            const Mathematics::Vector3& n = building.Mesh.Normals[srcIdx];
+            ExpandBounds(outMin, outMax, local);
+            verts << "v " << local.x << " " << local.y << " " << local.z << "\n";
+            norms << "vn " << n.x << " " << n.y << " " << n.z << "\n";
+
+            if (!useAtlas)
+            {
+                float u = 0.0f, v = 0.0f;
+                ComputePlanarBuildingUv(local, n, tag, u, v);
+                uvs << "vt " << u << " " << v << "\n";
+            }
+            else
+            {
+                int tile = 0;
+                switch (tag)
+                {
+                case MeshPartTag::Reveal: tile = 1; break;
+                case MeshPartTag::Mullion: tile = 2; break;
+                case MeshPartTag::Door: tile = 3; break;
+                case MeshPartTag::Window: tile = 4 + static_cast<int>((building.Id + srcIdx / 6) % 4); break;
+                default: break;
+                }
+                if (tile == 0)
+                {
+                    const auto finish = tag == MeshPartTag::Roof ? 0u : building.Id % 4;
+                    uvs << "vt " << (finish % 2 + 0.5f) / 8.0f << " " << (finish / 2 + 0.5f) / 4.0f << "\n";
+                }
+                else
+                {
+                    const float u = (tile % 4 + 0.05f + 0.9f * kU[srcIdx % 6]) / 4.0f;
+                    const float v = (tile / 4 + 0.05f + 0.9f * kV[srcIdx % 6]) / 2.0f;
+                    uvs << "vt " << u << " " << v << "\n";
+                }
+            }
+            ++outVert;
         }
-        const float u = (tile % 4 + 0.05f + 0.9f * kU[i % 6]) / 4.0f;
-        const float v = (tile / 4 + 0.05f + 0.9f * kV[i % 6]) / 2.0f;
-        ss << "vt " << u << " " << v << "\n";
+        faces << "f " << first << "/" << first << "/" << first << " "
+              << (first + 1u) << "/" << (first + 1u) << "/" << (first + 1u) << " "
+              << (first + 2u) << "/" << (first + 2u) << "/" << (first + 2u) << "\n";
     }
-    for (const Mathematics::Vector3& n : building.Mesh.Normals)
-    {
-        ss << "vn " << n.x << " " << n.y << " " << n.z << "\n";
-    }
-    for (std::size_t i = 0; i + 2 < building.Mesh.Indices.size(); i += 3)
-    {
-        const std::uint32_t a = building.Mesh.Indices[i] + 1u;
-        const std::uint32_t b = building.Mesh.Indices[i + 1] + 1u;
-        const std::uint32_t c = building.Mesh.Indices[i + 2] + 1u;
-        ss << "f " << a << "/" << a << "/" << a << " "
-           << b << "/" << b << "/" << b << " "
-           << c << "/" << c << "/" << c << "\n";
-    }
-    return ss.str();
+
+    return "o Building_" + std::to_string(building.Id) + "\nusemtl building\n" +
+           verts.str() + uvs.str() + norms.str() + faces.str();
 }
 
 CityDefaultAssets EnsureCityDefaultAssets(
@@ -1564,16 +1814,19 @@ CityDefaultAssets EnsureCityDefaultAssets(
     std::error_code ec;
     std::filesystem::create_directories(defaultsDir, ec);
 
-    // 1. Seamless PBR albedo/normal/roughness maps via Engine/Modules/ProceduralMaterial (skips existing files).
+    const std::filesystem::path stampPath = defaultsDir / ".defaults_v2";
+    const bool refreshDefaults = !std::filesystem::is_regular_file(stampPath, ec);
+
+    // 1. Seamless PBR albedo/normal/roughness maps via Engine/Modules/ProceduralMaterial.
     CityDefaultTextureSets texSets{};
-    WriteCityDefaultTextures(defaultsDir, textureSize, seed, texSets);
+    WriteCityDefaultTextures(defaultsDir, textureSize, seed, texSets, refreshDefaults);
     out.WrittenFiles.insert(out.WrittenFiles.end(), texSets.WrittenFiles.begin(), texSets.WrittenFiles.end());
 
-    // 2. Starter procedural prop OBJs (skips existing files).
+    // 2. Starter procedural prop OBJs (regenerated once when cache version stamp updates).
     auto writePropIfMissing = [&](const std::string& filename, const std::string& objName,
                                   const std::string& matName, auto builder) -> std::filesystem::path {
         const std::filesystem::path path = defaultsDir / filename;
-        if (!std::filesystem::is_regular_file(path, ec))
+        if (refreshDefaults || !std::filesystem::is_regular_file(path, ec))
         {
             StreetMesh mesh;
             builder(mesh);
@@ -1683,7 +1936,7 @@ CityDefaultAssets EnsureCityDefaultAssets(
                                  float r, float g, float b, float roughness,
                                  const PbrTextureSetPaths& set) -> std::filesystem::path {
         const std::filesystem::path path = defaultsDir / filename;
-        if (!std::filesystem::is_regular_file(path, ec))
+        if (refreshDefaults || !std::filesystem::is_regular_file(path, ec))
         {
             const GUID albId = registry ? registry->GetAssetGUID(set.AlbedoPath) : GUID::Null();
             const GUID nrmId = registry ? registry->GetAssetGUID(set.NormalPath) : GUID::Null();
@@ -1703,17 +1956,32 @@ CityDefaultAssets EnsureCityDefaultAssets(
     };
 
     const auto roadMat = writeMatIfMissing("default_road.material", "City Default Road", 1.0f, 1.0f, 1.0f, 0.85f, texSets.Road);
-    const auto bldgMat = writeMatIfMissing("default_building.material", "City Default Building", 1.0f, 1.0f, 1.0f, 0.78f, texSets.Building);
+    const auto bldgMat = writeMatIfMissing("default_building.material", "City Default Building", 1.0f, 1.0f, 1.0f, 0.84f, texSets.Building);
+    const auto commMat = writeMatIfMissing("default_commercial.material", "City Default Commercial", 1.0f, 1.0f, 1.0f, 0.72f, texSets.Commercial);
+    const auto roofMat = writeMatIfMissing("default_roof.material", "City Default Roof", 1.0f, 1.0f, 1.0f, 0.82f, texSets.Roof);
+    const auto walkMat = writeMatIfMissing("default_sidewalk.material", "City Default Sidewalk", 1.0f, 1.0f, 1.0f, 0.85f, texSets.Sidewalk);
+    const auto grassMat = writeMatIfMissing("default_grass.material", "City Default Grass", 1.0f, 1.0f, 1.0f, 0.90f, texSets.Grass);
     const auto stoneMat = writeMatIfMissing("default_stone.material", "City Default Stone", 1.0f, 1.0f, 1.0f, 0.90f, texSets.Stone);
     const auto barkMat = writeMatIfMissing("default_bark.material", "City Default Bark", 1.0f, 1.0f, 1.0f, 0.88f, texSets.Bark);
+    const auto foliageMat = writeMatIfMissing("default_foliage.material", "City Default Foliage", 1.0f, 1.0f, 1.0f, 0.86f, texSets.Foliage);
+    const auto leavesMat = writeMatIfMissing("default_leaves.material", "City Default Leaves", 1.0f, 1.0f, 1.0f, 0.88f, texSets.Leaves);
 
     if (registerAssets && !newMats.empty())
         registerAssets(newMats);
 
+    if (refreshDefaults)
+        WriteTextFile(stampPath, "2\n");
+
     out.RoadMaterial = ResolveOrDeriveGuid(registry, roadMat);
     out.BuildingMaterial = ResolveOrDeriveGuid(registry, bldgMat);
+    out.CommercialMaterial = ResolveOrDeriveGuid(registry, commMat);
+    out.RoofMaterial = ResolveOrDeriveGuid(registry, roofMat);
+    out.SidewalkMaterial = ResolveOrDeriveGuid(registry, walkMat);
+    out.GrassMaterial = ResolveOrDeriveGuid(registry, grassMat);
     out.StoneMaterial = ResolveOrDeriveGuid(registry, stoneMat);
     out.BarkMaterial = ResolveOrDeriveGuid(registry, barkMat);
+    out.FoliageMaterial = ResolveOrDeriveGuid(registry, foliageMat);
+    out.LeavesMaterial = ResolveOrDeriveGuid(registry, leavesMat);
     out.TreeProp = ResolveOrDeriveGuid(registry, treeObj);
     out.StoneProp = ResolveOrDeriveGuid(registry, stoneObj);
     out.LeafLitterProp = ResolveOrDeriveGuid(registry, leavesObj);
@@ -1730,7 +1998,8 @@ CitySceneSpawnReport SpawnCityInWorld(
     const RegisterAssetsFn& registerAssets,
     AssetRegistry* registry,
     const Components::Transform& rootTransform,
-    const TerrainQuery& terrain)
+    const TerrainQuery& terrain,
+    ECS::EntityHandle existingRoot)
 {
     CitySettings settings = rawSettings;
     settings.Sanitize();
@@ -1830,6 +2099,7 @@ CitySceneSpawnReport SpawnCityInWorld(
     }
     const CourseSurface course(result.Roads, settings);
     const float district = course.District;
+    const float baseY = (!graded && !terrain) ? (district + kGroundClearance) : district;
     auto pavementHeight = [&](Mathematics::Vector2 p) { return course.Pavement(p); };
     auto groundHeight = [&](Mathematics::Vector2 p) {
         if (!graded)
@@ -1898,27 +2168,41 @@ CitySceneSpawnReport SpawnCityInWorld(
         report.Summary = "City texture import failed. Check the asset log before generating again.";
         return report;
     }
+    auto defaultTexRef = [&](const char* stem, const char* kind, GUID& outId) -> std::string {
+        const std::string file = std::string(stem) + "_" + kind + ".png";
+        const std::filesystem::path full = defaultsDir / file;
+        outId = registry ? registry->GetAssetGUID(full) : GUID::Null();
+        return "Defaults/" + file;
+    };
+    auto makeDefaultMatJson = [&](const std::string& label, float r, float g, float b,
+                                  float roughness, float metallic, const char* stem) {
+        GUID albId{}, nrmId{}, rghId{};
+        const std::string alb = defaultTexRef(stem, "albedo", albId);
+        const std::string nrm = defaultTexRef(stem, "normal", nrmId);
+        const std::string rgh = defaultTexRef(stem, "roughness", rghId);
+        return MakePbrMaterialJson(label, r, g, b, roughness, metallic, alb, albId, nrm, nrmId, rgh, rghId);
+    };
+
     const auto groundMatPath = outputAssetDir / (seedPrefix + "_ground.material");
-    if (WriteTextFile(groundMatPath, MakePbrMaterialJson("City Ground", 0.19f, 0.31f, 0.16f, 0.95f, 0.0f)))
+    if (WriteTextFile(groundMatPath, makeDefaultMatJson("City Ground", 0.78f, 0.86f, 0.72f, 0.92f, 0.0f, "default_grass")))
         report.WrittenFiles.push_back(groundMatPath);
     const auto roadMatPath = outputAssetDir / (seedPrefix + "_road.material");
     const auto commMatPath = outputAssetDir / "city_commercial.material";
     const auto resMatPath = outputAssetDir / "city_residential.material";
     const auto parkMatPath = outputAssetDir / "city_park.material";
+    const auto winMatPath = outputAssetDir / "city_windows.material";
+    const auto trimMatPath = outputAssetDir / "city_trim.material";
     const float roughness = settings.Surface == RoadSurface::Race ? 0.69f : 0.85f + 0.1f * settings.Wear;
-    const auto roadNrm = defaultsDir / "default_road_normal.png";
-    const auto roadRgh = defaultsDir / "default_road_roughness.png";
-    const auto bldgNrm = defaultsDir / "default_building_normal.png";
-    const auto bldgRgh = defaultsDir / "default_building_roughness.png";
-    const GUID roadNrmId = registry ? registry->GetAssetGUID(roadNrm) : GUID::Null();
-    const GUID roadRghId = registry ? registry->GetAssetGUID(roadRgh) : GUID::Null();
-    const GUID bldgNrmId = registry ? registry->GetAssetGUID(bldgNrm) : GUID::Null();
-    const GUID bldgRghId = registry ? registry->GetAssetGUID(bldgRgh) : GUID::Null();
+    GUID roadNrmId{}, roadRghId{}, bldgNrmId{}, bldgRghId{};
+    const std::string roadNrm = defaultTexRef("default_road", "normal", roadNrmId);
+    const std::string roadRgh = defaultTexRef("default_road", "roughness", roadRghId);
+    const std::string bldgNrm = defaultTexRef("default_building", "normal", bldgNrmId);
+    const std::string bldgRgh = defaultTexRef("default_building", "roughness", bldgRghId);
     if (!WriteTextFile(roadMatPath, MakePbrMaterialJson(kRoadSurfaceNames[static_cast<std::size_t>(settings.Surface)],
                        1.0f, 1.0f, 1.0f, roughness, 0.0f,
                        surfacePath.filename().string(), surfaceId,
-                       "Defaults/" + roadNrm.filename().string(), roadNrmId,
-                       "Defaults/" + roadRgh.filename().string(), roadRghId)))
+                       roadNrm, roadNrmId,
+                       roadRgh, roadRghId)))
     {
         report.Summary = "Could not write the road material.";
         return report;
@@ -1926,16 +2210,20 @@ CitySceneSpawnReport SpawnCityInWorld(
     report.WrittenFiles.push_back(roadMatPath);
     if (WriteTextFile(commMatPath, MakePbrMaterialJson("City Commercial", 0.49f, 0.54f, 0.60f, 0.45f, 0.15f,
                       facade.filename().string(), facadeId,
-                      "Defaults/" + bldgNrm.filename().string(), bldgNrmId,
-                      "Defaults/" + bldgRgh.filename().string(), bldgRghId)))
+                      bldgNrm, bldgNrmId,
+                      bldgRgh, bldgRghId)))
         report.WrittenFiles.push_back(commMatPath);
     if (WriteTextFile(resMatPath, MakePbrMaterialJson("City Residential", 0.79f, 0.70f, 0.61f, 0.78f, 0.0f,
                       facade.filename().string(), facadeId,
-                      "Defaults/" + bldgNrm.filename().string(), bldgNrmId,
-                      "Defaults/" + bldgRgh.filename().string(), bldgRghId)))
+                      bldgNrm, bldgNrmId,
+                      bldgRgh, bldgRghId)))
         report.WrittenFiles.push_back(resMatPath);
-    if (WriteTextFile(parkMatPath, MakePbrMaterialJson("City Park", 0.29f, 0.48f, 0.30f, 0.90f, 0.0f)))
+    if (WriteTextFile(parkMatPath, makeDefaultMatJson("City Park", 0.88f, 0.96f, 0.82f, 0.90f, 0.0f, "default_grass")))
         report.WrittenFiles.push_back(parkMatPath);
+    if (WriteTextFile(winMatPath, MakePbrMaterialJson("City Windows", 0.14f, 0.22f, 0.30f, 0.10f, 0.25f)))
+        report.WrittenFiles.push_back(winMatPath);
+    if (WriteTextFile(trimMatPath, MakePbrMaterialJson("City Trim", 0.20f, 0.22f, 0.25f, 0.55f, 0.15f)))
+        report.WrittenFiles.push_back(trimMatPath);
 
     Trackside verge;
     StreetMesh paving, trunks, trees, markings, curbs, steel, ridges, wheat, houses, roofs;
@@ -1946,6 +2234,13 @@ CitySceneSpawnReport SpawnCityInWorld(
             mesh->Height = pavementHeight;
         for (auto* mesh : {&trees, &trunks, &verge.Stones, &verge.Grass, &verge.Leaves, &wheat})
             mesh->Height = groundHeight;
+    }
+    else if (!terrain)
+    {
+        auto flatHeight = [baseY](Mathematics::Vector2) { return baseY; };
+        for (auto* mesh : {&paving, &markings, &curbs, &steel, &trees, &trunks,
+                           &houses, &roofs, &verge.Stones, &verge.Grass, &verge.Leaves, &wheat})
+            mesh->Height = flatHeight;
     }
     std::vector<std::pair<Mathematics::Vector2, Mathematics::Vector2>> rails;
     Mathematics::Vector3 roadMin{}, roadMax{};
@@ -1980,6 +2275,8 @@ CitySceneSpawnReport SpawnCityInWorld(
             StreetMesh surface;
             if (graded)
                 surface.Height = pavementHeight;
+            else if (!terrain)
+                surface.Height = [baseY](Mathematics::Vector2) { return baseY; };
             const float pavement = settings.Circuit == CircuitStyle::Forest ||
                                     settings.Circuit == CircuitStyle::Countryside ? 0.45f : 1.65f;
             if (!BuildPavement(result.Roads, settings.Lanes, surface, &paving, &markings, pavement))
@@ -2021,36 +2318,40 @@ CitySceneSpawnReport SpawnCityInWorld(
         {
             BuildCityScenery(result, settings, overrides, verge, trunks, trees, houses, roofs);
         }
-        auto writeDetail = [&](StreetMesh& mesh, const std::string& name, float r, float g, float b) {
+        auto writeDetail = [&](StreetMesh& mesh, const std::string& name, float r, float g, float b,
+                               const char* pbrStem = nullptr) {
             if (!mesh.Writer.VertexCount)
                 return true;
             mesh.Model = outputAssetDir / (seedPrefix + "_" + name + ".obj");
             mesh.Material = outputAssetDir / (seedPrefix + "_" + name + ".material");
+            const std::string matJson = pbrStem
+                ? makeDefaultMatJson(name, r, g, b, 0.88f, 0.0f, pbrStem)
+                : MakePbrMaterialJson(name, r, g, b, 0.88f, 0.0f);
             if (!WriteTextFile(mesh.Model, mesh.Writer.Finish(name, "city_" + name)) ||
-                !WriteTextFile(mesh.Material, MakePbrMaterialJson(name, r, g, b, 0.88f, 0.0f)))
+                !WriteTextFile(mesh.Material, matJson))
                 return false;
             report.WrittenFiles.push_back(mesh.Model);
             report.WrittenFiles.push_back(mesh.Material);
             return true;
         };
         if (!writeDetail(markings, "markings", 0.92f, 0.92f, 0.86f) ||
-            !writeDetail(earth, "landscape", 0.24f, 0.39f, 0.19f) ||
-            !writeDetail(cover, "ridge", 0.29f, 0.38f, 0.18f) ||
+            !writeDetail(earth, "landscape", 0.78f, 0.88f, 0.72f, "default_grass") ||
+            !writeDetail(cover, "ridge", 0.76f, 0.84f, 0.70f, "default_grass") ||
             !writeDetail(shoulders, "shoulders", 0.32f, 0.32f, 0.3f) ||
             !writeDetail(lining, "tunnels", 0.46f, 0.46f, 0.43f) ||
             !writeDetail(reflectors, "reflectors", 1.0f, 0.79f, 0.33f) ||
             !writeDetail(curbs, "curbs", 0.92f, 0.07f, 0.025f) ||
             !writeDetail(ridges, "foothills", 0.14f, 0.23f, 0.21f) ||
             !writeDetail(steel, "steel", 0.12f, 0.15f, 0.18f) ||
-            !writeDetail(paving, "sidewalks", 0.54f, 0.53f, 0.49f) ||
-            !writeDetail(trunks, "trunks", 0.24f, 0.13f, 0.07f) ||
-            !writeDetail(verge.Stones, "stones", 0.36f, 0.34f, 0.29f) ||
-            !writeDetail(verge.Leaves, "leaves", 0.62f, 0.31f, 0.065f) ||
-            !writeDetail(verge.Grass, "grass", 0.24f, 0.43f, 0.105f) ||
+            !writeDetail(paving, "sidewalks", 1.0f, 1.0f, 1.0f, "default_sidewalk") ||
+            !writeDetail(trunks, "trunks", 1.0f, 1.0f, 1.0f, "default_bark") ||
+            !writeDetail(verge.Stones, "stones", 1.0f, 1.0f, 1.0f, "default_stone") ||
+            !writeDetail(verge.Leaves, "leaves", 1.0f, 1.0f, 1.0f, "default_leaves") ||
+            !writeDetail(verge.Grass, "grass", 0.92f, 0.96f, 0.88f, "default_grass") ||
             !writeDetail(wheat, "harvest", 0.8f, 0.55f, 0.16f) ||
-            !writeDetail(houses, "houses", 0.82f, 0.74f, 0.62f) ||
-            !writeDetail(roofs, "roofs", 0.48f, 0.22f, 0.16f) ||
-            !writeDetail(trees, "trees", 0.09f, settings.Circuit == CircuitStyle::Forest ? 0.23f : 0.36f, 0.15f))
+            !writeDetail(houses, "houses", 1.0f, 1.0f, 1.0f, "default_building") ||
+            !writeDetail(roofs, "roofs", 1.0f, 1.0f, 1.0f, "default_roof") ||
+            !writeDetail(trees, "trees", settings.Circuit == CircuitStyle::Forest ? 0.78f : 1.0f, 1.0f, 0.90f, "default_foliage"))
         {
             report.Summary = "Could not write streetscape assets.";
             return report;
@@ -2077,6 +2378,8 @@ CitySceneSpawnReport SpawnCityInWorld(
     const std::size_t buildingLimit = std::min<std::size_t>(result.Buildings.size(), static_cast<std::size_t>(overrides.MaxBuildings));
     pendingBuildings.reserve(buildingLimit);
 
+    StreetMesh buildingRoofs, buildingWindows, buildingTrim;
+    const bool useAtlas = overrides.BuildingMaterialAsset.IsNull();
     for (std::size_t i = 0; i < buildingLimit; ++i)
     {
         const GeneratedBuilding& building = result.Buildings[i];
@@ -2110,13 +2413,41 @@ CitySceneSpawnReport SpawnCityInWorld(
         {
             Mathematics::Vector3 bMin{}, bMax{};
             pb.ObjPath = outputAssetDir / (seedPrefix + "_bldg_" + std::to_string(building.Id) + ".obj");
-            if (!building.Mesh.IsValid() || !WriteTextFile(pb.ObjPath, BuildBuildingObj(building, pb.PivotXZ, bMin, bMax, overrides.BuildingMaterialAsset.IsNull())))
+            if (!building.Mesh.IsValid() ||
+                !WriteTextFile(pb.ObjPath,
+                               BuildBuildingObj(building, pb.PivotXZ, bMin, bMax,
+                                                useAtlas, /*includeRoof=*/false, /*includeOpenings=*/useAtlas)))
                 continue;
             report.WrittenFiles.push_back(pb.ObjPath);
             pb.Bounds = MakeBounds(bMin, bMax);
+
+            AppendBuildingTrianglesByTag(buildingRoofs, building, baseY,
+                                         [](MeshPartTag tag) { return tag == MeshPartTag::Roof; });
+            if (!useAtlas)
+            {
+                AppendBuildingTrianglesByTag(buildingWindows, building, baseY,
+                                             [](MeshPartTag tag) { return tag == MeshPartTag::Window; });
+                AppendBuildingTrianglesByTag(buildingTrim, building, baseY,
+                                             [](MeshPartTag tag) {
+                                                 return tag == MeshPartTag::Reveal ||
+                                                        tag == MeshPartTag::Mullion ||
+                                                        tag == MeshPartTag::Door;
+                                             });
+            }
         }
         pendingBuildings.push_back(std::move(pb));
     }
+
+    auto writeBatchedPart = [&](StreetMesh& mesh, const std::string& suffix, const char* objName) {
+        if (!mesh.Writer.VertexCount)
+            return;
+        mesh.Model = outputAssetDir / (seedPrefix + "_" + suffix + ".obj");
+        if (WriteTextFile(mesh.Model, mesh.Writer.Finish(objName, objName)))
+            report.WrittenFiles.push_back(mesh.Model);
+    };
+    writeBatchedPart(buildingRoofs, "building_roofs", "BuildingRoofs");
+    writeBatchedPart(buildingWindows, "building_windows", "BuildingWindows");
+    writeBatchedPart(buildingTrim, "building_trim", "BuildingTrim");
 
     if (registerAssets && !report.WrittenFiles.empty())
         registerAssets(report.WrittenFiles);
@@ -2145,8 +2476,23 @@ CitySceneSpawnReport SpawnCityInWorld(
                                 : ResolveOrDeriveGuid(registry, resMatPath);
     const GUID parkMatGuid = ResolveOrDeriveGuid(registry, parkMatPath);
 
-    // 3. Create scene hierarchy.
-    report.RootEntity = CreateGroupEntity(world, {}, "Procgen City", 0, rootTransform);
+    report.RoadMaterialUsed = roadMatGuid;
+    report.CommercialMaterialUsed = commMatGuid;
+    report.BuildingMaterialUsed = resMatGuid;
+
+    // 3. Create or update scene hierarchy.
+    if (existingRoot.IsValid() && world.IsValid(existingRoot))
+    {
+        std::vector<ECS::EntityHandle> oldChildren;
+        Components::ChildrenOf(world, existingRoot, oldChildren);
+        for (const ECS::EntityHandle child : oldChildren)
+            Components::DestroySubtree(world, child);
+        report.RootEntity = existingRoot;
+    }
+    else
+    {
+        report.RootEntity = CreateGroupEntity(world, {}, "Procgen City", 0, rootTransform);
+    }
     const ECS::EntityHandle roadsGroup = CreateGroupEntity(world, report.RootEntity, "Roads", 0);
     const ECS::EntityHandle buildingsGroup = CreateGroupEntity(world, report.RootEntity, "Buildings", 1);
     const ECS::EntityHandle parksGroup = CreateGroupEntity(world, report.RootEntity, "Parks", 2);
@@ -2165,7 +2511,7 @@ CitySceneSpawnReport SpawnCityInWorld(
             const float size = graded ? settings.Roads.WorldRadius * 1.5f : 2.0f * (std::max({std::abs(roadMin.x), std::abs(roadMin.z),
                                                   std::abs(roadMax.x), std::abs(roadMax.z)}) + 95.0f);
             const auto deck = Components::Transform::FromTRS(
-                Mathematics::WorldPosition::FromVector3({0.0f, district - 0.5f, 0.0f}),
+                Mathematics::WorldPosition::FromVector3({0.0f, baseY - 0.5f, 0.0f}),
                 Mathematics::Quaternion::Identity(), {size, 1.0f, size});
             const auto ground = SpawnModelOrPrefab(world, registry, roadsGroup, "Driving Surface", 1,
                 Engine::Renderer::PrimitiveGenerator::CubeGuid(), ResolveOrDeriveGuid(registry, groundMatPath),
@@ -2224,10 +2570,11 @@ CitySceneSpawnReport SpawnCityInWorld(
             for (const auto& item : verge.Replacements[i])
             {
                 const auto xf = Components::Transform::FromTRS(
-                    Mathematics::WorldPosition::FromVector3({item.Position.x, groundHeight(item.Position), item.Position.y}),
+                    Mathematics::WorldPosition::FromVector3({item.Position.x, graded ? groundHeight(item.Position) : baseY, item.Position.y}),
                     Mathematics::Quaternion::FromAxisAngle({0, 1, 0}, item.Yaw),
                     {item.Scale, item.Scale, item.Scale});
-                SpawnModelOrPrefab(world, registry, layer, kNames[i], order++, overrides.VergeAssets[i], {}, xf,
+                SpawnModelOrPrefab(world, registry, layer, kNames[i], order++, overrides.VergeAssets[i],
+                                   DefaultPropMaterial(overrides.VergeAssets[i], defaultAssets), xf,
                                    MakeBounds({-0.5f, 0, -0.5f}, {0.5f, 1, 0.5f}));
             }
         }
@@ -2259,7 +2606,7 @@ CitySceneSpawnReport SpawnCityInWorld(
         const std::string zoneName = std::string(ZoneTypeLabel(pb.Building->Zone));
         const std::string label = "Building_" + zoneName + "_" + std::to_string(pb.Building->Id);
         const auto pos = Mathematics::WorldPosition::FromVector3(
-            Mathematics::Vector3(pb.PivotXZ.x, district, pb.PivotXZ.y));
+            Mathematics::Vector3(pb.PivotXZ.x, baseY, pb.PivotXZ.y));
         if (pb.Replaced)
         {
             const Components::Transform xf = Components::Transform::FromTRS(
@@ -2289,6 +2636,19 @@ CitySceneSpawnReport SpawnCityInWorld(
         ++report.BuildingsSpawned;
     }
 
+    if (!buildingRoofs.Model.empty())
+        SpawnModelOrPrefab(world, registry, buildingsGroup, "Building roofs", buildingOrder++,
+                           ResolveOrDeriveGuid(registry, buildingRoofs.Model),
+                           defaultAssets.RoofMaterial, {}, MakeBounds(buildingRoofs.Min, buildingRoofs.Max));
+    if (!buildingWindows.Model.empty())
+        SpawnModelOrPrefab(world, registry, buildingsGroup, "Building windows", buildingOrder++,
+                           ResolveOrDeriveGuid(registry, buildingWindows.Model),
+                           ResolveOrDeriveGuid(registry, winMatPath), {}, MakeBounds(buildingWindows.Min, buildingWindows.Max));
+    if (!buildingTrim.Model.empty())
+        SpawnModelOrPrefab(world, registry, buildingsGroup, "Building trim", buildingOrder++,
+                           ResolveOrDeriveGuid(registry, buildingTrim.Model),
+                           ResolveOrDeriveGuid(registry, trimMatPath), {}, MakeBounds(buildingTrim.Min, buildingTrim.Max));
+
     int32_t parkOrder = 2;
     for (const CityBlock& block : result.BlocksAndLots.Blocks)
     {
@@ -2299,7 +2659,7 @@ CitySceneSpawnReport SpawnCityInWorld(
             continue;
         const Components::Transform parkXf = Components::Transform::FromTRS(
             Mathematics::WorldPosition::FromVector3(
-                Mathematics::Vector3(block.Centroid.x, district + kParkHeight * 0.5f, block.Centroid.y)),
+                Mathematics::Vector3(block.Centroid.x, baseY + kParkHeight * 0.5f, block.Centroid.y)),
             Mathematics::Quaternion::Identity(),
             Mathematics::Vector3(size, kParkHeight, size));
         Components::LocalBounds unitBounds{};
@@ -2313,12 +2673,14 @@ CitySceneSpawnReport SpawnCityInWorld(
         {
             const Components::Transform propXf = Components::Transform::FromTRS(
                 Mathematics::WorldPosition::FromVector3(
-                    Mathematics::Vector3(block.Centroid.x, district + kParkHeight, block.Centroid.y)),
+                    Mathematics::Vector3(block.Centroid.x, baseY + kParkHeight, block.Centroid.y)),
                 Mathematics::Quaternion::Identity(),
                 Mathematics::Vector3(overrides.ReplacementScale, overrides.ReplacementScale, overrides.ReplacementScale));
             SpawnModelOrPrefab(world, registry, parksGroup,
                                "ParkProp_" + std::to_string(block.Id), parkOrder++,
-                               overrides.ParkPropAsset, {}, propXf, unitBounds);
+                               overrides.ParkPropAsset,
+                               DefaultPropMaterial(overrides.ParkPropAsset, defaultAssets),
+                               propXf, unitBounds);
         }
         ++report.ParksSpawned;
     }

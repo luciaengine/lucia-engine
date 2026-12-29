@@ -13,10 +13,16 @@ namespace GameEngine::ProcgenCities
 
 enum class CityPbrPreset : std::uint8_t
 {
-    Road = 0,     // Cobblestone
-    Building,     // BrickWall
+    Road = 0,     // Cobblestone / pavers
+    Building,     // Running-bond residential brick
+    Commercial,   // Architectural concrete/stone cladding
+    Roof,         // Weathered slate/shingle roof tiles
+    Sidewalk,     // Concrete paving slabs
+    Grass,        // Natural meadow turf
     Stone,        // MossyStone
-    Bark          // WoodPlanks
+    Bark,         // WoodPlanks / bark
+    Foliage,      // Dappled leaf canopy
+    Leaves        // Fallen autumn leaf litter
 };
 
 struct PbrTextureSetPaths
@@ -30,8 +36,14 @@ struct CityDefaultTextureSets
 {
     PbrTextureSetPaths Road;
     PbrTextureSetPaths Building;
+    PbrTextureSetPaths Commercial;
+    PbrTextureSetPaths Roof;
+    PbrTextureSetPaths Sidewalk;
+    PbrTextureSetPaths Grass;
     PbrTextureSetPaths Stone;
     PbrTextureSetPaths Bark;
+    PbrTextureSetPaths Foliage;
+    PbrTextureSetPaths Leaves;
     std::vector<std::filesystem::path> WrittenFiles;
 };
 
@@ -43,19 +55,21 @@ static_assert(kRoadSurfaceNames.size() == static_cast<std::size_t>(RoadSurface::
 bool WriteRoadSurface(const std::filesystem::path& path, RoadSurface surface, float wear, std::uint32_t seed);
 
 // Generates seamless PBR albedo, normal, and roughness PNG maps via Engine/Modules/ProceduralMaterial.
-// Skips writing any file that already exists on disk.
+// Skips writing any file that already exists on disk unless forceRegenerate is true.
 bool WriteProceduralPbrMaps(const std::filesystem::path& outputDir,
                             std::string_view baseName,
                             CityPbrPreset preset,
                             std::uint32_t size,
                             std::uint32_t seed,
                             PbrTextureSetPaths& outPaths,
-                            std::vector<std::filesystem::path>& outWrittenFiles);
+                            std::vector<std::filesystem::path>& outWrittenFiles,
+                            bool forceRegenerate = false);
 
-// Generates or reuses cached default city PBR texture sets (road, building, stone, bark).
+// Generates or reuses cached default city PBR texture sets.
 bool WriteCityDefaultTextures(const std::filesystem::path& defaultsDir,
                               std::uint32_t size,
                               std::uint32_t seed,
-                              CityDefaultTextureSets& outSets);
+                              CityDefaultTextureSets& outSets,
+                              bool forceRegenerate = false);
 
 } // namespace GameEngine::ProcgenCities

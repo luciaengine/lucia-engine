@@ -84,5 +84,43 @@ TEST(ProceduralMeshInstanceServiceTests, HeadlessUpsertResolveAndRelease)
     svc.ReleaseProvider(kProvider, nullptr);
 }
 
+TEST(ProceduralMeshInstanceServiceTests, EntityMaterialOverridePersistsAndClears)
+{
+    constexpr const char* kProvider = "UnitTestOverrideProvider";
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    Components::WorldTransform wt{};
+    ProceduralMeshPayload payload{};
+    payload.CpuMesh = MakeUnitTriangleMesh();
+    payload.GeometryRevision = 1u;
+
+    auto& svc = ProceduralMeshInstanceService::Get();
+    EXPECT_FALSE(svc.HasEntity(world.GetWorldId(), entity));
+    EXPECT_FALSE(svc.SetEntityMaterialOverride(world.GetWorldId(), entity, GUID::Derive(GUID::Null(), "mat-a"), nullptr));
+
+    svc.UpsertEntityMesh(kProvider, nullptr, world, entity, wt, payload);
+    EXPECT_TRUE(svc.HasEntity(world.GetWorldId(), entity));
+    EXPECT_TRUE(svc.GetEntityMaterialOverride(world.GetWorldId(), entity).IsNull());
+
+    const GUID matA = GUID::Derive(GUID::Null(), "mat-a");
+    ASSERT_TRUE(svc.SetEntityMaterialOverride(world.GetWorldId(), entity, matA, nullptr));
+    EXPECT_EQ(svc.GetEntityMaterialOverride(world.GetWorldId(), entity), matA);
+
+    // Override survives subsequent geometry revisions.
+    payload.GeometryRevision = 2u;
+    svc.UpsertEntityMesh(kProvider, nullptr, world, entity, wt, payload);
+    EXPECT_EQ(svc.GetEntityMaterialOverride(world.GetWorldId(), entity), matA);
+
+    // Clearing removes the override; releasing the entity also clears state.
+    ASSERT_TRUE(svc.SetEntityMaterialOverride(world.GetWorldId(), entity, GUID::Null(), nullptr));
+    EXPECT_TRUE(svc.GetEntityMaterialOverride(world.GetWorldId(), entity).IsNull());
+
+    ASSERT_TRUE(svc.SetEntityMaterialOverride(world.GetWorldId(), entity, matA, nullptr));
+    svc.ReleaseEntity(kProvider, world.GetWorldId(), entity, nullptr);
+    EXPECT_FALSE(svc.HasEntity(world.GetWorldId(), entity));
+    EXPECT_TRUE(svc.GetEntityMaterialOverride(world.GetWorldId(), entity).IsNull());
+    svc.ReleaseProvider(kProvider, nullptr);
+}
+
 } // namespace
 } // namespace GameEngine::Engine::Renderer

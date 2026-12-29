@@ -18,6 +18,7 @@
 #include "Assets/TerrainMaterialLibraryAsset.h"
 #include "Components/Terrain/Terrain.h"
 #include "Terrain/TerrainMaterialLibraryInspector.h"
+#include "Terrain/TerrainMaterialDropModal.h"
 #include "Platform/SystemMetrics.h"
 #include "Terrain/TerrainRoleMaterials.h"
 #include "UI/Controls/Button.h"
@@ -1001,4 +1002,29 @@ TEST(TerrainRoleMaterials, OpenLibraryRowIsNotBuiltWithoutALibraryOrAnOpener)
     TerrainMaterialLibraryAsset unsaved(GUID(kLibraryGuid), "");
     UIElement noPath("div");
     EXPECT_EQ(Roles::AddOpenLibraryRow(&noPath, &unsaved, opener), nullptr);
+}
+
+TEST(TerrainMaterialDropModal, BuildLayerOptionsAndSelectRole)
+{
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    world.AddComponentImmediate(entity, Components::Terrain{});
+
+    const auto options = TerrainMaterialDropModal::BuildLayerOptions(world, entity);
+    ASSERT_EQ(options.size(), 4u);
+    EXPECT_EQ(options[0].Role, 0u);
+    EXPECT_EQ(options[0].Label, "1. Grass");
+    EXPECT_EQ(options[1].Label, "2. Rock");
+    EXPECT_EQ(options[2].Label, "3. Dirt");
+    EXPECT_EQ(options[3].Label, "4. Snow");
+
+    // Verify modal builds and reports the chosen role on click / programmatic selection.
+    TerrainMaterialDropModal modal;
+    uint32_t chosenRole = 99u;
+    modal.Show("Moss.material", AssetType::Material, options,
+               [&](uint32_t role) { chosenRole = role; });
+    EXPECT_TRUE(modal.IsVisible());
+    modal.ChooseRole(2u);
+    EXPECT_FALSE(modal.IsVisible());
+    EXPECT_EQ(chosenRole, 2u);
 }

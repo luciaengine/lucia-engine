@@ -16,6 +16,8 @@ namespace GameEngine::ProcgenCities
 namespace
 {
 
+constexpr float kGroundClearance = 0.005f;
+
 uint64_t HashFloatBits(uint64_t h, float v)
 {
     uint32_t bits = 0u;
@@ -79,10 +81,10 @@ void AppendRoadStrip(Mesh& mesh,
     const float rx = right.x * halfWidth;
     const float rz = right.y * halfWidth;
 
-    const float ay0 = a.Elevation;
-    const float ay1 = a.Elevation + thickness;
-    const float by0 = b.Elevation;
-    const float by1 = b.Elevation + thickness;
+    const float ay0 = a.Elevation + kGroundClearance;
+    const float ay1 = a.Elevation + kGroundClearance + thickness;
+    const float by0 = b.Elevation + kGroundClearance;
+    const float by1 = b.Elevation + kGroundClearance + thickness;
 
     const Mathematics::Vector3 aL0(a.Position.x - rx, ay0, a.Position.y - rz);
     const Mathematics::Vector3 aR0(a.Position.x + rx, ay0, a.Position.y + rz);
@@ -451,6 +453,10 @@ ProcgenCityCpuMesh BuildProcgenCity(const Components::ProcgenCity& comp)
     // Fallback city block if pipeline produced nothing
     if (mesh->Vertices.empty())
         AppendFallbackBlock(*mesh, 8.0f, 12.0f, 8.0f);
+
+    // Offset every vertex slightly above y=0 to avoid clipping/z-fighting with the scene ground plane.
+    for (auto& v : mesh->Vertices)
+        v.Position[1] += kGroundClearance;
 
     const Mathematics::BoundingBox bounds =
         Engine::Renderer::ProceduralMeshInstanceService::ComputeBoundingBox(*mesh);

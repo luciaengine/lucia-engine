@@ -77,6 +77,20 @@ public:
     /// Releases all entities (and cached GPU resources) owned by a provider.
     void ReleaseProvider(std::string_view providerId, RenderServices* renderServices = nullptr);
 
+    /// Returns true if any procedural provider currently owns an entry for `entity` in `worldId`.
+    bool HasEntity(uint64_t worldId, ECS::EntityHandle entity) const;
+
+    /// Returns the entity-level material override GUID assigned via drag-and-drop (null if unset).
+    GUID GetEntityMaterialOverride(uint64_t worldId, ECS::EntityHandle entity) const;
+
+    /// Sets (or clears when null) an entity-level material override for all procedural entries owned
+    /// by `entity` in `worldId`. Immediately updates live GPUScene instances when `renderServices`
+    /// is provided and the target material is registered. Returns true if the entity exists.
+    bool SetEntityMaterialOverride(uint64_t worldId,
+                                   ECS::EntityHandle entity,
+                                   const GUID& materialGuid,
+                                   RenderServices* renderServices = nullptr);
+
     /// Resolves cached CPU mesh metadata for ExternalProceduralProviders.
     bool ResolveExternalMesh(std::string_view providerId,
                              ECS::World& world,
@@ -128,11 +142,30 @@ private:
         }
     };
 
+    struct WorldEntityKey
+    {
+        uint64_t WorldId = 0u;
+        uint64_t EntityBits = 0u;
+
+        bool operator==(const WorldEntityKey& other) const noexcept
+        {
+            return WorldId == other.WorldId && EntityBits == other.EntityBits;
+        }
+
+        bool operator<(const WorldEntityKey& other) const noexcept
+        {
+            if (WorldId != other.WorldId)
+                return WorldId < other.WorldId;
+            return EntityBits < other.EntityBits;
+        }
+    };
+
     struct Entry
     {
         std::shared_ptr<const Mesh> CpuMesh;
         Mathematics::BoundingBox LocalBounds{};
         GUID MeshGuid{};
+        GUID DefaultMaterialGuid{};
         GUID MaterialGuid{};
         uint64_t GeometryRevision = 0u;
         uint64_t MeshGpuHandleId = 0u;
@@ -150,6 +183,7 @@ private:
 
     mutable std::mutex m_Mutex;
     FlatMap<EntityKey, Entry> m_Entries;
+    FlatMap<WorldEntityKey, GUID> m_EntityMaterialOverrides;
 };
 
 } // namespace GameEngine::Engine::Renderer
