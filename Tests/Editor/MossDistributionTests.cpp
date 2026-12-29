@@ -150,8 +150,8 @@ NativeMossHostMesh MakeUnitQuadHost(const GUID& guid, std::vector<float>& positi
 NativeMossStamp MakeStamp(float x, float y, float z, size_t preset, float density = 1.0f, bool mossOnly = false)
 {
     NativeMossStamp s{};
-    s.Position = {x, y, z};
-    s.Basis = {0.5f, 0.0f, 0.0f, 0.0f, 0.0875f, 0.0f, 0.0f, 0.0f, 0.5f};
+    s.Position = Mathematics::Vector3(x, y, z);
+    s.Basis = Mathematics::Matrix3x3(glm::mat3(0.5f, 0.0f, 0.0f, 0.0f, 0.0875f, 0.0f, 0.0f, 0.0f, 0.5f));
     s.Opacity = 0.95f;
     s.Preset = preset;
     s.Density = density;
@@ -225,7 +225,7 @@ TEST(MossDistribution, NativeBakerProducesNeutralAtlasesNonMipTuftsAndClampedCol
     for (const auto& t : results[0].Tufts)
     {
         tuftModels.insert(t.ModelFile);
-        for (float c : t.Color)
+        for (float c : {t.Color.r, t.Color.g, t.Color.b})
         {
             EXPECT_TRUE(std::isfinite(c));
             EXPECT_GE(c, 0.0f);
@@ -324,7 +324,7 @@ TEST(MossDistribution, NativeBakerHandlesMultiStampMossOnlyDensityAndDeterminism
     // Verify mossOnly tufts sit on the bare host plane (y ≈ 0).
     for (const auto& t : firstRun[2].Tufts)
     {
-        const float worldY = t.Position[1] * stamps[2].Basis[4];
+        const float worldY = t.Position.y * stamps[2].Basis[1][1];
         EXPECT_LT(std::abs(worldY), 0.005f);
     }
 

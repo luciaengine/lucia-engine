@@ -4,8 +4,11 @@
 // WeedsJS 61e89963, copyright 2026 maxliebscher, MIT. See THIRD_PARTY_NOTICES.md.
 
 #include "AssetCore/GUID.h"
+#include "Mathematics/Matrix3x3.h"
+#include "Mathematics/Vector3.h"
+#include "Types/Color.h"
+#include "Types/Types.h"
 
-#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <glm/mat3x3.hpp>
@@ -15,7 +18,6 @@
 #include <optional>
 #include <span>
 #include <string>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::Editor
@@ -26,7 +28,7 @@ struct NativeMossHostMesh
     GUID MeshGuid{};
     uint64_t GeometryRevision = 0;
     // Column-major 3x3 host linear basis applied to vertex positions (winding flipped if det < 0).
-    std::array<float, 9> HostBasis{1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    Mathematics::Matrix3x3 HostBasis = Mathematics::Matrix3x3::Identity();
     // Object-space vertex positions (x, y, z packed).
     std::span<const float> Positions;
     std::span<const uint32_t> Indices;
@@ -34,9 +36,9 @@ struct NativeMossHostMesh
 
 struct NativeMossStamp
 {
-    std::array<float, 3> Position{0.0f, 0.0f, 0.0f};
+    Mathematics::Vector3 Position{0.0f, 0.0f, 0.0f};
     // Column-major 3x3 basis matching glm::mat3.
-    std::array<float, 9> Basis{1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
+    Mathematics::Matrix3x3 Basis = Mathematics::Matrix3x3::Identity();
     std::optional<uint32_t> FaceIndex;
     float Opacity = 0.95f;
     size_t Preset = 0; // 0=Cushion, 1=Feather, 2=Star, 3=Gold, 4=Silver
@@ -49,9 +51,9 @@ struct NativeMossStamp
 struct NativeMossTuftInstance
 {
     std::string ModelFile; // "Tuft-<sha256hex>.glb"
-    std::array<float, 3> Position{0.0f, 0.0f, 0.0f};
-    std::array<float, 9> Basis{1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f};
-    std::array<float, 3> Color{1.0f, 1.0f, 1.0f}; // Clamped linear RGB in [0, 1].
+    Mathematics::Vector3 Position{0.0f, 0.0f, 0.0f};
+    Mathematics::Matrix3x3 Basis = Mathematics::Matrix3x3::Identity();
+    ColorLinear Color{1.0f, 1.0f, 1.0f, 1.0f}; // Clamped linear RGB in [0, 1].
 };
 
 struct NativeMossBakeResult
@@ -106,7 +108,7 @@ struct SurfaceNet
     std::vector<uint32_t> Offset;
     std::vector<uint32_t> Adjacent;
     std::vector<float> Length;
-    std::unordered_map<uint32_t, std::pair<size_t, size_t>> Range;
+    FastHashMap<uint32_t, std::pair<size_t, size_t>> Range;
     double Spacing = 0.034;
     size_t Count = 0;
     double SurfaceArea = 0.0;
@@ -207,10 +209,9 @@ class SurfaceField
     double m_Growth = 1.0;
     double m_Remainder = 0.0;
 
-    mutable std::unordered_map<int64_t, std::vector<FaceChunkBox>> m_ChunkBoxes;
+    mutable FastHashMap<int64_t, std::vector<FaceChunkBox>> m_ChunkBoxes;
 };
 
-double Smoothstep(double x, double minVal, double maxVal) noexcept;
 int32_t CellSeed(int32_t seed, int32_t x, int32_t z) noexcept;
 const SurfaceGrain& CachedSurfacePixels();
 TuftTemplate BuildSurfaceTuft(uint8_t speciesIndex);

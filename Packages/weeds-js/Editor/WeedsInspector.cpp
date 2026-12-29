@@ -9,6 +9,7 @@
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Types/FlatMap.h"
 #include "Types/FormatNumber.h"
+#include "Types/ParseNumber.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Foldout.h"
 #include "UI/Controls/IntField.h"
@@ -336,16 +337,15 @@ void BuildWeedsFieldInspector(const InspectorContext& ctx)
                 "Select procedural vegetation field type."))
         {
             dd->SetOnValueChanged([target, undo = ctx.Undo, refresh = ctx.RequestInspectorRefresh](const std::string& val) {
-                try
-                {
-                    const int idx = std::clamp(std::stoi(val), 0, static_cast<int>(FieldMode::Count) - 1);
-                    ApplyDiscreteEdit(target, undo, "Change Vegetation Mode", [idx](Comp& c) {
-                        c.Mode = static_cast<uint8_t>(idx);
-                    });
-                    if (refresh)
-                        refresh();
-                }
-                catch (...) {}
+                const auto parsed = ParseInt(val);
+                if (!parsed.has_value())
+                    return;
+                const int idx = std::clamp(static_cast<int>(*parsed), 0, static_cast<int>(FieldMode::Count) - 1);
+                ApplyDiscreteEdit(target, undo, "Change Vegetation Mode", [idx](Comp& c) {
+                    c.Mode = static_cast<uint8_t>(idx);
+                });
+                if (refresh)
+                    refresh();
             });
         }
 
@@ -360,14 +360,13 @@ void BuildWeedsFieldInspector(const InspectorContext& ctx)
                     "Preset grass density, width, and clumping style."))
             {
                 dd->SetOnValueChanged([target, undo = ctx.Undo](const std::string& val) {
-                    try
-                    {
-                        const int idx = std::clamp(std::stoi(val), 0, static_cast<int>(GrassStyle::Count) - 1);
-                        ApplyDiscreteEdit(target, undo, "Change Grass Style", [idx](Comp& c) {
-                            c.GrassStyle = static_cast<uint8_t>(idx);
-                        });
-                    }
-                    catch (...) {}
+                    const auto parsed = ParseInt(val);
+                    if (!parsed.has_value())
+                        return;
+                    const int idx = std::clamp(static_cast<int>(*parsed), 0, static_cast<int>(GrassStyle::Count) - 1);
+                    ApplyDiscreteEdit(target, undo, "Change Grass Style", [idx](Comp& c) {
+                        c.GrassStyle = static_cast<uint8_t>(idx);
+                    });
                 });
             }
         }
@@ -383,14 +382,13 @@ void BuildWeedsFieldInspector(const InspectorContext& ctx)
                     "Botanical species from the WeedsJS crop catalog."))
             {
                 dd->SetOnValueChanged([target, undo = ctx.Undo](const std::string& val) {
-                    try
-                    {
-                        const int idx = std::clamp(std::stoi(val), 0, GetCropCatalogCount() - 1);
-                        ApplyDiscreteEdit(target, undo, "Change Crop Species", [idx](Comp& c) {
-                            c.SpeciesIndex = idx;
-                        });
-                    }
-                    catch (...) {}
+                    const auto parsed = ParseInt(val);
+                    if (!parsed.has_value())
+                        return;
+                    const int idx = std::clamp(static_cast<int>(*parsed), 0, GetCropCatalogCount() - 1);
+                    ApplyDiscreteEdit(target, undo, "Change Crop Species", [idx](Comp& c) {
+                        c.SpeciesIndex = idx;
+                    });
                 });
             }
 
@@ -402,14 +400,13 @@ void BuildWeedsFieldInspector(const InspectorContext& ctx)
                     "Row drilling, broadcast sowing, tramlines, storm lodging, or uneven soil."))
             {
                 dd->SetOnValueChanged([target, undo = ctx.Undo](const std::string& val) {
-                    try
-                    {
-                        const int idx = std::clamp(std::stoi(val), 0, static_cast<int>(CultivationStyle::Count) - 1);
-                        ApplyDiscreteEdit(target, undo, "Change Cultivation Pattern", [idx](Comp& c) {
-                            c.Cultivation = static_cast<uint8_t>(idx);
-                        });
-                    }
-                    catch (...) {}
+                    const auto parsed = ParseInt(val);
+                    if (!parsed.has_value())
+                        return;
+                    const int idx = std::clamp(static_cast<int>(*parsed), 0, static_cast<int>(CultivationStyle::Count) - 1);
+                    ApplyDiscreteEdit(target, undo, "Change Cultivation Pattern", [idx](Comp& c) {
+                        c.Cultivation = static_cast<uint8_t>(idx);
+                    });
                 });
             }
         }
@@ -423,14 +420,13 @@ void BuildWeedsFieldInspector(const InspectorContext& ctx)
                     "Grapevine trellis training geometry."))
             {
                 dd->SetOnValueChanged([target, undo = ctx.Undo](const std::string& val) {
-                    try
-                    {
-                        const int idx = std::clamp(std::stoi(val), 0, static_cast<int>(VineyardTraining::Count) - 1);
-                        ApplyDiscreteEdit(target, undo, "Change Vineyard Training", [idx](Comp& c) {
-                            c.Training = static_cast<uint8_t>(idx);
-                        });
-                    }
-                    catch (...) {}
+                    const auto parsed = ParseInt(val);
+                    if (!parsed.has_value())
+                        return;
+                    const int idx = std::clamp(static_cast<int>(*parsed), 0, static_cast<int>(VineyardTraining::Count) - 1);
+                    ApplyDiscreteEdit(target, undo, "Change Vineyard Training", [idx](Comp& c) {
+                        c.Training = static_cast<uint8_t>(idx);
+                    });
                 });
             }
         }
@@ -444,14 +440,13 @@ void BuildWeedsFieldInspector(const InspectorContext& ctx)
                     "Moss cushion, crustose lichen, or branching reindeer lichen."))
             {
                 dd->SetOnValueChanged([target, undo = ctx.Undo](const std::string& val) {
-                    try
-                    {
-                        const int idx = std::clamp(std::stoi(val), 0, static_cast<int>(SurfaceKind::Count) - 1);
-                        ApplyDiscreteEdit(target, undo, "Change Surface Cover", [idx](Comp& c) {
-                            c.SurfaceKind = static_cast<uint8_t>(idx);
-                        });
-                    }
-                    catch (...) {}
+                    const auto parsed = ParseInt(val);
+                    if (!parsed.has_value())
+                        return;
+                    const int idx = std::clamp(static_cast<int>(*parsed), 0, static_cast<int>(SurfaceKind::Count) - 1);
+                    ApplyDiscreteEdit(target, undo, "Change Surface Cover", [idx](Comp& c) {
+                        c.SurfaceKind = static_cast<uint8_t>(idx);
+                    });
                 });
             }
         }
@@ -464,14 +459,13 @@ void BuildWeedsFieldInspector(const InspectorContext& ctx)
                 "Seasonal growth, dormancy, and drying state."))
         {
             dd->SetOnValueChanged([target, undo = ctx.Undo](const std::string& val) {
-                try
-                {
-                    const int idx = std::clamp(std::stoi(val), 0, static_cast<int>(Season::Count) - 1);
-                    ApplyDiscreteEdit(target, undo, "Change Season", [idx](Comp& c) {
-                        c.Season = static_cast<uint8_t>(idx);
-                    });
-                }
-                catch (...) {}
+                const auto parsed = ParseInt(val);
+                if (!parsed.has_value())
+                    return;
+                const int idx = std::clamp(static_cast<int>(*parsed), 0, static_cast<int>(Season::Count) - 1);
+                ApplyDiscreteEdit(target, undo, "Change Season", [idx](Comp& c) {
+                    c.Season = static_cast<uint8_t>(idx);
+                });
             });
         }
 

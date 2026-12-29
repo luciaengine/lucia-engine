@@ -239,10 +239,7 @@ bool BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
         NativeMossHostMesh hostMesh{};
         hostMesh.MeshGuid = guid;
         hostMesh.GeometryRevision = geometryRevision;
-        const auto& hostBasis = host->Basis.GetGLM();
-        for (int col = 0; col < 3; ++col)
-            for (int row = 0; row < 3; ++row)
-                hostMesh.HostBasis[col * 3 + row] = hostBasis[col][row];
+        hostMesh.HostBasis = host->Basis;
         hostMesh.Positions = rawPositions;
         hostMesh.Indices = mesh->Indices;
 
@@ -251,12 +248,9 @@ bool BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
         for (const auto& dab : dabs)
         {
             NativeMossStamp stamp{};
-            const auto p = dab.Pose.Position - host->Position;
-            stamp.Position = {static_cast<float>(p.x), static_cast<float>(p.y), static_cast<float>(p.z)};
+            stamp.Position = Mathematics::Vector3(dab.Pose.Position - host->Position);
+            stamp.Basis = dab.Pose.Basis;
             const auto& basis = dab.Pose.Basis.GetGLM();
-            for (int col = 0; col < 3; ++col)
-                for (int row = 0; row < 3; ++row)
-                    stamp.Basis[col * 3 + row] = basis[col][row];
             stamp.Opacity = dab.Opacity;
             stamp.Preset = dab.Species;
             stamp.Density = dab.Density;
@@ -313,7 +307,17 @@ bool BakeMossSurface(SceneViewController& view, ECS::EntityHandle receiver, std:
             }
             nlohmann::json tufts = nlohmann::json::array();
             for (const auto& t : baked[i].Tufts)
-                tufts.push_back({{"model", t.ModelFile}, {"position", t.Position}, {"basis", t.Basis}, {"color", t.Color}});
+            {
+                std::vector<float> elements;
+                elements.reserve(9);
+                for (int col = 0; col < 3; ++col)
+                    for (int row = 0; row < 3; ++row)
+                        elements.push_back(t.Basis[col][row]);
+                tufts.push_back({{"model", t.ModelFile},
+                                 {"position", {t.Position.x, t.Position.y, t.Position.z}},
+                                 {"basis", std::move(elements)},
+                                 {"color", {t.Color.r, t.Color.g, t.Color.b}}});
+            }
             SurfaceBake::Patch patch{};
             patch.Entity = dabs[i].Entity;
             patch.Model = coatModel;

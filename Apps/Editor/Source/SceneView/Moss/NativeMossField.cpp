@@ -3,11 +3,14 @@
 
 #include "SceneView/Moss/NativeMossBaker.h"
 
+#include "Mathematics/Interpolation.h"
+#include "Types/Fnv1a.h"
+
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <initializer_list>
 #include <limits>
-#include <list>
 #include <mutex>
 #include <queue>
 #include <utility>
@@ -23,16 +26,6 @@ constexpr double kTau = 2.0 * kPi;
 constexpr size_t kMaxSurfaceVertices = 131072;
 constexpr size_t kLocalBoundsVertexThreshold = 4500;
 constexpr size_t kSurfaceNetCacheCapacity = 8;
-
-inline double Saturate(double x) noexcept
-{
-    return std::max(0.0, std::min(1.0, x));
-}
-
-inline double Lerp(double a, double b, double t) noexcept
-{
-    return a + (b - a) * t;
-}
 
 inline double SrgbToLinear(double c) noexcept
 {
@@ -53,7 +46,7 @@ struct Rng
     explicit Rng(int32_t seed) noexcept : State(static_cast<uint32_t>(seed)) {}
     double operator()() noexcept
     {
-        State = State * 1664525u + 1013904223u;
+        State = GameEngine::Hashing::PcgHash32(State);
         return static_cast<double>(State) / 4294967296.0;
     }
 };
@@ -96,13 +89,14 @@ struct QuantizedPointKey
     bool operator==(const QuantizedPointKey&) const = default;
 };
 
-struct QuantizedPointHash
+struct QuantizedPointKeyDigest
 {
     size_t operator()(const QuantizedPointKey& k) const noexcept
     {
-        uint64_t h = static_cast<uint64_t>(k.X) * 0x9e3779b97f4a7c15ULL;
-        h ^= static_cast<uint64_t>(k.Y) * 0xbf58476d1ce4e5b9ULL + (h << 6) + (h >> 2);
-        h ^= static_cast<uint64_t>(k.Z) * 0x94d049bb133111ebULL + (h << 6) + (h >> 2);
+        uint64_t h = GameEngine::Hashing::kFnv1a64OffsetBasis;
+        h = GameEngine::Hashing::Fnv1a64Value(h, k.X);
+        h = GameEngine::Hashing::Fnv1a64Value(h, k.Y);
+        h = GameEngine::Hashing::Fnv1a64Value(h, k.Z);
         return static_cast<size_t>(h);
     }
 };
@@ -136,7 +130,7 @@ SurfaceGrain GenerateSurfacePixels()
     grain.Data.assign(kSize * kSize * 4, 0);
     std::vector<float> relief(kSize * kSize, 0.0f);
     Rng rng(2113);
-    std::array<std::array<double, 3>, 1024> cells{};
+    std::array<glm::dvec3, 1024> cells{};
     for (auto& cell : cells)
         cell = {0.124 + 0.752 * rng(), 0.124 + 0.752 * rng(), rng()};
 
@@ -175,15 +169,15 @@ SurfaceGrain GenerateSurfacePixels()
         const double rim = std::sqrt(b) - r;
         if (crust)
         {
-            const double crack = Smoothstep(rim, 0.018, 0.117);
-            const double lip = 1.0 - Smoothstep(std::abs(rim - 0.109), 0.0, 0.072);
-            const double cup = (phase > 0.646) ? Smoothstep(r, 0.086, 0.138) : 1.0;
+            const double crack = Math::SmoothStep(0.018, 0.117, rim);
+            const double lip = 1.0 - Math::SmoothStep(0.0, 0.072, std::abs(rim - 0.109));
+            const double cup = (phase > 0.646) ? Math::SmoothStep(0.086, 0.138, r) : 1.0;
             return 0.089 + crack * (0.318 + 0.197 * phase) * cup + 0.292 * lip;
         }
         const double angle = std::atan2(dy, dx);
         const double petal = std::sin(angle * (6.0 + std::floor(phase * 4.0)) + 0.81 * r + phase * 6.0);
-        return (0.323 + 0.433 * Smoothstep(petal, -0.459, 0.946) + 0.211 * phase) *
-               (1.0 - 0.574 * Smoothstep(r, 0.274, 0.677));
+        return (0.323 + 0.433 * Math::SmoothStep(-0.459, 0.946, petal) + 0.211 * phase) *
+               (1.0 - 0.574 * Math::SmoothStep(0.274, 0.677, r));
     };
 
     for (uint32_t y = 0, k = 0; y < kSize; ++y)
@@ -198,8 +192,8 @@ SurfaceGrain GenerateSurfacePixels()
             const double pores = rng() - 0.5;
             const double mottle = 0.194 * std::cos(3.0 * a + std::cos(b * 7.0)) + 0.172 * std::sin(5.0 * b - 2.0 * a);
             const double g = 0.179 * pores + 0.339 * mottle;
-            const double moss = Saturate(patch(u + warp, v - warp, 32, false) + g);
-            const double lichen = Saturate(patch(u - warp, v + warp, 17, true) + g);
+            const double moss = Math::Clamp01(patch(u + warp, v - warp, 32, false) + g);
+            const double lichen = Math::Clamp01(patch(u - warp, v + warp, 17, true) + g);
             grain.Data[k] = static_cast<uint8_t>(std::clamp(moss * 255.0, 0.0, 255.0));
             grain.Data[k + 1] = static_cast<uint8_t>(std::clamp(lichen * 255.0, 0.0, 255.0));
             relief[k / 4] = static_cast<float>(0.716 * moss + 0.284 * lichen);
@@ -274,9 +268,9 @@ SampleError BuildSource(const NativeMossHostMesh& host, const glm::dmat3& basis,
     std::vector<uint32_t> parents;
     std::vector<uint32_t> owners;
     std::vector<double> normals;
-    std::unordered_map<QuantizedPointKey, uint32_t, QuantizedPointHash> coords;
-    std::unordered_map<uint64_t, uint32_t> edges;
-    std::unordered_map<uint32_t, uint32_t> pending;
+    FastHashMap<QuantizedPointKey, uint32_t, QuantizedPointKeyDigest> coords;
+    FastHashMap<uint64_t, uint32_t> edges;
+    FastHashMap<uint32_t, uint32_t> pending;
 
     auto readVertex = [&](uint32_t idx, glm::dvec3& v) -> bool
     {
@@ -422,7 +416,7 @@ SampleError BuildSource(const NativeMossHostMesh& host, const glm::dmat3& basis,
 
     out.Vertices.clear();
     out.Faces.resize(corner.size());
-    std::unordered_map<uint32_t, uint32_t> rootToVertex;
+    FastHashMap<uint32_t, uint32_t> rootToVertex;
     rootToVertex.reserve(points.size());
     for (size_t i = 0; i < corner.size(); ++i)
     {
@@ -442,7 +436,7 @@ SampleError Subdivide(std::vector<glm::dvec3>& vertices, const std::vector<uint3
                       size_t limit, std::vector<uint32_t>& outIndex, std::vector<uint32_t>& outStarts,
                       std::vector<uint32_t>* outParents)
 {
-    std::unordered_map<uint64_t, uint32_t> cache;
+    FastHashMap<uint64_t, uint32_t> cache;
     outIndex.clear();
     outStarts.assign(faces.size() / 3 + 1, 0);
     const double threshold = spacing * spacing;
@@ -690,7 +684,7 @@ SampleError SampleSurface(const NativeMossHostMesh& host, const glm::dmat3& basi
             net->Length[slot] = static_cast<float>(len);
             mean += glm::dot(n, delta) / std::max(1e-9, len);
         }
-        net->Cavity[i] = deg > 0 ? static_cast<float>(Saturate(mean * 3.2 / static_cast<double>(deg))) : 0.0f;
+        net->Cavity[i] = deg > 0 ? static_cast<float>(Math::Clamp01(mean * 3.2 / static_cast<double>(deg))) : 0.0f;
     }
 
     net->Cap = ComputeMounting(count, net->Normal, net->Position, net->Offset, net->Adjacent, net->Length, spacing);
@@ -706,18 +700,19 @@ double ValueNoise(int32_t seed, double x, double y, double z) noexcept
     const int32_t u = static_cast<int32_t>(std::floor(x));
     const int32_t v = static_cast<int32_t>(std::floor(y));
     const int32_t w = static_cast<int32_t>(std::floor(z));
-    const double px = Smoothstep(x - u, 0.0, 1.0);
-    const double py = Smoothstep(y - v, 0.0, 1.0);
-    const double pz = Smoothstep(z - w, 0.0, 1.0);
+    const double px = Math::SmoothStep(0.0, 1.0, x - u);
+    const double py = Math::SmoothStep(0.0, 1.0, y - v);
+    const double pz = Math::SmoothStep(0.0, 1.0, z - w);
     auto slice = [&](int32_t k) -> double
     {
         const int32_t s = static_cast<int32_t>(static_cast<uint32_t>(seed) ^
                                                (static_cast<uint32_t>(k) * 0x923a1d2bu));
-        return Lerp(Lerp(static_cast<double>(CellSeed(s, u, v)), static_cast<double>(CellSeed(s, u + 1, v)), px),
-                    Lerp(static_cast<double>(CellSeed(s, u, v + 1)), static_cast<double>(CellSeed(s, u + 1, v + 1)), px),
-                    py);
+        return Math::Lerp(
+            Math::Lerp(static_cast<double>(CellSeed(s, u, v)), static_cast<double>(CellSeed(s, u + 1, v)), px),
+            Math::Lerp(static_cast<double>(CellSeed(s, u, v + 1)), static_cast<double>(CellSeed(s, u + 1, v + 1)), px),
+            py);
     };
-    return 0.5 + Lerp(slice(w), slice(w + 1), pz) / 4294967296.0;
+    return 0.5 + Math::Lerp(slice(w), slice(w + 1), pz) / 4294967296.0;
 }
 
 SurfaceSites PrepareSites(const SurfaceNet& net, int32_t seed)
@@ -751,12 +746,12 @@ SurfaceSites PrepareSites(const SurfaceNet& net, int32_t seed)
 
         const double shelter = crease * 0.4 - 0.219 * up + 0.312 * (sample(62, 2.16) - 0.5);
         const double damp = crease * 0.46 + 0.425 * (sample(115, 2.91) - 0.5) + 0.295 * shelter;
-        const double potential = Saturate((0.301 + 0.39 * up + 0.37 * group + 0.49 * crease) * 1.32);
-        const double overhang = Smoothstep(-up - 0.645 * crease, 0.178, 0.948);
-        const double mask = Saturate(0.495 - 0.352 * overhang + 0.9 * (group - 0.5) + 0.48 * (drift - 0.5) +
-                                     0.317 * (fleck - 0.5) + 0.215 * up + 0.338 * crease + 0.188 * damp);
-        const double pillow = Saturate(0.072 + 0.754 * domes + 0.293 * tips - 0.106 * fleck);
-        const double tone = Saturate(0.063 + 0.48 * drift + 0.217 * fleck + 0.339 * tips);
+        const double potential = Math::Clamp01((0.301 + 0.39 * up + 0.37 * group + 0.49 * crease) * 1.32);
+        const double overhang = Math::SmoothStep(0.178, 0.948, -up - 0.645 * crease);
+        const double mask = Math::Clamp01(0.495 - 0.352 * overhang + 0.9 * (group - 0.5) + 0.48 * (drift - 0.5) +
+                                          0.317 * (fleck - 0.5) + 0.215 * up + 0.338 * crease + 0.188 * damp);
+        const double pillow = Math::Clamp01(0.072 + 0.754 * domes + 0.293 * tips - 0.106 * fleck);
+        const double tone = Math::Clamp01(0.063 + 0.48 * drift + 0.217 * fleck + 0.339 * tips);
         const double crust = b - 0.205 * damp - 0.098 * up - 0.094 * shelter;
         uint8_t kind = 0;
         if (crust > 0.603)
@@ -812,8 +807,8 @@ class SurfaceNetCache
         {
             if (it->Key == key)
             {
-                m_Entries.splice(m_Entries.begin(), m_Entries, it);
-                return it->Net;
+                std::rotate(m_Entries.begin(), it, it + 1);
+                return m_Entries.front().Net;
             }
         }
         return nullptr;
@@ -827,18 +822,18 @@ class SurfaceNetCache
             if (it->Key == key)
             {
                 it->Net = std::move(net);
-                m_Entries.splice(m_Entries.begin(), m_Entries, it);
+                std::rotate(m_Entries.begin(), it, it + 1);
                 return;
             }
         }
-        m_Entries.push_front({key, std::move(net)});
+        m_Entries.insert(m_Entries.begin(), {key, std::move(net)});
         while (m_Entries.size() > kSurfaceNetCacheCapacity)
             m_Entries.pop_back();
     }
 
   private:
     std::mutex m_Mutex;
-    std::list<NetCacheEntry> m_Entries;
+    std::vector<NetCacheEntry> m_Entries;
 };
 
 SurfaceNetCache& GetNetCache()
@@ -959,22 +954,13 @@ double SurfaceBounds::DistanceToPoint(const glm::dvec3& p) const
 // ---------------------------------------------------------------------------
 // Public detail helpers
 // ---------------------------------------------------------------------------
-double Smoothstep(double x, double minVal, double maxVal) noexcept
-{
-    if (x <= minVal)
-        return 0.0;
-    if (x >= maxVal)
-        return 1.0;
-    const double t = (x - minVal) / (maxVal - minVal);
-    return t * t * (3.0 - 2.0 * t);
-}
-
 int32_t CellSeed(int32_t seed, int32_t x, int32_t z) noexcept
 {
-    uint32_t h = static_cast<uint32_t>(seed ^ x) * 0x9e3779b1u;
-    h = (h ^ (h >> 16) ^ static_cast<uint32_t>(z)) * 0x85ebca6bu;
-    h = (h ^ (h >> 13)) * 0xc2b2ae35u;
-    return static_cast<int32_t>(h ^ (h >> 16));
+    uint64_t h = GameEngine::Hashing::kFnv1a64OffsetBasis;
+    h = GameEngine::Hashing::Fnv1a64Value(h, seed);
+    h = GameEngine::Hashing::Fnv1a64Value(h, x);
+    h = GameEngine::Hashing::Fnv1a64Value(h, z);
+    return static_cast<int32_t>(GameEngine::Hashing::SplitMix64(h));
 }
 
 const SurfaceGrain& CachedSurfacePixels()
@@ -989,7 +975,7 @@ std::shared_ptr<const SurfaceNet> GetOrBuildSurfaceNet(const NativeMossHostMesh&
     glm::dmat3 basis(1.0);
     for (int col = 0; col < 3; ++col)
         for (int row = 0; row < 3; ++row)
-            basis[col][row] = static_cast<double>(host.HostBasis[col * 3 + row]);
+            basis[col][row] = static_cast<double>(host.HostBasis[col][row]);
     const double det = glm::determinant(basis);
     if (!std::isfinite(det) || det == 0.0)
     {
@@ -1002,8 +988,9 @@ std::shared_ptr<const SurfaceNet> GetOrBuildSurfaceNet(const NativeMossHostMesh&
     NetCacheKey key{};
     key.MeshGuid = host.MeshGuid;
     key.GeometryRevision = host.GeometryRevision;
-    for (size_t i = 0; i < 9; ++i)
-        key.QuantizedBasis[i] = static_cast<int32_t>(std::lround(host.HostBasis[i] * 1000.0f));
+    for (int col = 0; col < 3; ++col)
+        for (int row = 0; row < 3; ++row)
+            key.QuantizedBasis[col * 3 + row] = static_cast<int32_t>(std::lround(host.HostBasis[col][row] * 1000.0f));
     key.SpacingMicros = std::round(spacing * 1e6);
 
     const bool canCache = !host.MeshGuid.IsNull();
@@ -1090,7 +1077,7 @@ TuftTemplate BuildSurfaceTuft(uint8_t speciesIndex)
     {
         const glm::dvec3 d = tip - p;
         const glm::dvec3 x = glm::normalize(glm::dvec3(-d.z, 0.0, d.x));
-        const glm::dvec3 mid = Lerp(0.0, 1.0, 0.423) * tip + (1.0 - 0.423) * p;
+        const glm::dvec3 mid = Math::Lerp(0.0, 1.0, 0.423) * tip + (1.0 - 0.423) * p;
         glm::dvec3 n = glm::normalize(glm::cross(x, d));
         n.y += 0.39;
         n = glm::normalize(n);
@@ -1271,12 +1258,12 @@ SurfaceField::SurfaceField(std::shared_ptr<const SurfaceNet> net, int32_t seed)
 
 double SurfaceField::Moisture(size_t i) const
 {
-    return Saturate(m_Wetness - m_Drought + m_Sites.Damp[i] + 0.191 * (m_Shade - 0.5));
+    return Math::Clamp01(m_Wetness - m_Drought + m_Sites.Damp[i] + 0.191 * (m_Shade - 0.5));
 }
 
 double SurfaceField::LocalShade(size_t i) const
 {
-    return Saturate(m_Shade + m_Sites.Shelter[i]);
+    return Math::Clamp01(m_Shade + m_Sites.Shelter[i]);
 }
 
 double SurfaceField::Mass(size_t i) const
@@ -1287,7 +1274,7 @@ double SurfaceField::Mass(size_t i) const
 double SurfaceField::Suitability(size_t i, double moist, double localShade) const
 {
     const double niche = m_Sites.Mask[i] + 0.191 * (localShade - 0.5) + 0.158 * (moist - 0.5);
-    return 0.049 + 0.951 * Smoothstep(niche, 0.211, 0.625);
+    return 0.049 + 0.951 * Math::SmoothStep(0.211, 0.625, niche);
 }
 
 const std::vector<SurfaceField::FaceChunkBox>* SurfaceField::GetOrBuildChunkBoxes(int64_t faceKey, size_t first,
@@ -1397,7 +1384,7 @@ size_t SurfaceField::Paint(const glm::dvec3& point, std::optional<uint32_t> face
         if (node.Dist > distance[node.Index])
             continue;
         const uint32_t i = node.Index;
-        const double influence = 1.0 - Smoothstep(node.Dist / radius, 0.36, 1.0);
+        const double influence = 1.0 - Math::SmoothStep(0.36, 1.0, node.Dist / radius);
         if (influence > 0.0)
         {
             const double f = influence * strength;
@@ -1462,14 +1449,14 @@ SurfaceOutput SurfaceField::BuildNearData(uint32_t maxTufts, double detailDensit
         const uint8_t t = m_Species[i];
         const auto& p = profiles[t];
         const double wet = Moisture(i);
-        const double moist = Smoothstep(wet, p.Thirst * 0.329, p.Thirst + 0.283);
+        const double moist = Math::SmoothStep(p.Thirst * 0.329, p.Thirst + 0.283, wet);
         const double mass = Mass(i);
-        const double full = Smoothstep(mass, 0.061, 0.927);
+        const double full = Math::SmoothStep(0.061, 0.927, mass);
         const bool soft = t < 3;
         const bool crust = (t == 3 || t == 4);
-        const double dome = Smoothstep(m_Sites.Pillow[i], 0.22, 0.84);
-        const double tint = Saturate(0.071 + 0.331 * m_Sites.Tone[i] + 0.409 * dome + 0.15 * full +
-                                     0.054 * net.Normal[3 * i + 1]);
+        const double dome = Math::SmoothStep(0.22, 0.84, m_Sites.Pillow[i]);
+        const double tint = Math::Clamp01(0.071 + 0.331 * m_Sites.Tone[i] + 0.409 * dome + 0.15 * full +
+                                          0.054 * net.Normal[3 * i + 1]);
         glm::dvec3 rgb = p.Base + (p.Tip - p.Base) * (tint * tint);
         rgb = rgb + (p.Straw - rgb) * ((1.0 - moist) * 0.864);
         const double occlusion = (0.6 + 0.4 * full) * (0.759 + 0.241 * dome) * (1.0 - 0.294 * net.Cavity[i]);
@@ -1490,9 +1477,9 @@ SurfaceOutput SurfaceField::BuildNearData(uint32_t maxTufts, double detailDensit
     for (size_t i = 0; i < count; ++i)
     {
         const auto& p = profiles[m_Species[i]];
-        const double full = Smoothstep(out.Layer[4 * i], 0.061, 0.927);
-        const double moist = Smoothstep(out.Layer[4 * i + 1], p.Thirst * 0.329, p.Thirst + 0.283);
-        const double dome = Smoothstep(m_Sites.Pillow[i], 0.22, 0.84);
+        const double full = Math::SmoothStep(0.061, 0.927, out.Layer[4 * i]);
+        const double moist = Math::SmoothStep(p.Thirst * 0.329, p.Thirst + 0.283, out.Layer[4 * i + 1]);
+        const double dome = Math::SmoothStep(0.22, 0.84, m_Sites.Pillow[i]);
         const double h = thickness * p.Height * (0.21 + 1.093 * dome) * (0.56 + 0.44 * moist) * full *
                          (1.0 - 0.84 * m_Damage[i]);
         rawHeight[i] = static_cast<float>(std::min(static_cast<double>(cap[i]), h + 0.00079));
@@ -1658,7 +1645,7 @@ SurfaceOutput SurfaceField::BuildNearData(uint32_t maxTufts, double detailDensit
             const double threshold = 0.082 + 0.429 * static_cast<double>(static_cast<uint32_t>(
                                                          CellSeed(m_Seed, static_cast<int32_t>(i), 608))) /
                                                          4294967296.0;
-            const double age = Smoothstep(mass, threshold, threshold + 0.29);
+            const double age = Math::SmoothStep(threshold, threshold + 0.29, mass);
             Rng rng(CellSeed(m_Seed, static_cast<int32_t>(i), 7051));
             const double yaw = rng() * kTau;
             const double scale = (0.68 + 0.712 * rng()) * std::sqrt(age);

@@ -433,6 +433,8 @@ VfxGraphPanel::VfxGraphPanel()
     Compile();
 }
 
+VfxGraphPanel::~VfxGraphPanel() = default;
+
 void VfxGraphPanel::Init()
 {
     RegisterVfxGraphKind();
@@ -588,12 +590,9 @@ void VfxGraphPanel::ContributeDiagnosticsStrip(UIElement& container)
 
 void VfxGraphPanel::ContributeCodeDrawer(UIElement& body)
 {
-    auto preview = std::make_unique<VfxGraphPreviewHost>();
-    preview->SetId("VfxGraphPreview");
-    m_PreviewHost = preview.get();
+    m_PreviewHost = std::make_unique<VfxGraphPreviewHost>(body);
     m_PreviewHost->SetContext(Context());
     m_PreviewHost->SetPreviewVisible(m_PreviewOpen);
-    body.AddChild(std::move(preview));
 
     UIElement* drawer =
         Editor::ControlLayoutLoader::Mount(body, kVfxGraphCodeDrawerLayoutPath, kCodeDrawerRequiredIds);

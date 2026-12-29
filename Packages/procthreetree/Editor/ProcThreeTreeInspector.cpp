@@ -12,6 +12,7 @@
 #include "ProcThreeTreeMatsynth.h"
 #include "ProcThreeTreeRuntime.h"
 #include "ProcThreeTreeThumbnails.h"
+#include "Types/ParseNumber.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/FloatField.h"
@@ -286,8 +287,9 @@ void AddFieldRow(UIElement* parent, const InspectorContext& ctx, const ProcThree
         dd->SetOnValueChanged([ctx, key, refresh](const std::string& valStr) {
             if (key == "resolution")
             {
-                try { CommitRecipePatch(ctx, key, std::stoi(valStr), refresh); }
-                catch (...) {}
+                const auto parsed = ParseInt(valStr);
+                if (parsed.has_value())
+                    CommitRecipePatch(ctx, key, static_cast<int>(*parsed), refresh);
             }
             else
             {

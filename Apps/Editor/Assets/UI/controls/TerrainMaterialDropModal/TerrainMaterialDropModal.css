@@ -1,0 +1,16 @@
+.terrain-material-drop-role-btn {
+	display: flex;
+	flex-direction: row;
+	align-items: center;
+	justify-content: flex-start;
+	padding-left: 10px;
+	padding-right: 10px;
+	margin-bottom: 4px;
+}
+
+.terrain-material-drop-swatch {
+	width: 16px;
+	height: 16px;
+	margin-right: 8px;
+	border-radius: 3px;
+}

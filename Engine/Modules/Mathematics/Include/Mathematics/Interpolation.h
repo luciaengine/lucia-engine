@@ -68,12 +68,14 @@ bool TryCeilToInteger(Float value, Integer& outValue)
 }
 
 constexpr float Lerp(float a, float b, float t) { return InterpolationDetail::Blend(a, b, t); }
+constexpr double Lerp(double a, double b, double t) { return t == 1.0 ? b : a + (b - a) * t; }
 
 constexpr float InverseLerp(float a, float b, float value)
 {
     return a != b ? static_cast<float>(InterpolationDetail::Fraction(a, b, value)) : 0.0f;
 }
 constexpr float Clamp01(float t) { return t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t); }
+constexpr double Clamp01(double t) { return t < 0.0 ? 0.0 : (t > 1.0 ? 1.0 : t); }
 
 /// current moved toward target by at most maxStep. maxStep is a distance for one call, in the
 /// unit of current and target: multiply a rate by the time step. The result never passes

@@ -6,7 +6,9 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureMipUpload.h"
 #include "Mathematics/Angle.h"
+#include "Mathematics/Interpolation.h"
 #include "Platform/SystemMetrics.h"
+#include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Label.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 #include "UI/StyleProperties.h"
@@ -14,9 +16,11 @@
 #include "UI/UIManager.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace GameEngine
@@ -33,6 +37,15 @@ constexpr float kPreviewCollapsedHeightPx = 48.0f;
 constexpr float kPi = 3.14159265f;
 constexpr float kTwoPi = 6.28318530f;
 constexpr float kUploadIntervalSec = 1.0f / 30.0f;
+constexpr const char* kPreviewLayoutPath = "UI/panels/VfxGraph/VfxGraphPreviewHost.uxml";
+constexpr std::array<std::string_view, 6> kPreviewRequiredIds = {
+    "VfxGraphPreviewTitle",
+    "VfxGraphPreviewImage",
+    "VfxGraphPreviewMoveTop",
+    "VfxGraphPreviewResizeLeft",
+    "VfxGraphPreviewResizeRight",
+    "VfxGraphPreviewResizeBottom",
+};
 
 float ReadFloatParam(const Particles::VfxNode& node, const char* name, float fallback) noexcept
 {
@@ -78,11 +91,6 @@ Mathematics::Vector3 SafeNormalize(const Mathematics::Vector3& v,
     return {v.x * invLen, v.y * invLen, v.z * invLen};
 }
 
-float Dot3(const Mathematics::Vector3& a, const Mathematics::Vector3& b) noexcept
-{
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
 Mathematics::Vector3 Cross3(const Mathematics::Vector3& a, const Mathematics::Vector3& b) noexcept
 {
     return {
@@ -94,7 +102,7 @@ Mathematics::Vector3 Cross3(const Mathematics::Vector3& a, const Mathematics::Ve
 
 uint8_t LinearToSrgbByte(float linear) noexcept
 {
-    const float c = std::clamp(linear, 0.0f, 1.0f);
+    const float c = Math::Clamp01(linear);
     const float s = c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f;
     return static_cast<uint8_t>(std::clamp(std::lround(s * 255.0f), 0L, 255L));
 }
@@ -112,15 +120,15 @@ void BlendPixel(std::vector<uint8_t>& rgba,
     if (x < 0 || y < 0 || x >= static_cast<int>(width) || y >= static_cast<int>(height) || a <= 0.001f)
         return;
     const size_t idx = (static_cast<size_t>(y) * width + static_cast<size_t>(x)) * 4u;
-    const float alpha = std::clamp(a, 0.0f, 1.0f);
+    const float alpha = Math::Clamp01(a);
     const float invA = 1.0f - alpha;
     // Slight additive boost for hot particles keeps fire/sparks luminous over the dark studio backdrop.
     const float dstR = static_cast<float>(rgba[idx + 0u]) / 255.0f;
     const float dstG = static_cast<float>(rgba[idx + 1u]) / 255.0f;
     const float dstB = static_cast<float>(rgba[idx + 2u]) / 255.0f;
-    const float outR = std::clamp(dstR * invA + r * alpha + r * alpha * 0.28f, 0.0f, 1.0f);
-    const float outG = std::clamp(dstG * invA + g * alpha + g * alpha * 0.28f, 0.0f, 1.0f);
-    const float outB = std::clamp(dstB * invA + b * alpha + b * alpha * 0.28f, 0.0f, 1.0f);
+    const float outR = Math::Clamp01(dstR * invA + r * alpha + r * alpha * 0.28f);
+    const float outG = Math::Clamp01(dstG * invA + g * alpha + g * alpha * 0.28f);
+    const float outB = Math::Clamp01(dstB * invA + b * alpha + b * alpha * 0.28f);
     rgba[idx + 0u] = static_cast<uint8_t>(std::lround(outR * 255.0f));
     rgba[idx + 1u] = static_cast<uint8_t>(std::lround(outG * 255.0f));
     rgba[idx + 2u] = static_cast<uint8_t>(std::lround(outB * 255.0f));
@@ -199,12 +207,12 @@ bool ProjectPoint(const CameraBasis& cam,
                   float& outDepth) noexcept
 {
     const Mathematics::Vector3 d{world.x - cam.Eye.x, world.y - cam.Eye.y, world.z - cam.Eye.z};
-    const float z = Dot3(d, cam.Forward);
+    const float z = Mathematics::Vector3::Dot(d, cam.Forward);
     if (z <= 0.1f)
         return false;
     const float invZ = 1.0f / z;
-    const float nx = Dot3(d, cam.Right) * cam.Focal * invZ;
-    const float ny = Dot3(d, cam.Up) * cam.Focal * invZ;
+    const float nx = Mathematics::Vector3::Dot(d, cam.Right) * cam.Focal * invZ;
+    const float ny = Mathematics::Vector3::Dot(d, cam.Up) * cam.Focal * invZ;
     const float scale = static_cast<float>(std::min(width, height)) * 0.5f;
     outX = static_cast<float>(width) * 0.5f + nx * scale;
     outY = static_cast<float>(height) * 0.5f - ny * scale;
@@ -214,11 +222,9 @@ bool ProjectPoint(const CameraBasis& cam,
 
 } // namespace
 
-VfxGraphPreviewHost::VfxGraphPreviewHost()
+VfxGraphPreviewHost::VfxGraphPreviewHost(UIElement& parent)
 {
-    AddClass("node-graph-preview");
-    m_ExternalTextureName = "vfx_graph_preview_" + std::to_string(GetInstanceId());
-    EnsureUi();
+    EnsureUi(parent);
 }
 
 VfxGraphPreviewHost::~VfxGraphPreviewHost()
@@ -234,7 +240,10 @@ void VfxGraphPreviewHost::SetContext(const EditorContext* ctx)
 void VfxGraphPreviewHost::SetPreviewVisible(bool visible)
 {
     m_Active = visible;
-    Style().Set(Style::Display, visible ? DisplayMode::Flex : DisplayMode::None);
+    UIElement* root = Root();
+    if (!root)
+        return;
+    root->Style().Set(Style::Display, visible ? DisplayMode::Flex : DisplayMode::None);
     if (visible)
     {
         EnsurePreviewBoundsInitialized();
@@ -242,82 +251,84 @@ void VfxGraphPreviewHost::SetPreviewVisible(bool visible)
         if (m_HasGraph)
             UploadFrame();
     }
-    MarkDirty(LayoutDirty | VisualDirty);
+    root->MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
 }
 
-void VfxGraphPreviewHost::EnsureUi()
+void VfxGraphPreviewHost::EnsureUi(UIElement& parent)
 {
-    if (m_Image)
+    if (Root())
         return;
 
-    auto title = std::make_unique<Label>();
-    title->SetText("VFX PREVIEW");
-    title->AddClass("node-graph-preview-title");
-    title->SetTooltip("Drag top edge to move. Double-click to collapse. Drag image to orbit, click to pause.");
-    m_Title = title.get();
-    AddChild(std::move(title));
+    UIElement* root = Editor::ControlLayoutLoader::Mount(parent, kPreviewLayoutPath, kPreviewRequiredIds);
+    if (!root)
+        return;
+    m_Root = UIElement::MakeWeakRef(root);
+    m_ExternalTextureName = "vfx_graph_preview_" + std::to_string(root->GetInstanceId());
 
-    auto image = std::make_unique<UIElement>();
-    image->AddClass("node-graph-preview-image");
-    image->Style()
-        .Set(Style::BackgroundSize, BackgroundSizeValue{BackgroundSizeMode::Contain})
-        .Set(Style::BackgroundRepeatProp, BackgroundRepeat::NoRepeat)
-        .Set(Style::BackgroundPosition, BackgroundPositionValue::Percent(50.0f, 50.0f));
+    m_Title = dynamic_cast<Label*>(root->FindById("VfxGraphPreviewTitle"_sid));
+    if (m_Title)
+        m_Title->SetTooltip("Drag top edge to move. Double-click to collapse. Drag image to orbit, click to pause.");
 
-    image->RegisterEventHandler(kEventMouseDown, [this](UIEvent& e) {
-        if (e.Button != 0 || !m_Active)
-            return;
-        m_IsDragging = true;
-        m_DidDrag = false;
-        m_LastDragX = e.X;
-        m_LastDragY = e.Y;
-        e.Capture(m_Image);
-        e.Stop();
-    });
-    image->RegisterEventHandler(kEventMouseMove, [this](UIEvent& e) {
-        if (!m_IsDragging || !m_Active)
-            return;
-        const float dx = e.X - m_LastDragX;
-        const float dy = e.Y - m_LastDragY;
-        m_LastDragX = e.X;
-        m_LastDragY = e.Y;
-        if (std::fabs(dx) > 0.5f || std::fabs(dy) > 0.5f)
-            m_DidDrag = true;
-        m_OrbitYaw = Mathematics::WrapAngle(m_OrbitYaw - dx * 0.01f);
-        m_OrbitPitch = std::clamp(m_OrbitPitch + dy * 0.008f, -0.35f, 1.25f);
-        m_FrameDirty = true;
-        UploadFrame();
-        e.Stop();
-    });
-    image->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e) {
-        if (e.Button != 0 || !m_IsDragging)
-            return;
-        m_IsDragging = false;
-        if (!m_DidDrag)
-            m_Paused = !m_Paused;
-        e.Stop();
-    });
+    m_Image = root->FindById("VfxGraphPreviewImage"_sid);
+    if (m_Image)
+    {
+        m_Image->Style()
+            .Set(Style::BackgroundSize, BackgroundSizeValue{BackgroundSizeMode::Contain})
+            .Set(Style::BackgroundRepeatProp, BackgroundRepeat::NoRepeat)
+            .Set(Style::BackgroundPosition, BackgroundPositionValue::Percent(50.0f, 50.0f));
 
-    m_Image = image.get();
-    AddChild(std::move(image));
+        m_Image->RegisterEventHandler(kEventMouseDown, [this](UIEvent& e) {
+            if (e.Button != 0 || !m_Active || !m_Image)
+                return;
+            m_IsDragging = true;
+            m_DidDrag = false;
+            m_LastDragX = e.X;
+            m_LastDragY = e.Y;
+            e.Capture(m_Image);
+            e.Stop();
+        });
+        m_Image->RegisterEventHandler(kEventMouseMove, [this](UIEvent& e) {
+            if (!m_IsDragging || !m_Active)
+                return;
+            const float dx = e.X - m_LastDragX;
+            const float dy = e.Y - m_LastDragY;
+            m_LastDragX = e.X;
+            m_LastDragY = e.Y;
+            if (std::fabs(dx) > 0.5f || std::fabs(dy) > 0.5f)
+                m_DidDrag = true;
+            m_OrbitYaw = Mathematics::WrapAngle(m_OrbitYaw - dx * 0.01f);
+            m_OrbitPitch = std::clamp(m_OrbitPitch + dy * 0.008f, -0.35f, 1.25f);
+            m_FrameDirty = true;
+            UploadFrame();
+            e.Stop();
+        });
+        m_Image->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e) {
+            if (e.Button != 0 || !m_IsDragging)
+                return;
+            m_IsDragging = false;
+            if (!m_DidDrag)
+                m_Paused = !m_Paused;
+            e.Stop();
+        });
+    }
 
-    AddMoveHandle("node-graph-preview-move-top");
-    AddResizeZone(ResizeAnchor::Left, "node-graph-preview-resize-left");
-    AddResizeZone(ResizeAnchor::Right, "node-graph-preview-resize-right");
-    AddResizeZone(ResizeAnchor::Bottom, "node-graph-preview-resize-bottom");
+    AddMoveHandle("VfxGraphPreviewMoveTop");
+    AddResizeZone(ResizeAnchor::Left, "VfxGraphPreviewResizeLeft");
+    AddResizeZone(ResizeAnchor::Right, "VfxGraphPreviewResizeRight");
+    AddResizeZone(ResizeAnchor::Bottom, "VfxGraphPreviewResizeBottom");
 }
 
-void VfxGraphPreviewHost::AddMoveHandle(const char* className)
+void VfxGraphPreviewHost::AddMoveHandle(const char* elementId)
 {
-    auto moveHandle = std::make_unique<UIElement>();
-    moveHandle->AddClass("node-graph-preview-edge-zone");
-    moveHandle->AddClass(className);
-    moveHandle->SetTooltip("Drag to move. Double-click to collapse or expand.");
-    moveHandle->SetTooltipPlacement(UIElement::TooltipPlacement::Left);
-    UIElement* handle = moveHandle.get();
-    moveHandle->RegisterEventHandler(kEventMouseEnter, [this](UIEvent&) { SetMoveHint(true); });
-    moveHandle->RegisterEventHandler(kEventMouseLeave, [this](UIEvent&) { SetMoveHint(m_IsMovingPreview); });
-    moveHandle->RegisterEventHandler(kEventMouseDown, [this, handle](UIEvent& e) {
+    UIElement* root = Root();
+    UIElement* handle = root ? root->FindById(HashStringId(elementId)) : nullptr;
+    if (!handle)
+        return;
+    handle->SetTooltip("Drag to move. Double-click to collapse or expand.");
+    handle->SetTooltipPlacement(UIElement::TooltipPlacement::Left);
+    handle->RegisterEventHandler(kEventMouseEnter, [this](UIEvent&) { SetMoveHint(true); });
+    handle->RegisterEventHandler(kEventMouseLeave, [this](UIEvent&) { SetMoveHint(m_IsMovingPreview); });
+    handle->RegisterEventHandler(kEventMouseDown, [this, handle](UIEvent& e) {
         if (e.Button != 0 || !m_Active)
             return;
         BeginMove(e.X, e.Y);
@@ -325,13 +336,13 @@ void VfxGraphPreviewHost::AddMoveHandle(const char* className)
         e.Capture(handle);
         e.Stop();
     });
-    moveHandle->RegisterEventHandler(kEventMouseMove, [this](UIEvent& e) {
+    handle->RegisterEventHandler(kEventMouseMove, [this](UIEvent& e) {
         if (!m_IsMovingPreview)
             return;
         UpdateMove(e.X, e.Y);
         e.Stop();
     });
-    moveHandle->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e) {
+    handle->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e) {
         if (e.Button != 0 || !m_IsMovingPreview)
             return;
         m_IsMovingPreview = false;
@@ -347,54 +358,53 @@ void VfxGraphPreviewHost::AddMoveHandle(const char* className)
         }
         e.Stop();
     });
-    AddChild(std::move(moveHandle));
 }
 
 void VfxGraphPreviewHost::SetMoveHint(bool on)
 {
-    if (!m_Title)
+    if (!Root() || !m_Title)
         return;
     if (on)
         m_Title->AddClass("move-hint");
     else
         m_Title->RemoveClass("move-hint");
-    m_Title->MarkDirty(VisualDirty);
+    m_Title->MarkDirty(UIElement::VisualDirty);
 }
 
-void VfxGraphPreviewHost::AddResizeZone(ResizeAnchor anchor, const char* className)
+void VfxGraphPreviewHost::AddResizeZone(ResizeAnchor anchor, const char* elementId)
 {
-    auto resizeZone = std::make_unique<UIElement>();
-    resizeZone->AddClass("node-graph-preview-edge-zone");
-    resizeZone->AddClass(className);
-    UIElement* handle = resizeZone.get();
-    resizeZone->RegisterEventHandler(kEventMouseDown, [this, anchor, handle](UIEvent& e) {
+    UIElement* root = Root();
+    UIElement* handle = root ? root->FindById(HashStringId(elementId)) : nullptr;
+    if (!handle)
+        return;
+    handle->RegisterEventHandler(kEventMouseDown, [this, anchor, handle](UIEvent& e) {
         if (e.Button != 0 || !m_Active)
             return;
         BeginResize(anchor, e.X, e.Y);
         e.Capture(handle);
         e.Stop();
     });
-    resizeZone->RegisterEventHandler(kEventMouseMove, [this](UIEvent& e) {
+    handle->RegisterEventHandler(kEventMouseMove, [this](UIEvent& e) {
         if (!m_IsResizingPreview)
             return;
         UpdateResize(e.X, e.Y);
         e.Stop();
     });
-    resizeZone->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e) {
+    handle->RegisterEventHandler(kEventMouseUp, [this](UIEvent& e) {
         if (e.Button != 0 || !m_IsResizingPreview)
             return;
         m_IsResizingPreview = false;
         m_ResizeAnchor = ResizeAnchor::None;
         e.Stop();
     });
-    AddChild(std::move(resizeZone));
 }
 
 bool VfxGraphPreviewHost::EnsurePreviewBoundsInitialized()
 {
     if (m_HasPreviewBounds)
         return true;
-    UIElement* bodyEl = GetParent();
+    UIElement* root = Root();
+    UIElement* bodyEl = root ? root->GetParent() : nullptr;
     if (!bodyEl)
         return false;
     const float bodyW = bodyEl->GetLayoutWidth();
@@ -402,7 +412,7 @@ bool VfxGraphPreviewHost::EnsurePreviewBoundsInitialized()
     if (bodyW <= 1.0f || bodyH <= 1.0f)
         return false;
     const float maxSize = std::max(kPreviewMinSizePx, std::min(bodyW, bodyH) - kPreviewMarginPx * 2.0f);
-    const float layoutSize = std::max({GetLayoutWidth(), GetLayoutHeight(), kPreviewFallbackSizePx});
+    const float layoutSize = std::max({root->GetLayoutWidth(), root->GetLayoutHeight(), kPreviewFallbackSizePx});
     const float size = std::clamp(layoutSize, kPreviewMinSizePx, maxSize);
     ApplyPreviewBounds(bodyW - size - kPreviewMarginPx, kPreviewMarginPx, size, size);
     return m_HasPreviewBounds;
@@ -410,7 +420,8 @@ bool VfxGraphPreviewHost::EnsurePreviewBoundsInitialized()
 
 void VfxGraphPreviewHost::ApplyPreviewBounds(float left, float top, float width, float height)
 {
-    UIElement* bodyEl = GetParent();
+    UIElement* root = Root();
+    UIElement* bodyEl = root ? root->GetParent() : nullptr;
     if (!bodyEl)
         return;
     const float bodyW = bodyEl->GetLayoutWidth();
@@ -431,7 +442,7 @@ void VfxGraphPreviewHost::ApplyPreviewBounds(float left, float top, float width,
     const float roundedTop = std::round(top);
     const float roundedSize = std::round(size);
 
-    Style()
+    root->Style()
         .Set(Style::Position, PositionType::Absolute)
         .Set(Style::PositionLeft, StyleLength::Px(roundedLeft))
         .Set(Style::PositionTop, StyleLength::Px(roundedTop))
@@ -448,13 +459,14 @@ void VfxGraphPreviewHost::ApplyPreviewBounds(float left, float top, float width,
     m_LastParentWidth = bodyW;
     m_LastParentHeight = bodyH;
 
-    MarkDirty(LayoutDirty | VisualDirty);
-    RequestRelayout();
+    root->MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
+    root->RequestRelayout();
 }
 
 void VfxGraphPreviewHost::BeginMove(float x, float y)
 {
-    UIElement* bodyEl = GetParent();
+    UIElement* root = Root();
+    UIElement* bodyEl = root ? root->GetParent() : nullptr;
     if (!bodyEl)
         return;
     EnsurePreviewBoundsInitialized();
@@ -463,11 +475,11 @@ void VfxGraphPreviewHost::BeginMove(float x, float y)
     m_MoveDidDrag = false;
     m_GestureStartX = x;
     m_GestureStartY = y;
-    m_GestureStartLeft = m_HasPreviewBounds ? m_PreviewLeft : GetLayoutX() - bodyEl->GetLayoutX();
-    m_GestureStartTop = m_HasPreviewBounds ? m_PreviewTop : GetLayoutY() - bodyEl->GetLayoutY();
+    m_GestureStartLeft = m_HasPreviewBounds ? m_PreviewLeft : root->GetLayoutX() - bodyEl->GetLayoutX();
+    m_GestureStartTop = m_HasPreviewBounds ? m_PreviewTop : root->GetLayoutY() - bodyEl->GetLayoutY();
     const float size = m_HasPreviewBounds
                            ? std::max(m_PreviewSize, kPreviewMinSizePx)
-                           : std::max({GetLayoutWidth(), GetLayoutHeight(), kPreviewFallbackSizePx});
+                           : std::max({root->GetLayoutWidth(), root->GetLayoutHeight(), kPreviewFallbackSizePx});
     m_GestureStartWidth = size;
     m_GestureStartHeight = size;
 }
@@ -493,10 +505,13 @@ void VfxGraphPreviewHost::ToggleCollapsed()
 
 void VfxGraphPreviewHost::ApplyCollapsedState()
 {
+    UIElement* root = Root();
+    if (!root)
+        return;
     if (m_Collapsed)
-        AddClass("node-graph-preview-collapsed");
+        root->AddClass("node-graph-preview-collapsed");
     else
-        RemoveClass("node-graph-preview-collapsed");
+        root->RemoveClass("node-graph-preview-collapsed");
     EnsurePreviewBoundsInitialized();
     const float size = m_HasPreviewBounds ? std::max(m_PreviewSize, kPreviewMinSizePx) : kPreviewFallbackSizePx;
     ApplyPreviewBounds(m_HasPreviewBounds ? m_PreviewLeft : 0.0f,
@@ -508,7 +523,8 @@ void VfxGraphPreviewHost::BeginResize(ResizeAnchor anchor, float x, float y)
 {
     if (m_Collapsed)
         return;
-    UIElement* bodyEl = GetParent();
+    UIElement* root = Root();
+    UIElement* bodyEl = root ? root->GetParent() : nullptr;
     if (!bodyEl)
         return;
     EnsurePreviewBoundsInitialized();
@@ -519,8 +535,8 @@ void VfxGraphPreviewHost::BeginResize(ResizeAnchor anchor, float x, float y)
     m_ResizeAnchor = anchor;
     m_GestureStartX = x;
     m_GestureStartY = y;
-    m_GestureStartLeft = m_HasPreviewBounds ? m_PreviewLeft : GetLayoutX() - bodyEl->GetLayoutX();
-    m_GestureStartTop = m_HasPreviewBounds ? m_PreviewTop : GetLayoutY() - bodyEl->GetLayoutY();
+    m_GestureStartLeft = m_HasPreviewBounds ? m_PreviewLeft : root->GetLayoutX() - bodyEl->GetLayoutX();
+    m_GestureStartTop = m_HasPreviewBounds ? m_PreviewTop : root->GetLayoutY() - bodyEl->GetLayoutY();
     const float size = m_HasPreviewBounds ? std::max(m_PreviewSize, kPreviewMinSizePx) : kPreviewFallbackSizePx;
     m_GestureStartWidth = size;
     m_GestureStartHeight = size;
@@ -552,7 +568,8 @@ void VfxGraphPreviewHost::UpdateResize(float x, float y)
 
 void VfxGraphPreviewHost::OnParentLayoutReady()
 {
-    UIElement* bodyEl = GetParent();
+    UIElement* root = Root();
+    UIElement* bodyEl = root ? root->GetParent() : nullptr;
     if (!bodyEl || !m_Active)
         return;
     const float bodyW = bodyEl->GetLayoutWidth();
@@ -737,8 +754,8 @@ void VfxGraphPreviewHost::ExtractParams(const Particles::VfxGraph& graph)
             break;
         case Particles::VfxNodeType::AlphaOverLife:
             params.HasAlphaOverLife = true;
-            params.StartAlpha = std::clamp(ReadFloatParam(node, "startAlpha", 1.0f), 0.0f, 1.0f);
-            params.EndAlpha = std::clamp(ReadFloatParam(node, "endAlpha", 0.0f), 0.0f, 1.0f);
+            params.StartAlpha = Math::Clamp01(ReadFloatParam(node, "startAlpha", 1.0f));
+            params.EndAlpha = Math::Clamp01(ReadFloatParam(node, "endAlpha", 0.0f));
             break;
         case Particles::VfxNodeType::VelocityOverLife:
             params.HasVelocityOverLife = true;
@@ -759,8 +776,8 @@ void VfxGraphPreviewHost::ExtractParams(const Particles::VfxGraph& graph)
             params.HasCollisionPlane = true;
             params.PlanePoint = ReadVec3Param(node, "point", {0.0f, 0.0f, 0.0f});
             params.PlaneNormal = SafeNormalize(ReadVec3Param(node, "normal", {0.0f, 1.0f, 0.0f}), {0.0f, 1.0f, 0.0f});
-            params.PlaneBounce = std::clamp(ReadFloatParam(node, "bounce", 0.4f), 0.0f, 1.0f);
-            params.PlaneFriction = std::clamp(ReadFloatParam(node, "friction", 0.2f), 0.0f, 1.0f);
+            params.PlaneBounce = Math::Clamp01(ReadFloatParam(node, "bounce", 0.4f));
+            params.PlaneFriction = Math::Clamp01(ReadFloatParam(node, "friction", 0.2f));
             break;
         case Particles::VfxNodeType::BillboardOutput:
             params.Output = OutputMode::Billboard;
@@ -938,7 +955,7 @@ void VfxGraphPreviewHost::StepSimulation(float dt)
             m_Particles.pop_back();
             continue;
         }
-        const float t = std::clamp(p.Age / std::max(p.Lifetime, 1.0e-4f), 0.0f, 1.0f);
+        const float t = Math::Clamp01(p.Age / std::max(p.Lifetime, 1.0e-4f));
         p.PrevPos = p.Pos;
 
         if (m_Params.HasGravity)
@@ -971,7 +988,7 @@ void VfxGraphPreviewHost::StepSimulation(float dt)
             const Mathematics::Vector3 to{m_Params.AttractorTarget.x - p.Pos.x,
                                           m_Params.AttractorTarget.y - p.Pos.y,
                                           m_Params.AttractorTarget.z - p.Pos.z};
-            const float dist = std::sqrt(Dot3(to, to));
+            const float dist = std::sqrt(Mathematics::Vector3::Dot(to, to));
             if (dist > 0.01f && dist < m_Params.AttractorRadius)
             {
                 const float pull = m_Params.AttractorStrength * (1.0f - dist / m_Params.AttractorRadius) * dt / dist;
@@ -1028,13 +1045,13 @@ void VfxGraphPreviewHost::StepSimulation(float dt)
             const Mathematics::Vector3 rel{p.Pos.x - m_Params.PlanePoint.x,
                                            p.Pos.y - m_Params.PlanePoint.y,
                                            p.Pos.z - m_Params.PlanePoint.z};
-            const float d = Dot3(rel, m_Params.PlaneNormal);
+            const float d = Mathematics::Vector3::Dot(rel, m_Params.PlaneNormal);
             if (d < 0.0f)
             {
                 p.Pos.x -= m_Params.PlaneNormal.x * d;
                 p.Pos.y -= m_Params.PlaneNormal.y * d;
                 p.Pos.z -= m_Params.PlaneNormal.z * d;
-                const float vn = Dot3(p.Vel, m_Params.PlaneNormal);
+                const float vn = Mathematics::Vector3::Dot(p.Vel, m_Params.PlaneNormal);
                 if (vn < 0.0f)
                 {
                     const float vtX = p.Vel.x - m_Params.PlaneNormal.x * vn;
@@ -1056,7 +1073,7 @@ void VfxGraphPreviewHost::StepSimulation(float dt)
             p.Color.a = m_Params.StartColor.a + (m_Params.EndColor.a - m_Params.StartColor.a) * t;
         }
         if (m_Params.HasAlphaOverLife)
-            p.Color.a = std::clamp(m_Params.StartAlpha + (m_Params.EndAlpha - m_Params.StartAlpha) * t, 0.0f, 1.0f);
+            p.Color.a = Math::Clamp01(m_Params.StartAlpha + (m_Params.EndAlpha - m_Params.StartAlpha) * t);
         if (m_Params.HasSizeOverLife)
             p.Size = std::max(0.02f, m_Params.StartSize + (m_Params.EndSize - m_Params.StartSize) * t);
         if (m_Params.HasRotationOverLife)
@@ -1143,7 +1160,7 @@ void VfxGraphPreviewHost::RenderFrameToRgba(std::vector<uint8_t>& outRgba, uint3
         const float r = static_cast<float>(LinearToSrgbByte(p.Color.r)) / 255.0f;
         const float g = static_cast<float>(LinearToSrgbByte(p.Color.g)) / 255.0f;
         const float b = static_cast<float>(LinearToSrgbByte(p.Color.b)) / 255.0f;
-        const float alpha = std::clamp(p.Color.a, 0.0f, 1.0f);
+        const float alpha = Math::Clamp01(p.Color.a);
         const float screenRad = std::clamp(p.Size * pxScale / std::max(item.Depth, 0.25f), 2.0f, 22.0f);
 
         if (m_OutputMode == OutputMode::Ribbon)
@@ -1216,7 +1233,8 @@ void VfxGraphPreviewHost::RenderFrameToRgba(std::vector<uint8_t>& outRgba, uint3
 void VfxGraphPreviewHost::UploadFrame()
 {
     m_FrameDirty = false;
-    auto* ui = GetOwnerManager();
+    UIElement* root = Root();
+    auto* ui = root ? root->GetOwnerManager() : nullptr;
     auto* services = (m_Context && m_Context->RenderServices)
                          ? m_Context->RenderServices
                          : EngineCore::GetInstance().GetRenderServices();
@@ -1248,7 +1266,7 @@ void VfxGraphPreviewHost::UploadFrame()
                            kPreviewResolution, kPreviewResolution,
                            UI::UITextureSpace::SrgbAuthored());
     UI::Layout::SetBackgroundResourceName(*m_Image, m_ExternalTextureName);
-    m_Image->MarkDirty(VisualDirty);
+    m_Image->MarkDirty(UIElement::VisualDirty);
 
     if (prevTex.IsValid())
         services->Textures().DiscardTextureDeferred(prevTex);
@@ -1258,10 +1276,13 @@ void VfxGraphPreviewHost::ReleaseTexture()
 {
     if (!m_ExternalTextureName.empty())
     {
-        if (auto* ui = GetOwnerManager())
-            ui->RemoveExternalTexture(m_ExternalTextureName);
-        if (m_Image)
-            UI::Layout::DisableBackgroundOverride(*m_Image);
+        if (UIElement* root = Root())
+        {
+            if (auto* ui = root->GetOwnerManager())
+                ui->RemoveExternalTexture(m_ExternalTextureName);
+            if (m_Image)
+                UI::Layout::DisableBackgroundOverride(*m_Image);
+        }
     }
     if (m_Texture.IsValid())
     {

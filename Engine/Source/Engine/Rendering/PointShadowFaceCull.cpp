@@ -32,11 +32,6 @@ inline float KeepBiasMargin(float range)
     return std::max(range * 0.02f, kFaceCullMarginFloor);
 }
 
-inline float Dot3(const Vector3& a, const Vector3& b)
-{
-    return a.x * b.x + a.y * b.y + a.z * b.z;
-}
-
 // Signed distance of point c from an inward-pointing plane; >= 0 means inside.
 inline float PlaneDistance(const Vector4& p, const Vector3& c)
 {
@@ -122,15 +117,15 @@ FaceFrustum BuildFaceFrustum(const Vector3& lightPos, float farPlane, const Face
     // 45° diagonal half-spaces through the apex. Inward normals d±u, d±v.
     auto sidePlane = [&](const Vector3& sign) {
         const Vector3 n = Vector3{d.x + sign.x, d.y + sign.y, d.z + sign.z}.NormalizeOrZero();
-        return Vector4{n.x, n.y, n.z, -Dot3(n, lightPos)};
+        return Vector4{n.x, n.y, n.z, -Vector3::Dot(n, lightPos)};
     };
     out.Planes[0] = sidePlane(Vector3{-u.x, -u.y, -u.z});
     out.Planes[1] = sidePlane(u);
     out.Planes[2] = sidePlane(Vector3{-v.x, -v.y, -v.z});
     out.Planes[3] = sidePlane(v);
     // Near: along-d >= 0 (apex). Far: along-d <= farPlane.
-    out.Planes[4] = Vector4{d.x, d.y, d.z, -Dot3(d, lightPos)};
-    out.Planes[5] = Vector4{-d.x, -d.y, -d.z, Dot3(d, lightPos) + farPlane};
+    out.Planes[4] = Vector4{d.x, d.y, d.z, -Vector3::Dot(d, lightPos)};
+    out.Planes[5] = Vector4{-d.x, -d.y, -d.z, Vector3::Dot(d, lightPos) + farPlane};
     return out;
 }
 
@@ -208,7 +203,7 @@ uint8_t ComputePointShadowFaceMask(const Vector3& lightPosition, float range,
     // camera can fall on any cube face — keep all six (the "light surrounding
     // the camera" case). In camera-local space the camera sits at the origin, so
     // lightRel is exactly the camera→light offset.
-    if (Dot3(lightRel, lightRel) <= range * range)
+    if (Vector3::Dot(lightRel, lightRel) <= range * range)
         return kAllFaces;
 
     const float farPlane = std::max(range, 0.1f);

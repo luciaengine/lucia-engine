@@ -17,7 +17,6 @@
 
 #include <filesystem>
 #include <fstream>
-#include <sstream>
 #include <utility>
 #include <nlohmann/json.hpp>
 
@@ -162,9 +161,7 @@ bool RunStandaloneThreeBuild(const BuildSettings& settings, BuildPipeline& pipel
         ThreeJsRuntime::StandaloneHostPathTracingConfig ptConfig{};
         if (std::ifstream metaFile(hostMetaPath, std::ios::binary); metaFile.is_open())
         {
-            std::ostringstream buf;
-            buf << metaFile.rdbuf();
-            const nlohmann::json metaJson = nlohmann::json::parse(buf.str(), nullptr, false);
+            const nlohmann::json metaJson = nlohmann::json::parse(metaFile, nullptr, false);
             if (!metaJson.is_discarded() && metaJson.is_object())
             {
                 const float exposureVal = metaJson.value("exposure", 1.0f);

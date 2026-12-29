@@ -6,7 +6,12 @@
 #include "AssetCore/GUID.h"
 #include "Image/Decode.h"
 #include "Image/Encode.h"
+#include "Mathematics/Interpolation.h"
+#include "Types/Fnv1a.h"
+#include "Types/LittleEndianReader.h"
 #include "Types/Sha256.h"
+#include "Types/StringHash.h"
+#include "Types/Types.h"
 
 #include <algorithm>
 #include <array>
@@ -17,10 +22,10 @@
 #include <limits>
 #include <nlohmann/json.hpp>
 #include <string_view>
-#include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/mat3x3.hpp>
 #include <glm/matrix.hpp>
@@ -48,12 +53,6 @@ std::string BytesToHex(const std::array<uint8_t, 32>& digest)
     return out;
 }
 
-uint32_t ReadU32LE(const uint8_t* p) noexcept
-{
-    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
-}
-
 void AppendU32LE(std::vector<uint8_t>& out, uint32_t v)
 {
     out.push_back(static_cast<uint8_t>(v & 0xff));
@@ -64,7 +63,7 @@ void AppendU32LE(std::vector<uint8_t>& out, uint32_t v)
 
 uint8_t LinearToSrgbByte(double x) noexcept
 {
-    const double c = std::clamp(std::isfinite(x) ? x : 0.0, 0.0, 1.0);
+    const double c = Math::Clamp01(std::isfinite(x) ? x : 0.0);
     const double s = (c <= 0.0031308) ? (12.92 * c) : (1.055 * std::pow(c, 1.0 / 2.4) - 0.055);
     return static_cast<uint8_t>(std::clamp(std::lround(255.0 * s), 0L, 255L));
 }
@@ -75,7 +74,7 @@ struct PatchVertex
     glm::dvec3 N{0.0, 1.0, 0.0};
     glm::dvec3 Print{0.0};
     glm::dvec3 Axis{0.0, 1.0, 0.0};
-    std::array<double, 4> Rgba{0.0, 0.0, 0.0, 1.0};
+    glm::dvec4 Rgba{0.0, 0.0, 0.0, 1.0};
     double Moisture = 0.0;
     double Mass = 0.0;
     double Crust = 0.0;
@@ -102,17 +101,17 @@ struct StampContext
 
 struct InkSample
 {
-    std::array<double, 4> Rgba{0.0, 0.0, 0.0, 1.0};
+    glm::dvec4 Rgba{0.0, 0.0, 0.0, 1.0};
     glm::dvec3 Normal{0.0, 1.0, 0.0};
     double Roughness = 0.851;
 };
 
-InkSample EvaluateSurfaceInk(const SurfaceGrain& grain, const PatchTriangle& tri, const std::array<double, 3>& w)
+InkSample EvaluateSurfaceInk(const SurfaceGrain& grain, const PatchTriangle& tri, const glm::dvec3& w)
 {
     glm::dvec3 p{0.0};
     glm::dvec3 n{0.0};
     glm::dvec3 surfaceNormal{0.0};
-    std::array<double, 3> color{0.0, 0.0, 0.0};
+    glm::dvec3 color{0.0, 0.0, 0.0};
     double mass = 0.0, crust = 0.0, moisture = 0.0;
     for (int i = 0; i < 3; ++i)
     {
@@ -126,7 +125,7 @@ InkSample EvaluateSurfaceInk(const SurfaceGrain& grain, const PatchTriangle& tri
         mass += v.Mass * w[i];
         crust += v.Crust * w[i];
     }
-    const std::array<double, 3> w3{std::pow(n.x, 4.0), std::pow(n.y, 4.0), std::pow(n.z, 4.0)};
+    const glm::dvec3 w3{std::pow(n.x, 4.0), std::pow(n.y, 4.0), std::pow(n.z, 4.0)};
     const double sum = std::max(0.001, w3[0] + w3[1] + w3[2]);
 
     const int gw = static_cast<int>(grain.Width);
@@ -142,23 +141,23 @@ InkSample EvaluateSurfaceInk(const SurfaceGrain& grain, const PatchTriangle& tri
         const double fy = y - j;
         auto byteAt = [&](int a, int b) -> double
         { return grain.Data[4 * static_cast<size_t>(repeat(b, gh) * gw + repeat(a, gw)) + ch] / 255.0; };
-        const double top = byteAt(i, j) + (byteAt(i + 1, j) - byteAt(i, j)) * fx;
-        const double bot = byteAt(i, j + 1) + (byteAt(i + 1, j + 1) - byteAt(i, j + 1)) * fx;
-        return top + (bot - top) * fy;
+        const double top = Math::Lerp(byteAt(i, j), byteAt(i + 1, j), fx);
+        const double bot = Math::Lerp(byteAt(i, j + 1), byteAt(i + 1, j + 1), fx);
+        return Math::Lerp(top, bot, fy);
     };
 
-    const std::array<std::pair<double, double>, 3> axesUV{{{p.z, p.y}, {p.x, p.z}, {p.x, p.y}}};
+    const std::array<glm::dvec2, 3> axesUV{{{p.z, p.y}, {p.x, p.z}, {p.x, p.y}}};
     auto channel = [&](int axis, int ch, double period = 0.175) -> double
-    { return (sampleGrain(axesUV[axis].first, axesUV[axis].second, ch, period) * w3[axis]) / sum; };
+    { return (sampleGrain(axesUV[axis].x, axesUV[axis].y, ch, period) * w3[axis]) / sum; };
     auto project = [&](int ch, double period = 0.175) -> double
     { return channel(0, ch, period) + channel(1, ch, period) + channel(2, ch, period); };
 
     const double green = project(1);
-    const double weave = (project(0) + (green - project(0)) * crust) - 0.493;
+    const double weave = Math::Lerp(project(0), green, crust) - 0.493;
     const double p0m = project(0, 0.46);
     const double p1m = project(1, 0.46);
-    const double macro = (p0m + (p1m - p0m) * crust) - 0.493;
-    const double breakup = (weave * 0.36 + macro * 0.24 + (green - 0.5) * 0.11) * Smoothstep(mass, 0.036, 0.32);
+    const double macro = Math::Lerp(p0m, p1m, crust) - 0.493;
+    const double breakup = (weave * 0.36 + macro * 0.24 + (green - 0.5) * 0.11) * Math::SmoothStep(0.036, 0.32, mass);
 
     auto grad = [&](int axis, int ch) -> double { return channel(axis, ch) - ((128.0 / 255.0) * w3[axis]) / sum; };
     glm::dvec3 slope(grad(1, 2) + grad(2, 2), grad(0, 3) + grad(2, 3), grad(0, 2) + grad(1, 3));
@@ -171,7 +170,7 @@ InkSample EvaluateSurfaceInk(const SurfaceGrain& grain, const PatchTriangle& tri
 
     const double tintMul = std::max(0.197, 1.0 + 1.419 * weave);
     return {
-        {color[0] * tintMul, color[1] * tintMul, color[2] * tintMul, Smoothstep(mass + breakup, 0.075, 0.52)},
+        {color[0] * tintMul, color[1] * tintMul, color[2] * tintMul, Math::SmoothStep(0.075, 0.52, mass + breakup)},
         normal,
         std::clamp(0.956 - moisture * 0.289 - 0.135 * weave, 0.48, 0.993),
     };
@@ -222,7 +221,10 @@ class CoatCharts
         std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         if (bytes.size() < 28 || std::memcmp(bytes.data(), "glTF", 4) != 0)
             return;
-        const uint32_t jsonLen = ReadU32LE(bytes.data() + 12);
+        LittleEndianReader reader(std::span<const uint8_t>(bytes.data() + 12, 4));
+        uint32_t jsonLen = 0;
+        if (!reader.Read(jsonLen))
+            return;
         const size_t jsonEnd = 20 + jsonLen;
         if (jsonEnd + 8 > bytes.size())
             return;
@@ -305,7 +307,7 @@ class CoatCharts
         std::shared_ptr<Atlas> Source;
         size_t Index = 0;
     };
-    std::unordered_map<std::string, TileRef> m_Tiles;
+    FastHashMap<std::string, TileRef, StringHash, std::equal_to<>> m_Tiles;
     size_t m_RemainingBytes = 96u * 1024u * 1024u;
 };
 
@@ -352,7 +354,7 @@ glm::dvec3 ClosestPointOnTriangle(const glm::dvec3& p, const glm::dvec3& a, cons
     if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0)
     {
         const double w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
-        return b + (c - b) * w;
+        return glm::mix(b, c, w);
     }
 
     const double denom = 1.0 / (va + vb + vc);
@@ -464,13 +466,14 @@ class RootProjector
         int X = 0, Y = 0, Z = 0;
         bool operator==(const CellKey&) const = default;
     };
-    struct CellHash
+    struct CellKeyDigest
     {
         size_t operator()(const CellKey& k) const noexcept
         {
-            uint64_t h = static_cast<uint64_t>(static_cast<uint32_t>(k.X)) * 0x9e3779b97f4a7c15ULL;
-            h ^= static_cast<uint64_t>(static_cast<uint32_t>(k.Y)) * 0xbf58476d1ce4e5b9ULL + (h << 6) + (h >> 2);
-            h ^= static_cast<uint64_t>(static_cast<uint32_t>(k.Z)) * 0x94d049bb133111ebULL + (h << 6) + (h >> 2);
+            uint64_t h = GameEngine::Hashing::kFnv1a64OffsetBasis;
+            h = GameEngine::Hashing::Fnv1a64Value(h, k.X);
+            h = GameEngine::Hashing::Fnv1a64Value(h, k.Y);
+            h = GameEngine::Hashing::Fnv1a64Value(h, k.Z);
             return static_cast<size_t>(h);
         }
     };
@@ -480,7 +483,7 @@ class RootProjector
     };
     static constexpr double kCellSize = 0.06;
     std::vector<Tri> m_Tris;
-    std::unordered_map<CellKey, std::vector<uint32_t>, CellHash> m_Grid;
+    FastHashMap<CellKey, std::vector<uint32_t>, CellKeyDigest> m_Grid;
 };
 
 // ---------------------------------------------------------------------------
@@ -539,10 +542,8 @@ std::vector<uint8_t> EncodePatchGlb(const std::vector<PatchTriangle>& triangles,
     pos.reserve(triangles.size() * 9);
     norm.reserve(triangles.size() * 9);
     uv.reserve(triangles.size() * 6);
-    std::array<double, 3> boundsMin{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity(),
-                                    std::numeric_limits<double>::infinity()};
-    std::array<double, 3> boundsMax{-std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity(),
-                                    -std::numeric_limits<double>::infinity()};
+    glm::dvec3 boundsMin(std::numeric_limits<double>::infinity());
+    glm::dvec3 boundsMax(-std::numeric_limits<double>::infinity());
     std::vector<std::string> keys;
     if (isCoat)
         keys.reserve(coats);
@@ -628,7 +629,7 @@ std::vector<uint8_t> EncodePatchGlb(const std::vector<PatchTriangle>& triangles,
                 const bool useInk = coat;
                 InkSample ink{};
                 if (useInk)
-                    ink = EvaluateSurfaceInk(grain, vertices, {a, b, c});
+                    ink = EvaluateSurfaceInk(grain, vertices, glm::dvec3(a, b, c));
 
                 for (int k = 0; k < 4; ++k)
                 {
@@ -743,10 +744,15 @@ std::vector<uint8_t> EncodePatchGlb(const std::vector<PatchTriangle>& triangles,
         {
             for (const auto& t : *tufts)
             {
+                std::vector<float> elements;
+                elements.reserve(9);
+                for (int col = 0; col < 3; ++col)
+                    for (int row = 0; row < 3; ++row)
+                        elements.push_back(t.Basis[col][row]);
                 tuftJson.push_back({{"model", t.ModelFile},
-                                    {"position", t.Position},
-                                    {"basis", t.Basis},
-                                    {"color", t.Color}});
+                                    {"position", {t.Position.x, t.Position.y, t.Position.z}},
+                                    {"basis", std::move(elements)},
+                                    {"color", {t.Color.r, t.Color.g, t.Color.b}}});
             }
         }
         asset["extras"] = {{"mossCharts", keys}, {"mossTufts", std::move(tuftJson)}};
@@ -789,8 +795,8 @@ std::vector<uint8_t> EncodePatchGlb(const std::vector<PatchTriangle>& triangles,
                                  {"componentType", 5126},
                                  {"count", vertexCount},
                                  {"type", "VEC3"},
-                                 {"min", boundsMin},
-                                 {"max", boundsMax}},
+                                 {"min", {boundsMin.x, boundsMin.y, boundsMin.z}},
+                                 {"max", {boundsMax.x, boundsMax.y, boundsMax.z}}},
                                 {{"bufferView", normView},
                                  {"componentType", 5126},
                                  {"count", vertexCount},
@@ -919,7 +925,7 @@ bool Bake(const NativeMossHostMesh& host, std::span<const NativeMossStamp> rawSt
         ctx.Raw = raw;
         for (int col = 0; col < 3; ++col)
             for (int row = 0; row < 3; ++row)
-                ctx.Basis[col][row] = static_cast<double>(raw.Basis[col * 3 + row]);
+                ctx.Basis[col][row] = static_cast<double>(raw.Basis[col][row]);
         const double det = glm::determinant(ctx.Basis);
         if (!std::isfinite(det) || std::abs(det) < 1e-16)
         {
@@ -929,7 +935,7 @@ bool Bake(const NativeMossHostMesh& host, std::span<const NativeMossStamp> rawSt
         }
         ctx.Inverse = glm::inverse(ctx.Basis);
         ctx.ToLocalNormal = glm::transpose(ctx.Basis);
-        ctx.Center = {raw.Position[0], raw.Position[1], raw.Position[2]};
+        ctx.Center = {raw.Position.x, raw.Position.y, raw.Position.z};
         ctx.Radius = glm::length(ctx.Basis[0]) * 0.5;
         ctx.Density = std::isfinite(raw.Density) ? std::max(0.0, static_cast<double>(raw.Density)) : 1.0;
         ctx.MossOnly = raw.MossOnly;
@@ -978,7 +984,7 @@ bool Bake(const NativeMossHostMesh& host, std::span<const NativeMossStamp> rawSt
         if (!s.Bake && !nearAnyTarget(s, false))
             continue;
         field.Paint(s.Center, s.Raw.FaceIndex, s.Radius, s.SpeciesIndex,
-                    std::clamp(static_cast<double>(s.Raw.Opacity), 0.0, 1.0));
+                    Math::Clamp01(static_cast<double>(s.Raw.Opacity)));
     }
 
     const double detailDensity = std::max(0.0, 2074.0 * maxDensity);
@@ -1053,7 +1059,7 @@ bool Bake(const NativeMossHostMesh& host, std::span<const NativeMossStamp> rawSt
                     return false;
             }
 
-            std::array<double, 3> rawRgb{};
+            glm::dvec3 rawRgb(0.0);
             for (int k = 0; k < 3; ++k)
             {
                 const double val = static_cast<double>(batch.Color[3 * i + k]) * templateScale;
@@ -1076,13 +1082,13 @@ bool Bake(const NativeMossHostMesh& host, std::span<const NativeMossStamp> rawSt
 
             NativeMossTuftInstance inst;
             inst.ModelFile = tuftModelFile;
-            inst.Position = {static_cast<float>(localPos.x), static_cast<float>(localPos.y),
-                             static_cast<float>(localPos.z)};
+            inst.Position = Mathematics::Vector3(static_cast<float>(localPos.x), static_cast<float>(localPos.y),
+                                                 static_cast<float>(localPos.z));
             for (int col = 0; col < 3; ++col)
                 for (int row = 0; row < 3; ++row)
-                    inst.Basis[col * 3 + row] = static_cast<float>(localBasis[col][row]);
-            inst.Color = {static_cast<float>(rawRgb[0]), static_cast<float>(rawRgb[1]),
-                          static_cast<float>(rawRgb[2])};
+                    inst.Basis[col][row] = static_cast<float>(localBasis[col][row]);
+            inst.Color = ColorLinear(static_cast<float>(rawRgb[0]), static_cast<float>(rawRgb[1]),
+                                     static_cast<float>(rawRgb[2]), 1.0f);
             owner.Tufts.push_back(std::move(inst));
         }
     }
@@ -1102,18 +1108,21 @@ bool Bake(const NativeMossHostMesh& host, std::span<const NativeMossStamp> rawSt
                 if (!s.Bake && !nearAnyTarget(s, true))
                     continue;
                 field.Paint(s.Center, s.Raw.FaceIndex, s.Radius, s.SpeciesIndex,
-                            std::clamp(static_cast<double>(s.Raw.Opacity), 0.0, 1.0));
+                            Math::Clamp01(static_cast<double>(s.Raw.Opacity)));
             }
             coatHolder = field.BuildNearData(0, 0.0, 1.0);
             coatData = &coatHolder;
         }
 
-        std::unordered_map<uint32_t, PatchVertex> vertexCache;
-        auto getCoatVertex = [&](uint32_t i) -> const PatchVertex&
+        const size_t coatVertexCount = coatData->Position.size() / 3;
+        std::vector<PatchVertex> cachedVertices;
+        cachedVertices.reserve(coatVertexCount);
+        constexpr uint32_t kInvalidSlot = std::numeric_limits<uint32_t>::max();
+        std::vector<uint32_t> vertexSlots(coatVertexCount, kInvalidSlot);
+        auto getCoatVertexIndex = [&](uint32_t i) -> uint32_t
         {
-            auto it = vertexCache.find(i);
-            if (it != vertexCache.end())
-                return it->second;
+            if (vertexSlots[i] != kInvalidSlot)
+                return vertexSlots[i];
             PatchVertex v;
             v.P = {coatData->Position[3 * i], coatData->Position[3 * i + 1], coatData->Position[3 * i + 2]};
             v.N = {coatData->Normal[3 * i], coatData->Normal[3 * i + 1], coatData->Normal[3 * i + 2]};
@@ -1127,14 +1136,20 @@ bool Bake(const NativeMossHostMesh& host, std::span<const NativeMossStamp> rawSt
             v.Crust = coatData->Layer[4 * i + 2];
             v.Rgba = {coatData->Color[3 * i], coatData->Color[3 * i + 1], coatData->Color[3 * i + 2], 1.0};
             v.IsCoat = true;
-            return vertexCache.emplace(i, v).first->second;
+            const uint32_t slot = static_cast<uint32_t>(cachedVertices.size());
+            cachedVertices.push_back(v);
+            vertexSlots[i] = slot;
+            return slot;
         };
 
         for (size_t t = 0; t < coatData->Index.size(); t += 3)
         {
-            const PatchVertex& v0 = getCoatVertex(coatData->Index[t]);
-            const PatchVertex& v1 = getCoatVertex(coatData->Index[t + 1]);
-            const PatchVertex& v2 = getCoatVertex(coatData->Index[t + 2]);
+            const uint32_t s0 = getCoatVertexIndex(coatData->Index[t]);
+            const uint32_t s1 = getCoatVertexIndex(coatData->Index[t + 1]);
+            const uint32_t s2 = getCoatVertexIndex(coatData->Index[t + 2]);
+            const PatchVertex& v0 = cachedVertices[s0];
+            const PatchVertex& v1 = cachedVertices[s1];
+            const PatchVertex& v2 = cachedVertices[s2];
             if (v0.Mass <= 0.036 && v1.Mass <= 0.036 && v2.Mass <= 0.036)
                 continue;
             const glm::dvec3 centroid = (v0.P + v1.P + v2.P) / 3.0;

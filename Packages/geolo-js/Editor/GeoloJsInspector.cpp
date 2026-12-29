@@ -11,6 +11,7 @@
 #include "Inspectors/InspectorUIHelpers.h"
 #include "Types/FlatMap.h"
 #include "Types/FormatNumber.h"
+#include "Types/ParseNumber.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Foldout.h"
 #include "UI/Controls/IntField.h"
@@ -424,18 +425,17 @@ void BuildGeoloJsInspector(const InspectorContext& ctx)
                     opts.push_back({std::to_string(i), GeoloModeLabel(static_cast<GeoloMode>(i))});
                 dd->SetOptions(opts, static_cast<int>(snapshot.Mode));
                 dd->SetOnValueChanged([target, undo, refresh = ctx.RequestInspectorRefresh](const std::string& val) {
-                    try
-                    {
-                        const uint8_t nextMode = static_cast<uint8_t>(
-                            std::clamp(std::stoi(val), 0, static_cast<int>(GeoloMode::Count) - 1));
-                        ApplyDiscreteEdit(target, undo, "Change GeoloJS Mode", [nextMode](Comp& c) {
-                            c.Mode = nextMode;
-                            c.Variant = 0u;
-                        });
-                        if (refresh)
-                            refresh();
-                    }
-                    catch (...) {}
+                    const auto parsed = ParseInt(val);
+                    if (!parsed.has_value())
+                        return;
+                    const uint8_t nextMode = static_cast<uint8_t>(
+                        std::clamp<int64_t>(*parsed, 0, static_cast<int64_t>(GeoloMode::Count) - 1));
+                    ApplyDiscreteEdit(target, undo, "Change GeoloJS Mode", [nextMode](Comp& c) {
+                        c.Mode = nextMode;
+                        c.Variant = 0u;
+                    });
+                    if (refresh)
+                        refresh();
                 });
                 cell->AddChild(std::move(dd));
             }
@@ -456,14 +456,13 @@ void BuildGeoloJsInspector(const InspectorContext& ctx)
                     opts.push_back({std::to_string(i), VariantLabelForMode(modeEnum, i)});
                 dd->SetOptions(opts, static_cast<int>(snapshot.Variant));
                 dd->SetOnValueChanged([target, undo](const std::string& val) {
-                    try
-                    {
-                        const uint8_t nextVar = static_cast<uint8_t>(std::max(0, std::stoi(val)));
-                        ApplyDiscreteEdit(target, undo, "Change GeoloJS Variant", [nextVar](Comp& c) {
-                            c.Variant = nextVar;
-                        });
-                    }
-                    catch (...) {}
+                    const auto parsed = ParseInt(val);
+                    if (!parsed.has_value())
+                        return;
+                    const uint8_t nextVar = static_cast<uint8_t>(std::clamp<int64_t>(*parsed, 0, 255));
+                    ApplyDiscreteEdit(target, undo, "Change GeoloJS Variant", [nextVar](Comp& c) {
+                        c.Variant = nextVar;
+                    });
                 });
                 cell->AddChild(std::move(dd));
             }
@@ -481,15 +480,14 @@ void BuildGeoloJsInspector(const InspectorContext& ctx)
                     opts.push_back({std::to_string(i), kLithologySpecs[i].Label});
                 dd->SetOptions(opts, static_cast<int>(snapshot.Rock));
                 dd->SetOnValueChanged([target, undo](const std::string& val) {
-                    try
-                    {
-                        const uint8_t nextRock = static_cast<uint8_t>(
-                            std::clamp(std::stoi(val), 0, static_cast<int>(Lithology::Count) - 1));
-                        ApplyDiscreteEdit(target, undo, "Change GeoloJS Lithology", [nextRock](Comp& c) {
-                            c.Rock = nextRock;
-                        });
-                    }
-                    catch (...) {}
+                    const auto parsed = ParseInt(val);
+                    if (!parsed.has_value())
+                        return;
+                    const uint8_t nextRock = static_cast<uint8_t>(
+                        std::clamp<int64_t>(*parsed, 0, static_cast<int64_t>(Lithology::Count) - 1));
+                    ApplyDiscreteEdit(target, undo, "Change GeoloJS Lithology", [nextRock](Comp& c) {
+                        c.Rock = nextRock;
+                    });
                 });
                 cell->AddChild(std::move(dd));
             }
@@ -507,15 +505,14 @@ void BuildGeoloJsInspector(const InspectorContext& ctx)
                     opts.push_back({std::to_string(i), LodTierLabel(static_cast<LodTier>(i))});
                 dd->SetOptions(opts, static_cast<int>(snapshot.Lod));
                 dd->SetOnValueChanged([target, undo](const std::string& val) {
-                    try
-                    {
-                        const uint8_t nextLod = static_cast<uint8_t>(
-                            std::clamp(std::stoi(val), 0, static_cast<int>(LodTier::Count) - 1));
-                        ApplyDiscreteEdit(target, undo, "Change GeoloJS LOD", [nextLod](Comp& c) {
-                            c.Lod = nextLod;
-                        });
-                    }
-                    catch (...) {}
+                    const auto parsed = ParseInt(val);
+                    if (!parsed.has_value())
+                        return;
+                    const uint8_t nextLod = static_cast<uint8_t>(
+                        std::clamp<int64_t>(*parsed, 0, static_cast<int64_t>(LodTier::Count) - 1));
+                    ApplyDiscreteEdit(target, undo, "Change GeoloJS LOD", [nextLod](Comp& c) {
+                        c.Lod = nextLod;
+                    });
                 });
                 cell->AddChild(std::move(dd));
             }

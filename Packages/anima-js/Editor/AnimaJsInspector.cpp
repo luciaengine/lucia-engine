@@ -8,6 +8,7 @@
 #include "InspectorRegistry.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
+#include "Types/ParseNumber.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/IntField.h"
 #include "UI/Controls/Label.h"
@@ -179,14 +180,12 @@ void BuildAnimaCreatureInspector(const InspectorContext& ctx)
             if (!w || !w->IsValid(ctx.Entity)) return;
             const auto* cur = w->GetComponent<Components::AnimaCreature>(ctx.Entity);
             if (!cur) return;
-            try
-            {
-                const int idx = std::clamp(std::stoi(val), 0, static_cast<int>(GetSpeciesCount()) - 1);
-                Components::AnimaCreature next = *cur;
-                next.SpeciesIndex = static_cast<uint16_t>(idx);
-                CommitComponent(ctx, *cur, next, "Change Anima Species", true);
-            }
-            catch (...) {}
+            const auto parsed = ParseInt(val);
+            if (!parsed.has_value()) return;
+            const int idx = std::clamp(static_cast<int>(*parsed), 0, static_cast<int>(GetSpeciesCount()) - 1);
+            Components::AnimaCreature next = *cur;
+            next.SpeciesIndex = static_cast<uint16_t>(idx);
+            CommitComponent(ctx, *cur, next, "Change Anima Species", true);
         });
         cell->AddChild(std::move(dd));
     }
@@ -218,14 +217,12 @@ void BuildAnimaCreatureInspector(const InspectorContext& ctx)
             if (!w || !w->IsValid(ctx.Entity)) return;
             const auto* cur = w->GetComponent<Components::AnimaCreature>(ctx.Entity);
             if (!cur) return;
-            try
-            {
-                const int idx = std::clamp(std::stoi(val), 0, static_cast<int>(AnimalActivity::Count) - 1);
-                Components::AnimaCreature next = *cur;
-                next.Activity = static_cast<uint8_t>(idx);
-                CommitComponent(ctx, *cur, next, "Change Anima Activity");
-            }
-            catch (...) {}
+            const auto parsed = ParseInt(val);
+            if (!parsed.has_value()) return;
+            const int idx = std::clamp(static_cast<int>(*parsed), 0, static_cast<int>(AnimalActivity::Count) - 1);
+            Components::AnimaCreature next = *cur;
+            next.Activity = static_cast<uint8_t>(idx);
+            CommitComponent(ctx, *cur, next, "Change Anima Activity");
         });
         cell->AddChild(std::move(dd));
     }
@@ -246,14 +243,12 @@ void BuildAnimaCreatureInspector(const InspectorContext& ctx)
             if (!w || !w->IsValid(ctx.Entity)) return;
             const auto* cur = w->GetComponent<Components::AnimaCreature>(ctx.Entity);
             if (!cur) return;
-            try
-            {
-                const int idx = std::clamp(std::stoi(val), 0, static_cast<int>(AnimalDetailLevel::Count) - 1);
-                Components::AnimaCreature next = *cur;
-                next.DetailLevel = static_cast<uint8_t>(idx);
-                CommitComponent(ctx, *cur, next, "Change Anima Detail Level");
-            }
-            catch (...) {}
+            const auto parsed = ParseInt(val);
+            if (!parsed.has_value()) return;
+            const int idx = std::clamp(static_cast<int>(*parsed), 0, static_cast<int>(AnimalDetailLevel::Count) - 1);
+            Components::AnimaCreature next = *cur;
+            next.DetailLevel = static_cast<uint8_t>(idx);
+            CommitComponent(ctx, *cur, next, "Change Anima Detail Level");
         });
         cell->AddChild(std::move(dd));
     }

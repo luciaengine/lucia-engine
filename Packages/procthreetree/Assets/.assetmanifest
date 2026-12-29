@@ -40,3 +40,4 @@
 {"guid":"120e99ee-e14f-507c-9f61-732c42b487b2","path":"editor/ui/thumbnails/presets/shader-realism.png","type":"Texture"}
 {"guid":"a8ebdee7-93eb-57c1-a147-f45525ab8820","path":"editor/ui/thumbnails/presets/shader-sakura.png","type":"Texture"}
 {"guid":"a003a854-d58a-5f6c-90eb-b001af70a6b8","path":"editor/ui/thumbnails/presets/shader-woodcut.png","type":"Texture"}
+{"guid":"eb73a059-07e1-4f5d-b6b7-0a41c08c4a4c","path":"scenes/procthreetreeshowcasedemo.scene","type":"Scene"}

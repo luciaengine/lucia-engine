@@ -1,0 +1,8 @@
+<UIElement id="VfxGraphPreview" class="node-graph-preview">
+  <Label id="VfxGraphPreviewTitle" class="node-graph-preview-title" text="VFX PREVIEW" />
+  <UIElement id="VfxGraphPreviewImage" class="node-graph-preview-image" />
+  <UIElement id="VfxGraphPreviewMoveTop" class="node-graph-preview-edge-zone node-graph-preview-move-top" />
+  <UIElement id="VfxGraphPreviewResizeLeft" class="node-graph-preview-edge-zone node-graph-preview-resize-left" />
+  <UIElement id="VfxGraphPreviewResizeRight" class="node-graph-preview-edge-zone node-graph-preview-resize-right" />
+  <UIElement id="VfxGraphPreviewResizeBottom" class="node-graph-preview-edge-zone node-graph-preview-resize-bottom" />
+</UIElement>

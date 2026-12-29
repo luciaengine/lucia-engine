@@ -10,7 +10,9 @@
 #include "EditorChangeNotifications.h"
 #include "Input/KeyCodes.h"
 #include "Inspectors/InspectorComponent/InspectorComponentRowHelpers.h"
+#include "Inspectors/InspectorDragHelpers.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Terrain/TerrainLayers.h"
 #include "Terrain/TerrainMaterialLibraryInspector.h"
 #include "Terrain/TerrainMaterialLibraryMint.h"
@@ -19,6 +21,7 @@
 #include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Label.h"
+#include "UI/Registration/ElementRegistration.h"
 #include "UI/StyleProperties.h"
 #include "UI/UIEvents.h"
 #include "UI/UIManager.h"
@@ -40,12 +43,22 @@ namespace
 
 constexpr const char* kLayoutAssetPath =
     "UI/controls/TerrainMaterialDropModal/TerrainMaterialDropModal.uxml";
+constexpr const char* kStyleAssetPath =
+    "UI/controls/TerrainMaterialDropModal/TerrainMaterialDropModal.css";
+constexpr const char* kRowLayoutAssetPath =
+    "UI/controls/TerrainMaterialDropModal/TerrainMaterialDropRow.uxml";
+constexpr const char* kHostLayoutAssetPath =
+    "UI/controls/TerrainMaterialDropModal/TerrainMaterialDropModalHost.uxml";
+constexpr const char* kSwatchClass = "terrain-material-drop-swatch";
 constexpr std::array<std::string_view, 4> kRequiredIds = {
     "terrain-material-drop-title",
     "terrain-material-drop-message",
     "terrain-material-drop-layers",
     "terrain-material-drop-cancel",
 };
+
+[[maybe_unused]] const auto s_TerrainMaterialDropModalRegistration =
+    UIRegistration::Register<TerrainMaterialDropModal>("TerrainMaterialDropModal");
 
 GUID ResolveMaterialTextureGuid(AssetManager& assets,
                                 const MaterialDocument& doc,
@@ -140,9 +153,9 @@ void ApplyMaterialDocToEntry(TerrainMaterialEntry& entry,
     float r = 1.0f, g = 1.0f, b = 1.0f;
     if (TryReadColorProperty(doc, "baseColor", r, g, b))
     {
-        entry.AlbedoR = std::clamp(r, 0.0f, 1.0f);
-        entry.AlbedoG = std::clamp(g, 0.0f, 1.0f);
-        entry.AlbedoB = std::clamp(b, 0.0f, 1.0f);
+        entry.AlbedoR = Math::Clamp01(r);
+        entry.AlbedoG = Math::Clamp01(g);
+        entry.AlbedoB = Math::Clamp01(b);
     }
     else if (!albedoGuid.IsNull())
     {
@@ -330,22 +343,23 @@ TerrainMaterialDropModal* TerrainMaterialDropModal::FindOrCreate(UIElement& root
 {
     if (auto* existing = root.FindById(HashStringId(id)))
         return dynamic_cast<TerrainMaterialDropModal*>(existing);
-    auto modal = std::make_unique<TerrainMaterialDropModal>();
-    modal->SetId(id);
-    const auto attached = UIElement::MakeWeakRef(modal.get());
-    root.AddChild(std::move(modal));
-    return attached.Get();
+    auto* modal = dynamic_cast<TerrainMaterialDropModal*>(
+        Editor::ControlLayoutLoader::Mount(root, kHostLayoutAssetPath, {}));
+    if (modal && id)
+        modal->SetId(id);
+    return modal;
 }
 
 TerrainMaterialDropModal::TerrainMaterialDropModal()
 {
     AddClass("modal-overlay");
     SetOverlayLayer(OverlayLayer::BlockingDialog);
+    RequestSubtreeStyleAssetPath(kStyleAssetPath, "editor");
 
-    std::unique_ptr<UIElement> backdrop = Editor::ControlLayoutLoader::Load(kLayoutAssetPath, kRequiredIds);
+    UIElement* backdrop = Editor::ControlLayoutLoader::Mount(*this, kLayoutAssetPath, kRequiredIds);
     if (!backdrop)
         return;
-    m_Backdrop = backdrop.get();
+    m_Backdrop = backdrop;
     m_Backdrop->SetFocusable(true);
     m_Title = dynamic_cast<Label*>(m_Backdrop->FindById("terrain-material-drop-title"_sid));
     m_Message = dynamic_cast<Label*>(m_Backdrop->FindById("terrain-material-drop-message"_sid));
@@ -374,8 +388,6 @@ TerrainMaterialDropModal::TerrainMaterialDropModal()
             ChooseRole(m_RoleOrder[static_cast<size_t>(digitIndex)]);
         }
     });
-
-    AddChild(std::move(backdrop));
 }
 
 void TerrainMaterialDropModal::Show(const std::string& assetDisplayName,
@@ -399,30 +411,16 @@ void TerrainMaterialDropModal::Show(const std::string& assetDisplayName,
     for (const LayerOption& layer : layers)
     {
         m_RoleOrder.push_back(layer.Role);
-        auto btn = std::make_unique<Button>();
+        auto* btn = dynamic_cast<Button*>(Editor::ControlLayoutLoader::Mount(*m_LayersContainer, kRowLayoutAssetPath, {}));
+        if (!btn)
+            continue;
         btn->SetId("terrain-material-drop-role-" + std::to_string(layer.Role));
-        btn->AddClass("secondary");
         btn->SetText(layer.Label);
-        btn->Style()
-            .Set(Style::FlexDir, FlexDirection::Row)
-            .Set(Style::AlignItems, AlignItems::Center)
-            .Set(Style::JustifyContent, JustifyContent::FlexStart)
-            .Set(Style::PaddingLeft, StyleLength::Px(10.0f))
-            .Set(Style::PaddingRight, StyleLength::Px(10.0f))
-            .Set(Style::MarginBottom, StyleLength::Px(4.0f));
-
-        auto swatch = std::make_unique<UIElement>();
-        swatch->Style()
-            .Set(Style::Width, StyleLength::Px(16.0f))
-            .Set(Style::Height, StyleLength::Px(16.0f))
-            .Set(Style::MarginRight, StyleLength::Px(8.0f))
-            .Set(Style::BorderRadius, CornerRadiiTLTRBRBL(3.0f, 3.0f, 3.0f, 3.0f))
-            .Set(Style::BackgroundColor, layer.SwatchArgb);
-        btn->AddChild(std::move(swatch));
+        if (UIElement* swatch = InspectorDrag::FindChildByClass(btn, kSwatchClass))
+            swatch->Style().Set(Style::BackgroundColor, layer.SwatchArgb);
 
         const uint32_t role = layer.Role;
         btn->RegisterEventHandler(kEventButtonClick, [this, role](UIEvent&) { ChooseRole(role); });
-        m_LayersContainer->AddChild(std::move(btn));
     }
 
     m_Visible = true;

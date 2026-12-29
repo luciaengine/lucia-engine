@@ -18,7 +18,7 @@ struct EditorContext;
 /// Floating live 3D particle preview panel for VfxGraphPanel, reusing the
 /// .node-graph-preview chrome, move/collapse/resize gestures, and orbit feel of
 /// MaterialGraphPreviewHost while simulating the authored VFX graph in real time.
-class VfxGraphPreviewHost final : public UIElement
+class VfxGraphPreviewHost final
 {
   public:
     enum class OutputMode : uint8_t
@@ -28,8 +28,8 @@ class VfxGraphPreviewHost final : public UIElement
         Mesh
     };
 
-    VfxGraphPreviewHost();
-    ~VfxGraphPreviewHost() override;
+    explicit VfxGraphPreviewHost(UIElement& parent);
+    ~VfxGraphPreviewHost();
 
     void SetContext(const EditorContext* ctx);
     void SetPreviewVisible(bool visible);
@@ -172,7 +172,8 @@ class VfxGraphPreviewHost final : public UIElement
         float RibbonTailWidth = 0.1f;
     };
 
-    void EnsureUi();
+    void EnsureUi(UIElement& parent);
+    UIElement* Root() const { return m_Root.Get(); }
     bool EnsurePreviewBoundsInitialized();
     void ApplyPreviewBounds(float left, float top, float width, float height);
     void AddMoveHandle(const char* className);
@@ -194,6 +195,7 @@ class VfxGraphPreviewHost final : public UIElement
     void ReleaseTexture();
 
     const EditorContext* m_Context = nullptr;
+    UIElement::WeakRef<UIElement> m_Root;
     UIElement* m_Image = nullptr;
     Label* m_Title = nullptr;
 

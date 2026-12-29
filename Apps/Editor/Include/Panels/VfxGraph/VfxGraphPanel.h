@@ -4,6 +4,7 @@
 #include "Particles/VfxGraph/VfxGraph.h"
 #include "Particles/VfxGraph/VfxGraphCompiler.h"
 
+#include <memory>
 #include <string_view>
 #include <vector>
 
@@ -25,6 +26,7 @@ class VfxGraphPanel final : public GraphPanel
 {
   public:
     VfxGraphPanel();
+    ~VfxGraphPanel() override;
 
     /// Populates a default wired GPU VFX particle graph for new or sample documents.
     static bool BuildSampleGraph(Graph::Model& model);
@@ -73,7 +75,7 @@ class VfxGraphPanel final : public GraphPanel
     Button* m_GlslTabButton = nullptr;
     Button* m_WgslTabButton = nullptr;
     TextArea* m_CodeOutput = nullptr;
-    VfxGraphPreviewHost* m_PreviewHost = nullptr;
+    std::unique_ptr<VfxGraphPreviewHost> m_PreviewHost;
 };
 
 } // namespace GameEngine
