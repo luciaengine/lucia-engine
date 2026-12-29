@@ -14,6 +14,7 @@ class Button;
 class Label;
 class TextArea;
 class UIElement;
+class VfxGraphPreviewHost;
 
 /// Graph kind id registered for GPU VFX particle graphs.
 inline constexpr std::string_view kKindIdVfx = "vfx";
@@ -38,6 +39,7 @@ class VfxGraphPanel final : public GraphPanel
     void ContributeCodeDrawer(UIElement& body);
     void OnModelChanged();
     void Compile();
+    void TogglePreview();
     void ToggleCodeDrawer();
     void SetPreviewTarget(Particles::VfxShaderTarget target);
     void ToggleDiagnosticsExpanded();
@@ -51,6 +53,7 @@ class VfxGraphPanel final : public GraphPanel
 
     Particles::VfxGraphCompileResult m_LastCompile{};
     Particles::VfxShaderTarget m_PreviewTarget = Particles::VfxShaderTarget::GlslCompute;
+    bool m_PreviewOpen = true;
     bool m_CodeDrawerOpen = false;
     bool m_DiagnosticsExpanded = false;
     bool m_DiagnosticsExpandable = false;
@@ -70,6 +73,7 @@ class VfxGraphPanel final : public GraphPanel
     Button* m_GlslTabButton = nullptr;
     Button* m_WgslTabButton = nullptr;
     TextArea* m_CodeOutput = nullptr;
+    VfxGraphPreviewHost* m_PreviewHost = nullptr;
 };
 
 } // namespace GameEngine

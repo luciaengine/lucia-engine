@@ -47,18 +47,35 @@ struct NodeTypeEntry
     bool IsOutput;
 };
 
-constexpr std::array<NodeTypeEntry, 14> kNodeTypes = {{
+constexpr std::array<NodeTypeEntry, 31> kNodeTypes = {{
     {VfxNodeType::SpawnRate, "SpawnRate", "Spawn Rate", "Spawn", false},
     {VfxNodeType::SpawnBurst, "SpawnBurst", "Spawn Burst", "Spawn", false},
+    {VfxNodeType::SpawnPeriodic, "SpawnPeriodic", "Spawn Periodic", "Spawn", false},
+    {VfxNodeType::SpawnOnDistance, "SpawnOnDistance", "Spawn On Distance", "Spawn", false},
     {VfxNodeType::InitPositionSphere, "InitPositionSphere", "Init Position Sphere", "Initialize", false},
     {VfxNodeType::InitPositionBox, "InitPositionBox", "Init Position Box", "Initialize", false},
+    {VfxNodeType::InitPositionCone, "InitPositionCone", "Init Position Cone", "Initialize", false},
+    {VfxNodeType::InitPositionRing, "InitPositionRing", "Init Position Ring", "Initialize", false},
     {VfxNodeType::InitVelocity, "InitVelocity", "Init Velocity", "Initialize", false},
+    {VfxNodeType::InitVelocityCone, "InitVelocityCone", "Init Velocity Cone", "Initialize", false},
     {VfxNodeType::InitLifetime, "InitLifetime", "Init Lifetime", "Initialize", false},
+    {VfxNodeType::InitSize, "InitSize", "Init Size", "Initialize", false},
+    {VfxNodeType::InitColor, "InitColor", "Init Color", "Initialize", false},
+    {VfxNodeType::InitRotation, "InitRotation", "Init Rotation", "Initialize", false},
     {VfxNodeType::ForceGravity, "ForceGravity", "Force Gravity", "Force", false},
     {VfxNodeType::ForceCurlNoise, "ForceCurlNoise", "Force Curl Noise", "Force", false},
     {VfxNodeType::ForceDrag, "ForceDrag", "Force Drag", "Force", false},
+    {VfxNodeType::ForceVortex, "ForceVortex", "Force Vortex", "Force", false},
+    {VfxNodeType::ForcePointAttractor, "ForcePointAttractor", "Force Point Attractor", "Force", false},
+    {VfxNodeType::ForceWind, "ForceWind", "Force Wind", "Force", false},
+    {VfxNodeType::ForceTurbulence, "ForceTurbulence", "Force Turbulence", "Force", false},
     {VfxNodeType::ColorOverLife, "ColorOverLife", "Color Over Life", "Over Life", false},
     {VfxNodeType::SizeOverLife, "SizeOverLife", "Size Over Life", "Over Life", false},
+    {VfxNodeType::AlphaOverLife, "AlphaOverLife", "Alpha Over Life", "Over Life", false},
+    {VfxNodeType::VelocityOverLife, "VelocityOverLife", "Velocity Over Life", "Over Life", false},
+    {VfxNodeType::RotationOverLife, "RotationOverLife", "Rotation Over Life", "Over Life", false},
+    {VfxNodeType::SubUvAnimation, "SubUvAnimation", "Sub-UV Animation", "Over Life", false},
+    {VfxNodeType::CollisionPlane, "CollisionPlane", "Collision Plane", "Collision", false},
     {VfxNodeType::BillboardOutput, "BillboardOutput", "Billboard Output", "Output", true},
     {VfxNodeType::RibbonOutput, "RibbonOutput", "Ribbon Output", "Output", true},
     {VfxNodeType::MeshOutput, "MeshOutput", "Mesh Output", "Output", true},
@@ -531,6 +548,187 @@ VfxNode MakeVfxNodeTemplate(VfxNodeType type)
         AddInput(node, "color", VfxSocketType::Color, ColorLinear(1.0f, 1.0f, 1.0f, 1.0f));
         AddInput(node, "scale", VfxSocketType::Float, 1.0f);
         AddParam(node, "meshSlot", 0.0f);
+        break;
+
+    case VfxNodeType::SpawnPeriodic:
+        AddInput(node, "count", VfxSocketType::Float, 16.0f);
+        AddInput(node, "period", VfxSocketType::Float, 0.5f);
+        AddOutput(node, "spawn", VfxSocketType::Flow);
+        AddParam(node, "count", 16.0f);
+        AddParam(node, "period", 0.5f);
+        break;
+
+    case VfxNodeType::SpawnOnDistance:
+        AddInput(node, "distance", VfxSocketType::Float, 0.25f);
+        AddInput(node, "minSpeed", VfxSocketType::Float, 0.1f);
+        AddOutput(node, "spawn", VfxSocketType::Flow);
+        AddParam(node, "distance", 0.25f);
+        AddParam(node, "minSpeed", 0.1f);
+        break;
+
+    case VfxNodeType::InitPositionCone:
+        AddInput(node, "in", VfxSocketType::Flow);
+        AddInput(node, "origin", VfxSocketType::Vec3, Mathematics::Vector3(0.0f, 0.0f, 0.0f));
+        AddInput(node, "radius", VfxSocketType::Float, 0.5f);
+        AddInput(node, "height", VfxSocketType::Float, 1.0f);
+        AddOutput(node, "out", VfxSocketType::Flow);
+        AddOutput(node, "position", VfxSocketType::Vec3);
+        AddParam(node, "origin", Mathematics::Vector3(0.0f, 0.0f, 0.0f));
+        AddParam(node, "radius", 0.5f);
+        AddParam(node, "height", 1.0f);
+        break;
+
+    case VfxNodeType::InitPositionRing:
+        AddInput(node, "in", VfxSocketType::Flow);
+        AddInput(node, "center", VfxSocketType::Vec3, Mathematics::Vector3(0.0f, 0.0f, 0.0f));
+        AddInput(node, "radius", VfxSocketType::Float, 1.0f);
+        AddInput(node, "thickness", VfxSocketType::Float, 0.1f);
+        AddOutput(node, "out", VfxSocketType::Flow);
+        AddOutput(node, "position", VfxSocketType::Vec3);
+        AddParam(node, "center", Mathematics::Vector3(0.0f, 0.0f, 0.0f));
+        AddParam(node, "radius", 1.0f);
+        AddParam(node, "thickness", 0.1f);
+        break;
+
+    case VfxNodeType::InitVelocityCone:
+        AddInput(node, "in", VfxSocketType::Flow);
+        AddInput(node, "axis", VfxSocketType::Vec3, Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        AddInput(node, "angle", VfxSocketType::Float, 0.45f);
+        AddInput(node, "speed", VfxSocketType::Float, 4.0f);
+        AddOutput(node, "out", VfxSocketType::Flow);
+        AddOutput(node, "velocity", VfxSocketType::Vec3);
+        AddParam(node, "axis", Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        AddParam(node, "angle", 0.45f);
+        AddParam(node, "speed", 4.0f);
+        break;
+
+    case VfxNodeType::InitSize:
+        AddInput(node, "in", VfxSocketType::Flow);
+        AddInput(node, "minSize", VfxSocketType::Float, 0.15f);
+        AddInput(node, "maxSize", VfxSocketType::Float, 0.35f);
+        AddOutput(node, "out", VfxSocketType::Flow);
+        AddOutput(node, "size", VfxSocketType::Float);
+        AddParam(node, "minSize", 0.15f);
+        AddParam(node, "maxSize", 0.35f);
+        break;
+
+    case VfxNodeType::InitColor:
+        AddInput(node, "in", VfxSocketType::Flow);
+        AddInput(node, "color", VfxSocketType::Color, ColorLinear(1.0f, 0.85f, 0.4f, 1.0f));
+        AddOutput(node, "out", VfxSocketType::Flow);
+        AddOutput(node, "color", VfxSocketType::Color);
+        AddParam(node, "color", ColorLinear(1.0f, 0.85f, 0.4f, 1.0f));
+        break;
+
+    case VfxNodeType::InitRotation:
+        AddInput(node, "in", VfxSocketType::Flow);
+        AddInput(node, "minAngle", VfxSocketType::Float, 0.0f);
+        AddInput(node, "maxAngle", VfxSocketType::Float, 6.2831853f);
+        AddOutput(node, "out", VfxSocketType::Flow);
+        AddOutput(node, "rotation", VfxSocketType::Float);
+        AddParam(node, "minAngle", 0.0f);
+        AddParam(node, "maxAngle", 6.2831853f);
+        break;
+
+    case VfxNodeType::ForceVortex:
+        AddInput(node, "in", VfxSocketType::Flow);
+        AddInput(node, "axis", VfxSocketType::Vec3, Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        AddInput(node, "center", VfxSocketType::Vec3, Mathematics::Vector3(0.0f, 0.0f, 0.0f));
+        AddInput(node, "strength", VfxSocketType::Float, 3.0f);
+        AddOutput(node, "out", VfxSocketType::Flow);
+        AddOutput(node, "force", VfxSocketType::Vec3);
+        AddParam(node, "axis", Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        AddParam(node, "center", Mathematics::Vector3(0.0f, 0.0f, 0.0f));
+        AddParam(node, "strength", 3.0f);
+        break;
+
+    case VfxNodeType::ForcePointAttractor:
+        AddInput(node, "in", VfxSocketType::Flow);
+        AddInput(node, "target", VfxSocketType::Vec3, Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        AddInput(node, "strength", VfxSocketType::Float, 6.0f);
+        AddInput(node, "radius", VfxSocketType::Float, 4.0f);
+        AddOutput(node, "out", VfxSocketType::Flow);
+        AddOutput(node, "force", VfxSocketType::Vec3);
+        AddParam(node, "target", Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        AddParam(node, "strength", 6.0f);
+        AddParam(node, "radius", 4.0f);
+        break;
+
+    case VfxNodeType::ForceWind:
+        AddInput(node, "in", VfxSocketType::Flow);
+        AddInput(node, "direction", VfxSocketType::Vec3, Mathematics::Vector3(1.0f, 0.0f, 0.0f));
+        AddInput(node, "strength", VfxSocketType::Float, 2.0f);
+        AddInput(node, "gustFrequency", VfxSocketType::Float, 1.0f);
+        AddOutput(node, "out", VfxSocketType::Flow);
+        AddOutput(node, "force", VfxSocketType::Vec3);
+        AddParam(node, "direction", Mathematics::Vector3(1.0f, 0.0f, 0.0f));
+        AddParam(node, "strength", 2.0f);
+        AddParam(node, "gustFrequency", 1.0f);
+        break;
+
+    case VfxNodeType::ForceTurbulence:
+        AddInput(node, "in", VfxSocketType::Flow);
+        AddInput(node, "strength", VfxSocketType::Float, 1.5f);
+        AddInput(node, "frequency", VfxSocketType::Float, 1.25f);
+        AddInput(node, "octaves", VfxSocketType::Float, 2.0f);
+        AddOutput(node, "out", VfxSocketType::Flow);
+        AddOutput(node, "force", VfxSocketType::Vec3);
+        AddParam(node, "strength", 1.5f);
+        AddParam(node, "frequency", 1.25f);
+        AddParam(node, "octaves", 2.0f);
+        break;
+
+    case VfxNodeType::AlphaOverLife:
+        AddInput(node, "in", VfxSocketType::Flow);
+        AddInput(node, "startAlpha", VfxSocketType::Float, 1.0f);
+        AddInput(node, "endAlpha", VfxSocketType::Float, 0.0f);
+        AddOutput(node, "out", VfxSocketType::Flow);
+        AddOutput(node, "alpha", VfxSocketType::Float);
+        AddParam(node, "startAlpha", 1.0f);
+        AddParam(node, "endAlpha", 0.0f);
+        break;
+
+    case VfxNodeType::VelocityOverLife:
+        AddInput(node, "in", VfxSocketType::Flow);
+        AddInput(node, "startScale", VfxSocketType::Float, 1.0f);
+        AddInput(node, "endScale", VfxSocketType::Float, 0.25f);
+        AddOutput(node, "out", VfxSocketType::Flow);
+        AddOutput(node, "scale", VfxSocketType::Float);
+        AddParam(node, "startScale", 1.0f);
+        AddParam(node, "endScale", 0.25f);
+        break;
+
+    case VfxNodeType::RotationOverLife:
+        AddInput(node, "in", VfxSocketType::Flow);
+        AddInput(node, "angularSpeed", VfxSocketType::Float, 1.5f);
+        AddOutput(node, "out", VfxSocketType::Flow);
+        AddOutput(node, "rotation", VfxSocketType::Float);
+        AddParam(node, "angularSpeed", 1.5f);
+        break;
+
+    case VfxNodeType::SubUvAnimation:
+        AddInput(node, "in", VfxSocketType::Flow);
+        AddInput(node, "columns", VfxSocketType::Float, 4.0f);
+        AddInput(node, "rows", VfxSocketType::Float, 4.0f);
+        AddInput(node, "speed", VfxSocketType::Float, 1.0f);
+        AddOutput(node, "out", VfxSocketType::Flow);
+        AddOutput(node, "frame", VfxSocketType::Float);
+        AddParam(node, "columns", 4.0f);
+        AddParam(node, "rows", 4.0f);
+        AddParam(node, "speed", 1.0f);
+        break;
+
+    case VfxNodeType::CollisionPlane:
+        AddInput(node, "in", VfxSocketType::Flow);
+        AddInput(node, "point", VfxSocketType::Vec3, Mathematics::Vector3(0.0f, 0.0f, 0.0f));
+        AddInput(node, "normal", VfxSocketType::Vec3, Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        AddInput(node, "bounce", VfxSocketType::Float, 0.4f);
+        AddInput(node, "friction", VfxSocketType::Float, 0.2f);
+        AddOutput(node, "out", VfxSocketType::Flow);
+        AddParam(node, "point", Mathematics::Vector3(0.0f, 0.0f, 0.0f));
+        AddParam(node, "normal", Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+        AddParam(node, "bounce", 0.4f);
+        AddParam(node, "friction", 0.2f);
         break;
     }
 

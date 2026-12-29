@@ -1,4 +1,5 @@
 #include "Panels/VfxGraph/VfxGraphPanel.h"
+#include "Panels/VfxGraph/VfxGraphPreviewHost.h"
 
 #include "Graph/GraphModel.h"
 #include "Graph/GraphNode/GraphAutoLayout.h"
@@ -66,18 +67,35 @@ constexpr std::string_view kCodeDrawerRequiredIds[] = {
     "VfxGraphCodeOutput",
 };
 
-constexpr std::array<Particles::VfxNodeType, 14> kAllVfxNodeTypes = {
+constexpr std::array<Particles::VfxNodeType, 31> kAllVfxNodeTypes = {
     Particles::VfxNodeType::SpawnRate,
     Particles::VfxNodeType::SpawnBurst,
+    Particles::VfxNodeType::SpawnPeriodic,
+    Particles::VfxNodeType::SpawnOnDistance,
     Particles::VfxNodeType::InitPositionSphere,
     Particles::VfxNodeType::InitPositionBox,
+    Particles::VfxNodeType::InitPositionCone,
+    Particles::VfxNodeType::InitPositionRing,
     Particles::VfxNodeType::InitVelocity,
+    Particles::VfxNodeType::InitVelocityCone,
     Particles::VfxNodeType::InitLifetime,
+    Particles::VfxNodeType::InitSize,
+    Particles::VfxNodeType::InitColor,
+    Particles::VfxNodeType::InitRotation,
     Particles::VfxNodeType::ForceGravity,
     Particles::VfxNodeType::ForceCurlNoise,
     Particles::VfxNodeType::ForceDrag,
+    Particles::VfxNodeType::ForceVortex,
+    Particles::VfxNodeType::ForcePointAttractor,
+    Particles::VfxNodeType::ForceWind,
+    Particles::VfxNodeType::ForceTurbulence,
     Particles::VfxNodeType::ColorOverLife,
     Particles::VfxNodeType::SizeOverLife,
+    Particles::VfxNodeType::AlphaOverLife,
+    Particles::VfxNodeType::VelocityOverLife,
+    Particles::VfxNodeType::RotationOverLife,
+    Particles::VfxNodeType::SubUvAnimation,
+    Particles::VfxNodeType::CollisionPlane,
     Particles::VfxNodeType::BillboardOutput,
     Particles::VfxNodeType::RibbonOutput,
     Particles::VfxNodeType::MeshOutput,
@@ -88,34 +106,69 @@ const char* IconStemForNodeType(Particles::VfxNodeType nodeType) noexcept
     switch (nodeType)
     {
     case Particles::VfxNodeType::SpawnRate:
-        return "time";
+        return "vfx-spawn-rate";
     case Particles::VfxNodeType::SpawnBurst:
-        return "random";
+        return "vfx-spawn-burst";
+    case Particles::VfxNodeType::SpawnPeriodic:
+        return "vfx-spawn-periodic";
+    case Particles::VfxNodeType::SpawnOnDistance:
+        return "vfx-spawn-distance";
     case Particles::VfxNodeType::InitPositionSphere:
+        return "vfx-init-sphere";
     case Particles::VfxNodeType::InitPositionBox:
-        return "position";
+        return "vfx-init-box";
+    case Particles::VfxNodeType::InitPositionCone:
+        return "vfx-init-cone";
+    case Particles::VfxNodeType::InitPositionRing:
+        return "vfx-init-ring";
     case Particles::VfxNodeType::InitVelocity:
-        return "setvelocity";
+        return "vfx-init-velocity";
+    case Particles::VfxNodeType::InitVelocityCone:
+        return "vfx-init-velocity-cone";
     case Particles::VfxNodeType::InitLifetime:
-        return "time";
+        return "vfx-init-lifetime";
+    case Particles::VfxNodeType::InitSize:
+        return "vfx-init-size";
+    case Particles::VfxNodeType::InitColor:
+        return "vfx-init-color";
+    case Particles::VfxNodeType::InitRotation:
+        return "vfx-init-rotation";
     case Particles::VfxNodeType::ForceGravity:
-        return "addforce";
+        return "vfx-force-gravity";
     case Particles::VfxNodeType::ForceCurlNoise:
-        return "wind";
+        return "vfx-force-curl";
     case Particles::VfxNodeType::ForceDrag:
-        return "fade";
+        return "vfx-force-drag";
+    case Particles::VfxNodeType::ForceVortex:
+        return "vfx-force-vortex";
+    case Particles::VfxNodeType::ForcePointAttractor:
+        return "vfx-force-attractor";
+    case Particles::VfxNodeType::ForceWind:
+        return "vfx-force-wind";
+    case Particles::VfxNodeType::ForceTurbulence:
+        return "vfx-force-turbulence";
     case Particles::VfxNodeType::ColorOverLife:
-        return "color";
+        return "vfx-color-over-life";
     case Particles::VfxNodeType::SizeOverLife:
-        return "curve";
+        return "vfx-size-over-life";
+    case Particles::VfxNodeType::AlphaOverLife:
+        return "vfx-alpha-over-life";
+    case Particles::VfxNodeType::VelocityOverLife:
+        return "vfx-velocity-over-life";
+    case Particles::VfxNodeType::RotationOverLife:
+        return "vfx-rotation-over-life";
+    case Particles::VfxNodeType::SubUvAnimation:
+        return "vfx-subuv-animation";
+    case Particles::VfxNodeType::CollisionPlane:
+        return "vfx-collision-plane";
     case Particles::VfxNodeType::BillboardOutput:
-        return "billboard";
+        return "vfx-billboard-output";
     case Particles::VfxNodeType::RibbonOutput:
-        return "curve";
+        return "vfx-ribbon-output";
     case Particles::VfxNodeType::MeshOutput:
-        return "output";
+        return "vfx-mesh-output";
     }
-    return "output";
+    return "vfx-billboard-output";
 }
 
 Graph::GraphValue ToGraphValue(const Particles::VfxValue& value)
@@ -258,11 +311,12 @@ void RegisterVfxGraphKind()
         nodeRegistry.Register(kKindIdVfx, std::move(meta));
     }
 
-    nodeRegistry.RegisterCategoryIcon(kKindIdVfx, "Spawn", "category-flow");
-    nodeRegistry.RegisterCategoryIcon(kKindIdVfx, "Initialize", "category-motion");
-    nodeRegistry.RegisterCategoryIcon(kKindIdVfx, "Force", "category-physics");
-    nodeRegistry.RegisterCategoryIcon(kKindIdVfx, "Over Life", "category-color");
-    nodeRegistry.RegisterCategoryIcon(kKindIdVfx, "Output", "category-output");
+    nodeRegistry.RegisterCategoryIcon(kKindIdVfx, "Spawn", "category-vfx-spawn");
+    nodeRegistry.RegisterCategoryIcon(kKindIdVfx, "Initialize", "category-vfx-init");
+    nodeRegistry.RegisterCategoryIcon(kKindIdVfx, "Force", "category-vfx-force");
+    nodeRegistry.RegisterCategoryIcon(kKindIdVfx, "Over Life", "category-vfx-overlife");
+    nodeRegistry.RegisterCategoryIcon(kKindIdVfx, "Collision", "category-vfx-collision");
+    nodeRegistry.RegisterCategoryIcon(kKindIdVfx, "Output", "category-vfx-output");
 }
 
 Particles::VfxGraph BuildVfxGraphFromModel(const Graph::Model& model,
@@ -371,6 +425,11 @@ VfxGraphPanel::VfxGraphPanel()
     Init();
     SetupUI();
     SetTitle("VFX Graph");
+    if (RootModel().Nodes.empty() && GetCurrentGraphPath().empty())
+    {
+        BuildSampleGraph(RootModel());
+        RefreshGraphViewAfterModelChange();
+    }
     Compile();
 }
 
@@ -401,11 +460,26 @@ void VfxGraphPanel::Init()
     {
         return assetsRoot / "Graphs";
     };
+    hooks.OnUpdate = [this](float dt)
+    {
+        if (m_PreviewHost != nullptr)
+            m_PreviewHost->Update(dt);
+    };
     hooks.ShowsGlobalVariableToggle = false;
 
     SetKindHooks(std::move(hooks));
     Listen(GraphPanelEvent::ModelChanged, [this]() { OnModelChanged(); });
     Listen(GraphPanelEvent::Opened, [this]() { Compile(); });
+    Listen(GraphPanelEvent::ContextChanged, [this]()
+    {
+        if (m_PreviewHost != nullptr)
+            m_PreviewHost->SetContext(Context());
+    });
+    Listen(GraphPanelEvent::PostLayout, [this]()
+    {
+        if (m_PreviewHost != nullptr)
+            m_PreviewHost->OnParentLayoutReady();
+    });
 }
 
 void VfxGraphPanel::ContributeChrome(GraphPanelRegion region, UIElement& host)
@@ -435,6 +509,16 @@ GraphCanvas::NodeFactoryFn VfxGraphPanel::NodeCatalog()
 std::vector<GraphToolbarEntry> VfxGraphPanel::ToolbarEntries()
 {
     std::vector<GraphToolbarEntry> entries;
+
+    entries.push_back({
+        GraphToolbarEntry::Place::Icon,
+        "VfxGraphPreviewToggle",
+        {"eye-icon", "node-graph-toolbar-preview-button", "node-graph-toolbar-preview-toggle"},
+        "",
+        "Toggle live particle preview",
+        [this]() { TogglePreview(); },
+        {},
+    });
 
     entries.push_back({
         GraphToolbarEntry::Place::Action,
@@ -504,6 +588,13 @@ void VfxGraphPanel::ContributeDiagnosticsStrip(UIElement& container)
 
 void VfxGraphPanel::ContributeCodeDrawer(UIElement& body)
 {
+    auto preview = std::make_unique<VfxGraphPreviewHost>();
+    preview->SetId("VfxGraphPreview");
+    m_PreviewHost = preview.get();
+    m_PreviewHost->SetContext(Context());
+    m_PreviewHost->SetPreviewVisible(m_PreviewOpen);
+    body.AddChild(std::move(preview));
+
     UIElement* drawer =
         Editor::ControlLayoutLoader::Mount(body, kVfxGraphCodeDrawerLayoutPath, kCodeDrawerRequiredIds);
     if (!drawer)
@@ -515,6 +606,11 @@ void VfxGraphPanel::ContributeCodeDrawer(UIElement& body)
     m_CodeMetaLabel = dynamic_cast<Label*>(drawer->FindById("VfxGraphCodeMeta"_sid));
     m_CodeOutput = dynamic_cast<TextArea*>(drawer->FindById("VfxGraphCodeOutput"_sid));
 
+    if (auto* codeScroll = dynamic_cast<ScrollView*>(drawer->FindById("VfxGraphCodeScroll"_sid));
+        codeScroll != nullptr && m_CodeOutput != nullptr && m_CodeOutput->GetParent() == codeScroll)
+    {
+        codeScroll->AddContent(codeScroll->TakeChild(m_CodeOutput));
+    }
     if (m_GlslTabButton != nullptr)
     {
         m_GlslTabButton->RegisterEventHandler(
@@ -528,6 +624,7 @@ void VfxGraphPanel::ContributeCodeDrawer(UIElement& body)
     if (m_CodeOutput != nullptr)
     {
         m_CodeOutput->SetReadOnly(true);
+        m_CodeOutput->EnableClipboardContextMenu();
         m_CodeOutput->SetValueWithoutNotify("");
     }
 }
@@ -578,6 +675,8 @@ void VfxGraphPanel::Compile()
     collectErrorNodes(m_LastCompile.Diagnostics);
 
     ShowCompileResult(m_LastCompile, conversionDiagnostics, graphNodeIds, errorNodeIds);
+    if (m_PreviewHost != nullptr)
+        m_PreviewHost->SetGraph(vfxGraph, m_LastCompile.Success && errorNodeIds.empty());
     RefreshCodeDrawer();
     SyncCompileStatusDot(m_LastCompile.Success && errorNodeIds.empty());
 }
@@ -706,6 +805,13 @@ void VfxGraphPanel::ApplyDiagnosticsExpandedState()
     SetElementClass(m_DiagnosticsSummary, "no-toggle", !m_DiagnosticsExpandable);
     SetElementClass(m_DiagnosticsSummaryText, "no-toggle", !m_DiagnosticsExpandable);
     m_DiagnosticsStrip->MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
+}
+
+void VfxGraphPanel::TogglePreview()
+{
+    m_PreviewOpen = !m_PreviewOpen;
+    if (m_PreviewHost != nullptr)
+        m_PreviewHost->SetPreviewVisible(m_PreviewOpen);
 }
 
 void VfxGraphPanel::ToggleCodeDrawer()

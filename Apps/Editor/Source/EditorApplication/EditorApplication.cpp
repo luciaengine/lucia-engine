@@ -219,6 +219,7 @@
 #include "ColorPicker/ColorPickerEditorIntegration.h"
 #include "ColorPicker/ColorPickerPresenter.h"
 #include "UI/EditorIcons.h"
+#include "UI/Controls/TextArea.h"
 #include "UI/Controls/TextField.h"
 #include "UI/UIAccentStyleHelper.h"
 #include "UI/EditorUIFontSettings.h"
@@ -3913,6 +3914,7 @@ bool EditorApplication::Initialize()
         // which would drop both.
         ContextMenuManipulator::SetMenuFactory([] { return CreateContextMenu(); });
         TextField::SetClipboardContextMenuIcons(EditorIcons::kCopy, EditorIcons::kPaste);
+        TextArea::SetClipboardContextMenuIcons(EditorIcons::kCopy, EditorIcons::kPaste);
         m_HdrOutput->ConfigureWindowUi(*main, main->window ? main->window->GetActiveMonitorIndex() : -1);
         // An explicitly opened project skips the folder-change refresh. Apply its display limit too.
         if (!GetConfig().WorkspaceDirectory.empty() && !GetConfig().WorkspaceDirectoryIsFallback)

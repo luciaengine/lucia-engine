@@ -1108,6 +1108,31 @@ SettingsCategoryDescriptor MakePlatformCategory(const BuildPlatformInfo& info,
             "Simulate on multiplayer server", BuildPlatformPrefKey(platformName, "serverSimulation"), false,
             "Export scene visuals for clients that receive physics and navigation from a Lucia server.",
             "multiplayer server physics navigation standalone three js"));
+        platform.Fields.push_back(MakeStoreToggleField(
+            "Package native desktop host", BuildPlatformPrefKey(platformName, "nativeHost"), false,
+            "Bundle the native ThreeJsStandaloneHost executable alongside the browser export for hardware ray tracing and WebGPU.",
+            "native host desktop ray tracing path trace webgpu standalone three js"));
+        {
+            const std::string rendererKey = BuildPlatformPrefKey(platformName, "nativeRenderer");
+            SettingsFieldDescriptor nativeRenderer;
+            nativeRenderer.Label = "Native host renderer";
+            nativeRenderer.Tooltip = "Renderer mode written to the native host manifest (Auto enables Path Trace when the scene uses PathTracingEffect).";
+            nativeRenderer.SearchKeywords = "native renderer auto webgpu path trace ray tracing standalone three js";
+            SettingsFieldDescriptor::DropdownField control;
+            control.OptionsProvider = []()
+            {
+                return std::vector<SettingsFieldDescriptor::DropdownField::Option>{
+                    {"auto", "Auto (from scene)"},
+                    {"webgpu", "WebGPU"},
+                    {"pathtrace", "Path Trace (RT)"},
+                };
+            };
+            control.DefaultValue = "auto";
+            control.Get = [rendererKey]() { return LoadBuildStringSetting(rendererKey, "auto"); };
+            control.Set = [rendererKey](const std::string& value) { SaveBuildStringSetting(rendererKey, value); };
+            nativeRenderer.Control = std::move(control);
+            platform.Fields.push_back(std::move(nativeRenderer));
+        }
         SettingsFieldDescriptor scenes = MakeCustomField(
             "Scene to build", "build scene standalone three js",
             [platformName]() { return CreatePlatformSceneListBlock(platformName); });

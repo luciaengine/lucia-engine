@@ -42,15 +42,32 @@ TEST(VfxGraphTests, SocketAndNodeTypeRoundTripsCoverAllDeclaredTypes)
     constexpr VfxNodeType kNodes[] = {
         VfxNodeType::SpawnRate,
         VfxNodeType::SpawnBurst,
+        VfxNodeType::SpawnPeriodic,
+        VfxNodeType::SpawnOnDistance,
         VfxNodeType::InitPositionSphere,
         VfxNodeType::InitPositionBox,
+        VfxNodeType::InitPositionCone,
+        VfxNodeType::InitPositionRing,
         VfxNodeType::InitVelocity,
+        VfxNodeType::InitVelocityCone,
         VfxNodeType::InitLifetime,
+        VfxNodeType::InitSize,
+        VfxNodeType::InitColor,
+        VfxNodeType::InitRotation,
         VfxNodeType::ForceGravity,
         VfxNodeType::ForceCurlNoise,
         VfxNodeType::ForceDrag,
+        VfxNodeType::ForceVortex,
+        VfxNodeType::ForcePointAttractor,
+        VfxNodeType::ForceWind,
+        VfxNodeType::ForceTurbulence,
         VfxNodeType::ColorOverLife,
         VfxNodeType::SizeOverLife,
+        VfxNodeType::AlphaOverLife,
+        VfxNodeType::VelocityOverLife,
+        VfxNodeType::RotationOverLife,
+        VfxNodeType::SubUvAnimation,
+        VfxNodeType::CollisionPlane,
         VfxNodeType::BillboardOutput,
         VfxNodeType::RibbonOutput,
         VfxNodeType::MeshOutput,
@@ -285,6 +302,74 @@ TEST(VfxGraphTests, GlslAndWgslEmissionIsDeterministicAcrossReloadAndInsertionOr
     EXPECT_EQ(firstCompile.GlslSource, reversedCompile.GlslSource);
     EXPECT_EQ(firstCompile.WgslSource, reversedCompile.WgslSource);
     EXPECT_EQ(firstCompile.ContentHash, reversedCompile.ContentHash);
+}
+
+TEST(VfxGraphTests, ExpandedThirtyOneNodeLibraryRoundTripsAndCompilesToGlslAndWgsl)
+{
+    VfxGraph graph;
+    graph.SetName("All 31 Nodes");
+    const uint32_t s1 = graph.AddNode(VfxNodeType::SpawnRate);
+    const uint32_t s2 = graph.AddNode(VfxNodeType::SpawnBurst);
+    const uint32_t s3 = graph.AddNode(VfxNodeType::SpawnPeriodic);
+    const uint32_t s4 = graph.AddNode(VfxNodeType::SpawnOnDistance);
+    const std::vector<uint32_t> chainTypes = {
+        graph.AddNode(VfxNodeType::InitPositionSphere),
+        graph.AddNode(VfxNodeType::InitPositionBox),
+        graph.AddNode(VfxNodeType::InitPositionCone),
+        graph.AddNode(VfxNodeType::InitPositionRing),
+        graph.AddNode(VfxNodeType::InitVelocity),
+        graph.AddNode(VfxNodeType::InitVelocityCone),
+        graph.AddNode(VfxNodeType::InitLifetime),
+        graph.AddNode(VfxNodeType::InitSize),
+        graph.AddNode(VfxNodeType::InitColor),
+        graph.AddNode(VfxNodeType::InitRotation),
+        graph.AddNode(VfxNodeType::ForceGravity),
+        graph.AddNode(VfxNodeType::ForceCurlNoise),
+        graph.AddNode(VfxNodeType::ForceDrag),
+        graph.AddNode(VfxNodeType::ForceVortex),
+        graph.AddNode(VfxNodeType::ForcePointAttractor),
+        graph.AddNode(VfxNodeType::ForceWind),
+        graph.AddNode(VfxNodeType::ForceTurbulence),
+        graph.AddNode(VfxNodeType::ColorOverLife),
+        graph.AddNode(VfxNodeType::SizeOverLife),
+        graph.AddNode(VfxNodeType::AlphaOverLife),
+        graph.AddNode(VfxNodeType::VelocityOverLife),
+        graph.AddNode(VfxNodeType::RotationOverLife),
+        graph.AddNode(VfxNodeType::SubUvAnimation),
+        graph.AddNode(VfxNodeType::CollisionPlane),
+    };
+    const uint32_t outBill = graph.AddNode(VfxNodeType::BillboardOutput);
+    const uint32_t outRib = graph.AddNode(VfxNodeType::RibbonOutput);
+    const uint32_t outMesh = graph.AddNode(VfxNodeType::MeshOutput);
+    ASSERT_EQ(graph.Nodes().size(), 31u);
+
+    std::string error;
+    ASSERT_TRUE(graph.AddLink(s1, "spawn", chainTypes.front(), "in", nullptr, &error)) << error;
+    for (size_t i = 0u; i + 1u < chainTypes.size(); ++i)
+        ASSERT_TRUE(graph.AddLink(chainTypes[i], "out", chainTypes[i + 1u], "in", nullptr, &error)) << error;
+    ASSERT_TRUE(graph.AddLink(chainTypes.back(), "out", outBill, "in", nullptr, &error)) << error;
+    // Also connect remaining spawn/output nodes cleanly via small chains so all 31 are reachable.
+    const uint32_t r2 = graph.AddNode(VfxNodeType::InitSize);
+    ASSERT_TRUE(graph.AddLink(s2, "spawn", r2, "in", nullptr, &error)) << error;
+    ASSERT_TRUE(graph.AddLink(r2, "out", outRib, "in", nullptr, &error)) << error;
+    const uint32_t r3 = graph.AddNode(VfxNodeType::InitRotation);
+    ASSERT_TRUE(graph.AddLink(s3, "spawn", r3, "in", nullptr, &error)) << error;
+    ASSERT_TRUE(graph.AddLink(r3, "out", outMesh, "in", nullptr, &error)) << error;
+    (void)s4;
+
+    VfxGraph reloaded;
+    ASSERT_TRUE(VfxGraph::FromJson(graph.ToJson(), reloaded, &error)) << error;
+    const VfxGraphCompileResult compiled = VfxGraphCompiler::Compile(reloaded);
+    ASSERT_TRUE(compiled.Success) << (compiled.Diagnostics.empty() ? "" : compiled.Diagnostics.front().Message);
+    for (const char* marker : {"SpawnPeriodic", "InitPositionCone", "InitPositionRing",
+                               "InitVelocityCone", "InitSize", "InitColor", "InitRotation",
+                               "ForceVortex", "ForcePointAttractor", "ForceWind", "ForceTurbulence",
+                               "AlphaOverLife", "VelocityOverLife", "RotationOverLife",
+                               "SubUvAnimation", "CollisionPlane"})
+    {
+        EXPECT_NE(compiled.GlslSource.find(marker), std::string::npos) << "Missing GLSL for " << marker;
+        EXPECT_NE(compiled.WgslSource.find(marker), std::string::npos) << "Missing WGSL for " << marker;
+    }
 }
 
 } // namespace

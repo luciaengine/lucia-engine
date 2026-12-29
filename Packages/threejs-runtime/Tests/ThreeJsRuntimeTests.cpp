@@ -2,6 +2,7 @@
 #include "Core/GlslTranspiler.h"
 #include "Core/NativeAbiBridge.h"
 #include "Core/NativeGlLoader.h"
+#include "Core/NativePathTracer.h"
 #include "Core/NativeWebGpuBridge.h"
 #include "Core/QuickJsRuntime.h"
 #include "Core/ThreeJsInputForwarder.h"
@@ -9220,6 +9221,166 @@ TEST(ThreeJsRuntimeTests, JscCompatTypedArrayOffsetsAndDetachArrayBuffer)
     const std::string backing = "globalThis.__sliceOk = 123; @@@INVALID@@@";
     const std::string_view slice(backing.data(), 28u);
     ASSERT_TRUE(runtime.EvaluateScript(slice, "<slice-test>", error)) << error;
+}
+
+TEST(ThreeJsRuntimeTests, ThreeRtVirtualModulesExposePathAndHybridApisAndNativePathTracerAcceptsParityFeatures)
+{
+    QuickJsRuntime runtime;
+    std::string error;
+    ModuleLoaderConfig loaderConfig;
+    const std::filesystem::path threeRoot =
+        std::filesystem::path(GE_THREEJS_SOURCE_ROOT) / "Apps" / "WebLibrary" / "ts" / "node_modules" / "three";
+    if (std::filesystem::exists(threeRoot / "build" / "three.webgpu.js"))
+        loaderConfig.ThreeRoot = threeRoot;
+    ASSERT_TRUE(runtime.Initialize(loaderConfig, error)) << error;
+
+    const std::filesystem::path moduleDir =
+        std::filesystem::temp_directory_path() / "lucia_threert_exports_test";
+    std::error_code dirEc;
+    std::filesystem::remove_all(moduleDir, dirEc);
+    std::filesystem::create_directories(moduleDir, dirEc);
+    const std::filesystem::path entryMjs = moduleDir / "check.mjs";
+    {
+        std::ofstream mf(entryMjs, std::ios::binary | std::ios::trunc);
+        mf << R"JS(
+import * as RT from '@threert/three';
+import * as RTPath from '@threert/three/path';
+import * as RTHybrid from '@threert/three/hybrid';
+globalThis.__rtOk =
+    typeof RT.PathTracedRenderer === 'function' &&
+    typeof RT.PathTracingRenderer === 'function' &&
+    typeof RT.ThreeRTSkyAtmosphere === 'function' &&
+    typeof RT.ThreeRTVolume === 'function' &&
+    typeof RT.PMREMGenerator === 'function' &&
+    typeof RT.attachMaterialFunction === 'function' &&
+    typeof RTPath.PathTracedRenderer === 'function' &&
+    typeof RTHybrid.enableHybridRayTracing === 'function' &&
+    typeof RTHybrid.isRayTracingView === 'function' &&
+    typeof RTHybrid.rayTracingOptions === 'function' &&
+    typeof RTHybrid.renderScales === 'object' &&
+    typeof RTHybrid.HybridViews === 'function';
+)JS";
+    }
+    const bool evalOk = runtime.EvaluateModuleFile(entryMjs, error);
+    std::filesystem::remove_all(moduleDir, dirEc);
+    ASSERT_TRUE(evalOk) << error;
+    JSContext* ctx = runtime.Context();
+    JSValue g = JS_GetGlobalObject(ctx);
+    JSValue okVal = JS_GetPropertyStr(ctx, g, "__rtOk");
+    EXPECT_TRUE(JS_ToBool(ctx, okVal) > 0);
+    JS_FreeValue(ctx, okVal);
+    JS_FreeValue(ctx, g);
+
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Headless GPU device unavailable";
+
+    const std::filesystem::path cacheRoot =
+        std::filesystem::temp_directory_path() / "lucia_threert_pt_v3_test";
+    std::error_code ec;
+    std::filesystem::create_directories(cacheRoot, ec);
+
+    NativePathTracer tracer;
+    if (!tracer.Initialize(device, cacheRoot) || !tracer.IsSupported())
+        GTEST_SKIP() << "Hardware ray query unavailable on this headless device";
+
+    // Upload a 2x2 RGBA8 albedo texture, quad with UVs, dielectric glass sphere, SpotLight, and RectAreaLight.
+    const uint8_t texPixels[16] = {
+        255u, 64u, 64u, 255u,  64u, 255u, 64u, 255u,
+        64u, 64u, 255u, 255u,  255u, 255u, 255u, 255u,
+    };
+    tracer.UpsertTexture(7u, 2u, 2u, texPixels, false);
+
+    PathTraceGeometryData geom;
+    geom.Positions = {-1.0f, -1.0f, -2.0f,  1.0f, -1.0f, -2.0f,  1.0f, 1.0f, -2.0f, -1.0f, 1.0f, -2.0f};
+    geom.Normals = {0.0f, 0.0f, 1.0f,  0.0f, 0.0f, 1.0f,  0.0f, 0.0f, 1.0f,  0.0f, 0.0f, 1.0f};
+    geom.Uvs = {0.0f, 0.0f,  1.0f, 0.0f,  1.0f, 1.0f,  0.0f, 1.0f};
+    geom.Indices = {0u, 1u, 2u, 0u, 2u, 3u};
+    geom.Version = 1u;
+    tracer.UpsertGeometry(1u, geom);
+
+    Rendering::TextureDesc dstDesc{};
+    dstDesc.width = 32u;
+    dstDesc.height = 32u;
+    dstDesc.format = static_cast<uint32_t>(Rendering::TextureFormat::RGBA8_UNORM);
+    dstDesc.usage = static_cast<uint32_t>(Rendering::TextureUsage::RenderTarget |
+                                          Rendering::TextureUsage::ShaderResource |
+                                          Rendering::TextureUsage::TransferSrc |
+                                          Rendering::TextureUsage::TransferDst |
+                                          Rendering::TextureUsage::UnorderedAccess);
+    dstDesc.persistent = true;
+    dstDesc.debugName = "ThreeRtParityTest";
+    Rendering::TextureHandle dstTex = device->CreateTexture(dstDesc);
+    ASSERT_TRUE(dstTex.IsValid());
+
+    WebGLPathTracingSettings settings{};
+    settings.Enabled = true;
+    settings.MaxBounces = 4u;
+    settings.SamplesPerPixel = 1u;
+    settings.Accumulate = true;
+    settings.RadianceClamp = 24.0f;
+    settings.SkyMode = 2u;
+
+    PathTraceFrameDesc frame{};
+    frame.Width = 32u;
+    frame.Height = 32u;
+    frame.CameraPosition[2] = 2.0f;
+    frame.ProjectionMatrix[0] = 1.0f;
+    frame.ProjectionMatrix[5] = 1.0f;
+    frame.ProjectionMatrix[10] = -1.0f;
+    frame.ProjectionMatrix[11] = -1.0f;
+    frame.ProjectionMatrix[14] = -0.2f;
+    frame.ProjectionMatrix[15] = 0.0f;
+
+    PathTraceInstance textured;
+    textured.GeometryId = 1u;
+    textured.AlbedoTexId = 7u;
+    textured.Transmission = 0.85f;
+    textured.Ior = 1.45f;
+    textured.AlphaCutoff = 0.5f;
+    textured.DoubleSided = true;
+    frame.Instances.push_back(textured);
+
+    PathTraceLight spot;
+    spot.Type = 2u;
+    spot.PositionOrDir[0] = 1.0f;
+    spot.PositionOrDir[1] = 2.0f;
+    spot.PositionOrDir[2] = 2.0f;
+    spot.DirAndCone[0] = -0.3f;
+    spot.DirAndCone[1] = -0.6f;
+    spot.DirAndCone[2] = -0.7f;
+    spot.DirAndCone[3] = 0.8f;
+    spot.Extra[3] = 0.92f;
+    spot.ColorAndIntensity[3] = 4.0f;
+    frame.Lights.push_back(spot);
+
+    PathTraceLight area;
+    area.Type = 3u;
+    area.PositionOrDir[1] = 3.0f;
+    area.DirAndCone[1] = -1.0f;
+    area.DirAndCone[3] = 2.0f;
+    area.Extra[0] = 0.0f;
+    area.Extra[1] = 0.0f;
+    area.Extra[2] = 1.0f;
+    area.Extra[3] = 1.5f;
+    area.ColorAndIntensity[3] = 2.5f;
+    frame.Lights.push_back(area);
+
+    auto cl = device->CreateCommandList(Rendering::IDevice::QueueType::Graphics);
+    ASSERT_NE(cl, nullptr);
+    cl->Begin();
+    Rendering::ResourceState dstState = Rendering::ResourceState::Undefined;
+    EXPECT_TRUE(tracer.RecordFrame(*cl, settings, frame, dstTex, dstState, 32u, 32u));
+    cl->End();
+    ASSERT_TRUE(device->QueueSubmit(Rendering::IDevice::QueueType::Graphics, {cl.get()}, {}, {}));
+    device->WaitForSubmittedQueueWork(Rendering::IDevice::QueueType::Graphics);
+
+    EXPECT_GE(tracer.AccumulatedSamples(), 1u);
+    tracer.RemoveTexture(7u);
+    tracer.RemoveGeometry(1u);
+    tracer.Shutdown();
+    device->DestroyTexture(dstTex);
+    std::filesystem::remove_all(cacheRoot, ec);
 }
 
 #ifdef GE_THREEJS_HAS_EDITOR_SDK

@@ -98,6 +98,11 @@
 	background-image-tint: #FFFFFF;
 }
 
+.asset-type-icon.icon-preset-vfx-graph {
+	background-image: url("editor:Icons/VfxGraph.svg");
+	background-image-tint: #FFFFFF;
+}
+
 .asset-type-icon.icon-state-tree {
 	background-image: url("editor:Icons/state-tree.svg");
 	background-image-tint: #FFFFFF;

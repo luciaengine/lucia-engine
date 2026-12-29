@@ -547,14 +547,29 @@ int main(int argc, char** argv)
     }
     else
     {
-        if (rendererSelection.ActiveMode == HostRendererMode::PathTrace)
+        if (rendererSelection.ActiveMode == HostRendererMode::PathTrace || manifest.PathTracing.Enabled)
         {
             WebGLPathTracingSettings pathTraceSettings{};
             pathTraceSettings.Enabled = true;
-            pathTraceSettings.MaxBounces = 4u;
-            pathTraceSettings.SamplesPerPixel = 1u;
-            pathTraceSettings.Accumulate = true;
-            pathTraceSettings.Denoise = true;
+            if (manifest.PathTracing.HasConfig)
+            {
+                pathTraceSettings.MaxBounces = manifest.PathTracing.MaxBounces;
+                pathTraceSettings.SamplesPerPixel = manifest.PathTracing.SamplesPerPixel;
+                pathTraceSettings.Accumulate = manifest.PathTracing.Accumulate;
+                pathTraceSettings.Denoise = manifest.PathTracing.Denoise;
+                pathTraceSettings.DenoiseStrength = manifest.PathTracing.DenoiseStrength;
+                pathTraceSettings.DenoiseIterations = manifest.PathTracing.DenoiseIterations;
+                pathTraceSettings.SkyIntensity = manifest.PathTracing.SkyIntensity;
+                pathTraceSettings.RadianceClamp = manifest.PathTracing.RadianceClamp;
+                pathTraceSettings.Exposure = manifest.PathTracing.Exposure;
+            }
+            else
+            {
+                pathTraceSettings.MaxBounces = 4u;
+                pathTraceSettings.SamplesPerPixel = 1u;
+                pathTraceSettings.Accumulate = true;
+                pathTraceSettings.Denoise = true;
+            }
             session.WebGLRenderer().SetPathTracingSettings(pathTraceSettings);
         }
 

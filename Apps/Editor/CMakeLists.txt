@@ -639,6 +639,7 @@ set(EDITOR_SOURCES
 	Source/Panels/GameLogicGraphPanel.cpp
 	Source/Panels/ProceduralGraphPanel.cpp
 	Source/Panels/VfxGraph/VfxGraphPanel.cpp
+	Source/Panels/VfxGraph/VfxGraphPreviewHost.cpp
 		Source/ShaderGraph/MaterialGraph/MaterialGraphPreviewHost.cpp
 
 	# VCS glue (provider-agnostic; providers live in Packages/*-vcs)

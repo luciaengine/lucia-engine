@@ -526,6 +526,9 @@ metadata in `UPSTREAM.md`):
 - **AF-NTC (`Packages/afntc/`):**
   [maxliebscher/afntc](https://github.com/maxliebscher/afntc/tree/b5b3e2cd9fd3c6d35b8935ad74318cdbdba06703) (commit `b5b3e2cd9fd3c6d35b8935ad74318cdbdba06703`).
   Copyright (c) 2026 wrong-nebula. MIT License — see [`Packages/afntc/Licenses/LICENSE.txt`](Packages/afntc/Licenses/LICENSE.txt).
+- **ThreeRT (`Packages/threejs-runtime/` compatibility API):**
+  [meshy-dev/ThreeRT](https://github.com/meshy-dev/ThreeRT).
+  MIT License — `@threert/three`, `@threert/three/path`, `@threert/three/hybrid`, and `@threert/scene` API compatibility shims over Lucia's `NativePathTracer` and `NativeWebGLRenderer`.
 
 ## Trademarks
 

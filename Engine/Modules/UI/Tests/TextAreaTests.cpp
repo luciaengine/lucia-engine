@@ -838,3 +838,28 @@ TEST(TextAreaTests, ARightButtonPressKeepsTheSelection)
     area->DispatchEvent(event);
     EXPECT_EQ(area->GetSelectedText(), "alpha") << "a right-button press moved the caret";
 }
+
+TEST(TextAreaTests, PreWrappedReadOnlyTextAreaExpandsWidthAndEnablesClipboardContextMenu)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Device init failed";
+    UITesting::FixedScalePlatform platform(1.0f);
+    UIManager ui(device);
+    ui.SetPlatform(&platform);
+    ui.SetLayoutSizeOverride(220u, 160u);
+
+    auto owned = std::make_unique<TextArea>();
+    TextArea* area = owned.get();
+    area->SetReadOnly(true);
+    area->EnableClipboardContextMenu();
+    area->Style().Set(Style::WhiteSpaceProp, WhiteSpace::Pre);
+    area->SetValue(std::string("const char* line = \"") + std::string(96, 'X') + "\";\nshort line");
+    ui.SetRoot(std::move(owned));
+    ui.Update(0.016f, false);
+
+    EXPECT_FALSE(area->HasSelection());
+    area->SetSelection(0, 10);
+    EXPECT_TRUE(area->HasSelection());
+    EXPECT_GT(area->GetLayoutWidth(), 220.0f);
+}

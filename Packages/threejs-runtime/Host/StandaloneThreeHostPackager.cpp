@@ -182,6 +182,7 @@ bool StageStandaloneThreeHostPackage(const StandaloneThreeHostPackageRequest& re
     manifest.Width = request.Width;
     manifest.Height = request.Height;
     manifest.Assets = assets;
+    manifest.PathTracing = request.PathTracing;
 
     if (!ValidateStandaloneHostManifestFiles(canonicalBundleDir, manifest, outError))
         return false;

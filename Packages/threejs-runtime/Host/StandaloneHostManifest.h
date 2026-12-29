@@ -11,6 +11,22 @@
 namespace GameEngine::ThreeJsRuntime
 {
 
+/// Optional path-tracing settings carried by a standalone bundle manifest.
+struct StandaloneHostPathTracingConfig
+{
+    bool HasConfig = false;
+    bool Enabled = false;
+    uint32_t MaxBounces = 4u;
+    uint32_t SamplesPerPixel = 1u;
+    bool Accumulate = true;
+    bool Denoise = true;
+    float DenoiseStrength = 1.0f;
+    uint32_t DenoiseIterations = 3u;
+    float SkyIntensity = 1.0f;
+    float RadianceClamp = 32.0f;
+    float Exposure = 1.0f;
+};
+
 /// Parsed bundle manifest consumed by the standalone native Three.js host.
 struct StandaloneHostManifest
 {
@@ -24,6 +40,7 @@ struct StandaloneHostManifest
     uint32_t Width = StandaloneHostOptions::kDefaultWidth;
     uint32_t Height = StandaloneHostOptions::kDefaultHeight;
     std::vector<std::string> Assets;
+    StandaloneHostPathTracingConfig PathTracing{};
 };
 
 /// Returns true when `relativePath` is a safe '/'-separated relative path confined to a bundle root.

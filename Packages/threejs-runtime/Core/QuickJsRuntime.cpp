@@ -1171,7 +1171,241 @@ export class MeshPhysicalNodeMaterial extends THREE.MeshPhysicalMaterial {
     }
     if (virtualSpec == "__lucia_threert_three__")
     {
-        return "export * from 'three/webgpu';\n";
+        return R"JS(
+export * from 'three/webgpu';
+export {
+    PathTracedRenderer,
+    PathTracingRenderer,
+    ThreeRTSkyAtmosphere,
+    ThreeRTVolume,
+    PMREMGenerator,
+    attachMaterialFunction,
+} from '@threert/three/path';
+)JS";
+    }
+    if (virtualSpec == "__lucia_threert_three_path__")
+    {
+        return R"JS(
+import * as THREE from 'three';
+
+const EQUIRECT_SOURCE_KEY = '__luciaEquirectSource';
+
+export class ThreeRTSkyAtmosphere extends THREE.Object3D {
+    constructor(options = {}) {
+        super();
+        this.isThreeRTSkyAtmosphere = true;
+        const dir = options.sunDirection || options.sunDir || [0.4, 0.8, 0.3];
+        this.sunDirection = Array.isArray(dir) ? dir.slice(0, 3) : [dir.x ?? 0.4, dir.y ?? 0.8, dir.z ?? 0.3];
+        this.rayleighScale = options.rayleighScale ?? 1.0;
+        this.mieScale = options.mieScale ?? 1.0;
+        this.skyLightIntensity = options.skyLightIntensity ?? options.intensity ?? 1.0;
+        this.groundAlbedo = options.groundAlbedo ?? [0.1, 0.1, 0.1];
+    }
+}
+
+export class ThreeRTVolume extends THREE.Object3D {
+    constructor(options = {}) {
+        super();
+        this.isThreeRTVolume = true;
+        this.density = options.density ?? 0.05;
+        this.color = options.color ?? [1, 1, 1];
+        this.bounds = options.bounds ?? [10, 10, 10];
+    }
+}
+
+export class PMREMGenerator {
+    constructor(_renderer) {}
+    compileEquirectangularShader() {}
+    compileCubemapShader() {}
+    fromEquirectangular(equirectangular) {
+        const rt = new THREE.WebGLRenderTarget(16, 16);
+        rt.texture.name = (equirectangular && equirectangular.name) || 'pmrem_equirect';
+        rt.texture.mapping = THREE.EquirectangularReflectionMapping;
+        if (equirectangular) rt.texture.userData[EQUIRECT_SOURCE_KEY] = equirectangular;
+        return rt;
+    }
+    fromScene(_scene, _sigma = 0, _near = 0.1, _far = 100, options = {}) {
+        const h = Math.max(32, Math.min(256, options.size || 64));
+        const rt = new THREE.WebGLRenderTarget(h * 2, h);
+        rt.texture.mapping = THREE.EquirectangularReflectionMapping;
+        return rt;
+    }
+    dispose() {}
+}
+
+export function attachMaterialFunction(material, spec = {}) {
+    if (material && material.userData) {
+        material.userData.threeRtMaterialFunction = spec;
+    }
+    return material;
+}
+
+export class PathTracedRenderer extends THREE.WebGLRenderer {
+    constructor(params = {}) {
+        super(params);
+        this.isPathTracedRenderer = true;
+        this._renderingReq = {
+            quality: params.quality ?? 'auto',
+            reconstruction: params.reconstruction ?? 'auto',
+            frameGeneration: params.frameGeneration ?? 'off',
+            latency: params.latency ?? 'auto',
+        };
+        const ptOpts = {
+            enabled: params.rayTracing !== false,
+            maxBounces: params.maxBounces ?? 4,
+            samplesPerPixel: params.samplesPerPixel ?? 1,
+            accumulate: params.accumulate !== false,
+            denoise: params.denoise !== false,
+            denoiseStrength: params.denoiseStrength ?? 1.0,
+            denoiseIterations: params.denoiseIterations ?? 3,
+            exposure: params.exposure ?? 1.0,
+            skyIntensity: params.skyIntensity ?? 1.0,
+            radianceClamp: params.radianceClamp ?? 32.0,
+        };
+        if (typeof globalThis.__luciaGlSetPathTracing === 'function') {
+            this.setPathTracing(ptOpts);
+        }
+    }
+    async init() {
+        return this;
+    }
+    renderAsync(scene, camera) {
+        this.render(scene, camera);
+        return Promise.resolve();
+    }
+    setAnimationLoopAsync(cb) {
+        this.setAnimationLoop(cb);
+        return Promise.resolve();
+    }
+    setRayTracingEnabled(enabled) {
+        this.setPathTracing({ enabled: Boolean(enabled) });
+    }
+    isRayTracingEnabled() {
+        const stats = this.getPathTracingStats();
+        return Boolean(stats && stats.enabled);
+    }
+    resetAccumulation() {
+        if (typeof globalThis.__luciaGlSetPathTracing === 'function') {
+            const stats = this.getPathTracingStats() || {};
+            this.setPathTracing({ accumulate: false });
+            this.setPathTracing({ accumulate: stats.accumulate !== false });
+        }
+    }
+    setRendering(req = {}) {
+        if (req.quality !== undefined) this._renderingReq.quality = req.quality;
+        if (req.reconstruction !== undefined) {
+            this._renderingReq.reconstruction = req.reconstruction;
+            const disableDenoise = req.reconstruction === 'off';
+            this.setPathTracing({ denoise: !disableDenoise });
+        }
+        if (req.frameGeneration !== undefined) this._renderingReq.frameGeneration = req.frameGeneration;
+        if (req.latency !== undefined) this._renderingReq.latency = req.latency;
+    }
+    getRenderingStatus() {
+        const stats = this.getPathTracingStats() || {};
+        const denoiseActive = stats.denoise !== false;
+        const activeRecon = denoiseActive ? (stats.activeReconstruction || 'builtin') : 'off';
+        return {
+            quality: {
+                requested: String(this._renderingReq.quality),
+                scale: typeof this._renderingReq.quality === 'number' ? this._renderingReq.quality : 1.0,
+                dynamic: this._renderingReq.quality === 'auto',
+            },
+            reconstruction: {
+                requested: Array.isArray(this._renderingReq.reconstruction)
+                    ? this._renderingReq.reconstruction.join(',')
+                    : String(this._renderingReq.reconstruction),
+                active: stats.supported ? activeRecon : null,
+                denoise: denoiseActive ? 'builtin' : 'none',
+                upscale: 'none',
+                fallback: null,
+                skipped: [],
+            },
+            frameGeneration: {
+                requested: this._renderingReq.frameGeneration,
+                active: 'off',
+                method: null,
+                fallback: null,
+                detail: null,
+            },
+            latency: {
+                requested: this._renderingReq.latency,
+                active: this._renderingReq.latency === 'on' ? 'on' : 'off',
+                framesInFlight: 2,
+            },
+        };
+    }
+}
+
+export const PathTracingRenderer = PathTracedRenderer;
+)JS";
+    }
+    if (virtualSpec == "__lucia_threert_three_hybrid__")
+    {
+        return R"JS(
+export const renderScales = { ultra: 1.0, high: 0.85, balanced: 0.67, performance: 0.5 };
+
+export function rayTracingOptions(overrides = {}) {
+    return {
+        enabled: true,
+        maxBounces: 4,
+        samplesPerPixel: 1,
+        denoise: true,
+        denoiseStrength: 1.0,
+        denoiseIterations: 3,
+        quality: 'high',
+        ...overrides,
+    };
+}
+
+export class HybridViews {
+    constructor() { this._views = new Set(); }
+    add(v) { this._views.add(v); }
+    delete(v) { this._views.delete(v); }
+    has(v) { return this._views.has(v); }
+}
+
+export function isRayTracingView(target) {
+    return Boolean(target && target.texture && target.texture.userData && target.texture.userData.threeRTMainView === true);
+}
+
+export function enableHybridRayTracing(renderer, options = {}) {
+    const cfg = rayTracingOptions(options);
+    const report = (enabled) => {
+        const stats = (renderer && typeof renderer.getPathTracingStats === 'function')
+            ? (renderer.getPathTracingStats() || {})
+            : { supported: false };
+        const available = Boolean(stats.supported);
+        const status = {
+            type: 'rayTracing',
+            enabled: Boolean(enabled && available),
+            available,
+            reason: available ? undefined : 'hardware',
+        };
+        if (typeof options.onStatus === 'function') options.onStatus(status);
+        return status;
+    };
+    const apply = (enabled) => {
+        if (renderer && typeof renderer.setPathTracing === 'function') {
+            renderer.setPathTracing({
+                enabled: Boolean(enabled),
+                maxBounces: cfg.maxBounces,
+                samplesPerPixel: cfg.samplesPerPixel,
+                denoise: cfg.denoise,
+                denoiseStrength: cfg.denoiseStrength,
+                denoiseIterations: cfg.denoiseIterations,
+            });
+        }
+        return report(enabled);
+    };
+    apply(cfg.enabled);
+    return {
+        setEnabled: (enabled) => apply(enabled),
+        getStats: () => (renderer && typeof renderer.getPathTracingStats === 'function' ? renderer.getPathTracingStats() : null),
+        dispose: () => apply(false),
+    };
+}
+)JS";
     }
     if (virtualSpec == "__lucia_three_tsl__")
     {
@@ -2619,6 +2853,12 @@ std::string QuickJsRuntime::ResolveSpecifier(std::string_view baseName, std::str
         return "__lucia_three_wrapper__";
     if (clean == "@threert/three" && !m_Config.ThreeRoot.empty())
         return "__lucia_threert_three__";
+    if (clean == "@threert/three/path" && !m_Config.ThreeRoot.empty())
+        return "__lucia_threert_three_path__";
+    if (clean == "@threert/three/hybrid" && !m_Config.ThreeRoot.empty())
+        return "__lucia_threert_three_hybrid__";
+    if (clean == "@threert/three/tsl" && !m_Config.ThreeRoot.empty())
+        clean = "three/tsl";
     if (clean == "@threert/scene" && !m_Config.ThreeRoot.empty())
         return "__lucia_threert_scene__";
     if (clean == "three/webgpu/__raw__" && !m_Config.ThreeRoot.empty())

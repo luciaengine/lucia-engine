@@ -53,7 +53,24 @@ enum class VfxNodeType : uint8_t
     SizeOverLife,
     BillboardOutput,
     RibbonOutput,
-    MeshOutput
+    MeshOutput,
+    SpawnPeriodic,
+    SpawnOnDistance,
+    InitPositionCone,
+    InitPositionRing,
+    InitVelocityCone,
+    InitSize,
+    InitColor,
+    InitRotation,
+    ForceVortex,
+    ForcePointAttractor,
+    ForceWind,
+    ForceTurbulence,
+    AlphaOverLife,
+    VelocityOverLife,
+    RotationOverLife,
+    SubUvAnimation,
+    CollisionPlane
 };
 
 /// Typed literal value stored on node parameters and unconnected input defaults.

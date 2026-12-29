@@ -651,3 +651,151 @@
 .gn-icon--pg-geometry-output {
 	background-image: url("editor:Icons/GraphNodes/pg-geometry-output.svg");
 }
+
+.gn-icon--category-vfx-collision {
+	background-image: url("editor:Icons/GraphNodes/category-vfx-collision.svg");
+}
+
+.gn-icon--category-vfx-force {
+	background-image: url("editor:Icons/GraphNodes/category-vfx-force.svg");
+}
+
+.gn-icon--category-vfx-init {
+	background-image: url("editor:Icons/GraphNodes/category-vfx-init.svg");
+}
+
+.gn-icon--category-vfx-output {
+	background-image: url("editor:Icons/GraphNodes/category-vfx-output.svg");
+}
+
+.gn-icon--category-vfx-overlife {
+	background-image: url("editor:Icons/GraphNodes/category-vfx-overlife.svg");
+}
+
+.gn-icon--category-vfx-spawn {
+	background-image: url("editor:Icons/GraphNodes/category-vfx-spawn.svg");
+}
+
+.gn-icon--vfx-alpha-over-life {
+	background-image: url("editor:Icons/GraphNodes/vfx-alpha-over-life.svg");
+}
+
+.gn-icon--vfx-billboard-output {
+	background-image: url("editor:Icons/GraphNodes/vfx-billboard-output.svg");
+}
+
+.gn-icon--vfx-collision-plane {
+	background-image: url("editor:Icons/GraphNodes/vfx-collision-plane.svg");
+}
+
+.gn-icon--vfx-color-over-life {
+	background-image: url("editor:Icons/GraphNodes/vfx-color-over-life.svg");
+}
+
+.gn-icon--vfx-force-attractor {
+	background-image: url("editor:Icons/GraphNodes/vfx-force-attractor.svg");
+}
+
+.gn-icon--vfx-force-curl {
+	background-image: url("editor:Icons/GraphNodes/vfx-force-curl.svg");
+}
+
+.gn-icon--vfx-force-drag {
+	background-image: url("editor:Icons/GraphNodes/vfx-force-drag.svg");
+}
+
+.gn-icon--vfx-force-gravity {
+	background-image: url("editor:Icons/GraphNodes/vfx-force-gravity.svg");
+}
+
+.gn-icon--vfx-force-turbulence {
+	background-image: url("editor:Icons/GraphNodes/vfx-force-turbulence.svg");
+}
+
+.gn-icon--vfx-force-vortex {
+	background-image: url("editor:Icons/GraphNodes/vfx-force-vortex.svg");
+}
+
+.gn-icon--vfx-force-wind {
+	background-image: url("editor:Icons/GraphNodes/vfx-force-wind.svg");
+}
+
+.gn-icon--vfx-init-box {
+	background-image: url("editor:Icons/GraphNodes/vfx-init-box.svg");
+}
+
+.gn-icon--vfx-init-color {
+	background-image: url("editor:Icons/GraphNodes/vfx-init-color.svg");
+}
+
+.gn-icon--vfx-init-cone {
+	background-image: url("editor:Icons/GraphNodes/vfx-init-cone.svg");
+}
+
+.gn-icon--vfx-init-lifetime {
+	background-image: url("editor:Icons/GraphNodes/vfx-init-lifetime.svg");
+}
+
+.gn-icon--vfx-init-ring {
+	background-image: url("editor:Icons/GraphNodes/vfx-init-ring.svg");
+}
+
+.gn-icon--vfx-init-rotation {
+	background-image: url("editor:Icons/GraphNodes/vfx-init-rotation.svg");
+}
+
+.gn-icon--vfx-init-size {
+	background-image: url("editor:Icons/GraphNodes/vfx-init-size.svg");
+}
+
+.gn-icon--vfx-init-sphere {
+	background-image: url("editor:Icons/GraphNodes/vfx-init-sphere.svg");
+}
+
+.gn-icon--vfx-init-velocity {
+	background-image: url("editor:Icons/GraphNodes/vfx-init-velocity.svg");
+}
+
+.gn-icon--vfx-init-velocity-cone {
+	background-image: url("editor:Icons/GraphNodes/vfx-init-velocity-cone.svg");
+}
+
+.gn-icon--vfx-mesh-output {
+	background-image: url("editor:Icons/GraphNodes/vfx-mesh-output.svg");
+}
+
+.gn-icon--vfx-ribbon-output {
+	background-image: url("editor:Icons/GraphNodes/vfx-ribbon-output.svg");
+}
+
+.gn-icon--vfx-rotation-over-life {
+	background-image: url("editor:Icons/GraphNodes/vfx-rotation-over-life.svg");
+}
+
+.gn-icon--vfx-size-over-life {
+	background-image: url("editor:Icons/GraphNodes/vfx-size-over-life.svg");
+}
+
+.gn-icon--vfx-spawn-burst {
+	background-image: url("editor:Icons/GraphNodes/vfx-spawn-burst.svg");
+}
+
+.gn-icon--vfx-spawn-distance {
+	background-image: url("editor:Icons/GraphNodes/vfx-spawn-distance.svg");
+}
+
+.gn-icon--vfx-spawn-periodic {
+	background-image: url("editor:Icons/GraphNodes/vfx-spawn-periodic.svg");
+}
+
+.gn-icon--vfx-spawn-rate {
+	background-image: url("editor:Icons/GraphNodes/vfx-spawn-rate.svg");
+}
+
+.gn-icon--vfx-subuv-animation {
+	background-image: url("editor:Icons/GraphNodes/vfx-subuv-animation.svg");
+}
+
+.gn-icon--vfx-velocity-over-life {
+	background-image: url("editor:Icons/GraphNodes/vfx-velocity-over-life.svg");
+}

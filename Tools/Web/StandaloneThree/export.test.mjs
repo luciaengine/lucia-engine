@@ -354,3 +354,42 @@ test('exports TopDownRTS2D tilemap, sprites, game logic graphs, audio, and multi
         }
     }, { fixture: rtsTemplateFixtures, sceneFile: rtsTemplateScene });
 });
+
+test('exports ray tracing metadata and bundled path tracer when PostProcessVolume enables PathTracingEffect', async () => {
+    await withProject(async ({ project, output, runExport, scenePath }) => {
+        const sceneText = await readFile(scenePath, 'utf8');
+        const rtEntities = `
+[entity id="rt_volume"]
+Name.value = "Global RT Volume"
+PostProcessVolume.isGlobal = true
+PostProcessVolume.priority = 10
+PostProcessVolume.weight = 1.0
+PathTracingEffect.enabled = true
+PathTracingEffect.maxBounces = 5
+PathTracingEffect.samplesPerPixel = 2
+PathTracingEffect.accumulate = true
+PathTracingEffect.denoise = true
+PathTracingEffect.denoiseStrength = 0.75
+PathTracingEffect.denoiseIterations = 3
+PathTracingEffect.skyIntensity = 1.25
+PathTracingEffect.radianceClamp = 40.0
+`;
+        await writeFile(scenePath, `${sceneText}\n${rtEntities}`);
+        const hostMetaPath = join(project, 'host-meta.json');
+        runExport('--host-meta', hostMetaPath);
+        assert.deepEqual((await readdir(output)).sort(), ['THREE-LICENSE.txt', 'game.js', 'index.html']);
+
+        const script = await readFile(join(output, 'game.js'), 'utf8');
+        assert.match(script, /uBvh/);
+        assert.match(script, /uMaxBounces/);
+        assert.match(script, /__luciaGlSetPathTracing/);
+        assert.match(script, /pathTracing:/);
+        assert.match(script, /RT On/);
+        assert.match(script, /RT Off/);
+
+        const hostMeta = JSON.parse(await readFile(hostMetaPath, 'utf8'));
+        assert.equal(hostMeta.pathTracing?.enabled, true);
+        assert.equal(hostMeta.pathTracing?.maxBounces, 5);
+        assert.equal(hostMeta.pathTracing?.samplesPerPixel, 2);
+    });
+});

@@ -11,7 +11,7 @@
 namespace GameEngine {
 namespace {
 
-constexpr std::array<const char*, 9> kAllPresetIconClasses = {
+constexpr std::array<const char*, 10> kAllPresetIconClasses = {
     "icon-preset",
     "icon-preset-grass",
     "icon-preset-ocean",
@@ -21,6 +21,7 @@ constexpr std::array<const char*, 9> kAllPresetIconClasses = {
     "icon-preset-graph",
     "icon-preset-procedural-graph",
     "icon-preset-anim-graph",
+    "icon-preset-vfx-graph",
 };
 
 struct KnownCategorySpec
@@ -329,6 +330,8 @@ std::string PeekGraphKindIconClass(const std::filesystem::path& path)
                             iconClass = "icon-preset-procedural-graph";
                         else if (kind == "animation")
                             iconClass = "icon-preset-anim-graph";
+                        else if (kind == "vfx")
+                            iconClass = "icon-preset-vfx-graph";
                     }
                 }
             }
@@ -350,6 +353,8 @@ std::string PresetIconClassForPath(const std::filesystem::path& path)
         const std::string ext = ToLowerAscii(path.extension().string());
         if (ext == ".animgraph")
             return "icon-preset-anim-graph";
+        if (ext == ".vfxgraph")
+            return "icon-preset-vfx-graph";
         if (ext == ".graph")
             return PeekGraphKindIconClass(path);
     }

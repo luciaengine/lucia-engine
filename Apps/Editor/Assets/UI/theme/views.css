@@ -168,6 +168,14 @@
 	background-image-tint: #FFFFFF;
 }
 
+.grid-cell.icon-preset-vfx-graph .thumb {
+	background-image: url("editor:Icons/VfxGraph.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: #FFFFFF;
+}
+
 .grid-cell .thumb {
 	width: 80px;
 	height: 80px;
@@ -1240,6 +1248,14 @@ ListView {
 
 .list-item.icon-preset-anim-graph .list-item-icon {
 	background-image: url("editor:Icons/AnimationGraph.svg");
+	background-size: contain;
+	background-position: center;
+	background-repeat: no-repeat;
+	background-image-tint: #FFFFFF;
+}
+
+.list-item.icon-preset-vfx-graph .list-item-icon {
+	background-image: url("editor:Icons/VfxGraph.svg");
 	background-size: contain;
 	background-position: center;
 	background-repeat: no-repeat;

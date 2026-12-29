@@ -4,6 +4,7 @@ import data from 'lucia:scene';
 import createPhysics from 'lucia:local-physics';
 import createNavigation from 'lucia:local-navigation';
 import { createLuciaShallowWater } from 'lucia:local-shallow-water';
+import { createLuciaPathTracedRenderer } from 'lucia:local-path-tracer';
 import { setAuthoredTransform } from './scene-values.mjs';
 
 const images = [];
@@ -32,7 +33,7 @@ function createMesh(spec) {
     case 'Sphere': geometry = new THREE.SphereGeometry(0.5, 32, 24); break;
     default: throw new Error('Unsupported primitive: ' + primitive);
     }
-    const mesh = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({
+    const matOpts = {
         color: new THREE.Color(...material.color),
         map: albedoMap(material.albedo),
         alphaTest: material.alphaTest ?? 0,
@@ -40,7 +41,20 @@ function createMesh(spec) {
         roughness: material.roughness,
         metalness: material.metalness,
         side: material.doubleSided ? THREE.DoubleSide : THREE.FrontSide,
-    }));
+    };
+    if (material.emissive) matOpts.emissive = new THREE.Color(...material.emissive);
+    if (material.emissiveIntensity !== undefined) matOpts.emissiveIntensity = material.emissiveIntensity;
+    let threeMat;
+    if ((material.transmission ?? 0) > 0) {
+        threeMat = new THREE.MeshPhysicalMaterial({
+            ...matOpts,
+            transmission: material.transmission,
+            ior: material.ior ?? 1.5,
+        });
+    } else {
+        threeMat = new THREE.MeshStandardMaterial(matOpts);
+    }
+    const mesh = new THREE.Mesh(geometry, threeMat);
     mesh.castShadow = castsShadows;
     mesh.receiveShadow = receivesShadows;
     return mesh;
@@ -51,6 +65,15 @@ function createLight(spec) {
     switch (spec.type) {
     case 'Ambient': return new THREE.AmbientLight(color, spec.intensity);
     case 'Point': return new THREE.PointLight(color, spec.intensity, spec.range);
+    case 'Spot': {
+        const angle = spec.outerAngle ?? 0.65;
+        const inner = Math.min(angle, spec.innerAngle ?? angle * 0.6);
+        const penumbra = angle > 0.001 ? Math.max(0, Math.min(1, 1 - inner / angle)) : 0;
+        const light = new THREE.SpotLight(color, spec.intensity, spec.range, angle, penumbra);
+        light.target.position.set(0, 0, -1);
+        light.add(light.target);
+        return light;
+    }
     case 'Directional': {
         const light = new THREE.DirectionalLight(color, spec.intensity);
         light.target.position.set(0, 0, -1);
@@ -241,7 +264,10 @@ async function start() {
     const camera = entities.get(data.cameraId);
     const host = entities.get(data.hostId);
     const canvas = document.querySelector('canvas');
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    const usePathTracer = Boolean(data.pathTracing?.enabled && typeof createLuciaPathTracedRenderer === 'function');
+    const renderer = usePathTracer
+        ? createLuciaPathTracedRenderer({ canvas, pathTracing: data.pathTracing, exposure: data.exposure })
+        : new THREE.WebGLRenderer({ canvas, antialias: true });
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = data.exposure;
     renderer.shadowMap.enabled = true;
@@ -329,7 +355,7 @@ async function start() {
     };
     resize();
     const simulation = await startSimulation(entities);
-    const startDefaultLoop = (simulation || shallowWaters.length > 0)
+    const startDefaultLoop = (simulation || shallowWaters.length > 0 || (usePathTracer && data.pathTracing.accumulate !== false))
         && useSimulationLoop(renderer, simulation ?? { advance() {}, dispose() {} }, () => renderer.render(scene, camera));
     try {
         await startGame({ scene, renderer, camera, entities, host, data,

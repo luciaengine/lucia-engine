@@ -23,12 +23,16 @@ struct WebGLPathTracingSettings
     bool Denoise = true;
     float DenoiseStrength = 1.0f;
     uint32_t DenoiseIterations = 3;
+    float RadianceClamp = 32.0f;
+    uint32_t SkyMode = 0u; // 0 = gradient, 1 = solid, 2 = atmosphere
+    float SunDir[3] = {0.4f, 0.8f, 0.3f};
 };
 
 struct PathTraceGeometryData
 {
     std::vector<float> Positions;   // xyz floats (3 * vertexCount)
     std::vector<float> Normals;     // optional nx,ny,nz floats (3 * vertexCount)
+    std::vector<float> Uvs;         // optional u,v floats (2 * vertexCount)
     std::vector<uint32_t> Indices;  // uint32 triangle indices (optional; auto-generated if empty)
     uint64_t Version = 0;
 };
@@ -42,13 +46,21 @@ struct PathTraceInstance
     float Emissive[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     float Roughness = 0.5f;
     float Metalness = 0.0f;
+    uint32_t AlbedoTexId = 0;
+    float UvMatrix[6] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    float Transmission = 0.0f;
+    float Ior = 1.5f;
+    float AlphaCutoff = 0.0f;
+    bool DoubleSided = false;
 };
 
 struct PathTraceLight
 {
-    uint32_t Type = 0; // 0 = directional, 1 = point
+    uint32_t Type = 0; // 0 = directional, 1 = point, 2 = spot, 3 = rect area
     float PositionOrDir[4] = {0.0f, 1.0f, 0.0f, 0.0f};
     float ColorAndIntensity[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    float DirAndCone[4] = {0.0f, -1.0f, 0.0f, 0.0f}; // spot emission dir + cosOuterCone, or rect normal + width
+    float Extra[4] = {0.0f, 1.0f, 0.0f, 0.0f};       // spot w=cosInnerCone; rect xyz=up, w=height
 };
 
 struct PathTraceFrameDesc
@@ -84,6 +96,8 @@ public:
 
     void UpsertGeometry(uint32_t geomId, const PathTraceGeometryData& data);
     void RemoveGeometry(uint32_t geomId);
+    void UpsertTexture(uint32_t texId, uint32_t width, uint32_t height, const uint8_t* rgba8, bool flipY = false);
+    void RemoveTexture(uint32_t texId);
 
     bool RecordFrame(Rendering::CommandList& cmd, const WebGLPathTracingSettings& settings,
                      const PathTraceFrameDesc& frame, Rendering::TextureHandle dstTex,
@@ -92,6 +106,15 @@ public:
 private:
     static constexpr uint32_t kRingCount = 3;
     static constexpr uint32_t kMaxDenoisePasses = 5;
+    static constexpr uint32_t kMaxPtTextureDim = 512;
+
+    struct PtTextureEntry
+    {
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        bool FlipY = false;
+        std::vector<uint32_t> PackedRgba;
+    };
 
     struct BlasGeometryEntry
     {
@@ -124,6 +147,7 @@ private:
 
     bool EnsureInitialized();
     void RebuildGlobalMeshBuffersIfDirty();
+    void RebuildGlobalTextureBuffersIfDirty();
     void EnsureAccumAndOutputBuffers(uint32_t width, uint32_t height, uint32_t rowStridePixels);
     bool EnsureUploadBuffer(Rendering::BufferHandle& buf, size_t& cap, size_t neededBytes, uint32_t usage,
                             const char* debugName);
@@ -145,10 +169,19 @@ private:
     std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> m_GeomOffsets; // geomId -> (vertexOffset, indexOffset)
     bool m_MeshBuffersDirty = true;
 
+    std::unordered_map<uint32_t, PtTextureEntry> m_Textures;
+    std::unordered_map<uint32_t, uint32_t> m_TexIdToSlot;
+    bool m_TexBuffersDirty = true;
+    uint64_t m_TextureRevision = 0;
+
     Rendering::BufferHandle m_GlobalVerticesBuf{};
     size_t m_GlobalVerticesCap = 0;
     Rendering::BufferHandle m_GlobalIndicesBuf{};
     size_t m_GlobalIndicesCap = 0;
+    Rendering::BufferHandle m_GlobalTexelsBuf{};
+    size_t m_GlobalTexelsCap = 0;
+    Rendering::BufferHandle m_GlobalTexDescsBuf{};
+    size_t m_GlobalTexDescsCap = 0;
 
     Rendering::BufferHandle m_AccumBuf[2]{};
     size_t m_AccumCap[2]{};

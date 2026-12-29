@@ -338,6 +338,163 @@ std::string EmitGlslCompute(const VfxGraph& graph,
             out += "    particle.prevPosAndRestitution.xyz = particle.positionAge.xyz;\n";
             break;
         }
+        case VfxNodeType::SpawnPeriodic:
+        {
+            const std::string count = UniformExpr(compiled.Uniforms, nodeId, "count", "x", "16.0");
+            const std::string period = UniformExpr(compiled.Uniforms, nodeId, "period", "x", "0.5");
+            out += std::format("    if (mod(elapsedTime, max({}, 0.01)) < max(deltaTime, 0.0) && particle.positionAge.w <= 0.0) spawnCount += uint(max({}, 0.0));\n",
+                               period, count);
+            break;
+        }
+        case VfxNodeType::SpawnOnDistance:
+        {
+            const std::string distance = UniformExpr(compiled.Uniforms, nodeId, "distance", "x", "0.25");
+            const std::string minSpeed = UniformExpr(compiled.Uniforms, nodeId, "minSpeed", "x", "0.1");
+            out += std::format("    if (length(vel) >= max({}, 0.0) && length(vel) * max(deltaTime, 0.0) >= max({}, 0.001)) spawnCount += 1u;\n",
+                               minSpeed, distance);
+            break;
+        }
+        case VfxNodeType::InitPositionCone:
+        {
+            const std::string origin = UniformExpr(compiled.Uniforms, nodeId, "origin", "xyz", "vec3(0.0)");
+            const std::string radius = UniformExpr(compiled.Uniforms, nodeId, "radius", "x", "0.5");
+            const std::string height = UniformExpr(compiled.Uniforms, nodeId, "height", "x", "1.0");
+            out += std::format("    if (particle.positionAge.w <= 0.0) {{ float h_{} = fract(randDir.y * 0.5 + 0.5); float a_{} = (randDir.x * 0.5 + 0.5) * 6.2831853; float r_{} = max({}, 0.0) * h_{}; pos = {} + vec3(cos(a_{}) * r_{}, h_{} * max({}, 0.0), sin(a_{}) * r_{}); }}\n",
+                               nodeId, nodeId, nodeId, radius, nodeId, origin, nodeId, nodeId, nodeId, height, nodeId, nodeId);
+            break;
+        }
+        case VfxNodeType::InitPositionRing:
+        {
+            const std::string center = UniformExpr(compiled.Uniforms, nodeId, "center", "xyz", "vec3(0.0)");
+            const std::string radius = UniformExpr(compiled.Uniforms, nodeId, "radius", "x", "1.0");
+            const std::string thickness = UniformExpr(compiled.Uniforms, nodeId, "thickness", "x", "0.1");
+            out += std::format("    if (particle.positionAge.w <= 0.0) {{ float a_{} = (randDir.x * 0.5 + 0.5) * 6.2831853; float r_{} = max({}, 0.0) + randDir.z * max({}, 0.0); pos = {} + vec3(cos(a_{}) * r_{}, 0.0, sin(a_{}) * r_{}); }}\n",
+                               nodeId, nodeId, radius, thickness, center, nodeId, nodeId, nodeId, nodeId);
+            break;
+        }
+        case VfxNodeType::InitVelocityCone:
+        {
+            const std::string axis = UniformExpr(compiled.Uniforms, nodeId, "axis", "xyz", "vec3(0.0, 1.0, 0.0)");
+            const std::string angle = UniformExpr(compiled.Uniforms, nodeId, "angle", "x", "0.45");
+            const std::string speed = UniformExpr(compiled.Uniforms, nodeId, "speed", "x", "4.0");
+            out += std::format("    if (particle.positionAge.w <= 0.0) {{ vec3 coneAxis_{} = normalize(dot({}, {}) > 1.0e-8 ? {} : vec3(0.0, 1.0, 0.0)); vec3 coneRef_{} = abs(coneAxis_{}.y) > 0.9 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0); vec3 coneT_{} = normalize(cross(coneAxis_{}, coneRef_{})); vec3 coneB_{} = cross(coneAxis_{}, coneT_{}); float coneAz_{} = (randDir.x * 0.5 + 0.5) * 6.2831853; float coneSp_{} = tan(clamp({}, 0.0, 1.4)) * fract(abs(randDir.z) * 1.37); vel = normalize(coneAxis_{} + (coneT_{} * cos(coneAz_{}) + coneB_{} * sin(coneAz_{})) * coneSp_{}) * {}; }}\n",
+                               nodeId, axis, axis, axis, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, angle, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, speed);
+            break;
+        }
+        case VfxNodeType::InitSize:
+        {
+            const std::string minSize = UniformExpr(compiled.Uniforms, nodeId, "minSize", "x", "0.15");
+            const std::string maxSize = UniformExpr(compiled.Uniforms, nodeId, "maxSize", "x", "0.35");
+            out += std::format("    if (particle.positionAge.w <= 0.0) particle.sizeRotSeedRibbon.x = max(mix({}, {}, fract(randDir.y * 0.5 + 0.5)), 0.001);\n",
+                               minSize, maxSize);
+            break;
+        }
+        case VfxNodeType::InitColor:
+        {
+            const std::string color = UniformExpr(compiled.Uniforms, nodeId, "color", "xyzw", "vec4(1.0)");
+            out += std::format("    if (particle.positionAge.w <= 0.0) {{ particle.startColor = {}; particle.color = {}; }}\n",
+                               color, color);
+            break;
+        }
+        case VfxNodeType::InitRotation:
+        {
+            const std::string minAngle = UniformExpr(compiled.Uniforms, nodeId, "minAngle", "x", "0.0");
+            const std::string maxAngle = UniformExpr(compiled.Uniforms, nodeId, "maxAngle", "x", "6.2831853");
+            out += std::format("    if (particle.positionAge.w <= 0.0) particle.sizeRotSeedRibbon.y = mix({}, {}, fract(randDir.z * 0.5 + 0.5));\n",
+                               minAngle, maxAngle);
+            break;
+        }
+        case VfxNodeType::ForceVortex:
+        {
+            const std::string axis = UniformExpr(compiled.Uniforms, nodeId, "axis", "xyz", "vec3(0.0, 1.0, 0.0)");
+            const std::string center = UniformExpr(compiled.Uniforms, nodeId, "center", "xyz", "vec3(0.0)");
+            const std::string strength = UniformExpr(compiled.Uniforms, nodeId, "strength", "x", "3.0");
+            out += std::format("    vec3 vAxis_{} = normalize(dot({}, {}) > 1.0e-8 ? {} : vec3(0.0, 1.0, 0.0));\n",
+                               nodeId, axis, axis, axis);
+            out += std::format("    vec3 vDelta_{} = pos - {};\n", nodeId, center);
+            out += std::format("    vel += normalize(cross(vAxis_{}, vDelta_{}) + vec3(1.0e-5, 0.0, 0.0)) * ({} * deltaTime);\n",
+                               nodeId, nodeId, strength);
+            break;
+        }
+        case VfxNodeType::ForcePointAttractor:
+        {
+            const std::string target = UniformExpr(compiled.Uniforms, nodeId, "target", "xyz", "vec3(0.0, 1.0, 0.0)");
+            const std::string strength = UniformExpr(compiled.Uniforms, nodeId, "strength", "x", "6.0");
+            const std::string radius = UniformExpr(compiled.Uniforms, nodeId, "radius", "x", "4.0");
+            out += std::format("    vec3 attrTo_{} = {} - pos; float attrDist_{} = length(attrTo_{});\n",
+                               nodeId, target, nodeId, nodeId);
+            out += std::format("    if (attrDist_{} > 1.0e-4 && attrDist_{} < max({}, 0.01)) vel += (attrTo_{} / attrDist_{}) * ({} * (1.0 - attrDist_{} / max({}, 0.01)) * deltaTime);\n",
+                               nodeId, nodeId, radius, nodeId, nodeId, strength, nodeId, radius);
+            break;
+        }
+        case VfxNodeType::ForceWind:
+        {
+            const std::string direction = UniformExpr(compiled.Uniforms, nodeId, "direction", "xyz", "vec3(1.0, 0.0, 0.0)");
+            const std::string strength = UniformExpr(compiled.Uniforms, nodeId, "strength", "x", "2.0");
+            const std::string gust = UniformExpr(compiled.Uniforms, nodeId, "gustFrequency", "x", "1.0");
+            out += std::format("    vec3 windDir_{} = normalize(dot({}, {}) > 1.0e-8 ? {} : vec3(1.0, 0.0, 0.0));\n",
+                               nodeId, direction, direction, direction);
+            out += std::format("    vel += windDir_{} * ({} * (0.65 + 0.35 * sin(elapsedTime * max({}, 0.0) + pos.x * 0.5)) * deltaTime);\n",
+                               nodeId, strength, gust);
+            break;
+        }
+        case VfxNodeType::ForceTurbulence:
+        {
+            const std::string strength = UniformExpr(compiled.Uniforms, nodeId, "strength", "x", "1.5");
+            const std::string freq = UniformExpr(compiled.Uniforms, nodeId, "frequency", "x", "1.25");
+            const std::string octaves = UniformExpr(compiled.Uniforms, nodeId, "octaves", "x", "2.0");
+            out += std::format("    vec3 turb_{} = vec3(0.0); float turbFreq_{} = max({}, 0.01); float turbAmp_{} = 1.0;\n",
+                               nodeId, nodeId, freq, nodeId);
+            out += std::format("    for (int oct_{} = 0; oct_{} < clamp(int({}), 1, 4); ++oct_{}) {{ vec3 tp_{} = pos * turbFreq_{} + vec3(elapsedTime * 0.4); turb_{} += vec3(sin(tp_{}.y + tp_{}.z), cos(tp_{}.z - tp_{}.x), sin(tp_{}.x + tp_{}.y)) * turbAmp_{}; turbFreq_{} *= 2.0; turbAmp_{} *= 0.5; }}\n",
+                               nodeId, nodeId, octaves, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId);
+            out += std::format("    vel += turb_{} * ({} * deltaTime);\n", nodeId, strength);
+            break;
+        }
+        case VfxNodeType::AlphaOverLife:
+        {
+            const std::string startAlpha = UniformExpr(compiled.Uniforms, nodeId, "startAlpha", "x", "1.0");
+            const std::string endAlpha = UniformExpr(compiled.Uniforms, nodeId, "endAlpha", "x", "0.0");
+            out += std::format("    particle.color.a = clamp(mix({}, {}, clamp(age / lifetime, 0.0, 1.0)), 0.0, 1.0);\n",
+                               startAlpha, endAlpha);
+            break;
+        }
+        case VfxNodeType::VelocityOverLife:
+        {
+            const std::string startScale = UniformExpr(compiled.Uniforms, nodeId, "startScale", "x", "1.0");
+            const std::string endScale = UniformExpr(compiled.Uniforms, nodeId, "endScale", "x", "0.25");
+            out += std::format("    vel *= mix({}, {}, clamp(age / lifetime, 0.0, 1.0));\n",
+                               startScale, endScale);
+            break;
+        }
+        case VfxNodeType::RotationOverLife:
+        {
+            const std::string angularSpeed = UniformExpr(compiled.Uniforms, nodeId, "angularSpeed", "x", "1.5");
+            out += std::format("    particle.sizeRotSeedRibbon.y += {} * max(deltaTime, 0.0);\n", angularSpeed);
+            break;
+        }
+        case VfxNodeType::SubUvAnimation:
+        {
+            const std::string columns = UniformExpr(compiled.Uniforms, nodeId, "columns", "x", "4.0");
+            const std::string rows = UniformExpr(compiled.Uniforms, nodeId, "rows", "x", "4.0");
+            const std::string speed = UniformExpr(compiled.Uniforms, nodeId, "speed", "x", "1.0");
+            out += std::format("    float subCount_{} = max({}, 1.0) * max({}, 1.0);\n", nodeId, columns, rows);
+            out += std::format("    particle.sizeRotSeedRibbon.w = floor(fract(clamp(age / lifetime, 0.0, 0.9999) * max({}, 0.0)) * subCount_{});\n",
+                               speed, nodeId);
+            break;
+        }
+        case VfxNodeType::CollisionPlane:
+        {
+            const std::string point = UniformExpr(compiled.Uniforms, nodeId, "point", "xyz", "vec3(0.0)");
+            const std::string normal = UniformExpr(compiled.Uniforms, nodeId, "normal", "xyz", "vec3(0.0, 1.0, 0.0)");
+            const std::string bounce = UniformExpr(compiled.Uniforms, nodeId, "bounce", "x", "0.4");
+            const std::string friction = UniformExpr(compiled.Uniforms, nodeId, "friction", "x", "0.2");
+            out += std::format("    vec3 cpN_{} = normalize(dot({}, {}) > 1.0e-8 ? {} : vec3(0.0, 1.0, 0.0));\n",
+                               nodeId, normal, normal, normal);
+            out += std::format("    float cpDist_{} = dot(pos - {}, cpN_{});\n", nodeId, point, nodeId);
+            out += std::format("    if (cpDist_{} < 0.0) {{ pos -= cpN_{} * cpDist_{}; float cpVn_{} = dot(vel, cpN_{}); if (cpVn_{} < 0.0) {{ vec3 cpVt_{} = vel - cpN_{} * cpVn_{}; vel = cpVt_{} * (1.0 - clamp({}, 0.0, 1.0)) - cpN_{} * (cpVn_{} * clamp({}, 0.0, 1.0)); }} }}\n",
+                               nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, friction, nodeId, nodeId, bounce);
+            break;
+        }
         }
     }
 
@@ -528,6 +685,169 @@ std::string EmitWgslCompute(const VfxGraph& graph,
             const std::string meshSlot = UniformExpr(compiled.Uniforms, nodeId, "meshSlot", "x", "0.0");
             out += std::format("    // Output mode: instanced mesh slot {}\n", meshSlot);
             out += "    particle.prevPosAndRestitution = vec4<f32>(particle.positionAge.xyz, particle.prevPosAndRestitution.w);\n";
+            break;
+        }
+        case VfxNodeType::SpawnPeriodic:
+        {
+            const std::string count = UniformExpr(compiled.Uniforms, nodeId, "count", "x", "16.0");
+            const std::string period = UniformExpr(compiled.Uniforms, nodeId, "period", "x", "0.5");
+            out += std::format("    let spPeriod_{} = max({}, 0.01);\n", nodeId, period);
+            out += std::format("    if ((elapsedTime - floor(elapsedTime / spPeriod_{}) * spPeriod_{}) < deltaTime && wasBorn) {{ spawnCount += u32(max({}, 0.0)); }}\n",
+                               nodeId, nodeId, count);
+            break;
+        }
+        case VfxNodeType::SpawnOnDistance:
+        {
+            const std::string distance = UniformExpr(compiled.Uniforms, nodeId, "distance", "x", "0.25");
+            const std::string minSpeed = UniformExpr(compiled.Uniforms, nodeId, "minSpeed", "x", "0.1");
+            out += std::format("    if (length(vel) >= max({}, 0.0) && length(vel) * deltaTime >= max({}, 0.001)) {{ spawnCount += 1u; }}\n",
+                               minSpeed, distance);
+            break;
+        }
+        case VfxNodeType::InitPositionCone:
+        {
+            const std::string origin = UniformExpr(compiled.Uniforms, nodeId, "origin", "xyz", "vec3<f32>(0.0)");
+            const std::string radius = UniformExpr(compiled.Uniforms, nodeId, "radius", "x", "0.5");
+            const std::string height = UniformExpr(compiled.Uniforms, nodeId, "height", "x", "1.0");
+            out += std::format("    if (wasBorn) {{ let h_{} = fract(randDir.y * 0.5 + 0.5); let a_{} = (randDir.x * 0.5 + 0.5) * 6.2831853; let r_{} = max({}, 0.0) * h_{}; pos = {} + vec3<f32>(cos(a_{}) * r_{}, h_{} * max({}, 0.0), sin(a_{}) * r_{}); }}\n",
+                               nodeId, nodeId, nodeId, radius, nodeId, origin, nodeId, nodeId, nodeId, height, nodeId, nodeId);
+            break;
+        }
+        case VfxNodeType::InitPositionRing:
+        {
+            const std::string center = UniformExpr(compiled.Uniforms, nodeId, "center", "xyz", "vec3<f32>(0.0)");
+            const std::string radius = UniformExpr(compiled.Uniforms, nodeId, "radius", "x", "1.0");
+            const std::string thickness = UniformExpr(compiled.Uniforms, nodeId, "thickness", "x", "0.1");
+            out += std::format("    if (wasBorn) {{ let a_{} = (randDir.x * 0.5 + 0.5) * 6.2831853; let r_{} = max({}, 0.0) + randDir.z * max({}, 0.0); pos = {} + vec3<f32>(cos(a_{}) * r_{}, 0.0, sin(a_{}) * r_{}); }}\n",
+                               nodeId, nodeId, radius, thickness, center, nodeId, nodeId, nodeId, nodeId);
+            break;
+        }
+        case VfxNodeType::InitVelocityCone:
+        {
+            const std::string axis = UniformExpr(compiled.Uniforms, nodeId, "axis", "xyz", "vec3<f32>(0.0, 1.0, 0.0)");
+            const std::string angle = UniformExpr(compiled.Uniforms, nodeId, "angle", "x", "0.45");
+            const std::string speed = UniformExpr(compiled.Uniforms, nodeId, "speed", "x", "4.0");
+            out += std::format("    if (wasBorn) {{ let rawAxis_{} = {}; let coneAxis_{} = normalize(select(vec3<f32>(0.0, 1.0, 0.0), rawAxis_{}, dot(rawAxis_{}, rawAxis_{}) > 1.0e-8)); let coneRef_{} = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(coneAxis_{}.y) > 0.9); let coneT_{} = normalize(cross(coneAxis_{}, coneRef_{})); let coneB_{} = cross(coneAxis_{}, coneT_{}); let coneAz_{} = (randDir.x * 0.5 + 0.5) * 6.2831853; let coneSp_{} = tan(clamp({}, 0.0, 1.4)) * fract(abs(randDir.z) * 1.37); vel = normalize(coneAxis_{} + (coneT_{} * cos(coneAz_{}) + coneB_{} * sin(coneAz_{})) * coneSp_{}) * {}; }}\n",
+                               nodeId, axis, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, angle, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, speed);
+            break;
+        }
+        case VfxNodeType::InitSize:
+        {
+            const std::string minSize = UniformExpr(compiled.Uniforms, nodeId, "minSize", "x", "0.15");
+            const std::string maxSize = UniformExpr(compiled.Uniforms, nodeId, "maxSize", "x", "0.35");
+            out += std::format("    if (wasBorn) {{ particle.sizeRotSeedRibbon.x = max(mix({}, {}, fract(randDir.y * 0.5 + 0.5)), 0.001); }}\n",
+                               minSize, maxSize);
+            break;
+        }
+        case VfxNodeType::InitColor:
+        {
+            const std::string color = UniformExpr(compiled.Uniforms, nodeId, "color", "xyzw", "vec4<f32>(1.0)");
+            out += std::format("    if (wasBorn) {{ particle.startColor = {}; particle.color = {}; }}\n",
+                               color, color);
+            break;
+        }
+        case VfxNodeType::InitRotation:
+        {
+            const std::string minAngle = UniformExpr(compiled.Uniforms, nodeId, "minAngle", "x", "0.0");
+            const std::string maxAngle = UniformExpr(compiled.Uniforms, nodeId, "maxAngle", "x", "6.2831853");
+            out += std::format("    if (wasBorn) {{ particle.sizeRotSeedRibbon.y = mix({}, {}, fract(randDir.z * 0.5 + 0.5)); }}\n",
+                               minAngle, maxAngle);
+            break;
+        }
+        case VfxNodeType::ForceVortex:
+        {
+            const std::string axis = UniformExpr(compiled.Uniforms, nodeId, "axis", "xyz", "vec3<f32>(0.0, 1.0, 0.0)");
+            const std::string center = UniformExpr(compiled.Uniforms, nodeId, "center", "xyz", "vec3<f32>(0.0)");
+            const std::string strength = UniformExpr(compiled.Uniforms, nodeId, "strength", "x", "3.0");
+            out += std::format("    let rawVAxis_{} = {};\n", nodeId, axis);
+            out += std::format("    let vAxis_{} = normalize(select(vec3<f32>(0.0, 1.0, 0.0), rawVAxis_{}, dot(rawVAxis_{}, rawVAxis_{}) > 1.0e-8));\n",
+                               nodeId, nodeId, nodeId, nodeId);
+            out += std::format("    let vDelta_{} = pos - {};\n", nodeId, center);
+            out += std::format("    vel += normalize(cross(vAxis_{}, vDelta_{}) + vec3<f32>(1.0e-5, 0.0, 0.0)) * ({} * deltaTime);\n",
+                               nodeId, nodeId, strength);
+            break;
+        }
+        case VfxNodeType::ForcePointAttractor:
+        {
+            const std::string target = UniformExpr(compiled.Uniforms, nodeId, "target", "xyz", "vec3<f32>(0.0, 1.0, 0.0)");
+            const std::string strength = UniformExpr(compiled.Uniforms, nodeId, "strength", "x", "6.0");
+            const std::string radius = UniformExpr(compiled.Uniforms, nodeId, "radius", "x", "4.0");
+            out += std::format("    let attrTo_{} = {} - pos;\n", nodeId, target);
+            out += std::format("    let attrDist_{} = length(attrTo_{});\n", nodeId, nodeId);
+            out += std::format("    if (attrDist_{} > 0.0001 && attrDist_{} < max({}, 0.01)) {{ vel += (attrTo_{} / attrDist_{}) * ({} * (1.0 - attrDist_{} / max({}, 0.01)) * deltaTime); }}\n",
+                               nodeId, nodeId, radius, nodeId, nodeId, strength, nodeId, radius);
+            break;
+        }
+        case VfxNodeType::ForceWind:
+        {
+            const std::string direction = UniformExpr(compiled.Uniforms, nodeId, "direction", "xyz", "vec3<f32>(1.0, 0.0, 0.0)");
+            const std::string strength = UniformExpr(compiled.Uniforms, nodeId, "strength", "x", "2.0");
+            const std::string gust = UniformExpr(compiled.Uniforms, nodeId, "gustFrequency", "x", "1.0");
+            out += std::format("    let rawWDir_{} = {};\n", nodeId, direction);
+            out += std::format("    let windDir_{} = normalize(select(vec3<f32>(1.0, 0.0, 0.0), rawWDir_{}, dot(rawWDir_{}, rawWDir_{}) > 1.0e-8));\n",
+                               nodeId, nodeId, nodeId, nodeId);
+            out += std::format("    vel += windDir_{} * ({} * (0.65 + 0.35 * sin(elapsedTime * max({}, 0.0) + pos.x * 0.5)) * deltaTime);\n",
+                               nodeId, strength, gust);
+            break;
+        }
+        case VfxNodeType::ForceTurbulence:
+        {
+            const std::string strength = UniformExpr(compiled.Uniforms, nodeId, "strength", "x", "1.5");
+            const std::string freq = UniformExpr(compiled.Uniforms, nodeId, "frequency", "x", "1.25");
+            const std::string octaves = UniformExpr(compiled.Uniforms, nodeId, "octaves", "x", "2.0");
+            out += std::format("    var turb_{} = vec3<f32>(0.0);\n", nodeId);
+            out += std::format("    var turbFreq_{}: f32 = max({}, 0.01);\n", nodeId, freq);
+            out += std::format("    var turbAmp_{}: f32 = 1.0;\n", nodeId);
+            out += std::format("    let turbOct_{}: i32 = clamp(i32({}), 1, 4);\n", nodeId, octaves);
+            out += std::format("    for (var oct_{}: i32 = 0; oct_{} < turbOct_{}; oct_{} = oct_{} + 1) {{ let tp_{} = pos * turbFreq_{} + vec3<f32>(elapsedTime * 0.4); turb_{} += vec3<f32>(sin(tp_{}.y + tp_{}.z), cos(tp_{}.z - tp_{}.x), sin(tp_{}.x + tp_{}.y)) * turbAmp_{}; turbFreq_{} *= 2.0; turbAmp_{} *= 0.5; }}\n",
+                               nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId);
+            out += std::format("    vel += turb_{} * ({} * deltaTime);\n", nodeId, strength);
+            break;
+        }
+        case VfxNodeType::AlphaOverLife:
+        {
+            const std::string startAlpha = UniformExpr(compiled.Uniforms, nodeId, "startAlpha", "x", "1.0");
+            const std::string endAlpha = UniformExpr(compiled.Uniforms, nodeId, "endAlpha", "x", "0.0");
+            out += std::format("    particle.color.a = clamp(mix({}, {}, clamp(age / lifetime, 0.0, 1.0)), 0.0, 1.0);\n",
+                               startAlpha, endAlpha);
+            break;
+        }
+        case VfxNodeType::VelocityOverLife:
+        {
+            const std::string startScale = UniformExpr(compiled.Uniforms, nodeId, "startScale", "x", "1.0");
+            const std::string endScale = UniformExpr(compiled.Uniforms, nodeId, "endScale", "x", "0.25");
+            out += std::format("    vel *= mix({}, {}, clamp(age / lifetime, 0.0, 1.0));\n",
+                               startScale, endScale);
+            break;
+        }
+        case VfxNodeType::RotationOverLife:
+        {
+            const std::string angularSpeed = UniformExpr(compiled.Uniforms, nodeId, "angularSpeed", "x", "1.5");
+            out += std::format("    particle.sizeRotSeedRibbon.y += {} * deltaTime;\n", angularSpeed);
+            break;
+        }
+        case VfxNodeType::SubUvAnimation:
+        {
+            const std::string columns = UniformExpr(compiled.Uniforms, nodeId, "columns", "x", "4.0");
+            const std::string rows = UniformExpr(compiled.Uniforms, nodeId, "rows", "x", "4.0");
+            const std::string speed = UniformExpr(compiled.Uniforms, nodeId, "speed", "x", "1.0");
+            out += std::format("    let subCount_{} = max({}, 1.0) * max({}, 1.0);\n", nodeId, columns, rows);
+            out += std::format("    particle.sizeRotSeedRibbon.w = floor(fract(clamp(age / lifetime, 0.0, 0.9999) * max({}, 0.0)) * subCount_{});\n",
+                               speed, nodeId);
+            break;
+        }
+        case VfxNodeType::CollisionPlane:
+        {
+            const std::string point = UniformExpr(compiled.Uniforms, nodeId, "point", "xyz", "vec3<f32>(0.0)");
+            const std::string normal = UniformExpr(compiled.Uniforms, nodeId, "normal", "xyz", "vec3<f32>(0.0, 1.0, 0.0)");
+            const std::string bounce = UniformExpr(compiled.Uniforms, nodeId, "bounce", "x", "0.4");
+            const std::string friction = UniformExpr(compiled.Uniforms, nodeId, "friction", "x", "0.2");
+            out += std::format("    let rawCpN_{} = {};\n", nodeId, normal);
+            out += std::format("    let cpN_{} = normalize(select(vec3<f32>(0.0, 1.0, 0.0), rawCpN_{}, dot(rawCpN_{}, rawCpN_{}) > 1.0e-8));\n",
+                               nodeId, nodeId, nodeId, nodeId);
+            out += std::format("    let cpDist_{} = dot(pos - {}, cpN_{});\n", nodeId, point, nodeId);
+            out += std::format("    if (cpDist_{} < 0.0) {{ pos -= cpN_{} * cpDist_{}; let cpVn_{} = dot(vel, cpN_{}); if (cpVn_{} < 0.0) {{ let cpVt_{} = vel - cpN_{} * cpVn_{}; vel = cpVt_{} * (1.0 - clamp({}, 0.0, 1.0)) - cpN_{} * (cpVn_{} * clamp({}, 0.0, 1.0)); }} }}\n",
+                               nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, nodeId, friction, nodeId, nodeId, bounce);
             break;
         }
         }

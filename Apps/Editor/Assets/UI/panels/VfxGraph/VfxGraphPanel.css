@@ -77,7 +77,7 @@
 }
 
 .vfx-graph-code-output {
-	width: 100%;
+	min-width: 100%;
 	flex-shrink: 0;
 	padding: 8px;
 	font-size: 12px;

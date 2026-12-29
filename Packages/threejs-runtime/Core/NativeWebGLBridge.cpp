@@ -1312,9 +1312,31 @@ const char* kWebGLShimScript = R"JS(
                     const ptInstances = [];
                     const ptLights = [];
                     const ptAmbient = [0.06, 0.07, 0.09];
+                    let ptSkyAtmosphere = null;
+                    const mulMat4 = (a, b) => {
+                        const o = new Float32Array(16);
+                        for (let c = 0; c < 4; ++c) {
+                            const b0 = b[c * 4 + 0], b1 = b[c * 4 + 1], b2 = b[c * 4 + 2], b3 = b[c * 4 + 3];
+                            o[c * 4 + 0] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+                            o[c * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+                            o[c * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+                            o[c * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+                        }
+                        return o;
+                    };
+                    const extractUvMat = (tex) => {
+                        if (!tex) return [1, 0, 0, 0, 1, 0];
+                        if (tex.matrixAutoUpdate !== false && typeof tex.updateMatrix === 'function') tex.updateMatrix();
+                        const e = tex.matrix && tex.matrix.elements;
+                        if (!e) return [1, 0, 0, 0, 1, 0];
+                        return [e[0], e[3], e[6], e[1], e[4], e[7]];
+                    };
                     const visitPt = (node) => {
                         if (!node || node.visible === false) return;
                         if (node.__luciaMirrorId && _deletedMirrorIds.has(node.__luciaMirrorId)) return;
+                        if (node.isThreeRTSkyAtmosphere && Array.isArray(node.sunDirection)) {
+                            ptSkyAtmosphere = node;
+                        }
                         if (node.isMesh && node.geometry && node.material && !node.isPoints) {
                             const mat = Array.isArray(node.material) ? node.material[0] : node.material;
                             if (mat && mat.visible !== false) {
@@ -1326,14 +1348,55 @@ const char* kWebGLShimScript = R"JS(
                                     const op = typeof mat.opacity === 'number' ? mat.opacity : 1.0;
                                     const rough = typeof mat.roughness === 'number' ? mat.roughness : (mat.isMeshBasicMaterial ? 0.9 : 0.5);
                                     const metal = typeof mat.metalness === 'number' ? mat.metalness : 0.0;
-                                    ptInstances.push({
-                                        geometryId: gInfo.id,
-                                        modelMatrix: node.matrixWorld ? node.matrixWorld.elements : _identityMat4,
-                                        albedo: [col.r, col.g, col.b, op],
-                                        emissive: [em.r * emI, em.g * emI, em.b * emI, 1.0],
-                                        roughness: rough,
-                                        metalness: metal,
-                                    });
+                                    const trans = typeof mat.transmission === 'number' ? mat.transmission : 0.0;
+                                    const ior = typeof mat.ior === 'number' ? mat.ior : 1.5;
+                                    const alphaCutoff = typeof mat.alphaTest === 'number' ? mat.alphaTest : 0.0;
+                                    const doubleSided = mat.side === 2;
+                                    const mapTex = mat.map || null;
+                                    const albedoTexId = mapTex ? syncTexture(mapTex) : 0;
+                                    const uvMatrix = extractUvMat(mapTex);
+                                    const baseMat = node.matrixWorld ? node.matrixWorld.elements : _identityMat4;
+                                    if (node.isInstancedMesh && node.instanceMatrix && node.instanceMatrix.array && (node.count | 0) > 0) {
+                                        const imArr = node.instanceMatrix.array;
+                                        const icArr = (node.instanceColor && node.instanceColor.array) || null;
+                                        const nInst = node.count | 0;
+                                        for (let k = 0; k < nInst; ++k) {
+                                            const mOff = k * 16;
+                                            const instMat = imArr.subarray ? imArr.subarray(mOff, mOff + 16) : imArr.slice(mOff, mOff + 16);
+                                            const cr = icArr ? icArr[k * 3 + 0] : 1.0;
+                                            const cg = icArr ? icArr[k * 3 + 1] : 1.0;
+                                            const cb = icArr ? icArr[k * 3 + 2] : 1.0;
+                                            ptInstances.push({
+                                                geometryId: gInfo.id,
+                                                modelMatrix: mulMat4(baseMat, instMat),
+                                                albedo: [col.r * cr, col.g * cg, col.b * cb, op],
+                                                emissive: [em.r * emI, em.g * emI, em.b * emI, 1.0],
+                                                roughness: rough,
+                                                metalness: metal,
+                                                albedoTexId,
+                                                uvMatrix,
+                                                transmission: trans,
+                                                ior,
+                                                alphaCutoff,
+                                                doubleSided,
+                                            });
+                                        }
+                                    } else {
+                                        ptInstances.push({
+                                            geometryId: gInfo.id,
+                                            modelMatrix: baseMat,
+                                            albedo: [col.r, col.g, col.b, op],
+                                            emissive: [em.r * emI, em.g * emI, em.b * emI, 1.0],
+                                            roughness: rough,
+                                            metalness: metal,
+                                            albedoTexId,
+                                            uvMatrix,
+                                            transmission: trans,
+                                            ior,
+                                            alphaCutoff,
+                                            doubleSided,
+                                        });
+                                    }
                                 }
                             }
                         } else if (node.isDirectionalLight) {
@@ -1357,6 +1420,38 @@ const char* kWebGLShimScript = R"JS(
                                 posOrDir: [me[12], me[13], me[14], Number(node.distance) || 0],
                                 color: [col.r, col.g, col.b, typeof node.intensity === 'number' ? node.intensity : 1.0],
                             });
+                        } else if (node.isSpotLight) {
+                            const me = node.matrixWorld ? node.matrixWorld.elements : _identityMat4;
+                            const tx = (node.target && node.target.matrixWorld) ? node.target.matrixWorld.elements[12] : 0;
+                            const ty = (node.target && node.target.matrixWorld) ? node.target.matrixWorld.elements[13] : 0;
+                            const tz = (node.target && node.target.matrixWorld) ? node.target.matrixWorld.elements[14] : 0;
+                            let fx = tx - me[12], fy = ty - me[13], fz = tz - me[14];
+                            const len = Math.hypot(fx, fy, fz) || 1;
+                            const outerAngle = typeof node.angle === 'number' ? node.angle : Math.PI / 3;
+                            const penumbra = typeof node.penumbra === 'number' ? node.penumbra : 0.1;
+                            const innerAngle = outerAngle * Math.max(0, 1 - penumbra);
+                            const col = node.color || { r: 1, g: 1, b: 1 };
+                            ptLights.push({
+                                type: 2,
+                                posOrDir: [me[12], me[13], me[14], Number(node.distance) || 0],
+                                color: [col.r, col.g, col.b, typeof node.intensity === 'number' ? node.intensity : 1.0],
+                                dirAndCone: [fx / len, fy / len, fz / len, Math.cos(outerAngle)],
+                                extra: [0, 1, 0, Math.cos(innerAngle)],
+                            });
+                        } else if (node.isRectAreaLight) {
+                            const me = node.matrixWorld ? node.matrixWorld.elements : _identityMat4;
+                            const col = node.color || { r: 1, g: 1, b: 1 };
+                            const nrmX = -me[8], nrmY = -me[9], nrmZ = -me[10];
+                            const nLen = Math.hypot(nrmX, nrmY, nrmZ) || 1;
+                            const upX = me[4], upY = me[5], upZ = me[6];
+                            const uLen = Math.hypot(upX, upY, upZ) || 1;
+                            ptLights.push({
+                                type: 3,
+                                posOrDir: [me[12], me[13], me[14], 0],
+                                color: [col.r, col.g, col.b, typeof node.intensity === 'number' ? node.intensity : 1.0],
+                                dirAndCone: [nrmX / nLen, nrmY / nLen, nrmZ / nLen, Math.max(0.05, Number(node.width) || 1)],
+                                extra: [upX / uLen, upY / uLen, upZ / uLen, Math.max(0.05, Number(node.height) || 1)],
+                            });
                         } else if (node.isAmbientLight || node.isHemisphereLight) {
                             const col = node.color || { r: 1, g: 1, b: 1 };
                             const intensity = typeof node.intensity === 'number' ? node.intensity : 1.0;
@@ -1369,6 +1464,13 @@ const char* kWebGLShimScript = R"JS(
                         }
                     };
                     visitPt(objectOrScene);
+                    if (ptSkyAtmosphere) {
+                        __luciaGlSetPathTracing({
+                            skyMode: 2,
+                            skyIntensity: typeof ptSkyAtmosphere.skyLightIntensity === 'number' ? ptSkyAtmosphere.skyLightIntensity : 1.0,
+                            sunDir: ptSkyAtmosphere.sunDirection,
+                        });
+                    }
 
                     const bg = objectOrScene.background;
                     const hasBg = Boolean(bg && bg.isColor);
@@ -2717,7 +2819,7 @@ JSValue NativeWebGLBridge::JsSetPathTracing(JSContext* ctx, JSValueConst /*thisV
             JS_FreeValue(ctx, v);
             return res;
         };
-        s.Enabled = getBool("enabled", true);
+        s.Enabled = getBool("enabled", s.Enabled);
         s.MaxBounces = std::clamp(getU32("maxBounces", s.MaxBounces), 1u, 12u);
         s.SamplesPerPixel = std::clamp(getU32("samplesPerPixel", s.SamplesPerPixel), 1u, 16u);
         s.Accumulate = getBool("accumulate", s.Accumulate);
@@ -2726,6 +2828,12 @@ JSValue NativeWebGLBridge::JsSetPathTracing(JSContext* ctx, JSValueConst /*thisV
         s.Denoise = getBool("denoise", s.Denoise);
         s.DenoiseStrength = std::clamp(getF32("denoiseStrength", s.DenoiseStrength), 0.0f, 2.0f);
         s.DenoiseIterations = std::clamp(getU32("denoiseIterations", s.DenoiseIterations), 1u, 5u);
+        s.RadianceClamp = std::clamp(getF32("radianceClamp", s.RadianceClamp), 1.0f, 256.0f);
+        s.SkyMode = std::min(getU32("skyMode", s.SkyMode), 2u);
+        JSValue sunArr = JS_GetPropertyStr(ctx, obj, "sunDir");
+        if (!JS_IsUndefined(sunArr) && !JS_IsNull(sunArr))
+            ReadFloatArrayFast(ctx, sunArr, self->m_AtomLength, s.SunDir, 3u);
+        JS_FreeValue(ctx, sunArr);
     }
 
     self->m_Renderer->SetPathTracingSettings(s);
@@ -2742,13 +2850,18 @@ JSValue NativeWebGLBridge::JsGetPathTracingStats(JSContext* ctx, JSValueConst /*
     const uint32_t samples =
         (self && self->m_Renderer) ? self->m_Renderer->PathTracingAccumulatedSamples() : 0u;
     JS_SetPropertyStr(ctx, out, "supported", JS_NewBool(ctx, supported));
+    JS_SetPropertyStr(ctx, out, "hardwareRayQuery", JS_NewBool(ctx, supported));
     JS_SetPropertyStr(ctx, out, "enabled", JS_NewBool(ctx, s.Enabled));
+    JS_SetPropertyStr(ctx, out, "accumulate", JS_NewBool(ctx, s.Accumulate));
     JS_SetPropertyStr(ctx, out, "samples", JS_NewUint32(ctx, samples));
     JS_SetPropertyStr(ctx, out, "maxBounces", JS_NewUint32(ctx, s.MaxBounces));
     JS_SetPropertyStr(ctx, out, "samplesPerPixel", JS_NewUint32(ctx, s.SamplesPerPixel));
     JS_SetPropertyStr(ctx, out, "denoise", JS_NewBool(ctx, s.Denoise));
     JS_SetPropertyStr(ctx, out, "denoiseStrength", JS_NewFloat64(ctx, s.DenoiseStrength));
     JS_SetPropertyStr(ctx, out, "denoiseIterations", JS_NewUint32(ctx, s.DenoiseIterations));
+    JS_SetPropertyStr(ctx, out, "radianceClamp", JS_NewFloat64(ctx, s.RadianceClamp));
+    JS_SetPropertyStr(ctx, out, "skyMode", JS_NewUint32(ctx, s.SkyMode));
+    JS_SetPropertyStr(ctx, out, "activeReconstruction", JS_NewString(ctx, s.Denoise ? "builtin" : "off"));
     return out;
 }
 
@@ -2834,6 +2947,22 @@ JSValue NativeWebGLBridge::JsSubmitPathTraceFrame(JSContext* ctx, JSValueConst /
                 JSValue mv = JS_GetPropertyStr(ctx, item, "metalness");
                 if (JS_IsNumber(mv)) { double d = 0.0; JS_ToFloat64(ctx, &d, mv); inst.Metalness = static_cast<float>(d); }
                 JS_FreeValue(ctx, mv);
+                JSValue tv = JS_GetPropertyStr(ctx, item, "albedoTexId");
+                if (JS_IsNumber(tv)) JS_ToUint32(ctx, &inst.AlbedoTexId, tv);
+                JS_FreeValue(ctx, tv);
+                readArrStr(item, "uvMatrix", inst.UvMatrix, 6u);
+                JSValue trv = JS_GetPropertyStr(ctx, item, "transmission");
+                if (JS_IsNumber(trv)) { double d = 0.0; JS_ToFloat64(ctx, &d, trv); inst.Transmission = static_cast<float>(d); }
+                JS_FreeValue(ctx, trv);
+                JSValue iorv = JS_GetPropertyStr(ctx, item, "ior");
+                if (JS_IsNumber(iorv)) { double d = 1.5; JS_ToFloat64(ctx, &d, iorv); inst.Ior = static_cast<float>(d); }
+                JS_FreeValue(ctx, iorv);
+                JSValue acv = JS_GetPropertyStr(ctx, item, "alphaCutoff");
+                if (JS_IsNumber(acv)) { double d = 0.0; JS_ToFloat64(ctx, &d, acv); inst.AlphaCutoff = static_cast<float>(d); }
+                JS_FreeValue(ctx, acv);
+                JSValue dsv = JS_GetPropertyStr(ctx, item, "doubleSided");
+                if (!JS_IsUndefined(dsv) && !JS_IsNull(dsv)) inst.DoubleSided = JS_ToBool(ctx, dsv) > 0;
+                JS_FreeValue(ctx, dsv);
                 frame.Instances.push_back(inst);
             }
             JS_FreeValue(ctx, item);
@@ -2861,6 +2990,8 @@ JSValue NativeWebGLBridge::JsSubmitPathTraceFrame(JSContext* ctx, JSValueConst /
                 JS_FreeValue(ctx, tv);
                 readArrStr(item, "posOrDir", l.PositionOrDir, 4u);
                 readArrStr(item, "color", l.ColorAndIntensity, 4u);
+                readArrStr(item, "dirAndCone", l.DirAndCone, 4u);
+                readArrStr(item, "extra", l.Extra, 4u);
                 frame.Lights.push_back(l);
             }
             JS_FreeValue(ctx, item);

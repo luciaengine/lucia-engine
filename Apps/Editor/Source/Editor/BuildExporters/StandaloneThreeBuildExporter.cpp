@@ -16,7 +16,10 @@
 #endif
 
 #include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <utility>
+#include <nlohmann/json.hpp>
 
 namespace GameEngine::Editor
 {
@@ -70,13 +73,25 @@ bool RunStandaloneThreeBuild(const BuildSettings& settings, BuildPipeline& pipel
         }
     } cleanup{staging};
 
+    auto hostMetaPath = staging;
+    hostMetaPath += ".host-meta.json";
+    struct HostMetaCleanup
+    {
+        const std::filesystem::path& Path;
+        ~HostMetaCleanup()
+        {
+            std::error_code ignored;
+            std::filesystem::remove(Path, ignored);
+        }
+    } hostMetaCleanup{hostMetaPath};
+
     progress(BuildProgress{BuildProgress::Stage::PreparingProject, 0.05f, "Exporting Standalone Three.js..."});
     const auto scene = std::filesystem::path("Assets") / PathFromUtf8(settings.scenes.front());
     ProcessLaunch launch{
         .Executable = "node",
         .Arguments = {PathToUtf8(script), "--project", PathToUtf8(settings.projectRoot),
                       "--scene", PathToUtf8(scene), "--scene-tool", PathToUtf8(sceneTool),
-                      "--output", PathToUtf8(staging)},
+                      "--output", PathToUtf8(staging), "--host-meta", PathToUtf8(hostMetaPath)},
         .StderrJoinsStdout = true,
     };
 #if !defined(_WIN32)
@@ -144,14 +159,48 @@ bool RunStandaloneThreeBuild(const BuildSettings& settings, BuildPipeline& pipel
         if (packageRequest.Title.empty())
             packageRequest.Title = "Lucia Three.js App";
 
+        ThreeJsRuntime::StandaloneHostPathTracingConfig ptConfig{};
+        if (std::ifstream metaFile(hostMetaPath, std::ios::binary); metaFile.is_open())
+        {
+            std::ostringstream buf;
+            buf << metaFile.rdbuf();
+            const nlohmann::json metaJson = nlohmann::json::parse(buf.str(), nullptr, false);
+            if (!metaJson.is_discarded() && metaJson.is_object())
+            {
+                const float exposureVal = metaJson.value("exposure", 1.0f);
+                if (metaJson.contains("pathTracing") && metaJson["pathTracing"].is_object())
+                {
+                    const nlohmann::json& pt = metaJson["pathTracing"];
+                    ptConfig.HasConfig = true;
+                    ptConfig.Enabled = pt.value("enabled", false);
+                    ptConfig.MaxBounces = pt.value("maxBounces", 4u);
+                    ptConfig.SamplesPerPixel = pt.value("samplesPerPixel", 1u);
+                    ptConfig.Accumulate = pt.value("accumulate", true);
+                    ptConfig.Denoise = pt.value("denoise", true);
+                    ptConfig.DenoiseStrength = pt.value("denoiseStrength", 1.0f);
+                    ptConfig.DenoiseIterations = pt.value("denoiseIterations", 3u);
+                    ptConfig.SkyIntensity = pt.value("skyIntensity", 1.0f);
+                    ptConfig.RadianceClamp = pt.value("radianceClamp", 32.0f);
+                    ptConfig.Exposure = pt.value("exposure", exposureVal);
+                }
+            }
+        }
+        packageRequest.PathTracing = ptConfig;
+
         std::string rendererPref;
-        if (projectSettings.TryGetString(BuildPlatformPrefKey(settings.platformName, "nativeRenderer"), rendererPref))
+        if (projectSettings.TryGetString(BuildPlatformPrefKey(settings.platformName, "nativeRenderer"), rendererPref) &&
+            !rendererPref.empty() && rendererPref != "auto")
         {
             ThreeJsRuntime::HostRendererMode parsedMode = ThreeJsRuntime::HostRendererMode::WebGpu;
             if (!ThreeJsRuntime::ParseHostRendererMode(rendererPref, parsedMode))
                 return fail("Invalid Standalone Three.js nativeRenderer setting '" + rendererPref +
-                            "'. Expected 'webgpu' or 'pathtrace'.");
+                            "'. Expected 'auto', 'webgpu', or 'pathtrace'.");
             packageRequest.DefaultRenderer = parsedMode;
+        }
+        else
+        {
+            packageRequest.DefaultRenderer = ptConfig.Enabled ? ThreeJsRuntime::HostRendererMode::PathTrace
+                                                              : ThreeJsRuntime::HostRendererMode::WebGpu;
         }
 
         ThreeJsRuntime::StandaloneThreeHostPackageResult packageResult{};

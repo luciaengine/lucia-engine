@@ -4914,7 +4914,7 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
         const int j0 = static_cast<int>(std::floor(gTop / step));
         const int j1 = static_cast<int>(std::ceil(gBottom / step));
 
-        const uint32_t dotColor = PackFromARGB(0x36FFFFFFu);
+        const uint32_t dotColor = PackFromARGB(0x28FFFFFFu);
         const float dotSize = std::clamp(1.75f * m_Zoom, 1.35f, 2.25f);
         const float halfDot = dotSize * 0.5f;
 

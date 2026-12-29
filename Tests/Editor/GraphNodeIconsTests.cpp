@@ -181,3 +181,77 @@ TEST(GraphNodeIconsTests, ProceduralGeometryNodesAndCategoriesHaveUniqueIconsAnd
         EXPECT_GE(countColors(iconsDir.parent_path() / "state-tree.svg"), 2u);
     }
 }
+
+TEST(GraphNodeIconsTests, AllGraphNodeSvgsAndVfxIconsAreMultiColoredAndCssMapped)
+{
+    namespace fs = std::filesystem;
+    fs::path stagedConfigDir = TestPaths::ExecutableDirectory();
+    if (stagedConfigDir.filename() == "Tests")
+        stagedConfigDir = stagedConfigDir.parent_path();
+
+    fs::path iconsDir;
+    fs::path cssPath;
+    for (const char* relative :
+         {"Apps/Editor/Assets",
+          "Apps/Editor/Editor.app/Contents/Resources/Assets"})
+    {
+        const fs::path candidateIcons = stagedConfigDir / relative / "Icons" / "GraphNodes";
+        const fs::path candidateCss = stagedConfigDir / relative / "UI" / "theme" / "graph-node-icons.css";
+        if (fs::exists(candidateIcons) && fs::exists(candidateCss))
+        {
+            iconsDir = candidateIcons;
+            cssPath = candidateCss;
+            break;
+        }
+    }
+    if (iconsDir.empty())
+        GTEST_SKIP() << "staged GraphNodes icons/CSS not found under " << stagedConfigDir.string();
+
+    static const std::regex kHexColor(R"(#[0-9A-Fa-f]{6})");
+    auto countColors = [&](const fs::path& svgPath) {
+        std::ifstream in(svgPath);
+        std::string body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        std::unordered_set<std::string> colors;
+        for (std::sregex_iterator it(body.begin(), body.end(), kHexColor), end; it != end; ++it)
+        {
+            std::string hex = it->str();
+            for (char& ch : hex)
+                ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+            if (hex != "#ffffff" && hex != "#000000")
+                colors.insert(hex);
+        }
+        return colors.size();
+    };
+
+    size_t svgCount = 0u;
+    for (const fs::directory_entry& entry : fs::directory_iterator(iconsDir))
+    {
+        if (!entry.is_regular_file() || entry.path().extension() != ".svg")
+            continue;
+        ++svgCount;
+        EXPECT_GE(countColors(entry.path()), 2u) << "Expected multi-colored SVG: " << entry.path().filename().string();
+    }
+    EXPECT_GE(svgCount, 199u);
+    EXPECT_GE(countColors(iconsDir.parent_path() / "VfxGraph.svg"), 2u);
+
+    std::ifstream inCss(cssPath);
+    std::string css((std::istreambuf_iterator<char>(inCss)), std::istreambuf_iterator<char>());
+    for (const char* stem : {
+             "category-vfx-spawn", "category-vfx-init", "category-vfx-force",
+             "category-vfx-overlife", "category-vfx-collision", "category-vfx-output",
+             "vfx-spawn-rate", "vfx-spawn-burst", "vfx-spawn-periodic", "vfx-spawn-distance",
+             "vfx-init-sphere", "vfx-init-box", "vfx-init-cone", "vfx-init-ring",
+             "vfx-init-velocity", "vfx-init-velocity-cone", "vfx-init-lifetime",
+             "vfx-init-size", "vfx-init-color", "vfx-init-rotation",
+             "vfx-force-gravity", "vfx-force-curl", "vfx-force-drag", "vfx-force-vortex",
+             "vfx-force-attractor", "vfx-force-wind", "vfx-force-turbulence",
+             "vfx-color-over-life", "vfx-size-over-life", "vfx-alpha-over-life",
+             "vfx-velocity-over-life", "vfx-rotation-over-life", "vfx-subuv-animation",
+             "vfx-collision-plane",
+             "vfx-billboard-output", "vfx-ribbon-output", "vfx-mesh-output",
+         })
+    {
+        EXPECT_TRUE(fs::exists(iconsDir / (std::string(stem) + ".svg"))) << "Missing VFX SVG: " << stem;
+        EXPECT_NE(css.find(std::string(".gn-icon--") + stem), std::string::npos) << "Missing VFX CSS rule: " << stem;
+    }
+}

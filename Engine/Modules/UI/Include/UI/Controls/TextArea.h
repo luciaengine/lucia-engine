@@ -64,6 +64,15 @@ public:
     void SetReadOnly(bool v) { m_ReadOnly = v; }
     bool IsReadOnly() const { return m_ReadOnly; }
 
+    /// Optional icon paths supplied by the host for text clipboard menus.
+    static void SetClipboardContextMenuIcons(std::string copy, std::string paste);
+
+    /// Offer Cut, Copy, Copy All, Paste, and Select All via the host context menu.
+    void EnableClipboardContextMenu();
+
+    /// Returns true when the primary selection spans at least one byte.
+    bool HasSelection() const { return m_SelectionStart >= 0 && m_SelectionEnd >= 0 && m_SelectionStart != m_SelectionEnd; }
+
     // Selection API for programmatic control
     void SetSelection(int start, int end) { m_SelectionStart = start; m_SelectionEnd = end; m_CaretIndex = end; m_ExtraCursors.clear(); MarkDirty(VisualDirty); }
     int GetCaretIndex() const { return m_CaretIndex; }

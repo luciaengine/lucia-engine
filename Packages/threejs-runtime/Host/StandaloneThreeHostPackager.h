@@ -26,6 +26,7 @@ struct StandaloneThreeHostPackageRequest
     /// Explicit bundle-relative asset paths; when empty, all regular files under BundleDir are discovered.
     std::vector<std::string> AssetRelativePaths;
     bool CopyHostRuntimeLibraries = true;
+    StandaloneHostPathTracingConfig PathTracing{};
 };
 
 /// Paths and counts produced by `StageStandaloneThreeHostPackage`.

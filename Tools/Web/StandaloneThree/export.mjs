@@ -62,9 +62,10 @@ async function exportGame(args) {
         args, options: {
             project: { type: 'string' }, scene: { type: 'string' }, output: { type: 'string' },
             'scene-tool': { type: 'string' }, 'server-simulation': { type: 'boolean' },
+            'host-meta': { type: 'string' },
         },
     });
-    const usage = 'Usage: node Tools/Web/StandaloneThree/export.mjs --project DIR --scene Assets/Scene.scene --scene-tool BIN --output NEW_DIR [--server-simulation]';
+    const usage = 'Usage: node Tools/Web/StandaloneThree/export.mjs --project DIR --scene Assets/Scene.scene --scene-tool BIN --output NEW_DIR [--server-simulation] [--host-meta FILE]';
     if (!values.project || !values.scene || !values.output || !values['scene-tool']) throw new Error(usage);
     const project = await realpath(values.project);
     const assetRoot = await realpath(join(project, 'Assets'));
@@ -168,6 +169,14 @@ async function exportGame(args) {
                 context.onLoad({ filter: /.*/, namespace: 'lucia-no-shallow-water' }, () => ({
                     contents: 'export const createLuciaShallowWater = null;',
                 }));
+                context.onResolve({ filter: /^lucia:local-path-tracer$/ }, () => {
+                    return scene.pathTracing?.enabled
+                        ? { path: fileURLToPath(new URL('./path-tracer.mjs', import.meta.url)) }
+                        : { path: 'path-tracer', namespace: 'lucia-no-path-tracer' };
+                });
+                context.onLoad({ filter: /.*/, namespace: 'lucia-no-path-tracer' }, () => ({
+                    contents: 'export const createLuciaPathTracedRenderer = null;',
+                }));
                 context.onResolve({ filter: /^lucia:session$/ }, () => ({
                     path: fileURLToPath(new URL('./session.mjs', import.meta.url)),
                 }));
@@ -242,6 +251,12 @@ async function exportGame(args) {
         throw error;
     } finally {
         await rm(stage, { recursive: true, force: true });
+    }
+    if (values['host-meta']) {
+        await writeFile(resolve(values['host-meta']), JSON.stringify({
+            pathTracing: scene.pathTracing ?? null,
+            exposure: scene.exposure,
+        }, null, 2) + '\n');
     }
     console.log('Standalone Three.js export written to ' + output);
 }

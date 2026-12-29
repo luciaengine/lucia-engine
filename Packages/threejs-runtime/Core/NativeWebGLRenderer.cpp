@@ -724,6 +724,8 @@ void NativeWebGLRenderer::DestroyTexture(uint32_t texId)
         if (it->second.Sampler.IsValid())
             m_Device->DestroySampler(it->second.Sampler);
     }
+    if (m_PathTracer)
+        m_PathTracer->RemoveTexture(texId);
     m_Textures.erase(it);
 }
 
@@ -786,6 +788,13 @@ void NativeWebGLRenderer::QueueTextureUpload(uint32_t texId, uint32_t width, uin
         t.MipLevels = targetMips;
         t.Format = format;
         t.CurrentState = Rendering::ResourceState::Undefined;
+    }
+
+    if (m_PathTracer && m_PathTracer->IsSupported() &&
+        (format == Rendering::TextureFormat::RGBA8_UNORM || format == Rendering::TextureFormat::RGBA8_SRGB) &&
+        byteCount >= static_cast<size_t>(width) * static_cast<size_t>(height) * 4u)
+    {
+        m_PathTracer->UpsertTexture(texId, width, height, static_cast<const uint8_t*>(pixelBytes), flipY);
     }
 
     // Coalesce repeated same-size same-frame updates in place before falling back to append.
@@ -1165,6 +1174,12 @@ void NativeWebGLRenderer::SetGeometryAttribute(uint32_t geomId, const std::strin
         ++it->second.PathTraceData.Version;
         it->second.PathTraceDirty = true;
     }
+    else if (itemSize == 2u && name == "uv")
+    {
+        it->second.PathTraceData.Uvs.assign(data, data + static_cast<size_t>(vertexCount) * 2u);
+        ++it->second.PathTraceData.Version;
+        it->second.PathTraceDirty = true;
+    }
 }
 
 void NativeWebGLRenderer::SetGeometryInterleavedAttribute(uint32_t geomId, const std::string& name, uint32_t sharedBufId,
@@ -1198,19 +1213,22 @@ void NativeWebGLRenderer::SetGeometryInterleavedAttribute(uint32_t geomId, const
     attr.VertexCount = vertexCount;
     attr.Instanced = instanced;
 
-    if (itemSize == 3u && (name == "position" || name == "normal"))
+    if ((itemSize == 3u && (name == "position" || name == "normal")) || (itemSize == 2u && name == "uv"))
     {
         if (const auto sbIt = m_SharedVertexBuffers.find(sharedBufId);
             sbIt != m_SharedVertexBuffers.end() && !sbIt->second.CpuBytes.empty())
         {
             const auto& raw = sbIt->second.CpuBytes;
-            auto& dstVec = (name == "position") ? it->second.PathTraceData.Positions : it->second.PathTraceData.Normals;
-            dstVec.resize(static_cast<size_t>(vertexCount) * 3u);
+            auto& dstVec = (name == "position")
+                               ? it->second.PathTraceData.Positions
+                               : ((name == "normal") ? it->second.PathTraceData.Normals : it->second.PathTraceData.Uvs);
+            dstVec.resize(static_cast<size_t>(vertexCount) * itemSize);
             for (uint32_t v = 0; v < vertexCount; ++v)
             {
                 const size_t byteOff = static_cast<size_t>(offsetBytes) + static_cast<size_t>(v) * strideBytes;
-                if (byteOff + 3u * sizeof(float) <= raw.size())
-                    std::memcpy(&dstVec[v * 3u], raw.data() + byteOff, 3u * sizeof(float));
+                if (byteOff + static_cast<size_t>(itemSize) * sizeof(float) <= raw.size())
+                    std::memcpy(&dstVec[static_cast<size_t>(v) * itemSize], raw.data() + byteOff,
+                                static_cast<size_t>(itemSize) * sizeof(float));
             }
             ++it->second.PathTraceData.Version;
             it->second.PathTraceDirty = true;

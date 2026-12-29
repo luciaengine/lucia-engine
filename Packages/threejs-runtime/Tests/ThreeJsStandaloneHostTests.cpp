@@ -416,4 +416,48 @@ TEST(ThreeJsStandaloneHostTests, ConvertsRgba8ToBgra8PreservingGreenAndAlpha)
     EXPECT_FALSE(ConvertRgba8ToBgra8(srcTight.data(), dstTight.data(), 2u, 2u, 4u, 8u));
 }
 
+TEST(ThreeJsStandaloneHostTests, ManifestRoundTripsOptionalPathTracingConfig)
+{
+    StandaloneHostManifest source;
+    source.Title = "RT Showcase";
+    source.Entry = "index.html";
+    source.DefaultRenderer = HostRendererMode::PathTrace;
+    source.Assets = {"game.js"};
+    source.PathTracing.HasConfig = true;
+    source.PathTracing.Enabled = true;
+    source.PathTracing.MaxBounces = 6u;
+    source.PathTracing.SamplesPerPixel = 2u;
+    source.PathTracing.Accumulate = true;
+    source.PathTracing.Denoise = true;
+    source.PathTracing.DenoiseStrength = 0.85f;
+    source.PathTracing.DenoiseIterations = 4u;
+    source.PathTracing.SkyIntensity = 1.4f;
+    source.PathTracing.RadianceClamp = 48.0f;
+    source.PathTracing.Exposure = 1.15f;
+
+    const std::string json = SerializeStandaloneHostManifest(source);
+    StandaloneHostManifest parsed;
+    std::string error;
+    ASSERT_TRUE(LoadStandaloneHostManifestFromJson(json, parsed, error)) << error;
+    EXPECT_EQ(parsed.DefaultRenderer, HostRendererMode::PathTrace);
+    EXPECT_TRUE(parsed.PathTracing.HasConfig);
+    EXPECT_TRUE(parsed.PathTracing.Enabled);
+    EXPECT_EQ(parsed.PathTracing.MaxBounces, 6u);
+    EXPECT_EQ(parsed.PathTracing.SamplesPerPixel, 2u);
+    EXPECT_TRUE(parsed.PathTracing.Accumulate);
+    EXPECT_TRUE(parsed.PathTracing.Denoise);
+    EXPECT_NEAR(parsed.PathTracing.DenoiseStrength, 0.85f, 1.0e-5f);
+    EXPECT_EQ(parsed.PathTracing.DenoiseIterations, 4u);
+    EXPECT_NEAR(parsed.PathTracing.SkyIntensity, 1.4f, 1.0e-5f);
+    EXPECT_NEAR(parsed.PathTracing.RadianceClamp, 48.0f, 1.0e-5f);
+    EXPECT_NEAR(parsed.PathTracing.Exposure, 1.15f, 1.0e-5f);
+
+    // Manifests without pathTracing keep HasConfig = false and Enabled = false.
+    const char* kLegacyJson = R"({"schemaVersion":1,"title":"Raster","entry":"index.html","defaultRenderer":"webgpu","assets":["game.js"]})";
+    StandaloneHostManifest legacy;
+    ASSERT_TRUE(LoadStandaloneHostManifestFromJson(kLegacyJson, legacy, error)) << error;
+    EXPECT_FALSE(legacy.PathTracing.HasConfig);
+    EXPECT_FALSE(legacy.PathTracing.Enabled);
+}
+
 } // namespace

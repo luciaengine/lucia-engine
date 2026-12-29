@@ -8,6 +8,7 @@
 #include "UI/UIManager.h"
 #include "UI/ResolvedStyle.h"
 #include "UI/Controls/ScrollView.h"
+#include "UI/Interaction/ContextMenuManipulator.h"
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
 #include "Platform/SystemMetrics.h"
@@ -637,17 +638,92 @@ std::string TextArea::GetSelectedText() const {
     return text.substr(static_cast<size_t>(begin), static_cast<size_t>(end - begin));
 }
 
+namespace {
+std::string s_TextAreaClipboardCopyIcon;
+std::string s_TextAreaClipboardPasteIcon;
+} // namespace
+
+void TextArea::SetClipboardContextMenuIcons(std::string copy, std::string paste)
+{
+    s_TextAreaClipboardCopyIcon = std::move(copy);
+    s_TextAreaClipboardPasteIcon = std::move(paste);
+}
+
+void TextArea::EnableClipboardContextMenu()
+{
+    const auto area = MakeWeakRef(this);
+    const auto runKey = [area](int key)
+    {
+        if (TextArea* target = area.Get())
+            if (UIManager* manager = target->GetOwnerManager())
+                target->OnKey(key, Input::kModControl, manager->GetPlatform());
+    };
+
+    AddManipulator(ContextMenuManipulator::Create({
+        {.Path = "Cut",
+         .OnActivate = [runKey]() { runKey(Input::kKeyCode_X); },
+         .State = [area]()
+         {
+             const TextArea* target = area.Get();
+             return ContextMenuManipulator::ItemState{.Enabled = target && !target->IsReadOnly() && target->HasSelection()};
+         }},
+        {.Path = "Copy",
+         .IconPath = s_TextAreaClipboardCopyIcon,
+         .OnActivate = [runKey]() { runKey(Input::kKeyCode_C); },
+         .State = [area]()
+         {
+             const TextArea* target = area.Get();
+             return ContextMenuManipulator::ItemState{.Enabled = target && target->HasSelection()};
+         }},
+        {.Path = "Copy All",
+         .IconPath = s_TextAreaClipboardCopyIcon,
+         .OnActivate = [area]()
+         {
+             if (TextArea* target = area.Get())
+             {
+                 if (UIManager* manager = target->GetOwnerManager())
+                 {
+                     if (UI::IPlatformApi* platform = manager->GetPlatform())
+                         platform->SetClipboardText(target->GetValue().c_str());
+                 }
+             }
+         },
+         .State = [area]()
+         {
+             const TextArea* target = area.Get();
+             return ContextMenuManipulator::ItemState{.Enabled = target && !target->GetValue().empty()};
+         }},
+        {.Path = "Paste",
+         .IconPath = s_TextAreaClipboardPasteIcon,
+         .OnActivate = [runKey]() { runKey(Input::kKeyCode_V); },
+         .State = [area]()
+         {
+             const TextArea* target = area.Get();
+             return ContextMenuManipulator::ItemState{.Enabled = target && !target->IsReadOnly()};
+         }},
+        {.Path = "Select All",
+         .OnActivate = [runKey]() { runKey(Input::kKeyCode_A); },
+         .State = [area]()
+         {
+             const TextArea* target = area.Get();
+             return ContextMenuManipulator::ItemState{.Enabled = target && !target->GetValue().empty()};
+         }},
+    }));
+}
+
 void TextArea::OnPostLayout() {
     ScrollView* scrollView = FindParentScrollView(this);
     if (!scrollView) return;
 
-    const float curH = GetLayoutHeight();
-
     const ResolvedStyle& rs = GetResolvedStyle();
-    float padT = rs.Layout.Padding.Top;
-    float padB = rs.Layout.Padding.Bottom;
-    float borderT = rs.Layout.BorderWidth.Top;
-    float borderB = rs.Layout.BorderWidth.Bottom;
+    const float padL = rs.Layout.Padding.Left;
+    const float padR = rs.Layout.Padding.Right;
+    const float padT = rs.Layout.Padding.Top;
+    const float padB = rs.Layout.Padding.Bottom;
+    const float borderL = rs.Layout.BorderWidth.Left;
+    const float borderR = rs.Layout.BorderWidth.Right;
+    const float borderT = rs.Layout.BorderWidth.Top;
+    const float borderB = rs.Layout.BorderWidth.Bottom;
 
     TextAreaMetrics m{};
     if (!ComputeMetrics(m))
@@ -661,16 +737,47 @@ void TextArea::OnPostLayout() {
 
     // Height override is a BORDER-box height — that is the box Yoga sizes —
     // so both insets have to be added back or the last line lands under the
-    // bottom border. Compared against curH, which is the border box Yoga solved.
-    float contentH = (int)vLines.size() * m.LineAdvance + padT + padB + borderT + borderB;
-    if (contentH > curH)
+    // bottom border. Match viewport height when content shrinks so scrollbars clear.
+    const float contentH = static_cast<float>(vLines.size()) * m.LineAdvance + padT + padB + borderT + borderB;
+    const float targetH = std::max(scrollView->GetViewportHeight(), contentH);
+    bool changed = false;
     {
         const auto existing = Style().Get(Style::Height);
-        if (!existing.has_value() || !existing->IsPx() || std::fabs(existing->Value - contentH) > 0.5f)
+        if (!existing.has_value() || !existing->IsPx() || std::fabs(existing->Value - targetH) > 0.5f)
         {
-            Style().Set(Style::Height, StyleLength::Px(contentH));
-            MarkDirty(StyleDirty | LayoutDirty);
+            Style().Set(Style::Height, StyleLength::Px(targetH));
+            changed = true;
         }
+    }
+
+    // In unwrapped modes (white-space: pre / nowrap), size width to the longest line
+    // so ScrollView activates its horizontal scrollbar instead of clipping text.
+    if (m.WrapWidth <= 0.0f)
+    {
+        float maxLineW = 0.0f;
+        for (const LineBreakInfo& line : vLines)
+        {
+            if (line.ByteEnd <= line.ByteStart || line.ByteEnd > text.size())
+                continue;
+            const std::string_view slice(text.data() + line.ByteStart, line.ByteEnd - line.ByteStart);
+            const float w = m.Font->MeasureText(slice, m.Px, m.LetterSpacing).metrics.width;
+            if (w > maxLineW)
+                maxLineW = w;
+        }
+        const float contentW = maxLineW + padL + padR + borderL + borderR + 8.0f;
+        const float targetW = std::max(scrollView->GetViewportWidth(), contentW);
+        const auto existingW = Style().Get(Style::Width);
+        if (!existingW.has_value() || !existingW->IsPx() || std::fabs(existingW->Value - targetW) > 0.5f)
+        {
+            Style().Set(Style::Width, StyleLength::Px(targetW));
+            changed = true;
+        }
+    }
+
+    if (changed)
+    {
+        MarkDirty(StyleDirty | LayoutDirty);
+        scrollView->MarkHorizontalMeasureDirty();
     }
 }
 

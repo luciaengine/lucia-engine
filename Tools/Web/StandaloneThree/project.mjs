@@ -22,7 +22,21 @@ const fields = {
     uidocument: ['layout', 'style', 'sortorder', 'rendermode', 'renderspace', 'enabled'],
     netidentity: ['netid', 'authority', 'alwaysrelevant', 'relevanceradius', 'ownerpeerid'],
     replicatedtransform: ['interpolationspeed', 'positionthreshold', 'rotationthreshold', 'syncscale', 'syncposition', 'syncrotation'],
-    threejsscene: ['entryscript', 'autostart'],
+    threejsscene: [
+        'entryscript', 'autostart', 'pathtracingenabled', 'usenativepathtracer',
+        'pathtracingmaxbounces', 'pathtracingsamplesperpixel', 'pathtracingaccumulate', 'pathtracingexposure',
+        'pathtracingskyintensity', 'pathtracingdenoise', 'pathtracingdenoisestrength', 'pathtracingdenoiseiterations',
+    ],
+    postprocessvolume: [
+        'weight', 'priority', 'volumelayers', 'look', 'isglobal', 'shape', 'blenddistance',
+        'extents', 'radius', 'halfheight', 'enabled',
+    ],
+    pathtracingeffect: [
+        'enabled', 'maxbounces', 'samplesperpixel', 'accumulate', 'denoise', 'denoisestrength',
+        'denoiseiterations', 'skyintensity', 'radianceclamp', 'adaptiveresolution',
+        'interactiveresolutionscale', 'internalresolutionscale', 'temporalupscale', 'radiancecache',
+        'restirgi', 'checkerboardtracing', 'hybridgbufferprimary', 'wavefrontsorting', 'rasteralbedoreuse',
+    ],
     shallowwater: [
         'shape', 'halfextents', 'gridresolution', 'edgefeather',
         'wavespeed', 'swellamplitude', 'foamdecay',
@@ -44,12 +58,7 @@ const inactiveFields = {
         'autoexposurecompensationcurve', 'includeuiinpostprocessing', 'volumelayers',
     ]),
     light: new Set([
-        'innerangle', 'outerangle', 'areashape', 'areawidth', 'areaheight', 'arearadius',
         'fogcontribution', 'fogdensityboost', 'foganisotropy', 'fogoriginfade', 'colortemperature',
-    ]),
-    threejsscene: new Set([
-        'pathtracingmaxbounces', 'pathtracingsamplesperpixel', 'pathtracingaccumulate', 'pathtracingexposure',
-        'pathtracingskyintensity', 'pathtracingdenoise', 'pathtracingdenoisestrength', 'pathtracingdenoiseiterations',
     ]),
 };
 const defaultOnly = {
@@ -62,7 +71,7 @@ const defaultOnly = {
     light: { falloff: 0, decay: 2, cascadecount: 4, shadowresolutiontier: 0, shadowangulardiameter: 0.53, usecolortemperature: false },
     meshrenderer: { meshnamehash: 0, renderlayers: [0], motionvectors: true },
     threejsscene: {
-        usesharedscene: true, pathtracingenabled: false, usenativepathtracer: false, resolutionscale: 1, threeroot: '', weblibraryroot: '',
+        usesharedscene: true, resolutionscale: 1, threeroot: '', weblibraryroot: '',
     },
 };
 
@@ -78,7 +87,7 @@ function supportedField(component, key, value) {
 }
 
 const primitives = new Set(['Cube', 'Sphere']);
-const lightTypes = new Map([[0, 'Directional'], [1, 'Point'], [3, 'Ambient']]);
+const lightTypes = new Map([[0, 'Directional'], [1, 'Point'], [2, 'Spot'], [3, 'Ambient']]);
 
 export async function projectFile(root, path) {
     if (typeof path !== 'string' || !path || isAbsolute(path)) {
@@ -174,10 +183,13 @@ async function projectMaterial(project, assetRoot, reference, images) {
         mat.surfaceShader !== 'Surfaces/standard_pbr.glsl' ||
         Object.keys(mat.textures ?? {}).some(key => key !== 'albedoMap' && mat.textures[key] != null) ||
         (mat.properties?.opacity !== undefined && mat.properties.opacity !== 1) ||
-        Object.keys(mat.properties ?? {}).some(key => !['baseColor', 'roughness', 'metallic', 'alphaCutoff', 'opacity'].includes(key))) {
+        Object.keys(mat.properties ?? {}).some(key => ![
+            'baseColor', 'roughness', 'metallic', 'alphaCutoff', 'opacity',
+            'emissiveColor', 'emissiveIntensity', 'transmission', 'ior',
+        ].includes(key))) {
         throw new Error('Expected opaque or masked Standard PBR with at most an albedo map: ' + relative(project, materialFile));
     }
-    return {
+    const result = {
         color: tuple(mat.properties?.baseColor ?? [0.8, 0.8, 0.8, 1], 4, 0, 1).slice(0, 3),
         roughness: number(mat.properties?.roughness ?? 0.5, 0, 1),
         metalness: number(mat.properties?.metallic ?? 0, 0, 1),
@@ -186,6 +198,19 @@ async function projectMaterial(project, assetRoot, reference, images) {
         alphaTest: mat.alphaMode === 'Mask' ? number(mat.properties?.alphaCutoff ?? 0.5, 0, 1) : 0,
         opacity: mat.alphaMode === 'Mask' ? (mat.properties?.baseColor?.[3] ?? 1) : 1,
     };
+    if (mat.properties?.emissiveColor !== undefined) {
+        result.emissive = tuple(mat.properties.emissiveColor, 4, 0).slice(0, 3);
+    }
+    if (mat.properties?.emissiveIntensity !== undefined) {
+        result.emissiveIntensity = number(mat.properties.emissiveIntensity, 0);
+    }
+    if (mat.properties?.transmission !== undefined) {
+        result.transmission = number(mat.properties.transmission, 0, 1);
+    }
+    if (mat.properties?.ior !== undefined) {
+        result.ior = number(mat.properties.ior, 1.01, 4);
+    }
+    return result;
 }
 
 export async function projectScene(catalog, project, assetRoot, sceneFile, serverSimulation) {
@@ -198,6 +223,9 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
     let cameraId;
     let exposure = 1;
     let hasGameLogic = false;
+    let bestPt = null;
+    let bestPtPriority = -Infinity;
+    let threeJsPt = null;
     for (const row of catalog.entities) {
         try {
             const props = row.properties;
@@ -243,6 +271,10 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
                     object.light = {
                         type, color: tuple(light.color ?? [1, 1, 1], 3, 0, 1), intensity: number(light.intensity ?? 1, 0),
                         range: number(light.range ?? 10, 0), castsShadows: flag(light.castsshadows ?? false),
+                        ...(type === 'Spot' ? {
+                            innerAngle: number(light.innerangle ?? 0.35, 0, 1.56),
+                            outerAngle: number(light.outerangle ?? 0.65, 0.01, 1.57),
+                        } : {}),
                     };
                 }
             }
@@ -446,6 +478,29 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
                 };
             }
 
+            if (props.pathtracingeffect && flag(props.pathtracingeffect.enabled ?? false)) {
+                const pt = props.pathtracingeffect;
+                const vol = props.postprocessvolume;
+                const volEnabled = vol ? flag(vol.enabled ?? true) : true;
+                const volGlobal = vol ? flag(vol.isglobal ?? true) : true;
+                const volPriority = vol ? number(vol.priority ?? 0) : 0;
+                if (volEnabled && volGlobal && volPriority >= bestPtPriority) {
+                    bestPtPriority = volPriority;
+                    bestPt = {
+                        enabled: true,
+                        maxBounces: Math.round(number(pt.maxbounces ?? 4, 1, 12)),
+                        samplesPerPixel: Math.round(number(pt.samplesperpixel ?? 1, 1, 16)),
+                        accumulate: flag(pt.accumulate ?? true),
+                        denoise: flag(pt.denoise ?? true),
+                        denoiseStrength: number(pt.denoisestrength ?? 1.0, 0, 2),
+                        denoiseIterations: Math.round(number(pt.denoiseiterations ?? 3, 1, 5)),
+                        skyIntensity: number(pt.skyintensity ?? 1.0, 0.05, 16),
+                        radianceClamp: number(pt.radianceclamp ?? 32.0, 1, 256),
+                        hybridGBufferPrimary: flag(pt.hybridgbufferprimary ?? true),
+                    };
+                }
+            }
+
             if (props.threejsscene) {
                 if (entry !== undefined || !flag(props.threejsscene.autostart ?? true)) {
                     throw new Error('Expected one auto-start Three.js scene');
@@ -453,6 +508,21 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
                 entry = await projectFile(project, props.threejsscene.entryscript);
                 if (!['.js', '.mjs'].includes(extname(entry))) throw new Error('Entry script must be an ES module');
                 hostId = row.id;
+                if (flag(props.threejsscene.pathtracingenabled ?? false)) {
+                    const tjs = props.threejsscene;
+                    threeJsPt = {
+                        enabled: true,
+                        maxBounces: Math.round(number(tjs.pathtracingmaxbounces ?? 4, 1, 12)),
+                        samplesPerPixel: Math.round(number(tjs.pathtracingsamplesperpixel ?? 1, 1, 16)),
+                        accumulate: flag(tjs.pathtracingaccumulate ?? true),
+                        denoise: flag(tjs.pathtracingdenoise ?? true),
+                        denoiseStrength: number(tjs.pathtracingdenoisestrength ?? 1.0, 0, 2),
+                        denoiseIterations: Math.round(number(tjs.pathtracingdenoiseiterations ?? 3, 1, 5)),
+                        skyIntensity: number(tjs.pathtracingskyintensity ?? 1.0, 0.05, 16),
+                        radianceClamp: 32,
+                        exposure: number(tjs.pathtracingexposure ?? exposure, 0.05, 32),
+                    };
+                }
             }
             const renderableCount = Number(!!object.mesh) + Number(!!object.light) + Number(!!object.camera) +
                 Number(!!object.sprite) + Number(!!object.tileMap) + Number(!!object.shallowWater);
@@ -465,6 +535,7 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
     if (!cameraId) throw new Error(sceneFile + ' needs one enabled camera');
     if (!entry && !hasGameLogic && !entities.some(e => e.shallowWater)) throw new Error(sceneFile + ' needs one Three.js entry or GameLogicGraph');
     const simulation = serverSimulation ? undefined : projectSimulation(catalog, entities, sceneFile);
+    const pathTracing = bestPt ?? threeJsPt;
     return {
         entry,
         scene: {
@@ -476,6 +547,7 @@ export async function projectScene(catalog, project, assetRoot, sceneFile, serve
             hostId,
             exposure,
             simulation,
+            ...(pathTracing ? { pathTracing } : {}),
         },
     };
 }

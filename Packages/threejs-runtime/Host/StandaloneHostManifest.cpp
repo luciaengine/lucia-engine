@@ -4,6 +4,7 @@
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 
+#include <algorithm>
 #include <fstream>
 #include <optional>
 #include <sstream>
@@ -206,6 +207,37 @@ bool LoadStandaloneHostManifestFromJson(std::string_view jsonText,
         }
     }
 
+    if (document.contains("pathTracing"))
+    {
+        const nlohmann::json& pt = document["pathTracing"];
+        if (!pt.is_object())
+        {
+            outError = "Manifest field 'pathTracing' must be an object.";
+            return false;
+        }
+        parsed.PathTracing.HasConfig = true;
+        if (pt.contains("enabled") && pt["enabled"].is_boolean())
+            parsed.PathTracing.Enabled = pt["enabled"].get<bool>();
+        if (pt.contains("maxBounces") && pt["maxBounces"].is_number_unsigned())
+            parsed.PathTracing.MaxBounces = std::clamp(pt["maxBounces"].get<uint32_t>(), 1u, 12u);
+        if (pt.contains("samplesPerPixel") && pt["samplesPerPixel"].is_number_unsigned())
+            parsed.PathTracing.SamplesPerPixel = std::clamp(pt["samplesPerPixel"].get<uint32_t>(), 1u, 16u);
+        if (pt.contains("accumulate") && pt["accumulate"].is_boolean())
+            parsed.PathTracing.Accumulate = pt["accumulate"].get<bool>();
+        if (pt.contains("denoise") && pt["denoise"].is_boolean())
+            parsed.PathTracing.Denoise = pt["denoise"].get<bool>();
+        if (pt.contains("denoiseStrength") && pt["denoiseStrength"].is_number())
+            parsed.PathTracing.DenoiseStrength = std::clamp(pt["denoiseStrength"].get<float>(), 0.0f, 2.0f);
+        if (pt.contains("denoiseIterations") && pt["denoiseIterations"].is_number_unsigned())
+            parsed.PathTracing.DenoiseIterations = std::clamp(pt["denoiseIterations"].get<uint32_t>(), 1u, 5u);
+        if (pt.contains("skyIntensity") && pt["skyIntensity"].is_number())
+            parsed.PathTracing.SkyIntensity = std::clamp(pt["skyIntensity"].get<float>(), 0.05f, 16.0f);
+        if (pt.contains("radianceClamp") && pt["radianceClamp"].is_number())
+            parsed.PathTracing.RadianceClamp = std::clamp(pt["radianceClamp"].get<float>(), 1.0f, 256.0f);
+        if (pt.contains("exposure") && pt["exposure"].is_number())
+            parsed.PathTracing.Exposure = std::clamp(pt["exposure"].get<float>(), 0.05f, 32.0f);
+    }
+
     outManifest = std::move(parsed);
     return true;
 }
@@ -281,6 +313,21 @@ std::string SerializeStandaloneHostManifest(const StandaloneHostManifest& manife
     document["width"] = manifest.Width;
     document["height"] = manifest.Height;
     document["assets"] = manifest.Assets;
+    if (manifest.PathTracing.HasConfig)
+    {
+        nlohmann::ordered_json pt;
+        pt["enabled"] = manifest.PathTracing.Enabled;
+        pt["maxBounces"] = manifest.PathTracing.MaxBounces;
+        pt["samplesPerPixel"] = manifest.PathTracing.SamplesPerPixel;
+        pt["accumulate"] = manifest.PathTracing.Accumulate;
+        pt["denoise"] = manifest.PathTracing.Denoise;
+        pt["denoiseStrength"] = manifest.PathTracing.DenoiseStrength;
+        pt["denoiseIterations"] = manifest.PathTracing.DenoiseIterations;
+        pt["skyIntensity"] = manifest.PathTracing.SkyIntensity;
+        pt["radianceClamp"] = manifest.PathTracing.RadianceClamp;
+        pt["exposure"] = manifest.PathTracing.Exposure;
+        document["pathTracing"] = std::move(pt);
+    }
     return document.dump(2) + "\n";
 }
 
