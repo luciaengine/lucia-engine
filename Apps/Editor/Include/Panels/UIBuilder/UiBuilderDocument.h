@@ -141,6 +141,8 @@ public:
 
     /// Resets the document to a single default root container and clears history.
     void Reset();
+    /// Resets the document and populates a starter demo UI layout with clean undo history.
+    void LoadDemoLayout();
 
     uint64_t GetRootId() const { return m_RootId; }
     size_t GetNodeCount() const { return m_Nodes.size(); }

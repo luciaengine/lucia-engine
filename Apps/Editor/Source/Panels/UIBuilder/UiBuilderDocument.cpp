@@ -633,6 +633,155 @@ void UiBuilderDocument::Reset()
     ++m_Version;
 }
 
+void UiBuilderDocument::LoadDemoLayout()
+{
+    Reset();
+
+    UiBuilderStyle rootStyle;
+    rootStyle.FlexDirection = UiFlexDirection::Column;
+    rootStyle.Gap = 12.0f;
+    rootStyle.Padding = UiBoxEdges::Uniform(24.0f);
+    rootStyle.HasBackgroundColor = true;
+    rootStyle.BackgroundColorArgb = 0xFF1B1F26u;
+    rootStyle.HasBorderRadius = true;
+    rootStyle.BorderRadius = 8.0f;
+    SetStyle(m_RootId, rootStyle);
+
+    // Header bar
+    const uint64_t headerBarId = AddNode(m_RootId, UiWidgetKind::Panel, "header_bar");
+    UiBuilderStyle headerStyle;
+    headerStyle.FlexDirection = UiFlexDirection::Row;
+    headerStyle.JustifyContent = UiJustifyContent::SpaceBetween;
+    headerStyle.AlignItems = UiAlignItems::Center;
+    headerStyle.Gap = 10.0f;
+    headerStyle.Padding = UiBoxEdges::Uniform(10.0f);
+    headerStyle.Height = UiLength::Px(48.0f);
+    headerStyle.HasBackgroundColor = true;
+    headerStyle.BackgroundColorArgb = 0xFF252B36u;
+    headerStyle.HasBorderRadius = true;
+    headerStyle.BorderRadius = 6.0f;
+    SetStyle(headerBarId, headerStyle);
+
+    const uint64_t titleLabelId = AddNode(headerBarId, UiWidgetKind::Label, "title_label", "Player HUD");
+    UiBuilderStyle titleStyle;
+    titleStyle.Width = UiLength::Px(180.0f);
+    titleStyle.Height = UiLength::Px(28.0f);
+    titleStyle.HasFontSize = true;
+    titleStyle.FontSize = 16.0f;
+    titleStyle.HasTextColor = true;
+    titleStyle.TextColorArgb = 0xFFF2F5FAu;
+    SetStyle(titleLabelId, titleStyle);
+
+    const uint64_t statusBadgeId = AddNode(headerBarId, UiWidgetKind::Label, "status_badge", "Level 12");
+    UiBuilderStyle badgeStyle;
+    badgeStyle.Width = UiLength::Px(100.0f);
+    badgeStyle.Height = UiLength::Px(26.0f);
+    badgeStyle.HasFontSize = true;
+    badgeStyle.FontSize = 12.0f;
+    badgeStyle.HasTextColor = true;
+    badgeStyle.TextColorArgb = 0xFF9BD0FFu;
+    badgeStyle.HasBackgroundColor = true;
+    badgeStyle.BackgroundColorArgb = 0xFF1E3248u;
+    badgeStyle.HasBorderRadius = true;
+    badgeStyle.BorderRadius = 4.0f;
+    SetStyle(statusBadgeId, badgeStyle);
+
+    // Stats & controls panel
+    const uint64_t statsPanelId = AddNode(m_RootId, UiWidgetKind::Panel, "stats_panel");
+    UiBuilderStyle statsStyle;
+    statsStyle.FlexDirection = UiFlexDirection::Column;
+    statsStyle.Gap = 8.0f;
+    statsStyle.Padding = UiBoxEdges::Uniform(14.0f);
+    statsStyle.Height = UiLength::Px(184.0f);
+    statsStyle.HasBackgroundColor = true;
+    statsStyle.BackgroundColorArgb = 0xFF222731u;
+    statsStyle.HasBorderRadius = true;
+    statsStyle.BorderRadius = 6.0f;
+    SetStyle(statsPanelId, statsStyle);
+
+    const uint64_t healthLabelId = AddNode(statsPanelId, UiWidgetKind::Label, "health_label", "Health");
+    UiBuilderStyle healthLabelStyle;
+    healthLabelStyle.Height = UiLength::Px(20.0f);
+    healthLabelStyle.HasFontSize = true;
+    healthLabelStyle.FontSize = 12.0f;
+    healthLabelStyle.HasTextColor = true;
+    healthLabelStyle.TextColorArgb = 0xFFC8D0DCu;
+    SetStyle(healthLabelId, healthLabelStyle);
+
+    const uint64_t healthBarId = AddNode(statsPanelId, UiWidgetKind::ProgressBar, "health_bar");
+    SetNumericValue(healthBarId, 0.78f);
+    UiBuilderStyle healthBarStyle;
+    healthBarStyle.Height = UiLength::Px(18.0f);
+    healthBarStyle.HasBackgroundColor = true;
+    healthBarStyle.BackgroundColorArgb = 0xFF2E7D4Fu;
+    healthBarStyle.HasBorderRadius = true;
+    healthBarStyle.BorderRadius = 4.0f;
+    SetStyle(healthBarId, healthBarStyle);
+
+    const uint64_t volumeSliderId = AddNode(statsPanelId, UiWidgetKind::Slider, "volume_slider");
+    SetNumericValue(volumeSliderId, 0.65f);
+    UiBuilderStyle sliderStyle;
+    sliderStyle.Height = UiLength::Px(24.0f);
+    sliderStyle.HasBackgroundColor = true;
+    sliderStyle.BackgroundColorArgb = 0xFF2E3644u;
+    sliderStyle.HasBorderRadius = true;
+    sliderStyle.BorderRadius = 4.0f;
+    SetStyle(volumeSliderId, sliderStyle);
+
+    const uint64_t hintsToggleId = AddNode(statsPanelId, UiWidgetKind::Toggle, "hints_toggle", "Show Hints");
+    SetChecked(hintsToggleId, true);
+    UiBuilderStyle toggleStyle;
+    toggleStyle.Height = UiLength::Px(26.0f);
+    SetStyle(hintsToggleId, toggleStyle);
+
+    const uint64_t searchInputId = AddNode(statsPanelId, UiWidgetKind::TextInput, "search_input");
+    SetPlaceholder(searchInputId, "Search inventory...");
+    UiBuilderStyle inputStyle;
+    inputStyle.Height = UiLength::Px(28.0f);
+    inputStyle.HasBackgroundColor = true;
+    inputStyle.BackgroundColorArgb = 0xFF191D24u;
+    inputStyle.HasBorderRadius = true;
+    inputStyle.BorderRadius = 4.0f;
+    SetStyle(searchInputId, inputStyle);
+
+    // Actions row
+    const uint64_t actionsRowId = AddNode(m_RootId, UiWidgetKind::Container, "actions_row");
+    UiBuilderStyle actionsStyle;
+    actionsStyle.FlexDirection = UiFlexDirection::Row;
+    actionsStyle.JustifyContent = UiJustifyContent::FlexEnd;
+    actionsStyle.AlignItems = UiAlignItems::Center;
+    actionsStyle.Gap = 10.0f;
+    actionsStyle.Padding = UiBoxEdges::Uniform(8.0f);
+    actionsStyle.Height = UiLength::Px(48.0f);
+    SetStyle(actionsRowId, actionsStyle);
+
+    const uint64_t resetBtnId = AddNode(actionsRowId, UiWidgetKind::Button, "reset_btn", "Reset");
+    UiBuilderStyle resetBtnStyle;
+    resetBtnStyle.Width = UiLength::Px(110.0f);
+    resetBtnStyle.Height = UiLength::Px(32.0f);
+    resetBtnStyle.HasBackgroundColor = true;
+    resetBtnStyle.BackgroundColorArgb = 0xFF333944u;
+    resetBtnStyle.HasTextColor = true;
+    resetBtnStyle.TextColorArgb = 0xFFE5E9F0u;
+    resetBtnStyle.HasBorderRadius = true;
+    resetBtnStyle.BorderRadius = 4.0f;
+    SetStyle(resetBtnId, resetBtnStyle);
+
+    const uint64_t applyBtnId = AddNode(actionsRowId, UiWidgetKind::Button, "apply_btn", "Apply");
+    UiBuilderStyle applyBtnStyle;
+    applyBtnStyle.Width = UiLength::Px(120.0f);
+    applyBtnStyle.Height = UiLength::Px(32.0f);
+    applyBtnStyle.HasBackgroundColor = true;
+    applyBtnStyle.BackgroundColorArgb = 0xFF2F6FEDu;
+    applyBtnStyle.HasTextColor = true;
+    applyBtnStyle.TextColorArgb = 0xFFFFFFFFu;
+    applyBtnStyle.HasBorderRadius = true;
+    applyBtnStyle.BorderRadius = 4.0f;
+    SetStyle(applyBtnId, applyBtnStyle);
+
+    ClearHistory();
+}
+
 const UiBuilderNode* UiBuilderDocument::FindNode(uint64_t nodeId) const
 {
     for (const UiBuilderNode& node : m_Nodes)

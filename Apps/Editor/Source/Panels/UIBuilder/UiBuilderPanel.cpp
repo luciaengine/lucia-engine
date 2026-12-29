@@ -184,9 +184,11 @@ void UiBuilderPanel::Register()
 
 UiBuilderPanel::UiBuilderPanel()
     : AssetBoundDockPanel("UI Builder", std::string(kAssetSourceAliasEditor), kLayoutAssetPath, {}),
-      m_SelectedNodeId(m_Document.GetRootId()),
+      m_SelectedNodeId(0),
       m_LastCanvasSize{kDefaultPreviewWidth, kDefaultPreviewHeight}
 {
+    m_Document.LoadDemoLayout();
+    m_SelectedNodeId = m_Document.GetRootId();
     AddClass("ui-builder-panel");
     RequestSubtreeStyleAssetPath(kStyleAssetPath, std::string(kAssetSourceAliasEditor));
     RegisterEventHandler(kEventKeyDown, [this](UIEvent& event) { OnPanelKey(event); });
@@ -550,6 +552,8 @@ void UiBuilderPanel::BindElements()
 
     m_SyncingProperties = false;
     RebuildAll();
+    if (TextArea* exportOutput = m_ExportOutput.Get())
+        exportOutput->SetValueWithoutNotify(BuildExportBundle(m_Document));
 }
 
 void UiBuilderPanel::RebuildAll()

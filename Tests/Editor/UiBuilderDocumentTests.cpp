@@ -317,6 +317,43 @@ TEST(UiBuilderDocumentTests, ComputesFlexPreviewLayoutAndHitTestsDeepestWidget)
     EXPECT_EQ(document.HitTestPreview({200.0f, 60.0f}, viewport), rootId);
 }
 
+TEST(UiBuilderDocumentTests, LoadDemoLayoutPopulatesBalancedRoundTrippingStarterUi)
+{
+    UiBuilderDocument demo;
+    demo.LoadDemoLayout();
+
+    constexpr const char* kExpectedIds[] = {
+        "root",         "header_bar",   "title_label",   "status_badge",
+        "stats_panel",  "health_label", "health_bar",    "volume_slider",
+        "hints_toggle", "search_input", "actions_row",   "reset_btn",
+        "apply_btn",
+    };
+    EXPECT_EQ(demo.GetNodeCount(), std::size(kExpectedIds));
+    EXPECT_FALSE(demo.CanUndo());
+    EXPECT_FALSE(demo.CanRedo());
+    for (const char* id : kExpectedIds)
+        EXPECT_NE(demo.FindNodeByElementId(id), nullptr) << id;
+
+    const std::string xml = demo.ExportXml();
+    const std::string css = demo.ExportCss();
+    UiBuilderDocument roundTrip;
+    std::string error;
+    ASSERT_TRUE(roundTrip.ImportXmlAndCss(xml, css, error)) << error;
+    EXPECT_EQ(roundTrip.ExportXml(), xml);
+    EXPECT_EQ(roundTrip.ExportCss(), css);
+
+    const Mathematics::Vector2 viewport{640.0f, 360.0f};
+    const std::vector<UiBuilderLayoutRect> rects = demo.ComputePreviewLayout(viewport);
+    ASSERT_EQ(rects.size(), std::size(kExpectedIds));
+    for (const UiBuilderLayoutRect& rect : rects)
+    {
+        EXPECT_GE(rect.Position.x, 0.0f) << rect.NodeId;
+        EXPECT_GE(rect.Position.y, 0.0f) << rect.NodeId;
+        EXPECT_LE(rect.Position.x + rect.Size.x, viewport.x + 0.5f) << rect.NodeId;
+        EXPECT_LE(rect.Position.y + rect.Size.y, viewport.y + 0.5f) << rect.NodeId;
+    }
+}
+
 TEST(UiBuilderPanelTests, RegistersDescriptorAndConstructsStandalonePanel)
 {
     UiBuilderPanel::Register();
@@ -330,6 +367,15 @@ TEST(UiBuilderPanelTests, RegistersDescriptorAndConstructsStandalonePanel)
     auto* builderPanel = dynamic_cast<UiBuilderPanel*>(panelElement.get());
     ASSERT_NE(builderPanel, nullptr);
     EXPECT_EQ(builderPanel->GetSelectedNodeId(), builderPanel->GetDocument().GetRootId());
+}
+
+TEST(UiBuilderPanelTests, StartsWithDefaultDemoUiLayout)
+{
+    UiBuilderPanel panel;
+    EXPECT_EQ(panel.GetDocument().GetNodeCount(), 13u);
+    EXPECT_NE(panel.GetDocument().FindNodeByElementId("header_bar"), nullptr);
+    EXPECT_FALSE(panel.GetDocument().CanUndo());
+    EXPECT_EQ(panel.GetSelectedNodeId(), panel.GetDocument().GetRootId());
 }
 
 TEST(UiBuilderPanelTests, FloatPropertyFieldsAndLabelsSupportDragScrubbing)
