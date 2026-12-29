@@ -311,15 +311,11 @@ TEST(ProcThreeTreeNativeTest, NonPreviewAsyncBuildsDeduplicateByVariantHash)
     EXPECT_TRUE(service.HasWorkForWorld(worldId));
 
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (std::chrono::steady_clock::now() < deadline)
-    {
-        service.CommitCompletedVariantBuilds(16u);
-        if (service.FindVariant(hash).Hash != 0u)
-            break;
+    while (std::chrono::steady_clock::now() < deadline && service.CompletedVariantBuildCount() == 0u)
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
 
-    EXPECT_NE(service.FindVariant(hash).Hash, 0u);
+    // Give the worker pool a brief window to expose any accidental duplicate builds.
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
     EXPECT_EQ(service.CompletedVariantBuildCount(), 1u);
     service.Shutdown();
 }

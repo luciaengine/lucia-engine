@@ -798,6 +798,12 @@ void ProcThreeTreeService::EnqueueAsyncBuild(uint64_t worldId, ECS::EntityHandle
 
 std::size_t ProcThreeTreeService::CommitCompletedVariantBuilds(std::size_t maxCount)
 {
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (!m_RenderServices)
+            return 0u;
+    }
+
     std::vector<std::pair<uint64_t, AsyncBuildResult>> ready;
     {
         std::lock_guard<std::mutex> wlock(m_WorkerMutex);
