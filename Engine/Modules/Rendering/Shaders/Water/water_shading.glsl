@@ -680,8 +680,11 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
         // Keep opaque mirror coverage in front of the clouds and sky.
         bool capturedClouds;
         vec4 clouds = GE_WATER_CLOUD_REFLECTION(R, capturedClouds);
-        WaterCompositeClouds(clouds, capturedClouds, proceduralSky, planarWeight, environmentShare,
-                             reflectionEmission, environmentReflection);
+        if (capturedClouds || clouds.a < 0.999 || any(greaterThan(clouds.rgb, vec3(0.0))))
+        {
+            WaterCompositeClouds(clouds, capturedClouds, proceduralSky, planarWeight, environmentShare,
+                                 reflectionEmission, environmentReflection);
+        }
 #endif
     }
     vec3 emittedSky = reflectionEmission.rgb;

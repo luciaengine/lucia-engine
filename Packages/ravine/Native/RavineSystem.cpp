@@ -106,6 +106,26 @@ void RavineSystem::Update(ECS::World& world, float32 deltaTime)
     m_WorldId = world.GetWorldId();
     const float rawDt = std::clamp(deltaTime, 0.0f, 0.1f);
 
+    bool hasAnyEntity = false;
+    world.Query<ECS::Read<Components::RavineGorge>>()
+        .Each([&](ECS::EntityHandle, const Components::RavineGorge& comp) {
+            if (comp.Enabled && comp.RenderInSceneView)
+                hasAnyEntity = true;
+        });
+    if (!hasAnyEntity)
+    {
+        if (!m_Entities.empty())
+        {
+            m_Entities.clear();
+            if (m_RenderServices)
+            {
+                if (auto* feature = m_RenderServices->GetFeature<RavineRenderFeature>())
+                    feature->ClearEntities(m_WorldId);
+            }
+        }
+        return;
+    }
+
     std::unordered_set<std::uint64_t> seen;
     std::vector<RavineSceneEntity> activeForRender;
 

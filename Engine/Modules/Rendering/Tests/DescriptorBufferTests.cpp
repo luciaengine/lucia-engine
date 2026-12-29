@@ -331,6 +331,46 @@ TEST_F(DescriptorBufferFixture, Pool_SpillWarningNamesTheExhaustedRegion)
     sinkPtr->UnregisterCallback(callbackId);
 }
 
+TEST_F(DescriptorBufferFixture, Pool_PersistentBlockSizeAvoidsSpillForLargePersistentSet)
+{
+    Logger::Log::Initialize({});
+    auto sink = std::make_unique<Logger::CallbackSink>();
+    auto* sinkPtr = sink.get();
+    auto persistentWarnings = std::make_shared<std::atomic<int>>(0);
+    const std::uint64_t callbackId = sinkPtr->RegisterCallback(
+        [persistentWarnings](const Logger::LogMessage& msg)
+        {
+            if (msg.Message.find("VulkanDescriptorBufferPool") != std::string::npos &&
+                msg.Message.find("persistent region full") != std::string::npos)
+            {
+                persistentWarnings->fetch_add(1);
+            }
+        });
+    Logger::Log::AddSink(std::move(sink));
+
+    VulkanDescriptorBufferPool pool;
+    VulkanDescriptorBufferPool::Config cfg;
+    cfg.BlockSize = 4096;
+    cfg.PersistentBlockSize = 64 * 1024;
+    cfg.FramesInFlight = 2;
+    ASSERT_TRUE(pool.Initialize(*vk, cfg));
+    pool.SetCurrentFrame(0);
+
+    const VkDeviceSize align = pool.OffsetAlignment();
+    const VkDeviceSize bigPersistent = 32 * 1024;
+    auto p = pool.AllocatePersistent(bigPersistent, align);
+    ASSERT_TRUE(p.IsValid());
+    auto f = pool.Allocate(align, align);
+    ASSERT_TRUE(f.IsValid());
+    EXPECT_EQ(f.Buffer, p.Buffer);
+    EXPECT_GE(f.Offset, cfg.PersistentBlockSize);
+
+    Logger::Log::Flush();
+    EXPECT_EQ(persistentWarnings->load(), 0);
+
+    sinkPtr->UnregisterCallback(callbackId);
+}
+
 // LayoutCache_EligibleBucketsSeparate removed: DB-vs-pool is now a device-wide
 // attribute (DeviceDesc::descriptorBuffers). A single device routes every
 // layout through the same path, so the historical "two layouts, two buckets"

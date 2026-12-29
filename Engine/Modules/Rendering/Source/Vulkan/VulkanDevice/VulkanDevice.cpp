@@ -896,8 +896,9 @@ bool VulkanDevice::CreateDeviceAndResources(const DeviceDesc& desc)
     {
         m_DescriptorBufferPool = std::make_unique<VulkanDescriptorBufferPool>();
         VulkanDescriptorBufferPool::Config cfg;
-        cfg.BlockSize      = 256 * 1024; // 256 KiB; spill-grow handles bursty frames
-        cfg.FramesInFlight = MAX_FRAMES_IN_FLIGHT;
+        cfg.BlockSize           = 256 * 1024; // 256 KiB per-frame; spill-grow handles bursty frames
+        cfg.PersistentBlockSize = 2 * 1024 * 1024; // 2 MiB persistent for bindless descriptor sets
+        cfg.FramesInFlight      = MAX_FRAMES_IN_FLIGHT;
         if (!m_DescriptorBufferPool->Initialize(*this, cfg))
         {
             Logger::Log::Error("VulkanDevice: failed to initialize descriptor-buffer pool; falling back to legacy path for this frame");

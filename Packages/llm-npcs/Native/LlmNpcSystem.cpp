@@ -280,6 +280,12 @@ LlmResponse OpenAiCompatibleLlmBackend::Complete(const LlmRequest& request)
 
 void LlmNpcSystem::Update(ECS::World& world, float32 deltaTime)
 {
+    bool hasAny = false;
+    world.Query<ECS::Read<Components::LlmNpc>>().Each(
+        [&](ECS::EntityHandle, const Components::LlmNpc&) { hasAny = true; });
+    if (!hasAny)
+        return;
+
     const std::uint64_t worldId = world.GetWorldId();
     const double safeDt = (std::isfinite(deltaTime) && deltaTime > 0.0f)
         ? static_cast<double>(deltaTime)

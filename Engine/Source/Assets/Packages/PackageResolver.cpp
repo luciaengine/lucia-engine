@@ -647,7 +647,11 @@ PackageResolution PackageResolver::Resolve(const std::filesystem::path& projectR
         if (nextPriority > kPackageMountPriorityMax && !bandOverflowWarned)
         {
             result.Warnings.push_back(
-                "more packages than the priority band 30..69 holds; later packages share priority 69");
+                "more packages than the priority band " +
+                std::to_string(kPackageMountPriorityBase) + ".." +
+                std::to_string(kPackageMountPriorityMax) +
+                " holds; later packages share priority " +
+                std::to_string(kPackageMountPriorityMax));
             bandOverflowWarned = true;
         }
         ++nextPriority;

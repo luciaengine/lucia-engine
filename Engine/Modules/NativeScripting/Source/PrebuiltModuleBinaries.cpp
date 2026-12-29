@@ -2,6 +2,7 @@
 
 #include "NativeScripting/BuildCacheRecord.h"
 #include "Types/Fnv1a.h"
+#include "Types/StringUtils.h"
 
 #include <system_error>
 
@@ -109,12 +110,35 @@ PrebuiltModuleLookup FindPrebuiltModule(const std::filesystem::path& prebuiltRoo
         return lookup;
     }
 
-    const std::filesystem::path dll = lookup.PlatformDir / PrebuiltModuleFileName(moduleName);
+    const std::string expectedFileName = PrebuiltModuleFileName(moduleName);
+    std::filesystem::path dll = lookup.PlatformDir / expectedFileName;
     if (!std::filesystem::exists(dll, ec))
     {
-        lookup.Reason = "'" + dll.filename().string() + "' missing in '" +
-                        lookup.PlatformDir.generic_string() + "'";
-        return lookup;
+        std::filesystem::path caseMatch;
+        size_t matchCount = 0;
+        std::error_code dirEc;
+        for (std::filesystem::directory_iterator it(lookup.PlatformDir, dirEc), end;
+             !dirEc && it != end; it.increment(dirEc))
+        {
+            std::error_code fileEc;
+            if (!it->is_regular_file(fileEc))
+                continue;
+            if (EqualsIgnoreCase(it->path().filename().string(), expectedFileName))
+            {
+                caseMatch = it->path();
+                ++matchCount;
+            }
+        }
+        if (matchCount == 1)
+        {
+            dll = std::move(caseMatch);
+        }
+        else
+        {
+            lookup.Reason = "'" + expectedFileName + "' missing in '" +
+                            lookup.PlatformDir.generic_string() + "'";
+            return lookup;
+        }
     }
 
     // Optional engine-ABI marker: when the author pinned the engine identity,

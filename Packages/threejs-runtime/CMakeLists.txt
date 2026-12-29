@@ -163,7 +163,7 @@ endif()
 if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
     ge_add_engine_package_module(GePkgModule_ThreeJsRuntime
         PACKAGE threejs-runtime
-        MODULE_NAME ThreeJsRuntime
+        MODULE_NAME ThreejsRuntime
         SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/Native"
         KIND runtime
         PREBUILT_SUBDIR Binaries/Runtime)

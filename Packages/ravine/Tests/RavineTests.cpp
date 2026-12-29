@@ -1,5 +1,6 @@
 #include "RavineCamera.h"
 #include "RavineComponent.h"
+#include "RavineRenderFeature.h"
 #include "RavineSceneSchema.h"
 #include "RavineSession.h"
 
@@ -7,6 +8,7 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "Engine/Rendering/RenderServices.h"
 #include "Scene/SceneSchemaRegistry.h"
 
 #include <gtest/gtest.h>
@@ -300,6 +302,22 @@ TEST(RavineTests, NativeRenderGorgeAndUnderwater)
 
     session->Shutdown();
 #endif
+}
+
+TEST(RavineRenderFeature, IdleFeatureReportsNoDynamicDepth)
+{
+    GameEngine::Engine::Renderer::RenderServices services;
+    auto& feature = services.EnsureFeature<GameEngine::Ravine::RavineRenderFeature>(services);
+    EXPECT_FALSE(feature.WritesDynamicDepth());
+
+    GameEngine::Ravine::RavineSceneEntity entity{};
+    entity.EntityKey = 1u;
+    entity.WorldId = 7u;
+    feature.SetActiveEntities(7u, {entity});
+    EXPECT_TRUE(feature.WritesDynamicDepth());
+
+    feature.ClearEntities(7u);
+    EXPECT_FALSE(feature.WritesDynamicDepth());
 }
 
 } // namespace

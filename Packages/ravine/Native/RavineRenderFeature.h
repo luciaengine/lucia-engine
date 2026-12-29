@@ -13,6 +13,7 @@
 #include "Types/ScopedSubscription.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -49,7 +50,7 @@ public:
     explicit RavineRenderFeature(Engine::Renderer::RenderServices& services);
     ~RavineRenderFeature() override;
 
-    bool WritesDynamicDepth() const override { return true; }
+    bool WritesDynamicDepth() const override { return m_HasActiveEntities.load(std::memory_order_relaxed); }
     void OnViewReleased(Rendering::ViewId viewId) override;
     void OnDeviceRebuilt(Rendering::IDevice* device) override;
 
@@ -118,6 +119,7 @@ private:
 
     std::mutex m_EntitiesMutex;
     std::unordered_map<std::uint64_t, std::vector<RavineSceneEntity>> m_EntitiesByWorld;
+    std::atomic<bool> m_HasActiveEntities{false};
 
     std::mutex m_TexturesMutex;
     std::unordered_map<std::uint64_t, EntityViewTextures> m_EntityViewTextures;

@@ -65,20 +65,23 @@ bool VulkanDescriptorBufferPool::Initialize(VulkanDevice& device, const Config& 
     //   ...
     // m_Config, not cfg: the derive above may have adjusted the copy, and the
     // rest of Initialize must agree with what later frames read.
-    const VkDeviceSize perRegion = AlignUp(m_Config.BlockSize, m_OffsetAlignment);
+    const VkDeviceSize perFrameRegion = AlignUp(m_Config.BlockSize, m_OffsetAlignment);
+    const VkDeviceSize persistentRegion =
+        AlignUp(m_Config.PersistentBlockSize > 0 ? m_Config.PersistentBlockSize : m_Config.BlockSize,
+                m_OffsetAlignment);
 
     std::lock_guard<std::mutex> lk(m_Mutex);
     m_Persistent = FrameState{};
     m_Persistent.Primary.BaseOffset = 0;
-    m_Persistent.Primary.Size       = perRegion;
+    m_Persistent.Primary.Size       = persistentRegion;
     m_Persistent.Primary.Cursor     = 0;
 
     m_Frames.clear();
     m_Frames.resize(m_Config.FramesInFlight);
     for (uint32_t i = 0; i < m_Config.FramesInFlight; ++i)
     {
-        m_Frames[i].Primary.BaseOffset = perRegion * (VkDeviceSize{1} + i);
-        m_Frames[i].Primary.Size       = perRegion;
+        m_Frames[i].Primary.BaseOffset = persistentRegion + perFrameRegion * i;
+        m_Frames[i].Primary.Size       = perFrameRegion;
         m_Frames[i].Primary.Cursor     = 0;
     }
 
@@ -91,8 +94,11 @@ bool VulkanDescriptorBufferPool::EnsureBackingBufferLocked()
 {
     if (m_BackingBuffer != VK_NULL_HANDLE)
         return true;
-    const VkDeviceSize perRegion = AlignUp(m_Config.BlockSize, m_OffsetAlignment);
-    const VkDeviceSize totalSize = perRegion * (VkDeviceSize{1} + m_Config.FramesInFlight);
+    const VkDeviceSize perFrameRegion = AlignUp(m_Config.BlockSize, m_OffsetAlignment);
+    const VkDeviceSize persistentRegion =
+        AlignUp(m_Config.PersistentBlockSize > 0 ? m_Config.PersistentBlockSize : m_Config.BlockSize,
+                m_OffsetAlignment);
+    const VkDeviceSize totalSize = persistentRegion + perFrameRegion * m_Config.FramesInFlight;
     return CreateBackingBufferLocked(totalSize);
 }
 
@@ -286,10 +292,12 @@ bool VulkanDescriptorBufferPool::PushSpillBlockLocked(FrameState& frame, VkDevic
     const char* regionName = persistent ? "persistent" : "per-frame";
     const char* remedy     = persistent
                                ? "the live persistent sets outgrew the region (destroyed sets' "
-                                 "bytes are reused); raise Config::BlockSize"
+                                 "bytes are reused); raise Config::PersistentBlockSize"
                                : "raise Config::BlockSize";
 
-    const VkDeviceSize size = std::max<VkDeviceSize>(m_Config.BlockSize, requestSize);
+    const VkDeviceSize defaultRegionSize =
+        (persistent && m_Config.PersistentBlockSize > 0) ? m_Config.PersistentBlockSize : m_Config.BlockSize;
+    const VkDeviceSize size = std::max<VkDeviceSize>(defaultRegionSize, requestSize);
 
     VkBufferCreateInfo bi{};
     bi.sType       = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;

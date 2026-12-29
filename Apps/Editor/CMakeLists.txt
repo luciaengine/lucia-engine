@@ -2082,7 +2082,7 @@ ge_add_engine_package_module(GePkgModule_TripoStudioEditor
 if(TARGET ThreeJsRuntimeCore)
 	ge_add_engine_package_module(GePkgModule_ThreeJsEditor
 		PACKAGE threejs-runtime
-		MODULE_NAME ThreeJsRuntime.Editor
+		MODULE_NAME ThreejsRuntime.Editor
 		SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Editor
 		KIND editor
 		PREBUILT_SUBDIR Binaries/Editor)
@@ -2102,7 +2102,7 @@ endif()
 if(TARGET ProcThreeTreeCore)
 	ge_add_engine_package_module(GePkgModule_ProcThreeTreeEditor
 		PACKAGE procthreetree
-		MODULE_NAME ProcThreeTree.Editor
+		MODULE_NAME Procthreetree.Editor
 		SOURCE_ROOT ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Editor
 		KIND editor
 		PREBUILT_SUBDIR Binaries/Editor

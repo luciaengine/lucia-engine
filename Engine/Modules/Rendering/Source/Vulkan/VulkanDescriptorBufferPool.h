@@ -64,10 +64,12 @@ class VulkanDescriptorBufferPool
   public:
     struct Config
     {
-        // Size of each region (persistent + each per-frame ring). The single
-        // backing VkBuffer is sized as BlockSize * (1 + FramesInFlight). If a
-        // region runs out, a separate spill block of this size is allocated.
-        VkDeviceSize BlockSize         = 4 * 1024 * 1024; // 4 MiB per region
+        // Size of each per-frame ring region. If a region runs out, a separate
+        // spill block of this size is allocated.
+        VkDeviceSize BlockSize           = 4 * 1024 * 1024; // 4 MiB per region
+        // Size of the persistent region (0 = use BlockSize). The single backing
+        // VkBuffer is sized as PersistentBlockSize + BlockSize * FramesInFlight.
+        VkDeviceSize PersistentBlockSize = 0;
         // 0 = derive from the device's frames-in-flight at Initialize. A pool
         // with fewer slots than the device paces would rewind a region the
         // GPU is still reading — never default below the device's count.

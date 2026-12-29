@@ -2,6 +2,7 @@
 #include "IntertidalComponent.h"
 #include "IntertidalGpu.h"
 #include "IntertidalPace.h"
+#include "IntertidalRenderFeature.h"
 #include "IntertidalSceneSchema.h"
 #include "IntertidalSession.h"
 #include "IntertidalSettings.h"
@@ -19,6 +20,7 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
+#include "Engine/Rendering/RenderServices.h"
 #include "PhysicsECS/Components/BoxColliderShape.h"
 #include "PhysicsECS/Components/CharacterController.h"
 #include "PhysicsECS/Components/PhysicsCollider.h"
@@ -1525,3 +1527,19 @@ TEST(IntertidalGpu, OpenBasinConservesParticlesAndWaterLevel)
     session.ReleaseViewRenderer(202u);
 }
 #endif
+
+TEST(IntertidalRenderFeature, IdleFeatureReportsNoDynamicDepth)
+{
+    Engine::Renderer::RenderServices services;
+    auto& feature = services.EnsureFeature<IntertidalRenderFeature>(services);
+    EXPECT_FALSE(feature.WritesDynamicDepth());
+
+    IntertidalSceneEntity entity{};
+    entity.EntityKey = 1u;
+    entity.WorldId = 7u;
+    feature.SetActiveEntities(7u, {entity});
+    EXPECT_TRUE(feature.WritesDynamicDepth());
+
+    feature.ClearEntities(7u);
+    EXPECT_FALSE(feature.WritesDynamicDepth());
+}

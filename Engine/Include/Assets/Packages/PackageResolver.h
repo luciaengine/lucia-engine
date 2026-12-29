@@ -11,8 +11,7 @@ namespace GameEngine
 {
 
 // Priority band for package mounts (formalized bands: project = 100,
-// packages = 30..69 in dependency-topo order, editor = 50 in the editor /
-// 0 conceptually below packages once bands are fully formalized).
+// packages = 30..99 in dependency-topo order, editor = 0 below packages).
 //
 // Direction (design call, documented per the package plan §7.4): DEPENDENTS
 // get HIGHER priority than their dependencies. A pack that consumes
@@ -21,7 +20,7 @@ namespace GameEngine
 // (priority 100) shadows every package. Priorities are assigned base+index
 // walking the topo order (dependencies first), clamped to the band max.
 inline constexpr int32_t kPackageMountPriorityBase = 30;
-inline constexpr int32_t kPackageMountPriorityMax = 69;
+inline constexpr int32_t kPackageMountPriorityMax = 99;
 
 // Where a resolved package came from — decides its mount shape (embedded/file
 // packages are mutable + watched; git packages live in the global immutable

@@ -169,7 +169,7 @@ endif()
 if(NOT EMSCRIPTEN AND (BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE)))
     ge_add_engine_package_module(GePkgModule_ProcThreeTree
         PACKAGE procthreetree
-        MODULE_NAME ProcThreeTree
+        MODULE_NAME Procthreetree
         SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/Native"
         KIND runtime
         PREBUILT_SUBDIR Binaries/Runtime

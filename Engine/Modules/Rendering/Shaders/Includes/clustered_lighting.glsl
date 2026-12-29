@@ -37,7 +37,6 @@
 
 #include "surface_io.glsl"   // SurfaceOutput — surface props threaded to the BRDF
 #include "surface_light_response.glsl" // GE_EvaluateSurfaceLight(SurfaceOutput, V, L) + GE_PI
-#include "ltc_area_light.glsl" // Descriptor-free analytic LTC polygon helpers
 
 #ifdef HAS_SHADOWS
 #include "shadow_sampling.glsl"
@@ -197,42 +196,6 @@ vec3 GE_EvaluateAreaLightSample(
     return brdf * lightColor * attenuation * max(sourceArea, 0.001) * sampleWeight;
 }
 
-// Exact horizon-clipped Lambertian form factor for a rectangular emitter using the
-// descriptor-free math helpers in ltc_area_light.glsl (zero extra bindings).
-float GE_EvaluateRectAreaDiffuseFormFactor(
-    vec3 center,
-    vec3 lightNormal,
-    vec3 lightRight,
-    float width,
-    float height,
-    vec3 shadingPos,
-    vec3 shadingNormal,
-    vec3 viewDir)
-{
-    vec3 corners[4];
-    GE_LtcBuildRectVertices(center, lightNormal, lightRight, width, height, corners);
-
-    float nLenSq = dot(shadingNormal, shadingNormal);
-    vec3 unitNormal = nLenSq > GE_LTC_MIN_VECTOR_LENGTH_SQ
-        ? shadingNormal * inversesqrt(nLenSq)
-        : vec3(0.0, 1.0, 0.0);
-
-    vec3 tangent1;
-    vec3 tangent2;
-    GE_LtcBuildShadingBasis(unitNormal, viewDir, tangent1, tangent2);
-
-    vec3 localPoly[8];
-    for (int i = 0; i < 4; ++i)
-    {
-        vec3 rel = corners[i] - shadingPos;
-        localPoly[i] = vec3(dot(rel, tangent1), dot(rel, tangent2), dot(rel, unitNormal));
-    }
-    for (int i = 4; i < 8; ++i)
-        localPoly[i] = vec3(0.0);
-
-    return GE_LtcEvaluatePolygonFormFactor(localPoly, 4, mat3(1.0), false);
-}
-
 vec3 GE_EvaluateAreaLightFinite(
     GE_LightPacked lp,
     vec3 lightColor,
@@ -253,15 +216,18 @@ vec3 GE_EvaluateAreaLightFinite(
     vec3 total = vec3(0.0);
     if (shape == 0u)
     {
-#if !defined(GE_DIFFUSE_TRANSMISSION_ENABLED)
-        // Exact one-sided emitter and horizon clip via LTC polygon helpers.
-        if (dot(posRel - center, normal) <= 0.0)
-            return vec3(0.0);
-        if (GE_EvaluateRectAreaDiffuseFormFactor(center, normal, right, width, height, posRel, so.normalWS, V) <= 0.0)
-            return vec3(0.0);
-#endif
         float hx = 0.5 * width;
         float hy = 0.5 * height;
+#if !defined(GE_DIFFUSE_TRANSMISSION_ENABLED)
+        // Exact one-sided emitter and tangent-horizon check (max over the 4 corners).
+        if (dot(posRel - center, normal) <= 0.0)
+            return vec3(0.0);
+        float maxCornerDot = dot(center - posRel, so.normalWS) +
+                             abs(dot(right, so.normalWS)) * hx +
+                             abs(dot(up, so.normalWS)) * hy;
+        if (maxCornerDot <= 0.0)
+            return vec3(0.0);
+#endif
         float q = 0.57735026919;
         float area = width * height;
         total += GE_EvaluateAreaLightSample(center + right * (-hx * q) + up * (-hy * q), normal, true, area, 0.25, lp, lightColor, so, V, posRel);

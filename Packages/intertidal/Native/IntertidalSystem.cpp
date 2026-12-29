@@ -1232,6 +1232,38 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
     if (!m_RenderServices)
         return;
 
+    const std::uint64_t activeWorldId = world.GetWorldId();
+    bool hasAnyEntity = false;
+    world.Query<ECS::Read<Components::Transform>, ECS::Read<Components::IntertidalWater>>()
+        .Each([&](ECS::EntityHandle,
+                  const Components::Transform&,
+                  const Components::IntertidalWater& comp) {
+            if (comp.Enabled && comp.RenderInSceneView)
+                hasAnyEntity = true;
+        });
+    if (!hasAnyEntity)
+    {
+        bool erased = false;
+        for (auto it = m_Entities.begin(); it != m_Entities.end();)
+        {
+            if (it->first.WorldId == activeWorldId)
+            {
+                it = m_Entities.erase(it);
+                erased = true;
+            }
+            else
+            {
+                ++it;
+            }
+        }
+        if (erased)
+        {
+            if (auto* feature = m_RenderServices->GetFeature<IntertidalRenderFeature>())
+                feature->ClearEntities(activeWorldId);
+        }
+        return;
+    }
+
     float sceneOceanY = 0.0f;
     Mathematics::Vector3 sceneOceanDeep{};
     Mathematics::Vector3 sceneOceanFoam{};
@@ -2002,7 +2034,6 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
                 active.push_back(std::move(autoEntry));
         });
 
-    const std::uint64_t activeWorldId = world.GetWorldId();
     for (auto it = m_Entities.begin(); it != m_Entities.end();)
     {
         if (it->first.WorldId == activeWorldId && seen.find(it->first.EntityKey) == seen.end())
@@ -2012,7 +2043,7 @@ void IntertidalSystem::Update(ECS::World& world, float32 deltaTime)
     }
 
     auto& feature = m_RenderServices->EnsureFeature<IntertidalRenderFeature>(*m_RenderServices);
-    feature.SetActiveEntities(world.GetWorldId(), std::move(active));
+    feature.SetActiveEntities(activeWorldId, std::move(active));
 }
 
 } // namespace GameEngine::Intertidal

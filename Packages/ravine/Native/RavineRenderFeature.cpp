@@ -100,7 +100,7 @@ bool UploadTextureBytes(Rendering::RenderGraph::RGFrame& frame,
 RavineRenderFeature::RavineRenderFeature(Engine::Renderer::RenderServices& services)
     : m_ForwardSubscription(services.RegisterForwardEmit(
           [this](Engine::Renderer::ForwardEmitContext& ctx) { EmitDraws(ctx); },
-          {.WritesDepth = true, .RequiresFrame = true}))
+          {.WritesDepth = false, .RequiresFrame = true}))
 {
 }
 
@@ -117,18 +117,21 @@ void RavineRenderFeature::SetActiveEntities(std::uint64_t worldId,
         m_EntitiesByWorld.erase(worldId);
     else
         m_EntitiesByWorld[worldId] = std::move(entities);
+    m_HasActiveEntities.store(!m_EntitiesByWorld.empty(), std::memory_order_relaxed);
 }
 
 void RavineRenderFeature::ClearEntities(std::uint64_t worldId)
 {
     std::lock_guard<std::mutex> lock(m_EntitiesMutex);
     m_EntitiesByWorld.erase(worldId);
+    m_HasActiveEntities.store(!m_EntitiesByWorld.empty(), std::memory_order_relaxed);
 }
 
 void RavineRenderFeature::ClearAllEntities()
 {
     std::lock_guard<std::mutex> lock(m_EntitiesMutex);
     m_EntitiesByWorld.clear();
+    m_HasActiveEntities.store(false, std::memory_order_relaxed);
 }
 
 void RavineRenderFeature::DestroyEntityViewTextures(EntityViewTextures& slot)
@@ -630,6 +633,7 @@ void RavineRenderFeature::EmitDraws(Engine::Renderer::ForwardEmitContext& contex
         services.EmitForwardSampledRead(*context.Frame, context.ViewId, hdrRG);
         services.EmitForwardSampledRead(*context.Frame, context.ViewId, depthRG);
         services.EmitForwardCommand(context.ViewId, cmd, Engine::Renderer::ForwardDrawDepth::ColourPass);
+        services.NotifyUnversionedMotion(context.ViewId);
     }
 }
 

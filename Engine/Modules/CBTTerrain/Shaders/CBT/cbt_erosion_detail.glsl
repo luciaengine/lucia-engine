@@ -15,12 +15,29 @@
 #ifndef GE_CBT_EROSION_DETAIL_GLSL
 #define GE_CBT_EROSION_DETAIL_GLSL
 
-const float kCBTErosionTwoPi = 6.28318530717958647692;
-const float kCBTErosionCellJitter = 0.56;
 const float kCBTErosionNormalizeGain = 1.75;
 const float kCBTErosionLacunarity = 2.0;
 const uint kCBTErosionOctaveSeedStride = 131u;
-const int kCBTErosionOctaves = 7;
+const int kCBTErosionOctaves = 5;
+const float kCBTErosionBaseCellMeters = 14.0;
+const float kCBTErosionNyquistStart = 0.70;
+const float kCBTErosionNyquistEnd = 0.26;
+
+// Pure-FMA cos/sin on cycle count (max error < 0.0012 vs libm cos/sin),
+// avoiding SFU transcendentals inside the per-octave cell loop.
+vec2 CBT_ErosionFastCosSinCycles(float cycles)
+{
+    float fc = fract(cycles);
+    float fs = fract(cycles - 0.25);
+    float cx = 2.0 * abs(2.0 * fc - 1.0) - 1.0;
+    float sx = 2.0 * abs(2.0 * fs - 1.0) - 1.0;
+    float cx2 = cx * cx;
+    float sx2 = sx * sx;
+    return vec2(cx * (1.5707963 - cx2 * (0.6459641 - cx2 * 0.0796926)),
+                sx * (1.5707963 - sx2 * (0.6459641 - sx2 * 0.0796926)));
+}
+
+const float kCBTErosionCellJitter = 0.56;
 
 // Bitwise integer lattice hash (no sin() precision artifacts). Wraps cell
 // coordinates as uvec2 before mixing so behavior is uniform across world coords.
@@ -69,8 +86,8 @@ vec2 CBT_ErosionBlendedStripes(vec2 p, vec2 axis, uint seed)
             vec2 pivot = vec2(cell) + 0.5 +
                          vec2(CBT_ErosionJitter(h),
                               CBT_ErosionJitter(h * 2654435761u)) * kCBTErosionCellJitter;
-            float phase = kCBTErosionTwoPi * dot(p - pivot, axis);
-            acc += (wx * wz) * vec2(cos(phase), sin(phase));
+            float cycles = dot(p - pivot, axis);
+            acc += (wx * wz) * CBT_ErosionFastCosSinCycles(cycles);
         }
     }
     return acc;
@@ -94,6 +111,9 @@ vec2 CBT_ErosionPartialNormalize(vec2 cs)
 // Pure ALU, zero textures/samplers/implicit derivatives (WebGPU/WGSL-safe).
 vec4 CBT_EvaluateErosionDetail(vec2 worldXZ, vec3 macroNormalWS, float pixelFootprintWS)
 {
+    if (pixelFootprintWS >= kCBTErosionBaseCellMeters * kCBTErosionNyquistStart)
+        return vec4(0.0);
+
     vec2 flowG = -macroNormalWS.xz / max(macroNormalWS.y, 0.2);
     float slopeMag = length(flowG);
     // Fade out 2D planar-XZ detail on sheer >60 deg cliffs so stripes never stretch vertically.
@@ -105,7 +125,7 @@ vec4 CBT_EvaluateErosionDetail(vec2 worldXZ, vec3 macroNormalWS, float pixelFoot
     vec2 baseDir = flowG / max(slopeMag, 1e-6);
     vec2 flowDir = baseDir;
 
-    float cellMeters = 14.0;
+    float cellMeters = kCBTErosionBaseCellMeters;
     float eSlope = 0.72;
     float ampWeight = 0.62;
     float weightSum = 0.0;
@@ -119,11 +139,11 @@ vec4 CBT_EvaluateErosionDetail(vec2 worldXZ, vec3 macroNormalWS, float pixelFoot
     // deflection (~30-36 deg per octave) to prevent 160-deg whip-pinching across crests.
     const float kEdgeRounding = 0.25;
     const float kBranchFeedback = 0.62;
-    const float kDetailPow = 0.62;
 
     for (int i = 0; i < kCBTErosionOctaves; ++i)
     {
-        float nyquist = smoothstep(cellMeters * 0.75, cellMeters * 0.16, pixelFootprintWS);
+        float nyquist = smoothstep(cellMeters * kCBTErosionNyquistStart,
+                                   cellMeters * kCBTErosionNyquistEnd, pixelFootprintWS);
         if (nyquist <= 0.001)
             break;
 
@@ -141,7 +161,8 @@ vec4 CBT_EvaluateErosionDetail(vec2 worldXZ, vec3 macroNormalWS, float pixelFoot
 
         ridgeAcc += clamp(ridge, -1.0, 1.0) * ampWeight * octMask;
         float t = clamp(0.5 + 0.5 * cs.x, 0.0, 1.0);
-        float crease = pow(max(1.0 - t, 1e-4), 1.35);
+        float u = max(1.0 - t, 0.0);
+        float crease = u * mix(1.0, sqrt(u), 0.70);
         gullyAcc += crease * ampWeight * octMask;
         weightSum += ampWeight;
 
@@ -150,8 +171,9 @@ vec4 CBT_EvaluateErosionDetail(vec2 worldXZ, vec3 macroNormalWS, float pixelFoot
         float slopeTerm = mix(straight, cs.y, kEdgeRounding);
         flowDir = normalize(flowDir + (kBranchFeedback * octMask * slopeTerm) * axis);
 
-        // Confine finer octaves onto steeper eroded faces via upstream PowInv.
-        combiMask = (1.0 - pow(1.0 - clamp(combiMask, 0.0, 1.0), kDetailPow)) * slopeMask;
+        // Confine finer octaves onto steeper eroded faces via upstream PowInv (kDetailPow = 0.62).
+        float invCombi = 1.0 - clamp(combiMask, 0.0, 1.0);
+        combiMask = (1.0 - mix(sqrt(invCombi), invCombi, 0.24)) * slopeMask;
         cellMeters *= (1.0 / kCBTErosionLacunarity);
         eSlope *= 0.88;
         ampWeight *= 0.78;

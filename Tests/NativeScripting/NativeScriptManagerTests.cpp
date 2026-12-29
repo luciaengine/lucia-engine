@@ -1781,6 +1781,29 @@ TEST(PrebuiltModuleBinaries, LookupWithoutHostDigestRefusesOnlyMarkedPrebuilts)
     std::filesystem::remove_all(root, ec);
 }
 
+TEST(PrebuiltModuleBinaries, LookupResolvesAsciiCaseMismatchedModuleFileName)
+{
+    const GE_ToolchainFingerprint host = ns::HostToolchainFingerprint();
+    const auto root = MakePrebuiltTempDir();
+    const auto prebuilt = root / "Binaries";
+    const auto platformDir = prebuilt / ns::PrebuiltPlatformDirName(host);
+    const std::string stagedName = ns::PrebuiltModuleFileName("ProcThreeTree");
+    WriteFileAt(platformDir / stagedName, "fake-dll-bytes");
+
+    auto lookup = ns::FindPrebuiltModule(prebuilt, host, "Procthreetree", "");
+    ASSERT_FALSE(lookup.Dll.empty()) << lookup.Reason;
+    std::error_code eqEc;
+    EXPECT_TRUE(std::filesystem::equivalent(lookup.Dll, platformDir / stagedName, eqEc))
+        << lookup.Dll << " vs " << (platformDir / stagedName);
+    EXPECT_TRUE(GameEngine::EqualsIgnoreCase(lookup.Dll.filename().string(), stagedName));
+
+    auto missing = ns::FindPrebuiltModule(prebuilt, host, "OtherModule", "");
+    EXPECT_TRUE(missing.Dll.empty());
+
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+}
+
 TEST(PrebuiltModuleBinaries, LookupFindsMatchingDllAndHonorsMarker)
 {
     const GE_ToolchainFingerprint host = ns::HostToolchainFingerprint();

@@ -1070,89 +1070,136 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float porosity = 0.0;
     bool anyNormalMap = false;
     bool anyAlbedoTex = false;
-    vec3 layerCol[4];
-    vec3 layerNorm[4];
-    float layerRough[4];
-    float layerPorosity[4];
-    float layerAo[4];
-    float layerMetal[4];
+    float maxLayerWeight = max(max(weights.x, weights.y), max(weights.z, weights.w));
+    const bool useHeightBlend = (maxLayerWeight < 0.999) && (tp.HeightBlendContrast > 0.0);
+    vec4 blendW = weights;
     vec4 layerHeights = vec4(0.5);
     const vec3 kHeightLum = vec3(0.299, 0.587, 0.114);
-    GE_CBT_DONT_UNROLL for (int i = 0; i < 4; ++i)
+    if (!useHeightBlend)
     {
-        layerCol[i] = vec3(0.0);
-        layerNorm[i] = normalWS;
-        layerRough[i] = 0.0;
-        layerPorosity[i] = 0.0;
-        layerAo[i] = 1.0;
-        layerMetal[i] = 0.0;
-        // Zeroed entries are the floored and folded-away ones; the survivors carry the whole blend.
-        float w = weights[i];
-        if (w <= 0.0)
-            continue;
-        TerrainMaterialRecordData mat = TerrainMaterials[roles[i]];
-        // A planet's uv0 is a cube-face UV, so a footprint projection would repeat the image per
-        // face. Planar is a heightfield-terrain projection: on a sphere the material shades as
-        // Triplanar. isSphere is uniform per draw.
-        if (isSphere)
-            mat.Flags &= ~CBT_MATFLAG_PLANAR;
-        CBTMaterialUV uv = CBT_MaterialUVs(mat, tpc, uvTiling);
-        // The blend ordinal, not the role: it is what selects a named binding on a profile with
-        // no descriptor indexing (CBT_LAYER_SLOT), and it is ignored on the bindless one.
-        const uint layerOrd = uint(i);
-        const bool hasAlbedo = CBT_MAT_HAS_ALBEDO(mat);
-        const bool hasOrm = CBT_MAT_HAS_ORM(mat);
-        anyAlbedoTex = anyAlbedoTex || hasAlbedo;
-        // The variation reads the point from the planet's center, so a planet's ground keeps its pattern
-        // wherever its entity stands. A planar terrain's center is 0: there the point is the world position.
-        vec3 col = CBT_MaterialAlbedo(layerOrd, mat, tpc, uv, planetLocal, pixelFootprintWS);
-        layerCol[i] = col;
-
-        // Unbound ORM reads as (1, 1, 0), which leaves the paired scalars AS the value — the
-        // record's texture-or-value contract. Bound, the scalars multiply the sampled channels.
-        // Metallic has no scalar and no meaning without the author's opt-in, so an ORM whose blue
-        // is padding stays dielectric.
-        vec3 orm = hasOrm ? CBT_MaterialOrm(layerOrd, mat, tpc, uv) : vec3(1.0, 1.0, 0.0);
-        layerRough[i] = mat.Roughness * orm.g;
-        layerPorosity[i] = TerrainWetPorosity(mat.Roughness, 0.0);
-        layerAo[i] = mat.Ao * orm.r;
-        layerMetal[i] = ((mat.Flags & CBT_MATFLAG_ORM_HAS_METALLIC) != 0u) ? orm.b : 0.0;
-
-        // A material with no normal map contributes the terrain's own normal, so a blend of
-        // textured and untextured materials interpolates toward the surface rather than toward zero.
-        layerNorm[i] = CBT_MAT_HAS_NORMAL(mat) ? CBT_MaterialNormal(layerOrd, mat, tpc, uv, normalWS)
-                                               : normalWS;
-        anyNormalMap = anyNormalMap || CBT_MAT_HAS_NORMAL(mat);
-
-        // Derive a zero-extra-tap micro-height in [0, 1] for continuous height-based blending.
-        float h = 0.5;
-        if (hasOrm)
-            h = mix(orm.r, clamp(dot(col, kHeightLum) * 1.4, 0.0, 1.0), 0.30);
-        else if (hasAlbedo)
-            h = clamp(dot(col, kHeightLum) * 1.5, 0.0, 1.0);
-        else
+        // Fast path (single dominant layer or zero height contrast): accumulate directly with no
+        // per-layer temporaries or dynamic array indexing (prevents RDNA/SPIR-V scratch spills).
+        GE_CBT_DONT_UNROLL for (int i = 0; i < 4; ++i)
         {
-            float tintLum = max(dot(vec3(mat.AlbedoR, mat.AlbedoG, mat.AlbedoB), kHeightLum), 1e-4);
-            h = clamp(0.5 + 0.5 * (dot(col, kHeightLum) / tintLum - 1.0) / max(mat.VariationStrength, 0.15),
-                      0.0, 1.0);
-        }
-        if (!isSphere)
-            h = clamp(h + erosionDetail.z * 0.18, 0.0, 1.0);
-        layerHeights[i] = h;
-    }
+            float w = weights[i];
+            if (w <= 0.0)
+                continue;
+            TerrainMaterialRecordData mat = TerrainMaterials[roles[i]];
+            if (isSphere)
+                mat.Flags &= ~CBT_MATFLAG_PLANAR;
+            CBTMaterialUV uv = CBT_MaterialUVs(mat, tpc, uvTiling);
+            const uint layerOrd = uint(i);
+            const bool hasAlbedo = CBT_MAT_HAS_ALBEDO(mat);
+            const bool hasOrm = CBT_MAT_HAS_ORM(mat);
+            anyAlbedoTex = anyAlbedoTex || hasAlbedo;
+            vec3 col = CBT_MaterialAlbedo(layerOrd, mat, tpc, uv, planetLocal, pixelFootprintWS);
+            vec3 orm = hasOrm ? CBT_MaterialOrm(layerOrd, mat, tpc, uv) : vec3(1.0, 1.0, 0.0);
+            vec3 nrm = CBT_MAT_HAS_NORMAL(mat) ? CBT_MaterialNormal(layerOrd, mat, tpc, uv, normalWS)
+                                               : normalWS;
+            anyNormalMap = anyNormalMap || CBT_MAT_HAS_NORMAL(mat);
 
-    vec4 blendW = CBT_HeightBlendWeights(weights, layerHeights, tp.HeightBlendContrast);
-    for (int i = 0; i < 4; ++i)
+            baseColor += col * w;
+            roughness += (mat.Roughness * orm.g) * w;
+            porosity += TerrainWetPorosity(mat.Roughness, 0.0) * w;
+            ao += (mat.Ao * orm.r) * w;
+            metallic += (((mat.Flags & CBT_MATFLAG_ORM_HAS_METALLIC) != 0u) ? orm.b : 0.0) * w;
+            blendedNormal += nrm * w;
+
+            if (!isSphere && !anyAlbedoTex)
+            {
+                float tintLum = max(dot(vec3(mat.AlbedoR, mat.AlbedoG, mat.AlbedoB), kHeightLum), 1e-4);
+                float h = clamp(0.5 + 0.5 * (dot(col, kHeightLum) / tintLum - 1.0) /
+                                    max(mat.VariationStrength, 0.15),
+                                0.0, 1.0);
+                h = clamp(h + erosionDetail.z * 0.18, 0.0, 1.0);
+                if (i == 0)
+                    layerHeights.x = h;
+                else if (i == 1)
+                    layerHeights.y = h;
+                else if (i == 2)
+                    layerHeights.z = h;
+                else
+                    layerHeights.w = h;
+            }
+        }
+    }
+    else
     {
-        float w = blendW[i];
-        if (w <= 0.0)
-            continue;
-        baseColor += layerCol[i] * w;
-        roughness += layerRough[i] * w;
-        porosity += layerPorosity[i] * w;
-        ao += layerAo[i] * w;
-        metallic += layerMetal[i] * w;
-        blendedNormal += layerNorm[i] * w;
+        // Multi-layer height-blend path: store into named registers instead of dynamically indexed
+        // local arrays so SPIR-V/GPU backends keep values in VGPRs without spilling to scratch.
+        vec3 col0 = vec3(0.0), col1 = vec3(0.0), col2 = vec3(0.0), col3 = vec3(0.0);
+        vec3 nrm0 = normalWS, nrm1 = normalWS, nrm2 = normalWS, nrm3 = normalWS;
+        vec4 layerRough = vec4(0.0);
+        vec4 layerPorosity = vec4(0.0);
+        vec4 layerAo = vec4(1.0);
+        vec4 layerMetal = vec4(0.0);
+        GE_CBT_DONT_UNROLL for (int i = 0; i < 4; ++i)
+        {
+            float w = weights[i];
+            if (w <= 0.0)
+                continue;
+            TerrainMaterialRecordData mat = TerrainMaterials[roles[i]];
+            if (isSphere)
+                mat.Flags &= ~CBT_MATFLAG_PLANAR;
+            CBTMaterialUV uv = CBT_MaterialUVs(mat, tpc, uvTiling);
+            const uint layerOrd = uint(i);
+            const bool hasAlbedo = CBT_MAT_HAS_ALBEDO(mat);
+            const bool hasOrm = CBT_MAT_HAS_ORM(mat);
+            anyAlbedoTex = anyAlbedoTex || hasAlbedo;
+            vec3 col = CBT_MaterialAlbedo(layerOrd, mat, tpc, uv, planetLocal, pixelFootprintWS);
+            vec3 orm = hasOrm ? CBT_MaterialOrm(layerOrd, mat, tpc, uv) : vec3(1.0, 1.0, 0.0);
+            float lRough = mat.Roughness * orm.g;
+            float lPorosity = TerrainWetPorosity(mat.Roughness, 0.0);
+            float lAo = mat.Ao * orm.r;
+            float lMetal = ((mat.Flags & CBT_MATFLAG_ORM_HAS_METALLIC) != 0u) ? orm.b : 0.0;
+            vec3 nrm = CBT_MAT_HAS_NORMAL(mat) ? CBT_MaterialNormal(layerOrd, mat, tpc, uv, normalWS)
+                                               : normalWS;
+            anyNormalMap = anyNormalMap || CBT_MAT_HAS_NORMAL(mat);
+
+            float h = 0.5;
+            if (hasOrm)
+                h = mix(orm.r, clamp(dot(col, kHeightLum) * 1.4, 0.0, 1.0), 0.30);
+            else if (hasAlbedo)
+                h = clamp(dot(col, kHeightLum) * 1.5, 0.0, 1.0);
+            else
+            {
+                float tintLum = max(dot(vec3(mat.AlbedoR, mat.AlbedoG, mat.AlbedoB), kHeightLum), 1e-4);
+                h = clamp(0.5 + 0.5 * (dot(col, kHeightLum) / tintLum - 1.0) /
+                                    max(mat.VariationStrength, 0.15),
+                          0.0, 1.0);
+            }
+            if (!isSphere)
+                h = clamp(h + erosionDetail.z * 0.18, 0.0, 1.0);
+
+            if (i == 0)
+            {
+                col0 = col; nrm0 = nrm; layerRough.x = lRough; layerPorosity.x = lPorosity;
+                layerAo.x = lAo; layerMetal.x = lMetal; layerHeights.x = h;
+            }
+            else if (i == 1)
+            {
+                col1 = col; nrm1 = nrm; layerRough.y = lRough; layerPorosity.y = lPorosity;
+                layerAo.y = lAo; layerMetal.y = lMetal; layerHeights.y = h;
+            }
+            else if (i == 2)
+            {
+                col2 = col; nrm2 = nrm; layerRough.z = lRough; layerPorosity.z = lPorosity;
+                layerAo.z = lAo; layerMetal.z = lMetal; layerHeights.z = h;
+            }
+            else
+            {
+                col3 = col; nrm3 = nrm; layerRough.w = lRough; layerPorosity.w = lPorosity;
+                layerAo.w = lAo; layerMetal.w = lMetal; layerHeights.w = h;
+            }
+        }
+
+        blendW = CBT_HeightBlendWeights(weights, layerHeights, tp.HeightBlendContrast);
+        baseColor = col0 * blendW.x + col1 * blendW.y + col2 * blendW.z + col3 * blendW.w;
+        blendedNormal = nrm0 * blendW.x + nrm1 * blendW.y + nrm2 * blendW.z + nrm3 * blendW.w;
+        roughness = dot(layerRough, blendW);
+        porosity = dot(layerPorosity, blendW);
+        ao = dot(layerAo, blendW);
+        metallic = dot(layerMetal, blendW);
     }
 
     // Micro-erosion cavity AO, alpine ridge/valley palette modulation for untextured
@@ -1161,7 +1208,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     {
         if (!anyAlbedoTex)
         {
-            vec4 alpineW = CBT_HeightBlendWeights(rawChannelWeights, layerHeights, tp.HeightBlendContrast);
+            vec4 alpineW = (!useHeightBlend || all(equal(rawChannelWeights, weights)))
+                               ? blendW
+                               : CBT_HeightBlendWeights(rawChannelWeights, layerHeights, tp.HeightBlendContrast);
             float ridgePos = max(erosionDetail.z, 0.0);
             float elevUpper = smoothstep(8.0, 34.0, sIn.positionWS.y);
             float shoreBand = 1.0 - smoothstep(0.0, 3.2, abs(sIn.positionWS.y - 0.6));

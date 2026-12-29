@@ -229,7 +229,7 @@ Rendering::ShaderMeta BuildUboAndDepthMeta(const char* uboName)
 IntertidalRenderFeature::IntertidalRenderFeature(Engine::Renderer::RenderServices& services)
     : m_ForwardSubscription(services.RegisterForwardEmit(
           [this](Engine::Renderer::ForwardEmitContext& ctx) { EmitDraws(ctx); },
-          {.WritesDepth = true, .RequiresFrame = true}))
+          {.WritesDepth = false, .RequiresFrame = true}))
 {
 }
 
@@ -246,18 +246,21 @@ void IntertidalRenderFeature::SetActiveEntities(std::uint64_t worldId,
         m_EntitiesByWorld.erase(worldId);
     else
         m_EntitiesByWorld[worldId] = std::move(entities);
+    m_HasActiveEntities.store(!m_EntitiesByWorld.empty(), std::memory_order_relaxed);
 }
 
 void IntertidalRenderFeature::ClearEntities(std::uint64_t worldId)
 {
     std::lock_guard<std::mutex> lock(m_EntitiesMutex);
     m_EntitiesByWorld.erase(worldId);
+    m_HasActiveEntities.store(!m_EntitiesByWorld.empty(), std::memory_order_relaxed);
 }
 
 void IntertidalRenderFeature::ClearAllEntities()
 {
     std::lock_guard<std::mutex> lock(m_EntitiesMutex);
     m_EntitiesByWorld.clear();
+    m_HasActiveEntities.store(false, std::memory_order_relaxed);
 }
 
 void IntertidalRenderFeature::DestroyEntityViewTextures(EntityViewTextures& slot)
@@ -926,6 +929,7 @@ void IntertidalRenderFeature::EmitDraws(Engine::Renderer::ForwardEmitContext& co
             oceanCmd.InstanceCount = 1u;
             oceanCmd.Bindings.Buffers = cache.OceanBinding.Buffers;
             services.EmitForwardCommand(context.ViewId, oceanCmd, Engine::Renderer::ForwardDrawDepth::ColourPass);
+            services.NotifyUnversionedMotion(context.ViewId);
         }
     }
 
@@ -1174,6 +1178,7 @@ void IntertidalRenderFeature::EmitDraws(Engine::Renderer::ForwardEmitContext& co
             services.EmitLateForwardCommand(context.ViewId, cmd);
         else
             services.EmitForwardCommand(context.ViewId, cmd, Engine::Renderer::ForwardDrawDepth::ColourPass);
+        services.NotifyUnversionedMotion(context.ViewId);
     }
 
     // 3. Emit fullscreen underwater absorption, caustics, Snell's window, and waterline split.
@@ -1249,6 +1254,7 @@ void IntertidalRenderFeature::EmitDraws(Engine::Renderer::ForwardEmitContext& co
                 uwCmd.InstanceCount = 1u;
                 uwCmd.Bindings.Buffers = cache.UnderwaterBinding.Buffers;
                 services.EmitForwardCommand(context.ViewId, uwCmd, Engine::Renderer::ForwardDrawDepth::ColourPass);
+                services.NotifyUnversionedMotion(context.ViewId);
             }
         }
     }
