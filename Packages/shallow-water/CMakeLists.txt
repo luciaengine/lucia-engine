@@ -2,7 +2,9 @@
 if(NOT EMSCRIPTEN AND (BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE)))
     add_library(ShallowWaterCore STATIC
         Native/ApicSplashSystem.cpp
-        Native/ApicSplashSystem.h)
+        Native/ApicSplashSystem.h
+        Native/ApicSplashCouplingSystem.cpp
+        Native/ApicSplashCouplingSystem.h)
     set_target_properties(ShallowWaterCore PROPERTIES
         POSITION_INDEPENDENT_CODE ON
         UNITY_BUILD OFF

@@ -2,6 +2,7 @@
 #include "VoxImporter.h"
 #include "VoxelChunk.h"
 #include "VoxelDestruction.h"
+#include "VoxelDestructionSystem.h"
 #include "VoxelIslandSplitter.h"
 #include "VoxelLighting.h"
 #include "VoxelRemesh.h"
@@ -1131,6 +1132,79 @@ TEST(VoxelWorldTests, EmissiveVoxelClusterLightingInjectAndCarve)
             }
         }
     }
+}
+
+TEST(VoxelWorldTests, VoxelDestructionSystemImportsVoxCarvesRemeshesAndEmitsDebris)
+{
+    // Build a small .vox file containing a grounded 1x3 column at x=4, z=4 (y=0..2).
+    std::vector<std::uint8_t> sizeContent;
+    AppendU32Le(sizeContent, 8u);
+    AppendU32Le(sizeContent, 8u);
+    AppendU32Le(sizeContent, 8u);
+
+    std::vector<std::uint8_t> xyziContent;
+    AppendU32Le(xyziContent, 3u);
+    xyziContent.insert(xyziContent.end(), {4, 0, 4, 1});
+    xyziContent.insert(xyziContent.end(), {4, 1, 4, 1});
+    xyziContent.insert(xyziContent.end(), {4, 2, 4, 1});
+
+    std::vector<std::uint8_t> children;
+    AppendChunk(children, "SIZE", sizeContent);
+    AppendChunk(children, "XYZI", xyziContent);
+    const std::vector<std::uint8_t> voxBytes = BuildVoxFileBytes(150u, children);
+
+    TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("voxel_destruction_system"));
+    const std::filesystem::path voxPath = temp.Path() / "column.vox";
+    {
+        std::ofstream stream(voxPath, std::ios::binary);
+        ASSERT_TRUE(stream.is_open());
+        stream.write(reinterpret_cast<const char*>(voxBytes.data()),
+                     static_cast<std::streamsize>(voxBytes.size()));
+    }
+
+    VoxelDestructionConfig config{};
+    config.Budget.MaxChunksPerTick = 1u;
+    config.GroundY = 0;
+    config.DetachFloatingIslands = true;
+
+    VoxelDestructionSystem system(config);
+    system.BindWorld(7u, Mathematics::Vector3{10.0f, 0.0f, 0.0f});
+
+    const VoxImportResult imported = system.ImportVoxFile(voxPath);
+    ASSERT_TRUE(imported.Success) << imported.Error;
+    ASSERT_EQ(system.GetVolume().GetVoxel({4, 2, 4}), static_cast<VoxelMaterialId>(1u));
+
+    // Add a second chunk so MaxChunksPerTick=1 throttles remeshing across ticks.
+    VoxelChunk extraChunk({1, 0, 0});
+    extraChunk.Fill(kMaterialStone);
+    system.GetVolume().InsertChunk(std::move(extraChunk), true);
+    EXPECT_EQ(system.GetVolume().PendingRemeshCount(), 2u);
+
+    std::vector<VoxelIslandDescriptor> debris;
+    system.SetDebrisCallback([&](const VoxelIslandDescriptor& island) {
+        debris.push_back(island);
+    });
+
+    // Carve voxel (4, 1, 4) in world coordinates (origin offset +10 on X), splitting (4, 2, 4) free.
+    system.QueueCarveSphere(Mathematics::Vector3{14.5f, 1.5f, 4.5f}, 0.6f, true);
+    EXPECT_EQ(system.PendingCarveCount(), 1u);
+
+    const VoxelDestructionTickResult tick1 = system.Tick(1.0f / 60.0f);
+    EXPECT_EQ(tick1.CarvesProcessed, 1u);
+    EXPECT_EQ(tick1.TotalCarvedVoxels, 1u);
+    EXPECT_EQ(tick1.FloatingIslandsEmitted, 1u);
+    ASSERT_EQ(debris.size(), 1u);
+    EXPECT_EQ(debris[0].VoxelCount(), 1u);
+    EXPECT_EQ(system.GetVolume().GetVoxel({4, 0, 4}), static_cast<VoxelMaterialId>(1u));
+    EXPECT_EQ(system.GetVolume().GetVoxel({4, 1, 4}), kMaterialAir);
+    EXPECT_EQ(system.GetVolume().GetVoxel({4, 2, 4}), kMaterialAir);
+    EXPECT_EQ(tick1.Remesh.RemeshedChunks.size(), 1u);
+    EXPECT_EQ(tick1.Remesh.PendingRemaining, 1u);
+
+    const VoxelDestructionTickResult tick2 = system.Tick(1.0f / 60.0f);
+    EXPECT_EQ(tick2.CarvesProcessed, 0u);
+    EXPECT_EQ(tick2.Remesh.RemeshedChunks.size(), 1u);
+    EXPECT_EQ(tick2.Remesh.PendingRemaining, 0u);
 }
 
 } // namespace

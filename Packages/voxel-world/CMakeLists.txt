@@ -36,6 +36,7 @@ if(BUILD_TESTING)
         Native/VoxelRemesh.cpp
         Native/VoxImporter.cpp
         Native/VoxelDestruction.cpp
+        Native/VoxelDestructionSystem.cpp
         Native/VoxelIslandSplitter.cpp
         Native/VoxelWorldSceneBuilder.cpp
         Native/VoxelWorldSceneSchema.cpp

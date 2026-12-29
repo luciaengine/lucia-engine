@@ -1,4 +1,9 @@
+#include "MlsMpmSimulationSystem.h"
 #include "MlsMpmSolver.h"
+
+#include "ECS/ECSTemplates.h"
+#include "ECS/World.h"
+#include "ECS/WorldTemplateImplementations.inl"
 
 #include <algorithm>
 #include <cmath>
@@ -424,6 +429,111 @@ TEST(MlsMpmSolverTests, GravityAcceleratesBlockAndBoundaryContainsParticles)
         EXPECT_GE(particle.Position.y, params.Origin.y + params.CellSize * 0.5f);
         EXPECT_TRUE(std::isfinite(particle.Position.y));
     }
+}
+
+TEST(MlsMpmSolverTests, SimulationSystemAccumulatesFixedStepsDrainsFracturesAndSyncsBodies)
+{
+    MlsMpmSimulationSystem system;
+    MlsMpmVolumeConfig config{};
+    config.SolverParams.Nx = 16;
+    config.SolverParams.Ny = 16;
+    config.SolverParams.Nz = 16;
+    config.SolverParams.CellSize = 0.1f;
+    config.SolverParams.Gravity = Mathematics::Vector3{0.0f, -9.81f, 0.0f};
+    config.SolverParams.DefaultMaterial.Model = MpmMaterialModel::Elastic;
+    config.SolverParams.DefaultMaterial.EnableBrittleFracture = true;
+    config.SolverParams.DefaultMaterial.FractureStretchThreshold = 1.05f;
+    config.FixedTimeStep = 0.005f;
+    config.MaxFrameDelta = 0.02f;
+    config.MaxSubstepsPerTick = 4u;
+    config.Active = true;
+    config.DrainFractureEvents = true;
+
+    constexpr std::uint64_t kVolumeId = 42u;
+    system.RegisterVolume(kVolumeId, config);
+    ASSERT_TRUE(system.HasVolume(kVolumeId));
+
+    MlsMpmSolver* solver = system.GetSolver(kVolumeId);
+    ASSERT_NE(solver, nullptr);
+    MpmParticle stretched{};
+    stretched.Position = Mathematics::Vector3{0.8f, 0.8f, 0.8f};
+    stretched.Velocity = Mathematics::Vector3{2.0f, 0.0f, 0.0f};
+    stretched.Mass = 2.0f;
+    stretched.DeformationGradient = Mathematics::Matrix3x3(glm::mat3(
+        glm::vec3(1.4f, 0.0f, 0.0f),
+        glm::vec3(0.0f, 1.0f, 0.0f),
+        glm::vec3(0.0f, 0.0f, 1.0f)));
+    solver->AddParticle(stretched);
+
+    std::size_t fractureCount = 0u;
+    std::uint64_t fractureVolumeId = 0u;
+    system.SetFractureCallback([&](const MlsMpmFractureNotification& notification) {
+        ++fractureCount;
+        fractureVolumeId = notification.VolumeId;
+    });
+
+    int pullCalls = 0;
+    int pushCalls = 0;
+    float lastImpulseLength = 0.0f;
+    system.SetCoupledBodySyncCallbacks(
+        [&](std::uint64_t volumeId, std::vector<MpmCoupledBody>& bodies) {
+            EXPECT_EQ(volumeId, kVolumeId);
+            ++pullCalls;
+            ASSERT_EQ(bodies.size(), 1u);
+            bodies[0].Position = Mathematics::Vector3{0.85f, 0.8f, 0.8f};
+        },
+        [&](std::uint64_t volumeId, std::span<const MpmCoupledBody> bodies) {
+            EXPECT_EQ(volumeId, kVolumeId);
+            ++pushCalls;
+            ASSERT_EQ(bodies.size(), 1u);
+            lastImpulseLength = bodies[0].OutImpulseApplied.Length();
+        });
+
+    MpmCoupledBody body{};
+    body.Id = 7u;
+    body.Position = Mathematics::Vector3{0.85f, 0.8f, 0.8f};
+    body.Velocity = Mathematics::Vector3{-1.0f, 0.0f, 0.0f};
+    body.Radius = 0.35f;
+    body.Mass = 1.0f;
+    system.SetCoupledBodies(kVolumeId, std::span<const MpmCoupledBody>(&body, 1u));
+
+    // Sub-step smaller than FixedTimeStep accumulates without stepping.
+    const MlsMpmTickResult waitTick = system.Tick(0.002f);
+    EXPECT_EQ(waitTick.VolumesStepped, 0u);
+    EXPECT_EQ(waitTick.TotalSubsteps, 0u);
+    EXPECT_EQ(pullCalls, 0);
+    EXPECT_EQ(pushCalls, 0);
+    EXPECT_NEAR(system.GetAccumulator(kVolumeId), 0.002f, 1.0e-6f);
+
+    // Next tick pushes accumulator past two fixed steps, drains fractures, and syncs the body.
+    const MlsMpmTickResult stepTick = system.Tick(0.009f);
+    EXPECT_EQ(stepTick.VolumesStepped, 1u);
+    EXPECT_EQ(stepTick.TotalSubsteps, 2u);
+    EXPECT_EQ(stepTick.FractureEventsEmitted, 1u);
+    EXPECT_EQ(stepTick.CoupledBodiesSynced, 1u);
+    EXPECT_EQ(fractureCount, 1u);
+    EXPECT_EQ(fractureVolumeId, kVolumeId);
+    EXPECT_EQ(pullCalls, 1);
+    EXPECT_EQ(pushCalls, 1);
+    EXPECT_GT(lastImpulseLength, 0.0f);
+    EXPECT_TRUE(solver->GetFractureEvents().empty());
+
+    // Inactive volume skips stepping via ECS Update.
+    ECS::World world;
+    const ECS::EntityHandle entity = world.CreateEntity();
+    Components::MlsMpmVolumeComponent comp{};
+    comp.VolumeId = kVolumeId;
+    comp.FixedTimeStep = 0.005f;
+    comp.MaxFrameDelta = 0.02f;
+    comp.MaxSubstepsPerTick = 4u;
+    comp.Active = false;
+    world.AddComponentImmediate(entity, comp);
+    system.Update(world, 0.01f);
+    EXPECT_EQ(pullCalls, 1);
+    EXPECT_EQ(pushCalls, 1);
+
+    EXPECT_TRUE(system.UnregisterVolume(kVolumeId));
+    EXPECT_EQ(system.GetVolumeCount(), 0u);
 }
 
 } // namespace

@@ -58,6 +58,7 @@ add_library(Ocean OBJECT
     Source/Detail/OceanSurfaceDetail.cpp
     Source/OceanCutoutSpray.cpp
     Source/OceanBuoyancyHook.cpp
+    Source/OceanBuoyancyCouplingSystem.cpp
     Source/OceanPlanarReflection.cpp
     Source/OceanRasterDepthCapture.cpp
     Source/OceanUnderwater.cpp
@@ -128,6 +129,7 @@ if(BUILD_TESTING AND NOT TARGET OceanAddonsTests)
         Source/Detail/OceanSurfaceDetail.cpp
         Source/OceanCutoutSpray.cpp
         Source/OceanBuoyancyHook.cpp
+        Source/OceanBuoyancyCouplingSystem.cpp
     )
     target_include_directories(OceanAddonsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
     target_link_libraries(OceanAddonsTests PRIVATE Mathematics Types GTest::gtest_main)
