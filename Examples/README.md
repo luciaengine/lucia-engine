@@ -14,6 +14,16 @@ cmake --build --preset vs2026-x64-local --config DebugFast --target PhysicsFalli
 
 Engine API usage that a test already covers belongs in that test, not here.
 
+## Film stocks
+
+[FilmStocks](FilmStocks/) contains 49 optional display LUTs for the Film Simulation package.
+Copy the entire `FilmStocks/Assets/Film Stocks` folder into your project's `Assets` folder.
+Keep the license and change record with the tables. On a Post Process Volume, add **Film Simulation**,
+choose **Film Stock** and **Process**, then adjust **Stock Mix**. **Original** keeps the default look.
+
+The 49 combinations reproduce 46 distinct grades. On **Tri-X 400 B&W**, **Lab Scan**, **Print 2383**
+and **Print 3513** give the same result. **Silver B&W** also matches across **Vision3 250D** and **Tri-X 400 B&W**.
+
 ## Editor scenes
 
 Open any of these scenes from Lucia Editor (`File -> Open Scene...` or `--project Apps/Editor/Player --scene <path>`):

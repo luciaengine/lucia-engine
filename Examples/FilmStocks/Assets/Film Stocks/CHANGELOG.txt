@@ -1,0 +1,3 @@
+Derived from spektrafilm by Andrea Volpato, https://github.com/andreavolpato/spektrafilm (3bb2c2d). Modified by the Film Lab and Lucia Film Lab teams. Tables licensed CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/.
+
+Camera Film Lab v4 calibrated the film profiles into 17 × 17 × 17 display-referred sRGB tables. The Lucia Film Lab pack retains every sample. Each .cube file has a stock and process label, explicit sRGB title and attribution. Import into the project Assets directory with the license and this change record.

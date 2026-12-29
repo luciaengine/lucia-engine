@@ -523,6 +523,7 @@ constexpr EffectFieldIO kDepthOfFieldIO[]{
 };
 
 constexpr EffectFieldIO kFilmSimulationIO[]{
+    {.FieldName = "StockIntensity", .HasClamp = true, .ClampMin = 0.0f, .ClampMax = 1.0f},
     {.FieldName = "HalationTint", .TupleVec3 = true},
     {.FieldName = "GrainMode",
      .HasClamp = true,
@@ -1454,6 +1455,15 @@ constexpr EffectSettingsGate kAtmosphericCloudGates[]{
 constexpr EffectSettingsGate kVolumetricCloudsGates[]{
     {"volumetricCloudsActive", [](const PPS& s) { return s.IsVolumetricCloudsActive(); }},
 };
+
+void SetVolumeLut(Engine::Renderer::PostProcessExtractedVolume& volume, const GUID& guid,
+                  float32 intensity, Components::CubeLutStage stage)
+{
+    volume.CubeLutAssetGuid = guid;
+    volume.HasCubeLutAsset = !guid.IsNull();
+    volume.Settings.LutIntensity = volume.HasCubeLutAsset ? Math::Clamp01(intensity) : 0.0f;
+    volume.Settings.LutStage = static_cast<int32>(stage);
+}
 
 #undef PP_SETTING
 #undef PP_SETTING_IN
@@ -2488,7 +2498,7 @@ void RegisterBuiltInPostProcessEffectDescriptors()
         .Type = RegisterEffectComponent<FilmSimulationEffect>(),
         .ComponentName = "FilmSimulationEffect",
         .DisplayName = "Film Simulation",
-        .Description = "Simulate film halation, grain, gate weave, hairs, scratches, and aperture masks",
+        .Description = "Choose a film stock and adjust halation, grain, gate weave, hairs, scratches, and aperture masks",
         .IconPath = "Icons/PostFX/FilmSimulation.svg",
         .RequiredPackage = "film-simulation",
         .FieldIO = kFilmSimulationIO,
@@ -2507,6 +2517,8 @@ void RegisterBuiltInPostProcessEffectDescriptors()
             if (auto* film = world.GetComponent<GameEngine::Components::FilmSimulationEffect>(entity);
                 film && film->Enabled)
             {
+                if (!film->FilmStock.IsNull() && film->StockIntensity > 0.0f)
+                    SetVolumeLut(out, film->FilmStock.ToGuid(), film->StockIntensity, CubeLutStage::Finish);
                 out.Settings.FilmSimulationFrameRate = std::clamp(film->FilmFrameRate, GameEngine::Components::FilmSimulationEffect::kFrameRateMin, GameEngine::Components::FilmSimulationEffect::kFrameRateMax);
                 if (film->HalationEnabled)
                 {
@@ -2688,14 +2700,11 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 Engine::Renderer::PostProcessExtractedVolume& out)
         {
             (void)ctx;
-            if (auto* clut = world.GetComponent<GameEngine::Components::CubeLutEffect>(entity);
-                clut && clut->Enabled)
+            // A volume has one LUT slot. An active film stock takes precedence over its separate LUT.
+            if (const auto* lut = world.GetComponent<CubeLutEffect>(entity);
+                lut && lut->Enabled && !out.HasCubeLutAsset)
             {
-                out.CubeLutAssetGuid = clut->LutAssetGuid.ToGuid();
-                out.HasCubeLutAsset = !out.CubeLutAssetGuid.IsNull();
-                // An effect with no LUT picked grades nothing: no intensity reaches the pass.
-                out.Settings.LutIntensity = out.HasCubeLutAsset ? Math::Clamp01(clut->Intensity) : 0.0f;
-                out.Settings.LutStage = static_cast<int32>(clut->Stage);
+                SetVolumeLut(out, lut->LutAssetGuid.ToGuid(), lut->Intensity, lut->Stage);
             }
         },
     });

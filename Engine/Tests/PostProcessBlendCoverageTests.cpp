@@ -1,6 +1,7 @@
 #include "Rendering/Utils/CubeLut/CubeLutColorDomain.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Components/Rendering/PostProcessEffects/CubeLutEffect.h"
+#include "Components/Rendering/PostProcessEffects/FilmSimulationEffect.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/PostProcessEffectRegistry.h"
 #include "Engine/Rendering/PostProcessVolumeExtract.h"
@@ -1510,7 +1511,8 @@ TEST(PostProcessVolumetricClouds, PortsTailfinCloudsWithCascadesAndTemporalResol
     const std::string compositeSource = readText(compositeShader);
     EXPECT_NE(compositeSource.find("float cloudTransmittance = mix(1.0, clamp(clouds.a, 0.0, 1.0), cloudMask);"),
               std::string::npos);
-    EXPECT_NE(compositeSource.find("(cloudRadiance * fogTransmittance + fogScattering * (1.0 - cloudTransmittance)) * GE_PreExposure()"),
+    EXPECT_NE(compositeSource.find("float preExp = GE_PreExposure();"), std::string::npos);
+    EXPECT_NE(compositeSource.find("(cloudRadiance * fogTransmittance + fogScattering * (1.0 - cloudTransmittance)) * preExp;"),
               std::string::npos);
 
     const std::string upstreamSource = readText(upstream);
@@ -4091,6 +4093,62 @@ GameEngine::Engine::Renderer::PostProcessExtractedVolume ExtractAllEffects(
 }
 
 } // namespace
+
+TEST(PostProcessExtractHooks, FilmStockIsOptInAndLeavesFilmControlsAndOriginalLutIntact)
+{
+    using namespace GameEngine::Components;
+    GameEngine::ECS::World world;
+    const auto entity = world.CreateEntity();
+    FilmSimulationEffect film{};
+    world.AddComponentImmediate(entity, film);
+    const auto original = ExtractAllEffects(world, entity);
+    EXPECT_FALSE(original.HasCubeLutAsset);
+    EXPECT_FLOAT_EQ(original.Settings.LutIntensity, 0.0f);
+
+    CubeLutEffect grade{};
+    grade.LutAssetGuid.Set(GameEngine::GUID("33333333-3333-3333-3333-333333333333"));
+    grade.Stage = CubeLutStage::Grade;
+    grade.Intensity = 0.6f;
+    world.AddComponentImmediate(entity, grade);
+    const auto expectOriginalGrade = [&world, entity, &grade]()
+    {
+        const auto out = ExtractAllEffects(world, entity);
+        EXPECT_TRUE(out.HasCubeLutAsset);
+        EXPECT_EQ(out.CubeLutAssetGuid, grade.LutAssetGuid.ToGuid());
+        EXPECT_FLOAT_EQ(out.Settings.LutIntensity, grade.Intensity);
+        EXPECT_EQ(out.Settings.LutStage, static_cast<int32>(CubeLutStage::Grade));
+    };
+    expectOriginalGrade();
+
+    film.FilmStock.Set(GameEngine::GUID("88888888-8888-8888-8888-888888888888"));
+    world.AddComponentImmediate(entity, film);
+    const auto stock = ExtractAllEffects(world, entity);
+    EXPECT_TRUE(stock.HasCubeLutAsset);
+    EXPECT_EQ(stock.CubeLutAssetGuid, film.FilmStock.ToGuid());
+    EXPECT_FLOAT_EQ(stock.Settings.LutIntensity, 1.0f);
+    EXPECT_EQ(stock.Settings.LutStage, static_cast<int32>(CubeLutStage::Finish));
+    EXPECT_FLOAT_EQ(stock.Settings.FilmSimulationGrainIntensity, original.Settings.FilmSimulationGrainIntensity);
+    EXPECT_FLOAT_EQ(stock.Settings.HalationIntensity, original.Settings.HalationIntensity);
+    EXPECT_FLOAT_EQ(stock.Settings.FilmSimulationGateWeaveRotation, original.Settings.FilmSimulationGateWeaveRotation);
+
+    film.StockIntensity = 0.25f;
+    world.AddComponentImmediate(entity, film);
+    EXPECT_FLOAT_EQ(ExtractAllEffects(world, entity).Settings.LutIntensity, 0.25f);
+    film.StockIntensity = 4.0f;
+    world.AddComponentImmediate(entity, film);
+    EXPECT_FLOAT_EQ(ExtractAllEffects(world, entity).Settings.LutIntensity, 1.0f);
+    film.StockIntensity = 0.0f;
+    world.AddComponentImmediate(entity, film);
+    expectOriginalGrade();
+    film.StockIntensity = 1.0f;
+    film.Enabled = false;
+    world.AddComponentImmediate(entity, film);
+    expectOriginalGrade();
+    film.Enabled = true;
+    film.FilmStock.Clear();
+    world.AddComponentImmediate(entity, film);
+    expectOriginalGrade();
+}
 
 TEST(PostProcessEffectRegistry, LutUsesConciseDisplayName)
 {

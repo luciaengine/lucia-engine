@@ -9731,6 +9731,38 @@ TEST(SceneIO, SaveThenLoad_RoundTripVolumetricFogEffectCamelCaseProperties)
     EXPECT_EQ(loaded->FogGlowAntiFlicker, fog.FogGlowAntiFlicker);
 }
 
+TEST(SceneIO, FilmStockResolvesAProjectPrintAndOldScenesKeepTheOriginalLook)
+{
+    const auto path = MakeTempPath("film_stock.scene");
+    const auto root = path.parent_path();
+    const GUID print = GUID::Generate();
+    FakeAssetResolver resolver;
+    resolver.SetRoot(root);
+    resolver.Bind(print, "Film Stocks/Night + Push +2.cube", AssetType::CubeLut);
+    Scene::SceneReadOptions options;
+    options.AssetResolver = &resolver;
+    options.AssetRootOverride = root;
+    ASSERT_TRUE(WriteFile(path, R"([scene name="Film" version=1]
+[entity id="stock"]
+FilmSimulationEffect.filmStock = [path="Film Stocks/Night + Push +2.cube"]
+FilmSimulationEffect.stockIntensity = 3
+
+[entity id="legacy"]
+FilmSimulationEffect.grainSize = 1.75
+)"));
+
+    ECS::World world;
+    ASSERT_TRUE(Scene::ReadSceneInto(world, path, options));
+    const auto* stock = world.GetComponent<Components::FilmSimulationEffect>(FindByTag(world, "stock"));
+    ASSERT_NE(stock, nullptr);
+    EXPECT_EQ(stock->FilmStock.ToGuid(), print);
+    EXPECT_FLOAT_EQ(stock->StockIntensity, 1.0f);
+    const auto* legacy = world.GetComponent<Components::FilmSimulationEffect>(FindByTag(world, "legacy"));
+    ASSERT_NE(legacy, nullptr);
+    EXPECT_TRUE(legacy->FilmStock.IsNull());
+    EXPECT_FLOAT_EQ(legacy->GrainSize, 1.75f);
+}
+
 TEST(SceneIO, SaveThenLoad_RoundTripFilmSimulationEffectGrainAndGateModes)
 {
     const auto scenePath = MakeTempPath("film_simulation.scene");
@@ -9742,6 +9774,8 @@ TEST(SceneIO, SaveThenLoad_RoundTripFilmSimulationEffectGrainAndGateModes)
 
     Components::FilmSimulationEffect film{};
     film.Enabled = false;
+    film.FilmStock.Set(GUID("bc6186ad-7ac7-4461-a6eb-26ca3b40d64d"));
+    film.StockIntensity = 0.375f;
     film.FilmFrameRate = 30.0f;
     film.HalationEnabled = false;
     film.HalationIntensity = 1.5f;
@@ -9808,6 +9842,8 @@ TEST(SceneIO, SaveThenLoad_RoundTripFilmSimulationEffectGrainAndGateModes)
     const auto* loaded = w2.GetComponent<Components::FilmSimulationEffect>(h);
     ASSERT_NE(loaded, nullptr);
     EXPECT_EQ(loaded->Enabled, film.Enabled);
+    EXPECT_EQ(loaded->FilmStock, film.FilmStock);
+    EXPECT_FLOAT_EQ(loaded->StockIntensity, film.StockIntensity);
     EXPECT_FLOAT_EQ(loaded->FilmFrameRate, film.FilmFrameRate);
     EXPECT_EQ(loaded->HalationEnabled, film.HalationEnabled);
     EXPECT_FLOAT_EQ(loaded->HalationIntensity, film.HalationIntensity);

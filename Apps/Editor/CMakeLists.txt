@@ -468,7 +468,8 @@ set(EDITOR_SOURCES
 	Source/Inspectors/PostProcessEffects/ChromaticAberrationEffectInspector.cpp
     Source/Inspectors/PostProcessEffects/DepthPixelationEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/DepthOfFieldEffectInspector.cpp
-	Source/Inspectors/PostProcessEffects/FilmSimulationEffectInspector.cpp
+	Source/Inspectors/PostProcessEffects/FilmSimulation/FilmSimulationEffectInspector.cpp
+	Source/Inspectors/PostProcessEffects/FilmSimulation/FilmStockPicker.cpp
 	Source/Inspectors/PostProcessEffects/AmbientOcclusionEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/ScreenSpaceReflectionsEffectInspector.cpp
 	Source/Inspectors/PostProcessEffects/ContrastAdaptiveSharpenEffectInspector.cpp

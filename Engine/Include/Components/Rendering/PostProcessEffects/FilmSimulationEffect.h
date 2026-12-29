@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Components/AssetRef.h"
 #include "Types/Types.h"
 
 namespace GameEngine::Components {
@@ -109,6 +110,10 @@ struct FilmSimulationEffect {
     float32 GateMaskFeather{3.0f};
     // Corner radius as a fraction of the gate's half extent; 0 = sharp corners.
     float32 GateMaskRoundness{0.025f};
+
+    // An empty stock keeps the original look. A stock uses the volume's Finish LUT slot.
+    AssetRef<AssetType::CubeLut> FilmStock{};
+    float32 StockIntensity{1.0f};
 };
 
 } // namespace GameEngine::Components
