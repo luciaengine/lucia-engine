@@ -19,8 +19,9 @@ This package vendors the Anisotropic Footprint-Conditioned Neural Texture Compre
 ## Package Additions
 
 - `Packages/afntc/web/index.mjs` — Zero-dependency pure ESM `.afntc` binary encoder/decoder, planar Avg and LOCO-I MED coders, deterministic box mip reconstruction, FP16/INT8 weight codecs, and CPU reference evaluator matching the vendored TypeScript/Python implementations.
-- `Packages/afntc/Native/` — Native C++20 `.afntc` codec, anisotropic footprint math, deterministic mip builder, CPU reference evaluator, and runtime plugin registration (`GePkgModule_Afntc`).
+- `Packages/afntc/Native/` — Native C++20 `.afntc` codec, anisotropic footprint math, deterministic mip builder, CPU reference evaluator, FP16 GPU weight-table packer (`AfntcGpuPack`), `Components::AfntcSurface` + `AfntcSceneSchema` + idle-gated `AfntcRuntimeSystem`, and runtime plugin registration (`GePkgModule_Afntc`).
 - `Packages/afntc/Assets/Shaders/Includes/afntc_decode.glsl` — GLSL shader helper include for closed-form 2x2 SVD anisotropic ellipse extraction, footprint conditioning, activations, octahedral normal decoding, and tap-line sampling.
+- `Packages/afntc/Assets/Shaders/Surfaces/afntc_pbr.glsl` — Real GPU StandardPBR surface shader that samples packed `pyr0`/`pyr1` feature pyramids and the `R16G16B16A16_FLOAT` MLP weight table, with depth-only fast path and WGSL-safe unconditional derivative extraction.
 - `Packages/afntc/Tests/afntc-package.test.mjs` — Node unit test suite (`node --test`).
 - `Packages/afntc/Tests/AfntcTests.cpp` — GoogleTest unit test suite (`AfntcTests`).
 
