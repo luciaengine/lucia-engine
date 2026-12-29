@@ -69,15 +69,22 @@
 	flex-shrink: 0;
 }
 
-.vfx-graph-code-output {
+.vfx-graph-code-scroll {
 	flex: 1 1 0%;
-	width: 100%;
+	min-width: 0;
 	min-height: 0;
+	background-color: var(--ui_color_bg_field);
+}
+
+.vfx-graph-code-output {
+	width: 100%;
+	flex-shrink: 0;
 	padding: 8px;
 	font-size: 12px;
-	font-family: var(--ui_font_family);
+	font-family: var(--ui_font_mono);
 	color: var(--ui_color_text);
 	background-color: var(--ui_color_bg_field);
 	border-width: 0;
 	border-style: none;
+	white-space: pre;
 }

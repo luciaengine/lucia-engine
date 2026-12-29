@@ -56,6 +56,15 @@
     min-width: 120px;
 }
 
+/* Shared .panel-search-bar pins itself absolutely to a pane edge; keep the demo sample in flow. */
+.ui-demo-search-bar {
+    position: relative;
+    left: unset;
+    right: unset;
+    top: unset;
+    bottom: unset;
+}
+
 .ui-demo-row-top {
     align-items: flex-start;
 }
