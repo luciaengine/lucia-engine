@@ -657,4 +657,50 @@ TEST_F(DebugServerRequestGatesTest, StartAndWakeUseSelfPipeWithoutOpeningUdpSock
     ASSERT_FALSE(reply.is_discarded());
     EXPECT_EQ(reply["result"].value("pong", false), true) << reply.dump();
 }
+
+TEST_F(DebugServerRequestGatesTest, ListenAndAcceptedSocketsSetCloseOnExec)
+{
+    m_Server.RegisterHandler("ping", [](const EditorDebugServer::RequestContext&) {
+        return nlohmann::json{{"pong", true}};
+    });
+    StartAndConnect();
+    Send("1", "ping");
+    const nlohmann::json reply = ReadReply();
+    ASSERT_FALSE(reply.is_discarded());
+    EXPECT_EQ(reply["result"].value("pong", false), true) << reply.dump();
+
+    int listenCount = 0;
+    int acceptedCount = 0;
+    for (int fd = 0; fd < 4096; ++fd)
+    {
+        const int fdFlags = ::fcntl(fd, F_GETFD, 0);
+        if (fdFlags < 0)
+            continue;
+
+        int sockType = 0;
+        socklen_t typeLen = sizeof(sockType);
+        if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &sockType, &typeLen) != 0 || sockType != SOCK_STREAM)
+            continue;
+
+        sockaddr_in localAddr{};
+        socklen_t addrLen = sizeof(localAddr);
+        if (getsockname(fd, reinterpret_cast<sockaddr*>(&localAddr), &addrLen) != 0 ||
+            localAddr.sin_family != AF_INET || ntohs(localAddr.sin_port) != m_Port)
+        {
+            continue;
+        }
+
+        sockaddr_in peerAddr{};
+        socklen_t peerLen = sizeof(peerAddr);
+        if (getpeername(fd, reinterpret_cast<sockaddr*>(&peerAddr), &peerLen) == 0)
+            ++acceptedCount;
+        else
+            ++listenCount;
+
+        EXPECT_NE(fdFlags & FD_CLOEXEC, 0) << "TCP socket fd=" << fd << " on port " << m_Port << " lacks FD_CLOEXEC";
+    }
+
+    EXPECT_GE(listenCount, 1);
+    EXPECT_GE(acceptedCount, 1);
+}
 #endif
