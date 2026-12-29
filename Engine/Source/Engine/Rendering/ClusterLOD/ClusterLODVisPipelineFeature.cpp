@@ -64,6 +64,12 @@ bool ClusterLODVisPipelineFeature::EnsureResources(IDevice& device)
     if (m_LoadAttempted)
         return false;
     m_LoadAttempted = true;
+    std::string reason;
+    if (!ClusterLODSoftwareRasterizer::IsDeviceSupported(device, kClusterLODVisPipelineMinStorageBuffers, &reason))
+    {
+        Logger::Log::Warning("ClusterLODVisPipelineFeature: disabled on this device ({})", reason);
+        return false;
+    }
 
     constexpr std::array<const char*, ProgramCount> paths = {
         "Shaders/cluster_lod_cull.shaderpkg",
