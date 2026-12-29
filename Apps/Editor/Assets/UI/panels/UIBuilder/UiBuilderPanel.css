@@ -239,13 +239,11 @@
 	border-width: 1px;
 	border-color: var(--ui_color_border_subtle);
 	border-radius: var(--ui_radius_sm);
-	background-color: var(--ui_color_bg_field);
+	background-color: var(--ui_color_bg_panel);
 }
 
 .ui-builder-properties-content {
 	flex-direction: column;
-	gap: 4px;
-	padding: 6px;
 }
 
 .ui-builder-export-section {
@@ -255,14 +253,25 @@
 	gap: 4px;
 }
 
-.ui-builder-export-output {
+.ui-builder-export-scroll {
 	flex-grow: 1;
+	min-width: 0;
 	min-height: 0;
-	font-family: var(--ui_font_mono);
-	font-size: 12px;
-	color: var(--ui_color_text);
 	background-color: var(--ui_color_bg_field);
 	border-width: 1px;
 	border-color: var(--ui_color_border_subtle);
 	border-radius: var(--ui_radius_sm);
+}
+
+.ui-builder-export-output {
+	width: 100%;
+	flex-shrink: 0;
+	padding: 6px 8px;
+	font-family: var(--ui_font_mono);
+	font-size: 12px;
+	color: var(--ui_color_text);
+	background-color: var(--ui_color_bg_field);
+	border-width: 0;
+	border-style: none;
+	white-space: pre;
 }

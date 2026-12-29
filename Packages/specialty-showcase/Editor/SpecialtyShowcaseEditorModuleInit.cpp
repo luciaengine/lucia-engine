@@ -32,6 +32,7 @@ struct SpecialtyShowcaseEditorRegistrar
         panel.AssetSourceAlias = SpecialtyShowcasePanel::kAssetSourceAlias;
         panel.LayoutAssetPath = SpecialtyShowcasePanel::kLayoutAssetPath;
         panel.StyleAssetPath = SpecialtyShowcasePanel::kStyleAssetPath;
+        panel.DefaultDockAnchorPanelId = "Inspector";
         panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakeSpecialtyShowcasePanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));

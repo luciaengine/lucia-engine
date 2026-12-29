@@ -326,6 +326,8 @@ void UiBuilderPanel::BindElements()
     }
     if (ScrollView* propertiesScroll = m_PropertiesScroll.Get())
     {
+        if (UIElement* horizontalBar = propertiesScroll->GetHorizontalScrollbar())
+            horizontalBar->AddClass("inspector-scroll-horizontal-bar");
         if (UIElement* content = m_PropertiesContent.Get(); content && content->GetParent() == propertiesScroll)
             propertiesScroll->AddContent(propertiesScroll->TakeChild(content));
     }

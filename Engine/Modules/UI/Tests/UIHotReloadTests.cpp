@@ -13,6 +13,7 @@
 #include "UI/Controls/Foldout.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/Mount.h"
+#include "UI/Controls/ScrollView.h"
 #include "UI/Controls/TextField.h"
 #include "Rendering/Core/Device.h"
 #include "UIRgTestHarness.h"
@@ -2158,4 +2159,62 @@ TEST(UIHotReloadTests, ClosedScreensLeaveNoLayoutBindingsOrRootAttributesBehind)
     EXPECT_EQ(GameEngine::UIHotReloadTestAccess::LayoutBindingCount(ui), 1u);
     EXPECT_EQ(GameEngine::UIHotReloadTestAccess::StyleBindingCount(ui), 0u);
     EXPECT_EQ(GameEngine::UIHotReloadTestAccess::AppliedRootClassCount(ui), 2u);
+}
+
+TEST(UIHotReloadTests, ScrollViewChildrenMountIntoViewportOnBindAndReconcile)
+{
+    auto dev = MakeHeadlessDevice();
+    if (!dev)
+        GTEST_SKIP() << "No device";
+
+    UIRegistration::RegisterBuiltInControls();
+
+    const auto xmlPath = MakeTempUxml(
+        "scrollview_mount_test.uxml",
+        R"(<UIElement id="root"><ScrollView id="sv"><Label id="first" text="First" /></ScrollView></UIElement>)");
+    const auto cssPath = MakeTempCss("scrollview_mount_test.css", ".root { width: 200px; height: 100px; }");
+
+    JobSystem::WorkStealingThreadPool pool(2);
+    FileSystem::FileReadQueue readQueue{pool};
+    AssetManager assets;
+    ASSERT_TRUE(assets.Initialize(HotReloadTestDirectory(), &readQueue));
+    assets.WaitForStartupScan();
+
+    const GUID layoutGuid = assets.GetRegistry().GetAssetGUID(xmlPath);
+    const GUID styleGuid = assets.GetRegistry().GetAssetGUID(cssPath);
+    ASSERT_FALSE(layoutGuid.IsNull());
+    ASSERT_FALSE(styleGuid.IsNull());
+    auto layoutObj = assets.LoadAssetAsync(layoutGuid, AssetLoadPriority::High).get();
+    auto styleObj = assets.LoadAssetAsync(styleGuid, AssetLoadPriority::High).get();
+    auto* layout = dynamic_cast<UILayoutAsset*>(layoutObj.get());
+    auto* style = dynamic_cast<UIStyleAsset*>(styleObj.get());
+    ASSERT_NE(layout, nullptr);
+    ASSERT_NE(style, nullptr);
+
+    UIManager ui(dev.get(), &assets);
+    auto root = std::make_unique<UIElement>();
+    ui.SetRoot(std::move(root));
+    UIElement* screen = MountScreen(ui, *layout, *style);
+
+    auto* scroll = dynamic_cast<ScrollView*>(screen->FindById("sv"_sid));
+    ASSERT_NE(scroll, nullptr);
+    UIElement* first = scroll->FindById("first"_sid);
+    ASSERT_NE(first, nullptr);
+    EXPECT_NE(first->GetParent(), scroll);
+    EXPECT_EQ(first->GetParent(), scroll->GetViewport());
+
+    ASSERT_TRUE(ui.BindLayoutToSubtreeChildrenFromAsset(screen, *layout));
+    ui.Update(0.0f, false);
+    first = scroll->FindById("first"_sid);
+    ASSERT_NE(first, nullptr);
+    EXPECT_EQ(first->GetParent(), scroll->GetViewport());
+    EXPECT_EQ(scroll->GetViewport()->GetChildren().size(), 1u);
+
+    auto detached = std::make_unique<UIElement>();
+    ASSERT_TRUE(ui.BindLayoutToSubtreeChildrenFromAsset(detached.get(), *layout));
+    auto* detachedScroll = dynamic_cast<ScrollView*>(detached->FindById("sv"_sid));
+    ASSERT_NE(detachedScroll, nullptr);
+    UIElement* detachedFirst = detachedScroll->FindById("first"_sid);
+    ASSERT_NE(detachedFirst, nullptr);
+    EXPECT_EQ(detachedFirst->GetParent(), detachedScroll->GetViewport());
 }

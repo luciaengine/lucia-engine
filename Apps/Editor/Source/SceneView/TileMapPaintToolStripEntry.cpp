@@ -28,7 +28,7 @@ SceneViewToolStripEntry MakeTileMapPaintToolStripEntry(std::shared_ptr<TileMapEd
     SceneViewToolStripEntry entry;
     entry.Id = kTileMapPaintToolId;
     entry.Tooltip = "Tile Map Paint";
-    entry.Icon = EditorIcons::kBrush;
+    entry.Icon = EditorIcons::kTilePalette;
     entry.CreateTool = [context = std::move(editContext)](SceneViewController& owner) {
         return CreateTileMapPaintToolForView(owner, context);
     };

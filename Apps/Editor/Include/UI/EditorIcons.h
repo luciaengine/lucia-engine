@@ -60,6 +60,7 @@ namespace GameEngine::EditorIcons
     inline constexpr const char* kActivity = "editor:Icons/activity.svg";
     inline constexpr const char* kSpline = "editor:Icons/GizmoSpline.svg";
     inline constexpr const char* kNavGrid = "editor:Icons/grid.svg";
+    inline constexpr const char* kTilePalette = "editor:Icons/TilePalette.svg";
     inline constexpr const char* kNode = "editor:Icons/node.svg";
     inline constexpr const char* kStateTree = "editor:Icons/state-tree.svg";
     inline constexpr const char* kPerson = "editor:Icons/person.svg";
