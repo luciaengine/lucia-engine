@@ -59,8 +59,8 @@ struct ProjectCatalog
 // Parse a manifest JSON document. thumbnailBase is the manifest's own location
 // (directory path or URL prefix, no trailing separator needed) used to resolve
 // relative thumbnail references; pass empty to keep them untouched.
-// Entries missing id/name and duplicate ids are dropped. Unknown source types
-// are kept as Unsupported so newer manifests degrade gracefully. Returns false
+// Entries missing id/name, duplicate ids, and entries marked "hidden": true are dropped.
+// Unknown source types are kept as Unsupported so newer manifests degrade gracefully. Returns false
 // only on malformed JSON / wrong document shape.
 bool ParseProjectCatalog(const std::string& jsonText,
                          const std::string& thumbnailBase,

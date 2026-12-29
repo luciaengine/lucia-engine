@@ -133,6 +133,11 @@ bool ParseProjectCatalog(const std::string& jsonText,
     {
         if (!item.is_object())
             continue;
+        if (const auto hiddenIt = item.find("hidden");
+            hiddenIt != item.end() && hiddenIt->is_boolean() && hiddenIt->get<bool>())
+        {
+            continue;
+        }
 
         ProjectCatalogEntry entry;
         entry.Id = GetString(item, "id");
