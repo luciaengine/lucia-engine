@@ -41,3 +41,21 @@ TEST(ProjectCatalog, ARefusedSourceNamesTheRuleItBroke)
     EXPECT_EQ(catalog.Entries[2].Source.Type, ProjectSourceType::Git);
     EXPECT_TRUE(catalog.Entries[2].Source.RefusalReason.empty());
 }
+
+TEST(ProjectCatalog, HiddenEntriesAreOmittedFromCatalog)
+{
+    const std::string manifest = R"({
+      "schemaVersion": 1,
+      "projects": [
+        { "id": "visible", "name": "Visible" },
+        { "id": "hidden-demo", "name": "Hidden Demo", "hidden": true },
+        { "id": "explicitly-visible", "name": "Explicitly Visible", "hidden": false }
+      ]
+    })";
+    ProjectCatalog catalog;
+    std::string error;
+    ASSERT_TRUE(ParseProjectCatalog(manifest, {}, catalog, &error)) << error;
+    ASSERT_EQ(catalog.Entries.size(), 2u);
+    EXPECT_EQ(catalog.Entries[0].Id, "visible");
+    EXPECT_EQ(catalog.Entries[1].Id, "explicitly-visible");
+}

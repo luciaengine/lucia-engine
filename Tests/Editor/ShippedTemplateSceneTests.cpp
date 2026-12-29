@@ -124,7 +124,10 @@ TEST(ShippedTemplateCatalog, EveryTemplateHasALoadExpectation)
         EXPECT_EQ(entry.Source.Type, Editor::ProjectSourceType::Local) << entry.Id;
         EXPECT_TRUE(paths.insert(entry.Source.Path).second) << entry.Id;
     }
-    EXPECT_EQ(paths, (std::set<std::string>{"Blank", "Basic3D", "TopDownRTS2D"}));
+    // TopDownRTS2D is marked "hidden": true in manifest.json so it stays out of the Project Picker popup,
+    // while its staged scene and graphs remain verified by ShippedTemplateScene and
+    // TopDownRtsGraphsParseAndSimulatePlayably below.
+    EXPECT_EQ(paths, (std::set<std::string>{"Blank", "Basic3D"}));
 }
 
 TEST_P(ShippedTemplateScene, LoadsTheAuthoredEntitySetWithoutDegradation)
