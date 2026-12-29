@@ -1261,6 +1261,8 @@ export class PathTracedRenderer extends THREE.WebGLRenderer {
             exposure: params.exposure ?? 1.0,
             skyIntensity: params.skyIntensity ?? 1.0,
             radianceClamp: params.radianceClamp ?? 32.0,
+            aperture: params.aperture ?? 0.0,
+            focusDistance: params.focusDistance ?? 10.0,
         };
         if (typeof globalThis.__luciaGlSetPathTracing === 'function') {
             this.setPathTracing(ptOpts);
@@ -1283,6 +1285,12 @@ export class PathTracedRenderer extends THREE.WebGLRenderer {
     isRayTracingEnabled() {
         const stats = this.getPathTracingStats();
         return Boolean(stats && stats.enabled);
+    }
+    setDepthOfField(aperture = 0.0, focusDistance = 10.0) {
+        this.setPathTracing({
+            aperture: Math.max(0.0, Number(aperture) || 0.0),
+            focusDistance: Math.max(0.05, Number(focusDistance) || 10.0),
+        });
     }
     resetAccumulation() {
         if (typeof globalThis.__luciaGlSetPathTracing === 'function') {

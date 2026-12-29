@@ -1,6 +1,7 @@
 #include "NativePathTracer.h"
 
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 
 #include "Rendering/Materials/Shader/ShaderCompileService.h"
 
@@ -104,9 +105,11 @@ struct alignas(16) GpuPtParams
     float AmbientAndExposure[4]{};
     float ScalarParams[4]{}; // x = skyIntensity, y = radianceClamp, z = skyMode, w = 0
     float SunDir[4]{};       // xyz = normalized sun dir, w = 0
+    float LensParams[4]{};   // x = aperture, y = focusDistance, z = envMapIntensity, w = 0
     uint32_t Dims[4]{};      // Width, Height, RowStridePixels, InstanceCount
     uint32_t TraceCfg[4]{};  // LightCount, MaxBounces, SamplesPerPixel, FrameIndex
     uint32_t Flags[4]{};     // HardReset, Accumulate, DenoiseEnabled, CameraMoved
+    uint32_t ExtraCfg[4]{};  // x = envTexSlotPlus1, y = 0, z = 0, w = 0
 };
 
 struct alignas(16) GpuPtDenoiseParams
@@ -125,7 +128,10 @@ struct alignas(16) GpuPtInstance
     float MetalAndExtra[4]{}; // x = metalness, y = transmission, z = ior, w = alphaCutoff
     float UvRow0[4]{};        // m00, m01, tx, doubleSided (0/1)
     float UvRow1[4]{};        // m10, m11, ty, 0
-    uint32_t Offsets[4]{};    // VertexOffset, IndexOffset, TriangleCount, TexSlotPlus1 (0 = none)
+    float ClearcoatAndAtten[4]{}; // x = clearcoat, y = clearcoatRoughness, z = normalScale, w = attenuationDistance
+    float AttenuationRgb[4]{};    // xyz = attenuationColor, w = 0
+    uint32_t Offsets[4]{};        // VertexOffset, IndexOffset, TriangleCount, AlbedoSlotPlus1 (0 = none)
+    uint32_t MapSlots[4]{};       // x = normalSlotPlus1, y = roughnessSlotPlus1, z = metalnessSlotPlus1, w = emissiveSlotPlus1
 };
 
 struct alignas(16) GpuPtVertex
@@ -168,9 +174,11 @@ layout(std140, set = 0, binding = 1) uniform PtParams
     vec4 uAmbientAndExposure;// xyz = ambient rgb, w = exposure
     vec4 uScalarParams;      // x = skyIntensity, y = radianceClamp, z = skyMode
     vec4 uSunDir;            // xyz = normalized sun dir
+    vec4 uLensParams;        // x = aperture, y = focusDistance, z = envMapIntensity, w = 0
     uvec4 uDims;             // x = width, y = height, z = rowStridePixels, w = instanceCount
     uvec4 uTraceCfg;         // x = lightCount, y = maxBounces, z = spp, w = frameIndex
     uvec4 uFlags;            // x = hardReset, y = accumulate, z = denoiseEnabled, w = cameraMoved
+    uvec4 uExtraCfg;         // x = envTexSlotPlus1, y = 0, z = 0, w = 0
 };
 
 struct GpuInstance
@@ -182,7 +190,10 @@ struct GpuInstance
     vec4 metalAndExtra;      // x = metalness, y = transmission, z = ior, w = alphaCutoff
     vec4 uvRow0;             // m00, m01, tx, doubleSided
     vec4 uvRow1;             // m10, m11, ty, 0
-    uvec4 offsets;           // x = vertexOffset, y = indexOffset, z = triCount, w = texSlotPlus1
+    vec4 clearcoatAndAtten;  // x = clearcoat, y = clearcoatRoughness, z = normalScale, w = attenuationDistance
+    vec4 attenuationRgb;     // xyz = attenuationColor, w = 0
+    uvec4 offsets;           // x = vertexOffset, y = indexOffset, z = triCount, w = albedoSlotPlus1
+    uvec4 mapSlots;          // x = normalSlotPlus1, y = roughnessSlotPlus1, z = metalnessSlotPlus1, w = emissiveSlotPlus1
 };
 
 struct GpuVertex
@@ -299,7 +310,7 @@ vec4 UnpackRgba8(uint packed)
         float((packed >> 24u) & 0xFFu)) / 255.0;
 }
 
-vec4 SamplePtTexture(uint slotPlus1, vec2 uv)
+vec4 SamplePtTextureLinear(uint slotPlus1, vec2 uv)
 {
     uvec4 desc = ge_ptTexDescs[slotPlus1 - 1u];
     uint w = max(1u, desc.y);
@@ -321,12 +332,27 @@ vec4 SamplePtTexture(uint slotPlus1, vec2 uv)
     vec4 c10 = UnpackRgba8(ge_ptTexels[desc.x + uint(y0) * w + uint(x1)]);
     vec4 c01 = UnpackRgba8(ge_ptTexels[desc.x + uint(y1) * w + uint(x0)]);
     vec4 c11 = UnpackRgba8(ge_ptTexels[desc.x + uint(y1) * w + uint(x1)]);
-    vec4 rgba = mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
+    return mix(mix(c00, c10, tx), mix(c01, c11, tx), ty);
+}
+
+vec4 SamplePtTexture(uint slotPlus1, vec2 uv)
+{
+    vec4 rgba = SamplePtTextureLinear(slotPlus1, uv);
     return vec4(SrgbToLinear(rgba.rgb), rgba.a);
+}
+
+vec3 SamplePtTextureEquirect(uint slotPlus1, vec3 dir)
+{
+    vec3 d = normalize(dir);
+    float u = atan(d.z, d.x) / (2.0 * kPi) + 0.5;
+    float v = acos(clamp(d.y, -1.0, 1.0)) / kPi;
+    return SamplePtTexture(slotPlus1, vec2(u, v)).rgb;
 }
 
 vec3 EvalSky(vec3 dir)
 {
+    if (uExtraCfg.x > 0u)
+        return SamplePtTextureEquirect(uExtraCfg.x, dir) * max(0.05, uLensParams.z);
     float intensity = max(0.05, uScalarParams.x);
     uint mode = uint(uScalarParams.z + 0.5);
     if (mode == 1u || (mode == 0u && uSkyAndBg.w > 0.5))
@@ -412,6 +438,28 @@ void main()
         vec3 ro = pNear.xyz;
         vec3 rd = normalize(pFar.xyz - pNear.xyz);
 
+        // Thin-lens depth of field when aperture > 0
+        if (uLensParams.x > 1e-5 && uLensParams.y > 1e-3)
+        {
+            vec4 cNear = uInvViewProj * vec4(0.0, 0.0, -1.0, 1.0);
+            vec4 cFar = uInvViewProj * vec4(0.0, 0.0, 1.0, 1.0);
+            vec4 rNear = uInvViewProj * vec4(1.0, 0.0, -1.0, 1.0);
+            vec4 uNear = uInvViewProj * vec4(0.0, 1.0, -1.0, 1.0);
+            cNear.xyz /= cNear.w;
+            cFar.xyz /= cFar.w;
+            rNear.xyz /= rNear.w;
+            uNear.xyz /= uNear.w;
+            vec3 camFwd = normalize(cFar.xyz - cNear.xyz);
+            vec3 camRight = normalize(rNear.xyz - cNear.xyz);
+            vec3 camUp = normalize(uNear.xyz - cNear.xyz);
+            float diskR = sqrt(Rand01(seed)) * uLensParams.x;
+            float diskTheta = 2.0 * kPi * Rand01(seed);
+            float focalT = uLensParams.y / max(0.05, dot(rd, camFwd));
+            vec3 focusPoint = ro + rd * focalT;
+            ro += camRight * (diskR * cos(diskTheta)) + camUp * (diskR * sin(diskTheta));
+            rd = normalize(focusPoint - ro);
+        }
+
         vec3 throughput = vec3(1.0);
         vec3 sampleRad = vec3(0.0);
         uint alphaSkips = 0u;
@@ -475,12 +523,47 @@ void main()
             vec3 hitPos = p0 * b0 + p1 * bary.x + p2 * bary.y;
             vec3 V = -rd;
 
-            vec2 rawUv = vec2(gv0.pos.w, gv0.norm.w) * b0 +
-                         vec2(gv1.pos.w, gv1.norm.w) * bary.x +
-                         vec2(gv2.pos.w, gv2.norm.w) * bary.y;
-            vec2 uv = vec2(
-                inst.uvRow0.x * rawUv.x + inst.uvRow0.y * rawUv.y + inst.uvRow0.z,
-                inst.uvRow1.x * rawUv.x + inst.uvRow1.y * rawUv.y + inst.uvRow1.z);
+            vec2 uv0Raw = vec2(gv0.pos.w, gv0.norm.w);
+            vec2 uv1Raw = vec2(gv1.pos.w, gv1.norm.w);
+            vec2 uv2Raw = vec2(gv2.pos.w, gv2.norm.w);
+            vec2 uv0 = vec2(inst.uvRow0.x * uv0Raw.x + inst.uvRow0.y * uv0Raw.y + inst.uvRow0.z,
+                            inst.uvRow1.x * uv0Raw.x + inst.uvRow1.y * uv0Raw.y + inst.uvRow1.z);
+            vec2 uv1 = vec2(inst.uvRow0.x * uv1Raw.x + inst.uvRow0.y * uv1Raw.y + inst.uvRow0.z,
+                            inst.uvRow1.x * uv1Raw.x + inst.uvRow1.y * uv1Raw.y + inst.uvRow1.z);
+            vec2 uv2 = vec2(inst.uvRow0.x * uv2Raw.x + inst.uvRow0.y * uv2Raw.y + inst.uvRow0.z,
+                            inst.uvRow1.x * uv2Raw.x + inst.uvRow1.y * uv2Raw.y + inst.uvRow1.z);
+            vec2 uv = uv0 * b0 + uv1 * bary.x + uv2 * bary.y;
+
+            if (inst.mapSlots.x > 0u)
+            {
+                vec3 e1 = p1 - p0;
+                vec3 e2 = p2 - p0;
+                vec2 duv1 = uv1 - uv0;
+                vec2 duv2 = uv2 - uv0;
+                float detUv = duv1.x * duv2.y - duv2.x * duv1.y;
+                if (abs(detUv) > 1e-8)
+                {
+                    float invDetUv = 1.0 / detUv;
+                    vec3 rawT = (e1 * duv2.y - e2 * duv1.y) * invDetUv;
+                    vec3 rawB = (e2 * duv1.x - e1 * duv2.x) * invDetUv;
+                    vec3 orthoT = rawT - N * dot(N, rawT);
+                    if (dot(orthoT, orthoT) > 1e-8)
+                    {
+                        vec3 T = normalize(orthoT);
+                        float handed = dot(cross(N, T), rawB) < 0.0 ? -1.0 : 1.0;
+                        vec3 B = normalize(cross(N, T)) * handed;
+                        vec3 nSample = SamplePtTextureLinear(inst.mapSlots.x, uv).xyz * 2.0 - 1.0;
+                        nSample.xy *= inst.clearcoatAndAtten.z;
+                        vec3 mappedN = T * nSample.x + B * nSample.y + N * nSample.z;
+                        if (dot(mappedN, mappedN) > 1e-8)
+                        {
+                            N = normalize(mappedN);
+                            if (dot(N, geomN) < 0.0)
+                                N = normalize(N - geomN * dot(N, geomN) + geomN * 0.05);
+                        }
+                    }
+                }
+            }
 
             vec3 albedo = clamp(inst.albedo.rgb, vec3(0.0), vec3(1.0));
             float texAlpha = inst.albedo.a;
@@ -500,8 +583,16 @@ void main()
             uint activeBounce = bounce++;
 
             vec3 emissive = inst.emissiveAndRoughness.rgb;
+            if (inst.mapSlots.w > 0u)
+                emissive *= SamplePtTexture(inst.mapSlots.w, uv).rgb;
             float roughness = clamp(inst.emissiveAndRoughness.w, 0.04, 1.0);
+            if (inst.mapSlots.y > 0u)
+                roughness = clamp(roughness * SamplePtTextureLinear(inst.mapSlots.y, uv).g, 0.04, 1.0);
             float metalness = clamp(inst.metalAndExtra.x, 0.0, 1.0);
+            if (inst.mapSlots.z > 0u)
+                metalness = clamp(metalness * SamplePtTextureLinear(inst.mapSlots.z, uv).b, 0.0, 1.0);
+            float clearcoat = clamp(inst.clearcoatAndAtten.x, 0.0, 1.0);
+            float ccRough = clamp(inst.clearcoatAndAtten.y, 0.04, 1.0);
             float transmission = clamp(inst.metalAndExtra.y, 0.0, 1.0);
             float ior = max(1.01, inst.metalAndExtra.z);
             vec3 F0 = mix(vec3(0.04), albedo, metalness);
@@ -519,9 +610,14 @@ void main()
 
             sampleRad += throughput * emissive;
 
-            // Dielectric glass branch (Schlick Fresnel reflection vs Snell refraction)
+            // Dielectric glass branch (Schlick Fresnel reflection vs Snell refraction + Beer-Lambert volume)
             if (transmission > 0.01)
             {
+                if (!hitFront && inst.clearcoatAndAtten.w > 1e-4)
+                {
+                    vec3 sigmaA = -log(max(inst.attenuationRgb.rgb, vec3(1e-4))) / inst.clearcoatAndAtten.w;
+                    throughput *= exp(-sigmaA * hitT);
+                }
                 float eta = hitFront ? (1.0 / ior) : ior;
                 float cosI = clamp(dot(N, V), 0.0, 1.0);
                 float f0Scalar = (1.0 - ior) / (1.0 + ior);
@@ -624,6 +720,14 @@ void main()
                 vec3 spec = (D * G * F) / max(1e-4, 4.0 * nDotV * nDotL);
                 vec3 kD = (vec3(1.0) - F) * (1.0 - metalness);
                 vec3 brdf = kD * (albedo / kPi) + spec;
+                if (clearcoat > 0.01)
+                {
+                    vec3 ccF = FresnelSchlick(vDotH, vec3(0.04));
+                    float ccD = DistributionGgx(nDotH, ccRough);
+                    float ccG = GeometrySmith(nDotV, nDotL, ccRough);
+                    vec3 ccSpec = (ccD * ccG * ccF) / max(1e-4, 4.0 * nDotV * nDotL);
+                    brdf = brdf * (1.0 - clearcoat * ccF.r) + clearcoat * ccSpec;
+                }
 
                 sampleRad += throughput * brdf * lt.colorAndType.rgb * nDotL * atten;
             }
@@ -631,31 +735,54 @@ void main()
             // Sample next bounce direction
             float nDotV = max(1e-4, dot(N, V));
             vec3 Fv = FresnelSchlick(nDotV, F0);
+            float ccProb = clearcoat > 0.01
+                               ? clamp(clearcoat * (0.04 + 0.96 * pow(clamp(1.0 - nDotV, 0.0, 1.0), 5.0)), 0.0, 0.85)
+                               : 0.0;
             float specProb = clamp(mix(0.15, 0.9, max(Fv.r, max(Fv.g, Fv.b))), 0.1, 0.95);
+            float uLayer = Rand01(seed);
             float uChoice = Rand01(seed);
             float u1 = Rand01(seed);
             float u2 = Rand01(seed);
 
-            if (uChoice < specProb)
+            if (ccProb > 0.0 && uLayer < ccProb)
             {
-                vec3 H = SampleGgxHalf(N, roughness, u1, u2);
+                vec3 H = SampleGgxHalf(N, ccRough, u1, u2);
                 vec3 nextDir = reflect(-V, H);
                 float nDotL = dot(N, nextDir);
                 if (nDotL <= 0.0)
                     break;
                 float nDotH = max(1e-4, dot(N, H));
                 float vDotH = max(1e-4, dot(V, H));
-                vec3 F = FresnelSchlick(vDotH, F0);
-                float G = GeometrySmith(nDotV, nDotL, roughness);
-                throughput *= (F * G * vDotH) / max(1e-4, nDotV * nDotH * specProb);
+                vec3 ccF = FresnelSchlick(vDotH, vec3(0.04));
+                float ccG = GeometrySmith(nDotV, nDotL, ccRough);
+                throughput *= (clearcoat * ccF * ccG * vDotH) / max(1e-4, nDotV * nDotH * ccProb);
                 rd = nextDir;
             }
             else
             {
-                vec3 nextDir = SampleCosineHemisphere(N, u1, u2);
-                vec3 kD = (vec3(1.0) - Fv) * (1.0 - metalness);
-                throughput *= kD * albedo / max(1e-4, 1.0 - specProb);
-                rd = nextDir;
+                if (ccProb > 0.0)
+                    throughput *= (1.0 - ccProb);
+                if (uChoice < specProb)
+                {
+                    vec3 H = SampleGgxHalf(N, roughness, u1, u2);
+                    vec3 nextDir = reflect(-V, H);
+                    float nDotL = dot(N, nextDir);
+                    if (nDotL <= 0.0)
+                        break;
+                    float nDotH = max(1e-4, dot(N, H));
+                    float vDotH = max(1e-4, dot(V, H));
+                    vec3 F = FresnelSchlick(vDotH, F0);
+                    float G = GeometrySmith(nDotV, nDotL, roughness);
+                    throughput *= (F * G * vDotH) / max(1e-4, nDotV * nDotH * specProb);
+                    rd = nextDir;
+                }
+                else
+                {
+                    vec3 nextDir = SampleCosineHemisphere(N, u1, u2);
+                    vec3 kD = (vec3(1.0) - Fv) * (1.0 - metalness);
+                    throughput *= kD * albedo / max(1e-4, 1.0 - specProb);
+                    rd = nextDir;
+                }
             }
 
             ro = hitPos + geomN * 0.0025;
@@ -1326,7 +1453,7 @@ bool NativePathTracer::EnsureInitialized()
 
     Rendering::ShaderStageCompileSpec csSpec{};
     csSpec.stage = "cs";
-    csSpec.sourcePath = "ThreeJs.PathTracer.v3.comp";
+    csSpec.sourcePath = "ThreeJs.PathTracer.v4.comp";
     csSpec.inlineSource = kPathTracerComputeGlsl;
     req.stages = {csSpec};
 
@@ -1903,7 +2030,14 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
         gi.EmissiveAndRoughness[2] = inst.Emissive[2];
         gi.EmissiveAndRoughness[3] = inst.Roughness;
         gi.MetalAndExtra[0] = inst.Metalness;
-        gi.MetalAndExtra[1] = std::clamp(inst.Transmission, 0.0f, 1.0f);
+        auto resolveTexSlot = [&](uint32_t texId) -> uint32_t {
+            if (texId == 0u)
+                return 0u;
+            if (const auto tit = m_TexIdToSlot.find(texId); tit != m_TexIdToSlot.end())
+                return tit->second + 1u;
+            return 0u;
+        };
+        gi.MetalAndExtra[1] = Math::Clamp01(inst.Transmission);
         gi.MetalAndExtra[2] = std::max(1.01f, inst.Ior);
         gi.MetalAndExtra[3] = std::max(0.0f, inst.AlphaCutoff);
         gi.UvRow0[0] = inst.UvMatrix[0];
@@ -1914,16 +2048,22 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
         gi.UvRow1[1] = inst.UvMatrix[4];
         gi.UvRow1[2] = inst.UvMatrix[5];
         gi.UvRow1[3] = 0.0f;
+        gi.ClearcoatAndAtten[0] = Math::Clamp01(inst.Clearcoat);
+        gi.ClearcoatAndAtten[1] = std::clamp(inst.ClearcoatRoughness, 0.04f, 1.0f);
+        gi.ClearcoatAndAtten[2] = inst.NormalScale;
+        gi.ClearcoatAndAtten[3] = std::max(0.0f, inst.AttenuationDistance);
+        gi.AttenuationRgb[0] = Math::Clamp01(inst.AttenuationColor[0]);
+        gi.AttenuationRgb[1] = Math::Clamp01(inst.AttenuationColor[1]);
+        gi.AttenuationRgb[2] = Math::Clamp01(inst.AttenuationColor[2]);
+        gi.AttenuationRgb[3] = 0.0f;
         gi.Offsets[0] = oit->second.first;
         gi.Offsets[1] = oit->second.second;
         gi.Offsets[2] = git->second.TriangleCount;
-        uint32_t texSlotPlus1 = 0u;
-        if (inst.AlbedoTexId != 0u)
-        {
-            if (const auto tit = m_TexIdToSlot.find(inst.AlbedoTexId); tit != m_TexIdToSlot.end())
-                texSlotPlus1 = tit->second + 1u;
-        }
-        gi.Offsets[3] = texSlotPlus1;
+        gi.Offsets[3] = resolveTexSlot(inst.AlbedoTexId);
+        gi.MapSlots[0] = resolveTexSlot(inst.NormalTexId);
+        gi.MapSlots[1] = resolveTexSlot(inst.RoughnessTexId);
+        gi.MapSlots[2] = resolveTexSlot(inst.MetalnessTexId);
+        gi.MapSlots[3] = resolveTexSlot(inst.EmissiveTexId);
         gpuInstances.push_back(gi);
     }
 
@@ -2014,6 +2154,10 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
     sceneHash = FnvMixBytes(sceneHash, &settings.RadianceClamp, sizeof(settings.RadianceClamp));
     sceneHash = FnvMixBytes(sceneHash, &settings.SkyMode, sizeof(settings.SkyMode));
     sceneHash = FnvMixBytes(sceneHash, settings.SunDir, sizeof(settings.SunDir));
+    sceneHash = FnvMixBytes(sceneHash, &settings.Aperture, sizeof(settings.Aperture));
+    sceneHash = FnvMixBytes(sceneHash, &settings.FocusDistance, sizeof(settings.FocusDistance));
+    sceneHash = FnvMixBytes(sceneHash, &frame.EnvMapTexId, sizeof(frame.EnvMapTexId));
+    sceneHash = FnvMixBytes(sceneHash, &frame.EnvMapIntensity, sizeof(frame.EnvMapIntensity));
     sceneHash = FnvMixBytes(sceneHash, &m_TextureRevision, sizeof(m_TextureRevision));
     sceneHash = FnvMixBytes(sceneHash, frame.BackgroundRgb, sizeof(frame.BackgroundRgb));
     sceneHash = FnvMixBytes(sceneHash, &frame.HasBackground, sizeof(frame.HasBackground));
@@ -2071,6 +2215,16 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
         params.SunDir[2] = 0.3f;
     }
     params.SunDir[3] = 0.0f;
+    uint32_t envSlotPlus1 = 0u;
+    if (frame.EnvMapTexId != 0u)
+    {
+        if (const auto eit = m_TexIdToSlot.find(frame.EnvMapTexId); eit != m_TexIdToSlot.end())
+            envSlotPlus1 = eit->second + 1u;
+    }
+    params.LensParams[0] = std::max(0.0f, settings.Aperture);
+    params.LensParams[1] = std::max(0.05f, settings.FocusDistance);
+    params.LensParams[2] = std::max(0.0f, frame.EnvMapIntensity);
+    params.LensParams[3] = 0.0f;
     params.Dims[0] = dstW;
     params.Dims[1] = dstH;
     params.Dims[2] = rowStridePixels;
@@ -2083,6 +2237,10 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
     params.Flags[1] = settings.Accumulate ? 1u : 0u;
     params.Flags[2] = runDenoise ? 1u : 0u;
     params.Flags[3] = cameraMoved ? 1u : 0u;
+    params.ExtraCfg[0] = envSlotPlus1;
+    params.ExtraCfg[1] = 0u;
+    params.ExtraCfg[2] = 0u;
+    params.ExtraCfg[3] = 0u;
     m_Device->UpdateBuffer(ring.ParamsUbo, 0, sizeof(params), &params);
 
     Rendering::DescriptorSetUpdate tlasUpd{};

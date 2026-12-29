@@ -26,6 +26,8 @@ struct WebGLPathTracingSettings
     float RadianceClamp = 32.0f;
     uint32_t SkyMode = 0u; // 0 = gradient, 1 = solid, 2 = atmosphere
     float SunDir[3] = {0.4f, 0.8f, 0.3f};
+    float Aperture = 0.0f;       // Thin-lens radius in world units (0 = pinhole)
+    float FocusDistance = 10.0f; // Thin-lens focal plane distance in world units
 };
 
 struct PathTraceGeometryData
@@ -47,6 +49,15 @@ struct PathTraceInstance
     float Roughness = 0.5f;
     float Metalness = 0.0f;
     uint32_t AlbedoTexId = 0;
+    uint32_t NormalTexId = 0;
+    uint32_t RoughnessTexId = 0;
+    uint32_t MetalnessTexId = 0;
+    uint32_t EmissiveTexId = 0;
+    float NormalScale = 1.0f;
+    float Clearcoat = 0.0f;
+    float ClearcoatRoughness = 0.08f;
+    float AttenuationColor[3] = {1.0f, 1.0f, 1.0f};
+    float AttenuationDistance = 0.0f;
     float UvMatrix[6] = {1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f};
     float Transmission = 0.0f;
     float Ior = 1.5f;
@@ -72,6 +83,8 @@ struct PathTraceFrameDesc
     float CameraPosition[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     float BackgroundRgb[3] = {0.0f, 0.0f, 0.0f};
     bool HasBackground = false;
+    uint32_t EnvMapTexId = 0;
+    float EnvMapIntensity = 1.0f;
     float AmbientRgb[3] = {0.06f, 0.07f, 0.09f};
     std::vector<PathTraceInstance> Instances;
     std::vector<PathTraceLight> Lights;
@@ -106,7 +119,7 @@ public:
 private:
     static constexpr uint32_t kRingCount = 3;
     static constexpr uint32_t kMaxDenoisePasses = 5;
-    static constexpr uint32_t kMaxPtTextureDim = 512;
+    static constexpr uint32_t kMaxPtTextureDim = 1024;
 
     struct PtTextureEntry
     {

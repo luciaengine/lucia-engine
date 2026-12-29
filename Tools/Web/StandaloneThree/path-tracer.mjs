@@ -218,6 +218,8 @@ function buildSceneBvh(scene) {
             transmission: clamp(material.transmission ?? 0, 0, 1),
             ior: Math.max(1.01, material.ior ?? 1.5),
             alphaCutoff: material.alphaTest ?? 0,
+            clearcoat: clamp(material.clearcoat ?? 0, 0, 1),
+            clearcoatRoughness: clamp(material.clearcoatRoughness ?? 0.08, 0.04, 1),
             atlasRect: rect || [-1, 0, 0, 0],
             uvMat,
         };
@@ -348,14 +350,15 @@ function buildSceneBvh(scene) {
 
     // Pack materials: 4 RGBA32F texels per material
     const matCount = Math.max(1, materials.length);
-    const matData = new Float32Array(matCount * 4 * 4);
+    const matData = new Float32Array(matCount * 5 * 4);
     for (let i = 0; i < materials.length; ++i) {
         const m = materials[i];
-        const mo = i * 16;
+        const mo = i * 20;
         matData[mo + 0] = m.albedo[0]; matData[mo + 1] = m.albedo[1]; matData[mo + 2] = m.albedo[2]; matData[mo + 3] = m.roughness;
         matData[mo + 4] = m.emissive[0]; matData[mo + 5] = m.emissive[1]; matData[mo + 6] = m.emissive[2]; matData[mo + 7] = m.metalness;
-        matData[mo + 8] = m.transmission; matData[mo + 9] = m.ior; matData[mo + 10] = m.alphaCutoff; matData[mo + 11] = 0;
+        matData[mo + 8] = m.transmission; matData[mo + 9] = m.ior; matData[mo + 10] = m.alphaCutoff; matData[mo + 11] = m.clearcoat;
         matData[mo + 12] = m.atlasRect[0]; matData[mo + 13] = m.atlasRect[1]; matData[mo + 14] = m.atlasRect[2]; matData[mo + 15] = m.atlasRect[3];
+        matData[mo + 16] = m.clearcoatRoughness; matData[mo + 17] = 0; matData[mo + 18] = 0; matData[mo + 19] = 0;
     }
 
     return {
@@ -417,6 +420,8 @@ uniform int uSamplesPerPixel;
 uniform int uAccumulate;
 uniform float uSkyIntensity;
 uniform float uRadianceClamp;
+uniform float uAperture;
+uniform float uFocusDistance;
 uniform vec3 uBgColor;
 uniform float uHasBg;
 uniform vec3 uAmbient;
@@ -604,6 +609,25 @@ void main() {
         vec3 ro = pNear.xyz;
         vec3 rd = normalize(pFar.xyz - pNear.xyz);
 
+        if (uAperture > 1e-5 && uFocusDistance > 1e-3) {
+            vec4 cNear = uInvViewProj * vec4(0.0, 0.0, -1.0, 1.0);
+            vec4 cFar = uInvViewProj * vec4(0.0, 0.0, 1.0, 1.0);
+            vec4 rNear = uInvViewProj * vec4(1.0, 0.0, -1.0, 1.0);
+            vec4 uNear = uInvViewProj * vec4(0.0, 1.0, -1.0, 1.0);
+            cNear.xyz /= cNear.w;
+            cFar.xyz /= cFar.w;
+            rNear.xyz /= rNear.w;
+            uNear.xyz /= uNear.w;
+            vec3 camFwd = normalize(cFar.xyz - cNear.xyz);
+            vec3 camRight = normalize(rNear.xyz - cNear.xyz);
+            vec3 camUp = normalize(uNear.xyz - cNear.xyz);
+            float diskR = sqrt(rand01(rng)) * uAperture;
+            float diskTheta = 2.0 * kPi * rand01(rng);
+            vec3 focusPt = ro + rd * (uFocusDistance / max(0.05, dot(rd, camFwd)));
+            ro += camRight * (diskR * cos(diskTheta)) + camUp * (diskR * sin(diskTheta));
+            rd = normalize(focusPt - ro);
+        }
+
         vec3 throughput = vec3(1.0);
         vec3 rad = vec3(0.0);
 
@@ -613,10 +637,11 @@ void main() {
                 rad += throughput * evalSky(rd);
                 break;
             }
-            vec4 m0 = texelFetch(uMaterials, ivec2(hit.matIdx * 4 + 0, 0), 0);
-            vec4 m1 = texelFetch(uMaterials, ivec2(hit.matIdx * 4 + 1, 0), 0);
-            vec4 m2 = texelFetch(uMaterials, ivec2(hit.matIdx * 4 + 2, 0), 0);
-            vec4 m3 = texelFetch(uMaterials, ivec2(hit.matIdx * 4 + 3, 0), 0);
+            vec4 m0 = texelFetch(uMaterials, ivec2(hit.matIdx * 5 + 0, 0), 0);
+            vec4 m1 = texelFetch(uMaterials, ivec2(hit.matIdx * 5 + 1, 0), 0);
+            vec4 m2 = texelFetch(uMaterials, ivec2(hit.matIdx * 5 + 2, 0), 0);
+            vec4 m3 = texelFetch(uMaterials, ivec2(hit.matIdx * 5 + 3, 0), 0);
+            vec4 m4 = texelFetch(uMaterials, ivec2(hit.matIdx * 5 + 4, 0), 0);
             vec3 albedo = m0.rgb;
             if (m3.x >= 0.0) {
                 vec2 fuv = fract(hit.uv);
@@ -628,6 +653,8 @@ void main() {
             float metal = clamp(m1.a, 0.0, 1.0);
             float trans = clamp(m2.x, 0.0, 1.0);
             float ior = max(1.01, m2.y);
+            float clearcoat = clamp(m2.w, 0.0, 1.0);
+            float ccRough = clamp(m4.x, 0.04, 1.0);
             vec3 V = -rd;
             rad += throughput * emissive;
 
@@ -684,6 +711,11 @@ void main() {
                 vec3 F = fresnel(max(0.0, dot(V, H)), F0);
                 vec3 spec = (distGgx(max(0.0, dot(hit.norm, H)), rough) * geomSmith(ndv, ndl, rough) * F) / max(1e-4, 4.0 * ndv * ndl);
                 vec3 brdf = (vec3(1.0) - F) * (1.0 - metal) * (albedo / kPi) + spec;
+                if (clearcoat > 0.01) {
+                    vec3 ccF = fresnel(max(0.0, dot(V, H)), vec3(0.04));
+                    vec3 ccSpec = (distGgx(max(0.0, dot(hit.norm, H)), ccRough) * geomSmith(ndv, ndl, ccRough) * ccF) / max(1e-4, 4.0 * ndv * ndl);
+                    brdf = brdf * (1.0 - clearcoat * ccF.r) + clearcoat * ccSpec;
+                }
                 rad += throughput * brdf * uLightColor[li].rgb * ndl * atten;
             }
 
@@ -815,6 +847,8 @@ export class PathTracedRenderer {
             denoiseIterations: pathTracing.denoiseIterations ?? 3,
             skyIntensity: pathTracing.skyIntensity ?? 1.0,
             radianceClamp: pathTracing.radianceClamp ?? 32.0,
+            aperture: pathTracing.aperture ?? 0.0,
+            focusDistance: pathTracing.focusDistance ?? 10.0,
             exposure,
         };
         this._nativeMode = typeof globalThis.__luciaGlSetPathTracing === 'function';
@@ -900,7 +934,7 @@ export class PathTracedRenderer {
         this._posTex = makeFloatTex(gl, bvh.posData, bvh.triCols * 3, bvh.triRows);
         this._normTex = makeFloatTex(gl, bvh.normData, bvh.triCols * 3, bvh.triRows);
         this._uvTex = makeFloatTex(gl, bvh.uvMatData, bvh.triCols * 2, bvh.triRows);
-        this._matTex = makeFloatTex(gl, bvh.matData, bvh.matCount * 4, 1);
+        this._matTex = makeFloatTex(gl, bvh.matData, bvh.matCount * 5, 1);
         this._atlasTex = gl.createTexture();
         gl.bindTexture(gl.TEXTURE_2D, this._atlasTex);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -1060,6 +1094,8 @@ export class PathTracedRenderer {
         gl.uniform1i(gl.getUniformLocation(this._ptProg, 'uAccumulate'), this._cfg.accumulate ? 1 : 0);
         gl.uniform1f(gl.getUniformLocation(this._ptProg, 'uSkyIntensity'), this._cfg.skyIntensity);
         gl.uniform1f(gl.getUniformLocation(this._ptProg, 'uRadianceClamp'), this._cfg.radianceClamp);
+        gl.uniform1f(gl.getUniformLocation(this._ptProg, 'uAperture'), Math.max(0.0, this._cfg.aperture || 0.0));
+        gl.uniform1f(gl.getUniformLocation(this._ptProg, 'uFocusDistance'), Math.max(0.05, this._cfg.focusDistance || 10.0));
         gl.uniform3fv(gl.getUniformLocation(this._ptProg, 'uBgColor'), this._bvh.bg);
         gl.uniform1f(gl.getUniformLocation(this._ptProg, 'uHasBg'), this._bvh.hasBg ? 1 : 0);
         gl.uniform3fv(gl.getUniformLocation(this._ptProg, 'uAmbient'), this._bvh.ambient);

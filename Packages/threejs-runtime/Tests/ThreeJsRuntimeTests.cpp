@@ -9383,6 +9383,190 @@ globalThis.__rtOk =
     std::filesystem::remove_all(cacheRoot, ec);
 }
 
+TEST(ThreeJsRuntimeTests, NativePathTracerDispatchesHardwareRayQueriesOnMetalWithPbrMapsClearcoatEnvAndDof)
+{
+    QuickJsRuntime runtime;
+    std::string error;
+    ModuleLoaderConfig loaderConfig;
+    const std::filesystem::path threeRoot =
+        std::filesystem::path(GE_THREEJS_SOURCE_ROOT) / "Apps" / "WebLibrary" / "ts" / "node_modules" / "three";
+    if (std::filesystem::exists(threeRoot / "build" / "three.webgpu.js"))
+        loaderConfig.ThreeRoot = threeRoot;
+    ASSERT_TRUE(runtime.Initialize(loaderConfig, error)) << error;
+
+    const std::filesystem::path moduleDir =
+        std::filesystem::temp_directory_path() / "lucia_threert_dof_api_test";
+    std::error_code dirEc;
+    std::filesystem::remove_all(moduleDir, dirEc);
+    std::filesystem::create_directories(moduleDir, dirEc);
+    const std::filesystem::path entryMjs = moduleDir / "check.mjs";
+    {
+        std::ofstream mf(entryMjs, std::ios::binary | std::ios::trunc);
+        mf << R"JS(
+import { PathTracedRenderer } from '@threert/three/path';
+globalThis.__rtDofOk = typeof PathTracedRenderer.prototype.setDepthOfField === 'function';
+)JS";
+    }
+    const bool evalOk = runtime.EvaluateModuleFile(entryMjs, error);
+    std::filesystem::remove_all(moduleDir, dirEc);
+    ASSERT_TRUE(evalOk) << error;
+    JSContext* ctx = runtime.Context();
+    JSValue g = JS_GetGlobalObject(ctx);
+    JSValue okVal = JS_GetPropertyStr(ctx, g, "__rtDofOk");
+    EXPECT_TRUE(JS_ToBool(ctx, okVal) > 0);
+    JS_FreeValue(ctx, okVal);
+    JS_FreeValue(ctx, g);
+
+    Rendering::DeviceDesc metalDesc{};
+    metalDesc.preferredAPI = Rendering::GraphicsAPI::Metal;
+    metalDesc.enableSwapchain = false;
+    auto metalDev = Rendering::DeviceFactory::CreateDevice(metalDesc);
+    if (!metalDev || !metalDev->Initialize(metalDesc) || metalDev->GetAPI() != Rendering::GraphicsAPI::Metal)
+        GTEST_SKIP() << "Metal IDevice unavailable on this platform";
+
+    const std::filesystem::path cacheRoot =
+        std::filesystem::temp_directory_path() / "lucia_threert_pt_v4_metal_test";
+    std::error_code ec;
+    std::filesystem::remove_all(cacheRoot, ec);
+    std::filesystem::create_directories(cacheRoot, ec);
+
+    NativePathTracer tracer;
+    ASSERT_TRUE(tracer.Initialize(metalDev.get(), cacheRoot));
+    ASSERT_TRUE(tracer.IsSupported()) << "Apple Silicon Metal device should expose hardware ray queries";
+
+    const uint8_t albedoPx[16] = {
+        220u, 180u, 140u, 255u, 180u, 220u, 140u, 255u,
+        140u, 180u, 220u, 255u, 255u, 255u, 255u, 255u,
+    };
+    const uint8_t normalPx[16] = {
+        128u, 128u, 255u, 255u, 140u, 128u, 250u, 255u,
+        116u, 128u, 250u, 255u, 128u, 140u, 250u, 255u,
+    };
+    const uint8_t roughPx[16] = {
+        90u, 90u, 90u, 255u, 140u, 140u, 140u, 255u,
+        60u, 60u, 60u, 255u, 200u, 200u, 200u, 255u,
+    };
+    const uint8_t metalPx[16] = {
+        0u, 0u, 0u, 255u, 255u, 255u, 255u, 255u,
+        128u, 128u, 128u, 255u, 32u, 32u, 32u, 255u,
+    };
+    const uint8_t emissivePx[16] = {
+        0u, 0u, 0u, 255u, 64u, 32u, 16u, 255u,
+        0u, 0u, 0u, 255u, 16u, 32u, 64u, 255u,
+    };
+    const uint8_t envPx[32] = {
+        32u, 64u, 140u, 255u, 64u, 96u, 180u, 255u, 96u, 128u, 210u, 255u, 140u, 170u, 240u, 255u,
+        18u, 22u, 30u, 255u,  24u, 28u, 36u, 255u,  20u, 24u, 32u, 255u,   16u, 20u, 28u, 255u,
+    };
+    tracer.UpsertTexture(10u, 2u, 2u, albedoPx, false);
+    tracer.UpsertTexture(11u, 2u, 2u, normalPx, false);
+    tracer.UpsertTexture(12u, 2u, 2u, roughPx, false);
+    tracer.UpsertTexture(13u, 2u, 2u, metalPx, false);
+    tracer.UpsertTexture(14u, 2u, 2u, emissivePx, false);
+    tracer.UpsertTexture(15u, 4u, 2u, envPx, false);
+
+    PathTraceGeometryData geom;
+    geom.Positions = {-1.0f, -1.0f, -2.0f,  1.0f, -1.0f, -2.0f,  1.0f, 1.0f, -2.0f, -1.0f, 1.0f, -2.0f};
+    geom.Normals = {0.0f, 0.0f, 1.0f,  0.0f, 0.0f, 1.0f,  0.0f, 0.0f, 1.0f,  0.0f, 0.0f, 1.0f};
+    geom.Uvs = {0.0f, 0.0f,  1.0f, 0.0f,  1.0f, 1.0f,  0.0f, 1.0f};
+    geom.Indices = {0u, 1u, 2u, 0u, 2u, 3u};
+    geom.Version = 1u;
+    tracer.UpsertGeometry(1u, geom);
+
+    Rendering::TextureDesc dstDesc{};
+    dstDesc.width = 32u;
+    dstDesc.height = 32u;
+    dstDesc.format = static_cast<uint32_t>(Rendering::TextureFormat::RGBA8_UNORM);
+    dstDesc.usage = static_cast<uint32_t>(Rendering::TextureUsage::RenderTarget |
+                                          Rendering::TextureUsage::ShaderResource |
+                                          Rendering::TextureUsage::TransferSrc |
+                                          Rendering::TextureUsage::TransferDst |
+                                          Rendering::TextureUsage::UnorderedAccess);
+    dstDesc.persistent = true;
+    dstDesc.debugName = "ThreeRtMetalV4Test";
+    Rendering::TextureHandle dstTex = metalDev->CreateTexture(dstDesc);
+    ASSERT_TRUE(dstTex.IsValid());
+
+    WebGLPathTracingSettings settings{};
+    settings.Enabled = true;
+    settings.MaxBounces = 4u;
+    settings.SamplesPerPixel = 1u;
+    settings.Accumulate = true;
+    settings.Denoise = true;
+    settings.RadianceClamp = 24.0f;
+    settings.Aperture = 0.05f;
+    settings.FocusDistance = 4.0f;
+
+    PathTraceFrameDesc frame{};
+    frame.Width = 32u;
+    frame.Height = 32u;
+    frame.EnvMapTexId = 15u;
+    frame.EnvMapIntensity = 1.25f;
+    frame.CameraPosition[2] = 2.0f;
+    frame.ProjectionMatrix[0] = 1.0f;
+    frame.ProjectionMatrix[5] = 1.0f;
+    frame.ProjectionMatrix[10] = -1.0f;
+    frame.ProjectionMatrix[11] = -1.0f;
+    frame.ProjectionMatrix[14] = -0.2f;
+    frame.ProjectionMatrix[15] = 0.0f;
+
+    PathTraceInstance coated;
+    coated.GeometryId = 1u;
+    coated.AlbedoTexId = 10u;
+    coated.NormalTexId = 11u;
+    coated.RoughnessTexId = 12u;
+    coated.MetalnessTexId = 13u;
+    coated.EmissiveTexId = 14u;
+    coated.NormalScale = 1.0f;
+    coated.Clearcoat = 1.0f;
+    coated.ClearcoatRoughness = 0.08f;
+    coated.DoubleSided = true;
+    frame.Instances.push_back(coated);
+
+    PathTraceInstance glass;
+    glass.GeometryId = 1u;
+    glass.ModelMatrix[14] = 0.5f;
+    glass.Transmission = 0.9f;
+    glass.Ior = 1.5f;
+    glass.AttenuationColor[0] = 0.4f;
+    glass.AttenuationColor[1] = 0.9f;
+    glass.AttenuationColor[2] = 0.7f;
+    glass.AttenuationDistance = 1.5f;
+    glass.DoubleSided = true;
+    frame.Instances.push_back(glass);
+
+    PathTraceLight sun;
+    sun.Type = 0u;
+    sun.PositionOrDir[0] = 0.3f;
+    sun.PositionOrDir[1] = 0.8f;
+    sun.PositionOrDir[2] = 0.5f;
+    sun.ColorAndIntensity[0] = 1.0f;
+    sun.ColorAndIntensity[1] = 0.95f;
+    sun.ColorAndIntensity[2] = 0.9f;
+    sun.ColorAndIntensity[3] = 3.0f;
+    frame.Lights.push_back(sun);
+
+    Rendering::ResourceState dstState = Rendering::ResourceState::Undefined;
+    for (int f = 0; f < 2; ++f)
+    {
+        auto cl = metalDev->CreateCommandList(Rendering::IDevice::QueueType::Graphics);
+        ASSERT_NE(cl, nullptr);
+        cl->Begin();
+        ASSERT_TRUE(tracer.RecordFrame(*cl, settings, frame, dstTex, dstState, 32u, 32u));
+        cl->End();
+        ASSERT_TRUE(metalDev->QueueSubmit(Rendering::IDevice::QueueType::Graphics, {cl.get()}, {}, {}));
+        metalDev->WaitForSubmittedQueueWork(Rendering::IDevice::QueueType::Graphics);
+    }
+
+    EXPECT_GE(tracer.AccumulatedSamples(), 2u);
+    for (uint32_t tid = 10u; tid <= 15u; ++tid)
+        tracer.RemoveTexture(tid);
+    tracer.RemoveGeometry(1u);
+    tracer.Shutdown();
+    metalDev->DestroyTexture(dstTex);
+    std::filesystem::remove_all(cacheRoot, ec);
+}
+
 #ifdef GE_THREEJS_HAS_EDITOR_SDK
 namespace
 {

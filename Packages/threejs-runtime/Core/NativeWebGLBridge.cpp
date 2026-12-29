@@ -1354,7 +1354,25 @@ const char* kWebGLShimScript = R"JS(
                                     const doubleSided = mat.side === 2;
                                     const mapTex = mat.map || null;
                                     const albedoTexId = mapTex ? syncTexture(mapTex) : 0;
-                                    const uvMatrix = extractUvMat(mapTex);
+                                    const normalTex = mat.normalMap || null;
+                                    const normalTexId = normalTex ? syncTexture(normalTex) : 0;
+                                    const roughTex = mat.roughnessMap || null;
+                                    const roughnessTexId = roughTex ? syncTexture(roughTex) : 0;
+                                    const metalTex = mat.metalnessMap || null;
+                                    const metalnessTexId = metalTex ? syncTexture(metalTex) : 0;
+                                    const emissiveTex = mat.emissiveMap || null;
+                                    const emissiveTexId = emissiveTex ? syncTexture(emissiveTex) : 0;
+                                    const normalScale = (mat.normalScale && typeof mat.normalScale.x === 'number')
+                                        ? mat.normalScale.x
+                                        : (typeof mat.normalScale === 'number' ? mat.normalScale : 1.0);
+                                    const clearcoat = typeof mat.clearcoat === 'number' ? mat.clearcoat : 0.0;
+                                    const clearcoatRoughness = typeof mat.clearcoatRoughness === 'number' ? mat.clearcoatRoughness : 0.08;
+                                    const ac = mat.attenuationColor && mat.attenuationColor.isColor ? mat.attenuationColor : { r: 1, g: 1, b: 1 };
+                                    const attenuationColor = [ac.r, ac.g, ac.b];
+                                    const attenuationDistance = typeof mat.attenuationDistance === 'number' && Number.isFinite(mat.attenuationDistance)
+                                        ? mat.attenuationDistance
+                                        : 0.0;
+                                    const uvMatrix = extractUvMat(mapTex || normalTex || roughTex || metalTex || emissiveTex);
                                     const baseMat = node.matrixWorld ? node.matrixWorld.elements : _identityMat4;
                                     if (node.isInstancedMesh && node.instanceMatrix && node.instanceMatrix.array && (node.count | 0) > 0) {
                                         const imArr = node.instanceMatrix.array;
@@ -1374,6 +1392,15 @@ const char* kWebGLShimScript = R"JS(
                                                 roughness: rough,
                                                 metalness: metal,
                                                 albedoTexId,
+                                                normalTexId,
+                                                roughnessTexId,
+                                                metalnessTexId,
+                                                emissiveTexId,
+                                                normalScale,
+                                                clearcoat,
+                                                clearcoatRoughness,
+                                                attenuationColor,
+                                                attenuationDistance,
                                                 uvMatrix,
                                                 transmission: trans,
                                                 ior,
@@ -1390,6 +1417,15 @@ const char* kWebGLShimScript = R"JS(
                                             roughness: rough,
                                             metalness: metal,
                                             albedoTexId,
+                                            normalTexId,
+                                            roughnessTexId,
+                                            metalnessTexId,
+                                            emissiveTexId,
+                                            normalScale,
+                                            clearcoat,
+                                            clearcoatRoughness,
+                                            attenuationColor,
+                                            attenuationDistance,
                                             uvMatrix,
                                             transmission: trans,
                                             ior,
@@ -1474,6 +1510,14 @@ const char* kWebGLShimScript = R"JS(
 
                     const bg = objectOrScene.background;
                     const hasBg = Boolean(bg && bg.isColor);
+                    const envCandidate = objectOrScene.environment || (bg && bg.isTexture ? bg : null);
+                    const envUnwrapped = (envCandidate && envCandidate.userData && envCandidate.userData.__luciaEquirectSource)
+                        ? envCandidate.userData.__luciaEquirectSource
+                        : envCandidate;
+                    const envMapTexId = (envUnwrapped && envUnwrapped.isTexture) ? syncTexture(envUnwrapped) : 0;
+                    const envMapIntensity = typeof objectOrScene.environmentIntensity === 'number'
+                        ? objectOrScene.environmentIntensity
+                        : 1.0;
                     __luciaGlSubmitPathTraceFrame({
                         width: rtW,
                         height: rtH,
@@ -1482,6 +1526,8 @@ const char* kWebGLShimScript = R"JS(
                         cameraPosition: camPos,
                         backgroundRgb: hasBg ? [bg.r, bg.g, bg.b] : [0, 0, 0],
                         hasBackground: hasBg,
+                        envMapTexId,
+                        envMapIntensity,
                         ambientRgb: ptAmbient,
                         instances: ptInstances,
                         lights: ptLights,
@@ -2830,6 +2876,8 @@ JSValue NativeWebGLBridge::JsSetPathTracing(JSContext* ctx, JSValueConst /*thisV
         s.DenoiseIterations = std::clamp(getU32("denoiseIterations", s.DenoiseIterations), 1u, 5u);
         s.RadianceClamp = std::clamp(getF32("radianceClamp", s.RadianceClamp), 1.0f, 256.0f);
         s.SkyMode = std::min(getU32("skyMode", s.SkyMode), 2u);
+        s.Aperture = std::clamp(getF32("aperture", s.Aperture), 0.0f, 2.0f);
+        s.FocusDistance = std::clamp(getF32("focusDistance", s.FocusDistance), 0.05f, 10000.0f);
         JSValue sunArr = JS_GetPropertyStr(ctx, obj, "sunDir");
         if (!JS_IsUndefined(sunArr) && !JS_IsNull(sunArr))
             ReadFloatArrayFast(ctx, sunArr, self->m_AtomLength, s.SunDir, 3u);
@@ -2861,6 +2909,8 @@ JSValue NativeWebGLBridge::JsGetPathTracingStats(JSContext* ctx, JSValueConst /*
     JS_SetPropertyStr(ctx, out, "denoiseIterations", JS_NewUint32(ctx, s.DenoiseIterations));
     JS_SetPropertyStr(ctx, out, "radianceClamp", JS_NewFloat64(ctx, s.RadianceClamp));
     JS_SetPropertyStr(ctx, out, "skyMode", JS_NewUint32(ctx, s.SkyMode));
+    JS_SetPropertyStr(ctx, out, "aperture", JS_NewFloat64(ctx, s.Aperture));
+    JS_SetPropertyStr(ctx, out, "focusDistance", JS_NewFloat64(ctx, s.FocusDistance));
     JS_SetPropertyStr(ctx, out, "activeReconstruction", JS_NewString(ctx, s.Denoise ? "builtin" : "off"));
     return out;
 }
@@ -2896,6 +2946,12 @@ JSValue NativeWebGLBridge::JsSubmitPathTraceFrame(JSContext* ctx, JSValueConst /
         JSValue hb = JS_GetPropertyStr(ctx, obj, "hasBackground");
         frame.HasBackground = (!JS_IsUndefined(hb) && !JS_IsNull(hb) && JS_ToBool(ctx, hb) > 0);
         JS_FreeValue(ctx, hb);
+        JSValue emt = JS_GetPropertyStr(ctx, obj, "envMapTexId");
+        if (JS_IsNumber(emt)) JS_ToUint32(ctx, &frame.EnvMapTexId, emt);
+        JS_FreeValue(ctx, emt);
+        JSValue emi = JS_GetPropertyStr(ctx, obj, "envMapIntensity");
+        if (JS_IsNumber(emi)) { double d = 1.0; JS_ToFloat64(ctx, &d, emi); frame.EnvMapIntensity = static_cast<float>(d); }
+        JS_FreeValue(ctx, emi);
     }
 
     // Invert upper-3x3 of column-major ModelMatrix and transpose to compute NormalMatrix cleanly in C++
@@ -2950,6 +3006,31 @@ JSValue NativeWebGLBridge::JsSubmitPathTraceFrame(JSContext* ctx, JSValueConst /
                 JSValue tv = JS_GetPropertyStr(ctx, item, "albedoTexId");
                 if (JS_IsNumber(tv)) JS_ToUint32(ctx, &inst.AlbedoTexId, tv);
                 JS_FreeValue(ctx, tv);
+                JSValue ntv = JS_GetPropertyStr(ctx, item, "normalTexId");
+                if (JS_IsNumber(ntv)) JS_ToUint32(ctx, &inst.NormalTexId, ntv);
+                JS_FreeValue(ctx, ntv);
+                JSValue rtv = JS_GetPropertyStr(ctx, item, "roughnessTexId");
+                if (JS_IsNumber(rtv)) JS_ToUint32(ctx, &inst.RoughnessTexId, rtv);
+                JS_FreeValue(ctx, rtv);
+                JSValue mtv = JS_GetPropertyStr(ctx, item, "metalnessTexId");
+                if (JS_IsNumber(mtv)) JS_ToUint32(ctx, &inst.MetalnessTexId, mtv);
+                JS_FreeValue(ctx, mtv);
+                JSValue etv = JS_GetPropertyStr(ctx, item, "emissiveTexId");
+                if (JS_IsNumber(etv)) JS_ToUint32(ctx, &inst.EmissiveTexId, etv);
+                JS_FreeValue(ctx, etv);
+                JSValue nsv = JS_GetPropertyStr(ctx, item, "normalScale");
+                if (JS_IsNumber(nsv)) { double d = 1.0; JS_ToFloat64(ctx, &d, nsv); inst.NormalScale = static_cast<float>(d); }
+                JS_FreeValue(ctx, nsv);
+                JSValue ccv = JS_GetPropertyStr(ctx, item, "clearcoat");
+                if (JS_IsNumber(ccv)) { double d = 0.0; JS_ToFloat64(ctx, &d, ccv); inst.Clearcoat = static_cast<float>(d); }
+                JS_FreeValue(ctx, ccv);
+                JSValue ccrv = JS_GetPropertyStr(ctx, item, "clearcoatRoughness");
+                if (JS_IsNumber(ccrv)) { double d = 0.08; JS_ToFloat64(ctx, &d, ccrv); inst.ClearcoatRoughness = static_cast<float>(d); }
+                JS_FreeValue(ctx, ccrv);
+                readArrStr(item, "attenuationColor", inst.AttenuationColor, 3u);
+                JSValue adv = JS_GetPropertyStr(ctx, item, "attenuationDistance");
+                if (JS_IsNumber(adv)) { double d = 0.0; JS_ToFloat64(ctx, &d, adv); inst.AttenuationDistance = static_cast<float>(d); }
+                JS_FreeValue(ctx, adv);
                 readArrStr(item, "uvMatrix", inst.UvMatrix, 6u);
                 JSValue trv = JS_GetPropertyStr(ctx, item, "transmission");
                 if (JS_IsNumber(trv)) { double d = 0.0; JS_ToFloat64(ctx, &d, trv); inst.Transmission = static_cast<float>(d); }
