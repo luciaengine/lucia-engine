@@ -2,6 +2,9 @@
 #include "ThreeJsSceneComponent.h"
 #include "ThreeJsSceneSchema.h"
 
+#include "Components/TemplateGroundPlaceholder.h"
+#include "ECS/ECSTemplates.h"
+#include "ECS/Entity.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "Engine/Rendering/RenderServices.h"
@@ -93,6 +96,7 @@ bool ThreeJsSession::Start(const ThreeJsSessionConfig& config, ECS::World& world
     RegisterThreeJsSceneComponentAndSchema();
     m_AutoExecuteStandaloneWebGL = config.AutoExecuteStandaloneWebGL;
 
+    m_World = &world;
     m_PageContext.Attach(&world, renderServices, hostViews);
     m_SceneMirror.Attach(&world, renderServices, config.MirrorRootEntity, config.OnWorldStructureChanged,
                          config.OnRootComponentEdited);
@@ -171,6 +175,21 @@ bool ThreeJsSession::Start(const ThreeJsSessionConfig& config, ECS::World& world
         {
             Stop();
             return false;
+        }
+    }
+
+    if (m_PageContext.OwnedEntityCount() > 0 || m_SceneMirror.OwnedEntityCount() > 0)
+    {
+        std::vector<ECS::EntityHandle> templateGrounds;
+        world.Query<ECS::Read<Components::TemplateGroundPlaceholder>>().Each(
+            [&](ECS::EntityHandle entity, const Components::TemplateGroundPlaceholder&) {
+                if (ECS::Entity(&world, entity).IsEnabled())
+                    templateGrounds.push_back(entity);
+            });
+        for (const ECS::EntityHandle ground : templateGrounds)
+        {
+            ECS::Entity(&world, ground).SetEnabled(false);
+            m_DisabledTemplateGrounds.push_back(ground);
         }
     }
 
@@ -329,6 +348,19 @@ void ThreeJsSession::Stop()
     m_WebGLRenderer.Shutdown();
     m_SceneMirror.Shutdown();
     m_PageContext.Shutdown();
+    if (m_World)
+    {
+        for (const ECS::EntityHandle ground : m_DisabledTemplateGrounds)
+        {
+            if (ground.IsValid() && m_World->IsValid(ground) &&
+                m_World->HasComponent<Components::TemplateGroundPlaceholder>(ground))
+            {
+                ECS::Entity(m_World, ground).SetEnabled(true);
+            }
+        }
+    }
+    m_DisabledTemplateGrounds.clear();
+    m_World = nullptr;
     if (wasRunning)
         Logger::Log::Info("[ThreeJsRuntime] Stopped session '{}'.", m_EntryScript);
     m_EntryScript.clear();
