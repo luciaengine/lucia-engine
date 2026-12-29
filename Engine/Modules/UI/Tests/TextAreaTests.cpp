@@ -3,6 +3,7 @@
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
 #include "UI/ResolvedStyle.h"
+#include "UI/StyleProperties.h"
 #include "SharedHeadlessDevice.h"
 #include "UI/UIEvents.h"
 #include "UI/UIManager.h"
