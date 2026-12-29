@@ -9,6 +9,7 @@
 #include "QuickJsRuntime.h"
 #include "ThreeJsSceneMirror.h"
 
+#include "ECS/Entity.h"
 #include "Engine/PageResources/PageResourceContext.h"
 
 #include <chrono>
@@ -16,6 +17,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace GameEngine
 {
@@ -137,6 +139,9 @@ private:
     NativeWebGL2Context m_WebGL2Context;
     NativeWebGpuBridge m_WebGpuBridge;
     bool m_AutoExecuteStandaloneWebGL = true;
+
+    ECS::World* m_World = nullptr;
+    std::vector<ECS::EntityHandle> m_DisabledTemplateGrounds;
 
     bool m_Running = false;
     std::string m_EntryScript;

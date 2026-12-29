@@ -48,6 +48,7 @@
 #include "Components/Rendering/PostProcessEffects/PathTracingEffect.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/RuntimeOnlyEntity.h"
+#include "Components/TemplateGroundPlaceholder.h"
 #include "Components/SceneEntityTag.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
@@ -496,6 +497,63 @@ TEST(ThreeJsRuntimeTests, UnmodifiedThreeJsMainRunsAndAnimatesNatively)
                                                .MinMaterials = 6,
                                                .MinTextures = 0,
                                                .MinChangedMeshes = 2});
+}
+
+TEST(ThreeJsRuntimeTests, SessionDisablesTemplateGroundPlaceholderAndRestoresOnStop)
+{
+    const std::filesystem::path tempDir =
+        std::filesystem::temp_directory_path() / "threejs_template_ground_zfight_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempDir, ec);
+    std::filesystem::create_directories(tempDir, ec);
+    const std::filesystem::path entryPath = tempDir / "main.js";
+    {
+        std::ofstream script(entryPath);
+        script << R"JS(
+(async () => {
+    const abi = await globalThis.__luciaNativeHost.loadCore();
+    const labelBytes = new TextEncoder().encode("#ground-test");
+    const labelPtr = abi._malloc(labelBytes.length + 1);
+    abi.HEAPU8.set(labelBytes, labelPtr);
+    abi.HEAPU8[labelPtr + labelBytes.length] = 0;
+    await abi.ge_create(labelPtr, 0);
+    abi._free(labelPtr);
+    abi.ge_entity_create();
+})();
+)JS";
+    }
+
+    ECS::World world;
+    const ECS::EntityHandle enabledGround = world.CreateEntity();
+    world.AddComponentImmediate(enabledGround, Components::TemplateGroundPlaceholder{});
+    const ECS::EntityHandle alreadyOffGround = world.CreateEntity();
+    world.AddComponentImmediate(alreadyOffGround, Components::TemplateGroundPlaceholder{});
+    ECS::Entity(&world, alreadyOffGround).SetEnabled(false);
+
+    ASSERT_TRUE(ECS::Entity(&world, enabledGround).IsEnabled());
+    ASSERT_FALSE(ECS::Entity(&world, alreadyOffGround).IsEnabled());
+
+    ThreeJsSessionConfig config;
+    config.EntryScript = entryPath;
+    config.ProjectRoot = tempDir;
+    config.Viewport = {1280, 720, 1.0};
+
+    ThreeJsSession session;
+    std::string error;
+    const bool started = session.Start(config, world, nullptr, nullptr, error);
+    ASSERT_TRUE(started) << error;
+    EXPECT_EQ(session.PageContext().OwnedEntityCount(), 1u);
+    EXPECT_FALSE(ECS::Entity(&world, enabledGround).IsEnabled())
+        << "Template ground placeholder should be disabled while Three.js scene populates the world";
+    EXPECT_FALSE(ECS::Entity(&world, alreadyOffGround).IsEnabled());
+
+    session.Stop();
+    EXPECT_TRUE(ECS::Entity(&world, enabledGround).IsEnabled())
+        << "Template ground placeholder should be restored when the Three.js session stops";
+    EXPECT_FALSE(ECS::Entity(&world, alreadyOffGround).IsEnabled())
+        << "Pre-disabled template ground placeholder should remain disabled after stop";
+
+    std::filesystem::remove_all(tempDir, ec);
 }
 
 TEST(ThreeJsRuntimeTests, OpenWaterOceanDemoRunsAndAnimatesNatively)
