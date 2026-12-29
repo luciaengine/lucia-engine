@@ -263,7 +263,7 @@ DDGISceneService::PlanHashes DDGISceneService::SweepScene()
             });
     }
 
-    AssetManager& assetManager = EngineCore::GetInstance().GetAssetManager();
+    AssetManager* assetManager = EngineCore::GetInstance().TryGetAssetManager();
 
     // Bakes a GPU-scene material slot into an uber material and returns its row
     // in the shared table, reusing an existing row whenever the bytes match.
@@ -348,14 +348,17 @@ DDGISceneService::PlanHashes DDGISceneService::SweepScene()
                     resolved.CpuMeshOwner = identity->second.CpuMesh;
                     resolved.Geometry     = resolved.CpuMeshOwner.get();
                 }
-                else if (SharedPtr<Asset> asset = assetManager.GetAsset(identity->second.AssetGuid))
+                else if (assetManager)
                 {
-                    auto* model = dynamic_cast<ModelAsset*>(asset.get());
-                    if (model && model->IsLoaded() &&
-                        identity->second.SubmeshIndex < model->GetMeshCount())
+                    if (SharedPtr<Asset> asset = assetManager->GetAsset(identity->second.AssetGuid))
                     {
-                        resolved.AssetOwner = asset;
-                        resolved.Geometry   = &model->GetMesh(identity->second.SubmeshIndex);
+                        auto* model = dynamic_cast<ModelAsset*>(asset.get());
+                        if (model && model->IsLoaded() &&
+                            identity->second.SubmeshIndex < model->GetMeshCount())
+                        {
+                            resolved.AssetOwner = asset;
+                            resolved.Geometry   = &model->GetMesh(identity->second.SubmeshIndex);
+                        }
                     }
                 }
             }
