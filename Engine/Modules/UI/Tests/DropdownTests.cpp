@@ -2497,3 +2497,44 @@ TEST(DropdownTests, SearchFieldFilterArrowOutsideClickClosesMenu)
     ClickAt(fixture, 600.0f, 400.0f);
     EXPECT_FALSE(filter->IsMenuOpen());
 }
+
+// A compact floating ScrollView (e.g. a 1-row node-graph variables card) must not clamp an
+// OverlayLayer::Dropdown popup down to a single row when the enclosing panel and window have room.
+TEST(DropdownTests, DropdownInCompactScrollViewIsNotClampedToOneRow)
+{
+    UITesting::IsolatedUIFixture fixture;
+    const bool built = fixture.Build(
+        1.0f, R"(<uielement id="root"><uielement id="panel" class="panel"><uielement id="card"/></uielement></uielement>)",
+        R"(
+#root { width: 400px; height: 500px; display: flex; flex-direction: column; }
+#panel { width: 400px; height: 500px; display: flex; flex-direction: column; }
+#card { width: 220px; height: 48px; flex-shrink: 0; display: flex; flex-direction: column; }
+.dropdown { width: 160px; position: relative; flex-shrink: 0; }
+.dropdown-header { height: 24px; }
+.dropdown-items { display: none; position: absolute; top: 100%; left: 0px; margin-top: 2px; width: 100%; border-width: 1px; overflow: hidden; }
+.dropdown-items.open { display: flex; flex-direction: column; }
+.dropdown-item { height: 24px; flex-shrink: 0; }
+)");
+    if (!fixture.DeviceAvailable())
+        GTEST_SKIP() << "No Vulkan device available";
+    ASSERT_TRUE(built) << fixture.Diagnostic();
+
+    auto scrollOwned = std::make_unique<ScrollView>();
+    ScrollView* scroll = scrollOwned.get();
+    auto dropdownOwned = std::make_unique<Dropdown>();
+    Dropdown* dropdown = dropdownOwned.get();
+    dropdown->SetOptionsFromLabels({"Float", "Int", "Bool", "Vector2", "Vector3", "Vector4"}, 0);
+    scroll->AddContent(std::move(dropdownOwned));
+    fixture.Element("card")->AddChild(std::move(scrollOwned));
+    fixture.Settle();
+
+    dropdown->OpenMenuUi();
+    fixture.Settle();
+
+    ASSERT_TRUE(dropdown->IsMenuOpen());
+    ScrollView* listScroll = DropdownAccess::ItemsScrollView(*dropdown);
+    ASSERT_NE(listScroll, nullptr);
+    EXPECT_FALSE(listScroll->Style().Get(Style::MaxHeight).has_value())
+        << "a 1-row ScrollView should not clamp the unclipped dropdown popup";
+    EXPECT_GT(dropdown->GetItemsContainer()->GetLayoutHeight(), 120.0f);
+}

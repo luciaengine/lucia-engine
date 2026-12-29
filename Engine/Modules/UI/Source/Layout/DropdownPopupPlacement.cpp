@@ -20,6 +20,11 @@ namespace
 constexpr float kPopupEdgeClearance = 2.0f;
 // A laid-out width or height bound within this of the cap is the cap.
 constexpr float kCapTolerance = 0.5f;
+// Do not clamp an unclipped OverlayLayer::Dropdown popup to an inner ScrollView shorter than a
+// handful of rows (such as a compact floating variable list); enclosing .panel and window bounds
+// still apply unconditionally.
+constexpr float kMinScrollViewportPopupRows = 5.0f;
+constexpr float kMinScrollViewportPopupFallbackPx = 120.0f;
 
 bool SetPxOverrideIfDifferent(UIElement& element, const StyleProp<StyleLength>& prop, float value)
 {
@@ -83,16 +88,20 @@ Mathematics::Rect SettledWindowRect(const UIElement& element, const UIManager& m
 // every ancestor that is a ScrollView clip viewport or a dock panel box. Those impose a real limit whatever
 // their content; a plain overflow:hidden wrapper sizes to its content and clips nothing, so it does not count.
 // The horizontal limit is the window (PlaceHorizontally).
-Mathematics::Rect VisibleArea(const UIElement& header, const UIElement& root, const UIManager& manager)
+Mathematics::Rect VisibleArea(const UIElement& header, const UIElement& root, const UIManager& manager,
+                              float minScrollViewportHeight)
 {
     const Mathematics::Rect window = root.GetWindowRect();
     float top = window.Y;
     float bottom = window.Bottom();
     for (UIElement* ancestor = header.GetParent(); ancestor; ancestor = ancestor->GetParent())
     {
-        if (!ancestor->HasClass("scroll-viewport") && !ancestor->HasClass("panel"))
+        const bool isScrollViewport = ancestor->HasClass("scroll-viewport");
+        if (!isScrollViewport && !ancestor->HasClass("panel"))
             continue;
         const Mathematics::Rect bounds = SettledWindowRect(*ancestor, manager);
+        if (isScrollViewport && bounds.Height < minScrollViewportHeight)
+            continue;
         top = std::max(top, bounds.Y);
         bottom = std::min(bottom, bounds.Bottom());
     }
@@ -214,7 +223,12 @@ bool PlaceDropdownPopup(UIElement& header, UIElement& popup, ScrollView& list,
     }
 
     const Mathematics::Rect windowRect = root->GetWindowRect();
-    const Mathematics::Rect visible = VisibleArea(header, *root, *manager);
+    const float minScrollViewportHeight =
+        estimates.EstimatedRowHeight > 0.0f
+            ? std::min(estimates.TotalHeight > 0.0f ? estimates.TotalHeight : kMinScrollViewportPopupFallbackPx,
+                       estimates.EstimatedRowHeight * kMinScrollViewportPopupRows)
+            : kMinScrollViewportPopupFallbackPx;
+    const Mathematics::Rect visible = VisibleArea(header, *root, *manager, minScrollViewportHeight);
     const Mathematics::Rect rect = SettledWindowRect(header, *manager);
     // The popup lays out against the header and paints in the header's transform, so its lengths reach the
     // window multiplied by the header's scale on each axis, and a window-space offset goes back divided by it.
