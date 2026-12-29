@@ -33,6 +33,12 @@ std::string KeyCodeDisplayName(int keyCode)
         return std::string(1, static_cast<char>('0' + (keyCode - kKeyCode_0)));
     switch (keyCode)
     {
+        case kKeyCode_Minus:      return "-";
+        case kKeyCode_Equal:      return "=";
+        case kKeyCode_LeftBracket: return "[";
+        case kKeyCode_RightBracket: return "]";
+        case kKeyCode_NumPadAdd:  return "Keypad +";
+        case kKeyCode_NumPadSubtract: return "Keypad -";
         case kKeyCode_Space:      return "Space";
         case kKeyCode_Enter:      return "Enter";
         case kKeyCode_Escape:     return "Esc";
@@ -276,6 +282,15 @@ const std::vector<ShortcutCatalogEntry>& GetShortcutCatalog()
         {"Terrain Brush", "Larger Radius",  0, 0, kKeyCode_RightBracket, 0, true},
         {"Terrain Brush", "Weaker",         0, 0, kKeyCode_Minus,        0, true},
         {"Terrain Brush", "Stronger",       0, 0, kKeyCode_Equal,        0, true},
+
+        // Island brush keys apply only while its Scene View tool is active.
+        {"Shadeland", "Paint or Place", 0, 0, kKeyCode_B, 0, true},
+        {"Shadeland", "Erase", 0, 0, kKeyCode_V, 0, true, kKeyCode_0, 0},
+        {"Shadeland", "Smaller Brush", 0, 0, kKeyCode_Minus, 0, true, kKeyCode_NumPadSubtract, 0},
+        {"Shadeland", "Larger Brush", 0, 0, kKeyCode_Equal, kModShift, true, kKeyCode_Equal, 0},
+        {"Shadeland", "Larger Brush (Keypad)", 0, 0, kKeyCode_NumPadAdd, 0, true},
+        {"Shadeland", "Cycle Paint", 0, 0, kKeyCode_8, 0, true},
+        {"Shadeland", "Cycle Placement", 0, 0, kKeyCode_9, 0, true},
 
         // --- Hierarchy Panel (hardcoded) ----------------------------------
         {"Hierarchy", "Duplicate", 0, 0, kKeyCode_D,      kDefaultPrimaryShortcutModifier, false,

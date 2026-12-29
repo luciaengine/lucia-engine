@@ -403,7 +403,7 @@ TEST(PostProcessSettingsWrite, RegistryFieldsResolveDeclaredMembersByName)
     // Blend-only members (Phase 2): 2 bloom + 41 height fog + 44 volumetric fog
     // + 1 deband + 7 AO + 11 SSSR + 5 exposure adjustment + 36 volumetric clouds.
     // The 7 outline members are blend-only controls (OutlineEffect registers them).
-    EXPECT_EQ(blendOnlyCount, 138u + 1u + 7u + 7u + 1u + 1u); // shared + rain + outline + RT AO/SSR + CloudsQuality + AOMultiBounce blend-only controls
+    EXPECT_EQ(blendOnlyCount, 138u + 1u + 7u + 7u + 1u + 1u + 4u); // shared + rain + outline + RT AO/SSR + CloudsQuality + AOMultiBounce + Shadeland paint controls
 }
 
 // Every gate an effect registers is readable by name, listed once, and reads
@@ -485,8 +485,8 @@ TEST(PostProcessSettingsWrite, RegistryBlendRulesMatchFieldKinds)
                 }
             }
         });
-    EXPECT_EQ(checked, 541u);
-    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 541u);
+    EXPECT_EQ(checked, 545u);
+    EXPECT_EQ(R::PostProcessEffectRegistry::AllSettingsFields().size(), 545u);
 }
 
 // The three-way grade runs in an ACEScct-shaped log space; the toe branch is
@@ -2537,6 +2537,10 @@ constexpr std::size_t kRayTracingPostProcessFieldBytes =
     sizeof(PostProcessSettings::RtMaxRayDistance) +
     sizeof(PostProcessSettings::RtRayBias);
 constexpr std::size_t kComicOutlineFieldBytes =
+    sizeof(PostProcessSettings::ComicOutlineShadelandWeight) +
+    sizeof(PostProcessSettings::ComicOutlineInkLines) +
+    sizeof(PostProcessSettings::ComicOutlineBrushWash) +
+    sizeof(PostProcessSettings::ComicOutlineShadelandGrain) +
     sizeof(PostProcessSettings::ComicOutlineIntensity) +
     sizeof(PostProcessSettings::ComicOutlineColorR) +
     sizeof(PostProcessSettings::ComicOutlineColorG) +
@@ -5095,6 +5099,38 @@ TEST(PostProcessExtractHooks, VolumetricCloudsQualityClampsOutOfRangeValues)
     high.Quality = static_cast<GameEngine::Components::VolumetricCloudsQuality>(99);
     world.AddComponentImmediate(highEntity, high);
     EXPECT_EQ(ExtractAllEffects(world, highEntity).Settings.CloudsQuality, Clouds::kQualityLast);
+}
+
+TEST(PostProcessComicOutline, ShadelandBlendsEachPaintChannelWithoutASecondOutline)
+{
+    using namespace GameEngine::Components;
+    GameEngine::ECS::World world;
+    const auto entity = world.CreateEntity();
+    ComicOutlineEffect effect{};
+    ApplyComicOutlinePreset(effect, ComicOutlinePreset::Shadeland);
+    EXPECT_FLOAT_EQ(effect.InkLines, 1.0f);
+    EXPECT_FLOAT_EQ(effect.BrushWash, 1.0f);
+    EXPECT_FLOAT_EQ(effect.PaperGrain, 1.0f);
+    effect.InkLines = 0.25f;
+    effect.BrushWash = 1.5f;
+    effect.PaperGrain = 2.0f;
+    effect.Intensity = 0.5f;
+    world.AddComponentImmediate(entity, effect);
+    const auto settings = ExtractAllEffects(world, entity).Settings;
+    EXPECT_FALSE(settings.IsComicOutlineActive());
+    const auto blend = BlendPostProcessSettings({}, settings, 0.5f, SettingsBlendGroupMask::All());
+    EXPECT_FLOAT_EQ(blend.ComicOutlineShadelandWeight, 0.5f);
+    EXPECT_FLOAT_EQ(blend.ComicOutlineInkLines, 0.0625f);
+    EXPECT_FLOAT_EQ(blend.ComicOutlineBrushWash, 0.375f);
+    EXPECT_FLOAT_EQ(blend.ComicOutlineShadelandGrain, 0.5f);
+    effect.Enabled = false;
+    world.AddComponentImmediate(entity, effect);
+    const auto off = ExtractAllEffects(world, entity).Settings;
+    EXPECT_FLOAT_EQ(off.ComicOutlineInkLines, 0.0f);
+    EXPECT_FLOAT_EQ(off.ComicOutlineBrushWash, 0.0f);
+    EXPECT_FLOAT_EQ(off.ComicOutlineShadelandGrain, 0.0f);
+    ApplyComicOutlinePreset(effect, ComicOutlinePreset::ComicPencil);
+    EXPECT_FLOAT_EQ(effect.PaperGrain, ComicOutlineEffect{}.PaperGrain);
 }
 
 TEST(PostProcessComicOutline, GateExtractionBlendingAndRenderGraphContract)

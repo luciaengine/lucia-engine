@@ -2,6 +2,7 @@
 
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/CameraSurfaceFeature.h"
 
 #include "Logger/Logger.h"
 
@@ -74,6 +75,19 @@ void DepthPrepassNode::DeclareForView(ViewDeclare& d)
     if (!depth.IsValid())
         return;
     if (d.Services.AddWorldDepthPrepassForView(d.Frame, d.View.id, depth, m_ClearDepthValue).IsValid())
+    {
         d.PublishTexture(Names::View::CameraPrepassDepth, depth);
+        if (auto* surfaces = d.Services.GetFeature<CameraSurfaceFeature>())
+        {
+            ForwardEmitContext context{};
+            context.Services = &d.Services;
+            context.Frame = &d.Frame;
+            context.ViewId = d.View.id;
+            context.Device = d.Services.GetDevice();
+            context.FrameIndex = context.Device ? context.Device->GetFrameIndex() : 0;
+            context.TargetPreExposed = d.ViewColor.IsValid() && d.IsPreExposed(d.ViewColor);
+            surfaces->Emit(context, depth, MaterialKeyword::None);
+        }
+    }
 }
 } // namespace GameEngine::Engine::Renderer::Pipeline::Nodes

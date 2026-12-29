@@ -1,5 +1,6 @@
 #include "Engine/Rendering/Pipeline/ReflectionsProvider.h"
 #include "Engine/Rendering/PlanarReflectionFeature.h"
+#include "Engine/Rendering/CameraSurfaceFeature.h"
 
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
@@ -21,6 +22,12 @@ constexpr uint32_t kSpecularRadianceAttachment = 3;
 // The slices below are created single-sample, so this is the only world-colour
 // sample count they can attach alongside.
 constexpr uint32_t kSliceSampleCount = 1;
+
+bool HasResolvedSurface(ViewDeclare& d)
+{
+    const auto* surfaces = d.Services.GetFeature<CameraSurfaceFeature>();
+    return surfaces && surfaces->HasResolvedMaterial(d.View.id);
+}
 
 // The three slices the world pass attached and wrote this frame.
 struct WrittenSlices
@@ -94,29 +101,12 @@ Rendering::MaterialKeyword ReflectionsProvider::WorldPassKeyword(ViewDeclare& d)
     if (!colorTarget.IsValid())
         return Rendering::MaterialKeyword::None;
 
-    // Bailing here withholds the keyword from every contributor AND, in
-    // ContributeWorldPassTargets, the attachments and the *Written publishes —
-    // the SSR node consumes the G-buffer only through those names, so this
-    // positively disables it for the view. ComicOutline can still request a
-    // resolved single-sample normal target under MSAA.
+    // A reflection consumer resolves all three slices at the world pass boundary.
+    // Other single-sample consumers still require their own compatible target.
     const uint32_t colorSamples = d.Frame.Graph().ResourceDesc(colorTarget.Id).SampleCount;
-    if (colorSamples != kSliceSampleCount)
-    {
-        if (settings.IsSSSRActive())
-        {
-            static bool warnedOnce = false;
-            if (!warnedOnce)
-            {
-                warnedOnce = true;
-                LOG_WARNING("SSSR: view {} renders the world color at {}x MSAA but the SSR G-buffer "
-                            "is single-sample — SSSR is disabled for this view. Disable MSAA or "
-                            "disable SSSR to resolve.",
-                            static_cast<uint32_t>(d.View.id), colorSamples);
-            }
-        }
-        if (!settings.IsComicOutlineActive())
-            return Rendering::MaterialKeyword::None;
-    }
+    if (colorSamples != kSliceSampleCount && !settings.IsComicOutlineActive() &&
+        !(settings.IsSSSRActive() && HasResolvedSurface(d)))
+        return Rendering::MaterialKeyword::None;
     return Rendering::MaterialKeyword::SSSRNormalRoughness;
 }
 
@@ -193,34 +183,19 @@ Rendering::MaterialKeyword ReflectionsProvider::ContributeWorldPassTargets(
     if (!colorTarget.IsValid())
         return Rendering::MaterialKeyword::None;
 
-    // The slices are single-sample. A multisampled world pass can still feed a
-    // consumer-owned normal target: the pass renders into a transient slice at
-    // its own sample count and resolves it into the target (Store DontCare —
-    // the multisampled data never leaves tile memory). SSSR keeps its
-    // single-sample contract: with MSAA the *.Written publishes are withheld
-    // and the SSR node stays disabled for the view, as before.
+    // The trace reads single-sample slices. Match the world pass's sample count
+    // with transient attachments and resolve the inputs needed by each consumer.
     const uint32_t colorSamples = d.Frame.Graph().ResourceDesc(colorTarget.Id).SampleCount;
     const uint32_t sliceSamples = d.Frame.Graph().ResourceDesc(normalRoughness.Id).SampleCount;
     Rendering::RenderGraph::RGTexture normalResolve{};
     Rendering::RenderGraph::RGTexture specularWeightResolve{}, specularRadianceResolve{};
+    const bool resolveSpecular = planarActive || (colorSamples != sliceSamples &&
+                                                    settings.IsSSSRActive() && HasResolvedSurface(d));
     if (colorSamples != sliceSamples)
     {
-        if ((!normalTarget.IsValid() && !planarActive && !comicOutlineActive) || d.RenderWidth == 0 || d.RenderHeight == 0)
-        {
-            if (settings.IsSSSRActive())
-            {
-                static bool warnedOnce = false;
-                if (!warnedOnce)
-                {
-                    warnedOnce = true;
-                    LOG_WARNING("SSSR: view {} renders the world color at {}x MSAA but the SSR "
-                                "G-buffer is {}x — SSSR is disabled for this view. Disable MSAA or "
-                                "disable SSSR to resolve.",
-                                static_cast<uint32_t>(d.View.id), colorSamples, sliceSamples);
-                }
-            }
+        if ((!normalTarget.IsValid() && !resolveSpecular && !comicOutlineActive) ||
+            d.RenderWidth == 0 || d.RenderHeight == 0 || colorSamples <= 1 || sliceSamples != 1)
             return Rendering::MaterialKeyword::None;
-        }
         Rendering::TextureDesc ms{};
         ms.width = d.RenderWidth;
         ms.height = d.RenderHeight;
@@ -231,7 +206,7 @@ Rendering::MaterialKeyword ReflectionsProvider::ContributeWorldPassTargets(
         ms.format = static_cast<uint32_t>(Rendering::TextureFormat::R16G16B16A16_FLOAT);
         ms.debugName = "SSSR.NormalRoughness.MS";
         normalResolve = normalRoughness;
-        if (planarActive)
+        if (resolveSpecular)
         {
             specularWeightResolve = specularWeight;
             specularRadianceResolve = specularRadiance;
@@ -279,7 +254,7 @@ Rendering::MaterialKeyword ReflectionsProvider::ContributeWorldPassTargets(
     // single-sample slices are attached or resolved (cleared + written) this frame.
     // Mirrors the attach conditions above so the signal can never outrun the
     // data.
-    if (!multisampled || planarActive || comicOutlineActive)
+    if (!multisampled || resolveSpecular || comicOutlineActive)
     {
         if (multisampled)
         {
@@ -288,7 +263,7 @@ Rendering::MaterialKeyword ReflectionsProvider::ContributeWorldPassTargets(
             specularRadiance = specularRadianceResolve;
         }
         d.PublishTexture(Names::View::NormalRoughnessWritten, normalRoughness);
-        if (!multisampled || planarActive)
+        if (!multisampled || resolveSpecular)
         {
             if (pathAlbedo)
                 d.PublishTexture(Names::View::PathTracingAlbedoWritten, specularWeight);

@@ -304,9 +304,8 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
         {
             m_WarnedGBufferMissing = true;
             LOG_WARNING("ScreenSpaceReflectionsNode: SSSR is active for view {} but the world "
-                        "pass did not write the SSR G-buffer this frame — skipping SSSR. Likely "
-                        "cause: MSAA on this view (the SSR targets are single-sample); disable "
-                        "MSAA or disable SSSR for this view.",
+                        "pass did not supply the normal and specular targets this frame. "
+                        "Skipping SSSR. Check the world pass attachments and resolves.",
                         static_cast<uint32_t>(d.View.id));
         }
         return false;

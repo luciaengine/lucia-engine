@@ -23,8 +23,8 @@ public:
     static bool UsesPathTracingAlbedo(ViewDeclare& d);
 
     // The keyword this provider will contribute to the world pass for `view`,
-    // decided from view state alone: SSSR active, and a colour target whose
-    // sample count the single-sample slices can match.
+    // decided from view state alone. Under MSAA the world pass resolves the
+    // reflection slices into single-sample inputs for the trace.
     //
     // Forward contributors that declare BEFORE WorldRenderNode (terrain) must
     // key their variants with this, and must ask for it here rather than read

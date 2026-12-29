@@ -1,0 +1,22 @@
+{
+  "name": "shadeland",
+  "version": "0.1.0",
+  "type": "module",
+  "displayName": "Shadeland",
+  "description": "Painted tropical islands with live shoreline waves, foam, fish, trees and terrain brushes. Create a Procedural Island, then use its Scene View tool to sculpt, paint and plant.",
+  "icon": "Assets/Icons/island.svg",
+  "screenshot": "Preview/island.jpg",
+  "upstream": {
+    "name": "Shadeland",
+    "url": "https://github.com/xikhar/shadeland.git",
+    "ref": "main",
+    "commit": "45ccfc130b6f379af496dc5bc85c6c103111ce75",
+    "track": "ref"
+  },
+  "enabledByDefault": true,
+  "assets": "Assets/",
+  "modules": [
+    {"name":"Shadeland","kind":"Runtime","lang":"Cpp","root":"Native/","prebuilt":"Binaries/Runtime/"},
+    {"name":"Shadeland.Editor","kind":"Editor","lang":"Cpp","root":"Editor/","prebuilt":"Binaries/Editor/"}
+  ]
+}

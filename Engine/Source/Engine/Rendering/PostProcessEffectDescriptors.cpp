@@ -867,6 +867,10 @@ constexpr EffectSettingsField kOutlineSettings[]{
 };
 
 constexpr EffectSettingsField kComicOutlineSettings[]{
+    PP_BLEND(ComicOutlineShadelandWeight),
+    PP_BLEND(ComicOutlineInkLines),
+    PP_BLEND(ComicOutlineBrushWash),
+    PP_BLEND(ComicOutlineShadelandGrain),
     PP_SETTING("comicOutlineIntensity", ComicOutlineIntensity),
     PP_SETTING("comicOutlineColorR", ComicOutlineColorR),
     PP_SETTING("comicOutlineColorG", ComicOutlineColorG),
@@ -1593,7 +1597,19 @@ void RegisterBuiltInPostProcessEffectDescriptors()
                 Engine::Renderer::PostProcessExtractedVolume& out)
         {
             (void)ctx;
-            if (auto* co = world.GetComponent<GameEngine::Components::ComicOutlineEffect>(entity); co && co->Enabled)
+            const auto* co = world.GetComponent<GameEngine::Components::ComicOutlineEffect>(entity);
+            if (co && co->Preset == GameEngine::Components::ComicOutlinePreset::Shadeland)
+            {
+                // Island ink uses the material IDs and depth before the water pass.
+                // Keep the generic full-screen edge detector off for this preset.
+                const float strength = co->Enabled ? Math::Clamp01(co->Intensity) : 0.0f;
+                out.Settings.ComicOutlineShadelandWeight = 1.0f;
+                out.Settings.ComicOutlineInkLines = strength * std::clamp(co->InkLines, 0.0f, 2.0f);
+                out.Settings.ComicOutlineBrushWash = strength * std::clamp(co->BrushWash, 0.0f, 2.0f);
+                out.Settings.ComicOutlineShadelandGrain = strength * std::clamp(co->PaperGrain, 0.0f, 2.0f);
+                return;
+            }
+            if (co && co->Enabled)
             {
                 const float minW = std::clamp(co->MinWidth, 0.25f, 6.0f);
                 const float maxW = std::clamp(co->MaxWidth, 0.25f, 6.0f);

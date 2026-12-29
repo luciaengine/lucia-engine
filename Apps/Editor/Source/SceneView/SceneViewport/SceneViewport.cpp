@@ -208,6 +208,8 @@ Editor::SceneTools::SceneKeyEvent MakeKeyEvent(const UIEvent& ev, bool pressed)
     Editor::SceneTools::SceneKeyEvent keyEv{};
     keyEv.keyCode = static_cast<std::uint32_t>(ev.Key);
     keyEv.pressed = pressed;
+    keyEv.primary = Input::IsPrimaryShortcutModifier(ev.Mods);
+    keyEv.mods = static_cast<std::uint32_t>(ev.Mods);
     keyEv.alt = (ev.Mods & Input::kModAlt) != 0;
     keyEv.ctrl = (ev.Mods & Input::kModControl) != 0;
     keyEv.shift = (ev.Mods & Input::kModShift) != 0;
@@ -1048,6 +1050,9 @@ void SceneViewport::OnScroll(UIEvent& ev)
 
 void SceneViewport::OnKeyDown(UIEvent& ev)
 {
+    for (auto* target = ev.Target; target && target != this; target = target->GetParent())
+        if (target->GetAsTextInput())
+            return;
     SceneViewportHost* host = m_Binding.Host;
     if (host)
     {
@@ -1059,7 +1064,7 @@ void SceneViewport::OnKeyDown(UIEvent& ev)
         }
     }
     SceneViewController* controller = m_Binding.Controller;
-    if (!controller)
+    if (!controller || m_CameraGesture.IsInteracting())
         return;
     // The active tool sees a key before the camera keys: a key it uses does not also move the camera.
     if (controller->GetToolContext().HandleKeyEvent(MakeKeyEvent(ev, true)))
@@ -1067,8 +1072,7 @@ void SceneViewport::OnKeyDown(UIEvent& ev)
         ev.Stop();
         return;
     }
-    // A camera gesture holds WASD and Shift for the camera: the camera keys wait for its end.
-    if (!m_CameraGesture.IsInteracting() && HandleCameraKey(*controller, ev))
+    if (HandleCameraKey(*controller, ev))
         ev.Stop();
 }
 

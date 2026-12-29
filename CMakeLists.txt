@@ -1484,6 +1484,7 @@ endif()
 
 if(NOT EMSCRIPTEN AND NOT GE_MOBILE)
     add_subdirectory(Packages/threejs-runtime)
+    add_subdirectory(Packages/shadeland)
 endif()
 add_subdirectory(Packages/procthreetree)
 add_subdirectory(Packages/stylized-rendering)

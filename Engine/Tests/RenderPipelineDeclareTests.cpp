@@ -214,6 +214,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/CameraSurfaceFeature.h"
 #include "Engine/Rendering/WorldDrawTypes.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MeshPoolGroupPlan.h"
@@ -10395,6 +10396,34 @@ TEST(RenderPipelineDeclareTests, SssrMsaaWithholdsWorldMrtAndWrittenSignalAndNod
 
         rig.Finish(device);
     }
+}
+
+TEST(RenderPipelineDeclareTests, CameraSurfaceResolvesReflectionSlicesOnlyForItsViewAndLifetime)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    SssrGateRig rig;
+    ASSERT_TRUE(rig.Init(device, 4));
+    rig.ExecuteFrame(device);
+    auto& surfaces = rig.Services.EnsureFeature<Engine::Renderer::CameraSurfaceFeature>();
+    auto registration = surfaces.Subscribe({.Draw = [](auto&, auto, auto) {},
+                                             .HasResolvedMaterial = [&](auto view) { return view == rig.View; }});
+    rig.DeclareFrame(device, 1);
+    for (auto name : {"View.NormalRoughness.Written", "View.SSRSpecularWeight.Written", "View.SSRSpecularRadiance.Written"})
+    {
+        const auto texture = rig.Tex(name);
+        EXPECT_TRUE(texture.IsValid()) << name;
+        if (texture.IsValid())
+            EXPECT_EQ(rig.Frame->Graph().ResourceDesc(texture.Id).SampleCount, 1u);
+    }
+    rig.ExecuteFrame(device);
+    registration.reset();
+    rig.DeclareFrame(device, 2);
+    EXPECT_FALSE(rig.Tex("View.NormalRoughness.Written").IsValid());
+    EXPECT_FALSE(rig.Tex("View.SSRSpecularWeight.Written").IsValid());
+    EXPECT_FALSE(rig.Tex("View.SSRSpecularRadiance.Written").IsValid());
+    rig.Finish(device);
 }
 
 TEST(RenderPipelineDeclareTests, PathTracingHybridPrimaryOwnsAlbedoOnlyWithoutScreenReflections)
@@ -36640,6 +36669,12 @@ namespace GameEngine::Engine::Renderer
 {
 struct VolumetricFogDeviceHandlesTestAccess
 {
+    static bool UsedSkyRadiance(const VolumetricFogRenderer& fog, ::GameEngine::Rendering::ViewId view)
+    {
+        const auto* state = fog.m_PerView.Find(view);
+        return state && state->usedSkyRadiance;
+    }
+
     static ::GameEngine::Rendering::TextureHandle JitterAtlasTexture(const VolumetricFogRenderer& fog)
     {
         return fog.m_JitterAtlasTexture;
@@ -36659,6 +36694,31 @@ struct VolumetricFogDeviceHandlesTestAccess
     }
 };
 } // namespace GameEngine::Engine::Renderer
+
+TEST(RenderPipelineDeclareTests, FogUsesPaintedSkyOnlyForTheSupplyingViewAndFrame)
+{
+    FogFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No headless device available";
+    struct Shutdown
+    {
+        FogFixture& Fixture;
+        ~Shutdown() { Fixture.Down(); }
+    } shutdown{f};
+    f.SetFog(true, true);
+    RenderPipelineInstance instance(*f.Rs, f.Registry);
+    instance.SetBlueprint(f.MakeBlueprint());
+    ASSERT_GT(RunFogFrame(f, instance, 0), 0u);
+    auto* fog = f.Rs->GetFeature<VolumetricFogRenderer>();
+    ASSERT_NE(fog, nullptr);
+    EXPECT_FALSE(VolumetricFogDeviceHandlesTestAccess::UsedSkyRadiance(*fog, f.View));
+    fog->SetSkyRadiance(f.View, 1, {.7f, .8f, .9f});
+    ASSERT_GT(RunFogFrame(f, instance, 1), 0u);
+    EXPECT_TRUE(VolumetricFogDeviceHandlesTestAccess::UsedSkyRadiance(*fog, f.View));
+    fog->SetSkyRadiance(f.View + 1, 2, {.1f, .2f, .3f});
+    ASSERT_GT(RunFogFrame(f, instance, 2), 0u);
+    EXPECT_FALSE(VolumetricFogDeviceHandlesTestAccess::UsedSkyRadiance(*fog, f.View));
+}
 
 // The fog binds samplers, noise atlases and zero buffers that it makes once and keeps across frames. An
 // in-place device rebuild frees all of them; a renderer that keeps them binds handles that name nothing, and

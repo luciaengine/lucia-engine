@@ -10,6 +10,9 @@ import { projectFile, projectScene, validateProjectContents } from './project.mj
 
 const run = promisify(execFile);
 const localPackage = new URL('./node_modules/three/package.json', import.meta.url);
+const packagesRoot = new URL(existsSync(localPackage)
+    ? (process.platform === 'darwin' ? '../../../MacOS/Packages/' : '../../Packages/')
+    : '../../../Packages/', import.meta.url);
 const packageDir = fileURLToPath(existsSync(localPackage)
     ? new URL('./', import.meta.url)
     : new URL('../../../Apps/WebLibrary/ts/', import.meta.url));
@@ -102,6 +105,7 @@ async function exportGame(args) {
         ['weeds-js', 'WEEDSJS-LICENSE.txt'],
         ['geolo-js', 'GEOLOJS-LICENSE.txt'],
         ['watery-js', 'WATERYJS-LICENSE.txt'],
+        ['shadeland', 'SHADELAND-LICENSE.txt'],
         ['grounds-js', 'GROUNDSJS-LICENSE.txt'],
         ['konstrukt-js', 'KONSTRUKTJS-LICENSE.txt'],
         ['firey-js', 'FIREYJS-LICENSE.txt'],
@@ -127,43 +131,43 @@ async function exportGame(args) {
                 }));
                 context.onResolve({ filter: /^lucia:allweather$/ }, () => {
                     usesAllWeather = true;
-                    return { path: fileURLToPath(new URL('../../../Packages/allweather/web/index.mjs', import.meta.url)) };
+                    return { path: fileURLToPath(new URL('allweather/web/index.mjs', packagesRoot)) };
                 });
-                context.onResolve({ filter: /^lucia:(weeds-js|geolo-js|watery-js|grounds-js|konstrukt-js|firey-js|alltag-js|anima-js|optimize-three|afntc)(?:\/(core))?$/ }, ({ path }) => {
+                context.onResolve({ filter: /^lucia:(weeds-js|geolo-js|watery-js|shadeland|grounds-js|konstrukt-js|firey-js|alltag-js|anima-js|optimize-three|afntc)(?:\/(core))?$/ }, ({ path }) => {
                     const match = path.match(/^lucia:([^/]+)(?:\/(core))?$/);
                     const pkg = match[1];
                     const sub = match[2] === 'core' ? 'core.mjs' : 'index.mjs';
                     usedPackages.add(pkg);
-                    return { path: fileURLToPath(new URL(`../../../Packages/${pkg}/web/${sub}`, import.meta.url)) };
+                    return { path: fileURLToPath(new URL(`${pkg}/web/${sub}`, packagesRoot)) };
                 });
                 context.onResolve({ filter: /^optimize-three\/(frame-loop|gpu-hint|gpu-profile|gpu-timer|index|lifecycle|perf-hud|quality|renderer|shadow-cache|warmup)$/ }, ({ path }) => {
                     usedPackages.add('optimize-three');
                     const mod = path.slice('optimize-three/'.length);
-                    return { path: fileURLToPath(new URL(`../../../Packages/optimize-three/upstream/${mod}.js`, import.meta.url)) };
+                    return { path: fileURLToPath(new URL(`optimize-three/upstream/${mod}.js`, packagesRoot)) };
                 });
                 context.onResolve({ filter: /^fireyjs\/(.+)$/ }, ({ path }) => {
                     usedPackages.add('firey-js');
                     const mod = path.slice('fireyjs/'.length).replace(/\.js$/, '');
-                    return { path: fileURLToPath(new URL(`../../../Packages/firey-js/upstream/${mod}.js`, import.meta.url)) };
+                    return { path: fileURLToPath(new URL(`firey-js/upstream/${mod}.js`, packagesRoot)) };
                 });
                 context.onResolve({ filter: /^allweatherjs\/(precipitation|precipitation-core|runoff|rain-skin)$/ }, ({ path }) => {
                     usesAllWeather = true;
                     const mod = path.slice('allweatherjs/'.length);
-                    return { path: fileURLToPath(new URL('../../../Packages/allweather/upstream/' + mod + '.js', import.meta.url)) };
+                    return { path: fileURLToPath(new URL('allweather/upstream/' + mod + '.js', packagesRoot)) };
                 });
                 context.onResolve({ filter: /^lucia:shallow-water$/ }, () => {
                     usesShallowWater = true;
-                    return { path: fileURLToPath(new URL('../../../Packages/shallow-water/web/index.mjs', import.meta.url)) };
+                    return { path: fileURLToPath(new URL('shallow-water/web/index.mjs', packagesRoot)) };
                 });
                 context.onResolve({ filter: /^water-shader-lab\/(waves|wave-grid|sheets|spray|pond|sun|breakdown)$/ }, ({ path }) => {
                     usesShallowWater = true;
                     const mod = path.slice('water-shader-lab/'.length);
                     const ext = mod === 'waves' ? '.js' : '.mjs';
-                    return { path: fileURLToPath(new URL('../../../Packages/shallow-water/upstream/' + mod + ext, import.meta.url)) };
+                    return { path: fileURLToPath(new URL('shallow-water/upstream/' + mod + ext, packagesRoot)) };
                 });
                 context.onResolve({ filter: /^lucia:local-shallow-water$/ }, () => {
                     return usesShallowWater
-                        ? { path: fileURLToPath(new URL('../../../Packages/shallow-water/web/index.mjs', import.meta.url)) }
+                        ? { path: fileURLToPath(new URL('shallow-water/web/index.mjs', packagesRoot)) }
                         : { path: 'shallow-water', namespace: 'lucia-no-shallow-water' };
                 });
                 context.onLoad({ filter: /.*/, namespace: 'lucia-no-shallow-water' }, () => ({
@@ -220,18 +224,18 @@ async function exportGame(args) {
         await writeFile(join(stage, 'THREE-LICENSE.txt'), threeLicense);
         const files = ['game.js', 'THREE-LICENSE.txt', 'index.html'];
         if (usesAllWeather) {
-            const awLicense = await readFile(new URL('../../../Packages/allweather/Licenses/LICENSE.txt', import.meta.url), 'utf8');
+            const awLicense = await readFile(new URL('allweather/Licenses/LICENSE.txt', packagesRoot), 'utf8');
             await writeFile(join(stage, 'ALLWEATHERJS-LICENSE.txt'), awLicense);
             files.push('ALLWEATHERJS-LICENSE.txt');
         }
         if (usesShallowWater) {
-            const swLicense = await readFile(new URL('../../../Packages/shallow-water/Licenses/LICENSE.txt', import.meta.url), 'utf8');
+            const swLicense = await readFile(new URL('shallow-water/Licenses/LICENSE.txt', packagesRoot), 'utf8');
             await writeFile(join(stage, 'WATER-SHADER-LAB-LICENSE.txt'), swLicense);
             files.push('WATER-SHADER-LAB-LICENSE.txt');
         }
         for (const [pkg, licenseName] of extraPackages) {
             if (!usedPackages.has(pkg)) continue;
-            const pkgLicense = await readFile(new URL(`../../../Packages/${pkg}/Licenses/LICENSE.txt`, import.meta.url), 'utf8');
+            const pkgLicense = await readFile(new URL(`${pkg}/Licenses/LICENSE.txt`, packagesRoot), 'utf8');
             await writeFile(join(stage, licenseName), pkgLicense);
             files.push(licenseName);
         }

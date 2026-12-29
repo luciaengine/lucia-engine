@@ -1,6 +1,7 @@
 #include "SceneView/SceneViewPanel.h"
 #include "Panels/SceneCameraSettingsPopup.h"
 #include "SceneView/SceneViewController.h"
+#include "SceneView/ISceneToolToolbar.h"
 #include "SceneView/SurfaceBlend/SurfaceBlendTool.h"
 #include "SceneView/SceneViewDropPlacement.h"
 #include "SceneView/SceneViewEvents.h"
@@ -2332,6 +2333,23 @@ void SceneViewPanel::UpdateToolOverlayModeButtons()
         Editor::UpdateSurfaceAgingPalette(*toolbar, *m_Controller);
     if (auto* sbToolbar = FindById("SurfaceBlendToolbar"_sid))
         Editor::UpdateSurfaceBlendToolbar(*sbToolbar, *m_Controller);
+
+    if (auto* toolbar = FindById("ActiveSceneToolToolbar"_sid))
+    {
+        auto* active = m_Controller->GetToolContext().GetActiveTool();
+        auto* controls = dynamic_cast<Editor::SceneTools::ISceneToolToolbar*>(active);
+        if (controls && !m_MeasureToolEnabled)
+        {
+            controls->UpdateToolbar(*toolbar);
+            if (toolbar->HasClass("hidden"))
+                toolbar->RemoveClass("hidden");
+        }
+        else if (!toolbar->HasClass("hidden"))
+        {
+            toolbar->AddClass("hidden");
+            toolbar->RemoveAllChildren();
+        }
+    }
 
     const bool allowSceneTools = !m_MeasureToolEnabled;
     const bool isSelectionTool =

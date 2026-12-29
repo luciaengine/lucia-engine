@@ -917,6 +917,13 @@ bool VolumetricFogRenderer::IsEnabled(ViewId viewId) const
     return GetSettings(viewId).enabled;
 }
 
+void VolumetricFogRenderer::SetSkyRadiance(ViewId viewId, uint64_t frame, ColorLinear radiance)
+{
+    auto& state = m_PerView.GetOrInsert(viewId);
+    state.skyFrame = frame;
+    state.skyRadiance = radiance;
+}
+
 void VolumetricFogRenderer::ResetHistory(ViewId viewId)
 {
     PerViewState* found = m_PerView.Find(viewId);
@@ -1155,9 +1162,25 @@ void VolumetricFogRenderer::DeclareForView(Pipeline::ViewDeclare& d,
     const auto volumeUp = d.Frame.AllocUpload<FogLocalVolumeBufferGpu>();
     if (!paramsUp.Valid() || !volumeUp.Valid())
         return;
+    const bool customSky = state.skyFrame == d.Frame.FrameIndex();
+    if (customSky != state.usedSkyRadiance)
+        state.historyValid = false;
+    state.usedSkyRadiance = customSky;
     FillParams(services, viewId, *camera, state.grid, state.effectiveMaxDistance, renderW, renderH,
                *paramsUp.Ptr);
 
+    if (customSky)
+    {
+        // Both the froxel and far shaders scale the flat ambient by middle gray.
+        // The supplied sky is already absolute radiance. Keep the artist tint.
+        constexpr float middleGray = .18f;
+        const auto& tint = state.settings.ambientScatteringTint;
+        const auto& sky = state.skyRadiance;
+        paramsUp.Ptr->ambientColor[0] = sky.r * tint.r / middleGray;
+        paramsUp.Ptr->ambientColor[1] = sky.g * tint.g / middleGray;
+        paramsUp.Ptr->ambientColor[2] = sky.b * tint.b / middleGray;
+        paramsUp.Ptr->densityParams[3] = 0.f;
+    }
     FogLocalVolumeBufferGpu& volumeGpu = *volumeUp.Ptr;
     volumeGpu = {};
     const uint32_t volumeCount = std::min<uint32_t>(

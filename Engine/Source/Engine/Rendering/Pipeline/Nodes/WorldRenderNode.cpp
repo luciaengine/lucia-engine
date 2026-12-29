@@ -13,6 +13,7 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/CameraSurfaceFeature.h"
 #include "Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureFeature.h"
 #include "Engine/Rendering/SurfaceBlendFeature.h"
 #include "Engine/Rendering/VariableRateShadingFeature.h"
@@ -458,6 +459,17 @@ void WorldRenderNode::DeclareForView(ViewDeclare& d)
         }
     }
 
+    if (auto* surfaces = d.Services.GetFeature<CameraSurfaceFeature>())
+    {
+        ForwardEmitContext context{};
+        context.Services = &d.Services;
+        context.Frame = &d.Frame;
+        context.ViewId = d.View.id;
+        context.Device = d.Services.GetDevice();
+        context.FrameIndex = context.Device ? context.Device->GetFrameIndex() : 0;
+        context.TargetPreExposed = d.ViewColor.IsValid() && d.IsPreExposed(d.ViewColor);
+        surfaces->Emit(context, {}, effectiveKeywords);
+    }
     const auto worldPass = d.Services.AddWorldPassForView(d.Frame, d.View.id, t, effectiveKeywords, scope);
     d.Frame.SetGraphicsPipelineSpecialization(worldPass.Pass, m_ForwardSpecialization.Resolve(d.Services, d.View));
     if (auto* vsmFeature = d.Services.GetFeature<Engine::Renderer::VirtualShadowRenderFeature>())

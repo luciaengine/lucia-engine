@@ -35,6 +35,7 @@ enum class ComicOutlinePreset : int32
     ComicPencil = 1,
     IllustratedInk = 2,
     CleanCel = 3,
+    Shadeland = 4,
 };
 
 // Full-scene hand-inked comic outline post-process attached to a PostProcessVolume.
@@ -167,6 +168,12 @@ struct ComicOutlineEffect {
     // @ge-tooltip Suppresses hatching on flat upward-facing surfaces so ground shadows stay clean.
     // @ge-range 0.0 1.0
     float32 HatchFlatSuppress{0.0f};
+    // @ge-tooltip Shadeland silhouette and material line strength.
+    // @ge-range 0.0 2.0
+    float32 InkLines{1.0f};
+    // @ge-tooltip Strength of the pigment washes on terrain, props and water.
+    // @ge-range 0.0 2.0
+    float32 BrushWash{1.0f};
 };
 
 // Applies a named style preset while preserving Enabled, Intensity, AnchorSpace, and layer masks.
@@ -190,7 +197,9 @@ inline void ApplyComicOutlinePreset(ComicOutlineEffect& effect, ComicOutlinePres
     effect.HatchLayers = hatchLayers;
     effect.Preset = preset;
 
-    if (preset == ComicOutlinePreset::IllustratedInk)
+    if (preset == ComicOutlinePreset::Shadeland)
+        effect.PaperGrain = 1.0f;
+    else if (preset == ComicOutlinePreset::IllustratedInk)
     {
         effect.Color = ColorLinear{0.015f, 0.018f, 0.024f, 1.0f};
         effect.BlendMode = ComicOutlineBlendMode::Alpha;

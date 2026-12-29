@@ -748,6 +748,11 @@ struct PostProcessSettings
     float32 SurfaceBlendSplitPosition = 0.5f;
 
     // Full-scene hand-inked comic outline post-process (ComicOutlineEffect / comic_outline.frag).
+    // Shadeland reads the blended paint values in its material and ink passes.
+    float32 ComicOutlineShadelandWeight = 0.0f;
+    float32 ComicOutlineInkLines = 0.0f;
+    float32 ComicOutlineBrushWash = 0.0f;
+    float32 ComicOutlineShadelandGrain = 0.0f;
     float32 ComicOutlineIntensity = 0.0f;
     float32 ComicOutlineColorR = 0.00303527f;
     float32 ComicOutlineColorG = 0.00303527f;

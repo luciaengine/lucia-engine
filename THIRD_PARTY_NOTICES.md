@@ -504,6 +504,12 @@ metadata in `UPSTREAM.md`):
 - **WateryJS (`Packages/watery-js/`):**
   [maxliebscher/WateryJS](https://github.com/maxliebscher/WateryJS/tree/650551bb4cb1cf0032b1c7b107a3aa0a3a06396f) (commit `650551bb4cb1cf0032b1c7b107a3aa0a3a06396f`).
   Copyright (c) 2026 Max Liebscher and WateryJS contributors. MIT License — see [`Packages/watery-js/Licenses/LICENSE.txt`](Packages/watery-js/Licenses/LICENSE.txt).
+- **Shadeland (`Packages/shadeland/`)**
+  [xikhar/shadeland](https://github.com/xikhar/shadeland/tree/45ccfc130b6f379af496dc5bc85c6c103111ce75).
+  Copyright (c) 2026 Shikhar. MIT license. The complete notice is in
+  [Packages/shadeland/Licenses/LICENSE.txt](Packages/shadeland/Licenses/LICENSE.txt).
+  Includes the procedural island, shaders, editing tools and package preview.
+
 - **GroundsJS (`Packages/grounds-js/`):**
   [maxliebscher/GroundsJS](https://github.com/maxliebscher/GroundsJS/tree/eee4dfd0efb38089d8eda4dfe4fd87df71a79129) (commit `eee4dfd0efb38089d8eda4dfe4fd87df71a79129`).
   Copyright 2026 Max Liebscher. Apache License 2.0 — see [`Packages/grounds-js/Licenses/LICENSE.txt`](Packages/grounds-js/Licenses/LICENSE.txt) and [`Packages/grounds-js/Licenses/NOTICE.txt`](Packages/grounds-js/Licenses/NOTICE.txt).

@@ -3547,7 +3547,7 @@ Rendering::RenderGraph::RGPass RenderServices::AddForwardCommandPassForView(
     uint32_t viewportH = 0;
     {
         const RenderGraph::RGTexture vpTex =
-            targets.Resolve.IsValid() ? targets.Resolve : targets.Color;
+            targets.Resolve.IsValid() ? targets.Resolve : targets.Color.IsValid() ? targets.Color : targets.Depth;
         if (vpTex.IsValid())
         {
             const auto& d = frame.Graph().ResourceDesc(vpTex.Id);

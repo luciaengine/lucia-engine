@@ -51,6 +51,9 @@ class VolumetricFogRenderer final : public IRenderFeature
     const VolumetricFogSettings& GetSettings(::GameEngine::Rendering::ViewId viewId) const;
     void SetEnabled(::GameEngine::Rendering::ViewId viewId, bool enabled);
     bool IsEnabled(::GameEngine::Rendering::ViewId viewId) const;
+    // A custom sky that paints the view without an irradiance cube supplies its
+    // scene-linear ambient light for this frame only.
+    void SetSkyRadiance(::GameEngine::Rendering::ViewId viewId, uint64_t frame, ColorLinear radiance);
     void ResetHistory(::GameEngine::Rendering::ViewId viewId);
 
     // RenderGraph declaration path: declare this frame's fog chain into the view's
@@ -77,6 +80,9 @@ class VolumetricFogRenderer final : public IRenderFeature
         VolumetricFogGrid historyGrid{};
         float effectiveMaxDistance = 0.0f;
         float historyMaxDistance = 0.0f;
+        std::optional<uint64_t> skyFrame;
+        ColorLinear skyRadiance{};
+        bool usedSkyRadiance = false;
         ResolvedFogSun currentSun{};
         bool hasLocalFogLights = false;
         ResolvedFogSun historySun{};

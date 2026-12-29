@@ -32,6 +32,7 @@ constexpr EnumEntry<Preset> kPresets[] = {
     {Preset::ComicPencil, "Comic Pencil"},
     {Preset::IllustratedInk, "Illustrated Ink"},
     {Preset::CleanCel, "Clean Cel"},
+    {Preset::Shadeland, "Shadeland"},
 };
 
 constexpr EnumEntry<BlendMode> kBlendModes[] = {
@@ -169,6 +170,20 @@ void RegisterComicOutlineEffectInspector()
             "Change Comic Outline Intensity",
             [](CO& u, float v) { u.Intensity = Math::Clamp01(v); },
             kDefaults.Intensity, "Overall ink outline strength (0 = off)", {}, 0.0f, 1.0f);
+
+        if (effect->Preset == Preset::Shadeland)
+        {
+            const auto addPaint = [&](const char* label, float CO::*field, const char* tooltip) {
+                AddComponentFloatSliderRow<CO>(ctx.Parent, label, effect->*field, 0.0f, 2.0f, w, e, n, undo,
+                    std::string("Change Shadeland ") + label,
+                    [field](CO& u, float v) { u.*field = std::clamp(v, 0.0f, 2.0f); },
+                    tooltip);
+            };
+            addPaint("Ink Lines", &CO::InkLines, "Ink on island silhouettes and surfaces");
+            addPaint("Brush Wash", &CO::BrushWash, "Pigment on terrain, props and water");
+            addPaint("Paper Grain", &CO::PaperGrain, "Warm paper texture in the final image");
+            return;
+        }
 
         InspectorUI::ComponentColorBinding<CO> color;
         color.World = w;

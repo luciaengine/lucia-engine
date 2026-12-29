@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include "Editor/ViewportResizeDebouncer.h"
+#include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
 #include "SceneView/SceneViewController.h"
 #include "SceneView/SceneViewTools.h"
@@ -522,12 +523,14 @@ public:
     }
     bool OnKeyEvent(const GameEngine::Editor::SceneTools::SceneKeyEvent& event) override
     {
+        LastKey = event;
         if (event.pressed)
             Offered.push_back(static_cast<int>(event.keyCode));
         return event.pressed && static_cast<int>(event.keyCode) == m_UsedKey;
     }
     void GatherGizmos(GameEngine::Editor::SceneTools::GizmoCollector&) override {}
 
+    GameEngine::Editor::SceneTools::SceneKeyEvent LastKey;
     std::vector<int> Offered;
     std::vector<GameEngine::Editor::SceneTools::PointerPhase> Phases;
 
@@ -541,6 +544,32 @@ void PressKey(SceneViewport& pane, int key)
     press.Id = GameEngine::kEventKeyDown;
     press.Key = key;
     pane.DispatchEvent(press);
+}
+
+TEST(SceneViewportTests, ToolShortcutsSeeTheFullChordAndWaitForCameraNavigation)
+{
+    using namespace GameEngine;
+    SceneViewController* controller = ZeroedController();
+    SceneViewport pane;
+    pane.Bind(BindingTo(controller));
+    OneKeyTool tool(Input::kKeyCode_Equal);
+    controller->GetToolContext().SetActiveTool(&tool);
+    UIEvent press;
+    press.Id = kEventKeyDown;
+    press.Key = Input::kKeyCode_Equal;
+    press.Mods = Input::kModSuper | Input::kModShift;
+    pane.DispatchEvent(press);
+    EXPECT_TRUE(tool.LastKey.primary);
+    EXPECT_TRUE(tool.LastKey.shift);
+    EXPECT_EQ(tool.LastKey.mods, press.Mods);
+
+    auto& gesture = pane.GetCameraGesture();
+    gesture.BeginPress(Input::kMouseButton_Right, Mathematics::Vector2(10.0f, 10.0f), false, false, false, false);
+    EXPECT_TRUE(gesture.IsInteracting());
+    PressKey(pane, Input::kKeyCode_Equal);
+    EXPECT_EQ(tool.Offered.size(), 1u);
+    gesture.EndPress(Input::kMouseButton_Right);
+    controller->GetToolContext().SetActiveTool(nullptr);
 }
 
 TEST(SceneViewportTests, TheActiveToolGetsAKeyBeforeTheCameraAndAKeyItUsesDoesNotStepTheCameraHistory)

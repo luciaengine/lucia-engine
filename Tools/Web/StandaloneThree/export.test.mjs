@@ -393,3 +393,18 @@ PathTracingEffect.radianceClamp = 40.0
         assert.equal(hostMeta.pathTracing?.samplesPerPixel, 2);
     });
 });
+
+test('bundles Shadeland from the package and ships its license', async () => {
+    await withProject(async ({ project, output, runExport }) => {
+        await writeFile(join(project, 'Assets', 'Scripts', 'game.mjs'), `
+            import { createShadeland } from 'lucia:shadeland';
+            export function startGame({ renderer }) {
+                const island = createShadeland(renderer);
+                renderer.setAnimationLoop(() => island.render(1 / 60));
+            }`);
+        runExport();
+        assert.match(await readFile(join(output, 'game.js'), 'utf8'), /Shadeland needs WebGL/);
+        const license = new URL('../../../Packages/shadeland/Licenses/LICENSE.txt', import.meta.url);
+        assert.equal(await readFile(join(output, 'SHADELAND-LICENSE.txt'), 'utf8'), await readFile(license, 'utf8'));
+    });
+});

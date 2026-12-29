@@ -1,0 +1,125 @@
+.entity-icon.hierarchy-entity-shadeland,
+.shadeland-inspector-icon {
+    background-image: url("shadeland:Icons/island.svg");
+}
+
+.shadeland-tools {
+    flex-direction: row;
+    align-items: center;
+    column-gap: 2px;
+    padding-right: 5px;
+    border-right-width: 1px;
+    border-right-color: var(--ui_color_border);
+}
+
+.shadeland-active {
+    min-width: 62px;
+    padding-left: 3px;
+}
+
+.shadeland-setting {
+    flex-direction: row;
+    align-items: center;
+    column-gap: 5px;
+    width: 184px;
+    padding-left: 6px;
+}
+
+.shadeland-setting.hidden {
+    display: none;
+}
+
+.shadeland-raise {
+    background-image: url("shadeland:Icons/raise.svg");
+}
+
+.shadeland-lower {
+    background-image: url("shadeland:Icons/lower.svg");
+}
+
+.shadeland-push {
+    background-image: url("shadeland:Icons/push.svg");
+}
+
+.shadeland-smooth {
+    background-image: url("shadeland:Icons/smooth.svg");
+}
+
+.shadeland-flatten {
+    background-image: url("shadeland:Icons/flatten.svg");
+}
+
+.shadeland-cliff {
+    background-image: url("shadeland:Icons/cliff.svg");
+}
+
+.shadeland-noise {
+    background-image: url("shadeland:Icons/noise.svg");
+}
+
+.shadeland-paint-sand {
+    background-image: url("shadeland:Icons/paint-sand.svg");
+}
+
+.shadeland-paint-grass {
+    background-image: url("shadeland:Icons/paint-grass.svg");
+}
+
+.shadeland-paint-rock {
+    background-image: url("shadeland:Icons/paint-rock.svg");
+}
+
+.shadeland-paint-auto {
+    background-image: url("shadeland:Icons/paint-auto.svg");
+}
+
+.shadeland-rock {
+    background-image: url("shadeland:Icons/rock.svg");
+}
+
+.shadeland-stack {
+    background-image: url("shadeland:Icons/stack.svg");
+}
+
+.shadeland-palm {
+    background-image: url("shadeland:Icons/palm.svg");
+}
+
+.shadeland-tree {
+    background-image: url("shadeland:Icons/tree.svg");
+}
+
+.shadeland-bush {
+    background-image: url("shadeland:Icons/bush.svg");
+}
+
+.shadeland-plant {
+    background-image: url("shadeland:Icons/plant.svg");
+}
+
+.shadeland-shell {
+    background-image: url("shadeland:Icons/shell.svg");
+}
+
+.shadeland-erase {
+    background-image: url("shadeland:Icons/erase.svg");
+}
+
+.shadeland-tools .button.icon-button {
+    width: 28px;
+    height: 28px;
+    background-size: 18px 18px;
+    border-radius: 4px;
+}
+
+.shadeland-tools .button.icon-button.icon-active {
+    background-color: var(--ui_color_scene_tool_active, var(--ui_color_accent_blue));
+    background-image-tint: #ffffff;
+    opacity: 1;
+}
+
+.shadeland-tools .button.icon-button.icon-active:hover,
+.shadeland-tools .button.icon-button.icon-active:active {
+    background-color: var(--ui_color_scene_tool_active_hover, var(--ui_color_accent_blue_hover));
+    background-image-tint: #ffffff;
+}

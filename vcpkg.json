@@ -83,6 +83,11 @@
       "name": "spirv-cross",
       "platform": "osx | ios"
     },
+    {
+      "name": "spirv-cross",
+      "host": true,
+      "platform": "linux | (windows & !uwp)"
+    },
     "ktx",
     {
       "name": "directxtex",
