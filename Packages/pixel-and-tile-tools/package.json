@@ -5,7 +5,7 @@
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/artwork.svg",
   "description": "Hex and diamond tile coordinate mapping, multi-frame pixel-art drawing tools, sprite auto-meshing with bone skin weights, and sparse rule-based tile automapping.",
-  "enabledByDefault": true,
+  "enabledByDefault": false,
   "assets": "Assets/",
   "modules": [
     {

@@ -32,6 +32,7 @@ struct PixelAndTileToolsEditorRegistrar
         panel.AssetSourceAlias = PixelAndTileToolsPanel::kAssetSourceAlias;
         panel.LayoutAssetPath = PixelAndTileToolsPanel::kLayoutAssetPath;
         panel.StyleAssetPath = PixelAndTileToolsPanel::kStyleAssetPath;
+        panel.DefaultDockAnchorPanelId = "Inspector";
         panel.ShowOnTopToolbarByDefault = false;
         panel.Factory = &MakePixelAndTileToolsPanel;
         Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));

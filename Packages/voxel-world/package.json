@@ -5,7 +5,7 @@
   "icon": "Preview/icon.svg",
   "screenshot": "Preview/artwork.svg",
   "description": "Clean-room greedy voxel meshing, deterministic chunk streaming, 4x4x4 sparse voxel tree raymarching, RGB/sky flood-fill lighting, primitive column-interval voxelization, QEF dual-contouring remeshing, and sparse 8x8x8 volume file exchange.",
-  "enabledByDefault": true,
+  "enabledByDefault": false,
   "assets": "Assets/",
   "modules": [
     {
