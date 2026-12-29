@@ -452,7 +452,8 @@ TEST(MaskFieldTests, ScrollingPastTheOptionListEndDoesNotScrollAnEnclosingScroll
         1.0f, R"(<uielement id="root"><scrollview id="outer"/></uielement>)", R"(
 #root { width: 400px; height: 300px; position: relative; }
 #outer { width: 400px; height: 300px; }
-.spacer { width: 100%; height: 300px; flex-shrink: 0; }
+.top-spacer { width: 100%; height: 100px; flex-shrink: 0; }
+.spacer { width: 100%; height: 600px; flex-shrink: 0; }
 #host { width: 180px; height: 24px; flex-shrink: 0; }
 .dropdown { min-width: 140px; position: relative; }
 .dropdown-header { height: 24px; }
@@ -467,6 +468,10 @@ TEST(MaskFieldTests, ScrollingPastTheOptionListEndDoesNotScrollAnEnclosingScroll
 
     auto* outerScroll = dynamic_cast<ScrollView*>(fixture.Element("outer"));
     ASSERT_NE(outerScroll, nullptr);
+
+    auto topSpacer = std::make_unique<UIElement>();
+    topSpacer->AddClass("top-spacer");
+    outerScroll->AddContent(std::move(topSpacer));
 
     auto host = std::make_unique<UIElement>();
     host->SetId("host");
@@ -521,7 +526,9 @@ TEST(MaskFieldTests, ScrollingPastTheOptionListEndDoesNotScrollAnEnclosingScroll
     outerScroll->SetScrollY(60.0f);
     fixture.Settle();
     ASSERT_NEAR(outerScroll->GetScrollY(), 60.0f, 1.0f);
-    fixture.Manager().OnMouseMove(listBox.X + listBox.Width * 0.5f, listBox.Y + listBox.Height * 0.5f);
+    const Mathematics::Rect scrolledListBox = optionList->GetClipViewport()->GetWindowRect();
+    fixture.Manager().OnMouseMove(scrolledListBox.X + scrolledListBox.Width * 0.5f,
+                                  scrolledListBox.Y + scrolledListBox.Height * 0.5f);
     fixture.StepFrame();
     for (int step = 0; step < 40; ++step)
     {

@@ -529,6 +529,20 @@ void ScrollView::ScrollTowardPointerNearEdge(Mathematics::Vector2 pointer, std::
             {
                 m_ContentW = std::max(0.0f, m_Viewport->GetLayoutWidth());
                 m_ContentH = std::max(0.0f, m_Viewport->GetLayoutHeight());
+                if (GetResolvedStyle().Layout.OverflowX != Overflow::Hidden)
+                {
+                    const float rootX = m_Viewport->GetLayoutX();
+                    for (const auto& child : m_Viewport->GetChildren())
+                    {
+                        if (!child)
+                            continue;
+                        const ResolvedStyle& childStyle = child->GetResolvedStyle();
+                        if (!childStyle.Visual.Visible || childStyle.Layout.DisplayMode == DisplayMode::None)
+                            continue;
+                        const float childRight = (child->GetLayoutX() - rootX) + child->GetLayoutWidth();
+                        m_ContentW = std::max(m_ContentW, childRight);
+                    }
+                }
             }
         }
 
