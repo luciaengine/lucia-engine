@@ -1,4 +1,5 @@
 #include "Engine/Rendering/Impostors/ImpostorBaker.h"
+#include "Engine/Rendering/Impostors/ImpostorStage.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 
@@ -323,5 +324,45 @@ TEST_F(ImpostorBakerTests, HemisphereAtlasCompletesAllMipsWithinBudgetedFrames)
     EXPECT_TRUE(atlas.HasPoleFrame);
     EXPECT_EQ(atlas.HighestReadyMip, ImpostorAtlasMipCount(warm.Key) - 1u);
     EXPECT_TRUE(atlas.Silhouette.IsValid());
+}
+
+TEST_F(ImpostorBakerTests, PrewarmCardMaterialRegistersCardBeforeAtlasCompletes)
+{
+    TestUtils::ScopedTempDir temp{TestUtils::MakeUniqueTempDirectory("impostor-prewarm")};
+    Rendering::MaterialBuildContext context{};
+    context.AdapterShaderDir = TestPaths::StagedRenderingShadersDir();
+    context.IncludeDirs = {context.AdapterShaderDir};
+    context.CacheRoot = temp.Path();
+    Services.Materials().SetMaterialBuildContext(context);
+
+    ImpostorStage stage;
+    const GUID prewarmGuid = GUID::Derive(GUID::Null(), "engine/impostor/prewarm/scene");
+    EXPECT_EQ(Services.Materials().Registry().Find(prewarmGuid), nullptr);
+
+    stage.PrewarmCardMaterial(Services, ImpostorCardSource::SceneInstance, false);
+    const Material* mat = Services.Materials().Registry().Find(prewarmGuid);
+    ASSERT_NE(mat, nullptr);
+    EXPECT_EQ(mat->GetAlphaMode(), MaterialAlphaMode::Mask);
+    EXPECT_TRUE(mat->IsDoubleSided());
+
+    // Calling again is a no-op; flushing completes async pipeline compilation.
+    stage.PrewarmCardMaterial(Services, ImpostorCardSource::SceneInstance, false);
+    Services.Materials().FlushAsyncMaterialCompiles();
+    EXPECT_TRUE(mat->GetGraphicsPipelineId().IsValid());
+    EXPECT_EQ(Services.Materials().Registry().Find(prewarmGuid), mat);
+
+    // Subsurface variant registers under its own key.
+    const GUID sssGuid = GUID::Derive(GUID::Null(), "engine/impostor/prewarm/scene-sss");
+    stage.PrewarmCardMaterial(Services, ImpostorCardSource::SceneInstance, true);
+    const Material* sssMat = Services.Materials().Registry().Find(sssGuid);
+    ASSERT_NE(sssMat, nullptr);
+    EXPECT_TRUE(Rendering::HasKeyword(sssMat->GetVariantKey().materialKeywords, Rendering::MaterialKeyword::Subsurface));
+    Services.Materials().FlushAsyncMaterialCompiles();
+    EXPECT_TRUE(sssMat->GetGraphicsPipelineId().IsValid());
+
+    // Device rebuild clears the latch so prewarming can run again.
+    stage.OnDeviceRebuilt(Device.get());
+    stage.PrewarmCardMaterial(Services, ImpostorCardSource::SceneInstance, false);
+    EXPECT_EQ(Services.Materials().Registry().Find(prewarmGuid), mat);
 }
 } // namespace GameEngine::Engine::Renderer

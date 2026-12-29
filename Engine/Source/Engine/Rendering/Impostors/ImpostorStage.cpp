@@ -53,7 +53,70 @@ Mesh MakeImpostorStripMesh()
     return mesh;
 }
 
+MaterialDocument MakeImpostorCardDocument(std::string_view name, const Mathematics::Vector3& center, float radius,
+                                           const Mathematics::Vector4& atlasParams, float frameSize,
+                                           float normalCoherenceWeight, bool hasSurface, bool hasSilhouette,
+                                           ImpostorCardSource source)
+{
+    MaterialDocument doc{};
+    doc.schemaVersion = 3;
+    doc.materialName = std::string(name);
+    doc.lightingModel = "StandardPBR";
+    doc.surfaceShader = "Surfaces/impostor.glsl";
+    const bool packed = source == ImpostorCardSource::PackedForest;
+    doc.vertexModifier = packed ? "VertexModifiers/forest_impostor.glsl" : "VertexModifiers/impostor_card.glsl";
+    doc.customVertexShader = packed;
+    doc.alphaMode = MaterialAlphaMode::Mask;
+    doc.doubleSided = true;
+    doc.properties["alphaCutoff"] = 0.5f;
+    doc.properties["impostorBounds"] = std::vector<float>{center.x, center.y, center.z, radius};
+    doc.properties["impostorNormalCoherenceWeight"] = normalCoherenceWeight;
+    doc.properties["impostorAtlas"] = std::vector<float>(std::begin(atlasParams.v), std::end(atlasParams.v));
+    doc.properties["impostorSilhouetteFrameSize"] = frameSize;
+    doc.properties["impostorHasSurface"] = hasSurface ? 1.0f : 0.0f;
+    doc.textures["albedoMap"] = std::string{};
+    doc.textures["normalMap"] = std::string{};
+    if (hasSurface)
+        doc.textures["metallicRoughnessMap"] = std::string{};
+    if (hasSilhouette)
+        doc.textures["emissiveMap"] = std::string{};
+    return doc;
+}
+
 } // namespace
+
+void ImpostorStage::PrewarmCardMaterial(RenderServices& services, ImpostorCardSource source, bool enableSubsurface)
+{
+    const uint32 index = (source == ImpostorCardSource::PackedForest ? 2u : 0u) | (enableSubsurface ? 1u : 0u);
+    const uint8 bit = static_cast<uint8>(1u << index);
+    if ((m_PrewarmedCardMask.load(std::memory_order_acquire) & bit) != 0u)
+        return;
+
+    static constexpr const char* kPrewarmIds[4] = {
+        "engine/impostor/prewarm/scene",
+        "engine/impostor/prewarm/scene-sss",
+        "engine/impostor/prewarm/forest",
+        "engine/impostor/prewarm/forest-sss",
+    };
+    static constexpr const char* kPrewarmNames[4] = {
+        "ImpostorPrewarmScene",
+        "ImpostorPrewarmSceneSSS",
+        "ImpostorPrewarmForest",
+        "ImpostorPrewarmForestSSS",
+    };
+    const ImpostorAtlasKey defaultKey{};
+    const Mathematics::Vector4 atlasParams(static_cast<float>(defaultKey.FramesPerSide), -1.0f, 0.0f, 0.0f);
+    const MaterialDocument doc =
+        MakeImpostorCardDocument(kPrewarmNames[index], Mathematics::Vector3(0.0f, 0.0f, 0.0f), 1.0f, atlasParams,
+                                 static_cast<float>(defaultKey.FrameSize), 1.0f, true, true, source);
+    const Rendering::MaterialKeyword extraKeywords =
+        enableSubsurface ? Rendering::MaterialKeyword::Subsurface : Rendering::MaterialKeyword::None;
+    if (services.RegisterAndPrewarmMaterial(GUID::Derive(GUID::Null(), kPrewarmIds[index]), doc, extraKeywords) !=
+        nullptr)
+    {
+        m_PrewarmedCardMask.fetch_or(bit, std::memory_order_acq_rel);
+    }
+}
 
 void ImpostorStage::EnsureCardMesh(RenderServices& services)
 {
@@ -121,31 +184,12 @@ const Material* ImpostorStage::RegisterCardMaterial(RenderServices& services, co
         registered && (!atlas.Surface.IsValid() || registered->GetTexture(surfaceSlot) == atlas.Surface);
     if (!registered || registered->GetTexture(albedo) != atlas.Color || !subsurfaceMatches || !surfaceMatches)
     {
-        MaterialDocument doc{};
-        doc.schemaVersion = 3;
-        doc.materialName = std::string(name);
-        doc.lightingModel = "StandardPBR";
-        doc.surfaceShader = "Surfaces/impostor.glsl";
-        const bool packed = source == ImpostorCardSource::PackedForest;
-        doc.vertexModifier = packed ? "VertexModifiers/forest_impostor.glsl" : "VertexModifiers/impostor_card.glsl";
-        doc.customVertexShader = packed;
-        doc.alphaMode = MaterialAlphaMode::Mask;
-        doc.doubleSided = true;
-        doc.properties["alphaCutoff"] = 0.5f;
-        doc.properties["impostorBounds"] = std::vector<float>{center.x, center.y, center.z, radius};
-        doc.properties["impostorNormalCoherenceWeight"] = normalCoherenceWeight;
-        doc.properties["impostorAtlas"] = std::vector<float>(std::begin(atlasParams.v), std::end(atlasParams.v));
-        doc.properties["impostorSilhouetteFrameSize"] = frameSize;
-        doc.properties["impostorHasSurface"] = atlas.Surface.IsValid() ? 1.0f : 0.0f;
-        doc.textures["albedoMap"] = std::string{};
-        doc.textures["normalMap"] = std::string{};
-        if (atlas.Surface.IsValid())
-            doc.textures["metallicRoughnessMap"] = std::string{};
-        if (atlas.Silhouette.IsValid())
-            doc.textures["emissiveMap"] = std::string{};
+        const MaterialDocument doc =
+            MakeImpostorCardDocument(name, center, radius, atlasParams, frameSize, normalCoherenceWeight,
+                                     atlas.Surface.IsValid(), atlas.Silhouette.IsValid(), source);
         const Rendering::MaterialKeyword extraKeywords =
             enableSubsurface ? Rendering::MaterialKeyword::Subsurface : Rendering::MaterialKeyword::None;
-        registered = services.Materials().RegisterMaterialFromDocument(material, doc, extraKeywords);
+        registered = services.RegisterAndPrewarmMaterial(material, doc, extraKeywords);
         if (!registered)
             return nullptr;
         // The atlas is a runtime texture: bound by handle, as a video frame is.
@@ -262,8 +306,9 @@ void ImpostorStage::SubmitCards(RenderServices& services, uint64 worldId, std::s
 
 void ImpostorStage::OnDeviceRebuilt(Rendering::IDevice* /*device*/)
 {
-    // The card mesh is registered again after device rebuild.
+    // The card mesh and prewarmed card pipelines are registered again after device rebuild.
     m_CardMeshIndex.store(kNoCardMesh, std::memory_order_relaxed);
+    m_PrewarmedCardMask.store(0u, std::memory_order_release);
 }
 
 } // namespace GameEngine::Engine::Renderer

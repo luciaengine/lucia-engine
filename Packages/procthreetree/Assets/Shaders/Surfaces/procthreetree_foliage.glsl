@@ -157,7 +157,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     {
         vec3 toLight = normalize(-Light.uLightDirWorld.xyz);
         float backDiffuse = 0.098 * max(0.0, -dot(litNormalWS, toLight));
-        float forwardScatter = 0.024 * pow(max(0.0, -dot(sIn.viewDirWS, toLight)), 4.0);
+        float scatterDot = max(0.0, -dot(sIn.viewDirWS, toLight));
+        float scatterDot2 = scatterDot * scatterDot;
+        float forwardScatter = 0.024 * (scatterDot2 * scatterDot2);
         o.emissive += o.subsurfaceColor * Light.uLightColorWorld.rgb
                     * (Light.uLightDirWorld.w * trans * (backDiffuse + forwardScatter) * o.ao * 0.22);
     }

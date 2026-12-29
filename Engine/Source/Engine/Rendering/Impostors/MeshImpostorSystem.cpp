@@ -593,6 +593,10 @@ const Material* MeshImpostorSystem::UpdateModel(const GUID& model, ModelImpostor
         hasSubsurface |= Rendering::HasKeyword(partKeywords, Rendering::MaterialKeyword::Subsurface) ||
                          Rendering::HasKeyword(partKeywords, Rendering::MaterialKeyword::DiffuseTransmission);
     }
+    // Prewarm the card shader asynchronously while the atlas bakes to avoid a switch-frame PSO stall.
+    stage.PrewarmCardMaterial(*m_RenderServices, ImpostorCardSource::SceneInstance, hasSubsurface);
+    if (auto* forest = m_RenderServices->GetFeature<ForestPlacementFeature>(); forest && forest->WantsCard(worldId, model))
+        stage.PrewarmCardMaterial(*m_RenderServices, ImpostorCardSource::PackedForest, hasSubsurface);
     // A request each frame keeps the atlas in the baker's least-recently-used budget.
     const ImpostorAtlas atlas = baker.Request(request, *m_RenderServices);
     // Imported two-sided cutouts light both leaf faces. Averaging those normals

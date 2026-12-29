@@ -690,25 +690,25 @@ void ApplyGeneratedLods(GeneratedAsset& asset, const GenerationOptions& options)
     {
         cfg.LodCount = 3u;
         cfg.TargetRatios[0] = 1.0f;
-        cfg.TargetRatios[1] = 0.35f;
-        cfg.TargetRatios[2] = 0.15f;
-        cfg.TargetRatios[3] = 0.08f;
+        cfg.TargetRatios[1] = 0.28f;
+        cfg.TargetRatios[2] = 0.11f;
+        cfg.TargetRatios[3] = 0.05f;
     }
     else if (options.LodProfile == "game")
     {
         cfg.LodCount = 4u;
         cfg.TargetRatios[0] = 1.0f;
-        cfg.TargetRatios[1] = 0.40f;
-        cfg.TargetRatios[2] = 0.18f;
-        cfg.TargetRatios[3] = 0.08f;
+        cfg.TargetRatios[1] = 0.35f;
+        cfg.TargetRatios[2] = 0.14f;
+        cfg.TargetRatios[3] = 0.06f;
     }
     else
     {
         cfg.LodCount = 4u;
         cfg.TargetRatios[0] = 1.0f;
-        cfg.TargetRatios[1] = 0.50f;
-        cfg.TargetRatios[2] = 0.25f;
-        cfg.TargetRatios[3] = 0.10f;
+        cfg.TargetRatios[1] = 0.42f;
+        cfg.TargetRatios[2] = 0.18f;
+        cfg.TargetRatios[3] = 0.08f;
     }
 
     auto fillLodCoverages = [&](Mesh& mesh, const std::array<float, 3>& coverages) {
@@ -721,11 +721,13 @@ void ApplyGeneratedLods(GeneratedAsset& asset, const GenerationOptions& options)
         mesh.AuthoredLODs = true;
     };
 
-    std::array<float, 3> lodCoverages{0.45f, 0.24f, 0.12f};
+    // Keep LOD3 above the 1080p impostor handoff (128 / 1080 = 0.1185) so mid-range trees step down
+    // before becoming cards.
+    std::array<float, 3> lodCoverages{0.58f, 0.34f, 0.19f};
     if (options.LodProfile == "mobile")
-        lodCoverages = {0.40f, 0.18f, 0.10f};
+        lodCoverages = {0.48f, 0.24f, 0.14f};
     else if (options.LodProfile == "game")
-        lodCoverages = {0.42f, 0.20f, 0.10f};
+        lodCoverages = {0.52f, 0.28f, 0.16f};
 
     if (!asset.Wood.Vertices.empty() && !asset.Wood.Indices.empty() && asset.Wood.ExtraLODs.empty())
     {

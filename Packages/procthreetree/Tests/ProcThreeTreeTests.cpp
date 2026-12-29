@@ -284,6 +284,8 @@ TEST(ProcThreeTreeNativeTest, GenerateLodsPopulatesMeshExtraLods)
     EXPECT_GE(asset.Foliage.LODCount(), 3u);
     EXPECT_EQ(asset.Wood.ExtraLODCoverage.size(), asset.Wood.ExtraLODs.size());
     EXPECT_EQ(asset.Foliage.ExtraLODCoverage.size(), asset.Foliage.ExtraLODs.size());
+    ASSERT_FALSE(asset.Foliage.ExtraLODCoverage.empty());
+    EXPECT_GE(asset.Foliage.ExtraLODCoverage.back(), 0.15f);
     EXPECT_LT(asset.Foliage.LODIndices(1u).size(), (asset.Foliage.LODIndices(0u).size() * 65u) / 100u);
     EXPECT_LT(asset.Foliage.LODIndices(2u).size(), asset.Foliage.LODIndices(1u).size());
     EXPECT_EQ(ResolveMeshLODGeometry(asset.Wood).Issue, MeshLODGeometryIssue::None);

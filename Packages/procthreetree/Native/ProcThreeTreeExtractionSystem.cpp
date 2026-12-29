@@ -850,6 +850,10 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                 continue;
             }
 
+            // Start compiling Surfaces/impostor.glsl asynchronously while the atlas bakes so the
+            // first switch frame does not stall waiting on card PSOs.
+            stage.PrewarmCardMaterial(*m_RenderServices, Engine::Renderer::ImpostorCardSource::SceneInstance,
+                                      hasSubsurface);
             const Engine::Renderer::ImpostorAtlas atlas = baker.Request(request, *m_RenderServices);
             const float normalCoherenceWeight = hasTwoSidedCutout ? 0.65f : 1.0f;
             const GUID cardGuid = GUID::Derive(info.MeshKey, "procthreetree-impostor-card");

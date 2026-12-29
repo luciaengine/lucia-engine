@@ -61,6 +61,10 @@ public:
     void ApplyToSlice(Rendering::GPUDrawStreamBuilder::ViewLODParams& lod, const RenderServices& services,
                       Rendering::ViewId viewId) const;
 
+    /// Prewarms the card material pipeline asynchronously before an atlas finishes baking so the
+    /// first switch frame does not stall compiling Surfaces/impostor.glsl.
+    void PrewarmCardMaterial(RenderServices& services, ImpostorCardSource source, bool enableSubsurface = false);
+
     /// Registers (or points at a new atlas) the card material `material` of an atlas: the engine's
     /// Surfaces/impostor.glsl, fitted to the sphere (`center`, `radius`) in object space. A scene card
     /// uses VertexModifiers/impostor_card.glsl; a packed forest card uses VertexModifiers/forest_impostor.glsl,
@@ -96,6 +100,7 @@ private:
     static constexpr uint32 kNoCardMesh = 0xFFFFFFFFu;
     // Read by the slice registration, written by the system that ensures the quad.
     std::atomic<uint32> m_CardMeshIndex{kNoCardMesh};
+    std::atomic<uint8> m_PrewarmedCardMask{0u};
     Rendering::MeshGPUHandle m_CardMesh;
 };
 
