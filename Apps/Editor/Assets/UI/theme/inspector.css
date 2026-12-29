@@ -1589,6 +1589,13 @@ button.flare-element-header-menu,
 .inspector-section:not(.inspector-section-transform) .inspector-section-body .inspector-row.inspector-guide-row {
 	align-items: flex-start;
 }
+.inspector-section:not(.inspector-section-transform) .inspector-section-body .inspector-row.inspector-action-button-row {
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4px 6px;
+	padding-left: 0;
+	margin-bottom: 0;
+}
 .inspector-section:not(.inspector-section-transform) .inspector-section-body .inspector-row .inspector-label-cell {
 	flex: 0 0 var(--inspector-label-width, 37%);
 	width: var(--inspector-label-width, 37%);

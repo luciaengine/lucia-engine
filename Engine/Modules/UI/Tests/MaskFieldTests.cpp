@@ -441,3 +441,94 @@ TEST(MaskFieldTests, ALongOptionLabelShowsNoHorizontalScrollbar)
         << "MaskField option list showed a horizontal scrollbar for a long option label";
     EXPECT_LE(optionList->GetContentWidth(), optionList->GetViewportWidth() + 0.5f);
 }
+
+// Scrolling past either end of an open MaskField popup's option list stops inside the popup so an
+// enclosing ScrollView (such as the Inspector) does not scroll once the list hits its boundary.
+TEST(MaskFieldTests, ScrollingPastTheOptionListEndDoesNotScrollAnEnclosingScrollView)
+{
+    constexpr uint32 kOptionCount = 24;
+    UITesting::IsolatedUIFixture fixture;
+    const bool built = fixture.Build(
+        1.0f, R"(<uielement id="root"><scrollview id="outer"/></uielement>)", R"(
+#root { width: 400px; height: 300px; position: relative; }
+#outer { width: 400px; height: 300px; }
+.spacer { width: 100%; height: 300px; flex-shrink: 0; }
+#host { width: 180px; height: 24px; flex-shrink: 0; }
+.dropdown { min-width: 140px; position: relative; }
+.dropdown-header { height: 24px; }
+.dropdown-items { display: none; position: absolute; top: 100%; left: 0px; margin-top: 2px; border-width: 1px; overflow: hidden; }
+.dropdown-items.open { display: flex; flex-direction: column; }
+.dropdown-item { height: 24px; flex-shrink: 0; }
+.dropdown-separator { height: 1px; margin: 2px 0px; flex-shrink: 0; }
+)");
+    if (!fixture.DeviceAvailable())
+        GTEST_SKIP() << "No Vulkan device available";
+    ASSERT_TRUE(built) << fixture.Diagnostic();
+
+    auto* outerScroll = dynamic_cast<ScrollView*>(fixture.Element("outer"));
+    ASSERT_NE(outerScroll, nullptr);
+
+    auto host = std::make_unique<UIElement>();
+    host->SetId("host");
+    auto owned = std::make_unique<MaskField>();
+    MaskField* field = owned.get();
+    host->AddChild(std::move(owned));
+    outerScroll->AddContent(std::move(host));
+
+    auto spacer = std::make_unique<UIElement>();
+    spacer->AddClass("spacer");
+    outerScroll->AddContent(std::move(spacer));
+
+    std::vector<MaskOption> options;
+    options.reserve(kOptionCount);
+    for (uint32 index = 0; index < kOptionCount; ++index)
+        options.push_back({1u << index, "Layer " + std::to_string(index)});
+    field->SetOptions(options);
+    fixture.Settle();
+
+    ASSERT_GT(outerScroll->GetContentHeight(), outerScroll->GetViewportHeight())
+        << "positive control: outer ScrollView must be scrollable";
+
+    MaskFieldAccess::OpenPopup(*field);
+    fixture.Settle();
+    ASSERT_TRUE(field->IsPopupOpen());
+
+    ScrollView* optionList = MaskFieldAccess::OptionList(*field);
+    ASSERT_NE(optionList, nullptr);
+    ASSERT_GT(optionList->GetContentHeight(), optionList->GetViewportHeight())
+        << "positive control: MaskField option list must be scrollable";
+
+    const Mathematics::Rect listBox = optionList->GetClipViewport()->GetWindowRect();
+    fixture.Manager().OnMouseMove(listBox.X + listBox.Width * 0.5f, listBox.Y + listBox.Height * 0.5f);
+    fixture.StepFrame();
+
+    const float maxInnerScrollY = std::max(0.0f, optionList->GetContentHeight() - optionList->GetViewportHeight());
+    for (int step = 0; step < 40; ++step)
+    {
+        fixture.Manager().OnScroll(0.0f, -20.0f);
+        fixture.StepFrame();
+    }
+    EXPECT_NEAR(optionList->GetScrollY(), maxInnerScrollY, 1.0f);
+    EXPECT_FLOAT_EQ(outerScroll->GetScrollY(), 0.0f)
+        << "scrolling past the bottom of the MaskField option list scrolled the enclosing ScrollView";
+
+    // Extra wheel ticks past the bottom stay contained.
+    fixture.Manager().OnScroll(0.0f, -20.0f);
+    fixture.StepFrame();
+    EXPECT_FLOAT_EQ(outerScroll->GetScrollY(), 0.0f);
+
+    // Move outer scroll away from 0, then scroll past the top of the option list to verify top boundary containment.
+    outerScroll->SetScrollY(60.0f);
+    fixture.Settle();
+    ASSERT_NEAR(outerScroll->GetScrollY(), 60.0f, 1.0f);
+    fixture.Manager().OnMouseMove(listBox.X + listBox.Width * 0.5f, listBox.Y + listBox.Height * 0.5f);
+    fixture.StepFrame();
+    for (int step = 0; step < 40; ++step)
+    {
+        fixture.Manager().OnScroll(0.0f, 20.0f);
+        fixture.StepFrame();
+    }
+    EXPECT_NEAR(optionList->GetScrollY(), 0.0f, 1.0f);
+    EXPECT_NEAR(outerScroll->GetScrollY(), 60.0f, 1.0f)
+        << "scrolling past the top of the MaskField option list scrolled the enclosing ScrollView";
+}

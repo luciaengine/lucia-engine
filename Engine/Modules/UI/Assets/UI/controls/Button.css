@@ -10,8 +10,8 @@ button,
 	flex-direction: row;
 	align-items: center;
 	justify-content: center;
-	padding: 8px 16px;
-	min-height: 32px;
+	padding: 4px 12px;
+	min-height: 26px;
 	border-radius: var(--ui_radius_sm);
 	border-width: 1px;
 	border-color: var(--ui_color_border_subtle);
@@ -430,8 +430,8 @@ button.danger:hover,
 /* Small size variant */
 button.small,
 .button.small {
-	padding: 4px 8px;
-	min-height: 24px;
+	padding: 2px 8px;
+	min-height: 22px;
 	font-size: var(--ui_font_size_small);
 }
 

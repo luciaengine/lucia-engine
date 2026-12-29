@@ -350,6 +350,7 @@ inline UIElement* AddActionButtonRow(UIElement* parent, const char* label,
 {
     auto container = std::make_unique<UIElement>();
     container->AddClass("inspector-row");
+    container->AddClass("inspector-action-button-row");
     for (ActionButtonSpec& spec : buttons)
     {
         auto button = std::make_unique<Button>();

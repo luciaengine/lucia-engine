@@ -2132,7 +2132,7 @@ TEST_F(PrefabPlaceTests, ThePrefabBarDrawsTheGlyphAndTheNameInThePrefabColorOrAs
 TEST_F(PrefabPlaceTests, ThePrefabBarsSelectButtonKeepsOneHeightWhenTheCountLinesWrap)
 {
     // Button.css: the min-height of a button with no size class.
-    constexpr float kDefaultButtonMinHeight = 32.0f;
+    constexpr float kDefaultButtonMinHeight = 26.0f;
     UIRegistration::RegisterBuiltInControls();
     const std::filesystem::path file = WriteAsset("Crate.prefab", kCratePrefab);
     ECS::World world;

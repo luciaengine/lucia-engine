@@ -192,6 +192,12 @@ void MaskField::BuildPopup()
         event.Capture(this);
         event.Stop();
     });
+    m_Popup->RegisterEventHandler(kEventScroll, [](UIEvent& event)
+    {
+        // Keep wheel input inside the open popup once its option list reaches a scroll boundary,
+        // so scrolling past the end never scrolls an enclosing Inspector or ScrollView.
+        event.Stop();
+    });
     AddChild(std::move(popup));
 
     m_EverythingRow = AddActionRow("Everything", true);

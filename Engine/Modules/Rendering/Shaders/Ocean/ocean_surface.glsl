@@ -29,7 +29,7 @@ vec4 OceanCloudReflection(vec3 direction, out bool captured)
 // Keep refraction's color footprint on the same depth surface. Ordinary bilinear
 // filtering pulls bright sky across an object edge even when the depth lookup
 // selects that object, leaving a pale contour after shallow-water extinction.
-// Used when the MSAA grab kept only the samples on the resolved depth surface.
+// Used when the scene-color grab matches the view depth (multisampled resolve or single-sample copy).
 vec3 OceanRefractionColor(vec2 uv, float referenceDepth)
 {
 #if defined(GE_COMPAT_PROFILE)
@@ -48,6 +48,8 @@ vec3 OceanRefractionColor(vec2 uv, float referenceDepth)
         float depth = texelFetch(ge_sceneDepth, GE_ScreenTexel((vec2(texel) + 0.5) / vec2(extent)), 0).r;
         keep[tap] = step(abs(depth - referenceDepth), tolerance);
     }
+    if (dot(keep, vec4(1.0)) <= 0.0)
+        return texelFetch(uOceanSceneColor, clamp(ivec2(floor(uv * vec2(extent))), ivec2(0), extent - 1), 0).rgb;
     vec4 weights = GE_MaskedBilinearWeights(blend, keep);
     vec3 color = vec3(0.0);
     for (int tap = 0; tap < 4; ++tap)

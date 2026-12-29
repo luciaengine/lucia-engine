@@ -406,6 +406,24 @@ TEST(SceneColorGrab, AMultisampledSourceIsResolved)
     views.Execute();
 }
 
+// A single-sample source matches its view depth when both are single-sample with the same extent,
+// so Ocean refraction can run depth-masked filtering on non-MSAA views.
+TEST(SceneColorGrab, ASingleSampleSourceMatchesMatchingViewDepth)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+    GlassViews views(device, {ViewSpec{64u, 64u, 1u, TextureFormat::R16G16B16A16_FLOAT}});
+    ASSERT_TRUE(views.Ready());
+    views.Declare(0u);
+    const std::vector<GlassGrab> grabs = views.GlassGrabs();
+    ASSERT_EQ(grabs.size(), 1u) << "positive control: the view declares its glass pass";
+    ASSERT_TRUE(grabs[0].Physical.IsValid());
+    EXPECT_TRUE(views.Services().GetOrCreateTransmissionSceneGrab().IsDepthMatched(views.View(0), views.Frame()))
+        << "the single-sample view depth matches the colour target";
+    views.Execute();
+}
+
 // The resolve package reflects the colour, the depth and the options block, the three bindings the grab binds.
 TEST(SceneColorGrab, TheResolvePackageReflectsItsThreeBindings)
 {

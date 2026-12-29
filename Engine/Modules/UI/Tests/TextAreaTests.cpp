@@ -863,3 +863,27 @@ TEST(TextAreaTests, PreWrappedReadOnlyTextAreaExpandsWidthAndEnablesClipboardCon
     EXPECT_TRUE(area->HasSelection());
     EXPECT_GT(area->GetLayoutWidth(), 220.0f);
 }
+
+TEST(TextAreaTests, DefaultUiFontAtlasConfiguresFallbackFonts)
+{
+    auto* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "Device init failed";
+    std::unique_ptr<FontAtlas> bareRoboto = UITesting::LoadRobotoAtlas();
+    ASSERT_NE(bareRoboto, nullptr);
+    ASSERT_FALSE(bareRoboto->RendersAllGlyphs("\xE2\x86\x92"))
+        << "positive control: bare Roboto should not cover U+2192";
+
+    UITesting::FixedScalePlatform platform(1.0f);
+    UIManager ui(device);
+    ui.SetPlatform(&platform);
+    ui.SetLayoutSizeOverride(220u, 160u);
+    auto owned = std::make_unique<UIElement>();
+    ui.SetRoot(std::move(owned));
+    ui.Update(0.016f, false);
+
+    FontAtlas* defaultAtlas = ui.GetDefaultFontAtlas();
+    ASSERT_NE(defaultAtlas, nullptr);
+    EXPECT_TRUE(defaultAtlas->RendersAllGlyphs("\xE2\x86\x92"))
+        << "default UI FontAtlas should cover U+2192 via configured fallback fonts";
+}

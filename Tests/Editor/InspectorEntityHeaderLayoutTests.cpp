@@ -1,4 +1,5 @@
 #include "InspectorLayoutFixture.h"
+#include "Inspectors/InspectorUIHelpers.h"
 
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Label.h"
@@ -8,9 +9,12 @@
 #include "UI/StyleProperties.h"
 #include "UI/UIElement.h"
 
+#include <algorithm>
+#include <limits>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -56,7 +60,7 @@ TEST(InspectorEntityHeaderLayout, HistoryButtonsShareOneRowAndKeepTheHeaderCompa
     if (!fixture.Build(std::move(root)))
         GTEST_SKIP() << fixture.Diagnostic;
 
-    constexpr float kMinimumButtonHeight = 32.0f;
+    constexpr float kMinimumButtonHeight = 26.0f;
     constexpr float kMaximumHeaderHeight = 48.0f;
     constexpr float kLayoutTolerance = 1.0f / 64.0f;
     ASSERT_GE(back->GetLayoutHeight(), kMinimumButtonHeight);
@@ -138,4 +142,52 @@ TEST(InspectorEntityHeaderLayout, EmptyMessageCentersInTheRemainingSpaceBelowTag
     EXPECT_NEAR(message->GetLayoutY() + message->GetLayoutHeight() / 2, (top + bottom) / 2, 1.0f);
     EXPECT_NEAR(message->GetLayoutX() + message->GetLayoutWidth() / 2,
                 viewport->GetLayoutX() + viewport->GetLayoutWidth() / 2, 1.0f);
+}
+
+TEST(InspectorEntityHeaderLayout, ActionButtonRowWrapsInANarrowInspector)
+{
+    GameEngine::UIRegistration::RegisterBuiltInControls();
+    auto root = std::make_unique<GameEngine::UIElement>();
+    auto section = std::make_unique<GameEngine::UIElement>();
+    section->AddClass("inspector-section");
+    auto body = std::make_unique<GameEngine::UIElement>();
+    body->AddClass("inspector-section-body");
+    auto* bodyView = body.get();
+    section->AddChild(std::move(body));
+    root->AddChild(std::move(section));
+
+    GameEngine::UIElement* buttonRow = GameEngine::InspectorUI::AddActionButtonRow(
+        bodyView, "Generate Spectrum",
+        {
+            {"Pierson-Moskowitz", "", {}},
+            {"JONSWAP", "", {}},
+            {"Phillips", "", {}},
+            {"Reset", "", {}},
+        });
+    ASSERT_NE(buttonRow, nullptr);
+
+    std::vector<GameEngine::Button*> buttons;
+    for (const auto& child : buttonRow->GetChildren())
+    {
+        if (auto* btn = dynamic_cast<GameEngine::Button*>(child.get()))
+            buttons.push_back(btn);
+    }
+    ASSERT_EQ(buttons.size(), 4u);
+
+    InspectorLayoutTesting::InspectorLayoutFixture fixture;
+    fixture.ViewportW = 260;
+    fixture.ExtraSheets.push_back(GE_UI_MODULE_SOURCE_DIR "/Assets/UI/controls/Button.css");
+    if (!fixture.Build(std::move(root)))
+        GTEST_SKIP() << fixture.Diagnostic;
+
+    float minY = std::numeric_limits<float>::max();
+    float maxY = std::numeric_limits<float>::lowest();
+    for (GameEngine::Button* btn : buttons)
+    {
+        EXPECT_LE(btn->GetLayoutX() + btn->GetLayoutWidth(), fixture.ViewportW + 0.5f)
+            << "button '" << btn->GetText() << "' overflowed the narrow inspector";
+        minY = std::min(minY, btn->GetLayoutY());
+        maxY = std::max(maxY, btn->GetLayoutY());
+    }
+    EXPECT_GT(maxY - minY, 10.0f) << "the four Generate Spectrum buttons did not wrap onto multiple rows";
 }

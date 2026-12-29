@@ -879,6 +879,11 @@ void Dropdown::EnsureItemsContainer()
         e.Capture(this);
         e.Stop();
     });
+    m_ItemsContainer->RegisterEventHandler(kEventScroll, [](UIEvent& e) {
+        // Keep wheel input inside the open popup once its list reaches a scroll boundary,
+        // so scrolling past the end never scrolls an enclosing Inspector or ScrollView.
+        e.Stop();
+    });
 
     auto scroll = std::make_unique<ScrollView>();
     m_ItemsScroll = scroll.get();

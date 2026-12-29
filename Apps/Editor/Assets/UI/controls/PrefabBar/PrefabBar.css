@@ -56,7 +56,7 @@
 	color: var(--ui_color_error_text);
 }
 
-/* The button text and the first count line start at one y: the counts start 4 px down, the button's
+/* The button text and the first count line start at one y: the counts start 2 px down, the button's
    top padding. Not baseline alignment: a pill is a button whose first child is an empty text, which has
    no baseline. The button keeps its one height when the count lines wrap. */
 .prefab-bar-actions {
@@ -81,7 +81,7 @@
 	flex-shrink: 1;
 	min-width: 0;
 	gap: 2px;
-	margin-top: 4px;
+	margin-top: 2px;
 }
 
 /* A long count wraps inside its pill, so the pill never runs past the Inspector's edge. */

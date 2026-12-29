@@ -240,9 +240,18 @@ RenderGraph::RGTexture SceneColorGrab::DeclareForView(Pipeline::ViewDeclare& d, 
     if (multisampled)
         grab.DepthMatched = DeclareResolve(d, source, target);
     else
+    {
         RenderGraph::AddCopyPass(d.Frame, source, target, m_DebugName.c_str(), Rendering::PassPhase::kWorldRender,
                                  m_CopyPipelineId, GraphicsPipelineId{}, &m_CopyLayout, nullptr,
                                  m_Sampler, d.RenderWidth, d.RenderHeight);
+        const RenderGraph::RGTexture depth = d.ResolveTexture(Pipeline::Names::View::Depth);
+        if (depth.IsValid())
+        {
+            const RenderGraph::RGResourceDesc& depthDesc = d.Frame.Graph().ResourceDesc(depth.Id);
+            grab.DepthMatched = depthDesc.SampleCount == 1u && depthDesc.Width == sourceDesc.Width &&
+                                depthDesc.Height == sourceDesc.Height;
+        }
+    }
 
     // Settle: a sampled read with no writer returns the grab to ShaderResource when no consumer reads it, so the
     // next frame's import claim holds. PreventCulling keeps the copy alive in that frame.

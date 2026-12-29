@@ -25,8 +25,52 @@ using namespace GameEngine;
 using namespace GameEngine::Rendering;
 using namespace GameEngine::Rendering::Text;
 
+namespace
+{
+// Cached system fallback font files ordered from symbol coverage to broad Unicode coverage.
+// Avoids bundling or loading large color emoji collections for default UI chrome.
+const std::vector<std::filesystem::path>& ResolveDefaultUiFallbackFonts()
+{
+    static const std::vector<std::filesystem::path> kFallbacks = []()
+    {
+        std::vector<std::filesystem::path> out;
+        auto addIfExists = [&](const std::filesystem::path& path)
+        {
+            std::error_code ec;
+            if (!path.empty() && std::filesystem::is_regular_file(path, ec) && !ec &&
+                std::find(out.begin(), out.end(), path) == out.end())
+                out.push_back(path);
+        };
+#if defined(__APPLE__)
+        addIfExists("/System/Library/Fonts/Apple Symbols.ttf");
+        addIfExists("/System/Library/Fonts/Supplemental/Arial Unicode.ttf");
+        addIfExists("/System/Library/Fonts/SFNS.ttf");
+#elif defined(_WIN32)
+        for (const char* family : {"Segoe UI Symbol", "Segoe UI"})
+        {
+            Platform::SystemFontFile resolved;
+            if (Platform::TryResolveSystemFontFile(family, 400, Platform::SystemFontStyle::Normal, resolved))
+                addIfExists(resolved.path);
+        }
+#else
+        for (const char* family : {"DejaVu Sans", "Noto Sans Symbols2"})
+        {
+            Platform::SystemFontFile resolved;
+            if (Platform::TryResolveSystemFontFile(family, 400, Platform::SystemFontStyle::Normal, resolved))
+                addIfExists(resolved.path);
+        }
+#endif
+        return out;
+    }();
+    return kFallbacks;
+}
+} // namespace
+
 void ConfigureUiFontAtlas(FontAtlas& atlas, const std::string& language)
 {
+    const auto& fallbacks = ResolveDefaultUiFallbackFonts();
+    if (!fallbacks.empty())
+        atlas.SetFallbackFonts(fallbacks);
     atlas.SetTextLanguage(language);
 }
 

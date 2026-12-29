@@ -57,7 +57,8 @@ public:
     /// The graph id of the view's grab when the view grabbed in `frame`, else an invalid id.
     ::GameEngine::Rendering::RenderGraph::RGTexture GetGrabTextureRG(
         ::GameEngine::Rendering::ViewId view, const ::GameEngine::Rendering::RenderGraph::RGFrame& frame) const;
-    /// True when the view's grab in `frame` resolved a multisampled source with the matching view depth.
+    /// True when the view's grab in `frame` matched the view depth (both multisampled depth-matched resolves
+    /// and single-sample copies with matching depth extent and sample count).
     bool IsDepthMatched(::GameEngine::Rendering::ViewId view,
                         const ::GameEngine::Rendering::RenderGraph::RGFrame& frame) const;
     /// The linear-clamp sampler a consumer samples the grab with.
