@@ -96,6 +96,7 @@ TEST_F(FilmStockTests, StockAndProcessKeepTheOtherControlsAndUndoIndependently)
     AddLut("A standalone grade");
     const auto nightPush = AddLut("Night + Push +2");
     const auto dayPush = AddLut("Day + Push +2");
+    AddLut("Day + Bleach");
     const auto day = AddLut("Day + Lab Scan");
 
     Rebuild();
@@ -103,21 +104,21 @@ TEST_F(FilmStockTests, StockAndProcessKeepTheOtherControlsAndUndoIndependently)
     ASSERT_NE(stocks, nullptr);
     EXPECT_EQ(stocks->GetSelectedLabel(), "Original");
     EXPECT_EQ(FindRow("Process"), nullptr);
-    stocks->SetSelectedIndex(1);
+    stocks->SetSelectedValue(day.ToString());
     EXPECT_EQ(ReadFilm().FilmStock.ToGuid(), day);
 
     Rebuild();
     auto* process = FindRow("Process");
     ASSERT_NE(process, nullptr);
     EXPECT_EQ(process->GetSelectedLabel(), "Lab Scan");
-    process->SetSelectedIndex(1);
+    process->SetSelectedValue(dayPush.ToString());
     EXPECT_EQ(process->GetSelectedLabel(), "Push +2");
     EXPECT_EQ(ReadFilm().FilmStock.ToGuid(), dayPush);
 
     Rebuild();
     stocks = FindRow("Film Stock");
     ASSERT_NE(stocks, nullptr);
-    stocks->SetSelectedIndex(2);
+    stocks->SetSelectedValue(nightPush.ToString());
     EXPECT_EQ(ReadFilm().FilmStock.ToGuid(), nightPush);
     EXPECT_FLOAT_EQ(ReadFilm().GrainSize, 1.75f);
     EXPECT_EQ(ReadFilm().GateMask, Components::FilmGateMask::Anamorphic239);
@@ -151,12 +152,12 @@ TEST_F(FilmStockTests, ThePickerKeepsTheProcessWhenAvailableAndFallsBackToLabSca
     Rebuild();
     auto* stocks = FindRow("Film Stock");
     ASSERT_NE(stocks, nullptr);
-    stocks->SetSelectedIndex(3);
+    stocks->SetSelectedValue(twilight.ToString());
     EXPECT_EQ(ReadFilm().FilmStock.ToGuid(), twilight);
     Rebuild();
     stocks = FindRow("Film Stock");
     ASSERT_NE(stocks, nullptr);
-    stocks->SetSelectedIndex(1);
+    stocks->SetSelectedValue(day.ToString());
     EXPECT_EQ(ReadFilm().FilmStock.ToGuid(), day);
     EXPECT_FLOAT_EQ(ReadFilm().StockIntensity, 0.4f);
 }
