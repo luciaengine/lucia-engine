@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Panels/UIBuilder/UiBuilderDocument.h"
+#include "Types/FlatMap.h"
 #include "UI/AssetBoundDockPanel.h"
 
 #include <cstdint>
@@ -44,6 +45,8 @@ public:
     const UiBuilderDocument& GetDocument() const { return m_Document; }
     uint64_t GetSelectedNodeId() const { return m_SelectedNodeId; }
     void SelectNode(uint64_t nodeId);
+    uint64_t GetHoveredNodeId() const { return m_HoveredNodeId; }
+    void SetHoveredNode(uint64_t nodeId);
 
     void OnPostLayout() override;
 
@@ -69,12 +72,17 @@ private:
     void UndoLastEdit();
     void RedoLastEdit();
     void OnPanelKey(UIEvent& event);
+    void ClearHoveredNode(uint64_t nodeId);
+    void ApplyHoverClasses(uint64_t nodeId, bool hovered);
     void SetStatusText(const std::string& message);
 
     UiBuilderDocument m_Document;
     uint64_t m_SelectedNodeId = 0;
+    uint64_t m_HoveredNodeId = 0;
     Mathematics::Vector2 m_LastCanvasSize{640.0f, 360.0f};
     bool m_SyncingProperties = false;
+    FlatMap<uint64_t, WeakRef<UIElement>> m_HierarchyRowElements;
+    FlatMap<uint64_t, WeakRef<UIElement>> m_PreviewNodeElements;
 
     WeakRef<Button> m_UndoButton;
     WeakRef<Button> m_RedoButton;
@@ -88,7 +96,9 @@ private:
     WeakRef<UIElement> m_CanvasHost;
     WeakRef<ScrollView> m_PropertiesScroll;
     WeakRef<UIElement> m_PropertiesContent;
+    WeakRef<ScrollView> m_ExportScroll;
     WeakRef<TextArea> m_ExportOutput;
+    WeakRef<TextArea> m_ContextMenuExportOutput;
 
     WeakRef<TextField> m_IdField;
     WeakRef<TextField> m_TextField;

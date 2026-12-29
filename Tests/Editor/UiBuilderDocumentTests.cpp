@@ -8,6 +8,8 @@
 #include "StagedTestPaths.h"
 #include "UI/Controls/FloatField.h"
 #include "UI/Controls/Label.h"
+#include "UI/Controls/ScrollView.h"
+#include "UI/Controls/TextArea.h"
 #include "UI/UIManager.h"
 #include "UI/Internal/LayoutAccess.h"
 #include "UI/UIEvents.h"
@@ -476,6 +478,160 @@ TEST(UiBuilderPanelTests, FloatPropertyFieldsAndLabelsSupportDragScrubbing)
     const UiBuilderNode* root = rawPanel->GetDocument().FindNode(rawPanel->GetDocument().GetRootId());
     ASSERT_NE(root, nullptr);
     EXPECT_GT(root->Style.Gap, 0.0f);
+}
+
+TEST(UiBuilderPanelTests, CanvasPreviewHidesContainerCaptionsAndSyncsTwoWayHover)
+{
+    auto& engine = EngineCore::GetInstance();
+    if (!engine.IsInitialized())
+    {
+        ApplicationConfig cfg{};
+        cfg.AssetDirectory = ".";
+        cfg.WorkspaceDirectory = ".";
+        cfg.EnableEditor = true;
+        ASSERT_TRUE(engine.Initialize(cfg));
+    }
+    AssetManager& assets = engine.GetAssetManager();
+    AssetSourceDesc source{};
+    source.Alias = std::string(kAssetSourceAliasEditor);
+    source.Root = TestPaths::ExecutableDirectory() / "Assets";
+    (void)assets.RegisterSource(source);
+    assets.WaitForStartupScan(kAssetSourceAliasEditor);
+
+    UIManager ui{nullptr, &assets};
+    ui.SetLayoutSizeOverride(1280, 720);
+    auto panel = std::make_unique<UiBuilderPanel>();
+    UiBuilderPanel* rawPanel = panel.get();
+    ui.SetRoot(std::move(panel));
+    UILayoutAccess::SetLastLayoutRect(*rawPanel, 0.0f, 0.0f, 1280.0f, 720.0f);
+    rawPanel->OnPostLayout();
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!rawPanel->FindById(HashStringId("UiBuilderCanvas")) &&
+           std::chrono::steady_clock::now() < deadline)
+    {
+        if (auto* disp = ui.GetDispatcher())
+            disp->Drain();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    UIElement* propGap = rawPanel->FindById(HashStringId("UiBuilderPropGap"));
+    ASSERT_NE(propGap, nullptr);
+    UIElement* propField = propGap->GetParent();
+    UIElement* propRow = propField ? propField->GetParent() : nullptr;
+    ASSERT_NE(propField, nullptr);
+    ASSERT_NE(propRow, nullptr);
+    EXPECT_TRUE(propRow->HasClass("inspector-column-row"));
+    EXPECT_TRUE(propField->HasClass("inspector-column-field"));
+    EXPECT_TRUE(propRow->GetChildren()[0]->HasClass("inspector-column-label-cell"));
+
+    UIElement* hierarchyContent = rawPanel->FindById(HashStringId("UiBuilderHierarchyContent"));
+    UIElement* canvas = rawPanel->FindById(HashStringId("UiBuilderCanvas"));
+    ASSERT_NE(hierarchyContent, nullptr);
+    ASSERT_NE(canvas, nullptr);
+    ASSERT_EQ(hierarchyContent->GetChildren().size(), 13u);
+    ASSERT_EQ(canvas->GetChildren().size(), 13u);
+
+    auto findPreviewIndex = [&](const std::string& captionText, bool requireVisible) -> int {
+        for (size_t i = 0; i < canvas->GetChildren().size(); ++i)
+        {
+            UIElement* box = canvas->GetChildren()[i].get();
+            if (!box || box->GetChildren().empty())
+                continue;
+            auto* caption = dynamic_cast<Label*>(box->GetChildren()[0].get());
+            if (!caption)
+                continue;
+            if (requireVisible && caption->HasClass("ui-builder-hidden"))
+                continue;
+            if (caption->GetText() == captionText)
+                return static_cast<int>(i);
+        }
+        return -1;
+    };
+
+    auto findHierarchyRow = [&](const std::string& elementId) -> UIElement* {
+        for (const auto& child : hierarchyContent->GetChildren())
+        {
+            if (child && !child->GetChildren().empty())
+            {
+                if (auto* nameLabel = dynamic_cast<Label*>(child->GetChildren()[0].get());
+                    nameLabel && nameLabel->GetText() == elementId)
+                    return child.get();
+            }
+        }
+        return nullptr;
+    };
+
+    // Non-empty container captions are hidden.
+    ASSERT_FALSE(canvas->GetChildren()[0]->GetChildren().empty());
+    EXPECT_TRUE(canvas->GetChildren()[0]->GetChildren()[0]->HasClass("ui-builder-hidden"));
+    EXPECT_GE(findPreviewIndex("Player HUD", true), 0);
+    EXPECT_GE(findPreviewIndex("78%", true), 0);
+    EXPECT_GE(findPreviewIndex("[x] Show Hints", true), 0);
+    EXPECT_GE(findPreviewIndex("Search inventory...", true), 0);
+    const int applyPreviewIdx = findPreviewIndex("Apply", true);
+    const int healthPreviewIdx = findPreviewIndex("78%", true);
+    ASSERT_GE(applyPreviewIdx, 0);
+    ASSERT_GE(healthPreviewIdx, 0);
+
+    UIElement* applyRow = findHierarchyRow("apply_btn");
+    UIElement* applyPreview = canvas->GetChildren()[static_cast<size_t>(applyPreviewIdx)].get();
+    UIElement* healthRow = findHierarchyRow("health_bar");
+    UIElement* healthPreview = canvas->GetChildren()[static_cast<size_t>(healthPreviewIdx)].get();
+    ASSERT_NE(applyRow, nullptr);
+    ASSERT_NE(healthRow, nullptr);
+
+    const UiBuilderNode* applyNode = rawPanel->GetDocument().FindNodeByElementId("apply_btn");
+    const UiBuilderNode* healthNode = rawPanel->GetDocument().FindNodeByElementId("health_bar");
+    ASSERT_NE(applyNode, nullptr);
+    ASSERT_NE(healthNode, nullptr);
+
+    // Hierarchy -> Canvas hover sync.
+    UIEvent enter{};
+    enter.Id = kEventMouseEnter;
+    UIEvent leave{};
+    leave.Id = kEventMouseLeave;
+
+    applyRow->DispatchEvent(enter);
+    EXPECT_EQ(rawPanel->GetHoveredNodeId(), applyNode->Id);
+    EXPECT_TRUE(applyRow->HasClass("ui-builder-tree-row-hovered"));
+    EXPECT_TRUE(applyPreview->HasClass("ui-builder-preview-hovered"));
+
+    applyRow->DispatchEvent(leave);
+    EXPECT_EQ(rawPanel->GetHoveredNodeId(), 0u);
+    EXPECT_FALSE(applyRow->HasClass("ui-builder-tree-row-hovered"));
+    EXPECT_FALSE(applyPreview->HasClass("ui-builder-preview-hovered"));
+
+    // Canvas -> Hierarchy hover sync.
+    healthPreview->DispatchEvent(enter);
+    EXPECT_EQ(rawPanel->GetHoveredNodeId(), healthNode->Id);
+    EXPECT_TRUE(healthPreview->HasClass("ui-builder-preview-hovered"));
+    EXPECT_TRUE(healthRow->HasClass("ui-builder-tree-row-hovered"));
+
+    healthPreview->DispatchEvent(leave);
+    EXPECT_EQ(rawPanel->GetHoveredNodeId(), 0u);
+    EXPECT_FALSE(healthPreview->HasClass("ui-builder-preview-hovered"));
+    EXPECT_FALSE(healthRow->HasClass("ui-builder-tree-row-hovered"));
+
+    // Export preview is read-only, mounted inside its ScrollView content viewport, populated,
+    // and keeps its selection on right-click for the clipboard context menu.
+    auto* exportScroll = dynamic_cast<ScrollView*>(rawPanel->FindById(HashStringId("UiBuilderExportScroll")));
+    auto* exportArea = dynamic_cast<TextArea*>(rawPanel->FindById(HashStringId("UiBuilderExportOutput")));
+    ASSERT_NE(exportScroll, nullptr);
+    ASSERT_NE(exportArea, nullptr);
+    EXPECT_TRUE(exportArea->IsReadOnly());
+    EXPECT_EQ(exportArea->GetParent(), exportScroll->GetViewport());
+    EXPECT_TRUE(exportArea->GetValue().starts_with("<!-- XML -->"));
+    exportArea->SetSelection(0, 12);
+    ASSERT_EQ(exportArea->GetSelectedText(), "<!-- XML -->");
+    UIEvent rightDown{};
+    rightDown.Id = kEventMouseDown;
+    rightDown.Button = 1;
+    rightDown.X = exportArea->GetLayoutX() + 2.0f;
+    rightDown.Y = exportArea->GetLayoutY() + 2.0f;
+    rightDown.Target = exportArea;
+    exportArea->DispatchEvent(rightDown);
+    EXPECT_EQ(exportArea->GetSelectedText(), "<!-- XML -->");
 }
 
 } // namespace

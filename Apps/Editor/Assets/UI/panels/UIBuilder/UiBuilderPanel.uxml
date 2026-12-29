@@ -36,139 +36,139 @@
       <Label class="ui-builder-section-title" text="Properties" />
       <ScrollView id="UiBuilderProperties" class="ui-builder-properties inspector-scrollview">
         <UIElement id="UiBuilderPropertiesContent" class="ui-builder-properties-content inspector-scroll-content">
-          <UIElement class="inspector-row">
-            <UIElement class="inspector-label-cell">
+          <UIElement class="inspector-row inspector-column-row">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Element ID" tooltip="Unique XML id and CSS selector name" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <TextField id="UiBuilderPropId" />
             </UIElement>
           </UIElement>
-          <UIElement class="inspector-row">
-            <UIElement class="inspector-label-cell">
+          <UIElement class="inspector-row inspector-column-row">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Text" tooltip="Display text exported to the XML text attribute" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <TextField id="UiBuilderPropText" />
             </UIElement>
           </UIElement>
-          <UIElement class="inspector-row">
-            <UIElement class="inspector-label-cell">
+          <UIElement class="inspector-row inspector-column-row">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Classes" tooltip="Space-separated CSS class names" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <TextField id="UiBuilderPropClasses" />
             </UIElement>
           </UIElement>
-          <UIElement class="inspector-row">
-            <UIElement class="inspector-label-cell">
+          <UIElement class="inspector-row inspector-column-row">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Direction" tooltip="CSS flex-direction" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <Dropdown id="UiBuilderPropDirection" class="inspector-dropdown" />
             </UIElement>
           </UIElement>
-          <UIElement class="inspector-row">
-            <UIElement class="inspector-label-cell">
+          <UIElement class="inspector-row inspector-column-row">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Justify" tooltip="CSS justify-content" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <Dropdown id="UiBuilderPropJustify" class="inspector-dropdown" />
             </UIElement>
           </UIElement>
-          <UIElement class="inspector-row">
-            <UIElement class="inspector-label-cell">
+          <UIElement class="inspector-row inspector-column-row">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Align" tooltip="CSS align-items" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <Dropdown id="UiBuilderPropAlign" class="inspector-dropdown" />
             </UIElement>
           </UIElement>
-          <UIElement class="inspector-row">
-            <UIElement class="inspector-label-cell">
+          <UIElement class="inspector-row inspector-column-row">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Gap" tooltip="Spacing between child widgets in pixels" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <FloatField id="UiBuilderPropGap" />
             </UIElement>
           </UIElement>
-          <UIElement class="inspector-row">
-            <UIElement class="inspector-label-cell">
+          <UIElement class="inspector-row inspector-column-row">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Padding" tooltip="Uniform inner padding in pixels" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <FloatField id="UiBuilderPropPadding" />
             </UIElement>
           </UIElement>
-          <UIElement class="inspector-row">
-            <UIElement class="inspector-label-cell">
+          <UIElement class="inspector-row inspector-column-row">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Margin" tooltip="Uniform outer margin in pixels" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <FloatField id="UiBuilderPropMargin" />
             </UIElement>
           </UIElement>
-          <UIElement class="inspector-row">
-            <UIElement class="inspector-label-cell">
+          <UIElement class="inspector-row inspector-column-row">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Width" tooltip="Explicit width in pixels (0 keeps Auto)" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <FloatField id="UiBuilderPropWidth" />
             </UIElement>
           </UIElement>
-          <UIElement class="inspector-row">
-            <UIElement class="inspector-label-cell">
+          <UIElement class="inspector-row inspector-column-row">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Height" tooltip="Explicit height in pixels (0 keeps Auto)" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <FloatField id="UiBuilderPropHeight" />
             </UIElement>
           </UIElement>
-          <UIElement class="inspector-row">
-            <UIElement class="inspector-label-cell">
+          <UIElement class="inspector-row inspector-column-row">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Font Size" tooltip="Text size in pixels (0 keeps default)" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <FloatField id="UiBuilderPropFontSize" />
             </UIElement>
           </UIElement>
-          <UIElement class="inspector-row">
-            <UIElement class="inspector-label-cell">
+          <UIElement class="inspector-row inspector-column-row">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Radius" tooltip="Corner border radius in pixels" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <FloatField id="UiBuilderPropRadius" />
             </UIElement>
           </UIElement>
-          <UIElement class="inspector-row">
-            <UIElement class="inspector-label-cell">
+          <UIElement class="inspector-row inspector-column-row">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Text Color" tooltip="Hex color (#RRGGBB or #AARRGGBB)" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <TextField id="UiBuilderPropTextColor" />
             </UIElement>
           </UIElement>
-          <UIElement class="inspector-row">
-            <UIElement class="inspector-label-cell">
+          <UIElement class="inspector-row inspector-column-row">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Background" tooltip="Hex background color (#RRGGBB or #AARRGGBB)" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <TextField id="UiBuilderPropBackground" />
             </UIElement>
           </UIElement>
-          <UIElement id="UiBuilderRowChecked" class="inspector-row ui-builder-hidden">
-            <UIElement class="inspector-label-cell">
+          <UIElement id="UiBuilderRowChecked" class="inspector-row inspector-column-row ui-builder-hidden">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Checked" tooltip="Initial toggle state" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <Toggle id="UiBuilderPropChecked" />
             </UIElement>
           </UIElement>
-          <UIElement id="UiBuilderRowValue" class="inspector-row ui-builder-hidden">
-            <UIElement class="inspector-label-cell">
+          <UIElement id="UiBuilderRowValue" class="inspector-row inspector-column-row ui-builder-hidden">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Value" tooltip="Initial numeric value" />
             </UIElement>
-            <UIElement class="inspector-field">
+            <UIElement class="inspector-field inspector-column-field">
               <FloatField id="UiBuilderPropValue" />
             </UIElement>
           </UIElement>

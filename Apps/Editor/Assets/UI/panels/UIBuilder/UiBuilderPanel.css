@@ -23,6 +23,8 @@
 	flex-direction: row;
 	flex-shrink: 0;
 	align-items: center;
+	min-width: 0;
+	overflow: hidden;
 	gap: 6px;
 	padding-bottom: 6px;
 	border-bottom-width: 1px;
@@ -46,11 +48,14 @@
 }
 
 .ui-builder-status {
-	flex-shrink: 1;
+	flex: 1 1 0%;
 	min-width: 0;
-	margin-left: auto;
+	text-align: right;
 	font-size: 12px;
 	color: var(--ui_color_text_dim);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .ui-builder-workspace {
@@ -79,9 +84,10 @@
 .ui-builder-properties-column {
 	flex-direction: column;
 	flex-shrink: 0;
-	width: 260px;
+	width: 290px;
 	min-height: 0;
 	gap: 6px;
+	--inspector-label-width: 40%;
 }
 
 .ui-builder-section-title {
@@ -137,6 +143,10 @@
 }
 
 .ui-builder-tree-row:hover {
+	background-color: var(--ui_color_bg_row_hover);
+}
+
+.ui-builder-tree-row.ui-builder-tree-row-hovered {
 	background-color: var(--ui_color_bg_row_hover);
 }
 
@@ -219,7 +229,47 @@
 	background-color: var(--ui_color_bg_panel);
 }
 
-.ui-builder-preview-selected {
+.ui-builder-preview-container-transparent {
+	background-color: transparent;
+	border-color: transparent;
+}
+
+.ui-builder-preview-label {
+	flex-direction: row;
+	align-items: center;
+	justify-content: flex-start;
+	padding: 0px 4px;
+	background-color: transparent;
+	border-color: transparent;
+}
+
+.ui-builder-preview-badge {
+	flex-direction: row;
+	align-items: center;
+	justify-content: center;
+	padding: 0px 8px;
+}
+
+.ui-builder-preview-button {
+	flex-direction: row;
+	align-items: center;
+	justify-content: center;
+	padding: 0px 10px;
+}
+
+.ui-builder-preview-leaf {
+	flex-direction: row;
+	align-items: center;
+	justify-content: flex-start;
+	padding: 0px 8px;
+}
+
+.ui-builder-preview-node.ui-builder-preview-hovered {
+	border-width: 1px;
+	border-color: var(--ui_color_accent);
+}
+
+.ui-builder-preview-node.ui-builder-preview-selected {
 	border-width: 2px;
 	border-color: var(--ui_color_accent);
 }
@@ -233,6 +283,10 @@
 	text-overflow: ellipsis;
 }
 
+.ui-builder-preview-caption-placeholder {
+	color: var(--ui_color_text_dim);
+}
+
 .ui-builder-properties {
 	flex-grow: 1;
 	min-height: 0;
@@ -244,6 +298,7 @@
 
 .ui-builder-properties-content {
 	flex-direction: column;
+	padding: 6px 8px;
 }
 
 .ui-builder-export-section {

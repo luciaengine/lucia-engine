@@ -5,7 +5,9 @@
 #include "Input/InputSystem.h"
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Input/KeyCodes.h"
+#include "Mathematics/Interpolation.h"
 #include "Types/ColorUtils.h"
+#include "Types/FormatNumber.h"
 #include "Types/StringId.h"
 #include "Types/StringUtils.h"
 #include "UI/ControlLayoutLoader.h"
@@ -21,6 +23,7 @@
 #include "UI/UIEvents.h"
 
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include <optional>
 #include <string>
@@ -108,10 +111,31 @@ void CollectHierarchyOrder(const UiBuilderDocument& document, uint64_t nodeId, s
         CollectHierarchyOrder(document, childId, outOrder);
 }
 
+bool ShouldHidePreviewCaption(const UiBuilderNode& node)
+{
+    return node.Text.empty() && !node.ChildIds.empty();
+}
+
 std::string PreviewCaption(const UiBuilderNode& node)
 {
+    if (ShouldHidePreviewCaption(node))
+        return {};
+    if (node.Kind == UiWidgetKind::Toggle)
+    {
+        const std::string label = node.Text.empty() ? node.ElementId : node.Text;
+        return std::string(node.Checked ? "[x] " : "[ ] ") + label;
+    }
     if (!node.Text.empty())
         return node.Text;
+    if (node.Kind == UiWidgetKind::TextInput && !node.Placeholder.empty())
+        return node.Placeholder;
+    if (node.Kind == UiWidgetKind::ProgressBar || node.Kind == UiWidgetKind::Slider)
+    {
+        const float value = node.NumericValue;
+        if (value >= 0.0f && value <= 1.0f)
+            return std::to_string(static_cast<int>(std::lround(Math::Clamp01(value) * 100.0f))) + "%";
+        return FormatFixed(static_cast<double>(value), 2);
+    }
     return node.ElementId + " (" + UiBuilderDocument::WidgetKindDisplayName(node.Kind) + ")";
 }
 
@@ -123,9 +147,12 @@ void ApplyPreviewNodeStyle(UIElement& element, const UiBuilderNode& node, const 
     style.Set(Style::PositionTop, StyleLength::Px(rect.Position.y));
     style.Set(Style::Width, StyleLength::Px(rect.Size.x));
     style.Set(Style::Height, StyleLength::Px(rect.Size.y));
-    style.Set(Style::FlexDir, ToEngineFlexDirection(node.Style.FlexDirection));
-    style.Set(Style::JustifyContent, ToEngineJustifyContent(node.Style.JustifyContent));
-    style.Set(Style::AlignItems, ToEngineAlignItems(node.Style.AlignItems));
+    if (UiBuilderDocument::CanAcceptChildren(node.Kind))
+    {
+        style.Set(Style::FlexDir, ToEngineFlexDirection(node.Style.FlexDirection));
+        style.Set(Style::JustifyContent, ToEngineJustifyContent(node.Style.JustifyContent));
+        style.Set(Style::AlignItems, ToEngineAlignItems(node.Style.AlignItems));
+    }
     if (node.Style.HasBackgroundColor)
         style.Set(Style::BackgroundColor, node.Style.BackgroundColorArgb);
     if (node.Style.HasBorderRadius)
@@ -205,6 +232,49 @@ void UiBuilderPanel::SelectNode(uint64_t nodeId)
     RebuildCanvasPreview();
     RebuildProperties();
     RefreshToolbarAndStatus();
+}
+
+void UiBuilderPanel::SetHoveredNode(uint64_t nodeId)
+{
+    if (nodeId != 0 && !m_Document.FindNode(nodeId))
+        nodeId = 0;
+    if (m_HoveredNodeId == nodeId)
+        return;
+    ApplyHoverClasses(m_HoveredNodeId, false);
+    m_HoveredNodeId = nodeId;
+    ApplyHoverClasses(m_HoveredNodeId, true);
+}
+
+void UiBuilderPanel::ClearHoveredNode(uint64_t nodeId)
+{
+    if (m_HoveredNodeId == nodeId)
+        SetHoveredNode(0);
+}
+
+void UiBuilderPanel::ApplyHoverClasses(uint64_t nodeId, bool hovered)
+{
+    if (nodeId == 0)
+        return;
+    if (const auto* rowRef = m_HierarchyRowElements.Find(nodeId))
+    {
+        if (UIElement* row = rowRef->Get())
+        {
+            if (hovered)
+                row->AddClass("ui-builder-tree-row-hovered");
+            else
+                row->RemoveClass("ui-builder-tree-row-hovered");
+        }
+    }
+    if (const auto* previewRef = m_PreviewNodeElements.Find(nodeId))
+    {
+        if (UIElement* preview = previewRef->Get())
+        {
+            if (hovered)
+                preview->AddClass("ui-builder-preview-hovered");
+            else
+                preview->RemoveClass("ui-builder-preview-hovered");
+        }
+    }
 }
 
 void UiBuilderPanel::OnPostLayout()
@@ -329,6 +399,7 @@ void UiBuilderPanel::BindElements()
     m_CanvasHost = FindById<UIElement>("UiBuilderCanvas"_sid);
     m_PropertiesScroll = FindById<ScrollView>("UiBuilderProperties"_sid);
     m_PropertiesContent = FindById<UIElement>("UiBuilderPropertiesContent"_sid);
+    m_ExportScroll = FindById<ScrollView>("UiBuilderExportScroll"_sid);
     m_ExportOutput = FindById<TextArea>("UiBuilderExportOutput"_sid);
 
     if (Button* undoButton = m_UndoButton.Get())
@@ -344,7 +415,16 @@ void UiBuilderPanel::BindElements()
     if (Button* toRootButton = m_ToRootButton.Get())
         toRootButton->SetOnClick([this](UIEvent&) { ReparentSelectedToRoot(); });
     if (TextArea* exportArea = m_ExportOutput.Get())
+    {
         exportArea->SetReadOnly(true);
+        if (m_ContextMenuExportOutput.Get() != exportArea)
+        {
+            exportArea->EnableClipboardContextMenu();
+            m_ContextMenuExportOutput = UIElement::MakeWeakRef(exportArea);
+        }
+        if (ScrollView* exportScroll = m_ExportScroll.Get(); exportScroll && exportArea->GetParent() == exportScroll)
+            exportScroll->AddContent(exportScroll->TakeChild(exportArea));
+    }
 
     if (ScrollView* hierarchyScroll = m_HierarchyScroll.Get())
     {
@@ -560,6 +640,8 @@ void UiBuilderPanel::RebuildAll()
 {
     if (!m_Document.FindNode(m_SelectedNodeId))
         m_SelectedNodeId = m_Document.GetRootId();
+    if (m_HoveredNodeId != 0 && !m_Document.FindNode(m_HoveredNodeId))
+        m_HoveredNodeId = 0;
     RebuildHierarchy();
     RebuildCanvasPreview();
     RebuildProperties();
@@ -571,6 +653,7 @@ void UiBuilderPanel::RebuildHierarchy()
     UIElement* content = m_HierarchyContent.Get();
     if (!content)
         return;
+    m_HierarchyRowElements.Clear();
     content->RemoveAllChildren();
 
     std::vector<uint64_t> order;
@@ -583,8 +666,11 @@ void UiBuilderPanel::RebuildHierarchy()
         UIElement* row = ControlLayoutLoader::Mount(*content, kHierarchyRowLayoutPath);
         if (!row)
             continue;
+        m_HierarchyRowElements.InsertOrAssign(nodeId, UIElement::MakeWeakRef(row));
         const size_t depth = ComputeNodeDepth(m_Document, nodeId);
         row->AddClass("ui-builder-depth-" + std::to_string(depth));
+        if (nodeId == m_HoveredNodeId)
+            row->AddClass("ui-builder-tree-row-hovered");
         if (nodeId == m_SelectedNodeId)
             row->AddClass("ui-builder-tree-row-selected");
 
@@ -600,6 +686,8 @@ void UiBuilderPanel::RebuildHierarchy()
                 kindLabel->SetText(UiBuilderDocument::WidgetKindDisplayName(node->Kind));
         }
 
+        row->RegisterEventHandler(kEventMouseEnter, [this, nodeId](UIEvent&) { SetHoveredNode(nodeId); });
+        row->RegisterEventHandler(kEventMouseLeave, [this, nodeId](UIEvent&) { ClearHoveredNode(nodeId); });
         row->RegisterEventHandler(kEventMouseDown, [this, nodeId](UIEvent&) { SelectNode(nodeId); });
     }
 }
@@ -609,6 +697,7 @@ void UiBuilderPanel::RebuildCanvasPreview()
     UIElement* canvas = m_CanvasHost.Get();
     if (!canvas)
         return;
+    m_PreviewNodeElements.Clear();
     canvas->RemoveAllChildren();
 
     const std::vector<UiBuilderLayoutRect> rects = m_Document.ComputePreviewLayout(m_LastCanvasSize);
@@ -620,22 +709,48 @@ void UiBuilderPanel::RebuildCanvasPreview()
         UIElement* previewBox = ControlLayoutLoader::Mount(*canvas, kPreviewNodeLayoutPath);
         if (!previewBox)
             continue;
-        if (rect.NodeId == m_SelectedNodeId)
-            previewBox->AddClass("ui-builder-preview-selected");
+        const uint64_t clickedId = rect.NodeId;
+        m_PreviewNodeElements.InsertOrAssign(clickedId, UIElement::MakeWeakRef(previewBox));
         if (node->Kind == UiWidgetKind::Panel)
             previewBox->AddClass("ui-builder-preview-panel");
+        else if (node->Kind == UiWidgetKind::Container && !node->Style.HasBackgroundColor && !node->ChildIds.empty())
+            previewBox->AddClass("ui-builder-preview-container-transparent");
+        else if (node->Kind == UiWidgetKind::Button)
+            previewBox->AddClass("ui-builder-preview-button");
+        else if (node->Kind == UiWidgetKind::Label)
+            previewBox->AddClass(node->Style.HasBackgroundColor ? "ui-builder-preview-badge"
+                                                                : "ui-builder-preview-label");
+        else if (!UiBuilderDocument::CanAcceptChildren(node->Kind))
+            previewBox->AddClass("ui-builder-preview-leaf");
+        if (clickedId == m_HoveredNodeId)
+            previewBox->AddClass("ui-builder-preview-hovered");
+        if (clickedId == m_SelectedNodeId)
+            previewBox->AddClass("ui-builder-preview-selected");
         ApplyPreviewNodeStyle(*previewBox, *node, rect);
 
         if (!previewBox->GetChildren().empty())
         {
             if (auto* caption = dynamic_cast<Label*>(previewBox->GetChildren()[0].get()))
             {
-                caption->SetText(PreviewCaption(*node));
-                ApplyPreviewLabelStyle(*caption, *node);
+                const bool hideCaption = ShouldHidePreviewCaption(*node);
+                SetElementHidden(caption, hideCaption);
+                if (!hideCaption)
+                {
+                    caption->SetText(PreviewCaption(*node));
+                    if (node->Kind == UiWidgetKind::TextInput && node->Text.empty() && !node->Placeholder.empty())
+                        caption->AddClass("ui-builder-preview-caption-placeholder");
+                    ApplyPreviewLabelStyle(*caption, *node);
+                }
             }
         }
 
-        const uint64_t clickedId = rect.NodeId;
+        previewBox->RegisterEventHandler(kEventMouseEnter, [this, clickedId](UIEvent& event) {
+            SetHoveredNode(clickedId);
+            event.Stop();
+        });
+        previewBox->RegisterEventHandler(kEventMouseLeave, [this, clickedId](UIEvent&) {
+            ClearHoveredNode(clickedId);
+        });
         previewBox->RegisterEventHandler(kEventMouseDown, [this, clickedId](UIEvent& event) {
             SelectNode(clickedId);
             event.Stop();
