@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180">
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="200" viewBox="0 -10 320 200">
   <title>Fire, Molten &amp; Exhaust</title>
   <defs>
     <linearGradient id="fj-sky" x1="0" y1="0" x2="0" y2="1">
@@ -22,9 +22,9 @@
       <stop offset="1" stop-color="#E7F5FF"/>
     </linearGradient>
   </defs>
-  <rect width="320" height="180" fill="url(#fj-sky)"/>
-  <rect width="320" height="180" fill="url(#fj-glow)"/>
-  <path d="M0 142h320v38H0z" fill="#181210"/>
+  <rect y="-10" width="320" height="200" fill="url(#fj-sky)"/>
+  <rect y="-10" width="320" height="200" fill="url(#fj-glow)"/>
+  <path d="M0 142h320v48H0z" fill="#181210"/>
   <path d="M160 36c12 24 34 40 34 70a34 34 0 0 1-68 0c0-16 8-28 16-36-1 11 4 19 10 19-6-18 2-38 8-53Z" fill="url(#fj-flame)"/>
   <path d="M160 72c6 14 16 22 16 36a16 16 0 0 1-32 0c0-10 6-20 16-36Z" fill="#FFF3BF" fill-opacity="0.9"/>
   <path d="M72 142c6-20 10-44 10-58 4 14 8 38 14 58z" fill="#E8590C" fill-opacity="0.72"/>
