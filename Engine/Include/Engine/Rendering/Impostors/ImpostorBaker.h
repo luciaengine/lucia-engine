@@ -68,8 +68,8 @@ class ImpostorBaker final : public IRenderFeature
 {
 public:
     static constexpr uint64 kDefaultBudgetBytes = 256ull << 20;
-    // Atlas frames drawn per rendered frame: 64 frames bake in 16 frames.
-    static constexpr uint32 kFramesPerRenderedFrame = 4;
+    // Atlas frames drawn per rendered frame: 64 frames bake in 8 frames.
+    static constexpr uint32 kFramesPerRenderedFrame = 8;
 
     ImpostorBaker();
     ~ImpostorBaker() override;
@@ -102,17 +102,20 @@ private:
         std::array<std::vector<Rendering::TextureViewHandle>, 3> SampleViews;
         uint32 MipCount = 1;
     };
+    static constexpr uint32 kMaxChainedMipPasses = 3u * 12u;
     struct PendingBake
     {
         Rendering::RenderGraph::RGFrameStamp Frame;
         ImpostorAtlasKey Key;
-        uint32 Level = 0;
+        uint32 StartLevel = 0;
+        uint32 TargetLevel = 0;
         uint32 NextFrame = 0;
         uint32 SettledFrames = 0;
+        uint32 RecordedCount = 0;
         const bool* ClearSubmitted = nullptr;
         const bool* SilhouetteRecorded = nullptr;
         std::array<const bool*, kFramesPerRenderedFrame> TileSubmitted{};
-        std::array<const bool*, 3> Recorded{};
+        std::array<const bool*, kMaxChainedMipPasses> Recorded{};
     };
     // Draw commands and push constants live until the frame that declared them executes.
     static constexpr uint32 kFrameSlots = 4;

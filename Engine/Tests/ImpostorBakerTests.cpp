@@ -266,4 +266,62 @@ TEST_F(ImpostorBakerTests, ARefusedMeshNeverPublishesEvenWhenAnotherCaptureCompl
     EXPECT_EQ(surfaceCovered, covered);
     RecordProperty("CoveredCubeTexels", static_cast<int>(covered));
 }
+
+TEST_F(ImpostorBakerTests, HemisphereAtlasCompletesAllMipsWithinBudgetedFrames)
+{
+    TestUtils::ScopedTempDir temp{TestUtils::MakeUniqueTempDirectory("impostor-bake-speed")};
+    Rendering::MaterialBuildContext context{};
+    context.AdapterShaderDir = TestPaths::StagedRenderingShadersDir();
+    context.IncludeDirs = {context.AdapterShaderDir};
+    context.CacheRoot = temp.Path();
+    Services.Materials().SetMaterialBuildContext(context);
+    MaterialDocument document{};
+    document.materialName = "BakeCube";
+    document.lightingModel = "StandardPBR";
+    document.surfaceShader = "Surfaces/standard_pbr.glsl";
+    const auto material = GUID::Generate();
+    ASSERT_NE(Services.Materials().RegisterMaterialFromDocument(material, document), nullptr);
+    const auto mesh = Services.GetMeshGPURegistry().RegisterSubmesh({GUID::Generate(), 0}, PrimitiveGenerator::GenerateCube());
+    ASSERT_TRUE(mesh.IsValid());
+
+    ImpostorBakeRequest warm{};
+    warm.Key.MeshHash = 42;
+    warm.Key.FramesPerSide = 8;
+    warm.Key.FrameSize = 128;
+    warm.Key.FilterMips = true;
+    warm.Parts.push_back({mesh, material});
+
+    uint32 completedFrame = 0u;
+    ImpostorAtlas atlas{};
+    for (uint32 frame = 1; frame <= 40; ++frame)
+    {
+        ASSERT_TRUE(Device->BeginFrame());
+        Graph->BeginFrame(frame);
+        Services.BeginWorldDrawFrame();
+        Services.GetPerFrameWritePool().BeginFrame(frame);
+        Services.Materials().FlushAsyncMaterialCompiles();
+        Services.Materials().FinalizeFrameBuffers();
+        if (Services.GetGPUScene()->IsDirty())
+            Services.GetGPUScene()->FlushGPUBuffers();
+        Services.BuildWorldBatchKeys();
+        atlas = Baker->Request(warm, Services);
+        if (atlas.Color.IsValid())
+        {
+            completedFrame = frame;
+            Graph->Execute();
+            Device->WaitForIdle();
+            break;
+        }
+        Baker->DeclareFrameStage(*Graph, Services);
+        Graph->Execute();
+        Baker->OnFrameSubmittedRG(*Graph, Graph->SubmissionToken());
+        Device->WaitForIdle();
+    }
+
+    EXPECT_GT(completedFrame, 0u);
+    EXPECT_LE(completedFrame, 20u);
+    EXPECT_TRUE(atlas.HasPoleFrame);
+    EXPECT_EQ(atlas.HighestReadyMip, ImpostorAtlasMipCount(warm.Key) - 1u);
+    EXPECT_TRUE(atlas.Silhouette.IsValid());
+}
 } // namespace GameEngine::Engine::Renderer

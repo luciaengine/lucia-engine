@@ -314,7 +314,7 @@ void ImpostorBaker::OnFrameSubmittedRG(RenderGraph::RGFrame& frame, const Render
             ++job.SilhouetteAttempts;
         return;
     }
-    if (pending.Level == 0)
+    if (pending.TargetLevel == 0)
     {
         if (!job.Cleared && (!pending.ClearSubmitted || !*pending.ClearSubmitted))
             return;
@@ -341,16 +341,25 @@ void ImpostorBaker::OnFrameSubmittedRG(RenderGraph::RGFrame& frame, const Render
         }
         return;
     }
-    if (textures->Atlas.HighestReadyMip + 1 != pending.Level)
+    if (textures->Atlas.HighestReadyMip + 1u != pending.StartLevel)
         return;
-    if (!std::ranges::all_of(pending.Recorded, [](const bool* recorded) { return recorded && *recorded; }))
+    if (pending.RecordedCount == 0u)
     {
         ++job.MipAttemptsWithoutProgress;
         return;
     }
+    for (uint32 index = 0; index < pending.RecordedCount; ++index)
+    {
+        const bool* recorded = pending.Recorded[index];
+        if (!recorded || !*recorded)
+        {
+            ++job.MipAttemptsWithoutProgress;
+            return;
+        }
+    }
 
     job.MipAttemptsWithoutProgress = 0;
-    textures->Atlas.HighestReadyMip = pending.Level;
+    textures->Atlas.HighestReadyMip = pending.TargetLevel;
 }
 
 void ImpostorBaker::OnFrameAbortedRG(RenderGraph::RGFrame& frame)
@@ -504,71 +513,91 @@ bool ImpostorBaker::DeclareMip(RenderGraph::RGFrame& frame, RenderServices& serv
     const auto sampler = services.Textures().GetSampler(SamplerPreset::PointClamp);
     if (!sampler.IsValid())
         return false;
-    const uint32 mip = textures.Atlas.HighestReadyMip + 1;
-    const uint32 extent = AtlasSide(key) >> mip;
+    const uint32 startMip = textures.Atlas.HighestReadyMip + 1u;
+    const uint32 maxChainEnd = std::min(textures.MipCount - 1u, startMip + (kMaxChainedMipPasses / 3u) - 1u);
+    if (startMip > maxChainEnd)
+        return false;
     const auto& atlas = textures.Atlas;
     const std::array images{atlas.Color, atlas.NormalDepth, atlas.Surface};
-    const RenderGraph::RGRange input{mip - 1, 1, 0, 1};
-    const RenderGraph::RGRange output{mip, 1, 0, 1};
     for (uint32 layer = 0; layer < images.size(); ++layer)
     {
         if (!resources[layer].IsValid())
             return false;
         auto& views = textures.SampleViews[layer];
-        views.resize(mip);
-        auto& view = views.back();
-        if (!view.IsValid())
-            view = device->CreateTextureView(images[layer], {.baseMip = mip - 1, .levelCount = 1, .layerCount = 1});
-        if (!view.IsValid())
-            return false;
+        if (views.size() < maxChainEnd)
+            views.resize(maxChainEnd);
+        for (uint32 mip = startMip; mip <= maxChainEnd; ++mip)
+        {
+            auto& view = views[mip - 1u];
+            if (!view.IsValid())
+                view = device->CreateTextureView(images[layer], {.baseMip = mip - 1u, .levelCount = 1, .layerCount = 1});
+            if (!view.IsValid())
+                return false;
+        }
     }
 
     PendingBake pending{};
     pending.Key = key;
-    pending.Level = mip;
+    pending.StartLevel = startMip;
     pending.Frame.Stamp(frame);
-    for (uint32 layer = 0; layer < images.size(); ++layer)
+    for (uint32 mip = startMip; mip <= maxChainEnd; ++mip)
     {
-        const auto image = resources[layer];
-        const auto view = textures.SampleViews[layer].back();
-        auto* recorded = frame.AllocatePassData<bool>(false);
-        const auto pass = frame.AddPass("Impostor.FilterMip", PassPhase::kFinalize,
-            [image, input, output](RenderGraph::RGPassBuilder& builder)
+        const uint32 extent = std::max(1u, AtlasSide(key) >> mip);
+        const RenderGraph::RGRange input{mip - 1u, 1, 0, 1};
+        const RenderGraph::RGRange output{mip, 1, 0, 1};
+        bool mipAddedAllLayers = true;
+        for (uint32 layer = 0; layer < images.size(); ++layer)
+        {
+            const auto image = resources[layer];
+            const auto view = textures.SampleViews[layer][mip - 1u];
+            auto* recorded = frame.AllocatePassData<bool>(false);
+            const auto pass = frame.AddPass("Impostor.FilterMip", PassPhase::kFinalize,
+                [image, input, output](RenderGraph::RGPassBuilder& builder)
+                {
+                    builder.Read(image, RenderGraph::RGTextureRead::Sampled, input);
+                    RenderGraph::RGAttachmentOps ops{};
+                    ops.Load = RenderGraph::RGLoadOp::DontCare;
+                    builder.AttachColor(0, image, ops, output);
+                },
+                [this, view, sampler, extent, recorded](RenderGraph::RGContext& context)
+                {
+                    auto* device = context.GetDevice();
+                    if (!device || !context.Cmd)
+                        return;
+                    const auto pipeline = context.GetOrCreatePipelineVariant(m_MipPipeline);
+                    if (!pipeline.IsValid())
+                        return;
+                    DescriptorSetDesc descriptor{};
+                    descriptor.layout = m_MipLayout;
+                    descriptor.transient = true;
+                    descriptor.debugName = "Impostor.MipSet";
+                    const auto set = device->CreateDescriptorSet(descriptor);
+                    if (!set.IsValid())
+                        return;
+                    device->UpdateCombinedImageSamplerBinding(set, 0, view, sampler);
+                    context.Cmd->SetPipeline(pipeline);
+                    context.Cmd->SetViewport(0.0f, 0.0f, static_cast<float>(extent), static_cast<float>(extent));
+                    context.Cmd->SetScissor(0, 0, extent, extent);
+                    context.Cmd->BindDescriptorSet(0, set, pipeline);
+                    context.Cmd->Draw(3, 1);
+                    *recorded = true;
+                });
+            if (!pass.IsValid())
             {
-                builder.Read(image, RenderGraph::RGTextureRead::Sampled, input);
-                RenderGraph::RGAttachmentOps ops{};
-                ops.Load = RenderGraph::RGLoadOp::DontCare;
-                builder.AttachColor(0, image, ops, output);
-            },
-            [this, view, sampler, extent, recorded](RenderGraph::RGContext& context)
-            {
-                auto* device = context.GetDevice();
-                if (!device || !context.Cmd)
-                    return;
-                const auto pipeline = context.GetOrCreatePipelineVariant(m_MipPipeline);
-                if (!pipeline.IsValid())
-                    return;
-                DescriptorSetDesc descriptor{};
-                descriptor.layout = m_MipLayout;
-                descriptor.transient = true;
-                descriptor.debugName = "Impostor.MipSet";
-                const auto set = device->CreateDescriptorSet(descriptor);
-                if (!set.IsValid())
-                    return;
-                device->UpdateCombinedImageSamplerBinding(set, 0, view, sampler);
-                context.Cmd->SetPipeline(pipeline);
-                context.Cmd->SetViewport(0.0f, 0.0f, static_cast<float>(extent), static_cast<float>(extent));
-                context.Cmd->SetScissor(0, 0, extent, extent);
-                context.Cmd->BindDescriptorSet(0, set, pipeline);
-                context.Cmd->Draw(3, 1);
-                *recorded = true;
-            });
-        // Keep the pending frame until submission if the other pass was already added.
-        if (!pass.IsValid())
+                mipAddedAllLayers = false;
+                break;
+            }
+            pending.Recorded[pending.RecordedCount++] = recorded;
+        }
+        if (mipAddedAllLayers)
+            pending.TargetLevel = mip;
+        else
             break;
-        pending.Recorded[layer] = recorded;
-        frame.MarkOutput(image, RenderGraph::RGImageLayout::ShaderReadOnly);
     }
+    if (pending.RecordedCount == 0u)
+        return false;
+    for (uint32 layer = 0; layer < images.size(); ++layer)
+        frame.MarkOutput(resources[layer], RenderGraph::RGImageLayout::ShaderReadOnly);
     m_PendingBake = pending;
     return true;
 }
