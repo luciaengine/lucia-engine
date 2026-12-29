@@ -10,6 +10,7 @@
 #include "UI/Controls/BaseField.h"
 #include "UI/Controls/Foldout.h"
 #include "UI/Controls/Mount.h"
+#include "UI/Controls/ScrollView.h"
 #include "UI/Controls/Slider.h"
 #include "UI/Controls/Toggle.h"
 #include "UI/Registration/ElementRegistration.h"
@@ -145,10 +146,15 @@ static std::unique_ptr<UIElement> CloneFromTemplate(const UITemplateNode& templ,
         innerText = *t;
     reg.ApplyAttributes(*out, templ.Attributes, innerText, templ.SourceFileName(), templ.SourceLine);
 
-    // Recurse
+    // Recurse; ScrollView children live in its scroll-content viewport, matching XMLParser.
+    ScrollView* scrollView = dynamic_cast<ScrollView*>(out.get());
     for (const auto& child : templ.Children)
     {
-        out->AddChild(CloneFromTemplate(*child, bindingId));
+        auto cloned = CloneFromTemplate(*child, bindingId);
+        if (scrollView)
+            scrollView->AddContent(std::move(cloned));
+        else
+            out->AddChild(std::move(cloned));
     }
 
     return out;
@@ -212,6 +218,17 @@ static bool ReconcileElement(UIElement& existing, const UITemplateNode& templ, u
 
 static void ReconcileChildren(UIElement& parent, const UITemplateNode& templParent, uint64 bindingId)
 {
+    // A ScrollView's authored children live in its scroll-content viewport, never beside its
+    // internal scroll-row and scrollbars.
+    if (auto* scrollView = dynamic_cast<ScrollView*>(&parent))
+    {
+        if (UIElement* viewport = scrollView->GetViewport())
+        {
+            ReconcileChildren(*viewport, templParent, bindingId);
+            return;
+        }
+    }
+
     // Detach all existing children (preserves instance identity for potential reuse).
     std::vector<std::unique_ptr<UIElement>> detached;
     detached.reserve(parent.GetChildren().size());

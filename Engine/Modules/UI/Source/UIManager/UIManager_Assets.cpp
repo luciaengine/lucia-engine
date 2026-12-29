@@ -19,6 +19,7 @@
 #include "UI/Assets/UILayoutAsset.h"
 #include "UI/Assets/UIStyleAsset.h"
 #include "UI/Controls/Mount.h"
+#include "UI/Controls/ScrollView.h"
 #include "UI/Parsers/CSSParser.h"
 #include "UI/Parsers/XMLParser.h"
 #include "UI/Registration/ElementRegistration.h"
@@ -77,10 +78,15 @@ static std::unique_ptr<UIElement> CloneElement(const UITemplateNode& src)
     ElementFactoryRegistry::Instance().ApplyAttributes(*out, src.Attributes, innerText, src.SourceFileName(),
                                                        src.SourceLine);
 
-    // Recurse
+    // Recurse; ScrollView children live in its scroll-content viewport, matching XMLParser.
+    ScrollView* scrollView = dynamic_cast<ScrollView*>(out.get());
     for (const auto& child : src.Children)
     {
-        out->AddChild(CloneElement(*child));
+        auto cloned = CloneElement(*child);
+        if (scrollView)
+            scrollView->AddContent(std::move(cloned));
+        else
+            out->AddChild(std::move(cloned));
     }
     return out;
 }
