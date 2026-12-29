@@ -68,7 +68,7 @@ using NetFieldValue = std::variant<
     Mathematics::WorldPosition,
     std::vector<uint8>>;
 
-class NetSchema;
+struct NetSchema;
 
 /// Runtime field values and 64-bit dirty bitmask bound to a registered NetSchema.
 class NetSchemaState

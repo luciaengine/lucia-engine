@@ -50,6 +50,10 @@ static_assert(std::is_standard_layout_v<EpipolarGpuParams>);
 static_assert(sizeof(EpipolarGpuParams) == 112u);
 
 // Prepared per-frame GPU dispatch parameters produced by EpipolarLightShaftsRuntime.
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324) // EpipolarGpuParams is 16-byte aligned for std140 GPU upload
+#endif
 struct EpipolarFrameParams
 {
     EpipolarLightShaftConfig config{};
@@ -60,6 +64,9 @@ struct EpipolarFrameParams
     float phaseValue = 0.0f;
     bool active = false;
 };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 // Runtime parameter and dispatch builder wrapping EpipolarLightShafts for render-graph execution.
 class EpipolarLightShaftsRuntime
