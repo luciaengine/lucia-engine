@@ -296,6 +296,108 @@ TEST_F(SpriteWorldDraw, MatchingWorldProducesGpuBatchBeforeForeignWorldIsRejecte
     EXPECT_TRUE(batches[1].Lit);
     EXPECT_TRUE(batches[1].Lights.IsValid());
     EXPECT_TRUE(batches[1].Normal.IsValid());
+
+    // Unchanged instance snapshot reuses the slot's mapped GPU buffer without re-uploading.
+    {
+        std::vector<SpriteLightDraw> noLights;
+        Feature->SetSpriteLights(noLights);
+        std::vector<SpriteShadowSegmentWorld> noSegs;
+        Feature->SetShadowSegments(noSegs);
+        draws = {litSprite};
+        Feature->SetSpriteDraws(12, draws);
+        Feature->BuildViewDraws(Services, viewId, batches);
+        ASSERT_EQ(batches.size(), 1u);
+        auto* mapped = static_cast<float32*>(Device->MapBuffer(batches[0].Instances));
+        ASSERT_NE(mapped, nullptr);
+        const float32 originalX = mapped[0];
+        const float32 sentinel = 12345.0f;
+        mapped[0] = sentinel;
+        Device->UnmapBuffer(batches[0].Instances);
+
+        // Identical frame: cache hit skips UpdateBuffer, so sentinel remains.
+        Feature->BuildViewDraws(Services, viewId, batches);
+        ASSERT_EQ(batches.size(), 1u);
+        mapped = static_cast<float32*>(Device->MapBuffer(batches[0].Instances));
+        ASSERT_NE(mapped, nullptr);
+        EXPECT_FLOAT_EQ(mapped[0], sentinel);
+        Device->UnmapBuffer(batches[0].Instances);
+
+        // Mutated frame: cache miss uploads fresh data and overwrites sentinel.
+        litSprite.Center.X = 0.3;
+        draws = {litSprite};
+        Feature->SetSpriteDraws(12, draws);
+        Feature->BuildViewDraws(Services, viewId, batches);
+        ASSERT_EQ(batches.size(), 1u);
+        mapped = static_cast<float32*>(Device->MapBuffer(batches[0].Instances));
+        ASSERT_NE(mapped, nullptr);
+        EXPECT_NE(mapped[0], sentinel);
+        EXPECT_FLOAT_EQ(mapped[0], originalX + 0.3f);
+        Device->UnmapBuffer(batches[0].Instances);
+    }
+
+    // View-frustum light culling drops off-screen point and spot lights while keeping
+    // ambient, directional, and overlapping point/spot lights.
+    {
+        std::vector<SpriteLightDraw> mixedLights(5);
+        // 0: ambient (always kept)
+        mixedLights[0].Gpu.PositionType[3] = static_cast<float32>(Components::LightType::Ambient);
+        // 1: directional (always kept)
+        mixedLights[1].Gpu.PositionType[3] = static_cast<float32>(Components::LightType::Directional);
+        // 2: point light inside frustum (kept)
+        mixedLights[2].Position = Mathematics::WorldPosition{0.25, 0.0, 0.5};
+        mixedLights[2].Gpu.PositionType[3] = static_cast<float32>(Components::LightType::Point);
+        mixedLights[2].Gpu.ColorRange[3] = 2.0f;
+        // 3: point light well outside frustum (culled)
+        mixedLights[3].Position = Mathematics::WorldPosition{50.0, 0.0, 0.5};
+        mixedLights[3].Gpu.PositionType[3] = static_cast<float32>(Components::LightType::Point);
+        mixedLights[3].Gpu.ColorRange[3] = 1.0f;
+        // 4: spot light well outside frustum (culled)
+        mixedLights[4].Position = Mathematics::WorldPosition{-50.0, 0.0, 0.5};
+        mixedLights[4].Gpu.PositionType[3] = static_cast<float32>(Components::LightType::Spot);
+        mixedLights[4].Gpu.ColorRange[3] = 1.0f;
+        {
+            std::vector<SpriteLightDraw> upload = mixedLights;
+            Feature->SetSpriteLights(upload);
+        }
+
+        SpriteShadowSegmentWorld nearSeg{};
+        nearSeg.A = Mathematics::WorldPosition{0.5, -0.5, 0.0};
+        nearSeg.B = Mathematics::WorldPosition{0.5, 0.5, 0.0};
+        SpriteShadowSegmentWorld farSeg{};
+        farSeg.A = Mathematics::WorldPosition{40.0, -0.5, 0.0};
+        farSeg.B = Mathematics::WorldPosition{40.0, 0.5, 0.0};
+        std::vector<SpriteShadowSegmentWorld> segs = {nearSeg, farSeg};
+        Feature->SetShadowSegments(segs);
+
+        // No shadow-casting visible lights: ShadowCount is 0.
+        Feature->BuildViewDraws(Services, viewId, batches);
+        ASSERT_EQ(batches.size(), 1u);
+        EXPECT_EQ(batches[0].ShadowCount, 0u);
+        const auto* inst = static_cast<const float32*>(Device->MapBuffer(batches[0].Instances));
+        ASSERT_NE(inst, nullptr);
+        EXPECT_FLOAT_EQ(inst[23], 3.0f); // Surface.w = 3 visible lights (ambient, directional, near point)
+        Device->UnmapBuffer(batches[0].Instances);
+
+        // Point-only shadow caster: only the segment within its range is kept.
+        mixedLights[2].Gpu.SpotShadow[2] = 1.0f;
+        {
+            std::vector<SpriteLightDraw> upload = mixedLights;
+            Feature->SetSpriteLights(upload);
+        }
+        Feature->BuildViewDraws(Services, viewId, batches);
+        ASSERT_EQ(batches.size(), 1u);
+        EXPECT_EQ(batches[0].ShadowCount, 1u);
+
+        // Directional shadow caster: all segments stay even far outside point ranges.
+        mixedLights[1].Gpu.SpotShadow[2] = 1.0f;
+        {
+            std::vector<SpriteLightDraw> upload = mixedLights;
+            Feature->SetSpriteLights(upload);
+        }
+        Feature->BuildViewDraws(Services, viewId, batches);
+        ASSERT_EQ(batches.size(), 1u);
+        EXPECT_EQ(batches[0].ShadowCount, 2u);
+    }
 }
 
 TEST(SpriteRenderFeature, DisplayReferredScaleAccountsForPreExposureAtDefaultEv)

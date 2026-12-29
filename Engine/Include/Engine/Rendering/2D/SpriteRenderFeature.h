@@ -195,10 +195,13 @@ private:
     {
         std::vector<::GameEngine::Rendering::BufferHandle> Buffers;
         std::vector<uint32> Capacity;
+        std::vector<std::vector<SpriteInstance>> UploadedInstances;
         std::vector<::GameEngine::Rendering::BufferHandle> Lights;
         std::vector<size_t> LightCapacity;
+        std::vector<std::vector<SpriteLight>> UploadedLights;
         std::vector<::GameEngine::Rendering::BufferHandle> Shadows;
         std::vector<size_t> ShadowCapacity;
+        std::vector<std::vector<SpriteShadowSegment>> UploadedShadows;
     };
 
     /** Buffer for this view's current frame slot, grown to fit. Invalid on failure. */

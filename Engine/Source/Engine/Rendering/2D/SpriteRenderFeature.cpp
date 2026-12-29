@@ -6,13 +6,16 @@
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Assets/TextureCook.h"
+#include "Components/Rendering/Light.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Rendering/Common/Frustum.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <string>
 
 namespace GameEngine::Engine::Renderer
@@ -31,6 +34,27 @@ constexpr uint32 kMinInstanceCapacity = 64;
 
 /** Six vertices (two triangles) per instanced sprite quad. */
 constexpr uint32 kVerticesPerQuad = 6;
+
+float32 DistanceSqPointToSegment2D(float32 px, float32 py, float32 ax, float32 ay, float32 bx, float32 by)
+{
+    const float32 abx = bx - ax;
+    const float32 aby = by - ay;
+    const float32 abLenSq = abx * abx + aby * aby;
+    float32 t = 0.0f;
+    if (abLenSq > 1e-8f)
+        t = Math::Clamp01(((px - ax) * abx + (py - ay) * aby) / abLenSq);
+    const float32 dx = px - (ax + abx * t);
+    const float32 dy = py - (ay + aby * t);
+    return dx * dx + dy * dy;
+}
+
+template <typename T>
+bool BufferContentsEqual(const std::vector<T>& a, const std::vector<T>& b)
+{
+    if (a.size() != b.size())
+        return false;
+    return a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(T)) == 0;
+}
 
 } // namespace
 
@@ -212,10 +236,19 @@ BufferHandle SpriteRenderFeature::AcquireInstanceBuffer(uint32 viewId, uint32 in
     {
         ring.Buffers.assign(m_FramesInFlight, {});
         ring.Capacity.assign(m_FramesInFlight, 0u);
+        ring.UploadedInstances.resize(m_FramesInFlight);
+        for (auto& cached : ring.UploadedInstances)
+            cached.clear();
         ring.Lights.assign(m_FramesInFlight, {});
         ring.LightCapacity.assign(m_FramesInFlight, 0);
+        ring.UploadedLights.resize(m_FramesInFlight);
+        for (auto& cached : ring.UploadedLights)
+            cached.clear();
         ring.Shadows.assign(m_FramesInFlight, {});
         ring.ShadowCapacity.assign(m_FramesInFlight, 0);
+        ring.UploadedShadows.resize(m_FramesInFlight);
+        for (auto& cached : ring.UploadedShadows)
+            cached.clear();
     }
 
     const uint32 slot = m_Device->GetFrameIndex() % m_FramesInFlight;
@@ -234,6 +267,7 @@ BufferHandle SpriteRenderFeature::AcquireInstanceBuffer(uint32 viewId, uint32 in
         bd.debugName = "Sprite2D_Instances";
         ring.Buffers[slot] = m_Device->CreateBuffer(bd);
         ring.Capacity[slot] = ring.Buffers[slot].IsValid() ? capacity : 0;
+        ring.UploadedInstances[slot].clear();
     }
     return ring.Buffers[slot];
 }
@@ -279,14 +313,45 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
         if (a.Sort != b.Sort) return RenderSortBefore(a.Sort, b.Sort);
         return a.Draw->Entity < b.Draw->Entity;
     });
+    if (m_ViewDraws.empty())
+        return;
+
+    m_LightScratch.clear();
+    const float32 pointType = static_cast<float32>(Components::LightType::Point);
+    const float32 spotType = static_cast<float32>(Components::LightType::Spot);
+    for (const auto& light : m_Lights)
+    {
+        const Vector3 relative = ViewRelativePoint(*camera, light.Position);
+        const float32 type = light.Gpu.PositionType[3];
+        if ((type == pointType || type == spotType) &&
+            !TestSphereFrustum(relative, light.Gpu.ColorRange[3], frustumPlanes))
+            continue;
+
+        SpriteLight packed = light.Gpu;
+        for (int32 axis = 0; axis < 3; ++axis)
+        {
+            packed.PositionType[axis] = relative[axis];
+            packed.ColorRange[axis] *= lightPreExposure;
+        }
+        m_LightScratch.push_back(packed);
+    }
+
+    GUID cachedAtlasGuid;
+    TextureHandle cachedAtlas{};
+    GUID cachedNormalGuid;
+    TextureHandle cachedNormal{};
     bool anyLit = false;
     for (const ViewDraw& viewDraw : m_ViewDraws)
     {
         const SpriteDraw& draw = *viewDraw.Draw;
-        // Re-resolve every frame: the texture service retires and re-mints the
-        // GPU texture behind a GUID (cook adoption, hot-reload, eviction), so a
-        // latched handle would sample whatever inherited the slot.
-        const TextureHandle atlas = rs.Textures().GetOrUpload(draw.Texture);
+        // Re-resolve per frame across the whole view, but reuse the handle
+        // across consecutive sorted sprites that share the same atlas GUID.
+        if (draw.Texture != cachedAtlasGuid)
+        {
+            cachedAtlasGuid = draw.Texture;
+            cachedAtlas = rs.Textures().GetOrUpload(draw.Texture);
+        }
+        const TextureHandle atlas = cachedAtlas;
         if (!atlas.IsValid())
             continue;
 
@@ -294,10 +359,21 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
         if (draw.Lit)
         {
             anyLit = true;
-            if (!draw.NormalMap.IsNull())
-                rs.Textures().DeclareTextureClassification(draw.NormalMap, TextureColorSpace::Linear,
-                                                           TextureCookUsage::Normal);
-            normal = draw.NormalMap.IsNull() ? atlas : rs.Textures().GetOrUpload(draw.NormalMap);
+            if (draw.NormalMap.IsNull())
+            {
+                normal = atlas;
+            }
+            else
+            {
+                if (draw.NormalMap != cachedNormalGuid)
+                {
+                    cachedNormalGuid = draw.NormalMap;
+                    rs.Textures().DeclareTextureClassification(draw.NormalMap, TextureColorSpace::Linear,
+                                                               TextureCookUsage::Normal);
+                    cachedNormal = rs.Textures().GetOrUpload(draw.NormalMap);
+                }
+                normal = cachedNormal;
+            }
             if (!normal.IsValid())
                 continue;
         }
@@ -329,7 +405,7 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
         inst.Surface[0] = draw.Lit ? 1.f : 0.f;
         inst.Surface[1] = draw.NormalStrength;
         inst.Surface[2] = draw.NormalMap.IsNull() ? 0.f : 1.f;
-        inst.Surface[3] = float(m_Lights.size());
+        inst.Surface[3] = static_cast<float32>(m_LightScratch.size());
         inst.Center[3] = 0.0f;
         inst.AxisX[3] = 0.0f;
         inst.AxisY[3] = 0.0f;
@@ -353,8 +429,14 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
         outBatches.clear();
         return;
     }
-    m_Device->UpdateBuffer(buffer, 0, instanceCount * sizeof(SpriteInstance),
-                           m_InstanceScratch.data());
+    auto& ring = m_ViewRings[viewId];
+    const uint32 slot = m_Device->GetFrameIndex() % m_FramesInFlight;
+    if (!BufferContentsEqual(m_InstanceScratch, ring.UploadedInstances[slot]))
+    {
+        m_Device->UpdateBuffer(buffer, 0, instanceCount * sizeof(SpriteInstance),
+                               m_InstanceScratch.data());
+        ring.UploadedInstances[slot] = m_InstanceScratch;
+    }
 
     BufferHandle lightsBuffer{};
     BufferHandle shadowsBuffer{};
@@ -362,9 +444,7 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
     const bool needLights = anyLit || (m_UnlitPipelineId == m_PipelineId);
     if (needLights)
     {
-        auto& ring = m_ViewRings[viewId];
-        const uint32 slot = m_Device->GetFrameIndex() % m_FramesInFlight;
-        const size_t lightCount = std::max(size_t(1), m_Lights.size());
+        const size_t lightCount = std::max(size_t(1), m_LightScratch.size());
         if (!ring.Lights[slot].IsValid() || ring.LightCapacity[slot] < lightCount)
         {
             if (ring.Lights[slot].IsValid())
@@ -376,30 +456,74 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
             bd.debugName = "Sprite2D_Lights";
             ring.Lights[slot] = m_Device->CreateBuffer(bd);
             ring.LightCapacity[slot] = lightCount;
+            ring.UploadedLights[slot].clear();
         }
         if (!ring.Lights[slot].IsValid())
         {
             outBatches.clear();
             return;
         }
-        m_LightScratch.clear();
-        for (const auto& light : m_Lights)
+        if (!m_LightScratch.empty() && !BufferContentsEqual(m_LightScratch, ring.UploadedLights[slot]))
         {
-            SpriteLight packed = light.Gpu;
-            const Vector3 relative = ViewRelativePoint(*camera, light.Position);
-            for (int32 axis = 0; axis < 3; ++axis)
-            {
-                packed.PositionType[axis] = relative[axis];
-                packed.ColorRange[axis] *= lightPreExposure;
-            }
-            m_LightScratch.push_back(packed);
-        }
-        if (!m_LightScratch.empty())
             m_Device->UpdateBuffer(ring.Lights[slot], 0, m_LightScratch.size() * sizeof(SpriteLight),
                                    m_LightScratch.data());
+            ring.UploadedLights[slot] = m_LightScratch;
+        }
         lightsBuffer = ring.Lights[slot];
 
-        const size_t segAllocCount = std::max(size_t(1), m_ShadowSegments.size());
+        bool anyShadowCaster = false;
+        bool anyDirectionalShadowCaster = false;
+        for (const SpriteLight& light : m_LightScratch)
+        {
+            if (light.SpotShadow[2] < 0.5f)
+                continue;
+            anyShadowCaster = true;
+            const float32 type = light.PositionType[3];
+            if (type != pointType && type != spotType)
+                anyDirectionalShadowCaster = true;
+        }
+
+        m_ShadowScratch.clear();
+        if (anyShadowCaster)
+        {
+            m_ShadowScratch.reserve(m_ShadowSegments.size());
+            for (const auto& seg : m_ShadowSegments)
+            {
+                const Vector3 relA = ViewRelativePoint(*camera, seg.A);
+                const Vector3 relB = ViewRelativePoint(*camera, seg.B);
+                if (!anyDirectionalShadowCaster)
+                {
+                    bool hitsAnyCaster = false;
+                    for (const SpriteLight& light : m_LightScratch)
+                    {
+                        const float32 type = light.PositionType[3];
+                        if (light.SpotShadow[2] < 0.5f || (type != pointType && type != spotType))
+                            continue;
+                        const float32 range = std::max(0.0f, light.ColorRange[3]);
+                        if (DistanceSqPointToSegment2D(light.PositionType[0], light.PositionType[1],
+                                                       relA.x, relA.y, relB.x, relB.y) <= range * range)
+                        {
+                            hitsAnyCaster = true;
+                            break;
+                        }
+                    }
+                    if (!hitsAnyCaster)
+                        continue;
+                }
+                SpriteShadowSegment gpu{};
+                gpu.Endpoints[0] = relA.x;
+                gpu.Endpoints[1] = relA.y;
+                gpu.Endpoints[2] = relB.x;
+                gpu.Endpoints[3] = relB.y;
+                gpu.Params[0] = seg.MinZ;
+                gpu.Params[1] = seg.MaxZ;
+                gpu.Params[2] = seg.Opacity;
+                gpu.Params[3] = 0.0f;
+                m_ShadowScratch.push_back(gpu);
+            }
+        }
+
+        const size_t segAllocCount = std::max(size_t(1), m_ShadowScratch.size());
         if (!ring.Shadows[slot].IsValid() || ring.ShadowCapacity[slot] < segAllocCount)
         {
             if (ring.Shadows[slot].IsValid())
@@ -411,32 +535,19 @@ void SpriteRenderFeature::BuildViewDraws(RenderServices& rs, uint32 viewId,
             bd.debugName = "Sprite2D_ShadowSegments";
             ring.Shadows[slot] = m_Device->CreateBuffer(bd);
             ring.ShadowCapacity[slot] = segAllocCount;
+            ring.UploadedShadows[slot].clear();
         }
         if (!ring.Shadows[slot].IsValid())
         {
             outBatches.clear();
             return;
         }
-        m_ShadowScratch.clear();
-        m_ShadowScratch.reserve(m_ShadowSegments.size());
-        for (const auto& seg : m_ShadowSegments)
+        if (!m_ShadowScratch.empty() && !BufferContentsEqual(m_ShadowScratch, ring.UploadedShadows[slot]))
         {
-            const Vector3 relA = ViewRelativePoint(*camera, seg.A);
-            const Vector3 relB = ViewRelativePoint(*camera, seg.B);
-            SpriteShadowSegment gpu{};
-            gpu.Endpoints[0] = relA.x;
-            gpu.Endpoints[1] = relA.y;
-            gpu.Endpoints[2] = relB.x;
-            gpu.Endpoints[3] = relB.y;
-            gpu.Params[0] = seg.MinZ;
-            gpu.Params[1] = seg.MaxZ;
-            gpu.Params[2] = seg.Opacity;
-            gpu.Params[3] = 0.0f;
-            m_ShadowScratch.push_back(gpu);
-        }
-        if (!m_ShadowScratch.empty())
             m_Device->UpdateBuffer(ring.Shadows[slot], 0, m_ShadowScratch.size() * sizeof(SpriteShadowSegment),
                                    m_ShadowScratch.data());
+            ring.UploadedShadows[slot] = m_ShadowScratch;
+        }
         shadowsBuffer = ring.Shadows[slot];
         shadowCount = static_cast<uint32>(m_ShadowScratch.size());
     }
