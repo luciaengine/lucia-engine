@@ -97,11 +97,11 @@ vec2 CBT_ErosionBlendedStripes(vec2 p, vec2 axis, uint seed)
 // amplifying near-zero interference into spikes.
 vec2 CBT_ErosionPartialNormalize(vec2 cs)
 {
-    float mag = length(cs);
-    if (mag <= 1e-6)
+    float magSq = dot(cs, cs);
+    if (magSq <= 1e-12)
         return vec2(0.0);
-    float target = min(mag * kCBTErosionNormalizeGain, 1.0);
-    return cs * (target / mag);
+    float invMag = inversesqrt(magSq);
+    return cs * min(kCBTErosionNormalizeGain, invMag);
 }
 
 // Returns vec4(gradX, gradZ, ridgeProfile, gullyCavity) in world-space slope units.
@@ -115,14 +115,15 @@ vec4 CBT_EvaluateErosionDetail(vec2 worldXZ, vec3 macroNormalWS, float pixelFoot
         return vec4(0.0);
 
     vec2 flowG = -macroNormalWS.xz / max(macroNormalWS.y, 0.2);
-    float slopeMag = length(flowG);
+    float slopeMagSq = dot(flowG, flowG);
+    float slopeMag = sqrt(slopeMagSq);
     // Fade out 2D planar-XZ detail on sheer >60 deg cliffs so stripes never stretch vertically.
     float cliffFade = smoothstep(0.22, 0.52, macroNormalWS.y);
     float slopeMask = smoothstep(0.04, 0.20, slopeMag) * cliffFade;
     if (slopeMask <= 0.0001)
         return vec4(0.0);
 
-    vec2 baseDir = flowG / max(slopeMag, 1e-6);
+    vec2 baseDir = flowG * inversesqrt(max(slopeMagSq, 1e-12));
     vec2 flowDir = baseDir;
 
     float cellMeters = kCBTErosionBaseCellMeters;
@@ -179,9 +180,9 @@ vec4 CBT_EvaluateErosionDetail(vec2 worldXZ, vec3 macroNormalWS, float pixelFoot
         ampWeight *= 0.78;
     }
 
-    float gLen = length(totalGrad);
-    if (gLen > 1.85)
-        totalGrad *= (1.85 / gLen);
+    float gLenSq = dot(totalGrad, totalGrad);
+    if (gLenSq > 3.4225)
+        totalGrad *= (1.85 * inversesqrt(gLenSq));
 
     float invW = weightSum > 1e-4 ? (1.0 / weightSum) : 0.0;
     return vec4(totalGrad,

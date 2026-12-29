@@ -31,6 +31,7 @@ public:
 
     const char* GetName() const override { return "FluidPhysicsSystem"; }
     bool RequiresExclusiveUpdate() const override { return true; }
+    bool HasScheduledWork(ECS::World& world) override;
     void Update(ECS::World& world, float32 deltaTime) override;
 
     static void ReleaseEntity(std::uint64_t worldId, ECS::EntityHandle entity);

@@ -27,6 +27,13 @@ FireyJsExtractionSystem::FireyJsExtractionSystem(
 
 FireyJsExtractionSystem::~FireyJsExtractionSystem() = default;
 
+bool FireyJsExtractionSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_Cache.Empty())
+        return true;
+    return world.Query<ECS::Read<Components::FireyEffect>>().Count() != 0u;
+}
+
 void FireyJsExtractionSystem::Update(ECS::World& world, float /*deltaTime*/)
 {
     const uint64_t worldId = world.GetWorldId();

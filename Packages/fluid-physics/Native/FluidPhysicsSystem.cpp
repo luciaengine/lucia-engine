@@ -646,6 +646,16 @@ void FluidPhysicsSystem::ClearWorld(std::uint64_t worldId)
     }
 }
 
+bool FluidPhysicsSystem::HasScheduledWork(ECS::World& world)
+{
+    {
+        std::lock_guard<std::mutex> lock(g_SolverMutex);
+        if (!g_Solvers.empty())
+            return true;
+    }
+    return world.Query<ECS::Read<Components::FluidPhysics>>().Count() != 0u;
+}
+
 void FluidPhysicsSystem::ClearAll()
 {
     std::lock_guard<std::mutex> lock(g_SolverMutex);

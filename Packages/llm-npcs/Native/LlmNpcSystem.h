@@ -58,6 +58,7 @@ public:
     void Update(ECS::World& world, float32 deltaTime) override;
     const char* GetName() const override { return "LlmNpcSystem"; }
     bool RequiresExclusiveUpdate() const override { return true; }
+    bool HasScheduledWork(ECS::World& world) override;
 
     // Configures optional OpenAI-compatible HTTP endpoint (empty string = offline fallback only).
     static void SetEndpointUrl(std::string endpointUrl,

@@ -1125,6 +1125,13 @@ IntertidalSystem::~IntertidalSystem()
     ClearAll();
 }
 
+bool IntertidalSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_Entities.empty())
+        return true;
+    return world.Query<ECS::Read<Components::IntertidalWater>>().Count() != 0u;
+}
+
 void IntertidalSystem::ClearAll()
 {
     if (m_RenderServices)

@@ -38,6 +38,13 @@ OceanBuoyancySystem::OceanBuoyancySystem(Engine::Renderer::RenderServices* rende
 {
 }
 
+bool OceanBuoyancySystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_Queries.Empty())
+        return true;
+    return world.Query<ECS::Read<Components::OceanBuoyancy>>().Count() != 0u;
+}
+
 void OceanBuoyancySystem::Update(ECS::World& world, float32 /*deltaTime*/)
 {
     ++m_Step;

@@ -67,6 +67,8 @@ TerrainRenderFeature::TerrainRenderFeature()
 {
     std::fill(std::begin(m_TerrainHasPlanarMaterial), std::end(m_TerrainHasPlanarMaterial), true);
     std::fill(std::begin(m_TerrainHasUntexturedVariation), std::end(m_TerrainHasUntexturedVariation), true);
+    std::fill(std::begin(m_TerrainHasGrass), std::end(m_TerrainHasGrass), true);
+    std::fill(std::begin(m_TerrainHasLayerNormalMaps), std::end(m_TerrainHasLayerNormalMaps), true);
 }
 
 // The feature owns every resource it releases here; no other class destroys them. RenderServices
@@ -337,6 +339,8 @@ void TerrainRenderFeature::OnDeviceRebuilt(Rendering::IDevice* device)
         m_TerrainMaterialCount[fi] = 0;
         m_TerrainHasPlanarMaterial[fi] = true;
         m_TerrainHasUntexturedVariation[fi] = true;
+        m_TerrainHasGrass[fi] = true;
+        m_TerrainHasLayerNormalMaps[fi] = true;
     }
     m_GrassWindVolumes.ForgetAfterDeviceRebuild();
     m_GrassInteractionVolumes.ForgetAfterDeviceRebuild();
@@ -1910,15 +1914,21 @@ void TerrainRenderFeature::UploadTerrainParamsArray(std::span<const Terrain::Ter
     {
         bool hasPlanar = false;
         bool hasUntexturedVar = false;
+        bool hasGrass = false;
+        bool hasLayerNormalMaps = false;
         if (params.empty() || materials.empty())
         {
             hasPlanar = true;
             hasUntexturedVar = true;
+            hasGrass = true;
+            hasLayerNormalMaps = true;
         }
         else
         {
             for (const auto& param : params)
             {
+                if ((param.GrassEnabled & Terrain::kTerrainGrassBitEnabled) != 0u)
+                    hasGrass = true;
                 for (uint32 role : param.LayerRole)
                 {
                     if (role >= materials.size())
@@ -1926,6 +1936,9 @@ void TerrainRenderFeature::UploadTerrainParamsArray(std::span<const Terrain::Ter
                     const auto& m = materials[role];
                     if ((m.Flags & Terrain::kTerrainMaterialFlagPlanar) != 0u)
                         hasPlanar = true;
+                    if (m.NormalTex != Terrain::kTerrainMaterialUnboundTexture ||
+                        (m.Flags & Terrain::kTerrainMaterialFlagHasNormal) != 0u)
+                        hasLayerNormalMaps = true;
                     if (m.AlbedoTex == Terrain::kTerrainMaterialUnboundTexture &&
                         m.VariationScale > 0.0f &&
                         (m.VariationStrength > 0.0f || m.VariationHue > 0.0f))
@@ -1935,6 +1948,8 @@ void TerrainRenderFeature::UploadTerrainParamsArray(std::span<const Terrain::Ter
         }
         m_TerrainHasPlanarMaterial[fi] = hasPlanar;
         m_TerrainHasUntexturedVariation[fi] = hasUntexturedVar;
+        m_TerrainHasGrass[fi] = hasGrass;
+        m_TerrainHasLayerNormalMaps[fi] = hasLayerNormalMaps;
     }
     {
         const size_t materialBytes =

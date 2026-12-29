@@ -87,6 +87,8 @@ constexpr uint32_t kCbtAtlasBackedConstant = 314u;
 constexpr uint32_t kCbtDebugModeConstant = 315u;
 constexpr uint32_t kCbtPlanarMaterialsConstant = 316u;
 constexpr uint32_t kCbtUntexturedVariationConstant = 317u;
+constexpr uint32_t kCbtGrassConstant = 324u;
+constexpr uint32_t kCbtLayerNormalMapsConstant = 325u;
 
 bool NearBiasEnabled()
 {
@@ -1045,13 +1047,15 @@ bool CBTRenderFeature::BuildDrawCommand(RenderServices& rs, ViewId viewId,
 
     if (m_Device && m_Device->GetCapabilities().prefersForwardShaderSpecialization)
     {
-        const std::array<uint32_t, 6> specState{
+        const std::array<uint32_t, 8> specState{
             m_DomainConfig.DomainMode == CBTTerrain::kDomainSpherical ? 1u : 0u,
             m_DrawSurfacePlaneBits != 0u ? 1u : 0u,
             m_DrawAtlasBacked ? 1u : 0u,
             m_DebugView != 0u ? 1u : 0u,
             terrainFeature->HasTerrainPlanarMaterial(paramsSlot) ? 1u : 0u,
             terrainFeature->HasTerrainUntexturedVariation(paramsSlot) ? 1u : 0u,
+            terrainFeature->HasTerrainGrass(paramsSlot) ? 1u : 0u,
+            terrainFeature->HasTerrainLayerNormalMaps(paramsSlot) ? 1u : 0u,
         };
         if (!m_DrawSpecValid || m_DrawSpecState != specState)
         {
@@ -1062,6 +1066,8 @@ bool CBTRenderFeature::BuildDrawCommand(RenderServices& rs, ViewId viewId,
             m_DrawSpecialization.AddConstant(kCbtDebugModeConstant, specState[3]);
             m_DrawSpecialization.AddConstant(kCbtPlanarMaterialsConstant, specState[4]);
             m_DrawSpecialization.AddConstant(kCbtUntexturedVariationConstant, specState[5]);
+            m_DrawSpecialization.AddConstant(kCbtGrassConstant, specState[6]);
+            m_DrawSpecialization.AddConstant(kCbtLayerNormalMapsConstant, specState[7]);
             m_DrawSpecState = specState;
             m_DrawSpecValid = true;
         }

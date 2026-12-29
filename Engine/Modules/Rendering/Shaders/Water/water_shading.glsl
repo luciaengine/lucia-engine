@@ -943,7 +943,7 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     o.ao        = 1.0;
 #ifdef GE_SCENE_WEATHER
     // Frozen patches occlude the liquid body and its reflections through the same coverage as foam.
-    if (!inputs.Underwater)
+    if (GE_FORWARD_WEATHER_SNOW && !inputs.Underwater)
         albedoCoverage = mix(albedoCoverage, 1.0, Light.uSnowCover.w);
 #endif
     // The standard environment lobe covers foam, paint and ice. The open water publishes its own
@@ -973,7 +973,7 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     o.subsurfaceColor = inputs.Look.Shallow.rgb;
     o.thickness = clamp(0.3 + waveHeight * 0.5, 0.0, 1.0);
 #ifdef GE_SCENE_WEATHER
-    if (Light.uSnowCover.w > 0.0 && !inputs.Underwater)
+    if (GE_FORWARD_WEATHER_SNOW && Light.uSnowCover.w > 0.0 && !inputs.Underwater)
     {
         float frozen = Light.uSnowCover.w;
         float powder;

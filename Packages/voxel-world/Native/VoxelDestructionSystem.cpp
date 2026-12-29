@@ -146,6 +146,15 @@ void VoxelDestructionSystem::ClearPendingCarves()
     m_PendingCarves.clear();
 }
 
+bool VoxelDestructionSystem::HasScheduledWork(ECS::World& world)
+{
+    if (m_BoundWorldId != 0u && m_BoundWorldId != world.GetWorldId())
+        return false;
+    if (!m_PendingCarves.empty() || m_Volume.PendingRemeshCount() != 0u)
+        return true;
+    return world.Query<ECS::Read<Components::VoxelDestructionComponent>>().Count() != 0u;
+}
+
 void VoxelDestructionSystem::Update(ECS::World& world, float32 deltaTime)
 {
     if (m_BoundWorldId == 0u)

@@ -24,6 +24,7 @@ public:
     void Update(ECS::World& world, float32 deltaTime) override;
     const char* GetName() const override { return "CutsceneSequencerSystem"; }
     bool RequiresExclusiveUpdate() const override { return true; }
+    bool HasScheduledWork(ECS::World& world) override;
 
     // Runtime API keyed by (worldId, entityBits).
     static void SetCues(std::uint64_t worldId,

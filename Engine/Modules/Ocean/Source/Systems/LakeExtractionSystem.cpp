@@ -110,6 +110,13 @@ void ExtractSplinePolygon(ECS::World& world,
 
 } // namespace
 
+bool LakeExtractionSystem::HasScheduledWork(ECS::World& world)
+{
+    if (m_HoldsLakes)
+        return true;
+    return world.Query<ECS::Read<Components::LakeSurface>>().Count() != 0u;
+}
+
 void LakeExtractionSystem::Update(ECS::World& world, float32 deltaTime)
 {
     if (!m_Services)

@@ -278,6 +278,11 @@ LlmResponse OpenAiCompatibleLlmBackend::Complete(const LlmRequest& request)
     return {std::move(content), true};
 }
 
+bool LlmNpcSystem::HasScheduledWork(ECS::World& world)
+{
+    return world.Query<ECS::Read<Components::LlmNpc>>().Count() != 0u;
+}
+
 void LlmNpcSystem::Update(ECS::World& world, float32 deltaTime)
 {
     bool hasAny = false;

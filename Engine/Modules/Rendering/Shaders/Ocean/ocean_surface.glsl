@@ -7,8 +7,8 @@
 layout(set = 2, binding = 32) uniform texture2D uOceanCloudPanoramaTex;
 vec4 OceanCloudReflection(vec3 direction, out bool captured)
 {
-    captured = uCloudPanoramaMode == 2u;
-    if (uCloudPanoramaMode == 0u || direction.y <= 0.0)
+    captured = GE_OCEAN_CLOUD_REFLECTION && uCloudPanoramaMode == 2u;
+    if (!GE_OCEAN_CLOUD_REFLECTION || uCloudPanoramaMode == 0u || direction.y <= 0.0)
         return vec4(0.0, 0.0, 0.0, 1.0);
     float z = abs(direction.x) + abs(direction.z) > 1e-6 ? direction.z : 1e-6;
     float u = atan(direction.x, z) / 6.28318530718 + 0.5;

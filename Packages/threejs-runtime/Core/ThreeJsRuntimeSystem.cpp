@@ -328,6 +328,13 @@ void ThreeJsRuntimeSystem::Update(ECS::World& world, float32 deltaTime)
     }
 }
 
+bool ThreeJsRuntimeSystem::HasScheduledWork(ECS::World& world)
+{
+    if ((m_Session && m_Session->IsRunning()) || m_CurrentEntity.IsValid() || m_RegisteredRenderServices != nullptr)
+        return true;
+    return world.Query<ECS::Read<Components::ThreeJsScene>>().Count() != 0u;
+}
+
 Engine::Renderer::RenderServices::ExternalRuntimePresentResult
 ThreeJsRuntimeSystem::HandleExternalPresent(Rendering::RenderGraph::RGFrame& frame, uint32_t width, uint32_t height)
 {

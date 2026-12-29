@@ -16,6 +16,7 @@ struct StoredRecord
     std::string RecipeJson = R"({"species":"English Oak","seed":334})";
     std::string Species = "English Oak";
     std::string Kind = "tree";
+    uint64_t Revision = 1;
     bool InteractivePreview = false;
     bool PreviewAffectsTextures = true;
 };
@@ -31,6 +32,13 @@ public:
         return id;
     }
 
+    uint64_t GetRevision(uint64_t id) const override
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        auto it = m_Records.find(id);
+        return it != m_Records.end() ? it->second.Revision : 0u;
+    }
+
     std::string GetRecipeJson(uint64_t id) const override
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
@@ -42,26 +50,24 @@ public:
     {
         std::string species;
         std::string kind;
-        try
+        const nlohmann::json parsed = nlohmann::json::parse(json, nullptr, false);
+        if (parsed.is_object())
         {
-            const nlohmann::json parsed = nlohmann::json::parse(json, nullptr, false);
-            if (parsed.is_object())
-            {
-                if (parsed.contains("asset") && parsed["asset"].is_string())
-                    kind = parsed["asset"].get<std::string>();
-                if (parsed.contains("species") && parsed["species"].is_string())
-                    species = parsed["species"].get<std::string>();
-                else if (kind == "grassTile" && parsed.contains("preset") && parsed["preset"].is_string())
-                    species = parsed["preset"].get<std::string>();
-            }
-        }
-        catch (...)
-        {
+            if (parsed.contains("asset") && parsed["asset"].is_string())
+                kind = parsed["asset"].get<std::string>();
+            if (parsed.contains("species") && parsed["species"].is_string())
+                species = parsed["species"].get<std::string>();
+            else if (kind == "grassTile" && parsed.contains("preset") && parsed["preset"].is_string())
+                species = parsed["preset"].get<std::string>();
         }
 
         std::lock_guard<std::mutex> lock(m_Mutex);
         StoredRecord& rec = m_Records[id];
-        rec.RecipeJson.assign(json);
+        if (rec.RecipeJson != json)
+        {
+            rec.RecipeJson.assign(json);
+            ++rec.Revision;
+        }
         if (!species.empty())
             rec.Species = std::move(species);
         if (!kind.empty())

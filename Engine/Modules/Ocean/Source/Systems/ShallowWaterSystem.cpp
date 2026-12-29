@@ -100,6 +100,13 @@ bool NearAnyShallowWater(const std::vector<ShallowWaterSnapshot>& pools,
 
 } // namespace
 
+bool ShallowWaterSystem::HasScheduledWork(ECS::World& world)
+{
+    if (m_HoldsBodies || !m_PrevBodies.Empty())
+        return true;
+    return world.Query<ECS::Read<Components::ShallowWater>>().Count() != 0u;
+}
+
 void ShallowWaterSystem::Update(ECS::World& world, float32 deltaTime)
 {
     if (!m_Services)

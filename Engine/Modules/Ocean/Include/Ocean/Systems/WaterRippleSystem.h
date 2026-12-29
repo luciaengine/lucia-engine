@@ -23,6 +23,9 @@ public:
     const char* GetName() const override { return "WaterRippleSystem"; }
     void Update(ECS::World& world, float32 deltaTime) override;
 
+protected:
+    bool HasScheduledWork(ECS::World& world) override;
+
 private:
     struct PoolRainState
     {

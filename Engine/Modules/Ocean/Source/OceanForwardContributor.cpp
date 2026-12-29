@@ -230,15 +230,18 @@ Rendering::GraphicsPipelineId OceanForwardContributor::SurfacePipelineId(Renderi
 }
 
 void OceanForwardContributor::ViewScratch::SetDrawSpecialization(bool localFFT, bool dynamicWaves,
-                                                                 bool waterMaterials)
+                                                                 bool waterMaterials,
+                                                                 bool cloudReflection)
 {
     constexpr uint32_t kOceanLocalFFTConstant = 318u;
     constexpr uint32_t kOceanDynWavesConstant = 319u;
     constexpr uint32_t kOceanWaterMaterialsConstant = 320u;
-    const std::array<uint32_t, 3> specState{
+    constexpr uint32_t kOceanCloudReflectionConstant = 326u;
+    const std::array<uint32_t, 4> specState{
         localFFT ? 1u : 0u,
         dynamicWaves ? 1u : 0u,
         waterMaterials ? 1u : 0u,
+        cloudReflection ? 1u : 0u,
     };
     if (DrawSpecState != specState)
     {
@@ -246,6 +249,7 @@ void OceanForwardContributor::ViewScratch::SetDrawSpecialization(bool localFFT, 
         DrawSpecialization.AddConstant(kOceanLocalFFTConstant, specState[0]);
         DrawSpecialization.AddConstant(kOceanDynWavesConstant, specState[1]);
         DrawSpecialization.AddConstant(kOceanWaterMaterialsConstant, specState[2]);
+        DrawSpecialization.AddConstant(kOceanCloudReflectionConstant, specState[3]);
         DrawSpecState = specState;
     }
 }
@@ -278,7 +282,7 @@ bool OceanForwardContributor::RequestSurfacePipeline(Rendering::ViewId viewId, R
         // A paused view has no dispatch stamp yet. Predict the streams available on resume.
         auto& scratch = ScratchForView(viewId);
         scratch.SetDrawSpecialization(m_Feature.IsLocalFFTReady(), DynamicWavesActive(m_Feature),
-                                      m_Feature.HasWaterMaterials());
+                                      m_Feature.HasWaterMaterials(), true);
         draw = &scratch.DrawSpecialization;
     }
     const auto request = [&](const Engine::Renderer::Material* surface, Rendering::MaterialKeyword keywords)
@@ -986,7 +990,8 @@ bool OceanForwardContributor::BuildForwardCommand(
     outCommand.Bindings = drawBindings;
     if (device->GetCapabilities().prefersForwardShaderSpecialization)
     {
-        scratch.SetDrawSpecialization(localFFTReady, dynWavesReady, materialBytes > 16u);
+        scratch.SetDrawSpecialization(localFFTReady, dynWavesReady, materialBytes > 16u,
+                                      panorama.IsValid());
         outCommand.Specialization = &scratch.DrawSpecialization;
     }
     if (outSampledCascades)

@@ -561,6 +561,8 @@ public:
     uint32 GetTerrainMaterialCount(uint32 paramsSlot) const { return m_TerrainMaterialCount[paramsSlot % kMaxFrames]; }
     bool HasTerrainPlanarMaterial(uint32 paramsSlot) const { return m_TerrainHasPlanarMaterial[paramsSlot % kMaxFrames]; }
     bool HasTerrainUntexturedVariation(uint32 paramsSlot) const { return m_TerrainHasUntexturedVariation[paramsSlot % kMaxFrames]; }
+    bool HasTerrainGrass(uint32 paramsSlot) const { return m_TerrainHasGrass[paramsSlot % kMaxFrames]; }
+    bool HasTerrainLayerNormalMaps(uint32 paramsSlot) const { return m_TerrainHasLayerNormalMaps[paramsSlot % kMaxFrames]; }
     // The parsed material libraries extraction authors that table from. Owned by the table's
     // owner; main-thread only, like the extraction pass that reads it.
     TerrainMaterialLibraryCache& MaterialLibraries() { return m_MaterialLibraries; }
@@ -738,6 +740,8 @@ private:
     uint32 m_TerrainMaterialCount[kMaxFrames] = {};
     bool m_TerrainHasPlanarMaterial[kMaxFrames] = {};
     bool m_TerrainHasUntexturedVariation[kMaxFrames] = {};
+    bool m_TerrainHasGrass[kMaxFrames] = {};
+    bool m_TerrainHasLayerNormalMaps[kMaxFrames] = {};
     // Grows element `fi`'s material table to `capacity` records, zero-filling a freshly created
     // buffer so an unwritten entry shades black rather than sampling whatever the memory held.
     // Caller holds m_Mutex.

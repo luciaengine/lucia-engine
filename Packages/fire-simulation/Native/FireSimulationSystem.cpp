@@ -470,6 +470,13 @@ std::shared_ptr<const Mesh> FireSimulationSystem::BuildFirePlumeMesh(
     return mesh;
 }
 
+bool FireSimulationSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_Cache.empty())
+        return true;
+    return world.Query<ECS::Read<Components::FireSimulation>>().Count() != 0u;
+}
+
 void FireSimulationSystem::Update(ECS::World& world, float32 deltaTime)
 {
     const std::uint64_t worldId = world.GetWorldId();

@@ -63,6 +63,11 @@ RuntimeStore& GetStore()
 
 } // namespace
 
+bool CutsceneSequencerSystem::HasScheduledWork(ECS::World& world)
+{
+    return world.Query<ECS::Read<Components::CutscenePlayer>>().Count() != 0u;
+}
+
 void CutsceneSequencerSystem::Update(ECS::World& world, float32 deltaTime)
 {
     const std::uint64_t worldId = world.GetWorldId();

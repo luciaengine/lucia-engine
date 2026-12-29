@@ -139,6 +139,7 @@ public:
     ~IntertidalSystem() override;
 
     bool RequiresExclusiveUpdate() const override { return true; }
+    bool HasScheduledWork(ECS::World& world) override;
     const char* GetName() const override { return "IntertidalWater"; }
 
     void Update(ECS::World& world, float32 deltaTime) override;

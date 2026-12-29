@@ -71,6 +71,9 @@ public:
     static void ReleaseActiveFireStats(std::uint64_t worldId, ECS::EntityHandle entity);
     static void ClearActiveFireStats();
 
+protected:
+    bool HasScheduledWork(ECS::World& world) override;
+
 private:
     struct EntityKey
     {

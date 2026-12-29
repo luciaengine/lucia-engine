@@ -7,6 +7,7 @@
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "ProcThreeTreeBranchWelder.h"
+#include "Assets/MeshLODGeometry.h"
 #include "ProcThreeTreeComponent.h"
 #include "ProcThreeTreeMatsynth.h"
 #include "ProcThreeTreeNativeBackend.h"
@@ -263,22 +264,64 @@ TEST(ProcThreeTreeNativeTest, NativeFastPathGeneratesTreeWithPbrMips)
 
 TEST(ProcThreeTreeNativeTest, GenerateLodsPopulatesMeshExtraLods)
 {
-    GenerationOptions opts{};
-    opts.GenerateLODs = true;
-    opts.LodProfile = "balanced";
-    opts.GenerateColliders = true;
-    opts.GenerateMaps = false;
+    Components::ProcThreeTree defaultComp{};
+    EXPECT_TRUE(defaultComp.GenerateLODs);
+
+    GenerationOptions defaultOpts{};
+    EXPECT_TRUE(defaultOpts.GenerateLODs);
+    defaultOpts.LodProfile = "balanced";
+    defaultOpts.GenerateColliders = true;
+    defaultOpts.GenerateMaps = false;
 
     GeneratedAsset asset{};
     std::string err;
     ASSERT_TRUE(ProcThreeTreeRuntime::Get().GenerateAsset(
         R"({"species":"English Oak","seed":334,"resolution":128,"detail":"balanced"})",
-        opts, asset, err)) << err;
+        defaultOpts, asset, err)) << err;
 
     EXPECT_EQ(asset.Backend, "native-cpp23");
-    EXPECT_FALSE(asset.Wood.ExtraLODs.empty());
-    EXPECT_FALSE(asset.Foliage.ExtraLODs.empty());
-    EXPECT_GT(asset.Stats.LodCount, 1u);
+    EXPECT_GE(asset.Wood.LODCount(), 3u);
+    EXPECT_GE(asset.Foliage.LODCount(), 3u);
+    EXPECT_EQ(asset.Wood.ExtraLODCoverage.size(), asset.Wood.ExtraLODs.size());
+    EXPECT_EQ(asset.Foliage.ExtraLODCoverage.size(), asset.Foliage.ExtraLODs.size());
+    EXPECT_LT(asset.Foliage.LODIndices(1u).size(), (asset.Foliage.LODIndices(0u).size() * 65u) / 100u);
+    EXPECT_LT(asset.Foliage.LODIndices(2u).size(), asset.Foliage.LODIndices(1u).size());
+    EXPECT_EQ(ResolveMeshLODGeometry(asset.Wood).Issue, MeshLODGeometryIssue::None);
+    EXPECT_EQ(ResolveMeshLODGeometry(asset.Foliage).Issue, MeshLODGeometryIssue::None);
+    EXPECT_GT(asset.Stats.LodCount, 2u);
+}
+
+TEST(ProcThreeTreeNativeTest, NonPreviewAsyncBuildsDeduplicateByVariantHash)
+{
+    auto& service = ProcThreeTreeService::Get();
+    service.Shutdown();
+    const uint64_t worldId = 7771u;
+    const std::string recipe = R"({"species":"English Oak","seed":909,"resolution":128,"detail":"balanced"})";
+    Components::ProcThreeTree comp{};
+    comp.GenerateLODs = true;
+    comp.GenerateColliders = false;
+    const uint64_t hash = ComputeVariantHash(comp, recipe);
+
+    for (uint64_t i = 1; i <= 12; ++i)
+    {
+        service.EnqueueAsyncBuild(worldId, ECS::EntityHandle::FromBits(i), hash, comp, recipe,
+                                  /*interactivePreview=*/false, /*generateMaps=*/false);
+    }
+
+    EXPECT_TRUE(service.HasWorkForWorld(worldId));
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        service.CommitCompletedVariantBuilds(16u);
+        if (service.FindVariant(hash).Hash != 0u)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    EXPECT_NE(service.FindVariant(hash).Hash, 0u);
+    EXPECT_EQ(service.CompletedVariantBuildCount(), 1u);
+    service.Shutdown();
 }
 
 TEST(ProcThreeTreeComponentTest, PackageDiscoverySeparatesRuntimeAndEditorRoots)

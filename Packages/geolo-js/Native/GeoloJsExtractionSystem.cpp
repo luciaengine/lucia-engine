@@ -27,6 +27,13 @@ GeoloJsExtractionSystem::GeoloJsExtractionSystem(
 
 GeoloJsExtractionSystem::~GeoloJsExtractionSystem() = default;
 
+bool GeoloJsExtractionSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_Cache.Empty())
+        return true;
+    return world.Query<ECS::Read<Components::GeoloFormation>>().Count() != 0u;
+}
+
 void GeoloJsExtractionSystem::Update(ECS::World& world, float /*deltaTime*/)
 {
     const uint64_t worldId = world.GetWorldId();

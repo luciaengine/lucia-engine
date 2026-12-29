@@ -79,6 +79,13 @@ struct RainPoolControl
 };
 } // namespace
 
+bool WaterRippleSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_PrevSplasherPos.Empty() || !m_PoolRainState.Empty())
+        return true;
+    return world.Query<ECS::Read<Components::WaterRipplePool>>().Count() != 0u;
+}
+
 void WaterRippleSystem::Update(ECS::World& world, float32 deltaTime)
 {
     if (!m_Services)

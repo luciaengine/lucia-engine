@@ -312,6 +312,16 @@ void GarmentClothSystem::ClearWorld(std::uint64_t worldId)
     }
 }
 
+bool GarmentClothSystem::HasScheduledWork(ECS::World& world)
+{
+    {
+        std::lock_guard<std::mutex> lock(g_SessionMutex);
+        if (!g_Sessions.empty())
+            return true;
+    }
+    return world.Query<ECS::Read<Components::GarmentCloth>>().Count() != 0u;
+}
+
 void GarmentClothSystem::ClearAll()
 {
     std::lock_guard<std::mutex> lock(g_SessionMutex);

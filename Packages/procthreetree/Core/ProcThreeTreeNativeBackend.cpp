@@ -711,6 +711,22 @@ void ApplyGeneratedLods(GeneratedAsset& asset, const GenerationOptions& options)
         cfg.TargetRatios[3] = 0.10f;
     }
 
+    auto fillLodCoverages = [&](Mesh& mesh, const std::array<float, 3>& coverages) {
+        mesh.ExtraLODCoverage.clear();
+        if (mesh.ExtraLODs.empty())
+            return;
+        mesh.ExtraLODCoverage.reserve(mesh.ExtraLODs.size());
+        for (size_t k = 0; k < mesh.ExtraLODs.size(); ++k)
+            mesh.ExtraLODCoverage.push_back(coverages[std::min(k, coverages.size() - 1u)]);
+        mesh.AuthoredLODs = true;
+    };
+
+    std::array<float, 3> lodCoverages{0.45f, 0.24f, 0.12f};
+    if (options.LodProfile == "mobile")
+        lodCoverages = {0.40f, 0.18f, 0.10f};
+    else if (options.LodProfile == "game")
+        lodCoverages = {0.42f, 0.20f, 0.10f};
+
     if (!asset.Wood.Vertices.empty() && !asset.Wood.Indices.empty() && asset.Wood.ExtraLODs.empty())
     {
         // Lock primary trunk-core vertices so the trunk silhouette stays anchored across LODs.
@@ -759,11 +775,112 @@ void ApplyGeneratedLods(GeneratedAsset& asset, const GenerationOptions& options)
                 ? &trunkLocks
                 : nullptr;
         GenerateMeshLODsInto(asset.Wood, cfg, nullptr, locksPtr);
+        fillLodCoverages(asset.Wood, lodCoverages);
     }
     if (!asset.CutWood.Vertices.empty() && !asset.CutWood.Indices.empty() && asset.CutWood.ExtraLODs.empty())
+    {
         GenerateMeshLODsInto(asset.CutWood, cfg);
+        fillLodCoverages(asset.CutWood, lodCoverages);
+    }
     if (!asset.Foliage.Vertices.empty() && !asset.Foliage.Indices.empty() && asset.Foliage.ExtraLODs.empty())
-        GenerateMeshLODsInto(asset.Foliage, cfg);
+    {
+        // Detect disconnected leaf/flower/twig cards via union-find over vertex indices.
+        // meshopt_simplify struggles with open-border card clusters, so thin cards uniformly
+        // using a golden-ratio hash per component when the mesh is card-based.
+        const uint32_t vCount = static_cast<uint32_t>(asset.Foliage.Vertices.size());
+        const size_t triCount = asset.Foliage.Indices.size() / 3u;
+        std::vector<uint32_t> parent(vCount);
+        std::vector<uint8_t> rank(vCount, 0u);
+        for (uint32_t i = 0; i < vCount; ++i)
+            parent[i] = i;
+        auto findRoot = [&](uint32_t x) {
+            uint32_t r = x;
+            while (parent[r] != r)
+                r = parent[r];
+            while (parent[x] != r)
+            {
+                const uint32_t next = parent[x];
+                parent[x] = r;
+                x = next;
+            }
+            return r;
+        };
+        auto unite = [&](uint32_t a, uint32_t b) {
+            if (a >= vCount || b >= vCount)
+                return;
+            a = findRoot(a);
+            b = findRoot(b);
+            if (a == b)
+                return;
+            if (rank[a] < rank[b])
+                std::swap(a, b);
+            parent[b] = a;
+            if (rank[a] == rank[b])
+                ++rank[a];
+        };
+        for (size_t t = 0; t + 2u < asset.Foliage.Indices.size(); t += 3u)
+        {
+            unite(asset.Foliage.Indices[t], asset.Foliage.Indices[t + 1u]);
+            unite(asset.Foliage.Indices[t + 1u], asset.Foliage.Indices[t + 2u]);
+        }
+
+        std::vector<uint32_t> rootToComp(vCount, 0xFFFFFFFFu);
+        uint32_t componentCount = 0u;
+        for (size_t t = 0; t + 2u < asset.Foliage.Indices.size(); t += 3u)
+        {
+            const uint32_t idx0 = asset.Foliage.Indices[t];
+            if (idx0 >= vCount)
+                continue;
+            const uint32_t r = findRoot(idx0);
+            if (rootToComp[r] == 0xFFFFFFFFu)
+                rootToComp[r] = componentCount++;
+        }
+
+        if (componentCount >= 16u && triCount <= static_cast<size_t>(componentCount) * 16u)
+        {
+            std::vector<uint32_t> triComp(triCount, 0u);
+            for (size_t t = 0; t < triCount; ++t)
+            {
+                const uint32_t idx0 = asset.Foliage.Indices[t * 3u];
+                triComp[t] = (idx0 < vCount) ? rootToComp[findRoot(idx0)] : 0u;
+            }
+
+            asset.Foliage.ExtraLODs.clear();
+            asset.Foliage.ExtraLODErrors.clear();
+            asset.Foliage.ExtraLODSloppy.clear();
+            asset.Foliage.ExtraLODVertices.clear();
+            asset.Foliage.ExtraLODColor0.clear();
+
+            size_t prevIndexCount = asset.Foliage.Indices.size();
+            for (uint32_t lod = 1u; lod < cfg.LodCount; ++lod)
+            {
+                const float ratio = std::clamp(cfg.TargetRatios[lod], 0.01f, 0.99f);
+                const uint32_t threshold = static_cast<uint32_t>(ratio * 65536.0f);
+                Vector<uint32> lodIndices;
+                lodIndices.reserve(static_cast<size_t>(prevIndexCount * ratio) + 6u);
+                for (size_t t = 0; t < triCount; ++t)
+                {
+                    const uint32_t hash16 = (triComp[t] * 2654435761u) >> 16;
+                    if (hash16 < threshold)
+                    {
+                        lodIndices.push_back(asset.Foliage.Indices[t * 3u]);
+                        lodIndices.push_back(asset.Foliage.Indices[t * 3u + 1u]);
+                        lodIndices.push_back(asset.Foliage.Indices[t * 3u + 2u]);
+                    }
+                }
+                if (lodIndices.empty() || lodIndices.size() >= prevIndexCount)
+                    continue;
+                prevIndexCount = lodIndices.size();
+                asset.Foliage.ExtraLODs.push_back(std::move(lodIndices));
+            }
+            fillLodCoverages(asset.Foliage, lodCoverages);
+        }
+        else
+        {
+            GenerateMeshLODsInto(asset.Foliage, cfg);
+            fillLodCoverages(asset.Foliage, lodCoverages);
+        }
+    }
 
     asset.Stats.LodCount =
         1u + static_cast<uint32_t>(std::max({asset.Wood.ExtraLODs.size(),

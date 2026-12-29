@@ -59,6 +59,11 @@ RuntimeStore& GetStore()
 
 } // namespace
 
+bool GameFeelSystem::HasScheduledWork(ECS::World& world)
+{
+    return world.Query<ECS::Read<Components::GameFeel>>().Count() != 0u;
+}
+
 void GameFeelSystem::Update(ECS::World& world, float32 deltaTime)
 {
     const std::uint64_t worldId = world.GetWorldId();

@@ -168,6 +168,11 @@ void MlsMpmSimulationSystem::StepVolume(std::uint64_t volumeId,
     }
 }
 
+bool MlsMpmSimulationSystem::HasScheduledWork(ECS::World& world)
+{
+    return world.Query<ECS::Read<Components::MlsMpmVolumeComponent>>().Count() != 0u;
+}
+
 void MlsMpmSimulationSystem::Update(ECS::World& world, float32 deltaTime)
 {
     MlsMpmTickResult result{};

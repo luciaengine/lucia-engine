@@ -23,6 +23,13 @@ WateryJsExtractionSystem::WateryJsExtractionSystem(
 {
 }
 
+bool WateryJsExtractionSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_Cache.Empty())
+        return true;
+    return world.Query<ECS::Read<Components::WateryWaterBody>>().Count() != 0u;
+}
+
 void WateryJsExtractionSystem::Update(ECS::World& world, float32 /*deltaTime*/)
 {
     const std::uint64_t worldId = world.GetWorldId();

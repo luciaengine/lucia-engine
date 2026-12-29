@@ -24,6 +24,17 @@
 
 namespace GameEngine::Engine::Renderer
 {
+bool SnowCoverSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_Services)
+        return false;
+    const auto id = world.GetWorldId();
+    if (m_Caps.Find(id) != nullptr)
+        return true;
+    const auto* weather = m_Services->FindWorldWeatherWind(id);
+    return weather && weather->Snow.Cover.x * weather->Snow.Optics.w > 0.012f;
+}
+
 void SnowCoverSystem::Update(ECS::World& world, float32)
 {
     if (!m_Services)

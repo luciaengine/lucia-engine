@@ -27,6 +27,13 @@ KonstruktExtractionSystem::KonstruktExtractionSystem(
 
 KonstruktExtractionSystem::~KonstruktExtractionSystem() = default;
 
+bool KonstruktExtractionSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_Cache.Empty())
+        return true;
+    return world.Query<ECS::Read<Components::KonstruktStructure>>().Count() != 0u;
+}
+
 void KonstruktExtractionSystem::Update(ECS::World& world, float /*deltaTime*/)
 {
     const uint64_t worldId = world.GetWorldId();

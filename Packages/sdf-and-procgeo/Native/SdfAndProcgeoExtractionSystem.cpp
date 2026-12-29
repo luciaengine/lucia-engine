@@ -44,6 +44,13 @@ void SdfAndProcgeoExtractionSystem::ClearCache()
     m_Cache.clear();
 }
 
+bool SdfAndProcgeoExtractionSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_Cache.empty())
+        return true;
+    return world.Query<ECS::Read<Components::SdfProceduralGeometry>>().Count() != 0u;
+}
+
 void SdfAndProcgeoExtractionSystem::Update(ECS::World& world, float32 /*deltaTime*/)
 {
     m_ChangedCasters.clear();

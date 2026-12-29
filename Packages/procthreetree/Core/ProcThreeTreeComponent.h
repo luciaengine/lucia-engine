@@ -47,7 +47,7 @@ struct ProcThreeTree
     float WindDirectionDeg = 0.0f;
 
     // Generation toggles
-    bool GenerateLODs = false;
+    bool GenerateLODs = true;
     ProcThreeTreeLodProfile LodProfile = ProcThreeTreeLodProfile::Balanced;
     bool GenerateColliders = true;
     ProcThreeTreeColliderMode ColliderMode = ProcThreeTreeColliderMode::Trunk;
@@ -82,6 +82,7 @@ class IProcThreeTreeDataStore
 public:
     virtual ~IProcThreeTreeDataStore() = default;
     virtual uint64_t Allocate() = 0;
+    virtual uint64_t GetRevision(uint64_t /*id*/) const { return 0; }
     virtual std::string GetRecipeJson(uint64_t id) const = 0;
     virtual void SetRecipeJson(uint64_t id, std::string_view json) = 0;
     virtual std::string GetSpecies(uint64_t id) const = 0;
@@ -104,6 +105,11 @@ inline IProcThreeTreeDataStore& EnsureDataStore(Components::ProcThreeTree& comp)
     if (comp.DataId == 0u)
         comp.DataId = comp.DataStore->Allocate();
     return *comp.DataStore;
+}
+
+inline uint64_t GetRecipeRevision(const Components::ProcThreeTree& comp)
+{
+    return (comp.DataStore && comp.DataId != 0u) ? comp.DataStore->GetRevision(comp.DataId) : 0u;
 }
 
 inline std::string GetRecipeJson(const Components::ProcThreeTree& comp)

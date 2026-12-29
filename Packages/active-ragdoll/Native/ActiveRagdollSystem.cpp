@@ -155,6 +155,16 @@ void InitializeState(RuntimeState& state,
 
 } // namespace
 
+bool ActiveRagdollSystem::HasScheduledWork(ECS::World& world)
+{
+    {
+        std::lock_guard<std::mutex> lock(g_StateMutex);
+        if (!g_States.empty())
+            return true;
+    }
+    return world.Query<ECS::Read<Components::ActiveRagdoll>>().Count() != 0u;
+}
+
 void ActiveRagdollSystem::Update(ECS::World& world, float32 deltaTime)
 {
     const std::uint64_t worldId = world.GetWorldId();

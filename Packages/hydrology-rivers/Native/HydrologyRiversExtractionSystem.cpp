@@ -27,6 +27,13 @@ HydrologyRiversExtractionSystem::HydrologyRiversExtractionSystem(
 {
 }
 
+bool HydrologyRiversExtractionSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_Cache.empty())
+        return true;
+    return world.Query<ECS::Read<Components::HydrologyRiver>>().Count() != 0u;
+}
+
 void HydrologyRiversExtractionSystem::Update(ECS::World& world, float32 /*deltaTime*/)
 {
     const std::uint64_t worldId = world.GetWorldId();

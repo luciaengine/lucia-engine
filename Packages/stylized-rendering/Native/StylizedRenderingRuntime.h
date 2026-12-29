@@ -46,6 +46,7 @@ public:
     void SetActiveProfile(const StylizedRenderingProfileSnapshot& snapshot);
 
     bool TryGetActiveProfile(StylizedRenderingProfileSnapshot& outSnapshot) const;
+    bool HasActiveProfile() const;
 
     void Clear();
     void ClearIfEntity(std::uint64_t worldId, ECS::EntityHandle entity);
@@ -68,6 +69,7 @@ public:
 
     const char* GetName() const override { return "StylizedRenderingExtraction"; }
     bool RequiresExclusiveUpdate() const override { return true; }
+    bool HasScheduledWork(ECS::World& world) override;
     void Update(ECS::World& world, float32 deltaTime) override;
 };
 

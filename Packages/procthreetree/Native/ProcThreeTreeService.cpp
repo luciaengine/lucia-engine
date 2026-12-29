@@ -284,6 +284,38 @@ void SyncComponentRuntimeFields(Components::ProcThreeTree& comp,
     comp.RuntimeLeafCount = variant.LeafCount;
 }
 
+void SyncComponentRuntimeFields(Components::ProcThreeTree& comp,
+                                const ProcThreeTreeRuntimeState& state,
+                                const ProcThreeTreeRenderInfo& info)
+{
+    comp.RuntimeVariantHash = state.VariantHash;
+    comp.RuntimeCombinedMeshHandleId = state.CombinedMeshHandleId;
+    comp.RuntimeWoodMeshHandleId = state.WoodMeshHandleId;
+    comp.RuntimeFoliageMeshHandleId = state.FoliageMeshHandleId;
+    comp.RuntimeWoodInstanceIndex = state.WoodInstanceIndex;
+    comp.RuntimeFoliageInstanceIndex = state.FoliageInstanceIndex;
+    std::copy(state.MeshGuid.GetData().begin(), state.MeshGuid.GetData().end(), comp.RuntimeMeshGuid.begin());
+    comp.RuntimeVertexCount = info.VertexCount;
+    comp.RuntimeTriangleCount = info.TriangleCount;
+    comp.RuntimeLeafCount = info.LeafCount;
+}
+
+uint64_t ComputeComponentSettingsHash(const Components::ProcThreeTree& comp)
+{
+    uint64_t h = Hashing::kFnv1a64OffsetBasis;
+    h = Hashing::HashCombine(h, comp.GenerateLODs ? 1ull : 0ull);
+    h = Hashing::HashCombine(h, static_cast<uint64_t>(comp.LodProfile));
+    h = Hashing::HashCombine(h, comp.GenerateColliders ? 1ull : 0ull);
+    h = Hashing::HashCombine(h, static_cast<uint64_t>(comp.ColliderMode));
+    h = Hashing::HashCombine(h, comp.WindEnabled ? 1ull : 0ull);
+    h = Hashing::HashCombine(h, comp.UseSceneWindVolumes ? 1ull : 0ull);
+    h = HashFloatBits(h, comp.WindStrength);
+    h = HashFloatBits(h, comp.WindSpeed);
+    h = HashFloatBits(h, comp.WindFlutter);
+    h = HashFloatBits(h, comp.WindDirectionDeg);
+    return h == 0 ? 1ull : h;
+}
+
 uint64_t ComputeGeometryHash(const Components::ProcThreeTree& comp, const std::string& recipeJson)
 {
     uint64_t h = Hashing::Fnv1a64(recipeJson.data(), recipeJson.size());
@@ -430,7 +462,12 @@ void ProcThreeTreeService::StopWorker()
         m_LatestRequestedTags.clear();
         m_InFlightEntities.clear();
         m_CompletedAsyncBuilds.clear();
+        m_PendingVariantBuilds.Clear();
+        m_InFlightVariantHashes.Clear();
+        m_CompletedVariantBuilds.Clear();
     }
+    m_HasIdleResources.store(false, std::memory_order_relaxed);
+    m_CompletedVariantBuildCount.store(0u, std::memory_order_release);
     m_WorkerCv.notify_all();
     for (std::thread& t : m_WorkerThreads)
     {
@@ -444,6 +481,7 @@ void ProcThreeTreeService::WorkerLoop()
 {
     while (true)
     {
+        bool isVariantBuild = false;
         RuntimeKey key{};
         AsyncBuildRequest req{};
         uint64_t reqTag = 0;
@@ -458,6 +496,8 @@ void ProcThreeTreeService::WorkerLoop()
                     if (!m_InFlightEntities.contains(pendingKey))
                         return true;
                 }
+                if (!m_PendingVariantBuilds.Empty())
+                    return true;
                 return false;
             });
             if (m_WorkerStop)
@@ -471,14 +511,28 @@ void ProcThreeTreeService::WorkerLoop()
                     break;
                 }
             }
-            if (chosen == m_PendingAsyncBuilds.end())
+            if (chosen != m_PendingAsyncBuilds.end())
+            {
+                key = chosen->first;
+                req = std::move(chosen->second);
+                m_PendingAsyncBuilds.erase(chosen);
+                m_InFlightEntities.insert(key);
+                if (auto tagIt = m_LatestRequestedTags.find(key); tagIt != m_LatestRequestedTags.end())
+                    reqTag = tagIt->second;
+            }
+            else if (!m_PendingVariantBuilds.Empty())
+            {
+                isVariantBuild = true;
+                auto vit = m_PendingVariantBuilds.begin();
+                const uint64_t hash = vit->first;
+                req = std::move(vit->second);
+                m_PendingVariantBuilds.Erase(hash);
+                m_InFlightVariantHashes.InsertOrAssign(hash, uint8_t{1});
+            }
+            else
+            {
                 continue;
-            key = chosen->first;
-            req = std::move(chosen->second);
-            m_PendingAsyncBuilds.erase(chosen);
-            m_InFlightEntities.insert(key);
-            if (auto tagIt = m_LatestRequestedTags.find(key); tagIt != m_LatestRequestedTags.end())
-                reqTag = tagIt->second;
+            }
         }
 
         GenerationOptions opts{};
@@ -500,8 +554,6 @@ void ProcThreeTreeService::WorkerLoop()
         std::string error;
         if (ProcThreeTreeRuntime::Get().GenerateAsset(req.Inputs.RecipeJson, opts, result.Asset, error))
         {
-            if (opts.GenerateLODs)
-                ApplyGeneratedLods(result.Asset, opts);
             result.Succeeded = true;
         }
         else
@@ -512,14 +564,27 @@ void ProcThreeTreeService::WorkerLoop()
         bool notifyNext = false;
         {
             std::lock_guard<std::mutex> wlock(m_WorkerMutex);
-            m_InFlightEntities.erase(key);
-            if (!m_WorkerStop)
+            if (isVariantBuild)
             {
-                auto tagIt = m_LatestRequestedTags.find(key);
-                const bool stillLatest = (tagIt == m_LatestRequestedTags.end() || tagIt->second == reqTag);
-                if (stillLatest && !m_PendingAsyncBuilds.contains(key))
-                    m_CompletedAsyncBuilds.insert_or_assign(key, std::move(result));
-                notifyNext = m_PendingAsyncBuilds.contains(key);
+                m_InFlightVariantHashes.Erase(req.DesiredHash);
+                if (!m_WorkerStop && result.Succeeded)
+                {
+                    m_CompletedVariantBuilds.InsertOrAssign(req.DesiredHash, std::move(result));
+                    m_CompletedVariantBuildCount.fetch_add(1u, std::memory_order_release);
+                }
+                notifyNext = !m_PendingAsyncBuilds.empty() || !m_PendingVariantBuilds.Empty();
+            }
+            else
+            {
+                m_InFlightEntities.erase(key);
+                if (!m_WorkerStop)
+                {
+                    auto tagIt = m_LatestRequestedTags.find(key);
+                    const bool stillLatest = (tagIt == m_LatestRequestedTags.end() || tagIt->second == reqTag);
+                    if (stillLatest && !m_PendingAsyncBuilds.contains(key))
+                        m_CompletedAsyncBuilds.insert_or_assign(key, std::move(result));
+                    notifyNext = m_PendingAsyncBuilds.contains(key) || !m_PendingVariantBuilds.Empty();
+                }
             }
         }
         if (notifyNext)
@@ -658,8 +723,43 @@ void ProcThreeTreeService::EnqueueAsyncBuild(uint64_t worldId, ECS::EntityHandle
                                              const std::string& recipeJson,
                                              bool interactivePreview, bool generateMaps)
 {
+    if (!interactivePreview)
+    {
+        {
+            std::lock_guard<std::mutex> lock(m_Mutex);
+            if (m_Variants.Find(desiredHash) != nullptr)
+                return;
+        }
+        std::lock_guard<std::mutex> wlock(m_WorkerMutex);
+        if (m_PendingVariantBuilds.Find(desiredHash) != nullptr ||
+            m_InFlightVariantHashes.Find(desiredHash) != nullptr ||
+            m_CompletedVariantBuilds.Find(desiredHash) != nullptr)
+            return;
+        AsyncBuildRequest req{};
+        req.WorldId = worldId;
+        req.Entity = entity;
+        req.DesiredHash = desiredHash;
+        req.InteractivePreview = false;
+        req.GenerateMaps = generateMaps;
+        req.Inputs.RecipeJson = recipeJson;
+        req.Inputs.GenerateLODs = comp.GenerateLODs;
+        req.Inputs.LodProfile = comp.LodProfile;
+        req.Inputs.GenerateColliders = comp.GenerateColliders;
+        req.Inputs.ColliderMode = comp.ColliderMode;
+        req.Inputs.WindEnabled = comp.WindEnabled;
+        req.Inputs.UseSceneWindVolumes = comp.UseSceneWindVolumes;
+        req.Inputs.WindStrength = comp.WindStrength;
+        req.Inputs.WindSpeed = comp.WindSpeed;
+        req.Inputs.WindFlutter = comp.WindFlutter;
+        req.Inputs.WindDirectionDeg = comp.WindDirectionDeg;
+        EnsureWorkerStartedLocked();
+        m_PendingVariantBuilds.InsertOrAssign(desiredHash, std::move(req));
+        m_WorkerCv.notify_one();
+        return;
+    }
+
     const RuntimeKey key{worldId, entity.Bits()};
-    const uint64_t tag = desiredHash ^ (interactivePreview ? 0x1000000000000000ull : 0ull)
+    const uint64_t tag = desiredHash ^ 0x1000000000000000ull
                                      ^ (generateMaps ? 0x2000000000000000ull : 0ull);
     {
         std::lock_guard<std::mutex> lock(m_Mutex);
@@ -673,7 +773,7 @@ void ProcThreeTreeService::EnqueueAsyncBuild(uint64_t worldId, ECS::EntityHandle
     req.WorldId = worldId;
     req.Entity = entity;
     req.DesiredHash = desiredHash;
-    req.InteractivePreview = interactivePreview;
+    req.InteractivePreview = true;
     req.GenerateMaps = generateMaps;
     req.Inputs.RecipeJson = recipeJson;
     req.Inputs.GenerateLODs = comp.GenerateLODs;
@@ -694,6 +794,67 @@ void ProcThreeTreeService::EnqueueAsyncBuild(uint64_t worldId, ECS::EntityHandle
         m_PendingAsyncBuilds.insert_or_assign(key, std::move(req));
     }
     m_WorkerCv.notify_one();
+}
+
+std::size_t ProcThreeTreeService::CommitCompletedVariantBuilds(std::size_t maxCount)
+{
+    std::vector<std::pair<uint64_t, AsyncBuildResult>> ready;
+    {
+        std::lock_guard<std::mutex> wlock(m_WorkerMutex);
+        if (m_CompletedVariantBuilds.Empty())
+            return 0u;
+        ready.reserve(maxCount > 0 ? std::min(maxCount, m_CompletedVariantBuilds.Size())
+                                   : m_CompletedVariantBuilds.Size());
+        for (auto& [hash, res] : m_CompletedVariantBuilds)
+        {
+            ready.emplace_back(hash, std::move(res));
+            if (maxCount > 0 && ready.size() >= maxCount)
+                break;
+        }
+        for (const auto& [hash, _] : ready)
+            m_CompletedVariantBuilds.Erase(hash);
+    }
+
+    if (ready.empty())
+        return 0u;
+
+    std::size_t committed = 0u;
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (!m_RenderServices)
+        return 0u;
+
+    for (auto& [hash, res] : ready)
+    {
+        if (!res.Succeeded || m_Variants.Find(hash) != nullptr)
+            continue;
+        ProcThreeTreeVariant variant{};
+        variant.Hash = hash;
+        if (m_FreeSlots.empty())
+            variant.Slot = m_NextSlot++;
+        else
+        {
+            variant.Slot = m_FreeSlots.back();
+            m_FreeSlots.pop_back();
+        }
+        variant.RefCount = 0u;
+        variant.IdleSinceSweep = m_SweepTick;
+        variant.MeshKey = VariantMeshKey(hash);
+        variant.WoodMaterialGuid = VariantMaterialKey(variant.Slot, "wood");
+        variant.CutWoodMaterialGuid = VariantMaterialKey(variant.Slot, "cutwood");
+        variant.FoliageMaterialGuid = VariantMaterialKey(variant.Slot, "foliage");
+
+        VariantBuildInputs inputs{};
+        inputs.RecipeJson = res.Asset.RecipeJson;
+        inputs.GenerateLODs = (res.Asset.Stats.LodCount > 1u);
+        inputs.GenerateColliders = !res.Asset.Colliders.empty();
+
+        UploadVariantFromAsset(variant, inputs, res.Asset, res.GeneratedMaps, nullptr);
+        m_Inputs.InsertOrAssign(hash, std::move(inputs));
+        m_Variants.InsertOrAssign(hash, variant);
+        m_HasIdleResources.store(true, std::memory_order_relaxed);
+        ++committed;
+    }
+    return committed;
 }
 
 std::vector<ProcThreeTreeService::AsyncBuildResult> ProcThreeTreeService::TakeCompletedAsyncBuilds(
@@ -940,7 +1101,10 @@ void ProcThreeTreeService::ReleaseVariant(uint64_t hash)
     if (!variant || variant->RefCount == 0)
         return;
     if (--variant->RefCount == 0)
+    {
         variant->IdleSinceSweep = m_SweepTick;
+        m_HasIdleResources.store(true, std::memory_order_relaxed);
+    }
 }
 
 void ProcThreeTreeService::SweepUnusedVariants()
@@ -1022,6 +1186,20 @@ void ProcThreeTreeService::SweepUnusedVariants()
             m_TextureSets.Erase(texHash);
         }
     }
+
+    bool anyIdle = false;
+    for (const auto& [hash, variant] : m_Variants)
+    {
+        if (variant.RefCount == 0) { anyIdle = true; break; }
+    }
+    if (!anyIdle)
+    {
+        for (const auto& [texHash, texSet] : m_TextureSets)
+        {
+            if (texSet.RefCount == 0) { anyIdle = true; break; }
+        }
+    }
+    m_HasIdleResources.store(anyIdle, std::memory_order_relaxed);
 }
 
 bool ProcThreeTreeService::HasTextureSetLocked(uint64_t textureHash) const
@@ -1057,7 +1235,10 @@ void ProcThreeTreeService::ReleaseTextureSetLocked(uint64_t textureHash)
     if (!set || set->RefCount == 0)
         return;
     if (--set->RefCount == 0)
+    {
         set->IdleSinceSweep = m_SweepTick;
+        m_HasIdleResources.store(true, std::memory_order_relaxed);
+    }
 }
 
 void ProcThreeTreeService::DiscardTextureSetResources(Engine::Renderer::RenderServices* renderServices,
@@ -1100,6 +1281,98 @@ ProcThreeTreeVariant ProcThreeTreeService::FindRuntimeVariant(uint64_t worldId,
     }
     const ProcThreeTreeVariant* v = m_Variants.Find(state.VariantHash);
     return v ? *v : ProcThreeTreeVariant{};
+}
+
+bool ProcThreeTreeService::FindRuntimeRenderInfo(uint64_t worldId,
+                                                 ECS::EntityHandle entity,
+                                                 const ProcThreeTreeRuntimeState& state,
+                                                 ProcThreeTreeRenderInfo& outInfo) const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const ProcThreeTreeVariant* v = nullptr;
+    if (state.IsPreview)
+    {
+        auto it = m_PreviewVariants.find(RuntimeKey{worldId, entity.Bits()});
+        if (it != m_PreviewVariants.end())
+            v = &it->second;
+    }
+    else
+    {
+        v = m_Variants.Find(state.VariantHash);
+    }
+    if (!v || v->Hash == 0)
+        return false;
+    outInfo.Hash = v->Hash;
+    outInfo.MeshKey = v->MeshKey;
+    outInfo.WoodMaterialGuid = v->WoodMaterialGuid;
+    outInfo.CutWoodMaterialGuid = v->CutWoodMaterialGuid;
+    outInfo.FoliageMaterialGuid = v->FoliageMaterialGuid;
+    outInfo.Combined = v->Combined;
+    outInfo.Wood = v->Wood;
+    outInfo.CutWood = v->CutWood;
+    outInfo.Foliage = v->Foliage;
+    outInfo.GeometryHash = v->GeometryHash;
+    outInfo.IsRigid = v->IsRigid;
+    outInfo.HasColliders = !v->Colliders.empty();
+    outInfo.Bounds = v->Bounds;
+    outInfo.VertexCount = v->VertexCount;
+    outInfo.TriangleCount = v->TriangleCount;
+    outInfo.LeafCount = v->LeafCount;
+    return true;
+}
+
+std::vector<CapsuleCollider> ProcThreeTreeService::FindRuntimeColliders(uint64_t worldId,
+                                                                        ECS::EntityHandle entity,
+                                                                        const ProcThreeTreeRuntimeState& state) const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const ProcThreeTreeVariant* v = nullptr;
+    if (state.IsPreview)
+    {
+        auto it = m_PreviewVariants.find(RuntimeKey{worldId, entity.Bits()});
+        if (it != m_PreviewVariants.end())
+            v = &it->second;
+    }
+    else
+    {
+        v = m_Variants.Find(state.VariantHash);
+    }
+    return v ? v->Colliders : std::vector<CapsuleCollider>{};
+}
+
+bool ProcThreeTreeService::HasIdleResources() const
+{
+    return m_HasIdleResources.load(std::memory_order_relaxed);
+}
+
+bool ProcThreeTreeService::HasWorkForWorld(uint64_t worldId) const
+{
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        if (m_PendingCasterChanges.Find(worldId) != nullptr)
+            return true;
+        for (const auto& [key, _] : m_Runtimes)
+        {
+            if (key.WorldId == worldId)
+                return true;
+        }
+    }
+    if (m_HasIdleResources.load(std::memory_order_relaxed))
+        return true;
+    std::lock_guard<std::mutex> wlock(m_WorkerMutex);
+    if (!m_PendingVariantBuilds.Empty() || !m_InFlightVariantHashes.Empty() || !m_CompletedVariantBuilds.Empty())
+        return true;
+    for (const auto& [key, _] : m_CompletedAsyncBuilds)
+    {
+        if (key.WorldId == worldId)
+            return true;
+    }
+    for (const auto& [key, _] : m_PendingAsyncBuilds)
+    {
+        if (key.WorldId == worldId)
+            return true;
+    }
+    return false;
 }
 
 ProcThreeTreeService::VariantCacheStats ProcThreeTreeService::GetCacheStats() const
@@ -1180,7 +1453,6 @@ void ProcThreeTreeService::BuildVariant(ProcThreeTreeVariant& variant, const Var
         Logger::Log::Warning("[ProcThreeTree] Generation failed: {}", error);
         return;
     }
-    ApplyGeneratedLods(asset, opts);
     UploadVariantFromAsset(variant, inputs, asset, !haveCachedTex, nullptr);
 }
 

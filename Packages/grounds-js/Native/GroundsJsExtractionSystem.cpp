@@ -27,6 +27,13 @@ GroundsJsExtractionSystem::GroundsJsExtractionSystem(
 
 GroundsJsExtractionSystem::~GroundsJsExtractionSystem() = default;
 
+bool GroundsJsExtractionSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_Cache.Empty())
+        return true;
+    return world.Query<ECS::Read<Components::GroundsSurface>>().Count() != 0u;
+}
+
 void GroundsJsExtractionSystem::Update(ECS::World& world, float /*deltaTime*/)
 {
     const uint64_t worldId = world.GetWorldId();

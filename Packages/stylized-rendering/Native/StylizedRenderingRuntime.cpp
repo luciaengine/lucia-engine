@@ -142,6 +142,12 @@ bool StylizedRenderingProfileService::TryGetActiveProfile(
     return true;
 }
 
+bool StylizedRenderingProfileService::HasActiveProfile() const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return m_HasActive;
+}
+
 void StylizedRenderingProfileService::Clear()
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
@@ -167,6 +173,13 @@ void StylizedRenderingProfileService::ClearForWorld(std::uint64_t worldId)
         m_HasActive = false;
         m_Active = StylizedRenderingProfileSnapshot{};
     }
+}
+
+bool StylizedRenderingExtractionSystem::HasScheduledWork(ECS::World& world)
+{
+    if (StylizedRenderingProfileService::Get().HasActiveProfile())
+        return true;
+    return world.Query<ECS::Read<Components::StylizedRendering>>().Count() != 0u;
 }
 
 void StylizedRenderingExtractionSystem::Update(ECS::World& world, float32 /*deltaTime*/)

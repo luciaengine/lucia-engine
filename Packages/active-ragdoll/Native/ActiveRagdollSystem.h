@@ -22,6 +22,7 @@ public:
 
     const char* GetName() const override { return "ActiveRagdollSystem"; }
     bool RequiresExclusiveUpdate() const override { return true; }
+    bool HasScheduledWork(ECS::World& world) override;
     void Update(ECS::World& world, float32 deltaTime) override;
 
     /// Returns a snapshot of the most recent balance solver state for `(worldId, entity)`.

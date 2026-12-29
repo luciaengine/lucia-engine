@@ -5,6 +5,7 @@
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/ShadowCasterChanges.h"
 #include "Mathematics/Geometry.h"
+#include "Mathematics/Matrix3x3.h"
 #include "Mathematics/Quaternion.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/WorldPosition.h"
@@ -16,6 +17,7 @@
 #include "Types/FlatMap.h"
 #include "Types/Fnv1a.h"
 
+#include <atomic>
 #include <condition_variable>
 #include <memory>
 #include <mutex>
@@ -91,9 +93,32 @@ struct ProcThreeTreeVariant
     std::vector<CapsuleCollider> Colliders;
 };
 
+struct ProcThreeTreeRenderInfo
+{
+    uint64_t Hash = 0;
+    GUID MeshKey;
+    GUID WoodMaterialGuid;
+    GUID CutWoodMaterialGuid;
+    GUID FoliageMaterialGuid;
+    Rendering::MeshGPUHandle Combined;
+    Rendering::MeshGPUHandle Wood;
+    Rendering::MeshGPUHandle CutWood;
+    Rendering::MeshGPUHandle Foliage;
+    uint64_t GeometryHash = 0;
+    bool IsRigid = false;
+    bool HasColliders = false;
+    Mathematics::BoundingBox Bounds{};
+    uint32_t VertexCount = 0;
+    uint32_t TriangleCount = 0;
+    uint32_t LeafCount = 0;
+};
+
 struct ProcThreeTreeRuntimeState
 {
     uint64_t VariantHash = 0;
+    uint64_t LastDataId = 0;
+    uint64_t LastDataRevision = 0;
+    uint64_t LastCompSettingsHash = 0;
     uint64_t CombinedMeshHandleId = 0;
     uint64_t WoodMeshHandleId = 0;
     uint64_t CutWoodMeshHandleId = 0;
@@ -110,6 +135,15 @@ struct ProcThreeTreeRuntimeState
     Mathematics::Quaternion ColliderRot = Mathematics::Quaternion::Identity();
     Mathematics::Vector3 ColliderScale{1.0f, 1.0f, 1.0f};
     bool HasColliderPose = false;
+    bool HasSubmittedTransform = false;
+    Mathematics::WorldPosition LastSubmittedPos{};
+    Mathematics::Matrix3x3 LastSubmittedBasis = Mathematics::Matrix3x3::Identity();
+    float LastSubmittedWindInflate = 0.0f;
+    Rendering::MeshGPUHandle LastSubmittedWoodMesh{};
+    Rendering::MeshGPUHandle LastSubmittedCutWoodMesh{};
+    Rendering::MeshGPUHandle LastSubmittedFoliageMesh{};
+    uint64_t LastSubmittedDeviceGen = 0;
+    bool ColliderTransformDirty = true;
     bool IsPreview = false;
     bool HasFullMaps = false;
 };
@@ -119,9 +153,12 @@ void ReleaseCollider(ProcThreeTreeRuntimeState& state);
 void ResetComponentRuntimeFields(Components::ProcThreeTree& comp);
 void SyncComponentRuntimeFields(Components::ProcThreeTree& comp, const ProcThreeTreeRuntimeState& state,
                                 const ProcThreeTreeVariant& variant);
+void SyncComponentRuntimeFields(Components::ProcThreeTree& comp, const ProcThreeTreeRuntimeState& state,
+                                const ProcThreeTreeRenderInfo& info);
 uint64_t ComputeGeometryHash(const Components::ProcThreeTree& comp, const std::string& recipeJson);
 uint64_t ComputeTextureHash(const std::string& recipeJson);
 uint64_t ComputeVariantHash(const Components::ProcThreeTree& comp, const std::string& recipeJson);
+uint64_t ComputeComponentSettingsHash(const Components::ProcThreeTree& comp);
 
 class ProcThreeTreeService
 {
@@ -167,6 +204,17 @@ public:
     ProcThreeTreeVariant FindVariant(uint64_t hash);
     ProcThreeTreeVariant FindRuntimeVariant(uint64_t worldId, ECS::EntityHandle entity,
                                             const ProcThreeTreeRuntimeState& state);
+    bool FindRuntimeRenderInfo(uint64_t worldId, ECS::EntityHandle entity,
+                               const ProcThreeTreeRuntimeState& state,
+                               ProcThreeTreeRenderInfo& outInfo) const;
+    std::vector<CapsuleCollider> FindRuntimeColliders(uint64_t worldId, ECS::EntityHandle entity,
+                                                      const ProcThreeTreeRuntimeState& state) const;
+    bool HasIdleResources() const;
+    bool HasWorkForWorld(uint64_t worldId) const;
+    uint64_t CompletedVariantBuildCount() const noexcept
+    {
+        return m_CompletedVariantBuildCount.load(std::memory_order_acquire);
+    }
     VariantCacheStats GetCacheStats() const;
     void Refresh(uint64_t deviceRebuildGeneration);
 
@@ -187,6 +235,7 @@ public:
     /// at most that many results so GPU uploads stay spread across frames.
     std::vector<AsyncBuildResult> TakeCompletedAsyncBuilds(uint64_t worldId,
                                                            std::size_t maxCount = 0);
+    std::size_t CommitCompletedVariantBuilds(std::size_t maxCount = 8u);
     ProcThreeTreeVariant ApplyAsyncBuildResult(const AsyncBuildResult& result,
                                                ProcThreeTreeRuntimeState& state,
                                                const Components::ProcThreeTree& comp,
@@ -233,7 +282,7 @@ private:
     struct VariantBuildInputs
     {
         std::string RecipeJson;
-        bool GenerateLODs = false;
+        bool GenerateLODs = true;
         Components::ProcThreeTreeLodProfile LodProfile = Components::ProcThreeTreeLodProfile::Balanced;
         bool GenerateColliders = true;
         Components::ProcThreeTreeColliderMode ColliderMode = Components::ProcThreeTreeColliderMode::Trunk;
@@ -294,7 +343,7 @@ private:
     FastHashMap<RuntimeKey, uint64_t, RuntimeKeyHash> m_InFlightHashes;
     FlatMap<uint64_t, std::vector<Engine::Renderer::ShadowCasterChangeSphere>> m_PendingCasterChanges;
 
-    std::mutex m_WorkerMutex;
+    mutable std::mutex m_WorkerMutex;
     std::condition_variable m_WorkerCv;
     std::vector<std::thread> m_WorkerThreads;
     bool m_WorkerStop = false;
@@ -302,6 +351,11 @@ private:
     FastHashMap<RuntimeKey, uint64_t, RuntimeKeyHash> m_LatestRequestedTags;
     FastHashSet<RuntimeKey, RuntimeKeyHash> m_InFlightEntities;
     FastHashMap<RuntimeKey, AsyncBuildResult, RuntimeKeyHash> m_CompletedAsyncBuilds;
+    FlatMap<uint64_t, AsyncBuildRequest> m_PendingVariantBuilds;
+    FlatMap<uint64_t, uint8_t> m_InFlightVariantHashes;
+    FlatMap<uint64_t, AsyncBuildResult> m_CompletedVariantBuilds;
+    std::atomic<bool> m_HasIdleResources{false};
+    std::atomic<uint64_t> m_CompletedVariantBuildCount{0u};
 };
 
 } // namespace GameEngine::ProcThreeTree

@@ -78,6 +78,7 @@ public:
 
     const char* GetName() const override { return "MlsMpmSimulationSystem"; }
     bool RequiresExclusiveUpdate() const override { return true; }
+    bool HasScheduledWork(ECS::World& world) override;
     void Update(ECS::World& world, float32 deltaTime) override;
 
     void RegisterVolume(std::uint64_t volumeId, const MlsMpmVolumeConfig& config = {});

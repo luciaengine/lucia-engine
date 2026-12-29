@@ -27,6 +27,13 @@ ProcgenDungeonExtractionSystem::ProcgenDungeonExtractionSystem(
 
 ProcgenDungeonExtractionSystem::~ProcgenDungeonExtractionSystem() = default;
 
+bool ProcgenDungeonExtractionSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_Cache.empty())
+        return true;
+    return world.Query<ECS::Read<Components::ProcgenDungeon>>().Count() != 0u;
+}
+
 void ProcgenDungeonExtractionSystem::Update(ECS::World& world, float /*deltaTime*/)
 {
     const uint64_t worldId = world.GetWorldId();

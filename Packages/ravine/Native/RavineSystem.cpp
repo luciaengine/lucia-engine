@@ -86,6 +86,13 @@ RavineSystem::~RavineSystem()
     ClearAll();
 }
 
+bool RavineSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_Entities.empty())
+        return true;
+    return world.Query<ECS::Read<Components::RavineGorge>>().Count() != 0u;
+}
+
 void RavineSystem::ClearAll()
 {
     if (m_RenderServices)

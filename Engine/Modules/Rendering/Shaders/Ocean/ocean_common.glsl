@@ -24,10 +24,12 @@ const int   GE_OCEAN_DETAIL_NORMAL_LEVELS = 16;
 const bool GE_OCEAN_LOCAL_FFT = true;
 const bool GE_OCEAN_DYN_WAVES = true;
 const bool GE_OCEAN_WATER_MATERIALS = true;
+const bool GE_OCEAN_CLOUD_REFLECTION = true;
 #else
 layout(constant_id = 318) const bool GE_OCEAN_LOCAL_FFT = true;
 layout(constant_id = 319) const bool GE_OCEAN_DYN_WAVES = true;
 layout(constant_id = 320) const bool GE_OCEAN_WATER_MATERIALS = true;
+layout(constant_id = 326) const bool GE_OCEAN_CLOUD_REFLECTION = true;
 #endif
 
 // Legacy analytic wave layout. Kept in the SSBO tail for binary compatibility;

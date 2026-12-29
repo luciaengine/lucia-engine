@@ -38,6 +38,9 @@ public:
     void ReleaseEntityCache(uint64_t worldId, ECS::EntityHandle entity);
     void ClearCache();
 
+protected:
+    bool HasScheduledWork(ECS::World& world) override;
+
 private:
     struct EntityKey
     {

@@ -34,6 +34,9 @@ public:
     bool RequiresExclusiveUpdate() const override { return true; }
     void Update(ECS::World& world, float deltaTime) override;
 
+protected:
+    bool HasScheduledWork(ECS::World& world) override;
+
 private:
     struct EntityKey
     {

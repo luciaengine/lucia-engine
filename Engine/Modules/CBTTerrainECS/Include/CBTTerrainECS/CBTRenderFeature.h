@@ -451,7 +451,7 @@ class CBTRenderFeature final : public Engine::Renderer::IRenderFeature
     std::array<Rendering::TextureHandle, 4> m_DrawSurfacePlanes{};
     bool m_DrawAtlasBacked = false;
     bool m_DrawSpecValid = false;
-    std::array<uint32_t, 6> m_DrawSpecState{};
+    std::array<uint32_t, 8> m_DrawSpecState{};
     Rendering::SpecializationConstants m_DrawSpecialization;
     CBTTerrain::CBTClassifyDesc m_Classify{};
     float m_TargetPixelError = Components::kDefaultTerrainTargetPixelError;

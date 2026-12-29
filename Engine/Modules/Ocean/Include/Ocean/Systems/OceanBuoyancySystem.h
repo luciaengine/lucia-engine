@@ -42,6 +42,9 @@ public:
     const char* GetName() const override { return "OceanBuoyancy"; }
     void Update(ECS::World& world, float32 deltaTime) override;
 
+protected:
+    bool HasScheduledWork(ECS::World& world) override;
+
 private:
     // Samples the water at the body's active probes at its current pose, and adds lift, alignment torque, and drag.
     void ApplyBuoyancy(ECS::EntityHandle entity, const Components::OceanBuoyancy& buoyancy,

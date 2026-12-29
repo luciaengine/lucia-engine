@@ -17,6 +17,9 @@ public:
     const char* GetName() const override { return "SnowCoverSystem"; }
     void Update(ECS::World& world, float32 seconds) override;
 
+protected:
+    bool HasScheduledWork(ECS::World& world) override;
+
 private:
     struct Cap
     {

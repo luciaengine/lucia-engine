@@ -41,15 +41,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     SurfaceOutput o = DefaultSurfaceOutput();
 
     vec2 uvBase = GE_TransformUV(sIn.uv0, sIn.textureST[0], sIn.textureST2[0]);
-    vec2 barkDx = dFdx(uvBase);
-    vec2 barkDy = dFdy(uvBase);
     float pixelFootprint = max(length(dFdx(sIn.positionRelWS)), length(dFdy(sIn.positionRelWS)));
-#ifdef HAS_UV1
-    // Compute junction derivatives in uniform control flow for WGSL / Tint conformance.
-    vec2 jUv = GE_TransformUV(sIn.uv1, sIn.textureST[0], sIn.textureST2[0]);
-    vec2 jDx = dFdx(jUv);
-    vec2 jDy = dFdy(jUv);
-#endif
 
     // Packed vertex metadata (Color0):
     //   useVertexColor < 0.5: x = branch junction blend weight, y = youngSkin smoothing, z = rootPin.
@@ -67,6 +59,22 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     {
         jointWeight = clamp(1.0 - sIn.vertexColor.a, 0.0, 1.0);
     }
+#endif
+
+    o.opacity = 1.0;
+#if defined(ALPHA_TEST) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE) && defined(GE_TREE_LOD_SILHOUETTE_GLSL)
+    o.opacity = GE_TreeSilhouetteOpacity(
+        1.0, youngSkin, pixelFootprint, 0.28, 0.015, 0.06, GE_MaskCoverageScreenThreshold(gl_FragCoord.xy));
+#endif
+
+#if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS)
+    vec2 barkDx = dFdx(uvBase);
+    vec2 barkDy = dFdy(uvBase);
+#ifdef HAS_UV1
+    // Compute junction derivatives in uniform control flow for WGSL / Tint conformance.
+    vec2 jUv = GE_TransformUV(sIn.uv1, sIn.textureST[0], sIn.textureST2[0]);
+    vec2 jDx = dFdx(jUv);
+    vec2 jDy = dFdy(jUv);
 #endif
 
     // 12-step parallax occlusion mapping using ORM.a height field (matches upstream bark-shader.js).
@@ -154,11 +162,6 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.ao = orm.r;
     o.roughness = clamp(orm.g * Props.roughness, 0.04, 1.0);
     o.metallic = orm.b * Props.metallic;
-    o.opacity = 1.0;
-#if defined(ALPHA_TEST) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE) && defined(GE_TREE_LOD_SILHOUETTE_GLSL)
-    o.opacity = GE_TreeSilhouetteOpacity(
-        1.0, youngSkin, pixelFootprint, 0.28, 0.015, 0.06, GE_MaskCoverageScreenThreshold(gl_FragCoord.xy));
-#endif
 
 #ifdef HAS_TANGENT
     vec3 tn = GE_DecodeTangentNormal(normSample);
@@ -167,7 +170,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.normalWS = normalize(sIn.normalWS);
 #endif
 
-#if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
+#if !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
     if (Props.mineralClarity > 0.001)
     {
         float mPages = clamp(Props.mineralPages, 0.0, 1.0);
@@ -196,16 +199,19 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
                            baseCol * GE_MineralSky(-mLook, 0.8, skyCol, groundCol) * mThin * 0.9);
         }
     }
-    float wetness = clamp(Light.uClimate.y, 0.0, 1.0);
-    if (wetness > 0.001 && Light.uRainFootprint.z > Light.uRainFootprint.x)
-        wetness *= GE_SurfaceRainExposure(sIn.positionWS, 0.30);
-    if (wetness > 0.001)
+    if (GE_FORWARD_WEATHER_RAIN_SKIN && Light.uClimate.y > 0.001)
     {
-        o.baseColor *= mix(1.0, 0.68, wetness);
-        o.roughness = mix(o.roughness, min(o.roughness, 0.22), wetness);
-        o.clearCoat = clamp(wetness * 0.45, 0.0, 1.0);
-        o.clearCoatRoughness = 0.08;
-        o.clearCoatIor = 1.333;
+        float wetness = clamp(Light.uClimate.y, 0.0, 1.0);
+        if (Light.uRainFootprint.z > Light.uRainFootprint.x)
+            wetness *= GE_SurfaceRainExposure(sIn.positionWS, 0.30);
+        if (wetness > 0.001)
+        {
+            o.baseColor *= mix(1.0, 0.68, wetness);
+            o.roughness = mix(o.roughness, min(o.roughness, 0.22), wetness);
+            o.clearCoat = clamp(wetness * 0.45, 0.0, 1.0);
+            o.clearCoatRoughness = 0.08;
+            o.clearCoatIor = 1.333;
+        }
     }
     if (Props.unlit > 0.5)
     {
@@ -216,6 +222,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         o.metallic = 0.0;
         o.clearCoat = 0.0;
     }
+#endif
 #endif
 
     return o;

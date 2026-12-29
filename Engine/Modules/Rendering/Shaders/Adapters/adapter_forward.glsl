@@ -878,14 +878,23 @@ void main()
 #if defined(HAS_SHADOWS) && defined(GE_READS_PREPASS_RECEIVER_MASK)
     ge_prepassReceiverDepthGradient = vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z));
 #endif
-#ifdef GE_APPLY_ALLWEATHER_RAIN_SKIN
+#if defined(GE_APPLY_ALLWEATHER_RAIN_SKIN) && (defined(ALPHA_TEST) || defined(GE_LOD_CROSSFADE) || defined(GE_DEPTH_PIXELATION_BAND))
     // Hoist position and custom rain-chart UV derivatives ahead of any alpha-test or crossfade discard for WGSL/Tint conformance.
-    vec3 awPosDx = dFdx(vPosRel);
-    vec3 awPosDy = dFdy(vPosRel);
+    vec3 awPosDx = vec3(0.0);
+    vec3 awPosDy = vec3(0.0);
   #ifdef GE_SURFACE_RAIN_CHART
-    vec2 awUv0Dx = dFdx(vUV0);
-    vec2 awUv0Dy = dFdy(vUV0);
+    vec2 awUv0Dx = vec2(0.0);
+    vec2 awUv0Dy = vec2(0.0);
   #endif
+    if (GE_FORWARD_WEATHER_RAIN_SKIN && Light.uClimate.w > 0.5 && Light.uClimate.y > 0.001)
+    {
+        awPosDx = dFdx(vPosRel);
+        awPosDy = dFdy(vPosRel);
+  #ifdef GE_SURFACE_RAIN_CHART
+        awUv0Dx = dFdx(vUV0);
+        awUv0Dy = dFdy(vUV0);
+  #endif
+    }
 #endif
 #ifdef GE_SURFACE_UV_FOOTPRINT
     // The footprint, taken before any branch: WGSL admits derivatives only in uniform control flow,
@@ -1342,7 +1351,7 @@ void main()
 #endif
     vec3 snowSparkle = vec3(0.0);
 #ifdef GE_SNOW_RECEIVER
-    if (Light.uSnowOptics.w > 0.0)
+    if (GE_FORWARD_WEATHER_SNOW && Light.uSnowOptics.w > 0.0)
         GE_SnowSurface(so, vPosWS, si.uv0, si.viewDirWS, length(si.viewVectorWS), snowSparkle);
 #endif
     // Default the bent normal to the shading normal; GTAO refines it below. Keeps
@@ -1351,7 +1360,7 @@ void main()
 
 #ifdef GE_APPLY_WET_FABRIC
     // Uniform branch on world weather state keeps screen derivatives valid across quads.
-    if (Light.uClimate.w > 0.5 && Light.uClimate.y > 0.001)
+    if (GE_FORWARD_WEATHER_RAIN_SKIN && Light.uClimate.w > 0.5 && Light.uClimate.y > 0.001)
     {
         float wfExposure = smoothstep(-0.35, 0.25, so.normalWS.y);
 #ifdef GE_APPLY_ALLWEATHER_RAIN_SKIN
@@ -1665,8 +1674,16 @@ void main()
 
 #ifdef GE_APPLY_ALLWEATHER_RAIN_SKIN
     // Uniform branch on world weather state keeps screen derivatives valid across quads.
-    if (Light.uClimate.w > 0.5 && Light.uClimate.y > 0.001)
+    if (GE_FORWARD_WEATHER_RAIN_SKIN && Light.uClimate.w > 0.5 && Light.uClimate.y > 0.001)
     {
+  #if !(defined(ALPHA_TEST) || defined(GE_LOD_CROSSFADE) || defined(GE_DEPTH_PIXELATION_BAND))
+        vec3 awPosDx = dFdx(vPosRel);
+        vec3 awPosDy = dFdy(vPosRel);
+    #ifdef GE_SURFACE_RAIN_CHART
+        vec2 awUv0Dx = dFdx(vUV0);
+        vec2 awUv0Dy = dFdy(vUV0);
+    #endif
+  #endif
         float awExposure = GE_SurfaceRainExposure(vPosWS + so.normalWS * 0.05, 0.16);
         float awFacing = smoothstep(-0.35, 0.15, so.normalWS.y);
         float awWetness = clamp(Light.uClimate.y * awExposure * awFacing, 0.0, 1.0);

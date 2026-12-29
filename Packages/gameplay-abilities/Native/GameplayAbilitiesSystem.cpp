@@ -135,6 +135,11 @@ void InitializeFromComponent(EntityRuntimeState& state, const Components::Gamepl
 
 } // namespace
 
+bool GameplayAbilitiesSystem::HasScheduledWork(ECS::World& world)
+{
+    return world.Query<ECS::Read<Components::GameplayAbilities>>().Count() != 0u;
+}
+
 void GameplayAbilitiesSystem::Update(ECS::World& world, float32 deltaTime)
 {
     const std::uint64_t worldId = world.GetWorldId();

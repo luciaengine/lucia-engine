@@ -121,29 +121,32 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
                     * (Light.uLightDirWorld.w * trans * (backDiffuse + forwardScatter) * o.ao * 0.22);
     }
 
-    float leafWetness = clamp(Light.uClimate.y, 0.0, 1.0);
-    if (leafWetness > 0.001 && Light.uRainFootprint.z > Light.uRainFootprint.x)
-        leafWetness *= GE_SurfaceRainExposure(sIn.positionWS, 0.30);
-    // Compute rain bead derivatives in uniform control flow for WGSL / Tint conformance.
-    float dropScale = GE_WaterDropScale(Light.uWeatherWindCount.y, 0.0);
-    vec2 cardRel = sIn.uv0 * 0.40;
-    float seed = 0.5;
-#ifdef HAS_UV1
-    seed = sIn.uv1.y;
-#endif
-    vec2 cardCoord = cardRel + vec2(seed * 7.1, seed * 3.3);
-    float beadIntensity = leafWetness * max(Light.uClimate.x, leafWetness * 0.5);
-    GE_SurfaceBeadField beads = GE_SurfaceRainBeadsRich(
-        cardCoord, cardRel, vec2(0.0, -1.0), 0.25, beadIntensity, dropScale);
-    if (leafWetness > 0.001)
+    if (GE_FORWARD_WEATHER_RAIN_SKIN && Light.uClimate.y > 0.001)
     {
-        o.baseColor *= mix(1.0, 0.76, leafWetness);
-        o.baseColor *= 1.0 - beads.contactShadow * 0.22 * leafWetness;
-        o.baseColor *= 1.0 + beads.internalCaustic * 0.28 * leafWetness;
-        o.roughness = mix(o.roughness, min(o.roughness, 0.16), leafWetness);
-        o.clearCoat = clamp(leafWetness * 0.35 + beads.coverage * 0.90, 0.0, 1.0);
-        o.clearCoatIor = 1.333;
-        o.clearCoatRoughness = mix(0.08, 0.015, beads.coverage);
+        float leafWetness = clamp(Light.uClimate.y, 0.0, 1.0);
+        if (Light.uRainFootprint.z > Light.uRainFootprint.x)
+            leafWetness *= GE_SurfaceRainExposure(sIn.positionWS, 0.30);
+        // Uniform branch on specialization constant + Light.uClimate keeps derivatives WGSL/Tint-safe.
+        float dropScale = GE_WaterDropScale(Light.uWeatherWindCount.y, 0.0);
+        vec2 cardRel = sIn.uv0 * 0.40;
+        float seed = 0.5;
+#ifdef HAS_UV1
+        seed = sIn.uv1.y;
+#endif
+        vec2 cardCoord = cardRel + vec2(seed * 7.1, seed * 3.3);
+        float beadIntensity = leafWetness * max(Light.uClimate.x, leafWetness * 0.5);
+        GE_SurfaceBeadField beads = GE_SurfaceRainBeadsRich(
+            cardCoord, cardRel, vec2(0.0, -1.0), 0.25, beadIntensity, dropScale);
+        if (leafWetness > 0.001)
+        {
+            o.baseColor *= mix(1.0, 0.76, leafWetness);
+            o.baseColor *= 1.0 - beads.contactShadow * 0.22 * leafWetness;
+            o.baseColor *= 1.0 + beads.internalCaustic * 0.28 * leafWetness;
+            o.roughness = mix(o.roughness, min(o.roughness, 0.16), leafWetness);
+            o.clearCoat = clamp(leafWetness * 0.35 + beads.coverage * 0.90, 0.0, 1.0);
+            o.clearCoatIor = 1.333;
+            o.clearCoatRoughness = mix(0.08, 0.015, beads.coverage);
+        }
     }
     if (Props.unlit > 0.5)
     {

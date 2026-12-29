@@ -39,14 +39,39 @@ namespace GameEngine::ProcThreeTree
 namespace
 {
 
+bool BasisEquals(const Mathematics::Matrix3x3& a, const Mathematics::Matrix3x3& b)
+{
+    for (int col = 0; col < 3; ++col)
+    {
+        for (int row = 0; row < 3; ++row)
+        {
+            if (std::abs(a[col][row] - b[col][row]) > 1e-6f)
+                return false;
+        }
+    }
+    return true;
+}
+
+bool WorldPosEquals(const Mathematics::WorldPosition& a, const Mathematics::WorldPosition& b)
+{
+    const double dx = a.X - b.X;
+    const double dy = a.Y - b.Y;
+    const double dz = a.Z - b.Z;
+    return (dx * dx + dy * dy + dz * dz) <= 1e-8;
+}
+
 void SubmitPart(Engine::Renderer::RenderServices& renderServices,
                 ECS::World& world,
+                const std::vector<Rendering::ViewDesc>& views,
                 const Components::WorldTransform& worldTransform,
                 const Mathematics::BoundingBox& bounds,
                 Rendering::MeshGPUHandle meshHandle,
                 const GUID& materialGuid,
                 float boundsInflation,
+                bool updateGpuInstance,
                 uint32_t& instanceIndex,
+                bool& outInstanceMutated,
+                std::vector<Engine::Renderer::WorldSubmissionRecord>& outSubmissions,
                 std::vector<Engine::Renderer::ShadowCasterChangeSphere>& changedCasters)
 {
     if (!meshHandle.IsValid())
@@ -57,79 +82,91 @@ void SubmitPart(Engine::Renderer::RenderServices& renderServices,
     const auto* material = renderServices.Materials().Registry().Find(materialGuid);
     if (!material || !material->GetGraphicsPipelineId().IsValid())
         return;
-    const auto* meshEntry = renderServices.GetMeshGPURegistry().Find(meshHandle);
-    if (!meshEntry)
-        return;
-
-    const uint32_t meshIndex = meshEntry->gpuMeshIndex;
     const uint32_t materialIndex = material->GetGpuSceneMaterialIndex();
-    if (meshIndex == 0xFFFFFFFFu || materialIndex == 0xFFFFFFFFu)
+    if (materialIndex == 0xFFFFFFFFu)
         return;
-
-    Mathematics::Vector3Int sector;
-    const Mathematics::Matrix4x4 localMatrix =
-        Engine::Renderer::SectorLocalMatrix(worldTransform, sector);
-    const float* elements = localMatrix.Data();
-
-    Rendering::GPUInstance instance{};
-    std::memcpy(instance.transform.Data(), elements, sizeof(float) * 16);
-    std::memcpy(instance.prevTransform.Data(), elements, sizeof(float) * 16);
-    Rendering::PackSector(sector.X, sector.Y, sector.Z, instance.sectorPacked[0], instance.sectorPacked[1]);
-
-    bool mirrored = false;
-    Rendering::Vector4 normalCol0;
-    Rendering::MatrixUtils::ComputeNormalMatrixColumns(
-        elements, normalCol0, instance.normalMatrixCol1, instance.normalMatrixCol2, &mirrored);
-    instance.normalMatrixCol0 = Rendering::Vector3(normalCol0.x, normalCol0.y, normalCol0.z);
 
     constexpr Rendering::RenderLayerMask kRenderLayers = Rendering::RenderLayerMask::Default();
-    instance.renderLayerMask = kRenderLayers.Bits;
-    instance.meshIndex = meshIndex;
-    instance.materialIndex = materialIndex;
-    const uint32_t worldKey16 = Rendering::PackWorldKey16(world.GetWorldId());
-    instance.flags = Rendering::kInstanceFlagCastsShadows | Rendering::kInstanceFlagReceivesShadows |
-                     Rendering::DepthClassInstanceFlagBits(
-                         renderServices.Materials().GetMaterialDepthClass(materialIndex)) |
-                     (worldKey16 << 16);
-    if (Engine::Renderer::MaterialDeformsVertices(*material) || boundsInflation > 0.0f)
-        instance.flags |= Rendering::kInstanceFlagShadowDynamic;
-    if (mirrored && Rendering::MirroredWindingEnabled())
-        instance.flags |= Rendering::kInstanceFlagMirrored;
-    instance.lodBias = 0.0f;
-    instance.custom0 = Rendering::Vector4(1.0f, 1.0f, 1.0f, 1.0f);
-    instance.boundingCenter = localMatrix.TransformPoint(bounds.center);
-    const float sx = std::sqrt(elements[0] * elements[0] + elements[1] * elements[1] + elements[2] * elements[2]);
-    const float sy = std::sqrt(elements[4] * elements[4] + elements[5] * elements[5] + elements[6] * elements[6]);
-    const float sz = std::sqrt(elements[8] * elements[8] + elements[9] * elements[9] + elements[10] * elements[10]);
-    instance.boundingRadius = (bounds.Radius() + boundsInflation) * std::max({sx, sy, sz});
-
-    const std::span<const float> margins =
-        renderServices.Materials().MaterialDeformationMarginSpanAsLastCulled();
-    if (instanceIndex == Rendering::GPUScene::kInvalidInstanceIndex)
+    uint32_t instFlags = 0u;
+    const bool needCreate = (instanceIndex == Rendering::GPUScene::kInvalidInstanceIndex);
+    if (needCreate || updateGpuInstance)
     {
-        instanceIndex = scene->AddInstance(instance);
-        if (instanceIndex != Rendering::GPUScene::kInvalidInstanceIndex)
-            Engine::Renderer::AppendCasterRowChange(nullptr, instance, margins, changedCasters);
+        const auto* meshEntry = renderServices.GetMeshGPURegistry().Find(meshHandle);
+        if (!meshEntry)
+            return;
+        const uint32_t meshIndex = meshEntry->gpuMeshIndex;
+        if (meshIndex == 0xFFFFFFFFu)
+            return;
+
+        Mathematics::Vector3Int sector;
+        const Mathematics::Matrix4x4 localMatrix =
+            Engine::Renderer::SectorLocalMatrix(worldTransform, sector);
+        const float* elements = localMatrix.Data();
+
+        Rendering::GPUInstance instance{};
+        std::memcpy(instance.transform.Data(), elements, sizeof(float) * 16);
+        std::memcpy(instance.prevTransform.Data(), elements, sizeof(float) * 16);
+        Rendering::PackSector(sector.X, sector.Y, sector.Z, instance.sectorPacked[0], instance.sectorPacked[1]);
+
+        bool mirrored = false;
+        Rendering::Vector4 normalCol0;
+        Rendering::MatrixUtils::ComputeNormalMatrixColumns(
+            elements, normalCol0, instance.normalMatrixCol1, instance.normalMatrixCol2, &mirrored);
+        instance.normalMatrixCol0 = Rendering::Vector3(normalCol0.x, normalCol0.y, normalCol0.z);
+
+        instance.renderLayerMask = kRenderLayers.Bits;
+        instance.meshIndex = meshIndex;
+        instance.materialIndex = materialIndex;
+        const uint32_t worldKey16 = Rendering::PackWorldKey16(world.GetWorldId());
+        instance.flags = Rendering::kInstanceFlagCastsShadows | Rendering::kInstanceFlagReceivesShadows |
+                         Rendering::DepthClassInstanceFlagBits(
+                             renderServices.Materials().GetMaterialDepthClass(materialIndex)) |
+                         (worldKey16 << 16);
+        if (Engine::Renderer::MaterialDeformsVertices(*material) || boundsInflation > 0.0f)
+            instance.flags |= Rendering::kInstanceFlagShadowDynamic;
+        if (mirrored && Rendering::MirroredWindingEnabled())
+            instance.flags |= Rendering::kInstanceFlagMirrored;
+        instance.lodBias = 0.0f;
+        instance.custom0 = Rendering::Vector4(1.0f, 1.0f, 1.0f, 1.0f);
+        instance.boundingCenter = localMatrix.TransformPoint(bounds.center);
+        const float sx = std::sqrt(elements[0] * elements[0] + elements[1] * elements[1] + elements[2] * elements[2]);
+        const float sy = std::sqrt(elements[4] * elements[4] + elements[5] * elements[5] + elements[6] * elements[6]);
+        const float sz = std::sqrt(elements[8] * elements[8] + elements[9] * elements[9] + elements[10] * elements[10]);
+        instance.boundingRadius = (bounds.Radius() + boundsInflation) * std::max({sx, sy, sz});
+
+        const std::span<const float> margins =
+            renderServices.Materials().MaterialDeformationMarginSpanAsLastCulled();
+        if (needCreate)
+        {
+            instanceIndex = scene->AddInstance(instance);
+            if (instanceIndex != Rendering::GPUScene::kInvalidInstanceIndex)
+                Engine::Renderer::AppendCasterRowChange(nullptr, instance, margins, changedCasters);
+        }
+        else if (instanceIndex < scene->GetInstances().size())
+        {
+            const Rendering::GPUInstance prev = scene->GetInstances()[instanceIndex];
+            Engine::Renderer::AppendCasterRowChange(&prev, instance, margins, changedCasters);
+            scene->UpdateInstance(instanceIndex, instance);
+        }
+        outInstanceMutated = true;
+        instFlags = instance.flags;
     }
     else if (instanceIndex < scene->GetInstances().size())
     {
-        const Rendering::GPUInstance prev = scene->GetInstances()[instanceIndex];
-        Engine::Renderer::AppendCasterRowChange(&prev, instance, margins, changedCasters);
-        scene->UpdateInstance(instanceIndex, instance);
+        instFlags = scene->GetInstances()[instanceIndex].flags;
+    }
+    else
+    {
+        return;
     }
 
-    if (instanceIndex == Rendering::GPUScene::kInvalidInstanceIndex)
+    if (instanceIndex == Rendering::GPUScene::kInvalidInstanceIndex || views.empty())
         return;
 
-    const auto& views = renderServices.Views().GetViews();
-    if (views.empty())
-        return;
-
-    std::vector<Engine::Renderer::WorldSubmissionRecord> subs;
-    subs.reserve(views.size());
+    const uint64_t worldId = world.GetWorldId();
     for (const auto& view : views)
     {
-        if (view.worldId != 0 && view.worldId != world.GetWorldId())
+        if (view.worldId != 0 && view.worldId != worldId)
             continue;
         if (!kRenderLayers.Intersects(view.ActiveRenderLayerMask()))
             continue;
@@ -139,11 +176,9 @@ void SubmitPart(Engine::Renderer::RenderServices& renderServices,
         sub.material = material;
         sub.instanceIndex = instanceIndex;
         sub.renderLayerMask = kRenderLayers;
-        sub.flags = instance.flags;
-        subs.push_back(sub);
+        sub.flags = instFlags;
+        outSubmissions.push_back(sub);
     }
-    if (!subs.empty())
-        renderServices.SubmitWorldSubmissions(subs);
 }
 
 Mathematics::Quaternion RotationFromUpY(const Mathematics::Vector3& dir)
@@ -164,10 +199,10 @@ Mathematics::Quaternion RotationFromUpY(const Mathematics::Vector3& dir)
 
 void SyncColliders(ProcThreeTreeRuntimeState& state,
                    const Components::ProcThreeTree& comp,
-                   const ProcThreeTreeVariant& variant,
+                   const std::vector<CapsuleCollider>& colliders,
                    const Components::WorldTransform& xf)
 {
-    if (!comp.GenerateColliders || variant.Colliders.empty())
+    if (!comp.GenerateColliders || colliders.empty())
     {
         ReleaseCollider(state);
         return;
@@ -187,13 +222,13 @@ void SyncColliders(ProcThreeTreeRuntimeState& state,
         std::max(0.01f, std::abs(rawScale.y)),
         std::max(0.01f, std::abs(rawScale.z)));
     const Mathematics::Quaternion worldRot = pose.GetRotation();
-    const bool singleCapsule = variant.Colliders.size() == 1u;
+    const bool singleCapsule = colliders.size() == 1u;
 
     Mathematics::WorldPosition bodyPos = xf.Position;
     Mathematics::Quaternion bodyRot = worldRot;
     if (singleCapsule)
     {
-        const CapsuleCollider& c = variant.Colliders.front();
+        const CapsuleCollider& c = colliders.front();
         const Mathematics::Vector3 localCenter = (c.Start + c.End) * 0.5f;
         bodyPos = xf.Position + Mathematics::Vector3(xf.Basis.GetGLM() * static_cast<glm::vec3>(localCenter));
         bodyRot = Mathematics::Quaternion(worldRot.GetGLM() * RotationFromUpY(c.End - c.Start).GetGLM());
@@ -208,7 +243,7 @@ void SyncColliders(ProcThreeTreeRuntimeState& state,
         Physics::ShapeHandle shape{};
         if (singleCapsule)
         {
-            const CapsuleCollider& c = variant.Colliders.front();
+            const CapsuleCollider& c = colliders.front();
             const float halfHeight = std::max(0.05f, (c.End - c.Start).Length() * 0.5f);
             const Physics::CapsuleShapeDef def{c.Radius, halfHeight, Physics::CapsuleAxis::Y};
             shape = pw->CreateShape(def.Scaled(absScale));
@@ -218,12 +253,12 @@ void SyncColliders(ProcThreeTreeRuntimeState& state,
         else
         {
             constexpr std::size_t kMaxBranchCapsules = 64u;
-            const std::size_t count = std::min(variant.Colliders.size(), kMaxBranchCapsules);
+            const std::size_t count = std::min(colliders.size(), kMaxBranchCapsules);
             Physics::CompoundShapeDef compound{};
             compound.children.reserve(count);
             for (std::size_t i = 0; i < count; ++i)
             {
-                const CapsuleCollider& c = variant.Colliders[i];
+                const CapsuleCollider& c = colliders[i];
                 const Mathematics::Vector3 scaledStart(
                     c.Start.x * absScale.x, c.Start.y * absScale.y, c.Start.z * absScale.z);
                 const Mathematics::Vector3 scaledEnd(
@@ -345,6 +380,15 @@ void ProcThreeTreeExtractionSystem::ClearImpostorState()
     m_ImpostorOwners.Clear();
 }
 
+bool ProcThreeTreeExtractionSystem::HasScheduledWork(ECS::World& world)
+{
+    if (ProcThreeTreeService::Get().HasWorkForWorld(world.GetWorldId()) ||
+        !m_LinkedImpostors.Empty() ||
+        !m_ImpostorOwners.Empty())
+        return true;
+    return world.Query<ECS::Read<Components::ProcThreeTree>>().Count() != 0u;
+}
+
 void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*/)
 {
     if (!m_RenderServices)
@@ -366,13 +410,16 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
     service.Refresh(deviceGen);
 
     m_ChangedCasters.clear();
+    m_Submissions.clear();
     service.DrainPendingCasterChanges(world.GetWorldId(), m_ChangedCasters);
+
+    service.CommitCompletedVariantBuilds(/*maxCount=*/8u);
 
     std::vector<std::pair<ECS::EntityHandle, Components::LocalBounds>> madeBounds;
 
     struct WantedImpostorVariant
     {
-        ProcThreeTreeVariant Variant;
+        ProcThreeTreeRenderInfo Info;
         float SwitchCoverage = 0.0f;
     };
     FlatMap<uint64_t, WantedImpostorVariant> wantedImpostors;
@@ -402,8 +449,6 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
             service.ApplyAsyncBuildResult(result, state, *comp, recipeJson);
         if (variant.Hash != 0)
         {
-            // Keep existing GPU scene instance slots alive for in-place updates; only drop slots
-            // whose submesh vanished (e.g. cut wood removed) and refresh colliders on commit.
             if (!result.InteractivePreview)
                 ReleaseCollider(state);
             if (auto* scene = m_RenderServices->GetGPUScene())
@@ -432,6 +477,11 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                 if (dropCount != 0)
                     scene->RemoveInstances(std::span<const uint32_t>(dropSlots, dropCount));
             }
+            state.LastDataId = comp->DataId;
+            state.LastDataRevision = GetRecipeRevision(*comp);
+            state.LastCompSettingsHash = ComputeComponentSettingsHash(*comp);
+            state.HasSubmittedTransform = false;
+            state.ColliderTransformDirty = true;
             service.StoreRuntime(world.GetWorldId(), result.Entity, state);
             Components::LocalBounds newBounds{};
             newBounds.Box = variant.Bounds;
@@ -439,44 +489,97 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
         }
     }
 
+    const auto& views = m_RenderServices->Views().GetViews();
+    const uint64_t pwGen = PhysicsECS::PhysicsWorldService::GetWorldGeneration();
+
     world.Query<ECS::Write<Components::ProcThreeTree>, ECS::Read<Components::WorldTransform>>().Each(
         [&](ECS::EntityHandle entity, Components::ProcThreeTree& comp,
             const Components::WorldTransform& xf)
         {
-            const std::string recipeJson = GetRecipeJson(comp);
-            if (recipeJson.empty())
-                return;
-
-            const uint64_t desiredHash = ComputeVariantHash(comp, recipeJson);
             ProcThreeTreeRuntimeState state{};
-            if (const auto existing = service.FindRuntime(world.GetWorldId(), entity))
-                state = *existing;
+            const bool hadRuntime = [&] {
+                if (const auto existing = service.FindRuntime(world.GetWorldId(), entity))
+                {
+                    state = *existing;
+                    return true;
+                }
+                return false;
+            }();
+            bool stateDirty = !hadRuntime;
 
+            const uint64_t dataRevision = GetRecipeRevision(comp);
+            const uint64_t compSettingsHash = ComputeComponentSettingsHash(comp);
             bool affectsTextures = true;
             const bool isInteractive =
                 IsInteractivePreview(comp, &affectsTextures) ||
                 service.IsInteractivePreview(world.GetWorldId(), entity, &affectsTextures);
 
-            if (state.VariantHash != desiredHash)
+            const bool inputsChanged =
+                (state.VariantHash == 0) ||
+                (state.LastDataId != comp.DataId) ||
+                (state.LastDataRevision != dataRevision) ||
+                (state.LastCompSettingsHash != compSettingsHash) ||
+                (state.IsPreview && !isInteractive) ||
+                isInteractive;
+
+            if (inputsChanged)
             {
-                if (!service.TryUpdateWindInPlace(world.GetWorldId(), entity, state, desiredHash, comp, recipeJson))
+                const std::string recipeJson = GetRecipeJson(comp);
+                if (recipeJson.empty())
+                    return;
+
+                const uint64_t desiredHash = ComputeVariantHash(comp, recipeJson);
+                if (state.VariantHash != desiredHash)
                 {
-                    if (state.VariantHash != 0)
+                    if (service.TryUpdateWindInPlace(world.GetWorldId(), entity, state, desiredHash, comp, recipeJson))
                     {
-                        const uint64_t textureHash = ComputeTextureHash(recipeJson);
-                        const bool hasCachedTextures = service.HasTextureSet(textureHash);
-                        const bool generateMaps =
-                            !hasCachedTextures && (!isInteractive || affectsTextures || !state.HasFullMaps);
-                        service.EnqueueAsyncBuild(world.GetWorldId(), entity, desiredHash, comp, recipeJson,
-                                                  isInteractive, generateMaps);
+                        state.LastDataId = comp.DataId;
+                        state.LastDataRevision = dataRevision;
+                        state.LastCompSettingsHash = compSettingsHash;
+                        state.HasSubmittedTransform = false;
+                        stateDirty = true;
                     }
                     else
                     {
-                        service.ReleasePartInstances(*m_RenderServices, state, m_ChangedCasters);
-                        const ProcThreeTreeVariant cached = service.TryAcquireCachedVariant(desiredHash);
+                        const ProcThreeTreeVariant cached =
+                            !isInteractive ? service.TryAcquireCachedVariant(desiredHash) : ProcThreeTreeVariant{};
                         if (cached.Hash != 0)
                         {
+                            if (state.VariantHash != 0 && !state.IsPreview)
+                                service.ReleaseVariant(state.VariantHash);
+                            if (state.IsPreview)
+                                service.ReleasePreviewResources(world.GetWorldId(), entity);
+                            ReleaseCollider(state);
+                            if (auto* scene = m_RenderServices->GetGPUScene())
+                            {
+                                const std::span<const float> margins =
+                                    m_RenderServices->Materials().MaterialDeformationMarginSpanAsLastCulled();
+                                constexpr uint32_t kInvalid = Rendering::GPUScene::kInvalidInstanceIndex;
+                                uint32_t dropSlots[3]{};
+                                std::size_t dropCount = 0;
+                                auto dropIfGone = [&](Rendering::MeshGPUHandle mesh, uint32_t& slot) {
+                                    if (!mesh.IsValid() && slot != kInvalid)
+                                    {
+                                        if (slot < scene->GetInstances().size())
+                                        {
+                                            const Rendering::GPUInstance row = scene->GetInstances()[slot];
+                                            m_ChangedCasters.push_back(
+                                                Engine::Renderer::EnclosingCasterSphere(row, row, 1.0f, margins));
+                                            dropSlots[dropCount++] = slot;
+                                        }
+                                        slot = kInvalid;
+                                    }
+                                };
+                                dropIfGone(cached.Wood, state.WoodInstanceIndex);
+                                dropIfGone(cached.CutWood, state.CutWoodInstanceIndex);
+                                dropIfGone(cached.Foliage, state.FoliageInstanceIndex);
+                                if (dropCount != 0)
+                                    scene->RemoveInstances(std::span<const uint32_t>(dropSlots, dropCount));
+                            }
                             state.VariantHash = desiredHash;
+                            state.LastDataId = comp.DataId;
+                            state.LastDataRevision = dataRevision;
+                            state.LastCompSettingsHash = compSettingsHash;
                             state.IsPreview = false;
                             state.HasFullMaps = true;
                             state.MeshGuid = cached.MeshKey;
@@ -484,10 +587,21 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                             state.WoodMeshHandleId = static_cast<uint64_t>(cached.Wood);
                             state.CutWoodMeshHandleId = static_cast<uint64_t>(cached.CutWood);
                             state.FoliageMeshHandleId = static_cast<uint64_t>(cached.Foliage);
-                            SyncComponentRuntimeFields(comp, state, cached);
+                            state.HasSubmittedTransform = false;
+                            state.ColliderTransformDirty = true;
+                            stateDirty = true;
                             Components::LocalBounds newBounds{};
                             newBounds.Box = cached.Bounds;
                             madeBounds.emplace_back(entity, newBounds);
+                        }
+                        else if (state.VariantHash != 0)
+                        {
+                            const uint64_t textureHash = ComputeTextureHash(recipeJson);
+                            const bool hasCachedTextures = service.HasTextureSet(textureHash);
+                            const bool generateMaps =
+                                !hasCachedTextures && (!isInteractive || affectsTextures || !state.HasFullMaps);
+                            service.EnqueueAsyncBuild(world.GetWorldId(), entity, desiredHash, comp, recipeJson,
+                                                      isInteractive, generateMaps);
                         }
                         else
                         {
@@ -500,22 +614,32 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                         }
                     }
                 }
-            }
-            else if (state.IsPreview && !isInteractive)
-            {
-                const uint64_t textureHash = ComputeTextureHash(recipeJson);
-                const bool generateMaps = !service.HasTextureSet(textureHash);
-                service.EnqueueAsyncBuild(world.GetWorldId(), entity, desiredHash, comp, recipeJson,
-                                          false, generateMaps);
+                else
+                {
+                    if (state.LastDataId != comp.DataId || state.LastDataRevision != dataRevision ||
+                        state.LastCompSettingsHash != compSettingsHash)
+                    {
+                        state.LastDataId = comp.DataId;
+                        state.LastDataRevision = dataRevision;
+                        state.LastCompSettingsHash = compSettingsHash;
+                        stateDirty = true;
+                    }
+                    if (state.IsPreview && !isInteractive)
+                    {
+                        const uint64_t textureHash = ComputeTextureHash(recipeJson);
+                        const bool generateMaps = !service.HasTextureSet(textureHash);
+                        service.EnqueueAsyncBuild(world.GetWorldId(), entity, desiredHash, comp, recipeJson,
+                                                  false, generateMaps);
+                    }
+                }
             }
 
-            const ProcThreeTreeVariant variant =
-                service.FindRuntimeVariant(world.GetWorldId(), entity, state);
-            if (variant.Hash == 0)
+            ProcThreeTreeRenderInfo info{};
+            if (!service.FindRuntimeRenderInfo(world.GetWorldId(), entity, state, info))
                 return;
 
             float windInflate = 0.0f;
-            if (comp.WindEnabled && !variant.IsRigid && comp.WindStrength > 0.0001f)
+            if (comp.WindEnabled && !info.IsRigid && comp.WindStrength > 0.0001f)
             {
                 float effectiveWindMag = comp.WindStrength;
                 if (comp.UseSceneWindVolumes)
@@ -535,12 +659,44 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                 }
                 windInflate = effectiveWindMag * 0.40f;
             }
-            SubmitPart(*m_RenderServices, world, xf, variant.Bounds, variant.Wood,
-                       variant.WoodMaterialGuid, windInflate, state.WoodInstanceIndex, m_ChangedCasters);
-            SubmitPart(*m_RenderServices, world, xf, variant.Bounds, variant.CutWood,
-                       variant.CutWoodMaterialGuid, windInflate, state.CutWoodInstanceIndex, m_ChangedCasters);
-            SubmitPart(*m_RenderServices, world, xf, variant.Bounds, variant.Foliage,
-                       variant.FoliageMaterialGuid, windInflate, state.FoliageInstanceIndex, m_ChangedCasters);
+
+            const bool transformChanged =
+                !state.HasSubmittedTransform ||
+                !WorldPosEquals(xf.Position, state.LastSubmittedPos) ||
+                !BasisEquals(xf.Basis, state.LastSubmittedBasis);
+            const bool updateGpuInstance =
+                transformChanged ||
+                (std::abs(windInflate - state.LastSubmittedWindInflate) > 1e-4f) ||
+                (state.LastSubmittedWoodMesh != info.Wood) ||
+                (state.LastSubmittedCutWoodMesh != info.CutWood) ||
+                (state.LastSubmittedFoliageMesh != info.Foliage) ||
+                (state.LastSubmittedDeviceGen != deviceGen);
+
+            bool instanceMutated = false;
+            SubmitPart(*m_RenderServices, world, views, xf, info.Bounds, info.Wood,
+                       info.WoodMaterialGuid, windInflate, updateGpuInstance,
+                       state.WoodInstanceIndex, instanceMutated, m_Submissions, m_ChangedCasters);
+            SubmitPart(*m_RenderServices, world, views, xf, info.Bounds, info.CutWood,
+                       info.CutWoodMaterialGuid, windInflate, updateGpuInstance,
+                       state.CutWoodInstanceIndex, instanceMutated, m_Submissions, m_ChangedCasters);
+            SubmitPart(*m_RenderServices, world, views, xf, info.Bounds, info.Foliage,
+                       info.FoliageMaterialGuid, windInflate, updateGpuInstance,
+                       state.FoliageInstanceIndex, instanceMutated, m_Submissions, m_ChangedCasters);
+
+            if (updateGpuInstance || instanceMutated)
+            {
+                state.HasSubmittedTransform = true;
+                state.LastSubmittedPos = xf.Position;
+                state.LastSubmittedBasis = xf.Basis;
+                state.LastSubmittedWindInflate = windInflate;
+                state.LastSubmittedWoodMesh = info.Wood;
+                state.LastSubmittedCutWoodMesh = info.CutWood;
+                state.LastSubmittedFoliageMesh = info.Foliage;
+                state.LastSubmittedDeviceGen = deviceGen;
+                if (transformChanged)
+                    state.ColliderTransformDirty = true;
+                stateDirty = true;
+            }
 
             if (comp.ImpostorEnabled && !isInteractive)
             {
@@ -554,9 +710,9 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                     if (instanceIdx != Rendering::GPUScene::kInvalidInstanceIndex)
                         entityInstances.push_back(instanceIdx);
                 };
-                trackPart(variant.Wood, state.WoodInstanceIndex);
-                trackPart(variant.CutWood, state.CutWoodInstanceIndex);
-                trackPart(variant.Foliage, state.FoliageInstanceIndex);
+                trackPart(info.Wood, state.WoodInstanceIndex);
+                trackPart(info.CutWood, state.CutWoodInstanceIndex);
+                trackPart(info.Foliage, state.FoliageInstanceIndex);
 
                 if (expectedParts > 0 && entityInstances.size() == expectedParts)
                 {
@@ -566,19 +722,46 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
 
                     const float coverage =
                         static_cast<float>(std::clamp<uint32_t>(comp.ImpostorScreenHeightPercent, 0u, 100u)) / 100.0f;
-                    if (WantedImpostorVariant* existing = wantedImpostors.Find(variant.Hash))
+                    if (WantedImpostorVariant* existing = wantedImpostors.Find(info.Hash))
                         existing->SwitchCoverage = std::max(existing->SwitchCoverage, coverage);
                     else
-                        wantedImpostors.InsertOrAssign(variant.Hash, WantedImpostorVariant{variant, coverage});
+                        wantedImpostors.InsertOrAssign(info.Hash, WantedImpostorVariant{info, coverage});
                 }
             }
 
             if (!isInteractive)
-                SyncColliders(state, comp, variant, xf);
+            {
+                const bool needColliderSync =
+                    (!comp.GenerateColliders && state.ColliderBody.IsValid()) ||
+                    (comp.GenerateColliders && info.HasColliders &&
+                     (!state.ColliderBody.IsValid() || state.ColliderWorldGen != pwGen ||
+                      state.ColliderTransformDirty));
+                if (needColliderSync)
+                {
+                    const std::vector<CapsuleCollider> colliders =
+                        comp.GenerateColliders
+                            ? service.FindRuntimeColliders(world.GetWorldId(), entity, state)
+                            : std::vector<CapsuleCollider>{};
+                    SyncColliders(state, comp, colliders, xf);
+                    state.ColliderTransformDirty = false;
+                    stateDirty = true;
+                }
+            }
 
-            service.StoreRuntime(world.GetWorldId(), entity, state);
-            SyncComponentRuntimeFields(comp, state, variant);
+            if (stateDirty)
+                service.StoreRuntime(world.GetWorldId(), entity, state);
+
+            if (stateDirty ||
+                comp.RuntimeVariantHash != state.VariantHash ||
+                comp.RuntimeWoodInstanceIndex != state.WoodInstanceIndex ||
+                comp.RuntimeFoliageInstanceIndex != state.FoliageInstanceIndex)
+            {
+                SyncComponentRuntimeFields(comp, state, info);
+            }
         });
+
+    if (!m_Submissions.empty())
+        m_RenderServices->SubmitWorldSubmissions(m_Submissions);
 
     for (const auto& [entity, bounds] : madeBounds)
     {
@@ -619,13 +802,13 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
 
         for (const auto& [hash, wanted] : wantedImpostors)
         {
-            const ProcThreeTreeVariant& variant = wanted.Variant;
+            const ProcThreeTreeRenderInfo& info = wanted.Info;
             Engine::Renderer::ImpostorBakeRequest request{};
-            request.Key.MeshHash = (variant.GeometryHash != 0) ? variant.GeometryHash : variant.Hash;
+            request.Key.MeshHash = (info.GeometryHash != 0) ? info.GeometryHash : info.Hash;
             request.Key.MaterialHash = Hashing::kFnv1a64OffsetBasis;
             request.Key.Layout = Mathematics::OctahedralLayout::Hemisphere;
-            request.Center = variant.Bounds.center;
-            request.Radius = std::max(0.05f, variant.Bounds.Radius());
+            request.Center = info.Bounds.center;
+            request.Radius = std::max(0.05f, info.Bounds.Radius());
 
             std::vector<Rendering::MeshGPUHandle> partHandles;
             partHandles.reserve(3);
@@ -652,9 +835,9 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                 hasSubsurface |= Rendering::HasKeyword(partKeywords, Rendering::MaterialKeyword::Subsurface) ||
                                  Rendering::HasKeyword(partKeywords, Rendering::MaterialKeyword::DiffuseTransmission);
             };
-            appendPart(variant.Wood, variant.WoodMaterialGuid);
-            appendPart(variant.CutWood, variant.CutWoodMaterialGuid);
-            appendPart(variant.Foliage, variant.FoliageMaterialGuid);
+            appendPart(info.Wood, info.WoodMaterialGuid);
+            appendPart(info.CutWood, info.CutWoodMaterialGuid);
+            appendPart(info.Foliage, info.FoliageMaterialGuid);
 
             if (!allReady || request.Parts.empty())
             {
@@ -665,7 +848,7 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
 
             const Engine::Renderer::ImpostorAtlas atlas = baker.Request(request, *m_RenderServices);
             const float normalCoherenceWeight = hasTwoSidedCutout ? 0.65f : 1.0f;
-            const GUID cardGuid = GUID::Derive(variant.MeshKey, "procthreetree-impostor-card");
+            const GUID cardGuid = GUID::Derive(info.MeshKey, "procthreetree-impostor-card");
             const Engine::Renderer::Material* card =
                 Engine::Renderer::ImpostorStage::RegisterCardMaterial(
                     *m_RenderServices, cardGuid, "ProcThreeTree Impostor", atlas,
@@ -700,7 +883,8 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
         stage.SubmitCards(*m_RenderServices, world.GetWorldId(), cards);
     }
 
-    service.SweepUnusedVariants();
+    if (service.HasIdleResources())
+        service.SweepUnusedVariants();
 
     if (!m_ChangedCasters.empty() && m_CasterChangeStage)
         m_CasterChangeStage->Post(world.GetWorldId(), m_ChangedCasters);

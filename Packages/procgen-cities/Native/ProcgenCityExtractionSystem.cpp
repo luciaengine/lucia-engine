@@ -27,6 +27,13 @@ ProcgenCityExtractionSystem::ProcgenCityExtractionSystem(
 
 ProcgenCityExtractionSystem::~ProcgenCityExtractionSystem() = default;
 
+bool ProcgenCityExtractionSystem::HasScheduledWork(ECS::World& world)
+{
+    if (!m_Cache.empty())
+        return true;
+    return world.Query<ECS::Read<Components::ProcgenCity>>().Count() != 0u;
+}
+
 void ProcgenCityExtractionSystem::Update(ECS::World& world, float /*deltaTime*/)
 {
     const uint64_t worldId = world.GetWorldId();

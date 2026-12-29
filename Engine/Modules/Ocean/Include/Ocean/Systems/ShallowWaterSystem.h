@@ -27,6 +27,9 @@ public:
     const char* GetName() const override { return "ShallowWater"; }
     void Update(ECS::World& world, float32 deltaTime) override;
 
+protected:
+    bool HasScheduledWork(ECS::World& world) override;
+
 private:
     struct PrevBodyState
     {

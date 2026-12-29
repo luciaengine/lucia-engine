@@ -201,7 +201,7 @@ struct GenerationStats
 
 struct GenerationOptions
 {
-    bool GenerateLODs = false;
+    bool GenerateLODs = true;
     std::string LodProfile = "balanced";
     bool GenerateColliders = true;
     std::string ColliderMode = "trunk";

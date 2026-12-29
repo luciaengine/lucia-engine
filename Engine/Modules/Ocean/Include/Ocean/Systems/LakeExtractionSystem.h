@@ -19,6 +19,9 @@ public:
     const char* GetName() const override { return "LakeExtractionSystem"; }
     void Update(ECS::World& world, float32 deltaTime) override;
 
+protected:
+    bool HasScheduledWork(ECS::World& world) override;
+
 private:
     Engine::Renderer::RenderServices* m_Services = nullptr;
     float m_LastRainTime = -1;

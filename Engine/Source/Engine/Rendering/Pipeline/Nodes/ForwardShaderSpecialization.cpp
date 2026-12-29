@@ -295,9 +295,17 @@ std::shared_ptr<const Rendering::SpecializationConstants> ForwardShaderSpecializ
         shadowDebug = shadows->GetDebugMode() != ShadowDebugMode::Off ? 1 : 0;
         shadowTransmittance = shadows->HasTransmittanceShadowForView(view.id) ? 1 : 0;
     }
-    const std::array<int32_t, 9> state{
+    const auto* wind = services.FindWorldWeatherWind(view.worldId);
+    const int32_t weatherSnow =
+        (wind && (wind->Snow.Optics.w > 0.0f || wind->Snow.Cover.x > 0.0f ||
+                  wind->Snow.Cover.z > 0.0f || wind->Snow.Cover.w > 0.0f))
+            ? 1
+            : 0;
+    const int32_t weatherRainSkin = (wind && wind->Climate.y > 0.001f) ? 1 : 0;
+    const std::array<int32_t, 11> state{
         localLights, localProbes, HasHexMaterials(services) ? 1 : 0, shadowFilter, shadowDebug,
-        directionalLights > 1 ? 1 : 0, areaLights, localShadows, shadowTransmittance};
+        directionalLights > 1 ? 1 : 0, areaLights, localShadows, shadowTransmittance,
+        weatherSnow, weatherRainSkin};
     if (!m_Constants || m_State != state)
     {
         auto constants = std::make_shared<Rendering::SpecializationConstants>();
@@ -311,6 +319,8 @@ std::shared_ptr<const Rendering::SpecializationConstants> ForwardShaderSpecializ
         constants->AddConstant(kAreaLightsConstant, static_cast<uint32_t>(state[6]));
         constants->AddConstant(kLocalShadowsConstant, static_cast<uint32_t>(state[7]));
         constants->AddConstant(kShadowTransmittanceConstant, static_cast<uint32_t>(state[8]));
+        constants->AddConstant(kForwardWeatherSnowConstant, static_cast<uint32_t>(state[9]));
+        constants->AddConstant(kForwardWeatherRainSkinConstant, static_cast<uint32_t>(state[10]));
         m_Constants = std::move(constants);
         m_State = state;
     }

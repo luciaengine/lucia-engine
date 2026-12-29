@@ -28,6 +28,7 @@ public:
     void Update(ECS::World& world, float32 deltaTime) override;
     const char* GetName() const override { return "GameplayAbilitiesSystem"; }
     bool RequiresExclusiveUpdate() const override { return true; }
+    bool HasScheduledWork(ECS::World& world) override;
 
     // Ensures an entity's AbilitySystemComponent is initialized from its ECS component.
     static void EnsureInitialized(const ECS::World& world,
