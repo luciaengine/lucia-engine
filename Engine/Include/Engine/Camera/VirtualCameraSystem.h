@@ -8,9 +8,9 @@
 #include "Engine/Camera/ThirdPersonCamera.h"
 #include "Engine/Camera/VirtualCameraComponent.h"
 #include "Engine/Camera/VirtualCameraRig.h"
+#include "Types/FlatMap.h"
 
 #include <cstdint>
-#include <unordered_map>
 
 namespace GameEngine::Camera
 {
@@ -57,14 +57,14 @@ private:
     {
         VirtualCameraRig Stack{};
         VirtualCameraId NextStackId = 1u;
-        std::unordered_map<uint64_t, RigRuntimeState> Rigs;
+        FlatMap<uint64_t, RigRuntimeState> Rigs;
     };
 
     WorldCameraState& GetOrCreateWorldState(uint64_t worldId);
     const WorldCameraState* FindWorldState(uint64_t worldId) const;
 
     SphereCastCallback m_SphereCast;
-    std::unordered_map<uint64_t, WorldCameraState> m_WorldStates;
+    FlatMap<uint64_t, WorldCameraState> m_WorldStates;
 };
 
 } // namespace GameEngine::Camera

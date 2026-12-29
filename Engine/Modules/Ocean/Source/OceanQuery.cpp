@@ -1,7 +1,7 @@
 #include "Ocean/OceanQuery.h"
 
 #include "OceanQuerySector.h"
-#include "OceanWaveSample.h"
+#include "OceanWave/OceanWaveSample.h"
 
 namespace GameEngine::Ocean
 {

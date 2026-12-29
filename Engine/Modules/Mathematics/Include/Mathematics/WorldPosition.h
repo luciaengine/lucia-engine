@@ -115,6 +115,12 @@ struct WorldPosition
                                WorldPositionDetail::SplitAxis(Z, outLocal.z));
     }
 
+    /// Whether all three world coordinates are finite (neither NaN nor infinite).
+    bool IsFinite() const noexcept
+    {
+        return std::isfinite(X) && std::isfinite(Y) && std::isfinite(Z);
+    }
+
     /// Whether ToSector can split this position: each axis inside the int32 sector range, about 2.2e12 m
     /// from the origin. False for a NaN or infinite axis.
     bool IsInSectorRange() const

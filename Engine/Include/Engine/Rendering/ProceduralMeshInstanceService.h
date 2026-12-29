@@ -6,13 +6,13 @@
 #include "Engine/Rendering/ShadowCasterChanges.h"
 #include "Mathematics/Geometry.h"
 #include "Mathematics/Vector4.h"
+#include "Types/FlatMap.h"
 
 #include <cstdint>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine
@@ -117,11 +117,15 @@ private:
                    EntityBits == other.EntityBits &&
                    ProviderId == other.ProviderId;
         }
-    };
 
-    struct EntityKeyHash
-    {
-        size_t operator()(const EntityKey& k) const noexcept;
+        bool operator<(const EntityKey& other) const noexcept
+        {
+            if (WorldId != other.WorldId)
+                return WorldId < other.WorldId;
+            if (EntityBits != other.EntityBits)
+                return EntityBits < other.EntityBits;
+            return ProviderId < other.ProviderId;
+        }
     };
 
     struct Entry
@@ -145,7 +149,7 @@ private:
     static void ReleaseGpuEntry(Entry& entry, RenderServices* renderServices);
 
     mutable std::mutex m_Mutex;
-    std::unordered_map<EntityKey, Entry, EntityKeyHash> m_Entries;
+    FlatMap<EntityKey, Entry> m_Entries;
 };
 
 } // namespace GameEngine::Engine::Renderer

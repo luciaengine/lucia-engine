@@ -23,12 +23,8 @@ enum class PathTracingRtPipelineMode : uint8_t
     RtPipelineSer // VK_KHR_ray_tracing_pipeline + VK_NV_ray_tracing_invocation_reorder (SER).
 };
 
-/// Resolves whether dedicated hardware ray-tracing pipeline / SER should be used
-/// for @p caps given an optional environment override (@c GE_PT_USE_RT_PIPELINE).
-/// Accepts null/empty/"auto", "0"/"false"/"off", or "1"/"true"/"on" (case-insensitive).
-/// Auto enables RtPipelineSer only when both SupportsRayTracingPipeline and
-/// SupportsShaderExecutionReordering are true; devices without SER remain on the
-/// compute wavefront ray-query path unless explicitly forced with "1".
+/// Resolves the RT pipeline mode from @p caps and @c GE_PT_USE_RT_PIPELINE ("auto"/"0"/"1").
+/// Auto selects RtPipelineSer only when both RT pipeline and SER are supported.
 PathTracingRtPipelineMode ResolvePathTracingRtPipelinePolicy(
     const Rendering::RayTracingPipelineCapabilities& caps,
     const char* envOverride);

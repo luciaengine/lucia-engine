@@ -5,7 +5,7 @@
 #include "OceanQuerySector.h"
 #include "OceanRingMesh.h"
 #include "OceanPatternFrame.h"
-#include "OceanWaveSample.h"
+#include "OceanWave/OceanWaveSample.h"
 
 #include "Engine/Rendering/RenderServices.h"
 #include "Logger/Logger.h"

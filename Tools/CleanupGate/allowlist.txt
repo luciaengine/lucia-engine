@@ -221,6 +221,8 @@ Engine/Source/Engine/Rendering/Layered2DWorldRenderer.cpp:create_texture:1  # La
 Engine/Source/Engine/Rendering/Layered2DWorldRenderer.cpp:destroy_resource:4  # Layered2DWorldRenderer releases its retained SSBO, fallback texture, sampler, and init staging buffer
 Engine/Source/Engine/Rendering/Layered2DWorldRenderer.cpp:manual_barrier:2  # Layered2DWorldRenderer transitions its 1x1 white fallback texture during one-shot init upload
 Engine/Source/Engine/Rendering/MaterialSystemTesting.h:free_functions_beside_hub:1  # test seams of MaterialSystem; the game-facing MaterialSystem.h holds no test-only symbol
+Engine/Source/Engine/Rendering/PathTracingRtPipeline.cpp:create_buffer:1  # PathTracingRtPipeline owns its persistent shader binding table (SBT) buffer across frames
+Engine/Source/Engine/Rendering/PathTracingRtPipeline.cpp:destroy_resource:2  # PathTracingRtPipeline releases its persistent SBT buffer on map failure or shutdown
 Engine/Source/Engine/Rendering/PathTracingService.cpp:raw_array:13  # GPU upload structs: TraceParamsUBO, DenoiseParamsUBO, PathTraceLightGPU match path_trace.comp
 Engine/Source/Engine/Rendering/Pipeline/Nodes/RenderScaleUpscaleNode.cpp:raw_array:1  # GPU upload struct: the shader's layout
 Engine/Source/Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.cpp:raw_array:1  # GPU upload struct: the shader's layout

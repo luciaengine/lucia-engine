@@ -141,7 +141,7 @@
 #include "Engine/Loading/PortalPreloaderSystem.h"
 #include "Engine/World/ProceduralGraphSystem.h"
 #include "HeightFog/InteractiveGroundFogSystem.h"
-#include "PathfindingECS/CrowdSteeringSystem.h"
+#include "PathfindingECS/Crowd/CrowdSteeringSystem.h"
 #include "Scene/CityMeshStreamingSystem.h"
 #include "TerrainECS/TerrainDynamicSystems.h"
 #include "Engine/World/ProceduralWorldSystems.h"

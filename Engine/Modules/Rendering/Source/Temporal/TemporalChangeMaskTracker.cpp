@@ -74,29 +74,24 @@ void TemporalChangeMaskTracker::BeginFrame()
     if (m_FrameIndex > 0u)
     {
         const uint64 completedFrame = m_FrameIndex;
-        for (auto it = m_Entries.begin(); it != m_Entries.end();)
+        m_Entries.EraseIf([&](uint64 entityId, const TrackedEntry& entry)
         {
-            if (it->second.LastSeenFrame < completedFrame)
+            if (entry.LastSeenFrame < completedFrame)
             {
-                const uint64 missedFrames = completedFrame - it->second.LastSeenFrame;
+                const uint64 missedFrames = completedFrame - entry.LastSeenFrame;
                 if (missedFrames == 1u)
                 {
                     m_ChangedEntities.push_back(TemporalEntityChange{
-                        .EntityId = it->first,
+                        .EntityId = entityId,
                         .PositionDelta = 0.0f,
                         .BasisDelta = 0.0f,
                         .Flags = TemporalInvalidationFlags::RemovedEntity,
                     });
                 }
-
-                if (missedFrames >= static_cast<uint64>(m_Config.StaleEntityFrameLimit))
-                {
-                    it = m_Entries.erase(it);
-                    continue;
-                }
+                return missedFrames >= static_cast<uint64>(m_Config.StaleEntityFrameLimit);
             }
-            ++it;
-        }
+            return false;
+        });
     }
 
     ++m_FrameIndex;
@@ -111,15 +106,16 @@ TemporalInvalidationFlags TemporalChangeMaskTracker::UpdateEntity(
         BeginFrame();
 
     const bool poseFinite = IsFinitePosition(position) && IsFiniteBasis(basis);
-    auto [it, inserted] = m_Entries.emplace(entityId, TrackedEntry{});
+    TrackedEntry& entry = m_Entries.GetOrInsert(entityId);
+    const bool inserted = (entry.LastSeenFrame == 0u);
     if (inserted)
     {
         if (poseFinite)
         {
-            it->second.LastTransform.Position = position;
-            it->second.LastTransform.Basis = basis;
+            entry.LastTransform.Position = position;
+            entry.LastTransform.Basis = basis;
         }
-        it->second.LastSeenFrame = m_FrameIndex;
+        entry.LastSeenFrame = m_FrameIndex;
 
         const TemporalInvalidationFlags flags = poseFinite
             ? TemporalInvalidationFlags::NewEntity
@@ -135,7 +131,7 @@ TemporalInvalidationFlags TemporalChangeMaskTracker::UpdateEntity(
 
     if (!poseFinite)
     {
-        it->second.LastSeenFrame = m_FrameIndex;
+        entry.LastSeenFrame = m_FrameIndex;
         const TemporalInvalidationFlags flags =
             TemporalInvalidationFlags::TransformChanged | TemporalInvalidationFlags::Disoccluded;
         m_ChangedEntities.push_back(TemporalEntityChange{
@@ -147,9 +143,9 @@ TemporalInvalidationFlags TemporalChangeMaskTracker::UpdateEntity(
         return flags;
     }
 
-    const Mathematics::Vector3 delta = position - it->second.LastTransform.Position;
+    const Mathematics::Vector3 delta = position - entry.LastTransform.Position;
     const float32 positionDelta = delta.Length();
-    const float32 basisDelta = ComputeMaxBasisDelta(basis, it->second.LastTransform.Basis);
+    const float32 basisDelta = ComputeMaxBasisDelta(basis, entry.LastTransform.Basis);
 
     TemporalInvalidationFlags flags = TemporalInvalidationFlags::None;
     if (positionDelta > m_Config.PositionEpsilon || basisDelta > m_Config.BasisEpsilon)
@@ -157,9 +153,9 @@ TemporalInvalidationFlags TemporalChangeMaskTracker::UpdateEntity(
     if (positionDelta >= m_Config.DisocclusionDistance)
         flags |= TemporalInvalidationFlags::Disoccluded;
 
-    it->second.LastTransform.Position = position;
-    it->second.LastTransform.Basis = basis;
-    it->second.LastSeenFrame = m_FrameIndex;
+    entry.LastTransform.Position = position;
+    entry.LastTransform.Basis = basis;
+    entry.LastSeenFrame = m_FrameIndex;
 
     if (flags != TemporalInvalidationFlags::None)
     {
@@ -183,7 +179,7 @@ TemporalInvalidationFlags TemporalChangeMaskTracker::UpdateEntity(
 
 void TemporalChangeMaskTracker::Reset()
 {
-    m_Entries.clear();
+    m_Entries.Clear();
     m_ChangedEntities.clear();
     m_FrameIndex = 0u;
 }
@@ -192,7 +188,7 @@ TemporalMaskSummary TemporalChangeMaskTracker::ComputeMaskSummary() const
 {
     TemporalMaskSummary summary{};
     summary.FrameIndex = m_FrameIndex;
-    summary.TrackedEntityCount = static_cast<uint32>(m_Entries.size());
+    summary.TrackedEntityCount = static_cast<uint32>(m_Entries.Size());
     summary.ChangedEntityCount = static_cast<uint32>(m_ChangedEntities.size());
 
     for (const TemporalEntityChange& change : m_ChangedEntities)
