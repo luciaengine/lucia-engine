@@ -1,14 +1,18 @@
 find_package(GTest REQUIRED)
 include(GoogleTest)
 
-# OBJECT libraries pass no objects through a link: each test links Animation, AssetCore,
-# FileSystemObjects, Logger and GenerationalVector itself.
+# OBJECT libraries pass no objects through a link: each test links Animation and its transitive
+# runtime dependencies (including ECS/Memory pulled in by VatCrowdSystem.cpp) itself.
+set(_ANIMATION_TEST_DEPS
+    GTest::gtest GTest::gtest_main Animation ECS ECSComponents JobSystem Memory
+    AssetCore FileSystemObjects Logger GenerationalVector
+)
 
 add_executable(AnimationIKTests
     IKTests.cpp
 )
 target_compile_features(AnimationIKTests PUBLIC cxx_std_20)
-target_link_libraries(AnimationIKTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(AnimationIKTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(AnimationIKTests)
 ge_stage_runtime_dependencies(AnimationIKTests)
 gtest_discover_tests(AnimationIKTests)
@@ -17,7 +21,7 @@ add_executable(AnimationMontageTests
     MontageTests.cpp
 )
 target_compile_features(AnimationMontageTests PUBLIC cxx_std_20)
-target_link_libraries(AnimationMontageTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(AnimationMontageTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(AnimationMontageTests)
 ge_stage_runtime_dependencies(AnimationMontageTests)
 gtest_discover_tests(AnimationMontageTests)
@@ -28,7 +32,7 @@ add_executable(AnimationCoreTests
     AnimationClipDataTests.cpp
 )
 target_compile_features(AnimationCoreTests PUBLIC cxx_std_20)
-target_link_libraries(AnimationCoreTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(AnimationCoreTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(AnimationCoreTests)
 ge_stage_runtime_dependencies(AnimationCoreTests)
 gtest_discover_tests(AnimationCoreTests)
@@ -39,7 +43,7 @@ add_executable(AnimationTimelineTests
     SpriteAnimGraphTests.cpp
 )
 target_compile_features(AnimationTimelineTests PUBLIC cxx_std_20)
-target_link_libraries(AnimationTimelineTests PRIVATE GTest::gtest GTest::gtest_main Animation ECS ECSComponents JobSystem Memory AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(AnimationTimelineTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(AnimationTimelineTests)
 ge_stage_runtime_dependencies(AnimationTimelineTests)
 gtest_add_tests(TARGET AnimationTimelineTests)
@@ -48,7 +52,7 @@ add_executable(AnimationLibraryTests
     AnimationLibraryTests.cpp
 )
 target_compile_features(AnimationLibraryTests PUBLIC cxx_std_20)
-target_link_libraries(AnimationLibraryTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(AnimationLibraryTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(AnimationLibraryTests)
 ge_stage_runtime_dependencies(AnimationLibraryTests)
 gtest_add_tests(TARGET AnimationLibraryTests)
@@ -57,7 +61,7 @@ add_executable(AnimationControllerTests
     AnimationControllerTests.cpp
 )
 target_compile_features(AnimationControllerTests PUBLIC cxx_std_20)
-target_link_libraries(AnimationControllerTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(AnimationControllerTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(AnimationControllerTests)
 ge_stage_runtime_dependencies(AnimationControllerTests)
 gtest_add_tests(TARGET AnimationControllerTests)
@@ -66,7 +70,7 @@ add_executable(AnimationPlayerTests
     AnimationPlayerTests.cpp
 )
 target_compile_features(AnimationPlayerTests PUBLIC cxx_std_20)
-target_link_libraries(AnimationPlayerTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(AnimationPlayerTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(AnimationPlayerTests)
 ge_stage_runtime_dependencies(AnimationPlayerTests)
 gtest_add_tests(TARGET AnimationPlayerTests)
@@ -75,7 +79,7 @@ add_executable(LimbCapsuleFitterTests
     LimbCapsuleFitterTests.cpp
 )
 target_compile_features(LimbCapsuleFitterTests PUBLIC cxx_std_20)
-target_link_libraries(LimbCapsuleFitterTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(LimbCapsuleFitterTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(LimbCapsuleFitterTests)
 ge_stage_runtime_dependencies(LimbCapsuleFitterTests)
 gtest_discover_tests(LimbCapsuleFitterTests)
@@ -84,7 +88,7 @@ add_executable(TweenServiceTests
     TweenServiceTests.cpp
 )
 target_compile_features(TweenServiceTests PUBLIC cxx_std_20)
-target_link_libraries(TweenServiceTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(TweenServiceTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(TweenServiceTests)
 ge_stage_runtime_dependencies(TweenServiceTests)
 gtest_add_tests(TARGET TweenServiceTests)
@@ -93,7 +97,7 @@ add_executable(SkeletonModifierStackTests
     SkeletonModifierStackTests.cpp
 )
 target_compile_features(SkeletonModifierStackTests PUBLIC cxx_std_20)
-target_link_libraries(SkeletonModifierStackTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(SkeletonModifierStackTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(SkeletonModifierStackTests)
 ge_stage_runtime_dependencies(SkeletonModifierStackTests)
 gtest_add_tests(TARGET SkeletonModifierStackTests)
@@ -102,7 +106,7 @@ add_executable(FootIKNodeTests
     FootIKNodeTests.cpp
 )
 target_compile_features(FootIKNodeTests PUBLIC cxx_std_20)
-target_link_libraries(FootIKNodeTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(FootIKNodeTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(FootIKNodeTests)
 ge_stage_runtime_dependencies(FootIKNodeTests)
 gtest_discover_tests(FootIKNodeTests)
@@ -111,7 +115,7 @@ add_executable(IKAllocationTests
     IKAllocationTests.cpp
 )
 target_compile_features(IKAllocationTests PUBLIC cxx_std_20)
-target_link_libraries(IKAllocationTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(IKAllocationTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(IKAllocationTests)
 ge_stage_runtime_dependencies(IKAllocationTests)
 gtest_discover_tests(IKAllocationTests)
@@ -120,7 +124,7 @@ add_executable(BoneSpringTests
     BoneSpringTests.cpp
 )
 target_compile_features(BoneSpringTests PUBLIC cxx_std_20)
-target_link_libraries(BoneSpringTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(BoneSpringTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(BoneSpringTests)
 ge_stage_runtime_dependencies(BoneSpringTests)
 gtest_discover_tests(BoneSpringTests)
@@ -129,7 +133,7 @@ add_executable(QuantizedAnimationClipTests
     QuantizedAnimationClipTests.cpp
 )
 target_compile_features(QuantizedAnimationClipTests PUBLIC cxx_std_20)
-target_link_libraries(QuantizedAnimationClipTests PRIVATE GTest::gtest GTest::gtest_main Animation ECS ECSComponents JobSystem Memory AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(QuantizedAnimationClipTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(QuantizedAnimationClipTests)
 ge_stage_runtime_dependencies(QuantizedAnimationClipTests)
 gtest_discover_tests(QuantizedAnimationClipTests)
@@ -138,7 +142,7 @@ add_executable(GpuMorphTargetBufferTests
     GpuMorphTargetBufferTests.cpp
 )
 target_compile_features(GpuMorphTargetBufferTests PUBLIC cxx_std_20)
-target_link_libraries(GpuMorphTargetBufferTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(GpuMorphTargetBufferTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(GpuMorphTargetBufferTests)
 ge_stage_runtime_dependencies(GpuMorphTargetBufferTests)
 gtest_discover_tests(GpuMorphTargetBufferTests)
@@ -147,7 +151,7 @@ add_executable(InertializationNodeTests
     InertializationNodeTests.cpp
 )
 target_compile_features(InertializationNodeTests PUBLIC cxx_std_20)
-target_link_libraries(InertializationNodeTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(InertializationNodeTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(InertializationNodeTests)
 ge_stage_runtime_dependencies(InertializationNodeTests)
 gtest_discover_tests(InertializationNodeTests)
@@ -156,7 +160,7 @@ add_executable(FullBodyIKNodeTests
     FullBodyIKNodeTests.cpp
 )
 target_compile_features(FullBodyIKNodeTests PUBLIC cxx_std_20)
-target_link_libraries(FullBodyIKNodeTests PRIVATE GTest::gtest GTest::gtest_main Animation ECS ECSComponents JobSystem Memory AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(FullBodyIKNodeTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(FullBodyIKNodeTests)
 ge_stage_runtime_dependencies(FullBodyIKNodeTests)
 gtest_discover_tests(FullBodyIKNodeTests)
@@ -165,7 +169,7 @@ add_executable(MotionWarpingNodeTests
     MotionWarpingNodeTests.cpp
 )
 target_compile_features(MotionWarpingNodeTests PUBLIC cxx_std_20)
-target_link_libraries(MotionWarpingNodeTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(MotionWarpingNodeTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(MotionWarpingNodeTests)
 ge_stage_runtime_dependencies(MotionWarpingNodeTests)
 gtest_discover_tests(MotionWarpingNodeTests)
@@ -174,7 +178,7 @@ add_executable(RbfPoseDriverTests
     RbfPoseDriverTests.cpp
 )
 target_compile_features(RbfPoseDriverTests PUBLIC cxx_std_20)
-target_link_libraries(RbfPoseDriverTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(RbfPoseDriverTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(RbfPoseDriverTests)
 ge_stage_runtime_dependencies(RbfPoseDriverTests)
 gtest_discover_tests(RbfPoseDriverTests)
@@ -183,7 +187,7 @@ add_executable(ControlRigTests
     ControlRigTests.cpp
 )
 target_compile_features(ControlRigTests PUBLIC cxx_std_20)
-target_link_libraries(ControlRigTests PRIVATE GTest::gtest GTest::gtest_main Animation ECS ECSComponents JobSystem Memory AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(ControlRigTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(ControlRigTests)
 ge_stage_runtime_dependencies(ControlRigTests)
 gtest_discover_tests(ControlRigTests)
@@ -192,7 +196,7 @@ add_executable(VatCrowdTests
     VatCrowdTests.cpp
 )
 target_compile_features(VatCrowdTests PUBLIC cxx_std_20)
-target_link_libraries(VatCrowdTests PRIVATE GTest::gtest GTest::gtest_main Animation ECS ECSComponents JobSystem Memory AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(VatCrowdTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(VatCrowdTests)
 ge_stage_runtime_dependencies(VatCrowdTests)
 gtest_discover_tests(VatCrowdTests)
@@ -201,7 +205,7 @@ add_executable(SkeletonProfileTests
     SkeletonProfileTests.cpp
 )
 target_compile_features(SkeletonProfileTests PUBLIC cxx_std_20)
-target_link_libraries(SkeletonProfileTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(SkeletonProfileTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(SkeletonProfileTests)
 ge_stage_runtime_dependencies(SkeletonProfileTests)
 gtest_discover_tests(SkeletonProfileTests)
@@ -210,7 +214,7 @@ add_executable(HumanoidRigTests
     HumanoidRigTests.cpp
 )
 target_compile_features(HumanoidRigTests PUBLIC cxx_std_20)
-target_link_libraries(HumanoidRigTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(HumanoidRigTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(HumanoidRigTests)
 ge_stage_runtime_dependencies(HumanoidRigTests)
 gtest_discover_tests(HumanoidRigTests)
@@ -219,7 +223,7 @@ add_executable(RetargetMapTests
     RetargetMapTests.cpp
 )
 target_compile_features(RetargetMapTests PUBLIC cxx_std_20)
-target_link_libraries(RetargetMapTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(RetargetMapTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(RetargetMapTests)
 ge_stage_runtime_dependencies(RetargetMapTests)
 gtest_discover_tests(RetargetMapTests)
@@ -228,7 +232,7 @@ add_executable(RetargetOpStackTests
     RetargetOpStackTests.cpp
 )
 target_compile_features(RetargetOpStackTests PUBLIC cxx_std_20)
-target_link_libraries(RetargetOpStackTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(RetargetOpStackTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(RetargetOpStackTests)
 ge_stage_runtime_dependencies(RetargetOpStackTests)
 gtest_discover_tests(RetargetOpStackTests)
@@ -237,7 +241,7 @@ add_executable(RetargetAssetWatcherTests
     RetargetAssetWatcherTests.cpp
 )
 target_compile_features(RetargetAssetWatcherTests PUBLIC cxx_std_20)
-target_link_libraries(RetargetAssetWatcherTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(RetargetAssetWatcherTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(RetargetAssetWatcherTests)
 ge_stage_runtime_dependencies(RetargetAssetWatcherTests)
 gtest_discover_tests(RetargetAssetWatcherTests)
@@ -246,7 +250,7 @@ add_executable(HumanoidNameMatcherTests
     HumanoidNameMatcherTests.cpp
 )
 target_compile_features(HumanoidNameMatcherTests PUBLIC cxx_std_20)
-target_link_libraries(HumanoidNameMatcherTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(HumanoidNameMatcherTests PRIVATE ${_ANIMATION_TEST_DEPS})
 target_include_directories(HumanoidNameMatcherTests PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Tests)
 ge_set_output_tests(HumanoidNameMatcherTests)
 ge_stage_runtime_dependencies(HumanoidNameMatcherTests)
@@ -259,7 +263,7 @@ add_executable(AutoImportTests
     AutoImportTests.cpp
 )
 target_compile_features(AutoImportTests PUBLIC cxx_std_20)
-target_link_libraries(AutoImportTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(AutoImportTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(AutoImportTests)
 ge_stage_runtime_dependencies(AutoImportTests)
 gtest_discover_tests(AutoImportTests)
@@ -268,7 +272,7 @@ add_executable(AutoCreateRetargetMapTests
     AutoCreateRetargetMapTests.cpp
 )
 target_compile_features(AutoCreateRetargetMapTests PUBLIC cxx_std_20)
-target_link_libraries(AutoCreateRetargetMapTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(AutoCreateRetargetMapTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(AutoCreateRetargetMapTests)
 ge_stage_runtime_dependencies(AutoCreateRetargetMapTests)
 gtest_discover_tests(AutoCreateRetargetMapTests)
@@ -277,7 +281,7 @@ add_executable(RetargetNodeTests
     RetargetNodeTests.cpp
 )
 target_compile_features(RetargetNodeTests PUBLIC cxx_std_20)
-target_link_libraries(RetargetNodeTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(RetargetNodeTests PRIVATE ${_ANIMATION_TEST_DEPS})
 target_include_directories(RetargetNodeTests PRIVATE ${CMAKE_SOURCE_DIR}/Tests) # TestTempDir.h
 ge_set_output_tests(RetargetNodeTests)
 ge_stage_runtime_dependencies(RetargetNodeTests)
@@ -287,7 +291,7 @@ add_executable(HumanoidRigEditTests
     HumanoidRigEditTests.cpp
 )
 target_compile_features(HumanoidRigEditTests PUBLIC cxx_std_20)
-target_link_libraries(HumanoidRigEditTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(HumanoidRigEditTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(HumanoidRigEditTests)
 ge_stage_runtime_dependencies(HumanoidRigEditTests)
 gtest_discover_tests(HumanoidRigEditTests)
@@ -296,7 +300,7 @@ add_executable(HumanoidStandardProfileTests
     HumanoidStandardProfileTests.cpp
 )
 target_compile_features(HumanoidStandardProfileTests PUBLIC cxx_std_20)
-target_link_libraries(HumanoidStandardProfileTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(HumanoidStandardProfileTests PRIVATE ${_ANIMATION_TEST_DEPS})
 ge_set_output_tests(HumanoidStandardProfileTests)
 ge_stage_runtime_dependencies(HumanoidStandardProfileTests)
 
@@ -311,7 +315,7 @@ add_executable(KHRHumanoidImporterTests
     cgltf_impl_test.cpp
 )
 target_compile_features(KHRHumanoidImporterTests PUBLIC cxx_std_20)
-target_link_libraries(KHRHumanoidImporterTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(KHRHumanoidImporterTests PRIVATE ${_ANIMATION_TEST_DEPS})
 if(CGLTF_INCLUDE_DIRS_TESTS)
     target_include_directories(KHRHumanoidImporterTests PRIVATE ${CGLTF_INCLUDE_DIRS_TESTS})
 endif()
@@ -324,7 +328,7 @@ add_executable(VRM1ImporterTests
     cgltf_impl_test.cpp
 )
 target_compile_features(VRM1ImporterTests PUBLIC cxx_std_20)
-target_link_libraries(VRM1ImporterTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(VRM1ImporterTests PRIVATE ${_ANIMATION_TEST_DEPS})
 if(CGLTF_INCLUDE_DIRS_TESTS)
     target_include_directories(VRM1ImporterTests PRIVATE ${CGLTF_INCLUDE_DIRS_TESTS})
 endif()
@@ -337,7 +341,7 @@ add_executable(AutoImportDispatchTests
     cgltf_impl_test.cpp
 )
 target_compile_features(AutoImportDispatchTests PUBLIC cxx_std_20)
-target_link_libraries(AutoImportDispatchTests PRIVATE GTest::gtest GTest::gtest_main Animation AssetCore FileSystemObjects Logger GenerationalVector)
+target_link_libraries(AutoImportDispatchTests PRIVATE ${_ANIMATION_TEST_DEPS})
 if(CGLTF_INCLUDE_DIRS_TESTS)
     target_include_directories(AutoImportDispatchTests PRIVATE ${CGLTF_INCLUDE_DIRS_TESTS})
 endif()
