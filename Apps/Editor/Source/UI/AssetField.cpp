@@ -7,7 +7,12 @@
 #include "AssetCore/AssetTypes.h"
 #include "Assets/AssetRegistry.h"
 #include "Assets/AssetSearchProvider.h"
+#include "Core/Engine.h"
+#include "Engine/Rendering/Material.h"
+#include "Engine/Rendering/MaterialSystem.h"
+#include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
+#include "Engine/Rendering/RenderServices.h"
 #include "Thumbnails/IThumbnailProvider.h"
 #include "Editor/DragDropPayloads.h"
 #include "Types/StringUtils.h"
@@ -34,6 +39,49 @@ constexpr int kModelThumbnailSize = 64;
 std::string ResolvedAssetTooltip(const AssetMetadata& meta)
 {
     return std::format("{}{}\nGUID {}", meta.Name, meta.Extension, meta.Guid.ToString());
+}
+
+bool AcceptsType(const std::vector<AssetType>& acceptedTypes, AssetType candidate)
+{
+    if (acceptedTypes.empty())
+        return true;
+    for (AssetType t : acceptedTypes)
+    {
+        if (t == candidate)
+            return true;
+    }
+    return false;
+}
+
+bool TryResolveRuntimeAsset(const GUID& guid, const std::vector<AssetType>& acceptedTypes,
+                            std::string& outName, std::string& outTooltip, AssetType& outType)
+{
+    if (!EngineCore::GetInstance().IsInitialized())
+        return false;
+    const auto* rs = EngineCore::GetInstance().GetRenderServices();
+    if (!rs)
+        return false;
+    if (AcceptsType(acceptedTypes, AssetType::Material))
+    {
+        if (const auto* mat = rs->Materials().Registry().Find(guid))
+        {
+            outName = mat->GetName().empty() ? "Runtime Material" : mat->GetName();
+            outTooltip = std::format("Runtime material (in-memory)\nGUID {}", guid.ToString());
+            outType = AssetType::Material;
+            return true;
+        }
+    }
+    if (AcceptsType(acceptedTypes, AssetType::Model))
+    {
+        if (rs->GetMeshGPURegistry().FindByKey(Rendering::MeshGPUKey{guid, 0u}) != nullptr)
+        {
+            outName = "Runtime Mesh";
+            outTooltip = std::format("Runtime mesh (in-memory)\nGUID {}", guid.ToString());
+            outType = AssetType::Model;
+            return true;
+        }
+    }
+    return false;
 }
 } // namespace
 
@@ -100,9 +148,14 @@ bool AssetField::ResolutionChanged() const
     if (m_Value.IsNull())
         return false;
     AssetMetadata meta;
-    if (!m_Registry || !m_Registry->TryGetAssetMetadata(m_Value, meta))
-        return !m_ResolvedPath.empty();
-    return meta.Path != m_ResolvedPath || meta.Name != m_ResolvedName;
+    if (m_Registry && m_Registry->TryGetAssetMetadata(m_Value, meta))
+        return meta.Path != m_ResolvedPath || meta.Name != m_ResolvedName;
+    std::string runtimeName;
+    std::string runtimeTooltip;
+    AssetType runtimeType = AssetType::Unknown;
+    if (TryResolveRuntimeAsset(m_Value, m_AcceptedTypes, runtimeName, runtimeTooltip, runtimeType))
+        return !m_ResolvedPath.empty() || runtimeName != m_ResolvedName;
+    return !m_ResolvedPath.empty() || !m_ResolvedName.empty();
 }
 
 void AssetField::Clear()
@@ -258,6 +311,19 @@ void AssetField::UpdateDisplay()
         m_BaseTooltip = std::format("Engine built-in\nGUID {}", m_Value.ToString());
         ShowNamed(std::string(builtIn), m_BaseTooltip);
         UpdateSharedTooltip();
+        return;
+    }
+
+    std::string runtimeName;
+    std::string runtimeTooltip;
+    AssetType runtimeType = AssetType::Unknown;
+    if (TryResolveRuntimeAsset(m_Value, m_AcceptedTypes, runtimeName, runtimeTooltip, runtimeType))
+    {
+        m_ResolvedName = runtimeName;
+        m_BaseTooltip = std::move(runtimeTooltip);
+        ShowNamed(runtimeName, m_BaseTooltip);
+        UpdateSharedTooltip();
+        SetIconClass(AssetSearchProvider::GetIconClassForType(runtimeType));
         return;
     }
 

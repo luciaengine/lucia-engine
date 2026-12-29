@@ -3,8 +3,10 @@
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
 #include "Core/CpuProfiler.h"
+#include "Components/RuntimeOnlyEntity.h"
 #include "Components/SceneEntityTag.h"
 #include "Core/DeferredActionQueue.h"
+#include "Core/Engine.h"
 #include "ECS/Component/ComponentFieldRegistry.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
@@ -12,7 +14,10 @@
 #include "ECS/World.h"
 #include "EditorChangeNotifications.h"
 #include "EditorContext.h"
+#include "Engine/Rendering/MaterialSystem.h"
+#include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
+#include "Engine/Rendering/RenderServices.h"
 #include "Logger/Logger.h"
 #include "Scene/SceneSchemaRegistry.h"
 #include "Types/FlatMap.h"
@@ -139,6 +144,18 @@ void RecordReference(RescanResult& result, const RescanSources& sources, const E
         return;
     if (!Engine::Renderer::PrimitiveGenerator::BuiltInAssetName(canonical).empty())
         return; // An engine built-in has no file and no registry row, and is never missing.
+    if (EngineCore::GetInstance().IsInitialized())
+    {
+        if (const auto* rs = EngineCore::GetInstance().GetRenderServices())
+        {
+            if ((type == AssetType::Material || type == AssetType::Unknown) &&
+                rs->Materials().Registry().Find(canonical) != nullptr)
+                return; // Live runtime-registered material has no file or registry row.
+            if ((type == AssetType::Model || type == AssetType::Unknown) &&
+                rs->GetMeshGPURegistry().FindByKey(Rendering::MeshGPUKey{canonical, 0u}) != nullptr)
+                return; // Live runtime-registered mesh has no file or registry row.
+        }
+    }
     AssetMetadata metaUnused;
     if (sources.Registry.TryGetAssetMetadata(canonical, metaUnused))
         return; // Known to the registry — not missing.
@@ -237,6 +254,8 @@ bool MissingAssetTracker::Rescan(ECS::World& world, AssetRegistry& registry)
 
         const auto& signature = archetype->GetSignature();
         if (signature.Contains(ECS::GetComponentTypeId<ECS::PendingActivation>()))
+            continue;
+        if (signature.Contains(ECS::GetComponentTypeId<Components::RuntimeOnlyEntity>()))
             continue;
         CollectArchetypeSchemas(presence, *archetype, schemas);
 

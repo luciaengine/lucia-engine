@@ -9,7 +9,13 @@
 #include "AssetCore/GUID.h"
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
+#include "Assets/ModelAsset.h"
 #include "Core/Engine.h"
+#include "Engine/Rendering/MaterialSystem.h"
+#include "Engine/Rendering/MeshGPURegistry.h"
+#include "Engine/Rendering/RenderServices.h"
+#include "Rendering/Materials/MaterialDocument.h"
+#include "SharedHeadlessDevice.h"
 #include "Types/StringUtils.h"
 #include "UI/AssetField.h"
 #include "UI/Controls/Label.h"
@@ -230,4 +236,63 @@ TEST(ReferenceFieldTests, AMissingAssetIsNotRevealable)
     EXPECT_FALSE(NameLabel(field).HasClass("link"));
     MouseUpOn(field, NameLabel(field));
     EXPECT_EQ(reveals, 0);
+}
+
+TEST(ReferenceFieldTests, RuntimeRegisteredMaterialAndMeshShowNamesInsteadOfMissing)
+{
+    AssetRegistry& registry = StartedEngine().GetAssetManager().GetRegistry();
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No GPU device available";
+
+    SharedDeviceReleaseRetirement releaseRetirement;
+    Engine::Renderer::RenderServices services;
+    ASSERT_TRUE(services.Initialize(device));
+    ASSERT_TRUE(EngineCore::GetInstance().EnableRenderingLoop(&services));
+
+    const GUID matGuid = GUID::Generate();
+    const GUID meshGuid = GUID::Generate();
+    const GUID unknownGuid = GUID::Generate();
+
+    MaterialDocument doc = MaterialDocument::CreateDefaultPBR("MirrorMat");
+    ASSERT_NE(services.Materials().RegisterMaterialFromDocument(matGuid, doc), nullptr);
+
+    Mesh mesh{};
+    mesh.Name = "MirrorMesh";
+    mesh.Vertices.resize(3);
+    mesh.Vertices[0].Position[0] = 0.0f;
+    mesh.Vertices[1].Position[0] = 1.0f;
+    mesh.Vertices[2].Position[1] = 1.0f;
+    mesh.Indices = {0u, 1u, 2u};
+    ASSERT_TRUE(services.GetMeshGPURegistry().RegisterSubmesh(Rendering::MeshGPUKey{meshGuid, 0u}, mesh, true).IsValid());
+
+    AssetField matField;
+    matField.SetAcceptedTypes({AssetType::Material});
+    matField.SetAssetRegistry(&registry);
+    matField.SetValue(matGuid);
+    EXPECT_EQ(NameLabel(matField).GetText(), "MirrorMat");
+    EXPECT_FALSE(NameLabel(matField).HasClass("missing"));
+
+    AssetField meshField;
+    meshField.SetAcceptedTypes({AssetType::Model});
+    meshField.SetAssetRegistry(&registry);
+    meshField.SetValue(meshGuid);
+    EXPECT_EQ(NameLabel(meshField).GetText(), "Runtime Mesh");
+    EXPECT_FALSE(NameLabel(meshField).HasClass("missing"));
+
+    AssetField unknownField;
+    unknownField.SetAcceptedTypes({AssetType::Material});
+    unknownField.SetAssetRegistry(&registry);
+    unknownField.SetValue(unknownGuid);
+    EXPECT_EQ(NameLabel(unknownField).GetText(), "Missing asset");
+    EXPECT_TRUE(NameLabel(unknownField).HasClass("missing"));
+
+    // Removing the runtime material refreshes the same GUID back to "Missing asset".
+    services.Materials().Registry().Unregister(matGuid);
+    matField.SetValue(matGuid);
+    EXPECT_EQ(NameLabel(matField).GetText(), "Missing asset");
+    EXPECT_TRUE(NameLabel(matField).HasClass("missing"));
+
+    EngineCore::GetInstance().DisableRenderingLoop();
+    services.Shutdown();
 }

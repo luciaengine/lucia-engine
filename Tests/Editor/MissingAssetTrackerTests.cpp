@@ -9,7 +9,10 @@
 #include "AssetCore/GUID.h"
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
+#include "Assets/ModelAsset.h"
 #include "Components/GameLogicGraphRef.h"
+#include "Components/Rendering/MeshRenderer.h"
+#include "Components/RuntimeOnlyEntity.h"
 #include "Components/SceneEntityTag.h"
 #include "Core/DeferredActionQueue.h"
 #include "Core/Engine.h"
@@ -18,9 +21,14 @@
 #include "Editor/Hierarchy/HierarchyEnableState.h"
 #include "EditorChangeNotifications.h"
 #include "EditorContext.h"
+#include "Engine/Rendering/MaterialSystem.h"
+#include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
+#include "Engine/Rendering/RenderServices.h"
 #include "MissingAssetTracker.h"
 #include "PlayMode/PlayModeManager.h"
+#include "Rendering/Materials/MaterialDocument.h"
+#include "SharedHeadlessDevice.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <cstdint>
@@ -359,6 +367,67 @@ TEST(MissingAssetTrackerTests, BuiltInPrimitiveMeshAndMaterialAreNotMissing)
     EXPECT_FALSE(scene.Tracker.IsAssetMissing(PrimitiveGenerator::DefaultMaterialGuid()));
     EXPECT_TRUE(scene.Tracker.IsAssetMissing(deleted));
     EXPECT_EQ(scene.Tracker.GetMissingCount(), 1u);
+}
+
+TEST(MissingAssetTrackerTests, RuntimeOnlyEntitiesAreSkipped)
+{
+    AssetManager& assets = StartedEngine().GetAssetManager();
+    const GUID realMissing = GUID::Generate();
+    const GUID runtimeOnlyMissing = GUID::Generate();
+    ScannedScene scene(assets, realMissing);
+
+    const ECS::EntityHandle runtimeEntity = AddReferrer(scene.World, runtimeOnlyMissing);
+    scene.World.AddComponentImmediate(runtimeEntity, Components::RuntimeOnlyEntity{.Active = true, .VisibleInHierarchy = true});
+    scene.Tracker.RescanActive();
+
+    EXPECT_FALSE(scene.Tracker.IsAssetMissing(runtimeOnlyMissing));
+    EXPECT_TRUE(scene.Tracker.IsAssetMissing(realMissing));
+    EXPECT_EQ(scene.Tracker.GetMissingCount(), 1u);
+}
+
+TEST(MissingAssetTrackerTests, RuntimeRegisteredMeshAndMaterialAreNotMissing)
+{
+    AssetManager& assets = StartedEngine().GetAssetManager();
+    Rendering::IDevice* device = SharedHeadlessDevice();
+    if (!device)
+        GTEST_SKIP() << "No GPU device available";
+
+    SharedDeviceReleaseRetirement releaseRetirement;
+    Engine::Renderer::RenderServices services;
+    ASSERT_TRUE(services.Initialize(device));
+    ASSERT_TRUE(EngineCore::GetInstance().EnableRenderingLoop(&services));
+
+    const GUID runtimeMat = GUID::Generate();
+    const GUID runtimeMesh = GUID::Generate();
+    const GUID realMissingMat = GUID::Generate();
+
+    MaterialDocument doc = MaterialDocument::CreateDefaultPBR("MirrorMat");
+    ASSERT_NE(services.Materials().RegisterMaterialFromDocument(runtimeMat, doc), nullptr);
+
+    Mesh mesh{};
+    mesh.Name = "MirrorMesh";
+    mesh.Vertices.resize(3);
+    mesh.Vertices[0].Position[0] = 0.0f;
+    mesh.Vertices[1].Position[0] = 1.0f;
+    mesh.Vertices[2].Position[1] = 1.0f;
+    mesh.Indices = {0u, 1u, 2u};
+    ASSERT_TRUE(services.GetMeshGPURegistry().RegisterSubmesh(Rendering::MeshGPUKey{runtimeMesh, 0u}, mesh, true).IsValid());
+
+    ScannedScene scene(assets, realMissingMat);
+    const ECS::EntityHandle entity = scene.World.CreateEntity();
+    Components::MeshRenderer mr{};
+    mr.modelAssetGuid.Set(runtimeMesh);
+    mr.materialAssetGuid.Set(runtimeMat);
+    scene.World.AddComponentImmediate(entity, mr);
+
+    scene.Tracker.RescanActive();
+    EXPECT_FALSE(scene.Tracker.IsAssetMissing(runtimeMat));
+    EXPECT_FALSE(scene.Tracker.IsAssetMissing(runtimeMesh));
+    EXPECT_TRUE(scene.Tracker.IsAssetMissing(realMissingMat));
+    EXPECT_EQ(scene.Tracker.GetMissingCount(), 1u);
+
+    EngineCore::GetInstance().DisableRenderingLoop();
+    services.Shutdown();
 }
 
 // Two entities reference one missing graph: it has one entry, which names the first reference. Clearing the
