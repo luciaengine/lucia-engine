@@ -57930,3 +57930,54 @@ TEST(RenderPipelineDeclareTests, PathTracingActiveForWorldGateFollowsSettingsAnd
     services.SetWorldPathTracingSettings(1u, pt);
     EXPECT_FALSE(services.IsPathTracingActiveForWorld(1u));
 }
+
+TEST(RenderPipelineDeclareTests, ShippedLit2DRendergraphCompilesWithout3DOnlyPasses)
+{
+    const std::filesystem::path graphPath =
+        std::filesystem::path(GE_RENDERER_REPO_ROOT) / "Engine/Assets/RenderPipelines/Lit2D.rendergraph";
+    std::ifstream stream(graphPath, std::ios::binary);
+    ASSERT_TRUE(stream.is_open()) << graphPath;
+    const std::string jsonText((std::istreambuf_iterator<char>(stream)), std::istreambuf_iterator<char>());
+    ASSERT_FALSE(jsonText.empty());
+
+    RenderPipelineNodeRegistry registry;
+    Nodes::RegisterEngineNodeTypes(registry);
+    RenderPipelineAsset asset(GUID::Null(), graphPath);
+    Vector<uint8> data(jsonText.begin(), jsonText.end());
+    ASSERT_TRUE(asset.LoadFromData(data));
+    RenderPipelineCompiler compiler;
+    RenderPipelineBlueprint bp = compiler.Compile(asset, registry);
+    ASSERT_FALSE(bp.HasErrors()) << "Lit2D.rendergraph failed to compile";
+
+    bool hasViewParams = false;
+    bool hasWorld = false;
+    bool hasSortedTransparent = false;
+    bool hasTonemap = false;
+    for (const auto& pass : bp.passes)
+    {
+        EXPECT_NE(pass.type, "DepthPrepass");
+        EXPECT_NE(pass.type, "CBTRender");
+        EXPECT_NE(pass.type, "TerrainGrass");
+        EXPECT_NE(pass.type, "ClusterLODVisPipeline");
+        EXPECT_NE(pass.type, "ClusterLODSoftwareRaster");
+        EXPECT_NE(pass.type, "AmbientOcclusion");
+        EXPECT_NE(pass.type, "VolumetricCloudsVolume");
+        EXPECT_NE(pass.type, "DDGIGen");
+        EXPECT_NE(pass.type, "ScreenSpaceReflections");
+        EXPECT_NE(pass.type, "ShadowMap");
+        EXPECT_NE(pass.type, "OceanRender");
+        EXPECT_NE(pass.type, "SkyRender");
+        if (pass.type == "ViewParamsUpload")
+            hasViewParams = true;
+        else if (pass.type == "WorldRender")
+            hasWorld = true;
+        else if (pass.type == "SortedTransparent")
+            hasSortedTransparent = true;
+        else if (pass.id == "Tonemap")
+            hasTonemap = true;
+    }
+    EXPECT_TRUE(hasViewParams);
+    EXPECT_TRUE(hasWorld);
+    EXPECT_TRUE(hasSortedTransparent);
+    EXPECT_TRUE(hasTonemap);
+}
