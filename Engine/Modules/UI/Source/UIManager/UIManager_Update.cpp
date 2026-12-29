@@ -1818,7 +1818,7 @@ bool UIManager::TryIdleFrame(unsigned dirtyNow, bool viewportOrScaleChanged, boo
     if (dirtyNow != 0u)
         return false;
     m_IdleGateDecline = IdleGateDecline::RelayoutOrRebuild;
-    if (m_RequestRelayout || m_ForceFullRebuildNextFrame)
+    if (m_RequestRelayout || m_ForceFullRebuildNextFrame || !m_PendingDockspaceRebuilds.empty())
         return false;
     m_IdleGateDecline = IdleGateDecline::Virtualization;
     if (m_VirtualizationImpactFlags.load(std::memory_order_relaxed) != 0u)

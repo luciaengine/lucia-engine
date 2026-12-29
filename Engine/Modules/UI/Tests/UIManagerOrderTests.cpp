@@ -1878,6 +1878,66 @@ TEST(UIManagerDockingIntegrationTests, QueuedDockspaceRebuildMovesWithTheDockspa
         << "the new manager must run the request the dockspace brought";
 }
 
+// A queued dockspace rebuild survives a passive frame and must decline both the
+// idle gate and the pointer-only gate on the following interactive frame.
+TEST(UIManagerDockingIntegrationTests, PendingDockspaceRebuildDeclinesIdleAndPointerGatesAfterPassiveFrame)
+{
+    auto* dev = SharedHeadlessDevice();
+    if (!dev)
+    {
+        GTEST_SKIP() << "Device init failed";
+    }
+    UiRgHarness rg(dev);
+    UIRegistration::RegisterBuiltInControls();
+
+    DockingManager model;
+    UIElement assetsPanel;
+    UIElement assetViewPanel;
+    model.RegisterPanel("Assets", &assetsPanel);
+    model.RegisterPanel("AssetView", &assetViewPanel);
+
+    auto leftLeaf = DockNode::MakeLeaf();
+    leftLeaf->AddTab("Assets");
+    auto rightLeaf = DockNode::MakeLeaf();
+    rightLeaf->AddTab("AssetView");
+    auto split = std::make_unique<DockNode>();
+    split->SetSplit(DockPosition::Left, 0.7f, std::move(leftLeaf), std::move(rightLeaf));
+    model.SetRoot(std::move(split));
+
+    UIManager ui(dev);
+    auto root = std::make_unique<UIElement>();
+    auto dockOwner = std::make_unique<DockspaceElement>();
+    DockspaceElement* dock = dockOwner.get();
+    dock->BindModel(&model);
+    root->AddChild(std::move(dockOwner));
+    ui.SetRoot(std::move(root));
+    dock->RebuildFromModel();
+    ui.Update(0.0f, /*interactive=*/true);
+
+    ASSERT_NE(dock->FindById("tab:AssetView"_sid), nullptr);
+
+    const uint32_t rebuildsBeforeClose = dock->GetInstrumentation().fullRebuilds;
+    EXPECT_FALSE(dock->RequestTabRemoval("AssetView"));
+    // Passive frame consumes dirty hints while skipping RebuildPendingDockspaces().
+    ui.Update(0.0f, /*interactive=*/false);
+    EXPECT_EQ(dock->GetInstrumentation().fullRebuilds, rebuildsBeforeClose);
+
+    // Zero-input interactive frame must decline TryIdleFrame and rebuild.
+    ui.Update(0.0f, /*interactive=*/true);
+    EXPECT_EQ(dock->GetInstrumentation().fullRebuilds, rebuildsBeforeClose + 1u);
+    EXPECT_EQ(dock->FindById("tab:AssetView"_sid), nullptr);
+
+    // Pointer-only interactive frame after a passive frame must also decline TryPointerOnlyFrame.
+    const uint32_t rebuildsBeforePointer = dock->GetInstrumentation().fullRebuilds;
+    dock->RequestRebuildFromModel();
+    ui.Update(0.0f, /*interactive=*/false);
+    EXPECT_EQ(dock->GetInstrumentation().fullRebuilds, rebuildsBeforePointer);
+
+    ui.OnMouseMove(10.0f, 10.0f);
+    ui.Update(0.0f, /*interactive=*/true);
+    EXPECT_EQ(dock->GetInstrumentation().fullRebuilds, rebuildsBeforePointer + 1u);
+}
+
 TEST(UIManagerFocusTests, TabIndexOrdersAndFocusableFlag)
 {
     auto* dev = SharedHeadlessDevice();

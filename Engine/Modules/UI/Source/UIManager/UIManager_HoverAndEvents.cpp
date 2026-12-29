@@ -896,7 +896,7 @@ UIManager::PointerFrameResult UIManager::TryPointerOnlyFrame(unsigned dirtyNow, 
     if ((dirtyNow & ~unsigned(UIElement::VisualDirty)) != 0u)
         return PointerFrameResult::NotApplicable;
     m_PointerGateDecline = PointerGateDecline::RelayoutOrRebuild;
-    if (m_RequestRelayout || m_ForceFullRebuildNextFrame)
+    if (m_RequestRelayout || m_ForceFullRebuildNextFrame || !m_PendingDockspaceRebuilds.empty())
         return PointerFrameResult::NotApplicable;
     m_PointerGateDecline = PointerGateDecline::Virtualization;
     if (m_VirtualizationImpactFlags.load(std::memory_order_relaxed) != 0u)

@@ -567,6 +567,8 @@ void EditorPanelManager::ClosePanelTab(EditorWindowContext* ctx, const std::stri
         (void)ctx->docking->RemoveTab(panelId);
         RebuildDockspace(ctx);
     }
+    if (ctx->ui)
+        ctx->ui->RequestRelayout();
     if (isFloatingWindow && ctx->docking->IsEmpty() && ctx->window)
         ctx->window->RequestClose();
 }
