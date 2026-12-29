@@ -137,12 +137,15 @@ CubeLutEffect.lutAsset = [path="Luts/Grade.cube"]
 Select a stock to grade the image without changing grain, halation, gate weave, or scratches.
 
 1. Add the **Film Simulation** package to the project.
-2. Place display LUTs in `Assets/Film Stocks`. Name each file `Stock + Process.cube`.
-   For example, `Daylight + Lab Scan.cube` and `Daylight + Warm Print.cube` define two processes for **Daylight**.
+2. Copy the entire `Examples/FilmStocks/Assets/Film Stocks` folder into your project's `Assets` folder.
+   The examples include seven stocks and seven processes for each stock. Keep the license and change record with the files.
 3. Add **Film Simulation** to a Post Process Volume.
 4. Choose **Film Stock**, then **Process**. The inspector keeps the current process when the new stock has it.
    Otherwise it selects **Lab Scan** or the first available process.
 5. Adjust **Stock Mix** from zero to one. Choose **Original** to remove the stock.
+
+You can also use your own display LUTs. Save them in `Assets/Film Stocks` and name each file `Stock + Process.cube`.
+For example, `Daylight + Lab Scan.cube` and `Daylight + Warm Print.cube` define two processes for **Daylight**.
 
 Each volume has one LUT slot. A film stock uses the **Finish** stage.
 If the volume also has a **LUT** effect, the stock takes precedence.

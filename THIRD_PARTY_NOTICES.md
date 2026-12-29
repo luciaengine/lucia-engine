@@ -399,6 +399,16 @@ and the license text are staged verbatim in `ThirdPartyNotices/Runevision-Erosio
 MIT License. See [`ThirdParty/Slug/LICENSE-MIT`](ThirdParty/Slug/LICENSE-MIT) and
 [`ThirdParty/Slug/NOTICE`](ThirdParty/Slug/NOTICE).
 
+## Film stock example data
+
+The 49 display LUTs in `Examples/FilmStocks/Assets/Film Stocks` derive from the
+[spektrafilm profiles](https://github.com/andreavolpato/spektrafilm/tree/3bb2c2d2801ff68b92019cf1dbcbb133d60832bc/src/spektrafilm/data/profiles)
+by Andrea Volpato (© 2026). The Film Lab and Lucia Film Lab teams calibrated
+and labeled the tables. These optional assets are distributed separately under
+[CC BY-SA 4.0](Examples/FilmStocks/Assets/Film%20Stocks/Licenses/SPEKTRAFILM_LICENSE.txt).
+Keep the license and [change record](Examples/FilmStocks/Assets/Film%20Stocks/CHANGELOG.txt)
+with the tables.
+
 ## Bundled Fonts (`Apps/Editor/Assets/Fonts/`)
 
 - **Roboto:** Apache License 2.0.

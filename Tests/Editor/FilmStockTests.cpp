@@ -1,5 +1,6 @@
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
+#include "Assets/CubeLutAsset.h"
 #include "Components/Rendering/PostProcessEffects/FilmSimulationEffect.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
@@ -9,6 +10,8 @@
 #include "UIElementSearch.h"
 #include "UndoRedo/UndoRedoService.h"
 
+#include <array>
+#include <filesystem>
 #include <string>
 
 #include <gtest/gtest.h>
@@ -89,6 +92,29 @@ protected:
     InspectorContext m_Context{};
 };
 } // namespace
+
+TEST(FilmStockExamples, EveryStockAndProcessLoadsAsADisplayLut)
+{
+    const auto folder =
+        std::filesystem::path(GE_REPO_SOURCE_DIR) / "Examples" / "FilmStocks" / "Assets" / "Film Stocks";
+    constexpr std::array kStocks{"Vision3 50D", "Vision3 250D", "Vision3 500T", "Portra 400", "Tri-X 400 B&W",
+                                 "Eterna 250D", "Eterna 500T"};
+    constexpr std::array kProcesses{"Lab Scan", "Print 2383", "RA-4 Endura", "Push +2", "Bleach Bypass",
+                                    "Silver B&W", "Print 3513"};
+    for (const auto* stock : kStocks)
+    {
+        for (const auto* process : kProcesses)
+        {
+            const String name = String(stock) + " + " + process;
+            SCOPED_TRACE(name);
+            CubeLutAsset lut(GUID::Generate(), folder / (name + ".cube"));
+            ASSERT_TRUE(lut.Load());
+            EXPECT_EQ(lut.GetHeader().Title, "sRGB " + name);
+            EXPECT_EQ(lut.GetHeader().Size3D, 17u);
+            EXPECT_EQ(lut.GetProposal().InputEncoding, Rendering::CubeLutInputEncoding::Rec709SRGB);
+        }
+    }
+}
 
 TEST_F(FilmStockTests, StockAndProcessKeepTheOtherControlsAndUndoIndependently)
 {
