@@ -113,6 +113,7 @@ static void SetSocketNonBlocking(SocketType sock)
 #endif
 }
 
+#ifdef _WIN32
 // Loopback UDP socket the network thread parks in its select() set. Responses
 // are produced on the main thread while the network thread sleeps in select()
 // with no inbound traffic (the client is waiting on us), so without a wake the
@@ -137,11 +138,7 @@ static SocketType CreateWakeSocket(uint16_t& outPort)
     }
 
     sockaddr_in boundAddr{};
-#ifdef _WIN32
     int addrLen = static_cast<int>(sizeof(boundAddr));
-#else
-    socklen_t addrLen = sizeof(boundAddr);
-#endif
     if (getsockname(sock, reinterpret_cast<sockaddr*>(&boundAddr), &addrLen) != 0)
     {
         SocketClose(sock);
@@ -152,6 +149,36 @@ static SocketType CreateWakeSocket(uint16_t& outPort)
     outPort = ntohs(boundAddr.sin_port);
     return sock;
 }
+#else
+// Self-pipe for waking the POSIX poll() loop without opening any UDP sockets
+// (an unbound UDP socket triggers macOS's local network permission prompt).
+static bool CreateWakePipe(int& outReadFd, int& outWriteFd)
+{
+    outReadFd = -1;
+    outWriteFd = -1;
+
+    int fds[2]{-1, -1};
+    if (::pipe(fds) != 0)
+        return false;
+
+    for (int fd : fds)
+    {
+        const int flags = ::fcntl(fd, F_GETFL, 0);
+        const int fdFlags = ::fcntl(fd, F_GETFD, 0);
+        if (flags < 0 || ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0 ||
+            fdFlags < 0 || ::fcntl(fd, F_SETFD, fdFlags | FD_CLOEXEC) != 0)
+        {
+            ::close(fds[0]);
+            ::close(fds[1]);
+            return false;
+        }
+    }
+
+    outReadFd = fds[0];
+    outWriteFd = fds[1];
+    return true;
+}
+#endif
 
 static unsigned long CurrentProcessId()
 {
@@ -272,11 +299,26 @@ bool EditorDebugServer::Start(uint16_t port)
         m_StartupSucceeded = false;
     }
 
+#ifdef _WIN32
     // Persistent sender for WakeNetworkThread. Shared by the main thread and
     // the network thread — per-datagram sendto on one UDP socket is
     // kernel-atomic, so no lock is needed.
     m_WakeSendSocket.store(static_cast<intptr_t>(::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP)),
                            std::memory_order_relaxed);
+#else
+    int readFd = -1;
+    int writeFd = -1;
+    if (CreateWakePipe(readFd, writeFd))
+    {
+        m_WakeReadFd.store(static_cast<intptr_t>(readFd), std::memory_order_relaxed);
+        m_WakeSendSocket.store(static_cast<intptr_t>(writeFd), std::memory_order_relaxed);
+    }
+    else
+    {
+        m_WakeReadFd.store(-1, std::memory_order_relaxed);
+        m_WakeSendSocket.store(-1, std::memory_order_relaxed);
+    }
+#endif
     m_WakePending.store(false, std::memory_order_relaxed);
 
     m_Running.store(true, std::memory_order_relaxed);
@@ -318,6 +360,11 @@ void EditorDebugServer::Stop()
     const intptr_t wakeSend = m_WakeSendSocket.exchange(-1, std::memory_order_relaxed);
     if (wakeSend >= 0)
         SocketClose(static_cast<SocketType>(wakeSend));
+#ifndef _WIN32
+    const intptr_t wakeRead = m_WakeReadFd.exchange(-1, std::memory_order_relaxed);
+    if (wakeRead >= 0)
+        ::close(static_cast<int>(wakeRead));
+#endif
 
     m_Running.store(false, std::memory_order_relaxed);
 #ifdef _WIN32
@@ -560,11 +607,17 @@ try
     LOG_INFO("EditorDebugServer: Listening on port {} (pid {}, {})", port, CurrentProcessId(),
              ApplicationPaths::GetExecutableDirectory().string());
 
+#ifdef _WIN32
     uint16_t wakePort = 0;
     SocketType wakeSock = CreateWakeSocket(wakePort);
     if (wakeSock == kInvalidSock)
         LOG_WARNING("EditorDebugServer: wake socket unavailable — responses flush on the {}ms poll", kSelectTimeoutMs);
     m_WakePort.store(wakePort, std::memory_order_relaxed);
+#else
+    SocketType wakeSock = static_cast<SocketType>(m_WakeReadFd.load(std::memory_order_relaxed));
+    if (wakeSock == kInvalidSock)
+        LOG_WARNING("EditorDebugServer: wake pipe unavailable — responses flush on the {}ms poll", kSelectTimeoutMs);
+#endif
 
     SignalStartupComplete(true);
 
@@ -677,12 +730,14 @@ try
                 LOG_WARNING("EditorDebugServer: listen socket recreated after select failure");
                 AppendServerDiag("listen-recreated", 0, 0);
             }
+#ifdef _WIN32
             // The wake socket may equally be the fd that poisoned select() —
             // rebuild it too so a recovered server keeps its low-latency path.
             if (wakeSock != kInvalidSock)
                 SocketClose(wakeSock);
             wakeSock = CreateWakeSocket(wakePort);
             m_WakePort.store(wakePort, std::memory_order_relaxed);
+#endif
             // select() returns immediately on error (the timeout is not
             // consumed) — without this a persistent failure spins the thread.
             std::this_thread::sleep_for(std::chrono::milliseconds(kSelectTimeoutMs));
@@ -701,13 +756,19 @@ try
                                  (pollFds[0].revents & (POLLIN | POLLERR | POLLHUP)) != 0;
 #endif
 
-        // Drain wake datagrams — their only job was to interrupt select()/poll().
+        // Drain wake bytes — their only job was to interrupt select()/poll().
         if (wakeReady)
         {
             char drainBuf[kWakeDrainBufferSize];
+#ifdef _WIN32
             while (recv(wakeSock, drainBuf, sizeof(drainBuf), 0) > 0)
             {
             }
+#else
+            while (::read(wakeSock, drainBuf, sizeof(drainBuf)) > 0)
+            {
+            }
+#endif
         }
         // Cleared every iteration (not just when a datagram arrived): if a
         // wake was lost, the next response's wake sends again instead of
@@ -867,18 +928,22 @@ try
     clients.clear();
     m_ClientCount.store(0, std::memory_order_relaxed);
 
+#ifdef _WIN32
     m_WakePort.store(0, std::memory_order_relaxed);
     if (wakeSock != kInvalidSock)
         SocketClose(wakeSock);
+#endif
     SocketClose(listenSock);
 }
 catch (const std::exception& e)
 {
     LOG_ERROR("EditorDebugServer: network thread threw: {}", e.what());
     AppendServerDiag(e.what(), 0, 0);
+#ifdef _WIN32
     // Locals (sockets) are out of scope in a function-try-block handler; at
     // least stop WakeNetworkThread from firing datagrams at the dead socket.
     m_WakePort.store(0, std::memory_order_relaxed);
+#endif
     m_Running.store(false, std::memory_order_relaxed);
     SignalStartupComplete(false);
 }
@@ -886,7 +951,9 @@ catch (...)
 {
     LOG_ERROR("EditorDebugServer: network thread threw unknown exception");
     AppendServerDiag("unknown-exception", 0, 0);
+#ifdef _WIN32
     m_WakePort.store(0, std::memory_order_relaxed);
+#endif
     m_Running.store(false, std::memory_order_relaxed);
     SignalStartupComplete(false);
 }
@@ -976,6 +1043,7 @@ void EditorDebugServer::EnqueueResponse(uint32_t clientId, std::string serialize
 
 void EditorDebugServer::WakeNetworkThread()
 {
+#ifdef _WIN32
     const uint16_t wakePort = m_WakePort.load(std::memory_order_relaxed);
     const intptr_t sendSock = m_WakeSendSocket.load(std::memory_order_relaxed);
     if (wakePort == 0 || sendSock < 0)
@@ -995,6 +1063,21 @@ void EditorDebugServer::WakeNetworkThread()
     const char wakeByte = 1;
     sendto(static_cast<SocketType>(sendSock), &wakeByte, 1, 0,
            reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
+#else
+    const intptr_t writeFd = m_WakeSendSocket.load(std::memory_order_relaxed);
+    if (writeFd < 0)
+        return; // Wake path unavailable — the 50ms poll() picks it up.
+
+    // Coalesce bursts (FlushPendingRequests can emit many responses per
+    // frame): one queued byte flushes the whole queue. The network thread
+    // clears the flag every iteration, so nothing can wedge.
+    if (m_WakePending.exchange(true, std::memory_order_acq_rel))
+        return;
+
+    const char wakeByte = 1;
+    const ssize_t ignored = ::write(static_cast<int>(writeFd), &wakeByte, 1);
+    (void)ignored;
+#endif
 }
 
 void EditorDebugServer::EnqueueDeferredResponse(const std::string& requestId, DeferredPollFn pollFn,

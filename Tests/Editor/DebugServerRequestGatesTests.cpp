@@ -42,6 +42,8 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -612,3 +614,47 @@ TEST_F(DebugServerRequestGatesTest, ANetworkThreadHandlerAnswersDuringALongFrame
     EXPECT_EQ(reply.value("ok", false), true) << line;
     EXPECT_EQ(gateCalls, 0);
 }
+
+TEST_F(DebugServerRequestGatesTest, EditorInfoPlistDeclaresLocalNetworkUsageAndGameMode)
+{
+    const std::filesystem::path plistPath =
+        std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() / "Apps/Editor/EditorInfo.plist.in";
+    std::ifstream file(plistPath);
+    ASSERT_TRUE(file.is_open()) << plistPath;
+    const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    EXPECT_NE(content.find("<key>NSLocalNetworkUsageDescription</key>"), std::string::npos);
+    EXPECT_NE(content.find("<key>LSSupportsGameMode</key>"), std::string::npos);
+}
+
+#ifndef _WIN32
+namespace
+{
+int CountOpenUdpSockets()
+{
+    int count = 0;
+    for (int fd = 0; fd < 512; ++fd)
+    {
+        int sockType = 0;
+        socklen_t len = sizeof(sockType);
+        if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &sockType, &len) == 0 && sockType == SOCK_DGRAM)
+            ++count;
+    }
+    return count;
+}
+} // namespace
+
+TEST_F(DebugServerRequestGatesTest, StartAndWakeUseSelfPipeWithoutOpeningUdpSockets)
+{
+    m_Server.RegisterHandler("ping", [](const EditorDebugServer::RequestContext&) {
+        return nlohmann::json{{"pong", true}};
+    });
+    const int udpBefore = CountOpenUdpSockets();
+    StartAndConnect();
+    EXPECT_EQ(CountOpenUdpSockets(), udpBefore) << "POSIX EditorDebugServer must wake via pipe, not UDP";
+
+    Send("1", "ping");
+    const nlohmann::json reply = ReadReply();
+    ASSERT_FALSE(reply.is_discarded());
+    EXPECT_EQ(reply["result"].value("pong", false), true) << reply.dump();
+}
+#endif
