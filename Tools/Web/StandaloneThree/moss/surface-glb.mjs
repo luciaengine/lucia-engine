@@ -98,6 +98,32 @@ export function encodePatch(triangles, stamp, surfaceInk, tufts, charts) {
     const pixels = Buffer.alloc(width * height * 4),
         normals = Buffer.alloc(pixels.length),
         roughness = Buffer.alloc(pixels.length);
+    for (let i = 0; i < pixels.length; i += 4) {
+        normals[i] = 128;
+        normals[i + 1] = 128;
+        normals[i + 2] = 255;
+        normals[i + 3] = 255;
+        roughness[i] = 255;
+        roughness[i + 1] = 217;
+        roughness[i + 2] = 0;
+        roughness[i + 3] = 255;
+    }
+    const isCoat = coats > 0;
+    let sumR = 0,
+        sumG = 0,
+        sumB = 0,
+        rgbCount = 0;
+    const accumulateTileMean = (ox, oy, tile) => {
+        for (let y = 0; y < tile; ++y)
+            for (let x = 0; x < tile; ++x) {
+                const j = 4 * ((oy + y) * width + ox + x);
+                if (isCoat && pixels[j + 3] === 0) continue;
+                sumR += pixels[j];
+                sumG += pixels[j + 1];
+                sumB += pixels[j + 2];
+                ++rgbCount;
+            }
+    };
     const pos = [],
         norm = [],
         uv = [],
@@ -135,7 +161,10 @@ export function encodePatch(triangles, stamp, surfaceInk, tufts, charts) {
         if (coat) {
             const key = chartKey(vertices);
             keys.push(key);
-            if (charts?.copy(key, [pixels, normals, roughness], ox, oy, width)) continue;
+            if (charts?.copy(key, [pixels, normals, roughness], ox, oy, width)) {
+                accumulateTileMean(ox, oy, tile);
+                continue;
+            }
         }
         const uAxis = new Vector3().subVectors(vertices[1].p, vertices[0].p);
         const vAxis = new Vector3().subVectors(vertices[2].p, vertices[0].p);
@@ -180,6 +209,41 @@ export function encodePatch(triangles, stamp, surfaceInk, tufts, charts) {
                 roughness[j + 2] = 0;
                 roughness[j + 3] = 255;
             }
+        accumulateTileMean(ox, oy, tile);
+    }
+    const meanR = rgbCount ? Math.round(sumR / rgbCount) : 0;
+    const meanG = rgbCount ? Math.round(sumG / rgbCount) : 0;
+    const meanB = rgbCount ? Math.round(sumB / rgbCount) : 0;
+    const fillAlpha = isCoat ? 0 : 255;
+    // Fill every unused grid cell with mean RGB and appropriate alpha so filtering never bleeds zeros.
+    const coatCols = width / coatTile;
+    const coatCells = (coatHeight / coatTile) * coatCols;
+    for (let cell = coats; cell < coatCells; ++cell) {
+        const ox = (cell % coatCols) * coatTile;
+        const oy = Math.floor(cell / coatCols) * coatTile;
+        for (let y = 0; y < coatTile; ++y)
+            for (let x = 0; x < coatTile; ++x) {
+                const j = 4 * ((oy + y) * width + ox + x);
+                pixels[j] = meanR;
+                pixels[j + 1] = meanG;
+                pixels[j + 2] = meanB;
+                pixels[j + 3] = fillAlpha;
+            }
+    }
+    const detailCount = triangles.length - coats;
+    const detailCols = width / detailTile;
+    const detailCells = ((height - coatHeight) / detailTile) * detailCols;
+    for (let cell = detailCount; cell < detailCells; ++cell) {
+        const ox = (cell % detailCols) * detailTile;
+        const oy = coatHeight + Math.floor(cell / detailCols) * detailTile;
+        for (let y = 0; y < detailTile; ++y)
+            for (let x = 0; x < detailTile; ++x) {
+                const j = 4 * ((oy + y) * width + ox + x);
+                pixels[j] = meanR;
+                pixels[j + 1] = meanG;
+                pixels[j + 2] = meanB;
+                pixels[j + 3] = fillAlpha;
+            }
     }
     const blocks = [],
         views = [];
@@ -198,7 +262,6 @@ export function encodePatch(triangles, stamp, surfaceInk, tufts, charts) {
         bufferView: append(png(width, height, buffer)),
         mimeType: 'image/png'
     }));
-    const isCoat = coats > 0;
     const json = {
         asset: { version: '2.0', generator: 'Lucia WeedsJS surface brush', ...(keys.length ? { extras: { mossCharts: keys, mossTufts: tufts ?? [] } } : {}) },
         scene: 0,
@@ -219,7 +282,7 @@ export function encodePatch(triangles, stamp, surfaceInk, tufts, charts) {
                 }
             }
         ],
-        samplers: [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }],
+        samplers: [{ magFilter: 9729, minFilter: isCoat ? 9987 : 9729, wrapS: 33071, wrapT: 33071 }],
         textures: images.map((_, source) => ({ source, sampler: 0 })),
         images,
         buffers: [{ byteLength: offset }],

@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>GeoloJS Formations &amp; Stone</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c2a27"/>
+      <stop offset="1" stop-color="#1d1c1a"/>
+    </linearGradient>
+    <linearGradient id="stone" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#b8a790"/>
+      <stop offset="1" stop-color="#766858"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#c8b9a6" stroke-opacity="0.2"/>
+  <polygon points="10,47 16,25 26,18 39,20 51,29 54,47" fill="url(#stone)" fill-opacity="0.22" stroke="#c8b9a6" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M13,38 Q26,33 38,37 T52,36" fill="none" stroke="#d9cbb7" stroke-width="1.6" stroke-opacity="0.72"/>
+  <path d="M15,30 Q27,26 39,29 T50,29" fill="none" stroke="#9e8772" stroke-width="1.5" stroke-opacity="0.75"/>
+  <path d="M26,18 L28,47 M39,20 L36,47" fill="none" stroke="#d9cbb7" stroke-width="1.2" stroke-opacity="0.45"/>
+</svg>

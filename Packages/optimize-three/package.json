@@ -1,0 +1,17 @@
+{
+  "name": "optimize-three",
+  "version": "0.1.0",
+  "displayName": "Browser Performance Kit",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "upstream": {
+    "name": "optimize-three",
+    "url": "https://github.com/maxliebscher/optimize-three.git",
+    "ref": "HEAD",
+    "commit": "58d87e7f330bd6be99c17ae641c2628914ceee8d",
+    "track": "ref"
+  },
+  "description": "GPU-time adaptive quality governor, even vsync frame pacing, idle tab sleep, shader variant pre-warming, static shadow map caching, context loss recovery, and performance HUD for Three.js web exports. Includes MIT-licensed code adapted from optimize-three; not affiliated with its upstream authors.",
+  "enabledByDefault": true,
+  "assets": ""
+}

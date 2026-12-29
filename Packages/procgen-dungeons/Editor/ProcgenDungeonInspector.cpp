@@ -7,7 +7,6 @@
 #include "Inspectors/InspectorDragHelpers.h"
 #include "Inspectors/InspectorUIHelpers.h"
 #include "ProcgenDungeonComponent.h"
-#include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/IntField.h"
 #include "UI/Controls/Toggle.h"
@@ -169,19 +168,54 @@ void BuildProcgenDungeonInspector(const InspectorContext& ctx)
     }
 
     auto addIntRow = [&](const char* label, int current, int low, int high, auto setter) {
-        auto onCommit = [ctx, label, low, high, setter](float value) {
+        auto initial = std::make_shared<Components::ProcgenDungeon>(snapshot);
+        auto dragging = std::make_shared<bool>(false);
+        auto lastValue = std::make_shared<int>(std::clamp(current, low, high));
+        auto onPreview = [ctx, low, high, setter, initial, dragging, lastValue](float value) {
             ECS::World* w = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
             if (!w || !w->IsValid(ctx.Entity)) return;
             const auto* cur = w->GetComponent<Components::ProcgenDungeon>(ctx.Entity);
             if (!cur) return;
+            const int rounded = std::clamp(static_cast<int>(value + 0.5f), low, high);
+            if (!*dragging)
+            {
+                *initial = *cur;
+                *dragging = true;
+                *lastValue = rounded;
+            }
+            else if (rounded == *lastValue)
+            {
+                return;
+            }
+            *lastValue = rounded;
             Components::ProcgenDungeon next = *cur;
+            setter(next, rounded);
+            PreviewComponent(ctx, next);
+        };
+        auto onCommit = [ctx, label, low, high, setter, initial, dragging](float value) {
+            ECS::World* w = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+            if (!w || !w->IsValid(ctx.Entity)) return;
+            const auto* cur = w->GetComponent<Components::ProcgenDungeon>(ctx.Entity);
+            if (!cur) return;
+            const Components::ProcgenDungeon before = *dragging ? *initial : *cur;
+            *dragging = false;
+            Components::ProcgenDungeon next = before;
             setter(next, std::clamp(static_cast<int>(value + 0.5f), low, high));
-            CommitComponent(ctx, *cur, next, std::string("Edit Dungeon ") + label);
+            CommitComponent(ctx, before, next, std::string("Edit Dungeon ") + label);
         };
         auto row = InspectorDrag::AddFloatSliderRow(
             ctx.Parent, label, static_cast<float>(current),
             static_cast<float>(low), static_cast<float>(high),
-            [](float) {}, onCommit, nullptr);
+            onPreview, onCommit, nullptr);
+        if (row.Slider)
+        {
+            row.Slider->SetOnCancel([ctx, initial, dragging]() {
+                if (!*dragging)
+                    return;
+                *dragging = false;
+                PreviewComponent(ctx, *initial);
+            });
+        }
         InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, static_cast<float>(current));
     };
 
@@ -211,6 +245,15 @@ void BuildProcgenDungeonInspector(const InspectorContext& ctx)
         };
         auto row = InspectorDrag::AddFloatSliderRow(
             ctx.Parent, label, current, low, high, onPreview, onCommit, nullptr);
+        if (row.Slider)
+        {
+            row.Slider->SetOnCancel([ctx, initial, dragging]() {
+                if (!*dragging)
+                    return;
+                *dragging = false;
+                PreviewComponent(ctx, *initial);
+            });
+        }
         InspectorDrag::SetupLabelDragSlider(row.Label, row.Slider, nullptr, nullptr, current);
     };
 
@@ -253,22 +296,6 @@ void BuildProcgenDungeonInspector(const InspectorContext& ctx)
                  [](Components::ProcgenDungeon& c, bool v) { c.MarkDoors = v; });
     addToggleRow("Casts Shadows", snapshot.CastsShadows,
                  [](Components::ProcgenDungeon& c, bool v) { c.CastsShadows = v; });
-
-    auto regenBtn = std::make_unique<Button>();
-    regenBtn->AddClass("small");
-    regenBtn->AddClass("primary");
-    regenBtn->SetText("Regenerate");
-    regenBtn->SetTooltip("Bump revision to rebuild the procedural dungeon mesh.");
-    regenBtn->SetOnClick([ctx](UIEvent&) {
-        ECS::World* w = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
-        if (!w || !w->IsValid(ctx.Entity)) return;
-        const auto* cur = w->GetComponent<Components::ProcgenDungeon>(ctx.Entity);
-        if (!cur) return;
-        Components::ProcgenDungeon next = *cur;
-        next.Revision = cur->Revision + 1u;
-        CommitComponent(ctx, *cur, next, "Regenerate Dungeon");
-    });
-    ctx.Parent->AddChild(std::move(regenBtn));
 }
 
 } // namespace GameEngine::ProcgenDungeons

@@ -1,0 +1,65 @@
+{
+  "name": "weedsjs",
+  "version": "0.24.1",
+  "description": "Procedural grass, crops, vineyards, gardens and woodland for Three.js and WebGPU.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "homepage": "https://maxliebscher.github.io/WeedsJS/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/maxliebscher/WeedsJS.git"
+  },
+  "keywords": [
+    "three",
+    "threejs",
+    "webgpu",
+    "vegetation",
+    "grass",
+    "procedural",
+    "tsl"
+  ],
+  "main": "./src/field.js",
+  "exports": {
+    ".": "./src/field.js",
+    "./grass": "./src/grass.js",
+    "./crops": "./src/crops.js",
+    "./geometry": "./src/geometry.js",
+    "./trees": "./src/trees.js",
+    "./conifers": "./src/conifers.js",
+    "./palmate": "./src/palmate.js",
+    "./close": "./src/close.js",
+    "./shrubs": "./src/shrubs.js",
+    "./swords": "./src/swords.js",
+    "./turf": "./src/turf.js",
+    "./rows": "./src/rows.js",
+    "./grove": "./src/grove.js",
+    "./floating": "./src/floating.js",
+    "./coat": "./src/coat.js",
+    "./arches": "./src/arches.js",
+    "./cards": "./src/cards.js"
+  },
+  "files": [
+    "src",
+    "docs/API.md"
+  ],
+  "scripts": {
+    "dev": "vite lab",
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.mjs",
+    "check": "node scripts/check.mjs && node scripts/check.mjs gl && node scripts/verify-field.mjs && node scripts/verify-field.mjs --gl && node scripts/verify-host.mjs && node scripts/verify-host.mjs --gl",
+    "check:contacts": "node scripts/verify-contacts.mjs",
+    "check:moss": "node scripts/verify-moss.mjs && node scripts/verify-moss.mjs --gl",
+    "check:climbers": "node scripts/verify-climbers.mjs",
+    "check:plants": "node scripts/verify-plants.mjs && node scripts/verify-plants.mjs --gl",
+    "motion": "node scripts/motion.mjs"
+  },
+  "peerDependencies": {
+    "three": ">=0.185.1 <0.189.0"
+  },
+  "devDependencies": {
+    "playwright": "1.60.0",
+    "three": "0.187.0",
+    "vite": "8.2.0"
+  }
+}

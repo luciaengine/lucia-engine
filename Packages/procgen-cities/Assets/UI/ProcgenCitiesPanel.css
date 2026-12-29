@@ -103,3 +103,23 @@
 .city-plan-hidden {
     display: none;
 }
+.button.secondary.procgen-cities-action-button {
+    background-color: var(--ui_color_bg_grid);
+    border-color: var(--ui_color_border);
+    color: var(--ui_color_text_bright);
+}
+.button.secondary.procgen-cities-action-button:hover {
+    background-color: var(--ui_color_bg_hover);
+    border-color: var(--ui_color_text_secondary);
+    color: var(--ui_color_text_bright);
+}
+.button.secondary.procgen-cities-toggle-active {
+    background-color: var(--ui_color_bg_selected);
+    border-color: var(--ui_color_text_secondary);
+    color: var(--ui_color_text_bright);
+}
+.button.secondary.procgen-cities-toggle-active:hover {
+    background-color: var(--ui_color_bg_hover);
+    border-color: var(--ui_color_text_bright);
+    color: var(--ui_color_text_bright);
+}

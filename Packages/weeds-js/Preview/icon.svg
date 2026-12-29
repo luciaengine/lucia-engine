@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>WeedsJS Procedural Grass &amp; Vegetation</title>
+  <defs>
+    <linearGradient id="weeds-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1E3524"/>
+      <stop offset="1" stop-color="#132117"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#weeds-bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#8BC36A" stroke-opacity="0.22"/>
+  <path d="M12 49h40" stroke="#4F6B46" stroke-width="2" stroke-linecap="round"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 49c-1-10-4-18-8-24" stroke="#76B055" stroke-width="2.5"/>
+    <path d="M25 49c0-13 2-24 7-33" stroke="#99CF6B" stroke-width="2.8"/>
+    <path d="M31 49c2-11 6-19 11-26" stroke="#76B055" stroke-width="2.4"/>
+    <path d="M38 49c2-9 6-15 11-20" stroke="#B6D97C" stroke-width="2.3"/>
+    <path d="M44 49c1-7 4-13 7-17" stroke="#629947" stroke-width="2.1"/>
+  </g>
+  <circle cx="32" cy="16" r="3" fill="#E6C768"/>
+  <circle cx="42" cy="23" r="2.2" fill="#D98D5F"/>
+  <circle cx="12" cy="25" r="1.9" fill="#E0A565"/>
+</svg>

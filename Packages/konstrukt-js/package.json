@@ -1,0 +1,33 @@
+{
+  "name": "konstrukt-js",
+  "version": "0.1.0",
+  "displayName": "KonstruktJS Structures",
+  "icon": "Preview/icon.svg",
+  "screenshot": "Preview/artwork.svg",
+  "upstream": {
+    "name": "KonstruktJS",
+    "url": "https://github.com/maxliebscher/KonstruktJS.git",
+    "ref": "HEAD",
+    "commit": "05b9cf5c39d4513c89bf5618be7c2c1feae9a08b",
+    "track": "ref"
+  },
+  "description": "Procedural structures with terrain contact, water-aware crossings, fences, timber frames, pergolas, pools, playgrounds, masonry, and roads for native C++20 and Three.js web exports. Includes MIT-licensed code adapted from KonstruktJS; not affiliated with its upstream authors.",
+  "enabledByDefault": true,
+  "assets": "",
+  "modules": [
+    {
+      "name": "KonstruktJs",
+      "kind": "Runtime",
+      "lang": "Cpp",
+      "root": "Native/",
+      "prebuilt": "Binaries/Runtime/"
+    },
+    {
+      "name": "KonstruktJs.Editor",
+      "kind": "Editor",
+      "lang": "Cpp",
+      "root": "Editor/",
+      "prebuilt": "Binaries/Editor/"
+    }
+  ]
+}

@@ -30,6 +30,7 @@ namespace GameEngine::EditorIcons
     inline constexpr const char* kStats = "editor:Icons/stats.svg";
     // Settings-shaped.
     inline constexpr const char* kSettings = "editor:Icons/settings.svg";
+    inline constexpr const char* kSurfaceBlending = "editor:Icons/SurfaceBlending.svg";
     inline constexpr const char* kBrush = "editor:Icons/brush.svg";
     inline constexpr const char* kPencil = "editor:Icons/draw_curve.svg";
     // Visibility and ordering.

@@ -287,22 +287,84 @@ WorldSceneSpawnReport SpawnWorldMapInWorld(
         return std::max(0.0f, map.Elevation[idx] - riverCarve) * elevScale;
     };
 
-    // 1. Write biome texture (4x nearest upscale with river highlights).
-    constexpr std::uint32_t kScale = 4u;
-    const std::uint32_t texW = w * kScale;
-    const std::uint32_t texH = h * kScale;
+    // 1. Write smooth bilinearly interpolated biome texture with river highlights.
+    const std::uint32_t texW = std::max(512u, w * 4u);
+    const std::uint32_t texH = std::max(512u, h * 4u);
     std::vector<std::uint8_t> rgba(static_cast<std::size_t>(texW) * texH * 4u, 255u);
-    const ColorLinear riverColor(0.08f, 0.28f, 0.55f, 1.0f);
+    const ColorLinear deepOceanColor(0.01f, 0.08f, 0.22f, 1.0f);
+    const ColorLinear shallowOceanColor(0.04f, 0.25f, 0.48f, 1.0f);
+    const ColorLinear coastColor = WorldBiomeColor(WorldBiome::Coast);
+    const ColorLinear riverColor(0.08f, 0.30f, 0.58f, 1.0f);
+
+    auto smoothStep = [](float edge0, float edge1, float val) -> float {
+        const float denom = std::max(1e-5f, edge1 - edge0);
+        const float t = std::clamp((val - edge0) / denom, 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    };
+    auto lerpColor = [](const ColorLinear& a, const ColorLinear& b, float t) -> ColorLinear {
+        return ColorLinear(
+            a.r + (b.r - a.r) * t,
+            a.g + (b.g - a.g) * t,
+            a.b + (b.b - a.b) * t,
+            1.0f);
+    };
+    auto sampleBilinearScalar = [&](const std::vector<float>& field, float fx, float fy) -> float {
+        const float cx = std::clamp(fx, 0.0f, static_cast<float>(w - 1u));
+        const float cy = std::clamp(fy, 0.0f, static_cast<float>(h - 1u));
+        const std::uint32_t x0 = static_cast<std::uint32_t>(std::floor(cx));
+        const std::uint32_t y0 = static_cast<std::uint32_t>(std::floor(cy));
+        const std::uint32_t x1 = std::min(x0 + 1u, w - 1u);
+        const std::uint32_t y1 = std::min(y0 + 1u, h - 1u);
+        const float tx = cx - static_cast<float>(x0);
+        const float ty = cy - static_cast<float>(y0);
+        const float v00 = field[map.CellIndex(x0, y0)];
+        const float v10 = field[map.CellIndex(x1, y0)];
+        const float v01 = field[map.CellIndex(x0, y1)];
+        const float v11 = field[map.CellIndex(x1, y1)];
+        const float v0 = v00 + (v10 - v00) * tx;
+        const float v1 = v01 + (v11 - v01) * tx;
+        return v0 + (v1 - v0) * ty;
+    };
+    auto sampleBilinearBiomeColor = [&](float fx, float fy) -> ColorLinear {
+        const float cx = std::clamp(fx, 0.0f, static_cast<float>(w - 1u));
+        const float cy = std::clamp(fy, 0.0f, static_cast<float>(h - 1u));
+        const std::uint32_t x0 = static_cast<std::uint32_t>(std::floor(cx));
+        const std::uint32_t y0 = static_cast<std::uint32_t>(std::floor(cy));
+        const std::uint32_t x1 = std::min(x0 + 1u, w - 1u);
+        const std::uint32_t y1 = std::min(y0 + 1u, h - 1u);
+        const float tx = cx - static_cast<float>(x0);
+        const float ty = cy - static_cast<float>(y0);
+        const ColorLinear c00 = WorldBiomeColor(map.Biomes[map.CellIndex(x0, y0)]);
+        const ColorLinear c10 = WorldBiomeColor(map.Biomes[map.CellIndex(x1, y0)]);
+        const ColorLinear c01 = WorldBiomeColor(map.Biomes[map.CellIndex(x0, y1)]);
+        const ColorLinear c11 = WorldBiomeColor(map.Biomes[map.CellIndex(x1, y1)]);
+        return lerpColor(lerpColor(c00, c10, tx), lerpColor(c01, c11, tx), ty);
+    };
+
+    const float seaLevel = settings.WorldMap.SeaLevel;
     for (std::uint32_t y = 0; y < texH; ++y)
     {
-        const std::uint32_t sy = y / kScale;
+        const float fy = (static_cast<float>(y) + 0.5f) / static_cast<float>(texH) * static_cast<float>(h - 1u);
         for (std::uint32_t x = 0; x < texW; ++x)
         {
-            const std::uint32_t sx = x / kScale;
-            const std::uint32_t idx = map.CellIndex(sx, sy);
-            const ColorLinear color = (map.FlowAccumulation[idx] >= 6.0f && map.Biomes[idx] != WorldBiome::Ocean)
-                                          ? riverColor
-                                          : WorldBiomeColor(map.Biomes[idx]);
+            const float fx = (static_cast<float>(x) + 0.5f) / static_cast<float>(texW) * static_cast<float>(w - 1u);
+            const float elev = sampleBilinearScalar(map.Elevation, fx, fy);
+            const float flow = sampleBilinearScalar(map.FlowAccumulation, fx, fy);
+
+            ColorLinear color{};
+            if (elev < seaLevel)
+            {
+                const float depthT = smoothStep(seaLevel - 0.35f, seaLevel, elev);
+                color = lerpColor(deepOceanColor, shallowOceanColor, depthT);
+            }
+            else
+            {
+                color = sampleBilinearBiomeColor(fx, fy);
+                const float coastT = 1.0f - smoothStep(seaLevel, seaLevel + 0.045f, elev);
+                color = lerpColor(color, coastColor, coastT * 0.65f);
+                const float riverT = smoothStep(4.5f, 8.5f, flow);
+                color = lerpColor(color, riverColor, riverT);
+            }
             WriteColorToRgba(rgba, static_cast<std::size_t>(y) * texW + x, color);
         }
     }
@@ -522,14 +584,41 @@ WorldSceneSpawnReport SpawnPlanetInWorld(
     const float radius = overrides.PlanetRadiusMeters;
     const float relief = overrides.PlanetReliefMeters;
 
-    // 1. Equirectangular biome texture.
-    constexpr std::uint32_t kTexW = 256u;
-    constexpr std::uint32_t kTexH = 128u;
+    // 1. High-resolution equirectangular biome texture with smooth ocean depth, coastal,
+    // elevation/latitude biome blending, and smooth polar ice caps.
+    constexpr std::uint32_t kTexW = 1024u;
+    constexpr std::uint32_t kTexH = 512u;
     std::vector<std::uint8_t> rgba(static_cast<std::size_t>(kTexW) * kTexH * 4u, 255u);
+    const ColorLinear deepOcean = ColorLinear(0.01f, 0.06f, 0.19f, 1.0f);
+    const ColorLinear shallowOcean = ColorLinear(0.04f, 0.26f, 0.50f, 1.0f);
+    const ColorLinear coastSand = PlanetBiomeColor(PlanetBiome::Coast);
+    const ColorLinear iceColor = PlanetBiomeColor(PlanetBiome::IceCap);
+    const ColorLinear tundraColor = PlanetBiomeColor(PlanetBiome::Tundra);
+    const ColorLinear taigaColor = PlanetBiomeColor(PlanetBiome::Taiga);
+    const ColorLinear tempColor = PlanetBiomeColor(PlanetBiome::Temperate);
+    const ColorLinear desertColor = PlanetBiomeColor(PlanetBiome::Desert);
+    const ColorLinear rainColor = PlanetBiomeColor(PlanetBiome::Rainforest);
+    const ColorLinear alpineColor = PlanetBiomeColor(PlanetBiome::Alpine);
+    const float seaLevel = planet.ResolvedSeaLevel;
+
+    auto smoothStep = [](float edge0, float edge1, float val) -> float {
+        const float denom = std::max(1e-5f, edge1 - edge0);
+        const float t = std::clamp((val - edge0) / denom, 0.0f, 1.0f);
+        return t * t * (3.0f - 2.0f * t);
+    };
+    auto lerpColor = [](const ColorLinear& a, const ColorLinear& b, float t) -> ColorLinear {
+        return ColorLinear(
+            a.r + (b.r - a.r) * t,
+            a.g + (b.g - a.g) * t,
+            a.b + (b.b - a.b) * t,
+            1.0f);
+    };
+
     for (std::uint32_t y = 0; y < kTexH; ++y)
     {
         const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(kTexH);
         const float lat = (0.5f - v) * std::numbers::pi_v<float>;
+        const float absLat = std::abs(std::sin(lat));
         const float cosLat = std::cos(lat);
         const float sinLat = std::sin(lat);
         for (std::uint32_t x = 0; x < kTexW; ++x)
@@ -537,8 +626,44 @@ WorldSceneSpawnReport SpawnPlanetInWorld(
             const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(kTexW);
             const float lon = (u - 0.5f) * 2.0f * std::numbers::pi_v<float>;
             const Mathematics::Vector3 dir(cosLat * std::cos(lon), sinLat, cosLat * std::sin(lon));
-            const PlanetSample sample = SamplePlanetDirection(dir, settings.Planet, planet.ResolvedSeaLevel);
-            WriteColorToRgba(rgba, static_cast<std::size_t>(y) * kTexW + x, PlanetBiomeColor(sample.Biome));
+            const PlanetSample sample = SamplePlanetDirection(dir, settings.Planet, seaLevel);
+
+            ColorLinear color{};
+            if (sample.Elevation < seaLevel)
+            {
+                const float depthT = smoothStep(seaLevel - 0.30f, seaLevel, sample.Elevation);
+                color = lerpColor(deepOcean, shallowOcean, depthT);
+            }
+            else
+            {
+                // Moisture-driven land base blended smoothly by temperature/latitude
+                const ColorLinear dryWarm = desertColor;
+                const ColorLinear wetWarm = rainColor;
+                const ColorLinear warmBand = lerpColor(dryWarm, wetWarm, smoothStep(0.32f, 0.72f, sample.Moisture));
+                const ColorLinear coolBand = lerpColor(tundraColor, taigaColor, smoothStep(0.28f, 0.65f, sample.Moisture));
+                const ColorLinear midBand = lerpColor(coolBand, tempColor, smoothStep(0.25f, 0.62f, sample.Temperature));
+                color = lerpColor(midBand, warmBand, smoothStep(0.55f, 0.85f, sample.Temperature));
+
+                // Smooth coastal beach transition
+                const float coastT = 1.0f - smoothStep(seaLevel, seaLevel + 0.038f, sample.Elevation);
+                color = lerpColor(color, coastSand, coastT * 0.80f);
+
+                // High elevation alpine transition
+                const float alpineT = smoothStep(0.76f, 0.90f, sample.Elevation);
+                color = lerpColor(color, alpineColor, alpineT);
+            }
+
+            // Smooth polar ice cap blend across latitude and freezing temperature
+            const float iceLatT = smoothStep(settings.Planet.PolarIceLatitude - 0.10f,
+                                             settings.Planet.PolarIceLatitude + 0.06f,
+                                             absLat);
+            const float iceTempT = 1.0f - smoothStep(settings.Planet.IceTemperatureThreshold - 0.06f,
+                                                     settings.Planet.IceTemperatureThreshold + 0.08f,
+                                                     sample.Temperature);
+            const float iceMask = std::max(iceLatT, iceTempT * (sample.Elevation >= seaLevel ? 1.0f : 0.65f));
+            color = lerpColor(color, iceColor, iceMask);
+
+            WriteColorToRgba(rgba, static_cast<std::size_t>(y) * kTexW + x, color);
         }
     }
     const auto biomeTexPath = outputAssetDir / (seedPrefix + "_biomes.tga");

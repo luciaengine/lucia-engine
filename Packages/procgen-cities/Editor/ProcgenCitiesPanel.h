@@ -43,6 +43,7 @@ public:
     void GenerateInScene();
     void SpawnComponentInScene();
     void ClearGenerated();
+    void EnsureProceduralDefaults();
 
 private:
     struct SettingsSnapshotState;
@@ -63,6 +64,9 @@ private:
     void BeginEdit(const std::string& label);
     void CommitEdit();
     void ApplyImmediateEdit(const std::string& label, const CitySettings& nextSettings);
+    ECS::EntityHandle FindLiveEntity(ECS::World* world);
+    void PushSettingsToLiveEntity(bool bumpRevision);
+    void AutoRegenerateInPlace();
     void AddFloatSlider(
         UIElement& body,
         const std::string& label,
@@ -92,10 +96,12 @@ private:
     std::shared_ptr<bool> m_Alive;
     CityMetrics m_LastMetrics;
     std::optional<ZoneType> m_Brush = ZoneType::Residential;
+    ECS::EntityHandle m_LastLiveEntity{};
     ECS::EntityHandle m_LastGeneratedRoot{};
     CitySettings m_LastGeneratedSettings{};
     CitySceneOverrides m_LastGeneratedOverrides{};
     bool m_HasLastGeneratedSnapshot = false;
+    bool m_IsAutoRegenerating = false;
     Editor::UndoRedoService* m_Undo = nullptr;
     Editor::UndoRedoService::InteractiveEdit m_ActiveEdit;
 };

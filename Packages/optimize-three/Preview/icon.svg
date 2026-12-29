@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>optimize-three Browser Performance Kit</title>
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#17383B"/>
+      <stop offset="1" stop-color="#101E26"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#surface)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#5CE1B8" stroke-opacity="0.22"/>
+  <g fill="none" stroke="#5CE1B8" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M16 40a16 16 0 1 1 32 0"/>
+    <path d="M22 40a10 10 0 0 1 20 0" stroke-opacity="0.3"/>
+  </g>
+  <g stroke="#B8F7E3" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M32 39l9-12"/>
+    <circle cx="32" cy="39" r="2.8" fill="#5CE1B8" stroke="none"/>
+  </g>
+  <g fill="#5CE1B8" fill-opacity="0.72">
+    <rect x="18" y="47" width="6" height="3" rx="1.5"/>
+    <rect x="29" y="47" width="6" height="3" rx="1.5"/>
+    <rect x="40" y="47" width="6" height="3" rx="1.5"/>
+  </g>
+</svg>

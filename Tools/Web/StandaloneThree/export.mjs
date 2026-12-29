@@ -96,6 +96,19 @@ async function exportGame(args) {
     const threeLicense = await readFile(join(packageDir, 'node_modules/three/LICENSE'), 'utf8');
     let usesAllWeather = false;
     let usesShallowWater = scene.entities.some(entity => entity.shallowWater);
+    const usedPackages = new Set();
+    const extraPackages = [
+        ['weeds-js', 'WEEDSJS-LICENSE.txt'],
+        ['geolo-js', 'GEOLOJS-LICENSE.txt'],
+        ['watery-js', 'WATERYJS-LICENSE.txt'],
+        ['grounds-js', 'GROUNDSJS-LICENSE.txt'],
+        ['konstrukt-js', 'KONSTRUKTJS-LICENSE.txt'],
+        ['firey-js', 'FIREYJS-LICENSE.txt'],
+        ['alltag-js', 'ALLTAGJS-LICENSE.txt'],
+        ['anima-js', 'ANIMAJS-LICENSE.txt'],
+        ['optimize-three', 'OPTIMIZE-THREE-LICENSE.txt'],
+        ['afntc', 'AFNTC-LICENSE.txt'],
+    ];
     const bundled = await build({
         entryPoints: [fileURLToPath(new URL('./browser.mjs', import.meta.url))],
         nodePaths: [join(packageDir, 'node_modules')],
@@ -114,6 +127,23 @@ async function exportGame(args) {
                 context.onResolve({ filter: /^lucia:allweather$/ }, () => {
                     usesAllWeather = true;
                     return { path: fileURLToPath(new URL('../../../Packages/allweather/web/index.mjs', import.meta.url)) };
+                });
+                context.onResolve({ filter: /^lucia:(weeds-js|geolo-js|watery-js|grounds-js|konstrukt-js|firey-js|alltag-js|anima-js|optimize-three|afntc)(?:\/(core))?$/ }, ({ path }) => {
+                    const match = path.match(/^lucia:([^/]+)(?:\/(core))?$/);
+                    const pkg = match[1];
+                    const sub = match[2] === 'core' ? 'core.mjs' : 'index.mjs';
+                    usedPackages.add(pkg);
+                    return { path: fileURLToPath(new URL(`../../../Packages/${pkg}/web/${sub}`, import.meta.url)) };
+                });
+                context.onResolve({ filter: /^optimize-three\/(frame-loop|gpu-hint|gpu-profile|gpu-timer|index|lifecycle|perf-hud|quality|renderer|shadow-cache|warmup)$/ }, ({ path }) => {
+                    usedPackages.add('optimize-three');
+                    const mod = path.slice('optimize-three/'.length);
+                    return { path: fileURLToPath(new URL(`../../../Packages/optimize-three/upstream/${mod}.js`, import.meta.url)) };
+                });
+                context.onResolve({ filter: /^fireyjs\/(.+)$/ }, ({ path }) => {
+                    usedPackages.add('firey-js');
+                    const mod = path.slice('fireyjs/'.length).replace(/\.js$/, '');
+                    return { path: fileURLToPath(new URL(`../../../Packages/firey-js/upstream/${mod}.js`, import.meta.url)) };
                 });
                 context.onResolve({ filter: /^allweatherjs\/(precipitation|precipitation-core|runoff|rain-skin)$/ }, ({ path }) => {
                     usesAllWeather = true;
@@ -189,6 +219,12 @@ async function exportGame(args) {
             const swLicense = await readFile(new URL('../../../Packages/shallow-water/Licenses/LICENSE.txt', import.meta.url), 'utf8');
             await writeFile(join(stage, 'WATER-SHADER-LAB-LICENSE.txt'), swLicense);
             files.push('WATER-SHADER-LAB-LICENSE.txt');
+        }
+        for (const [pkg, licenseName] of extraPackages) {
+            if (!usedPackages.has(pkg)) continue;
+            const pkgLicense = await readFile(new URL(`../../../Packages/${pkg}/Licenses/LICENSE.txt`, import.meta.url), 'utf8');
+            await writeFile(join(stage, licenseName), pkgLicense);
+            files.push(licenseName);
         }
         for (const [kind, name] of [['physics', 'JOLT-LICENSE.txt'], ['navigation', 'RECAST-LICENSE.txt']]) {
             if (!scene.simulation?.[kind]) continue;

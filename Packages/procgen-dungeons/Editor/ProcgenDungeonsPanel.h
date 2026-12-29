@@ -56,6 +56,9 @@ private:
     void BeginEdit(const std::string& label);
     void CommitEdit();
     void ApplyImmediateEdit(const std::string& label, const ProcgenDungeonsSettings& nextSettings);
+    ECS::EntityHandle FindLiveEntity(ECS::World* world);
+    void PushSettingsToLiveEntity(bool bumpRevision);
+    void AutoRegenerateInPlace();
     void BuildSceneOutputSection(UIElement& fields);
     void BuildDungeonSection(UIElement& fields);
     void BuildSolverSection(UIElement& fields);
@@ -65,10 +68,12 @@ private:
     DungeonSceneOverrides m_Overrides;
     std::shared_ptr<bool> m_Alive;
     ProcgenDungeonsTelemetry m_LastTelemetry;
+    ECS::EntityHandle m_LastLiveEntity{};
     ECS::EntityHandle m_LastGeneratedRoot{};
     ProcgenDungeonsSettings m_LastGeneratedSettings{};
     DungeonSceneOverrides m_LastGeneratedOverrides{};
     bool m_HasLastGeneratedSnapshot = false;
+    bool m_IsAutoRegenerating = false;
     Editor::UndoRedoService* m_Undo = nullptr;
     Editor::UndoRedoService::InteractiveEdit m_ActiveEdit;
 };

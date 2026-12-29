@@ -145,12 +145,24 @@ struct ProcgenWorldsPanel::SettingsSnapshotState
     {
         if (!state.Alive.lock() || !state.Panel)
             return;
+        const bool isCommit = (kind == Editor::EditChangeKind::Commit);
+        const bool isUndoRedo = (kind == Editor::EditChangeKind::UndoRedo);
+        state.Panel->PushSettingsToLiveEntity(isCommit || isUndoRedo);
         state.Panel->RefreshMetrics();
-        if (kind == Editor::EditChangeKind::UndoRedo)
+        if (isCommit)
+        {
+            state.Panel->PostSafeAction([alive = state.Alive, panel = state.Panel] {
+                if (alive.lock())
+                    panel->AutoRegenerateInPlace();
+            });
+        }
+        else if (isUndoRedo)
+        {
             state.Panel->PostSafeAction([alive = state.Alive, panel = state.Panel] {
                 if (alive.lock())
                     panel->RebuildControls();
             });
+        }
     }
 };
 
@@ -345,10 +357,70 @@ void ProcgenWorldsPanel::SpawnComponentInScene(WorldSpawnKind kind)
     world->AddComponent<Components::Transform>(entity, Components::Transform{});
     const Components::ProcgenWorld comp = MakeWorldComponent(*m_Settings, kind, m_Overrides);
     world->AddComponent<Components::ProcgenWorld>(entity, comp);
+    m_LastLiveEntity = entity;
 
     Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
     Editor::EditorSceneCommands::Get().SelectEntity(entity);
     SetStatus("Spawned live Procedural World entity into active scene.");
+}
+
+ECS::EntityHandle ProcgenWorldsPanel::FindLiveEntity(ECS::World* world)
+{
+    if (!world)
+        return {};
+    if (m_LastLiveEntity.IsValid() && world->IsValid(m_LastLiveEntity) &&
+        world->GetComponent<Components::ProcgenWorld>(m_LastLiveEntity))
+        return m_LastLiveEntity;
+
+    ECS::EntityHandle found{};
+    world->Query<ECS::Read<Components::ProcgenWorld>>().Each(
+        [&](ECS::EntityHandle entity, const Components::ProcgenWorld&) {
+            if (!found.IsValid())
+                found = entity;
+        });
+    m_LastLiveEntity = found;
+    return found;
+}
+
+void ProcgenWorldsPanel::PushSettingsToLiveEntity(bool bumpRevision)
+{
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    const ECS::EntityHandle entity = FindLiveEntity(world);
+    if (!world || !entity.IsValid())
+        return;
+    const auto* existing = world->GetComponent<Components::ProcgenWorld>(entity);
+    if (!existing)
+        return;
+    const WorldSpawnKind kind = (existing->Mode == static_cast<uint8_t>(WorldSpawnKind::SphericalPlanet))
+                                    ? WorldSpawnKind::SphericalPlanet
+                                    : WorldSpawnKind::WorldMapTerrain;
+    Components::ProcgenWorld next = MakeWorldComponent(*m_Settings, kind, m_Overrides);
+    next.CastsShadows = existing->CastsShadows;
+    next.Revision = bumpRevision ? (existing->Revision + 1u) : existing->Revision;
+    SanitizeWorldComponent(next);
+    world->AddComponentImmediate(entity, next);
+}
+
+void ProcgenWorldsPanel::AutoRegenerateInPlace()
+{
+    if (m_IsAutoRegenerating || !m_Overrides.ReplacePrevious)
+        return;
+    ECS::World* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    if (!world || !m_LastGeneratedRoot.IsValid() || !world->IsValid(m_LastGeneratedRoot))
+        return;
+
+    m_IsAutoRegenerating = true;
+    Components::Transform rootTransform{};
+    if (const auto* existingXf = world->GetComponent<Components::Transform>(m_LastGeneratedRoot))
+        rootTransform = *existingXf;
+    DestroyWorldRoot(world, m_LastGeneratedRoot);
+    const WorldSceneSpawnReport report = ExecuteWorldSpawn(m_LastGeneratedKind, *m_Settings, m_Overrides, rootTransform);
+    m_LastGeneratedRoot = report.RootEntity;
+    m_LastGeneratedSettings = *m_Settings;
+    m_LastGeneratedOverrides = m_Overrides;
+    m_HasLastGeneratedSnapshot = m_LastGeneratedRoot.IsValid();
+    SetStatus(report.Summary);
+    m_IsAutoRegenerating = false;
 }
 
 void ProcgenWorldsPanel::GenerateInScene(WorldSpawnKind kind)
@@ -460,6 +532,8 @@ void ProcgenWorldsPanel::ApplyImmediateEdit(const std::string& label, const Proc
     {
         *m_Settings = nextSettings;
         m_Settings->Sanitize();
+        PushSettingsToLiveEntity(true);
+        AutoRegenerateInPlace();
     }
     RefreshMetrics();
 }
@@ -608,6 +682,7 @@ void ProcgenWorldsPanel::AddFloatSlider(UIElement& body,
         else
         {
             *memberPtr = value;
+            PushSettingsToLiveEntity(false);
             RefreshMetrics();
         }
     };
@@ -615,7 +690,11 @@ void ProcgenWorldsPanel::AddFloatSlider(UIElement& body,
         if (m_ActiveEdit)
             m_ActiveEdit.Preview([memberPtr, value] { *memberPtr = value; });
         else
+        {
             *memberPtr = value;
+            PushSettingsToLiveEntity(true);
+            AutoRegenerateInPlace();
+        }
         m_Settings->Sanitize();
         CommitEdit();
         RefreshMetrics();
@@ -640,6 +719,7 @@ void ProcgenWorldsPanel::AddIntSlider(UIElement& body,
         else
         {
             *memberPtr = rounded;
+            PushSettingsToLiveEntity(false);
             RefreshMetrics();
         }
     };
@@ -648,7 +728,11 @@ void ProcgenWorldsPanel::AddIntSlider(UIElement& body,
         if (m_ActiveEdit)
             m_ActiveEdit.Preview([memberPtr, rounded] { *memberPtr = rounded; });
         else
+        {
             *memberPtr = rounded;
+            PushSettingsToLiveEntity(true);
+            AutoRegenerateInPlace();
+        }
         m_Settings->Sanitize();
         CommitEdit();
         RefreshMetrics();
@@ -676,6 +760,7 @@ void ProcgenWorldsPanel::AddUIntSlider(UIElement& body,
         else
         {
             *memberPtr = rounded;
+            PushSettingsToLiveEntity(false);
             RefreshMetrics();
         }
     };
@@ -685,7 +770,11 @@ void ProcgenWorldsPanel::AddUIntSlider(UIElement& body,
         if (m_ActiveEdit)
             m_ActiveEdit.Preview([memberPtr, rounded] { *memberPtr = rounded; });
         else
+        {
             *memberPtr = rounded;
+            PushSettingsToLiveEntity(true);
+            AutoRegenerateInPlace();
+        }
         m_Settings->Sanitize();
         CommitEdit();
         RefreshMetrics();
@@ -747,8 +836,8 @@ void ProcgenWorldsPanel::BuildPlanetSection(UIElement& fields)
 
     AddUIntSlider(body, "Seed", m_Settings->Planet.Seed, 1u, 9999u,
                   &m_Settings->Planet.Seed, "Deterministic 3D spherical noise seed.");
-    AddIntSlider(body, "Subdivisions", m_Settings->Planet.Subdivisions, 0, 4,
-                 &m_Settings->Planet.Subdivisions, "Icosphere subdivision level (3 = 642 vertices).");
+    AddIntSlider(body, "Subdivisions", m_Settings->Planet.Subdivisions, 0, 5,
+                 &m_Settings->Planet.Subdivisions, "Icosphere subdivision level (3 = 642, 5 = 10,242 vertices).");
     AddFloatSlider(body, "Noise Frequency", m_Settings->Planet.NoiseFrequency, 0.8f, 6.0f,
                    &m_Settings->Planet.NoiseFrequency, "3D spherical elevation noise frequency.");
     AddFloatSlider(body, "Target Ocean", m_Settings->Planet.TargetOceanFraction, 0.10f, 0.90f,

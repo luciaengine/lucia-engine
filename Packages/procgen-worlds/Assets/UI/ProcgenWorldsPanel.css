@@ -97,3 +97,13 @@
     font-size: 12px;
     white-space: normal;
 }
+.button.secondary.procgen-worlds-action-button {
+    background-color: var(--ui_color_bg_grid);
+    border-color: var(--ui_color_border);
+    color: var(--ui_color_text_bright);
+}
+.button.secondary.procgen-worlds-action-button:hover {
+    background-color: var(--ui_color_bg_hover);
+    border-color: var(--ui_color_text_secondary);
+    color: var(--ui_color_text_bright);
+}

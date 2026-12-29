@@ -93,7 +93,9 @@ bool WriteTextFile(const std::filesystem::path& path, const std::string& text)
 }
 
 std::string MakePbrMaterialJson(const std::string& name, float r, float g, float b, float roughness, float metallic,
-                                const std::string& texture = {}, const GUID& textureId = {})
+                                const std::string& texture = {}, const GUID& textureId = {},
+                                const std::string& normalTex = {}, const GUID& normalId = {},
+                                const std::string& roughnessTex = {}, const GUID& roughnessId = {})
 {
     MaterialDocument doc = MaterialDocument::CreateDefaultPBR(name);
     doc.properties["baseColor"] = std::vector<float>{r, g, b, 1.0f};
@@ -109,6 +111,16 @@ std::string MakePbrMaterialJson(const std::string& name, float r, float g, float
     {
         doc.texturePaths["albedoMap"] = texture;
         doc.textures["albedoMap"] = textureId.IsNull() ? texture : textureId.ToString();
+    }
+    if (!normalTex.empty())
+    {
+        doc.texturePaths["normalMap"] = normalTex;
+        doc.textures["normalMap"] = normalId.IsNull() ? normalTex : normalId.ToString();
+    }
+    if (!roughnessTex.empty())
+    {
+        doc.texturePaths["roughnessMap"] = roughnessTex;
+        doc.textures["roughnessMap"] = roughnessId.IsNull() ? roughnessTex : roughnessId.ToString();
     }
     return SerializeMaterialDocument(doc).dump(2) + "\n";
 }
@@ -1168,6 +1180,190 @@ void BuildCircuitDetails(const CityGenerationResult& city, const CitySettings& s
     }
 }
 
+void PlantHouse(StreetMesh& walls, StreetMesh& roofs, Mathematics::Vector2 center,
+                float yaw, float halfW, float halfD, float wallH, float roofH)
+{
+    const float c = std::cos(yaw);
+    const float s = std::sin(yaw);
+    auto local = [&](float x, float y, float z) {
+        return Mathematics::Vector3(center.x + x * c - z * s, y, center.y + x * s + z * c);
+    };
+    const auto b00 = local(-halfW, 0.0f, -halfD);
+    const auto b10 = local(halfW, 0.0f, -halfD);
+    const auto b11 = local(halfW, 0.0f, halfD);
+    const auto b01 = local(-halfW, 0.0f, halfD);
+    const auto t00 = local(-halfW, wallH, -halfD);
+    const auto t10 = local(halfW, wallH, -halfD);
+    const auto t11 = local(halfW, wallH, halfD);
+    const auto t01 = local(-halfW, wallH, halfD);
+    const auto e00 = local(-halfW - 0.25f, wallH, -halfD - 0.25f);
+    const auto e10 = local(halfW + 0.25f, wallH, -halfD - 0.25f);
+    const auto e11 = local(halfW + 0.25f, wallH, halfD + 0.25f);
+    const auto e01 = local(-halfW - 0.25f, wallH, halfD + 0.25f);
+    const auto r0 = local(-halfW - 0.25f, wallH + roofH, 0.0f);
+    const auto r1 = local(halfW + 0.25f, wallH + roofH, 0.0f);
+    const auto g0 = local(-halfW, wallH + roofH, 0.0f);
+    const auto g1 = local(halfW, wallH + roofH, 0.0f);
+
+    walls.Face(b01, b11, t11, t01);
+    walls.Face(b10, b00, t00, t10);
+    walls.Face(b11, b10, t10, t11);
+    walls.Face(b00, b01, t01, t00);
+    // Gable ends
+    walls.Face(t11, t10, g1, g1);
+    walls.Face(t00, t01, g0, g0);
+    // Sloped pitched roof
+    roofs.Face(e01, e11, r1, r0);
+    roofs.Face(e10, e00, r0, r1);
+}
+
+void BuildCityScenery(const CityGenerationResult& city, const CitySettings& settings,
+                      const CitySceneOverrides& overrides, Trackside& verge,
+                      StreetMesh& trunks, StreetMesh& trees,
+                      StreetMesh& houses, StreetMesh& roofs)
+{
+    using Point = Mathematics::Vector2;
+    const auto& graph = city.Roads;
+
+    auto clearOfRoads = [&](Point p, float gap) {
+        for (const auto& road : graph.Segments)
+        {
+            if (road.StartNode >= graph.Nodes.size() || road.EndNode >= graph.Nodes.size())
+                continue;
+            const auto start = graph.Nodes[road.StartNode].Position;
+            const auto edge = graph.Nodes[road.EndNode].Position - start;
+            const float lenSq = LengthSquared2(edge);
+            if (lenSq < 0.001f)
+                continue;
+            const auto foot = start + edge * Math::Clamp01(Dot2(p - start, edge) / lenSq);
+            if (Distance2(p, foot) < RoadHalfWidth(road.Tier, settings.Lanes) + gap)
+                return false;
+        }
+        return true;
+    };
+
+    auto clearOfLots = [&](Point p, float gap) {
+        for (const auto& lot : city.BlocksAndLots.Lots)
+        {
+            const auto& box = lot.Footprint;
+            const auto delta = p - box.Center;
+            if (std::abs(Dot2(delta, box.AxisU)) < box.HalfWidth + gap &&
+                std::abs(Dot2(delta, box.AxisV)) < box.HalfDepth + gap)
+                return false;
+        }
+        return true;
+    };
+
+    auto replaced = [&](std::size_t layer, Point base, DeterministicRng variation) {
+        if (overrides.VergeAssets[layer].IsNull())
+            return false;
+        verge.Replacements[layer].push_back({base, variation.Range(-3.14f, 3.14f),
+                                             overrides.VergeScale * variation.Range(0.8f, 1.2f)});
+        return true;
+    };
+
+    // 1. Park blocks: trees, stones, leaf litter, grass, and occasional park gazebo/cottage.
+    for (const auto& block : city.BlocksAndLots.Blocks)
+    {
+        if (block.Zone != ZoneType::Park)
+            continue;
+        const float size = ParkSize(block);
+        if (size < 3.0f)
+            continue;
+        const std::uint64_t parkSeed = settings.Seed ^ (static_cast<std::uint64_t>(block.Id + 1u) * 0x9E3779B9u);
+        for (std::size_t layer = 0; layer < kVergeLayers; ++layer)
+        {
+            if (settings.Coverage[layer] <= 0.001f)
+                continue;
+            const int sites = (layer == 0) ? 4 : 6;
+            for (int i = 0; i < sites; ++i)
+            {
+                DeterministicRng rng(parkSeed + static_cast<std::uint64_t>(layer * 97u + i * 13u));
+                if (rng.NextFloat01() >= settings.Coverage[layer])
+                    continue;
+                const float angle = rng.Range(0.0f, 2.0f * std::numbers::pi_v<float>);
+                const float dist = rng.Range(size * 0.14f, size * 0.42f);
+                const Point base = block.Centroid + Point(std::cos(angle), std::sin(angle)) * dist;
+                if (!clearOfRoads(base, 3.8f))
+                    continue;
+                if (!replaced(layer, base, rng))
+                {
+                    if (layer == 0)
+                        PlantTree(trunks, trees, base, std::clamp(size * 0.16f, 1.1f, 2.6f) * rng.Range(0.75f, 1.05f),
+                                  rng.Range(1.8f, 3.0f));
+                    else
+                        verge.Scatter(static_cast<VergeLayer>(layer), base, rng);
+                }
+            }
+        }
+    }
+
+    // 2. Street verges and block setbacks: scatter stones, leaf litter, grass, trees, and small houses.
+    for (std::size_t i = 0; i < graph.Segments.size(); ++i)
+    {
+        const auto& seg = graph.Segments[i];
+        if (seg.StartNode >= graph.Nodes.size() || seg.EndNode >= graph.Nodes.size())
+            continue;
+        const auto& a = graph.Nodes[seg.StartNode];
+        const auto& b = graph.Nodes[seg.EndNode];
+        const float len = Distance2(a.Position, b.Position);
+        if (len < 10.0f)
+            continue;
+        const Point tangent = (b.Position - a.Position) / len;
+        const Point right = PerpRight(tangent);
+        const float roadHalf = RoadHalfWidth(seg.Tier, settings.Lanes);
+        const int samples = std::clamp(static_cast<int>(len / 14.0f), 1, 4);
+
+        for (int s = 0; s < samples; ++s)
+        {
+            const float t = (static_cast<float>(s) + 0.5f) / static_cast<float>(samples);
+            const Point mid = a.Position + (b.Position - a.Position) * t;
+            const float side = ((i + s) % 2 == 0) ? 1.0f : -1.0f;
+            const std::uint64_t siteSeed = settings.Seed ^ (i * 0x91E10DA5ull) ^ (static_cast<std::uint64_t>(s + 1) * 0x7C225u);
+
+            // Trees, stones, leaf litter, grass (independent RNG stream per layer).
+            for (std::size_t layer = 0; layer < kVergeLayers; ++layer)
+            {
+                if (settings.Coverage[layer] <= 0.001f)
+                    continue;
+                DeterministicRng rng(siteSeed + layer * 31u + 7u);
+                if (rng.NextFloat01() >= settings.Coverage[layer])
+                    continue;
+                const float setback = (layer == 0) ? rng.Range(4.8f, 6.8f) : rng.Range(4.0f, 5.8f);
+                const Point base = mid + right * (side * (roadHalf + setback + settings.VergeOffset)) +
+                                   tangent * rng.Range(-2.2f, 2.2f);
+                if (!clearOfRoads(base, 3.8f) || !clearOfLots(base, 1.8f))
+                    continue;
+                if (!replaced(layer, base, rng))
+                {
+                    if (layer == 0)
+                        PlantTree(trunks, trees, base, rng.Range(1.4f, 2.9f), rng.Range(1.7f, 3.2f));
+                    else
+                        verge.Scatter(static_cast<VergeLayer>(layer), base, rng);
+                }
+            }
+
+            // Starter pitched-roof houses in clear block setbacks / fringe verges
+            if (overrides.ResidentialBuildingAsset.IsNull())
+            {
+                DeterministicRng hrng(siteSeed + 503u);
+                if (hrng.NextFloat01() < 0.35f)
+                {
+                    const Point base = mid + right * (side * (roadHalf + 8.5f + settings.VergeOffset)) +
+                                       tangent * hrng.Range(-2.5f, 2.5f);
+                    if (clearOfRoads(base, 5.2f) && clearOfLots(base, 3.8f))
+                    {
+                        const float yaw = std::atan2(tangent.y, tangent.x);
+                        PlantHouse(houses, roofs, base, yaw,
+                                   hrng.Range(2.4f, 3.4f), hrng.Range(2.0f, 2.8f),
+                                   hrng.Range(2.6f, 3.8f), hrng.Range(1.4f, 2.2f));
+                    }
+                }
+            }
+        }
+    }
+}
+
 void BuildStreetDetails(const CityGenerationResult& city, const CitySettings& settings, bool plantParks,
                         StreetMesh& paving, StreetMesh& trunks, StreetMesh& trees)
 {
@@ -1357,6 +1553,175 @@ std::string BuildBuildingObj(
     return ss.str();
 }
 
+CityDefaultAssets EnsureCityDefaultAssets(
+    const std::filesystem::path& defaultsDir,
+    const RegisterAssetsFn& registerAssets,
+    AssetRegistry* registry,
+    std::uint32_t textureSize,
+    std::uint32_t seed)
+{
+    CityDefaultAssets out{};
+    std::error_code ec;
+    std::filesystem::create_directories(defaultsDir, ec);
+
+    // 1. Seamless PBR albedo/normal/roughness maps via Engine/Modules/ProceduralMaterial (skips existing files).
+    CityDefaultTextureSets texSets{};
+    WriteCityDefaultTextures(defaultsDir, textureSize, seed, texSets);
+    out.WrittenFiles.insert(out.WrittenFiles.end(), texSets.WrittenFiles.begin(), texSets.WrittenFiles.end());
+
+    // 2. Starter procedural prop OBJs (skips existing files).
+    auto writePropIfMissing = [&](const std::string& filename, const std::string& objName,
+                                  const std::string& matName, auto builder) -> std::filesystem::path {
+        const std::filesystem::path path = defaultsDir / filename;
+        if (!std::filesystem::is_regular_file(path, ec))
+        {
+            StreetMesh mesh;
+            builder(mesh);
+            if (mesh.Writer.VertexCount > 0 && WriteTextFile(path, mesh.Writer.Finish(objName, matName)))
+                out.WrittenFiles.push_back(path);
+        }
+        return path;
+    };
+
+    const auto treeObj = writePropIfMissing("default_tree.obj", "DefaultTree", "default_tree",
+        [](StreetMesh& m) {
+            StreetMesh canopy;
+            PlantTree(m, canopy, {0.0f, 0.0f}, 1.8f, 2.2f);
+            m.Writer.Vertices << canopy.Writer.Vertices.str();
+            m.Writer.Uvs << canopy.Writer.Uvs.str();
+            m.Writer.Normals << canopy.Writer.Normals.str();
+            // Append canopy faces shifted by trunk vertex count
+            std::istringstream faceIn(canopy.Writer.Faces.str());
+            std::string line;
+            while (std::getline(faceIn, line))
+            {
+                if (line.rfind("f ", 0) != 0)
+                    continue;
+                std::istringstream row(line.substr(2));
+                std::string tok;
+                m.Writer.Faces << "f";
+                while (row >> tok)
+                {
+                    const auto slash = tok.find('/');
+                    const auto idx = static_cast<std::uint32_t>(std::stoul(tok.substr(0, slash))) + m.Writer.VertexCount;
+                    m.Writer.Faces << " " << idx << "/" << idx << "/" << idx;
+                }
+                m.Writer.Faces << "\n";
+            }
+            m.Writer.VertexCount += canopy.Writer.VertexCount;
+        });
+
+    const auto stoneObj = writePropIfMissing("default_stone.obj", "DefaultStone", "default_stone",
+        [](StreetMesh& m) {
+            Trackside temp;
+            DeterministicRng rng(101u);
+            temp.Scatter(VergeLayer::Stones, {0.0f, 0.0f}, rng);
+            m.Writer.Vertices << temp.Stones.Writer.Vertices.str();
+            m.Writer.Uvs << temp.Stones.Writer.Uvs.str();
+            m.Writer.Normals << temp.Stones.Writer.Normals.str();
+            m.Writer.Faces << temp.Stones.Writer.Faces.str();
+            m.Writer.VertexCount = temp.Stones.Writer.VertexCount;
+        });
+
+    const auto leavesObj = writePropIfMissing("default_leaves.obj", "DefaultLeaves", "default_leaves",
+        [](StreetMesh& m) {
+            Trackside temp;
+            DeterministicRng rng(202u);
+            temp.Scatter(VergeLayer::Leaves, {0.0f, 0.0f}, rng);
+            m.Writer.Vertices << temp.Leaves.Writer.Vertices.str();
+            m.Writer.Uvs << temp.Leaves.Writer.Uvs.str();
+            m.Writer.Normals << temp.Leaves.Writer.Normals.str();
+            m.Writer.Faces << temp.Leaves.Writer.Faces.str();
+            m.Writer.VertexCount = temp.Leaves.Writer.VertexCount;
+        });
+
+    const auto grassObj = writePropIfMissing("default_grass.obj", "DefaultGrass", "default_grass",
+        [](StreetMesh& m) {
+            Trackside temp;
+            DeterministicRng rng(303u);
+            temp.Scatter(VergeLayer::Grass, {0.0f, 0.0f}, rng);
+            m.Writer.Vertices << temp.Grass.Writer.Vertices.str();
+            m.Writer.Uvs << temp.Grass.Writer.Uvs.str();
+            m.Writer.Normals << temp.Grass.Writer.Normals.str();
+            m.Writer.Faces << temp.Grass.Writer.Faces.str();
+            m.Writer.VertexCount = temp.Grass.Writer.VertexCount;
+        });
+
+    const auto houseObj = writePropIfMissing("default_house.obj", "DefaultHouse", "default_house",
+        [](StreetMesh& m) {
+            StreetMesh roof;
+            PlantHouse(m, roof, {0.0f, 0.0f}, 0.0f, 2.8f, 2.2f, 3.0f, 1.8f);
+            m.Writer.Vertices << roof.Writer.Vertices.str();
+            m.Writer.Uvs << roof.Writer.Uvs.str();
+            m.Writer.Normals << roof.Writer.Normals.str();
+            std::istringstream faceIn(roof.Writer.Faces.str());
+            std::string line;
+            while (std::getline(faceIn, line))
+            {
+                if (line.rfind("f ", 0) != 0)
+                    continue;
+                std::istringstream row(line.substr(2));
+                std::string tok;
+                m.Writer.Faces << "f";
+                while (row >> tok)
+                {
+                    const auto slash = tok.find('/');
+                    const auto idx = static_cast<std::uint32_t>(std::stoul(tok.substr(0, slash))) + m.Writer.VertexCount;
+                    m.Writer.Faces << " " << idx << "/" << idx << "/" << idx;
+                }
+                m.Writer.Faces << "\n";
+            }
+            m.Writer.VertexCount += roof.Writer.VertexCount;
+        });
+
+    // Register textures & prop OBJs first so `.material` files bind real GUIDs.
+    if (registerAssets && !out.WrittenFiles.empty())
+        registerAssets(out.WrittenFiles);
+
+    std::vector<std::filesystem::path> newMats;
+    auto writeMatIfMissing = [&](const std::string& filename, const std::string& label,
+                                 float r, float g, float b, float roughness,
+                                 const PbrTextureSetPaths& set) -> std::filesystem::path {
+        const std::filesystem::path path = defaultsDir / filename;
+        if (!std::filesystem::is_regular_file(path, ec))
+        {
+            const GUID albId = registry ? registry->GetAssetGUID(set.AlbedoPath) : GUID::Null();
+            const GUID nrmId = registry ? registry->GetAssetGUID(set.NormalPath) : GUID::Null();
+            const GUID rghId = registry ? registry->GetAssetGUID(set.RoughnessPath) : GUID::Null();
+            const std::string json = MakePbrMaterialJson(
+                label, r, g, b, roughness, 0.0f,
+                set.AlbedoPath.filename().string(), albId,
+                set.NormalPath.filename().string(), nrmId,
+                set.RoughnessPath.filename().string(), rghId);
+            if (WriteTextFile(path, json))
+            {
+                out.WrittenFiles.push_back(path);
+                newMats.push_back(path);
+            }
+        }
+        return path;
+    };
+
+    const auto roadMat = writeMatIfMissing("default_road.material", "City Default Road", 1.0f, 1.0f, 1.0f, 0.85f, texSets.Road);
+    const auto bldgMat = writeMatIfMissing("default_building.material", "City Default Building", 1.0f, 1.0f, 1.0f, 0.78f, texSets.Building);
+    const auto stoneMat = writeMatIfMissing("default_stone.material", "City Default Stone", 1.0f, 1.0f, 1.0f, 0.90f, texSets.Stone);
+    const auto barkMat = writeMatIfMissing("default_bark.material", "City Default Bark", 1.0f, 1.0f, 1.0f, 0.88f, texSets.Bark);
+
+    if (registerAssets && !newMats.empty())
+        registerAssets(newMats);
+
+    out.RoadMaterial = ResolveOrDeriveGuid(registry, roadMat);
+    out.BuildingMaterial = ResolveOrDeriveGuid(registry, bldgMat);
+    out.StoneMaterial = ResolveOrDeriveGuid(registry, stoneMat);
+    out.BarkMaterial = ResolveOrDeriveGuid(registry, barkMat);
+    out.TreeProp = ResolveOrDeriveGuid(registry, treeObj);
+    out.StoneProp = ResolveOrDeriveGuid(registry, stoneObj);
+    out.LeafLitterProp = ResolveOrDeriveGuid(registry, leavesObj);
+    out.GrassProp = ResolveOrDeriveGuid(registry, grassObj);
+    out.HouseProp = ResolveOrDeriveGuid(registry, houseObj);
+    return out;
+}
+
 CitySceneSpawnReport SpawnCityInWorld(
     ECS::World& world,
     const CitySettings& rawSettings,
@@ -1506,6 +1871,13 @@ CitySceneSpawnReport SpawnCityInWorld(
     std::error_code ec;
     std::filesystem::create_directories(outputAssetDir, ec);
 
+    // Cache seamless PBR default maps under Defaults/ (skips regenerating existing files).
+    const auto defaultsDir = outputAssetDir / "Defaults";
+    const CityDefaultAssets defaultAssets = EnsureCityDefaultAssets(defaultsDir, registerAssets, registry);
+    report.WrittenFiles.insert(report.WrittenFiles.end(),
+                               defaultAssets.WrittenFiles.begin(),
+                               defaultAssets.WrittenFiles.end());
+
     // Register the atlas before serializing its material so the binding uses the project GUID.
     const auto facade = outputAssetDir / "city_facades.png";
     const auto surfacePath = outputAssetDir / (seedPrefix + "_road.png");
@@ -1514,9 +1886,11 @@ CitySceneSpawnReport SpawnCityInWorld(
         report.Summary = "Could not write city textures. Check the generated asset folder.";
         return report;
     }
-    report.WrittenFiles = {facade, surfacePath};
+    const std::vector<std::filesystem::path> coreTexFiles = {facade, surfacePath};
+    report.WrittenFiles.push_back(facade);
+    report.WrittenFiles.push_back(surfacePath);
     if (registerAssets)
-        registerAssets(report.WrittenFiles);
+        registerAssets(coreTexFiles);
     const GUID facadeId = registry ? registry->GetAssetGUID(facade) : GUID::Null();
     const GUID surfaceId = registry ? registry->GetAssetGUID(surfacePath) : GUID::Null();
     if (registry && (facadeId.IsNull() || surfaceId.IsNull()))
@@ -1532,22 +1906,39 @@ CitySceneSpawnReport SpawnCityInWorld(
     const auto resMatPath = outputAssetDir / "city_residential.material";
     const auto parkMatPath = outputAssetDir / "city_park.material";
     const float roughness = settings.Surface == RoadSurface::Race ? 0.69f : 0.85f + 0.1f * settings.Wear;
+    const auto roadNrm = defaultsDir / "default_road_normal.png";
+    const auto roadRgh = defaultsDir / "default_road_roughness.png";
+    const auto bldgNrm = defaultsDir / "default_building_normal.png";
+    const auto bldgRgh = defaultsDir / "default_building_roughness.png";
+    const GUID roadNrmId = registry ? registry->GetAssetGUID(roadNrm) : GUID::Null();
+    const GUID roadRghId = registry ? registry->GetAssetGUID(roadRgh) : GUID::Null();
+    const GUID bldgNrmId = registry ? registry->GetAssetGUID(bldgNrm) : GUID::Null();
+    const GUID bldgRghId = registry ? registry->GetAssetGUID(bldgRgh) : GUID::Null();
     if (!WriteTextFile(roadMatPath, MakePbrMaterialJson(kRoadSurfaceNames[static_cast<std::size_t>(settings.Surface)],
-                       1.0f, 1.0f, 1.0f, roughness, 0.0f, surfacePath.filename().string(), surfaceId)))
+                       1.0f, 1.0f, 1.0f, roughness, 0.0f,
+                       surfacePath.filename().string(), surfaceId,
+                       "Defaults/" + roadNrm.filename().string(), roadNrmId,
+                       "Defaults/" + roadRgh.filename().string(), roadRghId)))
     {
         report.Summary = "Could not write the road material.";
         return report;
     }
     report.WrittenFiles.push_back(roadMatPath);
-    if (WriteTextFile(commMatPath, MakePbrMaterialJson("City Commercial", 0.49f, 0.54f, 0.60f, 0.45f, 0.15f, facade.filename().string(), facadeId)))
+    if (WriteTextFile(commMatPath, MakePbrMaterialJson("City Commercial", 0.49f, 0.54f, 0.60f, 0.45f, 0.15f,
+                      facade.filename().string(), facadeId,
+                      "Defaults/" + bldgNrm.filename().string(), bldgNrmId,
+                      "Defaults/" + bldgRgh.filename().string(), bldgRghId)))
         report.WrittenFiles.push_back(commMatPath);
-    if (WriteTextFile(resMatPath, MakePbrMaterialJson("City Residential", 0.79f, 0.70f, 0.61f, 0.78f, 0.0f, facade.filename().string(), facadeId)))
+    if (WriteTextFile(resMatPath, MakePbrMaterialJson("City Residential", 0.79f, 0.70f, 0.61f, 0.78f, 0.0f,
+                      facade.filename().string(), facadeId,
+                      "Defaults/" + bldgNrm.filename().string(), bldgNrmId,
+                      "Defaults/" + bldgRgh.filename().string(), bldgRghId)))
         report.WrittenFiles.push_back(resMatPath);
     if (WriteTextFile(parkMatPath, MakePbrMaterialJson("City Park", 0.29f, 0.48f, 0.30f, 0.90f, 0.0f)))
         report.WrittenFiles.push_back(parkMatPath);
 
     Trackside verge;
-    StreetMesh paving, trunks, trees, markings, curbs, steel, ridges, wheat;
+    StreetMesh paving, trunks, trees, markings, curbs, steel, ridges, wheat, houses, roofs;
     StreetMesh shoulders, lining, cover, reflectors, earth;
     if (graded)
     {
@@ -1626,6 +2017,10 @@ CitySceneSpawnReport SpawnCityInWorld(
             if (!heights)
                 BuildBackdrop(ridges, radius);
         }
+        else
+        {
+            BuildCityScenery(result, settings, overrides, verge, trunks, trees, houses, roofs);
+        }
         auto writeDetail = [&](StreetMesh& mesh, const std::string& name, float r, float g, float b) {
             if (!mesh.Writer.VertexCount)
                 return true;
@@ -1653,6 +2048,8 @@ CitySceneSpawnReport SpawnCityInWorld(
             !writeDetail(verge.Leaves, "leaves", 0.62f, 0.31f, 0.065f) ||
             !writeDetail(verge.Grass, "grass", 0.24f, 0.43f, 0.105f) ||
             !writeDetail(wheat, "harvest", 0.8f, 0.55f, 0.16f) ||
+            !writeDetail(houses, "houses", 0.82f, 0.74f, 0.62f) ||
+            !writeDetail(roofs, "roofs", 0.48f, 0.22f, 0.16f) ||
             !writeDetail(trees, "trees", 0.09f, settings.Circuit == CircuitStyle::Forest ? 0.23f : 0.36f, 0.15f))
         {
             report.Summary = "Could not write streetscape assets.";
@@ -1803,10 +2200,17 @@ CitySceneSpawnReport SpawnCityInWorld(
     spawnDetail(trunks, "Tree trunks", parksGroup, 0);
     spawnDetail(wheat, "Harvest fields", parksGroup, -2);
     spawnDetail(trees, "Tree canopies", parksGroup, 1);
+    spawnDetail(houses, "Starter houses", parksGroup, 2);
+    spawnDetail(roofs, "Starter house roofs", parksGroup, 3);
 
-    if (settings.RaceCircuit)
+    const bool hasAnyScenery =
+        !verge.Stones.Model.empty() || !verge.Leaves.Model.empty() || !verge.Grass.Model.empty() ||
+        std::any_of(verge.Replacements.begin(), verge.Replacements.end(),
+                    [](const auto& list) { return !list.empty(); });
+    if (settings.RaceCircuit || hasAnyScenery)
     {
-        const auto group = CreateGroupEntity(world, report.RootEntity, "Trackside", 3);
+        const auto group = CreateGroupEntity(world, report.RootEntity,
+                                             settings.RaceCircuit ? "Trackside" : "Scenery", 3);
         spawnDetail(verge.Stones, "Stones", group, 0);
         spawnDetail(verge.Leaves, "Leaf litter", group, 1);
         spawnDetail(verge.Grass, "Grass", group, 2);

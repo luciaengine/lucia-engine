@@ -1,0 +1,94 @@
+{
+  "name": "alltagjs",
+  "version": "0.3.0",
+  "description": "Procedural tools, folding furniture and street fixtures with host-driven motion and site-aware placement for Three.js.",
+  "license": "MIT",
+  "author": "maxliebscher",
+  "homepage": "https://maxliebscher.github.io/AlltagJS/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/maxliebscher/AlltagJS.git"
+  },
+  "bugs": {
+    "url": "https://github.com/maxliebscher/AlltagJS/issues"
+  },
+  "type": "module",
+  "sideEffects": false,
+  "main": "./src/index.js",
+  "types": "./src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "import": "./src/index.js"
+    },
+    "./plan": {
+      "types": "./src/plan.d.ts",
+      "import": "./src/plan.js"
+    },
+    "./placement": {
+      "types": "./src/placement.d.ts",
+      "import": "./src/placement.js"
+    },
+    "./garden": {
+      "types": "./src/garden.d.ts",
+      "import": "./src/garden.js"
+    },
+    "./market": {
+      "types": "./src/market.d.ts",
+      "import": "./src/market.js"
+    },
+    "./street": {
+      "types": "./src/street.d.ts",
+      "import": "./src/street.js"
+    },
+    "./materials": {
+      "types": "./src/materials.d.ts",
+      "import": "./src/materials.js"
+    },
+    "./konstrukt": {
+      "types": "./src/konstrukt.d.ts",
+      "import": "./src/konstrukt.js"
+    },
+    "./signs": {
+      "types": "./src/signs.d.ts",
+      "import": "./src/signs.js"
+    },
+    "./use": {
+      "types": "./src/use.d.ts",
+      "import": "./src/use.js"
+    },
+    "./lazy": {
+      "types": "./src/lazy.d.ts",
+      "import": "./src/lazy.js"
+    }
+  },
+  "files": [
+    "src",
+    "docs/*.md",
+    "demo/minimal.js",
+    "LICENSE"
+  ],
+  "scripts": {
+    "dev": "node tools/server.mjs",
+    "collections": "node tools/collections.mjs",
+    "test": "node --test tests/*.test.js && tsc -p tests/tsconfig.json",
+    "build": "node tools/build.mjs",
+    "benchmark": "node --expose-gc tools/benchmark.mjs",
+    "test:package": "node tools/package-smoke.mjs",
+    "check:renderers": "node tools/renderers.mjs",
+    "qa": "npm test && npm run build && npm run test:package && node tools/qa.mjs && npm run check:renderers",
+    "portraits": "node tools/plates.mjs",
+    "gallery": "node tools/qa.mjs --gallery",
+    "reel": "node tools/reel.mjs"
+  },
+  "peerDependencies": {
+    "three": ">=0.185.1 <0.189.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.185.0",
+    "esbuild": "0.25.12",
+    "playwright": "1.60.0",
+    "three": "0.185.1",
+    "typescript": "5.9.3"
+  }
+}

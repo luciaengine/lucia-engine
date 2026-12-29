@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>AlltagJS Props &amp; Fixtures</title>
+  <defs>
+    <linearGradient id="surface" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#35312c"/>
+      <stop offset="1" stop-color="#221f1c"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#surface)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#c8b99e" stroke-opacity="0.22"/>
+  <g fill="none" stroke="#d8c9ad" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Stylized wheelbarrow / courtyard prop silhouette -->
+    <path d="M13 24l9 2 22 4-4 11H21L13 24z" fill="#6b7f73" fill-opacity="0.28"/>
+    <path d="M12 24h7l25 5"/>
+    <path d="M22 41l-3 7"/>
+    <path d="M35 41l4 4"/>
+    <circle cx="43" cy="45" r="6" fill="#221f1c"/>
+    <circle cx="43" cy="45" r="2" fill="#d8c9ad"/>
+  </g>
+</svg>
