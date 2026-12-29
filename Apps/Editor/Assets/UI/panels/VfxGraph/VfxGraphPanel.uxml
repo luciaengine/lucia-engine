@@ -5,5 +5,7 @@
     <Button id="VfxGraphCodeWgsl" class="small secondary vfx-graph-code-target" text="WGSL" />
   </UIElement>
   <Label id="VfxGraphCodeMeta" class="vfx-graph-code-meta" text="Not compiled" />
-  <TextArea id="VfxGraphCodeOutput" class="vfx-graph-code-output" readonly="true" />
+  <ScrollView id="VfxGraphCodeScroll" class="vfx-graph-code-scroll">
+    <TextArea id="VfxGraphCodeOutput" class="vfx-graph-code-output" readonly="true" />
+  </ScrollView>
 </UIElement>

@@ -33,9 +33,9 @@ std::filesystem::path StylesheetPath(std::size_t index)
     switch (index)
     {
     case 0:
-        return std::filesystem::path("UI") / "Controls" / "Foldout.css";
+        return std::filesystem::path("UI") / "controls" / "Foldout.css";
     case 1:
-        return std::filesystem::path("UI") / "Controls" / "Accordion.css";
+        return std::filesystem::path("UI") / "controls" / "Accordion.css";
     default:
         return std::filesystem::path("UI") / "UIDemoPanel.css";
     }

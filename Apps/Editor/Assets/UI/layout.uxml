@@ -49,7 +49,7 @@
         <DockablePanel id="Web" type="WebPanel" title="Web"
                       layout="panels/WebPanel.uxml" style="panels/WebPanel.css" />
         <!-- Package panels are registered by their enabled packages. -->
-        <DockablePanel id="LightTable" type="LightTablePanel" title="LightTable" />
+        <DockablePanel id="LightTable" type="LightTablePanel" title="LightTable" menu="false" />
         <DockablePanel id="LucAiCanvas" type="LucAiCanvasPanel" title="AI Board" />
         <DockablePanel id="Editroom" type="PackagePanel" title="Editroom" />
         <DockablePanel id="Compositor" type="PackagePanel" title="Compositor" />

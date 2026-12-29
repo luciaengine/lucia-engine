@@ -78,7 +78,7 @@
             <Label class="ui-demo-section-header">Text &amp; Numeric Inputs</Label>
             <UIElement class="ui-demo-row">
                 <Label class="ui-demo-label">Search</Label>
-                <SearchFieldWithFilter fieldid="UIDemoSearchField" placeholder="Filter controls..." class="panel-search-bar ui-demo-field" />
+                <SearchFieldWithFilter fieldid="UIDemoSearchField" placeholder="Filter controls..." class="panel-search-bar ui-demo-search-bar ui-demo-field" />
             </UIElement>
             <UIElement class="ui-demo-row">
                 <Label class="ui-demo-label">TextField</Label>

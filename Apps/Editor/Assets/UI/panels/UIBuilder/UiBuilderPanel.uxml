@@ -32,10 +32,10 @@
       <Label class="ui-builder-section-title" text="Canvas Preview" />
       <UIElement id="UiBuilderCanvas" class="ui-builder-canvas" />
     </UIElement>
-    <UIElement class="ui-builder-properties-column">
+    <UIElement class="inspector-panel ui-builder-properties-column">
       <Label class="ui-builder-section-title" text="Properties" />
-      <ScrollView id="UiBuilderProperties" class="ui-builder-properties">
-        <UIElement id="UiBuilderPropertiesContent" class="ui-builder-properties-content">
+      <ScrollView id="UiBuilderProperties" class="ui-builder-properties inspector-scrollview">
+        <UIElement id="UiBuilderPropertiesContent" class="ui-builder-properties-content inspector-scroll-content">
           <UIElement class="inspector-row">
             <UIElement class="inspector-label-cell">
               <Label class="inspector-label" text="Element ID" tooltip="Unique XML id and CSS selector name" />
@@ -65,7 +65,7 @@
               <Label class="inspector-label" text="Direction" tooltip="CSS flex-direction" />
             </UIElement>
             <UIElement class="inspector-field">
-              <Dropdown id="UiBuilderPropDirection" />
+              <Dropdown id="UiBuilderPropDirection" class="inspector-dropdown" />
             </UIElement>
           </UIElement>
           <UIElement class="inspector-row">
@@ -73,7 +73,7 @@
               <Label class="inspector-label" text="Justify" tooltip="CSS justify-content" />
             </UIElement>
             <UIElement class="inspector-field">
-              <Dropdown id="UiBuilderPropJustify" />
+              <Dropdown id="UiBuilderPropJustify" class="inspector-dropdown" />
             </UIElement>
           </UIElement>
           <UIElement class="inspector-row">
@@ -81,7 +81,7 @@
               <Label class="inspector-label" text="Align" tooltip="CSS align-items" />
             </UIElement>
             <UIElement class="inspector-field">
-              <Dropdown id="UiBuilderPropAlign" />
+              <Dropdown id="UiBuilderPropAlign" class="inspector-dropdown" />
             </UIElement>
           </UIElement>
           <UIElement class="inspector-row">
@@ -178,6 +178,8 @@
   </UIElement>
   <UIElement class="ui-builder-export-section">
     <Label class="ui-builder-section-title" text="Exported XML / CSS" />
-    <TextArea id="UiBuilderExportOutput" class="ui-builder-export-output" readonly="true" />
+    <ScrollView id="UiBuilderExportScroll" class="ui-builder-export-scroll">
+      <TextArea id="UiBuilderExportOutput" class="ui-builder-export-output" readonly="true" />
+    </ScrollView>
   </UIElement>
 </UIElement>
