@@ -160,6 +160,9 @@ public:
     uint64_t AddNode(uint64_t parentId, UiWidgetKind kind, std::string elementId = {}, std::string text = {});
     /// Removes nodeId and its entire subtree. Refuses removing the root or missing nodes.
     bool RemoveNode(uint64_t nodeId);
+    /// Deep-clones nodeId and its subtree immediately after nodeId under the same parent.
+    /// Returns the new root clone ID, or 0 if nodeId is the root or missing.
+    uint64_t DuplicateNode(uint64_t nodeId);
     /// Moves nodeId under newParentId at insertIndex. Rejects cycles, root moves, and invalid targets.
     bool ReparentNode(uint64_t nodeId, uint64_t newParentId, size_t insertIndex = kAppendIndex);
 

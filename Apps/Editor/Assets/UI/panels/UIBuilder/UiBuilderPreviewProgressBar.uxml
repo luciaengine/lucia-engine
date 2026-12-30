@@ -1,0 +1,6 @@
+<UIElement class="ui-builder-preview-node ui-builder-preview-progress">
+  <UIElement class="ui-builder-preview-progress-track">
+    <UIElement class="ui-builder-preview-progress-fill" />
+  </UIElement>
+  <Label class="ui-builder-preview-progress-label" />
+</UIElement>

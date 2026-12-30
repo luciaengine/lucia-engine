@@ -1,0 +1,7 @@
+<UIElement class="ui-builder-preview-node ui-builder-preview-slider">
+  <UIElement class="ui-builder-preview-slider-track">
+    <UIElement class="ui-builder-preview-slider-fill" />
+    <UIElement class="ui-builder-preview-slider-thumb" />
+  </UIElement>
+  <Label class="ui-builder-preview-slider-value" />
+</UIElement>

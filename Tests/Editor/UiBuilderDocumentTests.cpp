@@ -6,6 +6,7 @@
 #include "Panels/UIBuilder/UiBuilderDocument.h"
 #include "Panels/UIBuilder/UiBuilderPanel.h"
 #include "StagedTestPaths.h"
+#include "UI/Controls/Button.h"
 #include "UI/Controls/FloatField.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/ScrollView.h"
@@ -356,6 +357,43 @@ TEST(UiBuilderDocumentTests, LoadDemoLayoutPopulatesBalancedRoundTrippingStarter
     }
 }
 
+TEST(UiBuilderDocumentTests, DuplicateNodeDeepClonesSubtreeWithUniqueIdsAndUndo)
+{
+    UiBuilderDocument document;
+    const uint64_t rootId = document.GetRootId();
+    const uint64_t panelId = document.AddNode(rootId, UiWidgetKind::Panel, "card");
+    const uint64_t titleId = document.AddNode(panelId, UiWidgetKind::Label, "card_title", "Hello");
+    const uint64_t trailingId = document.AddNode(rootId, UiWidgetKind::Button, "after_btn", "After");
+    ASSERT_NE(panelId, 0u);
+    ASSERT_NE(titleId, 0u);
+    ASSERT_NE(trailingId, 0u);
+
+    const size_t undoBeforeRoot = document.GetUndoCount();
+    EXPECT_EQ(document.DuplicateNode(rootId), 0u);
+    EXPECT_EQ(document.DuplicateNode(999999u), 0u);
+    EXPECT_EQ(document.GetUndoCount(), undoBeforeRoot);
+
+    const uint64_t copyId = document.DuplicateNode(panelId);
+    ASSERT_NE(copyId, 0u);
+    EXPECT_EQ(document.GetChildIds(rootId), (std::vector<uint64_t>{panelId, copyId, trailingId}));
+
+    const UiBuilderNode* copyNode = document.FindNode(copyId);
+    ASSERT_NE(copyNode, nullptr);
+    EXPECT_NE(copyNode->ElementId, "card");
+    ASSERT_EQ(copyNode->ChildIds.size(), 1u);
+    const UiBuilderNode* copyChild = document.FindNode(copyNode->ChildIds[0]);
+    ASSERT_NE(copyChild, nullptr);
+    EXPECT_NE(copyChild->ElementId, "card_title");
+    EXPECT_EQ(copyChild->Text, "Hello");
+
+    ASSERT_TRUE(document.Undo());
+    EXPECT_EQ(document.GetChildIds(rootId), (std::vector<uint64_t>{panelId, trailingId}));
+    EXPECT_EQ(document.FindNode(copyId), nullptr);
+
+    ASSERT_TRUE(document.Redo());
+    EXPECT_EQ(document.GetChildIds(rootId), (std::vector<uint64_t>{panelId, copyId, trailingId}));
+}
+
 TEST(UiBuilderPanelTests, RegistersDescriptorAndConstructsStandalonePanel)
 {
     UiBuilderPanel::Register();
@@ -532,13 +570,21 @@ TEST(UiBuilderPanelTests, CanvasPreviewHidesContainerCaptionsAndSyncsTwoWayHover
     ASSERT_EQ(hierarchyContent->GetChildren().size(), 13u);
     ASSERT_EQ(canvas->GetChildren().size(), 13u);
 
+    auto findPreviewLabel = [&](UIElement* box) -> Label* {
+        if (!box)
+            return nullptr;
+        for (const auto& child : box->GetChildren())
+        {
+            if (auto* caption = dynamic_cast<Label*>(child.get()))
+                return caption;
+        }
+        return nullptr;
+    };
+
     auto findPreviewIndex = [&](const std::string& captionText, bool requireVisible) -> int {
         for (size_t i = 0; i < canvas->GetChildren().size(); ++i)
         {
-            UIElement* box = canvas->GetChildren()[i].get();
-            if (!box || box->GetChildren().empty())
-                continue;
-            auto* caption = dynamic_cast<Label*>(box->GetChildren()[0].get());
+            Label* caption = findPreviewLabel(canvas->GetChildren()[i].get());
             if (!caption)
                 continue;
             if (requireVisible && caption->HasClass("ui-builder-hidden"))
@@ -567,17 +613,41 @@ TEST(UiBuilderPanelTests, CanvasPreviewHidesContainerCaptionsAndSyncsTwoWayHover
     EXPECT_TRUE(canvas->GetChildren()[0]->GetChildren()[0]->HasClass("ui-builder-hidden"));
     EXPECT_GE(findPreviewIndex("Player HUD", true), 0);
     EXPECT_GE(findPreviewIndex("78%", true), 0);
-    EXPECT_GE(findPreviewIndex("[x] Show Hints", true), 0);
+    EXPECT_GE(findPreviewIndex("Show Hints", true), 0);
+    EXPECT_EQ(findPreviewIndex("[x] Show Hints", true), -1);
     EXPECT_GE(findPreviewIndex("Search inventory...", true), 0);
     const int applyPreviewIdx = findPreviewIndex("Apply", true);
     const int healthPreviewIdx = findPreviewIndex("78%", true);
+    const int volumePreviewIdx = findPreviewIndex("65%", true);
+    const int hintsPreviewIdx = findPreviewIndex("Show Hints", true);
     ASSERT_GE(applyPreviewIdx, 0);
     ASSERT_GE(healthPreviewIdx, 0);
+    ASSERT_GE(volumePreviewIdx, 0);
+    ASSERT_GE(hintsPreviewIdx, 0);
+
+    // Rich preview templates render real tracks, fills, and thumbs.
+    UIElement* healthPreview = canvas->GetChildren()[static_cast<size_t>(healthPreviewIdx)].get();
+    EXPECT_TRUE(healthPreview->HasClass("ui-builder-preview-progress"));
+    ASSERT_GE(healthPreview->GetChildren().size(), 2u);
+    EXPECT_TRUE(healthPreview->GetChildren()[0]->HasClass("ui-builder-preview-progress-track"));
+    ASSERT_FALSE(healthPreview->GetChildren()[0]->GetChildren().empty());
+    EXPECT_TRUE(healthPreview->GetChildren()[0]->GetChildren()[0]->HasClass("ui-builder-preview-progress-fill"));
+
+    UIElement* volumePreview = canvas->GetChildren()[static_cast<size_t>(volumePreviewIdx)].get();
+    EXPECT_TRUE(volumePreview->HasClass("ui-builder-preview-slider"));
+    ASSERT_GE(volumePreview->GetChildren().size(), 2u);
+    EXPECT_TRUE(volumePreview->GetChildren()[0]->HasClass("ui-builder-preview-slider-track"));
+    ASSERT_GE(volumePreview->GetChildren()[0]->GetChildren().size(), 2u);
+    EXPECT_TRUE(volumePreview->GetChildren()[0]->GetChildren()[1]->HasClass("ui-builder-preview-slider-thumb"));
+
+    UIElement* hintsPreview = canvas->GetChildren()[static_cast<size_t>(hintsPreviewIdx)].get();
+    EXPECT_TRUE(hintsPreview->HasClass("ui-builder-preview-toggle"));
+    ASSERT_GE(hintsPreview->GetChildren().size(), 2u);
+    EXPECT_TRUE(hintsPreview->GetChildren()[0]->HasClass("ui-builder-preview-toggle-track-checked"));
 
     UIElement* applyRow = findHierarchyRow("apply_btn");
     UIElement* applyPreview = canvas->GetChildren()[static_cast<size_t>(applyPreviewIdx)].get();
     UIElement* healthRow = findHierarchyRow("health_bar");
-    UIElement* healthPreview = canvas->GetChildren()[static_cast<size_t>(healthPreviewIdx)].get();
     ASSERT_NE(applyRow, nullptr);
     ASSERT_NE(healthRow, nullptr);
 
@@ -608,10 +678,47 @@ TEST(UiBuilderPanelTests, CanvasPreviewHidesContainerCaptionsAndSyncsTwoWayHover
     EXPECT_TRUE(healthPreview->HasClass("ui-builder-preview-hovered"));
     EXPECT_TRUE(healthRow->HasClass("ui-builder-tree-row-hovered"));
 
-    healthPreview->DispatchEvent(leave);
+    // Selecting a node clears stale hover highlight instead of leaving double outlines.
+    rawPanel->SelectNode(applyNode->Id);
     EXPECT_EQ(rawPanel->GetHoveredNodeId(), 0u);
-    EXPECT_FALSE(healthPreview->HasClass("ui-builder-preview-hovered"));
-    EXPECT_FALSE(healthRow->HasClass("ui-builder-tree-row-hovered"));
+
+    // Hovering the already-selected node does not apply hover outline on top of selection.
+    rawPanel->SetHoveredNode(applyNode->Id);
+    EXPECT_EQ(rawPanel->GetHoveredNodeId(), 0u);
+
+    // Canvas mouse-leave clears hover state.
+    rawPanel->SetHoveredNode(healthNode->Id);
+    EXPECT_EQ(rawPanel->GetHoveredNodeId(), healthNode->Id);
+    canvas->DispatchEvent(leave);
+    EXPECT_EQ(rawPanel->GetHoveredNodeId(), 0u);
+
+    // Move Up / Move Down buttons reflect sibling bounds and reorder deterministically.
+    auto* moveUpBtn = dynamic_cast<Button*>(rawPanel->FindById(HashStringId("UiBuilderMoveUp")));
+    auto* moveDownBtn = dynamic_cast<Button*>(rawPanel->FindById(HashStringId("UiBuilderMoveDown")));
+    ASSERT_NE(moveUpBtn, nullptr);
+    ASSERT_NE(moveDownBtn, nullptr);
+    EXPECT_TRUE(moveUpBtn->IsEnabled());
+    EXPECT_FALSE(moveDownBtn->IsEnabled());
+
+    const UiBuilderNode* resetNode = rawPanel->GetDocument().FindNodeByElementId("reset_btn");
+    ASSERT_NE(resetNode, nullptr);
+    rawPanel->SelectNode(resetNode->Id);
+    EXPECT_FALSE(moveUpBtn->IsEnabled());
+    EXPECT_TRUE(moveDownBtn->IsEnabled());
+    UIEvent click{};
+    click.Id = kEventButtonClick;
+    moveDownBtn->DispatchEvent(click);
+    EXPECT_EQ(rawPanel->GetDocument().GetChildIds(resetNode->ParentId),
+              (std::vector<uint64_t>{applyNode->Id, resetNode->Id}));
+
+    // Export drawer starts collapsed and toggles open on click.
+    UIElement* exportSection = rawPanel->FindById(HashStringId("UiBuilderExportSection"));
+    auto* exportBtn = dynamic_cast<Button*>(rawPanel->FindById(HashStringId("UiBuilderExport")));
+    ASSERT_NE(exportSection, nullptr);
+    ASSERT_NE(exportBtn, nullptr);
+    EXPECT_TRUE(exportSection->HasClass("ui-builder-hidden"));
+    exportBtn->DispatchEvent(click);
+    EXPECT_FALSE(exportSection->HasClass("ui-builder-hidden"));
 
     // Export preview is read-only, mounted inside its ScrollView content viewport, populated,
     // and keeps its selection on right-click for the clipboard context menu.

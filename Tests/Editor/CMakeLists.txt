@@ -2289,6 +2289,9 @@ add_test(NAME PerformanceBudgetTests
 
 add_executable(UiBuilderTests
 	UiBuilderDocumentTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/ColorPicker.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/ColorPickerPopup.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/UI/Controls/DraggableModal.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/UIBuilder/UiBuilderDocument.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/UIBuilder/UiBuilderPanel.cpp
 	${CMAKE_SOURCE_DIR}/Tests/EngineShutdownTestEnvironment.cpp
@@ -2323,6 +2326,18 @@ ge_stage_test_asset(UiBuilderTests
 ge_stage_test_asset(UiBuilderTests
 	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/UIBuilder/UiBuilderPreviewNode.uxml"
 	"Assets/UI/panels/UIBuilder/UiBuilderPreviewNode.uxml"
+)
+ge_stage_test_asset(UiBuilderTests
+	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/UIBuilder/UiBuilderPreviewProgressBar.uxml"
+	"Assets/UI/panels/UIBuilder/UiBuilderPreviewProgressBar.uxml"
+)
+ge_stage_test_asset(UiBuilderTests
+	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/UIBuilder/UiBuilderPreviewSlider.uxml"
+	"Assets/UI/panels/UIBuilder/UiBuilderPreviewSlider.uxml"
+)
+ge_stage_test_asset(UiBuilderTests
+	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/UIBuilder/UiBuilderPreviewToggle.uxml"
+	"Assets/UI/panels/UIBuilder/UiBuilderPreviewToggle.uxml"
 )
 ge_stage_test_asset(UiBuilderTests
 	"${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/panels/UIBuilder/UiBuilderPanel.css"

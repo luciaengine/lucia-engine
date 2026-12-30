@@ -1,0 +1,6 @@
+<UIElement class="ui-builder-preview-node ui-builder-preview-toggle">
+  <UIElement class="ui-builder-preview-toggle-track">
+    <UIElement class="ui-builder-preview-toggle-knob" />
+  </UIElement>
+  <Label class="ui-builder-preview-caption" />
+</UIElement>

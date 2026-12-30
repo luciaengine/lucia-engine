@@ -894,6 +894,70 @@ bool UiBuilderDocument::RemoveNode(uint64_t nodeId)
     return true;
 }
 
+uint64_t UiBuilderDocument::DuplicateNode(uint64_t nodeId)
+{
+    if (nodeId == 0 || nodeId == m_RootId)
+        return 0;
+    const UiBuilderNode* source = FindNode(nodeId);
+    if (!source)
+        return 0;
+    const UiBuilderNode* parent = FindNode(source->ParentId);
+    if (!parent)
+        return 0;
+
+    const auto siblingIt = std::find(parent->ChildIds.begin(), parent->ChildIds.end(), nodeId);
+    if (siblingIt == parent->ChildIds.end())
+        return 0;
+    const size_t insertIndex = static_cast<size_t>(std::distance(parent->ChildIds.begin(), siblingIt)) + 1;
+    const uint64_t parentId = parent->Id;
+
+    Snapshot before = CaptureSnapshot();
+
+    auto cloneSubtree = [&](auto&& self, uint64_t srcId, uint64_t dstParentId) -> uint64_t {
+        const UiBuilderNode* srcNode = FindNode(srcId);
+        if (!srcNode)
+            return 0;
+        const UiBuilderNode copySource = *srcNode;
+        const uint64_t newId = m_NextNodeId++;
+
+        UiBuilderNode cloned = copySource;
+        cloned.Id = newId;
+        cloned.ParentId = dstParentId;
+        cloned.ChildIds.clear();
+        cloned.ElementId = MakeUniqueElementId(copySource.Kind, copySource.ElementId + "_copy");
+        m_Nodes.push_back(std::move(cloned));
+
+        std::vector<uint64_t> clonedChildren;
+        clonedChildren.reserve(copySource.ChildIds.size());
+        for (const uint64_t childId : copySource.ChildIds)
+        {
+            const uint64_t newChildId = self(self, childId, newId);
+            if (newChildId != 0)
+                clonedChildren.push_back(newChildId);
+        }
+        if (UiBuilderNode* clonedMutable = FindMutableNode(newId))
+            clonedMutable->ChildIds = std::move(clonedChildren);
+        return newId;
+    };
+
+    const uint64_t clonedRootId = cloneSubtree(cloneSubtree, nodeId, parentId);
+    if (clonedRootId == 0)
+    {
+        RestoreSnapshot(before);
+        return 0;
+    }
+
+    if (UiBuilderNode* parentMutable = FindMutableNode(parentId))
+    {
+        const size_t boundedIndex = std::min(insertIndex, parentMutable->ChildIds.size());
+        parentMutable->ChildIds.insert(
+            parentMutable->ChildIds.begin() + static_cast<std::ptrdiff_t>(boundedIndex), clonedRootId);
+    }
+
+    RecordHistory("Duplicate Widget", std::move(before));
+    return clonedRootId;
+}
+
 bool UiBuilderDocument::ReparentNode(uint64_t nodeId, uint64_t newParentId, size_t insertIndex)
 {
     if (nodeId == 0 || nodeId == m_RootId || newParentId == 0)

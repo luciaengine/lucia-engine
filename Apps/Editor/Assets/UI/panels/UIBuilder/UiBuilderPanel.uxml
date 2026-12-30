@@ -1,11 +1,16 @@
 <UIElement class="ui-builder-root">
   <UIElement class="ui-builder-toolbar">
+    <Button id="UiBuilderNew" class="ui-builder-toolbar-action" text="New" tooltip="Create a new empty UI layout" />
+    <Button id="UiBuilderOpen" class="ui-builder-toolbar-action" text="Open" tooltip="Open a .uxml layout and companion .css file" />
+    <Button id="UiBuilderSave" class="ui-builder-toolbar-action" text="Save" tooltip="Save layout as .uxml and companion .css" />
     <Button id="UiBuilderUndo" class="ui-builder-toolbar-action" text="Undo" />
     <Button id="UiBuilderRedo" class="ui-builder-toolbar-action" text="Redo" />
     <Button id="UiBuilderMoveUp" class="ui-builder-toolbar-action" text="Move Up" />
+    <Button id="UiBuilderMoveDown" class="ui-builder-toolbar-action" text="Move Down" />
+    <Button id="UiBuilderDuplicate" class="ui-builder-toolbar-action" text="Duplicate" />
     <Button id="UiBuilderToRoot" class="ui-builder-toolbar-action" text="To Root" />
     <Button id="UiBuilderDelete" class="ui-builder-toolbar-action" text="Delete" />
-    <Button id="UiBuilderExport" class="ui-builder-toolbar-action" text="Export XML/CSS" />
+    <Button id="UiBuilderExport" class="ui-builder-toolbar-action" text="XML / CSS" tooltip="Toggle exported XML and CSS preview" />
     <Label id="UiBuilderStatus" class="ui-builder-status" text="Select a widget or add one from the palette." />
   </UIElement>
   <UIElement class="ui-builder-workspace">
@@ -50,6 +55,14 @@
             </UIElement>
             <UIElement class="inspector-field inspector-column-field">
               <TextField id="UiBuilderPropText" />
+            </UIElement>
+          </UIElement>
+          <UIElement id="UiBuilderRowPlaceholder" class="inspector-row inspector-column-row ui-builder-hidden">
+            <UIElement class="inspector-label-cell inspector-column-label-cell">
+              <Label class="inspector-label" text="Placeholder" tooltip="Hint text displayed when the input field is empty" />
+            </UIElement>
+            <UIElement class="inspector-field inspector-column-field">
+              <TextField id="UiBuilderPropPlaceholder" />
             </UIElement>
           </UIElement>
           <UIElement class="inspector-row inspector-column-row">
@@ -144,16 +157,18 @@
             <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Text Color" tooltip="Hex color (#RRGGBB or #AARRGGBB)" />
             </UIElement>
-            <UIElement class="inspector-field inspector-column-field">
-              <TextField id="UiBuilderPropTextColor" />
+            <UIElement class="inspector-field inspector-column-field ui-builder-color-field">
+              <UIElement id="UiBuilderPropTextColorSwatch" class="inspector-color-swatch ui-builder-color-swatch" tooltip="Pick text color" />
+              <TextField id="UiBuilderPropTextColor" class="ui-builder-color-input" />
             </UIElement>
           </UIElement>
           <UIElement class="inspector-row inspector-column-row">
             <UIElement class="inspector-label-cell inspector-column-label-cell">
               <Label class="inspector-label" text="Background" tooltip="Hex background color (#RRGGBB or #AARRGGBB)" />
             </UIElement>
-            <UIElement class="inspector-field inspector-column-field">
-              <TextField id="UiBuilderPropBackground" />
+            <UIElement class="inspector-field inspector-column-field ui-builder-color-field">
+              <UIElement id="UiBuilderPropBackgroundSwatch" class="inspector-color-swatch ui-builder-color-swatch" tooltip="Pick background color" />
+              <TextField id="UiBuilderPropBackground" class="ui-builder-color-input" />
             </UIElement>
           </UIElement>
           <UIElement id="UiBuilderRowChecked" class="inspector-row inspector-column-row ui-builder-hidden">
@@ -176,7 +191,7 @@
       </ScrollView>
     </UIElement>
   </UIElement>
-  <UIElement class="ui-builder-export-section">
+  <UIElement id="UiBuilderExportSection" class="ui-builder-export-section ui-builder-hidden">
     <Label class="ui-builder-section-title" text="Exported XML / CSS" />
     <ScrollView id="UiBuilderExportScroll" class="ui-builder-export-scroll">
       <TextArea id="UiBuilderExportOutput" class="ui-builder-export-output" readonly="true" />

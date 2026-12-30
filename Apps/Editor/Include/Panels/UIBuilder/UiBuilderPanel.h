@@ -5,12 +5,14 @@
 #include "UI/AssetBoundDockPanel.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <string>
 
 namespace GameEngine
 {
 class Button;
+class ColorPickerPopup;
 class Dropdown;
 class FloatField;
 class Label;
@@ -64,10 +66,16 @@ private:
     void RebuildCanvasPreview();
     void RebuildProperties();
     void RefreshToolbarAndStatus();
-    void ExportToPreviewBox();
+    void ToggleExportDrawer();
+    void NewDocument();
+    void OpenDocument();
+    void SaveDocument();
+    void OpenColorPicker(bool isBackground, float cursorX, float cursorY);
     void AddWidgetFromPalette(UiWidgetKind kind);
     void DeleteSelectedNode();
+    void DuplicateSelectedNode();
     void MoveSelectedUp();
+    void MoveSelectedDown();
     void ReparentSelectedToRoot();
     void UndoLastEdit();
     void RedoLastEdit();
@@ -77,18 +85,25 @@ private:
     void SetStatusText(const std::string& message);
 
     UiBuilderDocument m_Document;
+    std::filesystem::path m_CurrentFilePath;
     uint64_t m_SelectedNodeId = 0;
     uint64_t m_HoveredNodeId = 0;
     Mathematics::Vector2 m_LastCanvasSize{640.0f, 360.0f};
     bool m_SyncingProperties = false;
+    bool m_ExportVisible = false;
     FlatMap<uint64_t, WeakRef<UIElement>> m_HierarchyRowElements;
     FlatMap<uint64_t, WeakRef<UIElement>> m_PreviewNodeElements;
 
+    WeakRef<Button> m_NewButton;
+    WeakRef<Button> m_OpenButton;
+    WeakRef<Button> m_SaveButton;
     WeakRef<Button> m_UndoButton;
     WeakRef<Button> m_RedoButton;
     WeakRef<Button> m_ExportButton;
     WeakRef<Button> m_DeleteButton;
+    WeakRef<Button> m_DuplicateButton;
     WeakRef<Button> m_MoveUpButton;
+    WeakRef<Button> m_MoveDownButton;
     WeakRef<Button> m_ToRootButton;
     WeakRef<Label> m_StatusLabel;
     WeakRef<ScrollView> m_HierarchyScroll;
@@ -96,12 +111,16 @@ private:
     WeakRef<UIElement> m_CanvasHost;
     WeakRef<ScrollView> m_PropertiesScroll;
     WeakRef<UIElement> m_PropertiesContent;
+    WeakRef<UIElement> m_ExportSection;
     WeakRef<ScrollView> m_ExportScroll;
     WeakRef<TextArea> m_ExportOutput;
     WeakRef<TextArea> m_ContextMenuExportOutput;
+    WeakRef<ColorPickerPopup> m_ColorPickerPopup;
 
     WeakRef<TextField> m_IdField;
     WeakRef<TextField> m_TextField;
+    WeakRef<UIElement> m_RowPlaceholder;
+    WeakRef<TextField> m_PlaceholderField;
     WeakRef<TextField> m_ClassesField;
     WeakRef<Dropdown> m_DirectionDropdown;
     WeakRef<Dropdown> m_JustifyDropdown;
@@ -113,7 +132,9 @@ private:
     WeakRef<FloatField> m_HeightField;
     WeakRef<FloatField> m_FontSizeField;
     WeakRef<FloatField> m_RadiusField;
+    WeakRef<UIElement> m_TextColorSwatch;
     WeakRef<TextField> m_TextColorField;
+    WeakRef<UIElement> m_BgColorSwatch;
     WeakRef<TextField> m_BgColorField;
     WeakRef<UIElement> m_RowChecked;
     WeakRef<Toggle> m_CheckedToggle;
