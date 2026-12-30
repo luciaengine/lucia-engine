@@ -44,9 +44,23 @@ jobs:
         run: |
           echo "::error::Configure STEAM_WINDOWS_SMOKE_RUNNER or disable the Steam upload."
           exit 1
+      - name: Resolve requested ref
+        id: resolve_ref
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          if [ -z "$INPUT_REF" ]; then
+            sha="${GITHUB_SHA}"
+          else
+            sha=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${INPUT_REF}" --jq '.sha')
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.ref || github.sha }}
+          ref: ${{ steps.resolve_ref.outputs.sha }}
           persist-credentials: false
       - name: Resolve build commit
         id: pick
