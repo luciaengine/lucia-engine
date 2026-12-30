@@ -91,8 +91,13 @@ target_include_directories(AssetDatabaseSqlite
 )
 target_compile_definitions(AssetDatabaseSqlite PUBLIC $<TARGET_PROPERTY:Logger,INTERFACE_COMPILE_DEFINITIONS>)
 
-find_package(SQLite3 REQUIRED)
-target_link_libraries(AssetDatabaseSqlite PRIVATE SQLite3::SQLite3 nlohmann_json::nlohmann_json)
+find_package(unofficial-sqlite3 CONFIG QUIET)
+if(TARGET unofficial::sqlite3::sqlite3)
+    target_link_libraries(AssetDatabaseSqlite PRIVATE unofficial::sqlite3::sqlite3 nlohmann_json::nlohmann_json)
+else()
+    find_package(SQLite3 REQUIRED)
+    target_link_libraries(AssetDatabaseSqlite PRIVATE SQLite::SQLite3 nlohmann_json::nlohmann_json)
+endif()
 
 if(MSVC)
     target_compile_options(AssetDatabaseSqlite PRIVATE /W4)
