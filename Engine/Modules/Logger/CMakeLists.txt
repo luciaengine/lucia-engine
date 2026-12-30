@@ -8,6 +8,8 @@ set(LOGGER_SOURCES
     Source/Logger.cpp
     Source/LogChannelTable.cpp
     Source/ConsoleSink.cpp
+    Source/ConsoleVariables.cpp
+    Source/DebugOverlayModel.cpp
     Source/CallbackSink.cpp
     Source/DeferredSink.cpp
     Source/RingBufferSink.cpp
@@ -22,6 +24,8 @@ set(LOGGER_HEADERS
     Include/Logger/LogLevel.h
     Include/Logger/LogSink.h
     Include/Logger/CallbackSink.h
+    Include/Logger/ConsoleVariables.h
+    Include/Logger/DebugOverlayModel.h
     Include/Logger/DeferredSink.h
     Include/Logger/RingBufferSink.h
     Include/Logger/Backtrace.h

@@ -21,3 +21,12 @@ ge_stage_runtime_dependencies(SpritePlaybackTests)
 gtest_add_tests(TARGET SpritePlaybackTests)
 
 target_include_directories(Sprite2DFramesTests PRIVATE ${CMAKE_SOURCE_DIR}/Engine/Tests)
+
+add_executable(PixelArtAndAsepriteTests
+    PixelArtAndAsepriteTests.cpp
+)
+target_compile_features(PixelArtAndAsepriteTests PUBLIC cxx_std_20)
+target_link_libraries(PixelArtAndAsepriteTests PRIVATE Engine GTest::gtest GTest::gtest_main nlohmann_json::nlohmann_json)
+ge_set_output_tests(PixelArtAndAsepriteTests)
+ge_stage_runtime_dependencies(PixelArtAndAsepriteTests)
+add_test(NAME PixelArtAndAsepriteTests COMMAND PixelArtAndAsepriteTests)

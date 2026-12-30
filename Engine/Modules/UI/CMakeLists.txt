@@ -134,6 +134,7 @@ set(UI_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/UIManager/UIManager_TextWarmup.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/UIManager/UIManager_Debug.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/WorldSpaceUI.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/WorldMarker.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/SlotAllocator.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Accessibility/AccessibilityTypes.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/Accessibility/AccessibilityTreeBuilder.cpp

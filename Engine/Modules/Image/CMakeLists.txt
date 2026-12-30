@@ -9,6 +9,7 @@ project(Image LANGUAGES CXX)
 add_library(Image OBJECT
     Source/Decode.cpp
     Source/Encode.cpp
+    Source/ImageDiff.cpp
     Source/ImageHeader.cpp
     Source/PngDeclaration.cpp
     Source/Resample.cpp
@@ -46,6 +47,7 @@ if(BUILD_TESTING)
     add_executable(ImageTests
         Tests/DecodeTests.cpp
         Tests/EncodeTests.cpp
+        Tests/ImageDiffTests.cpp
         Tests/ImageHeaderTests.cpp
         Tests/ResampleTests.cpp
     )

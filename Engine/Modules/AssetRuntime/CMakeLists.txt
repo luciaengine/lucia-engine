@@ -37,6 +37,8 @@ set(ASSETRUNTIME_SOURCES
     Source/LensFlare/LensFlareParsers.cpp
     Source/TerrainMaterialLibraryAsset.cpp
     Source/TerrainMaterialLibraryParser.cpp
+    Source/PlayBuildContentCheck.cpp
+    Source/ContentBundle.cpp
 )
 
 # Model import (glTF via cgltf; FBX via ufbx; Blend). The glTF decode path is
@@ -54,6 +56,7 @@ target_compile_features(AssetRuntime PUBLIC cxx_std_20)
 
 target_include_directories(AssetRuntime
 	    PUBLIC
+	        ${CMAKE_CURRENT_SOURCE_DIR}/Include
 	        ${CMAKE_SOURCE_DIR}/Engine/Include
 	        ${CMAKE_SOURCE_DIR}/Engine/Modules/Animation/Include
 	    PRIVATE
@@ -96,6 +99,8 @@ find_package(nlohmann_json CONFIG QUIET)
 if(TARGET nlohmann_json::nlohmann_json)
     target_link_libraries(AssetRuntime PRIVATE nlohmann_json::nlohmann_json)
 endif()
+find_package(ZLIB REQUIRED)
+target_link_libraries(AssetRuntime PRIVATE ZLIB::ZLIB)
 
 # MaterialX (.mtlx) import uses pugixml (already a vcpkg dependency, shared with the UI XML parser).
 find_package(pugixml CONFIG QUIET)

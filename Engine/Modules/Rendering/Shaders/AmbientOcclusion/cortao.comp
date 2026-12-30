@@ -1,0 +1,91 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "../Includes/reverse_z.glsl"
+
+// Circular Occluder Ray-Traced Ambient Occlusion (CORTAO) compute pass.
+// Adapted for Lucia's left-handed (+Z forward, +Y up) view space and reverse-Z depth (near=1, far=0).
+// MIT License (C) 2026 Daniel Isheden (github.com/theagentd/CORTAO).
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D u_DepthTex;
+layout(set = 0, binding = 1) uniform sampler2D u_NormalTex;
+layout(set = 0, binding = 2) uniform sampler2D u_OccluderLut; // packed R16_UINT as RG8
+layout(set = 0, binding = 3, rgba8) uniform writeonly image2D u_OutAo;
+
+layout(push_constant) uniform CortaoPush
+{
+    vec4 params;      // x = radius, y = intensity, z = bias, w = diskCount
+    vec4 depthTerms;  // (m22, m32, m23, m33) for LinearizeReverseZ
+    vec4 invProjXY;   // x = 1/proj[0][0], y = 1/proj[1][1], z = width, w = height
+} pc;
+
+vec3 ReconstructViewPos(vec2 uv, float rawDepth)
+{
+    float viewZ = LinearizeReverseZ(rawDepth, pc.depthTerms);
+    vec2 ndc = uv * 2.0 - 1.0;
+    // Left-handed +Z forward, +Y up (negative viewport height already unflipped in uv).
+    return vec3(ndc.x * pc.invProjXY.x * viewZ,
+                (1.0 - uv.y * 2.0) * pc.invProjXY.y * viewZ,
+                viewZ);
+}
+
+void main()
+{
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 dim = ivec2(pc.invProjXY.zw);
+    if (coord.x >= dim.x || coord.y >= dim.y)
+        return;
+
+    vec2 uv = (vec2(coord) + 0.5) / vec2(dim);
+    float rawDepth = texture(u_DepthTex, uv).r;
+    if (IsBackgroundDepth(rawDepth))
+    {
+        imageStore(u_OutAo, coord, vec4(1.0));
+        return;
+    }
+
+    vec3 posVS = ReconstructViewPos(uv, rawDepth);
+    vec3 normalVS = normalize(texture(u_NormalTex, uv).xyz * 2.0 - 1.0);
+    float radius = max(pc.params.x, 0.01);
+    float bias = pc.params.z;
+    int diskCount = clamp(int(pc.params.w), 4, 16);
+
+    float hash = fract(sin(dot(vec2(coord), vec2(12.9898, 78.233))) * 43758.5453);
+    float angleStep = 6.2831853 / float(diskCount);
+    vec2 projScale = vec2(radius / max(posVS.z, 0.05));
+
+    uint blockedMask = 0u;
+    for (int i = 0; i < diskCount; ++i)
+    {
+        float ang = (float(i) + hash) * angleStep;
+        float distFrac = (float(i) + 0.5) / float(diskCount);
+        vec2 offsetUv = uv + vec2(cos(ang), sin(ang)) * (projScale * distFrac);
+        float sampleDepth = texture(u_DepthTex, clamp(offsetUv, vec2(0.0), vec2(1.0))).r;
+        if (IsBackgroundDepth(sampleDepth))
+            continue;
+
+        vec3 samplePos = ReconstructViewPos(offsetUv, sampleDepth);
+        vec3 delta = samplePos - posVS;
+        float len = length(delta);
+        if (len < 1e-4 || len > radius)
+            continue;
+
+        vec3 dir = delta / len;
+        if (dot(dir, normalVS) <= bias)
+            continue;
+
+        float lutU = clamp(dir.x * 0.5 + 0.5, 0.0, 1.0);
+        float lutV = clamp(dir.y * 0.5 + 0.5, 0.0, 1.0);
+        float apparentRadius = clamp(0.25 * radius / max(len, 0.05), 0.0, 1.0);
+        float sliceY = (floor(apparentRadius * 15.0 + 0.5) + lutV) / 16.0;
+        vec2 rg = texture(u_OccluderLut, vec2(lutU, sliceY)).rg;
+        uint mask = uint(round(rg.r * 255.0)) | (uint(round(rg.g * 255.0)) << 8u);
+        blockedMask |= mask;
+    }
+
+    float occluded = float(bitCount(blockedMask)) / 16.0;
+    float ao = clamp(1.0 - occluded * pc.params.y, 0.0, 1.0);
+    imageStore(u_OutAo, coord, vec4(ao, ao, ao, 1.0));
+}

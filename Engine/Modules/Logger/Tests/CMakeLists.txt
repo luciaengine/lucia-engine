@@ -25,6 +25,7 @@ add_executable(LoggerAsyncTests
     FileSinkOpenFailureTests.cpp
     LoggerCrashFlushTests.cpp
     RingBufferSinkQueryTests.cpp
+    ConsoleVariablesTests.cpp
     StdLibraryHardeningTests.cpp
 )
 

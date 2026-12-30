@@ -54,6 +54,7 @@
 #include "DebugServer/ElementPointerTarget.h"
 #include "DebugServer/GpuToolingHandlers.h"
 #include "DebugServer/GroundQueryDebugHandlers.h"
+#include "DebugServer/JasperToolHandlers.h"
 #include "DebugServer/SceneLintHandlers.h"
 #include "DebugServer/SemanticMap/SemanticMapHandlers.h"
 #include "DebugServer/SplatDemo/SplatDemoHandlers.h"
@@ -3186,6 +3187,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
     // 4e. composed-ground queries (the ground oracle for placement checks)
     RegisterGroundQueryDebugHandlers(server);
     RegisterSceneLintHandlers(server);
+    RegisterJasperToolHandlers(server);
     RegisterPlacementHandlers(server, app.m_UndoRedo.get(), app.m_ChangeNotifications.get(), app.m_SceneEditor.get(), app.m_PlayMode.get());
     RegisterSemanticMapHandlers(server, app.m_SceneEditor.get(), app.m_PlayMode.get());
     RegisterSplatDemoHandlers(server, app.m_SceneEditor.get(), app.m_PlayMode.get());

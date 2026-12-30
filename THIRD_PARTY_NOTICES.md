@@ -536,6 +536,41 @@ metadata in `UPSTREAM.md`):
   [meshy-dev/ThreeRT](https://github.com/meshy-dev/ThreeRT).
   MIT License — `@threert/three`, `@threert/three/path`, `@threert/three/hybrid`, and `@threert/scene` API compatibility shims over Lucia's `NativePathTracer` and `NativeWebGLRenderer`.
 
+## JasperEngine & Adopted MIT Components
+
+The following standalone modules and algorithms include ports or adaptations from [Arakuma-Studio/JasperEngine](https://github.com/Arakuma-Studio/JasperEngine) (forked from [Doriax](https://github.com/doriaxengine/doriax), MIT License) and the MIT-licensed upstream projects it incorporates:
+
+- **JasperEngine / Doriax** (`Tools/Docker/llvmpipe-guard/`, `Engine/Modules/SpriteNormals/`, `Engine/Modules/TextureSynthesis/`, `Engine/Modules/TitleArt/`, `Engine/Modules/Dialogue/`, `Engine/Modules/Lattice/`): MIT License, Copyright (c) Eduardo Doria and contributors.
+- **spritefusion-sprite-normals** (`Engine/Modules/SpriteNormals/`): [Hugo-Dz/spritefusion-sprite-normals](https://github.com/Hugo-Dz/spritefusion-sprite-normals) (commit `d14b067`). MIT License, Copyright (c) 2026 Hugo Duprez.
+- **texture-synthesis** (`Engine/Modules/TextureSynthesis/`): [EmbarkStudios/texture-synthesis](https://github.com/EmbarkStudios/texture-synthesis) (v0.8.2, commit `22825ec`). Used under the MIT License, Copyright (c) 2019 Embark Studios.
+- **Aseprite Document IO** (`Engine/Modules/Sprite2D/Source/PixelArt/AsepriteImporter.cpp`): MIT License, Copyright (c) 2019-2025 Igara Studio S.A., Copyright (c) 2001-2018 David Capello.
+- **spryte** (`Engine/Modules/Sprite2D/Source/PixelArt/PixelSnap.cpp`): [debuffjp/spryte](https://github.com/debuffjp/spryte). MIT License, Copyright (c) 2026 debuff contributors.
+- **CORTAO** (`Engine/Modules/Rendering/Include/Rendering/PostProcess/CortaoLut.h`, `CortaoConfig.h`, `Shaders/AmbientOcclusion/cortao.comp`): [theagentd/CORTAO](https://github.com/theagentd/CORTAO) (commit `420b168`). MIT License, Copyright (c) 2026 Daniel Isheden.
+- **Dynamic Lighting** (`Engine/Modules/Rendering/Source/Lighting/DynamicLightEffects.cpp`, `Shaders/Includes/light_patterns.glsl`): [Henry00IS/DynamicLighting](https://github.com/Henry00IS/DynamicLighting) (commit `e2a51ad`). MIT License, Copyright (c) 2022-2024 Henry de Jongh.
+- **Transvoxel Algorithm Data Tables** (`Engine/Modules/VoxelVolume/Source/TransvoxelTablesRaw.inc`): [transvoxel.org](https://transvoxel.org/). MIT License, Copyright (c) 2009 Eric Lengyel.
+
+```text
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Trademarks
 
 All third-party product names, trademarks, and registered trademarks referenced in notices or

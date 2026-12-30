@@ -31,6 +31,17 @@ ge_stage_runtime_dependencies(EditorDeviceLossTests)
 
 add_test(NAME EditorDeviceLossTests COMMAND EditorDeviceLossTests)
 
+add_executable(ProfilingHintsTests
+    ProfilingHintsTests.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../Source/Diagnostics/ProfilingHints.cpp
+)
+target_include_directories(ProfilingHintsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../Source)
+target_link_libraries(ProfilingHintsTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+target_compile_features(ProfilingHintsTests PRIVATE cxx_std_20)
+ge_set_output_tests(ProfilingHintsTests)
+ge_stage_runtime_dependencies(ProfilingHintsTests)
+add_test(NAME ProfilingHintsTests COMMAND ProfilingHintsTests)
+
 # The startup shader preload's channel job, queued from its load's callback.
 add_executable(EditorChannelJobAfterLoadTests
     ChannelJobAfterLoadTests.cpp

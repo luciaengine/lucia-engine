@@ -60,6 +60,7 @@ set(EDITOR_SOURCES
     Source/EditorApplication/EditorApplication.cpp
     Source/DeviceLossSurfacer.cpp
     Source/Diagnostics/MainThreadHangWatchdog.cpp
+    Source/Diagnostics/ProfilingHints.cpp
     Source/Diagnostics/FramePhase/FramePhaseHistory.cpp
     Source/Diagnostics/FramePhase/FramePhaseRecorder.cpp
     Source/EditorTreeTitleIconVars.cpp
@@ -778,6 +779,7 @@ set(EDITOR_SOURCES
 	Source/Editor/Registries/EditorServiceRegistry.cpp
 	# The editor's side of the spline recipes (SplineRecipes): the undo journal and the fence override remap.
 	Source/Placement/FenceSpanOverrideRemap.cpp
+	Source/Placement/PhysicsPlacementCommand.cpp
 	Source/Placement/RecipeEditorHooks.cpp
 	# The editor's pick over the engine's scene raycast: the eye, the pick providers, the root.
 	Source/Picking/ScenePick.cpp
@@ -827,6 +829,7 @@ set(EDITOR_SOURCES
 	Source/DebugServer/GroundQueryDebugHandlers.cpp
     Source/DebugServer/PlacementHandlers.cpp
     Source/DebugServer/SceneLintHandlers.cpp
+    Source/DebugServer/JasperToolHandlers.cpp
     Source/DebugServer/SemanticMap/SemanticMapHandlers.cpp
     Source/DebugServer/SplatDemo/SplatDemoHandlers.cpp
     Source/DebugServer/SplatDemo/StormMeadowSceneBuilder.cpp

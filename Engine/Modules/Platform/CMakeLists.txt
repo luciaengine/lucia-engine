@@ -5,6 +5,8 @@ project(Platform VERSION 1.0.0 LANGUAGES CXX)
 set(PLATFORM_SOURCES
 	Source/AdaptiveThermalGovernor.cpp
 	Source/Capabilities.cpp
+	Source/DeviceTier.cpp
+	Source/SafeArea.cpp
 	Source/CrashDump.cpp
 	Source/DeviceModel.cpp
 	Source/Thread.cpp
@@ -715,3 +717,12 @@ endif()
 
 
 message(STATUS "Platform: Configured as static library")
+
+if(BUILD_TESTING)
+    find_package(GTest REQUIRED)
+    add_executable(DeviceTierAndSafeAreaTests Tests/DeviceTierAndSafeAreaTests.cpp)
+    target_link_libraries(DeviceTierAndSafeAreaTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+    ge_set_output_tests(DeviceTierAndSafeAreaTests)
+    ge_stage_runtime_dependencies(DeviceTierAndSafeAreaTests)
+    add_test(NAME DeviceTierAndSafeAreaTests COMMAND DeviceTierAndSafeAreaTests)
+endif()

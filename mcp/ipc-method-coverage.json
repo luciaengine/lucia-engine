@@ -80,6 +80,8 @@
     "texture_paint_end": "Commits or cancels an active GPU texture-paint session; paired with texture_paint_begin.",
     "virtual_material_bake_procedural": "Bakes a procedural material graph directly into a .vmat asset; raw verification primitive until a procedural-material tool group exists.",
     "cook_all_virtual_materials": "Triggers a batch cook of all virtual materials in the project; diagnostic/build verification primitive.",
-    "reload_virtual_material_bundle": "Hot-reloads the resident virtual material bundle from disk; diagnostic primitive paired with cook_all_virtual_materials."
+    "reload_virtual_material_bundle": "Hot-reloads the resident virtual material bundle from disk; diagnostic primitive paired with cook_all_virtual_materials.",
+    "semantic_world_map": "Drives the semantic world map demo/authoring harness (reset, demo town load, and dirty chunk sync); raw-only until a level-design tool group exists.",
+    "splat_region_demo": "Rebuilds ShadowsOnly proxy cubes for elevated splat occupancy boxes in the splat demo harness; raw-only diagnostic primitive."
   }
 }

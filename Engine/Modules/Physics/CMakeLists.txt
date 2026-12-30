@@ -12,6 +12,8 @@ add_library(Physics OBJECT
     Source/GranularSimulation.cpp
     Source/OceanBuoyancy.cpp
     Source/PhysicsBackend.cpp
+    Source/PhysicsGameplayVolumes.cpp
+    Source/PhysicsPlacementSolver.cpp
     Source/PhysicsWorld.cpp
 )
 
@@ -145,4 +147,30 @@ if(BUILD_TESTING)
     ge_stage_runtime_dependencies(PhysicsDepthTests)
     add_test(NAME PhysicsDepthTests COMMAND $<TARGET_FILE:PhysicsDepthTests>)
     set_tests_properties(PhysicsDepthTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+    add_executable(PhysicsPlacementTests
+        Tests/PhysicsPlacementTests.cpp
+    )
+    target_link_libraries(PhysicsPlacementTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(PhysicsPlacementTests)
+    ge_stage_runtime_dependencies(PhysicsPlacementTests)
+    add_test(NAME PhysicsPlacementTests COMMAND $<TARGET_FILE:PhysicsPlacementTests>)
+    set_tests_properties(PhysicsPlacementTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+    add_executable(PhysicsGameplayVolumesTests
+        Tests/PhysicsGameplayVolumesTests.cpp
+    )
+    target_link_libraries(PhysicsGameplayVolumesTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(PhysicsGameplayVolumesTests)
+    ge_stage_runtime_dependencies(PhysicsGameplayVolumesTests)
+    add_test(NAME PhysicsGameplayVolumesTests COMMAND $<TARGET_FILE:PhysicsGameplayVolumesTests>)
+    set_tests_properties(PhysicsGameplayVolumesTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 endif()

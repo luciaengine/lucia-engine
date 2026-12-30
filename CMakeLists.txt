@@ -1245,6 +1245,12 @@ if(EMSCRIPTEN)
     add_subdirectory(Engine/Modules/BlockCompression)
     add_subdirectory(Engine/Modules/Memory)
     add_subdirectory(Engine/Modules/Sprite2D)
+    add_subdirectory(Engine/Modules/SpriteNormals)
+    add_subdirectory(Engine/Modules/TextureSynthesis)
+    add_subdirectory(Engine/Modules/TitleArt)
+    add_subdirectory(Engine/Modules/Dialogue)
+    add_subdirectory(Engine/Modules/Lattice)
+    add_subdirectory(Engine/Modules/VoxelVolume)
     add_subdirectory(Engine/Modules/Animation)
     add_subdirectory(Engine/ECSModules/Components)
     add_subdirectory(Engine/Modules/ECS)
@@ -1348,6 +1354,12 @@ add_subdirectory(Engine/Modules/JobSystem)     # Task execution and dependency m
 add_subdirectory(Engine/Modules/Mathematics)
 add_subdirectory(Engine/Modules/Serialization)
 add_subdirectory(Engine/Modules/Sprite2D)      # Sprite frame assets and 2D playback
+add_subdirectory(Engine/Modules/SpriteNormals) # Sprite normal map generation (EDT + multigrid Poisson)
+add_subdirectory(Engine/Modules/TextureSynthesis) # Multi-scale example-based texture synthesis
+add_subdirectory(Engine/Modules/TitleArt)      # Title art document, JFA SDF compositor, and baker
+add_subdirectory(Engine/Modules/Dialogue)      # Dialogue graph, expressions, variables, and runner
+add_subdirectory(Engine/Modules/Lattice)       # FFD lattice deformer cages, presets, and baking
+add_subdirectory(Engine/Modules/VoxelVolume)   # Transvoxel SDF voxel volume sculpting and meshing
 # Noise depends on Types: shared CPU noise primitives for terrain and any other sampler
 add_subdirectory(Engine/Modules/Noise)
 add_subdirectory(Engine/Modules/ProceduralMaterial)

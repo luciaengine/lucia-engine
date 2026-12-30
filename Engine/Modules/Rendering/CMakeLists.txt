@@ -1060,6 +1060,10 @@ set(RENDERING_CORE_SOURCES
 	    Source/Core/RenderOptionMatrix.cpp
 	    Source/Core/BodyShadeGrid.cpp
 	    Source/Core/EulerianFlowSolver.cpp
+	    Source/Decals/RuntimeDecalSystem.cpp
+	    Source/Lighting/DynamicLightEffects.cpp
+	    Source/PostProcess/CavityPostEffect.cpp
+	    Source/PostProcess/CortaoLut.cpp
 	    Source/Core/CommandList.cpp
 	    # The compat-profile flag the resolved RendererProfile sets. Core rather
 	    # than part of the Materials block below: ShaderVariantKey reads it in
@@ -2423,6 +2427,18 @@ if(GTest_FOUND OR TARGET GTest::gtest)
     )
     rendering_test_shader_paths(RenderingReverseZMathTests)
     add_test(NAME RenderingReverseZMathTests COMMAND RenderingReverseZMathTests)
+
+    add_executable(RuntimeDecalTests Tests/RuntimeDecalTests.cpp)
+    set_target_properties(RuntimeDecalTests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Rendering/Tests")
+    target_link_libraries(RuntimeDecalTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+    ge_set_output_tests(RuntimeDecalTests)
+    add_test(NAME RuntimeDecalTests COMMAND RuntimeDecalTests)
+
+    add_executable(CortaoCavityAndDynamicLightTests Tests/CortaoCavityAndDynamicLightTests.cpp)
+    set_target_properties(CortaoCavityAndDynamicLightTests PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Rendering/Tests")
+    target_link_libraries(CortaoCavityAndDynamicLightTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+    ge_set_output_tests(CortaoCavityAndDynamicLightTests)
+    add_test(NAME CortaoCavityAndDynamicLightTests COMMAND CortaoCavityAndDynamicLightTests)
 
     add_executable(RayTracingPipelineAndUpscalerTests Tests/RayTracingPipelineAndUpscalerTests.cpp)
     set_target_properties(RayTracingPipelineAndUpscalerTests PROPERTIES

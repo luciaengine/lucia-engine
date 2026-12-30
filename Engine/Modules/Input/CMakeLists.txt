@@ -7,6 +7,7 @@ set(INPUT_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/HapticEffects.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/InputMappingContext.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/InputModifiers.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/Source/InputRecording.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/InputScriptApi.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/InputSystem.cpp
     ${CMAKE_CURRENT_SOURCE_DIR}/Source/InputTriggers.cpp
@@ -163,5 +164,23 @@ if(BUILD_TESTING)
     ge_stage_runtime_dependencies(InputSystemTests)
 
     add_test(NAME InputSystemTests COMMAND InputSystemTests)
+
+    add_executable(InputRecordingTests
+        ${CMAKE_CURRENT_SOURCE_DIR}/Tests/InputRecordingTests.cpp
+    )
+    target_link_libraries(InputRecordingTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+        nlohmann_json::nlohmann_json
+    )
+    set_target_properties(InputRecordingTests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        FOLDER "Input/Tests"
+    )
+    ge_set_output_tests(InputRecordingTests)
+    ge_stage_runtime_dependencies(InputRecordingTests)
+    add_test(NAME InputRecordingTests COMMAND InputRecordingTests)
 endif()
 

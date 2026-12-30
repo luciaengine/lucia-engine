@@ -11,6 +11,10 @@ add_library(Scene OBJECT
     Source/TlasRefit.cpp
     Source/TlasTraverse.cpp
     Source/SceneTlasRequest.cpp
+    Source/SceneCheck.cpp
+    Source/ComponentPreset.cpp
+    Source/CameraShaker.cpp
+    Source/CameraFollow.cpp
 )
 
 target_compile_features(Scene PUBLIC cxx_std_20)
@@ -37,11 +41,13 @@ target_include_directories(Scene
         ${CMAKE_SOURCE_DIR}/Engine/Modules/Particles/Include
 )
 
+find_package(nlohmann_json CONFIG REQUIRED)
 target_link_libraries(Scene
     PUBLIC
         Types
         Mathematics
         ECS
+        nlohmann_json::nlohmann_json
     PRIVATE
         Logger
         AssetCore
@@ -111,4 +117,41 @@ if(BUILD_TESTING)
     ge_set_output_tests(CityMeshStreamingTests)
     ge_stage_runtime_dependencies(CityMeshStreamingTests)
     add_test(NAME CityMeshStreamingTests COMMAND CityMeshStreamingTests)
+
+    add_executable(SceneCheckAndPresetsTests
+        Tests/SceneCheckAndPresetsTests.cpp
+    )
+    target_link_libraries(SceneCheckAndPresetsTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+        nlohmann_json::nlohmann_json
+    )
+    ge_set_output_tests(SceneCheckAndPresetsTests)
+    ge_stage_runtime_dependencies(SceneCheckAndPresetsTests)
+    add_test(NAME SceneCheckAndPresetsTests COMMAND SceneCheckAndPresetsTests)
+
+    add_executable(CameraAndWorldMarkerTests
+        Tests/CameraAndWorldMarkerTests.cpp
+    )
+    target_link_libraries(CameraAndWorldMarkerTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(CameraAndWorldMarkerTests)
+    ge_stage_runtime_dependencies(CameraAndWorldMarkerTests)
+    add_test(NAME CameraAndWorldMarkerTests COMMAND CameraAndWorldMarkerTests)
+
+    add_executable(ContentBundleTests
+        Tests/ContentBundleTests.cpp
+    )
+    target_link_libraries(ContentBundleTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(ContentBundleTests)
+    ge_stage_runtime_dependencies(ContentBundleTests)
+    add_test(NAME ContentBundleTests COMMAND ContentBundleTests)
 endif()
