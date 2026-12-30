@@ -2269,6 +2269,65 @@ TEST(GpuCheckpoints, FormatterDeduplicatesAliasedQueues)
     g_StubPayloads.clear();
 }
 
+TEST(GpuCheckpoints, AmdBufferMarkerLogEmptyAndUnavailable)
+{
+    AmdBufferMarkerLog log;
+    std::vector<uint32_t> markers(kMaxAmdBufferMarkerSlots * 2, 0);
+    EXPECT_NE(log.FormatReport(nullptr, 0).find("unavailable"), std::string::npos);
+    EXPECT_NE(log.FormatReport(markers.data(), 1).find("unavailable"), std::string::npos);
+    EXPECT_NE(log.FormatReport(markers.data(), markers.size()).find("no markers recorded"),
+              std::string::npos);
+}
+
+TEST(GpuCheckpoints, AmdBufferMarkerLogReportsCompletedAndHungPasses)
+{
+    GpuCheckpointNameTable names;
+    AmdBufferMarkerLog log;
+    std::vector<uint32_t> markers(kMaxAmdBufferMarkerSlots * 2, 0);
+
+    uint32_t ordShadow = 0;
+    const uint32_t slotShadow = log.ReserveSlot("ShadowPass", names, ordShadow);
+    uint32_t ordForward = 0;
+    const uint32_t slotForward = log.ReserveSlot("ForwardPass", names, ordForward);
+    uint32_t ordPost = 0;
+    log.ReserveSlot("PostProcess", names, ordPost);
+
+    // ShadowPass completed; ForwardPass began but hung before writing its end marker;
+    // PostProcess never started.
+    markers[slotShadow * 2] = ordShadow;
+    markers[slotShadow * 2 + 1] = ordShadow;
+    markers[slotForward * 2] = ordForward;
+
+    const std::string report = log.FormatReport(markers.data(), markers.size());
+    EXPECT_NE(report.find("completed=1"), std::string::npos) << report;
+    EXPECT_NE(report.find("in_flight=1"), std::string::npos) << report;
+    EXPECT_NE(report.find("unstarted=1"), std::string::npos) << report;
+    EXPECT_NE(report.find("IN-FLIGHT/HUNG: ForwardPass"), std::string::npos) << report;
+    EXPECT_NE(report.find("last completed: ShadowPass"), std::string::npos) << report;
+    EXPECT_NE(report.find("first unstarted: PostProcess"), std::string::npos) << report;
+}
+
+TEST(GpuCheckpoints, AmdBufferMarkerLogHandlesWrapAroundAndTruncation)
+{
+    GpuCheckpointNameTable names;
+    AmdBufferMarkerLog log;
+    std::vector<uint32_t> markers(4, 0); // Only 2 slots readable
+
+    uint32_t lastOrdinal = 0;
+    for (size_t i = 0; i < kMaxAmdBufferMarkerSlots + 3; ++i)
+    {
+        log.ReserveSlot("Pass", names, lastOrdinal);
+    }
+    EXPECT_EQ(log.RecordedSlotCount(), kMaxAmdBufferMarkerSlots);
+    const std::string report = log.FormatReport(markers.data(), markers.size());
+    EXPECT_NE(report.find("truncated="), std::string::npos) << report;
+
+    log.Clear(markers.data(), markers.size());
+    EXPECT_EQ(log.RecordedSlotCount(), 0u);
+    EXPECT_NE(log.FormatReport(markers.data(), markers.size()).find("no markers recorded"),
+              std::string::npos);
+}
+
 // Device-gated: the runtime-support probe. Machine-independent oracle — whatever
 // the physical device advertises, the device must have ENABLED and RESOLVED it.
 // This is what catches "enumerated but never wired".

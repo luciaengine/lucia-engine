@@ -3469,6 +3469,20 @@ bool VulkanDevice::CreateLogicalDevice()
         deviceExtensions.push_back(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
         m_DeviceDiagnosticCheckpointsEnabledAtInit = true;
     }
+#if defined(VK_AMD_BUFFER_MARKER_EXTENSION_NAME)
+    m_AmdBufferMarkerEnabledAtInit = false;
+    if (CheckExtensionSupport(VK_AMD_BUFFER_MARKER_EXTENSION_NAME))
+    {
+        deviceExtensions.push_back(VK_AMD_BUFFER_MARKER_EXTENSION_NAME);
+        m_AmdBufferMarkerEnabledAtInit = true;
+    }
+#endif
+    m_MemoryBudgetExtensionEnabledAtInit = false;
+    if (CheckExtensionSupport(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME))
+    {
+        deviceExtensions.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
+        m_MemoryBudgetExtensionEnabledAtInit = true;
+    }
 #if defined(VK_NV_low_latency2)
     m_LowLatency2Enabled = false;
     if (m_UseSwapchain && CheckExtensionSupport(VK_NV_LOW_LATENCY_2_EXTENSION_NAME))
@@ -3697,6 +3711,10 @@ bool VulkanDevice::CreateLogicalDevice()
         // The fallback does not enable checkpoint or device-fault extensions.
         // Clear their flags before resolving device entry points.
         m_DeviceDiagnosticCheckpointsEnabledAtInit = false;
+#if defined(VK_AMD_BUFFER_MARKER_EXTENSION_NAME)
+        m_AmdBufferMarkerEnabledAtInit = false;
+#endif
+        m_MemoryBudgetExtensionEnabledAtInit = false;
 #if defined(VK_NV_low_latency2)
         m_LowLatency2Enabled = false;
 #endif
@@ -3880,6 +3898,79 @@ bool VulkanDevice::CreateLogicalDevice()
         }
     }
 
+#if defined(VK_AMD_BUFFER_MARKER_EXTENSION_NAME)
+    m_FpCmdWriteBufferMarkerAMD = nullptr;
+    if (m_AmdBufferMarkerEnabledAtInit)
+    {
+        m_FpCmdWriteBufferMarkerAMD = reinterpret_cast<PFN_vkCmdWriteBufferMarkerAMD>(
+            vkGetDeviceProcAddr(m_Device, "vkCmdWriteBufferMarkerAMD"));
+        if (m_FpCmdWriteBufferMarkerAMD == nullptr)
+        {
+            Logger::Log::Warning("VK_AMD_buffer_marker enabled but vkCmdWriteBufferMarkerAMD failed to resolve — disabling AMD buffer markers");
+            m_AmdBufferMarkerEnabledAtInit = false;
+        }
+        else
+        {
+            constexpr VkDeviceSize kMarkerBytes = kMaxAmdBufferMarkerSlots * 2u * sizeof(uint32_t);
+            VkBufferCreateInfo bufInfo{};
+            bufInfo.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+            bufInfo.size = kMarkerBytes;
+            bufInfo.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+            bufInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            if (vkCreateBuffer(m_Device, &bufInfo, nullptr, &m_AmdMarkerBuffer) == VK_SUCCESS)
+            {
+                VkMemoryRequirements req{};
+                vkGetBufferMemoryRequirements(m_Device, m_AmdMarkerBuffer, &req);
+                const uint32_t memType = FindMemoryType(
+                    req.memoryTypeBits,
+                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+                if (memType != UINT32_MAX)
+                {
+                    VkMemoryAllocateInfo allocInfo{};
+                    allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+                    allocInfo.allocationSize = req.size;
+                    allocInfo.memoryTypeIndex = memType;
+                    if (vkAllocateMemory(m_Device, &allocInfo, nullptr, &m_AmdMarkerMemory) == VK_SUCCESS)
+                    {
+                        if (vkBindBufferMemory(m_Device, m_AmdMarkerBuffer, m_AmdMarkerMemory, 0) == VK_SUCCESS &&
+                            vkMapMemory(m_Device, m_AmdMarkerMemory, 0, kMarkerBytes, 0,
+                                        reinterpret_cast<void**>(&m_AmdMarkerMapped)) == VK_SUCCESS)
+                        {
+                            std::memset(m_AmdMarkerMapped, 0, static_cast<size_t>(kMarkerBytes));
+                            if (!m_AmdBufferMarkerLog)
+                            {
+                                m_AmdBufferMarkerLog = std::make_unique<AmdBufferMarkerLog>();
+                            }
+                            else
+                            {
+                                m_AmdBufferMarkerLog->Clear(m_AmdMarkerMapped, kMaxAmdBufferMarkerSlots * 2u);
+                            }
+                        }
+                        else
+                        {
+                            vkFreeMemory(m_Device, m_AmdMarkerMemory, nullptr);
+                            m_AmdMarkerMemory = VK_NULL_HANDLE;
+                        }
+                    }
+                }
+                if (m_AmdMarkerMapped == nullptr)
+                {
+                    vkDestroyBuffer(m_Device, m_AmdMarkerBuffer, nullptr);
+                    m_AmdMarkerBuffer = VK_NULL_HANDLE;
+                    m_FpCmdWriteBufferMarkerAMD = nullptr;
+                    m_AmdBufferMarkerEnabledAtInit = false;
+                }
+            }
+            else
+            {
+                m_AmdMarkerBuffer = VK_NULL_HANDLE;
+                m_FpCmdWriteBufferMarkerAMD = nullptr;
+                m_AmdBufferMarkerEnabledAtInit = false;
+            }
+        }
+    }
+#endif
+
 #ifdef VK_KHR_ray_tracing_pipeline
     m_FpCreateRayTracingPipelinesKHR = nullptr;
     m_FpGetRayTracingShaderGroupHandlesKHR = nullptr;
@@ -3992,11 +4083,16 @@ bool VulkanDevice::CreateLogicalDevice()
                                      f);
         }
     }
-    // Emission is opt-in; retrieval is always armed when the extension resolved,
-    // so an unlucky TDR still reports whatever the driver has (nothing, if no
-    // checkpoint was ever recorded). The name table is created once and kept
-    // across device rebuilds so recorded ordinals stay comparable.
-    m_GpuCheckpointsEnabled = m_DeviceDiagnosticCheckpointsEnabledAtInit &&
+    // Emission is opt-in; retrieval is always armed when either vendor extension
+    // resolved, so an unlucky TDR still reports whatever the driver has. The name
+    // table is created once and kept across device rebuilds so recorded ordinals
+    // stay comparable.
+    const bool anyCheckpointBackend = m_DeviceDiagnosticCheckpointsEnabledAtInit
+#if defined(VK_AMD_BUFFER_MARKER_EXTENSION_NAME)
+                                      || AmdBufferMarkersAvailable()
+#endif
+        ;
+    m_GpuCheckpointsEnabled = anyCheckpointBackend &&
                               GameEngine::Platform::EnvironmentSwitchEnabled("GE_VK_GPU_CHECKPOINTS", false);
     if (m_GpuCheckpointsEnabled && !m_GpuCheckpointNames)
     {
@@ -9456,13 +9552,32 @@ void VulkanDevice::TriggerGpuHang()
 void VulkanDevice::EmitGpuCheckpoint(VkCommandBuffer commandBuffer, const char* name)
 {
     // Gated by GpuCheckpointsEnabled() at the call site, which is what keeps a
-    // disabled build down to one bool load; both members are non-null when set.
-    assert(m_GpuCheckpointsEnabled && m_FpCmdSetCheckpointNV && m_GpuCheckpointNames &&
+    // disabled build down to one bool load.
+    assert(m_GpuCheckpointsEnabled && m_GpuCheckpointNames &&
            "EmitGpuCheckpoint requires the GpuCheckpointsEnabled() gate at the call site");
-    if (const void* payload = m_GpuCheckpointNames->Intern(name))
+    if (m_FpCmdSetCheckpointNV != nullptr)
     {
-        m_FpCmdSetCheckpointNV(commandBuffer, payload);
+        if (const void* payload = m_GpuCheckpointNames->Intern(name))
+        {
+            m_FpCmdSetCheckpointNV(commandBuffer, payload);
+        }
     }
+#if defined(VK_AMD_BUFFER_MARKER_EXTENSION_NAME)
+    if (m_FpCmdWriteBufferMarkerAMD != nullptr && m_AmdMarkerBuffer != VK_NULL_HANDLE &&
+        m_AmdBufferMarkerLog)
+    {
+        uint32_t ordinal = 0;
+        const uint32_t slot = m_AmdBufferMarkerLog->ReserveSlot(name, *m_GpuCheckpointNames, ordinal);
+        if (ordinal != 0)
+        {
+            const VkDeviceSize baseOffset = static_cast<VkDeviceSize>(slot) * 2u * sizeof(uint32_t);
+            m_FpCmdWriteBufferMarkerAMD(commandBuffer, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                                        m_AmdMarkerBuffer, baseOffset, ordinal);
+            m_FpCmdWriteBufferMarkerAMD(commandBuffer, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                                        m_AmdMarkerBuffer, baseOffset + sizeof(uint32_t), ordinal);
+        }
+    }
+#endif
 }
 
 void VulkanDevice::OnDeviceLostObserved(const char* site, VkResult result, bool deviceActuallyLost)
@@ -9562,7 +9677,24 @@ void VulkanDevice::ReportGpuCheckpointsOnLoss()
         Logger::Log::Error("VulkanDevice: GPU-executed checkpoints (last per pipeline stage, newest last): {}",
                            m_LastGpuCheckpointReport);
     }
-    else if (GpuCheckpointsAvailable())
+    else
+    {
+        m_LastGpuCheckpointReport.clear();
+    }
+#if defined(VK_AMD_BUFFER_MARKER_EXTENSION_NAME)
+    if (m_AmdBufferMarkerLog && m_AmdMarkerMapped != nullptr)
+    {
+        const std::string amdReport =
+            m_AmdBufferMarkerLog->FormatReport(m_AmdMarkerMapped, kMaxAmdBufferMarkerSlots * 2u);
+        if (!m_LastGpuCheckpointReport.empty())
+        {
+            m_LastGpuCheckpointReport += " | ";
+        }
+        m_LastGpuCheckpointReport += amdReport;
+        Logger::Log::Error("VulkanDevice: {}", amdReport);
+    }
+#endif
+    if (m_LastGpuCheckpointReport.empty() && GpuCheckpointsAvailable())
     {
         Logger::Log::Error("VulkanDevice: GPU checkpoints are supported but were not recording — "
                            "re-run with GE_VK_GPU_CHECKPOINTS=1 to get the executed side of this gap");
@@ -12401,6 +12533,10 @@ bool VulkanDevice::InitializeVMA()
     if (m_Capabilities.supportsBufferDeviceAddress)
     {
         allocatorInfo.flags |= VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT;
+    }
+    if (m_MemoryBudgetExtensionEnabledAtInit)
+    {
+        allocatorInfo.flags |= VMA_ALLOCATOR_CREATE_EXT_MEMORY_BUDGET_BIT;
     }
 
     VkResult result = vmaCreateAllocator(&allocatorInfo, reinterpret_cast<VmaAllocator*>(&m_VmaAllocator));
@@ -17542,6 +17678,25 @@ void VulkanDevice::CleanupVulkan()
         CloseSemaphoreLedgerForDeviceGeneration();
         m_Fsr.reset();
         m_Dlss.reset();
+#if defined(VK_AMD_BUFFER_MARKER_EXTENSION_NAME)
+        if (m_AmdMarkerMapped != nullptr && m_AmdMarkerMemory != VK_NULL_HANDLE)
+        {
+            vkUnmapMemory(m_Device, m_AmdMarkerMemory);
+            m_AmdMarkerMapped = nullptr;
+        }
+        if (m_AmdMarkerBuffer != VK_NULL_HANDLE)
+        {
+            vkDestroyBuffer(m_Device, m_AmdMarkerBuffer, nullptr);
+            m_AmdMarkerBuffer = VK_NULL_HANDLE;
+        }
+        if (m_AmdMarkerMemory != VK_NULL_HANDLE)
+        {
+            vkFreeMemory(m_Device, m_AmdMarkerMemory, nullptr);
+            m_AmdMarkerMemory = VK_NULL_HANDLE;
+        }
+        m_FpCmdWriteBufferMarkerAMD = nullptr;
+        m_AmdBufferMarkerEnabledAtInit = false;
+#endif
         vkDestroyDevice(m_Device, nullptr);
         m_Device = VK_NULL_HANDLE;
 
