@@ -1,13 +1,13 @@
 #include "Rendering/Core/RenderDiagnostics.h"
 
 #include "Platform/Environment.h"
+#include "Types/FlatMap.h"
+#include "Types/StringUtils.h"
 
 #include <algorithm>
-#include <cctype>
 #include <cmath>
-#include <cstdio>
-#include <sstream>
-#include <unordered_map>
+#include <cstdlib>
+#include <format>
 
 namespace GameEngine::Rendering
 {
@@ -41,28 +41,6 @@ constexpr std::array<const char*, static_cast<std::size_t>(RendererTableKind::Co
     "render_graph_compile",
     "descriptor_set_layout",
 };
-
-std::string_view Trim(std::string_view s)
-{
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front())))
-        s.remove_prefix(1);
-    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back())))
-        s.remove_suffix(1);
-    return s;
-}
-
-bool EqualIgnoreCase(std::string_view a, std::string_view b)
-{
-    if (a.size() != b.size())
-        return false;
-    for (std::size_t i = 0; i < a.size(); ++i)
-    {
-        if (std::tolower(static_cast<unsigned char>(a[i])) !=
-            std::tolower(static_cast<unsigned char>(b[i])))
-            return false;
-    }
-    return true;
-}
 
 double ComputeMedian(std::vector<double> values)
 {
@@ -99,7 +77,7 @@ const char* RenderShaderTrialName(RenderShaderTrial trial) noexcept
 
 bool ParseRenderShaderTrial(std::string_view token, RenderShaderTrial& outTrial) noexcept
 {
-    token = Trim(token);
+    token = TrimWhitespaceView(token);
     if (token.empty())
         return false;
 
@@ -126,7 +104,7 @@ bool ParseRenderShaderTrial(std::string_view token, RenderShaderTrial& outTrial)
 
     for (std::size_t i = 0; i < kTrialNames.size(); ++i)
     {
-        if (EqualIgnoreCase(token, kTrialNames[i]))
+        if (EqualsIgnoreCase(token, kTrialNames[i]))
         {
             outTrial = static_cast<RenderShaderTrial>(i);
             return true;
@@ -143,11 +121,11 @@ bool RenderShaderTrialController::ParseList(std::string_view spec,
     outController = RenderShaderTrialController{};
     outController.m_FramesPerTrial = std::max(1u, framesPerTrial);
 
-    spec = Trim(spec);
+    spec = TrimWhitespaceView(spec);
     if (spec.empty())
         return true;
 
-    if (EqualIgnoreCase(spec, "all"))
+    if (EqualsIgnoreCase(spec, "all"))
     {
         outController.m_Schedule.reserve(static_cast<std::size_t>(RenderShaderTrial::Count));
         for (uint32_t i = 0; i < static_cast<uint32_t>(RenderShaderTrial::Count); ++i)
@@ -161,7 +139,7 @@ bool RenderShaderTrialController::ParseList(std::string_view spec,
         const std::size_t comma = spec.find(',', start);
         const std::string_view rawToken =
             (comma == std::string_view::npos) ? spec.substr(start) : spec.substr(start, comma - start);
-        const std::string_view token = Trim(rawToken);
+        const std::string_view token = TrimWhitespaceView(rawToken);
         RenderShaderTrial parsed = RenderShaderTrial::Normal;
         if (!ParseRenderShaderTrial(token, parsed))
         {
@@ -256,36 +234,31 @@ std::string RenderShaderTrialController::FormatSummaryReport() const
     if (m_CompletedStats.empty())
         return "GPU shader trials: <no completed trial batches>";
 
-    std::ostringstream oss;
-    oss << "GPU shader trials (" << m_CompletedStats.size() << " batch(es)):\n";
+    std::string out = std::format("GPU shader trials ({} batch(es)):\n", m_CompletedStats.size());
     for (const RenderShaderTrialStats& s : m_CompletedStats)
     {
-        char line[160];
-        std::snprintf(line, sizeof(line),
-                      "  %-20s n=%u mean=%.3fms median=%.3fms delta=%.3fms\n",
-                      RenderShaderTrialName(s.Trial),
-                      s.SampleCount,
-                      s.MeanMs,
-                      s.MedianMs,
-                      s.DeltaVsNormalMs);
-        oss << line;
+        out += std::format("  {:<20} n={} mean={:.3f}ms median={:.3f}ms delta={:.3f}ms\n",
+                           RenderShaderTrialName(s.Trial),
+                           s.SampleCount,
+                           s.MeanMs,
+                           s.MedianMs,
+                           s.DeltaVsNormalMs);
     }
-    return oss.str();
+    return out;
 }
 
 std::string RenderShaderTrialController::ApplyShaderTrialSwitch(std::string_view shaderSource, bool enabled)
 {
     constexpr std::string_view kOffDirective = "#define GE_SHADER_TRIALS 0";
     constexpr std::string_view kOnDirective = "#define GE_SHADER_TRIALS 1";
-    std::string out(shaderSource);
     const std::string_view from = enabled ? kOffDirective : kOnDirective;
     const std::string_view to = enabled ? kOnDirective : kOffDirective;
-    const std::size_t pos = out.find(from);
-    if (pos != std::string::npos)
+    if (shaderSource.find(from) != std::string_view::npos)
     {
-        out.replace(pos, from.size(), to);
+        return ReplaceAll(std::string(shaderSource), from, to);
     }
-    else if (enabled && out.find(kOnDirective) == std::string::npos)
+    std::string out(shaderSource);
+    if (enabled && out.find(kOnDirective) == std::string::npos)
     {
         out.insert(0, "#define GE_SHADER_TRIALS 1\n");
     }
@@ -367,8 +340,7 @@ bool FrameRebuildMeter::HasSteadyStateRegression(RendererTableKind kind, uint32_
 
 std::string FrameRebuildMeter::FormatSummary() const
 {
-    std::ostringstream oss;
-    oss << "FrameRebuildMeter (window=" << m_FramesRecorded << "/" << kSteadyWindowFrames << "):";
+    std::string out = std::format("FrameRebuildMeter (window={}/{}):", m_FramesRecorded, kSteadyWindowFrames);
     bool any = false;
     for (std::size_t i = 0; i < kTableCount; ++i)
     {
@@ -378,11 +350,11 @@ std::string FrameRebuildMeter::FormatSummary() const
         if (total == 0u && windowFrames == 0u)
             continue;
         any = true;
-        oss << ' ' << RendererTableKindName(kind) << '=' << windowFrames << "f(total=" << total << ')';
+        out += std::format(" {}={}f(total={})", RendererTableKindName(kind), windowFrames, total);
     }
     if (!any)
-        oss << " clean";
-    return oss.str();
+        out += " clean";
+    return out;
 }
 
 FrameRebuildMeter& GetGlobalFrameRebuildMeter() noexcept
@@ -396,14 +368,13 @@ std::string MirrorAuditReport::FormatReport() const
     if (IsClean())
         return "MirrorAudit: clean";
 
-    std::ostringstream oss;
-    oss << "MirrorAudit mismatches:"
-        << " missing=" << MissingInGpu.size()
-        << " orphan=" << OrphanInGpu.size()
-        << " geometry=" << GeometryMismatch.size()
-        << " material=" << MaterialMismatch.size()
-        << " transform=" << TransformDrift.size();
-    return oss.str();
+    return std::format(
+        "MirrorAudit mismatches: missing={} orphan={} geometry={} material={} transform={}",
+        MissingInGpu.size(),
+        OrphanInGpu.size(),
+        GeometryMismatch.size(),
+        MaterialMismatch.size(),
+        TransformDrift.size());
 }
 
 MirrorAuditReport AuditSceneMirror(std::span<const AuditDrawableRecord> expectedWorld,
@@ -411,27 +382,27 @@ MirrorAuditReport AuditSceneMirror(std::span<const AuditDrawableRecord> expected
                                    float positionTolerance)
 {
     MirrorAuditReport report;
-    std::unordered_map<uint64_t, const AuditDrawableRecord*> actualByEntity;
-    actualByEntity.reserve(actualGpu.size());
+    FlatMap<uint64_t, const AuditDrawableRecord*> actualByEntity;
+    actualByEntity.Reserve(actualGpu.size());
     for (const AuditDrawableRecord& rec : actualGpu)
     {
-        actualByEntity.emplace(rec.EntityId, &rec);
+        actualByEntity.InsertOrAssign(rec.EntityId, &rec);
     }
 
     const float tolSq = positionTolerance * positionTolerance;
-    std::unordered_map<uint64_t, bool> seenInWorld;
-    seenInWorld.reserve(expectedWorld.size());
+    FlatMap<uint64_t, bool> seenInWorld;
+    seenInWorld.Reserve(expectedWorld.size());
 
     for (const AuditDrawableRecord& exp : expectedWorld)
     {
-        seenInWorld.emplace(exp.EntityId, true);
-        const auto it = actualByEntity.find(exp.EntityId);
-        if (it == actualByEntity.end())
+        seenInWorld.InsertOrAssign(exp.EntityId, true);
+        const AuditDrawableRecord* const* found = actualByEntity.Find(exp.EntityId);
+        if (found == nullptr || *found == nullptr)
         {
             report.MissingInGpu.push_back(exp.EntityId);
             continue;
         }
-        const AuditDrawableRecord& act = *it->second;
+        const AuditDrawableRecord& act = **found;
         if (exp.VertexCount != act.VertexCount || exp.IndexCount != act.IndexCount)
         {
             report.GeometryMismatch.push_back(exp.EntityId);
@@ -440,10 +411,7 @@ MirrorAuditReport AuditSceneMirror(std::span<const AuditDrawableRecord> expected
         {
             report.MaterialMismatch.push_back(exp.EntityId);
         }
-        const float dx = exp.Position[0] - act.Position[0];
-        const float dy = exp.Position[1] - act.Position[1];
-        const float dz = exp.Position[2] - act.Position[2];
-        if ((dx * dx + dy * dy + dz * dz) > tolSq)
+        if ((exp.Position - act.Position).LengthSquared() > tolSq)
         {
             report.TransformDrift.push_back(exp.EntityId);
         }
@@ -451,7 +419,7 @@ MirrorAuditReport AuditSceneMirror(std::span<const AuditDrawableRecord> expected
 
     for (const AuditDrawableRecord& act : actualGpu)
     {
-        if (!seenInWorld.contains(act.EntityId))
+        if (!seenInWorld.Contains(act.EntityId))
         {
             report.OrphanInGpu.push_back(act.EntityId);
         }

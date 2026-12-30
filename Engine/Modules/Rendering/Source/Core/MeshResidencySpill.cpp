@@ -97,12 +97,9 @@ bool DecompressRle(std::span<const uint8_t> input, std::size_t expectedSize, std
     return out.size() == expectedSize;
 }
 
-float DistanceToCamera(const std::array<float, 3>& p, float cx, float cy, float cz) noexcept
+float DistanceToCamera(const Mathematics::Vector3& p, float cx, float cy, float cz) noexcept
 {
-    const float dx = p[0] - cx;
-    const float dy = p[1] - cy;
-    const float dz = p[2] - cz;
-    return std::sqrt(dx * dx + dy * dy + dz * dz);
+    return (p - Mathematics::Vector3(cx, cy, cz)).Length();
 }
 
 } // namespace
@@ -186,8 +183,9 @@ SpillHandle TempSpillStore::Spill(std::span<const uint8_t> rawBytes)
 
     m_TotalLogicalBytes += rec.OriginalBytes;
     m_TotalStoredBytes += rec.StoredBytes;
-    m_Records.emplace(id, std::move(rec));
-    return SpillHandle{id, rawBytes.size(), m_Records[id].StoredBytes};
+    const std::size_t stored = rec.StoredBytes;
+    m_Records.InsertOrAssign(id, std::move(rec));
+    return SpillHandle{id, rawBytes.size(), stored};
 }
 
 bool TempSpillStore::Restore(SpillHandle handle, std::vector<uint8_t>& outRawBytes) const
@@ -197,10 +195,10 @@ bool TempSpillStore::Restore(SpillHandle handle, std::vector<uint8_t>& outRawByt
         return false;
 
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const auto it = m_Records.find(handle.Id);
-    if (it == m_Records.end())
+    const Record* found = m_Records.Find(handle.Id);
+    if (found == nullptr)
         return false;
-    const Record& rec = it->second;
+    const Record& rec = *found;
 
     std::vector<uint8_t> compressed;
     if (rec.OnDisk)
@@ -239,12 +237,12 @@ void TempSpillStore::Release(SpillHandle handle)
         return;
 
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const auto it = m_Records.find(handle.Id);
-    if (it == m_Records.end())
+    const Record* found = m_Records.Find(handle.Id);
+    if (found == nullptr)
         return;
-    m_TotalLogicalBytes -= it->second.OriginalBytes;
-    m_TotalStoredBytes -= it->second.StoredBytes;
-    m_Records.erase(it);
+    m_TotalLogicalBytes -= found->OriginalBytes;
+    m_TotalStoredBytes -= found->StoredBytes;
+    m_Records.Erase(handle.Id);
 }
 
 void TempSpillStore::Shutdown()
@@ -261,7 +259,7 @@ void TempSpillStore::Shutdown()
         std::filesystem::remove(m_TempFilePath, ec);
         m_TempFilePath.clear();
     }
-    m_Records.clear();
+    m_Records.Clear();
     m_TotalLogicalBytes = 0u;
     m_TotalStoredBytes = 0u;
     m_WriteCursor = 0u;
@@ -270,7 +268,7 @@ void TempSpillStore::Shutdown()
 std::size_t TempSpillStore::SpilledRecordCount() const
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    return m_Records.size();
+    return m_Records.Size();
 }
 
 std::size_t TempSpillStore::LogicalBytes() const
@@ -300,10 +298,10 @@ std::filesystem::path TempSpillStore::BackingFilePath() const
 void TempSpillStore::CorruptRecordChecksumForTesting(SpillHandle handle)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const auto it = m_Records.find(handle.Id);
-    if (it != m_Records.end())
+    Record* found = m_Records.Find(handle.Id);
+    if (found != nullptr)
     {
-        it->second.Checksum ^= 0xFFu;
+        found->Checksum ^= 0xFFu;
     }
 }
 
@@ -351,26 +349,14 @@ void SurfaceRowLease::Reset() noexcept
     }
 }
 
-std::size_t SurfaceRowTable::DescHash::operator()(const SurfaceRowDesc& d) const noexcept
-{
-    uint64_t h = Hashing::kFnv1a64OffsetBasis;
-    h = Hashing::Fnv1a64Value(h, d.BaseColorRgba);
-    h = Hashing::Fnv1a64Value(h, d.RoughnessByte);
-    h = Hashing::Fnv1a64Value(h, d.MetallicByte);
-    h = Hashing::Fnv1a64Value(h, d.MaterialSlot);
-    h = Hashing::Fnv1a64Value(h, d.WearByte);
-    h = Hashing::Fnv1a64Value(h, d.Flags);
-    return static_cast<std::size_t>(h);
-}
-
 SurfaceRowLease SurfaceRowTable::Acquire(const SurfaceRowDesc& desc)
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const auto it = m_ByDesc.find(desc);
-    if (it != m_ByDesc.end())
+    const uint32_t* found = m_ByDesc.Find(desc);
+    if (found != nullptr)
     {
-        ++m_Slots[it->second].RefCount;
-        return SurfaceRowLease(this, it->second);
+        ++m_Slots[*found].RefCount;
+        return SurfaceRowLease(this, *found);
     }
 
     uint32_t rowIndex = 0u;
@@ -389,7 +375,7 @@ SurfaceRowLease SurfaceRowTable::Acquire(const SurfaceRowDesc& desc)
     slot.Desc = desc;
     slot.RefCount = 1u;
     slot.Active = true;
-    m_ByDesc.emplace(desc, rowIndex);
+    m_ByDesc.InsertOrAssign(desc, rowIndex);
     m_DirtyRows.push_back(rowIndex);
     ++m_ActiveCount;
     return SurfaceRowLease(this, rowIndex);
@@ -406,7 +392,7 @@ void SurfaceRowTable::ReleaseRow(uint32_t rowIndex) noexcept
     --slot.RefCount;
     if (slot.RefCount == 0u)
     {
-        m_ByDesc.erase(slot.Desc);
+        m_ByDesc.Erase(slot.Desc);
         slot.Active = false;
         m_FreeList.push_back(rowIndex);
         --m_ActiveCount;
@@ -452,15 +438,16 @@ LodResidencyController::LodResidencyController(const LodResidencyConfig& config)
 
 void LodResidencyController::RegisterSet(LodResidencySet set)
 {
-    m_Sets.insert_or_assign(set.SetId, std::move(set));
+    const uint64_t id = set.SetId;
+    m_Sets.InsertOrAssign(id, std::move(set));
 }
 
 void LodResidencyController::RemoveSet(uint64_t setId, TempSpillStore& spill)
 {
-    const auto it = m_Sets.find(setId);
-    if (it == m_Sets.end())
+    LodResidencySet* found = m_Sets.Find(setId);
+    if (found == nullptr)
         return;
-    for (LodLevelEntry& level : it->second.Levels)
+    for (LodLevelEntry& level : found->Levels)
     {
         if (level.Spill.IsValid())
         {
@@ -468,13 +455,12 @@ void LodResidencyController::RemoveSet(uint64_t setId, TempSpillStore& spill)
             level.Spill = {};
         }
     }
-    m_Sets.erase(it);
+    m_Sets.Erase(setId);
 }
 
 const LodResidencySet* LodResidencyController::FindSet(uint64_t setId) const
 {
-    const auto it = m_Sets.find(setId);
-    return it != m_Sets.end() ? &it->second : nullptr;
+    return m_Sets.Find(setId);
 }
 
 LodResidencyStep LodResidencyController::Update(
@@ -535,8 +521,10 @@ LodResidencyStep LodResidencyController::Update(
     {
         if (step.RestoredLevels >= maxRestoresPerFrame)
             break;
-        LodResidencySet& set = m_Sets.at(cand.SetId);
-        LodLevelEntry& entry = set.Levels[cand.LevelIndex];
+        LodResidencySet* set = m_Sets.Find(cand.SetId);
+        if (set == nullptr)
+            continue;
+        LodLevelEntry& entry = set->Levels[cand.LevelIndex];
         std::vector<uint8_t> restored;
         if (entry.Spill.IsValid())
         {

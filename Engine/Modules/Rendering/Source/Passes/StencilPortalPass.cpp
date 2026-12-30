@@ -135,15 +135,15 @@ bool PortalVisibilityTracker::ShouldRenderPortalFarSide(uint32_t portalId) const
 {
     if (!m_Enabled)
         return true;
-    const auto it = m_States.find(portalId);
-    if (it == m_States.end())
+    const PortalQueryState* state = m_States.Find(portalId);
+    if (state == nullptr)
         return true;
-    return !it->second.Occluded;
+    return !state->Occluded;
 }
 
 void PortalVisibilityTracker::SubmitQueryResult(uint32_t portalId, uint64_t frameIndex, uint64_t passedSamples)
 {
-    PortalQueryState& state = m_States[portalId];
+    PortalQueryState& state = m_States.GetOrInsert(portalId);
     state.LastUpdatedFrame = frameIndex;
     if (passedSamples > 0u)
     {
@@ -162,18 +162,10 @@ void PortalVisibilityTracker::SubmitQueryResult(uint32_t portalId, uint64_t fram
 
 void PortalVisibilityTracker::PruneStalePortals(uint64_t currentFrame, uint64_t maxAgeFrames)
 {
-    for (auto it = m_States.begin(); it != m_States.end();)
-    {
-        if (currentFrame > it->second.LastUpdatedFrame &&
-            (currentFrame - it->second.LastUpdatedFrame) > maxAgeFrames)
-        {
-            it = m_States.erase(it);
-        }
-        else
-        {
-            ++it;
-        }
-    }
+    m_States.EraseIf([currentFrame, maxAgeFrames](uint32_t, const PortalQueryState& state) {
+        return currentFrame > state.LastUpdatedFrame &&
+               (currentFrame - state.LastUpdatedFrame) > maxAgeFrames;
+    });
 }
 
 } // namespace GameEngine::Rendering

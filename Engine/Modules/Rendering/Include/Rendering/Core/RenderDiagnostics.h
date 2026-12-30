@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Mathematics/Vector3.h"
+
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -161,7 +163,7 @@ struct AuditDrawableRecord
     uint32_t VertexCount = 0;
     uint32_t IndexCount = 0;
     uint32_t MaterialId = 0;
-    std::array<float, 3> Position{};
+    Mathematics::Vector3 Position{};
 };
 
 struct MirrorAuditReport

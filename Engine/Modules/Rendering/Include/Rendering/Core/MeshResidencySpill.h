@@ -1,15 +1,15 @@
 #pragma once
 
+#include "Mathematics/Vector3.h"
+#include "Types/FlatMap.h"
 #include "Types/Types.h"
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <mutex>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::Rendering
@@ -76,7 +76,7 @@ private:
     void* m_FileHandle = nullptr; // FILE* stored opaquely to keep header minimal
     uint64_t m_WriteCursor = 0u;
     uint64_t m_NextId = 1u;
-    std::unordered_map<uint64_t, Record> m_Records;
+    FlatMap<uint64_t, Record> m_Records;
     std::size_t m_TotalLogicalBytes = 0u;
     std::size_t m_TotalStoredBytes = 0u;
 };
@@ -96,6 +96,7 @@ struct SurfaceRowDesc
     uint16_t Reserved = 0u;
 
     bool operator==(const SurfaceRowDesc& other) const = default;
+    auto operator<=>(const SurfaceRowDesc& other) const = default;
 };
 
 class SurfaceRowTable;
@@ -138,11 +139,6 @@ private:
     friend class SurfaceRowLease;
     void ReleaseRow(uint32_t rowIndex) noexcept;
 
-    struct DescHash
-    {
-        std::size_t operator()(const SurfaceRowDesc& d) const noexcept;
-    };
-
     struct Slot
     {
         SurfaceRowDesc Desc{};
@@ -153,7 +149,7 @@ private:
     mutable std::mutex m_Mutex;
     std::vector<Slot> m_Slots;
     std::vector<uint32_t> m_FreeList;
-    std::unordered_map<SurfaceRowDesc, uint32_t, DescHash> m_ByDesc;
+    FlatMap<SurfaceRowDesc, uint32_t> m_ByDesc;
     std::vector<uint32_t> m_DirtyRows;
     uint32_t m_ActiveCount = 0u;
 };
@@ -173,7 +169,7 @@ struct LodLevelEntry
 struct LodResidencySet
 {
     uint64_t SetId = 0u;
-    std::array<float, 3> WorldPosition{};
+    Mathematics::Vector3 WorldPosition{};
     /// Levels ordered finest (index 0) to coarsest (back). The coarsest level is never evicted.
     std::vector<LodLevelEntry> Levels;
 };
@@ -223,7 +219,7 @@ public:
 
 private:
     LodResidencyConfig m_Config{};
-    std::unordered_map<uint64_t, LodResidencySet> m_Sets;
+    FlatMap<uint64_t, LodResidencySet> m_Sets;
 };
 
 } // namespace GameEngine::Rendering

@@ -3,13 +3,12 @@
 #include "Mathematics/Vector2.h"
 #include "Mathematics/Vector3F64.h"
 #include "Types/DisjointSets.h"
-#include "Types/Fnv1a.h"
+#include "Types/FlatMap.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <numbers>
-#include <unordered_map>
 #include <utility>
 
 namespace GameEngine::LevelDesign
@@ -38,18 +37,7 @@ struct QuantizedVertex
     int64_t Z = 0;
 
     bool operator==(const QuantizedVertex& other) const = default;
-};
-
-struct QuantizedVertexHash
-{
-    std::size_t operator()(const QuantizedVertex& v) const noexcept
-    {
-        uint64_t h = Hashing::kFnv1a64OffsetBasis;
-        h = Hashing::Fnv1a64Value(h, v.X);
-        h = Hashing::Fnv1a64Value(h, v.Y);
-        h = Hashing::Fnv1a64Value(h, v.Z);
-        return static_cast<std::size_t>(h);
-    }
+    auto operator<=>(const QuantizedVertex& other) const = default;
 };
 
 struct EdgeKey
@@ -58,17 +46,7 @@ struct EdgeKey
     uint64_t B = 0;
 
     bool operator==(const EdgeKey& other) const = default;
-};
-
-struct EdgeKeyHash
-{
-    std::size_t operator()(const EdgeKey& e) const noexcept
-    {
-        uint64_t h = Hashing::kFnv1a64OffsetBasis;
-        h = Hashing::Fnv1a64Value(h, e.A);
-        h = Hashing::Fnv1a64Value(h, e.B);
-        return static_cast<std::size_t>(h);
-    }
+    auto operator<=>(const EdgeKey& other) const = default;
 };
 
 QuantizedVertex QuantizePosition(const Vector3& p, double quantum = 1e-4)
@@ -328,12 +306,12 @@ std::vector<ClosedShell> BuildClosedShells(
     std::span<const LintTriangle> triangles,
     const std::vector<PrecomputedTri>& precomputed)
 {
-    std::unordered_map<uint32, std::vector<uint32>> bySource;
+    FlatMap<uint32, std::vector<uint32>> bySource;
     for (uint32 i = 0; i < static_cast<uint32>(triangles.size()); ++i)
     {
         if (precomputed[i].Valid)
         {
-            bySource[triangles[i].SourceId].push_back(i);
+            bySource.GetOrInsert(triangles[i].SourceId).push_back(i);
         }
     }
 
@@ -347,19 +325,21 @@ std::vector<ClosedShell> BuildClosedShells(
         }
 
         // Quantize vertices within this source to form topological edges.
-        std::unordered_map<QuantizedVertex, uint64_t, QuantizedVertexHash> vertexIds;
+        FlatMap<QuantizedVertex, uint64_t> vertexIds;
         uint64_t nextVid = 0;
         auto getVid = [&](const Vector3& p) {
             const QuantizedVertex q = QuantizePosition(p);
-            const auto [it, inserted] = vertexIds.emplace(q, nextVid);
-            if (inserted)
+            const uint64_t* existing = vertexIds.Find(q);
+            if (existing != nullptr)
             {
-                ++nextVid;
+                return *existing;
             }
-            return it->second;
+            const uint64_t id = nextVid++;
+            vertexIds.InsertOrAssign(q, id);
+            return id;
         };
 
-        std::unordered_map<EdgeKey, std::vector<uint32>, EdgeKeyHash> edgeOwners;
+        FlatMap<EdgeKey, std::vector<uint32>> edgeOwners;
         DisjointSets dsu(count);
         for (uint32 local = 0; local < static_cast<uint32>(count); ++local)
         {
@@ -381,7 +361,7 @@ std::vector<ClosedShell> BuildClosedShells(
                 {
                     std::swap(a, b);
                 }
-                auto& owners = edgeOwners[EdgeKey{a, b}];
+                auto& owners = edgeOwners.GetOrInsert(EdgeKey{a, b});
                 for (uint32 other : owners)
                 {
                     dsu.Join(local, other);
@@ -390,25 +370,25 @@ std::vector<ClosedShell> BuildClosedShells(
             }
         }
 
-        std::unordered_map<uint32, std::vector<uint32>> components;
+        FlatMap<uint32, std::vector<uint32>> components;
         for (uint32 local = 0; local < static_cast<uint32>(count); ++local)
         {
-            components[dsu.Find(local)].push_back(local);
+            components.GetOrInsert(dsu.Find(local)).push_back(local);
         }
 
-        std::unordered_map<uint32, bool> componentOpen;
+        FlatMap<uint32, bool> componentOpen;
         for (const auto& [edge, owners] : edgeOwners)
         {
             (void)edge;
             if (owners.size() < 2)
             {
-                componentOpen[dsu.Find(owners[0])] = true;
+                componentOpen.InsertOrAssign(dsu.Find(owners[0]), true);
             }
         }
 
         for (const auto& [root, localList] : components)
         {
-            if (componentOpen.contains(root) || localList.size() < 4)
+            if (componentOpen.Contains(root) || localList.size() < 4)
             {
                 continue;
             }
@@ -764,13 +744,13 @@ TurnedOverLintResult FindTurnedOverSurfaces(
     TurnedOverLintResult result;
     const std::size_t count = triangles.size();
     std::vector<PrecomputedTri> precomputed(count);
-    std::unordered_map<uint32, std::vector<uint32>> bySource;
+    FlatMap<uint32, std::vector<uint32>> bySource;
     for (uint32 i = 0; i < static_cast<uint32>(count); ++i)
     {
         precomputed[i] = PrecomputeTriangle(triangles[i]);
         if (precomputed[i].Valid)
         {
-            bySource[triangles[i].SourceId].push_back(i);
+            bySource.GetOrInsert(triangles[i].SourceId).push_back(i);
         }
     }
 
@@ -790,7 +770,7 @@ TurnedOverLintResult FindTurnedOverSurfaces(
         const Vector3F64 centroid = (pt.P[0] + pt.P[1] + pt.P[2]) / 3.0;
         const Vector3F64 origin = centroid + up * 1e-4;
         bool hasCoverAbove = false;
-        const auto& sameSource = bySource[triangles[i].SourceId];
+        const auto& sameSource = bySource.GetOrInsert(triangles[i].SourceId);
         for (uint32 j : sameSource)
         {
             if (j == i)
@@ -859,7 +839,7 @@ SeenFromBehindLintResult FindSeenFromBehind(
         rays.emplace_back(std::cos(theta) * radius, y, std::sin(theta) * radius);
     }
 
-    std::unordered_map<uint32, std::size_t> issueIndexByTri;
+    FlatMap<uint32, std::size_t> issueIndexByTri;
     const double maxDist = static_cast<double>(options.MaxDistance);
     const double minDot = static_cast<double>(options.MinBackfaceDot);
 
@@ -889,10 +869,10 @@ SeenFromBehindLintResult FindSeenFromBehind(
                 continue;
             }
 
-            auto it = issueIndexByTri.find(closestTri);
-            if (it != issueIndexByTri.end())
+            const std::size_t* existingIdx = issueIndexByTri.Find(closestTri);
+            if (existingIdx != nullptr)
             {
-                ++result.Issues[it->second].HitCount;
+                ++result.Issues[*existingIdx].HitCount;
             }
             else
             {
@@ -906,7 +886,7 @@ SeenFromBehindLintResult FindSeenFromBehind(
                     issue.FirstEyeIndex = eyeIdx;
                     issue.HitPoint = static_cast<Vector3>(eye + dir * closestT);
                     issue.Normal = static_cast<Vector3>(hit.Normal);
-                    issueIndexByTri.emplace(closestTri, result.Issues.size());
+                    issueIndexByTri.InsertOrAssign(closestTri, result.Issues.size());
                     result.Issues.push_back(issue);
                 }
             }

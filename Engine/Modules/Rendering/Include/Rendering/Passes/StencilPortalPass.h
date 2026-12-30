@@ -3,11 +3,11 @@
 #include "Mathematics/Matrix4x4.h"
 #include "Mathematics/Vector3.h"
 #include "Mathematics/Vector4.h"
+#include "Types/FlatMap.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::Rendering
@@ -108,7 +108,7 @@ private:
 
     uint32_t m_ConsecutiveZeroThreshold = 3u;
     bool m_Enabled = true;
-    std::unordered_map<uint32_t, PortalQueryState> m_States;
+    FlatMap<uint32_t, PortalQueryState> m_States;
 };
 
 } // namespace GameEngine::Rendering
