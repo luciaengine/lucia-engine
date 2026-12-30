@@ -311,9 +311,11 @@ void MetalSubmitQueue::State::Commit(Submit& submit)
         {
             // The FIFO orders this signal after the scene, even behind deferred waits.
             Metal4Queue->signalEvent(submit.PresentReady, submit.PresentValue);
-            auto* copy = submit.Buffers.front()->Buffer;
-            // The serial worker preserves presentation order. The tracked copy
-            // still retires the frame slot and semaphore, including on occlusion.
+            auto* copy = submit.ImmediatePresentCopy != nullptr ? submit.ImmediatePresentCopy
+                                                                : submit.Buffers.front()->Buffer;
+            // The serial worker preserves presentation order. On the display-sync path the tracked
+            // copy retires the frame slot and semaphore; on the immediate path its own completion
+            // handler releases the mailbox state without blocking frame-slot recycling.
             auto layer = submit.PresentLayer;
             auto source = submit.PresentSource;
             dispatch_async(submit.PresentWorker, ^{
@@ -338,6 +340,8 @@ void MetalSubmitQueue::State::Commit(Submit& submit)
             submit.PresentReady = nullptr;
             submit.PresentValue = 0;
             submit.PresentWorker = nullptr;
+            submit.ImmediatePresentCopy = nullptr;
+            submit.OnImmediatePresentCancelled = nullptr;
             submit.Waits.Clear();
             submit.Buffers.clear();
             submit.Signals.Clear();
@@ -468,6 +472,14 @@ void MetalSubmitQueue::Cancel(MetalDevice& device, Submit& submit)
         wait.Event->release();
     for (const EventSignal& signal : submit.Signals)
         signal.Event->release();
+    if (submit.ImmediatePresentCopy != nullptr)
+    {
+        if (submit.OnImmediatePresentCancelled)
+            submit.OnImmediatePresentCancelled();
+        submit.ImmediatePresentCopy->release();
+        submit.ImmediatePresentCopy = nullptr;
+        submit.OnImmediatePresentCancelled = nullptr;
+    }
     submit.PresentLayer.reset();
     submit.PresentSource.reset();
     submit.PresentReady = nullptr;

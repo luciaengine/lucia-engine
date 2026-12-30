@@ -2054,6 +2054,36 @@ void MetalDevice::WaitForIdle()
             }
         }
     }
+    struct PendingPresentDrain
+    {
+        dispatch_queue_t Worker = nullptr;
+        std::shared_ptr<MetalSwapchain::ImmediatePresentState> State;
+    };
+    std::vector<PendingPresentDrain> presentDrains;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+        m_WindowTargets.ForEach([&presentDrains](Handle, std::unique_ptr<MetalSwapchain>& swapchain) {
+            if (!swapchain)
+                return;
+            dispatch_queue_t worker = swapchain->GetPresentWorker();
+            auto state = swapchain->GetImmediatePresentState();
+            if (worker != nullptr || state)
+            {
+                if (worker != nullptr)
+                    dispatch_retain(worker);
+                presentDrains.push_back({worker, std::move(state)});
+            }
+        });
+    }
+    for (PendingPresentDrain& drain : presentDrains)
+    {
+        if (drain.Worker != nullptr)
+            dispatch_sync(drain.Worker, ^{});
+        if (drain.State)
+            drain.State->WaitAll();
+        if (drain.Worker != nullptr)
+            dispatch_release(drain.Worker);
+    }
 }
 
 // ---------------------------------------------------------------------------

@@ -6,7 +6,10 @@
 #include <QuartzCore/QuartzCore.hpp>
 #include <dispatch/dispatch.h>
 
+#include <atomic>
 #include <chrono>
+#include <cstdint>
+#include <memory>
 
 namespace GameEngine
 {
@@ -49,6 +52,60 @@ class MetalSwapchain
     CA::MetalDrawable* TakeDrawableForPresent();
 
     static constexpr uint32_t kImageCount = 3;
+    static constexpr uint32_t kPresentTextureCount = kImageCount + 1;
+    static constexpr uint32_t kNoPresentTexture = UINT32_MAX;
+
+    struct ImmediatePresentState
+    {
+        std::atomic<bool> Busy{false};
+        std::atomic<uint32_t> PresentingTexture{kNoPresentTexture};
+        dispatch_group_t Group = dispatch_group_create();
+
+        ImmediatePresentState() = default;
+        ~ImmediatePresentState()
+        {
+            if (Group != nullptr)
+                dispatch_release(Group);
+        }
+        ImmediatePresentState(const ImmediatePresentState&) = delete;
+        ImmediatePresentState& operator=(const ImmediatePresentState&) = delete;
+
+        void BeginCopy()
+        {
+            if (Group != nullptr)
+                dispatch_group_enter(Group);
+        }
+
+        void ReleaseCopy()
+        {
+            PresentingTexture.store(kNoPresentTexture, std::memory_order_release);
+            Busy.store(false, std::memory_order_release);
+            if (Group != nullptr)
+                dispatch_group_leave(Group);
+        }
+
+        void WaitAll()
+        {
+            if (Group != nullptr)
+                dispatch_group_wait(Group, DISPATCH_TIME_FOREVER);
+        }
+    };
+
+    static uint32_t PickFreePresentTexture(uint32_t lastIndex, uint32_t inUseA, uint32_t inUseB,
+                                           uint32_t presentingIndex)
+    {
+        for (uint32_t step = 1; step <= kPresentTextureCount; ++step)
+        {
+            const uint32_t candidate = (lastIndex + step) % kPresentTextureCount;
+            if (candidate != inUseA && candidate != inUseB && candidate != presentingIndex)
+                return candidate;
+        }
+        return (lastIndex + 1) % kPresentTextureCount;
+    }
+
+    void WaitForPendingPresent();
+    dispatch_queue_t GetPresentWorker() const { return m_PresentWorker; }
+    std::shared_ptr<ImmediatePresentState> GetImmediatePresentState() const { return m_ImmediatePresent; }
 
     uint32_t GetWidth() const { return m_Width; }
     uint32_t GetHeight() const { return m_Height; }
@@ -78,9 +135,13 @@ class MetalSwapchain
     CA::MetalLayer* m_Layer = nullptr;          // owned (+1)
     CA::MetalDrawable* m_CurrentDrawable = nullptr; // owned (+1) until present
     dispatch_queue_t m_PresentWorker = nullptr;
+    std::shared_ptr<ImmediatePresentState> m_ImmediatePresent;
     bool m_CopyPending = false;
     bool m_DisplaySync = true;
-    TextureHandle m_PresentTextures[kImageCount]{};
+    TextureHandle m_PresentTextures[kPresentTextureCount]{};
+    uint32_t m_SlotPresentTexture[kImageCount]{0, 1, 2};
+    uint32_t m_CurrentPresentTexture = 0;
+    uint32_t m_LastPresentTexture = kPresentTextureCount - 1;
     void* m_GlfwWindow = nullptr;
     TextureHandle m_SlotTextures[kImageCount]{};
     uint32_t m_CurrentSlot = 0;

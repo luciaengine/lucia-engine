@@ -44,8 +44,11 @@ bool MetalSwapchain::Initialize(MetalDevice& device, void* glfwWindow, uint32_t 
         m_PresentQueue = NS::TransferPtr(device.GetMTLDevice()->newCommandQueue());
         m_PresentEvent = NS::TransferPtr(device.GetMTLDevice()->newEvent());
         if (m_PresentQueue && m_PresentEvent)
+        {
             m_PresentWorker = dispatch_queue_create("Lucia.Metal.Present",
                 dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+            m_ImmediatePresent = std::make_shared<ImmediatePresentState>();
+        }
     }
 #endif
     m_Layer->setDrawableSize(CGSize{static_cast<double>(width), static_cast<double>(height)});
@@ -83,9 +86,23 @@ bool MetalSwapchain::Initialize(MetalDevice& device, void* glfwWindow, uint32_t 
     return true;
 }
 
+void MetalSwapchain::WaitForPendingPresent()
+{
+    if (m_PresentWorker != nullptr)
+    {
+        dispatch_sync(m_PresentWorker, ^{});
+    }
+    if (m_ImmediatePresent)
+    {
+        m_ImmediatePresent->WaitAll();
+    }
+}
+
 void MetalSwapchain::Shutdown(MetalDevice& device)
 {
     m_CopyPending = false;
+    WaitForPendingPresent();
+    m_ImmediatePresent.reset();
     if (m_PresentWorker != nullptr)
     {
         dispatch_release(m_PresentWorker);
@@ -167,6 +184,7 @@ void MetalSwapchain::SetScRGBOutput(MetalDevice& device, bool enabled)
     }
     // A slot's pixel format must stay fixed until its last submission completes.
     device.WaitForIdle();
+    WaitForPendingPresent();
     m_CopyPending = false;
     m_Format = format;
     m_Layer->setPixelFormat(MetalMappings::ToMTLPixelFormat(m_Format));
@@ -198,6 +216,7 @@ bool MetalSwapchain::Resize(MetalDevice& device, uint32_t width, uint32_t height
     // reallocating them under those CBs faults the GPU. Drain first.
     m_CopyPending = false;
     device.WaitForIdle();
+    WaitForPendingPresent();
     m_Width = width;
     m_Height = height;
     m_Layer->setDrawableSize(CGSize{static_cast<double>(width), static_cast<double>(height)});
@@ -234,6 +253,7 @@ void MetalSwapchain::SyncDrawableSizeToLayerBounds(MetalDevice* device)
     {
         device->WaitForIdle();
     }
+    WaitForPendingPresent();
     m_Width = boundsWidth;
     m_Height = boundsHeight;
     m_Layer->setDrawableSize(CGSize{static_cast<double>(boundsWidth), static_cast<double>(boundsHeight)});
@@ -270,7 +290,16 @@ bool MetalSwapchain::Acquire(MetalDevice& device, uint32_t& outImageIndex)
     if (UsesPresentCopy())
     {
         std::lock_guard<std::recursive_mutex> lock(device.m_ResourceMutex);
-        TextureHandle& target = m_PresentTextures[nextSlot];
+        const uint32_t prevA = m_SlotPresentTexture[(nextSlot + kImageCount - 1) % kImageCount];
+        const uint32_t prevB = m_SlotPresentTexture[(nextSlot + kImageCount - 2) % kImageCount];
+        const uint32_t presenting =
+            m_ImmediatePresent ? m_ImmediatePresent->PresentingTexture.load(std::memory_order_acquire)
+                               : kNoPresentTexture;
+        const uint32_t texIndex = PickFreePresentTexture(m_LastPresentTexture, prevA, prevB, presenting);
+        m_SlotPresentTexture[nextSlot] = texIndex;
+        m_CurrentPresentTexture = texIndex;
+        m_LastPresentTexture = texIndex;
+        TextureHandle& target = m_PresentTextures[texIndex];
         const MetalTexture* existing = target.IsValid() ? device.GetMetalTexture(target) : nullptr;
         if (existing == nullptr || existing->width != m_Width || existing->height != m_Height ||
             existing->format != m_Format)

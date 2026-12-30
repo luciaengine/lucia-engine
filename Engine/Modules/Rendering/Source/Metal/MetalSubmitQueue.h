@@ -9,6 +9,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -55,6 +56,10 @@ class MetalSubmitQueue
         NS::SharedPtr<MTL::Texture> PresentSource;
         MTL::Event* PresentReady = nullptr;
         uint64_t PresentValue = 0;
+        // Uncapped immediate-mode Metal 4 present copy: not registered in m_SlotInFlightCbs so
+        // frame-slot recycling does not stall on Core Animation's 60 Hz drawable pace.
+        MTL::CommandBuffer* ImmediatePresentCopy = nullptr; // retained
+        std::function<void()> OnImmediatePresentCancelled;
         // Direct Metal 4 presentation waits before rendering and signals after it.
         CA::MetalDrawable* DrawableWait = nullptr;    // retained
         CA::MetalDrawable* DrawablePresent = nullptr; // retained

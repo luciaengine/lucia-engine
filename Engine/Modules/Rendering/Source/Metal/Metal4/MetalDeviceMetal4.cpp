@@ -202,8 +202,6 @@ std::unique_ptr<Metal4Recording> MetalDevice::CreateEmptyRecording(NS::String* l
 void MetalDevice::PresentMetal4(MetalSwapchain& swapchain)
 {
     static NS::String* const kPresentLabel = NS::String::string("GE Present", NS::UTF8StringEncoding)->retain();
-    MetalSubmitQueue::Submit submit;
-    submit.AdvancesTimeline = false;
     if (swapchain.UsesPresentCopy())
     {
         swapchain.m_CopyPending = false;
@@ -213,48 +211,100 @@ void MetalDevice::PresentMetal4(MetalSwapchain& swapchain)
             const auto* slot = GetMetalTexture(swapchain.GetSlotTexture(swapchain.GetCurrentSlot()));
             source = slot ? slot->texture : nullptr;
         }
-        auto* copy = source ? swapchain.m_PresentQueue->commandBuffer() : nullptr;
-        if (!copy)
-        {
-            FinalizeFrameMetal4();
-            return;
-        }
-        auto* ready = swapchain.m_PresentEvent.get();
-        copy->setLabel(kPresentLabel);
-        copy->encodeWait(ready, ++swapchain.m_PresentValue);
-        submit.PresentWorker = swapchain.m_PresentWorker;
-        submit.PresentLayer = NS::RetainPtr(swapchain.m_Layer);
-        submit.PresentSource = NS::RetainPtr(source);
-        submit.PresentReady = ready;
-        submit.PresentValue = swapchain.m_PresentValue;
-        // In immediate mode pace input against scene completion. The copy
-        // still holds its frame slot until the presentation queue finishes,
-        // so reuse cannot overwrite a texture waiting for a drawable.
-        static_assert(MetalSwapchain::kImageCount >= kFramesInFlight);
-        auto frameSemaphore = m_FrameSemaphore;
         if (!swapchain.m_DisplaySync)
         {
+            // Immediate mode (VSync off): pace the GPU/CPU against scene completion, and present
+            // through a mailbox copy decoupled from m_SlotInFlightCbs so Core Animation's display
+            // refresh never stalls frame-slot recycling.
+            static_assert(MetalSwapchain::kImageCount >= kFramesInFlight);
             if (auto recording = CreateEmptyRecording(kPresentLabel))
             {
                 MetalSubmitQueue::Submit scene;
                 scene.AdvancesTimeline = false;
-                scene.Buffers.push_back(TrackFrameRecording(std::move(recording), QueueType::Graphics, frameSemaphore));
+                scene.Buffers.push_back(TrackFrameRecording(std::move(recording), QueueType::Graphics, m_FrameSemaphore));
                 m_GraphicsSubmitQueue.Enqueue(std::move(scene));
-                frameSemaphore = nullptr;
+            }
+            else
+            {
+                dispatch_semaphore_signal(m_FrameSemaphore);
+            }
+
+            if (source != nullptr && swapchain.m_ImmediatePresent)
+            {
+                auto state = swapchain.m_ImmediatePresent;
+                bool expected = false;
+                if (state->Busy.compare_exchange_strong(expected, true, std::memory_order_acq_rel))
+                {
+                    MTL::CommandBuffer* copy = swapchain.m_PresentQueue->commandBuffer();
+                    if (!copy)
+                    {
+                        state->Busy.store(false, std::memory_order_release);
+                    }
+                    else
+                    {
+                        auto* ready = swapchain.m_PresentEvent.get();
+                        copy->setLabel(kPresentLabel);
+                        copy->encodeWait(ready, ++swapchain.m_PresentValue);
+                        state->PresentingTexture.store(swapchain.m_CurrentPresentTexture, std::memory_order_release);
+                        state->BeginCopy();
+                        auto retired = std::make_shared<std::atomic<bool>>(false);
+                        AddCompletedHandler(copy, [state, retired](MTL::CommandBuffer*) {
+                            if (!retired->exchange(true, std::memory_order_acq_rel))
+                                state->ReleaseCopy();
+                        });
+                        copy->retain();
+
+                        MetalSubmitQueue::Submit submit;
+                        submit.AdvancesTimeline = false;
+                        submit.PresentWorker = swapchain.m_PresentWorker;
+                        submit.PresentLayer = NS::RetainPtr(swapchain.m_Layer);
+                        submit.PresentSource = NS::RetainPtr(source);
+                        submit.PresentReady = ready;
+                        submit.PresentValue = swapchain.m_PresentValue;
+                        submit.ImmediatePresentCopy = copy;
+                        submit.OnImmediatePresentCancelled = [state, retired]() {
+                            if (!retired->exchange(true, std::memory_order_acq_rel))
+                                state->ReleaseCopy();
+                        };
+                        m_GraphicsSubmitQueue.Enqueue(std::move(submit));
+                    }
+                }
             }
         }
-        submit.Buffers.push_back(TrackFrameCommandBuffer(copy, frameSemaphore));
-        copy->retain();
+        else
+        {
+            auto* copy = source ? swapchain.m_PresentQueue->commandBuffer() : nullptr;
+            if (!copy)
+            {
+                FinalizeFrameMetal4();
+                return;
+            }
+            auto* ready = swapchain.m_PresentEvent.get();
+            copy->setLabel(kPresentLabel);
+            copy->encodeWait(ready, ++swapchain.m_PresentValue);
+            MetalSubmitQueue::Submit submit;
+            submit.AdvancesTimeline = false;
+            submit.PresentWorker = swapchain.m_PresentWorker;
+            submit.PresentLayer = NS::RetainPtr(swapchain.m_Layer);
+            submit.PresentSource = NS::RetainPtr(source);
+            submit.PresentReady = ready;
+            submit.PresentValue = swapchain.m_PresentValue;
+            submit.Buffers.push_back(TrackFrameCommandBuffer(copy, m_FrameSemaphore));
+            copy->retain();
+            m_GraphicsSubmitQueue.Enqueue(std::move(submit));
+        }
     }
     else
     {
+        MetalSubmitQueue::Submit submit;
+        submit.AdvancesTimeline = false;
         if (auto recording = CreateEmptyRecording(kPresentLabel))
             submit.Buffers.push_back(TrackFrameRecording(std::move(recording), QueueType::Graphics, m_FrameSemaphore));
         else
             dispatch_semaphore_signal(m_FrameSemaphore);
         submit.DrawablePresent = swapchain.TakeDrawableForPresent();
+        m_GraphicsSubmitQueue.Enqueue(std::move(submit));
     }
-    m_GraphicsSubmitQueue.Enqueue(std::move(submit));
 
     SignalFrameCompletion();
     if (m_FramePool != nullptr)
