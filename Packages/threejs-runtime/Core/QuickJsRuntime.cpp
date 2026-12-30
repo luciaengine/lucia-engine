@@ -1354,6 +1354,9 @@ export const PathTracingRenderer = PathTracedRenderer;
 export const renderScales = { ultra: 1.0, high: 0.85, balanced: 0.67, performance: 0.5 };
 
 export function rayTracingOptions(overrides = {}) {
+    const diagRaw = overrides.diagnostics !== undefined ? String(overrides.diagnostics) : 'off';
+    const diagnostics = (diagRaw === 'coverage' || diagRaw === 'normals' || diagRaw === 'albedo') ? diagRaw : 'off';
+    const budget = overrides.budget === 'max' ? 'max' : 'steady';
     return {
         enabled: true,
         maxBounces: 4,
@@ -1362,7 +1365,11 @@ export function rayTracingOptions(overrides = {}) {
         denoiseStrength: 1.0,
         denoiseIterations: 3,
         quality: 'high',
+        diagnostics,
+        budget,
         ...overrides,
+        diagnostics,
+        budget,
     };
 }
 
@@ -1374,43 +1381,82 @@ export class HybridViews {
 }
 
 export function isRayTracingView(target) {
-    return Boolean(target && target.texture && target.texture.userData && target.texture.userData.threeRTMainView === true);
+    const ud = target && target.texture && target.texture.userData;
+    return Boolean(ud && (ud.threeRTMainView === true || ud.luciaRayTracingView === true));
+}
+
+function diagnosticModeId(mode) {
+    if (mode === 'coverage') return 1;
+    if (mode === 'normals') return 2;
+    if (mode === 'albedo') return 3;
+    return 0;
 }
 
 export function enableHybridRayTracing(renderer, options = {}) {
     const cfg = rayTracingOptions(options);
-    const report = (enabled) => {
+    let currentEnabled = Boolean(cfg.enabled);
+    let currentDiagnostics = cfg.diagnostics;
+
+    const hasPathTracingApi = Boolean(renderer && typeof renderer.setPathTracing === 'function');
+    const buildStatus = (enabled) => {
         const stats = (renderer && typeof renderer.getPathTracingStats === 'function')
             ? (renderer.getPathTracingStats() || {})
             : { supported: false };
-        const available = Boolean(stats.supported);
-        const status = {
+        const hardwareRayQuery = Boolean(stats.hardwareRayQuery ?? stats.supported);
+        const available = Boolean(stats.supported && hasPathTracingApi);
+        const active = Boolean(enabled && available);
+        let rasterReason;
+        if (!hasPathTracingApi) rasterReason = 'unsupported-renderer';
+        else if (!enabled) rasterReason = 'disabled';
+        else if (!available) rasterReason = 'hardware';
+        return {
             type: 'rayTracing',
-            enabled: Boolean(enabled && available),
+            enabled: active,
+            active,
             available,
-            reason: available ? undefined : 'hardware',
+            hardwareRayQuery,
+            reason: available ? undefined : rasterReason,
+            rasterReason,
+            radianceCacheReason: active ? 'builtin-path-trace' : 'inactive',
+            reflectionGuideReason: active ? (currentDiagnostics === 'off' ? 'active' : 'diagnostic-override') : 'inactive',
+            reflectionInput: active ? 'hardware-ray-query' : 'raster',
+            diagnostics: currentDiagnostics,
+            budget: cfg.budget,
+            compactedBlasCount: Number(stats.compactedBlasCount || 0),
+            inPlaceRefitCount: Number(stats.inPlaceRefitCount || 0),
+            incrementalVertexUploadCount: Number(stats.incrementalVertexUploadCount || 0),
+            accumulatedSamples: Number(stats.samples || 0),
         };
+    };
+
+    const apply = (enabled, diagnostics = currentDiagnostics) => {
+        currentEnabled = Boolean(enabled);
+        const diagRaw = String(diagnostics || 'off');
+        currentDiagnostics = (diagRaw === 'coverage' || diagRaw === 'normals' || diagRaw === 'albedo') ? diagRaw : 'off';
+        if (hasPathTracingApi) {
+            renderer.setPathTracing({
+                enabled: currentEnabled,
+                maxBounces: cfg.maxBounces,
+                samplesPerPixel: cfg.samplesPerPixel,
+                denoise: currentDiagnostics === 'off' ? cfg.denoise : false,
+                denoiseStrength: cfg.denoiseStrength,
+                denoiseIterations: cfg.denoiseIterations,
+                diagnosticMode: diagnosticModeId(currentDiagnostics),
+                diagnostics: currentDiagnostics,
+            });
+        }
+        const status = buildStatus(currentEnabled);
         if (typeof options.onStatus === 'function') options.onStatus(status);
         return status;
     };
-    const apply = (enabled) => {
-        if (renderer && typeof renderer.setPathTracing === 'function') {
-            renderer.setPathTracing({
-                enabled: Boolean(enabled),
-                maxBounces: cfg.maxBounces,
-                samplesPerPixel: cfg.samplesPerPixel,
-                denoise: cfg.denoise,
-                denoiseStrength: cfg.denoiseStrength,
-                denoiseIterations: cfg.denoiseIterations,
-            });
-        }
-        return report(enabled);
-    };
-    apply(cfg.enabled);
+
+    apply(currentEnabled, currentDiagnostics);
     return {
-        setEnabled: (enabled) => apply(enabled),
+        setEnabled: (enabled) => apply(enabled, currentDiagnostics),
+        setDiagnostics: (mode) => apply(currentEnabled, mode),
+        getStatus: () => buildStatus(currentEnabled),
         getStats: () => (renderer && typeof renderer.getPathTracingStats === 'function' ? renderer.getPathTracingStats() : null),
-        dispose: () => apply(false),
+        dispose: () => apply(false, 'off'),
     };
 }
 )JS";

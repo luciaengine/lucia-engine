@@ -1885,6 +1885,10 @@ renderer.setAnimationLoop(() => renderer.render(scene, cam));
 
     ASSERT_TRUE(session.Tick(1.0f / 60.0f, error)) << error;
     ASSERT_TRUE(session.Tick(1.0f / 60.0f, error)) << error;
+    const auto mirrorStats = session.SceneMirror().GetLastSyncStats();
+    EXPECT_GE(mirrorStats.SyncCount, 2u);
+    EXPECT_GE(mirrorStats.TotalNodes, 3u);
+    EXPECT_GE(mirrorStats.SkippedCleanNodes, 1u);
 
     const auto* tfAfter = world.GetComponent<Components::Transform>(groupEnt);
     ASSERT_NE(tfAfter, nullptr);
@@ -9561,6 +9565,272 @@ globalThis.__rtDofOk = typeof PathTracedRenderer.prototype.setDepthOfField === '
     EXPECT_GE(tracer.AccumulatedSamples(), 2u);
     for (uint32_t tid = 10u; tid <= 15u; ++tid)
         tracer.RemoveTexture(tid);
+    tracer.RemoveGeometry(1u);
+    tracer.Shutdown();
+    metalDev->DestroyTexture(dstTex);
+    std::filesystem::remove_all(cacheRoot, ec);
+}
+
+TEST(ThreeJsRuntimeTests, HybridModuleReportsDiagnosticsStatusAndCoverageMode)
+{
+    QuickJsRuntime runtime;
+    std::string error;
+    ModuleLoaderConfig loaderConfig;
+    const std::filesystem::path threeRoot =
+        std::filesystem::path(GE_THREEJS_SOURCE_ROOT) / "Apps" / "WebLibrary" / "ts" / "node_modules" / "three";
+    if (std::filesystem::exists(threeRoot / "build" / "three.webgpu.js"))
+        loaderConfig.ThreeRoot = threeRoot;
+    ASSERT_TRUE(runtime.Initialize(loaderConfig, error)) << error;
+
+    const std::filesystem::path moduleDir =
+        std::filesystem::temp_directory_path() / "lucia_threert_hybrid_diag_test";
+    std::error_code dirEc;
+    std::filesystem::remove_all(moduleDir, dirEc);
+    std::filesystem::create_directories(moduleDir, dirEc);
+    const std::filesystem::path entryMjs = moduleDir / "check.mjs";
+    {
+        std::ofstream mf(entryMjs, std::ios::binary | std::ios::trunc);
+        mf << R"JS(
+import { enableHybridRayTracing, isRayTracingView, rayTracingOptions } from '@threert/three/hybrid';
+const opts = rayTracingOptions({ diagnostics: 'coverage', budget: 'max' });
+let lastCfg = null;
+const mockRenderer = {
+    setPathTracing(cfg) { lastCfg = cfg; },
+    getPathTracingStats() {
+        return {
+            supported: true,
+            hardwareRayQuery: true,
+            samples: 4,
+            compactedBlasCount: 2,
+            inPlaceRefitCount: 5,
+            incrementalVertexUploadCount: 3,
+        };
+    },
+};
+const ctrl = enableHybridRayTracing(mockRenderer, opts);
+const st1 = ctrl.getStatus();
+const st2 = ctrl.setDiagnostics('normals');
+const st3 = ctrl.setEnabled(false);
+globalThis.__hybridDiagOk =
+    opts.diagnostics === 'coverage' &&
+    opts.budget === 'max' &&
+    isRayTracingView({ texture: { userData: { luciaRayTracingView: true } } }) &&
+    st1.active === true &&
+    st1.hardwareRayQuery === true &&
+    st1.reflectionInput === 'hardware-ray-query' &&
+    st1.compactedBlasCount === 2 &&
+    st1.inPlaceRefitCount === 5 &&
+    st1.diagnostics === 'coverage' &&
+    st2.diagnostics === 'normals' &&
+    st2.reflectionGuideReason === 'diagnostic-override' &&
+    lastCfg && lastCfg.diagnosticMode === 2 && lastCfg.enabled === false &&
+    st3.active === false &&
+    st3.rasterReason === 'disabled' &&
+    st3.reflectionInput === 'raster';
+)JS";
+    }
+    const bool evalOk = runtime.EvaluateModuleFile(entryMjs, error);
+    std::filesystem::remove_all(moduleDir, dirEc);
+    ASSERT_TRUE(evalOk) << error;
+
+    JSContext* ctx = runtime.Context();
+    JSValue g = JS_GetGlobalObject(ctx);
+    JSValue okVal = JS_GetPropertyStr(ctx, g, "__hybridDiagOk");
+    EXPECT_TRUE(JS_ToBool(ctx, okVal) > 0);
+    JS_FreeValue(ctx, okVal);
+    JS_FreeValue(ctx, g);
+}
+
+#ifdef GE_THREEJS_HAS_WGPU
+TEST(ThreeJsRuntimeTests, NativeWebGpuBridgeStreamingDirectToBufferCancelAndTelemetry)
+{
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "lucia_wgpu_stream_cache_test";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    std::filesystem::create_directories(tempRoot / "assets", ec);
+    const std::filesystem::path cacheDir = tempRoot / "pipeline_cache";
+    const std::filesystem::path dataFile = tempRoot / "assets" / "mesh.bin";
+    {
+        std::ofstream f(dataFile, std::ios::binary | std::ios::trunc);
+        const uint32_t payload[4] = {0x11223344u, 0x55667788u, 0x99AABBCBu, 0xDDEEFF00u};
+        f.write(reinterpret_cast<const char*>(payload), sizeof(payload));
+    }
+
+    auto runPass = [&](bool checkStreaming) -> WebGpuPipelineTelemetry {
+        QuickJsRuntime runtime;
+        std::string error;
+        EXPECT_TRUE(runtime.Initialize({}, error)) << error;
+        NativeWebGpuBridge bridge;
+        bridge.SetStreamingRootDirectory(tempRoot);
+        bridge.SetPipelineCacheDirectory(cacheDir);
+        EXPECT_TRUE(bridge.Install(runtime, error)) << error;
+
+        std::string script = R"JS(
+(async () => {
+    const adapter = await navigator.gpu.requestAdapter();
+    if (!adapter) { globalThis.__done = { skipped: true }; return; }
+    const device = await adapter.requestDevice();
+    const shader = device.createShaderModule({
+        code: '@compute @workgroup_size(1) fn main() {}'
+    });
+    const pipe = device.createComputePipeline({
+        layout: 'auto',
+        compute: { module: shader, entryPoint: 'main' }
+    });
+    const tel = device.getPipelineTelemetry();
+    if (!CHECK_STREAM) {
+        globalThis.__done = { skipped: false, ok: Boolean(pipe), tel };
+        return;
+    }
+    const escaped = device.streaming.open('../outside.bin');
+    const handle = device.streaming.open('assets/mesh.bin');
+    const gpuBuf = device.createBuffer({
+        size: 16,
+        usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC | GPUBufferUsage.STORAGE,
+    });
+    const op = handle.readToBuffer(gpuBuf, 0, 0, 16);
+    const taken = device.streaming.take(op);
+
+    const opCancel = handle.readToBuffer(gpuBuf, 0, 0, 16);
+    const cancelledFlag = device.streaming.cancel(opCancel);
+    const takenCancel = device.streaming.take(opCancel);
+    handle.close();
+    const times = device.streaming.times();
+
+    globalThis.__done = {
+        skipped: false,
+        ok: Boolean(pipe) && escaped === null && taken.ok === true && taken.bytesRead === 16 &&
+            cancelledFlag === true && takenCancel.cancelled === true &&
+            times.totalBytes === 16 && times.cancelledOps === 1,
+        tel,
+        taken,
+        times,
+    };
+})();
+)JS";
+        const size_t pos = script.find("CHECK_STREAM");
+        if (pos != std::string::npos)
+            script.replace(pos, 12, checkStreaming ? "true" : "false");
+
+        EXPECT_TRUE(runtime.EvaluateScript(script, "<stream-test>", error)) << error;
+        for (int i = 0; i < 64; ++i)
+            runtime.DrainMicrotasks(error);
+        const auto tel = bridge.GetPipelineTelemetry();
+        JSContext* ctx = runtime.Context();
+        JSValue g = JS_GetGlobalObject(ctx);
+        JSValue done = JS_GetPropertyStr(ctx, g, "__done");
+        EXPECT_TRUE(JS_IsObject(done));
+        if (JS_IsObject(done))
+        {
+            JSValue skipV = JS_GetPropertyStr(ctx, done, "skipped");
+            const bool skipped = JS_ToBool(ctx, skipV) > 0;
+            JS_FreeValue(ctx, skipV);
+            if (!skipped)
+            {
+                JSValue okV = JS_GetPropertyStr(ctx, done, "ok");
+                EXPECT_TRUE(JS_ToBool(ctx, okV) > 0);
+                JS_FreeValue(ctx, okV);
+            }
+        }
+        JS_FreeValue(ctx, done);
+        JS_FreeValue(ctx, g);
+        bridge.Shutdown();
+        return tel;
+    };
+
+    const auto tel1 = runPass(true);
+    const auto tel2 = runPass(false);
+    std::filesystem::remove_all(tempRoot, ec);
+    if (tel1.ComputePipelines == 0u)
+        GTEST_SKIP() << "wgpu-native adapter unavailable";
+    EXPECT_GE(tel1.ComputePipelines, 1u);
+    EXPECT_GE(tel2.CacheHits, 1u);
+}
+#endif
+
+TEST(ThreeJsRuntimeTests, NativePathTracerRefitsInPlaceUploadsIncrementallyAndRendersCoverageDiagnostic)
+{
+    Rendering::DeviceDesc metalDesc{};
+    metalDesc.preferredAPI = Rendering::GraphicsAPI::Metal;
+    metalDesc.enableSwapchain = false;
+    auto metalDev = Rendering::DeviceFactory::CreateDevice(metalDesc);
+    if (!metalDev || !metalDev->Initialize(metalDesc) || metalDev->GetAPI() != Rendering::GraphicsAPI::Metal)
+        GTEST_SKIP() << "Metal IDevice unavailable on this platform";
+
+    const std::filesystem::path cacheRoot =
+        std::filesystem::temp_directory_path() / "lucia_threert_pt_refit_diag_test";
+    std::error_code ec;
+    std::filesystem::remove_all(cacheRoot, ec);
+    std::filesystem::create_directories(cacheRoot, ec);
+
+    NativePathTracer tracer;
+    ASSERT_TRUE(tracer.Initialize(metalDev.get(), cacheRoot));
+    ASSERT_TRUE(tracer.IsSupported());
+
+    Rendering::TextureDesc td{};
+    td.width = 16u;
+    td.height = 16u;
+    td.format = static_cast<uint32_t>(Rendering::TextureFormat::RGBA8_UNORM);
+    td.usage = static_cast<uint32_t>(Rendering::TextureUsage::TransferDst | Rendering::TextureUsage::TransferSrc);
+    const Rendering::TextureHandle dstTex = metalDev->CreateTexture(td);
+    ASSERT_TRUE(dstTex.IsValid());
+    Rendering::ResourceState dstState = Rendering::ResourceState::Undefined;
+
+    PathTraceGeometryData geom{};
+    geom.Positions = {-1.0f, -1.0f, 0.0f, 1.0f, -1.0f, 0.0f, 0.0f, 1.0f, 0.0f};
+    geom.Indices = {0u, 1u, 2u};
+    geom.Version = 1u;
+    tracer.UpsertGeometry(1u, geom);
+
+    PathTraceFrameDesc frame{};
+    frame.Width = 16u;
+    frame.Height = 16u;
+    frame.CameraPosition[2] = 3.0f;
+    // Identity view translated by -3 Z, simple perspective.
+    frame.ViewMatrix[14] = -3.0f;
+    frame.ProjectionMatrix[0] = 1.5f;
+    frame.ProjectionMatrix[5] = 1.5f;
+    frame.ProjectionMatrix[10] = -1.002f;
+    frame.ProjectionMatrix[11] = -1.0f;
+    frame.ProjectionMatrix[14] = -0.2f;
+    frame.ProjectionMatrix[15] = 0.0f;
+    PathTraceInstance inst{};
+    inst.GeometryId = 1u;
+    frame.Instances.push_back(inst);
+
+    WebGLPathTracingSettings settings{};
+    settings.Enabled = true;
+    settings.DiagnosticMode = 1u; // Coverage
+    settings.Denoise = false;
+
+    auto renderOnce = [&]() {
+        auto cl = metalDev->CreateCommandList(Rendering::IDevice::QueueType::Graphics);
+        ASSERT_NE(cl, nullptr);
+        cl->Begin();
+        ASSERT_TRUE(tracer.RecordFrame(*cl, settings, frame, dstTex, dstState, 16u, 16u));
+        cl->End();
+        ASSERT_TRUE(metalDev->QueueSubmit(Rendering::IDevice::QueueType::Graphics, {cl.get()}, {}, {}));
+        metalDev->WaitForSubmittedQueueWork(Rendering::IDevice::QueueType::Graphics);
+    };
+
+    renderOnce();
+    // Update 1 promotes static BLAS to dynamic (AllowUpdate = true) with incremental vertex upload.
+    geom.Positions[7] = 1.2f;
+    geom.Version = 2u;
+    tracer.UpsertGeometry(1u, geom);
+    renderOnce();
+    // Update 2 refits in place without destroying/recreating BLAS.
+    geom.Positions[7] = 1.4f;
+    geom.Version = 3u;
+    tracer.UpsertGeometry(1u, geom);
+    renderOnce();
+
+    const NativePathTracerStats stats = tracer.GetStats();
+    EXPECT_GE(stats.InPlaceRefitCount, 1u);
+    EXPECT_GE(stats.IncrementalVertexUploadCount, 1u);
+    EXPECT_EQ(stats.DiagnosticMode, 1u);
+
     tracer.RemoveGeometry(1u);
     tracer.Shutdown();
     metalDev->DestroyTexture(dstTex);

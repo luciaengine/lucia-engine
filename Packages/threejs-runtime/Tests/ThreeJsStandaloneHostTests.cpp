@@ -1,3 +1,6 @@
+#include "Host/StandaloneHostCompatibilityReport.h"
+#include "Host/StandaloneHostDevWatcher.h"
+#include "Host/StandaloneHostFrameBudget.h"
 #include "Host/StandaloneHostHud.h"
 #include "Host/StandaloneHostManifest.h"
 #include "Host/StandaloneHostOptions.h"
@@ -458,6 +461,183 @@ TEST(ThreeJsStandaloneHostTests, ManifestRoundTripsOptionalPathTracingConfig)
     ASSERT_TRUE(LoadStandaloneHostManifestFromJson(kLegacyJson, legacy, error)) << error;
     EXPECT_FALSE(legacy.PathTracing.HasConfig);
     EXPECT_FALSE(legacy.PathTracing.Enabled);
+}
+
+TEST(ThreeJsStandaloneHostTests, CompatibilityReportScrubsSensitiveDataAndEvaluatesVerdict)
+{
+    const std::string scrubbed = StandaloneHostCompatibilityReport::ScrubSensitiveText(
+        "Failed at /Users/alice/dev/app.js and /home/bob/proj and C:\\Users\\carol\\file.js "
+        "contact alice@example.com url https://user:secret@example.org/assets/a.glb?token=12345#frag");
+    EXPECT_EQ(scrubbed.find("alice"), std::string::npos);
+    EXPECT_EQ(scrubbed.find("bob"), std::string::npos);
+    EXPECT_EQ(scrubbed.find("carol"), std::string::npos);
+    EXPECT_EQ(scrubbed.find("example.com"), std::string::npos);
+    EXPECT_EQ(scrubbed.find("secret"), std::string::npos);
+    EXPECT_EQ(scrubbed.find("token=12345"), std::string::npos);
+    EXPECT_NE(scrubbed.find("/Users/<user>/dev/app.js"), std::string::npos);
+    EXPECT_NE(scrubbed.find("/home/<user>/proj"), std::string::npos);
+    EXPECT_NE(scrubbed.find("C:\\Users\\<user>\\file.js"), std::string::npos);
+    EXPECT_NE(scrubbed.find("<email>"), std::string::npos);
+    EXPECT_NE(scrubbed.find("?<redacted>#frag"), std::string::npos);
+
+    StandaloneHostCompatibilityReport okReport;
+    okReport.SetRendererSelection(SelectHostRendererMode(HostRendererMode::WebGpu, true, true));
+    okReport.SetDeviceInfo("Metal", "TestGPU", 1024ull * 1024ull * 1024ull, true);
+    okReport.RecordFeature("webgpu", true, true, true);
+    EXPECT_EQ(okReport.EvaluateVerdict(), CompatibilityVerdict::Ok);
+
+    okReport.AddWarning("Fallback shader used at /Users/dave/shader.wgsl");
+    okReport.AddWarning("Fallback shader used at /Users/eve/shader.wgsl");
+    EXPECT_EQ(okReport.EvaluateVerdict(), CompatibilityVerdict::Limited);
+    ASSERT_EQ(okReport.Warnings().size(), 1u);
+    EXPECT_EQ(okReport.Warnings()[0].Count, 2u);
+
+    okReport.RecordFeature("ray_query", true, true, false);
+    EXPECT_EQ(okReport.EvaluateVerdict(), CompatibilityVerdict::Blocked);
+
+    okReport.AddError("Fatal init error", true);
+    EXPECT_EQ(okReport.EvaluateVerdict(), CompatibilityVerdict::Failed);
+
+    const std::string json = okReport.FormatJson();
+    EXPECT_NE(json.find("\"verdict\": \"failed\""), std::string::npos);
+    EXPECT_EQ(json.find("dave"), std::string::npos);
+    const std::string text = okReport.FormatText();
+    EXPECT_NE(text.find("Compatibility Verdict: failed"), std::string::npos);
+}
+
+TEST(ThreeJsStandaloneHostTests, ParsesBenchmarkCompatBudgetAndDevWatchCliFlags)
+{
+    const std::array<std::string_view, 7> args = {
+        "--entry",
+        "game.js",
+        "--offscreen-bench",
+        "--compat-report",
+        "reports/compat.json",
+        "--frame-budget-ms=16.5",
+        "--dev-watch",
+    };
+    StandaloneHostOptions options{};
+    std::string error;
+    ASSERT_TRUE(ParseStandaloneHostArgs(args, options, error)) << error;
+    EXPECT_EQ(options.BenchmarkMode, HostBenchmarkMode::Offscreen);
+    EXPECT_TRUE(options.Headless);
+    EXPECT_EQ(options.CompatReportPath, std::filesystem::path("reports/compat.json"));
+    EXPECT_NEAR(options.FrameBudgetMs, 16.5, 1e-6);
+    EXPECT_TRUE(options.DevWatch);
+    EXPECT_TRUE(options.SuspendWhenOccluded);
+    EXPECT_TRUE(ValidateStandaloneHostOptions(options, error)) << error;
+
+    const std::array<std::string_view, 3> noSuspendArgs = {"--entry", "game.js", "--no-suspend-when-occluded"};
+    ASSERT_TRUE(ParseStandaloneHostArgs(noSuspendArgs, options, error)) << error;
+    EXPECT_FALSE(options.SuspendWhenOccluded);
+
+    EXPECT_FALSE(ParseStandaloneHostArgs(
+        std::array<std::string_view, 4>{"--entry", "game.js", "--bench", "--window-bench"}, options, error));
+    EXPECT_FALSE(ParseStandaloneHostArgs(
+        std::array<std::string_view, 4>{"--entry", "game.js", "--frame-budget-ms", "0.2"}, options, error));
+    EXPECT_FALSE(ParseStandaloneHostArgs(
+        std::array<std::string_view, 4>{"--entry", "game.js", "--compat-report", ""}, options, error));
+}
+
+TEST(ThreeJsStandaloneHostTests, FrameBudgetAdaptsScaleAndSppWithHysteresis)
+{
+    FrameBudgetConfig cfg{};
+    cfg.TargetBudgetMs = 16.0;
+    cfg.MinScale = 0.5;
+    cfg.MaxScale = 1.0;
+    cfg.StepDown = 0.1;
+    cfg.StepUp = 0.1;
+    cfg.CooldownFrames = 4;
+    cfg.EmaAlpha = 1.0;
+    cfg.MaxSpp = 2;
+    StandaloneHostFrameBudget budget(cfg);
+
+    bool scaledDown = false;
+    for (int i = 0; i < 6; ++i)
+    {
+        const auto d = budget.Update(FrameTimingSample{.CpuMs = 20.0, .GpuMs = 21.0, .PresentMs = 2.0});
+        if (d.ScaleChanged)
+            scaledDown = true;
+    }
+    EXPECT_TRUE(scaledDown);
+    EXPECT_LT(budget.CurrentScale(), 1.0);
+
+    bool recovered = false;
+    for (int i = 0; i < 20; ++i)
+    {
+        const auto d = budget.Update(FrameTimingSample{.CpuMs = 5.0, .GpuMs = 6.0, .PresentMs = 1.0});
+        if (d.ScaleChanged && d.RenderScale >= 1.0)
+            recovered = true;
+    }
+    EXPECT_TRUE(recovered);
+    EXPECT_DOUBLE_EQ(budget.CurrentScale(), 1.0);
+    EXPECT_EQ(budget.CurrentSpp(), 2u);
+
+    // Present-deadline overrun pushes effective frame time over budget and drops SPP first.
+    for (int i = 0; i < 6; ++i)
+        budget.Update(FrameTimingSample{.CpuMs = 10.0, .GpuMs = 10.0, .PresentMs = 24.0});
+    EXPECT_EQ(budget.CurrentSpp(), 1u);
+}
+
+TEST(ThreeJsStandaloneHostTests, DevWatcherDebouncesAndIgnoresNodeModules)
+{
+    ScopedTempDir tmp("dev_watcher");
+    const std::filesystem::path appJs = tmp.Path() / "app.js";
+    const std::filesystem::path ignoredJs = tmp.Path() / "node_modules" / "pkg" / "index.js";
+    const std::filesystem::path ignoredTxt = tmp.Path() / "notes.txt";
+    WriteTextFile(appJs, "export const v = 1;\n");
+    WriteTextFile(ignoredJs, "export const n = 1;\n");
+    WriteTextFile(ignoredTxt, "ignore me\n");
+
+    StandaloneHostDevWatcher watcher(150u);
+    watcher.AddWatchRoot(tmp.Path());
+    watcher.RefreshBaseline();
+    EXPECT_EQ(watcher.TrackedFileCount(), 1u);
+
+    std::vector<std::filesystem::path> changed;
+    EXPECT_FALSE(watcher.Poll(100u, changed));
+
+    WriteTextFile(appJs, "export const v = 2;\n");
+    std::filesystem::last_write_time(appJs, std::filesystem::last_write_time(appJs) + std::chrono::seconds(2));
+    WriteTextFile(ignoredJs, "export const n = 2;\n");
+    WriteTextFile(ignoredTxt, "still ignored\n");
+
+    EXPECT_FALSE(watcher.Poll(200u, changed));
+    EXPECT_FALSE(watcher.Poll(300u, changed));
+    EXPECT_TRUE(watcher.Poll(400u, changed));
+    ASSERT_EQ(changed.size(), 1u);
+    EXPECT_EQ(changed[0].filename(), "app.js");
+}
+
+TEST(ThreeJsStandaloneHostTests, HudBenchmarkSummaryComputesPercentilesAndTimingMeans)
+{
+    StandaloneHostHud hud({});
+    hud.SetRendererInfo(HostRendererMode::WebGpu, "TestGPU");
+    hud.RecordSuspendedFrame();
+    for (int i = 1; i <= 10; ++i)
+    {
+        hud.RecordBenchmarkSample(HostBenchmarkSample{
+            .FrameMs = static_cast<double>(i * 2),
+            .SubmitMs = 1.0,
+            .PresentMs = 2.0,
+            .GpuWaitMs = 3.0,
+            .AcquireAttempts = 1u,
+        });
+    }
+    const HostBenchmarkSummary s = hud.GetBenchmarkSummary();
+    EXPECT_EQ(s.FrameCount, 10u);
+    EXPECT_EQ(s.SuspendedFrames, 1u);
+    EXPECT_EQ(s.TotalAcquireAttempts, 10u);
+    EXPECT_NEAR(s.MeanMs, 11.0, 1e-6);
+    EXPECT_NEAR(s.P50Ms, 10.0, 1e-6);
+    EXPECT_NEAR(s.P95Ms, 20.0, 1e-6);
+    EXPECT_NEAR(s.MeanSubmitMs, 1.0, 1e-6);
+    EXPECT_NEAR(s.MeanPresentMs, 2.0, 1e-6);
+    EXPECT_NEAR(s.MeanGpuWaitMs, 3.0, 1e-6);
+
+    const std::string json = hud.FormatBenchmarkSummaryJson("bench");
+    EXPECT_NE(json.find("\"mode\": \"bench\""), std::string::npos);
+    EXPECT_NE(json.find("\"suspendedFrames\": 1"), std::string::npos);
 }
 
 } // namespace

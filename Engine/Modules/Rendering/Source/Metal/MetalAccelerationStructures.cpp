@@ -33,6 +33,14 @@ constexpr uint64_t kScratchAlignment = 256;
 
 constexpr uint64_t kMinScratchBytes = 1ull << 20;
 
+// Amortized two-phase BLAS compaction settings: skip tiny meshes where the
+// size query + copy overhead outweighs savings, and cap per-frame compactions
+// to prevent frame spikes on large scene loads.
+constexpr uint32_t kMinCompactionTriangles = 1024u;
+constexpr size_t kMaxCompactionsPerFrame   = 8u;
+constexpr uint32_t kMaxCompactionSlots     = 512u;
+constexpr uint64_t kCompactionReadbackLagFrames = 3u;
+
 // Vulkan packs customIndex/mask and sbtOffset/flags into the low 24 / high 8
 // bits of two words (VkAccelerationStructureInstanceKHR bitfields). The engine
 // writes that layout on every backend, so Metal decodes it here.
@@ -154,6 +162,11 @@ MetalAccelerationStructures::~MetalAccelerationStructures()
     if (m_Scratch.IsValid())
     {
         m_Device.DestroyBuffer(m_Scratch);
+    }
+    if (m_CompactionSizeBuf.IsValid())
+    {
+        m_Device.DestroyBuffer(m_CompactionSizeBuf);
+        m_CompactionSizeBuf = {};
     }
 }
 
@@ -378,6 +391,82 @@ bool MetalAccelerationStructures::EnsureScratchCapacity(uint64_t bytes)
     return true;
 }
 
+bool MetalAccelerationStructures::EnsureCompactionSizeBuffer()
+{
+    if (m_CompactionSizeBuf.IsValid())
+    {
+        return true;
+    }
+    BufferDesc desc{};
+    desc.size        = static_cast<uint64_t>(kMaxCompactionSlots) * sizeof(uint64_t);
+    desc.usage       = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+    desc.memoryUsage = BufferMemoryUsage::Readback;
+    desc.debugName   = "SceneAS.BLAS.CompactionSizes";
+    m_CompactionSizeBuf = m_Device.CreateBuffer(desc);
+    if (!m_CompactionSizeBuf.IsValid())
+    {
+        return false;
+    }
+    MTL::Buffer* raw = ResolveBuffer(m_Device, m_CompactionSizeBuf);
+    if (raw != nullptr && raw->contents() != nullptr)
+    {
+        std::memset(raw->contents(), 0, static_cast<size_t>(desc.size));
+    }
+    m_FreeCompactionSlots.clear();
+    m_FreeCompactionSlots.reserve(kMaxCompactionSlots);
+    for (uint32_t i = kMaxCompactionSlots; i > 0u; --i)
+    {
+        m_FreeCompactionSlots.push_back(i - 1u);
+    }
+    return true;
+}
+
+uint32_t MetalAccelerationStructures::AllocateCompactionSlot(BlasSlot& slot)
+{
+    if (!EnsureCompactionSizeBuffer() || m_FreeCompactionSlots.empty())
+    {
+        return UINT32_MAX;
+    }
+    const uint32_t slotIdx = m_FreeCompactionSlots.back();
+    m_FreeCompactionSlots.pop_back();
+    MTL::Buffer* raw = ResolveBuffer(m_Device, m_CompactionSizeBuf);
+    if (raw != nullptr && raw->contents() != nullptr)
+    {
+        static_cast<uint64_t*>(raw->contents())[slotIdx] = 0u;
+    }
+    slot.CompactionSlot       = slotIdx;
+    slot.CompactionQueryFrame = m_FrameClock;
+    return slotIdx;
+}
+
+void MetalAccelerationStructures::RecordCompactionSizeQuery(CommandList& cmd,
+                                                            MTL::AccelerationStructure* as,
+                                                            uint32_t slotIdx) const
+{
+    MTL::Buffer* sizeBuf = ResolveBuffer(m_Device, m_CompactionSizeBuf);
+    if (sizeBuf == nullptr || as == nullptr || slotIdx >= kMaxCompactionSlots)
+    {
+        return;
+    }
+    const uint64_t offset = static_cast<uint64_t>(slotIdx) * sizeof(uint64_t);
+    if (m_Device.UsesMetal4())
+    {
+        auto& list = static_cast<Metal4CommandList&>(cmd);
+        list.StageBarrier(MTL::StageAccelerationStructure, MTL::StageAccelerationStructure);
+        if (MTL4::ComputeCommandEncoder* encoder = list.EnsureComputeEncoder())
+        {
+            encoder->writeCompactedAccelerationStructureSize(
+                as, MTL4::BufferRange::Make(sizeBuf->gpuAddress() + offset, sizeof(uint64_t)));
+        }
+        return;
+    }
+    if (MTL::AccelerationStructureCommandEncoder* encoder =
+            static_cast<MetalCommandList&>(cmd).EnsureAccelerationStructureEncoder())
+    {
+        encoder->writeCompactedAccelerationStructureSize(as, sizeBuf, offset, MTL::DataTypeULong);
+    }
+}
+
 AccelerationStructureHandle MetalAccelerationStructures::CreateBlas(const BlasTriangleGeometry& geometry)
 {
     if (geometry.IndexCount < 3u)
@@ -398,14 +487,17 @@ AccelerationStructureHandle MetalAccelerationStructures::CreateBlas(const BlasTr
         return {};
     }
 
+    const uint32_t triangleCount = geometry.IndexCount / 3u;
     BlasSlot slot{};
-    slot.As           = as;
-    slot.StorageBytes = sizes.accelerationStructureSize;
-    slot.BuildSize    = sizes.buildScratchBufferSize;
-    slot.RefitSize    = sizes.refitScratchBufferSize;
-    slot.AllowUpdate  = geometry.AllowUpdate;
-    slot.BuiltOnce    = false;
-    slot.Live         = true;
+    slot.As              = as;
+    slot.StorageBytes    = sizes.accelerationStructureSize;
+    slot.BuildSize       = sizes.buildScratchBufferSize;
+    slot.RefitSize       = sizes.refitScratchBufferSize;
+    slot.AllowUpdate     = geometry.AllowUpdate;
+    slot.AllowCompaction = geometry.AllowCompaction && !geometry.AllowUpdate &&
+                           triangleCount >= kMinCompactionTriangles;
+    slot.BuiltOnce       = false;
+    slot.Live            = true;
     m_Blas.push_back(slot);
     ++m_LiveBlasCount;
     m_TotalBlasBytes += slot.StorageBytes;
@@ -475,6 +567,14 @@ void MetalAccelerationStructures::RecordBlasBuild(CommandList& cmd,
     }
     RecordBuild(cmd, slot.As, descriptor, scratch, slot.ScratchOffset, slot.BuildSize);
     slot.BuiltOnce = true;
+    if (slot.AllowCompaction && !slot.Compacted && slot.CompactionSlot == UINT32_MAX)
+    {
+        const uint32_t slotIdx = AllocateCompactionSlot(slot);
+        if (slotIdx != UINT32_MAX)
+        {
+            RecordCompactionSizeQuery(cmd, slot.As, slotIdx);
+        }
+    }
 }
 
 void MetalAccelerationStructures::RecordBlasBuildBatch(CommandList& cmd, std::span<const BlasBuildRequest> builds)
@@ -513,6 +613,122 @@ void MetalAccelerationStructures::RecordBlasBuildBatch(CommandList& cmd, std::sp
         {
             RecordBuild(cmd, slot.As, descriptor, scratch, slot.ScratchOffset, slot.BuildSize);
             slot.BuiltOnce = true;
+            if (slot.AllowCompaction && !slot.Compacted && slot.CompactionSlot == UINT32_MAX)
+            {
+                const uint32_t slotIdx = AllocateCompactionSlot(slot);
+                if (slotIdx != UINT32_MAX)
+                {
+                    RecordCompactionSizeQuery(cmd, slot.As, slotIdx);
+                }
+            }
+        }
+    }
+}
+
+void MetalAccelerationStructures::PreparePendingCompactions(std::vector<BlasCompactionOp>& outOps)
+{
+    outOps.clear();
+    if (!m_CompactionSizeBuf.IsValid())
+    {
+        return;
+    }
+    MTL::Buffer* sizeBuf = ResolveBuffer(m_Device, m_CompactionSizeBuf);
+    if (sizeBuf == nullptr || sizeBuf->contents() == nullptr)
+    {
+        return;
+    }
+    const auto* sizes = static_cast<const uint64_t*>(sizeBuf->contents());
+
+    for (BlasSlot& slot : m_Blas)
+    {
+        if (outOps.size() >= kMaxCompactionsPerFrame)
+        {
+            break;
+        }
+        if (!slot.Live || slot.Compacted || !slot.AllowCompaction || slot.CompactionSlot == UINT32_MAX ||
+            slot.As == nullptr)
+        {
+            continue;
+        }
+        if (m_FrameClock < slot.CompactionQueryFrame + kCompactionReadbackLagFrames)
+        {
+            continue;
+        }
+
+        const uint32_t slotIdx       = slot.CompactionSlot;
+        const uint64_t compactedSize = sizes[slotIdx];
+        m_FreeCompactionSlots.push_back(slotIdx);
+        slot.CompactionSlot = UINT32_MAX;
+
+        if (compactedSize == 0u || compactedSize >= slot.StorageBytes)
+        {
+            slot.AllowCompaction = false;
+            continue;
+        }
+
+        MTL::AccelerationStructure* compactedAs = NewStructure(compactedSize, "SceneAS.BLAS.Compacted");
+        if (compactedAs == nullptr)
+        {
+            slot.AllowCompaction = false;
+            continue;
+        }
+
+        MTL::AccelerationStructure* oldAs = slot.As;
+        const uint64_t oldBytes           = slot.StorageBytes;
+
+        DeferDestroy(oldAs, BufferHandle{});
+        slot.As           = compactedAs;
+        slot.StorageBytes = compactedSize;
+        slot.Compacted    = true;
+        m_TotalBlasBytes -= oldBytes;
+        m_TotalBlasBytes += compactedSize;
+        ++m_CompactedBlasCount;
+
+        outOps.push_back(BlasCompactionOp{
+            static_cast<uint64_t>(reinterpret_cast<uintptr_t>(oldAs)),
+            static_cast<uint64_t>(reinterpret_cast<uintptr_t>(compactedAs)),
+        });
+    }
+}
+
+void MetalAccelerationStructures::RecordBlasCompactions(CommandList& cmd,
+                                                        std::span<const BlasCompactionOp> ops)
+{
+    if (ops.empty())
+    {
+        return;
+    }
+    if (m_Device.UsesMetal4())
+    {
+        auto& list = static_cast<Metal4CommandList&>(cmd);
+        if (MTL4::ComputeCommandEncoder* encoder = list.EnsureComputeEncoder())
+        {
+            for (const BlasCompactionOp& op : ops)
+            {
+                if (op.SrcNative == 0u || op.DstNative == 0u)
+                {
+                    continue;
+                }
+                auto* src = reinterpret_cast<MTL::AccelerationStructure*>(static_cast<uintptr_t>(op.SrcNative));
+                auto* dst = reinterpret_cast<MTL::AccelerationStructure*>(static_cast<uintptr_t>(op.DstNative));
+                encoder->copyAndCompactAccelerationStructure(src, dst);
+            }
+        }
+        list.StageBarrier(MTL::StageAccelerationStructure, MTL::StageAccelerationStructure);
+        return;
+    }
+    if (MTL::AccelerationStructureCommandEncoder* encoder =
+            static_cast<MetalCommandList&>(cmd).EnsureAccelerationStructureEncoder())
+    {
+        for (const BlasCompactionOp& op : ops)
+        {
+            if (op.SrcNative == 0u || op.DstNative == 0u)
+            {
+                continue;
+            }
+            auto* src = reinterpret_cast<MTL::AccelerationStructure*>(static_cast<uintptr_t>(op.SrcNative));
+            auto* dst = reinterpret_cast<MTL::AccelerationStructure*>(static_cast<uintptr_t>(op.DstNative));
+            encoder->copyAndCompactAccelerationStructure(src, dst);
         }
     }
 }
@@ -529,9 +745,11 @@ uint64_t MetalAccelerationStructures::GetBlasDeviceAddress(AccelerationStructure
     return slot.Live ? blas.id : 0;
 }
 
-void MetalAccelerationStructures::DeferDestroy(MTL::AccelerationStructure* as, BufferHandle storage)
+void MetalAccelerationStructures::DeferDestroy(MTL::AccelerationStructure* as,
+                                               BufferHandle storage,
+                                               uint32_t compactionSlot)
 {
-    m_PendingDestroy.push_back(PendingDestroy{as, storage, m_FrameClock});
+    m_PendingDestroy.push_back(PendingDestroy{as, storage, m_FrameClock, compactionSlot});
 }
 
 void MetalAccelerationStructures::DestroyBlas(AccelerationStructureHandle blas)
@@ -545,7 +763,7 @@ void MetalAccelerationStructures::DestroyBlas(AccelerationStructureHandle blas)
     {
         return;
     }
-    DeferDestroy(slot.As, BufferHandle{});
+    DeferDestroy(slot.As, BufferHandle{}, slot.CompactionSlot);
     m_TotalBlasBytes -= slot.StorageBytes;
     --m_LiveBlasCount;
     slot = BlasSlot{};  // Live=false; index stays burned (no recycling)
@@ -561,13 +779,14 @@ uint64_t MetalAccelerationStructures::ReleaseAllStructures()
         {
             continue;
         }
-        DeferDestroy(slot.As, BufferHandle{});
+        DeferDestroy(slot.As, BufferHandle{}, slot.CompactionSlot);
         releasedBytes += slot.StorageBytes;
     }
     // New BLAS handle generation: ids restart at 1 (see the interface doc).
     m_Blas.clear();
-    m_LiveBlasCount  = 0;
-    m_TotalBlasBytes = 0;
+    m_LiveBlasCount      = 0;
+    m_TotalBlasBytes     = 0;
+    m_CompactedBlasCount = 0;
 
     // Legal only while no consumer holds a TLAS slot (see the interface doc),
     // so no slot content is left to release.
@@ -884,6 +1103,10 @@ void MetalAccelerationStructures::CollectGarbage()
                       if (pending.Storage.IsValid())
                       {
                           m_Device.DestroyBuffer(pending.Storage);
+                      }
+                      if (pending.CompactionSlot != UINT32_MAX && m_CompactionSizeBuf.IsValid())
+                      {
+                          m_FreeCompactionSlots.push_back(pending.CompactionSlot);
                       }
                       return true;
                   });

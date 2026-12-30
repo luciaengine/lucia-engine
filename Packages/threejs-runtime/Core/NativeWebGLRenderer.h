@@ -138,6 +138,7 @@ public:
     const WebGLPathTracingSettings& PathTracingSettings() const { return m_PathTracingSettings; }
     bool IsPathTracingSupported() const;
     uint32_t PathTracingAccumulatedSamples() const;
+    NativePathTracerStats GetPathTracingStats() const;
     void ResetPathTracingAccumulation();
     bool HasPendingPathTraceFrame() const { return m_HasPendingPathTraceFrame; }
     void EnqueuePathTraceFrame(PathTraceFrameDesc frame);

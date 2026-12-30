@@ -10,9 +10,19 @@
 #endif
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <future>
+#include <memory>
 #include <mutex>
 #include <unordered_map>
+#include <unordered_set>
+
+#include <nlohmann/json.hpp>
 
 namespace GameEngine::ThreeJsRuntime
 {
@@ -560,6 +570,7 @@ struct NativeWebGpuBridge::Impl
     std::unordered_map<uint32_t, WGPUTextureView> TextureViews;
     std::unordered_map<uint32_t, WGPUSampler> Samplers;
     std::unordered_map<uint32_t, WGPUShaderModule> ShaderModules;
+    std::unordered_map<uint32_t, uint64_t> ShaderModuleHashes;
     std::unordered_map<uint32_t, WGPUBindGroupLayout> BindGroupLayouts;
     std::unordered_map<uint32_t, WGPUPipelineLayout> PipelineLayouts;
     std::unordered_map<uint32_t, WGPUBindGroup> BindGroups;
@@ -644,6 +655,159 @@ struct NativeWebGpuBridge::Impl
     };
     std::unordered_map<uint32_t, std::vector<ShaderCompilationMsg>> ShaderCompilationMessages;
     std::vector<UserErrorScopeEntry> UserErrorScopes;
+
+    // Pipeline compile telemetry & descriptor metadata cache.
+    std::filesystem::path PipelineCacheDir;
+    std::filesystem::path StreamingRootDir;
+    std::unordered_set<std::string> KnownPipelineHashes;
+    bool PipelineCacheLoaded = false;
+    bool FirstPipelinesLogged = false;
+    uint64_t RenderPipelinesCompiled = 0;
+    uint64_t ComputePipelinesCompiled = 0;
+    uint64_t PipelineCacheHits = 0;
+    double FirstPipelinesMs = 0.0;
+    double TotalPipelineCompileMs = 0.0;
+
+    static uint64_t Fnv1a64(std::string_view text)
+    {
+        uint64_t h = 14695981039346656037ull;
+        for (unsigned char c : text)
+        {
+            h ^= c;
+            h *= 1099511628211ull;
+        }
+        return h;
+    }
+
+    static std::string HashHex(uint64_t v)
+    {
+        static constexpr char kHex[] = "0123456789abcdef";
+        std::string out(16, '0');
+        for (int i = 15; i >= 0; --i)
+        {
+            out[static_cast<size_t>(i)] = kHex[v & 0xFu];
+            v >>= 4u;
+        }
+        return out;
+    }
+
+    void EnsurePipelineCacheLoaded()
+    {
+        if (PipelineCacheLoaded)
+            return;
+        PipelineCacheLoaded = true;
+        if (PipelineCacheDir.empty())
+        {
+            if (const char* envDir = std::getenv("GE_WEBGPU_PIPELINE_CACHE"); envDir && envDir[0] != '\0')
+                PipelineCacheDir = std::filesystem::path(envDir);
+        }
+        if (PipelineCacheDir.empty())
+            return;
+        const std::filesystem::path metaPath = PipelineCacheDir / "pipeline_index.json";
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(metaPath, ec) || ec)
+            return;
+        std::ifstream in(metaPath, std::ios::binary);
+        if (!in.is_open())
+            return;
+        try
+        {
+            nlohmann::json doc = nlohmann::json::parse(in, nullptr, false);
+            if (doc.is_object() && doc.contains("hashes") && doc["hashes"].is_array())
+            {
+                for (const auto& entry : doc["hashes"])
+                {
+                    if (entry.is_string())
+                        KnownPipelineHashes.insert(entry.get<std::string>());
+                }
+            }
+        }
+        catch (...)
+        {
+        }
+    }
+
+    void PersistPipelineCacheIndex() const
+    {
+        if (PipelineCacheDir.empty())
+            return;
+        std::error_code ec;
+        std::filesystem::create_directories(PipelineCacheDir, ec);
+        if (ec)
+            return;
+        nlohmann::json doc;
+        doc["version"] = 1;
+        nlohmann::json hashes = nlohmann::json::array();
+        for (const std::string& h : KnownPipelineHashes)
+            hashes.push_back(h);
+        doc["hashes"] = std::move(hashes);
+        const std::filesystem::path metaPath = PipelineCacheDir / "pipeline_index.json";
+        std::ofstream out(metaPath, std::ios::binary | std::ios::trunc);
+        if (out.is_open())
+            out << doc.dump();
+    }
+
+    void RecordPipelineCompiled(bool isCompute, std::string_view keyText, double compileMs)
+    {
+        EnsurePipelineCacheLoaded();
+        if (isCompute)
+            ++ComputePipelinesCompiled;
+        else
+            ++RenderPipelinesCompiled;
+
+        TotalPipelineCompileMs += compileMs;
+        const std::string keyHash = HashHex(Fnv1a64(keyText));
+        const bool hit = KnownPipelineHashes.contains(keyHash);
+        if (hit)
+        {
+            ++PipelineCacheHits;
+        }
+        else
+        {
+            KnownPipelineHashes.insert(keyHash);
+            PersistPipelineCacheIndex();
+        }
+
+        if (!FirstPipelinesLogged)
+        {
+            FirstPipelinesLogged = true;
+            FirstPipelinesMs = compileMs;
+            Logger::Log::Info(
+                "[NativeWebGpu] [first-pipelines] kind={} compileMs={:.2f} cacheHit={} shaders={}",
+                isCompute ? "compute" : "render", compileMs, hit ? 1 : 0, CompiledShaderCount);
+        }
+    }
+
+    // Direct file-to-GPUBuffer native streaming manager.
+    struct StreamHandle
+    {
+        std::filesystem::path Path;
+        uint64_t FileSize = 0;
+    };
+    struct StreamReadResult
+    {
+        bool Ok = false;
+        bool Cancelled = false;
+        std::vector<uint8_t> Data;
+        double IoMs = 0.0;
+        std::string Error;
+    };
+    struct StreamOp
+    {
+        uint32_t BufferId = 0;
+        uint64_t DstOffset = 0;
+        std::shared_ptr<std::atomic_bool> Cancelled = std::make_shared<std::atomic_bool>(false);
+        std::future<StreamReadResult> Future;
+    };
+    uint32_t NextStreamId = 1;
+    uint32_t NextStreamOpId = 1;
+    std::unordered_map<uint32_t, StreamHandle> OpenStreams;
+    std::unordered_map<uint32_t, StreamOp> PendingStreamOps;
+    uint64_t StreamTotalOps = 0;
+    uint64_t StreamCancelledOps = 0;
+    uint64_t StreamTotalBytes = 0;
+    double StreamTotalIoMs = 0.0;
+    double StreamTotalUploadMs = 0.0;
 
     static void ParseWgslLineCol(std::string_view msg, uint64_t& outLine, uint64_t& outCol)
     {
@@ -830,6 +994,43 @@ std::string NativeWebGpuBridge::LastError() const
 #else
     return {};
 #endif
+}
+
+void NativeWebGpuBridge::SetPipelineCacheDirectory(const std::filesystem::path& dir)
+{
+    m_PipelineCacheDir = dir;
+    if (m_Impl)
+    {
+        m_Impl->PipelineCacheDir = dir;
+        m_Impl->PipelineCacheLoaded = false;
+    }
+}
+
+void NativeWebGpuBridge::SetStreamingRootDirectory(const std::filesystem::path& dir)
+{
+    m_StreamingRootDir = dir;
+    if (m_Impl)
+        m_Impl->StreamingRootDir = dir;
+}
+
+WebGpuPipelineTelemetry NativeWebGpuBridge::GetPipelineTelemetry() const
+{
+    WebGpuPipelineTelemetry t{};
+    if (!m_Impl)
+    {
+        t.CacheDirectory = m_PipelineCacheDir.string();
+        return t;
+    }
+#ifdef GE_THREEJS_HAS_WGPU
+    t.ShaderModules = m_Impl->CompiledShaderCount;
+    t.RenderPipelines = m_Impl->RenderPipelinesCompiled;
+    t.ComputePipelines = m_Impl->ComputePipelinesCompiled;
+    t.FirstPipelinesMs = m_Impl->FirstPipelinesMs;
+    t.TotalCompileMs = m_Impl->TotalPipelineCompileMs;
+    t.CacheHits = m_Impl->PipelineCacheHits;
+    t.CacheDirectory = m_Impl->PipelineCacheDir.string();
+#endif
+    return t;
 }
 
 void NativeWebGpuBridge::SetZeroCopyPreferred(bool enabled, void* expectedNativeDevice)
@@ -1488,6 +1689,7 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         if (mod)
         {
             im->ShaderModules[id] = mod;
+            im->ShaderModuleHashes[id] = NativeWebGpuBridge::Impl::Fnv1a64(code);
             ++im->CompiledShaderCount;
         }
         if (hasErr)
@@ -1802,17 +2004,25 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
 
         JSValue compVal = JS_GetPropertyStr(ctx, argv[0], "compute");
         JSValue modVal = JS_GetPropertyStr(ctx, compVal, "module");
-        if (auto mit = b->m_Impl->ShaderModules.find(ExtractGpuId(ctx, modVal)); mit != b->m_Impl->ShaderModules.end())
+        const uint32_t compModId = ExtractGpuId(ctx, modVal);
+        if (auto mit = b->m_Impl->ShaderModules.find(compModId); mit != b->m_Impl->ShaderModules.end())
             d.compute.module = mit->second;
         const std::string ep = JsPropStr(ctx, compVal, "entryPoint", "main");
         d.compute.entryPoint = ToSv(ep);
         JS_FreeValue(ctx, modVal);
         JS_FreeValue(ctx, compVal);
 
+        const auto t0 = std::chrono::steady_clock::now();
         WGPUComputePipeline cp = wgpuDeviceCreateComputePipeline(b->m_Impl->Device, &d);
+        const double compileMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         if (!cp) return JS_NULL;
         const uint32_t id = b->m_Impl->NextId++;
         b->m_Impl->ComputePipelines[id] = cp;
+        const auto hIt = b->m_Impl->ShaderModuleHashes.find(compModId);
+        const uint64_t compHash = (hIt != b->m_Impl->ShaderModuleHashes.end()) ? hIt->second : 0u;
+        const std::string pkey = "c:" + ep + ":" + NativeWebGpuBridge::Impl::HashHex(compHash);
+        b->m_Impl->RecordPipelineCompiled(true, pkey, compileMs);
         return MakeGpuHandle(ctx, id);
     }, 1);
 
@@ -1843,7 +2053,8 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
 
         JSValue vertVal = JS_GetPropertyStr(ctx, argv[0], "vertex");
         JSValue vmodVal = JS_GetPropertyStr(ctx, vertVal, "module");
-        if (auto mit = b->m_Impl->ShaderModules.find(ExtractGpuId(ctx, vmodVal)); mit != b->m_Impl->ShaderModules.end())
+        const uint32_t vertModId = ExtractGpuId(ctx, vmodVal);
+        if (auto mit = b->m_Impl->ShaderModules.find(vertModId); mit != b->m_Impl->ShaderModules.end())
             d.vertex.module = mit->second;
         JS_FreeValue(ctx, vmodVal);
         const std::string vep = JsPropStr(ctx, vertVal, "entryPoint", "main");
@@ -1937,10 +2148,12 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         std::string fep = "main";
         std::vector<WGPUColorTargetState> cts;
         std::vector<WGPUBlendState> blends;
+        uint32_t fragModId = 0u;
         JSValue fragVal = JS_GetPropertyStr(ctx, argv[0], "fragment");
         if (JS_IsObject(fragVal)) {
             JSValue fmodVal = JS_GetPropertyStr(ctx, fragVal, "module");
-            if (auto mit = b->m_Impl->ShaderModules.find(ExtractGpuId(ctx, fmodVal)); mit != b->m_Impl->ShaderModules.end())
+            fragModId = ExtractGpuId(ctx, fmodVal);
+            if (auto mit = b->m_Impl->ShaderModules.find(fragModId); mit != b->m_Impl->ShaderModules.end())
                 frag.module = mit->second;
             JS_FreeValue(ctx, fmodVal);
             fep = JsPropStr(ctx, fragVal, "entryPoint", "main");
@@ -1989,10 +2202,20 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         }
         JS_FreeValue(ctx, fragVal);
 
+        const auto t0 = std::chrono::steady_clock::now();
         WGPURenderPipeline rp = wgpuDeviceCreateRenderPipeline(b->m_Impl->Device, &d);
+        const double compileMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         if (!rp) return JS_NULL;
         const uint32_t id = b->m_Impl->NextId++;
         b->m_Impl->RenderPipelines[id] = rp;
+        const auto vHashIt = b->m_Impl->ShaderModuleHashes.find(vertModId);
+        const auto fHashIt = b->m_Impl->ShaderModuleHashes.find(fragModId);
+        const uint64_t vHash = (vHashIt != b->m_Impl->ShaderModuleHashes.end()) ? vHashIt->second : 0u;
+        const uint64_t fHash = (fHashIt != b->m_Impl->ShaderModuleHashes.end()) ? fHashIt->second : 0u;
+        const std::string pkey = "r:" + vep + ":" + NativeWebGpuBridge::Impl::HashHex(vHash) + ":" +
+                                 fep + ":" + NativeWebGpuBridge::Impl::HashHex(fHash);
+        b->m_Impl->RecordPipelineCompiled(false, pkey, compileMs);
         return MakeGpuHandle(ctx, id);
     }, 1);
 
@@ -2861,7 +3084,259 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         }
         return JS_UNDEFINED;
     }, 2);
+    addC("__luciaWgpuGetPipelineTelemetry", [](JSContext* ctx, JSValueConst, int, JSValueConst*) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        const WebGpuPipelineTelemetry t = b ? b->GetPipelineTelemetry() : WebGpuPipelineTelemetry{};
+        JSValue out = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, out, "shaderModules", JS_NewInt64(ctx, static_cast<int64_t>(t.ShaderModules)));
+        JS_SetPropertyStr(ctx, out, "renderPipelines", JS_NewInt64(ctx, static_cast<int64_t>(t.RenderPipelines)));
+        JS_SetPropertyStr(ctx, out, "computePipelines", JS_NewInt64(ctx, static_cast<int64_t>(t.ComputePipelines)));
+        JS_SetPropertyStr(ctx, out, "firstPipelinesMs", JS_NewFloat64(ctx, t.FirstPipelinesMs));
+        JS_SetPropertyStr(ctx, out, "totalCompileMs", JS_NewFloat64(ctx, t.TotalCompileMs));
+        JS_SetPropertyStr(ctx, out, "cacheHits", JS_NewInt64(ctx, static_cast<int64_t>(t.CacheHits)));
+        JS_SetPropertyStr(ctx, out, "cacheDirectory", JS_NewString(ctx, t.CacheDirectory.c_str()));
+        return out;
+    }, 0);
+
+    addC("__luciaWgpuStreamOpen", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (!b || !b->m_Impl || argc < 1 || !JS_IsStringCtx(ctx, argv[0]))
+            return JS_NULL;
+        const char* rawPath = JS_ToCString(ctx, argv[0]);
+        if (!rawPath)
+            return JS_NULL;
+        std::filesystem::path requested(rawPath);
+        JS_FreeCString(ctx, rawPath);
+
+        std::error_code ec;
+        std::filesystem::path resolved = requested;
+        if (!b->m_Impl->StreamingRootDir.empty())
+        {
+            const std::filesystem::path rootCanon = std::filesystem::weakly_canonical(b->m_Impl->StreamingRootDir, ec);
+            if (ec)
+                return JS_NULL;
+            if (requested.is_relative())
+                resolved = std::filesystem::weakly_canonical(rootCanon / requested, ec);
+            else
+                resolved = std::filesystem::weakly_canonical(requested, ec);
+            if (ec)
+                return JS_NULL;
+            const auto [rootEnd, unused] = std::mismatch(rootCanon.begin(), rootCanon.end(), resolved.begin(), resolved.end());
+            (void)unused;
+            if (rootEnd != rootCanon.end())
+                return JS_NULL;
+        }
+        else
+        {
+            resolved = std::filesystem::weakly_canonical(requested, ec);
+            if (ec)
+                return JS_NULL;
+        }
+
+        if (!std::filesystem::is_regular_file(resolved, ec) || ec)
+            return JS_NULL;
+        const uint64_t size = std::filesystem::file_size(resolved, ec);
+        if (ec)
+            return JS_NULL;
+
+        const uint32_t streamId = b->m_Impl->NextStreamId++;
+        b->m_Impl->OpenStreams[streamId] = NativeWebGpuBridge::Impl::StreamHandle{resolved, size};
+
+        JSValue out = JS_NewObject(ctx);
+        JS_SetPropertyStr(ctx, out, "id", JS_NewUint32(ctx, streamId));
+        JS_SetPropertyStr(ctx, out, "size", JS_NewInt64(ctx, static_cast<int64_t>(size)));
+        JS_SetPropertyStr(ctx, out, "path", JS_NewString(ctx, resolved.string().c_str()));
+        return out;
+    }, 1);
+
+    addC("__luciaWgpuStreamClose", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (!b || !b->m_Impl || argc < 1)
+            return JS_FALSE;
+        uint32_t streamId = 0;
+        JS_ToUint32(ctx, &streamId, argv[0]);
+        return JS_NewBool(ctx, b->m_Impl->OpenStreams.erase(streamId) > 0u);
+    }, 1);
+
+    addC("__luciaWgpuStreamReadToBuffer", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (!b || !b->m_Impl || argc < 5)
+            return JS_NewUint32(ctx, 0u);
+        uint32_t streamId = 0;
+        int64_t dstOffset = 0;
+        int64_t fileOffset = 0;
+        int64_t byteLength = 0;
+        JS_ToUint32(ctx, &streamId, argv[0]);
+        const uint32_t bufferId = ExtractGpuId(ctx, argv[1]);
+        JS_ToInt64(ctx, &dstOffset, argv[2]);
+        JS_ToInt64(ctx, &fileOffset, argv[3]);
+        JS_ToInt64(ctx, &byteLength, argv[4]);
+
+        const auto sit = b->m_Impl->OpenStreams.find(streamId);
+        if (sit == b->m_Impl->OpenStreams.end() || bufferId == 0u || dstOffset < 0 || fileOffset < 0 || byteLength <= 0)
+            return JS_NewUint32(ctx, 0u);
+        const auto& handle = sit->second;
+        if (static_cast<uint64_t>(fileOffset) >= handle.FileSize)
+            return JS_NewUint32(ctx, 0u);
+        const uint64_t clampedLen = std::min<uint64_t>(
+            static_cast<uint64_t>(byteLength),
+            handle.FileSize - static_cast<uint64_t>(fileOffset));
+
+        const uint32_t opId = b->m_Impl->NextStreamOpId++;
+        NativeWebGpuBridge::Impl::StreamOp op{};
+        op.BufferId = bufferId;
+        op.DstOffset = static_cast<uint64_t>(dstOffset);
+        const std::filesystem::path filePath = handle.Path;
+        auto cancelledFlag = op.Cancelled;
+
+        op.Future = std::async(std::launch::async, [filePath, fileOffset, clampedLen, cancelledFlag]() {
+            NativeWebGpuBridge::Impl::StreamReadResult res{};
+            if (cancelledFlag->load(std::memory_order_relaxed))
+            {
+                res.Cancelled = true;
+                return res;
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            std::ifstream file(filePath, std::ios::binary);
+            if (!file.is_open())
+            {
+                res.Error = "Failed to open streaming file";
+                return res;
+            }
+            file.seekg(static_cast<std::streamoff>(fileOffset), std::ios::beg);
+            if (!file.good())
+            {
+                res.Error = "Seek failed in streaming file";
+                return res;
+            }
+            res.Data.resize(static_cast<size_t>(clampedLen));
+            constexpr size_t kChunkBytes = 256u * 1024u;
+            size_t totalRead = 0u;
+            while (totalRead < res.Data.size())
+            {
+                if (cancelledFlag->load(std::memory_order_relaxed))
+                {
+                    res.Cancelled = true;
+                    res.Data.clear();
+                    return res;
+                }
+                const size_t chunk = std::min(kChunkBytes, res.Data.size() - totalRead);
+                file.read(reinterpret_cast<char*>(res.Data.data() + totalRead), static_cast<std::streamsize>(chunk));
+                const std::streamsize got = file.gcount();
+                if (got <= 0)
+                    break;
+                totalRead += static_cast<size_t>(got);
+            }
+            res.Data.resize(totalRead);
+            res.IoMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            res.Ok = (totalRead == static_cast<size_t>(clampedLen));
+            if (!res.Ok && res.Error.empty())
+                res.Error = "Short read in streaming file";
+            return res;
+        });
+
+        b->m_Impl->PendingStreamOps.emplace(opId, std::move(op));
+        ++b->m_Impl->StreamTotalOps;
+        return JS_NewUint32(ctx, opId);
+    }, 5);
+
+    addC("__luciaWgpuStreamCancel", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        if (!b || !b->m_Impl || argc < 1)
+            return JS_FALSE;
+        uint32_t opId = 0;
+        JS_ToUint32(ctx, &opId, argv[0]);
+        auto it = b->m_Impl->PendingStreamOps.find(opId);
+        if (it == b->m_Impl->PendingStreamOps.end())
+            return JS_FALSE;
+        it->second.Cancelled->store(true, std::memory_order_relaxed);
+        return JS_NewBool(ctx, true);
+    }, 1);
+
+    addC("__luciaWgpuStreamTake", [](JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        JSValue out = JS_NewObject(ctx);
+        if (!b || !b->m_Impl || argc < 1)
+        {
+            JS_SetPropertyStr(ctx, out, "ok", JS_FALSE);
+            JS_SetPropertyStr(ctx, out, "cancelled", JS_FALSE);
+            JS_SetPropertyStr(ctx, out, "error", JS_NewString(ctx, "Invalid streaming handle"));
+            return out;
+        }
+        uint32_t opId = 0;
+        JS_ToUint32(ctx, &opId, argv[0]);
+        auto it = b->m_Impl->PendingStreamOps.find(opId);
+        if (it == b->m_Impl->PendingStreamOps.end())
+        {
+            JS_SetPropertyStr(ctx, out, "ok", JS_FALSE);
+            JS_SetPropertyStr(ctx, out, "cancelled", JS_FALSE);
+            JS_SetPropertyStr(ctx, out, "error", JS_NewString(ctx, "Unknown streaming op"));
+            return out;
+        }
+
+        NativeWebGpuBridge::Impl::StreamOp op = std::move(it->second);
+        b->m_Impl->PendingStreamOps.erase(it);
+        NativeWebGpuBridge::Impl::StreamReadResult res = op.Future.valid() ? op.Future.get()
+                                                                           : NativeWebGpuBridge::Impl::StreamReadResult{};
+        if (op.Cancelled->load(std::memory_order_relaxed))
+            res.Cancelled = true;
+
+        double uploadMs = 0.0;
+        uint64_t bytesRead = 0u;
+        bool ok = false;
+        std::string error = res.Error;
+
+        if (res.Cancelled)
+        {
+            ++b->m_Impl->StreamCancelledOps;
+        }
+        else if (res.Ok)
+        {
+            bytesRead = static_cast<uint64_t>(res.Data.size());
+            b->m_Impl->StreamTotalIoMs += res.IoMs;
+            auto bit = b->m_Impl->Buffers.find(op.BufferId);
+            if (b->m_Impl->Queue && bit != b->m_Impl->Buffers.end() && bit->second)
+            {
+                const auto u0 = std::chrono::steady_clock::now();
+                wgpuQueueWriteBuffer(b->m_Impl->Queue, bit->second, op.DstOffset, res.Data.data(), res.Data.size());
+                uploadMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - u0).count();
+                b->m_Impl->StreamTotalUploadMs += uploadMs;
+                b->m_Impl->StreamTotalBytes += bytesRead;
+                ok = true;
+            }
+            else
+            {
+                error = "Target GPUBuffer is no longer valid";
+            }
+        }
+
+        JS_SetPropertyStr(ctx, out, "ok", JS_NewBool(ctx, ok));
+        JS_SetPropertyStr(ctx, out, "cancelled", JS_NewBool(ctx, res.Cancelled));
+        JS_SetPropertyStr(ctx, out, "bytesRead", JS_NewInt64(ctx, static_cast<int64_t>(bytesRead)));
+        JS_SetPropertyStr(ctx, out, "ioMs", JS_NewFloat64(ctx, res.IoMs));
+        JS_SetPropertyStr(ctx, out, "uploadMs", JS_NewFloat64(ctx, uploadMs));
+        JS_SetPropertyStr(ctx, out, "error", JS_NewString(ctx, error.c_str()));
+        return out;
+    }, 1);
+
+    addC("__luciaWgpuStreamTimes", [](JSContext* ctx, JSValueConst, int, JSValueConst*) -> JSValue {
+        NativeWebGpuBridge* b = LookupWebGpuBridge(ctx);
+        JSValue out = JS_NewObject(ctx);
+        const auto* im = b ? b->m_Impl : nullptr;
+        JS_SetPropertyStr(ctx, out, "totalOps", JS_NewInt64(ctx, static_cast<int64_t>(im ? im->StreamTotalOps : 0u)));
+        JS_SetPropertyStr(ctx, out, "cancelledOps", JS_NewInt64(ctx, static_cast<int64_t>(im ? im->StreamCancelledOps : 0u)));
+        JS_SetPropertyStr(ctx, out, "totalBytes", JS_NewInt64(ctx, static_cast<int64_t>(im ? im->StreamTotalBytes : 0u)));
+        JS_SetPropertyStr(ctx, out, "totalIoMs", JS_NewFloat64(ctx, im ? im->StreamTotalIoMs : 0.0));
+        JS_SetPropertyStr(ctx, out, "totalUploadMs", JS_NewFloat64(ctx, im ? im->StreamTotalUploadMs : 0.0));
+        return out;
+    }, 0);
 #endif
+
+    if (m_Impl)
+    {
+        m_Impl->PipelineCacheDir = m_PipelineCacheDir;
+        m_Impl->StreamingRootDir = m_StreamingRootDir;
+    }
 
     JS_FreeValue(m_Context, global);
 
@@ -3054,6 +3529,29 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
             submit(cbs) { __luciaWgpuQueueSubmit(cbs); },
             async onSubmittedWorkDone() { __luciaWgpuQueueOnSubmittedWorkDone(); },
         },
+        getPipelineTelemetry() {
+            return (typeof __luciaWgpuGetPipelineTelemetry === 'function')
+                ? __luciaWgpuGetPipelineTelemetry()
+                : { shaderModules: 0, renderPipelines: 0, computePipelines: 0, firstPipelinesMs: 0, totalCompileMs: 0, cacheHits: 0, cacheDirectory: '' };
+        },
+        streaming: {
+            open(path) {
+                const h = (typeof __luciaWgpuStreamOpen === 'function') ? __luciaWgpuStreamOpen(String(path || '')) : null;
+                if (!h) return null;
+                return {
+                    id: h.id,
+                    size: h.size,
+                    path: h.path,
+                    readToBuffer(buf, dstOffset, fileOffset, byteLength) {
+                        return __luciaWgpuStreamReadToBuffer(h.id, buf, dstOffset || 0, fileOffset || 0, byteLength || h.size);
+                    },
+                    close() { return __luciaWgpuStreamClose(h.id); },
+                };
+            },
+            cancel(opId) { return (typeof __luciaWgpuStreamCancel === 'function') ? __luciaWgpuStreamCancel(opId >>> 0) : false; },
+            take(opId) { return (typeof __luciaWgpuStreamTake === 'function') ? __luciaWgpuStreamTake(opId >>> 0) : { ok: false, cancelled: false, bytesRead: 0, ioMs: 0, uploadMs: 0, error: 'unavailable' }; },
+            times() { return (typeof __luciaWgpuStreamTimes === 'function') ? __luciaWgpuStreamTimes() : { totalOps: 0, cancelledOps: 0, totalBytes: 0, totalIoMs: 0, totalUploadMs: 0 }; },
+        },
         destroy() {},
     };
 
@@ -3127,6 +3625,14 @@ void NativeWebGpuBridge::Shutdown()
     if (m_Impl)
     {
 #ifdef GE_THREEJS_HAS_WGPU
+        for (auto& [opId, op] : m_Impl->PendingStreamOps)
+        {
+            op.Cancelled->store(true, std::memory_order_relaxed);
+            if (op.Future.valid())
+                op.Future.wait();
+        }
+        m_Impl->PendingStreamOps.clear();
+        m_Impl->OpenStreams.clear();
         for (auto& [id, p] : m_Impl->RenderPasses) if (p) wgpuRenderPassEncoderRelease(p);
         for (auto& [id, p] : m_Impl->ComputePasses) if (p) wgpuComputePassEncoderRelease(p);
         for (auto& [id, rbe] : m_Impl->RenderBundleEncoders) if (rbe) wgpuRenderBundleEncoderRelease(rbe);

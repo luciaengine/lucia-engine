@@ -4,6 +4,7 @@
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 
+#include <cmath>
 #include <optional>
 #include <utility>
 
@@ -115,6 +116,52 @@ bool ParseStandaloneHostArgs(std::span<const std::string_view> args,
             parsed.Headless = true;
             continue;
         }
+        if (token == "--bench")
+        {
+            if (parsed.BenchmarkMode != HostBenchmarkMode::None)
+            {
+                outError = "Only one of --bench, --window-bench, or --offscreen-bench may be specified.";
+                return false;
+            }
+            parsed.BenchmarkMode = HostBenchmarkMode::FrameWait;
+            continue;
+        }
+        if (token == "--window-bench")
+        {
+            if (parsed.BenchmarkMode != HostBenchmarkMode::None)
+            {
+                outError = "Only one of --bench, --window-bench, or --offscreen-bench may be specified.";
+                return false;
+            }
+            parsed.BenchmarkMode = HostBenchmarkMode::WindowSwapchain;
+            continue;
+        }
+        if (token == "--offscreen-bench")
+        {
+            if (parsed.BenchmarkMode != HostBenchmarkMode::None)
+            {
+                outError = "Only one of --bench, --window-bench, or --offscreen-bench may be specified.";
+                return false;
+            }
+            parsed.BenchmarkMode = HostBenchmarkMode::Offscreen;
+            parsed.Headless = true;
+            continue;
+        }
+        if (token == "--suspend-when-occluded")
+        {
+            parsed.SuspendWhenOccluded = true;
+            continue;
+        }
+        if (token == "--no-suspend-when-occluded")
+        {
+            parsed.SuspendWhenOccluded = false;
+            continue;
+        }
+        if (token == "--dev-watch")
+        {
+            parsed.DevWatch = true;
+            continue;
+        }
 
         const size_t equalsPos = token.find('=');
         const bool hasInlineValue = equalsPos != std::string_view::npos;
@@ -213,6 +260,42 @@ bool ParseStandaloneHostArgs(std::span<const std::string_view> args,
             continue;
         }
 
+        if (flag == "--compat-report")
+        {
+            std::string_view value;
+            if (!ConsumeFlagValue(args, argIndex, hasInlineValue, inlineValue, flag, value, outError))
+                return false;
+            if (value.empty())
+            {
+                outError = "Option --compat-report requires a non-empty path (or '-' for stdout).";
+                return false;
+            }
+            const std::optional<std::filesystem::path> reportPath = PathFromUtf8IfValid(value);
+            if (!reportPath.has_value())
+            {
+                outError = "Option --compat-report must be valid UTF-8.";
+                return false;
+            }
+            parsed.CompatReportPath = *reportPath;
+            continue;
+        }
+
+        if (flag == "--frame-budget-ms")
+        {
+            std::string_view value;
+            if (!ConsumeFlagValue(args, argIndex, hasInlineValue, inlineValue, flag, value, outError))
+                return false;
+            const std::optional<double> parsedMs = ParseDouble(value);
+            if (!parsedMs.has_value() || !std::isfinite(*parsedMs) || *parsedMs < 1.0 || *parsedMs > 250.0)
+            {
+                outError = "Invalid value '" + std::string(value) +
+                           "' for --frame-budget-ms (expected finite number in range [1, 250]).";
+                return false;
+            }
+            parsed.FrameBudgetMs = *parsedMs;
+            continue;
+        }
+
         if (flag == "--frames")
         {
             std::string_view value;
@@ -258,6 +341,12 @@ bool ValidateStandaloneHostOptions(const StandaloneHostOptions& options, std::st
         options.Height > StandaloneHostOptions::kMaxViewportDimension)
     {
         outError = "Viewport height is out of supported range.";
+        return false;
+    }
+    if (options.FrameBudgetMs != 0.0 &&
+        (!std::isfinite(options.FrameBudgetMs) || options.FrameBudgetMs < 1.0 || options.FrameBudgetMs > 250.0))
+    {
+        outError = "Frame budget must be in range [1, 250] ms.";
         return false;
     }
     if (options.Title.empty())
@@ -326,6 +415,14 @@ std::string FormatStandaloneHostUsage()
            "  --title <text>               Window title (default: Lucia Three.js Host).\n"
            "  --hud                        Enable lightweight performance HUD readouts.\n"
            "  --headless                   Run without creating an OS window or swapchain.\n"
+           "  --bench                      Benchmark per-frame GPU wait latency and print JSON summary.\n"
+           "  --window-bench               Benchmark swapchain acquire/submit/present latency.\n"
+           "  --offscreen-bench            Benchmark uncapped offscreen throughput (implies --headless).\n"
+           "  --compat-report <path|->     Write privacy-scrubbed compatibility report JSON.\n"
+           "  --suspend-when-occluded      Suspend rendering while the window is minimized (default).\n"
+           "  --no-suspend-when-occluded   Keep rendering while minimized.\n"
+           "  --frame-budget-ms <ms>       Enable adaptive render-scale governor (1..250 ms).\n"
+           "  --dev-watch                  Watch watched script files and hot-reload on save.\n"
            "  --frames <N>                 Exit cleanly after N frames (0 runs until closed).\n"
            "  -h, --help                   Show this help text.\n";
 }

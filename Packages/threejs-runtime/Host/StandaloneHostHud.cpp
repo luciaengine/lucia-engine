@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <nlohmann/json.hpp>
 #include <utility>
 
 namespace GameEngine::ThreeJsRuntime
@@ -67,6 +68,26 @@ void StandaloneHostHud::RecordFrame(double frameMs,
         ++m_SampleCount;
 }
 
+void StandaloneHostHud::RecordBenchmarkSample(const HostBenchmarkSample& sample)
+{
+    if (!std::isfinite(sample.FrameMs) || sample.FrameMs < 0.0)
+        return;
+    m_BenchFramesMs.push_back(sample.FrameMs);
+    m_SumFrameMs += sample.FrameMs;
+    if (std::isfinite(sample.SubmitMs) && sample.SubmitMs >= 0.0)
+        m_SumSubmitMs += sample.SubmitMs;
+    if (std::isfinite(sample.PresentMs) && sample.PresentMs >= 0.0)
+        m_SumPresentMs += sample.PresentMs;
+    if (std::isfinite(sample.GpuWaitMs) && sample.GpuWaitMs >= 0.0)
+        m_SumGpuWaitMs += sample.GpuWaitMs;
+    m_TotalAcquireAttempts += sample.AcquireAttempts;
+}
+
+void StandaloneHostHud::RecordSuspendedFrame()
+{
+    ++m_SuspendedFrames;
+}
+
 void StandaloneHostHud::Reset()
 {
     m_FrameCount = 0;
@@ -78,6 +99,63 @@ void StandaloneHostHud::Reset()
     m_WriteCursor = 0;
     m_SampleCount = 0;
     std::fill(m_FrameWindow.begin(), m_FrameWindow.end(), 0.0);
+    m_BenchFramesMs.clear();
+    m_SuspendedFrames = 0;
+    m_TotalAcquireAttempts = 0;
+    m_SumFrameMs = 0.0;
+    m_SumSubmitMs = 0.0;
+    m_SumPresentMs = 0.0;
+    m_SumGpuWaitMs = 0.0;
+}
+
+HostBenchmarkSummary StandaloneHostHud::GetBenchmarkSummary() const
+{
+    HostBenchmarkSummary s{};
+    s.FrameCount = static_cast<uint64_t>(m_BenchFramesMs.size());
+    s.SuspendedFrames = m_SuspendedFrames;
+    s.TotalAcquireAttempts = m_TotalAcquireAttempts;
+    if (m_BenchFramesMs.empty())
+        return s;
+
+    std::vector<double> sorted = m_BenchFramesMs;
+    std::sort(sorted.begin(), sorted.end());
+    auto pct = [&sorted](size_t p) -> double {
+        const size_t rank = (sorted.size() * p + 99u) / 100u;
+        const size_t idx = (rank > 0u) ? std::min(rank - 1u, sorted.size() - 1u) : 0u;
+        return sorted[idx];
+    };
+
+    const double count = static_cast<double>(sorted.size());
+    s.MeanMs = m_SumFrameMs / count;
+    s.P50Ms = pct(50u);
+    s.P95Ms = pct(95u);
+    s.P99Ms = pct(99u);
+    s.MeanFps = (s.MeanMs > 0.001) ? (1000.0 / s.MeanMs) : 0.0;
+    s.MeanSubmitMs = m_SumSubmitMs / count;
+    s.MeanPresentMs = m_SumPresentMs / count;
+    s.MeanGpuWaitMs = m_SumGpuWaitMs / count;
+    return s;
+}
+
+std::string StandaloneHostHud::FormatBenchmarkSummaryJson(std::string_view modeName) const
+{
+    const HostBenchmarkSummary s = GetBenchmarkSummary();
+    nlohmann::json doc;
+    doc["mode"] = modeName;
+    doc["renderer"] = HostRendererModeToString(m_ActiveRenderer);
+    doc["gpu"] = m_GpuName;
+    doc["frames"] = s.FrameCount;
+    doc["suspendedFrames"] = s.SuspendedFrames;
+    doc["totalAcquireAttempts"] = s.TotalAcquireAttempts;
+    doc["meanMs"] = s.MeanMs;
+    doc["p50Ms"] = s.P50Ms;
+    doc["p95Ms"] = s.P95Ms;
+    doc["p99Ms"] = s.P99Ms;
+    doc["meanFps"] = s.MeanFps;
+    doc["meanSubmitMs"] = s.MeanSubmitMs;
+    doc["meanPresentMs"] = s.MeanPresentMs;
+    doc["meanGpuWaitMs"] = s.MeanGpuWaitMs;
+    return doc.dump(2);
 }
 
 double StandaloneHostHud::ComputeP95FrameMs() const

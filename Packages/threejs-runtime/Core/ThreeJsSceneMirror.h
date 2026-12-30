@@ -37,6 +37,16 @@ class Material;
 namespace GameEngine::ThreeJsRuntime
 {
 
+struct SceneMirrorSyncStats
+{
+    uint32_t TotalNodes = 0;
+    uint32_t DirtyTransformNodes = 0;
+    uint32_t DirtyMaterialNodes = 0;
+    uint32_t DirtyInstanceSlots = 0;
+    uint32_t SkippedCleanNodes = 0;
+    uint64_t SyncCount = 0;
+};
+
 struct MirrorNodeDesc
 {
     uint32_t MirrorId = 0;
@@ -134,6 +144,7 @@ public:
     void PullUserEdits(std::vector<UserNodeOverride>& outOverrides, bool& outResetJsOverrides);
     bool RefreshRenderer();
     uint64_t GeometryGeneration() const { return m_GeometryGeneration; }
+    SceneMirrorSyncStats GetLastSyncStats() const { return m_LastSyncStats; }
 
     void EnumeratePickableEntities(const std::function<void(ECS::EntityHandle)>& emit) const;
     bool IsPickableEntity(ECS::EntityHandle entity) const;
@@ -278,6 +289,7 @@ private:
     std::unordered_map<std::string, ECS::EntityHandle> m_AuthoredPoseSources;
     std::unordered_map<uint64_t, uint32_t> m_EntityBitsToMirrorId;
     std::unordered_map<uint32_t, RegisteredMesh> m_RegisteredMeshes;
+    SceneMirrorSyncStats m_LastSyncStats{};
 };
 
 } // namespace GameEngine::ThreeJsRuntime

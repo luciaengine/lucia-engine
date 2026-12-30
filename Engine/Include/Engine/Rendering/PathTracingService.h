@@ -141,6 +141,7 @@ class PathTracingService
     void SetExtraInstances(std::vector<Rendering::GPUInstance> extraInstances);
     void SetOutdoorOverride(const PathTracingOutdoorDesc* outdoorDesc);
     size_t GetDeformEntryCount() const { return m_DeformEntries.Size(); }
+    uint32_t GetUpscalerCacheHitCount() const { return m_UpscalerCacheHitCount; }
     size_t GetReadyDeformEntryCount() const
     {
         size_t ready = 0;
@@ -226,10 +227,17 @@ class PathTracingService
         uint32_t TsrOutHeight = 0;
         std::shared_ptr<Rendering::ITemporalDenoisedUpscaler> MetalFXDenoised;
         std::shared_ptr<Rendering::ITemporalUpscaler> DeviceUpscaler;
+        std::shared_ptr<Rendering::ITemporalDenoisedUpscaler> ParkedMetalFXDenoised;
+        std::shared_ptr<Rendering::ITemporalUpscaler> ParkedDeviceUpscaler;
         uint32_t UpscalerInW = 0;
         uint32_t UpscalerInH = 0;
         uint32_t UpscalerOutW = 0;
         uint32_t UpscalerOutH = 0;
+        uint32_t ParkedUpscalerInW = 0;
+        uint32_t ParkedUpscalerInH = 0;
+        uint32_t ParkedUpscalerOutW = 0;
+        uint32_t ParkedUpscalerOutH = 0;
+        bool ParkedUpscalerValid = false;
         bool UpscalerProbed = false;
         uint32_t MotionBlend = 0;
         bool PredictedCameraFrame = false;
@@ -304,6 +312,7 @@ class PathTracingService
     FlatMap<uint32_t, ViewBuffers> m_ViewBuffers;
     uint64_t m_FrameClock = 0;
     uint32_t m_LastInstanceCount = 0;
+    uint32_t m_UpscalerCacheHitCount = 0;
     uint64_t m_LastSceneEpoch = 0;
     bool m_HaveSceneEpoch = false;
     MaterialRegistryStamp m_LastMaterialStamp{};

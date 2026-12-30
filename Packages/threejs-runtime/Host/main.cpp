@@ -1,4 +1,7 @@
 #include "Core/ThreeJsSession.h"
+#include "Host/StandaloneHostCompatibilityReport.h"
+#include "Host/StandaloneHostDevWatcher.h"
+#include "Host/StandaloneHostFrameBudget.h"
 #include "Host/StandaloneHostHud.h"
 #include "Host/StandaloneHostManifest.h"
 #include "Host/StandaloneHostOptions.h"
@@ -14,13 +17,16 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 namespace
@@ -29,12 +35,20 @@ namespace
 using GameEngine::ThreeJsRuntime::ApplyManifestDefaults;
 using GameEngine::ThreeJsRuntime::ConvertRgba8ToBgra8;
 using GameEngine::ThreeJsRuntime::FormatStandaloneHostUsage;
+using GameEngine::ThreeJsRuntime::FrameBudgetConfig;
+using GameEngine::ThreeJsRuntime::FrameBudgetDecision;
+using GameEngine::ThreeJsRuntime::FrameTimingSample;
+using GameEngine::ThreeJsRuntime::HostBenchmarkMode;
+using GameEngine::ThreeJsRuntime::HostBenchmarkSample;
 using GameEngine::ThreeJsRuntime::HostRendererMode;
 using GameEngine::ThreeJsRuntime::HostRendererModeDisplayName;
 using GameEngine::ThreeJsRuntime::HostRendererSelection;
 using GameEngine::ThreeJsRuntime::LoadStandaloneHostManifest;
 using GameEngine::ThreeJsRuntime::ParseStandaloneHostArgs;
 using GameEngine::ThreeJsRuntime::SelectHostRendererMode;
+using GameEngine::ThreeJsRuntime::StandaloneHostCompatibilityReport;
+using GameEngine::ThreeJsRuntime::StandaloneHostDevWatcher;
+using GameEngine::ThreeJsRuntime::StandaloneHostFrameBudget;
 using GameEngine::ThreeJsRuntime::StandaloneHostHud;
 using GameEngine::ThreeJsRuntime::StandaloneHostHudConfig;
 using GameEngine::ThreeJsRuntime::StandaloneHostManifest;
@@ -44,6 +58,47 @@ using GameEngine::ThreeJsRuntime::ThreeJsSessionConfig;
 using GameEngine::ThreeJsRuntime::ValidateStandaloneHostManifestFiles;
 using GameEngine::ThreeJsRuntime::ValidateStandaloneHostOptions;
 using GameEngine::ThreeJsRuntime::WebGLPathTracingSettings;
+
+std::string_view BenchmarkModeName(HostBenchmarkMode mode)
+{
+    switch (mode)
+    {
+    case HostBenchmarkMode::FrameWait: return "bench";
+    case HostBenchmarkMode::WindowSwapchain: return "window-bench";
+    case HostBenchmarkMode::Offscreen: return "offscreen-bench";
+    case HostBenchmarkMode::None: return "none";
+    }
+    return "none";
+}
+
+void EmitCompatibilityReport(const std::filesystem::path& path,
+                             const StandaloneHostCompatibilityReport& report)
+{
+    if (path.empty())
+        return;
+    const std::string json = report.FormatJson();
+    if (path == "-")
+    {
+        std::cout << json << "\n";
+        return;
+    }
+    std::error_code ec;
+    if (path.has_parent_path())
+        std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    if (out.is_open())
+        out << json << "\n";
+    else
+        Logger::Log::Warning("[ThreeJsStandaloneHost] Failed to write compatibility report to '{}'.",
+                             GameEngine::PathToUtf8(path));
+}
+
+struct WindowFrameTimings
+{
+    double SubmitMs = 0.0;
+    double PresentMs = 0.0;
+    uint32_t AcquireAttempts = 1u;
+};
 
 constexpr uint64_t kHudLogIntervalFrames = 60u;
 
@@ -187,8 +242,10 @@ struct SwapchainBlitCache
 bool RecordAndPresentWindowFrame(GameEngine::Rendering::IDevice& device,
                                   ThreeJsSession& session,
                                   SwapchainBlitCache& blitCache,
+                                  WindowFrameTimings& outTimings,
                                   std::string& outError)
 {
+    outTimings = {};
     if (!device.BeginFrame())
     {
         outError = "IDevice::BeginFrame failed.";
@@ -296,9 +353,14 @@ bool RecordAndPresentWindowFrame(GameEngine::Rendering::IDevice& device,
                 GameEngine::Rendering::ResourceState::Common, 0u, 1u, 0u, 1u));
             presentCmd->End();
 
+            const auto sub0 = std::chrono::steady_clock::now();
             const bool submitted = device.QueueSubmit(
                 GameEngine::Rendering::IDevice::QueueType::Graphics, {presentCmd.get()}, {}, {});
+            const auto pres0 = std::chrono::steady_clock::now();
             device.Present();
+            const auto pres1 = std::chrono::steady_clock::now();
+            outTimings.SubmitMs = std::chrono::duration<double, std::milli>(pres0 - sub0).count();
+            outTimings.PresentMs = std::chrono::duration<double, std::milli>(pres1 - pres0).count();
             if (!submitted)
             {
                 outError = "IDevice::QueueSubmit failed for BGRA8 present.";
@@ -323,9 +385,14 @@ bool RecordAndPresentWindowFrame(GameEngine::Rendering::IDevice& device,
     }
 
     commandList->End();
+    const auto sub0 = std::chrono::steady_clock::now();
     const bool submitted = device.QueueSubmit(
         GameEngine::Rendering::IDevice::QueueType::Graphics, {commandList.get()}, {}, {});
+    const auto pres0 = std::chrono::steady_clock::now();
     device.Present();
+    const auto pres1 = std::chrono::steady_clock::now();
+    outTimings.SubmitMs = std::chrono::duration<double, std::milli>(pres0 - sub0).count();
+    outTimings.PresentMs = std::chrono::duration<double, std::milli>(pres1 - pres0).count();
     if (!submitted)
     {
         outError = "IDevice::QueueSubmit failed.";
@@ -517,6 +584,20 @@ int main(int argc, char** argv)
     if (rendererSelection.UsedFallback)
         Logger::Log::Warning("[ThreeJsStandaloneHost] {}", rendererSelection.Reason);
 
+    StandaloneHostCompatibilityReport compatReport{};
+    compatReport.SetRendererSelection(rendererSelection);
+    compatReport.SetDeviceInfo(
+        device->GetAPI() == GameEngine::Rendering::GraphicsAPI::Metal ? "Metal"
+            : (device->GetAPI() == GameEngine::Rendering::GraphicsAPI::Vulkan ? "Vulkan" : "Unknown"),
+        device->GetHardwareDescription(),
+        ResolveGpuBudgetBytes(caps),
+        caps.supportsRayQuery);
+    compatReport.RecordFeature("webgpu", options.Renderer == HostRendererMode::WebGpu, true, webGpuAvailable);
+    compatReport.RecordFeature("ray_query", options.Renderer == HostRendererMode::PathTrace,
+                               options.Renderer == HostRendererMode::PathTrace, caps.supportsRayQuery);
+    if (rendererSelection.UsedFallback)
+        compatReport.AddWarning(rendererSelection.Reason);
+
     Logger::Log::Info("[ThreeJsStandaloneHost] Starting '{}' with renderer '{}' ({}x{}, headless={}).",
                       GameEngine::PathToUtf8(options.EntryScript),
                       HostRendererModeDisplayName(rendererSelection.ActiveMode),
@@ -543,44 +624,65 @@ int main(int argc, char** argv)
     if (!session.Start(sessionConfig, world, nullptr, nullptr, error))
     {
         Logger::Log::Error("[ThreeJsStandaloneHost] Failed to start session: {}", error);
+        compatReport.AddError(error, true);
         exitCode = 1;
     }
     else
     {
-        if (rendererSelection.ActiveMode == HostRendererMode::PathTrace || manifest.PathTracing.Enabled)
-        {
-            WebGLPathTracingSettings pathTraceSettings{};
-            pathTraceSettings.Enabled = true;
-            if (manifest.PathTracing.HasConfig)
+        auto applyManifestPathTracing = [&]() {
+            if (rendererSelection.ActiveMode == HostRendererMode::PathTrace || manifest.PathTracing.Enabled)
             {
-                pathTraceSettings.MaxBounces = manifest.PathTracing.MaxBounces;
-                pathTraceSettings.SamplesPerPixel = manifest.PathTracing.SamplesPerPixel;
-                pathTraceSettings.Accumulate = manifest.PathTracing.Accumulate;
-                pathTraceSettings.Denoise = manifest.PathTracing.Denoise;
-                pathTraceSettings.DenoiseStrength = manifest.PathTracing.DenoiseStrength;
-                pathTraceSettings.DenoiseIterations = manifest.PathTracing.DenoiseIterations;
-                pathTraceSettings.SkyIntensity = manifest.PathTracing.SkyIntensity;
-                pathTraceSettings.RadianceClamp = manifest.PathTracing.RadianceClamp;
-                pathTraceSettings.Exposure = manifest.PathTracing.Exposure;
+                WebGLPathTracingSettings pathTraceSettings{};
+                pathTraceSettings.Enabled = true;
+                if (manifest.PathTracing.HasConfig)
+                {
+                    pathTraceSettings.MaxBounces = manifest.PathTracing.MaxBounces;
+                    pathTraceSettings.SamplesPerPixel = manifest.PathTracing.SamplesPerPixel;
+                    pathTraceSettings.Accumulate = manifest.PathTracing.Accumulate;
+                    pathTraceSettings.Denoise = manifest.PathTracing.Denoise;
+                    pathTraceSettings.DenoiseStrength = manifest.PathTracing.DenoiseStrength;
+                    pathTraceSettings.DenoiseIterations = manifest.PathTracing.DenoiseIterations;
+                    pathTraceSettings.SkyIntensity = manifest.PathTracing.SkyIntensity;
+                    pathTraceSettings.RadianceClamp = manifest.PathTracing.RadianceClamp;
+                    pathTraceSettings.Exposure = manifest.PathTracing.Exposure;
+                }
+                else
+                {
+                    pathTraceSettings.MaxBounces = 4u;
+                    pathTraceSettings.SamplesPerPixel = 1u;
+                    pathTraceSettings.Accumulate = true;
+                    pathTraceSettings.Denoise = true;
+                }
+                session.WebGLRenderer().SetPathTracingSettings(pathTraceSettings);
             }
-            else
-            {
-                pathTraceSettings.MaxBounces = 4u;
-                pathTraceSettings.SamplesPerPixel = 1u;
-                pathTraceSettings.Accumulate = true;
-                pathTraceSettings.Denoise = true;
-            }
-            session.WebGLRenderer().SetPathTracingSettings(pathTraceSettings);
-        }
+        };
+        applyManifestPathTracing();
 
         StandaloneHostHudConfig hudConfig{};
         hudConfig.Enabled = options.ShowHud;
         StandaloneHostHud hud(hudConfig);
         hud.SetRendererInfo(rendererSelection.ActiveMode, device->GetHardwareDescription());
 
+        FrameBudgetConfig budgetConfig{};
+        budgetConfig.TargetBudgetMs = options.FrameBudgetMs > 0.0 ? options.FrameBudgetMs : 16.67;
+        StandaloneHostFrameBudget frameBudget(budgetConfig);
+        const bool enableFrameBudget = options.FrameBudgetMs > 0.0;
+
+        StandaloneHostDevWatcher devWatcher(150u);
+        if (options.DevWatch)
+        {
+            devWatcher.AddWatchRoot(options.EntryScript);
+            if (!projectRoot.empty() && projectRoot != options.EntryScript)
+                devWatcher.AddWatchRoot(projectRoot);
+            devWatcher.RefreshBaseline();
+            Logger::Log::Info("[ThreeJsStandaloneHost] Dev watcher active ({} files).",
+                              devWatcher.TrackedFileCount());
+        }
+
         const uint64_t gpuBudgetBytes = ResolveGpuBudgetBytes(caps);
         uint64_t frameIndex = 0;
         auto previousWall = std::chrono::steady_clock::now();
+        const auto startWall = previousWall;
 
         while (options.MaxFrames == 0u || frameIndex < options.MaxFrames)
         {
@@ -589,6 +691,19 @@ int main(int argc, char** argv)
                 GameEngine::Platform::Window::PollEvents();
                 if (window.ShouldClose())
                     break;
+                if (options.SuspendWhenOccluded && options.BenchmarkMode != HostBenchmarkMode::Offscreen)
+                {
+                    int curFbW = 0;
+                    int curFbH = 0;
+                    window.GetFramebufferSize(curFbW, curFbH);
+                    if (curFbW <= 0 || curFbH <= 0)
+                    {
+                        hud.RecordSuspendedFrame();
+                        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+                        previousWall = std::chrono::steady_clock::now();
+                        continue;
+                    }
+                }
                 if (resizePending)
                 {
                     resizePending = false;
@@ -597,7 +712,39 @@ int main(int argc, char** argv)
                     device->RecreateActiveWindowTargetSwapchain(viewportWidth, viewportHeight);
                     session.Shims().ResizeViewport(
                         static_cast<int32_t>(viewportWidth), static_cast<int32_t>(viewportHeight), 1.0);
-                    session.WebGLRenderer().SetOutputSize(viewportWidth, viewportHeight);
+                    const uint32_t scaledW = std::max(
+                        StandaloneHostOptions::kMinViewportDimension,
+                        static_cast<uint32_t>(std::lround(viewportWidth * frameBudget.CurrentScale())));
+                    const uint32_t scaledH = std::max(
+                        StandaloneHostOptions::kMinViewportDimension,
+                        static_cast<uint32_t>(std::lround(viewportHeight * frameBudget.CurrentScale())));
+                    session.WebGLRenderer().SetOutputSize(enableFrameBudget ? scaledW : viewportWidth,
+                                                          enableFrameBudget ? scaledH : viewportHeight);
+                }
+            }
+
+            if (options.DevWatch)
+            {
+                const uint64_t nowMs = static_cast<uint64_t>(
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - startWall)
+                        .count());
+                std::vector<std::filesystem::path> changedFiles;
+                if (devWatcher.Poll(nowMs, changedFiles))
+                {
+                    Logger::Log::Info("[ThreeJsStandaloneHost] Reloading after {} changed file(s).",
+                                      changedFiles.size());
+                    device->WaitForIdle();
+                    session.Stop();
+                    if (!session.Start(sessionConfig, world, nullptr, nullptr, error))
+                    {
+                        Logger::Log::Error("[ThreeJsStandaloneHost] Hot reload failed: {}", error);
+                        compatReport.AddError(error, true);
+                        exitCode = 1;
+                        break;
+                    }
+                    applyManifestPathTracing();
+                    frameBudget.Reset();
                 }
             }
 
@@ -609,22 +756,64 @@ int main(int argc, char** argv)
             if (!session.Tick(deltaSeconds, error))
             {
                 Logger::Log::Error("[ThreeJsStandaloneHost] Session tick failed: {}", error);
+                compatReport.AddError(error, true);
                 exitCode = 1;
                 break;
             }
 
+            WindowFrameTimings winTimings{};
             if (!options.Headless &&
-                !RecordAndPresentWindowFrame(*device, session, swapchainBlitCache, error))
+                !RecordAndPresentWindowFrame(*device, session, swapchainBlitCache, winTimings, error))
             {
                 Logger::Log::Error("[ThreeJsStandaloneHost] Present failed: {}", error);
+                compatReport.AddError(error, true);
                 exitCode = 1;
                 break;
+            }
+
+            double gpuWaitMs = 0.0;
+            if (options.BenchmarkMode == HostBenchmarkMode::FrameWait)
+            {
+                const auto wait0 = std::chrono::steady_clock::now();
+                device->WaitForIdle();
+                gpuWaitMs = std::chrono::duration<double, std::milli>(
+                                std::chrono::steady_clock::now() - wait0)
+                                .count();
             }
 
             ++frameIndex;
             const double frameMs =
                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - frameStart).count();
             hud.RecordFrame(frameMs, 0u, static_cast<uint64_t>(device->DebugGetAllocatedBytes()), gpuBudgetBytes);
+            if (options.BenchmarkMode != HostBenchmarkMode::None)
+            {
+                hud.RecordBenchmarkSample(HostBenchmarkSample{
+                    .FrameMs = frameMs,
+                    .SubmitMs = winTimings.SubmitMs,
+                    .PresentMs = winTimings.PresentMs,
+                    .GpuWaitMs = gpuWaitMs,
+                    .AcquireAttempts = winTimings.AcquireAttempts,
+                });
+            }
+
+            if (enableFrameBudget)
+            {
+                const FrameBudgetDecision decision = frameBudget.Update(FrameTimingSample{
+                    .CpuMs = frameMs,
+                    .GpuMs = gpuWaitMs,
+                    .PresentMs = winTimings.PresentMs,
+                });
+                if (decision.ScaleChanged)
+                {
+                    const uint32_t scaledW = std::max(
+                        StandaloneHostOptions::kMinViewportDimension,
+                        static_cast<uint32_t>(std::lround(viewportWidth * decision.RenderScale)));
+                    const uint32_t scaledH = std::max(
+                        StandaloneHostOptions::kMinViewportDimension,
+                        static_cast<uint32_t>(std::lround(viewportHeight * decision.RenderScale)));
+                    session.WebGLRenderer().SetOutputSize(scaledW, scaledH);
+                }
+            }
 
             if (hud.IsEnabled() &&
                 (frameIndex % kHudLogIntervalFrames == 0u ||
@@ -636,7 +825,14 @@ int main(int argc, char** argv)
                     window.SetTitle(options.Title + " — " + overlayText);
             }
         }
+
+        const auto pipelineTel = session.WebGpuBridge().GetPipelineTelemetry();
+        compatReport.SetStartupPipelineMs(pipelineTel.FirstPipelinesMs, pipelineTel.CacheHits);
+        if (options.BenchmarkMode != HostBenchmarkMode::None)
+            std::cout << hud.FormatBenchmarkSummaryJson(BenchmarkModeName(options.BenchmarkMode)) << "\n";
     }
+
+    EmitCompatibilityReport(options.CompatReportPath, compatReport);
 
     session.Stop();
     device->WaitForIdle();

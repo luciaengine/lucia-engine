@@ -3,6 +3,7 @@
 #include "JsEngineApi.h"
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,17 @@ namespace GameEngine::ThreeJsRuntime
 {
 
 class QuickJsRuntime;
+
+struct WebGpuPipelineTelemetry
+{
+    uint64_t ShaderModules = 0;
+    uint64_t RenderPipelines = 0;
+    uint64_t ComputePipelines = 0;
+    double FirstPipelinesMs = 0.0;
+    double TotalCompileMs = 0.0;
+    uint64_t CacheHits = 0;
+    std::string CacheDirectory;
+};
 
 struct WebGpuNativeTextureInfo
 {
@@ -39,6 +51,9 @@ public:
     void Shutdown();
 
     void SetZeroCopyPreferred(bool enabled, void* expectedNativeDevice = nullptr);
+    void SetPipelineCacheDirectory(const std::filesystem::path& dir);
+    void SetStreamingRootDirectory(const std::filesystem::path& dir);
+    WebGpuPipelineTelemetry GetPipelineTelemetry() const;
     bool IsZeroCopyActive() const;
     uint64_t ZeroCopyFrameCount() const;
     uint64_t CpuReadbackFrameCount() const;
@@ -59,6 +74,8 @@ private:
     JSContext* m_Context = nullptr;
     JSValue m_CanvasObj = JS_UNDEFINED;
     bool m_HasCanvasContext = false;
+    std::filesystem::path m_PipelineCacheDir;
+    std::filesystem::path m_StreamingRootDir;
 };
 
 } // namespace GameEngine::ThreeJsRuntime

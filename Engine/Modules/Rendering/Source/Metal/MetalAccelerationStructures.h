@@ -94,6 +94,10 @@ class MetalAccelerationStructures final : public IAccelerationStructureBackend
     uint64_t GetTotalBlasMemoryBytes() const override { return m_TotalBlasBytes; }
     uint32_t GetLiveBlasCount() const override { return m_LiveBlasCount; }
 
+    void PreparePendingCompactions(std::vector<BlasCompactionOp>& outOps) override;
+    void RecordBlasCompactions(CommandList& cmd, std::span<const BlasCompactionOp> ops) override;
+    uint32_t GetCompactedBlasCount() const override { return m_CompactedBlasCount; }
+
   private:
     struct BlasSlot
     {
@@ -102,7 +106,11 @@ class MetalAccelerationStructures final : public IAccelerationStructureBackend
         uint64_t ScratchOffset         = 0;  // region assigned for this frame
         uint64_t BuildSize             = 0;  // buildScratchBufferSize
         uint64_t RefitSize             = 0;  // refitScratchBufferSize
+        uint32_t CompactionSlot        = UINT32_MAX;
+        uint64_t CompactionQueryFrame  = 0;
         bool AllowUpdate               = false;
+        bool AllowCompaction           = false;
+        bool Compacted                 = false;
         bool BuiltOnce                 = false;
         bool Live                      = false;
     };
@@ -134,6 +142,7 @@ class MetalAccelerationStructures final : public IAccelerationStructureBackend
         MTL::AccelerationStructure* As = nullptr;
         BufferHandle Storage{};
         uint64_t FrameStamp = 0;
+        uint32_t CompactionSlot = UINT32_MAX;
     };
 
     // Builds the triangle descriptor for `geometry`, resolving the engine's
@@ -164,19 +173,26 @@ class MetalAccelerationStructures final : public IAccelerationStructureBackend
                                                          TlasSlot& slot) const;
 
     bool EnsureScratchCapacity(uint64_t bytes);
-    void DeferDestroy(MTL::AccelerationStructure* as, BufferHandle storage);
+    bool EnsureCompactionSizeBuffer();
+    uint32_t AllocateCompactionSlot(BlasSlot& slot);
+    void RecordCompactionSizeQuery(CommandList& cmd, MTL::AccelerationStructure* as, uint32_t slotIdx) const;
+    void DeferDestroy(MTL::AccelerationStructure* as, BufferHandle storage, uint32_t compactionSlot = UINT32_MAX);
     TlasSlot* FindTlasSlot(TlasSlotHandle slot);
     const TlasSlot* FindTlasSlot(TlasSlotHandle slot) const;
 
     MetalDevice& m_Device;
 
     std::vector<BlasSlot> m_Blas;
-    uint32_t m_LiveBlasCount  = 0;
-    uint64_t m_TotalBlasBytes = 0;
+    uint32_t m_LiveBlasCount      = 0;
+    uint64_t m_TotalBlasBytes     = 0;
+    uint32_t m_CompactedBlasCount = 0;
 
     BufferHandle m_Scratch{};
     uint64_t m_ScratchCapacity = 0;
     uint64_t m_ScratchCursor   = 0;
+
+    BufferHandle m_CompactionSizeBuf{};
+    std::vector<uint32_t> m_FreeCompactionSlots;
 
     std::vector<TlasSlot> m_TlasSlots;
 

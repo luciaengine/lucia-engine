@@ -2878,6 +2878,33 @@ JSValue NativeWebGLBridge::JsSetPathTracing(JSContext* ctx, JSValueConst /*thisV
         s.SkyMode = std::min(getU32("skyMode", s.SkyMode), 2u);
         s.Aperture = std::clamp(getF32("aperture", s.Aperture), 0.0f, 2.0f);
         s.FocusDistance = std::clamp(getF32("focusDistance", s.FocusDistance), 0.05f, 10000.0f);
+        s.DiagnosticMode = std::min(getU32("diagnosticMode", s.DiagnosticMode), 3u);
+        {
+            JSValue diagVal = JS_GetPropertyStr(ctx, obj, "diagnostics");
+            if (JS_IsStringCtx(ctx, diagVal))
+            {
+                const char* diagStr = JS_ToCString(ctx, diagVal);
+                if (diagStr)
+                {
+                    if (std::strcmp(diagStr, "off") == 0 || std::strcmp(diagStr, "none") == 0)
+                        s.DiagnosticMode = 0u;
+                    else if (std::strcmp(diagStr, "coverage") == 0)
+                        s.DiagnosticMode = 1u;
+                    else if (std::strcmp(diagStr, "normals") == 0)
+                        s.DiagnosticMode = 2u;
+                    else if (std::strcmp(diagStr, "albedo") == 0)
+                        s.DiagnosticMode = 3u;
+                    JS_FreeCString(ctx, diagStr);
+                }
+            }
+            else if (JS_IsNumber(diagVal))
+            {
+                uint32_t diagNum = s.DiagnosticMode;
+                JS_ToUint32(ctx, &diagNum, diagVal);
+                s.DiagnosticMode = std::min(diagNum, 3u);
+            }
+            JS_FreeValue(ctx, diagVal);
+        }
         JSValue sunArr = JS_GetPropertyStr(ctx, obj, "sunDir");
         if (!JS_IsUndefined(sunArr) && !JS_IsNull(sunArr))
             ReadFloatArrayFast(ctx, sunArr, self->m_AtomLength, s.SunDir, 3u);
@@ -2909,8 +2936,27 @@ JSValue NativeWebGLBridge::JsGetPathTracingStats(JSContext* ctx, JSValueConst /*
     JS_SetPropertyStr(ctx, out, "denoiseIterations", JS_NewUint32(ctx, s.DenoiseIterations));
     JS_SetPropertyStr(ctx, out, "radianceClamp", JS_NewFloat64(ctx, s.RadianceClamp));
     JS_SetPropertyStr(ctx, out, "skyMode", JS_NewUint32(ctx, s.SkyMode));
+    const NativePathTracerStats ptStats =
+        (self && self->m_Renderer) ? self->m_Renderer->GetPathTracingStats() : NativePathTracerStats{};
+    const char* diagName = "off";
+    switch (s.DiagnosticMode)
+    {
+    case 1u: diagName = "coverage"; break;
+    case 2u: diagName = "normals"; break;
+    case 3u: diagName = "albedo"; break;
+    default: break;
+    }
     JS_SetPropertyStr(ctx, out, "aperture", JS_NewFloat64(ctx, s.Aperture));
     JS_SetPropertyStr(ctx, out, "focusDistance", JS_NewFloat64(ctx, s.FocusDistance));
+    JS_SetPropertyStr(ctx, out, "diagnosticMode", JS_NewUint32(ctx, s.DiagnosticMode));
+    JS_SetPropertyStr(ctx, out, "diagnostics", JS_NewString(ctx, diagName));
+    JS_SetPropertyStr(ctx, out, "geometryCount", JS_NewUint32(ctx, ptStats.GeometryCount));
+    JS_SetPropertyStr(ctx, out, "compactedBlasCount",
+                      JS_NewInt64(ctx, static_cast<int64_t>(ptStats.CompactedBlasCount)));
+    JS_SetPropertyStr(ctx, out, "inPlaceRefitCount",
+                      JS_NewInt64(ctx, static_cast<int64_t>(ptStats.InPlaceRefitCount)));
+    JS_SetPropertyStr(ctx, out, "incrementalVertexUploadCount",
+                      JS_NewInt64(ctx, static_cast<int64_t>(ptStats.IncrementalVertexUploadCount)));
     JS_SetPropertyStr(ctx, out, "activeReconstruction", JS_NewString(ctx, s.Denoise ? "builtin" : "off"));
     return out;
 }

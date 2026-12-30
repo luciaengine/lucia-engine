@@ -218,9 +218,11 @@ void VulkanAccelerationStructures::FillBlasBuildInfo(
     outBuild.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
     outBuild.type  = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
     outBuild.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    const uint32_t triangleCount = geometry.IndexCount / 3u;
     if (geometry.AllowUpdate)
         outBuild.flags |= VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
-    else if (geometry.AllowCompaction && m_CompactionQueryPool != VK_NULL_HANDLE)
+    else if (geometry.AllowCompaction && m_CompactionQueryPool != VK_NULL_HANDLE &&
+             triangleCount >= 1024u)
         outBuild.flags |= VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
     outBuild.mode  = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
     outBuild.geometryCount = 1;
@@ -532,9 +534,12 @@ void VulkanAccelerationStructures::PreparePendingCompactions(std::vector<BlasCom
     if (!m_Functional || m_CompactionQueryPool == VK_NULL_HANDLE || !m_FpCmdCopy)
         return;
 
+    constexpr size_t kMaxCompactionsPerFrame = 8u;
     VkDevice vk = m_Device.GetVkDevice();
     for (BlasSlot& slot : m_Blas)
     {
+        if (outOps.size() >= kMaxCompactionsPerFrame)
+            break;
         if (!slot.Live || slot.Compacted || !slot.CompactionQueryRecorded ||
             slot.CompactionQueryIndex == UINT32_MAX || slot.As == VK_NULL_HANDLE)
             continue;

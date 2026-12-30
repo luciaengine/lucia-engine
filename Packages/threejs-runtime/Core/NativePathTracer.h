@@ -28,6 +28,18 @@ struct WebGLPathTracingSettings
     float SunDir[3] = {0.4f, 0.8f, 0.3f};
     float Aperture = 0.0f;       // Thin-lens radius in world units (0 = pinhole)
     float FocusDistance = 10.0f; // Thin-lens focal plane distance in world units
+    uint32_t DiagnosticMode = 0u; // 0 = None, 1 = Coverage, 2 = Normals, 3 = Albedo
+};
+
+struct NativePathTracerStats
+{
+    bool Supported = false;
+    uint32_t GeometryCount = 0;
+    uint32_t AccumulatedSamples = 0;
+    uint32_t DiagnosticMode = 0;
+    uint64_t CompactedBlasCount = 0;
+    uint64_t InPlaceRefitCount = 0;
+    uint64_t IncrementalVertexUploadCount = 0;
 };
 
 struct PathTraceGeometryData
@@ -105,6 +117,7 @@ public:
 
     bool IsSupported() const;
     uint32_t AccumulatedSamples() const { return m_AccumulatedSamples; }
+    NativePathTracerStats GetStats() const;
     void ResetAccumulation();
 
     void UpsertGeometry(uint32_t geomId, const PathTraceGeometryData& data);
@@ -119,7 +132,8 @@ public:
 private:
     static constexpr uint32_t kRingCount = 3;
     static constexpr uint32_t kMaxDenoisePasses = 5;
-    static constexpr uint32_t kMaxPtTextureDim = 1024;
+    static constexpr uint32_t kMaxPtTextureDim = 2048;
+    static constexpr uint32_t kMinCompactionTriangles = 1024;
 
     struct PtTextureEntry
     {
@@ -140,7 +154,9 @@ private:
         Rendering::BufferHandle BlasVertexBuf{};
         Rendering::BufferHandle BlasIndexBuf{};
         Rendering::AccelerationStructureHandle Blas{};
+        bool IsDynamic = false;
         bool NeedsBuild = false;
+        bool NeedsUpdate = false;
         Rendering::BlasTriangleGeometry BlasDesc{};
     };
 
@@ -220,6 +236,9 @@ private:
     uint64_t m_LastCameraHash = 0;
     uint32_t m_AccumulatedSamples = 0;
     uint32_t m_FrameIndex = 0;
+    uint32_t m_LastDiagnosticMode = 0;
+    uint64_t m_InPlaceRefitCount = 0;
+    uint64_t m_IncrementalVertexUploadCount = 0;
 };
 
 } // namespace GameEngine::ThreeJsRuntime

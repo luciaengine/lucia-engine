@@ -16,6 +16,15 @@ enum class HostRendererMode : uint8_t
     PathTrace = 1
 };
 
+/// Benchmark and pacing mode for standalone host runs.
+enum class HostBenchmarkMode : uint8_t
+{
+    None = 0,
+    FrameWait = 1,
+    WindowSwapchain = 2,
+    Offscreen = 3
+};
+
 /// Result of resolving the requested renderer mode against runtime GPU capabilities.
 struct HostRendererSelection
 {
@@ -47,6 +56,11 @@ struct StandaloneHostOptions
     bool TitleSpecified = false;
     bool ShowHud = false;
     bool Headless = false;
+    HostBenchmarkMode BenchmarkMode = HostBenchmarkMode::None;
+    std::filesystem::path CompatReportPath;
+    bool SuspendWhenOccluded = true;
+    double FrameBudgetMs = 0.0;
+    bool DevWatch = false;
     uint64_t MaxFrames = 0;
     bool ShowHelp = false;
 };

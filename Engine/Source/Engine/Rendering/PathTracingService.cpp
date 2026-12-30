@@ -676,6 +676,11 @@ void PathTracingService::ReleaseViewBuffers()
             vb.GiReservoirBytes[0] = vb.GiReservoirBytes[1] = 0;
             vb.MetalFXDenoised.reset();
             vb.DeviceUpscaler.reset();
+            vb.ParkedMetalFXDenoised.reset();
+            vb.ParkedDeviceUpscaler.reset();
+            vb.ParkedUpscalerInW = vb.ParkedUpscalerInH = 0;
+            vb.ParkedUpscalerOutW = vb.ParkedUpscalerOutH = 0;
+            vb.ParkedUpscalerValid = false;
             vb.UpscalerProbed = false;
             vb.UpscalerHasHistory.reset();
         }
@@ -2848,40 +2853,69 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
         if (!vb->UpscalerProbed || vb->UpscalerInW != traceW || vb->UpscalerInH != traceH ||
             vb->UpscalerOutW != width || vb->UpscalerOutH != height)
         {
-            vb->MetalFXDenoised.reset();
-            vb->DeviceUpscaler.reset();
-            vb->UpscalerInW = traceW;
-            vb->UpscalerInH = traceH;
-            vb->UpscalerOutW = width;
-            vb->UpscalerOutH = height;
-            vb->UpscalerProbed = true;
-            vb->UpscalerHasHistory = std::make_shared<std::atomic_bool>(false);
-
-            Rendering::TemporalDenoisedUpscalerDesc dDesc{};
-            dDesc.InputWidth = traceW;
-            dDesc.InputHeight = traceH;
-            dDesc.OutputWidth = width;
-            dDesc.OutputHeight = height;
-            dDesc.DepthFormat = Rendering::TextureFormat::R32_FLOAT;
-            dDesc.ReactiveMaskFormat = Rendering::TextureFormat::R8_UNORM;
-            dDesc.SpecularHitDistanceFormat = Rendering::TextureFormat::R16_FLOAT;
-            if (auto denoised = m_Device->CreateTemporalDenoisedUpscaler(dDesc))
+            if (vb->ParkedUpscalerValid && vb->ParkedUpscalerInW == traceW && vb->ParkedUpscalerInH == traceH &&
+                vb->ParkedUpscalerOutW == width && vb->ParkedUpscalerOutH == height)
             {
-                Logger::Log::Info("PathTracing: device denoised reconstruction available on {} for {}x{}",
-                                  m_Device->GetHardwareDescription(), width, height);
-                vb->MetalFXDenoised = std::shared_ptr<Rendering::ITemporalDenoisedUpscaler>(std::move(denoised));
+                std::swap(vb->MetalFXDenoised, vb->ParkedMetalFXDenoised);
+                std::swap(vb->DeviceUpscaler, vb->ParkedDeviceUpscaler);
+                std::swap(vb->UpscalerInW, vb->ParkedUpscalerInW);
+                std::swap(vb->UpscalerInH, vb->ParkedUpscalerInH);
+                std::swap(vb->UpscalerOutW, vb->ParkedUpscalerOutW);
+                std::swap(vb->UpscalerOutH, vb->ParkedUpscalerOutH);
+                vb->UpscalerProbed = true;
+                vb->UpscalerHasHistory = std::make_shared<std::atomic_bool>(false);
+                ++m_UpscalerCacheHitCount;
             }
-            else if (useSubRes || nativeAA)
+            else
             {
-                Rendering::TemporalUpscalerDesc uDesc{};
-                uDesc.InputWidth = traceW;
-                uDesc.InputHeight = traceH;
-                uDesc.OutputWidth = width;
-                uDesc.OutputHeight = height;
-                uDesc.DepthFormat = Rendering::TextureFormat::R32_FLOAT;
-                uDesc.ReactiveMaskFormat = Rendering::TextureFormat::R8_UNORM;
-                if (auto scaler = m_Device->CreateTemporalUpscaler(uDesc))
-                    vb->DeviceUpscaler = std::shared_ptr<Rendering::ITemporalUpscaler>(std::move(scaler));
+                if (vb->UpscalerProbed && (vb->MetalFXDenoised != nullptr || vb->DeviceUpscaler != nullptr))
+                {
+                    vb->ParkedMetalFXDenoised = std::move(vb->MetalFXDenoised);
+                    vb->ParkedDeviceUpscaler = std::move(vb->DeviceUpscaler);
+                    vb->ParkedUpscalerInW = vb->UpscalerInW;
+                    vb->ParkedUpscalerInH = vb->UpscalerInH;
+                    vb->ParkedUpscalerOutW = vb->UpscalerOutW;
+                    vb->ParkedUpscalerOutH = vb->UpscalerOutH;
+                    vb->ParkedUpscalerValid = true;
+                }
+                else
+                {
+                    vb->MetalFXDenoised.reset();
+                    vb->DeviceUpscaler.reset();
+                }
+                vb->UpscalerInW = traceW;
+                vb->UpscalerInH = traceH;
+                vb->UpscalerOutW = width;
+                vb->UpscalerOutH = height;
+                vb->UpscalerProbed = true;
+                vb->UpscalerHasHistory = std::make_shared<std::atomic_bool>(false);
+
+                Rendering::TemporalDenoisedUpscalerDesc dDesc{};
+                dDesc.InputWidth = traceW;
+                dDesc.InputHeight = traceH;
+                dDesc.OutputWidth = width;
+                dDesc.OutputHeight = height;
+                dDesc.DepthFormat = Rendering::TextureFormat::R32_FLOAT;
+                dDesc.ReactiveMaskFormat = Rendering::TextureFormat::R8_UNORM;
+                dDesc.SpecularHitDistanceFormat = Rendering::TextureFormat::R16_FLOAT;
+                if (auto denoised = m_Device->CreateTemporalDenoisedUpscaler(dDesc))
+                {
+                    Logger::Log::Info("PathTracing: device denoised reconstruction available on {} for {}x{}",
+                                      m_Device->GetHardwareDescription(), width, height);
+                    vb->MetalFXDenoised = std::shared_ptr<Rendering::ITemporalDenoisedUpscaler>(std::move(denoised));
+                }
+                else if (useSubRes || nativeAA)
+                {
+                    Rendering::TemporalUpscalerDesc uDesc{};
+                    uDesc.InputWidth = traceW;
+                    uDesc.InputHeight = traceH;
+                    uDesc.OutputWidth = width;
+                    uDesc.OutputHeight = height;
+                    uDesc.DepthFormat = Rendering::TextureFormat::R32_FLOAT;
+                    uDesc.ReactiveMaskFormat = Rendering::TextureFormat::R8_UNORM;
+                    if (auto scaler = m_Device->CreateTemporalUpscaler(uDesc))
+                        vb->DeviceUpscaler = std::shared_ptr<Rendering::ITemporalUpscaler>(std::move(scaler));
+                }
             }
         }
     }

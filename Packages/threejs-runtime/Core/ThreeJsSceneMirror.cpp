@@ -25,6 +25,7 @@
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Materials/MaterialDocument.h"
 
+#include <bit>
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -836,6 +837,9 @@ void ThreeJsSceneMirror::SyncFromScene(std::span<const MirrorNodeDesc> nodes,
     const auto hostPose = composeHostPose
         ? Components::ComputeWorldPose(*m_World, m_RootEntity)
         : Components::WorldTransform{};
+    SceneMirrorSyncStats syncStats{};
+    syncStats.TotalNodes = static_cast<uint32_t>(nodes.size());
+    syncStats.SyncCount = m_LastSyncStats.SyncCount + 1u;
     // Pass 1: ensure entities exist and sync Transform / Name / LocalBounds / Camera / Visibility
     for (const MirrorNodeDesc& desc : nodes)
     {
@@ -879,6 +883,8 @@ void ThreeJsSceneMirror::SyncFromScene(std::span<const MirrorNodeDesc> nodes,
             }
         }
 
+        bool nodeTransformDirty = inserted;
+        bool nodeMaterialDirty = inserted;
         if (tracked.LastName != desc.Name)
         {
             m_World->AddComponentImmediate(tracked.Entity, Components::Name{Components::MakeName(desc.Name)});
@@ -904,6 +910,7 @@ void ThreeJsSceneMirror::SyncFromScene(std::span<const MirrorNodeDesc> nodes,
             else
                 m_World->AddComponentImmediate(tracked.Entity, localTf);
             tracked.LastWrittenTransform = localTf;
+            nodeTransformDirty = true;
         }
 
         Components::Transform worldTf{};
@@ -1003,6 +1010,7 @@ void ThreeJsSceneMirror::SyncFromScene(std::span<const MirrorNodeDesc> nodes,
             (tracked.LastDoubleSided != desc.DoubleSided);
         if (matChanged)
         {
+            nodeMaterialDirty = true;
             tracked.HasMaterialDesc = desc.HasMaterial;
             std::memcpy(tracked.LastBaseColor, desc.BaseColor, sizeof(tracked.LastBaseColor));
             tracked.LastRoughness = desc.Roughness;
@@ -1088,9 +1096,24 @@ void ThreeJsSceneMirror::SyncFromScene(std::span<const MirrorNodeDesc> nodes,
                 }
             }
         }
+        if (nodeTransformDirty)
+            ++syncStats.DirtyTransformNodes;
+        if (nodeMaterialDirty)
+            ++syncStats.DirtyMaterialNodes;
+        if (tracked.Instances)
+        {
+            for (const auto& range : tracked.Instances->Ranges)
+            {
+                syncStats.DirtyInstanceSlots += static_cast<uint32_t>(
+                    std::popcount(range.DirtyMatrices | range.DirtyColors));
+            }
+        }
+        if (!nodeTransformDirty && !nodeMaterialDirty && !desc.IsInstancedMesh)
+            ++syncStats.SkippedCleanNodes;
         if (UsesNativePresentation())
             SyncTrackedNodeNativeRenderables(desc.MirrorId, tracked);
     }
+    m_LastSyncStats = syncStats;
 
     if (hasInstanceBatches && !m_InstanceSubmission && HasCurrentRenderer())
         m_InstanceSubmission = m_RenderServices->RegisterWorldInstanceEmit([this]() { SubmitInstancedMeshes(); });

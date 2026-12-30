@@ -9272,6 +9272,115 @@ void main()
     device->Shutdown();
 }
 
+TEST(MetalAccelerationStructures, CompactsLargeStaticBlasAcrossFramesAndShrinksMemory)
+{
+    using GameEngine::Mathematics::Vector3;
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+    {
+        GTEST_SKIP() << "Metal backend unavailable";
+    }
+    IAccelerationStructureBackend* backend = device->GetAccelerationStructureBackend();
+    if (backend == nullptr)
+    {
+        GTEST_SKIP() << "the device has no acceleration-structure support";
+    }
+
+    // Build a 25x25 grid (24*24*2 = 1152 triangles >= 1024 compaction threshold).
+    constexpr uint32_t kGrid = 25u;
+    std::vector<Vector3> verts;
+    verts.reserve(kGrid * kGrid);
+    for (uint32_t z = 0; z < kGrid; ++z)
+    {
+        for (uint32_t x = 0; x < kGrid; ++x)
+        {
+            verts.push_back(Vector3{static_cast<float>(x) * 0.1f, static_cast<float>((x + z) & 1u) * 0.05f,
+                                    static_cast<float>(z) * 0.1f});
+        }
+    }
+    std::vector<uint32_t> indices;
+    indices.reserve((kGrid - 1u) * (kGrid - 1u) * 6u);
+    for (uint32_t z = 0; z + 1u < kGrid; ++z)
+    {
+        for (uint32_t x = 0; x + 1u < kGrid; ++x)
+        {
+            const uint32_t i0 = z * kGrid + x;
+            const uint32_t i1 = i0 + 1u;
+            const uint32_t i2 = i0 + kGrid;
+            const uint32_t i3 = i2 + 1u;
+            indices.push_back(i0);
+            indices.push_back(i2);
+            indices.push_back(i1);
+            indices.push_back(i1);
+            indices.push_back(i2);
+            indices.push_back(i3);
+        }
+    }
+
+    const uint32_t buildInput = static_cast<uint32_t>(BufferUsage::AccelerationStructureBuildInput |
+                                                      BufferUsage::ShaderDeviceAddress | BufferUsage::Storage);
+    const BufferHandle vb = CreateBufferWithData(*device, buildInput, verts.data(), verts.size() * sizeof(Vector3));
+    const BufferHandle ib = CreateBufferWithData(*device, buildInput, indices.data(), indices.size() * sizeof(uint32_t));
+    ASSERT_TRUE(vb.IsValid());
+    ASSERT_TRUE(ib.IsValid());
+
+    BlasTriangleGeometry largeGeom{};
+    largeGeom.VertexAddress = device->GetBufferDeviceAddress(vb);
+    largeGeom.VertexStrideBytes = sizeof(Vector3);
+    largeGeom.MaxVertex = static_cast<uint32_t>(verts.size() - 1u);
+    largeGeom.IndexAddress = device->GetBufferDeviceAddress(ib);
+    largeGeom.IndexCount = static_cast<uint32_t>(indices.size());
+    largeGeom.IndexKind = IndexType::Uint32;
+    largeGeom.AllowCompaction = true;
+
+    BlasTriangleGeometry smallGeom = largeGeom;
+    smallGeom.IndexCount = 6u; // 2 triangles < 1024 threshold
+
+    const AccelerationStructureHandle largeBlas = backend->CreateBlas(largeGeom);
+    const AccelerationStructureHandle smallBlas = backend->CreateBlas(smallGeom);
+    ASSERT_TRUE(largeBlas.IsValid());
+    ASSERT_TRUE(smallBlas.IsValid());
+    ASSERT_TRUE(backend->ReserveBlasScratch(largeBlas));
+    ASSERT_TRUE(backend->ReserveBlasScratch(smallBlas));
+    const uint64_t bytesBefore = backend->GetTotalBlasMemoryBytes();
+
+    {
+        auto cl = device->CreateCommandList(IDevice::QueueType::Graphics);
+        cl->Begin();
+        backend->RecordPreBuildBarrier(*cl);
+        const std::array<BlasBuildRequest, 2> batch = {{{largeBlas, largeGeom, false}, {smallBlas, smallGeom, false}}};
+        backend->RecordBlasBuildBatch(*cl, batch);
+        cl->End();
+        device->ExecuteCommandLists({cl.get()});
+        device->WaitForIdle();
+    }
+
+    for (int i = 0; i < 4; ++i)
+        backend->CollectGarbage();
+
+    std::vector<BlasCompactionOp> ops;
+    backend->PreparePendingCompactions(ops);
+    EXPECT_EQ(ops.size(), 1u) << "only the >=1024-triangle static BLAS should compact";
+    EXPECT_GE(backend->GetCompactedBlasCount(), 1u);
+    EXPECT_LE(backend->GetTotalBlasMemoryBytes(), bytesBefore);
+
+    if (!ops.empty())
+    {
+        auto cl = device->CreateCommandList(IDevice::QueueType::Graphics);
+        cl->Begin();
+        backend->RecordBlasCompactions(*cl, ops);
+        cl->End();
+        device->ExecuteCommandLists({cl.get()});
+        device->WaitForIdle();
+    }
+
+    backend->DestroyBlas(smallBlas);
+    backend->DestroyBlas(largeBlas);
+    device->DestroyBuffer(ib);
+    device->DestroyBuffer(vb);
+    device->Shutdown();
+}
+
 #endif // RENDERING_HAS_SHADERC && RENDERING_ENABLE_SPIRV_REFLECTION
 
 // A pixel quad shares the soft shadow search where this is true. SPIRV-Cross writes the search's quad swaps as

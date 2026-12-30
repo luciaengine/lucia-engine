@@ -86,6 +86,10 @@ bool ThreeJsSession::Start(const ThreeJsSessionConfig& config, ECS::World& world
         return false;
     }
 
+    if (!config.ProjectRoot.empty())
+        m_WebGpuBridge.SetStreamingRootDirectory(config.ProjectRoot);
+    if (!config.ShaderCacheRoot.empty())
+        m_WebGpuBridge.SetPipelineCacheDirectory(config.ShaderCacheRoot / "WebGpuPipelineCache");
     if (!m_WebGpuBridge.Install(m_Runtime, outError))
     {
         m_LastError = outError;

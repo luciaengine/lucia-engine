@@ -1896,10 +1896,11 @@ void NativeWebGLRenderer::EnqueuePass(WebGLRecordedPass pass)
 void NativeWebGLRenderer::SetPathTracingSettings(const WebGLPathTracingSettings& settings)
 {
     const bool wasEnabled = m_PathTracingSettings.Enabled;
+    const uint32_t prevDiag = m_PathTracingSettings.DiagnosticMode;
     m_PathTracingSettings = settings;
     if (!m_PathTracingSettings.Enabled)
         m_HasPendingPathTraceFrame = false;
-    if (m_PathTracer && (wasEnabled != settings.Enabled || !settings.Accumulate))
+    if (m_PathTracer && (wasEnabled != settings.Enabled || prevDiag != settings.DiagnosticMode || !settings.Accumulate))
         m_PathTracer->ResetAccumulation();
 }
 
@@ -1911,6 +1912,13 @@ bool NativeWebGLRenderer::IsPathTracingSupported() const
 uint32_t NativeWebGLRenderer::PathTracingAccumulatedSamples() const
 {
     return m_PathTracer ? m_PathTracer->AccumulatedSamples() : 0u;
+}
+
+NativePathTracerStats NativeWebGLRenderer::GetPathTracingStats() const
+{
+    if (m_PathTracer)
+        return m_PathTracer->GetStats();
+    return {};
 }
 
 void NativeWebGLRenderer::ResetPathTracingAccumulation()

@@ -949,8 +949,32 @@ void main()
 
     if (uFlags.z == 0u)
     {
-        vec3 avg = outMean * max(0.05, uAmbientAndExposure.w);
-        vec3 mapped = LinearToSrgb(AcesTonemap(avg));
+        vec3 mapped;
+        if (uExtraCfg.y == 1u)
+        {
+            if (gDepth > 0.0)
+            {
+                float d = clamp(1.0 / (1.0 + gDepth * 0.05), 0.15, 1.0);
+                mapped = vec3(0.08 * d, 0.85 * d, 0.55 * d);
+            }
+            else
+            {
+                mapped = vec3(0.06, 0.10, 0.18);
+            }
+        }
+        else if (uExtraCfg.y == 2u)
+        {
+            mapped = (gDepth > 0.0) ? clamp(gNormal * 0.5 + 0.5, 0.0, 1.0) : vec3(0.05, 0.05, 0.08);
+        }
+        else if (uExtraCfg.y == 3u)
+        {
+            mapped = (gDepth > 0.0) ? clamp(gAlbedo, 0.0, 1.0) : vec3(0.05, 0.05, 0.08);
+        }
+        else
+        {
+            vec3 avg = outMean * max(0.05, uAmbientAndExposure.w);
+            mapped = LinearToSrgb(AcesTonemap(avg));
+        }
         uint r = uint(clamp(mapped.r, 0.0, 1.0) * 255.0 + 0.5);
         uint g = uint(clamp(mapped.g, 0.0, 1.0) * 255.0 + 0.5);
         uint b = uint(clamp(mapped.b, 0.0, 1.0) * 255.0 + 0.5);
@@ -1598,25 +1622,34 @@ void NativePathTracer::UpsertGeometry(uint32_t geomId, const PathTraceGeometryDa
     if (entry.GeometryId == geomId && entry.Version == data.Version && entry.VertexCount == vertCount)
         return;
 
-    entry.GeometryId = geomId;
-    entry.Version = data.Version;
-    entry.VertexCount = static_cast<uint32_t>(vertCount);
-
+    const bool hadEntry = (entry.GeometryId == geomId && entry.VertexCount > 0u && !entry.Indices.empty());
+    std::vector<uint32_t> newIndices;
     if (!data.Indices.empty())
     {
-        entry.Indices = data.Indices;
+        newIndices = data.Indices;
     }
     else
     {
         const uint32_t triVerts = static_cast<uint32_t>((vertCount / 3u) * 3u);
-        entry.Indices.resize(triVerts);
+        newIndices.resize(triVerts);
         for (uint32_t i = 0; i < triVerts; ++i)
-            entry.Indices[i] = i;
+            newIndices[i] = i;
     }
-    entry.TriangleCount = static_cast<uint32_t>(entry.Indices.size() / 3u);
-    if (entry.TriangleCount == 0u)
+    const uint32_t newTriCount = static_cast<uint32_t>(newIndices.size() / 3u);
+    if (newTriCount == 0u)
         return;
-    entry.Indices.resize(static_cast<size_t>(entry.TriangleCount) * 3u);
+    newIndices.resize(static_cast<size_t>(newTriCount) * 3u);
+
+    const bool sameTopology =
+        hadEntry && entry.VertexCount == static_cast<uint32_t>(vertCount) &&
+        entry.Indices.size() == newIndices.size() &&
+        std::memcmp(entry.Indices.data(), newIndices.data(), newIndices.size() * sizeof(uint32_t)) == 0;
+
+    entry.GeometryId = geomId;
+    entry.Version = data.Version;
+    entry.VertexCount = static_cast<uint32_t>(vertCount);
+    entry.Indices = std::move(newIndices);
+    entry.TriangleCount = newTriCount;
 
     const bool hasNormals = (data.Normals.size() >= vertCount * 3u);
     const bool hasUvs = (data.Uvs.size() >= vertCount * 2u);
@@ -1680,20 +1713,6 @@ void NativePathTracer::UpsertGeometry(uint32_t geomId, const PathTraceGeometryDa
         }
     }
 
-    if (entry.Blas.IsValid())
-    {
-        m_AsBackend->DestroyBlas(entry.Blas);
-        entry.Blas = {};
-    }
-    if (entry.BlasVertexBuf.IsValid())
-        m_Device->DestroyBuffer(entry.BlasVertexBuf);
-    if (entry.BlasIndexBuf.IsValid())
-        m_Device->DestroyBuffer(entry.BlasIndexBuf);
-
-    const uint32_t asUsage = static_cast<uint32_t>(Rendering::BufferUsage::AccelerationStructureBuildInput |
-                                                   Rendering::BufferUsage::ShaderDeviceAddress |
-                                                   Rendering::BufferUsage::Storage);
-
     std::vector<float> compactPos(vertCount * 3u);
     for (size_t i = 0; i < vertCount; ++i)
     {
@@ -1702,41 +1721,98 @@ void NativePathTracer::UpsertGeometry(uint32_t geomId, const PathTraceGeometryDa
         compactPos[i * 3u + 2u] = entry.PackedVertices[i * 8u + 2u];
     }
 
-    Rendering::BufferDesc vbd{};
-    vbd.size = std::max<size_t>(compactPos.size() * sizeof(float), 64u);
-    vbd.usage = asUsage;
-    vbd.memoryUsage = Rendering::BufferMemoryUsage::Upload;
-    vbd.debugName = "ThreeJs.BlasVerts";
-    entry.BlasVertexBuf = m_Device->CreateBuffer(vbd);
-    if (entry.BlasVertexBuf.IsValid())
-        m_Device->UpdateBuffer(entry.BlasVertexBuf, 0, compactPos.size() * sizeof(float), compactPos.data());
-
-    Rendering::BufferDesc ibd{};
-    ibd.size = std::max<size_t>(entry.Indices.size() * sizeof(uint32_t), 64u);
-    ibd.usage = asUsage;
-    ibd.memoryUsage = Rendering::BufferMemoryUsage::Upload;
-    ibd.debugName = "ThreeJs.BlasIndices";
-    entry.BlasIndexBuf = m_Device->CreateBuffer(ibd);
-    if (entry.BlasIndexBuf.IsValid())
-        m_Device->UpdateBuffer(entry.BlasIndexBuf, 0, entry.Indices.size() * sizeof(uint32_t), entry.Indices.data());
-
-    if (entry.BlasVertexBuf.IsValid() && entry.BlasIndexBuf.IsValid())
+    if (sameTopology && entry.Blas.IsValid() && entry.BlasDesc.AllowUpdate && entry.BlasVertexBuf.IsValid())
     {
-        Rendering::BlasTriangleGeometry bg{};
-        bg.VertexAddress = m_Device->GetBufferDeviceAddress(entry.BlasVertexBuf);
-        bg.VertexStrideBytes = 3u * sizeof(float);
-        bg.MaxVertex = static_cast<uint32_t>(vertCount - 1u);
-        bg.IndexAddress = m_Device->GetBufferDeviceAddress(entry.BlasIndexBuf);
-        bg.IndexCount = static_cast<uint32_t>(entry.Indices.size());
-        bg.IndexKind = Rendering::IndexType::Uint32;
-        bg.AllowUpdate = false;
-        entry.BlasDesc = bg;
-        entry.Blas = m_AsBackend->CreateBlas(bg);
-        entry.NeedsBuild = entry.Blas.IsValid();
+        m_Device->UpdateBuffer(entry.BlasVertexBuf, 0, compactPos.size() * sizeof(float), compactPos.data());
+        entry.NeedsUpdate = true;
+        ++m_InPlaceRefitCount;
+    }
+    else
+    {
+        if (sameTopology && entry.Blas.IsValid() && !entry.BlasDesc.AllowUpdate)
+            entry.IsDynamic = true;
+
+        if (entry.Blas.IsValid())
+        {
+            m_AsBackend->DestroyBlas(entry.Blas);
+            entry.Blas = {};
+        }
+        if (entry.BlasVertexBuf.IsValid())
+            m_Device->DestroyBuffer(entry.BlasVertexBuf);
+        if (entry.BlasIndexBuf.IsValid())
+            m_Device->DestroyBuffer(entry.BlasIndexBuf);
+
+        const uint32_t asUsage = static_cast<uint32_t>(Rendering::BufferUsage::AccelerationStructureBuildInput |
+                                                       Rendering::BufferUsage::ShaderDeviceAddress |
+                                                       Rendering::BufferUsage::Storage);
+
+        Rendering::BufferDesc vbd{};
+        vbd.size = std::max<size_t>(compactPos.size() * sizeof(float), 64u);
+        vbd.usage = asUsage;
+        vbd.memoryUsage = Rendering::BufferMemoryUsage::Upload;
+        vbd.debugName = "ThreeJs.BlasVerts";
+        entry.BlasVertexBuf = m_Device->CreateBuffer(vbd);
+        if (entry.BlasVertexBuf.IsValid())
+            m_Device->UpdateBuffer(entry.BlasVertexBuf, 0, compactPos.size() * sizeof(float), compactPos.data());
+
+        Rendering::BufferDesc ibd{};
+        ibd.size = std::max<size_t>(entry.Indices.size() * sizeof(uint32_t), 64u);
+        ibd.usage = asUsage;
+        ibd.memoryUsage = Rendering::BufferMemoryUsage::Upload;
+        ibd.debugName = "ThreeJs.BlasIndices";
+        entry.BlasIndexBuf = m_Device->CreateBuffer(ibd);
+        if (entry.BlasIndexBuf.IsValid())
+            m_Device->UpdateBuffer(entry.BlasIndexBuf, 0, entry.Indices.size() * sizeof(uint32_t), entry.Indices.data());
+
+        if (entry.BlasVertexBuf.IsValid() && entry.BlasIndexBuf.IsValid())
+        {
+            Rendering::BlasTriangleGeometry bg{};
+            bg.VertexAddress = m_Device->GetBufferDeviceAddress(entry.BlasVertexBuf);
+            bg.VertexStrideBytes = 3u * sizeof(float);
+            bg.MaxVertex = static_cast<uint32_t>(vertCount - 1u);
+            bg.IndexAddress = m_Device->GetBufferDeviceAddress(entry.BlasIndexBuf);
+            bg.IndexCount = static_cast<uint32_t>(entry.Indices.size());
+            bg.IndexKind = Rendering::IndexType::Uint32;
+            bg.AllowUpdate = entry.IsDynamic;
+            bg.AllowCompaction = !entry.IsDynamic && (entry.TriangleCount >= kMinCompactionTriangles);
+            entry.BlasDesc = bg;
+            entry.Blas = m_AsBackend->CreateBlas(bg);
+            entry.NeedsBuild = entry.Blas.IsValid();
+            entry.NeedsUpdate = false;
+        }
+    }
+
+    if (sameTopology && !m_MeshBuffersDirty && m_GlobalVerticesBuf.IsValid())
+    {
+        if (const auto offIt = m_GeomOffsets.find(geomId); offIt != m_GeomOffsets.end())
+        {
+            const size_t byteOffset = static_cast<size_t>(offIt->second.first) * 8u * sizeof(float);
+            const size_t byteSize = entry.PackedVertices.size() * sizeof(float);
+            if (byteOffset + byteSize <= m_GlobalVerticesCap)
+            {
+                m_Device->UpdateBuffer(m_GlobalVerticesBuf, byteOffset, byteSize, entry.PackedVertices.data());
+                ++m_IncrementalVertexUploadCount;
+                ResetAccumulation();
+                return;
+            }
+        }
     }
 
     m_MeshBuffersDirty = true;
     ResetAccumulation();
+}
+
+NativePathTracerStats NativePathTracer::GetStats() const
+{
+    NativePathTracerStats stats{};
+    stats.Supported = IsSupported();
+    stats.GeometryCount = static_cast<uint32_t>(m_Geometries.size());
+    stats.AccumulatedSamples = m_AccumulatedSamples;
+    stats.DiagnosticMode = m_LastDiagnosticMode;
+    stats.CompactedBlasCount = m_AsBackend ? m_AsBackend->GetCompactedBlasCount() : 0u;
+    stats.InPlaceRefitCount = m_InPlaceRefitCount;
+    stats.IncrementalVertexUploadCount = m_IncrementalVertexUploadCount;
+    return stats;
 }
 
 void NativePathTracer::RemoveGeometry(uint32_t geomId)
@@ -1979,15 +2055,20 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
         return false;
     }
 
+    std::vector<Rendering::BlasCompactionOp> pendingCompactions;
+    m_AsBackend->PreparePendingCompactions(pendingCompactions);
+
     std::vector<Rendering::BlasBuildRequest> blasBuilds;
     for (auto& [id, g] : m_Geometries)
     {
-        if (g.NeedsBuild && g.Blas.IsValid())
+        if ((g.NeedsBuild || g.NeedsUpdate) && g.Blas.IsValid())
         {
             if (m_AsBackend->ReserveBlasScratch(g.Blas))
             {
-                blasBuilds.push_back({g.Blas, g.BlasDesc, false});
+                const bool preferUpdate = (!g.NeedsBuild && g.NeedsUpdate && g.BlasDesc.AllowUpdate);
+                blasBuilds.push_back({g.Blas, g.BlasDesc, preferUpdate});
                 g.NeedsBuild = false;
+                g.NeedsUpdate = false;
             }
         }
     }
@@ -2068,10 +2149,13 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
     }
 
     const uint32_t instanceCount = static_cast<uint32_t>(tlasInstances.size());
-    if (!blasBuilds.empty())
+    if (!blasBuilds.empty() || !pendingCompactions.empty())
     {
         m_AsBackend->RecordPreBuildBarrier(cmd);
-        m_AsBackend->RecordBlasBuildBatch(cmd, blasBuilds);
+        if (!blasBuilds.empty())
+            m_AsBackend->RecordBlasBuildBatch(cmd, blasBuilds);
+        if (!pendingCompactions.empty())
+            m_AsBackend->RecordBlasCompactions(cmd, pendingCompactions);
     }
 
     RingSlot& ring = m_Rings[m_RingCursor];
@@ -2143,7 +2227,9 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
     }
     m_Device->UpdateBuffer(ring.PtLightsBuf, 0, lightBytes, gpuLights.data());
 
-    const bool runDenoise = settings.Denoise && settings.DenoiseStrength > 1e-4f && m_DenoisePipeline.IsValid();
+    const bool runDenoise =
+        settings.DiagnosticMode == 0u && settings.Denoise && settings.DenoiseStrength > 1e-4f && m_DenoisePipeline.IsValid();
+    m_LastDiagnosticMode = settings.DiagnosticMode;
 
     // Split scene hash vs camera hash: scene edits hard-reset; camera movement uses temporal reprojection
     uint64_t sceneHash = 14695981039346656037ull;
@@ -2156,6 +2242,7 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
     sceneHash = FnvMixBytes(sceneHash, settings.SunDir, sizeof(settings.SunDir));
     sceneHash = FnvMixBytes(sceneHash, &settings.Aperture, sizeof(settings.Aperture));
     sceneHash = FnvMixBytes(sceneHash, &settings.FocusDistance, sizeof(settings.FocusDistance));
+    sceneHash = FnvMixBytes(sceneHash, &settings.DiagnosticMode, sizeof(settings.DiagnosticMode));
     sceneHash = FnvMixBytes(sceneHash, &frame.EnvMapTexId, sizeof(frame.EnvMapTexId));
     sceneHash = FnvMixBytes(sceneHash, &frame.EnvMapIntensity, sizeof(frame.EnvMapIntensity));
     sceneHash = FnvMixBytes(sceneHash, &m_TextureRevision, sizeof(m_TextureRevision));
@@ -2238,7 +2325,7 @@ bool NativePathTracer::RecordFrame(Rendering::CommandList& cmd, const WebGLPathT
     params.Flags[2] = runDenoise ? 1u : 0u;
     params.Flags[3] = cameraMoved ? 1u : 0u;
     params.ExtraCfg[0] = envSlotPlus1;
-    params.ExtraCfg[1] = 0u;
+    params.ExtraCfg[1] = settings.DiagnosticMode;
     params.ExtraCfg[2] = 0u;
     params.ExtraCfg[3] = 0u;
     m_Device->UpdateBuffer(ring.ParamsUbo, 0, sizeof(params), &params);

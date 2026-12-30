@@ -57019,8 +57019,16 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
         FramePools pools(device.get());
 
         auto runUpscaleSequence = [&](std::vector<std::string>& outPassNames, ViewReadbackResult& outRb,
-                                      int nativeFrames = 0) {
-            Engine::Renderer::PathTracingService ptService(scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+                                      int nativeFrames = 0,
+                                      Engine::Renderer::PathTracingService* existingPt = nullptr) {
+            std::unique_ptr<Engine::Renderer::PathTracingService> ownedPt;
+            if (!existingPt)
+            {
+                ownedPt = std::make_unique<Engine::Renderer::PathTracingService>(
+                    scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+                existingPt = ownedPt.get();
+            }
+            Engine::Renderer::PathTracingService& ptService = *existingPt;
             const bool nativeMotion = nativeFrames > 0;
             const int frameCount = nativeMotion ? nativeFrames : 3;
             int declaredCount = 0;
@@ -57291,6 +57299,14 @@ static void CheckPathTracingUpscale(std::unique_ptr<IDevice> device, bool failin
                     verifyFiniteNonZero(rb);
                     EXPECT_FALSE(hasPassPrefix(passNames, "PathTracing.Predict.View"));
                     EXPECT_FALSE(hasPassPrefix(passNames, "PathTracing.MetalFXDenoisedUpscale.View"));
+                    // Switching 0.5x -> 1.0x -> 0.5x on one PathTracingService reuses the parked upscaler.
+                    Engine::Renderer::PathTracingService parkedPt(
+                        scene, rs.GetGPUScene(), &rs.GetMeshGPURegistry());
+                    runUpscaleSequence(passNames, rb, 0, &parkedPt);
+                    runUpscaleSequence(passNames, rb, 3, &parkedPt);
+                    runUpscaleSequence(passNames, rb, 0, &parkedPt);
+                    verifyFiniteNonZero(rb);
+                    EXPECT_GE(parkedPt.GetUpscalerCacheHitCount(), 1u);
                 }
                 EXPECT_FALSE(hasPassPrefix(passNames, "TSR.Resolve"));
             }

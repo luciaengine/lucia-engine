@@ -8,6 +8,12 @@ find_package(nlohmann_json CONFIG REQUIRED)
 # Lean standalone host configuration, manifest, HUD telemetry, and bundle packager
 # (no Editor, CoreCLR, GPU, or JS-engine dependencies).
 add_library(ThreeJsStandaloneHostLib STATIC
+    Host/StandaloneHostCompatibilityReport.cpp
+    Host/StandaloneHostCompatibilityReport.h
+    Host/StandaloneHostDevWatcher.cpp
+    Host/StandaloneHostDevWatcher.h
+    Host/StandaloneHostFrameBudget.cpp
+    Host/StandaloneHostFrameBudget.h
     Host/StandaloneHostHud.cpp
     Host/StandaloneHostHud.h
     Host/StandaloneHostManifest.cpp
