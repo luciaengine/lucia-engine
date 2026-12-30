@@ -4,12 +4,14 @@
 
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Engine/Rendering/Pipeline/ViewExposureHistory.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/SkyRenderFeature.h"
 #include "Logger/Logger.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
+#include "Rendering/Passes/MsaaColorResolvePass.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
 #include "Types/FlatSet.h"
 #include "Types/Fnv1a.h"
@@ -553,6 +555,9 @@ void WaterRippleFeature::DeclarePoolsRenderRG(Engine::Renderer::Pipeline::ViewDe
     if (!viewParams.IsValid())
         return;
 
+    bool canResolveColor = false;
+    const auto colorTarget = LocalWaterColorTarget(d, canResolveColor);
+
     // A standalone draw may be the only consumer of an upload. Defer before its revision is
     // marked uploaded. A pool used only for another surface needs no standalone pipeline.
     if (d.View.purpose == ViewPurpose::EditorScene && device->BuildsPipelineRequestsOffCallingThread())
@@ -566,7 +571,7 @@ void WaterRippleFeature::DeclarePoolsRenderRG(Engine::Renderer::Pipeline::ViewDe
             if (!standalone)
                 return;
         }
-        if (!EnsureRenderPipeline(*device) || !LocalWaterPipelineReady(d, m_PoolPipelineId, d.ViewColor, d.ViewDepth, nullptr, {}))
+        if (!EnsureRenderPipeline(*device) || !LocalWaterPipelineReady(d, m_PoolPipelineId, colorTarget, d.ViewDepth, nullptr, {}))
             return;
     }
 
@@ -603,12 +608,11 @@ void WaterRippleFeature::DeclarePoolsRenderRG(Engine::Renderer::Pipeline::ViewDe
         return;
 
     const bool hasDepth = d.ViewDepth.IsValid();
-    const auto colorTarget = d.ViewColor;
     const auto depthTarget = d.ViewDepth;
     const GraphicsPipelineId pipeId = m_PoolPipelineId;
     const DescriptorSetDesc set0Desc = m_PoolSet0Desc;
 
-    d.Frame.AddPass(
+    const auto poolPass = d.Frame.AddPass(
         d.PassName("WaterRipplePools").c_str(), PassPhase::kDefault,
         [bindings, colorTarget, depthTarget, hasDepth, pipeId](RenderGraph::RGPassBuilder& p) {
             p.UsePipeline(pipeId);
@@ -660,6 +664,19 @@ void WaterRippleFeature::DeclarePoolsRenderRG(Engine::Renderer::Pipeline::ViewDe
                 cl->Draw(kVertexCount, 1u, 0u, 0u);
             }
         });
+
+    if (canResolveColor && poolPass.IsValid())
+    {
+        const auto exposureHistory = Engine::Renderer::Pipeline::ResolveViewExposureHistory(d);
+        if (exposureHistory.IsValid())
+        {
+            const auto resolveView = Engine::Renderer::Pipeline::MsaaResolveViewBuffersFor(
+                viewParams, exposureHistory, d.Services.GetDefaultPlaceholderBuffer());
+            Rendering::Passes::AddMsaaColorResolvePassRG(
+                d.Frame, d.ViewColor, d.ViewResolve, d.ViewBloomSampleDelta, resolveView,
+                d.PassName("WaterRipplePoolsColorResolve").c_str());
+        }
+    }
 }
 
 } // namespace GameEngine::Ocean

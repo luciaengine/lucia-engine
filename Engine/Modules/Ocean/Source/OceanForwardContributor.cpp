@@ -547,51 +547,78 @@ bool OceanForwardContributor::BuildForwardCommand(
         tex.ArrayIndex = 0;
         scratch.Textures.push_back(tex);
     }
-    if (localFFTReady)
+    const auto bindArrayFallback = [&](const char* name) {
+        if (!haveFallbackCascade)
+            return;
+        DrawBindings::TextureEntry tex{};
+        tex.Name = HashStringId(name);
+        tex.Texture = m_FallbackCascade;
+        tex.Sampler = m_FallbackCascadeSampler;
+        tex.ArrayIndex = 0;
+        scratch.Textures.push_back(tex);
+    };
+    const auto bind2DFallback = [&](const char* name) {
+        DrawBindings::TextureEntry tex{};
+        tex.Name = HashStringId(name);
+        tex.Texture = m_RenderServices.Textures().GetDefaultBlackTexture();
+        tex.Sampler = m_Feature.GetRepeatSampler();
+        tex.ArrayIndex = 0;
+        scratch.Textures.push_back(tex);
+    };
+
+    const auto localNames = std::array{
+        "uOceanLocalDisplacement0Tex",
+        "uOceanLocalDisplacement1Tex",
+        "uOceanLocalDisplacement2Tex",
+        "uOceanLocalDisplacement3Tex",
+        "uOceanLocalDisplacement4Tex",
+        "uOceanLocalDisplacement5Tex",
+        "uOceanLocalDisplacement6Tex",
+        "uOceanLocalDisplacement7Tex"};
+    const auto localMaskNames = std::array{
+        "uOceanLocalFFTMask0Tex",
+        "uOceanLocalFFTMask1Tex"};
+    for (uint32 stream = 0; stream < kMaxOceanLocalFFTStreams; ++stream)
     {
-        const auto localNames = std::array{
-            HashStringId("uOceanLocalDisplacement0Tex"),
-            HashStringId("uOceanLocalDisplacement1Tex"),
-            HashStringId("uOceanLocalDisplacement2Tex"),
-            HashStringId("uOceanLocalDisplacement3Tex"),
-            HashStringId("uOceanLocalDisplacement4Tex"),
-            HashStringId("uOceanLocalDisplacement5Tex"),
-            HashStringId("uOceanLocalDisplacement6Tex"),
-            HashStringId("uOceanLocalDisplacement7Tex")};
-        for (uint32 stream = 0; stream < kMaxOceanLocalFFTStreams; ++stream)
+        bool bound = false;
+        if (localFFTReady && (localFFTReadyMask & (1u << stream)) != 0u)
         {
-            if ((localFFTReadyMask & (1u << stream)) == 0u)
-                continue;
             const auto localDispTex = m_Feature.GetLocalDisplacementTexture(stream);
-            if (!localDispTex.IsValid())
-                continue;
-            DrawBindings::TextureEntry tex{};
-            tex.Name = localNames[stream];
-            tex.Texture = localDispTex;
-            tex.Sampler = m_Feature.GetLocalDisplacementSampler(stream);
-            tex.ArrayIndex = 0;
-            scratch.Textures.push_back(tex);
-            collectRG([&] { return m_Feature.GetLocalFFT(stream).ImportDisplacementRG(*ctx.Frame); });
-        }
-        if (waveMaskReady)
-        {
-            const auto localMaskNames = std::array{
-                HashStringId("uOceanLocalFFTMask0Tex"),
-                HashStringId("uOceanLocalFFTMask1Tex")};
-            for (uint32 page = 0u; page < kOceanLocalFFTMaskPages; ++page)
+            if (localDispTex.IsValid())
             {
-                const auto localFFTMaskTex = m_Feature.GetWaveMask().GetLocalFFTMaskTexture(page);
-                if (!localFFTMaskTex.IsValid())
-                    continue;
                 DrawBindings::TextureEntry tex{};
-                tex.Name = localMaskNames[page];
+                tex.Name = HashStringId(localNames[stream]);
+                tex.Texture = localDispTex;
+                tex.Sampler = m_Feature.GetLocalDisplacementSampler(stream);
+                tex.ArrayIndex = 0;
+                scratch.Textures.push_back(tex);
+                collectRG([&] { return m_Feature.GetLocalFFT(stream).ImportDisplacementRG(*ctx.Frame); });
+                bound = true;
+            }
+        }
+        if (!bound)
+            bindArrayFallback(localNames[stream]);
+    }
+    for (uint32 page = 0u; page < kOceanLocalFFTMaskPages; ++page)
+    {
+        bool bound = false;
+        if (localFFTReady && waveMaskReady)
+        {
+            const auto localFFTMaskTex = m_Feature.GetWaveMask().GetLocalFFTMaskTexture(page);
+            if (localFFTMaskTex.IsValid())
+            {
+                DrawBindings::TextureEntry tex{};
+                tex.Name = HashStringId(localMaskNames[page]);
                 tex.Texture = localFFTMaskTex;
                 tex.Sampler = m_Feature.GetWaveMaskSampler();
                 tex.ArrayIndex = 0;
                 scratch.Textures.push_back(tex);
                 collectRG([&] { return m_Feature.GetWaveMask().ImportLocalFFTMaskRG(*ctx.Frame, page); });
+                bound = true;
             }
         }
+        if (!bound)
+            bindArrayFallback(localMaskNames[page]);
     }
 
     // Bind the simulated foam cascade (set 2 binding 3) and the layout of every
@@ -653,6 +680,7 @@ bool OceanForwardContributor::BuildForwardCommand(
     // the binder's default-slot fallback covers the off case. The layout UBO is
     // always bound (zeroed LodCount when off) so the binder never feeds garbage. The
     // shader gates the path on uCombineWavesAvailable (stamped in UploadParams).
+    bool boundCombine = false;
     if (combineReady)
     {
         const auto combTex = m_Feature.GetCombineSim().GetTexture();
@@ -665,8 +693,11 @@ bool OceanForwardContributor::BuildForwardCommand(
             tex.ArrayIndex = 0;
             scratch.Textures.push_back(tex);
             collectRG([&] { return m_Feature.GetCombineSim().ImportRG(*ctx.Frame); });
+            boundCombine = true;
         }
     }
+    if (!boundCombine)
+        bindArrayFallback("uOceanCombinedDisplacementTex");
     OceanCascadeLayoutGPU combineLayout{};
     if (combineReady)
         combineLayout = m_Feature.GetCombineSim().LayoutInAnchor(viewFrame);
@@ -683,6 +714,7 @@ bool OceanForwardContributor::BuildForwardCommand(
     // refracts. Bound only when ready; the shader's RefractionAvailable flag (set
     // above) gates the sample, so the binder's default-slot fallback covers the
     // unbound case exactly like uOceanDisplacement / uOceanFoam.
+    bool boundSceneColor = false;
     if (refractionReady)
     {
         const auto grabTex = m_Feature.GetSceneGrab().GetGrabTexture(viewId, *ctx.Frame);
@@ -695,14 +727,18 @@ bool OceanForwardContributor::BuildForwardCommand(
             tex.ArrayIndex = 0;
             scratch.Textures.push_back(tex);
             collectRG([&] { return m_Feature.GetSceneGrab().GetGrabTextureRG(viewId, *ctx.Frame); });
+            boundSceneColor = true;
         }
     }
+    if (!boundSceneColor)
+        bind2DFallback("uOceanSceneColorTex");
 
     // Sea-floor depth cascade (set 2 binding 6): the top-down seabed depth the
     // surface reads for the shallow-water colour + shoreline foam. Bound only when
     // ready + a seabed is present; the shader's SeabedDepthAvailable flag (set
     // above) gates the sample, so the binder's default-slot fallback covers the
     // unbound case exactly like uOceanDisplacement / uOceanFoam.
+    bool boundSeabed = false;
     if (seabedReady)
     {
         const auto depthTex = m_Feature.GetSeabedDepthTexture();
@@ -715,14 +751,18 @@ bool OceanForwardContributor::BuildForwardCommand(
             tex.ArrayIndex = 0;
             scratch.Textures.push_back(tex);
             collectRG([&] { return m_Feature.GetSeabedDepth().ImportRG(*ctx.Frame); });
+            boundSeabed = true;
         }
     }
+    if (!boundSeabed)
+        bindArrayFallback("uOceanSeabedDepthTex");
 
     // Procedural caustics (set 2 binding 7): the underwater light-focusing web the
     // surface multiplies into the refracted scene colour. Bound only when ready +
     // refraction is active; the shader's CausticsAvailable flag (set above) gates
     // the sample, so the binder's default-slot fallback covers the unbound case
     // exactly like the other ocean sim textures.
+    bool boundCaustics = false;
     if (causticsReady)
     {
         // A user-assigned caustics image (if any) overrides the procedural web on the
@@ -738,8 +778,11 @@ bool OceanForwardContributor::BuildForwardCommand(
                                                  : m_Feature.GetCausticsSampler();
             tex.ArrayIndex = 0;
             scratch.Textures.push_back(tex);
+            boundCaustics = true;
         }
     }
+    if (!boundCaustics)
+        bind2DFallback("uOceanCausticsTex");
 
     // User foam-bubble texture (set 2 binding 12): the optional whitecap/bubble image
     // the surface samples for the foam dissolve instead of the analytic Worley. Bound
@@ -754,6 +797,10 @@ bool OceanForwardContributor::BuildForwardCommand(
         tex.ArrayIndex = 0;
         scratch.Textures.push_back(tex);
     }
+    else
+    {
+        bind2DFallback("uOceanDetailNormalTex");
+    }
     if (foamTextureReady)
     {
         DrawBindings::TextureEntry tex{};
@@ -762,6 +809,10 @@ bool OceanForwardContributor::BuildForwardCommand(
         tex.Sampler = m_Feature.GetRepeatSampler();
         tex.ArrayIndex = 0;
         scratch.Textures.push_back(tex);
+    }
+    else
+    {
+        bind2DFallback("uOceanFoamBubbleTex");
     }
 
     const auto panorama = cloudPanorama.IsValid() ? ctx.Frame->PhysicalTexture(cloudPanorama)
@@ -790,6 +841,10 @@ bool OceanForwardContributor::BuildForwardCommand(
         tex.ArrayIndex = 0;
         scratch.Textures.push_back(tex);
         collectRG([&] { return m_Feature.GetPlanarReflection().ImportForSampling(*ctx.Frame, viewId); });
+    }
+    else
+    {
+        bind2DFallback("uOceanReflectionTex");
     }
 
     // Image-based lighting: ocean uses an interned custom grid pipeline, so it
@@ -872,6 +927,10 @@ bool OceanForwardContributor::BuildForwardCommand(
             scratch.Textures.push_back(tex);
             collectRG([&] { return m_Feature.GetShadows().ImportRG(*ctx.Frame, viewId); });
         }
+        else
+        {
+            bindArrayFallback("uOceanShadowsTex");
+        }
     }
 
     // Flow cascade (set 2 binding 8): the horizontal current the surface reads to
@@ -879,6 +938,7 @@ bool OceanForwardContributor::BuildForwardCommand(
     // only when ready + the toggle is on + a source is present; the shader's
     // FlowAvailable flag (set above) gates the sample, so the binder's default-slot
     // fallback covers the unbound case exactly like the other ocean sim textures.
+    bool boundFlow = false;
     if (flowReady)
     {
         const auto flowTex = m_Feature.GetFlowTexture();
@@ -891,14 +951,18 @@ bool OceanForwardContributor::BuildForwardCommand(
             tex.ArrayIndex = 0;
             scratch.Textures.push_back(tex);
             collectRG([&] { return m_Feature.GetFlow().ImportRG(*ctx.Frame); });
+            boundFlow = true;
         }
     }
+    if (!boundFlow)
+        bindArrayFallback("uOceanFlowTex");
 
     // Dynamic-wave cascade (set 2 binding 9): the interactive (height, velocity)
     // state the surface reads for the displacement add (vertex) + normal fold
     // (fragment). Bound only when the same frame scheduled the sim; the shader's
     // DynamicWavesAvailable flag (set above) gates the sample, so the binder's
     // default-slot fallback covers the unbound case.
+    bool boundDynWaves = false;
     if (dynWavesReady)
     {
         const auto dynTex = m_Feature.GetDynWavesTexture(*ctx.Frame);
@@ -911,12 +975,16 @@ bool OceanForwardContributor::BuildForwardCommand(
             tex.ArrayIndex = 0;
             scratch.Textures.push_back(tex);
             collectRG([&] { return m_Feature.GetDynWaves().ImportWriteRG(*ctx.Frame); });
+            boundDynWaves = true;
         }
     }
+    if (!boundDynWaves)
+        bindArrayFallback("uOceanDynWavesTex");
 
     // Wave-mask cascade (set 2 binding 16): local wave-weight/chop multipliers
     // baked from water-body wave overrides. Bound only when a source exists; the
     // shader's WaveMaskAvailable flag gates sampling and otherwise returns (1,1,0,0).
+    bool boundWaveMask = false;
     if (waveMaskReady)
     {
         const auto maskTex = m_Feature.GetWaveMaskTexture();
@@ -929,14 +997,18 @@ bool OceanForwardContributor::BuildForwardCommand(
             tex.ArrayIndex = 0;
             scratch.Textures.push_back(tex);
             collectRG([&] { return m_Feature.GetWaveMask().ImportMaskRG(*ctx.Frame); });
+            boundWaveMask = true;
         }
     }
+    if (!boundWaveMask)
+        bindArrayFallback("uOceanWaveMaskTex");
 
     // Clip cascade (set 2 binding 10): the surface clip state the surface reads to
     // discard fragments inside cut holes. Bound only when ready + the toggle is on +
     // a source is present; the shader's ClipAvailable flag (set above) gates the
     // sample, so the binder's default-slot fallback covers the unbound case exactly
     // like the other ocean sim textures.
+    bool boundClip = false;
     if (clipReady)
     {
         const auto clipTex = m_Feature.GetClipTexture();
@@ -949,13 +1021,17 @@ bool OceanForwardContributor::BuildForwardCommand(
             tex.ArrayIndex = 0;
             scratch.Textures.push_back(tex);
             collectRG([&] { return m_Feature.GetClip().ImportRG(*ctx.Frame); });
+            boundClip = true;
         }
     }
+    if (!boundClip)
+        bindArrayFallback("uOceanClipTex");
 
     // Albedo cascade (set 2 binding 11): the surface paint the surface blends into
     // baseColor before lighting + under foam. Bound only when ready + the toggle is
     // on + a source is present; the shader's AlbedoAvailable flag (set above) gates
     // the sample, so the binder's default-slot fallback covers the unbound case.
+    bool boundAlbedo = false;
     if (albedoReady)
     {
         const auto albedoTex = m_Feature.GetAlbedoTexture();
@@ -968,8 +1044,11 @@ bool OceanForwardContributor::BuildForwardCommand(
             tex.ArrayIndex = 0;
             scratch.Textures.push_back(tex);
             collectRG([&] { return m_Feature.GetAlbedo().ImportRG(*ctx.Frame); });
+            boundAlbedo = true;
         }
     }
+    if (!boundAlbedo)
+        bindArrayFallback("uOceanAlbedoTex");
 
     DrawBindings drawBindings{};
     drawBindings.Buffers = scratch.Buffers;

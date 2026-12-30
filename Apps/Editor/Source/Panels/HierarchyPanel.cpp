@@ -3228,7 +3228,9 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
         if (!h.IsValid())
             return true;
 
-        world->AddComponentImmediate(h, MakeIdentityTransform());
+        auto poolTransform = MakeIdentityTransform();
+        poolTransform.Position.Y = 0.05;
+        world->AddComponentImmediate(h, poolTransform);
         world->AddComponentImmediate(h, MakeName("Water Ripple Pool"));
         world->AddComponentImmediate(h, Editor::NextHierarchyOrderAtBottom(world));
         world->AddComponentImmediate(h, Components::WaterRipplePool{});
