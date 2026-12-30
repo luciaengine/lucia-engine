@@ -606,6 +606,34 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Diffusion Studio — Procedural Drift Vehicle & Audio (`diffusionstudio/fuji-drift`)
+
+Lucia Engine's deterministic 120 Hz drift vehicle dynamics, powertrain, replay verification, chase camera, exhaust afterfire envelope, and procedural inline-six / multi-surface tire audio synthesizer in `Engine/Modules/Physics/Include/Physics/DriftVehicleModel.h`, `Engine/Modules/Physics/Source/DriftVehicleModel.cpp`, `Engine/Modules/Physics/Include/Physics/DriftVehicleAbi.h`, `Engine/Modules/Physics/Source/DriftVehicleAbi.cpp`, `Engine/Modules/PhysicsECS/Include/PhysicsECS/Components/DriftVehicleController.h`, `Engine/Modules/PhysicsECS/Include/PhysicsECS/Systems/DriftVehicleSystem.h`, `Engine/Modules/PhysicsECS/Source/Systems/DriftVehicleSystem.cpp`, `Engine/Modules/Audio/Include/Audio/VehicleAudioSynth.h`, `Engine/Modules/Audio/Source/VehicleAudioSynth.cpp`, `Engine/Modules/Audio/Include/Audio/VehicleAudioAbi.h`, and `Engine/Modules/Audio/Source/VehicleAudioAbi.cpp` include adaptations from [diffusionstudio/fuji-drift](https://github.com/diffusionstudio/fuji-drift) under the MIT License:
+
+```text
+MIT License
+
+Copyright (c) 2026 Diffusion Studio Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
 ## Trademarks
 
 All third-party product names, trademarks, and registered trademarks referenced in notices or

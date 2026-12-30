@@ -7,6 +7,8 @@ add_library(Physics OBJECT
     Source/ClothCollision.cpp
     Source/ClothSimulation.cpp
     Source/ClothVbdSolver.cpp
+    Source/DriftVehicleAbi.cpp
+    Source/DriftVehicleModel.cpp
     Source/NeuralClothSolver.cpp
     Source/GeometryCollection.cpp
     Source/GranularSimulation.cpp
@@ -173,4 +175,17 @@ if(BUILD_TESTING)
     ge_stage_runtime_dependencies(PhysicsGameplayVolumesTests)
     add_test(NAME PhysicsGameplayVolumesTests COMMAND $<TARGET_FILE:PhysicsGameplayVolumesTests>)
     set_tests_properties(PhysicsGameplayVolumesTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+    add_executable(DriftVehicleTests
+        Tests/DriftVehicleTests.cpp
+    )
+    target_link_libraries(DriftVehicleTests PRIVATE
+        Engine
+        GTest::gtest
+        GTest::gtest_main
+    )
+    ge_set_output_tests(DriftVehicleTests)
+    ge_stage_runtime_dependencies(DriftVehicleTests)
+    add_test(NAME DriftVehicleTests COMMAND $<TARGET_FILE:DriftVehicleTests>)
+    set_tests_properties(DriftVehicleTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 endif()

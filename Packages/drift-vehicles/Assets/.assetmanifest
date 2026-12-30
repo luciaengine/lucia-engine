@@ -1,0 +1,5 @@
+# GameEngine AssetDatabase.assetdb (authoritative)
+{"format":"assetdb","version":2}
+{"guid":"e1981e24-7da1-5f50-986d-b88e9e7991ac","path":"sportcoupe.prefab","type":"Prefab"}
+{"guid":"e2df0a0f-a491-54b2-8fa3-be7f3895b0fa","path":"rallysedan.prefab","type":"Prefab"}
+{"guid":"42dc7e7a-3801-54ba-b4a6-e0a1288a3bdc","path":"offroadtruck.prefab","type":"Prefab"}

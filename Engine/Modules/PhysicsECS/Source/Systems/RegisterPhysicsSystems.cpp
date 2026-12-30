@@ -4,6 +4,7 @@
 #include "PhysicsECS/Systems/MovingPlatformSystem.h"
 #include "PhysicsECS/Systems/CharacterControllerSystem.h"
 #include "PhysicsECS/Systems/CharacterControllerWritebackSystem.h"
+#include "PhysicsECS/Systems/DriftVehicleSystem.h"
 #include "PhysicsECS/Systems/OceanBuoyancySystem.h"
 #include "PhysicsECS/Systems/PhysicsAdvancedSyncSystem.h"
 #include "PhysicsECS/Systems/PhysicsEventsSystem.h"
@@ -33,6 +34,7 @@ void AddPhysicsSystemsToSchedule(ECS::SystemScheduleBuilder& schedule)
     constexpr const char* kCharacterWriteback = "CharacterControllerWriteback";
     constexpr const char* kPhysicsWriteback = "PhysicsWriteback";
     constexpr const char* kPhysicsAdvancedWriteback = "PhysicsAdvancedWriteback";
+    constexpr const char* kDriftVehicle = "DriftVehicle";
 
     // TransformHierarchyLate declares optional edges on the two writebacks
     // below, and extraction follows it: those edges order extraction after them.
@@ -68,6 +70,8 @@ void AddPhysicsSystemsToSchedule(ECS::SystemScheduleBuilder& schedule)
     schedule.Add<CharacterControllerWritebackSystem>(kCharacterWriteback, SystemPhase::Extraction, 7, {kPhysicsStep});
     schedule.Add<PhysicsWritebackSystem>(kPhysicsWriteback, SystemPhase::Extraction, 8, {kPhysicsStep});
     schedule.Add<PhysicsAdvancedWritebackSystem>(kPhysicsAdvancedWriteback, SystemPhase::Extraction, 9, {kPhysicsStep});
+    schedule.Add<DriftVehicleSystem>(kDriftVehicle, SystemPhase::Extraction, 9,
+                                     {kHierarchy, kPhysicsInit, kPhysicsWriteback});
 }
 
 } // namespace GameEngine::PhysicsECS

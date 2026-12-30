@@ -25,6 +25,7 @@ add_library(PhysicsECS OBJECT
     Source/Systems/PhysicsAdvancedSyncSystem.cpp
     Source/Systems/CharacterControllerSystem.cpp
     Source/Systems/CharacterControllerWritebackSystem.cpp
+    Source/Systems/DriftVehicleSystem.cpp
     Source/Systems/PhysicsStepSystem.cpp
     Source/Systems/PhysicsPoseWriteback.cpp
     Source/Systems/PhysicsWritebackSystem.cpp

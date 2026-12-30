@@ -12,6 +12,7 @@
 #include "PhysicsECS/Components/CharacterController.h"
 #include "PhysicsECS/Components/ClothSurface.h"
 #include "PhysicsECS/Components/DestructibleGeometryCollection.h"
+#include "PhysicsECS/Components/DriftVehicleController.h"
 #include "PhysicsECS/Components/HeightFieldColliderShape.h"
 #include "PhysicsECS/Components/MeshColliderShape.h"
 #include "PhysicsECS/Components/MovingPlatform.h"
@@ -36,6 +37,7 @@ namespace GameEngine::ECS
     GE_INSTANTIATE_ENGINE_COMPONENT(Components::CharacterController);
     GE_INSTANTIATE_ENGINE_COMPONENT(Components::ClothSurface);
     GE_INSTANTIATE_ENGINE_COMPONENT(Components::DestructibleGeometryCollection);
+    GE_INSTANTIATE_ENGINE_COMPONENT(Components::DriftVehicleController);
     GE_INSTANTIATE_ENGINE_COMPONENT(Components::HeightFieldColliderShape);
     GE_INSTANTIATE_ENGINE_COMPONENT(Components::MeshColliderShape);
     GE_INSTANTIATE_ENGINE_COMPONENT(Components::MovingPlatform);

@@ -1,0 +1,7 @@
+{
+  "name": "drift-vehicles",
+  "version": "1.0.0",
+  "displayName": "Drift Vehicles",
+  "description": "Opt-in deterministic 120 Hz drift vehicle prefabs with multi-surface handling, replay verification, chase camera, afterfire telemetry, and procedural audio synthesis.",
+  "assets": "Assets/"
+}

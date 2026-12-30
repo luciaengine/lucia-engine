@@ -63,6 +63,7 @@
 #include "PhysicsECS/Components/CapsuleColliderShape.h"
 #include "PhysicsECS/Components/CharacterController.h"
 #include "PhysicsECS/Components/ClothSurface.h"
+#include "PhysicsECS/Components/DriftVehicleController.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "PhysicsECS/Components/PhysicsCollider.h"
 #include "PhysicsECS/Components/PhysicsColliderOwner.h"
@@ -392,6 +393,24 @@ class WheeledVehicleSchema final : public ISceneComponentSchema
 {
   public:
     std::string_view GetComponentName() const override { return "WheeledVehicle"; }
+
+    void Serialize(const ECS::World& world, ECS::EntityHandle entity, [[maybe_unused]] const SceneWriteContext& ctx, std::vector<std::string>& outLines) const override;
+
+    bool ApplyProperty(ECS::World& world,
+                       ECS::EntityHandle entity,
+                       const SceneReadContext& ctx,
+                       std::string_view property,
+                       std::string_view value,
+                       std::string* outError) const override;
+
+    bool AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* outError) const override;
+    bool Remove(ECS::World& world, ECS::EntityHandle entity) const override;
+};
+
+class DriftVehicleControllerSchema final : public ISceneComponentSchema
+{
+  public:
+    std::string_view GetComponentName() const override { return "DriftVehicleController"; }
 
     void Serialize(const ECS::World& world, ECS::EntityHandle entity, [[maybe_unused]] const SceneWriteContext& ctx, std::vector<std::string>& outLines) const override;
 
@@ -2094,6 +2113,32 @@ constexpr std::array<VehicleField, 19> kWheeledVehicleFields = {{
     {"handBrake", "handbrake", VehicleField::Kind::Float32, nullptr, nullptr, &Components::WheeledVehicle::handBrake},
 }};
 
+using DriftVehicleField = SchemaFieldSpec<Components::DriftVehicleController>;
+constexpr std::array<DriftVehicleField, 22> kDriftVehicleFields = {{
+    {"enabled", "enabled", DriftVehicleField::Kind::Bool, &Components::DriftVehicleController::enabled, nullptr, nullptr},
+    {"driveTransform", "drivetransform", DriftVehicleField::Kind::Bool, &Components::DriftVehicleController::driveTransform, nullptr, nullptr},
+    {"syncToPhysicsBody", "synctophysicsbody", DriftVehicleField::Kind::Bool, &Components::DriftVehicleController::syncToPhysicsBody, nullptr, nullptr},
+    {"preset", "preset", DriftVehicleField::Kind::UInt32, nullptr, &Components::DriftVehicleController::preset, nullptr},
+    {"wheelbase", "wheelbase", DriftVehicleField::Kind::Float32, nullptr, nullptr, &Components::DriftVehicleController::wheelbase},
+    {"wheelRadius", "wheelradius", DriftVehicleField::Kind::Float32, nullptr, nullptr, &Components::DriftVehicleController::wheelRadius},
+    {"frontTrack", "fronttrack", DriftVehicleField::Kind::Float32, nullptr, nullptr, &Components::DriftVehicleController::frontTrack},
+    {"rearTrack", "reartrack", DriftVehicleField::Kind::Float32, nullptr, nullptr, &Components::DriftVehicleController::rearTrack},
+    {"massKg", "masskg", DriftVehicleField::Kind::Float32, nullptr, nullptr, &Components::DriftVehicleController::massKg},
+    {"drivetrainMode", "drivetrainmode", DriftVehicleField::Kind::UInt32, nullptr, &Components::DriftVehicleController::drivetrainMode, nullptr},
+    {"rearTorqueBiasGrip", "reartorquebiasgrip", DriftVehicleField::Kind::Float32, nullptr, nullptr, &Components::DriftVehicleController::rearTorqueBiasGrip},
+    {"rearTorqueBiasSlide", "reartorquebiasslide", DriftVehicleField::Kind::Float32, nullptr, nullptr, &Components::DriftVehicleController::rearTorqueBiasSlide},
+    {"powerScale", "powerscale", DriftVehicleField::Kind::Float32, nullptr, nullptr, &Components::DriftVehicleController::powerScale},
+    {"gripScale", "gripscale", DriftVehicleField::Kind::Float32, nullptr, nullptr, &Components::DriftVehicleController::gripScale},
+    {"suspensionStiffness", "suspensionstiffness", DriftVehicleField::Kind::Float32, nullptr, nullptr, &Components::DriftVehicleController::suspensionStiffness},
+    {"suspensionDamping", "suspensiondamping", DriftVehicleField::Kind::Float32, nullptr, nullptr, &Components::DriftVehicleController::suspensionDamping},
+    {"maxSteerRadians", "maxsteerradians", DriftVehicleField::Kind::Float32, nullptr, nullptr, &Components::DriftVehicleController::maxSteerRadians},
+    {"throttle", "throttle", DriftVehicleField::Kind::Float32, nullptr, nullptr, &Components::DriftVehicleController::throttle},
+    {"steer", "steer", DriftVehicleField::Kind::Float32, nullptr, nullptr, &Components::DriftVehicleController::steer},
+    {"brake", "brake", DriftVehicleField::Kind::Float32, nullptr, nullptr, &Components::DriftVehicleController::brake},
+    {"handbrake", "handbrake", DriftVehicleField::Kind::Bool, &Components::DriftVehicleController::handbrake, nullptr, nullptr},
+    {"nitro", "nitro", DriftVehicleField::Kind::Bool, &Components::DriftVehicleController::nitro, nullptr, nullptr},
+}};
+
 using ClothField = SchemaFieldSpec<Components::ClothSurface>;
 constexpr std::array<ClothField, 16> kClothSurfaceFields = {{
     {"enabled", "enabled", ClothField::Kind::Bool, &Components::ClothSurface::enabled, nullptr, nullptr},
@@ -2159,6 +2204,53 @@ bool WheeledVehicleSchema::AddDefault(ECS::World& world, ECS::EntityHandle entit
 bool WheeledVehicleSchema::Remove(ECS::World& world, ECS::EntityHandle entity) const
 {
     world.RemoveComponentImmediate<Components::WheeledVehicle>(entity);
+    return true;
+}
+
+void DriftVehicleControllerSchema::Serialize(const ECS::World& world, ECS::EntityHandle entity, [[maybe_unused]] const SceneWriteContext& ctx, std::vector<std::string>& outLines) const
+{
+    const auto* c = world.GetComponent<Components::DriftVehicleController>(entity);
+    if (!c)
+        return;
+    SerializeFieldTable("DriftVehicleController", *c, kDriftVehicleFields, outLines);
+}
+
+bool DriftVehicleControllerSchema::ApplyProperty(ECS::World& world,
+                                                 ECS::EntityHandle entity,
+                                                 const SceneReadContext& ctx,
+                                                 std::string_view property,
+                                                 std::string_view value,
+                                                 std::string* outError) const
+{
+    Components::DriftVehicleController c{};
+    CopyStoredComponent(c, world.GetComponent<Components::DriftVehicleController>(entity));
+    c.initialized = false;
+    c.runtimeId = 0u;
+    c.worldGeneration = 0u;
+
+    bool matched = false;
+    if (!ApplyFieldTable(c, kDriftVehicleFields, property, value, matched, outError))
+        return false;
+    if (!matched)
+        return ReportUnknownField(ctx, GetComponentName(), property, outError);
+
+    world.AddComponentImmediate(entity, c);
+    return true;
+}
+
+bool DriftVehicleControllerSchema::AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* outError) const
+{
+    (void)outError;
+    if (world.GetComponent<Components::DriftVehicleController>(entity))
+        return true;
+    Components::DriftVehicleController c{};
+    world.AddComponentImmediate(entity, c);
+    return true;
+}
+
+bool DriftVehicleControllerSchema::Remove(ECS::World& world, ECS::EntityHandle entity) const
+{
+    world.RemoveComponentImmediate<Components::DriftVehicleController>(entity);
     return true;
 }
 
@@ -9379,6 +9471,7 @@ void RegisterBuiltInSceneSchemas()
     SceneSchemaRegistry::Register(std::make_unique<CapsuleColliderShapeSchema>());
     SceneSchemaRegistry::Register(std::make_unique<PlaneColliderShapeSchema>());
     SceneSchemaRegistry::Register(std::make_unique<WheeledVehicleSchema>());
+    SceneSchemaRegistry::Register(std::make_unique<DriftVehicleControllerSchema>());
     SceneSchemaRegistry::Register(std::make_unique<ClothSurfaceSchema>());
     SceneSchemaRegistry::Register(std::make_unique<AnimatorSchema>());
     SceneSchemaRegistry::Register(std::make_unique<GameLogicGraphRefSchema>());
