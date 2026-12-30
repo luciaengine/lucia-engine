@@ -22,6 +22,7 @@ set(LEVEL_DESIGN_SOURCES
     Source/RubbleGenerator.cpp
     Source/SpatialPlacement.cpp
     Source/SceneBoundsLint.cpp
+    Source/GeometryLint.cpp
     Source/SemanticWorldMap.cpp
     Source/ProceduralGeometryGraph.cpp
 )
@@ -62,6 +63,7 @@ if(BUILD_TESTING AND NOT EMSCRIPTEN AND NOT GE_MOBILE)
         Tests/PlacementTests.cpp
         Tests/PlacementViewTests.cpp
         Tests/SceneBoundsLintTests.cpp
+        Tests/GeometryLintTests.cpp
         Tests/SemanticWorldMapTests.cpp
         Tests/ProceduralGeometryGraphTests.cpp
         ${CMAKE_SOURCE_DIR}/Engine/Source/Engine/LevelDesign/LevelMeshConversion.cpp
