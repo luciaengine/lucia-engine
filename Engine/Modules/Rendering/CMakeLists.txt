@@ -1275,6 +1275,7 @@ set(RENDERING_DX12_PORTABLE_SOURCES
     Source/DX12/DX12DxilContract.cpp
     Source/DX12/DX12ShaderTranslator.cpp
     Source/DX12/DX12UpscalerHooks.cpp
+    Source/DX12/DX12QueryPool.cpp
 )
 
 set(RENDERING_DX12_SOURCES

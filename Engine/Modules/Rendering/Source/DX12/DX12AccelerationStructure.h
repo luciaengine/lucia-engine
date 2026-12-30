@@ -72,14 +72,18 @@ class DX12AccelerationStructures final : public IAccelerationStructureBackend
         Microsoft::WRL::ComPtr<ID3D12Resource> Resource;
         Microsoft::WRL::ComPtr<ID3D12Resource> CompactedResource;
         Microsoft::WRL::ComPtr<ID3D12Resource> PostBuildInfoBuffer;
+        Microsoft::WRL::ComPtr<ID3D12Resource> PostBuildReadbackBuffer;
         uint64_t SizeBytes = 0u;
         uint64_t ScratchSizeBytes = 0u;
         uint64_t UpdateScratchSizeBytes = 0u;
         uint64_t ReservedScratchOffset = 0u;
+        uint64_t PostBuildInfoFrame = 0u;
         bool HasReservedScratch = false;
         bool Built = false;
         bool AllowUpdate = false;
         bool AllowCompaction = false;
+        bool CompactionInfoPending = false;
+        bool CompactionScheduled = false;
         bool Compacted = false;
         bool Alive = false;
     };

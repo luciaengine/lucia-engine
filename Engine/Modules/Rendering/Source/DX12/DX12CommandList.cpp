@@ -22,6 +22,12 @@ static_assert(sizeof(ColorLinear) == 4u * sizeof(float) &&
               offsetof(ColorLinear, a) == 3u * sizeof(float),
               "ColorLinear must match D3D12 ClearRenderTargetView FLOAT[4] layout");
 
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList5_INTERFACE_DEFINED__)
+static_assert(static_cast<uint32_t>(DX12::ShadingRateId::Rate2x2) == D3D12_SHADING_RATE_2X2);
+static_assert(static_cast<uint32_t>(DX12::ShadingRateId::Rate4x4) == D3D12_SHADING_RATE_4X4);
+static_assert(static_cast<uint32_t>(DX12::ShadingRateCombinerId::Passthrough) == D3D12_SHADING_RATE_COMBINER_PASSTHROUGH);
+static_assert(static_cast<uint32_t>(DX12::ShadingRateCombinerId::Override) == D3D12_SHADING_RATE_COMBINER_OVERRIDE);
+#endif
 #if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList7_INTERFACE_DEFINED__)
 static_assert(DX12::BarrierSyncBits::kComputeShading == D3D12_BARRIER_SYNC_COMPUTE_SHADING);
 static_assert(DX12::BarrierSyncBits::kRenderTarget == D3D12_BARRIER_SYNC_RENDER_TARGET);
@@ -102,6 +108,9 @@ bool DX12CommandList::EnsureNativeObjects()
         }
         m_CommandList.As(&m_CommandList1);
         m_CommandList.As(&m_CommandList4);
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList5_INTERFACE_DEFINED__)
+        m_CommandList.As(&m_CommandList5);
+#endif
 #if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList6_INTERFACE_DEFINED__)
         m_CommandList.As(&m_CommandList6);
 #endif
@@ -142,9 +151,12 @@ void DX12CommandList::Begin()
     m_PendingGlobalBarriers.clear();
 #endif
     m_CurrentPipeline = INVALID_PIPELINE_HANDLE;
+    m_CurrentRayTracingPipeline = nullptr;
     m_IsComputePipelineBound = false;
     m_IsRayTracingPipelineBound = false;
+    m_BoundShadingRateImage = false;
     m_ActiveVertexStrides.clear();
+    m_PendingResolves.clear();
     m_DescriptorHeapsBound = false;
     m_InRenderPass = false;
     m_Recorded = false;
@@ -164,6 +176,7 @@ void DX12CommandList::End()
         EndRenderPass();
     }
     FlushBarriers();
+    m_Device.ResolveQueriesOnCommandList(m_CommandList.Get(), m_QueueType);
 
     const HRESULT hr = m_CommandList->Close();
     if (FAILED(hr))
@@ -264,6 +277,7 @@ void DX12CommandList::SetPipeline(PipelineHandle pipeline)
     BindActiveDescriptorHeaps();
     m_CommandList->SetPipelineState(obj->PipelineState.Get());
     m_CurrentPipeline = pipeline;
+    m_CurrentRayTracingPipeline = nullptr;
     m_IsComputePipelineBound = (obj->Type == PipelineType::Compute);
     m_IsRayTracingPipelineBound = false;
 
@@ -320,22 +334,31 @@ void DX12CommandList::SetIndexBuffer(BufferHandle buffer, IndexType indexType)
 
 void DX12CommandList::ApplyPushConstants(uint32_t offsetBytes, size_t sizeBytes, const void* data)
 {
-    if (!m_IsRecording || data == nullptr || sizeBytes == 0u)
-    {
-        return;
-    }
-    DX12PipelineObject* obj = m_Device.GetPipelineObject(m_CurrentPipeline);
-    if (obj == nullptr || obj->RootPlan.RootConstantParamIndex == UINT32_MAX)
-    {
-        return;
-    }
-    if ((offsetBytes % 4u) != 0u)
+    if (!m_IsRecording || data == nullptr || sizeBytes == 0u || (offsetBytes % 4u) != 0u)
     {
         return;
     }
 
     const uint32_t offsetDwords = offsetBytes / 4u;
     const uint32_t countDwords = static_cast<uint32_t>((sizeBytes + 3u) / 4u);
+
+    if (m_IsRayTracingPipelineBound && m_CurrentRayTracingPipeline != nullptr)
+    {
+        const DX12::RootSignaturePlan& plan = m_CurrentRayTracingPipeline->GetRootPlan();
+        if (plan.RootConstantParamIndex != UINT32_MAX &&
+            offsetDwords + countDwords <= plan.RootConstantCount32Bit)
+        {
+            m_CommandList->SetComputeRoot32BitConstants(
+                plan.RootConstantParamIndex, countDwords, data, offsetDwords);
+        }
+        return;
+    }
+
+    DX12PipelineObject* obj = m_Device.GetPipelineObject(m_CurrentPipeline);
+    if (obj == nullptr || obj->RootPlan.RootConstantParamIndex == UINT32_MAX)
+    {
+        return;
+    }
     if (offsetDwords + countDwords > obj->RootPlan.RootConstantCount32Bit)
     {
         Logger::Log::Warning("DX12CommandList: root constant write exceeds planned DWORD count ({} + {} > {})",
@@ -507,14 +530,14 @@ void DX12CommandList::DrawMeshTasksIndirect(BufferHandle argsBuffer, size_t args
     m_CommandList->ExecuteIndirect(sig, 1u, args->Resource.Get(), argsOffsetBytes, nullptr, 0u);
 }
 
-void DX12CommandList::DrawIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t /*stride*/)
+void DX12CommandList::DrawIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride)
 {
     if (!m_IsRecording || m_IsComputePipelineBound)
     {
         return;
     }
     DX12BufferObject* args = m_Device.GetBufferObject(commandBuffer);
-    ID3D12CommandSignature* sig = m_Device.GetDrawIndirectSignature();
+    ID3D12CommandSignature* sig = m_Device.GetOrCreateIndirectSignature(DX12::IndirectSignatureKind::Draw, stride);
     if (args == nullptr || !args->Resource || sig == nullptr)
     {
         return;
@@ -523,14 +546,15 @@ void DX12CommandList::DrawIndirect(BufferHandle commandBuffer, uint32_t drawCoun
     m_CommandList->ExecuteIndirect(sig, drawCount, args->Resource.Get(), 0u, nullptr, 0u);
 }
 
-void DX12CommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t /*stride*/)
+void DX12CommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride)
 {
     if (!m_IsRecording || m_IsComputePipelineBound)
     {
         return;
     }
     DX12BufferObject* args = m_Device.GetBufferObject(commandBuffer);
-    ID3D12CommandSignature* sig = m_Device.GetDrawIndexedIndirectSignature();
+    ID3D12CommandSignature* sig =
+        m_Device.GetOrCreateIndirectSignature(DX12::IndirectSignatureKind::DrawIndexed, stride);
     if (args == nullptr || !args->Resource || sig == nullptr)
     {
         return;
@@ -540,7 +564,7 @@ void DX12CommandList::DrawIndexedIndirect(BufferHandle commandBuffer, uint32_t d
 }
 
 void DX12CommandList::DrawIndexedIndirectCount(BufferHandle commandBuffer, BufferHandle countBuffer,
-                                               uint32_t maxDrawCount, uint32_t /*stride*/,
+                                               uint32_t maxDrawCount, uint32_t stride,
                                                size_t commandBufferOffset, size_t countBufferOffset)
 {
     if (!m_IsRecording || m_IsComputePipelineBound)
@@ -549,7 +573,8 @@ void DX12CommandList::DrawIndexedIndirectCount(BufferHandle commandBuffer, Buffe
     }
     DX12BufferObject* args = m_Device.GetBufferObject(commandBuffer);
     DX12BufferObject* count = m_Device.GetBufferObject(countBuffer);
-    ID3D12CommandSignature* sig = m_Device.GetDrawIndexedIndirectSignature();
+    ID3D12CommandSignature* sig =
+        m_Device.GetOrCreateIndirectSignature(DX12::IndirectSignatureKind::DrawIndexedCount, stride);
     if (args == nullptr || !args->Resource || count == nullptr || !count->Resource || sig == nullptr)
     {
         return;
@@ -557,6 +582,25 @@ void DX12CommandList::DrawIndexedIndirectCount(BufferHandle commandBuffer, Buffe
     FlushBarriers();
     m_CommandList->ExecuteIndirect(sig, maxDrawCount, args->Resource.Get(), commandBufferOffset,
                                    count->Resource.Get(), countBufferOffset);
+}
+
+void DX12CommandList::DrawIndexedIndirectWithConstantCount(BufferHandle commandBuffer, BufferHandle /*countBuffer*/,
+                                                           uint32_t drawCount, uint32_t stride,
+                                                           size_t commandBufferOffset)
+{
+    if (!m_IsRecording || m_IsComputePipelineBound || drawCount == 0u)
+    {
+        return;
+    }
+    DX12BufferObject* args = m_Device.GetBufferObject(commandBuffer);
+    ID3D12CommandSignature* sig =
+        m_Device.GetOrCreateIndirectSignature(DX12::IndirectSignatureKind::DrawIndexed, stride);
+    if (args == nullptr || !args->Resource || sig == nullptr)
+    {
+        return;
+    }
+    FlushBarriers();
+    m_CommandList->ExecuteIndirect(sig, drawCount, args->Resource.Get(), commandBufferOffset, nullptr, 0u);
 }
 
 void DX12CommandList::Dispatch(uint32_t x, uint32_t y, uint32_t z)
@@ -594,6 +638,7 @@ void DX12CommandList::BindRayTracingPipeline(IRayTracingPipeline* pipeline)
     auto* dxPipeline = dynamic_cast<DX12RayTracingPipeline*>(pipeline);
     if (dxPipeline == nullptr || !dxPipeline->IsValid() || !m_CommandList4)
     {
+        m_CurrentRayTracingPipeline = nullptr;
         m_IsRayTracingPipelineBound = false;
         if (!m_LoggedDxrNoop)
         {
@@ -608,8 +653,33 @@ void DX12CommandList::BindRayTracingPipeline(IRayTracingPipeline* pipeline)
         m_CommandList->SetComputeRootSignature(rootSig);
     }
     m_CommandList4->SetPipelineState1(dxPipeline->GetStateObject());
+    m_CurrentRayTracingPipeline = dxPipeline;
     m_IsRayTracingPipelineBound = true;
     m_IsComputePipelineBound = false;
+}
+
+void DX12CommandList::BindRayTracingDescriptorSet(uint32_t set, DescriptorSetHandle descriptorSet)
+{
+    if (!m_IsRecording || !m_IsRayTracingPipelineBound || m_CurrentRayTracingPipeline == nullptr)
+    {
+        return;
+    }
+    BindActiveDescriptorHeaps();
+    const DX12::RootSignaturePlan& plan = m_CurrentRayTracingPipeline->GetRootPlan();
+    for (size_t paramIndex = 0u; paramIndex < plan.Parameters.size(); ++paramIndex)
+    {
+        const DX12::RootParameterPlan& param = plan.Parameters[paramIndex];
+        if (param.Kind != DX12::RootParameterKind::DescriptorTable || param.DescriptorSetIndex != set)
+        {
+            continue;
+        }
+        const D3D12_GPU_DESCRIPTOR_HANDLE gpuHandle =
+            m_Device.ResolveDescriptorTableGpuHandle(descriptorSet, param);
+        if (gpuHandle.ptr != 0u)
+        {
+            m_CommandList->SetComputeRootDescriptorTable(static_cast<UINT>(paramIndex), gpuHandle);
+        }
+    }
 }
 
 void DX12CommandList::TraceRays(const DispatchRaysDesc& desc)
@@ -657,6 +727,26 @@ void DX12CommandList::CopyTexture(TextureHandle src, TextureHandle dst)
     }
     FlushBarriers();
     m_CommandList->CopyResource(dstTex->Resource.Get(), srcTex->Resource.Get());
+}
+
+bool DX12CommandList::CopyDepthArrayLayer(TextureHandle src, TextureHandle dst, uint32_t layer)
+{
+    if (!m_IsRecording)
+    {
+        return false;
+    }
+    DX12TextureObject* srcTex = m_Device.GetTextureObject(src);
+    DX12TextureObject* dstTex = m_Device.GetTextureObject(dst);
+    if (srcTex == nullptr || !srcTex->Resource || dstTex == nullptr || !dstTex->Resource)
+    {
+        return false;
+    }
+    if (layer >= srcTex->ArrayLayers || layer >= dstTex->ArrayLayers)
+    {
+        return false;
+    }
+    CopyTextureLayer(src, layer, dst, layer);
+    return true;
 }
 
 void DX12CommandList::CopyTextureLayer(TextureHandle src, uint32_t srcLayer, TextureHandle dst, uint32_t dstLayer)
@@ -842,7 +932,7 @@ void DX12CommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture, u
     m_CommandList->CopyTextureRegion(&dstLoc, 0u, 0u, 0u, &srcLoc, &box);
 }
 
-void DX12CommandList::ClearColorImageSubresource(TextureHandle texture, uint32_t /*mip*/, uint32_t /*layer*/,
+void DX12CommandList::ClearColorImageSubresource(TextureHandle texture, uint32_t mip, uint32_t layer,
                                                  const ColorLinear& color)
 {
     if (!m_IsRecording)
@@ -850,13 +940,64 @@ void DX12CommandList::ClearColorImageSubresource(TextureHandle texture, uint32_t
         return;
     }
     DX12TextureObject* tex = m_Device.GetTextureObject(texture);
-    if (tex == nullptr || !tex->RtvAlloc.IsValid())
+    if (tex == nullptr || !tex->Resource)
     {
         return;
     }
-    FlushBarriers();
-    m_CommandList->ClearRenderTargetView(
-        D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(tex->RtvAlloc.CpuHandle)}, &color.r, 0u, nullptr);
+    if (mip == 0u && layer == 0u && tex->RtvAlloc.IsValid())
+    {
+        FlushBarriers();
+        m_CommandList->ClearRenderTargetView(
+            D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(tex->RtvAlloc.CpuHandle)}, &color.r, 0u, nullptr);
+        return;
+    }
+    if ((static_cast<TextureUsage>(tex->Usage) & TextureUsage::RenderTarget) != TextureUsage::None)
+    {
+        DX12::DescriptorAllocation rtvAlloc{};
+        if (m_Device.AllocateTransientRtv(rtvAlloc))
+        {
+            TextureViewDesc viewDesc{};
+            viewDesc.baseMip = mip;
+            viewDesc.levelCount = 1u;
+            viewDesc.baseLayer = layer;
+            viewDesc.layerCount = 1u;
+            const D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle{static_cast<SIZE_T>(rtvAlloc.CpuHandle)};
+            if (m_Device.CreateSubresourceRtv(texture, viewDesc, rtvHandle))
+            {
+                FlushBarriers();
+                m_CommandList->ClearRenderTargetView(rtvHandle, &color.r, 0u, nullptr);
+            }
+            m_Device.RetireDescriptorAllocation(rtvAlloc);
+        }
+        return;
+    }
+    if ((static_cast<TextureUsage>(tex->Usage) & TextureUsage::UnorderedAccess) != TextureUsage::None &&
+        m_QueueType != IDevice::QueueType::Transfer)
+    {
+        DX12::DescriptorAllocation cpuAlloc{};
+        DX12::DescriptorAllocation gpuAlloc{};
+        if (m_Device.GetCpuResourceAllocator().AllocatePersistent(1u, cpuAlloc) &&
+            m_Device.GetShaderResourceAllocator().AllocateTransient(1u, gpuAlloc))
+        {
+            const D3D12_CPU_DESCRIPTOR_HANDLE cpuHandle{static_cast<SIZE_T>(cpuAlloc.CpuHandle)};
+            if (m_Device.CreateSubresourceUav(texture, mip, layer, cpuHandle))
+            {
+                m_Device.GetD3D12Device()->CopyDescriptorsSimple(
+                    1u, D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(gpuAlloc.CpuHandle)},
+                    cpuHandle, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+                BindActiveDescriptorHeaps();
+                FlushBarriers();
+                m_CommandList->ClearUnorderedAccessViewFloat(
+                    D3D12_GPU_DESCRIPTOR_HANDLE{gpuAlloc.GpuHandle}, cpuHandle,
+                    tex->Resource.Get(), &color.r, 0u, nullptr);
+            }
+            m_Device.GetCpuResourceAllocator().FreePersistent(cpuAlloc);
+        }
+        else if (cpuAlloc.IsValid())
+        {
+            m_Device.GetCpuResourceAllocator().FreePersistent(cpuAlloc);
+        }
+    }
 }
 
 void DX12CommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, TextureHandle dstTexture,
@@ -910,10 +1051,63 @@ void DX12CommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, Tex
     m_CommandList->CopyTextureRegion(&dstLoc, dstX, dstY, 0u, &srcLoc, nullptr);
 }
 
-void DX12CommandList::BlitImageMip(TextureHandle /*texture*/, uint32_t /*srcMip*/, uint32_t /*dstMip*/,
-                                   uint32_t /*layer*/)
+void DX12CommandList::BlitImageMip(TextureHandle texture, uint32_t srcMip, uint32_t dstMip,
+                                   uint32_t layer)
 {
-    // Direct3D 12 performs mip generation via a compute/graphics downsample pass rather than a transfer blit command.
+    if (!m_IsRecording || m_QueueType == IDevice::QueueType::Transfer)
+    {
+        return;
+    }
+    DX12TextureObject* tex = m_Device.GetTextureObject(texture);
+    if (tex == nullptr || !tex->Resource || srcMip >= tex->MipLevels || dstMip >= tex->MipLevels ||
+        layer >= tex->ArrayLayers)
+    {
+        return;
+    }
+    const MipBlitPipelineState mipPso = m_Device.EnsureMipBlitPipeline();
+    if (!mipPso.Valid())
+    {
+        return;
+    }
+
+    DX12::DescriptorAllocation srvAlloc{};
+    DX12::DescriptorAllocation uavAlloc{};
+    if (!m_Device.GetShaderResourceAllocator().AllocateTransient(1u, srvAlloc) ||
+        !m_Device.GetShaderResourceAllocator().AllocateTransient(1u, uavAlloc))
+    {
+        return;
+    }
+
+    if (!m_Device.CreateSubresourceSrv(texture, srcMip, layer,
+                                       D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(srvAlloc.CpuHandle)}) ||
+        !m_Device.CreateSubresourceUav(texture, dstMip, layer,
+                                       D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(uavAlloc.CpuHandle)}))
+    {
+        return;
+    }
+
+    const uint32_t dstW = std::max(1u, tex->Width >> dstMip);
+    const uint32_t dstH = std::max(1u, tex->Height >> dstMip);
+    const UINT dims[2] = {dstW, dstH};
+
+    BindActiveDescriptorHeaps();
+    FlushBarriers();
+    m_CommandList->SetPipelineState(mipPso.PipelineState);
+    m_CommandList->SetComputeRootSignature(mipPso.RootSignature);
+    m_CommandList->SetComputeRoot32BitConstants(0u, 2u, dims, 0u);
+    m_CommandList->SetComputeRootDescriptorTable(1u, D3D12_GPU_DESCRIPTOR_HANDLE{srvAlloc.GpuHandle});
+    m_CommandList->SetComputeRootDescriptorTable(2u, D3D12_GPU_DESCRIPTOR_HANDLE{uavAlloc.GpuHandle});
+    m_CommandList->Dispatch((dstW + 7u) / 8u, (dstH + 7u) / 8u, 1u);
+
+    D3D12_RESOURCE_BARRIER uavBarrier{};
+    uavBarrier.Type = D3D12_RESOURCE_BARRIER_TYPE_UAV;
+    uavBarrier.UAV.pResource = tex->Resource.Get();
+    m_CommandList->ResourceBarrier(1u, &uavBarrier);
+
+    m_CurrentPipeline = INVALID_PIPELINE_HANDLE;
+    m_CurrentRayTracingPipeline = nullptr;
+    m_IsComputePipelineBound = true;
+    m_IsRayTracingPipelineBound = false;
 }
 
 void DX12CommandList::BeginRenderPass(const RenderPassDesc& desc)
@@ -923,6 +1117,7 @@ void DX12CommandList::BeginRenderPass(const RenderPassDesc& desc)
         return;
     }
     FlushBarriers();
+    m_PendingResolves.clear();
 
     std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 8> rtvHandles{};
     uint32_t rtvCount = 0u;
@@ -932,20 +1127,65 @@ void DX12CommandList::BeginRenderPass(const RenderPassDesc& desc)
     for (uint32_t i = 0; i < std::min(desc.colorTargetCount, 8u); ++i)
     {
         DX12TextureObject* colorTex = m_Device.GetTextureObject(desc.colorTargets[i]);
-        if (colorTex == nullptr || !colorTex->RtvAlloc.IsValid())
+        if (colorTex == nullptr || !colorTex->Resource)
         {
             continue;
         }
-        const D3D12_CPU_DESCRIPTOR_HANDLE rtv{static_cast<SIZE_T>(colorTex->RtvAlloc.CpuHandle)};
+        D3D12_CPU_DESCRIPTOR_HANDLE rtv{};
+        uint32_t activeMip = 0u;
+        uint32_t activeLayer = 0u;
+        if (desc.useColorView[i])
+        {
+            DX12::DescriptorAllocation viewAlloc{};
+            if (!m_Device.AllocateTransientRtv(viewAlloc))
+            {
+                continue;
+            }
+            rtv = D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(viewAlloc.CpuHandle)};
+            if (!m_Device.CreateSubresourceRtv(desc.colorTargets[i], desc.colorViewDesc[i], rtv))
+            {
+                m_Device.RetireDescriptorAllocation(viewAlloc);
+                continue;
+            }
+            m_Device.RetireDescriptorAllocation(viewAlloc);
+            activeMip = desc.colorViewDesc[i].baseMip;
+            activeLayer = desc.colorViewDesc[i].baseLayer;
+        }
+        else if (colorTex->RtvAlloc.IsValid())
+        {
+            rtv = D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(colorTex->RtvAlloc.CpuHandle)};
+        }
+        else
+        {
+            continue;
+        }
+
         rtvHandles[rtvCount++] = rtv;
         if (passWidth == 0u)
         {
-            passWidth = colorTex->Width;
-            passHeight = colorTex->Height;
+            passWidth = std::max(1u, colorTex->Width >> activeMip);
+            passHeight = std::max(1u, colorTex->Height >> activeMip);
         }
         if (desc.colorLoadOp[i] == RenderPassDesc::LoadOp::Clear)
         {
             m_CommandList->ClearRenderTargetView(rtv, &desc.clearColorValue[i].r, 0u, nullptr);
+        }
+
+        if (desc.resolveColorTargets[i].IsValid() && colorTex->SampleCount > 1u)
+        {
+            const uint32_t dstMip = desc.useColorResolveView[i] ? desc.colorResolveViewDesc[i].baseMip : 0u;
+            const uint32_t dstLayer = desc.useColorResolveView[i] ? desc.colorResolveViewDesc[i].baseLayer : 0u;
+            if (DX12TextureObject* dstTex = m_Device.GetTextureObject(desc.resolveColorTargets[i]);
+                dstTex && dstTex->Resource)
+            {
+                PendingResolve res{};
+                res.SrcTexture = desc.colorTargets[i];
+                res.DstTexture = desc.resolveColorTargets[i];
+                res.SrcSubresource = ComputeSubresourceIndex(activeMip, activeLayer, colorTex->MipLevels);
+                res.DstSubresource = ComputeSubresourceIndex(dstMip, dstLayer, dstTex->MipLevels);
+                res.Format = static_cast<DXGI_FORMAT>(DX12::ToDxgiFormat(colorTex->Format));
+                m_PendingResolves.push_back(res);
+            }
         }
     }
 
@@ -954,28 +1194,50 @@ void DX12CommandList::BeginRenderPass(const RenderPassDesc& desc)
     if (desc.depthTarget.IsValid())
     {
         DX12TextureObject* depthTex = m_Device.GetTextureObject(desc.depthTarget);
-        if (depthTex != nullptr && depthTex->DsvAlloc.IsValid())
+        if (depthTex != nullptr && depthTex->Resource)
         {
-            dsvHandle = D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(depthTex->DsvAlloc.CpuHandle)};
-            dsvPtr = &dsvHandle;
-            if (passWidth == 0u)
+            bool hasDsv = false;
+            uint32_t depthMip = 0u;
+            if (desc.useDepthView || desc.depthReadOnly)
             {
-                passWidth = depthTex->Width;
-                passHeight = depthTex->Height;
+                DX12::DescriptorAllocation dsvAlloc{};
+                if (m_Device.AllocateTransientDsv(dsvAlloc))
+                {
+                    dsvHandle = D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(dsvAlloc.CpuHandle)};
+                    TextureViewDesc vd = desc.useDepthView ? desc.depthViewDesc : TextureViewDesc{};
+                    hasDsv = m_Device.CreateSubresourceDsv(desc.depthTarget, vd, desc.depthReadOnly, dsvHandle);
+                    m_Device.RetireDescriptorAllocation(dsvAlloc);
+                    depthMip = vd.baseMip;
+                }
             }
-            D3D12_CLEAR_FLAGS clearFlags = static_cast<D3D12_CLEAR_FLAGS>(0);
-            if (!desc.depthReadOnly && desc.depthLoadOp == RenderPassDesc::LoadOp::Clear)
+            else if (depthTex->DsvAlloc.IsValid())
             {
-                clearFlags |= D3D12_CLEAR_FLAG_DEPTH;
+                dsvHandle = D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(depthTex->DsvAlloc.CpuHandle)};
+                hasDsv = true;
             }
-            if (desc.stencilLoadOp == RenderPassDesc::LoadOp::Clear)
+
+            if (hasDsv)
             {
-                clearFlags |= D3D12_CLEAR_FLAG_STENCIL;
-            }
-            if (clearFlags != static_cast<D3D12_CLEAR_FLAGS>(0))
-            {
-                m_CommandList->ClearDepthStencilView(dsvHandle, clearFlags, desc.clearDepthValue,
-                                                     static_cast<UINT8>(desc.clearStencilValue), 0u, nullptr);
+                dsvPtr = &dsvHandle;
+                if (passWidth == 0u)
+                {
+                    passWidth = std::max(1u, depthTex->Width >> depthMip);
+                    passHeight = std::max(1u, depthTex->Height >> depthMip);
+                }
+                D3D12_CLEAR_FLAGS clearFlags = static_cast<D3D12_CLEAR_FLAGS>(0);
+                if (!desc.depthReadOnly && desc.depthLoadOp == RenderPassDesc::LoadOp::Clear)
+                {
+                    clearFlags |= D3D12_CLEAR_FLAG_DEPTH;
+                }
+                if (desc.stencilLoadOp == RenderPassDesc::LoadOp::Clear)
+                {
+                    clearFlags |= D3D12_CLEAR_FLAG_STENCIL;
+                }
+                if (clearFlags != static_cast<D3D12_CLEAR_FLAGS>(0))
+                {
+                    m_CommandList->ClearDepthStencilView(dsvHandle, clearFlags, desc.clearDepthValue,
+                                                         static_cast<UINT8>(desc.clearStencilValue), 0u, nullptr);
+                }
             }
         }
     }
@@ -986,6 +1248,18 @@ void DX12CommandList::BeginRenderPass(const RenderPassDesc& desc)
         SetViewport(0.0f, 0.0f, static_cast<float>(passWidth), static_cast<float>(passHeight));
         SetScissor(0u, 0u, passWidth, passHeight);
     }
+
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList5_INTERFACE_DEFINED__)
+    if (desc.shadingRateImage.IsValid() && m_CommandList5 &&
+        m_Device.GetCapabilities().supportsVariableRateShadingImage)
+    {
+        if (DX12TextureObject* vrsTex = m_Device.GetTextureObject(desc.shadingRateImage); vrsTex && vrsTex->Resource)
+        {
+            m_CommandList5->RSSetShadingRateImage(vrsTex->Resource.Get());
+            m_BoundShadingRateImage = true;
+        }
+    }
+#endif
     m_InRenderPass = true;
 }
 
@@ -996,6 +1270,45 @@ void DX12CommandList::EndRenderPass()
         return;
     }
     FlushBarriers();
+
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList5_INTERFACE_DEFINED__)
+    if (m_BoundShadingRateImage && m_CommandList5)
+    {
+        m_CommandList5->RSSetShadingRateImage(nullptr);
+        m_BoundShadingRateImage = false;
+    }
+#endif
+
+    for (const PendingResolve& res : m_PendingResolves)
+    {
+        DX12TextureObject* srcTex = m_Device.GetTextureObject(res.SrcTexture);
+        DX12TextureObject* dstTex = m_Device.GetTextureObject(res.DstTexture);
+        if (srcTex == nullptr || !srcTex->Resource || dstTex == nullptr || !dstTex->Resource)
+        {
+            continue;
+        }
+        D3D12_RESOURCE_BARRIER pre[2]{};
+        pre[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        pre[0].Transition = {srcTex->Resource.Get(), res.SrcSubresource,
+                             D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RESOLVE_SOURCE};
+        pre[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        pre[1].Transition = {dstTex->Resource.Get(), res.DstSubresource,
+                             D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_RESOLVE_DEST};
+        m_CommandList->ResourceBarrier(2u, pre);
+
+        m_CommandList->ResolveSubresource(dstTex->Resource.Get(), res.DstSubresource,
+                                          srcTex->Resource.Get(), res.SrcSubresource, res.Format);
+
+        D3D12_RESOURCE_BARRIER post[2]{};
+        post[0].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        post[0].Transition = {srcTex->Resource.Get(), res.SrcSubresource,
+                              D3D12_RESOURCE_STATE_RESOLVE_SOURCE, D3D12_RESOURCE_STATE_RENDER_TARGET};
+        post[1].Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+        post[1].Transition = {dstTex->Resource.Get(), res.DstSubresource,
+                              D3D12_RESOURCE_STATE_RESOLVE_DEST, D3D12_RESOURCE_STATE_RENDER_TARGET};
+        m_CommandList->ResourceBarrier(2u, post);
+    }
+    m_PendingResolves.clear();
     m_InRenderPass = false;
 }
 
@@ -1037,6 +1350,36 @@ void DX12CommandList::SetDepthBounds(float minDepth, float maxDepth)
     }
 }
 
+void DX12CommandList::SetPrimitiveTopology(PrimitiveTopology topology)
+{
+    if (m_IsRecording && m_QueueType == IDevice::QueueType::Graphics)
+    {
+        m_CommandList->IASetPrimitiveTopology(
+            static_cast<D3D_PRIMITIVE_TOPOLOGY>(DX12::ToDx12PrimitiveTopology(topology)));
+    }
+}
+
+void DX12CommandList::SetShadingRate(ShadingRate rate, ShadingRateCombiner primitiveCombiner,
+                                     ShadingRateCombiner imageCombiner)
+{
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList5_INTERFACE_DEFINED__)
+    if (!m_IsRecording || !m_CommandList5 || !m_Device.GetCapabilities().supportsVariableRateShading)
+    {
+        return;
+    }
+    const D3D12_SHADING_RATE_COMBINER combiners[2] = {
+        static_cast<D3D12_SHADING_RATE_COMBINER>(DX12::ToDx12ShadingRateCombiner(primitiveCombiner)),
+        static_cast<D3D12_SHADING_RATE_COMBINER>(DX12::ToDx12ShadingRateCombiner(imageCombiner)),
+    };
+    m_CommandList5->RSSetShadingRate(
+        static_cast<D3D12_SHADING_RATE>(DX12::ToDx12ShadingRate(rate)), combiners);
+#else
+    (void)rate;
+    (void)primitiveCombiner;
+    (void)imageCombiner;
+#endif
+}
+
 void DX12CommandList::Barrier(const ResourceBarrier& barrier)
 {
     if (!m_IsRecording)
@@ -1046,6 +1389,7 @@ void DX12CommandList::Barrier(const ResourceBarrier& barrier)
 
     ID3D12Resource* resource = nullptr;
     uint32_t mipLevels = 1u;
+    uint32_t arrayLayers = 1u;
     if (barrier.type == ResourceBarrier::Buffer)
     {
         if (DX12BufferObject* buf = m_Device.GetBufferObject(barrier.bufferHandle))
@@ -1059,6 +1403,7 @@ void DX12CommandList::Barrier(const ResourceBarrier& barrier)
         {
             resource = tex->Resource.Get();
             mipLevels = tex->MipLevels;
+            arrayLayers = tex->ArrayLayers;
         }
     }
     else if (barrier.type == ResourceBarrier::Memory)
@@ -1114,10 +1459,16 @@ void DX12CommandList::Barrier(const ResourceBarrier& barrier)
             tb.LayoutBefore = static_cast<D3D12_BARRIER_LAYOUT>(beforeE.Layout);
             tb.LayoutAfter = static_cast<D3D12_BARRIER_LAYOUT>(afterE.Layout);
             tb.pResource = resource;
-            tb.Subresources.IndexOrFirstMipLevel =
-                (barrier.subresource.levelCount == 1u && barrier.subresource.layerCount == 1u)
-                    ? ComputeSubresourceIndex(barrier.subresource.baseMip, barrier.subresource.baseLayer, mipLevels)
-                    : 0xFFFFFFFFu;
+            const DX12::TextureBarrierSubresourcePlan subPlan = DX12::PlanTextureBarrierSubresources(
+                barrier.subresource.baseMip, barrier.subresource.levelCount,
+                barrier.subresource.baseLayer, barrier.subresource.layerCount,
+                mipLevels, arrayLayers);
+            tb.Subresources.IndexOrFirstMipLevel = subPlan.IndexOrFirstMipLevel;
+            tb.Subresources.NumMipLevels = subPlan.NumMipLevels;
+            tb.Subresources.FirstArraySlice = subPlan.FirstArraySlice;
+            tb.Subresources.NumArraySlices = subPlan.NumArraySlices;
+            tb.Subresources.FirstPlane = subPlan.FirstPlane;
+            tb.Subresources.NumPlanes = subPlan.NumPlanes;
             tb.Flags = D3D12_TEXTURE_BARRIER_FLAG_NONE;
             m_PendingTextureBarriers.push_back(tb);
         }

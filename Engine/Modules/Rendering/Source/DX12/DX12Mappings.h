@@ -341,6 +341,39 @@ enum class DxgiColorSpaceId : uint32_t
     RgbFullG2084NoneP2020 = 12u,
 };
 
+// Matches D3D12_SHADING_RATE values from d3d12.h.
+enum class ShadingRateId : uint32_t
+{
+    Rate1x1 = 0x0u,
+    Rate1x2 = 0x1u,
+    Rate2x1 = 0x4u,
+    Rate2x2 = 0x5u,
+    Rate2x4 = 0x6u,
+    Rate4x2 = 0x9u,
+    Rate4x4 = 0xAu,
+};
+
+// Matches D3D12_SHADING_RATE_COMBINER values from d3d12.h.
+enum class ShadingRateCombinerId : uint32_t
+{
+    Passthrough = 0u,
+    Override = 1u,
+    Min = 2u,
+    Max = 3u,
+    Sum = 4u,
+};
+
+struct TextureBarrierSubresourcePlan
+{
+    uint32_t IndexOrFirstMipLevel = 0xFFFFFFFFu;
+    uint32_t NumMipLevels = 0u;
+    uint32_t FirstArraySlice = 0u;
+    uint32_t NumArraySlices = 0u;
+    uint32_t FirstPlane = 0u;
+    uint32_t NumPlanes = 0u;
+    bool IsAllSubresources = true;
+};
+
 enum class IndirectSignatureKind : uint8_t
 {
     Draw = 0,
@@ -489,5 +522,27 @@ HdrNegotiationPlan PlanDx12HdrSwapchain(HdrOutputMode requestedMode,
                                         HdrSwapchainBitDepth bitDepth,
                                         bool supportsHdr10Pq,
                                         bool supportsScRgb) noexcept;
+
+// Maps Variable Rate Shading enums to D3D12_SHADING_RATE and D3D12_SHADING_RATE_COMBINER.
+ShadingRateId ToDx12ShadingRate(ShadingRate rate) noexcept;
+ShadingRateCombinerId ToDx12ShadingRateCombiner(ShadingRateCombiner combiner) noexcept;
+
+// Plans full, single, or partial mip/layer ranges for Enhanced Barrier texture transitions.
+TextureBarrierSubresourcePlan PlanTextureBarrierSubresources(uint32_t baseMip,
+                                                             uint32_t levelCount,
+                                                             uint32_t baseLayer,
+                                                             uint32_t layerCount,
+                                                             uint32_t totalMips,
+                                                             uint32_t totalLayers) noexcept;
+
+// Resolves custom ExecuteIndirect command stride while enforcing the ABI minimum stride.
+uint32_t ResolveIndirectCommandStride(IndirectSignatureKind kind,
+                                      uint32_t requestedStrideBytes) noexcept;
+
+// Rounds `value` up to a power-of-two `alignment` boundary.
+constexpr uint64_t AlignUp64(uint64_t value, uint64_t alignment) noexcept
+{
+    return alignment <= 1ull ? value : (value + alignment - 1ull) & ~(alignment - 1ull);
+}
 
 } // namespace GameEngine::Rendering::DX12

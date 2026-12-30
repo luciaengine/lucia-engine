@@ -17,30 +17,8 @@ namespace GameEngine::Rendering
 namespace
 {
 
-std::wstring Utf8ToWide(std::string_view text)
-{
-    if (text.empty())
-    {
-        return {};
-    }
-    const int needed = ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
-    if (needed <= 0)
-    {
-        return {};
-    }
-    std::wstring wide(static_cast<size_t>(needed), L'\0');
-    ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), needed);
-    return wide;
-}
-
-uint64_t AlignUp(uint64_t value, uint64_t alignment) noexcept
-{
-    if (alignment <= 1ull)
-    {
-        return value;
-    }
-    return (value + alignment - 1ull) & ~(alignment - 1ull);
-}
+using DX12::AlignUp64;
+using DX12::Utf8ToWide;
 
 bool ValidateAndBuildSbtRegion(DX12Device& device,
                                const ShaderBindingTableBufferRegion& region,
@@ -67,7 +45,7 @@ bool ValidateAndBuildSbtRegion(DX12Device& device,
         return false;
     }
 
-    const uint64_t alignedOffset = AlignUp(region.Offset, D3D12_RAYTRACING_SHADER_TABLE_BYTE_ALIGNMENT);
+    const uint64_t alignedOffset = AlignUp64(region.Offset, D3D12_RAYTRACING_SHADER_TABLE_BYTE_ALIGNMENT);
     if (alignedOffset != region.Offset)
     {
         return false;

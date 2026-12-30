@@ -893,4 +893,72 @@ HdrNegotiationPlan PlanDx12HdrSwapchain(HdrOutputMode requestedMode,
     return out;
 }
 
+ShadingRateId ToDx12ShadingRate(ShadingRate rate) noexcept
+{
+    switch (rate)
+    {
+    case ShadingRate::Rate1x1: return ShadingRateId::Rate1x1;
+    case ShadingRate::Rate1x2: return ShadingRateId::Rate1x2;
+    case ShadingRate::Rate2x1: return ShadingRateId::Rate2x1;
+    case ShadingRate::Rate2x2: return ShadingRateId::Rate2x2;
+    case ShadingRate::Rate2x4: return ShadingRateId::Rate2x4;
+    case ShadingRate::Rate4x2: return ShadingRateId::Rate4x2;
+    case ShadingRate::Rate4x4: return ShadingRateId::Rate4x4;
+    }
+    return ShadingRateId::Rate1x1;
+}
+
+ShadingRateCombinerId ToDx12ShadingRateCombiner(ShadingRateCombiner combiner) noexcept
+{
+    switch (combiner)
+    {
+    case ShadingRateCombiner::Keep:    return ShadingRateCombinerId::Passthrough;
+    case ShadingRateCombiner::Replace: return ShadingRateCombinerId::Override;
+    case ShadingRateCombiner::Min:     return ShadingRateCombinerId::Min;
+    case ShadingRateCombiner::Max:     return ShadingRateCombinerId::Max;
+    case ShadingRateCombiner::Mul:     return ShadingRateCombinerId::Sum;
+    }
+    return ShadingRateCombinerId::Passthrough;
+}
+
+TextureBarrierSubresourcePlan PlanTextureBarrierSubresources(uint32_t baseMip,
+                                                             uint32_t levelCount,
+                                                             uint32_t baseLayer,
+                                                             uint32_t layerCount,
+                                                             uint32_t totalMips,
+                                                             uint32_t totalLayers) noexcept
+{
+    TextureBarrierSubresourcePlan plan{};
+    const uint32_t safeMips = std::max(1u, totalMips);
+    const uint32_t safeLayers = std::max(1u, totalLayers);
+
+    if (levelCount == 0u || layerCount == 0u || baseMip >= safeMips || baseLayer >= safeLayers ||
+        (baseMip == 0u && baseLayer == 0u && levelCount >= safeMips && layerCount >= safeLayers))
+    {
+        return plan;
+    }
+
+    plan.IsAllSubresources = false;
+    if (levelCount == 1u && layerCount == 1u)
+    {
+        plan.IndexOrFirstMipLevel = baseMip + baseLayer * safeMips;
+        plan.NumMipLevels = 0u;
+        return plan;
+    }
+
+    plan.IndexOrFirstMipLevel = baseMip;
+    plan.NumMipLevels = std::min(levelCount, safeMips - baseMip);
+    plan.FirstArraySlice = baseLayer;
+    plan.NumArraySlices = std::min(layerCount, safeLayers - baseLayer);
+    plan.FirstPlane = 0u;
+    plan.NumPlanes = 1u;
+    return plan;
+}
+
+uint32_t ResolveIndirectCommandStride(IndirectSignatureKind kind,
+                                      uint32_t requestedStrideBytes) noexcept
+{
+    return std::max(GetIndirectSignatureSpec(kind).StrideBytes, requestedStrideBytes);
+}
+
 } // namespace GameEngine::Rendering::DX12

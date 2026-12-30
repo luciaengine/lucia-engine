@@ -16,6 +16,7 @@ namespace GameEngine::Rendering
 {
 
 class DX12Device;
+class DX12RayTracingPipeline;
 
 // DirectX 12 command list with per-frame allocator pool, batched transition/UAV
 // barriers, RTV/DSV render-pass binding, root-constant and descriptor-table
@@ -54,16 +55,21 @@ class DX12CommandList final : public CommandList
     void DrawIndexedIndirectCount(BufferHandle commandBuffer, BufferHandle countBuffer, uint32_t maxDrawCount,
                                   uint32_t stride, size_t commandBufferOffset = 0,
                                   size_t countBufferOffset = 0) override;
+    void DrawIndexedIndirectWithConstantCount(BufferHandle commandBuffer, BufferHandle countBuffer,
+                                              uint32_t drawCount, uint32_t stride,
+                                              size_t commandBufferOffset) override;
 
     void Dispatch(uint32_t x, uint32_t y = 1, uint32_t z = 1) override;
     void DispatchIndirect(BufferHandle argsBuffer, size_t argsOffsetBytes = 0) override;
 
     void BindRayTracingPipeline(IRayTracingPipeline* pipeline) override;
+    void BindRayTracingDescriptorSet(uint32_t set, DescriptorSetHandle descriptorSet) override;
     void TraceRays(const DispatchRaysDesc& desc) override;
 
     void CopyBuffer(BufferHandle src, BufferHandle dst, size_t size, size_t srcOffset = 0,
                     size_t dstOffset = 0) override;
     void CopyTexture(TextureHandle src, TextureHandle dst) override;
+    bool CopyDepthArrayLayer(TextureHandle src, TextureHandle dst, uint32_t layer) override;
     void CopyTextureLayer(TextureHandle src, uint32_t srcLayer, TextureHandle dst, uint32_t dstLayer) override;
     bool CopyTextureRegions(TextureHandle src, TextureHandle dst,
                             std::span<const TextureRegionCopy> regions) override;
@@ -90,6 +96,10 @@ class DX12CommandList final : public CommandList
     void SetViewport(float x, float y, float width, float height) override;
     void SetScissor(uint32_t x, uint32_t y, uint32_t width, uint32_t height) override;
     void SetDepthBounds(float minDepth, float maxDepth) override;
+    void SetPrimitiveTopology(PrimitiveTopology topology) override;
+    void SetShadingRate(ShadingRate rate,
+                        ShadingRateCombiner primitiveCombiner = ShadingRateCombiner::Keep,
+                        ShadingRateCombiner imageCombiner = ShadingRateCombiner::Keep) override;
 
     void Barrier(const ResourceBarrier& barrier) override;
     void BarrierBatch(const std::vector<ResourceBarrier>& barriers) override;
@@ -118,6 +128,9 @@ class DX12CommandList final : public CommandList
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> m_CommandList;
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList1> m_CommandList1;
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList4> m_CommandList4;
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList5_INTERFACE_DEFINED__)
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList5> m_CommandList5;
+#endif
 #if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList6_INTERFACE_DEFINED__)
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList6> m_CommandList6;
 #endif
@@ -141,9 +154,21 @@ class DX12CommandList final : public CommandList
     std::vector<D3D12_GLOBAL_BARRIER> m_PendingGlobalBarriers;
 #endif
 
+    struct PendingResolve
+    {
+        TextureHandle SrcTexture{};
+        TextureHandle DstTexture{};
+        uint32_t SrcSubresource = 0u;
+        uint32_t DstSubresource = 0u;
+        DXGI_FORMAT Format = DXGI_FORMAT_UNKNOWN;
+    };
+
     PipelineHandle m_CurrentPipeline{};
+    DX12RayTracingPipeline* m_CurrentRayTracingPipeline = nullptr;
     bool m_IsComputePipelineBound = false;
+    bool m_BoundShadingRateImage = false;
     std::vector<uint32_t> m_ActiveVertexStrides;
+    std::vector<PendingResolve> m_PendingResolves;
 };
 
 } // namespace GameEngine::Rendering

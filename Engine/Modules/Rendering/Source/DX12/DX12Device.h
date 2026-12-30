@@ -25,6 +25,14 @@ namespace GameEngine::Rendering
 
 class DX12Swapchain;
 class DX12AccelerationStructures;
+class DX12QueryPool;
+
+struct MipBlitPipelineState
+{
+    ID3D12RootSignature* RootSignature = nullptr;
+    ID3D12PipelineState* PipelineState = nullptr;
+    bool Valid() const noexcept { return RootSignature != nullptr && PipelineState != nullptr; }
+};
 
 struct DX12BufferObject
 {
@@ -108,6 +116,9 @@ class DX12Device final : public IDevice
     const RenderingDeviceCapabilities& GetCapabilities() const override { return m_Capabilities; }
     GraphicsAPI GetAPI() const override { return GraphicsAPI::DX12; }
     DeviceHealth GetDeviceHealth() const override { return m_Health.load(std::memory_order_acquire); }
+    uint64_t GetDeviceRebuildGeneration() const override { return m_RebuildGeneration.load(std::memory_order_relaxed); }
+    bool RebuildDevice() override;
+    void TickDeviceRecovery() override;
     std::string GetHardwareDescription() const override { return m_HardwareDescription; }
     void PrintCapabilityReport() const override;
 
@@ -120,6 +131,7 @@ class DX12Device final : public IDevice
     uint32_t GetGraphicsQueueFamilyIndex() const override { return 0u; }
     uint32_t GetComputeQueueFamilyIndex() const override { return 1u; }
     uint32_t GetTransferQueueFamilyIndex() const override { return 2u; }
+    bool HasDedicatedComputeQueue() const override { return m_ComputeQueue != nullptr; }
 
     BufferHandle CreateBuffer(const BufferDesc& desc) override;
     TextureHandle CreateTexture(const TextureDesc& desc) override;
@@ -134,7 +146,11 @@ class DX12Device final : public IDevice
     void* MapBuffer(BufferHandle handle) override;
     void UnmapBuffer(BufferHandle handle) override;
     void UpdateBuffer(BufferHandle handle, size_t offset, size_t size, const void* data) override;
+    bool TryWriteCoherentBuffer(BufferHandle handle, size_t offset, size_t size, const void* data) override;
+    void UpdateBufferRanges(BufferHandle handle, std::span<const BufferUpdateRange> ranges) override;
     uint64_t GetBufferDeviceAddress(BufferHandle handle) override;
+    BufferMemoryResidency GetBufferMemoryResidency(BufferHandle handle) const override;
+    MemoryResidencyReport GetMemoryResidencyReport() const override;
 
     PipelineHandle CreateConcreteGraphicsPipeline(const GraphicsPipelineDesc& gd,
                                                   const PipelineFormatKey& fk) override;
@@ -142,6 +158,8 @@ class DX12Device final : public IDevice
 
     DescriptorSetHandle CreateDescriptorSet(const DescriptorSetDesc& desc) override;
     void UpdateDescriptorSet(DescriptorSetHandle descriptorSet, const DescriptorSetUpdate& update) override;
+    void UpdateDescriptorSetBatch(DescriptorSetHandle descriptorSet,
+                                  std::span<const DescriptorSetUpdate> updates) override;
     void DestroyDescriptorSet(DescriptorSetHandle descriptorSet) override;
 
     std::unique_ptr<CommandList> CreateCommandList(QueueType queue) override;
@@ -157,6 +175,8 @@ class DX12Device final : public IDevice
                      const std::vector<CommandList*>& cmdLists,
                      const std::vector<std::pair<SemaphoreHandle, uint64_t>>& waitSemaphores,
                      const std::vector<std::pair<SemaphoreHandle, uint64_t>>& signalSemaphores) override;
+    bool WaitForSubmittedQueueWork(QueueType queue) override;
+    bool IsPreviousFrameGraphicsComplete() const override;
 
     bool BeginFrame() override;
     void Present() override;
@@ -169,10 +189,12 @@ class DX12Device final : public IDevice
 
     WindowTargetHandle CreateWindowTarget(void* windowHandle, uint32_t width, uint32_t height) override;
     bool DestroyWindowTarget(WindowTargetHandle target) override;
+    bool DrainWindowTarget(WindowTargetHandle target, uint64_t timeoutNs = ~0ull) override;
     bool SetActiveWindowTarget(WindowTargetHandle target) override;
     WindowTargetHandle GetActiveWindowTarget() const override { return m_ActiveWindowTarget; }
     bool RecreateWindowTargetSwapchain(WindowTargetHandle target, uint32_t width, uint32_t height) override;
     bool GetWindowTargetSize(WindowTargetHandle target, uint32_t& outWidth, uint32_t& outHeight) const override;
+    TextureFormat GetWindowTargetSwapchainFormat(WindowTargetHandle target) const override;
     bool GetSwapchainSize(uint32_t& outWidth, uint32_t& outHeight) const override;
     bool AcquireNextImage(uint32_t& imageIndex) override;
     bool PresentImage(uint32_t imageIndex) override;
@@ -180,14 +202,20 @@ class DX12Device final : public IDevice
     TextureHandle GetSwapchainImage(uint32_t index) const override;
     TextureHandle GetCurrentSwapchainImageHandle() override;
     TextureFormat GetSwapchainTextureFormat() const override;
+    bool SwapchainSupportsReadback() const override { return true; }
     HdrOutputState GetHdrOutputState() const override;
+    HdrOutputMode GetActiveHdrOutputMode() const override;
+    void SetHdrDisplayPeakNits(float nits) override;
     bool SetHdrOutputMode(HdrOutputMode mode, const HdrStaticMetadata* metadata = nullptr,
                           HdrSwapchainBitDepth bitDepth = HdrSwapchainBitDepth::Bit10) override;
 
-    IQueryPool* GetQueryPool() override { return nullptr; }
+    IQueryPool* GetQueryPool() override;
     IAccelerationStructureBackend* GetAccelerationStructureBackend() override;
     RayTracingPipelineCapabilities GetRayTracingPipelineCapabilities() const override;
     std::unique_ptr<IRayTracingPipeline> CreateRayTracingPipeline(const RayTracingPipelineDesc& desc) override;
+    std::unique_ptr<ITemporalUpscaler> CreateTemporalUpscaler(const TemporalUpscalerDesc& desc) override;
+    std::unique_ptr<IFrameInterpolator> CreateFrameInterpolator(const FrameInterpolatorDesc& desc) override;
+    GpuToolingReport GetGpuToolingReport() const override;
 
     TextureFormat GetTextureFormat(TextureHandle texture) const override;
     uint32_t GetTextureSampleCount(TextureHandle texture) const override;
@@ -236,6 +264,20 @@ class DX12Device final : public IDevice
 
     bool AllocateRtv(DX12::DescriptorAllocation& outAlloc);
     void FreeRtv(const DX12::DescriptorAllocation& alloc);
+    bool AllocateTransientRtv(DX12::DescriptorAllocation& outAlloc);
+    bool AllocateTransientDsv(DX12::DescriptorAllocation& outAlloc);
+    void RetireDescriptorAllocation(const DX12::DescriptorAllocation& alloc);
+    bool CreateSubresourceRtv(TextureHandle texture, const TextureViewDesc& viewDesc,
+                              D3D12_CPU_DESCRIPTOR_HANDLE dstHandle);
+    bool CreateSubresourceDsv(TextureHandle texture, const TextureViewDesc& viewDesc, bool readOnly,
+                              D3D12_CPU_DESCRIPTOR_HANDLE dstHandle);
+    bool CreateSubresourceSrv(TextureHandle texture, uint32_t mip, uint32_t layer,
+                              D3D12_CPU_DESCRIPTOR_HANDLE dstHandle);
+    bool CreateSubresourceUav(TextureHandle texture, uint32_t mip, uint32_t layer,
+                              D3D12_CPU_DESCRIPTOR_HANDLE dstHandle);
+    void ResolveQueriesOnCommandList(ID3D12GraphicsCommandList* cmdList, QueueType queueType);
+    ID3D12CommandSignature* GetOrCreateIndirectSignature(DX12::IndirectSignatureKind kind, uint32_t strideBytes);
+    MipBlitPipelineState EnsureMipBlitPipeline();
     TextureHandle RegisterSwapchainBackBuffer(ID3D12Resource* resource, uint32_t width, uint32_t height,
                                               TextureFormat engineFormat, DXGI_FORMAT nativeFormat,
                                               const DX12::DescriptorAllocation& rtvAlloc);
@@ -291,6 +333,7 @@ class DX12Device final : public IDevice
     RenderingDeviceCapabilities m_Capabilities{};
     std::string m_HardwareDescription;
     std::atomic<DeviceHealth> m_Health{DeviceHealth::Healthy};
+    std::atomic<uint64_t> m_RebuildGeneration{0u};
     std::atomic<uint64_t> m_IdleDrainCount{0};
     std::atomic<uint32_t> m_FrameAdvanceToken{0};
 
@@ -319,15 +362,21 @@ class DX12Device final : public IDevice
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_DrawIndexedIndirectSig;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_DispatchIndirectSig;
     Microsoft::WRL::ComPtr<ID3D12CommandSignature> m_DispatchMeshIndirectSig;
+    std::vector<std::pair<uint64_t, Microsoft::WRL::ComPtr<ID3D12CommandSignature>>> m_CustomIndirectSigs;
+    Microsoft::WRL::ComPtr<ID3D12RootSignature> m_MipBlitRootSig;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_MipBlitPipeline;
+    bool m_MipBlitFailed = false;
 
     DX12RootSignatureCache m_RootSigCache;
     DX12::BindlessSlotPool m_BindlessResourcePool;
     DX12::BindlessSlotPool m_BindlessSamplerPool;
     std::unique_ptr<DX12AccelerationStructures> m_AccelerationStructures;
+    std::unique_ptr<DX12QueryPool> m_QueryPool;
 
     FenceState m_DirectFence{};
     FenceState m_ComputeFence{};
     FenceState m_CopyFence{};
+    uint64_t m_LastSubmittedDirectFence = 0u;
 
     uint32_t m_FramesInFlight = 3;
     uint32_t m_FrameIndex = 0;
@@ -343,6 +392,10 @@ class DX12Device final : public IDevice
     uint32_t m_ResourceBindingTier = 0;
     bool m_SupportsEnhancedBarriers = false;
     bool m_SupportsAtomicInt64 = false;
+    bool m_SupportsVariableRateShading = false;
+    bool m_SupportsVariableRateShadingImage = false;
+    uint32_t m_VrsTileWidth = 0u;
+    uint32_t m_VrsTileHeight = 0u;
     bool m_SupportsSer = false;
     bool m_SupportsOmm = false;
 

@@ -237,7 +237,7 @@ ID3D12Resource* DX12Swapchain::GetBackBufferResource(uint32_t index) const
     return m_BackBuffers[index].Resource.Get();
 }
 
-bool DX12Swapchain::SetHdrMode(HdrOutputMode mode, const HdrStaticMetadata* metadata,
+bool DX12Swapchain::SetHdrMode(DX12Device& device, HdrOutputMode mode, const HdrStaticMetadata* metadata,
                                HdrSwapchainBitDepth bitDepth)
 {
     m_RequestedHdrMode = mode;
@@ -256,8 +256,36 @@ bool DX12Swapchain::SetHdrMode(HdrOutputMode mode, const HdrStaticMetadata* meta
         return mode == HdrOutputMode::Off;
     }
 
+    auto resizeToFormat = [this, &device](DXGI_FORMAT targetFmt, TextureFormat engineFmt) -> bool
+    {
+        if (targetFmt == m_NativeFormat)
+        {
+            return true;
+        }
+        device.WaitForIdle();
+        ReleaseBackBufferResources(device);
+        UINT flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+        if (m_AllowTearing)
+        {
+            flags |= DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
+        }
+        const HRESULT resizeHr = m_SwapChain->ResizeBuffers(m_BufferCount, m_Width, m_Height, targetFmt, flags);
+        if (FAILED(resizeHr))
+        {
+            // Restore previous format so the swapchain remains usable on failure.
+            m_SwapChain->ResizeBuffers(m_BufferCount, m_Width, m_Height, m_NativeFormat, flags);
+            CreateBackBufferResources(device);
+            return false;
+        }
+        m_NativeFormat = targetFmt;
+        m_EngineFormat = engineFmt;
+        m_CurrentBackBufferIndex = m_SwapChain->GetCurrentBackBufferIndex();
+        return CreateBackBufferResources(device);
+    };
+
     if (mode == HdrOutputMode::Off)
     {
+        resizeToFormat(DXGI_FORMAT_R8G8B8A8_UNORM, TextureFormat::RGBA8_UNORM);
         swapChain4->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
         m_ActiveHdrMode = HdrOutputMode::Off;
         m_HdrStatusReason = "HDR display output is off.";
@@ -281,10 +309,21 @@ bool DX12Swapchain::SetHdrMode(HdrOutputMode mode, const HdrStaticMetadata* meta
         return false;
     }
 
+    const DXGI_FORMAT prevNative = m_NativeFormat;
+    const TextureFormat prevEngine = m_EngineFormat;
+    const auto targetNative = static_cast<DXGI_FORMAT>(plan.Format);
+    if (!resizeToFormat(targetNative, plan.EngineFormat))
+    {
+        m_ActiveHdrMode = HdrOutputMode::Off;
+        m_HdrStatusReason = "IDXGISwapChain3::ResizeBuffers rejected the requested HDR backbuffer format.";
+        return false;
+    }
+
     const auto dxgiSpace = static_cast<DXGI_COLOR_SPACE_TYPE>(plan.ColorSpace);
     const HRESULT hr = swapChain4->SetColorSpace1(dxgiSpace);
     if (FAILED(hr))
     {
+        resizeToFormat(prevNative, prevEngine);
         m_ActiveHdrMode = HdrOutputMode::Off;
         m_HdrStatusReason = "IDXGISwapChain4::SetColorSpace1 rejected the requested HDR color space.";
         return false;
@@ -355,6 +394,10 @@ HdrDisplayInfo DX12Swapchain::GetHdrDisplayInfo() const
         }
     }
 
+    if (m_OverridePeakNits > 0.0f && info.maxLuminance <= 0.0f)
+    {
+        info.maxLuminance = m_OverridePeakNits;
+    }
     info.diagnosticHints.push_back(m_HdrStatusReason);
     return info;
 }

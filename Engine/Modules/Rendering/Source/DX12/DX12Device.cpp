@@ -4,12 +4,16 @@
 
 #include "DX12AccelerationStructure.h"
 #include "DX12CommandList.h"
+#include "DX12QueryPool.h"
 #include "DX12RayTracingPipeline.h"
+#include "DX12ShaderTranslator.h"
 #include "DX12Swapchain.h"
 #include "DX12UpscalerHooks.h"
 #include "Core/TextureCreateGates.h"
 #include "Logger/Logger.h"
+#include "Rendering/Core/FrameInterpolator.h"
 #include "Rendering/Core/ReverseZ.h"
+#include "Rendering/Core/TemporalUpscaler.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -22,12 +26,13 @@ namespace GameEngine::Rendering
 
 namespace
 {
-constexpr uint32_t kRtvHeapCapacity = 512u;
-constexpr uint32_t kDsvHeapCapacity = 256u;
-constexpr uint32_t kCpuResourceHeapCapacity = 4096u;
-constexpr uint32_t kShaderResourceTransientPerFrame = 4096u;
-constexpr uint32_t kCpuSamplerHeapCapacity = 256u;
-constexpr uint32_t kShaderSamplerTransientPerFrame = 256u;
+constexpr uint32_t kRtvHeapCapacity = 1024u;
+constexpr uint32_t kDsvHeapCapacity = 512u;
+constexpr uint32_t kCpuResourceHeapCapacity = 65536u;
+constexpr uint32_t kShaderResourcePersistentCapacity = 16384u;
+constexpr uint32_t kShaderResourceTransientPerFrame = 32768u;
+constexpr uint32_t kCpuSamplerHeapCapacity = 512u;
+constexpr uint32_t kShaderSamplerTransientPerFrame = 512u;
 
 std::string WideToUtf8(const wchar_t* wide)
 {
@@ -205,6 +210,15 @@ bool DX12Device::Initialize(const DeviceDesc& desc)
         m_AccelerationStructures.reset();
     }
 
+    IQueryPool::Config qpCfg{};
+    qpCfg.FramesInFlight = m_FramesInFlight;
+    qpCfg.EnableValidation = desc.enableValidation;
+    m_QueryPool = std::make_unique<DX12QueryPool>(m_Device.Get(), m_DirectQueue.Get(), qpCfg);
+    if (!m_QueryPool->Initialize())
+    {
+        m_QueryPool.reset();
+    }
+
     PopulateCapabilities();
     DX12::RegisterDefaultDx12UpscalingProviders(m_Capabilities.vendorId);
     m_Initialized = true;
@@ -239,11 +253,21 @@ void DX12Device::Shutdown()
     m_RetiredObjects.clear();
     m_RootSigCache.Clear();
 
+    if (m_QueryPool)
+    {
+        m_QueryPool->Shutdown();
+        m_QueryPool.reset();
+    }
     if (m_AccelerationStructures)
     {
         m_AccelerationStructures->Shutdown();
         m_AccelerationStructures.reset();
     }
+    m_CustomIndirectSigs.clear();
+    m_MipBlitPipeline.Reset();
+    m_MipBlitRootSig.Reset();
+    m_MipBlitFailed = false;
+    m_LastSubmittedDirectFence = 0u;
     m_BindlessResourcePool.Shutdown();
     m_BindlessSamplerPool.Shutdown();
 
@@ -466,7 +490,8 @@ bool DX12Device::CreateDescriptorHeaps()
     const uint32_t cbvSize = m_Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     const uint32_t sampSize = m_Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
 
-    const uint32_t shaderResTotal = kShaderResourceTransientPerFrame * m_FramesInFlight;
+    const uint32_t shaderResTotal = kShaderResourcePersistentCapacity +
+                                    kShaderResourceTransientPerFrame * m_FramesInFlight;
     const uint32_t shaderSampTotal = kShaderSamplerTransientPerFrame * m_FramesInFlight;
 
     if (!createHeap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kRtvHeapCapacity, false, "DX12RtvHeap", m_RtvHeap) ||
@@ -508,8 +533,9 @@ bool DX12Device::CreateDescriptorHeaps()
                makeConfig(DX12::DescriptorHeapKind::CbvSrvUav, kCpuResourceHeapCapacity, 0u, m_FramesInFlight,
                           cbvSize, m_CpuResourceHeap.Get(), false)) &&
            m_ShaderResourceAllocator.Initialize(
-               makeConfig(DX12::DescriptorHeapKind::CbvSrvUav, 0u, kShaderResourceTransientPerFrame,
-                          m_FramesInFlight, cbvSize, m_ShaderResourceHeap.Get(), true)) &&
+               makeConfig(DX12::DescriptorHeapKind::CbvSrvUav, kShaderResourcePersistentCapacity,
+                          kShaderResourceTransientPerFrame, m_FramesInFlight, cbvSize,
+                          m_ShaderResourceHeap.Get(), true)) &&
            m_CpuSamplerAllocator.Initialize(
                makeConfig(DX12::DescriptorHeapKind::Sampler, kCpuSamplerHeapCapacity, 0u, m_FramesInFlight,
                           sampSize, m_CpuSamplerHeap.Get(), false)) &&
@@ -611,6 +637,20 @@ void DX12Device::PopulateCapabilities()
         m_HardwareRayTracingTier = static_cast<uint32_t>(opts5.RaytracingTier);
     }
 
+    D3D12_FEATURE_DATA_D3D12_OPTIONS6 opts6{};
+    if (SUCCEEDED(m_Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &opts6, sizeof(opts6))))
+    {
+        m_SupportsVariableRateShading =
+            opts6.VariableShadingRateTier >= D3D12_VARIABLE_SHADING_RATE_TIER_1;
+        m_SupportsVariableRateShadingImage =
+            opts6.VariableShadingRateTier >= D3D12_VARIABLE_SHADING_RATE_TIER_2;
+        if (m_SupportsVariableRateShadingImage)
+        {
+            m_VrsTileWidth = static_cast<uint32_t>(opts6.ShadingRateImageTileSize);
+            m_VrsTileHeight = static_cast<uint32_t>(opts6.ShadingRateImageTileSize);
+        }
+    }
+
     D3D12_FEATURE_DATA_D3D12_OPTIONS7 opts7{};
     if (SUCCEEDED(m_Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &opts7, sizeof(opts7))))
     {
@@ -668,6 +708,10 @@ void DX12Device::PopulateCapabilities()
     m_Capabilities.supportsTemporalMeshlets = hasMesh;
     m_Capabilities.supportsIndirectMeshTasks = hasMesh && (m_DispatchMeshIndirectSig != nullptr);
     m_Capabilities.supportsDrawIndirectCountNative = true;
+    m_Capabilities.supportsVariableRateShading = m_SupportsVariableRateShading;
+    m_Capabilities.supportsVariableRateShadingImage = m_SupportsVariableRateShadingImage;
+    m_Capabilities.vrsTileWidth = m_VrsTileWidth;
+    m_Capabilities.vrsTileHeight = m_VrsTileHeight;
     m_Capabilities.supportsTextureCompressionBC = true;
     m_Capabilities.supportsDualSourceBlending = true;
     m_Capabilities.supportsIndependentBlend = true;
@@ -1076,6 +1120,48 @@ TextureViewHandle DX12Device::CreateTextureView(TextureHandle texture, const Tex
                                            D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(view.SrvAlloc.CpuHandle)});
     }
 
+    const bool is3D = tex->Depth > 1u;
+    if ((static_cast<TextureUsage>(tex->Usage) & TextureUsage::UnorderedAccess) != TextureUsage::None &&
+        m_CpuResourceAllocator.AllocatePersistent(1u, view.UavAlloc))
+    {
+        D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
+        uav.Format = static_cast<DXGI_FORMAT>(info.Format);
+        if (is3D)
+        {
+            uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+            uav.Texture3D.MipSlice = desc.baseMip;
+            uav.Texture3D.FirstWSlice = 0u;
+            uav.Texture3D.WSize = std::max(1u, tex->Depth >> desc.baseMip);
+        }
+        else if (tex->ArrayLayers > 1u || layers > 1u)
+        {
+            uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+            uav.Texture2DArray.MipSlice = desc.baseMip;
+            uav.Texture2DArray.FirstArraySlice = desc.baseLayer;
+            uav.Texture2DArray.ArraySize = layers;
+        }
+        else
+        {
+            uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+            uav.Texture2D.MipSlice = desc.baseMip;
+        }
+        m_Device->CreateUnorderedAccessView(tex->Resource.Get(), nullptr, &uav,
+                                            D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(view.UavAlloc.CpuHandle)});
+    }
+
+    if ((static_cast<TextureUsage>(tex->Usage) & TextureUsage::RenderTarget) != TextureUsage::None &&
+        !info.IsDepthStencil && m_RtvAllocator.AllocatePersistent(1u, view.RtvAlloc))
+    {
+        CreateSubresourceRtv(texture, desc, D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(view.RtvAlloc.CpuHandle)});
+    }
+
+    if ((static_cast<TextureUsage>(tex->Usage) & TextureUsage::DepthStencil) != TextureUsage::None &&
+        info.IsDepthStencil && m_DsvAllocator.AllocatePersistent(1u, view.DsvAlloc))
+    {
+        CreateSubresourceDsv(texture, desc, false,
+                             D3D12_CPU_DESCRIPTOR_HANDLE{static_cast<SIZE_T>(view.DsvAlloc.CpuHandle)});
+    }
+
     return FromGeneric<TextureViewTag>(m_TextureViews.Create(std::move(view)));
 }
 
@@ -1232,14 +1318,188 @@ void DX12Device::UpdateBuffer(BufferHandle handle, size_t offset, size_t size, c
     {
         return;
     }
+    if (TryWriteCoherentBuffer(handle, offset, size, data))
+    {
+        return;
+    }
+
+    ID3D12Resource* dstResource = nullptr;
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+        DX12BufferObject* buf = m_Buffers.Get(ToGeneric(handle));
+        if (buf == nullptr || !buf->Resource || offset > buf->SizeBytes || size > (buf->SizeBytes - offset))
+        {
+            return;
+        }
+        dstResource = buf->Resource.Get();
+    }
+
+    D3D12_HEAP_PROPERTIES uploadProps{};
+    uploadProps.Type = D3D12_HEAP_TYPE_UPLOAD;
+    D3D12_RESOURCE_DESC stageDesc{};
+    stageDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    stageDesc.Width = static_cast<UINT64>(size);
+    stageDesc.Height = 1u;
+    stageDesc.DepthOrArraySize = 1u;
+    stageDesc.MipLevels = 1u;
+    stageDesc.Format = DXGI_FORMAT_UNKNOWN;
+    stageDesc.SampleDesc.Count = 1u;
+    stageDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+    Microsoft::WRL::ComPtr<ID3D12Resource> staging;
+    if (FAILED(m_Device->CreateCommittedResource(
+            &uploadProps, D3D12_HEAP_FLAG_NONE, &stageDesc, D3D12_RESOURCE_STATE_GENERIC_READ,
+            nullptr, IID_PPV_ARGS(&staging))) || !staging)
+    {
+        Logger::Log::Error("DX12Device::UpdateBuffer: staging buffer allocation failed ({} bytes)", size);
+        return;
+    }
+
+    void* mapped = nullptr;
+    const D3D12_RANGE emptyRead{0u, 0u};
+    if (FAILED(staging->Map(0u, &emptyRead, &mapped)) || mapped == nullptr)
+    {
+        return;
+    }
+    std::memcpy(mapped, data, size);
+    staging->Unmap(0u, nullptr);
+
+    Microsoft::WRL::ComPtr<ID3D12CommandAllocator> allocator;
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> cmdList;
+    if (FAILED(m_Device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))) ||
+        FAILED(m_Device->CreateCommandList(0u, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(),
+                                           nullptr, IID_PPV_ARGS(&cmdList))))
+    {
+        return;
+    }
+    cmdList->CopyBufferRegion(dstResource, offset, staging.Get(), 0u, size);
+    if (FAILED(cmdList->Close()))
+    {
+        return;
+    }
+    ID3D12CommandList* lists[] = {cmdList.Get()};
+    m_DirectQueue->ExecuteCommandLists(1u, lists);
+    const uint64_t signalVal = m_DirectFence.NextValue++;
+    if (SUCCEEDED(m_DirectQueue->Signal(m_DirectFence.Fence.Get(), signalVal)))
+    {
+        WaitForFence(m_DirectFence, signalVal);
+    }
+}
+
+bool DX12Device::TryWriteCoherentBuffer(BufferHandle handle, size_t offset, size_t size, const void* data)
+{
+    if (data == nullptr || size == 0u)
+    {
+        return false;
+    }
+    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+    DX12BufferObject* buf = m_Buffers.Get(ToGeneric(handle));
+    if (buf == nullptr || !buf->Resource || offset > buf->SizeBytes || size > (buf->SizeBytes - offset))
+    {
+        return false;
+    }
+    if (buf->MemoryUsage != BufferMemoryUsage::Upload &&
+        buf->MemoryUsage != BufferMemoryUsage::UploadDeviceLocalPreferred)
+    {
+        return false;
+    }
     void* mapped = MapBuffer(handle);
     if (mapped == nullptr)
     {
-        Logger::Log::Warning("DX12Device::UpdateBuffer: buffer is not CPU-mappable; use staging copy on GPU");
-        return;
+        return false;
     }
     std::memcpy(static_cast<uint8_t*>(mapped) + offset, data, size);
     UnmapBuffer(handle);
+    return true;
+}
+
+void DX12Device::UpdateBufferRanges(BufferHandle handle, std::span<const BufferUpdateRange> ranges)
+{
+    if (ranges.empty())
+    {
+        return;
+    }
+    {
+        std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+        const DX12BufferObject* buf = m_Buffers.Get(ToGeneric(handle));
+        if (buf == nullptr || !buf->Resource)
+        {
+            return;
+        }
+        for (const BufferUpdateRange& r : ranges)
+        {
+            if (r.size == 0u)
+            {
+                continue;
+            }
+            if (r.data == nullptr || r.offset > buf->SizeBytes || r.size > (buf->SizeBytes - r.offset))
+            {
+                return;
+            }
+        }
+    }
+    for (const BufferUpdateRange& r : ranges)
+    {
+        if (r.size != 0u)
+        {
+            UpdateBuffer(handle, r.offset, r.size, r.data);
+        }
+    }
+}
+
+IDevice::BufferMemoryResidency DX12Device::GetBufferMemoryResidency(BufferHandle handle) const
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+    const DX12BufferObject* buf = m_Buffers.Get(ToGeneric(handle));
+    if (buf == nullptr || !buf->Resource)
+    {
+        return {};
+    }
+    BufferMemoryResidency res{};
+    res.reported = true;
+    const bool isUpload = (buf->MemoryUsage == BufferMemoryUsage::Upload ||
+                           buf->MemoryUsage == BufferMemoryUsage::UploadDeviceLocalPreferred);
+    const bool isReadback = (buf->MemoryUsage == BufferMemoryUsage::Readback);
+    res.deviceLocal = !isUpload && !isReadback;
+    res.hostVisible = isUpload || isReadback;
+    res.hostCoherent = isUpload || isReadback;
+    res.hostCached = isReadback;
+    res.writesStaged = !isUpload;
+    res.heapSizeBytes = res.deviceLocal ? m_Capabilities.dedicatedVideoMemory : m_Capabilities.sharedSystemMemory;
+    return res;
+}
+
+IDevice::MemoryResidencyReport DX12Device::GetMemoryResidencyReport() const
+{
+    MemoryResidencyReport report{};
+    if (m_Adapter)
+    {
+        Microsoft::WRL::ComPtr<IDXGIAdapter3> adapter3;
+        if (SUCCEEDED(m_Adapter.As(&adapter3)) && adapter3)
+        {
+            DXGI_QUERY_VIDEO_MEMORY_INFO localInfo{};
+            if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0u, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &localInfo)))
+            {
+                MemoryHeapUse localHeap{};
+                localHeap.deviceLocal = true;
+                localHeap.sizeBytes = m_Capabilities.dedicatedVideoMemory;
+                localHeap.usageBytes = localInfo.CurrentUsage;
+                localHeap.budgetBytes = localInfo.Budget;
+                report.heaps.push_back(localHeap);
+            }
+            DXGI_QUERY_VIDEO_MEMORY_INFO nonLocalInfo{};
+            if (SUCCEEDED(adapter3->QueryVideoMemoryInfo(0u, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &nonLocalInfo)))
+            {
+                MemoryHeapUse sysHeap{};
+                sysHeap.deviceLocal = false;
+                sysHeap.sizeBytes = m_Capabilities.sharedSystemMemory;
+                sysHeap.usageBytes = nonLocalInfo.CurrentUsage;
+                sysHeap.budgetBytes = nonLocalInfo.Budget;
+                report.heaps.push_back(sysHeap);
+            }
+        }
+    }
+    return report;
 }
 
 uint64_t DX12Device::GetBufferDeviceAddress(BufferHandle handle)
@@ -1382,6 +1642,61 @@ void DX12Device::DestroyDescriptorSet(DescriptorSetHandle descriptorSet)
 {
     std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
     m_DescriptorSets.Destroy(ToGeneric(descriptorSet));
+}
+
+IQueryPool* DX12Device::GetQueryPool()
+{
+    return m_QueryPool.get();
+}
+
+std::unique_ptr<ITemporalUpscaler> DX12Device::CreateTemporalUpscaler(const TemporalUpscalerDesc& desc)
+{
+    return GetDefaultUpscalingProviderRegistry().CreateTemporalUpscaler(*this, desc);
+}
+
+std::unique_ptr<IFrameInterpolator> DX12Device::CreateFrameInterpolator(const FrameInterpolatorDesc& desc)
+{
+    return GetDefaultUpscalingProviderRegistry().CreateFrameInterpolator(*this, desc);
+}
+
+GpuToolingReport DX12Device::GetGpuToolingReport() const
+{
+    GpuToolingReport report{};
+    report.DebugLabelsAvailable = true;
+    report.ValidationLayerEnabled = m_Desc.enableValidation;
+    report.ToolingQueryAvailable = true;
+    return report;
+}
+
+bool DX12Device::RebuildDevice()
+{
+    const DeviceDesc savedDesc = m_Desc;
+    Shutdown();
+    if (!Initialize(savedDesc))
+    {
+        return false;
+    }
+    m_RebuildGeneration.fetch_add(1u, std::memory_order_relaxed);
+    m_Health.store(DeviceHealth::AwaitingReprovision, std::memory_order_release);
+    InvokeDeviceRebuiltCallbacks();
+    return true;
+}
+
+void DX12Device::TickDeviceRecovery()
+{
+    if (m_Health.load(std::memory_order_acquire) == DeviceHealth::Lost)
+    {
+        RebuildDevice();
+    }
+}
+
+void DX12Device::UpdateDescriptorSetBatch(DescriptorSetHandle descriptorSet,
+                                          std::span<const DescriptorSetUpdate> updates)
+{
+    for (const DescriptorSetUpdate& u : updates)
+    {
+        UpdateDescriptorSet(descriptorSet, u);
+    }
 }
 
 D3D12_GPU_DESCRIPTOR_HANDLE DX12Device::ResolveDescriptorTableGpuHandle(
@@ -1726,8 +2041,38 @@ bool DX12Device::QueueSubmit(QueueType queue,
             RecordDeviceFailure(hr, "ID3D12CommandQueue::Signal");
             return false;
         }
+        if (queue == QueueType::Graphics)
+        {
+            m_LastSubmittedDirectFence = signalVal;
+        }
     }
     return true;
+}
+
+bool DX12Device::WaitForSubmittedQueueWork(QueueType queue)
+{
+    ID3D12CommandQueue* nativeQueue = GetQueue(queue);
+    FenceState& fs = GetFenceState(queue);
+    if (nativeQueue == nullptr || !fs.Fence)
+    {
+        return false;
+    }
+    const uint64_t signalVal = fs.NextValue++;
+    if (FAILED(nativeQueue->Signal(fs.Fence.Get(), signalVal)))
+    {
+        return false;
+    }
+    WaitForFence(fs, signalVal);
+    return true;
+}
+
+bool DX12Device::IsPreviousFrameGraphicsComplete() const
+{
+    if (!m_DirectFence.Fence || m_LastSubmittedDirectFence == 0u)
+    {
+        return true;
+    }
+    return m_DirectFence.Fence->GetCompletedValue() >= m_LastSubmittedDirectFence;
 }
 
 bool DX12Device::BeginFrame()
@@ -1755,6 +2100,10 @@ bool DX12Device::BeginFrame()
 
     m_ShaderResourceAllocator.BeginFrame(m_FrameIndex);
     m_ShaderSamplerAllocator.BeginFrame(m_FrameIndex);
+    if (m_QueryPool)
+    {
+        m_QueryPool->BeginFrame(m_FrameIndex);
+    }
     AgeCachedDescriptorSets();
     return true;
 }
@@ -1908,10 +2257,39 @@ HdrOutputState DX12Device::GetHdrOutputState() const
     return state;
 }
 
+bool DX12Device::DrainWindowTarget(WindowTargetHandle target, uint64_t /*timeoutNs*/)
+{
+    if (!target.IsValid())
+    {
+        return true;
+    }
+    return WaitForSubmittedQueueWork(QueueType::Graphics);
+}
+
+TextureFormat DX12Device::GetWindowTargetSwapchainFormat(WindowTargetHandle target) const
+{
+    const DX12Swapchain* sc = GetSwapchain(target);
+    return sc ? sc->GetFormat() : TextureFormat::Unknown;
+}
+
+HdrOutputMode DX12Device::GetActiveHdrOutputMode() const
+{
+    const DX12Swapchain* sc = GetSwapchain(m_ActiveWindowTarget);
+    return sc ? sc->GetActiveHdrMode() : HdrOutputMode::Off;
+}
+
+void DX12Device::SetHdrDisplayPeakNits(float nits)
+{
+    if (DX12Swapchain* sc = GetSwapchain(m_ActiveWindowTarget))
+    {
+        sc->SetDisplayPeakNits(nits);
+    }
+}
+
 bool DX12Device::SetHdrOutputMode(HdrOutputMode mode, const HdrStaticMetadata* metadata, HdrSwapchainBitDepth bitDepth)
 {
     DX12Swapchain* sc = GetSwapchain(m_ActiveWindowTarget);
-    return sc ? sc->SetHdrMode(mode, metadata, bitDepth) : false;
+    return sc ? sc->SetHdrMode(*this, mode, metadata, bitDepth) : false;
 }
 
 TextureFormat DX12Device::GetTextureFormat(TextureHandle texture) const
@@ -2076,6 +2454,330 @@ void DX12Device::FreeRtv(const DX12::DescriptorAllocation& alloc)
     m_RtvAllocator.FreePersistent(alloc);
 }
 
+bool DX12Device::AllocateTransientRtv(DX12::DescriptorAllocation& outAlloc)
+{
+    return m_RtvAllocator.AllocatePersistent(1u, outAlloc);
+}
+
+bool DX12Device::AllocateTransientDsv(DX12::DescriptorAllocation& outAlloc)
+{
+    return m_DsvAllocator.AllocatePersistent(1u, outAlloc);
+}
+
+void DX12Device::RetireDescriptorAllocation(const DX12::DescriptorAllocation& alloc)
+{
+    if (!alloc.IsValid())
+    {
+        return;
+    }
+    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+    RetiredObject retired{};
+    retired.FenceValue = m_DirectFence.NextValue;
+    switch (alloc.Kind)
+    {
+    case DX12::DescriptorHeapKind::Rtv: retired.RtvAlloc = alloc; break;
+    case DX12::DescriptorHeapKind::Dsv: retired.DsvAlloc = alloc; break;
+    case DX12::DescriptorHeapKind::CbvSrvUav: retired.SrvAlloc = alloc; break;
+    case DX12::DescriptorHeapKind::Sampler: retired.SamplerAlloc = alloc; break;
+    }
+    m_RetiredObjects.push_back(std::move(retired));
+}
+
+bool DX12Device::CreateSubresourceRtv(TextureHandle texture, const TextureViewDesc& viewDesc,
+                                      D3D12_CPU_DESCRIPTOR_HANDLE dstHandle)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+    DX12TextureObject* tex = m_Textures.Get(ToGeneric(texture));
+    if (tex == nullptr || !tex->Resource || !m_Device)
+    {
+        return false;
+    }
+    const TextureFormat effectiveFmt =
+        viewDesc.formatOverride != 0u ? static_cast<TextureFormat>(viewDesc.formatOverride) : tex->Format;
+    const DX12::FormatInfo info = DX12::GetFormatInfo(effectiveFmt);
+    D3D12_RENDER_TARGET_VIEW_DESC rtv{};
+    rtv.Format = static_cast<DXGI_FORMAT>(info.Format);
+    const uint32_t layers = viewDesc.layerCount > 0u ? viewDesc.layerCount : 1u;
+    if (tex->ArrayLayers > 1u || layers > 1u)
+    {
+        rtv.ViewDimension = tex->SampleCount > 1u ? D3D12_RTV_DIMENSION_TEXTURE2DMSARRAY
+                                                  : D3D12_RTV_DIMENSION_TEXTURE2DARRAY;
+        if (tex->SampleCount > 1u)
+        {
+            rtv.Texture2DMSArray.FirstArraySlice = viewDesc.baseLayer;
+            rtv.Texture2DMSArray.ArraySize = layers;
+        }
+        else
+        {
+            rtv.Texture2DArray.MipSlice = viewDesc.baseMip;
+            rtv.Texture2DArray.FirstArraySlice = viewDesc.baseLayer;
+            rtv.Texture2DArray.ArraySize = layers;
+        }
+    }
+    else
+    {
+        rtv.ViewDimension = tex->SampleCount > 1u ? D3D12_RTV_DIMENSION_TEXTURE2DMS : D3D12_RTV_DIMENSION_TEXTURE2D;
+        if (tex->SampleCount == 1u)
+        {
+            rtv.Texture2D.MipSlice = viewDesc.baseMip;
+        }
+    }
+    m_Device->CreateRenderTargetView(tex->Resource.Get(), &rtv, dstHandle);
+    return true;
+}
+
+bool DX12Device::CreateSubresourceDsv(TextureHandle texture, const TextureViewDesc& viewDesc, bool readOnly,
+                                      D3D12_CPU_DESCRIPTOR_HANDLE dstHandle)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+    DX12TextureObject* tex = m_Textures.Get(ToGeneric(texture));
+    if (tex == nullptr || !tex->Resource || !m_Device)
+    {
+        return false;
+    }
+    const TextureFormat effectiveFmt =
+        viewDesc.formatOverride != 0u ? static_cast<TextureFormat>(viewDesc.formatOverride) : tex->Format;
+    const DX12::FormatInfo info = DX12::GetFormatInfo(effectiveFmt);
+    D3D12_DEPTH_STENCIL_VIEW_DESC dsv{};
+    dsv.Format = static_cast<DXGI_FORMAT>(info.Format);
+    dsv.Flags = readOnly ? D3D12_DSV_FLAG_READ_ONLY_DEPTH : D3D12_DSV_FLAG_NONE;
+    if (readOnly && info.HasStencil)
+    {
+        dsv.Flags |= D3D12_DSV_FLAG_READ_ONLY_STENCIL;
+    }
+    const uint32_t layers = viewDesc.layerCount > 0u ? viewDesc.layerCount : 1u;
+    if (tex->ArrayLayers > 1u || layers > 1u)
+    {
+        dsv.ViewDimension = tex->SampleCount > 1u ? D3D12_DSV_DIMENSION_TEXTURE2DMSARRAY
+                                                  : D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
+        if (tex->SampleCount > 1u)
+        {
+            dsv.Texture2DMSArray.FirstArraySlice = viewDesc.baseLayer;
+            dsv.Texture2DMSArray.ArraySize = layers;
+        }
+        else
+        {
+            dsv.Texture2DArray.MipSlice = viewDesc.baseMip;
+            dsv.Texture2DArray.FirstArraySlice = viewDesc.baseLayer;
+            dsv.Texture2DArray.ArraySize = layers;
+        }
+    }
+    else
+    {
+        dsv.ViewDimension = tex->SampleCount > 1u ? D3D12_DSV_DIMENSION_TEXTURE2DMS : D3D12_DSV_DIMENSION_TEXTURE2D;
+        if (tex->SampleCount == 1u)
+        {
+            dsv.Texture2D.MipSlice = viewDesc.baseMip;
+        }
+    }
+    m_Device->CreateDepthStencilView(tex->Resource.Get(), &dsv, dstHandle);
+    return true;
+}
+
+bool DX12Device::CreateSubresourceSrv(TextureHandle texture, uint32_t mip, uint32_t layer,
+                                      D3D12_CPU_DESCRIPTOR_HANDLE dstHandle)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+    DX12TextureObject* tex = m_Textures.Get(ToGeneric(texture));
+    if (tex == nullptr || !tex->Resource || !m_Device)
+    {
+        return false;
+    }
+    const DX12::FormatInfo info = DX12::GetFormatInfo(tex->Format);
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+    srv.Format = static_cast<DXGI_FORMAT>(info.SrvFormat);
+    srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    if (tex->ArrayLayers > 1u)
+    {
+        srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+        srv.Texture2DArray.MostDetailedMip = mip;
+        srv.Texture2DArray.MipLevels = 1u;
+        srv.Texture2DArray.FirstArraySlice = layer;
+        srv.Texture2DArray.ArraySize = 1u;
+    }
+    else
+    {
+        srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        srv.Texture2D.MostDetailedMip = mip;
+        srv.Texture2D.MipLevels = 1u;
+    }
+    m_Device->CreateShaderResourceView(tex->Resource.Get(), &srv, dstHandle);
+    return true;
+}
+
+bool DX12Device::CreateSubresourceUav(TextureHandle texture, uint32_t mip, uint32_t layer,
+                                      D3D12_CPU_DESCRIPTOR_HANDLE dstHandle)
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+    DX12TextureObject* tex = m_Textures.Get(ToGeneric(texture));
+    if (tex == nullptr || !tex->Resource || !m_Device)
+    {
+        return false;
+    }
+    const DX12::FormatInfo info = DX12::GetFormatInfo(tex->Format);
+    D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};
+    uav.Format = static_cast<DXGI_FORMAT>(info.Format);
+    if (tex->ArrayLayers > 1u)
+    {
+        uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2DARRAY;
+        uav.Texture2DArray.MipSlice = mip;
+        uav.Texture2DArray.FirstArraySlice = layer;
+        uav.Texture2DArray.ArraySize = 1u;
+    }
+    else
+    {
+        uav.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+        uav.Texture2D.MipSlice = mip;
+    }
+    m_Device->CreateUnorderedAccessView(tex->Resource.Get(), nullptr, &uav, dstHandle);
+    return true;
+}
+
+void DX12Device::ResolveQueriesOnCommandList(ID3D12GraphicsCommandList* cmdList, QueueType queueType)
+{
+    if (m_QueryPool)
+    {
+        m_QueryPool->ResolveCommandListQueries(cmdList, queueType);
+    }
+}
+
+ID3D12CommandSignature* DX12Device::GetOrCreateIndirectSignature(DX12::IndirectSignatureKind kind,
+                                                                 uint32_t strideBytes)
+{
+    const uint32_t resolvedStride = DX12::ResolveIndirectCommandStride(kind, strideBytes);
+    const DX12::IndirectSignatureSpec spec = DX12::GetIndirectSignatureSpec(kind);
+    if (resolvedStride == spec.StrideBytes)
+    {
+        switch (kind)
+        {
+        case DX12::IndirectSignatureKind::Draw: return m_DrawIndirectSig.Get();
+        case DX12::IndirectSignatureKind::DrawIndexed:
+        case DX12::IndirectSignatureKind::DrawIndexedCount: return m_DrawIndexedIndirectSig.Get();
+        case DX12::IndirectSignatureKind::Dispatch: return m_DispatchIndirectSig.Get();
+        case DX12::IndirectSignatureKind::DispatchMesh: return m_DispatchMeshIndirectSig.Get();
+        }
+    }
+
+    const uint64_t key = (static_cast<uint64_t>(kind) << 32u) | resolvedStride;
+    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+    for (const auto& [k, sig] : m_CustomIndirectSigs)
+    {
+        if (k == key)
+        {
+            return sig.Get();
+        }
+    }
+
+    D3D12_INDIRECT_ARGUMENT_DESC arg{};
+    switch (kind)
+    {
+    case DX12::IndirectSignatureKind::Draw: arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW; break;
+    case DX12::IndirectSignatureKind::DrawIndexed:
+    case DX12::IndirectSignatureKind::DrawIndexedCount: arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED; break;
+    case DX12::IndirectSignatureKind::Dispatch: arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH; break;
+    case DX12::IndirectSignatureKind::DispatchMesh:
+#if defined(GE_DX12_HAS_DIRECTX_HEADERS) || defined(__ID3D12GraphicsCommandList6_INTERFACE_DEFINED__)
+        arg.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH;
+        break;
+#else
+        return nullptr;
+#endif
+    }
+
+    D3D12_COMMAND_SIGNATURE_DESC desc{};
+    desc.ByteStride = resolvedStride;
+    desc.NumArgumentDescs = 1u;
+    desc.pArgumentDescs = &arg;
+    Microsoft::WRL::ComPtr<ID3D12CommandSignature> created;
+    if (FAILED(m_Device->CreateCommandSignature(&desc, nullptr, IID_PPV_ARGS(&created))) || !created)
+    {
+        return nullptr;
+    }
+    m_CustomIndirectSigs.emplace_back(key, created);
+    return created.Get();
+}
+
+MipBlitPipelineState DX12Device::EnsureMipBlitPipeline()
+{
+    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+    if (m_MipBlitPipeline && m_MipBlitRootSig)
+    {
+        return {m_MipBlitRootSig.Get(), m_MipBlitPipeline.Get()};
+    }
+    if (m_MipBlitFailed || !m_Device)
+    {
+        return {};
+    }
+
+    static constexpr const char* kMipBlitHlsl = R"(
+cbuffer MipBlitConstants : register(b0) { uint DstWidth; uint DstHeight; };
+Texture2D<float4> SrcTex : register(t0);
+RWTexture2D<float4> DstTex : register(u0);
+SamplerState LinearClamp : register(s0);
+[numthreads(8, 8, 1)]
+void main(uint3 dtid : SV_DispatchThreadID) {
+    if (dtid.x >= DstWidth || dtid.y >= DstHeight) return;
+    float2 uv = (float2(dtid.xy) + 0.5) / float2(DstWidth, DstHeight);
+    DstTex[dtid.xy] = SrcTex.SampleLevel(LinearClamp, uv, 0.0);
+}
+)";
+
+    std::vector<uint8_t> dxil;
+    std::string error;
+    if (!DX12::CompileEmbeddedHlslToDxil(kMipBlitHlsl, DX12::DxilShaderStage::Compute, "main", dxil, error))
+    {
+        Logger::Log::Warning("DX12Device: mip blit shader compilation unavailable: {}", error);
+        m_MipBlitFailed = true;
+        return {};
+    }
+
+    D3D12_DESCRIPTOR_RANGE srvRange{D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1u, 0u, 0u, 0u};
+    D3D12_DESCRIPTOR_RANGE uavRange{D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 1u, 0u, 0u, 0u};
+    D3D12_ROOT_PARAMETER params[3]{};
+    params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    params[0].Constants = {0u, 0u, 2u};
+    params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    params[1].DescriptorTable = {1u, &srvRange};
+    params[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    params[2].DescriptorTable = {1u, &uavRange};
+
+    D3D12_STATIC_SAMPLER_DESC sampler{};
+    sampler.Filter = D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+    sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_NEVER;
+    sampler.MaxLOD = D3D12_FLOAT32_MAX;
+    sampler.ShaderRegister = 0u;
+
+    D3D12_ROOT_SIGNATURE_DESC rsDesc{};
+    rsDesc.NumParameters = 3u;
+    rsDesc.pParameters = params;
+    rsDesc.NumStaticSamplers = 1u;
+    rsDesc.pStaticSamplers = &sampler;
+
+    Microsoft::WRL::ComPtr<ID3DBlob> serialized;
+    Microsoft::WRL::ComPtr<ID3DBlob> errBlob;
+    if (FAILED(D3D12SerializeRootSignature(&rsDesc, D3D_ROOT_SIGNATURE_VERSION_1_0, &serialized, &errBlob)) ||
+        FAILED(m_Device->CreateRootSignature(0u, serialized->GetBufferPointer(), serialized->GetBufferSize(),
+                                             IID_PPV_ARGS(&m_MipBlitRootSig))))
+    {
+        m_MipBlitFailed = true;
+        return {};
+    }
+
+    D3D12_COMPUTE_PIPELINE_STATE_DESC psoDesc{};
+    psoDesc.pRootSignature = m_MipBlitRootSig.Get();
+    psoDesc.CS = {dxil.data(), dxil.size()};
+    if (FAILED(m_Device->CreateComputePipelineState(&psoDesc, IID_PPV_ARGS(&m_MipBlitPipeline))))
+    {
+        m_MipBlitRootSig.Reset();
+        m_MipBlitFailed = true;
+        return {};
+    }
+    return {m_MipBlitRootSig.Get(), m_MipBlitPipeline.Get()};
+}
+
 TextureHandle DX12Device::RegisterSwapchainBackBuffer(ID3D12Resource* resource, uint32_t width, uint32_t height,
                                                       TextureFormat engineFormat, DXGI_FORMAT nativeFormat,
                                                       const DX12::DescriptorAllocation& rtvAlloc)
@@ -2146,6 +2848,8 @@ void DX12Device::WaitForFence(FenceState& fenceState, uint64_t value)
 
 void DX12Device::DrainRetiredResources(uint64_t completedFenceValue)
 {
+    m_BindlessResourcePool.ReclaimCompleted(completedFenceValue);
+    m_BindlessSamplerPool.ReclaimCompleted(completedFenceValue);
     std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
     size_t retiredBuffers = 0u;
     size_t retiredTextures = 0u;

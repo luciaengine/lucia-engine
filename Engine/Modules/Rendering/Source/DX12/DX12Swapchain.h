@@ -52,7 +52,10 @@ class DX12Swapchain
     TextureHandle GetBackBufferTexture(uint32_t index) const;
     ID3D12Resource* GetBackBufferResource(uint32_t index) const;
 
-    bool SetHdrMode(HdrOutputMode mode, const HdrStaticMetadata* metadata, HdrSwapchainBitDepth bitDepth);
+    bool SetHdrMode(DX12Device& device, HdrOutputMode mode, const HdrStaticMetadata* metadata,
+                    HdrSwapchainBitDepth bitDepth);
+    void SetDisplayPeakNits(float nits) noexcept { m_OverridePeakNits = nits > 0.0f ? nits : 0.0f; }
+    HdrOutputMode GetActiveHdrMode() const noexcept { return m_ActiveHdrMode; }
     HdrDisplayInfo GetHdrDisplayInfo() const;
 
   private:
@@ -83,6 +86,7 @@ class DX12Swapchain
     TextureFormat m_EngineFormat = TextureFormat::RGBA8_UNORM;
     HdrOutputMode m_RequestedHdrMode = HdrOutputMode::Off;
     HdrOutputMode m_ActiveHdrMode = HdrOutputMode::Off;
+    float m_OverridePeakNits = 0.0f;
     std::string m_HdrStatusReason = "HDR display output is off.";
 };
 

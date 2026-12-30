@@ -1,10 +1,15 @@
 #include "DX12ShaderTranslator.h"
 
 #include "DX12Mappings.h"
+#include "Types/FlatMap.h"
 #include "Types/Fnv1a.h"
 
 #if defined(GE_HAS_SPIRV_CROSS_HLSL)
 #include <spirv_cross/spirv_hlsl.hpp>
+#endif
+
+#if defined(_WIN32) && defined(GE_RENDERING_DX12)
+#include <windows.h>
 #endif
 
 #if defined(_WIN32) && defined(GE_RENDERING_DX12) && defined(GE_DX12_HAS_DXC)
@@ -17,7 +22,6 @@
 #include <exception>
 #include <limits>
 #include <mutex>
-#include <unordered_map>
 
 namespace GameEngine::Rendering::DX12
 {
@@ -40,7 +44,10 @@ struct CachedTranslation
 };
 
 std::mutex g_CacheMutex;
-std::unordered_map<uint64_t, CachedTranslation> g_TranslationCache;
+FlatMap<uint64_t, CachedTranslation> g_TranslationCache;
+FlatMap<uint64_t, std::vector<uint8_t>> g_DxilCache;
+uint64_t g_HlslCacheHits = 0u;
+uint64_t g_DxilCacheHits = 0u;
 
 #if defined(GE_HAS_SPIRV_CROSS_HLSL)
 spv::ExecutionModel ToSpirvExecutionModel(Dx12ShaderStage stage) noexcept
@@ -65,6 +72,19 @@ spv::ExecutionModel ToSpirvExecutionModel(Dx12ShaderStage stage) noexcept
 #endif
 
 #if defined(_WIN32) && defined(GE_RENDERING_DX12) && defined(GE_DX12_HAS_DXC)
+std::string ExtractDxcErrors(IDxcBlobUtf8* errors)
+{
+    if (errors == nullptr || errors->GetStringLength() == 0u)
+    {
+        return {};
+    }
+    return std::string(errors->GetStringPointer(), errors->GetStringLength());
+}
+#endif
+
+} // namespace
+
+#if defined(_WIN32) && defined(GE_RENDERING_DX12)
 std::wstring Utf8ToWide(std::string_view text)
 {
     if (text.empty())
@@ -80,18 +100,7 @@ std::wstring Utf8ToWide(std::string_view text)
     ::MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), wide.data(), needed);
     return wide;
 }
-
-std::string ExtractDxcErrors(IDxcBlobUtf8* errors)
-{
-    if (errors == nullptr || errors->GetStringLength() == 0u)
-    {
-        return {};
-    }
-    return std::string(errors->GetStringPointer(), errors->GetStringLength());
-}
 #endif
-
-} // namespace
 
 bool IsSpirvToHlslTranslatorAvailable() noexcept
 {
@@ -179,6 +188,68 @@ uint64_t ComputeDx12TranslationHash(std::span<const uint8_t> spirv,
     return h;
 }
 
+uint64_t ComputeDx12DxilCacheKey(uint64_t translationHash, bool enableDebugInfo) noexcept
+{
+    uint64_t h = Hashing::kFnv1a64OffsetBasis;
+    h = Hashing::Fnv1a64Value(h, kTranslatorSchemaVersion);
+    h = Hashing::Fnv1a64Value(h, translationHash);
+    h = Hashing::Fnv1a64Value(h, static_cast<uint8_t>(enableDebugInfo ? 1u : 0u));
+    return h;
+}
+
+std::vector<std::string> BuildDxcCompileArguments(const DxilCompileOptions& options)
+{
+    std::vector<std::string> args;
+    const std::string profile = BuildDxilTargetProfile(
+        options.Stage, options.ShaderModelMajor, options.ShaderModelMinor);
+
+    // DXC rejects -E for library targets (lib_6_*); exports are declared in HLSL.
+    if (options.Stage != DxilShaderStage::Library)
+    {
+        args.emplace_back("-E");
+        args.emplace_back(options.EntryPoint.empty() ? "main" : options.EntryPoint);
+    }
+    args.emplace_back("-T");
+    args.push_back(profile);
+    args.emplace_back("-HV");
+    args.emplace_back("2021");
+    args.emplace_back("-enable-16bit-types");
+    args.emplace_back(options.PackMatrixRowMajor ? "-Zpr" : "-Zpc");
+
+    if (options.WarningsAsErrors)
+    {
+        args.emplace_back("-WX");
+    }
+    if (options.EnableDebugInfo)
+    {
+        args.emplace_back("-Zi");
+        args.emplace_back("-Qembed_debug");
+        args.emplace_back("-Od");
+    }
+    else
+    {
+        switch (std::min<uint32_t>(options.OptimizationLevel, 3u))
+        {
+        case 0u: args.emplace_back("-O0"); break;
+        case 1u: args.emplace_back("-O1"); break;
+        case 2u: args.emplace_back("-O2"); break;
+        default: args.emplace_back("-O3"); break;
+        }
+    }
+
+    for (const std::string& def : options.Defines)
+    {
+        args.emplace_back("-D");
+        args.push_back(def);
+    }
+    for (const std::string& inc : options.IncludeDirs)
+    {
+        args.emplace_back("-I");
+        args.push_back(inc);
+    }
+    return args;
+}
+
 Dx12ShaderTranslationResult TranslateSpirvToHlslSm66(std::span<const uint8_t> spirv,
                                                      const Dx12ShaderTranslationOptions& options)
 {
@@ -202,17 +273,17 @@ Dx12ShaderTranslationResult TranslateSpirvToHlslSm66(std::span<const uint8_t> sp
     result.CacheKey = ComputeDx12TranslationHash(spirv, options);
     {
         std::lock_guard<std::mutex> lock(g_CacheMutex);
-        auto it = g_TranslationCache.find(result.CacheKey);
-        if (it != g_TranslationCache.end())
+        if (const CachedTranslation* cached = g_TranslationCache.Find(result.CacheKey))
         {
+            ++g_HlslCacheHits;
             result.Success = true;
-            result.Hlsl = it->second.Hlsl;
-            result.EntryPoint = it->second.EntryPoint;
-            result.TargetProfile = it->second.TargetProfile;
-            result.LocalSizeX = it->second.LocalSizeX;
-            result.LocalSizeY = it->second.LocalSizeY;
-            result.LocalSizeZ = it->second.LocalSizeZ;
-            result.UsesPushConstants = it->second.UsesPushConstants;
+            result.Hlsl = cached->Hlsl;
+            result.EntryPoint = cached->EntryPoint;
+            result.TargetProfile = cached->TargetProfile;
+            result.LocalSizeX = cached->LocalSizeX;
+            result.LocalSizeY = cached->LocalSizeY;
+            result.LocalSizeZ = cached->LocalSizeZ;
+            result.UsesPushConstants = cached->UsesPushConstants;
             result.CacheHit = true;
             return result;
         }
@@ -322,7 +393,7 @@ Dx12ShaderTranslationResult TranslateSpirvToHlslSm66(std::span<const uint8_t> sp
         cached.LocalSizeZ = result.LocalSizeZ;
         cached.UsesPushConstants = result.UsesPushConstants;
         std::lock_guard<std::mutex> lock(g_CacheMutex);
-        g_TranslationCache.emplace(result.CacheKey, std::move(cached));
+        g_TranslationCache.InsertOrAssign(result.CacheKey, std::move(cached));
         return result;
     }
 #if defined(__cpp_exceptions)
@@ -373,51 +444,12 @@ DxilCompileResult CompileHlslToDxil(std::string_view hlslSource,
         return out;
     }
 
-    const std::string profile = BuildDxilTargetProfile(
-        options.Stage, options.ShaderModelMajor, options.ShaderModelMinor);
-    const std::wstring entryW = Utf8ToWide(options.EntryPoint.empty() ? "main" : options.EntryPoint);
-    const std::wstring profileW = Utf8ToWide(profile);
-
+    const std::vector<std::string> utf8Args = BuildDxcCompileArguments(options);
     std::vector<std::wstring> ownedArgs;
-    ownedArgs.emplace_back(L"-E");
-    ownedArgs.push_back(entryW);
-    ownedArgs.emplace_back(L"-T");
-    ownedArgs.push_back(profileW);
-    ownedArgs.emplace_back(L"-HV");
-    ownedArgs.emplace_back(L"2021");
-    ownedArgs.emplace_back(L"-enable-16bit-types");
-    ownedArgs.emplace_back(options.PackMatrixRowMajor ? L"-Zpr" : L"-Zpc");
-
-    if (options.WarningsAsErrors)
+    ownedArgs.reserve(utf8Args.size());
+    for (const std::string& a : utf8Args)
     {
-        ownedArgs.emplace_back(L"-WX");
-    }
-    if (options.EnableDebugInfo)
-    {
-        ownedArgs.emplace_back(L"-Zi");
-        ownedArgs.emplace_back(L"-Qembed_debug");
-        ownedArgs.emplace_back(L"-Od");
-    }
-    else
-    {
-        switch (std::min<uint32_t>(options.OptimizationLevel, 3u))
-        {
-        case 0u: ownedArgs.emplace_back(L"-O0"); break;
-        case 1u: ownedArgs.emplace_back(L"-O1"); break;
-        case 2u: ownedArgs.emplace_back(L"-O2"); break;
-        default: ownedArgs.emplace_back(L"-O3"); break;
-        }
-    }
-
-    for (const std::string& def : options.Defines)
-    {
-        ownedArgs.emplace_back(L"-D");
-        ownedArgs.push_back(Utf8ToWide(def));
-    }
-    for (const std::string& inc : options.IncludeDirs)
-    {
-        ownedArgs.emplace_back(L"-I");
-        ownedArgs.push_back(Utf8ToWide(inc));
+        ownedArgs.push_back(Utf8ToWide(a));
     }
 
     std::vector<LPCWSTR> argPtrs;
@@ -505,6 +537,38 @@ DxilCompileResult CompileHlslToDxil(std::string_view hlslSource,
 #endif
 }
 
+bool CompileEmbeddedHlslToDxil(std::string_view hlslSource,
+                               DxilShaderStage stage,
+                               std::string_view entryPoint,
+                               std::vector<uint8_t>& outDxil,
+                               std::string& outError,
+                               const DxilCompilerHook& overrideHook)
+{
+    outDxil.clear();
+    outError.clear();
+    if (hlslSource.empty())
+    {
+        outError = "Embedded HLSL source is empty";
+        return false;
+    }
+
+    DxilCompileOptions compileOpts{};
+    compileOpts.Stage = stage;
+    compileOpts.ShaderModelMajor = 6u;
+    compileOpts.ShaderModelMinor = 6u;
+    compileOpts.EntryPoint = std::string(entryPoint);
+    compileOpts.WarningsAsErrors = false;
+
+    const DxilCompileResult compiled = CompileHlslToDxil(hlslSource, compileOpts, overrideHook);
+    if (!compiled.Success)
+    {
+        outError = compiled.Diagnostics;
+        return false;
+    }
+    outDxil = compiled.Bytecode;
+    return true;
+}
+
 bool TranslateAndCompileSpirvToDxil(std::span<const uint8_t> inputBytes,
                                     const Dx12ShaderTranslationOptions& options,
                                     bool enableDebugInfo,
@@ -540,6 +604,18 @@ bool TranslateAndCompileSpirvToDxil(std::span<const uint8_t> inputBytes,
         return false;
     }
 
+    const uint64_t dxilCacheKey = ComputeDx12DxilCacheKey(translated.CacheKey, enableDebugInfo);
+    if (!overrideHook)
+    {
+        std::lock_guard<std::mutex> lock(g_CacheMutex);
+        if (const std::vector<uint8_t>* cached = g_DxilCache.Find(dxilCacheKey))
+        {
+            ++g_DxilCacheHits;
+            outDxil = *cached;
+            return true;
+        }
+    }
+
     DxilCompileOptions compileOpts{};
     compileOpts.Stage = ToDxilShaderStage(options.Stage);
     compileOpts.ShaderModelMajor = options.ShaderModelMajor;
@@ -556,13 +632,27 @@ bool TranslateAndCompileSpirvToDxil(std::span<const uint8_t> inputBytes,
     }
 
     outDxil = compiled.Bytecode;
+    if (!overrideHook)
+    {
+        std::lock_guard<std::mutex> lock(g_CacheMutex);
+        g_DxilCache.InsertOrAssign(dxilCacheKey, outDxil);
+    }
     return true;
+}
+
+Dx12ShaderCacheStats GetDx12ShaderCacheStats()
+{
+    std::lock_guard<std::mutex> lock(g_CacheMutex);
+    return {g_TranslationCache.Size(), g_DxilCache.Size(), g_HlslCacheHits, g_DxilCacheHits};
 }
 
 void ClearDx12ShaderTranslationCache()
 {
     std::lock_guard<std::mutex> lock(g_CacheMutex);
-    g_TranslationCache.clear();
+    g_TranslationCache.Clear();
+    g_DxilCache.Clear();
+    g_HlslCacheHits = 0u;
+    g_DxilCacheHits = 0u;
 }
 
 } // namespace GameEngine::Rendering::DX12

@@ -6,6 +6,7 @@
 #include "Source/DX12/DX12DescriptorHeap.h"
 #include "Source/DX12/DX12DxilContract.h"
 #include "Source/DX12/DX12Mappings.h"
+#include "Source/DX12/DX12QueryPool.h"
 #include "Source/DX12/DX12ShaderTranslator.h"
 #include "Source/DX12/DX12UpscalerHooks.h"
 
@@ -652,3 +653,238 @@ TEST(DX12ParityContractsTests, RayTracingSbtHdrAndUpscalerFallback)
     EXPECT_EQ(registry.ResolveFrameGenerationBackend(FrameGenerationBackend::FsrFrameGen),
               FrameGenerationBackend::FsrFrameGen);
 }
+
+TEST(DX12MappingsTests, ShadingRateSubresourceBarriersAndIndirectStride)
+{
+    EXPECT_EQ(ToDx12ShadingRate(ShadingRate::Rate1x1), ShadingRateId::Rate1x1);
+    EXPECT_EQ(ToDx12ShadingRate(ShadingRate::Rate1x2), ShadingRateId::Rate1x2);
+    EXPECT_EQ(ToDx12ShadingRate(ShadingRate::Rate2x1), ShadingRateId::Rate2x1);
+    EXPECT_EQ(ToDx12ShadingRate(ShadingRate::Rate2x2), ShadingRateId::Rate2x2);
+    EXPECT_EQ(ToDx12ShadingRate(ShadingRate::Rate2x4), ShadingRateId::Rate2x4);
+    EXPECT_EQ(ToDx12ShadingRate(ShadingRate::Rate4x2), ShadingRateId::Rate4x2);
+    EXPECT_EQ(ToDx12ShadingRate(ShadingRate::Rate4x4), ShadingRateId::Rate4x4);
+
+    EXPECT_EQ(ToDx12ShadingRateCombiner(ShadingRateCombiner::Keep), ShadingRateCombinerId::Passthrough);
+    EXPECT_EQ(ToDx12ShadingRateCombiner(ShadingRateCombiner::Replace), ShadingRateCombinerId::Override);
+    EXPECT_EQ(ToDx12ShadingRateCombiner(ShadingRateCombiner::Min), ShadingRateCombinerId::Min);
+    EXPECT_EQ(ToDx12ShadingRateCombiner(ShadingRateCombiner::Max), ShadingRateCombinerId::Max);
+    EXPECT_EQ(ToDx12ShadingRateCombiner(ShadingRateCombiner::Mul), ShadingRateCombinerId::Sum);
+
+    // Full-resource barrier returns D3D12_BARRIER_SUBRESOURCE_ALL sentinel.
+    const TextureBarrierSubresourcePlan allPlan = PlanTextureBarrierSubresources(0u, 4u, 0u, 2u, 4u, 2u);
+    EXPECT_TRUE(allPlan.IsAllSubresources);
+    EXPECT_EQ(allPlan.IndexOrFirstMipLevel, 0xFFFFFFFFu);
+
+    // Single subresource computes linear subresource index (mip + layer * mipCount).
+    const TextureBarrierSubresourcePlan singlePlan = PlanTextureBarrierSubresources(2u, 1u, 1u, 1u, 4u, 3u);
+    EXPECT_FALSE(singlePlan.IsAllSubresources);
+    EXPECT_EQ(singlePlan.IndexOrFirstMipLevel, 6u);
+    EXPECT_EQ(singlePlan.NumMipLevels, 0u);
+
+    // Partial multi-mip/layer range preserves explicit bounds.
+    const TextureBarrierSubresourcePlan rangePlan = PlanTextureBarrierSubresources(1u, 2u, 1u, 2u, 4u, 4u);
+    EXPECT_FALSE(rangePlan.IsAllSubresources);
+    EXPECT_EQ(rangePlan.IndexOrFirstMipLevel, 1u);
+    EXPECT_EQ(rangePlan.NumMipLevels, 2u);
+    EXPECT_EQ(rangePlan.FirstArraySlice, 1u);
+    EXPECT_EQ(rangePlan.NumArraySlices, 2u);
+    EXPECT_EQ(rangePlan.NumPlanes, 1u);
+
+    // Indirect stride never shrinks below the ABI minimum for the command kind.
+    EXPECT_EQ(ResolveIndirectCommandStride(IndirectSignatureKind::Draw, 0u), 16u);
+    EXPECT_EQ(ResolveIndirectCommandStride(IndirectSignatureKind::DrawIndexed, 12u), 20u);
+    EXPECT_EQ(ResolveIndirectCommandStride(IndirectSignatureKind::DrawIndexed, 32u), 32u);
+    EXPECT_EQ(ResolveIndirectCommandStride(IndirectSignatureKind::DispatchMesh, 16u), 16u);
+}
+
+TEST(DX12ShaderTranslatorTests, DxcArgumentsOmitEntryForLibrariesAndTrackCacheStats)
+{
+    DxilCompileOptions libOpts{};
+    libOpts.Stage = DxilShaderStage::Library;
+    libOpts.ShaderModelMajor = 6u;
+    libOpts.ShaderModelMinor = 6u;
+    libOpts.EntryPoint = "ShouldBeOmitted";
+    libOpts.WarningsAsErrors = true;
+    libOpts.Defines = {"FOO=1"};
+    libOpts.IncludeDirs = {"Shaders/Includes"};
+    const std::vector<std::string> libArgs = BuildDxcCompileArguments(libOpts);
+
+    auto hasArg = [](const std::vector<std::string>& args, std::string_view token)
+    {
+        for (const std::string& a : args)
+        {
+            if (a == token)
+            {
+                return true;
+            }
+        }
+        return false;
+    };
+    EXPECT_FALSE(hasArg(libArgs, "-E"));
+    EXPECT_TRUE(hasArg(libArgs, "lib_6_6"));
+    EXPECT_TRUE(hasArg(libArgs, "-HV"));
+    EXPECT_TRUE(hasArg(libArgs, "2021"));
+    EXPECT_TRUE(hasArg(libArgs, "-WX"));
+    EXPECT_TRUE(hasArg(libArgs, "-O3"));
+    EXPECT_TRUE(hasArg(libArgs, "FOO=1"));
+    EXPECT_TRUE(hasArg(libArgs, "Shaders/Includes"));
+
+    DxilCompileOptions vsOpts{};
+    vsOpts.Stage = DxilShaderStage::Vertex;
+    vsOpts.EntryPoint = "VSMain";
+    vsOpts.EnableDebugInfo = true;
+    vsOpts.PackMatrixRowMajor = true;
+    const std::vector<std::string> vsArgs = BuildDxcCompileArguments(vsOpts);
+    EXPECT_TRUE(hasArg(vsArgs, "-E"));
+    EXPECT_TRUE(hasArg(vsArgs, "VSMain"));
+    EXPECT_TRUE(hasArg(vsArgs, "vs_6_6"));
+    EXPECT_TRUE(hasArg(vsArgs, "-Zi"));
+    EXPECT_TRUE(hasArg(vsArgs, "-Od"));
+    EXPECT_TRUE(hasArg(vsArgs, "-Zpr"));
+
+    // Cache stats reset cleanly and DXIL keys distinguish debug vs release.
+    ClearDx12ShaderTranslationCache();
+    const Dx12ShaderCacheStats emptyStats = GetDx12ShaderCacheStats();
+    EXPECT_EQ(emptyStats.HlslEntries, 0u);
+    EXPECT_EQ(emptyStats.DxilEntries, 0u);
+    EXPECT_EQ(emptyStats.HlslHits, 0u);
+    EXPECT_EQ(emptyStats.DxilHits, 0u);
+    EXPECT_NE(ComputeDx12DxilCacheKey(0x1234ull, false), ComputeDx12DxilCacheKey(0x1234ull, true));
+
+    // Embedded HLSL helper rejects empty source and validates hook output.
+    std::vector<uint8_t> outDxil;
+    std::string err;
+    EXPECT_FALSE(CompileEmbeddedHlslToDxil("", DxilShaderStage::Compute, "main", outDxil, err));
+    const std::vector<uint8_t> synthetic = BuildSyntheticDxilContainer(DxilShaderStage::Compute, 6u, 6u);
+    const DxilCompilerHook hook = [&](std::string_view, const DxilCompileOptions& opts) -> DxilCompileResult
+    {
+        EXPECT_EQ(opts.Stage, DxilShaderStage::Compute);
+        return {true, synthetic, {}};
+    };
+    ASSERT_TRUE(CompileEmbeddedHlslToDxil("[numthreads(1,1,1)] void main(){}", DxilShaderStage::Compute,
+                                          "main", outDxil, err, hook)) << err;
+    EXPECT_TRUE(ValidateDxilContainer(outDxil).Valid);
+}
+
+TEST(DX12QueryPoolTests, SliceLayoutAndTimestampConversionMath)
+{
+    IQueryPool::Config cfg{};
+    cfg.MaxTimestampQueries = 128u;
+    cfg.MaxOcclusionQueries = 64u;
+    cfg.MaxPipelineStatsQueries = 32u;
+    cfg.FramesInFlight = 3u;
+
+    const QueryPoolSliceLayout layout = ComputeQueryPoolSliceLayout(cfg);
+    EXPECT_EQ(layout.TotalTimestampSlots, 384u);
+    EXPECT_EQ(layout.TotalOcclusionSlots, 192u);
+    EXPECT_EQ(layout.TotalPipelineStatsSlots, 96u);
+    EXPECT_EQ(layout.TimestampOffset(0u), 0u);
+    EXPECT_EQ(layout.TimestampOffset(2u), 256u);
+    EXPECT_EQ(layout.TimestampOffset(3u), 0u);
+    EXPECT_EQ(layout.OcclusionOffset(1u), 64u);
+    EXPECT_EQ(layout.PipelineStatsOffset(2u), 64u);
+    EXPECT_EQ(layout.TimestampReadbackBytes, 384ull * 8ull);
+    EXPECT_EQ(layout.PipelineStatsReadbackBytes, 96ull * 88ull);
+
+    EXPECT_DOUBLE_EQ(ComputeTimestampPeriodNs(0u), 0.0);
+    EXPECT_NEAR(ComputeTimestampPeriodNs(1000000000ull), 1.0, 1e-6);
+    EXPECT_NEAR(TimestampTicksToMs(1000000ull, 1000000000ull), 1.0, 1e-6);
+    EXPECT_DOUBLE_EQ(TimestampTicksToMs(100ull, 0u), 0.0);
+
+    uint64_t ticks = 0u;
+    EXPECT_TRUE(ComputeTimestampSpanTicks(100u, 350u, ticks));
+    EXPECT_EQ(ticks, 250u);
+    EXPECT_FALSE(ComputeTimestampSpanTicks(400u, 100u, ticks));
+    EXPECT_EQ(ticks, 0u);
+}
+
+#if defined(_WIN32) && defined(GE_RENDERING_DX12)
+TEST(DX12LiveDeviceTests, BufferStagingQueryPoolViewsAndMemoryResidency)
+{
+    DeviceDesc desc{};
+    desc.preferredAPI = GraphicsAPI::DX12;
+    desc.enableValidation = false;
+    std::unique_ptr<IDevice> device = DeviceFactory::CreateDevice(desc);
+    ASSERT_NE(device, nullptr);
+    EXPECT_EQ(device->GetAPI(), GraphicsAPI::DX12);
+    EXPECT_TRUE(device->HasDedicatedComputeQueue());
+    EXPECT_TRUE(device->GetGpuToolingReport().DebugLabelsAvailable);
+    EXPECT_NE(device->GetQueryPool(), nullptr);
+    EXPECT_TRUE(device->GetQueryPool()->IsValid());
+    EXPECT_TRUE(device->GetQueryPool()->SupportsPipelineStatistics());
+
+    BufferDesc gpuDesc{};
+    gpuDesc.size = 64u;
+    gpuDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferSrc | BufferUsage::TransferDst);
+    gpuDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+    BufferHandle gpuBuf = device->CreateBuffer(gpuDesc);
+    ASSERT_TRUE(gpuBuf.IsValid());
+
+    const std::array<uint32_t, 4> pattern = {0x11223344u, 0x55667788u, 0x99AABBCCu, 0xDDEEFF00u};
+    device->UpdateBuffer(gpuBuf, 0u, sizeof(pattern), pattern.data());
+
+    // All-or-nothing UpdateBufferRanges ignores batches containing an out-of-bounds write.
+    const uint32_t sentinel = 0xCAFEBABEu;
+    const std::array<BufferUpdateRange, 2> badBatch = {{
+        {0u, sizeof(sentinel), &sentinel},
+        {60u, 16u, &sentinel},
+    }};
+    device->UpdateBufferRanges(gpuBuf, badBatch);
+
+    BufferDesc rbDesc{};
+    rbDesc.size = sizeof(pattern);
+    rbDesc.usage = static_cast<uint32_t>(BufferUsage::TransferDst);
+    rbDesc.memoryUsage = BufferMemoryUsage::Readback;
+    BufferHandle rbBuf = device->CreateBuffer(rbDesc);
+    ASSERT_TRUE(rbBuf.IsValid());
+
+    ASSERT_TRUE(device->BeginFrame());
+    std::unique_ptr<CommandList> cmd = device->CreateCommandList(IDevice::QueueType::Graphics);
+    cmd->Begin();
+    const uint32_t tsBegin = device->GetQueryPool()->WriteTimestamp(cmd.get(), TimestampPoint::SpanBegin, "begin");
+    cmd->CopyBuffer(gpuBuf, rbBuf, sizeof(pattern), 0u, 0u);
+    const uint32_t tsEnd = device->GetQueryPool()->WriteTimestamp(cmd.get(), TimestampPoint::SpanEnd, "end");
+    cmd->End();
+    device->ExecuteCommandLists({cmd.get()});
+    device->WaitForIdle();
+
+    const void* mapped = device->MapBuffer(rbBuf);
+    ASSERT_NE(mapped, nullptr);
+    std::array<uint32_t, 4> readback{};
+    std::memcpy(readback.data(), mapped, sizeof(readback));
+    device->UnmapBuffer(rbBuf);
+    EXPECT_EQ(readback, pattern);
+
+    EXPECT_NE(tsBegin, UINT32_MAX);
+    EXPECT_NE(tsEnd, UINT32_MAX);
+    EXPECT_TRUE(device->GetBufferMemoryResidency(gpuBuf).reported);
+    EXPECT_TRUE(device->GetBufferMemoryResidency(gpuBuf).deviceLocal);
+    EXPECT_FALSE(device->GetMemoryResidencyReport().heaps.empty());
+
+    TextureDesc texDesc{};
+    texDesc.width = 16u;
+    texDesc.height = 16u;
+    texDesc.mipLevels = 3u;
+    texDesc.format = TextureFormat::RGBA8_UNORM;
+    texDesc.usage = static_cast<uint32_t>(TextureUsage::ShaderResource | TextureUsage::UnorderedAccess |
+                                          TextureUsage::RenderTarget);
+    TextureHandle tex = device->CreateTexture(texDesc);
+    ASSERT_TRUE(tex.IsValid());
+    TextureViewDesc viewDesc{};
+    viewDesc.baseMip = 1u;
+    viewDesc.levelCount = 1u;
+    TextureViewHandle view = device->CreateTextureView(tex, viewDesc);
+    ASSERT_TRUE(view.IsValid());
+
+    cmd->Begin();
+    cmd->ClearColorImageSubresource(tex, 1u, 0u, ColorLinear(0.25f, 0.5f, 0.75f, 1.0f));
+    cmd->End();
+    device->ExecuteCommandLists({cmd.get()});
+    device->WaitForIdle();
+
+    device->DestroyTextureView(view);
+    device->DestroyTexture(tex);
+    device->DestroyBuffer(rbBuf);
+    device->DestroyBuffer(gpuBuf);
+}
+#endif

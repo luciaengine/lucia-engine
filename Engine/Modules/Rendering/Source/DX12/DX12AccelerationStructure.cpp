@@ -4,10 +4,12 @@
 
 #include "DX12CommandList.h"
 #include "DX12Device.h"
+#include "DX12Mappings.h"
 #include "Logger/Logger.h"
 
 #include <algorithm>
 #include <cstddef>
+#include <cstring>
 #include <limits>
 
 namespace GameEngine::Rendering
@@ -25,15 +27,7 @@ static_assert(kTlasInstanceFlagForceNonOpaque == D3D12_RAYTRACING_INSTANCE_FLAG_
 
 namespace
 {
-
-uint64_t AlignUp(uint64_t value, uint64_t alignment) noexcept
-{
-    if (alignment <= 1ull)
-    {
-        return value;
-    }
-    return (value + alignment - 1ull) & ~(alignment - 1ull);
-}
+using DX12::AlignUp64;
 
 bool CreateAsBuffer(ID3D12Device* device,
                     uint64_t sizeBytes,
@@ -51,7 +45,7 @@ bool CreateAsBuffer(ID3D12Device* device,
 
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    desc.Width = AlignUp(sizeBytes, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
+    desc.Width = AlignUp64(sizeBytes, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
     desc.Height = 1u;
     desc.DepthOrArraySize = 1u;
     desc.MipLevels = 1u;
@@ -197,9 +191,9 @@ AccelerationStructureHandle DX12AccelerationStructures::CreateBlas(const BlasTri
     BlasEntry entry{};
     entry.Resource = std::move(blasResource);
     entry.SizeBytes = prebuild.ResultDataMaxSizeInBytes;
-    entry.ScratchSizeBytes = AlignUp(prebuild.ScratchDataSizeInBytes,
+    entry.ScratchSizeBytes = AlignUp64(prebuild.ScratchDataSizeInBytes,
                                      D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
-    entry.UpdateScratchSizeBytes = AlignUp(prebuild.UpdateScratchDataSizeInBytes,
+    entry.UpdateScratchSizeBytes = AlignUp64(prebuild.UpdateScratchDataSizeInBytes,
                                            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
     entry.AllowUpdate = geometry.AllowUpdate;
     entry.AllowCompaction = geometry.AllowCompaction && !geometry.AllowUpdate;
@@ -228,7 +222,7 @@ bool DX12AccelerationStructures::ReserveBlasScratch(AccelerationStructureHandle 
     const uint64_t scratchNeeded = entry.Built && entry.AllowUpdate
                                        ? std::max(entry.UpdateScratchSizeBytes, static_cast<uint64_t>(256u))
                                        : std::max(entry.ScratchSizeBytes, static_cast<uint64_t>(256u));
-    const uint64_t alignedOffset = AlignUp(m_BlasScratchCursor,
+    const uint64_t alignedOffset = AlignUp64(m_BlasScratchCursor,
                                            D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
     if (!EnsureScratchCapacity(alignedOffset + scratchNeeded))
     {
@@ -334,7 +328,68 @@ void DX12AccelerationStructures::RecordBlasBuildBatch(CommandList& cmd,
             }
         }
 
-        list4->BuildRaytracingAccelerationStructure(&buildDesc, 0u, nullptr);
+        const bool emitCompactionInfo = !entry.AllowUpdate && entry.AllowCompaction && !entry.Compacted;
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_DESC postInfoDesc{};
+        if (emitCompactionInfo)
+        {
+            if (!entry.PostBuildInfoBuffer)
+            {
+                CreateAsBuffer(m_Device5.Get(), sizeof(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE_DESC),
+                               D3D12_RESOURCE_STATE_COMMON, entry.PostBuildInfoBuffer);
+            }
+            if (!entry.PostBuildReadbackBuffer)
+            {
+                D3D12_HEAP_PROPERTIES rbProps{};
+                rbProps.Type = D3D12_HEAP_TYPE_READBACK;
+                D3D12_RESOURCE_DESC rbDesc{};
+                rbDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+                rbDesc.Width = sizeof(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE_DESC);
+                rbDesc.Height = 1u;
+                rbDesc.DepthOrArraySize = 1u;
+                rbDesc.MipLevels = 1u;
+                rbDesc.Format = DXGI_FORMAT_UNKNOWN;
+                rbDesc.SampleDesc.Count = 1u;
+                rbDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+                m_Device5->CreateCommittedResource(&rbProps, D3D12_HEAP_FLAG_NONE, &rbDesc,
+                                                   D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                   IID_PPV_ARGS(&entry.PostBuildReadbackBuffer));
+            }
+            if (entry.PostBuildInfoBuffer && entry.PostBuildReadbackBuffer)
+            {
+                postInfoDesc.DestBuffer = entry.PostBuildInfoBuffer->GetGPUVirtualAddress();
+                postInfoDesc.InfoType = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE;
+            }
+        }
+
+        const bool hasPostInfo = (postInfoDesc.DestBuffer != 0u);
+        list4->BuildRaytracingAccelerationStructure(&buildDesc, hasPostInfo ? 1u : 0u,
+                                                    hasPostInfo ? &postInfoDesc : nullptr);
+        if (hasPostInfo)
+        {
+            D3D12_RESOURCE_BARRIER toCopySrc{};
+            toCopySrc.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            toCopySrc.Transition.pResource = entry.PostBuildInfoBuffer.Get();
+            toCopySrc.Transition.StateBefore = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            toCopySrc.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            toCopySrc.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            baseList->ResourceBarrier(1u, &toCopySrc);
+
+            baseList->CopyBufferRegion(entry.PostBuildReadbackBuffer.Get(), 0u,
+                                       entry.PostBuildInfoBuffer.Get(), 0u,
+                                       sizeof(D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE_DESC));
+
+            D3D12_RESOURCE_BARRIER toUav{};
+            toUav.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+            toUav.Transition.pResource = entry.PostBuildInfoBuffer.Get();
+            toUav.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            toUav.Transition.StateAfter = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            toUav.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+            baseList->ResourceBarrier(1u, &toUav);
+
+            entry.PostBuildInfoFrame = m_CurrentFrame;
+            entry.CompactionInfoPending = true;
+            entry.CompactionScheduled = false;
+        }
         entry.Built = true;
         entry.HasReservedScratch = false;
     }
@@ -381,6 +436,10 @@ void DX12AccelerationStructures::DestroyBlas(AccelerationStructureHandle blas)
     if (entry.PostBuildInfoBuffer)
     {
         m_Retired.push_back({m_CurrentFrame, 0u, std::move(entry.PostBuildInfoBuffer)});
+    }
+    if (entry.PostBuildReadbackBuffer)
+    {
+        m_Retired.push_back({m_CurrentFrame, 0u, std::move(entry.PostBuildReadbackBuffer)});
     }
     m_TotalBlasBytes = (m_TotalBlasBytes >= entry.SizeBytes) ? (m_TotalBlasBytes - entry.SizeBytes) : 0u;
     if (m_LiveBlasCount > 0u)
@@ -647,9 +706,69 @@ uint32_t DX12AccelerationStructures::GetLiveBlasCount() const
     return m_LiveBlasCount;
 }
 
-void DX12AccelerationStructures::PreparePendingCompactions(std::vector<BlasCompactionOp>& /*outOps*/)
+void DX12AccelerationStructures::PreparePendingCompactions(std::vector<BlasCompactionOp>& outOps)
 {
-    // Compaction size readback can be layered onto PostBuildInfoBuffer when Windows GPU validation activates.
+    outOps.clear();
+    if (!m_Device5)
+    {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    const uint64_t safeMargin = static_cast<uint64_t>(m_Device.GetFramesInFlight()) + 1ull;
+    if (m_CurrentFrame < safeMargin)
+    {
+        return;
+    }
+
+    for (size_t i = 0u; i < m_BlasEntries.size(); ++i)
+    {
+        BlasEntry& entry = m_BlasEntries[i];
+        if (!entry.Alive || !entry.CompactionInfoPending || entry.Compacted || entry.CompactionScheduled ||
+            !entry.PostBuildReadbackBuffer || !entry.Resource)
+        {
+            continue;
+        }
+        if (m_CurrentFrame < entry.PostBuildInfoFrame + safeMargin)
+        {
+            continue;
+        }
+
+        D3D12_RAYTRACING_ACCELERATION_STRUCTURE_POSTBUILD_INFO_COMPACTED_SIZE_DESC sizeDesc{};
+        void* mapped = nullptr;
+        const D3D12_RANGE readRange{0u, sizeof(sizeDesc)};
+        if (FAILED(entry.PostBuildReadbackBuffer->Map(0u, &readRange, &mapped)) || mapped == nullptr)
+        {
+            continue;
+        }
+        std::memcpy(&sizeDesc, mapped, sizeof(sizeDesc));
+        const D3D12_RANGE emptyWrite{0u, 0u};
+        entry.PostBuildReadbackBuffer->Unmap(0u, &emptyWrite);
+
+        entry.CompactionInfoPending = false;
+        const uint64_t compactedBytes = AlignUp64(sizeDesc.CompactedSizeInBytes,
+                                                D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BYTE_ALIGNMENT);
+        if (compactedBytes == 0u || compactedBytes >= entry.SizeBytes)
+        {
+            continue;
+        }
+
+        Microsoft::WRL::ComPtr<ID3D12Resource> compactedRes;
+        if (!CreateAsBuffer(m_Device5.Get(), compactedBytes,
+                            D3D12_RESOURCE_STATE_RAYTRACING_ACCELERATION_STRUCTURE, compactedRes))
+        {
+            continue;
+        }
+
+        entry.CompactedResource = std::move(compactedRes);
+        entry.CompactionScheduled = true;
+
+        BlasCompactionOp op{};
+        op.Handle = AccelerationStructureHandle::FromRaw(static_cast<uint32_t>(i + 1u));
+        op.SrcNative = entry.Resource->GetGPUVirtualAddress();
+        op.DstNative = entry.CompactedResource->GetGPUVirtualAddress();
+        op.CompactedSizeBytes = compactedBytes;
+        outOps.push_back(op);
+    }
 }
 
 void DX12AccelerationStructures::RecordBlasCompactions(CommandList& cmd,
@@ -671,6 +790,7 @@ void DX12AccelerationStructures::RecordBlasCompactions(CommandList& cmd,
         return;
     }
 
+    std::lock_guard<std::mutex> lock(m_Mutex);
     for (const BlasCompactionOp& op : ops)
     {
         if (op.SrcNative == 0u || op.DstNative == 0u)
@@ -679,6 +799,40 @@ void DX12AccelerationStructures::RecordBlasCompactions(CommandList& cmd,
         }
         list4->CopyRaytracingAccelerationStructure(
             op.DstNative, op.SrcNative, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
+
+        if (!op.Handle.IsValid())
+        {
+            continue;
+        }
+        const size_t idx = static_cast<size_t>(op.Handle.GetRaw()) - 1u;
+        if (idx >= m_BlasEntries.size() || !m_BlasEntries[idx].Alive)
+        {
+            continue;
+        }
+        BlasEntry& entry = m_BlasEntries[idx];
+        if (!entry.CompactedResource)
+        {
+            continue;
+        }
+        if (entry.Resource)
+        {
+            m_Retired.push_back({m_CurrentFrame, entry.SizeBytes, std::move(entry.Resource)});
+        }
+        if (entry.PostBuildInfoBuffer)
+        {
+            m_Retired.push_back({m_CurrentFrame, 0u, std::move(entry.PostBuildInfoBuffer)});
+        }
+        if (entry.PostBuildReadbackBuffer)
+        {
+            m_Retired.push_back({m_CurrentFrame, 0u, std::move(entry.PostBuildReadbackBuffer)});
+        }
+        m_TotalBlasBytes = (m_TotalBlasBytes >= entry.SizeBytes) ? (m_TotalBlasBytes - entry.SizeBytes) : 0u;
+        entry.Resource = std::move(entry.CompactedResource);
+        entry.SizeBytes = op.CompactedSizeBytes;
+        m_TotalBlasBytes += entry.SizeBytes;
+        entry.CompactionScheduled = false;
+        entry.Compacted = true;
+        ++m_CompactedBlasCount;
     }
 }
 
