@@ -7,6 +7,8 @@
 
 #include "Assets/ClusterLOD/MeshClusterLODFoliage.h"
 #include "Mathematics/Matrix4x4.h"
+#include "Mathematics/Vector3.h"
+#include "Mathematics/WorldPosition.h"
 #include "Rendering/Core/Handle.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
@@ -115,8 +117,33 @@ struct alignas(16) ClusterLODCullStateGPU
     uint32 phase = 0u;
     uint32 totalClaimed = 0u;
     uint32 gpuCandidateCount = 0u;
+    uint32 selectedTriangles = 0u;
+    uint32 pad0 = 0u;
+    uint32 pad1 = 0u;
+    uint32 pad2 = 0u;
 };
-static_assert(sizeof(ClusterLODCullStateGPU) == 32, "ClusterLODCullStateGPU must match std430");
+static_assert(sizeof(ClusterLODCullStateGPU) == 48, "ClusterLODCullStateGPU must match std430");
+
+struct ClusterLODCameraCutState
+{
+    Mathematics::WorldPosition PrevEye{};
+    Mathematics::Vector3 PrevForward{0.0f, 0.0f, 1.0f};
+    uint32 FramesSinceCut = 6u;
+    bool Valid = false;
+};
+
+struct ClusterLODCameraCutResult
+{
+    bool IsCutFrame = false;
+    float RenderErrorScale = 1.0f;
+    bool DisablePhase1Hzb = false;
+};
+
+/// Advances per-view camera-cut state and computes transient LOD error relaxation
+/// so cut frames skip stale Phase-1 HZB culling without throttling page requests.
+ClusterLODCameraCutResult AdvanceClusterLODCameraCut(ClusterLODCameraCutState& state,
+                                                     const Mathematics::WorldPosition& eye,
+                                                     const Mathematics::Vector3& forward);
 
 struct alignas(16) ClusterLODDagQueueItemGPU
 {

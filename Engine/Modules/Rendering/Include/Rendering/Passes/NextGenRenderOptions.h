@@ -115,6 +115,14 @@ enum class NextGenDebugView : uint8_t
 NextGenDebugView GetNextGenDebugView();
 void SetNextGenDebugView(NextGenDebugView view);
 
+/// Process-wide split-screen wipe position [0, 1] for NextGenDebugView overlays (GE_NEXTGEN_DEBUG_SPLIT).
+float GetNextGenDebugSplitPosition();
+void SetNextGenDebugSplitPosition(float splitPosition);
+
+/// Optional ClusterLOD instance index to isolate in ClusterLodId overlay; UINT32_MAX shows all (GE_NEXTGEN_DEBUG_INSTANCE).
+uint32_t GetNextGenDebugIsolatedInstance();
+void SetNextGenDebugIsolatedInstance(uint32_t instanceIndex);
+
 /// Process-wide unified froxel volumetric lighting mode (overridable via GE_VOLUMETRIC_FROXEL_MODE=unified).
 enum class VolumetricFroxelLightingMode : uint8_t
 {

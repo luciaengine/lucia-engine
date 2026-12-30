@@ -727,6 +727,24 @@ void RegisterNextGenRenderSettingsCategory(std::function<void()> onProjectRender
             saveAndApply([view](auto& s) { s.DebugView = view; });
         });
 
+    SettingsFieldDescriptor splitRow = MakeSettingsFieldRow(
+        "Debug Overlay Split",
+        "nextgen debug overlay split wipe compare",
+        "Diagonal wipe position comparing the shaded scene (right) against the active debug overlay (left).");
+    SettingsFieldDescriptor::SliderField splitSlider;
+    splitSlider.MinValue = 0.0f;
+    splitSlider.MaxValue = 1.0f;
+    splitSlider.Step = 0.01f;
+    splitSlider.Get = [load]() { return load().DebugSplitPosition; };
+    splitSlider.Set = [saveAndApply](float v)
+    {
+        const float clamped = std::clamp(v, 0.0f, 1.0f);
+        saveAndApply([clamped](auto& s) { s.DebugSplitPosition = clamped; });
+    };
+    splitSlider.Preview = [](float v) { Rendering::Passes::SetNextGenDebugSplitPosition(v); };
+    splitRow.Control = std::move(splitSlider);
+    page.Fields.push_back(std::move(splitRow));
+
     EditorSettingsRegistry::Get().RegisterCategory(std::move(page));
 }
 

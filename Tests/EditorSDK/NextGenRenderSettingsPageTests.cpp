@@ -31,6 +31,7 @@ struct ScopedNextGenOptionsGuard
     Rendering::Passes::ClusterLodMode Clod = Rendering::Passes::GetClusterLodMode();
     Rendering::Passes::VolumetricFroxelLightingMode Froxel = Rendering::Passes::GetVolumetricFroxelLightingMode();
     Rendering::Passes::NextGenDebugView Debug = Rendering::Passes::GetNextGenDebugView();
+    float DebugSplit = Rendering::Passes::GetNextGenDebugSplitPosition();
 
     ~ScopedNextGenOptionsGuard()
     {
@@ -46,6 +47,7 @@ struct ScopedNextGenOptionsGuard
         Rendering::Passes::SetClusterLodMode(Clod);
         Rendering::Passes::SetVolumetricFroxelLightingMode(Froxel);
         Rendering::Passes::SetNextGenDebugView(Debug);
+        Rendering::Passes::SetNextGenDebugSplitPosition(DebugSplit);
     }
 };
 
@@ -70,6 +72,7 @@ TEST(NextGenRenderSettingsTests, ProjectSettingsJsonRoundTripAndProcessApplicati
     written.DenoisedUpscale = Rendering::Passes::DenoisedUpscaleMode::Auto;
     written.FrameGeneration = Rendering::Passes::FrameGenerationMode::MetalFX;
     written.DebugView = Rendering::Passes::NextGenDebugView::GiCacheCells;
+    written.DebugSplitPosition = 0.35f;
 
     ASSERT_TRUE(Editor::SaveProjectNextGenRenderSettings(tempDir.Path(), written));
     const Rendering::NextGenRenderProjectSettings loaded =
@@ -90,6 +93,7 @@ TEST(NextGenRenderSettingsTests, ProjectSettingsJsonRoundTripAndProcessApplicati
     EXPECT_EQ(Rendering::Passes::GetDenoisedUpscaleMode(), Rendering::Passes::DenoisedUpscaleMode::Auto);
     EXPECT_EQ(Rendering::Passes::GetFrameGenerationMode(), Rendering::Passes::FrameGenerationMode::MetalFX);
     EXPECT_EQ(Rendering::Passes::GetNextGenDebugView(), Rendering::Passes::NextGenDebugView::GiCacheCells);
+    EXPECT_NEAR(Rendering::Passes::GetNextGenDebugSplitPosition(), 0.35f, 1e-4f);
 }
 
 TEST(NextGenRenderSettingsTests, RegisterCategoryExposesRowsAndSavesEditsThroughCallback)
@@ -138,6 +142,14 @@ TEST(NextGenRenderSettingsTests, RegisterCategoryExposesRowsAndSavesEditsThrough
     dbgDropdown->Set("vrs");
     EXPECT_EQ(dbgDropdown->Get(), "vrs");
     EXPECT_EQ(Rendering::Passes::GetNextGenDebugView(), Rendering::Passes::NextGenDebugView::VrsRate);
+
+    const auto* splitField = findField("Debug Overlay Split");
+    ASSERT_NE(splitField, nullptr);
+    const auto* splitSlider = std::get_if<Editor::SettingsFieldDescriptor::SliderField>(&splitField->Control);
+    ASSERT_NE(splitSlider, nullptr);
+    splitSlider->Set(0.45f);
+    EXPECT_NEAR(splitSlider->Get(), 0.45f, 1e-4f);
+    EXPECT_NEAR(Rendering::Passes::GetNextGenDebugSplitPosition(), 0.45f, 1e-4f);
 
     Editor::RegisterNextGenRenderSettingsCategory({});
     EngineCore::GetInstance().SetWorkspaceRoot(prevWorkspace);

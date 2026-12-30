@@ -63,6 +63,7 @@ struct NextGenRenderProjectSettings
     Passes::DenoisedUpscaleMode DenoisedUpscale = Passes::DenoisedUpscaleMode::Off;
     Passes::FrameGenerationMode FrameGeneration = Passes::FrameGenerationMode::Off;
     Passes::NextGenDebugView DebugView = Passes::NextGenDebugView::Off;
+    float DebugSplitPosition = 1.0f;
 
     bool operator==(const NextGenRenderProjectSettings&) const = default;
 

@@ -104,6 +104,11 @@ void NextGenDebugOverlayNode::DeclareForView(ViewDeclare& d)
     const PipelineBufferBindingRG clodVis = d.ResolveBuffer("ClusterLODVisBuffer");
     inputs.ClusterLodVisBuffer = clodVis.Graph;
     inputs.ClusterLodVisBufferBytes = clodVis.Size;
+    const PipelineBufferBindingRG clodVisible = d.ResolveBuffer("ClusterLODVisible");
+    inputs.ClusterLodVisibleBuffer = clodVisible.Graph;
+    inputs.ClusterLodVisibleBufferBytes = clodVisible.Size;
+    inputs.SplitPosition = Passes::GetNextGenDebugSplitPosition();
+    inputs.IsolatedInstance = Passes::GetNextGenDebugIsolatedInstance();
     if (const auto* cam = d.Services.Views().FindCameraData(d.View.cameraId))
     {
         inputs.InvViewProj = Mathematics::Inverse(cam->viewProjRel);

@@ -95,3 +95,26 @@ TEST(RenderOptionMatrix, ForcedDenoisedUpscaleRequiresDenoiser)
     const auto good = ValidateRenderOptions(MakeFullProfile(), snap);
     EXPECT_FALSE(HasCode(good, "GE-OPT-010"));
 }
+
+TEST(RenderOptionMatrix, NextGenDebugSplitAndInstanceClampAndRoundTrip)
+{
+    const float prevSplit = Passes::GetNextGenDebugSplitPosition();
+    const uint32_t prevInst = Passes::GetNextGenDebugIsolatedInstance();
+
+    Passes::SetNextGenDebugSplitPosition(-0.5f);
+    EXPECT_FLOAT_EQ(Passes::GetNextGenDebugSplitPosition(), 0.0f);
+    Passes::SetNextGenDebugSplitPosition(2.5f);
+    EXPECT_FLOAT_EQ(Passes::GetNextGenDebugSplitPosition(), 1.0f);
+    Passes::SetNextGenDebugSplitPosition(0.42f);
+    EXPECT_FLOAT_EQ(Passes::GetNextGenDebugSplitPosition(), 0.42f);
+    Passes::SetNextGenDebugSplitPosition(std::numeric_limits<float>::quiet_NaN());
+    EXPECT_FLOAT_EQ(Passes::GetNextGenDebugSplitPosition(), 1.0f);
+
+    Passes::SetNextGenDebugIsolatedInstance(7u);
+    EXPECT_EQ(Passes::GetNextGenDebugIsolatedInstance(), 7u);
+    Passes::SetNextGenDebugIsolatedInstance(0xFFFFFFFFu);
+    EXPECT_EQ(Passes::GetNextGenDebugIsolatedInstance(), 0xFFFFFFFFu);
+
+    Passes::SetNextGenDebugSplitPosition(prevSplit);
+    Passes::SetNextGenDebugIsolatedInstance(prevInst);
+}

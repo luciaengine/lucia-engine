@@ -244,6 +244,11 @@ NextGenRenderProjectSettings NextGenRenderProjectSettings::ReadFrom(const nlohma
     ReadTokenField(ng, "denoisedUpscale", TryParseNextGenDenoisedUpscaleMode, s.DenoisedUpscale);
     ReadTokenField(ng, "frameGeneration", TryParseNextGenFrameGenerationMode, s.FrameGeneration);
     ReadTokenField(ng, "debugView", TryParseNextGenDebugView, s.DebugView);
+    if (ng.contains("debugSplitPosition") && ng["debugSplitPosition"].is_number())
+    {
+        const float raw = ng["debugSplitPosition"].get<float>();
+        s.DebugSplitPosition = std::isfinite(raw) ? std::clamp(raw, 0.0f, 1.0f) : 1.0f;
+    }
     return s;
 }
 
@@ -265,6 +270,7 @@ void NextGenRenderProjectSettings::WriteTo(nlohmann::json& rendering) const
         {"denoisedUpscale", NextGenDenoisedUpscaleModeToToken(DenoisedUpscale)},
         {"frameGeneration", NextGenFrameGenerationModeToToken(FrameGeneration)},
         {"debugView", NextGenDebugViewToToken(DebugView)},
+        {"debugSplitPosition", std::isfinite(DebugSplitPosition) ? std::clamp(DebugSplitPosition, 0.0f, 1.0f) : 1.0f},
     };
 }
 
@@ -293,6 +299,8 @@ void NextGenRenderProjectSettings::ApplyToProcessOptions() const
         Passes::SetFrameGenerationMode(FrameGeneration);
     if (!HasEnvOverride("GE_NEXTGEN_DEBUG_VIEW"))
         Passes::SetNextGenDebugView(DebugView);
+    if (!HasEnvOverride("GE_NEXTGEN_DEBUG_SPLIT"))
+        Passes::SetNextGenDebugSplitPosition(DebugSplitPosition);
 }
 
 } // namespace GameEngine::Rendering

@@ -115,6 +115,15 @@ bool DecodeMeshClusterLODFinePage(std::span<const uint8> bytes, const MeshCluste
 /// it uses. Placement and material come from `coarse`.
 Mesh ExtractMeshClusterLODResidentUnit(const Mesh& coarse, const MeshClusterLODManifest::Unit& unit);
 
+/// Extracts a deterministic watertight proxy cut for submesh `meshIndex` at `maxLocalError`
+/// (in mesh-local units). Terminal groups and groups at or above `ResidentDepth` stay refined;
+/// finer groups refine only when their error exceeds `maxLocalError` and every required streamed
+/// unit mesh is present in `residentFineUnitMeshes` (indexed by local unit `[0 .. UnitCount)`).
+/// Suitable for DDGI, reflection probes, hardware ray-tracing BLAS builds, and collision proxies.
+Mesh ExtractMeshClusterLODCutMesh(const MeshClusterLODManifest& manifest, uint32 meshIndex, const Mesh& coarseMesh,
+                                  float maxLocalError,
+                                  std::span<const Mesh* const> residentFineUnitMeshes = {});
+
 /// The largest error of the units of LOD0 of one coarse mesh, relative to its largest bounds
 /// axis: the unit of Mesh::ExtraLODErrors. Zero for a mesh without streamed units.
 float MeshClusterLODRelativeCoarseError(const MeshClusterLODManifest& manifest, uint32 mesh, const Mesh& coarse);

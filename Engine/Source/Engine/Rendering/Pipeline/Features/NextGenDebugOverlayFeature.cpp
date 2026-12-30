@@ -12,6 +12,7 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <string>
 #include <vector>
 
@@ -140,6 +141,7 @@ RenderGraph::RGTexture NextGenDebugOverlayFeature::DeclarePass(
     const bool hasReactive = inputs.ReactiveMask.IsValid();
     const bool hasRestir = inputs.RestirDirect.IsValid();
     const bool hasClodVis = inputs.ClusterLodVisBuffer.IsValid() && inputs.ClusterLodVisBufferBytes > 0u;
+    const bool hasClodVisible = inputs.ClusterLodVisibleBuffer.IsValid() && inputs.ClusterLodVisibleBufferBytes > 0u;
 
     const RenderGraph::RGTexture fallbackRgba = (!hasWorldPos || !hasWorldNormal || !hasReactive || !hasRestir)
         ? Pipeline::Nodes::Detail::CreateClearedFallbackTexture(frame, "NextGenDbg.FallbackRgba",
@@ -178,9 +180,26 @@ RenderGraph::RGTexture NextGenDebugOverlayFeature::DeclarePass(
         clodVisBytes = 64u;
     }
 
+    RenderGraph::RGBuffer clodVisibleBuf = inputs.ClusterLodVisibleBuffer;
+    uint64_t clodVisibleBytes = inputs.ClusterLodVisibleBufferBytes;
+    if (!hasClodVisible)
+    {
+        BufferDesc bd{};
+        bd.size = 16u;
+        bd.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+        bd.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        bd.debugName = "NextGenDbg.FallbackVisible";
+        clodVisibleBuf = frame.CreateBuffer("NextGenDbg.FallbackVisible", bd);
+        frame.AddBufferZeroInit(clodVisibleBuf, "NextGenDbg.ClearFallbackVisible");
+        clodVisibleBytes = 16u;
+    }
+
     const uint32_t availMask = (hasVrs ? 1u : 0u) | (hasWorldPos ? 2u : 0u) | (hasReactive ? 4u : 0u) |
-                               (hasClodVis ? 8u : 0u) | (hasRestir ? 16u : 0u) | (hasWorldNormal ? 32u : 0u);
+                               (hasClodVis ? 8u : 0u) | (hasRestir ? 16u : 0u) | (hasWorldNormal ? 32u : 0u) |
+                               (hasClodVisible ? 64u : 0u);
     const uint32_t modeVal = static_cast<uint32_t>(inputs.Mode);
+    const float splitPos = std::clamp(inputs.SplitPosition, 0.0f, 1.0f);
+    const float isolatedBits = std::bit_cast<float>(inputs.IsolatedInstance);
     const RenderGraph::RGTexture sceneColor = inputs.SceneColor;
     const uint32_t width = inputs.Width;
     const uint32_t height = inputs.Height;
@@ -199,11 +218,12 @@ RenderGraph::RGTexture NextGenDebugOverlayFeature::DeclarePass(
             builder.Read(reactiveTex, RenderGraph::RGTextureRead::Sampled);
             builder.Read(restirTex, RenderGraph::RGTextureRead::Sampled);
             builder.Read(clodVisBuf, RenderGraph::RGBufferRead::Storage);
+            builder.Read(clodVisibleBuf, RenderGraph::RGBufferRead::Storage);
             builder.Write(outTex, RenderGraph::RGTextureWrite::Storage);
         },
         [this, sceneColor, vrsTex, worldPosTex, worldNormalTex, reactiveTex, restirTex, clodVisBuf, clodVisBytes,
-         unprojBuf, unprojOffset, outTex, width, height, modeVal, availMask, groupsX,
-         groupsY](RenderGraph::RGContext& ctx)
+         clodVisibleBuf, clodVisibleBytes, unprojBuf, unprojOffset, outTex, width, height, modeVal, availMask,
+         splitPos, isolatedBits, groupsX, groupsY](RenderGraph::RGContext& ctx)
         {
             IDevice* dev = ctx.GetDevice();
             CommandList* cl = ctx.Cmd;
@@ -227,6 +247,7 @@ RenderGraph::RGTexture NextGenDebugOverlayFeature::DeclarePass(
             wd.AddStorageBuffer("uClodVis", ctx.GetBuffer(clodVisBuf), 0u, clodVisBytes);
             wd.AddCombinedImageSampler("uWorldNormalRoughness", ctx.GetTexture(worldNormalTex), m_PointSampler);
             wd.AddUniformBuffer("uWorldPosUnproj", unprojBuf, unprojOffset, sizeof(WorldPosDepthUnprojGPU));
+            wd.AddStorageBuffer("uClodVisible", ctx.GetBuffer(clodVisibleBuf), 0u, clodVisibleBytes);
             wd.Flush();
             Pipeline::Nodes::Detail::BindStorageImageByName(dev, ds, *m_Meta, "oOutputColor", ctx.GetTexture(outTex));
 
@@ -240,6 +261,7 @@ RenderGraph::RGTexture NextGenDebugOverlayFeature::DeclarePass(
                 if (pc.IsValid())
                 {
                     pc.Add("extentAndMode", glm::uvec4(width, height, modeVal, availMask));
+                    pc.Add("splitAndIsolate", glm::vec4(splitPos, 0.24f, isolatedBits, 0.0f));
                     pc.Flush(cl);
                 }
             }

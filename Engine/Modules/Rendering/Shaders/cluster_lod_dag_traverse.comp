@@ -134,6 +134,7 @@ void main()
     float lodScale = max(abs(inst.boundsScaleFlags.w), 1.0e-5) * projScale / closestDist;
     float childErrPx = node.lodSphere.w * lodScale;
     float errThreshold = uView.viewportAndError.z;
+    float pageReqThreshold = (uView.extraParams.w > 0.0) ? uView.extraParams.w : errThreshold;
 
     uint flagsAndCount = node.childAndPage.w;
     bool isLeaf = (flagsAndCount & GE_CLOD_NODE_FLAG_LEAF) != 0u;
@@ -145,6 +146,7 @@ void main()
 
     bool descended = false;
     bool wantsRefine = !isLeaf && (childErrPx > errThreshold) && (childCount > 0u);
+    bool wantsPage = !isLeaf && (childErrPx > pageReqThreshold) && (childCount > 0u);
     if (wantsRefine)
     {
         if (installed)
@@ -176,6 +178,11 @@ void main()
             uint prio = min(0x00FFFFFFu, max(GE_CLOD_REQUEST_LOWEST_LOAD, uint(childErrPx * GE_CLOD_REQUEST_PER_PIXEL)));
             atomicMax(pageRequests[pageIndex], prio);
         }
+    }
+    else if (wantsPage && !installed && pageIndex < uint(pageRequests.length()))
+    {
+        uint prio = min(0x00FFFFFFu, max(GE_CLOD_REQUEST_LOWEST_LOAD, uint(childErrPx * GE_CLOD_REQUEST_PER_PIXEL)));
+        atomicMax(pageRequests[pageIndex], prio);
     }
 
     uint emitCount = descended ? permClusterCount : clusterCount;

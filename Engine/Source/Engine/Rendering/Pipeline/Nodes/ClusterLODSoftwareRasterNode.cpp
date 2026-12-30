@@ -6,6 +6,7 @@
 #include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/TextureService.h"
+#include "Mathematics/Vector3.h"
 #include "Mathematics/WorldPosition.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Core/CommandList.h"
@@ -70,6 +71,10 @@ bool ClusterLODSoftwareRasterNode::Initialize(std::string nodeId, std::string no
                 m_MaterialsOutRef = j["materialsOut"].get<std::string>();
             if (j.contains("cullStateOut") && j["cullStateOut"].is_string())
                 m_CullStateOutRef = j["cullStateOut"].get<std::string>();
+            if (j.contains("dagStateOut") && j["dagStateOut"].is_string())
+                m_DagStateOutRef = j["dagStateOut"].get<std::string>();
+            if (j.contains("visibleOut") && j["visibleOut"].is_string())
+                m_VisibleOutRef = j["visibleOut"].get<std::string>();
             if (j.contains("indirectArgsOut") && j["indirectArgsOut"].is_string())
                 m_IndirectArgsOutRef = j["indirectArgsOut"].get<std::string>();
             if (j.contains("errorThresholdPx") && j["errorThresholdPx"].is_number())
@@ -130,6 +135,7 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
         return;
 
     feat->PollGpuPageRequestReadbacks();
+    feat->PollGpuTelemetryReadbacks();
 
     const std::shared_ptr<const ClusterLODFeature::GpuSceneSnapshot> snap =
         feat->GetCachedGpuSceneSnapshot(d.View.worldId);
@@ -183,22 +189,27 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
     std::memcpy(viewGpu.viewProj, camera->viewProjRel.Data(), sizeof(viewGpu.viewProj));
     ClusterLODSoftwareRasterizer::ExtractReverseZFrustumPlanes(camera->viewProjRel, viewGpu.frustumPlanes);
     const auto eye = CameraEye(*camera);
+    const Mathematics::Vector3 camForward{camera->view[0][2], camera->view[1][2], camera->view[2][2]};
+    const ClusterLODCameraCutResult cut =
+        AdvanceClusterLODCameraCut(m_ViewCutStates.GetOrInsert(static_cast<uint64>(d.View.id)), eye, camForward);
+    const bool useHzb = hasHzb && !cut.DisablePhase1Hzb;
     viewGpu.cameraPosAndNear[0] = static_cast<float>(eye.X - originX);
     viewGpu.cameraPosAndNear[1] = static_cast<float>(eye.Y - originY);
     viewGpu.cameraPosAndNear[2] = static_cast<float>(eye.Z - originZ);
     viewGpu.cameraPosAndNear[3] = std::clamp(std::abs(camera->proj[3][2]), 0.01f, 1.0f);
     viewGpu.viewportAndError[0] = static_cast<float>(width);
     viewGpu.viewportAndError[1] = static_cast<float>(height);
-    viewGpu.viewportAndError[2] = m_ErrorThresholdPx;
+    viewGpu.viewportAndError[2] = m_ErrorThresholdPx * cut.RenderErrorScale;
     viewGpu.viewportAndError[3] = std::max(std::abs(camera->proj[1][1]) * 0.5f * static_cast<float>(height), 1.0f);
     viewGpu.candidateAndHzb[0] = 0u;
     viewGpu.candidateAndHzb[1] = 0u;
-    viewGpu.candidateAndHzb[2] = hasHzb ? 1u : 0u;
+    viewGpu.candidateAndHzb[2] = useHzb ? 1u : 0u;
     viewGpu.candidateAndHzb[3] = 1u;
     viewGpu.extraParams[0] = m_SwMaxDiameterPx;
     std::memcpy(&viewGpu.extraParams[1], &snap->MaxGroupsPerInstance, sizeof(uint32));
     const uint32 viewFlags = hasCompressed ? kClusterLODViewFlagCompressed : 0u;
     std::memcpy(&viewGpu.extraParams[2], &viewFlags, sizeof(uint32));
+    viewGpu.extraParams[3] = m_ErrorThresholdPx;
 
     auto makeStorageBuf = [&](const char* suffix, uint64 bytes, bool indirect = false)
     {
@@ -1296,6 +1307,8 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
 
     if (snap->PageCount > 0u)
         feat->DeclareGpuPageRequestReadback(*device, d.Frame, d.View.worldId, pageReqBuf, snap->PageCount);
+    if (swRasterActive && !visPipeActive)
+        feat->DeclareGpuTelemetryReadback(*device, d.Frame, d.View.worldId, cullStateBuf, dagStateBuf, {});
 
     auto publishRgBuf = [&d](const std::string& key, RenderGraph::RGBuffer buf, uint64 bytes)
     {
@@ -1312,6 +1325,8 @@ void ClusterLODSoftwareRasterNode::DeclareForView(ViewDeclare& d)
     publishRgBuf(m_CompressedWordsOutRef, compWordsBuf, compWordsBytes);
     publishRgBuf(m_MaterialsOutRef, materialsBuf, matBytes);
     publishRgBuf(m_CullStateOutRef, cullStateBuf, sizeof(ClusterLODCullStateGPU));
+    publishRgBuf(m_DagStateOutRef, dagStateBuf, sizeof(ClusterLODDagStateGPU));
+    publishRgBuf(m_VisibleOutRef, visEntriesBuf, visEntryBytes);
     publishRgBuf(m_IndirectArgsOutRef, indirectBuf, sizeof(ClusterLODIndirectArgsGPU));
 }
 

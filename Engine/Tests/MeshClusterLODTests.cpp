@@ -11,6 +11,8 @@
 #include "Assets/MeshLODGenerator.h"
 #include "Assets/Parsers/ModelAssetParser.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODCut.h"
+#include "Engine/Rendering/ClusterLOD/ClusterLODRangeAllocator.h"
+#include "Engine/Rendering/ClusterLOD/ClusterLODStreamingPolicy.h"
 #include "Engine/Rendering/MeshLODThresholds.h"
 #include "ModelAssetFbxTestAccess.h"
 #include "ClusterLODTestMesh.h"
@@ -2136,6 +2138,145 @@ TEST(MeshClusterLOD, CooksAndDecodesEightBoneSkinnedAndMorphedMeshWithFinePages)
         break;
     }
     EXPECT_TRUE(checkedFinePage);
+}
+
+TEST_F(MeshClusterLODAssetTest, ExtractCutMeshReturnsValidWatertightProxyAtConfiguredError)
+{
+    const auto path = m_Temporary.Path() / "proxy_cut.gecluster";
+    ASSERT_TRUE(Cook(path)) << m_Error;
+    ModelAsset model(GUID::Generate(), path);
+    ASSERT_TRUE(model.Load());
+    const auto& manifest = *model.GetClusterLODManifest();
+    const Mesh& coarse = model.GetMesh(0);
+
+    // Without fine units resident, even a zero error tolerance falls back cleanly to coarse LOD0.
+    const Mesh coarseFallback = ExtractMeshClusterLODCutMesh(manifest, 0u, coarse, 0.0f);
+    EXPECT_FALSE(coarseFallback.Vertices.empty());
+    EXPECT_EQ(coarseFallback.Indices.size() % 3u, 0u);
+    EXPECT_EQ(OrientedTriangles(coarseFallback), OrientedTriangles(coarse));
+
+    // With all fine units resident and zero tolerance, the cut refines to the full source mesh.
+    Vector<Mesh> units;
+    ASSERT_TRUE(LoadUnits(path, model, units, m_Error)) << m_Error;
+    const auto& range = manifest.Meshes[0];
+    Vector<const Mesh*> finePtrs(range.UnitCount, nullptr);
+    for (uint32 local = 0u; local < range.UnitCount; ++local)
+    {
+        if (manifest.Units[range.FirstUnit + local].IsStreamed())
+            finePtrs[local] = &units[range.FirstUnit + local];
+    }
+    const Mesh fineCut = ExtractMeshClusterLODCutMesh(manifest, 0u, coarse, 0.0f, finePtrs);
+    EXPECT_EQ(OrientedTriangles(fineCut), OrientedTriangles(m_Source.GetMesh(0)));
+    EXPECT_EQ(CountCutCracks(OrientedTriangles(fineCut), BoundaryEdges(m_Source.GetMesh(0))), 0u);
+
+    // With an infinite error tolerance, no group below ResidentDepth refines.
+    const Mesh maxErrorCut = ExtractMeshClusterLODCutMesh(
+        manifest, 0u, coarse, std::numeric_limits<float>::infinity(), finePtrs);
+    EXPECT_EQ(OrientedTriangles(maxErrorCut), OrientedTriangles(coarse));
+
+    // Curved grid intermediate error tolerance produces a crack-free watertight proxy cut.
+    Mesh curved = MakeCurvedGrid();
+    curved.MaterialIndex = 0;
+    ModelAsset curvedSrc{GUID::Generate(), m_Temporary.Path() / "curved-source.obj"};
+    curvedSrc.SetMeshesForTest({curved});
+    const auto curvedPath = m_Temporary.Path() / "proxy_cut_curved.gecluster";
+    String curvedErr;
+    ASSERT_TRUE(CookMeshClusterLODAsset(curvedSrc, curvedPath, TestConfig(), curvedErr)) << curvedErr;
+    ModelAsset curvedModel(GUID::Generate(), curvedPath);
+    ASSERT_TRUE(curvedModel.Load());
+    const auto& curvedManifest = *curvedModel.GetClusterLODManifest();
+    Vector<Mesh> curvedUnits;
+    ASSERT_TRUE(LoadUnits(curvedPath, curvedModel, curvedUnits, curvedErr)) << curvedErr;
+    const auto& curvedRange = curvedManifest.Meshes[0];
+    Vector<const Mesh*> curvedFinePtrs(curvedRange.UnitCount, nullptr);
+    float maxGroupError = 0.0f;
+    for (uint32 local = 0u; local < curvedRange.UnitCount; ++local)
+    {
+        if (curvedManifest.Units[curvedRange.FirstUnit + local].IsStreamed())
+            curvedFinePtrs[local] = &curvedUnits[curvedRange.FirstUnit + local];
+    }
+    for (uint32 local = 0u; local < curvedRange.GroupCount; ++local)
+    {
+        const auto& g = curvedManifest.Groups[curvedRange.FirstGroup + local];
+        if (!g.Terminal && g.Depth < curvedRange.ResidentDepth)
+            maxGroupError = std::max(maxGroupError, g.Error);
+    }
+    const Mesh midCut = ExtractMeshClusterLODCutMesh(
+        curvedManifest, 0u, curvedModel.GetMesh(0), maxGroupError * 0.5f, curvedFinePtrs);
+    EXPECT_FALSE(midCut.Indices.empty());
+    EXPECT_EQ(CountCutCracks(OrientedTriangles(midCut), BoundaryEdges(curved)), 0u);
+}
+
+TEST(ClusterLODRangeAllocatorTest, BestFitBackAllocCoalesceAndGrowPreserveOffsets)
+{
+    Engine::Renderer::ClusterLODRangeAllocator alloc;
+    alloc.Initialize(100u);
+    EXPECT_EQ(alloc.Capacity(), 100u);
+    EXPECT_EQ(alloc.FreeCount(), 100u);
+
+    const auto a = alloc.Allocate(20u);
+    const auto b = alloc.Allocate(30u);
+    const auto c = alloc.AllocateFromBack(15u);
+    ASSERT_TRUE(a.Valid() && b.Valid() && c.Valid());
+    EXPECT_EQ(a.Offset, 0u);
+    EXPECT_EQ(b.Offset, 20u);
+    EXPECT_EQ(c.Offset, 85u);
+    EXPECT_EQ(alloc.UsedCount(), 65u);
+
+    // Freeing a(0..20) and b(20..50) coalesces with the remaining free span (50..85) into (0..85).
+    alloc.Free(a.Offset, a.Count);
+    alloc.Free(b.Offset, b.Count);
+    EXPECT_EQ(alloc.LongestFreeRun(), 85u);
+
+    // Best-fit selects a smaller hole if available; grow keeps existing offset c valid.
+    const auto d = alloc.Allocate(50u);
+    ASSERT_TRUE(d.Valid());
+    EXPECT_EQ(d.Offset, 0u);
+    alloc.Grow(200u);
+    EXPECT_EQ(alloc.Capacity(), 200u);
+    EXPECT_EQ(alloc.FreeCount(), 135u);
+    EXPECT_EQ(c.Offset, 85u);
+}
+
+TEST(ClusterLODStreamingPolicyTest, LookaheadConeAndPressureHysteresisBehaveAsDesigned)
+{
+    Engine::Renderer::ClusterLODViewMotionState motion{};
+    const auto p0 = Engine::Renderer::UpdateClusterLODViewMotion(
+        motion, Mathematics::WorldPosition{0.0, 0.0, 0.0}, Mathematics::Vector3{0.0f, 0.0f, 1.0f}, 0.016f, 1.5f);
+    EXPECT_NEAR(p0.Z, 0.0, 1e-6);
+
+    const auto p1 = Engine::Renderer::UpdateClusterLODViewMotion(
+        motion, Mathematics::WorldPosition{0.0, 0.0, 1.0}, Mathematics::Vector3{0.0f, 0.0f, 1.0f}, 0.1f, 1.5f);
+    EXPECT_GT(p1.Z, 1.0);
+
+    // Large teleport resets velocity instead of producing a huge lookahead spike.
+    const auto pJump = Engine::Renderer::UpdateClusterLODViewMotion(
+        motion, Mathematics::WorldPosition{0.0, 0.0, 200.0}, Mathematics::Vector3{0.0f, 0.0f, 1.0f}, 0.016f, 1.5f);
+    EXPECT_NEAR(pJump.Z, 200.0, 1e-4);
+
+    // Inside close keep radius -> 0, far behind camera -> 1.
+    const float nearBeside = Engine::Renderer::ComputeClusterLODViewConeBeside(
+        Mathematics::WorldPosition{0.0, 0.0, 0.0}, Mathematics::Vector3{0.0f, 0.0f, 1.0f}, 0.6f, 0.0f,
+        Mathematics::WorldPosition{0.0, 0.0, -10.0}, 1.0f);
+    EXPECT_FLOAT_EQ(nearBeside, 0.0f);
+    const float behindBeside = Engine::Renderer::ComputeClusterLODViewConeBeside(
+        Mathematics::WorldPosition{0.0, 0.0, 0.0}, Mathematics::Vector3{0.0f, 0.0f, 1.0f}, 0.6f, 0.0f,
+        Mathematics::WorldPosition{0.0, 0.0, -200.0}, 1.0f);
+    EXPECT_FLOAT_EQ(behindBeside, 1.0f);
+
+    // Hysteresis: hold in [0.75, 0.85], rise above 0.85, decay below 0.75.
+    const float raised = Engine::Renderer::UpdateClusterLODMemoryPressure(1.0f, 0.95f);
+    EXPECT_GT(raised, 1.0f);
+    EXPECT_FLOAT_EQ(Engine::Renderer::UpdateClusterLODMemoryPressure(raised, 0.80f), raised);
+    EXPECT_LT(Engine::Renderer::UpdateClusterLODMemoryPressure(raised, 0.50f), raised);
+
+    // Split degrades beside up to maxBesideFactor before relaxing picture.
+    const auto splitLow = Engine::Renderer::SplitClusterLODMemoryPressure(3.0f, 6.0f);
+    EXPECT_FLOAT_EQ(splitLow.BesideScale, 3.0f);
+    EXPECT_FLOAT_EQ(splitLow.PictureScale, 1.0f);
+    const auto splitHigh = Engine::Renderer::SplitClusterLODMemoryPressure(12.0f, 6.0f);
+    EXPECT_FLOAT_EQ(splitHigh.BesideScale, 6.0f);
+    EXPECT_FLOAT_EQ(splitHigh.PictureScale, 2.0f);
 }
 
 } // namespace

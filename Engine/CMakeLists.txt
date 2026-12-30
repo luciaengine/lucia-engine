@@ -649,6 +649,8 @@ add_library(RenderServices OBJECT
 	Source/Engine/Rendering/RuntimeVirtualTexture/RuntimeVirtualTextureVolumeSchema.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODPrepareSystem.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODCut.cpp
+	Source/Engine/Rendering/ClusterLOD/ClusterLODRangeAllocator.cpp
+	Source/Engine/Rendering/ClusterLOD/ClusterLODStreamingPolicy.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODFeature.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODGpuBuilder.cpp
 	Source/Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.cpp

@@ -127,6 +127,35 @@ class ClusterLODFeature final : public IRenderFeature
                                        uint32 pageCount);
     /// Consumes the newest completed page-request readback buffer without stalling.
     void PollGpuPageRequestReadbacks();
+
+    /// Readback snapshot of GPU-side ClusterLOD cull, DAG traversal, and two-phase HZB occlusion counters.
+    struct GpuTelemetry
+    {
+        uint32 SwClusters = 0u;
+        uint32 HwClusters = 0u;
+        uint32 RetryClusters = 0u;
+        uint32 DroppedClusters = 0u;
+        uint32 SelectedTriangles = 0u;
+        uint32 GpuCandidates = 0u;
+        uint32 DagDropped = 0u;
+        uint32 HzbTested = 0u;
+        uint32 HzbCulled = 0u;
+        uint32 HzbRecovered = 0u;
+        uint32 VisibleCapacity = 0u;
+        bool Clipped = false;
+    };
+
+    /// Declares an asynchronous GPU->CPU copy of cull, DAG, and occlusion state into the telemetry readback ring.
+    void DeclareGpuTelemetryReadback(Rendering::IDevice& device,
+                                     Rendering::RenderGraph::RGFrame& frame,
+                                     uint64 worldId,
+                                     Rendering::RenderGraph::RGBuffer cullStateBuf,
+                                     Rendering::RenderGraph::RGBuffer dagStateBuf,
+                                     Rendering::RenderGraph::RGBuffer occlusionStatsBuf);
+    /// Consumes the newest completed GPU telemetry readback buffer without stalling and updates DebugMetrics.
+    void PollGpuTelemetryReadbacks();
+    /// Returns the most recent GPU telemetry snapshot for `worldId` (default-zeroed if none yet).
+    GpuTelemetry GetLastGpuTelemetry(uint64 worldId) const;
     /// Records persistent GPU geometry buffer uploads and incremental page patches for diagnostics and tests.
     void RecordGpuGeometryUpload() const;
     uint64 GetGpuGeometryUploadCount() const;

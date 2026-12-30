@@ -54,6 +54,8 @@ bool ClusterLODVisPipelineNode::Initialize(std::string nodeId, std::string nodeJ
             m_MaterialsBufferKey = j["materials"].get<std::string>();
         if (j.contains("cullState") && j["cullState"].is_string())
             m_CullStateBufferKey = j["cullState"].get<std::string>();
+        if (j.contains("dagState") && j["dagState"].is_string())
+            m_DagStateBufferKey = j["dagState"].get<std::string>();
         if (j.contains("indirectArgs") && j["indirectArgs"].is_string())
             m_IndirectArgsBufferKey = j["indirectArgs"].get<std::string>();
         if (j.contains("virtualShadowMask") && j["virtualShadowMask"].is_string())
@@ -78,6 +80,8 @@ bool ClusterLODVisPipelineNode::Initialize(std::string nodeId, std::string nodeJ
             m_NormalOutKey = j["normalOut"].get<std::string>();
         if (j.contains("visBufferOut") && j["visBufferOut"].is_string())
             m_VisBufferOutKey = j["visBufferOut"].get<std::string>();
+        if (j.contains("visibleOut") && j["visibleOut"].is_string())
+            m_VisibleOutKey = j["visibleOut"].get<std::string>();
         if (j.contains("visibleCapacity") && j["visibleCapacity"].is_number_unsigned())
             m_VisibleCapacity = std::max(64u, j["visibleCapacity"].get<uint32_t>());
     }
@@ -375,6 +379,13 @@ void ClusterLODVisPipelineNode::DeclareForView(ViewDeclare& d)
 
     auto& feature = d.Services.EnsureFeature<ClusterLODVisPipelineFeature>();
     const ClusterLODVisPipelineOutputs out = feature.DeclarePasses(d.Frame, *device, inputs);
+    if (auto* clodFeatMut = d.Services.GetFeature<ClusterLODFeature>())
+    {
+        const RenderGraph::RGBuffer dagStateBuf =
+            m_DagStateBufferKey.empty() ? RenderGraph::RGBuffer{} : d.ResolveBuffer(m_DagStateBufferKey).Graph;
+        clodFeatMut->DeclareGpuTelemetryReadback(*device, d.Frame, d.View.worldId, out.CullStateBuffer, dagStateBuf,
+                                                 out.OcclusionStatsBuffer);
+    }
     if (out.Depth.IsValid() && !m_DepthOutKey.empty())
         d.PublishTexture(m_DepthOutKey, out.Depth);
     if (out.NormalRoughness.IsValid() && !m_NormalOutKey.empty())
@@ -385,6 +396,13 @@ void ClusterLODVisPipelineNode::DeclareForView(ViewDeclare& d)
         visBinding.Graph = out.VisBuffer;
         visBinding.Size = static_cast<uint64_t>(d.RenderWidth) * d.RenderHeight * 2u * sizeof(uint32_t);
         d.PublishBuffer(m_VisBufferOutKey, visBinding);
+    }
+    if (out.VisibleBuffer.IsValid() && !m_VisibleOutKey.empty())
+    {
+        PipelineBufferBindingRG visibleBinding{};
+        visibleBinding.Graph = out.VisibleBuffer;
+        visibleBinding.Size = static_cast<uint64_t>(m_VisibleCapacity) * sizeof(ClusterLODVisibleClusterGPU);
+        d.PublishBuffer(m_VisibleOutKey, visibleBinding);
     }
     if (out.ShadedColor.IsValid())
     {

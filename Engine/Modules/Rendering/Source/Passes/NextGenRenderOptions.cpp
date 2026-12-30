@@ -134,6 +134,30 @@ NextGenDebugView InitialNextGenDebugView()
     return NextGenDebugView::Off;
 }
 
+float InitialNextGenDebugSplitPosition()
+{
+    if (const char* env = std::getenv("GE_NEXTGEN_DEBUG_SPLIT"))
+    {
+        char* end = nullptr;
+        const float parsed = std::strtof(env, &end);
+        if (end != env && parsed == parsed)
+            return std::clamp(parsed, 0.0f, 1.0f);
+    }
+    return 1.0f;
+}
+
+uint32_t InitialNextGenDebugIsolatedInstance()
+{
+    if (const char* env = std::getenv("GE_NEXTGEN_DEBUG_INSTANCE"))
+    {
+        char* end = nullptr;
+        const unsigned long parsed = std::strtoul(env, &end, 10);
+        if (end != env && parsed <= 0xFFFFFFFEul)
+            return static_cast<uint32_t>(parsed);
+    }
+    return 0xFFFFFFFFu;
+}
+
 VolumetricFroxelLightingMode InitialVolumetricFroxelLightingMode()
 {
     if (const char* env = std::getenv("GE_VOLUMETRIC_FROXEL_MODE"))
@@ -169,6 +193,8 @@ std::atomic<DenoisedUpscaleMode> g_DenoisedUpscaleMode{InitialDenoisedUpscaleMod
 std::atomic<FrameGenerationMode> g_FrameGenerationMode{InitialFrameGenerationMode()};
 std::atomic<ClusterLodMode> g_ClusterLodMode{InitialClusterLodMode()};
 std::atomic<NextGenDebugView> g_NextGenDebugView{InitialNextGenDebugView()};
+std::atomic<float> g_NextGenDebugSplitPosition{InitialNextGenDebugSplitPosition()};
+std::atomic<uint32_t> g_NextGenDebugIsolatedInstance{InitialNextGenDebugIsolatedInstance()};
 std::atomic<VolumetricFroxelLightingMode> g_VolumetricFroxelLightingMode{InitialVolumetricFroxelLightingMode()};
 std::atomic<VirtualShadowsMode> g_VirtualShadowsMode{InitialVirtualShadowsMode()};
 
@@ -282,6 +308,27 @@ NextGenDebugView GetNextGenDebugView()
 void SetNextGenDebugView(NextGenDebugView view)
 {
     g_NextGenDebugView.store(view, std::memory_order_relaxed);
+}
+
+float GetNextGenDebugSplitPosition()
+{
+    return g_NextGenDebugSplitPosition.load(std::memory_order_relaxed);
+}
+
+void SetNextGenDebugSplitPosition(float splitPosition)
+{
+    const float clamped = (splitPosition == splitPosition) ? std::clamp(splitPosition, 0.0f, 1.0f) : 1.0f;
+    g_NextGenDebugSplitPosition.store(clamped, std::memory_order_relaxed);
+}
+
+uint32_t GetNextGenDebugIsolatedInstance()
+{
+    return g_NextGenDebugIsolatedInstance.load(std::memory_order_relaxed);
+}
+
+void SetNextGenDebugIsolatedInstance(uint32_t instanceIndex)
+{
+    g_NextGenDebugIsolatedInstance.store(instanceIndex, std::memory_order_relaxed);
 }
 
 VolumetricFroxelLightingMode GetVolumetricFroxelLightingMode()

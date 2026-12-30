@@ -287,6 +287,62 @@ void ClusterLODSoftwareRasterizer::ExtractReverseZFrustumPlanes(const Mathematic
     setPlane(outPlanes[5], r2x,       r2y,       r2z,       r2w);       // Reverse-Z Far (z >= 0)
 }
 
+ClusterLODCameraCutResult AdvanceClusterLODCameraCut(ClusterLODCameraCutState& state,
+                                                     const Mathematics::WorldPosition& eye,
+                                                     const Mathematics::Vector3& forward)
+{
+    Mathematics::Vector3 fwd = forward;
+    const float fwdLenSq = fwd.LengthSquared();
+    if (fwdLenSq > 1.0e-8f)
+        fwd = fwd * (1.0f / std::sqrt(fwdLenSq));
+    else
+        fwd = Mathematics::Vector3{0.0f, 0.0f, 1.0f};
+
+    constexpr double kCutDistanceSq = 16.0;   // 4 m teleport/cut threshold
+    constexpr float kCutForwardDot = 0.92f;   // ~23 deg orientation snap
+    constexpr uint32 kFullRelaxFrames = 2u;
+    constexpr uint32 kDecayFrames = 6u;
+    constexpr float kMaxRelaxDelta = 0.93f;
+
+    bool isCut = !state.Valid;
+    if (!isCut)
+    {
+        const double dx = eye.X - state.PrevEye.X;
+        const double dy = eye.Y - state.PrevEye.Y;
+        const double dz = eye.Z - state.PrevEye.Z;
+        const double distSq = dx * dx + dy * dy + dz * dz;
+        const float dot = Mathematics::Vector3::Dot(fwd, state.PrevForward);
+        isCut = distSq > kCutDistanceSq || dot < kCutForwardDot;
+    }
+
+    state.PrevEye = eye;
+    state.PrevForward = fwd;
+    state.Valid = true;
+    if (isCut)
+        state.FramesSinceCut = 0u;
+    else if (state.FramesSinceCut < kDecayFrames)
+        ++state.FramesSinceCut;
+
+    ClusterLODCameraCutResult result{};
+    result.IsCutFrame = isCut;
+    result.DisablePhase1Hzb = isCut;
+    const uint32 age = state.FramesSinceCut;
+    if (age < kFullRelaxFrames)
+    {
+        result.RenderErrorScale = 1.0f + kMaxRelaxDelta;
+    }
+    else if (age < kDecayFrames)
+    {
+        const float t = static_cast<float>(kDecayFrames - age) * 0.25f;
+        result.RenderErrorScale = 1.0f + kMaxRelaxDelta * (t * t);
+    }
+    else
+    {
+        result.RenderErrorScale = 1.0f;
+    }
+    return result;
+}
+
 void ClusterLODSoftwareRasterizer::RecordDagTraverse(CommandList& cmd,
                                                      const ClusterLODDagTraverseInputs& in,
                                                      uint32 workgroupCount)

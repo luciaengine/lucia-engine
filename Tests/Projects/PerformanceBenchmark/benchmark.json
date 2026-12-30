@@ -146,6 +146,19 @@
       "requiredActiveMonitors": [
         "ClusterLOD.SplitInstances"
       ],
+      "requiredZeroMonitors": [
+        "ClusterLOD.GpuDroppedClusters",
+        "ClusterLOD.GpuDagDropped",
+        "ClusterLOD.GpuClipped"
+      ],
+      "monitors": [
+        "ClusterLOD.GpuSwClusters",
+        "ClusterLOD.GpuHwClusters",
+        "ClusterLOD.GpuRetryClusters",
+        "ClusterLOD.GpuSelectedTriangles",
+        "ClusterLOD.GpuHzbCulled",
+        "ClusterLOD.GpuHzbRecovered"
+      ],
       "requiredPasses": [],
       "poses": [
         {
@@ -246,22 +259,6 @@
           ],
           "yawDeg": 0,
           "pitchDeg": 0
-        }
-      ]
-    },
-    "NordicForest": {
-      "scene": "Scenes/NordicForest.scene",
-      "description": "Splats-forward parity scene for the basin target pose: the nordic forest tour basin with hero near-mesh trees removed, 0.25 planar-mirror scale, 64 fog slices and quarter-rate DDGI glossy resolve. Tree, terrain and water assets live in the lane evidence project; run it with --asset-root there.",
-      "poses": [
-        {
-          "name": "basin",
-          "position": [
-            0.0,
-            145.0,
-            -353.0
-          ],
-          "yawDeg": 1.14,
-          "pitchDeg": -7.65
         }
       ]
     }

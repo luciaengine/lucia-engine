@@ -92,5 +92,6 @@ void main()
                          : (state.visibleCapacity - 1u - atomicAdd(state.hwCount, 1u));
     cand.flags = useSw ? 1u : 0u;
     visible[outSlot] = cand;
+    atomicAdd(state.selectedTriangles, cluster.geomRange.w);
     atomicAdd(stats.recovered, 1u);
 }

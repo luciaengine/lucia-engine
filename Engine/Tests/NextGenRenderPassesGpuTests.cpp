@@ -1495,6 +1495,121 @@ TEST(NextGenRenderPassesGpuTests, NextGenDebugOverlayVisualizesAllFiveModesWitho
     device->Shutdown();
 }
 
+TEST(NextGenRenderPassesGpuTests, NextGenDebugOverlaySupportsSplitWipeIsolationAndInstanceSaltedHash)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "Headless Vulkan device unavailable";
+
+    constexpr uint32_t kSize = 32u;
+    const std::vector<glm::vec4> sceneColor(kSize * kSize, glm::vec4(0.10f, 0.20f, 0.30f, 1.0f));
+    std::vector<uint32_t> visBufData(kSize * kSize * 2u, 0u);
+    for (uint32_t y = 0u; y < kSize; ++y)
+    {
+        for (uint32_t x = 0u; x < kSize; ++x)
+        {
+            const uint32_t idx = y * kSize + x;
+            visBufData[idx] = std::bit_cast<uint32_t>(0.5f);
+            // Left half -> visible entry 0 (instance 0, cluster 0); right half -> entry 1 (instance 1, cluster 0).
+            const uint32_t entryIdx = (x < kSize / 2u) ? 0u : 1u;
+            visBufData[kSize * kSize + idx] = ((entryIdx + 1u) << 7u) | 1u;
+        }
+    }
+    const std::array<glm::uvec4, 2> visibleEntries = {
+        glm::uvec4(0u, 0u, 0u, 0u),
+        glm::uvec4(1u, 0u, 0u, 0u),
+    };
+
+    NextGenDebugOverlayFeature feature;
+    auto runOverlay = [&](float splitPos, uint32_t isolatedInst) -> std::vector<glm::vec4>
+    {
+        RenderGraph::RGResourcePool persistent(device.get());
+        RenderGraph::RGTransientPool transient(device.get());
+        RenderGraph::RGUploadRing ring(device.get(), 2, 1024 * 1024);
+        RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+        frame.BeginFrame(1u);
+
+        NextGenDebugOverlayInputs in{};
+        in.SceneColor = UploadRgba16fTexture(frame, *device, "SplitScene", kSize, kSize, sceneColor);
+        in.Width = kSize;
+        in.Height = kSize;
+        in.Mode = Passes::NextGenDebugView::ClusterLodId;
+        in.SplitPosition = splitPos;
+        in.IsolatedInstance = isolatedInst;
+
+        BufferDesc visDesc{};
+        visDesc.size = visBufData.size() * sizeof(uint32_t);
+        visDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+        visDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        in.ClusterLodVisBuffer = frame.CreateBuffer("SplitVis", visDesc);
+        in.ClusterLodVisBufferBytes = visDesc.size;
+
+        BufferDesc listDesc{};
+        listDesc.size = sizeof(visibleEntries);
+        listDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
+        listDesc.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        in.ClusterLodVisibleBuffer = frame.CreateBuffer("SplitVisible", listDesc);
+        in.ClusterLodVisibleBufferBytes = listDesc.size;
+
+        const auto visStg = frame.AllocUpload(visDesc.size, 16u);
+        const auto listStg = frame.AllocUpload(listDesc.size, 16u);
+        std::memcpy(visStg.Ptr, visBufData.data(), visDesc.size);
+        std::memcpy(listStg.Ptr, visibleEntries.data(), listDesc.size);
+        frame.AddPass(
+            "Upload.SplitVis", PassPhase::kDefault,
+            [b0 = in.ClusterLodVisBuffer, b1 = in.ClusterLodVisibleBuffer](RenderGraph::RGPassBuilder& p)
+            {
+                p.Write(b0, RenderGraph::RGBufferWrite::CopyDst);
+                p.Write(b1, RenderGraph::RGBufferWrite::CopyDst);
+            },
+            [visStg, listStg, b0 = in.ClusterLodVisBuffer, b1 = in.ClusterLodVisibleBuffer, sz0 = visDesc.size,
+             sz1 = listDesc.size](RenderGraph::RGContext& ctx)
+            {
+                ctx.Cmd->CopyBuffer(visStg.Buffer, ctx.GetBuffer(b0), sz0, visStg.Offset, 0u);
+                ctx.Cmd->CopyBuffer(listStg.Buffer, ctx.GetBuffer(b1), sz1, listStg.Offset, 0u);
+            });
+
+        const auto outRg = feature.DeclarePass(frame, *device, in);
+        EXPECT_TRUE(feature.IsReady());
+        auto ticket = RequestTextureReadbackRG(device.get(), frame, outRg, "SplitRb");
+        frame.Execute();
+        OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+        device->WaitForIdle();
+        ViewReadbackResult rb{};
+        EXPECT_TRUE(ticket->TryGet(rb));
+        return UnpackRgba16fReadback(rb);
+    };
+
+    // 1. Instance-salted hash distinguishes two instances sharing clusterIndex=0.
+    const auto full = runOverlay(1.0f, 0xFFFFFFFFu);
+    ASSERT_EQ(full.size(), kSize * kSize);
+    const glm::vec4 inst0 = full[16u * kSize + 4u];
+    const glm::vec4 inst1 = full[16u * kSize + 24u];
+    const float instDiff = std::abs(inst0.r - inst1.r) + std::abs(inst0.g - inst1.g) + std::abs(inst0.b - inst1.b);
+    EXPECT_GT(instDiff, 0.02f) << "Neighboring instances with identical clusterIndex must get distinct colors";
+
+    // 2. Split wipe at 0.5 tints the left side and preserves scene color on the right side.
+    const auto split = runOverlay(0.5f, 0xFFFFFFFFu);
+    const glm::vec4 left = split[16u * kSize + 4u];
+    const glm::vec4 right = split[16u * kSize + 28u];
+    EXPECT_GT(std::abs(left.r - 0.10f) + std::abs(left.g - 0.20f) + std::abs(left.b - 0.30f), 0.02f);
+    EXPECT_NEAR(right.r, 0.10f, 0.01f);
+    EXPECT_NEAR(right.g, 0.20f, 0.01f);
+    EXPECT_NEAR(right.b, 0.30f, 0.01f);
+
+    // 3. Single-instance isolation keeps instance 0 unshaded while tinting instance 1.
+    const auto iso = runOverlay(1.0f, 1u);
+    const glm::vec4 iso0 = iso[16u * kSize + 4u];
+    const glm::vec4 iso1 = iso[16u * kSize + 24u];
+    EXPECT_NEAR(iso0.r, 0.10f, 0.01f);
+    EXPECT_NEAR(iso0.g, 0.20f, 0.01f);
+    EXPECT_NEAR(iso0.b, 0.30f, 0.01f);
+    EXPECT_GT(std::abs(iso1.r - 0.10f) + std::abs(iso1.g - 0.20f) + std::abs(iso1.b - 0.30f), 0.02f);
+
+    feature.OnDeviceRebuilt(nullptr);
+    device->Shutdown();
+}
+
 TEST(NextGenRenderPassesGpuTests, GiCellHashingAndDebugOverlayStayStableOnAxisAlignedBoundaryPlane)
 {
     using GameEngine::Engine::Renderer::ComputeRadianceCellKey;

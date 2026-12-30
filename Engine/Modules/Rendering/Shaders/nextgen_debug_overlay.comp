@@ -7,7 +7,8 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(push_constant) uniform DebugOverlayPC
 {
-    uvec4 extentAndMode; // x = width, y = height, z = mode [1..5], w = availMask (bit0=VRS, bit1=WorldPos/Depth, bit2=Reactive, bit3=ClodVis, bit4=RestirDirect, bit5=WorldNormal)
+    uvec4 extentAndMode; // x = width, y = height, z = mode [1..5], w = availMask (bit0=VRS, bit1=WorldPos/Depth, bit2=Reactive, bit3=ClodVis, bit4=RestirDirect, bit5=WorldNormal, bit6=ClodVisible)
+    vec4 splitAndIsolate; // x = splitPos [0..1], y = slope, z = isolatedInstanceBits (uint bits, 0xFFFFFFFF = all), w = unused
 } uPC;
 
 layout(set = 0, binding = 0) uniform sampler2D uSceneColor;
@@ -25,6 +26,10 @@ layout(std140, set = 0, binding = 8) uniform WorldPosUnprojBlock
 {
     WorldPosDepthUnprojData unproj;
 } uWorldPosUnproj;
+layout(std430, set = 0, binding = 9) readonly buffer VisibleClusterBlock
+{
+    uvec4 visible[];
+} uClodVisible;
 
 vec3 HashColor(uint idx)
 {
@@ -163,10 +168,26 @@ void main()
             const uint visId = uClodVis.visData[width * height + pxIdx];
             if (visId != 0u)
             {
-                const uint clusterId = visId >> 7u;
+                const uint rawCluster = visId >> 7u;
+                const uint visClusterIdx = (rawCluster > 0u) ? (rawCluster - 1u) : 0u;
                 const uint triId = visId & 0x7Fu;
-                const vec3 clusCol = HashColor(clusterId) * (0.75 + 0.25 * fract(float(triId) * 0.37));
-                outRgb = mix(sceneCol.rgb, clusCol, 0.80);
+                const uint isolatedInst = floatBitsToUint(uPC.splitAndIsolate.z);
+                uint hashKey = visClusterIdx;
+                bool keepTint = true;
+                if ((avail & 64u) != 0u && rawCluster > 0u && visClusterIdx < uint(uClodVisible.visible.length()))
+                {
+                    const uvec4 entry = uClodVisible.visible[visClusterIdx];
+                    const uint instId = entry.x;
+                    const uint clusId = entry.y;
+                    hashKey = (clusId * 2654435761u) ^ (instId * 2246822519u);
+                    if (isolatedInst != 0xFFFFFFFFu && instId != isolatedInst)
+                        keepTint = false;
+                }
+                if (keepTint)
+                {
+                    const vec3 clusCol = HashColor(hashKey) * (0.75 + 0.25 * fract(float(triId) * 0.37));
+                    outRgb = mix(sceneCol.rgb, clusCol, 0.80);
+                }
             }
             else
             {
@@ -178,6 +199,27 @@ void main()
         {
             const ivec2 tile = px / 16;
             outRgb = mix(sceneCol.rgb, HashColor(uint(tile.x * 17 + tile.y * 53)), 0.40);
+        }
+    }
+
+    const float splitPos = clamp(uPC.splitAndIsolate.x, 0.0, 1.0);
+    if (splitPos < 0.999)
+    {
+        if (splitPos <= 0.001)
+        {
+            outRgb = sceneCol.rgb;
+        }
+        else
+        {
+            const vec2 uv = (vec2(px) + 0.5) / vec2(max(width, 1u), max(height, 1u));
+            const float slope = uPC.splitAndIsolate.y;
+            const float diagonal = uv.x + (uv.y - 0.5) * slope;
+            const float edge = splitPos * (1.0 + slope) - 0.5 * slope;
+            const float splitMask = 1.0 - smoothstep(-0.0015, 0.0015, diagonal - edge);
+            outRgb = mix(sceneCol.rgb, outRgb, splitMask);
+            const float lineDist = abs(diagonal - edge);
+            if (lineDist < 0.0018)
+                outRgb = mix(outRgb, vec3(0.95, 0.97, 1.0), 0.75);
         }
     }
 

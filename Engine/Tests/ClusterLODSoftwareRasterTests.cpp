@@ -247,6 +247,7 @@ TEST_F(ClusterLODSoftwareRasterTest, CullSplitsSmallLargeFrustumAndRequestsMissi
     EXPECT_EQ(st->swCount, 2u); // cSmall + cMissing
     EXPECT_EQ(st->hwCount, 1u); // cLarge
     EXPECT_EQ(st->droppedCount, 0u);
+    EXPECT_EQ(st->selectedTriangles, 3u);
     m_Device->UnmapBuffer(stateReadback);
 
     const auto* reqs = static_cast<const uint32*>(m_Device->MapBuffer(reqReadback));
@@ -1976,6 +1977,144 @@ TEST_F(ClusterLODSoftwareRasterTest, VoxelBrickClusterRendersAndStampsVisibility
     EXPECT_EQ(visHits, depthHits);
     EXPECT_EQ(out[0u], 0u); // Top-left corner stays empty.
     m_Device->UnmapBuffer(rbBuf);
+}
+
+TEST_F(ClusterLODSoftwareRasterTest, CameraCutRelaxesErrorAndDisablesPhase1HzbThenDecays)
+{
+    ClusterLODCameraCutState state{};
+    const auto first = AdvanceClusterLODCameraCut(
+        state, Mathematics::WorldPosition{0.0, 0.0, 0.0}, Mathematics::Vector3{0.0f, 0.0f, 1.0f});
+    EXPECT_TRUE(first.IsCutFrame);
+    EXPECT_TRUE(first.DisablePhase1Hzb);
+    EXPECT_NEAR(first.RenderErrorScale, 1.93f, 1e-4f);
+
+    // Small steady motion keeps Phase-1 HZB enabled and decays relaxation back to 1.0 by frame 6.
+    const auto age1 = AdvanceClusterLODCameraCut(
+        state, Mathematics::WorldPosition{0.1, 0.0, 0.0}, Mathematics::Vector3{0.0f, 0.0f, 1.0f});
+    EXPECT_FALSE(age1.IsCutFrame);
+    EXPECT_FALSE(age1.DisablePhase1Hzb);
+    EXPECT_NEAR(age1.RenderErrorScale, 1.93f, 1e-4f);
+
+    ClusterLODCameraCutResult last{};
+    for (int i = 0; i < 6; ++i)
+    {
+        last = AdvanceClusterLODCameraCut(
+            state, Mathematics::WorldPosition{0.1 + 0.05 * i, 0.0, 0.0}, Mathematics::Vector3{0.0f, 0.0f, 1.0f});
+    }
+    EXPECT_FALSE(last.IsCutFrame);
+    EXPECT_NEAR(last.RenderErrorScale, 1.0f, 1e-4f);
+
+    // Position jump > 4 m triggers a cut.
+    const auto jumped = AdvanceClusterLODCameraCut(
+        state, Mathematics::WorldPosition{10.0, 0.0, 0.0}, Mathematics::Vector3{0.0f, 0.0f, 1.0f});
+    EXPECT_TRUE(jumped.IsCutFrame);
+    EXPECT_TRUE(jumped.DisablePhase1Hzb);
+    EXPECT_NEAR(jumped.RenderErrorScale, 1.93f, 1e-4f);
+
+    // Orientation snap triggers a cut even with no translation.
+    const auto snapped = AdvanceClusterLODCameraCut(
+        state, Mathematics::WorldPosition{10.0, 0.0, 0.0}, Mathematics::Vector3{1.0f, 0.0f, 0.0f});
+    EXPECT_TRUE(snapped.IsCutFrame);
+    EXPECT_TRUE(snapped.DisablePhase1Hzb);
+}
+
+TEST_F(ClusterLODSoftwareRasterTest, DagTraverseRequestsPagesUnderUnrelaxedThresholdDuringCut)
+{
+    constexpr uint32 kW = 128u;
+    constexpr uint32 kH = 128u;
+    const Mathematics::Matrix4x4 proj = Mathematics::MakePerspectiveLH_ZO_ReverseZ(1.04719755f, 1.0f, 0.1f, 500.0f);
+    const Mathematics::Matrix4x4 view = Mathematics::MakeLookAtLH(
+        Mathematics::Vector3(0.0f, 0.0f, 0.0f),
+        Mathematics::Vector3(0.0f, 0.0f, 1.0f),
+        Mathematics::Vector3(0.0f, 1.0f, 0.0f));
+    const Mathematics::Matrix4x4 viewProj = proj * view;
+
+    ClusterLODCullViewGPU viewGpu{};
+    std::memcpy(viewGpu.viewProj, &viewProj[0][0], sizeof(viewGpu.viewProj));
+    ClusterLODSoftwareRasterizer::ExtractReverseZFrustumPlanes(viewProj, viewGpu.frustumPlanes);
+    viewGpu.cameraPosAndNear[3] = 0.1f;
+    viewGpu.viewportAndError[0] = static_cast<float>(kW);
+    viewGpu.viewportAndError[1] = static_cast<float>(kH);
+    viewGpu.viewportAndError[2] = 1000.0f; // Heavily relaxed render threshold
+    viewGpu.viewportAndError[3] = proj[1][1] * static_cast<float>(kH) * 0.5f;
+    viewGpu.candidateAndHzb[0] = 1u;
+    viewGpu.candidateAndHzb[1] = 0u;
+    viewGpu.candidateAndHzb[2] = 0u;
+    viewGpu.extraParams[0] = kClusterLODSoftwareMaxDiameterPx;
+    viewGpu.extraParams[3] = 1.0f; // Unrelaxed page-request threshold
+
+    ClusterLODInstanceGPU inst{};
+    ClusterLODNodeGPU root{};
+    root.boundSphere[2] = 10.0f;
+    root.boundSphere[3] = 1.0f;
+    root.lodSphere[2] = 10.0f;
+    root.lodSphere[3] = 5.0f; // Projected error > 1.0 px, < 1000.0 px
+    root.childAndPage[0] = 0u;
+    root.childAndPage[1] = 2u; // Has children, not installed
+    root.childAndPage[2] = 0u;
+    root.childAndPage[3] = 0u;
+    root.pageInfo[0] = 3u; // Page slot 3
+
+    ClusterLODDagQueueItemGPU seed{0u, 0u, 0u, 0u};
+    ClusterLODDagStateGPU dagState{};
+    dagState.inCount = 1u;
+    dagState.maxQueueCapacity = 16u;
+    dagState.maxCandidateCapacity = 16u;
+    dagState.maxRetryCapacity = 16u;
+    const std::vector<ClusterLODDagQueueItemGPU> zeroQueue(16u);
+    const std::vector<ClusterLODVisibleClusterGPU> zeroCand(16u);
+    const std::vector<uint32> zeroReqs(8u, 0u);
+    const std::vector<uint32> zeroVisited(8u, 0u);
+
+    const BufferHandle viewBuf = MakeBuffer(&viewGpu, sizeof(viewGpu), BufferUsage::Uniform, BufferMemoryUsage::Upload);
+    const BufferHandle instBuf = MakeBuffer(&inst, sizeof(inst), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle nodeBuf = MakeBuffer(&root, sizeof(root), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle qInBuf = MakeBuffer(&seed, sizeof(seed), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle stateBuf = MakeBuffer(&dagState, sizeof(dagState), BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle qOutBuf = MakeBuffer(zeroQueue.data(), zeroQueue.size() * sizeof(ClusterLODDagQueueItemGPU),
+                                            BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle candBuf = MakeBuffer(zeroCand.data(), zeroCand.size() * sizeof(ClusterLODVisibleClusterGPU),
+                                            BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle reqBuf = MakeBuffer(zeroReqs.data(), zeroReqs.size() * sizeof(uint32),
+                                           BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle visitedBuf = MakeBuffer(zeroVisited.data(), zeroVisited.size() * sizeof(uint32),
+                                               BufferUsage::Storage, BufferMemoryUsage::Upload);
+    const BufferHandle reqReadback = m_Device->CreateReadbackBuffer(8u * sizeof(uint32));
+    m_Buffers.push_back(reqReadback);
+
+    ClusterLODDagTraverseInputs din{};
+    din.ViewBuffer = viewBuf;
+    din.InstancesBuffer = instBuf;
+    din.InstancesSize = sizeof(inst);
+    din.NodesBuffer = nodeBuf;
+    din.NodesSize = sizeof(root);
+    din.QueueInBuffer = qInBuf;
+    din.QueueInSize = sizeof(seed);
+    din.HzbTexture = MakeZeroHzb();
+    din.HzbSampler = m_PointSampler;
+    din.DagStateBuffer = stateBuf;
+    din.QueueOutBuffer = qOutBuf;
+    din.QueueOutSize = zeroQueue.size() * sizeof(ClusterLODDagQueueItemGPU);
+    din.CandidatesOutBuffer = candBuf;
+    din.CandidatesOutSize = zeroCand.size() * sizeof(ClusterLODVisibleClusterGPU);
+    din.PageRequestsBuffer = reqBuf;
+    din.PageRequestsSize = 8u * sizeof(uint32);
+    din.VisitedNodesBuffer = visitedBuf;
+    din.VisitedNodesSize = 8u * sizeof(uint32);
+
+    auto cl = m_Device->CreateCommandList(IDevice::QueueType::Graphics);
+    cl->Begin();
+    m_Rasterizer.RecordDagTraverse(*cl, din, 1u);
+    cl->Barrier(ResourceBarrier::CreateBufferBarrier(reqBuf, ResourceState::UnorderedAccess, ResourceState::CopySource));
+    cl->CopyBuffer(reqBuf, reqReadback, 8u * sizeof(uint32));
+    cl->End();
+    m_Device->ExecuteCommandLists({cl.get()});
+    m_Device->WaitForIdle();
+
+    const auto* reqs = static_cast<const uint32*>(m_Device->MapBuffer(reqReadback));
+    ASSERT_NE(reqs, nullptr);
+    EXPECT_GE(reqs[3], 2u) << "Page request must use unrelaxed extraParams.w during camera-cut relaxation";
+    m_Device->UnmapBuffer(reqReadback);
 }
 
 } // namespace

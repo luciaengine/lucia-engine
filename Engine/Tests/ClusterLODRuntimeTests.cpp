@@ -1,5 +1,6 @@
 #include "Engine/Rendering/ClusterLOD/ClusterLODFeature.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODCut.h"
+#include "Engine/Rendering/ClusterLOD/ClusterLODVisPipelineFeature.h"
 
 #include "Assets/AssetManager.h"
 #include "Assets/ClusterLOD/MeshClusterLODAsset.h"
@@ -2378,6 +2379,178 @@ TEST_F(ClusterLODRuntimeTest, MetalDirectGpuFileIoLoadsExactFileSliceIntoGpuBuff
 
     dev->UnmapBuffer(dst);
     dev->DestroyBuffer(dst);
+}
+
+TEST_F(ClusterLODRuntimeTest, MixedConsumerWorldStreamsFinePagesIntoGpuPoolWithoutMutatingCoarseHandles)
+{
+    m_World.Create().Set<Components::DDGIVolume>({}).Set<Components::WorldTransform>({});
+    m_World.Create().Set<Components::ReflectionProbe>({}).Set<Components::WorldTransform>({});
+    m_World.Create().Set<Components::PlanarReflection>({}).Set<Components::WorldTransform>({});
+    m_World.ProcessCommands();
+
+    m_Feature->SetGpuSoftwareRasterEnabled(true);
+    Prepare();
+    EXPECT_EQ(CurrentHandle(), m_Coarse);
+
+    const auto initialSnap = m_Feature->GetCachedGpuSceneSnapshot(m_World.GetWorldId());
+    ASSERT_NE(initialSnap, nullptr);
+    ASSERT_GT(initialSnap->PageCount, 0u);
+    const uint32 initialNodes = static_cast<uint32>(initialSnap->Nodes.size());
+
+    // Request every page from the GPU snapshot while PolicyBlocked is active.
+    std::vector<uint32> reqs(initialSnap->PageCount, 64u);
+    m_Feature->ApplyGpuPageRequests(m_World.GetWorldId(), reqs);
+
+    const bool streamed = GameEngine::Tests::WaitUntil([&]
+    {
+        Prepare();
+        const auto snap = m_Feature->GetCachedGpuSceneSnapshot(m_World.GetWorldId());
+        if (!snap)
+            return false;
+        return snap->PoolRevision > initialSnap->PoolRevision || snap->Nodes.size() > initialNodes ||
+               m_Feature->GetDirectStreamedPageCount() > 0u;
+    }, std::chrono::seconds(15));
+
+    EXPECT_TRUE(streamed) << "GPU page streaming must stay active in mixed DDGI/probe worlds";
+    EXPECT_EQ(CurrentHandle(), m_Coarse) << "Legacy ECS handle must remain coarse in mixed worlds";
+    m_Feature->SetGpuSoftwareRasterEnabled(false);
+}
+
+TEST_F(ClusterLODRuntimeTest, DynamicPageRequestReadbackHandlesMoreThan1024Slots)
+{
+    ASSERT_NO_FATAL_FAILURE(PrepareUntilFine());
+    constexpr uint32 kSlots = 2048u;
+    std::vector<uint32> srcData(kSlots, 0u);
+    srcData[2000u] = 77u;
+
+    RenderGraph::RGResourcePool persistent(m_Device.get());
+    RenderGraph::RGTransientPool transient(m_Device.get());
+    RenderGraph::RGUploadRing ring(m_Device.get(), 2u, 1024u * 1024u);
+
+    BufferDesc bd{};
+    bd.size = kSlots * sizeof(uint32);
+    bd.usage = static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferSrc | BufferUsage::TransferDst);
+    bd.memoryUsage = BufferMemoryUsage::DeviceLocal;
+    bd.debugName = "Test.LargePageReqSrc";
+
+    for (uint64 frameIdx = 1u; frameIdx <= 6u; ++frameIdx)
+    {
+        RenderGraph::RGFrame frame(m_Device.get(), &persistent, &transient, &ring);
+        frame.BeginFrame(frameIdx);
+        const auto rgSrc = frame.CreateBuffer("Test.LargePageReqSrc", bd);
+        const auto upload = frame.AllocUpload(bd.size, 16u);
+        ASSERT_TRUE(upload.Valid());
+        std::memcpy(upload.Ptr, srcData.data(), bd.size);
+        frame.AddPass(
+            "Test.WriteLargePageReqs", PassPhase::kEarlySetup,
+            [rgSrc](RenderGraph::RGPassBuilder& p) { p.Write(rgSrc, RenderGraph::RGBufferWrite::CopyDst); },
+            [rgSrc, upload, sz = bd.size](RenderGraph::RGContext& ctx)
+            {
+                if (ctx.Cmd)
+                    ctx.Cmd->CopyBuffer(upload.Buffer, ctx.GetBuffer(rgSrc), sz, upload.Offset, 0u);
+            });
+        m_Feature->DeclareGpuPageRequestReadback(*m_Device, frame, m_World.GetWorldId(), rgSrc, kSlots);
+        frame.Execute();
+        m_Feature->OnFrameSubmittedRG(frame, frame.SubmissionToken());
+        m_Device->WaitForIdle();
+        m_Feature->PollGpuPageRequestReadbacks();
+        m_Feature->OnFrameStreamRetiredRG(frame);
+        const auto reqs = m_Feature->GetRecordedGpuPageRequests(m_World.GetWorldId());
+        if (reqs.size() == kSlots)
+        {
+            EXPECT_EQ(reqs[2000u], 77u);
+            return;
+        }
+    }
+    FAIL() << "Expected dynamic page request readback to return all 2048 slots";
+}
+
+TEST_F(ClusterLODRuntimeTest, GpuTelemetryReadbackReportsCountsOverflowAndMetrics)
+{
+    ASSERT_NO_FATAL_FAILURE(PrepareUntilFine());
+
+    ClusterLODCullStateGPU cull{};
+    cull.swCount = 11u;
+    cull.hwCount = 7u;
+    cull.retryCount = 3u;
+    cull.droppedCount = 2u;
+    cull.visibleCapacity = 64u;
+    cull.gpuCandidateCount = 25u;
+    cull.selectedTriangles = 1234u;
+
+    ClusterLODDagStateGPU dag{};
+    dag.droppedCount = 1u;
+
+    ClusterLODOcclusionStatsGPU occ{};
+    occ.Tested = 40u;
+    occ.Culled = 12u;
+    occ.Recovered = 5u;
+
+    RenderGraph::RGResourcePool persistent(m_Device.get());
+    RenderGraph::RGTransientPool transient(m_Device.get());
+    RenderGraph::RGUploadRing ring(m_Device.get(), 2u, 1024u * 1024u);
+
+    auto makeBuf = [&](RenderGraph::RGFrame& frame, const void* data, uint64 size, const char* name)
+    {
+        BufferDesc bd{};
+        bd.size = size;
+        bd.usage = static_cast<uint32>(BufferUsage::Storage | BufferUsage::TransferSrc | BufferUsage::TransferDst);
+        bd.memoryUsage = BufferMemoryUsage::DeviceLocal;
+        bd.debugName = name;
+        const auto buf = frame.CreateBuffer(name, bd);
+        const auto upload = frame.AllocUpload(size, 16u);
+        std::memcpy(upload.Ptr, data, size);
+        frame.AddPass(
+            name, PassPhase::kEarlySetup,
+            [buf](RenderGraph::RGPassBuilder& p) { p.Write(buf, RenderGraph::RGBufferWrite::CopyDst); },
+            [buf, upload, size](RenderGraph::RGContext& ctx)
+            {
+                if (ctx.Cmd)
+                    ctx.Cmd->CopyBuffer(upload.Buffer, ctx.GetBuffer(buf), size, upload.Offset, 0u);
+            });
+        return buf;
+    };
+
+    ClusterLODFeature::GpuTelemetry got{};
+    bool resolved = false;
+    for (uint64 frameIdx = 1u; frameIdx <= 6u; ++frameIdx)
+    {
+        RenderGraph::RGFrame frame(m_Device.get(), &persistent, &transient, &ring);
+        frame.BeginFrame(frameIdx);
+        const auto rgCull = makeBuf(frame, &cull, sizeof(cull), "Test.TelemetryCull");
+        const auto rgDag = makeBuf(frame, &dag, sizeof(dag), "Test.TelemetryDag");
+        const auto rgOcc = makeBuf(frame, &occ, sizeof(occ), "Test.TelemetryOcc");
+        m_Feature->DeclareGpuTelemetryReadback(*m_Device, frame, m_World.GetWorldId(), rgCull, rgDag, rgOcc);
+        frame.Execute();
+        m_Feature->OnFrameSubmittedRG(frame, frame.SubmissionToken());
+        m_Device->WaitForIdle();
+        m_Feature->PollGpuTelemetryReadbacks();
+        m_Feature->OnFrameStreamRetiredRG(frame);
+        got = m_Feature->GetLastGpuTelemetry(m_World.GetWorldId());
+        if (got.SelectedTriangles == 1234u)
+        {
+            resolved = true;
+            break;
+        }
+    }
+
+    ASSERT_TRUE(resolved);
+    EXPECT_EQ(got.SwClusters, 11u);
+    EXPECT_EQ(got.HwClusters, 7u);
+    EXPECT_EQ(got.RetryClusters, 3u);
+    EXPECT_EQ(got.DroppedClusters, 2u);
+    EXPECT_EQ(got.DagDropped, 1u);
+    EXPECT_EQ(got.HzbTested, 40u);
+    EXPECT_EQ(got.HzbCulled, 12u);
+    EXPECT_EQ(got.HzbRecovered, 5u);
+    EXPECT_TRUE(got.Clipped);
+
+    float clippedMetric = 0.0f;
+    ASSERT_TRUE(Debug::DebugMetrics::Get().GetLatest("ClusterLOD.GpuClipped", clippedMetric));
+    EXPECT_FLOAT_EQ(clippedMetric, 1.0f);
+    float triMetric = 0.0f;
+    ASSERT_TRUE(Debug::DebugMetrics::Get().GetLatest("ClusterLOD.GpuSelectedTriangles", triMetric));
+    EXPECT_FLOAT_EQ(triMetric, 1234.0f);
 }
 
 } // namespace

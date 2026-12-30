@@ -122,8 +122,9 @@ void main()
     bool childrenMissing = (clusterFlags & GE_CLOD_CLUSTER_FLAG_CHILDREN_MISSING) != 0u;
     uint pageIndex = floatBitsToUint(cluster.lodErrorAndFlags.z);
     float errThreshold = uView.viewportAndError.z;
+    float pageReqThreshold = (uView.extraParams.w > 0.0) ? uView.extraParams.w : errThreshold;
 
-    if (childrenMissing && selfErrPx > errThreshold && pageIndex < uint(pageRequests.length()))
+    if (childrenMissing && selfErrPx > pageReqThreshold && pageIndex < uint(pageRequests.length()))
     {
         uint prio = min(0x00FFFFFFu, max(GE_CLOD_REQUEST_LOWEST_LOAD, uint(selfErrPx * GE_CLOD_REQUEST_PER_PIXEL)));
         atomicMax(pageRequests[pageIndex], prio);
@@ -167,4 +168,5 @@ void main()
                          : (state.visibleCapacity - 1u - atomicAdd(state.hwCount, 1u));
     cand.flags = useSw ? 1u : 0u;
     visible[outSlot] = cand;
+    atomicAdd(state.selectedTriangles, cluster.geomRange.w);
 }

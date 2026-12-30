@@ -57,12 +57,15 @@ class ClusterLODSoftwareRasterNode final : public IRenderPipelineNode
     std::string m_CompressedWordsOutRef = "ClusterLODCompressedWords";
     std::string m_MaterialsOutRef = "ClusterLODMaterials";
     std::string m_CullStateOutRef = "ClusterLODCullState";
+    std::string m_DagStateOutRef = "ClusterLODDagState";
+    std::string m_VisibleOutRef = "ClusterLODVisible";
     std::string m_IndirectArgsOutRef = "ClusterLODIndirectArgs";
     float m_ErrorThresholdPx = 1.5f;
     float m_SwMaxDiameterPx = kClusterLODSoftwareMaxDiameterPx;
 
     Rendering::IDevice* m_Device = nullptr;
     FlatMap<uint64, std::unique_ptr<WorldPoolState>> m_WorldPoolStates;
+    FlatMap<uint64, ClusterLODCameraCutState> m_ViewCutStates;
     ClusterLODSoftwareRasterizer m_Rasterizer;
     bool m_Attempted = false;
     bool m_Ready = false;

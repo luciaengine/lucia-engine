@@ -1,6 +1,9 @@
 #include "Engine/Rendering/ClusterLOD/ClusterLODFeature.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODCut.h"
 #include "Engine/Rendering/ClusterLOD/ClusterLODGpuBuilder.h"
+#include "Engine/Rendering/ClusterLOD/ClusterLODRangeAllocator.h"
+#include "Engine/Rendering/ClusterLOD/ClusterLODStreamingPolicy.h"
+#include "Engine/Rendering/ClusterLOD/ClusterLODVisPipelineFeature.h"
 
 #include "ClusterLODSplits.h"
 
@@ -44,6 +47,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -60,11 +64,12 @@ using Mathematics::Vector3;
 
 constexpr uint64 kMaximumPageWorkBytes = 64ull << 20;
 // One record per streamed unit; pages of one model unit are shared by every instance.
-constexpr uint32 kMaximumPageRecords = 1024;
+constexpr uint32 kMaximumPageRecords = 16384;
 constexpr uint32 kMaximumPendingReads = 8;
 constexpr uint32 kMaximumAdmissionsPerFrame = 8;
 constexpr uint64 kPageWorkMultiplier = 8;
 constexpr uint64 kUnusedFrameGrace = 30;
+constexpr uint64 kAdmissionRetryGrace = 4;
 // A split registers the resident units of its first cut before it activates.
 constexpr uint32 kMaximumUnitRegistrationsPerFrame = 512;
 // A frame can read fine pages on every queue. Graphics is first: its token is required.
@@ -134,13 +139,24 @@ struct DemandView
     double EyeX = 0.0;
     double EyeY = 0.0;
     double EyeZ = 0.0;
+    Mathematics::WorldPosition LookaheadEye{};
+    Vector3 Forward{0.0f, 0.0f, 1.0f};
+    float HalfConeRad = 3.14159265f;
+    float TurnMarginRad = 0.0f;
+    float BesidePressure = 1.0f;
+    float PicturePressure = 1.0f;
     double ProjectionScaleY = 0.0;
     uint32 Height = 0;
     bool Orthographic = false;
     double Budget = 0.0;
 };
 
-void CollectDemandViews(const RenderServices& services, std::vector<DemandView>& views)
+void CollectDemandViews(const RenderServices& services,
+                        std::vector<DemandView>& views,
+                        FlatMap<uint64, ClusterLODViewMotionState>& viewMotion,
+                        float dtSec,
+                        float besidePressure,
+                        float picturePressure)
 {
     views.clear();
     const bool selectionOff = services.GetMeshGPURegistry().GetLodSelectionMode() == LodSelectionMode::Off;
@@ -149,6 +165,8 @@ void CollectDemandViews(const RenderServices& services, std::vector<DemandView>&
         DemandView sample;
         sample.Layers = view.ActiveRenderLayerMask();
         sample.WorldId = view.worldId;
+        sample.BesidePressure = besidePressure;
+        sample.PicturePressure = picturePressure;
         const uint32 forced = services.ResolveViewForceLOD(view.id);
         sample.MustRefine = forced == 0 || (forced == ~0u && selectionOff);
         sample.Height = services.Views().GetViewWorldViewportHeight(view.id);
@@ -157,6 +175,15 @@ void CollectDemandViews(const RenderServices& services, std::vector<DemandView>&
         {
             const auto camera = services.Views().ResolveCameraData(view.id);
             const auto eye = CameraEye(camera);
+            const Vector3 forward{camera.view[0][2], camera.view[1][2], camera.view[2][2]};
+            auto& motion = viewMotion.GetOrInsert(static_cast<uint64>(view.id));
+            sample.LookaheadEye = UpdateClusterLODViewMotion(motion, eye, forward, dtSec);
+            sample.Forward = motion.PrevForward;
+            sample.TurnMarginRad = motion.TurnMarginRad;
+            const float projX = std::abs(camera.proj[0][0]);
+            const float projY = std::abs(camera.proj[1][1]);
+            if (projX > 1.0e-5f && projY > 1.0e-5f && std::abs(camera.proj[3][3]) <= 0.5f)
+                sample.HalfConeRad = std::atan(std::hypot(1.0f / projX, 1.0f / projY));
             sample.EyeX = eye.X;
             sample.EyeY = eye.Y;
             sample.EyeZ = eye.Z;
@@ -190,6 +217,11 @@ double Demand(std::span<const DemandView> views, const Components::MeshRenderer&
     if (!std::isfinite(scale) || !std::isfinite(worldRadius) ||
         !std::isfinite(offsetX) || !std::isfinite(offsetY) || !std::isfinite(offsetZ))
         return 0.0;
+    const Mathematics::WorldPosition worldCenter{
+        transform.Position.X + offsetX,
+        transform.Position.Y + offsetY,
+        transform.Position.Z + offsetZ,
+    };
     double demand = 0.0;
     for (const DemandView& view : views)
     {
@@ -201,14 +233,27 @@ double Demand(std::span<const DemandView> views, const Components::MeshRenderer&
             continue;
         if (view.Unusable)
             return kMustRefine;
-        const double centerDistance = std::hypot((transform.Position.X - view.EyeX) + offsetX,
-                                                 (transform.Position.Y - view.EyeY) + offsetY,
-                                                 (transform.Position.Z - view.EyeZ) + offsetZ);
+        const double distNow = std::hypot(worldCenter.X - view.EyeX,
+                                          worldCenter.Y - view.EyeY,
+                                          worldCenter.Z - view.EyeZ);
+        const double distAhead = std::hypot(worldCenter.X - view.LookaheadEye.X,
+                                            worldCenter.Y - view.LookaheadEye.Y,
+                                            worldCenter.Z - view.LookaheadEye.Z);
+        const double centerDistance = std::min(distNow, distAhead);
         const double errorPixels = ClusterGroupErrorPx(error, scale, centerDistance, worldRadius, view.ProjectionScaleY,
                                                        view.Height, lodBias, view.Orthographic);
         if (!std::isfinite(errorPixels))
             return kMustRefine;
-        const double threshold = view.Budget * (wasRefined ? kClusterKeepFineBudgetScale : kClusterRefineBudgetScale);
+        const float beside = view.Orthographic
+            ? 0.0f
+            : ComputeClusterLODViewConeBeside(Mathematics::WorldPosition{view.EyeX, view.EyeY, view.EyeZ},
+                                              view.Forward, view.HalfConeRad, view.TurnMarginRad,
+                                              worldCenter, static_cast<float>(worldRadius));
+        const double pressureScale =
+            (1.0 + static_cast<double>(beside) * (static_cast<double>(view.BesidePressure) - 1.0)) *
+            static_cast<double>(view.PicturePressure);
+        const double threshold =
+            view.Budget * (wasRefined ? kClusterKeepFineBudgetScale : kClusterRefineBudgetScale) * pressureScale;
         demand = std::max(demand, errorPixels / threshold);
     }
     return demand;
@@ -285,8 +330,12 @@ bool IsHlodEvicted(const ECS::World& world, ECS::EntityHandle entity)
     return gpu && gpu->hlodEvicted;
 }
 
-constexpr uint32 kMaxGpuPageReadbackSlots = 1024u;
-constexpr uint64 kGpuPageReadbackBytes = static_cast<uint64>(kMaxGpuPageReadbackSlots) * sizeof(uint32);
+constexpr uint32 kInitialGpuPageReadbackSlots = 1024u;
+constexpr uint32 kMaxDynamicGpuPageReadbackSlots = 65536u;
+constexpr uint32 kTelemetryReadbackBytes = 112u; // 48B CullState + 32B DagState + 16B OcclusionStats + 16B pad
+constexpr uint32 kTelemetryFlagCull = 1u;
+constexpr uint32 kTelemetryFlagDag = 2u;
+constexpr uint32 kTelemetryFlagOcclusion = 4u;
 
 uint64 MixHash64(uint64 hash, const void* data, size_t bytes) noexcept
 {
@@ -556,6 +605,18 @@ struct ClusterLODFeature::State
         uint32 PageCount = 0u;
     };
 
+    struct TelemetryReadbackTag
+    {
+        uint64 WorldId = 0u;
+        uint32 ValidMask = 0u;
+    };
+
+    bool AllowGpuPageStreaming() const
+    {
+        return GpuSoftwareRasterEnabled ||
+               Rendering::Passes::GetClusterLodMode() != Rendering::Passes::ClusterLodMode::Off;
+    }
+
     struct MeshSlab
     {
         uint64 Incarnation = 0u;
@@ -615,13 +676,27 @@ struct ClusterLODFeature::State
         std::vector<ClusterLODFeature::GpuSceneSnapshot::BufferPatch> DirtyPatches;
         FlatMap<MeshGPUKey, MeshSlab, MeshGPUKeyLess> Slabs;
         std::vector<uint32> MeshRootNodes;
+        ClusterLODRangeAllocator NodeAlloc;
+        ClusterLODRangeAllocator ClusterAlloc;
+        ClusterLODRangeAllocator VertexAlloc;
+        ClusterLODRangeAllocator IndexAlloc;
+        ClusterLODRangeAllocator MorphDeltaAlloc;
+        ClusterLODRangeAllocator CompDescAlloc;
+        ClusterLODRangeAllocator CompWordsAlloc;
     };
 
     mutable std::mutex SnapshotMutex;
     FlatMap<uint64, std::shared_ptr<const ClusterLODFeature::GpuSceneSnapshot>> CachedSnapshots;
     mutable FlatMap<uint64, std::shared_ptr<CachedGpuGeometry>> CachedGeometries;
     FlatMap<uint64, std::vector<uint32>> LastGpuPageRequests;
+    FlatMap<uint64, ClusterLODFeature::GpuTelemetry> LastGpuTelemetry;
+    FlatMap<uint64, ClusterLODViewMotionState> ViewMotionStates;
+    std::chrono::steady_clock::time_point LastPrepareTime{};
+    bool HasLastPrepareTime = false;
+    float MemoryShortage = 1.0f;
     RenderGraph::RGReadbackRing<PageRequestReadbackTag> ReadbackRing;
+    uint32 ReadbackSlotCapacity = 0u;
+    RenderGraph::RGReadbackRing<TelemetryReadbackTag> TelemetryReadbackRing;
     IDevice* ReadbackDevice = nullptr;
     mutable std::atomic<uint64> GeometryUploadCount{0u};
     mutable std::atomic<uint64> PagePatchCount{0u};
@@ -768,6 +843,8 @@ struct ClusterLODFeature::State
         }
         DirectIoPool->Shutdown();
         ReadbackRing.Destroy(ReadbackDevice);
+        ReadbackSlotCapacity = 0u;
+        TelemetryReadbackRing.Destroy(ReadbackDevice);
         CutOwner.reset();
     }
 
@@ -1131,8 +1208,8 @@ struct ClusterLODFeature::State
         }
     }
 
-    // The page record of a streamed unit, made on first use. Null when the policy blocks pages or
-    // the record limit is reached.
+    // The page record of a streamed unit, made on first use. Null when the policy blocks pages
+    // (unless GPU page streaming is active) or the record limit is reached.
     std::shared_ptr<Page> TrackPage(const GUID& guid, const ModelAsset& model, uint32 unit)
     {
         const auto manifest = model.GetClusterLODManifest();
@@ -1140,7 +1217,7 @@ struct ClusterLODFeature::State
         auto found = Pages.find(key);
         if (found == Pages.end())
         {
-            if (PolicyBlocked || Pages.size() >= kMaximumPageRecords)
+            if ((PolicyBlocked && !AllowGpuPageStreaming()) || Pages.size() >= kMaximumPageRecords)
                 return nullptr;
             const auto& record = manifest->Units[unit];
             auto page = std::make_shared<Page>();
@@ -1574,6 +1651,14 @@ struct ClusterLODFeature::State
             (void)key;
             if (!page->Wanted || page->Retiring)
                 continue;
+            if (PolicyBlocked)
+            {
+                // In mixed DDGI/probe worlds keep fine pages decoded for the GPU pool without
+                // registering them into MeshGPURegistry::ClusterFine or mutating ECS handles.
+                if (AllowGpuPageStreaming())
+                    Request(*page);
+                continue;
+            }
             if (const auto* entry = registry.Find(page->FineHandle); entry && registry.IsEntryDrawable(*entry))
             {
                 ReleaseDecoded(*page);
@@ -1591,15 +1676,16 @@ struct ClusterLODFeature::State
             page->FineHandle = registry.RegisterSubmesh(page->Fine, *page->Decoded, false, MeshGPUStorageDomain::ClusterFine);
             if (const auto* entry = registry.Find(page->FineHandle); entry && registry.IsEntryDrawable(*entry))
             {
-                const bool keepForGpuPool = GpuSoftwareRasterEnabled ||
-                    Rendering::Passes::GetClusterLodMode() != Rendering::Passes::ClusterLodMode::Off;
-                if (!keepForGpuPool)
+                if (!AllowGpuPageStreaming())
                     ReleaseDecoded(*page);
             }
             else
-                // Fine storage is full: no page fits until one retires, so admission waits a grace
-                // period instead of copying and hashing a page every frame.
-                AdmissionRetryEpoch = epoch + kUnusedFrameGrace;
+            {
+                // Fine storage is under pressure: bump shortage so off-frustum pages degrade first
+                // and retry shortly instead of stalling every admission for 30 frames.
+                MemoryShortage = std::min(32.0f, MemoryShortage * 1.15f);
+                AdmissionRetryEpoch = epoch + kAdmissionRetryGrace;
+            }
         }
     }
 
@@ -1880,19 +1966,90 @@ struct ClusterLODFeature::State
                         }
                         const bool hasComp = hier.Compressed.Descriptors.size() == hier.Clusters.size() &&
                             !hier.Compressed.WordStream.empty();
-                        const bool fits =
-                            hasComp == poolHasComp &&
-                            hier.Nodes.size() <= slab->NodeCapacity &&
-                            hier.Clusters.size() <= slab->ClusterCapacity &&
-                            hier.Vertices.size() <= slab->VertexCapacity &&
-                            hier.Indices.size() <= slab->IndexCapacity &&
-                            hier.MorphDeltas.size() <= slab->MorphDeltaCapacity &&
-                            (!hasComp || (hier.Compressed.Descriptors.size() <= slab->CompDescCapacity &&
-                                          hier.Compressed.WordStream.size() <= slab->CompWordsCapacity));
-                        if (!fits)
+                        if (hasComp != poolHasComp)
                         {
                             canPatch = false;
                             break;
+                        }
+                        const uint32 needN = static_cast<uint32>(hier.Nodes.size());
+                        const uint32 needC = static_cast<uint32>(hier.Clusters.size());
+                        const uint32 needV = static_cast<uint32>(hier.Vertices.size());
+                        const uint32 needI = static_cast<uint32>(hier.Indices.size());
+                        const uint32 needMd = static_cast<uint32>(hier.MorphDeltas.size());
+                        const uint32 needCd = hasComp ? static_cast<uint32>(hier.Compressed.Descriptors.size()) : 0u;
+                        const uint32 needCw = hasComp ? static_cast<uint32>(hier.Compressed.WordStream.size()) : 0u;
+
+                        const bool fitsInPlace =
+                            needN <= slab->NodeCapacity &&
+                            needC <= slab->ClusterCapacity &&
+                            needV <= slab->VertexCapacity &&
+                            needI <= slab->IndexCapacity &&
+                            needMd <= slab->MorphDeltaCapacity &&
+                            (!hasComp || (needCd <= slab->CompDescCapacity && needCw <= slab->CompWordsCapacity));
+
+                        if (!fitsInPlace)
+                        {
+                            auto relocate = [](ClusterLODRangeAllocator& alloc, uint32& oldOff, uint32& oldCap,
+                                               uint32 needed, auto growVec)
+                            {
+                                if (needed <= oldCap)
+                                    return false;
+                                if (oldCap > 0u)
+                                    alloc.Free(oldOff, oldCap);
+                                const uint32 reqCap = std::max(needed, oldCap * 2u);
+                                const bool useBack = reqCap * 4u >= alloc.Capacity();
+                                auto range = useBack ? alloc.AllocateFromBack(reqCap) : alloc.Allocate(reqCap);
+                                bool grewBuffer = false;
+                                if (!range.Valid())
+                                {
+                                    const uint32 newTotal = std::max(alloc.Capacity() + reqCap,
+                                                                     alloc.Capacity() * 2u);
+                                    alloc.Grow(newTotal);
+                                    growVec(newTotal);
+                                    range = useBack ? alloc.AllocateFromBack(reqCap) : alloc.Allocate(reqCap);
+                                    grewBuffer = true;
+                                }
+                                oldOff = range.Offset;
+                                oldCap = range.Count;
+                                return grewBuffer;
+                            };
+
+                            bool poolGrew = false;
+                            poolGrew |= relocate(patched->NodeAlloc, slab->NodeOffset, slab->NodeCapacity, needN,
+                                                 [&](uint32 cap) { patched->Nodes.resize(cap); });
+                            poolGrew |= relocate(patched->ClusterAlloc, slab->ClusterOffset, slab->ClusterCapacity, needC,
+                                                 [&](uint32 cap) { patched->Clusters.resize(cap); });
+                            poolGrew |= relocate(patched->VertexAlloc, slab->VertexOffset, slab->VertexCapacity, needV,
+                                                 [&](uint32 cap)
+                                                 {
+                                                     patched->Vertices.resize(cap);
+                                                     if (!patched->VertexSkins.empty())
+                                                         patched->VertexSkins.resize(cap);
+                                                     if (!patched->MorphHeaders.empty())
+                                                         patched->MorphHeaders.resize(cap);
+                                                 });
+                            poolGrew |= relocate(patched->IndexAlloc, slab->IndexOffset, slab->IndexCapacity, needI,
+                                                 [&](uint32 cap) { patched->Indices.resize(cap); });
+                            if (needMd > slab->MorphDeltaCapacity)
+                            {
+                                poolGrew |= relocate(patched->MorphDeltaAlloc, slab->MorphDeltaOffset,
+                                                     slab->MorphDeltaCapacity, needMd,
+                                                     [&](uint32 cap) { patched->MorphDeltas.resize(cap); });
+                            }
+                            if (hasComp)
+                            {
+                                poolGrew |= relocate(patched->CompDescAlloc, slab->CompDescOffset,
+                                                     slab->CompDescCapacity, needCd,
+                                                     [&](uint32 cap) { patched->Compressed.Descriptors.resize(cap); });
+                                poolGrew |= relocate(patched->CompWordsAlloc, slab->CompWordsOffset,
+                                                     slab->CompWordsCapacity, needCw,
+                                                     [&](uint32 cap) { patched->Compressed.WordStream.resize(cap); });
+                            }
+                            if (poolGrew)
+                            {
+                                canPatch = false;
+                                break;
+                            }
                         }
                         writeHierarchyIntoSlab(*patched, *slab, hier, false);
                         using Patch = GpuSceneSnapshot::BufferPatch;
@@ -2058,15 +2215,22 @@ struct ClusterLODFeature::State
                 geom->Clusters.resize(totalClusters);
                 geom->Vertices.resize(totalVerts);
                 geom->Indices.resize(totalIndices);
+                geom->NodeAlloc.Initialize(totalNodes);
+                geom->ClusterAlloc.Initialize(totalClusters);
+                geom->VertexAlloc.Initialize(totalVerts);
+                geom->IndexAlloc.Initialize(totalIndices);
                 if (totalMorphDeltas > 0u)
                 {
                     geom->MorphHeaders.resize(totalVerts);
                     geom->MorphDeltas.resize(totalMorphDeltas);
+                    geom->MorphDeltaAlloc.Initialize(totalMorphDeltas);
                 }
                 if (anyCompressed && totalCompDesc > 0u && totalCompWords > 0u)
                 {
                     geom->Compressed.Descriptors.resize(totalCompDesc);
                     geom->Compressed.WordStream.resize(totalCompWords);
+                    geom->CompDescAlloc.Initialize(totalCompDesc);
+                    geom->CompWordsAlloc.Initialize(totalCompWords);
                 }
 
                 for (size_t slot = 0u; slot < uniqueEntries.size(); ++slot)
@@ -2076,6 +2240,16 @@ struct ClusterLODFeature::State
                     const MeshEntry& e = *uniqueEntries[slot];
                     const MeshGPUKey key{e.Guid, e.MeshIndex};
                     const MeshSlab& slab = builtSlabs[slot];
+                    (void)geom->NodeAlloc.Allocate(slab.NodeCapacity);
+                    (void)geom->ClusterAlloc.Allocate(slab.ClusterCapacity);
+                    (void)geom->VertexAlloc.Allocate(slab.VertexCapacity);
+                    (void)geom->IndexAlloc.Allocate(slab.IndexCapacity);
+                    if (slab.MorphDeltaCapacity > 0u)
+                        (void)geom->MorphDeltaAlloc.Allocate(slab.MorphDeltaCapacity);
+                    if (anyCompressed && slab.CompDescCapacity > 0u)
+                        (void)geom->CompDescAlloc.Allocate(slab.CompDescCapacity);
+                    if (anyCompressed && slab.CompWordsCapacity > 0u)
+                        (void)geom->CompWordsAlloc.Allocate(slab.CompWordsCapacity);
                     writeHierarchyIntoSlab(*geom, slab, hierarchies[slot], false);
                     geom->Slabs.InsertOrAssign(key, slab);
                     geom->MeshRootNodes[slot] = slab.RootNodeIndex;
@@ -2338,6 +2512,15 @@ bool ClusterLODFeature::Initialize(RenderServices& services, AssetManager& asset
     metrics.RegisterMonitor("ClusterLOD.GpuPagePatches", Debug::MonitorType::Quantity, "patches");
     metrics.RegisterMonitor("ClusterLOD.DirectStreamedPages", Debug::MonitorType::Quantity, "pages");
     metrics.RegisterMonitor("ClusterLOD.DirectGpuIoPages", Debug::MonitorType::Quantity, "pages");
+    metrics.RegisterMonitor("ClusterLOD.GpuSwClusters", Debug::MonitorType::Quantity, "clusters");
+    metrics.RegisterMonitor("ClusterLOD.GpuHwClusters", Debug::MonitorType::Quantity, "clusters");
+    metrics.RegisterMonitor("ClusterLOD.GpuRetryClusters", Debug::MonitorType::Quantity, "clusters");
+    metrics.RegisterMonitor("ClusterLOD.GpuDroppedClusters", Debug::MonitorType::Quantity, "clusters");
+    metrics.RegisterMonitor("ClusterLOD.GpuSelectedTriangles", Debug::MonitorType::Quantity, "triangles");
+    metrics.RegisterMonitor("ClusterLOD.GpuDagDropped", Debug::MonitorType::Quantity, "items");
+    metrics.RegisterMonitor("ClusterLOD.GpuHzbCulled", Debug::MonitorType::Quantity, "clusters");
+    metrics.RegisterMonitor("ClusterLOD.GpuHzbRecovered", Debug::MonitorType::Quantity, "clusters");
+    metrics.RegisterMonitor("ClusterLOD.GpuClipped", Debug::MonitorType::Quantity, "flag");
     return true;
 }
 
@@ -2426,7 +2609,21 @@ void ClusterLODFeature::Prepare(ECS::World& world)
 
     std::vector<PendingSplit> splits;
     state.UnsplitCoarseTriangles = 0;
-    CollectDemandViews(services, state.DemandViews);
+    const auto nowTime = std::chrono::steady_clock::now();
+    float dtSec = 0.0f;
+    if (state.HasLastPrepareTime)
+        dtSec = std::chrono::duration<float>(nowTime - state.LastPrepareTime).count();
+    state.LastPrepareTime = nowTime;
+    state.HasLastPrepareTime = true;
+    const uint64 fineOwnedBytes =
+        services.GetMeshGPURegistry().GetStorageDomainCapacityBytes(MeshGPUStorageDomain::ClusterFine);
+    const float fineFill = static_cast<float>(fineOwnedBytes) /
+                           static_cast<float>(MeshGPURegistry::kMaximumClusterFineCapacityBytes);
+    const float workFill = static_cast<float>(state.ChargedBytes) / static_cast<float>(kMaximumPageWorkBytes);
+    state.MemoryShortage = UpdateClusterLODMemoryPressure(state.MemoryShortage, std::max(fineFill, workFill));
+    const ClusterLODMemoryPressureSplit pressure = SplitClusterLODMemoryPressure(state.MemoryShortage);
+    CollectDemandViews(services, state.DemandViews, state.ViewMotionStates, dtSec,
+                       pressure.BesideScale, pressure.PictureScale);
     if (state.FineDomainSupported)
     {
         world.Query<ECS::Read<Components::MeshRenderer>, ECS::Read<Components::WorldTransform>>()
@@ -2596,12 +2793,20 @@ void ClusterLODFeature::DeclareGpuPageRequestReadback(IDevice& device,
     if (state.ReadbackDevice != &device)
     {
         state.ReadbackRing.Destroy(state.ReadbackDevice);
+        state.ReadbackSlotCapacity = 0u;
+        state.TelemetryReadbackRing.Destroy(state.ReadbackDevice);
         state.ReadbackDevice = &device;
     }
-    if (!state.ReadbackRing.IsInitialized())
+    const uint32 clampedCount = std::min(pageCount, kMaxDynamicGpuPageReadbackSlots);
+    if (!state.ReadbackRing.IsInitialized() || clampedCount > state.ReadbackSlotCapacity)
     {
+        uint32 targetCap = std::max(kInitialGpuPageReadbackSlots, state.ReadbackSlotCapacity);
+        while (targetCap < clampedCount && targetCap < kMaxDynamicGpuPageReadbackSlots)
+            targetCap = std::min(targetCap * 2u, kMaxDynamicGpuPageReadbackSlots);
+        state.ReadbackRing.Destroy(&device);
+        state.ReadbackSlotCapacity = 0u;
         BufferDesc rd{};
-        rd.size = kGpuPageReadbackBytes;
+        rd.size = static_cast<uint64>(targetCap) * sizeof(uint32);
         rd.usage = static_cast<uint32>(BufferUsage::TransferDst);
         rd.memoryUsage = BufferMemoryUsage::Readback;
         rd.flags = BufferCreateFlags::PersistentlyMapped;
@@ -2610,8 +2815,8 @@ void ClusterLODFeature::DeclareGpuPageRequestReadback(IDevice& device,
                                      std::max(1u, device.GetFramesInFlight()) +
                                          RenderGraph::RGReadbackRing<State::PageRequestReadbackTag>::kSlotsPastFramesInFlight))
             return;
+        state.ReadbackSlotCapacity = targetCap;
     }
-    const uint32 clampedCount = std::min(pageCount, kMaxGpuPageReadbackSlots);
     const BufferHandle slot = state.ReadbackRing.BeginWrite(frame, State::PageRequestReadbackTag{worldId, clampedCount});
     if (!slot.IsValid())
         return;
@@ -2647,6 +2852,139 @@ void ClusterLODFeature::PollGpuPageRequestReadbacks()
         state.LastGpuPageRequests.GetOrInsert(tag.WorldId).assign(words, words + tag.PageCount);
     }
     state.ReadbackRing.Unmap(state.ReadbackDevice);
+}
+
+void ClusterLODFeature::DeclareGpuTelemetryReadback(IDevice& device,
+                                                    RenderGraph::RGFrame& frame,
+                                                    uint64 worldId,
+                                                    RenderGraph::RGBuffer cullStateBuf,
+                                                    RenderGraph::RGBuffer dagStateBuf,
+                                                    RenderGraph::RGBuffer occlusionStatsBuf)
+{
+    const uint32 validMask =
+        (cullStateBuf.IsValid() ? kTelemetryFlagCull : 0u) |
+        (dagStateBuf.IsValid() ? kTelemetryFlagDag : 0u) |
+        (occlusionStatsBuf.IsValid() ? kTelemetryFlagOcclusion : 0u);
+    if (validMask == 0u)
+        return;
+    auto& state = *m_State;
+    if (state.ReadbackDevice != &device)
+    {
+        state.ReadbackRing.Destroy(state.ReadbackDevice);
+        state.ReadbackSlotCapacity = 0u;
+        state.TelemetryReadbackRing.Destroy(state.ReadbackDevice);
+        state.ReadbackDevice = &device;
+    }
+    if (!state.TelemetryReadbackRing.IsInitialized())
+    {
+        BufferDesc rd{};
+        rd.size = kTelemetryReadbackBytes;
+        rd.usage = static_cast<uint32>(BufferUsage::TransferDst);
+        rd.memoryUsage = BufferMemoryUsage::Readback;
+        rd.flags = BufferCreateFlags::PersistentlyMapped;
+        rd.debugName = "ClusterLOD.TelemetryReadback";
+        if (!state.TelemetryReadbackRing.Init(
+                &device, rd,
+                std::max(1u, device.GetFramesInFlight()) +
+                    RenderGraph::RGReadbackRing<State::TelemetryReadbackTag>::kSlotsPastFramesInFlight))
+            return;
+    }
+    const BufferHandle slot =
+        state.TelemetryReadbackRing.BeginWrite(frame, State::TelemetryReadbackTag{worldId, validMask});
+    if (!slot.IsValid())
+        return;
+    frame.AddPass(
+        "CLOD.TelemetryReadback", PassPhase::kDefault,
+        [cullStateBuf, dagStateBuf, occlusionStatsBuf](RenderGraph::RGPassBuilder& p)
+        {
+            if (cullStateBuf.IsValid())
+                p.Read(cullStateBuf, RenderGraph::RGBufferRead::CopySrc);
+            if (dagStateBuf.IsValid())
+                p.Read(dagStateBuf, RenderGraph::RGBufferRead::CopySrc);
+            if (occlusionStatsBuf.IsValid())
+                p.Read(occlusionStatsBuf, RenderGraph::RGBufferRead::CopySrc);
+            p.PreventCulling();
+        },
+        [cullStateBuf, dagStateBuf, occlusionStatsBuf, slot](RenderGraph::RGContext& ctx)
+        {
+            if (!ctx.Cmd)
+                return;
+            constexpr uint64 kCullOff = 0u;
+            constexpr uint64 kDagOff = sizeof(ClusterLODCullStateGPU);
+            constexpr uint64 kOccOff = sizeof(ClusterLODCullStateGPU) + sizeof(ClusterLODDagStateGPU);
+            if (cullStateBuf.IsValid())
+                ctx.Cmd->CopyBuffer(ctx.GetBuffer(cullStateBuf), slot, sizeof(ClusterLODCullStateGPU), 0u, kCullOff);
+            if (dagStateBuf.IsValid())
+                ctx.Cmd->CopyBuffer(ctx.GetBuffer(dagStateBuf), slot, sizeof(ClusterLODDagStateGPU), 0u, kDagOff);
+            if (occlusionStatsBuf.IsValid())
+                ctx.Cmd->CopyBuffer(ctx.GetBuffer(occlusionStatsBuf), slot, sizeof(ClusterLODOcclusionStatsGPU), 0u,
+                                    kOccOff);
+        });
+}
+
+void ClusterLODFeature::PollGpuTelemetryReadbacks()
+{
+    auto& state = *m_State;
+    if (!state.ReadbackDevice || !state.TelemetryReadbackRing.IsInitialized())
+        return;
+    State::TelemetryReadbackTag tag{};
+    const void* mapped = state.TelemetryReadbackRing.MapNewestReady(state.ReadbackDevice, &tag);
+    if (!mapped)
+        return;
+    const auto* bytes = static_cast<const uint8*>(mapped);
+    GpuTelemetry telemetry{};
+    if ((tag.ValidMask & kTelemetryFlagCull) != 0u)
+    {
+        ClusterLODCullStateGPU cull{};
+        std::memcpy(&cull, bytes, sizeof(cull));
+        telemetry.SwClusters = cull.swCount;
+        telemetry.HwClusters = cull.hwCount;
+        telemetry.RetryClusters = cull.retryCount;
+        telemetry.DroppedClusters = cull.droppedCount;
+        telemetry.SelectedTriangles = cull.selectedTriangles;
+        telemetry.GpuCandidates = cull.gpuCandidateCount;
+        telemetry.VisibleCapacity = cull.visibleCapacity;
+    }
+    if ((tag.ValidMask & kTelemetryFlagDag) != 0u)
+    {
+        ClusterLODDagStateGPU dag{};
+        std::memcpy(&dag, bytes + sizeof(ClusterLODCullStateGPU), sizeof(dag));
+        telemetry.DagDropped = dag.droppedCount;
+    }
+    if ((tag.ValidMask & kTelemetryFlagOcclusion) != 0u)
+    {
+        ClusterLODOcclusionStatsGPU occ{};
+        std::memcpy(&occ, bytes + sizeof(ClusterLODCullStateGPU) + sizeof(ClusterLODDagStateGPU), sizeof(occ));
+        telemetry.HzbTested = occ.Tested;
+        telemetry.HzbCulled = occ.Culled;
+        telemetry.HzbRecovered = occ.Recovered;
+    }
+    telemetry.Clipped = telemetry.DroppedClusters > 0u || telemetry.DagDropped > 0u;
+    state.TelemetryReadbackRing.Unmap(state.ReadbackDevice);
+
+    {
+        std::lock_guard lock(state.SnapshotMutex);
+        state.LastGpuTelemetry.InsertOrAssign(tag.WorldId, telemetry);
+    }
+
+    auto& metrics = Debug::DebugMetrics::Get();
+    metrics.PushSample("ClusterLOD.GpuSwClusters", static_cast<float>(telemetry.SwClusters));
+    metrics.PushSample("ClusterLOD.GpuHwClusters", static_cast<float>(telemetry.HwClusters));
+    metrics.PushSample("ClusterLOD.GpuRetryClusters", static_cast<float>(telemetry.RetryClusters));
+    metrics.PushSample("ClusterLOD.GpuDroppedClusters", static_cast<float>(telemetry.DroppedClusters));
+    metrics.PushSample("ClusterLOD.GpuSelectedTriangles", static_cast<float>(telemetry.SelectedTriangles));
+    metrics.PushSample("ClusterLOD.GpuDagDropped", static_cast<float>(telemetry.DagDropped));
+    metrics.PushSample("ClusterLOD.GpuHzbCulled", static_cast<float>(telemetry.HzbCulled));
+    metrics.PushSample("ClusterLOD.GpuHzbRecovered", static_cast<float>(telemetry.HzbRecovered));
+    metrics.PushSample("ClusterLOD.GpuClipped", telemetry.Clipped ? 1.0f : 0.0f);
+}
+
+ClusterLODFeature::GpuTelemetry ClusterLODFeature::GetLastGpuTelemetry(uint64 worldId) const
+{
+    std::lock_guard lock(m_State->SnapshotMutex);
+    if (const auto* found = m_State->LastGpuTelemetry.Find(worldId))
+        return *found;
+    return GpuTelemetry{};
 }
 
 void ClusterLODFeature::RecordGpuGeometryUpload() const
@@ -2695,11 +3033,13 @@ void ClusterLODFeature::OnFrameSubmittedRG(RenderGraph::RGFrame& frame,
                                            const IDevice::GpuSyncToken& token)
 {
     m_State->ReadbackRing.OnFrameSubmitted(frame, token);
+    m_State->TelemetryReadbackRing.OnFrameSubmitted(frame, token);
 }
 
 void ClusterLODFeature::OnFrameStreamRetiredRG(RenderGraph::RGFrame& frame)
 {
     m_State->ReadbackRing.OnFrameStreamRetired(frame);
+    m_State->TelemetryReadbackRing.OnFrameStreamRetired(frame);
 }
 
 void ClusterLODFeature::SetTriangleBudget(uint64 triangles)
@@ -2711,6 +3051,8 @@ void ClusterLODFeature::OnDeviceRebuilt(Rendering::IDevice* device)
 {
     auto& state = *m_State;
     state.ReadbackRing.Destroy(state.ReadbackDevice);
+    state.ReadbackSlotCapacity = 0u;
+    state.TelemetryReadbackRing.Destroy(state.ReadbackDevice);
     state.ReadbackDevice = device;
     state.CutOwner.reset();
     state.PreparedEpoch = 0;

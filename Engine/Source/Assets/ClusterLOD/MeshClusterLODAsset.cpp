@@ -1809,6 +1809,171 @@ Mesh ExtractMeshClusterLODResidentUnit(const Mesh& coarse, const MeshClusterLODM
     return result;
 }
 
+Mesh ExtractMeshClusterLODCutMesh(const MeshClusterLODManifest& manifest, uint32 meshIndex, const Mesh& coarseMesh,
+                                  float maxLocalError, std::span<const Mesh* const> residentFineUnitMeshes)
+{
+    Mesh result;
+    result.Name = coarseMesh.Name;
+    result.MaterialIndex = coarseMesh.MaterialIndex;
+    result.SourceNodeIndex = coarseMesh.SourceNodeIndex;
+    result.SourceNodeParentIndex = coarseMesh.SourceNodeParentIndex;
+    std::copy_n(coarseMesh.SourceNodeTransform, 16, result.SourceNodeTransform);
+    std::copy_n(coarseMesh.SourceNodeLocalTransform, 16, result.SourceNodeLocalTransform);
+
+    if (meshIndex >= manifest.Meshes.size())
+        return coarseMesh;
+
+    const auto& range = manifest.Meshes[meshIndex];
+    if (range.GroupCount == 0u || range.UnitCount == 0u)
+        return coarseMesh;
+
+    const bool hasFineMeshes = residentFineUnitMeshes.size() >= range.UnitCount;
+    const float safeMaxError = std::isnan(maxLocalError) ? 0.0f : std::max(0.0f, maxLocalError);
+
+    Vector<uint8> refined(range.GroupCount, 0u);
+    for (uint32 local = 0u; local < range.GroupCount; ++local)
+    {
+        const auto& group = manifest.Groups[range.FirstGroup + local];
+        if (group.Terminal || group.Depth >= range.ResidentDepth)
+        {
+            refined[local] = 1u;
+            continue;
+        }
+        if (safeMaxError > 0.0f && group.Error <= safeMaxError)
+            continue;
+        bool allReady = true;
+        for (uint32 u = group.FirstUnit; u < group.FirstUnit + group.UnitCount; ++u)
+        {
+            const auto& unit = manifest.Units[u];
+            if (!unit.IsStreamed())
+                continue;
+            const uint32 localUnit = u - range.FirstUnit;
+            if (!hasFineMeshes || localUnit >= residentFineUnitMeshes.size() || !residentFineUnitMeshes[localUnit])
+            {
+                allReady = false;
+                break;
+            }
+        }
+        refined[local] = allReady ? 1u : 0u;
+    }
+
+    // Enforce parent-child closure so a group below a non-refined producer is never drawn.
+    // Iterate until stable because group ordering is not strictly guaranteed topological.
+    bool changed = true;
+    while (changed)
+    {
+        changed = false;
+        for (uint32 local = 0u; local < range.GroupCount; ++local)
+        {
+            if (refined[local] == 0u)
+                continue;
+            const auto& group = manifest.Groups[range.FirstGroup + local];
+            if (group.Terminal || group.Depth >= range.ResidentDepth)
+                continue;
+            for (uint32 p = group.FirstProduced; p < group.FirstProduced + group.ProducedCount; ++p)
+            {
+                const uint32 producedUnit = manifest.ProducedUnits[p];
+                if (producedUnit < range.FirstUnit || producedUnit >= range.FirstUnit + range.UnitCount)
+                    continue;
+                const uint32 ownerLocal = manifest.Units[producedUnit].Group - range.FirstGroup;
+                if (ownerLocal < range.GroupCount && refined[ownerLocal] == 0u)
+                {
+                    refined[local] = 0u;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    Vector<uint32> coarseRemap(coarseMesh.Vertices.size(), kMeshClusterLODUnusedVertex);
+    bool hasBounds = false;
+    Mathematics::Vector3 minB{};
+    Mathematics::Vector3 maxB{};
+    auto includeVertex = [&](const Vertex& v) -> uint32
+    {
+        const uint32 dst = static_cast<uint32>(result.Vertices.size());
+        result.Vertices.push_back(v);
+        const Mathematics::Vector3 pos{v.Position[0], v.Position[1], v.Position[2]};
+        if (!hasBounds)
+        {
+            minB = maxB = pos;
+            hasBounds = true;
+        }
+        else
+        {
+            minB.x = std::min(minB.x, pos.x);
+            minB.y = std::min(minB.y, pos.y);
+            minB.z = std::min(minB.z, pos.z);
+            maxB.x = std::max(maxB.x, pos.x);
+            maxB.y = std::max(maxB.y, pos.y);
+            maxB.z = std::max(maxB.z, pos.z);
+        }
+        return dst;
+    };
+
+    for (uint32 localUnit = 0u; localUnit < range.UnitCount; ++localUnit)
+    {
+        const auto& unit = manifest.Units[range.FirstUnit + localUnit];
+        const uint32 ownerLocal = unit.Group - range.FirstGroup;
+        const bool ownerRefined = ownerLocal < range.GroupCount && refined[ownerLocal] != 0u;
+        bool producerRefined = false;
+        if (unit.Producer != kMeshClusterLODSourceGroup)
+        {
+            const uint32 prodLocal = unit.Producer - range.FirstGroup;
+            producerRefined = prodLocal < range.GroupCount && refined[prodLocal] != 0u;
+        }
+        if (!ownerRefined || producerRefined)
+            continue;
+
+        if (!unit.IsStreamed())
+        {
+            if (static_cast<uint64>(unit.FirstIndex) + unit.IndexCount > coarseMesh.Indices.size())
+                continue;
+            for (uint32 i = 0u; i < unit.IndexCount; ++i)
+            {
+                const uint32 srcIdx = coarseMesh.Indices[unit.FirstIndex + i];
+                if (srcIdx >= coarseMesh.Vertices.size())
+                    continue;
+                uint32 dstIdx = coarseRemap[srcIdx];
+                if (dstIdx == kMeshClusterLODUnusedVertex)
+                {
+                    dstIdx = includeVertex(coarseMesh.Vertices[srcIdx]);
+                    coarseRemap[srcIdx] = dstIdx;
+                }
+                result.Indices.push_back(dstIdx);
+            }
+        }
+        else if (hasFineMeshes && localUnit < residentFineUnitMeshes.size() && residentFineUnitMeshes[localUnit])
+        {
+            const Mesh& fine = *residentFineUnitMeshes[localUnit];
+            Vector<uint32> fineRemap(fine.Vertices.size(), kMeshClusterLODUnusedVertex);
+            for (uint32 srcIdx : fine.Indices)
+            {
+                if (srcIdx >= fine.Vertices.size())
+                    continue;
+                uint32 dstIdx = fineRemap[srcIdx];
+                if (dstIdx == kMeshClusterLODUnusedVertex)
+                {
+                    dstIdx = includeVertex(fine.Vertices[srcIdx]);
+                    fineRemap[srcIdx] = dstIdx;
+                }
+                result.Indices.push_back(dstIdx);
+            }
+        }
+    }
+
+    if (result.Vertices.empty() || result.Indices.empty())
+        return coarseMesh;
+
+    for (size_t axis = 0; axis < 3; ++axis)
+    {
+        result.MinBounds[axis] = minB[axis];
+        result.MaxBounds[axis] = maxB[axis];
+    }
+    return result;
+}
+
 float MeshClusterLODRelativeCoarseError(const MeshClusterLODManifest& manifest, uint32 mesh, const Mesh& coarse)
 {
     float error = 0.0f;

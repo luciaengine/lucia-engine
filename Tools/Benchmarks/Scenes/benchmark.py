@@ -5,6 +5,7 @@
   benchmark.py noise <result.json> <result.json> ... --out <noise.json>
   benchmark.py compare <base.json> <head.json> [--noise <noise.json>]
   benchmark.py matrix <result.json> <result.json> ... --out <report.md>
+  benchmark.py report <result.json> [<other.json> ...] --out <report.html>
 
 `run` prepares a work copy of Tests/Projects/PerformanceBenchmark (cooked cluster meshes, the crowd
 model, render pipeline variants), then starts the Player once per scene with --benchmark, vsync off,
@@ -477,7 +478,8 @@ def run_scene(name, settings, manifest, project, player, out_dir, timeout, check
         config["renderPipeline"] = f"RenderPipelines/Benchmark{name}.rendergraph"
     plan = {**manifest["run"], "poses": settings["poses"]}
     required_monitors = settings.get("requiredActiveMonitors", [])
-    monitors = list(dict.fromkeys(required_monitors + settings.get("monitors", [])))
+    required_zero_monitors = settings.get("requiredZeroMonitors", [])
+    monitors = list(dict.fromkeys(required_monitors + required_zero_monitors + settings.get("monitors", [])))
     if monitors:
         plan["activeMonitors"] = monitors
     config_path, plan_path = out_dir / f"{name}.game.config", out_dir / f"{name}.plan.json"
@@ -571,6 +573,17 @@ def run_scene(name, settings, manifest, project, player, out_dir, timeout, check
                    if not any(pose["monitorPeaks"].get(name, 0) > 0 for pose in result["poses"])]
         if missing:
             problems.append(f"no profiled pose reported activity for {missing}")
+        for name in required_zero_monitors:
+            for pose in result["poses"]:
+                if name not in pose["monitorPeaks"]:
+                    problems.append(f"pose '{pose['name']}' missed zero-overflow monitor '{name}'")
+                    continue
+                val = pose["monitorPeaks"][name]
+                if val > 0.0:
+                    problems.append(
+                        f"pose '{pose['name']}' monitor '{name}' peaked at {val} "
+                        "(expected 0; GPU queue overflow/clipping)"
+                    )
     else:
         problems.append("the Player wrote no benchmark result")
     if check_load and result["loadAfter"] is not None and result["loadAfter"] > MAX_LOAD_AFTER_SCENE:
@@ -978,6 +991,220 @@ def matrix_markdown(entries):
     return "\n".join(lines) + "\n"
 
 
+def build_html_report(entries):
+    """Render a self-contained HTML trace viewer for one or more benchmark result JSON payloads."""
+    payload = []
+    for label, data in entries:
+        scenes_out = {}
+        for scene_name, scene_data in sorted(data.get("scenes", {}).items()):
+            poses_out = []
+            for pose in scene_data.get("poses", []):
+                poses_out.append({
+                    "name": pose.get("name", ""),
+                    "position": pose.get("position", [0, 0, 0]),
+                    "yawDeg": pose.get("yawDeg", 0),
+                    "pitchDeg": pose.get("pitchDeg", 0),
+                    "frameMs": pose.get("frameMs"),
+                    "cpuMs": pose.get("cpuMs"),
+                    "gpuMs": pose.get("gpuMs"),
+                    "passes": pose.get("passes", []),
+                    "monitorPeaks": pose.get("monitorPeaks", {}),
+                })
+            scenes_out[scene_name] = {
+                "valid": bool(scene_data.get("valid", False)),
+                "backend": scene_data.get("backend"),
+                "problems": scene_data.get("problems", []),
+                "poses": poses_out,
+            }
+        payload.append({
+            "label": label,
+            "buildSha": data.get("buildSha", ""),
+            "configuration": data.get("configuration", ""),
+            "gpu": ((data.get("machine") or {}).get("gpu") or {}).get("name", ""),
+            "resolution": data.get("resolution", []),
+            "scenes": scenes_out,
+        })
+    embedded = json.dumps(payload, separators=(",", ":")).replace("</", "<\\/")
+    return f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Lucia Benchmark Trace Report</title>
+<style>
+  body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; margin: 20px; background: #10141a; color: #e6edf3; }}
+  h1 {{ font-size: 20px; margin: 0 0 12px; }}
+  .bar {{ display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 14px; }}
+  select, button, input[type=range] {{ background: #1c222d; color: #e6edf3; border: 1px solid #303949; border-radius: 6px; padding: 6px 10px; }}
+  .card {{ background: #161b24; border: 1px solid #262e3d; border-radius: 8px; padding: 14px; margin-bottom: 14px; }}
+  .badge {{ display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }}
+  .ok {{ background: #1a4731; color: #7ee787; }}
+  .bad {{ background: #5a1e23; color: #ff7b72; }}
+  table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
+  th, td {{ text-align: left; padding: 6px 8px; border-bottom: 1px solid #262e3d; }}
+  th.num, td.num {{ text-align: right; font-variant-numeric: tabular-nums; }}
+  canvas {{ width: 100%; height: 220px; display: block; background: #0d1117; border-radius: 6px; }}
+  .grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }}
+  .kv {{ background: #0d1117; border: 1px solid #262e3d; border-radius: 6px; padding: 8px 10px; font-size: 12px; }}
+  .kv strong {{ display: block; font-size: 15px; margin-top: 2px; color: #79c0ff; }}
+</style>
+</head>
+<body>
+<h1>Lucia Benchmark Trace Report</h1>
+<div class="bar">
+  <label>Scene <select id="sceneSel"></select></label>
+  <label>Pose <input id="poseRange" type="range" min="0" max="0" value="0"> <span id="poseLabel"></span></label>
+  <button id="copyPose">Copy Pose JSON</button>
+</div>
+<div class="card">
+  <canvas id="chart" width="1100" height="220"></canvas>
+</div>
+<div class="card">
+  <div id="poseMeta"></div>
+  <div id="telemetryGrid" class="grid" style="margin-top:10px;"></div>
+</div>
+<div class="card">
+  <table>
+    <thead><tr><th>Run</th><th>Status</th><th class="num">Frame med (ms)</th><th class="num">Frame p95 (ms)</th><th class="num">CPU med (ms)</th><th class="num">GPU med (ms)</th><th class="num">Selected Tris</th><th class="num">Dropped</th></tr></thead>
+    <tbody id="summaryBody"></tbody>
+  </table>
+</div>
+<div class="card">
+  <table>
+    <thead><tr><th>Pass</th><th class="num">Run 0 median (ms)</th><th class="num">Compare median (ms)</th></tr></thead>
+    <tbody id="passBody"></tbody>
+  </table>
+</div>
+<script>
+const RUNS = {embedded};
+const COLORS = ["#58a6ff", "#f78166", "#7ee787", "#d2a8ff", "#ffa657"];
+const sceneSel = document.getElementById("sceneSel");
+const poseRange = document.getElementById("poseRange");
+const poseLabel = document.getElementById("poseLabel");
+const copyPose = document.getElementById("copyPose");
+const canvas = document.getElementById("chart");
+const ctx = canvas.getContext("2d");
+
+const sceneNames = [...new Set(RUNS.flatMap(r => Object.keys(r.scenes)))].sort();
+for (const s of sceneNames) {{
+  const opt = document.createElement("option");
+  opt.value = s; opt.textContent = s;
+  sceneSel.appendChild(opt);
+}}
+
+function currentPoses() {{
+  const s = sceneSel.value;
+  return (RUNS[0]?.scenes[s]?.poses) || [];
+}}
+
+function draw() {{
+  const s = sceneSel.value;
+  const poses = currentPoses();
+  poseRange.max = Math.max(0, poses.length - 1);
+  const idx = Math.min(Number(poseRange.value) || 0, Math.max(0, poses.length - 1));
+  const pose = poses[idx];
+  poseLabel.textContent = pose ? `${{idx + 1}}/${{poses.length}} ${{pose.name}}` : "none";
+
+  const w = canvas.width, h = canvas.height, pad = 34;
+  ctx.clearRect(0, 0, w, h);
+  let maxMs = 1;
+  for (const r of RUNS) for (const p of (r.scenes[s]?.poses || [])) {{
+    maxMs = Math.max(maxMs, p.frameMs?.median || 0, p.gpuMs?.median || 0);
+  }}
+  ctx.strokeStyle = "#303949";
+  ctx.beginPath(); ctx.moveTo(pad, h - pad); ctx.lineTo(w - pad, h - pad); ctx.stroke();
+  RUNS.forEach((r, ri) => {{
+    const ps = r.scenes[s]?.poses || [];
+    if (!ps.length) return;
+    ctx.strokeStyle = COLORS[ri % COLORS.length];
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ps.forEach((p, pi) => {{
+      const x = ps.length === 1 ? w / 2 : pad + (pi / (ps.length - 1)) * (w - 2 * pad);
+      const y = h - pad - ((p.frameMs?.median || 0) / maxMs) * (h - 2 * pad);
+      if (pi === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }});
+    ctx.stroke();
+    const sel = ps[idx];
+    if (sel) {{
+      const x = ps.length === 1 ? w / 2 : pad + (idx / (ps.length - 1)) * (w - 2 * pad);
+      const y = h - pad - ((sel.frameMs?.median || 0) / maxMs) * (h - 2 * pad);
+      ctx.fillStyle = COLORS[ri % COLORS.length];
+      ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
+    }}
+  }});
+
+  const summary = document.getElementById("summaryBody");
+  summary.innerHTML = "";
+  const grid = document.getElementById("telemetryGrid");
+  grid.innerHTML = "";
+  RUNS.forEach((r, ri) => {{
+    const sc = r.scenes[s];
+    const p = sc?.poses?.[idx];
+    const mp = p?.monitorPeaks || {{}};
+    const dropped = (mp["ClusterLOD.GpuDroppedClusters"] || 0) + (mp["ClusterLOD.GpuDagDropped"] || 0);
+    const clipped = (mp["ClusterLOD.GpuClipped"] || 0) > 0 || dropped > 0;
+    const badge = clipped ? '<span class="badge bad">CLIPPED</span>' : (sc?.valid ? '<span class="badge ok">OK</span>' : '<span class="badge bad">INVALID</span>');
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${{r.label}}</td><td>${{badge}}</td>` +
+      `<td class="num">${{p?.frameMs?.median?.toFixed(3) ?? "-"}}</td>` +
+      `<td class="num">${{p?.frameMs?.p95?.toFixed(3) ?? "-"}}</td>` +
+      `<td class="num">${{p?.cpuMs?.median?.toFixed(3) ?? "-"}}</td>` +
+      `<td class="num">${{p?.gpuMs?.median?.toFixed(3) ?? "-"}}</td>` +
+      `<td class="num">${{Math.round(mp["ClusterLOD.GpuSelectedTriangles"] || 0).toLocaleString()}}</td>` +
+      `<td class="num">${{Math.round(dropped)}}</td>`;
+    summary.appendChild(tr);
+    if (ri === 0 && p) {{
+      document.getElementById("poseMeta").textContent = `Pose '${{p.name}}' pos=${{JSON.stringify(p.position)}} yaw=${{p.yawDeg}} pitch=${{p.pitchDeg}}`;
+      for (const [k, v] of Object.entries(mp)) {{
+        const div = document.createElement("div");
+        div.className = "kv";
+        div.innerHTML = `${{k}}<strong>${{Number(v).toLocaleString()}}</strong>`;
+        grid.appendChild(div);
+      }}
+    }}
+  }});
+
+  const passBody = document.getElementById("passBody");
+  passBody.innerHTML = "";
+  const p0 = new Map((RUNS[0]?.scenes[s]?.poses?.[idx]?.passes || []).map(x => [x.name, x.medianMs]));
+  const p1 = new Map((RUNS[1]?.scenes[s]?.poses?.[idx]?.passes || []).map(x => [x.name, x.medianMs]));
+  for (const name of [...new Set([...p0.keys(), ...p1.keys()])]) {{
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${{name}}</td><td class="num">${{p0.has(name) ? p0.get(name).toFixed(3) : "-"}}</td><td class="num">${{p1.has(name) ? p1.get(name).toFixed(3) : "-"}}</td>`;
+    passBody.appendChild(tr);
+  }}
+}}
+
+sceneSel.addEventListener("change", () => {{ poseRange.value = 0; draw(); }});
+poseRange.addEventListener("input", draw);
+window.addEventListener("keydown", (e) => {{
+  if (e.key === "ArrowRight") {{ poseRange.value = Math.min(Number(poseRange.max), Number(poseRange.value) + 1); draw(); }}
+  if (e.key === "ArrowLeft") {{ poseRange.value = Math.max(0, Number(poseRange.value) - 1); draw(); }}
+}});
+copyPose.addEventListener("click", () => {{
+  const p = currentPoses()[Number(poseRange.value) || 0];
+  if (p && navigator.clipboard) navigator.clipboard.writeText(JSON.stringify(p, null, 2));
+}});
+draw();
+</script>
+</body>
+</html>
+"""
+
+
+def command_report(args):
+    entries = []
+    for raw_path in args.results:
+        path = Path(raw_path)
+        data = json.loads(path.read_text(encoding="utf-8"))
+        entries.append((data.get("label") or path.stem, data))
+    out = Path(args.out).resolve()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(build_html_report(entries), encoding="utf-8")
+    print(f"wrote {out} ({len(entries)} runs)")
+    return 0
+
+
 def command_matrix(args):
     paths = [Path(path) for path in args.results]
     if len(paths) < 2:
@@ -1036,9 +1263,12 @@ def main():
     matrix = sub.add_parser("matrix", help="publish matching Release results from multiple devices")
     matrix.add_argument("results", nargs="+", help="validated JSON results from the run command")
     matrix.add_argument("--out", required=True, help="the Markdown report to write")
+    report = sub.add_parser("report", help="write a self-contained HTML trace viewer for benchmark results")
+    report.add_argument("results", nargs="+", help="one or more benchmark JSON results")
+    report.add_argument("--out", required=True, help="the HTML report path to write")
     args = parser.parse_args()
     return {"run": command_run, "noise": command_noise, "compare": command_compare,
-            "matrix": command_matrix}[args.command](args)
+            "matrix": command_matrix, "report": command_report}[args.command](args)
 
 
 if __name__ == "__main__":

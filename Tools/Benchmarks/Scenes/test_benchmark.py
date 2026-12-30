@@ -530,6 +530,60 @@ class ContentTests(unittest.TestCase):
                     pass
             self.assertFalse(lock.exists())
 
+    def test_required_zero_monitors_rejects_overflow_and_missing(self):
+        poses = [raw_pose([10.0], [[["World", 2.0, True]]])]
+        settings = {
+            "scene": "City.scene",
+            "poses": [],
+            "requiredZeroMonitors": ["ClusterLOD.GpuDroppedClusters", "ClusterLOD.GpuClipped"],
+        }
+        manifest = {"resolution": [1920, 1080], "run": {}}
+
+        def run_player(command, stdout, **_):
+            stdout.write("VulkanDevice: Created window swapchain 1920x1080, presentMode=IMMEDIATE\n")
+            Path(command[-1]).write_text(json.dumps({"poses": poses}))
+            return SimpleNamespace(returncode=0)
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(benchmark.subprocess, "run", run_player):
+            work = Path(folder)
+            args = ("City", settings, manifest, work, work / "Player", work, 10, False)
+            poses[0]["monitorPeaks"] = {"ClusterLOD.GpuDroppedClusters": 0.0}
+            missing = benchmark.run_scene(*args)
+            self.assertFalse(missing["valid"])
+            self.assertTrue(any("missed zero-overflow monitor" in p for p in missing["problems"]))
+
+            poses[0]["monitorPeaks"] = {"ClusterLOD.GpuDroppedClusters": 3.0, "ClusterLOD.GpuClipped": 1.0}
+            overflow = benchmark.run_scene(*args)
+            self.assertFalse(overflow["valid"])
+            self.assertTrue(any("overflow/clipping" in p for p in overflow["problems"]))
+
+            poses[0]["monitorPeaks"] = {"ClusterLOD.GpuDroppedClusters": 0.0, "ClusterLOD.GpuClipped": 0.0}
+            clean = benchmark.run_scene(*args)
+            self.assertTrue(clean["valid"])
+
+    def test_report_writes_self_contained_html_with_multi_run_data(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            base_path = root / "base.json"
+            head_path = root / "head.json"
+            out_path = root / "report.html"
+            base = result("abc123", 10.0)
+            base["label"] = "baseline"
+            base["scenes"]["Forest"]["poses"][0]["monitorPeaks"] = {"ClusterLOD.GpuSelectedTriangles": 12345}
+            head = result("def456", 8.5)
+            head["label"] = "candidate"
+            base_path.write_text(json.dumps(base), encoding="utf-8")
+            head_path.write_text(json.dumps(head), encoding="utf-8")
+
+            rc = benchmark.command_report(SimpleNamespace(results=[str(base_path), str(head_path)], out=str(out_path)))
+            self.assertEqual(rc, 0)
+            html_text = out_path.read_text(encoding="utf-8")
+            self.assertIn("Lucia Benchmark Trace Report", html_text)
+            self.assertIn("baseline", html_text)
+            self.assertIn("candidate", html_text)
+            self.assertIn("12345", html_text)
+            self.assertIn("Forest", html_text)
+
 
 if __name__ == "__main__":
     unittest.main()

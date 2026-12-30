@@ -99,6 +99,10 @@ struct ClusterLODCullStateGPU
     uint phase;
     uint totalClaimed;
     uint gpuCandidateCount;
+    uint selectedTriangles;
+    uint pad0;
+    uint pad1;
+    uint pad2;
 };
 
 struct ClusterLODDagQueueItemGPU

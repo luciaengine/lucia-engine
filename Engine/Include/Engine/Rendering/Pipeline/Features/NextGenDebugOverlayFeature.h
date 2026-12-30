@@ -30,11 +30,15 @@ struct NextGenDebugOverlayInputs
     Rendering::RenderGraph::RGTexture RestirDirect{};
     Rendering::RenderGraph::RGBuffer ClusterLodVisBuffer{};
     uint64_t ClusterLodVisBufferBytes = 0u;
+    Rendering::RenderGraph::RGBuffer ClusterLodVisibleBuffer{};
+    uint64_t ClusterLodVisibleBufferBytes = 0u;
     Mathematics::Matrix4x4 InvViewProj = Mathematics::Matrix4x4::Identity();
     Mathematics::Vector3 CameraPosRel{0.0f, 0.0f, 0.0f};
     uint32_t Width = 0u;
     uint32_t Height = 0u;
     Rendering::Passes::NextGenDebugView Mode = Rendering::Passes::NextGenDebugView::Off;
+    float SplitPosition = 1.0f;
+    uint32_t IsolatedInstance = 0xFFFFFFFFu;
 };
 
 /// Viewport debug visualizer rendering VRS rates, ReSTIR confidence, GI cache cells, reactive mask, or ClusterLOD IDs.
