@@ -52,12 +52,26 @@ public:
     static void UpdateFollowPlacement(FollowPlacement& placement, const Mathematics::Vector3& cameraWS,
                                       const Mathematics::Vector3& gridSizeWS, int32_t probesLongAxis);
 
+    // Debounces pure-translation FollowCamera recentres so rapid orbiting does not
+    // force full-atlas uploads every frame while still following settled or steady movement.
+    struct FollowDebounce
+    {
+        Mathematics::Vector3 LastCameraWS{};
+        bool HasCamera = false;
+        float SettleSeconds = 0.0f;
+        float SinceRecentreSeconds = 0.0f;
+    };
+    static bool ShouldRecentreFollow(FollowDebounce& debounce, const FollowPlacement& placement,
+                                     const Mathematics::Vector3& cameraWS,
+                                     const Mathematics::Vector3& gridSizeWS, int32_t probesLongAxis,
+                                     float deltaTimeSeconds);
+
 private:
     // Re-centres `desc` on the camera when it asks for DDGIVolumeFit::FollowCamera.
     // Kept off ResolveActiveVolume deliberately: that stays a pure, device-free
     // extraction, while following needs the view registry and a centre that
     // persists across frames.
-    void ApplyCameraFit(DDGIVolumeDesc& desc);
+    void ApplyCameraFit(DDGIVolumeDesc& desc, float deltaTimeSeconds);
 
     RenderServices* m_RenderServices = nullptr;
 
@@ -68,6 +82,7 @@ private:
     // A followed grid moves only when the camera leaves an inner margin,
     // because each move re-seeds the probes that enter the grid.
     FollowPlacement m_Follow;
+    FollowDebounce m_FollowDebounce;
 };
 
 } } // namespace GameEngine::Engine::Renderer

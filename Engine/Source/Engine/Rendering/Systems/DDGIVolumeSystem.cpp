@@ -11,6 +11,7 @@
 #include "Logger/Logger.h"
 #include "Mathematics/Matrix4x4.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace GameEngine { namespace Engine::Renderer {
@@ -27,6 +28,14 @@ namespace
 // viewer inside the well-sampled interior while bounding re-centres to one per
 // quarter-half-extent of travel.
 constexpr float kRecentreFraction = 0.25f;
+
+// Quiet window before a stopped camera triggers a FollowCamera re-centre (matches
+// DDGICameraIdleGate), and the cooldown between translation re-centres while moving
+// continuously (e.g., orbiting far outside the volume) so full-atlas uploads never
+// thrash every frame.
+constexpr float kFollowSettleSeconds = 0.20f;
+constexpr float kFollowRecentreCooldownSeconds = 0.50f;
+constexpr float kFollowMoveEpsilonSq = 1.0e-4f;
 }  // namespace
 
 DDGIVolumeDesc DDGIVolumeSystem::ResolveActiveVolume(ECS::World& world)
@@ -113,13 +122,14 @@ DDGIVolumeDesc DDGIVolumeSystem::ResolveActiveVolume(ECS::World& world)
     return desc;
 }
 
-void DDGIVolumeSystem::ApplyCameraFit(DDGIVolumeDesc& desc)
+void DDGIVolumeSystem::ApplyCameraFit(DDGIVolumeDesc& desc, float deltaTimeSeconds)
 {
     if (!desc.Enabled || desc.Fit != Components::DDGIVolumeFit::FollowCamera)
     {
         // Dropping back to Manual must forget the followed centre, or
         // re-enabling FollowCamera later would resume from a stale one.
         m_Follow.Valid = false;
+        m_FollowDebounce = {};
         return;
     }
     if (!m_RenderServices)
@@ -139,7 +149,17 @@ void DDGIVolumeSystem::ApplyCameraFit(DDGIVolumeDesc& desc)
     Mathematics::Vector3 cameraWS;
     if (m_FollowTracker.Update(m_RenderServices->Views(), desc.WorldId, cameraWS))
     {
-        UpdateFollowPlacement(m_Follow, cameraWS, desc.GridSizeWS, desc.ProbesLongAxis);
+        if (ShouldRecentreFollow(m_FollowDebounce, m_Follow, cameraWS, desc.GridSizeWS, desc.ProbesLongAxis,
+                                 deltaTimeSeconds))
+        {
+            const Mathematics::Vector3 prevCentre = m_Follow.CentreWS;
+            UpdateFollowPlacement(m_Follow, cameraWS, desc.GridSizeWS, desc.ProbesLongAxis);
+            if (!m_Follow.Valid || m_Follow.CentreWS.x != prevCentre.x || m_Follow.CentreWS.y != prevCentre.y ||
+                m_Follow.CentreWS.z != prevCentre.z)
+            {
+                m_FollowDebounce.SinceRecentreSeconds = 0.0f;
+            }
+        }
     }
     else if (m_Follow.Valid)
     {
@@ -160,6 +180,37 @@ void DDGIVolumeSystem::ApplyCameraFit(DDGIVolumeDesc& desc)
     desc.GridMinCell = m_Follow.Valid
                            ? m_Follow.MinCell
                            : DDGIProbeFeature::ComputeGridMinCell(desc.GridMinWS, desc.GridSizeWS, desc.ProbesLongAxis);
+}
+
+bool DDGIVolumeSystem::ShouldRecentreFollow(FollowDebounce& debounce, const FollowPlacement& placement,
+                                            const Mathematics::Vector3& cameraWS,
+                                            const Mathematics::Vector3& gridSizeWS, int32_t probesLongAxis,
+                                            float deltaTimeSeconds)
+{
+    int32_t probeCount[3];
+    DDGIProbeFeature::ComputeProbeGridLayout(gridSizeWS, probesLongAxis, probeCount);
+    const Mathematics::Vector3Int count(probeCount[0], probeCount[1], probeCount[2]);
+    const bool immediate = !placement.Valid || count != placement.ProbeCount ||
+                           gridSizeWS.x != placement.GridSizeWS.x || gridSizeWS.y != placement.GridSizeWS.y ||
+                           gridSizeWS.z != placement.GridSizeWS.z;
+    const float dt = std::max(deltaTimeSeconds, 0.0f);
+    if (immediate)
+    {
+        debounce.LastCameraWS = cameraWS;
+        debounce.HasCamera = true;
+        debounce.SettleSeconds = 0.0f;
+        debounce.SinceRecentreSeconds = 0.0f;
+        return true;
+    }
+
+    const Mathematics::Vector3 move = cameraWS - debounce.LastCameraWS;
+    const bool moved = !debounce.HasCamera || Mathematics::Vector3::Dot(move, move) > kFollowMoveEpsilonSq;
+    debounce.LastCameraWS = cameraWS;
+    debounce.HasCamera = true;
+    debounce.SettleSeconds = moved ? 0.0f : (debounce.SettleSeconds + dt);
+    debounce.SinceRecentreSeconds += dt;
+    return debounce.SettleSeconds >= kFollowSettleSeconds ||
+           debounce.SinceRecentreSeconds >= kFollowRecentreCooldownSeconds;
 }
 
 void DDGIVolumeSystem::UpdateFollowPlacement(FollowPlacement& placement, const Mathematics::Vector3& cameraWS,
@@ -192,7 +243,7 @@ void DDGIVolumeSystem::UpdateFollowPlacement(FollowPlacement& placement, const M
     placement.Valid = true;
 }
 
-void DDGIVolumeSystem::Update(ECS::World& world, float32 /*deltaTime*/)
+void DDGIVolumeSystem::Update(ECS::World& world, float32 deltaTime)
 {
     RenderServices* rs = m_RenderServices;
     if (!rs)
@@ -207,7 +258,7 @@ void DDGIVolumeSystem::Update(ECS::World& world, float32 /*deltaTime*/)
     // already waiting the moment Initialize() runs, rather than lost for a frame.
     auto& feature = rs->EnsureFeature<DDGIProbeFeature>();
     DDGIVolumeDesc desc = ResolveActiveVolume(world);
-    ApplyCameraFit(desc);
+    ApplyCameraFit(desc, deltaTime);
     feature.SetActiveVolume(desc);
 }
 

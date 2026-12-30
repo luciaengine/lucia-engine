@@ -158,4 +158,54 @@ TEST(DDGIVolumeExtents, FollowPlacementResnapsWhenTheDivisionsChange)
     DDGIVolumeSystem::UpdateFollowPlacement(placement, rest, size, 13);
     EXPECT_EQ(placement.MinCell, DDGIProbeFeature::SnapToProbeGrid(rest, size, 13).MinCell);
 }
+
+// Rapid camera orbiting defers pure-translation recentres until the view settles
+// or the cooldown elapses, preventing full-atlas uploads on every orbit frame.
+TEST(DDGIVolumeExtents, FollowDebounceHoldsDuringRapidOrbitAndAllowsSettleOrCooldown)
+{
+    constexpr int32_t kDivisions = 12;
+    const Mathematics::Vector3 size = DDGIProbeFeature::ComputeFollowGridSize(16.0f, 0.75f);
+    DDGIVolumeSystem::FollowPlacement placement;
+    DDGIVolumeSystem::FollowDebounce debounce;
+
+    const Mathematics::Vector3 start(0.0f, 2.0f, 0.0f);
+    ASSERT_TRUE(DDGIVolumeSystem::ShouldRecentreFollow(debounce, placement, start, size, kDivisions, 0.016f));
+    DDGIVolumeSystem::UpdateFollowPlacement(placement, start, size, kDivisions);
+
+    // 20 frames (~0.32s) of continuous 3m/frame orbiting should stay held.
+    Mathematics::Vector3 orbitPos = start;
+    for (int frame = 0; frame < 20; ++frame)
+    {
+        orbitPos.x += 3.0f;
+        EXPECT_FALSE(DDGIVolumeSystem::ShouldRecentreFollow(debounce, placement, orbitPos, size, kDivisions, 0.016f))
+            << "frame " << frame;
+    }
+
+    // Once the camera stays still for >= 0.20s, recentre triggers immediately.
+    bool allowedAfterSettle = false;
+    for (int frame = 0; frame < 15; ++frame)
+    {
+        if (DDGIVolumeSystem::ShouldRecentreFollow(debounce, placement, orbitPos, size, kDivisions, 0.016f))
+        {
+            allowedAfterSettle = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(allowedAfterSettle);
+
+    // Even under continuous motion, cooldown (>= 0.50s) permits periodic recentres.
+    debounce = {};
+    DDGIVolumeSystem::ShouldRecentreFollow(debounce, placement, start, size, kDivisions, 0.016f);
+    bool allowedAfterCooldown = false;
+    for (int frame = 0; frame < 35; ++frame)
+    {
+        orbitPos.x += 3.0f;
+        if (DDGIVolumeSystem::ShouldRecentreFollow(debounce, placement, orbitPos, size, kDivisions, 0.016f))
+        {
+            allowedAfterCooldown = true;
+            break;
+        }
+    }
+    EXPECT_TRUE(allowedAfterCooldown);
+}
 }  // namespace GameEngine::Engine::Renderer
