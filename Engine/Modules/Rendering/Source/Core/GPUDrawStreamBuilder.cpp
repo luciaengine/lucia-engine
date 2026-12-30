@@ -12,6 +12,7 @@
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/GPUInstanceDepthClass.h"
 #include "Rendering/Core/GPUScene.h"
+#include "Rendering/Core/RenderDiagnostics.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
 #include "Rendering/Core/ScatterSliceLevel.h"
 #include "Rendering/ShaderCache/ShaderPackageIO.h"
@@ -3280,6 +3281,10 @@ RenderGraph::RGBuffer GPUDrawStreamBuilder::ScheduleUnifiedScatterImpl(
     const RecomputeElisionGate::Decision elide =
         elisionGate.Gate.Evaluate(m_ArenaFrameStamp, elisionInputs,
                                   m_ElisionCtx.AllowElision && !elisionGate.ImpostorPipelinePending, kElisionSettleFrames);
+    if (!elide.Skip)
+    {
+        GetGlobalFrameRebuildMeter().NoteRebuild(RendererTableKind::InstancedBatchLayout);
+    }
     // Settle/unsettle edges are the same opt-in instrument as the window below.
     if (IdleElisionLoggingEnabled() && elide.Skip != elisionGate.LogState)
     {
