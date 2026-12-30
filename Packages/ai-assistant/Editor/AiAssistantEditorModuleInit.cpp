@@ -93,6 +93,8 @@ struct AiAssistantEditorModuleRegistrar
         GameEngine::Editor::EditorPanelDescriptor liveTuningPanel;
         liveTuningPanel.PanelId = "LiveTuning";
         liveTuningPanel.Title = "Live Tuning";
+        liveTuningPanel.AssetSourceAlias = "ai-assistant";
+        liveTuningPanel.StyleAssetPath = "Editor/UI/panels/LiveTuningPanel.css";
         liveTuningPanel.DefaultDockAnchorPanelId = "Inspector";
         liveTuningPanel.ShowOnTopToolbarByDefault = false;
         liveTuningPanel.Factory = []() -> std::unique_ptr<GameEngine::UIElement> {

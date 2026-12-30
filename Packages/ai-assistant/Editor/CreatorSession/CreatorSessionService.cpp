@@ -1,7 +1,10 @@
 #include "CreatorSessionService.h"
 
 #include "DebugServer/DebugServerReply.h"
+#include "Editor/EditorPaths.h"
 #include "Editor/Registries/EditorSceneCommands.h"
+
+#include <system_error>
 
 namespace GameEngine::CreatorSession
 {
@@ -17,6 +20,53 @@ CreatorSessionService::CreatorSessionService()
     m_Session.BeginSession(1);
 }
 
+std::filesystem::path CreatorSessionService::StoreDir() const
+{
+    return m_BoundProjectRoot / ".lucia" / "creator-session";
+}
+
+void CreatorSessionService::BindProjectRoot(const std::filesystem::path& projectRoot)
+{
+    if (projectRoot.empty() || projectRoot == m_BoundProjectRoot)
+        return;
+
+    if (!m_BoundProjectRoot.empty())
+        SaveProjectStores();
+
+    m_BoundProjectRoot = projectRoot;
+    const std::filesystem::path dir = StoreDir();
+    m_Session.AttachJournalPath(dir / "session.jsonl");
+    m_Session.BeginSession(m_Session.Epoch() + 1);
+
+    std::error_code ec;
+    std::string err;
+    const std::filesystem::path jobsPath = dir / "asset_jobs.json";
+    if (std::filesystem::exists(jobsPath, ec) && !ec)
+        m_AssetJobs.LoadFromFile(jobsPath, err);
+
+    ec.clear();
+    const std::filesystem::path receiptsPath = dir / "receipts.json";
+    if (std::filesystem::exists(receiptsPath, ec) && !ec)
+        m_Receipts.LoadFromFile(receiptsPath, err);
+
+    ec.clear();
+    const std::filesystem::path feedbackPath = dir / "feedback.json";
+    if (std::filesystem::exists(feedbackPath, ec) && !ec)
+        m_Feedback.LoadFromFile(feedbackPath, err);
+}
+
+void CreatorSessionService::SaveProjectStores() const
+{
+    if (m_BoundProjectRoot.empty())
+        return;
+
+    const std::filesystem::path dir = StoreDir();
+    std::string err;
+    m_AssetJobs.SaveToFile(dir / "asset_jobs.json", err);
+    m_Receipts.SaveToFile(dir / "receipts.json", err);
+    m_Feedback.SaveToFile(dir / "feedback.json", err);
+}
+
 bool CreatorSessionService::HandleCommand(std::string_view method,
                                           const nlohmann::json& params,
                                           nlohmann::json& outResult)
@@ -29,6 +79,7 @@ bool CreatorSessionService::HandleCommand(std::string_view method,
         status["compilationReceiptCount"] = m_Receipts.Receipts().size();
         status["tuningKeyCount"] = m_Tuning.ListKeys().size();
         status["feedbackCount"] = m_Feedback.All().size();
+        status["boundProjectRoot"] = m_BoundProjectRoot.generic_string();
         outResult = std::move(status);
         return true;
     }
@@ -144,6 +195,7 @@ bool CreatorSessionService::HandleCommand(std::string_view method,
             outResult = Editor::RefuseRequest(err);
             return true;
         }
+        SaveProjectStores();
         outResult = nlohmann::json{
             {"jobId", params.value("jobId", std::string{})},
             {"status", "queued"},
@@ -194,6 +246,7 @@ bool CreatorSessionService::HandleCommand(std::string_view method,
             liveApplied = Editor::EditorSceneCommands::Get().ApplyComponentPatch(
                 targetEntityId, componentName, patchJson, liveApplyNote);
         }
+        SaveProjectStores();
 
         outResult = nlohmann::json{
             {"outcome", std::string(ToString(applied.Outcome))},
@@ -239,6 +292,7 @@ bool CreatorSessionService::HandleCommand(std::string_view method,
             outResult = Editor::RefuseRequest(err);
             return true;
         }
+        SaveProjectStores();
         const auto& saved = m_Feedback.All().back();
         outResult = nlohmann::json{
             {"feedbackId", saved.FeedbackId},
@@ -258,6 +312,21 @@ const Plugins::PluginDescriptor& CreatorSessionEditorPlugin::GetDescriptor() con
     static const Plugins::PluginDescriptor descriptor{
         "creator-session", "Creator Session", "1.0.0", true};
     return descriptor;
+}
+
+void CreatorSessionEditorPlugin::OnEditorAttach(const Editor::EditorHostServices&)
+{
+    CreatorSessionService::Get().BindProjectRoot(Editor::GetCurrentEditorProjectPaths().projectRoot);
+}
+
+void CreatorSessionEditorPlugin::OnSceneInvalidated()
+{
+    CreatorSessionService::Get().BindProjectRoot(Editor::GetCurrentEditorProjectPaths().projectRoot);
+}
+
+void CreatorSessionEditorPlugin::OnEditorShutdown()
+{
+    CreatorSessionService::Get().SaveProjectStores();
 }
 
 bool CreatorSessionEditorPlugin::TryInvokeCommand(std::string_view method,

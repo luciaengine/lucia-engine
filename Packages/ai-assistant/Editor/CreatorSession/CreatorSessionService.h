@@ -7,6 +7,7 @@
 
 #include "Editor/Registries/EditorPluginRegistry.h"
 
+#include <filesystem>
 #include <nlohmann/json.hpp>
 #include <string_view>
 
@@ -21,6 +22,15 @@ public:
     static CreatorSessionService& Get();
 
     CreatorSessionService();
+
+    /// Binds WAL journal and persistent project stores under `<projectRoot>/.lucia/creator-session/`.
+    /// Safe no-op if `projectRoot` is empty or already bound. Replays existing journal and loads stores.
+    void BindProjectRoot(const std::filesystem::path& projectRoot);
+
+    /// Flushes persistent asset job, compilation receipt, and feedback stores to the bound project root.
+    void SaveProjectStores() const;
+
+    const std::filesystem::path& BoundProjectRoot() const { return m_BoundProjectRoot; }
 
     CreatorSession& Session() { return m_Session; }
     const CreatorSession& Session() const { return m_Session; }
@@ -43,6 +53,9 @@ public:
                        nlohmann::json& outResult);
 
 private:
+    std::filesystem::path StoreDir() const;
+
+    std::filesystem::path m_BoundProjectRoot;
     CreatorSession m_Session;
     AssetCandidateStore m_AssetJobs;
     CompilationReceiptStore m_Receipts;
@@ -55,6 +68,9 @@ class CreatorSessionEditorPlugin final : public Editor::IEditorPlugin
 {
 public:
     const Plugins::PluginDescriptor& GetDescriptor() const override;
+    void OnEditorAttach(const Editor::EditorHostServices& services) override;
+    void OnSceneInvalidated() override;
+    void OnEditorShutdown() override;
     bool TryInvokeCommand(std::string_view method,
                           const nlohmann::json& parameters,
                           nlohmann::json& result) override;

@@ -527,5 +527,58 @@ TEST(CreatorSessionTests, LiveEcsBridgePlayModeAckAndAssetJobEventForwarding)
     Editor::EditorSceneCommands::Get().SetAssetJobEventHandler({});
 }
 
+TEST(CreatorSessionTests, BindProjectRootPersistsAndRecoversJournalAndStores)
+{
+    GameEngine::TestUtils::ScopedTempDir temp(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("CreatorSessionProjectRoot"));
+    const std::filesystem::path projectRoot = temp.Path();
+
+    {
+        CreatorSessionService service;
+        service.BindProjectRoot(projectRoot);
+        EXPECT_EQ(service.BoundProjectRoot(), projectRoot);
+
+        nlohmann::json res;
+        ASSERT_TRUE(service.HandleCommand("creator_apply_edit_command", {
+            {"operationId", "proj-op-1"},
+            {"targetEntityId", "hero"},
+            {"componentName", "Transform"},
+            {"typedPatch", {{"y", 2.5}}},
+        }, res));
+        ASSERT_TRUE(service.HandleCommand("creator_create_checkpoint", {
+            {"label", "cp-proj"},
+            {"artifactDigest", "art-proj-1"},
+            {"verified", true},
+        }, res));
+        ASSERT_TRUE(service.HandleCommand("creator_register_asset_job", {
+            {"jobId", "proj-job-1"},
+            {"provider", "tripo-studio"},
+            {"targetSlot", "meshAsset"},
+        }, res));
+        ASSERT_TRUE(service.HandleCommand("creator_submit_playtest_feedback", {
+            {"note", "Spawn height looks right"},
+            {"severity", "info"},
+        }, res));
+        service.SaveProjectStores();
+    }
+
+    const std::filesystem::path storeDir = projectRoot / ".lucia" / "creator-session";
+    EXPECT_TRUE(std::filesystem::exists(storeDir / "session.jsonl"));
+    EXPECT_TRUE(std::filesystem::exists(storeDir / "asset_jobs.json"));
+    EXPECT_TRUE(std::filesystem::exists(storeDir / "feedback.json"));
+
+    CreatorSessionService recovered;
+    recovered.BindProjectRoot(projectRoot);
+    EXPECT_DOUBLE_EQ(recovered.Session().GetEntityComponent("hero", "Transform")["y"].get<double>(), 2.5);
+    EXPECT_EQ(recovered.Session().Pointers().ActiveCheckpointId, "cp-1");
+    ASSERT_NE(recovered.AssetJobs().FindJob("proj-job-1"), nullptr);
+    ASSERT_EQ(recovered.Feedback().All().size(), 1u);
+    EXPECT_EQ(recovered.Feedback().All().front().Note, "Spawn height looks right");
+
+    nlohmann::json status;
+    ASSERT_TRUE(recovered.HandleCommand("creator_session_status", nlohmann::json::object(), status));
+    EXPECT_EQ(status["boundProjectRoot"].get<std::string>(), projectRoot.generic_string());
+}
+
 } // namespace
 } // namespace GameEngine::CreatorSession
