@@ -149,14 +149,14 @@ struct LuciaOut {{
 
 @fragment fn lensHdr(a:Quad)->LuciaOut{{
 {hdr_prefix}    c*=exposureMeter.y*(1.09-0.089*radius);
-    let dist = max(0.0, focus.a);
-    let alpha = select(1.0, 0.0, dist >= 100.0 && luciaParams.y < 0.5);
+    let alpha = select(covCenter, 1.0, luciaParams.y >= 0.5);
+    let dist = select(max(0.0, focus.a), 105.0, alpha <= 0.004 && luciaParams.y < 0.5);
     return LuciaOut(vec4f(max(c * luciaParams.x, vec3f(0.0)) * alpha, alpha), dist);
 }}
 
 @fragment fn lensFilmic(a:Quad)->LuciaOut{{
-{filmic_prefix}    let dist = max(0.0, focus.a);
-    let alpha = select(1.0, 0.0, dist >= 100.0 && luciaParams.y < 0.5);
+{filmic_prefix}    let alpha = select(covCenter, 1.0, luciaParams.y >= 0.5);
+    let dist = select(max(0.0, focus.a), 105.0, alpha <= 0.004 && luciaParams.y < 0.5);
     let lin = pow(clamp(c, vec3f(0.0), vec3f(1.0)), vec3f(2.2)) * luciaParams.x * alpha;
     return LuciaOut(vec4f(lin, alpha), dist);
 }}
@@ -216,6 +216,7 @@ struct Globals {
     prior_eye: [f32; 4],
     wind_origin: [f32; 4],
     breeze: [f32; 4],
+    sky_mode: [f32; 4],
 }
 
 struct Batch {
@@ -787,6 +788,7 @@ impl Programs {
                 sampled(false, true),
                 t,
                 meter,
+                t,
             ],
         );
         let scene = shader(d, &[COMMON, ENV, WAVES, FLOATING, SCENE]);
@@ -896,9 +898,12 @@ impl Programs {
             if frag == "mist" {
                 targets[1].as_mut().unwrap().blend = Some(BlendState::ALPHA_BLENDING);
             }
+            if frag == "temporal" {
+                targets[1].as_mut().unwrap().format = Format::R16Float;
+            }
             let n = match frag {
                 "filaments" | "terrain" | "botany" | "opening" | "moss" => 4,
-                "composite" | "mist" | "curtain" | "volume" | "continuous" => 2,
+                "composite" | "mist" | "curtain" | "volume" | "continuous" | "temporal" => 2,
                 _ => 1,
             };
             d.create_render_pipeline(&RenderPipelineDescriptor {
@@ -1253,6 +1258,7 @@ struct Frames {
     composed: TextureView,
     particles: TextureView,
     history: [TextureView; 2],
+    coverage: [TextureView; 2],
     visible: BindGroup,
     opaque: BindGroup,
     volume: BindGroup,
@@ -1322,21 +1328,25 @@ impl Frames {
         let composed = color();
         let particles = color();
         let history = std::array::from_fn(|_| target(d, out_w, out_h, HDR));
+        let coverage = std::array::from_fn(|_| target(d, out_w, out_h, Format::R16Float));
         let with_motion = |source: &TextureView,
                            aux: &TextureView,
                            r: &TextureView,
                            c: &TextureView,
                            h: &TextureView,
                            water: &TextureView,
-                           upward: &TextureView| {
+                           upward: &TextureView,
+                           cov: &TextureView| {
             let mut resources = [source, &depth, aux, r, c, h, water, upward]
                 .map(BindingResource::TextureView)
                 .to_vec();
             resources.push(meter.value.as_entire_binding());
+            resources.push(BindingResource::TextureView(cov));
             group(d, screen, &resources)
         };
-        let inputs =
-            |source, aux, r, c, h, water| with_motion(source, aux, r, c, h, water, &canopy);
+        let inputs = |source, aux, r, c, h, water| {
+            with_motion(source, aux, r, c, h, water, &canopy, &coverage[0])
+        };
         let bind = |r, c, h| inputs(&scene, &reflection, r, c, h, &interface);
         // Avoid a read/write hazard while the surfaces are being written.
         let dummy = jets.texture().create_view(&TextureViewDescriptor {
@@ -1352,6 +1362,7 @@ impl Frames {
             .map(BindingResource::TextureView)
             .to_vec();
             resources.push(meter.value.as_entire_binding());
+            resources.push(BindingResource::TextureView(&coverage[0]));
             group(d, screen, &resources)
         };
         Self {
@@ -1382,9 +1393,21 @@ impl Frames {
                     &history[1 - i],
                     &interface,
                     &displacement,
+                    &coverage[1 - i],
                 )
             }),
-            lens: std::array::from_fn(|i| bind(&jets, &wash.surface, &history[i])),
+            lens: std::array::from_fn(|i| {
+                with_motion(
+                    &scene,
+                    &reflection,
+                    &jets,
+                    &wash.surface,
+                    &history[i],
+                    &interface,
+                    &canopy,
+                    &coverage[i],
+                )
+            }),
             scene,
             depth,
             reflection,
@@ -1403,6 +1426,7 @@ impl Frames {
             composed,
             particles,
             history,
+            coverage,
         }
     }
 }
@@ -2342,6 +2366,7 @@ impl Renderer {
                     crate::shelter::DRIFT.z,
                     2.36,
                 ],
+                sky_mode: [if include_sky { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0],
                 wind_origin: crate::shelter::ORIGIN
                     .extend(crate::shelter::STEP)
                     .to_array(),
@@ -2553,6 +2578,8 @@ impl Renderer {
                 begin_layers(&mut enc, [Some(target), Some(&f.layers[6])], None)
             } else if pipe == &programs.rays {
                 begin_layers(&mut enc, [Some(target), Some(&f.extinction)], None)
+            } else if pipe == &programs.resolve {
+                begin_layers(&mut enc, [Some(target), Some(&f.coverage[k])], None)
             } else {
                 #[cfg(not(target_arch = "wasm32"))]
                 if pipe == &programs.finish && !render_preview {

@@ -8,5 +8,5 @@ struct Globals{
     windows:array<mat4x4f,6>, sources:array<vec4f,6>,
     mirror:mat4x4f, domeShift:vec4f, brink:vec2f, impact:vec2f,
     lipWidth:f32, lipHeight:f32, jetSpeed:f32, flightTime:f32,
-    rockPools:array<vec4f,12>, priorEye:vec4f, windOrigin:vec4f, breeze:vec4f,
+    rockPools:array<vec4f,12>, priorEye:vec4f, windOrigin:vec4f, breeze:vec4f, skyMode:vec4f,
 }

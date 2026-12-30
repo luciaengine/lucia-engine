@@ -1,7 +1,7 @@
 #version 450
 
-// Composites Ravine's rendered linear HDR color and Euclidean ray distance directly into
-// Lucia's main forward pass with per-pixel Reverse-Z depth writes.
+// Composites Ravine's premultiplied linear HDR color and Euclidean ray distance directly into
+// Lucia's main forward pass with per-pixel Reverse-Z depth writes and TAA jitter alignment.
 
 layout(std140, set = 0, binding = 0) uniform RavineSceneUBO
 {
@@ -10,6 +10,7 @@ layout(std140, set = 0, binding = 0) uniform RavineSceneUBO
     vec4 uCamForwardTanX; // xyz = camera forward (world), w = tan(fovX/2)
     vec4 uCamRightTanY;   // xyz = camera right (world), w = tan(fovY/2)
     vec4 uCamUpExposure;  // xyz = camera up (world), w = linear exposure multiplier
+    vec4 uJitterParams;   // xy = UV offset from jittered screen UV to unjittered Ravine UV
 } ubo;
 
 layout(set = 0, binding = 1) uniform sampler2D uRavineHdr;
@@ -20,21 +21,16 @@ layout(location = 0) out vec4 outColor;
 
 void main()
 {
+    vec2 sampleUV = clamp(vUV + ubo.uJitterParams.xy, vec2(0.0), vec2(1.0));
     ivec2 texSize = textureSize(uRavineHdr, 0);
     ivec2 maxCoord = max(texSize - ivec2(1), ivec2(0));
-    vec2 texCoord = vUV * vec2(texSize);
+    vec2 texCoord = sampleUV * vec2(texSize);
     ivec2 nearest = clamp(ivec2(floor(texCoord)), ivec2(0), maxCoord);
 
-    float tLocal = texelFetch(uRavineDepth, nearest, 0).r;
-    if (!(tLocal > 0.0))
-        discard;
-
-    // Depth-aware 2x2 bilateral upsample so sky texels never bleed into foreground silhouettes.
+    // Exact Porter-Duff premultiplied 2x2 bilinear upsample for smooth edges at fractional scale.
     vec2 baseCoord = texCoord - vec2(0.5);
     ivec2 p0 = ivec2(floor(baseCoord));
     vec2 frac = clamp(baseCoord - vec2(p0), vec2(0.0), vec2(1.0));
-    bool isSky = tLocal >= 100.0;
-    float depthScale = max(0.25, tLocal * 0.15);
 
     ivec2 coords[4] = ivec2[4](
         clamp(p0, ivec2(0), maxCoord),
@@ -47,31 +43,33 @@ void main()
         (1.0 - frac.x) * frac.y,
         frac.x * frac.y);
 
-    vec4 hdrSum = vec4(0.0);
-    float wSum = 0.0;
+    vec4 hdrAlpha = vec4(0.0);
+    float fgMinDepth = 1.0e9;
+    bool hasFgDepth = false;
     for (int i = 0; i < 4; ++i)
     {
+        vec4 tap = texelFetch(uRavineHdr, coords[i], 0);
         float td = texelFetch(uRavineDepth, coords[i], 0).r;
-        if (!(td > 0.0) || ((td >= 100.0) != isSky))
-            continue;
-        float w = bilinearW[i];
-        if (!isSky)
-            w *= exp(-abs(td - tLocal) / depthScale);
-        if (w <= 0.0)
-            continue;
-        hdrSum += texelFetch(uRavineHdr, coords[i], 0) * w;
-        wSum += w;
+        hdrAlpha += tap * bilinearW[i];
+        if (td > 0.0 && td < 100.0 && tap.a > 0.004)
+        {
+            fgMinDepth = min(fgMinDepth, td);
+            hasFgDepth = true;
+        }
     }
 
-    vec4 hdrAlpha = (wSum > 1.0e-5) ? (hdrSum / wSum) : texelFetch(uRavineHdr, nearest, 0);
     float alpha = clamp(hdrAlpha.a, 0.0, 1.0);
     if (alpha <= 0.002)
         discard;
 
+    float tLocal = hasFgDepth ? fgMinDepth : texelFetch(uRavineDepth, nearest, 0).r;
+    if (!(tLocal > 0.0))
+        discard;
+
     vec3 rayDirW = normalize(
         ubo.uCamForwardTanX.xyz
-        + ubo.uCamRightTanY.xyz * ((vUV.x * 2.0 - 1.0) * ubo.uCamForwardTanX.w)
-        - ubo.uCamUpExposure.xyz * ((vUV.y * 2.0 - 1.0) * ubo.uCamRightTanY.w));
+        + ubo.uCamRightTanY.xyz * ((sampleUV.x * 2.0 - 1.0) * ubo.uCamForwardTanX.w)
+        - ubo.uCamUpExposure.xyz * ((sampleUV.y * 2.0 - 1.0) * ubo.uCamRightTanY.w));
 
     float revZ = 1.0e-6;
     if (tLocal < 100.0)

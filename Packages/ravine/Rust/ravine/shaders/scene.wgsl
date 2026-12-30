@@ -1120,7 +1120,8 @@ struct Opaque{
     return Opaque(vec4f(n,a.p.y),vec4f(rgb,a.tint.a+1.),vec4f(a.previous,0.),vec4f(a.shift,0.));
 }
 @fragment fn opening(a:Quad)->Opaque{
-    return Opaque(vec4f(daylight(ray(a.uv)),1.),vec4f(0.),vec4f(0.),vec4f(0.));
+    let skyRgb=select(vec3f(0.),daylight(ray(a.uv)),g.skyMode.x>0.5);
+    return Opaque(vec4f(skyRgb,1.),vec4f(0.),vec4f(0.),vec4f(0.));
 }
 @group(2) @binding(0) var visibleSurface:texture_2d<f32>;
 @group(2) @binding(1) var visibleDepth:texture_depth_2d;

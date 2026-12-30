@@ -33,9 +33,10 @@ struct RavineSceneUBO
     Mathematics::Vector4 CamForwardTanX;
     Mathematics::Vector4 CamRightTanY;
     Mathematics::Vector4 CamUpExposure;
+    Mathematics::Vector4 JitterParams;
 };
-static_assert(sizeof(RavineSceneUBO) == 128u,
-              "RavineSceneUBO must match ravine_scene_composite.frag (128 bytes)");
+static_assert(sizeof(RavineSceneUBO) == 144u,
+              "RavineSceneUBO must match ravine_scene_composite.frag (144 bytes)");
 
 bool UploadTextureBytes(Rendering::RenderGraph::RGFrame& frame,
                         const char* passName,
@@ -240,7 +241,7 @@ bool RavineRenderFeature::Initialize(Rendering::IDevice* device)
     pipe.SetCullingMode(Rendering::CullModeFlagBits::None);
     pipe.EnableDepthTest(true, Rendering::CompareOp::GreaterOrEqual);
     pipe.depthStencilState.depthWriteEnable = true;
-    pipe.EnableBlending(true, Rendering::BlendFactor::SrcAlpha, Rendering::BlendFactor::OneMinusSrcAlpha);
+    pipe.EnableBlending(true, Rendering::BlendFactor::One, Rendering::BlendFactor::OneMinusSrcAlpha);
     pipe.AddDynamicState(Rendering::DynamicState::Viewport);
     pipe.AddDynamicState(Rendering::DynamicState::Scissor);
     pipe.descriptorSetLayouts.push_back(set0);
@@ -602,14 +603,25 @@ void RavineRenderFeature::EmitDraws(Engine::Renderer::ForwardEmitContext& contex
         if (!uboAlloc.Valid())
             continue;
 
+        const std::uint32_t vpW = std::max(1u, static_cast<std::uint32_t>(std::lround(baseH * mapping.Aspect)));
+        const std::uint32_t vpH = std::max(1u, static_cast<std::uint32_t>(std::lround(baseH)));
+        const Rendering::CameraData jitteredCam = services.Views().ResolveJitteredCameraData(
+            context.ViewId, context.FrameIndex, vpW, vpH);
+        const auto* aa = services.Views().FindViewAntiAliasing(context.ViewId);
+        const Mathematics::Vector4 jitterParams =
+            (aa && aa->Enabled && aa->NdcFrozen)
+                ? Mathematics::Vector4{-0.5f * aa->NdcJitterX, 0.5f * aa->NdcJitterY, 0.0f, 0.0f}
+                : Mathematics::Vector4{0.0f, 0.0f, 0.0f, 0.0f};
+
         auto* ubo = static_cast<RavineSceneUBO*>(uboAlloc.Ptr);
-        ubo->ViewProjRel = camera->viewProjRel;
+        ubo->ViewProjRel = jitteredCam.viewProjRel;
         ubo->EyeRelScale = {mapping.EyeRel.x, mapping.EyeRel.y, mapping.EyeRel.z, mapping.UniformScale};
         ubo->CamForwardTanX = {mapping.CamForwardW.x, mapping.CamForwardW.y, mapping.CamForwardW.z,
                                mapping.TanHalfFovX};
         ubo->CamRightTanY = {mapping.CamRightW.x, mapping.CamRightW.y, mapping.CamRightW.z,
                              mapping.TanHalfFovY};
         ubo->CamUpExposure = {mapping.CamUpW.x, mapping.CamUpW.y, mapping.CamUpW.z, displayScale};
+        ubo->JitterParams = jitterParams;
 
         auto& storage = cache.Bindings.emplace_back();
         storage.Buffers = {{

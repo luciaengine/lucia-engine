@@ -395,6 +395,149 @@ TEST(RavineTests, TransparentSkyOutputsZeroRgbAndNoSkyContamination)
 #endif
 }
 
+TEST(RavineTests, TransparentSkySilhouettesHaveSmoothCoverageWithoutJitterOrGhosting)
+{
+#if !(defined(GE_RAVINE_HAS_RUST) && GE_RAVINE_HAS_RUST)
+    GTEST_SKIP() << "Built without Rust ravine-ffi backend.";
+#else
+    auto session = std::make_shared<GameEngine::Ravine::RavineSession>();
+    std::string err;
+    constexpr std::uint32_t kWidth = 480u;
+    constexpr std::uint32_t kHeight = 270u;
+    constexpr std::size_t kPixels = static_cast<std::size_t>(kWidth) * kHeight;
+    ASSERT_TRUE(session->InitializeSync(kWidth, kHeight, &err)) << err;
+
+    GameEngine::Ravine::RavineRenderRequest req{};
+    req.ViewKey = 3u;
+    req.Eye = {0.0f, 1.631f, 0.0f};
+    req.Forward = {0.0f, std::sin(0.101f), -std::cos(0.101f)};
+    req.Up = {0.0f, 1.0f, 0.0f};
+    req.FovYRad = 1.04719755f;
+    req.DtSeconds = 1.0f / 60.0f;
+    req.Width = kWidth;
+    req.Height = kHeight;
+    req.IncludeSky = false;
+    req.UpstreamFilmic = false;
+    req.ExposureScale = 1.0f;
+
+    std::vector<std::uint8_t> hdr;
+    std::vector<std::uint8_t> depth;
+    for (int i = 0; i < 8; ++i)
+    {
+        ASSERT_TRUE(session->RenderHdrAndDepth(req, hdr, depth, nullptr));
+    }
+
+    std::vector<float> prevAlpha(kPixels, 0.0f);
+    std::vector<bool> prevSilhouette(kPixels, false);
+    std::size_t totalPartialCount = 0u;
+    std::size_t totalFlips = 0u;
+    std::size_t totalSilhouetteSamples = 0u;
+    std::size_t partialSamples = 0u;
+    double partialUnpremulLumSum = 0.0;
+    double interiorLumSum = 0.0;
+    std::size_t interiorCount = 0u;
+
+    for (int frame = 8; frame < 16; ++frame)
+    {
+        ASSERT_TRUE(session->RenderHdrAndDepth(req, hdr, depth, nullptr));
+        const auto* halfs = reinterpret_cast<const std::uint16_t*>(hdr.data());
+        const auto* depths = reinterpret_cast<const float*>(depth.data());
+
+        for (std::uint32_t y = 0u; y < kHeight; ++y)
+        {
+            for (std::uint32_t x = 0u; x < kWidth; ++x)
+            {
+                const std::size_t i = static_cast<std::size_t>(y) * kWidth + x;
+                const float r = HalfToFloat(halfs[i * 4u + 0u]);
+                const float g = HalfToFloat(halfs[i * 4u + 1u]);
+                const float b = HalfToFloat(halfs[i * 4u + 2u]);
+                const float a = HalfToFloat(halfs[i * 4u + 3u]);
+                const float d = depths[i];
+                ASSERT_TRUE(std::isfinite(r) && std::isfinite(g) && std::isfinite(b) && std::isfinite(a));
+
+                if (d >= 100.0f)
+                {
+                    EXPECT_LE(a, 0.01f) << "frame=" << frame << " pixel=(" << x << "," << y << ")";
+                    EXPECT_LE(std::max({r, g, b}), 0.001f) << "frame=" << frame << " pixel=(" << x << "," << y << ")";
+                }
+
+                const bool isPartial = (a > 0.05f && a < 0.95f);
+                if (isPartial)
+                {
+                    ++totalPartialCount;
+                    const float invA = 1.0f / a;
+                    partialUnpremulLumSum += 0.2126 * (r * invA) + 0.7152 * (g * invA) + 0.0722 * (b * invA);
+                    ++partialSamples;
+                }
+
+                const bool touchesSky =
+                    (x > 0u && depths[i - 1u] >= 100.0f) ||
+                    (x + 1u < kWidth && depths[i + 1u] >= 100.0f) ||
+                    (y > 0u && depths[i - kWidth] >= 100.0f) ||
+                    (y + 1u < kHeight && depths[i + kWidth] >= 100.0f);
+                const bool isSilhouette = isPartial || (d < 100.0f && touchesSky);
+                if (frame > 8 && (isSilhouette || prevSilhouette[i]))
+                {
+                    ++totalSilhouetteSamples;
+                    if (std::fabs(a - prevAlpha[i]) > 0.5f)
+                        ++totalFlips;
+                }
+                if (frame == 15 && d < 100.0f && a >= 0.95f && !touchesSky)
+                {
+                    interiorLumSum += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                    ++interiorCount;
+                }
+                prevAlpha[i] = a;
+                prevSilhouette[i] = isSilhouette;
+            }
+        }
+    }
+
+    EXPECT_GT(totalPartialCount, 0u) << "Expected fractional anti-aliased silhouette coverage.";
+    EXPECT_GT(totalSilhouetteSamples, 0u);
+    if (totalSilhouetteSamples > 0u)
+    {
+        const double flipRatio = static_cast<double>(totalFlips) / static_cast<double>(totalSilhouetteSamples);
+        EXPECT_LE(flipRatio, 0.005) << "flips=" << totalFlips << " silhouetteSamples=" << totalSilhouetteSamples;
+    }
+    ASSERT_GT(interiorCount, 0u);
+    const double interiorMean = interiorLumSum / static_cast<double>(interiorCount);
+    if (partialSamples > 0u)
+    {
+        const double partialMean = partialUnpremulLumSum / static_cast<double>(partialSamples);
+        EXPECT_LT(partialMean, interiorMean * 2.5 + 0.25);
+        EXPECT_GT(partialMean, interiorMean * 0.15);
+    }
+
+    // Record foreground pixels from the final stationary frame, then pan sideways
+    // to ensure newly exposed sky clears cleanly without stuck ghost trails.
+    const std::vector<float> oldAlpha = prevAlpha;
+    req.Eye.x += 0.35f;
+    for (int i = 0; i < 6; ++i)
+    {
+        ASSERT_TRUE(session->RenderHdrAndDepth(req, hdr, depth, nullptr));
+    }
+    const auto* halfs = reinterpret_cast<const std::uint16_t*>(hdr.data());
+    const auto* depths = reinterpret_cast<const float*>(depth.data());
+    std::size_t disoccludedSky = 0u;
+    std::size_t ghostedSky = 0u;
+    for (std::size_t i = 0u; i < kPixels; ++i)
+    {
+        if (oldAlpha[i] > 0.5f && depths[i] >= 100.0f)
+        {
+            ++disoccludedSky;
+            const float a = HalfToFloat(halfs[i * 4u + 3u]);
+            if (a > 0.02f)
+                ++ghostedSky;
+        }
+    }
+    EXPECT_GT(disoccludedSky, 0u);
+    EXPECT_EQ(ghostedSky, 0u);
+
+    session->Shutdown();
+#endif
+}
+
 TEST(RavineRenderFeature, IdleFeatureReportsNoDynamicDepth)
 {
     GameEngine::Engine::Renderer::RenderServices services;

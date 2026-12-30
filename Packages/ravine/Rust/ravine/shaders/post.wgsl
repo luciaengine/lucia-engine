@@ -1,4 +1,5 @@
 @group(2) @binding(8) var<uniform> exposureMeter:vec4f;
+@group(2) @binding(9) var covHistory:texture_2d<f32>;
 // The temporal pass binds the jet moments to the slot formerly used
 // for the atmosphere. This also supplies velocities beyond the core.
 fn filamentAt(uv:vec2f)->vec4f{
@@ -88,8 +89,110 @@ fn reproject(q:vec2f)->vec4f{
     // should not turn its shaded neighbour into a black outline.
     return vec4f(max(c,0.302*sample.rgb),sample.a);
 }
+struct TemporalOut{
+    @location(0) color: vec4f,
+    @location(1) cov: f32,
+}
+// Sample foreground-only color and depth from a 2x2 bilinear neighborhood of history.
+fn sampleFgHistory(q:vec2f,histSize:vec2i,histMax:vec2i)->vec4f{
+    let coord=q*vec2f(histSize)-0.5;
+    let base=vec2i(floor(coord));
+    let frac=clamp(coord-vec2f(base),vec2f(0.),vec2f(1.));
+    let bw=array<f32,4>(
+        (1.-frac.x)*(1.-frac.y),
+        frac.x*(1.-frac.y),
+        (1.-frac.x)*frac.y,
+        frac.x*frac.y);
+    let offs=array<vec2i,4>(vec2i(0,0),vec2i(1,0),vec2i(0,1),vec2i(1,1));
+    var sum=vec4f(0.);
+    var wSum=0.;
+    for(var i=0;i<4;i++){
+        let px=clamp(base+offs[i],vec2i(0),histMax);
+        let h=textureLoad(history,px,0);
+        let cv=textureLoad(covHistory,px,0).r;
+        let keep=select(0.,1.,cv>0.004 && abs(h.a)<100.);
+        let w=bw[i]*keep;
+        if(w>0.){
+            sum+=vec4f(h.rgb,abs(h.a))*w;
+            wSum+=w;
+        }
+    }
+    if(wSum>1.e-4){
+        let avg=sum/wSum;
+        return vec4f(avg.rgb,avg.a);
+    }
+    return vec4f(0.,0.,0.,105.);
+}
+// Sample foreground-only signed-depth color from history for transparent-sky mode.
+fn sampleFgHistorySigned(q:vec2f,histSize:vec2i,histMax:vec2i)->vec4f{
+    let coord=q*vec2f(histSize)-0.5;
+    let base=vec2i(floor(coord));
+    let frac=clamp(coord-vec2f(base),vec2f(0.),vec2f(1.));
+    let bw=array<f32,4>(
+        (1.-frac.x)*(1.-frac.y),
+        frac.x*(1.-frac.y),
+        (1.-frac.x)*frac.y,
+        frac.x*frac.y);
+    let offs=array<vec2i,4>(vec2i(0,0),vec2i(1,0),vec2i(0,1),vec2i(1,1));
+    var sumRgb=vec3f(0.);
+    var sumD=0.;
+    var wSum=0.;
+    var negW=0.;
+    for(var i=0;i<4;i++){
+        let px=clamp(base+offs[i],vec2i(0),histMax);
+        let h=textureLoad(history,px,0);
+        let cv=textureLoad(covHistory,px,0).r;
+        let keep=select(0.,1.,cv>0.004 && abs(h.a)<100.);
+        let w=bw[i]*keep;
+        if(w>0.){
+            sumRgb+=h.rgb*w;
+            sumD+=abs(h.a)*w;
+            if(h.a<0.){negW+=w;}
+            wSum+=w;
+        }
+    }
+    if(wSum>1.e-4){
+        let d=sumD/wSum;
+        return vec4f(sumRgb/wSum,select(d,-d,negW>0.5*wSum));
+    }
+    return vec4f(0.,0.,0.,105.);
+}
+fn isSolidFg4x4(q:vec2f,histSize:vec2i,histMax:vec2i)->bool{
+    let origin=vec2i(floor(q*vec2f(histSize)-0.5));
+    for(var dy=-1;dy<=2;dy++){
+        for(var dx=-1;dx<=2;dx++){
+            let px=clamp(origin+vec2i(dx,dy),vec2i(0),histMax);
+            let h=textureLoad(history,px,0);
+            let cv=textureLoad(covHistory,px,0).r;
+            if(cv<0.99 || abs(h.a)>=100.){return false;}
+        }
+    }
+    return true;
+}
+fn sampleFgImage(uv:vec2f,imageSize:vec2i,imageMax:vec2i,fallback:vec3f)->vec3f{
+    let coord=uv*vec2f(imageSize)-0.5;
+    let base=vec2i(floor(coord));
+    let frac=clamp(coord-vec2f(base),vec2f(0.),vec2f(1.));
+    let bw=array<f32,4>(
+        (1.-frac.x)*(1.-frac.y),
+        frac.x*(1.-frac.y),
+        (1.-frac.x)*frac.y,
+        frac.x*frac.y);
+    let offs=array<vec2i,4>(vec2i(0,0),vec2i(1,0),vec2i(0,1),vec2i(1,1));
+    var sum=vec3f(0.);
+    var wSum=0.;
+    for(var i=0;i<4;i++){
+        let px=clamp(base+offs[i],vec2i(0),imageMax);
+        let tap=textureLoad(image,px,0);
+        if(tap.a<100.){
+            sum+=tap.rgb*bw[i];
+            wSum+=bw[i];
+        }
+    }
+    return select(fallback,sum/wSum,wSum>1.e-4);
+}
 // Reproject the last frame in world space. Disocclusions have no history.
-@fragment fn temporal(a:Quad)->@location(0) vec4f{
+@fragment fn temporal(a:Quad)->TemporalOut{
     // The accumulation buffer stays at display resolution. Undo projection
     // jitter so the same output pixel samples a different subpixel each frame.
     let uv=a.uv+g.sampleOffset.xy;
@@ -177,6 +280,107 @@ fn reproject(q:vec2f)->vec4f{
     let curSky=distanceNow>=100.;
     let histSize=vec2i(textureDimensions(history));
     let histMax=histSize-vec2i(1);
+    let imageSize=vec2i(textureDimensions(image));
+    let imageMax=imageSize-vec2i(1);
+    let below=mediumBoundary(ray(sampleUV))<0.;
+    if(g.skyMode.x<0.5){
+        if(curSky){
+            let skyPrev=g.history*vec4f(direction,0.);
+            let skyUV=uvOf(vec4f(skyPrev.xyz,max(0.001,skyPrev.w)));
+            if(g.res.w>=0. && all(skyUV>vec2f(0.)) && all(skyUV<vec2f(1.)) && skyPrev.w>0.){
+                let peekCov=textureSampleLevel(covHistory,linearClamp,skyUV,0.).r;
+                let peekH=sampleFgHistorySigned(skyUV,histSize,histMax);
+                if(peekCov>0.004 && abs(peekH.a)<100.){
+                    let pFg=g.eye.xyz+abs(peekH.a)*direction;
+                    let prevFg=g.history*vec4f(pFg,1.);
+                    let fgUV=uvOf(vec4f(prevFg.xyz,max(0.001,prevFg.w)));
+                    if(all(fgUV>vec2f(0.)) && all(fgUV<vec2f(1.)) && prevFg.w>0.){
+                        let covFg=textureSampleLevel(covHistory,linearClamp,fgUV,0.).r;
+                        let hFg=sampleFgHistorySigned(fgUV,histSize,histMax);
+                        if(covFg>0.004 && abs(hFg.a)<100. && below==(hFg.a<0.)){
+                            let fgMotion=distance(fgUV,a.uv)*g.res.y;
+                            let decay=0.875*(1.-ramp(0.25,2.0,fgMotion));
+                            let nextCov=covFg*decay;
+                            if(nextCov>=0.008){
+                                return TemporalOut(vec4f(hFg.rgb,hFg.a),clamp(nextCov,0.,1.));
+                            }
+                        }
+                    }
+                }
+            }
+            return TemporalOut(vec4f(0.,0.,0.,select(105.,-105.,below)),0.);
+        }
+        var lo=c.rgb;
+        var hi=c.rgb;
+        var hasSkyNeighbor=false;
+        for(var oy=-1;oy<=1;oy++){
+            for(var ox=-1;ox<=1;ox++){
+                if(ox==0 && oy==0){continue;}
+                let tap=textureLoad(image,clamp(pixel+vec2i(ox,oy),vec2i(0),imageMax),0);
+                if(tap.a>=100.){
+                    hasSkyNeighbor=true;
+                }else{
+                    lo=min(lo,tap.rgb);
+                    hi=max(hi,tap.rgb);
+                }
+            }
+        }
+        let inBounds=all(q>vec2f(0.)) && all(q<vec2f(1.)) && previous.w>0. && g.res.w>=0.;
+        var h=vec4f(0.,0.,0.,105.);
+        var oldCov=0.;
+        var oldFgValid=false;
+        if(inBounds){
+            oldCov=textureSampleLevel(covHistory,linearClamp,q,0.).r;
+            if(!jet && !water && distance(q,a.uv)*g.res.y>0.047 && isSolidFg4x4(q,histSize,histMax)){
+                h=reproject(q);
+                oldFgValid=true;
+            }else{
+                h=sampleFgHistorySigned(q,histSize,histMax);
+                oldFgValid=oldCov>0.004 && abs(h.a)<100.;
+            }
+        }
+        let band=(hi-lo)*select(0.34,0.26,water || jet)+0.0014;
+        let old=clamp(h.rgb,lo-band,hi+band);
+        let same=oldFgValid && (below==(h.a<0.));
+        let range=abs(h.a);
+        let infinity=g.history*vec4f(direction,0.);
+        let shift=distance(q,uvOf(vec4f(infinity.xyz,max(0.001,infinity.w))))*g.res.y;
+        let parallax=shift*abs(1.-distanceNow/max(range,0.038));
+        let still=select(ramp(1.09,0.051,parallax),ramp(0.002,0.00005,distance(q,a.uv)),water || jet);
+        let hd=abs(range-distanceNow)/(0.1+distanceNow);
+        let motion=distance(q,a.uv)*g.res.y;
+        let agree=max(still*0.98,ramp(0.17,0.011,hd));
+        let phase=fract((q-a.uv)*vec2f(textureDimensions(history)));
+        let blur=dot(phase,1.-phase);
+        let loss=sat(3.21*blur)*ramp(0.03,0.31,motion);
+        let useful=0.682+0.693*dot(delta,delta)+0.089*ramp(0.027,0.224,hd);
+        let fixedLimit=mix(0.968,0.879,ramp(0.91,7.6,motion));
+        let limit=mix(mix(0.921,0.781,ramp(0.73,5.1,motion)),max(useful,0.801),loss);
+        let coverage=select(0.,ramp(1.34,0.15,parallax),!jet && !water);
+        let stable=mix(limit,fixedLimit,coverage*0.49);
+        let weight=select(0.,min(stable,carry+0.067*coverage)*agree,inBounds && same);
+        let fresh=select(read(image,uv).rgb,sampleFgImage(uv,imageSize,imageMax,c.rgb),hasSkyNeighbor);
+        var current=mix(c.rgb,fresh,0.125+0.69*ramp(0.59,0.,weight));
+        if(jet){
+            current=jetBlur(sampleUV,flowPos,current,velocity);
+        }else if(g.eye.z< -15. && g.eye.y>0. && !water){
+            current=crossing(sampleUV,current,c.a);
+        }
+        let outRgb=select(current,mix(current,old,weight),oldFgValid && inBounds && same);
+        var covWeight=0.;
+        if(inBounds && g.res.w>=0.){
+            if(oldCov<=0.004){
+                let skyShift=distance(q,a.uv)*g.res.y;
+                if(skyShift<0.5 && parallax<0.25){
+                    covWeight=0.875;
+                }
+            }else if(same){
+                covWeight=min(0.875,weight);
+            }
+        }
+        let outCov=clamp(mix(1.,oldCov,covWeight),0.,1.);
+        return TemporalOut(vec4f(outRgb,select(distanceNow,-distanceNow,below)),outCov);
+    }
     let histCoord=q*vec2f(histSize)-0.5;
     let histBase=vec2i(floor(histCoord));
     let h00=textureLoad(history,clamp(histBase,vec2i(0),histMax),0);
@@ -196,7 +400,6 @@ fn reproject(q:vec2f)->vec4f{
     if(!curSky && histHasSky){
         h=nearestH;
     }
-    let imageMax=vec2i(textureDimensions(image))-vec2i(1);
     let wTap=textureLoad(image,clamp(pixel-vec2i(1,0),vec2i(0),imageMax),0);
     let eTap=textureLoad(image,clamp(pixel+vec2i(1,0),vec2i(0),imageMax),0);
     let nTap=textureLoad(image,clamp(pixel-vec2i(0,1),vec2i(0),imageMax),0);
@@ -213,7 +416,6 @@ fn reproject(q:vec2f)->vec4f{
     // Encode the medium on the camera side of the waterline in the
     // sign of the retained range. A moving crest can expose a distant
     // wall with the same depth as the previous underwater background.
-    let below=mediumBoundary(ray(sampleUV))<0.;
     let same=below==(h.a<0.);
     let range=abs(h.a);
     let oldSky=(range>=100.) || (!curSky && histHasSky && nearestSky);
@@ -247,7 +449,7 @@ fn reproject(q:vec2f)->vec4f{
     }else if(g.eye.z< -15. && g.eye.y>0. && !water){
         current=crossing(sampleUV,current,c.a);
     }
-    return vec4f(mix(current,old,weight),select(distanceNow,-distanceNow,below));
+    return TemporalOut(vec4f(mix(current,old,weight),select(distanceNow,-distanceNow,below)),1.);
 }
 fn film(c:vec3f)->vec3f{
     let x=max(c,vec3f(0.));
@@ -386,18 +588,31 @@ fn portCircle(uv:vec2f)->f32{
         coverage=ramp(0.,1.16,liquid.x);
     }
     let px=g.sampleOffset.zw;
-    let stored=read(history,uv);
+    let histSize=vec2i(textureDimensions(history));
+    let histMax=histSize-vec2i(1);
+    let covCenter=select(1.,clamp(textureSampleLevel(covHistory,linearClamp,uv,0.).r,0.,1.),g.skyMode.x<0.5);
+    let stored=select(read(history,uv),sampleFgHistory(uv,histSize,histMax),g.skyMode.x<0.5);
     let focus=vec4f(stored.rgb,abs(stored.a));
     var c=focus.rgb;
-    let focusIsSky=focus.a>=100.;
-    let hx0=read(history,uv+vec2f(1.,0.)*px);
-    let hx1=read(history,uv-vec2f(1.,0.)*px);
-    let hy0=read(history,uv+vec2f(0.,1.)*px);
-    let hy1=read(history,uv-vec2f(0.,1.)*px);
-    let halo=select(hx0.rgb,c,!focusIsSky && abs(hx0.a)>=100.)
-            +select(hx1.rgb,c,!focusIsSky && abs(hx1.a)>=100.)
-            +select(hy0.rgb,c,!focusIsSky && abs(hy0.a)>=100.)
-            +select(hy1.rgb,c,!focusIsSky && abs(hy1.a)>=100.);
+    let focusIsSky=(focus.a>=100.)||(g.skyMode.x<0.5 && covCenter<=0.004);
+    let centerPx=clamp(vec2i(floor(uv*vec2f(histSize))),vec2i(0),histMax);
+    let hx0=textureLoad(history,clamp(centerPx+vec2i(1,0),vec2i(0),histMax),0);
+    let hx1=textureLoad(history,clamp(centerPx-vec2i(1,0),vec2i(0),histMax),0);
+    let hy0=textureLoad(history,clamp(centerPx+vec2i(0,1),vec2i(0),histMax),0);
+    let hy1=textureLoad(history,clamp(centerPx-vec2i(0,1),vec2i(0),histMax),0);
+    let cx0=textureLoad(covHistory,clamp(centerPx+vec2i(1,0),vec2i(0),histMax),0).r;
+    let cx1=textureLoad(covHistory,clamp(centerPx-vec2i(1,0),vec2i(0),histMax),0).r;
+    let cy0=textureLoad(covHistory,clamp(centerPx+vec2i(0,1),vec2i(0),histMax),0).r;
+    let cy1=textureLoad(covHistory,clamp(centerPx-vec2i(0,1),vec2i(0),histMax),0).r;
+    let useTap=array<bool,4>(
+        focusIsSky || (abs(hx0.a)<100. && (g.skyMode.x>=0.5 || cx0>=0.95)),
+        focusIsSky || (abs(hx1.a)<100. && (g.skyMode.x>=0.5 || cx1>=0.95)),
+        focusIsSky || (abs(hy0.a)<100. && (g.skyMode.x>=0.5 || cy0>=0.95)),
+        focusIsSky || (abs(hy1.a)<100. && (g.skyMode.x>=0.5 || cy1>=0.95)));
+    let halo=select(c,hx0.rgb,useTap[0])
+            +select(c,hx1.rgb,useTap[1])
+            +select(c,hy0.rgb,useTap[2])
+            +select(c,hy1.rgb,useTap[3]);
     let day=ramp(-0.15,0.17,g.eye.y);
     // Compare stops, so a highlight near a silhouette cannot drive
     // adjacent pixels below black.
@@ -410,12 +625,23 @@ fn portCircle(uv:vec2f)->f32{
     // closer than the virtual lens's minimum focusing distance.
     if(focus.a<0.64){
         let blur=min(4.8,max(0.,0.326/max(0.048,focus.a)-0.914));
-        var near=0.25*halo;
+        var nearSum=0.25*halo;
+        var nearW=1.;
         for(var i=0;i<8;i++){
             let offset=dir(gold*f32(i))*sqrt((f32(i)+0.4)/8.)*px*blur;
-            near+=read(history,uv+offset).rgb;
+            if(g.skyMode.x<0.5){
+                let tapPx=clamp(vec2i(floor((uv+offset)*vec2f(histSize))),vec2i(0),histMax);
+                let tap=textureLoad(history,tapPx,0);
+                let tapCov=textureLoad(covHistory,tapPx,0).r;
+                let keep=select(0.,1.,tapCov>0.05 && abs(tap.a)<100.);
+                nearSum+=tap.rgb*keep;
+                nearW+=keep;
+            }else{
+                nearSum+=read(history,uv+offset).rgb;
+                nearW+=1.;
+            }
         }
-        c=mix(c,near/9.,ramp(0.,1.16,blur));
+        c=mix(c,nearSum/max(1.,nearW),ramp(0.,1.16,blur));
     }
     if(abs(g.eye.y)<0.43){
         // A foreground bubble and the view through clear water have
@@ -477,8 +703,10 @@ fn portCircle(uv:vec2f)->f32{
     for(var i=0;i<9;i++){
         let r=f32(i)/9.;
         let o=dir(f32(i)*gold)*px*(2.+r*r*39.);
-        let tap=read(history,uv+o);
-        let keep=select(1.,0.,!focusIsSky && abs(tap.a)>=100.);
+        let tapPx=clamp(vec2i(floor((uv+o)*vec2f(histSize))),vec2i(0),histMax);
+        let tap=textureLoad(history,tapPx,0);
+        let tapCov=textureLoad(covHistory,tapPx,0).r;
+        let keep=select(1.,0.,!focusIsSky && (abs(tap.a)>=100. || (g.skyMode.x<0.5 && tapCov<0.5)));
         let s=select(c,tap.rgb,keep>0.5);
         let sampleY=luminance(s);
         local+=((center-sampleY)/(0.019+center+sampleY))*keep;

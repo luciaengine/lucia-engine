@@ -11,6 +11,9 @@ struct Beam{
     // Prefer the actual rippled interface. Near the pool, a horizontal
     // plane clips some paths short and scatters light through others.
     let surface=interfaceAt(vec2i(a.uv*g.res.xy));
+    if(g.skyMode.x<0.5 && boundary>=0. && !(surface.w>0.065) && distance(g.eye.xyz,p)>=100.){
+        return Beam(vec4f(0.,0.,0.,105.),vec4f(0.,0.,0.,0.));
+    }
     if(surface.w>0.065){
         t=min(t,surface.w);
     }else if(d.y*boundary<0.){
@@ -1012,6 +1015,9 @@ fn aerialPerspective(uv:vec2f,t:f32,color:vec3f)->vec3f{
     if(air){
         let jets=read(image,uv);
         let spray=apertureSpray(uv,jets,vec2i(a.pos.xy));
+        if(g.skyMode.x<0.5 && t>=100. && spray.a<=0.001){
+            return Composite(vec4f(0.,0.,0.,105.),vec4f(0.));
+        }
         c=c*(1.-spray.a)+spray.rgb;
         if(jets.a>0.000001){t=mix(t,jets.z/jets.a,spray.a);}
         c=aerialPerspective(uv,t,c);
