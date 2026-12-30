@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Windows Pillar 6 validation and Release Vulkan-vs-DX12 benchmark harness.
 
-Configures and builds the DirectX 12 test targets and Player/Editor on Windows,
-runs the DX12 functional suites with gtest XML output, and executes paired
-GE_GFX_API=vulkan vs GE_GFX_API=dx12 Release captures/timings when a Player
-binary and benchmark scene are provided.
+Optionally configures with -DRENDERING_BUILD_DX12=ON -DVCPKG_MANIFEST_FEATURES=dx12,
+builds the DirectX 12 test targets and Player/Editor on Windows, runs the DX12
+functional suites with gtest XML output, and executes paired GE_GFX_API=vulkan vs
+GE_GFX_API=dx12 Release captures/timings when a Player binary and benchmark scene
+are provided.
 """
 
 from __future__ import annotations
@@ -148,6 +149,8 @@ def main() -> int:
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--scene", default="", help="Optional isolated project path for paired Player benchmark.")
     parser.add_argument("--frames", type=int, default=300)
+    parser.add_argument("--configure", action="store_true",
+                        help="Configure the preset with -DRENDERING_BUILD_DX12=ON -DVCPKG_MANIFEST_FEATURES=dx12.")
     parser.add_argument("--skip-build", action="store_true")
     parser.add_argument("--enable-dred", action="store_true")
     args = parser.parse_args()
@@ -159,6 +162,20 @@ def main() -> int:
     build_dir = repo_root / "build" / args.preset
     out_dir: Path = args.output_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    if args.configure:
+        cfg_cmd = [
+            "cmake",
+            "--preset",
+            args.preset,
+            "-DBUILD_TESTING=ON",
+            "-DRENDERING_BUILD_DX12=ON",
+            "-DVCPKG_MANIFEST_FEATURES=dx12",
+        ]
+        rc = run_cmd(cfg_cmd, cwd=repo_root)
+        if rc != 0:
+            print(f"Configure failed with exit code {rc}", file=sys.stderr)
+            return rc
 
     suites = ["DX12BackendTests", "RayTracingPipelineAndUpscalerTests", "EngineRenderServicesTests"]
     if not args.skip_build:

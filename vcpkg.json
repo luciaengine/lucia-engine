@@ -81,15 +81,7 @@
     "spirv-reflect",
     {
       "name": "spirv-cross",
-      "platform": "osx | ios | windows"
-    },
-    {
-      "name": "directx-headers",
-      "platform": "windows & !uwp"
-    },
-    {
-      "name": "directx-dxc",
-      "platform": "windows & !uwp"
+      "platform": "osx | ios"
     },
     {
       "name": "spirv-cross",
@@ -175,6 +167,15 @@
     "docs": {
       "description": "Optional docs generation tools (graphviz).",
       "dependencies": [ "graphviz" ]
+    },
+
+    "dx12": {
+      "description": "Optional DirectX 12 backend dependencies on Windows (DirectX-Headers, DXC, SPIRV-Cross). Opt in with -DRENDERING_BUILD_DX12=ON and vcpkg feature dx12.",
+      "dependencies": [
+        { "name": "spirv-cross", "platform": "windows & !uwp" },
+        { "name": "directx-headers", "platform": "windows & !uwp" },
+        { "name": "directx-dxc", "platform": "windows & !uwp" }
+      ]
     }
   }
 }

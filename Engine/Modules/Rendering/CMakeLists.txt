@@ -20,14 +20,9 @@ if(EMSCRIPTEN)
     set(RENDERING_BUILD_WEBGPU ON CACHE BOOL "Build WebGPU backend" FORCE)
     set(RENDERING_BUILD_VULKAN OFF CACHE BOOL "Build Vulkan backend" FORCE)
 endif()
-# DirectX 12 backend (Windows only). Opt in at runtime via GE_GFX_API=dx12 or d3d12;
-# Vulkan and Metal stay defaults. Portable layout/descriptor/DXIL helpers always build.
-if(WIN32)
-    set(_GE_DEFAULT_BUILD_DX12 ON)
-else()
-    set(_GE_DEFAULT_BUILD_DX12 OFF)
-endif()
-option(RENDERING_BUILD_DX12 "Build DirectX 12 backend" ${_GE_DEFAULT_BUILD_DX12})
+# DirectX 12 backend (Windows only, strictly opt-in via -DRENDERING_BUILD_DX12=ON until
+# Pillar 6 hardware validation completes). Vulkan and Metal stay defaults.
+option(RENDERING_BUILD_DX12 "Build DirectX 12 backend (experimental, Windows opt-in)" OFF)
 option(RENDERING_BUILD_TESTS "Build unit tests" ON)
 
 # Optional GPU culling examples (visual/sample apps). The automated GPU culling test
