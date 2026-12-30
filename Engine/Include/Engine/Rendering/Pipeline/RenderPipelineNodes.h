@@ -232,6 +232,11 @@ class IRenderPipelineNode
     // Color filters preserve the incoming view color; replacement nodes leave UI until afterward.
     virtual bool IsViewColorPostEffect() const { return false; }
 
+    // Optional blackboard resource ref this post effect actually reads as its live color input.
+    // When upstream replacement nodes (SSSR, SSS, ReSTIR, PathTracing) write a new HDR buffer
+    // without overwriting View.Color, callers resolve this ref so UI composites onto the live image.
+    virtual std::string_view ViewColorInputKey() const { return {}; }
+
     // Called once when the node is instantiated from a blueprint.
     // `nodeJson` is the full node JSON object serialized as a compact string.
     virtual bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) = 0;

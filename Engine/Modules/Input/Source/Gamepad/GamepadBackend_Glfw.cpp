@@ -42,6 +42,12 @@ bool ReadMappedJoystick(int joystickId, GamepadFrame::Slot& slot)
     slot.connected = true;
     for (int i = 0; i < kGamepadAxisCount; ++i)
         slot.axes[i] = state.axes[i];
+    // GLFW's mapped read reports triggers in [-1, 1]; normalize to [0, 1] to match ReadRawJoystick and GamepadAxis.
+    for (const GamepadAxis trigger : {GamepadAxis::LeftTrigger, GamepadAxis::RightTrigger})
+    {
+        const int index = static_cast<int>(trigger);
+        slot.axes[index] = std::clamp((slot.axes[index] + 1.0f) * 0.5f, 0.0f, 1.0f);
+    }
     NegateStickY(slot, kGamepadAxisCount);
     for (int i = 0; i < kGamepadButtonCount; ++i)
         slot.buttons[i] = state.buttons[i] != 0;

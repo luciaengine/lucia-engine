@@ -3009,6 +3009,14 @@ void RenderPipelineInstance::Declare(Rendering::RenderGraph::RGFrame& frame,
                 d.CachedPostProcess = &s.PostProcess;
                 if (node->IsViewColorPostEffect())
                 {
+                    if (const std::string_view colorKey = node->ViewColorInputKey(); !colorKey.empty())
+                    {
+                        if (const Rendering::RenderGraph::RGTexture liveColor = d.ResolveTexture(colorKey);
+                            liveColor.IsValid())
+                        {
+                            d.ViewColor = liveColor;
+                        }
+                    }
                     for (const auto& [owner, callback] : m_BeforePostProcessCallbacks)
                     {
                         (void)owner;

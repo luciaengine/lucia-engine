@@ -3725,6 +3725,7 @@ endif()
 
 			    add_executable(RenderPipelineDeclareTests
 			        Tests/RenderPipelineDeclareTests.cpp
+			        Tests/RenderPipelinePostProcessCallbackTests.cpp
 			        Tests/DeviceTemporalUpscaleTests.cpp
 			        Tests/KeptViewNamesTests.cpp
 			        Tests/StagingViewPoolTests.cpp

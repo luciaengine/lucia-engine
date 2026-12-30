@@ -62,6 +62,17 @@ class FullscreenShaderNode : public IRenderPipelineNode
     ~FullscreenShaderNode() override;
     const char* GetTypeName() const override { return "FullscreenShader"; }
     bool IsViewColorPostEffect() const override { return true; }
+    std::string_view ViewColorInputKey() const override
+    {
+        if (!m_PassthroughInputName.empty())
+        {
+            if (const std::string* ref = m_Inputs.Find(m_PassthroughInputName))
+                return *ref;
+        }
+        if (m_Inputs.Size() == 1)
+            return m_Inputs.begin()->second;
+        return {};
+    }
 
     bool Initialize(std::string nodeId, std::string nodeJson, std::string* outError) override;
     void Declare(RenderPipelineInstance& instance, const PipelineDeclareContext& ctx) override;
