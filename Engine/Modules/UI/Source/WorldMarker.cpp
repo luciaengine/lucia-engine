@@ -40,8 +40,6 @@ WorldMarkerResult ProjectWorldMarker(const Mathematics::Vector3& worldPos,
     const float32 ndcX = clip.x * invW;
     const float32 ndcY = clip.y * invW;
 
-    const float32 centerX = config.ViewportWidth * 0.5f;
-    const float32 centerY = config.ViewportHeight * 0.5f;
     // UI coordinates: top-left origin, +Y down.
     float32 sx = (ndcX * 0.5f + 0.5f) * config.ViewportWidth;
     float32 sy = (0.5f - ndcY * 0.5f) * config.ViewportHeight;
