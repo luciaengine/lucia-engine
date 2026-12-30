@@ -1,6 +1,7 @@
 #pragma once
 
 #include "AssetCore/GUID.h"
+#include "Components/Transform.h"
 #include "ECS/ECS.h"
 #include "Engine/Rendering/ExternalProceduralProviders.h"
 #include "Engine/Rendering/ShadowCasterChanges.h"
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -45,9 +47,18 @@ struct ProceduralMeshPayload
     bool DoubleSided = false;
     bool IsTreeOrFoliage = false;
     bool CastsShadows = true;
+    /// Per-instance log2 coverage bias consumed by GPU LOD selection and small-feature size culling (negative culls/coarsens sooner).
+    float LodBias = 0.0f;
     /// Optional explicit material GUID. When null, ProceduralMeshInstanceService creates and caches
     /// a default StandardPBR material keyed by (providerId, BaseColor, Roughness, Metallic, DoubleSided).
     GUID MaterialOverrideGuid{};
+};
+
+/// Per-instance world transform and optional RGBA tint submitted via UpsertEntityInstances.
+struct ProceduralInstanceTransform
+{
+    Components::WorldTransform Transform{};
+    Mathematics::Vector4 Custom0{1.0f, 1.0f, 1.0f, 1.0f};
 };
 
 /// Shared GPU upload, GPUScene instance submission, pick handle, and CPU mesh cache for procedural
@@ -67,6 +78,15 @@ public:
                           const Components::WorldTransform& worldTransform,
                           const ProceduralMeshPayload& payload,
                           std::vector<ShadowCasterChangeSphere>* changedCasters = nullptr);
+
+    /// Uploads one shared prototype mesh (only when GeometryRevision changes) and submits all
+    /// `instances` to GPUScene and matching views for hardware-instanced rendering and culling.
+    void UpsertEntityInstances(std::string_view providerId,
+                               RenderServices* renderServices,
+                               ECS::World& world,
+                               ECS::EntityHandle entity,
+                               const ProceduralMeshPayload& payload,
+                               std::span<const ProceduralInstanceTransform> instances);
 
     /// Releases cached GPU mesh, GPUScene instance, and CPU mesh for one entity.
     void ReleaseEntity(std::string_view providerId,
@@ -170,6 +190,7 @@ private:
         uint64_t GeometryRevision = 0u;
         uint64_t MeshGpuHandleId = 0u;
         uint32_t GpuInstanceIndex = 0xFFFFFFFFu;
+        std::vector<uint32_t> GpuInstanceIndices;
         uint64_t DeviceGeneration = 0u;
         float WorldBoundingRadiusMeters = 0.5f;
         bool IsTreeOrFoliage = false;

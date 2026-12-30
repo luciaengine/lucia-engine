@@ -202,11 +202,20 @@ void ProceduralMeshInstanceService::ReleaseGpuEntry(Entry& entry, RenderServices
             {
                 scene->RemoveInstance(entry.GpuInstanceIndex);
             }
+            for (uint32_t idx : entry.GpuInstanceIndices)
+            {
+                if (idx != Rendering::GPUScene::kInvalidInstanceIndex &&
+                    idx < scene->GetInstances().size())
+                {
+                    scene->RemoveInstance(idx);
+                }
+            }
         }
         if (!entry.MeshGuid.IsNull())
             renderServices->GetMeshGPURegistry().UnregisterModel(entry.MeshGuid);
     }
     entry.GpuInstanceIndex = Rendering::GPUScene::kInvalidInstanceIndex;
+    entry.GpuInstanceIndices.clear();
     entry.MeshGpuHandleId = 0u;
     entry.DeviceGeneration = 0u;
 }
@@ -335,7 +344,7 @@ void ProceduralMeshInstanceService::UpsertEntityMesh(std::string_view providerId
         instance.flags |= Rendering::kInstanceFlagShadowDynamic;
     if (mirrored && Rendering::MirroredWindingEnabled())
         instance.flags |= Rendering::kInstanceFlagMirrored;
-    instance.lodBias = 0.0f;
+    instance.lodBias = payload.LodBias;
     instance.custom0 = Rendering::Vector4(1.0f, 1.0f, 1.0f, 1.0f);
     instance.boundingCenter = localMatrix.TransformPoint(bounds.center);
 
@@ -388,6 +397,211 @@ void ProceduralMeshInstanceService::UpsertEntityMesh(std::string_view providerId
         sub.flags = instance.flags;
         subs.push_back(sub);
     }
+    if (!subs.empty())
+        renderServices->SubmitWorldSubmissions(subs);
+}
+
+void ProceduralMeshInstanceService::UpsertEntityInstances(
+    std::string_view providerId,
+    RenderServices* renderServices,
+    ECS::World& world,
+    ECS::EntityHandle entity,
+    const ProceduralMeshPayload& payload,
+    std::span<const ProceduralInstanceTransform> instances)
+{
+    if (!entity.IsValid() || !payload.CpuMesh ||
+        payload.CpuMesh->Vertices.empty() || payload.CpuMesh->Indices.empty() ||
+        instances.empty())
+    {
+        ReleaseEntity(providerId, world.GetWorldId(), entity, renderServices);
+        return;
+    }
+
+    const EntityKey key{std::string(providerId), world.GetWorldId(), entity.Bits()};
+    const Mathematics::BoundingBox bounds =
+        (payload.LocalBounds.halfExtents.LengthSquared() > 0.0f)
+            ? payload.LocalBounds
+            : ComputeBoundingBox(*payload.CpuMesh);
+
+    const uint64_t currentDeviceGen =
+        (renderServices && renderServices->GetDevice())
+            ? renderServices->GetDevice()->GetDeviceRebuildGeneration()
+            : 0u;
+
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    Entry& entry = m_Entries.GetOrInsert(key);
+    if (entry.MeshGuid.IsNull())
+        entry.MeshGuid = MakeEntityMeshGuid(providerId, key.WorldId, key.EntityBits);
+
+    const bool deviceChanged = renderServices && (entry.DeviceGeneration != currentDeviceGen);
+    const bool geometryChanged = (entry.GeometryRevision != payload.GeometryRevision) ||
+                                 (entry.CpuMesh != payload.CpuMesh) ||
+                                 deviceChanged;
+
+    entry.CpuMesh = payload.CpuMesh;
+    entry.LocalBounds = bounds;
+    entry.GeometryRevision = payload.GeometryRevision;
+    entry.IsTreeOrFoliage = payload.IsTreeOrFoliage;
+
+    if (!renderServices)
+        return;
+
+    auto* scene = renderServices->GetGPUScene();
+    if (!scene)
+        return;
+
+    if (deviceChanged)
+    {
+        entry.GpuInstanceIndex = Rendering::GPUScene::kInvalidInstanceIndex;
+        entry.GpuInstanceIndices.clear();
+        entry.MeshGpuHandleId = 0u;
+        entry.DeviceGeneration = currentDeviceGen;
+    }
+    if (entry.GpuInstanceIndex != Rendering::GPUScene::kInvalidInstanceIndex &&
+        entry.GpuInstanceIndex < scene->GetInstances().size())
+    {
+        scene->RemoveInstance(entry.GpuInstanceIndex);
+        entry.GpuInstanceIndex = Rendering::GPUScene::kInvalidInstanceIndex;
+    }
+
+    auto& meshRegistry = renderServices->GetMeshGPURegistry();
+    Rendering::MeshGPUHandle meshHandle{};
+    meshHandle.id = entry.MeshGpuHandleId;
+    uint32_t gpuMeshIndex = 0xFFFFFFFFu;
+    {
+        Rendering::MeshGPURegistry::TableScope meshScope(meshRegistry);
+        if (geometryChanged || !meshHandle.IsValid() || !meshRegistry.Find(meshHandle))
+        {
+            meshHandle = meshRegistry.RegisterSubmesh(
+                Rendering::MeshGPUKey{entry.MeshGuid, 0u}, *entry.CpuMesh, true);
+            entry.MeshGpuHandleId = meshHandle.id;
+        }
+        if (!meshHandle.IsValid())
+            return;
+        const auto* meshEntry = meshRegistry.Find(meshHandle);
+        if (!meshEntry || meshEntry->gpuMeshIndex == 0xFFFFFFFFu)
+            return;
+        gpuMeshIndex = meshEntry->gpuMeshIndex;
+    }
+
+    const GUID defaultMatGuid = EnsureDefaultMaterial(providerId, *renderServices, payload);
+    entry.DefaultMaterialGuid = defaultMatGuid;
+    GUID matGuid = defaultMatGuid;
+    if (const GUID* overrideGuid = m_EntityMaterialOverrides.Find(WorldEntityKey{key.WorldId, key.EntityBits});
+        overrideGuid != nullptr && !overrideGuid->IsNull())
+    {
+        if (renderServices->Materials().Registry().Find(*overrideGuid) != nullptr)
+            matGuid = *overrideGuid;
+    }
+    entry.MaterialGuid = matGuid;
+    const Material* material = renderServices->Materials().Registry().Find(matGuid);
+    if (!material || !material->GetGraphicsPipelineId().IsValid())
+        return;
+
+    const uint32_t materialIndex = material->GetGpuSceneMaterialIndex();
+    if (materialIndex == 0xFFFFFFFFu)
+        return;
+
+    constexpr Rendering::RenderLayerMask kRenderLayers = Rendering::RenderLayerMask::Default();
+    const uint32_t worldKey16 = Rendering::PackWorldKey16(world.GetWorldId());
+    uint32_t baseFlags = (payload.CastsShadows ? Rendering::kInstanceFlagCastsShadows : 0u) |
+                         Rendering::kInstanceFlagReceivesShadows |
+                         Rendering::DepthClassInstanceFlagBits(
+                             renderServices->Materials().GetMaterialDepthClass(materialIndex)) |
+                         (worldKey16 << 16u);
+    if (MaterialDeformsVertices(*material))
+        baseFlags |= Rendering::kInstanceFlagShadowDynamic;
+
+    const float baseRadius = bounds.Radius();
+    const size_t wantCount = instances.size();
+    if (entry.GpuInstanceIndices.size() > wantCount)
+    {
+        for (size_t i = wantCount; i < entry.GpuInstanceIndices.size(); ++i)
+        {
+            const uint32_t idx = entry.GpuInstanceIndices[i];
+            if (idx != Rendering::GPUScene::kInvalidInstanceIndex &&
+                idx < scene->GetInstances().size())
+            {
+                scene->RemoveInstance(idx);
+            }
+        }
+        entry.GpuInstanceIndices.resize(wantCount);
+    }
+    else if (entry.GpuInstanceIndices.size() < wantCount)
+    {
+        entry.GpuInstanceIndices.resize(wantCount, Rendering::GPUScene::kInvalidInstanceIndex);
+    }
+
+    float maxRadius = 0.5f;
+    const auto& views = renderServices->Views().GetViews();
+    std::vector<WorldSubmissionRecord> subs;
+    subs.reserve(views.size() * wantCount);
+
+    for (size_t i = 0; i < wantCount; ++i)
+    {
+        const auto& inst = instances[i];
+        Mathematics::Vector3Int sector;
+        const Mathematics::Matrix4x4 localMatrix = SectorLocalMatrix(inst.Transform, sector);
+        const float* elements = localMatrix.Data();
+
+        Rendering::GPUInstance gpuInst{};
+        std::memcpy(gpuInst.transform.Data(), elements, sizeof(float) * 16u);
+        std::memcpy(gpuInst.prevTransform.Data(), elements, sizeof(float) * 16u);
+        Rendering::PackSector(sector.X, sector.Y, sector.Z, gpuInst.sectorPacked[0], gpuInst.sectorPacked[1]);
+
+        bool mirrored = false;
+        Rendering::Vector4 normalCol0;
+        Rendering::MatrixUtils::ComputeNormalMatrixColumns(
+            elements, normalCol0, gpuInst.normalMatrixCol1, gpuInst.normalMatrixCol2, &mirrored);
+        gpuInst.normalMatrixCol0 = Rendering::Vector3(normalCol0.x, normalCol0.y, normalCol0.z);
+
+        gpuInst.renderLayerMask = kRenderLayers.Bits;
+        gpuInst.meshIndex = gpuMeshIndex;
+        gpuInst.materialIndex = materialIndex;
+        gpuInst.flags = baseFlags;
+        if (mirrored && Rendering::MirroredWindingEnabled())
+            gpuInst.flags |= Rendering::kInstanceFlagMirrored;
+        gpuInst.lodBias = payload.LodBias;
+        gpuInst.custom0 = Rendering::Vector4(inst.Custom0.x, inst.Custom0.y, inst.Custom0.z, inst.Custom0.w);
+        gpuInst.boundingCenter = localMatrix.TransformPoint(bounds.center);
+
+        const float sx = std::sqrt(elements[0] * elements[0] + elements[1] * elements[1] + elements[2] * elements[2]);
+        const float sy = std::sqrt(elements[4] * elements[4] + elements[5] * elements[5] + elements[6] * elements[6]);
+        const float sz = std::sqrt(elements[8] * elements[8] + elements[9] * elements[9] + elements[10] * elements[10]);
+        gpuInst.boundingRadius = std::max(0.05f, baseRadius * std::max({sx, sy, sz}));
+        maxRadius = std::max(maxRadius, gpuInst.boundingRadius);
+
+        uint32_t slot = entry.GpuInstanceIndices[i];
+        if (slot == Rendering::GPUScene::kInvalidInstanceIndex || slot >= scene->GetInstances().size())
+        {
+            slot = scene->AddInstance(gpuInst);
+            entry.GpuInstanceIndices[i] = slot;
+        }
+        else
+        {
+            scene->UpdateInstance(slot, gpuInst);
+        }
+        if (slot == Rendering::GPUScene::kInvalidInstanceIndex)
+            continue;
+
+        for (const auto& view : views)
+        {
+            if (view.worldId != 0u && view.worldId != world.GetWorldId())
+                continue;
+            if (!kRenderLayers.Intersects(view.ActiveRenderLayerMask()))
+                continue;
+            WorldSubmissionRecord sub{};
+            sub.viewId = view.id;
+            sub.meshHandle = meshHandle;
+            sub.material = material;
+            sub.instanceIndex = slot;
+            sub.renderLayerMask = kRenderLayers;
+            sub.flags = gpuInst.flags;
+            subs.push_back(sub);
+        }
+    }
+    entry.WorldBoundingRadiusMeters = maxRadius;
+
     if (!subs.empty())
         renderServices->SubmitWorldSubmissions(subs);
 }
