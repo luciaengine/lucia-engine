@@ -79,3 +79,9 @@ New state machines, policy evaluators, persistence ledgers, and registries MUST 
 | `Packages/ai-assistant/Editor/AiAssistantSettings.cpp` | 894 | Settings schema/UI only; no runtime state machines |
 | `Packages/ai-assistant/Editor/AssistantGate.cpp` | 761 | Tool authorization/gate only; no business workflows |
 | `Packages/ai-assistant/Editor/Providers/OhMyGameSessionProvider.cpp` | 247 | Transport adapter only; keep session state in dedicated modules |
+
+## Attribution & Provenance
+
+No source code was copied from [VoxaAILabs/VoxaGame](https://github.com/VoxaAILabs/VoxaGame). All C++20, TypeScript, and Python modules listed in this document are original clean-room implementations for Lucia Engine whose architectural patterns were inspired by VoxaGame's public architecture documentation (`docs/ARCHITECTURE-MVP.md` and `docs/adr/`).
+
+VoxaGame is licensed under the Apache License, Version 2.0 (`Copyright 2026 VoxaGame Contributors`). See [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md#voxagame-voxaailabsvoxagame) for the full attribution and preserved `NOTICE` text.

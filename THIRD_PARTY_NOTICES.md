@@ -639,6 +639,32 @@ SOFTWARE.
 - **DirectX-Headers (`microsoft/DirectX-Headers`):** Used via vcpkg on Windows for the optional DirectX 12 backend under the MIT License (`Copyright (c) Microsoft Corporation`).
 - **DirectX Shader Compiler (`microsoft/DirectXShaderCompiler`):** Used via vcpkg on Windows for HLSL Shader Model 6.6 to DXIL compilation under the University of Illinois/NCSA Open Source License (`Copyright (c) Microsoft Corporation`).
 
+## VoxaGame (`VoxaAILabs/VoxaGame`)
+
+Lucia Engine's CreatorSession architecture (`Packages/ai-assistant/Editor/CreatorSession/`, `Tools/QA/candidate_playtest_guard.py`, `Tools/QA/generation_eval.py`, `Tools/QA/player_guard_runner.py`, `mcp/src/tools/creator-session.ts`, and `docs/ai/CREATOR_SESSION_ARCHITECTURE.md`) is an original clean-room implementation written for Lucia Engine. No source code was copied from VoxaGame; its architectural concepts (unified `EditCommand`, four-pointer session separation, isolated candidate promotion/rollback, persistent project-level asset jobs, scoped compilation receipts, schema-driven live tuning with state-bound playtest feedback, and unblended 4-axis generation evals) were inspired by the public architecture documentation and ADRs in [VoxaAILabs/VoxaGame](https://github.com/VoxaAILabs/VoxaGame) (`docs/ARCHITECTURE-MVP.md` and `docs/adr/`).
+
+VoxaGame is licensed under the Apache License, Version 2.0. Its `NOTICE` text is preserved below for attribution:
+
+```text
+VoxaGame
+Copyright 2026 VoxaGame Contributors
+
+This product includes software developed for VoxaGame
+(https://github.com/VoxaAILabs/VoxaGame).
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
+
 ## Trademarks
 
 All third-party product names, trademarks, and registered trademarks referenced in notices or
