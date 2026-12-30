@@ -4,6 +4,7 @@
 #include "Input/GamepadCodes.h"
 #include "Input/GamepadFrame.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 
 #include <algorithm>
 #include <memory>
@@ -46,7 +47,7 @@ bool ReadMappedJoystick(int joystickId, GamepadFrame::Slot& slot)
     for (const GamepadAxis trigger : {GamepadAxis::LeftTrigger, GamepadAxis::RightTrigger})
     {
         const int index = static_cast<int>(trigger);
-        slot.axes[index] = std::clamp((slot.axes[index] + 1.0f) * 0.5f, 0.0f, 1.0f);
+        slot.axes[index] = Math::Clamp01((slot.axes[index] + 1.0f) * 0.5f);
     }
     NegateStickY(slot, kGamepadAxisCount);
     for (int i = 0; i < kGamepadButtonCount; ++i)
