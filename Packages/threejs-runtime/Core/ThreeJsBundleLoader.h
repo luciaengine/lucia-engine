@@ -51,16 +51,36 @@ struct ThreeJsBundleBatch
     Mathematics::BoundingBox Bounds{};
 };
 
+struct ThreeJsInstancePose
+{
+    float Matrix[16]{
+        1.0f, 0.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f, 0.0f,
+        0.0f, 0.0f, 1.0f, 0.0f,
+        0.0f, 0.0f, 0.0f, 1.0f};
+    float Color[4]{1.0f, 1.0f, 1.0f, 1.0f};
+};
+
+struct ThreeJsInstancedBatch
+{
+    std::string Name;
+    ThreeJsBundleMaterial Material{};
+    std::shared_ptr<Mesh> CpuMesh;
+    Mathematics::BoundingBox Bounds{};
+    std::vector<ThreeJsInstancePose> Instances;
+};
+
 struct ThreeJsWorldBundle
 {
     std::vector<ThreeJsBundleBatch> Batches;
+    std::vector<ThreeJsInstancedBatch> InstancedBatches;
     Mathematics::BoundingBox TotalBounds{};
     std::uint64_t TotalVertices = 0;
     std::uint64_t TotalTriangles = 0;
 };
 
-/// Loads a pre-exported Three.js scene/model bundle (.t3wb, magic "T3WB") containing
-/// left-handed positions, normals, UVs, optional linear Color0, and PBR material metadata.
+/// Loads a pre-exported Three.js scene/model bundle (.t3wb, magic "T3WB" v1 static or "T3W2" v2 static+instanced)
+/// containing left-handed positions, normals, UVs, optional linear Color0, and PBR material metadata.
 bool LoadThreeJsWorldBundle(const std::string& path,
                             ThreeJsWorldBundle& outBundle,
                             std::string* outError = nullptr);

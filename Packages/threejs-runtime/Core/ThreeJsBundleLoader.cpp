@@ -53,16 +53,18 @@ bool LoadThreeJsWorldBundle(const std::string& path,
 
     char magic[4]{};
     in.read(magic, 4);
-    if (!in || std::memcmp(magic, "T3WB", 4) != 0)
+    const bool isV1 = (std::memcmp(magic, "T3WB", 4) == 0);
+    const bool isV2 = (std::memcmp(magic, "T3W2", 4) == 0);
+    if (!in || (!isV1 && !isV2))
     {
         if (outError)
-            *outError = "Invalid Three.js bundle magic header (expected T3WB): " + path;
+            *outError = "Invalid Three.js bundle magic header (expected T3WB or T3W2): " + path;
         return false;
     }
 
     std::uint32_t batchCount = 0;
     in.read(reinterpret_cast<char*>(&batchCount), sizeof(batchCount));
-    if (!in || batchCount == 0u || batchCount > 256u)
+    if (!in || batchCount > 256u || (isV1 && batchCount == 0u))
     {
         if (outError)
             *outError = "Invalid Three.js bundle batch count in: " + path;
@@ -75,12 +77,16 @@ bool LoadThreeJsWorldBundle(const std::string& path,
     Mathematics::Vector3 minAll{};
     Mathematics::Vector3 maxAll{};
 
-    for (std::uint32_t b = 0; b < batchCount; ++b)
-    {
-        ThreeJsBundleBatch batch{};
-        if (!ReadString(in, batch.Name, 4096u) ||
-            !ReadString(in, batch.Material.AlbedoPath, 4096u) ||
-            !ReadString(in, batch.Material.NormalPath, 4096u))
+    auto readBatch = [&](std::uint32_t b,
+                         std::string& outName,
+                         ThreeJsBundleMaterial& outMat,
+                         std::shared_ptr<Mesh>& outMesh,
+                         Mathematics::BoundingBox& outBounds,
+                         std::uint32_t& outVCount,
+                         std::uint32_t& outICount) -> bool {
+        if (!ReadString(in, outName, 4096u) ||
+            !ReadString(in, outMat.AlbedoPath, 4096u) ||
+            !ReadString(in, outMat.NormalPath, 4096u))
         {
             if (outError)
                 *outError = "Failed reading Three.js bundle string header at batch " + std::to_string(b);
@@ -89,7 +95,7 @@ bool LoadThreeJsWorldBundle(const std::string& path,
 
         float floats[13]{};
         in.read(reinterpret_cast<char*>(floats), sizeof(floats));
-        in.read(reinterpret_cast<char*>(&batch.Material.Flags), sizeof(batch.Material.Flags));
+        in.read(reinterpret_cast<char*>(&outMat.Flags), sizeof(outMat.Flags));
         std::uint32_t vCount = 0;
         std::uint32_t iCount = 0;
         in.read(reinterpret_cast<char*>(&vCount), sizeof(vCount));
@@ -97,22 +103,22 @@ bool LoadThreeJsWorldBundle(const std::string& path,
         if (!in || vCount > 4500000u || iCount > 13500000u)
         {
             if (outError)
-                *outError = "Invalid Three.js bundle geometry sizes in batch " + batch.Name;
+                *outError = "Invalid Three.js bundle geometry sizes in batch " + outName;
             return false;
         }
 
-        batch.Material.BaseColor = {floats[0], floats[1], floats[2], floats[3]};
-        batch.Material.Emissive[0] = floats[4];
-        batch.Material.Emissive[1] = floats[5];
-        batch.Material.Emissive[2] = floats[6];
-        batch.Material.EmissionNits = floats[7];
-        batch.Material.Roughness = floats[8];
-        batch.Material.Metallic = floats[9];
-        batch.Material.ClearCoat = floats[10];
-        batch.Material.ClearCoatRoughness = floats[11];
-        batch.Material.AlphaCutoff = floats[12];
+        outMat.BaseColor = {floats[0], floats[1], floats[2], floats[3]};
+        outMat.Emissive[0] = floats[4];
+        outMat.Emissive[1] = floats[5];
+        outMat.Emissive[2] = floats[6];
+        outMat.EmissionNits = floats[7];
+        outMat.Roughness = floats[8];
+        outMat.Metallic = floats[9];
+        outMat.ClearCoat = floats[10];
+        outMat.ClearCoatRoughness = floats[11];
+        outMat.AlphaCutoff = floats[12];
 
-        const bool hasCol = batch.Material.HasColor0();
+        const bool hasCol = outMat.HasColor0();
         std::vector<float> pos(static_cast<std::size_t>(vCount) * 3u);
         std::vector<float> nrm(static_cast<std::size_t>(vCount) * 3u);
         std::vector<float> uvs(static_cast<std::size_t>(vCount) * 2u);
@@ -128,12 +134,12 @@ bool LoadThreeJsWorldBundle(const std::string& path,
         if (!in)
         {
             if (outError)
-                *outError = "Truncated Three.js bundle payload in batch " + batch.Name;
+                *outError = "Truncated Three.js bundle payload in batch " + outName;
             return false;
         }
 
         auto mesh = std::make_shared<Mesh>();
-        mesh->Name = batch.Name;
+        mesh->Name = outName;
         mesh->Vertices.resize(vCount);
         for (std::uint32_t i = 0; i < vCount; ++i)
         {
@@ -186,7 +192,6 @@ bool LoadThreeJsWorldBundle(const std::string& path,
 
         mesh->Indices = std::move(idx);
 #ifdef GE_HAVE_MESHOPTIMIZER
-        // Simplify ultra-dense indexed sub-meshes (e.g., high-poly vehicle shells) cleanly while preserving Color0.
         const std::size_t triCount = mesh->Indices.size() / 3u;
         const bool isIndexedMesh = (vCount < mesh->Indices.size() * 0.85f);
         if (triCount > 150000u && isIndexedMesh)
@@ -246,7 +251,19 @@ bool LoadThreeJsWorldBundle(const std::string& path,
             }
         }
 #endif
-        batch.Bounds = Engine::Renderer::ProceduralMeshInstanceService::ComputeBoundingBox(*mesh);
+        outBounds = Engine::Renderer::ProceduralMeshInstanceService::ComputeBoundingBox(*mesh);
+        outMesh = std::move(mesh);
+        outVCount = vCount;
+        outICount = iCount;
+        return true;
+    };
+
+    for (std::uint32_t b = 0; b < batchCount; ++b)
+    {
+        ThreeJsBundleBatch batch{};
+        std::uint32_t vCount = 0, iCount = 0;
+        if (!readBatch(b, batch.Name, batch.Material, batch.CpuMesh, batch.Bounds, vCount, iCount))
+            return false;
         if (vCount > 0u)
         {
             const Mathematics::Vector3 bMin = batch.Bounds.center - batch.Bounds.halfExtents;
@@ -267,11 +284,72 @@ bool LoadThreeJsWorldBundle(const std::string& path,
                 maxAll.z = std::max(maxAll.z, bMax.z);
             }
         }
-
-        batch.CpuMesh = std::move(mesh);
         outBundle.TotalVertices += vCount;
         outBundle.TotalTriangles += iCount / 3u;
         outBundle.Batches.push_back(std::move(batch));
+    }
+
+    if (isV2)
+    {
+        std::uint32_t instBatchCount = 0;
+        in.read(reinterpret_cast<char*>(&instBatchCount), sizeof(instBatchCount));
+        if (!in || instBatchCount > 256u)
+        {
+            if (outError)
+                *outError = "Invalid Three.js v2 instanced batch count in: " + path;
+            return false;
+        }
+        outBundle.InstancedBatches.reserve(instBatchCount);
+        for (std::uint32_t ib = 0; ib < instBatchCount; ++ib)
+        {
+            ThreeJsInstancedBatch batch{};
+            std::uint32_t vCount = 0, iCount = 0;
+            if (!readBatch(batchCount + ib, batch.Name, batch.Material, batch.CpuMesh, batch.Bounds, vCount, iCount))
+                return false;
+            std::uint32_t instCount = 0;
+            std::uint32_t hasInstCol = 0;
+            in.read(reinterpret_cast<char*>(&instCount), sizeof(instCount));
+            in.read(reinterpret_cast<char*>(&hasInstCol), sizeof(hasInstCol));
+            if (!in || instCount > 200000u)
+            {
+                if (outError)
+                    *outError = "Invalid Three.js v2 instance count in batch " + batch.Name;
+                return false;
+            }
+            batch.Instances.resize(instCount);
+            if (instCount > 0u)
+            {
+                std::vector<float> mats(static_cast<std::size_t>(instCount) * 16u);
+                in.read(reinterpret_cast<char*>(mats.data()), static_cast<std::streamsize>(mats.size() * sizeof(float)));
+                std::vector<float> cols;
+                if (hasInstCol)
+                {
+                    cols.resize(static_cast<std::size_t>(instCount) * 4u);
+                    in.read(reinterpret_cast<char*>(cols.data()), static_cast<std::streamsize>(cols.size() * sizeof(float)));
+                }
+                if (!in)
+                {
+                    if (outError)
+                        *outError = "Truncated Three.js v2 instance payload in batch " + batch.Name;
+                    return false;
+                }
+                for (std::uint32_t i = 0; i < instCount; ++i)
+                {
+                    auto& dst = batch.Instances[i];
+                    std::memcpy(dst.Matrix, mats.data() + static_cast<std::size_t>(i) * 16u, sizeof(dst.Matrix));
+                    if (hasInstCol)
+                    {
+                        dst.Color[0] = Sanitize01(cols[static_cast<std::size_t>(i) * 4u + 0u]);
+                        dst.Color[1] = Sanitize01(cols[static_cast<std::size_t>(i) * 4u + 1u]);
+                        dst.Color[2] = Sanitize01(cols[static_cast<std::size_t>(i) * 4u + 2u]);
+                        dst.Color[3] = Sanitize01(cols[static_cast<std::size_t>(i) * 4u + 3u]);
+                    }
+                }
+            }
+            outBundle.TotalVertices += vCount;
+            outBundle.TotalTriangles += iCount / 3u;
+            outBundle.InstancedBatches.push_back(std::move(batch));
+        }
     }
 
     if (haveAnyBounds)
