@@ -681,4 +681,30 @@ float GE_DDGIHysteresisWeight(float hysteresis, float updateDtMs)
     return pow(clamp(hysteresis, 0.0, 0.999), exponent);
 }
 
+// Smoothly attenuates sky-miss radiance for probes positioned below an
+// underground ceiling elevation so escaping rays do not carry a bright daylight
+// halo along caves beyond the probe volume.
+float GE_DDGIUndergroundSkyFactor(float probeHeightWS,
+                                  float ceilingHeightWS,
+                                  float transitionMeters,
+                                  float suppressStrength)
+{
+    float strength = clamp(suppressStrength, 0.0, 1.0);
+    if (strength <= 0.0 || probeHeightWS >= ceilingHeightWS)
+        return 1.0;
+    float width = max(transitionMeters, 1.0e-4);
+    float depthRatio = clamp((ceilingHeightWS - probeHeightWS) / width, 0.0, 1.0);
+    float blend = smoothstep(0.0, 1.0, depthRatio);
+    return 1.0 - strength * blend;
+}
+
+// Blends hit radiance with transmitted radiance on thin foliage surfaces so
+// voxelized or low-thickness crowns do not completely extinguish light below.
+vec3 GE_DDGIApplyThinFoliageTransmission(vec3 hitRadiance,
+                                         vec3 transmittedRadiance,
+                                         float transmittance)
+{
+    return mix(hitRadiance, transmittedRadiance, clamp(transmittance, 0.0, 1.0));
+}
+
 #endif // GE_DDGI_COMMON_GLSL
