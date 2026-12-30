@@ -22,7 +22,10 @@ void main()
     vec4 scene = texelFetch(uSceneColor, pixel, 0);
     float rawDepth = texelFetch(uDepth, pixel, 0).r;
     vec4 nr = texelFetch(uNormalRoughness, pixel, 0);
-    vec4 reflection = texelFetch(uReflections, pixel, 0);
+    ivec2 reflSize = textureSize(uReflections, 0);
+    vec4 reflection = (reflSize == size)
+        ? texelFetch(uReflections, pixel, 0)
+        : textureLod(uReflections, (vec2(pixel) + 0.5) / vec2(size), 0.0);
     // Zero confidence scales the substitution below to exactly zero, whatever
     // the fallback state, so the fetches can be skipped — except for the debug
     // views, which exist to explain that very state and are written past this

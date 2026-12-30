@@ -185,6 +185,8 @@ float RadianceWeight(vec3 reference, float referenceLuminance, vec3 sampleRadian
 void main()
 {
     ivec2 size = imageSize(uFiltered);
+    ivec2 gbufSize = textureSize(uDepth, 0);
+    ivec2 gbufScale = max(gbufSize / size, ivec2(1));
     // The workgroup's screen position comes from the tile list, not from
     // gl_GlobalInvocationID. The list index is the workgroup's LINEAR position:
     // the grid spills into Y once the tile count outgrows one dispatch row, and
@@ -229,9 +231,10 @@ void main()
     {
         ivec2 local = ivec2(int(i) % kTileSpan, int(i) / kTileSpan);
         ivec2 q = clamp(tileOrigin - ivec2(kTileApron) + local, ivec2(0), size - 1);
+        ivec2 gq = min(q * gbufScale, gbufSize - 1);
         vec4 radiance = texelFetch(uRadiance, q, 0);
-        vec4 normalRoughness = texelFetch(uNormalRoughness, q, 0);
-        float rawDepth = texelFetch(uDepth, q, 0).r;
+        vec4 normalRoughness = texelFetch(uNormalRoughness, gq, 0);
+        float rawDepth = texelFetch(uDepth, gq, 0).r;
         sTileRadianceRG[i] = packHalf2x16(radiance.rg);
         sTileRadianceBA[i] = packHalf2x16(radiance.ba);
 #if defined(GE_STEAMDECK_BUILD)
@@ -273,8 +276,9 @@ void main()
     // half-packed tile: the eligibility predicate and the depth sigma are both
     // keyed on it, and a reverse-Z raw depth quantised to half near the far
     // plane could flip the predicate against classify's decision.
-    vec4 centerNR = texelFetch(uNormalRoughness, pixel, 0);
-    float centerRawZ = texelFetch(uDepth, pixel, 0).r;
+    ivec2 gpixel = min(pixel * gbufScale, gbufSize - 1);
+    vec4 centerNR = texelFetch(uNormalRoughness, gpixel, 0);
+    float centerRawZ = texelFetch(uDepth, gpixel, 0).r;
     // A tile is listed when ANY of its pixels is reflective, so a listed tile
     // still contains sky and roughness-rejected pixels. Their filtered value is
     // multiplied by zero downstream (the composite bypasses sky outright and its

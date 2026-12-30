@@ -72,7 +72,9 @@ TEST(SssrCompositeWeight, MissAndCompositeReadTheSameForwardTexel)
     ASSERT_FALSE(composite.empty());
     ASSERT_FALSE(intersect.empty());
     EXPECT_NE(composite.find("texelFetch(uSpecularRadiance, pixel, 0).rgb"), std::string::npos);
-    EXPECT_NE(intersect.find("texelFetch(uSpecularRadiance, pixel, 0).rgb"), std::string::npos);
+    EXPECT_NE(intersect.find("ivec2 gbufScale = max(extent / size, ivec2(1));"), std::string::npos);
+    EXPECT_NE(intersect.find("ivec2 gpixel = min(pixel * gbufScale, extent - 1);"), std::string::npos);
+    EXPECT_NE(intersect.find("texelFetch(uSpecularRadiance, gpixel, 0).rgb"), std::string::npos);
     EXPECT_NE(composite.find("GE_SssrComposite(scene.rgb, reflection.rgb, env, specBrdf, replace)"), std::string::npos);
     EXPECT_EQ(composite.find("uEnvCube"), std::string::npos);
     EXPECT_EQ(composite.find("uBrdfLut"), std::string::npos);

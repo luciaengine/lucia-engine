@@ -138,6 +138,7 @@ bool ScreenSpaceReflectionsNode::Initialize(std::string nodeId, std::string node
         if (j.is_object())
         {
             m_PolishedOnly = j.value("polishedOnly", false);
+            m_HalfRes = j.value("halfRes", false);
             if (j.contains("input") && j["input"].is_string())
                 m_InputKey = j["input"].get<std::string>();
             if (j.contains("output") && j["output"].is_string())
@@ -421,15 +422,31 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
     vh.Width = width;
     vh.Height = height;
 
+    // One workgroup of every SSSR pass covers one tile. When halfRes is enabled
+    // on the software trace path, the trace/denoise chain runs at half resolution
+    // while Composite and sceneHistory remain at full native resolution.
+    const bool wantsHalfRes =
+        m_HalfRes && width >= 2u && height >= 2u &&
+        SelectReflectionMode(settings, d.Services.GetDevice()) == ReflectionMode::ScreenSpace;
+    const uint32_t outGx = (width + kDenoiseTileSize - 1u) / kDenoiseTileSize;
+    const uint32_t outGy = (height + kDenoiseTileSize - 1u) / kDenoiseTileSize;
+    const uint32_t traceWidth = wantsHalfRes ? ((width + 1u) / 2u) : width;
+    const uint32_t traceHeight = wantsHalfRes ? ((height + 1u) / 2u) : height;
+    const uint32_t gx = (traceWidth + kDenoiseTileSize - 1u) / kDenoiseTileSize;
+    const uint32_t gy = (traceHeight + kDenoiseTileSize - 1u) / kDenoiseTileSize;
+
     TextureDesc workDesc{};
-    workDesc.width = width;
-    workDesc.height = height;
+    workDesc.width = traceWidth;
+    workDesc.height = traceHeight;
     workDesc.mipLevels = 1;
     workDesc.arrayLayers = 1;
     workDesc.sampleCount = 1;
     workDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
     workDesc.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess |
                                            TextureUsage::ShaderResource);
+    TextureDesc fullDesc = workDesc;
+    fullDesc.width = width;
+    fullDesc.height = height;
 
     workDesc.debugName = "SSSR.Radiance";
     const auto radiance = d.Frame.CreateTexture(d.PassName("Radiance").c_str(), workDesc);
@@ -442,11 +459,6 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
         d.Frame.CreateTexture(d.PassName("ReprojectedMoments").c_str(), workDesc);
     workDesc.debugName = "SSSR.Prefiltered";
     const auto prefiltered = d.Frame.CreateTexture(d.PassName("Prefiltered").c_str(), workDesc);
-
-    // One workgroup of every SSSR pass covers one tile, so this is both the
-    // dispatch grid and the average-radiance target's extent.
-    const uint32_t gx = (width + kDenoiseTileSize - 1u) / kDenoiseTileSize;
-    const uint32_t gy = (height + kDenoiseTileSize - 1u) / kDenoiseTileSize;
 
     // Block-scale reflection reference: reproject reduces each of its workgroups
     // to one texel here, the prefilter samples it back bilinearly. 1/64 of the
@@ -497,12 +509,14 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
     // Previous frame's final composited color (written by Composite, read
     // reprojected by next frame's Intersect for multi-bounce). Single mip: the
     // contact-hardening LOD clamps to 0 on this path; the prefilter compensates.
-    historyDesc.debugName = "SSSR.SceneHistory";
+    TextureDesc sceneHistoryDesc = fullDesc;
+    sceneHistoryDesc.persistent = true;
+    sceneHistoryDesc.debugName = "SSSR.SceneHistory";
     const auto sceneHistoryWrite = d.Frame.ImportPersistentTexture(
-        (historyBase + ".Scene" + std::to_string(parity)).c_str(), historyDesc);
+        (historyBase + ".Scene" + std::to_string(parity)).c_str(), sceneHistoryDesc);
     bool sceneHistoryReadFresh = false;
     const auto sceneHistoryRead = d.Frame.ImportPersistentTexture(
-        (historyBase + ".Scene" + std::to_string(parity ^ 1u)).c_str(), historyDesc,
+        (historyBase + ".Scene" + std::to_string(parity ^ 1u)).c_str(), sceneHistoryDesc,
         &sceneHistoryReadFresh);
     // Reflection radiance and the composited scene, stored at the frame's pre-exposure (the
     // moments hold luminance and its square, not colour).
@@ -553,7 +567,7 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
 
     // Keep a valid descriptor for the shared classifier on the hardware path.
     BufferDesc rayDesc{};
-    const size_t rayBytes = (hardwareTrace ? 1u : static_cast<size_t>(width) * height) * sizeof(uint32_t);
+    const size_t rayBytes = (hardwareTrace ? 1u : static_cast<size_t>(traceWidth) * traceHeight) * sizeof(uint32_t);
     rayDesc.size = rayBytes;
     rayDesc.stride = sizeof(uint32_t);
     rayDesc.usage = static_cast<uint32_t>(BufferUsage::Storage | BufferUsage::TransferDst);
@@ -606,9 +620,9 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
     if (!m_LoggedChainDeclared)
     {
         m_LoggedChainDeclared = true;
-        LOG_INFO("ScreenSpaceReflectionsNode: view {} declaring SSSR chain {}x{} "
+        LOG_INFO("ScreenSpaceReflectionsNode: view {} declaring SSSR chain {}x{} (trace {}x{} halfRes={}) "
                  "intensity={}",
-                 static_cast<uint32_t>(d.View.id), width, height, settings.SSSRIntensity);
+                 static_cast<uint32_t>(d.View.id), width, height, traceWidth, traceHeight, wantsHalfRes, settings.SSSRIntensity);
     }
 
     vh.TraceFrame = SssrFramePin().value_or(vh.NoiseFrame);
@@ -1045,7 +1059,8 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
             const auto& meta = *m_Programs[Composite].Meta;
             NamedDescriptorWriter writer(device, set, meta, 0);
             writer.AddCombinedImageSampler("uSceneColor", ctx.GetTexture(input), m_PointSampler);
-            writer.AddCombinedImageSampler("uReflections", ctx.GetTexture(historyWrite), m_PointSampler);
+            writer.AddCombinedImageSampler("uReflections", ctx.GetTexture(historyWrite),
+                                           wantsHalfRes ? m_LinearSampler : m_PointSampler);
             writer.AddCombinedImageSampler("uDepth", ctx.GetTexture(depth), m_PointSampler);
             writer.AddCombinedImageSampler("uNormalRoughness", ctx.GetTexture(normalRoughness),
                                            m_PointSampler);
@@ -1060,7 +1075,7 @@ bool ScreenSpaceReflectionsNode::DeclareChain(ViewDeclare& d)
                                            ctx.GetTexture(sceneHistoryWrite));
             if (BeginProgram(ctx, Composite, set, settings, frameIndex, historyValid, viewportRect, planarMask.IsValid())
                     .IsValid())
-                ctx.Cmd->Dispatch(gx, gy, 1);
+                ctx.Cmd->Dispatch(outGx, outGy, 1);
         });
 
     // Mark only now that the passes declaring the full-surface writes exist:

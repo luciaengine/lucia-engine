@@ -36,9 +36,9 @@ layout(std430, set = 0, binding = 5) readonly buffer RayListBuffer { uint rays[]
 // Denoise hits and misses as one incident-radiance signal. The fallback is
 // exported by the forward shader, so AO, film, box projection and DDGI sampling
 // cannot drift between the miss path and composite.
-void WriteEnvFallback(ivec2 pixel)
+void WriteEnvFallback(ivec2 pixel, ivec2 gpixel)
 {
-    vec3 radiance = texelFetch(uSpecularRadiance, pixel, 0).rgb;
+    vec3 radiance = texelFetch(uSpecularRadiance, gpixel, 0).rgb;
     imageStore(uRadiance, pixel, vec4(radiance, kEnvFallbackConfidence));
     imageStore(uHitData, pixel, vec4(0.0, 0.0, 0.0, kEnvFallbackConfidence));
 }
@@ -83,14 +83,17 @@ void main()
         return;
     uint packed = RayList.rays[listIndex];
     ivec2 pixel = ivec2(int(packed & 0xffffu), int(packed >> 16u));
+    ivec2 size = imageSize(uRadiance);
     ivec2 extent = textureSize(uDepth, 0);
+    ivec2 gbufScale = max(extent / size, ivec2(1));
+    ivec2 gpixel = min(pixel * gbufScale, extent - 1);
     // Backstop on the cleared sentinel: the count gate above already excludes
     // every slot classify did not write, so this only fires if the two disagree.
-    if (any(greaterThanEqual(pixel, extent)))
+    if (any(greaterThanEqual(pixel, size)))
         return;
-    vec2 uv0 = (vec2(pixel) + 0.5) / vec2(extent);
-    float rawDepth = texelFetch(uDepth, pixel, 0).r;
-    vec4 nr = texelFetch(uNormalRoughness, pixel, 0);
+    vec2 uv0 = (vec2(pixel) + 0.5) / vec2(size);
+    float rawDepth = texelFetch(uDepth, gpixel, 0).r;
+    vec4 nr = texelFetch(uNormalRoughness, gpixel, 0);
     float roughness = clamp(GE_Roughness(nr), 0.015, 0.92);
     vec3 N = GE_DecodeNormalVS(nr);
     vec3 origin = GE_ViewPosition(uv0, rawDepth);
@@ -98,8 +101,8 @@ void main()
     // The lobe the forward pass shaded, exported as a view-space direction: the
     // mirror of the shading normal, bent by anisotropy. Sampling around the
     // half vector between it and the eye reproduces exactly that lobe.
-    vec3 mirrorDir = GE_OctDecode(vec2(texelFetch(uSpecularWeight, pixel, 0).a,
-                                       texelFetch(uSpecularRadiance, pixel, 0).a));
+    vec3 mirrorDir = GE_OctDecode(vec2(texelFetch(uSpecularWeight, gpixel, 0).a,
+                                       texelFetch(uSpecularRadiance, gpixel, 0).a));
     // |V + mirror| is 2*dot(N,V), so it collapses to zero on an edge-on shading
     // normal and normalize() would hand the VNDF basis a NaN — which survives
     // every later comparison and spreads through the prefilter's neighbourhood.
@@ -123,7 +126,7 @@ void main()
     if (dot(rayDir, N) <= 1e-4)
     {
         // A below-surface sample cannot contribute to the visible lobe.
-        WriteEnvFallback(pixel);
+        WriteEnvFallback(pixel, gpixel);
         return;
     }
 
@@ -256,7 +259,7 @@ void main()
                 const float kFireflyKnee = 4.0;
                 if (lum > kFireflyKnee)
                     radiance *= (kFireflyKnee + sqrt(lum - kFireflyKnee)) / lum;
-                float envLum = GE_Luminance(texelFetch(uSpecularRadiance, pixel, 0).rgb) / preExp;
+                float envLum = GE_Luminance(texelFetch(uSpecularRadiance, gpixel, 0).rgb) / preExp;
                 float maxAllowed = max(12.0, envLum * 8.0);
                 float compressedLum = GE_Luminance(radiance) / preExp;
                 if (compressedLum > maxAllowed)
@@ -279,5 +282,5 @@ void main()
 
     // March ended without a hit (off-screen, out of budget, or out of distance):
     // write the probe estimate so the denoiser sees continuous radiance.
-    WriteEnvFallback(pixel);
+    WriteEnvFallback(pixel, gpixel);
 }

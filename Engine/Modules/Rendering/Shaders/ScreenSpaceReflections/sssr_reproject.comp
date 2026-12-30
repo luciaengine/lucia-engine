@@ -51,16 +51,19 @@ shared vec4 sBlockRadiance[kBlockThreads];
 void main()
 {
     ivec2 size = imageSize(uReprojected);
+    ivec2 gbufSize = textureSize(uDepth, 0);
+    ivec2 gbufScale = max(gbufSize / size, ivec2(1));
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     // Out-of-bounds threads must reach the reduction barriers below with everyone
     // else, so the bounds test gates work rather than returning early. They fetch
     // clamped texels, contribute zero weight to the block, and store nothing.
     bool inBounds = all(lessThan(pixel, size));
     ivec2 fetchPixel = min(pixel, size - 1);
+    ivec2 gpixel = min(fetchPixel * gbufScale, gbufSize - 1);
     vec2 uv = (vec2(fetchPixel) + 0.5) / vec2(size);
     vec4 current = texelFetch(uCurrent, fetchPixel, 0);
     float currentLum = GE_Luminance(current.rgb);
-    float currentDepth = texelFetch(uDepth, fetchPixel, 0).r;
+    float currentDepth = texelFetch(uDepth, gpixel, 0).r;
 
     // Two reprojection targets, blended by roughness:
     // * RECEIVER: the shaded surface point — correct for rough lobes, and the
@@ -88,7 +91,7 @@ void main()
     vec3 virtualNdc = virtualClip.xyz / max(abs(virtualClip.w), 1e-7);
     vec2 virtualUv = GE_NdcToUv(virtualNdc.xy + ge_taaJitter.zw);
 
-    float roughness = GE_Roughness(texelFetch(uNormalRoughness, fetchPixel, 0));
+    float roughness = GE_Roughness(texelFetch(uNormalRoughness, gpixel, 0));
     float expectedOldHitDistance = hitDist;
     // Object motion at either endpoint changes the virtual image. Reconstruct
     // the previous receiver and hit using their exact previous depth, then
@@ -110,7 +113,7 @@ void main()
         {
             vec4 oldHitSurface = texelFetch(uSurfaceHistory, ivec2(oldHitUv * vec2(size)), 0);
             vec3 hitNormalWS = normalize(mat3(ge_invViewRel) * GE_DecodeNormalVS(
-                texelFetch(uNormalRoughness, ivec2(hit.xy * vec2(size)), 0)));
+                texelFetch(uNormalRoughness, min(ivec2(hit.xy * vec2(gbufSize)), gbufSize - 1), 0)));
             hitProjectionValid = GE_SssrDepthHistoryValid(
                 GE_SssrDecodeHistoryDepth(oldHitSurface.a), LinearizeReverseZ(oldHitDepth, ge_depthTerms)) &&
                 dot(GE_OctDecode(oldHitSurface.rg), hitNormalWS) > 0.9;
@@ -126,7 +129,7 @@ void main()
                 vec3 receiverPoint = previousReceiver.xyz / previousReceiver.w;
                 vec3 hitPoint = previousHit.xyz / previousHit.w;
                 vec3 planeNormal = normalize(mat3(ge_invViewRel) *
-                    GE_DecodeNormalVS(texelFetch(uNormalRoughness, fetchPixel, 0)));
+                    GE_DecodeNormalVS(texelFetch(uNormalRoughness, gpixel, 0)));
                 if (sssr.historyValid != 0u)
                     planeNormal = GE_OctDecode(texelFetch(uSurfaceHistory,
                         ivec2(receiverUv * vec2(size)), 0).rg);
@@ -147,7 +150,7 @@ void main()
     // disocclusion tolerance near and far. Never interpolate surface metadata
     // across silhouettes to manufacture a matching surface.
     vec3 normalWS = normalize(mat3(ge_invViewRel) *
-        GE_DecodeNormalVS(texelFetch(uNormalRoughness, fetchPixel, 0)));
+        GE_DecodeNormalVS(texelFetch(uNormalRoughness, gpixel, 0)));
     bool receiverInBounds = all(greaterThan(receiverUv, vec2(0.0))) &&
                             all(lessThan(receiverUv, vec2(1.0)));
     bool valid = sssr.historyValid != 0u && receiverInBounds && receiverProjectionValid &&

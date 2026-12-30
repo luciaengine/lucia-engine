@@ -137,6 +137,9 @@ class ScreenSpaceReflectionsNode final : public IRenderPipelineNode
     std::string m_OutputKey = "HDRSSSR";
     // Let rough surfaces keep the forward pass's environment lighting.
     bool m_PolishedOnly = false;
+    // Run classify/intersect/reproject/prefilter/temporal at half resolution
+    // while keeping Composite and sceneHistory at full native resolution.
+    bool m_HalfRes = false;
     bool m_LoadAttempted = false;
     bool m_ShadersLoaded = false;
     // One-time diagnostic: SSSR active but the world pass published no
