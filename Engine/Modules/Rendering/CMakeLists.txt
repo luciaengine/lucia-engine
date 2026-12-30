@@ -1102,6 +1102,8 @@ set(RENDERING_CORE_SOURCES
 	    Source/Core/DrawProducerRegistry.cpp
 	    Source/Core/RendererProfile.cpp
 	    Source/Core/RenderDiagnostics.cpp
+	    Source/Core/MeshResidencySpill.cpp
+	    Source/Passes/StencilPortalPass.cpp
 	    Source/Core/RenderOptionMatrix.cpp
 	    Source/Core/BodyShadeGrid.cpp
 	    Source/Core/EulerianFlowSolver.cpp
@@ -2907,6 +2909,28 @@ if(GTest_FOUND OR TARGET GTest::gtest)
     )
     target_include_directories(RenderDiagnosticsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     add_test(NAME RenderDiagnosticsTests COMMAND RenderDiagnosticsTests)
+
+    add_executable(MeshResidencySpillTests Tests/MeshResidencySpillTests.cpp)
+    set_target_properties(MeshResidencySpillTests PROPERTIES FOLDER "Rendering/Tests")
+    target_link_libraries(MeshResidencySpillTests PRIVATE
+        GameEngineRendering
+        FileSystemObjects
+        GTest::gtest
+        GTest::gtest_main
+    )
+    target_include_directories(MeshResidencySpillTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME MeshResidencySpillTests COMMAND MeshResidencySpillTests)
+
+    add_executable(StencilPortalPassTests Tests/StencilPortalPassTests.cpp)
+    set_target_properties(StencilPortalPassTests PROPERTIES FOLDER "Rendering/Tests")
+    target_link_libraries(StencilPortalPassTests PRIVATE
+        GameEngineRendering
+        FileSystemObjects
+        GTest::gtest
+        GTest::gtest_main
+    )
+    target_include_directories(StencilPortalPassTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    add_test(NAME StencilPortalPassTests COMMAND StencilPortalPassTests)
 
     # ACES 2 tier-table storage-class guard: pipeline-creation-only statistics
     # via VK_KHR_pipeline_executable_properties (no draw, no submission). Pins
