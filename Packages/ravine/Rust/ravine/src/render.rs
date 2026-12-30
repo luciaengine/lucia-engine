@@ -151,13 +151,13 @@ struct LuciaOut {{
 {hdr_prefix}    c*=exposureMeter.y*(1.09-0.089*radius);
     let dist = max(0.0, focus.a);
     let alpha = select(1.0, 0.0, dist >= 100.0 && luciaParams.y < 0.5);
-    return LuciaOut(vec4f(max(c * luciaParams.x, vec3f(0.0)), alpha), dist);
+    return LuciaOut(vec4f(max(c * luciaParams.x, vec3f(0.0)) * alpha, alpha), dist);
 }}
 
 @fragment fn lensFilmic(a:Quad)->LuciaOut{{
 {filmic_prefix}    let dist = max(0.0, focus.a);
     let alpha = select(1.0, 0.0, dist >= 100.0 && luciaParams.y < 0.5);
-    let lin = pow(clamp(c, vec3f(0.0), vec3f(1.0)), vec3f(2.2)) * luciaParams.x;
+    let lin = pow(clamp(c, vec3f(0.0), vec3f(1.0)), vec3f(2.2)) * luciaParams.x * alpha;
     return LuciaOut(vec4f(lin, alpha), dist);
 }}
 "#

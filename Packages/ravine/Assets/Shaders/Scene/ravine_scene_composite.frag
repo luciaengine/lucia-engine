@@ -20,11 +20,50 @@ layout(location = 0) out vec4 outColor;
 
 void main()
 {
-    float tLocal = texture(uRavineDepth, vUV).r;
+    ivec2 texSize = textureSize(uRavineHdr, 0);
+    ivec2 maxCoord = max(texSize - ivec2(1), ivec2(0));
+    vec2 texCoord = vUV * vec2(texSize);
+    ivec2 nearest = clamp(ivec2(floor(texCoord)), ivec2(0), maxCoord);
+
+    float tLocal = texelFetch(uRavineDepth, nearest, 0).r;
     if (!(tLocal > 0.0))
         discard;
 
-    vec4 hdrAlpha = texture(uRavineHdr, vUV);
+    // Depth-aware 2x2 bilateral upsample so sky texels never bleed into foreground silhouettes.
+    vec2 baseCoord = texCoord - vec2(0.5);
+    ivec2 p0 = ivec2(floor(baseCoord));
+    vec2 frac = clamp(baseCoord - vec2(p0), vec2(0.0), vec2(1.0));
+    bool isSky = tLocal >= 100.0;
+    float depthScale = max(0.25, tLocal * 0.15);
+
+    ivec2 coords[4] = ivec2[4](
+        clamp(p0, ivec2(0), maxCoord),
+        clamp(p0 + ivec2(1, 0), ivec2(0), maxCoord),
+        clamp(p0 + ivec2(0, 1), ivec2(0), maxCoord),
+        clamp(p0 + ivec2(1, 1), ivec2(0), maxCoord));
+    float bilinearW[4] = float[4](
+        (1.0 - frac.x) * (1.0 - frac.y),
+        frac.x * (1.0 - frac.y),
+        (1.0 - frac.x) * frac.y,
+        frac.x * frac.y);
+
+    vec4 hdrSum = vec4(0.0);
+    float wSum = 0.0;
+    for (int i = 0; i < 4; ++i)
+    {
+        float td = texelFetch(uRavineDepth, coords[i], 0).r;
+        if (!(td > 0.0) || ((td >= 100.0) != isSky))
+            continue;
+        float w = bilinearW[i];
+        if (!isSky)
+            w *= exp(-abs(td - tLocal) / depthScale);
+        if (w <= 0.0)
+            continue;
+        hdrSum += texelFetch(uRavineHdr, coords[i], 0) * w;
+        wSum += w;
+    }
+
+    vec4 hdrAlpha = (wSum > 1.0e-5) ? (hdrSum / wSum) : texelFetch(uRavineHdr, nearest, 0);
     float alpha = clamp(hdrAlpha.a, 0.0, 1.0);
     if (alpha <= 0.002)
         discard;

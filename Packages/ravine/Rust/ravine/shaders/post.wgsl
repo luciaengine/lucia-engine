@@ -174,19 +174,38 @@ fn reproject(q:vec2f)->vec4f{
     let mixed=1.-ramp(0.49,0.931,alpha);
     let rate=ramp(0.004,0.044,dt);
     carry=mix(carry,0.548-0.296*rate-0.19*mixed,crossingMotion);
+    let curSky=distanceNow>=100.;
+    let histSize=vec2i(textureDimensions(history));
+    let histMax=histSize-vec2i(1);
+    let histCoord=q*vec2f(histSize)-0.5;
+    let histBase=vec2i(floor(histCoord));
+    let h00=textureLoad(history,clamp(histBase,vec2i(0),histMax),0);
+    let h10=textureLoad(history,clamp(histBase+vec2i(1,0),vec2i(0),histMax),0);
+    let h01=textureLoad(history,clamp(histBase+vec2i(0,1),vec2i(0),histMax),0);
+    let h11=textureLoad(history,clamp(histBase+vec2i(1,1),vec2i(0),histMax),0);
+    let nearestHistPx=clamp(vec2i(floor(q*vec2f(histSize))),vec2i(0),histMax);
+    let nearestH=textureLoad(history,nearestHistPx,0);
+    let nearestSky=abs(nearestH.a)>=100.;
+    let histHasSky=(abs(h00.a)>=100.)||(abs(h10.a)>=100.)||(abs(h01.a)>=100.)||(abs(h11.a)>=100.);
     var h:vec4f;
     if(!jet && !water && distance(q,a.uv)*g.res.y>0.047 && previous.w>0.01){
         h=reproject(q);
     }else{
         h=read(history,q);
     }
-    let px=1./g.res.xy;
-    let x=vec2f(px.x,0.);
-    let y=vec2f(0.,px.y);
-    let w=read(image,sampleUV-x).rgb;
-    let e=read(image,sampleUV+x).rgb;
-    let n=read(image,sampleUV-y).rgb;
-    let s=read(image,sampleUV+y).rgb;
+    if(!curSky && histHasSky){
+        h=nearestH;
+    }
+    let imageMax=vec2i(textureDimensions(image))-vec2i(1);
+    let wTap=textureLoad(image,clamp(pixel-vec2i(1,0),vec2i(0),imageMax),0);
+    let eTap=textureLoad(image,clamp(pixel+vec2i(1,0),vec2i(0),imageMax),0);
+    let nTap=textureLoad(image,clamp(pixel-vec2i(0,1),vec2i(0),imageMax),0);
+    let sTap=textureLoad(image,clamp(pixel+vec2i(0,1),vec2i(0),imageMax),0);
+    let hasSkyNeighbor=!curSky && ((wTap.a>=100.)||(eTap.a>=100.)||(nTap.a>=100.)||(sTap.a>=100.));
+    let w=select(wTap.rgb,c.rgb,!curSky && wTap.a>=100.);
+    let e=select(eTap.rgb,c.rgb,!curSky && eTap.a>=100.);
+    let n=select(nTap.rgb,c.rgb,!curSky && nTap.a>=100.);
+    let s=select(sTap.rgb,c.rgb,!curSky && sTap.a>=100.);
     let lo=min(c.rgb,min(min(w,e),min(n,s)));
     let hi=max(c.rgb,max(max(w,e),max(n,s)));
     let band=(hi-lo)*select(0.34,0.26,water || jet)+0.0014;
@@ -197,7 +216,9 @@ fn reproject(q:vec2f)->vec4f{
     let below=mediumBoundary(ray(sampleUV))<0.;
     let same=below==(h.a<0.);
     let range=abs(h.a);
-    let valid=same && all(q>vec2f(0.)) && all(q<vec2f(1.)) && previous.w>0. && g.res.w>=0.;
+    let oldSky=(range>=100.) || (!curSky && histHasSky && nearestSky);
+    let crossSky=curSky!=oldSky;
+    let valid=same && !crossSky && all(q>vec2f(0.)) && all(q<vec2f(1.)) && previous.w>0. && g.res.w>=0.;
     // A rotation shifts the whole ray, even when its coverage alternates
     // between a fine branch and the sky. Translation separates the two
     // depths: discard history once their projected parallax is visible.
@@ -207,7 +228,7 @@ fn reproject(q:vec2f)->vec4f{
     let still=select(ramp(1.09,0.051,parallax),ramp(0.002,0.00005,distance(q,a.uv)),water || jet);
     let hd=abs(range-distanceNow)/(0.1+distanceNow);
     let motion=distance(q,a.uv)*g.res.y;
-    let agree=max(still*0.98,ramp(0.17,0.011,hd));
+    let agree=select(max(still*0.98,ramp(0.17,0.011,hd)),0.,crossSky);
     // In a pan, give the fresh sample more weight as it approaches
     // the centre of the output pixel. Fractional motion softens the
     // history more than a shift of an integer number of pixels.
@@ -220,7 +241,7 @@ fn reproject(q:vec2f)->vec4f{
     let coverage=select(0.,ramp(1.34,0.15,parallax),!jet && !water);
     let stable=mix(limit,fixedLimit,coverage*0.49);
     let weight=select(0.,min(stable,carry+0.067*coverage)*agree,valid);
-    var current=mix(c.rgb,read(image,uv).rgb,0.125+0.69*ramp(0.59,0.,weight));
+    var current=select(mix(c.rgb,read(image,uv).rgb,0.125+0.69*ramp(0.59,0.,weight)),c.rgb,hasSkyNeighbor);
     if(jet){
         current=jetBlur(sampleUV,flowPos,current,velocity);
     }else if(g.eye.z< -15. && g.eye.y>0. && !water){
@@ -368,8 +389,15 @@ fn portCircle(uv:vec2f)->f32{
     let stored=read(history,uv);
     let focus=vec4f(stored.rgb,abs(stored.a));
     var c=focus.rgb;
-    let halo=read(history,uv+vec2f(1.,0.)*px).rgb+read(history,uv-vec2f(1.,0.)*px).rgb
-            +read(history,uv+vec2f(0.,1.)*px).rgb+read(history,uv-vec2f(0.,1.)*px).rgb;
+    let focusIsSky=focus.a>=100.;
+    let hx0=read(history,uv+vec2f(1.,0.)*px);
+    let hx1=read(history,uv-vec2f(1.,0.)*px);
+    let hy0=read(history,uv+vec2f(0.,1.)*px);
+    let hy1=read(history,uv-vec2f(0.,1.)*px);
+    let halo=select(hx0.rgb,c,!focusIsSky && abs(hx0.a)>=100.)
+            +select(hx1.rgb,c,!focusIsSky && abs(hx1.a)>=100.)
+            +select(hy0.rgb,c,!focusIsSky && abs(hy0.a)>=100.)
+            +select(hy1.rgb,c,!focusIsSky && abs(hy1.a)>=100.);
     let day=ramp(-0.15,0.17,g.eye.y);
     // Compare stops, so a highlight near a silhouette cannot drive
     // adjacent pixels below black.
@@ -449,10 +477,12 @@ fn portCircle(uv:vec2f)->f32{
     for(var i=0;i<9;i++){
         let r=f32(i)/9.;
         let o=dir(f32(i)*gold)*px*(2.+r*r*39.);
-        let s=read(history,uv+o).rgb;
+        let tap=read(history,uv+o);
+        let keep=select(1.,0.,!focusIsSky && abs(tap.a)>=100.);
+        let s=select(c,tap.rgb,keep>0.5);
         let sampleY=luminance(s);
-        local+=(center-sampleY)/(0.019+center+sampleY);
-        bloom+=max(vec3f(0.),s-0.78)/(1.+0.34*luminance(s));
+        local+=((center-sampleY)/(0.019+center+sampleY))*keep;
+        bloom+=(max(vec3f(0.),s-0.78)/(1.+0.34*luminance(s)))*keep;
     }
     c*=exp2(local*0.051*day);
     c+=bloom*0.014;

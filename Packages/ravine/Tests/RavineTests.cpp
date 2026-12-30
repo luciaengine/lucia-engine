@@ -304,6 +304,97 @@ TEST(RavineTests, NativeRenderGorgeAndUnderwater)
 #endif
 }
 
+TEST(RavineTests, TransparentSkyOutputsZeroRgbAndNoSkyContamination)
+{
+#if !(defined(GE_RAVINE_HAS_RUST) && GE_RAVINE_HAS_RUST)
+    GTEST_SKIP() << "Built without Rust ravine-ffi backend.";
+#else
+    auto session = std::make_shared<GameEngine::Ravine::RavineSession>();
+    std::string err;
+    constexpr std::uint32_t kWidth = 480u;
+    constexpr std::uint32_t kHeight = 270u;
+    ASSERT_TRUE(session->InitializeSync(kWidth, kHeight, &err)) << err;
+
+    GameEngine::Ravine::RavineRenderRequest req{};
+    req.ViewKey = 2u;
+    req.Eye = {0.0f, 1.631f, 0.0f};
+    req.Forward = {0.0f, std::sin(0.101f), -std::cos(0.101f)};
+    req.Up = {0.0f, 1.0f, 0.0f};
+    req.FovYRad = 1.04719755f;
+    req.DtSeconds = 1.0f / 60.0f;
+    req.Width = kWidth;
+    req.Height = kHeight;
+    req.IncludeSky = false;
+    req.UpstreamFilmic = false;
+    req.ExposureScale = 1.0f;
+
+    std::vector<std::uint8_t> hdr;
+    std::vector<std::uint8_t> depth;
+    for (int i = 0; i < 6; ++i)
+    {
+        ASSERT_TRUE(session->RenderHdrAndDepth(req, hdr, depth, nullptr));
+    }
+
+    ASSERT_EQ(hdr.size(), static_cast<std::size_t>(kWidth) * kHeight * 8u);
+    ASSERT_EQ(depth.size(), static_cast<std::size_t>(kWidth) * kHeight * 4u);
+
+    const auto* halfs = reinterpret_cast<const std::uint16_t*>(hdr.data());
+    const auto* depths = reinterpret_cast<const float*>(depth.data());
+    std::size_t skyCount = 0u;
+    std::size_t fgEdgeCount = 0u;
+    double fgEdgeLumSum = 0.0;
+    std::size_t fgInteriorCount = 0u;
+    double fgInteriorLumSum = 0.0;
+    for (std::uint32_t y = 0u; y < kHeight; ++y)
+    {
+        for (std::uint32_t x = 0u; x < kWidth; ++x)
+        {
+            const std::size_t i = static_cast<std::size_t>(y) * kWidth + x;
+            const float r = HalfToFloat(halfs[i * 4u + 0u]);
+            const float g = HalfToFloat(halfs[i * 4u + 1u]);
+            const float b = HalfToFloat(halfs[i * 4u + 2u]);
+            const float a = HalfToFloat(halfs[i * 4u + 3u]);
+            const float d = depths[i];
+            ASSERT_TRUE(std::isfinite(r) && std::isfinite(g) && std::isfinite(b) && std::isfinite(a));
+            if (d >= 100.0f)
+            {
+                ++skyCount;
+                EXPECT_LE(a, 0.01f) << "pixel (" << x << "," << y << ") depth=" << d;
+                EXPECT_LE(std::max({r, g, b}), 0.001f) << "pixel (" << x << "," << y << ") depth=" << d;
+                continue;
+            }
+            const bool touchesSky =
+                (x > 0u && depths[i - 1u] >= 100.0f) ||
+                (x + 1u < kWidth && depths[i + 1u] >= 100.0f) ||
+                (y > 0u && depths[i - kWidth] >= 100.0f) ||
+                (y + 1u < kHeight && depths[i + kWidth] >= 100.0f);
+            const double lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+            if (touchesSky)
+            {
+                ++fgEdgeCount;
+                fgEdgeLumSum += lum;
+            }
+            else
+            {
+                ++fgInteriorCount;
+                fgInteriorLumSum += lum;
+            }
+        }
+    }
+    EXPECT_GT(skyCount, 0u);
+    EXPECT_GT(fgEdgeCount, 0u);
+    EXPECT_GT(fgInteriorCount, 0u);
+    if (fgEdgeCount > 0u && fgInteriorCount > 0u)
+    {
+        const double edgeMean = fgEdgeLumSum / static_cast<double>(fgEdgeCount);
+        const double interiorMean = fgInteriorLumSum / static_cast<double>(fgInteriorCount);
+        EXPECT_LT(edgeMean, interiorMean * 2.5 + 0.25);
+    }
+
+    session->Shutdown();
+#endif
+}
+
 TEST(RavineRenderFeature, IdleFeatureReportsNoDynamicDepth)
 {
     GameEngine::Engine::Renderer::RenderServices services;
