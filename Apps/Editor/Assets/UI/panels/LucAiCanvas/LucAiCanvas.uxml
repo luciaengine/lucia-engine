@@ -61,8 +61,10 @@
       <Button id="LucAiRun" class="small secondary lucai-toolbar-button lucai-run" text="Run" tooltip="Run all image, video, and 3D generation tasks">
         <UIElement class="lucai-icon lucai-icon-play" />
       </Button>
-      <Button id="LucAiPause" class="small secondary lucai-toolbar-button hidden" text="Pause" tooltip="Pause the queue after the current task" />
-      <Button id="LucAiStop" class="small secondary lucai-toolbar-button lucai-run hidden" text="Cancel" tooltip="Cancel local work and stop the queue. Submitted cloud jobs may continue.">
+      <Button id="LucAiPause" class="small secondary lucai-toolbar-button hidden" text="Pause" tooltip="Pause the queue after the current task">
+        <UIElement id="LucAiPauseIcon" class="lucai-icon lucai-icon-pause" />
+      </Button>
+      <Button id="LucAiStop" class="small secondary lucai-toolbar-button lucai-run hidden" text="Stop" tooltip="Stop generation and cancel remaining tasks. Submitted cloud jobs may continue.">
         <UIElement class="lucai-icon lucai-icon-stop" />
       </Button>
     </UIElement>
@@ -232,5 +234,11 @@
   <UIElement class="lucai-run-strip">
     <ProgressBar id="LucAiProgress" class="lucai-progress hidden" />
     <Label id="LucAiStatus" class="lucai-status" />
+    <Button id="LucAiStripPause" class="small secondary lucai-button hidden" text="Pause" tooltip="Pause the queue after the current task">
+      <UIElement id="LucAiStripPauseIcon" class="lucai-icon lucai-icon-pause" />
+    </Button>
+    <Button id="LucAiStripStop" class="small secondary lucai-button hidden" text="Stop" tooltip="Stop generation and cancel remaining tasks. Submitted cloud jobs may continue.">
+      <UIElement class="lucai-icon lucai-icon-stop" />
+    </Button>
   </UIElement>
 </UIElement>

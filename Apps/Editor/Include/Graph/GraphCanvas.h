@@ -284,6 +284,10 @@ public:
     void SetShowGrid(bool v) { m_ShowGrid = v; MarkDirty(VisualDirty); }
     bool GetShowGrid() const { return m_ShowGrid; }
 
+    /** When true, block graph mutations (drag, wire edits, delete, paste, duplicate, context menu) while keeping pan, zoom, and child controls interactive. */
+    void SetReadOnly(bool readOnly) { m_ReadOnly = readOnly; }
+    bool IsReadOnly() const { return m_ReadOnly; }
+
     /** Live search filter: nodes whose typeId or display name match (case-insensitive) are highlighted. */
     void SetNodeSearchFilter(const std::string& filter);
     const std::string& GetNodeSearchFilter() const { return m_NodeSearchFilter; }
@@ -501,6 +505,7 @@ private:
     mutable std::vector<GraphRouting::Route> m_LastSettledGraphRoutes;
     bool m_UseStraightLines = false; /* when true, draw connections as straight lines instead of bezier */
     bool m_ShowGrid = true;          /* when true, draw grid and snap nodes/lines to grid */
+    bool m_ReadOnly = false;
     float m_FrameSafeLeft = 0.f;
     float m_FrameSafeTop = 0.f;
     float m_FrameSafeRight = 0.f;

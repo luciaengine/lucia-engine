@@ -16,6 +16,7 @@
 #include "Graph/GraphNode/GraphNodeOverlap.h"
 #include "SharedHeadlessDevice.h"
 #include "Types/StringUtils.h"
+#include "UI/Controls/Button.h"
 #include "UI/Controls/Label.h"
 #include "UI/Internal/LayoutAccess.h"
 #include "UI/Registration/ElementRegistration.h"
@@ -1603,6 +1604,354 @@ TEST(LucAiCanvasTests, DefaultViewportUsesUnitZoomWhenNoWorkflowFileExists)
     float zoom = 0.0f;
     canvas->GetPanZoom(panX, panY, zoom);
     EXPECT_FLOAT_EQ(zoom, 1.0f);
+}
+
+TEST(LucAiCanvasTests, NodeRenderSwitchesToPauseAndStopWhileRunning)
+{
+    const TestUtils::ScopedTempDir project(TestUtils::MakeUniqueTempDirectory("lucai-node-run-controls"));
+    UIRegistration::RegisterBuiltInControls();
+    AssetManager assets;
+    ASSERT_TRUE(assets.Initialize(project.Path() / "Assets", nullptr,
+                                  project.Path() / "assets.assetdb", project.Path() / "Cache"));
+    AssetSourceDesc editorSource;
+    editorSource.Alias = "editor";
+    editorSource.Root = ApplicationPaths::GetInstallAssetsRoot();
+    ASSERT_TRUE(assets.RegisterSource(editorSource));
+    assets.WaitForStartupScan("editor");
+
+    UIManager manager{nullptr, &assets};
+    NodeRunState state{};
+    int pauses = 0;
+    int stops = 0;
+    auto widget = std::make_unique<LucAiGraphNode>(
+        BoardLayout(&manager), project.Path(),
+        [](const std::string&, const std::string&) {},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&, const std::string&) {},
+        [](const std::string&) {},
+        [](const std::string&, TextResizePhase, Mathematics::Vector2) { return false; },
+        nullptr,
+        [&state](const std::string&) { return state; },
+        [&pauses] { ++pauses; },
+        [&stops] { ++stops; });
+    auto* nodeWidget = widget.get();
+    manager.SetRoot(std::move(widget));
+
+    auto gen = Node("gen-1", kGenerate, {
+        {kPromptPort, Graph::PortDirection::In, "prompt", {}, {}},
+        {kImagePort, Graph::PortDirection::Out, "image", {}, {}}
+    });
+
+    auto click = [](UIElement* element) {
+        auto* btn = dynamic_cast<Button*>(element);
+        ASSERT_NE(btn, nullptr);
+        btn->TriggerClick();
+    };
+
+    // Idle: Render visible and enabled; Pause/Stop hidden.
+    nodeWidget->BindModel(gen, kGraphKind, {});
+    auto* render = nodeWidget->FindById<Button>("LucAiRender:gen-1"_sid).Get();
+    auto* pause = nodeWidget->FindById<Button>("LucAiNodePause:gen-1"_sid).Get();
+    auto* stop = nodeWidget->FindById<Button>("LucAiNodeStop:gen-1"_sid).Get();
+    ASSERT_NE(render, nullptr);
+    ASSERT_NE(pause, nullptr);
+    ASSERT_NE(stop, nullptr);
+    EXPECT_FALSE(render->HasClass("hidden"));
+    EXPECT_TRUE(render->IsEnabled());
+    EXPECT_TRUE(pause->HasClass("hidden"));
+    EXPECT_TRUE(stop->HasClass("hidden"));
+
+    // Active running: Render hidden; Pause and Stop visible and clickable.
+    state = {.AnyRunning = true, .NodeActive = true, .Paused = false, .Stopping = false};
+    nodeWidget->BindModel(gen, kGraphKind, {});
+    render = nodeWidget->FindById<Button>("LucAiRender:gen-1"_sid).Get();
+    pause = nodeWidget->FindById<Button>("LucAiNodePause:gen-1"_sid).Get();
+    stop = nodeWidget->FindById<Button>("LucAiNodeStop:gen-1"_sid).Get();
+    ASSERT_NE(render, nullptr);
+    ASSERT_NE(pause, nullptr);
+    ASSERT_NE(stop, nullptr);
+    EXPECT_TRUE(render->HasClass("hidden"));
+    EXPECT_FALSE(pause->HasClass("hidden"));
+    EXPECT_EQ(pause->GetText(), "Pause");
+    EXPECT_FALSE(stop->HasClass("hidden"));
+    EXPECT_EQ(stop->GetText(), "Stop");
+    EXPECT_TRUE(stop->IsEnabled());
+    click(pause);
+    EXPECT_EQ(pauses, 1);
+
+    // Paused: Pause switches to Resume.
+    state.Paused = true;
+    nodeWidget->BindModel(gen, kGraphKind, {});
+    pause = nodeWidget->FindById<Button>("LucAiNodePause:gen-1"_sid).Get();
+    ASSERT_NE(pause, nullptr);
+    EXPECT_FALSE(pause->HasClass("hidden"));
+    EXPECT_EQ(pause->GetText(), "Resume");
+
+    // Stopping: Pause hidden; Stop disabled with "Stopping…".
+    state.Stopping = true;
+    nodeWidget->BindModel(gen, kGraphKind, {});
+    pause = nodeWidget->FindById<Button>("LucAiNodePause:gen-1"_sid).Get();
+    stop = nodeWidget->FindById<Button>("LucAiNodeStop:gen-1"_sid).Get();
+    ASSERT_NE(pause, nullptr);
+    ASSERT_NE(stop, nullptr);
+    EXPECT_TRUE(pause->HasClass("hidden"));
+    EXPECT_FALSE(stop->HasClass("hidden"));
+    EXPECT_EQ(stop->GetText(), "Stopping…");
+    EXPECT_FALSE(stop->IsEnabled());
+
+    // Inactive node while another node runs: Render visible but disabled.
+    state = {.AnyRunning = true, .NodeActive = false, .Paused = false, .Stopping = false};
+    nodeWidget->BindModel(gen, kGraphKind, {});
+    render = nodeWidget->FindById<Button>("LucAiRender:gen-1"_sid).Get();
+    pause = nodeWidget->FindById<Button>("LucAiNodePause:gen-1"_sid).Get();
+    stop = nodeWidget->FindById<Button>("LucAiNodeStop:gen-1"_sid).Get();
+    ASSERT_NE(render, nullptr);
+    ASSERT_NE(pause, nullptr);
+    ASSERT_NE(stop, nullptr);
+    EXPECT_FALSE(render->HasClass("hidden"));
+    EXPECT_FALSE(render->IsEnabled());
+    EXPECT_TRUE(pause->HasClass("hidden"));
+    EXPECT_TRUE(stop->HasClass("hidden"));
+
+    // Restore active state to verify Stop click callback fires.
+    state = {.AnyRunning = true, .NodeActive = true, .Paused = false, .Stopping = false};
+    nodeWidget->BindModel(gen, kGraphKind, {});
+    stop = nodeWidget->FindById<Button>("LucAiNodeStop:gen-1"_sid).Get();
+    click(stop);
+    EXPECT_EQ(stops, 1);
+
+    // Back to idle: Render visible and enabled again.
+    state = {};
+    nodeWidget->BindModel(gen, kGraphKind, {});
+    render = nodeWidget->FindById<Button>("LucAiRender:gen-1"_sid).Get();
+    ASSERT_NE(render, nullptr);
+    EXPECT_FALSE(render->HasClass("hidden"));
+    EXPECT_TRUE(render->IsEnabled());
+}
+
+TEST(LucAiCanvasTests, GraphCanvasReadOnlyBlocksMutationWhileAllowingChildButtonClicks)
+{
+    UIRegistration::RegisterBuiltInControls();
+    Graph::Model model;
+    model.KindId = kGraphKind;
+    model.Nodes.push_back(Node("n1", kGenerate, {{kImagePort, Graph::PortDirection::Out, "image", {}, {}}}));
+    model.Nodes.push_back(Node("n2", kGenerate, {{kPromptPort, Graph::PortDirection::In, "prompt", {}, {}}}));
+    model.Links.push_back({"l1", "n1", kImagePort, "n2", kPromptPort, {}});
+
+    GraphCanvas canvas(nullptr);
+    canvas.SetModel(&model);
+    canvas.SetSelectedNodeId("n1");
+    canvas.SetSelectedLinkId("l1");
+    canvas.SetReadOnly(true);
+    EXPECT_TRUE(canvas.IsReadOnly());
+
+    canvas.DeleteSelectedNodes();
+    canvas.DeleteSelectedLink();
+    canvas.FlushDeferredModelMutation();
+    EXPECT_EQ(model.Nodes.size(), 2u);
+    EXPECT_EQ(model.Links.size(), 1u);
+
+    auto button = std::make_unique<Button>();
+    auto* buttonPtr = button.get();
+    bool clicked = false;
+    buttonPtr->SetOnClick([&clicked](UIEvent&) { clicked = true; });
+    canvas.AddChild(std::move(button));
+    EXPECT_TRUE(buttonPtr->IsEnabledInHierarchy());
+    buttonPtr->TriggerClick();
+    EXPECT_TRUE(clicked);
+
+    canvas.SetReadOnly(false);
+    EXPECT_FALSE(canvas.IsReadOnly());
+}
+
+TEST(LucAiCanvasTests, SingleTaskRunShowsPauseAndStopInToolbarRunStripAndNode)
+{
+    struct GatedModelProvider final : public IModelGeneratorProvider
+    {
+        std::atomic<bool> Started{false};
+        std::atomic<bool> SawCancel{false};
+        std::string DisplayName() const override { return "Gated Mock"; }
+        std::string CheckAvailability() const override { return {}; }
+        ModelGenerationResult StartGeneration(const ModelGenerationRequest&, const std::atomic<bool>& cancel) override
+        {
+            Started.store(true);
+            while (!cancel.load())
+                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            SawCancel.store(true);
+            return {.Error = "Stopped."};
+        }
+        ModelGenerationResult PollGeneration(PendingModelGeneration, const std::filesystem::path&,
+                                             const std::filesystem::path&, const std::atomic<bool>&) override
+        {
+            return {.Error = "Stopped."};
+        }
+        void RegisterImportedAsset(const std::filesystem::path&) override {}
+    };
+
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("lucai-single-run-stop-pause"));
+    std::filesystem::create_directories(workspace.Path() / "Assets");
+    std::filesystem::create_directories(workspace.Path() / ".Editor");
+
+    Graph::Model graph;
+    graph.KindId = kGraphKind;
+    auto prompt = Node("p1", kPrompt, {{kPromptPort, Graph::PortDirection::Out, "prompt", {}, {}}});
+    prompt.Parameters[kText] = "Stone lantern";
+    auto modelNode = Node("m1", kGenerate3D, {
+        {kPromptPort, Graph::PortDirection::In, "prompt", {}, {}},
+        {kReferencePort, Graph::PortDirection::In, "image", {}, {}},
+        {kModelPort, Graph::PortDirection::Out, "model", {}, {}}
+    });
+    modelNode.PositionX = 280.0f;
+    graph.Nodes.push_back(std::move(prompt));
+    graph.Nodes.push_back(std::move(modelNode));
+    graph.Links.push_back({"link-1", "p1", kPromptPort, "m1", kPromptPort, {}});
+
+    UIRegistration::RegisterBuiltInControls();
+    EngineCore& engine = EngineCore::GetInstance();
+    if (!engine.IsInitialized())
+    {
+        ApplicationConfig config{};
+        config.AssetDirectory = (workspace.Path() / "Assets").string();
+        config.WorkspaceDirectory = workspace.Path().string();
+        config.EnableEditor = true;
+        ASSERT_TRUE(engine.Initialize(config));
+    }
+
+    const auto editorRoot = GetCurrentEditorProjectPaths().projectEditorRoot;
+    std::filesystem::create_directories(editorRoot);
+    const auto workflowPath = editorRoot / "LucAiCanvas.graph";
+    struct WorkflowRestore
+    {
+        std::filesystem::path Path;
+        bool HadOriginal = false;
+        std::string OriginalContent;
+        ~WorkflowRestore()
+        {
+            if (HadOriginal)
+                (void)FileSystem::ReplaceFileContents(Path, OriginalContent);
+            else
+            {
+                std::error_code ec;
+                std::filesystem::remove(Path, ec);
+            }
+        }
+    } restore{workflowPath};
+    std::error_code error;
+    if (std::filesystem::exists(workflowPath, error) && !error)
+    {
+        std::ifstream in(workflowPath, std::ios::binary);
+        restore.OriginalContent.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        restore.HadOriginal = true;
+    }
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(workflowPath, Graph::ToJson(graph)));
+
+    auto& registry = EditorModelGeneratorRegistry::Get();
+    auto fake = std::make_shared<GatedModelProvider>();
+    registry.RegisterProvider(fake);
+    struct ProviderGuard
+    {
+        EditorModelGeneratorRegistry* Registry;
+        IModelGeneratorProvider* Provider;
+        ~ProviderGuard() { Registry->UnregisterProvider(Provider); }
+    } providerGuard{&registry, fake.get()};
+
+    AssetManager& assets = engine.GetAssetManager();
+    AssetSourceDesc editorSource;
+    editorSource.Alias = "editor";
+    editorSource.Root = ApplicationPaths::GetInstallAssetsRoot();
+    assets.RegisterSource(editorSource);
+    assets.WaitForStartupScan("editor");
+
+    UIManager manager{nullptr, &assets};
+    auto ownedPanel = std::make_unique<LucAiCanvasPanel>();
+    auto* panel = ownedPanel.get();
+    manager.SetRoot(std::move(ownedPanel));
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 1280.0f, 720.0f);
+    panel->OnPostLayout();
+
+    auto pump = [&](int count = 4) {
+        for (int i = 0; i < count; ++i)
+        {
+            assets.Update();
+            manager.DrainDeferredActionsOnce();
+            panel->Update();
+        }
+    };
+    auto click = [](UIElement* element) {
+        auto* btn = dynamic_cast<Button*>(element);
+        ASSERT_NE(btn, nullptr);
+        btn->TriggerClick();
+    };
+
+    for (int i = 0; i < 200 && !panel->FindById("LucAiRender:m1"_sid); ++i)
+    {
+        pump(1);
+        if (!panel->FindById("LucAiRender:m1"_sid))
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ASSERT_NE(panel->FindById("LucAiRender:m1"_sid), nullptr);
+
+    // Start single-node generation.
+    click(panel->FindById("LucAiRender:m1"_sid));
+    for (int i = 0; i < 200 && !fake->Started.load(); ++i)
+    {
+        pump(1);
+        if (!fake->Started.load())
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ASSERT_TRUE(fake->Started.load());
+    pump(4);
+
+    auto* toolbarPause = panel->FindById<Button>("LucAiPause"_sid).Get();
+    auto* toolbarStop = panel->FindById<Button>("LucAiStop"_sid).Get();
+    auto* stripPause = panel->FindById<Button>("LucAiStripPause"_sid).Get();
+    auto* stripStop = panel->FindById<Button>("LucAiStripStop"_sid).Get();
+    auto* nodePause = panel->FindById<Button>("LucAiNodePause:m1"_sid).Get();
+    auto* nodeStop = panel->FindById<Button>("LucAiNodeStop:m1"_sid).Get();
+    ASSERT_NE(toolbarPause, nullptr);
+    ASSERT_NE(toolbarStop, nullptr);
+    ASSERT_NE(stripPause, nullptr);
+    ASSERT_NE(stripStop, nullptr);
+    ASSERT_NE(nodePause, nullptr);
+    ASSERT_NE(nodeStop, nullptr);
+
+    EXPECT_FALSE(toolbarPause->HasClass("hidden"));
+    EXPECT_FALSE(toolbarStop->HasClass("hidden"));
+    EXPECT_FALSE(stripPause->HasClass("hidden"));
+    EXPECT_FALSE(stripStop->HasClass("hidden"));
+    EXPECT_FALSE(nodePause->HasClass("hidden"));
+    EXPECT_FALSE(nodeStop->HasClass("hidden"));
+    EXPECT_TRUE(nodePause->IsEnabledInHierarchy());
+    EXPECT_TRUE(nodeStop->IsEnabledInHierarchy());
+
+    // Pause from node button -> all three switch to Resume.
+    click(nodePause);
+    pump(4);
+    EXPECT_EQ(panel->FindById<Button>("LucAiPause"_sid).Get()->GetText(), "Resume");
+    EXPECT_EQ(panel->FindById<Button>("LucAiStripPause"_sid).Get()->GetText(), "Resume");
+    EXPECT_EQ(panel->FindById<Button>("LucAiNodePause:m1"_sid).Get()->GetText(), "Resume");
+
+    // Stop from node button -> cancels the job and restores Render this.
+    click(panel->FindById("LucAiNodeStop:m1"_sid));
+    pump(2);
+    EXPECT_EQ(panel->FindById<Button>("LucAiStop"_sid).Get()->GetText(), "Stopping…");
+    for (int i = 0; i < 200 && !fake->SawCancel.load(); ++i)
+    {
+        pump(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ASSERT_TRUE(fake->SawCancel.load());
+    for (int i = 0; i < 200 && panel->FindById("LucAiRender:m1"_sid)->HasClass("hidden"); ++i)
+    {
+        pump(1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    EXPECT_FALSE(panel->FindById("LucAiRender:m1"_sid)->HasClass("hidden"));
+    EXPECT_TRUE(panel->FindById("LucAiPause"_sid)->HasClass("hidden"));
+    EXPECT_TRUE(panel->FindById("LucAiStop"_sid)->HasClass("hidden"));
+    EXPECT_TRUE(panel->FindById("LucAiStripPause"_sid)->HasClass("hidden"));
+    EXPECT_TRUE(panel->FindById("LucAiStripStop"_sid)->HasClass("hidden"));
 }
 
 } // namespace GameEngine::Editor::LucAi

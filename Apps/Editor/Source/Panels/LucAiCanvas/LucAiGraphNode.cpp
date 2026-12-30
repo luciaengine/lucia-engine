@@ -48,10 +48,12 @@ void LoadThumbnailOnAttach(UIElement& element, const std::filesystem::path& file
 } // namespace
 
 LucAiGraphNode::LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit editUpscale, NodeEdit selectTake, NodeEdit checkTake,
-                               GenerateTake generateTake, TextResize resizeText, OpenFullscreen openFullscreen)
+                               GenerateTake generateTake, TextResize resizeText, OpenFullscreen openFullscreen,
+                               QueryRunState queryRunState, RunControl pauseRun, RunControl stopRun)
     : m_Layout(layout), m_ProjectRoot(std::move(projectRoot)), m_EditPrompt(std::move(editPrompt)),
       m_EditUpscale(std::move(editUpscale)), m_SelectTake(std::move(selectTake)), m_CheckTake(std::move(checkTake)), m_GenerateTake(std::move(generateTake)), m_ResizeText(std::move(resizeText)),
-      m_OpenFullscreen(std::move(openFullscreen))
+      m_OpenFullscreen(std::move(openFullscreen)), m_QueryRunState(std::move(queryRunState)),
+      m_PauseRun(std::move(pauseRun)), m_StopRun(std::move(stopRun))
 {
 }
 
@@ -64,6 +66,7 @@ void LucAiGraphNode::Reset()
     m_PreviewNodeId.clear();
     m_MediaFiles.clear();
     m_ResolutionLabel.clear();
+    m_RunState = {};
 }
 
 bool LucAiGraphNode::DrawsInlinePortEditors(const Graph::Node&) const
@@ -196,6 +199,8 @@ void LucAiGraphNode::BindResizeGrip(const Graph::Node& node, bool visible)
         {
             m_ResizeGrip->SetId("LucAiTextResize:" + node.Id);
             m_ResizeCorner->SetId("LucAiTextResizeCorner:" + node.Id);
+            const NodeRunState runState = m_QueryRunState ? m_QueryRunState(node.Id) : NodeRunState{};
+            m_ResizeGrip->SetEnabled(!runState.AnyRunning);
         }
         UI::Layout::SetElementHidden(*m_ResizeGrip, !visible);
     }
@@ -237,6 +242,8 @@ void LucAiGraphNode::BindPrompt(const Graph::Node& node, GraphPortDropSlot& slot
     scroll->SetId((note ? "LucAiNoteScroll:" : "LucAiNodePromptScroll:") + node.Id);
     field->SetId((note ? "LucAiNote:" : "LucAiNodePrompt:") + node.Id);
     field->SetTooltip(note ? "Edit note" : "Type a prompt");
+    const NodeRunState runState = m_QueryRunState ? m_QueryRunState(node.Id) : NodeRunState{};
+    field->SetEnabled(!runState.AnyRunning);
     const std::string text = Parameter(node, kText);
     if (field->GetValue() != text)
     {
@@ -246,7 +253,7 @@ void LucAiGraphNode::BindPrompt(const Graph::Node& node, GraphPortDropSlot& slot
     }
 }
 
-void LucAiGraphNode::BindUpscale(const Graph::Node& node, GraphPortDropSlot& slot)
+void LucAiGraphNode::BindUpscale(const Graph::Node& node, GraphPortDropSlot& slot, bool enabled)
 {
     auto picker = m_Layout.Create<Dropdown>("NodeUpscale");
     if (!picker)
@@ -262,6 +269,7 @@ void LucAiGraphNode::BindUpscale(const Graph::Node& node, GraphPortDropSlot& slo
         options.push_back({.value = preset.Label, .label = std::string("Upscale · ") + preset.Label});
     }
     picker->SetOptions(options, selected);
+    picker->SetEnabled(enabled);
     picker->SetOnValueChanged([this, id = node.Id](const std::string& value) { m_EditUpscale(id, value); });
     BoardLayout::Mount(slot, std::move(picker));
 }
@@ -320,9 +328,11 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         if (header.Width > 0 && header.Height > 0)
             resolutionLabel = std::to_string(header.Width) + " × " + std::to_string(header.Height);
     }
+    const NodeRunState runState = m_QueryRunState ? m_QueryRunState(node.Id) : NodeRunState{};
     if (videoAspect == m_VideoAspect && preset == m_AutoUpscale && comparison == m_Comparison &&
         node.Id == m_PreviewNodeId && imageParameter == m_PreviewParameter && takes == m_Takes &&
-        checked == m_Checked && mediaFiles == m_MediaFiles && resolutionLabel == m_ResolutionLabel)
+        checked == m_Checked && mediaFiles == m_MediaFiles && resolutionLabel == m_ResolutionLabel &&
+        runState == m_RunState)
         return;
 
     m_PreviewNodeId = node.Id;
@@ -334,6 +344,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
     m_Checked = std::move(checked);
     m_MediaFiles = std::move(mediaFiles);
     m_ResolutionLabel = resolutionLabel;
+    m_RunState = runState;
     slot.RemoveAllChildren();
     if (node.TypeId == kReference && imageParameter.empty())
     {
@@ -431,6 +442,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
                 return;
             add->SetId("LucAiNewTake:" + node.Id);
             add->SetTooltip("Generate new take");
+            add->SetEnabled(!m_RunState.AnyRunning);
             add->SetOnClick([this, id = node.Id](UIEvent&) { m_GenerateTake(id); });
             BoardLayout::Mount(*row, std::move(add));
             continue;
@@ -449,6 +461,7 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
             {
                 check->SetId("LucAiCheckTake:" + node.Id + ":" + std::to_string(index + 1));
                 check->SetChecked(TakeChecked(node, file));
+                check->SetEnabled(!m_RunState.AnyRunning);
                 check->SetOnValueChanged([this, id = node.Id, file](const bool&) {
                     m_CheckTake(id, file);
                 });
@@ -457,18 +470,71 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         tile->SetTooltip("Take " + std::to_string(index + 1));
         if (file == imageParameter)
             tile->AddClass("lucai-result-selected");
+        tile->SetEnabled(!m_RunState.AnyRunning);
         tile->SetOnClick([this, id = node.Id, file](UIEvent&) { m_SelectTake(id, file); });
         LoadThumbnailOnAttach(*tile, ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(file)), 128);
         BoardLayout::Mount(*row, std::move(tile));
     }
 
-    if (auto render = m_Layout.Create<Button>("NodeRender"))
+    if (auto renderRow = m_Layout.Create("NodeRender"))
     {
-        render->SetId("LucAiRender:" + node.Id);
-        render->SetOnClick([this, id = node.Id](UIEvent&) { m_GenerateTake(id); });
-        BoardLayout::Mount(slot, std::move(render));
+        auto* render = BoardLayout::Part<Button>(*renderRow, "Render"_sid);
+        auto* pause = BoardLayout::Part<Button>(*renderRow, "Pause"_sid);
+        auto* pauseIcon = BoardLayout::Part(*renderRow, "PauseIcon"_sid);
+        auto* stop = BoardLayout::Part<Button>(*renderRow, "Stop"_sid);
+        if (render && pause && stop)
+        {
+            render->SetId("LucAiRender:" + node.Id);
+            pause->SetId("LucAiNodePause:" + node.Id);
+            stop->SetId("LucAiNodeStop:" + node.Id);
+            const bool active = m_RunState.AnyRunning && m_RunState.NodeActive;
+            auto setHidden = [](UIElement& element, bool hidden) {
+                if (hidden)
+                    element.AddClass("hidden");
+                else
+                    element.RemoveClass("hidden");
+            };
+            setHidden(*render, active);
+            setHidden(*pause, !active || m_RunState.Stopping);
+            setHidden(*stop, !active);
+            if (active)
+            {
+                pause->SetText(m_RunState.Paused ? "Resume" : "Pause");
+                pause->SetTooltip(m_RunState.Paused ? "Resume the paused queue"
+                                                    : "Pause the queue after the current task");
+                if (pauseIcon)
+                {
+                    if (m_RunState.Paused)
+                    {
+                        pauseIcon->RemoveClass("lucai-icon-pause");
+                        pauseIcon->AddClass("lucai-icon-play");
+                    }
+                    else
+                    {
+                        pauseIcon->RemoveClass("lucai-icon-play");
+                        pauseIcon->AddClass("lucai-icon-pause");
+                    }
+                }
+                pause->SetOnClick([this](UIEvent&) {
+                    if (m_PauseRun)
+                        m_PauseRun();
+                });
+                stop->SetText(m_RunState.Stopping ? "Stopping…" : "Stop");
+                stop->SetEnabled(!m_RunState.Stopping);
+                stop->SetOnClick([this](UIEvent&) {
+                    if (m_StopRun)
+                        m_StopRun();
+                });
+            }
+            else
+            {
+                render->SetEnabled(!m_RunState.AnyRunning);
+                render->SetOnClick([this, id = node.Id](UIEvent&) { m_GenerateTake(id); });
+            }
+            BoardLayout::Mount(slot, std::move(renderRow));
+        }
     }
     if (!isModel)
-        BindUpscale(node, slot);
+        BindUpscale(node, slot, !m_RunState.AnyRunning);
 }
 } // namespace GameEngine::Editor::LucAi

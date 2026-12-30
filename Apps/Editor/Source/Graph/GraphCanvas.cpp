@@ -1476,7 +1476,7 @@ void GraphCanvas::HideSelectedNodeWidgets()
 
 void GraphCanvas::DeleteSelectedNodes()
 {
-    if (!m_Model || m_SelectedNodeIds.empty())
+    if (m_ReadOnly || !m_Model || m_SelectedNodeIds.empty())
         return;
 
     const FastHashSet<std::string, StringHash, std::equal_to<>> toRemove(m_SelectedNodeIds.begin(),
@@ -1521,7 +1521,7 @@ void GraphCanvas::DeleteSelectedNodes()
 
 void GraphCanvas::DeleteSelectedLink()
 {
-    if (!m_Model || m_SelectedLinkId.empty())
+    if (m_ReadOnly || !m_Model || m_SelectedLinkId.empty())
         return;
     HideAndDeferDeleteLink(m_SelectedLinkId, "Delete Link");
 }
@@ -1548,7 +1548,7 @@ bool GraphCanvas::CopySelectedNodes()
 
 bool GraphCanvas::PasteClipboardNodes()
 {
-    if (!m_Model || m_CopyPasteClipboard.empty())
+    if (m_ReadOnly || !m_Model || m_CopyPasteClipboard.empty())
         return false;
     Graph::Model temp;
     if (!Graph::FromJson(m_CopyPasteClipboard, temp))
@@ -1602,7 +1602,7 @@ bool GraphCanvas::PasteClipboardNodes()
 
 bool GraphCanvas::DuplicateSelectedNodes()
 {
-    if (!m_Model || m_SelectedNodeIds.empty())
+    if (m_ReadOnly || !m_Model || m_SelectedNodeIds.empty())
         return false;
     Graph::Model subset;
     subset.KindId = m_Model->KindId;
@@ -1681,7 +1681,7 @@ bool GraphCanvas::SelectedNodesHaveLinks() const
 
 bool GraphCanvas::DisconnectSelectedNodes()
 {
-    if (!SelectedNodesHaveLinks())
+    if (m_ReadOnly || !SelectedNodesHaveLinks())
         return false;
     const auto selected = m_SelectedNodeIds;
     auto doDisconnect = [this, selected]()
@@ -3457,6 +3457,11 @@ void GraphCanvas::RegisterEventHandlers()
             // below consumes the press.
             if (self->m_OnPrimaryPress)
                 self->m_OnPrimaryPress();
+            if (self->m_ReadOnly)
+            {
+                ev.Stop();
+                return;
+            }
             ev.Capture(self);
             auto beginRerouteLink = [&](const std::string& endpointLinkId, bool nearSourceEndpoint) -> bool
             {
@@ -3831,7 +3836,7 @@ void GraphCanvas::RegisterEventHandlers()
             ev.Capture(self);
             HideTooltip(self);
             self->m_DraggingPan = true;
-            self->m_PendingLinkRemoveId = ev.Button == Input::kMouseButton_Right
+            self->m_PendingLinkRemoveId = (!self->m_ReadOnly && ev.Button == Input::kMouseButton_Right)
                 ? self->FindHitLink(ev.X, ev.Y, cx, cy)
                 : std::string();
             self->m_RightMouseDragged = ev.Button == Input::kMouseButton_Middle;
@@ -4147,10 +4152,10 @@ void GraphCanvas::RegisterEventHandlers()
                         kRightDragThresholdPx * kRightDragThresholdPx)
                     self->m_RightMouseDragged = true;
             }
-            const bool requestMenu = isRight && !self->m_RightMouseDragged &&
+            const bool requestMenu = isRight && !self->m_ReadOnly && !self->m_RightMouseDragged &&
                 self->m_PendingLinkRemoveId.empty() &&
                 static_cast<bool>(self->m_OnRequestContextMenu);
-            if (isRight && !self->m_PendingLinkRemoveId.empty() && !self->m_RightMouseDragged && self->m_Model)
+            if (isRight && !self->m_ReadOnly && !self->m_PendingLinkRemoveId.empty() && !self->m_RightMouseDragged && self->m_Model)
             {
                 /* Hide now, mutate after dispatch: erasing the link here runs
                    graph-changed (and its rebinds) mid-event. */
@@ -4503,7 +4508,7 @@ void GraphCanvas::RegisterEventHandlers()
         }
         if (Editor::MatchesCatalogShortcut("Node Graph", "Delete Nodes", ev.Key, ev.Mods))
         {
-            if (GraphCanvasShouldIgnoreEditKeys(ev.Target))
+            if (self->m_ReadOnly || GraphCanvasShouldIgnoreEditKeys(ev.Target))
                 return;
             if (self->m_SelectedNodeIds.empty())
             {
@@ -4523,14 +4528,14 @@ void GraphCanvas::RegisterEventHandlers()
         }
         else if (Editor::MatchesCatalogShortcut("Node Graph", "Paste Nodes", ev.Key, ev.Mods))
         {
-            if (GraphCanvasShouldIgnoreEditKeys(ev.Target))
+            if (self->m_ReadOnly || GraphCanvasShouldIgnoreEditKeys(ev.Target))
                 return;
             if (self->PasteClipboardNodes())
                 ev.Stop();
         }
         else if (Editor::MatchesCatalogShortcut("Node Graph", "Duplicate Nodes", ev.Key, ev.Mods))
         {
-            if (GraphCanvasShouldIgnoreEditKeys(ev.Target))
+            if (self->m_ReadOnly || GraphCanvasShouldIgnoreEditKeys(ev.Target))
                 return;
             if (self->DuplicateSelectedNodes())
                 ev.Stop();
@@ -4544,7 +4549,7 @@ void GraphCanvas::RegisterEventHandlers()
         }
         else if (Editor::MatchesCatalogShortcut("Node Graph", "Quick Add Node", ev.Key, ev.Mods))
         {
-            if (GraphCanvasShouldIgnoreEditKeys(ev.Target) || self->m_DraggingLink)
+            if (self->m_ReadOnly || GraphCanvasShouldIgnoreEditKeys(ev.Target) || self->m_DraggingLink)
                 return;
             if (self->m_OnRequestQuickAdd)
             {

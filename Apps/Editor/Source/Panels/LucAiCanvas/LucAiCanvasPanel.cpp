@@ -554,7 +554,30 @@ void LucAiCanvasPanel::BindLayout()
                         else
                             ShowFullscreenImage(file);
                     });
-                });
+                },
+                [this](const std::string& id) -> NodeRunState {
+                    const bool running = m_Cancel != nullptr;
+                    bool nodeActive = false;
+                    if (running)
+                    {
+                        for (size_t i = m_NextTask; i < m_Tasks.size(); ++i)
+                        {
+                            if (m_Tasks[i].NodeId == id)
+                            {
+                                nodeActive = true;
+                                break;
+                            }
+                        }
+                    }
+                    return {
+                        .AnyRunning = running,
+                        .NodeActive = nodeActive,
+                        .Paused = m_PauseQueue,
+                        .Stopping = running && m_Cancel->load()
+                    };
+                },
+                [this] { PostSafeAction([this] { TogglePauseQueue(); }); },
+                [this] { PostSafeAction([this] { StopRun(); }); });
         });
         canvas->SetModel(&m_Graph);
         canvas->SetPanZoom(m_Graph.Viewport.PanX, m_Graph.Viewport.PanY, m_Graph.Viewport.Zoom);
@@ -694,17 +717,10 @@ void LucAiCanvasPanel::BindLayout()
     bind("LucAiUseLeftReference"_sid, [this] { ChooseComparedReference(true); });
     bind("LucAiUseRightReference"_sid, [this] { ChooseComparedReference(false); });
     bind("LucAiCloseCompare"_sid, [this] { SelectView(m_ListExpanded); });
-    bind("LucAiPause"_sid, [this] {
-        if (!m_Cancel || m_Cancel->load())
-            return;
-        m_PauseQueue = !m_PauseQueue;
-        RefreshRunControls();
-        if (!m_PauseQueue && !m_Job.IsValid() && m_PendingVideo.Id.empty() && m_PendingModel.TaskId.empty() && m_PendingModel.ExportId.empty())
-            StartNextTask();
-        else
-            SetStatus(m_PauseQueue ? "Pausing after this task…" : "Queue resumed.");
-    });
+    bind("LucAiPause"_sid, [this] { TogglePauseQueue(); });
+    bind("LucAiStripPause"_sid, [this] { TogglePauseQueue(); });
     bind("LucAiStop"_sid, [this] { StopRun(); });
+    bind("LucAiStripStop"_sid, [this] { StopRun(); });
     bind("LucAiChooseReference"_sid, [this] { ChooseReference(); });
     if (Platform::SpeechInput::IsAvailable())
     {
@@ -2022,7 +2038,7 @@ bool LucAiCanvasPanel::ResizeTextNode(const std::string& id, TextResizePhase pha
 
     if (phase == TextResizePhase::Begin)
     {
-        if (m_Cancel || m_TextResize)
+        if (m_Cancel || m_BoardReadOnly || m_TextResize)
             return false;
 
         float panX, panY, zoom;
@@ -2767,15 +2783,47 @@ void LucAiCanvasPanel::RefreshRunControls()
 {
     RefreshHistoryButtons();
     const bool running = m_Cancel != nullptr;
-    Show(FindById("LucAiStop"_sid), running);
-    Show(FindById("LucAiPause"_sid), running && !m_Cancel->load() && (m_PauseQueue || m_NextTask + 1 < m_Tasks.size()));
-    if (auto* pause = FindById<Button>("LucAiPause"_sid).Get())
-        pause->SetText(m_PauseQueue ? "Resume" : "Pause");
+    const bool stopping = running && m_Cancel->load();
+    auto updatePauseControl = [&](StringId buttonId, StringId iconId) {
+        auto* pause = FindById<Button>(buttonId).Get();
+        Show(pause, running && !stopping);
+        if (pause)
+        {
+            pause->SetText(m_PauseQueue ? "Resume" : "Pause");
+            pause->SetTooltip(m_PauseQueue ? "Resume the paused queue"
+                                           : "Pause the queue after the current task");
+        }
+        if (auto* icon = FindById(iconId))
+        {
+            SetClass(icon, "lucai-icon-pause", !m_PauseQueue);
+            SetClass(icon, "lucai-icon-play", m_PauseQueue);
+        }
+    };
+    auto updateStopControl = [&](StringId buttonId) {
+        auto* stop = FindById<Button>(buttonId).Get();
+        Show(stop, running);
+        if (stop)
+        {
+            stop->SetText(stopping ? "Stopping…" : "Stop");
+            stop->SetEnabled(!stopping);
+        }
+    };
+    updatePauseControl("LucAiPause"_sid, "LucAiPauseIcon"_sid);
+    updatePauseControl("LucAiStripPause"_sid, "LucAiStripPauseIcon"_sid);
+    updateStopControl("LucAiStop"_sid);
+    updateStopControl("LucAiStripStop"_sid);
     Show(FindById("LucAiRun"_sid), !running && !m_BoardReadOnly);
     const auto* selected = SelectedNode();
     Show(FindById("LucAiRerun"_sid), !running && !m_BoardReadOnly && selected && IsGenerator(*selected));
+    if (auto* host = FindById("LucAiGraphHost"_sid))
+        host->SetEnabled(!m_BoardReadOnly);
+    if (auto* canvas = m_Canvas.Get())
+    {
+        canvas->SetReadOnly(running || m_BoardReadOnly);
+        canvas->RefreshBoundNodeValues();
+    }
     const StringId editControls[] = {
-        "LucAiGraphHost"_sid, "LucAiTaskName"_sid, "LucAiPrompt"_sid, "LucAiChooseReference"_sid, "LucAiRatio"_sid,
+        "LucAiTaskName"_sid, "LucAiPrompt"_sid, "LucAiChooseReference"_sid, "LucAiRatio"_sid,
         "LucAiDelete"_sid, "LucAiAddPrompt"_sid, "LucAiAddReference"_sid, "LucAiAddGenerator"_sid,
         "LucAiLayout"_sid, "LucAiAddNote"_sid, "LucAiGroup"_sid, "LucAiSave"_sid, "LucAiImport"_sid, "LucAiAddVideo"_sid, "LucAiAddModel"_sid,
         "LucAiVideoRatio"_sid, "LucAiVideoResolution"_sid, "LucAiVideoDuration"_sid,
@@ -2919,6 +2967,19 @@ void LucAiCanvasPanel::QueueTasks(std::vector<GenerationTask> tasks, bool select
     StartNextTask();
 }
 
+void LucAiCanvasPanel::TogglePauseQueue()
+{
+    if (!m_Cancel || m_Cancel->load())
+        return;
+    m_PauseQueue = !m_PauseQueue;
+    RefreshRunControls();
+    if (!m_PauseQueue && !m_Job.IsValid() && m_PendingVideo.Id.empty() && m_PendingModel.TaskId.empty() &&
+        m_PendingModel.ExportId.empty())
+        StartNextTask();
+    else
+        SetStatus(m_PauseQueue ? "Pausing after this task…" : "Queue resumed.");
+}
+
 void LucAiCanvasPanel::StopRun()
 {
     if (!m_Cancel)
@@ -2933,6 +2994,7 @@ void LucAiCanvasPanel::StopRun()
     SetStatus(task.Model ? "Stopping locally. Tripo Studio may continue generating online…" :
               task.Video && !task.LocalVideo ? "Stopping locally. MiniMax may continue generating online…" :
                                                "Stopping generation…");
+    RefreshRunControls();
 }
 
 void LucAiCanvasPanel::StartNextTask()
@@ -2944,6 +3006,7 @@ void LucAiCanvasPanel::StartNextTask()
         if (m_PauseQueue)
         {
             SetStatus("Queue paused.");
+            RefreshRunControls();
             return;
         }
         auto task = m_Tasks[m_NextTask];
@@ -2984,6 +3047,7 @@ void LucAiCanvasPanel::StartNextTask()
                   std::string(m_Tasks[m_NextTask].Model ? "Generating 3D model " :
                               m_Tasks[m_NextTask].Video ? "Generating video " : "Generating image ") +
                   std::to_string(m_NextTask + 1) + " of " + std::to_string(m_Tasks.size()) + "…");
+        RefreshRunControls();
         m_ListDirty = true;
         RefreshRunControls();
         return;

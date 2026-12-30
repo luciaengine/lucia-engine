@@ -19,6 +19,15 @@ enum class TextResizePhase
     Cancel
 };
 
+struct NodeRunState
+{
+    bool AnyRunning = false;
+    bool NodeActive = false;
+    bool Paused = false;
+    bool Stopping = false;
+    bool operator==(const NodeRunState&) const = default;
+};
+
 class LucAiGraphNode final : public GraphPortedNode
 {
 public:
@@ -26,8 +35,11 @@ public:
     using TextResize = std::function<bool(const std::string& id, TextResizePhase phase, Mathematics::Vector2 delta)>;
     using GenerateTake = std::function<void(const std::string& id)>;
     using OpenFullscreen = std::function<void(const std::string& id, const std::filesystem::path& file)>;
+    using QueryRunState = std::function<NodeRunState(const std::string& id)>;
+    using RunControl = std::function<void()>;
     LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit editUpscale, NodeEdit selectTake, NodeEdit checkTake,
-                   GenerateTake generateTake, TextResize resizeText, OpenFullscreen openFullscreen = {});
+                   GenerateTake generateTake, TextResize resizeText, OpenFullscreen openFullscreen = {},
+                   QueryRunState queryRunState = {}, RunControl pauseRun = {}, RunControl stopRun = {});
     void Reset() override;
     bool DrawsInlinePortEditors(const Graph::Node& node) const override;
     float ReservedBlockHeight(const Graph::Node& node, bool expandedView) const override;
@@ -46,6 +58,10 @@ private:
     GenerateTake m_GenerateTake;
     TextResize m_ResizeText;
     OpenFullscreen m_OpenFullscreen;
+    QueryRunState m_QueryRunState;
+    RunControl m_PauseRun;
+    RunControl m_StopRun;
+    NodeRunState m_RunState{};
     UIElement* m_ResizeGrip = nullptr;
     UIElement* m_ResizeCorner = nullptr;
     Mathematics::Vector2 m_ResizeStart;
@@ -69,7 +85,7 @@ private:
     std::string m_ResolutionLabel;
 
     MediaFileState InspectMediaFile(const std::string& parameter) const;
-    void BindUpscale(const Graph::Node& node, GraphPortDropSlot& slot);
+    void BindUpscale(const Graph::Node& node, GraphPortDropSlot& slot, bool enabled);
 
     void BindPrompt(const Graph::Node& node, GraphPortDropSlot& slot);
     void BindResizeGrip(const Graph::Node& node, bool visible);

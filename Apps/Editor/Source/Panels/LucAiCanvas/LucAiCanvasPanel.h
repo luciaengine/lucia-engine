@@ -141,6 +141,7 @@ private:
     void ShowFullscreenImage(const std::filesystem::path& file);
     void CloseFullscreenImage();
     void StartRun(bool selectedOnly, bool compareTake = true, const std::string& frame = {});
+    void TogglePauseQueue();
     void StopRun();
     void StartNextTask();
     void FinishTask();

@@ -168,6 +168,7 @@
 .lucai-icon-redo { background-image: url("editor:Icons/redo.svg"); }
 .lucai-icon-save { background-image: url("editor:Icons/save.svg"); }
 .lucai-icon-play { background-image: url("editor:Icons/play-symbol.svg"); }
+.lucai-icon-pause { background-image: url("editor:Icons/pause-symbol.svg"); }
 .lucai-icon-stop { background-image: url("editor:Icons/stop-symbol.svg"); }
 .lucai-icon-folder { background-image: url("editor:Icons/folder.svg"); }
 .lucai-icon-rerun { background-image: url("editor:Icons/rewind.svg"); }
@@ -903,12 +904,31 @@
     pointer-events: none;
 }
 
-.lucai-node-render {
+.lucai-node-render-row {
     flex-grow: 28;
     flex-basis: 0;
     min-height: 0;
+    flex-direction: row;
+    align-items: stretch;
+    gap: 4px;
     margin: 4px 4px 0;
+}
+
+.lucai-node-render {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+    min-height: 0;
+    margin: 0;
     gap: 6px;
+}
+
+.lucai-node-run-action {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+    min-height: 0;
+    gap: 4px;
 }
 
 .lucai-video-picture {
