@@ -20,7 +20,7 @@ inline constexpr uint8_t kVirtualShadowCasterCullingIndex = 0xFBu;
 inline constexpr uint8_t kVirtualShadowPageCullingIndexBase =
     static_cast<uint8_t>(kVirtualShadowCasterCullingIndex - kVirtualShadowPageRenderBudget);
 /// Default distance in meters beyond which directional foliage shadows keep their rest pose.
-inline constexpr float kVirtualShadowDefaultFoliageSwayDistance = 40.0f;
+inline constexpr float kVirtualShadowDefaultFoliageSwayDistance = 24.0f;
 
 bool VirtualShadowFeedbackEnabled();
 

@@ -29,7 +29,11 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     SurfaceOutput o = DefaultSurfaceOutput();
 
     vec2 uvAlbedo = GE_TransformUV(sIn.uv0, sIn.textureST[0], sIn.textureST2[0]);
-#if defined(GE_WGSL_COOK)
+#if defined(GE_EARLY_Z_PREPASS_COVERAGE)
+    // DepthPrepass already evaluated cutout and silhouette coverage and the color pass uses Equal depth.
+    vec4 albedo = texture(albedoMap, uvAlbedo);
+    o.opacity = 1.0;
+#elif defined(GE_WGSL_COOK)
     vec2 uvDx = dFdx(uvAlbedo);
     vec2 uvDy = dFdy(uvAlbedo);
     float pixelFootprint = max(length(dFdx(sIn.positionRelWS)), length(dFdy(sIn.positionRelWS)));

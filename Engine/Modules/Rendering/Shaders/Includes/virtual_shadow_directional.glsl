@@ -104,7 +104,9 @@ bool GE_VirtualShadowPcss(uvec3 address, vec2 uv, float reference, vec2 rotation
     if (!GE_VirtualShadowResolveKernelQuad(address, 0u, uv, searchTexels / resolution, quad))
         return false;
 #endif
-    float blocker = GE_VirtualShadowBlockerSearch(quad, uv, reference, rotation, searchTexels / resolution, searchTaps);
+    int vsmSearchTaps = clamp(searchTaps >> 1, 8, 12);
+    float blocker = GE_VirtualShadowBlockerSearch(quad, uv, reference, rotation, searchTexels / resolution,
+                                                  vsmSearchTaps);
     float penumbraTexels = GE_PcssPenumbraTexels(blocker, reference, depthSpan, tanHalfAngle, worldPerTexel, capWorld);
     // A kernel wider than the resolved quad needs its own resident pages.
 #ifdef GE_VIRTUAL_SHADOW_MINMAX
@@ -118,15 +120,16 @@ bool GE_VirtualShadowPcss(uvec3 address, vec2 uv, float reference, vec2 rotation
         return false;
 #endif
     int taps = GE_PcssTapsForRadius(penumbraTexels);
+    int vsmPcfTaps = blocker < 0.0 ? 4 : clamp(int(ceil(penumbraTexels * 1.25)), 8, min(taps, 16));
     float radius = penumbraTexels / resolution;
     float sum = 0.0;
     for (int i = 0; i < kPcssMaxTaps; ++i)
     {
-        if (i >= taps)
+        if (i >= vsmPcfTaps)
             break;
-        sum += GE_VirtualShadowCompareKernelQuad(quad, uv + GE_VogelDisk(i, taps, rotation) * radius, reference);
+        sum += GE_VirtualShadowCompareKernelQuad(quad, uv + GE_VogelDisk(i, vsmPcfTaps, rotation) * radius, reference);
     }
-    visibility = sum / float(taps);
+    visibility = sum / float(vsmPcfTaps);
     return true;
 }
 

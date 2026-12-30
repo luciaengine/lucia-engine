@@ -721,7 +721,7 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                     for (std::size_t i = 0; i < instanceCount; ++i)
                         desiredOwners.InsertOrAssign(entityInstances[i], owner);
 
-                    constexpr float kDefaultProcThreeTreeImpostorCoverage = 0.18f;
+                    constexpr float kDefaultProcThreeTreeImpostorCoverage = 0.22f;
                     const float coverage =
                         comp.ImpostorScreenHeightPercent > 0u
                             ? static_cast<float>(std::clamp<uint32_t>(comp.ImpostorScreenHeightPercent, 1u, 100u)) /

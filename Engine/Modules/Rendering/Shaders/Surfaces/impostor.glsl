@@ -53,7 +53,7 @@ float GE_ImpostorCrownLight(vec3 surface, vec3 lightWS, vec4 impostorAtlas, vec2
     const float kShadowDepth = 0.02;  // Window depth: 0.04 sphere radii.
     const float kShadowFade = 0.05;
     float gridSize = max(impostorAtlas.x, 1.0);
-    if (mip >= 0.75)
+    if (mip >= 0.25)
     {
         int dom = (weights.x >= weights.y && weights.x >= weights.z) ? 0 : (weights.y >= weights.z ? 1 : 2);
         vec2 chosen = dom == 0 ? frames[0] : (dom == 1 ? frames[1] : frames[2]);
@@ -73,7 +73,7 @@ float GE_ImpostorCrownLight(vec3 surface, vec3 lightWS, vec4 impostorAtlas, vec2
     float weightSum = 0.0;
     for (int i = 0; i < 3; ++i)
     {
-        if (weights[i] < 0.05)
+        if (weights[i] < 0.15)
             continue;
         vec4 rect = GE_ImpostorFrameRect(frames[i], impostorAtlas);
         vec3 direction = GE_ImpostorFrameDirection(frames[i], impostorAtlas);
@@ -157,9 +157,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 #endif
 
     // Under jittered TAA, pick one deterministic frame per pixel (shared by prepass and color).
-    // For distant filtered cards (mip >= 1.5, <= 45 px), deterministically pick the dominant frame.
+    // For distant filtered cards (mip >= 1.0, <= 64 px), deterministically pick the dominant frame.
     bool useSingleFrame = taaSingleFrame;
-    if (!useSingleFrame && filtered && mip >= 1.5)
+    if (!useSingleFrame && filtered && mip >= 1.0)
     {
         singleSlot = (weights.x >= weights.y && weights.x >= weights.z) ? 0 : (weights.y >= weights.z ? 1 : 2);
         useSingleFrame = true;
@@ -229,7 +229,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 #if defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_COMPAT_PROFILE)
             cardDepth[i] = 0.0;
 #endif
-            if (weights[i] < 0.02)
+            if (weights[i] < 0.08)
                 continue;
             frameRect[i] = GE_ImpostorFrameRect(frames[i], Props.impostorAtlas);
             frameDirection[i] = GE_ImpostorFrameDirection(frames[i], Props.impostorAtlas);
@@ -324,7 +324,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     {
         for (int i = 0; i < 3; ++i)
         {
-            if (weights[i] < 0.02)
+            if (weights[i] < 0.08)
                 continue;
 #if defined(GE_COMPAT_PROFILE)
             frameNormalDepth[i] = (filtered || frameRect[i].z < 1.0)
@@ -375,7 +375,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     float weightSum = 0.0;
     if (useSingleFrame)
     {
-        if (filtered && mip >= 1.0)
+        if (filtered && mip >= 0.4)
         {
             color = singleCardColor;
             objectNormal = singleNormalDepth.xyz * 2.0 - singleCardColor.a;
@@ -410,12 +410,12 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 #endif
         }
     }
-    else if (filtered && mip >= 1.0)
+    else if (filtered && mip >= 0.4)
     {
-        // Reuse the coverage/depth samples directly at mip >= 1.0 (<= 64 px) instead of re-fetching.
+        // Reuse the coverage/depth samples directly at mip >= 0.4 instead of re-fetching.
         for (int i = 0; i < 3; ++i)
         {
-            if (weights[i] < 0.02)
+            if (weights[i] < 0.08)
                 continue;
             color += frameColor[i] * weights[i];
             objectNormal += (frameNormalDepth[i].xyz * 2.0 - frameColor[i].a) * weights[i];
@@ -432,9 +432,14 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     }
     else
     {
+        vec2 domSurfaceUv = cardUv[0];
+        vec2 domSurfaceDx = cardDx[0];
+        vec2 domSurfaceDy = cardDy[0];
+        bool domSurfaceExplicitLod = filtered;
+        float domSurfaceWeight = -1.0;
         for (int i = 0; i < 3; ++i)
         {
-            if (weights[i] < 0.02)
+            if (weights[i] < 0.08)
                 continue;
             vec2 uv = GE_ImpostorFrameUv(frameRect[i], frameDirection[i], surface, gridSize);
             bool explicitLod = filtered || frameRect[i].z < 1.0;
@@ -458,23 +463,31 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             float weight = weights[i] * max(1.0 - occluded, kOccludedWeight);
             color += sampleColor * weight;
             objectNormal += (sampleNormalDepth.xyz * 2.0 - sampleColor.a) * weight;
-#ifdef GE_MATERIAL_TEXTURE_DEFINED
-            if (Props.impostorHasSurface > 0.5)
+            if (weight > domSurfaceWeight)
             {
-#if defined(GE_COMPAT_PROFILE)
-                vec4 sampleSurface = explicitLod
-                    ? textureLod(metallicRoughnessMap, uv, mip)
-                    : textureGrad(metallicRoughnessMap, uv, cardDx[i], cardDy[i]);
-#else
-                vec4 sampleSurface = explicitLod
-                    ? textureLod(metallicRoughnessMap, uv, mip)
-                    : texture(metallicRoughnessMap, uv);
-#endif
-                surfacePbr += sampleSurface * weight;
+                domSurfaceWeight = weight;
+                domSurfaceUv = uv;
+                domSurfaceDx = cardDx[i];
+                domSurfaceDy = cardDy[i];
+                domSurfaceExplicitLod = explicitLod;
             }
-#endif
             weightSum += weight;
         }
+#ifdef GE_MATERIAL_TEXTURE_DEFINED
+        if (Props.impostorHasSurface > 0.5 && weightSum > 0.0)
+        {
+#if defined(GE_COMPAT_PROFILE)
+            vec4 sampleSurface = domSurfaceExplicitLod
+                ? textureLod(metallicRoughnessMap, domSurfaceUv, mip)
+                : textureGrad(metallicRoughnessMap, domSurfaceUv, domSurfaceDx, domSurfaceDy);
+#else
+            vec4 sampleSurface = domSurfaceExplicitLod
+                ? textureLod(metallicRoughnessMap, domSurfaceUv, mip)
+                : texture(metallicRoughnessMap, domSurfaceUv);
+#endif
+            surfacePbr = sampleSurface * weightSum;
+        }
+#endif
     }
     if (weightSum > 0.0)
     {
