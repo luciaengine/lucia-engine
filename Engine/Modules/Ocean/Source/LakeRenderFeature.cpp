@@ -152,7 +152,7 @@ void FillLakeParamsGPU(const LakeSnapshot& snap,
                        const WaterRippleGpuBinding& rippleBinding,
                        LakeParamsGPU& out)
 {
-    out = {};
+    out = LakeParamsGPU{};
     const auto& s = snap.Surface;
     const float cosYaw = std::cos(snap.YawRadians);
     const float sinYaw = std::sin(snap.YawRadians);
@@ -269,7 +269,7 @@ void FillUnderwaterParamsGPU(const LakeSnapshot& snap,
                              float submergedDepth,
                              LakeUnderwaterParamsGPU& out)
 {
-    out = {};
+    out = LakeUnderwaterParamsGPU{};
     const auto& s = snap.Surface;
     constexpr float kDegToRad = 3.14159265358979323846f / 180.0f;
     const float windRad = s.WindDirectionDegrees * kDegToRad;
