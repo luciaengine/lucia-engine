@@ -79,11 +79,11 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec2 jDy = dFdy(jUv);
 #endif
 
-    // 12-step parallax occlusion mapping using ORM.a height field (matches upstream bark-shader.js).
+    // 6-step parallax occlusion mapping using ORM.a height field, faded tighter for distant trunks.
     vec2 barkUV = uvBase;
     float barkShadow = 1.0;
     float footprint = max(length(barkDx), length(barkDy));
-    float detail = (1.0 - youngSkin) * (1.0 - smoothstep(0.0025, 0.009, footprint));
+    float detail = (1.0 - youngSkin) * (1.0 - smoothstep(0.0014, 0.0040, footprint));
     float barkDepth = max(0.0, Props.barkDepth);
 #ifdef HAS_TANGENT
     if (detail > 0.0 && barkDepth > 0.0001 && gl_FrontFacing)
@@ -94,14 +94,14 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         vec2 startUV = barkUV + 0.45 * slope;
         float prev = 1.0 - textureGrad(metallicRoughnessMap, startUV, barkDx, barkDy).a;
         float hit = 1.0;
-        for (int i = 1; i <= 12; ++i)
+        for (int i = 1; i <= 6; ++i)
         {
-            float layer = float(i) / 12.0;
+            float layer = float(i) / 6.0;
             float h = textureGrad(metallicRoughnessMap, startUV - slope * layer, barkDx, barkDy).a;
             float gap = 1.0 - layer - h;
             if (gap <= 0.0)
             {
-                hit = layer + (gap / max(prev - gap, 0.0001)) / 12.0;
+                hit = layer + (gap / max(prev - gap, 0.0001)) / 6.0;
                 break;
             }
             prev = gap;
@@ -109,15 +109,15 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         barkUV = startUV - slope * hit;
 
 #if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
-        if (Light.uLightDirWorld.w > 0.0)
+        if (detail > 0.15 && Light.uLightDirWorld.w > 0.0)
         {
             vec3 lightTS = transpose(sIn.TBN) * normalize(-Light.uLightDirWorld.xyz);
             if (lightTS.z > 0.0)
             {
                 float blocked = 0.0;
-                for (int j = 1; j <= 5; ++j)
+                for (int j = 1; j <= 3; ++j)
                 {
-                    float d = float(j * j) * 0.052;
+                    float d = float(j * j) * 0.09;
                     vec2 sUv = barkUV + lightTS.xy * (depth * d);
                     float blocker = textureGrad(metallicRoughnessMap, sUv, barkDx, barkDy).a;
                     blocked = max(blocked, (blocker - (1.0 - hit) - lightTS.z * d - 0.045) / (d + 0.08));
@@ -135,7 +135,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 
     // Branch junction UV blend (UV1 carries parent bark UV).
 #ifdef HAS_UV1
-    if (jointWeight > 0.001)
+    if (jointWeight > 0.05)
     {
         float blend = smoothstep(0.0, 1.0,
             jointWeight + (orm.a - 0.5) * jointWeight * (1.0 - jointWeight) * 2.5);
@@ -147,7 +147,7 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 #endif
 
     // Younger bark suppresses mature fissures using coarser mips.
-    if (youngSkin > 0.001)
+    if (youngSkin > 0.05)
     {
         vec4 soft = textureGrad(albedoMap, barkUV, barkDx * 12.0, barkDy * 12.0);
         albedo = mix(albedo, soft, youngSkin);

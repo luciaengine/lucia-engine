@@ -68,8 +68,8 @@ class ImpostorBaker final : public IRenderFeature
 {
 public:
     static constexpr uint64 kDefaultBudgetBytes = 256ull << 20;
-    // Atlas frames drawn per rendered frame: 64 frames bake in 8 frames.
-    static constexpr uint32 kFramesPerRenderedFrame = 8;
+    // Atlas frames drawn per rendered frame: 64 frames bake in 4 frames.
+    static constexpr uint32 kFramesPerRenderedFrame = 16;
 
     ImpostorBaker();
     ~ImpostorBaker() override;

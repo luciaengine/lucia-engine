@@ -14,7 +14,9 @@
 #include "Engine/Rendering/Pipeline/Nodes/WorldRenderNode.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Engine/Rendering/VirtualShadows/VirtualShadowRenderFeature.h"
 
+#include <nlohmann/json.hpp>
 #include <optional>
 
 namespace GameEngine
@@ -31,12 +33,33 @@ MaterialKeyword RenderServices::ResolveWorldPassKeywordsForPrewarm() const
     // first draw needs is already cached. This naturally yields IBL for the editor's
     // ForwardPlus.rendergraph and non-IBL for WASDDemo.
     constexpr const char* kWorldRenderPassType = "WorldRender";
+    constexpr const char* kShadowMapPassType = "ShadowMap";
     if (const auto* bp = m_FrameOrchestrator.ActiveBlueprint())
     {
+        MaterialKeyword worldKeywords = MaterialKeyword::None;
+        bool hasWorldPass = false;
+        bool blueprintVirtualShadows = false;
         for (const auto& pass : bp->passes)
         {
-            if (pass.type == kWorldRenderPassType)
-                return Pipeline::Nodes::ParseWorldPassKeywords(pass.passJson) | RecordedSceneKeywords();
+            if (pass.type == kWorldRenderPassType && !hasWorldPass)
+            {
+                worldKeywords = Pipeline::Nodes::ParseWorldPassKeywords(pass.passJson);
+                hasWorldPass = true;
+            }
+            else if (pass.type == kShadowMapPassType && pass.enabled)
+            {
+                const auto parsed = nlohmann::json::parse(pass.passJson, nullptr, false);
+                if (parsed.is_object() && parsed.value("virtualShadows", false))
+                    blueprintVirtualShadows = true;
+            }
+        }
+        if (hasWorldPass)
+        {
+            if (blueprintVirtualShadows)
+                worldKeywords |= MaterialKeyword::VirtualShadowMaps | MaterialKeyword::VirtualShadowSunMask;
+            else if (const auto* vsm = GetFeature<VirtualShadowRenderFeature>(); vsm && vsm->IsEnabled())
+                worldKeywords |= MaterialKeyword::VirtualShadowMaps | MaterialKeyword::VirtualShadowSunMask;
+            return worldKeywords | RecordedSceneKeywords();
         }
     }
 
@@ -66,7 +89,8 @@ MaterialKeyword RenderServices::ResolveWorldPassKeywordsForPrewarm() const
 MaterialKeyword RenderServices::RecordedSceneKeywords() const
 {
     constexpr MaterialKeyword kSceneKeywords =
-        MaterialKeyword::HeightFog | MaterialKeyword::SkyLightSphere | MaterialKeyword::SkyLightFlatHeight;
+        MaterialKeyword::HeightFog | MaterialKeyword::SkyLightSphere | MaterialKeyword::SkyLightFlatHeight |
+        MaterialKeyword::VirtualShadowMaps | MaterialKeyword::VirtualShadowSunMask;
     MaterialKeyword recorded = MaterialKeyword::None;
     m_ViewRegistry.ForEachPerView(
         [&](const ViewRegistry::PerViewResources& pv)
