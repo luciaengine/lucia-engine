@@ -2,7 +2,11 @@
 
 #ifdef GE_THREEJS_USE_JSC
 
+#if defined(__APPLE__)
 #include <JavaScriptCore/JavaScriptCore.h>
+#else
+#include <JavaScriptCore/JavaScript.h>
+#endif
 
 #include <cstddef>
 #include <cstdint>

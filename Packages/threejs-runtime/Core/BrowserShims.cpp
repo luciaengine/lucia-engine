@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstring>
 #include <fstream>
 #include <random>
@@ -982,11 +983,13 @@ const char* kDomShimScriptPart1 = R"JS(
             const y0 = Math.max(0, Math.floor(Number(y) || 0));
             const x1 = Math.min(w, Math.ceil((Number(x) || 0) + (Number(rw) || 0)));
             const y1 = Math.min(h, Math.ceil((Number(y) || 0) + (Number(rh) || 0)));
+            if (x1 <= x0 || y1 <= y0) return;
+            const u32 = new Uint32Array(data.buffer, data.byteOffset, w * h);
+            const packed = ((alpha & 255) << 24) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255);
+            if (x0 === 0 && x1 === w && y0 === 0 && y1 === h) { u32.fill(packed); return; }
             for (let py = y0; py < y1; ++py) {
-                for (let px = x0; px < x1; ++px) {
-                    const idx = (py * w + px) * 4;
-                    data[idx] = r; data[idx + 1] = g; data[idx + 2] = b; data[idx + 3] = alpha;
-                }
+                const row = py * w;
+                u32.fill(packed, row + x0, row + x1);
             }
         }
         clearRect(x, y, rw, rh) {
@@ -995,11 +998,12 @@ const char* kDomShimScriptPart1 = R"JS(
             const y0 = Math.max(0, Math.floor(Number(y) || 0));
             const x1 = Math.min(w, Math.ceil((Number(x) || 0) + (Number(rw) || 0)));
             const y1 = Math.min(h, Math.ceil((Number(y) || 0) + (Number(rh) || 0)));
+            if (x1 <= x0 || y1 <= y0) return;
+            const u32 = new Uint32Array(data.buffer, data.byteOffset, w * h);
+            if (x0 === 0 && x1 === w && y0 === 0 && y1 === h) { u32.fill(0); return; }
             for (let py = y0; py < y1; ++py) {
-                for (let px = x0; px < x1; ++px) {
-                    const idx = (py * w + px) * 4;
-                    data[idx] = 0; data[idx + 1] = 0; data[idx + 2] = 0; data[idx + 3] = 0;
-                }
+                const row = py * w;
+                u32.fill(0, row + x0, row + x1);
             }
         }
         strokeRect() {}
@@ -1072,17 +1076,44 @@ const char* kDomShimScriptPart1 = R"JS(
             if (arguments.length === 3) { dX = sx | 0; dY = sy | 0; dW = srcW; dH = srcH; }
             else if (arguments.length === 5) { dX = sx | 0; dY = sy | 0; dW = Math.max(1, sw | 0); dH = Math.max(1, sh | 0); }
             else if (arguments.length >= 9) { sX = sx | 0; sY = sy | 0; sW = Math.max(1, sw | 0); sH = Math.max(1, sh | 0); dX = dx | 0; dY = dy | 0; dW = Math.max(1, dw | 0); dH = Math.max(1, dh | 0); }
+            if (sX === 0 && sY === 0 && dX === 0 && dY === 0 && sW === srcW && sH === srcH && dW === w && dH === h && srcW === w && srcH === h && srcPx.byteLength === data.byteLength) {
+                data.set(srcPx);
+                return;
+            }
+            const dstU32 = new Uint32Array(data.buffer, data.byteOffset, w * h);
+            const srcAligned = (srcPx.byteOffset % 4 === 0) && (srcPx.byteLength >= srcW * srcH * 4);
+            if (sW === dW && sH === dH && srcAligned) {
+                const srcU32 = new Uint32Array(srcPx.buffer, srcPx.byteOffset, srcW * srcH);
+                const xStart = Math.max(0, -dX, -sX);
+                const xEnd = Math.min(dW, w - dX, srcW - sX);
+                const yStart = Math.max(0, -dY, -sY);
+                const yEnd = Math.min(dH, h - dY, srcH - sY);
+                if (xEnd <= xStart || yEnd <= yStart) return;
+                for (let y = yStart; y < yEnd; ++y) {
+                    const si = (sY + y) * srcW + (sX + xStart);
+                    const di = (dY + y) * w + (dX + xStart);
+                    dstU32.set(srcU32.subarray(si, si + (xEnd - xStart)), di);
+                }
+                return;
+            }
+            const srcU32 = srcAligned ? new Uint32Array(srcPx.buffer, srcPx.byteOffset, srcW * srcH) : null;
             for (let y = 0; y < dH; ++y) {
                 const yy = dY + y;
                 if (yy < 0 || yy >= h) continue;
                 const syIdx = Math.min(srcH - 1, Math.max(0, sY + Math.floor((y * sH) / dH)));
+                const dRow = yy * w;
+                const sRow = syIdx * srcW;
                 for (let x = 0; x < dW; ++x) {
                     const xx = dX + x;
                     if (xx < 0 || xx >= w) continue;
                     const sxIdx = Math.min(srcW - 1, Math.max(0, sX + Math.floor((x * sW) / dW)));
-                    const si = (syIdx * srcW + sxIdx) * 4;
-                    const di = (yy * w + xx) * 4;
-                    data[di] = srcPx[si]; data[di + 1] = srcPx[si + 1]; data[di + 2] = srcPx[si + 2]; data[di + 3] = srcPx[si + 3];
+                    if (srcU32) {
+                        dstU32[dRow + xx] = srcU32[sRow + sxIdx];
+                    } else {
+                        const si = (sRow + sxIdx) * 4;
+                        const di = (dRow + xx) * 4;
+                        data[di] = srcPx[si]; data[di + 1] = srcPx[si + 1]; data[di + 2] = srcPx[si + 2]; data[di + 3] = srcPx[si + 3];
+                    }
                 }
             }
         }
@@ -3633,10 +3664,16 @@ bool BrowserShims::StepFrame(QuickJsRuntime& runtime, std::string& outError)
         return true;
 
     const double now = NowMs();
+    static uint64_t s_StepFrame = 0;
+    static double s_EmaWorkletMs = 0.0;
+    static double s_EmaTimersMs = 0.0;
+    static double s_EmaRafMs = 0.0;
+    const auto tStep0 = std::chrono::steady_clock::now();
 
     if (!m_WorkerManager.DrainOutboundMessages(m_Context, outError))
         return false;
 
+    const auto tWorklet0 = std::chrono::steady_clock::now();
     if (!m_ClockPaused)
     {
         JSValue g = JS_GetGlobalObject(m_Context);
@@ -3659,6 +3696,7 @@ bool BrowserShims::StepFrame(QuickJsRuntime& runtime, std::string& outError)
         JS_FreeValue(m_Context, pumpFn);
         JS_FreeValue(m_Context, g);
     }
+    const auto tTimers0 = std::chrono::steady_clock::now();
 
     // Fire due timers
     std::vector<TimerEntry> dueTimers;
@@ -3693,6 +3731,7 @@ bool BrowserShims::StepFrame(QuickJsRuntime& runtime, std::string& outError)
             JS_FreeValue(m_Context, entry.Callback);
         }
     }
+    const auto tRaf0 = std::chrono::steady_clock::now();
 
     // Fire one frame's worth of rAF callbacks (re-queued rAFs run next frame)
     std::vector<RafEntry> batch;
@@ -3714,7 +3753,22 @@ bool BrowserShims::StepFrame(QuickJsRuntime& runtime, std::string& outError)
     }
     JS_FreeValue(m_Context, timeArg);
 
-    return runtime.DrainMicrotasks(outError);
+    const bool microOk = runtime.DrainMicrotasks(outError);
+    const auto tEnd = std::chrono::steady_clock::now();
+    const double workletMs = std::chrono::duration<double, std::milli>(tTimers0 - tWorklet0).count();
+    const double timersMs = std::chrono::duration<double, std::milli>(tRaf0 - tTimers0).count();
+    const double rafMs = std::chrono::duration<double, std::milli>(tEnd - tRaf0).count();
+    s_EmaWorkletMs = (s_StepFrame == 0) ? workletMs : (s_EmaWorkletMs * 0.85 + workletMs * 0.15);
+    s_EmaTimersMs = (s_StepFrame == 0) ? timersMs : (s_EmaTimersMs * 0.85 + timersMs * 0.15);
+    s_EmaRafMs = (s_StepFrame == 0) ? rafMs : (s_EmaRafMs * 0.85 + rafMs * 0.15);
+    ++s_StepFrame;
+    if (s_StepFrame == 30 || (s_StepFrame % 120u) == 0u)
+    {
+        Logger::Log::Info("[ThreeJsStepPerf] frame={} workletMs={:.2f} timersMs={:.2f} rafMs={:.2f}",
+                          s_StepFrame, s_EmaWorkletMs, s_EmaTimersMs, s_EmaRafMs);
+    }
+    (void)tStep0;
+    return microOk;
 }
 
 } // namespace GameEngine::ThreeJsRuntime

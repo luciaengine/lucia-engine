@@ -102,8 +102,11 @@ bool ThreeJsSession::Start(const ThreeJsSessionConfig& config, ECS::World& world
 
     m_World = &world;
     m_PageContext.Attach(&world, renderServices, hostViews);
-    m_SceneMirror.Attach(&world, renderServices, config.MirrorRootEntity, config.OnWorldStructureChanged,
-                         config.OnRootComponentEdited);
+    if (config.EnableSceneMirror)
+    {
+        m_SceneMirror.Attach(&world, renderServices, config.MirrorRootEntity, config.OnWorldStructureChanged,
+                             config.OnRootComponentEdited);
+    }
     if (!m_Bridge.Install(m_Runtime, m_Shims, m_PageContext, entryDir, outError))
     {
         m_LastError = outError;
@@ -132,7 +135,8 @@ bool ThreeJsSession::Start(const ThreeJsSessionConfig& config, ECS::World& world
             return false;
         }
         m_WebGLRenderer.SetOutputSize(config.Viewport.Width, config.Viewport.Height);
-        if (!m_WebGLBridge.Install(m_Runtime, m_WebGLRenderer, &m_SceneMirror, outError))
+        if (!m_WebGLBridge.Install(m_Runtime, m_WebGLRenderer,
+                                   config.EnableSceneMirror ? &m_SceneMirror : nullptr, outError))
         {
             m_LastError = outError;
             Stop();
@@ -292,6 +296,14 @@ bool ThreeJsSession::Tick(float /*deltaSeconds*/, std::string& outError)
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - gpuStart).count());
     }
     ++m_FrameCount;
+    if (m_FrameCount == 10 || m_FrameCount == 30 || (m_FrameCount % 120u) == 0u)
+    {
+        const double fps = (m_EmaFrameMs > 0.001) ? (1000.0 / m_EmaFrameMs) : 0.0;
+        Logger::Log::Info(
+            "[ThreeJsPerf] frame={} fps={:.1f} frameMs={:.1f} jsStepMs={:.1f} gpuRecordMs={:.1f} res={}x{}",
+            m_FrameCount, fps, m_EmaFrameMs, m_EmaJsStepMs, m_EmaGpuRecordMs, m_WebGLRenderer.OutputWidth(),
+            m_WebGLRenderer.OutputHeight());
+    }
     return true;
 }
 

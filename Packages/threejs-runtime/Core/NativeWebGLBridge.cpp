@@ -3,12 +3,14 @@
 #include "NativeWebGLRenderer.h"
 #include "QuickJsRuntime.h"
 #include "ThreeJsSceneMirror.h"
+#include "Logger/Logger.h"
 #include "Types/FunctionRef.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <span>
@@ -253,6 +255,61 @@ const char* kWebGLShimScript = R"JS(
     const _identityMat4 = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
     const _camPosScratch = new Float32Array(4);
     const _clearRgbaScratch = new Float32Array(4);
+    const _frustumPlanes = new Float32Array(24);
+    const _vpScratch = new Float32Array(16);
+    function _extractFrustumPlanes(p, v, out) {
+        for (let c = 0; c < 4; ++c) {
+            const c4 = c * 4;
+            const v0 = v[c4], v1 = v[c4 + 1], v2 = v[c4 + 2], v3 = v[c4 + 3];
+            _vpScratch[c4]     = p[0] * v0 + p[4] * v1 + p[8]  * v2 + p[12] * v3;
+            _vpScratch[c4 + 1] = p[1] * v0 + p[5] * v1 + p[9]  * v2 + p[13] * v3;
+            _vpScratch[c4 + 2] = p[2] * v0 + p[6] * v1 + p[10] * v2 + p[14] * v3;
+            _vpScratch[c4 + 3] = p[3] * v0 + p[7] * v1 + p[11] * v2 + p[15] * v3;
+        }
+        const m = _vpScratch;
+        const setPlane = (idx, a, b, c, d) => {
+            const len = Math.hypot(a, b, c);
+            if (len > 1e-6) {
+                const inv = 1 / len;
+                out[idx] = a * inv; out[idx + 1] = b * inv; out[idx + 2] = c * inv; out[idx + 3] = d * inv;
+            } else {
+                out[idx] = 0; out[idx + 1] = 0; out[idx + 2] = 0; out[idx + 3] = 1;
+            }
+        };
+        setPlane(0,  m[3] + m[0], m[7] + m[4], m[11] + m[8],  m[15] + m[12]); // left
+        setPlane(4,  m[3] - m[0], m[7] - m[4], m[11] - m[8],  m[15] - m[12]); // right
+        setPlane(8,  m[3] + m[1], m[7] + m[5], m[11] + m[9],  m[15] + m[13]); // bottom
+        setPlane(12, m[3] - m[1], m[7] - m[5], m[11] - m[9],  m[15] - m[13]); // top
+        setPlane(16, m[3] + m[2], m[7] + m[6], m[11] + m[10], m[15] + m[14]); // near
+        setPlane(20, m[3] - m[2], m[7] - m[6], m[11] - m[10], m[15] - m[14]); // far
+    }
+    function _sphereInFrustum(planes, node) {
+        if (node.frustumCulled === false || node.isInstancedMesh || node.isPoints) return true;
+        const g = node.geometry;
+        if (!g || g.isInstancedBufferGeometry) return true;
+        let bs = g.boundingSphere;
+        if (!bs && typeof g.computeBoundingSphere === 'function') {
+            g.computeBoundingSphere();
+            bs = g.boundingSphere;
+        }
+        if (!bs || !Number.isFinite(bs.radius) || bs.radius <= 0) return true;
+        const me = node.matrixWorld && node.matrixWorld.elements;
+        if (!me) return true;
+        const lx = bs.center.x, ly = bs.center.y, lz = bs.center.z;
+        const wx = me[0] * lx + me[4] * ly + me[8]  * lz + me[12];
+        const wy = me[1] * lx + me[5] * ly + me[9]  * lz + me[13];
+        const wz = me[2] * lx + me[6] * ly + me[10] * lz + me[14];
+        const sx = me[0] * me[0] + me[1] * me[1] + me[2] * me[2];
+        const sy = me[4] * me[4] + me[5] * me[5] + me[6] * me[6];
+        const sz = me[8] * me[8] + me[9] * me[9] + me[10] * me[10];
+        const wr = bs.radius * Math.sqrt(Math.max(sx, sy, sz));
+        for (let i = 0; i < 24; i += 4) {
+            if (planes[i] * wx + planes[i + 1] * wy + planes[i + 2] * wz + planes[i + 3] < -wr) {
+                return false;
+            }
+        }
+        return true;
+    }
     const _editViewScratch = new Float32Array(16);
     const _editProjScratch = new Float32Array(16);
     const _editCamPosScratch = new Float32Array(4);
@@ -1107,6 +1164,12 @@ const char* kWebGLShimScript = R"JS(
             this._scissor = null;
             this._scissorTest = false;
             this._pathTracingEnabled = false;
+            this._perfPasses = 0;
+            this._perfUpdateMs = 0;
+            this._perfMirrorMs = 0;
+            this._perfVisitMs = 0;
+            this._perfSubmitMs = 0;
+            this._perfDraws = 0;
             if (params && params.pathTracing) {
                 this.setPathTracing(params.pathTracing);
             }
@@ -1174,6 +1237,7 @@ const char* kWebGLShimScript = R"JS(
             const savedTransforms = [];
             const savedVis = [];
 
+            const mirrorEnabled = typeof __luciaMirrorEnabled === 'function' && __luciaMirrorEnabled();
             if (isMainScenePass) {
                 const rtMatchesOutput = (rtId === 0) ||
                     (rtW === Math.max(1, Math.round(this._width * this._dpr)) &&
@@ -1183,7 +1247,7 @@ const char* kWebGLShimScript = R"JS(
                     this._primaryScene = objectOrScene;
                     this._primarySceneMinChildren = Math.max(this._primarySceneMinChildren || 0, childCount);
                 }
-                const syncMirrorHere = (this._primaryScene === objectOrScene);
+                const syncMirrorHere = mirrorEnabled && (this._primaryScene === objectOrScene);
 
                 if (syncMirrorHere) {
                     if (!this._reportedInitialCam) {
@@ -1257,8 +1321,9 @@ const char* kWebGLShimScript = R"JS(
                 }
             }
 
+            const _tMat0 = global.performance.now();
             if (objectOrScene.matrixWorldAutoUpdate !== false || savedTransforms.length > 0) {
-                objectOrScene.updateMatrixWorld(true);
+                objectOrScene.updateMatrixWorld(savedTransforms.length > 0);
             }
             if (camera.matrixWorldAutoUpdate !== false || savedTransforms.length > 0) {
                 camera.updateMatrixWorld(true);
@@ -1266,8 +1331,9 @@ const char* kWebGLShimScript = R"JS(
             if (camera.matrixWorldInverse && camera.matrixWorld) {
                 camera.matrixWorldInverse.copy(camera.matrixWorld).invert();
             }
+            const _tMir0 = global.performance.now();
 
-            if (isMainScenePass && this._primaryScene === objectOrScene) {
+            if (mirrorEnabled && isMainScenePass && this._primaryScene === objectOrScene) {
                 _replayPrimaryScene = () => {
                     const previousTarget = this.getRenderTarget();
                     this.setRenderTarget(null);
@@ -1279,6 +1345,7 @@ const char* kWebGLShimScript = R"JS(
                 };
                 _syncSceneMirrorGraph(objectOrScene, camera);
             }
+            const _tMir1 = global.performance.now();
 
             if (__luciaUsesNativePresentation()) {
                 restoreSceneMirrorEdits(savedTransforms, savedVis);
@@ -1538,12 +1605,19 @@ const char* kWebGLShimScript = R"JS(
                 }
             }
 
+            const _tVis0 = global.performance.now();
+            const cullEnabled = isMainScenePass && Boolean(projMat && viewMat);
+            if (cullEnabled) _extractFrustumPlanes(projMat, viewMat, _frustumPlanes);
+            let _culled = 0;
             const opaque = [];
             const transparent = [];
             const visit = (node) => {
                 if (!node || node.visible === false) return;
                 if (node.__luciaMirrorId && _deletedMirrorIds.has(node.__luciaMirrorId)) return;
                 if ((node.isMesh || node.isPoints) && node.geometry && node.material) {
+                    if (cullEnabled && !_sphereInFrustum(_frustumPlanes, node)) {
+                        ++_culled;
+                    } else {
                     const mat = Array.isArray(node.material) ? node.material[0] : node.material;
                     if (mat && mat.visible !== false && (mat.isShaderMaterial || mat.isMeshDepthMaterial || mat.isMaterial)) {
                         const isPts = Boolean(node.isPoints);
@@ -1588,6 +1662,7 @@ const char* kWebGLShimScript = R"JS(
                             else opaque.push(item);
                         }
                     }
+                    }
                 }
                 if (node.children) {
                     const ch = node.children;
@@ -1605,6 +1680,7 @@ const char* kWebGLShimScript = R"JS(
             _clearRgbaScratch[2] = this._clearB;
             _clearRgbaScratch[3] = this._clearA;
 
+            const _tSub0 = global.performance.now();
             __luciaGlSubmitPass({
                 rtId,
                 width: rtW,
@@ -1618,6 +1694,25 @@ const char* kWebGLShimScript = R"JS(
                 scissor: (this._scissorTest && this._scissor) ? this._scissor : null,
                 draws: opaque,
             });
+            const _tSub1 = global.performance.now();
+            this._perfPasses = (this._perfPasses || 0) + 1;
+            const _um = _tMir0 - _tMat0;
+            const _mm = _tMir1 - _tMir0;
+            const _vm = _tSub0 - _tVis0;
+            const _sm = _tSub1 - _tSub0;
+            this._perfUpdateMs = this._perfPasses === 1 ? _um : this._perfUpdateMs * 0.85 + _um * 0.15;
+            this._perfMirrorMs = this._perfPasses === 1 ? _mm : this._perfMirrorMs * 0.85 + _mm * 0.15;
+            this._perfVisitMs = this._perfPasses === 1 ? _vm : this._perfVisitMs * 0.85 + _vm * 0.15;
+            this._perfSubmitMs = this._perfPasses === 1 ? _sm : this._perfSubmitMs * 0.85 + _sm * 0.15;
+            this._perfDraws = opaque.length;
+            if (this._perfPasses === 30 || (this._perfPasses % 120) === 0) {
+                console.info('[ThreeJsRenderPerf] pass=' + this._perfPasses + ' draws=' + this._perfDraws +
+                    ' culled=' + _culled +
+                    ' updateMatrixMs=' + this._perfUpdateMs.toFixed(2) +
+                    ' mirrorMs=' + this._perfMirrorMs.toFixed(2) +
+                    ' visitMs=' + this._perfVisitMs.toFixed(2) +
+                    ' submitMs=' + this._perfSubmitMs.toFixed(2));
+            }
 
             restoreSceneMirrorEdits(savedTransforms, savedVis);
         }
@@ -1700,6 +1795,8 @@ bool NativeWebGLBridge::Install(QuickJsRuntime& runtime, NativeWebGLRenderer& re
                       JS_NewCFunction(m_Context, JsPullMirrorEdits, "__luciaPullMirrorEdits", 0));
     JS_SetPropertyStr(m_Context, global, "__luciaMirrorGeometryGeneration",
                       JS_NewCFunction(m_Context, JsMirrorGeometryGeneration, "__luciaMirrorGeometryGeneration", 0));
+    JS_SetPropertyStr(m_Context, global, "__luciaMirrorEnabled",
+                      JS_NewCFunction(m_Context, JsMirrorEnabled, "__luciaMirrorEnabled", 0));
     JS_SetPropertyStr(m_Context, global, "__luciaUsesNativePresentation",
                       JS_NewCFunction(m_Context, JsUsesNativePresentation, "__luciaUsesNativePresentation", 0));
     JS_SetPropertyStr(m_Context, global, "__luciaReadAuthoredPose",
@@ -2152,12 +2249,345 @@ const NativeWebGLBridge::CachedProgramBridgeMeta& NativeWebGLBridge::GetOrCreate
     return insIt->second;
 }
 
+#ifdef GE_THREEJS_USE_JSC
+namespace
+{
+inline int32_t JscGetInt(JSGlobalContextRef jsc, JSObjectRef obj, JSStringRef atom, int32_t fallback = 0)
+{
+    JSValueRef v = JSObjectGetProperty(jsc, obj, atom, nullptr);
+    if (!v || JSValueIsUndefined(jsc, v) || JSValueIsNull(jsc, v))
+        return fallback;
+    return static_cast<int32_t>(JSValueToNumber(jsc, v, nullptr));
+}
+
+inline bool JscGetBool(JSGlobalContextRef jsc, JSObjectRef obj, JSStringRef atom, bool fallback = false)
+{
+    JSValueRef v = JSObjectGetProperty(jsc, obj, atom, nullptr);
+    if (!v || JSValueIsUndefined(jsc, v))
+        return fallback;
+    return JSValueToBoolean(jsc, v);
+}
+
+inline float JscGetFloat(JSGlobalContextRef jsc, JSObjectRef obj, JSStringRef atom, float fallback = 0.0f)
+{
+    JSValueRef v = JSObjectGetProperty(jsc, obj, atom, nullptr);
+    if (!v || JSValueIsUndefined(jsc, v) || JSValueIsNull(jsc, v))
+        return fallback;
+    return static_cast<float>(JSValueToNumber(jsc, v, nullptr));
+}
+
+inline uint32_t JscReadFloatArray(JSGlobalContextRef jsc, JSValueRef val, JSStringRef lengthAtom, float* dst,
+                                  uint32_t maxN)
+{
+    if (!val || !JSValueIsObject(jsc, val))
+        return 0u;
+    JSObjectRef obj = JSValueToObject(jsc, val, nullptr);
+    if (!obj)
+        return 0u;
+    JSValueRef exc = nullptr;
+    const JSTypedArrayType t = JSValueGetTypedArrayType(jsc, val, &exc);
+    if (!exc && t == kJSTypedArrayTypeFloat32Array)
+    {
+        const size_t byteOff = JSObjectGetTypedArrayByteOffset(jsc, obj, &exc);
+        const size_t byteLen = JSObjectGetTypedArrayByteLength(jsc, obj, &exc);
+        void* ptr = JSObjectGetTypedArrayBytesPtr(jsc, obj, &exc);
+        if (!exc && ptr && byteLen >= 4u)
+        {
+            const uint32_t n = std::min<uint32_t>(maxN, static_cast<uint32_t>(byteLen / sizeof(float)));
+            std::memcpy(dst, static_cast<const uint8_t*>(ptr) + byteOff, n * sizeof(float));
+            return n;
+        }
+        return 0u;
+    }
+    JSValueRef lv = JSObjectGetProperty(jsc, obj, lengthAtom, nullptr);
+    if (!lv || !JSValueIsNumber(jsc, lv))
+        return 0u;
+    const uint32_t len = std::min<uint32_t>(maxN, static_cast<uint32_t>(std::max(0.0, JSValueToNumber(jsc, lv, nullptr))));
+    for (uint32_t i = 0; i < len; ++i)
+    {
+        JSValueRef ev = JSObjectGetPropertyAtIndex(jsc, obj, i, nullptr);
+        dst[i] = ev ? static_cast<float>(JSValueToNumber(jsc, ev, nullptr)) : 0.0f;
+    }
+    return len;
+}
+
+struct UniformCacheKey
+{
+    uint32_t ProgramId = 0;
+    JSObjectRef UniformsObj = nullptr;
+    bool operator==(const UniformCacheKey& o) const { return ProgramId == o.ProgramId && UniformsObj == o.UniformsObj; }
+};
+
+struct UniformCacheKeyHash
+{
+    size_t operator()(const UniformCacheKey& k) const noexcept
+    {
+        return std::hash<uint64_t>{}((static_cast<uint64_t>(k.ProgramId) << 32) ^
+                                     (reinterpret_cast<uintptr_t>(k.UniformsObj) >> 3));
+    }
+};
+
+struct CachedUniformPayload
+{
+    std::vector<uint8_t> UserUniformBytes;
+    std::vector<uint32_t> BoundSamplerTexIds;
+};
+} // namespace
+#endif
+
 JSValue NativeWebGLBridge::JsSubmitPass(JSContext* ctx, JSValueConst /*thisVal*/, int argc, JSValueConst* argv)
 {
+    const auto tCpp0 = std::chrono::steady_clock::now();
+    uint64_t uniformIters = 0;
+    uint32_t cacheHits = 0;
+    uint32_t drawCountLog = 0;
     NativeWebGLBridge* self = FromContext(ctx);
     if (!self || !self->m_Renderer || argc < 1 || !JS_IsObject(argv[0]))
         return JS_UNDEFINED;
 
+#ifdef GE_THREEJS_USE_JSC
+    JSGlobalContextRef jsc = JscGetNativeContext(ctx);
+    JSObjectRef passObjRef = JSValueToObject(jsc, argv[0].ref, nullptr);
+    if (!passObjRef)
+        return JS_UNDEFINED;
+
+    WebGLRecordedPass pass;
+    pass.RenderTargetId = static_cast<uint32_t>(JscGetInt(jsc, passObjRef, self->m_AtomRtId, 0));
+    pass.ViewportWidth = static_cast<uint32_t>(JscGetInt(jsc, passObjRef, self->m_AtomWidth, 1));
+    pass.ViewportHeight = static_cast<uint32_t>(JscGetInt(jsc, passObjRef, self->m_AtomHeight, 1));
+    pass.ClearColor = JscGetBool(jsc, passObjRef, self->m_AtomClearColor, true);
+    pass.ClearDepth = JscGetBool(jsc, passObjRef, self->m_AtomClearDepth, true);
+
+    JscReadFloatArray(jsc, JSObjectGetProperty(jsc, passObjRef, self->m_AtomClearRgba, nullptr), self->m_AtomLength,
+                      pass.ClearRgba, 4);
+
+    float passViewMat[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float passProjMat[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    float passCamPos[4] = {0, 0, 0, 1};
+    const bool hasPassView =
+        (JscReadFloatArray(jsc, JSObjectGetProperty(jsc, passObjRef, self->m_AtomViewMatrix, nullptr),
+                           self->m_AtomLength, passViewMat, 16) == 16u);
+    if (hasPassView)
+    {
+        JscReadFloatArray(jsc, JSObjectGetProperty(jsc, passObjRef, self->m_AtomProjectionMatrix, nullptr),
+                          self->m_AtomLength, passProjMat, 16);
+        JscReadFloatArray(jsc, JSObjectGetProperty(jsc, passObjRef, self->m_AtomCameraPosition, nullptr),
+                          self->m_AtomLength, passCamPos, 4);
+    }
+
+    JSValueRef drawsVal = JSObjectGetProperty(jsc, passObjRef, self->m_AtomDraws, nullptr);
+    if (drawsVal && JSValueIsArray(jsc, drawsVal))
+    {
+        JSObjectRef drawsArr = JSValueToObject(jsc, drawsVal, nullptr);
+        const uint32_t len = static_cast<uint32_t>(std::max(0, JscGetInt(jsc, drawsArr, self->m_AtomLength, 0)));
+        pass.Draws.reserve(len);
+        drawCountLog = len;
+
+        std::unordered_map<UniformCacheKey, CachedUniformPayload, UniformCacheKeyHash> uniformCache;
+        uniformCache.reserve(std::min<uint32_t>(len, 128u));
+
+        for (uint32_t i = 0; i < len; ++i)
+        {
+            JSValueRef dVal = JSObjectGetPropertyAtIndex(jsc, drawsArr, i, nullptr);
+            if (!dVal || !JSValueIsObject(jsc, dVal))
+                continue;
+            JSObjectRef dObj = JSValueToObject(jsc, dVal, nullptr);
+
+            WebGLRecordedDraw draw{};
+            draw.ProgramId = static_cast<uint32_t>(JscGetInt(jsc, dObj, self->m_AtomProgramId, 0));
+            draw.GeometryId = static_cast<uint32_t>(JscGetInt(jsc, dObj, self->m_AtomGeometryId, 0));
+            draw.DrawCount = static_cast<uint32_t>(JscGetInt(jsc, dObj, self->m_AtomDrawCount, 0));
+            draw.FirstVertex = static_cast<uint32_t>(std::max(0, JscGetInt(jsc, dObj, self->m_AtomFirstVertex, 0)));
+            draw.InstanceCount = static_cast<uint32_t>(JscGetInt(jsc, dObj, self->m_AtomInstanceCount, 1));
+            draw.Indexed = JscGetBool(jsc, dObj, self->m_AtomIndexed, false);
+            draw.IsPoints = JscGetBool(jsc, dObj, self->m_AtomIsPoints, false);
+            draw.Side = static_cast<WebGLCullSide>(std::clamp(JscGetInt(jsc, dObj, self->m_AtomSide, 0), 0, 2));
+            draw.DepthTest = JscGetBool(jsc, dObj, self->m_AtomDepthTest, true);
+            draw.DepthWrite = JscGetBool(jsc, dObj, self->m_AtomDepthWrite, true);
+            draw.Blending = static_cast<WebGLBlendMode>(std::clamp(JscGetInt(jsc, dObj, self->m_AtomBlending, 0), 0, 2));
+
+            JscReadFloatArray(jsc, JSObjectGetProperty(jsc, dObj, self->m_AtomModelMatrix, nullptr),
+                              self->m_AtomLength, draw.Builtins.ModelMatrix, 16);
+            if (hasPassView)
+            {
+                std::memcpy(draw.Builtins.ViewMatrix, passViewMat, sizeof(passViewMat));
+                std::memcpy(draw.Builtins.ProjectionMatrix, passProjMat, sizeof(passProjMat));
+                std::memcpy(draw.Builtins.CameraPosition, passCamPos, sizeof(passCamPos));
+                MultiplyMat4ColMajor(draw.Builtins.ViewMatrix, draw.Builtins.ModelMatrix,
+                                     draw.Builtins.ModelViewMatrix);
+                InvertNormalMat4ColMajor(draw.Builtins.ModelViewMatrix, draw.Builtins.NormalMatrix);
+            }
+            else
+            {
+                JscReadFloatArray(jsc, JSObjectGetProperty(jsc, dObj, self->m_AtomModelViewMatrix, nullptr),
+                                  self->m_AtomLength, draw.Builtins.ModelViewMatrix, 16);
+                JscReadFloatArray(jsc, JSObjectGetProperty(jsc, dObj, self->m_AtomProjectionMatrix, nullptr),
+                                  self->m_AtomLength, draw.Builtins.ProjectionMatrix, 16);
+                JscReadFloatArray(jsc, JSObjectGetProperty(jsc, dObj, self->m_AtomViewMatrix, nullptr),
+                                  self->m_AtomLength, draw.Builtins.ViewMatrix, 16);
+                JscReadFloatArray(jsc, JSObjectGetProperty(jsc, dObj, self->m_AtomNormalMatrix, nullptr),
+                                  self->m_AtomLength, draw.Builtins.NormalMatrix, 16);
+                JscReadFloatArray(jsc, JSObjectGetProperty(jsc, dObj, self->m_AtomCameraPosition, nullptr),
+                                  self->m_AtomLength, draw.Builtins.CameraPosition, 4);
+            }
+
+            const CachedProgramBridgeMeta& meta = self->GetOrCreateProgramMeta(draw.ProgramId);
+            JSValueRef uniformsVal = JSObjectGetProperty(jsc, dObj, self->m_AtomUniforms, nullptr);
+            if (uniformsVal && JSValueIsObject(jsc, uniformsVal))
+            {
+                JSObjectRef uniformsObj = JSValueToObject(jsc, uniformsVal, nullptr);
+                const UniformCacheKey cacheKey{draw.ProgramId, uniformsObj};
+                if (const auto hit = uniformCache.find(cacheKey); hit != uniformCache.end())
+                {
+                    ++cacheHits;
+                    draw.UserUniformBytes = hit->second.UserUniformBytes;
+                    draw.BoundSamplerTexIds = hit->second.BoundSamplerTexIds;
+                }
+                else
+                {
+                    draw.UserUniformBytes.assign(meta.UserUboSize, 0u);
+                    draw.BoundSamplerTexIds.assign(meta.SamplerAtoms.size(), 0u);
+                    float tmpFloats[16]{};
+                    for (const CachedUniformAtom& u : meta.Uniforms)
+                    {
+                        ++uniformIters;
+                        JSValueRef entry = JSObjectGetProperty(jsc, uniformsObj, u.Atom, nullptr);
+                        if (!entry || JSValueIsUndefined(jsc, entry) || JSValueIsNull(jsc, entry))
+                            continue;
+
+                        JSValueRef uVal = entry;
+                        if (JSValueIsObject(jsc, entry))
+                        {
+                            JSValueRef vProp = JSObjectGetProperty(jsc, JSValueToObject(jsc, entry, nullptr),
+                                                                   self->m_AtomValue, nullptr);
+                            if (vProp && !JSValueIsUndefined(jsc, vProp))
+                                uVal = vProp;
+                        }
+
+                        if (JSValueIsNumber(jsc, uVal))
+                        {
+                            const float f = static_cast<float>(JSValueToNumber(jsc, uVal, nullptr));
+                            NativeWebGLRenderer::WriteUniformLayout(
+                                draw.UserUniformBytes.data(), draw.UserUniformBytes.size(), u.Layout, &f, 1u, false);
+                        }
+                        else if (JSValueIsBoolean(jsc, uVal))
+                        {
+                            const float f = JSValueToBoolean(jsc, uVal) ? 1.0f : 0.0f;
+                            NativeWebGLRenderer::WriteUniformLayout(
+                                draw.UserUniformBytes.data(), draw.UserUniformBytes.size(), u.Layout, &f, 1u, true);
+                        }
+                        else if (JSValueIsObject(jsc, uVal))
+                        {
+                            JSObjectRef uObj = JSValueToObject(jsc, uVal, nullptr);
+                            if (JscGetBool(jsc, uObj, self->m_AtomIsMatrix4, false) ||
+                                JscGetBool(jsc, uObj, self->m_AtomIsMatrix3, false))
+                            {
+                                const uint32_t written = JscReadFloatArray(
+                                    jsc, JSObjectGetProperty(jsc, uObj, self->m_AtomElements, nullptr),
+                                    self->m_AtomLength, tmpFloats, 16);
+                                if (written > 0)
+                                    NativeWebGLRenderer::WriteUniformLayout(
+                                        draw.UserUniformBytes.data(), draw.UserUniformBytes.size(), u.Layout, tmpFloats,
+                                        written, false);
+                            }
+                            else if (JscGetBool(jsc, uObj, self->m_AtomIsColor, false))
+                            {
+                                tmpFloats[0] = JscGetFloat(jsc, uObj, self->m_AtomR);
+                                tmpFloats[1] = JscGetFloat(jsc, uObj, self->m_AtomG);
+                                tmpFloats[2] = JscGetFloat(jsc, uObj, self->m_AtomB);
+                                NativeWebGLRenderer::WriteUniformLayout(
+                                    draw.UserUniformBytes.data(), draw.UserUniformBytes.size(), u.Layout, tmpFloats, 3u,
+                                    false);
+                            }
+                            else if (JscGetBool(jsc, uObj, self->m_AtomIsVector4, false) ||
+                                     JscGetBool(jsc, uObj, self->m_AtomIsQuaternion, false))
+                            {
+                                tmpFloats[0] = JscGetFloat(jsc, uObj, self->m_AtomX);
+                                tmpFloats[1] = JscGetFloat(jsc, uObj, self->m_AtomY);
+                                tmpFloats[2] = JscGetFloat(jsc, uObj, self->m_AtomZ);
+                                tmpFloats[3] = JscGetFloat(jsc, uObj, self->m_AtomW);
+                                NativeWebGLRenderer::WriteUniformLayout(
+                                    draw.UserUniformBytes.data(), draw.UserUniformBytes.size(), u.Layout, tmpFloats, 4u,
+                                    false);
+                            }
+                            else if (JscGetBool(jsc, uObj, self->m_AtomIsVector3, false))
+                            {
+                                tmpFloats[0] = JscGetFloat(jsc, uObj, self->m_AtomX);
+                                tmpFloats[1] = JscGetFloat(jsc, uObj, self->m_AtomY);
+                                tmpFloats[2] = JscGetFloat(jsc, uObj, self->m_AtomZ);
+                                NativeWebGLRenderer::WriteUniformLayout(
+                                    draw.UserUniformBytes.data(), draw.UserUniformBytes.size(), u.Layout, tmpFloats, 3u,
+                                    false);
+                            }
+                            else if (JscGetBool(jsc, uObj, self->m_AtomIsVector2, false))
+                            {
+                                tmpFloats[0] = JscGetFloat(jsc, uObj, self->m_AtomX);
+                                tmpFloats[1] = JscGetFloat(jsc, uObj, self->m_AtomY);
+                                NativeWebGLRenderer::WriteUniformLayout(
+                                    draw.UserUniformBytes.data(), draw.UserUniformBytes.size(), u.Layout, tmpFloats, 2u,
+                                    false);
+                            }
+                            else
+                            {
+                                const uint32_t written =
+                                    JscReadFloatArray(jsc, uVal, self->m_AtomLength, tmpFloats, 16);
+                                if (written > 0)
+                                {
+                                    NativeWebGLRenderer::WriteUniformLayout(
+                                        draw.UserUniformBytes.data(), draw.UserUniformBytes.size(), u.Layout, tmpFloats,
+                                        written, false);
+                                }
+                                else
+                                {
+                                    JSValueRef fArr = JSObjectGetProperty(jsc, uObj, self->m_AtomFloats, nullptr);
+                                    if (fArr && !JSValueIsUndefined(jsc, fArr))
+                                    {
+                                        const bool isBool = JscGetBool(jsc, uObj, self->m_AtomIsBool, false);
+                                        const uint32_t w2 =
+                                            JscReadFloatArray(jsc, fArr, self->m_AtomLength, tmpFloats, 16);
+                                        if (w2 > 0)
+                                            NativeWebGLRenderer::WriteUniformLayout(
+                                                draw.UserUniformBytes.data(), draw.UserUniformBytes.size(), u.Layout,
+                                                tmpFloats, w2, isBool);
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    for (size_t sIdx = 0; sIdx < meta.SamplerAtoms.size(); ++sIdx)
+                    {
+                        JSValueRef entry = JSObjectGetProperty(jsc, uniformsObj, meta.SamplerAtoms[sIdx], nullptr);
+                        if (!entry || !JSValueIsObject(jsc, entry))
+                            continue;
+                        JSValueRef texVal = JSObjectGetProperty(jsc, JSValueToObject(jsc, entry, nullptr),
+                                                                self->m_AtomValue, nullptr);
+                        if (!texVal || JSValueIsUndefined(jsc, texVal))
+                            texVal = entry;
+                        if (texVal && JSValueIsObject(jsc, texVal))
+                        {
+                            JSObjectRef texObj = JSValueToObject(jsc, texVal, nullptr);
+                            int32_t tid = JscGetInt(jsc, texObj, self->m_AtomLuciaGlTexId, 0);
+                            if (tid == 0)
+                                tid = JscGetInt(jsc, texObj, self->m_AtomTexId, 0);
+                            if (tid > 0)
+                                draw.BoundSamplerTexIds[sIdx] = static_cast<uint32_t>(tid);
+                        }
+                    }
+
+                    uniformCache.emplace(cacheKey,
+                                         CachedUniformPayload{draw.UserUniformBytes, draw.BoundSamplerTexIds});
+                }
+            }
+            else
+            {
+                draw.UserUniformBytes.assign(meta.UserUboSize, 0u);
+                draw.BoundSamplerTexIds.assign(meta.SamplerAtoms.size(), 0u);
+            }
+            pass.Draws.push_back(std::move(draw));
+        }
+    }
+#else
     JSValueConst passObj = argv[0];
     WebGLRecordedPass pass;
     pass.RenderTargetId = static_cast<uint32_t>(GetIntAtom(ctx, passObj, self->m_AtomRtId, 0));
@@ -2198,6 +2628,7 @@ JSValue NativeWebGLBridge::JsSubmitPass(JSContext* ctx, JSValueConst /*thisVal*/
         JS_ToUint32(ctx, &len, lv);
         JS_FreeValue(ctx, lv);
         pass.Draws.reserve(len);
+        drawCountLog = len;
 
         for (uint32_t i = 0; i < len; ++i)
         {
@@ -2249,6 +2680,7 @@ JSValue NativeWebGLBridge::JsSubmitPass(JSContext* ctx, JSValueConst /*thisVal*/
                 float tmpFloats[16]{};
                 for (const CachedUniformAtom& u : meta.Uniforms)
                 {
+                    ++uniformIters;
                     JSValue entry = JS_GetProperty(ctx, uniformsObj, u.Atom);
                     if (JS_IsUndefined(entry) || JS_IsNull(entry))
                     {
@@ -2400,8 +2832,20 @@ JSValue NativeWebGLBridge::JsSubmitPass(JSContext* ctx, JSValueConst /*thisVal*/
         }
     }
     JS_FreeValue(ctx, drawsArr);
+#endif
 
     self->m_Renderer->EnqueuePass(std::move(pass));
+    static uint64_t s_CppPasses = 0;
+    static double s_EmaCppMs = 0.0;
+    const double cppMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tCpp0).count();
+    s_EmaCppMs = (s_CppPasses == 0) ? cppMs : (s_EmaCppMs * 0.85 + cppMs * 0.15);
+    ++s_CppPasses;
+    if (s_CppPasses == 30 || (s_CppPasses % 120u) == 0u)
+    {
+        Logger::Log::Info("[ThreeJsSubmitPerf] passes={} draws={} uniforms={} cacheHits={} submitCppMs={:.2f}",
+                          s_CppPasses, drawCountLog, uniformIters, cacheHits, s_EmaCppMs);
+    }
     return JS_UNDEFINED;
 }
 
@@ -2452,6 +2896,12 @@ JSValue NativeWebGLBridge::JsMirrorGeometryGeneration(JSContext* ctx, JSValueCon
         return JS_UNDEFINED;
     self->m_SceneMirror->RefreshRenderer();
     return JS_NewFloat64(ctx, static_cast<double>(self->m_SceneMirror->GeometryGeneration()));
+}
+
+JSValue NativeWebGLBridge::JsMirrorEnabled(JSContext* ctx, JSValueConst, int, JSValueConst*)
+{
+    const NativeWebGLBridge* self = FromContext(ctx);
+    return JS_NewBool(ctx, self && self->m_SceneMirror != nullptr);
 }
 
 JSValue NativeWebGLBridge::JsUsesNativePresentation(JSContext* ctx, JSValueConst, int, JSValueConst*)

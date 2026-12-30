@@ -74,6 +74,7 @@ private:
     static JSValue JsRegisterMirrorGeometry(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsPullMirrorEdits(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsMirrorGeometryGeneration(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
+    static JSValue JsMirrorEnabled(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsUsesNativePresentation(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsReadAuthoredPose(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);
     static JSValue JsSyncSceneMirror(JSContext* ctx, JSValueConst thisVal, int argc, JSValueConst* argv);

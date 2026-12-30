@@ -52,9 +52,22 @@ if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
 endif()
 
 set(_ge_use_jsc OFF)
+set(GE_JSC_INCLUDE_DIR "")
 if(APPLE)
     find_library(GE_JSC_FRAMEWORK JavaScriptCore)
     if(GE_JSC_FRAMEWORK)
+        set(_ge_use_jsc ON)
+    endif()
+elseif(UNIX)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(GE_JSC_GTK QUIET javascriptcoregtk-4.1)
+    endif()
+    find_library(GE_JSC_FRAMEWORK NAMES javascriptcoregtk-4.1 HINTS ${GE_JSC_GTK_LIBRARY_DIRS})
+    find_path(GE_JSC_INCLUDE_DIR JavaScriptCore/JavaScript.h
+        HINTS ${GE_JSC_GTK_INCLUDE_DIRS}
+        PATH_SUFFIXES webkitgtk-4.1)
+    if(GE_JSC_FRAMEWORK AND GE_JSC_INCLUDE_DIR)
         set(_ge_use_jsc ON)
     endif()
 endif()
@@ -132,6 +145,9 @@ if(_ge_use_jsc)
         Core/JscCompat.cpp
         Core/JscCompat.h)
     target_compile_definitions(ThreeJsRuntimeCore PUBLIC GE_THREEJS_USE_JSC=1)
+    if(GE_JSC_INCLUDE_DIR)
+        target_include_directories(ThreeJsRuntimeCore PUBLIC "${GE_JSC_INCLUDE_DIR}")
+    endif()
     target_link_libraries(ThreeJsRuntimeCore
         PUBLIC
             Engine
@@ -186,7 +202,7 @@ if(BUILD_EDITOR OR (BUILD_PLAYER AND NOT GE_MOBILE))
         ThreeJsRuntimeCore)
     ge_set_output_app(ThreeJsStandaloneHost "ThreeJsStandaloneHost")
     ge_stage_runtime_dependencies(ThreeJsStandaloneHost)
-    if(_ge_use_jsc)
+    if(APPLE AND _ge_use_jsc)
         add_custom_command(TARGET ThreeJsStandaloneHost POST_BUILD
             COMMAND codesign -f -s - --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/cmake/AllowJit.entitlements" "$<TARGET_FILE:ThreeJsStandaloneHost>"
             COMMENT "Signing ThreeJsStandaloneHost with allow-jit entitlement for JavaScriptCore JIT"
@@ -213,7 +229,7 @@ if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
         GTest::gtest_main)
     ge_set_output_tests(ThreeJsRuntimeTests)
     ge_stage_runtime_dependencies(ThreeJsRuntimeTests)
-    if(_ge_use_jsc)
+    if(APPLE AND _ge_use_jsc)
         add_custom_command(TARGET ThreeJsRuntimeTests POST_BUILD
             COMMAND codesign -f -s - --entitlements "${CMAKE_CURRENT_SOURCE_DIR}/cmake/AllowJit.entitlements" "$<TARGET_FILE:ThreeJsRuntimeTests>"
             COMMENT "Signing ThreeJsRuntimeTests with allow-jit entitlement for JavaScriptCore JIT"

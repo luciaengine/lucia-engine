@@ -292,8 +292,9 @@ void ThreeJsRuntimeSystem::Update(ECS::World& world, float32 deltaTime)
                 : (std::filesystem::temp_directory_path() / "lucia_threejs_shader_cache");
         config.Viewport.Width = static_cast<int32_t>(m_LastTargetW);
         config.Viewport.Height = static_cast<int32_t>(m_LastTargetH);
-        config.AutoExecuteStandaloneWebGL = true;
+        config.AutoExecuteStandaloneWebGL = false;
         config.StartPaused = false;
+        config.EnableSceneMirror = activeComp.UseSharedScene || activeComp.PathTracingEnabled;
         config.MirrorRootEntity = activeEntity;
 
         m_InputForwarder.ReleaseAll(nullptr, EngineCore::GetInstance().GetInputSystem());
@@ -342,10 +343,18 @@ ThreeJsRuntimeSystem::HandleExternalPresent(Rendering::RenderGraph::RGFrame& fra
     if (!m_Session || !m_Session->IsRunning())
         return result;
 
-    const uint32_t vpW =
+    uint32_t vpW =
         std::clamp(static_cast<uint32_t>(std::lround(static_cast<double>(width) * m_ResolutionScale)), 64u, 3840u);
-    const uint32_t vpH =
+    uint32_t vpH =
         std::clamp(static_cast<uint32_t>(std::lround(static_cast<double>(height) * m_ResolutionScale)), 64u, 3840u);
+#ifdef PLATFORM_STEAMDECK
+    if (m_ResolutionScale <= 1.001f && (vpW > 1920u || vpH > 1080u))
+    {
+        const double fit = std::min(1920.0 / static_cast<double>(vpW), 1080.0 / static_cast<double>(vpH));
+        vpW = std::max(64u, static_cast<uint32_t>(std::lround(static_cast<double>(vpW) * fit)));
+        vpH = std::max(64u, static_cast<uint32_t>(std::lround(static_cast<double>(vpH) * fit)));
+    }
+#endif
     if (vpW != m_LastTargetW || vpH != m_LastTargetH)
     {
         m_LastTargetW = vpW;
@@ -367,16 +376,18 @@ ThreeJsRuntimeSystem::HandleExternalPresent(Rendering::RenderGraph::RGFrame& fra
     if (!outTex.IsValid())
         return result;
 
+    const bool hasPendingWork =
+        gl.HasRecordedPasses() || gl.HasPendingExternalPresent() || gl.HasPendingPathTraceFrame();
+    if (!hasPendingWork && gl.PrimaryColorState() == Rendering::ResourceState::Undefined)
+        return result;
     const Rendering::ResourceState initState =
-        (gl.HasRecordedPasses() || gl.HasPendingExternalPresent() || gl.HasPendingPathTraceFrame())
-            ? gl.PrimaryColorState()
-            : Rendering::ResourceState::ShaderResource;
+        hasPendingWork ? gl.PrimaryColorState() : Rendering::ResourceState::ShaderResource;
     const Rendering::RenderGraph::RGTexture rgTex =
         frame.ImportExternalTexture("ThreeJs.RuntimeOutput", outTex, initState, Rendering::TextureFormat::RGBA8_UNORM);
     if (!rgTex.IsValid())
         return result;
 
-    if (gl.HasRecordedPasses() || gl.HasPendingExternalPresent() || gl.HasPendingPathTraceFrame())
+    if (hasPendingWork)
     {
         ThreeJsSession* session = m_Session.get();
         frame.AddPass(

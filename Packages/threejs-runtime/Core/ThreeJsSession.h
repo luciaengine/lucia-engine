@@ -53,6 +53,7 @@ struct ThreeJsSessionConfig
     Rendering::IDevice* DeviceOverride = nullptr;
     bool AutoExecuteStandaloneWebGL = true;
     bool StartPaused = false;
+    bool EnableSceneMirror = true;
     VirtualViewportConfig Viewport;
     ECS::EntityHandle MirrorRootEntity{};
     std::function<void()> OnWorldStructureChanged;

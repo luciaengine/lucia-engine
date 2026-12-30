@@ -6,14 +6,19 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 #include <fstream>
 #include <mutex>
 #include <sstream>
 #include <unordered_map>
 #include <utility>
 #include <vector>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 namespace GameEngine::ThreeJsRuntime
 {
@@ -2757,6 +2762,7 @@ bool QuickJsRuntime::Initialize(const ModuleLoaderConfig& config, std::string& o
     }
     JS_SetMaxStackSize(m_Runtime, 8u * 1024u * 1024u);
 #ifndef GE_THREEJS_USE_JSC
+    JS_SetGCThreshold(m_Runtime, 64u * 1024u * 1024u);
     JS_SetModuleLoaderFunc(m_Runtime, NormalizeModuleName, LoadModule, this);
     JS_SetHostPromiseRejectionTracker(m_Runtime, OnPromiseRejection, this);
 #endif
@@ -2800,6 +2806,7 @@ bool QuickJsRuntime::Initialize(const ModuleLoaderConfig& config, std::string& o
         Shutdown();
         return false;
     }
+    Logger::Log::Info("[JSC] Initialized JavaScriptCore JIT runtime");
 #else
     static constexpr const char* kArrayJoinCompat =
         "(function() {\n"
@@ -3173,8 +3180,178 @@ char* QuickJsRuntime::NormalizeModuleName(JSContext* ctx, const char* baseName, 
     return copy;
 }
 
-JSModuleDef* QuickJsRuntime::LoadModule(JSContext* ctx, const char* moduleName, void* /*opaque*/)
+#ifndef GE_THREEJS_USE_JSC
+namespace
 {
+struct BytecodeCacheStats
+{
+    uint64_t Hits = 0;
+    uint64_t Misses = 0;
+    uint64_t Writes = 0;
+    uint64_t BytesRead = 0;
+    uint64_t BytesWritten = 0;
+};
+BytecodeCacheStats g_BytecodeStats;
+
+constexpr char kBytecodeMagic[8] = {'Q', 'J', 'S', 'B', 'C', '0', '0', '1'};
+
+uint64_t Fnv1a64(std::string_view data, uint64_t seed = 14695981039346656037ull)
+{
+    uint64_t h = seed;
+    for (unsigned char c : data)
+    {
+        h ^= static_cast<uint64_t>(c);
+        h *= 1099511628211ull;
+    }
+    return h;
+}
+
+std::filesystem::path GetBytecodeCacheDir(const ModuleLoaderConfig& config)
+{
+    if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg)
+        return std::filesystem::path(xdg) / "GameEngine" / "QuickJsBytecode";
+    if (const char* home = std::getenv("HOME"); home && *home)
+        return std::filesystem::path(home) / ".cache" / "GameEngine" / "QuickJsBytecode";
+    if (!config.ProjectRoot.empty())
+        return config.ProjectRoot / ".Cache" / "QuickJsBytecode";
+    return std::filesystem::temp_directory_path() / "lucia_quickjs_bytecode";
+}
+
+bool GetFileSig(const std::filesystem::path& path, uint64_t& outSize, int64_t& outMtimeNs)
+{
+    std::error_code ec;
+    const auto sz = std::filesystem::file_size(path, ec);
+    if (ec)
+        return false;
+    const auto mt = std::filesystem::last_write_time(path, ec);
+    if (ec)
+        return false;
+    outSize = static_cast<uint64_t>(sz);
+    outMtimeNs = static_cast<int64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(mt.time_since_epoch()).count());
+    return true;
+}
+
+std::filesystem::path MakeBytecodeCachePath(const ModuleLoaderConfig& config, const std::filesystem::path& path,
+                                            std::string_view moduleName, uint64_t fileSize, int64_t mtimeNs)
+{
+    std::string key = path.lexically_normal().string();
+    key.push_back('|');
+    key.append(moduleName);
+    key.push_back('|');
+    key.append(std::to_string(fileSize));
+    key.push_back('|');
+    key.append(std::to_string(mtimeNs));
+    const uint64_t h1 = Fnv1a64(key);
+    const uint64_t h2 = Fnv1a64(key, 0x9e3779b97f4a7c15ull ^ h1);
+    char hex[36];
+    std::snprintf(hex, sizeof(hex), "%016llx%016llx.qbc", static_cast<unsigned long long>(h1),
+                  static_cast<unsigned long long>(h2));
+    return GetBytecodeCacheDir(config) / hex;
+}
+
+JSValue TryLoadModuleBytecode(JSContext* ctx, const std::filesystem::path& cacheFile, uint64_t fileSize,
+                              int64_t mtimeNs)
+{
+    std::ifstream in(cacheFile, std::ios::binary | std::ios::ate);
+    if (!in)
+        return JS_UNDEFINED;
+    const std::streamsize total = in.tellg();
+    if (total <= 24)
+        return JS_UNDEFINED;
+    in.seekg(0, std::ios::beg);
+    char header[24];
+    if (!in.read(header, sizeof(header)))
+        return JS_UNDEFINED;
+    if (std::memcmp(header, kBytecodeMagic, 8) != 0)
+        return JS_UNDEFINED;
+    uint64_t savedSize = 0;
+    int64_t savedMtime = 0;
+    std::memcpy(&savedSize, header + 8, 8);
+    std::memcpy(&savedMtime, header + 16, 8);
+    if (savedSize != fileSize || savedMtime != mtimeNs)
+        return JS_UNDEFINED;
+    const size_t payloadLen = static_cast<size_t>(total - 24);
+    std::vector<uint8_t> buf(payloadLen);
+    if (!in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(payloadLen)))
+        return JS_UNDEFINED;
+    JSValue val = JS_ReadObject(ctx, buf.data(), buf.size(), JS_READ_OBJ_BYTECODE);
+    if (JS_IsException(val))
+    {
+        JSValue ignored = JS_GetException(ctx);
+        JS_FreeValue(ctx, ignored);
+        return JS_UNDEFINED;
+    }
+    if (JS_VALUE_GET_TAG(val) != JS_TAG_MODULE)
+    {
+        JS_FreeValue(ctx, val);
+        return JS_UNDEFINED;
+    }
+    ++g_BytecodeStats.Hits;
+    g_BytecodeStats.BytesRead += buf.size();
+    return val;
+}
+
+void SaveModuleBytecode(JSContext* ctx, const std::filesystem::path& cacheFile, uint64_t fileSize, int64_t mtimeNs,
+                        JSValueConst compiled)
+{
+    size_t len = 0;
+    uint8_t* data = JS_WriteObject(ctx, &len, compiled, JS_WRITE_OBJ_BYTECODE);
+    if (!data || len == 0)
+    {
+        if (JS_HasException(ctx))
+            JS_FreeValue(ctx, JS_GetException(ctx));
+        return;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(cacheFile.parent_path(), ec);
+    if (ec)
+    {
+        js_free(ctx, data);
+        return;
+    }
+    std::filesystem::path tmp = cacheFile;
+#ifndef _WIN32
+    tmp += ".tmp." + std::to_string(static_cast<unsigned long long>(getpid()));
+#else
+    tmp += ".tmp";
+#endif
+    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+    if (out)
+    {
+        char header[24];
+        std::memcpy(header, kBytecodeMagic, 8);
+        std::memcpy(header + 8, &fileSize, 8);
+        std::memcpy(header + 16, &mtimeNs, 8);
+        out.write(header, sizeof(header));
+        out.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(len));
+        out.close();
+        if (out)
+        {
+            std::filesystem::rename(tmp, cacheFile, ec);
+            if (!ec)
+            {
+                ++g_BytecodeStats.Writes;
+                g_BytecodeStats.BytesWritten += len;
+            }
+            else
+            {
+                std::filesystem::remove(tmp, ec);
+            }
+        }
+        else
+        {
+            std::filesystem::remove(tmp, ec);
+        }
+    }
+    js_free(ctx, data);
+}
+} // namespace
+#endif
+
+JSModuleDef* QuickJsRuntime::LoadModule(JSContext* ctx, const char* moduleName, void* opaque)
+{
+    const auto* self = static_cast<const QuickJsRuntime*>(opaque);
     if (!moduleName || !*moduleName)
     {
         JS_ThrowReferenceError(ctx, "Empty module specifier");
@@ -3195,37 +3372,54 @@ JSModuleDef* QuickJsRuntime::LoadModule(JSContext* ctx, const char* moduleName, 
 
     const bool isRaw = HasRawQuery(modSpec);
     std::filesystem::path path = ResolveLocalScriptPath(std::filesystem::path(StripQueryAndHash(modSpec)), isRaw);
+    const std::string ext = LowerExt(path);
+    const bool isImageWrapper = !isRaw && (ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".webp");
+    const bool canCache = !isRaw && !isImageWrapper && self != nullptr;
 
-    std::string source;
-    if (!isRaw)
+    uint64_t fileSize = 0;
+    int64_t mtimeNs = 0;
+    std::filesystem::path cacheFile;
+    JSValue compiled = JS_UNDEFINED;
+    if (canCache && GetFileSig(path, fileSize, mtimeNs) && fileSize >= 2048u)
     {
-        const std::string ext = LowerExt(path);
-        if (ext == ".jpg" || ext == ".jpeg" || ext == ".png" || ext == ".webp")
+        cacheFile = MakeBytecodeCachePath(self->m_Config, path, modSpec, fileSize, mtimeNs);
+        compiled = TryLoadModuleBytecode(ctx, cacheFile, fileSize, mtimeNs);
+    }
+
+    if (JS_IsUndefined(compiled))
+    {
+        std::string source;
+        if (isImageWrapper)
         {
             const std::string fileUrl = "file://" + path.lexically_normal().string();
             source = "export default " + nlohmann::json(fileUrl).dump() + ";\n";
         }
-    }
-
-    if (source.empty())
-    {
-        std::string rawText;
-        std::string readError;
-        if (!ReadUtf8File(path, rawText, readError))
+        if (source.empty())
         {
-            JS_ThrowReferenceError(ctx, "%s", readError.c_str());
-            return nullptr;
+            std::string rawText;
+            std::string readError;
+            if (!ReadUtf8File(path, rawText, readError))
+            {
+                JS_ThrowReferenceError(ctx, "%s", readError.c_str());
+                return nullptr;
+            }
+            if (isRaw)
+                source = "export default " + nlohmann::json(rawText).dump() + ";\n";
+            else
+                source = IsTypeScriptExt(ext) ? StripTypeScriptTypes(rawText) : std::move(rawText);
         }
-        if (isRaw)
-            source = "export default " + nlohmann::json(rawText).dump() + ";\n";
-        else
-            source = IsTypeScriptExt(LowerExt(path)) ? StripTypeScriptTypes(rawText) : std::move(rawText);
-    }
 
-    JSValue compiled =
-        JS_Eval(ctx, source.data(), source.size(), moduleName, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
-    if (JS_IsException(compiled))
-        return nullptr;
+        compiled =
+            JS_Eval(ctx, source.data(), source.size(), moduleName, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+        if (JS_IsException(compiled))
+            return nullptr;
+
+        if (!cacheFile.empty())
+        {
+            ++g_BytecodeStats.Misses;
+            SaveModuleBytecode(ctx, cacheFile, fileSize, mtimeNs, compiled);
+        }
+    }
 
     auto* mod = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(compiled));
     JSValue meta = JS_GetImportMeta(ctx, mod);
@@ -3361,6 +3555,7 @@ bool QuickJsRuntime::EvaluateModuleFile(const std::filesystem::path& entryPath, 
         outError = "Cannot open module file: " + normalized.string();
         return false;
     }
+    const auto evalStart = std::chrono::steady_clock::now();
     JSValue exportsVal = LoadOrGetModuleJsc(normalized.string(), normalized.string());
     if (JS_IsException(exportsVal))
     {
@@ -3368,21 +3563,44 @@ bool QuickJsRuntime::EvaluateModuleFile(const std::filesystem::path& entryPath, 
         return false;
     }
     JS_FreeValue(m_Context, exportsVal);
-    return DrainMicrotasks(outError);
+    const bool ok = DrainMicrotasks(outError);
+    const double elapsedMs =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - evalStart).count();
+    Logger::Log::Info("[JSC] Module '{}' ready in {:.1f}ms", normalized.filename().string(), elapsedMs);
+    return ok;
 #else
-    std::string source;
-    if (!ReadUtf8File(normalized, source, outError))
-        return false;
-    if (IsTypeScriptExt(LowerExt(normalized)))
-        source = StripTypeScriptTypes(source);
-
+    const auto evalStart = std::chrono::steady_clock::now();
+    g_BytecodeStats = {};
     const std::string filename = normalized.string();
-    JSValue compiled =
-        JS_Eval(m_Context, source.data(), source.size(), filename.c_str(), JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
-    if (JS_IsException(compiled))
+    uint64_t fileSize = 0;
+    int64_t mtimeNs = 0;
+    std::filesystem::path cacheFile;
+    JSValue compiled = JS_UNDEFINED;
+    if (GetFileSig(normalized, fileSize, mtimeNs) && fileSize >= 2048u)
     {
-        outError = ConsumeException();
-        return false;
+        cacheFile = MakeBytecodeCachePath(m_Config, normalized, filename, fileSize, mtimeNs);
+        compiled = TryLoadModuleBytecode(m_Context, cacheFile, fileSize, mtimeNs);
+    }
+    if (JS_IsUndefined(compiled))
+    {
+        std::string source;
+        if (!ReadUtf8File(normalized, source, outError))
+            return false;
+        if (IsTypeScriptExt(LowerExt(normalized)))
+            source = StripTypeScriptTypes(source);
+
+        compiled = JS_Eval(m_Context, source.data(), source.size(), filename.c_str(),
+                           JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+        if (JS_IsException(compiled))
+        {
+            outError = ConsumeException();
+            return false;
+        }
+        if (!cacheFile.empty())
+        {
+            ++g_BytecodeStats.Misses;
+            SaveModuleBytecode(m_Context, cacheFile, fileSize, mtimeNs, compiled);
+        }
     }
 
     auto* mod = static_cast<JSModuleDef*>(JS_VALUE_GET_PTR(compiled));
@@ -3401,6 +3619,7 @@ bool QuickJsRuntime::EvaluateModuleFile(const std::filesystem::path& entryPath, 
         return false;
     }
 
+    const auto evalDoneResolve = std::chrono::steady_clock::now();
     JSValue result = JS_EvalFunction(m_Context, compiled);
     if (JS_IsException(result))
     {
@@ -3408,7 +3627,15 @@ bool QuickJsRuntime::EvaluateModuleFile(const std::filesystem::path& entryPath, 
         return false;
     }
     JS_FreeValue(m_Context, result);
-    return DrainMicrotasks(outError);
+    const bool ok = DrainMicrotasks(outError);
+    const auto evalEnd = std::chrono::steady_clock::now();
+    const double resolveMs = std::chrono::duration<double, std::milli>(evalDoneResolve - evalStart).count();
+    const double execMs = std::chrono::duration<double, std::milli>(evalEnd - evalDoneResolve).count();
+    Logger::Log::Info("[QuickJS] Module '{}' ready: compile/resolve={:.1f}ms exec={:.1f}ms (bytecode hits={} misses={} writes={} read={:.1f}MB written={:.1f}MB)",
+                      normalized.filename().string(), resolveMs, execMs,
+                      g_BytecodeStats.Hits, g_BytecodeStats.Misses, g_BytecodeStats.Writes,
+                      g_BytecodeStats.BytesRead / (1024.0 * 1024.0), g_BytecodeStats.BytesWritten / (1024.0 * 1024.0));
+    return ok;
 #endif
 }
 

@@ -744,6 +744,25 @@ TranspiledProgram GlslTranspiler::Transpile(const std::string& vertexSource, con
         res.Samplers[i].Binding = 2u + i;
 
     // Rewrite WebGL1 & GLSL ES 3.00 texture builtins -> Vulkan GLSL 450 with Y-flip on sampler2D.
+    auto replaceIdent = [](std::string s, std::string_view from, std::string_view to) {
+        size_t pos = 0;
+        while ((pos = s.find(from, pos)) != std::string::npos)
+        {
+            const bool leftOk = (pos == 0) || !IsIdentChar(s[pos - 1]);
+            const size_t end = pos + from.size();
+            const bool rightOk = (end >= s.size()) || !IsIdentChar(s[end]);
+            if (leftOk && rightOk)
+            {
+                s.replace(pos, from.size(), to);
+                pos += to.size();
+            }
+            else
+            {
+                pos = end;
+            }
+        }
+        return s;
+    };
     auto rewriteTextures = [](std::string s) {
         s = ReplaceFunctionCalls(std::move(s), "texture2D", "_ge_tex2D");
         s = ReplaceFunctionCalls(std::move(s), "texture2DLodEXT", "_ge_tex2DLod");
@@ -754,7 +773,7 @@ TranspiledProgram GlslTranspiler::Transpile(const std::string& vertexSource, con
         return s;
     };
 
-    std::string vsBody = rewriteTextures(std::move(vsEx.CleanBody));
+    std::string vsBody = replaceIdent(replaceIdent(rewriteTextures(std::move(vsEx.CleanBody)), "gl_VertexID", "gl_VertexIndex"), "gl_InstanceID", "gl_InstanceIndex");
     uint32_t fragDataCount = 0;
     std::string fsBody = ReplaceFragDataSubscripts(rewriteTextures(std::move(fsEx.CleanBody)), fragDataCount);
 
