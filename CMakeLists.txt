@@ -532,6 +532,8 @@ if(EMSCRIPTEN)
     # Browser exports host Mono separately. CoreCLR/nethost is desktop-only.
     set(ENABLE_SCRIPTING OFF CACHE BOOL "" FORCE)
 endif()
+# Toggle mimalloc allocator for Release builds of Editor and Player
+option(ENABLE_MIMALLOC "Enable mimalloc allocator in Release builds of Editor and Player" ON)
 # Optional components (OFF by default for faster builds of non-scripting extras)
 option(BUILD_EXAMPLES "Build example executables" OFF)
 option(BUILD_TOOLS "Build developer tools/CLIs" OFF)
@@ -680,6 +682,9 @@ ge_check_overlay_port_freshness()
 # comparison is against the post-install state.
 ge_check_vcpkg_install_set_unchanged(
     "${VCPKG_INSTALLED_DIR}" "${VCPKG_TARGET_TRIPLET}" "${CMAKE_BINARY_DIR}")
+
+# Release-only mimalloc allocator helper for Editor and Player executables.
+include(cmake/Mimalloc.cmake)
 
 # KTX exports "-s STACK_SIZE=96kb"; emcc takes the last -s, so it replaces GE_WASM_STACK_SIZE.
 # Keep this after verify_dependencies() (KTX is not installed before it when the toolchain

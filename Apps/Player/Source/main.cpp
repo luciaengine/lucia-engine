@@ -20,6 +20,7 @@
 #include "Engine/Build/PackagedGameLayout.h"
 #include "Logger/FileSink.h"
 #include "Logger/Logger.h"
+#include "Memory/MimallocBootstrap.h"
 #include "Platform/DiscreteGpuPreference.h"
 #include "Platform/Thread.h"
 #include "Scripting/NativeAotScriptsLibrary.h"
@@ -298,6 +299,16 @@ static int PlayerMainImpl(int argc, char** argv)
         logCfg.GlobalMinLevel = std::min(logCfg.GlobalMinLevel, Logger::ResolveFileLogLevel().level);
 #endif
         Logger::Log::Initialize(logCfg);
+    }
+
+    if (const int mimallocVersion = GameEngine::Memory::GetActiveMimallocVersion(); mimallocVersion > 0)
+    {
+        Logger::Log::Info(
+            "Allocator: mimalloc {}.{}.{} (redirected={})",
+            mimallocVersion / 10000,
+            (mimallocVersion / 100) % 100,
+            mimallocVersion % 100,
+            GameEngine::Memory::IsMimallocRedirected() ? "yes" : "no");
     }
 #if LOGGER_ENABLE_FILE_LOGGING
     Logger::DeferredSink& heldLogRecords = GameEngine::StartPlayerLog();

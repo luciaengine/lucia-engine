@@ -4,6 +4,7 @@
 #include "Logger/FileSink.h"
 #include "Logger/Backtrace.h"
 #include "Logger/CrashDump.h"
+#include "Memory/MimallocBootstrap.h"
 #include "Core/Application.h"
 #include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
@@ -539,6 +540,16 @@ static int EditorMainImpl(int argc, char** argv) {
             Logger::Log::Error("Editor: {}", refused);
         Logger::Log::Shutdown();
         return 1;
+    }
+
+    if (const int mimallocVersion = GameEngine::Memory::GetActiveMimallocVersion(); mimallocVersion > 0)
+    {
+        Logger::Log::Info(
+            "Allocator: mimalloc {}.{}.{} (redirected={})",
+            mimallocVersion / 10000,
+            (mimallocVersion / 100) % 100,
+            mimallocVersion % 100,
+            GameEngine::Memory::IsMimallocRedirected() ? "yes" : "no");
     }
 
     GameEngine::ApplicationConfig config =

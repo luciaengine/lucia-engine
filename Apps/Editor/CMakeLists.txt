@@ -2214,6 +2214,7 @@ endif()
 add_dependencies(Editor BuildCommit)
 target_include_directories(Editor PRIVATE "${GE_BUILD_COMMIT_INCLUDE_DIR}")
 ge_add_production_allocation_hook(Editor)
+ge_enable_release_mimalloc(Editor)
 
 # Keep the Linux native executable behind a launcher so packaged builds use
 # the stable descriptor-pool path unless a user explicitly opts into Vulkan

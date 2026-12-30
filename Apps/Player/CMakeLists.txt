@@ -116,6 +116,7 @@ else()
     add_executable(Player WIN32 ${_desktop_player_sources})
 endif()
 ge_add_production_allocation_hook(Player)
+ge_enable_release_mimalloc(Player)
 
 target_include_directories(Player PRIVATE Source)
 target_compile_features(Player PRIVATE cxx_std_20)
