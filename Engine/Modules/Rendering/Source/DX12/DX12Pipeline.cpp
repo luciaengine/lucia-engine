@@ -71,12 +71,19 @@ void SetObjectDebugName(ID3D12Object* object, const char* name)
 }
 
 #if defined(__ID3D12Device2_INTERFACE_DEFINED__)
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
 template <D3D12_PIPELINE_STATE_SUBOBJECT_TYPE TypeEnum, typename T>
 struct alignas(void*) PipelineStateSubobject
 {
     D3D12_PIPELINE_STATE_SUBOBJECT_TYPE Type = TypeEnum;
     T Inner{};
 };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 #endif
 
 void PopulatePushRanges(const PushConstantRange& primary,

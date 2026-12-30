@@ -167,7 +167,7 @@ bool DX12Device::Initialize(const DeviceDesc& desc)
 
 #if !defined(NDEBUG)
     Microsoft::WRL::ComPtr<ID3D12Debug> debugController;
-    if (desc.enableValidation && SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController))))
+    if (desc.enableDebugLayer && SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController))))
     {
         debugController->EnableDebugLayer();
     }
@@ -175,7 +175,7 @@ bool DX12Device::Initialize(const DeviceDesc& desc)
 
     // Enable DRED before D3D12CreateDevice when validation is enabled or GE_DX12_DRED=1.
     const char* dredEnv = std::getenv("GE_DX12_DRED");
-    const bool enableDred = desc.enableValidation || (dredEnv != nullptr && dredEnv[0] == '1');
+    const bool enableDred = desc.enableDebugLayer || (dredEnv != nullptr && dredEnv[0] == '1');
 #if defined(__ID3D12DeviceRemovedExtendedDataSettings1_INTERFACE_DEFINED__)
     if (enableDred)
     {
@@ -212,7 +212,7 @@ bool DX12Device::Initialize(const DeviceDesc& desc)
 
     IQueryPool::Config qpCfg{};
     qpCfg.FramesInFlight = m_FramesInFlight;
-    qpCfg.EnableValidation = desc.enableValidation;
+    qpCfg.EnableValidation = desc.enableDebugLayer;
     m_QueryPool = std::make_unique<DX12QueryPool>(m_Device.Get(), m_DirectQueue.Get(), qpCfg);
     if (!m_QueryPool->Initialize())
     {
@@ -333,7 +333,7 @@ bool DX12Device::CreateFactoryAndSelectAdapter(const DeviceDesc& desc)
 {
     UINT factoryFlags = 0u;
 #if !defined(NDEBUG)
-    if (desc.enableValidation)
+    if (desc.enableDebugLayer)
     {
         factoryFlags |= DXGI_CREATE_FACTORY_DEBUG;
     }
@@ -1651,19 +1651,21 @@ IQueryPool* DX12Device::GetQueryPool()
 
 std::unique_ptr<ITemporalUpscaler> DX12Device::CreateTemporalUpscaler(const TemporalUpscalerDesc& desc)
 {
-    return GetDefaultUpscalingProviderRegistry().CreateTemporalUpscaler(*this, desc);
+    (void)desc;
+    return nullptr;
 }
 
 std::unique_ptr<IFrameInterpolator> DX12Device::CreateFrameInterpolator(const FrameInterpolatorDesc& desc)
 {
-    return GetDefaultUpscalingProviderRegistry().CreateFrameInterpolator(*this, desc);
+    (void)desc;
+    return nullptr;
 }
 
 GpuToolingReport DX12Device::GetGpuToolingReport() const
 {
     GpuToolingReport report{};
     report.DebugLabelsAvailable = true;
-    report.ValidationLayerEnabled = m_Desc.enableValidation;
+    report.ValidationLayerEnabled = m_Desc.enableDebugLayer;
     report.ToolingQueryAvailable = true;
     return report;
 }

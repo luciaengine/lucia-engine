@@ -32,8 +32,15 @@ static_assert(static_cast<uint32_t>(DX12::ShadingRateCombinerId::Override) == D3
 static_assert(DX12::BarrierSyncBits::kComputeShading == D3D12_BARRIER_SYNC_COMPUTE_SHADING);
 static_assert(DX12::BarrierSyncBits::kRenderTarget == D3D12_BARRIER_SYNC_RENDER_TARGET);
 static_assert(DX12::BarrierAccessBits::kUnorderedAccess == D3D12_BARRIER_ACCESS_UNORDERED_ACCESS);
+static_assert(static_cast<uint32_t>(DX12::BarrierLayoutId::GenericRead) == D3D12_BARRIER_LAYOUT_GENERIC_READ);
 static_assert(static_cast<uint32_t>(DX12::BarrierLayoutId::RenderTarget) == D3D12_BARRIER_LAYOUT_RENDER_TARGET);
 static_assert(static_cast<uint32_t>(DX12::BarrierLayoutId::UnorderedAccess) == D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS);
+static_assert(static_cast<uint32_t>(DX12::BarrierLayoutId::DepthStencilWrite) == D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE);
+static_assert(static_cast<uint32_t>(DX12::BarrierLayoutId::DepthStencilRead) == D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_READ);
+static_assert(static_cast<uint32_t>(DX12::BarrierLayoutId::ShaderResource) == D3D12_BARRIER_LAYOUT_SHADER_RESOURCE);
+static_assert(static_cast<uint32_t>(DX12::BarrierLayoutId::CopySource) == D3D12_BARRIER_LAYOUT_COPY_SOURCE);
+static_assert(static_cast<uint32_t>(DX12::BarrierLayoutId::CopyDest) == D3D12_BARRIER_LAYOUT_COPY_DEST);
+static_assert(static_cast<uint32_t>(DX12::BarrierLayoutId::ShadingRateSource) == D3D12_BARRIER_LAYOUT_SHADING_RATE_SOURCE);
 #endif
 
 namespace

@@ -146,15 +146,17 @@ enum class BarrierLayoutId : uint32_t
 {
     Undefined = 0xFFFFFFFFu,
     Common = 0u,
-    GenericRead = 2u,
-    RenderTarget = 3u,
-    UnorderedAccess = 4u,
-    DepthStencilWrite = 5u,
-    DepthStencilRead = 6u,
-    ShaderResource = 7u,
-    CopySource = 8u,
-    CopyDest = 9u,
-    ShadingRateSource = 12u,
+    GenericRead = 1u,
+    RenderTarget = 2u,
+    UnorderedAccess = 3u,
+    DepthStencilWrite = 4u,
+    DepthStencilRead = 5u,
+    ShaderResource = 6u,
+    CopySource = 7u,
+    CopyDest = 8u,
+    ResolveSource = 9u,
+    ResolveDest = 10u,
+    ShadingRateSource = 11u,
 };
 
 struct EnhancedBarrierState

@@ -13,6 +13,9 @@
 #endif
 
 #if defined(_WIN32) && defined(GE_RENDERING_DX12) && defined(GE_DX12_HAS_DXC)
+#include <unknwn.h>
+#include <objidl.h>
+#include <oleauto.h>
 #include <dxcapi.h>
 #include <wrl/client.h>
 #endif

@@ -203,7 +203,7 @@ AccelerationStructureHandle DX12AccelerationStructures::CreateBlas(const BlasTri
     m_BlasEntries.push_back(std::move(entry));
     m_TotalBlasBytes += prebuild.ResultDataMaxSizeInBytes;
     ++m_LiveBlasCount;
-    return AccelerationStructureHandle::FromRaw(static_cast<uint32_t>(m_BlasEntries.size()));
+    return AccelerationStructureHandle(static_cast<uint64_t>(m_BlasEntries.size()));
 }
 
 bool DX12AccelerationStructures::ReserveBlasScratch(AccelerationStructureHandle blas)
@@ -213,7 +213,7 @@ bool DX12AccelerationStructures::ReserveBlasScratch(AccelerationStructureHandle 
         return false;
     }
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const size_t idx = static_cast<size_t>(blas.GetRaw()) - 1u;
+    const size_t idx = static_cast<size_t>(blas.id) - 1u;
     if (idx >= m_BlasEntries.size() || !m_BlasEntries[idx].Alive)
     {
         return false;
@@ -288,7 +288,7 @@ void DX12AccelerationStructures::RecordBlasBuildBatch(CommandList& cmd,
         {
             continue;
         }
-        const size_t idx = static_cast<size_t>(req.Handle.GetRaw()) - 1u;
+        const size_t idx = static_cast<size_t>(req.Handle.id) - 1u;
         if (idx >= m_BlasEntries.size())
         {
             continue;
@@ -402,7 +402,7 @@ uint64_t DX12AccelerationStructures::GetBlasDeviceAddress(AccelerationStructureH
         return 0u;
     }
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const size_t idx = static_cast<size_t>(blas.GetRaw()) - 1u;
+    const size_t idx = static_cast<size_t>(blas.id) - 1u;
     if (idx >= m_BlasEntries.size() || !m_BlasEntries[idx].Alive)
     {
         return 0u;
@@ -419,7 +419,7 @@ void DX12AccelerationStructures::DestroyBlas(AccelerationStructureHandle blas)
         return;
     }
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const size_t idx = static_cast<size_t>(blas.GetRaw()) - 1u;
+    const size_t idx = static_cast<size_t>(blas.id) - 1u;
     if (idx >= m_BlasEntries.size() || !m_BlasEntries[idx].Alive)
     {
         return;
@@ -494,7 +494,7 @@ TlasSlotHandle DX12AccelerationStructures::AcquireTlasSlot(const char* debugName
         entry.DebugName = debugName;
     }
     m_TlasSlots.push_back(std::move(entry));
-    return TlasSlotHandle::FromRaw(static_cast<uint32_t>(m_TlasSlots.size()));
+    return TlasSlotHandle(static_cast<uint64_t>(m_TlasSlots.size()));
 }
 
 void DX12AccelerationStructures::ReleaseTlasSlot(TlasSlotHandle slot)
@@ -504,7 +504,7 @@ void DX12AccelerationStructures::ReleaseTlasSlot(TlasSlotHandle slot)
         return;
     }
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const size_t idx = static_cast<size_t>(slot.GetRaw()) - 1u;
+    const size_t idx = static_cast<size_t>(slot.id) - 1u;
     if (idx >= m_TlasSlots.size() || !m_TlasSlots[idx].Alive)
     {
         return;
@@ -530,7 +530,7 @@ bool DX12AccelerationStructures::PrepareTlas(TlasSlotHandle slot, uint32_t insta
         return false;
     }
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const size_t idx = static_cast<size_t>(slot.GetRaw()) - 1u;
+    const size_t idx = static_cast<size_t>(slot.id) - 1u;
     if (idx >= m_TlasSlots.size() || !m_TlasSlots[idx].Alive)
     {
         return false;
@@ -604,7 +604,7 @@ void DX12AccelerationStructures::RecordTlasBuild(CommandList& cmd,
     }
 
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const size_t idx = static_cast<size_t>(slot.GetRaw()) - 1u;
+    const size_t idx = static_cast<size_t>(slot.id) - 1u;
     if (idx >= m_TlasSlots.size() || !m_TlasSlots[idx].Alive)
     {
         return;
@@ -648,7 +648,7 @@ bool DX12AccelerationStructures::IsTlasBuilt(TlasSlotHandle slot) const
         return false;
     }
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const size_t idx = static_cast<size_t>(slot.GetRaw()) - 1u;
+    const size_t idx = static_cast<size_t>(slot.id) - 1u;
     return idx < m_TlasSlots.size() && m_TlasSlots[idx].Alive && m_TlasSlots[idx].Built;
 }
 
@@ -659,7 +659,7 @@ uint64_t DX12AccelerationStructures::GetTlasDeviceAddress(TlasSlotHandle slot) c
         return 0u;
     }
     std::lock_guard<std::mutex> lock(m_Mutex);
-    const size_t idx = static_cast<size_t>(slot.GetRaw()) - 1u;
+    const size_t idx = static_cast<size_t>(slot.id) - 1u;
     if (idx >= m_TlasSlots.size() || !m_TlasSlots[idx].Alive || !m_TlasSlots[idx].Resource)
     {
         return 0u;
@@ -759,15 +759,27 @@ void DX12AccelerationStructures::PreparePendingCompactions(std::vector<BlasCompa
             continue;
         }
 
-        entry.CompactedResource = std::move(compactedRes);
-        entry.CompactionScheduled = true;
+        const uint64_t oldGpuVa = entry.Resource->GetGPUVirtualAddress();
+        const uint64_t newGpuVa = compactedRes->GetGPUVirtualAddress();
 
-        BlasCompactionOp op{};
-        op.Handle = AccelerationStructureHandle::FromRaw(static_cast<uint32_t>(i + 1u));
-        op.SrcNative = entry.Resource->GetGPUVirtualAddress();
-        op.DstNative = entry.CompactedResource->GetGPUVirtualAddress();
-        op.CompactedSizeBytes = compactedBytes;
-        outOps.push_back(op);
+        m_Retired.push_back({m_CurrentFrame, entry.SizeBytes, std::move(entry.Resource)});
+        if (entry.PostBuildInfoBuffer)
+        {
+            m_Retired.push_back({m_CurrentFrame, 0u, std::move(entry.PostBuildInfoBuffer)});
+        }
+        if (entry.PostBuildReadbackBuffer)
+        {
+            m_Retired.push_back({m_CurrentFrame, 0u, std::move(entry.PostBuildReadbackBuffer)});
+        }
+        m_TotalBlasBytes = (m_TotalBlasBytes >= entry.SizeBytes) ? (m_TotalBlasBytes - entry.SizeBytes) : 0u;
+        entry.Resource = std::move(compactedRes);
+        entry.SizeBytes = compactedBytes;
+        m_TotalBlasBytes += entry.SizeBytes;
+        entry.CompactionScheduled = false;
+        entry.Compacted = true;
+        ++m_CompactedBlasCount;
+
+        outOps.push_back(BlasCompactionOp{oldGpuVa, newGpuVa});
     }
 }
 
@@ -790,7 +802,6 @@ void DX12AccelerationStructures::RecordBlasCompactions(CommandList& cmd,
         return;
     }
 
-    std::lock_guard<std::mutex> lock(m_Mutex);
     for (const BlasCompactionOp& op : ops)
     {
         if (op.SrcNative == 0u || op.DstNative == 0u)
@@ -799,40 +810,6 @@ void DX12AccelerationStructures::RecordBlasCompactions(CommandList& cmd,
         }
         list4->CopyRaytracingAccelerationStructure(
             op.DstNative, op.SrcNative, D3D12_RAYTRACING_ACCELERATION_STRUCTURE_COPY_MODE_COMPACT);
-
-        if (!op.Handle.IsValid())
-        {
-            continue;
-        }
-        const size_t idx = static_cast<size_t>(op.Handle.GetRaw()) - 1u;
-        if (idx >= m_BlasEntries.size() || !m_BlasEntries[idx].Alive)
-        {
-            continue;
-        }
-        BlasEntry& entry = m_BlasEntries[idx];
-        if (!entry.CompactedResource)
-        {
-            continue;
-        }
-        if (entry.Resource)
-        {
-            m_Retired.push_back({m_CurrentFrame, entry.SizeBytes, std::move(entry.Resource)});
-        }
-        if (entry.PostBuildInfoBuffer)
-        {
-            m_Retired.push_back({m_CurrentFrame, 0u, std::move(entry.PostBuildInfoBuffer)});
-        }
-        if (entry.PostBuildReadbackBuffer)
-        {
-            m_Retired.push_back({m_CurrentFrame, 0u, std::move(entry.PostBuildReadbackBuffer)});
-        }
-        m_TotalBlasBytes = (m_TotalBlasBytes >= entry.SizeBytes) ? (m_TotalBlasBytes - entry.SizeBytes) : 0u;
-        entry.Resource = std::move(entry.CompactedResource);
-        entry.SizeBytes = op.CompactedSizeBytes;
-        m_TotalBlasBytes += entry.SizeBytes;
-        entry.CompactionScheduled = false;
-        entry.Compacted = true;
-        ++m_CompactedBlasCount;
     }
 }
 
