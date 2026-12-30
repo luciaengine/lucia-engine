@@ -465,6 +465,55 @@ jobs:
           sudo xcode-select -s "${{ matrix.xcode }}"
           xcodebuild -version
           xcrun -sdk macosx metal-tt -version || xcodebuild -downloadComponent MetalToolchain
+      - name: Check macOS signing configuration
+        id: signing
+        shell: bash
+        env:
+          APPLE_DEVELOPER_ID_CERT_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12 }}
+          APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
+          APPLE_NOTARY_API_KEY_P8: ${{ secrets.APPLE_NOTARY_API_KEY_P8 }}
+          APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
+          APPLE_NOTARY_ISSUER_ID: ${{ vars.APPLE_NOTARY_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          missing=()
+          for var in APPLE_DEVELOPER_ID_CERT_P12 APPLE_DEVELOPER_ID_CERT_PASSWORD APPLE_NOTARY_API_KEY_P8 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
+            if [ -z "${!var:-}" ]; then
+              missing+=("$var")
+            fi
+          done
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "Apple Developer ID signing and notarization are configured; running key preflight."
+            tmp_key="$RUNNER_TEMP/preflight-notary-key.p8"
+            trap 'rm -f "$tmp_key"' EXIT
+            python3 - "$tmp_key" <<'PY'
+          import base64, os, sys
+          raw = os.environ["APPLE_NOTARY_API_KEY_P8"].strip()
+          if "BEGIN PRIVATE KEY" in raw:
+              data = raw.replace("\\n", "\n").replace("\r\n", "\n").encode("utf-8")
+          else:
+              compact = "".join(raw.split())
+              data = base64.b64decode(compact, validate=True)
+              if b"BEGIN PRIVATE KEY" in data:
+                  data = data.replace(b"\r\n", b"\n")
+          if not data.endswith(b"\n"):
+              data += b"\n"
+          with open(sys.argv[1], "wb") as f:
+              f.write(data)
+          PY
+            chmod 600 "$tmp_key"
+            openssl pkey -in "$tmp_key" -noout
+            xcrun notarytool history \
+              --key "$tmp_key" \
+              --key-id "$APPLE_NOTARY_KEY_ID" \
+              --issuer "$APPLE_NOTARY_ISSUER_ID" >/dev/null
+            echo "Notary API key preflight passed."
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            IFS=', '
+            echo "::notice::macOS bundles will be packaged ad-hoc signed (missing signing configuration: ${missing[*]})."
+          fi
       - name: Install build dependencies
         run: brew install ninja pkg-config molten-vk autoconf autoconf-archive automake libtool
       - uses: actions/setup-node@v4
@@ -531,30 +580,6 @@ jobs:
           fi
           cp LICENSE THIRD_PARTY_NOTICES.md "$raw/"
           echo "STAGE_DIR=$raw" >> "$GITHUB_ENV"
-      - name: Check macOS signing configuration
-        id: signing
-        shell: bash
-        env:
-          APPLE_DEVELOPER_ID_CERT_P12: ${{ secrets.APPLE_DEVELOPER_ID_CERT_P12 }}
-          APPLE_DEVELOPER_ID_CERT_PASSWORD: ${{ secrets.APPLE_DEVELOPER_ID_CERT_PASSWORD }}
-          APPLE_NOTARY_API_KEY_P8: ${{ secrets.APPLE_NOTARY_API_KEY_P8 }}
-          APPLE_NOTARY_KEY_ID: ${{ vars.APPLE_NOTARY_KEY_ID }}
-          APPLE_NOTARY_ISSUER_ID: ${{ vars.APPLE_NOTARY_ISSUER_ID }}
-        run: |
-          missing=()
-          for var in APPLE_DEVELOPER_ID_CERT_P12 APPLE_DEVELOPER_ID_CERT_PASSWORD APPLE_NOTARY_API_KEY_P8 APPLE_NOTARY_KEY_ID APPLE_NOTARY_ISSUER_ID; do
-            if [ -z "${!var:-}" ]; then
-              missing+=("$var")
-            fi
-          done
-          if [ "${#missing[@]}" -eq 0 ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-            echo "Apple Developer ID signing and notarization are configured; macOS bundles will be signed and notarized."
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            IFS=', '
-            echo "::notice::macOS bundles will be packaged ad-hoc signed (missing signing configuration: ${missing[*]})."
-          fi
       - name: Sign, notarize, and verify macOS bundles
         if: steps.signing.outputs.enabled == 'true'
         shell: bash
@@ -588,12 +613,23 @@ jobs:
           trap cleanup EXIT
           printf '%s' "$APPLE_DEVELOPER_ID_CERT_P12" | base64 --decode > "$cert_p12"
           chmod 600 "$cert_p12"
-          if [[ "$APPLE_NOTARY_API_KEY_P8" == *"BEGIN PRIVATE KEY"* ]]; then
-            printf '%s\n' "$APPLE_NOTARY_API_KEY_P8" > "$key_p8"
-          else
-            printf '%s' "$APPLE_NOTARY_API_KEY_P8" | base64 --decode > "$key_p8"
-          fi
+          python3 - "$key_p8" <<'PY'
+          import base64, os, sys
+          raw = os.environ["APPLE_NOTARY_API_KEY_P8"].strip()
+          if "BEGIN PRIVATE KEY" in raw:
+              data = raw.replace("\\n", "\n").replace("\r\n", "\n").encode("utf-8")
+          else:
+              compact = "".join(raw.split())
+              data = base64.b64decode(compact, validate=True)
+              if b"BEGIN PRIVATE KEY" in data:
+                  data = data.replace(b"\r\n", b"\n")
+          if not data.endswith(b"\n"):
+              data += b"\n"
+          with open(sys.argv[1], "wb") as f:
+              f.write(data)
+          PY
           chmod 600 "$key_p8"
+          openssl pkey -in "$key_p8" -noout
           security create-keychain -p "$kc_pass" "$keychain"
           security set-keychain-settings "$keychain"
           security unlock-keychain -p "$kc_pass" "$keychain"
