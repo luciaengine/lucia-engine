@@ -2843,8 +2843,72 @@ void EditorApplication::BeginMainWindowAndDevice(JobSystem::JobChannel& startupC
         Platform::GetPrimaryMonitorWorkArea(workOriginX, workOriginY, workW, workH);
     }
     const std::filesystem::path startupSettingsRoot = ResolveStartupProjectSettingsRoot(GetConfig());
+    // Dispatch device creation + pipeline cache load before Window creation: neither
+    // needs the native window, so the ~294 ms Cocoa/GLFW window creation overlaps it.
+    const auto startupMonitors = Platform::EnumerateMonitors();
+    int initialMonitorIndex = -1;
+    if (m_WindowRectOverride && m_WindowHasPosition)
+    {
+        for (const auto& monitor : startupMonitors)
+        {
+            if (m_WindowRectOverride->X >= monitor.x &&
+                m_WindowRectOverride->X < monitor.x + monitor.width &&
+                m_WindowRectOverride->Y >= monitor.y &&
+                m_WindowRectOverride->Y < monitor.y + monitor.height)
+            {
+                initialMonitorIndex = monitor.index;
+                break;
+            }
+        }
+    }
+    if (initialMonitorIndex < 0)
+    {
+        for (const auto& monitor : startupMonitors)
+        {
+            if (monitor.primary)
+            {
+                initialMonitorIndex = monitor.index;
+                break;
+            }
+        }
+    }
+    if (initialMonitorIndex < 0 && !startupMonitors.empty())
+        initialMonitorIndex = startupMonitors.front().index;
+
+    DeviceDesc desc{};
+    desc.preferredAPI = LoadPreferredGraphicsApi();
+    desc.enableSwapchain = true;
+    desc.pipelineCacheDirectory = GameEngine::Editor::GetEditorGlobalPaths().userCacheRoot / "PipelineCache";
+    desc.allowFaultInjectionFromEnvironment = true;
+    desc.applicationName = GetConfig().Name;
+    if (Engine::Renderer::ShouldEnableVkValidation())
+    {
+        desc.enableDebugLayer = true;
+    }
+    {
+        auto prefs = Editor::OpenEditorPreferences();
+        std::string err;
+        prefs.Load(&err);
+        bool vsync = true;
+        prefs.TryGetBool("performance.vsync", vsync);
+        // GE_VSYNC overrides the saved preference (diagnostics / forced runs).
+        if (const char* vsyncEnv = std::getenv("GE_VSYNC"))
+        {
+            if (vsyncEnv[0] != '\0')
+                vsync = (vsyncEnv[0] != '0');
+        }
+        desc.vsync = vsync;
+    }
+    Editor::HdrOutputController::ConfigureStartupDeviceDesc(desc, startupSettingsRoot, initialMonitorIndex);
+
+    // The device needs neither the window nor the engine's later startup work, so it is
+    // created on a job while they run. Ownership is centralized in RenderDeviceContext so
+    // shutdown ordering is consistent.
+    mainCtx->renderCtx = std::make_unique<GameEngine::Engine::Renderer::RenderDeviceContext>();
+    mainCtx->renderCtx->BeginDeviceCreation(startupChannel, desc);
+
     // rendering.hdr.targetDisplay gates whether HDR engages on the window's monitor, it
-    // does not place the window. The saved HDR mode itself reaches the swapchain below,
+    // does not place the window. The saved HDR mode itself reaches the swapchain above,
     // via ConfigureStartupDeviceDesc.
     // The window size is the larger of the configured size and the work area.
     windowWidth = std::max(windowWidth, static_cast<int>(workW));
@@ -2876,9 +2940,8 @@ void EditorApplication::BeginMainWindowAndDevice(JobSystem::JobChannel& startupC
     if (m_WindowRectOverride && m_WindowHasPosition)
         mainCtx->window->SetPosition(m_WindowRectOverride->X, m_WindowRectOverride->Y);
     {
-        const auto monitors = Platform::EnumerateMonitors();
-        Logger::Log::Info("Editor: detected {} monitor(s)", monitors.size());
-        for (const auto& monitor : monitors)
+        Logger::Log::Info("Editor: detected {} monitor(s)", startupMonitors.size());
+        for (const auto& monitor : startupMonitors)
         {
             Logger::Log::Info("Editor: monitor[{}] '{}' primary={} pos={}x{} size={}x{} work={}x{}+{}+{} refresh={:.1f}Hz hdrAvailable={} hdrActive={}",
                               monitor.index,
@@ -2916,38 +2979,6 @@ void EditorApplication::BeginMainWindowAndDevice(JobSystem::JobChannel& startupC
     Logger::Log::Info("[Startup] Window creation: {:.1f}ms",
                       std::chrono::duration<double, std::milli>(std::chrono::high_resolution_clock::now() - tWindow).count());
 
-    DeviceDesc desc{};
-    desc.preferredAPI = LoadPreferredGraphicsApi();
-    desc.enableSwapchain = true;
-    desc.pipelineCacheDirectory = GameEngine::Editor::GetEditorGlobalPaths().userCacheRoot / "PipelineCache";
-    desc.allowFaultInjectionFromEnvironment = true;
-    desc.applicationName = GetConfig().Name;
-    if (Engine::Renderer::ShouldEnableVkValidation())
-    {
-        desc.enableDebugLayer = true;
-    }
-    {
-        auto prefs = Editor::OpenEditorPreferences();
-        std::string err;
-        prefs.Load(&err);
-        bool vsync = true;
-        prefs.TryGetBool("performance.vsync", vsync);
-        // GE_VSYNC overrides the saved preference (diagnostics / forced runs).
-        if (const char* vsyncEnv = std::getenv("GE_VSYNC"))
-        {
-            if (vsyncEnv[0] != '\0')
-                vsync = (vsyncEnv[0] != '0');
-        }
-        desc.vsync = vsync;
-    }
-    const int initialMonitorIndex = mainCtx->window ? mainCtx->window->GetActiveMonitorIndex() : -1;
-    Editor::HdrOutputController::ConfigureStartupDeviceDesc(desc, startupSettingsRoot, initialMonitorIndex);
-
-    // The device needs neither the window nor the engine's later startup work, so it is
-    // created on a job while they run. Ownership is centralized in RenderDeviceContext so
-    // shutdown ordering is consistent.
-    mainCtx->renderCtx = std::make_unique<GameEngine::Engine::Renderer::RenderDeviceContext>();
-    mainCtx->renderCtx->BeginDeviceCreation(startupChannel, desc);
     m_StartupMainWindow = std::move(mainCtx);
 }
 

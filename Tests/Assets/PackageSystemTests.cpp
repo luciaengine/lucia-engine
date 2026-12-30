@@ -1715,6 +1715,17 @@ TEST(PackageCodeDiscovery, MissingRootYieldsNoModules)
     EXPECT_TRUE(DiscoverPackageCodeModules(fs::path(), "ghost").empty());
 }
 
+TEST(PackageCodeDiscovery, AssetIgnoreSkipsNativeDirectory)
+{
+    const TestUtils::ScopedTempDir tmp(TestUtils::MakeUniqueTempDirectory("ge_pkg_discovery_ignore"));
+    const fs::path root = tmp.Path() / "shallow-water";
+    WriteTextFile(root / ".assetignore", "Native/\n");
+    WriteTextFile(root / "Native" / "ApicSplashSystem.cpp", "void Dummy() {}\n");
+    WriteTextFile(root / "Native" / "ApicSplashSystem.h", "void Dummy();\n");
+
+    EXPECT_TRUE(DiscoverPackageCodeModules(root, "shallow-water").empty());
+}
+
 // The one module fact discovery cannot answer: a shipped binaries directory
 // holds no source, so the manifest still declares it and it lands on the
 // module whose language and kind it names.

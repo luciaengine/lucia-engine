@@ -1676,7 +1676,9 @@ void AddOwnedPluginSystems(ECS::SystemScheduleBuilder& schedule,
 void RegisterLateRenderingPlugin(Engine::Renderer::RenderingLoop& renderingLoop,
                                  ECS::World* primaryWorld,
                                  Plugins::IEnginePlugin& plugin,
-                                 Plugins::EnginePluginContext& context)
+                                 Plugins::EnginePluginContext& context,
+                                 bool deferScheduleSolve,
+                                 bool& pendingScheduleSolve)
 {
     const char* pluginIdentifier = plugin.GetDescriptor().Id;
     plugin.RegisterEngineComponents();
@@ -1689,12 +1691,26 @@ void RegisterLateRenderingPlugin(Engine::Renderer::RenderingLoop& renderingLoop,
     AddOwnedPluginSystems(schedule, plugin, context);
     if (schedule.GetRegistrationCount() != registrationsBefore ||
         schedule.HasPendingRetirements())
-        renderingLoop.IntegrateLateSystems();
+    {
+        if (deferScheduleSolve)
+            pendingScheduleSolve = true;
+        else
+            renderingLoop.IntegrateLateSystems();
+    }
     plugin.OnRuntimeInitialized(context);
-    Logger::Log::Info(
-        "Engine plugin '{}' registered after runtime init — hooks replayed; "
-        "its systems run at their declared phase/order (schedule re-solved)",
-        pluginIdentifier ? pluginIdentifier : "<null>");
+    if (deferScheduleSolve)
+    {
+        Logger::Log::Info(
+            "Engine plugin '{}' registered after runtime init — hooks replayed; schedule re-solve batched",
+            pluginIdentifier ? pluginIdentifier : "<null>");
+    }
+    else
+    {
+        Logger::Log::Info(
+            "Engine plugin '{}' registered after runtime init — hooks replayed; "
+            "its systems run at their declared phase/order (schedule re-solved)",
+            pluginIdentifier ? pluginIdentifier : "<null>");
+    }
 }
 } // namespace
 
@@ -1811,10 +1827,33 @@ bool EngineCore::EnableRenderingLoop(Engine::Renderer::IWorldRenderer* worldRend
 
         // Late plugins contribute to the persistent schedule and re-solve its
         // wave plan so their declared dependencies retain their ordering.
+        // Batch scope from NativeScriptManager coalesces N plugin loads into one solve.
+        m_LatePluginBatchDepth = 0;
+        m_PendingLatePluginScheduleSolve = false;
+        if (m_NativeScriptManager)
+        {
+            m_NativeScriptManager->SetOnLoadBatchScope([this](bool begin) {
+                if (begin)
+                {
+                    ++m_LatePluginBatchDepth;
+                }
+                else
+                {
+                    if (m_LatePluginBatchDepth > 0)
+                        --m_LatePluginBatchDepth;
+                    if (m_LatePluginBatchDepth == 0 && m_PendingLatePluginScheduleSolve && m_RenderingLoop)
+                    {
+                        m_PendingLatePluginScheduleSolve = false;
+                        m_RenderingLoop->IntegrateLateSystems();
+                    }
+                }
+            });
+        }
         Plugins::EnginePluginRegistry::Get().SetLateRegistrationHandler(
             [this, pluginContext](Plugins::IEnginePlugin& plugin) mutable
             {
-                RegisterLateRenderingPlugin(*m_RenderingLoop, m_PrimaryWorld.get(), plugin, pluginContext);
+                RegisterLateRenderingPlugin(*m_RenderingLoop, m_PrimaryWorld.get(), plugin, pluginContext,
+                                            m_LatePluginBatchDepth > 0, m_PendingLatePluginScheduleSolve);
             });
 
         Logger::Log::Info("Engine-managed rendering loop enabled");
@@ -1823,6 +1862,10 @@ bool EngineCore::EnableRenderingLoop(Engine::Renderer::IWorldRenderer* worldRend
     catch (const std::exception& e)
     {
         Logger::Log::Error("EnableRenderingLoop exception: {}", e.what());
+        if (m_NativeScriptManager)
+            m_NativeScriptManager->SetOnLoadBatchScope({});
+        m_LatePluginBatchDepth = 0;
+        m_PendingLatePluginScheduleSolve = false;
         Plugins::EnginePluginRegistry::Get().SetLateRegistrationHandler({});
         m_RenderingLoop.reset();
         m_RenderingLoopEnabled = false;
@@ -1833,6 +1876,10 @@ bool EngineCore::EnableRenderingLoop(Engine::Renderer::IWorldRenderer* worldRend
     catch (...)
     {
         Logger::Log::Error("EnableRenderingLoop unknown exception");
+        if (m_NativeScriptManager)
+            m_NativeScriptManager->SetOnLoadBatchScope({});
+        m_LatePluginBatchDepth = 0;
+        m_PendingLatePluginScheduleSolve = false;
         Plugins::EnginePluginRegistry::Get().SetLateRegistrationHandler({});
         m_RenderingLoop.reset();
         m_RenderingLoopEnabled = false;
@@ -1860,6 +1907,10 @@ void EngineCore::DisableRenderingLoop()
 {
     if (!m_RenderingLoopEnabled)
         return;
+    if (m_NativeScriptManager)
+        m_NativeScriptManager->SetOnLoadBatchScope({});
+    m_LatePluginBatchDepth = 0;
+    m_PendingLatePluginScheduleSolve = false;
     Plugins::EnginePluginRegistry::Get().SetLateRegistrationHandler({});
     Plugins::EnginePluginRegistry::Get().OnRuntimeShutdown();
     m_RenderingLoopEnabled = false;

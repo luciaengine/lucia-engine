@@ -1,11 +1,14 @@
 #include "Startup/BuiltinAssetSync.h"
 
+#include "Types/Fnv1a.h"
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h" // ToLowerAscii (header-only; keeps this TU Engine-link-free)
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <format>
 #include <fstream>
 #include <system_error>
 #include <unordered_set>
@@ -273,6 +276,94 @@ bool PruneStaleOwnedFiles(const fs::path& dstRoot,
         return false;
     }
 
+    return true;
+}
+
+fs::path BuiltinStampPathFor(const fs::path& mirrorRoot)
+{
+    const fs::path mirror = mirrorRoot.has_filename() ? mirrorRoot : mirrorRoot.parent_path();
+    return mirror.parent_path() / (mirror.filename().string() + ".builtin-stamp");
+}
+
+std::string ComputeInstallTreeSignature(const fs::path& installRoot,
+                                        const fs::path& executablePath)
+{
+    std::error_code ec;
+    if (installRoot.empty() || !fs::is_directory(installRoot, ec) || ec)
+        return {};
+
+    auto hashPathMeta = [](std::uint64_t hash, const fs::path& path, bool includeSize) -> std::uint64_t {
+        const std::string normalized = path.lexically_normal().generic_string();
+        hash = Hashing::Fnv1a64(normalized, hash);
+        std::error_code metaEc;
+        const auto mtime = fs::last_write_time(path, metaEc);
+        const std::int64_t ns = metaEc ? 0
+            : std::chrono::duration_cast<std::chrono::nanoseconds>(mtime.time_since_epoch()).count();
+        hash = Hashing::Fnv1a64Value(hash, ns);
+        if (includeSize)
+        {
+            metaEc.clear();
+            const std::uintmax_t size = fs::file_size(path, metaEc);
+            hash = Hashing::Fnv1a64Value(hash, static_cast<std::uint64_t>(metaEc ? 0 : size));
+        }
+        return hash;
+    };
+
+    std::uint64_t hash = Hashing::kFnv1a64OffsetBasis;
+    hash = hashPathMeta(hash, installRoot, /*includeSize=*/false);
+    if (!executablePath.empty())
+        hash = hashPathMeta(hash, executablePath, /*includeSize=*/true);
+
+    const fs::path stageStamp = installRoot / ".stage-assets.stamp";
+    ec.clear();
+    if (fs::is_regular_file(stageStamp, ec) && !ec)
+        hash = hashPathMeta(hash, stageStamp, /*includeSize=*/true);
+
+    std::vector<fs::path> childDirs;
+    ec.clear();
+    for (fs::directory_iterator it(installRoot, ec), end; !ec && it != end; it.increment(ec))
+    {
+        std::error_code entryEc;
+        if (it->is_directory(entryEc) && !entryEc)
+            childDirs.push_back(it->path());
+    }
+    std::sort(childDirs.begin(), childDirs.end());
+    for (const fs::path& dir : childDirs)
+        hash = hashPathMeta(hash, dir, /*includeSize=*/false);
+
+    return std::format("{:x}", hash);
+}
+
+bool IsBuiltinMirrorStampCurrent(const fs::path& stampPath,
+                                 std::string_view expectedSignature)
+{
+    if (expectedSignature.empty())
+        return false;
+
+    std::ifstream in(stampPath, std::ios::binary);
+    if (!in)
+        return false;
+
+    std::string stored((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    while (!stored.empty() && (stored.back() == '\r' || stored.back() == '\n' || stored.back() == ' '))
+        stored.pop_back();
+    return stored == expectedSignature;
+}
+
+bool WriteBuiltinMirrorStamp(const fs::path& stampPath,
+                             std::string_view signature,
+                             std::string* outError)
+{
+    std::error_code ec;
+    fs::create_directories(stampPath.parent_path(), ec);
+    std::ofstream out(stampPath, std::ios::binary | std::ios::trunc);
+    out << signature << '\n';
+    out.flush();
+    if (!out)
+    {
+        if (outError) *outError = "Failed to write builtin asset stamp: " + stampPath.string();
+        return false;
+    }
     return true;
 }
 } // namespace GameEngine::Editor::Startup

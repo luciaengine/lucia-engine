@@ -251,3 +251,73 @@ TEST_F(BuiltinAssetSyncTest, EachMirrorPrunesAgainstItsOwnManifest)
     ASSERT_TRUE(SyncShaderMirror(installA, mirrorA, &err)) << err;
     EXPECT_FALSE(fs::exists(mirrorA / "Shaders/retired.glsl"));
 }
+
+TEST_F(BuiltinAssetSyncTest, StampMatchSkipsSyncAndMismatchInvalidates)
+{
+    const fs::path exe = m_Root / "Editor";
+    WriteFile(m_Src / "UI/theme.css", "v1");
+    WriteFile(exe, "bin-v1");
+
+    const fs::path stampPath = BuiltinStampPathFor(m_Dst);
+    EXPECT_EQ(BuiltinStampPathFor(m_Root / "mirror/"), m_Root / "mirror.builtin-stamp");
+
+    const std::string sig1 = ComputeInstallTreeSignature(m_Src, exe);
+    ASSERT_FALSE(sig1.empty());
+    EXPECT_FALSE(IsBuiltinMirrorStampCurrent(stampPath, sig1));
+
+    std::string err;
+    ASSERT_TRUE(WriteBuiltinMirrorStamp(stampPath, sig1, &err)) << err;
+    EXPECT_TRUE(IsBuiltinMirrorStampCurrent(stampPath, sig1));
+    EXPECT_FALSE(IsBuiltinMirrorStampCurrent(stampPath, sig1 + "x"));
+
+    // Changing the executable size invalidates the signature.
+    WriteFile(exe, "bin-v2-longer");
+    const std::string sig2 = ComputeInstallTreeSignature(m_Src, exe);
+    ASSERT_FALSE(sig2.empty());
+    EXPECT_NE(sig1, sig2);
+    EXPECT_FALSE(IsBuiltinMirrorStampCurrent(stampPath, sig2));
+
+    // Adding a new immediate child directory invalidates the signature.
+    WriteFile(m_Src / "Shaders/a.glsl", "s");
+    const std::string sig3 = ComputeInstallTreeSignature(m_Src, exe);
+    EXPECT_NE(sig2, sig3);
+
+    // Missing install root yields empty signature and never matches.
+    EXPECT_TRUE(ComputeInstallTreeSignature(m_Root / "missing", exe).empty());
+    EXPECT_FALSE(IsBuiltinMirrorStampCurrent(stampPath, ""));
+}
+
+TEST_F(BuiltinAssetSyncTest, SinglePassRootRefreshCoversMissingChangedAndPruned)
+{
+    WriteFile(m_Src / "UI/theme.css", "shipped-v1");
+    WriteFile(m_Src / "Shaders/a.glsl", "s1");
+    WriteFile(m_Dst / "UI/user-custom.css", "keep-me");
+
+    std::string err;
+    std::vector<std::string> shipped;
+    BuiltinSyncStats first;
+    ASSERT_TRUE(RefreshOwnedTree(m_Src, m_Dst, {.RelativeRoot = "", .AssetKind = "editor asset"},
+                                 shipped, first, &err))
+        << err;
+    ASSERT_TRUE(PruneStaleOwnedFiles(m_Dst, m_Manifest, shipped, first, &err)) << err;
+    EXPECT_EQ(first.Copied, 2u);
+    EXPECT_EQ(first.SkippedIdentical, 0u);
+    EXPECT_EQ(first.RemovedStale, 0u);
+    EXPECT_EQ(ReadFile(m_Dst / "UI/theme.css"), "shipped-v1");
+    EXPECT_EQ(ReadFile(m_Dst / "UI/user-custom.css"), "keep-me");
+
+    // Update one file, remove another: one root pass updates and prune removes only stale builtin.
+    WriteFile(m_Src / "UI/theme.css", "shipped-v2");
+    fs::remove(m_Src / "Shaders/a.glsl");
+    shipped.clear();
+    BuiltinSyncStats second;
+    ASSERT_TRUE(RefreshOwnedTree(m_Src, m_Dst, {.RelativeRoot = "", .AssetKind = "editor asset"},
+                                 shipped, second, &err))
+        << err;
+    ASSERT_TRUE(PruneStaleOwnedFiles(m_Dst, m_Manifest, shipped, second, &err)) << err;
+    EXPECT_EQ(second.Copied, 1u);
+    EXPECT_EQ(second.RemovedStale, 1u);
+    EXPECT_EQ(ReadFile(m_Dst / "UI/theme.css"), "shipped-v2");
+    EXPECT_FALSE(fs::exists(m_Dst / "Shaders/a.glsl"));
+    EXPECT_EQ(ReadFile(m_Dst / "UI/user-custom.css"), "keep-me");
+}

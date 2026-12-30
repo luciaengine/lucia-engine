@@ -2799,3 +2799,78 @@ TEST(NativeScriptManager, PrebuiltOnlyPackageWithMissingBinaryFailsWithoutRunnin
 
     manager.Shutdown();
 }
+
+TEST(NativeScriptManager, LoadBatchScopeBracketsKickBuildOnce)
+{
+    const GameEngine::TestUtils::ScopedTempDir scratch(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("ge_nsm_batch_scope"));
+    ns::NativeScriptManager manager;
+    ASSERT_TRUE(manager.Initialize(nullptr));
+
+    std::vector<std::string> events;
+    manager.SetOnLoadBatchScope([&events](bool begin) {
+        events.push_back(begin ? "begin" : "end");
+    });
+    manager.SetBuildCompletedCallback([&events](const ns::NativeBuildResult&) {
+        events.push_back("complete");
+    });
+
+    ns::NativeBuildConfig pkgA;
+    pkgA.ModuleName = "PrebuiltA";
+    pkgA.PrebuiltDir = scratch.Path() / "missing_a";
+    pkgA.BuildDir = scratch.Path() / "build_a";
+    ns::NativeBuildConfig pkgB;
+    pkgB.ModuleName = "PrebuiltB";
+    pkgB.PrebuiltDir = scratch.Path() / "missing_b";
+    pkgB.BuildDir = scratch.Path() / "build_b";
+
+    manager.SetPackageModuleConfigs({pkgA, pkgB});
+    manager.RequestRebuild();
+    manager.Tick();
+
+    EXPECT_EQ(events, (std::vector<std::string>{"begin", "complete", "complete", "end"}));
+
+    manager.Shutdown();
+}
+
+TEST(NativeScriptManager, WatchSourcesSkipsModulesWithUsablePrebuiltBinary)
+{
+    const GameEngine::TestUtils::ScopedTempDir scratch(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("ge_nsm_skip_prebuilt_watch"));
+    const GE_ToolchainFingerprint host = ns::HostToolchainFingerprint();
+
+    ns::NativeBuildConfig prebuiltPkg;
+    prebuiltPkg.ModuleName = "ShippedPkg";
+    prebuiltPkg.SourceDir = scratch.Path() / "ShippedPkg" / "Native";
+    prebuiltPkg.PackageRootDir = scratch.Path() / "ShippedPkg";
+    prebuiltPkg.PrebuiltDir = scratch.Path() / "ShippedPkg" / "Binaries";
+    WriteFileInTree(prebuiltPkg.SourceDir / "Shipped.cpp", "void Shipped() {}\n");
+    const fs::path platformDir = prebuiltPkg.PrebuiltDir / ns::PrebuiltPlatformDirName(host);
+    WriteFileInTree(platformDir / ns::PrebuiltModuleFileName("ShippedPkg"), "fake-binary");
+
+    ns::NativeBuildConfig sourcePkg;
+    sourcePkg.ModuleName = "SourceOnlyPkg";
+    sourcePkg.SourceDir = scratch.Path() / "SourceOnlyPkg" / "Native";
+    sourcePkg.PackageRootDir = scratch.Path() / "SourceOnlyPkg";
+    WriteFileInTree(sourcePkg.SourceDir / "SourceOnly.cpp", "void SourceOnly() {}\n");
+
+    {
+        ns::NativeScriptManager manager;
+        ASSERT_TRUE(manager.Initialize(nullptr));
+        manager.SetPackageModuleConfigs({prebuiltPkg, sourcePkg});
+        manager.WatchSources();
+        EXPECT_FALSE(ManagerTakesTheWrite(manager, prebuiltPkg.SourceDir, prebuiltPkg.SourceDir / "Shipped.cpp"));
+        EXPECT_TRUE(ManagerTakesTheWrite(manager, sourcePkg.SourceDir, sourcePkg.SourceDir / "SourceOnly.cpp"));
+        manager.Shutdown();
+    }
+
+    {
+        GameEngine::Testing::ScopedEnvVar watchOverride("GE_WATCH_PREBUILT_PACKAGES", "1");
+        ns::NativeScriptManager manager;
+        ASSERT_TRUE(manager.Initialize(nullptr));
+        manager.SetPackageModuleConfigs({prebuiltPkg, sourcePkg});
+        manager.WatchSources();
+        EXPECT_TRUE(ManagerTakesTheWrite(manager, prebuiltPkg.SourceDir, prebuiltPkg.SourceDir / "Shipped.cpp"));
+        manager.Shutdown();
+    }
+}

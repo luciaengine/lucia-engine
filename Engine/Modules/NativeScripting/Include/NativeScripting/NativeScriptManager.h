@@ -168,6 +168,15 @@ public:
         m_OnAfterReload = std::move(afterLoad);
     }
 
+    // Optional scope bracket around a synchronous multi-module load batch in KickBuild().
+    // EngineCore uses this to defer ECS schedule re-solves until all modules in the batch
+    // have registered, avoiding N redundant solves during startup.
+    using LoadBatchScopeCallback = std::function<void(bool begin)>;
+    void SetOnLoadBatchScope(LoadBatchScopeCallback callback)
+    {
+        m_OnLoadBatchScope = std::move(callback);
+    }
+
     /// Called before a refused module image is unmapped, with the module id and aborted generation.
     /// Every registration stamped with that generation must be dropped while the image is mapped.
     using ModuleRegistrationPurgeHandler =
@@ -547,6 +556,7 @@ private:
     BuildStartedCallback m_OnBuildStarted;
     ReloadHook m_OnBeforeReload;
     ReloadHook m_OnAfterReload;
+    LoadBatchScopeCallback m_OnLoadBatchScope;
     Event<std::string_view, std::uint64_t> m_ModuleRegistrationPurge;
     ModuleReloadReconcileHandler m_ModuleReconcile;
     EditorModulePinReport m_EditorModulePinReport;

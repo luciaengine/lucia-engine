@@ -578,6 +578,8 @@ class EngineCore
     // Native C++ user-script hot-reload manager (watches .cpp/.h/.hpp; builds land in C10+).
     UniquePtr<NativeScripting::NativeScriptManager> m_NativeScriptManager;
     EventSubscription m_ModulePurgeSubscription;
+    int m_LatePluginBatchDepth = 0;
+    bool m_PendingLatePluginScheduleSolve = false;
 
     // The "Engine startup" channel (GetStartupChannel); created by Initialize after the
     // job system, destroyed by Shutdown (and a failed Initialize) before it.

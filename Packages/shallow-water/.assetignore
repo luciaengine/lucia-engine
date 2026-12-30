@@ -1,0 +1,4 @@
+# Native/ is a static CMake library compiled only for ShallowWaterTests; runtime
+# shallow-water lives in Engine/Modules/Ocean. Ignoring Native/ keeps package
+# code discovery from building an empty dynamic module on every editor launch.
+Native/

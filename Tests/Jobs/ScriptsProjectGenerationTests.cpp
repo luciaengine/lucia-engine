@@ -633,3 +633,46 @@ TEST(ScriptsProjectGeneration, DeletedProjectIsCreatedAgainWithNotice)
 
     mgr.Shutdown();
 }
+
+TEST(ScriptsProjectGeneration, PackageModuleCompileStampTracksInputsAndReferences)
+{
+    const TestUtils::ScopedTempDir tmp(TestUtils::MakeUniqueTempDirectory("GE_PkgCsCompileStamp"));
+    const std::filesystem::path root = tmp.Path();
+    const std::filesystem::path csproj = root / "Ravine.Script.csproj";
+    const std::filesystem::path srcDir = root / "src";
+    const std::filesystem::path refDll = root / "refs" / "Dep.dll";
+    const std::filesystem::path engineBin = root / "engine";
+
+    WriteFileText(csproj, "<Project Sdk=\"Microsoft.NET.Sdk\" />");
+    WriteFileText(srcDir / "Entry.cs", "public class Entry {}");
+    WriteFileText(refDll, "dep-v1");
+    WriteFileText(engineBin / "GameEngine.Core.dll", "core-v1");
+
+    const std::string base = ScriptManager::ComputePackageModuleCompileStamp(
+        "Release", "Ravine.Script", {"DEF_A"}, csproj, srcDir, {refDll}, engineBin);
+    ASSERT_FALSE(base.empty());
+    EXPECT_EQ(base, ScriptManager::ComputePackageModuleCompileStamp(
+                        "Release", "Ravine.Script", {"DEF_A"}, csproj, srcDir, {refDll}, engineBin));
+
+    // Define change invalidates.
+    EXPECT_NE(base, ScriptManager::ComputePackageModuleCompileStamp(
+                        "Release", "Ravine.Script", {"DEF_B"}, csproj, srcDir, {refDll}, engineBin));
+
+    // Source file edit (size change) invalidates.
+    WriteFileText(srcDir / "Entry.cs", "public class Entry { public int X; }");
+    const std::string afterSrc = ScriptManager::ComputePackageModuleCompileStamp(
+        "Release", "Ravine.Script", {"DEF_A"}, csproj, srcDir, {refDll}, engineBin);
+    EXPECT_NE(base, afterSrc);
+
+    // Reference DLL edit invalidates.
+    WriteFileText(refDll, "dep-v2-longer");
+    const std::string afterRef = ScriptManager::ComputePackageModuleCompileStamp(
+        "Release", "Ravine.Script", {"DEF_A"}, csproj, srcDir, {refDll}, engineBin);
+    EXPECT_NE(afterSrc, afterRef);
+
+    // Engine DLL edit invalidates.
+    WriteFileText(engineBin / "GameEngine.Core.dll", "core-v2-longer");
+    const std::string afterEngine = ScriptManager::ComputePackageModuleCompileStamp(
+        "Release", "Ravine.Script", {"DEF_A"}, csproj, srcDir, {refDll}, engineBin);
+    EXPECT_NE(afterRef, afterEngine);
+}

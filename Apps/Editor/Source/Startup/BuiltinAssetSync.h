@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace GameEngine::Editor::Startup
@@ -59,4 +60,23 @@ bool PruneStaleOwnedFiles(const std::filesystem::path& dstRoot,
                           const std::vector<std::string>& currentShippedFiles,
                           BuiltinSyncStats& stats,
                           std::string* outError);
+
+// The fast-skip stamp file for the mirror at mirrorRoot: <mirrorRoot>.builtin-stamp,
+// beside the mirror and its prune manifest.
+std::filesystem::path BuiltinStampPathFor(const std::filesystem::path& mirrorRoot);
+
+// Computes a lightweight signature covering installRoot, executablePath (size and
+// mtime), and installRoot's immediate child directories' mtimes (plus
+// .stage-assets.stamp when present). Empty when installRoot does not exist.
+std::string ComputeInstallTreeSignature(const std::filesystem::path& installRoot,
+                                        const std::filesystem::path& executablePath);
+
+// True when stampPath exists and its trimmed content equals expectedSignature.
+bool IsBuiltinMirrorStampCurrent(const std::filesystem::path& stampPath,
+                                 std::string_view expectedSignature);
+
+// Writes signature to stampPath (creating parent directories as needed).
+bool WriteBuiltinMirrorStamp(const std::filesystem::path& stampPath,
+                             std::string_view signature,
+                             std::string* outError = nullptr);
 } // namespace GameEngine::Editor::Startup

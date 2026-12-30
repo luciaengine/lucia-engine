@@ -102,6 +102,20 @@ class ScriptManager
     ScriptCompilationResult CompileProject(const std::filesystem::path& projectPath, const std::atomic<bool>* cancelRequested);
 
     /**
+     * @brief Compute a deterministic content/metadata stamp for a package C# module compile.
+     * Covers config, assembly name, defines, project file, all .cs files under sourceRoot,
+     * explicit references, and engine managed reference DLLs.
+     */
+    static std::string ComputePackageModuleCompileStamp(
+        const std::string& config,
+        const std::string& assemblyName,
+        const std::vector<std::string>& defines,
+        const std::filesystem::path& projectPath,
+        const std::filesystem::path& sourceRoot,
+        const std::vector<std::filesystem::path>& references,
+        const std::filesystem::path& engineBinDir);
+
+    /**
      * @brief Load compiled script assembly
      */
     bool LoadScriptAssembly(const std::filesystem::path& assemblyPath);

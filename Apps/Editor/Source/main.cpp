@@ -18,6 +18,8 @@
 #include "ECS/Component/ComponentRegistry.h"
 #include "Audio/AudioTypes.h"
 #include "Core/CommandLine.h"
+#include "Editor/Settings/SettingsStore.h"
+#include "Editor/Settings/StartupSettingsPage.h"
 #include "Startup/EditorCommandLine.h"
 #include "Startup/EditorStartup.h"
 #include "Platform/DiscreteGpuPreference.h"
@@ -36,6 +38,7 @@
 #include <cstdint>
 #include <cstdlib>
 #if defined(__APPLE__)
+#include <CoreGraphics/CGEventSource.h>
 #include <system_error>
 #include <execinfo.h>
 #endif
@@ -557,11 +560,45 @@ static int EditorMainImpl(int argc, char** argv) {
     // Request the playback device; AudioSystem::Initialize applies GE_AUDIO_OUTPUT.
     config.AudioOutput = GameEngine::Audio::AudioOutput::Device;
 
+    if (!editorArgs.projectRoot.has_value() && !editorArgs.uiReplayScenario.has_value() &&
+        config.WorkspaceDirectoryIsFallback && config.AutoOpenLastProjectOnBoot)
+    {
+        bool shiftHeld = false;
+#if defined(_WIN32)
+        shiftHeld = (GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+#elif defined(__APPLE__)
+        {
+            const CGEventFlags flags = CGEventSourceFlagsState(kCGEventSourceStateHIDSystemState);
+            shiftHeld = (flags & kCGEventFlagMaskShift) != 0;
+        }
+#endif
+        if (!shiftHeld)
+        {
+            GameEngine::Editor::SettingsStore prefs = GameEngine::Editor::OpenEditorPreferences();
+            std::string err;
+            (void)prefs.Load(&err);
+            std::string lastPath;
+            if (GameEngine::Editor::IsAutoLoadLastProjectOn(prefs) &&
+                prefs.TryGetString("lastProjectPath", lastPath) && !lastPath.empty())
+            {
+                std::filesystem::path lastProject(lastPath);
+                std::error_code ec;
+                if (std::filesystem::exists(lastProject, ec) && !ec)
+                {
+                    config.WorkspaceDirectory = lastProject.string();
+                    config.WorkspaceDirectoryIsFallback = false;
+                    Logger::Log::Info("Editor: Auto-loading last project directly at boot: {}",
+                                      config.WorkspaceDirectory);
+                }
+            }
+        }
+    }
+
     if (editorArgs.projectRoot.has_value())
     {
         Logger::Log::Info("Editor: ProjectRoot set via --project: {}", config.WorkspaceDirectory);
     }
-    else
+    else if (config.WorkspaceDirectoryIsFallback)
     {
         Logger::Log::Info("Editor: No --project specified; using default user project: {}",
                           config.WorkspaceDirectory);
@@ -569,7 +606,7 @@ static int EditorMainImpl(int argc, char** argv) {
 
     // The startup scene belongs to the opened project; on the picker the deferred
     // open never fires. Say so rather than let the flag read as applied.
-    if (editorArgs.scene.has_value() && !editorArgs.projectRoot.has_value())
+    if (editorArgs.scene.has_value() && config.WorkspaceDirectoryIsFallback)
     {
         Logger::Log::Warning("Editor: --scene '{}' is ignored without --project: the project picker opens",
                              editorArgs.scene->string());

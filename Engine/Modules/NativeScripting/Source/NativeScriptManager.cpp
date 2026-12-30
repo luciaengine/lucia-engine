@@ -417,9 +417,20 @@ void NativeScriptManager::WatchSources()
     m_WatchSubscriptions.clear();
     m_WatchedTrees.clear();
 
+    const char* watchPrebuiltEnv = std::getenv("GE_WATCH_PREBUILT_PACKAGES");
+    const bool watchPrebuilt = watchPrebuiltEnv != nullptr && watchPrebuiltEnv[0] == '1' && watchPrebuiltEnv[1] == '\0';
+
     std::vector<std::filesystem::path> roots;
     for (const NativeBuildConfig& config : ModuleConfigs())
     {
+        if (!watchPrebuilt && !config.PrebuiltDir.empty())
+        {
+            const PrebuiltModuleLookup lookup =
+                FindPrebuiltModule(config.PrebuiltDir, HostToolchainFingerprint(), config.ModuleName,
+                                   ComputeEngineAbiDigest(config));
+            if (!lookup.Dll.empty())
+                continue; // immutable shipped binary; nothing to hot-rebuild from source
+        }
         const std::vector<std::filesystem::path> treeRoots = m_WatchedTrees.emplace_back(config).Roots();
         for (const std::filesystem::path& root : treeRoots)
             roots.push_back(root.lexically_normal());
@@ -1548,6 +1559,28 @@ void NativeScriptManager::KickBuild()
     m_DeferredEditorModules.clear();
     m_DeferredEditorModulesInitialPass = false;
     std::size_t configIndex = 0;
+    bool anyLoadedInBatch = false;
+
+    const LoadBatchScopeCallback batchScope = m_OnLoadBatchScope;
+    bool batchEnded = false;
+    auto endBatchScope = [&]() {
+        if (batchScope && !batchEnded)
+        {
+            batchEnded = true;
+            batchScope(false);
+        }
+    };
+    struct BatchScopeGuard
+    {
+        std::function<void()> End;
+        ~BatchScopeGuard()
+        {
+            if (End)
+                End();
+        }
+    } batchGuard{endBatchScope};
+    if (batchScope)
+        batchScope(true);
 
     for (const NativeBuildConfig& config : configs)
     {
@@ -1589,8 +1622,7 @@ void NativeScriptManager::KickBuild()
             if (TryLoadPrebuiltPackageModule(config, prebuilt))
             {
                 RecordModuleOutcomeLocked(config.ModuleName, true);
-                if (m_OnAfterReload)
-                    m_OnAfterReload();
+                anyLoadedInBatch = true;
                 if (m_OnBuildComplete)
                     m_OnBuildComplete(prebuilt);
                 continue;
@@ -1635,8 +1667,7 @@ void NativeScriptManager::KickBuild()
             // pre-existing placed instances to migrate on a cold cached open, so the before-hook
             // (layout snapshot) is intentionally not fired.
             RecordModuleOutcomeLocked(config.ModuleName, true);
-            if (m_OnAfterReload)
-                m_OnAfterReload();
+            anyLoadedInBatch = true;
             if (m_OnBuildComplete)
                 m_OnBuildComplete(cached);
             continue;
@@ -1657,11 +1688,16 @@ void NativeScriptManager::KickBuild()
             Logger::Log::Info("[NativeScripting] loaded last-good module '{}' optimistically; "
                               "rebuilding in background",
                               config.ModuleName);
-            if (m_OnAfterReload)
-                m_OnAfterReload();
+            anyLoadedInBatch = true;
         }
         staleModules.push_back(StaleModule{config, fullDigest, abiDigest, isPackageModule, configIndex - 1});
     }
+
+    // Close the load batch (solving the deferred ECS schedule once) before running the
+    // single coalesced after-reload hook.
+    endBatchScope();
+    if (anyLoadedInBatch && m_OnAfterReload)
+        m_OnAfterReload();
 
     // The initial pass owes the signal a count: package modules that loaded
     // synchronously above (prebuilt/cached) are already terminal; the rest

@@ -21,9 +21,12 @@
 #include "ScriptPackageRestoreInternal.h"
 #include "ScriptsProjectFileInternal.h"
 #include "Scene/KeptComponentResolver.h"
+#include "Types/Fnv1a.h"
+#include "Types/StringUtils.h"
 #include <algorithm>
 #include <cassert>
 #include <cctype>
+#include <format>
 #include <fstream>
 #include <mutex>
 #include <set>
@@ -1345,7 +1348,7 @@ void ScriptManager::PrunePackageAssemblies(const std::unordered_set<std::string>
             std::string ext = p.extension().string();
             for (char& c : ext)
                 c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-            if (ext != ".dll" && ext != ".pdb")
+            if (ext != ".dll" && ext != ".pdb" && ext != ".compile-stamp")
                 continue;
             if (expectedAssemblyNames.count(p.stem().string()) != 0)
                 continue;
@@ -1442,6 +1445,109 @@ bool ScriptManager::EnsurePackageModuleProject(const PackageCodeModule& module,
     }
 }
 
+std::string ScriptManager::ComputePackageModuleCompileStamp(
+    const std::string& config,
+    const std::string& assemblyName,
+    const std::vector<std::string>& defines,
+    const std::filesystem::path& projectPath,
+    const std::filesystem::path& sourceRoot,
+    const std::vector<std::filesystem::path>& references,
+    const std::filesystem::path& engineBinDir)
+{
+    auto hashFileMeta = [](std::uint64_t hash, const std::filesystem::path& filePath,
+                           const std::string& label) -> std::uint64_t {
+        hash = Hashing::Fnv1a64(label, hash);
+        std::error_code ec;
+        const std::uintmax_t size = std::filesystem::file_size(filePath, ec);
+        hash = Hashing::Fnv1a64Value(hash, static_cast<std::uint64_t>(ec ? 0 : size));
+        ec.clear();
+        const auto mtime = std::filesystem::last_write_time(filePath, ec);
+        const std::int64_t ns = ec ? 0
+            : std::chrono::duration_cast<std::chrono::nanoseconds>(mtime.time_since_epoch()).count();
+        hash = Hashing::Fnv1a64Value(hash, ns);
+        return hash;
+    };
+
+    std::uint64_t hash = Hashing::kFnv1a64OffsetBasis;
+    hash = Hashing::Fnv1a64(config, hash);
+    hash = Hashing::Fnv1a64Value(hash, static_cast<std::uint8_t>(0));
+    hash = Hashing::Fnv1a64(assemblyName, hash);
+    hash = Hashing::Fnv1a64Value(hash, static_cast<std::uint8_t>(0));
+
+    std::vector<std::string> sortedDefines = defines;
+    std::sort(sortedDefines.begin(), sortedDefines.end());
+    hash = Hashing::Fnv1a64Value(hash, static_cast<std::uint64_t>(sortedDefines.size()));
+    for (const std::string& def : sortedDefines)
+    {
+        hash = Hashing::Fnv1a64(def, hash);
+        hash = Hashing::Fnv1a64Value(hash, static_cast<std::uint8_t>(0));
+    }
+
+    if (!projectPath.empty())
+    {
+        String projectText;
+        if (ReadFileTextShared(projectPath, projectText))
+            hash = Hashing::Fnv1a64(projectText, hash);
+        hash = hashFileMeta(hash, projectPath, projectPath.filename().generic_string());
+    }
+
+    std::vector<std::pair<std::string, std::filesystem::path>> sourceFiles;
+    if (!sourceRoot.empty())
+    {
+        std::error_code ec;
+        if (std::filesystem::is_directory(sourceRoot, ec) && !ec)
+        {
+            for (std::filesystem::recursive_directory_iterator it(
+                     sourceRoot, std::filesystem::directory_options::skip_permission_denied, ec),
+                 end;
+                 !ec && it != end; it.increment(ec))
+            {
+                std::error_code entryEc;
+                if (!it->is_regular_file(entryEc) || entryEc)
+                    continue;
+                if (ToLowerAscii(it->path().extension().string()) != ".cs")
+                    continue;
+                sourceFiles.emplace_back(
+                    it->path().lexically_relative(sourceRoot).generic_string(), it->path());
+            }
+        }
+    }
+    std::sort(sourceFiles.begin(), sourceFiles.end());
+    hash = Hashing::Fnv1a64Value(hash, static_cast<std::uint64_t>(sourceFiles.size()));
+    for (const auto& [rel, full] : sourceFiles)
+        hash = hashFileMeta(hash, full, rel);
+
+    std::vector<std::filesystem::path> sortedRefs = references;
+    std::sort(sortedRefs.begin(), sortedRefs.end());
+    hash = Hashing::Fnv1a64Value(hash, static_cast<std::uint64_t>(sortedRefs.size()));
+    for (const std::filesystem::path& ref : sortedRefs)
+        hash = hashFileMeta(hash, ref, ref.lexically_normal().generic_string());
+
+    std::vector<std::pair<std::string, std::filesystem::path>> engineDlls;
+    if (!engineBinDir.empty())
+    {
+        std::error_code ec;
+        if (std::filesystem::is_directory(engineBinDir, ec) && !ec)
+        {
+            for (std::filesystem::directory_iterator it(engineBinDir, ec), end; !ec && it != end; it.increment(ec))
+            {
+                std::error_code entryEc;
+                if (!it->is_regular_file(entryEc) || entryEc)
+                    continue;
+                if (ToLowerAscii(it->path().extension().string()) != ".dll")
+                    continue;
+                engineDlls.emplace_back(it->path().filename().generic_string(), it->path());
+            }
+        }
+    }
+    std::sort(engineDlls.begin(), engineDlls.end());
+    hash = Hashing::Fnv1a64Value(hash, static_cast<std::uint64_t>(engineDlls.size()));
+    for (const auto& [name, full] : engineDlls)
+        hash = hashFileMeta(hash, full, name);
+
+    return std::format("{:x}", hash);
+}
+
 void ScriptManager::CompilePackageModules(const std::atomic<bool>* cancelRequested)
 {
     if (RefuseCompileWithPrebuiltScripts("CompilePackageModules"))
@@ -1504,9 +1610,36 @@ void ScriptManager::CompilePackageModules(const std::atomic<bool>* cancelRequest
         desc.Defines = module.Defines;
         desc.References = PackageDependencyAssemblyPaths(module.DependencyAssemblies);
 
+        const std::filesystem::path outDir = PackageAssembliesDirectory(editorKind);
+        const std::filesystem::path outDll = outDir / (module.AssemblyName + ".dll");
+        const std::filesystem::path stampPath = outDir / (module.AssemblyName + ".compile-stamp");
+        const char* forceEnv = std::getenv("GE_FORCE_PACKAGE_CSHARP_COMPILE");
+        const bool forceCompile = forceEnv != nullptr && forceEnv[0] == '1' && forceEnv[1] == '\0';
+        const std::string expectedStamp = ComputePackageModuleCompileStamp(
+            desc.Config, desc.AssemblyName, desc.Defines, projectPath,
+            module.RootDir, desc.References, desc.EngineBinDir);
+        if (!forceCompile && !expectedStamp.empty())
+        {
+            std::error_code stampEc;
+            String storedStamp;
+            if (std::filesystem::is_regular_file(outDll, stampEc) && !stampEc &&
+                ReadFileTextShared(stampPath, storedStamp))
+            {
+                while (!storedStamp.empty() &&
+                       (storedStamp.back() == '\r' || storedStamp.back() == '\n' || storedStamp.back() == ' '))
+                    storedStamp.pop_back();
+                if (storedStamp == expectedStamp)
+                {
+                    Logger::Log::Info("[Packages] package assembly {}.dll up to date (skipped compile)",
+                                      module.AssemblyName);
+                    continue;
+                }
+            }
+        }
+
         const auto compileStart = std::chrono::steady_clock::now();
         const ScriptCompilationResult result = CompileCsUnit(
-            projectPath, desc, PackageAssembliesDirectory(editorKind), module.AssemblyName + ".dll",
+            projectPath, desc, outDir, module.AssemblyName + ".dll",
             cancelRequested);
         const auto roundTrip =
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - compileStart);
@@ -1536,6 +1669,14 @@ void ScriptManager::CompilePackageModules(const std::atomic<bool>* cancelRequest
             }
             failedPackages.insert(module.PackageName);
             continue;
+        }
+        if (!expectedStamp.empty())
+        {
+            std::error_code stampEc;
+            std::filesystem::create_directories(stampPath.parent_path(), stampEc);
+            std::ofstream stampOut(stampPath, std::ios::binary | std::ios::trunc);
+            if (stampOut)
+                stampOut << expectedStamp << '\n';
         }
         // The compile-server round trip, output write included.
         Logger::Log::Info("[Packages] compiled package assembly {}.dll ({} ms)", module.AssemblyName,
