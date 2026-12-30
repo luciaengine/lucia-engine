@@ -1,4 +1,5 @@
 #include "Engine/Rendering/MirrorCaptureView.h"
+#include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
@@ -75,6 +76,11 @@ bool DeclareMirrorCaptureWorld(Pipeline::ViewDeclare& d, const MirrorCaptureView
     const bool sharedShadows = rs.ShareDirectionalShadowsRG(d.Frame, capture.SourceView, capture.View);
     if (sharedShadows)
         keywords = keywords | MaterialKeyword::Shadows;
+    // Share the declaring view's ExposureHistory so planar mirror captures render at
+    // the same pre-exposure P as the main HDR target (prevents blown-out white reflections
+    // under physical EV exposure).
+    if (const auto exposure = d.ResolveBuffer(Pipeline::Names::Res::ExposureHistory); exposure.IsValid())
+        d.PublishBufferForView(capture.View, Pipeline::Names::Res::ExposureHistory, exposure);
     const auto pass = rs.AddWorldPassForView(d.Frame, capture.View, targets, keywords).Pass;
     if (!pass.IsValid())
         return false;
