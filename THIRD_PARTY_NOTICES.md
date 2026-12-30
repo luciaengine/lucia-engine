@@ -634,6 +634,11 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## DirectX Headers and DirectX Shader Compiler (Windows DX12 backend)
+
+- **DirectX-Headers (`microsoft/DirectX-Headers`):** Used via vcpkg on Windows for the optional DirectX 12 backend under the MIT License (`Copyright (c) Microsoft Corporation`).
+- **DirectX Shader Compiler (`microsoft/DirectXShaderCompiler`):** Used via vcpkg on Windows for HLSL Shader Model 6.6 to DXIL compilation under the University of Illinois/NCSA Open Source License (`Copyright (c) Microsoft Corporation`).
+
 ## Trademarks
 
 All third-party product names, trademarks, and registered trademarks referenced in notices or

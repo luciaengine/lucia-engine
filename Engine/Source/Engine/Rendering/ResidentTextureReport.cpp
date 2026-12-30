@@ -23,6 +23,8 @@ const char* BackendName(Rendering::GraphicsAPI api)
         return "Metal";
     case Rendering::GraphicsAPI::WebGPU:
         return "WebGPU";
+    case Rendering::GraphicsAPI::DX12:
+        return "DX12";
     case Rendering::GraphicsAPI::Auto:
         break;
     }

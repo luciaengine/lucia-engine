@@ -10,12 +10,12 @@ from gate_common import Site, strip_strings
 
 CLASS_ID = "08_rendering"
 
-kBackend = re.compile(r"Engine/Modules/Rendering/Source/(Vulkan|Metal|DirectX12|WebGPU)/")
+kBackend = re.compile(r"Engine/Modules/Rendering/Source/(Vulkan|Metal|DX12|WebGPU)/")
 kGraph = re.compile(r"Rendering/(Include/Rendering|Source)/Core/RenderGraph/|RenderGraph\w*\.(cpp|h)$|RGFrame|RGGraph|RGRealize")
 kPatterns = [
     ("raw_vulkan_call", re.compile(r"\bvk(?:Cmd|Create|Destroy|Allocate|Free|Queue|Begin|End|Map|Unmap|Wait|Reset|Get|Bind|Update|Flush|Invalidate)\w*\s*\("), "the backend behind IDevice and CommandList; no Vulkan call outside Rendering/Source/Vulkan"),
     ("raw_vma_call", re.compile(r"\bvma[A-Z]\w*\s*\("), "the backend's allocator; no VMA call outside Rendering/Source/Vulkan"),
-    ("raw_d3d12", re.compile(r"\bID3D12\w+\b|\bD3D12_[A-Z_]+\b"), "the backend behind IDevice; no D3D12 outside Rendering/Source/DirectX12"),
+    ("raw_d3d12", re.compile(r"\bID3D12\w+\b|\bD3D12_[A-Z_]+\b"), "the backend behind IDevice; no D3D12 outside Rendering/Source/DX12"),
     ("raw_metal", re.compile(r"\bMTL[A-Z]\w+\b|\bid<MTL"), "the backend behind IDevice; no Metal outside Rendering/Source/Metal"),
     ("raw_wgpu", re.compile(r"\bwgpu[A-Z]\w*\s*\(|\bWGPU[A-Z]\w+\b"), "the backend behind IDevice; no WebGPU outside Rendering/Source/WebGPU"),
     ("create_command_list", re.compile(r"(?:->|\.)CreateCommandList\s*\("), "a render graph pass (RGFrame) records into the graph's command list"),

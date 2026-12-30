@@ -193,7 +193,7 @@ TEST(RenderDeviceContextCreation, UnknownGraphicsApiOverrideLogsWarningAndAutoOr
     desc.preferredAPI = BackendNotInThisBuild();
 
     {
-        const GameEngine::Rendering::Tests::ScopedEnvVar overrideApi("GE_GFX_API", "dx12");
+        const GameEngine::Rendering::Tests::ScopedEnvVar overrideApi("GE_GFX_API", "unknown_api");
         std::vector<Logger::LogMessage> records;
         {
             GameEngine::TestLog::ScopedEngineLogCapture capture(&records, Logger::LogLevel::Warning);
@@ -201,7 +201,7 @@ TEST(RenderDeviceContextCreation, UnknownGraphicsApiOverrideLogsWarningAndAutoOr
             Logger::Log::Flush();
         }
         const Logger::LogMessage* warning =
-            FindRecord(records, "is unknown (expected auto, vulkan, metal, webgpu, or wgpu)");
+            FindRecord(records, "is unknown (expected auto, vulkan, metal, webgpu, wgpu, dx12, or d3d12)");
         ASSERT_NE(warning, nullptr) << "Unrecognized GE_GFX_API did not log a warning";
         EXPECT_EQ(warning->Level, Logger::LogLevel::Warning);
     }

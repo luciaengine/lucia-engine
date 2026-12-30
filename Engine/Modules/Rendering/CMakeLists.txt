@@ -20,6 +20,14 @@ if(EMSCRIPTEN)
     set(RENDERING_BUILD_WEBGPU ON CACHE BOOL "Build WebGPU backend" FORCE)
     set(RENDERING_BUILD_VULKAN OFF CACHE BOOL "Build Vulkan backend" FORCE)
 endif()
+# DirectX 12 backend (Windows only). Opt in at runtime via GE_GFX_API=dx12 or d3d12;
+# Vulkan and Metal stay defaults. Portable layout/descriptor/DXIL helpers always build.
+if(WIN32)
+    set(_GE_DEFAULT_BUILD_DX12 ON)
+else()
+    set(_GE_DEFAULT_BUILD_DX12 OFF)
+endif()
+option(RENDERING_BUILD_DX12 "Build DirectX 12 backend" ${_GE_DEFAULT_BUILD_DX12})
 option(RENDERING_BUILD_TESTS "Build unit tests" ON)
 
 # Optional GPU culling examples (visual/sample apps). The automated GPU culling test
@@ -181,6 +189,22 @@ elseif(RENDERING_BUILD_WEBGPU)
     endif()
 else()
     set(RENDERING_HAS_WEBGPU FALSE CACHE INTERNAL "WebGPU backend compiled in")
+endif()
+
+# DirectX 12 (Windows only, requires d3d12, dxgi, and dxguid import libraries).
+if(RENDERING_PLATFORM_WINDOWS AND RENDERING_BUILD_DX12)
+    find_library(DX12_D3D12_LIBRARY NAMES d3d12)
+    find_library(DX12_DXGI_LIBRARY NAMES dxgi)
+    find_library(DX12_DXGUID_LIBRARY NAMES dxguid)
+    if(DX12_D3D12_LIBRARY AND DX12_DXGI_LIBRARY AND DX12_DXGUID_LIBRARY)
+        set(RENDERING_HAS_DX12 TRUE CACHE INTERNAL "DirectX 12 backend compiled in")
+        message(STATUS "DirectX 12 backend enabled (${DX12_D3D12_LIBRARY})")
+    else()
+        set(RENDERING_HAS_DX12 FALSE CACHE INTERNAL "DirectX 12 backend compiled in")
+        message(WARNING "RENDERING_BUILD_DX12 is ON but d3d12/dxgi/dxguid were not found; DirectX 12 backend disabled")
+    endif()
+else()
+    set(RENDERING_HAS_DX12 FALSE CACHE INTERNAL "DirectX 12 backend compiled in")
 endif()
 
 # External dependencies - automatically fetch if not found
@@ -1244,9 +1268,28 @@ set(RENDERING_METAL_SOURCES
     Source/Metal/Metal4/MetalDeviceMetal4.cpp
 )
 
+# Portable DirectX 12 helpers (no Win32/D3D12 headers) compile on every platform.
+set(RENDERING_DX12_PORTABLE_SOURCES
+    Source/DX12/DX12Mappings.cpp
+    Source/DX12/DX12DescriptorHeap.cpp
+    Source/DX12/DX12DxilContract.cpp
+    Source/DX12/DX12ShaderTranslator.cpp
+    Source/DX12/DX12UpscalerHooks.cpp
+)
+
+set(RENDERING_DX12_SOURCES
+    Source/DX12/DX12Device.cpp
+    Source/DX12/DX12CommandList.cpp
+    Source/DX12/DX12Swapchain.cpp
+    Source/DX12/DX12Pipeline.cpp
+    Source/DX12/DX12AccelerationStructure.cpp
+    Source/DX12/DX12RayTracingPipeline.cpp
+)
+
 # Create main library
 add_library(GameEngineRendering OBJECT
 	${RENDERING_CORE_SOURCES}
+	${RENDERING_DX12_PORTABLE_SOURCES}
 )
 
 # Tie stock mask certification to the sources that ship with this build.
@@ -1579,6 +1622,40 @@ if(RENDERING_HAS_METAL)
     find_package(spirv_cross_msl CONFIG REQUIRED)
     target_link_libraries(GameEngineRendering PRIVATE
         spirv-cross-msl spirv-cross-glsl spirv-cross-core)
+endif()
+
+# SPIRV-Cross HLSL SM 6.6 translation (portable across desktop targets when installed).
+if(NOT EMSCRIPTEN)
+    find_package(spirv_cross_core CONFIG QUIET)
+    find_package(spirv_cross_glsl CONFIG QUIET)
+    find_package(spirv_cross_hlsl CONFIG QUIET)
+    if(spirv_cross_core_FOUND AND spirv_cross_glsl_FOUND AND spirv_cross_hlsl_FOUND)
+        target_link_libraries(GameEngineRendering PRIVATE
+            spirv-cross-hlsl spirv-cross-glsl spirv-cross-core)
+        target_compile_definitions(GameEngineRendering PRIVATE GE_HAS_SPIRV_CROSS_HLSL=1)
+        message(STATUS "DX12 shader translation: SPIRV-Cross HLSL enabled")
+    endif()
+endif()
+
+if(RENDERING_PLATFORM_WINDOWS AND RENDERING_HAS_DX12)
+    target_sources(GameEngineRendering PRIVATE ${RENDERING_DX12_SOURCES})
+    target_compile_definitions(GameEngineRendering PRIVATE GE_RENDERING_DX12=1)
+    target_link_libraries(GameEngineRendering PUBLIC
+        ${DX12_D3D12_LIBRARY}
+        ${DX12_DXGI_LIBRARY}
+        ${DX12_DXGUID_LIBRARY})
+    find_package(directx-headers CONFIG QUIET)
+    if(directx-headers_FOUND)
+        target_link_libraries(GameEngineRendering PRIVATE Microsoft::DirectX-Headers)
+        target_compile_definitions(GameEngineRendering PRIVATE GE_DX12_HAS_DIRECTX_HEADERS=1)
+        message(STATUS "DirectX 12: DirectX-Headers enabled")
+    endif()
+    find_package(directx-dxc CONFIG QUIET)
+    if(directx-dxc_FOUND)
+        target_link_libraries(GameEngineRendering PRIVATE Microsoft::DirectXShaderCompiler)
+        target_compile_definitions(GameEngineRendering PRIVATE GE_DX12_HAS_DXC=1)
+        message(STATUS "DirectX 12: DirectXShaderCompiler (DXC) enabled")
+    endif()
 endif()
 
 # Include directories
@@ -2452,6 +2529,21 @@ if(GTest_FOUND OR TARGET GTest::gtest)
         GTest::gtest_main
     )
     add_test(NAME RayTracingPipelineAndUpscalerTests COMMAND $<TARGET_FILE:RayTracingPipelineAndUpscalerTests>)
+
+    add_executable(DX12BackendTests Tests/DX12BackendTests.cpp)
+    set_target_properties(DX12BackendTests PROPERTIES
+        CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Rendering/Tests")
+    target_include_directories(DX12BackendTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    if(RENDERING_PLATFORM_WINDOWS AND RENDERING_HAS_DX12)
+        target_compile_definitions(DX12BackendTests PRIVATE GE_RENDERING_DX12=1)
+    endif()
+    target_link_libraries(DX12BackendTests PRIVATE
+        GameEngineRendering
+        FileSystemObjects
+        GTest::gtest
+        GTest::gtest_main
+    )
+    add_test(NAME DX12BackendTests COMMAND $<TARGET_FILE:DX12BackendTests>)
 
     # The reverse-Z convention at the pixel: default depth compare and clear, D32, the
     # engine's projection, on the platform's device (Metal on macOS, Vulkan elsewhere).
