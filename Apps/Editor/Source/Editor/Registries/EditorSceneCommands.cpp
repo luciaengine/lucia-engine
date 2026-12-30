@@ -127,4 +127,44 @@ void EditorSceneCommands::SelectEntity(ECS::EntityHandle entity) const
     handler(entity);
 }
 
+void EditorSceneCommands::SetApplyComponentPatchHandler(ApplyComponentPatchHandler handler)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_ApplyComponentPatch = std::move(handler);
+}
+
+void EditorSceneCommands::SetAssetJobEventHandler(AssetJobEventHandler handler)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_AssetJobEvent = std::move(handler);
+}
+
+bool EditorSceneCommands::ApplyComponentPatch(std::string_view entityId, std::string_view componentName,
+                                              const std::string& patchJson, std::string& outError) const
+{
+    ApplyComponentPatchHandler handler;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        handler = m_ApplyComponentPatch;
+    }
+    if (!handler)
+    {
+        outError = "No live ECS patch handler installed.";
+        return false;
+    }
+    return handler(entityId, componentName, patchJson, outError);
+}
+
+void EditorSceneCommands::PublishAssetJobEvent(const AssetJobEvent& event) const
+{
+    AssetJobEventHandler handler;
+    {
+        std::lock_guard<std::mutex> lock(m_Mutex);
+        handler = m_AssetJobEvent;
+    }
+    if (!handler)
+        return;
+    handler(event);
+}
+
 } // namespace GameEngine::Editor

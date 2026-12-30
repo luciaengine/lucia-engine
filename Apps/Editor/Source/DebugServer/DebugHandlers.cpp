@@ -45,6 +45,7 @@
 #include "DebugServer/RenderedViewReport.h"
 #include "Editor/Application/EditorVersion.h"
 #include "Editor/CaptureOutputDirectory.h"
+#include "Editor/Registries/EditorSceneCommands.h"
 #include "DebugServer/Components/ComponentValueReader.h"
 #include "DebugServer/Components/FieldValueReaders.h"
 #include "Mathematics/Interpolation.h"
@@ -5454,6 +5455,48 @@ void RegisterDebugHandlers(EditorDebugServer& server,
             return applied.Error;
 
         return json{{"ok", true}}; });
+
+    // Bridge CreatorSession ImmediateLive EditCommands onto the same undo-aware
+    // CommitComponentWrite path used by set_component.
+    Editor::EditorSceneCommands::Get().SetApplyComponentPatchHandler(
+        [&app](std::string_view entityId, std::string_view componentName,
+               const std::string& patchJson, std::string& outError) -> bool
+        {
+            ECS::EntityHandle entity;
+            if (!Editor::ReadEntityJson(json(std::string(entityId)), "entityId", entity, outError))
+                return false;
+            auto values = json::parse(patchJson, nullptr, false);
+            if (values.is_discarded() || !values.is_object())
+            {
+                outError = "patchJson must be a JSON object.";
+                return false;
+            }
+            auto* world = EngineCore::GetInstance().GetPrimaryWorld();
+            if (!world)
+            {
+                outError = "No world available.";
+                return false;
+            }
+            if (!world->IsValid(entity))
+            {
+                outError = "Invalid entity.";
+                return false;
+            }
+            const ComponentApplyResult applied = CommitComponentWrite(
+                app.m_UndoRedo.get(), app.m_ChangeNotifications.get(),
+                world, entity, std::string(componentName), values,
+                [scene = app.m_SceneEditor.get()]() {
+                    if (scene)
+                        scene->MarkSceneDirty();
+                });
+            if (!applied.Error.is_null())
+            {
+                outError = applied.Error.value("error", applied.Error.dump());
+                return false;
+            }
+            outError.clear();
+            return true;
+        });
 
     // set_entity_enabled {"entityId": "5123:1", "enabled": bool}: the Hierarchy panel's toggle, one
     // undo step (Editor::CommitEntityEnabledToggle), announced as a world-structure change.

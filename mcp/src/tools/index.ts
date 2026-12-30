@@ -3,6 +3,7 @@ import { tools as ai } from "./ai.js";
 import { tools as animation } from "./animation.js";
 import { tools as assets } from "./assets.js";
 import { tools as capture } from "./capture.js";
+import { tools as creatorSession } from "./creator-session.js";
 import { tools as debugMethods } from "./debug-methods.js";
 import { tools as ecsAuthoring } from "./ecs-authoring.js";
 import { tools as editorState } from "./editor-state.js";
@@ -51,6 +52,7 @@ export const allTools: readonly ToolDef[] = Object.freeze([
   ...lifecycle,
   ...debugMethods,
   ...recipes,
+  ...creatorSession,
 ]);
 
 const byName = new Map(allTools.map(t => [t.name, t]));

@@ -334,6 +334,7 @@ add_executable(AgentProviderTests
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/ProgramCandidatesTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/EditorToolBridgeTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/CliSessionProviderTests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/OhMyGameSessionProviderTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/AiAssistantSettingsTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/AgentSessionStateTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/CliSessionFilesTests.cpp
@@ -364,6 +365,7 @@ add_executable(AgentProviderTests
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Providers/ClaudeUserContent.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Providers/CodexSessionProvider.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Providers/HarnessSessionProvider.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Providers/OhMyGameSessionProvider.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Providers/ReplyTextBlocks.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Providers/CliSessionFiles.cpp)
 target_include_directories(AgentProviderTests PRIVATE
@@ -465,6 +467,7 @@ add_executable(AiAssistantPanelTests
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Providers/ClaudeUserContent.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Providers/CodexSessionProvider.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Providers/HarnessSessionProvider.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Providers/OhMyGameSessionProvider.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Providers/ReplyTextBlocks.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Providers/CliSessionFiles.cpp)
 target_include_directories(AiAssistantPanelTests PRIVATE
@@ -604,3 +607,24 @@ target_compile_features(TripoStudioTests PRIVATE cxx_std_20)
 ge_set_output_tests(TripoStudioTests)
 ge_stage_runtime_dependencies(TripoStudioTests)
 add_test(NAME TripoStudioTests COMMAND TripoStudioTests)
+
+# CreatorSession fast-path, four-pointer state machine, durable journal, persistent asset
+# candidate store, compilation receipts, live tuning schema, and JSON-RPC service facade.
+add_executable(CreatorSessionTests
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/CreatorSessionTests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorEditCommand.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorSessionState.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/AssetCandidateStore.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CompilationReceipt.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/LiveTuningSchema.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/LiveTuningPanel.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorSessionService.cpp)
+target_include_directories(CreatorSessionTests PRIVATE
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor
+    ${CMAKE_SOURCE_DIR}/Tests)
+target_link_libraries(CreatorSessionTests PRIVATE
+    Engine EditorSDK nlohmann_json::nlohmann_json GTest::gtest_main)
+target_compile_features(CreatorSessionTests PRIVATE cxx_std_20)
+ge_set_output_tests(CreatorSessionTests)
+ge_stage_runtime_dependencies(CreatorSessionTests)
+add_test(NAME CreatorSessionTests COMMAND CreatorSessionTests)

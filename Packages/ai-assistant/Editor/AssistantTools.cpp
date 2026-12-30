@@ -39,6 +39,13 @@ constexpr AssistantTool kTools[] = {
     {"get_undo_stack", "get_undo_stack", Class::Read, "Read the undo history", {"", "", ""}},
     {"sample_ground_height", "sample_ground_height", Class::Read, "Sample ground height", {"", "", ""}},
     {"get_placement_ground_gap", "get_placement_ground_gap", Class::Read, "Measure the ground gap", {"entityId", "", ""}},
+    {"scene_check", "scene_check", Class::Read, "Check scene authoring rules", {"", "", ""}},
+    {"image_diff", "image_diff", Class::Read, "Compare two images", {"pathA", "pathB", ""}},
+    {"profiling_hints", "profiling_hints", Class::Read, "Analyze profiling hints", {"", "", ""}},
+    {"physics_place", "physics_place", Class::Read, "Solve physics placement", {"mode", "", ""}},
+    {"generate_sprite_normals", "generate_sprite_normals", Class::Gated, "Generate sprite normal map", {"inputPath", "outputPath", ""}},
+    {"synthesize_texture", "synthesize_texture", Class::Gated, "Synthesize texture", {"inputPath", "outputPath", ""}},
+    {"device_simulate", "device_simulate", Class::Read, "Simulate device viewport", {"preset", "orientation", ""}},
     {"sample_wind", "sample_wind", Class::Read, "Sample the wind", {"", "", ""}},
     {"get_ai_trace", "get_ai_trace", Class::Read, "Read an AI agent's decisions", {"entityId", "", ""}},
     {"bake_lightmaps", "bake_lightmaps", Class::Gated, "Bake lightmaps", {"", "", ""}},
@@ -160,6 +167,14 @@ constexpr AssistantTool kTools[] = {
     {"list_recipes", "", Class::Read, "List offline task recipes", {"category", "", ""}},
     {"get_recipe", "", Class::Read, "Read an offline task recipe", {"id", "", ""}},
     {"sync_project_agents_md", "", Class::Gated, "Sync managed AGENTS.md section", {"projectDir", "", ""}},
+    {"creator_session_status", "creator_session_status", Class::Read, "Read CreatorSession state", {"", "", ""}},
+    {"creator_apply_edit_command", "creator_apply_edit_command", Class::Gated, "Apply typed EditCommand", {"targetEntityId", "componentName", "operationId"}},
+    {"creator_ack_runtime_revision", "creator_ack_runtime_revision", Class::Gated, "Acknowledge runtime revision", {"appliedRevision", "artifactDigest", ""}},
+    {"creator_create_checkpoint", "creator_create_checkpoint", Class::Gated, "Create session checkpoint", {"label", "artifactDigest", ""}},
+    {"creator_list_tuning_keys", "creator_list_tuning_keys", Class::Read, "List live tuning keys", {"category", "", ""}},
+    {"creator_register_asset_job", "creator_register_asset_job", Class::Gated, "Register project asset job", {"jobId", "provider", "targetSlot"}},
+    {"creator_adopt_asset_candidate", "creator_adopt_asset_candidate", Class::Gated, "Adopt asset candidate", {"candidateId", "targetEntityId", "slotProperty"}},
+    {"creator_submit_playtest_feedback", "creator_submit_playtest_feedback", Class::Gated, "Submit playtest feedback", {"severity", "checkpointId", "note"}},
 };
 
 // An argument's value as a summary shows it: strings bare, an object as its "key value"

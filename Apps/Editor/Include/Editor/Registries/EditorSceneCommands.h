@@ -2,13 +2,42 @@
 
 #include "ECS/ECS.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <mutex>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace GameEngine::Editor
 {
+
+/// Cross-package event describing lifecycle transitions of a project-scoped asset job.
+/// Keeps asset-generation packages (e.g. tripo-studio) decoupled from ai-assistant.
+struct AssetJobEvent
+{
+    enum class Kind : uint8_t
+    {
+        Enqueued,
+        Running,
+        Completed,
+        Failed,
+    };
+
+    Kind EventKind = Kind::Enqueued;
+    std::string JobId;
+    std::string OriginTurnId;
+    std::string Provider;
+    std::string TargetSlot;
+    std::string CandidateId;
+    std::string ContentDigest;
+    std::string AssetPath;
+    std::string SlotKind;
+    std::string Prompt;
+    std::string License;
+    std::string Error;
+};
 
 // Editor-installed scene/asset services for package modules — deliberately
 // the same installed-service shape as EditorPanelRegistry::SetPanelOpener:
@@ -29,12 +58,18 @@ public:
     using AssetPreviewHandler = std::function<void(const std::filesystem::path&, bool)>;
     using WorldStructureChangedHandler = std::function<void(ECS::World*)>;
     using SelectEntityHandler = std::function<void(ECS::EntityHandle)>;
+    using ApplyComponentPatchHandler = std::function<bool(
+        std::string_view entityId, std::string_view componentName,
+        const std::string& patchJson, std::string& outError)>;
+    using AssetJobEventHandler = std::function<void(const AssetJobEvent&)>;
 
     void SetOpenSceneHandler(OpenSceneHandler handler);
     void SetRegisterAssetsHandler(RegisterAssetsHandler handler);
     void SetAssetPreviewHandler(AssetPreviewHandler handler);
     void SetWorldStructureChangedHandler(WorldStructureChangedHandler handler);
     void SetSelectEntityHandler(SelectEntityHandler handler);
+    void SetApplyComponentPatchHandler(ApplyComponentPatchHandler handler);
+    void SetAssetJobEventHandler(AssetJobEventHandler handler);
 
     // Open a scene in the editor's scene document flow. Loud no-op without an
     // installed handler.
@@ -56,6 +91,16 @@ public:
     // Select an entity in the active Scene View / Hierarchy.
     void SelectEntity(ECS::EntityHandle entity) const;
 
+    // Applies a typed JSON patch onto an entity's component through the editor's
+    // undo-aware component write path. Returns false when no handler is installed
+    // or when the write is refused (with outError populated).
+    bool ApplyComponentPatch(std::string_view entityId, std::string_view componentName,
+                             const std::string& patchJson, std::string& outError) const;
+
+    // Publishes a project-level asset job lifecycle event to any installed listener.
+    // Safe no-op when no listener is installed.
+    void PublishAssetJobEvent(const AssetJobEvent& event) const;
+
 private:
     EditorSceneCommands() = default;
 
@@ -65,6 +110,8 @@ private:
     AssetPreviewHandler m_SetAssetPreview;
     WorldStructureChangedHandler m_NotifyWorldStructureChanged;
     SelectEntityHandler m_SelectEntity;
+    ApplyComponentPatchHandler m_ApplyComponentPatch;
+    AssetJobEventHandler m_AssetJobEvent;
 };
 
 } // namespace GameEngine::Editor
