@@ -4779,6 +4779,22 @@ TEST(PostProcessDepthPixelation, EnabledControlsReplacementAndAutomaticModesRoun
     EXPECT_EQ(BlendPostProcessSettings(off, settings, 0.75f, SettingsBlendGroupMask::All()).DepthPixelationSimpleScreenSpace, 1);
 }
 
+TEST(PostProcessDepthPixelation, ForwardPlusGraphWiresDepthPixelationPass)
+{
+    const std::filesystem::path fullPath = std::filesystem::path(GE_RENDERER_REPO_ROOT) /
+        "Engine/Assets/RenderPipelines/ForwardPlus.rendergraph";
+    std::ifstream stream(fullPath);
+    ASSERT_TRUE(stream.is_open()) << fullPath;
+    const std::string source((std::istreambuf_iterator<char>(stream)),
+                             std::istreambuf_iterator<char>());
+    EXPECT_NE(source.find("\"id\": \"DepthPixelation\""), std::string::npos);
+    EXPECT_NE(source.find("\"type\": \"DepthPixelation\""), std::string::npos);
+    EXPECT_NE(source.find("\"source\": \"LDRAfterFrameInterpolation\""), std::string::npos);
+    EXPECT_NE(source.find("\"output\": \"LDRPixelated\""), std::string::npos);
+    EXPECT_NE(source.find("\"LDRPixelated\": {"), std::string::npos);
+    EXPECT_NE(source.find("\"uTex\": \"LDRPixelated\""), std::string::npos);
+}
+
 TEST(PostProcessBloomControls, AdditiveAndScatteringAmountsAreIndependent)
 {
     PostProcessSettings s{};
