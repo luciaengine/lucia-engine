@@ -944,6 +944,8 @@ float ge_contactReceiverDepth = 0.0;
 #if defined(GE_SCREEN_SPACE_SHADOWS_ENABLED) || (defined(GE_VIRTUAL_SHADOW_MAPS) && defined(GE_VIRTUAL_SHADOW_SUN_MASK))
 #include "prepass_receiver_mask.glsl"
 #define GE_READS_PREPASS_RECEIVER_MASK 1
+// Fragment depth matching the prepass receiver mask (updated after custom gl_FragDepth writes).
+float ge_prepassReceiverDepth = 0.0;
 // (dFdx, dFdy) of gl_FragCoord.z, set before fragment control flow diverges; WGSL rejects
 // derivatives inside the per-light/receiver branches below.
 vec2 ge_prepassReceiverDepthGradient = vec2(0.0);
@@ -962,7 +964,7 @@ float GE_ScreenSpaceShadow(float shadow, float linearDepth, vec2 screenPos)
         uint packed = texelFetch(ge_screenSpaceShadowMask, pixel, 0).r;
         float visibility = float(GE_PrepassReceiverValue(packed)) / 255.0;
         // Only the depth-prepass receiver owns this value.
-        if (GE_IsPrepassReceiver(packed, GE_CONTACT_RECEIVER_DEPTH,
+        if (GE_IsPrepassReceiver(packed, ge_prepassReceiverDepth,
                                  GE_PrepassReceiverFootprint(ge_prepassReceiverDepthGradient)))
         {
             float fade = farDfMask ? 0.0 : GE_ShadowDistanceFade(linearDepth, ge_shadowParams.w, ge_shadowFilterParams.y);
@@ -1132,7 +1134,7 @@ float GE_SampleShadow(vec3 posWS, vec3 normalWS, float linearDepth, vec3 lightDi
 #ifdef GE_VIRTUAL_SHADOW_SUN_MASK
     // The sun mask pass resolved the pages per prepass receiver. A fragment that matches no mask
     // texel takes the cascade, so the forward shader carries no page filter.
-    virtualResolved = GE_ReadVirtualShadowSunMask(screenPos, gl_FragCoord.z, ge_prepassReceiverDepthGradient, shadow);
+    virtualResolved = GE_ReadVirtualShadowSunMask(screenPos, ge_prepassReceiverDepth, ge_prepassReceiverDepthGradient, shadow);
 #else
     virtualResolved = GE_TryVirtualShadowDirectional(posWS, normalWS, dot(normalWS, lightDirWS), screenPos,
         GE_ResolveForwardShadowFilter(), shadow);

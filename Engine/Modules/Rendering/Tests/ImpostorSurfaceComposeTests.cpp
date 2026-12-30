@@ -362,3 +362,43 @@ TEST(ImpostorSurfaceCompose, PackedNearMeshesReflectTheTransformBufferName)
     EXPECT_EQ(binding->ResolvedNameId(), HashStringId("ForestMeshTransforms")) << binding->Name;
     EXPECT_EQ(binding->Type, ShaderMetaBindingType::kStorageBuffer);
 }
+
+TEST(ImpostorSurfaceCompose, TheCardDeclaresDepthLessAndCompilesWithVirtualShadowSunMask)
+{
+    const auto result = Build(ImpostorDocument(),
+                              MaterialKeyword::Instanced | MaterialKeyword::ForwardPlus |
+                                  MaterialKeyword::Shadows | MaterialKeyword::VirtualShadowMaps |
+                                  MaterialKeyword::VirtualShadowSunMask,
+                              ShaderCompileTarget{.Spirv = SpirvTarget::Spirv_1_6});
+    if (ShadercMissing(result))
+        GTEST_SKIP() << "shaderc not built into this target";
+    for (const auto& error : result.errors)
+        ADD_FAILURE() << error;
+    ASSERT_TRUE(result.success);
+    ASSERT_NE(result.package, nullptr);
+
+    const auto& module = result.package->stageBytes.at("fs");
+    std::vector<uint32_t> words(module.size() / sizeof(uint32_t));
+    ASSERT_EQ(words.size() * sizeof(uint32_t), module.size());
+    std::memcpy(words.data(), module.data(), module.size());
+
+    bool foundDepthLess = false;
+    constexpr size_t kHeaderWords = 5;
+    constexpr uint32_t kOpcodeMask = 0xffffu;
+    constexpr uint32_t kWordCountShift = 16u;
+    for (size_t offset = kHeaderWords; offset < words.size();)
+    {
+        const auto opcode = static_cast<spv::Op>(words[offset] & kOpcodeMask);
+        const size_t wordCount = words[offset] >> kWordCountShift;
+        ASSERT_GT(wordCount, 0u);
+        ASSERT_LE(wordCount, words.size() - offset);
+        if (opcode == spv::OpExecutionMode && wordCount >= 3u &&
+            static_cast<spv::ExecutionMode>(words[offset + 2]) == spv::ExecutionModeDepthLess)
+        {
+            foundDepthLess = true;
+            break;
+        }
+        offset += wordCount;
+    }
+    EXPECT_TRUE(foundDepthLess);
+}

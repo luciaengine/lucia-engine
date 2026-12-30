@@ -721,13 +721,13 @@ void ApplyGeneratedLods(GeneratedAsset& asset, const GenerationOptions& options)
         mesh.AuthoredLODs = true;
     };
 
-    // Keep LOD3 above the 1080p impostor handoff (128 / 1080 = 0.1185) so mid-range trees step down
+    // Keep LOD3 above the 0.18 automatic impostor handoff so mid-range trees step down
     // before becoming cards.
-    std::array<float, 3> lodCoverages{0.62f, 0.38f, 0.22f};
+    std::array<float, 3> lodCoverages{0.62f, 0.40f, 0.25f};
     if (options.LodProfile == "mobile")
-        lodCoverages = {0.48f, 0.24f, 0.14f};
+        lodCoverages = {0.48f, 0.26f, 0.16f};
     else if (options.LodProfile == "game")
-        lodCoverages = {0.56f, 0.32f, 0.18f};
+        lodCoverages = {0.56f, 0.36f, 0.22f};
 
     if (!asset.Wood.Vertices.empty() && !asset.Wood.Indices.empty() && asset.Wood.ExtraLODs.empty())
     {

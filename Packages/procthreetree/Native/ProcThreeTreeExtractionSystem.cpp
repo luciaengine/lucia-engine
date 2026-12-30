@@ -721,8 +721,12 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                     for (std::size_t i = 0; i < instanceCount; ++i)
                         desiredOwners.InsertOrAssign(entityInstances[i], owner);
 
+                    constexpr float kDefaultProcThreeTreeImpostorCoverage = 0.18f;
                     const float coverage =
-                        static_cast<float>(std::clamp<uint32_t>(comp.ImpostorScreenHeightPercent, 0u, 100u)) / 100.0f;
+                        comp.ImpostorScreenHeightPercent > 0u
+                            ? static_cast<float>(std::clamp<uint32_t>(comp.ImpostorScreenHeightPercent, 1u, 100u)) /
+                                  100.0f
+                            : kDefaultProcThreeTreeImpostorCoverage;
                     if (WantedImpostorVariant* existing = wantedImpostors.Find(info.Hash))
                         existing->SwitchCoverage = std::max(existing->SwitchCoverage, coverage);
                     else

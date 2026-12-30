@@ -22,6 +22,7 @@
 #define GE_VERTEX_MODIFIER_UV0 1
 
 vec2 ge_ImpostorCardUv;
+vec2 ge_ImpostorFrontPlane = vec2(0.0, 1.0);
 vec2 ModifiedVertexUv0() { return ge_ImpostorCardUv; }
 
 // The viewer of the pass relative to the render origin: xyz a point (w = 1) or a direction
@@ -51,26 +52,53 @@ vec4 GE_ImpostorViewer()
 
 void ModifyInstance(inout InstanceData inst)
 {
-    GE_SetImpostorDepthFrame(mat3(inst.modelMatrix), Props.impostorBounds.w);
     vec3 axisX = normalize(inst.modelMatrix[0].xyz);
     vec3 axisY = normalize(inst.modelMatrix[1].xyz);
     vec3 axisZ = normalize(inst.modelMatrix[2].xyz);
     vec3 centerRel = vec3(inst.sector - Cam.uRenderOriginSector.xyz) * GE_SECTOR_SIZE
                      + (inst.modelMatrix * vec4(Props.impostorBounds.xyz, 1.0)).xyz;
-    vec3 toViewer = GE_ImpostorTowardViewer(GE_ImpostorViewer(), centerRel);
+    vec4 viewer = GE_ImpostorViewer();
+    vec3 toViewer = GE_ImpostorTowardViewer(viewer, centerRel);
     vec3 local = vec3(dot(toViewer, axisX), dot(toViewer, axisY), dot(toViewer, axisZ));
     float localLength = length(local);
     local = localLength > 1e-6 ? local / localLength : vec3(0.0, 1.0, 0.0);
     vec2 code = Props.impostorAtlas.y < 0.5 ? GE_HemiOctEncode(local) : GE_OctEncode(local);
+    vec3 viewDir = GE_ImpostorDecode(code, Props.impostorAtlas);
+    float frontShift = 0.0;
+    float planeScale = 1.0;
+    if (Cam.uShadowPass.w >= 0.0)
+    {
+        if (viewer.w < 0.5)
+        {
+            frontShift = 1.0;
+        }
+        else
+        {
+            float lenX = max(length(inst.modelMatrix[0].xyz), 1e-6);
+            float lenY = max(length(inst.modelMatrix[1].xyz), 1e-6);
+            float lenZ = max(length(inst.modelMatrix[2].xyz), 1e-6);
+            vec3 toViewerObj = vec3(dot(toViewer, axisX) / lenX, dot(toViewer, axisY) / lenY,
+                                    dot(toViewer, axisZ) / lenZ) / max(Props.impostorBounds.w, 1e-6);
+            float distRadii = dot(toViewerObj, viewDir);
+            if (distRadii > 1.25)
+            {
+                frontShift = 1.0;
+                planeScale = (distRadii - frontShift) / distRadii;
+            }
+        }
+    }
+    ge_ImpostorFrontPlane = vec2(frontShift, planeScale);
+    GE_SetImpostorDepthFrame(mat3(inst.modelMatrix), Props.impostorBounds.w, frontShift, planeScale);
     float yawLength = max(length(vec2(axisX.x, axisX.z)), 1e-6);
     inst.custom0 = vec4(code, axisX.x / yawLength, -axisX.z / yawLength);
 }
 
 vec3 ModifyVertex(vec3 position, InstanceData inst)
 {
+    vec3 viewDir = GE_ImpostorDecode(inst.custom0.xy, Props.impostorAtlas);
     vec3 right;
     vec3 up;
-    GE_ImpostorFrameAxes(GE_ImpostorDecode(inst.custom0.xy, Props.impostorAtlas), right, up);
+    GE_ImpostorFrameAxes(viewDir, right, up);
 #ifdef HAS_UV0
     // UV0.y stores twice the strip index plus the corner's row within that strip.
     const int strip = int(aUV0.y * 0.5);
@@ -81,5 +109,7 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     ge_ImpostorCardUv = vec2(0.5);
 #endif
     const vec2 corner = vec2(ge_ImpostorCardUv.x * 2.0 - 1.0, 1.0 - ge_ImpostorCardUv.y * 2.0);
-    return Props.impostorBounds.xyz + (right * corner.x + up * corner.y) * Props.impostorBounds.w;
+    return Props.impostorBounds.xyz +
+           (viewDir * ge_ImpostorFrontPlane.x + (right * corner.x + up * corner.y) * ge_ImpostorFrontPlane.y) *
+               Props.impostorBounds.w;
 }

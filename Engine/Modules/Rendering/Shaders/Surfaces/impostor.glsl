@@ -22,6 +22,14 @@
 #include "Includes/interleaved_gradient_noise.glsl"
 #endif
 
+// Front-plane impostor cards guarantee every baked hit lies at or behind the card plane in
+// reverse-Z (depth <= gl_FragCoord.z), allowing conservative hardware Early-Z/HiZ culling.
+#if defined(GE_STAGE_FRAGMENT) && !defined(GE_COMPAT_PROFILE) && !defined(GE_WGSL_COOK) \
+    && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE) && !defined(GE_PARALLAX_RELIEF_DEPTH)
+#define GE_IMPOSTOR_DEPTH_LESS 1
+layout(depth_less) out float gl_FragDepth;
+#endif
+
 vec2 GE_ImpostorClampTile(vec2 uv, vec4 rect, float gridSize, vec2 inset)
 {
     vec2 tile = clamp(uv * gridSize - rect.xy, inset, rect.zw - inset);
@@ -95,9 +103,10 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     SurfaceOutput o = DefaultSurfaceOutput();
 
     // The card point, from the sphere center in sphere radii, in object space.
+    vec3 viewDir = GE_ImpostorDecode(sIn.custom0.xy, Props.impostorAtlas);
     vec3 right;
     vec3 up;
-    GE_ImpostorFrameAxes(GE_ImpostorDecode(sIn.custom0.xy, Props.impostorAtlas), right, up);
+    GE_ImpostorFrameAxes(viewDir, right, up);
     vec2 corner = vec2(sIn.uv0.x * 2.0 - 1.0, 1.0 - sIn.uv0.y * 2.0);
     vec3 offset = right * corner.x + up * corner.y;
 
@@ -264,6 +273,9 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         )
     {
         gl_FragDepth = gl_FragCoord.z;
+#if defined(GE_READS_PREPASS_RECEIVER_MASK)
+        ge_prepassReceiverDepth = gl_FragDepth;
+#endif
         return o;
     }
 #endif
@@ -336,7 +348,17 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             surface /= coverageWeightSum;
     }
 
-    gl_FragDepth = GE_ImpostorAttachmentDepth(sIn.positionRelWS, surface - offset);
+    vec2 frontParams = GE_ImpostorFrontPlaneParams();
+    float impostorDepth = GE_ImpostorAttachmentDepth(
+        sIn.positionRelWS, surface - (offset * frontParams.y + viewDir * frontParams.x));
+#ifdef GE_IMPOSTOR_DEPTH_LESS
+    gl_FragDepth = min(impostorDepth, gl_FragCoord.z);
+#else
+    gl_FragDepth = impostorDepth;
+#endif
+#if defined(GE_READS_PREPASS_RECEIVER_MASK)
+    ge_prepassReceiverDepth = gl_FragDepth;
+#endif
 #if defined(GE_DEPTH_ONLY_FRAGMENT) || defined(GE_MOTION_VECTORS)
     return o;
 #endif

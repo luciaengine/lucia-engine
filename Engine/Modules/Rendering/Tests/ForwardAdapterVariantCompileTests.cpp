@@ -868,7 +868,7 @@ std::vector<FoggedVariant> FoggedVariants()
 }
 } // namespace
 
-TEST(ForwardAdapterVariantCompile, BakedCardReplacesDepthOnBothSidesOfItsPlane)
+TEST(ForwardAdapterVariantCompile, BakedCardWritesConservativeDepthLessFromFrontPlane)
 {
     MaterialDocument card{};
     card.lightingModel = "StandardPBR";
@@ -884,7 +884,7 @@ TEST(ForwardAdapterVariantCompile, BakedCardReplacesDepthOnBothSidesOfItsPlane)
         const auto depth = FragmentDepth(result);
         EXPECT_TRUE(depth.FragDepth);
         EXPECT_TRUE(depth.DepthReplacing);
-        EXPECT_FALSE(depth.DepthLess);
+        EXPECT_TRUE(depth.DepthLess);
     }
 }
 

@@ -876,6 +876,7 @@ void main()
     ge_shadowReceiverDy = dFdy(vPosRel);
 #endif
 #if defined(HAS_SHADOWS) && defined(GE_READS_PREPASS_RECEIVER_MASK)
+    ge_prepassReceiverDepth = gl_FragCoord.z;
     ge_prepassReceiverDepthGradient = vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z));
 #endif
 #if defined(GE_APPLY_ALLWEATHER_RAIN_SKIN) && (defined(ALPHA_TEST) || defined(GE_LOD_CROSSFADE) || defined(GE_DEPTH_PIXELATION_BAND))
@@ -1214,6 +1215,9 @@ void main()
   #endif
   #if defined(HAS_SHADOWS) && defined(GE_SCREEN_SPACE_SHADOWS_ENABLED)
     ge_contactReceiverDepth = gl_FragDepth;
+  #endif
+  #if defined(HAS_SHADOWS) && defined(GE_READS_PREPASS_RECEIVER_MASK)
+    ge_prepassReceiverDepth = gl_FragDepth;
   #endif
 #endif
 

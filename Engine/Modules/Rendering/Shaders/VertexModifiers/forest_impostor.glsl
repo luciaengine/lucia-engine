@@ -70,13 +70,31 @@ void ModifyVertex(inout VertexOutput outputVertex, inout InstanceData instance)
         GE_ImpostorStripUv(strip, cornerUv, right, up, code, forestCard.atlas,
                            float(forestCard.material.z), forestCard.material.y);
     const vec2 corner = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    vec3 localVertex = bounds.xyz + (right * corner.x + up * corner.y) * bounds.w;
+    float frontShift = 0.0;
+    float planeScale = 1.0;
+    if (Cam.uShadowPass.w >= 0.0)
+    {
+        if (forestCard.viewer.w < 0.5)
+        {
+            frontShift = 1.0;
+        }
+        else
+        {
+            const float distRadii = viewerDistance / max(scale * bounds.w, 1e-6);
+            if (distRadii > 1.25)
+            {
+                frontShift = 1.0;
+                planeScale = (distRadii - frontShift) / distRadii;
+            }
+        }
+    }
+    vec3 localVertex = bounds.xyz + (normal * frontShift + (right * corner.x + up * corner.y) * planeScale) * bounds.w;
 
     instance.materialIndex = forestCard.material.x;
     instance.sector = Cam.uRenderOriginSector.xyz;
     instance.modelMatrix = mat4(vec4(rotation[0] * scale, 0), vec4(rotation[1] * scale, 0),
                                 vec4(rotation[2] * scale, 0), vec4(root, 1));
-    GE_SetImpostorDepthFrame(mat3(instance.modelMatrix), bounds.w);
+    GE_SetImpostorDepthFrame(mat3(instance.modelMatrix), bounds.w, frontShift, planeScale);
     if (!GE_FoliageShadowIsStill(instance))
         localVertex = GE_ApplyFoliageSway(localVertex, instance, forestCard.wind.xy, forestCard.wind.z);
     outputVertex.position = root + rotation * localVertex * scale;
