@@ -49,6 +49,7 @@ add_library(Ocean OBJECT
     Source/ShallowWaterSimulation.cpp
     Source/ShallowWaterSpray.cpp
     Source/ShallowWaterRenderFeature.cpp
+    Source/WaterfallSystem.cpp
     Source/VesselWash.cpp
     Source/OceanClipSim.cpp
     Source/OceanAlbedoSim.cpp
@@ -126,10 +127,12 @@ if(BUILD_TESTING AND NOT TARGET OceanAddonsTests)
         Tests/OceanSurfaceDetailTests.cpp
         Tests/OceanCutoutSprayTests.cpp
         Tests/OceanBuoyancyHookTests.cpp
+        Tests/WaterfallSystemTests.cpp
         Source/Detail/OceanSurfaceDetail.cpp
         Source/OceanCutoutSpray.cpp
         Source/OceanBuoyancyHook.cpp
         Source/OceanBuoyancyCouplingSystem.cpp
+        Source/WaterfallSystem.cpp
     )
     target_include_directories(OceanAddonsTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
     target_link_libraries(OceanAddonsTests PRIVATE Mathematics Types GTest::gtest_main)
