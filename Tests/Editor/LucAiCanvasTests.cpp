@@ -1514,6 +1514,97 @@ TEST(LucAiCanvasTests, DiscoverLocalImageLorasFindsQwenAdaptersAndSkipsBaseWeigh
     EXPECT_EQ(found[3].Label, "Shared (custom)");
 }
 
+TEST(LucAiCanvasTests, DefaultViewportUsesUnitZoomWhenNoWorkflowFileExists)
+{
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("lucai-default-zoom"));
+    std::filesystem::create_directories(workspace.Path() / "Assets");
+    std::filesystem::create_directories(workspace.Path() / ".Editor");
+
+    UIRegistration::RegisterBuiltInControls();
+    EngineCore& engine = EngineCore::GetInstance();
+    const bool initializedHere = !engine.IsInitialized();
+    if (initializedHere)
+    {
+        ApplicationConfig config{};
+        config.AssetDirectory = (workspace.Path() / "Assets").string();
+        config.WorkspaceDirectory = workspace.Path().string();
+        config.EnableEditor = true;
+        ASSERT_TRUE(engine.Initialize(config));
+    }
+
+    const auto editorRoot = GetCurrentEditorProjectPaths().projectEditorRoot;
+    std::filesystem::create_directories(editorRoot);
+    const auto workflowPath = editorRoot / "LucAiCanvas.graph";
+
+    struct WorkflowRestore
+    {
+        std::filesystem::path Path;
+        bool HadOriginal = false;
+        std::string OriginalContent;
+        ~WorkflowRestore()
+        {
+            if (HadOriginal)
+                (void)FileSystem::ReplaceFileContents(Path, OriginalContent);
+            else
+            {
+                std::error_code ec;
+                std::filesystem::remove(Path, ec);
+            }
+        }
+    } restore{workflowPath};
+
+    std::error_code error;
+    if (std::filesystem::exists(workflowPath, error) && !error)
+    {
+        std::ifstream in(workflowPath, std::ios::binary);
+        restore.OriginalContent.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        restore.HadOriginal = true;
+        std::filesystem::remove(workflowPath, error);
+    }
+
+    AssetManager& assets = engine.GetAssetManager();
+    AssetSourceDesc editorSource;
+    editorSource.Alias = "editor";
+    editorSource.Root = ApplicationPaths::GetInstallAssetsRoot();
+    assets.RegisterSource(editorSource);
+    assets.WaitForStartupScan("editor");
+
+    UIManager manager{nullptr, &assets};
+    auto ownedPanel = std::make_unique<LucAiCanvasPanel>();
+    auto* panel = ownedPanel.get();
+    manager.SetRoot(std::move(ownedPanel));
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 1280.0f, 720.0f);
+    panel->OnPostLayout();
+
+    auto findCanvas = [panel]() -> GraphCanvas* {
+        UIElement* host = panel->FindById("LucAiGraphHost"_sid);
+        if (!host)
+            return nullptr;
+        for (const auto& child : host->GetChildren())
+        {
+            if (auto* c = dynamic_cast<GraphCanvas*>(child.get()))
+                return c;
+        }
+        return nullptr;
+    };
+
+    GraphCanvas* canvas = nullptr;
+    for (int i = 0; i < 200 && !(canvas = findCanvas()); ++i)
+    {
+        assets.Update();
+        manager.DrainDeferredActionsOnce();
+        if (!findCanvas())
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ASSERT_NE(canvas, nullptr);
+
+    float panX = 0.0f;
+    float panY = 0.0f;
+    float zoom = 0.0f;
+    canvas->GetPanZoom(panX, panY, zoom);
+    EXPECT_FLOAT_EQ(zoom, 1.0f);
+}
+
 } // namespace GameEngine::Editor::LucAi
 
 namespace GameEngine::Editor

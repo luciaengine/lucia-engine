@@ -909,7 +909,7 @@ void LucAiCanvasPanel::LoadWorkflow()
     }
     else if (!error)
     {
-        m_Graph.Viewport = {32.0f, 64.0f, 0.85f};
+        m_Graph.Viewport = {32.0f, 64.0f, 1.0f};
         m_Graph.Nodes.push_back(MakeNode("initial-prompt", kPrompt, 0.0f));
         m_Graph.Nodes.push_back(MakeNode("initial-image", kGenerate, kNodeGap));
         m_Graph.Links.push_back({m_Graph.GenerateLinkId(), m_Graph.Nodes.front().Id, kPromptPort,
