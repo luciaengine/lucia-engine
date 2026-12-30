@@ -760,6 +760,10 @@ vec4 textureLod(GE_MaterialTexture t, vec2 uv, float lod)
 
 #if defined(LIGHTING_MODEL_STANDARD_PBR) && defined(GE_SHADES_SCENE_COLOUR) && !defined(GE_USER_PARTICLE_LIT) && !defined(GE_WATER_SHADING_GLSL)
 #define GE_SNOW_RECEIVER
+#if !defined(GE_COMPAT_PROFILE)
+#include "../Includes/snow_field.glsl"
+#define GE_SNOW_FIELD_SAMPLE
+#endif
 #include "../Includes/snow_surface.glsl"
 #endif
 

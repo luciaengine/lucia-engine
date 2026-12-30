@@ -173,6 +173,148 @@ void BlowingSnow(vec2 id, int subQuad)
              * step(0.72, fract(seed * 13.7)) * 4.0;
 }
 
+// Spindrift ground-hugging hopping grains (mode -5) and low soft drifting veils (mode -6)
+// adapted from dxu/wobble-fx (snow/docs/snow/stream.mjs, MIT License, Copyright (c) 2026 dxu).
+// See THIRD_PARTY_NOTICES.md.
+float SpindriftRibbon(vec2 p, vec2 windDir, float travel)
+{
+    vec2 w = dot(windDir, windDir) > 1e-6 ? normalize(windDir) : vec2(0.93, 0.37);
+    vec2 q = vec2(dot(p, w), dot(p, vec2(-w.y, w.x)));
+    float gone = travel * 1.5;
+    float bend = 0.55 * GE_SnowWave(vec2((q.x - gone) * 0.22, q.y * 0.3))
+               + 0.34 * GE_SnowWave(vec2((q.x - gone * 0.9) * 0.55, q.y * 0.5 + 30.0))
+               + 0.15 * GE_SnowWave(vec2((q.x - gone * 1.1) * 1.3, q.y * 0.9 + 9.0));
+    float lanes = GE_SnowWave(vec2((q.x - gone) * 0.15, (q.y + bend) * 2.1))
+                + 0.55 * GE_SnowWave(vec2((q.x - gone * 1.15) * 0.42, (q.y + bend) * 5.6 + 20.0));
+    return smoothstep(0.0, 0.66, lanes);
+}
+
+void EmitSpindriftGrain(int idx, int subQuad)
+{
+    float depth = RainLights.uSnowCover.x * RainLights.uSnowOptics.w;
+    if (depth <= 0.012)
+        return;
+    vec3 origin = GE_ViewOriginOf(ViewParams.ge_renderOrigin);
+    vec3 camWS = ViewParams.ge_cameraPosRel.xyz + origin;
+    GE_ResolvedWind wind = GE_ResolveWeatherWind(camWS, GE_DefaultWind());
+    float speed = length(wind.velocity.xz);
+    float gustMost = smoothstep(0.5, 2.4, speed);
+    if (gustMost <= 0.01)
+        return;
+    vec2 windDir = wind.velocity.xz / max(speed, 1e-4);
+    const float kWide = 10.0;
+    vec2 key = vec2(float(idx), float(subQuad) * 19.3 + 4242.0);
+    vec2 home = vec2(GE_RainHash(key), GE_RainHash(key + 3.1)) * kWide;
+    float luck = GE_RainHash(key + 7.7);
+    float low = -log(max(0.06, 1.0 - 0.94 * GE_RainHash(key + 11.3)));
+    float pace = 1.25 + 0.65 * luck;
+    float t = pc.shaderAnimationTime;
+    float travel = t * min(speed, 10.0) * 0.35;
+    vec2 corner = camWS.xz - kWide * 0.5;
+    vec2 pXZ = corner + mod(home + windDir * (travel * pace) - corner, kWide);
+    float chance = GE_RainHash(key + 17.9);
+    float ribbon = SpindriftRibbon(pXZ, windDir, travel);
+    if (chance > ribbon * gustMost)
+        return;
+
+    float surfaceY;
+    if (!GE_RainSurfaceHeight(pXZ, surfaceY))
+        return;
+    float hop = abs(sin(t * (5.0 + 7.0 * luck) + luck * 6.2831853));
+    float height = 0.004 + low * (0.014 + 0.011 * min(speed, 10.0)) * (0.35 + hop);
+    vec3 nowWS = vec3(pXZ.x, surfaceY + depth + height, pXZ.y);
+    if (GE_RainSheltered(nowWS))
+        return;
+    vec3 nowRel = nowWS - origin;
+    vec3 prevRel = nowRel - vec3(windDir.x, 0.0, windDir.y) * (min(speed, 10.0) * pace * clamp(pc.shutterSeconds, 0.005, 0.04));
+    vec4 clipNow = Project(nowRel);
+    vec4 clipPrev = Project(prevRel);
+    if (clipNow.w < 0.15 || clipPrev.w < 0.15)
+        return;
+    vec2 dims = max(vec2(textureSize(uSceneColor, 0)), vec2(1.0));
+    float focal = 0.5 * dims.y * abs(ViewParams.ge_proj[1][1]);
+    float realPx = 0.0014 * focal / clipNow.w;
+    float blur = ComputeDefocusPx(clipNow.w, focal);
+    float discPx = max(realPx, 0.95) + blur * 0.5;
+    vec2 deltaPx = ((clipNow.xy / clipNow.w) - (clipPrev.xy / clipPrev.w)) * dims * 0.5;
+    float streakLen = min(length(deltaPx), 36.0);
+    vec2 axis = streakLen > 0.01 ? deltaPx / max(length(deltaPx), 0.01) : vec2(1.0, 0.0);
+    vec2 side = vec2(-axis.y, axis.x);
+    const vec2 quad[6] = vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
+    vec2 q = quad[gl_VertexIndex % 6];
+    vec2 edge = abs(pXZ - camWS.xz) / (kWide * 0.5);
+    float edgeFade = 1.0 - smoothstep(0.75, 1.0, max(edge.x, edge.y));
+    float far = length(nowRel - ViewParams.ge_cameraPosRel.xyz);
+    float nearBoost = 1.0 - smoothstep(1.2, 4.5, far);
+    float alpha = min(1.0, (realPx * realPx) / max(discPx * discPx, 1e-4) * 3.0)
+                * (0.08 + 0.18 * nearBoost + 0.74 * discPx / (discPx + streakLen))
+                * edgeFade * (0.35 + 0.65 * nearBoost * pow(luck, 4.0))
+                * smoothstep(0.012, 0.055, depth) * 0.78;
+    vCoord = q;
+    vPositionRel = nowRel;
+    vShape = vec4(discPx, streakLen, alpha, clipNow.w);
+    vEffect = vec4(blur, 6.0, luck * 6.2831853, luck);
+    vFragViewDist = clipNow.w;
+    clipNow.xy += (axis * q.x * (discPx * 0.6 + streakLen * 0.5) + side * q.y * (discPx * 0.65)) * (2.0 / dims) * clipNow.w;
+    gl_Position = clipNow;
+}
+
+void EmitSpindriftVeil(int idx)
+{
+    float depth = RainLights.uSnowCover.x * RainLights.uSnowOptics.w;
+    if (depth <= 0.012)
+        return;
+    vec3 origin = GE_ViewOriginOf(ViewParams.ge_renderOrigin);
+    vec3 camWS = ViewParams.ge_cameraPosRel.xyz + origin;
+    GE_ResolvedWind wind = GE_ResolveWeatherWind(camWS, GE_DefaultWind());
+    float speed = length(wind.velocity.xz);
+    if (speed <= 0.5)
+        return;
+    vec2 windDir = wind.velocity.xz / max(speed, 1e-4);
+    const float kWide = 10.0;
+    vec2 key = vec2(float(idx), 909.0);
+    vec2 home = vec2(GE_RainHash(key), GE_RainHash(key + 5.7)) * kWide;
+    float luck = GE_RainHash(key + 9.1);
+    float pace = 1.2 + 0.3 * luck;
+    float travel = pc.shaderAnimationTime * min(speed, 10.0) * 0.35;
+    vec2 corner = camWS.xz - kWide * 0.5;
+    vec2 pXZ = corner + mod(home + windDir * (travel * pace) - corner, kWide);
+    float thick = SpindriftRibbon(pXZ, windDir, travel);
+    if (thick < 0.06)
+        return;
+    float surfaceY;
+    if (!GE_RainSurfaceHeight(pXZ, surfaceY))
+        return;
+    float tall = (0.018 + 0.032 * luck) * (0.7 + 0.20 * min(speed, 10.0));
+    float wide = 0.35 + 0.65 * GE_RainHash(key + 13.3);
+    vec3 nowWS = vec3(pXZ.x, surfaceY + depth + tall * 0.55, pXZ.y);
+    if (GE_RainSheltered(nowWS))
+        return;
+    vec3 nowRel = nowWS - origin;
+    vec4 centerView = ViewParams.ge_viewRel * vec4(nowRel, 1.0);
+    if (centerView.z > -0.25)
+        return;
+    vec3 alongWS = vec3(windDir.x, 0.0, windDir.y);
+    vec2 viewAlong = (mat3(ViewParams.ge_viewRel) * alongWS).xy;
+    float acrossLen = length(viewAlong);
+    vec2 way = acrossLen > 0.05 ? viewAlong / acrossLen : vec2(1.0, 0.0);
+    const vec2 quad[6] = vec2[6](vec2(-1,-1),vec2(1,-1),vec2(1,1),vec2(-1,-1),vec2(1,1),vec2(-1,1));
+    vec2 q = quad[gl_VertexIndex % 6];
+    centerView.xy += way * (q.x * wide * max(0.25, acrossLen)) + vec2(-way.y, way.x) * (q.y * tall);
+    vec2 edge = abs(pXZ - camWS.xz) / (kWide * 0.5);
+    float fade = 0.14 * thick * (1.0 - smoothstep(0.7, 1.0, max(edge.x, edge.y)))
+               * smoothstep(0.5, 3.0, speed) * smoothstep(0.3, 0.9, -centerView.z)
+               * smoothstep(0.012, 0.055, depth);
+    vec4 clip = ViewParams.ge_proj * centerView;
+    clip.xy -= ViewParams.ge_taaJitter.xy * clip.w;
+    vCoord = q;
+    vPositionRel = nowRel;
+    vShape = vec4(wide, tall, fade, clip.w);
+    vEffect = vec4(0.0, 7.0, luck * 71.0, luck);
+    vFragViewDist = clip.w;
+    gl_Position = clip;
+}
+
 void main()
 {
     vCoord = vec2(0.0);
@@ -181,6 +323,16 @@ void main()
     vEffect = vec4(0.0);
     vFragViewDist = 0.0;
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    if (pc.rainIntensity < -5.5)
+    {
+        EmitSpindriftVeil(gl_InstanceIndex);
+        return;
+    }
+    if (pc.rainIntensity < -4.5)
+    {
+        EmitSpindriftGrain(gl_InstanceIndex, gl_VertexIndex / 6);
+        return;
+    }
     if (pc.rainIntensity < -3.5)
     {
         float start = gl_VertexIndex < 6 ? pc.lensLanding0 : pc.lensLanding1;

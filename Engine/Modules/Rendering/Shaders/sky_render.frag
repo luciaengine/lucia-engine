@@ -28,7 +28,7 @@ layout(set = 0, binding = 0) uniform SkyUBO
     vec2  viewportResolution; float nightSkyBlend; float skyTimeSeconds;
     vec4  starModel;    // x = limiting magnitude, y = highlight compression, z = scintillation, w = twinkle speed
     vec4  skyboxParams; // x = HDRI rotation radians; y = HDRI intensity if >= 0, else the procedural sky
-    vec4  fallingStarParams; // the falling stars, drawn by the star billboard (sky_stars_billboard.vert)
+    vec4  fallingStarParams; // x = meteor slots, y = meteor interval, z = snow 22-deg ice halo (0 = off), w = frost weight
     vec4  gradientSkyTop;    // .rgb = scene-linear top color; .w >= 0.5 -> render gradient sky
     vec4  gradientSkyHorizon;
     vec4  gradientSkyBottom;
@@ -491,6 +491,43 @@ void main()
 
     vec3 transmittance = TransmittanceAlongView(dirWS);
 
+    // ---- 22-degree ice-crystal halo, parhelia (sun dogs), and faint sun pillar ----
+    // Adapted from dxu/wobble-fx (snow/docs/world/sky.mjs, MIT License, Copyright (c) 2026 dxu).
+    // Strictly zero when snow is inactive (fallingStarParams.z <= 0).
+    vec3 iceHaloRadiance = vec3(0.0);
+    float haloStrength = uSky.fallingStarParams.z;
+    if (haloStrength > 0.0 && nightAmount < 0.98 && viewZenithCos > -0.02)
+    {
+        float apartDeg = degrees(acos(clamp(muSun, -1.0, 1.0)));
+        vec3 past = vec3(apartDeg) - vec3(21.6, 21.85, 22.15);
+        vec3 ring = smoothstep(-0.35, 0.30, past) * exp(-max(past, vec3(0.0)) * 0.85);
+        ring = mix(vec3(dot(ring, vec3(0.34))), ring, 0.62);
+
+        float relHeightDeg = degrees(asin(clamp(dirWS.y, -1.0, 1.0)) - asin(clamp(sunDir.y, -1.0, 1.0)));
+        vec2 wayXZ = length(dirWS.xz) > 1e-4 ? normalize(dirWS.xz) : vec2(1.0, 0.0);
+        vec2 sunXZ = length(sunDir.xz) > 1e-4 ? normalize(sunDir.xz) : vec2(1.0, 0.0);
+        float aroundDeg = degrees(acos(clamp(dot(wayXZ, sunXZ), -1.0, 1.0)));
+        float azSign = (wayXZ.x * sunXZ.y - wayXZ.y * sunXZ.x) < 0.0 ? -1.0 : 1.0;
+        float sideAngle = atan(relHeightDeg, max(aroundDeg, 0.001) * azSign);
+        float patchy = 0.74 + 0.22 * sin(sideAngle * 2.3 + 1.0) + 0.16 * sin(sideAngle * 5.1);
+
+        float elevScale = 1.0 / max(0.4, sqrt(max(0.0, 1.0 - sunDir.y * sunDir.y)));
+        vec3 beyond = vec3(aroundDeg) - vec3(21.5, 22.1, 22.9) * elevScale;
+        float hRatio = relHeightDeg / 0.95;
+        vec3 sunDogs = smoothstep(-0.45, 0.35, beyond) * exp(-max(beyond, vec3(0.0)) * vec3(0.80, 0.62, 0.55))
+                     * exp(-hRatio * hRatio);
+        float pRatio = aroundDeg / 0.6;
+        float pillar = exp(-pRatio * pRatio) * exp(-abs(relHeightDeg) * 0.30) * smoothstep(-1.5, 1.0, relHeightDeg);
+
+        float frostWeight = 0.4 + 0.6 * clamp(uSky.fallingStarParams.w, 0.0, 1.0);
+        vec3 haloSum = ring * 0.50 * patchy + (sunDogs * 0.42 + vec3(pillar * 0.10)) * frostWeight
+                     + vec3(0.014 * exp(-apartDeg * 0.035));
+        float horizonMask = smoothstep(-0.02, 0.05, viewZenithCos);
+        float dayFade = 1.0 - nightAmount;
+        iceHaloRadiance = haloSum * uSky.sunColor * (uSky.sunIntensity * (1.0 / 3.14159265) * 0.42)
+                        * transmittance * (haloStrength * horizonMask * dayFade);
+    }
+
     // The sky's single store factor (its exposure trim and P); the disc's peak is bounded against
     // the value it puts in the fp16 target, so it has to know the multiply that lands it there.
     float exposure = SkyStoreScale();
@@ -602,7 +639,7 @@ void main()
         skyColor = mix(skyColor, rimCol, clamp(rimMask, 0.0, 1.0));
     }
 
-    vec3 finalColor = skyColor + sunRadiance + moonRadiance;
+    vec3 finalColor = skyColor + sunRadiance + moonRadiance + iceHaloRadiance;
 
     oColor = SkyOutput(finalColor * exposure);
 }

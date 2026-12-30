@@ -1,9 +1,14 @@
 #include "Engine/Rendering/LensSnow.h"
 #include "Engine/Weather/SnowGeometry.h"
+#include "Engine/Weather/SnowPowderSim.h"
 #include "Engine/Weather/SnowTrackField.h"
 #include "Engine/Weather/Snowpack.h"
+#include "ECSModules/Rendering/Systems/SnowPhysicsSystem.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "PhysicsECS/Components/CharacterController.h"
+#include "PhysicsECS/Components/PhysicsBody.h"
+#include "PhysicsECS/Components/SphereColliderShape.h"
+#include "PhysicsECS/Components/WheeledVehicle.h"
 #include "Components/Weather/WeatherManager.h"
 #include "Components/Weather/SurfaceWeathering.h"
 #include "Components/Rendering/MeshRenderer.h"
@@ -763,4 +768,201 @@ TEST(GlobalSnow, PowderBillowSliceIsDeterministicNormalizedAndTileable)
     for (size_t i = 0; i < sliceA.size(); ++i)
         maxSeamDelta = std::max(maxSeamDelta, std::abs(sliceA[i].x - sliceWrap[i].x));
     EXPECT_LT(maxSeamDelta, 0.35f);
+}
+
+TEST(GlobalSnow, SnowExtractionDrivesLiveTrackFieldAndWindRefill)
+{
+    ECS::World world;
+    Engine::SnowExtraction extraction;
+    Components::CharacterController controller{};
+    controller.grounded = true;
+    auto walker = world.Create(controller, Components::WorldTransform{});
+    Components::SnowEffect snowCfg{};
+    snowCfg.StartDepth = 0.12f;
+    snowCfg.Snowfall = 1.0f;
+    snowCfg.Temperature = -8.0f;
+    auto volume = world.Create(Components::PostProcessVolume{}, snowCfg);
+
+    extraction.Extract(world, 0.1f, volume.GetHandle(), {1.0f, 0.0f}, 4.0f);
+    walker.GetForWrite<Components::WorldTransform>()->Position.Z = 1.2;
+    extraction.Extract(world, 0.1f, volume.GetHandle(), {1.0f, 0.0f}, 4.0f);
+
+    const Engine::SnowTrackField* field = extraction.FindTrackField(world.GetWorldId());
+    ASSERT_NE(field, nullptr);
+    EXPECT_TRUE(field->HasMarked());
+    EXPECT_GT(field->GetRevision(), 0u);
+
+    float deepest = 0.0f;
+    float maxCompaction = 0.0f;
+    for (const Engine::SnowTrackCell& cell : field->GetCells())
+    {
+        deepest = std::min(deepest, cell.HeightDelta);
+        maxCompaction = std::max(maxCompaction, cell.Compaction);
+    }
+    EXPECT_LT(deepest, -0.02f);
+    EXPECT_GT(maxCompaction, 0.25f);
+
+    const uint64 revAfterStep = field->GetRevision();
+    for (int i = 0; i < 40; ++i)
+        extraction.Extract(world, 0.25f, volume.GetHandle(), {1.0f, 0.0f}, 8.0f);
+
+    float deepestAfterRefill = 0.0f;
+    for (const Engine::SnowTrackCell& cell : field->GetCells())
+        deepestAfterRefill = std::min(deepestAfterRefill, cell.HeightDelta);
+    EXPECT_GT(deepestAfterRefill, deepest);
+    EXPECT_GT(field->GetRevision(), revAfterStep);
+
+    // Disabling snow drops the world state cleanly.
+    volume.GetForWrite<Components::SnowEffect>()->Enabled = false;
+    extraction.Extract(world, 0.1f, volume.GetHandle(), {1.0f, 0.0f}, 0.0f);
+    EXPECT_EQ(extraction.FindTrackField(world.GetWorldId()), nullptr);
+}
+
+TEST(GlobalSnow, PowderSimInjectsAdvectsAttenuatesAndSettlesIdle)
+{
+    Engine::SnowPowderSim sim;
+    EXPECT_FALSE(sim.IsBusy());
+    EXPECT_EQ(sim.GetRevision(), 0u);
+
+    sim.CenterAround({0.0f, 0.0f, 0.0f}, 0.0f);
+    sim.Push({0.0f, 0.6f, 0.0f}, 0.6f, {2.0f, 0.8f, 0.0f}, 0.5f, 1.8f);
+    EXPECT_TRUE(sim.IsBusy());
+
+    sim.Step(0.05f, {3.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.0f, false);
+    const uint64 rev1 = sim.GetRevision();
+    EXPECT_GT(rev1, 0u);
+    EXPECT_GT(sim.SampleDensity(0.0f, 0.6f, 0.0f), 0.2f);
+
+    // Packed RGBA8 volume encodes sun transmittance below 255 inside dense powder.
+    const auto packed = sim.GetPackedVolumeRgba8();
+    ASSERT_EQ(packed.size(), static_cast<size_t>(Engine::SnowPowderSim::kWidth) *
+                                 Engine::SnowPowderSim::kHeight * Engine::SnowPowderSim::kDepth * 4u);
+    uint8 minSunTrans = 255u;
+    uint8 maxPackedDensity = 0u;
+    for (size_t i = 0; i < packed.size(); i += 4u)
+    {
+        maxPackedDensity = std::max(maxPackedDensity, packed[i + 0u]);
+        if (packed[i + 0u] > 10u)
+            minSunTrans = std::min(minSunTrans, packed[i + 1u]);
+    }
+    EXPECT_GT(maxPackedDensity, 20u);
+    EXPECT_LT(minSunTrans, 250u);
+
+    // Strong +X wind shifts density centroid downwind over subsequent steps.
+    for (int i = 0; i < 8; ++i)
+        sim.Step(0.05f, {5.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.0f, false);
+    float upwindMass = 0.0f;
+    float downwindMass = 0.0f;
+    for (float x = 0.25f; x <= 3.0f; x += 0.25f)
+    {
+        upwindMass += sim.SampleDensity(-x, 0.6f, 0.0f);
+        downwindMass += sim.SampleDensity(x, 0.6f, 0.0f);
+    }
+    EXPECT_GT(downwindMass, upwindMass);
+
+    // With no further impulses or wind pickup, the cloud dissipates cleanly back to idle.
+    for (int i = 0; i < 240 && sim.IsBusy(); ++i)
+        sim.Step(0.05f, {0.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, 0.0f, false);
+    EXPECT_FALSE(sim.IsBusy());
+}
+
+TEST(GlobalSnow, IceHaloGatingFollowsActiveSnowFrostAndSunElevation)
+{
+    Engine::SnowGPU snow{};
+    EXPECT_FLOAT_EQ(Engine::ComputeIceHaloIntensity(snow, 0.5f), 0.0f);
+
+    snow.Cover = {0.12f, 0.75f, 0.85f, 0.5f};
+    snow.Optics = {0.01f, 1.0f, 0.0f, 1.0f};
+    EXPECT_FLOAT_EQ(Engine::ComputeIceHaloIntensity(snow, -0.1f), 0.0f);
+
+    const float daylight = Engine::ComputeIceHaloIntensity(snow, 0.35f);
+    EXPECT_GT(daylight, 0.3f);
+    EXPECT_LE(daylight, 1.0f);
+
+    snow.Optics.w = 0.0f;
+    EXPECT_FLOAT_EQ(Engine::ComputeIceHaloIntensity(snow, 0.35f), 0.0f);
+}
+
+TEST(GlobalSnow, SnowPhysicsBodyCushionDampingDragSplashAndRut)
+{
+    const auto virgin = Engine::Renderer::SnowPhysicsSystem::ComputeContactResponse(
+        0.10f, 0.30f, 0.0f, 0.14f, {2.0f, -3.0f, 0.0f}, 5.0f, 0.016f);
+    const auto packed = Engine::Renderer::SnowPhysicsSystem::ComputeContactResponse(
+        0.10f, 0.30f, 1.0f, 0.14f, {2.0f, -3.0f, 0.0f}, 5.0f, 0.016f);
+    EXPECT_GT(virgin.Force.y, 0.0f);
+    EXPECT_TRUE(virgin.ImpactSplash);
+    EXPECT_GT(virgin.NextVelocity.y, -3.0f);
+    EXPECT_LT(virgin.NextVelocity.x, packed.NextVelocity.x);
+
+    ECS::World world;
+    Components::PhysicsBody body{};
+    body.motionType = Physics::MotionType::Dynamic;
+    body.mass = 8.0f;
+    body.linearVelocityY = -2.8f;
+    Components::SphereColliderShape sphere{};
+    sphere.radius = 0.30f;
+    Components::WorldTransform xf{};
+    xf.Position = {0.0, 0.34, 0.0};
+    auto ball = world.Create(body, sphere, xf);
+
+    Engine::SnowTrackField field(96u, 8.0f);
+    Engine::SnowGPU gpu{};
+    gpu.Cover = {0.16f, 0.5f, 0.5f, 0.5f};
+    gpu.Optics = {0.01f, 1.0f, 0.0f, 1.0f};
+    std::vector<Engine::SnowPowderEvent> events;
+    Engine::Renderer::SnowPhysicsSystem system(nullptr);
+
+    system.StepWorld(world, 0.016f, 0.16f, field, gpu, events);
+    EXPECT_FALSE(events.empty());
+    EXPECT_LT(field.SampleWorld(0.0f, 0.0f).HeightDelta, -0.05f);
+
+    events.clear();
+    ball.GetForWrite<Components::WorldTransform>()->Position.X = 0.45;
+    ball.GetForWrite<Components::PhysicsBody>()->linearVelocityX = 2.5f;
+    ball.GetForWrite<Components::PhysicsBody>()->linearVelocityY = 0.0f;
+    system.StepWorld(world, 0.016f, 0.16f, field, gpu, events);
+    EXPECT_LT(field.SampleWorld(0.22f, 0.0f).HeightDelta, -0.05f);
+    EXPECT_FALSE(events.empty());
+}
+
+TEST(GlobalSnow, SnowPhysicsVehicleCarvesParallelTireRutsAndEmitsRoosterTails)
+{
+    ECS::World world;
+    Components::PhysicsBody chassis{};
+    chassis.motionType = Physics::MotionType::Dynamic;
+    chassis.mass = 1200.0f;
+    chassis.linearVelocityZ = 4.0f;
+    Components::WheeledVehicle veh{};
+    veh.enabled = true;
+    veh.wheelCount = 4u;
+    veh.chassisHalfWidth = 0.9f;
+    veh.chassisHalfLength = 1.5f;
+    veh.wheelRadius = 0.35f;
+    veh.wheelWidth = 0.24f;
+    veh.speedMps = 4.0f;
+    veh.groundedWheelCount = 4u;
+    Components::WorldTransform xf{};
+    xf.Position = {0.0, 0.52, -0.5};
+    auto car = world.Create(chassis, veh, xf);
+
+    Engine::SnowTrackField field(96u, 10.0f);
+    Engine::SnowGPU gpu{};
+    gpu.Cover = {0.18f, 0.5f, 0.5f, 0.5f};
+    gpu.Optics = {0.01f, 1.0f, 0.0f, 1.0f};
+    std::vector<Engine::SnowPowderEvent> events;
+    Engine::Renderer::SnowPhysicsSystem system(nullptr);
+
+    system.StepWorld(world, 0.016f, 0.18f, field, gpu, events);
+    EXPECT_GE(events.size(), 4u);
+
+    events.clear();
+    car.GetForWrite<Components::WorldTransform>()->Position.Z = 1.1;
+    system.StepWorld(world, 0.016f, 0.18f, field, gpu, events);
+    EXPECT_FALSE(events.empty());
+
+    // Start rear axle at z = -2.0, front at z = +1.0; move forward +1.6 m so front axle sweeps z = [1.0, 2.6].
+    EXPECT_LT(field.SampleWorld(-0.9f, 1.5f).HeightDelta, -0.04f);
+    EXPECT_LT(field.SampleWorld(0.9f, 1.5f).HeightDelta, -0.04f);
+    EXPECT_GT(field.SampleWorld(0.0f, 1.5f).HeightDelta, field.SampleWorld(-0.9f, 1.5f).HeightDelta + 0.03f);
+    EXPECT_GT(field.SampleWorld(0.0f, 1.5f).HeightDelta, field.SampleWorld(0.9f, 1.5f).HeightDelta + 0.03f);
 }

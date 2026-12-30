@@ -228,7 +228,10 @@ set(ENGINE_SOURCES
     Source/Engine/Weather/Snowpack.cpp
     Source/Engine/Weather/SnowGeometry.cpp
     Source/Engine/Weather/SnowTrackField.cpp
+    Source/Engine/Weather/SnowPowderSim.cpp
+    Source/Engine/Rendering/SnowFieldFeature.cpp
     Source/Engine/Rendering/Systems/SnowCoverSystem.cpp
+    Source/Engine/Rendering/Systems/SnowPhysicsSystem.cpp
 	Source/Engine/Rendering/ShaderGraphMaterial.cpp
 	Source/Engine/Rendering/MaterialShaderPackageBuilder.cpp
 	Source/Engine/Rendering/ProjectMaterialPrewarmService.cpp

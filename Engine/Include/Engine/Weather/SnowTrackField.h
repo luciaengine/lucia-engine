@@ -24,6 +24,16 @@ struct SnowTrackCell
     float32 LooseRim = 0.0f;    ///< Displaced loose snow fraction [0, 1] slumping at repose angle.
 };
 
+/// @brief Inclusive texel bounds modified since the last ConsumeDirtyRect call.
+struct SnowTrackDirtyRect
+{
+    uint32 MinX = 0u;
+    uint32 MinZ = 0u;
+    uint32 MaxX = 0u;
+    uint32 MaxZ = 0u;
+    bool Valid = false;
+};
+
 /// @brief Persistent 2D snow displacement field supporting boot prints, swept spheres,
 ///        cohesion-aware repose slumping, and wind-sheltered snow burial.
 ///        Not thread-safe; synchronize external access across threads.
@@ -34,6 +44,9 @@ public:
 
     /// @brief Resets all cells to untouched snow.
     void Clear();
+
+    /// @brief Shifts the world window to @p worldCenter snapped to whole texels, preserving world-anchored cells.
+    bool RecenterSnapped(const Mathematics::Vector2& worldCenter);
 
     /// @brief Signed distance to a boot sole silhouette in sole-local meters (negative inside).
     static float32 BootSoleSdf(const Mathematics::Vector2& localSolePoint);
@@ -59,12 +72,18 @@ public:
     float32 GetWorldSize() const { return m_WorldSize; }
     float32 GetCellSize() const { return m_CellSize; }
     Mathematics::Vector2 GetCenter() const { return m_Center; }
+    uint64 GetRevision() const { return m_Revision; }
+    bool HasMarked() const { return m_HasMarked; }
+    SnowTrackDirtyRect GetDirtyRect() const { return m_DirtyRect; }
+    SnowTrackDirtyRect ConsumeDirtyRect();
     std::span<const SnowTrackCell> GetCells() const { return m_Cells; }
 
 private:
     uint32 CellIndex(uint32 x, uint32 z) const { return z * m_Resolution + x; }
     Mathematics::Vector2 CellToWorld(uint32 x, uint32 z) const;
     void EnsureScratch();
+    void ExpandDirtyRect(uint32 minX, uint32 minZ, uint32 maxX, uint32 maxZ);
+    void ExpandActiveRect(uint32 minX, uint32 minZ, uint32 maxX, uint32 maxZ);
 
     uint32 m_Resolution = 1u;
     float32 m_WorldSize = 1.0f;
@@ -72,6 +91,9 @@ private:
     Mathematics::Vector2 m_Center{};
     std::vector<SnowTrackCell> m_Cells;
     std::vector<SnowTrackCell> m_Scratch;
+    uint64 m_Revision = 0u;
+    SnowTrackDirtyRect m_DirtyRect{};
+    SnowTrackDirtyRect m_ActiveRect{};
     bool m_HasMarked = false;
 };
 

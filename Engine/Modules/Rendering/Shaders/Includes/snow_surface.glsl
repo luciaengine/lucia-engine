@@ -192,11 +192,16 @@ void GE_SnowSurface(inout SurfaceOutput o, vec3 world, vec2 uv, vec3 eye, float 
     float close = smoothstep(0.95, 0.35, dist);
     float pits = mix(1.0, mix(0.50 + 0.84 * rawPits, 0.40 + 1.02 * rawPits, close), 0.85 * patchy * (1.0 - 0.65 * compressed));
     vec3 printTilt = vec3(0.0);
-    if (Light.uSnowOptics.z > 0.0 && dist < 22.0)
+    bool hasTrackSource = Light.uSnowOptics.z > 0.0;
+#ifdef GE_SNOW_FIELD_SAMPLE
+    hasTrackSource = hasTrackSource || (SnowField.uMeta.x >= 1.0 && SnowField.uTrackDomain.z > 0.0);
+#endif
+    if (hasTrackSource && dist < 22.0)
     {
-        float hx = impression - weight * GE_SnowPrintEx(world + vec3(0.012, 0.0, 0.0)).x;
-        float hz = impression - weight * GE_SnowPrintEx(world + vec3(0.0, 0.0, 0.012)).x;
-        printTilt = vec3(hx, 0.0, hz) * 12.0;
+        float eps = 0.035;
+        float hx = impression - weight * GE_SnowPrintEx(world + vec3(eps, 0.0, 0.0)).x;
+        float hz = impression - weight * GE_SnowPrintEx(world + vec3(0.0, 0.0, eps)).x;
+        printTilt = vec3(hx, 0.0, hz) * (0.144 / eps);
     }
     vec3 n = normalize(o.normalWS - tip * (0.28 * patchy * (1.0 + 0.35 * close) * (0.35 + 0.65 * detail)) + printTilt);
 

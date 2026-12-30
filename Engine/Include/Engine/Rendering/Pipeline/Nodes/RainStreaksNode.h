@@ -35,6 +35,8 @@ class RainStreaksNode final : public IRenderPipelineNode
   private:
     bool EnsurePipeline(Rendering::IDevice& device);
     bool EnsureParticlePipeline(Rendering::IDevice& device);
+    bool EnsureCrystalPipeline(Rendering::IDevice& device);
+    bool EnsurePowderPipeline(Rendering::IDevice& device);
 
     std::string m_Id;
     std::string m_InputRef = Names::Res::SceneColor;
@@ -55,6 +57,19 @@ class RainStreaksNode final : public IRenderPipelineNode
     Rendering::DescriptorSetDesc m_ParticleSet0Desc{};
     bool m_ParticlePipelineAttempted = false;
     bool m_ParticlePipelineReady = false;
+
+    Rendering::GraphicsPipelineId m_CrystalPipelineId{};
+    Rendering::DescriptorSetLayoutDesc m_CrystalSet0Layout{};
+    Rendering::DescriptorSetDesc m_CrystalSet0Desc{};
+    bool m_CrystalPipelineAttempted = false;
+    bool m_CrystalPipelineReady = false;
+
+    Rendering::GraphicsPipelineId m_PowderPipelineId{};
+    Rendering::DescriptorSetLayoutDesc m_PowderSet0Layout{};
+    Rendering::DescriptorSetDesc m_PowderSet0Desc{};
+    bool m_PowderPipelineAttempted = false;
+    bool m_PowderPipelineReady = false;
+
     FlatMap<uint32_t, LensSnow> m_LensSnow;
     float m_DeltaTimeSeconds = 1.0f / 60.0f;
 };

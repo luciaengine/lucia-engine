@@ -12,6 +12,7 @@
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/ModelRenderSetup.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/SnowFieldFeature.h"
 #include "Engine/Rendering/ViewRegistry.h"
 #include "Engine/Rendering/WindVolumeResolver.h"
 #include "Engine/Weather/SnowGeometry.h"
@@ -231,6 +232,22 @@ void SnowCoverSystem::Update(ECS::World& world, float32)
         release(cap);
         return true;
     });
+    if (active)
+    {
+        std::vector<Mathematics::Vector4> trunks;
+        trunks.reserve(kMaxSnowTrunkHollows);
+        for (const auto& [host, cap] : caps)
+        {
+            if (!cap.Canopy || trunks.size() >= kMaxSnowTrunkHollows)
+                continue;
+            const auto* pose = world.GetComponent<Components::WorldTransform>(host);
+            if (!pose)
+                continue;
+            const float radius = std::clamp(0.28f * std::hypot(pose->Basis[0].x, pose->Basis[0].z), 0.18f, 0.9f);
+            trunks.push_back({static_cast<float>(pose->Position.X), static_cast<float>(pose->Position.Z), radius, 1.0f});
+        }
+        m_Services->EnsureFeature<SnowFieldFeature>().SetTrunkHollows(id, trunks);
+    }
     if (active && (m_Services->HasActiveWeatherWind(id) || m_Gusts.Find(id)))
     {
         auto& gusts = m_Gusts.GetOrInsert(id);

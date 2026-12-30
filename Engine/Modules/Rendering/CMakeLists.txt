@@ -2034,6 +2034,8 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_graphics(camera_rain_wipe fullscreen_noinput.vert camera_rain_wipe.frag)
     _ge_add_shaderpkg_graphics(camera_rain_composite fullscreen_noinput.vert camera_rain_composite.frag)
     _ge_add_shaderpkg_graphics(rain_streaks rain_streaks.vert rain_streaks.frag)
+    _ge_add_shaderpkg_graphics(snow_crystals snow_crystals.vert snow_crystals.frag)
+    _ge_add_shaderpkg_graphics(snow_powder_cloud snow_powder_cloud.vert snow_powder_cloud.frag)
     _ge_add_shaderpkg_graphics(weather_particles weather_particles.vert weather_particles.frag)
     _ge_add_shaderpkg_graphics(lightning_bolt lightning_bolt.vert lightning_bolt.frag)
     _ge_add_shaderpkg_graphics(depth_pixelation fullscreen_noinput.vert depth_pixelation.frag)

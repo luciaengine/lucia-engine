@@ -7,6 +7,7 @@
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/RainWaterGrid.h"
+#include "Engine/Rendering/SnowFieldFeature.h"
 #include "Engine/Rendering/TextureService.h"
 #include "Engine/Rendering/WeatherContactField.h"
 #include "Logger/Logger.h"
@@ -86,6 +87,23 @@ struct WeatherParticlePushConstants
     float pad5 = 0.0f;
 };
 static_assert(sizeof(WeatherParticlePushConstants) == 64, "WeatherParticlePushConstants must match weather_particles.vert");
+
+struct SnowPowderPushConstants
+{
+    Mathematics::Vector4 gridCornerAge{};
+    Mathematics::Vector4 gridSizeSteps{};
+    Mathematics::Vector4 wind{};
+};
+static_assert(sizeof(SnowPowderPushConstants) == 48, "SnowPowderPushConstants must match snow_powder_cloud.frag");
+
+bool HasNearCrystals(const WeatherWindGPU* weather)
+{
+    if (!weather)
+        return false;
+    const float depth = weather->Snow.Cover.x * weather->Snow.Optics.w;
+    const float gain = weather->Snow.Cover.z * 0.55f + weather->Snow.Optics.y * 0.45f;
+    return depth > 0.01f && gain > 0.01f;
+}
 } // namespace
 
 bool RainStreaksNode::Initialize(std::string nodeId, std::string nodeJson, std::string* outError)
@@ -142,6 +160,12 @@ bool RainStreaksNode::EnsurePipeline(IDevice& device)
         m_ParticlePipelineId = {};
         m_ParticlePipelineAttempted = false;
         m_ParticlePipelineReady = false;
+        m_CrystalPipelineId = {};
+        m_CrystalPipelineAttempted = false;
+        m_CrystalPipelineReady = false;
+        m_PowderPipelineId = {};
+        m_PowderPipelineAttempted = false;
+        m_PowderPipelineReady = false;
     }
     if (m_PipelineAttempted)
         return m_PipelineReady;
@@ -220,6 +244,12 @@ bool RainStreaksNode::EnsureParticlePipeline(IDevice& device)
         m_ParticlePipelineId = {};
         m_ParticlePipelineAttempted = false;
         m_ParticlePipelineReady = false;
+        m_CrystalPipelineId = {};
+        m_CrystalPipelineAttempted = false;
+        m_CrystalPipelineReady = false;
+        m_PowderPipelineId = {};
+        m_PowderPipelineAttempted = false;
+        m_PowderPipelineReady = false;
     }
     if (m_ParticlePipelineAttempted)
         return m_ParticlePipelineReady;
@@ -281,6 +311,131 @@ bool RainStreaksNode::EnsureParticlePipeline(IDevice& device)
     return m_ParticlePipelineReady;
 }
 
+bool RainStreaksNode::EnsureCrystalPipeline(IDevice& device)
+{
+    if (m_CrystalPipelineAttempted)
+        return m_CrystalPipelineReady;
+    m_CrystalPipelineAttempted = true;
+
+    ShaderPackage pkg{};
+    std::string err;
+    if (!LoadShaderPkg("Shaders/snow_crystals.shaderpkg", device.PreferredShaderSource(), pkg, &err))
+    {
+        Logger::Log::Warning("RainStreaksNode: failed to load Shaders/snow_crystals.shaderpkg: {}", err);
+        return false;
+    }
+    auto itVs = pkg.stageBytes.find("vs");
+    auto itFs = pkg.stageBytes.find("fs");
+    if (itVs == pkg.stageBytes.end() || itVs->second.empty() ||
+        itFs == pkg.stageBytes.end() || itFs->second.empty())
+        return false;
+
+    constexpr uint32_t kVertFrag = kShaderStageVertex | kShaderStageFragment;
+    m_CrystalSet0Layout = {};
+    m_CrystalSet0Layout.bindings = {
+        {1u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uDepth
+        {2u, DescriptorType::UniformBuffer, 1u, kVertFrag},                   // ViewParams
+        {3u, DescriptorType::UniformBuffer, 1u, kVertFrag},                   // RainLights
+        {5u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // ge_irradianceCube
+        {6u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},        // EnvData
+        {7u, DescriptorType::StorageBuffer, 1u, kShaderStageFragment},        // ExposureHistory
+    };
+    m_CrystalSet0Layout.bindings[5].storageReadOnly = true;
+    m_CrystalSet0Layout.bindings[3].imageDim = 4; // samplerCube
+    m_CrystalSet0Layout.bindings[0].imageFilterableFloat = true;
+    m_CrystalSet0Layout.bindings[3].imageFilterableFloat = true;
+    m_CrystalSet0Layout.debugName = "SnowCrystals.Set0";
+
+    m_CrystalSet0Desc = {};
+    m_CrystalSet0Desc.layout = m_CrystalSet0Layout;
+    m_CrystalSet0Desc.transient = true;
+    m_CrystalSet0Desc.debugName = "SnowCrystals.Set0.DS";
+
+    PipelineDesc pipe{};
+    pipe.type = PipelineType::Graphics;
+    pipe.vertexShader = itVs->second;
+    pipe.pixelShader = itFs->second;
+    pipe.descriptorSetLayouts.push_back(m_CrystalSet0Layout);
+    pipe.rasterizationSamples = 1;
+    pipe.EnableDepthTest(false);
+    pipe.SetCullingMode(CullModeFlagBits::None);
+    pipe.EnableBlending(true, BlendFactor::One, BlendFactor::One);
+    pipe.colorBlendState.attachments[0].srcAlphaBlendFactor = BlendFactor::Zero;
+    pipe.colorBlendState.attachments[0].dstAlphaBlendFactor = BlendFactor::One;
+    pipe.AddDynamicState(DynamicState::Viewport);
+    pipe.AddDynamicState(DynamicState::Scissor);
+    pipe.debugName = "SnowCrystals_Pipe";
+
+    m_CrystalPipelineId = PipelineDescTranslator::InternGraphics(device, pipe);
+    m_CrystalPipelineReady = m_CrystalPipelineId.IsValid();
+    return m_CrystalPipelineReady;
+}
+
+bool RainStreaksNode::EnsurePowderPipeline(IDevice& device)
+{
+    if (m_PowderPipelineAttempted)
+        return m_PowderPipelineReady;
+    m_PowderPipelineAttempted = true;
+
+    ShaderPackage pkg{};
+    std::string err;
+    if (!LoadShaderPkg("Shaders/snow_powder_cloud.shaderpkg", device.PreferredShaderSource(), pkg, &err))
+    {
+        Logger::Log::Warning("RainStreaksNode: failed to load Shaders/snow_powder_cloud.shaderpkg: {}", err);
+        return false;
+    }
+    auto itVs = pkg.stageBytes.find("vs");
+    auto itFs = pkg.stageBytes.find("fs");
+    if (itVs == pkg.stageBytes.end() || itVs->second.empty() ||
+        itFs == pkg.stageBytes.end() || itFs->second.empty())
+        return false;
+
+    m_PowderSet0Layout = {};
+    m_PowderSet0Layout.bindings = {
+        {0u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uPowderVolume (3D)
+        {1u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uPowderBillows (3D)
+        {2u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // uDepth (2D)
+        {3u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},        // ViewParams
+        {4u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},        // RainLights
+        {5u, DescriptorType::CombinedImageSampler, 1u, kShaderStageFragment}, // ge_irradianceCube
+        {6u, DescriptorType::UniformBuffer, 1u, kShaderStageFragment},        // EnvData
+        {7u, DescriptorType::StorageBuffer, 1u, kShaderStageFragment},        // ExposureHistory
+    };
+    m_PowderSet0Layout.bindings[0].imageDim = 3;
+    m_PowderSet0Layout.bindings[1].imageDim = 3;
+    m_PowderSet0Layout.bindings[5].imageDim = 4;
+    m_PowderSet0Layout.bindings[0].imageFilterableFloat = true;
+    m_PowderSet0Layout.bindings[1].imageFilterableFloat = true;
+    m_PowderSet0Layout.bindings[2].imageFilterableFloat = true;
+    m_PowderSet0Layout.bindings[5].imageFilterableFloat = true;
+    m_PowderSet0Layout.bindings[7].storageReadOnly = true;
+    m_PowderSet0Layout.debugName = "SnowPowderCloud.Set0";
+
+    m_PowderSet0Desc = {};
+    m_PowderSet0Desc.layout = m_PowderSet0Layout;
+    m_PowderSet0Desc.transient = true;
+    m_PowderSet0Desc.debugName = "SnowPowderCloud.Set0.DS";
+
+    PipelineDesc pipe{};
+    pipe.type = PipelineType::Graphics;
+    pipe.vertexShader = itVs->second;
+    pipe.pixelShader = itFs->second;
+    pipe.descriptorSetLayouts.push_back(m_PowderSet0Layout);
+    pipe.rasterizationSamples = 1;
+    pipe.EnableDepthTest(false);
+    pipe.SetCullingMode(CullModeFlagBits::None);
+    pipe.EnableBlending(true, BlendFactor::One, BlendFactor::OneMinusSrcAlpha);
+    pipe.colorBlendState.attachments[0].srcAlphaBlendFactor = BlendFactor::Zero;
+    pipe.colorBlendState.attachments[0].dstAlphaBlendFactor = BlendFactor::One;
+    pipe.AddDynamicState(DynamicState::Viewport);
+    pipe.AddDynamicState(DynamicState::Scissor);
+    pipe.debugName = "SnowPowderCloud_Pipe";
+
+    m_PowderPipelineId = PipelineDescTranslator::InternGraphics(device, pipe);
+    m_PowderPipelineReady = m_PowderPipelineId.IsValid();
+    return m_PowderPipelineReady;
+}
+
 void RainStreaksNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
 {
     IDevice* device = ahead.Services.GetDevice();
@@ -295,8 +450,11 @@ void RainStreaksNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
     const bool drawSnow = weather && weather->Snow.Cover.y > 0.0f;
     const bool blowing = HasBlowingSnow(weather, ahead.Services.HasActiveWeatherWind(ahead.View.worldId));
     const bool kicked = weather && (weather->Snow.Kicks[0].x > 0 || weather->Snow.Kicks[1].x > 0);
+    const bool drawCrystals = HasNearCrystals(weather);
+    const auto* snowFeature = ahead.Services.GetFeature<SnowFieldFeature>();
+    const bool drawPowder = snowFeature && snowFeature->IsPowderBusy(ahead.View.worldId);
     const bool drawStreaks = kicked || drawSnow || blowing || streakRainIntensity > 0.0f;
-    if (!drawStreaks && !hasWeatherContacts)
+    if (!drawStreaks && !hasWeatherContacts && !drawCrystals && !drawPowder)
         return;
     if (const std::optional<PipelineFormatKey> key = ahead.SingleColorTargetKey(m_OutputRef))
     {
@@ -304,6 +462,10 @@ void RainStreaksNode::RequestPipelinesAhead(const ViewPipelinesAhead& ahead)
             device->RequestGraphicsPipeline(m_PipelineId, *key);
         if (hasWeatherContacts && EnsureParticlePipeline(*device))
             device->RequestGraphicsPipeline(m_ParticlePipelineId, *key);
+        if (drawCrystals && EnsureCrystalPipeline(*device))
+            device->RequestGraphicsPipeline(m_CrystalPipelineId, *key);
+        if (drawPowder && EnsurePowderPipeline(*device))
+            device->RequestGraphicsPipeline(m_PowderPipelineId, *key);
     }
 }
 
@@ -360,14 +522,57 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
         m_LensSnow.Erase(key);
     const bool drawStreaks = kicked || drawLens || snowVertices > 0 || blowing || streakRainIntensity > 0.0f;
     const bool drawParticles = (wcBuffers.hasDrips || wcBuffers.hasSplashes);
-    if (!device || !inputTex.IsValid() || (!drawStreaks && !drawParticles))
+    const bool drawCrystals = HasNearCrystals(weather);
+    SnowPowderRenderResources powderRes{};
+    Mathematics::Vector3 powderWind{};
+    if (device && camera && weather && weather->Snow.Cover.x * weather->Snow.Optics.w > 0.005f)
+    {
+        if (auto* snowFeature = rs.GetFeature<SnowFieldFeature>())
+        {
+            const uint32_t windCount = std::min<uint32_t>(
+                static_cast<uint32_t>(std::max(0.0f, weather->Count[0])), kMaxWeatherWindVolumes);
+            float bestSpeed = 0.0f;
+            for (uint32_t wi = 0u; wi < windCount; ++wi)
+            {
+                const float vx = weather->Volumes[wi].VelocityWeight[0];
+                const float vy = weather->Volumes[wi].VelocityWeight[1];
+                const float vz = weather->Volumes[wi].VelocityWeight[2];
+                const float spd = std::hypot(vx, vz);
+                if (spd > bestSpeed)
+                {
+                    bestSpeed = spd;
+                    powderWind = {vx, vy, vz};
+                }
+            }
+            const auto lights = rs.GetWorldLights(d.View.worldId);
+            Mathematics::Vector3 toSun{0.0f, 1.0f, 0.0f};
+            for (const auto& light : lights)
+            {
+                if (light.type == Components::LightType::Directional && light.castsLight)
+                {
+                    toSun = {-light.directionWS[0], -light.directionWS[1], -light.directionWS[2]};
+                    break;
+                }
+            }
+            const float dtPowder = (m_DeltaTimeSeconds > 0.0001f && m_DeltaTimeSeconds < 0.25f)
+                                       ? m_DeltaTimeSeconds
+                                       : (1.0f / 60.0f);
+            const Mathematics::Vector3 focus{camera->cameraPos.x, camera->cameraPos.y, camera->cameraPos.z};
+            powderRes = snowFeature->DeclarePowderResources(
+                d.Frame, rs, d.View.worldId, weather->Snow, focus, powderWind, toSun, 0.0f, dtPowder);
+        }
+    }
+    const bool drawPowder = powderRes.Valid;
+    if (!device || !inputTex.IsValid() || (!drawStreaks && !drawParticles && !drawCrystals && !drawPowder))
     {
         passthrough();
         return;
     }
     const bool streaksReady = drawStreaks && EnsurePipeline(*device);
     const bool particlesReady = drawParticles && EnsureParticlePipeline(*device);
-    if (!streaksReady && !particlesReady)
+    const bool crystalsReady = drawCrystals && EnsureCrystalPipeline(*device);
+    const bool powderReady = drawPowder && EnsurePowderPipeline(*device);
+    if (!streaksReady && !particlesReady && !crystalsReady && !powderReady)
     {
         passthrough();
         return;
@@ -571,6 +776,15 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     powder.rainIntensity = -2.0f;
                     cl->SetPushConstants(powder);
                     cl->Draw(36u, instanceCount);
+                    // Layer #10: airborne ground-hugging spindrift grains & low drifting veils.
+                    auto grains = pc;
+                    grains.rainIntensity = -5.0f;
+                    cl->SetPushConstants(grains);
+                    cl->Draw(36u, 128u);
+                    auto veils = pc;
+                    veils.rainIntensity = -6.0f;
+                    cl->SetPushConstants(veils);
+                    cl->Draw(6u, 64u);
                 }
                 if (kicked)
                 {
@@ -670,6 +884,110 @@ void RainStreaksNode::DeclareForView(ViewDeclare& d)
                     bindAndDraw(wcBuffers.drips, wcBuffers.maxDrips, 0u);
                 if (wcBuffers.hasSplashes)
                     bindAndDraw(wcBuffers.splashes, wcBuffers.maxSplashes, 1u);
+            });
+    }
+
+    if (powderReady)
+    {
+        const SamplerHandle linearRepeat = rs.Textures().GetSampler(SamplerPreset::LinearRepeat);
+        d.Frame.AddPass(
+            (passName + ".SnowPowderCloud").c_str(), PassPhase::kPostProcess,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                p.UsePipeline(m_PowderPipelineId);
+                RenderGraph::RGAttachmentOps colorOps{};
+                colorOps.Load = RenderGraph::RGLoadOp::Load;
+                colorOps.Store = RenderGraph::RGStoreOp::Store;
+                p.AttachColor(0, outputTex, colorOps);
+                p.Read(powderRes.VolumeTex, RenderGraph::RGTextureRead::Sampled);
+                p.Read(powderRes.BillowsTex, RenderGraph::RGTextureRead::Sampled);
+                p.Read(depthTex, RenderGraph::RGTextureRead::Sampled);
+                if (viewParams.Graph.IsValid())
+                    p.Read(viewParams.Graph, RenderGraph::RGBufferRead::Uniform);
+                if (exposure.Graph.IsValid())
+                    p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
+            },
+            [this, powderRes, depthTex, viewParams, rainLightsUpload, envDataBuf, irradianceCube,
+             exposure, linearClamp, linearRepeat, pointClamp, cubeSampler, powderWind,
+             vpW = d.RenderWidth, vpH = d.RenderHeight](RenderGraph::RGContext& ctx)
+            {
+                CommandList* cl = ctx.Cmd;
+                IDevice* dev = ctx.GetDevice();
+                if (!cl || !dev)
+                    return;
+                PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_PowderPipelineId);
+                if (!pipe.IsValid())
+                    return;
+
+                DescriptorSetHandle ds = dev->CreateDescriptorSet(m_PowderSet0Desc);
+                dev->UpdateCombinedImageSamplerBinding(ds, 0u, ctx.GetTexture(powderRes.VolumeTex), linearClamp);
+                dev->UpdateCombinedImageSamplerBinding(ds, 1u, ctx.GetTexture(powderRes.BillowsTex), linearRepeat);
+                dev->UpdateCombinedImageSamplerBinding(ds, 2u, ctx.GetTexture(depthTex), pointClamp);
+                dev->UpdateBufferBinding(ds, 3u, viewParams.Buffer, viewParams.Offset, viewParams.Size);
+                dev->UpdateBufferBinding(ds, 4u, rainLightsUpload.Buffer, rainLightsUpload.Offset, sizeof(ForwardLightUBO));
+                dev->UpdateCombinedImageSamplerBinding(ds, 5u, irradianceCube, cubeSampler);
+                dev->UpdateBufferBinding(ds, 6u, envDataBuf, 0u, ImageBasedLightingFeature::kEnvDataBytes);
+                dev->UpdateStorageBufferBinding(ds, 7u, exposure.Buffer, exposure.Offset, exposure.Size);
+
+                SnowPowderPushConstants ppc{};
+                ppc.gridCornerAge = {powderRes.GridCorner.x, powderRes.GridCorner.y,
+                                     powderRes.GridCorner.z, powderRes.AgeSeconds};
+                ppc.gridSizeSteps = {powderRes.GridSize.x, powderRes.GridSize.y,
+                                     powderRes.GridSize.z, 32.0f};
+                ppc.wind = {powderWind.x, powderWind.y, powderWind.z, 0.85f};
+
+                cl->SetPipeline(pipe);
+                cl->SetViewport(0.0f, 0.0f, static_cast<float>(vpW), static_cast<float>(vpH));
+                cl->SetScissor(0, 0, static_cast<int32_t>(vpW), static_cast<int32_t>(vpH));
+                cl->BindDescriptorSet(0u, ds, pipe);
+                cl->SetPushConstants(ppc);
+                cl->Draw(3u, 1u);
+            });
+    }
+
+    if (crystalsReady)
+    {
+        d.Frame.AddPass(
+            (passName + ".SnowCrystals").c_str(), PassPhase::kPostProcess,
+            [&](RenderGraph::RGPassBuilder& p)
+            {
+                p.UsePipeline(m_CrystalPipelineId);
+                RenderGraph::RGAttachmentOps colorOps{};
+                colorOps.Load = RenderGraph::RGLoadOp::Load;
+                colorOps.Store = RenderGraph::RGStoreOp::Store;
+                p.AttachColor(0, outputTex, colorOps);
+                p.Read(depthTex, RenderGraph::RGTextureRead::Sampled);
+                if (viewParams.Graph.IsValid())
+                    p.Read(viewParams.Graph, RenderGraph::RGBufferRead::Uniform);
+                if (exposure.Graph.IsValid())
+                    p.Read(exposure.Graph, RenderGraph::RGBufferRead::Storage);
+            },
+            [this, depthTex, viewParams, rainLightsUpload, envDataBuf, irradianceCube,
+             exposure, pointClamp, cubeSampler, pc,
+             vpW = d.RenderWidth, vpH = d.RenderHeight](RenderGraph::RGContext& ctx)
+            {
+                CommandList* cl = ctx.Cmd;
+                IDevice* dev = ctx.GetDevice();
+                if (!cl || !dev)
+                    return;
+                PipelineHandle pipe = ctx.GetOrCreatePipelineVariant(m_CrystalPipelineId);
+                if (!pipe.IsValid())
+                    return;
+
+                DescriptorSetHandle ds = dev->CreateDescriptorSet(m_CrystalSet0Desc);
+                dev->UpdateCombinedImageSamplerBinding(ds, 1u, ctx.GetTexture(depthTex), pointClamp);
+                dev->UpdateBufferBinding(ds, 2u, viewParams.Buffer, viewParams.Offset, viewParams.Size);
+                dev->UpdateBufferBinding(ds, 3u, rainLightsUpload.Buffer, rainLightsUpload.Offset, sizeof(ForwardLightUBO));
+                dev->UpdateCombinedImageSamplerBinding(ds, 5u, irradianceCube, cubeSampler);
+                dev->UpdateBufferBinding(ds, 6u, envDataBuf, 0u, ImageBasedLightingFeature::kEnvDataBytes);
+                dev->UpdateStorageBufferBinding(ds, 7u, exposure.Buffer, exposure.Offset, exposure.Size);
+
+                cl->SetPipeline(pipe);
+                cl->SetViewport(0.0f, 0.0f, static_cast<float>(vpW), static_cast<float>(vpH));
+                cl->SetScissor(0, 0, static_cast<int32_t>(vpW), static_cast<int32_t>(vpH));
+                cl->BindDescriptorSet(0u, ds, pipe);
+                cl->SetPushConstants(pc);
+                cl->Draw(72u, 576u);
             });
     }
 }

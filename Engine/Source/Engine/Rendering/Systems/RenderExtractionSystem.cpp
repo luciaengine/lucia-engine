@@ -28,6 +28,7 @@
 #include "Components/Rendering/RenderSorting.h"
 #include "Components/Hierarchy.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/SnowFieldFeature.h"
 #include "Engine/Rendering/LightProfileCache.h"
 #include "Engine/Rendering/WindVolumeResolver.h"
 #include "TerrainECS/GrassInteractionVolumeExtractor.h"
@@ -2752,7 +2753,7 @@ RenderExtractionSystem::StructuralDeltaResult RenderExtractionSystem::RunStructu
 void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
 {
     RenderServices* rs = m_RenderServices;
-    const auto extractSnow = [&]()
+    const auto extractSnow = [&](const Mathematics::Vector2& windDir, float32 windSpeed, uint64 snowWorldId)
     {
         GatherPostProcessVolumes(world, rs, m_Volumes);
         // The extracted list is sorted by priority. All views share the winning global volume.
@@ -2760,13 +2761,21 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
         for (const auto& volume : m_Volumes)
             if (volume.SnowOwner.IsValid())
                 snowOwner = volume.SnowOwner;
-        return m_ParallelState->snow.Extract(world, deltaTime, snowOwner);
+        SnowTrackField* trackField = nullptr;
+        if (rs && snowOwner.IsValid())
+            trackField = &rs->EnsureFeature<SnowFieldFeature>().AcquireTrackField(snowWorldId);
+        else if (rs)
+        {
+            if (auto* snowFeature = rs->GetFeature<SnowFieldFeature>())
+                snowFeature->ClearWorld(snowWorldId);
+        }
+        return m_ParallelState->snow.Extract(world, deltaTime, snowOwner, windDir, windSpeed, trackField);
     };
     auto* scene = rs ? rs->GetGPUScene() : nullptr;
     if (!scene)
     {
         // Ground resistance must also advance when the Player has no render device.
-        extractSnow();
+        extractSnow({0.93f, 0.37f}, 0.0f, world.GetWorldId());
         return;
     }
 
@@ -2956,7 +2965,22 @@ void RenderExtractionSystem::Update(ECS::World& world, float32 deltaTime)
             const auto* weather = world.GetComponent<Components::WeatherManager>(manager);
             wind.Climate = {weather->Rain, weather->Wetness, weather->Snow, 1.0f};
         }
-        wind.Snow = extractSnow();
+        Mathematics::Vector2 windDir{0.93f, 0.37f};
+        float32 windSpeed = 0.0f;
+        const uint32 windCount = std::min<uint32>(static_cast<uint32>(std::max(0.0f, wind.Count[0])),
+                                                  kMaxWeatherWindVolumes);
+        for (uint32 wi = 0u; wi < windCount; ++wi)
+        {
+            const float32 vx = wind.Volumes[wi].VelocityWeight[0];
+            const float32 vz = wind.Volumes[wi].VelocityWeight[2];
+            const float32 spd = std::hypot(vx, vz);
+            if (spd > windSpeed)
+            {
+                windSpeed = spd;
+                windDir = {vx / spd, vz / spd};
+            }
+        }
+        wind.Snow = extractSnow(windDir, windSpeed, worldId);
         if (wind.Snow.Optics.w > 0.0f)
             wind.Shelter = CollectRainShelters(world).Map;
         rs->SetWorldWeatherWind(worldId, wind);
