@@ -897,3 +897,170 @@ TEST(LakeFeatureGpuTests, DrawsSplineShapedLakeAndUnderwaterOverlayAndWaterRippl
     services.Shutdown();
     device->Shutdown();
 }
+
+TEST(LakeFeatureGpuTests, NoRainLeavesLakeSurfaceFreeOfDirtyUploadRingRainBounds)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No headless GPU device available";
+
+    Engine::Renderer::RenderServices services;
+    ASSERT_TRUE(services.Initialize(device.get()));
+    {
+        using namespace Rendering;
+        namespace P = Engine::Renderer::Pipeline;
+
+        constexpr uint32_t kSize = 64u;
+        constexpr uint64_t kWorldId = 654u;
+
+        const auto cameraId = services.Views().AllocateCamera("LakeDirtyRingCam");
+        CameraData camera{};
+        const glm::mat4 viewMat = glm::lookAtLH(glm::vec3(0.0f, 12.0f, 0.0f), glm::vec3(0.0f, 0.0f, 0.0f),
+                                                glm::vec3(0.0f, 0.0f, 1.0f));
+        const glm::mat4 projMat = MakeOrthoReverseZLH(25.0f, 0.5f, 50.0f);
+        camera.view = Mathematics::Matrix4x4(viewMat);
+        camera.proj = Mathematics::Matrix4x4(projMat);
+        camera.viewProj = Mathematics::Matrix4x4(projMat * viewMat);
+        camera.cameraPos = Mathematics::Vector4(0.0f, 12.0f, 0.0f, 1.0f);
+        services.Views().SetCameraData(cameraId, ::GameEngine::Tests::TestCameraWithEye(camera), {0.5f, 50.0f});
+
+        const auto viewId = services.Views().AllocateView("LakeDirtyRingView", cameraId);
+        services.Views().SetViewWorldId(viewId, kWorldId);
+        services.Views().SetViewRenderLayerMask(viewId, RenderLayerMask::Default());
+
+        auto& lakeFeature = services.EnsureFeature<LakeRenderFeature>();
+        LakeSnapshot snap{};
+        snap.EntityBits = 777u;
+        snap.Center = {0.0f, 0.0f, 0.0f};
+        snap.ScaledHalfExtents = {15.0f, 12.0f};
+        snap.Surface.Shape = Components::LakeShape::Ellipse;
+        snap.Surface.GridDivisions = 48u;
+        snap.Surface.PlanarReflections = false;
+
+        LakeLightingState lighting{};
+        lighting.SunDirToLight = {0.35f, 0.75f, 0.55f};
+        lighting.SunColor = {2.5f, 2.4f, 2.2f};
+        lighting.SkyHorizon = {0.6f, 0.72f, 0.85f};
+        lighting.SkyZenith = {0.22f, 0.42f, 0.72f};
+        lighting.TimeSeconds = 1.5f;
+
+        const LakeSnapshot lakes[] = {snap};
+        lakeFeature.SyncLakes(services, kWorldId, lakes, lighting);
+
+        P::RenderPipelineNodeRegistry registry;
+        ASSERT_TRUE(registry.Register("ViewParamsUpload",
+                                      [] { return std::make_unique<P::Nodes::ViewParamsUploadNode>(); }, true));
+        ASSERT_TRUE(registry.Register("Ocean", [] { return std::make_unique<OceanRenderNode>(); }, true));
+
+        P::RenderPipelineBlueprint blueprint;
+        blueprint.pipelineName = "LakeDirtyRingTest";
+        P::RenderPipelineBlueprint::Pass upload{};
+        upload.id = "Params";
+        upload.type = "ViewParamsUpload";
+        upload.enabled = upload.perView = true;
+        upload.passJson = R"({"buffer":"ViewParams"})";
+        P::RenderPipelineBlueprint::Pass ocean{};
+        ocean.id = "OceanUnderwater";
+        ocean.type = "Ocean";
+        ocean.enabled = ocean.perView = true;
+        ocean.passJson = R"({"mode":"underwater"})";
+        blueprint.passes = {upload, ocean};
+
+        P::RenderPipelineInstance pipeline(services, registry);
+        pipeline.SetBlueprint(blueprint);
+
+        RenderGraph::RGResourcePool persistent(device.get());
+        RenderGraph::RGTransientPool transient(device.get());
+        // Single-slot ring so frame 3 deterministically reuses memory dirtied in frame 2.
+        RenderGraph::RGUploadRing ring(device.get(), 1, 1024 * 1024);
+        RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+        auto renderAndReadback = [&](uint64_t frameIndex, std::vector<glm::vec4>& outPixels)
+        {
+            frame.BeginFrame(frameIndex);
+            TextureDesc colorDesc{};
+            colorDesc.width = kSize;
+            colorDesc.height = kSize;
+            colorDesc.depth = colorDesc.mipLevels = colorDesc.arrayLayers = colorDesc.sampleCount = 1u;
+            colorDesc.format = static_cast<uint32_t>(TextureFormat::R16G16B16A16_FLOAT);
+            colorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::ShaderResource |
+                                                    TextureUsage::TransferSrc);
+            const auto colorRg = frame.CreateTexture("LakeDirtyColor", colorDesc);
+
+            TextureDesc depthDesc = colorDesc;
+            depthDesc.format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+            depthDesc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::ShaderResource);
+            const auto depthRg = frame.CreateTexture("LakeDirtyDepth", depthDesc);
+
+            frame.AddPass(
+                "ClearTargets", PassPhase::kDefault,
+                [colorRg, depthRg](RenderGraph::RGPassBuilder& p)
+                {
+                    p.AttachColor(0u, colorRg,
+                                  {.Load = RenderGraph::RGLoadOp::Clear,
+                                   .Store = RenderGraph::RGStoreOp::Store,
+                                   .Clear = {.Color = {0.0f, 0.0f, 0.0f, 1.0f}}});
+                    p.AttachDepth(depthRg,
+                                  {.Load = RenderGraph::RGLoadOp::Clear,
+                                   .Store = RenderGraph::RGStoreOp::Store,
+                                   .Clear = {.Depth = 0.0f}},
+                                  RenderGraph::RGDepthAccess::ReadWrite);
+                },
+                [](RenderGraph::RGContext&) {});
+
+            std::vector<P::ViewTargetsRG> targets{{viewId, colorRg, depthRg, {}}};
+            pipeline.Declare(frame, targets, services.Views().GetViews());
+
+            auto ticket = RequestTextureReadbackRG(device.get(), frame, colorRg, "LakeDirtyReadback");
+            ASSERT_NE(ticket, nullptr);
+
+            frame.Execute();
+            OnFrameSubmittedReadbacksRG(frame, frame.SubmissionToken());
+            device->WaitForIdle();
+
+            ViewReadbackResult readback{};
+            ASSERT_TRUE(ticket->TryGet(readback));
+            outPixels.resize(size_t(kSize) * size_t(kSize));
+            for (uint32_t py = 0; py < kSize; ++py)
+            {
+                const uint8_t* row = readback.pixels.data() + size_t(py) * size_t(kSize) * 8u;
+                for (uint32_t px = 0; px < kSize; ++px)
+                {
+                    uint16_t h[4] = {};
+                    std::memcpy(h, row + size_t(px) * 8u, 8u);
+                    outPixels[size_t(py) * kSize + px] = glm::vec4(
+                        glm::unpackHalf1x16(h[0]), glm::unpackHalf1x16(h[1]), glm::unpackHalf1x16(h[2]),
+                        glm::unpackHalf1x16(h[3]));
+                }
+            }
+        };
+
+        std::vector<glm::vec4> cleanPixels;
+        ASSERT_NO_FATAL_FAILURE(renderAndReadback(1u, cleanPixels));
+
+        // Poison the upload ring with positive floats (0.25f satisfies RainBounds.z > 0 inside lake XZ).
+        frame.BeginFrame(2u);
+        constexpr size_t kPoisonFloats = 16384u; // 64 KiB
+        const auto poison = frame.AllocUpload(kPoisonFloats * sizeof(float), 256u);
+        ASSERT_TRUE(poison.Valid());
+        std::fill_n(static_cast<float*>(poison.Ptr), kPoisonFloats, 0.25f);
+        frame.Execute();
+        device->WaitForIdle();
+
+        std::vector<glm::vec4> afterDirtyPixels;
+        ASSERT_NO_FATAL_FAILURE(renderAndReadback(3u, afterDirtyPixels));
+
+        float maxDelta = 0.0f;
+        for (size_t i = 0; i < cleanPixels.size(); ++i)
+        {
+            const glm::vec4& a = cleanPixels[i];
+            const glm::vec4& b = afterDirtyPixels[i];
+            ASSERT_FALSE(std::isnan(b.r) || std::isnan(b.g) || std::isnan(b.b));
+            maxDelta = std::max({maxDelta, std::abs(a.r - b.r), std::abs(a.g - b.g), std::abs(a.b - b.b)});
+        }
+        EXPECT_LT(maxDelta, 1e-3f)
+            << "Dirty upload-ring bytes must not leak into LakeParamsGPU.RainBounds when rain is off";
+    }
+    services.Shutdown();
+    device->Shutdown();
+}
