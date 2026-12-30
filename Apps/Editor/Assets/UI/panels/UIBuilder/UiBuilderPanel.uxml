@@ -35,7 +35,9 @@
     </UIElement>
     <UIElement class="ui-builder-canvas-column">
       <Label class="ui-builder-section-title" text="Canvas Preview" />
-      <UIElement id="UiBuilderCanvas" class="ui-builder-canvas" />
+      <ScrollView id="UiBuilderCanvasScroll" class="ui-builder-canvas-scroll">
+        <UIElement id="UiBuilderCanvas" class="ui-builder-canvas" />
+      </ScrollView>
     </UIElement>
     <UIElement class="inspector-panel ui-builder-properties-column">
       <Label class="ui-builder-section-title" text="Properties" />

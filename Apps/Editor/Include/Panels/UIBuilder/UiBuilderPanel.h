@@ -108,6 +108,7 @@ private:
     WeakRef<Label> m_StatusLabel;
     WeakRef<ScrollView> m_HierarchyScroll;
     WeakRef<UIElement> m_HierarchyContent;
+    WeakRef<ScrollView> m_CanvasScroll;
     WeakRef<UIElement> m_CanvasHost;
     WeakRef<ScrollView> m_PropertiesScroll;
     WeakRef<UIElement> m_PropertiesContent;

@@ -516,6 +516,7 @@ TEST(UiBuilderPanelTests, FloatPropertyFieldsAndLabelsSupportDragScrubbing)
     const UiBuilderNode* root = rawPanel->GetDocument().FindNode(rawPanel->GetDocument().GetRootId());
     ASSERT_NE(root, nullptr);
     EXPECT_GT(root->Style.Gap, 0.0f);
+    EXPECT_FLOAT_EQ(root->Style.Gap, std::round(root->Style.Gap));
 }
 
 TEST(UiBuilderPanelTests, CanvasPreviewHidesContainerCaptionsAndSyncsTwoWayHover)
@@ -563,12 +564,15 @@ TEST(UiBuilderPanelTests, CanvasPreviewHidesContainerCaptionsAndSyncsTwoWayHover
     EXPECT_TRUE(propField->HasClass("inspector-column-field"));
     EXPECT_TRUE(propRow->GetChildren()[0]->HasClass("inspector-column-label-cell"));
 
+    auto* canvasScroll = dynamic_cast<ScrollView*>(rawPanel->FindById(HashStringId("UiBuilderCanvasScroll")));
     UIElement* hierarchyContent = rawPanel->FindById(HashStringId("UiBuilderHierarchyContent"));
     UIElement* canvas = rawPanel->FindById(HashStringId("UiBuilderCanvas"));
+    ASSERT_NE(canvasScroll, nullptr);
     ASSERT_NE(hierarchyContent, nullptr);
     ASSERT_NE(canvas, nullptr);
+    EXPECT_EQ(canvas->GetParent(), canvasScroll->GetViewport());
     ASSERT_EQ(hierarchyContent->GetChildren().size(), 13u);
-    ASSERT_EQ(canvas->GetChildren().size(), 13u);
+    ASSERT_EQ(canvas->GetChildren().size(), 1u);
 
     auto findPreviewLabel = [&](UIElement* box) -> Label* {
         if (!box)
@@ -581,18 +585,30 @@ TEST(UiBuilderPanelTests, CanvasPreviewHidesContainerCaptionsAndSyncsTwoWayHover
         return nullptr;
     };
 
-    auto findPreviewIndex = [&](const std::string& captionText, bool requireVisible) -> int {
-        for (size_t i = 0; i < canvas->GetChildren().size(); ++i)
+    std::vector<UIElement*> allPreviewNodes;
+    auto collectPreviewNodes = [&](auto&& self, UIElement* element) -> void {
+        if (!element)
+            return;
+        if (element->HasClass("ui-builder-preview-node"))
+            allPreviewNodes.push_back(element);
+        for (const auto& child : element->GetChildren())
+            self(self, child.get());
+    };
+    collectPreviewNodes(collectPreviewNodes, canvas);
+    ASSERT_EQ(allPreviewNodes.size(), 13u);
+
+    auto findPreviewElement = [&](const std::string& captionText, bool requireVisible) -> UIElement* {
+        for (UIElement* box : allPreviewNodes)
         {
-            Label* caption = findPreviewLabel(canvas->GetChildren()[i].get());
+            Label* caption = findPreviewLabel(box);
             if (!caption)
                 continue;
             if (requireVisible && caption->HasClass("ui-builder-hidden"))
                 continue;
             if (caption->GetText() == captionText)
-                return static_cast<int>(i);
+                return box;
         }
-        return -1;
+        return nullptr;
     };
 
     auto findHierarchyRow = [&](const std::string& elementId) -> UIElement* {
@@ -611,42 +627,43 @@ TEST(UiBuilderPanelTests, CanvasPreviewHidesContainerCaptionsAndSyncsTwoWayHover
     // Non-empty container captions are hidden.
     ASSERT_FALSE(canvas->GetChildren()[0]->GetChildren().empty());
     EXPECT_TRUE(canvas->GetChildren()[0]->GetChildren()[0]->HasClass("ui-builder-hidden"));
-    EXPECT_GE(findPreviewIndex("Player HUD", true), 0);
-    EXPECT_GE(findPreviewIndex("78%", true), 0);
-    EXPECT_GE(findPreviewIndex("Show Hints", true), 0);
-    EXPECT_EQ(findPreviewIndex("[x] Show Hints", true), -1);
-    EXPECT_GE(findPreviewIndex("Search inventory...", true), 0);
-    const int applyPreviewIdx = findPreviewIndex("Apply", true);
-    const int healthPreviewIdx = findPreviewIndex("78%", true);
-    const int volumePreviewIdx = findPreviewIndex("65%", true);
-    const int hintsPreviewIdx = findPreviewIndex("Show Hints", true);
-    ASSERT_GE(applyPreviewIdx, 0);
-    ASSERT_GE(healthPreviewIdx, 0);
-    ASSERT_GE(volumePreviewIdx, 0);
-    ASSERT_GE(hintsPreviewIdx, 0);
+    UIElement* titlePreview = findPreviewElement("Player HUD", true);
+    UIElement* badgePreview = findPreviewElement("Level 12", true);
+    UIElement* healthPreview = findPreviewElement("78%", true);
+    UIElement* volumePreview = findPreviewElement("65%", true);
+    UIElement* hintsPreview = findPreviewElement("Show Hints", true);
+    UIElement* applyPreview = findPreviewElement("Apply", true);
+    ASSERT_NE(titlePreview, nullptr);
+    ASSERT_NE(badgePreview, nullptr);
+    EXPECT_EQ(findPreviewElement("[x] Show Hints", true), nullptr);
+    EXPECT_NE(findPreviewElement("Search inventory...", true), nullptr);
+    ASSERT_NE(applyPreview, nullptr);
+    ASSERT_NE(healthPreview, nullptr);
+    ASSERT_NE(volumePreview, nullptr);
+    ASSERT_NE(hintsPreview, nullptr);
+
+    // Children are mounted hierarchically inside their parent preview element so overflow clips cleanly.
+    EXPECT_EQ(titlePreview->GetParent(), badgePreview->GetParent());
+    EXPECT_NE(titlePreview->GetParent(), canvas);
 
     // Rich preview templates render real tracks, fills, and thumbs.
-    UIElement* healthPreview = canvas->GetChildren()[static_cast<size_t>(healthPreviewIdx)].get();
     EXPECT_TRUE(healthPreview->HasClass("ui-builder-preview-progress"));
     ASSERT_GE(healthPreview->GetChildren().size(), 2u);
     EXPECT_TRUE(healthPreview->GetChildren()[0]->HasClass("ui-builder-preview-progress-track"));
     ASSERT_FALSE(healthPreview->GetChildren()[0]->GetChildren().empty());
     EXPECT_TRUE(healthPreview->GetChildren()[0]->GetChildren()[0]->HasClass("ui-builder-preview-progress-fill"));
 
-    UIElement* volumePreview = canvas->GetChildren()[static_cast<size_t>(volumePreviewIdx)].get();
     EXPECT_TRUE(volumePreview->HasClass("ui-builder-preview-slider"));
     ASSERT_GE(volumePreview->GetChildren().size(), 2u);
     EXPECT_TRUE(volumePreview->GetChildren()[0]->HasClass("ui-builder-preview-slider-track"));
     ASSERT_GE(volumePreview->GetChildren()[0]->GetChildren().size(), 2u);
     EXPECT_TRUE(volumePreview->GetChildren()[0]->GetChildren()[1]->HasClass("ui-builder-preview-slider-thumb"));
 
-    UIElement* hintsPreview = canvas->GetChildren()[static_cast<size_t>(hintsPreviewIdx)].get();
     EXPECT_TRUE(hintsPreview->HasClass("ui-builder-preview-toggle"));
     ASSERT_GE(hintsPreview->GetChildren().size(), 2u);
     EXPECT_TRUE(hintsPreview->GetChildren()[0]->HasClass("ui-builder-preview-toggle-track-checked"));
 
     UIElement* applyRow = findHierarchyRow("apply_btn");
-    UIElement* applyPreview = canvas->GetChildren()[static_cast<size_t>(applyPreviewIdx)].get();
     UIElement* healthRow = findHierarchyRow("health_bar");
     ASSERT_NE(applyRow, nullptr);
     ASSERT_NE(healthRow, nullptr);
@@ -739,6 +756,90 @@ TEST(UiBuilderPanelTests, CanvasPreviewHidesContainerCaptionsAndSyncsTwoWayHover
     rightDown.Target = exportArea;
     exportArea->DispatchEvent(rightDown);
     EXPECT_EQ(exportArea->GetSelectedText(), "<!-- XML -->");
+}
+
+TEST(UiBuilderDocumentTests, AutoHeightContainerWrapsChildrenAndExpandsRootPreview)
+{
+    UiBuilderDocument document;
+    const uint64_t rootId = document.GetRootId();
+    const uint64_t scrollId = document.AddNode(rootId, UiWidgetKind::ScrollView, "items_scroll");
+    UiBuilderStyle scrollStyle;
+    scrollStyle.Gap = 8.0f;
+    scrollStyle.Padding = UiBoxEdges::Uniform(6.0f);
+    ASSERT_TRUE(document.SetStyle(scrollId, scrollStyle));
+
+    for (int i = 0; i < 6; ++i)
+        ASSERT_NE(document.AddNode(scrollId, UiWidgetKind::Button, "item_" + std::to_string(i)), 0u);
+
+    const std::vector<UiBuilderLayoutRect> rects = document.ComputePreviewLayout({400.0f, 120.0f});
+    const UiBuilderLayoutRect* scrollRect = FindLayoutRect(rects, scrollId);
+    const UiBuilderLayoutRect* rootRect = FindLayoutRect(rects, rootId);
+    ASSERT_NE(scrollRect, nullptr);
+    ASSERT_NE(rootRect, nullptr);
+
+    // 6 buttons x 32px + 5 gaps x 8px + 12px padding = 244px
+    EXPECT_FLOAT_EQ(scrollRect->Size.y, 244.0f);
+    EXPECT_GE(rootRect->Size.y, 244.0f);
+}
+
+TEST(UiBuilderPanelTests, EmptyTextInputDisplaysElementIdAsPlaceholderCaption)
+{
+    auto& engine = EngineCore::GetInstance();
+    if (!engine.IsInitialized())
+    {
+        ApplicationConfig cfg{};
+        cfg.AssetDirectory = ".";
+        cfg.WorkspaceDirectory = ".";
+        cfg.EnableEditor = true;
+        ASSERT_TRUE(engine.Initialize(cfg));
+    }
+    AssetManager& assets = engine.GetAssetManager();
+    AssetSourceDesc source{};
+    source.Alias = std::string(kAssetSourceAliasEditor);
+    source.Root = TestPaths::ExecutableDirectory() / "Assets";
+    (void)assets.RegisterSource(source);
+    assets.WaitForStartupScan(kAssetSourceAliasEditor);
+
+    UIManager ui{nullptr, &assets};
+    ui.SetLayoutSizeOverride(1280, 720);
+    auto panel = std::make_unique<UiBuilderPanel>();
+    UiBuilderPanel* rawPanel = panel.get();
+    ui.SetRoot(std::move(panel));
+    UILayoutAccess::SetLastLayoutRect(*rawPanel, 0.0f, 0.0f, 1280.0f, 720.0f);
+    rawPanel->OnPostLayout();
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!rawPanel->FindById(HashStringId("UiBuilderCanvas")) &&
+           std::chrono::steady_clock::now() < deadline)
+    {
+        if (auto* disp = ui.GetDispatcher())
+            disp->Drain();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+
+    const uint64_t inputId =
+        rawPanel->GetDocument().AddNode(rawPanel->GetDocument().GetRootId(), UiWidgetKind::TextInput, "name_field");
+    ASSERT_NE(inputId, 0u);
+    rawPanel->SelectNode(inputId);
+
+    UIElement* canvas = rawPanel->FindById(HashStringId("UiBuilderCanvas"));
+    ASSERT_NE(canvas, nullptr);
+
+    Label* foundCaption = nullptr;
+    auto findCaption = [&](auto&& self, UIElement* element) -> void {
+        if (!element || foundCaption)
+            return;
+        if (auto* label = dynamic_cast<Label*>(element); label && label->GetText() == "name_field")
+        {
+            foundCaption = label;
+            return;
+        }
+        for (const auto& child : element->GetChildren())
+            self(self, child.get());
+    };
+    findCaption(findCaption, canvas);
+    ASSERT_NE(foundCaption, nullptr);
+    EXPECT_TRUE(foundCaption->HasClass("ui-builder-preview-caption-placeholder"));
 }
 
 } // namespace

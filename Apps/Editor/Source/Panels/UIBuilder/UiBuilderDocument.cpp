@@ -517,6 +517,85 @@ bool HasNonZeroEdges(const UiBoxEdges& edges)
     return edges.Top != 0.0f || edges.Right != 0.0f || edges.Bottom != 0.0f || edges.Left != 0.0f;
 }
 
+Mathematics::Vector2 MeasureAutoSize(const UiBuilderDocument& document, const UiBuilderNode& node,
+                                     float availableWidth, bool hasStretchedWidth,
+                                     bool hasStretchedHeight, float stretchedHeight)
+{
+    const Mathematics::Vector2 intrinsic = DefaultIntrinsicSize(node);
+    const UiBuilderStyle& style = node.Style;
+
+    float width = !style.Width.IsAuto
+                      ? std::max(0.0f, style.Width.Value)
+                      : (hasStretchedWidth ? std::max(0.0f, availableWidth) : intrinsic.x);
+
+    if (node.ChildIds.empty())
+    {
+        const float height = !style.Height.IsAuto
+                                 ? std::max(0.0f, style.Height.Value)
+                                 : (hasStretchedHeight ? std::max(0.0f, stretchedHeight) : intrinsic.y);
+        return {width, height};
+    }
+
+    const bool isRow = style.FlexDirection == UiFlexDirection::Row;
+    const float horizPad = style.Padding.Left + style.Padding.Right;
+    const float vertPad = style.Padding.Top + style.Padding.Bottom;
+
+    if (style.Width.IsAuto && !hasStretchedWidth)
+    {
+        float contentW = 0.0f;
+        size_t count = 0;
+        for (const uint64_t childId : node.ChildIds)
+        {
+            const UiBuilderNode* child = document.FindNode(childId);
+            if (!child)
+                continue;
+            const Mathematics::Vector2 childSize = MeasureAutoSize(document, *child, 0.0f, false, false, 0.0f);
+            const float cw = childSize.x + child->Style.Margin.Left + child->Style.Margin.Right;
+            if (isRow)
+                contentW += cw;
+            else
+                contentW = std::max(contentW, cw);
+            ++count;
+        }
+        if (isRow && count > 1)
+            contentW += std::max(0.0f, style.Gap) * static_cast<float>(count - 1);
+        width = std::max(kDefaultLeafWidth, contentW + horizPad);
+    }
+
+    float height = !style.Height.IsAuto
+                       ? std::max(0.0f, style.Height.Value)
+                       : (hasStretchedHeight ? std::max(0.0f, stretchedHeight) : 0.0f);
+    if (style.Height.IsAuto && !hasStretchedHeight)
+    {
+        const float innerWidth = std::max(0.0f, width - horizPad);
+        float contentH = 0.0f;
+        size_t count = 0;
+        for (const uint64_t childId : node.ChildIds)
+        {
+            const UiBuilderNode* child = document.FindNode(childId);
+            if (!child)
+                continue;
+            const bool stretchChildW = !isRow && style.AlignItems == UiAlignItems::Stretch;
+            const float childAvailW =
+                stretchChildW ? std::max(0.0f, innerWidth - child->Style.Margin.Left - child->Style.Margin.Right)
+                              : innerWidth;
+            const Mathematics::Vector2 childSize =
+                MeasureAutoSize(document, *child, childAvailW, stretchChildW, false, 0.0f);
+            const float ch = childSize.y + child->Style.Margin.Top + child->Style.Margin.Bottom;
+            if (isRow)
+                contentH = std::max(contentH, ch);
+            else
+                contentH += ch;
+            ++count;
+        }
+        if (!isRow && count > 1)
+            contentH += std::max(0.0f, style.Gap) * static_cast<float>(count - 1);
+        height = std::max(kDefaultLeafHeight, contentH + vertPad);
+    }
+
+    return {width, height};
+}
+
 bool ContainsPoint(const UiBuilderLayoutRect& rect, Mathematics::Vector2 point)
 {
     return point.x >= rect.Position.x && point.y >= rect.Position.y &&
@@ -1206,7 +1285,14 @@ std::vector<UiBuilderLayoutRect> UiBuilderDocument::ComputePreviewLayout(Mathema
     if (!root)
         return rects;
     const Mathematics::Vector2 clampedViewport{std::max(0.0f, viewportSize.x), std::max(0.0f, viewportSize.y)};
-    LayoutSubtree(*root, {0.0f, 0.0f}, clampedViewport, rects);
+    Mathematics::Vector2 rootSize = clampedViewport;
+    if (root->Style.Height.IsAuto && !root->ChildIds.empty())
+    {
+        const Mathematics::Vector2 measured =
+            MeasureAutoSize(*this, *root, clampedViewport.x, true, false, 0.0f);
+        rootSize.y = std::max(clampedViewport.y, measured.y);
+    }
+    LayoutSubtree(*root, {0.0f, 0.0f}, rootSize, rects);
     return rects;
 }
 
@@ -1467,26 +1553,20 @@ void UiBuilderDocument::LayoutSubtree(const UiBuilderNode& node, Mathematics::Ve
         const UiBuilderNode* child = FindNode(childId);
         if (!child)
             continue;
-        const Mathematics::Vector2 intrinsic = DefaultIntrinsicSize(*child);
-        const float rawWidth = child->Style.Width.IsAuto
-                                   ? (isRow ? intrinsic.x
-                                            : (style.AlignItems == UiAlignItems::Stretch
-                                                   ? std::max(0.0f, crossAvailable - child->Style.Margin.Left -
-                                                                        child->Style.Margin.Right)
-                                                   : intrinsic.x))
-                                   : std::max(0.0f, child->Style.Width.Value);
-        const float rawHeight = child->Style.Height.IsAuto
-                                    ? (!isRow ? intrinsic.y
-                                              : (style.AlignItems == UiAlignItems::Stretch
-                                                     ? std::max(0.0f, crossAvailable - child->Style.Margin.Top -
-                                                                          child->Style.Margin.Bottom)
-                                                     : intrinsic.y))
-                                    : std::max(0.0f, child->Style.Height.Value);
+        const bool stretchCross = style.AlignItems == UiAlignItems::Stretch;
+        const float childAvailCross =
+            stretchCross
+                ? std::max(0.0f, crossAvailable - (isRow ? (child->Style.Margin.Top + child->Style.Margin.Bottom)
+                                                         : (child->Style.Margin.Left + child->Style.Margin.Right)))
+                : 0.0f;
+        const Mathematics::Vector2 childSize = MeasureAutoSize(
+            *this, *child, !isRow ? childAvailCross : innerWidth, !isRow && stretchCross, isRow && stretchCross,
+            isRow ? childAvailCross : 0.0f);
         children.push_back(child);
-        childSizes.emplace_back(rawWidth, rawHeight);
+        childSizes.push_back(childSize);
         const float marginMain = isRow ? (child->Style.Margin.Left + child->Style.Margin.Right)
                                        : (child->Style.Margin.Top + child->Style.Margin.Bottom);
-        totalMain += (isRow ? rawWidth : rawHeight) + marginMain;
+        totalMain += (isRow ? childSize.x : childSize.y) + marginMain;
     }
 
     if (children.empty())

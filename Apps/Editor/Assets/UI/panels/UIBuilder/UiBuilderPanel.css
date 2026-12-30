@@ -207,14 +207,22 @@
 	padding-left: 100px;
 }
 
-.ui-builder-canvas {
-	position: relative;
+.ui-builder-canvas-scroll {
 	flex-grow: 1;
 	min-height: 180px;
-	overflow: hidden;
 	border-width: 1px;
 	border-color: var(--ui_color_border_subtle);
 	border-radius: var(--ui_radius_sm);
+	background-color: var(--ui_color_bg_grid);
+}
+
+.ui-builder-canvas {
+	position: relative;
+	flex-shrink: 0;
+	width: 100%;
+	min-height: 180px;
+	overflow: hidden;
+	border-width: 0;
 	background-color: var(--ui_color_bg_grid);
 }
 

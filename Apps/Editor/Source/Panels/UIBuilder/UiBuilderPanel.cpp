@@ -182,8 +182,8 @@ std::string PreviewCaption(const UiBuilderNode& node)
         return node.Text.empty() ? node.ElementId : node.Text;
     if (!node.Text.empty())
         return node.Text;
-    if (node.Kind == UiWidgetKind::TextInput && !node.Placeholder.empty())
-        return node.Placeholder;
+    if (node.Kind == UiWidgetKind::TextInput)
+        return node.Placeholder.empty() ? node.ElementId : node.Placeholder;
     if (node.Kind == UiWidgetKind::ProgressBar || node.Kind == UiWidgetKind::Slider)
         return PreviewNumericText(node);
     if ((node.Kind == UiWidgetKind::Container && !node.Style.HasBackgroundColor) ||
@@ -335,11 +335,13 @@ void UiBuilderPanel::ApplyHoverClasses(uint64_t nodeId, bool hovered)
 void UiBuilderPanel::OnPostLayout()
 {
     AssetBoundDockPanel::OnPostLayout();
-    const UIElement* canvasHost = m_CanvasHost.Get();
-    if (!canvasHost)
+    const UIElement* sizeHost = m_CanvasScroll.Get();
+    if (!sizeHost)
+        sizeHost = m_CanvasHost.Get();
+    if (!sizeHost)
         return;
-    const float width = canvasHost->GetLayoutWidth();
-    const float height = canvasHost->GetLayoutHeight();
+    const float width = sizeHost->GetLayoutWidth();
+    const float height = sizeHost->GetLayoutHeight();
     if (width <= 1.0f || height <= 1.0f)
         return;
     const Mathematics::Vector2 currentSize{width, height};
@@ -387,7 +389,7 @@ void UiBuilderPanel::BindFloatPropertyField(WeakRef<FloatField>& outField, const
         if (!current)
             return;
         UiBuilderStyle updated = current->Style;
-        applyValue(updated, value);
+        applyValue(updated, std::round(value));
         if (m_Document.SetStyle(nodeId, updated))
             RebuildAll();
     });
@@ -456,6 +458,7 @@ void UiBuilderPanel::BindElements()
     m_StatusLabel = FindById<Label>("UiBuilderStatus"_sid);
     m_HierarchyScroll = FindById<ScrollView>("UiBuilderHierarchy"_sid);
     m_HierarchyContent = FindById<UIElement>("UiBuilderHierarchyContent"_sid);
+    m_CanvasScroll = FindById<ScrollView>("UiBuilderCanvasScroll"_sid);
     m_CanvasHost = FindById<UIElement>("UiBuilderCanvas"_sid);
     m_PropertiesScroll = FindById<ScrollView>("UiBuilderProperties"_sid);
     m_PropertiesContent = FindById<UIElement>("UiBuilderPropertiesContent"_sid);
@@ -485,6 +488,12 @@ void UiBuilderPanel::BindElements()
         moveDownButton->SetOnClick([this](UIEvent&) { MoveSelectedDown(); });
     if (Button* toRootButton = m_ToRootButton.Get())
         toRootButton->SetOnClick([this](UIEvent&) { ReparentSelectedToRoot(); });
+    if (ScrollView* canvasScroll = m_CanvasScroll.Get())
+    {
+        canvasScroll->RegisterEventHandler(kEventMouseLeave, [this](UIEvent&) { SetHoveredNode(0); });
+        if (UIElement* canvasHost = m_CanvasHost.Get(); canvasHost && canvasHost->GetParent() == canvasScroll)
+            canvasScroll->AddContent(canvasScroll->TakeChild(canvasHost));
+    }
     if (UIElement* canvasHost = m_CanvasHost.Get())
         canvasHost->RegisterEventHandler(kEventMouseLeave, [this](UIEvent&) { SetHoveredNode(0); });
     if (ScrollView* hierarchyScroll = m_HierarchyScroll.Get())
@@ -814,6 +823,15 @@ void UiBuilderPanel::RebuildCanvasPreview()
     canvas->RemoveAllChildren();
 
     const std::vector<UiBuilderLayoutRect> rects = m_Document.ComputePreviewLayout(m_LastCanvasSize);
+    FlatMap<uint64_t, UiBuilderLayoutRect> rectById;
+    float requiredHeight = m_LastCanvasSize.y;
+    for (const UiBuilderLayoutRect& rect : rects)
+    {
+        rectById.InsertOrAssign(rect.NodeId, rect);
+        requiredHeight = std::max(requiredHeight, rect.Position.y + rect.Size.y);
+    }
+    canvas->Style().Set(Style::Height, StyleLength::Px(requiredHeight));
+
     for (const UiBuilderLayoutRect& rect : rects)
     {
         const UiBuilderNode* node = m_Document.FindNode(rect.NodeId);
@@ -830,7 +848,22 @@ void UiBuilderPanel::RebuildCanvasPreview()
         else if (isToggle)
             templatePath = kPreviewToggleLayoutPath;
 
-        UIElement* previewBox = ControlLayoutLoader::Mount(*canvas, templatePath);
+        UIElement* mountParent = canvas;
+        UiBuilderLayoutRect localRect = rect;
+        if (node->ParentId != 0)
+        {
+            if (const auto* parentElementRef = m_PreviewNodeElements.Find(node->ParentId))
+            {
+                if (UIElement* parentElement = parentElementRef->Get())
+                {
+                    mountParent = parentElement;
+                    if (const UiBuilderLayoutRect* parentRect = rectById.Find(node->ParentId))
+                        localRect.Position = rect.Position - parentRect->Position;
+                }
+            }
+        }
+
+        UIElement* previewBox = ControlLayoutLoader::Mount(*mountParent, templatePath);
         if (!previewBox)
             continue;
         const uint64_t clickedId = rect.NodeId;
@@ -858,7 +891,7 @@ void UiBuilderPanel::RebuildCanvasPreview()
             previewBox->AddClass("ui-builder-preview-hovered");
         if (clickedId == m_SelectedNodeId)
             previewBox->AddClass("ui-builder-preview-selected");
-        ApplyPreviewNodeStyle(*previewBox, *node, rect, !isProgress && !isSlider && !isToggle);
+        ApplyPreviewNodeStyle(*previewBox, *node, localRect, !isProgress && !isSlider && !isToggle);
 
         const auto& children = previewBox->GetChildren();
         if (isProgress && children.size() >= 2)
@@ -941,7 +974,7 @@ void UiBuilderPanel::RebuildCanvasPreview()
                 {
                     caption->SetText(PreviewCaption(*node));
                     const bool isPlaceholderCaption =
-                        (node->Kind == UiWidgetKind::TextInput && node->Text.empty() && !node->Placeholder.empty()) ||
+                        (node->Kind == UiWidgetKind::TextInput && node->Text.empty()) ||
                         (node->Kind == UiWidgetKind::Container && node->Text.empty() &&
                          !node->Style.HasBackgroundColor) ||
                         (node->Kind == UiWidgetKind::Image && node->Text.empty());
