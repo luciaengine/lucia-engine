@@ -7,6 +7,11 @@
 namespace GameEngine::Image
 {
 
+bool ImageDiffResult::Matches(double minPsnrDb, double maxChangedPercent) const
+{
+    return Compatible && PsnrDb >= minPsnrDb && ChangedPixelPercent <= maxChangedPercent;
+}
+
 ImageDiffResult CompareRgba8(std::span<const uint8_t> imgA,
                              std::span<const uint8_t> imgB,
                              int32_t width,

@@ -1,5 +1,7 @@
 #include "Engine/Rendering/ClusterLOD/ClusterLODStreamingPolicy.h"
 
+#include "Mathematics/Interpolation.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -115,9 +117,9 @@ float ComputeClusterLODViewConeBeside(const Mathematics::WorldPosition& eye,
     const double cosAngle = std::clamp(
         (dx * static_cast<double>(fwd.x) + dy * static_cast<double>(fwd.y) + dz * static_cast<double>(fwd.z)) * invDist,
         -1.0, 1.0);
-    const double sphereHalfAngle = std::asin(std::clamp(safeRadius * invDist, 0.0, 1.0));
+    const double sphereHalfAngle = std::asin(Math::Clamp01(safeRadius * invDist));
     const float angle = static_cast<float>(std::acos(cosAngle) - sphereHalfAngle);
-    return std::clamp((angle - halfConeRad - kMarginRad - turnMarginRad) / kFalloffRad, 0.0f, 1.0f);
+    return Math::Clamp01((angle - halfConeRad - kMarginRad - turnMarginRad) / kFalloffRad);
 }
 
 float UpdateClusterLODMemoryPressure(float currentShortage, float fillRatio)

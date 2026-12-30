@@ -4,6 +4,8 @@
 
 #include "VoxelVolume/VoxelVolume.h"
 
+#include "Mathematics/Interpolation.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -126,8 +128,8 @@ void SdfChunk::ApplyBox(const Mathematics::Vector3& center, const Mathematics::V
                 const float32 ox = std::max(qx, 0.0f);
                 const float32 oy = std::max(qy, 0.0f);
                 const float32 oz = std::max(qz, 0.0f);
-                const float32 d = std::sqrt(ox * ox + oy * oy + oz * oz) +
-                                  std::min(std::max({qx, qy, qz}), 0.0f);
+                const float32 inside = std::max({qx, qy, qz});
+                const float32 d = std::sqrt(ox * ox + oy * oy + oz * oz) + std::min(inside, 0.0f);
                 const size_t idx = Index(x, y, z);
                 m_Sdf[idx] = ApplyCsg(m_Sdf[idx], d, op, 0.0f);
             }
@@ -146,7 +148,7 @@ void SdfChunk::ApplyCapsule(const Mathematics::Vector3& a, const Mathematics::Ve
             for (int32 x = 0; x <= m_SizeX; ++x)
             {
                 const Mathematics::Vector3 p = CellWorldPos(x, y, z);
-                const float32 h = std::clamp(Mathematics::Vector3::Dot(p - a, ab) / abLenSq, 0.0f, 1.0f);
+                const float32 h = Math::Clamp01(Mathematics::Vector3::Dot(p - a, ab) / abLenSq);
                 const float32 d = (p - (a + ab * h)).Length() - radius;
                 const size_t idx = Index(x, y, z);
                 m_Sdf[idx] = ApplyCsg(m_Sdf[idx], d, op, 0.0f);
@@ -201,7 +203,7 @@ VoxelMesh SdfChunk::ExtractMesh(float32 isoLevel) const
                     const float32 d0 = cornerVal[v0];
                     const float32 d1 = cornerVal[v1];
                     const float32 denom = d0 - d1;
-                    const float32 t = (std::fabs(denom) > 1e-6f) ? std::clamp(d0 / denom, 0.0f, 1.0f) : 0.5f;
+                    const float32 t = (std::fabs(denom) > 1e-6f) ? Math::Clamp01(d0 / denom) : 0.5f;
 
                     const Mathematics::Vector3 pos = cornerPos[v0] + (cornerPos[v1] - cornerPos[v0]) * t;
                     const Mathematics::Vector3 norm = (cornerNorm[v0] + (cornerNorm[v1] - cornerNorm[v0]) * t)

@@ -21,6 +21,8 @@ struct ImageDiffResult
     int32_t DirtyMaxX = -1;
     int32_t DirtyMaxY = -1;
     std::vector<uint8_t> HeatmapRgba8; // populated when buildHeatmap == true
+
+    bool Matches(double minPsnrDb, double maxChangedPercent) const;
 };
 
 /// Compares two RGBA8 images of identical dimensions, returning PSNR, MAE, dirty bounds, and an optional heatmap.

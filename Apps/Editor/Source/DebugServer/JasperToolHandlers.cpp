@@ -39,6 +39,11 @@ bool ReadBinaryFile(const std::string& path, std::vector<uint8>& outBytes)
 
 void RegisterJasperToolHandlers(EditorDebugServer& server)
 {
+    JasperToolHandlers::Register(server);
+}
+
+void JasperToolHandlers::Register(EditorDebugServer& server)
+{
     server.RegisterHandler("scene_check", [](const EditorDebugServer::RequestContext& ctx) -> nlohmann::json {
         std::vector<Scene::SceneCheckEntity> entities;
         if (ctx.params.contains("entities") && ctx.params["entities"].is_array())

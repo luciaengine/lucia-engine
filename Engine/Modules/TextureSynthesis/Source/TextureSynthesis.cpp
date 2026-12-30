@@ -5,6 +5,9 @@
 
 #include "TextureSynthesis/TextureSynthesis.h"
 
+#include "Mathematics/Interpolation.h"
+#include "Types/Fnv1a.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -23,10 +26,9 @@ class SplitMix64
 
     uint64 Next()
     {
-        uint64 z = (m_State += 0x9E3779B97F4A7C15ULL);
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-        return z ^ (z >> 31);
+        const uint64 z = Hashing::SplitMix64(m_State);
+        m_State += Hashing::kGoldenRatio64;
+        return z;
     }
 
     int32 RangeInt(int32 maxExclusive)
@@ -102,10 +104,10 @@ RgbaBuffer ResizeBilinear(const RgbaBuffer& src, int32 dstW, int32 dstH)
                 const float32 v10 = static_cast<float32>(src.Data[(static_cast<size_t>(y0) * src.Width + x1) * src.Channels + c]);
                 const float32 v01 = static_cast<float32>(src.Data[(static_cast<size_t>(y1) * src.Width + x0) * src.Channels + c]);
                 const float32 v11 = static_cast<float32>(src.Data[(static_cast<size_t>(y1) * src.Width + x1) * src.Channels + c]);
-                const float32 top = v00 + (v10 - v00) * tx;
-                const float32 bot = v01 + (v11 - v01) * tx;
+                const float32 top = Math::Lerp(v00, v10, tx);
+                const float32 bot = Math::Lerp(v01, v11, tx);
                 dst.Data[(static_cast<size_t>(y) * dstW + x) * dst.Channels + c] =
-                    static_cast<uint8>(std::clamp(std::lround(top + (bot - top) * ty), 0L, 255L));
+                    static_cast<uint8>(std::clamp(std::lround(Math::Lerp(top, bot, ty)), 0L, 255L));
             }
         }
     }
@@ -372,7 +374,7 @@ SynthesisResult Synthesize(const SynthesisRequest& request)
 
                 const float32 cost = PatchCost(outImg, resolved, exLevel, tGuide, eGuide,
                                                ox, oy, wx, wy, radius, tiling,
-                                               std::clamp(request.Params.GuideWeight, 0.0f, 1.0f));
+                                               Math::Clamp01(request.Params.GuideWeight));
                 if (cost < bestCost)
                 {
                     bestCost = cost;
@@ -490,7 +492,7 @@ bool SynthesisRecipe::FromJsonString(std::string_view jsonText, SynthesisRecipe&
     r.Params.PatchRadius = doc.value("patchRadius", 2);
     r.Params.GuideWeight = doc.value("guideWeight", 0.8f);
     r.Params.Tiling = doc.value("tiling", true);
-    r.Params.Seed = doc.value("seed", uint64{0x9E3779B97F4A7C15ULL});
+    r.Params.Seed = doc.value("seed", static_cast<uint64>(Hashing::kGoldenRatio64));
     outRecipe = std::move(r);
     return true;
 }

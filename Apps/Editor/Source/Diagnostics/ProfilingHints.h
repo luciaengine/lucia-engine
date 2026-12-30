@@ -15,6 +15,8 @@ struct PassTimingSample
     uint32_t DrawCalls = 0u;
 };
 
+struct ProfilingHint;
+
 struct FrameProfileSummary
 {
     double FrameMs = 0.0;
@@ -24,6 +26,8 @@ struct FrameProfileSummary
     uint32_t TextureBinds = 0u;
     double TargetBudgetMs = 16.67;
     std::vector<PassTimingSample> Passes;
+
+    std::vector<ProfilingHint> Analyze() const;
 };
 
 enum class ProfilingHintSeverity : uint8_t

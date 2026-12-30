@@ -1,5 +1,7 @@
 #include "Physics/PhysicsGameplayVolumes.h"
 
+#include "Mathematics/Interpolation.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -23,7 +25,7 @@ Vector3 AreaEffectorVolume::ComputeAcceleration(const Vector3& point, const Vect
     {
         const float32 maxR = std::max({HalfExtents.x, HalfExtents.y, HalfExtents.z, 1e-4f});
         const float32 dist = (point - Center).Length();
-        scale = std::clamp(1.0f - dist / maxR, 0.0f, 1.0f);
+        scale = Math::Clamp01(1.0f - dist / maxR);
     }
 
     const Vector3 dir = ForceDirection.NormalizeOrZero();

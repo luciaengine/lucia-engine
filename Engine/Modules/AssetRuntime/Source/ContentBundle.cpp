@@ -8,8 +8,6 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
-#include <iomanip>
-#include <sstream>
 
 namespace GameEngine::Assets
 {
@@ -20,11 +18,15 @@ std::string Sha256Hex(const std::vector<uint8>& data)
 {
     const std::string_view view(reinterpret_cast<const char*>(data.data()), data.size());
     const auto digest = Hashing::Sha256(view);
-    std::ostringstream oss;
-    oss << std::hex << std::setfill('0');
+    constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(digest.size() * 2u);
     for (uint8_t b : digest)
-        oss << std::setw(2) << static_cast<int>(b);
-    return oss.str();
+    {
+        out.push_back(kHex[(b >> 4) & 0x0F]);
+        out.push_back(kHex[b & 0x0F]);
+    }
+    return out;
 }
 
 void AppendU32(std::vector<uint8>& dst, uint32 v)

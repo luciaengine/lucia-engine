@@ -5,6 +5,8 @@
 #include "SpriteNormals/SpriteNormals.h"
 #include "SpriteNormalsField.h"
 
+#include "Mathematics/Interpolation.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -20,7 +22,7 @@ constexpr float32 kPi = 3.14159265358979323846f;
 
 uint8 EncodeNormalChannel(float32 v)
 {
-    const float32 clamped = std::clamp(v * 0.5f + 0.5f, 0.0f, 1.0f);
+    const float32 clamped = Math::Clamp01(v * 0.5f + 0.5f);
     return static_cast<uint8>(std::lround(clamped * 255.0f));
 }
 
@@ -31,7 +33,7 @@ float32 DecodeNormalChannel(uint8 b)
 
 float32 EvaluateProfile(float32 dNorm, Profile profile)
 {
-    const float32 t = std::clamp(dNorm, 0.0f, 1.0f);
+    const float32 t = Math::Clamp01(dNorm);
     switch (profile)
     {
         case Profile::Rounded:
@@ -65,7 +67,7 @@ Mathematics::Vector3 QuantizeNormal(const Mathematics::Vector3& n, const Quantiz
 
     const int32 tilts = std::max(1, q.Tilts);
     const float32 maxTilt = kPi * 0.5f;
-    const float32 tiltNorm = std::clamp((tiltRad - flatRad) / std::max(1e-4f, maxTilt - flatRad), 0.0f, 1.0f);
+    const float32 tiltNorm = Math::Clamp01((tiltRad - flatRad) / std::max(1e-4f, maxTilt - flatRad));
     const float32 snappedNorm = std::round(tiltNorm * static_cast<float32>(tilts)) / static_cast<float32>(tilts);
     const float32 snappedTilt = flatRad + snappedNorm * (maxTilt - flatRad);
 
@@ -295,7 +297,7 @@ GenerationResult Generate(const RgbaImage& color, const Settings& settings)
     result.NormalMap = RgbaImage::Create(w, h, 128, 128, 255, 0);
 
     std::vector<uint8> inside(total, 0);
-    const uint8 alphaThresh = static_cast<uint8>(std::clamp(settings.AlphaCutoff, 0.0f, 1.0f) * 255.0f);
+    const uint8 alphaThresh = static_cast<uint8>(Math::Clamp01(settings.AlphaCutoff) * 255.0f);
     for (size_t i = 0; i < total; ++i)
     {
         const uint8 a = color.Pixels[i * 4 + 3];
@@ -527,7 +529,7 @@ RgbaImage RenderLitPreview(const RgbaImage& color,
         float32 ndl = std::max(0.0f, Mathematics::Vector3::Dot(n, lDir));
         if (lightSteps > 1)
             ndl = std::round(ndl * static_cast<float32>(lightSteps)) / static_cast<float32>(lightSteps);
-        const float32 shade = std::clamp(ambient + (1.0f - ambient) * ndl, 0.0f, 1.0f);
+        const float32 shade = Math::Clamp01(ambient + (1.0f - ambient) * ndl);
         out.Pixels[i * 4 + 0] = static_cast<uint8>(std::lround(color.Pixels[i * 4 + 0] * shade));
         out.Pixels[i * 4 + 1] = static_cast<uint8>(std::lround(color.Pixels[i * 4 + 1] * shade));
         out.Pixels[i * 4 + 2] = static_cast<uint8>(std::lround(color.Pixels[i * 4 + 2] * shade));

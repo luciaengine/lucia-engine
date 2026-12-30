@@ -1,7 +1,9 @@
 #include "AssetRuntime/PlayBuildContentCheck.h"
 
+#include "Types/StringUtils.h"
+
 #include <algorithm>
-#include <cctype>
+#include <filesystem>
 
 namespace GameEngine::Assets
 {
@@ -10,15 +12,12 @@ namespace
 
 std::string NormalizePath(std::string_view path)
 {
-    std::string out(path);
-    std::replace(out.begin(), out.end(), '\\', '/');
-    return out;
+    return std::filesystem::path(path).generic_string();
 }
 
 bool CharEqualFold(char a, char b)
 {
-    return std::tolower(static_cast<unsigned char>(a)) ==
-           std::tolower(static_cast<unsigned char>(b));
+    return ToLowerAsciiChar(a) == ToLowerAsciiChar(b);
 }
 
 } // namespace

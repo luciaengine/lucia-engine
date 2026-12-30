@@ -574,10 +574,10 @@ SOFTWARE.
 ## Surface Track, Rut, Dust, and Spray Models (`diffusionstudio/fuji-drift`)
 
 The unified surface deformation, rut, skid-mark, carry-over, dust plume, and spray models in
-`Engine/Include/Engine/Weather/SurfaceDeformationField.h`,
-`Engine/Source/Engine/Weather/SurfaceDeformationField.cpp`,
-`Engine/Include/Engine/Weather/SurfaceDeformationAbi.h`,
-`Engine/Source/Engine/Weather/SurfaceDeformationAbi.cpp`, and
+`Engine/Include/Engine/Weather/MultiSurfaceDeformationField.h`,
+`Engine/Source/Engine/Weather/MultiSurfaceDeformationField.cpp`,
+`Engine/Include/Engine/Weather/MultiSurfaceDeformationAbi.h`,
+`Engine/Source/Engine/Weather/MultiSurfaceDeformationAbi.cpp`, and
 `Engine/Modules/Rendering/Shaders/Includes/surface_deformation.glsl` are adapted from
 [diffusionstudio/fuji-drift](https://github.com/diffusionstudio/fuji-drift)
 (`src/tracks.ts`, `src/ruts.ts`, `src/dust.ts`, and `src/spray.ts`) under the MIT License:

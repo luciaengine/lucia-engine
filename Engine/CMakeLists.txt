@@ -229,8 +229,8 @@ set(ENGINE_SOURCES
     Source/Engine/Weather/SnowGeometry.cpp
     Source/Engine/Weather/SnowTrackField.cpp
     Source/Engine/Weather/SnowPowderSim.cpp
-    Source/Engine/Weather/SurfaceDeformationField.cpp
-    Source/Engine/Weather/SurfaceDeformationAbi.cpp
+    Source/Engine/Weather/MultiSurfaceDeformationField.cpp
+    Source/Engine/Weather/MultiSurfaceDeformationAbi.cpp
     Source/Engine/Rendering/SnowFieldFeature.cpp
     Source/Engine/Rendering/Systems/SnowCoverSystem.cpp
     Source/Engine/Rendering/Systems/SnowPhysicsSystem.cpp

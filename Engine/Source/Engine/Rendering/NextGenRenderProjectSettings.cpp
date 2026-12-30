@@ -1,5 +1,6 @@
 #include "Engine/Rendering/NextGenRenderProjectSettings.h"
 
+#include "Mathematics/Interpolation.h"
 #include "Types/StringUtils.h"
 
 #include <algorithm>
@@ -247,7 +248,7 @@ NextGenRenderProjectSettings NextGenRenderProjectSettings::ReadFrom(const nlohma
     if (ng.contains("debugSplitPosition") && ng["debugSplitPosition"].is_number())
     {
         const float raw = ng["debugSplitPosition"].get<float>();
-        s.DebugSplitPosition = std::isfinite(raw) ? std::clamp(raw, 0.0f, 1.0f) : 1.0f;
+        s.DebugSplitPosition = std::isfinite(raw) ? Math::Clamp01(raw) : 1.0f;
     }
     return s;
 }
@@ -270,7 +271,7 @@ void NextGenRenderProjectSettings::WriteTo(nlohmann::json& rendering) const
         {"denoisedUpscale", NextGenDenoisedUpscaleModeToToken(DenoisedUpscale)},
         {"frameGeneration", NextGenFrameGenerationModeToToken(FrameGeneration)},
         {"debugView", NextGenDebugViewToToken(DebugView)},
-        {"debugSplitPosition", std::isfinite(DebugSplitPosition) ? std::clamp(DebugSplitPosition, 0.0f, 1.0f) : 1.0f},
+        {"debugSplitPosition", std::isfinite(DebugSplitPosition) ? Math::Clamp01(DebugSplitPosition) : 1.0f},
     };
 }
 

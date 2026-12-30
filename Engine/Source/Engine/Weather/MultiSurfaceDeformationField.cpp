@@ -1,4 +1,4 @@
-#include "Engine/Weather/SurfaceDeformationField.h"
+#include "Engine/Weather/MultiSurfaceDeformationField.h"
 
 // Track/rut/dust/spray models adapted from diffusionstudio/fuji-drift
 // (src/{tracks,ruts,dust,spray}.ts, MIT License, Copyright (c) 2026 Diffusion Studio Inc.).
@@ -477,7 +477,7 @@ void SurfaceSkidMarkPool::Step(float32 deltaSeconds, float32 rain01, float32 sno
 
     const float32 rain = Math::Clamp01(rain01);
     const float32 snow = Math::Clamp01(snow01);
-    const float32 buryFactor = 0.30f * snow + 0.15f * std::min(1.0f, std::max(0.0f, snowDepthMeters) * 4.0f);
+    const float32 buryFactor = 0.30f * snow + 0.15f * Math::Clamp01(snowDepthMeters * 4.0f);
 
     for (uint32 i = 0u; i < m_Count; ++i)
     {

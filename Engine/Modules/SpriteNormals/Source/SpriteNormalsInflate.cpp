@@ -5,6 +5,8 @@
 
 #include "SpriteNormalsField.h"
 
+#include "Mathematics/Interpolation.h"
+
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -148,7 +150,7 @@ void ProlongateAdd(const Level& coarse, Level& fine)
         const float32 cyf = (static_cast<float32>(fy) + 0.5f) * 0.5f - 0.5f;
         const int32 y0 = std::clamp(static_cast<int32>(std::floor(cyf)), 0, coarse.H - 1);
         const int32 y1 = std::clamp(y0 + 1, 0, coarse.H - 1);
-        const float32 ty = std::clamp(cyf - static_cast<float32>(y0), 0.0f, 1.0f);
+        const float32 ty = Math::Clamp01(cyf - static_cast<float32>(y0));
 
         for (int32 fx = 0; fx < fine.W; ++fx)
         {
@@ -159,16 +161,16 @@ void ProlongateAdd(const Level& coarse, Level& fine)
             const float32 cxf = (static_cast<float32>(fx) + 0.5f) * 0.5f - 0.5f;
             const int32 x0 = std::clamp(static_cast<int32>(std::floor(cxf)), 0, coarse.W - 1);
             const int32 x1 = std::clamp(x0 + 1, 0, coarse.W - 1);
-            const float32 tx = std::clamp(cxf - static_cast<float32>(x0), 0.0f, 1.0f);
+            const float32 tx = Math::Clamp01(cxf - static_cast<float32>(x0));
 
             const float32 v00 = coarse.U[static_cast<size_t>(y0) * coarse.W + x0];
             const float32 v10 = coarse.U[static_cast<size_t>(y0) * coarse.W + x1];
             const float32 v01 = coarse.U[static_cast<size_t>(y1) * coarse.W + x0];
             const float32 v11 = coarse.U[static_cast<size_t>(y1) * coarse.W + x1];
 
-            const float32 top = v00 + (v10 - v00) * tx;
-            const float32 bot = v01 + (v11 - v01) * tx;
-            fine.U[fIdx] += top + (bot - top) * ty;
+            const float32 top = Math::Lerp(v00, v10, tx);
+            const float32 bot = Math::Lerp(v01, v11, tx);
+            fine.U[fIdx] += Math::Lerp(top, bot, ty);
         }
     }
 }

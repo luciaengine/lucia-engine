@@ -1,5 +1,9 @@
 #include "Input/InputRecording.h"
 
+#include "Mathematics/Interpolation.h"
+#include "Types/FormatNumber.h"
+#include "Types/StringUtils.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -270,7 +274,7 @@ float64 PercentileNearestRank(const std::vector<float64>& sorted, float64 fracti
 {
     if (sorted.empty())
         return 0.0;
-    const double rank = std::ceil(std::clamp(fraction, 0.0, 1.0) * static_cast<double>(sorted.size()));
+    const double rank = std::ceil(Math::Clamp01(fraction) * static_cast<double>(sorted.size()));
     const size_t idx = (rank <= 1.0) ? 0u : std::min(static_cast<size_t>(rank) - 1u, sorted.size() - 1u);
     return sorted[idx];
 }
@@ -292,14 +296,13 @@ FrameBudgetReport FrameBudgetEvaluator::Evaluate(const std::vector<float64>& fra
     report.P99Ms = PercentileNearestRank(sorted, 0.99);
     report.MaxMs = sorted.back();
 
-    std::ostringstream oss;
+    std::vector<std::string> failures;
     auto checkLimit = [&](const char* label, float64 actual, float64 limit) {
         if (limit > 0.0 && actual > limit)
         {
             report.Passed = false;
-            if (oss.tellp() > 0)
-                oss << "; ";
-            oss << label << " " << actual << " ms > budget " << limit << " ms";
+            failures.push_back(std::string(label) + " " + FormatFixed(actual, 2) +
+                               " ms > budget " + FormatFixed(limit, 2) + " ms");
         }
     };
 
@@ -307,7 +310,7 @@ FrameBudgetReport FrameBudgetEvaluator::Evaluate(const std::vector<float64>& fra
     checkLimit("p95", report.P95Ms, budget.MaxP95Ms);
     checkLimit("p99", report.P99Ms, budget.MaxP99Ms);
     checkLimit("max", report.MaxMs, budget.MaxSingleFrameMs);
-    report.FailureReason = oss.str();
+    report.FailureReason = Join(failures, "; ");
     return report;
 }
 

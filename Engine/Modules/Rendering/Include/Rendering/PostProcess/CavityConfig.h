@@ -14,6 +14,8 @@ enum class CavityMode : uint8
     Both = 3,
 };
 
+struct CavityUniformBlock;
+
 struct CavitySettings
 {
     CavityMode Mode = CavityMode::Off;
@@ -25,6 +27,8 @@ struct CavitySettings
     float32 WorldRadiusMeters = 0.35f;
     float32 DistanceFadeStart = 40.0f;
     float32 DistanceFadeEnd = 120.0f;
+
+    CavityUniformBlock PackUniforms(float32 viewportHeightPx = 1080.0f) const;
 };
 
 struct CavityUniformBlock

@@ -1,5 +1,7 @@
 #include "Rendering/Decals/RuntimeDecalSystem.h"
 
+#include "Mathematics/Geometry.h"
+#include "Mathematics/Interpolation.h"
 #include "Types/FlatMap.h"
 
 #include <algorithm>
@@ -50,7 +52,7 @@ std::vector<Mathematics::Vector3> RuntimeDecalSystem::ClipPolygonToPlane(
         if (curIn != prevIn)
         {
             const float32 t = prevD / (prevD - curD);
-            out.push_back(prev + (cur - prev) * t);
+            out.push_back(Mathematics::Lerp(prev, cur, t));
         }
         if (curIn)
             out.push_back(cur);
@@ -88,7 +90,7 @@ uint64 RuntimeDecalSystem::SpawnDecal(const DecalProjectionDesc& desc,
     decal.Center = desc.Center;
     decal.LifetimeSeconds = desc.LifetimeSeconds;
     decal.FadeOutSeconds = std::max(0.0f, desc.FadeOutSeconds);
-    decal.CurrentAlpha = std::clamp(desc.Tint.a, 0.0f, 1.0f);
+    decal.CurrentAlpha = Math::Clamp01(desc.Tint.a);
 
     for (const auto& tri : receiverTriangles)
     {
@@ -127,7 +129,7 @@ uint64 RuntimeDecalSystem::SpawnDecal(const DecalProjectionDesc& desc,
             decal.Vertices.push_back(DecalVertex{
                 wp,
                 faceN,
-                Mathematics::Vector2(std::clamp(u, 0.0f, 1.0f), std::clamp(v, 0.0f, 1.0f)),
+                Mathematics::Vector2(Math::Clamp01(u), Math::Clamp01(v)),
                 decal.CurrentAlpha,
             });
         }
@@ -161,7 +163,7 @@ void RuntimeDecalSystem::Update(float32 deltaSeconds)
         if (d.LifetimeSeconds > 0.0f && d.FadeOutSeconds > 0.0f)
         {
             const float32 remaining = d.LifetimeSeconds - d.AgeSeconds;
-            d.CurrentAlpha = std::clamp(remaining / d.FadeOutSeconds, 0.0f, 1.0f);
+            d.CurrentAlpha = Math::Clamp01(remaining / d.FadeOutSeconds);
         }
     }
     std::erase_if(m_Decals, [](const ActiveDecal& d) {

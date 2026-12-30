@@ -5,6 +5,7 @@
 
 #pragma once
 
+#include "Types/Fnv1a.h"
 #include "Types/Types.h"
 
 #include <cstdint>
@@ -56,7 +57,7 @@ struct SynthesisParams
     float32 GuideWeight = 0.8f;
     float32 InpaintBorderFraction = 0.15f; // used by MakeTileable
     bool Tiling = true;
-    uint64 Seed = 0x9E3779B97F4A7C15ULL;
+    uint64 Seed = Hashing::kGoldenRatio64;
 };
 
 struct SynthesisRequest
@@ -93,7 +94,7 @@ struct SynthesisRecipe
 /// Runs deterministic multi-scale patch-matching texture synthesis and transfers coordinate map to companion PBR maps.
 SynthesisResult Synthesize(const SynthesisRequest& request);
 
-/// Copies texels from `source` to output dimensions using a previously synthesized coordinate map.
+/// Copies texels from `source` to output dimensions using a synthesized coordinate map.
 RgbaBuffer ApplyCoordinateMap(const RgbaBuffer& source,
                               const std::vector<SourceCoord>& coords,
                               int32 outWidth,

@@ -1,5 +1,8 @@
 #include "Rendering/Passes/NextGenRenderOptions.h"
 
+#include "Mathematics/Interpolation.h"
+#include "Types/ParseNumber.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
@@ -138,10 +141,9 @@ float InitialNextGenDebugSplitPosition()
 {
     if (const char* env = std::getenv("GE_NEXTGEN_DEBUG_SPLIT"))
     {
-        char* end = nullptr;
-        const float parsed = std::strtof(env, &end);
-        if (end != env && parsed == parsed)
-            return std::clamp(parsed, 0.0f, 1.0f);
+        size_t consumed = 0;
+        if (const auto parsed = ParseFloat(env, &consumed); parsed && consumed > 0 && *parsed == *parsed)
+            return Math::Clamp01(*parsed);
     }
     return 1.0f;
 }
@@ -150,10 +152,8 @@ uint32_t InitialNextGenDebugIsolatedInstance()
 {
     if (const char* env = std::getenv("GE_NEXTGEN_DEBUG_INSTANCE"))
     {
-        char* end = nullptr;
-        const unsigned long parsed = std::strtoul(env, &end, 10);
-        if (end != env && parsed <= 0xFFFFFFFEul)
-            return static_cast<uint32_t>(parsed);
+        if (const auto parsed = ParseUnsigned(env, 10); parsed && *parsed <= 0xFFFFFFFEul)
+            return static_cast<uint32_t>(*parsed);
     }
     return 0xFFFFFFFFu;
 }
@@ -317,7 +317,7 @@ float GetNextGenDebugSplitPosition()
 
 void SetNextGenDebugSplitPosition(float splitPosition)
 {
-    const float clamped = (splitPosition == splitPosition) ? std::clamp(splitPosition, 0.0f, 1.0f) : 1.0f;
+    const float clamped = (splitPosition == splitPosition) ? Math::Clamp01(splitPosition) : 1.0f;
     g_NextGenDebugSplitPosition.store(clamped, std::memory_order_relaxed);
 }
 

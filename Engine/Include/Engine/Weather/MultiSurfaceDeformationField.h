@@ -140,7 +140,7 @@ struct SurfaceFxEvent
     float32 Slip = 0.0f;
 };
 
-/// @brief Weather and local terrain inputs used to resolve the active surface state.
+/// @brief Weather and local terrain inputs for resolving the active surface state.
 struct SurfaceWeatherInput
 {
     SurfaceStateId BaseSurface = SurfaceStateId::DryDirtGravel;

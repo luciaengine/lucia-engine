@@ -1,11 +1,11 @@
-#include "Engine/Weather/SurfaceDeformationAbi.h"
+#include "Engine/Weather/MultiSurfaceDeformationAbi.h"
 
 // Flat C-ABI wrapper around SurfaceDeformationField.
 // Track/rut/dust/spray models adapted from diffusionstudio/fuji-drift
 // (MIT License, Copyright (c) 2026 Diffusion Studio Inc.).
 // See THIRD_PARTY_NOTICES.md.
 
-#include "Engine/Weather/SurfaceDeformationField.h"
+#include "Engine/Weather/MultiSurfaceDeformationField.h"
 #include "Ocean/WaterRippleSimulation.h"
 #include "TerrainECS/GroundDeformationBuffer.h"
 
@@ -160,12 +160,12 @@ GeSurfaceConfig ge_surface_default_config(void)
 
 GeSurfaceFieldHandle* ge_surface_create(const GeSurfaceConfig* config)
 {
-    return new GeSurfaceFieldHandle(FromAbiConfig(config));
+    return std::make_unique<GeSurfaceFieldHandle>(FromAbiConfig(config)).release();
 }
 
 void ge_surface_destroy(GeSurfaceFieldHandle* handle)
 {
-    delete handle;
+    std::unique_ptr<GeSurfaceFieldHandle> owned(handle);
 }
 
 void ge_surface_reset(GeSurfaceFieldHandle* handle, float focusX, float focusZ)
@@ -359,38 +359,38 @@ uint32_t ge_surface_drain_skid_marks(GeSurfaceFieldHandle* handle,
     return count;
 }
 
-int32_t ge_surface_get_dust_tint(int32_t stateId, float* outRgb, float* outEmissionScale)
+int32_t ge_surface_get_dust_tint(int32_t stateId, GeSurfaceRgb* outRgb, float* outEmission)
 {
     if (stateId < 0 || stateId >= static_cast<int32_t>(GE_SURFACE_STATE_COUNT))
         return 0;
     const auto& dust = GameEngine::Engine::GetSurfaceDustTint(static_cast<SurfaceStateId>(stateId));
     if (outRgb)
     {
-        outRgb[0] = dust.Color.x;
-        outRgb[1] = dust.Color.y;
-        outRgb[2] = dust.Color.z;
+        outRgb->r = dust.Color.x;
+        outRgb->g = dust.Color.y;
+        outRgb->b = dust.Color.z;
     }
-    if (outEmissionScale)
-        *outEmissionScale = dust.EmissionScale;
+    if (outEmission)
+        *outEmission = dust.EmissionScale;
     return 1;
 }
 
-int32_t ge_surface_get_skid_tint(int32_t stateId, float* outRgb, float* outRidgeRgb)
+int32_t ge_surface_get_skid_tint(int32_t stateId, GeSurfaceRgb* outRgb, GeSurfaceRgb* outRidgeRgb)
 {
     if (stateId < 0 || stateId >= static_cast<int32_t>(GE_SURFACE_STATE_COUNT))
         return 0;
     const auto& skid = GameEngine::Engine::GetSurfaceSkidTint(static_cast<SurfaceStateId>(stateId));
     if (outRgb)
     {
-        outRgb[0] = skid.Color.x;
-        outRgb[1] = skid.Color.y;
-        outRgb[2] = skid.Color.z;
+        outRgb->r = skid.Color.x;
+        outRgb->g = skid.Color.y;
+        outRgb->b = skid.Color.z;
     }
     if (outRidgeRgb)
     {
-        outRidgeRgb[0] = skid.RidgeTint.x;
-        outRidgeRgb[1] = skid.RidgeTint.y;
-        outRidgeRgb[2] = skid.RidgeTint.z;
+        outRidgeRgb->r = skid.RidgeTint.x;
+        outRidgeRgb->g = skid.RidgeTint.y;
+        outRidgeRgb->b = skid.RidgeTint.z;
     }
     return 1;
 }
@@ -418,14 +418,14 @@ int32_t ge_surface_get_snapshot(const GeSurfaceFieldHandle* handle, GeSurfaceSna
 }
 
 uint32_t ge_surface_copy_ground_texels(const GeSurfaceFieldHandle* handle,
-                                       float* outRgba32f,
+                                       GeSurfaceRgba* outRgba32f,
                                        uint32_t maxTexels)
 {
     if (!handle || !outRgba32f || maxTexels == 0u)
         return 0u;
     const auto texels = handle->Field.GetGroundBuffer().GetTexels();
     const uint32_t count = static_cast<uint32_t>(std::min<size_t>(maxTexels, texels.size()));
-    std::memcpy(outRgba32f, texels.data(), static_cast<size_t>(count) * 4u * sizeof(float));
+    std::memcpy(outRgba32f, texels.data(), static_cast<size_t>(count) * sizeof(GeSurfaceRgba));
     return count;
 }
 

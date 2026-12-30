@@ -1,5 +1,7 @@
 #include "Scene/CameraShaker.h"
 
+#include "Mathematics/Interpolation.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -26,7 +28,7 @@ float32 EnvelopeWeight(float32 elapsed, float32 fadeIn, float32 fadeOut)
     if (fadeIn > 0.0f && elapsed < fadeIn)
         return elapsed / fadeIn;
     if (fadeOut > 0.0f)
-        return std::clamp(1.0f - (elapsed - fadeIn) / fadeOut, 0.0f, 1.0f);
+        return Math::Clamp01(1.0f - (elapsed - fadeIn) / fadeOut);
     return 1.0f;
 }
 
@@ -133,7 +135,7 @@ void CameraShaker::TriggerPreset(ShakePreset preset, float32 strengthScale, uint
 
 void CameraShaker::AddTrauma(float32 amount)
 {
-    m_Trauma = std::clamp(m_Trauma + amount, 0.0f, 1.0f);
+    m_Trauma = Math::Clamp01(m_Trauma + amount);
 }
 
 void CameraShaker::Clear()

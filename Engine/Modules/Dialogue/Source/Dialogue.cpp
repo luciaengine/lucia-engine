@@ -5,11 +5,13 @@
 
 #include "Dialogue/Dialogue.h"
 
+#include "Types/ParseNumber.h"
+#include "Types/StringUtils.h"
+
 #include <nlohmann/json.hpp>
 
 #include <cctype>
 #include <cmath>
-#include <cstdlib>
 
 namespace GameEngine::Dialogue
 {
@@ -81,8 +83,8 @@ class ExprParser
   private:
     void SkipWs()
     {
-        while (m_Pos < m_Src.size() && std::isspace(static_cast<unsigned char>(m_Src[m_Pos])))
-            ++m_Pos;
+        const std::string_view trimmed = TrimWhitespaceView(m_Src.substr(m_Pos));
+        m_Pos = m_Src.size() - trimmed.size();
     }
 
     bool Match(std::string_view token)
@@ -244,10 +246,19 @@ class ExprParser
                     isFloat = true;
                 ++m_Pos;
             }
-            const std::string token(m_Src.substr(start, m_Pos - start));
+            const std::string_view token = m_Src.substr(start, m_Pos - start);
             if (isFloat)
-                return std::stod(token);
-            return static_cast<int64>(std::stoll(token));
+            {
+                double val = 0.0;
+                if (ParseStrictDecimal(token, val))
+                    return val;
+                m_Error = "Invalid number literal in dialogue expression.";
+                return std::monostate{};
+            }
+            if (const auto val = ParseInt(token))
+                return static_cast<int64>(*val);
+            m_Error = "Invalid integer literal in dialogue expression.";
+            return std::monostate{};
         }
 
         // Identifier or keyword literal

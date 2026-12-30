@@ -5,7 +5,7 @@
 
 #include "ECS/ECS.h"
 #include "ECS/Systems.h"
-#include "Engine/Weather/SurfaceDeformationField.h"
+#include "Engine/Weather/MultiSurfaceDeformationField.h"
 #include "Mathematics/Vector3.h"
 #include "Types/FlatMap.h"
 

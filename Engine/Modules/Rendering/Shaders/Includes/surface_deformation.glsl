@@ -60,7 +60,7 @@ float GE_ComputeSurfaceHeightOffset(vec4 groundDeform)
     return groundDeform.x + groundDeform.y;
 }
 
-// Returns vec4(color.rgb, baseOpacity) matching Engine/Weather/SurfaceDeformationField.cpp.
+// Returns vec4(color.rgb, baseOpacity) matching Engine/Weather/MultiSurfaceDeformationField.cpp.
 vec4 GE_SurfaceSkidTint(int stateId)
 {
     if (stateId == GE_SURFACE_DRY_DIRT_GRAVEL)
@@ -86,7 +86,7 @@ vec4 GE_SurfaceSkidTint(int stateId)
     return vec4(0.055, 0.055, 0.060, 0.75);
 }
 
-// Returns vec4(dustOrSprayTint.rgb, emissionScale) matching SurfaceDeformationField.cpp.
+// Returns vec4(dustOrSprayTint.rgb, emissionScale) matching MultiSurfaceDeformationField.cpp.
 vec4 GE_SurfaceDustTint(int stateId)
 {
     if (stateId == GE_SURFACE_DRY_DIRT_GRAVEL)

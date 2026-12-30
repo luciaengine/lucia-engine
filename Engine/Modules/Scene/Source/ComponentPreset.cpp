@@ -1,7 +1,8 @@
 #include "Scene/ComponentPreset.h"
 
+#include "Types/StringUtils.h"
+
 #include <algorithm>
-#include <cctype>
 
 namespace GameEngine::Scene
 {
@@ -20,8 +21,7 @@ bool ContainsString(const std::vector<std::string>& list, std::string_view value
 
 bool LowerEqual(char a, char b)
 {
-    return std::tolower(static_cast<unsigned char>(a)) ==
-           std::tolower(static_cast<unsigned char>(b));
+    return ToLowerAsciiChar(a) == ToLowerAsciiChar(b);
 }
 
 } // namespace

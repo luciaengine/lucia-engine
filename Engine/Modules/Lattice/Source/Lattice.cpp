@@ -4,6 +4,8 @@
 
 #include "Lattice/Lattice.h"
 
+#include "Mathematics/Interpolation.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -149,9 +151,9 @@ void LatticeCage::ApplyPreset(LatticePreset preset, float32 amount)
 
 Mathematics::Vector3 LatticeCage::EvaluateNormalized(float32 u, float32 v, float32 w) const
 {
-    const float32 cu = std::clamp(u, 0.0f, 1.0f);
-    const float32 cv = std::clamp(v, 0.0f, 1.0f);
-    const float32 cw = std::clamp(w, 0.0f, 1.0f);
+    const float32 cu = Math::Clamp01(u);
+    const float32 cv = Math::Clamp01(v);
+    const float32 cw = Math::Clamp01(w);
 
     Mathematics::Vector3 sum{};
     for (int32 z = 0; z < m_ResZ; ++z)
@@ -185,9 +187,9 @@ LatticeVertex LatticeCage::EvaluateVertex(const LatticeVertex& restVertex) const
     const float32 sx = std::max(1e-5f, m_BoundsMax.x - m_BoundsMin.x);
     const float32 sy = std::max(1e-5f, m_BoundsMax.y - m_BoundsMin.y);
     const float32 sz = std::max(1e-5f, m_BoundsMax.z - m_BoundsMin.z);
-    const float32 u = std::clamp((restVertex.Position.x - m_BoundsMin.x) / sx, 0.0f, 1.0f);
-    const float32 v = std::clamp((restVertex.Position.y - m_BoundsMin.y) / sy, 0.0f, 1.0f);
-    const float32 w = std::clamp((restVertex.Position.z - m_BoundsMin.z) / sz, 0.0f, 1.0f);
+    const float32 u = Math::Clamp01((restVertex.Position.x - m_BoundsMin.x) / sx);
+    const float32 v = Math::Clamp01((restVertex.Position.y - m_BoundsMin.y) / sy);
+    const float32 w = Math::Clamp01((restVertex.Position.z - m_BoundsMin.z) / sz);
 
     const Mathematics::Vector3 p0 = EvaluateNormalized(u, v, w);
     constexpr float32 kEps = 1e-3f;

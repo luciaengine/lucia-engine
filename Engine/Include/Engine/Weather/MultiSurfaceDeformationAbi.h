@@ -34,6 +34,21 @@ extern "C" {
 
 typedef struct GeSurfaceFieldHandle GeSurfaceFieldHandle;
 
+typedef struct GeSurfaceRgb
+{
+    float r;
+    float g;
+    float b;
+} GeSurfaceRgb;
+
+typedef struct GeSurfaceRgba
+{
+    float r;
+    float g;
+    float b;
+    float a;
+} GeSurfaceRgba;
+
 typedef enum GeSurfaceState
 {
     GE_SURFACE_DRY_ASPHALT = 0,
@@ -263,13 +278,13 @@ GE_SURFACE_API uint32_t ge_surface_copy_skid_marks(const GeSurfaceFieldHandle* h
 GE_SURFACE_API uint32_t ge_surface_drain_skid_marks(GeSurfaceFieldHandle* handle,
                                                     GeSurfaceSkidMarkSegment* outMarks,
                                                     uint32_t maxMarks);
-GE_SURFACE_API int32_t ge_surface_get_dust_tint(int32_t stateId, float* outRgb, float* outEmissionScale);
-GE_SURFACE_API int32_t ge_surface_get_skid_tint(int32_t stateId, float* outRgb, float* outRidgeRgb);
+GE_SURFACE_API int32_t ge_surface_get_dust_tint(int32_t stateId, GeSurfaceRgb* outRgb, float* outEmission);
+GE_SURFACE_API int32_t ge_surface_get_skid_tint(int32_t stateId, GeSurfaceRgb* outRgb, GeSurfaceRgb* outRidgeRgb);
 
 GE_SURFACE_API int32_t ge_surface_get_snapshot(const GeSurfaceFieldHandle* handle,
                                                GeSurfaceSnapshot* outSnapshot);
 GE_SURFACE_API uint32_t ge_surface_copy_ground_texels(const GeSurfaceFieldHandle* handle,
-                                                      float* outRgba32f,
+                                                      GeSurfaceRgba* outRgba32f,
                                                       uint32_t maxTexels);
 GE_SURFACE_API uint32_t ge_surface_copy_ripple_rgba8(const GeSurfaceFieldHandle* handle,
                                                      uint8_t* outRgba8,

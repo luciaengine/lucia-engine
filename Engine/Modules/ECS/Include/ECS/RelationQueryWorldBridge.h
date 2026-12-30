@@ -45,7 +45,7 @@ class RelationQueryWorldBridge {
             });
     }
 
-    /// Removes a previously bound sync callback for `relation` and clears its edges.
+    /// Removes a bound sync callback for `relation` and clears its edges.
     void UnbindRelation(RelationId relation);
 
     /// Synchronizes `relation` directly from an existing RelationIndex over `targets`.

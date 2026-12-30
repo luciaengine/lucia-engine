@@ -1,5 +1,7 @@
 #include "Audio/AmbienceZone.h"
 
+#include "Mathematics/Interpolation.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -73,7 +75,7 @@ AmbienceBlendState AmbienceZoneManager::Evaluate(const Mathematics::Vector3& lis
         if (z.CheckLineOfSight && losAttenuationByZone)
         {
             if (const float32* att = losAttenuationByZone->Find(z.Id))
-                w *= std::clamp(*att, 0.0f, 1.0f);
+                w *= Math::Clamp01(*att);
         }
         if (w > 1e-4f)
             active.push_back(WeightedZone{&z, w});

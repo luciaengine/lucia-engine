@@ -9,7 +9,7 @@ namespace GameEngine::Engine::Renderer
 
 /// Coalescing free-list allocator over a linear range of fixed-size GPU pool elements.
 /// Supports best-fit front allocation, back-end allocation for large slabs, coalescing free,
-/// and tail growth without invalidating previously handed-out offsets.
+/// and tail growth without invalidating active offsets.
 class ClusterLODRangeAllocator
 {
   public:
@@ -33,7 +33,7 @@ class ClusterLODRangeAllocator
     /// from small churn allocations.
     Range AllocateFromBack(uint32 count);
 
-    /// Returns a previously allocated range and coalesces with adjacent free spans.
+    /// Returns an allocated range and coalesces with adjacent free spans.
     void Free(uint32 offset, uint32 count);
 
     /// Extends capacity to `newCapacity` by appending free space at the tail;

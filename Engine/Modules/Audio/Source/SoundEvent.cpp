@@ -1,5 +1,8 @@
 #include "Audio/SoundEvent.h"
 
+#include "Mathematics/Interpolation.h"
+#include "Types/Fnv1a.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -27,10 +30,9 @@ void SoundEventPlayer::SetSeed(uint64 seed)
 
 uint64 SoundEventPlayer::NextRand()
 {
-    uint64 z = (m_State += 0x9E3779B97F4A7C15ULL);
-    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-    z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-    return z ^ (z >> 31);
+    const uint64 z = Hashing::SplitMix64(m_State);
+    m_State += Hashing::kGoldenRatio64;
+    return z;
 }
 
 float32 SoundEventPlayer::NextFloat01()
@@ -78,13 +80,13 @@ SoundEventTrigger SoundEventPlayer::Pick(const SoundEventDef& def)
 
     const float32 gainJitter = (NextFloat01() * 2.0f - 1.0f) * def.GainJitterDb;
     trig.LinearGain = std::pow(10.0f, (v.GainDb + gainJitter) / 20.0f);
-    trig.Pitch = def.PitchMin + (def.PitchMax - def.PitchMin) * NextFloat01();
+    trig.Pitch = Math::Lerp(def.PitchMin, def.PitchMax, NextFloat01());
 
     if (def.Scatter.Enabled)
     {
         const float32 rMin = std::max(0.0f, def.Scatter.MinRadius);
         const float32 rMax = std::max(rMin, def.Scatter.MaxRadius);
-        const float32 r = rMin + (rMax - rMin) * NextFloat01();
+        const float32 r = Math::Lerp(rMin, rMax, NextFloat01());
         const float32 angle = NextFloat01() * kTwoPi;
         if (def.Scatter.Planar2D)
             trig.PositionOffset = Mathematics::Vector3(std::cos(angle) * r, std::sin(angle) * r, 0.0f);
@@ -107,7 +109,7 @@ bool SoundEventPlayer::UpdateScatter(const SoundEventDef& def,
 
     if (!m_ScatterArmed)
     {
-        m_ScatterTimer = minI + (maxI - minI) * NextFloat01();
+        m_ScatterTimer = Math::Lerp(minI, maxI, NextFloat01());
         m_ScatterArmed = true;
     }
 
@@ -116,7 +118,7 @@ bool SoundEventPlayer::UpdateScatter(const SoundEventDef& def,
         return false;
 
     outTrigger = Pick(def);
-    m_ScatterTimer = minI + (maxI - minI) * NextFloat01();
+    m_ScatterTimer = Math::Lerp(minI, maxI, NextFloat01());
     return true;
 }
 

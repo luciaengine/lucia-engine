@@ -1,97 +1,108 @@
 #include "Sprite2D/PixelArt/PaletteAsset.h"
 
+#include "Types/ParseNumber.h"
+#include "Types/StringUtils.h"
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cctype>
 #include <cmath>
-#include <iomanip>
 #include <limits>
-#include <sstream>
 
 namespace GameEngine::Sprite2D::PixelArt
 {
 namespace
 {
 
-constexpr std::array<float32, 16> kBayer4x4 = {
-    0.0f / 16.0f, 8.0f / 16.0f, 2.0f / 16.0f, 10.0f / 16.0f,
-    12.0f / 16.0f, 4.0f / 16.0f, 14.0f / 16.0f, 6.0f / 16.0f,
-    3.0f / 16.0f, 11.0f / 16.0f, 1.0f / 16.0f, 9.0f / 16.0f,
-    15.0f / 16.0f, 7.0f / 16.0f, 13.0f / 16.0f, 5.0f / 16.0f,
+constexpr std::array<uint8, 16> kBayer4x4 = {
+    0, 8, 2, 10,
+    12, 4, 14, 6,
+    3, 11, 1, 9,
+    15, 7, 13, 5,
 };
 
 std::string Trim(std::string_view sv)
 {
-    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.front())))
-        sv.remove_prefix(1);
-    while (!sv.empty() && std::isspace(static_cast<unsigned char>(sv.back())))
-        sv.remove_suffix(1);
-    return std::string(sv);
+    return std::string(TrimWhitespaceView(sv));
 }
 
 bool ParseHexColor(std::string_view token, PaletteColor& out)
 {
-    std::string s = Trim(token);
-    if (!s.empty() && s[0] == '#')
-        s.erase(s.begin());
+    std::string_view s = TrimWhitespaceView(token);
+    if (!s.empty() && s.front() == '#')
+        s.remove_prefix(1);
     if (s.size() != 6 && s.size() != 8)
         return false;
-    for (char c : s)
-    {
-        if (!std::isxdigit(static_cast<unsigned char>(c)))
-            return false;
-    }
-    const auto parseByte = [&](size_t off) {
-        return static_cast<uint8>(std::stoul(s.substr(off, 2), nullptr, 16));
-    };
-    out.R = parseByte(0);
-    out.G = parseByte(2);
-    out.B = parseByte(4);
-    out.A = (s.size() == 8) ? parseByte(6) : 255;
+    const auto r = ParseUnsigned(s.substr(0, 2), 16);
+    const auto g = ParseUnsigned(s.substr(2, 2), 16);
+    const auto b = ParseUnsigned(s.substr(4, 2), 16);
+    const auto a = (s.size() == 8) ? ParseUnsigned(s.substr(6, 2), 16) : std::optional<uint64_t>{255};
+    if (!r || !g || !b || !a)
+        return false;
+    out.R = static_cast<uint8>(*r);
+    out.G = static_cast<uint8>(*g);
+    out.B = static_cast<uint8>(*b);
+    out.A = static_cast<uint8>(*a);
     return true;
+}
+
+void AppendHexByte(std::string& out, uint8 value)
+{
+    constexpr char kHex[] = "0123456789abcdef";
+    out.push_back(kHex[(value >> 4) & 0x0F]);
+    out.push_back(kHex[value & 0x0F]);
 }
 
 } // namespace
 
 bool PaletteAsset::ParseGpl(std::string_view text, PaletteAsset& outPalette)
 {
-    std::istringstream iss{std::string(text)};
-    std::string line;
     PaletteAsset pal{};
     bool sawHeader = false;
 
-    while (std::getline(iss, line))
+    for (const std::string_view rawLine : Split(text, '\n'))
     {
-        const std::string t = Trim(line);
-        if (t.empty() || t[0] == '#')
+        const std::string_view t = TrimWhitespaceView(rawLine);
+        if (t.empty() || t.front() == '#')
             continue;
         if (!sawHeader)
         {
-            if (t.rfind("GIMP Palette", 0) == 0)
+            if (t.starts_with("GIMP Palette"))
             {
                 sawHeader = true;
                 continue;
             }
             return false;
         }
-        if (t.rfind("Name:", 0) == 0)
+        if (t.starts_with("Name:"))
         {
-            pal.Name = Trim(std::string_view(t).substr(5));
+            pal.Name = Trim(t.substr(5));
             continue;
         }
-        if (t.rfind("Columns:", 0) == 0)
+        if (t.starts_with("Columns:"))
             continue;
 
-        std::istringstream ls(t);
-        int32 r = 0, g = 0, b = 0;
-        if (ls >> r >> g >> b)
+        std::array<int32, 3> channels{};
+        size_t count = 0;
+        for (const std::string_view tok : SplitAtAnyOf(t, " \t"))
+        {
+            if (tok.empty())
+                continue;
+            const auto parsed = ParseInt(tok);
+            if (!parsed)
+                break;
+            channels[count++] = static_cast<int32>(*parsed);
+            if (count == 3)
+                break;
+        }
+        if (count == 3)
         {
             pal.Colors.push_back(PaletteColor{
-                static_cast<uint8>(std::clamp(r, 0, 255)),
-                static_cast<uint8>(std::clamp(g, 0, 255)),
-                static_cast<uint8>(std::clamp(b, 0, 255)),
+                static_cast<uint8>(std::clamp(channels[0], 0, 255)),
+                static_cast<uint8>(std::clamp(channels[1], 0, 255)),
+                static_cast<uint8>(std::clamp(channels[2], 0, 255)),
                 255,
             });
         }
@@ -104,10 +115,8 @@ bool PaletteAsset::ParseGpl(std::string_view text, PaletteAsset& outPalette)
 
 bool PaletteAsset::ParseHex(std::string_view text, PaletteAsset& outPalette)
 {
-    std::istringstream iss{std::string(text)};
-    std::string line;
     PaletteAsset pal{};
-    while (std::getline(iss, line))
+    for (const std::string_view line : Split(text, '\n'))
     {
         PaletteColor c{};
         if (ParseHexColor(line, c))
@@ -151,27 +160,39 @@ bool PaletteAsset::ParseLospecJson(std::string_view jsonText, PaletteAsset& outP
 
 std::string PaletteAsset::ToGpl() const
 {
-    std::ostringstream oss;
-    oss << "GIMP Palette\n";
+    std::string out = "GIMP Palette\n";
     if (!Name.empty())
-        oss << "Name: " << Name << "\n";
-    oss << "#\n";
+    {
+        out += "Name: ";
+        out += Name;
+        out += '\n';
+    }
+    out += "#\n";
     for (const auto& c : Colors)
-        oss << static_cast<int>(c.R) << ' ' << static_cast<int>(c.G) << ' ' << static_cast<int>(c.B) << "\n";
-    return oss.str();
+    {
+        const std::array<std::string, 3> rgb = {
+            std::to_string(static_cast<int>(c.R)),
+            std::to_string(static_cast<int>(c.G)),
+            std::to_string(static_cast<int>(c.B)),
+        };
+        out += Join(rgb, " ");
+        out.push_back('\n');
+    }
+    return out;
 }
 
 std::string PaletteAsset::ToHex() const
 {
-    std::ostringstream oss;
-    oss << std::hex << std::setfill('0');
+    std::string out;
+    out.reserve(Colors.size() * 7u);
     for (const auto& c : Colors)
     {
-        oss << std::setw(2) << static_cast<int>(c.R)
-            << std::setw(2) << static_cast<int>(c.G)
-            << std::setw(2) << static_cast<int>(c.B) << "\n";
+        AppendHexByte(out, c.R);
+        AppendHexByte(out, c.G);
+        AppendHexByte(out, c.B);
+        out.push_back('\n');
     }
-    return oss.str();
+    return out;
 }
 
 size_t PaletteAsset::FindNearestColor(const PaletteColor& color) const
@@ -225,7 +246,7 @@ void ApplyPalette(std::vector<uint8>& rgbaPixels,
                 continue;
             float32 bias = 0.0f;
             if (orderedDither)
-                bias = (kBayer4x4[static_cast<size_t>((y & 3) * 4 + (x & 3))] - 0.5f) * spread;
+                bias = (static_cast<float32>(kBayer4x4[static_cast<size_t>((y & 3) * 4 + (x & 3))]) / 16.0f - 0.5f) * spread;
 
             const PaletteColor sample{
                 static_cast<uint8>(std::clamp(std::lround(rgbaPixels[idx + 0] + bias), 0L, 255L)),

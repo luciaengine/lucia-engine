@@ -1,5 +1,6 @@
 #include "UI/WorldMarker.h"
 
+#include "Mathematics/Interpolation.h"
 #include "Mathematics/Vector4.h"
 
 #include <algorithm>
@@ -7,6 +8,13 @@
 
 namespace GameEngine::UI
 {
+
+WorldMarkerResult WorldMarkerConfig::Project(const Mathematics::Vector3& worldPos,
+                                             const Mathematics::Vector3& cameraPos,
+                                             const Mathematics::Matrix4x4& viewProj) const
+{
+    return ProjectWorldMarker(worldPos, cameraPos, viewProj, *this);
+}
 
 WorldMarkerResult ProjectWorldMarker(const Mathematics::Vector3& worldPos,
                                      const Mathematics::Vector3& cameraPos,
@@ -20,7 +28,7 @@ WorldMarkerResult ProjectWorldMarker(const Mathematics::Vector3& worldPos,
     {
         const float32 t = (res.DistanceMeters - config.FadeStartDistance) /
                           (config.FadeEndDistance - config.FadeStartDistance);
-        res.Opacity = std::clamp(1.0f - t, 0.0f, 1.0f);
+        res.Opacity = Math::Clamp01(1.0f - t);
     }
     res.Visible = res.Opacity > 0.001f;
 

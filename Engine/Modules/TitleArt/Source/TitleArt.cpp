@@ -5,6 +5,7 @@
 
 #include "TitleArt/TitleArt.h"
 
+#include "Mathematics/Interpolation.h"
 #include "Types/Sha256.h"
 
 #include <nlohmann/json.hpp>
@@ -12,9 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <iomanip>
 #include <limits>
-#include <sstream>
 
 namespace GameEngine::TitleArt
 {
@@ -25,7 +24,7 @@ constexpr float32 kPi = 3.14159265358979323846f;
 
 float32 LinearToSrgbByte(float32 c)
 {
-    const float32 clamped = std::clamp(c, 0.0f, 1.0f);
+    const float32 clamped = Math::Clamp01(c);
     const float32 s = (clamped <= 0.0031308f) ? (clamped * 12.92f) : (1.055f * std::pow(clamped, 1.0f / 2.4f) - 0.055f);
     return std::clamp(s * 255.0f, 0.0f, 255.0f);
 }
@@ -169,8 +168,9 @@ std::vector<float32> RasterizeLayerCoverage(const TitleLayer& layer, int32 canva
                 const float32 py = std::fabs((static_cast<float32>(y) + 0.5f) - cy) - (hy - r);
                 const float32 qx = std::max(px, 0.0f);
                 const float32 qy = std::max(py, 0.0f);
-                const float32 d = std::sqrt(qx * qx + qy * qy) + std::min(std::max(px, py), 0.0f) - r;
-                cov[static_cast<size_t>(y) * canvasW + x] = std::clamp(0.5f - d, 0.0f, 1.0f);
+                const float32 inside = std::max(px, py);
+                const float32 d = std::sqrt(qx * qx + qy * qy) + std::min(inside, 0.0f) - r;
+                cov[static_cast<size_t>(y) * canvasW + x] = Math::Clamp01(0.5f - d);
             }
         }
     }
@@ -187,7 +187,7 @@ std::vector<float32> RasterizeLayerCoverage(const TitleLayer& layer, int32 canva
                 const float32 nx = ((static_cast<float32>(x) + 0.5f) - cx) / rx;
                 const float32 ny = ((static_cast<float32>(y) + 0.5f) - cy) / ry;
                 const float32 d = (std::sqrt(nx * nx + ny * ny) - 1.0f) * std::min(rx, ry);
-                cov[static_cast<size_t>(y) * canvasW + x] = std::clamp(0.5f - d, 0.0f, 1.0f);
+                cov[static_cast<size_t>(y) * canvasW + x] = Math::Clamp01(0.5f - d);
             }
         }
     }
@@ -217,7 +217,7 @@ ColorLinear SampleGradient(const std::vector<GradientStop>& stops, float32 t)
 {
     if (stops.empty())
         return ColorLinear{1.0f, 1.0f, 1.0f, 1.0f};
-    const float32 ct = std::clamp(t, 0.0f, 1.0f);
+    const float32 ct = Math::Clamp01(t);
     if (ct <= stops.front().Position)
         return stops.front().Color;
     for (size_t i = 1; i < stops.size(); ++i)
@@ -241,11 +241,11 @@ ColorLinear SampleGradient(const std::vector<GradientStop>& stops, float32 t)
 
 float32 EvaluateBevelHeight(float32 insideDist, float32 bevelSize, BevelProfile profile)
 {
-    const float32 t = std::clamp(insideDist / std::max(1e-4f, bevelSize), 0.0f, 1.0f);
+    const float32 t = Math::Clamp01(insideDist / std::max(1e-4f, bevelSize));
     switch (profile)
     {
         case BevelProfile::Smooth:
-            return t * t * (3.0f - 2.0f * t);
+            return Math::SmoothStep(0.0f, 1.0f, t);
         case BevelProfile::Chisel:
             return t;
         case BevelProfile::Dome:
@@ -258,7 +258,7 @@ float32 EvaluateBevelHeight(float32 insideDist, float32 bevelSize, BevelProfile 
 
 void CompositePixel(std::vector<float32>& canvas, size_t idx, const ColorLinear& src, BlendMode mode, float32 opacity)
 {
-    const float32 sa = std::clamp(src.a * opacity, 0.0f, 1.0f);
+    const float32 sa = Math::Clamp01(src.a * opacity);
     if (sa <= 0.0f)
         return;
 
@@ -276,11 +276,15 @@ void CompositePixel(std::vector<float32>& canvas, size_t idx, const ColorLinear&
 
 std::string HexDigest(const std::array<uint8_t, 32>& digest)
 {
-    std::ostringstream oss;
-    oss << std::hex << std::setfill('0');
+    constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(digest.size() * 2u);
     for (uint8_t b : digest)
-        oss << std::setw(2) << static_cast<int>(b);
-    return oss.str();
+    {
+        out.push_back(kHex[(b >> 4) & 0x0F]);
+        out.push_back(kHex[b & 0x0F]);
+    }
+    return out;
 }
 
 } // namespace
@@ -413,7 +417,7 @@ BakedTitleImage BakeDocument(const TitleDocument& doc)
                 const float32 d = sdf[i];
                 if (d <= fx.OutlineWidth && d > -0.5f)
                 {
-                    const float32 aa = std::clamp(fx.OutlineWidth + 0.5f - d, 0.0f, 1.0f);
+                    const float32 aa = Math::Clamp01(fx.OutlineWidth + 0.5f - d);
                     ColorLinear oc = fx.OutlineColor;
                     oc.a *= aa;
                     CompositePixel(out.LinearRgba, i, oc, BlendMode::Normal, layer.Opacity);
@@ -483,7 +487,7 @@ BakedTitleImage BakeDocument(const TitleDocument& doc)
         out.SrgbRgba8[i * 4 + 0] = static_cast<uint8>(std::lround(LinearToSrgbByte(out.LinearRgba[i * 4 + 0])));
         out.SrgbRgba8[i * 4 + 1] = static_cast<uint8>(std::lround(LinearToSrgbByte(out.LinearRgba[i * 4 + 1])));
         out.SrgbRgba8[i * 4 + 2] = static_cast<uint8>(std::lround(LinearToSrgbByte(out.LinearRgba[i * 4 + 2])));
-        out.SrgbRgba8[i * 4 + 3] = static_cast<uint8>(std::lround(std::clamp(out.LinearRgba[i * 4 + 3], 0.0f, 1.0f) * 255.0f));
+        out.SrgbRgba8[i * 4 + 3] = static_cast<uint8>(std::lround(Math::Clamp01(out.LinearRgba[i * 4 + 3]) * 255.0f));
     }
     return out;
 }

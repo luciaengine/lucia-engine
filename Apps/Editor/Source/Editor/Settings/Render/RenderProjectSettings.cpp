@@ -19,6 +19,7 @@
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialRenderFeature.h"
 #include "Engine/Settings/PlayerSettingsHost.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Types/StringUtils.h"
 
 #include <algorithm>
@@ -738,7 +739,7 @@ void RegisterNextGenRenderSettingsCategory(std::function<void()> onProjectRender
     splitSlider.Get = [load]() { return load().DebugSplitPosition; };
     splitSlider.Set = [saveAndApply](float v)
     {
-        const float clamped = std::clamp(v, 0.0f, 1.0f);
+        const float clamped = Math::Clamp01(v);
         saveAndApply([clamped](auto& s) { s.DebugSplitPosition = clamped; });
     };
     splitSlider.Preview = [](float v) { Rendering::Passes::SetNextGenDebugSplitPosition(v); };

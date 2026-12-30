@@ -3,6 +3,7 @@
 #include "Engine/Rendering/Pipeline/Features/WorldPosReconstructFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Logger/Logger.h"
+#include "Mathematics/Interpolation.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/NamedDescriptorWriter.h"
 #include "Rendering/Core/NamedPushConstantWriter.h"
@@ -198,7 +199,7 @@ RenderGraph::RGTexture NextGenDebugOverlayFeature::DeclarePass(
                                (hasClodVis ? 8u : 0u) | (hasRestir ? 16u : 0u) | (hasWorldNormal ? 32u : 0u) |
                                (hasClodVisible ? 64u : 0u);
     const uint32_t modeVal = static_cast<uint32_t>(inputs.Mode);
-    const float splitPos = std::clamp(inputs.SplitPosition, 0.0f, 1.0f);
+    const float splitPos = Math::Clamp01(inputs.SplitPosition);
     const float isolatedBits = std::bit_cast<float>(inputs.IsolatedInstance);
     const RenderGraph::RGTexture sceneColor = inputs.SceneColor;
     const uint32_t width = inputs.Width;

@@ -5,6 +5,9 @@
 
 #include "Rendering/Lighting/DynamicLightEffects.h"
 
+#include "Mathematics/Interpolation.h"
+#include "Types/Fnv1a.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -14,43 +17,29 @@ namespace GameEngine::Rendering::DynamicLighting
 namespace
 {
 
-uint32 HashU32(uint32 x)
+float32 SampleStep01(uint32 seed, int64 step)
 {
-    x ^= x >> 16;
-    x *= 0x7feb352du;
-    x ^= x >> 15;
-    x *= 0x846ca68bu;
-    x ^= x >> 16;
-    return x;
-}
-
-float32 Hash01(uint32 seed, int64 step)
-{
-    const uint32 h = HashU32(seed ^ static_cast<uint32>(step * 0x9E3779B9u));
+    const uint64 mixed = Hashing::SplitMix64(static_cast<uint64>(step));
+    const uint32 h = Hashing::PcgHash32(seed ^ static_cast<uint32>(mixed));
     return static_cast<float32>(h & 0xFFFFFFu) / static_cast<float32>(0xFFFFFFu);
-}
-
-float32 Frac(float64 x)
-{
-    return static_cast<float32>(x - std::floor(x));
 }
 
 // Triangle-wave smooth pulse in [0, 1] without libm sin/cos for cross-platform determinism.
 float32 SmoothWave01(float64 t)
 {
-    const float32 f = Frac(t);
+    const float32 f = static_cast<float32>(Math::Fract(t));
     const float32 tri = (f < 0.5f) ? (f * 2.0f) : (2.0f - f * 2.0f);
-    return tri * tri * (3.0f - 2.0f * tri);
+    return Math::SmoothStep(0.0f, 1.0f, tri);
 }
 
 float32 SmoothNoise01(uint32 seed, float64 t)
 {
     const int64 i = static_cast<int64>(std::floor(t));
     const float32 f = static_cast<float32>(t - static_cast<float64>(i));
-    const float32 u = f * f * (3.0f - 2.0f * f);
-    const float32 a = Hash01(seed, i);
-    const float32 b = Hash01(seed, i + 1);
-    return a + (b - a) * u;
+    const float32 u = Math::SmoothStep(0.0f, 1.0f, f);
+    const float32 a = SampleStep01(seed, i);
+    const float32 b = SampleStep01(seed, i + 1);
+    return Math::Lerp(a, b, u);
 }
 
 } // namespace
@@ -59,8 +48,7 @@ uint32 ResolveLightEffectSeed(uint32 authoredSeed, uint64 entityId)
 {
     if (authoredSeed != 0)
         return authoredSeed;
-    const uint32 mixed = HashU32(static_cast<uint32>(entityId & 0xFFFFFFFFu) ^
-                                 static_cast<uint32>((entityId >> 32) * 0x9E3779B9u));
+    const uint32 mixed = Hashing::PcgHash32(static_cast<uint32>(Hashing::SplitMix64(entityId)));
     return (mixed != 0) ? mixed : 1u;
 }
 
@@ -72,7 +60,7 @@ float32 EvaluateLightEffect(LightEffect effect,
     if (effect == LightEffect::None)
         return 1.0f;
 
-    const float32 minVal = std::clamp(params.Minimum, 0.0f, 1.0f);
+    const float32 minVal = Math::Clamp01(params.Minimum);
     const float32 speed = (std::isfinite(params.Speed) && params.Speed > 0.0f) ? params.Speed : 0.0f;
     const float32 rate = std::clamp(params.RateHz, 1.0f, 120.0f);
     const float64 t = seconds * static_cast<float64>(speed) + static_cast<float64>(params.Phase);
@@ -83,45 +71,45 @@ float32 EvaluateLightEffect(LightEffect effect,
         case LightEffect::None:
             return 1.0f;
         case LightEffect::Flicker:
-            factor = Hash01(seed, static_cast<int64>(std::floor(t * rate)));
+            factor = SampleStep01(seed, static_cast<int64>(std::floor(t * rate)));
             break;
         case LightEffect::Pulse:
             factor = SmoothWave01(t * 0.5);
             break;
         case LightEffect::Strobe:
-            factor = (Frac(t * rate * 0.25) < 0.5f) ? 1.0f : 0.0f;
+            factor = (Math::Fract(t * rate * 0.25) < 0.5) ? 1.0f : 0.0f;
             break;
         case LightEffect::Candle:
             factor = 0.6f * SmoothNoise01(seed, t * 6.0) + 0.4f * SmoothNoise01(seed + 17u, t * 14.0);
             break;
         case LightEffect::Fire:
             factor = 0.5f * SmoothNoise01(seed, t * 8.0) + 0.3f * SmoothNoise01(seed + 31u, t * 19.0) +
-                     0.2f * Hash01(seed + 7u, static_cast<int64>(std::floor(t * 24.0)));
+                     0.2f * SampleStep01(seed + 7u, static_cast<int64>(std::floor(t * 24.0)));
             break;
         case LightEffect::Fluorescent:
         {
-            const float32 gate = Hash01(seed, static_cast<int64>(std::floor(t * 4.0)));
-            const float32 hum = (Frac(t * 60.0) < 0.85f) ? 1.0f : 0.2f;
+            const float32 gate = SampleStep01(seed, static_cast<int64>(std::floor(t * 4.0)));
+            const float32 hum = (Math::Fract(t * 60.0) < 0.85) ? 1.0f : 0.2f;
             factor = (gate < 0.12f) ? hum : 1.0f;
             break;
         }
         case LightEffect::Lightning:
         {
             const int64 cycle = static_cast<int64>(std::floor(t * 0.35));
-            const float32 local = Frac(t * 0.35);
-            const float32 trigger = Hash01(seed, cycle);
+            const float32 local = static_cast<float32>(Math::Fract(t * 0.35));
+            const float32 trigger = SampleStep01(seed, cycle);
             factor = (trigger > 0.65f && (local < 0.05f || (local > 0.08f && local < 0.12f))) ? 1.0f : 0.0f;
             break;
         }
         case LightEffect::Random:
-            factor = Hash01(seed + 91u, static_cast<int64>(std::floor(t * rate * 0.2)));
+            factor = SampleStep01(seed + 91u, static_cast<int64>(std::floor(t * rate * 0.2)));
             break;
         case LightEffect::Emergency:
             factor = (SmoothWave01(t * 1.5) > 0.6f) ? 1.0f : 0.1f;
             break;
         case LightEffect::Heartbeat:
         {
-            const float32 f = Frac(t * 1.1);
+            const float32 f = static_cast<float32>(Math::Fract(t * 1.1));
             if (f < 0.12f) factor = f / 0.12f;
             else if (f < 0.24f) factor = 1.0f - (f - 0.12f) / 0.12f;
             else if (f < 0.32f) factor = (f - 0.24f) / 0.08f * 0.7f;
@@ -134,8 +122,8 @@ float32 EvaluateLightEffect(LightEffect effect,
             break;
         case LightEffect::Welder:
         {
-            const float32 burst = Hash01(seed, static_cast<int64>(std::floor(t * 3.0)));
-            factor = (burst > 0.5f) ? Hash01(seed + 13u, static_cast<int64>(std::floor(t * 45.0))) : 0.05f;
+            const float32 burst = SampleStep01(seed, static_cast<int64>(std::floor(t * 3.0)));
+            factor = (burst > 0.5f) ? SampleStep01(seed + 13u, static_cast<int64>(std::floor(t * 45.0))) : 0.05f;
             break;
         }
         case LightEffect::FadeInOut:
@@ -143,7 +131,7 @@ float32 EvaluateLightEffect(LightEffect effect,
             break;
     }
 
-    factor = std::clamp(factor, 0.0f, 1.0f);
+    factor = Math::Clamp01(factor);
     return minVal + (1.0f - minVal) * factor;
 }
 
@@ -213,27 +201,27 @@ float32 EvaluateLightPattern(LightPattern pattern,
         case LightPattern::Rotor:
         {
             const float32 ang = std::atan2(dir.x, dir.z) + phase * 2.0f;
-            return std::clamp(0.5f + 0.5f * std::cos(ang * freq), 0.0f, 1.0f);
+            return Math::Clamp01(0.5f + 0.5f * std::cos(ang * freq));
         }
         case LightPattern::Wave:
-            return std::clamp(0.5f + 0.5f * std::sin(dist * freq - phase * 3.0f), 0.0f, 1.0f);
+            return Math::Clamp01(0.5f + 0.5f * std::sin(dist * freq - phase * 3.0f));
         case LightPattern::Disco:
         {
             const float32 a = std::sin(dir.x * freq * 3.0f + phase * 2.0f);
             const float32 b = std::sin(dir.y * freq * 3.0f - phase * 1.7f);
             const float32 c = std::sin(dir.z * freq * 3.0f + phase * 1.3f);
-            return std::clamp((a * b * c) > 0.15f ? 1.0f : 0.15f, 0.0f, 1.0f);
+            return Math::Clamp01((a * b * c) > 0.15f ? 1.0f : 0.15f);
         }
         case LightPattern::WaterShimmer:
         {
             const float32 w = std::sin(rel.x * freq + phase * 1.8f) * std::cos(rel.z * freq - phase * 1.4f);
-            return std::clamp(0.65f + 0.35f * w, 0.0f, 1.0f);
+            return Math::Clamp01(0.65f + 0.35f * w);
         }
         case LightPattern::Caustics:
         {
             const float32 c1 = std::sin(rel.x * freq * 1.7f + phase);
             const float32 c2 = std::sin(rel.z * freq * 1.9f - phase * 1.2f);
-            return std::clamp(std::pow(std::fabs(c1 + c2) * 0.5f, 1.5f), 0.0f, 1.0f);
+            return Math::Clamp01(std::pow(std::fabs(c1 + c2) * 0.5f, 1.5f));
         }
         case LightPattern::Scanline:
             return std::clamp(0.5f + 0.5f * std::sin(rel.y * freq * 4.0f - phase * 4.0f), 0.1f, 1.0f);

@@ -1,10 +1,10 @@
 #include "Scene/SceneCheck.h"
 
 #include "Types/FlatSet.h"
+#include "Types/StringUtils.h"
 
 #include <algorithm>
 #include <cmath>
-#include <sstream>
 
 namespace GameEngine::Scene
 {
@@ -54,15 +54,10 @@ bool IsZeroAxis(float32 v, float32 eps)
 
 std::string BuildDuplicateKey(const SceneCheckEntity& entity)
 {
-    std::ostringstream oss;
-    oss << entity.ContentSignature << '|';
-    for (size_t i = 0; i < entity.Components.size(); ++i)
-    {
-        if (i > 0)
-            oss << ',';
-        oss << entity.Components[i];
-    }
-    return oss.str();
+    std::string key = entity.ContentSignature;
+    key.push_back('|');
+    key += Join(entity.Components, ",");
+    return key;
 }
 
 } // namespace

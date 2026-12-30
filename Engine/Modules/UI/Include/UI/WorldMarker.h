@@ -14,6 +14,8 @@ enum class MarkerClampShape : uint8
     Ellipse,
 };
 
+struct WorldMarkerResult;
+
 struct WorldMarkerConfig
 {
     MarkerClampShape ClampShape = MarkerClampShape::Rectangle;
@@ -25,6 +27,10 @@ struct WorldMarkerConfig
     float32 SafeMarginBottom = 32.0f;
     float32 FadeStartDistance = 50.0f;
     float32 FadeEndDistance = 120.0f;
+
+    WorldMarkerResult Project(const Mathematics::Vector3& worldPos,
+                              const Mathematics::Vector3& cameraPos,
+                              const Mathematics::Matrix4x4& viewProj) const;
 };
 
 struct WorldMarkerResult

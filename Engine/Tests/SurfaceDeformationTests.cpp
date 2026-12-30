@@ -1,6 +1,6 @@
 #include "Engine/Rendering/Systems/SurfaceDeformationSystem.h"
-#include "Engine/Weather/SurfaceDeformationAbi.h"
-#include "Engine/Weather/SurfaceDeformationField.h"
+#include "Engine/Weather/MultiSurfaceDeformationAbi.h"
+#include "Engine/Weather/MultiSurfaceDeformationField.h"
 
 #include "Components/Transform.h"
 #include "Components/Weather/WeatherManager.h"
@@ -430,17 +430,17 @@ TEST(SurfaceDeformation, FlatCAbiMatchesNativeBehaviorAndSkidReadback)
     EXPECT_EQ(fx[0].kind, GE_SURFACE_FX_MUD_SPLATTER);
     EXPECT_FLOAT_EQ(fx[0].tintR, GetSurfaceDustTint(SurfaceStateId::Mud).Color.x);
 
-    float rgb[3]{};
+    GeSurfaceRgb rgb{};
     float emit = 0.0f;
-    ASSERT_EQ(ge_surface_get_dust_tint(GE_SURFACE_DRY_SAND, rgb, &emit), 1);
-    EXPECT_FLOAT_EQ(rgb[0], GetSurfaceDustTint(SurfaceStateId::DrySand).Color.x);
+    ASSERT_EQ(ge_surface_get_dust_tint(GE_SURFACE_DRY_SAND, &rgb, &emit), 1);
+    EXPECT_FLOAT_EQ(rgb.r, GetSurfaceDustTint(SurfaceStateId::DrySand).Color.x);
 
     GeSurfaceSnapshot snap{};
     ASSERT_EQ(ge_surface_get_snapshot(handle, &snap), 1);
     EXPECT_EQ(snap.activeSkidMarkCount, 1u);
     EXPECT_EQ(snap.groundResolution, 64u);
 
-    std::vector<float> texels(64u * 64u * 4u);
+    std::vector<GeSurfaceRgba> texels(64u * 64u);
     EXPECT_EQ(ge_surface_copy_ground_texels(handle, texels.data(), 64u * 64u), 64u * 64u);
     std::vector<uint8_t> rippleRgba(64u * 64u * 4u);
     EXPECT_EQ(ge_surface_copy_ripple_rgba8(handle, rippleRgba.data(), static_cast<uint32_t>(rippleRgba.size())),
