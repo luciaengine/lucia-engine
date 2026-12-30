@@ -2568,6 +2568,9 @@ class VulkanDevice : public IDevice
 #endif
     }
 
+    /// Format the current VK_AMD_buffer_marker slot status against the mapped buffer.
+    std::string FormatCurrentAmdBufferMarkerReport() const;
+
     /// True when VK_EXT_memory_budget was enabled on the logical device.
     bool IsMemoryBudgetExtensionEnabled() const noexcept { return m_MemoryBudgetExtensionEnabledAtInit; }
 

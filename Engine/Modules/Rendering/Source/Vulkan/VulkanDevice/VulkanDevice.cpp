@@ -4092,6 +4092,25 @@ bool VulkanDevice::CreateLogicalDevice()
                                       || AmdBufferMarkersAvailable()
 #endif
         ;
+#if defined(VK_AMD_BUFFER_MARKER_EXTENSION_NAME)
+    if (!m_DeviceDiagnosticCheckpointsEnabledAtInit && AmdBufferMarkersAvailable())
+    {
+        uint32_t familyCount = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(m_PhysicalDevice, &familyCount, nullptr);
+        std::vector<VkQueueFamilyProperties> queueProps(familyCount);
+        vkGetPhysicalDeviceQueueFamilyProperties(m_PhysicalDevice, &familyCount, queueProps.data());
+        m_QueueFamilyCheckpointStages.assign(familyCount, 0u);
+        for (uint32_t f = 0; f < familyCount; ++f)
+        {
+            if ((queueProps[f].queueFlags &
+                 (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT | VK_QUEUE_TRANSFER_BIT)) != 0u)
+            {
+                m_QueueFamilyCheckpointStages[f] =
+                    VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT | VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+            }
+        }
+    }
+#endif
     m_GpuCheckpointsEnabled = anyCheckpointBackend &&
                               GameEngine::Platform::EnvironmentSwitchEnabled("GE_VK_GPU_CHECKPOINTS", false);
     if (m_GpuCheckpointsEnabled && !m_GpuCheckpointNames)
@@ -4124,14 +4143,16 @@ bool VulkanDevice::CreateLogicalDevice()
         LogStartupReportLine(m_StatesStartupReportAtInfo, "VulkanDevice: VK_EXT_device_fault unavailable — device-lost reports will carry no faulting-address records");
     }
 
-    if (!m_DeviceDiagnosticCheckpointsEnabledAtInit)
+    if (!anyCheckpointBackend)
     {
-        LogStartupReportLine(m_StatesStartupReportAtInfo, "VulkanDevice: GPU device-loss checkpoints unavailable (VK_NV_device_diagnostic_checkpoints not supported) — device-lost reports stay CPU-marker only");
+        LogStartupReportLine(m_StatesStartupReportAtInfo, "VulkanDevice: GPU device-loss checkpoints unavailable (neither VK_NV_device_diagnostic_checkpoints nor VK_AMD_buffer_marker supported) — device-lost reports stay CPU-marker only");
     }
     else
     {
         LogStartupReportLine(m_StatesStartupReportAtInfo,
-                             "VulkanDevice: GPU device-loss checkpoints available; emission {} (GE_VK_GPU_CHECKPOINTS)",
+                             "VulkanDevice: GPU device-loss checkpoints available ({}{}); emission {} (GE_VK_GPU_CHECKPOINTS)",
+                             m_DeviceDiagnosticCheckpointsEnabledAtInit ? "NV" : "",
+                             AmdBufferMarkersAvailable() ? (m_DeviceDiagnosticCheckpointsEnabledAtInit ? "+AMD" : "AMD") : "",
                              m_GpuCheckpointsEnabled ? "ENABLED" : "off by default — set to 1 to localize a device loss");
     }
 #if defined(VK_NV_low_latency2)
@@ -9578,6 +9599,17 @@ void VulkanDevice::EmitGpuCheckpoint(VkCommandBuffer commandBuffer, const char* 
         }
     }
 #endif
+}
+
+std::string VulkanDevice::FormatCurrentAmdBufferMarkerReport() const
+{
+#if defined(VK_AMD_BUFFER_MARKER_EXTENSION_NAME)
+    if (m_AmdBufferMarkerLog && m_AmdMarkerMapped != nullptr)
+    {
+        return m_AmdBufferMarkerLog->FormatReport(m_AmdMarkerMapped, kMaxAmdBufferMarkerSlots * 2u);
+    }
+#endif
+    return {};
 }
 
 void VulkanDevice::OnDeviceLostObserved(const char* site, VkResult result, bool deviceActuallyLost)

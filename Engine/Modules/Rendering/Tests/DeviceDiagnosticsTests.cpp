@@ -2348,24 +2348,39 @@ TEST(GpuCheckpoints, RuntimeSupportMatchesPhysicalDeviceAdvertisement)
     std::vector<VkExtensionProperties> available(extensionCount);
     vkEnumerateDeviceExtensionProperties(vk->GetVkPhysicalDevice(), nullptr, &extensionCount,
                                          available.data());
-    bool advertised = false;
+    bool nvAdvertised = false;
+    bool amdAdvertised = false;
+    bool budgetAdvertised = false;
     for (const auto& e : available)
     {
         if (std::strcmp(e.extensionName, VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME) == 0)
         {
-            advertised = true;
+            nvAdvertised = true;
+        }
+#if defined(VK_AMD_BUFFER_MARKER_EXTENSION_NAME)
+        if (std::strcmp(e.extensionName, VK_AMD_BUFFER_MARKER_EXTENSION_NAME) == 0)
+        {
+            amdAdvertised = true;
+        }
+#endif
+        if (std::strcmp(e.extensionName, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) == 0)
+        {
+            budgetAdvertised = true;
         }
     }
 
     // Recorded in the test XML so the probe result is visible on any machine.
-    RecordProperty("checkpointsAdvertised", advertised ? 1 : 0);
+    RecordProperty("nvCheckpointsAdvertised", nvAdvertised ? 1 : 0);
+    RecordProperty("amdMarkersAdvertised", amdAdvertised ? 1 : 0);
+    RecordProperty("memoryBudgetAdvertised", budgetAdvertised ? 1 : 0);
     RecordProperty("checkpointsAvailable", vk->GpuCheckpointsAvailable() ? 1 : 0);
-    EXPECT_EQ(vk->GpuCheckpointsAvailable(), advertised)
-        << "the device must enable and resolve the extension exactly when the "
-           "physical device advertises it. Advertised-but-unavailable also means "
-           "vkCreateDevice took its minimal fallback path (presentation "
-           "extensions only) or the driver failed to resolve the entry points — "
-           "check the startup log before assuming a wiring bug";
+    RecordProperty("amdMarkersAvailable", vk->AmdBufferMarkersAvailable() ? 1 : 0);
+    RecordProperty("memoryBudgetEnabled", vk->IsMemoryBudgetExtensionEnabled() ? 1 : 0);
+    EXPECT_EQ(vk->GpuCheckpointsAvailable(), nvAdvertised || amdAdvertised)
+        << "the device must enable and resolve checkpoint extensions exactly when the "
+           "physical device advertises them.";
+    EXPECT_EQ(vk->AmdBufferMarkersAvailable(), amdAdvertised);
+    EXPECT_EQ(vk->IsMemoryBudgetExtensionEnabled(), budgetAdvertised);
     // Emission stays off without the env var, whatever the support situation.
     EXPECT_FALSE(vk->GpuCheckpointsEnabled());
     EXPECT_EQ(vk->DebugGpuCheckpointsRecorded(), 0u);
@@ -2465,6 +2480,83 @@ TEST(GpuCheckpoints, EnabledEmissionRecordsCheckpointsForMarkers)
     {
         GTEST_SKIP() << "no Vulkan device with VK_NV_device_diagnostic_checkpoints";
     }
+}
+
+TEST(GpuCheckpoints, AmdBufferMarkersWriteCompletedValuesOnHardware)
+{
+    SetEnvHeadless();
+    const ScopedEnvVar enableCheckpoints("GE_VK_GPU_CHECKPOINTS", "1");
+    DeviceDesc dd{};
+    dd.preferredAPI = GraphicsAPI::Vulkan;
+    dd.enableDynamicRendering = true;
+    dd.enableSwapchain = false;
+    auto dev = DeviceFactory::CreateDevice(dd);
+    ASSERT_TRUE(dev);
+    if (!dev->Initialize(dd))
+    {
+        GTEST_SKIP() << "headless Vulkan initialization unavailable";
+    }
+    auto* vk = static_cast<VulkanDevice*>(dev.get());
+    if (!vk->AmdBufferMarkersAvailable())
+    {
+        dev->Shutdown();
+        GTEST_SKIP() << "VK_AMD_buffer_marker unavailable on this adapter";
+    }
+
+    ASSERT_TRUE(vk->GpuCheckpointsEnabled());
+    auto cl = dev->CreateCommandList(IDevice::QueueType::Graphics);
+    ASSERT_TRUE(cl != nullptr);
+    cl->Begin();
+    cl->SetMarker("Test.AmdMarker.A");
+    cl->SetMarker("Test.AmdMarker.B");
+    cl->SetMarker("Test.AmdMarker.C");
+    cl->End();
+    std::vector<CommandList*> lists{cl.get()};
+    dev->ExecuteCommandLists(lists);
+    dev->WaitForIdle();
+
+    const std::string report = vk->FormatCurrentAmdBufferMarkerReport();
+    RecordProperty("amdMarkerReport", report);
+    EXPECT_NE(report.find("completed=3"), std::string::npos) << report;
+    EXPECT_NE(report.find("in_flight=0"), std::string::npos) << report;
+    EXPECT_NE(report.find("unstarted=0"), std::string::npos) << report;
+    EXPECT_NE(report.find("last completed: Test.AmdMarker.C"), std::string::npos) << report;
+
+    dev->Shutdown();
+}
+
+TEST(DeviceDiagnostics, VulkanMemoryBudgetReportsLiveHeaps)
+{
+    SetEnvHeadless();
+    DeviceDesc dd{};
+    dd.preferredAPI = GraphicsAPI::Vulkan;
+    dd.enableDynamicRendering = true;
+    dd.enableSwapchain = false;
+    auto dev = DeviceFactory::CreateDevice(dd);
+    ASSERT_TRUE(dev);
+    if (!dev->Initialize(dd))
+    {
+        GTEST_SKIP() << "headless Vulkan initialization unavailable";
+    }
+    auto* vk = static_cast<VulkanDevice*>(dev.get());
+    const IDevice::MemoryResidencyReport report = dev->GetMemoryResidencyReport();
+    ASSERT_FALSE(report.heaps.empty());
+
+    bool foundDeviceLocalBudget = false;
+    for (const IDevice::MemoryHeapUse& heap : report.heaps)
+    {
+        if (heap.deviceLocal && heap.sizeBytes > 0u && heap.budgetBytes > 0u)
+        {
+            foundDeviceLocalBudget = true;
+            RecordProperty("memoryBudgetEnabled", vk->IsMemoryBudgetExtensionEnabled() ? 1 : 0);
+            RecordProperty("deviceLocalSizeBytes", std::to_string(heap.sizeBytes));
+            RecordProperty("deviceLocalBudgetBytes", std::to_string(heap.budgetBytes));
+            RecordProperty("deviceLocalUsageBytes", std::to_string(heap.usageBytes));
+            break;
+        }
+    }
+    EXPECT_TRUE(foundDeviceLocalBudget);
+    dev->Shutdown();
 }
 
 // --- Synchronization validation toggle (GE_VK_SYNC_VALIDATION) ---------------
