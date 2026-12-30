@@ -103,13 +103,18 @@ uniform sampler2D uCloudTex;
 in vec3 vDir;
 void main() {
   vec3 dir = normalize(vDir);
-  float az = atan(dir.x, -dir.z), el = degrees(asin(dir.y));
+  float az = atan(dir.x, -dir.z), el = degrees(asin(clamp(dir.y, -1., 1.)));
   vec2 deg = vec2(degrees(az), el);
-  // Uneven bands: the wash was laid in broad, slightly tilted strokes that dried at different speeds.
-  // Scales and tilt repeat exactly after 360 degrees.
-  vec2 q = deg + vec2(0., deg.x * 42. / 360.);
-  float band = textureLod(uNoiseTex, q / vec2(120., 42.), 0.).g - .5, streak = textureLod(uNoiseTex, q / vec2(120., 14.) + .37, 0.).r - .5;
   float h = max(dir.y, 0.);
+  // Uneven bands: the wash was laid in broad, slightly tilted strokes that dried at different speeds.
+  // Scales and tilt repeat exactly after 360 degrees. Near the zenith, fade cylindrical coords into
+  // pole-free upper-hemisphere noise so looking straight up has no polar pinch.
+  vec2 q = deg + vec2(0., deg.x * 42. / 360.);
+  float bandCyl = textureLod(uNoiseTex, q / vec2(120., 42.), 0.).g - .5, streakCyl = textureLod(uNoiseTex, q / vec2(120., 14.) + .37, 0.).r - .5;
+  float cap = smoothstep(.35, .82, h);
+  vec2 topP = dir.xz / (h + .65);
+  float bandTop = textureLod(uNoiseTex, topP * .85, 0.).g - .5, streakTop = textureLod(uNoiseTex, topP * 2.1 + .37, 0.).r - .5;
+  float band = mix(bandCyl, bandTop, cap), streak = mix(streakCyl, streakTop, cap);
   vec3 c = skyWash(max(h + (band * .34 + streak * .07) * smoothstep(0., .2, h), 0.));
   c = mix(c, vec3(.90, .945, .94), smoothstep(.06, .24, band + streak * .4) * .45 * smoothstep(.05, .2, h));
 
