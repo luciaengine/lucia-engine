@@ -870,6 +870,8 @@ class RenderServices
         uint8_t CullingIndex = 0;
         /// Planes in ExtractFrustumPlanes order, relative to the origin of the request's sector.
         std::array<Mathematics::Vector4, 6> Planes{};
+        /// Deterministic target LOD for this slice's depth pass (clamped 0..3).
+        uint8_t LodLevel = 0;
     };
     /// Culls the shadow casters of `viewId` against each slice and builds each slice's caster lists
     /// and LOD 0 draws (GPUDrawStreamBuilder::ScheduleLateShadowLists). Returns the draw-stream

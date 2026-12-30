@@ -1194,12 +1194,17 @@ Rendering::RenderGraph::RGBuffer RenderServices::ScheduleLateShadowSlices(
     }
 
     std::array<uint8_t, Rendering::GPUDrawStreamBuilder::kMaxLateShadowPages> cullingIndices{};
+    std::array<uint8_t, Rendering::GPUDrawStreamBuilder::kMaxLateShadowPages> pageLods{};
     for (size_t slice = 0; slice < slices.size(); ++slice)
+    {
         cullingIndices[slice] = slices[slice].CullingIndex;
+        pageLods[slice] = slices[slice].LodLevel;
+    }
     Rendering::GPUDrawStreamBuilder::LateShadowListRequest request{};
     request.ViewId = static_cast<uint32_t>(viewId);
     request.ViewWorldKey = WorldKeyForView(viewId);
     request.CullingIndices = std::span(cullingIndices).first(slices.size());
+    request.PageLods = std::span(pageLods).first(slices.size());
     request.Visibility = visibility;
     request.VisibilityStride = sliceElements;
     const ScatterGroupMaps groupMaps = MeshPoolGroupMapsForScatter();

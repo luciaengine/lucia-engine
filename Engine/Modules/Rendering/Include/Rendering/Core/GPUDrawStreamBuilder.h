@@ -931,6 +931,8 @@ class GPUDrawStreamBuilder
         RenderGraph::RGBuffer Visibility;
         /// Uints between the starts of two consecutive pages' visibility slices.
         uint32_t VisibilityStride = 0;
+        /// Optional target LOD per page (clamped 0..3). Empty selects LOD 0 for every page.
+        std::span<const uint8_t> PageLods{};
     };
 
     /// Where one call's outputs live in the late list buffer, in uints.
@@ -1244,7 +1246,9 @@ class GPUDrawStreamBuilder
         uint32_t commandsBase;
         uint32_t wordsBase;
         uint32_t wordsPerPage;
-        uint32_t pad[3];
+        uint32_t pageLodPacked0;
+        uint32_t pageLodPacked1;
+        uint32_t pad2;
     };
     static DescriptorSetLayoutDesc MakeLateShadowListDescriptorSetLayout();
     PipelineHandle GetOrCreateLateShadowListPipeline();

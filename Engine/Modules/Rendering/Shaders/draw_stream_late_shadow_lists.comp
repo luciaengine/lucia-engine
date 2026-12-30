@@ -55,8 +55,8 @@ layout(push_constant) uniform PushConstants {
     uint commandsBase;      // per (page, row): one 5-uint draw command
     uint wordsBase;         // per page: wordsPerPage instance words
     uint wordsPerPage;
-    uint pad0;
-    uint pad1;
+    uint pageLodPacked0;
+    uint pageLodPacked1;
     uint pad2;
 } pc;
 
@@ -105,10 +105,17 @@ void WriteRowCommand(uint row, uint page) {
         return;
     uint firstWord = pc.wordsBase + page * pc.wordsPerPage + entry.recordOffset;
     uint meshIndex = instances[lists[firstWord]].meshIndex;
-    // An empty LOD 0 range falls back to the mesh's base range, as the scatter does.
-    uint indexCount = meshes[meshIndex].lodIndexCount[0];
-    uint firstIndex = meshes[meshIndex].lodIndexOffset[0];
-    uint vertexOffset = meshes[meshIndex].vertexOffset + meshes[meshIndex].lodVertexOffset[0];
+    // Select each page's requested LOD (clamped to the mesh's levels) and walk down if a slot is empty.
+    uint targetLod = (((page < 16u) ? pc.pageLodPacked0 : pc.pageLodPacked1) >> ((page & 15u) * 2u)) & 3u;
+    uint maxLod = max(meshes[meshIndex].lodCount, 1u) - 1u;
+    uint lod = min(targetLod, maxLod);
+    uint indexCount = meshes[meshIndex].lodIndexCount[lod];
+    while (indexCount == 0u && lod > 0u) {
+        --lod;
+        indexCount = meshes[meshIndex].lodIndexCount[lod];
+    }
+    uint firstIndex = meshes[meshIndex].lodIndexOffset[lod];
+    uint vertexOffset = meshes[meshIndex].vertexOffset + meshes[meshIndex].lodVertexOffset[lod];
     if (indexCount == 0u) {
         indexCount = meshes[meshIndex].indexCount;
         firstIndex = meshes[meshIndex].indexOffset;

@@ -276,8 +276,14 @@ RenderGraph::RGBuffer VirtualShadowRenderFeature::DeclarePages(RenderGraph::RGFr
         if (!pageCamera)
             continue;
         if (work.NeedsRender)
+        {
+            const uint8_t pageLod = work.Page.Family == VirtualShadowLight::Directional
+                ? static_cast<uint8_t>(std::min<uint32_t>(work.Page.Projection, 3u))
+                : static_cast<uint8_t>(std::min<uint32_t>(work.Page.Mip, 3u));
             slices.push_back({static_cast<uint8_t>(kVirtualShadowPageCullingIndexBase + slices.size()),
-                              VirtualShadowPageCasterPlanes(pageCamera->viewProjRel, work.Page.Family)});
+                              VirtualShadowPageCasterPlanes(pageCamera->viewProjRel, work.Page.Family),
+                              pageLod});
+        }
         candidates.push_back({&work, *bit, index, passType, *pageCamera});
     }
 

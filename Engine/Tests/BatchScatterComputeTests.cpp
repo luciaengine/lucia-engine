@@ -1451,6 +1451,111 @@ TEST_P(BatchScatterComputeTest, LateShadowListsPackAConsolidatedRunIntoOneRange)
     ExpectLateShadowListsDrawEachPageRowFromItsOwnCasters(true);
 }
 
+TEST_P(BatchScatterComputeTest, LateShadowListsSelectRequestedLodPerPageWithFallback)
+{
+    if (!m_Device->GetCapabilities().supportsBufferDeviceAddress)
+        GTEST_SKIP() << "the late shadow lists are read through a device address";
+    namespace RG = GameEngine::Rendering::RenderGraph;
+    using Engine::Renderer::VirtualShadowLight;
+    using Engine::Renderer::VirtualShadowPageCasterPlanes;
+
+    GPUMesh fullMesh{};
+    fullMesh.indexCount = 30u;
+    fullMesh.boundingRadius = 1.0f;
+    fullMesh.lodCount = 4u;
+    fullMesh.lodIndexCount[0] = 30u; fullMesh.lodIndexCount[1] = 18u;
+    fullMesh.lodIndexCount[2] = 12u; fullMesh.lodIndexCount[3] = 6u;
+    fullMesh.lodIndexOffset[0] = 0u; fullMesh.lodIndexOffset[1] = 30u;
+    fullMesh.lodIndexOffset[2] = 48u; fullMesh.lodIndexOffset[3] = 60u;
+    fullMesh.lodVertexOffset[0] = 0u; fullMesh.lodVertexOffset[1] = 10u;
+    fullMesh.lodVertexOffset[2] = 20u; fullMesh.lodVertexOffset[3] = 30u;
+    const uint32_t fullMeshIdx = m_Scene->AddMesh(fullMesh);
+
+    GPUMesh twoLodMesh{};
+    twoLodMesh.indexCount = 24u;
+    twoLodMesh.boundingRadius = 1.0f;
+    twoLodMesh.lodCount = 2u;
+    twoLodMesh.lodIndexCount[0] = 24u; twoLodMesh.lodIndexCount[1] = 9u;
+    twoLodMesh.lodIndexOffset[0] = 0u; twoLodMesh.lodIndexOffset[1] = 24u;
+    twoLodMesh.lodVertexOffset[0] = 0u; twoLodMesh.lodVertexOffset[1] = 8u;
+    const uint32_t twoLodMeshIdx = m_Scene->AddMesh(twoLodMesh);
+
+    constexpr uint32_t kCast = 1u;
+    constexpr uint32_t kMaterialDependent = 4u;
+    for (uint32_t meshIdx : {fullMeshIdx, twoLodMeshIdx})
+    {
+        auto instance = MakeInstance(0u, meshIdx, kCast | kMaterialDependent);
+        instance.transform = instance.prevTransform = Matrix4x4::Identity();
+        instance.boundingCenter = Vector3(0.0f, 0.0f, 10.0f);
+        instance.boundingRadius = 0.05f;
+        m_Scene->AddInstance(instance);
+    }
+    m_Scene->FlushGPUBuffers();
+
+    constexpr uint8_t kFirstPage = 0xE3u;
+    const std::array<uint8_t, 4> cullingIndices{kFirstPage, kFirstPage + 1u, kFirstPage + 2u, kFirstPage + 3u};
+    const std::array<uint8_t, 4> pageLods{0u, 1u, 2u, 3u};
+    const Matrix4x4 sun = Mathematics::MakeOrthographicLH_ZO_ReverseZ(-4.0f, 4.0f, -4.0f, 4.0f, 1.0f, 100.0f);
+    CascadeCullingGroup group{};
+    group.viewId = 1u;
+    group.cascadeCount = 4u;
+    group.cascadeIndexBase = kFirstPage;
+    group.instanceCount = m_Scene->GetInstanceCount();
+    group.shadowCasterDispatch = true;
+    const auto planes = VirtualShadowPageCasterPlanes(sun, VirtualShadowLight::Directional);
+    for (uint32_t page = 0u; page < 4u; ++page)
+        std::copy(planes.begin(), planes.end(), group.frustumPlanes[page]);
+
+    constexpr uint32_t kSliceElements = 64u;
+    const uint64_t listWords = GPUDrawStreamBuilder::MakeLateShadowListLayout(
+        0u, 4u, 2u, 2u, m_Scene->GetInstanceCount()).EndWord;
+
+    auto& frame = BeginLateCullFrame();
+    m_Builder->BeginArenaFrame();
+    const RG::RGBuffer visibility = ScheduleLateCull(frame, std::span(&group, 1), kSliceElements);
+    const GPUScene::GPUSceneFrameRG sceneRG = m_Scene->ImportFrameResources(frame);
+    GPUDrawStreamBuilder::LateShadowListRequest request{};
+    request.ViewId = group.viewId;
+    request.CullingIndices = cullingIndices;
+    request.PageLods = pageLods;
+    request.Visibility = visibility;
+    request.VisibilityStride = kSliceElements;
+    const RG::RGBuffer ordering = m_Builder->ScheduleLateShadowLists(
+        frame, request, sceneRG.Instances, sceneRG.Meshes, m_Scene->GetBatchRegistry(), {}, {}, {},
+        m_Scene->GetInstanceCount(), static_cast<uint32_t>(m_Scene->GetMeshes().size()));
+    ASSERT_TRUE(ordering.IsValid());
+    const auto probe = m_Builder->FindBatchDrawRange(
+        group.viewId, cullingIndices[0], 0u, fullMeshIdx, GPUDrawStreamBuilder::SlicePhase::A);
+    ASSERT_TRUE(probe.IsValid());
+    const BufferHandle lists = probe.recordBuffer;
+    const size_t bytes = static_cast<size_t>(listWords) * sizeof(uint32_t);
+    const BufferHandle destination = MakeStorageBuffer(bytes, "LateShadowLodLists.Readback");
+    frame.AddPass("LateShadowLodLists.Copy", 0, [ordering](RG::RGPassBuilder& builder)
+                  { builder.Read(ordering, RG::RGBufferRead::CopySrc); builder.PreventCulling(); },
+                  [=](RG::RGContext& context) { context.Cmd->CopyBuffer(lists, destination, bytes, 0, 0); });
+    frame.Execute();
+    m_Device->WaitForIdle();
+    const auto words = ReadBuffer<uint32_t>(destination, bytes / sizeof(uint32_t));
+    ASSERT_EQ(words.size(), listWords);
+
+    constexpr std::array<uint32_t, 4> kExpectedFull{30u, 18u, 12u, 6u};
+    constexpr std::array<uint32_t, 4> kExpectedTwo{24u, 9u, 9u, 9u};
+    for (uint32_t page = 0u; page < 4u; ++page)
+    {
+        const auto fullRange = m_Builder->FindBatchDrawRange(
+            group.viewId, cullingIndices[page], 0u, fullMeshIdx, GPUDrawStreamBuilder::SlicePhase::A);
+        ASSERT_TRUE(fullRange.IsValid() && fullRange.even.IsPresent());
+        const uint32_t* fullCmd = &words[fullRange.even.cmdByteOffset / sizeof(uint32_t)];
+        EXPECT_EQ(fullCmd[0], kExpectedFull[page]) << "fullMesh page=" << page;
+
+        const auto twoRange = m_Builder->FindBatchDrawRange(
+            group.viewId, cullingIndices[page], 0u, twoLodMeshIdx, GPUDrawStreamBuilder::SlicePhase::A);
+        ASSERT_TRUE(twoRange.IsValid() && twoRange.even.IsPresent());
+        const uint32_t* twoCmd = &words[twoRange.even.cmdByteOffset / sizeof(uint32_t)];
+        EXPECT_EQ(twoCmd[0], kExpectedTwo[page]) << "twoLodMesh page=" << page;
+    }
+}
+
 TEST(BatchTableBuild, SortsByMaterialThenMeshWithExclusivePrefix)
 {
     BatchRegistry reg;

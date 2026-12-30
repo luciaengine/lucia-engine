@@ -386,6 +386,18 @@ RenderGraph::RGBuffer GPUDrawStreamBuilder::ScheduleLateShadowLists(
     constants.commandsBase = layout.CommandsBase;
     constants.wordsBase = layout.WordsBase;
     constants.wordsPerPage = snapshotRecords;
+    constants.pageLodPacked0 = 0u;
+    constants.pageLodPacked1 = 0u;
+    constants.pad2 = 0u;
+    const uint32_t lodPages = std::min<uint32_t>(pageCount, static_cast<uint32_t>(request.PageLods.size()));
+    for (uint32_t page = 0; page < lodPages; ++page)
+    {
+        const uint32_t clampedLod = std::min<uint32_t>(request.PageLods[page], 3u);
+        if (page < 16u)
+            constants.pageLodPacked0 |= clampedLod << (page * 2u);
+        else
+            constants.pageLodPacked1 |= clampedLod << ((page - 16u) * 2u);
+    }
 
     const RenderGraph::RGBuffer ordering = frame.ImportExternalBuffer("DrawStream.Ordering", m_SentinelBuffer);
     frame.AddPass(
