@@ -18,6 +18,7 @@ namespace GameEngine
 {
 
 struct EditorContext;
+class Label;
 class UIElement;
 
 namespace Editor
@@ -117,6 +118,7 @@ class TilePaletteLayerList : public UIElement, public UI::Interaction::IDropTarg
     std::function<void()> m_OnCreateMapRequested;
     std::function<void(const std::string&)> m_OnHint;
 
+    Label* m_HeaderLabel = nullptr;
     UIElement* m_Rows = nullptr;
     std::vector<std::pair<uint32, UIElement*>> m_RowElements;
     // Rows marked for a batch action, in no particular order. The target row is

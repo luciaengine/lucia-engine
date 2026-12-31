@@ -1527,7 +1527,10 @@ set(EDITOR_TEST_SOURCES
     ThumbnailImageOpsTests.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileMapEditContext.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileSetDocument.cpp
+    ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileLayer/TileLayerCommands.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileLayer/TileLayerEdits.cpp
+    ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileMapAssetCreation.cpp
+    ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileSetAtlasLookup.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileLayer/TileLayerSelection.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileReplaceEdit.cpp
     ${CMAKE_SOURCE_DIR}/Apps/Editor/Source/TileMap/TileMapEditCommand.cpp
@@ -3715,6 +3718,14 @@ if(TARGET EditorTests)
 	ge_stage_test_asset(EditorTests
 	    "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/Graphs/LocomotionSample.animgraph"
 	    "Assets/Graphs/LocomotionSample.animgraph")
+
+	# The bundled sample tileset loaded by default in TilePalettePanel.
+	ge_stage_test_asset(EditorTests
+	    "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/Sample/SampleTileSet.tileset"
+	    "Assets/Sample/SampleTileSet.tileset")
+	ge_stage_test_asset(EditorTests
+	    "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/Sample/SampleTileSet.png"
+	    "Assets/Sample/SampleTileSet.png")
 
 	# EditorTests compiles the editor's GraphNodeRegistry, whose material palette
 	# comes from reflecting the engine shader-graph node library off disk.

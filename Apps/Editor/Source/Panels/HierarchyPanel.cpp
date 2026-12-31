@@ -18,7 +18,10 @@
 #include "Assets/Polyhaven/PolyhavenService.h"
 #include "Assets/TextureAsset.h"
 #include "EditorContextMenu/UIContextMenu.h"
+#include "Editor/Registries/EditorPanelRegistry.h"
 #include "Editor/Registries/EditorPluginRegistry.h"
+#include "EditorPanelIds.h"
+#include "TileMap/TileMapAssetCreation.h"
 #include "Editor/Hierarchy/HierarchyDataProvider.h"
 #include "Editor/Hierarchy/HierarchyGameplayTags.h"
 #include "Editor/Hierarchy/HierarchyEmptyParent.h"
@@ -254,6 +257,7 @@ constexpr uint32_t kCmdCreateWindVolume = 0x4144;
 constexpr uint32_t kCmdCreateReflectionProbe = 0x4145;
 constexpr uint32_t kCmdCreateSkyEnvironment = 0x4146;
 constexpr uint32_t kCmdCreateDDGIVolume = 0x414A;
+constexpr uint32_t kCmdCreateTilemap = HierarchyCommandIds::kCmdCreateTilemap;
 constexpr uint32_t kCmdNewScene = 0x4150;
 constexpr uint32_t kCmdSortCustom = 0x4170;
 constexpr uint32_t kCmdSortAlphabetical = 0x4171;
@@ -1425,6 +1429,8 @@ HierarchyPanel::HierarchyPanel()
         builder.AddItem("Create/Shape/Sphere", kCmdCreateShapeSphere, MenuItemFlag_None, -97, EditorIcons::kSphere);
         builder.AddItem("Create/Shape/Capsule", kCmdCreateShapeCapsule, MenuItemFlag_None, -96, EditorIcons::kCapsule);
         builder.AddItem("Create/Shape/Plane", kCmdCreateShapePlane, MenuItemFlag_None, -95, EditorIcons::kPlane);
+        builder.AddItem("Create/2D", 0, MenuItemFlag_None, -94, EditorIcons::k2D);
+        builder.AddItem("Create/2D/Tilemap", kCmdCreateTilemap, MenuItemFlag_None, -94, EditorIcons::kTilePalette);
         builder.AddItem("Create/Light", 0, MenuItemFlag_None, -93, EditorIcons::kLight);
         builder.AddItem("Create/Light/Directional", kCmdCreateLightDirectional, MenuItemFlag_None, -93, kIconLightDirectional);
         builder.AddItem("Create/Light/Point", kCmdCreateLightPoint, MenuItemFlag_None, -92, EditorIcons::kLight);
@@ -3299,6 +3305,28 @@ bool HierarchyPanel::HandleCommand(std::uint32_t cmd)
         const ECS::EntityHandle h = Editor::CreateTerrainEntity(*m_World, m_Undo, m_ChangeNotifications, preset);
         NotifyWorldStructure(m_ChangeNotifications, m_World);
         scheduleSelectCreatedEntity(h);
+        return true;
+    }
+    case kCmdCreateTilemap:
+    {
+        if (!m_World || !m_Context || !m_Context->Assets)
+            return true;
+        std::filesystem::path createdPath;
+        GUID createdMapGuid;
+        uint32_t createdLayerId = 0;
+        std::string error;
+        const ECS::EntityHandle entity = Editor::CreateTileMapEntityInScene(
+            *m_World, *m_Context->Assets, m_Context->AssetsRoot, GUID::Null(),
+            m_Undo, m_ChangeNotifications, createdPath, createdMapGuid, createdLayerId, error);
+        if (!entity.IsValid())
+        {
+            Logger::Log::Error("Create/2D/Tilemap: {}", error);
+            return true;
+        }
+        if (m_Context->OnSceneDirty)
+            m_Context->OnSceneDirty();
+        scheduleSelectCreatedEntity(entity);
+        Editor::EditorPanelRegistry::Get().OpenPanel(EditorPanelIds::TilePalette);
         return true;
     }
     case kCmdCreateDDGIVolume:

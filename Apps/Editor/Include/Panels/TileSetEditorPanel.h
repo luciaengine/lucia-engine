@@ -106,6 +106,9 @@ public:
      */
     TileMap::TileSetAsset* EditedTileSet() { return m_Document.Asset(); }
 
+    /** The GUID of the currently open `.tileset` asset, or null when none is registered. */
+    GUID CurrentTileSetGuid() const;
+
     /**
      * Colour a newly added terrain takes, as 0xRRGGBBAA. Terrain colours only
      * have to be told apart in the authoring overlay, so they come from a fixed

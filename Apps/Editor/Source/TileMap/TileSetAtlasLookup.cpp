@@ -1,5 +1,6 @@
 #include "TileMap/TileSetAtlasLookup.h"
 
+#include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
 #include "TileMap/TileSetAsset.h"
 
@@ -7,6 +8,22 @@ namespace GameEngine
 {
 namespace Editor
 {
+
+GUID ResolveTileSetAtlasTextureGuid(AssetManager& assets, const TileMap::TileSetAsset& tileSet,
+                                    const std::filesystem::path& tileSetPath)
+{
+    if (!tileSet.AtlasTexture().IsNull())
+        return tileSet.AtlasTexture();
+    if (tileSet.AtlasTexturePath().empty())
+        return GUID::Null();
+
+    GUID resolved = tileSetPath.empty()
+                        ? GUID::Null()
+                        : assets.ResolveAssetGuidFromReference(tileSet.AtlasTexturePath(), tileSetPath);
+    if (resolved.IsNull())
+        resolved = assets.ResolveAssetGuid(tileSet.AtlasTexturePath());
+    return resolved;
+}
 
 std::filesystem::path FindTileSetForAtlas(AssetRegistry& registry, const GUID& atlasTexture,
                                           const std::filesystem::path& preferredPath)

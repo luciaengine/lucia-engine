@@ -9,9 +9,11 @@
 #include "EditorContext.h"
 #include "EditorContextMenu/UIContextMenu.h"
 #include "Editor/Shortcuts/EditorShortcuts.h"
+#include "TileMap/TileMapAssetCreation.h"
 #include "TileMap/TileLayer/TileLayerCommands.h"
 #include "TileMap/TileLayer/TileLayerEdits.h"
 #include "TileMap/TileReplaceEdit.h"
+#include "TileMap/TileSetAtlasLookup.h"
 #include "TileMap/TileSetDocument.h"
 #include "UI/AssetField.h"
 #include "UI/EditorIcons.h"
@@ -24,6 +26,7 @@
 #include "UI/Controls/WeightedPane.h"
 #include "UI/UIElement.h"
 #include "UI/UIEvents.h"
+#include "UI/UIManager.h"
 
 #include "FileSystem/FileSystem.h"
 #include "Assets/AssetManager.h"
@@ -52,6 +55,8 @@ namespace GameEngine
 
 namespace
 {
+
+constexpr const char* kDefaultSampleTileSetPath = "Sample/SampleTileSet.tileset";
 
 std::unique_ptr<Label> MakeLabel(const std::string& cssClass, const std::string& text)
 {
@@ -166,6 +171,7 @@ void TilePalettePanel::BuildLayout()
 
     auto gridPane = std::make_unique<WeightedPane>(0.62f);
     gridPane->AddClass("tp-pane");
+    m_GridPane = gridPane.get();
 
     auto grid = std::make_unique<TilePaletteGrid>();
     grid->SetOnSelectionChanged([this](int32 column0, int32 row0, int32 column1, int32 row1) {
@@ -173,10 +179,6 @@ void TilePalettePanel::BuildLayout()
     });
     m_Grid = grid.get();
     gridPane->AddChild(std::move(grid));
-
-    auto emptyState = MakeLabel("tp-grid-empty", "Assign a tileset to see its tiles here.");
-    m_EmptyStateLabel = emptyState.get();
-    gridPane->AddChild(std::move(emptyState));
 
     // Hover readout and zoom buttons: the wheel is the only other way to zoom,
     // and a pixel artist needs to know the scale, not guess it.
@@ -232,7 +234,7 @@ void TilePalettePanel::BuildLayout()
     root->AddChild(std::move(splitBody));
 
     AddChild(std::move(root));
-    SetHint("Assign a tileset to start painting.");
+    SetHint(std::string());
 }
 
 std::unique_ptr<UIElement> TilePalettePanel::BuildTileSetRow()
@@ -242,6 +244,7 @@ std::unique_ptr<UIElement> TilePalettePanel::BuildTileSetRow()
 
     auto row = std::make_unique<UIElement>();
     row->AddClass("tp-row");
+    m_TileSetRow = row.get();
 
     row->AddChild(MakeLabel("tp-row-label", "Tileset"));
 
@@ -250,10 +253,12 @@ std::unique_ptr<UIElement> TilePalettePanel::BuildTileSetRow()
     // asset fields use rather than the heavier standalone .asset-field border.
     field->AddClass("dropdown-asset-field");
     field->AddClass("tp-tileset-field");
-    field->SetAcceptedTypes({AssetType::TileSet});
+    field->SetAcceptedTypes({AssetType::TileSet, AssetType::Texture});
+    field->SetTooltip("Pick or drop a .tileset asset or a sprite-sheet texture");
     field->SetOnValueChanged([this](const GUID& guid) { OnTileSetChanged(guid); });
     m_TileSetField = field.get();
     row->AddChild(std::move(field));
+
     section->AddChild(std::move(row));
 
     // Re-skin: the field binds its tileset to the target layer; this pushes it
@@ -375,17 +380,6 @@ std::unique_ptr<UIElement> TilePalettePanel::BuildTerrainSection()
     return section;
 }
 
-namespace
-{
-constexpr const char* kNewTileMapStem = "Untitled";
-constexpr const char* kNewTileMapExtension = ".tilemap";
-constexpr const char* kDefaultLayerName = "Layer 1";
-// A fresh map's cell size in world units. 1 keeps cell coordinates and world
-// coordinates interchangeable, which is the least surprising starting point.
-constexpr float32 kDefaultCellSize = 1.0f;
-constexpr int32 kMaxUntitledSuffix = 1000;
-} // namespace
-
 GUID TilePalettePanel::CreateTileMapAsset()
 {
     if (m_Context == nullptr || m_Context->Assets == nullptr || m_Context->AssetsRoot.empty())
@@ -394,60 +388,66 @@ GUID TilePalettePanel::CreateTileMapAsset()
         return GUID{};
     }
 
-    std::filesystem::path path = m_Context->AssetsRoot / (std::string(kNewTileMapStem) + kNewTileMapExtension);
-    for (int32 suffix = 1; std::filesystem::exists(path) && suffix < kMaxUntitledSuffix; ++suffix)
+    std::filesystem::path path;
+    GUID guid;
+    std::string error;
+    if (m_Context->World != nullptr)
     {
-        path = m_Context->AssetsRoot /
-               (std::string(kNewTileMapStem) + std::to_string(suffix) + kNewTileMapExtension);
+        uint32 layerId = 0;
+        const ECS::EntityHandle entity = Editor::CreateTileMapEntityInScene(
+            *m_Context->World, *m_Context->Assets, m_Context->AssetsRoot, m_LoadedTileSet,
+            m_Context->UndoRedo, m_Context->ChangeNotifications, path, guid, layerId, error);
+        if (!entity.IsValid())
+        {
+            SetHint(error.empty() ? "Failed to create tilemap." : error);
+            return GUID{};
+        }
+        if (m_Context->OnSceneDirty)
+            m_Context->OnSceneDirty();
+        if (m_EditContext != nullptr)
+        {
+            m_EditContext->SetTarget(entity, guid, layerId);
+            m_SeenEditVersion = m_EditContext->Version();
+            m_FollowedTargetMap = guid;
+            m_FollowedTargetLayer = layerId;
+        }
+        if (m_OnSelectEntity)
+            m_OnSelectEntity(entity);
+        if (m_OnToolActivated)
+            m_OnToolActivated();
+        SetHint("Created " + path.filename().string() + " in the scene — ready to paint.");
+        return guid;
     }
 
-    TileMap::TileMapAsset asset(GUID{}, path);
-    asset.Data().CellWidth = kDefaultCellSize;
-    asset.Data().CellHeight = kDefaultCellSize;
-    asset.Data().AddLayer(kDefaultLayerName, TileMap::TileMapLayerType::Tiles);
-
-    Vector<uint8> bytes;
-    if (!asset.SaveToData(bytes))
+    if (!Editor::CreateTileMapAssetInDirectory(*m_Context->Assets, m_Context->AssetsRoot,
+                                               m_LoadedTileSet, path, guid, error))
     {
-        SetHint("Failed to serialize the new tilemap.");
+        SetHint(error.empty() ? "Failed to create tilemap." : error);
         return GUID{};
     }
-
-    const auto temporary = FileSystem::MakeTemporarySiblingPath(path);
-    std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-    output.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-    output.close();
-    if (!output.good())
-    {
-        std::error_code removeError;
-        std::filesystem::remove(temporary, removeError);
-        SetHint("Failed to write the new tilemap.");
-        return GUID{};
-    }
-    if (!FileSystem::PublishFile(temporary, path))
-    {
-        SetHint("Failed to write the new tilemap.");
-        return GUID{};
-    }
-
-    if (!m_Context->Assets->GetRegistry().RegisterAsset(path))
-    {
-        SetHint("Created the tilemap but could not register it.");
-        return GUID{};
-    }
-    const GUID guid = m_Context->Assets->ResolveAssetGuid(path);
-    if (guid.IsNull())
-    {
-        SetHint("Created the tilemap but its GUID did not resolve.");
-        return GUID{};
-    }
-    SetHint("Created " + path.filename().string() + " — assign it to an entity's Tile Map Layer.");
+    SetHint("Created " + path.filename().string() + ".");
     return guid;
 }
 
 void TilePalettePanel::SetOnToolActivated(std::function<void()> callback)
 {
     m_OnToolActivated = std::move(callback);
+}
+
+void TilePalettePanel::SetOnOpenTileSetEditor(std::function<void(const GUID& tileSetGuid)> callback)
+{
+    m_OnOpenTileSetEditor = std::move(callback);
+}
+
+void TilePalettePanel::SetOnCreateTileSetFromTexture(
+    std::function<GUID(const GUID& textureGuid)> callback)
+{
+    m_OnCreateTileSetFromTexture = std::move(callback);
+}
+
+void TilePalettePanel::SetOnSelectEntity(std::function<void(ECS::EntityHandle)> callback)
+{
+    m_OnSelectEntity = std::move(callback);
 }
 
 void TilePalettePanel::SetContext(const EditorContext* ctx)
@@ -625,6 +625,13 @@ void TilePalettePanel::GateEmptySections()
         else
             section->RemoveClass("hidden");
     }
+    if (m_EditTileSetButton != nullptr)
+    {
+        if (m_LoadedTileSet.IsNull())
+            m_EditTileSetButton->AddClass("hidden");
+        else
+            m_EditTileSetButton->RemoveClass("hidden");
+    }
 }
 
 void TilePalettePanel::AdoptTargetLayerTileSet()
@@ -733,6 +740,39 @@ void TilePalettePanel::ApplyTileSetToAllLayers()
 
 void TilePalettePanel::OnTileSetChanged(const GUID& tileSet)
 {
+    m_DefaultSampleAttempted = true;
+    if (!tileSet.IsNull() && m_Context != nullptr && m_Context->Assets != nullptr)
+    {
+        AssetMetadata meta{};
+        if (m_Context->Assets->GetRegistry().TryGetAssetMetadata(tileSet, meta) &&
+            meta.Type == AssetType::Texture)
+        {
+            if (m_OnCreateTileSetFromTexture)
+            {
+                const GUID created = m_OnCreateTileSetFromTexture(tileSet);
+                if (!created.IsNull())
+                {
+                    if (m_TileSetField != nullptr)
+                        m_TileSetField->SetValue(created);
+                    if (m_EditContext != nullptr)
+                    {
+                        m_EditContext->SetTileSet(created);
+                        m_SeenEditVersion = m_EditContext->Version();
+                    }
+                    ReloadTileSet(created);
+                    ApplyTileSetToTargetLayer();
+                    SyncFromEditContext();
+                    SetHint("Ready — click Edit to adjust tile size or collisions.");
+                    return;
+                }
+            }
+            if (m_TileSetField != nullptr)
+                m_TileSetField->SetValue(m_LoadedTileSet);
+            SetHint("Could not create a tileset from that texture.");
+            return;
+        }
+    }
+
     if (m_EditContext != nullptr)
     {
         m_EditContext->SetTileSet(tileSet);
@@ -813,7 +853,9 @@ void TilePalettePanel::ReloadTileSet(const GUID& tileSet)
                                              tile.UV.V1};
     }
 
-    m_Grid->SetTileSet(asset.AtlasTexture(), columns, rows, asset.TileWidthPx(),
+    const GUID atlasTexture =
+        Editor::ResolveTileSetAtlasTextureGuid(*m_Context->Assets, asset, metadata.Path);
+    m_Grid->SetTileSet(atlasTexture, columns, rows, asset.TileWidthPx(),
                        asset.TileHeightPx(), std::move(cells));
     ShowGridOrEmptyState(true);
     if (m_TerrainList != nullptr)
@@ -827,10 +869,39 @@ void TilePalettePanel::ReloadTileSet(const GUID& tileSet)
             if (tile.Id != 0 && tile.Id <= uvs.size())
                 uvs[tile.Id - 1] = tile.UV;
         }
-        m_BrushList->SetAtlas(asset.AtlasTexture(), std::move(uvs));
+        m_BrushList->SetAtlas(atlasTexture, std::move(uvs));
         m_BrushList->SetBrushes(m_Brushes);
     }
     GateEmptySections();
+}
+
+void TilePalettePanel::TryLoadDefaultSampleTileSet()
+{
+    if (m_DefaultSampleAttempted || m_EditContext == nullptr || m_Context == nullptr ||
+        m_Context->Assets == nullptr)
+    {
+        return;
+    }
+    if (!m_LoadedTileSet.IsNull() || !m_EditContext->TileSet().IsNull())
+    {
+        m_DefaultSampleAttempted = true;
+        return;
+    }
+    if (m_Context->Assets->GetSourceRoot(kAssetSourceAliasEditor).empty())
+        return;
+
+    m_DefaultSampleAttempted = true;
+    const GUID sampleGuid =
+        m_Context->Assets->ResolveAssetGuid(kDefaultSampleTileSetPath, kAssetSourceAliasEditor);
+    if (sampleGuid.IsNull())
+        return;
+
+    m_EditContext->SetTileSet(sampleGuid);
+    m_SeenEditVersion = m_EditContext->Version();
+    if (m_TileSetField != nullptr)
+        m_TileSetField->SetValue(sampleGuid);
+    ReloadTileSet(sampleGuid);
+    SyncFromEditContext();
 }
 
 void TilePalettePanel::OnGridSelectionChanged(int32 column0, int32 row0, int32 column1, int32 row1)
@@ -920,7 +991,7 @@ void TilePalettePanel::SyncFromEditContext()
     }
 
     if (m_EditContext->TileSet().IsNull())
-        SetHint("Assign a tileset to start painting.");
+        SetHint(std::string());
     else if (m_Grid != nullptr && !m_Grid->HasSelection())
         SetHint("Drag across the palette to pick the tiles a stroke stamps.");
     else if (!m_EditContext->HasTargetLayer())
@@ -947,12 +1018,12 @@ void TilePalettePanel::ShowGridOrEmptyState(bool hasTiles)
         else
             m_GridBar->AddClass("hidden");
     }
-    if (m_EmptyStateLabel != nullptr)
+    if (m_EmptyStateContainer != nullptr)
     {
         if (hasTiles)
-            m_EmptyStateLabel->AddClass("hidden");
+            m_EmptyStateContainer->AddClass("hidden");
         else
-            m_EmptyStateLabel->RemoveClass("hidden");
+            m_EmptyStateContainer->RemoveClass("hidden");
     }
 }
 
@@ -1284,8 +1355,66 @@ void TilePalettePanel::OnLayerTargeted()
     SyncFromEditContext();
 }
 
+void TilePalettePanel::OnOwnerManagerChanged(UIManager* owner)
+{
+    DockPanel::OnOwnerManagerChanged(owner);
+    LoadDeclarativeControls(owner);
+}
+
+void TilePalettePanel::LoadDeclarativeControls(UIManager* owner)
+{
+    if (m_DeclarativeControlsLoaded || owner == nullptr)
+        return;
+    m_DeclarativeControlsLoaded = true;
+
+    if (m_TileSetRow != nullptr &&
+        owner->InstantiateLayoutChildrenFromAssetPath(
+            m_TileSetRow, "editor:UI/controls/TilePalette/TilePaletteTileSetActions.uxml"))
+    {
+        if (auto* editBtn = dynamic_cast<Button*>(m_TileSetRow->FindById("TilePaletteEditTileSet"_sid)))
+        {
+            m_EditTileSetButton = editBtn;
+            editBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+                if (m_OnOpenTileSetEditor && !m_LoadedTileSet.IsNull())
+                    m_OnOpenTileSetEditor(m_LoadedTileSet);
+            });
+        }
+        if (auto* openBtn = dynamic_cast<Button*>(m_TileSetRow->FindById("TilePaletteOpenTileSetEditor"_sid)))
+        {
+            openBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+                if (m_OnOpenTileSetEditor)
+                    m_OnOpenTileSetEditor(GUID::Null());
+            });
+        }
+    }
+
+    if (m_GridPane != nullptr &&
+        owner->InstantiateLayoutChildrenFromAssetPath(
+            m_GridPane, "editor:UI/controls/TilePalette/TilePaletteEmptyState.uxml"))
+    {
+        m_EmptyStateContainer = m_GridPane->FindById("TilePaletteEmptyState"_sid);
+        if (m_EmptyStateContainer != nullptr)
+        {
+            if (auto* openBtn =
+                    dynamic_cast<Button*>(m_EmptyStateContainer->FindById("TilePaletteEmptyOpenEditor"_sid)))
+            {
+                openBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+                    if (m_OnOpenTileSetEditor)
+                        m_OnOpenTileSetEditor(GUID::Null());
+                });
+            }
+            if (m_Grid != nullptr && !m_Grid->HasClass("hidden"))
+                m_EmptyStateContainer->AddClass("hidden");
+        }
+    }
+
+    GateEmptySections();
+}
+
 void TilePalettePanel::Update()
 {
+    if (!m_DeclarativeControlsLoaded)
+        LoadDeclarativeControls(GetOwnerManager());
     if (m_EditContext == nullptr)
         return;
 
@@ -1309,6 +1438,7 @@ void TilePalettePanel::Update()
         SyncFromEditContext();
     }
 
+    TryLoadDefaultSampleTileSet();
     ApplySplitOrientation();
     if (m_LayerList != nullptr)
         m_LayerList->Update();

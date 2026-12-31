@@ -1,6 +1,11 @@
 #include "TileMap/TileMapEditorIntegration.h"
 
+#include "AssetCore/AssetTypes.h"
+#include "Assets/AssetManager.h"
 #include "Editor/Registries/EditorMenuRegistry.h"
+#include "EditorPanelIds.h"
+#include "TileMap/TileMapAssetCreation.h"
+#include "Types/StringUtils.h"
 #include "Editor/Settings/EditorSettingsRegistry.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "Panels/ConfirmActionModal.h"
@@ -71,6 +76,8 @@ void TileMapEditorIntegration::Attach(const Services& services)
 {
     m_Context = services.Context;
     m_Scene = services.Scene;
+    m_Palette = services.Palette;
+    m_TileSetEditor = services.TileSetEditor;
     m_UI = services.UI;
     RegisterTilePaletteSettings();
     RegisterTileRulesEditor(m_EditContext, services.Panels);
@@ -83,6 +90,49 @@ void TileMapEditorIntegration::Attach(const Services& services)
     importItem.AppliesTo = [](const std::filesystem::path& file) { return IsTileMapSourceFile(file); };
     importItem.Action = [this](const std::filesystem::path& file) { ImportSource(file, /*overwrite*/ false); };
     EditorMenuRegistry::Get().RegisterAssetFileMenuItem(std::move(importItem));
+
+    EditorAssetFileMenuItemDescriptor createTileSetItem;
+    createTileSetItem.Path = "Create Tile Set";
+    createTileSetItem.Priority = -500;
+    createTileSetItem.AppliesTo = [](const std::filesystem::path& file)
+    {
+        return file.has_extension() &&
+               GetAssetTypeFromExtension(ToLowerAscii(file.extension().string())) == AssetType::Texture;
+    };
+    createTileSetItem.Action = [this](const std::filesystem::path& file)
+    {
+        if (!m_Context || !m_Context->Assets || !m_TileSetEditor)
+            return;
+        const GUID textureGuid = m_Context->Assets->ResolveAssetGuid(file);
+        if (textureGuid.IsNull())
+            return;
+        EditorPanelRegistry::Get().OpenPanel(EditorPanelIds::TileSetEditor);
+        m_TileSetEditor->OpenOrCreateForTexture(textureGuid);
+        const GUID tileSetGuid = m_TileSetEditor->CurrentTileSetGuid();
+        if (!tileSetGuid.IsNull())
+            m_EditContext->SetTileSet(tileSetGuid);
+    };
+    EditorMenuRegistry::Get().RegisterAssetFileMenuItem(std::move(createTileSetItem));
+
+    EditorDirectoryMenuItemDescriptor createTileMapDirItem;
+    createTileMapDirItem.Path = "Create/2D/Tilemap";
+    createTileMapDirItem.Priority = -950;
+    createTileMapDirItem.Action = [this](const std::filesystem::path& folder) -> EditorDirectoryItemOutcome
+    {
+        if (!m_Context || !m_Context->Assets)
+            return EditorDirectoryItemOutcome::CreateFailed();
+        std::filesystem::path createdPath;
+        GUID createdGuid;
+        std::string error;
+        if (!CreateTileMapAssetInDirectory(*m_Context->Assets, folder, m_EditContext->TileSet(),
+                                           createdPath, createdGuid, error))
+        {
+            Logger::Log::Error("Create/2D/Tilemap: {}", error);
+            return EditorDirectoryItemOutcome::CreateFailed();
+        }
+        return EditorDirectoryItemOutcome::Created(createdPath);
+    };
+    EditorMenuRegistry::Get().RegisterDirectoryMenuItem(std::move(createTileMapDirItem));
 
     if (TileSetEditorPanel* panel = services.TileSetEditor)
     {
@@ -105,6 +155,22 @@ void TileMapEditorIntegration::Attach(const Services& services)
             {
                 if (scene)
                     scene->SetActiveRegisteredTool(kTileMapPaintToolId);
+            });
+        panel->SetOnSelectEntity(services.SelectEntity);
+        panel->SetOnOpenTileSetEditor(
+            [this](const GUID& tileSetGuid)
+            {
+                EditorPanelRegistry::Get().OpenPanel(EditorPanelIds::TileSetEditor);
+                if (!tileSetGuid.IsNull() && m_TileSetEditor != nullptr)
+                    m_TileSetEditor->OpenTileSet(tileSetGuid);
+            });
+        panel->SetOnCreateTileSetFromTexture(
+            [this](const GUID& textureGuid) -> GUID
+            {
+                if (m_TileSetEditor == nullptr)
+                    return GUID::Null();
+                m_TileSetEditor->OpenOrCreateForTexture(textureGuid);
+                return m_TileSetEditor->CurrentTileSetGuid();
             });
         if (services.Panels)
         {

@@ -63,6 +63,12 @@ class TilePalettePanel : public DockPanel
      * silently do nothing until some other tool happened to be the tilemap one.
      */
     void SetOnToolActivated(std::function<void()> callback);
+    /** Opens the Tile Set Editor, optionally loading `tileSetGuid` when non-null. */
+    void SetOnOpenTileSetEditor(std::function<void(const GUID& tileSetGuid)> callback);
+    /** Creates or opens a `.tileset` for a dropped/picked sprite-sheet texture, returning its GUID. */
+    void SetOnCreateTileSetFromTexture(std::function<GUID(const GUID& textureGuid)> callback);
+    /** Selects a newly created scene tilemap entity in the Hierarchy and Scene View. */
+    void SetOnSelectEntity(std::function<void(ECS::EntityHandle)> callback);
 
     /// The shared authoring state this panel writes. Borrowed; outlives the panel.
     void SetEditContext(Editor::TileMapEditContext* editContext);
@@ -73,8 +79,12 @@ class TilePalettePanel : public DockPanel
     /** Whether the Scene View's active tool is the tile paint tool; dims the tool row when not. */
     void SetSceneToolArmed(bool armed);
 
+  protected:
+    void OnOwnerManagerChanged(UIManager* owner) override;
+
   private:
     void BuildLayout();
+    void LoadDeclarativeControls(UIManager* owner);
     std::unique_ptr<UIElement> BuildTileSetRow();
     std::unique_ptr<UIElement> BuildToolRow();
     std::unique_ptr<UIElement> BuildTerrainSection();
@@ -99,6 +109,8 @@ class TilePalettePanel : public DockPanel
     void OnTileSetChanged(const GUID& tileSet);
     /// Loads the tileset asset behind `tileSet` and refills the grid (clears it on failure).
     void ReloadTileSet(const GUID& tileSet);
+    /// One-shot default loader: picks the bundled sample tileset when nothing is assigned yet.
+    void TryLoadDefaultSampleTileSet();
     void OnGridSelectionChanged(int32 column0, int32 row0, int32 column1, int32 row1);
     /// The layer list retargeted the context: adopt the layer's tileset and re-sync.
     void OnLayerTargeted();
@@ -147,7 +159,9 @@ class TilePalettePanel : public DockPanel
     const EditorContext* m_Context = nullptr;
     Editor::TileMapEditContext* m_EditContext = nullptr;
 
+    UIElement* m_TileSetRow = nullptr;
     AssetField* m_TileSetField = nullptr;
+    Button* m_EditTileSetButton = nullptr;
     UIElement* m_ApplyTileSetAllRow = nullptr;
     TilePaletteGrid* m_Grid = nullptr;
     Checkbox* m_ScatterToggle = nullptr;
@@ -185,14 +199,20 @@ class TilePalettePanel : public DockPanel
     std::string m_GridStatus;
     // Stands in for the atlas grid until a tileset is assigned, so the panel
     // does not open on a large empty block with no explanation.
-    Label* m_EmptyStateLabel = nullptr;
+    UIElement* m_GridPane = nullptr;
+    UIElement* m_EmptyStateContainer = nullptr;
+    bool m_DeclarativeControlsLoaded = false;
     std::function<void()> m_OnToolActivated;
+    std::function<void(const GUID&)> m_OnOpenTileSetEditor;
+    std::function<GUID(const GUID&)> m_OnCreateTileSetFromTexture;
+    std::function<void(ECS::EntityHandle)> m_OnSelectEntity;
 
     std::vector<std::pair<Editor::TileMapTool, Button*>> m_ToolButtons;
 
     // Last observed TileMapEditContext::Version(); a mismatch drives SyncFromEditContext.
     uint64 m_SeenEditVersion = 0;
     GUID m_LoadedTileSet;
+    bool m_DefaultSampleAttempted = false;
     // The target as last followed, so a retarget that arrives from outside the
     // panel (the selection sync) adopts the layer's tileset like a row click.
     GUID m_FollowedTargetMap;

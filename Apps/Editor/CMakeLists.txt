@@ -5,6 +5,7 @@ set(EDITOR_SOURCES
     Source/TileMap/TileLayer/TileLayerCommands.cpp
     Source/TileMap/TileLayer/TileLayerEdits.cpp
     Source/TileMap/TileLayer/TileLayerSelection.cpp
+    Source/TileMap/TileMapAssetCreation.cpp
     Source/TileMap/TileMapEditCommand.cpp
     Source/TileMap/TileMapEditContext.cpp
     Source/TileMap/TileMapEditorIntegration.cpp

@@ -1,9 +1,16 @@
 #include "TileMap/TileLayer/TileLayerEdits.h"
+#include "TileMap/TileMapAssetCreation.h"
 #include "TileMap/TileReplaceEdit.h"
+#include "TileMap/TileSetAtlasLookup.h"
+#include "Assets/AssetManager.h"
+#include "Assets/AssetRegistry.h"
+#include "Assets/EditorAssetRegistrations.h"
+#include "StagedTestPaths.h"
 
 #include "TileMap/TileCellEncoding.h"
 #include "TileMap/TileMapAsset.h"
 #include "TileMap/TileMapData.h"
+#include "TileMap/TileSetAsset.h"
 #include "TileMapECS/TileMapRuntimeStore.h"
 
 #include <gtest/gtest.h>
@@ -161,4 +168,86 @@ TEST(TileLayerSnapshotTests, DiffersFromSeesEveryEditableField)
     b = a;
     b.Entries.clear();
     EXPECT_TRUE(b.DiffersFrom(a)) << "a different layer count is a difference";
+}
+
+TEST(TileMapAssetCreationTests, CreateTileMapAssetInDirectoryDeduplicatesAndBindsTileSet)
+{
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "TileMapAssetCreationTests_Root";
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    std::filesystem::create_directories(tempRoot, ec);
+
+    AssetManager assets;
+    ASSERT_TRUE(assets.Initialize(tempRoot));
+
+    const GUID tileSetGuid("44444444-4444-4444-4444-444444444444");
+    std::filesystem::path firstPath;
+    GUID firstGuid;
+    std::string error;
+    ASSERT_TRUE(Editor::CreateTileMapAssetInDirectory(assets, tempRoot, tileSetGuid, firstPath, firstGuid, error))
+        << error;
+    EXPECT_EQ(firstPath.filename().string(), "Untitled.tilemap");
+    EXPECT_FALSE(firstGuid.IsNull());
+
+    TileMap::TileMapAsset loaded(firstGuid, firstPath);
+    ASSERT_TRUE(loaded.Load());
+    ASSERT_EQ(loaded.Data().Layers().size(), 1u);
+    EXPECT_EQ(loaded.Data().Layers().front().Name, "Layer 1");
+    EXPECT_EQ(loaded.Data().Layers().front().TileSetGuid, tileSetGuid);
+
+    std::filesystem::path secondPath;
+    GUID secondGuid;
+    ASSERT_TRUE(Editor::CreateTileMapAssetInDirectory(assets, tempRoot, GUID::Null(), secondPath, secondGuid, error))
+        << error;
+    EXPECT_EQ(secondPath.filename().string(), "Untitled1.tilemap");
+    EXPECT_FALSE(secondGuid.IsNull());
+    EXPECT_NE(secondGuid, firstGuid);
+
+    assets.Shutdown();
+    std::filesystem::remove_all(tempRoot, ec);
+}
+
+TEST(TileMapAssetCreationTests, SampleTileSetLoadsAndResolvesPortableAtlasTexture)
+{
+    const std::filesystem::path tempRoot =
+        std::filesystem::temp_directory_path() / "TileMapSampleTileSetTests_Root";
+    const std::filesystem::path editorAssets = TestPaths::ExecutableDirectory() / "Assets";
+    ASSERT_TRUE(std::filesystem::exists(editorAssets / "Sample" / "SampleTileSet.tileset"))
+        << (editorAssets / "Sample" / "SampleTileSet.tileset").string();
+    ASSERT_TRUE(std::filesystem::exists(editorAssets / "Sample" / "SampleTileSet.png"))
+        << (editorAssets / "Sample" / "SampleTileSet.png").string();
+
+    std::error_code ec;
+    std::filesystem::remove_all(tempRoot, ec);
+    std::filesystem::create_directories(tempRoot, ec);
+
+    AssetManager assets;
+    ASSERT_TRUE(assets.Initialize(tempRoot));
+    ASSERT_TRUE(assets.RegisterSource(MakeEditorAssetSource(editorAssets)));
+
+    const GUID sampleGuid =
+        assets.ResolveAssetGuid("Sample/SampleTileSet.tileset", kAssetSourceAliasEditor);
+    ASSERT_FALSE(sampleGuid.IsNull());
+
+    AssetMetadata meta{};
+    ASSERT_TRUE(assets.GetRegistry().TryGetAssetMetadata(sampleGuid, meta));
+    ASSERT_FALSE(meta.Path.empty());
+
+    TileMap::TileSetAsset tileSet(sampleGuid, meta.Path);
+    ASSERT_TRUE(tileSet.Load());
+    EXPECT_EQ(tileSet.Columns(), 6);
+    EXPECT_EQ(tileSet.Rows(), 3);
+    EXPECT_EQ(tileSet.Tiles().size(), 18u);
+    EXPECT_EQ(tileSet.AtlasTexturePath(), "Sample/SampleTileSet.png");
+
+    const GUID resolvedAtlas =
+        Editor::ResolveTileSetAtlasTextureGuid(assets, tileSet, meta.Path);
+    const GUID expectedAtlas =
+        assets.ResolveAssetGuid("Sample/SampleTileSet.png", kAssetSourceAliasEditor);
+    EXPECT_FALSE(resolvedAtlas.IsNull());
+    EXPECT_EQ(resolvedAtlas, expectedAtlas);
+
+    assets.Shutdown();
+    std::filesystem::remove_all(tempRoot, ec);
 }

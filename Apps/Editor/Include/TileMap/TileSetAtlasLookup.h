@@ -6,10 +6,23 @@
 
 namespace GameEngine
 {
+class AssetManager;
 class AssetRegistry;
+namespace TileMap
+{
+class TileSetAsset;
+}
 
 namespace Editor
 {
+
+/**
+ * Resolves the atlas texture GUID for `tileSet`, accepting both a direct GUID
+ * and a portable path string in `atlasTexture` / `atlasTexturePath` (such as
+ * shipped sample or template tilesets).
+ */
+GUID ResolveTileSetAtlasTextureGuid(AssetManager& assets, const TileMap::TileSetAsset& tileSet,
+                                    const std::filesystem::path& tileSetPath);
 
 /**
  * The `.tileset` already bound to `atlasTexture`, or an empty path when no

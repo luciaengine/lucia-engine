@@ -6016,6 +6016,11 @@ bool EditorApplication::Initialize()
             tileMap.Palette = FindFirstPanelOfType<TilePalettePanel>(m_PanelStorage);
             tileMap.TileSetEditor = FindFirstPanelOfType<TileSetEditorPanel>(m_PanelStorage);
             tileMap.UI = main ? main->ui.get() : nullptr;
+            if (hierarchyPanel)
+            {
+                tileMap.SelectEntity = [hierarchyPanel](ECS::EntityHandle entity)
+                { hierarchyPanel->SelectEntity(entity); };
+            }
             m_TileMapEditor = std::make_unique<Editor::TileMapEditorIntegration>();
             m_TileMapEditor->Attach(tileMap);
         }

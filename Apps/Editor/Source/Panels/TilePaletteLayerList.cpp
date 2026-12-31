@@ -17,6 +17,8 @@
 #include "UI/UIManager.h"
 #include "Input/InputSystem.h"
 
+#include "Assets/AssetManager.h"
+#include "Assets/AssetRegistry.h"
 #include "Components/TileMap/TileMapLayerRef.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Entity.h"
@@ -134,7 +136,9 @@ void TilePaletteLayerList::BuildHeader()
 {
     auto header = std::make_unique<UIElement>();
     header->AddClass("tp-row");
-    header->AddChild(MakeLabel("tp-row-label", "Layers"));
+    auto headerLabel = MakeLabel("tp-row-label", "Layers");
+    m_HeaderLabel = headerLabel.get();
+    header->AddChild(std::move(headerLabel));
 
     auto add = MakeSmallButton("TilePaletteAddLayer", "Add", "Add a tile layer to this tilemap",
                                "tm-glyph-add-layer");
@@ -791,8 +795,38 @@ void TilePaletteLayerList::RebuildRows()
         (store != nullptr && !m_ListedMap.IsNull()) ? store->GetMap(m_ListedMap) : nullptr;
     if (data == nullptr)
     {
+        if (m_HeaderLabel != nullptr)
+            m_HeaderLabel->SetText("Layers");
+        UIManager* ui = GetOwnerManager();
+        if (ui != nullptr && ui->InstantiateLayoutChildrenFromAssetPath(
+                                 m_Rows, "editor:UI/controls/TilePalette/TilePaletteLayerEmptyState.uxml"))
+        {
+            if (auto* createBtn = dynamic_cast<Button*>(m_Rows->FindById("TilePaletteEmptyNewMap"_sid)))
+            {
+                createBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
+                    if (m_OnCreateMapRequested)
+                        m_OnCreateMapRequested();
+                });
+            }
+            return;
+        }
         m_Rows->AddChild(MakeLabel("tp-empty", "Select an entity with a Tile Map Layer component."));
         return;
+    }
+
+    if (m_HeaderLabel != nullptr)
+    {
+        std::string title = "Layers";
+        if (m_Context != nullptr && m_Context->Assets != nullptr && !m_ListedMap.IsNull())
+        {
+            AssetMetadata meta{};
+            if (m_Context->Assets->GetRegistry().TryGetAssetMetadata(m_ListedMap, meta) &&
+                !meta.Path.empty())
+            {
+                title = "Layers — " + meta.Path.stem().string();
+            }
+        }
+        m_HeaderLabel->SetText(title);
     }
 
     const GUID mapGuid = m_ListedMap;

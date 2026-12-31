@@ -48,6 +48,7 @@ public:
         TilePalettePanel* Palette = nullptr;
         TileSetEditorPanel* TileSetEditor = nullptr;
         UIManager* UI = nullptr; // hosts the import confirmation and notice
+        std::function<void(ECS::EntityHandle)> SelectEntity;
     };
 
     void Attach(const Services& services);
@@ -78,6 +79,8 @@ private:
     std::shared_ptr<TileMapEditContext> m_EditContext = std::make_shared<TileMapEditContext>();
     const EditorContext* m_Context = nullptr;
     SceneViewController* m_Scene = nullptr;
+    TilePalettePanel* m_Palette = nullptr;
+    TileSetEditorPanel* m_TileSetEditor = nullptr;
     UIManager* m_UI = nullptr;
     std::filesystem::path m_PendingImport;
     // The selection as last applied: its size, its last entry and the layer

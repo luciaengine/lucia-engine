@@ -911,6 +911,13 @@ void TileSetEditorPanel::OpenTileSetPath(const std::filesystem::path& path)
     SetStatus("Opened " + path.filename().string() + ".", false);
 }
 
+GUID TileSetEditorPanel::CurrentTileSetGuid() const
+{
+    if (!m_Document.IsOpen() || m_Document.Path().empty() || !m_Context || !m_Context->Assets)
+        return GUID::Null();
+    return m_Context->Assets->ResolveAssetGuid(m_Document.Path());
+}
+
 void TileSetEditorPanel::OpenOrCreateForTexture(const GUID& textureGuid)
 {
     const std::filesystem::path texturePath = AssetPathForGuid(textureGuid);
@@ -980,10 +987,14 @@ void TileSetEditorPanel::ShowLoadedAsset()
     m_AtlasWidthPx = tileSet->AtlasWidthPx();
     m_AtlasHeightPx = tileSet->AtlasHeightPx();
 
+    const GUID atlasTexture =
+        (m_Context && m_Context->Assets)
+            ? Editor::ResolveTileSetAtlasTextureGuid(*m_Context->Assets, *tileSet, m_Document.Path())
+            : tileSet->AtlasTexture();
     if (m_AtlasField)
-        m_AtlasField->SetValue(tileSet->AtlasTexture());
+        m_AtlasField->SetValue(atlasTexture);
     if (m_Preview)
-        m_Preview->SetAtlas(tileSet->AtlasTexture());
+        m_Preview->SetAtlas(atlasTexture);
 
     RequestAtlasSize();
     OnGridFieldChanged();

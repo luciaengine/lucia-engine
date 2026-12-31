@@ -1,0 +1,2 @@
+<Button id="TilePaletteEditTileSet" class="small secondary tp-tileset-row-btn hidden" text="Edit" tooltip="Open this tileset in the Tile Set Editor to adjust tile size, collisions, or terrains" />
+<Button id="TilePaletteOpenTileSetEditor" class="small secondary tp-tileset-row-btn" text="Tile Set Editor" tooltip="Open the Tile Set Editor to create or edit a tileset from a texture" />

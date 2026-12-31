@@ -1,0 +1,4 @@
+<UIElement class="tp-layer-empty-state">
+  <Label class="tp-empty" text="No tilemap selected. Select a Tile Map Layer entity, or create one in this scene." />
+  <Button id="TilePaletteEmptyNewMap" class="small secondary" text="Create Tilemap in Scene" tooltip="Create a new .tilemap asset and spawn a Tile Map Layer entity ready to paint" />
+</UIElement>

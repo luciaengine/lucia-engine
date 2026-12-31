@@ -1,0 +1,6 @@
+<UIElement id="TilePaletteEmptyState" class="tp-empty-state-host">
+  <UIElement class="tp-empty-state">
+    <Label class="tp-grid-empty" text="Drop a .tileset or sprite-sheet texture into Tileset above, or slice one in the Tile Set Editor." />
+    <Button id="TilePaletteEmptyOpenEditor" class="small secondary" text="Open Tile Set Editor" tooltip="Open the Tile Set Editor to slice a sprite-sheet texture into a .tileset" />
+  </UIElement>
+</UIElement>
