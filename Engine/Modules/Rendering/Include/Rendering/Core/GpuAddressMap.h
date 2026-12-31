@@ -83,8 +83,11 @@ class GpuAddressMap
 
         const uint32_t count = m_Count.load(std::memory_order_relaxed);
         uint32_t index = 0;
-        while (index < count && m_SortedIndices[index].load(std::memory_order_relaxed) != slot)
-            ++index;
+        for (; index < count; ++index)
+        {
+            if (m_SortedIndices[index].load(std::memory_order_relaxed) == slot)
+                break;
+        }
 
         if (index < count)
         {
