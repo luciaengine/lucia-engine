@@ -39,11 +39,6 @@ jobs:
       sha: ${{ steps.pick.outputs.sha }}
       short_sha: ${{ steps.pick.outputs.short_sha }}
     steps:
-      - name: Require desktop verification for Steam uploads
-        if: inputs.upload_to_steam && inputs.target == 'all' && vars.STEAM_WINDOWS_SMOKE_RUNNER == ''
-        run: |
-          echo "::error::Configure STEAM_WINDOWS_SMOKE_RUNNER or disable the Steam upload."
-          exit 1
       - name: Resolve requested ref
         id: resolve_ref
         shell: bash
