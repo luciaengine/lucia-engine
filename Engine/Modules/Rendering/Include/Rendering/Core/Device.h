@@ -1028,6 +1028,13 @@ struct RenderingDeviceCapabilities
     // and the device reports the feature bit. Used to gate the descriptor-buffer code
     // paths added during the descriptor-buffer migration.
     bool supportsDescriptorBuffer = false;
+    // True when VK_KHR_unified_image_layouts is enabled, keeping ordinary non-swapchain images in
+    // VK_IMAGE_LAYOUT_GENERAL so image barriers without layout transitions collapse to memory barriers.
+    bool supportsUnifiedImageLayouts = false;
+    // True when the physical device advertises VK_EXT_descriptor_heap (probed only; not enabled yet).
+    bool supportsDescriptorHeap = false;
+    // True when the physical device advertises VK_KHR_device_address_commands (probed only; not enabled yet).
+    bool supportsDeviceAddressCommands = false;
     // True when the device supports shader-side buffer device addresses
     // (Vulkan 1.2 bufferDeviceAddress feature). Gates VMA's
     // VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT and any caller wanting

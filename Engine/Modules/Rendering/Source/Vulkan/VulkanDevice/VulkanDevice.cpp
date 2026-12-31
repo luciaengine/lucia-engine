@@ -2881,6 +2881,64 @@ bool VulkanDevice::CreateLogicalDevice()
         }
     }
 
+    // VK_KHR_unified_image_layouts: keep ordinary non-swapchain images in VK_IMAGE_LAYOUT_GENERAL
+    // so barriers without layout transitions collapse to global memory barriers.
+    m_UnifiedImageLayoutsEnabled = false;
+#ifdef VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME
+    VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR unifiedLayoutsFeatures{};
+    unifiedLayoutsFeatures.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR;
+    const bool unifiedLayoutsRequested =
+        Platform::EnvironmentSwitchEnabled("GE_VK_UNIFIED_IMAGE_LAYOUTS", true) && !captureCompatDevice;
+    if (unifiedLayoutsRequested && CheckExtensionSupport(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME))
+    {
+        VkPhysicalDeviceUnifiedImageLayoutsFeaturesKHR supportedUnified{};
+        supportedUnified.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_UNIFIED_IMAGE_LAYOUTS_FEATURES_KHR;
+        VkPhysicalDeviceFeatures2 unifiedQry{};
+        unifiedQry.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        unifiedQry.pNext = &supportedUnified;
+        vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &unifiedQry);
+        if (supportedUnified.unifiedImageLayouts == VK_TRUE)
+        {
+            unifiedLayoutsFeatures.unifiedImageLayouts = VK_TRUE;
+            unifiedLayoutsFeatures.pNext = enabled13.pNext;
+            enabled13.pNext = &unifiedLayoutsFeatures;
+            m_Capabilities.supportsUnifiedImageLayouts = true;
+            m_UnifiedImageLayoutsEnabled = true;
+        }
+    }
+#endif
+
+    // Roadmap 2026 Phase-0 capability probing (query only; not enabled on vkCreateDevice yet).
+    m_DescriptorHeapSupported = false;
+#ifdef VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME
+    if (CheckExtensionSupport(VK_EXT_DESCRIPTOR_HEAP_EXTENSION_NAME))
+    {
+        VkPhysicalDeviceDescriptorHeapFeaturesEXT supportedHeap{};
+        supportedHeap.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_HEAP_FEATURES_EXT;
+        VkPhysicalDeviceFeatures2 heapQry{};
+        heapQry.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        heapQry.pNext = &supportedHeap;
+        vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &heapQry);
+        m_DescriptorHeapSupported = (supportedHeap.descriptorHeap == VK_TRUE);
+        m_Capabilities.supportsDescriptorHeap = m_DescriptorHeapSupported;
+    }
+#endif
+
+    m_DeviceAddressCommandsSupported = false;
+#ifdef VK_KHR_DEVICE_ADDRESS_COMMANDS_EXTENSION_NAME
+    if (CheckExtensionSupport(VK_KHR_DEVICE_ADDRESS_COMMANDS_EXTENSION_NAME))
+    {
+        VkPhysicalDeviceDeviceAddressCommandsFeaturesKHR supportedAddrCmd{};
+        supportedAddrCmd.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEVICE_ADDRESS_COMMANDS_FEATURES_KHR;
+        VkPhysicalDeviceFeatures2 addrCmdQry{};
+        addrCmdQry.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+        addrCmdQry.pNext = &supportedAddrCmd;
+        vkGetPhysicalDeviceFeatures2(m_PhysicalDevice, &addrCmdQry);
+        m_DeviceAddressCommandsSupported = (supportedAddrCmd.deviceAddressCommands == VK_TRUE);
+        m_Capabilities.supportsDeviceAddressCommands = m_DeviceAddressCommandsSupported;
+    }
+#endif
+
     // VK_KHR_acceleration_structure + VK_KHR_ray_query: enable when the device
     // supports the full set (RT shadow-mask lane, DirectionalShadowMode::RayTraced).
     // VK_KHR_deferred_host_operations is a hard extension dependency of
@@ -3278,6 +3336,12 @@ bool VulkanDevice::CreateLogicalDevice()
         // the device still has the extension on.
         m_DescriptorBufferExtensionEnabledOnDevice = true;
     }
+#ifdef VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME
+    if (m_UnifiedImageLayoutsEnabled)
+    {
+        deviceExtensions.push_back(VK_KHR_UNIFIED_IMAGE_LAYOUTS_EXTENSION_NAME);
+    }
+#endif
     if (m_RayQueryEnabledAtInit)
     {
         deviceExtensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
@@ -3531,6 +3595,8 @@ bool VulkanDevice::CreateLogicalDevice()
             fallback12.shaderSampledImageArrayNonUniformIndexing == VK_TRUE;
         m_DescriptorBufferEnabledAtInit = false;
         m_Capabilities.supportsDescriptorBuffer = false;
+        m_UnifiedImageLayoutsEnabled = false;
+        m_Capabilities.supportsUnifiedImageLayouts = false;
         // The fallback enables presentation and required portability extensions only.
         // Descriptor buffers remain disabled.
         m_DescriptorBufferExtensionEnabledOnDevice = false;
@@ -4100,6 +4166,9 @@ void VulkanDevice::QueryDeviceCapabilities()
     // before this function and sets m_Capabilities.supportsDescriptorBuffer, which the
     // above reset clobbers. Keep the runtime gate consistent.
     m_Capabilities.supportsDescriptorBuffer = m_DescriptorBufferEnabledAtInit;
+    m_Capabilities.supportsUnifiedImageLayouts = m_UnifiedImageLayoutsEnabled;
+    m_Capabilities.supportsDescriptorHeap = m_DescriptorHeapSupported;
+    m_Capabilities.supportsDeviceAddressCommands = m_DeviceAddressCommandsSupported;
     // Same stash pattern for Vulkan 1.2 bufferDeviceAddress — InitializeVMA reads this
     // to gate VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT.
     m_Capabilities.supportsBufferDeviceAddress = m_BufferDeviceAddressEnabledAtInit;
@@ -4704,6 +4773,12 @@ void VulkanDevice::PrintCapabilityReport() const
                           diagnostics.maxResourceDescriptorBufferRange, diagnostics.maxSamplerDescriptorBufferRange);
     }
     Logger::Log::Info("  maxPushDescriptors (VK_KHR_push_descriptor): {}", diagnostics.maxPushDescriptors);
+    Logger::Log::Info("  Unified image layouts (VK_KHR_unified_image_layouts) enabled: {}",
+                      m_Capabilities.supportsUnifiedImageLayouts);
+    Logger::Log::Info("  Descriptor heap (VK_EXT_descriptor_heap) supported (probed): {}",
+                      m_Capabilities.supportsDescriptorHeap);
+    Logger::Log::Info("  Device address commands (VK_KHR_device_address_commands) supported (probed): {}",
+                      m_Capabilities.supportsDeviceAddressCommands);
 }
 
 void VulkanDevice::LogGpuToolingState() const
@@ -13712,9 +13787,9 @@ VkRenderPass VulkanDevice::GetOrCreateRenderPass(
         ad.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         // Spec: initialLayout must not be UNDEFINED when loadOp == LOAD
         ad.initialLayout = (colorLoadOps[i] == VK_ATTACHMENT_LOAD_OP_LOAD)
-                               ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL
+                               ? ResolveImageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
                                : VK_IMAGE_LAYOUT_UNDEFINED;
-        ad.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        ad.finalLayout = ResolveImageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
         attachments.push_back(ad);
     }
 
@@ -13731,18 +13806,18 @@ VkRenderPass VulkanDevice::GetOrCreateRenderPass(
         ad.stencilStoreOp = stencilStoreOp;
         // Spec: initialLayout must not be UNDEFINED when loadOp == LOAD
         ad.initialLayout = (depthLoadOp == VK_ATTACHMENT_LOAD_OP_LOAD)
-                               ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL
+                               ? ResolveImageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)
                                : VK_IMAGE_LAYOUT_UNDEFINED;
-        ad.finalLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+        ad.finalLayout = ResolveImageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
         attachments.push_back(ad);
     }
 
     std::vector<VkAttachmentReference> colorRefs(colorCount);
     for (uint32_t i = 0; i < colorCount; ++i)
     {
-        colorRefs[i] = {i, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        colorRefs[i] = {i, ResolveImageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)};
     }
-    VkAttachmentReference depthRef{depthIndex, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL};
+    VkAttachmentReference depthRef{depthIndex, ResolveImageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL)};
 
     VkSubpassDescription subpass{};
     subpass.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
@@ -16400,11 +16475,11 @@ void VulkanDevice::UpdateDescriptorSet(DescriptorSetHandle descriptorSet, const 
                 else if (info.aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))
                 {
                     // Match barrier mapping (TranslateResourceStateToLayout(ResourceState::DepthRead))
-                    ii.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+                    ii.imageLayout = ResolveImageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
                 }
                 else
                 {
-                    ii.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                    ii.imageLayout = ResolveImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 }
             }
             else
@@ -16431,11 +16506,12 @@ void VulkanDevice::UpdateDescriptorSet(DescriptorSetHandle descriptorSet, const 
                      texture->format == VK_FORMAT_D24_UNORM_S8_UINT ||
                      texture->format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
                      texture->format == VK_FORMAT_X8_D24_UNORM_PACK32);
-                ii.imageLayout = texture->sampledInGeneralLayout
+                ii.imageLayout = ResolveImageLayout(
+                    texture->sampledInGeneralLayout
                         ? VK_IMAGE_LAYOUT_GENERAL
                         : (isDepthFmt
                         ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-                        : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                        : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
             }
             ii.sampler = VK_NULL_HANDLE;
             if (!DescriptorImageInfoIsComplete(ii, update.type))
@@ -16511,11 +16587,11 @@ void VulkanDevice::UpdateDescriptorSet(DescriptorSetHandle descriptorSet, const 
                 else if (info.aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))
                 {
                     // Match barrier mapping (TranslateResourceStateToLayout(ResourceState::DepthRead))
-                    ii.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+                    ii.imageLayout = ResolveImageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
                 }
                 else
                 {
-                    ii.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                    ii.imageLayout = ResolveImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 }
             }
             else
@@ -16542,11 +16618,12 @@ void VulkanDevice::UpdateDescriptorSet(DescriptorSetHandle descriptorSet, const 
                      texture->format == VK_FORMAT_D24_UNORM_S8_UINT ||
                      texture->format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
                      texture->format == VK_FORMAT_X8_D24_UNORM_PACK32);
-                ii.imageLayout = texture->sampledInGeneralLayout
+                ii.imageLayout = ResolveImageLayout(
+                    texture->sampledInGeneralLayout
                         ? VK_IMAGE_LAYOUT_GENERAL
                         : (isDepthFmt
                         ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-                        : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+                        : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL));
             }
             // Assign sampler for COMBINED_IMAGE_SAMPLER
             if (i < update.samplers.size())
@@ -16796,11 +16873,11 @@ void VulkanDevice::UpdateDescriptorSetBatch(DescriptorSetHandle descriptorSet, s
                     if (update.type != DescriptorType::StorageImage && info.sampledInGeneral)
                         ii.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
                     else if (info.aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))
-                        ii.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+                        ii.imageLayout = ResolveImageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
                     else
-                        ii.imageLayout = (update.type == DescriptorType::StorageImage)
+                        ii.imageLayout = ResolveImageLayout((update.type == DescriptorType::StorageImage)
                                              ? VK_IMAGE_LAYOUT_GENERAL
-                                             : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                                             : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 }
                 else
                 {
@@ -16834,9 +16911,9 @@ void VulkanDevice::UpdateDescriptorSetBatch(DescriptorSetHandle descriptorSet, s
                              texture->format == VK_FORMAT_D24_UNORM_S8_UINT ||
                              texture->format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
                              texture->format == VK_FORMAT_X8_D24_UNORM_PACK32);
-                        ii.imageLayout = isDepthFmt
+                        ii.imageLayout = ResolveImageLayout(isDepthFmt
                                 ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-                                : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                                : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                     }
                 }
                 ii.sampler = VK_NULL_HANDLE;
@@ -16961,11 +17038,11 @@ void VulkanDevice::PushDescriptorSet(VkCommandBuffer commandBuffer,
                 if (w.Type != DescriptorType::StorageImage && info.sampledInGeneral)
                     ii.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
                 else if (info.aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))
-                    ii.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+                    ii.imageLayout = ResolveImageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
                 else
-                    ii.imageLayout = (w.Type == DescriptorType::StorageImage)
+                    ii.imageLayout = ResolveImageLayout((w.Type == DescriptorType::StorageImage)
                                          ? VK_IMAGE_LAYOUT_GENERAL
-                                         : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                                         : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
             else
             {
@@ -16983,9 +17060,9 @@ void VulkanDevice::PushDescriptorSet(VkCommandBuffer commandBuffer,
                          tex->format == VK_FORMAT_D24_UNORM_S8_UINT ||
                          tex->format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
                          tex->format == VK_FORMAT_X8_D24_UNORM_PACK32);
-                    ii.imageLayout = isDepthFmt
+                    ii.imageLayout = ResolveImageLayout(isDepthFmt
                                          ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-                                         : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                                         : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
                 }
             }
             if (w.Type == DescriptorType::CombinedImageSampler)
@@ -17782,8 +17859,8 @@ void VulkanDevice::WriteDescriptorBufferUpdate(DescriptorSetHandle handle, const
                 if (viewInfo.sampledInGeneral)
                     return VK_IMAGE_LAYOUT_GENERAL;
                 if (viewInfo.aspect & (VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT))
-                    return VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
-                return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                    return ResolveImageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
+                return ResolveImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
             }
             if (el < update.textures.size())
             {
@@ -17801,10 +17878,10 @@ void VulkanDevice::WriteDescriptorBufferUpdate(DescriptorSetHandle handle, const
                          tex->format == VK_FORMAT_D32_SFLOAT_S8_UINT ||
                          tex->format == VK_FORMAT_X8_D24_UNORM_PACK32);
                     if (isDepthFmt)
-                        return VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL;
+                        return ResolveImageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL);
                 }
             }
-            return VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+            return ResolveImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         };
         switch (update.type)
         {
@@ -18011,9 +18088,9 @@ bool VulkanDevice::WriteCombinedImageSamplerDescriptor(const DescriptorBufferAll
     VkDescriptorImageInfo imageInfo{};
     imageInfo.sampler     = vkSampler;
     imageInfo.imageView   = view;
-    imageInfo.imageLayout = (texInfo && texInfo->sampledInGeneralLayout)
+    imageInfo.imageLayout = ResolveImageLayout((texInfo && texInfo->sampledInGeneralLayout)
                                 ? VK_IMAGE_LAYOUT_GENERAL
-                                : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+                                : VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 
     VkDescriptorGetInfoEXT gi{};
     gi.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_GET_INFO_EXT;

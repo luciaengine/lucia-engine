@@ -283,6 +283,28 @@ class VulkanDevice : public IDevice
     DescriptorAllocatorStats GetDescriptorAllocatorStats() const override;
     bool GetPipelinePushConstantInfo(PipelineHandle pipeline, PipelinePushConstantInfo& outInfo) const override;
 
+    bool UsesUnifiedImageLayouts() const { return m_UnifiedImageLayoutsEnabled; }
+    static VkImageLayout ResolveUnifiedImageLayout(VkImageLayout specializedLayout, bool unifiedEnabled,
+                                                   bool isSwapchain = false)
+    {
+        if (!unifiedEnabled || isSwapchain)
+            return specializedLayout;
+        switch (specializedLayout)
+        {
+        case VK_IMAGE_LAYOUT_UNDEFINED:
+        case VK_IMAGE_LAYOUT_PREINITIALIZED:
+        case VK_IMAGE_LAYOUT_PRESENT_SRC_KHR:
+        case VK_IMAGE_LAYOUT_SHARED_PRESENT_KHR:
+            return specializedLayout;
+        default:
+            return VK_IMAGE_LAYOUT_GENERAL;
+        }
+    }
+    VkImageLayout ResolveImageLayout(VkImageLayout specializedLayout, bool isSwapchain = false) const
+    {
+        return ResolveUnifiedImageLayout(specializedLayout, m_UnifiedImageLayoutsEnabled, isSwapchain);
+    }
+
     // Optional lightweight per-frame bind counters
     DebugBindCounters DebugGetBindCounters() const override;
     void DebugResetBindCounters() override;
@@ -2303,6 +2325,9 @@ class VulkanDevice : public IDevice
     // Mirrors m_Capabilities.supportsDescriptorBuffer, but persists across the
     // QueryDeviceCapabilities() m_Capabilities-reset so the cap is rehydratable.
     bool m_DescriptorBufferEnabledAtInit = false;
+    bool m_UnifiedImageLayoutsEnabled = false;
+    bool m_DescriptorHeapSupported = false;
+    bool m_DeviceAddressCommandsSupported = false;
     // Effective interpolation support of the created device, retained across capability refreshes.
     bool m_ShaderInterpolationFunctionsEnabledAtInit = false;
     // Stash for Vulkan 1.2 hostQueryReset. Set in CreateLogicalDevice and

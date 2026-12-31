@@ -2511,7 +2511,7 @@ void VulkanCommandList::BeginRenderPass(const RenderPassDesc& desc)
             if (!th.IsValid() || !m_Device || !m_Device->IsSwapchainTextureHandle(th))
                 return;
             const VkImageLayout tracked = m_Device->GetTrackedSwapchainImageLayout(th);
-            if (tracked == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+            if (tracked == m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL))
                 return; // already known-good
             // Force a transition to RenderTarget (COLOR_ATTACHMENT_OPTIMAL). oldLayout is resolved in BarrierBatch
             // using the device's swapchain layout tracker when available (PRESENT), otherwise UNDEFINED.
@@ -2536,7 +2536,7 @@ void VulkanCommandList::BeginRenderPass(const RenderPassDesc& desc)
                 tracked = it->second;
             else
                 tracked = m_Device->GetTrackedImageLayout(th);
-            if (tracked == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL)
+            if (tracked == m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL))
                 return;
             ResourceState srcState = ResourceState::Undefined;
             if (tracked == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
@@ -2593,7 +2593,8 @@ void VulkanCommandList::BeginRenderPass(const RenderPassDesc& desc)
             }
             ai.imageView = selectedView;
 
-            ai.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+            ai.imageLayout = m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                                            m_Device->IsSwapchainTextureHandle(th));
             const bool doClear = (desc.clearColor[i] || desc.colorLoadOp[i] == RenderPassDesc::LoadOp::Clear);
             ai.loadOp = doClear ? VK_ATTACHMENT_LOAD_OP_CLEAR
                                 : (desc.colorLoadOp[i] == RenderPassDesc::LoadOp::Load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_DONT_CARE);
@@ -2627,7 +2628,9 @@ void VulkanCommandList::BeginRenderPass(const RenderPassDesc& desc)
                         resolveView = m_Device->GetVkImageView(desc.resolveColorTargets[i]);
                     }
                     ai.resolveImageView = resolveView;
-                    ai.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                    ai.resolveImageLayout = m_Device->ResolveImageLayout(
+                        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                        m_Device->IsSwapchainTextureHandle(desc.resolveColorTargets[i]));
                     // Resolve mode: default based on format unless overridden by RenderPassDesc
                     VkFormat srcFmt = m_Device->GetVkImageFormat(desc.colorTargets[i]);
                     auto isIntegerColorFormat = [](VkFormat f) -> bool
@@ -2720,8 +2723,9 @@ void VulkanCommandList::BeginRenderPass(const RenderPassDesc& desc)
                 depthAttach.imageView = depthView;
             }
             // Use conservative combined layouts for widest compatibility (avoid DEPTH_ATTACHMENT_OPTIMAL unless features are enabled)
-            depthAttach.imageLayout = desc.depthReadOnly ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-                                                         : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            depthAttach.imageLayout = m_Device->ResolveImageLayout(
+                desc.depthReadOnly ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                   : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
             // If read-only is requested, do not clear; force LOAD to avoid invalid CLEAR with read-only layout.
             // The store op arrives as StoreOp::None for a read-only attachment
             // (RGPassBuilder::AttachDepth) — contents preserved, no write. STORE
@@ -2753,7 +2757,8 @@ void VulkanCommandList::BeginRenderPass(const RenderPassDesc& desc)
                     resolveDepthView = m_Device->GetVkImageView(desc.resolveDepthTarget);
                 }
                 depthAttach.resolveImageView = resolveDepthView;
-                depthAttach.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                depthAttach.resolveImageLayout =
+                    m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
                 depthAttach.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT; // widely supported for depth
                 VkResolveModeFlagBits requestedDepth = depthAttach.resolveMode;
                 if (desc.useDepthResolveMode)
@@ -2808,8 +2813,9 @@ void VulkanCommandList::BeginRenderPass(const RenderPassDesc& desc)
             {
                 stencilAttach.imageView = m_Device->GetVkImageView(desc.depthTarget);
                 // When the format has a stencil aspect, prefer combined layout for widest compatibility
-                stencilAttach.imageLayout = desc.depthReadOnly ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-                                                               : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+                stencilAttach.imageLayout = m_Device->ResolveImageLayout(
+                    desc.depthReadOnly ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                       : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
                 // If read-only, clearing is not valid; force LOAD
                 if (desc.depthReadOnly)
                     stencilAttach.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
@@ -2838,7 +2844,8 @@ void VulkanCommandList::BeginRenderPass(const RenderPassDesc& desc)
                             resolveStencilView = m_Device->GetVkImageView(desc.resolveStencilTarget);
                         }
                         stencilAttach.resolveImageView = resolveStencilView;
-                        stencilAttach.resolveImageLayout = VK_IMAGE_LAYOUT_STENCIL_ATTACHMENT_OPTIMAL;
+                        stencilAttach.resolveImageLayout =
+                            m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_STENCIL_ATTACHMENT_OPTIMAL);
                         stencilAttach.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
                         VkResolveModeFlagBits requestedStencil = stencilAttach.resolveMode;
                         if (desc.useStencilResolveMode)
@@ -2957,7 +2964,8 @@ void VulkanCommandList::BeginRenderPass(const RenderPassDesc& desc)
                 const auto& caps = m_Device->GetCapabilities();
                 shadingRateAttach.sType = VK_STRUCTURE_TYPE_RENDERING_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR;
                 shadingRateAttach.imageView = vrsView;
-                shadingRateAttach.imageLayout = VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
+                shadingRateAttach.imageLayout =
+                    m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR);
                 shadingRateAttach.shadingRateAttachmentTexelSize.width =
                     desc.shadingRateTexelWidth > 0u ? desc.shadingRateTexelWidth : std::max(1u, caps.vrsTileWidth);
                 shadingRateAttach.shadingRateAttachmentTexelSize.height =
@@ -2965,7 +2973,7 @@ void VulkanCommandList::BeginRenderPass(const RenderPassDesc& desc)
                 shadingRateAttach.pNext = ri.pNext;
                 ri.pNext = &shadingRateAttach;
                 m_SubresourceLayouts[MakeSubKey(desc.shadingRateImage, 0u, 0u)] =
-                    VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
+                    m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR);
             }
         }
         m_DynamicRenderingBegun = true;
@@ -2978,14 +2986,16 @@ void VulkanCommandList::BeginRenderPass(const RenderPassDesc& desc)
             {
                 uint32_t baseMip = desc.useColorView[i] ? desc.colorViewDesc[i].baseMip : 0u;
                 uint32_t baseLayer = desc.useColorView[i] ? desc.colorViewDesc[i].baseLayer : 0u;
-                m_SubresourceLayouts[MakeSubKey(th, baseMip, baseLayer)] = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+                m_SubresourceLayouts[MakeSubKey(th, baseMip, baseLayer)] =
+                    m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                                                 m_Device->IsSwapchainTextureHandle(th));
             }
         }
         if (useDepth && desc.depthTarget != INVALID_HANDLE)
         {
-            VkImageLayout depthLayoutSeed = desc.depthReadOnly
-                                                ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
-                                                : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
+            VkImageLayout depthLayoutSeed = m_Device->ResolveImageLayout(
+                desc.depthReadOnly ? VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL
+                                   : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
             uint32_t baseMip = desc.useDepthView ? desc.depthViewDesc.baseMip : 0u;
             uint32_t baseLayer = desc.useDepthView ? desc.depthViewDesc.baseLayer : 0u;
             m_SubresourceLayouts[MakeSubKey(desc.depthTarget, baseMip, baseLayer)] = depthLayoutSeed;
@@ -3594,8 +3604,12 @@ bool VulkanCommandList::CopyTextureRegions(TextureHandle src, TextureHandle dst,
         TextureUsagePolicy::RecordTransferUse(dst, TextureUsage::TransferDst, "CopyTextureRegions(dst)");
     }
 
-    vkCmdCopyImage(m_CommandBuffer, srcImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dstImage,
-                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, static_cast<uint32_t>(vkRegions.size()), vkRegions.data());
+    const VkImageLayout srcCopyLayout = m_Device->ResolveImageLayout(
+        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_Device->IsSwapchainTextureHandle(src));
+    const VkImageLayout dstCopyLayout = m_Device->ResolveImageLayout(
+        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, m_Device->IsSwapchainTextureHandle(dst));
+    vkCmdCopyImage(m_CommandBuffer, srcImage, srcCopyLayout, dstImage,
+                   dstCopyLayout, static_cast<uint32_t>(vkRegions.size()), vkRegions.data());
 
     for (const TextureRegionCopy& region : regions)
     {
@@ -3676,8 +3690,12 @@ bool VulkanCommandList::RecordTextureCopy(TextureHandle src, uint32_t srcLayer, 
         }
         copyRegion.extent = {e.width, e.height, 1};
 
-        vkCmdCopyImage(m_CommandBuffer, srcImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                       dstImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copyRegion);
+        const VkImageLayout srcCopyLayout = m_Device->ResolveImageLayout(
+            VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_Device->IsSwapchainTextureHandle(src));
+        const VkImageLayout dstCopyLayout = m_Device->ResolveImageLayout(
+            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, m_Device->IsSwapchainTextureHandle(dst));
+        vkCmdCopyImage(m_CommandBuffer, srcImage, srcCopyLayout,
+                       dstImage, dstCopyLayout, 1, &copyRegion);
     }
     // Track resource usage (coarse): src read, dst write
     if (src != INVALID_HANDLE)
@@ -4068,8 +4086,10 @@ void VulkanCommandList::RecordBarrierBatch(std::span<const ResourceBarrier> barr
                 imgBarrier.subresourceRange.baseArrayLayer = barrier.subresource.baseLayer;
                 imgBarrier.subresourceRange.layerCount = barrier.subresource.layerCount;
 
-                imgBarrier.oldLayout = resolveOldLayout(barrier, isSwapchainImage);
-                imgBarrier.newLayout = VulkanMappings::TranslateResourceStateToLayout(barrier.stateAfter);
+                imgBarrier.oldLayout =
+                    m_Device->ResolveImageLayout(resolveOldLayout(barrier, isSwapchainImage), isSwapchainImage);
+                imgBarrier.newLayout = m_Device->ResolveImageLayout(
+                    VulkanMappings::TranslateResourceStateToLayout(barrier.stateAfter), isSwapchainImage);
 
                 WatchImageBarrierIfWatched(imgBarrier.image, imgBarrier.oldLayout,
                                            imgBarrier.newLayout, imgBarrier.subresourceRange,
@@ -4192,8 +4212,10 @@ void VulkanCommandList::RecordBarrierBatch(std::span<const ResourceBarrier> barr
             img2.srcAccessMask = srcAccess;
             img2.dstStageMask = dstStage;
             img2.dstAccessMask = dstAccess;
-            img2.oldLayout = resolveOldLayout(barrier, isSwapchainImage);
-            img2.newLayout = VulkanMappings::TranslateResourceStateToLayout(barrier.stateAfter);
+            img2.oldLayout =
+                m_Device->ResolveImageLayout(resolveOldLayout(barrier, isSwapchainImage), isSwapchainImage);
+            img2.newLayout = m_Device->ResolveImageLayout(
+                VulkanMappings::TranslateResourceStateToLayout(barrier.stateAfter), isSwapchainImage);
             img2.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             img2.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
             img2.image = image;
@@ -4205,7 +4227,24 @@ void VulkanCommandList::RecordBarrierBatch(std::span<const ResourceBarrier> barr
 
             WatchImageBarrierIfWatched(img2.image, img2.oldLayout, img2.newLayout,
                                        img2.subresourceRange, "BarrierBatch/sync2");
-            imgBarriers[imgCount++] = img2;
+            // With VK_KHR_unified_image_layouts enabled, ordinary images stay in GENERAL; emit a
+            // global VkMemoryBarrier2 instead of a per-image barrier when no layout transition occurs.
+            if (m_Device->UsesUnifiedImageLayouts() && !isSwapchainImage &&
+                img2.oldLayout == VK_IMAGE_LAYOUT_GENERAL && img2.newLayout == VK_IMAGE_LAYOUT_GENERAL &&
+                img2.srcQueueFamilyIndex == img2.dstQueueFamilyIndex)
+            {
+                VkMemoryBarrier2 mem2{};
+                mem2.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER_2;
+                mem2.srcStageMask = img2.srcStageMask;
+                mem2.srcAccessMask = img2.srcAccessMask;
+                mem2.dstStageMask = img2.dstStageMask;
+                mem2.dstAccessMask = img2.dstAccessMask;
+                memBarriers[memCount++] = mem2;
+            }
+            else
+            {
+                imgBarriers[imgCount++] = img2;
+            }
 
 #if GE_ENABLE_DEBUG_BARRIERS
             // Debug capture per barrier
@@ -4541,7 +4580,9 @@ void VulkanCommandList::CopyTextureToBuffer(TextureHandle srcTexture, BufferHand
     region.imageExtent = {width, height, 1};
 
     // Copy image to buffer
-    vkCmdCopyImageToBuffer(m_CommandBuffer, srcImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dstVkBuffer, 1, &region);
+    const VkImageLayout srcCopyToBufLayout = m_Device->ResolveImageLayout(
+        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, m_Device->IsSwapchainTextureHandle(srcTexture));
+    vkCmdCopyImageToBuffer(m_CommandBuffer, srcImage, srcCopyToBufLayout, dstVkBuffer, 1, &region);
 
     // Make transfer writes visible to host reads when the queue is idle
     {
@@ -4663,12 +4704,17 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
             mip, rangeCopy.baseArrayLayer);
         return;
     }
+    const bool srcIsSwapchain = m_Device->IsSwapchainTextureHandle(srcTexture);
+    const VkImageLayout transferSrcLayout =
+        m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, srcIsSwapchain);
+    const VkImageLayout transferDstLayout =
+        m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, srcIsSwapchain);
     VkImageMemoryBarrier toSrc{};
     toSrc.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     toSrc.srcAccessMask = srcAccessMask; // make any prior writes visible
     toSrc.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-    toSrc.oldLayout = oldLayout;
-    toSrc.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    toSrc.oldLayout = m_Device->ResolveImageLayout(oldLayout, srcIsSwapchain);
+    toSrc.newLayout = transferSrcLayout;
     toSrc.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     toSrc.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     toSrc.image = srcImage;
@@ -4689,7 +4735,7 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
         0, nullptr,
         0, nullptr,
         1, &toSrc);
-    RecordTransferLayout(srcTexture, mip, rangeCopy.baseArrayLayer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    RecordTransferLayout(srcTexture, mip, rangeCopy.baseArrayLayer, transferSrcLayout);
     // Optional diagnostic: clear depth to 0.5 right before readback to validate copy path
     if (GameEngine::Platform::EnvironmentSwitchEnabled("GE_DEBUG_CLEAR_DEPTH_BEFORE_READBACK", false) &&
         aspectSingle == VK_IMAGE_ASPECT_DEPTH_BIT)
@@ -4699,8 +4745,8 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
         toDst.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         toDst.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
         toDst.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        toDst.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        toDst.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        toDst.oldLayout = transferSrcLayout;
+        toDst.newLayout = transferDstLayout;
         toDst.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         toDst.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         toDst.image = srcImage;
@@ -4713,7 +4759,7 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
             0, nullptr,
             0, nullptr,
             1, &toDst);
-        RecordTransferLayout(srcTexture, mip, rangeCopy.baseArrayLayer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        RecordTransferLayout(srcTexture, mip, rangeCopy.baseArrayLayer, transferDstLayout);
 
         if (TextureUsagePolicy::IsAuditEnabled())
         {
@@ -4728,7 +4774,7 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
         vkCmdClearDepthStencilImage(
             m_CommandBuffer,
             srcImage,
-            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+            transferDstLayout,
             &dsv,
             1, &rangeCopy);
 
@@ -4737,8 +4783,8 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
         backToSrc.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         backToSrc.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         backToSrc.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        backToSrc.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        backToSrc.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        backToSrc.oldLayout = transferDstLayout;
+        backToSrc.newLayout = transferSrcLayout;
         backToSrc.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         backToSrc.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         backToSrc.image = srcImage;
@@ -4751,7 +4797,7 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
             0, nullptr,
             0, nullptr,
             1, &backToSrc);
-        RecordTransferLayout(srcTexture, mip, rangeCopy.baseArrayLayer, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        RecordTransferLayout(srcTexture, mip, rangeCopy.baseArrayLayer, transferSrcLayout);
     }
 
     // Track resource usage (coarse)
@@ -4830,12 +4876,14 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
         tempRange.levelCount = 1;
         tempRange.baseArrayLayer = 0;
         tempRange.layerCount = 1;
+        const VkImageLayout tempDstLayout = m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        const VkImageLayout tempSrcLayout = m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         VkImageMemoryBarrier tempToDst{};
         tempToDst.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         tempToDst.srcAccessMask = 0;
         tempToDst.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         tempToDst.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-        tempToDst.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        tempToDst.newLayout = tempDstLayout;
         tempToDst.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         tempToDst.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         tempToDst.image = dstImage;
@@ -4884,8 +4932,8 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
             TextureUsagePolicy::RecordTransferUse(temp, TextureUsage::TransferDst, "ReadbackTempCopy(dst)");
         }
         vkCmdCopyImage(m_CommandBuffer,
-                       srcImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                       dstImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                       srcImage, transferSrcLayout,
+                       dstImage, tempDstLayout,
                        1, &ic);
 
         // Transition temp from TRANSFER_DST_OPTIMAL -> TRANSFER_SRC_OPTIMAL for copy-to-buffer
@@ -4893,8 +4941,8 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
         tempToSrc.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         tempToSrc.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
         tempToSrc.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        tempToSrc.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-        tempToSrc.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+        tempToSrc.oldLayout = tempDstLayout;
+        tempToSrc.newLayout = tempSrcLayout;
         tempToSrc.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         tempToSrc.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         tempToSrc.image = dstImage;
@@ -4926,9 +4974,10 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
     region.imageOffset = {static_cast<int32_t>(SrcX), static_cast<int32_t>(SrcY),
                           is3DTexture ? static_cast<int32_t>(layer) : 0};
     region.imageExtent = {width, height, is3DTexture ? copyDepth : 1u};
-    vkCmdCopyImageToBuffer(m_CommandBuffer, srcImage, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dstVkBuffer, 1, &region);
+    vkCmdCopyImageToBuffer(m_CommandBuffer, srcImage, transferSrcLayout, dstVkBuffer, 1, &region);
 
-    if (oldLayout != VK_IMAGE_LAYOUT_UNDEFINED && oldLayout != VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+    const VkImageLayout resolvedOldLayout = m_Device->ResolveImageLayout(oldLayout, srcIsSwapchain);
+    if (resolvedOldLayout != VK_IMAGE_LAYOUT_UNDEFINED && resolvedOldLayout != transferSrcLayout)
     {
         auto dstForLayout = [](VkImageLayout layout) -> SrcStageAccess
         {
@@ -4962,8 +5011,8 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
         restore.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         restore.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
         restore.dstAccessMask = dst.Access;
-        restore.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
-        restore.newLayout = oldLayout;
+        restore.oldLayout = transferSrcLayout;
+        restore.newLayout = resolvedOldLayout;
         restore.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         restore.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
         restore.image = srcImage;
@@ -4976,7 +5025,7 @@ void VulkanCommandList::CopyTextureSubresourceToBuffer(TextureHandle srcTexture,
             0, nullptr,
             0, nullptr,
             1, &restore);
-        RecordTransferLayout(srcTexture, mip, rangeCopy.baseArrayLayer, oldLayout);
+        RecordTransferLayout(srcTexture, mip, rangeCopy.baseArrayLayer, resolvedOldLayout);
     }
 
     // Make transfer writes visible to host reads when the queue is idle
@@ -5032,12 +5081,15 @@ void VulkanCommandList::ClearColorImageSubresource(TextureHandle texture, uint32
     }
     const SrcStageAccess src = SrcMasksForOldLayout(oldLayout);
 
+    const bool clearIsSwapchain = m_Device->IsSwapchainTextureHandle(texture);
+    const VkImageLayout clearDstLayout =
+        m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, clearIsSwapchain);
     VkImageMemoryBarrier toClear{};
     toClear.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     toClear.srcAccessMask = src.Access;
     toClear.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    toClear.oldLayout = oldLayout;
-    toClear.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    toClear.oldLayout = m_Device->ResolveImageLayout(oldLayout, clearIsSwapchain);
+    toClear.newLayout = clearDstLayout;
     toClear.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     toClear.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     toClear.image = img;
@@ -5051,10 +5103,10 @@ void VulkanCommandList::ClearColorImageSubresource(TextureHandle texture, uint32
         0, nullptr,
         1, &toClear);
     // Track layout after transition
-    RecordTransferLayout(texture, mip, layer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    RecordTransferLayout(texture, mip, layer, clearDstLayout);
 
     const VkClearColorValue clearValue = VulkanMappings::TranslateClearColor(color);
-    vkCmdClearColorImage(m_CommandBuffer, img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clearValue, 1, &range);
+    vkCmdClearColorImage(m_CommandBuffer, img, clearDstLayout, &clearValue, 1, &range);
 
     // Leave subresource in TRANSFER_DST_OPTIMAL; caller/graph will transition to TRANSFER_SRC_OPTIMAL if needed
 }
@@ -5206,12 +5258,15 @@ void VulkanCommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, T
         src.Access = VK_ACCESS_TRANSFER_WRITE_BIT;
     }
 
+    const bool dstIsSwapchain = m_Device->IsSwapchainTextureHandle(dstTexture);
+    const VkImageLayout uploadDstLayout =
+        m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, dstIsSwapchain);
     VkImageMemoryBarrier toDst{};
     toDst.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
     toDst.srcAccessMask = src.Access;
     toDst.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    toDst.oldLayout = oldLayout;
-    toDst.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    toDst.oldLayout = m_Device->ResolveImageLayout(oldLayout, dstIsSwapchain);
+    toDst.newLayout = uploadDstLayout;
     toDst.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     toDst.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     toDst.image = dstImage;
@@ -5224,7 +5279,7 @@ void VulkanCommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, T
         0, nullptr,
         0, nullptr,
         1, &toDst);
-    RecordTransferLayout(dstTexture, mip, range.baseArrayLayer, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    RecordTransferLayout(dstTexture, mip, range.baseArrayLayer, uploadDstLayout);
 
     // Buffer copies name one aspect; combined depth/stencil uploads carry depth.
     region.imageSubresource.aspectMask = (range.aspectMask & VK_IMAGE_ASPECT_DEPTH_BIT)
@@ -5235,7 +5290,7 @@ void VulkanCommandList::CopyBufferToTextureSubresource(BufferHandle srcBuffer, T
     region.imageOffset = {static_cast<int32_t>(dstX), static_cast<int32_t>(dstY),
                           is3DTexture ? static_cast<int32_t>(layer) : 0};
     region.imageExtent = {width, height, is3DTexture ? depth : 1u};
-    vkCmdCopyBufferToImage(m_CommandBuffer, srcVkBuffer, dstImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+    vkCmdCopyBufferToImage(m_CommandBuffer, srcVkBuffer, dstImage, uploadDstLayout, 1, &region);
 }
 
 void VulkanCommandList::BlitImageMip(TextureHandle texture, uint32_t srcMip, uint32_t dstMip, uint32_t layer)
@@ -5276,9 +5331,10 @@ void VulkanCommandList::BlitImageMip(TextureHandle texture, uint32_t srcMip, uin
 #if defined(DEBUG) || defined(_DEBUG)
 #endif
     // Assumes caller has transitioned src to TRANSFER_SRC_OPTIMAL and dst to TRANSFER_DST_OPTIMAL
+    const bool blitIsSwapchain = m_Device->IsSwapchainTextureHandle(texture);
     vkCmdBlitImage(m_CommandBuffer,
-                   img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-                   img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                   img, m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, blitIsSwapchain),
+                   img, m_Device->ResolveImageLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, blitIsSwapchain),
                    1, &blit, VK_FILTER_NEAREST);
 }
 
