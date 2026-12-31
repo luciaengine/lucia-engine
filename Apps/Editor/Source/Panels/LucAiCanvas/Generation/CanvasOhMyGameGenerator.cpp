@@ -1,4 +1,4 @@
-#include "Panels/LucAiCanvas/Generation/CanvasOhMyGameGenerator.h"
+#include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
 
 #include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
 #include "Types/PathUtils.h"
@@ -22,7 +22,7 @@ constexpr std::chrono::milliseconds kMediaGenerationTimeout = std::chrono::minut
 
 std::string MakeUniqueStem(const std::string& prefix)
 {
-    const auto now = std::chrono::system_clock::now().time_since_epoch();
+    const auto now = std::chrono::steady_clock::now().time_since_epoch();
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(now).count();
     std::random_device rd;
     return prefix + "_" + std::to_string(ms) + "_" + std::to_string(rd() % 10000);

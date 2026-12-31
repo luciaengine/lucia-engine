@@ -6,7 +6,7 @@
 
 #include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.h"
 #include "Panels/LucAiCanvas/CanvasBoard/OhMyGameBoardBridge.h"
-#include "Panels/LucAiCanvas/Generation/CanvasOhMyGameGenerator.h"
+#include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
 #include "Panels/ConfirmActionModal.h"
 #include "LoopbackServer.h"
 #include <nlohmann/json.hpp>

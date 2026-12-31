@@ -1,6 +1,8 @@
 #include "Panels/LucAiCanvas/CanvasBoard/OhMyGameBoardBridge.h"
 
 #include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
+#include "Types/FlatMap.h"
+#include "Types/FlatSet.h"
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 
@@ -11,8 +13,6 @@
 #include <chrono>
 #include <filesystem>
 #include <system_error>
-#include <unordered_map>
-#include <unordered_set>
 
 namespace GameEngine::Editor::LucAi
 {
@@ -204,7 +204,7 @@ OhMyGameBoardSyncResult ImportOhMyGameBoardJson(std::string_view boardDataJson,
     result.BoardId = JsonString(board, "id");
     result.BoardName = JsonString(board, "name");
 
-    std::unordered_map<std::string, std::string> assetPaths;
+    FlatMap<std::string, std::string> assetPaths;
     if (auto assetsIt = root.find("assets"); assetsIt != root.end() && assetsIt->is_object())
     {
         for (const auto& [assetId, assetObj] : assetsIt->items())
@@ -213,7 +213,7 @@ OhMyGameBoardSyncResult ImportOhMyGameBoardJson(std::string_view boardDataJson,
             {
                 const std::string p = JsonString(assetObj, "path");
                 if (!p.empty())
-                    assetPaths[assetId] = p;
+                    assetPaths.InsertOrAssign(assetId, p);
             }
         }
     }
@@ -225,10 +225,10 @@ OhMyGameBoardSyncResult ImportOhMyGameBoardJson(std::string_view boardDataJson,
     imported.Extensions["ohmygameBoardName"] =
         result.BoardName.empty() ? std::string("OhMyGame Board") : result.BoardName;
 
-    std::unordered_set<std::string> knownIds;
-    std::unordered_map<std::string, std::string> inlinePrompts;
-    std::unordered_map<std::string, std::string> promptSourceLinks;
-    std::unordered_map<std::string, std::string> refSourceLinks;
+    FlatSet<std::string> knownIds;
+    FlatMap<std::string, std::string> inlinePrompts;
+    FlatMap<std::string, std::string> promptSourceLinks;
+    FlatMap<std::string, std::string> refSourceLinks;
 
     if (auto nodesIt = board.find("nodes"); nodesIt != board.end() && nodesIt->is_array())
     {
@@ -259,8 +259,8 @@ OhMyGameBoardSyncResult ImportOhMyGameBoardJson(std::string_view boardDataJson,
             std::string assetPath;
             if (!assetId.empty())
             {
-                if (auto found = assetPaths.find(assetId); found != assetPaths.end())
-                    assetPath = MaterializeAsset(projectRoot, assetId, found->second);
+                if (const std::string* found = assetPaths.Find(assetId))
+                    assetPath = MaterializeAsset(projectRoot, assetId, *found);
             }
             if (assetPath.empty())
             {
@@ -271,10 +271,10 @@ OhMyGameBoardSyncResult ImportOhMyGameBoardJson(std::string_view boardDataJson,
 
             const std::string promptSource = JsonString(data, "promptSource");
             if (!promptSource.empty())
-                promptSourceLinks[id] = promptSource;
+                promptSourceLinks.InsertOrAssign(id, promptSource);
             const std::string source = JsonString(data, "source");
             if (!source.empty())
-                refSourceLinks[id] = source;
+                refSourceLinks.InsertOrAssign(id, source);
 
             Graph::Node node;
             if (type == "text" || type == "document")
@@ -303,7 +303,7 @@ OhMyGameBoardSyncResult ImportOhMyGameBoardJson(std::string_view boardDataJson,
                     if (!aspect.empty())
                         node.Parameters[kRatio] = aspect;
                     if (!promptText.empty())
-                        inlinePrompts[id] = promptText;
+                        inlinePrompts.InsertOrAssign(id, promptText);
                 }
                 else
                 {
@@ -323,7 +323,7 @@ OhMyGameBoardSyncResult ImportOhMyGameBoardJson(std::string_view boardDataJson,
                 if (!aspect.empty())
                     node.Parameters[kRatio] = aspect;
                 if (!promptText.empty())
-                    inlinePrompts[id] = promptText;
+                    inlinePrompts.InsertOrAssign(id, promptText);
                 if (!title.empty())
                     node.Parameters["title"] = title;
             }
@@ -333,7 +333,7 @@ OhMyGameBoardSyncResult ImportOhMyGameBoardJson(std::string_view boardDataJson,
                 if (!assetPath.empty())
                     node.Parameters[kResult] = assetPath;
                 if (!promptText.empty())
-                    inlinePrompts[id] = promptText;
+                    inlinePrompts.InsertOrAssign(id, promptText);
                 if (!title.empty())
                     node.Parameters["title"] = title;
             }
@@ -357,13 +357,13 @@ OhMyGameBoardSyncResult ImportOhMyGameBoardJson(std::string_view boardDataJson,
                 continue;
             }
 
-            knownIds.insert(id);
+            knownIds.Insert(id);
             imported.Nodes.push_back(std::move(node));
         }
     }
 
     auto addEdge = [&](const std::string& fromId, const std::string& toId, const std::string& explicitPort = {}) {
-        if (!knownIds.contains(fromId) || !knownIds.contains(toId) || fromId == toId)
+        if (!knownIds.Contains(fromId) || !knownIds.Contains(toId) || fromId == toId)
             return;
         const Graph::Node* source = imported.FindNode(fromId);
         const Graph::Node* target = imported.FindNode(toId);
@@ -411,11 +411,11 @@ OhMyGameBoardSyncResult ImportOhMyGameBoardJson(std::string_view boardDataJson,
         if (!target)
             continue;
         const std::string promptId = targetId + "_prompt";
-        if (knownIds.contains(promptId))
+        if (knownIds.Contains(promptId))
             continue;
         Graph::Node promptNode = MakeNode(promptId, kPrompt, target->PositionX - 320.0f, target->PositionY);
         promptNode.Parameters[kText] = promptText;
-        knownIds.insert(promptId);
+        knownIds.Insert(promptId);
         imported.Nodes.push_back(std::move(promptNode));
         addEdge(promptId, targetId, kPromptPort);
     }

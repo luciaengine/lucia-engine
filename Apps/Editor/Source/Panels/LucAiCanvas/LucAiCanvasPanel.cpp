@@ -13,7 +13,7 @@
 #include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardCollaboration.h"
 #include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.h"
 #include "Panels/LucAiCanvas/CanvasBoard/OhMyGameBoardBridge.h"
-#include "Panels/LucAiCanvas/Generation/CanvasOhMyGameGenerator.h"
+#include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
 #include "Editor/OhMyGame/OhMyGameClient.h"
 
 #include "AssetCore/GUID.h"

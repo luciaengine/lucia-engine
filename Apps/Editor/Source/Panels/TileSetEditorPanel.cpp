@@ -868,7 +868,7 @@ std::filesystem::path TileSetEditorPanel::TileSetPathForAtlas(const GUID& textur
     if (!m_Context || !m_Context->Assets)
         return stemPath;
 
-    const std::filesystem::path bound = Editor::FindTileSetForAtlas(
+    const std::filesystem::path bound = Editor::TileSetAtlasLookup::FindTileSetForAtlas(
         m_Context->Assets->GetRegistry(), textureGuid, stemPath);
     return bound.empty() ? stemPath : bound;
 }
@@ -989,7 +989,7 @@ void TileSetEditorPanel::ShowLoadedAsset()
 
     const GUID atlasTexture =
         (m_Context && m_Context->Assets)
-            ? Editor::ResolveTileSetAtlasTextureGuid(*m_Context->Assets, *tileSet, m_Document.Path())
+            ? Editor::TileSetAtlasLookup::ResolveTileSetAtlasTextureGuid(*m_Context->Assets, *tileSet, m_Document.Path())
             : tileSet->AtlasTexture();
     if (m_AtlasField)
         m_AtlasField->SetValue(atlasTexture);

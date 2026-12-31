@@ -854,7 +854,7 @@ void TilePalettePanel::ReloadTileSet(const GUID& tileSet)
     }
 
     const GUID atlasTexture =
-        Editor::ResolveTileSetAtlasTextureGuid(*m_Context->Assets, asset, metadata.Path);
+        Editor::TileSetAtlasLookup::ResolveTileSetAtlasTextureGuid(*m_Context->Assets, asset, metadata.Path);
     m_Grid->SetTileSet(atlasTexture, columns, rows, asset.TileWidthPx(),
                        asset.TileHeightPx(), std::move(cells));
     ShowGridOrEmptyState(true);

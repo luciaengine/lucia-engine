@@ -622,18 +622,15 @@ PathTracingService::~PathTracingService()
         if (m_PointSampler.IsValid())
             m_Device->DestroySampler(m_PointSampler);
         if (m_NetworkWeights.IsValid())
-            m_Device->DestroyBuffer(m_NetworkWeights);
+            DestroyOwnedBuffer(m_NetworkWeights);
         if (m_NetworkLayoutProbeReadback.IsValid())
-        {
-            m_Device->DestroyBuffer(m_NetworkLayoutProbeReadback);
-            m_NetworkLayoutProbeReadback = {};
-        }
+            DestroyOwnedBuffer(m_NetworkLayoutProbeReadback);
         if (m_EnvCdfBuf.IsValid())
-            m_Device->DestroyBuffer(m_EnvCdfBuf);
+            DestroyOwnedBuffer(m_EnvCdfBuf);
         if (m_RadianceCacheBuf.IsValid())
-            m_Device->DestroyBuffer(m_RadianceCacheBuf);
+            DestroyOwnedBuffer(m_RadianceCacheBuf);
         if (m_ActiveInstanceBuffer.IsValid() && (!m_GpuScene || m_ActiveInstanceBuffer.id != m_GpuScene->GetInstanceBuffer().id))
-            m_Device->DestroyBuffer(m_ActiveInstanceBuffer);
+            DestroyOwnedBuffer(m_ActiveInstanceBuffer);
     }
     if (m_RtPipeline)
     {
@@ -691,6 +688,13 @@ void PathTracingService::ReleaseViewBuffers()
         }
     }
     m_ViewBuffers.Clear();
+}
+
+void PathTracingService::DestroyOwnedBuffer(Rendering::BufferHandle& handle)
+{
+    if (m_Device && handle.IsValid())
+        m_Device->DestroyBuffer(handle);
+    handle = {};
 }
 
 void PathTracingService::TickDeferredReclaim()

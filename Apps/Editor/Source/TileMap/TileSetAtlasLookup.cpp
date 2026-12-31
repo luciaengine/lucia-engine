@@ -9,8 +9,8 @@ namespace GameEngine
 namespace Editor
 {
 
-GUID ResolveTileSetAtlasTextureGuid(AssetManager& assets, const TileMap::TileSetAsset& tileSet,
-                                    const std::filesystem::path& tileSetPath)
+GUID TileSetAtlasLookup::ResolveTileSetAtlasTextureGuid(AssetManager& assets, const TileMap::TileSetAsset& tileSet,
+                                                        const std::filesystem::path& tileSetPath)
 {
     if (!tileSet.AtlasTexture().IsNull())
         return tileSet.AtlasTexture();
@@ -25,8 +25,8 @@ GUID ResolveTileSetAtlasTextureGuid(AssetManager& assets, const TileMap::TileSet
     return resolved;
 }
 
-std::filesystem::path FindTileSetForAtlas(AssetRegistry& registry, const GUID& atlasTexture,
-                                          const std::filesystem::path& preferredPath)
+std::filesystem::path TileSetAtlasLookup::FindTileSetForAtlas(AssetRegistry& registry, const GUID& atlasTexture,
+                                                              const std::filesystem::path& preferredPath)
 {
     if (atlasTexture.IsNull())
         return {};

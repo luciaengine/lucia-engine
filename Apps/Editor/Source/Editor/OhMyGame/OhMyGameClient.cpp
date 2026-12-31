@@ -1,15 +1,14 @@
 #include "Editor/OhMyGame/OhMyGameClient.h"
 
 #include "Platform/HttpClient.h"
+#include "Types/StringUtils.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <cctype>
 #include <cstdlib>
 #include <fstream>
-#include <sstream>
-#include <unordered_map>
+#include <iterator>
 
 namespace GameEngine::Editor::OhMyGame
 {
@@ -21,14 +20,7 @@ constexpr std::chrono::milliseconds kDefaultCallWait = std::chrono::milliseconds
 constexpr std::chrono::milliseconds kDefaultPollWait = std::chrono::milliseconds(2000);
 constexpr size_t kMaxResponseBytes = size_t{16} * 1024 * 1024;
 
-std::string TrimAscii(std::string_view value)
-{
-    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.front())) != 0)
-        value.remove_prefix(1);
-    while (!value.empty() && std::isspace(static_cast<unsigned char>(value.back())) != 0)
-        value.remove_suffix(1);
-    return std::string(value);
-}
+using HttpHeaders = decltype(HttpClient::HttpResponse::headers);
 
 bool IsHttpUrl(std::string_view url)
 {
@@ -37,24 +29,13 @@ bool IsHttpUrl(std::string_view url)
 
 std::string ReadEnvString(const char* name)
 {
-#if defined(_WIN32)
-    char* raw = nullptr;
-    size_t len = 0;
-    if (_dupenv_s(&raw, &len, name) != 0 || raw == nullptr)
-        return {};
-    std::string value(raw);
-    std::free(raw);
-    return value;
-#else
     const char* raw = std::getenv(name);
     return raw ? std::string(raw) : std::string();
-#endif
 }
 
-std::unordered_map<std::string, std::string> BuildAuthHeaders(const Endpoint& endpoint,
-                                                              const std::filesystem::path& projectRoot = {})
+HttpHeaders BuildAuthHeaders(const Endpoint& endpoint, const std::filesystem::path& projectRoot = {})
 {
-    std::unordered_map<std::string, std::string> headers;
+    HttpHeaders headers;
     if (!endpoint.Token.empty())
         headers["Authorization"] = "Bearer " + endpoint.Token;
     if (!projectRoot.empty())
@@ -202,14 +183,14 @@ CallResult ParseEnvelope(const HttpClient::HttpResponse& response)
 
 std::filesystem::path DefaultHomeDirectory()
 {
-    if (const std::string envHome = TrimAscii(ReadEnvString("OMG_HOME")); !envHome.empty())
+    if (const std::string envHome = TrimWhitespace(ReadEnvString("OMG_HOME")); !envHome.empty())
         return std::filesystem::path(envHome);
 #if defined(_WIN32)
-    const std::string userProfile = TrimAscii(ReadEnvString("USERPROFILE"));
+    const std::string userProfile = TrimWhitespace(ReadEnvString("USERPROFILE"));
     if (!userProfile.empty())
         return std::filesystem::path(userProfile) / ".ohmygame";
 #else
-    const std::string home = TrimAscii(ReadEnvString("HOME"));
+    const std::string home = TrimWhitespace(ReadEnvString("HOME"));
     if (!home.empty())
         return std::filesystem::path(home) / ".ohmygame";
 #endif
@@ -218,7 +199,7 @@ std::filesystem::path DefaultHomeDirectory()
 
 std::string NormalizeBaseUrl(std::string_view url)
 {
-    std::string normalized = TrimAscii(url);
+    std::string normalized(TrimWhitespaceView(url));
     while (!normalized.empty() && normalized.back() == '/')
         normalized.pop_back();
     return normalized;
@@ -233,9 +214,8 @@ std::optional<Endpoint> ReadEndpointFile(const std::filesystem::path& homeDir)
     if (!file.is_open())
         return std::nullopt;
 
-    std::ostringstream buffer;
-    buffer << file.rdbuf();
-    const Json parsed = Json::parse(buffer.str(), nullptr, false);
+    const std::string content((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    const Json parsed = Json::parse(content, nullptr, false);
     if (!parsed.is_object())
         return std::nullopt;
 
@@ -243,7 +223,7 @@ std::optional<Endpoint> ReadEndpointFile(const std::filesystem::path& homeDir)
     if (auto it = parsed.find("url"); it != parsed.end() && it->is_string())
         endpoint.Url = NormalizeBaseUrl(it->get<std::string>());
     if (auto it = parsed.find("token"); it != parsed.end() && it->is_string())
-        endpoint.Token = TrimAscii(it->get<std::string>());
+        endpoint.Token = TrimWhitespace(it->get<std::string>());
     if (!IsHttpUrl(endpoint.Url) || endpoint.Token.empty())
         return std::nullopt;
 

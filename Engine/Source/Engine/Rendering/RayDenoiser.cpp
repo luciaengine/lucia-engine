@@ -198,8 +198,7 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
         void* mapped = m_Device->MapBuffer(m_NetworkWeights);
         if (!mapped)
         {
-            m_Device->DestroyBuffer(m_NetworkWeights);
-            m_NetworkWeights = {};
+            DestroyOwnedBuffer(m_NetworkWeights);
             return false;
         }
         std::memcpy(mapped, kRayDenoiserWeights, kModelSize);
@@ -282,8 +281,7 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
                 }
                 else
                 {
-                    m_Device->DestroyBuffer(m_NetworkLayoutProbeReadback);
-                    m_NetworkLayoutProbeReadback = {};
+                    DestroyOwnedBuffer(m_NetworkLayoutProbeReadback);
                     m_NetworkLayoutProbeDone = true;
                 }
             }
@@ -304,7 +302,7 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
             }
             if (readOk && words.back() == kRayDenoiserProbeSentinel)
             {
-                m_NetworkRegLayout = ClassifyRayDenoiserRegisterLayout(words.data(), words.size());
+                m_NetworkRegLayout = RayDenoiserLayout::ClassifyRegisterLayout(words.data(), words.size());
                 const char* layoutName = "Spill";
                 if (m_NetworkRegLayout == RayDenoiserRegisterLayout::LaneColumnWave32)
                     layoutName = "LaneColumnWave32";
@@ -320,19 +318,17 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
                     for (uint32_t t = 0u; t < dumpThreads; t += 2u)
                     {
                         Logger::Log::Info("PathTracing: RayDenoiser probe {}   {}",
-                                          DescribeRayDenoiserProbeLane(words.data(), t),
-                                          DescribeRayDenoiserProbeLane(words.data(), t + 1u));
+                                          RayDenoiserLayout::DescribeProbeLane(words.data(), t),
+                                          RayDenoiserLayout::DescribeProbeLane(words.data(), t + 1u));
                     }
                 }
-                m_Device->DestroyBuffer(m_NetworkLayoutProbeReadback);
-                m_NetworkLayoutProbeReadback = {};
+                DestroyOwnedBuffer(m_NetworkLayoutProbeReadback);
                 m_NetworkLayoutProbeDone = true;
             }
             else if (frame.FrameIndex() >= m_NetworkLayoutProbeFrame + 16u)
             {
                 Logger::Log::Warning("PathTracing: RayDenoiser INT8 register layout probe timed out; keeping Spill");
-                m_Device->DestroyBuffer(m_NetworkLayoutProbeReadback);
-                m_NetworkLayoutProbeReadback = {};
+                DestroyOwnedBuffer(m_NetworkLayoutProbeReadback);
                 m_NetworkLayoutProbeDone = true;
             }
         }

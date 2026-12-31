@@ -58036,50 +58036,50 @@ TEST(RenderPipelineDeclareTests, RayDenoiserRegisterLayoutClassifierAcceptsKnown
         return words;
     };
 
-    const auto laneColumn = buildProbe(RayDenoiserExpectedElementLaneColumnWave32);
-    EXPECT_EQ(ClassifyRayDenoiserRegisterLayout(laneColumn.data(), laneColumn.size()),
+    const auto laneColumn = buildProbe(RayDenoiserLayout::ExpectedElementLaneColumnWave32);
+    EXPECT_EQ(RayDenoiserLayout::ClassifyRegisterLayout(laneColumn.data(), laneColumn.size()),
               RayDenoiserRegisterLayout::LaneColumnWave32);
 
-    const auto pairedQuad = buildProbe(RayDenoiserExpectedElementPairedQuadWave32);
-    EXPECT_EQ(ClassifyRayDenoiserRegisterLayout(pairedQuad.data(), pairedQuad.size()),
+    const auto pairedQuad = buildProbe(RayDenoiserLayout::ExpectedElementPairedQuadWave32);
+    EXPECT_EQ(RayDenoiserLayout::ClassifyRegisterLayout(pairedQuad.data(), pairedQuad.size()),
               RayDenoiserRegisterLayout::PairedQuadWave32);
 
     // Truncated buffer and missing sentinel.
-    EXPECT_EQ(ClassifyRayDenoiserRegisterLayout(laneColumn.data(), laneColumn.size() - 1u),
+    EXPECT_EQ(RayDenoiserLayout::ClassifyRegisterLayout(laneColumn.data(), laneColumn.size() - 1u),
               RayDenoiserRegisterLayout::Spill);
     auto noSentinel = laneColumn;
     noSentinel.back() = 0u;
-    EXPECT_EQ(ClassifyRayDenoiserRegisterLayout(noSentinel.data(), noSentinel.size()),
+    EXPECT_EQ(RayDenoiserLayout::ClassifyRegisterLayout(noSentinel.data(), noSentinel.size()),
               RayDenoiserRegisterLayout::Spill);
 
     // Non-Wave32 subgroups (Wave64 and Wave16).
     auto wave64 = laneColumn;
     wave64[9] = 64u | (8u << 16u);
-    EXPECT_EQ(ClassifyRayDenoiserRegisterLayout(wave64.data(), wave64.size()),
+    EXPECT_EQ(RayDenoiserLayout::ClassifyRegisterLayout(wave64.data(), wave64.size()),
               RayDenoiserRegisterLayout::Spill);
     auto wave16 = laneColumn;
     wave16[9] = 16u | (8u << 16u);
-    EXPECT_EQ(ClassifyRayDenoiserRegisterLayout(wave16.data(), wave16.size()),
+    EXPECT_EQ(RayDenoiserLayout::ClassifyRegisterLayout(wave16.data(), wave16.size()),
               RayDenoiserRegisterLayout::Spill);
 
     // Unexpected element count per thread.
     auto wrongHeld = pairedQuad;
     wrongHeld[9] = 32u | (4u << 16u);
-    EXPECT_EQ(ClassifyRayDenoiserRegisterLayout(wrongHeld.data(), wrongHeld.size()),
+    EXPECT_EQ(RayDenoiserLayout::ClassifyRegisterLayout(wrongHeld.data(), wrongHeld.size()),
               RayDenoiserRegisterLayout::Spill);
 
     // Swapped elements and broken quad neighbor pairing.
     auto swapped = pairedQuad;
     std::swap(swapped[0], swapped[1]);
-    EXPECT_EQ(ClassifyRayDenoiserRegisterLayout(swapped.data(), swapped.size()),
+    EXPECT_EQ(RayDenoiserLayout::ClassifyRegisterLayout(swapped.data(), swapped.size()),
               RayDenoiserRegisterLayout::Spill);
     auto badNeighbor = laneColumn;
     badNeighbor[8] = 2u;
-    EXPECT_EQ(ClassifyRayDenoiserRegisterLayout(badNeighbor.data(), badNeighbor.size()),
+    EXPECT_EQ(RayDenoiserLayout::ClassifyRegisterLayout(badNeighbor.data(), badNeighbor.size()),
               RayDenoiserRegisterLayout::Spill);
 
     // Diagnostic formatter reports lane, elements, neighbor, subgroup size, and held count.
-    const std::string desc = DescribeRayDenoiserProbeLane(pairedQuad.data(), 1u);
+    const std::string desc = RayDenoiserLayout::DescribeProbeLane(pairedQuad.data(), 1u);
     EXPECT_EQ(desc, "1: 0.2 0.3 0.10 0.11 8.2 8.3 8.10 8.11 (0, sg=32, held=8)");
 
     // Wave64 lane-column layout (sg=64, held=4, trailing slots 0xFFFFFFFFu).
@@ -58088,27 +58088,27 @@ TEST(RenderPipelineDeclareTests, RayDenoiserRegisterLayoutClassifierAcceptsKnown
     {
         uint32_t* dst = wave64Lane.data() + size_t(thread) * kRayDenoiserProbeWordsPerThread;
         for (uint32_t k = 0u; k < 4u; ++k)
-            dst[k] = RayDenoiserExpectedElementLaneColumnWave64(thread, k);
+            dst[k] = RayDenoiserLayout::ExpectedElementLaneColumnWave64(thread, k);
         dst[8] = thread ^ 1u;
         dst[9] = 64u | (4u << 16u);
     }
     wave64Lane.back() = kRayDenoiserProbeSentinel;
-    EXPECT_EQ(ClassifyRayDenoiserRegisterLayout(wave64Lane.data(), wave64Lane.size()),
+    EXPECT_EQ(RayDenoiserLayout::ClassifyRegisterLayout(wave64Lane.data(), wave64Lane.size()),
               RayDenoiserRegisterLayout::LaneColumnWave64);
 
     auto wave64WrongHeld = wave64Lane;
     wave64WrongHeld[9] = 64u | (8u << 16u);
-    EXPECT_EQ(ClassifyRayDenoiserRegisterLayout(wave64WrongHeld.data(), wave64WrongHeld.size()),
+    EXPECT_EQ(RayDenoiserLayout::ClassifyRegisterLayout(wave64WrongHeld.data(), wave64WrongHeld.size()),
               RayDenoiserRegisterLayout::Spill);
 
     auto wave64Swapped = wave64Lane;
     std::swap(wave64Swapped[0], wave64Swapped[1]);
-    EXPECT_EQ(ClassifyRayDenoiserRegisterLayout(wave64Swapped.data(), wave64Swapped.size()),
+    EXPECT_EQ(RayDenoiserLayout::ClassifyRegisterLayout(wave64Swapped.data(), wave64Swapped.size()),
               RayDenoiserRegisterLayout::Spill);
 
     auto wave64BadPad = wave64Lane;
     wave64BadPad[4] = 0u;
-    EXPECT_EQ(ClassifyRayDenoiserRegisterLayout(wave64BadPad.data(), wave64BadPad.size()),
+    EXPECT_EQ(RayDenoiserLayout::ClassifyRegisterLayout(wave64BadPad.data(), wave64BadPad.size()),
               RayDenoiserRegisterLayout::Spill);
 }
 

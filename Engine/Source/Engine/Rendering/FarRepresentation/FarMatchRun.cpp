@@ -198,7 +198,7 @@ FarMatchRun::Step FarMatchRun::Advance(RG::RGFrame& frame, RenderServices& servi
     for (const std::unique_ptr<Pass>& pass : m_Passes)
         if (pass->Declared && !pass->Scored)
             Collect(*pass);
-    // Fold completed passes strictly in direction order so the record does not depend on job completion timing.
+    // Combine scored passes strictly in direction order so the result does not depend on job completion timing.
     while (m_NextFoldPass < m_Passes.size() && m_Passes[m_NextFoldPass]->Scored)
     {
         Pass& pass = *m_Passes[m_NextFoldPass];

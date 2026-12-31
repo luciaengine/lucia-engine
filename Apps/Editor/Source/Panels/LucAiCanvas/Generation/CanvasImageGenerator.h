@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Editor/OhMyGame/OhMyGameClient.h"
 #include "Editor/Registries/EditorModelGeneratorRegistry.h"
 
 #include <atomic>
@@ -101,4 +102,10 @@ GenerationResult GenerateCanvasModel(const GenerationTask& task, const std::file
 GenerationResult CheckCanvasModel(Editor::PendingModelGeneration pending, const std::filesystem::path& projectRoot,
                                   const std::atomic<bool>& cancel);
 void RegisterImportedCanvasModel(const std::filesystem::path& absolutePath);
+/// Generates an image, video, or 3D model through the local OhMyGame daemon
+/// (`gen_image`, `gen_video`, `gen_3d`) and copies the output into `Assets/AIBoard/OhMyGame/`.
+GenerationResult GenerateOhMyGameCanvasMedia(const GenerationTask& task,
+                                             const std::filesystem::path& projectRoot,
+                                             const std::atomic<bool>& cancel,
+                                             const Editor::OhMyGame::Endpoint* endpointOverride = nullptr);
 } // namespace GameEngine::Editor::LucAi

@@ -292,6 +292,7 @@ class PathTracingService
     void LoadShaders(bool editorWarmup = false);
     void TickDeferredReclaim();
     void ReleaseViewBuffers();
+    void DestroyOwnedBuffer(Rendering::BufferHandle& handle);
     void RebuildEmissiveTriangles(const std::vector<Rendering::GPUInstance>& instances,
                                   const MaterialSystem* materials);
     void RebuildMaterialFlags(const MaterialSystem* materials);

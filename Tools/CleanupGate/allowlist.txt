@@ -229,7 +229,7 @@ Engine/Source/Engine/Rendering/Pipeline/Nodes/ScreenSpaceReflectionsNode.cpp:raw
 Engine/Source/Scripting/UIElementABI.cpp:files_assembling_ui:1  # dynamic UI ABI forwards runtime script AppendChildByTag/AppendXml calls to ElementFactoryRegistry and XMLParser
 Engine/Source/Engine/Rendering/RenderTargetTextures.cpp:create_texture:2  # a render target outlives every frame, as a material binds its stable handle; one site makes the target, one its per-mip views
 Engine/Source/Engine/Rendering/RenderTargetTextures.cpp:destroy_resource:2  # a render target outlives every frame, as a material binds its stable handle; one site frees the target, one its per-mip views
-Engine/Source/Engine/Rendering/RayDenoiser.cpp:create_buffer:1  # PathTracingService owns the immutable network weights shared across views and graph frames until device shutdown
+Engine/Source/Engine/Rendering/RayDenoiser.cpp:create_buffer:2  # PathTracingService owns the immutable network weights and one-shot register-layout probe readback buffer until device shutdown
 Engine/Source/Engine/Rendering/RenderSceneDeltaExtractor.cpp:raw_delete:1  # C ABI boundary: destroys opaque GeRenderSceneDeltaExtractor handle
 Engine/Source/Engine/Rendering/RenderSceneDeltaExtractor.cpp:raw_new:1  # C ABI boundary: allocates opaque GeRenderSceneDeltaExtractor handle
 Engine/Source/Engine/Rendering/SceneAccelerationStructureService.cpp:create_buffer:3  # RT acceleration structure service owns persistent BLAS/TLAS/material buffers

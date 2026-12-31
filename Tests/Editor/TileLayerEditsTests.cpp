@@ -242,7 +242,7 @@ TEST(TileMapAssetCreationTests, SampleTileSetLoadsAndResolvesPortableAtlasTextur
     EXPECT_EQ(tileSet.AtlasTexturePath(), "Sample/SampleTileSet.png");
 
     const GUID resolvedAtlas =
-        Editor::ResolveTileSetAtlasTextureGuid(assets, tileSet, meta.Path);
+        Editor::TileSetAtlasLookup::ResolveTileSetAtlasTextureGuid(assets, tileSet, meta.Path);
     const GUID expectedAtlas =
         assets.ResolveAssetGuid("Sample/SampleTileSet.png", kAssetSourceAliasEditor);
     EXPECT_FALSE(resolvedAtlas.IsNull());
