@@ -1386,7 +1386,7 @@ TEST_F(ClusterLODSoftwareRasterTest, VisShadeWithClusteredLightsAndSpecularIblPr
                           b.Read(out.ShadedColor, RenderGraph::RGTextureRead::CopySrc);
                           b.PreventCulling();
                       },
-                      [out, rb](RenderGraph::RGContext& ctx) {
+                      [out, rb, kW, kH](RenderGraph::RGContext& ctx) {
                           if (ctx.Cmd) ctx.Cmd->CopyTextureSubresourceToBuffer(ctx.GetTexture(out.ShadedColor), 0u, 0u, rb, kW, kH);
                       });
         frame.Execute();
@@ -1656,7 +1656,7 @@ TEST_F(ClusterLODSoftwareRasterTest, VisShadeEvaluatesExtendedLayersAndWrcRestir
                           b.Read(out.ShadedColor, RenderGraph::RGTextureRead::CopySrc);
                           b.PreventCulling();
                       },
-                      [out, rb](RenderGraph::RGContext& ctx) {
+                      [out, rb, kW, kH](RenderGraph::RGContext& ctx) {
                           if (ctx.Cmd) ctx.Cmd->CopyTextureSubresourceToBuffer(ctx.GetTexture(out.ShadedColor), 0u, 0u, rb, kW, kH);
                       });
         frame.Execute();
@@ -1813,7 +1813,7 @@ TEST_F(ClusterLODSoftwareRasterTest, TranslucentClusterLODBlendsOverOpaqueWithou
                           b.Read(out.ShadedColor, RenderGraph::RGTextureRead::CopySrc);
                           b.PreventCulling();
                       },
-                      [out, rb](RenderGraph::RGContext& ctx) {
+                      [out, rb, kW, kH](RenderGraph::RGContext& ctx) {
                           if (ctx.Cmd) ctx.Cmd->CopyTextureSubresourceToBuffer(ctx.GetTexture(out.ShadedColor), 0u, 0u, rb, kW, kH);
                       });
         frame.Execute();
@@ -2115,6 +2115,30 @@ TEST_F(ClusterLODSoftwareRasterTest, DagTraverseRequestsPagesUnderUnrelaxedThres
     ASSERT_NE(reqs, nullptr);
     EXPECT_GE(reqs[3], 2u) << "Page request must use unrelaxed extraParams.w during camera-cut relaxation";
     m_Device->UnmapBuffer(reqReadback);
+}
+
+TEST(ClusterLODNormalConeTests, BuildClusterLODUnitPayloadPopulatesAndDisablesCones)
+{
+    Mesh flat{};
+    flat.Vertices.resize(3);
+    flat.Vertices[0].Position[0] = -1.0f; flat.Vertices[0].Position[1] = -1.0f; flat.Vertices[0].Position[2] = 1.0f;
+    flat.Vertices[1].Position[0] =  1.0f; flat.Vertices[1].Position[1] = -1.0f; flat.Vertices[1].Position[2] = 1.0f;
+    flat.Vertices[2].Position[0] =  0.0f; flat.Vertices[2].Position[1] =  1.0f; flat.Vertices[2].Position[2] = 1.0f;
+    flat.Indices = {0u, 1u, 2u};
+
+    ClusterLODGpuUnitPayload flatPayload{};
+    BuildClusterLODUnitPayload(flat, 0.0f, 1.0e9f, 0u, false, flatPayload);
+    ASSERT_EQ(flatPayload.Clusters.size(), 1u);
+    const uint32 packed = flatPayload.Clusters[0].coneAndReserved[0];
+    EXPECT_NE(packed, kMeshletConeDisabled);
+    EXPECT_LT(static_cast<int8_t>((packed >> 16u) & 0xFFu), -120);
+
+    Mesh opposing = flat;
+    opposing.Indices = {0u, 1u, 2u, 0u, 2u, 1u};
+    ClusterLODGpuUnitPayload opposingPayload{};
+    BuildClusterLODUnitPayload(opposing, 0.0f, 1.0e9f, 0u, false, opposingPayload);
+    ASSERT_EQ(opposingPayload.Clusters.size(), 1u);
+    EXPECT_EQ(opposingPayload.Clusters[0].coneAndReserved[0], kMeshletConeDisabled);
 }
 
 } // namespace

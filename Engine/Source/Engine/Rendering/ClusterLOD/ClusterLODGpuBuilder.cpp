@@ -222,6 +222,14 @@ void AppendBoundedClusters(const Mesh& unitMesh, float selfError, float parentEr
         std::memcpy(&cg.lodErrorAndFlags[2], &pageIndex, sizeof(uint32));
         const uint32 flags = childrenMissing ? kClusterLODFlagChildrenMissing : 0u;
         std::memcpy(&cg.lodErrorAndFlags[3], &flags, sizeof(uint32));
+        static_assert(sizeof(Vertex) % sizeof(float) == 0u);
+        static_assert(offsetof(Vertex, Position) == 0u);
+        const size_t strideFloats = sizeof(Vertex) / sizeof(float);
+        cg.coneAndReserved[0] = ComputeMeshletNormalCone(
+            std::span<const float>(&unitMesh.Vertices.front().Position[0], unitMesh.Vertices.size() * strideFloats),
+            strideFloats,
+            std::span<const uint32>(localVertIndices),
+            std::span<const uint32>(localTriIndices));
         out.Clusters.push_back(cg);
 
         localRemap.Clear();

@@ -259,15 +259,6 @@ static_assert(sizeof(OrderedOwnerMeshPush) == 80);
 static_assert(offsetof(OrderedOwnerMeshPush, Index16) == 72);
 static_assert(offsetof(OrderedOwnerMeshPush, Padding) == 76);
 
-struct StaticMeshletPush
-{
-    ComposedPCInstanced Instances{};
-    uint64_t Core = 0, Tangent = 0, Color = 0, Index = 0, Records = 0, Count = 0;
-    uint32_t Index16 = 0;
-    uint32_t Padding = 0;
-};
-static_assert(sizeof(StaticMeshletPush) == 80);
-
 struct TemporalMeshletPush
 {
     StaticMeshletPush Geometry;
@@ -469,17 +460,20 @@ PreparedDrawBindings PrepareForwardMeshBindings(const Material& material, const 
         Rendering::DescriptorSetLayoutDesc layout;
         if (!device.CopyDescriptorSetLayout(id, layout))
             return {};
+        const uint32_t replacementStages = kShaderStageMesh | (taskShader ? kShaderStageTask : 0u);
         for (auto& binding : layout.bindings)
             if (binding.shaderStages & kShaderStageVertex)
-                binding.shaderStages = (binding.shaderStages & ~kShaderStageVertex) | kShaderStageMesh;
+                binding.shaderStages = (binding.shaderStages & ~kShaderStageVertex) | replacementStages;
         id = device.InternDescriptorSetLayout(layout);
     }
     auto metadata = sourceMeta;
+    const uint32_t replacementMetaStages =
+        ShaderMetaStage::kMesh | (taskShader ? ShaderMetaStage::kTask : 0u);
     for (auto& set : metadata.Sets)
     {
         for (auto& binding : set.Bindings)
             if (binding.StagesMask & ShaderMetaStage::kVertex)
-                binding.StagesMask = (binding.StagesMask & ~ShaderMetaStage::kVertex) | ShaderMetaStage::kMesh;
+                binding.StagesMask = (binding.StagesMask & ~ShaderMetaStage::kVertex) | replacementMetaStages;
         Rendering::FinalizeSetLayout(set);
     }
     pipeline.Kind = GraphicsPipelineKind::MeshFragment;
@@ -563,11 +557,12 @@ void PrepareStaticMeshlets(PreparedForwardDraw& prepared, const DrawCommand& com
                            SamplerHandle pointSampler, bool recover)
 {
     if (command.IndirectMaxDrawCount == 0 || command.IndirectMaxDrawCount > device.GetCapabilities().staticMeshletDrawLimit ||
-        command.Bindings.PushConstants.size() != sizeof(ComposedPCInstanced) || material.GetAlphaMode() != MaterialAlphaMode::Opaque)
+        command.Bindings.PushConstants.size() != sizeof(ComposedPCInstanced) ||
+        (material.GetAlphaMode() != MaterialAlphaMode::Opaque && material.GetAlphaMode() != MaterialAlphaMode::Mask))
         return;
     for (const auto& define : metadata.RequiredDefines)
         if (define == "GE_MOTION_VECTORS" || define == "GE_SURFACE_INPUTS_AT_PIXEL_CENTER" ||
-            define == "GE_COMPAT_PROFILE" || define == "ALPHA_TEST")
+            define == "GE_COMPAT_PROFILE")
             return;
     const auto& spec = material.GetCompileSpec();
     if (!spec.vertexModifierPath.empty() || spec.customVertexShader || !spec.userKeywords.empty())
@@ -603,10 +598,18 @@ void PrepareStaticMeshlets(PreparedForwardDraw& prepared, const DrawCommand& com
     bindings.PushConstants = std::as_bytes(std::span{&push, 1u});
     auto meshRasterState = prepared.Bindings.RasterState;
     meshRasterState.HasTopology = false;
-    if (history && history->Pyramid.IsValid() && pointSampler.IsValid() && pipeline.DescriptorSetLayouts.size() <= 2u)
+    push.Flags = meshRasterState.Active
+        ? StaticMeshletCullFlags(meshRasterState.CullMode, meshRasterState.Winding)
+        : StaticMeshletCullFlags(pipeline.Rasterization.cullMode, pipeline.Rasterization.frontFace);
+    if (material.GetAlphaMode() == MaterialAlphaMode::Opaque &&
+        history && history->Pyramid.IsValid() && pointSampler.IsValid() && pipeline.DescriptorSetLayouts.size() <= 2u)
     {
         static const auto early = LoadIndexedOwnerMeshShader("Shaders/static_meshlet_early.shaderpkg");
         static const auto late = LoadIndexedOwnerMeshShader("Shaders/static_meshlet_late.shaderpkg");
+        static const auto earlyTask = std::make_shared<const std::vector<uint8_t>>(
+            Rendering::Utils::ReadFile(Rendering::Utils::ResolveShaderPath("Shaders/static_meshlet_early.task.spv")));
+        static const auto lateTask = std::make_shared<const std::vector<uint8_t>>(
+            Rendering::Utils::ReadFile(Rendering::Utils::ResolveShaderPath("Shaders/static_meshlet_late.task.spv")));
         TemporalMeshletPush temporal{push};
         temporal.Previous = device.GetBufferDeviceAddress(context.GetBuffer(history->Previous));
         temporal.Current = device.GetBufferDeviceAddress(context.GetBuffer(history->Current));
@@ -615,10 +618,11 @@ void PrepareStaticMeshlets(PreparedForwardDraw& prepared, const DrawCommand& com
         temporal.CurrentEpoch = history->CurrentEpoch;
         temporal.RecoveryOnly = recover ? 0u : 1u;
         DescriptorSetLayoutDesc depthLayout;
-        depthLayout.bindings.push_back({0, DescriptorType::CombinedImageSampler, 1, kShaderStageMesh});
+        depthLayout.bindings.push_back({0, DescriptorType::CombinedImageSampler, 1, kShaderStageTask | kShaderStageMesh});
         const DescriptorWrite depth{.Binding = 0, .Type = DescriptorType::CombinedImageSampler,
             .Texture = context.GetTexture(history->Pyramid), .Sampler = pointSampler};
-        if (early.Bytes && late.Bytes && temporal.Previous && temporal.Current && temporal.Statistics && depth.Texture.IsValid())
+        if (early.Bytes && late.Bytes && !earlyTask->empty() && !lateTask->empty() &&
+            temporal.Previous && temporal.Current && temporal.Statistics && depth.Texture.IsValid())
         {
             auto latePipeline = pipeline;
             while (latePipeline.DescriptorSetLayouts.size() < 2)
@@ -627,7 +631,7 @@ void PrepareStaticMeshlets(PreparedForwardDraw& prepared, const DrawCommand& com
             auto extended = bindings;
             extended.PushConstants = std::as_bytes(std::span{&temporal, 1u});
             auto lateBindings = PrepareForwardMeshBindings(material, metadata, std::move(latePipeline),
-                late.Bytes, task, extended, device, binder, inputs, context);
+                late.Bytes, lateTask, extended, device, binder, inputs, context);
             if (lateBindings.Pipeline.IsValid())
             {
                 lateBindings.Sets[2] = device.GetOrCreateDescriptorSet(depthLayout, std::span(&depth, 1u), "Meshlet.CurrentHZB");
@@ -636,7 +640,7 @@ void PrepareStaticMeshlets(PreparedForwardDraw& prepared, const DrawCommand& com
             if (lateBindings.Pipeline.IsValid() && lateBindings.Sets[2].IsValid())
             {
                 auto selected = recover ? lateBindings : PrepareForwardMeshBindings(material, metadata, pipeline,
-                    early.Bytes, task, extended, device, binder, inputs, context);
+                    early.Bytes, earlyTask, extended, device, binder, inputs, context);
                 if (selected.Pipeline.IsValid())
                 {
                     selected.RasterState = meshRasterState;
@@ -694,7 +698,7 @@ void RecordForwardDrawCommand(const PreparedForwardDraw& prepared, RenderService
             Logger::Log::Info("[StaticMeshlets] Recorded temporal meshlet dispatch");
         static std::atomic_flag recorded = ATOMIC_FLAG_INIT;
         if (!recorded.test_and_set(std::memory_order_relaxed))
-            Logger::Log::Info("[StaticMeshlets] Recorded opaque meshlet dispatch ({} task groups)", command.IndirectMaxDrawCount);
+            Logger::Log::Info("[StaticMeshlets] Recorded opaque/mask meshlet dispatch ({} task groups)", command.IndirectMaxDrawCount);
         if (prepared.ServedVersion)
             services.Materials().Variants().RecordServedGeneration(
                 prepared.MaterialIndex, ServedPassClass::Color, *prepared.ServedVersion);
@@ -2259,6 +2263,8 @@ class RenderServices::WorldPassPreparation
                 }
             }
         }
+        if (prepared.IndexedDepthEqual || prepared.OwnerMeshBindings.Pipeline.IsValid())
+            prepared.StaticMeshletBindings = {};
         if (!prepared.IndexedDepthEqual && !crossfading &&
                  m_Phase == Rendering::GPUDrawStreamBuilder::SlicePhase::A &&
                  m_SliceCascadeIndex == Rendering::GPUDrawStreamBuilder::kCascadeIndexNone &&

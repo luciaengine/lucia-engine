@@ -290,6 +290,11 @@ struct MetalPipeline
     uint32_t localSizeX = 0;
     uint32_t localSizeY = 0;
     uint32_t localSizeZ = 0;
+    // MeshFragment pipeline: object/task stage workgroup size captured at
+    // translation time for DrawMeshTasks/DrawMeshTasksIndirect.
+    uint32_t objectLocalSizeX = 1;
+    uint32_t objectLocalSizeY = 1;
+    uint32_t objectLocalSizeZ = 1;
 
     std::vector<const MetalArgumentBufferLayout*> setLayouts;
     std::vector<MetalArgumentBufferLayout> directSetLayouts;

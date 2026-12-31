@@ -2279,5 +2279,38 @@ TEST(ClusterLODStreamingPolicyTest, LookaheadConeAndPressureHysteresisBehaveAsDe
     EXPECT_FLOAT_EQ(splitHigh.PictureScale, 2.0f);
 }
 
+TEST(MeshletNormalConeTests, ComputesConservativeLhOutwardConeAndDisablesOpposing)
+{
+    // Single LH CCW front-facing triangle facing camera at origin looking along +Z.
+    const float positions[] = {
+        -1.0f, -1.0f, 1.0f,
+         1.0f, -1.0f, 1.0f,
+         0.0f,  1.0f, 1.0f,
+    };
+    const uint32 localVerts[] = {0u, 1u, 2u};
+    const uint8 localTris[] = {0u, 1u, 2u};
+    const uint32 packed = ComputeMeshletNormalCone(positions, 3u, localVerts, localTris);
+    EXPECT_NE(packed, kMeshletConeDisabled);
+    const int8_t ax = static_cast<int8_t>(packed & 0xFFu);
+    const int8_t ay = static_cast<int8_t>((packed >> 8u) & 0xFFu);
+    const int8_t az = static_cast<int8_t>((packed >> 16u) & 0xFFu);
+    const int8_t cutoff = static_cast<int8_t>((packed >> 24u) & 0xFFu);
+    EXPECT_EQ(ax, 0);
+    EXPECT_EQ(ay, 0);
+    EXPECT_LT(az, -120);
+    EXPECT_GE(cutoff, 2); // +2/127 safety margin for flat triangle
+    EXPECT_LT(cutoff, 127);
+
+    // Opposite-facing triangles must disable cone culling.
+    const uint8 opposingTris[] = {0u, 1u, 2u, 0u, 2u, 1u};
+    EXPECT_EQ(ComputeMeshletNormalCone(positions, 3u, localVerts, opposingTris), kMeshletConeDisabled);
+
+    // Non-finite or wide cutoff disables cone culling.
+    EXPECT_EQ(PackMeshletNormalCone(Mathematics::Vector3(0.0f, 0.0f, -1.0f), 1.0f), kMeshletConeDisabled);
+    EXPECT_EQ(PackMeshletNormalCone(Mathematics::Vector3(0.0f, 0.0f, -1.0f),
+                                      std::numeric_limits<float>::quiet_NaN()),
+              kMeshletConeDisabled);
+}
+
 } // namespace
 } // namespace GameEngine

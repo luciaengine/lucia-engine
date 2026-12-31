@@ -1,6 +1,5 @@
 // The previous and current tables belong to one view. A collision loses a history
 // hit. Late recovery always tests current depth before dropping any geometry.
-shared uint emitLeaf;
 uint Mix(uint x)
 {
     x ^= x >> 16;

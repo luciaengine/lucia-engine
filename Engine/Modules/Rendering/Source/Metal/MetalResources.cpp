@@ -1169,9 +1169,10 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
     const auto creationStart = std::chrono::steady_clock::now();
     StageBuildTiming timing;
     std::vector<MetalWrittenBinding> writtenStorage;
-    // Mesh stage's workgroup size (threads per mesh threadgroup), captured during
-    // translation for DrawMeshTasks. Defaults to 1 for hand-written MSL.
+    // Mesh and object stages' workgroup sizes, captured during translation for
+    // DrawMeshTasks. Defaults to 1 for hand-written MSL or mesh-only pipelines.
     uint32_t meshThreadsX = 1, meshThreadsY = 1, meshThreadsZ = 1;
+    uint32_t objectThreadsX = 1, objectThreadsY = 1, objectThreadsZ = 1;
     auto msSince = [](std::chrono::steady_clock::time_point start) {
         return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     };
@@ -1200,6 +1201,12 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
             meshThreadsX = std::max(1u, translation.LocalSizeX);
             meshThreadsY = std::max(1u, translation.LocalSizeY);
             meshThreadsZ = std::max(1u, translation.LocalSizeZ);
+        }
+        else if (stage == MetalShaderStage::Object)
+        {
+            objectThreadsX = std::max(1u, translation.LocalSizeX);
+            objectThreadsY = std::max(1u, translation.LocalSizeY);
+            objectThreadsZ = std::max(1u, translation.LocalSizeZ);
         }
         return fn;
     };
@@ -1249,6 +1256,11 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
         // mesh-only pipeline keeps a single-thread object stage.
         md->setMaxTotalThreadsPerMeshThreadgroup(
             std::max(1u, meshThreadsX * meshThreadsY * meshThreadsZ));
+        if (objectFn != nullptr)
+        {
+            md->setMaxTotalThreadsPerObjectThreadgroup(
+                std::max(1u, objectThreadsX * objectThreadsY * objectThreadsZ));
+        }
         if (!gd.DebugName.empty()) md->setLabel(MakeNSString(gd.DebugName));
         md->setRasterSampleCount(std::max<uint8_t>(1, fk.RasterizationSamples));
         for (uint8_t i = 0; i < fk.ColorCount && i < PipelineFormatKey::kMaxColors; ++i)
@@ -1435,6 +1447,9 @@ PipelineHandle MetalDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelin
         wrapper.localSizeX = meshThreadsX;
         wrapper.localSizeY = meshThreadsY;
         wrapper.localSizeZ = meshThreadsZ;
+        wrapper.objectLocalSizeX = objectThreadsX;
+        wrapper.objectLocalSizeY = objectThreadsY;
+        wrapper.objectLocalSizeZ = objectThreadsZ;
     }
     wrapper.formatKey = fk;
     wrapper.setLayouts.reserve(layoutValues.size());

@@ -356,7 +356,7 @@ layout(push_constant) uniform InstancedPC
     uint64_t ge_recordAddress;
     uint64_t ge_countAddress;
     uint ge_index16;
-    uint ge_meshletPadding;
+    uint ge_meshletFlags;
 #if defined(GE_MESHLET_EARLY) || defined(GE_MESHLET_LATE)
     uint64_t ge_previousHistory;
     uint64_t ge_currentHistory;

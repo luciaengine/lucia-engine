@@ -655,7 +655,33 @@ void MetalCommandList::ApplyRenderState()
         m_ObjectDeviceAddressesDeclared = true;
     }
     if (restoreMeshConstants || restoreObjectConstants)
+    {
+        for (uint32_t set = 0; set < kMaxDescriptorSets; ++set)
+        {
+            const DescriptorSetHandle handle = m_EncoderBoundSets[set].Handle;
+            if (!handle.IsValid())
+                continue;
+            uint64_t residentsVersion = 0;
+            MetalDescriptorSet* ds = m_Device.GetMetalDescriptorSetAndResidentsVersion(handle, residentsVersion);
+            if (ds == nullptr || ds->argumentBuffer == nullptr)
+                continue;
+            if (ds->residentsDirty)
+                ds->RebuildCompactResidents();
+            if (restoreMeshConstants)
+            {
+                m_ScratchReadResidents.clear();
+                m_ScratchWriteResidents.clear();
+                BindMeshDescriptorSet(set, *ds);
+            }
+            if (restoreObjectConstants)
+            {
+                m_ScratchReadResidents.clear();
+                m_ScratchWriteResidents.clear();
+                BindObjectDescriptorSet(set, *ds);
+            }
+        }
         ApplyPushConstants();
+    }
 }
 
 void MetalCommandList::ApplyPushConstants()
@@ -703,6 +729,8 @@ void MetalCommandList::SetPipeline(PipelineHandle pipeline)
     }
     m_MeshThreads = MTL::Size::Make(std::max(1u, mp->localSizeX), std::max(1u, mp->localSizeY),
                                     std::max(1u, mp->localSizeZ));
+    m_ObjectThreads = MTL::Size::Make(std::max(1u, mp->objectLocalSizeX), std::max(1u, mp->objectLocalSizeY),
+                                      std::max(1u, mp->objectLocalSizeZ));
     if (mp->type == PipelineType::Compute)
     {
         MTL::ComputeCommandEncoder* enc = EnsureComputeEncoder();
@@ -996,7 +1024,7 @@ void MetalCommandList::BindDescriptorSet(uint32_t set, DescriptorSetHandle descr
     }
     if (set < kMaxDescriptorSets)
     {
-        m_EncoderBoundSets[set] = {ds->argumentBuffer, ds->argumentOffset, residentsVersion};
+        m_EncoderBoundSets[set] = {ds->argumentBuffer, ds->argumentOffset, residentsVersion, descriptorSet};
     }
 }
 
@@ -1083,11 +1111,12 @@ void MetalCommandList::DrawMeshTasks(uint32_t taskCount)
         }
         return;
     }
-    // taskCount mesh threadgroups; mesh-only pipelines use a 1-thread object
+    if (m_DynamicRaster.NeedsApply)
+        ApplyRenderState();
+    // taskCount object threadgroups; mesh-only pipelines use a 1-thread object
     // stage, and threads-per-mesh is the mesh shader's workgroup size.
     const MTL::Size grid = MTL::Size::Make(taskCount, 1, 1);
-    const MTL::Size objectThreads = MTL::Size::Make(1, 1, 1);
-    m_RenderEncoder->drawMeshThreadgroups(grid, objectThreads, m_MeshThreads);
+    m_RenderEncoder->drawMeshThreadgroups(grid, m_ObjectThreads, m_MeshThreads);
 }
 
 void MetalCommandList::DrawMeshTasksIndirect(BufferHandle argsBuffer, size_t argsOffsetBytes)
@@ -1108,10 +1137,15 @@ void MetalCommandList::DrawMeshTasksIndirect(BufferHandle argsBuffer, size_t arg
         return;
 
     m_Timestamps.MarkWork();
+    if (m_DynamicRaster.NeedsApply)
+        ApplyRenderState();
+    const MTL::Size objectThreads = MTL::Size::Make(std::max(1u, pipeline->objectLocalSizeX),
+                                                    std::max(1u, pipeline->objectLocalSizeY),
+                                                    std::max(1u, pipeline->objectLocalSizeZ));
     const MTL::Size meshThreads = MTL::Size::Make(std::max(1u, pipeline->localSizeX),
                                                   std::max(1u, pipeline->localSizeY),
                                                   std::max(1u, pipeline->localSizeZ));
-    m_RenderEncoder->drawMeshThreadgroups(args->buffer, argsOffsetBytes, MTL::Size::Make(1, 1, 1), meshThreads);
+    m_RenderEncoder->drawMeshThreadgroups(args->buffer, argsOffsetBytes, objectThreads, meshThreads);
 }
 
 void MetalCommandList::DrawIndirect(BufferHandle commandBuffer, uint32_t drawCount, uint32_t stride)

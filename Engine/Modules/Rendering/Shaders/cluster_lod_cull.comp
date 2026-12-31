@@ -8,6 +8,7 @@
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 #include "Includes/cluster_lod_vis_common.glsl"
+#include "Includes/meshlet_cull.glsl"
 
 layout(set = 0, binding = 0, std140) uniform CullViewBlock
 {
@@ -129,6 +130,12 @@ void main()
         uint prio = min(0x00FFFFFFu, max(GE_CLOD_REQUEST_LOWEST_LOAD, uint(selfErrPx * GE_CLOD_REQUEST_PER_PIXEL)));
         atomicMax(pageRequests[pageIndex], prio);
     }
+
+    if (GE_ClusterConeCulled(cluster.boundSphere.xyz, cluster.boundSphere.w, cluster.coneAndReserved.x,
+                             inst.modelMatrix, uView.cameraPosAndNear.xyz,
+                             GE_InstTwoSided(inst.boundsScaleFlags.y),
+                             GE_InstSkinned(inst.boundsScaleFlags.y)))
+        return;
 
     bool preSelected = (cand.flags & GE_CLOD_CANDIDATE_FLAG_PRE_SELECTED) != 0u;
     bool cutAccepts = preSelected || ((selfErrPx <= errThreshold || childrenMissing) && (parentErrPx > errThreshold));

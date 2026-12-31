@@ -205,6 +205,23 @@ bool MetalDevice::Initialize(const DeviceDesc& desc)
     // CBT terrain uses non-atomic ulong load/store and arithmetic for HeapID;
     // its atomics remain 32-bit and do not require Metal's 64-bit atomics.
     m_Capabilities.supportsShaderInt64 = m_Device->supportsFamily(MTL::GPUFamilyApple3);
+    {
+        const bool hardSupported = m_Capabilities.supportsMeshShaders &&
+                                   m_Capabilities.supportsBufferDeviceAddress &&
+                                   m_Capabilities.supportsShaderInt64;
+        const bool isAppleSiliconM1Plus = m_Device->supportsFamily(MTL::GPUFamilyApple7);
+        const bool staticEnabled =
+            hardSupported && Platform::EnvironmentSwitchEnabled("GE_STATIC_MESHLETS", false);
+        const bool temporalEnabled =
+            staticEnabled && Platform::EnvironmentSwitchEnabled("GE_TEMPORAL_MESHLETS", false);
+        m_Capabilities.staticMeshletDrawLimit = staticEnabled ? 65535u : 0u;
+        m_Capabilities.supportsTemporalMeshlets = temporalEnabled;
+        Logger::Log::Info("MetalDevice: static meshlets {} (drawLimit={}, temporal={}, apple7={})",
+                          staticEnabled ? "ON" : "OFF",
+                          m_Capabilities.staticMeshletDrawLimit,
+                          temporalEnabled ? "ON" : "OFF",
+                          isAppleSiliconM1Plus ? "yes" : "no");
+    }
     m_Capabilities.supportsDescriptorBuffer = false;
     // DrawIndexedIndirectCount draws exactly min(count, maxDrawCount) records
     // (an indirect command buffer run over a GPU-written execution range; see

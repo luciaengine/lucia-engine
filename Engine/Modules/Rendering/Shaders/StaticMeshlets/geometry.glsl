@@ -8,10 +8,14 @@
 
 layout(buffer_reference, std430, buffer_reference_align=4) readonly buffer Words { uint words[]; };
 layout(buffer_reference, std430, buffer_reference_align=4) readonly buffer Scalars { float values[]; };
+const uint GE_MESHLET_RANGE_WORDS = 12u;
+const uint GE_MESHLET_TASK_PAYLOAD_CAPACITY = 256u;
 struct MeshletDraw
 {
     uint header;
     uint vertexOffset;
     uint firstInstance;
+    uint mode; // 0 = direct grid (x=meshlet, y=instance), 1 = compacted pairs[]
+    uint pairs[GE_MESHLET_TASK_PAYLOAD_CAPACITY];
 };
 taskPayloadSharedEXT MeshletDraw draw;

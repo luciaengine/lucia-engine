@@ -59,6 +59,12 @@ MTL::Size MeshThreadsPerThreadgroup(const MetalPipeline& pipeline)
     return MTL::Size::Make(std::max(1u, pipeline.localSizeX), std::max(1u, pipeline.localSizeY),
                            std::max(1u, pipeline.localSizeZ));
 }
+
+MTL::Size ObjectThreadsPerThreadgroup(const MetalPipeline& pipeline)
+{
+    return MTL::Size::Make(std::max(1u, pipeline.objectLocalSizeX), std::max(1u, pipeline.objectLocalSizeY),
+                           std::max(1u, pipeline.objectLocalSizeZ));
+}
 } // namespace
 
 Metal4CommandList::Metal4CommandList(MetalDevice& device, IDevice::QueueType queue)
@@ -776,8 +782,7 @@ void Metal4CommandList::DrawMeshTasks(uint32_t taskCount)
         }
         return;
     }
-    // A mesh-only pipeline runs a one-thread object stage.
-    m_RenderEncoder->drawMeshThreadgroups(MTL::Size::Make(taskCount, 1, 1), MTL::Size::Make(1, 1, 1),
+    m_RenderEncoder->drawMeshThreadgroups(MTL::Size::Make(taskCount, 1, 1), ObjectThreadsPerThreadgroup(*pipeline),
                                           MeshThreadsPerThreadgroup(*pipeline));
 }
 
@@ -792,7 +797,8 @@ void Metal4CommandList::DrawMeshTasksIndirect(BufferHandle argsBuffer, size_t ar
         (args->usage & BufferUsage::Indirect) == BufferUsage::None || argsOffsetBytes % sizeof(uint32_t) != 0u ||
         argsOffsetBytes > args->size || args->size - argsOffsetBytes < kArgumentBytes || !PrepareDraw())
         return;
-    m_RenderEncoder->drawMeshThreadgroups(args->buffer->gpuAddress() + argsOffsetBytes, MTL::Size::Make(1, 1, 1),
+    m_RenderEncoder->drawMeshThreadgroups(args->buffer->gpuAddress() + argsOffsetBytes,
+                                          ObjectThreadsPerThreadgroup(*pipeline),
                                           MeshThreadsPerThreadgroup(*pipeline));
 }
 

@@ -831,7 +831,17 @@ bool ReadMeshlets(Reader& reader, const MeshClusterLODManifest::Unit& unit, std:
         if (!std::all_of(referenced.begin(), referenced.begin() + vertexCount, [](bool used) { return used; }))
             return false;
         if (geometry)
+        {
+            static_assert(sizeof(Vertex) % sizeof(float) == 0u);
+            static_assert(offsetof(Vertex, Position) == 0u);
+            const size_t strideFloats = sizeof(Vertex) / sizeof(float);
+            range.PackedCone = ComputeMeshletNormalCone(
+                std::span<const float>(&vertices.front().Position[0], vertices.size() * strideFloats),
+                strideFloats,
+                std::span<const uint32>(remap.data(), vertexCount),
+                std::span<const uint8>(corners.data(), 3u * triangleCount));
             geometry->Ranges.push_back(range);
+        }
         remaining -= triangleCount;
     }
     return remaining == 0;

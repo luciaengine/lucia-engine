@@ -1,9 +1,12 @@
 #version 460
 #extension GL_EXT_mesh_shader : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
 #extension GL_GOOGLE_include_directive : enable
 
 #include "Includes/cluster_lod_vis_common.glsl"
 #include "Includes/cluster_lod_hzb.glsl"
+#include "Includes/meshlet_cull.glsl"
 
 layout(local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
 
@@ -55,9 +58,11 @@ void main()
 
     uint hwIdx = gl_WorkGroupID.x * 32u + gl_LocalInvocationID.x;
     uint hwCount = min(state.hwCount, state.visibleCapacity);
+    bool keep = false;
+    uint outSlot = 0u;
     if (hwIdx < hwCount)
     {
-        uint outSlot = state.visibleCapacity - 1u - hwIdx;
+        outSlot = state.visibleCapacity - 1u - hwIdx;
         ClusterLODVisibleClusterGPU entry = visible[outSlot];
         ClusterLODInstanceGPU inst = instances[entry.instanceIndex];
         ClusterLODClusterGPU cluster = clusters[entry.clusterIndex];
@@ -65,7 +70,7 @@ void main()
         vec3 worldCenter = (inst.modelMatrix * vec4(cluster.boundSphere.xyz, 1.0)).xyz;
         float worldRadius = cluster.boundSphere.w * max(abs(inst.boundsScaleFlags.x), 1.0e-5);
 
-        bool keep = true;
+        keep = true;
         for (int i = 0; i < 6; ++i)
         {
             if (dot(uView.frustumPlanes[i].xyz, worldCenter) + uView.frustumPlanes[i].w < -worldRadius)
@@ -74,17 +79,32 @@ void main()
                 break;
             }
         }
+        if (keep && GE_ClusterConeCulled(cluster.boundSphere.xyz, cluster.boundSphere.w,
+                                         cluster.coneAndReserved.x, inst.modelMatrix,
+                                         uView.cameraPosAndNear.xyz,
+                                         GE_InstTwoSided(inst.boundsScaleFlags.y),
+                                         GE_InstSkinned(inst.boundsScaleFlags.y)))
+        {
+            keep = false;
+        }
         if (keep && uView.candidateAndHzb.z != 0u)
         {
             keep = GE_ClusterPassesHzb(worldCenter, worldRadius, uView.viewProj, uView.cameraPosAndNear.xyz,
                                        max(uView.cameraPosAndNear.w, 0.01), uView.candidateAndHzb.w, uHzb);
         }
-        if (keep)
-        {
-            uint dst = atomicAdd(sSurvivingCount, 1u);
-            if (dst < 32u)
-                outPayload.clusterSlots[dst] = outSlot;
-        }
+    }
+
+    uvec4 ballot = subgroupBallot(keep);
+    uint waveCount = subgroupBallotBitCount(ballot);
+    uint waveBase = 0u;
+    if (subgroupElect() && waveCount > 0u)
+        waveBase = atomicAdd(sSurvivingCount, waveCount);
+    waveBase = subgroupBroadcastFirst(waveBase);
+    if (keep)
+    {
+        uint dst = waveBase + subgroupBallotExclusiveBitCount(ballot);
+        if (dst < 32u)
+            outPayload.clusterSlots[dst] = outSlot;
     }
 
     barrier();

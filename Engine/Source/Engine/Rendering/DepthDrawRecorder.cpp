@@ -23,6 +23,7 @@
 #include "Logger/Logger.h"
 #include "Memory/ScratchScope.h"
 #include "Platform/Environment.h"
+#include "Rendering/Common/Utils.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/GPUDrawStreamBuilder.h"
@@ -387,6 +388,8 @@ struct PreparedDepthOnlyPass
         size_t RangeCount = 0;
         Rendering::GraphicsPipelineId ConcretePipeline{};
         MaterialAlphaMode AlphaMode = MaterialAlphaMode::Opaque;
+        PreparedDrawBindings StaticMeshletBindings{};
+        StaticMeshletPush StaticMeshletConstants{};
     };
     explicit PreparedDepthOnlyPass(DepthOnlyPassParamsRG params) : Params(std::move(params))
     {
@@ -1265,6 +1268,99 @@ class DepthPassPreparation
                m_Services.Streams->GetRangeCount());
         m_Data.Draws.back().ConcretePipeline = resolved.ConcreteId;
         m_Data.Draws.back().AlphaMode = batch.Material->GetAlphaMode();
+        static const bool indexedMeshletControl = Platform::EnvironmentSwitchEnabled("GE_STATIC_MESHLET_INDEXED_CONTROL", false);
+        const DepthSegmentPipelineChoice segmentChoice = ChooseDepthSegmentPipeline(
+            batch.Head.Keywords, batch.Head.UseSharedDepth, batch.Head.ComposesFragment, crossfading);
+        if (batch.Mesh->HasMeshlets && segmentChoice.UseSharedDepth && !batch.IsSkinned && !crossfading &&
+            !indexedMeshletControl && maxDrawCount > 0 &&
+            maxDrawCount <= m_Services.Device->GetCapabilities().staticMeshletDrawLimit &&
+            drawBindings.PushConstants.size() == sizeof(ComposedPCInstanced) && resolved.ConcreteId.IsValid() &&
+            resolved.Metadata != nullptr)
+        {
+            static const auto depthMesh = []() -> std::shared_ptr<const std::vector<uint8_t>>
+            {
+                Rendering::ShaderPackage package{};
+                if (!Rendering::LoadShaderPkg("Shaders/static_meshlet_depth.shaderpkg", Rendering::ShaderSourceKind::SpirV, package))
+                    return {};
+                const auto it = package.stageBytes.find("ms");
+                if (it == package.stageBytes.end() || it->second.empty())
+                    return {};
+                return std::make_shared<const std::vector<uint8_t>>(std::move(it->second));
+            }();
+            static const auto depthTask = std::make_shared<const std::vector<uint8_t>>(
+                Rendering::Utils::ReadFile(Rendering::Utils::ResolveShaderPath("Shaders/static_meshlet_forward.task.spv")));
+            auto& device = *m_Services.Device;
+            GraphicsPipelineDesc meshPipe;
+            if (depthMesh && !depthTask->empty() && device.CopyGraphicsPipeline(resolved.ConcreteId, meshPipe))
+            {
+                StaticMeshletPush push{};
+                std::memcpy(&push.Instances, drawBindings.PushConstants.data(), sizeof(push.Instances));
+                push.Core = device.GetBufferDeviceAddress(batch.Geometry.coreVB);
+                push.Index = device.GetBufferDeviceAddress(batch.Geometry.indexBuffer);
+                push.Records = device.GetBufferDeviceAddress(command.IndirectCommandBuffer);
+                push.Count = device.GetBufferDeviceAddress(command.IndirectCountBuffer);
+                if (push.Core && push.Index && push.Records && push.Count)
+                {
+                    push.Index16 = batch.Geometry.indexType == static_cast<uint32_t>(IndexType::Uint16);
+                    push.Records += command.IndirectCommandOffset;
+                    push.Count += command.IndirectCountOffset;
+                    push.Flags = StaticMeshletCullFlags(batch.CullMode, winding);
+                    for (auto& id : meshPipe.DescriptorSetLayouts)
+                    {
+                        DescriptorSetLayoutDesc layout;
+                        if (!device.CopyDescriptorSetLayout(id, layout))
+                        {
+                            id = {};
+                            continue;
+                        }
+                        for (auto& binding : layout.bindings)
+                            if (binding.shaderStages & kShaderStageVertex)
+                                binding.shaderStages = (binding.shaderStages & ~kShaderStageVertex) | kShaderStageTask | kShaderStageMesh;
+                        id = device.InternDescriptorSetLayout(layout);
+                    }
+                    auto metadata = *resolved.Metadata;
+                    for (auto& set : metadata.Sets)
+                    {
+                        for (auto& binding : set.Bindings)
+                            if (binding.StagesMask & ShaderMetaStage::kVertex)
+                                binding.StagesMask = (binding.StagesMask & ~ShaderMetaStage::kVertex) |
+                                                     ShaderMetaStage::kTask | ShaderMetaStage::kMesh;
+                        FinalizeSetLayout(set);
+                    }
+                    meshPipe.Kind = GraphicsPipelineKind::MeshFragment;
+                    meshPipe.MeshShader = depthMesh;
+                    meshPipe.AmplificationShader = depthTask;
+                    meshPipe.VertexShader.reset();
+                    meshPipe.PixelShader.reset();
+                    meshPipe.VertexBindings.clear();
+                    meshPipe.VertexAttributes.clear();
+                    meshPipe.PushConstants.Size = sizeof(StaticMeshletPush);
+                    meshPipe.PushConstants.StageMask = kShaderStageTask | kShaderStageMesh;
+                    meshPipe.NamedPushConstantRanges.clear();
+                    meshPipe.DebugName = "StaticMeshletDepth";
+                    const auto meshPipeId = device.InternGraphicsPipeline(meshPipe);
+                    if (meshPipeId.IsValid() && m_Context.ResolveGraphicsPipelineId(meshPipeId) == meshPipeId)
+                    {
+                        const auto handle = m_Context.PreparePipeline(meshPipeId);
+                        if (handle.IsValid())
+                        {
+                            DrawBindings meshDrawBindings = drawBindings;
+                            meshDrawBindings.PushConstants = std::as_bytes(std::span{&push, 1u});
+                            auto meshPrepared = m_Services.Materials.Binder().PrepareMaterialForDraw(
+                                m_Data.Inputs, *batch.Material, handle, &metadata, meshDrawBindings,
+                                resolved.SetCount, meshPipe.DescriptorSetLayouts);
+                            if (meshPrepared.Pipeline.IsValid())
+                            {
+                                meshPrepared.RasterState = preparedBindings.RasterState;
+                                meshPrepared.RasterState.HasTopology = false;
+                                m_Data.Draws.back().StaticMeshletBindings = std::move(meshPrepared);
+                                m_Data.Draws.back().StaticMeshletConstants = push;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         if (IndexedDepthReuseEnabled(*m_Services.Device) && batch.TexturesReady &&
             m_Data.Params.PassType == DepthPassType::Prepass &&
             m_Data.Params.Phase == Rendering::GPUDrawStreamBuilder::SlicePhase::A &&
@@ -2196,6 +2292,24 @@ void RecordPreparedDepthDraws(Rendering::RenderGraph::RGContext& context,
             continue;
         const auto producer = draw.Entity ? Rendering::DrawProducerRegistry::kInstances : draw.Command.Producer;
         context.SetProfilerScope(producerNames[producer].data());
+        const auto& command = draw.Command;
+        if (!ownerOnly && draw.StaticMeshletBindings.Pipeline.IsValid())
+        {
+            binder.BindPreparedForDraw(pass, draw.StaticMeshletBindings,
+                std::as_bytes(std::span<const StaticMeshletPush>{&draw.StaticMeshletConstants, 1u}));
+            commands->DrawMeshTasks(command.IndirectMaxDrawCount);
+            slotTally.Add(command.IndirectMaxDrawCount);
+            if (draw.ServedVersion)
+                data.Materials->Variants().RecordServedGeneration(draw.MaterialIndex, ServedPassClass::Depth,
+                                                                  *draw.ServedVersion);
+            if (draw.Entity)
+            {
+                ++drawsIssued;
+                PushMeshDrawIssuedDiagnostic("depth", params.ViewId, draw.DiagnosticMaterialIndex, draw.MeshIndex,
+                                             draw.MaxDrawCount, draw.RangeCount);
+            }
+            continue;
+        }
         const auto& geometry = draw.Geometry;
         geometryBinder.BindVertexBuffer(geometry.coreVB, Rendering::VertexBinding::Core);
         geometryBinder.BindMesh(draw.VertexFlags, geometry);
@@ -2207,7 +2321,6 @@ void RecordPreparedDepthDraws(Rendering::RenderGraph::RGContext& context,
         }
         else
             binder.BindPreparedForDraw(pass, draw.Bindings, draw.Command.Bindings.PushConstants);
-        const auto& command = draw.Command;
         if (command.UseIndirect && command.IndirectCommandBuffer.IsValid())
         {
             command.RecordIndirect(*commands);

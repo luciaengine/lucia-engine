@@ -2147,7 +2147,7 @@ MeshGPUEntry MeshGPURegistry::UploadMesh(const Mesh& mesh, MeshGPUStorageDomain 
     if (meshlets)
     {
         const auto& data = *mesh.Meshlets;
-        static_assert(sizeof(MeshletGeometry::Range) == 10 * sizeof(uint32_t));
+        static_assert(sizeof(MeshletGeometry::Range) == 12 * sizeof(uint32_t));
         const auto rangeBytes = std::as_bytes(std::span(data.Ranges));
         const auto vertexBytes = std::as_bytes(std::span(data.Vertices));
         const auto triangleBytes = std::as_bytes(std::span(data.Triangles));

@@ -1,0 +1,129 @@
+#version 460
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_GOOGLE_include_directive : require
+#include "geometry.glsl"
+layout(set=0, binding=5) uniform CameraUBO
+{
+#include "Includes/camera_ubo_fields.glsl"
+} Cam;
+#include "Includes/camera_relative.glsl"
+#include "Includes/meshlet_cull.glsl"
+
+layout(local_size_x=32) in;
+layout(triangles, max_vertices=64, max_primitives=124) out;
+out gl_MeshPerVertexEXT { invariant vec4 gl_Position; } gl_MeshVerticesEXT[];
+
+shared vec4 sClipPos[64];
+shared uint sTriPacked[124];
+shared uint sTriCount;
+shared uint emitLeaf;
+
+void main()
+{
+    Words topology = Words(pc_inst.ge_indexAddress);
+    uint meshletIndex;
+    uint instOff;
+    if (draw.mode != 0u)
+    {
+        uint pair = draw.pairs[gl_WorkGroupID.x];
+        meshletIndex = pair & 0xFFFFu;
+        instOff = pair >> 16u;
+    }
+    else
+    {
+        meshletIndex = gl_WorkGroupID.x;
+        instOff = gl_WorkGroupID.y;
+    }
+    uint range = draw.header + 3u + meshletIndex * GE_MESHLET_RANGE_WORDS;
+    uint vertices = topology.words[range + 8u];
+    uint triangles = topology.words[range + 9u];
+    InstanceData instance = ge_FetchInstanceData(draw.firstInstance + instOff);
+    if (draw.mode == 0u)
+    {
+        if (gl_LocalInvocationIndex == 0u)
+        {
+            vec3 lo = vec3(uintBitsToFloat(topology.words[range]),
+                           uintBitsToFloat(topology.words[range + 1u]),
+                           uintBitsToFloat(topology.words[range + 2u]));
+            vec3 hi = vec3(uintBitsToFloat(topology.words[range + 4u]),
+                           uintBitsToFloat(topology.words[range + 5u]),
+                           uintBitsToFloat(topology.words[range + 6u]));
+            uint packedCone = topology.words[range + 10u];
+            bool keep = GE_MeshletFrustumVisibleAABB(lo, hi, instance.modelMatrix, instance.sector) &&
+                        !GE_MeshletConeCulled(lo, hi, packedCone, instance.modelMatrix, instance.sector,
+                                              pc_inst.ge_meshletFlags);
+            emitLeaf = keep ? 1u : 0u;
+        }
+        barrier();
+        if (emitLeaf == 0u)
+        {
+            SetMeshOutputsEXT(0u, 0u);
+            return;
+        }
+    }
+
+    uint firstVertex = draw.header + topology.words[draw.header + 1u] + topology.words[range + 3u];
+    uint firstTriangle = draw.header + topology.words[draw.header + 2u] + topology.words[range + 7u];
+    Scalars core = Scalars(pc_inst.ge_coreAddress);
+    for (uint slot = gl_LocalInvocationIndex; slot < vertices; slot += gl_WorkGroupSize.x)
+    {
+        uint vertex = draw.vertexOffset + topology.words[firstVertex + slot];
+        uint at = vertex * 8u;
+        vec3 position = vec3(core.values[at], core.values[at + 1u], core.values[at + 2u]);
+        vec4 world = instance.modelMatrix * vec4(position, 1.0);
+        vec3 full, relative;
+        sClipPos[slot] = GE_ClipFromSectorLocal(world.xyz, instance.sector, full, relative);
+    }
+    if (gl_LocalInvocationIndex == 0u)
+        sTriCount = 0u;
+    barrier();
+
+    uint effectiveCull = pc_inst.ge_meshletFlags;
+    if (Cam.uShadowPass.w >= 0.0)
+    {
+        for (uint base = 0u; base < triangles; base += gl_WorkGroupSize.x)
+        {
+            uint slot = base + gl_LocalInvocationIndex;
+            bool keep = false;
+            uint packed = 0u;
+            if (slot < triangles)
+            {
+                packed = topology.words[firstTriangle + slot];
+                uint i0 = packed & 255u;
+                uint i1 = (packed >> 8u) & 255u;
+                uint i2 = packed >> 16u;
+                keep = GE_PrimitiveVisibleClip(sClipPos[i0], sClipPos[i1], sClipPos[i2], effectiveCull);
+            }
+            uvec4 ballot = subgroupBallot(keep);
+            uint waveCount = subgroupBallotBitCount(ballot);
+            uint waveBase = 0u;
+            if (subgroupElect() && waveCount > 0u)
+                waveBase = atomicAdd(sTriCount, waveCount);
+            waveBase = subgroupBroadcastFirst(waveBase);
+            if (keep)
+                sTriPacked[waveBase + subgroupBallotExclusiveBitCount(ballot)] = packed;
+        }
+    }
+    else
+    {
+        if (gl_LocalInvocationIndex == 0u)
+            sTriCount = triangles;
+        for (uint slot = gl_LocalInvocationIndex; slot < triangles; slot += gl_WorkGroupSize.x)
+            sTriPacked[slot] = topology.words[firstTriangle + slot];
+    }
+    barrier();
+
+    uint outTris = sTriCount;
+    SetMeshOutputsEXT(outTris > 0u ? vertices : 0u, outTris);
+    if (outTris == 0u)
+        return;
+
+    for (uint slot = gl_LocalInvocationIndex; slot < vertices; slot += gl_WorkGroupSize.x)
+        gl_MeshVerticesEXT[slot].gl_Position = sClipPos[slot];
+    for (uint slot = gl_LocalInvocationIndex; slot < outTris; slot += gl_WorkGroupSize.x)
+    {
+        uint packed = sTriPacked[slot];
+        gl_PrimitiveTriangleIndicesEXT[slot] = uvec3(packed & 255u, (packed >> 8u) & 255u, packed >> 16u);
+    }
+}

@@ -2441,6 +2441,72 @@ bool VulkanDevice::SelectPhysicalDevice()
     return m_GraphicsQueueFamily != kInvalidQueueFamilyIndex;
 }
 
+namespace
+{
+struct StaticMeshletPolicy
+{
+    bool HardSupported = false;
+    bool IsNativeHardwareGpu = false;
+    bool HasNativeWaveMeshShading = false;
+    bool DefaultStaticEnabled = false;
+    uint32_t DrawLimit = 0;
+};
+
+StaticMeshletPolicy QueryStaticMeshletPolicy(VkPhysicalDevice physicalDevice,
+                                             VkPhysicalDeviceType deviceType,
+                                             bool isPortabilitySubset,
+                                             bool taskShaderEnabled,
+                                             bool hasBDA,
+                                             bool hasInt64)
+{
+    StaticMeshletPolicy policy{};
+    policy.IsNativeHardwareGpu =
+        (deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
+         deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) &&
+        !isPortabilitySubset;
+    if (!taskShaderEnabled || !hasBDA || !hasInt64)
+        return policy;
+
+    VkPhysicalDeviceMeshShaderPropertiesEXT limits{};
+    limits.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT;
+    VkPhysicalDeviceSubgroupProperties subgroup{};
+    subgroup.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+    subgroup.pNext = &limits;
+    VkPhysicalDeviceProperties2 properties{};
+    properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+    properties.pNext = &subgroup;
+    vkGetPhysicalDeviceProperties2(physicalDevice, &properties);
+
+    constexpr VkShaderStageFlags requiredSubgroupStages =
+        VK_SHADER_STAGE_TASK_BIT_EXT | VK_SHADER_STAGE_MESH_BIT_EXT;
+    constexpr VkSubgroupFeatureFlags requiredSubgroupOps =
+        VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_BALLOT_BIT;
+    const bool hasTaskMeshSubgroups =
+        (subgroup.supportedStages & requiredSubgroupStages) == requiredSubgroupStages &&
+        (subgroup.supportedOperations & requiredSubgroupOps) == requiredSubgroupOps;
+    // One task emits up to 256 compacted (meshlet, instance) pairs, or falls back to direct grid
+    // dispatch (up to 65535 leaves x 64 instances) for larger records.
+    if (hasTaskMeshSubgroups &&
+        limits.maxTaskWorkGroupSize[0] >= 32u && limits.maxTaskWorkGroupInvocations >= 32u &&
+        limits.maxTaskPayloadSize >= 1040u && limits.maxTaskPayloadAndSharedMemorySize >= 1536u &&
+        limits.maxMeshWorkGroupSize[0] >= 32u && limits.maxMeshWorkGroupInvocations >= 32u &&
+        limits.maxMeshOutputVertices >= 64u && limits.maxMeshOutputPrimitives >= 124u &&
+        limits.maxMeshOutputComponents >= 32u && limits.maxMeshOutputMemorySize >= 16384u &&
+        limits.maxMeshPayloadAndOutputMemorySize >= 16400u &&
+        limits.maxMeshWorkGroupCount[0] >= 65535u && limits.maxMeshWorkGroupCount[1] >= 64u &&
+        limits.maxMeshWorkGroupTotalCount >= 65535u * 64u)
+    {
+        policy.HardSupported = true;
+        policy.DrawLimit = std::min(limits.maxTaskWorkGroupCount[0], limits.maxTaskWorkGroupTotalCount);
+        policy.HasNativeWaveMeshShading =
+            limits.maxPreferredTaskWorkGroupInvocations >= 32u &&
+            limits.maxPreferredMeshWorkGroupInvocations >= 32u;
+        policy.DefaultStaticEnabled = policy.IsNativeHardwareGpu && policy.HasNativeWaveMeshShading;
+    }
+    return policy;
+}
+} // namespace
+
 bool VulkanDevice::CreateLogicalDevice()
 {
     m_RayQueryEnabledAtInit = false;
@@ -2657,9 +2723,18 @@ bool VulkanDevice::CreateLogicalDevice()
     bool meshShaderEnabled = meshFeatures.meshShader == VK_TRUE;
     // ClusterLOD uses a task stage even when static meshlet draws are off.
     const bool taskShaderEnabled = meshShaderEnabled && meshFeatures.taskShader == VK_TRUE;
-    const bool staticMeshletsEnabled = taskShaderEnabled &&
+    const StaticMeshletPolicy meshletPolicy = QueryStaticMeshletPolicy(
+        m_PhysicalDevice,
+        m_DeviceProperties.deviceType,
+        CheckExtensionSupport("VK_KHR_portability_subset"),
+        taskShaderEnabled,
+        enabled12.bufferDeviceAddress == VK_TRUE,
+        deviceFeatures.shaderInt64 == VK_TRUE);
+    const bool staticMeshletsEnabled =
+        meshletPolicy.HardSupported &&
         GameEngine::Platform::EnvironmentSwitchEnabled("GE_STATIC_MESHLETS", false);
-    deviceFeatures.vertexPipelineStoresAndAtomics = staticMeshletsEnabled && supportedFeatures.vertexPipelineStoresAndAtomics &&
+    deviceFeatures.vertexPipelineStoresAndAtomics =
+        staticMeshletsEnabled && supportedFeatures.vertexPipelineStoresAndAtomics &&
         GameEngine::Platform::EnvironmentSwitchEnabled("GE_TEMPORAL_MESHLETS", false);
     if (meshShaderEnabled)
     {
@@ -4657,28 +4732,28 @@ void VulkanDevice::QueryDeviceCapabilities()
     }
 
     // Query mesh shader properties if supported
-    if (m_TaskShaderEnabled && m_Capabilities.supportsBufferDeviceAddress && m_Capabilities.supportsShaderInt64 &&
-        GameEngine::Platform::EnvironmentSwitchEnabled("GE_STATIC_MESHLETS", false))
     {
-        VkPhysicalDeviceMeshShaderPropertiesEXT limits{};
-        limits.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MESH_SHADER_PROPERTIES_EXT;
-        VkPhysicalDeviceProperties2 properties{};
-        properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
-        properties.pNext = &limits;
-        vkGetPhysicalDeviceProperties2(m_PhysicalDevice, &properties);
-        // One task emits up to 65535 leaves of one geometry and 64 instances of a compacted record.
-        if (limits.maxTaskPayloadSize >= 16u && limits.maxTaskPayloadAndSharedMemorySize >= 16u &&
-            limits.maxMeshWorkGroupSize[0] >= 32u && limits.maxMeshWorkGroupInvocations >= 32u &&
-            limits.maxMeshOutputVertices >= 64u && limits.maxMeshOutputPrimitives >= 124u &&
-            limits.maxMeshOutputComponents >= 32u && limits.maxMeshOutputMemorySize >= 16384u &&
-            limits.maxMeshPayloadAndOutputMemorySize >= 16400u &&
-            limits.maxMeshWorkGroupCount[0] >= 65535u && limits.maxMeshWorkGroupCount[1] >= 64u &&
-            limits.maxMeshWorkGroupTotalCount >= 65535u * 64u)
-            m_Capabilities.staticMeshletDrawLimit = std::min(limits.maxTaskWorkGroupCount[0],
-                                                              limits.maxTaskWorkGroupTotalCount);
+        const StaticMeshletPolicy meshletPolicy = QueryStaticMeshletPolicy(
+            m_PhysicalDevice,
+            m_DeviceProperties.deviceType,
+            m_IsPortabilitySubsetDevice,
+            m_TaskShaderEnabled,
+            m_Capabilities.supportsBufferDeviceAddress,
+            m_Capabilities.supportsShaderInt64);
+        const bool staticEnabled =
+            meshletPolicy.HardSupported &&
+            GameEngine::Platform::EnvironmentSwitchEnabled("GE_STATIC_MESHLETS", false);
+        m_Capabilities.staticMeshletDrawLimit = staticEnabled ? meshletPolicy.DrawLimit : 0u;
+        m_Capabilities.supportsTemporalMeshlets =
+            staticEnabled && m_MeshWritesEnabled &&
+            GameEngine::Platform::EnvironmentSwitchEnabled("GE_TEMPORAL_MESHLETS", false);
+        Logger::Log::Info("VulkanDevice: static meshlets {} (drawLimit={}, temporal={}, nativeGpu={}, nativeWave={})",
+                          staticEnabled ? "ON" : "OFF",
+                          m_Capabilities.staticMeshletDrawLimit,
+                          m_Capabilities.supportsTemporalMeshlets ? "ON" : "OFF",
+                          meshletPolicy.IsNativeHardwareGpu ? "yes" : "no",
+                          meshletPolicy.HasNativeWaveMeshShading ? "yes" : "no");
     }
-
-    m_Capabilities.supportsTemporalMeshlets = m_Capabilities.staticMeshletDrawLimit && m_MeshWritesEnabled;
 
     if (m_Capabilities.supportsIndexedDepthOwnerReplay && m_Capabilities.supportsMeshShaders &&
         m_Capabilities.supportsIndirectMeshTasks && m_Capabilities.supportsBufferDeviceAddress)

@@ -1012,8 +1012,31 @@ if(GLSLC_EXECUTABLE)
                 DEPENDS "${SHADER_SOURCE_DIR}/StaticMeshlets/visibility.glsl"
                         "${SHADER_SOURCE_DIR}/StaticMeshlets/geometry.glsl"
                         "${SHADER_SOURCE_DIR}/Includes/instance_io.glsl"
-                COMMENT "Compiling temporal meshlet ${phase} shader")
+                        "${SHADER_SOURCE_DIR}/Includes/camera_relative.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/camera_ubo_fields.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/meshlet_cull.glsl"
+                COMMENT "Compiling temporal meshlet ${phase} mesh shader")
+            ge_compile_shader(VULKAN13
+                OUTPUT "${SHADER_OUTPUT_DIR}/static_meshlet_${phase}.task.spv"
+                SOURCE "${SHADER_SOURCE_DIR}/StaticMeshlets/forward.task"
+                DEFINES -DGE_MESHLET_${upper}
+                DEPENDS "${SHADER_SOURCE_DIR}/StaticMeshlets/visibility.glsl"
+                        "${SHADER_SOURCE_DIR}/StaticMeshlets/geometry.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/instance_io.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/camera_relative.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/camera_ubo_fields.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/meshlet_cull.glsl"
+                COMMENT "Compiling temporal meshlet ${phase} task shader")
         endforeach()
+        ge_compile_shader(VULKAN13
+            OUTPUT "${SHADER_OUTPUT_DIR}/static_meshlet_depth.mesh.spv"
+            SOURCE "${SHADER_SOURCE_DIR}/StaticMeshlets/depth.mesh"
+            DEPENDS "${SHADER_SOURCE_DIR}/StaticMeshlets/geometry.glsl"
+                    "${SHADER_SOURCE_DIR}/Includes/instance_io.glsl"
+                    "${SHADER_SOURCE_DIR}/Includes/camera_relative.glsl"
+                    "${SHADER_SOURCE_DIR}/Includes/camera_ubo_fields.glsl"
+                    "${SHADER_SOURCE_DIR}/Includes/meshlet_cull.glsl"
+            COMMENT "Compiling static meshlet depth mesh shader")
         foreach(stage mesh task)
             ge_compile_shader(VULKAN13
                 OUTPUT "${SHADER_OUTPUT_DIR}/static_meshlet_forward.${stage}.spv"
@@ -1022,6 +1045,7 @@ if(GLSLC_EXECUTABLE)
                         "${SHADER_SOURCE_DIR}/Includes/instance_io.glsl"
                         "${SHADER_SOURCE_DIR}/Includes/camera_relative.glsl"
                         "${SHADER_SOURCE_DIR}/Includes/camera_ubo_fields.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/meshlet_cull.glsl"
                 COMMENT "Compiling static meshlet ${stage} shader")
         endforeach()
         foreach(stem indexed_depth_replay_mesh_forward indexed_depth_replay_mesh_forward_color)
@@ -1042,6 +1066,7 @@ if(GLSLC_EXECUTABLE)
                 DEPENDS "${SHADER_SOURCE_DIR}/Includes/cluster_lod_vis_common.glsl"
                         "${SHADER_SOURCE_DIR}/Includes/cluster_lod_hzb.glsl"
                         "${SHADER_SOURCE_DIR}/Includes/cluster_lod_meshlet_decode.glsl"
+                        "${SHADER_SOURCE_DIR}/Includes/meshlet_cull.glsl"
                         "${SHADER_SOURCE_DIR}/Includes/octahedral_normal.glsl"
                         "${SHADER_SOURCE_DIR}/Includes/bindless_textures.glsl"
                 COMMENT "Compiling ClusterLOD hardware mesh shader: ${stage}")
@@ -2187,7 +2212,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
             _ge_add_shaderpkg_compute(indexed_depth_replay_${pass} indexed_depth_replay_${pass}.comp)
             _ge_add_shaderpkg_compute(indexed_depth_replay_mesh_${pass} indexed_depth_replay_mesh_${pass}.comp)
         endforeach()
-        foreach(stem indexed_depth_replay_mesh_forward indexed_depth_replay_mesh_forward_color static_meshlet_forward static_meshlet_early static_meshlet_late)
+        foreach(stem indexed_depth_replay_mesh_forward indexed_depth_replay_mesh_forward_color static_meshlet_forward static_meshlet_early static_meshlet_late static_meshlet_depth)
             set(stage "${CMAKE_BINARY_DIR}/Shaders/${stem}.mesh.spv")
             set(package "${CMAKE_BINARY_DIR}/Shaders/${stem}.shaderpkg")
             add_custom_command(

@@ -106,6 +106,7 @@ namespace ShaderMetaStage
     static constexpr uint32_t kMesh                   = 1u << 4;
     static constexpr uint32_t kTessellationControl    = 1u << 5;
     static constexpr uint32_t kTessellationEvaluation = 1u << 6;
+    static constexpr uint32_t kTask                   = 1u << 7;
 }
 
 struct DescriptorBindingMeta {

@@ -64,6 +64,7 @@ struct ClusterLODClusterGPU
     vec4 boundSphere;      // xyz center (object space), w radius
     uvec4 geomRange;       // x=vertexOffset, y=vertexCount, z=indexOffset, w=triangleCount
     vec4 lodErrorAndFlags; // x=selfError, y=parentError, z=pageIndex(uint bits), w=flags(uint bits)
+    uvec4 coneAndReserved; // x=packed LH outward normal cone (0x7F000000 = disabled)
 };
 
 struct ClusterLODVertexGPU

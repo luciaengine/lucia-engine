@@ -93,6 +93,7 @@ void main()
         {
             ClusterLODClusterGPU cg = staticClusters[item.srcClusterOffset + idx];
             cg.geomRange.x = (cg.geomRange.x - item.srcVertexOffset) + item.dstVertexOffset;
+            cg.coneAndReserved = uvec4(0x7F000000u, 0u, 0u, 0u);
             clusters[item.dstClusterOffset + idx] = cg;
         }
         if (idx < item.nodeCount)
@@ -226,5 +227,6 @@ void main()
     if (lane == 0u)
     {
         clusters[clusterIdx].boundSphere = vec4(sCenter, max(sqrt(sMaxDistSq[0]), 1.0e-4));
+        clusters[clusterIdx].coneAndReserved = uvec4(0x7F000000u, 0u, 0u, 0u);
     }
 }

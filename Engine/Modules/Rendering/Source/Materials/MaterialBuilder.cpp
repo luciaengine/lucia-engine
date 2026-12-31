@@ -17,6 +17,7 @@ static uint32_t MapAbstractStagesToBackend(uint32_t m) {
     if (m & ShaderMetaStage::kCompute)                out |= 0x00000020; // VK_SHADER_STAGE_COMPUTE_BIT
     if (m & ShaderMetaStage::kGeometry)               out |= 0x00000008; // VK_SHADER_STAGE_GEOMETRY_BIT
     if (m & ShaderMetaStage::kMesh)                   out |= 0x00000080; // VK_SHADER_STAGE_MESH_BIT_EXT (value in headers)
+    if (m & ShaderMetaStage::kTask)                   out |= 0x00000040; // VK_SHADER_STAGE_TASK_BIT_EXT (value in headers)
     if (m & ShaderMetaStage::kTessellationControl)    out |= 0x00000002; // VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT
     if (m & ShaderMetaStage::kTessellationEvaluation) out |= 0x00000004; // VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT
     return out;

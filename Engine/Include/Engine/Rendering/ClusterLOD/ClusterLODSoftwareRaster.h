@@ -88,8 +88,9 @@ struct alignas(16) ClusterLODClusterGPU
     float boundSphere[4] = {0.0f, 0.0f, 0.0f, 1.0f};   // xyz center (object space), w radius
     uint32 geomRange[4] = {0u, 0u, 0u, 0u};           // vertexOffset, vertexCount, indexOffset, triangleCount
     float lodErrorAndFlags[4] = {0.0f, 1.0e9f, 0.0f, 0.0f}; // selfError, parentError, pageIndexBits, flagsBits
+    uint32 coneAndReserved[4] = {0x7F000000u, 0u, 0u, 0u};  // x = packed LH outward normal cone (0x7F000000 = disabled)
 };
-static_assert(sizeof(ClusterLODClusterGPU) == 48, "ClusterLODClusterGPU must match std430");
+static_assert(sizeof(ClusterLODClusterGPU) == 64, "ClusterLODClusterGPU must match std430");
 
 struct alignas(16) ClusterLODVertexGPU
 {

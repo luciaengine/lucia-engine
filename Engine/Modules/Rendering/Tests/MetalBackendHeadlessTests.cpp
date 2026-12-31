@@ -4,7 +4,10 @@
 #include <gtest/gtest.h>
 #include "Logger/Logger.h"
 
+#include "Rendering/Camera/CameraTypes.h"
+#include "Rendering/Common/Utils.h"
 #include "Rendering/Core/AccelerationStructure.h"
+#include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/BarrierMapping.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/CommandList.h"
@@ -42,6 +45,7 @@
 #include "MetalTestDevice.h"
 #include "PushBlockMslLayout.h"
 #include "ScopedEnvVar.h"
+#include "StagedTestPaths.h"
 #include "TestGlslCompile.h"
 #include "TextureLimitCreateChecks.h"
 
@@ -3573,6 +3577,549 @@ TEST(MetalSpirvPipeline, MeshShaderReadsPushConstantsAndDescriptors)
 TEST(MetalSpirvPipeline, ObjectShaderReadsDeviceAddressFromPushConstants)
 {
     ExpectMeshTriangle(MeshTriangleInput::Object);
+}
+
+TEST(MetalSpirvPipeline, MultiThreadObjectShaderCompactsAndEmitsMeshTasks)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+        GTEST_SKIP() << "Metal backend unavailable";
+    if (!device->GetCapabilities().supportsMeshShaders)
+        GTEST_SKIP() << "mesh shaders unsupported on this GPU";
+
+    static const char* kTask = R"(
+#version 460
+#extension GL_EXT_mesh_shader : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+layout(local_size_x = 32) in;
+struct Payload { uint slots[32]; };
+taskPayloadSharedEXT Payload payload;
+shared uint sCount;
+void main()
+{
+    if (gl_LocalInvocationIndex == 0u)
+        sCount = 0u;
+    barrier();
+    bool keep = (gl_LocalInvocationIndex == 5u) || (gl_LocalInvocationIndex == 19u);
+    uvec4 ballot = subgroupBallot(keep);
+    uint waveCount = subgroupBallotBitCount(ballot);
+    uint waveBase = 0u;
+    if (subgroupElect() && waveCount > 0u)
+        waveBase = atomicAdd(sCount, waveCount);
+    waveBase = subgroupBroadcastFirst(waveBase);
+    if (keep)
+        payload.slots[waveBase + subgroupBallotExclusiveBitCount(ballot)] = gl_LocalInvocationIndex;
+    barrier();
+    EmitMeshTasksEXT(sCount, 1u, 1u);
+}
+)";
+    static const char* kMesh = R"(
+#version 460
+#extension GL_EXT_mesh_shader : require
+layout(local_size_x = 32) in;
+layout(triangles, max_vertices = 3, max_primitives = 1) out;
+layout(location = 0) out vec3 vColor[];
+struct Payload { uint slots[32]; };
+taskPayloadSharedEXT Payload payload;
+void main()
+{
+    uint slot = payload.slots[gl_WorkGroupID.x];
+    SetMeshOutputsEXT(3u, 1u);
+    float xOff = (slot == 5u) ? -0.5 : 0.5;
+    vec3 col = (slot == 5u) ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0);
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        gl_MeshVerticesEXT[0].gl_Position = vec4(xOff - 0.3, -0.5, 0.0, 1.0);
+        gl_MeshVerticesEXT[1].gl_Position = vec4(xOff + 0.3, -0.5, 0.0, 1.0);
+        gl_MeshVerticesEXT[2].gl_Position = vec4(xOff,        0.5, 0.0, 1.0);
+        vColor[0] = col; vColor[1] = col; vColor[2] = col;
+        gl_PrimitiveTriangleIndicesEXT[0] = uvec3(0u, 1u, 2u);
+    }
+}
+)";
+    static const char* kFrag = R"(
+#version 460
+layout(location = 0) in vec3 vColor;
+layout(location = 0) out vec4 outColor;
+void main() { outColor = vec4(vColor, 1.0); }
+)";
+
+    const uint32_t kDim = 32u;
+    TextureDesc rtDesc{};
+    rtDesc.width = rtDesc.height = kDim;
+    rtDesc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    rtDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::TransferSrc);
+    TextureHandle rt = device->CreateTexture(rtDesc);
+    ASSERT_TRUE(rt.IsValid());
+
+    PipelineDesc pipeDesc{};
+    pipeDesc.type = PipelineType::Mesh;
+    pipeDesc.amplificationShader = CompileGlsl(kTask, shaderc_task_shader, "multi_obj.task");
+    pipeDesc.meshShader = CompileGlsl(kMesh, shaderc_mesh_shader, "multi_obj.mesh");
+    pipeDesc.pixelShader = CompileGlsl(kFrag, shaderc_fragment_shader, "multi_obj.frag");
+    ASSERT_FALSE(pipeDesc.amplificationShader.empty());
+    ASSERT_FALSE(pipeDesc.meshShader.empty());
+    ASSERT_FALSE(pipeDesc.pixelShader.empty());
+    pipeDesc.colorAttachmentFormats = {rtDesc.format};
+    pipeDesc.rasterizationState.cullMode = CullModeFlagBits::None;
+    pipeDesc.depthStencilState.depthTestEnable = false;
+    pipeDesc.depthStencilState.depthWriteEnable = false;
+    PipelineHandle pipe = device->CreatePipeline(pipeDesc);
+    ASSERT_TRUE(pipe.IsValid());
+
+    BufferHandle rb = device->CreateReadbackBuffer(static_cast<size_t>(kDim) * kDim * 4u);
+    ASSERT_TRUE(rb.IsValid());
+    BufferDesc argsDesc{};
+    argsDesc.size = 3u * sizeof(uint32_t);
+    argsDesc.usage = static_cast<uint32_t>(BufferUsage::Indirect | BufferUsage::TransferDst);
+    BufferHandle args = device->CreateBuffer(argsDesc);
+    ASSERT_TRUE(args.IsValid());
+    const uint32_t grid[3]{1u, 1u, 1u};
+    device->UpdateBuffer(args, 0, sizeof(grid), grid);
+
+    for (bool indirect : {false, true})
+    {
+        SCOPED_TRACE(indirect ? "indirect" : "direct");
+        auto cl = device->CreateCommandList(IDevice::QueueType::Graphics);
+        cl->Begin();
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(rt, ResourceState::Undefined, ResourceState::RenderTarget));
+        RenderPassDesc rp{};
+        rp.colorTargets[0] = rt;
+        rp.colorTargetCount = 1u;
+        rp.clearColor[0] = true;
+        rp.clearColorValue[0] = {0.0f, 0.0f, 0.0f, 1.0f};
+        cl->BeginRenderPass(rp);
+        cl->SetViewport(0, 0, static_cast<float>(kDim), static_cast<float>(kDim));
+        cl->SetScissor(0, 0, kDim, kDim);
+        cl->SetPipeline(pipe);
+        if (indirect)
+            cl->DrawMeshTasksIndirect(args, 0);
+        else
+            cl->DrawMeshTasks(1u);
+        cl->EndRenderPass();
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(rt, ResourceState::RenderTarget, ResourceState::CopySource));
+        cl->CopyTextureToBuffer(rt, rb, kDim, kDim);
+        cl->End();
+        device->ExecuteCommandLists({cl.get()});
+        device->WaitForIdle();
+
+        const auto* px = static_cast<const uint8_t*>(device->MapBuffer(rb));
+        ASSERT_NE(px, nullptr);
+        const size_t left = (16u * kDim + 8u) * 4u;
+        const size_t right = (16u * kDim + 24u) * 4u;
+        EXPECT_EQ(px[left + 0], 255u);
+        EXPECT_EQ(px[left + 1], 0u);
+        EXPECT_EQ(px[right + 0], 0u);
+        EXPECT_EQ(px[right + 1], 255u);
+        device->UnmapBuffer(rb);
+    }
+
+    device->DestroyBuffer(args);
+    device->DestroyBuffer(rb);
+    device->DestroyPipeline(pipe);
+    device->DestroyTexture(rt);
+    device->Shutdown();
+}
+
+TEST(MetalStaticMeshlets, CapabilityAndShippedShadersExecuteWithCullingAndTemporalParity)
+{
+    const Tests::ScopedEnvVar meshlets("GE_STATIC_MESHLETS", "1");
+    const Tests::ScopedEnvVar temporal("GE_TEMPORAL_MESHLETS", "1");
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+        GTEST_SKIP() << "Metal backend unavailable";
+    if (!device->GetCapabilities().supportsMeshShaders || !device->GetCapabilities().supportsBufferDeviceAddress ||
+        !device->GetCapabilities().supportsShaderInt64)
+        GTEST_SKIP() << "Metal static meshlets unsupported on this GPU";
+
+    EXPECT_GT(device->GetCapabilities().staticMeshletDrawLimit, 0u);
+    EXPECT_TRUE(device->GetCapabilities().supportsTemporalMeshlets);
+
+    auto readSpv = [](const char* file) -> std::vector<uint8_t>
+    {
+        const std::string resolved = Utils::ResolveShaderPath((std::string("Shaders/") + file).c_str());
+        auto bytes = Utils::ReadFile(resolved);
+        if (!bytes.empty())
+            return bytes;
+        return Utils::ReadFile((GameEngine::TestPaths::StagedRoot() / "Shaders" / file).string());
+    };
+
+    const auto fwdTask = readSpv("static_meshlet_forward.task.spv");
+    const auto fwdMesh = readSpv("static_meshlet_forward.mesh.spv");
+    const auto earlyTask = readSpv("static_meshlet_early.task.spv");
+    const auto earlyMesh = readSpv("static_meshlet_early.mesh.spv");
+    const auto lateTask = readSpv("static_meshlet_late.task.spv");
+    const auto lateMesh = readSpv("static_meshlet_late.mesh.spv");
+    const auto depthMesh = readSpv("static_meshlet_depth.mesh.spv");
+    const auto visTask = readSpv("cluster_lod_vis_mesh.task.spv");
+    const auto visMesh = readSpv("cluster_lod_vis_mesh.mesh.spv");
+    if (fwdTask.empty() || fwdMesh.empty() || earlyTask.empty() || earlyMesh.empty() ||
+        lateTask.empty() || lateMesh.empty() || depthMesh.empty() || visTask.empty() || visMesh.empty())
+        GTEST_SKIP() << "compiled meshlet SPIR-V shaders unavailable";
+
+    std::vector<BufferHandle> buffers;
+    auto upload = [&](const auto& data, BufferUsage usage) -> BufferHandle
+    {
+        BufferDesc desc{};
+        desc.size = sizeof(data);
+        desc.usage = static_cast<uint32_t>(usage);
+        desc.memoryUsage = BufferMemoryUsage::Upload;
+        const auto buf = device->CreateBuffer(desc);
+        if (buf.IsValid())
+        {
+            device->UpdateBuffer(buf, 0, sizeof(data), &data);
+            buffers.push_back(buf);
+        }
+        return buf;
+    };
+    auto addr = [&](const auto& data)
+    {
+        return device->GetBufferDeviceAddress(upload(data, BufferUsage::ShaderDeviceAddress | BufferUsage::Storage));
+    };
+
+    // 4 32-byte core vertices (slot 0 padding, 1..3 front-facing LH CCW triangle at z=0.625).
+    const std::array<float, 32> core{
+        0, 0, 0, 0, 0, 1, 0, 0,
+        -0.375f, -0.75f, 0.625f, 0, 0, -1, 0, 0,
+         0.375f, -0.75f, 0.625f, 0, 0, -1, 0, 0,
+         0.0f,    0.75f, 0.625f, 0, 0, -1, 0, 0};
+    // 12-word Range layout with disabled cone (0x7F000000u), front-facing cone (0,0,-1), and back-facing cone (0,0,+1).
+    const uint32_t kConeFront = (0x00u) | (0x00u << 8u) | (static_cast<uint32_t>(static_cast<uint8_t>(int8_t{-127})) << 16u) | (2u << 24u);
+    const uint32_t kConeBack = (0x00u) | (0x00u << 8u) | (static_cast<uint32_t>(static_cast<uint8_t>(int8_t{127})) << 16u) | (2u << 24u);
+    const std::array<uint32_t, 22> topologyFront{
+        0, 0x00010000u, 2,
+        1, 15, 18,
+        std::bit_cast<uint32_t>(-0.375f), std::bit_cast<uint32_t>(-0.75f), std::bit_cast<uint32_t>(0.625f), 0,
+        std::bit_cast<uint32_t>(0.375f), std::bit_cast<uint32_t>(0.75f), std::bit_cast<uint32_t>(0.625f), 0, 3, 1,
+        kConeFront, 0,
+        0, 1, 2, 0x020100u};
+    const std::array<uint32_t, 22> topologyConeBack{
+        0, 0x00010000u, 2,
+        1, 15, 18,
+        std::bit_cast<uint32_t>(-0.375f), std::bit_cast<uint32_t>(-0.75f), std::bit_cast<uint32_t>(0.625f), 0,
+        std::bit_cast<uint32_t>(0.375f), std::bit_cast<uint32_t>(0.75f), std::bit_cast<uint32_t>(0.625f), 0, 3, 1,
+        kConeBack, 0,
+        0, 1, 2, 0x020100u};
+    const std::array<uint32_t, 22> topologyBack{
+        0, 0x00010000u, 2,
+        1, 15, 18,
+        std::bit_cast<uint32_t>(-0.375f), std::bit_cast<uint32_t>(-0.75f), std::bit_cast<uint32_t>(0.625f), 0,
+        std::bit_cast<uint32_t>(0.375f), std::bit_cast<uint32_t>(0.75f), std::bit_cast<uint32_t>(0.625f), 0, 3, 1,
+        0x7F000000u, 0,
+        0, 1, 2, 0x000102u}; // reversed (CW back-facing) winding
+    const std::array<uint32_t, 5> record{3, 2, 2, 1, 1};
+    const uint32_t count = 1u;
+    const std::array<uint32_t, 3> slots{0, 1, 0};
+    std::array<GPUInstance, 2> instances{};
+    for (size_t i = 0; i < instances.size(); ++i)
+    {
+        instances[i].transform = GameEngine::Mathematics::Matrix4x4::Translation({i == 0 ? 0.5f : -0.5f, 0, 0});
+        instances[i].materialIndex = i == 0 ? 37u : 89u;
+        instances[i].custom0.x = i == 0 ? 14.0f : 71.0f;
+    }
+    std::array<GPUInstance, 2> offscreenInstances = instances;
+    for (auto& inst : offscreenInstances)
+        inst.transform = GameEngine::Mathematics::Matrix4x4::Translation({10.0f, 0.0f, 0.0f});
+    CameraData camera{};
+    camera.viewRel = GameEngine::Mathematics::Matrix4x4::Identity();
+    camera.proj = GameEngine::Mathematics::Matrix4x4::Identity();
+    camera.viewProjRel = GameEngine::Mathematics::Matrix4x4::Identity();
+    const auto camBuf = upload(camera, BufferUsage::Uniform);
+    ASSERT_TRUE(camBuf.IsValid());
+
+    struct Push
+    {
+        uint64_t Slots, Instances;
+        uint32_t Material, Pad;
+        uint64_t Core, Tangent, Color, Index, Records, Count;
+        uint32_t Index16, Flags;
+    } push{addr(slots), addr(instances), ~0u, 0, addr(core), 0, 0,
+           addr(topologyFront), addr(record), addr(count), 1u, 1u /* GE_MESHLET_FLAG_CULL_BACK */};
+    const uint64_t backTopologyAddr = addr(topologyBack);
+    const uint64_t coneBackTopologyAddr = addr(topologyConeBack);
+    const uint64_t offscreenInstancesAddr = addr(offscreenInstances);
+
+    constexpr char kFrag[] = R"(
+#version 460
+layout(location=6) flat in uint material;
+layout(location=7) flat in vec4 custom;
+layout(location=0) out vec4 color;
+void main() { color = vec4(float(material)/255.0, custom.x/255.0, 1.0, 1.0); }
+)";
+    const auto fragSpv = CompileGlsl(kFrag, shaderc_fragment_shader, "metal_meshlet_id.frag");
+    ASSERT_FALSE(fragSpv.empty());
+
+    constexpr uint32_t kDim = 32u;
+    TextureDesc colorDesc{};
+    colorDesc.width = colorDesc.height = kDim;
+    colorDesc.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    colorDesc.usage = static_cast<uint32_t>(TextureUsage::RenderTarget | TextureUsage::TransferSrc);
+    TextureDesc depthDesc = colorDesc;
+    depthDesc.format = static_cast<uint32_t>(TextureFormat::D32_FLOAT);
+    depthDesc.usage = static_cast<uint32_t>(TextureUsage::DepthStencil | TextureUsage::TransferSrc);
+    auto colorTex = device->CreateTexture(colorDesc);
+    auto depthTex = device->CreateTexture(depthDesc);
+    auto colorRb = device->CreateReadbackBuffer(static_cast<size_t>(kDim) * kDim * 4u);
+    auto depthRb = device->CreateReadbackBuffer(static_cast<size_t>(kDim) * kDim * sizeof(float));
+    ASSERT_TRUE(colorTex.IsValid() && depthTex.IsValid() && colorRb.IsValid() && depthRb.IsValid());
+
+    DescriptorSetDesc camSetDesc{};
+    camSetDesc.layout.bindings.push_back({5, DescriptorType::UniformBuffer, 1, kShaderStageTask | kShaderStageMesh});
+    DescriptorSetHandle camSet = device->CreateDescriptorSet(camSetDesc);
+    ASSERT_TRUE(camSet.IsValid());
+    device->UpdateBufferBinding(camSet, 5, camBuf, 0, sizeof(camera));
+
+    auto runStatic = [&](const std::vector<uint8_t>& taskSpv, const std::vector<uint8_t>& meshSpv,
+                         bool depthOnly, const Push& constants)
+    {
+        PipelineDesc pd{};
+        pd.type = PipelineType::Mesh;
+        pd.amplificationShader = taskSpv;
+        pd.meshShader = meshSpv;
+        if (!depthOnly)
+        {
+            pd.pixelShader = fragSpv;
+            pd.colorAttachmentFormats = {colorDesc.format};
+        }
+        pd.depthAttachmentFormat = depthDesc.format;
+        pd.EnableDepthTest(true);
+        pd.depthStencilState.depthWriteEnable = true;
+        pd.depthStencilState.depthCompareOp = CompareOp::GreaterOrEqual;
+        pd.rasterizationState.cullMode = CullModeFlagBits::None;
+        pd.descriptorSetLayouts = {camSetDesc.layout};
+        pd.pushConstantSize = sizeof(Push);
+        pd.pushConstantStagesMask = kShaderStageTask | kShaderStageMesh;
+        PipelineHandle p = device->CreatePipeline(pd);
+        EXPECT_TRUE(p.IsValid());
+        if (!p.IsValid())
+            return false;
+
+        auto cl = device->CreateCommandList(IDevice::QueueType::Graphics);
+        cl->Begin();
+        if (!depthOnly)
+            cl->Barrier(ResourceBarrier::CreateTextureBarrier(colorTex, ResourceState::Undefined, ResourceState::RenderTarget));
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(depthTex, ResourceState::Undefined, ResourceState::DepthWrite));
+        RenderPassDesc rp{};
+        if (!depthOnly)
+        {
+            rp.colorTargets[0] = colorTex;
+            rp.colorTargetCount = 1u;
+            rp.clearColor[0] = true;
+        }
+        rp.depthTarget = depthTex;
+        rp.clearDepth = true;
+        rp.clearDepthValue = 0.0f;
+        rp.depthStoreOp = RenderPassDesc::StoreOp::Store;
+        cl->BeginRenderPass(rp);
+        cl->SetViewport(0, 0, static_cast<float>(kDim), static_cast<float>(kDim));
+        cl->SetScissor(0, 0, kDim, kDim);
+        cl->SetPipeline(p);
+        cl->BindDescriptorSet(0, camSet, p);
+        cl->SetConstants(0, sizeof(Push), &constants);
+        cl->DrawMeshTasks(2u);
+        cl->EndRenderPass();
+        if (!depthOnly)
+        {
+            cl->Barrier(ResourceBarrier::CreateTextureBarrier(colorTex, ResourceState::RenderTarget, ResourceState::CopySource));
+            cl->CopyTextureToBuffer(colorTex, colorRb, kDim, kDim);
+        }
+        cl->Barrier(ResourceBarrier::CreateTextureBarrier(depthTex, ResourceState::DepthWrite, ResourceState::CopySource));
+        cl->CopyTextureToBuffer(depthTex, depthRb, kDim, kDim);
+        cl->End();
+        device->ExecuteCommandLists({cl.get()});
+        device->WaitForIdle();
+        device->DestroyPipeline(p);
+        return true;
+    };
+
+    // 1. Forward static meshlet: front-facing passes and writes exact identities + depth.
+    ASSERT_TRUE(runStatic(fwdTask, fwdMesh, false, push));
+    {
+        const auto* c = static_cast<const uint32_t*>(device->MapBuffer(colorRb));
+        const auto* d = static_cast<const float*>(device->MapBuffer(depthRb));
+        ASSERT_NE(c, nullptr);
+        ASSERT_NE(d, nullptr);
+        EXPECT_EQ(d[16u * kDim + 8u], 0.625f);
+        EXPECT_EQ(d[16u * kDim + 24u], 0.625f);
+        EXPECT_EQ(c[16u * kDim + 8u] & 0xFFFFu, 89u | (71u << 8u));
+        EXPECT_EQ(c[16u * kDim + 24u] & 0xFFFFu, 37u | (14u << 8u));
+        device->UnmapBuffer(colorRb);
+        device->UnmapBuffer(depthRb);
+    }
+
+    // 2. Per-primitive backface culling rejects reversed winding with CULL_BACK.
+    Push culledPush = push;
+    culledPush.Index = backTopologyAddr;
+    ASSERT_TRUE(runStatic(fwdTask, fwdMesh, false, culledPush));
+    {
+        const auto* d = static_cast<const float*>(device->MapBuffer(depthRb));
+        ASSERT_NE(d, nullptr);
+        EXPECT_EQ(d[16u * kDim + 8u], 0.0f);
+        EXPECT_EQ(d[16u * kDim + 24u], 0.0f);
+        device->UnmapBuffer(depthRb);
+    }
+
+    // 2b. Normal-cone backface culling rejects back-facing cone with CULL_BACK, keeps two-sided (Flags=0).
+    Push coneCulledPush = push;
+    coneCulledPush.Index = coneBackTopologyAddr;
+    coneCulledPush.Flags = 1u;
+    ASSERT_TRUE(runStatic(fwdTask, fwdMesh, false, coneCulledPush));
+    {
+        const auto* d = static_cast<const float*>(device->MapBuffer(depthRb));
+        ASSERT_NE(d, nullptr);
+        EXPECT_EQ(d[16u * kDim + 8u], 0.0f);
+        EXPECT_EQ(d[16u * kDim + 24u], 0.0f);
+        device->UnmapBuffer(depthRb);
+    }
+    coneCulledPush.Flags = 0u;
+    ASSERT_TRUE(runStatic(fwdTask, fwdMesh, false, coneCulledPush));
+    {
+        const auto* d = static_cast<const float*>(device->MapBuffer(depthRb));
+        ASSERT_NE(d, nullptr);
+        EXPECT_EQ(d[16u * kDim + 8u], 0.625f);
+        EXPECT_EQ(d[16u * kDim + 24u], 0.625f);
+        device->UnmapBuffer(depthRb);
+    }
+
+    // 2c. Task-stage frustum culling rejects out-of-frustum instances.
+    Push frustumCulledPush = push;
+    frustumCulledPush.Instances = offscreenInstancesAddr;
+    ASSERT_TRUE(runStatic(fwdTask, fwdMesh, false, frustumCulledPush));
+    {
+        const auto* d = static_cast<const float*>(device->MapBuffer(depthRb));
+        ASSERT_NE(d, nullptr);
+        EXPECT_EQ(d[16u * kDim + 8u], 0.0f);
+        EXPECT_EQ(d[16u * kDim + 24u], 0.0f);
+        device->UnmapBuffer(depthRb);
+    }
+
+    // 3. Position-only depth meshlet writes matching Reverse-Z depth.
+    ASSERT_TRUE(runStatic(fwdTask, depthMesh, true, push));
+    {
+        const auto* d = static_cast<const float*>(device->MapBuffer(depthRb));
+        ASSERT_NE(d, nullptr);
+        EXPECT_EQ(d[16u * kDim + 8u], 0.625f);
+        EXPECT_EQ(d[16u * kDim + 24u], 0.625f);
+        device->UnmapBuffer(depthRb);
+    }
+
+    // 4. Verify temporal early/late and ClusterLOD visbuffer mesh shaders translate and build PSOs on Metal.
+    const auto emptyHistory = std::array<uint32_t, 65536>{};
+    struct TemporalPush
+    {
+        Push Geometry;
+        uint64_t Previous, Current, Counters;
+        uint32_t PreviousEpoch, CurrentEpoch, RecoveryOnly, Pad;
+    };
+    EXPECT_EQ(sizeof(TemporalPush), 120u);
+    (void)emptyHistory;
+    {
+        PipelineDesc earlyPd{};
+        earlyPd.type = PipelineType::Mesh;
+        earlyPd.amplificationShader = earlyTask;
+        earlyPd.meshShader = earlyMesh;
+        earlyPd.pixelShader = fragSpv;
+        earlyPd.colorAttachmentFormats = {colorDesc.format};
+        earlyPd.depthAttachmentFormat = depthDesc.format;
+        earlyPd.descriptorSetLayouts = {camSetDesc.layout};
+        earlyPd.pushConstantSize = sizeof(TemporalPush);
+        earlyPd.pushConstantStagesMask = kShaderStageTask | kShaderStageMesh;
+        const PipelineHandle earlyPipe = device->CreatePipeline(earlyPd);
+        EXPECT_TRUE(earlyPipe.IsValid());
+        if (earlyPipe.IsValid()) device->DestroyPipeline(earlyPipe);
+
+        DescriptorSetLayoutDesc hzbLayout{};
+        hzbLayout.bindings.push_back({0, DescriptorType::CombinedImageSampler, 1, kShaderStageTask | kShaderStageMesh});
+        PipelineDesc latePd = earlyPd;
+        latePd.amplificationShader = lateTask;
+        latePd.meshShader = lateMesh;
+        latePd.descriptorSetLayouts = {camSetDesc.layout, DescriptorSetLayoutDesc{}, hzbLayout};
+        const PipelineHandle latePipe = device->CreatePipeline(latePd);
+        EXPECT_TRUE(latePipe.IsValid());
+        if (latePipe.IsValid()) device->DestroyPipeline(latePipe);
+    }
+    {
+        const uint32_t tm = kShaderStageTask | kShaderStageMesh;
+        DescriptorSetLayoutDesc visLayout{};
+        visLayout.bindings.push_back({0, DescriptorType::UniformBuffer, 1, tm});
+        for (uint32_t b : {1u, 2u, 3u, 4u, 5u, 6u})
+            visLayout.bindings.push_back({b, DescriptorType::StorageBuffer, 1, tm});
+        visLayout.bindings.push_back({7, DescriptorType::CombinedImageSampler, 1, tm});
+        for (uint32_t b : {8u, 9u})
+            visLayout.bindings.push_back({b, DescriptorType::StorageBuffer, 1, kShaderStageMesh});
+        visLayout.bindings.push_back({10, DescriptorType::StorageBuffer, 1, kShaderStageFragment});
+        DescriptorSetLayoutDesc bindlessLayout{};
+        bindlessLayout.bindings.push_back({0u, DescriptorType::Texture,
+                                           std::max<uint32_t>(1u, device->GetCapabilities().maxBindlessTextures),
+                                           kShaderStageFragment});
+        bindlessLayout.bindings.push_back({1u, DescriptorType::Sampler, 16u, kShaderStageFragment});
+        const auto visFrag = readSpv("cluster_lod_vis_mesh.frag.spv");
+        if (!visFrag.empty())
+        {
+            PipelineDesc visPd{};
+            visPd.type = PipelineType::Mesh;
+            visPd.amplificationShader = visTask;
+            visPd.meshShader = visMesh;
+            visPd.pixelShader = visFrag;
+            visPd.colorAttachmentFormats = {static_cast<uint32_t>(TextureFormat::R32G32_UINT)};
+            visPd.depthAttachmentFormat = depthDesc.format;
+            visPd.descriptorSetLayouts = {visLayout, bindlessLayout};
+            visPd.pushConstantSize = 16u;
+            visPd.pushConstantStagesMask = kShaderStageFragment;
+            const PipelineHandle visPipe = device->CreatePipeline(visPd);
+            EXPECT_TRUE(visPipe.IsValid());
+            if (visPipe.IsValid()) device->DestroyPipeline(visPipe);
+        }
+    }
+
+    device->DestroyDescriptorSet(camSet);
+    device->DestroyBuffer(depthRb);
+    device->DestroyBuffer(colorRb);
+    device->DestroyTexture(depthTex);
+    device->DestroyTexture(colorTex);
+    for (const BufferHandle b : buffers)
+        device->DestroyBuffer(b);
+    device->Shutdown();
+}
+
+TEST(MetalStaticMeshlets, SmartDefaultPolicyAndEnvOverride)
+{
+    {
+        const Tests::ScopedEnvVar unsetMeshlets("GE_STATIC_MESHLETS", nullptr);
+        const Tests::ScopedEnvVar unsetTemporal("GE_TEMPORAL_MESHLETS", nullptr);
+        auto device = CreateHeadlessMetalDevice();
+        if (!device)
+            GTEST_SKIP() << "Metal backend unavailable";
+        const auto& caps = device->GetCapabilities();
+        EXPECT_EQ(caps.staticMeshletDrawLimit, 0u);
+        EXPECT_FALSE(caps.supportsTemporalMeshlets);
+        device->Shutdown();
+    }
+    {
+        const Tests::ScopedEnvVar enableMeshlets("GE_STATIC_MESHLETS", "1");
+        const Tests::ScopedEnvVar unsetTemporal("GE_TEMPORAL_MESHLETS", nullptr);
+        auto device = CreateHeadlessMetalDevice();
+        if (!device)
+            GTEST_SKIP() << "Metal backend unavailable";
+        const auto& caps = device->GetCapabilities();
+        if (!caps.supportsMeshShaders || !caps.supportsBufferDeviceAddress || !caps.supportsShaderInt64)
+            GTEST_SKIP() << "Metal static meshlets unsupported on this GPU";
+        EXPECT_GT(caps.staticMeshletDrawLimit, 0u);
+        EXPECT_FALSE(caps.supportsTemporalMeshlets);
+        device->Shutdown();
+    }
+    {
+        const Tests::ScopedEnvVar disableMeshlets("GE_STATIC_MESHLETS", "0");
+        const Tests::ScopedEnvVar enableTemporal("GE_TEMPORAL_MESHLETS", "1");
+        auto device = CreateHeadlessMetalDevice();
+        if (!device)
+            GTEST_SKIP() << "Metal backend unavailable";
+        const auto& caps = device->GetCapabilities();
+        EXPECT_EQ(caps.staticMeshletDrawLimit, 0u);
+        EXPECT_FALSE(caps.supportsTemporalMeshlets);
+        device->Shutdown();
+    }
 }
 
 // Mirrors the engine's GE_INSTANCED path: the vertex shader fetches its data

@@ -1,23 +1,111 @@
 #version 460
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
 #extension GL_GOOGLE_include_directive : require
 #include "geometry.glsl"
-layout(local_size_x=1) in;
+layout(set=0, binding=5) uniform CameraUBO
+{
+#include "Includes/camera_ubo_fields.glsl"
+} Cam;
+#include "Includes/camera_relative.glsl"
+#include "Includes/meshlet_cull.glsl"
+#if defined(GE_MESHLET_EARLY) || defined(GE_MESHLET_LATE)
+#include "visibility.glsl"
+#endif
+
+layout(local_size_x=32) in;
+
+shared uint sMeshlets;
+shared uint sInstances;
+shared uint sSurviving;
 
 void main()
 {
     uint record = gl_WorkGroupID.x;
-    uint meshlets = 0u;
-    uint instances = 0u;
-    if (record < Words(pc_inst.ge_countAddress).words[0])
+    if (gl_LocalInvocationIndex == 0u)
     {
-        Words records = Words(pc_inst.ge_recordAddress);
-        uint base = 5u * record;
-        uint end = records.words[base + 2u] + records.words[base];
-        draw.header = pc_inst.ge_index16 != 0u ? (end + 1u) / 2u : end;
-        draw.vertexOffset = records.words[base + 3u];
-        draw.firstInstance = records.words[base + 4u];
-        meshlets = Words(pc_inst.ge_indexAddress).words[draw.header];
-        instances = records.words[base + 1u];
+        uint meshlets = 0u;
+        uint instances = 0u;
+        if (record < Words(pc_inst.ge_countAddress).words[0])
+        {
+            Words records = Words(pc_inst.ge_recordAddress);
+            uint base = 5u * record;
+            uint end = records.words[base + 2u] + records.words[base];
+            draw.header = pc_inst.ge_index16 != 0u ? (end + 1u) / 2u : end;
+            draw.vertexOffset = records.words[base + 3u];
+            draw.firstInstance = records.words[base + 4u];
+            meshlets = Words(pc_inst.ge_indexAddress).words[draw.header];
+            instances = records.words[base + 1u];
+        }
+        sMeshlets = meshlets;
+        sInstances = instances;
+        sSurviving = 0u;
     }
-    EmitMeshTasksEXT(meshlets, instances, 1u);
+    barrier();
+
+    uint meshlets = sMeshlets;
+    uint instances = sInstances;
+    if (meshlets == 0u || instances == 0u)
+    {
+        EmitMeshTasksEXT(0u, 1u, 1u);
+        return;
+    }
+
+    bool useCompacted = (meshlets <= GE_MESHLET_TASK_PAYLOAD_CAPACITY) &&
+                        (instances <= (GE_MESHLET_TASK_PAYLOAD_CAPACITY / meshlets));
+    if (!useCompacted)
+    {
+        if (gl_LocalInvocationIndex == 0u)
+            draw.mode = 0u;
+        barrier();
+        EmitMeshTasksEXT(meshlets, instances, 1u);
+        return;
+    }
+
+    if (gl_LocalInvocationIndex == 0u)
+        draw.mode = 1u;
+    barrier();
+
+    Words topology = Words(pc_inst.ge_indexAddress);
+    for (uint instOff = 0u; instOff < instances; ++instOff)
+    {
+        InstanceData instance = ge_FetchInstanceData(draw.firstInstance + instOff);
+        for (uint base = 0u; base < meshlets; base += gl_WorkGroupSize.x)
+        {
+            uint m = base + gl_LocalInvocationIndex;
+            bool keep = false;
+            if (m < meshlets)
+            {
+                uint range = draw.header + 3u + m * GE_MESHLET_RANGE_WORDS;
+                vec3 lo = vec3(uintBitsToFloat(topology.words[range]),
+                               uintBitsToFloat(topology.words[range + 1u]),
+                               uintBitsToFloat(topology.words[range + 2u]));
+                vec3 hi = vec3(uintBitsToFloat(topology.words[range + 4u]),
+                               uintBitsToFloat(topology.words[range + 5u]),
+                               uintBitsToFloat(topology.words[range + 6u]));
+                uint triangles = topology.words[range + 9u];
+                uint packedCone = topology.words[range + 10u];
+                keep = GE_MeshletFrustumVisibleAABB(lo, hi, instance.modelMatrix, instance.sector) &&
+                       !GE_MeshletConeCulled(lo, hi, packedCone, instance.modelMatrix, instance.sector,
+                                             pc_inst.ge_meshletFlags);
+#if defined(GE_MESHLET_EARLY) || defined(GE_MESHLET_LATE)
+                if (keep)
+                    keep = ShouldDrawLeaf(instance, topology, range, triangles);
+#endif
+            }
+            uvec4 ballot = subgroupBallot(keep);
+            uint waveCount = subgroupBallotBitCount(ballot);
+            uint waveBase = 0u;
+            if (subgroupElect() && waveCount > 0u)
+                waveBase = atomicAdd(sSurviving, waveCount);
+            waveBase = subgroupBroadcastFirst(waveBase);
+            if (keep)
+            {
+                uint dst = waveBase + subgroupBallotExclusiveBitCount(ballot);
+                draw.pairs[dst] = (instOff << 16u) | (m & 0xFFFFu);
+            }
+        }
+    }
+    barrier();
+    EmitMeshTasksEXT(sSurviving, 1u, 1u);
 }

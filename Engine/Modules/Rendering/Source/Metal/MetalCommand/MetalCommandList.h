@@ -230,6 +230,7 @@ class MetalCommandList : public CommandList
     bool m_FragmentSamplesTextures = false;
     bool m_UsesPaddedCountedDraws = false;
     MTL::Size m_MeshThreads = MTL::Size::Make(1, 1, 1);
+    MTL::Size m_ObjectThreads = MTL::Size::Make(1, 1, 1);
     BufferHandle m_IndexBuffer{};
     // Taken at SetIndexBuffer. A destroyed buffer releases its Metal object only when its frame
     // slot is recycled, so the object stays valid for a recording that ends within the frames in flight.
@@ -269,6 +270,7 @@ class MetalCommandList : public CommandList
         MTL::Buffer* Buffer = nullptr;
         size_t Offset = 0;
         uint64_t ResidentsVersion = 0;
+        DescriptorSetHandle Handle{};
     };
     std::array<BoundArgumentTable, kMaxDescriptorSets> m_EncoderBoundSets{};
     std::array<BoundArgumentTable, kMaxDescriptorSets> m_EncoderMeshBoundSets{};

@@ -412,4 +412,26 @@ inline std::optional<IndexedDepthDraw> GetIndexedDepthDraw(
     };
 }
 
+inline constexpr uint32_t kMeshletFlagCullBack = 1u;
+inline constexpr uint32_t kMeshletFlagCullFront = 2u;
+
+inline uint32_t StaticMeshletCullFlags(Rendering::CullModeFlags cullMode, Rendering::FrontFace winding)
+{
+    const bool back = (cullMode & Rendering::CullModeFlagBits::Back) != Rendering::CullModeFlags{};
+    const bool front = (cullMode & Rendering::CullModeFlagBits::Front) != Rendering::CullModeFlags{};
+    if (back == front)
+        return 0u;
+    const bool ccw = winding == Rendering::FrontFace::CounterClockwise;
+    return (back == ccw) ? kMeshletFlagCullBack : kMeshletFlagCullFront;
+}
+
+struct StaticMeshletPush
+{
+    ComposedPCInstanced Instances{};
+    uint64_t Core = 0, Tangent = 0, Color = 0, Index = 0, Records = 0, Count = 0;
+    uint32_t Index16 = 0;
+    uint32_t Flags = 0;
+};
+static_assert(sizeof(StaticMeshletPush) == 80);
+
 } // namespace GameEngine::Engine::Renderer
