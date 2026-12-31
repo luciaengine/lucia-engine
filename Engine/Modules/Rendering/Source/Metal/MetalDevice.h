@@ -454,6 +454,8 @@ class MetalDevice : public IDevice
     uint32_t GetFramesInFlight() const override { return kFramesInFlight; }
     void SetVsync(bool vsync) override;
     bool IsVsyncEnabled() const override { return m_Desc.vsync; }
+    void SetPresentMinDurationSeconds(double seconds) override;
+    double GetPresentMinDurationSeconds() const override { return m_PresentMinDurationSeconds; }
     HdrOutputState GetHdrOutputState() const override;
     HdrOutputMode GetActiveHdrOutputMode() const override;
     bool SetHdrOutputMode(HdrOutputMode mode, const HdrStaticMetadata* metadata = nullptr,
@@ -771,6 +773,7 @@ class MetalDevice : public IDevice
     FrameSyncTimings m_LastFrameSync{};
 
     DeviceDesc m_Desc{};
+    double m_PresentMinDurationSeconds = 0.0;
     RenderingDeviceCapabilities m_Capabilities{};
     bool m_Initialized = false;
 

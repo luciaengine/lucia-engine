@@ -259,8 +259,12 @@ void MetalDevice::PresentMetal4(MetalSwapchain& swapchain)
                         submit.PresentWorker = swapchain.m_PresentWorker;
                         submit.PresentLayer = NS::RetainPtr(swapchain.m_Layer);
                         submit.PresentSource = NS::RetainPtr(source);
+                        submit.PresentQueue = swapchain.m_PresentQueue;
                         submit.PresentReady = ready;
                         submit.PresentValue = swapchain.m_PresentValue;
+                        submit.PresentMinDurationSeconds = swapchain.m_PresentMinDurationSeconds;
+                        submit.PresentDisplaySync = swapchain.m_DisplaySync;
+                        submit.SteamOverlaySyncFollowup = swapchain.m_SteamOverlayCompatibility;
                         submit.ImmediatePresentCopy = copy;
                         submit.OnImmediatePresentCancelled = [state, retired]() {
                             if (!retired->exchange(true, std::memory_order_acq_rel))
@@ -287,8 +291,12 @@ void MetalDevice::PresentMetal4(MetalSwapchain& swapchain)
             submit.PresentWorker = swapchain.m_PresentWorker;
             submit.PresentLayer = NS::RetainPtr(swapchain.m_Layer);
             submit.PresentSource = NS::RetainPtr(source);
+            submit.PresentQueue = swapchain.m_PresentQueue;
             submit.PresentReady = ready;
             submit.PresentValue = swapchain.m_PresentValue;
+            submit.PresentMinDurationSeconds = swapchain.m_PresentMinDurationSeconds;
+            submit.PresentDisplaySync = swapchain.m_DisplaySync;
+            submit.SteamOverlaySyncFollowup = swapchain.m_SteamOverlayCompatibility;
             submit.Buffers.push_back(TrackFrameCommandBuffer(copy, m_FrameSemaphore));
             copy->retain();
             m_GraphicsSubmitQueue.Enqueue(std::move(submit));
@@ -303,6 +311,8 @@ void MetalDevice::PresentMetal4(MetalSwapchain& swapchain)
         else
             dispatch_semaphore_signal(m_FrameSemaphore);
         submit.DrawablePresent = swapchain.TakeDrawableForPresent();
+        submit.PresentMinDurationSeconds = swapchain.m_PresentMinDurationSeconds;
+        submit.PresentDisplaySync = swapchain.m_DisplaySync;
         m_GraphicsSubmitQueue.Enqueue(std::move(submit));
     }
 

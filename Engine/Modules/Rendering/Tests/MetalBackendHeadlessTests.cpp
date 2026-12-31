@@ -36,6 +36,7 @@
 #include "../Source/Metal/MetalDevice.h"
 #include "../Source/Metal/MetalIndirectCount/MetalIndirectCountResources.h"
 #include "../Source/Metal/MetalShaderTranslator.h"
+#include "../Source/Metal/MetalSwapchain.h"
 #include "LogCapture.h"
 #include "MetalTestDevice.h"
 #include "PushBlockMslLayout.h"
@@ -54,6 +55,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <filesystem>
 #include <functional>
 #include <future>
@@ -10489,4 +10491,32 @@ TEST(Metal4Timestamps, RenderPassDefaultTimestampsResolve)
 
     device->DestroyTexture(target);
     device->Shutdown();
+}
+
+TEST(MetalSwapchainPolicy, PresentMinDurationClampsAndRoundTrips)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+        GTEST_SKIP() << "Metal backend unavailable";
+
+    EXPECT_DOUBLE_EQ(device->GetPresentMinDurationSeconds(), 0.0);
+    device->SetPresentMinDurationSeconds(1.0 / 120.0);
+    EXPECT_DOUBLE_EQ(device->GetPresentMinDurationSeconds(), 1.0 / 120.0);
+    device->SetPresentMinDurationSeconds(-0.5);
+    EXPECT_DOUBLE_EQ(device->GetPresentMinDurationSeconds(), 0.0);
+    device->SetPresentMinDurationSeconds(std::numeric_limits<double>::quiet_NaN());
+    EXPECT_DOUBLE_EQ(device->GetPresentMinDurationSeconds(), 0.0);
+    device->SetPresentMinDurationSeconds(std::numeric_limits<double>::infinity());
+    EXPECT_DOUBLE_EQ(device->GetPresentMinDurationSeconds(), 0.0);
+
+    device->Shutdown();
+}
+
+TEST(MetalSwapchainPolicy, SteamOverlayCompatibilityOverridesFramebufferOnly)
+{
+    EXPECT_FALSE(MetalSwapchain::ResolveFramebufferOnly(false, false, false));
+    EXPECT_TRUE(MetalSwapchain::ResolveFramebufferOnly(false, true, false));
+    EXPECT_TRUE(MetalSwapchain::ResolveFramebufferOnly(true, false, false));
+    EXPECT_FALSE(MetalSwapchain::ResolveFramebufferOnly(false, true, true));
+    EXPECT_FALSE(MetalSwapchain::ResolveFramebufferOnly(true, true, true));
 }

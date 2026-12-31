@@ -63,6 +63,10 @@ class MetalSubmitQueue
         // Direct Metal 4 presentation waits before rendering and signals after it.
         CA::MetalDrawable* DrawableWait = nullptr;    // retained
         CA::MetalDrawable* DrawablePresent = nullptr; // retained
+        NS::SharedPtr<MTL::CommandQueue> PresentQueue;
+        double PresentMinDurationSeconds = 0.0;
+        bool PresentDisplaySync = true;
+        bool SteamOverlaySyncFollowup = false;
         // False for a frame-end buffer (present or finalize): it takes no timeline value, as Vulkan's offscreen frame end.
         bool AdvancesTimeline = true;
         uint64_t TimelineValue = 0; // set by Enqueue; zero when the submit signals no timeline value

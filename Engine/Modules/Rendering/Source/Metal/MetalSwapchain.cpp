@@ -9,12 +9,15 @@
 #include "Logger/Logger.h"
 #include "Platform/Environment.h"
 
+#include <cmath>
+
 namespace GameEngine
 {
 namespace Rendering
 {
 
-bool MetalSwapchain::Initialize(MetalDevice& device, void* glfwWindow, uint32_t width, uint32_t height, bool vsync)
+bool MetalSwapchain::Initialize(MetalDevice& device, void* glfwWindow, uint32_t width, uint32_t height, bool vsync,
+                                bool steamOverlayCompatibility, bool allowFramebufferOnly)
 {
     m_GlfwWindow = glfwWindow;
     m_Width = width;
@@ -31,15 +34,19 @@ bool MetalSwapchain::Initialize(MetalDevice& device, void* glfwWindow, uint32_t 
     m_Layer->setDevice(device.GetMTLDevice());
     m_Layer->setPixelFormat(MetalMappings::ToMTLPixelFormat(m_Format));
     // framebufferOnly textures reject blit reads; the engine relies on
-    // swapchain readback (thumbnails, tests), so keep it off.
+    // swapchain readback (thumbnails, tests), so keep it off unless opted in.
     // GE_METAL_FBO_ONLY=1 flips it on for fill-rate A/B experiments (drawable
-    // compression) — readback paths will fail while set.
-    static const bool kFramebufferOnly = Platform::EnvironmentSwitchEnabled("GE_METAL_FBO_ONLY", false);
-    m_Layer->setFramebufferOnly(kFramebufferOnly);
+    // compression) — readback paths will fail while set. Overlay compatibility
+    // always disables framebufferOnly so overlay hooks can attach drawable views.
+    static const bool kEnvFramebufferOnly = Platform::EnvironmentSwitchEnabled("GE_METAL_FBO_ONLY", false);
+    static const bool kEnvSteamOverlay = Platform::EnvironmentSwitchEnabled("GE_METAL_STEAM_OVERLAY", false);
+    m_SteamOverlayCompatibility = steamOverlayCompatibility || kEnvSteamOverlay;
+    m_FramebufferOnly = ResolveFramebufferOnly(kEnvFramebufferOnly, allowFramebufferOnly, m_SteamOverlayCompatibility);
+    m_Layer->setFramebufferOnly(m_FramebufferOnly);
 #if !defined(GE_PLATFORM_IOS)
     // Metal 4 queue waits gate every subsequent encoder. Render into private
     // storage and make only the final copy wait for Core Animation.
-    if (device.UsesMetal4() && !kFramebufferOnly)
+    if (device.UsesMetal4() && (!m_FramebufferOnly || m_SteamOverlayCompatibility))
     {
         m_PresentQueue = NS::TransferPtr(device.GetMTLDevice()->newCommandQueue());
         m_PresentEvent = NS::TransferPtr(device.GetMTLDevice()->newEvent());
@@ -147,6 +154,11 @@ void MetalSwapchain::SetDisplaySync(bool enabled)
         MetalLayerBridge::SetLayerDisplaySyncEnabled(m_Layer, enabled);
         Logger::Log::Info("MetalSwapchain: {}", MetalMappings::PresentModeLogField(enabled));
     }
+}
+
+void MetalSwapchain::SetPresentMinDurationSeconds(double seconds)
+{
+    m_PresentMinDurationSeconds = (std::isfinite(seconds) && seconds > 0.0) ? seconds : 0.0;
 }
 
 static MetalEdrHeadroom ReadWindowHeadroom(void* window)
@@ -359,7 +371,10 @@ bool MetalSwapchain::Present(MTL::CommandBuffer* commandBuffer)
     {
         return false;
     }
-    commandBuffer->presentDrawable(m_CurrentDrawable);
+    if (m_DisplaySync && m_PresentMinDurationSeconds > 0.0)
+        commandBuffer->presentDrawableAfterMinimumDuration(m_CurrentDrawable, m_PresentMinDurationSeconds);
+    else
+        commandBuffer->presentDrawable(m_CurrentDrawable);
     m_CurrentDrawable->release();
     m_CurrentDrawable = nullptr;
     return true;
