@@ -24,5 +24,17 @@ def pack(directory):
         emit(stream, "kPayload", (directory / "Island.bin").read_bytes())
 
 
+def pack_rc(directory):
+    resolved = directory.resolve()
+    manifest_path = (resolved / "Island.json").as_posix()
+    payload_path = (resolved / "Island.bin").as_posix()
+    with (directory / "IslandData.rc").open("w", encoding="utf-8", newline="\n") as stream:
+        stream.write(f'101 RCDATA "{manifest_path}"\n')
+        stream.write(f'102 RCDATA "{payload_path}"\n')
+
+
 if __name__ == "__main__":
-    pack(Path(sys.argv[1]))
+    if len(sys.argv) == 3 and sys.argv[1] == "--rc":
+        pack_rc(Path(sys.argv[2]))
+    else:
+        pack(Path(sys.argv[1]))

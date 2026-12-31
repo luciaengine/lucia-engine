@@ -31,10 +31,22 @@ if(BUILD_EDITOR OR BUILD_PLAYER)
     target_include_directories(GePkgModule_Shadeland PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
     # Game export copies the native library on its own. Carry its materials
     # and geometry with it, including when a project changes mount aliases.
-    add_custom_command(OUTPUT "${cooked}/IslandData.inl"
-        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/Cook/Pack.py" "${cooked}"
-        DEPENDS "${cooked}/Island.bin" "${cooked}/Island.json" Cook/Pack.py VERBATIM)
-    add_custom_target(ShadelandNativeData DEPENDS "${cooked}/IslandData.inl")
+    if(WIN32)
+        add_custom_command(OUTPUT "${cooked}/IslandData.rc"
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/Cook/Pack.py" --rc "${cooked}"
+            DEPENDS "${cooked}/Island.bin" "${cooked}/Island.json" Cook/Pack.py VERBATIM)
+        add_custom_target(ShadelandNativeData DEPENDS "${cooked}/IslandData.rc")
+        set_source_files_properties("${cooked}/IslandData.rc" PROPERTIES
+            GENERATED TRUE
+            OBJECT_DEPENDS "${cooked}/Island.json;${cooked}/Island.bin")
+        target_sources(GePkgModule_Shadeland PRIVATE "${cooked}/IslandData.rc")
+        target_compile_definitions(GePkgModule_Shadeland PRIVATE GE_SHADELAND_WIN32_RCDATA=1)
+    else()
+        add_custom_command(OUTPUT "${cooked}/IslandData.inl"
+            COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/Cook/Pack.py" "${cooked}"
+            DEPENDS "${cooked}/Island.bin" "${cooked}/Island.json" Cook/Pack.py VERBATIM)
+        add_custom_target(ShadelandNativeData DEPENDS "${cooked}/IslandData.inl")
+    endif()
     add_dependencies(ShadelandNativeData ShadelandAssets)
     add_dependencies(GePkgModule_Shadeland ShadelandNativeData)
 endif()

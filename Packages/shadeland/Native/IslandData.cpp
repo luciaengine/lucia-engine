@@ -1,7 +1,58 @@
 #include "IslandData.h"
 
-#include <algorithm>
 #include <cstring>
+
+#if defined(_WIN32) && defined(GE_SHADELAND_WIN32_RCDATA)
+
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+namespace GameEngine::Shadeland
+{
+namespace
+{
+template <class T>
+void LoadRcData(HMODULE module, WORD resourceId, T& out)
+{
+    out.clear();
+    if (!module)
+        return;
+    HRSRC info = FindResourceW(module, MAKEINTRESOURCEW(resourceId), RT_RCDATA);
+    if (!info)
+        return;
+    const DWORD size = SizeofResource(module, info);
+    if (size == 0)
+        return;
+    HGLOBAL loaded = LoadResource(module, info);
+    if (!loaded)
+        return;
+    const void* data = LockResource(loaded);
+    if (!data)
+        return;
+    out.resize(size);
+    std::memcpy(out.data(), data, size);
+}
+} // namespace
+
+void LoadIslandData(std::string& manifest, std::vector<uint8_t>& payload)
+{
+    HMODULE self = nullptr;
+    GetModuleHandleExW(
+        GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCWSTR>(&LoadIslandData), &self);
+    LoadRcData(self, 101, manifest);
+    LoadRcData(self, 102, payload);
+}
+} // namespace GameEngine::Shadeland
+
+#else
+
+#include <algorithm>
 
 namespace GameEngine::Shadeland
 {
@@ -24,3 +75,5 @@ void LoadIslandData(std::string& manifest, std::vector<uint8_t>& payload)
     Unpack(payload, kPayload, kPayloadSize);
 }
 } // namespace GameEngine::Shadeland
+
+#endif
