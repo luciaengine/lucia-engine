@@ -623,6 +623,11 @@ PathTracingService::~PathTracingService()
             m_Device->DestroySampler(m_PointSampler);
         if (m_NetworkWeights.IsValid())
             m_Device->DestroyBuffer(m_NetworkWeights);
+        if (m_NetworkLayoutProbeReadback.IsValid())
+        {
+            m_Device->DestroyBuffer(m_NetworkLayoutProbeReadback);
+            m_NetworkLayoutProbeReadback = {};
+        }
         if (m_EnvCdfBuf.IsValid())
             m_Device->DestroyBuffer(m_EnvCdfBuf);
         if (m_RadianceCacheBuf.IsValid())
@@ -743,6 +748,11 @@ void PathTracingService::OnDeviceRebuilt()
     m_NetworkMeta.reset();
     m_NetworkWeights = {};
     m_NetworkMode = RayDenoiserMode::ScalarFp32;
+    m_NetworkRegLayout = RayDenoiserRegisterLayout::Spill;
+    m_NetworkLayoutProbeDone = false;
+    m_NetworkLayoutProbeSubmitted = false;
+    m_NetworkLayoutProbeFrame = 0;
+    m_NetworkLayoutProbeReadback = {};
     m_DenoisePipeline = {};
     m_MotionDenoisePipelines = {};
     m_EnvCdfPipeline = {};

@@ -11,6 +11,7 @@
 #include "AssetCore/GUID.h"
 #include "Engine/Rendering/DDGIEmitterMaterials.h"
 #include "Engine/Rendering/Pipeline/PipelineFrameResources.h"
+#include "Engine/Rendering/RayDenoiserLayout.h"
 #include "Engine/Rendering/ResolvedPathTracingSettings.h"
 #include "Engine/Rendering/SceneAccelerationStructureService.h"
 #include "Engine/Rendering/VirtualMaterial/VirtualMaterialViewInputs.h"
@@ -360,6 +361,11 @@ class PathTracingService
         CoopMatInt8K32,
     };
     RayDenoiserMode m_NetworkMode = RayDenoiserMode::ScalarFp32;
+    RayDenoiserRegisterLayout m_NetworkRegLayout = RayDenoiserRegisterLayout::Spill;
+    bool m_NetworkLayoutProbeDone = false;
+    bool m_NetworkLayoutProbeSubmitted = false;
+    uint64_t m_NetworkLayoutProbeFrame = 0;
+    Rendering::BufferHandle m_NetworkLayoutProbeReadback{};
     Rendering::ComputePipelineId m_DenoisePipeline{};
     std::array<Rendering::ComputePipelineId, 4> m_MotionDenoisePipelines{};
     std::unique_ptr<Rendering::ShaderMeta> m_DenoiseMeta;

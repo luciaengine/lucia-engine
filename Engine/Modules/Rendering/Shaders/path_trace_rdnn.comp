@@ -1,6 +1,7 @@
 #version 460
-// Adapted from RayEngine Conv3x3.hlsl, Conv3x3_8.hlsl and Frame.hlsl. Copyright 2026 Tyler Ray
-// and RayEngine contributors. Apache-2.0, see Licenses/RayEngine.
+// Adapted from RayEngine Conv3x3.hlsl, Conv3x3_8.hlsl, Conv3x3_8Fast.hlsl,
+// Elements.hlsl and Frame.hlsl. Copyright 2026 Tyler Ray and RayEngine contributors.
+// Apache-2.0, see Licenses/RayEngine.
 // Lucia uses tiled FP32 arithmetic, VK_KHR_cooperative_matrix 16x16x16 FP16->FP32
 // (GE_USE_COOP_MATRIX), or 16x16x{16,32} SINT8->SINT32 WMMA with 8-bit intermediate
 // tensors (GE_USE_COOP_MATRIX_INT8), and GPU light calibration.
@@ -15,6 +16,7 @@
 #extension GL_KHR_memory_scope_semantics : require
 #extension GL_KHR_cooperative_matrix : require
 #extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_quad : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
 #ifndef GE_COOP_TILE_K
 #define GE_COOP_TILE_K 16
@@ -95,8 +97,10 @@ shared float16_t coopWeight[9 * 256];  // 9 spatial taps x 16x16 weights (row-ma
 shared float coopOut[32 * 16];         // 16x2 spatial tile (2 rows of 16) x 16 output channels
 #elif defined(GE_USE_COOP_MATRIX_INT8)
 const uint kTileKWords = uint(GE_COOP_TILE_K) / 4u;
-shared uint patchI8[6u * 34u * (uint(GE_COOP_TILE_K) / 4u)]; // 34x6 halo x GE_COOP_TILE_K signed bytes
-shared int spillI32[8u * 256u];                              // 8 tiles (32x4) x 16 output channels
+const uint kPatchTileInts = 18u * 18u * (uint(GE_COOP_TILE_K) / 4u);
+const uint kSpillTileInts = 8u * 256u;
+// Alias patch halo and accumulator spill buffers to reduce LDS usage per workgroup.
+shared int sharedTile[kPatchTileInts > kSpillTileInts ? kPatchTileInts : kSpillTileInts];
 
 uint PackI8x4(vec4 v)
 {
@@ -162,36 +166,29 @@ uint FeatureI8x4(ivec2 p, ivec2 size, uint c)
     return v;
 }
 
-void WriteInt8SliceEpilogue(uint outStartCol, uint tileX, uint tileY, ivec2 size, uint lane)
+void WriteInt8SliceEpilogue(uint outStartCol, uint tileX, uint tileY, uint rowBase, uint numTiles,
+                            ivec2 size, uint lane, vec4 bVec, vec4 scVec, bool writeInt8, bool useRelu)
 {
     uint colGroup = lane % 4u;
     uint outColLocal = colGroup * 4u;
     uint outColFull = outStartCol + outColLocal;
-    uint bOff = weights.y + outColFull / 2u;
-    vec4 bVec = vec4(unpackHalf2x16(model[bOff]), unpackHalf2x16(model[bOff + 1u]));
-    uint scOff = extra.z + outColFull;
-    vec4 scVec = vec4(uintBitsToFloat(model[scOff + 0u]),
-                      uintBitsToFloat(model[scOff + 1u]),
-                      uintBitsToFloat(model[scOff + 2u]),
-                      uintBitsToFloat(model[scOff + 3u])) * quant.x;
-    bool writeInt8 = (extra.w & 1u) != 0u;
-    bool useRelu = layer.w != 16u;
     uint lanePix = lane / 4u;
+    uint batches = (numTiles + 1u) / 2u;
 
-    for (uint b = 0u; b < 4u; ++b)
+    for (uint b = 0u; b < batches; ++b)
     {
         uint flatPix = b * 32u + lanePix;
         uint t = flatPix / 16u;
         uint pxInTile = flatPix % 16u;
-        uint py = tileY + (t / 2u);
-        uint px = tileX + (t % 2u) * 16u + pxInTile;
-        if (px < uint(size.x) && py < uint(size.y))
+        uint py = tileY + rowBase + t;
+        uint px = tileX + pxInTile;
+        if (t < numTiles && px < uint(size.x) && py < uint(size.y))
         {
             uint sBase = t * 256u + pxInTile * 16u + outColLocal;
-            vec4 v = vec4(float(spillI32[sBase + 0u]),
-                          float(spillI32[sBase + 1u]),
-                          float(spillI32[sBase + 2u]),
-                          float(spillI32[sBase + 3u])) * scVec + bVec;
+            precise vec4 v = vec4(float(sharedTile[sBase + 0u]),
+                                  float(sharedTile[sBase + 1u]),
+                                  float(sharedTile[sBase + 2u]),
+                                  float(sharedTile[sBase + 3u])) * scVec + bVec;
             if (useRelu)
                 v = max(v, vec4(0.0));
             uint pixel = py * uint(size.x) + px;
@@ -203,15 +200,341 @@ void WriteInt8SliceEpilogue(uint outStartCol, uint tileX, uint tileY, ivec2 size
     }
 }
 
-#define GE_RDNN_MAC(ACC, TILE_IDX)                                                               \
-    do {                                                                                         \
-        uint _row = (TILE_IDX) / 2u;                                                             \
-        uint _strip = (TILE_IDX) % 2u;                                                           \
-        uint _featOff = ((_row + dy) * 34u + _strip * 16u + dx) * kTileKWords;                   \
-        coopmat<int8_t, gl_ScopeSubgroup, 16, GE_COOP_TILE_K, gl_MatrixUseA> _matA;              \
-        coopMatLoad(_matA, patchI8, _featOff, kTileKWords, gl_CooperativeMatrixLayoutRowMajor);  \
-        ACC = coopMatMulAdd(_matA, matB, ACC);                                                   \
+void WriteRegTileLaneColumn(coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc,
+                            uint tileX, uint py, ivec2 size, uint outStartCol,
+                            bool writeInt8, bool useRelu, float laneScale, float laneBias)
+{
+    uint sgLane = gl_SubgroupInvocationID;
+    uint col = sgLane % 16u;
+    uint rowParity = sgLane / 16u;
+    bool validY = py < uint(size.y);
+    uint rowBase = py * uint(size.x);
+    for (uint k = 0u; k < 8u; ++k)
+    {
+        uint px = tileX + rowParity + 2u * k;
+        precise float v = float(acc[k]) * laneScale + laneBias;
+        if (useRelu)
+            v = max(v, 0.0);
+        if (writeInt8)
+        {
+            uint q = uint(clamp(int(roundEven(v * quant.z)), -127, 127)) & 0xFFu;
+            uint q0 = subgroupQuadBroadcast(q, 0u);
+            uint q1 = subgroupQuadBroadcast(q, 1u);
+            uint q2 = subgroupQuadBroadcast(q, 2u);
+            uint q3 = subgroupQuadBroadcast(q, 3u);
+            if ((col & 3u) == 0u && validY && px < uint(size.x))
+            {
+                uint pixel = rowBase + px;
+                dst[(pixel * layer.w + outStartCol + col) / 4u] = q0 | (q1 << 8u) | (q2 << 16u) | (q3 << 24u);
+            }
+        }
+        else
+        {
+            uint h = packHalf2x16(vec2(v, 0.0)) & 0xFFFFu;
+            uint hNext = subgroupQuadSwapHorizontal(h);
+            if ((col & 1u) == 0u && validY && px < uint(size.x))
+            {
+                uint pixel = rowBase + px;
+                dst[(pixel * layer.w + outStartCol + col) / 2u] = h | (hNext << 16u);
+            }
+        }
+    }
+}
+
+void WriteRegHalfPairedQuad(ivec4 sums, uint px, uint py, ivec2 size, uint outStartCol,
+                            uint colQuad, bool writeInt8, bool useRelu, vec4 scales4, vec4 biases4)
+{
+    precise vec4 v = vec4(sums) * scales4 + biases4;
+    if (useRelu)
+        v = max(v, vec4(0.0));
+    bool valid = px < uint(size.x) && py < uint(size.y);
+    uint pixel = py * uint(size.x) + px;
+    if (writeInt8)
+    {
+        uvec4 q = uvec4(clamp(ivec4(roundEven(v * quant.z)), ivec4(-127), ivec4(127))) & 0xFFu;
+        uint mine = q.x | (q.y << 8u) | (q.z << 16u) | (q.w << 24u);
+        uint other = subgroupQuadSwapHorizontal(mine);
+        bool odd = (colQuad & 1u) != 0u;
+        if (valid)
+        {
+            uint wordOff = ((colQuad & 2u) >> 1u) + (odd ? 2u : 0u);
+            dst[(pixel * layer.w + outStartCol) / 4u + wordOff] =
+                odd ? ((other >> 16u) | (mine & 0xFFFF0000u)) : ((mine & 0xFFFFu) | (other << 16u));
+        }
+    }
+    else if (valid)
+    {
+        uint baseWord = (pixel * layer.w + outStartCol + colQuad * 2u) / 2u;
+        dst[baseWord] = packHalf2x16(v.xy);
+        dst[baseWord + 4u] = packHalf2x16(v.zw);
+    }
+}
+
+void WriteRegTilePairedQuad(coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc,
+                            uint tileX, uint py, ivec2 size, uint outStartCol,
+                            bool writeInt8, bool useRelu, vec4 scales4, vec4 biases4)
+{
+    uint sgLane = gl_SubgroupInvocationID;
+    uint colQuad = sgLane % 4u;
+    uint pixBase = sgLane / 4u;
+    WriteRegHalfPairedQuad(ivec4(acc[0], acc[1], acc[2], acc[3]),
+                           tileX + pixBase, py, size, outStartCol, colQuad, writeInt8, useRelu, scales4, biases4);
+    WriteRegHalfPairedQuad(ivec4(acc[4], acc[5], acc[6], acc[7]),
+                           tileX + pixBase + 8u, py, size, outStartCol, colQuad, writeInt8, useRelu, scales4, biases4);
+}
+
+void WriteRegTileLaneColumnWave64(coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc,
+                                  uint tileX, uint py, ivec2 size, uint outStartCol,
+                                  bool writeInt8, bool useRelu, float laneScale, float laneBias)
+{
+    uint sgLane = gl_SubgroupInvocationID;
+    uint col = sgLane % 16u;
+    uint rowBase = sgLane / 16u;
+    bool validY = py < uint(size.y);
+    uint pixRowBase = py * uint(size.x);
+    for (uint k = 0u; k < 4u; ++k)
+    {
+        uint px = tileX + rowBase + 4u * k;
+        precise float v = float(acc[k]) * laneScale + laneBias;
+        if (useRelu)
+            v = max(v, 0.0);
+        if (writeInt8)
+        {
+            uint q = uint(clamp(int(roundEven(v * quant.z)), -127, 127)) & 0xFFu;
+            uint q0 = subgroupQuadBroadcast(q, 0u);
+            uint q1 = subgroupQuadBroadcast(q, 1u);
+            uint q2 = subgroupQuadBroadcast(q, 2u);
+            uint q3 = subgroupQuadBroadcast(q, 3u);
+            if ((col & 3u) == 0u && validY && px < uint(size.x))
+            {
+                uint pixel = pixRowBase + px;
+                dst[(pixel * layer.w + outStartCol + col) / 4u] = q0 | (q1 << 8u) | (q2 << 16u) | (q3 << 24u);
+            }
+        }
+        else
+        {
+            uint h = packHalf2x16(vec2(v, 0.0)) & 0xFFFFu;
+            uint hNext = subgroupQuadSwapHorizontal(h);
+            if ((col & 1u) == 0u && validY && px < uint(size.x))
+            {
+                uint pixel = pixRowBase + px;
+                dst[(pixel * layer.w + outStartCol + col) / 2u] = h | (hNext << 16u);
+            }
+        }
+    }
+}
+
+void FinishRegWave64Slice8(uint outStartCol, uint tileX, uint pyBase, ivec2 size, bool writeInt8, bool useRelu,
+                           coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a0,
+                           coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a1,
+                           coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a2,
+                           coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a3,
+                           coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a4,
+                           coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a5,
+                           coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a6,
+                           coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a7)
+{
+    uint ch = outStartCol + (gl_SubgroupInvocationID % 16u);
+    vec2 bPair = unpackHalf2x16(model[weights.y + ch / 2u]);
+    float laneBias = (ch & 1u) == 0u ? bPair.x : bPair.y;
+    precise float laneScale = uintBitsToFloat(model[extra.z + ch]) * quant.x;
+    WriteRegTileLaneColumnWave64(a0, tileX, pyBase + 0u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+    WriteRegTileLaneColumnWave64(a1, tileX, pyBase + 1u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+    WriteRegTileLaneColumnWave64(a2, tileX, pyBase + 2u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+    WriteRegTileLaneColumnWave64(a3, tileX, pyBase + 3u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+    WriteRegTileLaneColumnWave64(a4, tileX, pyBase + 4u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+    WriteRegTileLaneColumnWave64(a5, tileX, pyBase + 5u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+    WriteRegTileLaneColumnWave64(a6, tileX, pyBase + 6u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+    WriteRegTileLaneColumnWave64(a7, tileX, pyBase + 7u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+}
+
+void ProbeLayout()
+{
+    uint lane = gl_LocalInvocationIndex;
+    for (uint i = lane; i < 256u; i += kWorkgroupSize)
+        sharedTile[i] = int(i);
+    barrier();
+    coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> probe;
+    coopMatLoad(probe, sharedTile, 0u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+    uint held = uint(probe.length());
+    uint base = lane * 10u;
+    for (uint k = 0u; k < 8u; ++k)
+        dst[base + k] = k < held ? uint(probe[k]) : 0xFFFFFFFFu;
+    dst[base + 8u] = subgroupQuadSwapHorizontal(lane);
+    dst[base + 9u] = (gl_SubgroupSize & 0xFFFFu) | ((held & 0xFFFFu) << 16u);
+    barrier();
+    memoryBarrierBuffer();
+    if (lane == 0u)
+        dst[1280u] = 0x52444E4Eu;
+}
+
+#define GE_RDNN_LOAD_B(VAR, DY, SLICE4)                                                           \
+    coopmat<int8_t, gl_ScopeSubgroup, GE_COOP_TILE_K, 16, gl_MatrixUseB> VAR;                     \
+    coopMatLoad(VAR, model, weights.x + (((DY) * 3u + dx) * channels + k) * wStride + (SLICE4),   \
+                wStride, gl_CooperativeMatrixLayoutRowMajor)
+
+#define GE_RDNN_LOAD_A(VAR, ROW)                                                                  \
+    coopmat<int8_t, gl_ScopeSubgroup, 16, GE_COOP_TILE_K, gl_MatrixUseA> VAR;                     \
+    coopMatLoad(VAR, sharedTile, ((ROW) * 18u + dx) * kTileKWords, kTileKWords,                   \
+                gl_CooperativeMatrixLayoutRowMajor)
+
+// 8 output rows x 16 output channels per subgroup: 30 matA loads per k-step vs 72 in tap-outer.
+#define GE_RDNN_STEP_8x1(R0, B0, B1, B2, A0, A1, A2, A3, A4, A5, A6, A7)                          \
+    do {                                                                                          \
+        { GE_RDNN_LOAD_A(_a, (R0) + 0u); A0 = coopMatMulAdd(_a, B0, A0); }                        \
+        { GE_RDNN_LOAD_A(_a, (R0) + 1u); A0 = coopMatMulAdd(_a, B1, A0); A1 = coopMatMulAdd(_a, B0, A1); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 2u); A0 = coopMatMulAdd(_a, B2, A0); A1 = coopMatMulAdd(_a, B1, A1); A2 = coopMatMulAdd(_a, B0, A2); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 3u); A1 = coopMatMulAdd(_a, B2, A1); A2 = coopMatMulAdd(_a, B1, A2); A3 = coopMatMulAdd(_a, B0, A3); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 4u); A2 = coopMatMulAdd(_a, B2, A2); A3 = coopMatMulAdd(_a, B1, A3); A4 = coopMatMulAdd(_a, B0, A4); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 5u); A3 = coopMatMulAdd(_a, B2, A3); A4 = coopMatMulAdd(_a, B1, A4); A5 = coopMatMulAdd(_a, B0, A5); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 6u); A4 = coopMatMulAdd(_a, B2, A4); A5 = coopMatMulAdd(_a, B1, A5); A6 = coopMatMulAdd(_a, B0, A6); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 7u); A5 = coopMatMulAdd(_a, B2, A5); A6 = coopMatMulAdd(_a, B1, A6); A7 = coopMatMulAdd(_a, B0, A7); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 8u); A6 = coopMatMulAdd(_a, B2, A6); A7 = coopMatMulAdd(_a, B1, A7); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 9u); A7 = coopMatMulAdd(_a, B2, A7); }                        \
     } while (false)
+
+// 8 output rows x 32 output channels per subgroup: 30 matA loads for 16 output tiles per k-step.
+#define GE_RDNN_STEP_8x2(R0, B0, B1, B2, C0, C1, C2, A0, A1, A2, A3, A4, A5, A6, A7, D0, D1, D2, D3, D4, D5, D6, D7) \
+    do {                                                                                          \
+        { GE_RDNN_LOAD_A(_a, (R0) + 0u); A0 = coopMatMulAdd(_a, B0, A0); D0 = coopMatMulAdd(_a, C0, D0); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 1u); A0 = coopMatMulAdd(_a, B1, A0); D0 = coopMatMulAdd(_a, C1, D0); A1 = coopMatMulAdd(_a, B0, A1); D1 = coopMatMulAdd(_a, C0, D1); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 2u); A0 = coopMatMulAdd(_a, B2, A0); D0 = coopMatMulAdd(_a, C2, D0); A1 = coopMatMulAdd(_a, B1, A1); D1 = coopMatMulAdd(_a, C1, D1); A2 = coopMatMulAdd(_a, B0, A2); D2 = coopMatMulAdd(_a, C0, D2); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 3u); A1 = coopMatMulAdd(_a, B2, A1); D1 = coopMatMulAdd(_a, C2, D1); A2 = coopMatMulAdd(_a, B1, A2); D2 = coopMatMulAdd(_a, C1, D2); A3 = coopMatMulAdd(_a, B0, A3); D3 = coopMatMulAdd(_a, C0, D3); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 4u); A2 = coopMatMulAdd(_a, B2, A2); D2 = coopMatMulAdd(_a, C2, D2); A3 = coopMatMulAdd(_a, B1, A3); D3 = coopMatMulAdd(_a, C1, D3); A4 = coopMatMulAdd(_a, B0, A4); D4 = coopMatMulAdd(_a, C0, D4); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 5u); A3 = coopMatMulAdd(_a, B2, A3); D3 = coopMatMulAdd(_a, C2, D3); A4 = coopMatMulAdd(_a, B1, A4); D4 = coopMatMulAdd(_a, C1, D4); A5 = coopMatMulAdd(_a, B0, A5); D5 = coopMatMulAdd(_a, C0, D5); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 6u); A4 = coopMatMulAdd(_a, B2, A4); D4 = coopMatMulAdd(_a, C2, D4); A5 = coopMatMulAdd(_a, B1, A5); D5 = coopMatMulAdd(_a, C1, D5); A6 = coopMatMulAdd(_a, B0, A6); D6 = coopMatMulAdd(_a, C0, D6); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 7u); A5 = coopMatMulAdd(_a, B2, A5); D5 = coopMatMulAdd(_a, C2, D5); A6 = coopMatMulAdd(_a, B1, A6); D6 = coopMatMulAdd(_a, C1, D6); A7 = coopMatMulAdd(_a, B0, A7); D7 = coopMatMulAdd(_a, C0, D7); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 8u); A6 = coopMatMulAdd(_a, B2, A6); D6 = coopMatMulAdd(_a, C2, D6); A7 = coopMatMulAdd(_a, B1, A7); D7 = coopMatMulAdd(_a, C1, D7); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 9u); A7 = coopMatMulAdd(_a, B2, A7); D7 = coopMatMulAdd(_a, C2, D7); } \
+    } while (false)
+
+// 4 output rows x 32 output channels per subgroup: 18 matA loads for 8 tiles per k-step.
+#define GE_RDNN_STEP_4x2(R0, B0, B1, B2, C0, C1, C2, A0, A1, A2, A3, D0, D1, D2, D3)              \
+    do {                                                                                          \
+        { GE_RDNN_LOAD_A(_a, (R0) + 0u); A0 = coopMatMulAdd(_a, B0, A0); D0 = coopMatMulAdd(_a, C0, D0); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 1u); A0 = coopMatMulAdd(_a, B1, A0); D0 = coopMatMulAdd(_a, C1, D0); A1 = coopMatMulAdd(_a, B0, A1); D1 = coopMatMulAdd(_a, C0, D1); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 2u); A0 = coopMatMulAdd(_a, B2, A0); D0 = coopMatMulAdd(_a, C2, D0); A1 = coopMatMulAdd(_a, B1, A1); D1 = coopMatMulAdd(_a, C1, D1); A2 = coopMatMulAdd(_a, B0, A2); D2 = coopMatMulAdd(_a, C0, D2); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 3u); A1 = coopMatMulAdd(_a, B2, A1); D1 = coopMatMulAdd(_a, C2, D1); A2 = coopMatMulAdd(_a, B1, A2); D2 = coopMatMulAdd(_a, C1, D2); A3 = coopMatMulAdd(_a, B0, A3); D3 = coopMatMulAdd(_a, C0, D3); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 4u); A2 = coopMatMulAdd(_a, B2, A2); D2 = coopMatMulAdd(_a, C2, D2); A3 = coopMatMulAdd(_a, B1, A3); D3 = coopMatMulAdd(_a, C1, D3); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 5u); A3 = coopMatMulAdd(_a, B2, A3); D3 = coopMatMulAdd(_a, C2, D3); } \
+    } while (false)
+
+// 4 output rows x 16 output channels per subgroup: 18 matA loads for 4 tiles per k-step.
+#define GE_RDNN_STEP_4x1(R0, B0, B1, B2, A0, A1, A2, A3)                                          \
+    do {                                                                                          \
+        { GE_RDNN_LOAD_A(_a, (R0) + 0u); A0 = coopMatMulAdd(_a, B0, A0); }                        \
+        { GE_RDNN_LOAD_A(_a, (R0) + 1u); A0 = coopMatMulAdd(_a, B1, A0); A1 = coopMatMulAdd(_a, B0, A1); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 2u); A0 = coopMatMulAdd(_a, B2, A0); A1 = coopMatMulAdd(_a, B1, A1); A2 = coopMatMulAdd(_a, B0, A2); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 3u); A1 = coopMatMulAdd(_a, B2, A1); A2 = coopMatMulAdd(_a, B1, A2); A3 = coopMatMulAdd(_a, B0, A3); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 4u); A2 = coopMatMulAdd(_a, B2, A2); A3 = coopMatMulAdd(_a, B1, A3); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 5u); A3 = coopMatMulAdd(_a, B2, A3); }                        \
+    } while (false)
+
+// 2 output rows x 16 output channels per subgroup: 12 matA loads for 2 tiles per k-step.
+#define GE_RDNN_STEP_2x1(R0, B0, B1, B2, A0, A1)                                                  \
+    do {                                                                                          \
+        { GE_RDNN_LOAD_A(_a, (R0) + 0u); A0 = coopMatMulAdd(_a, B0, A0); }                        \
+        { GE_RDNN_LOAD_A(_a, (R0) + 1u); A0 = coopMatMulAdd(_a, B1, A0); A1 = coopMatMulAdd(_a, B0, A1); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 2u); A0 = coopMatMulAdd(_a, B2, A0); A1 = coopMatMulAdd(_a, B1, A1); } \
+        { GE_RDNN_LOAD_A(_a, (R0) + 3u); A1 = coopMatMulAdd(_a, B2, A1); }                        \
+    } while (false)
+
+void FinishRegSlice8(uint outStartCol, uint tileX, uint pyBase, ivec2 size, uint regLayout, bool writeInt8, bool useRelu,
+                     coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a0,
+                     coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a1,
+                     coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a2,
+                     coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a3,
+                     coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a4,
+                     coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a5,
+                     coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a6,
+                     coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a7)
+{
+    uint sgLane = gl_SubgroupInvocationID;
+    if (regLayout == 1u)
+    {
+        uint ch = outStartCol + (sgLane % 16u);
+        uint bWord = model[weights.y + ch / 2u];
+        vec2 bPair = unpackHalf2x16(bWord);
+        float laneBias = (ch & 1u) == 0u ? bPair.x : bPair.y;
+        precise float laneScale = uintBitsToFloat(model[extra.z + ch]) * quant.x;
+        WriteRegTileLaneColumn(a0, tileX, pyBase + 0u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+        WriteRegTileLaneColumn(a1, tileX, pyBase + 1u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+        WriteRegTileLaneColumn(a2, tileX, pyBase + 2u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+        WriteRegTileLaneColumn(a3, tileX, pyBase + 3u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+        WriteRegTileLaneColumn(a4, tileX, pyBase + 4u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+        WriteRegTileLaneColumn(a5, tileX, pyBase + 5u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+        WriteRegTileLaneColumn(a6, tileX, pyBase + 6u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+        WriteRegTileLaneColumn(a7, tileX, pyBase + 7u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+    }
+    else
+    {
+        uint colQuad = sgLane % 4u;
+        uint chA = outStartCol + colQuad * 2u;
+        uint chB = chA + 8u;
+        vec4 biases4 = vec4(unpackHalf2x16(model[weights.y + chA / 2u]), unpackHalf2x16(model[weights.y + chB / 2u]));
+        precise vec4 scales4 = vec4(uintBitsToFloat(model[extra.z + chA + 0u]),
+                                    uintBitsToFloat(model[extra.z + chA + 1u]),
+                                    uintBitsToFloat(model[extra.z + chB + 0u]),
+                                    uintBitsToFloat(model[extra.z + chB + 1u])) * quant.x;
+        WriteRegTilePairedQuad(a0, tileX, pyBase + 0u, size, outStartCol, writeInt8, useRelu, scales4, biases4);
+        WriteRegTilePairedQuad(a1, tileX, pyBase + 1u, size, outStartCol, writeInt8, useRelu, scales4, biases4);
+        WriteRegTilePairedQuad(a2, tileX, pyBase + 2u, size, outStartCol, writeInt8, useRelu, scales4, biases4);
+        WriteRegTilePairedQuad(a3, tileX, pyBase + 3u, size, outStartCol, writeInt8, useRelu, scales4, biases4);
+        WriteRegTilePairedQuad(a4, tileX, pyBase + 4u, size, outStartCol, writeInt8, useRelu, scales4, biases4);
+        WriteRegTilePairedQuad(a5, tileX, pyBase + 5u, size, outStartCol, writeInt8, useRelu, scales4, biases4);
+        WriteRegTilePairedQuad(a6, tileX, pyBase + 6u, size, outStartCol, writeInt8, useRelu, scales4, biases4);
+        WriteRegTilePairedQuad(a7, tileX, pyBase + 7u, size, outStartCol, writeInt8, useRelu, scales4, biases4);
+    }
+}
+
+void FinishRegSlice4(uint outStartCol, uint tileX, uint pyBase, ivec2 size, uint regLayout, bool writeInt8, bool useRelu,
+                     coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a0,
+                     coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a1,
+                     coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a2,
+                     coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a3)
+{
+    uint sgLane = gl_SubgroupInvocationID;
+    if (regLayout == 1u)
+    {
+        uint ch = outStartCol + (sgLane % 16u);
+        uint bWord = model[weights.y + ch / 2u];
+        vec2 bPair = unpackHalf2x16(bWord);
+        float laneBias = (ch & 1u) == 0u ? bPair.x : bPair.y;
+        precise float laneScale = uintBitsToFloat(model[extra.z + ch]) * quant.x;
+        WriteRegTileLaneColumn(a0, tileX, pyBase + 0u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+        WriteRegTileLaneColumn(a1, tileX, pyBase + 1u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+        WriteRegTileLaneColumn(a2, tileX, pyBase + 2u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+        WriteRegTileLaneColumn(a3, tileX, pyBase + 3u, size, outStartCol, writeInt8, useRelu, laneScale, laneBias);
+    }
+    else
+    {
+        uint colQuad = sgLane % 4u;
+        uint chA = outStartCol + colQuad * 2u;
+        uint chB = chA + 8u;
+        vec4 biases4 = vec4(unpackHalf2x16(model[weights.y + chA / 2u]), unpackHalf2x16(model[weights.y + chB / 2u]));
+        precise vec4 scales4 = vec4(uintBitsToFloat(model[extra.z + chA + 0u]),
+                                    uintBitsToFloat(model[extra.z + chA + 1u]),
+                                    uintBitsToFloat(model[extra.z + chB + 0u]),
+                                    uintBitsToFloat(model[extra.z + chB + 1u])) * quant.x;
+        WriteRegTilePairedQuad(a0, tileX, pyBase + 0u, size, outStartCol, writeInt8, useRelu, scales4, biases4);
+        WriteRegTilePairedQuad(a1, tileX, pyBase + 1u, size, outStartCol, writeInt8, useRelu, scales4, biases4);
+        WriteRegTilePairedQuad(a2, tileX, pyBase + 2u, size, outStartCol, writeInt8, useRelu, scales4, biases4);
+        WriteRegTilePairedQuad(a3, tileX, pyBase + 3u, size, outStartCol, writeInt8, useRelu, scales4, biases4);
+    }
+}
+
+void LoadSpillBiasScale(uint outStartCol, uint lane, out vec4 bVec, out vec4 scVec)
+{
+    uint outColFull = outStartCol + (lane % 4u) * 4u;
+    uint bOff = weights.y + outColFull / 2u;
+    bVec = vec4(unpackHalf2x16(model[bOff]), unpackHalf2x16(model[bOff + 1u]));
+    uint scOff = extra.z + outColFull;
+    precise vec4 s = vec4(uintBitsToFloat(model[scOff + 0u]),
+                          uintBitsToFloat(model[scOff + 1u]),
+                          uintBitsToFloat(model[scOff + 2u]),
+                          uintBitsToFloat(model[scOff + 3u])) * quant.x;
+    scVec = s;
+}
 #endif
 
 // A workgroup multiplies 32 spatial rows by 16 output channels. Each lane
@@ -366,21 +689,27 @@ void Convolve()
         }
     }
 #elif defined(GE_USE_COOP_MATRIX_INT8)
-    uint tilesX = (uint(size.x) + 31u) / 32u;
-    uint tileX = (gl_WorkGroupID.x % tilesX) * 32u;
-    uint tileY = (gl_WorkGroupID.x / tilesX) * 4u;
+    uint tilesX = (uint(size.x) + 15u) / 16u;
+    bool writeInt8 = (extra.w & 1u) != 0u;
+    uint regLayout = (extra.w >> 1u) & 3u;
+    bool wideOut = (extra.w & 8u) != 0u;
+    bool tallTile = (extra.w & 16u) != 0u;
+    bool useRelu = layer.w != 16u;
+    uint rowsPerGroup = tallTile ? 16u : 8u;
+    uint patchH = rowsPerGroup + 2u;
+    uint tileX = (gl_WorkGroupID.x % tilesX) * 16u;
+    uint tileY = (gl_WorkGroupID.x / tilesX) * rowsPerGroup;
     uint wStride = layer.w / 4u;
-    uint baseOutSlice = gl_WorkGroupID.y * 4u;
-    uint totalOutSlices = layer.w / 16u;
-    uint outSlices = min(totalOutSlices - baseOutSlice, 4u);
-    uint patchLoads = 6u * 34u * kTileKWords;
+    uint outSlices = layer.w / 16u;
+    uint patchLoads = patchH * 18u * kTileKWords;
 
     if (gl_NumSubgroups == 4u)
     {
-        if (outSlices == 4u)
+        if (outSlices == 4u && !wideOut)
         {
-            // 64-ch layers on Wave32: each subgroup owns 1 of 4 output slices across all 8 tiles.
-            uint myOutStart4 = (baseOutSlice + gl_SubgroupID) * 4u;
+            // 64-ch layers, 8 rows x 16 px, OUTS=1: subgroup s owns slice s over rows 0..7.
+            uint mySlice = gl_SubgroupID;
+            uint myOutStart4 = mySlice * 4u;
             coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
             coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc1 = acc0;
             coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc2 = acc0;
@@ -396,59 +725,67 @@ void Convolve()
                 {
                     uint wordInPix = i % kTileKWords;
                     uint pix = i / kTileKWords;
-                    uint hx = pix % 34u;
-                    uint hy = pix / 34u;
-                    patchI8[i] = FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
-                                             size, k + wordInPix * 4u);
+                    uint hx = pix % 18u;
+                    uint hy = pix / 18u;
+                    sharedTile[i] = int(FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
+                                                    size, k + wordInPix * 4u));
                 }
                 barrier();
-                for (uint tap = 0u; tap < 9u; ++tap)
+                for (uint dx = 0u; dx < 3u; ++dx)
                 {
-                    uint dx = tap % 3u;
-                    uint dy = tap / 3u;
-                    coopmat<int8_t, gl_ScopeSubgroup, GE_COOP_TILE_K, 16, gl_MatrixUseB> matB;
-                    coopMatLoad(matB, model, weights.x + (tap * channels + k) * wStride + myOutStart4,
-                                wStride, gl_CooperativeMatrixLayoutRowMajor);
-                    GE_RDNN_MAC(acc0, 0u);
-                    GE_RDNN_MAC(acc1, 1u);
-                    GE_RDNN_MAC(acc2, 2u);
-                    GE_RDNN_MAC(acc3, 3u);
-                    GE_RDNN_MAC(acc4, 4u);
-                    GE_RDNN_MAC(acc5, 5u);
-                    GE_RDNN_MAC(acc6, 6u);
-                    GE_RDNN_MAC(acc7, 7u);
+                    GE_RDNN_LOAD_B(b0, 0u, myOutStart4);
+                    GE_RDNN_LOAD_B(b1, 1u, myOutStart4);
+                    GE_RDNN_LOAD_B(b2, 2u, myOutStart4);
+                    GE_RDNN_STEP_8x1(0u, b0, b1, b2, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
                 }
                 barrier();
             }
 
-            for (uint sl = 0u; sl < 4u; ++sl)
+            if (regLayout == 1u || regLayout == 2u)
             {
-                if (gl_SubgroupID == sl)
+                FinishRegSlice8(mySlice * 16u, tileX, tileY, size, regLayout, writeInt8, useRelu,
+                                acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+            }
+            else
+            {
+                for (uint sl = 0u; sl < 4u; ++sl)
                 {
-                    coopMatStore(acc0, spillI32, 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc1, spillI32, 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc2, spillI32, 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc3, spillI32, 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc4, spillI32, 4u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc5, spillI32, 5u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc6, spillI32, 6u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc7, spillI32, 7u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    vec4 bVec, scVec;
+                    LoadSpillBiasScale(sl * 16u, lane, bVec, scVec);
+                    if (gl_SubgroupID == sl)
+                    {
+                        coopMatStore(acc0, sharedTile, 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc1, sharedTile, 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc2, sharedTile, 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc3, sharedTile, 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc4, sharedTile, 4u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc5, sharedTile, 5u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc6, sharedTile, 6u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc7, sharedTile, 7u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    }
+                    barrier();
+                    WriteInt8SliceEpilogue(sl * 16u, tileX, tileY, 0u, 8u, size, lane, bVec, scVec, writeInt8, useRelu);
+                    barrier();
                 }
-                barrier();
-                WriteInt8SliceEpilogue((baseOutSlice + sl) * 16u, tileX, tileY, size, lane);
-                barrier();
             }
         }
-        else if (outSlices == 2u)
+        else if (outSlices == 4u && wideOut)
         {
-            // 32-ch layers on Wave32: 2 subgroups per output slice, 4 tiles per subgroup.
-            uint mySlice = gl_SubgroupID / 2u;
-            uint myTileBase = (gl_SubgroupID % 2u) * 4u;
-            uint myOutStart4 = (baseOutSlice + mySlice) * 4u;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc1 = acc0;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc2 = acc0;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc3 = acc0;
+            // 64-ch layers, 8 rows x 16 px, OUTS=2: waves 0,1 own slices 0,1 (rows 0..3 / 4..7); waves 2,3 own slices 2,3.
+            uint myPair = gl_SubgroupID / 2u;
+            uint myRowBase = (gl_SubgroupID & 1u) * 4u;
+            uint myOutA = myPair * 2u;
+            uint myOutB = myOutA + 1u;
+            uint myOutA4 = myOutA * 4u;
+            uint myOutB4 = myOutB * 4u;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a1 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a2 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a3 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d0 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d1 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d2 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d3 = a0;
 
             for (uint k = 0u; k < channels; k += uint(GE_COOP_TILE_K))
             {
@@ -456,48 +793,202 @@ void Convolve()
                 {
                     uint wordInPix = i % kTileKWords;
                     uint pix = i / kTileKWords;
-                    uint hx = pix % 34u;
-                    uint hy = pix / 34u;
-                    patchI8[i] = FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
-                                             size, k + wordInPix * 4u);
+                    uint hx = pix % 18u;
+                    uint hy = pix / 18u;
+                    sharedTile[i] = int(FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
+                                                    size, k + wordInPix * 4u));
                 }
                 barrier();
-                for (uint tap = 0u; tap < 9u; ++tap)
+                for (uint dx = 0u; dx < 3u; ++dx)
                 {
-                    uint dx = tap % 3u;
-                    uint dy = tap / 3u;
-                    coopmat<int8_t, gl_ScopeSubgroup, GE_COOP_TILE_K, 16, gl_MatrixUseB> matB;
-                    coopMatLoad(matB, model, weights.x + (tap * channels + k) * wStride + myOutStart4,
-                                wStride, gl_CooperativeMatrixLayoutRowMajor);
-                    GE_RDNN_MAC(acc0, myTileBase + 0u);
-                    GE_RDNN_MAC(acc1, myTileBase + 1u);
-                    GE_RDNN_MAC(acc2, myTileBase + 2u);
-                    GE_RDNN_MAC(acc3, myTileBase + 3u);
+                    GE_RDNN_LOAD_B(b0, 0u, myOutA4);
+                    GE_RDNN_LOAD_B(b1, 1u, myOutA4);
+                    GE_RDNN_LOAD_B(b2, 2u, myOutA4);
+                    GE_RDNN_LOAD_B(c0, 0u, myOutB4);
+                    GE_RDNN_LOAD_B(c1, 1u, myOutB4);
+                    GE_RDNN_LOAD_B(c2, 2u, myOutB4);
+                    GE_RDNN_STEP_4x2(myRowBase, b0, b1, b2, c0, c1, c2, a0, a1, a2, a3, d0, d1, d2, d3);
                 }
                 barrier();
             }
 
-            for (uint sl = 0u; sl < 2u; ++sl)
+            if (regLayout == 1u || regLayout == 2u)
             {
-                if (mySlice == sl)
+                FinishRegSlice4(myOutA * 16u, tileX, tileY + myRowBase, size, regLayout, writeInt8, useRelu, a0, a1, a2, a3);
+                FinishRegSlice4(myOutB * 16u, tileX, tileY + myRowBase, size, regLayout, writeInt8, useRelu, d0, d1, d2, d3);
+            }
+            else
+            {
+                for (uint sl = 0u; sl < 4u; ++sl)
                 {
-                    coopMatStore(acc0, spillI32, (myTileBase + 0u) * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc1, spillI32, (myTileBase + 1u) * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc2, spillI32, (myTileBase + 2u) * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc3, spillI32, (myTileBase + 3u) * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    uint pair = sl / 2u;
+                    bool secondSlice = (sl & 1u) != 0u;
+                    vec4 bVec, scVec;
+                    LoadSpillBiasScale(sl * 16u, lane, bVec, scVec);
+                    if (myPair == pair)
+                    {
+                        uint spillOff = myRowBase * 256u;
+                        if (!secondSlice)
+                        {
+                            coopMatStore(a0, sharedTile, spillOff + 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                            coopMatStore(a1, sharedTile, spillOff + 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                            coopMatStore(a2, sharedTile, spillOff + 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                            coopMatStore(a3, sharedTile, spillOff + 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        }
+                        else
+                        {
+                            coopMatStore(d0, sharedTile, spillOff + 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                            coopMatStore(d1, sharedTile, spillOff + 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                            coopMatStore(d2, sharedTile, spillOff + 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                            coopMatStore(d3, sharedTile, spillOff + 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        }
+                    }
+                    barrier();
+                    WriteInt8SliceEpilogue(sl * 16u, tileX, tileY, 0u, 8u, size, lane, bVec, scVec, writeInt8, useRelu);
+                    barrier();
+                }
+            }
+        }
+        else if (outSlices == 2u && !wideOut)
+        {
+            // 32-ch layers, 8 rows x 16 px, OUTS=1: waves 0,1 own slice 0 (rows 0..3 / 4..7); waves 2,3 own slice 1.
+            uint mySlice = gl_SubgroupID / 2u;
+            uint myRowBase = (gl_SubgroupID & 1u) * 4u;
+            uint myOutStart4 = mySlice * 4u;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a1 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a2 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a3 = a0;
+
+            for (uint k = 0u; k < channels; k += uint(GE_COOP_TILE_K))
+            {
+                for (uint i = lane; i < patchLoads; i += 128u)
+                {
+                    uint wordInPix = i % kTileKWords;
+                    uint pix = i / kTileKWords;
+                    uint hx = pix % 18u;
+                    uint hy = pix / 18u;
+                    sharedTile[i] = int(FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
+                                                    size, k + wordInPix * 4u));
                 }
                 barrier();
-                WriteInt8SliceEpilogue((baseOutSlice + sl) * 16u, tileX, tileY, size, lane);
+                for (uint dx = 0u; dx < 3u; ++dx)
+                {
+                    GE_RDNN_LOAD_B(b0, 0u, myOutStart4);
+                    GE_RDNN_LOAD_B(b1, 1u, myOutStart4);
+                    GE_RDNN_LOAD_B(b2, 2u, myOutStart4);
+                    GE_RDNN_STEP_4x1(myRowBase, b0, b1, b2, a0, a1, a2, a3);
+                }
                 barrier();
+            }
+
+            if (regLayout == 1u || regLayout == 2u)
+            {
+                FinishRegSlice4(mySlice * 16u, tileX, tileY + myRowBase, size, regLayout, writeInt8, useRelu, a0, a1, a2, a3);
+            }
+            else
+            {
+                for (uint sl = 0u; sl < 2u; ++sl)
+                {
+                    vec4 bVec, scVec;
+                    LoadSpillBiasScale(sl * 16u, lane, bVec, scVec);
+                    if (mySlice == sl)
+                    {
+                        uint spillOff = myRowBase * 256u;
+                        coopMatStore(a0, sharedTile, spillOff + 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a1, sharedTile, spillOff + 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a2, sharedTile, spillOff + 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a3, sharedTile, spillOff + 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    }
+                    barrier();
+                    WriteInt8SliceEpilogue(sl * 16u, tileX, tileY, 0u, 8u, size, lane, bVec, scVec, writeInt8, useRelu);
+                    barrier();
+                }
+            }
+        }
+        else if (outSlices == 2u && wideOut)
+        {
+            // 32-ch layers, 16 rows x 16 px, OUTS=2: wave w owns slices 0 and 1 over rows 4w..4w+3.
+            uint myRowBase = gl_SubgroupID * 4u;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a1 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a2 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a3 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d0 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d1 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d2 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d3 = a0;
+
+            for (uint k = 0u; k < channels; k += uint(GE_COOP_TILE_K))
+            {
+                for (uint i = lane; i < patchLoads; i += 128u)
+                {
+                    uint wordInPix = i % kTileKWords;
+                    uint pix = i / kTileKWords;
+                    uint hx = pix % 18u;
+                    uint hy = pix / 18u;
+                    sharedTile[i] = int(FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
+                                                    size, k + wordInPix * 4u));
+                }
+                barrier();
+                for (uint dx = 0u; dx < 3u; ++dx)
+                {
+                    GE_RDNN_LOAD_B(b0, 0u, 0u);
+                    GE_RDNN_LOAD_B(b1, 1u, 0u);
+                    GE_RDNN_LOAD_B(b2, 2u, 0u);
+                    GE_RDNN_LOAD_B(c0, 0u, 4u);
+                    GE_RDNN_LOAD_B(c1, 1u, 4u);
+                    GE_RDNN_LOAD_B(c2, 2u, 4u);
+                    GE_RDNN_STEP_4x2(myRowBase, b0, b1, b2, c0, c1, c2, a0, a1, a2, a3, d0, d1, d2, d3);
+                }
+                barrier();
+            }
+
+            if (regLayout == 1u || regLayout == 2u)
+            {
+                FinishRegSlice4(0u, tileX, tileY + myRowBase, size, regLayout, writeInt8, useRelu, a0, a1, a2, a3);
+                FinishRegSlice4(16u, tileX, tileY + myRowBase, size, regLayout, writeInt8, useRelu, d0, d1, d2, d3);
+            }
+            else
+            {
+                vec4 bVec0, scVec0, bVec1, scVec1;
+                LoadSpillBiasScale(0u, lane, bVec0, scVec0);
+                LoadSpillBiasScale(16u, lane, bVec1, scVec1);
+                for (uint halfRow = 0u; halfRow < 2u; ++halfRow)
+                {
+                    if (gl_SubgroupID / 2u == halfRow)
+                    {
+                        uint spillOff = (gl_SubgroupID & 1u) * 4u * 256u;
+                        coopMatStore(a0, sharedTile, spillOff + 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a1, sharedTile, spillOff + 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a2, sharedTile, spillOff + 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a3, sharedTile, spillOff + 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    }
+                    barrier();
+                    WriteInt8SliceEpilogue(0u, tileX, tileY, halfRow * 8u, 8u, size, lane, bVec0, scVec0, writeInt8, useRelu);
+                    barrier();
+                    if (gl_SubgroupID / 2u == halfRow)
+                    {
+                        uint spillOff = (gl_SubgroupID & 1u) * 4u * 256u;
+                        coopMatStore(d0, sharedTile, spillOff + 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d1, sharedTile, spillOff + 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d2, sharedTile, spillOff + 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d3, sharedTile, spillOff + 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    }
+                    barrier();
+                    WriteInt8SliceEpilogue(16u, tileX, tileY, halfRow * 8u, 8u, size, lane, bVec1, scVec1, writeInt8, useRelu);
+                    barrier();
+                }
             }
         }
         else
         {
-            // 16-ch dec_conv0 on Wave32: 4 subgroups split the 8 tiles (2 tiles each).
-            uint myTileBase = gl_SubgroupID * 2u;
-            uint myOutStart4 = baseOutSlice * 4u;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc1 = acc0;
+            // 16-ch dec_conv0, 16 rows x 16 px, OUTS=1: wave w owns rows 4w..4w+3.
+            uint myRowBase = gl_SubgroupID * 4u;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a1 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a2 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a3 = a0;
 
             for (uint k = 0u; k < channels; k += uint(GE_COOP_TILE_K))
             {
@@ -505,43 +996,73 @@ void Convolve()
                 {
                     uint wordInPix = i % kTileKWords;
                     uint pix = i / kTileKWords;
-                    uint hx = pix % 34u;
-                    uint hy = pix / 34u;
-                    patchI8[i] = FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
-                                             size, k + wordInPix * 4u);
+                    uint hx = pix % 18u;
+                    uint hy = pix / 18u;
+                    sharedTile[i] = int(FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
+                                                    size, k + wordInPix * 4u));
                 }
                 barrier();
-                for (uint tap = 0u; tap < 9u; ++tap)
+                for (uint dx = 0u; dx < 3u; ++dx)
                 {
-                    uint dx = tap % 3u;
-                    uint dy = tap / 3u;
-                    coopmat<int8_t, gl_ScopeSubgroup, GE_COOP_TILE_K, 16, gl_MatrixUseB> matB;
-                    coopMatLoad(matB, model, weights.x + (tap * channels + k) * wStride + myOutStart4,
-                                wStride, gl_CooperativeMatrixLayoutRowMajor);
-                    GE_RDNN_MAC(acc0, myTileBase + 0u);
-                    GE_RDNN_MAC(acc1, myTileBase + 1u);
+                    GE_RDNN_LOAD_B(b0, 0u, 0u);
+                    GE_RDNN_LOAD_B(b1, 1u, 0u);
+                    GE_RDNN_LOAD_B(b2, 2u, 0u);
+                    GE_RDNN_STEP_4x1(myRowBase, b0, b1, b2, a0, a1, a2, a3);
                 }
                 barrier();
             }
 
-            coopMatStore(acc0, spillI32, (myTileBase + 0u) * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-            coopMatStore(acc1, spillI32, (myTileBase + 1u) * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-            barrier();
-            WriteInt8SliceEpilogue(baseOutSlice * 16u, tileX, tileY, size, lane);
+            if (regLayout == 1u || regLayout == 2u)
+            {
+                FinishRegSlice4(0u, tileX, tileY + myRowBase, size, regLayout, writeInt8, useRelu, a0, a1, a2, a3);
+            }
+            else
+            {
+                vec4 bVec, scVec;
+                LoadSpillBiasScale(0u, lane, bVec, scVec);
+                for (uint halfRow = 0u; halfRow < 2u; ++halfRow)
+                {
+                    if (gl_SubgroupID / 2u == halfRow)
+                    {
+                        uint spillOff = (gl_SubgroupID & 1u) * 4u * 256u;
+                        coopMatStore(a0, sharedTile, spillOff + 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a1, sharedTile, spillOff + 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a2, sharedTile, spillOff + 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a3, sharedTile, spillOff + 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    }
+                    barrier();
+                    WriteInt8SliceEpilogue(0u, tileX, tileY, halfRow * 8u, 8u, size, lane, bVec, scVec, writeInt8, useRelu);
+                    barrier();
+                }
+            }
         }
     }
-    else if (gl_NumSubgroups >= 8u)
+    else if (gl_NumSubgroups == 2u)
     {
-        // Wave16 (16-wide subgroups): 8 subgroups share the halo across 1..4 output slices.
-        if (outSlices == 4u)
+        // Wave64 (2 subgroups of 64 lanes, 4 int32 accumulators per lane): single-pass halo reuse.
+        if (outSlices == 4u && wideOut)
         {
-            uint mySlice = gl_SubgroupID / 2u;
-            uint myTileBase = (gl_SubgroupID % 2u) * 4u;
-            uint myOutStart4 = (baseOutSlice + mySlice) * 4u;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc1 = acc0;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc2 = acc0;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc3 = acc0;
+            // 64-ch layers, 8 rows x 16 px, OUTS=2: one halo pass! Subgroup s owns slices 2s, 2s+1 over rows 0..7.
+            uint myOutA = gl_SubgroupID * 2u;
+            uint myOutB = myOutA + 1u;
+            uint myOutA4 = myOutA * 4u;
+            uint myOutB4 = myOutB * 4u;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a1 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a2 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a3 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a4 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a5 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a6 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a7 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d0 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d1 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d2 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d3 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d4 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d5 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d6 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d7 = a0;
 
             for (uint k = 0u; k < channels; k += uint(GE_COOP_TILE_K))
             {
@@ -549,25 +1070,390 @@ void Convolve()
                 {
                     uint wordInPix = i % kTileKWords;
                     uint pix = i / kTileKWords;
-                    uint hx = pix % 34u;
-                    uint hy = pix / 34u;
-                    patchI8[i] = FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
-                                             size, k + wordInPix * 4u);
+                    uint hx = pix % 18u;
+                    uint hy = pix / 18u;
+                    sharedTile[i] = int(FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
+                                                    size, k + wordInPix * 4u));
+                }
+                barrier();
+                for (uint dx = 0u; dx < 3u; ++dx)
+                {
+                    GE_RDNN_LOAD_B(b0, 0u, myOutA4);
+                    GE_RDNN_LOAD_B(b1, 1u, myOutA4);
+                    GE_RDNN_LOAD_B(b2, 2u, myOutA4);
+                    GE_RDNN_LOAD_B(c0, 0u, myOutB4);
+                    GE_RDNN_LOAD_B(c1, 1u, myOutB4);
+                    GE_RDNN_LOAD_B(c2, 2u, myOutB4);
+                    GE_RDNN_STEP_8x2(0u, b0, b1, b2, c0, c1, c2,
+                                     a0, a1, a2, a3, a4, a5, a6, a7,
+                                     d0, d1, d2, d3, d4, d5, d6, d7);
+                }
+                barrier();
+            }
+
+            if (regLayout == 3u)
+            {
+                FinishRegWave64Slice8(myOutA * 16u, tileX, tileY, size, writeInt8, useRelu,
+                                      a0, a1, a2, a3, a4, a5, a6, a7);
+                FinishRegWave64Slice8(myOutB * 16u, tileX, tileY, size, writeInt8, useRelu,
+                                      d0, d1, d2, d3, d4, d5, d6, d7);
+            }
+            else
+            {
+                for (uint sl = 0u; sl < 4u; ++sl)
+                {
+                    vec4 bVec, scVec;
+                    LoadSpillBiasScale(sl * 16u, lane, bVec, scVec);
+                    if (myOutA == sl)
+                    {
+                        coopMatStore(a0, sharedTile, 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a1, sharedTile, 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a2, sharedTile, 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a3, sharedTile, 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a4, sharedTile, 4u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a5, sharedTile, 5u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a6, sharedTile, 6u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a7, sharedTile, 7u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    }
+                    else if (myOutB == sl)
+                    {
+                        coopMatStore(d0, sharedTile, 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d1, sharedTile, 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d2, sharedTile, 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d3, sharedTile, 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d4, sharedTile, 4u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d5, sharedTile, 5u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d6, sharedTile, 6u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d7, sharedTile, 7u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    }
+                    barrier();
+                    WriteInt8SliceEpilogue(sl * 16u, tileX, tileY, 0u, 8u, size, lane, bVec, scVec, writeInt8, useRelu);
+                    barrier();
+                }
+            }
+        }
+        else if (outSlices == 4u && !wideOut)
+        {
+            // 64-ch layers, 8 rows x 16 px, OUTS=1: two slice batches (0,1 then 2,3).
+            for (uint sliceBatch = 0u; sliceBatch < 4u; sliceBatch += 2u)
+            {
+                uint mySlice = sliceBatch + gl_SubgroupID;
+                uint myOutStart4 = mySlice * 4u;
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc1 = acc0;
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc2 = acc0;
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc3 = acc0;
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc4 = acc0;
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc5 = acc0;
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc6 = acc0;
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc7 = acc0;
+
+                for (uint k = 0u; k < channels; k += uint(GE_COOP_TILE_K))
+                {
+                    for (uint i = lane; i < patchLoads; i += 128u)
+                    {
+                        uint wordInPix = i % kTileKWords;
+                        uint pix = i / kTileKWords;
+                        uint hx = pix % 18u;
+                        uint hy = pix / 18u;
+                        sharedTile[i] = int(FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
+                                                        size, k + wordInPix * 4u));
+                    }
+                    barrier();
+                    for (uint dx = 0u; dx < 3u; ++dx)
+                    {
+                        GE_RDNN_LOAD_B(b0, 0u, myOutStart4);
+                        GE_RDNN_LOAD_B(b1, 1u, myOutStart4);
+                        GE_RDNN_LOAD_B(b2, 2u, myOutStart4);
+                        GE_RDNN_STEP_8x1(0u, b0, b1, b2, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+                    }
+                    barrier();
+                }
+
+                if (regLayout == 3u)
+                {
+                    FinishRegWave64Slice8(mySlice * 16u, tileX, tileY, size, writeInt8, useRelu,
+                                          acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+                }
+                else
+                {
+                    for (uint sl = 0u; sl < 2u; ++sl)
+                    {
+                        uint sliceIdx = sliceBatch + sl;
+                        vec4 bVec, scVec;
+                        LoadSpillBiasScale(sliceIdx * 16u, lane, bVec, scVec);
+                        if (gl_SubgroupID == sl)
+                        {
+                            coopMatStore(acc0, sharedTile, 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                            coopMatStore(acc1, sharedTile, 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                            coopMatStore(acc2, sharedTile, 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                            coopMatStore(acc3, sharedTile, 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                            coopMatStore(acc4, sharedTile, 4u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                            coopMatStore(acc5, sharedTile, 5u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                            coopMatStore(acc6, sharedTile, 6u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                            coopMatStore(acc7, sharedTile, 7u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        }
+                        barrier();
+                        WriteInt8SliceEpilogue(sliceIdx * 16u, tileX, tileY, 0u, 8u, size, lane, bVec, scVec, writeInt8, useRelu);
+                        barrier();
+                    }
+                }
+            }
+        }
+        else if (outSlices == 2u && wideOut)
+        {
+            // 32-ch layers, 16 rows x 16 px, OUTS=2: one halo pass! Subgroup s owns slices 0,1 over rows 8s..8s+7.
+            uint myRowBase = gl_SubgroupID * 8u;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a1 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a2 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a3 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a4 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a5 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a6 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a7 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d0 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d1 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d2 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d3 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d4 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d5 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d6 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> d7 = a0;
+
+            for (uint k = 0u; k < channels; k += uint(GE_COOP_TILE_K))
+            {
+                for (uint i = lane; i < patchLoads; i += 128u)
+                {
+                    uint wordInPix = i % kTileKWords;
+                    uint pix = i / kTileKWords;
+                    uint hx = pix % 18u;
+                    uint hy = pix / 18u;
+                    sharedTile[i] = int(FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
+                                                    size, k + wordInPix * 4u));
+                }
+                barrier();
+                for (uint dx = 0u; dx < 3u; ++dx)
+                {
+                    GE_RDNN_LOAD_B(b0, 0u, 0u);
+                    GE_RDNN_LOAD_B(b1, 1u, 0u);
+                    GE_RDNN_LOAD_B(b2, 2u, 0u);
+                    GE_RDNN_LOAD_B(c0, 0u, 4u);
+                    GE_RDNN_LOAD_B(c1, 1u, 4u);
+                    GE_RDNN_LOAD_B(c2, 2u, 4u);
+                    GE_RDNN_STEP_8x2(myRowBase, b0, b1, b2, c0, c1, c2,
+                                     a0, a1, a2, a3, a4, a5, a6, a7,
+                                     d0, d1, d2, d3, d4, d5, d6, d7);
+                }
+                barrier();
+            }
+
+            if (regLayout == 3u)
+            {
+                FinishRegWave64Slice8(0u, tileX, tileY + myRowBase, size, writeInt8, useRelu,
+                                      a0, a1, a2, a3, a4, a5, a6, a7);
+                FinishRegWave64Slice8(16u, tileX, tileY + myRowBase, size, writeInt8, useRelu,
+                                      d0, d1, d2, d3, d4, d5, d6, d7);
+            }
+            else
+            {
+                vec4 bVec0, scVec0, bVec1, scVec1;
+                LoadSpillBiasScale(0u, lane, bVec0, scVec0);
+                LoadSpillBiasScale(16u, lane, bVec1, scVec1);
+                for (uint halfRow = 0u; halfRow < 2u; ++halfRow)
+                {
+                    if (gl_SubgroupID == halfRow)
+                    {
+                        coopMatStore(a0, sharedTile, 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a1, sharedTile, 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a2, sharedTile, 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a3, sharedTile, 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a4, sharedTile, 4u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a5, sharedTile, 5u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a6, sharedTile, 6u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a7, sharedTile, 7u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    }
+                    barrier();
+                    WriteInt8SliceEpilogue(0u, tileX, tileY, halfRow * 8u, 8u, size, lane, bVec0, scVec0, writeInt8, useRelu);
+                    barrier();
+                    if (gl_SubgroupID == halfRow)
+                    {
+                        coopMatStore(d0, sharedTile, 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d1, sharedTile, 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d2, sharedTile, 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d3, sharedTile, 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d4, sharedTile, 4u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d5, sharedTile, 5u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d6, sharedTile, 6u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(d7, sharedTile, 7u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    }
+                    barrier();
+                    WriteInt8SliceEpilogue(16u, tileX, tileY, halfRow * 8u, 8u, size, lane, bVec1, scVec1, writeInt8, useRelu);
+                    barrier();
+                }
+            }
+        }
+        else if (outSlices == 2u && !wideOut)
+        {
+            // 32-ch layers, 8 rows x 16 px, OUTS=1: one halo pass! Subgroup s owns slice s over rows 0..7.
+            uint mySlice = gl_SubgroupID;
+            uint myOutStart4 = mySlice * 4u;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc1 = acc0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc2 = acc0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc3 = acc0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc4 = acc0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc5 = acc0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc6 = acc0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc7 = acc0;
+
+            for (uint k = 0u; k < channels; k += uint(GE_COOP_TILE_K))
+            {
+                for (uint i = lane; i < patchLoads; i += 128u)
+                {
+                    uint wordInPix = i % kTileKWords;
+                    uint pix = i / kTileKWords;
+                    uint hx = pix % 18u;
+                    uint hy = pix / 18u;
+                    sharedTile[i] = int(FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
+                                                    size, k + wordInPix * 4u));
+                }
+                barrier();
+                for (uint dx = 0u; dx < 3u; ++dx)
+                {
+                    GE_RDNN_LOAD_B(b0, 0u, myOutStart4);
+                    GE_RDNN_LOAD_B(b1, 1u, myOutStart4);
+                    GE_RDNN_LOAD_B(b2, 2u, myOutStart4);
+                    GE_RDNN_STEP_8x1(0u, b0, b1, b2, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+                }
+                barrier();
+            }
+
+            if (regLayout == 3u)
+            {
+                FinishRegWave64Slice8(mySlice * 16u, tileX, tileY, size, writeInt8, useRelu,
+                                      acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+            }
+            else
+            {
+                for (uint sl = 0u; sl < 2u; ++sl)
+                {
+                    vec4 bVec, scVec;
+                    LoadSpillBiasScale(sl * 16u, lane, bVec, scVec);
+                    if (gl_SubgroupID == sl)
+                    {
+                        coopMatStore(acc0, sharedTile, 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc1, sharedTile, 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc2, sharedTile, 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc3, sharedTile, 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc4, sharedTile, 4u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc5, sharedTile, 5u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc6, sharedTile, 6u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc7, sharedTile, 7u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    }
+                    barrier();
+                    WriteInt8SliceEpilogue(sl * 16u, tileX, tileY, 0u, 8u, size, lane, bVec, scVec, writeInt8, useRelu);
+                    barrier();
+                }
+            }
+        }
+        else
+        {
+            // 16-ch dec_conv0, 16 rows x 16 px, OUTS=1: one halo pass, zero idle subgroup! Subgroup s owns rows 8s..8s+7.
+            uint myRowBase = gl_SubgroupID * 8u;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc1 = acc0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc2 = acc0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc3 = acc0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc4 = acc0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc5 = acc0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc6 = acc0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc7 = acc0;
+
+            for (uint k = 0u; k < channels; k += uint(GE_COOP_TILE_K))
+            {
+                for (uint i = lane; i < patchLoads; i += 128u)
+                {
+                    uint wordInPix = i % kTileKWords;
+                    uint pix = i / kTileKWords;
+                    uint hx = pix % 18u;
+                    uint hy = pix / 18u;
+                    sharedTile[i] = int(FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
+                                                    size, k + wordInPix * 4u));
+                }
+                barrier();
+                for (uint dx = 0u; dx < 3u; ++dx)
+                {
+                    GE_RDNN_LOAD_B(b0, 0u, 0u);
+                    GE_RDNN_LOAD_B(b1, 1u, 0u);
+                    GE_RDNN_LOAD_B(b2, 2u, 0u);
+                    GE_RDNN_STEP_8x1(myRowBase, b0, b1, b2, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+                }
+                barrier();
+            }
+
+            if (regLayout == 3u)
+            {
+                FinishRegWave64Slice8(0u, tileX, tileY + myRowBase, size, writeInt8, useRelu,
+                                      acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+            }
+            else
+            {
+                vec4 bVec, scVec;
+                LoadSpillBiasScale(0u, lane, bVec, scVec);
+                for (uint halfRow = 0u; halfRow < 2u; ++halfRow)
+                {
+                    if (gl_SubgroupID == halfRow)
+                    {
+                        coopMatStore(acc0, sharedTile, 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc1, sharedTile, 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc2, sharedTile, 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc3, sharedTile, 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc4, sharedTile, 4u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc5, sharedTile, 5u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc6, sharedTile, 6u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc7, sharedTile, 7u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    }
+                    barrier();
+                    WriteInt8SliceEpilogue(0u, tileX, tileY, halfRow * 8u, 8u, size, lane, bVec, scVec, writeInt8, useRelu);
+                    barrier();
+                }
+            }
+        }
+    }
+    else if (gl_NumSubgroups >= 8u)
+    {
+        // Wave16 (16-wide subgroups): 8 subgroups share the halo with dx-outer row reuse and spill epilogue.
+        if (outSlices == 4u)
+        {
+            uint mySlice = gl_SubgroupID / 2u;
+            uint myRowBase = (gl_SubgroupID & 1u) * 4u;
+            uint myOutStart4 = mySlice * 4u;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a1 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a2 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a3 = a0;
+
+            for (uint k = 0u; k < channels; k += uint(GE_COOP_TILE_K))
+            {
+                for (uint i = lane; i < patchLoads; i += 128u)
+                {
+                    uint wordInPix = i % kTileKWords;
+                    uint pix = i / kTileKWords;
+                    uint hx = pix % 18u;
+                    uint hy = pix / 18u;
+                    sharedTile[i] = int(FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
+                                                    size, k + wordInPix * 4u));
                 }
                 barrier();
                 if (gl_SubgroupID < 8u)
                 {
-                    for (uint tap = 0u; tap < 9u; ++tap)
+                    for (uint dx = 0u; dx < 3u; ++dx)
                     {
-                        uint dx = tap % 3u;
-                        uint dy = tap / 3u;
-                        coopmat<int8_t, gl_ScopeSubgroup, GE_COOP_TILE_K, 16, gl_MatrixUseB> matB;
-                        coopMatLoad(matB, model, weights.x + (tap * channels + k) * wStride + myOutStart4,
-                                    wStride, gl_CooperativeMatrixLayoutRowMajor);
-                        GE_RDNN_MAC(acc0, myTileBase + 0u);
-                        GE_RDNN_MAC(acc1, myTileBase + 1u);
-                        GE_RDNN_MAC(acc2, myTileBase + 2u);
-                        GE_RDNN_MAC(acc3, myTileBase + 3u);
+                        GE_RDNN_LOAD_B(b0, 0u, myOutStart4);
+                        GE_RDNN_LOAD_B(b1, 1u, myOutStart4);
+                        GE_RDNN_LOAD_B(b2, 2u, myOutStart4);
+                        GE_RDNN_STEP_4x1(myRowBase, b0, b1, b2, a0, a1, a2, a3);
                     }
                 }
                 barrier();
@@ -575,25 +1461,30 @@ void Convolve()
 
             for (uint sl = 0u; sl < 4u; ++sl)
             {
+                vec4 bVec, scVec;
+                LoadSpillBiasScale(sl * 16u, lane, bVec, scVec);
                 if (gl_SubgroupID < 8u && mySlice == sl)
                 {
-                    coopMatStore(acc0, spillI32, (myTileBase + 0u) * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc1, spillI32, (myTileBase + 1u) * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc2, spillI32, (myTileBase + 2u) * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc3, spillI32, (myTileBase + 3u) * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    uint spillOff = myRowBase * 256u;
+                    coopMatStore(a0, sharedTile, spillOff + 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    coopMatStore(a1, sharedTile, spillOff + 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    coopMatStore(a2, sharedTile, spillOff + 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    coopMatStore(a3, sharedTile, spillOff + 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
                 }
                 barrier();
-                WriteInt8SliceEpilogue((baseOutSlice + sl) * 16u, tileX, tileY, size, lane);
+                WriteInt8SliceEpilogue(sl * 16u, tileX, tileY, 0u, 8u, size, lane, bVec, scVec, writeInt8, useRelu);
                 barrier();
             }
         }
         else if (outSlices == 2u)
         {
             uint mySlice = gl_SubgroupID / 4u;
-            uint myTileBase = (gl_SubgroupID % 4u) * 2u;
-            uint myOutStart4 = (baseOutSlice + mySlice) * 4u;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc1 = acc0;
+            uint myRowBase = (gl_SubgroupID % 4u) * 4u;
+            uint myOutStart4 = mySlice * 4u;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a1 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a2 = a0;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a3 = a0;
 
             for (uint k = 0u; k < channels; k += uint(GE_COOP_TILE_K))
             {
@@ -601,23 +1492,20 @@ void Convolve()
                 {
                     uint wordInPix = i % kTileKWords;
                     uint pix = i / kTileKWords;
-                    uint hx = pix % 34u;
-                    uint hy = pix / 34u;
-                    patchI8[i] = FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
-                                             size, k + wordInPix * 4u);
+                    uint hx = pix % 18u;
+                    uint hy = pix / 18u;
+                    sharedTile[i] = int(FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
+                                                    size, k + wordInPix * 4u));
                 }
                 barrier();
                 if (gl_SubgroupID < 8u)
                 {
-                    for (uint tap = 0u; tap < 9u; ++tap)
+                    for (uint dx = 0u; dx < 3u; ++dx)
                     {
-                        uint dx = tap % 3u;
-                        uint dy = tap / 3u;
-                        coopmat<int8_t, gl_ScopeSubgroup, GE_COOP_TILE_K, 16, gl_MatrixUseB> matB;
-                        coopMatLoad(matB, model, weights.x + (tap * channels + k) * wStride + myOutStart4,
-                                    wStride, gl_CooperativeMatrixLayoutRowMajor);
-                        GE_RDNN_MAC(acc0, myTileBase + 0u);
-                        GE_RDNN_MAC(acc1, myTileBase + 1u);
+                        GE_RDNN_LOAD_B(b0, 0u, myOutStart4);
+                        GE_RDNN_LOAD_B(b1, 1u, myOutStart4);
+                        GE_RDNN_LOAD_B(b2, 2u, myOutStart4);
+                        GE_RDNN_STEP_4x1(myRowBase, b0, b1, b2, a0, a1, a2, a3);
                     }
                 }
                 barrier();
@@ -625,21 +1513,29 @@ void Convolve()
 
             for (uint sl = 0u; sl < 2u; ++sl)
             {
-                if (gl_SubgroupID < 8u && mySlice == sl)
+                vec4 bVec, scVec;
+                LoadSpillBiasScale(sl * 16u, lane, bVec, scVec);
+                for (uint halfRow = 0u; halfRow < 2u; ++halfRow)
                 {
-                    coopMatStore(acc0, spillI32, (myTileBase + 0u) * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc1, spillI32, (myTileBase + 1u) * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    if (gl_SubgroupID < 8u && mySlice == sl && (gl_SubgroupID % 4u) / 2u == halfRow)
+                    {
+                        uint spillOff = (gl_SubgroupID & 1u) * 4u * 256u;
+                        coopMatStore(a0, sharedTile, spillOff + 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a1, sharedTile, spillOff + 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a2, sharedTile, spillOff + 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(a3, sharedTile, spillOff + 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    }
+                    barrier();
+                    WriteInt8SliceEpilogue(sl * 16u, tileX, tileY, halfRow * 8u, 8u, size, lane, bVec, scVec, writeInt8, useRelu);
+                    barrier();
                 }
-                barrier();
-                WriteInt8SliceEpilogue((baseOutSlice + sl) * 16u, tileX, tileY, size, lane);
-                barrier();
             }
         }
         else
         {
-            uint myTile = gl_SubgroupID;
-            uint myOutStart4 = baseOutSlice * 4u;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
+            uint myRowBase = gl_SubgroupID * 2u;
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
+            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> a1 = a0;
 
             for (uint k = 0u; k < channels; k += uint(GE_COOP_TILE_K))
             {
@@ -647,101 +1543,107 @@ void Convolve()
                 {
                     uint wordInPix = i % kTileKWords;
                     uint pix = i / kTileKWords;
-                    uint hx = pix % 34u;
-                    uint hy = pix / 34u;
-                    patchI8[i] = FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
-                                             size, k + wordInPix * 4u);
+                    uint hx = pix % 18u;
+                    uint hy = pix / 18u;
+                    sharedTile[i] = int(FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
+                                                    size, k + wordInPix * 4u));
                 }
                 barrier();
                 if (gl_SubgroupID < 8u)
                 {
-                    for (uint tap = 0u; tap < 9u; ++tap)
+                    for (uint dx = 0u; dx < 3u; ++dx)
                     {
-                        uint dx = tap % 3u;
-                        uint dy = tap / 3u;
-                        coopmat<int8_t, gl_ScopeSubgroup, GE_COOP_TILE_K, 16, gl_MatrixUseB> matB;
-                        coopMatLoad(matB, model, weights.x + (tap * channels + k) * wStride + myOutStart4,
-                                    wStride, gl_CooperativeMatrixLayoutRowMajor);
-                        GE_RDNN_MAC(acc0, myTile);
+                        GE_RDNN_LOAD_B(b0, 0u, 0u);
+                        GE_RDNN_LOAD_B(b1, 1u, 0u);
+                        GE_RDNN_LOAD_B(b2, 2u, 0u);
+                        GE_RDNN_STEP_2x1(myRowBase, b0, b1, b2, a0, a1);
                     }
                 }
                 barrier();
             }
 
-            if (gl_SubgroupID < 8u)
-                coopMatStore(acc0, spillI32, myTile * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-            barrier();
-            WriteInt8SliceEpilogue(baseOutSlice * 16u, tileX, tileY, size, lane);
+            vec4 bVec, scVec;
+            LoadSpillBiasScale(0u, lane, bVec, scVec);
+            for (uint halfRow = 0u; halfRow < 2u; ++halfRow)
+            {
+                if (gl_SubgroupID < 8u && gl_SubgroupID / 4u == halfRow)
+                {
+                    uint spillOff = (gl_SubgroupID & 3u) * 2u * 256u;
+                    coopMatStore(a0, sharedTile, spillOff + 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    coopMatStore(a1, sharedTile, spillOff + 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                }
+                barrier();
+                WriteInt8SliceEpilogue(0u, tileX, tileY, halfRow * 8u, 8u, size, lane, bVec, scVec, writeInt8, useRelu);
+                barrier();
+            }
         }
     }
     else
     {
-        // Wave64 (2 subgroups) or Wave128 (1 subgroup): loop output slices in batches of gl_NumSubgroups.
-        for (uint sliceBatch = 0u; sliceBatch < outSlices; sliceBatch += gl_NumSubgroups)
+        // Wave64 (2 subgroups) or Wave128 (1 subgroup): loop slices and 8-row halves using dx-outer reuse.
+        for (uint halfRow = 0u; halfRow < (tallTile ? 2u : 1u); ++halfRow)
         {
-            uint localSlice = sliceBatch + gl_SubgroupID;
-            bool sliceActive = localSlice < outSlices;
-            uint myOutStart4 = (baseOutSlice + localSlice) * 4u;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc1 = acc0;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc2 = acc0;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc3 = acc0;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc4 = acc0;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc5 = acc0;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc6 = acc0;
-            coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc7 = acc0;
-
-            for (uint k = 0u; k < channels; k += uint(GE_COOP_TILE_K))
+            uint rowBase = halfRow * 8u;
+            for (uint sliceBatch = 0u; sliceBatch < outSlices; sliceBatch += gl_NumSubgroups)
             {
-                for (uint i = lane; i < patchLoads; i += 128u)
+                uint localSlice = sliceBatch + gl_SubgroupID;
+                bool sliceActive = localSlice < outSlices;
+                uint myOutStart4 = localSlice * 4u;
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc0 = coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator>(0);
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc1 = acc0;
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc2 = acc0;
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc3 = acc0;
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc4 = acc0;
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc5 = acc0;
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc6 = acc0;
+                coopmat<int, gl_ScopeSubgroup, 16, 16, gl_MatrixUseAccumulator> acc7 = acc0;
+
+                for (uint k = 0u; k < channels; k += uint(GE_COOP_TILE_K))
                 {
-                    uint wordInPix = i % kTileKWords;
-                    uint pix = i / kTileKWords;
-                    uint hx = pix % 34u;
-                    uint hy = pix / 34u;
-                    patchI8[i] = FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
-                                             size, k + wordInPix * 4u);
-                }
-                barrier();
-                if (sliceActive)
-                {
-                    for (uint tap = 0u; tap < 9u; ++tap)
+                    for (uint i = lane; i < patchLoads; i += 128u)
                     {
-                        uint dx = tap % 3u;
-                        uint dy = tap / 3u;
-                        coopmat<int8_t, gl_ScopeSubgroup, GE_COOP_TILE_K, 16, gl_MatrixUseB> matB;
-                        coopMatLoad(matB, model, weights.x + (tap * channels + k) * wStride + myOutStart4,
-                                    wStride, gl_CooperativeMatrixLayoutRowMajor);
-                        GE_RDNN_MAC(acc0, 0u);
-                        GE_RDNN_MAC(acc1, 1u);
-                        GE_RDNN_MAC(acc2, 2u);
-                        GE_RDNN_MAC(acc3, 3u);
-                        GE_RDNN_MAC(acc4, 4u);
-                        GE_RDNN_MAC(acc5, 5u);
-                        GE_RDNN_MAC(acc6, 6u);
-                        GE_RDNN_MAC(acc7, 7u);
+                        uint wordInPix = i % kTileKWords;
+                        uint pix = i / kTileKWords;
+                        uint hx = pix % 18u;
+                        uint hy = pix / 18u;
+                        sharedTile[i] = int(FeatureI8x4(ivec2(int(tileX) + int(hx) - 1, int(tileY) + int(hy) - 1),
+                                                        size, k + wordInPix * 4u));
                     }
+                    barrier();
+                    if (sliceActive)
+                    {
+                        for (uint dx = 0u; dx < 3u; ++dx)
+                        {
+                            GE_RDNN_LOAD_B(b0, 0u, myOutStart4);
+                            GE_RDNN_LOAD_B(b1, 1u, myOutStart4);
+                            GE_RDNN_LOAD_B(b2, 2u, myOutStart4);
+                            GE_RDNN_STEP_8x1(rowBase, b0, b1, b2, acc0, acc1, acc2, acc3, acc4, acc5, acc6, acc7);
+                        }
+                    }
+                    barrier();
                 }
-                barrier();
-            }
 
-            uint batchCount = min(gl_NumSubgroups, outSlices - sliceBatch);
-            for (uint sl = 0u; sl < batchCount; ++sl)
-            {
-                if (sliceActive && gl_SubgroupID == sl)
+                uint batchCount = min(gl_NumSubgroups, outSlices - sliceBatch);
+                for (uint sl = 0u; sl < batchCount; ++sl)
                 {
-                    coopMatStore(acc0, spillI32, 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc1, spillI32, 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc2, spillI32, 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc3, spillI32, 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc4, spillI32, 4u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc5, spillI32, 5u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc6, spillI32, 6u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
-                    coopMatStore(acc7, spillI32, 7u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    uint sliceIdx = sliceBatch + sl;
+                    vec4 bVec, scVec;
+                    LoadSpillBiasScale(sliceIdx * 16u, lane, bVec, scVec);
+                    if (sliceActive && gl_SubgroupID == sl)
+                    {
+                        coopMatStore(acc0, sharedTile, 0u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc1, sharedTile, 1u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc2, sharedTile, 2u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc3, sharedTile, 3u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc4, sharedTile, 4u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc5, sharedTile, 5u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc6, sharedTile, 6u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                        coopMatStore(acc7, sharedTile, 7u * 256u, 16u, gl_CooperativeMatrixLayoutRowMajor);
+                    }
+                    barrier();
+                    WriteInt8SliceEpilogue(sliceIdx * 16u, tileX, tileY, rowBase, 8u, size, lane, bVec, scVec, writeInt8, useRelu);
+                    barrier();
                 }
-                barrier();
-                WriteInt8SliceEpilogue((baseOutSlice + sliceBatch + sl) * 16u, tileX, tileY, size, lane);
-                barrier();
             }
         }
     }
@@ -959,4 +1861,8 @@ void main()
         Pack(i);
     else if (layer.x == 6u && i < image.x * image.y)
         Finish(i);
+#ifdef GE_USE_COOP_MATRIX_INT8
+    else if (layer.x == 7u)
+        ProbeLayout();
+#endif
 }

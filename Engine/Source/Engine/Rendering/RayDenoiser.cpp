@@ -1,7 +1,7 @@
 // Adapted from RayEngine RayDenoiserNetwork.cpp, Copyright 2026 Tyler Ray and
 // RayEngine contributors, Apache-2.0 (Licenses/RayEngine). Lucia render graph
 // scheduling for the pinned net8rq model (FP16 and QAT INT8 paths, adapted from
-// Conv3x3.hlsl and Conv3x3_8.hlsl), with scene-linear energy correction.
+// Conv3x3.hlsl, Conv3x3_8.hlsl, Conv3x3_8Fast.hlsl and Elements.hlsl), with scene-linear energy correction.
 #include "Engine/Rendering/PathTracingService.h"
 
 #include "Logger/Logger.h"
@@ -10,6 +10,7 @@
 #include "RayDenoiserWeights.h"
 
 #include <array>
+#include <cstdlib>
 #include <cstring>
 
 namespace GameEngine::Engine::Renderer
@@ -23,7 +24,7 @@ constexpr uint32_t kDataOffset = 8448;
 constexpr uint32_t kGroups = 256;
 static_assert(kModelSize == 1025600);
 
-enum Operation : uint32_t { Convolve, Meter, Exposure, Measure, Balance, Pack, Finish };
+enum Operation : uint32_t { Convolve, Meter, Exposure, Measure, Balance, Pack, Finish, ProbeLayout };
 enum Sampling : uint32_t { Direct, Pool, Upsample };
 
 struct Layer
@@ -225,6 +226,125 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
     params.PaddedHeight = paddedH;
     params.Groups = kGroups;
     params.SkipRatio = 1.0f;
+
+    const char* regEnv = std::getenv("GE_PT_NEURAL_REG_EPILOGUE");
+    const bool disableRegEpilogue = (regEnv && std::strcmp(regEnv, "0") == 0);
+    const bool forceRegEpilogue = (regEnv && std::strcmp(regEnv, "1") == 0);
+    if (usingInt8 && !disableRegEpilogue && !m_NetworkLayoutProbeDone)
+    {
+        if (!m_NetworkLayoutProbeSubmitted)
+        {
+            Rendering::BufferDesc rbDesc{};
+            rbDesc.size = kRayDenoiserProbeBytes;
+            rbDesc.usage = static_cast<uint32_t>(Rendering::BufferUsage::TransferDst);
+            rbDesc.memoryUsage = Rendering::BufferMemoryUsage::Readback;
+            rbDesc.flags = Rendering::BufferCreateFlags::PersistentlyMapped;
+            rbDesc.debugName = "PathTracing.RayDenoiser.LayoutProbeReadback";
+            m_NetworkLayoutProbeReadback = m_Device->CreateBuffer(rbDesc);
+            if (m_NetworkLayoutProbeReadback.IsValid())
+            {
+                if (void* mapped = m_Device->MapBuffer(m_NetworkLayoutProbeReadback))
+                {
+                    std::memset(mapped, 0, kRayDenoiserProbeBytes);
+                    m_Device->FlushMappedRange(m_NetworkLayoutProbeReadback, 0, kRayDenoiserProbeBytes);
+                    m_Device->UnmapBuffer(m_NetworkLayoutProbeReadback);
+                }
+                Rendering::BufferDesc probeDesc{};
+                probeDesc.size = kRayDenoiserProbeBytes;
+                probeDesc.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage) |
+                                  static_cast<uint32_t>(Rendering::BufferUsage::TransferSrc);
+                probeDesc.memoryUsage = Rendering::BufferMemoryUsage::DeviceLocal;
+                probeDesc.debugName = "PathTracing.RayDenoiser.LayoutProbe";
+                char probeName[kRenderViewNameCapacity];
+                FormatViewName(probeName, "PathTracing.RayDenoiser.LayoutProbe.View", viewId, "");
+                const RG::RGBuffer probeRG = frame.CreateBuffer(probeName, probeDesc);
+                const Tensor probeDummy{passes.Signal.Buffer, passes.Signal.Bytes, 0u};
+                if (passes.Dispatch(ProbeLayout, probeDummy, probeDummy, kRayDenoiserProbeBytes, 1u, 1u, probeRG)
+                        .Buffer.IsValid())
+                {
+                    char copyName[kRenderViewNameCapacity];
+                    FormatViewName(copyName, "PathTracing.RayDenoiser.LayoutProbeCopy.View", viewId, "");
+                    const Rendering::BufferHandle readbackHandle = m_NetworkLayoutProbeReadback;
+                    frame.AddPass(
+                        copyName, Rendering::PassPhase::kPostProcess,
+                        [probeRG](RG::RGPassBuilder& p) {
+                            p.Read(probeRG, RG::RGBufferRead::CopySrc);
+                            p.PreventCulling();
+                        },
+                        [probeRG, readbackHandle](RG::RGContext& ctx) {
+                            if (!ctx.Cmd)
+                                return;
+                            ctx.Cmd->CopyBuffer(ctx.GetBuffer(probeRG), readbackHandle,
+                                                kRayDenoiserProbeBytes, 0u, 0u);
+                        });
+                    m_NetworkLayoutProbeFrame = frame.FrameIndex();
+                    m_NetworkLayoutProbeSubmitted = true;
+                }
+                else
+                {
+                    m_Device->DestroyBuffer(m_NetworkLayoutProbeReadback);
+                    m_NetworkLayoutProbeReadback = {};
+                    m_NetworkLayoutProbeDone = true;
+                }
+            }
+            else
+            {
+                m_NetworkLayoutProbeDone = true;
+            }
+        }
+        else if (frame.FrameIndex() >= m_NetworkLayoutProbeFrame + 3u && m_NetworkLayoutProbeReadback.IsValid())
+        {
+            std::array<uint32_t, kRayDenoiserProbeWordCount> words{};
+            bool readOk = false;
+            if (const void* mapped = m_Device->MapBuffer(m_NetworkLayoutProbeReadback))
+            {
+                std::memcpy(words.data(), mapped, kRayDenoiserProbeBytes);
+                m_Device->UnmapBuffer(m_NetworkLayoutProbeReadback);
+                readOk = true;
+            }
+            if (readOk && words.back() == kRayDenoiserProbeSentinel)
+            {
+                m_NetworkRegLayout = ClassifyRayDenoiserRegisterLayout(words.data(), words.size());
+                const char* layoutName = "Spill";
+                if (m_NetworkRegLayout == RayDenoiserRegisterLayout::LaneColumnWave32)
+                    layoutName = "LaneColumnWave32";
+                else if (m_NetworkRegLayout == RayDenoiserRegisterLayout::PairedQuadWave32)
+                    layoutName = "PairedQuadWave32";
+                else if (m_NetworkRegLayout == RayDenoiserRegisterLayout::LaneColumnWave64)
+                    layoutName = "LaneColumnWave64";
+                Logger::Log::Info("PathTracing: RayDenoiser INT8 register layout probe resolved to {}", layoutName);
+                if (m_NetworkRegLayout == RayDenoiserRegisterLayout::Spill)
+                {
+                    const uint32_t sg = words[9] & 0xFFFFu;
+                    const uint32_t dumpThreads = (sg == 64u) ? 64u : 32u;
+                    for (uint32_t t = 0u; t < dumpThreads; t += 2u)
+                    {
+                        Logger::Log::Info("PathTracing: RayDenoiser probe {}   {}",
+                                          DescribeRayDenoiserProbeLane(words.data(), t),
+                                          DescribeRayDenoiserProbeLane(words.data(), t + 1u));
+                    }
+                }
+                m_Device->DestroyBuffer(m_NetworkLayoutProbeReadback);
+                m_NetworkLayoutProbeReadback = {};
+                m_NetworkLayoutProbeDone = true;
+            }
+            else if (frame.FrameIndex() >= m_NetworkLayoutProbeFrame + 16u)
+            {
+                Logger::Log::Warning("PathTracing: RayDenoiser INT8 register layout probe timed out; keeping Spill");
+                m_Device->DestroyBuffer(m_NetworkLayoutProbeReadback);
+                m_NetworkLayoutProbeReadback = {};
+                m_NetworkLayoutProbeDone = true;
+            }
+        }
+    }
+
+    // Coalesced LDS spill outperformed strided lane-column register writes on Wave64;
+    // auto-enable register epilogue only for paired-quad layouts unless explicitly forced.
+    const bool useProbedReg =
+        forceRegEpilogue ||
+        (!disableRegEpilogue && m_NetworkRegLayout == RayDenoiserRegisterLayout::PairedQuadWave32);
+    const RayDenoiserRegisterLayout activeRegLayout =
+        (usingInt8 && useProbedReg) ? m_NetworkRegLayout : RayDenoiserRegisterLayout::Spill;
     const Tensor meter = passes.Dispatch(Meter, passes.Signal, passes.Signal, kGroups * 32, kGroups);
     const Tensor exposure = passes.Dispatch(Exposure, meter, meter, 16, 1);
     std::array<Tensor, std::size(kLayers) + 1> tensors{};
@@ -261,7 +381,14 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
             params.Weights = (kDataOffset + layer.Weight8Offset) / 4u;
             params.Bias = (kDataOffset + layer.BiasOffset) / 4u;
             params.Scales = (kDataOffset + layer.ScalesOffset) / 4u;
-            params.QuantFlags = isLast ? 0u : 1u;
+            const uint32_t outSlices = layer.Channels / 16u;
+            const bool wideOut = (outSlices >= 4u) || (outSlices == 2u && layer.Level == 0u);
+            const bool tallTile = (outSlices == 1u) || (outSlices == 2u && wideOut);
+            const uint32_t rowsPerGroup = tallTile ? 16u : 8u;
+            params.QuantFlags = (isLast ? 0u : 1u) |
+                                (static_cast<uint32_t>(activeRegLayout) << 1u) |
+                                (wideOut ? 8u : 0u) |
+                                (tallTile ? 16u : 0u);
             params.InScale = layer.ActTop / 127.0f;
             params.InScaleInv = 127.0f / layer.ActTop;
             params.OutStepInv = isLast ? 0.0f : (127.0f / outActTop);
@@ -274,7 +401,7 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
                     skipRatio = srcTop / layer.ActTop;
             }
             params.SkipRatio = skipRatio;
-            groups = ((levelW + 31u) / 32u) * ((levelH + 3u) / 4u);
+            groups = ((levelW + 15u) / 16u) * ((levelH + rowsPerGroup - 1u) / rowsPerGroup);
             outBytes = count * layer.Channels * (isLast ? 2u : 1u);
         }
         else
@@ -293,7 +420,7 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
             outBytes = count * layer.Channels * 2u;
         }
         tensors[index++] = passes.Dispatch(Convolve, a, b, outBytes, groups,
-                                           usingInt8 ? (layer.Channels + 63u) / 64u : layer.Channels / 16u);
+                                           usingInt8 ? 1u : layer.Channels / 16u);
     }
     const Tensor estimate = tensors.back();
     const Tensor partial = passes.Dispatch(Measure, estimate, exposure, kGroups * 32, kGroups);

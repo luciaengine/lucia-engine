@@ -3153,9 +3153,18 @@ bool VulkanDevice::CreateLogicalDevice()
         bool has16x16Fp16Fp32 = false;
         bool has16x16x16Int8 = false;
         bool has16x16x32Int8 = false;
+        VkPhysicalDeviceSubgroupProperties coopSubgroupProps{};
+        coopSubgroupProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+        VkPhysicalDeviceProperties2 coopSubgroupProps2{};
+        coopSubgroupProps2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        coopSubgroupProps2.pNext = &coopSubgroupProps;
+        vkGetPhysicalDeviceProperties2(m_PhysicalDevice, &coopSubgroupProps2);
+        const bool hasComputeQuadOps =
+            (coopSubgroupProps.supportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0u &&
+            (coopSubgroupProps.supportedOperations & VK_SUBGROUP_FEATURE_QUAD_BIT) != 0u;
         const bool canFp16 = supported11.storageBuffer16BitAccess == VK_TRUE &&
                              supported12.shaderFloat16 == VK_TRUE;
-        const bool canInt8 = supported12.shaderInt8 == VK_TRUE;
+        const bool canInt8 = supported12.shaderInt8 == VK_TRUE && hasComputeQuadOps;
         if (supportedCoopMatrix.cooperativeMatrix == VK_TRUE &&
             (coopProps.cooperativeMatrixSupportedStages & VK_SHADER_STAGE_COMPUTE_BIT) != 0u &&
             fpGetCoopProps != nullptr &&
