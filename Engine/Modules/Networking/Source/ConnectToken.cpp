@@ -15,6 +15,15 @@ namespace
 
 constexpr uint32 kTokenAadBytes = 17u; // 1B version + 8B LE protocolId + 8B LE expireTimestamp
 
+void SecureZeroBytes(uint8* data, size_t size)
+{
+    volatile uint8* ptr = data;
+    for (size_t i = 0u; i < size; ++i)
+    {
+        ptr[i] = 0u;
+    }
+}
+
 std::array<uint8, kTokenAadBytes> BuildTokenAad(uint8 protocolVersion,
                                                 uint64 protocolId,
                                                 uint64 expireTimestampSec)
@@ -163,7 +172,12 @@ ConnectTokenResult SealConnectToken(const ConnectTokenPayload& payload,
         BuildTokenAad(payload.ProtocolVersion, payload.ProtocolId, payload.ExpireTimestampSec);
 
     std::vector<uint8> sealed;
-    if (!ChaCha20Poly1305Encrypt(privateKey, nonce, aad, plaintext, sealed))
+    const bool encrypted = ChaCha20Poly1305Encrypt(privateKey, nonce, aad, plaintext, sealed);
+    if (!plaintext.empty())
+    {
+        SecureZeroBytes(plaintext.data(), plaintext.size());
+    }
+    if (!encrypted)
     {
         return ConnectTokenResult::InvalidToken;
     }
@@ -206,7 +220,12 @@ ConnectTokenResult OpenConnectToken(const SealedConnectToken& token,
     }
 
     ConnectTokenPayload payload{};
-    if (!DeserializePayload(plaintext, payload))
+    const bool deserialized = DeserializePayload(plaintext, payload);
+    if (!plaintext.empty())
+    {
+        SecureZeroBytes(plaintext.data(), plaintext.size());
+    }
+    if (!deserialized)
     {
         return ConnectTokenResult::InvalidToken;
     }
@@ -327,6 +346,10 @@ bool ConnectTokenReplayCache::TryConsume(const NetAuthTag& tokenTag,
                                          uint64 currentTimestampSec)
 {
     PruneExpired(currentTimestampSec);
+    if (expireTimestampSec <= currentTimestampSec)
+    {
+        return false;
+    }
     if (Contains(tokenTag, currentTimestampSec))
     {
         return false;

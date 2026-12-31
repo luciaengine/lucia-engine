@@ -158,7 +158,10 @@ switch ($Mode) {
         Write-Host "Catalog wrote $($targets.Count) file(s) to $CatalogPath (excluded=$($scan.ExcludedCount), alreadySigned=$($scan.AlreadySignedCount))."
 
         $editorExe = Join-Path $resolvedRoot 'Apps\Editor\Editor.exe'
-        if ($targets.Count -eq 0 -and (Test-Path -LiteralPath $editorExe)) {
+        if ($targets.Count -eq 0) {
+            if (-not (Test-Path -LiteralPath $editorExe)) {
+                throw "Catalog selected zero files and required binary $editorExe was not found under $resolvedRoot."
+            }
             $editorSig = Get-AuthenticodeSignature -LiteralPath $editorExe
             if ($editorSig.Status -ne 'Valid') {
                 throw "Catalog selected zero files, but $editorExe is not validly signed (status=$($editorSig.Status))."
@@ -266,11 +269,8 @@ switch ($Mode) {
         }
 
         if ($failures.Count -gt 0) {
-            Write-Host "Signature verification failed for $($failures.Count) of $($toCheck.Count) file(s):"
-            foreach ($line in $failures) {
-                Write-Host "  - $line"
-            }
-            exit 1
+            $details = ($failures | ForEach-Object { "  - $_" }) -join [Environment]::NewLine
+            throw "Signature verification failed for $($failures.Count) of $($toCheck.Count) file(s):$([Environment]::NewLine)$details"
         }
         Write-Host "Verified valid timestamped Authenticode signatures on $($toCheck.Count) file(s)."
     }

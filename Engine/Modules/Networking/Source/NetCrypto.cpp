@@ -17,6 +17,7 @@
 #elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__)
 #include <stdlib.h>
 #else
+#include <cerrno>
 #include <fcntl.h>
 #include <unistd.h>
 #endif
@@ -118,12 +119,17 @@ void ChaCha20Block(const NetKey& key,
     }
 }
 
-void ChaCha20Xor(const NetKey& key,
+bool ChaCha20Xor(const NetKey& key,
                  uint32 initialCounter,
                  const NetNonce& nonce,
                  std::span<const uint8> input,
                  std::span<uint8> output)
 {
+    const uint64 blockCount = (static_cast<uint64>(input.size()) + kChaChaBlockBytes - 1u) / kChaChaBlockBytes;
+    if (blockCount > (static_cast<uint64>(UINT32_MAX) - static_cast<uint64>(initialCounter)) + 1ull)
+    {
+        return false;
+    }
     std::array<uint8, kChaChaBlockBytes> block{};
     uint32 counter = initialCounter;
     size_t offset = 0u;
@@ -139,6 +145,7 @@ void ChaCha20Xor(const NetKey& key,
         offset += chunk;
     }
     SecureZero(block.data(), block.size());
+    return true;
 }
 
 // Constant-time 5-limb radix-2^26 Poly1305 authenticator (RFC 8439 Section 2.5).
@@ -166,6 +173,10 @@ class Poly1305
 
     ~Poly1305()
     {
+        SecureZero(reinterpret_cast<uint8*>(m_R.data()), m_R.size() * sizeof(uint64));
+        SecureZero(reinterpret_cast<uint8*>(m_S.data()), m_S.size() * sizeof(uint64));
+        SecureZero(reinterpret_cast<uint8*>(m_Pad.data()), m_Pad.size() * sizeof(uint64));
+        SecureZero(reinterpret_cast<uint8*>(m_H.data()), m_H.size() * sizeof(uint64));
         SecureZero(m_Buffer.data(), m_Buffer.size());
     }
 
@@ -395,6 +406,10 @@ bool FillSecureRandomBytes(std::span<uint8> outBytes)
     while (totalRead < outBytes.size())
     {
         const ssize_t n = read(fd, outBytes.data() + totalRead, outBytes.size() - totalRead);
+        if (n < 0 && errno == EINTR)
+        {
+            continue;
+        }
         if (n <= 0)
         {
             close(fd);
@@ -418,7 +433,12 @@ bool ChaCha20Poly1305Encrypt(const NetKey& key,
 
     outCiphertextAndTag.resize(plaintext.size() + kNetAuthTagBytes);
     std::span<uint8> ciphertext(outCiphertextAndTag.data(), plaintext.size());
-    ChaCha20Xor(key, 1u, nonce, plaintext, ciphertext);
+    if (!ChaCha20Xor(key, 1u, nonce, plaintext, ciphertext))
+    {
+        SecureZero(polyKeyBlock.data(), polyKeyBlock.size());
+        outCiphertextAndTag.clear();
+        return false;
+    }
 
     NetAuthTag tag{};
     ComputeAeadTag(polyKeyBlock, aad, ciphertext, tag);
@@ -456,7 +476,12 @@ bool ChaCha20Poly1305Decrypt(const NetKey& key,
     }
 
     outPlaintext.resize(ciphertextSize);
-    ChaCha20Xor(key, 1u, nonce, ciphertext, outPlaintext);
+    if (!ChaCha20Xor(key, 1u, nonce, ciphertext, outPlaintext))
+    {
+        SecureZero(outPlaintext.data(), outPlaintext.size());
+        outPlaintext.clear();
+        return false;
+    }
     return true;
 }
 

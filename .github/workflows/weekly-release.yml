@@ -190,11 +190,13 @@ jobs:
         if: steps.signing.outputs.enabled == 'true'
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $catalog = Join-Path $env:STAGE_DIR 'lucia-sign-catalog.txt'
           & ./Tools/Release/Sign-WindowsArtifacts.ps1 `
             -RootDir $env:STAGE_DIR `
             -Mode Verify `
             -CatalogPath $catalog
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Remove-Item -LiteralPath $catalog -Force -ErrorAction SilentlyContinue
       - name: Archive and verify package
         shell: pwsh

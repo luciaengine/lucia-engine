@@ -231,6 +231,7 @@ class CpuProfiler
     std::atomic<bool> m_Enabled{false};
     std::atomic<bool> m_DumpRequested{false};
     std::atomic<std::uint64_t> m_DroppedEventsTotal{0};
+    std::uint64_t m_RetiredDroppedEvents = 0;
 
     mutable std::mutex m_Mutex;
     mutable std::mutex m_StreamRegistryMutex;

@@ -1,6 +1,7 @@
 #include "NativeScripting/PdbPathPatcher.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <fstream>
 #include <vector>
@@ -60,16 +61,22 @@ uint32 ReadU32LE(std::span<const uint8> buffer, std::size_t offset)
 
 bool RvaToFileOffset(uint32 rva, const Vector<SectionHeaderView>& sections, uint32& outOffset)
 {
+    const uint64 rva64 = static_cast<uint64>(rva);
     for (const SectionHeaderView& section : sections)
     {
-        const uint32 spanSize = std::max(section.VirtualSize, section.SizeOfRawData);
-        if (rva >= section.VirtualAddress && rva - section.VirtualAddress < spanSize)
+        const uint64 va = static_cast<uint64>(section.VirtualAddress);
+        const uint64 spanSize = std::max<uint64>(section.VirtualSize, section.SizeOfRawData);
+        if (rva64 >= va && rva64 - va < spanSize)
         {
-            const uint32 delta = rva - section.VirtualAddress;
-            if (delta < section.SizeOfRawData)
+            const uint64 delta = rva64 - va;
+            if (delta < static_cast<uint64>(section.SizeOfRawData))
             {
-                outOffset = section.PointerToRawData + delta;
-                return true;
+                const uint64 fileOffset = static_cast<uint64>(section.PointerToRawData) + delta;
+                if (fileOffset <= UINT32_MAX)
+                {
+                    outOffset = static_cast<uint32>(fileOffset);
+                    return true;
+                }
             }
         }
     }
@@ -374,16 +381,23 @@ PdbPatchResult PatchPdbPathInFile(const std::filesystem::path& dllPath, std::str
         return result;
     }
 
-    std::ofstream output(dllPath, std::ios::binary | std::ios::trunc);
+    static std::atomic<uint64> s_TempCounter{0};
+    std::filesystem::path tempPath = dllPath;
+    tempPath += ".pdbpatch." + std::to_string(s_TempCounter.fetch_add(1u, std::memory_order_relaxed)) + ".tmp";
+
+    std::ofstream output(tempPath, std::ios::binary | std::ios::trunc);
     if (!output.is_open())
     {
         result.Status = PdbPatchStatus::FileWriteFailed;
-        result.Message = "Failed to open PE image for writing.";
+        result.Message = "Failed to open temporary PE image for writing.";
         return result;
     }
     if (!buffer.empty() && !output.write(reinterpret_cast<const char*>(buffer.data()),
                                          static_cast<std::streamsize>(buffer.size())))
     {
+        output.close();
+        std::error_code removeEc;
+        std::filesystem::remove(tempPath, removeEc);
         result.Status = PdbPatchStatus::FileWriteFailed;
         result.Message = "Failed to write patched PE image bytes.";
         return result;
@@ -391,8 +405,21 @@ PdbPatchResult PatchPdbPathInFile(const std::filesystem::path& dllPath, std::str
     output.close();
     if (!output)
     {
+        std::error_code removeEc;
+        std::filesystem::remove(tempPath, removeEc);
         result.Status = PdbPatchStatus::FileWriteFailed;
         result.Message = "Failed to flush patched PE image bytes.";
+        return result;
+    }
+
+    std::error_code renameEc;
+    std::filesystem::rename(tempPath, dllPath, renameEc);
+    if (renameEc)
+    {
+        std::error_code removeEc;
+        std::filesystem::remove(tempPath, removeEc);
+        result.Status = PdbPatchStatus::FileWriteFailed;
+        result.Message = "Failed to atomically replace PE image file.";
         return result;
     }
 

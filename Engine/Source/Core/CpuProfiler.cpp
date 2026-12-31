@@ -70,11 +70,17 @@ struct ThreadStreamState
     CpuProfiler* owner = nullptr;
     std::uint32_t depth = 0;
     std::atomic<bool>* aliveFlag = nullptr;
+    bool destroyed = false;
 
     ~ThreadStreamState()
     {
+        destroyed = true;
         if (aliveFlag)
             aliveFlag->store(false, std::memory_order_release);
+        raw = nullptr;
+        owner = nullptr;
+        aliveFlag = nullptr;
+        keepAlive.reset();
     }
 };
 
@@ -83,6 +89,9 @@ thread_local ThreadStreamState t_ThreadStream{};
 
 std::shared_ptr<CpuProfiler::ThreadEventStream> CpuProfiler::AcquireCurrentThreadStream()
 {
+    if (t_ThreadStream.destroyed)
+        return nullptr;
+
     if (t_ThreadStream.raw && t_ThreadStream.owner == this)
         return std::static_pointer_cast<ThreadEventStream>(t_ThreadStream.keepAlive);
 
@@ -91,7 +100,7 @@ std::shared_ptr<CpuProfiler::ThreadEventStream> CpuProfiler::AcquireCurrentThrea
     stream->threadIdHash = std::hash<std::thread::id>{}(stream->threadId);
     const char* defaultName = IsMainThread() ? "Main" : "Worker";
     std::snprintf(stream->threadName.data(), stream->threadName.size(), "%s", defaultName);
-    stream->nameVersion.store(1u, std::memory_order_release);
+    stream->nameVersion.store(0u, std::memory_order_release); // even = stable
 
     {
         std::scoped_lock lock(m_StreamRegistryMutex);
@@ -107,7 +116,7 @@ std::shared_ptr<CpuProfiler::ThreadEventStream> CpuProfiler::AcquireCurrentThrea
 
 void CpuProfiler::SetCurrentThreadName(const char* name)
 {
-    if (!name || name[0] == '\0')
+    if (!name || name[0] == '\0' || t_ThreadStream.destroyed)
         return;
     if (!t_ThreadStream.raw || t_ThreadStream.owner != this)
         (void)AcquireCurrentThreadStream();
@@ -121,6 +130,8 @@ void CpuProfiler::SetCurrentThreadName(const char* name)
 
 std::uint32_t CpuProfiler::EnterThreadScope()
 {
+    if (t_ThreadStream.destroyed)
+        return 0u;
     if (!t_ThreadStream.raw || t_ThreadStream.owner != this)
         (void)AcquireCurrentThreadStream();
     return t_ThreadStream.depth++;
@@ -132,6 +143,8 @@ void CpuProfiler::ExitThreadScopeAndRecord(std::string_view name,
                                            std::uint32_t depth,
                                            bool offMainThread)
 {
+    if (t_ThreadStream.destroyed)
+        return;
     if (t_ThreadStream.depth > 0u)
         --t_ThreadStream.depth;
     if (name.empty())
@@ -191,6 +204,7 @@ void CpuProfiler::PopScope(double totalMs)
 void CpuProfiler::CopyFrameTree(std::vector<TreeRow>& out)
 {
     out.clear();
+    std::scoped_lock lock(m_Mutex);
     FlattenTreeInto(m_LastFrameRoot, 0, out);
 }
 
@@ -251,7 +265,7 @@ void CpuProfiler::DrainStreamsIntoCompletedFrame()
 
     const std::int64_t anchorNs = m_FrameAnchorKnown.load(std::memory_order_acquire) ? m_FrameAnchorNs : 0;
     std::vector<ThreadTimeline> timelines;
-    std::uint64_t totalDropped = 0u;
+    std::uint64_t totalDropped = m_RetiredDroppedEvents;
 
     // m_Mutex is already held by BeginFrame().
     for (const auto& stream : snapshot)
@@ -273,7 +287,24 @@ void CpuProfiler::DrainStreamsIntoCompletedFrame()
         timeline.isMainThread = (stream->threadId == m_MainThreadId);
         timeline.droppedEvents = dropped;
         char nameBuf[kThreadNameCapacity]{};
-        std::memcpy(nameBuf, stream->threadName.data(), kThreadNameCapacity - 1u);
+        bool readStableName = false;
+        for (int attempt = 0; attempt < 8; ++attempt)
+        {
+            const std::uint32_t v0 = stream->nameVersion.load(std::memory_order_acquire);
+            if ((v0 & 1u) != 0u)
+                continue;
+            std::memcpy(nameBuf, stream->threadName.data(), kThreadNameCapacity - 1u);
+            nameBuf[kThreadNameCapacity - 1u] = '\0';
+            std::atomic_thread_fence(std::memory_order_acquire);
+            const std::uint32_t v1 = stream->nameVersion.load(std::memory_order_acquire);
+            if (v0 == v1)
+            {
+                readStableName = true;
+                break;
+            }
+        }
+        if (!readStableName || nameBuf[0] == '\0')
+            std::snprintf(nameBuf, sizeof(nameBuf), "%s", timeline.isMainThread ? "Main" : "Worker");
         if (timeline.isMainThread && std::strcmp(nameBuf, "Worker") == 0)
             timeline.threadName = "Main";
         else
@@ -323,19 +354,24 @@ void CpuProfiler::DrainStreamsIntoCompletedFrame()
     m_LastFrameTimelines = std::move(timelines);
     m_DroppedEventsTotal.store(totalDropped, std::memory_order_relaxed);
 
-    // Reclaim fully drained dead worker streams.
+    // Reclaim fully drained dead worker streams while retaining dropped counts.
     {
         std::scoped_lock lock(m_StreamRegistryMutex);
         m_Streams.erase(
             std::remove_if(m_Streams.begin(), m_Streams.end(),
-                           [](const std::shared_ptr<ThreadEventStream>& s) {
+                           [this](const std::shared_ptr<ThreadEventStream>& s) {
                                if (!s)
                                    return true;
                                if (s->alive.load(std::memory_order_acquire))
                                    return false;
                                const std::uint64_t r = s->readIndex.load(std::memory_order_relaxed);
                                const std::uint64_t w = s->writeIndex.load(std::memory_order_acquire);
-                               return r == w;
+                               if (r == w)
+                               {
+                                   m_RetiredDroppedEvents += s->droppedEvents.load(std::memory_order_relaxed);
+                                   return true;
+                               }
+                               return false;
                            }),
             m_Streams.end());
     }
