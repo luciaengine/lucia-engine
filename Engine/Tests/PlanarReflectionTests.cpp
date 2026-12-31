@@ -13,7 +13,14 @@
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.h"
 #include "Engine/Rendering/Pipeline/Nodes/PlanarReflectionNode.h"
+#include "Engine/Rendering/Pipeline/PipelineFrameResources.h"
+#include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
+#include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
+#include "Engine/Rendering/PostProcessSettings.h"
+#include "Rendering/Core/CommandList.h"
+#include "Rendering/Core/RenderGraph/RGFrame.h"
+#include "Rendering/Core/RenderGraph/RGResourcePool.h"
 #include <gtest/gtest.h>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -650,4 +657,154 @@ TEST(PlanarReflectionMath, MaxRenderFarClampsReflectedProjectionFarPlane)
     EXPECT_GT(unclampedFar.z, 0.0f);
     EXPECT_GT(clampedFar.w, 0.0f);
     EXPECT_LT(clampedFar.z, 0.0f);
+}
+
+TEST(PlanarReflectionSystem, MirrorCaptureForwardsAndClearsPostProcessOverride)
+{
+    RenderServices services;
+    MirrorCaptureView capture;
+    Rendering::ViewDesc main{};
+    main.worldId = 12u;
+    main.renderLayerMask = Rendering::RenderLayerMask{0xFu};
+    main.cameraId = services.Views().AllocateCamera("MainMirrorPpCamera");
+    main.id = services.Views().AllocateView("MainMirrorPpView", main.cameraId);
+    services.Views().SetCameraData(main.cameraId, TestCamera(), {0.25f, 543.0f});
+
+    PostProcessSettings overrideSettings{};
+    overrideSettings.ExposureCompensationEv = 2.5f;
+    services.Views().SetViewPostProcessOverride(main.id, overrideSettings);
+
+    UpdateMirrorCaptureView(services, main, TestCamera(), 0xFu, capture);
+    const PostProcessSettings* forwarded = services.Views().FindViewPostProcessOverride(capture.View);
+    ASSERT_NE(forwarded, nullptr);
+    EXPECT_FLOAT_EQ(forwarded->ExposureCompensationEv, 2.5f);
+
+    services.Views().ClearViewPostProcessOverride(main.id);
+    UpdateMirrorCaptureView(services, main, TestCamera(), 0xFu, capture);
+    EXPECT_EQ(services.Views().FindViewPostProcessOverride(capture.View), nullptr);
+
+    ReleaseMirrorCaptureView(services, capture);
+    services.Views().ReleaseView(main.id);
+    services.Views().ReleaseCamera(main.cameraId);
+}
+
+TEST(PlanarReflectionSystem, DeclareMirrorCaptureWorldPublishesViewParams)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    class MirrorCaptureDeclareProbeNode final : public Pipeline::IRenderPipelineNode
+    {
+      public:
+        explicit MirrorCaptureDeclareProbeNode(MirrorCaptureView& capture) : m_Capture(capture) {}
+
+        const char* GetTypeName() const override { return "MirrorCaptureDeclareProbe"; }
+        bool Initialize(std::string, std::string, std::string*) override { return true; }
+        void DeclareForView(Pipeline::ViewDeclare& d) override
+        {
+            UpdateMirrorCaptureView(d.Services, d.View, TestCamera(), 0xFu, m_Capture);
+            d.Services.Views().MarkViewExtracted(m_Capture.View, d.Frame.FrameIndex());
+            d.Services.Views().MarkWorldExtracted(d.View.worldId, d.Frame.FrameIndex());
+            PrepareMirrorCaptureView(d, m_Capture);
+
+            Rendering::TextureDesc colorDesc{};
+            colorDesc.width = 64u;
+            colorDesc.height = 64u;
+            colorDesc.depth = 1u;
+            colorDesc.arrayLayers = 1u;
+            colorDesc.mipLevels = 1u;
+            colorDesc.sampleCount = 1u;
+            colorDesc.format = static_cast<uint32_t>(Rendering::TextureFormat::R16G16B16A16_FLOAT);
+            colorDesc.usage =
+                static_cast<uint32_t>(Rendering::TextureUsage::RenderTarget | Rendering::TextureUsage::ShaderResource);
+            const auto color = d.Frame.CreateTexture("MirrorProbe.Color", colorDesc);
+
+            Rendering::TextureDesc depthDesc = colorDesc;
+            depthDesc.format = static_cast<uint32_t>(d.Services.GetDepthFormat());
+            depthDesc.usage =
+                static_cast<uint32_t>(Rendering::TextureUsage::DepthStencil | Rendering::TextureUsage::ShaderResource);
+            const auto depth = d.Frame.CreateTexture("MirrorProbe.Depth", depthDesc);
+
+            Declared = DeclareMirrorCaptureWorld(d, m_Capture, color, depth, {});
+        }
+
+        bool Declared = false;
+
+      private:
+        MirrorCaptureView& m_Capture;
+    };
+
+    {
+        RenderServices services;
+        ASSERT_TRUE(services.Initialize(device.get()));
+        const auto mainCamera = services.Views().AllocateCamera("MirrorViewParamsMainCam");
+        services.Views().SetCameraData(mainCamera, TestCamera(), {0.1f, 200.0f});
+        const auto mainView = services.Views().AllocateView("MirrorViewParamsMainView", mainCamera);
+        services.Views().SetViewWorldId(mainView, 7u);
+        services.Views().SetViewRenderLayerMask(mainView, Rendering::RenderLayerMask::Default());
+        PostProcessSettings pp{};
+        pp.ExposureCompensationEv = 1.5f;
+        services.Views().SetViewPostProcessOverride(mainView, pp);
+
+        MirrorCaptureView capture{};
+        MirrorCaptureDeclareProbeNode* probePtr = nullptr;
+        Pipeline::RenderPipelineNodeRegistry registry;
+        registry.Register(
+            "MirrorCaptureDeclareProbe",
+            [&] {
+                auto node = std::make_unique<MirrorCaptureDeclareProbeNode>(capture);
+                probePtr = node.get();
+                return node;
+            },
+            true);
+
+        Pipeline::RenderPipelineBlueprint bp;
+        bp.pipelineName = "MirrorCaptureViewParamsProbe";
+        Pipeline::RenderPipelineBlueprint::Pass pass;
+        pass.id = "MirrorCaptureDeclareProbe";
+        pass.type = "MirrorCaptureDeclareProbe";
+        pass.enabled = true;
+        pass.perView = true;
+        pass.passJson = R"({"id":"MirrorCaptureDeclareProbe","type":"MirrorCaptureDeclareProbe"})";
+        bp.passes.push_back(pass);
+
+        Pipeline::RenderPipelineInstance instance(services, registry);
+        instance.SetBlueprint(bp);
+        Rendering::RenderGraph::RGResourcePool persistent(device.get());
+        Rendering::RenderGraph::RGTransientPool transient(device.get());
+        Rendering::RenderGraph::RGUploadRing ring(device.get(), 2u, 256u * 1024u);
+        Rendering::RenderGraph::RGFrame frame(device.get(), &persistent, &transient, &ring);
+
+        ASSERT_TRUE(device->BeginFrame());
+        services.BeginWorldDrawFrame();
+        services.BuildWorldBatchKeys();
+        frame.BeginFrame(0u);
+        const std::vector<Rendering::ViewDesc> views(services.Views().GetViews().begin(),
+                                                     services.Views().GetViews().end());
+        const std::vector<Pipeline::ViewTargetsRG> targets = {Pipeline::ViewTargetsRG{mainView, {}, {}, {}}};
+        instance.Declare(frame, targets, views);
+
+        ASSERT_NE(probePtr, nullptr);
+        EXPECT_TRUE(probePtr->Declared);
+        const Pipeline::PipelineFrameResources* resources = instance.FrameResourcesFor(&frame);
+        ASSERT_NE(resources, nullptr);
+        const auto viewParamsIt = resources->Buffers.find({capture.View, Pipeline::Names::Res::ViewParams});
+        EXPECT_NE(viewParamsIt, resources->Buffers.end());
+        if (viewParamsIt != resources->Buffers.end())
+            EXPECT_TRUE(viewParamsIt->second.IsValid());
+
+        frame.Execute();
+        auto cmd = device->CreateCommandList(Rendering::IDevice::QueueType::Graphics);
+        cmd->Begin();
+        cmd->End();
+        device->ExecuteCommandLists({cmd.get()});
+        device->Present();
+        device->WaitForIdle();
+        ReleaseMirrorCaptureView(services, capture);
+        services.Views().ReleaseView(mainView);
+        services.Views().ReleaseCamera(mainCamera);
+        services.Shutdown();
+    }
+    device->Shutdown();
 }

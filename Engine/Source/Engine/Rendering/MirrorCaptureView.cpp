@@ -1,9 +1,11 @@
 #include "Engine/Rendering/MirrorCaptureView.h"
+#include "Engine/Rendering/Pipeline/Nodes/ViewParamsUploadNode.h"
 #include "Engine/Rendering/Pipeline/PipelineResourceNames.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Rendering/Core/ReverseZ.h"
+#include "Rendering/Core/ViewParamsLayout.h"
 
 namespace GameEngine::Engine::Renderer
 {
@@ -35,6 +37,17 @@ void UpdateMirrorCaptureView(RenderServices& services, const ViewDesc& mainView,
     services.Views().SetViewWorldId(capture.View, world);
     services.Views().SetViewRenderLayerMask(capture.View, layers);
     services.Views().SetCameraData(capture.Camera, reflected, ranges);
+    // Forward the source view's post-process override so capture exposure/EV matches the main view.
+    // Use capture.SourceView (copied before AllocateView) and copy the settings before inserting.
+    if (const PostProcessSettings* ppOverride = services.Views().FindViewPostProcessOverride(capture.SourceView))
+    {
+        const PostProcessSettings overrideCopy = *ppOverride;
+        services.Views().SetViewPostProcessOverride(capture.View, overrideCopy);
+    }
+    else
+    {
+        services.Views().ClearViewPostProcessOverride(capture.View);
+    }
 }
 bool PrepareMirrorCaptureView(Pipeline::ViewDeclare& d, const MirrorCaptureView& capture)
 {
@@ -81,6 +94,25 @@ bool DeclareMirrorCaptureWorld(Pipeline::ViewDeclare& d, const MirrorCaptureView
     // under physical EV exposure).
     if (const auto exposure = d.ResolveBuffer(Pipeline::Names::Res::ExposureHistory); exposure.IsValid())
         d.PublishBufferForView(capture.View, Pipeline::Names::Res::ExposureHistory, exposure);
+    // Publish ViewParams for the utility capture view so display-referred emissives and
+    // camera-dependent shaders resolve the source view's physical EV exposure instead of
+    // RenderServices.Fallback.ViewParams (Exposure=1.0).
+    if (const ViewDesc* captureDesc = rs.Views().FindViewDesc(capture.View))
+    {
+        const auto& colorDesc = d.Frame.Graph().ResourceDesc(color.Id);
+        const PostProcessSettings& post = rs.GetEffectivePostProcessSettings(capture.View, captureDesc->worldId);
+        Rendering::ViewParamsUBO ubo{};
+        if (Pipeline::Nodes::ViewParamsUploadNode::Build(
+                d.Frame, rs, capture.View, colorDesc.Width, colorDesc.Height, colorDesc.Width, post, ubo))
+        {
+            if (auto vpAlloc = d.Frame.AllocUpload<Rendering::ViewParamsUBO>(); vpAlloc.Valid())
+            {
+                *vpAlloc.Ptr = ubo;
+                d.PublishBufferForView(capture.View, Pipeline::Names::Res::ViewParams,
+                                       {vpAlloc.Buffer, vpAlloc.Offset, sizeof(Rendering::ViewParamsUBO), {}});
+            }
+        }
+    }
     const auto pass = rs.AddWorldPassForView(d.Frame, capture.View, targets, keywords).Pass;
     if (!pass.IsValid())
         return false;
