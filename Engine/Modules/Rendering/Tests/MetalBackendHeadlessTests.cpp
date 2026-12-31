@@ -10368,3 +10368,125 @@ TEST(Metal4Barriers, DispatchIndirectNarrowedToDispatchStage)
     EXPECT_NE(graphicsStages & MTL::StageMesh, 0u);
     EXPECT_NE(graphicsStages & MTL::StageDispatch, 0u);
 }
+
+TEST(Metal4Timestamps, CommandBufferFallbackProducesValidRenderPassDuration)
+{
+    const GameEngine::Rendering::Tests::ScopedEnvVar metal4Mode("GE_METAL_DISABLE_METAL4", "0");
+    const GameEngine::Rendering::Tests::ScopedEnvVar cbTimestamps("GE_METAL4_CB_RENDER_TIMESTAMPS", "1");
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+        GTEST_SKIP() << "Metal backend unavailable";
+    const auto* metalDevice = dynamic_cast<const MetalDevice*>(device.get());
+    ASSERT_NE(metalDevice, nullptr);
+    if (!metalDevice->UsesMetal4())
+        GTEST_SKIP() << "Requires Metal 4 command path";
+
+    auto* pool = dynamic_cast<MetalQueryPool*>(device->GetQueryPool());
+    ASSERT_NE(pool, nullptr);
+    EXPECT_TRUE(pool->UsesCommandBufferRenderTimestamps());
+
+    TextureDesc td{};
+    td.width = 64;
+    td.height = 64;
+    td.mipLevels = 1;
+    td.arrayLayers = 1;
+    td.sampleCount = 1;
+    td.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    td.usage = static_cast<uint32_t>(TextureUsage::RenderTarget);
+    const TextureHandle target = device->CreateTexture(td);
+    ASSERT_TRUE(target.IsValid());
+
+    pool->BeginFrame(0);
+    auto cmd = device->CreateCommandList(IDevice::QueueType::Graphics);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    const uint32_t beginQuery = pool->WriteTimestamp(cmd.get(), TimestampPoint::SpanBegin, "FallbackPassBegin");
+    RenderPassDesc rp{};
+    rp.colorTargetCount = 1;
+    rp.colorTargets[0] = target;
+    rp.clearColor[0] = true;
+    rp.depthTarget = INVALID_TEXTURE_HANDLE;
+    cmd->BeginRenderPass(rp);
+    cmd->EndRenderPass();
+    const uint32_t endQuery = pool->WriteTimestamp(cmd.get(), TimestampPoint::SpanEnd, "FallbackPassEnd");
+    cmd->End();
+    device->ExecuteCommandLists({cmd.get()});
+    device->WaitForIdle();
+
+    // BeginFrame(0) triggers ResolveSlice(0) for the completed submission.
+    pool->BeginFrame(0);
+    QueryResult beginResult{};
+    QueryResult endResult{};
+    ASSERT_TRUE(pool->GetTimestampResult(beginQuery, beginResult));
+    ASSERT_TRUE(pool->GetTimestampResult(endQuery, endResult));
+    EXPECT_TRUE(beginResult.Available);
+    EXPECT_TRUE(endResult.Available);
+    EXPECT_GT(beginResult.Value, 0u);
+    EXPECT_GE(endResult.Value, beginResult.Value);
+
+    device->DestroyTexture(target);
+    device->Shutdown();
+}
+
+TEST(Metal4Timestamps, RenderPassDefaultTimestampsResolve)
+{
+    const GameEngine::Rendering::Tests::ScopedEnvVar metal4Mode("GE_METAL_DISABLE_METAL4", "0");
+    const GameEngine::Rendering::Tests::ScopedEnvVar cbTimestamps("GE_METAL4_CB_RENDER_TIMESTAMPS", "0");
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+        GTEST_SKIP() << "Metal backend unavailable";
+    const auto* metalDevice = dynamic_cast<const MetalDevice*>(device.get());
+    ASSERT_NE(metalDevice, nullptr);
+    if (!metalDevice->UsesMetal4())
+        GTEST_SKIP() << "Requires Metal 4 command path";
+
+    auto* pool = dynamic_cast<MetalQueryPool*>(device->GetQueryPool());
+    ASSERT_NE(pool, nullptr);
+    EXPECT_FALSE(pool->UsesCommandBufferRenderTimestamps());
+
+    TextureDesc td{};
+    td.width = 64;
+    td.height = 64;
+    td.mipLevels = 1;
+    td.arrayLayers = 1;
+    td.sampleCount = 1;
+    td.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    td.usage = static_cast<uint32_t>(TextureUsage::RenderTarget);
+    const TextureHandle target = device->CreateTexture(td);
+    ASSERT_TRUE(target.IsValid());
+
+    pool->BeginFrame(0);
+    auto cmd = device->CreateCommandList(IDevice::QueueType::Graphics);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    const uint32_t beginQuery = pool->WriteTimestamp(cmd.get(), TimestampPoint::SpanBegin, "DefaultPassBegin");
+    RenderPassDesc rp{};
+    rp.colorTargetCount = 1;
+    rp.colorTargets[0] = target;
+    rp.clearColor[0] = true;
+    rp.depthTarget = INVALID_TEXTURE_HANDLE;
+    cmd->BeginRenderPass(rp);
+    cmd->EndRenderPass();
+    const uint32_t endQuery = pool->WriteTimestamp(cmd.get(), TimestampPoint::SpanEnd, "DefaultPassEnd");
+    cmd->End();
+    device->ExecuteCommandLists({cmd.get()});
+    device->WaitForIdle();
+
+    pool->BeginFrame(0);
+    QueryResult beginResult{};
+    QueryResult endResult{};
+    const bool gotBegin = pool->GetTimestampResult(beginQuery, beginResult);
+    const bool gotEnd = pool->GetTimestampResult(endQuery, endResult);
+    if (gotBegin && gotEnd && beginResult.Available && endResult.Available)
+    {
+        EXPECT_GT(beginResult.Value, 0u);
+        EXPECT_GE(endResult.Value, beginResult.Value);
+    }
+    else
+    {
+        EXPECT_GT(pool->GetUnwrittenMetal4RenderEncoderCount(), 0u);
+    }
+
+    device->DestroyTexture(target);
+    device->Shutdown();
+}

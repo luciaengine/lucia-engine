@@ -5,6 +5,7 @@
 #include "MetalCommand/MetalCommandList.h"
 
 #include "Logger/Logger.h"
+#include "Platform/Environment.h"
 
 #include <algorithm>
 #include <cstring>
@@ -73,7 +74,9 @@ MTL::CounterSet* FindTimestampCounterSet(MTL::Device* device)
 } // namespace
 
 MetalQueryPool::MetalQueryPool(MTL::Device* device, const Config& config, Metal4Context* metal4)
-    : m_Device(device), m_Config(config), m_Metal4(metal4)
+    : m_Device(device), m_Config(config), m_Metal4(metal4),
+      m_UseCommandBufferRenderTimestamps(
+          metal4 != nullptr && Platform::EnvironmentSwitchEnabled("GE_METAL4_CB_RENDER_TIMESTAMPS", false))
 {
 }
 
@@ -286,16 +289,49 @@ void MetalQueryPool::ResolveSlice(uint32_t frameIndex)
         }
         return endTick - beginTick;
     };
+    uint32_t unwrittenRenderEncodersInSlice = 0;
+    bool hasFreshNonSplitBoundary = false;
     for (uint32_t unit = 0; unit < slice.encoderCount && unit < slice.unitSlots.size(); ++unit)
     {
         const EncoderSampleSlots& slots = slice.unitSlots[unit];
         if (!slots.SplitStages())
         {
-            slice.cachedUnitTicks[unit] = stageTicks(slots.Start, slots.End);
+            const uint64_t ticks = stageTicks(slots.Start, slots.End);
+            slice.cachedUnitTicks[unit] = ticks;
+            if (slots.Start < slice.sampleCount && slots.End < slice.sampleCount &&
+                IsFresh(samples[slots.Start].timestamp, slice.openTick) &&
+                IsFresh(samples[slots.End].timestamp, slice.openTick))
+            {
+                hasFreshNonSplitBoundary = true;
+            }
             continue;
+        }
+        if (slice.counterHeap != nullptr &&
+            slots.Start < slice.sampleCount && slots.FirstStageEnd < slice.sampleCount &&
+            slots.SecondStageBegin < slice.sampleCount && slots.End < slice.sampleCount &&
+            !IsFresh(samples[slots.Start].timestamp, slice.openTick) &&
+            !IsFresh(samples[slots.FirstStageEnd].timestamp, slice.openTick) &&
+            !IsFresh(samples[slots.SecondStageBegin].timestamp, slice.openTick) &&
+            !IsFresh(samples[slots.End].timestamp, slice.openTick))
+        {
+            ++unwrittenRenderEncodersInSlice;
         }
         slice.cachedUnitTicks[unit] = stageTicks(slots.Start, slots.FirstStageEnd) +
                                       stageTicks(slots.SecondStageBegin, slots.End);
+    }
+    if (unwrittenRenderEncodersInSlice > 0 && slice.counterHeap != nullptr)
+    {
+        m_UnwrittenMetal4RenderEncoderCount.fetch_add(unwrittenRenderEncodersInSlice, std::memory_order_relaxed);
+        if (hasFreshNonSplitBoundary && !m_UseCommandBufferRenderTimestamps.load(std::memory_order_acquire))
+        {
+            m_DetectedUnwrittenMetal4RenderTimestamps.store(true, std::memory_order_release);
+            m_UseCommandBufferRenderTimestamps.store(true, std::memory_order_release);
+            Logger::Log::Warning(
+                "MetalQueryPool: detected {} unwritten Metal 4 in-render timestamp encoder(s) while "
+                "command-buffer timestamps resolved; falling back to command-buffer boundary timestamps "
+                "(set GE_METAL4_CB_RENDER_TIMESTAMPS=1 to enable from frame 0)",
+                unwrittenRenderEncodersInSlice);
+        }
     }
     slice.cacheValid = true;
 }

@@ -282,6 +282,7 @@ void Metal4CommandList::BeginEncoderTimestamps(MTL4::RenderCommandEncoder* encod
                             slots.SecondStageBegin);
     m_OpenEncoderSlots = slots;
     m_OpenEncoderIsRender = true;
+    m_OpenEncoderUsesCommandBufferTimestamps = false;
 }
 
 void Metal4CommandList::BeginEncoderTimestamps(MTL4::ComputeCommandEncoder* encoder)
@@ -294,26 +295,29 @@ void Metal4CommandList::BeginEncoderTimestamps(MTL4::ComputeCommandEncoder* enco
     encoder->writeTimestamp(MTL4::TimestampGranularityPrecise, heap, slots.Start);
     m_OpenEncoderSlots = slots;
     m_OpenEncoderIsRender = false;
+    m_OpenEncoderUsesCommandBufferTimestamps = false;
 }
 
 void Metal4CommandList::EndEncoderTimestamps()
 {
     const MetalQueryPool::EncoderSampleSlots slots = m_OpenEncoderSlots;
+    const bool useCommandBuffer = m_OpenEncoderUsesCommandBufferTimestamps;
     m_OpenEncoderSlots = {};
+    m_OpenEncoderUsesCommandBufferTimestamps = false;
     MetalQueryPool* pool = m_Timestamps.GetPool();
     MTL4::CounterHeap* heap = pool != nullptr ? pool->GetCurrentCounterHeap() : nullptr;
     if (slots.Start == UINT32_MAX || heap == nullptr)
         return;
-    if (m_OpenEncoderIsRender && m_RenderEncoder != nullptr)
+    if (m_OpenEncoderIsRender && !useCommandBuffer && m_RenderEncoder != nullptr)
     {
         m_RenderEncoder->writeTimestamp(MTL4::TimestampGranularityPrecise, MTL::RenderStageVertex, heap,
                                         slots.FirstStageEnd);
         m_RenderEncoder->writeTimestamp(MTL4::TimestampGranularityPrecise, MTL::RenderStageFragment, heap, slots.End);
     }
-    else if (!m_OpenEncoderIsRender)
+    else if (!m_OpenEncoderIsRender || useCommandBuffer)
     {
         // An encoder timestamp runs in the dispatch stage and does not wait for copies of the
-        // encoder, so the end of a compute encoder is sampled by the command buffer after it.
+        // encoder, and command-buffer render fallback timestamps bracket the closed encoder.
         m_CommandBuffer->writeTimestampIntoHeap(heap, slots.End);
     }
 }
@@ -342,12 +346,16 @@ void Metal4CommandList::EndActiveEncoders()
 
 void Metal4CommandList::EndRenderEncoder()
 {
-    EndEncoderTimestamps();
+    const bool useCommandBufferTimestamps = m_OpenEncoderUsesCommandBufferTimestamps;
+    if (!useCommandBufferTimestamps)
+        EndEncoderTimestamps();
     m_IndirectCount.EndRenderEncoder(m_RenderEncoder);
     m_EncoderFences.EndEncoder(m_RenderEncoder, kRenderEncoderStages);
     m_RenderEncoder->endEncoding();
     m_RenderEncoder->release();
     m_RenderEncoder = nullptr;
+    if (useCommandBufferTimestamps)
+        EndEncoderTimestamps();
     m_Timestamps.LatchEncoderEnd();
 }
 
@@ -505,10 +513,31 @@ void Metal4CommandList::BeginRenderPass(const RenderPassDesc& desc)
     if (desc.mayDrawIndirectCount)
         m_IndirectCount.PrepareRenderPass(m_CommandBuffer, m_EncoderFences, m_PendingBarriers.AllAfterStages());
     m_Timestamps.MarkWork();
+    bool useCommandBufferTimestamps = false;
+    if (MetalQueryPool* pool = m_Timestamps.GetPool(); pool != nullptr && pool->UsesCommandBufferRenderTimestamps())
+    {
+        if (MTL4::CounterHeap* heap = pool->GetCurrentCounterHeap())
+        {
+            MetalQueryPool::EncoderSampleSlots slots;
+            if (m_Timestamps.ClaimEncoderSlots(false, slots))
+            {
+                m_CommandBuffer->writeTimestampIntoHeap(heap, slots.Start);
+                m_OpenEncoderSlots = slots;
+                m_OpenEncoderIsRender = true;
+                m_OpenEncoderUsesCommandBufferTimestamps = true;
+                useCommandBufferTimestamps = true;
+            }
+        }
+    }
     m_RenderEncoder = m_CommandBuffer->renderCommandEncoder(rpd); // autoreleased
     rpd->release();
     if (m_RenderEncoder == nullptr)
     {
+        if (useCommandBufferTimestamps)
+        {
+            EndEncoderTimestamps();
+            m_Timestamps.LatchEncoderEnd();
+        }
         Logger::Log::Error("Metal4CommandList: failed to create a render command encoder");
         return;
     }
@@ -521,7 +550,8 @@ void Metal4CommandList::BeginRenderPass(const RenderPassDesc& desc)
     LabelEncoder(m_RenderEncoder);
     m_InRenderPass = true;
     m_AppliedRenderPipeline = {};
-    BeginEncoderTimestamps(m_RenderEncoder);
+    if (!useCommandBufferTimestamps)
+        BeginEncoderTimestamps(m_RenderEncoder);
     FlushBarriers(m_RenderEncoder, kRenderEncoderStages);
     m_RenderEncoder->setArgumentTable(m_RenderTable, kTableRenderStages);
     ApplyRenderState();

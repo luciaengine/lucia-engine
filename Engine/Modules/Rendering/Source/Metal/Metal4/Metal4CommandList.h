@@ -244,6 +244,7 @@ class Metal4CommandList : public CommandList
     MetalEncoderTimestamps m_Timestamps;
     MetalQueryPool::EncoderSampleSlots m_OpenEncoderSlots;
     bool m_OpenEncoderIsRender = false;
+    bool m_OpenEncoderUsesCommandBufferTimestamps = false;
 
     MetalIndirectCountEncoder m_IndirectCount;
     Metal4EncoderFences m_EncoderFences;
