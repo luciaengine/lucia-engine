@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 import re
 import shutil
+from urllib.parse import quote, unquote
 
 
 def stage(source: Path, depot: Path) -> None:
@@ -14,7 +15,7 @@ def stage(source: Path, depot: Path) -> None:
 
     def local_link(match: re.Match) -> str:
         title, link = match.groups()
-        path = Path(link)
+        path = Path(unquote(link))
         if path.is_absolute() or ".." in path.parts or not (source / path).resolve().is_relative_to(source):
             raise ValueError(f"Notice link outside the source tree: {link}")
         # Keep model and build script references as source paths in the notice index.
@@ -28,7 +29,7 @@ def stage(source: Path, depot: Path) -> None:
             raise ValueError(f"Notice destination outside the depot: {relative}")
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / path, destination)
-        return f"[{title}]({relative.as_posix()})"
+        return f"[{title}]({quote(relative.as_posix(), safe='/')})"
 
     rendered = re.sub(r"\[([^\]\n]+)\]\(([^):\n]+)\)", local_link, index)
     (depot / "THIRD_PARTY_NOTICES.md").write_text(rendered, encoding="utf-8")

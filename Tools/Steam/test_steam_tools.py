@@ -120,13 +120,26 @@ class SteamToolsTests(unittest.TestCase):
             root = Path(temp)
             source, depot = root / "repository", root / "Windows x64"
             _touch(source / "Packages/demo/Licenses/NOTICE.txt", "notice\n")
-            _touch(source / "THIRD_PARTY_NOTICES.md",
-                   "[Notice](Packages/demo/Licenses/NOTICE.txt) [Source](https://example.org/a)\n")
+            _touch(source / "Examples/Film Stocks/Licenses/SPEKTRAFILM_LICENSE.txt", "film\n")
+            _touch(
+                source / "THIRD_PARTY_NOTICES.md",
+                "[Notice](Packages/demo/Licenses/NOTICE.txt) "
+                "[Film](Examples/Film%20Stocks/Licenses/SPEKTRAFILM_LICENSE.txt) "
+                "[Source](https://example.org/a)\n",
+            )
             stage_windows_notices.stage(source, depot)
             self.assertEqual((depot / "Licenses/Packages/demo/Licenses/NOTICE.txt").read_bytes(),
                              (source / "Packages/demo/Licenses/NOTICE.txt").read_bytes())
-            self.assertIn("[Notice](Licenses/Packages/demo/Licenses/NOTICE.txt) [Source](https://example.org/a)",
-                          (depot / "THIRD_PARTY_NOTICES.md").read_text())
+            self.assertEqual(
+                (depot / "Licenses/Examples/Film Stocks/Licenses/SPEKTRAFILM_LICENSE.txt").read_bytes(),
+                (source / "Examples/Film Stocks/Licenses/SPEKTRAFILM_LICENSE.txt").read_bytes(),
+            )
+            self.assertIn(
+                "[Notice](Licenses/Packages/demo/Licenses/NOTICE.txt) "
+                "[Film](Licenses/Examples/Film%20Stocks/Licenses/SPEKTRAFILM_LICENSE.txt) "
+                "[Source](https://example.org/a)",
+                (depot / "THIRD_PARTY_NOTICES.md").read_text(),
+            )
             _touch(source / "THIRD_PARTY_NOTICES.md", "[Missing](Packages/demo/LICENSE.txt)")
             with self.assertRaises(FileNotFoundError):
                 stage_windows_notices.stage(source, depot)
