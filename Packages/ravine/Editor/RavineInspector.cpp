@@ -377,10 +377,7 @@ void BuildRavineInspector(const InspectorContext& ctx)
                           c.UpstreamFilmicLook ? 1 : 0,
                           [](Comp& x, int idx) { x.UpstreamFilmicLook = (idx == 1); });
 
-        auto note = std::make_unique<Label>();
-        note->SetText("Procedural limestone gorge, rainforest canopy, waterfall, and 3D plunge pool.");
-        note->AddClass("inspector-note");
-        body->AddChild(std::move(note));
+        InspectorUI::AddInfoCard(body, "Procedural limestone gorge, rainforest canopy, waterfall, and 3D plunge pool.");
     }
 }
 

@@ -18,15 +18,15 @@
     flex: 0 0 auto;
 }
 
-.cpu-profiler-btn-enable,
 .cpu-profiler-btn-pause {
     flex: 0 0 auto;
-    width: 80px;
+    min-width: 80px;
+    white-space: nowrap;
 }
 
 .cpu-profiler-btn-dump {
     flex: 0 0 auto;
-    width: 100px;
+    white-space: nowrap;
 }
 
 .cpu-profiler-header {

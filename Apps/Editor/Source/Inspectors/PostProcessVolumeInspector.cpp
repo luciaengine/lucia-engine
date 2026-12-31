@@ -353,13 +353,16 @@ void RegisterPostProcessVolumeInspector()
 
         auto* tonemapperField = InspectorUI::AddEnumRow(ctx.Parent, "Tonemapper", kTonemappers, vol->Look,
             "The display transform the image is rendered with.");
-        tonemapperField->SetOnValueChanged([w, e, n, undo](Look v) {
+        auto* tonemapperCard =
+            InspectorUI::AddInfoCard(ctx.Parent, std::string(Components::LookDescription(vol->Look)));
+        UIElement::WeakRef<EditorUI::CollapsibleInfoCard> tonemapperCardRef =
+            UIElement::MakeWeakRef(tonemapperCard);
+        tonemapperField->SetOnValueChanged([w, e, n, undo, tonemapperCardRef](Look v) {
             CommitComponentWithUndo<PP>(w, e, n, undo, "Change Tonemapper",
                 [v](PP& u) { u.Look = v; });
+            if (auto* card = tonemapperCardRef.Get())
+                card->SetText(std::string(Components::LookDescription(v)));
         });
-        UIElement* tonemapperCaption = InspectorUI::AddActionRow(ctx.Parent, "inspector-caption-row");
-        InspectorUI::AddTextBlock(tonemapperCaption, std::string(Components::LookDescription(vol->Look)),
-                                  "inspector-field-caption");
 
         // The button is owned and mounted by the volume inspector. Nested effect
         // sections are appended later, and the button's flex order keeps it last.

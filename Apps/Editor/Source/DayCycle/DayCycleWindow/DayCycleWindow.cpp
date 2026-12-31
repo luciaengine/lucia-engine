@@ -101,7 +101,7 @@ void DayCycleWindow::BindElements()
                                "held, Animate Time of Day pauses. Closing the window returns the scene's own time; "
                                "saving the scene keeps its own time.");
     m_Notice = FindById<Label>("DayCycleNotice"_sid);
-    m_DuskCaption = FindById<Label>("DayCycleDuskCaption"_sid);
+    m_DuskCaption = FindById<UIElement>("DayCycleDuskCaption"_sid);
     m_TracksScroll = FindById<ScrollView>("DayCycleTracksScroll"_sid);
     if (Button* presets = m_PresetsButton.Get())
         presets->SetOnClick([this](UIEvent&) {

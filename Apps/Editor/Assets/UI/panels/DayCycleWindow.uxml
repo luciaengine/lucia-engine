@@ -18,6 +18,6 @@
     <Label id="DayCycleScrubReadout" class="day-cycle-scrub-readout" />
   </UIElement>
   <Label id="DayCycleNotice" class="day-cycle-notice" />
-  <Label id="DayCycleDuskCaption" class="day-cycle-caption" text="The hours under the degrees are this scene's dusk; dawn mirrors them." />
+  <CollapsibleInfoCard id="DayCycleDuskCaption" text="The hours under the degrees are this scene's dusk; dawn mirrors them." />
   <ScrollView id="DayCycleTracksScroll" class="day-cycle-scroll" />
 </UIElement>

@@ -83,7 +83,7 @@ class DayCycleWindow final : public AssetBoundDockPanel
     WeakRef<UIElement> m_PresetsHost;
     WeakRef<Label> m_ScrubReadout;
     WeakRef<Label> m_Notice;
-    WeakRef<Label> m_DuskCaption;
+    WeakRef<UIElement> m_DuskCaption;
     WeakRef<ScrollView> m_TracksScroll;
     // The rows' container inside the tracks scroll, made at the first build after a bind.
     WeakRef<UIElement> m_TracksContent;

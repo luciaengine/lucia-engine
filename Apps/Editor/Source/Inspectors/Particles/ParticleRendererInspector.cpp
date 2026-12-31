@@ -162,8 +162,8 @@ void BuildParticleRendererInspector(const InspectorContext& context)
         AddFieldSection(context, "ParticleRenderer/Trails", "Trails", kTrailFields);
     auto* visibility = AddFieldSection(context, "ParticleRenderer/Visibility", "Visibility", kVisibilityFields);
     if (!LayoutOf(renderer).Thins)
-        InspectorUI::AddTextBlock(visibility, "Thinning: off. Set Thinning End above 0 to thin the particles out with "
-                                              "distance.");
+        InspectorUI::AddInfoCard(visibility, "Thinning: off. Set Thinning End above 0 to thin the particles out with "
+                                             "distance.");
     RefreshWhenLayoutChanges(context, renderer);
 }
 } // namespace

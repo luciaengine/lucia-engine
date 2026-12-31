@@ -621,8 +621,8 @@ static void BuildShaderSourceInspector(UIElement* root, ShaderSourceAsset* src, 
     // there is no compile to fail: say how to turn it on instead.
     if (isSlang && !Rendering::ShaderCompileService::IsSlangLaneEnabled())
     {
-        AddTextBlock(root, "Not compiled: the Slang lane is off. Start the editor with GE_SHADER_SLANG_LANE=1 "
-                           "and GE_SLANGC=<path to slangc.exe> to compile Slang modules.");
+        InspectorUI::AddInfoCard(root, "Not compiled: the Slang lane is off. Start the editor with GE_SHADER_SLANG_LANE=1 "
+                                       "and GE_SLANGC=<path to slangc.exe> to compile Slang modules.");
         return;
     }
 

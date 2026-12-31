@@ -505,18 +505,16 @@ void AddGroundNote(const InspectorContext& ctx)
 // The caption under Seed: what a new seed changes on screen.
 void AddSeedCaption(const InspectorContext& context)
 {
-    InspectorUI::AddTextBlock(InspectorUI::AddActionRow(context.Parent, "inspector-caption-row"),
-                              "Offsets the paving pattern on the ground, so two pavings with one material do not "
-                              "look alike.",
-                              "inspector-field-caption");
+    InspectorUI::AddInfoCard(context.Parent,
+                             "Offsets the paving pattern on the ground, so two pavings with one material do not "
+                             "look alike.");
 }
 
 // The caption under an area's Seam rows: a road with no paving of its own takes the area's Seam settings.
 void AddAreaSeamCaption(const InspectorContext& context)
 {
-    InspectorUI::AddTextBlock(InspectorUI::AddActionRow(context.Parent, "inspector-caption-row"),
-                              "These Seam settings apply to each road that enters this paving and has no Spline Paving of its own.",
-                              "inspector-field-caption");
+    InspectorUI::AddInfoCard(context.Parent,
+                             "These Seam settings apply to each road that enters this paving and has no Spline Paving of its own.");
 }
 
 // The settings in the order a user dresses a square: the surface, the curb, where roads enter, and

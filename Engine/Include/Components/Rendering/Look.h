@@ -35,19 +35,20 @@ constexpr std::string_view LookDescription(Look look)
     switch (look)
     {
     case Look::Neutral:
-        return "Lowers every color by up to 4 percent of white, so shadows read slightly darker and dark colors "
-               "slightly more saturated; only the brightest highlights soften to white. For product shots and "
-               "stylized art.";
+        return "Preserves authored base colors with no added contrast; shadows deepen slightly to counter surface "
+               "glare, and only bright highlights roll off softly to white. Best for product shots and stylized art.";
     case Look::Filmic:
-        return "Film contrast: deeper shadows; bright colors roll off to white with little hue shift. For cinematic "
-               "scenes.";
+        return "Cinematic film contrast with deeper shadows; bright, saturated colors roll off smoothly to white "
+               "with minimal hue shift. Best for cinematic and realistic scenes.";
     case Look::Photographic:
-        return "Gentle contrast; bright colors fade toward white like film, shifting slightly in hue. For natural "
-               "daylight.";
+        return "Gentle photographic contrast where bright colors desaturate naturally toward white like film stock. "
+               "Best for natural daylight.";
     case Look::ACES1:
-        return "Classic film contrast with soft highlights and some hue shifts in saturated colors.";
+        return "Classic filmic curve with punchy contrast, soft highlight roll-off, and noticeable hue shifts in "
+               "very bright saturated colors.";
     case Look::GT7:
-        return "ICtCp tone mapping that preserves highlight color and fades bright highlights toward white.";
+        return "Perceptual ICtCp curve that preserves highlight hue and saturation longer before rolling off smoothly "
+               "to white.";
     }
     return {};
 }

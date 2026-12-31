@@ -70,8 +70,8 @@ void AddSourceCaption(UIElement* parent, bool chosen, std::string_view proposedL
     const std::string source = chosen ? "Chosen here; the file proposes " + proposed + " (" + reason + "). Choose " +
                                             proposed + " to follow the file again."
                                       : "Proposed from the file: " + reason + ".";
-    InspectorUI::AddTextBlock(InspectorUI::AddActionRow(parent, "cube-lut-source-row"),
-                              "The encoding the table's input is authored in. " + source, "inspector-field-caption");
+    InspectorUI::AddInfoCard(parent,
+                             "The encoding the table's input is authored in. " + source);
 }
 
 // Stores a choice on the asset and reloads it, so the frame, the previews and this inspector read
@@ -135,10 +135,9 @@ void RegisterCubeLutAssetInspector()
         request.Look = static_cast<int32_t>(Components::Look::Neutral);
         request.Stage =
             static_cast<uint32_t>(displayLut ? Components::CubeLutStage::Finish : Components::CubeLutStage::Grade);
-        InspectorUI::AddTextBlock(InspectorUI::AddActionRow(ctx.Parent, "inspector-caption-row"),
-                                  displayLut ? "Preview: the Neutral look, the LUT at Finish, where a display LUT runs."
-                                             : "Preview: the Neutral look, the LUT at Grade, where a log or scene LUT runs.",
-                                  "inspector-field-caption");
+        InspectorUI::AddInfoCard(ctx.Parent,
+                                 displayLut ? "Preview: the Neutral look, the LUT at Finish, where a display LUT runs."
+                                            : "Preview: the Neutral look, the LUT at Grade, where a log or scene LUT runs.");
         UIElement* field = InspectorUI::AddActionRow(ctx.Parent, "cube-lut-strip-row");
         (void)CubeLutPreview::Build(field, request, true, CubeLutPreviewSize::Inspector,
                                     [](CubeLutPreview& preview) { preview.OpenEnlarged(); });

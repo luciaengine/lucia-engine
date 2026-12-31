@@ -102,8 +102,7 @@ void BuildDayCycleProfileInspector(const InspectorContext& context, const DayCyc
         if (refresh)
             refresh();
     });
-    InspectorUI::AddTextBlock(axisField, "The hours under the axis come from the open scene's sun path.",
-                              "inspector-field-caption");
+    InspectorUI::AddInfoCard(&parent, "The hours under the axis come from the open scene's sun path.");
 
     DayCycleTrackRowsContext rowsContext;
     rowsContext.Profile = profile;

@@ -294,9 +294,8 @@ void RegisterHeightFogEffectInspector()
         // fixed colors and no sun in-scatter to author; a line says where the color comes from.
         if (effect->ColorMode == HeightFogColorMode::SkyHorizon)
         {
-            InspectorUI::AddTextBlock(ctx.Parent,
-                "The sky supplies the color and the sunlight, at the horizon in each view direction.",
-                "inspector-text");
+            InspectorUI::AddInfoCard(ctx.Parent,
+                "The sky supplies the color and the sunlight, at the horizon in each view direction.");
         }
         else
         {
