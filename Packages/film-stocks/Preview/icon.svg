@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>Film Stocks</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3C2B2E"/>
+      <stop offset="1" stop-color="#1E1824"/>
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="62" height="62" rx="14" fill="url(#bg)"/>
+  <rect x="1.5" y="1.5" width="61" height="61" rx="13.5" fill="none" stroke="#F4C79A" stroke-opacity="0.22"/>
+  <g fill="none" stroke="#F4C79A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="11" y="14" width="42" height="24" rx="3.5"/>
+    <path d="M18 14v24M46 14v24M11.5 22H18M11.5 30H18M46 22h6.5M46 30h6.5"/>
+  </g>
+  <rect x="22" y="19" width="20" height="14" rx="1.5" fill="#F0B57D" fill-opacity="0.22"/>
+  <g>
+    <rect x="11" y="44" width="7.5" height="7" rx="1.5" fill="#E07A5F"/>
+    <rect x="20" y="44" width="7.5" height="7" rx="1.5" fill="#F2CC8F"/>
+    <rect x="29" y="44" width="7.5" height="7" rx="1.5" fill="#81B29A"/>
+    <rect x="38" y="44" width="7.5" height="7" rx="1.5" fill="#5D8AA8"/>
+    <rect x="47" y="44" width="6" height="7" rx="1.5" fill="#D5D1CE"/>
+  </g>
+</svg>

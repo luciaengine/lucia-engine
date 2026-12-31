@@ -403,12 +403,12 @@ MIT License. See [`ThirdParty/Slug/LICENSE-MIT`](ThirdParty/Slug/LICENSE-MIT) an
 
 ## Film stock example data
 
-The 49 display LUTs in `Examples/FilmStocks/Assets/Film Stocks` derive from the
+The 49 display LUTs in `Packages/film-stocks/Assets/Film Stocks` derive from the
 [spektrafilm profiles](https://github.com/andreavolpato/spektrafilm/tree/3bb2c2d2801ff68b92019cf1dbcbb133d60832bc/src/spektrafilm/data/profiles)
 by Andrea Volpato (© 2026). The Film Lab and Lucia Film Lab teams calibrated
-and labeled the tables. These optional assets are distributed separately under
-[CC BY-SA 4.0](Examples/FilmStocks/Assets/Film%20Stocks/Licenses/SPEKTRAFILM_LICENSE.txt).
-Keep the license and [change record](Examples/FilmStocks/Assets/Film%20Stocks/CHANGELOG.txt)
+and labeled the tables. This opt-in package is distributed separately under
+[CC BY-SA 4.0](Packages/film-stocks/Licenses/SPEKTRAFILM_LICENSE.txt).
+Keep the license and [change record](Packages/film-stocks/Licenses/CHANGELOG.txt)
 with the tables.
 
 ## Bundled Fonts (`Apps/Editor/Assets/Fonts/`)

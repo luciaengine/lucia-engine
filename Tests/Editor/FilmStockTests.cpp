@@ -1,6 +1,7 @@
 #include "Assets/AssetManager.h"
 #include "Assets/AssetRegistry.h"
 #include "Assets/CubeLutAsset.h"
+#include "Assets/Packages/PackageManifest.h"
 #include "Components/Rendering/PostProcessEffects/FilmSimulationEffect.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
@@ -53,17 +54,22 @@ protected:
             m_Registry->UnregisterAsset(guid);
     }
 
-    GUID AddLut(const std::string& name, const char* folder = "Film Stocks")
+    GUID AddLutAtRoot(const std::filesystem::path& root, const std::string& name, const char* folder = "Film Stocks")
     {
         AssetMetadata meta{};
         meta.Guid = GUID::Generate();
         meta.Name = name;
         meta.Type = AssetType::CubeLut;
         meta.Extension = ".cube";
-        meta.Path = m_Registry->GetAssetRoot() / folder / (name + ".cube");
+        meta.Path = root / folder / (name + ".cube");
         EXPECT_TRUE(m_Registry->RegisterAssetMetadata(meta));
         m_Registered.push_back(meta.Guid);
         return meta.Guid;
+    }
+
+    GUID AddLut(const std::string& name, const char* folder = "Film Stocks")
+    {
+        return AddLutAtRoot(m_Registry->GetAssetRoot(), name, folder);
     }
 
     void Rebuild()
@@ -95,8 +101,18 @@ protected:
 
 TEST(FilmStockExamples, EveryStockAndProcessLoadsAsADisplayLut)
 {
-    const auto folder =
-        std::filesystem::path(GE_REPO_SOURCE_DIR) / "Examples" / "FilmStocks" / "Assets" / "Film Stocks";
+    const auto packageDir = std::filesystem::path(GE_REPO_SOURCE_DIR) / "Packages" / "film-stocks";
+    PackageManifest manifest{};
+    std::string error;
+    ASSERT_TRUE(TryLoadPackageManifest(packageDir / "package.json", manifest, error)) << error;
+    EXPECT_EQ(manifest.Name, "film-stocks");
+    EXPECT_FALSE(manifest.EnabledByDefault);
+    EXPECT_EQ(manifest.Dependencies.count("film-simulation"), 1u);
+    EXPECT_TRUE(std::filesystem::exists(packageDir / "Licenses" / "SPEKTRAFILM_LICENSE.txt"));
+    EXPECT_TRUE(std::filesystem::exists(packageDir / "Licenses" / "CHANGELOG.txt"));
+    EXPECT_TRUE(std::filesystem::exists(packageDir / "Assets" / ".assetmanifest"));
+
+    const auto folder = packageDir / "Assets" / "Film Stocks";
     constexpr std::array kStocks{"Vision3 50D", "Vision3 250D", "Vision3 500T", "Portra 400", "Tri-X 400 B&W",
                                  "Eterna 250D", "Eterna 500T"};
     constexpr std::array kProcesses{"Lab Scan", "Print 2383", "RA-4 Endura", "Push +2", "Bleach Bypass",
@@ -203,4 +219,54 @@ TEST_F(FilmStockTests, MissingStockStaysAssignedUntilTheUserChoosesOriginal)
     EXPECT_TRUE(ReadFilm().FilmStock.IsNull());
     m_Undo.Undo();
     EXPECT_EQ(ReadFilm().FilmStock.ToGuid(), missing);
+}
+
+TEST_F(FilmStockTests, PickerDiscoversStocksFromMountedPackageAndPrefersProjectOverrides)
+{
+    const auto pkgRoot =
+        std::filesystem::temp_directory_path() / ("ge_film_stocks_pkg_" + GUID::Generate().ToString());
+    std::filesystem::create_directories(pkgRoot / "Film Stocks");
+
+    AssetSourceDesc pkgSource{};
+    pkgSource.Alias = "film-stocks-test";
+    pkgSource.Root = pkgRoot;
+    pkgSource.Priority = 50;
+    pkgSource.DerivedIdentity = true;
+    pkgSource.IsReadOnly = true;
+    pkgSource.RequiresScan = false;
+    pkgSource.RegisterFileWatcher = false;
+    ASSERT_TRUE(m_Registry->RegisterSource(pkgSource));
+
+    const std::string tag = GUID::Generate().ToString().substr(0, 8);
+    const std::string stockA = "MountedStockA_" + tag;
+    const std::string stockB = "MountedStockB_" + tag;
+    const GUID pkgStockA = AddLutAtRoot(pkgRoot, stockA + " + Lab Scan");
+    const GUID pkgStockB = AddLutAtRoot(pkgRoot, stockB + " + Print 2383");
+
+    Rebuild();
+    auto* stocks = FindRow("Film Stock");
+    ASSERT_NE(stocks, nullptr);
+    EXPECT_TRUE(stocks->IsEnabled());
+    stocks->SetSelectedValue(pkgStockB.ToString());
+    EXPECT_EQ(ReadFilm().FilmStock.ToGuid(), pkgStockB);
+    stocks->SetSelectedValue(pkgStockA.ToString());
+    EXPECT_EQ(ReadFilm().FilmStock.ToGuid(), pkgStockA);
+
+    const GUID projStockA = AddLut(stockA + " + Lab Scan");
+    Rebuild();
+    stocks = FindRow("Film Stock");
+    ASSERT_NE(stocks, nullptr);
+    stocks->SetSelectedValue(projStockA.ToString());
+    EXPECT_EQ(ReadFilm().FilmStock.ToGuid(), projStockA);
+    EXPECT_EQ(stocks->GetSelectedLabel(), stockA);
+
+    Rebuild();
+    stocks = FindRow("Film Stock");
+    ASSERT_NE(stocks, nullptr);
+    stocks->SetSelectedValue(pkgStockA.ToString());
+    EXPECT_EQ(ReadFilm().FilmStock.ToGuid(), projStockA);
+
+    m_Registry->UnregisterSource(pkgSource.Alias);
+    std::error_code ec;
+    std::filesystem::remove_all(pkgRoot, ec);
 }

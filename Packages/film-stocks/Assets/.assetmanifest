@@ -1,0 +1,53 @@
+# GameEngine AssetDatabase.assetdb (authoritative)
+{"format":"assetdb","version":2}
+{"guid":"b29d1673-8233-4a21-ac3d-9de137a1e91e","path":"film stocks/changelog.txt","type":"Unknown"}
+{"guid":"69528d9c-3b10-51bf-a817-e1bba7ae49d4","path":"film stocks/eterna 250d + bleach bypass.cube","type":"CubeLut"}
+{"guid":"9e3745df-9db8-5cf5-891b-66c27cf153b9","path":"film stocks/eterna 250d + lab scan.cube","type":"CubeLut"}
+{"guid":"d731455a-5fa9-5b6c-937b-8a2013a33ac9","path":"film stocks/eterna 250d + print 2383.cube","type":"CubeLut"}
+{"guid":"627fc7f8-c40e-5541-8ad0-5c143038db0f","path":"film stocks/eterna 250d + print 3513.cube","type":"CubeLut"}
+{"guid":"891fa35b-61c5-53c6-944f-dc672f519268","path":"film stocks/eterna 250d + push +2.cube","type":"CubeLut"}
+{"guid":"1a4566c9-890b-543c-92d7-ea2cf4831c19","path":"film stocks/eterna 250d + ra-4 endura.cube","type":"CubeLut"}
+{"guid":"d6cd540b-0019-5e1f-a002-3762802d273a","path":"film stocks/eterna 250d + silver b&w.cube","type":"CubeLut"}
+{"guid":"d55a7b38-b350-5734-8526-a3e35e499a1b","path":"film stocks/eterna 500t + bleach bypass.cube","type":"CubeLut"}
+{"guid":"7cf174b1-dffa-5683-93c0-56d3762e1185","path":"film stocks/eterna 500t + lab scan.cube","type":"CubeLut"}
+{"guid":"68f5f428-2cd4-58b6-b160-faa266101b63","path":"film stocks/eterna 500t + print 2383.cube","type":"CubeLut"}
+{"guid":"38c7abdb-672d-5a45-a801-7fbf7a1da3e6","path":"film stocks/eterna 500t + print 3513.cube","type":"CubeLut"}
+{"guid":"97ab2786-1ede-5096-b9d4-b51912e4ea90","path":"film stocks/eterna 500t + push +2.cube","type":"CubeLut"}
+{"guid":"05728a23-fde4-557e-ab00-0dc0dda4e40f","path":"film stocks/eterna 500t + ra-4 endura.cube","type":"CubeLut"}
+{"guid":"b4df9c02-239a-5c90-940c-168c65f69ee1","path":"film stocks/eterna 500t + silver b&w.cube","type":"CubeLut"}
+{"guid":"bd92010f-542d-4901-8589-21d942fbdef9","path":"film stocks/licenses/spektrafilm_license.txt","type":"Unknown"}
+{"guid":"5bbb9949-dd5e-5b23-a59d-70e278e076db","path":"film stocks/portra 400 + bleach bypass.cube","type":"CubeLut"}
+{"guid":"97d1661d-5755-562b-ba0e-2b3feef8e58a","path":"film stocks/portra 400 + lab scan.cube","type":"CubeLut"}
+{"guid":"7ca2e4cc-9ed0-5174-8981-e4d9e2d7d608","path":"film stocks/portra 400 + print 2383.cube","type":"CubeLut"}
+{"guid":"57f7d9f5-a9fd-5c69-bf8d-31b7b52a63d7","path":"film stocks/portra 400 + print 3513.cube","type":"CubeLut"}
+{"guid":"781bede8-9cd9-55ea-a5d4-9617e15d0673","path":"film stocks/portra 400 + push +2.cube","type":"CubeLut"}
+{"guid":"eca066da-162a-56d1-b9d5-0293f7fc8aff","path":"film stocks/portra 400 + ra-4 endura.cube","type":"CubeLut"}
+{"guid":"6fbdc4f9-36bc-5c3a-a77f-16365c95f468","path":"film stocks/portra 400 + silver b&w.cube","type":"CubeLut"}
+{"guid":"5192acac-7820-5953-99fa-7c3d20d04a57","path":"film stocks/tri-x 400 b&w + bleach bypass.cube","type":"CubeLut"}
+{"guid":"51159d09-87f1-5adf-a3df-4a0c651cb654","path":"film stocks/tri-x 400 b&w + lab scan.cube","type":"CubeLut"}
+{"guid":"2ce67ae4-1848-5048-b90e-573784bb79a5","path":"film stocks/tri-x 400 b&w + print 2383.cube","type":"CubeLut"}
+{"guid":"62dc6cd7-a462-547b-a0e0-cfa2c7729959","path":"film stocks/tri-x 400 b&w + print 3513.cube","type":"CubeLut"}
+{"guid":"8a3b1f59-2cd3-5822-b8ef-eb74bab05f55","path":"film stocks/tri-x 400 b&w + push +2.cube","type":"CubeLut"}
+{"guid":"3f4201df-0ac6-5340-a6a2-ed1b5135592d","path":"film stocks/tri-x 400 b&w + ra-4 endura.cube","type":"CubeLut"}
+{"guid":"bd34c9c2-8954-55d4-b291-e2f75d1795ac","path":"film stocks/tri-x 400 b&w + silver b&w.cube","type":"CubeLut"}
+{"guid":"0257cdb4-69e0-52c7-ac0b-ad47f7ed433c","path":"film stocks/vision3 250d + bleach bypass.cube","type":"CubeLut"}
+{"guid":"23f64d09-d66e-597d-b712-e9cdd048fe70","path":"film stocks/vision3 250d + lab scan.cube","type":"CubeLut"}
+{"guid":"278ca300-cd7f-587b-82a5-c2755a0c71fe","path":"film stocks/vision3 250d + print 2383.cube","type":"CubeLut"}
+{"guid":"c3922ff8-e75c-5a26-8f92-8ebb9d501cff","path":"film stocks/vision3 250d + print 3513.cube","type":"CubeLut"}
+{"guid":"e7e595ac-4eff-559b-97d3-10bb937eafe1","path":"film stocks/vision3 250d + push +2.cube","type":"CubeLut"}
+{"guid":"957cd664-7eea-54fc-99f7-d085b3579bfa","path":"film stocks/vision3 250d + ra-4 endura.cube","type":"CubeLut"}
+{"guid":"3321adfa-8c99-5653-ba70-d5f7000fca67","path":"film stocks/vision3 250d + silver b&w.cube","type":"CubeLut"}
+{"guid":"6353d377-866c-54d9-bf22-a668fc9066ae","path":"film stocks/vision3 500t + bleach bypass.cube","type":"CubeLut"}
+{"guid":"7b1c711d-66fa-514f-85a6-d7caa3968af4","path":"film stocks/vision3 500t + lab scan.cube","type":"CubeLut"}
+{"guid":"9605a2a6-6498-56c9-a528-6fa7b78ec7df","path":"film stocks/vision3 500t + print 2383.cube","type":"CubeLut"}
+{"guid":"6628aeda-c983-558d-bb39-6d6411dc4087","path":"film stocks/vision3 500t + print 3513.cube","type":"CubeLut"}
+{"guid":"814109c4-04f5-5691-b62c-d4b2e469a310","path":"film stocks/vision3 500t + push +2.cube","type":"CubeLut"}
+{"guid":"37f5892b-bbce-580a-95a5-45ff8d0dadbf","path":"film stocks/vision3 500t + ra-4 endura.cube","type":"CubeLut"}
+{"guid":"fe997ef8-5122-5d16-8f19-4029fcc4dfb6","path":"film stocks/vision3 500t + silver b&w.cube","type":"CubeLut"}
+{"guid":"3b4a9c92-d664-5da4-8ad4-f8e16f0c256f","path":"film stocks/vision3 50d + bleach bypass.cube","type":"CubeLut"}
+{"guid":"5f8b7591-e5e8-5166-898d-97d70be755aa","path":"film stocks/vision3 50d + lab scan.cube","type":"CubeLut"}
+{"guid":"e2da0310-11fc-5a08-a446-cd31165f6826","path":"film stocks/vision3 50d + print 2383.cube","type":"CubeLut"}
+{"guid":"f6cd990d-9854-598c-8154-505b5240b79b","path":"film stocks/vision3 50d + print 3513.cube","type":"CubeLut"}
+{"guid":"7d6401e3-db03-51b1-9963-c80b1f5a9552","path":"film stocks/vision3 50d + push +2.cube","type":"CubeLut"}
+{"guid":"d268d615-2afd-52c8-9828-6828c8198c32","path":"film stocks/vision3 50d + ra-4 endura.cube","type":"CubeLut"}
+{"guid":"14cb8acf-7740-553a-bf6c-1159e3f31672","path":"film stocks/vision3 50d + silver b&w.cube","type":"CubeLut"}

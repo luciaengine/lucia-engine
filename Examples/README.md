@@ -16,10 +16,12 @@ Engine API usage that a test already covers belongs in that test, not here.
 
 ## Film stocks
 
-[FilmStocks](FilmStocks/) contains 49 optional display LUTs for the Film Simulation package.
-Copy the entire `FilmStocks/Assets/Film Stocks` folder into your project's `Assets` folder.
-Keep the license and change record with the tables. On a Post Process Volume, add **Film Simulation**,
-choose **Film Stock** and **Process**, then adjust **Stock Mix**. **Original** keeps the default look.
+The 49 optional display LUTs for the Film Simulation package now live in the opt-in
+[Film Stocks](../Packages/film-stocks/) package (`Packages/film-stocks`, `enabledByDefault: false`).
+Enable **Film Stocks** in the Package Manager (it depends on **Film Simulation**), or add your own
+`Stock + Process.cube` files under `Assets/Film Stocks`. On a Post Process Volume, add
+**Film Simulation**, choose **Film Stock** and **Process**, then adjust **Stock Mix**.
+**Original** keeps the default look.
 
 The 49 combinations reproduce 46 distinct grades. On **Tri-X 400 B&W**, **Lab Scan**, **Print 2383**
 and **Print 3513** give the same result. **Silver B&W** also matches across **Vision3 250D** and **Tri-X 400 B&W**.

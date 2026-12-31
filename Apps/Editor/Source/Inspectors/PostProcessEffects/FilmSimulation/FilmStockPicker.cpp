@@ -28,6 +28,13 @@ struct FilmPrint
     GUID Guid;
     String Stock;
     String Process;
+    int Priority = 0;
+};
+
+struct StockFolder
+{
+    std::filesystem::path Folder;
+    int Priority = 0;
 };
 
 bool PrintComesFirst(const FilmPrint& left, const FilmPrint& right)
@@ -41,25 +48,47 @@ bool PrintComesFirst(const FilmPrint& left, const FilmPrint& right)
     return left.Process < right.Process;
 }
 
-// The project supplies one display-referred LUT per stock and process.
+// Collect one display-referred LUT per stock and process from every registered source
+// (project Assets and enabled packages such as film-stocks). Higher-priority sources win
+// on duplicate (stock, process) pairs so project LUTs override package LUTs.
 // Split only the first spaced plus sign so process names can include a push value.
 Vector<FilmPrint> ProjectPrints(const AssetRegistry& registry)
 {
     constexpr std::string_view kSeparator = " + ";
-    const auto folder = FoldPathCaseForCompare(registry.GetAssetRoot() / "Film Stocks");
+    Vector<StockFolder> folders;
+    for (const AssetSourceDesc& source : registry.GetRegisteredSources())
+    {
+        if (!source.Root.empty())
+            folders.push_back({FoldPathCaseForCompare(source.Root / "Film Stocks"), source.Priority});
+    }
+    if (folders.empty())
+        folders.push_back({FoldPathCaseForCompare(registry.GetAssetRoot() / "Film Stocks"), 100});
+
     Vector<FilmPrint> prints;
     for (const GUID& guid : registry.GetAssetsByType(AssetType::CubeLut))
     {
         AssetMetadata asset{};
-        if (!registry.TryGetAssetMetadata(guid, asset) || FoldPathCaseForCompare(asset.Path.parent_path()) != folder)
+        if (!registry.TryGetAssetMetadata(guid, asset))
+            continue;
+        const auto parent = FoldPathCaseForCompare(asset.Path.parent_path());
+        const auto folderIt = std::ranges::find(folders, parent, &StockFolder::Folder);
+        if (folderIt == folders.end())
             continue;
         const auto split = asset.Name.find(kSeparator);
         if (split == String::npos)
             continue;
         const auto stock = TrimWhitespace(asset.Name.substr(0, split));
         const auto process = TrimWhitespace(asset.Name.substr(split + kSeparator.size()));
-        if (!stock.empty() && !process.empty() && stock != "Original")
-            prints.push_back({guid, stock, process});
+        if (stock.empty() || process.empty() || stock == "Original")
+            continue;
+
+        const auto existing = std::ranges::find_if(prints, [&](const FilmPrint& p) {
+            return p.Stock == stock && p.Process == process;
+        });
+        if (existing == prints.end())
+            prints.push_back({guid, stock, process, folderIt->Priority});
+        else if (folderIt->Priority > existing->Priority)
+            *existing = {guid, stock, process, folderIt->Priority};
     }
     std::ranges::sort(prints, PrintComesFirst);
     return prints;
@@ -117,7 +146,7 @@ FilmStockPicker::FilmStockPicker(const Film& film)
 void FilmStockPicker::AddRows(const InspectorContext& context) const
 {
     auto* stock = InspectorUI::AddDropdownRow(context.Parent, "Film Stock", m_Stocks, m_SelectedStock,
-        "Original keeps the current look. Add LUTs to Assets/Film Stocks as Stock + Process.cube.");
+        "Original keeps the current look. Enable the Film Stocks package or add LUTs to Assets/Film Stocks as Stock + Process.cube.");
     stock->SetEnabled(m_Stocks.size() > 1);
     BindSelection(context, *stock, "Change Film Stock");
     if (m_SelectedStock == 0)
