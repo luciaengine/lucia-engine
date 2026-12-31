@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Iterable
 
 
@@ -269,6 +270,43 @@ def _build_codesign_command(
     return cmd
 
 
+_TRANSIENT_CODESIGN_MARKERS = (
+    "timestamp service is not available",
+    "timestamp server",
+    "timed out",
+    "temporarily unavailable",
+)
+
+
+def _is_transient_codesign_error(detail: str) -> bool:
+    lowered = detail.lower()
+    return any(marker in lowered for marker in _TRANSIENT_CODESIGN_MARKERS)
+
+
+def _run_codesign_with_retry(
+    cmd: list[str],
+    path: Path,
+    retry_delays: tuple[int, ...] = (10, 20, 40, 60),
+) -> None:
+    attempt = 0
+    while True:
+        proc = _run(cmd, capture=True, check=False)
+        if proc.returncode == 0:
+            return
+        detail = (proc.stderr or proc.stdout or "").strip()
+        if attempt < len(retry_delays) and _is_transient_codesign_error(detail):
+            delay = retry_delays[attempt]
+            attempt += 1
+            print(
+                f"Transient codesign error for {path} (attempt {attempt}/{len(retry_delays) + 1}); "
+                f"retrying in {delay}s:\n{detail}",
+                flush=True,
+            )
+            time.sleep(delay)
+            continue
+        raise RuntimeError(f"codesign failed for {path} (rc={proc.returncode}):\n{detail}")
+
+
 def cmd_sign(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
     identity: str = args.identity
@@ -361,10 +399,7 @@ def cmd_sign(args: argparse.Namespace) -> int:
                 if args.dry_run:
                     print(f"[dry-run] {' '.join(cmd)}")
                     continue
-                proc = _run(cmd, capture=True, check=False)
-                if proc.returncode != 0:
-                    detail = (proc.stderr or proc.stdout or "").strip()
-                    raise RuntimeError(f"codesign failed for {path} (rc={proc.returncode}):\n{detail}")
+                _run_codesign_with_retry(cmd, path)
 
     if args.dry_run:
         return 0
