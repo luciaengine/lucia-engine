@@ -10304,3 +10304,27 @@ TEST(MetalRenderGraph, MakeWindowRGFrameEnablesDedicatedAsyncComputeByDefault)
 
     device->Shutdown();
 }
+
+TEST(MetalResources, HardwareDescriptionMatchesActiveMetalVersion)
+{
+    for (const bool disableMetal4 : {false, true})
+    {
+        const GameEngine::Rendering::Tests::ScopedEnvVar metalMode("GE_METAL_DISABLE_METAL4",
+                                                                   disableMetal4 ? "1" : "0");
+        auto device = CreateHeadlessMetalDevice();
+        if (!device)
+            GTEST_SKIP() << "Metal backend unavailable";
+
+        const auto* metalDevice = dynamic_cast<const MetalDevice*>(device.get());
+        ASSERT_NE(metalDevice, nullptr);
+
+        const std::string description = device->GetHardwareDescription();
+        const std::string expectedSuffix = metalDevice->UsesMetal4() ? "  Metal 4" : "  Metal 3";
+        EXPECT_TRUE(description.ends_with(expectedSuffix))
+            << "Hardware description '" << description << "' did not end with '" << expectedSuffix << "'";
+        if (disableMetal4)
+            EXPECT_FALSE(metalDevice->UsesMetal4());
+
+        device->Shutdown();
+    }
+}
