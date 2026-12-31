@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Metal4TextureViewPool.h"
 #include "Rendering/Core/Device.h"
 
 #include <Metal/Metal.hpp>
@@ -34,6 +35,11 @@ class Metal4Context
 
     MTL4::CommandQueue* GetQueue(IDevice::QueueType queue) const;
     MTL4::Compiler* GetCompiler() const { return m_Compiler; }
+    Metal4TextureViewPool* GetTextureViewPool() { return m_TextureViewPool.IsValid() ? &m_TextureViewPool : nullptr; }
+    const Metal4TextureViewPool* GetTextureViewPool() const
+    {
+        return m_TextureViewPool.IsValid() ? &m_TextureViewPool : nullptr;
+    }
 
     /// Makes `set` resident on every queue until DetachResidencySet.
     void AttachResidencySet(MTL::ResidencySet* set);
@@ -62,6 +68,7 @@ class Metal4Context
     MTL4::Compiler* m_Compiler = nullptr;                     // owned (+1)
     std::array<MTL4::CommandQueue*, 3> m_Queues{};            // owned (+1); graphics, compute, transfer
     MTL::ResidencySet* m_ResidencySet = nullptr;              // owned (+1)
+    Metal4TextureViewPool m_TextureViewPool;
     std::vector<MTL::ResidencySet*> m_AttachedSets;           // not owned
 
     std::mutex m_ResidencyMutex;

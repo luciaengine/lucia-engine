@@ -31,12 +31,22 @@ class MetalSwapchain
     MetalSwapchain(const MetalSwapchain&) = delete;
     MetalSwapchain& operator=(const MetalSwapchain&) = delete;
 
-    bool Initialize(MetalDevice& device, void* glfwWindow, uint32_t width, uint32_t height, bool vsync);
+    bool Initialize(MetalDevice& device, void* glfwWindow, uint32_t width, uint32_t height, bool vsync,
+                    bool steamOverlayCompatibility = false, bool allowFramebufferOnly = false);
     void Shutdown(MetalDevice& device);
 
     bool Resize(MetalDevice& device, uint32_t width, uint32_t height);
     // CAMetalLayer.displaySyncEnabled is live-settable; no swapchain rebuild.
     void SetDisplaySync(bool enabled);
+    void SetPresentMinDurationSeconds(double seconds);
+    double GetPresentMinDurationSeconds() const { return m_PresentMinDurationSeconds; }
+    bool UsesSteamOverlayCompatibility() const { return m_SteamOverlayCompatibility; }
+    bool IsFramebufferOnly() const { return m_FramebufferOnly; }
+    static bool ResolveFramebufferOnly(bool envFramebufferOnly, bool allowFramebufferOnly,
+                                       bool steamOverlayCompatibility)
+    {
+        return (envFramebufferOnly || allowFramebufferOnly) && !steamOverlayCompatibility;
+    }
     void ApplyHdrOutput(MetalDevice& device, HdrOutputMode mode, const HdrStaticMetadata* metadata,
                         HdrSwapchainBitDepth bitDepth);
     void* GetWindow() const { return m_GlfwWindow; }
@@ -138,6 +148,9 @@ class MetalSwapchain
     std::shared_ptr<ImmediatePresentState> m_ImmediatePresent;
     bool m_CopyPending = false;
     bool m_DisplaySync = true;
+    bool m_SteamOverlayCompatibility = false;
+    bool m_FramebufferOnly = false;
+    double m_PresentMinDurationSeconds = 0.0;
     TextureHandle m_PresentTextures[kPresentTextureCount]{};
     uint32_t m_SlotPresentTexture[kImageCount]{0, 1, 2};
     uint32_t m_CurrentPresentTexture = 0;

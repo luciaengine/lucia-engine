@@ -28,6 +28,8 @@
 #include "../Source/Metal/Metal4/Metal4CommandList.h"
 #include "../Source/Metal/Metal4/Metal4Context.h"
 #include "../Source/Metal/Metal4/Metal4Recording.h"
+#include "../Source/Metal/Metal4/Metal4Support.h"
+#include "../Source/Metal/Metal4/Metal4TextureViewPool.h"
 #include "../Source/Metal/MetalArgumentBufferLayout.h"
 #include "../Source/Metal/MetalDirectBindings.h"
 #include "../Source/Metal/MetalCommand/MetalCommandList.h"
@@ -35,6 +37,7 @@
 #include "../Source/Metal/MetalDevice.h"
 #include "../Source/Metal/MetalIndirectCount/MetalIndirectCountResources.h"
 #include "../Source/Metal/MetalShaderTranslator.h"
+#include "../Source/Metal/MetalSwapchain.h"
 #include "LogCapture.h"
 #include "MetalTestDevice.h"
 #include "PushBlockMslLayout.h"
@@ -53,6 +56,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <filesystem>
 #include <functional>
 #include <future>
@@ -93,12 +97,12 @@ struct MetalCommandListTestAccess
 
     static MTL::Stages PendingBarrierAfter(const Metal4CommandList& list)
     {
-        return list.m_PendingBarrierAfter;
+        return list.m_PendingBarriers.AllAfterStages();
     }
 
     static MTL::Stages PendingBarrierBefore(const Metal4CommandList& list)
     {
-        return list.m_PendingBarrierBefore;
+        return list.m_PendingBarriers.AllBeforeStages();
     }
 
     static uint32_t CurrentEncoderWaitCount(const Metal4CommandList& list)
@@ -10302,6 +10306,277 @@ TEST(MetalRenderGraph, MakeWindowRGFrameEnablesDedicatedAsyncComputeByDefault)
     EXPECT_EQ(frame.Graph().PassExecutionQueue(pCmp.Id), RenderGraph::RGQueue::Compute);
     EXPECT_GT(frame.Stats().SubmissionsMade, 1u);
 
+    device->Shutdown();
+}
+
+TEST(Metal4Barriers, VisibilitySeparatesWriteAndExecutionOnlyHazards)
+{
+    ResourceBarrier writeBarrier{};
+    writeBarrier.type = ResourceBarrier::Memory;
+    writeBarrier.stateBefore = ResourceState::UnorderedAccess;
+    writeBarrier.stateAfter = ResourceState::ShaderResource;
+    writeBarrier.srcAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderWrite);
+    writeBarrier.dstAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderRead);
+    EXPECT_EQ(Metal4BarrierVisibility(writeBarrier), MTL4::VisibilityOptionDevice);
+
+    ResourceBarrier executionOnlyBarrier{};
+    executionOnlyBarrier.type = ResourceBarrier::Memory;
+    executionOnlyBarrier.stateBefore = ResourceState::ShaderResource;
+    executionOnlyBarrier.stateAfter = ResourceState::UnorderedAccess;
+    executionOnlyBarrier.srcAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderRead);
+    executionOnlyBarrier.dstAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderWrite);
+    EXPECT_EQ(Metal4BarrierVisibility(executionOnlyBarrier), MTL4::VisibilityOptionNone);
+}
+
+TEST(Metal4Barriers, PendingBucketsPreserveIndependentProducerConsumerPairs)
+{
+    Metal4PendingBarrierBuckets buckets;
+    buckets.Add(MTL::StageDispatch, MTL::StageDispatch, MTL4::VisibilityOptionDevice);
+    buckets.Add(MTL::StageFragment, MTL::StageFragment, MTL4::VisibilityOptionNone);
+    EXPECT_EQ(buckets.Count(), 2u);
+
+    std::array<Metal4PendingBarrierEntry, Metal4PendingBarrierBuckets::kMaxBuckets> drained{};
+    const uint32_t renderCount =
+        buckets.DrainForEncoder(MTL::StageVertex | MTL::StageFragment, drained.data(), drained.size());
+    ASSERT_EQ(renderCount, 1u);
+    EXPECT_EQ(drained[0].After, MTL::StageFragment);
+    EXPECT_EQ(drained[0].Before, MTL::StageFragment);
+    EXPECT_EQ(drained[0].Visibility, MTL4::VisibilityOptionNone);
+
+    // Compute bucket must remain untouched with Device visibility.
+    EXPECT_EQ(buckets.Count(), 1u);
+    EXPECT_EQ(buckets.AllAfterStages(), MTL::StageDispatch);
+    EXPECT_EQ(buckets.AllBeforeStages(), MTL::StageDispatch);
+    const uint32_t computeCount = buckets.DrainForEncoder(MTL::StageDispatch, drained.data(), drained.size());
+    ASSERT_EQ(computeCount, 1u);
+    EXPECT_EQ(drained[0].After, MTL::StageDispatch);
+    EXPECT_EQ(drained[0].Before, MTL::StageDispatch);
+    EXPECT_EQ(drained[0].Visibility, MTL4::VisibilityOptionDevice);
+    EXPECT_TRUE(buckets.Empty());
+}
+
+TEST(Metal4Barriers, DispatchIndirectNarrowedToDispatchStage)
+{
+    const uint64_t computeIndirectMask =
+        static_cast<uint64_t>(PipelineStageMask::DrawIndirect) |
+        static_cast<uint64_t>(PipelineStageMask::ComputeShader);
+    EXPECT_EQ(Metal4StagesForEngineMask(computeIndirectMask), MTL::StageDispatch);
+
+    const uint64_t graphicsIndirectMask =
+        static_cast<uint64_t>(PipelineStageMask::DrawIndirect) |
+        static_cast<uint64_t>(PipelineStageMask::GraphicsVertex);
+    const MTL::Stages graphicsStages = Metal4StagesForEngineMask(graphicsIndirectMask);
+    EXPECT_NE(graphicsStages & MTL::StageVertex, 0u);
+    EXPECT_NE(graphicsStages & MTL::StageObject, 0u);
+    EXPECT_NE(graphicsStages & MTL::StageMesh, 0u);
+    EXPECT_NE(graphicsStages & MTL::StageDispatch, 0u);
+}
+
+TEST(Metal4Timestamps, CommandBufferFallbackProducesValidRenderPassDuration)
+{
+    const GameEngine::Rendering::Tests::ScopedEnvVar metal4Mode("GE_METAL_DISABLE_METAL4", "0");
+    const GameEngine::Rendering::Tests::ScopedEnvVar cbTimestamps("GE_METAL4_CB_RENDER_TIMESTAMPS", "1");
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+        GTEST_SKIP() << "Metal backend unavailable";
+    const auto* metalDevice = dynamic_cast<const MetalDevice*>(device.get());
+    ASSERT_NE(metalDevice, nullptr);
+    if (!metalDevice->UsesMetal4())
+        GTEST_SKIP() << "Requires Metal 4 command path";
+
+    auto* pool = dynamic_cast<MetalQueryPool*>(device->GetQueryPool());
+    ASSERT_NE(pool, nullptr);
+    EXPECT_TRUE(pool->UsesCommandBufferRenderTimestamps());
+
+    TextureDesc td{};
+    td.width = 64;
+    td.height = 64;
+    td.mipLevels = 1;
+    td.arrayLayers = 1;
+    td.sampleCount = 1;
+    td.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    td.usage = static_cast<uint32_t>(TextureUsage::RenderTarget);
+    const TextureHandle target = device->CreateTexture(td);
+    ASSERT_TRUE(target.IsValid());
+
+    pool->BeginFrame(0);
+    auto cmd = device->CreateCommandList(IDevice::QueueType::Graphics);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    const uint32_t beginQuery = pool->WriteTimestamp(cmd.get(), TimestampPoint::SpanBegin, "FallbackPassBegin");
+    RenderPassDesc rp{};
+    rp.colorTargetCount = 1;
+    rp.colorTargets[0] = target;
+    rp.clearColor[0] = true;
+    rp.depthTarget = INVALID_TEXTURE_HANDLE;
+    cmd->BeginRenderPass(rp);
+    cmd->EndRenderPass();
+    const uint32_t endQuery = pool->WriteTimestamp(cmd.get(), TimestampPoint::SpanEnd, "FallbackPassEnd");
+    cmd->End();
+    device->ExecuteCommandLists({cmd.get()});
+    device->WaitForIdle();
+
+    // BeginFrame(0) triggers ResolveSlice(0) for the completed submission.
+    pool->BeginFrame(0);
+    QueryResult beginResult{};
+    QueryResult endResult{};
+    ASSERT_TRUE(pool->GetTimestampResult(beginQuery, beginResult));
+    ASSERT_TRUE(pool->GetTimestampResult(endQuery, endResult));
+    EXPECT_TRUE(beginResult.Available);
+    EXPECT_TRUE(endResult.Available);
+    EXPECT_GT(beginResult.Value, 0u);
+    EXPECT_GE(endResult.Value, beginResult.Value);
+
+    device->DestroyTexture(target);
+    device->Shutdown();
+}
+
+TEST(Metal4Timestamps, RenderPassDefaultTimestampsResolve)
+{
+    const GameEngine::Rendering::Tests::ScopedEnvVar metal4Mode("GE_METAL_DISABLE_METAL4", "0");
+    const GameEngine::Rendering::Tests::ScopedEnvVar cbTimestamps("GE_METAL4_CB_RENDER_TIMESTAMPS", "0");
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+        GTEST_SKIP() << "Metal backend unavailable";
+    const auto* metalDevice = dynamic_cast<const MetalDevice*>(device.get());
+    ASSERT_NE(metalDevice, nullptr);
+    if (!metalDevice->UsesMetal4())
+        GTEST_SKIP() << "Requires Metal 4 command path";
+
+    auto* pool = dynamic_cast<MetalQueryPool*>(device->GetQueryPool());
+    ASSERT_NE(pool, nullptr);
+    EXPECT_FALSE(pool->UsesCommandBufferRenderTimestamps());
+
+    TextureDesc td{};
+    td.width = 64;
+    td.height = 64;
+    td.mipLevels = 1;
+    td.arrayLayers = 1;
+    td.sampleCount = 1;
+    td.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    td.usage = static_cast<uint32_t>(TextureUsage::RenderTarget);
+    const TextureHandle target = device->CreateTexture(td);
+    ASSERT_TRUE(target.IsValid());
+
+    pool->BeginFrame(0);
+    auto cmd = device->CreateCommandList(IDevice::QueueType::Graphics);
+    ASSERT_NE(cmd, nullptr);
+    cmd->Begin();
+    const uint32_t beginQuery = pool->WriteTimestamp(cmd.get(), TimestampPoint::SpanBegin, "DefaultPassBegin");
+    RenderPassDesc rp{};
+    rp.colorTargetCount = 1;
+    rp.colorTargets[0] = target;
+    rp.clearColor[0] = true;
+    rp.depthTarget = INVALID_TEXTURE_HANDLE;
+    cmd->BeginRenderPass(rp);
+    cmd->EndRenderPass();
+    const uint32_t endQuery = pool->WriteTimestamp(cmd.get(), TimestampPoint::SpanEnd, "DefaultPassEnd");
+    cmd->End();
+    device->ExecuteCommandLists({cmd.get()});
+    device->WaitForIdle();
+
+    pool->BeginFrame(0);
+    QueryResult beginResult{};
+    QueryResult endResult{};
+    const bool gotBegin = pool->GetTimestampResult(beginQuery, beginResult);
+    const bool gotEnd = pool->GetTimestampResult(endQuery, endResult);
+    if (gotBegin && gotEnd && beginResult.Available && endResult.Available)
+    {
+        EXPECT_GT(beginResult.Value, 0u);
+        EXPECT_GE(endResult.Value, beginResult.Value);
+    }
+    else
+    {
+        EXPECT_GT(pool->GetUnwrittenMetal4RenderEncoderCount(), 0u);
+    }
+
+    device->DestroyTexture(target);
+    device->Shutdown();
+}
+
+TEST(MetalSwapchainPolicy, PresentMinDurationClampsAndRoundTrips)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+        GTEST_SKIP() << "Metal backend unavailable";
+
+    EXPECT_DOUBLE_EQ(device->GetPresentMinDurationSeconds(), 0.0);
+    device->SetPresentMinDurationSeconds(1.0 / 120.0);
+    EXPECT_DOUBLE_EQ(device->GetPresentMinDurationSeconds(), 1.0 / 120.0);
+    device->SetPresentMinDurationSeconds(-0.5);
+    EXPECT_DOUBLE_EQ(device->GetPresentMinDurationSeconds(), 0.0);
+    device->SetPresentMinDurationSeconds(std::numeric_limits<double>::quiet_NaN());
+    EXPECT_DOUBLE_EQ(device->GetPresentMinDurationSeconds(), 0.0);
+    device->SetPresentMinDurationSeconds(std::numeric_limits<double>::infinity());
+    EXPECT_DOUBLE_EQ(device->GetPresentMinDurationSeconds(), 0.0);
+
+    device->Shutdown();
+}
+
+TEST(MetalSwapchainPolicy, SteamOverlayCompatibilityOverridesFramebufferOnly)
+{
+    EXPECT_FALSE(MetalSwapchain::ResolveFramebufferOnly(false, false, false));
+    EXPECT_TRUE(MetalSwapchain::ResolveFramebufferOnly(false, true, false));
+    EXPECT_TRUE(MetalSwapchain::ResolveFramebufferOnly(true, false, false));
+    EXPECT_FALSE(MetalSwapchain::ResolveFramebufferOnly(false, true, true));
+    EXPECT_FALSE(MetalSwapchain::ResolveFramebufferOnly(true, true, true));
+}
+
+TEST(Metal4TextureViewPool, ContiguousResourceIdsAndCopyWorkOnHardware)
+{
+    const GameEngine::Rendering::Tests::ScopedEnvVar metal4Mode("GE_METAL_DISABLE_METAL4", "0");
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+        GTEST_SKIP() << "Metal backend unavailable";
+    auto* metalDevice = dynamic_cast<MetalDevice*>(device.get());
+    ASSERT_NE(metalDevice, nullptr);
+    if (!metalDevice->UsesMetal4())
+        GTEST_SKIP() << "Requires Metal 4 command path";
+
+    Metal4Context* context = metalDevice->GetMetal4Context();
+    ASSERT_NE(context, nullptr);
+    Metal4TextureViewPool* pool = context->GetTextureViewPool();
+    ASSERT_NE(pool, nullptr);
+    ASSERT_TRUE(pool->IsValid());
+    const uint64_t baseId = pool->BaseResourceID();
+    ASSERT_NE(baseId, 0u);
+
+    TextureDesc td{};
+    td.width = 16;
+    td.height = 16;
+    td.mipLevels = 1;
+    td.arrayLayers = 1;
+    td.sampleCount = 1;
+    td.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource);
+    const TextureHandle texA = device->CreateTexture(td);
+    const TextureHandle texB = device->CreateTexture(td);
+    ASSERT_TRUE(texA.IsValid());
+    ASSERT_TRUE(texB.IsValid());
+    const MetalTexture* recA = metalDevice->GetMetalTexture(texA);
+    const MetalTexture* recB = metalDevice->GetMetalTexture(texB);
+    ASSERT_NE(recA, nullptr);
+    ASSERT_NE(recB, nullptr);
+    MTL::Texture* mtlA = recA->texture;
+    MTL::Texture* mtlB = recB->texture;
+    ASSERT_NE(mtlA, nullptr);
+    ASSERT_NE(mtlB, nullptr);
+
+    const uint64_t slot3 = pool->SetTextureView(3, mtlA);
+    const uint64_t slot7 = pool->SetTextureView(7, mtlB);
+    EXPECT_EQ(slot3, baseId + 3);
+    EXPECT_EQ(slot7, baseId + 7);
+    EXPECT_EQ(pool->SetTextureView(pool->Capacity(), mtlA), 0u);
+
+    Metal4TextureViewPool dstPool;
+    ASSERT_TRUE(dstPool.Initialize(metalDevice->GetMTLDevice(), 8, "Test.Metal4.CopyPool"));
+    EXPECT_TRUE(dstPool.CopyViewsFrom(*pool, 3, 2, 1));
+    EXPECT_FALSE(dstPool.CopyViewsFrom(*pool, pool->Capacity() - 1, 4, 0));
+    EXPECT_FALSE(dstPool.CopyViewsFrom(*pool, 3, 8, 2));
+    dstPool.Shutdown();
+
+    device->DestroyTexture(texB);
+    device->DestroyTexture(texA);
     device->Shutdown();
 }
 

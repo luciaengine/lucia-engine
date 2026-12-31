@@ -12,6 +12,7 @@
 #include "../MetalQueryPool.h"
 #include "../MetalEncoderTimestamps.h"
 #include "Metal4EncoderFences.h"
+#include "Metal4Support.h"
 
 #include <Metal/Metal.hpp>
 
@@ -141,9 +142,10 @@ class Metal4CommandList : public CommandList
     MTL4::ComputeCommandEncoder* EnsureComputeEncoder();
 
     /// Makes the next command wait until the earlier work of the queue and of the open encoder
-    /// finishes the stages `after`, for the stages `before`. For barriers that no ResourceState
-    /// names, such as those of acceleration-structure builds.
-    void StageBarrier(MTL::Stages after, MTL::Stages before);
+    /// finishes the stages `after`, for the stages `before`, with the requested cache visibility.
+    /// For barriers that no ResourceState names, such as those of acceleration-structure builds.
+    void StageBarrier(MTL::Stages after, MTL::Stages before,
+                      MTL4::VisibilityOptions visibility = MTL4::VisibilityOptionDevice);
 
     /// Ends open encoders, inserts a queue-wide visibility barrier, and returns the active Metal 4
     /// command buffer for an external encoder (MetalFX4). Null when not recording.
@@ -230,12 +232,11 @@ class Metal4CommandList : public CommandList
     uint32_t m_PushConstantBytes = 0;
     bool m_PushConstantsDirty = false;
 
-    // Stages of earlier work that the next command waits for, and the stages it holds back.
-    MTL::Stages m_PendingBarrierAfter = 0;
-    MTL::Stages m_PendingBarrierBefore = 0;
-    // Stages of the fenced barriers since the last command of the open compute encoder.
-    MTL::Stages m_PendingEncoderBarrierAfter = 0;
-    MTL::Stages m_PendingEncoderBarrierBefore = 0;
+    // Pending queue barriers bucketed by stage pair and visibility so independent producer/consumer
+    // pairs and execution-only hazards do not merge into one cross-product stall.
+    Metal4PendingBarrierBuckets m_PendingBarriers;
+    // Pending fenced barriers since the last command of the open compute encoder.
+    Metal4PendingBarrierBuckets m_PendingEncoderBarriers;
 
     MetalPassTargets m_PassTargets;
     std::string m_CurrentDebugEventName;
@@ -243,6 +244,7 @@ class Metal4CommandList : public CommandList
     MetalEncoderTimestamps m_Timestamps;
     MetalQueryPool::EncoderSampleSlots m_OpenEncoderSlots;
     bool m_OpenEncoderIsRender = false;
+    bool m_OpenEncoderUsesCommandBufferTimestamps = false;
 
     MetalIndirectCountEncoder m_IndirectCount;
     Metal4EncoderFences m_EncoderFences;

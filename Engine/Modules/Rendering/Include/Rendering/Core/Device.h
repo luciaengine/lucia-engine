@@ -422,6 +422,12 @@ struct DeviceDesc
     // Per-device descriptor-buffer policy. Auto routes through DB on hardware
     // that supports descriptor buffers. Disabled forces the legacy pool path.
     DescriptorBufferMode descriptorBuffers = DescriptorBufferMode::Auto;
+    // Keeps swapchain drawables non-framebuffer-only and emits a follow-up classic-queue sync
+    // command buffer on Metal 4 present so commands appended by overlay commit hooks drain safely.
+    bool steamOverlayCompatibility = false;
+    // Opt-in for shipping builds without swapchain readback or overlay hooks to preserve drawable
+    // lossless compression on tile-based GPUs. Ignored when steamOverlayCompatibility is true.
+    bool allowFramebufferOnlySwapchain = false;
     bool hdrEnabled = false;
     HdrOutputMode hdrMode = HdrOutputMode::HDR10_PQ;
     HdrSwapchainBitDepth hdrSwapchainBitDepth = HdrSwapchainBitDepth::Bit10;
@@ -1022,6 +1028,13 @@ struct RenderingDeviceCapabilities
     // and the device reports the feature bit. Used to gate the descriptor-buffer code
     // paths added during the descriptor-buffer migration.
     bool supportsDescriptorBuffer = false;
+    // True when VK_KHR_unified_image_layouts is enabled, keeping ordinary non-swapchain images in
+    // VK_IMAGE_LAYOUT_GENERAL so image barriers without layout transitions collapse to memory barriers.
+    bool supportsUnifiedImageLayouts = false;
+    // True when the physical device advertises VK_EXT_descriptor_heap (probed only; not enabled yet).
+    bool supportsDescriptorHeap = false;
+    // True when the physical device advertises VK_KHR_device_address_commands (probed only; not enabled yet).
+    bool supportsDeviceAddressCommands = false;
     // True when the device supports shader-side buffer device addresses
     // (Vulkan 1.2 bufferDeviceAddress feature). Gates VMA's
     // VMA_ALLOCATOR_CREATE_BUFFER_DEVICE_ADDRESS_BIT and any caller wanting
@@ -2801,6 +2814,10 @@ class IDevice
     // override + runtime SetVsync), so UI can show what the device is doing
     // rather than a possibly-stale saved preference.
     virtual bool IsVsyncEnabled() const { return false; }
+    // Optional minimum drawable display duration in seconds (0 disables). Used on backends with
+    // native drawable pacing (Metal presentDrawable:afterMinimumDuration:) when display sync is on.
+    virtual void SetPresentMinDurationSeconds(double /*seconds*/) {}
+    virtual double GetPresentMinDurationSeconds() const { return 0.0; }
     bool RecreateActiveWindowTargetSwapchain(uint32_t width, uint32_t height)
     {
         WindowTargetHandle target = GetActiveWindowTarget();

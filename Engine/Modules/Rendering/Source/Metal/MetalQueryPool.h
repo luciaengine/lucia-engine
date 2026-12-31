@@ -127,6 +127,26 @@ class MetalQueryPool : public IQueryPool
     void SetOcclusionEnabled(bool enabled) { m_OcclusionEnabled.store(enabled, std::memory_order_relaxed); }
     bool IsOcclusionEnabled() const { return m_OcclusionEnabled.load(std::memory_order_relaxed); }
 
+    /// Metal 4 render-pass timestamp mode: when true, bracket render encoders with command-buffer
+    /// `writeTimestampIntoHeap` calls instead of in-render `writeTimestamp` calls (works around OS
+    /// versions where in-render counter writes leave slots unwritten).
+    bool UsesCommandBufferRenderTimestamps() const
+    {
+        return m_UseCommandBufferRenderTimestamps.load(std::memory_order_acquire);
+    }
+    void SetUseCommandBufferRenderTimestamps(bool enabled)
+    {
+        m_UseCommandBufferRenderTimestamps.store(enabled, std::memory_order_release);
+    }
+    bool DetectedUnwrittenMetal4RenderTimestamps() const
+    {
+        return m_DetectedUnwrittenMetal4RenderTimestamps.load(std::memory_order_acquire);
+    }
+    uint32_t GetUnwrittenMetal4RenderEncoderCount() const
+    {
+        return m_UnwrittenMetal4RenderEncoderCount.load(std::memory_order_relaxed);
+    }
+
   private:
     struct FrameSlice
     {
@@ -195,6 +215,9 @@ class MetalQueryPool : public IQueryPool
     // Opt-in: off by default so the render path never attaches the visibility
     // buffer unless a consumer (e.g. GPU occlusion culling) turns it on.
     std::atomic<bool> m_OcclusionEnabled{false};
+    std::atomic<bool> m_UseCommandBufferRenderTimestamps{false};
+    std::atomic<bool> m_DetectedUnwrittenMetal4RenderTimestamps{false};
+    std::atomic<uint32_t> m_UnwrittenMetal4RenderEncoderCount{0};
 };
 
 } // namespace Rendering

@@ -26,6 +26,7 @@
 #include "Types/Fnv1a.h"
 
 #include <chrono>
+#include <cmath>
 #include <cstring>
 #include <objc/runtime.h>
 #include <dlfcn.h>
@@ -772,6 +773,19 @@ void MetalDevice::SetVsync(bool vsync)
         if (swapchain)
         {
             swapchain->SetDisplaySync(vsync);
+        }
+    });
+}
+
+void MetalDevice::SetPresentMinDurationSeconds(double seconds)
+{
+    const double clamped = (std::isfinite(seconds) && seconds > 0.0) ? seconds : 0.0;
+    m_PresentMinDurationSeconds = clamped;
+    std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+    m_WindowTargets.ForEach([clamped](Handle, std::unique_ptr<MetalSwapchain>& swapchain) {
+        if (swapchain)
+        {
+            swapchain->SetPresentMinDurationSeconds(clamped);
         }
     });
 }
@@ -2376,10 +2390,12 @@ WindowTargetHandle MetalDevice::CreateWindowTarget(void* windowHandle, uint32_t 
         return WindowTargetHandle{};
     }
     auto swapchain = std::make_unique<MetalSwapchain>();
-    if (!swapchain->Initialize(*this, windowHandle, width, height, m_Desc.vsync))
+    if (!swapchain->Initialize(*this, windowHandle, width, height, m_Desc.vsync, m_Desc.steamOverlayCompatibility,
+                               m_Desc.allowFramebufferOnlySwapchain))
     {
         return WindowTargetHandle{};
     }
+    swapchain->SetPresentMinDurationSeconds(m_PresentMinDurationSeconds);
     std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
     return FromGeneric<WindowTargetTag>(m_WindowTargets.Create(std::move(swapchain)));
 }

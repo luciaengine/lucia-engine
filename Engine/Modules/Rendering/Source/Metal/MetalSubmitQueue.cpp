@@ -318,6 +318,10 @@ void MetalSubmitQueue::State::Commit(Submit& submit)
             // handler releases the mailbox state without blocking frame-slot recycling.
             auto layer = submit.PresentLayer;
             auto source = submit.PresentSource;
+            auto presentQueue = submit.PresentQueue;
+            const double minDuration = submit.PresentMinDurationSeconds;
+            const bool displaySync = submit.PresentDisplaySync;
+            const bool overlaySyncFollowup = submit.SteamOverlaySyncFollowup;
             dispatch_async(submit.PresentWorker, ^{
                 const auto pool = NS::TransferPtr(NS::AutoreleasePool::alloc()->init());
                 auto* drawable = layer->nextDrawable();
@@ -329,19 +333,36 @@ void MetalSubmitQueue::State::Commit(Submit& submit)
                     {
                         blit->copyFromTexture(source.get(), target);
                         blit->endEncoding();
-                        copy->presentDrawable(drawable);
+                        if (displaySync && minDuration > 0.0)
+                            copy->presentDrawableAfterMinimumDuration(drawable, minDuration);
+                        else
+                            copy->presentDrawable(drawable);
                     }
                 }
                 copy->commit();
+                if (overlaySyncFollowup && presentQueue.get() != nullptr)
+                {
+                    if (MTL::CommandBuffer* followup = presentQueue->commandBuffer())
+                    {
+                        static NS::String* const kOverlaySyncLabel =
+                            NS::String::string("GE Overlay Sync", NS::UTF8StringEncoding)->retain();
+                        followup->setLabel(kOverlaySyncLabel);
+                        followup->commit();
+                    }
+                }
                 copy->release();
             });
             submit.PresentLayer.reset();
             submit.PresentSource.reset();
+            submit.PresentQueue.reset();
             submit.PresentReady = nullptr;
             submit.PresentValue = 0;
             submit.PresentWorker = nullptr;
             submit.ImmediatePresentCopy = nullptr;
             submit.OnImmediatePresentCancelled = nullptr;
+            submit.PresentMinDurationSeconds = 0.0;
+            submit.PresentDisplaySync = true;
+            submit.SteamOverlaySyncFollowup = false;
             submit.Waits.Clear();
             submit.Buffers.clear();
             submit.Signals.Clear();
@@ -390,7 +411,10 @@ void MetalSubmitQueue::State::Commit(Submit& submit)
         if (submit.DrawablePresent != nullptr)
         {
             Metal4Queue->signalDrawable(submit.DrawablePresent);
-            submit.DrawablePresent->present();
+            if (submit.PresentDisplaySync && submit.PresentMinDurationSeconds > 0.0)
+                submit.DrawablePresent->presentAfterMinimumDuration(submit.PresentMinDurationSeconds);
+            else
+                submit.DrawablePresent->present();
             submit.DrawablePresent->release();
             submit.DrawablePresent = nullptr;
         }
@@ -482,9 +506,13 @@ void MetalSubmitQueue::Cancel(MetalDevice& device, Submit& submit)
     }
     submit.PresentLayer.reset();
     submit.PresentSource.reset();
+    submit.PresentQueue.reset();
     submit.PresentReady = nullptr;
     submit.PresentValue = 0;
     submit.PresentWorker = nullptr;
+    submit.PresentMinDurationSeconds = 0.0;
+    submit.PresentDisplaySync = true;
+    submit.SteamOverlaySyncFollowup = false;
     submit.Buffers.clear();
     submit.Waits.Clear();
     submit.Signals.Clear();

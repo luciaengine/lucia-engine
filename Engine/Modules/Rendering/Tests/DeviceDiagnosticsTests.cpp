@@ -4162,3 +4162,66 @@ TEST(DeviceDiagnostics, StartupReportReachesInfoOncePerProcess)
         EXPECT_EQ(CountLinesContaining(debugLines, line), 1u) << "a later device's start-up line is lost at Debug";
     }
 }
+
+TEST(DeviceDiagnostics, ResolveUnifiedImageLayoutMapsOrdinaryLayoutsToGeneral)
+{
+    // Disabled: every layout passes through unchanged.
+    EXPECT_EQ(VulkanDevice::ResolveUnifiedImageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, false, false),
+              VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    EXPECT_EQ(VulkanDevice::ResolveUnifiedImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, false, false),
+              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+
+    // Enabled on ordinary non-swapchain images: specialized layouts collapse to GENERAL.
+    EXPECT_EQ(VulkanDevice::ResolveUnifiedImageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, true, false),
+              VK_IMAGE_LAYOUT_GENERAL);
+    EXPECT_EQ(VulkanDevice::ResolveUnifiedImageLayout(VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true, false),
+              VK_IMAGE_LAYOUT_GENERAL);
+    EXPECT_EQ(VulkanDevice::ResolveUnifiedImageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, true, false),
+              VK_IMAGE_LAYOUT_GENERAL);
+    EXPECT_EQ(VulkanDevice::ResolveUnifiedImageLayout(VK_IMAGE_LAYOUT_DEPTH_STENCIL_READ_ONLY_OPTIMAL, true, false),
+              VK_IMAGE_LAYOUT_GENERAL);
+    EXPECT_EQ(VulkanDevice::ResolveUnifiedImageLayout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, true, false),
+              VK_IMAGE_LAYOUT_GENERAL);
+    EXPECT_EQ(VulkanDevice::ResolveUnifiedImageLayout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, true, false),
+              VK_IMAGE_LAYOUT_GENERAL);
+    EXPECT_EQ(
+        VulkanDevice::ResolveUnifiedImageLayout(VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR, true,
+                                                  false),
+        VK_IMAGE_LAYOUT_GENERAL);
+
+    // Special layouts and swapchain images always preserve their explicit layout.
+    EXPECT_EQ(VulkanDevice::ResolveUnifiedImageLayout(VK_IMAGE_LAYOUT_UNDEFINED, true, false),
+              VK_IMAGE_LAYOUT_UNDEFINED);
+    EXPECT_EQ(VulkanDevice::ResolveUnifiedImageLayout(VK_IMAGE_LAYOUT_PREINITIALIZED, true, false),
+              VK_IMAGE_LAYOUT_PREINITIALIZED);
+    EXPECT_EQ(VulkanDevice::ResolveUnifiedImageLayout(VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, true, false),
+              VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
+    EXPECT_EQ(VulkanDevice::ResolveUnifiedImageLayout(VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, true, true),
+              VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+}
+
+TEST(DeviceDiagnostics, UnifiedImageLayoutsEnvDisableAndRoadmap2026Probing)
+{
+    SetEnvHeadless();
+    {
+        ScopedEnvVar disableUnified("GE_VK_UNIFIED_IMAGE_LAYOUTS", "0");
+        auto dev = CreateHeadlessVulkanDevice();
+        if (!dev)
+            GTEST_SKIP() << "no Vulkan device";
+        auto* vk = static_cast<VulkanDevice*>(dev.get());
+        EXPECT_FALSE(vk->UsesUnifiedImageLayouts());
+        EXPECT_FALSE(vk->GetCapabilities().supportsUnifiedImageLayouts);
+        dev->Shutdown();
+    }
+
+    {
+        auto dev = CreateHeadlessVulkanDevice();
+        if (!dev)
+            GTEST_SKIP() << "no Vulkan device";
+        auto* vk = static_cast<VulkanDevice*>(dev.get());
+        const auto& caps = vk->GetCapabilities();
+        EXPECT_EQ(caps.supportsUnifiedImageLayouts, vk->UsesUnifiedImageLayouts());
+        EXPECT_EQ(vk->GetValidationStats().ErrorCount, 0u);
+        dev->Shutdown();
+    }
+}

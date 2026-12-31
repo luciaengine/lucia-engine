@@ -1257,6 +1257,7 @@ set(RENDERING_METAL_SOURCES
     Source/Metal/MetalIndirectCount/MetalIndirectCountEncoder.cpp
     Source/Metal/Metal4/Metal4CommandList.cpp
     Source/Metal/Metal4/Metal4Context.cpp
+    Source/Metal/Metal4/Metal4TextureViewPool.cpp
     Source/Metal/Metal4/Metal4EncoderFences.cpp
     Source/Metal/Metal4/Metal4Recording.cpp
     Source/Metal/Metal4/Metal4Support.cpp
@@ -4248,6 +4249,14 @@ if(RENDERING_BUILD_TESTS)
 
     # Only register GoogleTest-based executables when GTest targets exist
     if(GTest_FOUND OR TARGET GTest::gtest)
+
+        add_executable(RenderingGpuAddressMapTests Tests/GpuAddressMapTests.cpp)
+        target_link_libraries(RenderingGpuAddressMapTests PRIVATE GTest::gtest GTest::gtest_main)
+        target_include_directories(RenderingGpuAddressMapTests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Include)
+        set_target_properties(RenderingGpuAddressMapTests PROPERTIES
+            CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON FOLDER "Rendering/Tests")
+        add_test(NAME RenderingGpuAddressMapTests COMMAND $<TARGET_FILE:RenderingGpuAddressMapTests>)
+        set_tests_properties(RenderingGpuAddressMapTests PROPERTIES TIMEOUT 60 LABELS "Headless;Rendering")
 
         add_test(NAME RenderingMatrixConversionValidationTests
                  COMMAND $<TARGET_FILE:RenderingMatrixConversionValidationTests>)

@@ -98,10 +98,101 @@ MTL::Stages StagesForEngineMask(uint64_t mask)
     if (HasStage(mask, PipelineStageMask::Transfer))
         stages |= kTransferStages;
     if (HasStage(mask, PipelineStageMask::DrawIndirect))
-        stages |= kIndirectArgumentStages;
+    {
+        // Dispatch-only indirect barriers (ComputeShader without graphics vertex/mesh stages)
+        // avoid stalling vertex, object, and mesh stages in later render passes.
+        const bool computeIndirectOnly = HasStage(mask, PipelineStageMask::ComputeShader) &&
+                                         !HasStage(mask, PipelineStageMask::GraphicsVertex) &&
+                                         !HasStage(mask, PipelineStageMask::GraphicsMesh);
+        stages |= computeIndirectOnly ? MTL::StageDispatch : kIndirectArgumentStages;
+    }
     return stages;
 }
 } // namespace
+
+void Metal4PendingBarrierBuckets::Add(MTL::Stages after, MTL::Stages before, MTL4::VisibilityOptions visibility)
+{
+    if (after == 0 || before == 0)
+        return;
+    for (uint32_t i = 0; i < m_Count; ++i)
+    {
+        Metal4PendingBarrierEntry& entry = m_Entries[i];
+        if (entry.Visibility != visibility)
+            continue;
+        if (entry.Before == before)
+        {
+            entry.After |= after;
+            return;
+        }
+        if (entry.After == after)
+        {
+            entry.Before |= before;
+            return;
+        }
+    }
+    if (m_Count < kMaxBuckets)
+    {
+        m_Entries[m_Count++] = {after, before, visibility};
+        return;
+    }
+    // Overflow fallback: conservatively merge into the last bucket.
+    Metal4PendingBarrierEntry& tail = m_Entries[kMaxBuckets - 1];
+    tail.After |= after;
+    tail.Before |= before;
+    tail.Visibility |= visibility;
+}
+
+void Metal4PendingBarrierBuckets::Clear()
+{
+    m_Count = 0;
+}
+
+MTL::Stages Metal4PendingBarrierBuckets::AllAfterStages() const
+{
+    MTL::Stages stages = 0;
+    for (uint32_t i = 0; i < m_Count; ++i)
+        stages |= m_Entries[i].After;
+    return stages;
+}
+
+MTL::Stages Metal4PendingBarrierBuckets::AllBeforeStages() const
+{
+    MTL::Stages stages = 0;
+    for (uint32_t i = 0; i < m_Count; ++i)
+        stages |= m_Entries[i].Before;
+    return stages;
+}
+
+uint32_t Metal4PendingBarrierBuckets::DrainForEncoder(MTL::Stages encoderStages, Metal4PendingBarrierEntry* out,
+                                                      uint32_t maxOut)
+{
+    uint32_t emitted = 0;
+    uint32_t writeIndex = 0;
+    for (uint32_t i = 0; i < m_Count; ++i)
+    {
+        Metal4PendingBarrierEntry entry = m_Entries[i];
+        const MTL::Stages before = entry.Before & encoderStages;
+        if (before != 0 && entry.After != 0)
+        {
+            if (emitted < maxOut)
+            {
+                out[emitted++] = {entry.After, before, entry.Visibility};
+            }
+            else if (maxOut > 0)
+            {
+                Metal4PendingBarrierEntry& tail = out[maxOut - 1];
+                tail.After |= entry.After;
+                tail.Before |= before;
+                tail.Visibility |= entry.Visibility;
+            }
+            entry.Before &= ~encoderStages;
+        }
+        if (entry.Before != 0 && entry.After != 0)
+            m_Entries[writeIndex++] = entry;
+    }
+    m_Count = writeIndex;
+    return emitted;
+}
 
 bool IsMetal4Available(MTL::Device* device)
 {
@@ -139,6 +230,11 @@ bool Metal4BarrierSourceWrites(const ResourceBarrier& barrier)
 bool Metal4BarrierDestinationWrites(const ResourceBarrier& barrier)
 {
     return AccessWrites(barrier.dstAccessMask, barrier.stateAfter);
+}
+
+MTL4::VisibilityOptions Metal4BarrierVisibility(const ResourceBarrier& barrier)
+{
+    return Metal4BarrierSourceWrites(barrier) ? MTL4::VisibilityOptionDevice : MTL4::VisibilityOptionNone;
 }
 
 bool Metal4BarrierFeedsArguments(const ResourceBarrier& barrier)
