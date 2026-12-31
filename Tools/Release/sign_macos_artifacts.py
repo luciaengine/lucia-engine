@@ -2,10 +2,10 @@
 """Sign, notarize, and verify macOS release artifacts for Lucia Engine.
 
 Subcommands:
-  sign      Recursively signs Mach-O binaries and nested bundles inside-out,
-            then seals each top-level .app bundle with --deep
-            --preserve-metadata=entitlements (covering non-code files under
-            Contents/MacOS/) followed by a non-deep entitlements pass.
+  sign      Deep-seals top-level .app bundles with --timestamp=none (covering
+            non-code files under Contents/MacOS/ without hitting Apple's TSA),
+            then recursively signs Mach-O binaries and bundles inside-out with
+            Hardened Runtime and secure timestamps.
   notarize  Submits staged macOS app bundles (and Tools/) to Apple's Notary
             Service via xcrun notarytool, fetches the log on failure, and
             staples accepted tickets to every top-level .app bundle.
@@ -264,6 +264,9 @@ def _build_codesign_command(
         cmd.extend(["--options", "runtime"])
     if timestamp:
         cmd.append("--timestamp")
+    elif identity != "-":
+        # Developer ID identities contact Apple's TSA unless explicitly disabled.
+        cmd.append("--timestamp=none")
     if entitlements is not None:
         cmd.extend(["--entitlements", str(entitlements)])
     cmd.append(str(target))
@@ -340,66 +343,63 @@ def cmd_sign(args: argparse.Namespace) -> int:
         f"hardened_runtime={hardened_runtime}, timestamp={timestamp})"
     )
 
-    top_level_apps_set = {app.resolve() for app in top_level_apps}
     with tempfile.TemporaryDirectory(prefix="lucia-entitlements-") as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
-        for index, (kind, path) in enumerate(items):
+
+        # Preserve existing non-CoreCLR nested bundle entitlements before Pass 1 modifies signatures.
+        preserved_entitlements: dict[Path, Path] = {}
+        if not args.dry_run:
+            for index, (kind, path) in enumerate(items):
+                if kind == "bundle" and path.name not in CORECLR_APP_BUNDLES:
+                    preserved = _export_existing_entitlements(path)
+                    if preserved is not None:
+                        ent_file = tmp_dir / f"entitlements-{index}.plist"
+                        ent_file.write_bytes(preserved)
+                        preserved_entitlements[path] = ent_file
+
+        # Pass 1: deep-seal top-level .app bundles with --timestamp=none so non-code
+        # files under Contents/MacOS/ (SDK/ and Packages/) are sealed locally without
+        # triggering thousands of requests to Apple's timestamp service.
+        for app in top_level_apps:
+            cmd = _build_codesign_command(
+                app,
+                identity,
+                keychain=keychain,
+                hardened_runtime=False,
+                timestamp=False,
+                entitlements=None,
+                deep=True,
+                preserve_entitlements=True,
+            )
+            if args.dry_run:
+                print(f"[dry-run] {' '.join(cmd)}")
+                continue
+            _run_codesign_with_retry(cmd, app)
+
+        # Pass 2: sign every Mach-O binary, nested bundle, and top-level .app bundle
+        # inside-out without --deep, applying Hardened Runtime, secure timestamps, and
+        # entitlements.
+        for kind, path in items:
             target_entitlements: Path | None = None
             if kind == "bundle" and path.name in CORECLR_APP_BUNDLES:
                 target_entitlements = entitlements
             elif kind == "macho" and path.name in CORECLR_STANDALONE_EXECUTABLES:
                 target_entitlements = entitlements
-            elif kind == "bundle" and not args.dry_run:
-                preserved = _export_existing_entitlements(path)
-                if preserved is not None:
-                    ent_file = tmp_dir / f"entitlements-{index}.plist"
-                    ent_file.write_bytes(preserved)
-                    target_entitlements = ent_file
+            elif kind == "bundle":
+                target_entitlements = preserved_entitlements.get(path)
 
-            if kind == "bundle" and path.resolve() in top_level_apps_set:
-                # Top-level app bundles hold non-code files under Contents/MacOS/
-                # (SDK/ and Packages/). Deep-seal them while preserving entitlements
-                # from the inside-out pass, then apply outer entitlements non-deeply.
-                cmds = [
-                    _build_codesign_command(
-                        path,
-                        identity,
-                        keychain=keychain,
-                        hardened_runtime=hardened_runtime,
-                        timestamp=timestamp,
-                        entitlements=None,
-                        deep=True,
-                        preserve_entitlements=True,
-                    )
-                ]
-                if target_entitlements is not None:
-                    cmds.append(
-                        _build_codesign_command(
-                            path,
-                            identity,
-                            keychain=keychain,
-                            hardened_runtime=hardened_runtime,
-                            timestamp=timestamp,
-                            entitlements=target_entitlements,
-                        )
-                    )
-            else:
-                cmds = [
-                    _build_codesign_command(
-                        path,
-                        identity,
-                        keychain=keychain,
-                        hardened_runtime=hardened_runtime,
-                        timestamp=timestamp,
-                        entitlements=target_entitlements,
-                    )
-                ]
-
-            for cmd in cmds:
-                if args.dry_run:
-                    print(f"[dry-run] {' '.join(cmd)}")
-                    continue
-                _run_codesign_with_retry(cmd, path)
+            cmd = _build_codesign_command(
+                path,
+                identity,
+                keychain=keychain,
+                hardened_runtime=hardened_runtime,
+                timestamp=timestamp,
+                entitlements=target_entitlements,
+            )
+            if args.dry_run:
+                print(f"[dry-run] {' '.join(cmd)}")
+                continue
+            _run_codesign_with_retry(cmd, path)
 
     if args.dry_run:
         return 0

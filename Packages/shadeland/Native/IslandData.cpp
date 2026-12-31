@@ -22,7 +22,8 @@ void LoadRcData(HMODULE module, WORD resourceId, T& out)
     out.clear();
     if (!module)
         return;
-    HRSRC info = FindResourceW(module, MAKEINTRESOURCEW(resourceId), RT_RCDATA);
+    // Explicit wide RT_RCDATA (10) so FindResourceW compiles when UNICODE is not defined.
+    HRSRC info = FindResourceW(module, MAKEINTRESOURCEW(resourceId), MAKEINTRESOURCEW(10));
     if (!info)
         return;
     const DWORD size = SizeofResource(module, info);

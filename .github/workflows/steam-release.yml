@@ -680,7 +680,7 @@ jobs:
 
   publish-steam:
     needs: [prepare, windows, windows-smoke, linux, macos]
-    if: ${{ inputs.upload_to_steam && inputs.target == 'all' && vars.STEAM_WINDOWS_SMOKE_RUNNER != '' && needs.windows-smoke.result == 'success' }}
+    if: ${{ inputs.upload_to_steam && inputs.target == 'all' && needs.windows-smoke.result == 'success' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

@@ -283,6 +283,94 @@ class MacosSigningTests(unittest.TestCase):
             self.assertIn("unsigned dylib", str(ctx.exception))
             self.assertTrue(any(c[:4] == ["xcrun", "notarytool", "log", "sub-bad"] for c in calls))
 
+    def test_two_phase_signing_avoids_deep_timestamp(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            _make_mock_release_tree(root)
+            entitlements = root / "CoreClr.entitlements"
+            entitlements.write_text("<plist/>", encoding="utf-8")
+
+            calls: list[list[str]] = []
+
+            def fake_run(cmd: list[str], *, capture: bool = False, check: bool = True) -> subprocess.CompletedProcess[str]:
+                calls.append(cmd)
+                return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+
+            with (
+                mock.patch.object(sma, "_run", side_effect=fake_run),
+                mock.patch.object(sma, "_export_existing_entitlements", return_value=None),
+            ):
+                rc = sma.main(
+                    [
+                        "sign",
+                        "--root",
+                        str(root),
+                        "--identity",
+                        "Developer ID Application: Test (TEAMID)",
+                        "--entitlements",
+                        str(entitlements),
+                    ]
+                )
+
+            self.assertEqual(rc, 0)
+            cs_calls = [c for c in calls if c[0] == "codesign" and "--verify" not in c]
+            self.assertGreaterEqual(len(cs_calls), 3)
+
+            editor_app = str(root / "Editor.app")
+            first = cs_calls[0]
+            self.assertIn("--deep", first)
+            self.assertIn("--timestamp=none", first)
+            self.assertIn("--preserve-metadata=entitlements", first)
+            self.assertNotIn("--timestamp", first)
+            self.assertEqual(first[-1], editor_app)
+
+            # Pass 2 commands must never use --deep and must request runtime + timestamp.
+            pass2 = cs_calls[1:]
+            for cmd in pass2:
+                self.assertNotIn("--deep", cmd)
+                self.assertIn("--options", cmd)
+                self.assertIn("runtime", cmd)
+                self.assertIn("--timestamp", cmd)
+                self.assertNotIn("--timestamp=none", cmd)
+
+            # Final command re-seals Editor.app with CoreCLR entitlements.
+            last = pass2[-1]
+            self.assertEqual(last[-1], editor_app)
+            self.assertIn("--entitlements", last)
+            self.assertIn(str(entitlements), last)
+
+    def test_codesign_retry_handles_transient_and_fatal_errors(self) -> None:
+        target = Path("/tmp/mock.dylib")
+        cmd = ["codesign", "--force", "--sign", "Developer ID Application: Test", str(target)]
+
+        # Transient error retried until success.
+        transient = subprocess.CompletedProcess(
+            cmd,
+            1,
+            stdout="",
+            stderr="The timestamp service is not available.",
+        )
+        ok = subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+        with (
+            mock.patch.object(sma, "_run", side_effect=[transient, transient, ok]) as mock_run,
+            mock.patch.object(sma.time, "sleep") as mock_sleep,
+        ):
+            sma._run_codesign_with_retry(cmd, target, retry_delays=(1, 2, 3))
+        self.assertEqual(mock_run.call_count, 3)
+        self.assertEqual([c.args[0] for c in mock_sleep.call_args_list], [1, 2])
+
+        # Non-transient error fails immediately without sleeping.
+        fatal = subprocess.CompletedProcess(cmd, 1, stdout="", stderr="errSecInternalComponent")
+        with (
+            mock.patch.object(sma, "_run", return_value=fatal) as mock_run,
+            mock.patch.object(sma.time, "sleep") as mock_sleep,
+        ):
+            with self.assertRaises(RuntimeError) as ctx:
+                sma._run_codesign_with_retry(cmd, target, retry_delays=(1, 2, 3))
+        self.assertIn("errSecInternalComponent", str(ctx.exception))
+        self.assertEqual(mock_run.call_count, 1)
+        mock_sleep.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
