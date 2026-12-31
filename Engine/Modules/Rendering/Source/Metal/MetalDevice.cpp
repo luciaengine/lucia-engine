@@ -710,7 +710,7 @@ std::string MetalDevice::GetHardwareDescription() const
     {
         return {};
     }
-    return std::string(m_Device->name()->utf8String()) + "  Metal 3";
+    return std::string(m_Device->name()->utf8String()) + (UsesMetal4() ? "  Metal 4" : "  Metal 3");
 }
 
 void MetalDevice::PrintCapabilityReport() const
