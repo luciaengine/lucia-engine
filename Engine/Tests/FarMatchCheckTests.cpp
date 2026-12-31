@@ -499,6 +499,35 @@ TEST(FarMatchCheck, TheFoldKeepsTheLargestDensityAndTheLowestThinShare)
     EXPECT_EQ(size.ThinPartsKeptDirection, 5u);
 }
 
+// Equal scores folded in opposite order keep the smaller direction index on every measure.
+TEST(FarMatchCheck, TheFoldBreaksTiesByLowestDirectionRegardlessOfOrder)
+{
+    constexpr uint32 kCovered = 100u;
+    FarMatchScore tiedA = ScoreOf(kCovered, 0.0f, 0.0f, 0.05f);
+    tiedA.ReferenceCoverage = 100.0f;
+    tiedA.CandidateCoverage = 108.0f;
+    tiedA.ThinPartsKept = 0.5f;
+    FarMatchScore tiedB = ScoreOf(kCovered, 0.0f, 0.0f, 0.05f);
+    tiedB.ReferenceCoverage = 100.0f;
+    tiedB.CandidateCoverage = 92.0f;
+    tiedB.ThinPartsKept = 0.5f;
+
+    FarMatchSizeRecord forward;
+    EXPECT_TRUE(FoldFarMatchScore(forward, tiedA, 2u));
+    EXPECT_TRUE(FoldFarMatchScore(forward, tiedB, 67u));
+
+    FarMatchSizeRecord reverse;
+    EXPECT_TRUE(FoldFarMatchScore(reverse, tiedB, 67u));
+    EXPECT_TRUE(FoldFarMatchScore(reverse, tiedA, 2u));
+
+    EXPECT_EQ(forward, reverse);
+    EXPECT_EQ(forward.TolerantOverlapDirection, 2u);
+    EXPECT_EQ(forward.OverlapDirection, 2u);
+    EXPECT_EQ(forward.LuminanceDirection, 2u);
+    EXPECT_EQ(forward.DensityDirection, 2u);
+    EXPECT_EQ(forward.ThinPartsKeptDirection, 2u);
+}
+
 // One record, three presets: each looser preset reads a match size at least as large, with no bake.
 TEST(FarMatchCheck, LooserThresholdsReadALargerMatchSizeFromOneRecord)
 {

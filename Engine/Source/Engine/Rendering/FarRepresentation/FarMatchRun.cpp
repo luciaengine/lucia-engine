@@ -198,7 +198,15 @@ FarMatchRun::Step FarMatchRun::Advance(RG::RGFrame& frame, RenderServices& servi
     for (const std::unique_ptr<Pass>& pass : m_Passes)
         if (pass->Declared && !pass->Scored)
             Collect(*pass);
-    if (std::all_of(m_Passes.begin(), m_Passes.end(), [](const std::unique_ptr<Pass>& pass) { return pass->Scored; }))
+    // Fold completed passes strictly in direction order so the record does not depend on job completion timing.
+    while (m_NextFoldPass < m_Passes.size() && m_Passes[m_NextFoldPass]->Scored)
+    {
+        Pass& pass = *m_Passes[m_NextFoldPass];
+        Fold(pass);
+        pass.Scores.reset();
+        ++m_NextFoldPass;
+    }
+    if (m_NextFoldPass == m_Passes.size())
     {
         // Every pass that drew the far material has read back, so its graphs have run.
         m_Material.reset();
@@ -324,9 +332,7 @@ void FarMatchRun::Collect(Pass& pass)
     {
         if (!pass.ScoreTask.IsDone())
             return;
-        Fold(pass);
         pass.ScoreTask = {};
-        pass.Scores.reset();
         pass.Scored = true;
         return;
     }
@@ -360,7 +366,9 @@ void FarMatchRun::Fold(const Pass& pass)
         if (!FoldFarMatchScore(size, score, direction) || !m_HasAnchor || pass.Size != m_AnchorSize)
             continue;
         const float response = score.NormalResponseDifference();
-        if (std::fabs(response) > std::fabs(m_Record.NormalResponse))
+        const float absResponse = std::fabs(response);
+        const float absBest = std::fabs(m_Record.NormalResponse);
+        if (absResponse > absBest || (absResponse == absBest && direction < m_Record.NormalResponseDirection))
         {
             m_Record.NormalResponse = response;
             m_Record.NormalResponseDirection = direction;

@@ -73,6 +73,7 @@ class FarMatchRun
     std::size_t m_AnchorSize = 0;
     bool m_HasAnchor = false;
     Vector<std::unique_ptr<Pass>> m_Passes;
+    std::size_t m_NextFoldPass = 0;
     FarMatchRecord m_Record;
     uint32 m_PassesDeclared = 0;
 };

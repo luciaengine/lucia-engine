@@ -116,29 +116,36 @@ bool FoldFarMatchScore(FarMatchSizeRecord& size, const FarMatchScore& score, uin
         ++size.Unscored;
         return false;
     }
-    if (score.TolerantOverlap < size.TolerantOverlap)
+    if (score.TolerantOverlap < size.TolerantOverlap ||
+        (score.TolerantOverlap == size.TolerantOverlap && direction < size.TolerantOverlapDirection))
     {
         size.TolerantOverlap = score.TolerantOverlap;
         size.TolerantOverlapDirection = direction;
     }
-    if (score.Overlap < size.Overlap)
+    if (score.Overlap < size.Overlap || (score.Overlap == size.Overlap && direction < size.OverlapDirection))
     {
         size.Overlap = score.Overlap;
         size.OverlapDirection = direction;
     }
     const float luminance = score.LuminanceDifference();
-    if (std::fabs(luminance) > std::fabs(size.Luminance))
+    const float absLuminance = std::fabs(luminance);
+    const float absBestLuminance = std::fabs(size.Luminance);
+    if (absLuminance > absBestLuminance ||
+        (absLuminance == absBestLuminance && direction < size.LuminanceDirection))
     {
         size.Luminance = luminance;
         size.LuminanceDirection = direction;
     }
     const float density = score.Density();
-    if (std::fabs(density) > std::fabs(size.Density))
+    const float absDensity = std::fabs(density);
+    const float absBestDensity = std::fabs(size.Density);
+    if (absDensity > absBestDensity || (absDensity == absBestDensity && direction < size.DensityDirection))
     {
         size.Density = density;
         size.DensityDirection = direction;
     }
-    if (score.ThinPartsKept < size.ThinPartsKept)
+    if (score.ThinPartsKept < size.ThinPartsKept ||
+        (score.ThinPartsKept == size.ThinPartsKept && direction < size.ThinPartsKeptDirection))
     {
         size.ThinPartsKept = score.ThinPartsKept;
         size.ThinPartsKeptDirection = direction;
