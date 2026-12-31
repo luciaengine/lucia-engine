@@ -297,7 +297,7 @@ class PathTracingService
     void RebuildMaterialFlags(const MaterialSystem* materials);
     ViewBuffers* EnsureViewBuffers(uint32_t viewId, uint32_t width, uint32_t height,
                                    uint32_t denoisePasses, bool& outResized);
-    bool EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height, bool useRadianceCache);
+    bool EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height, bool needsExtendedState);
     bool CanUseWavefront(const ResolvedPathTracingSettings& settings) const;
     Rendering::ComputePipelineId MaterialPipeline(Rendering::ComputePipelineId full, bool meshOnly) const;
 

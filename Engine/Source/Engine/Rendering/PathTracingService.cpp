@@ -2166,7 +2166,7 @@ bool PathTracingService::CanUseWavefront(const ResolvedPathTracingSettings& sett
            m_WfDeltaPipeline.IsValid() && m_WfDeltaMeta && m_WfResolvePipeline.IsValid() && m_WfResolveMeta;
 }
 
-bool PathTracingService::EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height, bool useRadianceCache)
+bool PathTracingService::EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width, uint32_t height, bool needsExtendedState)
 {
     const size_t totalPx = std::max<size_t>(1u, static_cast<size_t>(width) * static_cast<size_t>(height));
     const uint32_t storageUsage = static_cast<uint32_t>(Rendering::BufferUsage::Storage);
@@ -2176,8 +2176,8 @@ bool PathTracingService::EnsureWavefrontBuffers(ViewBuffers& vb, uint32_t width,
         return EnsureOwnedBuffer(m_Device, buf, cap, std::max<size_t>(needed, 128u), usage,
                                  Rendering::BufferMemoryUsage::DeviceLocal, Rendering::BufferCreateFlags::None, name);
     };
-    // WfIndex places the two optional cache fields after all first-bounce guides.
-    const size_t stateVectors = useRadianceCache ? 11u : 9u;
+    // WfIndex places slots 9 and 10 (radiance cache training and mirror PSR) after the first-bounce guides.
+    const size_t stateVectors = needsExtendedState ? 11u : 9u;
     return alloc(vb.WfCountersBuf, vb.WfCountersBytes, 8u * 16u, counterUsage, "PathTracing.WF.Counters") &&
            alloc(vb.WfStateBuf, vb.WfStateBytes, totalPx * stateVectors * 16u,
                  storageUsage | static_cast<uint32_t>(Rendering::BufferUsage::TransferSrc), "PathTracing.WF.State") &&
@@ -2971,8 +2971,12 @@ Rendering::RenderGraph::RGTexture PathTracingService::DeclareViewPass(
     const bool compactColor = resolveCoverage && spp == 1u;
 
     const bool useRtPipeline = m_RtPipeline && m_RtPipeline->IsValid() && !useCheckerboard;
+    // Mirror PSR and radiance cache training both write slots 9 and 10 whenever WfDirectHdr() is false.
+    const bool needsExtendedWfState =
+        useRadianceCache || settings.Accumulate || runDenoise || useRestirGi || useCheckerboard || spp > 1u;
     const bool useWavefront =
-        !useRtPipeline && CanUseWavefront(settings) && EnsureWavefrontBuffers(*vb, traceW, traceH, useRadianceCache);
+        !useRtPipeline && CanUseWavefront(settings) &&
+        EnsureWavefrontBuffers(*vb, traceW, traceH, needsExtendedWfState);
 
     const uint32_t effectiveMaxBounces = (useRadianceCache && maxBounces == 2u) ? 3u : maxBounces;
     const uint32_t wfBounceCap =
