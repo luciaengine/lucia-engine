@@ -1020,6 +1020,26 @@ void RenderServices::AddFrameSamplers(ResolvedPassResources& resources)
     add(HashStringId("ge_pointClampSampler"), m_Textures->GetSampler(Rendering::SamplerPreset::PointClamp));
 }
 
+void RenderServices::AddFallbackBuffers(ResolvedPassResources& resources) const
+{
+    for (const auto& [nameId, buffer] : m_FallbackBuffers)
+    {
+        if (!buffer.IsValid())
+            continue;
+        bool present = false;
+        for (const auto& entry : resources.Buffers)
+        {
+            if (entry.Name == nameId)
+            {
+                present = true;
+                break;
+            }
+        }
+        if (!present)
+            resources.Buffers.PushBack({nameId, buffer, 0, 0});
+    }
+}
+
 ResolvedPassResources RenderServices::BuildPassResourcesRG(
     Rendering::RenderGraph::RGFrame& frame,
     Rendering::ViewId viewId,
@@ -1034,8 +1054,7 @@ ResolvedPassResources RenderServices::BuildPassResourcesRG(
     if (!m_Device)
         return resources;
 
-    for (const auto& [nameId, buf] : m_FallbackBuffers)
-        UpsertPassBuffer(resources, nameId, buf);
+    AddFallbackBuffers(resources);
 
     if (const auto* pv = m_ViewRegistry.FindPerView(viewId))
     {

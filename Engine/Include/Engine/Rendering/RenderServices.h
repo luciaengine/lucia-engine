@@ -1838,6 +1838,10 @@ class RenderServices
     /// table. A pass that binds a frame texture (the shadow maps, the IBL cubes, the scene depth)
     /// outside the world pass calls this too: those textures are separate images.
     void AddFrameSamplers(ResolvedPassResources& resources);
+    /// Adds the engine's zero/default fallback UBOs and SSBOs for any binding name not already
+    /// present in `resources.Buffers`. Passes outside BuildPassResourcesRG call this after
+    /// binding their pass-specific buffers so standard PBR shaders resolve optional world buffers.
+    void AddFallbackBuffers(ResolvedPassResources& resources) const;
 
     // 1x1 kMaxShadowCascades-layer D32 array, every texel at reverse-Z far, for
     // binding ge_shadowMapArray on frames with no live cascade array. Every
