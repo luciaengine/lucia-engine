@@ -51964,9 +51964,10 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
         const ViewReadbackResult wfImg = runMode(true, viewId, 1u);
         EXPECT_TRUE(IsComputePipelineWarm(*device, "PathTracing.WF.Delta.Standard.MeshOnly"));
 
-        // Identical sample sequences on fresh views. A zero-energy directional
-        // light selects the general loop without changing the visible result.
-        // Leave the first 64 lights out of range and cover both halves of the next mask.
+        // Identical sample sequences on fresh views. A zero-energy area light
+        // disables light compaction and selects the general loop without
+        // changing the visible result. Leave the first 64 lights out of range
+        // and cover both halves of the next mask.
         const ViewId localView = rs.Views().AllocateView("PTLocal", camId);
         const ViewId mixedView = rs.Views().AllocateView("PTMixed", camId);
         rs.Views().SetViewWorldId(localView, 2u);
@@ -51981,7 +51982,18 @@ TEST(RenderPipelineDeclareTests, PathTracingServiceWavefrontSplitKernelMatchesMe
             light.castsShadows = 0u;
             rs.SubmitLight(2u, light);
             if (i == 128)
-                light.type = Components::LightType::Directional;
+            {
+                light.type = Components::LightType::Area;
+                light.areaShape = Components::AreaLightShape::Rectangle;
+                light.areaWidth = 1.0f;
+                light.areaHeight = 1.0f;
+                light.rightWS[0] = 1.0f;
+                light.rightWS[1] = 0.0f;
+                light.rightWS[2] = 0.0f;
+                light.upWS[0] = 0.0f;
+                light.upWS[1] = 1.0f;
+                light.upWS[2] = 0.0f;
+            }
             rs.SubmitLight(3u, light);
         }
         // The first accumulated frame must ignore all earlier unaccumulated samples.
