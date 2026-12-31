@@ -28,6 +28,7 @@
 #include "../Source/Metal/Metal4/Metal4CommandList.h"
 #include "../Source/Metal/Metal4/Metal4Context.h"
 #include "../Source/Metal/Metal4/Metal4Recording.h"
+#include "../Source/Metal/Metal4/Metal4Support.h"
 #include "../Source/Metal/MetalArgumentBufferLayout.h"
 #include "../Source/Metal/MetalDirectBindings.h"
 #include "../Source/Metal/MetalCommand/MetalCommandList.h"
@@ -93,12 +94,12 @@ struct MetalCommandListTestAccess
 
     static MTL::Stages PendingBarrierAfter(const Metal4CommandList& list)
     {
-        return list.m_PendingBarrierAfter;
+        return list.m_PendingBarriers.AllAfterStages();
     }
 
     static MTL::Stages PendingBarrierBefore(const Metal4CommandList& list)
     {
-        return list.m_PendingBarrierBefore;
+        return list.m_PendingBarriers.AllBeforeStages();
     }
 
     static uint32_t CurrentEncoderWaitCount(const Metal4CommandList& list)
@@ -10303,4 +10304,67 @@ TEST(MetalRenderGraph, MakeWindowRGFrameEnablesDedicatedAsyncComputeByDefault)
     EXPECT_GT(frame.Stats().SubmissionsMade, 1u);
 
     device->Shutdown();
+}
+
+TEST(Metal4Barriers, VisibilitySeparatesWriteAndExecutionOnlyHazards)
+{
+    ResourceBarrier writeBarrier{};
+    writeBarrier.type = ResourceBarrier::Memory;
+    writeBarrier.stateBefore = ResourceState::UnorderedAccess;
+    writeBarrier.stateAfter = ResourceState::ShaderResource;
+    writeBarrier.srcAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderWrite);
+    writeBarrier.dstAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderRead);
+    EXPECT_EQ(Metal4BarrierVisibility(writeBarrier), MTL4::VisibilityOptionDevice);
+
+    ResourceBarrier executionOnlyBarrier{};
+    executionOnlyBarrier.type = ResourceBarrier::Memory;
+    executionOnlyBarrier.stateBefore = ResourceState::ShaderResource;
+    executionOnlyBarrier.stateAfter = ResourceState::UnorderedAccess;
+    executionOnlyBarrier.srcAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderRead);
+    executionOnlyBarrier.dstAccessMask = static_cast<uint64_t>(ResourceAccessMask::ShaderWrite);
+    EXPECT_EQ(Metal4BarrierVisibility(executionOnlyBarrier), MTL4::VisibilityOptionNone);
+}
+
+TEST(Metal4Barriers, PendingBucketsPreserveIndependentProducerConsumerPairs)
+{
+    Metal4PendingBarrierBuckets buckets;
+    buckets.Add(MTL::StageDispatch, MTL::StageDispatch, MTL4::VisibilityOptionDevice);
+    buckets.Add(MTL::StageFragment, MTL::StageFragment, MTL4::VisibilityOptionNone);
+    EXPECT_EQ(buckets.Count(), 2u);
+
+    std::array<Metal4PendingBarrierEntry, Metal4PendingBarrierBuckets::kMaxBuckets> drained{};
+    const uint32_t renderCount =
+        buckets.DrainForEncoder(MTL::StageVertex | MTL::StageFragment, drained.data(), drained.size());
+    ASSERT_EQ(renderCount, 1u);
+    EXPECT_EQ(drained[0].After, MTL::StageFragment);
+    EXPECT_EQ(drained[0].Before, MTL::StageFragment);
+    EXPECT_EQ(drained[0].Visibility, MTL4::VisibilityOptionNone);
+
+    // Compute bucket must remain untouched with Device visibility.
+    EXPECT_EQ(buckets.Count(), 1u);
+    EXPECT_EQ(buckets.AllAfterStages(), MTL::StageDispatch);
+    EXPECT_EQ(buckets.AllBeforeStages(), MTL::StageDispatch);
+    const uint32_t computeCount = buckets.DrainForEncoder(MTL::StageDispatch, drained.data(), drained.size());
+    ASSERT_EQ(computeCount, 1u);
+    EXPECT_EQ(drained[0].After, MTL::StageDispatch);
+    EXPECT_EQ(drained[0].Before, MTL::StageDispatch);
+    EXPECT_EQ(drained[0].Visibility, MTL4::VisibilityOptionDevice);
+    EXPECT_TRUE(buckets.Empty());
+}
+
+TEST(Metal4Barriers, DispatchIndirectNarrowedToDispatchStage)
+{
+    const uint64_t computeIndirectMask =
+        static_cast<uint64_t>(PipelineStageMask::DrawIndirect) |
+        static_cast<uint64_t>(PipelineStageMask::ComputeShader);
+    EXPECT_EQ(Metal4StagesForEngineMask(computeIndirectMask), MTL::StageDispatch);
+
+    const uint64_t graphicsIndirectMask =
+        static_cast<uint64_t>(PipelineStageMask::DrawIndirect) |
+        static_cast<uint64_t>(PipelineStageMask::GraphicsVertex);
+    const MTL::Stages graphicsStages = Metal4StagesForEngineMask(graphicsIndirectMask);
+    EXPECT_NE(graphicsStages & MTL::StageVertex, 0u);
+    EXPECT_NE(graphicsStages & MTL::StageObject, 0u);
+    EXPECT_NE(graphicsStages & MTL::StageMesh, 0u);
+    EXPECT_NE(graphicsStages & MTL::StageDispatch, 0u);
 }

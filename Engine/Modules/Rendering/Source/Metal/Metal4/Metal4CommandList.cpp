@@ -140,8 +140,8 @@ void Metal4CommandList::Begin()
     m_IndexMtlBuffer = nullptr;
     m_PushConstantBytes = 0;
     m_PushConstantsDirty = false;
-    m_PendingBarrierAfter = 0;
-    m_PendingBarrierBefore = 0;
+    m_PendingBarriers.Clear();
+    m_PendingEncoderBarriers.Clear();
     m_Timestamps.Reset();
     m_IndirectCount.BeginCommandBuffer();
 }
@@ -360,8 +360,7 @@ void Metal4CommandList::EndComputeEncoder()
     EndEncoderTimestamps();
     m_ComputeEncoder->release();
     m_ComputeEncoder = nullptr;
-    m_PendingEncoderBarrierAfter = 0;
-    m_PendingEncoderBarrierBefore = 0;
+    m_PendingEncoderBarriers.Clear();
     m_Timestamps.LatchEncoderEnd();
 }
 
@@ -398,8 +397,8 @@ MTL4::CommandBuffer* Metal4CommandList::BeginExternalEncoding()
         return nullptr;
     m_Timestamps.MarkWork();
     EndActiveEncoders();
-    m_PendingBarrierAfter = 0;
-    m_PendingBarrierBefore = 0;
+    m_PendingBarriers.Clear();
+    m_PendingEncoderBarriers.Clear();
     if (MTL4::ComputeCommandEncoder* encoder = m_CommandBuffer->computeCommandEncoder())
     {
         encoder->barrierAfterQueueStages(MTL::StageAll, MTL::StageDispatch, MTL4::VisibilityOptionDevice);
@@ -424,26 +423,30 @@ void Metal4CommandList::EndExternalEncoding()
 void Metal4CommandList::FlushBarriers(MTL4::CommandEncoder* encoder, MTL::Stages encoderStages)
 {
     m_EncoderFences.Flush(encoder, encoderStages);
-    if (encoder == m_ComputeEncoder && m_PendingEncoderBarrierBefore != 0)
+    std::array<Metal4PendingBarrierEntry, Metal4PendingBarrierBuckets::kMaxBuckets> drained{};
+    if (encoder == m_ComputeEncoder && !m_PendingEncoderBarriers.Empty())
     {
-        const MTL::Stages after = m_PendingEncoderBarrierAfter & encoderStages;
-        const MTL::Stages beforeInEncoder = m_PendingEncoderBarrierBefore & encoderStages;
-        if (after != 0 && beforeInEncoder != 0)
-            encoder->barrierAfterEncoderStages(after, beforeInEncoder, MTL4::VisibilityOptionDevice);
-        m_PendingEncoderBarrierAfter = 0;
-        m_PendingEncoderBarrierBefore = 0;
+        const uint32_t encoderCount =
+            m_PendingEncoderBarriers.DrainForEncoder(encoderStages, drained.data(), drained.size());
+        for (uint32_t i = 0; i < encoderCount; ++i)
+        {
+            const MTL::Stages after = drained[i].After & encoderStages;
+            if (after != 0 && drained[i].Before != 0)
+                encoder->barrierAfterEncoderStages(after, drained[i].Before, drained[i].Visibility);
+        }
     }
-    const MTL::Stages before = m_PendingBarrierBefore & encoderStages;
-    if (m_PendingBarrierAfter == 0 || before == 0)
+    if (m_PendingBarriers.Empty())
         return;
-    encoder->barrierAfterQueueStages(m_PendingBarrierAfter, before, MTL4::VisibilityOptionDevice);
-    // Earlier commands of the same encoder are not part of the queue's earlier work.
-    const MTL::Stages afterInEncoder = m_PendingBarrierAfter & encoderStages;
-    if (afterInEncoder != 0 && encoder == m_ComputeEncoder)
-        encoder->barrierAfterEncoderStages(afterInEncoder, before, MTL4::VisibilityOptionDevice);
-    m_PendingBarrierBefore &= ~encoderStages;
-    if (m_PendingBarrierBefore == 0)
-        m_PendingBarrierAfter = 0;
+    const uint32_t queueCount = m_PendingBarriers.DrainForEncoder(encoderStages, drained.data(), drained.size());
+    for (uint32_t i = 0; i < queueCount; ++i)
+    {
+        const Metal4PendingBarrierEntry& entry = drained[i];
+        encoder->barrierAfterQueueStages(entry.After, entry.Before, entry.Visibility);
+        // Earlier commands of the same encoder are not part of the queue's earlier work.
+        const MTL::Stages afterInEncoder = entry.After & encoderStages;
+        if (afterInEncoder != 0 && encoder == m_ComputeEncoder)
+            encoder->barrierAfterEncoderStages(afterInEncoder, entry.Before, entry.Visibility);
+    }
 }
 
 MetalIndirectCommandArena::UploadRange Metal4CommandList::AllocateUpload(size_t bytes)
@@ -500,7 +503,7 @@ void Metal4CommandList::BeginRenderPass(const RenderPassDesc& desc)
     // Encoded ahead of the render encoder: the pass's counted draws execute what it encodes.
     m_PassMayDrawIndirectCount = desc.mayDrawIndirectCount;
     if (desc.mayDrawIndirectCount)
-        m_IndirectCount.PrepareRenderPass(m_CommandBuffer, m_EncoderFences, m_PendingBarrierAfter);
+        m_IndirectCount.PrepareRenderPass(m_CommandBuffer, m_EncoderFences, m_PendingBarriers.AllAfterStages());
     m_Timestamps.MarkWork();
     m_RenderEncoder = m_CommandBuffer->renderCommandEncoder(rpd); // autoreleased
     rpd->release();
@@ -1331,6 +1334,7 @@ void Metal4CommandList::Barrier(const ResourceBarrier& barrier)
 {
     const MTL::Stages source = Metal4BarrierSourceStages(barrier);
     const MTL::Stages destination = Metal4BarrierDestinationStages(barrier);
+    const MTL4::VisibilityOptions visibility = Metal4BarrierVisibility(barrier);
     // A render-graph barrier covers every later consumer, including passes that reuse the same
     // sampled layout without another barrier, and Metal 4 fences do not carry
     // MTL4VisibilityOptionDevice for compute texture writes consumed through aliased views (such as
@@ -1349,7 +1353,7 @@ void Metal4CommandList::Barrier(const ResourceBarrier& barrier)
         {
             const MTL::Stages consumerStages = destination & (MTL::StageDispatch | kRenderEncoderStages);
             if (consumerStages != 0)
-                StageBarrier(MTL::StageDispatch, consumerStages);
+                StageBarrier(MTL::StageDispatch, consumerStages, MTL4::VisibilityOptionDevice);
         }
     }
     // An open translation waited only for the writers known when it was encoded.
@@ -1360,21 +1364,15 @@ void Metal4CommandList::Barrier(const ResourceBarrier& barrier)
         // A barrier orders all earlier work in its source stages, not only the named resource. In
         // the open compute encoder that costs an encoder barrier, not a queue barrier.
         if (m_ComputeEncoder != nullptr)
-        {
-            m_PendingEncoderBarrierAfter |= source;
-            m_PendingEncoderBarrierBefore |= destination;
-        }
+            m_PendingEncoderBarriers.Add(source, destination, visibility);
         return;
     }
-    StageBarrier(source, destination);
+    StageBarrier(source, destination, visibility);
 }
 
-void Metal4CommandList::StageBarrier(MTL::Stages after, MTL::Stages before)
+void Metal4CommandList::StageBarrier(MTL::Stages after, MTL::Stages before, MTL4::VisibilityOptions visibility)
 {
-    if (after == 0 || before == 0)
-        return;
-    m_PendingBarrierAfter |= after;
-    m_PendingBarrierBefore |= before;
+    m_PendingBarriers.Add(after, before, visibility);
 }
 
 void Metal4CommandList::BarrierBatch(const std::vector<ResourceBarrier>& barriers)
