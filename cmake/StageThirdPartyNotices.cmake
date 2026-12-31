@@ -318,6 +318,51 @@ _ge_notice_copy(
     "${GE_SOURCE_DIR}/Packages/ravine/Licenses/Ravine-MIT.txt"
     "${GE_NOTICES_DEST}/Ravine/LICENSE.txt")
 _ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/film-stocks/Licenses/SPEKTRAFILM_LICENSE.txt"
+    "${GE_NOTICES_DEST}/FilmStocks/SPEKTRAFILM_LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/film-stocks/Licenses/CHANGELOG.txt"
+    "${GE_NOTICES_DEST}/FilmStocks/CHANGELOG.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/grounds-js/Licenses/LICENSE.txt"
+    "${GE_NOTICES_DEST}/GroundsJS/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/grounds-js/Licenses/NOTICE.txt"
+    "${GE_NOTICES_DEST}/GroundsJS/NOTICE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/alltag-js/Licenses/LICENSE.txt"
+    "${GE_NOTICES_DEST}/AlltagJS/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/anima-js/Licenses/LICENSE.txt"
+    "${GE_NOTICES_DEST}/AnimaJS/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/anima-js/Licenses/THIRD_PARTY.md"
+    "${GE_NOTICES_DEST}/AnimaJS/THIRD_PARTY.md")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/firey-js/Licenses/LICENSE.txt"
+    "${GE_NOTICES_DEST}/FireyJS/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/geolo-js/Licenses/LICENSE.txt"
+    "${GE_NOTICES_DEST}/GeoloJS-Package/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/konstrukt-js/Licenses/LICENSE.txt"
+    "${GE_NOTICES_DEST}/KonstruktJS/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/konstrukt-js/Licenses/SPLIT-RAIL-LICENSE.txt"
+    "${GE_NOTICES_DEST}/KonstruktJS/SPLIT-RAIL-LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/optimize-three/Licenses/LICENSE.txt"
+    "${GE_NOTICES_DEST}/OptimizeThree/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/watery-js/Licenses/LICENSE.txt"
+    "${GE_NOTICES_DEST}/WateryJS/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/weeds-js/Licenses/LICENSE.txt"
+    "${GE_NOTICES_DEST}/WeedsJS/LICENSE.txt")
+_ge_notice_copy(
+    "${GE_SOURCE_DIR}/Packages/afntc/Licenses/LICENSE.txt"
+    "${GE_NOTICES_DEST}/AF-NTC/LICENSE.txt")
+_ge_notice_copy(
     "${GE_SOURCE_DIR}/Licenses/SierraWater-MIT.txt"
     "${GE_NOTICES_DEST}/SierraWater/LICENSE.txt")
 _ge_notice_copy(
