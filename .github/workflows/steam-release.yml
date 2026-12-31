@@ -445,7 +445,7 @@ jobs:
             preset: macos-x64-ninja
             xcode: ''
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 330
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
         with:
@@ -558,7 +558,7 @@ jobs:
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Build Release (Steam)
         shell: bash
-        run: cmake --build "$RUNNER_TEMP/lucia-steam-build" --target Editor Player --parallel 4
+        run: cmake --build "$RUNNER_TEMP/lucia-steam-build" --target Editor Player --parallel ${{ matrix.arch == 'x86_64' && 3 || 4 }}
       - name: Stage macOS bundles
         shell: bash
         run: |

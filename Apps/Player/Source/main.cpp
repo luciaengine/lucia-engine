@@ -20,7 +20,9 @@
 #include "Engine/Build/PackagedGameLayout.h"
 #include "Logger/FileSink.h"
 #include "Logger/Logger.h"
+#if defined(GE_ENABLE_MIMALLOC) && GE_ENABLE_MIMALLOC
 #include "Memory/MimallocBootstrap.h"
+#endif
 #include "Platform/DiscreteGpuPreference.h"
 #include "Platform/Thread.h"
 #include "Scripting/NativeAotScriptsLibrary.h"
@@ -301,6 +303,7 @@ static int PlayerMainImpl(int argc, char** argv)
         Logger::Log::Initialize(logCfg);
     }
 
+#if defined(GE_ENABLE_MIMALLOC) && GE_ENABLE_MIMALLOC
     if (const int mimallocVersion = GameEngine::Memory::GetActiveMimallocVersion(); mimallocVersion > 0)
     {
         Logger::Log::Info(
@@ -310,6 +313,7 @@ static int PlayerMainImpl(int argc, char** argv)
             mimallocVersion % 100,
             GameEngine::Memory::IsMimallocRedirected() ? "yes" : "no");
     }
+#endif
 #if LOGGER_ENABLE_FILE_LOGGING
     Logger::DeferredSink& heldLogRecords = GameEngine::StartPlayerLog();
 #endif
