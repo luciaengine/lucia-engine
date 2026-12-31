@@ -106,11 +106,17 @@ bool Metal4Context::Initialize()
                              compilerError != nullptr ? compilerError->localizedDescription()->utf8String()
                                                       : "unknown error");
     }
+    constexpr uint32_t kDefaultTextureViewPoolCapacity = 4096;
+    if (!m_TextureViewPool.Initialize(m_Device, kDefaultTextureViewPoolCapacity))
+    {
+        Logger::Log::Warning("Metal4Context: MTLTextureViewPool unavailable; bindless view pool disabled");
+    }
     return true;
 }
 
 void Metal4Context::Shutdown()
 {
+    m_TextureViewPool.Shutdown();
     for (MTL::ResidencySet* set : m_AttachedSets)
     {
         for (MTL4::CommandQueue* queue : m_Queues)

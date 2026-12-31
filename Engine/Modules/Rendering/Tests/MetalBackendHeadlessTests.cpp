@@ -29,6 +29,7 @@
 #include "../Source/Metal/Metal4/Metal4Context.h"
 #include "../Source/Metal/Metal4/Metal4Recording.h"
 #include "../Source/Metal/Metal4/Metal4Support.h"
+#include "../Source/Metal/Metal4/Metal4TextureViewPool.h"
 #include "../Source/Metal/MetalArgumentBufferLayout.h"
 #include "../Source/Metal/MetalDirectBindings.h"
 #include "../Source/Metal/MetalCommand/MetalCommandList.h"
@@ -10519,4 +10520,62 @@ TEST(MetalSwapchainPolicy, SteamOverlayCompatibilityOverridesFramebufferOnly)
     EXPECT_TRUE(MetalSwapchain::ResolveFramebufferOnly(true, false, false));
     EXPECT_FALSE(MetalSwapchain::ResolveFramebufferOnly(false, true, true));
     EXPECT_FALSE(MetalSwapchain::ResolveFramebufferOnly(true, true, true));
+}
+
+TEST(Metal4TextureViewPool, ContiguousResourceIdsAndCopyWorkOnHardware)
+{
+    const GameEngine::Rendering::Tests::ScopedEnvVar metal4Mode("GE_METAL_DISABLE_METAL4", "0");
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+        GTEST_SKIP() << "Metal backend unavailable";
+    auto* metalDevice = dynamic_cast<MetalDevice*>(device.get());
+    ASSERT_NE(metalDevice, nullptr);
+    if (!metalDevice->UsesMetal4())
+        GTEST_SKIP() << "Requires Metal 4 command path";
+
+    Metal4Context* context = metalDevice->GetMetal4Context();
+    ASSERT_NE(context, nullptr);
+    Metal4TextureViewPool* pool = context->GetTextureViewPool();
+    ASSERT_NE(pool, nullptr);
+    ASSERT_TRUE(pool->IsValid());
+    const uint64_t baseId = pool->BaseResourceID();
+    ASSERT_NE(baseId, 0u);
+
+    TextureDesc td{};
+    td.width = 16;
+    td.height = 16;
+    td.mipLevels = 1;
+    td.arrayLayers = 1;
+    td.sampleCount = 1;
+    td.format = static_cast<uint32_t>(TextureFormat::RGBA8_UNORM);
+    td.usage = static_cast<uint32_t>(TextureUsage::ShaderResource);
+    const TextureHandle texA = device->CreateTexture(td);
+    const TextureHandle texB = device->CreateTexture(td);
+    ASSERT_TRUE(texA.IsValid());
+    ASSERT_TRUE(texB.IsValid());
+    const MetalTexture* recA = metalDevice->GetMetalTexture(texA);
+    const MetalTexture* recB = metalDevice->GetMetalTexture(texB);
+    ASSERT_NE(recA, nullptr);
+    ASSERT_NE(recB, nullptr);
+    MTL::Texture* mtlA = recA->texture;
+    MTL::Texture* mtlB = recB->texture;
+    ASSERT_NE(mtlA, nullptr);
+    ASSERT_NE(mtlB, nullptr);
+
+    const uint64_t slot3 = pool->SetTextureView(3, mtlA);
+    const uint64_t slot7 = pool->SetTextureView(7, mtlB);
+    EXPECT_EQ(slot3, baseId + 3);
+    EXPECT_EQ(slot7, baseId + 7);
+    EXPECT_EQ(pool->SetTextureView(pool->Capacity(), mtlA), 0u);
+
+    Metal4TextureViewPool dstPool;
+    ASSERT_TRUE(dstPool.Initialize(metalDevice->GetMTLDevice(), 8, "Test.Metal4.CopyPool"));
+    EXPECT_TRUE(dstPool.CopyViewsFrom(*pool, 3, 2, 1));
+    EXPECT_FALSE(dstPool.CopyViewsFrom(*pool, pool->Capacity() - 1, 4, 0));
+    EXPECT_FALSE(dstPool.CopyViewsFrom(*pool, 3, 8, 2));
+    dstPool.Shutdown();
+
+    device->DestroyTexture(texB);
+    device->DestroyTexture(texA);
+    device->Shutdown();
 }
