@@ -5,6 +5,11 @@
 #include "Panels/LucAiCanvas/LucAiGraphNode.h"
 
 #include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.h"
+#include "Panels/LucAiCanvas/CanvasBoard/OhMyGameBoardBridge.h"
+#include "Panels/LucAiCanvas/Generation/CanvasOhMyGameGenerator.h"
+#include "Panels/ConfirmActionModal.h"
+#include "LoopbackServer.h"
+#include <nlohmann/json.hpp>
 #include "Assets/AssetCreation.h"
 #include "Collaboration/SceneCollaborationSession.h"
 #include "MediaWorkspaces/MediaWorkspacePanel.h"
@@ -1952,6 +1957,399 @@ TEST(LucAiCanvasTests, SingleTaskRunShowsPauseAndStopInToolbarRunStripAndNode)
     EXPECT_TRUE(panel->FindById("LucAiStop"_sid)->HasClass("hidden"));
     EXPECT_TRUE(panel->FindById("LucAiStripPause"_sid)->HasClass("hidden"));
     EXPECT_TRUE(panel->FindById("LucAiStripStop"_sid)->HasClass("hidden"));
+}
+
+TEST(LucAiCanvasTests, PlansOhMyGameImageVideoAnd3DTasksWithoutCloudCredentials)
+{
+    Graph::Model graph;
+    graph.KindId = kGraphKind;
+    auto prompt = Node("p1", kPrompt, {{kPromptPort, Graph::PortDirection::Out, "prompt", {}, {}}});
+    prompt.Parameters[kText] = "Mossy temple courtyard";
+
+    auto img = Node("img1", kGenerate, {
+        {kPromptPort, Graph::PortDirection::In, "prompt", {}, {}},
+        {kReferencePort, Graph::PortDirection::In, "image", {}, {}},
+        {kImagePort, Graph::PortDirection::Out, "image", {}, {}}
+    });
+    img.Parameters[kImageBackend] = kOhMyGameImageBackend;
+
+    auto vid = Node("vid1", kGenerateVideo, {
+        {kPromptPort, Graph::PortDirection::In, "prompt", {}, {}},
+        {kReferencePort, Graph::PortDirection::In, "image", {}, {}},
+        {kVideoPort, Graph::PortDirection::Out, "video", {}, {}}
+    });
+    vid.Parameters[kVideoBackend] = kOhMyGameVideoBackend;
+
+    auto mdl = Node("mdl1", kGenerate3D, {
+        {kPromptPort, Graph::PortDirection::In, "prompt", {}, {}},
+        {kReferencePort, Graph::PortDirection::In, "image", {}, {}},
+        {kModelPort, Graph::PortDirection::Out, "model", {}, {}}
+    });
+    mdl.Parameters[kModelBackend] = kOhMyGameModelBackend;
+
+    graph.Nodes.push_back(std::move(prompt));
+    graph.Nodes.push_back(std::move(img));
+    graph.Nodes.push_back(std::move(vid));
+    graph.Nodes.push_back(std::move(mdl));
+    graph.Links.push_back({"l1", "p1", kPromptPort, "img1", kPromptPort, {}});
+    graph.Links.push_back({"l2", "p1", kPromptPort, "vid1", kPromptPort, {}});
+    graph.Links.push_back({"l3", "p1", kPromptPort, "mdl1", kPromptPort, {}});
+
+    const CanvasRun run = PlanRun(graph);
+    ASSERT_TRUE(run.Error.empty()) << run.Error;
+    ASSERT_EQ(run.Tasks.size(), 3u);
+    for (const auto& task : run.Tasks)
+        EXPECT_TRUE(task.OhMyGame) << task.NodeId;
+}
+
+TEST(LucAiCanvasTests, ImportsAndExportsOhMyGameBoardJson)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("lucai-omg-board"));
+    const std::filesystem::path omgMedia = temp.Path() / ".ohmygame" / "media";
+    std::filesystem::create_directories(omgMedia);
+    const std::filesystem::path assetFile = omgMedia / "hero.png";
+    {
+        std::ofstream out(assetFile, std::ios::binary);
+        out << "fake-png-bytes";
+    }
+
+    const nlohmann::json boardJson = {
+        {"board", {
+            {"id", "board-1"},
+            {"name", "Hero Concept"},
+            {"nodes", nlohmann::json::array({
+                {
+                    {"id", "n-text"},
+                    {"type", "text"},
+                    {"position", {{"x", 10}, {"y", 20}}},
+                    {"data", {{"text", "Cyberpunk courier"}}}
+                },
+                {
+                    {"id", "n-img"},
+                    {"type", "image"},
+                    {"position", {{"x", 320}, {"y", 20}}},
+                    {"data", {{"assetId", "asset-hero"}, {"prompt", "Cyberpunk courier"}, {"aspectRatio", "16:9"}}}
+                },
+                {
+                    {"id", "n-vid"},
+                    {"type", "video"},
+                    {"position", {{"x", 640}, {"y", 20}}},
+                    {"data", {{"prompt", "Slow camera push"}, {"aspectRatio", "16:9"}}}
+                },
+                {
+                    {"id", "n-3d"},
+                    {"type", "model-3d"},
+                    {"position", {{"x", 960}, {"y", 20}}},
+                    {"data", {{"prompt", "Stylized drone"}}}
+                }
+            })},
+            {"edges", nlohmann::json::array({
+                {{"id", "e1"}, {"source", "n-text"}, {"target", "n-img"}}
+            })}
+        }},
+        {"assets", {
+            {"asset-hero", {{"path", ".ohmygame/media/hero.png"}, {"name", "hero.png"}}}
+        }}
+    };
+
+    Graph::Model imported;
+    const OhMyGameBoardSyncResult sync = ImportOhMyGameBoardJson(boardJson.dump(), temp.Path(), imported);
+    ASSERT_TRUE(sync.Error.empty()) << sync.Error;
+    EXPECT_EQ(sync.BoardId, "board-1");
+    EXPECT_EQ(sync.BoardName, "Hero Concept");
+    ASSERT_NE(imported.FindNode("n-text"), nullptr);
+    ASSERT_NE(imported.FindNode("n-img"), nullptr);
+    ASSERT_NE(imported.FindNode("n-vid"), nullptr);
+    ASSERT_NE(imported.FindNode("n-3d"), nullptr);
+    EXPECT_EQ(imported.FindNode("n-img")->Parameters[kImageBackend], kOhMyGameImageBackend);
+    EXPECT_EQ(imported.FindNode("n-vid")->Parameters[kVideoBackend], kOhMyGameVideoBackend);
+    EXPECT_EQ(imported.FindNode("n-3d")->Parameters[kModelBackend], kOhMyGameModelBackend);
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / "Assets" / "AIBoard" / "OhMyGame" / "asset-hero.png"));
+    // Synthesized prompt nodes for video and 3D inline prompts:
+    EXPECT_NE(imported.FindNode("n-vid_prompt"), nullptr);
+    EXPECT_NE(imported.FindNode("n-3d_prompt"), nullptr);
+
+    const std::string editsStr = BuildOhMyGameBoardEditsJson(imported, temp.Path());
+    const nlohmann::json edits = nlohmann::json::parse(editsStr, nullptr, false);
+    ASSERT_TRUE(edits.is_array());
+    bool sawAdd = false;
+    bool sawConnect = false;
+    for (const auto& op : edits)
+    {
+        if (op["op"] == "add") sawAdd = true;
+        if (op["op"] == "connect") sawConnect = true;
+    }
+    EXPECT_TRUE(sawAdd);
+    EXPECT_TRUE(sawConnect);
+}
+
+TEST(LucAiCanvasTests, GenerateOhMyGameCanvasMediaHandlesSyncAsyncAndCancel)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("lucai-omg-gen"));
+    std::filesystem::create_directories(temp.Path() / "Assets");
+    const std::filesystem::path produced = temp.Path() / "produced.png";
+    {
+        std::ofstream out(produced, std::ios::binary);
+        out << "png-output";
+    }
+
+    std::atomic<int> mode{0}; // 0=sync, 1=async, 2=cancel
+    std::atomic<int> polls{0};
+    std::atomic<bool> cancelPosted{false};
+    std::atomic<bool> sawYesParam{false};
+    LoopbackServer server([&](LoopbackServer& srv, SocketHandle client) {
+        const std::string req = srv.LastRequest();
+        auto send = [&](const char* status, const std::string& body) {
+            const std::string resp = std::string("HTTP/1.1 ") + status +
+                                     "\r\nContent-Type: application/json\r\nContent-Length: " +
+                                     std::to_string(body.size()) + "\r\nConnection: close\r\n\r\n" + body;
+            LoopbackServer::Send(client, resp);
+        };
+        if (req.find("POST /v1/call/gen_image") != std::string::npos)
+        {
+            if (req.find("yes=1") != std::string::npos)
+                sawYesParam.store(true);
+            if (mode.load() == 0)
+            {
+                const nlohmann::json body = {{"ok", true}, {"result", {{"text", "done"}, {"files", {produced.string()}}}}};
+                send("200 OK", body.dump());
+            }
+            else
+            {
+                send("202 Accepted", R"({"ok":true,"job":{"id":"j1","status":"running"}})");
+            }
+            return;
+        }
+        if (req.find("POST /v1/jobs/j1/cancel") != std::string::npos)
+        {
+            cancelPosted.store(true);
+            send("200 OK", R"({"ok":true})");
+            return;
+        }
+        if (req.find("GET /v1/jobs/j1") != std::string::npos)
+        {
+            if (mode.load() == 1 && ++polls >= 1)
+            {
+                const nlohmann::json body = {
+                    {"ok", true},
+                    {"job", {{"id", "j1"}, {"status", "succeeded"}, {"result", {{"files", {produced.string()}}}}}}
+                };
+                send("200 OK", body.dump());
+                return;
+            }
+            send("200 OK", R"({"ok":true,"job":{"id":"j1","status":"running"}})");
+            return;
+        }
+        send("404 Not Found", R"({"ok":false})");
+    });
+
+    Editor::OhMyGame::Endpoint endpoint{1, server.Url(), "tok", 1, ""};
+    GenerationTask task;
+    task.NodeId = "img1";
+    task.Prompt = "Stone arch";
+    task.AspectRatio = "16:9";
+    task.OhMyGame = true;
+
+    std::atomic<bool> cancel{false};
+    const GenerationResult syncRes = GenerateOhMyGameCanvasMedia(task, temp.Path(), cancel, &endpoint);
+    ASSERT_TRUE(syncRes.Error.empty()) << syncRes.Error;
+    EXPECT_TRUE(sawYesParam.load());
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / syncRes.File));
+    EXPECT_TRUE(syncRes.File.generic_string().starts_with("Assets/AIBoard/OhMyGame/"));
+
+    mode.store(1);
+    const GenerationResult asyncRes = GenerateOhMyGameCanvasMedia(task, temp.Path(), cancel, &endpoint);
+    ASSERT_TRUE(asyncRes.Error.empty()) << asyncRes.Error;
+    EXPECT_GE(polls.load(), 1);
+    EXPECT_TRUE(std::filesystem::exists(temp.Path() / asyncRes.File));
+
+    mode.store(2);
+    std::thread canceller([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        cancel.store(true);
+    });
+    const GenerationResult cancelRes = GenerateOhMyGameCanvasMedia(task, temp.Path(), cancel, &endpoint);
+    canceller.join();
+    EXPECT_EQ(cancelRes.Error, "Cancelled.");
+    EXPECT_TRUE(cancelPosted.load());
+}
+
+TEST(LucAiCanvasTests, GraphCanvasPanToolPansViewportOnLeftDragWithoutSelectingNodes)
+{
+    Graph::Model graph;
+    graph.KindId = kGraphKind;
+    auto node = Node("n1", kPrompt, {{kPromptPort, Graph::PortDirection::Out, "prompt", {}, {}}});
+    node.PositionX = 100.0f;
+    node.PositionY = 100.0f;
+    graph.Nodes.push_back(std::move(node));
+
+    GraphCanvas canvas(&graph);
+    canvas.SetPanZoom(0.0f, 0.0f, 1.0f);
+    canvas.SetPanToolActive(true);
+    EXPECT_TRUE(canvas.IsPanToolActive());
+
+    UIEvent down{};
+    down.Id = kEventMouseDown;
+    down.Button = 0;
+    down.X = 120.0f;
+    down.Y = 120.0f;
+    canvas.DispatchEvent(down);
+
+    UIEvent move{};
+    move.Id = kEventMouseMove;
+    move.X = 180.0f;
+    move.Y = 150.0f;
+    canvas.DispatchEvent(move);
+
+    UIEvent up{};
+    up.Id = kEventMouseUp;
+    up.Button = 0;
+    up.X = 180.0f;
+    up.Y = 150.0f;
+    canvas.DispatchEvent(up);
+
+    float panX = 0.0f, panY = 0.0f, zoom = 0.0f;
+    canvas.GetPanZoom(panX, panY, zoom);
+    EXPECT_NEAR(panX, 60.0f, 1.0f);
+    EXPECT_NEAR(panY, 30.0f, 1.0f);
+    EXPECT_TRUE(canvas.GetSelectedNodeIds().empty());
+    EXPECT_NEAR(graph.Nodes.front().PositionX, 100.0f, 0.1f);
+    EXPECT_NEAR(graph.Nodes.front().PositionY, 100.0f, 0.1f);
+
+    canvas.SetPanToolActive(false);
+    EXPECT_FALSE(canvas.IsPanToolActive());
+}
+
+TEST(LucAiCanvasTests, TaskListCancelButtonOpensConfirmModalAndRemovesTaskOnConfirm)
+{
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("lucai-task-cancel-confirm"));
+    std::filesystem::create_directories(workspace.Path() / "Assets");
+    std::filesystem::create_directories(workspace.Path() / ".Editor");
+
+    Graph::Model graph;
+    graph.KindId = kGraphKind;
+    auto prompt = Node("p1", kPrompt, {{kPromptPort, Graph::PortDirection::Out, "prompt", {}, {}}});
+    prompt.Parameters[kText] = "Glowing crystal";
+    auto gen = Node("g1", kGenerate, {
+        {kPromptPort, Graph::PortDirection::In, "prompt", {}, {}},
+        {kReferencePort, Graph::PortDirection::In, "image", {}, {}},
+        {kImagePort, Graph::PortDirection::Out, "image", {}, {}}
+    });
+    gen.PositionX = 280.0f;
+    graph.Nodes.push_back(std::move(prompt));
+    graph.Nodes.push_back(std::move(gen));
+    graph.Links.push_back({"link-1", "p1", kPromptPort, "g1", kPromptPort, {}});
+
+    UIRegistration::RegisterBuiltInControls();
+    EngineCore& engine = EngineCore::GetInstance();
+    if (!engine.IsInitialized())
+    {
+        ApplicationConfig config{};
+        config.AssetDirectory = (workspace.Path() / "Assets").string();
+        config.WorkspaceDirectory = workspace.Path().string();
+        config.EnableEditor = true;
+        ASSERT_TRUE(engine.Initialize(config));
+    }
+
+    const auto editorRoot = GetCurrentEditorProjectPaths().projectEditorRoot;
+    std::filesystem::create_directories(editorRoot);
+    const auto workflowPath = editorRoot / "LucAiCanvas.graph";
+    struct WorkflowRestore
+    {
+        std::filesystem::path Path;
+        bool HadOriginal = false;
+        std::string OriginalContent;
+        ~WorkflowRestore()
+        {
+            if (HadOriginal)
+                (void)FileSystem::ReplaceFileContents(Path, OriginalContent);
+            else
+            {
+                std::error_code ec;
+                std::filesystem::remove(Path, ec);
+            }
+        }
+    } restore{workflowPath};
+    std::error_code ec;
+    if (std::filesystem::exists(workflowPath, ec))
+    {
+        restore.HadOriginal = true;
+        (void)ReadFileTextShared(workflowPath, restore.OriginalContent);
+    }
+    ASSERT_TRUE(FileSystem::ReplaceFileContents(workflowPath, Graph::ToJson(graph)));
+
+    AssetManager& assets = engine.GetAssetManager();
+    AssetSourceDesc editorSource;
+    editorSource.Alias = "editor";
+    editorSource.Root = ApplicationPaths::GetInstallAssetsRoot();
+    assets.RegisterSource(editorSource);
+    assets.WaitForStartupScan("editor");
+
+    UIManager manager{nullptr, &assets};
+    UndoRedoService undo;
+    auto ownedPanel = std::make_unique<LucAiCanvasPanel>();
+    auto* panel = ownedPanel.get();
+    panel->SetUndoRedoService(&undo);
+    manager.SetRoot(std::move(ownedPanel));
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 1280.0f, 720.0f);
+    panel->OnPostLayout();
+
+    auto pump = [&](int times) {
+        for (int i = 0; i < times; ++i)
+        {
+            assets.Update();
+            manager.DrainDeferredActionsOnce();
+            panel->Update();
+        }
+    };
+    auto click = [](UIElement* el) {
+        auto* btn = dynamic_cast<Button*>(el);
+        ASSERT_NE(btn, nullptr);
+        btn->TriggerClick();
+    };
+
+    for (int i = 0; i < 200 && !panel->FindById("LucAiTaskCancel:g1"_sid); ++i)
+    {
+        pump(1);
+        if (!panel->FindById("LucAiTaskCancel:g1"_sid))
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    UIElement* cancelBtn = panel->FindById("LucAiTaskCancel:g1"_sid);
+    ASSERT_NE(cancelBtn, nullptr);
+
+    GraphCanvas* canvas = nullptr;
+    if (UIElement* host = panel->FindById("LucAiGraphHost"_sid))
+    {
+        for (const auto& child : host->GetChildren())
+            if ((canvas = dynamic_cast<GraphCanvas*>(child.get())))
+                break;
+    }
+    ASSERT_NE(canvas, nullptr);
+    ASSERT_NE(canvas->GetModel(), nullptr);
+
+    // Click cancel -> confirmation modal opens.
+    click(cancelBtn);
+    pump(3);
+    auto* modal = dynamic_cast<ConfirmActionModal*>(panel->FindById("LucAiTaskCancelConfirm"_sid));
+    ASSERT_NE(modal, nullptr);
+    EXPECT_TRUE(modal->IsVisible());
+
+    // Dismiss modal -> task remains.
+    modal->ChooseCancel();
+    pump(3);
+    EXPECT_FALSE(modal->IsVisible());
+    EXPECT_NE(canvas->GetModel()->FindNode("g1"), nullptr);
+    EXPECT_NE(panel->FindById("LucAiTask:g1"_sid), nullptr);
+
+    // Click cancel again and confirm -> task is removed.
+    click(panel->FindById("LucAiTaskCancel:g1"_sid));
+    pump(3);
+    ASSERT_TRUE(modal->IsVisible());
+    modal->ChooseConfirm();
+    pump(4);
+    EXPECT_FALSE(modal->IsVisible());
+    EXPECT_EQ(canvas->GetModel()->FindNode("g1"), nullptr);
+    EXPECT_EQ(panel->FindById("LucAiTask:g1"_sid), nullptr);
 }
 
 } // namespace GameEngine::Editor::LucAi

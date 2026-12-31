@@ -271,6 +271,36 @@
     pointer-events: none;
 }
 
+.lucai-icon-cancel {
+    background-image: url("editor:Icons/xclose.svg");
+    background-image-tint: var(--ui_icon_tint_standard);
+}
+
+.lucai-task-cancel {
+    width: 22px;
+    min-width: 22px;
+    height: 22px;
+    min-height: 22px;
+    padding: 0;
+    border-radius: 4px;
+    border-width: 0;
+    background-color: transparent;
+    flex-shrink: 0;
+    align-self: center;
+}
+
+.lucai-task-cancel:hover {
+    background-color: var(--lucai-highlight);
+}
+
+.lucai-task-cancel:hover .lucai-icon {
+    background-image-tint: var(--ui_icon_tint_hover);
+}
+
+.lucai-task-cancel:disabled .lucai-icon {
+    background-image-tint: var(--ui_color_text_disabled);
+}
+
 .lucai-details {
     width: 250px;
     flex-shrink: 0;
@@ -938,3 +968,104 @@
 .lucai-render-end-icon {
     order: 1;
 }
+
+.lucai-graph-stage {
+    position: relative;
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.lucai-graph-host {
+    flex-grow: 1;
+    min-width: 0;
+    min-height: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.lucai-floating-bar-wrap {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 16px;
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    pointer-events: none;
+    z-index: 50;
+}
+
+.lucai-floating-bar {
+    pointer-events: auto;
+    flex-direction: row;
+    align-items: center;
+    height: 40px;
+    padding: 0 12px;
+    gap: 4px;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: var(--lucai-divider);
+    background-color: var(--lucai-side);
+}
+
+.lucai-floating-button {
+    width: 30px;
+    min-width: 30px;
+    height: 30px;
+    min-height: 30px;
+    padding: 0;
+    border-radius: 15px;
+    border-width: 0;
+    background-color: transparent;
+}
+
+.lucai-floating-button:hover {
+    background-color: var(--lucai-highlight);
+}
+
+.lucai-floating-button .lucai-icon {
+    background-image-tint: var(--ui_icon_tint_standard);
+}
+
+.lucai-floating-button:hover .lucai-icon {
+    background-image-tint: var(--ui_icon_tint_hover);
+}
+
+.lucai-floating-active {
+    background-color: var(--lucai-highlight);
+}
+
+.lucai-floating-active .lucai-icon {
+    background-image-tint: var(--ui_icon_tint_active);
+}
+
+.lucai-floating-divider {
+    width: 1px;
+    height: 18px;
+    margin: 0 6px;
+    background-color: var(--lucai-divider);
+}
+
+.lucai-floating-zoom {
+    min-width: 44px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0 6px;
+    border-width: 0;
+    background-color: transparent;
+    color: var(--lucai-muted);
+    font-size: var(--ui_font_size_small);
+}
+
+.lucai-floating-zoom:hover {
+    color: var(--lucai-ink);
+    background-color: var(--lucai-highlight);
+    border-radius: 6px;
+}
+
+.lucai-icon-select { background-image: url("editor:Icons/arrowmouse.svg"); }
+.lucai-icon-hand { background-image: url("editor:Icons/hand.svg"); }

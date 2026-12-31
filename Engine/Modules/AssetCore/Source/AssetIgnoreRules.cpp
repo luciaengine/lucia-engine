@@ -228,6 +228,7 @@ AssetIgnoreRules AssetIgnoreRules::CreateDefault()
         ".Cache",
         ".MyEngine",
         ".Editor",
+        ".ohmygame",
         "CMakeFiles", // a CMake build tree's own sources (CMakeCXXCompilerId.cpp defines main)
         ".vcpkg",
         "node_modules",

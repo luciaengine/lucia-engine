@@ -44,6 +44,7 @@ inline constexpr char kDefaultRatio[] = "1:1";
 inline constexpr char kImageBackend[] = "imageBackend";
 inline constexpr char kCloudImageBackend[] = "Gemini Cloud";
 inline constexpr char kLocalImageBackend[] = "Qwen Image Local";
+inline constexpr char kOhMyGameImageBackend[] = "OhMyGame";
 inline constexpr char kImageResolution[] = "imageResolution";
 inline constexpr std::array<std::string_view, 4> kImageResolutions{"Standard", "Compact", "Large", "2K"};
 inline constexpr char kImageSteps[] = "imageSteps";
@@ -55,6 +56,10 @@ inline constexpr std::array<std::string_view, 8> kImageLoraScales{"0.2", "0.4", 
 inline constexpr char kVideoBackend[] = "videoBackend";
 inline constexpr char kCloudVideoBackend[] = "MiniMax H3 Cloud";
 inline constexpr char kLocalVideoBackend[] = "MiniMax H3 Local";
+inline constexpr char kOhMyGameVideoBackend[] = "OhMyGame";
+inline constexpr char kModelBackend[] = "modelBackend";
+inline constexpr char kDefaultModelBackend[] = "Configured 3D Provider";
+inline constexpr char kOhMyGameModelBackend[] = "OhMyGame";
 inline constexpr char kVideoResolution[] = "resolution";
 inline constexpr char kVideoDuration[] = "duration";
 inline constexpr char kDefaultVideoRatio[] = "16:9";
@@ -98,6 +103,7 @@ struct GenerationTask
     bool Video = false;
     bool LocalVideo = false;
     bool LocalImage = false;
+    bool OhMyGame = false;
     bool Model = false;
     std::string LoraPath;
     float LoraScale = 1.0f;

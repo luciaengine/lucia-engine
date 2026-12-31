@@ -11,6 +11,7 @@
 #include "Providers/CliSessionProvider.h"
 #include "Providers/CodexSessionProvider.h"
 #include "Providers/HarnessSessionProvider.h"
+#include "Providers/OhMyGameSessionProvider.h"
 #include "Providers/OpenAiCompatibleProvider.h"
 #include "Providers/TensorFoldConnection.h"
 #include "Providers/IAgentProvider.h"
@@ -909,6 +910,8 @@ void AiAssistantSetupPage::ShowOptionsSummary(const std::string& providerId)
         summary += "no model set";
     else if (providerId == HarnessSessionProvider::kId)
         summary += "Harness's own model";
+    else if (providerId == OhMyGameSessionProvider::kId)
+        summary += "OhMyGame's own model";
     else if (providerId == TensorFoldConnection::kId)
         summary += "the model the server serves";
     else

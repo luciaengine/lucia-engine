@@ -12,6 +12,9 @@
 #include "LucAiGraphNode.h"
 #include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardCollaboration.h"
 #include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.h"
+#include "Panels/LucAiCanvas/CanvasBoard/OhMyGameBoardBridge.h"
+#include "Panels/LucAiCanvas/Generation/CanvasOhMyGameGenerator.h"
+#include "Editor/OhMyGame/OhMyGameClient.h"
 
 #include "AssetCore/GUID.h"
 
@@ -64,7 +67,7 @@ constexpr float kFramePadding = 12.0f;
 constexpr float kFrameHeaderHeight = 36.0f;
 constexpr auto kAssetSource = "editor";
 const std::vector<std::string> kRatios{kDefaultRatio, "3:2", "2:3", "4:3", "3:4", "16:9", "9:16"};
-const std::vector<std::string> kImageBackends{kCloudImageBackend, kLocalImageBackend};
+const std::vector<std::string> kImageBackends{kCloudImageBackend, kLocalImageBackend, kOhMyGameImageBackend};
 const std::vector<std::string> kImageResolutionOptions(kImageResolutions.begin(), kImageResolutions.end());
 const std::vector<std::string> kImageLoraScaleOptions(kImageLoraScales.begin(), kImageLoraScales.end());
 constexpr const char* kBrowseImageLoraAction = "__browse_image_lora__";
@@ -72,7 +75,8 @@ constexpr const char* kBrowseImageLoraAction = "__browse_image_lora__";
 const std::vector<std::string> kVideoRatioOptions(kVideoRatios.begin(), kVideoRatios.end());
 const std::vector<std::string> kVideoResolutionOptions(kVideoResolutions.begin(), kVideoResolutions.end());
 const std::vector<std::string> kLocalVideoResolutionOptions{"768P", "480P", "Max"};
-const std::vector<std::string> kVideoBackends{kCloudVideoBackend, kLocalVideoBackend};
+const std::vector<std::string> kVideoBackends{kCloudVideoBackend, kLocalVideoBackend, kOhMyGameVideoBackend};
+const std::vector<std::string> kModelBackends{kDefaultModelBackend, kOhMyGameModelBackend};
 const std::vector<std::string> kModelTopologyOptions(kModelTopologies.begin(), kModelTopologies.end());
 const std::vector<std::string> kModelRiggingOptions(kModelRiggings.begin(), kModelRiggings.end());
 const std::vector<std::string> kModelAnimationOptions(kModelAnimations.begin(), kModelAnimations.end());
@@ -252,6 +256,10 @@ LucAiCanvasPanel::~LucAiCanvasPanel()
         m_Cancel->store(true);
     if (m_Job.IsValid())
         m_Job.Cancel();
+    if (m_OhMyGameSyncCancel)
+        m_OhMyGameSyncCancel->store(true);
+    if (m_OhMyGameSyncJob.IsValid())
+        m_OhMyGameSyncJob.Cancel();
 }
 
 void LucAiCanvasPanel::SetUndoRedoService(UndoRedoService* undo)
@@ -600,7 +608,11 @@ void LucAiCanvasPanel::BindLayout()
                 m_MoveEdit = m_Undo->BeginInteractiveEdit("Move AI Board nodes", MakeHistoryTarget());
         });
         canvas->SetOnNodeDragEnded([this] { m_MoveEdit.Commit(); });
-        canvas->SetOnGeometryChanged([this] { RefreshFrames(false); });
+        canvas->SetOnGeometryChanged([this] {
+            RefreshFrames(false);
+            RefreshFloatingZoom();
+        });
+        canvas->SetFrameSafeInsets(0.f, 0.f, 0.f, 72.f);
         const auto initialResult = std::ranges::find_if(m_Graph.Nodes, [this](const Graph::Node& node) {
             return IsGenerator(node) && !TaskOutput(node).empty();
         });
@@ -617,6 +629,8 @@ void LucAiCanvasPanel::BindLayout()
         m_Canvas = MakeWeakRef(canvas.get());
         BoardLayout::Mount(*host, std::move(canvas));
         RefreshFrames(true);
+        SetCanvasPanTool(m_PanToolActive);
+        RefreshFloatingZoom();
     }
 
     auto scroll = FindById<ScrollView>("LucAiInspectorScroll"_sid).Get();
@@ -709,6 +723,25 @@ void LucAiCanvasPanel::BindLayout()
     bind("LucAiAddModel"_sid, [this] { AddNode(kGenerate3D); });
     bind("LucAiExport"_sid, [this] { ExportBoard(); });
     bind("LucAiImport"_sid, [this] { ChooseBoardToImport(); });
+    bind("LucAiPullOhMyGame"_sid, [this] { PullFromOhMyGame(); });
+    bind("LucAiPushOhMyGame"_sid, [this] { PushToOhMyGame(); });
+    bind("LucAiToolSelect"_sid, [this] { SetCanvasPanTool(false); });
+    bind("LucAiToolPan"_sid, [this] { SetCanvasPanTool(true); });
+    bind("LucAiFloatingAddPrompt"_sid, [this] { AddNode(kPrompt); });
+    bind("LucAiFloatingAddReference"_sid, [this] { AddNode(kReference); });
+    bind("LucAiFloatingAddGenerate"_sid, [this] { AddNode(kGenerate); });
+    bind("LucAiFloatingZoom"_sid, [this] {
+        auto* canvas = m_Canvas.Get();
+        if (!canvas)
+            return;
+        float panX = 0.f, panY = 0.f, zoom = 1.f;
+        canvas->GetPanZoom(panX, panY, zoom);
+        if (std::abs(zoom - 1.f) < 0.01f)
+            canvas->FrameNodesToFit();
+        else
+            canvas->SetPanZoom(panX, panY, 1.f);
+        RefreshFloatingZoom();
+    });
     bind("LucAiSave"_sid, [this] { SaveWorkflow(); });
     bind("LucAiRun"_sid, [this] { StartRun(false); });
     bind("LucAiRerun"_sid, [this] { StartRun(true); });
@@ -843,6 +876,7 @@ void LucAiCanvasPanel::BindLayout()
     bindOptions("LucAiVideoRatio"_sid, kRatio, kVideoRatioOptions);
     bindOptions("LucAiVideoResolution"_sid, kVideoResolution, kVideoResolutionOptions);
     bindOptions("LucAiModelTopology"_sid, kModelTopology, kModelTopologyOptions);
+    bindOptions("LucAiModelBackend"_sid, kModelBackend, kModelBackends);
     bindOptions("LucAiModelRigging"_sid, kModelRigging, kModelRiggingOptions);
     bindOptions("LucAiModelAnimation"_sid, kModelAnimation, kModelAnimationOptions);
     bindOptions("LucAiModelFormat"_sid, kModelFormat, kModelFormatOptions);
@@ -958,6 +992,135 @@ bool LucAiCanvasPanel::SaveWorkflow()
     m_Dirty = false;
     SetStatus("Workflow saved.");
     return true;
+}
+
+void LucAiCanvasPanel::SetCanvasPanTool(bool pan)
+{
+    m_PanToolActive = pan;
+    if (auto* canvas = m_Canvas.Get())
+        canvas->SetPanToolActive(pan);
+    SetClass(FindById("LucAiToolSelect"_sid), "lucai-floating-active", !pan);
+    SetClass(FindById("LucAiToolPan"_sid), "lucai-floating-active", pan);
+}
+
+void LucAiCanvasPanel::RefreshFloatingZoom()
+{
+    auto* canvas = m_Canvas.Get();
+    if (!canvas)
+        return;
+    float panX = 0.f, panY = 0.f, zoom = 1.f;
+    canvas->GetPanZoom(panX, panY, zoom);
+    const std::string text = std::to_string(static_cast<int>(std::lround(zoom * 100.f))) + "%";
+    if (text == m_LastZoomText)
+        return;
+    m_LastZoomText = text;
+    if (auto* button = FindById<Button>("LucAiFloatingZoom"_sid).Get())
+        button->SetText(text);
+}
+
+void LucAiCanvasPanel::PullFromOhMyGame()
+{
+    if (m_Cancel || m_BoardReadOnly || !m_Undo || !m_WorkflowReadable || m_ProjectRoot.empty())
+        return;
+    if (m_OhMyGameSyncJob.IsValid())
+    {
+        SetStatus("An OhMyGame sync is already running.");
+        return;
+    }
+    if (!m_Channel)
+        return;
+    m_OhMyGameSyncCancel = std::make_shared<std::atomic<bool>>(false);
+    SetStatus("Pulling board from OhMyGame…");
+    m_OhMyGameSyncJob = m_Channel->Submit([root = m_ProjectRoot, cancel = m_OhMyGameSyncCancel] {
+        OhMyGameSyncResult out;
+        out.IsPull = true;
+        const auto endpoint = Editor::OhMyGame::ResolveRunningEndpoint({}, cancel.get());
+        if (!endpoint)
+        {
+            out.Error = "OhMyGame is not running. Start OhMyGame (`omg open`) first.";
+            return out;
+        }
+        const auto sync = PullOhMyGameBoard(*endpoint, root, {}, out.Board, cancel.get());
+        out.Error = sync.Error;
+        out.NodeCount = sync.NodeCount;
+        out.EdgeCount = sync.EdgeCount;
+        return out;
+    });
+}
+
+void LucAiCanvasPanel::PushToOhMyGame()
+{
+    if (m_Cancel || m_BoardReadOnly || !m_WorkflowReadable || m_ProjectRoot.empty())
+        return;
+    if (m_OhMyGameSyncJob.IsValid())
+    {
+        SetStatus("An OhMyGame sync is already running.");
+        return;
+    }
+    if (!m_Channel)
+        return;
+    m_TextEdit.Commit();
+    if (auto* canvas = m_Canvas.Get())
+        canvas->FlushDeferredModelMutation();
+    const Graph::Model snapshot = m_Graph;
+    m_OhMyGameSyncCancel = std::make_shared<std::atomic<bool>>(false);
+    SetStatus("Pushing board to OhMyGame…");
+    m_OhMyGameSyncJob = m_Channel->Submit([root = m_ProjectRoot, snapshot, cancel = m_OhMyGameSyncCancel] {
+        OhMyGameSyncResult out;
+        out.IsPull = false;
+        const auto endpoint = Editor::OhMyGame::ResolveRunningEndpoint({}, cancel.get());
+        if (!endpoint)
+        {
+            out.Error = "OhMyGame is not running. Start OhMyGame (`omg open`) first.";
+            return out;
+        }
+        out.Error = PushOhMyGameBoard(*endpoint, root, {}, snapshot, cancel.get());
+        out.NodeCount = snapshot.Nodes.size();
+        out.EdgeCount = snapshot.Links.size();
+        return out;
+    });
+}
+
+void LucAiCanvasPanel::UpdateOhMyGameSync()
+{
+    if (!m_OhMyGameSyncJob.IsValid() || !m_OhMyGameSyncJob.IsDone())
+        return;
+    OhMyGameSyncResult result;
+    const bool got = m_OhMyGameSyncJob.TryGetResult(result);
+    m_OhMyGameSyncJob = {};
+    m_OhMyGameSyncCancel.reset();
+    if (!got)
+    {
+        SetStatus("OhMyGame sync did not return a result.");
+        return;
+    }
+    if (!result.Error.empty())
+    {
+        SetStatus(result.Error);
+        return;
+    }
+    if (!result.IsPull)
+    {
+        SetStatus("Pushed " + std::to_string(result.NodeCount) + " nodes and " +
+                  std::to_string(result.EdgeCount) + " edges to OhMyGame.");
+        return;
+    }
+    if (!m_Undo || m_Cancel || m_BoardReadOnly)
+        return;
+    auto edit = m_Undo->BeginInteractiveEdit("Pull OhMyGame board", MakeHistoryTarget());
+    if (!edit)
+    {
+        SetStatus("Finish the current edit before pulling from OhMyGame.");
+        return;
+    }
+    edit.Preview([this, &result] { ApplyBoardModel(std::move(result.Board)); });
+    edit.Commit();
+    if (auto* canvas = m_Canvas.Get())
+        canvas->FrameNodesToFit();
+    RefreshFloatingZoom();
+    SaveWorkflow();
+    SetStatus("Pulled " + std::to_string(result.NodeCount) + " nodes and " +
+              std::to_string(result.EdgeCount) + " edges from OhMyGame.");
 }
 
 void LucAiCanvasPanel::ExportBoard()
@@ -1737,7 +1900,7 @@ void LucAiCanvasPanel::ApplyView()
 {
     const bool list = m_ListExpanded && !m_Comparing;
     const bool graph = !m_ListExpanded && !m_Comparing;
-    Show(FindById("LucAiGraphHost"_sid), graph);
+    Show(FindById("LucAiGraphStage"_sid), graph);
     Show(FindById("LucAiCompare"_sid), m_Comparing);
     Show(FindById("LucAiGrid"_sid), graph);
     Show(FindById("LucAiWires"_sid), graph);
@@ -1940,12 +2103,108 @@ void LucAiCanvasPanel::RefreshList()
             description->SetText(detail);
             Show(description, m_ListExpanded && !m_Comparing && !detail.empty());
         }
+        if (auto* cancelButton = BoardLayout::Part<Button>(*row, "Cancel"_sid))
+        {
+            const bool isActiveOrQueued = m_Cancel != nullptr && m_NextTask < m_Tasks.size() &&
+                std::any_of(m_Tasks.begin() + static_cast<std::ptrdiff_t>(m_NextTask), m_Tasks.end(),
+                            [&node](const GenerationTask& task) { return task.NodeId == node.Id; });
+            cancelButton->SetId("LucAiTaskCancel:" + node.Id);
+            cancelButton->SetTooltip(isActiveOrQueued ? "Cancel task" : "Remove task");
+            cancelButton->SetEnabled(isActiveOrQueued || (!m_Cancel && !m_BoardReadOnly));
+            cancelButton->RegisterEventHandler(kEventMouseDown, [](UIEvent& e) { e.Stop(); });
+            cancelButton->SetOnClick([this, id = node.Id](UIEvent& e) {
+                e.Stop();
+                PostSafeAction([this, id] { ConfirmCancelTask(id); });
+            });
+        }
         SetClass(row.get(), "lucai-view-active", selected == &node);
         row->SetOnClick([this, id = node.Id](UIEvent&) { SelectTask(id); });
         scroll->AddContent(std::move(row));
     }
     scroll->SetScrollY(offset);
     m_ListDirty = false;
+}
+
+void LucAiCanvasPanel::ConfirmCancelTask(const std::string& id)
+{
+    const auto* node = m_Graph.FindNode(id);
+    if (!node)
+        return;
+    const bool isActiveOrQueued = m_Cancel != nullptr && m_NextTask < m_Tasks.size() &&
+        std::any_of(m_Tasks.begin() + static_cast<std::ptrdiff_t>(m_NextTask), m_Tasks.end(),
+                    [&id](const GenerationTask& task) { return task.NodeId == id; });
+    if (!isActiveOrQueued && (m_Cancel || m_BoardReadOnly))
+        return;
+
+    auto* manager = GetOwnerManager();
+    auto* root = manager ? manager->GetRootElement() : nullptr;
+    auto* modal = root ? ConfirmActionModal::FindOrCreate(*root, "LucAiTaskCancelConfirm") : nullptr;
+    if (!modal)
+        return;
+
+    const std::string name = NodeName(*node);
+    modal->SetOnConfirm([panel = MakeWeakRef(this), id] {
+        if (auto* current = panel.Get())
+            current->CancelOrRemoveTask(id);
+    });
+    if (isActiveOrQueued)
+    {
+        modal->Show("Cancel Task",
+                    "Cancel \"" + name + "\"? If it is currently running, the active run will be stopped.",
+                    "Cancel Task");
+    }
+    else
+    {
+        modal->Show("Remove Task",
+                    "Remove \"" + name + "\" from this board? You can undo this action.",
+                    "Remove");
+    }
+}
+
+void LucAiCanvasPanel::CancelOrRemoveTask(const std::string& id)
+{
+    if (m_Cancel != nullptr)
+    {
+        if (m_NextTask < m_Tasks.size() && m_Tasks[m_NextTask].NodeId == id)
+        {
+            StopRun();
+            return;
+        }
+        const auto start = m_Tasks.begin() + static_cast<std::ptrdiff_t>(std::min(m_NextTask + 1, m_Tasks.size()));
+        const auto it = std::find_if(start, m_Tasks.end(),
+                                     [&id](const GenerationTask& task) { return task.NodeId == id; });
+        if (it == m_Tasks.end())
+            return;
+        const std::string name = it->TaskName.empty() ? id : it->TaskName;
+        m_Tasks.erase(it);
+        m_TaskStatus.InsertOrAssign(id, {"Cancelled", {}});
+        m_ListDirty = true;
+        RefreshRunControls();
+        SetStatus("Cancelled " + name + ".");
+        return;
+    }
+
+    if (m_BoardReadOnly)
+        return;
+    const auto* existing = m_Graph.FindNode(id);
+    if (!existing)
+        return;
+    const std::string name = NodeName(*existing);
+    Edit("Remove task", [&] {
+        std::erase_if(m_Graph.Nodes, [&id](const Graph::Node& node) { return node.Id == id; });
+        std::erase_if(m_Graph.Links, [&id](const Graph::Edge& link) {
+            return link.SourceNodeId == id || link.TargetNodeId == id;
+        });
+        m_TaskStatus.Erase(id);
+        if (auto* canvas = m_Canvas.Get())
+        {
+            canvas->RebuildNodeWidgets();
+            canvas->ReconcileStateWithModel();
+        }
+        OnGraphChanged();
+    });
+    SaveWorkflow();
+    SetStatus("Removed " + name + ". Use Undo to restore it.");
 }
 
 void LucAiCanvasPanel::RefreshResults()
@@ -2339,9 +2598,11 @@ void LucAiCanvasPanel::RefreshSelection()
     }
     if (model)
     {
-        const auto error = ModelBackendConfigurationError();
+        const bool ohMyGameModel = Parameter(*node, kModelBackend) == kOhMyGameModelBackend;
+        const auto error = ohMyGameModel ? std::string() : ModelBackendConfigurationError();
         SetLabel(FindById<Label>("LucAiModelBackendStatus"_sid).Get(),
-                 error.empty() ? ModelBackendDisplayName() + " · Ready" : error);
+                 ohMyGameModel ? "OhMyGame · Local studio"
+                               : (error.empty() ? ModelBackendDisplayName() + " · Ready" : error));
         const auto selectOption = [this, node](StringId id, const char* key, const std::vector<std::string>& options) {
             if (auto* dropdown = FindById<Dropdown>(id).Get())
             {
@@ -2349,6 +2610,7 @@ void LucAiCanvasPanel::RefreshSelection()
                 dropdown->SetSelectedIndexWithoutNotify(option == options.end() ? 0 : static_cast<int>(option - options.begin()));
             }
         };
+        selectOption("LucAiModelBackend"_sid, kModelBackend, kModelBackends);
         selectOption("LucAiModelTopology"_sid, kModelTopology, kModelTopologyOptions);
         selectOption("LucAiModelRigging"_sid, kModelRigging, kModelRiggingOptions);
         selectOption("LucAiModelAnimation"_sid, kModelAnimation, kModelAnimationOptions);
@@ -2825,11 +3087,14 @@ void LucAiCanvasPanel::RefreshRunControls()
     const StringId editControls[] = {
         "LucAiTaskName"_sid, "LucAiPrompt"_sid, "LucAiChooseReference"_sid, "LucAiRatio"_sid,
         "LucAiDelete"_sid, "LucAiAddPrompt"_sid, "LucAiAddReference"_sid, "LucAiAddGenerator"_sid,
-        "LucAiLayout"_sid, "LucAiAddNote"_sid, "LucAiGroup"_sid, "LucAiSave"_sid, "LucAiImport"_sid, "LucAiAddVideo"_sid, "LucAiAddModel"_sid,
+        "LucAiLayout"_sid, "LucAiAddNote"_sid, "LucAiGroup"_sid, "LucAiSave"_sid, "LucAiImport"_sid,
+        "LucAiPullOhMyGame"_sid, "LucAiPushOhMyGame"_sid,
+        "LucAiFloatingAddPrompt"_sid, "LucAiFloatingAddReference"_sid, "LucAiFloatingAddGenerate"_sid,
+        "LucAiAddVideo"_sid, "LucAiAddModel"_sid,
         "LucAiVideoRatio"_sid, "LucAiVideoResolution"_sid, "LucAiVideoDuration"_sid,
         "LucAiVideoBackend"_sid, "LucAiSteps"_sid, "LucAiLocalVideoResolution"_sid, "LucAiReferenceVersion"_sid,
         "LucAiImageBackend"_sid, "LucAiImageResolution"_sid, "LucAiImageSteps"_sid, "LucAiImageLora"_sid, "LucAiImageLoraScale"_sid,
-        "LucAiModelTopology"_sid, "LucAiModelRigging"_sid, "LucAiModelAnimation"_sid, "LucAiModelFormat"_sid,
+        "LucAiModelBackend"_sid, "LucAiModelTopology"_sid, "LucAiModelRigging"_sid, "LucAiModelAnimation"_sid, "LucAiModelFormat"_sid,
         "LucAiUpscaler"_sid, "LucAiUpscale"_sid
     };
     for (const auto id : editControls)
@@ -3027,6 +3292,8 @@ void LucAiCanvasPanel::StartNextTask()
         m_Job = m_Channel->Submit([task = std::move(task), root = m_ProjectRoot, cancel = m_Cancel] {
             if (task.Upscale)
                 return UpscaleCanvasMedia(task, root, *cancel);
+            if (task.OhMyGame)
+                return GenerateOhMyGameCanvasMedia(task, root, *cancel);
             if (task.Model)
                 return GenerateCanvasModel(task, root, *cancel);
             if (task.LocalVideo)
@@ -3231,6 +3498,8 @@ void LucAiCanvasPanel::Update()
         }
     }
     UpdateCollaboration();
+    UpdateOhMyGameSync();
+    RefreshFloatingZoom();
     if (m_ListDirty)
         RefreshList();
     if (m_ResultsDirty)

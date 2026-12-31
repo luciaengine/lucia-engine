@@ -122,7 +122,7 @@ int SubsequenceScore(std::string_view query, std::string_view candidate)
 bool IsIgnoredDirectory(std::string_view name)
 {
     static constexpr std::string_view ignored[] = {
-        ".git", ".svn", ".hg", ".Editor", ".Cache", "build", "build-xcode", "build-macos",
+        ".git", ".svn", ".hg", ".Editor", ".Cache", ".ohmygame", "build", "build-xcode", "build-macos",
         "node_modules", "dependencies", "ThirdParty", "DerivedData", "Library", "Temp", "obj", "bin"};
     return std::find(std::begin(ignored), std::end(ignored), name) != std::end(ignored) ||
            name.starts_with("build-");

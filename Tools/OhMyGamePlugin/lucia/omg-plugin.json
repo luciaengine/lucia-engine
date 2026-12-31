@@ -1,0 +1,79 @@
+{
+  "name": "lucia",
+  "displayName": "Lucia Engine",
+  "version": "0.1.0",
+  "description": {
+    "en": "Work on Lucia Engine projects: detect binaries, build C# scripts, launch the Editor, connect agents via gameengine-mcp, capture screenshots, and stage Web exports"
+  },
+  "about": {
+    "en": "Adds Lucia Engine workflow support to OhMyGame: locates installed Editor, Player, and .NET SDK binaries, compiles project C# scripts with structured diagnostics, launches the Editor with its debug server, exposes the gameengine-mcp configuration for live ECS and scene editing, captures screenshots through the ge CLI, and stages single-threaded WebAssembly builds for browser preview."
+  },
+  "homepage": "https://github.com/lucia-engine/lucia-engine",
+  "try": [
+    {
+      "en": "Check my Lucia Engine project setup, build its C# scripts, and show how to connect the Editor MCP server."
+    }
+  ],
+  "icon": "assets/icon.svg",
+  "categories": ["engine"],
+  "programs": {
+    "editor": {
+      "about": {
+        "en": "Lucia Engine Editor binary (build/<preset>/bin/<config>/Editor.app/Contents/MacOS/Editor on macOS, Editor.exe on Windows)"
+      },
+      "find": [
+        "Editor",
+        "lucia-editor",
+        "/Applications/Lucia Editor.app/Contents/MacOS/Editor",
+        "~/Applications/Lucia Editor.app/Contents/MacOS/Editor",
+        "~/GitHub/lucia-engine/build/*/bin/*/Editor.app/Contents/MacOS/Editor",
+        "C:/Program Files/Lucia Engine/Editor.exe",
+        "%LOCALAPPDATA%/Programs/Lucia Engine/Editor.exe",
+        "/usr/local/bin/lucia-editor"
+      ]
+    },
+    "player": {
+      "about": {
+        "en": "Lucia Engine Player runtime binary"
+      },
+      "find": [
+        "Player",
+        "lucia-player",
+        "/Applications/Lucia Engine/Player",
+        "~/GitHub/lucia-engine/build/*/bin/*/Player",
+        "C:/Program Files/Lucia Engine/Player.exe",
+        "%LOCALAPPDATA%/Programs/Lucia Engine/Player.exe"
+      ]
+    },
+    "dotnet": {
+      "about": {
+        "en": ".NET SDK used to compile Lucia Engine C# scripts"
+      },
+      "find": [
+        "dotnet",
+        "/usr/local/share/dotnet/dotnet",
+        "/opt/homebrew/bin/dotnet",
+        "C:/Program Files/dotnet/dotnet.exe"
+      ]
+    },
+    "node": {
+      "about": {
+        "en": "Node.js 20+ used to run Lucia Engine's gameengine-mcp server and ge CLI"
+      },
+      "find": [
+        "node",
+        "/opt/homebrew/bin/node",
+        "/usr/local/bin/node",
+        "C:/Program Files/nodejs/node.exe"
+      ]
+    }
+  },
+  "web": {
+    "when": ".Editor/ProjectSettings.json",
+    "build": "export",
+    "folder": ".ohmygame/build/web"
+  },
+  "templates": "./templates",
+  "skills": "./skills",
+  "entries": "./entries.mjs"
+}

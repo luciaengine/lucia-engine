@@ -1595,10 +1595,12 @@ add_executable(LucAiCanvasTests
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardCollaboration.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/CanvasBoard/OhMyGameBoardBridge.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasImageGenerator.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasModelGenerator.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasVideoGenerator.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasLocalVideoGenerator.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasOhMyGameGenerator.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/LucAiGraphNode.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/LucAiCanvasPanel.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/ConfirmActionModal.cpp
@@ -1631,7 +1633,7 @@ target_include_directories(LucAiCanvasTests PRIVATE
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Modules
 	${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering/TestSupport)
-target_link_libraries(LucAiCanvasTests PRIVATE Engine EditorSDK SharedHeadlessDeviceTestSupport GTest::gtest_main)
+target_link_libraries(LucAiCanvasTests PRIVATE Engine EditorSDK PlatformTestSupport SharedHeadlessDeviceTestSupport GTest::gtest_main)
 target_compile_features(LucAiCanvasTests PRIVATE cxx_std_20)
 ge_set_output_tests(LucAiCanvasTests)
 ge_stage_runtime_dependencies(LucAiCanvasTests)

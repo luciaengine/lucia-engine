@@ -5,6 +5,7 @@
 #include "Providers/ClaudeSessionProvider.h"
 #include "Providers/CodexSessionProvider.h"
 #include "Providers/HarnessSessionProvider.h"
+#include "Providers/OhMyGameSessionProvider.h"
 #include "Providers/OpenAiCompatibleProvider.h"
 #include "Providers/TensorFoldConnection.h"
 
@@ -63,7 +64,7 @@ std::shared_ptr<IAgentProvider> AgentSessionState::Provider(std::string_view pro
         endpointUrl = AiAssistantSettings::TensorFoldUrl();
         executable = endpointUrl + "\n" + std::to_string(toolRequestLimit);
     }
-    else if (providerId != ClaudeApiProvider::kId)
+    else if (providerId != ClaudeApiProvider::kId && providerId != OhMyGameSessionProvider::kId)
         return nullptr;
     const std::filesystem::path directory = Editor::GetCurrentEditorProjectPaths().projectRoot;
 
@@ -95,6 +96,8 @@ std::shared_ptr<IAgentProvider> AgentSessionState::Provider(std::string_view pro
         connection.Provider = std::make_shared<OpenAiCompatibleProvider>(
             NoKeys(), endpointUrl, std::string(), TensorFoldConnection::kId,
             OpenAiCompatibleProvider::ModelSource::FirstListed, toolRequestLimit);
+    else if (providerId == OhMyGameSessionProvider::kId)
+        connection.Provider = std::make_shared<OhMyGameSessionProvider>(directory);
     else
         connection.Provider = std::make_shared<ClaudeApiProvider>(m_ApiKeys, m_ModelsUrl);
     return connection.Provider;

@@ -77,6 +77,11 @@ private:
     void ExportBoard();
     void ChooseBoardToImport();
     void ImportBoard(const std::filesystem::path& file);
+    void PullFromOhMyGame();
+    void PushToOhMyGame();
+    void UpdateOhMyGameSync();
+    void SetCanvasPanTool(bool pan);
+    void RefreshFloatingZoom();
     void AddNode(const char* type, std::optional<Mathematics::Vector2> position = {});
     void DeleteSelection();
     void GroupSelection();
@@ -114,6 +119,8 @@ private:
     void RefreshList();
     void RefreshResults();
     void SelectTask(const std::string& id);
+    void ConfirmCancelTask(const std::string& id);
+    void CancelOrRemoveTask(const std::string& id);
     void EditNodePrompt(const std::string& id, const std::string& value);
     bool ResizeTextNode(const std::string& id, TextResizePhase phase, Mathematics::Vector2 delta);
     void SelectNodeTake(const std::string& id, const std::string& file);
@@ -190,6 +197,8 @@ private:
     std::string m_TextEditorFocus;
     bool m_ListExpanded = false;
     bool m_Comparing = false;
+    bool m_PanToolActive = false;
+    std::string m_LastZoomText;
     std::string m_CompareNodeId;
     std::vector<std::string> m_CompareTakes;
     bool m_Dirty = false;
@@ -205,6 +214,16 @@ private:
     std::unique_ptr<JobSystem::JobChannel> m_Channel;
     JobSystem::TaskHandle m_Job;
     std::shared_ptr<std::atomic<bool>> m_Cancel;
+    struct OhMyGameSyncResult
+    {
+        bool IsPull = false;
+        std::string Error;
+        Graph::Model Board;
+        size_t NodeCount = 0;
+        size_t EdgeCount = 0;
+    };
+    JobSystem::TaskHandle m_OhMyGameSyncJob;
+    std::shared_ptr<std::atomic<bool>> m_OhMyGameSyncCancel;
     PendingVideo m_PendingVideo;
     PendingModelGeneration m_PendingModel;
     std::vector<GenerationTask> m_Tasks;

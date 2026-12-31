@@ -5,4 +5,7 @@
     <Label id="State" class="lucai-task-state inspector-state-pill" />
     <Label id="Detail" class="lucai-task-detail" />
   </UIElement>
+  <Button id="Cancel" class="small secondary icon-button lucai-task-cancel" tooltip="Remove task">
+    <UIElement class="lucai-icon lucai-icon-cancel" />
+  </Button>
 </Button>

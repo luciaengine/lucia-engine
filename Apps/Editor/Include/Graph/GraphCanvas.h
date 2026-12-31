@@ -288,6 +288,10 @@ public:
     void SetReadOnly(bool readOnly) { m_ReadOnly = readOnly; }
     bool IsReadOnly() const { return m_ReadOnly; }
 
+    /** When true, left-dragging on the canvas pans the viewport instead of selecting or moving nodes. */
+    void SetPanToolActive(bool active) { m_PanToolActive = active; }
+    bool IsPanToolActive() const { return m_PanToolActive; }
+
     /** Live search filter: nodes whose typeId or display name match (case-insensitive) are highlighted. */
     void SetNodeSearchFilter(const std::string& filter);
     const std::string& GetNodeSearchFilter() const { return m_NodeSearchFilter; }
@@ -448,6 +452,7 @@ private:
     /** When dragging, start positions for each selected node (graph space). */
     std::unordered_map<std::string, Mathematics::Vector2> m_DragNodeStarts;
     std::string m_CopyPasteClipboard; /* JSON for copy/paste */
+    bool m_PanToolActive = false;
     bool m_DraggingPan = false;
     bool m_DraggingNode = false;
     bool m_DraggingLink = false;

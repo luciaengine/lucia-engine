@@ -29,7 +29,7 @@ TEST(AiAssistantSettingsTests, EachAssistantOffersItsMethodsUnderAssistantMethod
     std::vector<std::string_view> assistants;
     for (const AiAssistantSettings::AssistantChoice& choice : AiAssistantSettings::AssistantChoices())
         assistants.push_back(choice.Name);
-    EXPECT_EQ(assistants, (std::vector<std::string_view>{"Claude", "Codex", "Harness", "TensorFold", "Custom"}));
+    EXPECT_EQ(assistants, (std::vector<std::string_view>{"Claude", "Codex", "Harness", "TensorFold", "Custom", "OhMyGame"}));
 
     const std::vector<AiAssistantSettings::ProviderChoice> claude = AiAssistantSettings::MethodChoices("Claude");
     ASSERT_EQ(claude.size(), 2u);
@@ -38,6 +38,7 @@ TEST(AiAssistantSettingsTests, EachAssistantOffersItsMethodsUnderAssistantMethod
     ASSERT_EQ(AiAssistantSettings::MethodChoices("Codex").size(), 1u);
     ASSERT_EQ(AiAssistantSettings::MethodChoices("Harness").size(), 1u);
     ASSERT_EQ(AiAssistantSettings::MethodChoices("Custom").size(), 1u);
+    ASSERT_EQ(AiAssistantSettings::MethodChoices("OhMyGame").size(), 1u);
     EXPECT_TRUE(AiAssistantSettings::MethodChoices("Local LLM").empty());
 
     for (const AiAssistantSettings::ProviderChoice& choice : AiAssistantSettings::ProviderChoices())

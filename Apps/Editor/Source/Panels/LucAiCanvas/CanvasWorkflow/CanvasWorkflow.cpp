@@ -472,6 +472,7 @@ CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
             task.Prompt = Parameter(*sources.Prompt, kText);
         if (task.Model)
         {
+            task.OhMyGame = Parameter(node, kModelBackend) == kOhMyGameModelBackend;
             if (TrimWhitespaceView(task.Prompt).empty() && !sources.Image)
                 return {{}, selectedOutput.empty() ? "Connect a prompt or a reference image to every 3D generation task." :
                                                       "Connect a prompt or a reference image to the selected 3D generation task."};
@@ -498,7 +499,9 @@ CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
         task.AspectRatio = Parameter(node, kRatio);
         if (task.Video)
         {
-            task.LocalVideo = Parameter(node, kVideoBackend) == kLocalVideoBackend;
+            const auto videoBackend = Parameter(node, kVideoBackend);
+            task.OhMyGame = videoBackend == kOhMyGameVideoBackend;
+            task.LocalVideo = videoBackend == kLocalVideoBackend;
             if (std::ranges::find(kVideoRatios, task.AspectRatio) == kVideoRatios.end())
                 task.AspectRatio = kDefaultVideoRatio;
             task.Resolution = Parameter(node, kVideoResolution);
@@ -520,7 +523,9 @@ CanvasRun PlanRun(const Graph::Model& graph, const std::string& selectedOutput)
             task.Resolution = Parameter(node, kImageResolution);
             if (std::ranges::find(kImageResolutions, task.Resolution) == kImageResolutions.end())
                 task.Resolution = kImageResolutions.front();
-            task.LocalImage = Parameter(node, kImageBackend) == kLocalImageBackend;
+            const auto imageBackend = Parameter(node, kImageBackend);
+            task.OhMyGame = imageBackend == kOhMyGameImageBackend;
+            task.LocalImage = imageBackend == kLocalImageBackend;
             if (task.LocalImage)
             {
                 task.Steps = ImageSteps(node);

@@ -52,6 +52,8 @@
       </Button>
       <Button id="LucAiImport" class="small secondary lucai-toolbar-button" text="Import" tooltip="Open a board file and restore its images" />
       <Button id="LucAiExport" class="small secondary lucai-toolbar-button" text="Export" tooltip="Save this board and its images as one .graph file" />
+      <Button id="LucAiPullOhMyGame" class="small secondary lucai-toolbar-button" text="Pull OhMyGame" tooltip="Pull the active project board from the local OhMyGame studio" />
+      <Button id="LucAiPushOhMyGame" class="small secondary lucai-toolbar-button" text="Push OhMyGame" tooltip="Push this board's nodes and edges to the local OhMyGame studio" />
       <Button id="LucAiSave" class="small secondary icon-button lucai-toolbar-button" tooltip="Save workflow">
         <UIElement class="lucai-icon lucai-icon-save" />
       </Button>
@@ -77,7 +79,30 @@
       </UIElement>
       <ScrollView id="LucAiTasks" class="lucai-task-list" />
     </UIElement>
-    <UIElement id="LucAiGraphHost" class="lucai-main-view" />
+    <UIElement id="LucAiGraphStage" class="lucai-main-view lucai-graph-stage">
+      <UIElement id="LucAiGraphHost" class="lucai-graph-host" />
+      <UIElement id="LucAiFloatingBarWrap" class="lucai-floating-bar-wrap">
+        <UIElement id="LucAiFloatingBar" class="lucai-floating-bar">
+          <Button id="LucAiToolSelect" class="small secondary icon-button lucai-floating-button lucai-floating-active" tooltip="Select tool (V)">
+            <UIElement class="lucai-icon lucai-icon-select" />
+          </Button>
+          <Button id="LucAiToolPan" class="small secondary icon-button lucai-floating-button" tooltip="Hand / pan tool (H)">
+            <UIElement class="lucai-icon lucai-icon-hand" />
+          </Button>
+          <Button id="LucAiFloatingAddPrompt" class="small secondary icon-button lucai-floating-button" tooltip="Add prompt node">
+            <UIElement class="lucai-icon lucai-icon-prompt" />
+          </Button>
+          <Button id="LucAiFloatingAddReference" class="small secondary icon-button lucai-floating-button" tooltip="Add image reference node">
+            <UIElement class="lucai-icon lucai-icon-image" />
+          </Button>
+          <Button id="LucAiFloatingAddGenerate" class="small secondary icon-button lucai-floating-button" tooltip="Add AI image generator node">
+            <UIElement class="lucai-icon lucai-icon-generate" />
+          </Button>
+          <UIElement class="lucai-floating-divider" />
+          <Button id="LucAiFloatingZoom" class="small secondary lucai-floating-zoom" text="100%" tooltip="Reset zoom to 100% or fit board" />
+        </UIElement>
+      </UIElement>
+    </UIElement>
     <UIElement id="LucAiCompare" class="lucai-main-view lucai-compare hidden">
       <UIElement class="lucai-pane-header">
         <Label id="LucAiCompareTitle" class="inspector-section-header lucai-compare-title" text="Compare takes" />
@@ -216,6 +241,7 @@
             </UIElement>
             <UIElement id="LucAiModelGroup" class="lucai-detail-group hidden">
               <Label class="inspector-field-label" text="3D backend" />
+              <Dropdown id="LucAiModelBackend" />
               <Label id="LucAiModelBackendStatus" class="inspector-field-label" text="Tripo Studio" />
               <Label class="inspector-field-label" text="Topology" />
               <Dropdown id="LucAiModelTopology" tooltip="Choose standard detail or optimized low-poly topology" />

@@ -56,6 +56,16 @@ TEST(AssetIgnoreRules, DefaultsSkipTheDerivedCacheFolderSoAPageCacheIsNeverAnAss
     EXPECT_FALSE(rules.ShouldIgnoreCanonicalRelativePath("Scenes/World_Zones/layer.gepage"));
 }
 
+TEST(AssetIgnoreRules, DefaultsSkipOhMyGameMetadataFolder)
+{
+    const AssetIgnoreRules rules = AssetIgnoreRules::CreateDefault();
+    const fs::path root = fs::temp_directory_path();
+
+    EXPECT_TRUE(rules.ShouldIgnoreDirectory(root / ".ohmygame", root));
+    EXPECT_TRUE(rules.ShouldIgnoreCanonicalRelativePath(".ohmygame/canvas/index.json"));
+    EXPECT_FALSE(rules.ShouldIgnoreCanonicalRelativePath("Assets/AIBoard/sprite.png"));
+}
+
 // A game names content folders "Generated", "Library" or "build". The tool output names
 // apply directly under the root, and deeper only to a folder that holds a tool marker.
 TEST(AssetIgnoreRules, ToolOutputNamesApplyAtTheRootOrWithAMarker)

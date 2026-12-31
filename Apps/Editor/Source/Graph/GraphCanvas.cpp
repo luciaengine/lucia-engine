@@ -3457,6 +3457,24 @@ void GraphCanvas::RegisterEventHandlers()
             // below consumes the press.
             if (self->m_OnPrimaryPress)
                 self->m_OnPrimaryPress();
+            if (self->m_PanToolActive)
+            {
+                ev.Capture(self);
+                HideTooltip(self);
+                self->m_DraggingPan = true;
+                self->m_PendingLinkRemoveId.clear();
+                self->m_RightMouseDragged = true;
+                self->m_RightMouseDownX = ev.X;
+                self->m_RightMouseDownY = ev.Y;
+                self->m_RightMouseTravelPx = 0.f;
+                self->m_RightMouseLastX = ev.X;
+                self->m_RightMouseLastY = ev.Y;
+                self->m_DragStartX = ev.X;
+                self->m_DragStartY = ev.Y;
+                self->MarkDirty(VisualDirty);
+                ev.Stop();
+                return;
+            }
             if (self->m_ReadOnly)
             {
                 ev.Stop();
@@ -3855,6 +3873,14 @@ void GraphCanvas::RegisterEventHandlers()
     {
         if (ev.Button == 0)
         {
+            if (self->m_PanToolActive && self->m_DraggingPan)
+            {
+                self->m_DraggingPan = false;
+                self->m_RightMouseDragged = false;
+                self->MarkDirty(VisualDirty);
+                ev.Stop();
+                return;
+            }
             if (!self->m_PendingNodeDragId.empty())
             {
                 const std::string clickedId = self->m_PendingNodeDragId;

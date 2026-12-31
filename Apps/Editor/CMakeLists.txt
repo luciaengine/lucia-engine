@@ -609,10 +609,12 @@ set(EDITOR_SOURCES
 	Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.cpp
 	Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.cpp
 	Source/Panels/LucAiCanvas/CanvasBoard/CanvasBoardCollaboration.cpp
+	Source/Panels/LucAiCanvas/CanvasBoard/OhMyGameBoardBridge.cpp
 	Source/Panels/LucAiCanvas/Generation/CanvasImageGenerator.cpp
 	Source/Panels/LucAiCanvas/Generation/CanvasModelGenerator.cpp
 	Source/Panels/LucAiCanvas/Generation/CanvasVideoGenerator.cpp
 	Source/Panels/LucAiCanvas/Generation/CanvasLocalVideoGenerator.cpp
+	Source/Panels/LucAiCanvas/Generation/CanvasOhMyGameGenerator.cpp
 	Source/Panels/LucAiCanvas/LucAiCanvasPanel.cpp
 	Source/Panels/LucAiCanvas/LucAiGraphNode.cpp
 	Source/Graph/GraphRouteSolver.cpp
@@ -1338,6 +1340,7 @@ set(EDITOR_SDK_SOURCES
 	Source/Editor/Assets/UnityImportHostedConverter.cpp
 	Source/Editor/Assets/EditorAssetActions.cpp
 	Source/Editor/CaptureOutputDirectory.cpp
+	Source/Editor/OhMyGame/OhMyGameClient.cpp
 	# The zip reader, in the SDK so package modules can list and extract archives too.
 	Source/Editor/ZipArchiveReader.cpp
 	Source/EditorPaths.cpp

@@ -5,6 +5,7 @@
 #include "Providers/ClaudeSessionProvider.h"
 #include "Providers/CodexSessionProvider.h"
 #include "Providers/HarnessSessionProvider.h"
+#include "Providers/OhMyGameSessionProvider.h"
 #include "Providers/OpenAiCompatibleProvider.h"
 #include "Providers/TensorFoldConnection.h"
 #include "Setup/AiAssistantSetupPage.h"
@@ -204,6 +205,7 @@ constexpr AiAssistantSettings::AssistantChoice kAssistantChoices[] = {
                    "Can act in the editor."},
     {"Custom", "A server you name: a model on this computer or a hosted one, through its "
                "OpenAI-compatible API. Can act in the editor when the model calls tools."},
+    {"OhMyGame", "Local OhMyGame studio on this computer: uses its configured agents, BYOK models, and AI board."},
 };
 
 // Grouped by assistant, the method chosen with the assistant first.
@@ -226,6 +228,9 @@ constexpr AiAssistantSettings::ProviderChoice kProviderChoices[] = {
      "Any server with an OpenAI-compatible chat API, such as Ollama, LM Studio, vLLM or llama.cpp.",
      "Needs the server's URL and model, a key only when the server asks for one, and Node.js 20 or later "
      "for the editor's tools, which need a model that calls tools."},
+    {OhMyGameSessionProvider::kId, "OhMyGame (Local studio)", "OhMyGame", "Local studio",
+     "Your local OhMyGame studio daemon on this computer.",
+     "Needs OhMyGame running (`omg open`). Shares chats and AI board context with the active project."},
 };
 #endif
 
