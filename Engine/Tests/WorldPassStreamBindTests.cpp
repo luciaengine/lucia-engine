@@ -256,6 +256,13 @@ class RecordingCommandList final : public CommandList
         m_Inner->DrawMeshTasks(taskCount);
     }
 
+    void DrawMeshTasksIndirect(BufferHandle argsBuffer, size_t argsOffsetBytes = 0) override
+    {
+        if (m_Log != nullptr)
+            ++m_Log->MeshTaskDraws;
+        m_Inner->DrawMeshTasksIndirect(argsBuffer, argsOffsetBytes);
+    }
+
     void Draw(uint32_t vertexCount, uint32_t instanceCount, uint32_t firstVertex,
               uint32_t firstInstance = 0) override
     {

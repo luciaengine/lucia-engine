@@ -382,6 +382,18 @@ TEST_F(StaticMeshletPoolTest, OnlyMatchingCookedTrianglesUseTheSeparateMeshletGr
     EXPECT_NE(plan.GroupOf(cooked), plan.GroupOf(indexed));
     EXPECT_EQ(plan.GroupOf(changed), plan.GroupOf(indexed));
     EXPECT_EQ(plan.GroupOf(moved), plan.GroupOf(indexed));
+
+    // Cooked meshlet entries share the same VRAM bucket pools as indexed entries
+    // while keeping separate MeshPoolGroupPlan draw groups.
+    const auto* indexedEntry = m_Registry.FindByKey({m_Guid, 0});
+    const auto* cookedEntry = m_Registry.FindByKey({m_Guid, 1});
+    ASSERT_NE(indexedEntry, nullptr);
+    ASSERT_NE(cookedEntry, nullptr);
+    MeshGPUEntryBindings indexedBindings{}, cookedBindings{};
+    ASSERT_TRUE(m_Registry.TryGetDrawableBindings(*indexedEntry, indexedBindings));
+    ASSERT_TRUE(m_Registry.TryGetDrawableBindings(*cookedEntry, cookedBindings));
+    EXPECT_EQ(cookedBindings.coreVB, indexedBindings.coreVB);
+    EXPECT_EQ(cookedBindings.indexBuffer, indexedBindings.indexBuffer);
 }
 
 TEST_F(MeshPoolGroupPlanTest, PhysicalDomainsSplitPoolsAndGroupsWithoutChangingShaderFlags)

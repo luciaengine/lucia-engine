@@ -15,9 +15,14 @@
 
 #include <algorithm>
 #include <cstring>
+#include <functional>
 #include <limits>
+#include <memory>
+#include <mutex>
 #include <optional>
 #include <span>
+#include <unordered_map>
+#include <vector>
 
 namespace GameEngine::Engine::Renderer
 {
@@ -433,5 +438,135 @@ struct StaticMeshletPush
     uint32_t Flags = 0;
 };
 static_assert(sizeof(StaticMeshletPush) == 80);
+
+enum class StaticMeshletPipelineKind : uint8_t
+{
+    Depth = 0,
+    Forward = 1,
+    Early = 2,
+    Late = 3,
+};
+
+struct CachedStaticMeshletPipeline
+{
+    bool Valid = false;
+    Rendering::GraphicsPipelineId PipelineId{};
+    std::shared_ptr<const Rendering::ShaderMeta> RemappedMeta{};
+    std::vector<Rendering::DescriptorSetLayoutId> RemappedLayouts{};
+};
+
+struct StaticMeshletPipelineCacheKey
+{
+    uint32_t SourcePipeline = 0;
+    uint32_t ExtraSet2Layout = 0;
+    uint8_t Kind = 0;
+    bool operator==(const StaticMeshletPipelineCacheKey&) const = default;
+};
+
+struct StaticMeshletPipelineCacheKeyHash
+{
+    size_t operator()(const StaticMeshletPipelineCacheKey& key) const noexcept
+    {
+        size_t h = static_cast<size_t>(key.SourcePipeline) * 2654435761u;
+        h ^= static_cast<size_t>(key.ExtraSet2Layout) * 2246822519u + 0x9e3779b9u + (h << 6) + (h >> 2);
+        h ^= static_cast<size_t>(key.Kind) + 0x9e3779b9u + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+// Thread-safe per-device cache for remapped static-meshlet GraphicsPipelineId,
+// ShaderMeta, and DescriptorSetLayouts so steady-state frames skip per-batch
+// CopyGraphicsPipeline / CopyDescriptorSetLayout / ShaderMeta deep copies.
+inline CachedStaticMeshletPipeline GetOrCreateCachedStaticMeshletPipeline(
+    Rendering::IDevice& device,
+    Rendering::GraphicsPipelineId sourcePipelineId,
+    StaticMeshletPipelineKind kind,
+    Rendering::DescriptorSetLayoutId extraSet2Layout,
+    const std::function<CachedStaticMeshletPipeline()>& build)
+{
+    static std::mutex s_Mutex;
+    static const Rendering::IDevice* s_Device = nullptr;
+    static std::unordered_map<StaticMeshletPipelineCacheKey, CachedStaticMeshletPipeline,
+                              StaticMeshletPipelineCacheKeyHash> s_Entries;
+
+    const StaticMeshletPipelineCacheKey key{sourcePipelineId.Value, extraSet2Layout.Value, static_cast<uint8_t>(kind)};
+    {
+        std::lock_guard<std::mutex> lock(s_Mutex);
+        if (s_Device != &device || s_Entries.size() > 4096u)
+        {
+            s_Device = &device;
+            s_Entries.clear();
+        }
+        if (const auto it = s_Entries.find(key); it != s_Entries.end())
+            return it->second;
+    }
+
+    CachedStaticMeshletPipeline created = build();
+    {
+        std::lock_guard<std::mutex> lock(s_Mutex);
+        if (s_Device == &device)
+            s_Entries.emplace(key, created);
+    }
+    return created;
+}
+
+struct CachedStaticMeshletEligibility
+{
+    bool Eligible = false;
+    bool SupportsTemporal = false;
+    Rendering::CullModeFlags DefaultCullMode{};
+    Rendering::FrontFace DefaultFrontFace{};
+};
+
+struct StaticMeshletEligibilityKey
+{
+    uint32_t SourcePipeline = 0;
+    uint32_t VertexFlags = 0;
+    bool operator==(const StaticMeshletEligibilityKey&) const = default;
+};
+
+struct StaticMeshletEligibilityKeyHash
+{
+    size_t operator()(const StaticMeshletEligibilityKey& key) const noexcept
+    {
+        size_t h = static_cast<size_t>(key.SourcePipeline) * 2654435761u;
+        h ^= static_cast<size_t>(key.VertexFlags) * 2246822519u + 0x9e3779b9u + (h << 6) + (h >> 2);
+        return h;
+    }
+};
+
+// Thread-safe per-device cache for static-meshlet eligibility metadata so
+// steady-state frames avoid per-batch CopyGraphicsPipeline calls.
+inline CachedStaticMeshletEligibility GetOrCreateCachedStaticMeshletEligibility(
+    Rendering::IDevice& device,
+    Rendering::GraphicsPipelineId sourcePipelineId,
+    Rendering::VertexAttributeFlags flags,
+    const std::function<CachedStaticMeshletEligibility()>& build)
+{
+    static std::mutex s_Mutex;
+    static const Rendering::IDevice* s_Device = nullptr;
+    static std::unordered_map<StaticMeshletEligibilityKey, CachedStaticMeshletEligibility,
+                              StaticMeshletEligibilityKeyHash> s_Entries;
+
+    const StaticMeshletEligibilityKey key{sourcePipelineId.Value, static_cast<uint32_t>(flags)};
+    {
+        std::lock_guard<std::mutex> lock(s_Mutex);
+        if (s_Device != &device || s_Entries.size() > 4096u)
+        {
+            s_Device = &device;
+            s_Entries.clear();
+        }
+        if (const auto it = s_Entries.find(key); it != s_Entries.end())
+            return it->second;
+    }
+
+    CachedStaticMeshletEligibility created = build();
+    {
+        std::lock_guard<std::mutex> lock(s_Mutex);
+        if (s_Device == &device)
+            s_Entries.emplace(key, created);
+    }
+    return created;
+}
 
 } // namespace GameEngine::Engine::Renderer

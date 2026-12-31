@@ -137,6 +137,7 @@ struct DrawCommand
     bool IndirectCountIsConstant = false;
     ::GameEngine::Rendering::BufferHandle IndirectCommandBuffer{};
     ::GameEngine::Rendering::BufferHandle IndirectCountBuffer{};
+    ::GameEngine::Rendering::BufferHandle IndirectMeshTaskArgsBuffer{};
     uint32_t IndirectMaxDrawCount = 0;
     uint32_t IndirectStride = 0;
     // Byte offset of the first indirect command inside IndirectCommandBuffer.
@@ -170,7 +171,7 @@ struct DrawCommand
 // PipelineSetCount shares the 8-byte slot after VertexFlags so the 64-bit
 // PassKeywords and Specialization pointer add no padding hole. The size holds
 // wherever pointers are 8 bytes; the wasm32 build differs.
-static_assert(sizeof(void*) != 8 || sizeof(DrawCommand) == 224,
+static_assert(sizeof(void*) != 8 || sizeof(DrawCommand) == 232,
               "DrawCommand changed size: order its fields so none leaves a padding hole, then update this size");
 
 } // namespace GameEngine::Engine::Renderer

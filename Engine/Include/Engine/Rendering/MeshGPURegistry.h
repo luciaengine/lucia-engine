@@ -982,7 +982,7 @@ class MeshGPURegistry
     // Private: a bucket carries pool BufferHandles, so exposing it would be a
     // second route to an entry's bytes that bypasses TryGetDrawableBindings.
     const MeshGPUBucket* GetBucket(MeshGPUBucketKey key,
-                                  MeshGPUStorageDomain domain = MeshGPUStorageDomain::Shared, bool meshlets = false) const;
+                                  MeshGPUStorageDomain domain = MeshGPUStorageDomain::Shared) const;
 
     // How the drawability tests came out, carrying the refusal reason the two
     // counters split on.
@@ -1047,7 +1047,7 @@ class MeshGPURegistry
     // Find or create the bucket for the given vertex-attribute key.
     // Bucket VB pools are created lazily on first use per stream (see
     // UploadMesh).
-    MeshGPUBucket& GetOrCreateBucket(MeshGPUBucketKey key, MeshGPUStorageDomain domain, bool meshlets);
+    MeshGPUBucket& GetOrCreateBucket(MeshGPUBucketKey key, MeshGPUStorageDomain domain);
 
     // Return all of an entry's bucket suballocations to the pools'
     // deferred-free queue, stamped to retire kMaxFramesInFlight after

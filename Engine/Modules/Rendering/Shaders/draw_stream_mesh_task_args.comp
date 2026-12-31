@@ -1,0 +1,32 @@
+#version 450
+
+// Converts GPUDrawStreamBuilder's per-run uint32 draw counts into
+// VkDrawMeshTasksIndirectCommand / MTLDispatchThreadgroupsIndirectArguments
+// (groupCountX, 1, 1, pad) records so static meshlet dispatches launch only
+// live draw records instead of IndirectMaxDrawCount workgroups.
+
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, std430) restrict readonly buffer CursorsBuffer {
+    uint cursors[];
+};
+
+layout(set = 0, binding = 1, std430) restrict writeonly buffer MeshTaskArgsBuffer {
+    uvec4 args[];
+};
+
+layout(push_constant) uniform PushConstants {
+    uint cursorBase;
+    uint cursorCount;
+    uint pad0;
+    uint pad1;
+} pc;
+
+void main()
+{
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= pc.cursorCount)
+        return;
+    uint idx = pc.cursorBase + i;
+    args[idx] = uvec4(cursors[idx], 1u, 1u, 0u);
+}

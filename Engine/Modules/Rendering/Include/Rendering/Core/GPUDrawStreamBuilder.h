@@ -781,8 +781,9 @@ class GPUDrawStreamBuilder
     /// rule lives on that accessor.
     struct BatchDrawRange
     {
-        BufferHandle recordBuffer{};   // shared records (Indirect)
-        BufferHandle countBuffer{};    // shared cursors (Indirect)
+        BufferHandle recordBuffer{};       // shared records (Indirect)
+        BufferHandle countBuffer{};        // shared cursors (Indirect)
+        BufferHandle meshTaskArgsBuffer{}; // (count, 1, 1, 0) per cursor for DrawMeshTasksIndirect
         // BDA of the buffer that the vertex stage reads list[firstInstance + gl_InstanceIndex]
         // from. 0 selects the shared indirection buffer (GetSharedIndirectionAddress).
         uint64_t indirectionAddress = 0;
@@ -1264,6 +1265,7 @@ class GPUDrawStreamBuilder
     // Mesh-coherent group compaction (draw consolidation). Lazy like the
     // scatter pipeline, guarded by the same init mutex.
     PipelineHandle GetOrCreateInstanceCompactPipeline();
+    PipelineHandle GetOrCreateMeshTaskArgsPipeline();
     // Creates a compute pipeline with one storage-buffer set. A failure logs once per flag.
     PipelineHandle CreateStorageComputePipeline(const char* package, const char* name,
                                                 const DescriptorSetLayoutDesc& layout, uint32_t pushConstantBytes,
@@ -1272,8 +1274,19 @@ class GPUDrawStreamBuilder
     PipelineHandle m_InstanceCompactPipeline;
     PipelineHandle m_GroupCompactPipeline;
     PipelineHandle m_LateShadowListPipeline;
+    PipelineHandle m_MeshTaskArgsPipeline;
     bool           m_GroupCompactFailureLogged = false;
     bool           m_LateShadowListFailureLogged = false;
+    bool           m_MeshTaskArgsFailureLogged = false;
+    BufferHandle   m_MeshTaskIndirectArgs{};
+    struct MeshTaskArgsPushConstants
+    {
+        uint32_t cursorBase = 0;
+        uint32_t cursorCount = 0;
+        uint32_t pad0 = 0;
+        uint32_t pad1 = 0;
+    };
+    static DescriptorSetLayoutDesc MakeMeshTaskArgsDescriptorSetLayout();
     // The transient set descriptions of each scatter and group-compact dispatch.
     // They are built once, so a dispatch does not rebuild the layout on the heap.
     const DescriptorSetDesc m_ScatterSetDesc{MakeScatterDescriptorSetLayout(), "GPUDrawScatter_DS0", true};
@@ -1281,6 +1294,8 @@ class GPUDrawStreamBuilder
                                                   "GPUDrawGroupCompact_DS0", true};
     const DescriptorSetDesc m_LateShadowListSetDesc{MakeLateShadowListDescriptorSetLayout(),
                                                     "GPUDrawLateShadowList_DS0", true};
+    const DescriptorSetDesc m_MeshTaskArgsSetDesc{MakeMeshTaskArgsDescriptorSetLayout(),
+                                                  "GPUDrawMeshTaskArgs_DS0", true};
     // Serializes GetOrCreateScatterPipeline's lazy init: on guard-refused frames
     // the spine doesn't pre-warm it, so record workers (A2.4-P0-R) can race the
     // one-time SPIR-V load + pipeline create + fallback-log member writes.

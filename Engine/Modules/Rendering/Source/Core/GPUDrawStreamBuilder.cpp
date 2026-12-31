@@ -266,7 +266,7 @@ void GPUDrawStreamBuilder::Shutdown()
     {
         if (m_SentinelBuffer.IsValid())
             m_Device->DestroyBuffer(m_SentinelBuffer);
-        for (BufferHandle h : {m_SharedRecords, m_SharedCursors, m_SharedIndirection,
+        for (BufferHandle h : {m_SharedRecords, m_SharedCursors, m_MeshTaskIndirectArgs, m_SharedIndirection,
                                m_SharedStats, m_TableRing, m_LateShadowLists})
             if (h.IsValid())
                 m_Device->DestroyBuffer(h);
@@ -294,6 +294,7 @@ void GPUDrawStreamBuilder::ResetTrackingState()
 {
     m_SharedRecords            = BufferHandle{};
     m_SharedCursors            = BufferHandle{};
+    m_MeshTaskIndirectArgs     = BufferHandle{};
     m_SharedIndirection        = BufferHandle{};
     m_SharedStats              = BufferHandle{};
     m_TableRing                = BufferHandle{};
@@ -350,8 +351,10 @@ void GPUDrawStreamBuilder::ResetTrackingState()
     m_InstanceCompactPipeline      = PipelineHandle{};
     m_GroupCompactPipeline         = PipelineHandle{};
     m_LateShadowListPipeline       = PipelineHandle{};
+    m_MeshTaskArgsPipeline         = PipelineHandle{};
     m_GroupCompactFailureLogged    = false;
     m_LateShadowListFailureLogged  = false;
+    m_MeshTaskArgsFailureLogged    = false;
     m_ScatterPipelineFailureLogged = false;
     m_ScatterHotMissingLogged      = false;
     m_SentinelFailureLogged        = false;
@@ -1141,6 +1144,35 @@ PipelineHandle GPUDrawStreamBuilder::GetOrCreateGroupCompactPipeline()
     return m_GroupCompactPipeline;
 }
 
+DescriptorSetLayoutDesc GPUDrawStreamBuilder::MakeMeshTaskArgsDescriptorSetLayout()
+{
+    DescriptorSetLayoutDesc layout{};
+    layout.debugName = "GPUDrawMeshTaskArgs_SetLayout";
+    for (uint32_t i = 0; i < 2u; ++i)
+    {
+        DescriptorBinding b{};
+        b.binding      = i;
+        b.type         = DescriptorType::StorageBuffer;
+        b.count        = 1;
+        b.shaderStages = kShaderStageCompute;
+        layout.bindings.push_back(b);
+    }
+    return layout;
+}
+
+PipelineHandle GPUDrawStreamBuilder::GetOrCreateMeshTaskArgsPipeline()
+{
+    if (!m_Device)
+        return {};
+    std::lock_guard<std::mutex> lock(m_ScatterInitMutex);
+    if (!m_MeshTaskArgsPipeline.IsValid())
+        m_MeshTaskArgsPipeline = CreateStorageComputePipeline(
+            "Shaders/draw_stream_mesh_task_args.shaderpkg", "GPUDrawStreamMeshTaskArgs",
+            MakeMeshTaskArgsDescriptorSetLayout(), sizeof(MeshTaskArgsPushConstants),
+            m_MeshTaskArgsFailureLogged);
+    return m_MeshTaskArgsPipeline;
+}
+
 PipelineHandle GPUDrawStreamBuilder::GetOrCreateInstanceCompactPipeline()
 {
     if (!m_Device)
@@ -1427,7 +1459,10 @@ void GPUDrawStreamBuilder::RetireOutgrownArenaBuffers()
         // The readback slots are sized off the cursor capacity, so they grow
         // with cursors (retire the outgrown ring — an in-flight copy may target it).
         m_StatsReadback->Retire(kRetireFrameCount);
+        if (m_MeshTaskIndirectArgs.IsValid())
+            RetireBuffer(m_MeshTaskIndirectArgs);
         m_SharedCursors        = BufferHandle{};
+        m_MeshTaskIndirectArgs = BufferHandle{};
         m_CursorCapacity       = 0;
     }
     // Table ring grows the same way: parity ~2x's a mirror-heavy scene's table
@@ -1510,6 +1545,19 @@ bool GPUDrawStreamBuilder::EnsureArenaBuffers()
             cursors.debugName   = "GPUDrawStream.SharedCursors";
             m_SharedCursors     = m_Device->CreateBuffer(cursors);
             m_CursorCapacity    = cursorCapacity;
+        }
+
+        if (!m_MeshTaskIndirectArgs.IsValid() &&
+            m_Device->GetCapabilities().staticMeshletDrawLimit != 0 &&
+            m_Device->GetCapabilities().supportsIndirectMeshTasks)
+        {
+            BufferDesc taskArgs{};
+            taskArgs.size = static_cast<size_t>(cursorCapacity) * 4u * sizeof(uint32_t);
+            taskArgs.usage = static_cast<uint32_t>(BufferUsage::Storage)
+                           | static_cast<uint32_t>(BufferUsage::Indirect);
+            taskArgs.memoryUsage = BufferMemoryUsage::DeviceLocal;
+            taskArgs.debugName   = "GPUDrawStream.MeshTaskIndirectArgs";
+            m_MeshTaskIndirectArgs = m_Device->CreateBuffer(taskArgs);
         }
 
         if (!m_SharedStats.IsValid())
@@ -1907,8 +1955,10 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
     PipelineHandle Pipeline{};
     PipelineHandle CompactPipeline{};
     PipelineHandle InstanceCompactPipeline{};
+    PipelineHandle MeshTaskArgsPipeline{};
     BufferHandle Records{};
     BufferHandle Cursors{};
+    BufferHandle MeshTaskArgs{};
     BufferHandle Indirection{};
     BufferHandle Stats{};
     BufferHandle StatsSlot{};
@@ -1923,6 +1973,8 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
     // The builder's cached set descriptions; the builder outlives every frame that records this pass.
     const DescriptorSetDesc* ScatterSetDesc = nullptr;
     const DescriptorSetDesc* CompactSetDesc = nullptr;
+    const DescriptorSetDesc* MeshTaskArgsSetDesc = nullptr;
+    DescriptorSetHandle MeshTaskArgsSet{};
     uint32_t ColorTableOffset{};
     size_t ColorTableBytes{};
     uint32_t ColorBatchCount{};
@@ -2019,6 +2071,22 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
                 slice.ClassCompactConstants[0] = MakeClassCompactConstants(sliceIndex, classIndex, kStaticCasterClass);
                 slice.ClassCompactConstants[1] = MakeClassCompactConstants(sliceIndex, classIndex, kDynamicCasterClass);
             }
+        }
+        if (MeshTaskArgsPipeline.IsValid() && MeshTaskArgs.IsValid() && MeshTaskArgsSetDesc && NeededCursors > 0u)
+        {
+            DescriptorSetHandle argsSet = device->CreateDescriptorSet(*MeshTaskArgsSetDesc);
+            if (argsSet.IsValid())
+            {
+                const std::array<DescriptorWrite, 2> argsWrites{
+                    StorageBufferWrite(0, Cursors, 0, static_cast<size_t>(CallCursorBase + NeededCursors) * sizeof(uint32_t)),
+                    StorageBufferWrite(1, MeshTaskArgs, 0, static_cast<size_t>(CallCursorBase + NeededCursors) * 4u * sizeof(uint32_t))};
+                device->WriteDescriptorSet(argsSet, argsWrites);
+                MeshTaskArgsSet = argsSet;
+            }
+        }
+        else
+        {
+            MeshTaskArgsSet = {};
         }
         Ready = true;
         return true;
@@ -2626,6 +2694,24 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
         }
     }
 
+    void RecordMeshTaskArgs(RenderGraph::RGContext& context) const
+    {
+        if (!MeshTaskArgsPipeline.IsValid() || !MeshTaskArgsSet.IsValid() || NeededCursors == 0u)
+            return;
+        context.Cmd->Barrier(ResourceBarrier::CreateMemoryBarrier(
+            static_cast<uint64_t>(PipelineStageMask::ComputeShader)
+                | static_cast<uint64_t>(PipelineStageMask::Transfer),
+            static_cast<uint64_t>(PipelineStageMask::ComputeShader),
+            static_cast<uint64_t>(ResourceAccessMask::ShaderWrite)
+                | static_cast<uint64_t>(ResourceAccessMask::TransferWrite),
+            static_cast<uint64_t>(ResourceAccessMask::ShaderRead)));
+        const GPUDrawStreamBuilder::MeshTaskArgsPushConstants push{CallCursorBase, NeededCursors, 0u, 0u};
+        context.Cmd->SetPipeline(MeshTaskArgsPipeline);
+        context.Cmd->SetPushConstants(push);
+        context.Cmd->BindDescriptorSet(0, MeshTaskArgsSet, MeshTaskArgsPipeline);
+        context.Cmd->Dispatch((NeededCursors + 63u) / 64u, 1u, 1u);
+    }
+
     void CopyReadbacks(RenderGraph::RGContext& context)
     {
         if (!StatsSlot.IsValid())
@@ -2662,6 +2748,12 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
             }
             context.Cmd->FillBuffer(Cursors, static_cast<size_t>(CallCursorBase) * sizeof(uint32_t),
                                     static_cast<size_t>(NeededCursors) * sizeof(uint32_t), 0u);
+            if (MeshTaskArgs.IsValid())
+            {
+                context.Cmd->FillBuffer(MeshTaskArgs,
+                                        static_cast<size_t>(CallCursorBase) * 4u * sizeof(uint32_t),
+                                        static_cast<size_t>(NeededCursors) * 4u * sizeof(uint32_t), 0u);
+            }
             if (ClearRecordRange)
             {
                 context.Cmd->FillBuffer(Records, static_cast<size_t>(CallRecordBase) * kDrawCommandStride,
@@ -2698,6 +2790,7 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
             CommitRenderedHistory();
             RecordInstanceCompaction(context);
             RecordCompact(context);
+            RecordMeshTaskArgs(context);
             CopyReadbacks(context);
         }
         // The pass has one stream-ready barrier. It covers the fills of a late pass and the dispatches of a current one.
@@ -3301,6 +3394,10 @@ RenderGraph::RGBuffer GPUDrawStreamBuilder::ScheduleUnifiedScatterImpl(
     // The frame's first publishing call opens its stats slot, elided or not: the
     // frame's bindings below are reduced once that slot completes.
     const BufferHandle statsSlot = m_StatsReadback->OpenFrame(frame, m_ArenaFrameStamp);
+    const PipelineHandle meshTaskArgsPipeline =
+        m_MeshTaskIndirectArgs.IsValid() ? GetOrCreateMeshTaskArgsPipeline() : PipelineHandle{};
+    const BufferHandle meshTaskArgsBuffer =
+        meshTaskArgsPipeline.IsValid() ? m_MeshTaskIndirectArgs : BufferHandle{};
 
     // Publish consumer ranges for every slice × batch. A shadow slice
     // (SliceTable::Shadow) publishes from the shadow table — class-0 groups
@@ -3396,6 +3493,7 @@ RenderGraph::RGBuffer GPUDrawStreamBuilder::ScheduleUnifiedScatterImpl(
                     slice.phase));
                 range.recordBuffer = m_SharedRecords;
                 range.countBuffer  = m_SharedCursors;
+                range.meshTaskArgsBuffer = meshTaskArgsBuffer;
                 BatchDrawSegment head{};
                 head.cmdByteOffset = static_cast<size_t>(sliceRecordBase + first.recordOffset)
                                      * kDrawCommandStride;
@@ -3457,6 +3555,7 @@ RenderGraph::RGBuffer GPUDrawStreamBuilder::ScheduleUnifiedScatterImpl(
                     slice.viewId, slice.cascadeIndex, e.materialIndex, realMesh, slice.phase));
                 range.recordBuffer = m_SharedRecords;
                 range.countBuffer  = m_SharedCursors;
+                range.meshTaskArgsBuffer = meshTaskArgsBuffer;
                 BatchDrawSegment head{};
                 head.cmdByteOffset = static_cast<size_t>(sliceRecordBase + e.recordOffset)
                                      * kDrawCommandStride;
@@ -3646,6 +3745,9 @@ RenderGraph::RGBuffer GPUDrawStreamBuilder::ScheduleUnifiedScatterImpl(
     pass->HistoryStandIn = m_HistoryStandIn;
     pass->ScatterSetDesc = &m_ScatterSetDesc;
     pass->CompactSetDesc = &m_GroupCompactSetDesc;
+    pass->MeshTaskArgsPipeline = meshTaskArgsPipeline;
+    pass->MeshTaskArgs = meshTaskArgsBuffer;
+    pass->MeshTaskArgsSetDesc = &m_MeshTaskArgsSetDesc;
     pass->ColorTableOffset = colorTableOffset;
     pass->ColorTableBytes = colorTableBytes;
     pass->ColorBatchCount = colorBatchCount;
