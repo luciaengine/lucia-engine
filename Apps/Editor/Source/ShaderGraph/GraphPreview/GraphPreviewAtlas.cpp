@@ -274,7 +274,7 @@ struct GraphPreviewAtlas::FramePlan
                 served ? std::span<const Rendering::DescriptorSetLayoutId>(served->SetLayouts)
                        : std::span<const Rendering::DescriptorSetLayoutId>{});
             if (!bindings.Pipeline.IsValid())
-                return false;
+                continue;
             if (served)
             {
                 const Rendering::CullModeFlags cullMode = material->IsDoubleSided()
@@ -850,12 +850,13 @@ void GraphPreviewAtlas::TickRG(uint64_t windowId, UIManager* ui, RG::RGFrame& fr
         resources.Buffers.PushBack({HashStringId("ExposureHistory"), exposureUpload.Buffer, exposureUpload.Offset,
                                      Engine::Renderer::ExposureReadbackFeature::kStateBytes});
 
+        m_Services->AddFrameSamplers(resources);
+
         /* IBL: the environment cubes, BRDF LUT and EnvData UBO are
            engine-shared and view-independent — bound exactly the way the
            world pass binds them (RenderServicesWorldPass, IBL keyword block). */
         if (useIbl)
         {
-            m_Services->AddFrameSamplers(resources);
             auto* ibl = m_Services->GetFeature<Engine::Renderer::ImageBasedLightingFeature>();
             const Rendering::BufferHandle envData = ibl->UploadEnvData(m_Services->GetDevice());
             const Rendering::BufferHandle localProbesData = ibl->UploadLocalProbesData(m_Services->GetDevice(), 0);
@@ -888,6 +889,10 @@ void GraphPreviewAtlas::TickRG(uint64_t windowId, UIManager* ui, RG::RGFrame& fr
                 resources.Buffers.PushBack({HashStringId("LocalProbesUBO"), localProbesData, 0, 0});
             }
         }
+
+        // Seed default/zero buffers for optional world uniforms (e.g. SnowField, WaterRipplePool)
+        // that StandardPBR shaders reflect, without overriding preview-specific buffers above.
+        m_Services->AddFallbackBuffers(resources);
     }
 
     auto* plan = frame.AllocatePassData<FramePlan>();

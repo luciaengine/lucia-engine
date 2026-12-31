@@ -683,6 +683,129 @@ TEST_P(GraphPreviewAtlasPreparationTest, ShutdownBeforeExecuteRefusesTheOwnedGra
     ASSERT_NO_FATAL_FAILURE(Execute(frame, false));
 }
 
+TEST_P(GraphPreviewAtlasPreparationTest, UnbindableCellSkipsDrawWithoutAbortingFrame)
+{
+    const auto surface = m_Cache.Path() / "missing_preview_ubo.glsl";
+    {
+        std::ofstream shader(surface);
+        shader << R"glsl(
+layout(std140, set = 0, binding = 99) uniform MissingPreviewUBO { vec4 value; } MissingPreview;
+SurfaceOutput EvaluateSurface(SurfaceInput sIn)
+{
+    SurfaceOutput o = DefaultSurfaceOutput();
+    o.baseColor = MissingPreview.value.rgb;
+    o.emissive = MissingPreview.value.rgb;
+    o.opacity = 1.0;
+    return o;
+}
+)glsl";
+    }
+    MaterialDocument document{};
+    document.materialName = "Atlas missing preview UBO";
+    document.lightingModel = "Unlit";
+    document.surfaceShader = surface.string();
+    const GUID unbindable = GUID::Generate();
+    auto* material = m_Services->Materials().RegisterMaterialFromDocument(unbindable, document);
+    ASSERT_NE(material, nullptr);
+    ASSERT_TRUE(material->GetGraphicsPipelineId().IsValid());
+
+    GraphPreviewAtlas atlas;
+    atlas.Initialize(m_Services.get());
+    atlas.SetRequests(kWindow, {{"good", m_Red}, {"bad", unbindable}});
+    GraphNodePreviewBinding goodBinding{};
+    ASSERT_TRUE(atlas.TryGetBinding("good", goodBinding));
+    const auto suffix = goodBinding.Resource.substr(goodBinding.Resource.find_last_of('_') + 1u);
+    const std::string passName = "Editor.GraphPreviewAtlas." + suffix;
+
+    UiRgHarness firstPools(m_Device.get()), nextPools(m_Device.get());
+    RG::RGFrame firstFrame(m_Device.get(), &firstPools.Persistent, &firstPools.Transient, &firstPools.Ring);
+    RG::RGFrame nextFrame(m_Device.get(), &nextPools.Persistent, &nextPools.Transient, &nextPools.Ring);
+    TextureHandle output{};
+    {
+        DeviceFrame active(*m_Device);
+        ASSERT_TRUE(active.Open());
+        m_Services->BeginWorldDrawFrame();
+        m_Services->GetPerFrameWritePool().BeginFrame(m_Device->GetFrameIndex());
+        m_Services->Materials().FinalizeFrameBuffers();
+        firstFrame.BeginFrame(1u);
+        atlas.TickRG(kWindow, nullptr, firstFrame);
+        RG::RGResourceId atlasId = RG::kInvalidId;
+        for (RG::RGResourceId resource = 0; resource < firstFrame.Graph().ResourceCount(); ++resource)
+            if (passName == firstFrame.Graph().ResourceName(resource)) atlasId = resource;
+        ASSERT_NE(atlasId, RG::kInvalidId);
+        ASSERT_NO_FATAL_FAILURE(Execute(firstFrame, true));
+        output = firstFrame.PhysicalTexture(RG::RGTexture{atlasId});
+    }
+    ASSERT_NO_FATAL_FAILURE(ExpectColor(output, 0u));
+
+    {
+        DeviceFrame active(*m_Device);
+        ASSERT_TRUE(active.Open());
+        m_Services->BeginWorldDrawFrame();
+        m_Services->GetPerFrameWritePool().BeginFrame(m_Device->GetFrameIndex());
+        m_Services->Materials().FinalizeFrameBuffers();
+        nextFrame.BeginFrame(2u);
+        atlas.TickRG(kWindow, nullptr, nextFrame);
+        bool redeclared = false;
+        for (RG::RGPassId pass = 0; pass < nextFrame.Graph().PassCount(); ++pass)
+            redeclared |= passName == nextFrame.Graph().PassName(pass);
+        EXPECT_FALSE(redeclared) << "a permanently unbindable cell must not re-declare the atlas pass forever";
+    }
+}
+
+TEST_P(GraphPreviewAtlasPreparationTest, StandardPbrSurfaceRendersWithFallbackBuffers)
+{
+    MaterialDocument document{};
+    document.materialName = "Atlas StandardPBR fallback";
+    document.lightingModel = "StandardPBR";
+    document.surfaceShader = "Surfaces/standard_surface.glsl";
+    document.properties["baseColor"] = std::vector<float>{0.9f, 0.1f, 0.1f, 1.0f};
+    document.properties["roughness"] = 0.5f;
+    const GUID guid = GUID::Generate();
+    auto* material = m_Services->Materials().RegisterMaterialFromDocument(guid, document);
+    ASSERT_NE(material, nullptr);
+    ASSERT_TRUE(material->GetGraphicsPipelineId().IsValid());
+
+    GraphPreviewAtlas atlas;
+    atlas.Initialize(m_Services.get());
+    UiRgHarness basePools(m_Device.get()), iblPools(m_Device.get());
+    RG::RGFrame baseFrame(m_Device.get(), &basePools.Persistent, &basePools.Transient, &basePools.Ring);
+    RG::RGFrame iblFrame(m_Device.get(), &iblPools.Persistent, &iblPools.Transient, &iblPools.Ring);
+    TextureHandle output{};
+    {
+        DeviceFrame active(*m_Device);
+        ASSERT_TRUE(active.Open());
+        ASSERT_NO_FATAL_FAILURE(Build(atlas, baseFrame, 1u, guid));
+        ASSERT_NO_FATAL_FAILURE(Execute(baseFrame, true));
+        output = baseFrame.PhysicalTexture(m_LastAtlas);
+    }
+    ASSERT_NO_FATAL_FAILURE(ExpectColor(output, 0u));
+
+    auto& ibl = m_Services->EnsureFeature<ImageBasedLightingFeature>();
+    ASSERT_TRUE(ibl.Initialize(m_Device.get()));
+    m_Device->WaitForIdle();
+    ASSERT_TRUE(ibl.IsInitialized());
+    const auto* sphere = m_Services->GetMeshGPURegistry().FindByKey({PrimitiveGenerator::SphereGuid(), 0});
+    ASSERT_NE(sphere, nullptr);
+    PipelineFormatKey format{};
+    format.ColorCount = 1u;
+    format.ColorFormats[0] = TextureFormat::R16G16B16A16_FLOAT;
+    format.DepthFormat = m_Services->GetDepthFormat();
+    format.RasterizationSamples = 1u;
+    PipelineVariantCache::VariantEntrySnapshotForTesting published;
+    ASSERT_NO_FATAL_FAILURE(CompileIblVariant(*material, sphere->vertexFlags, published));
+    ASSERT_TRUE(m_Device->GetOrCreateGraphicsPipeline(published.CurrentPipelineId, format).IsValid());
+    atlas.SetIblEnabled(true);
+    {
+        DeviceFrame active(*m_Device);
+        ASSERT_TRUE(active.Open());
+        ASSERT_NO_FATAL_FAILURE(Build(atlas, iblFrame, 2u, guid));
+        ASSERT_NO_FATAL_FAILURE(Execute(iblFrame, true));
+        ASSERT_EQ(iblFrame.PhysicalTexture(m_LastAtlas), output);
+    }
+    ASSERT_NO_FATAL_FAILURE(ExpectColor(output, 0u));
+}
+
 INSTANTIATE_TEST_SUITE_P(Native, GraphPreviewAtlasPreparationTest,
     ::testing::Values(GraphicsAPI::Vulkan, GraphicsAPI::Metal));
 } // namespace
