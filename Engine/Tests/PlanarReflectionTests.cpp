@@ -1,3 +1,4 @@
+#include "Assets/ModelAsset.h"
 #include "Components/Rendering/PlanarReflection.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
@@ -10,6 +11,7 @@
 #include "Engine/Rendering/RenderOrigin.h"
 #include "TestCameraEye.h"
 #include "TestDeviceHelper.h"
+#include "StagedTestPaths.h"
 #include "Engine/Rendering/ShadowMapRenderFeature.h"
 #include "Engine/Rendering/Pipeline/Nodes/EngineNodeTypes.h"
 #include "Engine/Rendering/Pipeline/Nodes/PlanarReflectionNode.h"
@@ -18,7 +20,9 @@
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/Pipeline/RenderPipelineNodes.h"
 #include "Engine/Rendering/PostProcessSettings.h"
+#include "Engine/Rendering/ProceduralMeshInstanceService.h"
 #include "Rendering/Core/CommandList.h"
+#include "Rendering/Materials/MaterialDocument.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
 #include "Rendering/Core/RenderGraph/RGResourcePool.h"
 #include <gtest/gtest.h>
@@ -805,6 +809,125 @@ TEST(PlanarReflectionSystem, DeclareMirrorCaptureWorldPublishesViewParams)
         services.Views().ReleaseView(mainView);
         services.Views().ReleaseCamera(mainCamera);
         services.Shutdown();
+    }
+    device->Shutdown();
+}
+
+TEST(PlanarReflectionSystem, ProceduralMeshRenderLayerMaskFiltersMirrorViews)
+{
+    auto device = CreateVulkanDeviceFast();
+    if (!device)
+        GTEST_SKIP() << "No Vulkan device available";
+
+    {
+        RenderServices services;
+        ASSERT_TRUE(services.Initialize(device.get()));
+        Rendering::GPUScene* scene = services.GetGPUScene();
+        ASSERT_NE(scene, nullptr);
+
+        const std::filesystem::path shaderDir = TestPaths::StagedRenderingShadersDir();
+        ASSERT_TRUE(std::filesystem::exists(shaderDir)) << "staged shader tree not found: " << shaderDir.string();
+        const std::filesystem::path cacheRoot =
+            std::filesystem::temp_directory_path() / ("ge_proc_layer_mask_" + GUID::Generate().ToString());
+        std::filesystem::create_directories(cacheRoot);
+        Rendering::MaterialBuildContext buildContext{};
+        buildContext.AdapterShaderDir = shaderDir;
+        buildContext.CacheRoot = cacheRoot;
+        buildContext.IncludeDirs = {shaderDir};
+        services.Materials().SetMaterialBuildContext(buildContext);
+
+        ECS::World world;
+        const auto mainCamera = services.Views().AllocateCamera("LayerFilterMainCam");
+        services.Views().SetCameraData(mainCamera, TestCamera(), {0.1f, 200.0f});
+        const auto viewLayer0 = services.Views().AllocateView("Layer0View", mainCamera);
+        const auto viewLayer1 = services.Views().AllocateView("Layer1View", mainCamera);
+        const auto viewLayer2 = services.Views().AllocateView("Layer2View", mainCamera);
+        services.Views().SetViewWorldId(viewLayer0, world.GetWorldId());
+        services.Views().SetViewWorldId(viewLayer1, world.GetWorldId());
+        services.Views().SetViewWorldId(viewLayer2, world.GetWorldId());
+        services.Views().SetViewRenderLayerMask(viewLayer0, Rendering::RenderLayerMask{1u << 0});
+        services.Views().SetViewRenderLayerMask(viewLayer1, Rendering::RenderLayerMask{1u << 1});
+        services.Views().SetViewRenderLayerMask(viewLayer2, Rendering::RenderLayerMask{1u << 2});
+
+        auto mesh = std::make_shared<Mesh>();
+        mesh->Name = "LayerFilterTriangle";
+        mesh->Vertices.resize(3u);
+        mesh->Vertices[1].Position[0] = 1.0f;
+        mesh->Vertices[2].Position[1] = 1.0f;
+        mesh->Indices = {0u, 1u, 2u};
+        ProceduralMeshInstanceService::RecomputeSmoothNormals(*mesh);
+
+        constexpr const char* kProvider = "LayerFilterUnitTestProvider";
+        auto& svc = ProceduralMeshInstanceService::Get();
+        const ECS::EntityHandle entitySingle = world.CreateEntity();
+        const ECS::EntityHandle entityInstanced = world.CreateEntity();
+        const ECS::EntityHandle entityZeroMask = world.CreateEntity();
+        Components::WorldTransform wt{};
+
+        const GUID matGuid = GUID::Generate();
+        MaterialDocument matDoc = MaterialDocument::CreateDefaultPBR("LayerFilterMat");
+        Material* mat = services.Materials().RegisterMaterialFromDocument(matGuid, matDoc);
+        ASSERT_NE(mat, nullptr);
+        services.Materials().FlushAsyncMaterialCompiles();
+        ASSERT_TRUE(mat->GetGraphicsPipelineId().IsValid());
+        ASSERT_NE(mat->GetGpuSceneMaterialIndex(), 0xFFFFFFFFu);
+
+        services.BeginWorldDrawFrame();
+
+        ProceduralMeshPayload singlePayload{};
+        singlePayload.CpuMesh = mesh;
+        singlePayload.GeometryRevision = 1u;
+        singlePayload.RenderLayerMaskBits = 1u << 1;
+        singlePayload.MaterialOverrideGuid = matGuid;
+        svc.UpsertEntityMesh(kProvider, &services, world, entitySingle, wt, singlePayload);
+
+        ProceduralMeshPayload instancedPayload{};
+        instancedPayload.CpuMesh = mesh;
+        instancedPayload.GeometryRevision = 2u;
+        instancedPayload.RenderLayerMaskBits = 1u << 2;
+        instancedPayload.MaterialOverrideGuid = matGuid;
+        std::array<ProceduralInstanceTransform, 2> instData{};
+        svc.UpsertEntityInstances(kProvider, &services, world, entityInstanced, instancedPayload, instData);
+
+        ProceduralMeshPayload zeroMaskPayload{};
+        zeroMaskPayload.CpuMesh = mesh;
+        zeroMaskPayload.GeometryRevision = 3u;
+        zeroMaskPayload.RenderLayerMaskBits = 0u;
+        zeroMaskPayload.MaterialOverrideGuid = matGuid;
+        svc.UpsertEntityMesh(kProvider, &services, world, entityZeroMask, wt, zeroMaskPayload);
+
+        services.BuildWorldBatchKeys();
+        auto& builder = services.GetWorldDrawBuilder();
+        const auto subs0 = builder.GetSubmissions(viewLayer0);
+        const auto subs1 = builder.GetSubmissions(viewLayer1);
+        const auto subs2 = builder.GetSubmissions(viewLayer2);
+
+        ASSERT_EQ(subs0.size(), 1u);
+        EXPECT_EQ(subs0[0].renderLayerMask.Bits, Rendering::RenderLayerMask::Default().Bits);
+        ASSERT_EQ(subs1.size(), 1u);
+        EXPECT_EQ(subs1[0].renderLayerMask.Bits, 1u << 1);
+        ASSERT_EQ(subs2.size(), 2u);
+        EXPECT_EQ(subs2[0].renderLayerMask.Bits, 1u << 2);
+        EXPECT_EQ(subs2[1].renderLayerMask.Bits, 1u << 2);
+
+        const auto instances = scene->GetInstances();
+        ASSERT_LT(subs0[0].instanceIndex, instances.size());
+        EXPECT_EQ(instances[subs0[0].instanceIndex].renderLayerMask, Rendering::RenderLayerMask::Default().Bits);
+        ASSERT_LT(subs1[0].instanceIndex, instances.size());
+        EXPECT_EQ(instances[subs1[0].instanceIndex].renderLayerMask, 1u << 1);
+        ASSERT_LT(subs2[0].instanceIndex, instances.size());
+        EXPECT_EQ(instances[subs2[0].instanceIndex].renderLayerMask, 1u << 2);
+        ASSERT_LT(subs2[1].instanceIndex, instances.size());
+        EXPECT_EQ(instances[subs2[1].instanceIndex].renderLayerMask, 1u << 2);
+
+        svc.ReleaseProvider(kProvider, &services);
+        services.Views().ReleaseView(viewLayer0);
+        services.Views().ReleaseView(viewLayer1);
+        services.Views().ReleaseView(viewLayer2);
+        services.Views().ReleaseCamera(mainCamera);
+        services.Shutdown();
+        std::error_code ec;
+        std::filesystem::remove_all(cacheRoot, ec);
     }
     device->Shutdown();
 }

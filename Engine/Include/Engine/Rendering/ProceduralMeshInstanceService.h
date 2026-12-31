@@ -49,6 +49,8 @@ struct ProceduralMeshPayload
     bool CastsShadows = true;
     /// Per-instance log2 coverage bias consumed by GPU LOD selection and small-feature size culling (negative culls/coarsens sooner).
     float LodBias = 0.0f;
+    /// Bitmask of render layers this procedural mesh belongs to (defaults to Default layer 0 = 1u).
+    uint32_t RenderLayerMaskBits = 1u;
     /// Optional explicit material GUID. When null, ProceduralMeshInstanceService creates and caches
     /// a default StandardPBR material keyed by (providerId, BaseColor, Roughness, Metallic, DoubleSided).
     GUID MaterialOverrideGuid{};

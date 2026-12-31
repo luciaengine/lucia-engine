@@ -122,5 +122,11 @@ TEST(ProceduralMeshInstanceServiceTests, EntityMaterialOverridePersistsAndClears
     svc.ReleaseProvider(kProvider, nullptr);
 }
 
+TEST(ProceduralMeshInstanceServiceTests, PayloadDefaultsToDefaultRenderLayer)
+{
+    ProceduralMeshPayload payload{};
+    EXPECT_EQ(payload.RenderLayerMaskBits, 1u);
+}
+
 } // namespace
 } // namespace GameEngine::Engine::Renderer

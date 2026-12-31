@@ -330,8 +330,9 @@ void ProceduralMeshInstanceService::UpsertEntityMesh(std::string_view providerId
         elements, normalCol0, instance.normalMatrixCol1, instance.normalMatrixCol2, &mirrored);
     instance.normalMatrixCol0 = Rendering::Vector3(normalCol0.x, normalCol0.y, normalCol0.z);
 
-    constexpr Rendering::RenderLayerMask kRenderLayers = Rendering::RenderLayerMask::Default();
-    instance.renderLayerMask = kRenderLayers.Bits;
+    const Rendering::RenderLayerMask renderLayers{
+        payload.RenderLayerMaskBits != 0u ? payload.RenderLayerMaskBits : Rendering::RenderLayerMask::Default().Bits};
+    instance.renderLayerMask = renderLayers.Bits;
     instance.meshIndex = gpuMeshIndex;
     instance.materialIndex = materialIndex;
     const uint32_t worldKey16 = Rendering::PackWorldKey16(world.GetWorldId());
@@ -386,14 +387,14 @@ void ProceduralMeshInstanceService::UpsertEntityMesh(std::string_view providerId
     {
         if (view.worldId != 0u && view.worldId != world.GetWorldId())
             continue;
-        if (!kRenderLayers.Intersects(view.ActiveRenderLayerMask()))
+        if (!renderLayers.Intersects(view.ActiveRenderLayerMask()))
             continue;
         WorldSubmissionRecord sub{};
         sub.viewId = view.id;
         sub.meshHandle = meshHandle;
         sub.material = material;
         sub.instanceIndex = entry.GpuInstanceIndex;
-        sub.renderLayerMask = kRenderLayers;
+        sub.renderLayerMask = renderLayers;
         sub.flags = instance.flags;
         subs.push_back(sub);
     }
@@ -502,7 +503,8 @@ void ProceduralMeshInstanceService::UpsertEntityInstances(
     if (materialIndex == 0xFFFFFFFFu)
         return;
 
-    constexpr Rendering::RenderLayerMask kRenderLayers = Rendering::RenderLayerMask::Default();
+    const Rendering::RenderLayerMask renderLayers{
+        payload.RenderLayerMaskBits != 0u ? payload.RenderLayerMaskBits : Rendering::RenderLayerMask::Default().Bits};
     const uint32_t worldKey16 = Rendering::PackWorldKey16(world.GetWorldId());
     uint32_t baseFlags = (payload.CastsShadows ? Rendering::kInstanceFlagCastsShadows : 0u) |
                          Rendering::kInstanceFlagReceivesShadows |
@@ -555,7 +557,7 @@ void ProceduralMeshInstanceService::UpsertEntityInstances(
             elements, normalCol0, gpuInst.normalMatrixCol1, gpuInst.normalMatrixCol2, &mirrored);
         gpuInst.normalMatrixCol0 = Rendering::Vector3(normalCol0.x, normalCol0.y, normalCol0.z);
 
-        gpuInst.renderLayerMask = kRenderLayers.Bits;
+        gpuInst.renderLayerMask = renderLayers.Bits;
         gpuInst.meshIndex = gpuMeshIndex;
         gpuInst.materialIndex = materialIndex;
         gpuInst.flags = baseFlags;
@@ -588,14 +590,14 @@ void ProceduralMeshInstanceService::UpsertEntityInstances(
         {
             if (view.worldId != 0u && view.worldId != world.GetWorldId())
                 continue;
-            if (!kRenderLayers.Intersects(view.ActiveRenderLayerMask()))
+            if (!renderLayers.Intersects(view.ActiveRenderLayerMask()))
                 continue;
             WorldSubmissionRecord sub{};
             sub.viewId = view.id;
             sub.meshHandle = meshHandle;
             sub.material = material;
             sub.instanceIndex = slot;
-            sub.renderLayerMask = kRenderLayers;
+            sub.renderLayerMask = renderLayers;
             sub.flags = gpuInst.flags;
             subs.push_back(sub);
         }
