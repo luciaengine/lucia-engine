@@ -96,12 +96,8 @@ float LucAiGraphNode::ReservedBlockHeight(const Graph::Node& node, bool) const
     const float inset = GraphNodeMetrics::kNodeBlockInsetGraph;
     if (node.TypeId == kPrompt || node.TypeId == kNote)
         return TextAreaHeight(node) + kResizeFooterHeight + 2.0f * inset;
-    if (node.TypeId == kAsset)
-    {
-        const auto file = ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(Parameter(node, kFile)));
-        if (IsAudioFile(file))
-            return 92.0f + 2.0f * inset;
-    }
+    if (node.TypeId == kAsset && IsAudioFile(PathFromUtf8(Parameter(node, kFile))))
+        return 92.0f + 2.0f * inset;
     const auto output = OutputParameter(node);
     const bool isEmptyReference = node.TypeId == kReference && output.empty();
     float previewHeight = 0.0f;

@@ -2,14 +2,12 @@
 
 #include "FileSystem/SharedFileRead.h"
 #include "Types/FlatMap.h"
+#include "Types/ParseNumber.h"
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
 #include "Video/VideoPlayer.h"
 
 #include <algorithm>
-#include <array>
-#include <cctype>
-#include <cstdlib>
 #include <mutex>
 #include <system_error>
 
@@ -17,14 +15,6 @@ namespace GameEngine::Editor::LucAi
 {
 namespace
 {
-std::string ToLowerAscii(std::string_view text)
-{
-    std::string out(text);
-    for (char& ch : out)
-        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-    return out;
-}
-
 std::string StripMarkup(std::string_view text)
 {
     std::string out;
@@ -59,7 +49,9 @@ bool ParseTimestamp(std::string_view raw, float& outSeconds)
     if (const size_t space = raw.find(' '); space != std::string_view::npos)
         raw = raw.substr(0, space);
 
-    std::array<double, 3> parts{};
+    double p0 = 0.0;
+    double p1 = 0.0;
+    double p2 = 0.0;
     size_t partCount = 0;
     size_t start = 0;
     while (start <= raw.size() && partCount < 3)
@@ -70,20 +62,26 @@ bool ParseTimestamp(std::string_view raw, float& outSeconds)
             : raw.substr(start, colon - start);
         std::string normalized(token);
         std::replace(normalized.begin(), normalized.end(), ',', '.');
-        char* endPtr = nullptr;
-        const double val = std::strtod(normalized.c_str(), &endPtr);
-        if (endPtr == normalized.c_str() || val < 0.0)
+        size_t consumed = 0;
+        const auto val = ParseDouble(normalized, &consumed);
+        if (!val || consumed == 0 || *val < 0.0)
             return false;
-        parts[partCount++] = val;
+        if (partCount == 0)
+            p0 = *val;
+        else if (partCount == 1)
+            p1 = *val;
+        else
+            p2 = *val;
+        ++partCount;
         if (colon == std::string_view::npos)
             break;
         start = colon + 1;
     }
 
     if (partCount == 3)
-        outSeconds = static_cast<float>(parts[0] * 3600.0 + parts[1] * 60.0 + parts[2]);
+        outSeconds = static_cast<float>(p0 * 3600.0 + p1 * 60.0 + p2);
     else if (partCount == 2)
-        outSeconds = static_cast<float>(parts[0] * 60.0 + parts[1]);
+        outSeconds = static_cast<float>(p0 * 60.0 + p1);
     else
         return false;
     return true;
@@ -226,10 +224,7 @@ std::string FormatSubtitleLanguageLabel(std::string_view language)
         return "Italian";
     if (lower == "und")
         return "Track";
-    std::string upper(language);
-    for (char& ch : upper)
-        ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-    return upper;
+    return ToUpperAscii(language);
 }
 
 SubtitleTrackSet LoadSubtitlesForMedia(const std::filesystem::path& mediaPath, bool includeEmbedded)
