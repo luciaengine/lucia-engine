@@ -1,4 +1,4 @@
-#include "DebugServer/PreviewScripts.h"
+#include "DebugServer/Preview/PreviewScripts.h"
 
 #if GE_ENABLE_SCRIPTING
 #include "Core/Engine.h"

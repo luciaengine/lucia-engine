@@ -1,12 +1,12 @@
-#include "DebugServer/PreviewGameplay.h"
+#include "DebugServer/Preview/PreviewGameplay.h"
 
 #include "Components/Hierarchy.h"
 #include "Components/SceneEntityTag.h"
 #include "Components/Transform.h"
-#include "DebugServer/PreviewComponentState.h"
-#include "DebugServer/PreviewContacts.h"
-#include "DebugServer/PreviewJoints.h"
-#include "DebugServer/PreviewSpawns.h"
+#include "DebugServer/Preview/PreviewComponentState.h"
+#include "DebugServer/Preview/PreviewContacts.h"
+#include "DebugServer/Preview/PreviewJoints.h"
+#include "DebugServer/Preview/PreviewSpawns.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Query.h"
 #include "ECS/World.h"
@@ -14,6 +14,7 @@
 #include "PhysicsECS/Components/CharacterController.h"
 #include "PhysicsECS/Components/MovingPlatform.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
+#include "Types/Types.h"
 
 #include <nlohmann/json.hpp>
 
@@ -21,7 +22,6 @@
 #include <cmath>
 #include <cstring>
 #include <limits>
-#include <map>
 #include <vector>
 
 namespace GameEngine::Editor
@@ -32,7 +32,7 @@ using Json = nlohmann::json;
 using Preview::Scalar;
 using Pause = ECS::SimulationClock::PauseSource;
 using Position = Mathematics::WorldPosition;
-using Scene = std::map<std::string, ECS::EntityHandle>;
+using Scene = FastHashMap<std::string, ECS::EntityHandle>;
 
 bool Refuse(std::string& error, std::string message)
 {
@@ -57,7 +57,7 @@ bool IndexScene(ECS::World& world, Physics::PhysicsWorld* physics, Scene& index,
         [&](ECS::EntityHandle entity, const Components::SceneEntityTag& tag)
         {
             if (unique && index.size() <= 16384)
-                unique = !tag.View().empty() && index.emplace(tag.View(), entity).second;
+                unique = !tag.View().empty() && index.emplace(std::string(tag.View()), entity).second;
         });
     if (!unique)
         return Refuse(error, "A saved scene ID is empty or duplicated.");

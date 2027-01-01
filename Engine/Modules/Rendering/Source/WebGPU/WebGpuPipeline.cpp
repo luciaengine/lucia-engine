@@ -739,7 +739,7 @@ PipelineBuildState RequestMaterialPipeline(IDevice& device, GraphicsPipelineId i
     const auto& cache = device.GetPipelineCache();
     const uint64_t key = PipelineCache::CombineGraphicsKey(id, format);
     const uint64_t epoch = cache.GetInvalidationEpoch();
-    auto& slot = web.m_PendingMaterials[key];
+    auto& slot = web.m_PendingMaterials.GetOrInsert(key);
     if (!slot || slot->Epoch != epoch)
     {
         slot = std::make_shared<WebGpuDevice::PendingMaterial>();
@@ -757,22 +757,17 @@ PipelineBuildState RequestMaterialPipeline(IDevice& device, GraphicsPipelineId i
 void WebGpuDevice::PublishReadyMaterials()
 {
     auto& cache = GetMutablePipelineCache();
-    for (auto it = m_PendingMaterials.begin(); it != m_PendingMaterials.end();)
-    {
-        auto& pending = *it->second;
+    m_PendingMaterials.EraseIf([&](uint64_t key, std::shared_ptr<PendingMaterial>& entry) -> bool {
+        auto& pending = *entry;
         if (pending.Epoch != cache.GetInvalidationEpoch())
-        {
-            it = m_PendingMaterials.erase(it);
-            continue;
-        }
+            return true;
         if (pending.Remaining || pending.Failed)
         {
             // Remember a failure until reload without pinning a layout or
             // the successful half of the pair.
             if (!pending.Remaining && pending.Pipeline.pipelineLayout)
                 pending.Release();
-            ++it;
-            continue;
+            return false;
         }
         // A synchronous consumer may have built the same key in the meantime.
         const auto format = pending.Pipeline.formatKey;
@@ -787,11 +782,11 @@ void WebGpuDevice::PublishReadyMaterials()
                 info.Handle = FromGeneric<PipelineTag>(m_Pipelines.Create(std::move(pending.Pipeline)));
                 pending.Pipeline = {};
             }
-            if (!cache.InsertConcrete(it->first, info))
+            if (!cache.InsertConcrete(key, info))
                 DestroyPipeline(info.Handle);
         }
-        it = m_PendingMaterials.erase(it);
-    }
+        return true;
+    });
 }
 #endif
 
@@ -997,7 +992,7 @@ PipelineHandle WebGpuDevice::BuildGraphicsPipeline(const GraphicsPipelineDesc& g
             WGPUCreateRenderPipelineAsyncCallbackInfo callback{};
             callback.mode = WGPUCallbackMode_AllowProcessEvents;
             callback.callback = PendingMaterial::Complete;
-            callback.userdata1 = new PendingMaterial::Callback{pending, readOnly};
+            callback.userdata1 = std::make_unique<PendingMaterial::Callback>(PendingMaterial::Callback{pending, readOnly}).release();
             ++pending->Remaining;
             wgpuDeviceCreateRenderPipelineAsync(m_Device, &desc, callback);
             return nullptr;

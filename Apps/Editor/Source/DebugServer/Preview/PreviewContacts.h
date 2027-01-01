@@ -1,14 +1,14 @@
 #pragma once
 
-#include "DebugServer/PreviewComponentState.h"
+#include "DebugServer/Preview/PreviewComponentState.h"
 #include "Physics/ContactHistory.h"
 #include "Physics/PhysicsWorld.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "Types/FlatMap.h"
+#include "Types/FlatSet.h"
+#include "Types/Types.h"
 
 #include <algorithm>
-#include <map>
-#include <set>
 #include <string>
 
 namespace GameEngine::Editor::Preview
@@ -17,7 +17,7 @@ namespace GameEngine::Editor::Preview
 // Never use a sender's backend keys as receiver-side subshape IDs.
 class Contacts
 {
-    using Scene = std::map<std::string, ECS::EntityHandle>;
+    using Scene = FastHashMap<std::string, ECS::EntityHandle>;
     using Json = nlohmann::json;
     using Body = Components::PhysicsBody;
     static constexpr size_t kLimit = 8192;
@@ -46,7 +46,7 @@ class Contacts
 
     // One large floor can support thousands of contacts. Keep this cache local
     // to the paused capture or restore so a rebuilt mesh is never trusted later.
-    std::map<uint64, uint64> m_MeshSignatures;
+    FastHashMap<uint64, uint64> m_MeshSignatures;
     bool Signature(Physics::ContactHistory& history, Physics::BodyHandle body, uint64& signature)
     {
         auto [it, inserted] = m_MeshSignatures.try_emplace(body.Value());
@@ -153,24 +153,25 @@ public:
         if (pairs.empty())
             return true;
         // Preserve the last event-only wire format on an immediate re-capture.
-        // Never downgrade a mixture of solver and legacy contacts.
+        // Never downgrade a mixture of solver and event-only contacts.
         const bool legacy = pairs.front().Points.empty();
         if (legacy)
         {
             auto& extensions = state.at("extensions");
             extensions.erase(extensions.begin() + static_cast<size_t>(GameplayFormat::CameraLayers), extensions.end());
         }
-        std::map<uint64, std::string> ids;
+        FlatMap<uint64, std::string> ids;
+        ids.Reserve(scene.size());
         for (const auto& [id, entity] : scene)
             if (const auto* body = world.GetComponent<Body>(entity))
-                ids.emplace(body->body.Value(), id);
+                ids.InsertOrAssign(body->body.Value(), id);
 
         Contacts capture;
         for (const auto& pair : pairs)
         {
-            const auto a = ids.find(pair.bodyA.Value());
-            const auto b = ids.find(pair.bodyB.Value());
-            if (a == ids.end() || b == ids.end())
+            const auto* a = ids.Find(pair.bodyA.Value());
+            const auto* b = ids.Find(pair.bodyB.Value());
+            if (!a || !b)
             {
                 error = "An active contact has no transferable body identity.";
                 return false;
@@ -184,7 +185,7 @@ public:
                 error = "An active contact uses an unsupported collider.";
                 return false;
             }
-            auto& row = contacts.emplace_back(Json{{"a", a->second}, {"b", b->second},
+            auto& row = contacts.emplace_back(Json{{"a", *a}, {"b", *b},
                 {"first", first}, {"second", second}, {"point", {pair.point.X, pair.point.Y, pair.point.Z}},
                 {"normal", {pair.normal.x, pair.normal.y, pair.normal.z}}});
             if (legacy)
@@ -226,7 +227,7 @@ public:
             }
         }
         using End = std::pair<uint64, uint32>;
-        std::set<std::pair<End, End>> seen;
+        FlatSet<std::pair<End, End>> seen;
         for (const auto& row : contacts)
         {
             const auto a = bodies.Find(row.at("a").get_ref<const std::string&>());
@@ -235,7 +236,7 @@ public:
             if (!a || !b || *a == *b || row.size() != (extended ? 7u : 6u)
                 || !Resolve(*history, *a, row.at("first"), extended, pair.KeyA)
                 || !Resolve(*history, *b, row.at("second"), extended, pair.KeyB)
-                || !seen.insert(std::minmax(End{a->Value(), pair.KeyA}, End{b->Value(), pair.KeyB})).second)
+                || !seen.Insert(std::minmax(End{a->Value(), pair.KeyA}, End{b->Value(), pair.KeyB})))
             {
                 error = "Contact identities, collider geometry or sensor roles differ.";
                 return false;

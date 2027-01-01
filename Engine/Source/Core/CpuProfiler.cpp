@@ -21,6 +21,16 @@ std::int64_t ToNanoseconds(CpuProfiler::Clock::time_point tp)
 {
     return std::chrono::duration_cast<std::chrono::nanoseconds>(tp.time_since_epoch()).count();
 }
+
+void CopyThreadName(char* dst, std::size_t capacity, const char* src) noexcept
+{
+    if (!dst || capacity == 0u)
+        return;
+    const std::size_t len = src ? std::min(std::strlen(src), capacity - 1u) : 0u;
+    if (len > 0u)
+        std::memcpy(dst, src, len);
+    dst[len] = '\0';
+}
 } // namespace
 
 // Fixed-size single-producer single-consumer event ring owned by one thread
@@ -99,7 +109,7 @@ std::shared_ptr<CpuProfiler::ThreadEventStream> CpuProfiler::AcquireCurrentThrea
     stream->threadId = std::this_thread::get_id();
     stream->threadIdHash = std::hash<std::thread::id>{}(stream->threadId);
     const char* defaultName = IsMainThread() ? "Main" : "Worker";
-    std::snprintf(stream->threadName.data(), stream->threadName.size(), "%s", defaultName);
+    CopyThreadName(stream->threadName.data(), stream->threadName.size(), defaultName);
     stream->nameVersion.store(0u, std::memory_order_release); // even = stable
 
     {
@@ -124,7 +134,7 @@ void CpuProfiler::SetCurrentThreadName(const char* name)
     if (!stream)
         return;
     stream->nameVersion.fetch_add(1u, std::memory_order_acq_rel); // odd = writing
-    std::snprintf(stream->threadName.data(), stream->threadName.size(), "%s", name);
+    CopyThreadName(stream->threadName.data(), stream->threadName.size(), name);
     stream->nameVersion.fetch_add(1u, std::memory_order_release); // even = stable
 }
 
@@ -304,7 +314,7 @@ void CpuProfiler::DrainStreamsIntoCompletedFrame()
             }
         }
         if (!readStableName || nameBuf[0] == '\0')
-            std::snprintf(nameBuf, sizeof(nameBuf), "%s", timeline.isMainThread ? "Main" : "Worker");
+            CopyThreadName(nameBuf, sizeof(nameBuf), timeline.isMainThread ? "Main" : "Worker");
         if (timeline.isMainThread && std::strcmp(nameBuf, "Worker") == 0)
             timeline.threadName = "Main";
         else

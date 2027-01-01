@@ -464,7 +464,7 @@ bool ViewRegistry::ReleaseView(ViewId id)
     m_ViewShadowResources.Erase(id);
     m_SkyBackdropScheduledFrame.Erase(id);
     m_ViewShotHours.erase(id);
-    m_ViewForcedLOD.erase(id);
+    m_ViewForcedLOD.Erase(id);
     m_ViewPostProcessOverrides.erase(id);
     m_ViewVolumetricFogVolumesOverrides.erase(id);
     m_ViewAntiAliasing.erase(id);

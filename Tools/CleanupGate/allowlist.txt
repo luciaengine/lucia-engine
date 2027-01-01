@@ -76,6 +76,7 @@ Engine/Include/Engine/PageResources/PageSkins.h:float_ptr:1  # WebLibrary C ABI 
 Engine/Include/Engine/Rendering/ClusterLOD/ClusterLODSoftwareRaster.h:raw_array:16  # GPU upload struct: the shader's layout
 Engine/Source/Assets/ClusterLOD/MeshClusterLODAsset.cpp:raw_array:1  # binary format struct: PackedSkinInfluence layout (24 bytes)
 Engine/Include/Engine/Rendering/MaterialCollectionValues.h:free_functions_beside_hub:1  # per-world gameplay writes and extraction are callable before a MaterialSystem exists
+Engine/Include/Engine/Rendering/MaterialPrewarmPolicy.h:free_functions_beside_hub:1  # startup prewarm policy is configured before a MaterialSystem exists
 Engine/Include/Engine/Rendering/PathTracingService.h:raw_array:4  # GPU upload struct: EmissiveTriGPU matches GE_PTEmissiveTri in path_trace.comp
 Engine/Include/Engine/Rendering/RenderSceneDeltaAbi.h:free_functions_beside_hub:1  # C ABI boundary: opaque extractor lifecycle and packet functions
 Engine/Include/Engine/Rendering/RenderSceneDeltaAbi.h:raw_array:12  # C ABI boundary: fixed POD arrays in extern "C" delta structs
@@ -177,7 +178,7 @@ Engine/Modules/Rendering/Source/Core/GPUScene.cpp:destroy_resource:5   # GPUScen
 Engine/Modules/Rendering/Source/Metal/MetalClearTexel.h:raw_array:5  # a GPU backend: the graphics API's own form, or the CommandList interface's signature it overrides
 Engine/Modules/Rendering/Source/Metal/MetalSubmitQueue.cpp:native_thread:1  # Core Animation nextDrawable can block on the display. Submit copies in FIFO order outside the engine job pool.
 Engine/Modules/Rendering/Source/Metal/MetalSwapchain.cpp:native_thread:1  # One serial dispatch queue per swapchain owns the blocking Core Animation drawable wait.
-Engine/Modules/Rendering/Source/Passes/OutlineRenderer.cpp:raw_array:8  # GPU upload struct: the shader's layout
+Engine/Modules/Rendering/Source/Passes/OutlineRenderer.cpp:raw_array:11  # GPU upload struct: the shader's layout
 Engine/Modules/Rendering/Source/Sky/SkyRenderer.cpp:create_command_list:1  # SkyRenderer owns precomputed sky/aerial LUT generation
 Engine/Modules/Rendering/Source/Sky/SkyRenderer.cpp:create_texture:6  # SkyRenderer owns precomputed sky LUT textures
 Engine/Modules/Rendering/Source/Sky/SkyRenderer.cpp:destroy_resource:13  # SkyRenderer destroys and recreates precomputed sky LUT textures

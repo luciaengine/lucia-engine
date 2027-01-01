@@ -46,7 +46,7 @@
 #include "NetworkingECS/NetworkWorldService.h"
 
 #if defined(GE_WEB_MANAGED_EDITOR)
-#include "DebugServer/WebPreview.h"
+#include "DebugServer/WebPreview/WebPreview.h"
 #endif
 
 #if defined(__EMSCRIPTEN__)

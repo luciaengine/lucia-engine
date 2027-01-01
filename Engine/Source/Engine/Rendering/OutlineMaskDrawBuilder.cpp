@@ -130,12 +130,12 @@ bool OutlineMaskDrawBuilder::AppendMesh(ECS::EntityHandle entity, const Componen
         if (Rendering::HasFlag(entry->vertexFlags, Rendering::VertexAttributeFlags::HasUV1))
             draw.UV1 = bindings.uv1VB;
 
-        float strength[4]{};
-        float params[4]{};
-        material->GetVector(HashStringId("windStrength"), strength, 4);
-        material->GetVector(HashStringId("windParams"), params, 4);
-        draw.Surface.WindStrength = {strength[0], strength[1], strength[2], strength[3]};
-        draw.Surface.WindParams = {params[0], params[1], params[2], params[3]};
+        Mathematics::Vector4 strength{};
+        Mathematics::Vector4 params{};
+        material->GetVector(HashStringId("windStrength"), &strength.x, 4);
+        material->GetVector(HashStringId("windParams"), &params.x, 4);
+        draw.Surface.WindStrength = {strength.x, strength.y, strength.z, strength.w};
+        draw.Surface.WindParams = {params.x, params.y, params.z, params.w};
         draw.PlantMotion = material->GetFloat(HashStringId("plantMotion"));
         draw.PlantFlags = (material->GetFloat(HashStringId("useSceneWindVolumes"), 1) > 0.5f ? 1u : 0u) |
                           (material->GetFloat(HashStringId("allowRootPin")) > 0.5f && draw.Colors.IsValid() ? 2u : 0u) |
@@ -145,9 +145,9 @@ bool OutlineMaskDrawBuilder::AppendMesh(ECS::EntityHandle entity, const Componen
         {
             draw.Surface.AlphaTexture = material->GetTexture(HashStringId("albedoMap"));
             draw.Surface.AlphaCutoff = material->GetFloat(HashStringId("alphaCutoff"), 0.5f);
-            float base[4]{};
-            if (material->GetVector(HashStringId("baseColor"), base, 4))
-                draw.LeafOpacity = base[3];
+            Mathematics::Vector4 base{};
+            if (material->GetVector(HashStringId("baseColor"), &base.x, 4))
+                draw.LeafOpacity = base.w;
         }
         if (!draw.Surface.AlphaTexture.IsValid())
             draw.Surface.AlphaTexture = m_Services.Textures().GetDefaultWhiteTexture();

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "DebugServer/PreviewGameplay.h"
+#include "DebugServer/Preview/PreviewGameplay.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
 #include "FileSystem/SharedFileRead.h"

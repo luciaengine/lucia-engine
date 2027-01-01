@@ -140,7 +140,7 @@ bool JoltPhysicsBackend::Impl::ReadPairs(std::vector<ContactSnapshot>& pairs, si
 
     // A cached event can outlive the last solver step for a separated pair.
     // Every recorded manifold already matched its exact event above. Ignore
-    // extra events only if Jolt confirms those bodies no longer touch. A
+    // extra events only if Jolt confirms those bodies are separated. A
     // missing child on a still-touching compound must still fail the switch.
     size_t active = 0;
     for (const auto& [key, event] : pairCache)
@@ -175,7 +175,7 @@ static bool RestoreContactImpulses(JPH::PhysicsSystem& system,
         outside.Ids.push_back(*id);
     }
     std::sort(outside.Ids.begin(), outside.Ids.end());
-    std::map<JPH::BodyPair, std::vector<Manifold>> groups;
+    FlatMap<JPH::BodyPair, std::vector<Manifold>> groups;
     for (const auto& pair : pairs)
     {
         if (pair.Points.empty())
@@ -185,12 +185,12 @@ static bool RestoreContactImpulses(JPH::PhysicsSystem& system,
         if (!a || !b || *a == *b || pair.Points.size() > 4 || pair.Step != pairs.front().Step)
             return false;
         const auto key = ContactKey(*a, *b, pair);
-        groups[{key.GetBody1ID(), key.GetBody2ID()}].push_back({key, &pair, *b < *a});
+        groups.GetOrInsert({key.GetBody1ID(), key.GetBody2ID()}).push_back({key, &pair, *b < *a});
     }
 
     JPH::StateRecorderImpl local, incoming;
     system.SaveState(local, JPH::EStateRecorderState::Contacts, &outside);
-    if (groups.empty())
+    if (groups.Empty())
         incoming.Write(JPH::EStateRecorderState::Contacts);
     else
     {
@@ -198,7 +198,7 @@ static bool RestoreContactImpulses(JPH::PhysicsSystem& system,
         incoming.Write(pairs.front().Step); // Jolt scales the first warm start by the step ratio.
         incoming.Write(system.GetGravity());
     }
-    incoming.Write(static_cast<uint32>(groups.size()));
+    incoming.Write(static_cast<uint32>(groups.Size()));
     for (const auto& [key, manifolds] : groups)
     {
         incoming.Write(key);

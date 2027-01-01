@@ -709,7 +709,7 @@ void WebGpuDevice::Shutdown()
         });
         m_DescriptorSets.Clear();
 #if defined(__EMSCRIPTEN__)
-        m_PendingMaterials.clear();
+        m_PendingMaterials.Clear();
 #endif
 
         m_Pipelines.ForEach([](Handle, WebGpuPipeline& pipeline) {

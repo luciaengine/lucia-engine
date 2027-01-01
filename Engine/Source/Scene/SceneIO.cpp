@@ -38,6 +38,7 @@
 #include "Scene/SceneSectionHeader.h"
 #include "Scene/SceneValue.h"
 #include "Types/FlatMap.h"
+#include "Types/Fnv1a.h"
 #include "Types/FlatSet.h"
 #include "Types/Fnv1a.h"
 #include "Types/FormatNumber.h"
@@ -85,12 +86,13 @@ struct SceneLoadCache
         bool operator==(const AssetRefCacheKey&) const = default;
     };
 
-    struct AssetRefCacheKeyHash
+    struct AssetRefKeyFnv
     {
         size_t operator()(const AssetRefCacheKey& key) const noexcept
         {
-            const size_t h = std::hash<GUID>{}(key.Guid);
-            return h ^ (static_cast<size_t>(key.ExpectedType) * 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2));
+            return static_cast<size_t>(Hashing::Fnv1a64Value(
+                Hashing::Fnv1a64(&key.Guid, sizeof(key.Guid)),
+                static_cast<uint32_t>(key.ExpectedType)));
         }
     };
 
@@ -107,14 +109,15 @@ struct SceneLoadCache
         AssetType ExpectedType = AssetType::Unknown;
     };
 
-    struct AssetPathCacheKeyHash
+    struct AssetPathKeyFnv
     {
         using is_transparent = void;
 
         static size_t Combine(std::string_view path, AssetType expectedType) noexcept
         {
-            const size_t h = std::hash<std::string_view>{}(path);
-            return h ^ (static_cast<size_t>(expectedType) * 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2));
+            return static_cast<size_t>(Hashing::Fnv1a64Value(
+                Hashing::Fnv1a64(path),
+                static_cast<uint32_t>(expectedType)));
         }
 
         size_t operator()(const AssetPathCacheKey& key) const noexcept { return Combine(key.AuthoredPath, key.ExpectedType); }
@@ -141,8 +144,8 @@ struct SceneLoadCache
     mutable FastHashMap<std::string, CachedSchemaEntry> Schemas;
     mutable const ISceneComponentSchema* NameSchema = nullptr;
     mutable bool NameSchemaResolved = false;
-    mutable FastHashMap<AssetRefCacheKey, AssetReference, AssetRefCacheKeyHash> ResolvedGuidRefs;
-    mutable FastHashMap<AssetPathCacheKey, AssetReference, AssetPathCacheKeyHash, AssetPathCacheKeyEqual> ResolvedPathRefs;
+    mutable FastHashMap<AssetRefCacheKey, AssetReference, AssetRefKeyFnv> ResolvedGuidRefs;
+    mutable FastHashMap<AssetPathCacheKey, AssetReference, AssetPathKeyFnv, AssetPathCacheKeyEqual> ResolvedPathRefs;
     mutable FastHashMap<uint32_t, std::unique_ptr<ECS::ComponentBundle>> PreSpawnBundles;
     mutable uint32_t SafePreSpawnMask = 0;
     mutable bool SafePreSpawnMaskResolved = false;

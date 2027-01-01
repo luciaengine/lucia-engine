@@ -17,6 +17,7 @@
 #include "WebGpuQueryPool.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/WebGpuPushConstantRing.h"
+#include "Types/FlatMap.h"
 #include "Types/Types.h"
 
 #include <webgpu/webgpu.h>
@@ -473,7 +474,7 @@ class WebGpuDevice : public IDevice
 #if defined(__EMSCRIPTEN__)
     friend PipelineBuildState RequestMaterialPipeline(IDevice&, GraphicsPipelineId, const PipelineFormatKey&);
     struct PendingMaterial;
-    std::unordered_map<uint64_t, std::shared_ptr<PendingMaterial>> m_PendingMaterials;
+    FlatMap<uint64_t, std::shared_ptr<PendingMaterial>> m_PendingMaterials;
     PipelineHandle BuildGraphicsPipeline(const GraphicsPipelineDesc&, const PipelineFormatKey&,
                                          const std::shared_ptr<PendingMaterial>& pending);
     void PublishReadyMaterials();

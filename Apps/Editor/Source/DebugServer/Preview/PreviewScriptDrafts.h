@@ -2,6 +2,7 @@
 
 #include "FileSystem/SharedFileRead.h"
 #include "Panels/Script/ScriptHistoryDocument.h"
+#include "Types/FlatSet.h"
 #include "Types/FormatNumber.h"
 #include "Types/Sha256.h"
 #include "Types/Utf8.h"
@@ -10,7 +11,6 @@
 
 #include <filesystem>
 #include <memory>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -28,7 +28,7 @@ class ScriptDrafts
     static bool Read(const Path& root, const std::string& name, std::string& disk)
     {
         if (name.empty() || name.size() > 1024 || name.find('\0') != name.npos ||
-            name.find('\\') != name.npos || !IsValidUtf8(name))
+            name.find("\\") != name.npos || !IsValidUtf8(name))
             return false;
         const Path relative(name);
         if (!root.is_absolute() || relative.has_root_path() || relative.extension() != ".cs" ||
@@ -81,7 +81,7 @@ public:
         auto drafts = Json::parse(record, nullptr, false);
         if (!drafts.is_array() || drafts.empty() || drafts.size() > kMaxDocuments)
             return false;
-        std::set<Path> paths;
+        FlatSet<Path> paths;
         struct Change
         {
             Path File;
@@ -98,7 +98,7 @@ public:
             std::string disk;
             auto& text = item["text"].get_ref<std::string&>();
             if (!Read(root, name, disk) || disk.size() > kMaxBytes - bytes || item["base"] != Digest(disk) ||
-                disk == text || text.find('\0') != text.npos || !paths.insert(root / name).second)
+                disk == text || text.find('\0') != text.npos || !paths.Insert(root / name))
                 return false;
             bytes += disk.size();
             if (const auto* weak = Document::OpenDocuments().Find(root / name))

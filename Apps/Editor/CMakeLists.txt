@@ -877,8 +877,8 @@ set(EDITOR_SOURCES
 	Source/DebugServer/Physics/PhysicsDebugHandlers.cpp
 	Source/DebugServer/Physics/PhysicsRaycastRequest.cpp
 	Source/DebugServer/PlayModeRequest.cpp
-	Source/DebugServer/PreviewGameplay.cpp
-	Source/DebugServer/PreviewScripts.cpp
+	Source/DebugServer/Preview/PreviewGameplay.cpp
+	Source/DebugServer/Preview/PreviewScripts.cpp
 	Source/DebugServer/PerformDropRequest.cpp
 	Source/DebugServer/PointerCoordsRequest.cpp
 	Source/DebugServer/SceneDegradedReport.cpp
@@ -946,8 +946,8 @@ set(EDITOR_HEADERS
 	Source/DebugServer/Physics/PhysicsRaycastRequest.h
 	Source/DebugServer/FarRepresentation/FarFormFrameSizeRequest.h
 	Source/DebugServer/PlayModeRequest.h
-	Source/DebugServer/PreviewGameplay.h
-	Source/DebugServer/PreviewScripts.h
+	Source/DebugServer/Preview/PreviewGameplay.h
+	Source/DebugServer/Preview/PreviewScripts.h
 	Source/DebugServer/PointerCoordsRequest.h
 	Source/DebugServer/SceneDegradedReport.h
 	Source/DebugServer/RenderGraphResourceFilter.h
@@ -2020,7 +2020,7 @@ if(EMSCRIPTEN)
 			"-Wl,--wrap=emscripten_proxy_sync_with_ctx"
 			"-Wl,--wrap=emscripten_proxy_sync"
 			"-Wl,--wrap=emscripten_futex_wait")
-		target_sources(WebEditor PRIVATE Source/DebugServer/WebPreview.cpp)
+		target_sources(WebEditor PRIVATE Source/DebugServer/WebPreview/WebPreview.cpp)
 		set_property(SOURCE Source/PlayMode/PlayModeManager.cpp APPEND PROPERTY COMPILE_DEFINITIONS GE_WEB_MANAGED_EDITOR=1)
 		find_program(GE_WEB_DOTNET NAMES dotnet REQUIRED)
 		set(_ge_managed_web_root "${CMAKE_SOURCE_DIR}/Managed/Scripting.Web")

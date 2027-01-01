@@ -1,7 +1,7 @@
-#include "DebugServer/PreviewGameplay.h"
-#include "DebugServer/PreviewPrimitive.h"
-#include "DebugServer/PreviewScriptDrafts.h"
-#include "DebugServer/WebPreviewRecord.h"
+#include "DebugServer/Preview/PreviewGameplay.h"
+#include "DebugServer/Preview/PreviewPrimitive.h"
+#include "DebugServer/Preview/PreviewScriptDrafts.h"
+#include "DebugServer/WebPreview/WebPreviewRecord.h"
 #include "../TestTempDir.h"
 
 #include "Components/Animation/AnimatorRef.h"

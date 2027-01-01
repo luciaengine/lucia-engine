@@ -6,6 +6,7 @@
 #include "JobSystem/WorkStealingThreadPool.h"
 #include "Logger/Logger.h"
 #include "Mathematics/Interpolation.h"
+#include "Types/FlatMap.h"
 
 #include <algorithm>
 #include <atomic>

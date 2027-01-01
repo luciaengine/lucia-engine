@@ -206,7 +206,7 @@ void RecordRenameSuggestions(const IAssetStore& store,
     }
 }
 
-// Drop advisory pairings whose subject is no longer a missing record. A
+// Drop advisory pairings whose subject is absent from the missing set. A
 // suggestion outlives its subject in ways neither of the two existing removal
 // paths sees: the Stored scheme rebinds an absentee in a later session without
 // routing through the cache's re-clear, and a candidate can itself vanish,
@@ -1374,7 +1374,7 @@ bool StartupReconcileAssetDatabase(const std::filesystem::path& assetRoot,
     RecordRenameSuggestions(store, *cache, pendingSuggestions, matchedGuids, outStats);
 
     // Retention runs last: an absentee that healed this session is in
-    // matchedGuids and is no longer a candidate, so a ghost is only ever
+    // matchedGuids and is excluded as a candidate, so a ghost is only ever
     // collected after its chance to heal has been taken.
     if (derived &&
         CollectGhostGarbage(store, *cache, retention, missing, matchedGuids, outStats,

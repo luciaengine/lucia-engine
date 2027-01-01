@@ -1,9 +1,9 @@
-#include "DebugServer/WebPreview.h"
+#include "DebugServer/WebPreview/WebPreview.h"
 
 #include "AssetCore/GUID.h"
 #include "Core/Engine.h"
-#include "DebugServer/PreviewScriptDrafts.h"
-#include "DebugServer/WebPreviewRecord.h"
+#include "DebugServer/Preview/PreviewScriptDrafts.h"
+#include "DebugServer/WebPreview/WebPreviewRecord.h"
 #include "ECS/World.h"
 #include "Logger/Logger.h"
 #include "PhysicsECS/PhysicsWorldService.h"

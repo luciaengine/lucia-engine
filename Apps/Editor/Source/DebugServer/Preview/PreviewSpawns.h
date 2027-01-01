@@ -5,8 +5,8 @@
 #include "Components/SceneEntityTag.h"
 #include "Components/Transform.h"
 #include "Core/Engine.h"
-#include "DebugServer/PreviewComponentState.h"
-#include "DebugServer/PreviewPrimitive.h"
+#include "DebugServer/Preview/PreviewComponentState.h"
+#include "DebugServer/Preview/PreviewPrimitive.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Query.h"
 #include "Physics/ContactHistory.h"
@@ -16,11 +16,11 @@
 #include "PhysicsECS/Components/CapsuleColliderShape.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "PhysicsECS/Components/SphereColliderShape.h"
+#include "Types/FlatSet.h"
+#include "Types/Types.h"
 #include "Types/Utf8.h"
 
 #include <algorithm>
-#include <map>
-#include <set>
 #include <vector>
 
 namespace GameEngine::Editor::Preview
@@ -31,7 +31,7 @@ class Spawns
 {
     using Json = nlohmann::json;
     using Entity = ECS::EntityHandle;
-    using Scene = std::map<std::string, Entity>;
+    using Scene = FastHashMap<std::string, Entity>;
     using Body = Components::PhysicsBody;
     using Collider = Components::PhysicsCollider;
     using Sphere = Components::SphereColliderShape;
@@ -63,7 +63,7 @@ public:
         }
     }
 
-    void Commit() { m_Created.clear(); }
+    void Commit() { m_Created.Clear(); }
 
     bool Discover(Scene& index, Json& recipes, std::string& error, const Json* requested = nullptr)
     {
@@ -72,7 +72,7 @@ public:
         bool skipped = false;
         // Only retain names of supported entities. Their storage remains valid until
         // this read-only pass ends. Skipped entities contribute to the untagged count.
-        std::map<std::string_view, Entity> names;
+        FastHashMap<std::string_view, Entity> names;
         auto named = m_World.Query<ECS::Read<Components::Name>>();
         named.IncludeDisabled();
         named.Each([&](Entity entity, const Components::Name& name)
@@ -122,21 +122,22 @@ public:
     // Follow each chain once. A child may sort before its parent in the packet.
     static bool ParentOrder(const Json& recipes, const Json& rows, std::vector<std::string>& order)
     {
-        std::set<std::string> visited;
-        std::set<std::string> complete;
+        FlatSet<std::string> visited;
+        FlatSet<std::string> complete;
         for (const auto& [id, _] : recipes.items())
         {
             const size_t start = order.size();
             auto next = id;
-            while (recipes.contains(next) && !complete.contains(next))
+            while (recipes.contains(next) && !complete.Contains(next))
             {
-                if (!visited.insert(next).second || !rows.contains(next))
+                if (!visited.Insert(next) || !rows.contains(next))
                     return false;
                 order.push_back(next);
                 next = rows.at(next).at("parent").get<std::string>();
             }
             std::reverse(order.begin() + start, order.end());
-            complete.insert(order.begin() + start, order.end());
+            for (size_t k = start; k < order.size(); ++k)
+                complete.Insert(order[k]);
         }
         return true;
     }
@@ -174,7 +175,7 @@ public:
             const auto entity = m_World.CreateEntity();
             if (!entity)
                 return false;
-            m_Created.insert(entity);
+            m_Created.Insert(entity);
             index.emplace(id, entity);
             m_World.AddComponentImmediate(entity, Components::MakeName(name));
             m_World.AddComponentImmediate(entity, Components::Transform{});
@@ -205,7 +206,7 @@ public:
         const auto scale = local.GetScale();
         if (!Size(scale.x) || !Size(scale.y) || !Size(scale.z))
             return false;
-        if (!m_Created.contains(entity))
+        if (!m_Created.Contains(entity))
             return MatchesCollider(entity, *m_World.GetComponent<Body>(entity), local);
         const auto* collider = m_World.GetComponent<Collider>(entity);
         auto* body = m_World.GetComponentForWrite<Body>(entity);
@@ -437,6 +438,6 @@ private:
 
     ECS::World& m_World;
     Physics::PhysicsWorld* m_Physics;
-    std::set<Entity> m_Created;
+    FlatSet<Entity> m_Created;
 };
 } // namespace GameEngine::Editor::Preview

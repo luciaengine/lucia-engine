@@ -1496,35 +1496,42 @@ bool GPUDrawStreamBuilder::EnsureArenaBuffers()
 
     try
     {
+        const auto createArenaBuffer = [&](size_t size, uint32_t usage, BufferMemoryUsage memoryUsage,
+                                           const char* debugName) -> BufferHandle
+        {
+            BufferDesc desc{};
+            desc.size = size;
+            desc.usage = usage;
+            desc.memoryUsage = memoryUsage;
+            desc.debugName = debugName;
+            return m_Device->CreateBuffer(desc);
+        };
+
         if (!m_SharedRecords.IsValid())
         {
-            BufferDesc records{};
-            records.size = static_cast<size_t>(recordCapacity) * kDrawCommandStride;
-            records.usage = static_cast<uint32_t>(BufferUsage::Storage)
-                          | static_cast<uint32_t>(BufferUsage::Indirect)
-                          | static_cast<uint32_t>(BufferUsage::TransferDst);
+            uint32_t usage = static_cast<uint32_t>(BufferUsage::Storage)
+                           | static_cast<uint32_t>(BufferUsage::Indirect)
+                           | static_cast<uint32_t>(BufferUsage::TransferDst);
             if (m_Device->GetCapabilities().supportsBufferDeviceAddress)
-                records.usage |= static_cast<uint32_t>(BufferUsage::ShaderDeviceAddress);
-            records.memoryUsage = BufferMemoryUsage::DeviceLocal;
-            records.debugName   = "GPUDrawStream.SharedRecords";
-            m_SharedRecords     = m_Device->CreateBuffer(records);
-            m_RecordCapacity    = recordCapacity;
+                usage |= static_cast<uint32_t>(BufferUsage::ShaderDeviceAddress);
+            m_SharedRecords = createArenaBuffer(
+                static_cast<size_t>(recordCapacity) * kDrawCommandStride,
+                usage, BufferMemoryUsage::DeviceLocal, "GPUDrawStream.SharedRecords");
+            m_RecordCapacity = recordCapacity;
         }
 
         // Indirection is sized in lockstep with records (one uint per record);
         // the grow path always retires the pair together.
         if (!m_SharedIndirection.IsValid())
         {
-            BufferDesc indirection{};
-            indirection.size = static_cast<size_t>(m_RecordCapacity) * sizeof(uint32_t);
-            indirection.usage = static_cast<uint32_t>(BufferUsage::Storage);
+            uint32_t usage = static_cast<uint32_t>(BufferUsage::Storage);
             // BDA is requested only when the device has it; consumers of the
             // cached address already bail on 0 and take the SSBO path.
             if (m_Device->GetCapabilities().supportsBufferDeviceAddress)
-                indirection.usage |= static_cast<uint32_t>(BufferUsage::ShaderDeviceAddress);
-            indirection.memoryUsage = BufferMemoryUsage::DeviceLocal;
-            indirection.debugName   = "GPUDrawStream.SharedIndirection";
-            m_SharedIndirection     = m_Device->CreateBuffer(indirection);
+                usage |= static_cast<uint32_t>(BufferUsage::ShaderDeviceAddress);
+            m_SharedIndirection = createArenaBuffer(
+                static_cast<size_t>(m_RecordCapacity) * sizeof(uint32_t),
+                usage, BufferMemoryUsage::DeviceLocal, "GPUDrawStream.SharedIndirection");
             m_SharedIndirectionAddress = m_Device->GetCapabilities().supportsBufferDeviceAddress
                 ? m_Device->GetBufferDeviceAddress(m_SharedIndirection)
                 : 0;
@@ -1532,59 +1539,51 @@ bool GPUDrawStreamBuilder::EnsureArenaBuffers()
 
         if (!m_SharedCursors.IsValid())
         {
-            BufferDesc cursors{};
-            cursors.size = static_cast<size_t>(cursorCapacity) * sizeof(uint32_t);
             // TransferSrc lets the end-of-scatter copy mirror the written cursor
             // range into the frame's readback slot for CPU passed-caster reduction.
-            cursors.usage = static_cast<uint32_t>(BufferUsage::Storage)
-                          | static_cast<uint32_t>(BufferUsage::Indirect)
-                          | static_cast<uint32_t>(BufferUsage::TransferSrc)
-                          | static_cast<uint32_t>(BufferUsage::TransferDst);
+            uint32_t usage = static_cast<uint32_t>(BufferUsage::Storage)
+                           | static_cast<uint32_t>(BufferUsage::Indirect)
+                           | static_cast<uint32_t>(BufferUsage::TransferSrc)
+                           | static_cast<uint32_t>(BufferUsage::TransferDst);
             if (m_Device->GetCapabilities().staticMeshletDrawLimit != 0)
-                cursors.usage |= static_cast<uint32_t>(BufferUsage::ShaderDeviceAddress);
-            cursors.memoryUsage = BufferMemoryUsage::DeviceLocal;
-            cursors.debugName   = "GPUDrawStream.SharedCursors";
-            m_SharedCursors     = m_Device->CreateBuffer(cursors);
-            m_CursorCapacity    = cursorCapacity;
+                usage |= static_cast<uint32_t>(BufferUsage::ShaderDeviceAddress);
+            m_SharedCursors = createArenaBuffer(
+                static_cast<size_t>(cursorCapacity) * sizeof(uint32_t),
+                usage, BufferMemoryUsage::DeviceLocal, "GPUDrawStream.SharedCursors");
+            m_CursorCapacity = cursorCapacity;
         }
 
         if (!m_MeshTaskIndirectArgs.IsValid() &&
             m_Device->GetCapabilities().staticMeshletDrawLimit != 0 &&
             m_Device->GetCapabilities().supportsIndirectMeshTasks)
         {
-            BufferDesc taskArgs{};
-            taskArgs.size = static_cast<size_t>(cursorCapacity) * 4u * sizeof(uint32_t);
-            taskArgs.usage = static_cast<uint32_t>(BufferUsage::Storage)
-                           | static_cast<uint32_t>(BufferUsage::Indirect);
-            taskArgs.memoryUsage = BufferMemoryUsage::DeviceLocal;
-            taskArgs.debugName   = "GPUDrawStream.MeshTaskIndirectArgs";
-            m_MeshTaskIndirectArgs = m_Device->CreateBuffer(taskArgs);
+            m_MeshTaskIndirectArgs = createArenaBuffer(
+                static_cast<size_t>(cursorCapacity) * 4u * sizeof(uint32_t),
+                static_cast<uint32_t>(BufferUsage::Storage)
+                    | static_cast<uint32_t>(BufferUsage::Indirect),
+                BufferMemoryUsage::DeviceLocal, "GPUDrawStream.MeshTaskIndirectArgs");
         }
 
         if (!m_SharedStats.IsValid())
         {
-            BufferDesc stats{};
-            stats.size  = StatsRegionBytes();
             // TransferSrc: the per-slice rows are copied into the host-cached
             // frame's readback slot at the end of the pass (a direct CPU read of
             // this Upload buffer does not reflect the shader's atomic writes).
-            stats.usage = static_cast<uint32_t>(BufferUsage::Storage)
-                        | static_cast<uint32_t>(BufferUsage::TransferSrc)
-                        | static_cast<uint32_t>(BufferUsage::TransferDst);
-            stats.memoryUsage = BufferMemoryUsage::Upload; // device atomic target
-            stats.debugName   = "GPUDrawStream.ScatterStats";
-            m_SharedStats     = m_Device->CreateBuffer(stats);
+            m_SharedStats = createArenaBuffer(
+                StatsRegionBytes(),
+                static_cast<uint32_t>(BufferUsage::Storage)
+                    | static_cast<uint32_t>(BufferUsage::TransferSrc)
+                    | static_cast<uint32_t>(BufferUsage::TransferDst),
+                BufferMemoryUsage::Upload, "GPUDrawStream.ScatterStats");
         }
 
         if (!m_TableRing.IsValid())
         {
             const uint32_t tableRingBytes = std::max(m_PendingTableRingBytes, kTableRingBytes);
-            BufferDesc table{};
-            table.size        = tableRingBytes;
-            table.usage       = static_cast<uint32_t>(BufferUsage::Storage);
-            table.memoryUsage = BufferMemoryUsage::Upload; // CPU-written ring, GPU-read
-            table.debugName   = "GPUDrawStream.BatchTableRing";
-            m_TableRing       = m_Device->CreateBuffer(table);
+            m_TableRing = createArenaBuffer(
+                tableRingBytes,
+                static_cast<uint32_t>(BufferUsage::Storage),
+                BufferMemoryUsage::Upload, "GPUDrawStream.BatchTableRing");
             m_TableRingBytes  = tableRingBytes;
             m_TableRingCursor = 0u; // fresh ring — restart the monotonic cursor
         }
@@ -1596,13 +1595,11 @@ bool GPUDrawStreamBuilder::EnsureArenaBuffers()
         // failed.
         if (!m_HistoryStandIn.IsValid())
         {
-            BufferDesc standIn{};
-            standIn.size        = kPerInstanceHistoryMinBytes;
-            standIn.usage       = static_cast<uint32_t>(BufferUsage::Storage)
-                                | static_cast<uint32_t>(BufferUsage::TransferDst);
-            standIn.memoryUsage = BufferMemoryUsage::DeviceLocal;
-            standIn.debugName   = "GPUDrawStream.HistoryStandIn";
-            m_HistoryStandIn    = m_Device->CreateBuffer(standIn);
+            m_HistoryStandIn = createArenaBuffer(
+                kPerInstanceHistoryMinBytes,
+                static_cast<uint32_t>(BufferUsage::Storage)
+                    | static_cast<uint32_t>(BufferUsage::TransferDst),
+                BufferMemoryUsage::DeviceLocal, "GPUDrawStream.HistoryStandIn");
         }
 
         // Readback slots sized in lockstep with the cursor arena. Recreated by
@@ -2616,16 +2613,22 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
                 history.recorded->store(true, std::memory_order_release);
     }
 
+    static void EmitMemoryBarrier(CommandList& cmd, uint64_t srcStage, uint64_t dstStage,
+                                  uint64_t srcAccess, uint64_t dstAccess)
+    {
+        cmd.Barrier(ResourceBarrier::CreateMemoryBarrier(srcStage, dstStage, srcAccess, dstAccess));
+    }
+
     void RecordInstanceCompaction(RenderGraph::RGContext& context) const
     {
         if (!InstanceCompactionActive)
             return;
-        context.Cmd->Barrier(ResourceBarrier::CreateMemoryBarrier(
+        EmitMemoryBarrier(*context.Cmd,
             static_cast<uint64_t>(PipelineStageMask::ComputeShader),
             static_cast<uint64_t>(PipelineStageMask::ComputeShader),
             static_cast<uint64_t>(ResourceAccessMask::ShaderWrite),
             static_cast<uint64_t>(ResourceAccessMask::ShaderRead)
-                | static_cast<uint64_t>(ResourceAccessMask::ShaderWrite)));
+                | static_cast<uint64_t>(ResourceAccessMask::ShaderWrite));
         context.Cmd->SetPipeline(InstanceCompactPipeline);
         for (const PreparedSlice& slice : PreparedSlices)
         {
@@ -2646,12 +2649,12 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
         if (ClearRecordRange)
         {
             // Count emulation issues the capacity, so raw scatter commands must be cleared.
-            context.Cmd->Barrier(ResourceBarrier::CreateMemoryBarrier(
+            EmitMemoryBarrier(*context.Cmd,
                 static_cast<uint64_t>(PipelineStageMask::ComputeShader),
                 static_cast<uint64_t>(PipelineStageMask::Transfer),
                 static_cast<uint64_t>(ResourceAccessMask::ShaderRead)
                     | static_cast<uint64_t>(ResourceAccessMask::ShaderWrite),
-                static_cast<uint64_t>(ResourceAccessMask::TransferWrite)));
+                static_cast<uint64_t>(ResourceAccessMask::TransferWrite));
             for (const PreparedSlice& slice : PreparedSlices)
                 for (uint32_t region = 0; region < slice.CompactRegionCount; ++region)
                     context.Cmd->FillBuffer(Records,
@@ -2664,14 +2667,14 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
     {
         if (!GroupActive)
             return;
-        context.Cmd->Barrier(ResourceBarrier::CreateMemoryBarrier(
+        EmitMemoryBarrier(*context.Cmd,
             static_cast<uint64_t>(PipelineStageMask::ComputeShader)
                 | static_cast<uint64_t>(PipelineStageMask::Transfer),
             static_cast<uint64_t>(PipelineStageMask::ComputeShader),
             static_cast<uint64_t>(ResourceAccessMask::ShaderWrite)
                 | static_cast<uint64_t>(ResourceAccessMask::TransferWrite),
             static_cast<uint64_t>(ResourceAccessMask::ShaderRead)
-                | static_cast<uint64_t>(ResourceAccessMask::ShaderWrite)));
+                | static_cast<uint64_t>(ResourceAccessMask::ShaderWrite));
         context.Cmd->SetPipeline(CompactPipeline);
         for (const PreparedSlice& slice : PreparedSlices)
         {
@@ -2699,13 +2702,13 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
     {
         if (!MeshTaskArgsPipeline.IsValid() || !MeshTaskArgsSet.IsValid() || NeededCursors == 0u)
             return;
-        context.Cmd->Barrier(ResourceBarrier::CreateMemoryBarrier(
+        EmitMemoryBarrier(*context.Cmd,
             static_cast<uint64_t>(PipelineStageMask::ComputeShader)
                 | static_cast<uint64_t>(PipelineStageMask::Transfer),
             static_cast<uint64_t>(PipelineStageMask::ComputeShader),
             static_cast<uint64_t>(ResourceAccessMask::ShaderWrite)
                 | static_cast<uint64_t>(ResourceAccessMask::TransferWrite),
-            static_cast<uint64_t>(ResourceAccessMask::ShaderRead)));
+            static_cast<uint64_t>(ResourceAccessMask::ShaderRead));
         const GPUDrawStreamBuilder::MeshTaskArgsPushConstants push{CallCursorBase, NeededCursors, 0u, 0u};
         context.Cmd->SetPipeline(MeshTaskArgsPipeline);
         context.Cmd->SetPushConstants(push);
@@ -2718,11 +2721,11 @@ struct GPUDrawStreamBuilder::UnifiedScatterPass
         if (!StatsSlot.IsValid())
             return;
         // The next BeginArenaFrame reduces these completed cursor and stats ranges.
-        context.Cmd->Barrier(ResourceBarrier::CreateMemoryBarrier(
+        EmitMemoryBarrier(*context.Cmd,
             static_cast<uint64_t>(PipelineStageMask::ComputeShader),
             static_cast<uint64_t>(PipelineStageMask::Transfer),
             static_cast<uint64_t>(ResourceAccessMask::ShaderWrite),
-            static_cast<uint64_t>(ResourceAccessMask::TransferRead)));
+            static_cast<uint64_t>(ResourceAccessMask::TransferRead));
         context.Cmd->CopyBuffer(Cursors, StatsSlot,
                             static_cast<size_t>(NeededCursors) * sizeof(uint32_t),
                             static_cast<size_t>(CallCursorBase) * sizeof(uint32_t),

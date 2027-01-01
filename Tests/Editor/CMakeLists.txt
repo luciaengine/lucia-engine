@@ -3193,7 +3193,7 @@ add_test(NAME GameViewPointerDeliveryTests
 # The movie capture's recording status and the record route run without a device.
 add_executable(GameViewControllerInputTests
 	PreviewGameplayTests.cpp
-	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/PreviewGameplay.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/Preview/PreviewGameplay.cpp
 	GameViewControllerInputTests.cpp
 	GameViewMovieCaptureTests.cpp
 	GameViewRecordRouteTests.cpp

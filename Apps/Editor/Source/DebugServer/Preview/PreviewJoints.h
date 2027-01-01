@@ -1,18 +1,20 @@
 #pragma once
 
-#include "DebugServer/PreviewComponentState.h"
+#include "DebugServer/Preview/PreviewComponentState.h"
+#include "Mathematics/Vector3.h"
 #include "Physics/ContactHistory.h"
 #include "Physics/PhysicsWorld.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
+#include "Types/FlatMap.h"
+#include "Types/Types.h"
 
-#include <map>
 #include <string>
 
 namespace GameEngine::Editor::Preview
 {
 class Joints
 {
-    using Scene = std::map<std::string, ECS::EntityHandle>;
+    using Scene = FastHashMap<std::string, ECS::EntityHandle>;
     using Json = nlohmann::json;
 
     bool Collect(ECS::World& world, Physics::PhysicsWorld* physics, const Scene& scene)
@@ -24,22 +26,24 @@ class Joints
             return false;
         if (m_Joints.empty())
             return true;
-        std::map<uint64, std::string> ids;
+        FlatMap<uint64, std::string> ids;
+        ids.Reserve(scene.size());
         for (const auto& [id, entity] : scene)
             if (const auto* body = world.GetComponent<Components::PhysicsBody>(entity))
-                ids.emplace(body->body.Value(), id);
+                ids.InsertOrAssign(body->body.Value(), id);
 
         for (size_t i = 0; i < m_Joints.size(); ++i)
         {
             const auto& joint = m_Joints[i];
-            const auto a = ids.find(joint.A.Value());
-            const auto b = ids.find(joint.B.Value());
-            if (a == ids.end() || (joint.B.IsValid() && b == ids.end()))
+            const auto* a = ids.Find(joint.A.Value());
+            const auto* b = ids.Find(joint.B.Value());
+            if (!a || (joint.B.IsValid() && !b))
                 return false;
-            Json key = {{"a", a->second}, {"b", joint.B.IsValid() ? Json(b->second) : Json(nullptr)},
+            Json key = {{"a", *a}, {"b", joint.B.IsValid() ? Json(*b) : Json(nullptr)},
                         {"kind", joint.Kind}, {"settings", std::to_string(joint.Settings)}};
-            if (!m_Index.emplace(std::move(key), i).second)
+            if (m_Index.Contains(key))
                 return false;
+            m_Index.InsertOrAssign(key, i);
         }
         return true;
     }
@@ -83,13 +87,14 @@ public:
                 !row.at("a").is_string() || !(row.at("b").is_null() || row.at("b").is_string()))
                 return false;
             const auto& data = row.at("values");
-            const auto it = m_Index.find(Json{{"a", row.at("a")}, {"b", row.at("b")}, {"kind", row.at("kind")},
-                                              {"settings", row.at("settings")}});
-            if (it == m_Index.end())
+            const Json key{{"a", row.at("a")}, {"b", row.at("b")}, {"kind", row.at("kind")},
+                           {"settings", row.at("settings")}};
+            const auto* index = m_Index.Find(key);
+            if (!index)
                 return false;
-            auto& joint = m_Joints[it->second];
+            auto& joint = m_Joints[*index];
             auto& values = joint.Values;
-            m_Index.erase(it);
+            m_Index.Erase(key);
             if (!data.is_array() || data.size() != values.size())
                 return false;
             for (size_t i = 0; i < values.size(); ++i)
@@ -97,13 +102,14 @@ public:
                     return false;
             if (joint.HasAxis)
             {
-                const float* axis = values.data() + values.size() - 3;
-                const float squared = axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2];
+                const size_t count = values.size();
+                const Mathematics::Vector3 axis{values[count - 3], values[count - 2], values[count - 1]};
+                const float squared = axis.x * axis.x + axis.y * axis.y + axis.z * axis.z;
                 if (std::abs(squared - 1) > .001f)
                     return false;
             }
         }
-        return m_Index.empty();
+        return m_Index.Empty();
     }
 
     bool Apply(Physics::PhysicsWorld* physics) const
@@ -112,7 +118,7 @@ public:
     }
 
 private:
-    std::map<Json, size_t> m_Index;
+    FlatMap<Json, size_t> m_Index;
     std::vector<Physics::JointSnapshot> m_Joints;
     float m_Step = 0;
 };

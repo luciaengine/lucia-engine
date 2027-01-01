@@ -12,6 +12,8 @@
 #include "Rendering/Geometry/VertexLayoutBuilder.h"
 #include "Rendering/Materials/LegacyMaterialLanes.h"
 #include "RenderServicesDetail.h"
+#include "Types/Fnv1a.h"
+#include "Types/Types.h"
 
 #include <algorithm>
 #include <cstring>
@@ -21,7 +23,6 @@
 #include <mutex>
 #include <optional>
 #include <span>
-#include <unordered_map>
 #include <vector>
 
 namespace GameEngine::Engine::Renderer
@@ -463,14 +464,14 @@ struct StaticMeshletPipelineCacheKey
     bool operator==(const StaticMeshletPipelineCacheKey&) const = default;
 };
 
-struct StaticMeshletPipelineCacheKeyHash
+struct StaticMeshletPipelineKeyFnv
 {
     size_t operator()(const StaticMeshletPipelineCacheKey& key) const noexcept
     {
-        size_t h = static_cast<size_t>(key.SourcePipeline) * 2654435761u;
-        h ^= static_cast<size_t>(key.ExtraSet2Layout) * 2246822519u + 0x9e3779b9u + (h << 6) + (h >> 2);
-        h ^= static_cast<size_t>(key.Kind) + 0x9e3779b9u + (h << 6) + (h >> 2);
-        return h;
+        uint64_t h = Hashing::Fnv1a64Value(Hashing::kFnv1a64OffsetBasis, key.SourcePipeline);
+        h = Hashing::Fnv1a64Value(h, key.ExtraSet2Layout);
+        h = Hashing::Fnv1a64Value(h, key.Kind);
+        return static_cast<size_t>(h);
     }
 };
 
@@ -486,8 +487,8 @@ inline CachedStaticMeshletPipeline GetOrCreateCachedStaticMeshletPipeline(
 {
     static std::mutex s_Mutex;
     static const Rendering::IDevice* s_Device = nullptr;
-    static std::unordered_map<StaticMeshletPipelineCacheKey, CachedStaticMeshletPipeline,
-                              StaticMeshletPipelineCacheKeyHash> s_Entries;
+    static FastHashMap<StaticMeshletPipelineCacheKey, CachedStaticMeshletPipeline,
+                       StaticMeshletPipelineKeyFnv> s_Entries;
 
     const StaticMeshletPipelineCacheKey key{sourcePipelineId.Value, extraSet2Layout.Value, static_cast<uint8_t>(kind)};
     {
@@ -518,23 +519,6 @@ struct CachedStaticMeshletEligibility
     Rendering::FrontFace DefaultFrontFace{};
 };
 
-struct StaticMeshletEligibilityKey
-{
-    uint32_t SourcePipeline = 0;
-    uint32_t VertexFlags = 0;
-    bool operator==(const StaticMeshletEligibilityKey&) const = default;
-};
-
-struct StaticMeshletEligibilityKeyHash
-{
-    size_t operator()(const StaticMeshletEligibilityKey& key) const noexcept
-    {
-        size_t h = static_cast<size_t>(key.SourcePipeline) * 2654435761u;
-        h ^= static_cast<size_t>(key.VertexFlags) * 2246822519u + 0x9e3779b9u + (h << 6) + (h >> 2);
-        return h;
-    }
-};
-
 // Thread-safe per-device cache for static-meshlet eligibility metadata so
 // steady-state frames avoid per-batch CopyGraphicsPipeline calls.
 inline CachedStaticMeshletEligibility GetOrCreateCachedStaticMeshletEligibility(
@@ -545,10 +529,9 @@ inline CachedStaticMeshletEligibility GetOrCreateCachedStaticMeshletEligibility(
 {
     static std::mutex s_Mutex;
     static const Rendering::IDevice* s_Device = nullptr;
-    static std::unordered_map<StaticMeshletEligibilityKey, CachedStaticMeshletEligibility,
-                              StaticMeshletEligibilityKeyHash> s_Entries;
+    static FastHashMap<uint64_t, CachedStaticMeshletEligibility> s_Entries;
 
-    const StaticMeshletEligibilityKey key{sourcePipelineId.Value, static_cast<uint32_t>(flags)};
+    const uint64_t key = (static_cast<uint64_t>(sourcePipelineId.Value) << 32) | static_cast<uint32_t>(flags);
     {
         std::lock_guard<std::mutex> lock(s_Mutex);
         if (s_Device != &device || s_Entries.size() > 4096u)

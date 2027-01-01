@@ -605,9 +605,9 @@ public:
     void SetViewForcedLOD(Rendering::ViewId viewId, uint32_t level)
     {
         if (level == kAutomaticLod)
-            m_ViewForcedLOD.erase(viewId);
+            m_ViewForcedLOD.Erase(viewId);
         else
-            m_ViewForcedLOD[viewId] = level;
+            m_ViewForcedLOD.InsertOrAssign(viewId, level);
     }
 
     // — per-view resource storage (RenderServices internals + draw streams reach in here) —
@@ -646,8 +646,7 @@ public:
     // override with a world/global fallback). Null => no override for this view.
     const uint32_t* FindViewForcedLOD(Rendering::ViewId id) const
     {
-        const auto it = m_ViewForcedLOD.find(id);
-        return it == m_ViewForcedLOD.end() ? nullptr : &it->second;
+        return m_ViewForcedLOD.Find(id);
     }
     const PostProcessSettings* FindViewPostProcessOverride(Rendering::ViewId id) const
     {
@@ -735,7 +734,7 @@ private:
     FlatMap<Rendering::ViewId, std::unique_ptr<ViewShadowEntry>> m_ViewShadowResources;
     // Per-view force overrides (absent => use the global). Erased on ReleaseView.
     std::unordered_map<Rendering::ViewId, float> m_ViewShotHours;
-    std::unordered_map<Rendering::ViewId, uint32_t> m_ViewForcedLOD;
+    FlatMap<Rendering::ViewId, uint32_t> m_ViewForcedLOD;
     // Per-view override halves (world-fallback halves + the GetEffective* blenders
     // stay on RenderServices). Erased on ReleaseView.
     std::unordered_map<Rendering::ViewId, PostProcessSettings> m_ViewPostProcessOverrides;
