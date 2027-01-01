@@ -46,6 +46,7 @@ import rule_log_memory_time  # noqa: E402
 import rule_math_helpers  # noqa: E402
 import rule_math_types  # noqa: E402
 import rule_rendering  # noqa: E402
+import rule_shaders  # noqa: E402
 import rule_strings  # noqa: E402
 import rule_threads  # noqa: E402
 import rule_ui_controls  # noqa: E402
@@ -261,7 +262,53 @@ def main():
     parser.add_argument("--baseline", default=os.path.join(kGateFolder, "baseline.json"))
     parser.add_argument("--allowlist", default=os.path.join(kGateFolder, "allowlist.txt"))
     parser.add_argument("--update-baseline", action="store_true", help="a maintainer's step on main: write the current counts; refused when a count rose")
+    parser.add_argument("--shaders", action="store_true", help="scan tracked shaders under Engine/Modules/Rendering/Shaders/ against shader_baseline.json")
+    parser.add_argument("--shader-baseline", default=os.path.join(kGateFolder, "shader_baseline.json"))
+    parser.add_argument("--update-shader-baseline", action="store_true", help="write current shader hygiene counts to shader_baseline.json")
     arguments = parser.parse_args()
+
+    if arguments.shaders or arguments.update_shader_baseline:
+        start = time.monotonic()
+        owners = {pattern: rule_shaders.CLASS_ID for pattern in rule_shaders.PATTERNS}
+        files = rule_shaders.shader_scope_files(arguments.root)
+        rule = rule_shaders.Rule(files)
+        sites = []
+        for path in files:
+            sites.extend(rule.scan_file(rule_shaders.load_shader_source(arguments.root, path)))
+        sites.extend(rule.finish())
+        sites_by_key = defaultdict(list)
+        for site in sites:
+            sites_by_key[(site.file, site.pattern)].append(site)
+        counts = count(sites, owners)
+        print(f"cleanup gate (shaders): {len(files)} files under {arguments.root}; {time.monotonic() - start:.1f} s")
+        for pattern, per_file in counts[rule_shaders.CLASS_ID].items():
+            print(f"{rule_shaders.CLASS_ID} {pattern}: {total(per_file)} sites")
+        if arguments.update_shader_baseline:
+            if os.path.isfile(arguments.shader_baseline):
+                with open(arguments.shader_baseline, "r", encoding="utf-8") as file:
+                    existing = json.load(file)
+                rises = find_rises(counts, existing, sites_by_key)
+                if rises:
+                    print("\n".join(rises))
+                    return 1
+                write_baseline(arguments.shader_baseline, counts)
+            else:
+                with open(arguments.shader_baseline, "w", encoding="utf-8", newline="\n") as file:
+                    file.write(json.dumps(counts, indent=1, sort_keys=True) + "\n")
+            print(f"cleanup gate (shaders): wrote {arguments.shader_baseline}")
+            return 0
+        with open(arguments.shader_baseline, "r", encoding="utf-8") as file:
+            baseline = json.load(file)
+        rises = find_rises(counts, baseline, sites_by_key)
+        falls, patterns_below, sites_below = find_falls(counts, baseline)
+        failures = rises + find_unknown_patterns(counts, baseline)
+        if falls:
+            print("\n".join(falls))
+        if failures:
+            print("\n".join(failures))
+            return 1
+        print(f"cleanup gate (shaders): passed ({patterns_below} patterns below baseline by {sites_below} sites)")
+        return 0
 
     start = time.monotonic()
     owners = pattern_classes()

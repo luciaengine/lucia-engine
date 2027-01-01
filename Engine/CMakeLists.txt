@@ -12,6 +12,7 @@ set(ENGINE_SOURCES
     Source/Core/Time.cpp
     Source/Core/CpuProfiler.cpp
     Source/Core/DebugMetrics.cpp
+    Source/Core/PlaytestState.cpp
     Source/Core/NvtxRange.cpp
     Source/Core/DeferredActionQueue.cpp
     Source/Core/Engine.cpp
@@ -1185,6 +1186,8 @@ target_sources(Engine PRIVATE Source/Components/SplineWallDefaults.cpp)
 # Game UI host: drives a game UIManager from UIDocument entities (editor + Player).
 target_sources(Engine PRIVATE
     Source/Engine/GameUI/GameUIHost.cpp
+    Source/Engine/GameUI/PlaytestFiles.cpp
+    Source/Engine/GameUI/GameplayPlaytest.cpp
     Source/Engine/GameUI/GameplayUI.cpp
     Source/Engine/GameUI/UIScaleProjectSettings.cpp)
 
@@ -1986,6 +1989,30 @@ if(GE_MOBILE AND GE_MOBILE_MANAGED_LINK_INPUTS)
         COMPILE_DEFINITIONS GE_MOBILE_MANAGED_GAME=1)
 endif()
 
+if(EMSCRIPTEN)
+    # Mono binds imports by archive name. Keep the existing ECS table under its own name.
+    set(_ge_web_abi_sources ${_ge_script_abi_sources})
+    list(REMOVE_ITEM _ge_web_abi_sources Source/Scripting/ECSABI.cpp)
+    add_library(WebScriptAbi STATIC EXCLUDE_FROM_ALL ${_ge_web_abi_sources} Source/Scripting/WebScriptExports.cpp)
+    target_compile_definitions(WebScriptAbi PRIVATE GE_SCRIPTING_BUILD)
+    target_link_libraries(WebScriptAbi PRIVATE Engine)
+    target_include_directories(WebScriptAbi PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Source" "${_GE_SCRIPT_BINDING_DIR}")
+    set_target_properties(WebScriptAbi PROPERTIES PREFIX "" OUTPUT_NAME "GameEngine.Native" UNITY_BUILD OFF)
+    add_dependencies(WebScriptAbi EngineApiScan)
+
+    # Reuse the scanner's module list so a new script API is also available on the web.
+    set(_ge_web_api_headers "")
+    set(_ge_web_api_names "")
+    foreach(_file IN LISTS _ge_script_binding_files)
+        if(_file MATCHES "/([^/]+)[.]script[.]gen[.]h$")
+            string(APPEND _ge_web_api_headers "#include \"${CMAKE_MATCH_1}.script.gen.h\"\n")
+            string(APPEND _ge_web_api_names " Visit(${CMAKE_MATCH_1})")
+        endif()
+    endforeach()
+    file(GENERATE OUTPUT "${_GE_SCRIPT_BINDING_DIR}/WebScriptModules.gen.h"
+        CONTENT "#pragma once\n${_ge_web_api_headers}\n#define GE_WEB_SCRIPT_MODULES(Visit)${_ge_web_api_names}\n")
+endif()
+
 # Native ABI DLL: GameEngine.Native
 if(ENABLE_SCRIPTING)
   add_library(GameEngine.Native SHARED ${_ge_script_abi_sources})
@@ -2257,6 +2284,19 @@ if(GTest_FOUND OR TARGET GTest::gtest)
         add_test(NAME EngineApplicationExitTests COMMAND $<TARGET_FILE:EngineApplicationExitTests>)
         set_tests_properties(EngineApplicationExitTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     endif()
+endif()
+
+if(GTest_FOUND OR TARGET GTest::gtest)
+    add_executable(EnginePlaytestStateTests Tests/PlaytestStateTests.cpp)
+    target_link_libraries(EnginePlaytestStateTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+    set_target_properties(EnginePlaytestStateTests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        FOLDER "Engine/Tests")
+    ge_set_output_tests(EnginePlaytestStateTests)
+    ge_stage_runtime_dependencies(EnginePlaytestStateTests)
+    add_test(NAME EnginePlaytestStateTests COMMAND $<TARGET_FILE:EnginePlaytestStateTests>
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 endif()
 
 # Engine tests: shaderpkg WGSL chunk round-trip

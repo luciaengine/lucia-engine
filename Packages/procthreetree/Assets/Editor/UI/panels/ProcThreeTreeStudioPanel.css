@@ -68,10 +68,6 @@
 	--ui_scrollview_measure_horizontal: 0;
 }
 
-.ptt-hidden {
-	display: none;
-}
-
 .ptt-section {
 	display: flex;
 	flex-direction: column;
@@ -108,6 +104,23 @@
 	align-items: center;
 	flex-shrink: 0;
 	gap: 8px;
+}
+
+.ptt-hidden {
+	display: none;
+}
+
+.ptt-vegetation {
+	max-width: 640px;
+}
+
+.ptt-veg-value {
+	width: 64px;
+	flex-shrink: 0;
+}
+
+.ptt-veg-status {
+	white-space: normal;
 }
 
 .ptt-field-label {
@@ -175,6 +188,10 @@
 	border-radius: 4px;
 	flex-grow: 0;
 	flex-shrink: 0;
+}
+
+.ptt-veg-action {
+	background-color: transparent;
 }
 
 .ptt-action-btn:hover {

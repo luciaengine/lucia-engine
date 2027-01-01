@@ -33,7 +33,7 @@
 	<key>LSSupportsGameMode</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>The editor uses the microphone when you dictate text.</string>
+	<string>The editor uses the microphone when you dictate text or record a voice note.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>The editor turns your dictated words into text.</string>
 	<key>NSLocalNetworkUsageDescription</key>

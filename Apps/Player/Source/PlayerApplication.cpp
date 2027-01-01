@@ -1,7 +1,9 @@
 #include "PlayerApplication.h"
 #include "PlayerWorldStream.h"
 #if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+#include "PlayerPlaytest.h"
 #include "PlayerTerrainPatch.h"
+#include "Playtest/PlaytestInspector.h"
 #endif
 #include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 #include "PlayerRunOptions.h"
@@ -215,6 +217,11 @@ PlayerApplication::~PlayerApplication()
 
 bool PlayerApplication::Initialize()
 {
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    if (m_GameConfig.playtestInspection)
+        m_PlaytestInspector = PlaytestInspector::Start();
+#endif
+
     // The device needs the window system started, but no window and no mounts, so it is created
     // on a startup job while they run; InitRendering joins it.
     EngineCore::GetInstance().SetStartupJobsHook([this](JobSystem::JobChannel& startupChannel)
@@ -617,6 +624,12 @@ void PlayerApplication::PollRuntimeDisplayControls()
         m_Host->ToggleHdrOutput();
 }
 
+bool PlayerApplication::HasInputFocus() const
+{
+    const auto* window = m_Host->GetWindow();
+    return window && window->IsFocused();
+}
+
 // The game's pointer lock request, applied in the frame it was made. The window
 // is the whole play surface, so the game holds the lock for as long as it asks;
 // the platform lets the cursor go while the window is unfocused, and the game
@@ -632,7 +645,7 @@ void PlayerApplication::ApplyPointerLock()
     else
         window->LockCursor(Platform::Window::LockedCursorMotion::Raw);
     Input::IRawInputSink& sink = *input;
-    sink.OnPointerLock(window->IsCursorLocked() && window->IsFocused());
+    sink.OnPointerLock(window->IsCursorLocked() && HasInputFocus());
 }
 
 void PlayerApplication::FinishStartupResolve(ECS::World& world, float64 deltaTime)
@@ -798,6 +811,14 @@ void PlayerApplication::Update(float64 deltaTime)
     if (auto* world = EngineCore::GetInstance().GetPrimaryWorld())
         FinishStartupResolve(*world, deltaTime);
 #if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    if (m_Playtest && !m_Playtest->Finished())
+    {
+        auto* world = m_StartupSceneRevealed && !m_StartupScene.IsPending()
+            ? EngineCore::GetInstance().GetPrimaryWorld() : nullptr;
+        m_Playtest->Update(world, GetInputSystem());
+        if (m_Playtest->Finished() && (!m_Playtest->Passed() || m_ScreenshotPath.empty()))
+            RequestExit();
+    }
     if (!m_TerrainPatchPath.empty() && !m_StartupScene.IsPending())
     {
         auto* world = EngineCore::GetInstance().GetPrimaryWorld();
@@ -899,6 +920,10 @@ void PlayerApplication::HandleFatalDeviceLoss()
 
 void PlayerApplication::Render()
 {
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    if (m_PlaytestInspector)
+        m_PlaytestInspector->Poll(m_GameConfig.gameName, GetFrameCount());
+#endif
 #if GE_PLAYER_MOVIE_RECORDER
     // Drained before the frame declares its own capture, so the bounded readback
     // queue the declaration checks reflects what the GPU finished.
@@ -942,6 +967,10 @@ void PlayerApplication::DeclareScreenshot(RuntimeFrameReadback& readback)
     // --screenshot: declare a one-shot readback of the composited frame after a
     // short warmup, counted from the frame the startup scene is ready.
     // Declared pre-Execute; the host stamps the frame's readbacks after submit.
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    if (m_Playtest && !m_Playtest->Passed())
+        return;
+#endif
     if (m_ScreenshotPath.empty() || m_ScreenshotWritten || m_ScreenshotTicket || m_StartupScene.IsPending())
         return;
     if (m_ScreenshotWarmupFrames > 0)
@@ -1472,6 +1501,7 @@ void PlayerApplication::OnShutdown()
 {
     m_WorldStream.reset();
 #if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    m_PlaytestInspector.reset();
     if (m_TerrainPatch)
     {
         auto* context = m_Host->GetRenderDeviceContext();

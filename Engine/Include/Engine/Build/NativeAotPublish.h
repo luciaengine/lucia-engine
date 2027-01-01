@@ -10,8 +10,8 @@ namespace GameEngine {
 inline constexpr std::string_view kNativeAotProjectName = "GameEngine.Scripts.AOT";
 
 /// The library `dotnet publish -r <rid> /p:NativeLib=Shared` writes into the
-/// publish directory for that project. ILCompiler names it
-/// $(TargetName)$(NativeBinaryExt): there is no "lib" prefix on any platform.
+/// publish directory. NativeAotPublishLaunch opts out of the platform prefix
+/// so the staged name stays stable across SDK versions.
 #if defined(_WIN32)
 inline constexpr std::string_view kNativeAotPublishedLibraryName = "GameEngine.Scripts.AOT.dll";
 #elif defined(__APPLE__)

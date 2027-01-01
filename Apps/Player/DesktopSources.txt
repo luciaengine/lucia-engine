@@ -11,6 +11,12 @@ PlayerHdrOptions.h
 PlayerLog.cpp
 PlayerLog.h
 
+Playtest/PlaytestEndpoint.h
+Playtest/PlaytestEndpointPosix.cpp
+Playtest/PlaytestEndpointWindows.cpp
+Playtest/PlaytestInspector.cpp
+Playtest/PlaytestInspector.h
+
 PlayerStartupReadiness.cpp
 PlayerStartupReadiness.h
 PlayerWorldStream.cpp
@@ -18,6 +24,8 @@ PlayerWorldStream.h
 PlayerTerrainPatch.cpp
 PlayerTerrainPatch.h
 
+PlayerPlaytest.cpp
+PlayerPlaytest.h
 PlayerRunOptions.cpp
 PlayerRunOptions.h
 PlayerTextureList.cpp

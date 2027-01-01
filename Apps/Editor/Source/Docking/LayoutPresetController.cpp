@@ -35,10 +35,11 @@ LayoutPresetToolbar* GetToolbar(UIManager* mainUi)
 bool LayoutPresetController::Apply(DockingManager& docking,
                                    UIManager* mainUi,
                                    const DockNode* preset,
-                                   bool rebuildDockspace)
+                                   bool rebuildDockspace,
+                                   std::span<const std::string> packagePanels)
 {
     DockLayoutController layoutController(docking);
-    if (!layoutController.ApplyForRegisteredPanels(preset, {}))
+    if (!layoutController.ApplyForRegisteredPanels(preset, packagePanels))
         return false;
 
     if (auto* dockspace = GetDockspace(mainUi))
@@ -52,12 +53,13 @@ bool LayoutPresetController::Apply(DockingManager& docking,
 
 bool LayoutPresetController::IsCurrentLayoutDirty(DockingManager& docking,
                                                   UIManager* mainUi,
-                                                  const DockNode* preset)
+                                                  const DockNode* preset,
+                                                  std::span<const std::string> packagePanels)
 {
     const DockNode* layout = ReadCurrentLayout(docking, mainUi);
 
     DockLayoutController layoutController(docking);
-    auto sanitized = layoutController.CloneForRegisteredPanels(preset, {});
+    auto sanitized = layoutController.CloneForRegisteredPanels(preset, packagePanels);
     return DockNodeToJson(layout) != DockNodeToJson(sanitized.get());
 }
 

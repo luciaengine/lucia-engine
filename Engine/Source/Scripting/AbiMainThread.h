@@ -5,6 +5,8 @@
 #include "Core/Engine.h"
 #include "JobSystem/WorkStealingThreadPool.h"
 
+#include <atomic>
+
 namespace GameEngine::ScriptingAbi
 {
 
@@ -19,6 +21,21 @@ inline bool NoFrameLoopFor(const EngineCore& engine)
     return !engine.HasEverInitialized() || engine.IsStandaloneHosted();
 }
 
+#ifdef __EMSCRIPTEN__
+// True only on the worker running the current synchronous web editor system dispatch.
+// This does not grant access to main-thread-only APIs.
+namespace WebDispatch
+{
+inline std::atomic<int> Offered{0};
+inline thread_local int Claimed = 0;
+} // namespace WebDispatch
+
+inline bool OnWebScriptWorker()
+{
+    return WebDispatch::Claimed != 0 && WebDispatch::Offered.load() == -WebDispatch::Claimed;
+}
+#endif
+
 /**
  * @brief Is this thread inside the engine's scheduling order: the main thread, or a job body on any
  * thread (a worker, or the main thread running a ParallelFor unit or a tagged job while it waits).
@@ -29,6 +46,10 @@ inline bool NoFrameLoopFor(const EngineCore& engine)
  */
 inline bool OnEngineThreadFor(const EngineCore& engine)
 {
+#ifdef __EMSCRIPTEN__
+    if (OnWebScriptWorker())
+        return true;
+#endif
     return NoFrameLoopFor(engine) || engine.IsMainThread() || JobSystem::WorkStealingThreadPool::IsExecutingJob();
 }
 

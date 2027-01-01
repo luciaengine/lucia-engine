@@ -11,19 +11,11 @@
 #include "Mathematics/Vector3.h"
 
 #include <algorithm>
-#include <cstring>
 
 namespace GameEngine::ProcThreeTreeEditor
 {
 namespace
 {
-
-Components::Name MakeName(const std::string& text)
-{
-    Components::Name n{};
-    std::strncpy(n.value, text.c_str(), sizeof(n.value) - 1u);
-    return n;
-}
 
 Components::HierarchyOrder NextOrder(ECS::World* world)
 {
@@ -89,18 +81,22 @@ void CreateProcThreeTreeCommand::Do()
 {
     if (!m_World)
         return;
-    m_Created = m_World->CreateEntity();
-    m_World->AddComponent<Components::Name>(m_Created, MakeName(m_Name));
-    m_World->AddComponent<Components::Transform>(m_Created, Components::Transform{});
+    // Later recipe edits replay against this handle after the creation step is redone.
+    if (!m_Created.IsValid())
+        m_Created = m_World->CreateEntity();
+    else if (!m_World->ReviveEntityImmediatePreserveHandle(m_Created))
+        return;
+    m_World->AddComponentImmediate(m_Created, Components::MakeName(m_Name));
+    m_World->AddComponentImmediate(m_Created, Components::Transform{});
     Components::HierarchyOrder order{};
     order.order = m_Order;
-    m_World->AddComponent<Components::HierarchyOrder>(m_Created, order);
+    m_World->AddComponentImmediate(m_Created, order);
     if (m_Parent.IsValid() && m_World->IsValid(m_Parent))
-        m_World->AddComponent<Components::Parent>(m_Created, Components::Parent{m_Parent});
+        m_World->AddComponentImmediate(m_Created, Components::Parent{m_Parent});
 
     Components::ProcThreeTree comp{};
     ProcThreeTree::SetRecipeJson(comp, m_RecipeJson);
-    m_World->AddComponent<Components::ProcThreeTree>(m_Created, comp);
+    m_World->AddComponentImmediate(m_Created, comp);
 
     if (m_Callbacks.NotifyEntityCreated)
         m_Callbacks.NotifyEntityCreated(m_Created);
@@ -114,8 +110,7 @@ void CreateProcThreeTreeCommand::Undo()
 {
     if (!m_World || !m_Created.IsValid() || !m_World->IsValid(m_Created))
         return;
-    m_World->DestroyEntity(m_Created);
-    m_Created = {};
+    m_World->DestroyEntityImmediatePreserveHandle(m_Created);
     if (m_Callbacks.NotifyWorldStructureChanged)
         m_Callbacks.NotifyWorldStructureChanged();
 }
@@ -136,7 +131,7 @@ ModifyProcThreeTreeRecipeCommand::ModifyProcThreeTreeRecipeCommand(
 {
 }
 
-void ModifyProcThreeTreeRecipeCommand::ApplyRecipe(const std::string& json)
+void ModifyProcThreeTreeRecipeCommand::ApplyRecipe(const std::string& json, bool replay)
 {
     if (!m_World || !m_Entity.IsValid() || !m_World->IsValid(m_Entity))
         return;
@@ -145,18 +140,25 @@ void ModifyProcThreeTreeRecipeCommand::ApplyRecipe(const std::string& json)
         Components::ProcThreeTree updated = *existing;
         ProcThreeTree::SetRecipeJson(updated, json);
         m_World->AddComponentImmediate(m_Entity, updated);
-        NotifyProcThreeTreeChanged(m_Notifications, m_World, m_Entity);
+        if (m_Notifications)
+            m_Notifications->NotifyComponentChange<Components::ProcThreeTree>(
+                m_World, m_Entity, replay ? Editor::EditChangeKind::UndoRedo : Editor::EditChangeKind::Commit);
     }
 }
 
 void ModifyProcThreeTreeRecipeCommand::Do()
 {
-    ApplyRecipe(m_NewRecipeJson);
+    ApplyRecipe(m_NewRecipeJson, false);
 }
 
 void ModifyProcThreeTreeRecipeCommand::Undo()
 {
-    ApplyRecipe(m_OldRecipeJson);
+    ApplyRecipe(m_OldRecipeJson, true);
+}
+
+void ModifyProcThreeTreeRecipeCommand::Redo()
+{
+    ApplyRecipe(m_NewRecipeJson, true);
 }
 
 ScatterProcThreeTreeForestCommand::ScatterProcThreeTreeForestCommand(
@@ -175,7 +177,7 @@ void ScatterProcThreeTreeForestCommand::Do()
         return;
     m_Created.clear();
     m_Root = m_World->CreateEntity();
-    m_World->AddComponent<Components::Name>(m_Root, MakeName("TreeGen Forest"));
+    m_World->AddComponent<Components::Name>(m_Root, Components::MakeName("TreeGen Forest"));
     m_World->AddComponent<Components::Transform>(m_Root, Components::Transform{});
     m_World->AddComponent<Components::HierarchyOrder>(m_Root, NextOrder(m_World));
 
@@ -183,7 +185,7 @@ void ScatterProcThreeTreeForestCommand::Do()
     for (const auto& p : m_Placements)
     {
         ECS::EntityHandle e = m_World->CreateEntity();
-        m_World->AddComponent<Components::Name>(e, MakeName(p.Species));
+        m_World->AddComponent<Components::Name>(e, Components::MakeName(p.Species));
         const Components::Transform xf = Components::Transform::FromTRS(
             Mathematics::WorldPosition::FromVector3(p.Position),
             Mathematics::Quaternion::FromAxisAngle(Mathematics::Vector3(0.0f, 1.0f, 0.0f), p.RotationY),

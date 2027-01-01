@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <thread>
 #include <vector>
@@ -285,6 +286,20 @@ TEST(ProjectStartupScene, EveryBuiltInTemplateStampsItsStartupScene)
         std::string startupScene;
         EXPECT_TRUE(settings.TryGetString(kProjectStartupSceneKey, startupScene));
         EXPECT_TRUE(fs::is_regular_file(destination / "Assets" / startupScene)) << startupScene;
+        if (entry.Id == "lantern-point")
+        {
+            const auto& project = settings.Json();
+            ASSERT_TRUE(project.contains("ui.layoutPresets"));
+            const auto& layouts = project.at("ui.layoutPresets");
+            ASSERT_EQ(layouts.at("activeName"), "Create");
+            const auto& preset = layouts.at("presets").at(0);
+            EXPECT_EQ(preset.at("name"), layouts.at("activeName"));
+            EXPECT_EQ(preset.at("packagePanels"), nlohmann::json::array({"AIAssistant", "LiveTuning"}));
+            const auto& layout = preset.at("layout");
+            EXPECT_EQ(layout.at("second").at("active"), "LiveTuning");
+            EXPECT_EQ(layout.at("first").at("first").at("second").at("active"), "GameView");
+            EXPECT_EQ(layout.at("first").at("second").at("active"), "AIAssistant");
+        }
     }
 
     std::error_code ec;

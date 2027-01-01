@@ -20,6 +20,7 @@
 // @property float mineralFacets default=0.0
 // @property float useVertexColor default=0.0
 // @property float unlit default=0.0
+// @property float paintedLight default=0.0
 
 #if !defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_MOTION_VECTORS) && !defined(GE_IMPOSTOR_BAKE) && !defined(GE_SURFACE_CAPTURE)
 vec3 GE_MineralSky(vec3 r, float blur, vec3 skyCol, vec3 groundCol)
@@ -35,6 +36,22 @@ vec3 GE_MineralSky(vec3 r, float blur, vec3 skyCol, vec3 groundCol)
     return c + skyCol * (0.95 * window + 0.8 * top) * mix(1.0, 0.5, blur);
 }
 #endif
+
+// A second pass of fine paint follows the grain of each bark chart. The
+// horizontal axis is periodic. Reflect the vertical axis at the tile ends
+// so a stroke cannot wrap from the root to the tip or into adjacent paint.
+vec2 GE_BarkStrokeUV(vec2 uv)
+{
+    vec2 p = (uv - vec2(0.005)) / 0.24;
+    float bend = 0.038 * sin(18.849556 * p.x + 13.0 * p.y) + 0.067 * sin(7.0 * p.y);
+    return 0.005 + 0.24 * vec2(fract(7.0 * p.x + bend), abs(fract(2.5 * p.y + 0.17) * 2.0 - 1.0));
+}
+
+vec3 GE_BarkGrain(float stroke, float wash, float footprint)
+{
+    float edge = (stroke - wash) * (1.0 - smoothstep(0.00028, 0.00095, footprint));
+    return clamp(vec3(1.0) + vec3(1.20, 1.08, 0.84) * edge, vec3(0.44), vec3(1.59));
+}
 
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 {
@@ -133,13 +150,35 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     vec4 albedo = textureGrad(albedoMap, barkUV, barkDx, barkDy);
     vec4 normSample = textureGrad(normalMap, barkUV, barkDx, barkDy);
 
+    // Compare the fine pigment to its local average so the glaze neither
+    // darkens the wood at a distance nor changes the selected palette.
+    bool illustratedBark = Props.unlit > 0.5 && Props.paintedLight > 0.0 &&
+                           useVC > 0.5 && all(lessThan(uvBase, vec2(0.25)));
+    if (illustratedBark && footprint < 0.00095)
+    {
+        vec2 ink = GE_BarkStrokeUV(uvBase);
+        vec2 scale = vec2(7.0, 5.0);
+        float stroke = textureGrad(albedoMap, ink, barkDx * scale, barkDy * scale).r;
+        float wash = textureGrad(albedoMap, ink, barkDx * scale * 4.0, barkDy * scale * 4.0).r;
+        albedo.rgb *= GE_BarkGrain(stroke, wash, footprint);
+    }
+
     // Branch junction UV blend (UV1 carries parent bark UV).
 #ifdef HAS_UV1
     if (jointWeight > 0.05)
     {
         float blend = smoothstep(0.0, 1.0,
             jointWeight + (orm.a - 0.5) * jointWeight * (1.0 - jointWeight) * 2.5);
-        albedo = mix(albedo, textureGrad(albedoMap, jUv, jDx, jDy), blend);
+        vec4 parent = textureGrad(albedoMap, jUv, jDx, jDy);
+        if (illustratedBark)
+        {
+            vec2 ink = GE_BarkStrokeUV(jUv);
+            vec2 scale = vec2(7.0, 5.0);
+            float stroke = textureGrad(albedoMap, ink, jDx * scale, jDy * scale).r;
+            float wash = textureGrad(albedoMap, ink, jDx * scale * 4.0, jDy * scale * 4.0).r;
+            parent.rgb *= GE_BarkGrain(stroke, wash, max(length(jDx), length(jDy)));
+        }
+        albedo = mix(albedo, parent, blend);
         orm = mix(orm, textureGrad(metallicRoughnessMap, jUv, jDx, jDy), blend);
         normSample = mix(normSample, textureGrad(normalMap, jUv, jDx, jDy), blend);
         barkShadow = mix(barkShadow, 1.0, blend);
@@ -160,6 +199,14 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     if (useVC > 0.5)
         baseCol *= sIn.vertexColor.rgb;
 #endif
+    if (illustratedBark)
+    {
+        // Keep sunlit amber ridges warm when vertex storage saturates red
+        // ahead of green. Leave cool shadows and neutral wood untouched.
+        float amber = smoothstep(0.08, 0.34, baseCol.g - baseCol.b) *
+                      smoothstep(0.06, 0.32, baseCol.r - baseCol.b);
+        baseCol.g = mix(baseCol.g, min(baseCol.g, baseCol.r * 0.54), amber);
+    }
     o.baseColor = baseCol * barkShadow;
     o.ao = orm.r;
     o.roughness = clamp(orm.g * Props.roughness, 0.04, 1.0);
@@ -218,12 +265,31 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     if (Props.unlit > 0.5)
     {
         o.emissive = o.baseColor;
+#if defined(GE_SHADES_SCENE_COLOUR)
+        // The illustration already includes its own lighting. Keep its palette in display space.
+        if (Props.paintedLight > 0.0)
+            o.emissive *= 1.38 / GE_ViewExposureScale();
+#endif
         o.baseColor = vec3(0.0);
         o.ao = 1.0;
         o.roughness = 1.0;
         o.metallic = 0.0;
         o.clearCoat = 0.0;
     }
+#if defined(GE_SHADES_SCENE_COLOUR)
+    else if (Props.paintedLight > 0.0)
+    {
+        // Retain the painted bounce light under a canopy. Direct light, weather and shadows
+        // still shade the full volume, and the fill fades with the sun.
+        float sun = smoothstep(0.0, 800.0, Light.uLightDirWorld.w);
+        float key = dot(o.normalWS, vec3(-0.53, 0.72, -0.44));
+        float wrap = 0.72 + 0.28 * key + 0.20 * smoothstep(0.20, 0.45, key);
+        vec3 pigment = max(o.baseColor, vec3(0.0));
+        vec3 bounce = 2.45 * pigment + 0.53 * sqrt(pigment);
+        vec3 warmth = mix(vec3(0.85, 0.93, 1.05), vec3(1.13, 1.02, 0.87), wrap);
+        o.emissive += bounce * warmth * (wrap * sun * Props.paintedLight / GE_ViewExposureScale());
+    }
+#endif
 #endif
 #endif
 

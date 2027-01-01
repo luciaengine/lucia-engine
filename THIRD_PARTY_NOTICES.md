@@ -541,6 +541,9 @@ metadata in `UPSTREAM.md`):
 - **ThreeRT (`Packages/threejs-runtime/` compatibility API):**
   [meshy-dev/ThreeRT](https://github.com/meshy-dev/ThreeRT).
   MIT License — `@threert/three`, `@threert/three/path`, `@threert/three/hybrid`, and `@threert/scene` API compatibility shims over Lucia's `NativePathTracer` and `NativeWebGLRenderer`.
+  The WebGPU implementation of [`@threert/three/batching`](https://github.com/meshy-dev/ThreeRT/tree/88b8dcfd5e6dd3a24b0204a5f00eaa30df23ed95/packages/three/src/batching)
+  is bundled in `Packages/threejs-runtime/Core/ThirdParty/ThreeRTBatching.js`.
+  Copyright (c) 2026 Meshy LLC. MIT License — see [`Packages/threejs-runtime/Licenses/ThreeRT.txt`](Packages/threejs-runtime/Licenses/ThreeRT.txt).
 
 ## JasperEngine & Adopted MIT Components
 

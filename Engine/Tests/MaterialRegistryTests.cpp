@@ -83,6 +83,28 @@ TEST(MaterialPrewarmVariantsTest, IncludesBaseColorDepthAndSkinnedLayouts)
     }), 12);
 }
 
+TEST(MaterialPrewarmVariantsTest, StaticColorPreservesTheMaterialAndWarmsBothTransmissionLayouts)
+{
+    ShaderVariantKey base{};
+    base.vertexFlags = VertexAttributeFlags::SkinnedMesh;
+    base.userKeywordHash = 9876;
+    base.materialKeywords = MaterialKeyword::Transmission;
+    const auto pass = MaterialKeyword::Instanced | MaterialKeyword::IBL;
+    const auto keys = MaterialPrewarmVariantKeys(base, pass, false, MaterialAlphaMode::Blend, false,
+                                                 kPrewarmMeshLayouts, kPrewarmPassesWithoutPrepass,
+                                                 MaterialPrewarmPolicy::StaticColor);
+    ASSERT_EQ(keys.size(), 4u);
+    for (const auto layout : {VertexAttributeFlags::StandardMesh, VertexAttributeFlags::StandardMeshWithTangent})
+    {
+        auto expected = base;
+        expected.vertexFlags = layout;
+        expected.materialKeywords |= pass;
+        EXPECT_NE(std::find(keys.begin(), keys.end(), expected), keys.end());
+        expected.materialKeywords |= MaterialKeyword::SceneColorGrab;
+        EXPECT_NE(std::find(keys.begin(), keys.end(), expected), keys.end());
+    }
+}
+
 // The entity depth recorder fetches instances through the instanced path in every pass, so the depth heads the
 // warm-up asks for carry Instanced also under a world pass that draws without it.
 TEST(MaterialPrewarmVariantsTest, DepthHeadsCarryInstancedUnderAWorldPassWithoutIt)
@@ -2383,6 +2405,39 @@ TEST_F(MaterialShaderIdentityTest, FailedInlineRecompileCannotRestoreAnotherTarg
     }
 }
 
+TEST_F(MaterialTargetPrewarmTest, StaticColorLimitsRuntimeJobsAndLeavesTheFullCookAvailable)
+{
+    ASSERT_EQ(GetMaterialPrewarmPolicy(), MaterialPrewarmPolicy::Full);
+    RenderServices services;
+    ASSERT_TRUE(services.Initialize(m_device.get()));
+    MaterialBuildContext context{};
+    context.AdapterShaderDir = TestPaths::StagedRenderingShadersDir();
+    context.IncludeDirs = {context.AdapterShaderDir};
+    context.CacheRoot = m_Workspace / "CompiledShaders";
+    auto& materials = services.Materials();
+    materials.SetMaterialBuildContext(context);
+    auto document = MakeTestPBRDocument("StaticColorWarmup");
+    document.surfaceShader = "Surfaces/standard_pbr.glsl";
+    Material* material = materials.RegisterMaterialFromDocument(GUID::Generate(), document);
+    ASSERT_NE(material, nullptr);
+    materials.FlushAsyncMaterialCompiles();
+    constexpr auto kPass = MaterialKeyword::ForwardPlus | MaterialKeyword::Instanced;
+    int compiles = 0;
+    SetCompileHook(services, [&compiles] { ++compiles; });
+    SetMaterialPrewarmPolicy(MaterialPrewarmPolicy::StaticColor);
+    materials.PrewarmMaterialVariants(*material, kPass);
+    const auto fullKeys = MaterialPrewarmVariantKeys(material->GetVariantKey(), kPass, false, material->GetAlphaMode());
+    SetMaterialPrewarmPolicy(MaterialPrewarmPolicy::Full);
+    materials.FlushAsyncMaterialCompiles();
+    EXPECT_EQ(compiles, 2);
+    EXPECT_GT(fullKeys.size(), 2u);
+    materials.PrewarmMaterialVariants(*material, kPass);
+    materials.FlushAsyncMaterialCompiles();
+    EXPECT_GT(compiles, 2);
+    SetCompileHook(services, {});
+    services.Shutdown();
+}
+
 TEST_F(MaterialTargetPrewarmTest, QueuedVariantSetRetainsItsAdmissionTarget)
 {
     RenderServices services;
@@ -2552,6 +2607,18 @@ TEST_F(MaterialShaderIdentityTest, MakeShaderCacheKeyAddsPrepassCoverageEqualFor
     EXPECT_FALSE(
         Rendering::HasKeyword(compatEqual.VariantKey.materialKeywords, MaterialKeyword::PrepassCoverageEqual));
     services.Shutdown();
+}
+
+TEST(MaterialPrewarmVariantsTest, CompatibilityDrawsNeverWarmCrossfadeColorOrDepthTails)
+{
+    Rendering::RendererProfile profile;
+    EXPECT_FALSE(SceneDrawHasCrossfadeTail(profile, 1, false));
+    EXPECT_TRUE(SceneDrawHasCrossfadeTail(profile, 1, true));
+    EXPECT_TRUE(SceneDrawHasCrossfadeTail(profile, 3, false));
+    profile.ActiveTier = Rendering::RendererProfile::Tier::Compatibility;
+    profile.UseGpuDrivenDraws = false;
+    EXPECT_FALSE(SceneDrawHasCrossfadeTail(profile, 3, false));
+    EXPECT_FALSE(SceneDrawHasCrossfadeTail(profile, 1, true));
 }
 
 // Impostors write gl_FragDepth, so their colour draws must keep Material depth testing instead of

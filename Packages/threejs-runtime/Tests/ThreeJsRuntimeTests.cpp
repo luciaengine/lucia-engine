@@ -6704,7 +6704,9 @@ globalThis.__msaaErr = '';
         canvas.height = 64;
         const ctx = canvas.getContext('webgpu');
         const adapter = await navigator.gpu.requestAdapter();
-        const device = await adapter.requestDevice();
+        if (!adapter.features.has('core-features-and-limits')) throw Error('Missing core adapter profile');
+        const device = await adapter.requestDevice({ requiredFeatures: [] });
+        if (!device.features.has('core-features-and-limits')) throw Error('Missing core device profile');
         ctx.configure({ device, format: 'rgba8unorm' });
 
         // Diagonal triangle covering upper-left half (p0=(-1,-1), p1=(1,-1), p2=(-1,1) in NDC -> diagonal along row==col).

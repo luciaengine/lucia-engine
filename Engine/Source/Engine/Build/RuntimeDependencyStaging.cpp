@@ -71,6 +71,13 @@ constexpr RuntimeDependency kEngineRuntimeSet[] = {
     // present; static-shaderc builds ship none. Same file name in both vcpkg
     // flavors: source-dir order picks the flavor.
     {"shaderc", "shaderc_shared", false},
+    // Present when the engine links shader-slang (RENDERING_HAS_SLANG): Engine.dll
+    // imports slang / slang-compiler at load time, so exported games must stage them
+    // when present (alongside Slang's optional GLSL companion libraries).
+    {"Slang", "slang", false},
+    {"Slang compiler", "slang-compiler*", false},
+    {"Slang GLSL module", "slang-glsl-module*", false},
+    {"Slang glslang", "slang-glslang*", false},
     // Present only in presets that build the engine with the mimalloc override —
     // then the redirect MUST sit beside the executable, so ship when present.
     // Debug name first: cross-flavor debug staging searches the release bin as

@@ -119,6 +119,7 @@ private:
     JSAtom m_AtomDrawCount = JS_ATOM_NULL;
     JSAtom m_AtomFirstVertex = JS_ATOM_NULL;
     JSAtom m_AtomInstanceCount = JS_ATOM_NULL;
+    JSAtom m_AtomInstanceMatrices = JS_ATOM_NULL;
     JSAtom m_AtomIndexed = JS_ATOM_NULL;
     JSAtom m_AtomIsPoints = JS_ATOM_NULL;
     JSAtom m_AtomSide = JS_ATOM_NULL;

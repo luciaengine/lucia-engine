@@ -1,16 +1,13 @@
 #include "LiveTuningSchema.h"
 
+#include "CreatorStoreIO.h"
+
 #include <algorithm>
 #include <cmath>
-#include <fstream>
-#include <system_error>
 
 namespace GameEngine::CreatorSession
 {
-namespace
-{
-
-bool IsAllowedSeverity(std::string_view severity)
+bool IsFeedbackSeverity(std::string_view severity)
 {
     return severity == "info"
         || severity == "feel"
@@ -18,11 +15,15 @@ bool IsAllowedSeverity(std::string_view severity)
         || severity == "blocker";
 }
 
+namespace
+{
+
 nlohmann::json TuningKeyToJson(const TuningKeyDescriptor& k)
 {
     return nlohmann::json{
         {"keyId", k.KeyId},
         {"label", k.Label},
+        {"editorCustomized", k.OriginalEditorSettings.has_value()},
         {"category", k.Category},
         {"targetEntityId", k.TargetEntityId},
         {"componentName", k.ComponentName},
@@ -40,6 +41,7 @@ nlohmann::json TuningKeyToJson(const TuningKeyDescriptor& k)
 nlohmann::json FeedbackToJson(const PlaytestFeedbackEnvelope& f)
 {
     return nlohmann::json{
+        {"reportId", f.ReportId},
         {"feedbackId", f.FeedbackId},
         {"author", f.Author},
         {"note", f.Note},
@@ -58,6 +60,7 @@ bool FeedbackFromJson(const nlohmann::json& j, PlaytestFeedbackEnvelope& out)
     if (!j.is_object())
         return false;
     PlaytestFeedbackEnvelope f;
+    f.ReportId = j.value("reportId", std::string{});
     f.FeedbackId = j.value("feedbackId", std::string{});
     f.Author = j.value("author", std::string{});
     f.Note = j.value("note", std::string{});
@@ -76,9 +79,9 @@ bool FeedbackFromJson(const nlohmann::json& j, PlaytestFeedbackEnvelope& out)
                 f.Tags.push_back(t.get<std::string>());
         }
     }
-    if (f.Note.empty() || f.CheckpointId.empty() || f.ArtifactDigest.empty())
+    if (f.Note.empty() || (f.ReportId.empty() && (f.CheckpointId.empty() || f.ArtifactDigest.empty())))
         return false;
-    if (!IsAllowedSeverity(f.Severity))
+    if (!IsFeedbackSeverity(f.Severity))
         return false;
     out = std::move(f);
     return true;
@@ -94,7 +97,9 @@ bool LiveTuningRegistry::RegisterKey(TuningKeyDescriptor descriptor, std::string
         outError = "TuningKeyDescriptor requires non-empty keyId, targetEntityId, componentName, and propertyPath.";
         return false;
     }
-    if (!(descriptor.MinValue < descriptor.MaxValue))
+    if (!std::isfinite(descriptor.MinValue) || !std::isfinite(descriptor.MaxValue)
+        || !std::isfinite(descriptor.Step) || !std::isfinite(descriptor.DefaultValue)
+        || !(descriptor.MinValue < descriptor.MaxValue))
     {
         outError = "TuningKeyDescriptor requires minValue < maxValue.";
         return false;
@@ -104,6 +109,7 @@ bool LiveTuningRegistry::RegisterKey(TuningKeyDescriptor descriptor, std::string
         outError = "TuningKeyDescriptor requires step > 0.";
         return false;
     }
+    ++m_Generation;
     descriptor.DefaultValue = std::clamp(descriptor.DefaultValue, descriptor.MinValue, descriptor.MaxValue);
 
     for (TuningKeyDescriptor& existing : m_Keys)
@@ -118,6 +124,25 @@ bool LiveTuningRegistry::RegisterKey(TuningKeyDescriptor descriptor, std::string
     m_Keys.push_back(std::move(descriptor));
     outError.clear();
     return true;
+}
+
+void LiveTuningRegistry::RemoveKey(std::string_view keyId)
+{
+    if (std::erase_if(m_Keys, [keyId](const auto& key) { return key.KeyId == keyId; }))
+        ++m_Generation;
+}
+
+bool LiveTuningRegistry::Normalize(const TuningKeyDescriptor& key, double raw, bool snapToStep, double& value)
+{
+    if (!std::isfinite(raw))
+        return false;
+    value = std::clamp(raw, key.MinValue, key.MaxValue);
+    if (snapToStep)
+    {
+        const double steps = std::round((value - key.MinValue) / key.Step);
+        value = std::clamp(key.MinValue + steps * key.Step, key.MinValue, key.MaxValue);
+    }
+    return std::isfinite(value);
 }
 
 const TuningKeyDescriptor* LiveTuningRegistry::FindKey(std::string_view keyId) const
@@ -160,11 +185,11 @@ bool LiveTuningRegistry::BuildSliderEditCommand(std::string_view keyId,
         return false;
     }
 
-    double value = std::clamp(rawValue, key->MinValue, key->MaxValue);
-    if (snapToStep)
+    double value;
+    if (!Normalize(*key, rawValue, snapToStep, value))
     {
-        const double steps = std::round((value - key->MinValue) / key->Step);
-        value = std::clamp(key->MinValue + steps * key->Step, key->MinValue, key->MaxValue);
+        outError = "Use a finite tuning value.";
+        return false;
     }
 
     EditCommand cmd;
@@ -202,23 +227,29 @@ bool PlaytestFeedbackStore::SubmitFeedback(PlaytestFeedbackEnvelope envelope, st
         outError = "Playtest feedback requires a non-empty note.";
         return false;
     }
-    if (envelope.CheckpointId.empty())
+    if (envelope.ReportId.empty() && envelope.CheckpointId.empty())
     {
         outError = "Playtest feedback must be bound to a non-empty checkpointId.";
         return false;
     }
-    if (envelope.ArtifactDigest.empty())
+    if (envelope.ReportId.empty() && envelope.ArtifactDigest.empty())
     {
         outError = "Playtest feedback must be bound to a non-empty artifactDigest.";
         return false;
     }
-    if (!IsAllowedSeverity(envelope.Severity))
+    if (!IsFeedbackSeverity(envelope.Severity))
     {
         outError = "Invalid playtest feedback severity: " + envelope.Severity;
         return false;
     }
     if (envelope.FeedbackId.empty())
         envelope.FeedbackId = "fb-" + std::to_string(m_NextFeedbackSeq++);
+
+    if (std::ranges::find(m_Entries, envelope.FeedbackId, &PlaytestFeedbackEnvelope::FeedbackId) != m_Entries.end())
+    {
+        outError = "This feedback ID already exists.";
+        return false;
+    }
 
     m_Entries.push_back(std::move(envelope));
     outError.clear();
@@ -287,38 +318,12 @@ bool PlaytestFeedbackStore::LoadFromJson(const nlohmann::json& json, std::string
 
 bool PlaytestFeedbackStore::SaveToFile(const std::filesystem::path& path, std::string& outError) const
 {
-    std::error_code ec;
-    const auto parent = path.parent_path();
-    if (!parent.empty())
-        std::filesystem::create_directories(parent, ec);
-
-    std::ofstream out(path);
-    if (!out.is_open())
-    {
-        outError = "Failed to open PlaytestFeedbackStore path for writing: " + path.string();
-        return false;
-    }
-    out << ToJson().dump(2) << '\n';
-    out.flush();
-    outError.clear();
-    return true;
+    return StoreIO::Save(path, ToJson(), outError);
 }
 
 bool PlaytestFeedbackStore::LoadFromFile(const std::filesystem::path& path, std::string& outError)
 {
-    std::ifstream in(path);
-    if (!in.is_open())
-    {
-        outError = "Failed to open PlaytestFeedbackStore path for reading: " + path.string();
-        return false;
-    }
-    const nlohmann::json parsed = nlohmann::json::parse(in, nullptr, false);
-    if (parsed.is_discarded())
-    {
-        outError = "Corrupt JSON in PlaytestFeedbackStore file: " + path.string();
-        return false;
-    }
-    return LoadFromJson(parsed, outError);
+    return StoreIO::Load(*this, path, {"entries"}, outError);
 }
 
 } // namespace GameEngine::CreatorSession

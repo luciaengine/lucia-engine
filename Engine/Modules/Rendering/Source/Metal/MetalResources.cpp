@@ -339,6 +339,24 @@ IDevice::BufferMemoryResidency MetalDevice::GetBufferMemoryResidency(BufferHandl
     return residency;
 }
 
+IDevice::MemoryResidencyReport MetalDevice::GetMemoryResidencyReport() const
+{
+    MemoryResidencyReport report{};
+    if (m_Device == nullptr)
+    {
+        return report;
+    }
+    const uint64_t workingSetBytes = m_Device->recommendedMaxWorkingSetSize();
+    const uint64_t allocatedBytes = m_Device->currentAllocatedSize();
+    MemoryHeapUse heap{};
+    heap.sizeBytes = workingSetBytes;
+    heap.budgetBytes = workingSetBytes;
+    heap.usageBytes = allocatedBytes;
+    heap.deviceLocal = true;
+    report.heaps.push_back(heap);
+    return report;
+}
+
 // ---------------------------------------------------------------------------
 // Textures
 // ---------------------------------------------------------------------------

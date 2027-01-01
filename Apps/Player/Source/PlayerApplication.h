@@ -28,7 +28,9 @@ namespace Rendering::RenderGraph { struct RGResourceDesc; }
 class PlayerBenchmark;
 class GameLogicWorldRunner;
 class PlayerWorldStream;
+class PlayerPlaytest;
 class PlayerTerrainPatch;
+class PlaytestInspector;
 class PlayerDemoControls;
 class RuntimeFrameReadback;
 class RuntimeHost;
@@ -54,6 +56,8 @@ public:
 
     /// --benchmark: runs the benchmark once the startup scene is ready and exits when it is done.
 #if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    /// The main entry point owns the run until the Player has exited and written any final capture.
+    void SetPlaytest(PlayerPlaytest& playtest) { m_Playtest = &playtest; }
     /// Request a local SDF patch for the startup scene before initializing the Player.
     void SetTerrainPatch(const std::filesystem::path& path) { m_TerrainPatchPath = path; }
 #endif
@@ -62,6 +66,8 @@ public:
     bool CaptureSucceeded() const;
 
 protected:
+    /// True while the Player window has input focus. A windowless Player returns false.
+    bool HasInputFocus() const;
     void Update(float64 deltaTime) override;
     void Render() override;
     void OnShutdown() override;
@@ -137,7 +143,9 @@ private:
     std::unique_ptr<PlayerWorldStream> m_WorldStream;
 #if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
     std::filesystem::path m_TerrainPatchPath;
+    PlayerPlaytest* m_Playtest = nullptr;
     std::unique_ptr<PlayerTerrainPatch> m_TerrainPatch;
+    std::unique_ptr<PlaytestInspector> m_PlaytestInspector;
 #endif
     // True when C# GameSystems must tick each frame (NativeAOT library staged, or
     // CoreCLR with a loadable script assembly). See PlayerNeedsManagedSystemBridge.

@@ -2,6 +2,7 @@
 
 #include "Providers/IAgentProvider.h"
 
+#include "AssetCore/AssetTypes.h"
 #include "FileSystem/SharedFileRead.h"
 #include "Image/Decode.h"
 #include "Image/Encode.h"
@@ -260,6 +261,9 @@ PromptFileLoad PromptFiles::Load(const std::filesystem::path& requested, const s
         return ReadFolder(path, projectRoot, *name);
     if (!std::filesystem::is_regular_file(path, error))
         return RefuseUnreadable(*name);
+    const std::string extension = LowerCaseExtension(path);
+    if (GetAssetTypeFromExtension(extension) == AssetType::Video || extension == ".m4v")
+        return LoadVideo(path, *name);
     SharedFileReader reader;
     if (!reader.Open(path))
         return RefuseUnreadable(*name);
@@ -327,6 +331,21 @@ PromptFileLoad PromptFiles::FromClipboard(std::string name, std::span<const uint
     return ReadImage(std::move(image), mediaType);
 }
 
+PromptFileLoad PromptFiles::FromRoomPreview(std::string name, std::span<const uint8_t> file)
+{
+    if (file.size() > 192 * 1024 || Image::ReadImageFileFormat(file) != Image::ImageFileFormat::Jpeg)
+        return Refuse("Ask the guest for a smaller picture or clip.");
+    const auto header = Image::ReadImageHeader(file);
+    if (!header.Valid || !header.WithinDecoderLimits || header.Width > 1536 || header.Height > 1536)
+        return RefuseHeader(name);
+    PromptFile image;
+    image.Name = std::move(name);
+    image.Bytes = EncodedAsPng(file, image.Name);
+    if (image.Bytes.empty())
+        return Refuse("The guest's preview could not be decoded. Ask for another reference.");
+    return ReadImage(std::move(image), "image/png");
+}
+
 std::string PromptFiles::JoinRefusal(std::size_t presentBytes, const PromptFile& file)
 {
     if (file.Kind == PromptFileKind::Folder)
@@ -353,10 +372,19 @@ bool PromptFiles::SentAsBytes(const PromptFile& image, const ProviderCapabilitie
     return !(connection.OpensProjectImages && image.InProject);
 }
 
+std::string PromptFiles::PictureCountRefusal(size_t count, const ProviderCapabilities& connection)
+{
+    if (connection.MaxImages > 0 && count > connection.MaxImages)
+        return "Choose at most " + FormatCount(connection.MaxImages, "image", "images") + " for this connection.";
+    return {};
+}
+
 std::string PromptFiles::ImageRefusal(const PromptFile& image, const ProviderCapabilities& connection)
 {
     if (!connection.SendsImages)
         return "This connection cannot send images. Remove the images from the prompt, or choose a Claude connection.";
+    if (connection.RequiresProjectImages && (!image.InProject || image.BlockPath.empty()))
+        return "This connection opens project images only. Pick a project image or choose a vision connection.";
     if (!SentAsBytes(image, connection))
         return {};
     if (image.Bytes.size() > kMaxImageBytes)
@@ -374,6 +402,8 @@ std::string PromptFiles::ImageRefusal(const PromptFile& image, const ProviderCap
 
 std::string PromptFiles::SendRefusal(std::span<const PromptFile> files, const ProviderCapabilities& connection)
 {
+    if (auto refusal = PictureCountRefusal(Count(files, PromptFileKind::Image), connection); !refusal.empty())
+        return refusal;
     for (const PromptFile& file : files)
         if (file.Kind == PromptFileKind::Image)
             if (std::string refusal = ImageRefusal(file, connection); !refusal.empty())
@@ -416,10 +446,25 @@ std::string PromptFiles::Blocks(std::span<const PromptFile> files)
     std::string blocks;
     for (const PromptFile& file : files)
     {
-        if (file.Kind == PromptFileKind::Image)
+        if (file.Kind == PromptFileKind::Image && file.FrameTimesMs.empty())
             continue;
         if (!blocks.empty())
             blocks += "\n\n";
+        if (!file.FrameTimesMs.empty())
+        {
+            blocks += "<video-reference name=\"" + EscapeXml(file.Name, XmlEscapeMode::Attribute) +
+                      "\" layout=\"3 columns in 2 rows, left to right then top to bottom\" audio=\"none\" frames-ms=\"";
+            bool first = true;
+            for (const uint32_t time : file.FrameTimesMs)
+            {
+                if (!first)
+                    blocks += ",";
+                blocks += std::to_string(time);
+                first = false;
+            }
+            blocks += "\" />";
+            continue;
+        }
         if (file.Kind == PromptFileKind::Folder)
         {
             blocks += Tag("folder", file);
@@ -435,6 +480,8 @@ std::string PromptFiles::Blocks(std::span<const PromptFile> files)
 
 std::string PromptFiles::ImageTag(const PromptFile& image)
 {
+    if (!image.FrameTimesMs.empty())
+        return "<image name=\"" + EscapeXml(image.Name, XmlEscapeMode::Attribute) + "\" source=\"video\" />";
     if (image.BlockPath.empty())
         return "<image name=\"" + EscapeXml(image.Name, XmlEscapeMode::Attribute) + "\" source=\"clipboard\" />";
     return Tag("image", image);

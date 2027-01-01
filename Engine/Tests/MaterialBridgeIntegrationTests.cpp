@@ -48,6 +48,7 @@
 #include "Engine/Rendering/SceneProbeWorldEpochs.h"
 #include "HeldPipelineBuilds.h"
 #include "SceneDrawWarm.h"
+#include "FileSystem/FileOpenRecorder.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/SpecializationConstants.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
@@ -69,6 +70,7 @@
 #include "Rendering/ShaderCache/ShaderProgramIndex.h"
 #include "SceneLoadTracker/SceneLoadTracker.h"
 #include "SceneLoadTrackerTestAccess.h"
+#include "Types/PathUtils.h"
 
 using namespace GameEngine;
 using namespace GameEngine::Engine::Renderer;
@@ -6187,6 +6189,37 @@ TEST_F(MaterialPipelineCompilationTest, ForwardShaderSpecializationClearsHexTili
     const auto disabledAgain = spec.Resolve(*m_rs, *viewDesc);
     ASSERT_NE(disabledAgain, nullptr);
     EXPECT_EQ(readHex(*disabledAgain), 0u);
+
+    // The marker would enable hex tiling if the graph were scanned as an ordinary surface.
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("ge_hex_graph"));
+    const auto graphPath = root.Path() / "shared.glsl";
+    std::ofstream(graphPath) << "// @sg-graph Shared\n// GE_FORWARD_HEX_TILING\n";
+    MaterialDocument graphDoc{};
+    graphDoc.surfaceShader = PathToUtf8(graphPath);
+    auto& registry = m_rs->Materials().Registry();
+    Material* first = registry.Register(GUID::Generate(), graphDoc);
+    Material* second = registry.Register(GUID::Generate(), graphDoc);
+    ASSERT_NE(first, nullptr);
+    ASSERT_NE(second, nullptr);
+
+    // Either material can override the shared surface, regardless of registry traversal order.
+    for (Material* material : {first, second})
+    {
+        material->SetFloat("hexTiling"_sid, 1.0f);
+        const auto overridden = spec.Resolve(*m_rs, *viewDesc);
+        ASSERT_NE(overridden, nullptr);
+        EXPECT_EQ(readHex(*overridden), 1u);
+
+        material->SetFloat("hexTiling"_sid, 0.0f);
+        FileOpenRecorder::Start();
+        const auto shared = spec.Resolve(*m_rs, *viewDesc);
+        const auto files = FileOpenRecorder::Stop();
+        ASSERT_NE(shared, nullptr);
+        EXPECT_EQ(readHex(*shared), 0u);
+        const auto graph = std::ranges::find(files, graphDoc.surfaceShader, &RecordedFileOpen::Path);
+        ASSERT_NE(graph, files.end());
+        EXPECT_EQ(graph->Opens, 1u);
+    }
 
     ASSERT_NE(registerSurface("HexSpecCustomMissing", "Surfaces/nonexistent_custom_hex.glsl"), nullptr);
     const auto conservativeCustom = spec.Resolve(*m_rs, *viewDesc);

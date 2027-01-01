@@ -1049,10 +1049,27 @@ TEST(CliSessionProviderTests, AClaudeTurnOverTheApisRequestLimitFailsWithTheFixB
               "it again.");
 }
 
-TEST(CliSessionProviderTests, ACodexSessionDoesNotSendImages)
+TEST(CliSessionProviderTests, ACodexSessionReceivesOnlyFreshCopiesOfThePicturesForEachTurn)
 {
-    const CodexSessionProvider provider("codex", "C:/Project");
-    EXPECT_FALSE(provider.Capabilities().SendsImages);
+    ScopedEnvironmentVariable mode("FAKE_AGENT_CLI_MODE", "codex-images");
+    CodexSessionProvider provider(FakeCli(), {});
+    EXPECT_TRUE(provider.Capabilities().SendsImages);
     EXPECT_FALSE(provider.Capabilities().OpensProjectImages);
+    const std::vector<PromptFile> images = {
+        {.BlockPath = "Assets/first.png", .InProject = true, .Name = "first.png", .Kind = PromptFileKind::Image,
+         .MediaType = "image/png", .Bytes = "first"},
+        {.Name = "../../second.MP4", .Kind = PromptFileKind::Image, .MediaType = "image/png", .Bytes = "second"}};
+    auto request = Request("Follow the wake.");
+    request.Images = images;
+    for (bool resume : {false, true})
+    {
+        if (resume)
+            request.SessionId = "thread-7";
+        RecordingTurnEvents events;
+        CancelToken cancel;
+        provider.RunTurn(request, events, cancel);
+        ASSERT_EQ(events.Result.Outcome, TurnOutcome::Succeeded) << events.Result.Error;
+        EXPECT_EQ(events.Result.Text, resume ? "resumed" : "new");
+    }
 }
 } // namespace GameEngine

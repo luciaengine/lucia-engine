@@ -12,6 +12,7 @@
 #include "Physics/PhysicsTypes.h"
 #include "ProcThreeTreeComponent.h"
 #include "ProcThreeTreeTypes.h"
+#include "Stylized/PlantCycle.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/Handle.h"
 #include "Types/FlatMap.h"
@@ -83,6 +84,7 @@ struct ProcThreeTreeVariant
     uint64_t GeometryHash = 0;
     bool IsRigid = false;
     bool IsGrassTile = false;
+    PlantCycle Cycle;
     bool DisableLeafFlutter = false;
     uint64_t IdleSinceSweep = 0;
     Mathematics::BoundingBox Bounds{};
@@ -107,6 +109,7 @@ struct ProcThreeTreeRenderInfo
     uint64_t GeometryHash = 0;
     bool IsRigid = false;
     bool IsGrassTile = false;
+    PlantCycle Cycle;
     bool HasColliders = false;
     Mathematics::BoundingBox Bounds{};
     uint32_t VertexCount = 0;
@@ -136,6 +139,10 @@ struct ProcThreeTreeRuntimeState
     Mathematics::Quaternion ColliderRot = Mathematics::Quaternion::Identity();
     Mathematics::Vector3 ColliderScale{1.0f, 1.0f, 1.0f};
     bool HasColliderPose = false;
+    PlantCycle Cycle;
+    double ElapsedSeconds = 0;
+    float ColliderGrowth = -1;
+    Mathematics::Matrix3x3 LastAuthoredBasis = Mathematics::Matrix3x3::Identity();
     bool HasSubmittedTransform = false;
     Mathematics::WorldPosition LastSubmittedPos{};
     Mathematics::Matrix3x3 LastSubmittedBasis = Mathematics::Matrix3x3::Identity();
@@ -180,6 +187,7 @@ public:
 
     static ProcThreeTreeService& Get();
 
+    /// Pass nullptr for a headless runtime that needs bounds, statistics and colliders only.
     void Initialize(Engine::Renderer::RenderServices* renderServices);
     void Shutdown();
 
@@ -295,6 +303,13 @@ private:
         float WindDirectionDeg = 0.0f;
     };
 
+    // A shared build has no single live component to read back at publication.
+    struct CompletedVariantBuild
+    {
+        VariantBuildInputs Inputs;
+        AsyncBuildResult Result;
+    };
+
     struct InteractivePreviewState
     {
         bool Active = false;
@@ -327,6 +342,7 @@ private:
     Engine::Renderer::RenderServices* ResolveRenderServices() const;
 
     mutable std::mutex m_Mutex;
+    bool m_Initialized = false;
     Engine::Renderer::RenderServices* m_RenderServices = nullptr;
     FlatMap<uint64_t, ProcThreeTreeVariant> m_Variants;
     FlatMap<uint64_t, VariantBuildInputs> m_Inputs;
@@ -354,7 +370,7 @@ private:
     FastHashMap<RuntimeKey, AsyncBuildResult, RuntimeKeyHash> m_CompletedAsyncBuilds;
     FlatMap<uint64_t, AsyncBuildRequest> m_PendingVariantBuilds;
     FlatMap<uint64_t, uint8_t> m_InFlightVariantHashes;
-    FlatMap<uint64_t, AsyncBuildResult> m_CompletedVariantBuilds;
+    FlatMap<uint64_t, CompletedVariantBuild> m_CompletedVariantBuilds;
     std::atomic<bool> m_HasIdleResources{false};
     std::atomic<uint64_t> m_CompletedVariantBuildCount{0u};
 };

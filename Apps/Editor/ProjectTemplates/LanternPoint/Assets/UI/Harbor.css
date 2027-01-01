@@ -1,0 +1,100 @@
+.harbor {
+    position: absolute;
+    top: 0px;
+    left: 0px;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+.chart, .console {
+    flex-direction: column;
+    background-color: rgba(8, 34, 50, 0.94);
+    border: 1px solid rgba(166, 225, 214, 0.46);
+    border-radius: 16px;
+    box-shadow: 0px 4px 12px rgba(0, 18, 38, 0.32);
+}
+.chart {
+    position: absolute;
+    left: 22px;
+    top: 22px;
+    padding: 14px 20px;
+    gap: 5px;
+}
+.chart-heading {
+    color: #7ee6d7;
+    font-weight: bold;
+    font-size: 13px;
+    letter-spacing: 2px;
+}
+.goal {
+    font-size: 23px;
+    font-weight: bold;
+    color: #fff7e2;
+}
+.supplies {
+    flex-direction: row;
+    gap: 17px;
+    align-items: center;
+}
+.brass {
+    padding: 3px 8px;
+    font-size: 15px;
+    color: #ffe580;
+    background-color: #3e453f;
+    border-radius: 6px;
+}
+.logbook {
+    font-size: 15px;
+    color: #b1dbdb;
+}
+.helm {
+    position: absolute;
+    width: 100%;
+    bottom: 20px;
+    flex-direction: row;
+    justify-content: center;
+}
+.console {
+    padding: 13px;
+    align-items: center;
+    gap: 11px;
+}
+.message {
+    font-size: 17px;
+    color: #fff6db;
+}
+.routes {
+    flex-direction: row;
+    gap: 10px;
+}
+.route {
+    min-width: 133px;
+    height: 44px;
+    font-size: 17px;
+    font-weight: bold;
+    color: #e8fffe;
+    background-color: #24596c;
+    border: 1px solid #518797;
+    border-radius: 9px;
+    pointer-events: auto;
+}
+.route:hover {
+    background-color: #367889;
+}
+.route:active {
+    background-color: #173a53;
+}
+.route.action, .route.replay {
+    background-color: #ffca60;
+    border-color: #ffe5a0;
+    color: #112d3a;
+}
+.route.action:hover, .route.replay:hover {
+    background-color: #ffe798;
+}
+.route.action:active, .route.replay:active {
+    background-color: #f3ac3a;
+}
+.hidden {
+    display: none;
+}

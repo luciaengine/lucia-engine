@@ -60,6 +60,7 @@ constexpr auto kLayoutPath = "UI/panels/LucAiCanvas/LucAiCanvas.uxml";
 constexpr auto kStylePath = "UI/panels/LucAiCanvas/LucAiCanvas.css";
 constexpr auto kName = "title";
 constexpr auto kHideWires = "hideWires";
+constexpr auto kStraightWires = "straightWires";
 constexpr auto kShowGrid = "showGrid";
 constexpr auto kWorkflowFile = "LucAiCanvas.graph";
 constexpr float kNodeGap = GraphCanvas::kNodeWidth + 4.0f * GraphCanvas::kGridSizeGraph;
@@ -342,8 +343,7 @@ void LucAiCanvasPanel::ApplyBoardModel(Graph::Model model)
     {
         const bool grid = m_Graph.Extensions.GetBool(kShowGrid);
         canvas->SetShowGrid(grid);
-        SetClass(canvas, "graph-hide-wires", m_Graph.Extensions.GetBool(kHideWires));
-        SetClass(FindById("LucAiWires"_sid), "lucai-view-active", !m_Graph.Extensions.GetBool(kHideWires));
+        RefreshWireSettings();
         SetClass(FindById("LucAiGrid"_sid), "lucai-view-active", grid);
         canvas->ReconcileStateWithModel();
     }
@@ -548,6 +548,7 @@ void LucAiCanvasPanel::BindLayout()
                         }
                     });
                 },
+                [this](const std::string& id) { PostSafeAction([this, id] { ChooseReference(id); }); },
                 [this](const std::string& id, TextResizePhase phase, Mathematics::Vector2 delta) {
                     return ResizeTextNode(id, phase, delta);
                 },
@@ -603,11 +604,8 @@ void LucAiCanvasPanel::BindLayout()
             if (!m_Cancel)
                 Edit(title, std::move(mutate));
         });
-        canvas->SetOnNodeDragStarted([this] {
-            if (m_Undo && !m_Cancel)
-                m_MoveEdit = m_Undo->BeginInteractiveEdit("Move AI Board nodes", MakeHistoryTarget());
-        });
-        canvas->SetOnNodeDragEnded([this] { m_MoveEdit.Commit(); });
+        canvas->SetOnNodeDragStarted([this] { BeginNodeMove(); });
+        canvas->SetOnNodeDragEnded([this] { EndNodeMove(); });
         canvas->SetOnGeometryChanged([this] {
             RefreshFrames(false);
             RefreshFloatingZoom();
@@ -672,18 +670,25 @@ void LucAiCanvasPanel::BindLayout()
     bind("LucAiGroup"_sid, [this] { GroupSelection(); });
     bind("LucAiAddNote"_sid, [this] { SelectView(false); AddNode(kNote); });
     SetClass(FindById("LucAiGrid"_sid), "lucai-view-active", m_Graph.Extensions.GetBool(kShowGrid));
-    const auto applyWires = [this] {
-        const bool hide = m_Graph.Extensions.GetBool(kHideWires);
-        SetClass(m_Canvas.Get(), "graph-hide-wires", hide);
-        SetClass(FindById("LucAiWires"_sid), "lucai-view-active", !hide);
-        if (auto* canvas = m_Canvas.Get(); canvas && hide)
-            canvas->SetSelectedLinkId({});
-    };
-    applyWires();
-    bind("LucAiWires"_sid, [this, applyWires] {
-        Edit("Toggle AI Board wires", [this, applyWires] {
+    if (auto* style = FindById<Dropdown>("LucAiWireStyle"_sid).Get())
+    {
+        style->SetOptionsFromLabels({"Curved", "Straight"}, m_Graph.Extensions.GetBool(kStraightWires) ? 1 : 0);
+        style->SetOnValueChanged([this](const std::string& value) {
+            const bool straight = value == "Straight";
+            if (straight == m_Graph.Extensions.GetBool(kStraightWires))
+                return;
+            Edit("Change AI Board wire style", [this, straight] {
+                m_Graph.Extensions[kStraightWires] = straight;
+                RefreshWireSettings();
+                OnGraphChanged();
+            });
+        });
+    }
+    RefreshWireSettings();
+    bind("LucAiWires"_sid, [this] {
+        Edit("Toggle AI Board wires", [this] {
             m_Graph.Extensions[kHideWires] = !m_Graph.Extensions.GetBool(kHideWires);
-            applyWires();
+            RefreshWireSettings();
             OnGraphChanged();
         });
     });
@@ -921,6 +926,7 @@ void LucAiCanvasPanel::SwitchBoard(std::string room)
     m_CompareTakes.clear();
     m_FrameMove.reset();
     m_FrameResize.reset();
+    m_MovingNodes.clear();
     SelectView(m_ListExpanded);
     LoadWorkflow();
     if (auto* canvas = m_Canvas.Get())
@@ -930,7 +936,7 @@ void LucAiCanvasPanel::SwitchBoard(std::string room)
         canvas->ReconcileStateWithModel();
         canvas->SetPanZoom(m_Graph.Viewport.PanX, m_Graph.Viewport.PanY, m_Graph.Viewport.Zoom);
         canvas->SetShowGrid(m_Graph.Extensions.GetBool(kShowGrid));
-        SetClass(canvas, "graph-hide-wires", m_Graph.Extensions.GetBool(kHideWires));
+        RefreshWireSettings();
     }
     SetClass(FindById("LucAiPrivateBoard"_sid), "lucai-view-active", m_SharedBoardId.empty());
     SetClass(FindById("LucAiSharedBoard"_sid), "lucai-view-active", !m_SharedBoardId.empty());
@@ -992,6 +998,22 @@ bool LucAiCanvasPanel::SaveWorkflow()
     m_Dirty = false;
     SetStatus("Workflow saved.");
     return true;
+}
+
+void LucAiCanvasPanel::RefreshWireSettings()
+{
+    const bool hide = m_Graph.Extensions.GetBool(kHideWires);
+    const bool straight = m_Graph.Extensions.GetBool(kStraightWires);
+    if (auto* canvas = m_Canvas.Get())
+    {
+        canvas->SetWireStyle(straight ? GraphCanvas::WireStyle::Straight : GraphCanvas::WireStyle::Curved);
+        SetClass(canvas, "graph-hide-wires", hide);
+        if (hide)
+            canvas->SetSelectedLinkId({});
+    }
+    SetClass(FindById("LucAiWires"_sid), "lucai-view-active", !hide);
+    if (auto* style = FindById<Dropdown>("LucAiWireStyle"_sid).Get())
+        style->SetSelectedIndexWithoutNotify(straight ? 1 : 0);
 }
 
 void LucAiCanvasPanel::SetCanvasPanTool(bool pan)
@@ -1273,6 +1295,8 @@ void LucAiCanvasPanel::RemoveFrame(const std::string& id)
         return;
     Edit("Remove AI Board frame", [&] {
         m_Graph.Extensions[kFrames].AsObject().erase(id);
+        m_Graph.Extensions.erase("frameOrigin:" + id);
+        m_Graph.Extensions.erase("customFrameBounds:" + id);
         m_Graph.Extensions.erase("frameWidth:" + id);
         m_Graph.Extensions.erase("frameHeight:" + id);
         for (auto& node : m_Graph.Nodes)
@@ -1317,12 +1341,21 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
             if (!canvas || !m_FrameMove || m_FrameMove->Id != id)
                 return;
             auto& move = *m_FrameMove;
+            const float dx = (e.X - move.X) / move.Zoom;
+            const float dy = (e.Y - move.Y) / move.Zoom;
+            auto origin = m_Graph.Extensions.find("frameOrigin:" + id);
+            if (origin != m_Graph.Extensions.end())
+            {
+                auto& position = origin->second.AsObject();
+                position["x"] = position.GetFloat("x") + dx;
+                position["y"] = position.GetFloat("y") + dy;
+            }
             for (auto& node : m_Graph.Nodes)
             {
                 if (Parameter(node, kFrame) == id)
                 {
-                    node.PositionX += (e.X - move.X) / move.Zoom;
-                    node.PositionY += (e.Y - move.Y) / move.Zoom;
+                    node.PositionX += dx;
+                    node.PositionY += dy;
                 }
             }
             move.X = e.X;
@@ -1361,9 +1394,11 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
             if (!m_FrameResize || m_FrameResize->Id != id)
                 return;
             const auto& drag = *m_FrameResize;
-            m_Graph.Extensions["frameWidth:" + id] = std::max(0.0f, (drag.Width + e.X - 2.0f * kFramePadding) / drag.Zoom);
+            const auto* bounds = m_FrameBounds.Find(id);
+            const auto minimum = bounds ? bounds->MinimumSize : Mathematics::Vector2{};
+            m_Graph.Extensions["frameWidth:" + id] = std::max(minimum.x, (drag.Width + e.X - 2.0f * kFramePadding) / drag.Zoom);
             m_Graph.Extensions["frameHeight:" + id] =
-                std::max(0.0f, (drag.Height + e.Y - (2.0f * kFramePadding + kFrameHeaderHeight)) / drag.Zoom);
+                std::max(minimum.y, (drag.Height + e.Y - (2.0f * kFramePadding + kFrameHeaderHeight)) / drag.Zoom);
             OnGraphChanged();
             RefreshFrames(false);
             e.Stop();
@@ -1436,6 +1471,134 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
     return frame;
 }
 
+void LucAiCanvasPanel::BeginNodeMove()
+{
+    auto* canvas = m_Canvas.Get();
+    if (!canvas || m_Cancel || m_BoardReadOnly)
+        return;
+    if (m_Undo)
+        m_MoveEdit = m_Undo->BeginInteractiveEdit("Move AI Board nodes", MakeHistoryTarget());
+    if (m_FrameBounds.Empty())
+        return;
+
+    for (const auto& id : canvas->GetSelectedNodeIds())
+        if (const auto* node = m_Graph.FindNode(id))
+            m_MovingNodes.push_back({id, {node->PositionX, node->PositionY}, {}});
+}
+
+void LucAiCanvasPanel::PinFrame(const std::string& id)
+{
+    const auto* frame = m_FrameBounds.Find(id);
+    if (!frame || m_Graph.Extensions.contains("frameOrigin:" + id))
+        return;
+
+    // Older frames take their origin and minimum size from their members.
+    // Remember the displayed bounds before an edge or the last member leaves.
+    auto& origin = m_Graph.Extensions["frameOrigin:" + id].AsObject();
+    origin["x"] = frame->Area.X;
+    origin["y"] = frame->Area.Y;
+    m_Graph.Extensions["frameWidth:" + id] = frame->Area.Width;
+    m_Graph.Extensions["frameHeight:" + id] = frame->Area.Height;
+}
+
+void LucAiCanvasPanel::EndNodeMove()
+{
+    for (const auto& move : m_MovingNodes)
+    {
+        auto* node = m_Graph.FindNode(move.Id);
+        if (!node || (node->PositionX == move.Start.x && node->PositionY == move.Start.y))
+            continue;
+
+        const auto previous = Parameter(*node, kFrame);
+        PinFrame(previous);
+        if (previous == move.Target)
+            continue;
+        if (move.Target.empty())
+            node->Parameters.erase(kFrame);
+        else
+        {
+            PinFrame(move.Target);
+            node->Parameters[kFrame] = move.Target;
+        }
+    }
+    m_MovingNodes.clear();
+    m_MoveEdit.Commit();
+}
+
+void LucAiCanvasPanel::MeasureFrames(const Graph::GraphObject& frames, const GraphCanvas& canvas)
+{
+    m_FrameBounds.Clear();
+    for (const auto& node : m_Graph.Nodes)
+    {
+        const auto id = Parameter(node, kFrame);
+        if (id.empty() || !frames.contains(id))
+            continue;
+        auto& frame = m_FrameBounds.GetOrInsert(id);
+        frame.Selected = (frame.Area.IsEmpty() || frame.Selected) && canvas.IsNodeSelected(node.Id);
+        frame.Area = frame.Area.Union({node.PositionX, node.PositionY,
+                                       GraphCanvas::GetNodeWidth(node), canvas.GetNodeRectHeight(node)});
+    }
+
+    const auto& data = m_Graph.Extensions;
+    for (const auto& [id, name] : frames)
+    {
+        const float width = static_cast<float>(data.GetFloat("frameWidth:" + id));
+        const float height = static_cast<float>(data.GetFloat("frameHeight:" + id));
+        const auto entry = data.find("frameOrigin:" + id);
+        const auto* origin = entry == data.end() ? nullptr : entry->second.TryObject();
+        if (origin && width > 0.f && height > 0.f)
+        {
+            auto& frame = m_FrameBounds.GetOrInsert(id);
+            const float x = static_cast<float>(origin->GetFloat("x"));
+            const float y = static_cast<float>(origin->GetFloat("y"));
+            // A manual resize still stops at the contents. Dropping a node never grows the frame.
+            frame.MinimumSize = frame.Area.IsEmpty()
+                ? Mathematics::Vector2{GraphCanvas::kNodeWidth, GraphCanvas::kNodeHeight}
+                : Mathematics::Vector2{frame.Area.Right() - x, frame.Area.Bottom() - y};
+            frame.MinimumSize.x = std::min(frame.MinimumSize.x, width);
+            frame.MinimumSize.y = std::min(frame.MinimumSize.y, height);
+            frame.Area = {x, y, width, height};
+        }
+        else if (auto* frame = m_FrameBounds.Find(id))
+        {
+            frame->Area.Width = std::max(frame->Area.Width, width);
+            frame->Area.Height = std::max(frame->Area.Height, height);
+        }
+    }
+}
+
+void LucAiCanvasPanel::UpdateFrameTargets(const GraphCanvas& canvas, const UIElement& layer)
+{
+    for (auto& [id, frame] : m_FrameBounds)
+        frame.Selected = false;
+
+    // The topmost frame under each node's center wins, including after grid snapping.
+    const auto& children = layer.GetChildren();
+    for (auto& move : m_MovingNodes)
+    {
+        move.Target.clear();
+        const auto* node = m_Graph.FindNode(move.Id);
+        if (!node)
+            continue;
+        const float x = node->PositionX + 0.5f * GraphCanvas::GetNodeWidth(*node);
+        const float y = node->PositionY + 0.5f * canvas.GetNodeRectHeight(*node);
+        for (auto it = children.rbegin(); it != children.rend(); ++it)
+        {
+            const auto& id = (*it)->GetId();
+            auto* frame = m_FrameBounds.Find(id);
+            if (!frame)
+                continue;
+            const auto& area = frame->Area;
+            if (x >= area.X && x <= area.Right() && y >= area.Y && y <= area.Bottom())
+            {
+                frame->Selected = true;
+                move.Target = id;
+                break;
+            }
+        }
+    }
+}
+
 void LucAiCanvasPanel::RefreshFrames(bool reconcile)
 {
     auto* canvas = m_Canvas.Get();
@@ -1451,6 +1614,7 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
         m_FramesDirty = false;
         if (!frames)
         {
+            m_FrameBounds.Clear();
             layer->RemoveAllChildren();
             outlines->RemoveAllChildren();
         }
@@ -1458,35 +1622,10 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
     if (!frames)
         return;
 
-    struct Bounds
-    {
-        float Left;
-        float Top;
-        float Right;
-        float Bottom;
-        bool Selected;
-    };
-
-    FlatMap<std::string, Bounds> bounds;
-    for (const auto& node : m_Graph.Nodes)
-    {
-        const auto id = Parameter(node, kFrame);
-        if (id.empty() || !frames->contains(id))
-            continue;
-
-        const Bounds rect{node.PositionX, node.PositionY, node.PositionX + GraphCanvas::GetNodeWidth(node),
-                          node.PositionY + canvas->GetNodeRectHeight(node), canvas->GetSelectedNodeIds().contains(node.Id)};
-        if (auto* existing = bounds.Find(id))
-        {
-            existing->Selected = existing->Selected && rect.Selected;
-            existing->Left = std::min(existing->Left, rect.Left);
-            existing->Top = std::min(existing->Top, rect.Top);
-            existing->Right = std::max(existing->Right, rect.Right);
-            existing->Bottom = std::max(existing->Bottom, rect.Bottom);
-        }
-        else
-            bounds.InsertOrAssign(id, rect);
-    }
+    if (m_MovingNodes.empty())
+        MeasureFrames(*frames, *canvas);
+    else
+        UpdateFrameTargets(*canvas, *layer);
 
     constexpr std::string_view kFrameOutlinePrefix = "LucAiFrameOutline:";
     if (reconcile)
@@ -1497,7 +1636,7 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
             {
                 auto* child = frameLayer->GetChildren()[index - 1].get();
                 const auto id = frameLayer == outlines ? child->GetId().substr(kFrameOutlinePrefix.size()) : child->GetId();
-                if (!bounds.Contains(id))
+                if (!m_FrameBounds.Contains(id))
                     frameLayer->RemoveChild(child);
             }
         }
@@ -1505,7 +1644,7 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
 
     float panX, panY, zoom;
     canvas->GetPanZoom(panX, panY, zoom);
-    for (const auto& [id, rect] : bounds)
+    for (const auto& [id, bounds] : m_FrameBounds)
     {
         auto* frame = layer->FindById(HashStringId(id));
         const std::string outlineId = std::string(kFrameOutlinePrefix) + id;
@@ -1521,11 +1660,12 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
             frame = BoardLayout::Mount(*layer, std::move(widget));
             BoardLayout::Mount(*outlines, std::move(outline));
         }
+        const auto& rect = bounds.Area;
         const Mathematics::Rect rectOnCanvas{
-            panX + rect.Left * zoom - kFramePadding,
-            panY + rect.Top * zoom - kFramePadding - kFrameHeaderHeight,
-            std::max(rect.Right - rect.Left, static_cast<float>(m_Graph.Extensions.GetFloat("frameWidth:" + id))) * zoom + 2.0f * kFramePadding,
-            std::max(rect.Bottom - rect.Top, static_cast<float>(m_Graph.Extensions.GetFloat("frameHeight:" + id))) * zoom + 2.0f * kFramePadding + kFrameHeaderHeight
+            panX + rect.X * zoom - kFramePadding,
+            panY + rect.Y * zoom - kFramePadding - kFrameHeaderHeight,
+            rect.Width * zoom + 2.0f * kFramePadding,
+            rect.Height * zoom + 2.0f * kFramePadding + kFrameHeaderHeight
         };
         GraphCanvas::SetDecorationRect(*frame, rectOnCanvas);
         if (reconcile)
@@ -1537,7 +1677,7 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
         }
         if (auto* outline = outlines->FindById(HashStringId(outlineId)))
         {
-            SetClass(outline, "lucai-frame-selected", rect.Selected);
+            SetClass(outline, "lucai-frame-selected", bounds.Selected);
             GraphCanvas::SetDecorationRect(*outline, rectOnCanvas);
         }
     }
@@ -1904,6 +2044,7 @@ void LucAiCanvasPanel::ApplyView()
     Show(FindById("LucAiCompare"_sid), m_Comparing);
     Show(FindById("LucAiGrid"_sid), graph);
     Show(FindById("LucAiWires"_sid), graph);
+    Show(FindById("LucAiWireStyle"_sid), graph);
     Show(FindById("LucAiFit"_sid), graph);
     Show(FindById("LucAiLayout"_sid), graph);
     Show(FindById("LucAiGroup"_sid), graph);
@@ -2866,10 +3007,10 @@ void LucAiCanvasPanel::StopPromptDictation(bool commit)
         mic->RemoveClass("lucai-mic-button-listening");
 }
 
-void LucAiCanvasPanel::ChooseReference()
+void LucAiCanvasPanel::ChooseReference(const std::string& nodeId)
 {
-    auto* node = SelectedNode();
-    if (!node || node->TypeId != kReference || m_Cancel)
+    const auto* node = nodeId.empty() ? SelectedNode() : m_Graph.FindNode(nodeId);
+    if (!node || node->TypeId != kReference || m_Cancel || m_BoardReadOnly)
         return;
     const auto file = Platform::SelectFile(m_ProjectRoot / "Assets", "Images", "*.png;*.jpg;*.jpeg;*.webp");
     if (file.empty())
@@ -2882,6 +3023,12 @@ void LucAiCanvasPanel::ChooseReference()
     }
     if (m_Collaboration)
         m_Collaboration->ShareReference(relative);
+    if (!nodeId.empty())
+    {
+        SelectTask(nodeId);
+        if (auto* manager = GetOwnerManager())
+            manager->FocusElement(m_Canvas.Get());
+    }
     SetParameter(kFile, PathToUtf8(relative));
 }
 
@@ -3079,6 +3226,8 @@ void LucAiCanvasPanel::RefreshRunControls()
     Show(FindById("LucAiRerun"_sid), !running && !m_BoardReadOnly && selected && IsGenerator(*selected));
     if (auto* host = FindById("LucAiGraphHost"_sid))
         host->SetEnabled(!m_BoardReadOnly);
+    if (auto* style = FindById("LucAiWireStyle"_sid))
+        style->SetEnabled(!m_BoardReadOnly);
     if (auto* canvas = m_Canvas.Get())
     {
         canvas->SetReadOnly(running || m_BoardReadOnly);
@@ -3290,17 +3439,7 @@ void LucAiCanvasPanel::StartNextTask()
 
         const auto id = task.NodeId;
         m_Job = m_Channel->Submit([task = std::move(task), root = m_ProjectRoot, cancel = m_Cancel] {
-            if (task.Upscale)
-                return UpscaleCanvasMedia(task, root, *cancel);
-            if (task.OhMyGame)
-                return GenerateOhMyGameCanvasMedia(task, root, *cancel);
-            if (task.Model)
-                return GenerateCanvasModel(task, root, *cancel);
-            if (task.LocalVideo)
-                return GenerateLocalCanvasVideo(task, root, *cancel);
-            if (task.LocalImage)
-                return GenerateLocalCanvasImage(task, root, *cancel);
-            return task.Video ? GenerateCanvasVideo(task, root, *cancel) : GenerateCanvasImage(task, root, *cancel);
+            return GenerateCanvasTake(task, root, *cancel);
         });
         if (!m_Job.IsValid())
         {
@@ -3445,12 +3584,15 @@ void LucAiCanvasPanel::FinishRun()
 
 void LucAiCanvasPanel::Update()
 {
+    if (m_SpeechInput)
+        m_SpeechInput->Poll();
     const auto* manager = GetOwnerManager();
-    if ((m_MoveEdit || m_FrameMove || m_FrameResize) && (!manager || !manager->IsMouseCaptured()))
+    if ((m_MoveEdit || m_FrameMove || m_FrameResize || !m_MovingNodes.empty()) && (!manager || !manager->IsMouseCaptured()))
     {
         const bool movedFrame = m_FrameMove.has_value();
         m_FrameMove.reset();
         m_FrameResize.reset();
+        m_MovingNodes.clear();
         m_MoveEdit.Commit();
         if (movedFrame)
             OnGraphChanged();

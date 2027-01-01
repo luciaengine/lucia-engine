@@ -15,6 +15,12 @@ import re
 from urllib.parse import urlsplit
 
 
+class WasmServer(http.server.ThreadingHTTPServer):
+    # The editor and its workers request the managed runtime together. A small
+    # listen queue can reset those connections before the server accepts them.
+    request_queue_size = max(128, http.server.ThreadingHTTPServer.request_queue_size)
+
+
 class WasmHandler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {
         **http.server.SimpleHTTPRequestHandler.extensions_map,
@@ -165,7 +171,7 @@ def main():
     args = parser.parse_args()
 
     os.chdir(args.root)
-    server = http.server.ThreadingHTTPServer((args.bind, args.port), WasmHandler)
+    server = WasmServer((args.bind, args.port), WasmHandler)
     print(f"serving {os.getcwd()} at http://{args.bind}:{args.port}/ (COOP/COEP on)")
     try:
         server.serve_forever()

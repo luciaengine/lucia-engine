@@ -23,10 +23,10 @@ namespace GameEngine.Scripting
 
         [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
         private static extern unsafe int GE_UI_SetElementTypeCallbacks(
-            delegate* unmanaged[Cdecl]<ulong, ulong, nint> create,
-            delegate* unmanaged[Cdecl]<nint, byte*, byte*, void> applyAttribute,
-            delegate* unmanaged[Cdecl]<nint, void> release,
-            delegate* unmanaged[Cdecl]<void> performRegistrations);
+            void* create,
+            void* applyAttribute,
+            void* release,
+            void* performRegistrations);
 
         [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
         private static extern int GE_UI_RequestTypeRegistrationWindow();
@@ -47,9 +47,11 @@ namespace GameEngine.Scripting
             {
                 if (s_CallbacksInstalled)
                     return;
-                if (GE_UI_SetElementTypeCallbacks(&CreateTrampoline, &ApplyAttributeTrampoline,
-                                                  &ReleaseTrampoline,
-                                                  &PerformRegistrationsTrampoline) == 0)
+                if (GE_UI_SetElementTypeCallbacks(
+                        (delegate* unmanaged[Cdecl]<ulong, ulong, nint>)&CreateTrampoline,
+                        (delegate* unmanaged[Cdecl]<nint, byte*, byte*, void>)&ApplyAttributeTrampoline,
+                        (delegate* unmanaged[Cdecl]<nint, void>)&ReleaseTrampoline,
+                        (delegate* unmanaged[Cdecl]<void>)&PerformRegistrationsTrampoline) == 0)
                 {
                     s_CallbacksInstalled = true;
                 }

@@ -998,10 +998,7 @@ void TextureService::BindMaterialTextureSlot(Material* mat, const GUID& matGuid,
     // left queued, that load would land later and overwrite the slot with the old texture.
     {
         std::lock_guard lock(m_PendingTexturesMutex);
-        m_PendingTextureBinds.erase(
-            std::remove_if(m_PendingTextureBinds.begin(), m_PendingTextureBinds.end(),
-                [&](const PendingTextureBind& b) { return b.MaterialGuid == matGuid && b.SlotName == slotName; }),
-            m_PendingTextureBinds.end());
+        DropPendingMaterialBindsLocked(matGuid, slotName);
     }
     ApplyTextureFilterMeta(mat, slotName, texGuid);
     // Tag before the upload reads the metadata: color space, cook usage, then the Mask coverage
@@ -1072,10 +1069,9 @@ void TextureService::UntrackMaterialTextureRef(const GUID& matGuid, StringId slo
 
 void TextureService::OnMaterialUnregistered(const GUID& matGuid)
 {
-    // Drop tracking entries so a future texture eviction doesn't try to
-    // rebind a freed Material* (Find() would return nullptr but the
-    // reverse-map walk would still cost cycles per evict).
+    // A later registration can reuse this GUID before the upload completes.
     std::lock_guard lock(m_PendingTexturesMutex);
+    DropPendingMaterialBindsLocked(matGuid, std::nullopt);
     m_EmbeddedSlotsByMaterial.erase(matGuid);
     UntrackAllMaterialTextureRefsLocked(matGuid);
 }
@@ -2536,7 +2532,8 @@ TextureGPUCache::Entry TextureService::GetOrUploadEntry(const GUID& textureGuid)
 }
 
 std::shared_ptr<const TextureService::PreparedTextureUpload> TextureService::PrepareUpload(
-    const GUID& textureGuid, SharedPtr<TextureAsset> resident, const std::atomic<bool>* cancel, bool logTiming)
+    const GUID& textureGuid, SharedPtr<TextureAsset> resident, const std::atomic<bool>* cancel, bool logTiming,
+    const TexturePixels* raw)
 {
     using Clock = std::chrono::high_resolution_clock;
     const auto cancelled = [cancel] { return cancel && cancel->load(std::memory_order_relaxed); };
@@ -2558,7 +2555,7 @@ std::shared_ptr<const TextureService::PreparedTextureUpload> TextureService::Pre
 
     const auto tLoad = Clock::now();
     SharedPtr<TextureAsset> texAsset = std::move(resident);
-    if (!texAsset)
+    if (!texAsset && !raw)
     {
         if (!haveMeta)
         {
@@ -2578,24 +2575,24 @@ std::shared_ptr<const TextureService::PreparedTextureUpload> TextureService::Pre
     if (cancelled())
         return nullptr;
     // The per-asset color-space override (AssetDatabase metadata) over the extension guess.
-    const TextureColorSpace colorSpace =
-        haveMeta ? ResolveTextureColorSpace(meta.Path, texAsset->GetColorSpace()) : texAsset->GetColorSpace();
+    const TextureColorSpace sourceSpace = raw ? raw->ColorSpace : texAsset->GetColorSpace();
+    const TextureColorSpace colorSpace = haveMeta ? ResolveTextureColorSpace(meta.Path, sourceSpace) : sourceSpace;
     prepared->ColorSpace = colorSpace;
     prepared->WantsHeightMaxSlab =
         cookSettings.Usage == TextureCookUsage::Mask ||
         (colorSpace == TextureColorSpace::Linear && cookSettings.Usage == TextureCookUsage::Auto);
     prepared->LoadMs = std::chrono::duration<double, std::milli>(Clock::now() - tLoad).count();
 
-    const uint32_t w = texAsset->GetWidth();
-    const uint32_t h = texAsset->GetHeight();
-    const uint32_t channels = texAsset->GetChannels();
-    const uint8_t* pixels = texAsset->GetPixelData();
-    if (!pixels && !texAsset->GetLevelFile() && !texAsset->GetPath().empty() &&
+    const uint32_t w = raw ? raw->Width : texAsset->GetWidth();
+    const uint32_t h = raw ? raw->Height : texAsset->GetHeight();
+    const uint32_t channels = raw ? raw->Channels : texAsset->GetChannels();
+    const uint8_t* pixels = raw ? raw->Pixels.get() : texAsset->GetPixelData();
+    if (!raw && !pixels && !texAsset->GetLevelFile() && !texAsset->GetPath().empty() &&
         texAsset->RestoreLevelPixels())
         pixels = texAsset->GetPixelData();
     // A container that a material mip stream released (ReleaseLevelPixels) is Ready with no
     // pixels: the drain reads its levels from the file (StageReleasedUpload).
-    const bool released = !pixels && texAsset->GetLevelFile() && UsesContainerUpload(*texAsset, prepared->Path);
+    const bool released = !raw && !pixels && texAsset->GetLevelFile() && UsesContainerUpload(*texAsset, prepared->Path);
     if ((!pixels && !released) || w == 0 || h == 0)
         return prepared; // Failed
     prepared->Width = w;
@@ -2603,7 +2600,7 @@ std::shared_ptr<const TextureService::PreparedTextureUpload> TextureService::Pre
 
     // Container-driven textures (KTX2: BC7 or pre-mipped RGBA8) upload their authored mip chain
     // directly; everything else is expanded and mipped below.
-    if (UsesContainerUpload(*texAsset, prepared->Path))
+    if (!raw && UsesContainerUpload(*texAsset, prepared->Path))
     {
         if (prepared->WantsHeightMaxSlab)
             PopulateHeightMaxSlabFromContainer(*texAsset, prepared->HeightMaxSlab);
@@ -2612,11 +2609,11 @@ std::shared_ptr<const TextureService::PreparedTextureUpload> TextureService::Pre
         return prepared;
     }
 
-    const bool isFloatTexture =
-        texAsset->GetFormat() == GameEngine::TextureFormat::R32F ||
-        texAsset->GetFormat() == GameEngine::TextureFormat::RG32F ||
-        texAsset->GetFormat() == GameEngine::TextureFormat::RGB32F ||
-        texAsset->GetFormat() == GameEngine::TextureFormat::RGBA32F;
+    const auto format = raw ? raw->Format : texAsset->GetFormat();
+    const bool isFloatTexture = format == GameEngine::TextureFormat::R32F ||
+                                format == GameEngine::TextureFormat::RG32F ||
+                                format == GameEngine::TextureFormat::RGB32F ||
+                                format == GameEngine::TextureFormat::RGBA32F;
     prepared->Format = isFloatTexture
         ? Rendering::TextureFormat::R32G32B32A32_FLOAT
         : ((colorSpace == TextureColorSpace::SRGB) ? Rendering::TextureFormat::RGBA8_SRGB
@@ -2862,9 +2859,7 @@ void TextureService::ScheduleMaterialTextureLoad(const GUID& texGuid, const GUID
                                      texGuid.ToCompactString(),
                                      r.IsOk() ? "asset null" : ToString(r.Error()));
             }
-            // Worker thread: defer the upload to FlushPendingUploads, which prepares it on the
-            // render thread. The asset is the AssetManager's shared instance, whose payload a reload
-            // swaps in place on the main thread, so it is read only there.
+            // Let the owner inspect the shared asset before choosing direct staging or a mip job.
             std::lock_guard lock(m_PendingTexturesMutex);
             if (m_TextureEpochByGuid[texGuid] != capturedEpoch)
                 return;
@@ -2935,9 +2930,8 @@ void TextureService::ScheduleTextureUploadJob(const GUID& texGuid, const GUID& m
         return;
     }
 
-    // A texture the AssetManager holds is queued for the drain, which prepares it on the render
-    // thread as an AssetManager load's is: that instance is shared, and a reload swaps its payload
-    // in place on the main thread. It is normally a cooked container, so that costs milliseconds.
+    // A resident texture takes the same route as an AssetManager completion. A worker can
+    // only read its pixels through a snapshot because a reload swaps the payload in place.
     SharedPtr<Asset> resident = engine.GetAssetManager().GetAsset(texGuid);
     if (!std::dynamic_pointer_cast<TextureAsset>(resident))
         resident.reset();
@@ -2972,7 +2966,8 @@ void TextureService::ScheduleTextureUploadJob(const GUID& texGuid, const GUID& m
 }
 
 void TextureService::RunTextureUploadJob(const GUID& texGuid, uint32_t epoch,
-                                         const std::shared_ptr<std::atomic<bool>>& cancel)
+                                         const std::shared_ptr<std::atomic<bool>>& cancel,
+                                         const TextureAsset* raw, uint64 generation, bool logTiming)
 {
     // Releases the counter on every exit, an exception included, after the last use of `this`.
     const CounterRelease release{m_UploadJobCounter};
@@ -2982,7 +2977,22 @@ void TextureService::RunTextureUploadJob(const GUID& texGuid, uint32_t epoch,
     {
         try
         {
-            prepared = PrepareUpload(texGuid, nullptr, cancel.get(), /*logTiming=*/true);
+            // AcquirePixels pins one immutable payload. When only the asset metadata survived
+            // eviction, it also restores the source on this worker and verifies its dimensions.
+            if (raw)
+            {
+                const TexturePixels snapshot = raw->AcquirePixels();
+                if (snapshot.PayloadGeneration == generation)
+                    prepared = PrepareUpload(texGuid, nullptr, cancel.get(), logTiming, &snapshot);
+                else
+                {
+                    auto failed = std::make_shared<PreparedTextureUpload>();
+                    failed->Failure = "the source changed while its pixels were being acquired";
+                    prepared = std::move(failed);
+                }
+            }
+            else
+                prepared = PrepareUpload(texGuid, nullptr, cancel.get(), logTiming);
         }
         catch (const std::exception& error)
         {
@@ -2995,12 +3005,12 @@ void TextureService::RunTextureUploadJob(const GUID& texGuid, uint32_t epoch,
         }
     }
 
-    CompleteUploadJob(texGuid, epoch, cancel, std::move(prepared));
+    CompleteUploadJob(texGuid, epoch, cancel, std::move(prepared), raw != nullptr);
 }
 
 void TextureService::CompleteUploadJob(const GUID& texGuid, uint32_t epoch,
                                        const std::shared_ptr<std::atomic<bool>>& cancel,
-                                       std::shared_ptr<const PreparedTextureUpload> prepared)
+                                       std::shared_ptr<const PreparedTextureUpload> prepared, bool reservesRawSlot)
 {
     std::lock_guard lock(m_PendingTexturesMutex);
     const auto job = m_UploadJobCancels.find(texGuid);
@@ -3014,7 +3024,8 @@ void TextureService::CompleteUploadJob(const GUID& texGuid, uint32_t epoch,
     }
     // Ready or failed, the drain publishes it, under the epoch it was scheduled under: an Evict
     // since then makes the drain discard it.
-    m_PendingGpuUploads.push_back({texGuid, nullptr, epoch, std::move(prepared)});
+    m_PendingGpuUploads.push_back({texGuid, nullptr, epoch, std::move(prepared), false,
+                                   reservesRawSlot ? cancel : nullptr});
 }
 
 void TextureService::DrainUploadJobs()
@@ -3117,10 +3128,8 @@ void TextureService::FlushPendingUploads()
         if (m_PendingGpuUploads.empty() && m_PendingTextureBinds.empty())
             return;
         uploads = std::move(m_PendingGpuUploads);
-        uploadEpochs.reserve(uploads.size());
-        for (const auto& u : uploads)
-            uploadEpochs.emplace_back(u.TextureGuid, u.Epoch);
     }
+    uploadEpochs.reserve(uploads.size());
 
     // The flush's uploads, staged for one command list, and what each publishes after the submit.
     struct StagedFlushUpload
@@ -3136,14 +3145,30 @@ void TextureService::FlushPendingUploads()
     using Clock = std::chrono::high_resolution_clock;
     std::vector<Rendering::StagedTextureUpload> batch;
     std::vector<StagedFlushUpload> staged;
-    // Uploads of released containers whose level read is in flight: they stay queued.
+    // Keep requests that still need a level read or another flush ahead of new arrivals.
     std::vector<PendingGpuUpload> waitingForLevels;
+    std::span<PendingGpuUpload> deferred;
     // The bytes of the new streams that this flush staged: they are not in the resident count yet.
     uint64_t stagedStreamBytes = 0;
 
-    for (size_t i = 0; i < uploads.size(); ++i)
+    using BudgetClock = std::chrono::steady_clock;
+    const bool limited = m_UploadBudget != std::chrono::microseconds::max();
+    const auto start = limited ? BudgetClock::now() : BudgetClock::time_point{};
+    // Drain only the chains holding raw slots first. Other worker completions stay in arrival
+    // order so a steady stream of assignments cannot starve the scene's smaller textures.
+    if (limited)
+        std::stable_partition(uploads.begin(), uploads.end(), [](const PendingGpuUpload& item)
+                              { return item.RawReservation != nullptr; });
+    for (auto it = uploads.begin(); it != uploads.end(); ++it)
     {
-        auto& upload = uploads[i];
+        if (limited && !staged.empty() &&
+            std::chrono::duration_cast<std::chrono::microseconds>(BudgetClock::now() - start) >= m_UploadBudget)
+        {
+            deferred = {it, uploads.end()};
+            break;
+        }
+        auto& upload = *it;
+        uploadEpochs.emplace_back(upload.TextureGuid, upload.Epoch);
 
         // Eviction or cancellation supersedes queued bytes. Only the current epoch may publish.
         uint32_t currentEpoch = 0;
@@ -3185,8 +3210,7 @@ void TextureService::FlushPendingUploads()
                 continue;
         }
 
-        // The CPU half ran on the loading worker (or an upload job); a queued load without it
-        // runs it here. Either way this thread only stages the upload.
+        // A worker can hand over a prepared upload or the shared asset that needs preparation.
         std::shared_ptr<const PreparedTextureUpload> prepared = upload.Prepared;
         if (!prepared)
         {
@@ -3196,6 +3220,41 @@ void TextureService::FlushPendingUploads()
                 PublishFailedUpload(upload.TextureGuid,
                                     upload.TextureAsset ? upload.TextureAsset->GetPath() : std::filesystem::path{},
                                     "its asset is not a texture");
+                continue;
+            }
+            // A large raw source can cost more than an entire frame to restore and filter.
+            constexpr uint64 kWorkerTexels = 256u * 256u;
+            auto& engine = EngineCore::GetInstance();
+            if (limited && engine.IsInitialized() &&
+                static_cast<uint64>(texAsset->GetWidth()) * texAsset->GetHeight() >= kWorkerTexels &&
+                !UsesContainerUpload(*texAsset, texAsset->GetPath()))
+            {
+                const GUID guid = upload.TextureGuid;
+                const uint32_t epoch = upload.Epoch;
+                std::shared_ptr<std::atomic<bool>> cancel;
+                // Keep the admission and handle until the worker's result is consumed.
+                uploadEpochs.pop_back();
+                const auto slot = std::find_if(m_RawUploadSlots.begin(), m_RawUploadSlots.end(),
+                                                [](const auto& job) { return job.expired(); });
+                if (slot == m_RawUploadSlots.end())
+                {
+                    deferred = {it, uploads.end()};
+                    break;
+                }
+                {
+                    std::lock_guard lock(m_PendingTexturesMutex);
+                    if (m_UploadJobsStopped || m_TextureEpochByGuid[guid] != epoch)
+                        continue;
+                    cancel = std::make_shared<std::atomic<bool>>(false);
+                    m_UploadJobCancels[guid] = cancel;
+                    m_UploadJobCounter.Add(1);
+                    m_UploadJobsEverSubmitted = true;
+                }
+                *slot = cancel;
+                const uint64 generation = texAsset->GetPayloadGeneration();
+                engine.GetJobSystem().EnqueueWork(
+                    [this, guid, epoch, cancel, texAsset, generation, logTiming = upload.LogTiming]()
+                    { RunTextureUploadJob(guid, epoch, cancel, texAsset.get(), generation, logTiming); });
                 continue;
             }
             prepared = PrepareUpload(upload.TextureGuid, std::move(texAsset), nullptr, upload.LogTiming);
@@ -3263,9 +3322,9 @@ void TextureService::FlushPendingUploads()
 
     // A level read whose upload left the queue (a hot swap or another upload published the
     // texture) has no taker: drop it with the file bytes that it holds.
-    m_ReleasedUploadReads.EraseIf([&waitingForLevels](const GUID& guid, const ReleasedUploadRead& parked)
+    m_ReleasedUploadReads.EraseIf([&waitingForLevels, deferred](const GUID& guid, const ReleasedUploadRead& parked)
     {
-        if (HoldsUploadOf(waitingForLevels, guid))
+        if (HoldsUploadOf(waitingForLevels, guid) || HoldsUploadOf(deferred, guid))
             return false;
         parked.Read->Cancel->store(true, std::memory_order_relaxed);
         return true;
@@ -3381,6 +3440,9 @@ void TextureService::FlushPendingUploads()
             }
         }
         m_PendingTextureBinds = std::move(stillPending);
+        if (!deferred.empty())
+            m_PendingGpuUploads.insert(m_PendingGpuUploads.begin(), std::make_move_iterator(deferred.begin()),
+                                       std::make_move_iterator(deferred.end()));
         m_PendingGpuUploads.insert(m_PendingGpuUploads.begin(), std::make_move_iterator(waitingForLevels.begin()),
                                    std::make_move_iterator(waitingForLevels.end()));
     }
@@ -3758,8 +3820,7 @@ void TextureService::ScheduleEmbeddedUploadJob(const GUID& derivedGuid, const GU
         if (m_UploadJobsStopped)
             return;
         // This bind supersedes any earlier one for the slot that still waits on its load.
-        std::erase_if(m_PendingTextureBinds, [&](const PendingTextureBind& b)
-                      { return b.MaterialGuid == matGuid && b.SlotName == slotName; });
+        DropPendingMaterialBindsLocked(matGuid, slotName);
         m_PendingTextureBinds.push_back({matGuid, slotName, derivedGuid, /*Embedded=*/true});
         epoch = m_TextureEpochByGuid[derivedGuid];
         // One job per content key: every model that embeds the same bytes waits on it.
@@ -3965,8 +4026,7 @@ bool TextureService::BindEmbeddedImage(Material* mat, StringId slotName, const G
         if (mat->IsTextureAwaited(slotName) || !mat->HasTextureSlot(slotName))
         {
             std::lock_guard lock(m_PendingTexturesMutex);
-            std::erase_if(m_PendingTextureBinds, [&](const PendingTextureBind& b)
-                          { return b.MaterialGuid == matGuid && b.SlotName == slotName; });
+            DropPendingMaterialBindsLocked(matGuid, slotName);
         }
         BindCachedMaterialTexture(mat, slotName, shared);
         return true;
@@ -4416,10 +4476,19 @@ void TextureService::TrackMaterialTextureRefLocked(const GUID& matGuid, StringId
     }
 }
 
+void TextureService::DropPendingMaterialBindsLocked(const GUID& matGuid, std::optional<StringId> slotName)
+{
+    // Other slots and materials can still need the same upload.
+    std::erase_if(m_PendingTextureBinds, [&](const PendingTextureBind& bind)
+                  { return bind.MaterialGuid == matGuid && (!slotName || bind.SlotName == *slotName); });
+}
+
 void TextureService::UntrackMaterialTextureRefLocked(const GUID& matGuid, StringId slotName)
 {
     if (matGuid.IsNull())
         return;
+    // Embedded image binds can wait without a tracked asset reference.
+    DropPendingMaterialBindsLocked(matGuid, slotName);
     auto matIt = m_MaterialTextureRefs.find(matGuid);
     if (matIt == m_MaterialTextureRefs.end())
         return;

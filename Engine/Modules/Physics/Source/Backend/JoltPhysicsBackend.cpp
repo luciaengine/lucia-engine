@@ -1,4 +1,5 @@
 #include "Physics/Backend/JoltPhysicsBackend.h"
+#include "Physics/ContactHistory.h"
 
 #include "HeightFieldRing.h"
 #include "JoltPoolJobSystem/JoltPoolJobSystem.h"
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <map>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -24,6 +26,7 @@
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 
 #include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Body/BodyPair.h>
 #include <Jolt/Physics/StateRecorderImpl.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
@@ -432,7 +435,7 @@ bool IsPastHeightFieldBorder(const HeightFieldRing& ring, JPH::RMat44Arg worldTo
 }
 } // namespace
 
-struct JoltPhysicsBackend::Impl
+struct JoltPhysicsBackend::Impl final : ContactHistory
 {
     enum class RawEventType : uint8
     {
@@ -467,6 +470,8 @@ struct JoltPhysicsBackend::Impl
         bool isSensor = false;
         bool body1IsSensor = false;
         bool body2IsSensor = false;
+        bool awaitingStep = false;
+        bool eventOnly = false;
         WorldPosition lastPoint{};
         Vector3 lastNormal{0.0f, 1.0f, 0.0f};
     };
@@ -779,6 +784,19 @@ struct JoltPhysicsBackend::Impl
     }
     moodycamel::ConcurrentQueue<RawEvent> rawEvents;
     std::unordered_map<JPH::SubShapeIDPair, CachedPair> pairCache;
+
+    std::vector<JPH::SubShapeIDPair> restoredPairs;
+    bool reconcile = false;
+
+    bool NextEvent(RawEvent& re);
+    bool ReadPairs(std::vector<ContactSnapshot>& pairs, size_t limit) const override;
+    bool Describe(BodyHandle body, ContactShape& shape) const override;
+    bool MeshSignature(BodyHandle body, uint64& signature) const override;
+    bool ReadFace(BodyHandle body, uint32 key, MeshContact& face) const override;
+    bool FindFace(BodyHandle body, const MeshContact& face, uint32& key) const override;
+    bool ReadJoints(std::vector<JointSnapshot>& joints, float& step) const override;
+    bool RestoreJoints(std::span<const JointSnapshot> joints, float step) override;
+    bool Replace(std::span<const BodyHandle> scope, std::span<const ContactSnapshot> pairs) override;
 
     class GE_CharacterContactListener final : public JPH::CharacterContactListener
     {
@@ -1125,6 +1143,9 @@ void JoltPhysicsBackend::Step(float32 deltaTime, int32 collisionSteps)
                                  collisionSteps,
                                  m_Impl->tempAllocator.get(),
                                  m_Impl->jobSystem);
+
+    if (deltaTime > 0 && !m_Impl->restoredPairs.empty())
+        m_Impl->reconcile = true;
 
     const JPH::Vec3 gravity = m_Impl->physicsSystem.GetGravity();
     m_Impl->characters.ForEach([&](GenerationalVector::Handle /*h*/, Impl::CharacterSlot& slot)
@@ -2241,6 +2262,35 @@ uint64 JoltPhysicsBackend::ComputeDeterministicBodyChecksum(
     return hash;
 }
 
+bool JoltPhysicsBackend::ReadPendingForces(BodyHandle body, Vector3& force, Vector3& torque) const
+{
+    const auto* id = m_Impl && m_Impl->initialized ? m_Impl->bodies.Get(body) : nullptr;
+    if (!id)
+        return false;
+    const JPH::BodyLockRead lock(m_Impl->physicsSystem.GetBodyLockInterface(), *id);
+    if (!lock.Succeeded() || !lock.GetBody().IsDynamic() || !lock.GetBody().IsRigidBody())
+        return false;
+    force = FromJoltVec3(lock.GetBody().GetAccumulatedForce());
+    torque = FromJoltVec3(lock.GetBody().GetAccumulatedTorque());
+    return true;
+}
+
+bool JoltPhysicsBackend::ReplacePendingForces(BodyHandle body, const Vector3& force, const Vector3& torque)
+{
+    const auto* id = m_Impl && m_Impl->initialized ? m_Impl->bodies.Get(body) : nullptr;
+    if (!id)
+        return false;
+    JPH::BodyLockWrite lock(m_Impl->physicsSystem.GetBodyLockInterface(), *id);
+    if (!lock.Succeeded() || !lock.GetBody().IsDynamic() || !lock.GetBody().IsRigidBody())
+        return false;
+    auto& target = lock.GetBody();
+    target.ResetForce();
+    target.ResetTorque();
+    target.AddForce(ToJoltVec3(force));
+    target.AddTorque(ToJoltVec3(torque));
+    return true;
+}
+
 void JoltPhysicsBackend::AddForce(BodyHandle body, const Vector3& force)
 {
     if (!m_Impl || !m_Impl->initialized)
@@ -2859,6 +2909,156 @@ void JoltPhysicsBackend::SetBodyContactFlags(BodyHandle body, uint32 contactFlag
         m_Impl->contactBodyData[bodyIndex].contactFlags = contactFlags;
 }
 
+ContactHistory* JoltPhysicsBackend::GetContactHistory()
+{
+    return m_Impl && m_Impl->initialized ? m_Impl : nullptr;
+}
+
+#include "JoltPreviewContacts.inl"
+#include "JoltPreviewJoints.inl"
+
+static bool DescribePrimitive(const JPH::Shape* geometry, ContactShape& shape)
+{
+    switch (geometry->GetSubType())
+    {
+    case JPH::EShapeSubType::Box:
+    {
+        const auto* box = static_cast<const JPH::BoxShape*>(geometry);
+        const auto half = box->GetHalfExtent();
+        shape.Type = ContactShape::Kind::Box;
+        shape.Dimensions = Vector3(half.GetX(), half.GetY(), half.GetZ());
+        shape.Radius = box->GetConvexRadius();
+        break;
+    }
+    case JPH::EShapeSubType::Sphere:
+        shape.Type = ContactShape::Kind::Sphere;
+        shape.Radius = static_cast<const JPH::SphereShape*>(geometry)->GetRadius();
+        break;
+    case JPH::EShapeSubType::Capsule:
+    {
+        const auto* capsule = static_cast<const JPH::CapsuleShape*>(geometry);
+        shape.Type = ContactShape::Kind::Capsule;
+        shape.Radius = capsule->GetRadius();
+        shape.Extent = capsule->GetHalfHeightOfCylinder();
+        break;
+    }
+    case JPH::EShapeSubType::Plane:
+    {
+        const auto* plane = static_cast<const JPH::PlaneShape*>(geometry);
+        const auto normal = plane->GetPlane().GetNormal();
+        shape.Type = ContactShape::Kind::Plane;
+        shape.Dimensions = Vector3(normal.GetX(), normal.GetY(), normal.GetZ());
+        shape.PlaneOffset = plane->GetPlane().GetConstant();
+        shape.Extent = plane->GetHalfExtent();
+        break;
+    }
+    default:
+        return false;
+    }
+    return true;
+}
+
+static bool DescribeBranch(const JPH::Shape* geometry, const JPH::SubShapeIDCreator& path,
+                           ContactShape& shape, unsigned depth, unsigned& remaining)
+{
+    if (depth > 8 || remaining == 0)
+        return false;
+    --remaining;
+    shape.Key = path.GetID().GetValue();
+    if (geometry->GetSubType() != JPH::EShapeSubType::StaticCompound)
+        return DescribePrimitive(geometry, shape);
+    const auto& compound = *static_cast<const JPH::StaticCompoundShape*>(geometry);
+    if (!compound.GetNumSubShapes() || compound.GetNumSubShapes() > 32)
+        return false;
+    shape.Type = ContactShape::Kind::Compound;
+    shape.Dimensions = FromJoltVec3(compound.GetCenterOfMass());
+    shape.Children.reserve(compound.GetNumSubShapes());
+    for (JPH::uint i = 0; i < compound.GetNumSubShapes(); ++i)
+    {
+        const auto& part = compound.GetSubShape(i);
+        auto& child = shape.Children.emplace_back();
+        if (!DescribeBranch(part.mShape, compound.GetSubShapeIDFromIndex(i, path), child, depth + 1, remaining))
+            return false;
+        child.Offset = FromJoltVec3(part.GetPositionCOM());
+        const auto q = part.GetRotation();
+        child.Rotation = {q.GetX(), q.GetY(), q.GetZ()};
+        child.RotationW = q.GetW();
+    }
+    return true;
+}
+
+bool JoltPhysicsBackend::Impl::Describe(BodyHandle body, ContactShape& shape) const
+{
+    const JPH::BodyID* id = bodies.Get(body);
+    if (!id)
+        return false;
+    const JPH::BodyLockRead lock(physicsSystem.GetBodyLockInterface(), *id);
+    if (!lock.Succeeded())
+        return false;
+    const auto& b = lock.GetBody();
+    const auto* geometry = b.GetShape();
+    shape = {};
+    shape.Layer = b.GetObjectLayer();
+    shape.Sensor = b.IsSensor();
+    if (geometry->GetSubType() == JPH::EShapeSubType::Mesh)
+    {
+        shape.Type = ContactShape::Kind::Mesh;
+        return true;
+    }
+    unsigned remaining = 128;
+    return DescribeBranch(geometry, {}, shape, 0, remaining);
+}
+
+bool JoltPhysicsBackend::Impl::Replace(std::span<const BodyHandle> scope, std::span<const ContactSnapshot> pairs)
+{
+    std::vector<uint64> selected;
+    selected.reserve(scope.size());
+    for (const auto handle : scope)
+        selected.push_back(handle.Value());
+    std::sort(selected.begin(), selected.end());
+    if (pairs.empty() && pairCache.empty())
+        return true;
+    if (!RestoreContactImpulses(physicsSystem, bodies, scope, pairs))
+        return false;
+    // Drop warmup events only for the transferred bodies. Other objects keep their own history.
+    std::erase_if(pairCache, [&](const auto& entry)
+    {
+        return std::binary_search(selected.begin(), selected.end(), entry.second.handle1.Value())
+            && std::binary_search(selected.begin(), selected.end(), entry.second.handle2.Value());
+    });
+    restoredPairs.clear();
+    reconcile = false;
+    for (const auto& pair : pairs)
+    {
+        const auto* a = bodies.Get(pair.bodyA);
+        const auto* b = bodies.Get(pair.bodyB);
+        ContactShape first, second;
+        if (!a || !b || *a == *b || !Describe(pair.bodyA, first) || !Describe(pair.bodyB, second))
+            continue;
+
+        // Jolt reports the lower BodyID first, which can change across independent worlds.
+        const bool flip = *b < *a;
+        CachedPair c{};
+        c.body1 = flip ? *b : *a;
+        c.body2 = flip ? *a : *b;
+        c.handle1 = flip ? pair.bodyB : pair.bodyA;
+        c.handle2 = flip ? pair.bodyA : pair.bodyB;
+        c.userData1 = physicsSystem.GetBodyInterface().GetUserData(c.body1);
+        c.userData2 = physicsSystem.GetBodyInterface().GetUserData(c.body2);
+        c.body1IsSensor = flip ? second.Sensor : first.Sensor;
+        c.body2IsSensor = flip ? first.Sensor : second.Sensor;
+        c.isSensor = first.Sensor || second.Sensor;
+        c.lastPoint = pair.point;
+        c.lastNormal = flip ? Vector3(-pair.normal.x, -pair.normal.y, -pair.normal.z) : pair.normal;
+        c.awaitingStep = true;
+        c.eventOnly = pair.Points.empty();
+        const auto key = ContactKey(*a, *b, pair);
+        pairCache[key] = c;
+        restoredPairs.push_back(key);
+    }
+    return true;
+}
+
 void JoltPhysicsBackend::SetContactCallback(ContactCallback callback)
 {
     if (!m_Impl)
@@ -2873,6 +3073,27 @@ void JoltPhysicsBackend::SetTriggerCallback(TriggerCallback callback)
     m_Impl->triggerCallback = std::move(callback);
 }
 
+bool JoltPhysicsBackend::Impl::NextEvent(RawEvent& re)
+{
+    // A cold solver never reports a removal for a pair that separated before its
+    // first step. Real callbacks overwrite or remove seeded entries first.
+    if (rawEvents.try_dequeue(re))
+        return true;
+    while (reconcile && !restoredPairs.empty())
+    {
+        re.pair = restoredPairs.back();
+        restoredPairs.pop_back();
+        const auto it = pairCache.find(re.pair);
+        if (it != pairCache.end() && it->second.awaitingStep)
+        {
+            re.type = RawEventType::ContactRemoved;
+            return true;
+        }
+    }
+    reconcile = false;
+    return false;
+}
+
 void JoltPhysicsBackend::ProcessEvents()
 {
     if (!m_Impl || !m_Impl->initialized)
@@ -2882,7 +3103,7 @@ void JoltPhysicsBackend::ProcessEvents()
     // Caching and callback dispatch happen here, single-threaded, on whichever
     // thread drove the step that produced them.
     Impl::RawEvent re{};
-    while (m_Impl->rawEvents.try_dequeue(re))
+    while (m_Impl->NextEvent(re))
     {
         switch (re.type)
         {

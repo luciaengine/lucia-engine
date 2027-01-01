@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "Physics",
-  "hash": "0x3cf9cea5fd70f97d",
+  "hash": "0x5cdfd20131d7b545",
   "constants": [
     {
       "id": "Physics.kAllLayers",
@@ -216,6 +216,38 @@
         {
           "name": "torque",
           "kind": "Vec3"
+        }
+      ]
+    },
+    {
+      "id": "Physics.ApplyDestructibleImpulse",
+      "name": "ApplyDestructibleImpulse",
+      "cpp": "GameEngine::PhysicsECS::Script::ApplyDestructibleImpulse",
+      "header": "PhysicsECS/PhysicsScriptApi.h",
+      "line": 253,
+      "doc": "Applies a radial damage and fracture impulse to an entity's DestructibleGeometryCollection. Returns true when the entity holds an initialized destructible collection and the impulse was applied.",
+      "thread": "main",
+      "context": "ECS::World",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "entity",
+          "kind": "Entity"
+        },
+        {
+          "name": "worldPoint",
+          "kind": "Vec3"
+        },
+        {
+          "name": "impulse",
+          "kind": "Vec3"
+        },
+        {
+          "name": "radius",
+          "kind": "Float",
+          "default": "1.5"
         }
       ]
     },

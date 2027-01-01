@@ -27,6 +27,7 @@
 #include "Engine/Rendering/SkeletonResolveState.h"
 #include "JobSystem/TaskHandle.h"
 #include "Logger/Logger.h"
+#include "Scene/SceneIO.h"
 #include "Types/FlatMap.h"
 #include "Types/FlatSet.h"
 #include "Types/Fnv1a.h"
@@ -46,16 +47,39 @@ namespace GameEngine
 namespace Engine::Renderer
 {
 
-namespace { std::atomic_bool g_DeferredDisabledRendererLoading{false}; }
+namespace
+{
+std::atomic_bool s_DeferredDisabledRendererLoading{false};
+std::atomic_bool s_DeferredOffscreenMaterialLoading{false};
+}
 
 void SetDeferredDisabledRendererLoading(bool deferred)
 {
-    g_DeferredDisabledRendererLoading.store(deferred, std::memory_order_relaxed);
+    s_DeferredDisabledRendererLoading.store(deferred, std::memory_order_relaxed);
 }
 
 bool GetDeferredDisabledRendererLoading()
 {
-    return g_DeferredDisabledRendererLoading.load(std::memory_order_relaxed);
+    return s_DeferredDisabledRendererLoading.load(std::memory_order_relaxed);
+}
+
+void SetDeferredOffscreenMaterialLoading(bool deferred)
+{
+    s_DeferredOffscreenMaterialLoading.store(deferred, std::memory_order_relaxed);
+}
+
+bool GetDeferredOffscreenMaterialLoading()
+{
+    return s_DeferredOffscreenMaterialLoading.load(std::memory_order_relaxed);
+}
+
+void ApplyRendererLoadingPolicy(ECS::Query<ECS::Read<Components::MeshRenderer>>& query)
+{
+    // Include inactive entities. Only a disabled renderer defers binding. Enabling it moves the
+    // entity to a new chunk, which the change filter visits on the next frame.
+    query.IncludeDisabled();
+    if (GetDeferredDisabledRendererLoading())
+        query.Without<ECS::ComponentDisabled<Components::MeshRenderer>>();
 }
 
 namespace
@@ -444,17 +468,11 @@ Components::LocalBounds ComputeModelBounds(const ModelAsset& modelAsset)
 std::vector<GUID> CollectStandaloneMaterialGuids(ECS::World& world, RenderServices& rs)
 {
     auto& matReg = rs.Materials().Registry();
-    const bool deferDisabled = GetDeferredDisabledRendererLoading();
-
     // Dedupe: many entities can share the same material; only register each once.
     FlatSet<GUID> seen;
     std::vector<GUID> needed;
-    // Asset resolution binds handles for the scene as authored: an entity that
-    // is switched off still needs its material and mesh when it comes back.
     auto q = world.Query<ECS::Read<Components::MeshRenderer>>();
-    q.IncludeDisabled();
-    if (deferDisabled)
-        q.Without<ECS::ComponentDisabled<Components::MeshRenderer>>();
+    ApplyRendererLoadingPolicy(q);
     q.Each([&](const Components::MeshRenderer& mr)
         {
             const GUID matGuid = DrawnMaterialGuid(rs.GetMeshGPURegistry(), mr);
@@ -546,11 +564,8 @@ void ResolveStandaloneMaterials(ECS::World& world, RenderServices& rs)
 std::vector<UnresolvedModelEntity> CollectUnresolvedModelEntities(ECS::World& world)
 {
     std::vector<UnresolvedModelEntity> pending;
-    const bool deferDisabled = GetDeferredDisabledRendererLoading();
     auto q = world.Query<ECS::Read<Components::MeshRenderer>>();
-    q.IncludeDisabled();
-    if (deferDisabled)
-        q.Without<ECS::ComponentDisabled<Components::MeshRenderer>>();
+    ApplyRendererLoadingPolicy(q);
     q.Each([&](ECS::EntityHandle e, const Components::MeshRenderer& mr)
         {
             if (mr.meshGpuHandleId != 0)
@@ -716,7 +731,8 @@ void BindChangedMeshRenderers(ECS::World& world, RenderServices& rs, ECS::Change
     // gate where it is: the first call after the build walks the changes made
     // meanwhile and hands over whatever the build did not resolve, so a spawn
     // made during the build is never dropped.
-    if (IsSceneBuildPumpActive())
+    if (IsSceneBuildPumpActive()
+        || (GetDeferredOffscreenMaterialLoading() && Scene::IsStagedSceneReplacementInProgress(world)))
         return;
 
     const uint64 entryVersion = world.GetGlobalSystemVersion();
@@ -726,20 +742,16 @@ void BindChangedMeshRenderers(ECS::World& world, RenderServices& rs, ECS::Change
     // and that write would invalidate the walk.
     std::vector<ECS::EntityHandle> unresolved;
     auto q = world.Query<ECS::Read<Components::MeshRenderer>>();
-    q.IncludeDisabled();
+    ApplyRendererLoadingPolicy(q);
     if (ECS::ChangeFilter::Enabled())
         q.Changed<Components::MeshRenderer>(gate);
-    // A renderer switched off binds nothing while loading is deferred. Switching it on moves the
-    // entity to an untagged chunk, which is stamped past the gate, so the next pass binds it.
-    if (GetDeferredDisabledRendererLoading())
-        q.Without<ECS::ComponentDisabled<Components::MeshRenderer>>();
     q.Each([&](ECS::EntityHandle entity, const Components::MeshRenderer& mr)
     {
         if (NeedsResolve(rs, mr))
             unresolved.push_back(entity);
     });
     for (ECS::EntityHandle entity : unresolved)
-        resolves.Enqueue(world, rs, entity);
+        resolves.Enqueue(world, rs, entity, SceneResolveService::Request::Automatic);
     gate.LastRunVersion = entryVersion;
 }
 

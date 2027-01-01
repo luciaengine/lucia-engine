@@ -80,9 +80,10 @@ struct WindowInputRouterConfig
 class WindowInputRouter
 {
   public:
-    // A browser host may defer pointer and focus events until storage can be accessed.
-    using QueuePointerEvent = void (*)(std::function<void()>);
-    static void BindBasicHandlers(const WindowInputRouterConfig& config, QueuePointerEvent enqueue = nullptr);
+    // A browser host may defer input until file dialogs and storage can suspend safely.
+    using QueueInputEvent = void (*)(std::function<void()>);
+    using QueuePointerEvent = QueueInputEvent; // Existing embedders use the original name.
+    static void BindBasicHandlers(const WindowInputRouterConfig& config, QueueInputEvent enqueue = nullptr);
 
     // Routing that depends only on the event (and optional window for the
     // client→logical scale), so the handlers stay one-line forwarders and the

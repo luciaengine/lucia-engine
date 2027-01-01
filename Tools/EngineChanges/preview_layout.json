@@ -1,0 +1,32 @@
+{
+    "schemaVersion": 1,
+    "ui.workingLayout": {
+        "layout": {
+            "kind": "split",
+            "dir": "Left",
+            "ratio": 0.745,
+            "minFirstPx": 100.0,
+            "minSecondPx": 100.0,
+            "first": {
+                "kind": "split",
+                "dir": "Top",
+                "ratio": 0.75,
+                "minFirstPx": 100.0,
+                "minSecondPx": 100.0,
+                "first": {
+                    "kind": "split",
+                    "dir": "Left",
+                    "ratio": 0.25,
+                    "minFirstPx": 100.0,
+                    "minSecondPx": 100.0,
+                    "first": { "kind": "leaf", "tabs": ["Hierarchy"], "active": "Hierarchy" },
+                    "second": { "kind": "leaf", "tabs": ["SceneView", "GameView", "Settings"], "active": "GameView" }
+                },
+                "second": { "kind": "leaf", "tabs": ["Assets", "Log", "ScriptErrors", "ShaderErrors", "Monitors"], "active": "Log" }
+            },
+            "second": { "kind": "leaf", "tabs": ["LiveTuning", "Inspector", "Build"], "active": "LiveTuning" }
+        },
+        "packagePanels": ["LiveTuning"],
+        "separateWindowPanels": []
+    }
+}

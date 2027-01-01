@@ -9,9 +9,12 @@ failed agent or build turns never overwrite the active playable stage.
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
 import sys
+import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -23,6 +26,12 @@ except ImportError:  # pragma: no cover - fallback when imported as Tools.QA.can
 
 MANIFEST_FILENAME = "manifest.json"
 ACTIVE_POINTER_FILENAME = "active_pointer.json"
+FRAME_BUDGETS = {
+    "medianFrameMs": "budgetMedianMs",
+    "p95FrameMs": "budgetP95Ms",
+    "p99FrameMs": "budgetP99Ms",
+    "maxFrameMs": "budgetMaxMs",
+}
 
 
 class GuardError(ValueError):
@@ -55,9 +64,96 @@ def _compute_artifact_digest(files: Dict[str, Dict[str, Any]]) -> str:
 
 def _atomic_write_json(path: Path, payload: Dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_suffix(path.suffix + ".tmp")
-    tmp_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(tmp_path, path)
+    data = json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n"
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as file:
+        temporary = Path(file.name)
+        file.write(data)
+    try:
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+@contextmanager
+def _pointer_lock(root: Path):
+    # Serialize the generation check with the replace, including rollback.
+    root.mkdir(exist_ok=True, parents=True)
+    with (root / ".active.lock").open("a+b") as lock:
+        if os.name == "nt":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
+def build_inventory(root: Path, *, staged: bool = False) -> Dict[str, Dict[str, Any]]:
+    if root.is_symlink() or not root.is_dir():
+        raise GuardError(f"Expected a build folder at {root}")
+    files = {}
+    for item in sorted(root.rglob("*")):
+        rel = item.relative_to(root).as_posix()
+        if item.is_symlink():
+            raise GuardError(f"Build contains an unsupported symbolic link: {rel}")
+        if item.is_dir():
+            continue
+        if not item.is_file():
+            raise GuardError(f"Expected a regular file: {rel}")
+        if rel == MANIFEST_FILENAME:
+            if staged:
+                continue
+            raise GuardError(f"The store reserves {rel}. Stage the enclosing build folder.")
+        files[rel] = {"sha256": _sha256_file(item), "size": item.stat().st_size}
+    if not files:
+        raise GuardError("Cannot verify an empty build.")
+    return files
+
+
+def valid_number(value: object, *, positive: bool = False) -> bool:
+    if type(value) not in (int, float):
+        return False
+    try:
+        return math.isfinite(value) and (not positive or value > 0)
+    except OverflowError:
+        return False
+
+
+def add_frame_budget_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--budget-median-ms", type=float, default=16.67)
+    parser.add_argument("--budget-p95-ms", type=float, default=20.0)
+    parser.add_argument("--budget-p99-ms", type=float, help="Optional p99 frame time limit in ms.")
+    parser.add_argument("--budget-max-ms", type=float, help="Optional single-frame time limit in ms.")
+
+
+def frame_budgets(median, p95, p99, maximum):
+    budgets = {"budgetMedianMs": median, "budgetP95Ms": p95}
+    if p99 is not None:
+        budgets["budgetP99Ms"] = p99
+    if maximum is not None:
+        budgets["budgetMaxMs"] = maximum
+    for key, limit in budgets.items():
+        if not valid_number(limit, positive=True):
+            raise GuardError(f"{key} must be finite and positive.")
+    return budgets
+
+
+def frame_times(report, budgets):
+    """Validate the requested times in percentile order before combining runs."""
+    times = {}
+    previous = None
+    for metric, key in FRAME_BUDGETS.items():
+        if key not in budgets:
+            continue
+        value = report.get(metric)
+        if not valid_number(value, positive=True):
+            raise GuardError(f"{metric} must be finite and positive.")
+        if previous and value < times[previous]:
+            raise GuardError(f"{metric} cannot be below {previous}.")
+        times[metric] = value
+        previous = metric
+    return times
 
 
 class CandidateStore:
@@ -69,6 +165,8 @@ class CandidateStore:
         self.pointer_path = self.root_dir / ACTIVE_POINTER_FILENAME
 
     def candidate_dir(self, digest: str) -> Path:
+        if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+            raise GuardError("Expected a candidate SHA-256 digest.")
         return self.candidates_dir / digest
 
     def stage_candidate(
@@ -77,24 +175,11 @@ class CandidateStore:
         metadata: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         source_dir = Path(source_dir)
-        if not source_dir.is_dir():
-            raise GuardError(f"Source directory does not exist: {source_dir}")
-
-        files: Dict[str, Dict[str, Any]] = {}
-        for item in sorted(source_dir.rglob("*")):
-            if not item.is_file():
-                continue
-            rel = item.relative_to(source_dir).as_posix()
-            if rel == MANIFEST_FILENAME:
-                continue
-            files[rel] = {
-                "sha256": _sha256_file(item),
-                "size": item.stat().st_size,
-            }
-
+        if self.root_dir.resolve().is_relative_to(source_dir.resolve()):
+            raise GuardError("Keep the candidate store outside the source build.")
+        files = build_inventory(source_dir)
         artifact_digest = _compute_artifact_digest(files)
         target_dir = self.candidate_dir(artifact_digest)
-        manifest_path = target_dir / MANIFEST_FILENAME
 
         manifest: Dict[str, Any] = {
             "schemaVersion": 1,
@@ -104,57 +189,58 @@ class CandidateStore:
         }
 
         if not target_dir.exists():
-            staging_tmp = self.candidates_dir / f".staging-{artifact_digest}"
-            if staging_tmp.exists():
-                shutil.rmtree(staging_tmp)
-            staging_tmp.mkdir(parents=True, exist_ok=True)
-            for rel in files:
-                src = source_dir / rel
-                dst = staging_tmp / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(src, dst)
-            _atomic_write_json(staging_tmp / MANIFEST_FILENAME, manifest)
-            os.replace(staging_tmp, target_dir)
-        elif not manifest_path.exists():
-            _atomic_write_json(manifest_path, manifest)
-
-        return manifest
+            self.candidates_dir.mkdir(exist_ok=True, parents=True)
+            with tempfile.TemporaryDirectory(dir=self.candidates_dir, prefix=".staging-") as scratch:
+                staging_tmp = Path(scratch) / "build"
+                for rel in files:
+                    dst = staging_tmp / rel
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(source_dir / rel, dst)
+                if build_inventory(staging_tmp) != files:
+                    raise GuardError("Build changed while staging. Retry after the export finishes.")
+                _atomic_write_json(staging_tmp / MANIFEST_FILENAME, manifest)
+                try:
+                    staging_tmp.rename(target_dir)
+                    return manifest
+                except OSError:
+                    if not target_dir.exists():
+                        raise
+        # Another run may have staged the same bytes. Never repair a changed build
+        # by issuing a new manifest over what is now in the store.
+        ok, problems = self.verify_manifest(artifact_digest)
+        if not ok:
+            raise GuardError("; ".join(problems))
+        return self.load_manifest(artifact_digest)
 
     def load_manifest(self, digest: str) -> Dict[str, Any]:
         manifest_path = self.candidate_dir(digest) / MANIFEST_FILENAME
-        if not manifest_path.is_file():
+        if manifest_path.is_symlink() or manifest_path.parent.is_symlink() or not manifest_path.is_file():
             raise GuardError(f"Candidate manifest not found for digest: {digest}")
         return json.loads(manifest_path.read_text(encoding="utf-8"))
 
     def verify_manifest(self, digest: str) -> Tuple[bool, List[str]]:
-        target_dir = self.candidate_dir(digest)
-        manifest_path = target_dir / MANIFEST_FILENAME
-        if not manifest_path.is_file():
-            return False, [f"missing manifest for candidate {digest}"]
+        try:
+            manifest = self.load_manifest(digest)
+            if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict):
+                return False, ["malformed candidate manifest"]
+            files = manifest["files"]
+            actual = build_inventory(self.candidate_dir(digest), staged=True)
+        except (ValueError, OSError) as exc:
+            return False, [str(exc)]
+        problems = []
+        for rel in sorted(files.keys() - actual.keys()):
+            problems.append(f"missing file: {rel}")
+        for rel in sorted(actual.keys() - files.keys()):
+            problems.append(f"unexpected file: {rel}")
+        for rel in sorted(files.keys() & actual.keys()):
+            if files[rel] != actual[rel]:
+                problems.append(f"size or sha256 mismatch: {rel}")
+        if _compute_artifact_digest(actual) != digest or manifest.get("artifactDigest") != digest:
+            problems.append("artifactDigest mismatch against staged files")
+        return not problems, problems
 
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        files = manifest.get("files", {})
-        problems: List[str] = []
-
-        if not isinstance(files, dict):
-            return False, ["manifest files field must be an object"]
-
-        for rel, meta in sorted(files.items()):
-            file_path = target_dir / rel
-            if not file_path.is_file():
-                problems.append(f"missing file: {rel}")
-                continue
-            actual_sha = _sha256_file(file_path)
-            if actual_sha != meta.get("sha256"):
-                problems.append(f"sha256 mismatch: {rel}")
-            if file_path.stat().st_size != meta.get("size"):
-                problems.append(f"size mismatch: {rel}")
-
-        recomputed = _compute_artifact_digest(files)
-        if recomputed != manifest.get("artifactDigest") or recomputed != digest:
-            problems.append("artifactDigest mismatch against file table")
-
-        return len(problems) == 0, problems
+    def generation(self) -> int:
+        return (self.read_active_pointer() or {}).get("generation", 0)
 
     def read_active_pointer(self) -> Optional[Dict[str, Any]]:
         if not self.pointer_path.is_file():
@@ -166,12 +252,19 @@ class CandidateStore:
         digest: str,
         guard_decision: Dict[str, Any],
     ) -> Dict[str, Any]:
-        if not guard_decision.get("promoted", False):
+        with _pointer_lock(self.root_dir):
+            return self._promote(digest, guard_decision)
+
+    def _promote(self, digest: str, guard_decision: Dict[str, Any]) -> Dict[str, Any]:
+        if guard_decision.get("promoted") is not True:
             reasons = ", ".join(guard_decision.get("reasons", [])) or "guard did not pass"
             raise GuardError(f"Refused to promote candidate {digest}: {reasons}")
         if guard_decision.get("artifactDigest") != digest:
             raise GuardError("Guard decision artifactDigest does not match target digest")
 
+        generation = self.generation()
+        if guard_decision.get("baseGeneration") != generation:
+            raise GuardError("The active game changed after testing began. Retest against the current version.")
         ok, problems = self.verify_manifest(digest)
         if not ok:
             raise GuardError(f"Refused to promote corrupted candidate {digest}: {'; '.join(problems)}")
@@ -179,11 +272,14 @@ class CandidateStore:
         current = self.read_active_pointer()
         previous_digest = current["activeDigest"] if current else None
         history = list(current.get("history", [])) if current else []
+        if previous_digest == digest:
+            return current
         if previous_digest is not None:
             history.append(previous_digest)
 
         pointer = {
             "schemaVersion": 1,
+            "generation": generation + 1,
             "activeDigest": digest,
             "previousDigest": previous_digest,
             "history": history,
@@ -193,6 +289,10 @@ class CandidateStore:
         return pointer
 
     def rollback_active(self) -> Dict[str, Any]:
+        with _pointer_lock(self.root_dir):
+            return self._rollback()
+
+    def _rollback(self) -> Dict[str, Any]:
         current = self.read_active_pointer()
         if not current:
             raise GuardError("Cannot rollback: no active pointer exists")
@@ -213,6 +313,7 @@ class CandidateStore:
 
         pointer = {
             "schemaVersion": 1,
+            "generation": current.get("generation", 0) + 1,
             "activeDigest": previous_digest,
             "previousDigest": new_previous,
             "rolledBackFrom": current.get("activeDigest"),
@@ -229,29 +330,53 @@ def evaluate_candidate(
     *,
     budget_median_ms: float = 16.67,
     budget_p95_ms: float = 20.0,
+    budget_p99_ms: Optional[float] = None,
+    budget_max_ms: Optional[float] = None,
+    pose_metrics: Optional[List[Dict[str, Any]]] = None,
     temporal_sequence: Optional[Dict[str, Any]] = None,
     temporal_thresholds: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
     """Evaluates a staged candidate against integrity, stability, perf, and temporal QA gates."""
     reasons: List[str] = []
+    budgets = frame_budgets(budget_median_ms, budget_p95_ms, budget_p99_ms, budget_max_ms)
 
+    base_generation = store.generation()
     manifest_ok, manifest_problems = store.verify_manifest(digest)
     if not manifest_ok:
         reasons.extend(manifest_problems)
 
-    exit_code = int(playtest_report.get("exitCode", -1))
-    error_count = int(playtest_report.get("errorCount", 0))
-    median_frame_ms = float(playtest_report.get("medianFrameMs", float("inf")))
-    p95_frame_ms = float(playtest_report.get("p95FrameMs", float("inf")))
+    if not isinstance(playtest_report, dict):
+        raise GuardError("A playtest report must be an object.")
+    if playtest_report.get("artifactDigest") != digest:
+        reasons.append("Report does not identify this exact staged build.")
+    if "passed" in playtest_report and playtest_report["passed"] is not True:
+        reasons.append("The playtest failed.")
+    exit_code = playtest_report.get("exitCode")
+    error_count = playtest_report.get("errorCount")
+    if type(exit_code) is not int or exit_code != 0:
+        reasons.append(f"invalid or non-zero exitCode: {exit_code}")
+    if type(error_count) is not int or error_count != 0:
+        reasons.append(f"invalid runtime error count or runtime errors detected: {error_count}")
 
-    if exit_code != 0:
-        reasons.append(f"non-zero exitCode: {exit_code}")
-    if error_count > 0:
-        reasons.append(f"runtime errors detected: {error_count}")
-    if median_frame_ms > budget_median_ms:
-        reasons.append(f"medianFrameMs {median_frame_ms:.2f} exceeds budget {budget_median_ms:.2f}")
-    if p95_frame_ms > budget_p95_ms:
-        reasons.append(f"p95FrameMs {p95_frame_ms:.2f} exceeds budget {budget_p95_ms:.2f}")
+    try:
+        times = frame_times(playtest_report, budgets)
+    except GuardError as exc:
+        reasons.append(str(exc))
+        times = {metric: None for metric, key in FRAME_BUDGETS.items() if key in budgets}
+    else:
+        for metric, value in times.items():
+            limit = budgets[FRAME_BUDGETS[metric]]
+            if value <= limit:
+                continue
+            # The runner supplies worst-view aggregates and the individual offending frames.
+            failed = [pose for pose in pose_metrics or () if pose[metric] > limit]
+            if not failed:
+                reasons.append(f"{metric} {value} ms exceeds budget {limit} ms.")
+            for pose in failed:
+                reasons.append(
+                    f"Pose {pose['name']} {metric} {pose[metric]} ms exceeds {limit} ms "
+                    f"(worst frame {pose['maxFrameMs']} ms at index {pose['maxFrameIndex']})."
+                )
 
     temporal_report: Optional[Dict[str, Any]] = None
     if temporal_sequence is not None:
@@ -259,22 +384,21 @@ def evaluate_candidate(
         if not temporal_report["passed"]:
             total = temporal_report["summary"]["totalFindings"]
             reasons.append(f"temporal QA failed with {total} finding(s)")
-    elif "temporalQaPassed" in playtest_report and not bool(playtest_report["temporalQaPassed"]):
+    if "temporalQaPassed" in playtest_report and playtest_report["temporalQaPassed"] is not True:
         reasons.append("temporalQaPassed is false")
 
     return {
         "schemaVersion": 1,
         "artifactDigest": digest,
+        "baseGeneration": base_generation,
         "promoted": len(reasons) == 0,
         "reasons": reasons,
         "metrics": {
             "manifestOk": manifest_ok,
             "exitCode": exit_code,
             "errorCount": error_count,
-            "medianFrameMs": median_frame_ms,
-            "p95FrameMs": p95_frame_ms,
-            "budgetMedianMs": budget_median_ms,
-            "budgetP95Ms": budget_p95_ms,
+            **times,
+            **budgets,
             "temporalQaPassed": temporal_report["passed"] if temporal_report is not None else playtest_report.get("temporalQaPassed"),
         },
         "temporalQaReport": temporal_report,
@@ -304,14 +428,9 @@ def compare_candidates(
 
     deltas: Dict[str, Any] = {}
     if baseline_report is not None and candidate_report is not None:
-        if "medianFrameMs" in baseline_report and "medianFrameMs" in candidate_report:
-            deltas["medianFrameMsDelta"] = round(
-                float(candidate_report["medianFrameMs"]) - float(baseline_report["medianFrameMs"]), 4
-            )
-        if "p95FrameMs" in baseline_report and "p95FrameMs" in candidate_report:
-            deltas["p95FrameMsDelta"] = round(
-                float(candidate_report["p95FrameMs"]) - float(baseline_report["p95FrameMs"]), 4
-            )
+        for metric in FRAME_BUDGETS:
+            if metric in baseline_report and metric in candidate_report:
+                deltas[metric + "Delta"] = round(float(candidate_report[metric]) - float(baseline_report[metric]), 4)
         if "errorCount" in baseline_report and "errorCount" in candidate_report:
             deltas["errorCountDelta"] = int(candidate_report["errorCount"]) - int(baseline_report["errorCount"])
         if "temporalQaPassed" in baseline_report or "temporalQaPassed" in candidate_report:
@@ -348,8 +467,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_eval.add_argument("--digest", required=True)
     p_eval.add_argument("--report", required=True)
     p_eval.add_argument("--temporal-sequence", default=None)
-    p_eval.add_argument("--budget-median-ms", type=float, default=16.67)
-    p_eval.add_argument("--budget-p95-ms", type=float, default=20.0)
+    add_frame_budget_args(p_eval)
 
     p_promote = sub.add_parser("promote", help="Promote a passing candidate atomically.")
     p_promote.add_argument("--digest", required=True)
@@ -378,6 +496,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 _load_json(args.report),
                 budget_median_ms=args.budget_median_ms,
                 budget_p95_ms=args.budget_p95_ms,
+                budget_p99_ms=args.budget_p99_ms,
+                budget_max_ms=args.budget_max_ms,
                 temporal_sequence=seq,
             )
             sys.stdout.write(json.dumps(result, indent=2) + "\n")

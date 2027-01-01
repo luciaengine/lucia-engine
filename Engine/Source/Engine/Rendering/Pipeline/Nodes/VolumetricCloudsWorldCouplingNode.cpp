@@ -4,6 +4,7 @@
 
 #include "Engine/Rendering/FogSunLightingResolver.h"
 #include "Engine/Rendering/ImageBasedLightingFeature.h"
+#include "Engine/Rendering/Pipeline/Nodes/PipelineNodeUtils.h"
 #include "Engine/Rendering/Pipeline/RenderPipeline.h"
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/RenderOrigin.h"
@@ -192,7 +193,7 @@ bool VolumetricCloudsWorldCouplingNode::EnsurePipelines(IDevice& device)
 
     const ShaderSourceKind sourceKind = device.PreferredShaderSource();
 
-    auto buildCompute = [&](const char* pkgPath, TextureFormat outFormat, const char* layoutName,
+    auto buildCompute = [&](const char* pkgPath, const char* outputName, const char* layoutName,
                             const char* pipeName, DescriptorSetLayoutDesc& outLayout) -> ComputePipelineId
     {
         ShaderPackage pkg{};
@@ -208,7 +209,21 @@ bool VolumetricCloudsWorldCouplingNode::EnsurePipelines(IDevice& device)
             Logger::Log::Warning("VolumetricCloudsWorldCouplingNode: {} missing cs stage", pkgPath);
             return {};
         }
-        outLayout = BuildCouplingSet0Layout(outFormat, layoutName);
+        const auto* output = Detail::FindSet0Binding(pkg.meta, outputName);
+        if (!output || !output->Image || output->Binding != 0u)
+        {
+            Logger::Log::Warning("VolumetricCloudsWorldCouplingNode: {} missing output {}", pkgPath, outputName);
+            return {};
+        }
+        // A stale R16F storage binding invalidates the entire WebGPU frame,
+        // including the editor. The web cook widens it to filterable RGBA16F.
+        const auto format = static_cast<TextureFormat>(output->Image->Format);
+        if (device.GetAPI() == GraphicsAPI::WebGPU && format != TextureFormat::R16G16B16A16_FLOAT)
+        {
+            Logger::Log::Warning("VolumetricCloudsWorldCouplingNode: incompatible web storage format in {}", pkgPath);
+            return {};
+        }
+        outLayout = BuildCouplingSet0Layout(format, layoutName);
         ComputePipelineDesc cd{};
         cd.ComputeShader = std::make_shared<const std::vector<uint8_t>>(itCs->second);
         cd.DescriptorSetLayouts.push_back(device.InternDescriptorSetLayout(outLayout));
@@ -216,11 +231,11 @@ bool VolumetricCloudsWorldCouplingNode::EnsurePipelines(IDevice& device)
         return device.InternComputePipeline(std::move(cd));
     };
 
-    m_ShadowPipelineId = buildCompute("Shaders/volumetric_clouds_shadow.shaderpkg", TextureFormat::R16_FLOAT,
+    m_ShadowPipelineId = buildCompute("Shaders/volumetric_clouds_shadow.shaderpkg", "uCloudShadowOut",
                                       "VolumetricCloudsShadow.Set0", "VolumetricCloudsShadow_Pipe",
                                       m_ShadowSet0Layout);
     m_PanoramaPipelineId =
-        buildCompute("Shaders/volumetric_clouds_panorama.shaderpkg", TextureFormat::R16G16B16A16_FLOAT,
+        buildCompute("Shaders/volumetric_clouds_panorama.shaderpkg", "uCloudPanoramaOut",
                      "VolumetricCloudsPanorama.Set0", "VolumetricCloudsPanorama_Pipe", m_PanoramaSet0Layout);
 
     m_PipelinesReady = m_ShadowPipelineId.IsValid() && m_PanoramaPipelineId.IsValid();
@@ -285,7 +300,7 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
         return;
     }
 
-    auto makePersistentTexDesc = [](uint32_t w, uint32_t h, TextureFormat fmt, const char* name)
+    auto makePersistentTexDesc = [](uint32_t w, uint32_t h, const DescriptorSetLayoutDesc& layout, const char* name)
     {
         TextureDesc td{};
         td.width = w;
@@ -294,7 +309,7 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
         td.mipLevels = 1u;
         td.arrayLayers = 1u;
         td.sampleCount = 1u;
-        td.format = static_cast<uint32_t>(fmt);
+        td.format = layout.bindings[0].storageTexelFormat;
         td.usage = static_cast<uint32_t>(TextureUsage::UnorderedAccess | TextureUsage::ShaderResource);
         td.debugName = name;
         return td;
@@ -302,11 +317,10 @@ void VolumetricCloudsWorldCouplingNode::DeclareForView(ViewDeclare& d)
 
     const RenderGraph::RGTexture shadowTex = d.Frame.ImportPersistentTexture(
         d.PassName("CloudShadowMap").c_str(),
-        makePersistentTexDesc(m_ShadowResolution, m_ShadowResolution, TextureFormat::R16_FLOAT, "CloudShadowMap"));
+        makePersistentTexDesc(m_ShadowResolution, m_ShadowResolution, m_ShadowSet0Layout, "CloudShadowMap"));
     const RenderGraph::RGTexture panoTex = d.Frame.ImportPersistentTexture(
         d.PassName("CloudPanorama").c_str(),
-        makePersistentTexDesc(m_PanoramaWidth, m_PanoramaHeight, TextureFormat::R16G16B16A16_FLOAT,
-                              "CloudPanorama"));
+        makePersistentTexDesc(m_PanoramaWidth, m_PanoramaHeight, m_PanoramaSet0Layout, "CloudPanorama"));
     if (!shadowTex.IsValid() || !panoTex.IsValid())
     {
         ClearCloudPanoramaIfOwned(rs, d.View);

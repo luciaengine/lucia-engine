@@ -746,6 +746,18 @@ void WebGpuCommandList::DispatchIndirect(BufferHandle argsBuffer, size_t argsOff
 // Copies
 // ---------------------------------------------------------------------------
 
+WGPUBuffer WebGpuCommandList::CreateCopyScratch(uint64_t size)
+{
+    WGPUBufferDescriptor desc{};
+    desc.label = WebGpu::MakeStringView("CopyScratch");
+    desc.size = size;
+    desc.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc;
+    WGPUBuffer scratch = wgpuDeviceCreateBuffer(m_Device.GetWgpuDevice(), &desc);
+    if (scratch)
+        m_TransientBuffers.push_back(scratch);
+    return scratch;
+}
+
 void WebGpuCommandList::CopyBuffer(BufferHandle src, BufferHandle dst, size_t size, size_t srcOffset, size_t dstOffset)
 {
     WebGpuBuffer* source = m_Device.GetBuffer(src);
@@ -756,6 +768,20 @@ void WebGpuCommandList::CopyBuffer(BufferHandle src, BufferHandle dst, size_t si
     }
     ClosePasses();
     EnsureEncoder();
+    // WebGPU disallows a buffer as both endpoints, even for disjoint
+    // ranges such as the two instance counts in the grass draw commands.
+    if (source->buffer == destination->buffer)
+    {
+        if (size != 0 && srcOffset != dstOffset)
+        {
+            if (const auto scratch = CreateCopyScratch(size))
+            {
+                wgpuCommandEncoderCopyBufferToBuffer(m_Encoder, source->buffer, srcOffset, scratch, 0, size);
+                wgpuCommandEncoderCopyBufferToBuffer(m_Encoder, scratch, 0, destination->buffer, dstOffset, size);
+            }
+        }
+        return;
+    }
     wgpuCommandEncoderCopyBufferToBuffer(m_Encoder, source->buffer, srcOffset, destination->buffer, dstOffset, size);
 }
 
@@ -1041,16 +1067,9 @@ WGPUBuffer WebGpuCommandList::RepackRowsToAlignedPitch(WGPUBuffer source, uint64
         return nullptr;
     }
 
-    WGPUBufferDescriptor desc{};
-    desc.label = WebGpu::MakeStringView("CopyRowRepackScratch");
-    desc.size = paddedRowPitch * rowsPerSlice * sliceCount;
-    desc.usage = WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc;
-    WGPUBuffer scratch = wgpuDeviceCreateBuffer(m_Device.GetWgpuDevice(), &desc);
+    WGPUBuffer scratch = CreateCopyScratch(paddedRowPitch * rowsPerSlice * sliceCount);
     if (scratch == nullptr)
-    {
         return nullptr;
-    }
-    m_TransientBuffers.push_back(scratch);
 
     for (uint32_t z = 0; z < sliceCount; ++z)
     {

@@ -13,6 +13,8 @@
 #include <string>
 #include <utility>
 
+namespace GameEngine::UI { class TextEditHistory; }
+
 namespace GameEngine
 {
 
@@ -44,7 +46,8 @@ const char* TextInputTypeToString(TextInputType type);
 class TextInput : public BaseField, public ITextMeasurable
 {
   public:
-    TextInput() { SetTextMeasurable(this); }
+    TextInput();
+    ~TextInput() override;
 
     // Provide intrinsic text measurement so UIManager/Yoga can size text
     // editors without special-casing TextInput in UIManager.
@@ -174,6 +177,7 @@ class TextInput : public BaseField, public ITextMeasurable
 
     // caret/selection in UTF-8 byte indices
     int m_CaretIndex = 0;
+    std::unique_ptr<UI::TextEditHistory> m_EditHistory;
 
     bool m_Masked = false;
     bool m_MaskedByInputType = false;

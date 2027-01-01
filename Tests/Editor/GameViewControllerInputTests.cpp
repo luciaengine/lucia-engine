@@ -2,6 +2,7 @@
 
 #include "Core/Engine.h"
 #include "Components/Rendering/Camera.h"
+#include "Components/SceneEntityTag.h"
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "Engine/Rendering/ExposureReadbackFeature.h"
@@ -13,13 +14,17 @@
 #include "Engine/GameUI/GameUIHost.h"
 #include "Engine/GameUI/GameplayUI.h"
 #include "EditorChangeNotifications.h"
+#include "GameView/GameCameraLens.h"
 #include "GameView/GameViewController.h"
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
+#include "Mathematics/Angle.h"
 #include "UI/Controls/Button.h"
 #include "UI/Internal/LayoutAccess.h"
 #include "UI/UIManager.h"
 
+#include <chrono>
+#include <cmath>
 #include <memory>
 #include <utility>
 
@@ -115,6 +120,22 @@ class GameViewControllerInputTests : public testing::Test
         Controller.HandleGameUiPointerButton(Input::kMouseButton_Left, false, mods);
     }
 };
+
+TEST_F(GameViewControllerInputTests, HidingTheOverlayCancelsTheGestureAndBlocksInvisibleButtons)
+{
+    Press();
+    Controller.SetGameOverlayVisible(false);
+    EXPECT_EQ(Cancels, 1);
+    Release();
+    Press();
+    Release();
+    EXPECT_EQ(Presses, 1);
+    EXPECT_EQ(Clicks, 0);
+    Controller.SetGameOverlayVisible(true);
+    Press();
+    Release();
+    EXPECT_EQ(Clicks, 1);
+}
 
 TEST_F(GameViewControllerInputTests, MapsAgainstLastUiExtentWithoutRendering)
 {
@@ -397,7 +418,12 @@ TEST_F(GameViewControllerReadbackTests, DeclaredCameraTracksDeclaresAndSurvivesA
     const auto view = Controller.GetViewId();
     Services.Views().MarkWorldExtracted(World.GetWorldId(), 7);
     Services.Views().MarkViewExtracted(view, 7);
+    const auto before = std::chrono::steady_clock::now();
     Declare(7);
+    Editor::GameCameraFrame first;
+    ASSERT_TRUE(Controller.GetCameraFrame(first));
+    EXPECT_GE(first.DeclarationStart, before);
+    EXPECT_LE(first.DeclarationStart, std::chrono::steady_clock::now());
     ASSERT_TRUE(Controller.GetDeclaredCamera().has_value());
     EXPECT_EQ(Controller.GetDeclaredCamera()->FrameIndex, 7u);
     EXPECT_FLOAT_EQ(Controller.GetDeclaredCamera()->Data.cameraPos[0], 12.0f);
@@ -411,11 +437,20 @@ TEST_F(GameViewControllerReadbackTests, DeclaredCameraTracksDeclaresAndSurvivesA
     Services.Views().MarkWorldExtracted(World.GetWorldId(), 8);
     Declare(8);
     EXPECT_TRUE(Controller.IsWaitingForExtraction());
+    Editor::GameCameraFrame next;
+    ASSERT_TRUE(Controller.GetCameraFrame(next));
+    EXPECT_TRUE(next.WaitingForExtraction);
+    EXPECT_EQ(next.DeclarationStart, first.DeclarationStart);
     ASSERT_TRUE(Controller.GetDeclaredCamera().has_value());
     EXPECT_EQ(Controller.GetDeclaredCamera()->FrameIndex, 7u);
     EXPECT_FLOAT_EQ(Controller.GetDeclaredCamera()->Data.cameraPos[0], 12.0f);
     Services.Views().MarkViewExtracted(view, 8);
+    const auto resumed = std::chrono::steady_clock::now();
     Declare(9);
+    ASSERT_TRUE(Controller.GetCameraFrame(next));
+    EXPECT_FALSE(next.WaitingForExtraction);
+    EXPECT_GE(next.DeclarationStart, resumed);
+    EXPECT_EQ(next.FrameIndex, 9u);
     EXPECT_FALSE(Controller.IsWaitingForExtraction());
     ASSERT_TRUE(Controller.GetDeclaredCamera().has_value());
     EXPECT_EQ(Controller.GetDeclaredCamera()->FrameIndex, 9u);
@@ -423,6 +458,43 @@ TEST_F(GameViewControllerReadbackTests, DeclaredCameraTracksDeclaresAndSurvivesA
 
     Controller.DeactivateRenderView();
     EXPECT_FALSE(Controller.GetDeclaredCamera().has_value());
+}
+
+TEST_F(GameViewControllerReadbackTests, LiveLensEditUndoAndRedoReachTheSameViewsProjection)
+{
+    World.AddComponentImmediate(CameraEntity, Components::SceneEntityTag{"lens"});
+    World.GetComponentForWrite<Components::Camera>(CameraEntity)->FovY = 60;
+    Editor::GameCameraFrame frame;
+    const auto CheckProjection = [&](uint64_t index, float degrees, bool markerInside) {
+        RunAppFrame(index, true);
+        Declare(index);
+        ASSERT_TRUE(Controller.GetCameraFrame(frame));
+        EXPECT_FALSE(frame.WaitingForExtraction);
+        EXPECT_EQ(frame.Entity, CameraEntity);
+        EXPECT_EQ(frame.FrameIndex, index);
+        EXPECT_NEAR(frame.VerticalDegrees, degrees, 0.1f);
+        // A ray 34 degrees above the camera axis crosses the top of the
+        // frustum between these two angles. Test the actual projection scale.
+        const auto scale = Controller.GetDeclaredCamera()->Data.proj[1][1];
+        EXPECT_EQ(std::tan(Mathematics::ToRadians(34.0f)) * scale <= 1.0f, markerInside);
+    };
+    CheckProjection(1, 60, false);
+    const auto view = frame.ViewId;
+    Editor::UndoRedoService undo;
+    Editor::GameCameraLens lens;
+    ASSERT_TRUE(lens.Begin(frame, "lens", 60, "drag", undo, nullptr, {}));
+    ASSERT_TRUE(lens.Preview(75));
+    ASSERT_TRUE(lens.Preview(75));
+    ASSERT_TRUE(lens.Commit());
+    ASSERT_EQ(undo.GetUndoCount(), 1u);
+    CheckProjection(2, 75, true);
+    EXPECT_EQ(frame.ViewId, view);
+    undo.Undo();
+    CheckProjection(3, 60, false);
+    EXPECT_EQ(frame.ViewId, view);
+    undo.Redo();
+    CheckProjection(4, 75, true);
+    EXPECT_EQ(frame.ViewId, view);
 }
 
 TEST_F(GameViewControllerReadbackTests, MeteringFollowsAutoCameraAndReleasesOnlyItsOwnView)

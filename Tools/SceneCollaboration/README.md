@@ -1,10 +1,8 @@
 # Scene collaboration preview
 
-The relay supports a private room with live Scene View cursors, text chat, and
-one-to-one WebRTC call signaling. Collaborators must open the same saved scene
-path and viewport mode to see each other's cursor. A cursor represents the
-pointer's position within that viewport. It does not represent a picked world
-position.
+The relay supports private game directions, shared pen previews, pointers,
+chat, and one-to-one calls. For Scene View pointers, open the same saved scene
+and viewport mode. A pointer shows a position in the viewport. It has no depth.
 
 To move an AI Board between computers, open the Private or Shared board and click
 **Export**. Send the resulting `LucAiCanvas.graph` to the other computer. In its
@@ -14,9 +12,8 @@ reference versions, and generated image takes in PNG, JPEG, or WebP format.
 Videos and other project assets retain their project-relative links. A portable
 file can be up to 256 MiB. File transfer works offline.
 
-Click **Start Session** and select the permissions for this room. Only **AI Board**
-is checked initially. Scene View cursors, the scene edit journal, room chat, and calls
-have independent checkboxes. With all five unchecked, only participant presence is shared.
+Click **Start Session** to select the room permissions. Only **AI Board**
+starts selected. Clear all permissions to share only participant presence.
 The editor connects after confirmation. A new local session requires Node.js
 (or `LUCIA_COLLAB_NODE`) and accepts connections only on this computer.
 
@@ -46,14 +43,38 @@ outside project files. Use a separate relay, host credential and state directory
 Open the relay URL in the Web panel or a browser for chat. For voice and video,
 use a browser with WebRTC and media permissions. Join the room, pick a
 collaborator, and click **Start call**. The other person accepts the call. Each
-person can turn their mic and camera on or off independently. The relay carries
-signaling only. The current call uses direct peer connectivity and provides no
+person controls their own microphone and camera. Use **Share screen** to
+choose the window or screen to share. For calls, the relay carries signaling only. The current call uses direct peer connectivity and provides no
 TURN service.
 
 The relay can also store revisioned Inspector-property, material-color, and
 script-text operations in its room journal. The Editor cursor client does not
 publish or apply these operations yet. The relay never executes script text.
 Scene cameras and selections are not shared by this preview.
+
+## Review a game together
+
+1. Enable **Private game directions and replies** for the session and the guest.
+2. To show the game, enable **Game View during Play**. The host shares up to one picture per second during Play.
+3. To show pointers, enable **Scene and Game View pointers**. Each guest controls **Share my pointer** and **Show other pointers**.
+4. Enable **Live pen previews with invited participants** if guests need to draw together.
+5. Ask the guest to open the invite link. The guest can select **Watch game** or attach a picture or clip.
+
+**Only on send** keeps the picture and strokes on the guest device until the guest
+sends the direction. **Live pen** shares the base picture and strokes with the pen
+group while the guest draws. The direction text stays private until the guest sends it.
+Turning off live sharing cannot retract a picture another participant already saw.
+
+The host receives the marked preview, stroke data, and input source.
+A clip becomes six frames with timestamps. The guest can include an unmarked
+copy for the host to keep with the strokes. Each new picture starts with this option off.
+
+The host opens **Live Tuning > Team** to review a direction.
+**Save note** keeps the direction, its preview, and submitted strokes with the project state.
+**Draft in AI** saves the direction in local history and opens a draft for review.
+The draft uses the marked preview. The host must send the draft to share it with the provider.
+The guest receives only the private reply the host sends.
+The project history does not record a live drawing just because someone viewed it.
 
 ## AI Board
 

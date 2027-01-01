@@ -32,6 +32,13 @@ if(BUILD_TESTING)
         add_dependencies(PlayerManagedExitTests Player BuildPlayerExitFixture)
         add_test(NAME PlayerManagedExitTests COMMAND $<TARGET_FILE:PlayerManagedExitTests>)
         set_tests_properties(PlayerManagedExitTests PROPERTIES TIMEOUT 600 WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
+
+        if(Python3_Interpreter_FOUND AND NOT GE_MOBILE AND NOT EMSCRIPTEN)
+            add_test(NAME PlayerPlaytestInspection
+                COMMAND "${Python3_EXECUTABLE}" -I "${CMAKE_CURRENT_SOURCE_DIR}/PlaytestInspection.py"
+                    --player "$<TARGET_FILE:Player>" --dotnet "${DOTNET_EXECUTABLE}")
+            set_tests_properties(PlayerPlaytestInspection PROPERTIES TIMEOUT 360)
+        endif()
     endif()
 
     # PrepareBundle invokes /usr/bin/ditto and preserves bundle symlinks, and
@@ -73,9 +80,17 @@ if(BUILD_TESTING)
     )
 
     add_executable(PlayerTests
+        PlayerApplicationTests.cpp
+        ${CMAKE_SOURCE_DIR}/Apps/Player/Source/PlayerApplication.cpp
+        ${CMAKE_SOURCE_DIR}/Apps/Player/Source/PlayerWorldStream.cpp
+        ${CMAKE_SOURCE_DIR}/Apps/Player/Source/Playtest/PlaytestInspector.cpp
+        ${CMAKE_SOURCE_DIR}/Apps/Player/Source/Playtest/PlaytestEndpointPosix.cpp
+        ${CMAKE_SOURCE_DIR}/Apps/Player/Source/Playtest/PlaytestEndpointWindows.cpp
         PlayerFileOpenListTests.cpp
         PlayerHdrOptionsTests.cpp
         PlayerLogTests.cpp
+        PlayerPlaytestTests.cpp
+        ${CMAKE_SOURCE_DIR}/Apps/Player/Source/PlayerPlaytest.cpp
         PlayerRunOptionsTests.cpp
         PlayerTerrainPatchTests.cpp
         ${CMAKE_SOURCE_DIR}/Apps/Player/Source/PlayerTerrainPatch.cpp

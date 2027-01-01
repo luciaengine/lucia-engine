@@ -9,6 +9,7 @@
 #include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
 #include "Core/EngineLoggerBridge.h"
+#include "Engine/Rendering/ModelRenderSetup.h"
 #include "Assets/AssetRegistry.h"
 #include "AssetDatabase/AssetDbCache_Sqlite.h"
 #include "Scripting/ScriptManager.h"
@@ -557,6 +558,10 @@ static int EditorMainImpl(int argc, char** argv) {
 
     GameEngine::ApplicationConfig config =
         GameEngine::Editor::Startup::BuildEditorApplicationConfig(editorArgs, engineArgs);
+    const bool deferRenderers = GameEngine::Editor::Startup::ShouldDeferDisabledRenderers();
+    GameEngine::Engine::Renderer::SetDeferredDisabledRendererLoading(deferRenderers);
+    GameEngine::Engine::Renderer::SetDeferredOffscreenMaterialLoading(deferRenderers);
+
     // Request the playback device; AudioSystem::Initialize applies GE_AUDIO_OUTPUT.
     config.AudioOutput = GameEngine::Audio::AudioOutput::Device;
 

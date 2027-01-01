@@ -1,0 +1,65 @@
+{
+  "format": 1,
+  "name": "Playtest",
+  "hash": "0x5272bdf8d17b440d",
+  "constants": [],
+  "enums": [],
+  "events": [],
+  "functions": [
+    {
+      "id": "Playtest.IsEnabled",
+      "name": "IsEnabled",
+      "cpp": "GameEngine::Platform::Script::IsEnabled",
+      "header": "Platform/PlaytestScriptApi.h",
+      "line": 10,
+      "doc": "Returns true while this Player publishes local playtest snapshots.",
+      "thread": "any",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": []
+    },
+    {
+      "id": "Playtest.Remove",
+      "name": "Remove",
+      "cpp": "GameEngine::Platform::Script::Remove",
+      "header": "Platform/PlaytestScriptApi.h",
+      "line": 21,
+      "doc": "Removes a field from future playtest snapshots. Returns true if the field existed.",
+      "thread": "any",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "key",
+          "kind": "String"
+        }
+      ]
+    },
+    {
+      "id": "Playtest.Set",
+      "name": "Set",
+      "cpp": "GameEngine::Platform::Script::Set",
+      "header": "Platform/PlaytestScriptApi.h",
+      "line": 17,
+      "doc": "Sets a field in local playtest snapshots. Publish only values safe to share with local tools. A key is 1 to 64 ASCII letters, digits, dots, underscores or hyphens. A value can be empty and may use up to 256 UTF-8 bytes. Returns false when disabled, when the field is invalid, or when adding a new key would exceed 64 fields.",
+      "thread": "any",
+      "returns": {
+        "kind": "Bool"
+      },
+      "params": [
+        {
+          "name": "key",
+          "kind": "String"
+        },
+        {
+          "name": "value",
+          "kind": "String"
+        }
+      ]
+    }
+  ],
+  "handles": [],
+  "records": []
+}

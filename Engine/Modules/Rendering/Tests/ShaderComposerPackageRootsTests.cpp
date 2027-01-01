@@ -647,16 +647,19 @@ TEST(ShaderComposerPackageRoots, ProcThreeTreeRealShadersComposeAndCompileFromPa
     const auto& fragment = stages.at("fs");
     EXPECT_TRUE(std::any_of(vertex.Inputs.begin(), vertex.Inputs.end(),
         [](const StageIO& input) { return input.Location == 5u && input.Type.VecSize == 2u; }));
+    // Depth coverage uses both the branch weight and the per-leaf seed in UV1.
     for (const auto* stageIo : {&vertex.Outputs, &fragment.Inputs})
     {
-        const auto packedUv = std::find_if(stageIo->begin(), stageIo->end(),
-            [](const StageIO& io) { return io.Location == 0u; });
-        ASSERT_NE(packedUv, stageIo->end());
-        EXPECT_EQ(packedUv->Type.Kind, TypeKind::Vector);
-        EXPECT_EQ(packedUv->Type.Base, BaseType::Float);
-        EXPECT_EQ(packedUv->Type.VecSize, 3u);
-        EXPECT_TRUE(std::none_of(stageIo->begin(), stageIo->end(),
-            [](const StageIO& io) { return io.Location == 5u; }));
+        for (const uint32_t location : {0u, 5u})
+        {
+            SCOPED_TRACE(location);
+            const auto uv = std::find_if(stageIo->begin(), stageIo->end(),
+                [location](const StageIO& io) { return io.Location == location; });
+            ASSERT_NE(uv, stageIo->end());
+            EXPECT_EQ(uv->Type.Kind, TypeKind::Vector);
+            EXPECT_EQ(uv->Type.Base, BaseType::Float);
+            EXPECT_EQ(uv->Type.VecSize, 2u);
+        }
     }
 }
 #endif // PROCTHREETREE_PACKAGE_SHADERS_DIR

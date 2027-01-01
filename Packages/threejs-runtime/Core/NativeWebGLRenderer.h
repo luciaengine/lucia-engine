@@ -53,6 +53,8 @@ enum class WebGLCullSide : uint8_t
 
 struct WebGLRecordedDraw
 {
+    static constexpr uint32_t kInstanceMatrixBytes = 16u * sizeof(float);
+
     uint32_t ProgramId = 0;
     uint32_t GeometryId = 0;
     uint32_t DrawCount = 0;
@@ -65,6 +67,8 @@ struct WebGLRecordedDraw
     bool DepthWrite = true;
     WebGLBlendMode Blending = WebGLBlendMode::None;
     WebGLBuiltinsUbo Builtins{};
+    // Column-major matrix stream captured at submit time. Geometry can be shared across passes.
+    std::vector<uint8_t> InstanceMatrixBytes;
     std::vector<uint8_t> UserUniformBytes;
     std::vector<uint32_t> BoundSamplerTexIds; // Indexed 1:1 with ProgramSamplerBindings(ProgramId)
 };

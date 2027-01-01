@@ -4,7 +4,7 @@
 Strictly reports four unblended axes separately:
   1. engineering           (build pass, crash-free, manifest integrity, zero errors)
   2. explicit_requirements (pinned IntentRecord criteria satisfied / total)
-  3. real_device_perf      (median/p95 frame ms, target FPS attainment)
+  3. real_device_perf      (median/p95 frame ms, optional p99 and single-frame limits)
   4. blind_preference      (blind A/B human/reviewer win rate)
 
 Forbids collapsing these axes into a single blended/weighted score so strong
@@ -16,6 +16,11 @@ import json
 import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+
+try:
+    from . import candidate_playtest_guard as cpg
+except ImportError:
+    import candidate_playtest_guard as cpg
 
 
 VALID_LANES = ("composed_capabilities", "hybrid", "novel_code")
@@ -50,6 +55,34 @@ def _reject_blended_scoring(obj: Any, location: str = "root") -> None:
             _reject_blended_scoring(item, f"{location}[{idx}]")
 
 
+def _legacy_number(value):
+    """Existing median and p95 reports and thresholds also accept numeric strings."""
+    return float(value) if isinstance(value, str) else value
+
+
+def _performance_axis(runs, budgets):
+    samples = []
+    for run in runs:
+        timings = run["real_device_perf"].copy()
+        for key in ("medianFrameMs", "p95FrameMs"):
+            timings[key] = _legacy_number(timings.get(key))
+        samples.append(cpg.frame_times(timings, budgets))
+    axis = {"passed": True}
+    for metric, budget_key in cpg.FRAME_BUDGETS.items():
+        if budget_key not in budgets:
+            continue
+        budget = budgets[budget_key]
+        values = [sample[metric] for sample in samples]
+        worst = max(values)
+        axis[budget_key] = budget
+        axis["worst" + metric[0].upper() + metric[1:]] = round(worst, 4)
+        if worst > budget:
+            axis["passed"] = False
+        if metric == "medianFrameMs":
+            axis["avgMedianFrameMs"] = round(sum(values) / len(values), 4)
+    return axis
+
+
 def evaluate_runs(config: Dict[str, Any]) -> Dict[str, Any]:
     """Aggregates evaluation runs into 4 unblended axes stratified by lane."""
     _reject_blended_scoring(config)
@@ -59,8 +92,14 @@ def evaluate_runs(config: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("Evaluation config requires a non-empty 'runs' list.")
 
     thresholds = config.get("thresholds", {})
-    budget_median_ms = float(thresholds.get("budgetMedianMs", 16.67))
-    budget_p95_ms = float(thresholds.get("budgetP95Ms", 20.0))
+    for key in ("budgetP99Ms", "budgetMaxMs"):
+        if key in thresholds and thresholds[key] is None:
+            raise ValueError(f"Omit {key} or provide a finite positive limit.")
+    budgets = cpg.frame_budgets(
+        _legacy_number(thresholds.get("budgetMedianMs", 16.67)),
+        _legacy_number(thresholds.get("budgetP95Ms", 20.0)),
+        thresholds.get("budgetP99Ms"), thresholds.get("budgetMaxMs"),
+    )
     min_req_rate = float(thresholds.get("minRequirementRate", 1.0))
     min_blind_win_rate = float(thresholds.get("minBlindWinRate", 0.5))
 
@@ -95,12 +134,6 @@ def evaluate_runs(config: Dict[str, Any]) -> Dict[str, Any]:
         req_rate = (req_satisfied / req_total) if req_total > 0 else 0.0
         req_passed = req_total > 0 and req_rate >= min_req_rate
 
-        medians = [float(r["real_device_perf"]["medianFrameMs"]) for r in lane_runs]
-        p95s = [float(r["real_device_perf"]["p95FrameMs"]) for r in lane_runs]
-        worst_median = max(medians)
-        worst_p95 = max(p95s)
-        perf_passed = worst_median <= budget_median_ms and worst_p95 <= budget_p95_ms
-
         wins = sum(int(r["blind_preference"].get("wins", 0)) for r in lane_runs)
         comparisons = sum(int(r["blind_preference"].get("comparisons", 0)) for r in lane_runs)
         win_rate = (wins / comparisons) if comparisons > 0 else None
@@ -122,14 +155,7 @@ def evaluate_runs(config: Dict[str, Any]) -> Dict[str, Any]:
                     "total": req_total,
                     "satisfactionRate": round(req_rate, 4),
                 },
-                "real_device_perf": {
-                    "passed": perf_passed,
-                    "avgMedianFrameMs": round(sum(medians) / n, 4),
-                    "worstMedianFrameMs": round(worst_median, 4),
-                    "worstP95FrameMs": round(worst_p95, 4),
-                    "budgetMedianMs": budget_median_ms,
-                    "budgetP95Ms": budget_p95_ms,
-                },
+                "real_device_perf": _performance_axis(lane_runs, budgets),
                 "blind_preference": {
                     "passed": blind_passed,
                     "wins": wins,
@@ -165,7 +191,12 @@ def render_markdown_report(report: Dict[str, Any]) -> str:
         ax = entry["axes"]
         eng = "PASS" if ax["engineering"]["passed"] else "FAIL"
         req = f"{'PASS' if ax['explicit_requirements']['passed'] else 'FAIL'} ({ax['explicit_requirements']['satisfied']}/{ax['explicit_requirements']['total']})"
-        perf = f"{'PASS' if ax['real_device_perf']['passed'] else 'FAIL'} (med {ax['real_device_perf']['worstMedianFrameMs']} ms, p95 {ax['real_device_perf']['worstP95FrameMs']} ms)"
+        timings = ax["real_device_perf"]
+        details = [f"med {timings['worstMedianFrameMs']} ms", f"p95 {timings['worstP95FrameMs']} ms"]
+        for label in ("P99", "Max"):
+            if f"budget{label}Ms" in timings:
+                details.append(f"{label.lower()} {timings[f'worst{label}FrameMs']} / {timings[f'budget{label}Ms']} ms")
+        perf = f"{'PASS' if timings['passed'] else 'FAIL'} ({', '.join(details)})"
         wr = ax["blind_preference"]["winRate"]
         wr_text = "n/a" if wr is None else f"{wr * 100:.1f}%"
         blind = f"{'PASS' if ax['blind_preference']['passed'] else 'FAIL'} ({wr_text})"

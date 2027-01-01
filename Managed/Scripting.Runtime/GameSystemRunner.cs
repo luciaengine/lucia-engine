@@ -112,6 +112,8 @@ namespace GameEngine.Scripting.Runtime
             }
 
             public string Name => m_system.GetType().FullName ?? m_system.GetType().Name;
+            public IGameSystemPreviewState? PreviewState => m_created
+                ? m_system as IGameSystemPreviewState ?? PreviewFields.For(m_system) : null;
             public int Order => m_system.Order;
             public bool Enabled => m_system.Enabled;
             public string[]? RunAfter { get; }
@@ -148,11 +150,46 @@ namespace GameEngine.Scripting.Runtime
                 }
             }
 
-            public void Create()
+            public byte[]? CaptureFor(GameSystemEntry replacement)
+            {
+                if (!m_created || m_system is not IGameSystemReloadState source ||
+                    replacement.m_system is not IGameSystemReloadState || Name != replacement.Name ||
+                    m_system.GetType().Assembly.GetName().Name != replacement.m_system.GetType().Assembly.GetName().Name)
+                    return null;
+                try
+                {
+                    // The old system may reuse or clear its buffer in OnDestroy.
+                    byte[] data = source.CaptureReloadState();
+                    if (data.Length <= 256 * 1024)
+                        return (byte[])data.Clone();
+                    Console.Error.WriteLine($"[GameSystemRunner] Reload state for '{Name}' exceeds 256 KiB.");
+                }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"[GameSystemRunner] Cannot capture '{Name}' for reload. {ex.GetBaseException()}");
+                }
+                return null;
+            }
+
+            public void Create(byte[]? reloadState = null)
             {
                 if (m_created) return;
                 m_created = true;
                 m_system.OnCreate();
+                if (reloadState != null && m_system is IGameSystemReloadState replacement)
+                {
+                    try
+                    {
+                        if (replacement.TryRestoreReloadState(reloadState))
+                            Console.WriteLine($"[GameSystemRunner] Restored '{Name}' during Play.");
+                        else
+                            Console.Error.WriteLine($"[GameSystemRunner] '{Name}' rejected its reload state.");
+                    }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"[GameSystemRunner] Cannot restore '{Name}' during Play. {ex.GetBaseException()}");
+                    }
+                }
                 if (m_system.Enabled)
                     m_system.OnEnable();
             }
@@ -225,6 +262,7 @@ namespace GameEngine.Scripting.Runtime
             string[]? runAfter = null, string[]? runBefore = null)
         {
             var owner = ResolveOwner(execute);
+            ISystemEntry? replaced = null;
             lock (s_lock)
             {
                 TrackOwnerLocked(owner);
@@ -237,11 +275,12 @@ namespace GameEngine.Scripting.Runtime
                 if (s_initialized)
                 {
                     // Remove existing entry with same name to prevent duplicate execution.
-                    RemoveActiveSystemByNameLocked(name);
+                    replaced = DetachSystemLocked(name);
                     s_systems.Add(new EntitySystemEntry(name, order, execute, destroy, owner, runAfter, runBefore));
                     SortSystemsLocked();
                 }
             }
+            replaced?.Destroy();
         }
 
         /// <summary>
@@ -253,6 +292,7 @@ namespace GameEngine.Scripting.Runtime
         {
             var owner = ResolveOwner(factory);
             GameSystemEntry? toCreate = null;
+            ISystemEntry? replaced = null;
             lock (s_lock)
             {
                 TrackOwnerLocked(owner);
@@ -263,19 +303,25 @@ namespace GameEngine.Scripting.Runtime
                 // Also add to active list if already initialized (hot-reload during play).
                 if (s_initialized)
                 {
-                    // Remove existing entry with same name to prevent duplicate execution.
-                    RemoveActiveSystemByNameLocked(name);
                     var instance = factory();
                     SetWorldHandle(instance, new WorldHandle(s_worldHandle));
                     toCreate = new GameSystemEntry(instance, runAfter, runBefore);
+                    replaced = DetachSystemLocked(name);
                     s_systems.Add(toCreate);
                     SortSystemsLocked();
                 }
             }
-            // OnCreate/OnEnable are user code — invoke outside the lock.
+            // Only a direct replacement during Play receives state. No reference or byte buffer
+            // remains in the runner for a removed system, another world or the next play session.
             if (toCreate != null)
             {
-                try { toCreate.Create(); } catch { }
+                byte[]? state = (replaced as GameSystemEntry)?.CaptureFor(toCreate);
+                replaced?.Destroy();
+                try { toCreate.Create(state); }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"[GameSystemRunner] Cannot start '{name}' during Play. {ex.GetBaseException()}");
+                }
             }
         }
 
@@ -412,22 +458,50 @@ namespace GameEngine.Scripting.Runtime
             }
         }
 
-        private static void RemoveActiveSystemByNameLocked(string name)
+        private static ISystemEntry? DetachSystemLocked(string name)
         {
             for (int i = s_systems.Count - 1; i >= 0; i--)
             {
                 if (s_systems[i].Name == name)
                 {
-                    try { s_systems[i].Destroy(); } catch { }
+                    var entry = s_systems[i];
                     s_systems.RemoveAt(i);
-                    break;
+                    return entry;
                 }
             }
+            return null;
         }
 
         private static void PublishExecutionOrderLocked()
         {
             System.Threading.Volatile.Write(ref s_executionOrder, s_systems.ToArray());
+        }
+
+        // The editor borrows the current systems for one paused command. Never call game code
+        // under s_lock or cache the instances across a collectible assembly swap.
+        internal static object? GetPreviewSystems(List<IGameSystemPreviewState> systems,
+            Dictionary<string, bool> enabled)
+        {
+            ISystemEntry[] order;
+            lock (s_lock)
+            {
+                if (!s_initialized)
+                    return null;
+                order = s_executionOrder;
+            }
+            foreach (var entry in order)
+            {
+                enabled.Add(entry.Name, entry.Enabled);
+                if (entry is GameSystemEntry { PreviewState: { } state })
+                    systems.Add(state);
+            }
+            return order;
+        }
+
+        internal static bool IsCurrentPreview(object? order)
+        {
+            lock (s_lock)
+                return ReferenceEquals(order, s_initialized ? s_executionOrder : null);
         }
 
         /// <summary>

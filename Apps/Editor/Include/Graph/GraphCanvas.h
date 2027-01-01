@@ -276,9 +276,16 @@ public:
     /** Hold the pending wire on screen while the wire-drop menu is up: the
         gesture has ended, but the connection it is about to make has not. */
     void SetWireDropMenuOpen(bool open);
-    /** When true, draw connections as straight lines; when false, use bezier curves (default). */
-    void SetUseStraightLines(bool v) { m_UseStraightLines = v; MarkDirty(VisualDirty); }
-    bool GetUseStraightLines() const { return m_UseStraightLines; }
+    /** Straight joins the two ports directly. Orthogonal routes around nodes. */
+    enum class WireStyle
+    {
+        Curved,
+        Straight,
+        Orthogonal
+    };
+    /** Use this path for connections, previews, and hit tests. */
+    void SetWireStyle(WireStyle style);
+    WireStyle GetWireStyle() const { return m_WireStyle; }
 
     /** When true, draw grid and snap node positions / straight-line segments to grid. */
     void SetShowGrid(bool v) { m_ShowGrid = v; MarkDirty(VisualDirty); }
@@ -371,6 +378,8 @@ private:
     void NotifyGraphChanged();
     bool NodeMatchesSearch(const Graph::Node& node) const;
     void GetPortCenterInGraph(const Graph::Node& node, size_t portIndex, float& outX, float& outY) const;
+    Mathematics::Vector2 GetPortCenterOnScreen(const Graph::Node& node, const std::string& portId,
+                                               Mathematics::Vector2 canvasOrigin) const;
     void ScreenToGraph(float screenX, float screenY, float canvasX, float canvasY, float canvasW, float canvasH,
                        float& outGraphX, float& outGraphY) const;
     void GraphToScreen(float graphX, float graphY, float canvasX, float canvasY,
@@ -378,7 +387,7 @@ private:
     bool HitTestNodeOrPort(float graphX, float graphY, const Graph::Node& node,
                          std::string& outPortId, bool& outIsOutput) const;
     void FindHit(float graphX, float graphY, std::string& outNodeId, std::string& outPortId, bool& outIsOutput) const;
-    /** If (screenX, screenY) is near a link curve, return that link id (empty otherwise). */
+    /** If (screenX, screenY) is near a wire, return its link id (empty otherwise). */
     std::string FindHitLink(float screenX, float screenY, float canvasX, float canvasY) const;
     bool FindHitLinkEndpoint(float screenX, float screenY, float canvasX, float canvasY,
                              std::string& outLinkId, bool& outNearSource) const;
@@ -508,7 +517,7 @@ private:
     mutable uint64_t m_RouteCacheKey = 0;
     mutable std::vector<GraphRouting::Route> m_RouteCache;
     mutable std::vector<GraphRouting::Route> m_LastSettledGraphRoutes;
-    bool m_UseStraightLines = false; /* when true, draw connections as straight lines instead of bezier */
+    WireStyle m_WireStyle = WireStyle::Curved;
     bool m_ShowGrid = true;          /* when true, draw grid and snap nodes/lines to grid */
     bool m_ReadOnly = false;
     float m_FrameSafeLeft = 0.f;

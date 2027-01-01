@@ -1332,6 +1332,7 @@ if(EMSCRIPTEN)
     # ge_stage_packages); the desktop path includes this after its
     # module graph, which this early-return branch never reaches.
     include(cmake/Packages.cmake)
+    add_subdirectory(Packages/procthreetree)
     add_subdirectory(Apps/Player)
     add_subdirectory(Apps/Editor)
     add_subdirectory(Apps/WebLibrary)

@@ -174,8 +174,8 @@ bool SceneDrawWarm::WarmDraw(const NotedDraw& draw, RenderServices& renderServic
                               Rendering::MaterialKeyword::ParallaxSilhouette);
     const Rendering::VertexAttributeFlags bound =
         BoundStreamVertexFlags(*entry, bindings, material->IgnoresVertexColor(), wantsSmoothNormal);
-    // A row with far terms fades to and from its far form even with one level.
-    const bool fades = entry->lodCount > 1 || meshes.CarriesFarTerms(draw.Mesh);
+    const bool fades = SceneDrawHasCrossfadeTail(renderServices.GetProfile(), entry->lodCount,
+                                                 meshes.CarriesFarTerms(draw.Mesh));
     PipelineVariantCache& variants = renderServices.Materials().Variants();
     const Rendering::FrontFace frontFace = renderServices.GetFrontFace();
     for (const WorldView& view : views)

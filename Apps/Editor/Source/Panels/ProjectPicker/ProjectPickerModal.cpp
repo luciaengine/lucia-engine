@@ -29,7 +29,7 @@
 #include "Input/KeyCodes.h"
 #include "Types/StringUtils.h"
 #if defined(GE_WEB_MANAGED_EDITOR)
-#include <emscripten/emscripten.h>
+#include "Editor/WebEditorFrame.h"
 #endif
 
 #include <algorithm>
@@ -1760,6 +1760,9 @@ void ProjectPickerModal::Update(Clock::time_point frameTime)
         }
         else
         {
+#if defined(GE_WEB_MANAGED_EDITOR)
+            Editor::FinishWebProjectChange(false);
+#endif
             HideLoading();
             UpdateCreateProjectEnabled();
             UpdateImportProjectEnabled();
@@ -2241,6 +2244,25 @@ void ProjectPickerModal::OnNewProjectBrowseClicked()
     if (!selected.empty() && m_NewProjectLocationField)
     {
         m_NewProjectLocationField->SetValue(NormalizePath(selected).generic_string());
+        if (m_NewProjectErrorLabel)
+        {
+            const Editor::ProjectDestinationConflict conflict =
+                Editor::InspectProjectDestinationConflict(selected, "probe");
+            if (conflict.Kind == Editor::ProjectDestinationConflictKind::InsideExistingProject)
+            {
+                m_NewProjectErrorLabel->SetText(
+                    "Selected folder is inside an existing Lucia project (" +
+                    conflict.ExistingProjectRoot.filename().string() +
+                    "). Choose a folder outside it.");
+                m_NewProjectErrorLabel->Style().Set(Style::Display, DisplayMode::Block);
+            }
+            else
+            {
+                m_NewProjectErrorLabel->SetText("");
+                m_NewProjectErrorLabel->Style().Set(Style::Display, DisplayMode::None);
+            }
+            m_NewProjectErrorLabel->MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
+        }
         MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
     }
 }
@@ -2418,9 +2440,16 @@ void ProjectPickerModal::OnCreateProjectClicked()
     request.Destination = projectPath;
     request.DisplayName = projectName;
 
+#if defined(GE_WEB_MANAGED_EDITOR)
+    if (!Editor::ReserveWebProject(projectPath, /*creating=*/true))
+        return;
+#endif
     m_SelectedPath = projectPath;
     if (!m_Acquisition.Start(std::move(request)))
     {
+#if defined(GE_WEB_MANAGED_EDITOR)
+        Editor::FinishWebProjectChange(false);
+#endif
         setError("Another project is still being created.");
         return;
     }
@@ -2738,9 +2767,16 @@ void ProjectPickerModal::OnImportProjectClicked()
     request.DisplayName = entry.Name;
     request.LocalArchivePath = std::move(localArchive);
 
+#if defined(GE_WEB_MANAGED_EDITOR)
+    if (!Editor::ReserveWebProject(projectPath, /*creating=*/true))
+        return;
+#endif
     m_SelectedPath = projectPath;
     if (!m_Acquisition.Start(std::move(request)))
     {
+#if defined(GE_WEB_MANAGED_EDITOR)
+        Editor::FinishWebProjectChange(false);
+#endif
         setError("Another project is still being imported.");
         return;
     }

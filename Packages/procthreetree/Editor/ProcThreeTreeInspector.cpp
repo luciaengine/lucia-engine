@@ -11,7 +11,9 @@
 #include "ProcThreeTreeEditorPlugin.h"
 #include "ProcThreeTreeMatsynth.h"
 #include "ProcThreeTreeRuntime.h"
+#include "ProcThreeTreeStudioPanel.h"
 #include "ProcThreeTreeThumbnails.h"
+#include "Stylized/Vegetation.h"
 #include "Types/ParseNumber.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
@@ -24,12 +26,14 @@
 #include "UI/Controls/Toggle.h"
 #include "UI/StyleProperties.h"
 #include "UI/UIStyle.h"
+#include "UndoRedo/History/HistoryWorldRef.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <random>
@@ -123,6 +127,10 @@ void SetNestedJsonValue(nlohmann::json& obj, const std::string& key, const nlohm
 
 bool KeyAffectsTreeGenTextures(std::string_view key)
 {
+    if (key == "output" || key == "pixels" || key == "influence" || key == "density" ||
+        key == "size" || key == "shape" || key == "detail" || key == "season" ||
+        key == "maturity" || key == "growSeconds" || key == "yearSeconds")
+        return true;
     if (key == "branchCollarWeld" || key == "branchCollarWeldRadius" || key == "deadStubs" ||
         key == "epiphytes" || key == "growth" || key.starts_with("growth."))
         return false;
@@ -246,6 +254,17 @@ void AddFieldRow(UIElement* parent, const InspectorContext& ctx, const ProcThree
         return;
     Label* rowLabel = InspectorUI::AddLabel(row, f.Label);
     UIElement* fieldCell = InspectorUI::AddFieldContainer(row);
+    if (rowLabel)
+    {
+        if (f.Key == "maturity")
+            rowLabel->SetTooltip("Start below 1 and set a growth time to watch the plant grow in the scene.");
+        else if (f.Key == "growSeconds")
+            rowLabel->SetTooltip("Seconds to reach full maturity. Use 0 to hold the starting stage.");
+        else if (f.Key == "season")
+            rowLabel->SetTooltip("Original keeps the specimen’s palette. With a timed year, Original starts in summer.");
+        else if (f.Key == "yearSeconds")
+            rowLabel->SetTooltip("Seconds for a repeating cycle through all four seasons. Use 0 to hold one season.");
+    }
 
     if (f.Type == "toggle")
     {
@@ -283,9 +302,9 @@ void AddFieldRow(UIElement* parent, const InspectorContext& ctx, const ProcThree
         }
         dd->SetOptions(opts, selected);
         const std::string key = f.Key;
-        const bool refresh = (key == "habit" || key == "variant" || key == "detail");
+        const bool refresh = (key == "habit" || key == "variant" || key == "detail" || key == "output");
         dd->SetOnValueChanged([ctx, key, refresh](const std::string& valStr) {
-            if (key == "resolution")
+            if (key == "resolution" || key == "pixels")
             {
                 const auto parsed = ParseInt(valStr);
                 if (parsed.has_value())
@@ -320,6 +339,8 @@ void AddFieldRow(UIElement* parent, const InspectorContext& ctx, const ProcThree
         const double minV = f.Min;
         const double maxV = f.Max;
         const double scale = (f.Scale != 0.0) ? f.Scale : 1.0;
+        if (key == "pixels" || key == "growSeconds" || key == "yearSeconds")
+            fieldRaw->SetRange(static_cast<int>(minV), static_cast<int>(maxV));
 
         struct IntDragSession
         {
@@ -412,100 +433,111 @@ void AddFieldRow(UIElement* parent, const InspectorContext& ctx, const ProcThree
     }
 }
 
-void AddHostWindSection(UIElement* parent, const InspectorContext& ctx, const Components::ProcThreeTree& comp)
+// Only the wind field belongs to the gesture. Restoring whole component bytes would also
+// restore GPU handles and a recipe store ID that may have changed since the edit.
+template<typename T>
+auto HostFieldWriter(const InspectorContext& ctx, const char* label, T Components::ProcThreeTree::*member)
 {
-    Foldout* section = AddNativeSection(parent, "wind/host", "Host Wind & LODs", true);
+    using Target = Editor::HistorySnapshotTarget;
+    struct State
+    {
+        Editor::HistoryWorldRef World;
+        ECS::EntityHandle Entity;
+        Editor::EditorChangeNotifications* Notifications;
+        T Components::ProcThreeTree::*Member;
+
+        bool Write(T value) const
+        {
+            ECS::World* world = World.Resolve();
+            auto* plant = world ? world->GetComponentForWrite<Components::ProcThreeTree>(Entity) : nullptr;
+            if (!plant)
+                return false;
+            plant->*Member = value;
+            return true;
+        }
+    };
+    const State state{Editor::HistoryWorldRef(ctx.GetWorld ? ctx.GetWorld() : ctx.World), ctx.Entity,
+                      ctx.ChangeNotifications, member};
+    const Target target(state,
+        [](const State& s, Target::Snapshot& out) {
+            ECS::World* world = s.World.Resolve();
+            const auto* plant = world ? world->GetComponent<Components::ProcThreeTree>(s.Entity) : nullptr;
+            if (!plant)
+                return false;
+            out.resize(sizeof(T));
+            std::memcpy(out.data(), &(plant->*s.Member), sizeof(T));
+            return true;
+        },
+        [](const State& s, const Target::Snapshot& bytes) {
+            if (bytes.size() != sizeof(T))
+                return false;
+            T value{};
+            std::memcpy(&value, bytes.data(), sizeof(T));
+            return s.Write(value);
+        },
+        [](const State& s, Editor::EditChangeKind kind) {
+            Editor::EditorChangeNotifications* changes = s.Notifications;
+            if (ECS::World* world = s.World.Resolve(); world && changes)
+                changes->NotifyComponentChange<Components::ProcThreeTree>(world, s.Entity, kind);
+        });
+    auto edit = std::make_shared<Editor::UndoRedoService::InteractiveEdit>();
+    auto write = [undo = ctx.Undo, state, target, edit, label](T value, bool commit) {
+        if (!undo)
+        {
+            if (commit && state.Write(value))
+                target.Notify(Editor::EditChangeKind::Commit);
+            return;
+        }
+        if (!*edit)
+            *edit = undo->BeginInteractiveEdit(label, target);
+        if (!*edit)
+            return;
+        if (!commit)
+        {
+            edit->Preview([&] { state.Write(value); });
+            return;
+        }
+        auto gesture = std::move(*edit);
+        state.Write(value);
+        gesture.Commit();
+    };
+    return std::pair{write, [edit] { edit->Cancel(); }};
+}
+
+void AddHostWindSection(UIElement* parent, const InspectorContext& ctx, const Components::ProcThreeTree& comp,
+                        bool windOnly = false)
+{
+    using Plant = Components::ProcThreeTree;
+    Foldout* section = AddNativeSection(parent, "wind/host", windOnly ? "Wind" : "Host Wind & LODs", true);
     if (!section)
         return;
     UIElement* body = section->GetContentContainer();
     if (!body)
         return;
 
-    auto makeToggle = [&](const char* label, bool initial, auto setter) {
-        UIElement* row = InspectorUI::AddRow(body);
-        InspectorUI::AddLabel(row, label);
-        UIElement* fieldCell = InspectorUI::AddFieldContainer(row);
-        auto t = std::make_unique<Toggle>();
-        t->SetChecked(initial);
-        t->SetOnValueChanged([ctx, setter](const bool& v) {
-            ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
-            if (!world || !world->IsValid(ctx.Entity))
-                return;
-            if (const auto* c = world->GetComponent<Components::ProcThreeTree>(ctx.Entity))
-            {
-                Components::ProcThreeTree updated = *c;
-                setter(updated, v);
-                world->AddComponentImmediate(ctx.Entity, updated);
-                NotifyProcThreeTreeChanged(ctx.ChangeNotifications, world, ctx.Entity);
-            }
-        });
-        fieldCell->AddChild(std::move(t));
+    auto makeToggle = [&](const char* label, bool Plant::*member) {
+        const auto writer = HostFieldWriter(ctx, label, member).first;
+        const auto commit = [writer](bool value) { writer(value, true); };
+        InspectorDrag::AddToggleRow(body, label, comp.*member, commit);
+    };
+    auto makeFloat = [&](const char* label, float Plant::*member, float minValue, float maxValue) {
+        const auto [writer, cancel] = HostFieldWriter(ctx, label, member);
+        auto* slider = InspectorDrag::AddSliderRow(body, label, comp.*member, minValue, maxValue).second;
+        slider->SetStep(0.01f);
+        slider->SetOnValueChanging([writer](float value) { writer(value, false); });
+        slider->SetOnValueChanged([writer](float value) { writer(value, true); });
+        slider->SetOnCancel(cancel);
     };
 
-    auto makeFloat = [&](const char* label, float initial, float minV, float maxV, auto setter) {
-        UIElement* row = InspectorUI::AddRow(body);
-        InspectorUI::AddLabel(row, label);
-        UIElement* fieldCell = InspectorUI::AddFieldContainer(row);
-        auto* s = InspectorDrag::AddInspectorSlider(fieldCell, initial, minV, maxV, 0.01f, true);
-        if (s)
-        {
-            auto initialVal = std::make_shared<float>(initial);
-            auto active = std::make_shared<bool>(false);
-            s->SetOnValueChanging([ctx, setter, initialVal, active](const float& v) {
-                ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
-                if (!world || !world->IsValid(ctx.Entity))
-                    return;
-                if (const auto* c = world->GetComponent<Components::ProcThreeTree>(ctx.Entity))
-                {
-                    if (!*active)
-                    {
-                        *active = true;
-                        *initialVal = v;
-                    }
-                    Components::ProcThreeTree updated = *c;
-                    setter(updated, v);
-                    world->AddComponentImmediate(ctx.Entity, updated);
-                    NotifyProcThreeTreePreview(ctx.ChangeNotifications, world, ctx.Entity);
-                }
-            });
-            s->SetOnCancel([ctx, setter, initial, active]() {
-                if (!*active)
-                    return;
-                *active = false;
-                ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
-                if (!world || !world->IsValid(ctx.Entity))
-                    return;
-                if (const auto* c = world->GetComponent<Components::ProcThreeTree>(ctx.Entity))
-                {
-                    Components::ProcThreeTree updated = *c;
-                    setter(updated, initial);
-                    world->AddComponentImmediate(ctx.Entity, updated);
-                    NotifyProcThreeTreePreview(ctx.ChangeNotifications, world, ctx.Entity);
-                }
-            });
-            s->SetOnValueChanged([ctx, setter, active](const float& v) {
-                *active = false;
-                ECS::World* world = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
-                if (!world || !world->IsValid(ctx.Entity))
-                    return;
-                if (const auto* c = world->GetComponent<Components::ProcThreeTree>(ctx.Entity))
-                {
-                    Components::ProcThreeTree updated = *c;
-                    setter(updated, v);
-                    world->AddComponentImmediate(ctx.Entity, updated);
-                    NotifyProcThreeTreeChanged(ctx.ChangeNotifications, world, ctx.Entity);
-                }
-            });
-        }
-    };
-
-    makeToggle("Wind Enabled", comp.WindEnabled, [](Components::ProcThreeTree& c, bool v) { c.WindEnabled = v; });
-    makeToggle("Use Scene Wind Volumes", comp.UseSceneWindVolumes, [](Components::ProcThreeTree& c, bool v) { c.UseSceneWindVolumes = v; });
-    makeFloat("Wind Strength", comp.WindStrength, 0.0f, 2.0f, [](Components::ProcThreeTree& c, float v) { c.WindStrength = v; });
-    makeFloat("Wind Speed", comp.WindSpeed, 0.0f, 4.0f, [](Components::ProcThreeTree& c, float v) { c.WindSpeed = v; });
-    makeFloat("Leaf Flutter", comp.WindFlutter, 0.0f, 2.0f, [](Components::ProcThreeTree& c, float v) { c.WindFlutter = v; });
-    makeFloat("Wind Direction (deg)", comp.WindDirectionDeg, -180.0f, 180.0f, [](Components::ProcThreeTree& c, float v) { c.WindDirectionDeg = v; });
-    makeToggle("Generate LODs", comp.GenerateLODs, [](Components::ProcThreeTree& c, bool v) { c.GenerateLODs = v; });
+    makeToggle("Wind Enabled", &Plant::WindEnabled);
+    makeToggle("Use Scene Wind Volumes", &Plant::UseSceneWindVolumes);
+    makeFloat("Wind Strength", &Plant::WindStrength, 0.0f, 2.0f);
+    makeFloat("Wind Speed", &Plant::WindSpeed, 0.0f, 4.0f);
+    makeFloat("Leaf Flutter", &Plant::WindFlutter, 0.0f, 2.0f);
+    makeFloat("Wind Direction (deg)", &Plant::WindDirectionDeg, -180.0f, 180.0f);
+    if (windOnly)
+        return;
+    makeToggle("Generate LODs", &Plant::GenerateLODs);
     {
         UIElement* row = InspectorUI::AddRow(body);
         InspectorUI::AddLabel(row, "Far Impostor");
@@ -572,7 +604,7 @@ void AddHostWindSection(UIElement* parent, const InspectorContext& ctx, const Co
             applyPercent(pct, false);
         });
     }
-    makeToggle("Generate Colliders", comp.GenerateColliders, [](Components::ProcThreeTree& c, bool v) { c.GenerateColliders = v; });
+    makeToggle("Generate Colliders", &Plant::GenerateColliders);
     {
         UIElement* row = InspectorUI::AddRow(body);
         InspectorUI::AddLabel(row, "Collider Mode");
@@ -633,6 +665,8 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
         return;
     }
 
+    const bool stylized = desc.Kind == "stylized";
+
     // Visual species/preset hero preview card
     auto hero = std::make_unique<UIElement>();
     hero->AddClass("procthreetree-inspector-hero");
@@ -692,6 +726,7 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
 
     // Seed row using native label/field layout
     auto seedField = std::make_unique<IntField>();
+    seedField->SetRange(0, 999999);
     seedField->SetValueWithoutNotify(desc.Seed);
     seedField->SetOnValueChanged([ctx](const int& v) {
         CommitRecipePatch(ctx, "seed", std::clamp(v, 0, 999999));
@@ -699,7 +734,7 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
     InspectorUI::AddFieldRow(ctx.Parent, "Seed", std::move(seedField),
                              "Deterministic seed for procedural growth.");
 
-    if (!desc.IsRock && !desc.IsNature && !desc.IsCard)
+    if (!stylized && !desc.IsRock && !desc.IsNature && !desc.IsCard)
     {
         bool weldEnabled = true;
         float weldRadius = 1.0f;
@@ -774,9 +809,19 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
     actionStrip->AddClass("procthreetree-action-strip");
 
     auto openStudio = MakeCompactActionButton(
-        "Open Preset Library", "procthreetree-action-studio",
-        "Open the full Preset Library studio panel.");
-    openStudio->SetOnClick([](UIEvent&) {
+        stylized ? "Edit specimen" : "Open Preset Library", "procthreetree-action-studio",
+        stylized ? "Edit the habitat, specimen, and style reference." : "Open the full Preset Library studio panel.");
+    openStudio->SetOnClick([ctx, stylized](UIEvent&) {
+        if (stylized)
+        {
+            auto* activeWorld = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
+            if (!activeWorld || !activeWorld->IsValid(ctx.Entity))
+                return;
+            const auto* plant = activeWorld->GetComponent<Components::ProcThreeTree>(ctx.Entity);
+            if (!plant)
+                return;
+            ProcThreeTreeStudioPanel::RequestFocusPreset("stylized", ProcThreeTree::GetRecipeJson(*plant));
+        }
         Editor::EditorPanelRegistry::Get().OpenPanel("ProcThreeTreeStudio");
     });
 
@@ -792,12 +837,8 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
     const std::string species = desc.Species;
     auto resetBtn = MakeCompactActionButton(
         "Reset", "inspector-action-restart",
-        "Reset this plant recipe back to species defaults.");
-    resetBtn->SetOnClick([ctx, species](UIEvent&) {
-        std::string freshJson;
-        std::string err;
-        if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(species, "{}", freshJson, err))
-            return;
+        "Reset this recipe to its defaults.");
+    resetBtn->SetOnClick([ctx, species, stylized](UIEvent&) {
         ECS::World* w = ctx.GetWorld ? ctx.GetWorld() : ctx.World;
         if (!w || !w->IsValid(ctx.Entity))
             return;
@@ -805,6 +846,19 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
         if (!c)
             return;
         const std::string old = ProcThreeTree::GetRecipeJson(*c);
+        std::string freshJson;
+        std::string error;
+        if (stylized)
+        {
+            const auto current = nlohmann::json::parse(old, nullptr, false);
+            if (!current.is_object() || !current.contains("specimen") || !current.at("specimen").is_number_integer())
+                return;
+            freshJson = ProcThreeTree::VegetationRecipe(current.at("specimen").get<int>());
+        }
+        else if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(species, "{}", freshJson, error))
+            return;
+        if (freshJson.empty() || freshJson == old)
+            return;
         if (ctx.Undo)
             ctx.Undo->Execute(std::make_unique<ModifyProcThreeTreeRecipeCommand>(
                 w, ctx.Entity, old, freshJson, "Reset Preset Library Recipe", ctx.ChangeNotifications));
@@ -824,7 +878,7 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
     InspectorUI::AddActionRow(ctx.Parent, "procthreetree-actions-row")->AddChild(std::move(actionStrip));
 
     // Matsynth procedural PBR surface material override
-    if (ProcThreeTree::IsMatsynthAvailable())
+    if (!stylized && ProcThreeTree::IsMatsynthAvailable())
     {
         Foldout* matSection = AddNativeSection(ctx.Parent, "matsynth_surface", "Surface Material (Matsynth)", false);
         if (UIElement* matBody = matSection ? matSection->GetContentContainer() : nullptr)
@@ -865,10 +919,10 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
         }
     }
 
-    // Data-driven native sections for all 4 upstream tabs (Shape, Material, LODs, Wind)
+    // Show the sections supplied by this recipe.
     for (const auto& tab : desc.Tabs)
     {
-        Foldout* tabSection = AddNativeSection(ctx.Parent, tab.Id, tab.Label, tab.Id == "shape");
+        Foldout* tabSection = AddNativeSection(ctx.Parent, tab.Id, tab.Label, stylized || tab.Id == "shape");
         if (!tabSection)
             continue;
         UIElement* tabBody = tabSection->GetContentContainer();
@@ -892,6 +946,8 @@ void BuildProcThreeTreeInspector(const InspectorContext& ctx)
             AddHostWindSection(tabBody, ctx, compCopy);
         }
     }
+    if (stylized)
+        AddHostWindSection(ctx.Parent, ctx, *comp, true);
 }
 
 } // namespace GameEngine::ProcThreeTreeEditor

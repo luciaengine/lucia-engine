@@ -239,9 +239,12 @@ StagingWorldPassRG StagingViewPool::DeclareWorldPass(StagingViewHandle handle, R
     const uint32 width = entry.Width;
     const uint32 height = entry.Height;
     const uint32 defaultSamples = std::max(1u, m_RenderServices.GetDefaultMSAASampleCount());
-    const uint32 samples = entry.PreferredMaxSamples > 0
-                               ? std::max(1u, std::min(defaultSamples, entry.PreferredMaxSamples))
-                               : defaultSamples;
+    const uint32 capped = entry.PreferredMaxSamples > 0
+                              ? std::min(defaultSamples, entry.PreferredMaxSamples)
+                              : defaultSamples;
+    // WebGPU supports only 1x and 4x. Orbit previews cap MSAA at 2x, so
+    // use a single sample for both their textures and their draw pipelines.
+    const uint32 samples = device->GetAPI() == Rendering::GraphicsAPI::WebGPU && capped < 4u ? 1u : capped;
     const bool msaa = samples > 1u;
     // Without MSAA the single-sample colour is the HDR target.
     const Pipeline::ViewTargetNamesRG names{msaa ? entry.ColorMsaaTargetName.c_str() : entry.HdrTargetName.c_str(),

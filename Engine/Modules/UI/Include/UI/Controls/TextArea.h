@@ -10,6 +10,8 @@
 #include "UI/ITextMeasurable.h"
 #include "UI/TextCursor.h"
 
+namespace GameEngine::UI { class TextEditHistory; }
+
 namespace GameEngine {
 namespace Rendering { namespace Text { class FontAtlas; } }
 
@@ -200,6 +202,7 @@ private:
     void ApplyHostWrite(const std::string& value, bool notify);
     void WriteEditedValue(const std::string& value);
 
+    std::unique_ptr<UI::TextEditHistory> m_EditHistory;
     UI::CaretForceVisibleDeadline m_CaretForceVisible;
     std::function<void()> m_OnSubmit;
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/Rendering/DepthDrawRecorder.h"
+#include "Engine/Rendering/MaterialPrewarmPolicy.h"
 #include "Engine/Rendering/ParallaxReliefDepth.h"
 #include "Rendering/Materials/MaterialAlphaMode.h"
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
@@ -73,7 +74,8 @@ inline Vector<Rendering::ShaderVariantKey> MaterialPrewarmVariantKeys(
     const Rendering::ShaderVariantKey& base, Rendering::MaterialKeyword worldPass,
     bool customVertexShader, MaterialAlphaMode alphaMode, bool ignoresVertexColor = false,
     std::span<const Rendering::VertexAttributeFlags> layouts = kPrewarmMeshLayouts,
-    std::span<const Rendering::MaterialKeyword> passesWithoutPrepass = kPrewarmPassesWithoutPrepass)
+    std::span<const Rendering::MaterialKeyword> passesWithoutPrepass = kPrewarmPassesWithoutPrepass,
+    MaterialPrewarmPolicy policy = MaterialPrewarmPolicy::Full)
 {
     using Rendering::MaterialKeyword;
     using Rendering::VertexAttributeFlags;
@@ -88,6 +90,16 @@ inline Vector<Rendering::ShaderVariantKey> MaterialPrewarmVariantKeys(
             keys.push_back(key);
     };
     const bool transmission = Rendering::HasKeyword(base.materialKeywords, MaterialKeyword::Transmission);
+    if (policy == MaterialPrewarmPolicy::StaticColor)
+    {
+        for (const auto layout : {VertexAttributeFlags::StandardMesh, VertexAttributeFlags::StandardMeshWithTangent})
+        {
+            add(layout, worldPass);
+            if (transmission)
+                add(layout, worldPass | MaterialKeyword::SceneColorGrab);
+        }
+        return keys;
+    }
     const MaterialKeyword reliefWithoutPrepass =
         WorldPassReliefDepthKeywords(base.materialKeywords, alphaMode, ReliefDepthSource::NoPrepass);
     add(base.vertexFlags, MaterialKeyword::None);

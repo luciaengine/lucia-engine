@@ -84,7 +84,18 @@ find_path(GE_THREEJS_STB_INCLUDE_DIR "stb_image.h")
 find_path(GE_THREEJS_WGPU_INCLUDE_DIR NAMES webgpu/webgpu.h)
 find_library(GE_THREEJS_WGPU_LIBRARY NAMES wgpu_native)
 
+# Carry the drawing pipeline in the native module so standalone exports and the
+# editor resolve the same implementation without another npm install.
+set(_three_batch_source "${CMAKE_CURRENT_SOURCE_DIR}/Core/ThirdParty/ThreeRTBatching.js")
+set(_three_batch_header "${CMAKE_BINARY_DIR}/generated/ThreeRTBatchingText.h")
+add_custom_command(
+    OUTPUT "${_three_batch_header}"
+    COMMAND ${CMAKE_COMMAND} "-DSRC=${_three_batch_source}" "-DOUT=${_three_batch_header}"
+        -DSYMBOL=kThreeRTBatchingText -P "${CMAKE_SOURCE_DIR}/cmake/EmbedTextFile.cmake"
+    DEPENDS "${_three_batch_source}" "${CMAKE_SOURCE_DIR}/cmake/EmbedTextFile.cmake"
+    VERBATIM)
 add_library(ThreeJsRuntimeCore STATIC
+    "${_three_batch_header}"
     Core/BrowserShims.cpp
     Core/BrowserShims.h
     Core/GlslTranspiler.cpp
@@ -127,6 +138,7 @@ set_target_properties(ThreeJsRuntimeCore PROPERTIES
     FOLDER "Packages/threejs-runtime")
 target_compile_features(ThreeJsRuntimeCore PUBLIC cxx_std_20)
 target_include_directories(ThreeJsRuntimeCore
+    PRIVATE "${CMAKE_BINARY_DIR}/generated"
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}"
         ${GE_THREEJS_STB_INCLUDE_DIR})
@@ -212,6 +224,7 @@ endif()
 
 if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
     add_executable(ThreeJsRuntimeTests
+        Tests/ThreeJsBatchingTests.cpp
         Tests/ThreeJsRuntimeTests.cpp)
     set_target_properties(ThreeJsRuntimeTests PROPERTIES
         UNITY_BUILD OFF

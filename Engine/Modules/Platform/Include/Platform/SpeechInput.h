@@ -11,11 +11,10 @@ namespace Platform {
 
 // Speech to text from the default microphone, for dictation into a text field.
 //
-// macOS only (the Speech framework); on every other platform IsAvailable() is false and
-// Start() ends at once with a message that says so. A session asks for speech recognition
-// and microphone permission the first time it runs, so the app's Info.plist must carry
-// NSSpeechRecognitionUsageDescription and NSMicrophoneUsageDescription. Every callback runs
-// on the main thread, and none runs after Cancel() or the destructor.
+// Available on macOS and in browsers that expose a speech recognizer. The macOS
+// app needs NSSpeechRecognitionUsageDescription and NSMicrophoneUsageDescription.
+// Browser transcription asks before using a speech service. Every callback runs on
+// the main thread and none runs after Cancel() or the destructor.
 class SpeechInput
 {
 public:
@@ -27,8 +26,8 @@ public:
     {
         // The best transcript of the session so far; each call replaces the previous one.
         std::function<void(const std::string& transcript)> Transcript;
-        // Listening began (true) or the session ended (false), with a line for a status bar
-        // that names the fix when the session could not start.
+        // True while starting or listening. At the end, an empty message means
+        // success and any other message explains why the draft needs review.
         std::function<void(bool listening, const std::string& message)> State;
         // Microphone loudness for a level meter while listening: kLevelCount consecutive
         // time slices of the latest audio buffer, oldest first, each 0 at -65 dB and below
@@ -45,6 +44,9 @@ public:
 
     // Starts a session, ending any running one without its callbacks.
     void Start(Callbacks callbacks);
+    // Let the browser deliver results during the panel update. Native callbacks
+    // arrive on the main queue without polling.
+    void Poll();
     // Stops listening; the last words still arrive before State reports the end.
     void Finish();
     // Ends the session at once, with no further callbacks.

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <fstream>
 #include <limits>
+#include <numbers>
 #include <span>
 #include <string>
 #include <system_error>
@@ -122,6 +123,98 @@ int AppendMaterial(const char* name,
     const int matIdx = static_cast<int>(materials.size());
     materials.push_back(std::move(mat));
     return matIdx;
+}
+
+// Two quadrature pairs animate the slow stem bend and faster, phase-shifted tip motion.
+// The live renderer instead drives the same weights from weather and interaction volumes.
+void AppendBreeze(const Mesh& mesh, const GeneratedAsset& asset, bool fixed, std::vector<uint8_t>& bin,
+                  nlohmann::json& views, nlohmann::json& accessors, nlohmann::json& primitive)
+{
+    using Mathematics::Vector3;
+    constexpr float kTurn = std::numbers::pi_v<float> * 2;
+    const auto& bounds = asset.Bounds;
+    const float height = std::max(0.01f, bounds.halfExtents.y * 2);
+    const float bottom = std::max(0.0f, bounds.center.y - bounds.halfExtents.y);
+    std::vector<Vector3> offsets(mesh.Vertices.size());
+    for (int target = 0; target < 4; ++target)
+    {
+        Vector3 minimum{}, maximum{};
+        for (size_t i = 0; i < offsets.size(); ++i)
+        {
+            const Vertex& v = mesh.Vertices[i];
+            // Wood UV1 can carry a parent bark chart. Only foliage flutters.
+            const float weight = &mesh == &asset.Wood ? 0.0f : mesh.TexCoords1[i * 2];
+            const float h = std::clamp((v.Position[1] - bottom) / height, 0.0f, 1.0f);
+            const float phase = target < 2 ? 0.4f * v.Position[0] + h : kTurn * mesh.TexCoords1[i * 2 + 1];
+            const float amplitude = (target % 2 ? std::sin(phase) : std::cos(phase)) * std::min(height, 2.0f);
+            Vector3 delta;
+            if (!fixed && weight >= 0)
+            {
+                if (asset.MatParams.PixelArt)
+                {
+                    const float pitch = std::max(0.000001f, mesh.TexCoords1[i * 2 + 1]);
+                    const float cycle = kTurn * target * 0.25f + v.Position[2] * 180 / height;
+                    const float steps = std::clamp(0.021f * height / pitch, 1.4f, 4.0f);
+                    delta.x = pitch * std::round(steps * weight * weight * std::sin(cycle + weight));
+                }
+                else if (target < 2)
+                {
+                    const float bend = asset.MatParams.FixedBase ? 0.64f * weight : 1.0f;
+                    delta.x = amplitude * 0.043f * h * h * bend;
+                }
+                else
+                    delta = Vector3{0.011f, 0.009f, asset.MatParams.IsCard ? 0.f : 0.014f} *
+                            (amplitude * weight * std::min(1.0f, h * 5));
+            }
+            offsets[i] = delta;
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                minimum[axis] = std::min(minimum[axis], delta[axis]);
+                maximum[axis] = std::max(maximum[axis], delta[axis]);
+            }
+        }
+        const int view = AppendRaw(bin, views, offsets.data(), offsets.size() * sizeof(Vector3), 34962);
+        primitive["targets"].push_back({{"POSITION", accessors.size()}});
+        accessors.push_back({{"bufferView", view}, {"componentType", 5126}, {"type", "VEC3"},
+                             {"count", offsets.size()}, {"min", {minimum.x,minimum.y,minimum.z}},
+                             {"max", {maximum.x,maximum.y,maximum.z}}});
+    }
+}
+
+nlohmann::json BreezeClip(bool pixel, std::vector<uint8_t>& bin, nlohmann::json& views, nlohmann::json& accessors)
+{
+    constexpr int kKeys = 65;
+    constexpr float kDuration = 4;
+    std::vector<float> times;
+    std::vector<float> weights;
+    for (int i = 0; i < kKeys; ++i)
+    {
+        const float u = static_cast<float>(i) / (kKeys - 1);
+        const float phase = i == kKeys - 1 ? 0.0f : u * std::numbers::pi_v<float> * 2;
+        times.push_back(u * kDuration);
+        if (pixel)
+        {
+            // One baked grid pose per key. A rest beat separates changes in direction.
+            constexpr int kPoses[] = {-1, 0, 0, 1, 1, 0, -1, 2, 2, 3, 3, 2, -1, 0, 1, 0};
+            const int pose = kPoses[(i / 4) % 16];
+            for (int target = 0; target < 4; ++target)
+                weights.push_back(target == pose ? 1.0f : 0.0f);
+            continue;
+        }
+        weights.insert(weights.end(), {std::sin(phase), std::cos(phase), std::sin(phase * 3), std::cos(phase * 3)});
+    }
+    const size_t input = accessors.size();
+    const int timeView = AppendRaw(bin, views, times.data(), times.size() * sizeof(float), 0);
+    const int weightView = AppendRaw(bin, views, weights.data(), weights.size() * sizeof(float), 0);
+    accessors.push_back({{"bufferView", timeView}, {"componentType", 5126}, {"type", "SCALAR"},
+                         {"count", times.size()}, {"min", {0}}, {"max", {kDuration}}});
+    accessors.push_back({{"bufferView", weightView}, {"componentType", 5126}, {"type", "SCALAR"},
+                         {"count", weights.size()}});
+    nlohmann::json clip;
+    clip["name"] = "Breeze";
+    clip["samplers"].push_back({{"input", input}, {"output", input + 1}, {"interpolation", pixel ? "STEP" : "LINEAR"}});
+    clip["channels"].push_back({{"sampler", 0}, {"target", {{"node", 0}, {"path", "weights"}}}});
+    return clip;
 }
 
 void AppendPrimitive(const Mesh& mesh,
@@ -302,6 +395,17 @@ bool ExportGeneratedAssetToGlb(const GeneratedAsset& asset,
                         bin, bufferViews, accessors, primitives);
     }
 
+    nlohmann::json clip;
+    if (asset.Kind == "stylized" && !hasCut &&
+        asset.Wood.TexCoords1.size() == asset.Wood.Vertices.size() * 2 &&
+        asset.Foliage.TexCoords1.size() == asset.Foliage.Vertices.size() * 2)
+    {
+        if (hasWood)
+            AppendBreeze(asset.Wood, asset, asset.MatParams.FixedBase, bin, bufferViews, accessors, primitives[0]);
+        if (hasFoliage)
+            AppendBreeze(asset.Foliage, asset, false, bin, bufferViews, accessors, primitives.back());
+        clip = BreezeClip(asset.MatParams.PixelArt, bin, bufferViews, accessors);
+    }
     AppendPadding4(bin, 0u);
 
     const std::string meshName = asset.Species.empty() ? "TreeGeneratorAsset" : asset.Species;
@@ -320,6 +424,27 @@ bool ExportGeneratedAssetToGlb(const GeneratedAsset& asset,
         {"bufferViews", std::move(bufferViews)},
         {"accessors", std::move(accessors)},
     };
+    if (!clip.is_null())
+    {
+        gltf["animations"].push_back(std::move(clip));
+        gltf["meshes"][0]["weights"] = {0, 0, 0, 0};
+        // Convert the left-handed scene frame to the right-handed export frame once.
+        gltf["nodes"][0]["scale"] = {1, 1, -1};
+    }
+    if (asset.MatParams.PixelArt)
+    {
+        for (auto& sampler : gltf["samplers"])
+        {
+            sampler["magFilter"] = 9728;
+            sampler["minFilter"] = 9728;
+        }
+    }
+    if (asset.MatParams.Unlit)
+    {
+        gltf["extensionsUsed"] = {"KHR_materials_unlit"};
+        for (auto& material : gltf["materials"])
+            material["extensions"]["KHR_materials_unlit"] = nlohmann::json::object();
+    }
     if (!images.empty())
         gltf["images"] = std::move(images);
     if (!textures.empty())

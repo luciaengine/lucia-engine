@@ -226,7 +226,7 @@ class FileWatcher
      *        the extension and excluded-directory filters, with its last write time.
      * @return false when the watcher was asked to stop before the walk finished.
      */
-    bool ForEachWatchedFile(FunctionRef<void(PathText, std::filesystem::file_time_type)> visit);
+    bool ForEachWatchedFile(FunctionRef<void(PathText, std::filesystem::file_time_type, uint64)> visit);
 
     /**
      * @brief One polling scan: diffs the tree against the previous scan and
@@ -238,7 +238,7 @@ class FileWatcher
      * @brief Compare one file that the scan found with the snapshot. Record a change
      *        for ReportScanChanges and change no snapshot entry.
      */
-    void RecordScannedFile(PathText path, std::filesystem::file_time_type lastWrite);
+    void RecordScannedFile(PathText path, std::filesystem::file_time_type lastWrite, uint64 changeTime);
 
     /**
      * @brief Report the changes of a complete scan and apply them to the snapshot.
@@ -349,7 +349,7 @@ class FileWatcher
      */
     bool ForEachWatchedFileUnder(
         const std::filesystem::path& folder, bool wholeSubtree,
-        FunctionRef<void(PathText, std::filesystem::file_time_type)> visit);
+        FunctionRef<void(PathText, std::filesystem::file_time_type, uint64)> visit);
 #endif
 
     /**
@@ -448,6 +448,8 @@ class FileWatcher
         FileIdentity Identity;
         // The number of the last scan that found the file.
         uint64 LastScan;
+        // POSIX stat also reports a change time independent of the last write time.
+        uint64 ChangeTime = 0;
     };
     // Keyed by the native path text, so a scan finds an entry from the text it walked and builds no
     // path for a file that did not change: libstdc++ allocates a component list for each path.

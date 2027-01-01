@@ -97,6 +97,22 @@ void ReadFloat32View(JSContext* context, JSValueConst view, FunctionRef<void(std
     JS_FreeValue(context, buffer);
 }
 
+bool ReadInstanceMatrices(JSContext* context, JSValueConst item, JSAtom key, WebGLRecordedDraw& draw)
+{
+    JSValue matrices = JS_GetProperty(context, item, key);
+    if (JS_IsUndefined(matrices))
+    {
+        JS_FreeValue(context, matrices);
+        return true;
+    }
+    ReadFloat32View(context, matrices, [&draw](std::span<const uint8_t> bytes) {
+        if (bytes.size() == static_cast<size_t>(draw.InstanceCount) * WebGLRecordedDraw::kInstanceMatrixBytes)
+            draw.InstanceMatrixBytes.assign(bytes.begin(), bytes.end());
+    });
+    JS_FreeValue(context, matrices);
+    return !draw.InstanceMatrixBytes.empty();
+}
+
 std::string GetStringProp(JSContext* ctx, JSValueConst obj, const char* name)
 {
     JSValue v = JS_GetPropertyStr(ctx, obj, name);
@@ -250,7 +266,7 @@ uint32_t ReadFloatArrayFast(JSContext* ctx, JSValueConst arr, JSAtom lengthAtom,
     return n;
 }
 
-const char* kWebGLShimScript = R"JS(
+const char* kWebGLShimPrelude = R"JS(
 (function(global) {
     const _identityMat4 = new Float32Array([1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1]);
     const _camPosScratch = new Float32Array(4);
@@ -751,6 +767,11 @@ const char* kWebGLShimScript = R"JS(
 
     global.__luciaSyncMirrorFromScene = function(scene, camera) {
         if (_inSyncMirror || !scene || typeof scene !== 'object') return;
+        // Shadow cascades reuse the outer render's world matrices. Mirroring
+        // them again would also replace the app camera with a light camera.
+        if (scene.overrideMaterial?.isShadowPassMaterial) return;
+        const mirrorEnabled = __luciaMirrorEnabled();
+        if (!mirrorEnabled && (!camera || _reportedStandaloneAppCam)) return;
         _inSyncMirror = true;
         try {
             if (typeof scene.updateMatrixWorld === 'function') scene.updateMatrixWorld(true);
@@ -768,7 +789,7 @@ const char* kWebGLShimScript = R"JS(
                 __luciaReportAppCamera(_appCamPosScratch, _appCamFwdScratch, Number(camera.fov) || 45,
                                        Number(camera.near) || 0.11, Number(camera.far) || 1900);
             }
-            _syncSceneMirrorGraph(scene, camera);
+            if (mirrorEnabled) _syncSceneMirrorGraph(scene, camera);
         } finally {
             _inSyncMirror = false;
         }
@@ -920,7 +941,7 @@ const char* kWebGLShimScript = R"JS(
         return rt.__luciaGlRtId;
     }
 
-    function ensureGeometry(obj) {
+    function ensureGeometry(obj, drawHasMatrices = false) {
         const geom = obj.geometry;
         if (!geom) return { id: 0, count: 0, firstVertex: 0, indexed: false };
         if (!geom.__luciaGlGeomId) {
@@ -989,7 +1010,7 @@ const char* kWebGLShimScript = R"JS(
             __luciaGlSetGeometryAttr(gid, name, f32, itemSize, count, Boolean(attr.isInstancedBufferAttribute));
             geom.__luciaGlAttrVers[name] = ver;
         }
-        if (obj.isInstancedMesh && obj.instanceMatrix && obj.instanceMatrix.array) {
+        if (!drawHasMatrices && obj.isInstancedMesh && obj.instanceMatrix && obj.instanceMatrix.array) {
             const im = obj.instanceMatrix;
             const ver = im.version | 0;
             if (geom.__luciaGlInstVer !== ver) {
@@ -1028,7 +1049,7 @@ const char* kWebGLShimScript = R"JS(
         return { id: gid, count, firstVertex, indexed };
     }
 
-    function buildBuiltinMaterialSpec(mat, isPoints) {
+    function buildBuiltinMaterialSpec(mat, isPoints, instanceAttributes) {
         const useLit = Boolean(
             mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial || mat.isMeshLambertMaterial ||
             mat.isMeshPhongMaterial
@@ -1043,6 +1064,19 @@ const char* kWebGLShimScript = R"JS(
                 void main() {
                     gl_PointSize = _ge_ptSize;
                     gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+                }
+              `
+            : instanceAttributes ? `
+                varying vec2 _ge_vUv;
+                varying vec3 _ge_vNormal;
+                void main() {
+                    mat4 mv = modelViewMatrix * instanceMatrix;
+                    _ge_vUv = ${hasMap && instanceAttributes.uv ? 'uv' : 'vec2(0.0)'};
+                    ${useLit && instanceAttributes.normal ? `
+                    mat3 basis = mat3(mv);
+                    mat3 n = abs(determinant(basis)) > 1e-12 ? transpose(inverse(basis)) : mat3(1.0);
+                    _ge_vNormal = normalize(n * normal);` : '_ge_vNormal = vec3(0.0);'}
+                    gl_Position = projectionMatrix * mv * vec4(position, 1.0);
                 }
               `
             : `
@@ -1104,7 +1138,7 @@ const char* kWebGLShimScript = R"JS(
         return u;
     }
 
-    function ensureProgram(mat, isPoints) {
+    function ensureProgram(mat, isPoints, instanceAttributes = null, allowFallback = false) {
         if (!mat) return 0;
         const ptFlag = isPoints ? 1 : 0;
         const isDepth = Boolean(mat.isMeshDepthMaterial);
@@ -1117,10 +1151,32 @@ const char* kWebGLShimScript = R"JS(
             fs = String(mat.fragmentShader || '');
             defs = mat.defines ? Object.entries(mat.defines).map(([k, v]) => [String(k), String(v)]) : [];
         } else if (!isDepth) {
-            const spec = buildBuiltinMaterialSpec(mat, isPoints);
+            const spec = buildBuiltinMaterialSpec(mat, isPoints, instanceAttributes);
             vs = spec.vs;
             fs = spec.fs;
             defs = spec.defs;
+        }
+        // A material can be shared by ordinary and instanced draws in one pass.
+        if (instanceAttributes) {
+            const key = JSON.stringify(defs) + '|' + Boolean(instanceAttributes.normal) + '|' + Boolean(instanceAttributes.uv);
+            const programs = mat.__luciaGlInstancePrograms ??= new Map();
+            const cached = programs.get(key);
+            if (!mat.needsUpdate && (cached || (allowFallback && cached === 0))) return cached;
+            let id;
+            try {
+                id = __luciaGlCompileProgram(vs, fs, defs, false, false);
+            } catch (error) {
+                if (!allowFallback) throw error;
+                console.warn('Automatic batching shader unavailable. Drawing meshes separately.', error);
+                programs.set(key, 0);
+                return 0;
+            }
+            if (id > 0) {
+                programs.set(key, id);
+                mat.needsUpdate = false;
+                ensureProgramSamplers(id);
+            }
+            return id;
         }
         if (!mat.needsUpdate && mat.__luciaGlProgId && defs.length === 0 && mat.__luciaGlPts === ptFlag) {
             return mat.__luciaGlProgId;
@@ -1139,6 +1195,123 @@ const char* kWebGLShimScript = R"JS(
             ensureProgramSamplers(id);
         }
         return id;
+    }
+
+)JS";
+
+const char* kWebGLShimRenderer = R"JS(
+    function makeDraw(node, mat, batchMatrices = null) {
+        let matrices = batchMatrices;
+        if (node.isInstancedMesh && !mat.isShaderMaterial && !mat.isMeshDepthMaterial) {
+            const count = node.count | 0;
+            const source = node.instanceMatrix?.array;
+            if (!(source instanceof Float32Array) || count <= 0 || count * 16 > source.length) return null;
+            matrices = source.subarray(0, count * 16);
+        }
+        const isPts = Boolean(node.isPoints);
+        const progId = ensureProgram(mat, isPts, matrices ? node.geometry.attributes : null, Boolean(batchMatrices));
+        const gInfo = ensureGeometry(node, Boolean(matrices));
+        if (progId <= 0 || gInfo.id <= 0 || gInfo.count <= 0) return null;
+        const modelMat = node.matrixWorld ? node.matrixWorld.elements : _identityMat4;
+        const instCount = matrices ? matrices.length / 16 : node.isInstancedMesh
+            ? (node.count | 0)
+            : (node.geometry.isInstancedBufferGeometry ? Math.max(1, node.geometry.instanceCount | 0) : 1);
+
+        const matUniforms = (mat.isShaderMaterial || mat.isMeshDepthMaterial)
+            ? (mat.uniforms || null)
+            : buildBuiltinUniforms(mat, isPts);
+        if (matUniforms) {
+            const samplers = ensureProgramSamplers(progId);
+            for (let s = 0; s < samplers.length; ++s) {
+                const entry = matUniforms[samplers[s]];
+                if (entry && entry.value && entry.value.isTexture) {
+                    syncTexture(entry.value);
+                }
+            }
+        }
+
+        const item = {
+            programId: progId,
+            geometryId: gInfo.id,
+            drawCount: gInfo.count,
+            firstVertex: gInfo.firstVertex,
+            instanceCount: instCount,
+            indexed: gInfo.indexed,
+            isPoints: isPts,
+            renderOrder: node.renderOrder || 0,
+            side: mat.side ?? 0,
+            depthTest: mat.depthTest !== false,
+            depthWrite: mat.depthWrite !== false,
+            blending: mat.blending === 2 ? 2 : (mat.transparent ? 1 : 0),
+            modelMatrix: batchMatrices ? _identityMat4 : modelMat,
+            uniforms: matUniforms,
+        };
+        if (matrices) item.instanceMatrices = matrices;
+        return item;
+    }
+
+    function canBatchMesh(node) {
+        const mat = node.material;
+        const geom = node.geometry;
+        if (!node.isMesh || node.isInstancedMesh || node.isSkinnedMesh || node.isBatchedMesh ||
+            node.morphTargetInfluences?.length || node.userData?.threeRTBatch === false ||
+            !node.matrixWorld?.elements || geom.isInstancedBufferGeometry || !geom.attributes?.position ||
+            (geom.index && geom.drawRange?.start > 0) || Array.isArray(mat)) return false;
+        if (!(mat.isMeshBasicMaterial || mat.isMeshStandardMaterial || mat.isMeshLambertMaterial || mat.isMeshPhongMaterial) ||
+            mat.isShaderMaterial || mat.isMeshDepthMaterial || mat.transparent || mat.transmission > 0 ||
+            mat.alphaTest || mat.alphaHash || mat.wireframe || mat.stencilWrite || mat.polygonOffset ||
+            mat.depthWrite === false || mat.depthTest === false || mat.colorWrite === false ||
+            mat.depthFunc !== 3 || (mat.blending !== 1 && mat.blending !== 0)) return false;
+        for (const name in geom.attributes) {
+            const attr = geom.attributes[name];
+            if (!attr || attr.isInstancedBufferAttribute || attr.data?.isInstancedInterleavedBuffer) return false;
+        }
+        return !hasCustomMaterialHook(mat, 'onBeforeCompile') && !hasCustomMaterialHook(mat, 'onBeforeRender') &&
+            !hasCustomMaterialHook(node, 'onBeforeRender') && !hasCustomMaterialHook(node, 'onAfterRender');
+    }
+
+    function batchOpaque(nodes, minimum, stats) {
+        minimum = Number.isFinite(minimum) ? Math.max(2, Math.floor(minimum)) : 4;
+        // Only reorder ordinary depth-writing meshes inside a single render order.
+        const byGeometry = new Map();
+        const groups = new Array(nodes.length);
+        for (let i = 0; i < nodes.length; ++i) {
+            const node = nodes[i];
+            if (!canBatchMesh(node)) {
+                byGeometry.clear();
+                continue;
+            }
+            if (i && node.renderOrder !== nodes[i - 1].renderOrder) byGeometry.clear();
+            let byMaterial = byGeometry.get(node.geometry);
+            if (!byMaterial) byGeometry.set(node.geometry, byMaterial = new Map());
+            let group = byMaterial.get(node.material);
+            if (!group) byMaterial.set(node.material, group = []);
+            group.push(node);
+            groups[i] = group;
+        }
+
+        const draws = [];
+        for (let i = 0; i < nodes.length; ++i) {
+            const node = nodes[i];
+            const group = groups[i];
+            if (group && group.length >= minimum) {
+                if (group[0] !== node) continue;
+                const matrices = new Float32Array(group.length * 16);
+                for (let j = 0; j < group.length; ++j) matrices.set(group[j].matrixWorld.elements, j * 16);
+                const draw = makeDraw(node, node.material, matrices);
+                if (draw) {
+                    draws.push(draw);
+                    stats.batched += group.length;
+                    ++stats.batches;
+                    continue;
+                }
+                // Failed variant compilation must leave all original draws available.
+                group.length = 0;
+            }
+            const draw = makeDraw(node, Array.isArray(node.material) ? node.material[0] : node.material);
+            if (draw) draws.push(draw);
+        }
+        return draws;
     }
 
     class NativeWebGLRendererShim {
@@ -1170,6 +1343,9 @@ const char* kWebGLShimScript = R"JS(
             this._perfVisitMs = 0;
             this._perfSubmitMs = 0;
             this._perfDraws = 0;
+            this.__luciaAutoBatching = false;
+            this.__luciaBatchMinimum = 4;
+            this.__luciaBatchStats = { draws: 0, objects: 0, batched: 0, batches: 0, culled: 0 };
             if (params && params.pathTracing) {
                 this.setPathTracing(params.pathTracing);
             }
@@ -1225,6 +1401,8 @@ const char* kWebGLShimScript = R"JS(
         dispose() { this.setAnimationLoop(null); }
 
         render(objectOrScene, camera) {
+            const batchStats = this.__luciaAutoBatching ? this.__luciaBatchStats : null;
+            if (batchStats) batchStats.draws = batchStats.objects = batchStats.batched = batchStats.batches = batchStats.culled = 0;
             if (!objectOrScene || !camera) return;
 
             const rtId = this._renderTarget ? ensureRenderTarget(this._renderTarget) : 0;
@@ -1608,8 +1786,10 @@ const char* kWebGLShimScript = R"JS(
             const _tVis0 = global.performance.now();
             const cullEnabled = isMainScenePass && Boolean(projMat && viewMat);
             if (cullEnabled) _extractFrustumPlanes(projMat, viewMat, _frustumPlanes);
+            // Without a depth attachment even opaque draws depend on submission order.
+            const canBatch = batchStats && this._renderTarget?.depthBuffer !== false;
             let _culled = 0;
-            const opaque = [];
+            let opaque = [];
             const transparent = [];
             const visit = (node) => {
                 if (!node || node.visible === false) return;
@@ -1618,50 +1798,15 @@ const char* kWebGLShimScript = R"JS(
                     if (cullEnabled && !_sphereInFrustum(_frustumPlanes, node)) {
                         ++_culled;
                     } else {
-                    const mat = Array.isArray(node.material) ? node.material[0] : node.material;
-                    if (mat && mat.visible !== false && (mat.isShaderMaterial || mat.isMeshDepthMaterial || mat.isMaterial)) {
-                        const isPts = Boolean(node.isPoints);
-                        const progId = ensureProgram(mat, isPts);
-                        const gInfo = ensureGeometry(node);
-                        if (progId > 0 && gInfo.id > 0 && gInfo.count > 0) {
-                            const modelMat = node.matrixWorld ? node.matrixWorld.elements : _identityMat4;
-                            const instCount = node.isInstancedMesh
-                                ? (node.count | 0)
-                                : (node.geometry.isInstancedBufferGeometry ? Math.max(1, node.geometry.instanceCount | 0) : 1);
-
-                            const matUniforms = (mat.isShaderMaterial || mat.isMeshDepthMaterial)
-                                ? (mat.uniforms || null)
-                                : buildBuiltinUniforms(mat, isPts);
-                            if (matUniforms) {
-                                const samplers = ensureProgramSamplers(progId);
-                                for (let s = 0; s < samplers.length; ++s) {
-                                    const entry = matUniforms[samplers[s]];
-                                    if (entry && entry.value && entry.value.isTexture) {
-                                        syncTexture(entry.value);
-                                    }
-                                }
+                        const mat = Array.isArray(node.material) ? node.material[0] : node.material;
+                        if (mat && mat.visible !== false && (mat.isShaderMaterial || mat.isMeshDepthMaterial || mat.isMaterial)) {
+                            if (canBatch && !mat.transparent) {
+                                opaque.push(node);
+                            } else {
+                                const draw = makeDraw(node, mat);
+                                if (draw) (mat.transparent ? transparent : opaque).push(draw);
                             }
-
-                            const item = {
-                                programId: progId,
-                                geometryId: gInfo.id,
-                                drawCount: gInfo.count,
-                                firstVertex: gInfo.firstVertex,
-                                instanceCount: instCount,
-                                indexed: gInfo.indexed,
-                                isPoints: isPts,
-                                renderOrder: node.renderOrder || 0,
-                                side: mat.side ?? 0,
-                                depthTest: mat.depthTest !== false,
-                                depthWrite: mat.depthWrite !== false,
-                                blending: mat.blending === 2 ? 2 : (mat.transparent ? 1 : 0),
-                                modelMatrix: modelMat,
-                                uniforms: matUniforms,
-                            };
-                            if (mat.transparent) transparent.push(item);
-                            else opaque.push(item);
                         }
-                    }
                     }
                 }
                 if (node.children) {
@@ -1672,8 +1817,14 @@ const char* kWebGLShimScript = R"JS(
             visit(objectOrScene);
 
             if (opaque.length > 1) opaque.sort((a, b) => a.renderOrder - b.renderOrder);
+            if (canBatch) opaque = batchOpaque(opaque, this.__luciaBatchMinimum, batchStats);
             if (transparent.length > 1) transparent.sort((a, b) => a.renderOrder - b.renderOrder);
             for (let i = 0; i < transparent.length; ++i) opaque.push(transparent[i]);
+            if (batchStats) {
+                batchStats.draws = opaque.length;
+                batchStats.objects = opaque.length + batchStats.batched - batchStats.batches;
+                batchStats.culled = _culled;
+            }
 
             _clearRgbaScratch[0] = this._clearR;
             _clearRgbaScratch[1] = this._clearG;
@@ -1828,6 +1979,7 @@ bool NativeWebGLBridge::Install(QuickJsRuntime& runtime, NativeWebGLRenderer& re
     m_AtomDrawCount = JS_NewAtom(m_Context, "drawCount");
     m_AtomFirstVertex = JS_NewAtom(m_Context, "firstVertex");
     m_AtomInstanceCount = JS_NewAtom(m_Context, "instanceCount");
+    m_AtomInstanceMatrices = JS_NewAtom(m_Context, "instanceMatrices");
     m_AtomIndexed = JS_NewAtom(m_Context, "indexed");
     m_AtomIsPoints = JS_NewAtom(m_Context, "isPoints");
     m_AtomSide = JS_NewAtom(m_Context, "side");
@@ -1864,7 +2016,8 @@ bool NativeWebGLBridge::Install(QuickJsRuntime& runtime, NativeWebGLRenderer& re
     m_AtomLength = JS_NewAtom(m_Context, "length");
     m_AtomsInitialized = true;
 
-    return runtime.EvaluateScript(kWebGLShimScript, "<webgl-renderer-shim>", outError);
+    static const std::string script = std::string(kWebGLShimPrelude) + kWebGLShimRenderer;
+    return runtime.EvaluateScript(script, "<webgl-renderer-shim>", outError);
 }
 
 void NativeWebGLBridge::SetEditCameraOverride(const EditCameraOverride& cameraOverride)
@@ -1905,7 +2058,7 @@ void NativeWebGLBridge::Shutdown()
             m_AtomB,               m_AtomElements,      m_AtomIsVector2,    m_AtomIsVector3,
             m_AtomIsVector4,       m_AtomIsQuaternion,  m_AtomIsColor,      m_AtomIsMatrix3,
             m_AtomIsMatrix4,       m_AtomLuciaGlTexId,  m_AtomTexId,        m_AtomFloats,
-            m_AtomIsBool,          m_AtomLength,
+            m_AtomIsBool,          m_AtomLength,        m_AtomInstanceMatrices,
         };
         for (JSAtom a : atoms)
             JS_FreeAtom(m_Context, a);
@@ -2399,6 +2552,8 @@ JSValue NativeWebGLBridge::JsSubmitPass(JSContext* ctx, JSValueConst /*thisVal*/
             draw.DrawCount = static_cast<uint32_t>(JscGetInt(jsc, dObj, self->m_AtomDrawCount, 0));
             draw.FirstVertex = static_cast<uint32_t>(std::max(0, JscGetInt(jsc, dObj, self->m_AtomFirstVertex, 0)));
             draw.InstanceCount = static_cast<uint32_t>(JscGetInt(jsc, dObj, self->m_AtomInstanceCount, 1));
+            if (!ReadInstanceMatrices(ctx, JSValue{dObj}, self->m_AtomInstanceMatrices, draw))
+                continue;
             draw.Indexed = JscGetBool(jsc, dObj, self->m_AtomIndexed, false);
             draw.IsPoints = JscGetBool(jsc, dObj, self->m_AtomIsPoints, false);
             draw.Side = static_cast<WebGLCullSide>(std::clamp(JscGetInt(jsc, dObj, self->m_AtomSide, 0), 0, 2));
@@ -2639,6 +2794,11 @@ JSValue NativeWebGLBridge::JsSubmitPass(JSContext* ctx, JSValueConst /*thisVal*/
             draw.DrawCount = static_cast<uint32_t>(GetIntAtom(ctx, dObj, self->m_AtomDrawCount, 0));
             draw.FirstVertex = static_cast<uint32_t>(std::max(0, GetIntAtom(ctx, dObj, self->m_AtomFirstVertex, 0)));
             draw.InstanceCount = static_cast<uint32_t>(GetIntAtom(ctx, dObj, self->m_AtomInstanceCount, 1));
+            if (!ReadInstanceMatrices(ctx, dObj, self->m_AtomInstanceMatrices, draw))
+            {
+                JS_FreeValue(ctx, dObj);
+                continue;
+            }
             draw.Indexed = GetBoolAtom(ctx, dObj, self->m_AtomIndexed, false);
             draw.IsPoints = GetBoolAtom(ctx, dObj, self->m_AtomIsPoints, false);
             draw.Side = static_cast<WebGLCullSide>(std::clamp(GetIntAtom(ctx, dObj, self->m_AtomSide, 0), 0, 2));

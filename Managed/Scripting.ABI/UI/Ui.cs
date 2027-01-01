@@ -84,7 +84,7 @@ namespace GameEngine.Scripting
         [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
         private static extern unsafe int GE_UIElement_RegisterEvent(ulong instanceId,
             [MarshalAs(UnmanagedType.LPUTF8Str)] string eventName,
-            delegate* unmanaged[Cdecl]<NativeEventData*, nint, void> cb, nint user, out ulong outToken);
+            void* cb, nint user, out ulong outToken);
 
         [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
         private static extern int GE_UIElement_UnregisterEvent(ulong instanceId,

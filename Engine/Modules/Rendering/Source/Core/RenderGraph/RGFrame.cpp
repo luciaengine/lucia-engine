@@ -3,6 +3,7 @@
 #include "Logger/Logger.h"
 #include "Rendering/Core/Pipeline/PipelineCache.h"
 #include "Rendering/Core/Pipeline/PipelineManager.h"
+#include "Rendering/Core/RenderDiagnostics.h"
 #include "Rendering/Core/RenderGraph/RGRealize.h"
 
 #include <algorithm>
@@ -1098,6 +1099,7 @@ void RGFrame::Execute()
 
     const auto compileBegin = RGClock::now();
     m_Graph.Compile();
+    GetGlobalFrameRebuildMeter().NoteRebuild(RendererTableKind::RenderGraphCompile);
     m_Stats.CompileMs = elapsedMs(compileBegin);
 
     std::array<IDevice::GpuSyncToken, kQueueCount> submissions{};

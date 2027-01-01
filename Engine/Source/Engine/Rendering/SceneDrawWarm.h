@@ -4,6 +4,7 @@
 #include "Engine/Rendering/ParallaxReliefDepth.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Rendering/Core/Pipeline/PipelineIdentifiers.h"
+#include "Rendering/Core/RendererProfile.h"
 #include "Rendering/Materials/Shader/ShaderVariantKey.h"
 #include "Types/FlatSet.h"
 #include "Types/Types.h"
@@ -17,6 +18,13 @@ namespace GameEngine::Engine::Renderer
 {
 class Material;
 class RenderServices;
+
+/// Only the GPU scatter emits a second segment for a fading mesh. The CPU draw list
+/// uses one draw per batch, even when the mesh has several levels or a far form.
+inline bool SceneDrawHasCrossfadeTail(const Rendering::RendererProfile& profile, uint32_t levels, bool farTerms)
+{
+    return !profile.IsCompat() && (levels > 1 || farTerms);
+}
 
 /// One colour variant a world pass draws a scene mesh with: the layout the mesh binds, the
 /// keywords of the draw (WorldEntityColorKeywords, plus LodCrossfade for the tail of a mesh with

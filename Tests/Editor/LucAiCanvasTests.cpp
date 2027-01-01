@@ -6,7 +6,6 @@
 
 #include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.h"
 #include "Panels/LucAiCanvas/CanvasBoard/OhMyGameBoardBridge.h"
-#include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
 #include "Panels/ConfirmActionModal.h"
 #include "LoopbackServer.h"
 #include <nlohmann/json.hpp>
@@ -22,8 +21,10 @@
 #include "SharedHeadlessDevice.h"
 #include "Types/StringUtils.h"
 #include "UI/Controls/Button.h"
+#include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Label.h"
 #include "UI/Internal/LayoutAccess.h"
+#include "UI/Layout/ElementOverrideHelpers.h"
 #include "UI/Registration/ElementRegistration.h"
 #include "UI/UIEvents.h"
 #include "UI/UIManager.h"
@@ -251,17 +252,38 @@ TEST(LucAiCanvasTests, StripAndAutoRestoreManualPositionsAfterReload)
 {
     auto graph = Workflow();
     graph.Nodes.front().PositionX = -41.0f;
+    for (auto& node : graph.Nodes)
+        node.Parameters[kFrame] = "story";
+    graph.Extensions[kFrames].AsObject()["story"] = "Story";
+    graph.Extensions["frameOrigin:story"].AsObject()["x"] = -100.f;
+    graph.Extensions["frameOrigin:story"].AsObject()["y"] = -20.f;
+    graph.Extensions["frameWidth:story"] = 600.f;
+    graph.Extensions["frameHeight:story"] = 500.f;
+    graph.Extensions[kFrames].AsObject()["empty"] = "Spare";
+    graph.Extensions["frameOrigin:empty"].AsObject()["x"] = 800.f;
+    graph.Extensions["frameOrigin:empty"].AsObject()["y"] = 120.f;
+    graph.Extensions["frameWidth:empty"] = 400.f;
+    graph.Extensions["frameHeight:empty"] = 300.f;
     const auto measure = [](const Graph::Node&) { return Mathematics::Vector2{300.0f, 190.0f}; };
     ArrangeBoard(graph, "Strip", measure);
+    EXPECT_FALSE(graph.Extensions.contains("frameOrigin:story"));
     EXPECT_LT(graph.FindNode("prompt-input")->PositionY, graph.FindNode("base")->PositionY);
     EXPECT_EQ(graph.Nodes.front().PositionY, graph.FindNode("base")->PositionY);
     EXPECT_LT(graph.Nodes.front().PositionX, graph.FindNode("base")->PositionX);
+    // A drag in the strip can pin its wider row and fill an empty frame.
+    graph.Extensions["frameWidth:story"] = 1200.f;
+    graph.FindNode("base")->Parameters[kFrame] = "empty";
     ArrangeBoard(graph, "Auto", measure);
     Graph::Model saved;
     ASSERT_TRUE(Graph::FromJson(Graph::ToJson(graph), saved));
     ArrangeBoard(saved, "Custom", measure);
     EXPECT_EQ(saved.Nodes.front().PositionX, -41.0f);
     EXPECT_EQ(saved.FindNode("base")->PositionY, 0.0f);
+    EXPECT_EQ(saved.Extensions["frameOrigin:story"].AsObject().GetFloat("x"), -100.f);
+    EXPECT_EQ(saved.Extensions["frameOrigin:story"].AsObject().GetFloat("y"), -20.f);
+    EXPECT_EQ(saved.Extensions.GetFloat("frameWidth:story"), 600.f);
+    EXPECT_EQ(saved.Extensions["frameOrigin:empty"].AsObject().GetFloat("x"), 800.f);
+    EXPECT_EQ(saved.Extensions["frameOrigin:empty"].AsObject().GetFloat("y"), 120.f);
 }
 
 TEST(LucAiCanvasTests, CheckedGroupTakesPersistIndependentlyOfPreviewAndOtherGroups)
@@ -914,6 +936,7 @@ TEST(LucAiCanvasTests, PooledNodeRefreshesThumbnailWhenMediaAppearsOnDisk)
         [](const std::string&, const std::string&) {},
         [](const std::string&, const std::string&) {},
         [](const std::string&) {},
+        [](const std::string&) {},
         [](const std::string&, TextResizePhase, Mathematics::Vector2) { return false; });
     auto* nodeWidget = widget.get();
     manager.GetRootElement()->AddChild(std::move(widget));
@@ -1222,6 +1245,150 @@ TEST(LucAiCanvasTests, FrameHeaderDragCoversFullWidthAndCentersFourGripDots)
     }
 }
 
+namespace
+{
+UIEvent PressNodeHeader(const GraphCanvas& canvas, const Graph::Node& node)
+{
+    float panX, panY, zoom;
+    canvas.GetPanZoom(panX, panY, zoom);
+    return UIEvent{.Id = kEventMouseDown,
+                   .X = canvas.GetLayoutX() + panX + (node.PositionX + 60.f) * zoom,
+                   .Y = canvas.GetLayoutY() + panY + (node.PositionY + 10.f) * zoom};
+}
+
+Mathematics::Rect FirstFrameRect(LucAiCanvasPanel& panel)
+{
+    Mathematics::Rect rect;
+    auto* frame = panel.FindById("one"_sid);
+    EXPECT_TRUE(frame && UI::Layout::TryGetAbsolutePosition(*frame, rect));
+    return rect;
+}
+
+void DragNodeTo(LucAiCanvasPanel& panel, GraphCanvas& canvas, const char* id, float x, float y)
+{
+    auto& graph = *canvas.GetModel();
+    const auto* node = graph.FindNode(id);
+    ASSERT_NE(node, nullptr);
+    const auto original = FirstFrameRect(panel);
+    float panX, panY, zoom;
+    canvas.GetPanZoom(panX, panY, zoom);
+    auto event = PressNodeHeader(canvas, *node);
+    canvas.DispatchEvent(event);
+    event.Id = kEventMouseMove;
+    event.X += 12.f; // Cross the threshold to start the drag.
+    canvas.DispatchEvent(event);
+    event.X += (x - node->PositionX) * zoom;
+    event.Y += (y - node->PositionY) * zoom;
+    canvas.DispatchEvent(event);
+    EXPECT_EQ(FirstFrameRect(panel), original);
+    event.Id = kEventMouseUp;
+    canvas.DispatchEvent(event);
+    panel.GetOwnerManager()->DrainDeferredActionsOnce();
+    panel.Update();
+    EXPECT_EQ(FirstFrameRect(panel), original);
+    EXPECT_EQ(graph.Extensions[kFrames].AsObject().GetString("one"), "Shot one");
+}
+} // namespace
+
+TEST(LucAiCanvasTests, DraggingNodesIntoAndOutOfFramesKeepsTheOriginalFrameEvenWhenEmpty)
+{
+    const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("lucai-frame-membership"));
+    std::filesystem::create_directories(workspace.Path() / "Assets");
+    UIRegistration::RegisterBuiltInControls();
+    EngineCore& engine = EngineCore::GetInstance();
+    if (!engine.IsInitialized())
+    {
+        ApplicationConfig config{};
+        config.AssetDirectory = (workspace.Path() / "Assets").string();
+        config.WorkspaceDirectory = workspace.Path().string();
+        config.EnableEditor = true;
+        ASSERT_TRUE(engine.Initialize(config));
+    }
+    auto& assets = engine.GetAssetManager();
+    AssetSourceDesc source;
+    source.Alias = "editor";
+    source.Root = ApplicationPaths::GetInstallAssetsRoot();
+    assets.RegisterSource(source);
+    assets.WaitForStartupScan("editor");
+
+    UndoRedoService undo;
+    UIManager manager{nullptr, &assets};
+    auto owned = std::make_unique<LucAiCanvasPanel>();
+    auto* panel = owned.get();
+    panel->SetUndoRedoService(&undo);
+    manager.SetRoot(std::move(owned));
+    UILayoutAccess::SetLastLayoutRect(*panel, 0.f, 0.f, 1600.f, 900.f);
+    panel->OnPostLayout();
+    GraphCanvas* canvas = nullptr;
+    for (int attempt = 0; attempt < 200 && !canvas; ++attempt)
+    {
+        assets.Update();
+        manager.DrainDeferredActionsOnce();
+        if (auto* host = panel->FindById("LucAiGraphHost"_sid))
+            for (const auto& child : host->GetChildren())
+                if ((canvas = dynamic_cast<GraphCanvas*>(child.get())))
+                    break;
+        if (!canvas)
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    ASSERT_NE(canvas, nullptr);
+    auto& graph = *canvas->GetModel();
+    graph.Nodes = {Generator("first"), Generator("second"), Generator("third")};
+    graph.Links.clear();
+    graph.Extensions.clear();
+    graph.Nodes[0].PositionX = 100.f;
+    graph.Nodes[1].PositionX = 800.f;
+    graph.Nodes[2].PositionX = 1200.f;
+    for (auto& node : graph.Nodes)
+        node.PositionY = 100.f;
+    graph.Nodes[0].Parameters[kFrame] = "one";
+    graph.Nodes[2].Parameters[kFrame] = "two";
+    graph.Extensions[kFrames].AsObject()["one"] = "Shot one";
+    graph.Extensions[kFrames].AsObject()["two"] = "Shot two";
+    graph.Extensions["frameWidth:one"] = 600.f;
+    graph.Extensions["frameHeight:one"] = 600.f;
+    graph.Extensions["frameHeight:two"] = 600.f;
+    canvas->ReconcileStateWithModel();
+    UILayoutAccess::SetLastLayoutRect(*canvas, 10.f, 20.f, 1500.f, 800.f);
+    canvas->SetPanZoom(32.f, 44.f, 0.75f);
+    auto select = PressNodeHeader(*canvas, graph.Nodes.front());
+    canvas->DispatchEvent(select);
+    select.Id = kEventMouseUp;
+    canvas->DispatchEvent(select);
+    panel->Update();
+
+    const auto original = FirstFrameRect(*panel);
+    ASSERT_FALSE(original.IsEmpty());
+    DragNodeTo(*panel, *canvas, "second", 420.f, 420.f);
+    ASSERT_EQ(Parameter(*graph.FindNode("second"), kFrame), "one");
+    EXPECT_EQ(undo.GetUndoCount(), 1u);
+    undo.Undo();
+    panel->Update();
+    EXPECT_TRUE(Parameter(*graph.FindNode("second"), kFrame).empty());
+    EXPECT_EQ(graph.FindNode("second")->PositionX, 800.f);
+    undo.Redo();
+    panel->Update();
+    EXPECT_EQ(Parameter(*graph.FindNode("second"), kFrame), "one");
+    EXPECT_EQ(FirstFrameRect(*panel), original);
+    DragNodeTo(*panel, *canvas, "first", 800.f, 100.f);
+    EXPECT_TRUE(Parameter(*graph.FindNode("first"), kFrame).empty());
+    DragNodeTo(*panel, *canvas, "second", 1200.f, 420.f);
+    EXPECT_EQ(Parameter(*graph.FindNode("second"), kFrame), "two");
+    DragNodeTo(*panel, *canvas, "first", 200.f, 200.f);
+    EXPECT_EQ(Parameter(*graph.FindNode("first"), kFrame), "one");
+    EXPECT_EQ(undo.GetUndoCount(), 4u);
+
+    canvas->SetSelectedNodeIds({"second", "third"});
+    DragNodeTo(*panel, *canvas, "third", 520.f, 100.f);
+    EXPECT_EQ(Parameter(*graph.FindNode("second"), kFrame), "one");
+    EXPECT_EQ(Parameter(*graph.FindNode("third"), kFrame), "one");
+    EXPECT_EQ(FirstFrameRect(*panel), original);
+    EXPECT_EQ(undo.GetUndoCount(), 5u);
+    undo.Undo();
+    EXPECT_EQ(Parameter(*graph.FindNode("second"), kFrame), "two");
+    EXPECT_EQ(Parameter(*graph.FindNode("third"), kFrame), "two");
+}
+
 TEST(LucAiCanvasTests, LocalQwenImagePlansWithoutACloudBackendAndCarriesStepsAndLora)
 {
     auto graph = Workflow();
@@ -1381,6 +1548,8 @@ TEST(LucAiCanvasTests, ReferenceNodeShowsDropZoneAndOutputNodeShowsResolution)
     UIManager manager{nullptr, &assets};
     manager.SetRoot(std::make_unique<UIElement>());
 
+    std::string requested;
+    NodeRunState state;
     auto widget = std::make_unique<LucAiGraphNode>(
         BoardLayout(&manager), project.Path(),
         [](const std::string&, const std::string&) {},
@@ -1388,7 +1557,9 @@ TEST(LucAiCanvasTests, ReferenceNodeShowsDropZoneAndOutputNodeShowsResolution)
         [](const std::string&, const std::string&) {},
         [](const std::string&, const std::string&) {},
         [](const std::string&) {},
-        [](const std::string&, TextResizePhase, Mathematics::Vector2) { return false; });
+        [&requested](const std::string& id) { requested = id; },
+        [](const std::string&, TextResizePhase, Mathematics::Vector2) { return false; },
+        nullptr, [&state](const std::string&) { return state; });
     auto* nodeWidget = widget.get();
     manager.GetRootElement()->AddChild(std::move(widget));
 
@@ -1396,6 +1567,25 @@ TEST(LucAiCanvasTests, ReferenceNodeShowsDropZoneAndOutputNodeShowsResolution)
     auto refNode = Node("ref-1", kReference, {{kImagePort, Graph::PortDirection::Out, "image", {}, {}}});
     nodeWidget->BindModel(refNode, kGraphKind, visual);
     EXPECT_NE(nodeWidget->FindById("LucAiReferenceDropZone:ref-1"_sid), nullptr);
+    auto* browse = nodeWidget->FindById<Button>("LucAiBrowseReference:ref-1"_sid).Get();
+    ASSERT_NE(browse, nullptr);
+    EXPECT_EQ(browse->GetText(), "Browse");
+    browse->TriggerClick();
+    EXPECT_EQ(requested, "ref-1");
+
+    refNode.Id = "ref-2";
+    nodeWidget->BindModel(refNode, kGraphKind, visual);
+    EXPECT_EQ(nodeWidget->FindById("LucAiBrowseReference:ref-1"_sid), nullptr);
+    browse = nodeWidget->FindById<Button>("LucAiBrowseReference:ref-2"_sid).Get();
+    ASSERT_NE(browse, nullptr);
+    browse->TriggerClick();
+    EXPECT_EQ(requested, "ref-2");
+    state.AnyRunning = true;
+    nodeWidget->BindModel(refNode, kGraphKind, visual);
+    browse = nodeWidget->FindById<Button>("LucAiBrowseReference:ref-2"_sid).Get();
+    ASSERT_NE(browse, nullptr);
+    EXPECT_FALSE(browse->IsEnabled());
+    state.AnyRunning = false;
     const std::filesystem::path editorAssets =
         std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() /
         "Apps/Editor/Assets/UI/panels/LucAiCanvas";
@@ -1413,6 +1603,10 @@ TEST(LucAiCanvasTests, ReferenceNodeShowsDropZoneAndOutputNodeShowsResolution)
     const auto png = Base64Decode(kPngImage);
     ASSERT_TRUE(png);
     ASSERT_TRUE(FileSystem::ReplaceFileContents(mediaPath, std::string(png->begin(), png->end())));
+
+    refNode.Parameters[kFile] = "Assets/LucAI/Generated/sample.png";
+    nodeWidget->BindModel(refNode, kGraphKind, visual);
+    EXPECT_EQ(nodeWidget->FindById("LucAiBrowseReference:ref-2"_sid), nullptr);
 
     auto genNode = Generator("gen-res");
     RecordOutputTake(genNode, "Assets/LucAI/Generated/sample.png");
@@ -1447,6 +1641,7 @@ TEST(LucAiCanvasTests, PromptScrollConsumesWheelBeforeCanvasZoom)
         [](const std::string&, const std::string&) {},
         [](const std::string&, const std::string&) {},
         [](const std::string&, const std::string&) {},
+        [](const std::string&) {},
         [](const std::string&) {},
         [](const std::string&, TextResizePhase, Mathematics::Vector2) { return false; });
     auto* nodeWidget = widget.get();
@@ -1520,7 +1715,7 @@ TEST(LucAiCanvasTests, DiscoverLocalImageLorasFindsQwenAdaptersAndSkipsBaseWeigh
     EXPECT_EQ(found[3].Label, "Shared (custom)");
 }
 
-TEST(LucAiCanvasTests, DefaultViewportUsesUnitZoomWhenNoWorkflowFileExists)
+TEST(LucAiCanvasTests, NewBoardStartsAtUnitZoomAndSavesWireStyleSeparatelyFromVisibility)
 {
     const TestUtils::ScopedTempDir workspace(TestUtils::MakeUniqueTempDirectory("lucai-default-zoom"));
     std::filesystem::create_directories(workspace.Path() / "Assets");
@@ -1575,9 +1770,11 @@ TEST(LucAiCanvasTests, DefaultViewportUsesUnitZoomWhenNoWorkflowFileExists)
     assets.RegisterSource(editorSource);
     assets.WaitForStartupScan("editor");
 
+    UndoRedoService undo;
     UIManager manager{nullptr, &assets};
     auto ownedPanel = std::make_unique<LucAiCanvasPanel>();
     auto* panel = ownedPanel.get();
+    panel->SetUndoRedoService(&undo);
     manager.SetRoot(std::move(ownedPanel));
     UILayoutAccess::SetLastLayoutRect(*panel, 0.0f, 0.0f, 1280.0f, 720.0f);
     panel->OnPostLayout();
@@ -1609,6 +1806,52 @@ TEST(LucAiCanvasTests, DefaultViewportUsesUnitZoomWhenNoWorkflowFileExists)
     float zoom = 0.0f;
     canvas->GetPanZoom(panX, panY, zoom);
     EXPECT_FLOAT_EQ(zoom, 1.0f);
+
+    auto* style = panel->FindById<Dropdown>("LucAiWireStyle"_sid).Get();
+    auto* wires = panel->FindById<Button>("LucAiWires"_sid).Get();
+    auto* save = panel->FindById<Button>("LucAiSave"_sid).Get();
+    ASSERT_NE(style, nullptr);
+    ASSERT_NE(wires, nullptr);
+    ASSERT_NE(save, nullptr);
+    ASSERT_EQ(canvas->GetModel()->Links.size(), 1u);
+    const auto link = canvas->GetModel()->Links.front().Id;
+    canvas->SetSelectedLinkId(link);
+    EXPECT_EQ(canvas->GetWireStyle(), GraphCanvas::WireStyle::Curved);
+    EXPECT_EQ(style->GetSelectedValue(), "Curved");
+    EXPECT_FALSE(undo.CanUndo());
+
+    style->SetSelectedValue("Straight");
+    EXPECT_EQ(canvas->GetWireStyle(), GraphCanvas::WireStyle::Straight);
+    EXPECT_EQ(canvas->GetSelectedLinkId(), link);
+    EXPECT_EQ(undo.GetUndoCount(), 1u);
+    undo.Undo();
+    EXPECT_EQ(canvas->GetWireStyle(), GraphCanvas::WireStyle::Curved);
+    EXPECT_EQ(style->GetSelectedValue(), "Curved");
+    undo.Redo();
+    EXPECT_EQ(canvas->GetWireStyle(), GraphCanvas::WireStyle::Straight);
+    EXPECT_EQ(style->GetSelectedValue(), "Straight");
+
+    wires->TriggerClick();
+    manager.DrainDeferredActionsOnce();
+    EXPECT_TRUE(canvas->HasClass("graph-hide-wires"));
+    EXPECT_TRUE(canvas->GetSelectedLinkId().empty());
+    EXPECT_EQ(canvas->GetWireStyle(), GraphCanvas::WireStyle::Straight);
+    save->TriggerClick();
+    manager.DrainDeferredActionsOnce();
+    std::string saved;
+    Graph::Model restored;
+    ASSERT_TRUE(ReadFileTextShared(workflowPath, saved));
+    ASSERT_TRUE(Graph::FromJson(saved, restored));
+    EXPECT_TRUE(restored.Extensions.GetBool("straightWires"));
+    EXPECT_TRUE(restored.Extensions.GetBool("hideWires"));
+    EXPECT_EQ(restored.Links.size(), 1u);
+
+    style->SetSelectedValue("Curved");
+    EXPECT_TRUE(canvas->HasClass("graph-hide-wires"));
+    wires->TriggerClick();
+    manager.DrainDeferredActionsOnce();
+    EXPECT_FALSE(canvas->HasClass("graph-hide-wires"));
+    EXPECT_EQ(canvas->GetWireStyle(), GraphCanvas::WireStyle::Curved);
 }
 
 TEST(LucAiCanvasTests, NodeRenderSwitchesToPauseAndStopWhileRunning)
@@ -1634,6 +1877,7 @@ TEST(LucAiCanvasTests, NodeRenderSwitchesToPauseAndStopWhileRunning)
         [](const std::string&, const std::string&) {},
         [](const std::string&, const std::string&) {},
         [](const std::string&, const std::string&) {},
+        [](const std::string&) {},
         [](const std::string&) {},
         [](const std::string&, TextResizePhase, Mathematics::Vector2) { return false; },
         nullptr,

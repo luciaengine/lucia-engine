@@ -1352,6 +1352,10 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             }
             // Polyhaven root: show type nodes (HDRIs, Textures, Models) as virtual folders
             if (m_TreeProvider->IsPolyhaven(id)) {
+#if defined(__EMSCRIPTEN__)
+                // A browser project can run offline. Fetch only when the catalog is opened.
+                SchedulePolyhavenCategoriesLoad(m_Context, m_TreeProvider.get(), m_Tree, m_Alive);
+#endif
                 ClearPresetSelection();
                 if (m_SmartFolderController)
                     m_SmartFolderController->ClearSelection();
@@ -3057,9 +3061,11 @@ void AssetsBrowserController::SetAssetsRoot(const std::filesystem::path& dir)
         m_TreeProvider->SetOnlineAssetsAtTop(atTop);
     }
 
+#if !defined(__EMSCRIPTEN__)
     // Load Poly Haven categories into the tree as directories (All, Aerial, Brick, ... under HDRIs/Textures/Models)
-    if (m_TreeProvider && m_Tree && m_TreeProvider->GetOnlineAssetsEnabled())
+    if (m_TreeProvider && m_Tree && m_TreeProvider->GetOnlineAssetsEnabled() && m_TreeProvider->GetPolyHavenEnabled())
         SchedulePolyhavenCategoriesLoad(m_Context, m_TreeProvider.get(), m_Tree, m_Alive);
+#endif
 
     // Subscribe to file watching for auto-refresh. The logic is the same for
     // the Assets root and any subfolder: when a change happens directly in the
@@ -5691,7 +5697,13 @@ namespace
 {
     constexpr size_t kPolyhavenBatchSize = 50;
 
+    // FetchCategories already retries a request. Do not keep a browser
+    // worker retrying the same unavailable catalog for another nine rounds.
+#if defined(__EMSCRIPTEN__)
+    constexpr int kScheduleCategoriesMaxRounds = 1;
+#else
     constexpr int kScheduleCategoriesMaxRounds = 10;
+#endif
     constexpr int kScheduleCategoriesRoundDelaySeconds = 3;
 }
 
@@ -6176,7 +6188,7 @@ bool AssetsBrowserController::HandleVirtualLibraryActivation(const std::string& 
         }
     }
 
-    lib->OnActivateItem(virtualUri, m_AssetsRoot);
+    lib->ActivateInEditor(virtualUri, m_AssetsRoot, m_Context);
     return true;
 }
 
@@ -6191,7 +6203,7 @@ void AssetsBrowserController::ShowVirtualLibraryContextMenu(const std::string& v
         lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(m_ActiveVirtualLibraryId);
     if (!lib)
         return;
-    auto actions = lib->GetContextActions(virtualUri, m_AssetsRoot);
+    auto actions = lib->ContextActionsInEditor(virtualUri, m_AssetsRoot, m_Context);
 
     std::vector<std::string> selectedUris;
     if (!virtualUri.empty() && m_ItemSelection && m_GridProvider)

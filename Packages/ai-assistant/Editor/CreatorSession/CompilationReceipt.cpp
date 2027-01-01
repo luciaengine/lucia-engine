@@ -1,8 +1,8 @@
 #include "CompilationReceipt.h"
 
+#include "CreatorStoreIO.h"
+
 #include <cstdio>
-#include <fstream>
-#include <system_error>
 
 namespace GameEngine::CreatorSession
 {
@@ -320,38 +320,12 @@ bool CompilationReceiptStore::LoadFromJson(const nlohmann::json& json, std::stri
 
 bool CompilationReceiptStore::SaveToFile(const std::filesystem::path& path, std::string& outError) const
 {
-    std::error_code ec;
-    const auto parent = path.parent_path();
-    if (!parent.empty())
-        std::filesystem::create_directories(parent, ec);
-
-    std::ofstream out(path);
-    if (!out.is_open())
-    {
-        outError = "Failed to open CompilationReceiptStore path for writing: " + path.string();
-        return false;
-    }
-    out << ToJson().dump(2) << '\n';
-    out.flush();
-    outError.clear();
-    return true;
+    return StoreIO::Save(path, ToJson(), outError);
 }
 
 bool CompilationReceiptStore::LoadFromFile(const std::filesystem::path& path, std::string& outError)
 {
-    std::ifstream in(path);
-    if (!in.is_open())
-    {
-        outError = "Failed to open CompilationReceiptStore path for reading: " + path.string();
-        return false;
-    }
-    const nlohmann::json parsed = nlohmann::json::parse(in, nullptr, false);
-    if (parsed.is_discarded())
-    {
-        outError = "Corrupt JSON in CompilationReceiptStore file: " + path.string();
-        return false;
-    }
-    return LoadFromJson(parsed, outError);
+    return StoreIO::Load(*this, path, {"receipts"}, outError);
 }
 
 } // namespace GameEngine::CreatorSession

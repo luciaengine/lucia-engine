@@ -53,6 +53,11 @@ const float kLodFadeWeightScale = 1.0 / 127.0;
 const uint kLodFadeLevelMask    = 0xFu;
 const uint kLodFadeToLevelShift = 4u;
 
+// Camera history bits 12..15 hold the outgoing mesh, bit 16 marks a card
+// as incoming, and bits 24..30 carry the draw record's weight unchanged.
+const uint kRenderedOutgoingShift = 12u;
+const uint kRenderedCardPair = 1u << 16u;
+
 #endif
 
 #ifdef GE_LOD_CROSSFADE

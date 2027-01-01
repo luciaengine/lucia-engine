@@ -17,6 +17,7 @@ set(ASSETCORE_SOURCES
     Source/Result.cpp
     Source/DepEdge.cpp
     Source/DerivedDataCache.cpp
+    Source/SessionDiskCache.cpp
     Source/SnapshotFingerprint.cpp
 )
 
@@ -36,6 +37,7 @@ set(ASSETCORE_HEADERS
     Include/AssetCore/Result.h
     Include/AssetCore/DepEdge.h
     Include/AssetCore/DerivedDataCache.h
+    Include/AssetCore/SessionDiskCache.h
     Include/AssetCore/NineSlice.h
     Include/AssetCore/SnapshotFingerprint.h
 )

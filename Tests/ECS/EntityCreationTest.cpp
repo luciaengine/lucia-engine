@@ -323,3 +323,42 @@ TEST_F(EntityCreationTest, FreeIndexRecyclingIsLifo) {
     EXPECT_FALSE(world->IsValid(c));
     EXPECT_TRUE(world->IsValid(r0));
 }
+
+TEST_F(EntityCreationTest, CreateBatchFromBundleMultiChunkLifecycleAndHasOnAddHook) {
+    constexpr size_t kCount = 1024;
+    world->EnableLifecycleEvents<Position>();
+
+    ComponentBundle bundle;
+    bundle.Add(Position{3.0f, 4.0f, 5.0f}).Add(Velocity{6.0f, 7.0f, 8.0f});
+
+    EXPECT_TRUE(world->CreateBatchFromBundle(0, bundle).empty());
+    EXPECT_EQ(world->GetEntityCount(), 0u);
+
+    const std::vector<EntityHandle> created = world->CreateBatchFromBundle(kCount, bundle);
+    ASSERT_EQ(created.size(), kCount);
+    EXPECT_EQ(world->GetEntityCount(), kCount);
+    EXPECT_EQ(world->GetArchetypeCount(), 1u);
+
+    for (const EntityHandle handle : created) {
+        ASSERT_TRUE(world->IsValid(handle));
+        const auto* pos = world->GetComponent<Position>(handle);
+        const auto* vel = world->GetComponent<Velocity>(handle);
+        ASSERT_NE(pos, nullptr);
+        ASSERT_NE(vel, nullptr);
+        EXPECT_FLOAT_EQ(pos->x, 3.0f);
+        EXPECT_FLOAT_EQ(pos->y, 4.0f);
+        EXPECT_FLOAT_EQ(pos->z, 5.0f);
+        EXPECT_FLOAT_EQ(vel->x, 6.0f);
+        EXPECT_FLOAT_EQ(vel->y, 7.0f);
+        EXPECT_FLOAT_EQ(vel->z, 8.0f);
+    }
+
+    world->SwapLifecycleEvents();
+    EXPECT_EQ(world->GetAdded<Position>().size(), kCount);
+
+    EXPECT_FALSE(world->HasOnAddHook(GetComponentTypeId<Position>()));
+    auto token = world->RegisterOnAdd<Position>([](Position&) {});
+    EXPECT_TRUE(world->HasOnAddHook(GetComponentTypeId<Position>()));
+    EXPECT_TRUE(world->UnregisterComponentHook(token));
+    EXPECT_FALSE(world->HasOnAddHook(GetComponentTypeId<Position>()));
+}

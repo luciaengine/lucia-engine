@@ -6,9 +6,12 @@
 #include "Core/Application.h"
 #include "Core/Engine.h"
 
+#include "Components/Hierarchy.h"
 #include "Components/Name.h"
 #include "ECS/ECSTemplates.h"
+#include "ECS/UnresolvedComponentStore.h"
 #include "ECS/World.h"
+#include "Scene/KeptComponentResolver.h"
 #include "UI/UIElement.h"
 
 #include "EditorChangeNotifications.h"
@@ -81,6 +84,46 @@ TEST_F(PlayModeSceneDirtyTest, PlayAndStopLeaveACleanSceneClean)
     m_PlayMode.ExitPlayMode();
     ASSERT_EQ(m_PlayMode.GetState(), PlayModeState::Edit);
     EXPECT_FALSE(m_Document->IsDirty()) << "Stop marked the clean scene dirty";
+}
+
+TEST_F(PlayModeSceneDirtyTest, StopRestoresTheAuthoredValueOfAComponentFirstResolvedDuringPlay)
+{
+    // Browser scripts register their scene types on first Play, after the snapshot.
+    m_World.GetUnresolvedComponents().Add(m_Entity, {.Name = "HierarchyOrder", .Props = {{"order", "37"}}});
+    m_PlayMode.EnterPlayMode();
+    ASSERT_EQ(m_PlayMode.GetState(), PlayModeState::Play);
+    ASSERT_EQ(Scene::ResolveKeptComponents(m_World), 1u);
+    auto* order = m_World.GetComponentForWrite<Components::HierarchyOrder>(m_Entity);
+    ASSERT_NE(order, nullptr);
+    ASSERT_EQ(order->order, 37);
+    order->order = 99;
+
+    m_PlayMode.ExitPlayMode();
+    const auto* restored = m_World.GetComponent<Components::HierarchyOrder>(m_Entity);
+    ASSERT_NE(restored, nullptr);
+    EXPECT_EQ(restored->order, 37);
+    EXPECT_TRUE(m_World.GetUnresolvedComponents().Empty());
+    EXPECT_FALSE(m_Document->IsDirty());
+}
+
+TEST_F(PlayModeSceneDirtyTest, StopRestoresUnknownComponentsOfDestroyedEntitiesAndDropsPlayOnlyData)
+{
+    m_World.GetUnresolvedComponents().Add(m_Entity, {.Name = "UnloadedScript", .Props = {{"speed", "6"}}});
+    m_PlayMode.EnterPlayMode();
+    ASSERT_EQ(m_PlayMode.GetState(), PlayModeState::Play);
+    m_World.DestroyEntityImmediate(m_Entity);
+    m_World.GetUnresolvedComponents().NoteUnresolvedReference("transient", "DuringPlay.png");
+
+    m_PlayMode.ExitPlayMode();
+    const auto& kept = m_World.GetUnresolvedComponents();
+    EXPECT_EQ(kept.FindUnresolvedReference("transient"), nullptr);
+    const auto found = kept.Map().find(m_Entity);
+    ASSERT_NE(found, kept.Map().end());
+    ASSERT_EQ(found->second.size(), 1u);
+    EXPECT_EQ(found->second.front().Name, "UnloadedScript");
+    ASSERT_EQ(found->second.front().Props.size(), 1u);
+    EXPECT_EQ(found->second.front().Props.front().second, "6");
+    EXPECT_FALSE(m_Document->IsDirty());
 }
 
 TEST_F(PlayModeSceneDirtyTest, ThePlayEntryChangeLeavesACleanSceneClean)

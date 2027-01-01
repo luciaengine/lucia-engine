@@ -1,5 +1,6 @@
 #include "Editor/EditorPaths.h"
 #include "Startup/EditorStartup.h"
+#include "../TestEnvVar.h"
 
 #include <gtest/gtest.h>
 
@@ -7,6 +8,17 @@
 
 namespace GameEngine::Editor::Startup
 {
+TEST(EditorStartupTests, DefersDisabledRenderersUnlessExplicitlyDisabled)
+{
+    constexpr char kSwitch[] = "GE_EDITOR_DEFER_DISABLED_RENDERERS";
+    const Testing::ScopedEnvVar unset(kSwitch, "");
+    EXPECT_TRUE(ShouldDeferDisabledRenderers());
+    const Testing::ScopedEnvVar eager(kSwitch, "0");
+    EXPECT_FALSE(ShouldDeferDisabledRenderers());
+    const Testing::ScopedEnvVar deferred(kSwitch, "1");
+    EXPECT_TRUE(ShouldDeferDisabledRenderers());
+}
+
 // WorkspaceDirectoryIsFallback carries the project precedence downstream: the startup
 // auto-load consults the last-project preference only while the flag is set, so an
 // explicit --project must clear it or the preference replaces the requested project.

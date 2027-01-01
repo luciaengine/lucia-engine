@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Collaboration/CursorLabels.h"
+
 #include "SceneView/SceneViewport/SceneViewCameraGesture.h"
 #include "SceneView/SceneViewport/SceneViewportBinding.h"
 #include "SceneView/SceneViewport/SceneViewportMeasureSettings.h"
@@ -30,12 +32,6 @@ namespace GameEngine
 {
 class Label;
 
-struct CollaborationCursor
-{
-    std::string Id;
-    std::string Name;
-    Mathematics::Vector2 Position;
-};
 class SceneViewHoverPill;
 class SceneViewMeasureOverlay;
 class SceneViewRulerOverlay;
@@ -174,13 +170,7 @@ private:
     // The slot the children were built for; empty until the first SetSlot.
     std::string m_Slot;
     std::string m_ImageName;
-    struct CursorLabel
-    {
-        std::string Id;
-        Label* Widget = nullptr;
-        Mathematics::Vector2 PixelPosition{-1.0f, -1.0f};
-    };
-    std::vector<CursorLabel> m_CollaborationCursors;
+    Editor::CursorLabels m_CollaborationCursors;
     SceneViewCameraGesture m_CameraGesture;
     bool m_DrivesCamera = false;
     // Fractional pixel-perfect 2D zoom steps accumulated from held gamepad zoom input.

@@ -93,12 +93,14 @@ static_assert(GE_AI_Argument_Vector3 == static_cast<int>(AiArgumentType::Vector3
 static_assert(GE_AI_Argument_Asset == static_cast<int>(AiArgumentType::Asset));
 static_assert(GE_AI_Argument_Entity == static_cast<int>(AiArgumentType::Entity));
 static_assert(GE_AI_ARGUMENT_DEFAULT_BYTES == GameEngine::AIECS::GetArgumentByteCount(AiArgumentType::Asset));
-static_assert(sizeof(GE_AI_Argument) == 64);
-static_assert(offsetof(GE_AI_Argument, Type) == 12);
-static_assert(offsetof(GE_AI_Argument, Caption) == 16);
-static_assert(offsetof(GE_AI_Argument, HasDefault) == 28);
-static_assert(offsetof(GE_AI_Argument, Unit) == 32);
-static_assert(offsetof(GE_AI_Argument, Default) == 48);
+// Each string is a native pointer and two 32-bit words. The browser has 32-bit pointers.
+constexpr size_t kArgumentStringSize = sizeof(const char*) + 2 * sizeof(uint32_t);
+static_assert(sizeof(GE_AI_Argument) == 3 * kArgumentStringSize + GE_AI_ARGUMENT_DEFAULT_BYTES);
+static_assert(offsetof(GE_AI_Argument, Type) == kArgumentStringSize - sizeof(uint32_t));
+static_assert(offsetof(GE_AI_Argument, Caption) == kArgumentStringSize);
+static_assert(offsetof(GE_AI_Argument, HasDefault) == 2 * kArgumentStringSize - sizeof(uint32_t));
+static_assert(offsetof(GE_AI_Argument, Unit) == 2 * kArgumentStringSize);
+static_assert(offsetof(GE_AI_Argument, Default) == 3 * kArgumentStringSize);
 
 // The registry's task function of a batch function of the C interface; null for null.
 AiScriptTaskFunction TaskFunctionOf(GE_AI_TaskBatchFn function)

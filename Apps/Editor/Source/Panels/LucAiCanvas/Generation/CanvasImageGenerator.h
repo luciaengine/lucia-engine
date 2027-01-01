@@ -80,6 +80,8 @@ GenerationResult GenerateLocalCanvasImage(const GenerationTask& task, const std:
                                           const std::atomic<bool>& cancel);
 
 /// Execute on a blocking job channel. The result file is relative to the project.
+GenerationResult GenerateCanvasTake(const GenerationTask& task, const std::filesystem::path& root,
+                                    const std::atomic<bool>& cancel);
 GenerationResult GenerateCanvasImage(const GenerationTask& task, const std::filesystem::path& projectRoot,
                                const std::atomic<bool>& cancel);
 GenerationResult GenerateCanvasVideo(const GenerationTask& task, const std::filesystem::path& projectRoot,

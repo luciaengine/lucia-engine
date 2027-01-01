@@ -1,6 +1,8 @@
 #include "ProcThreeTreeNativeBackend.h"
 
 #include "ProcThreeTreeBranchWelder.h"
+#include "Stylized/Vegetation.h"
+#include "Stylized/PlantIllustration.h"
 #include "Assets/MeshLODGenerator.h"
 #include "Assets/ModelAsset.h"
 #include "Engine/Rendering/ModelMaterialBridge.h"
@@ -838,7 +840,8 @@ void ApplyGeneratedLods(GeneratedAsset& asset, const GenerationOptions& options)
                 rootToComp[r] = componentCount++;
         }
 
-        if (componentCount >= 16u && triCount <= static_cast<size_t>(componentCount) * 16u)
+        // Stylized meshes can contain caps, gills, petals and entire twigs as separate parts.
+        if (asset.Kind != "stylized" && componentCount >= 16u && triCount <= static_cast<size_t>(componentCount) * 16u)
         {
             std::vector<uint32_t> triComp(triCount, 0u);
             for (size_t t = 0; t < triCount; ++t)
@@ -898,16 +901,40 @@ bool TryGenerateAssetNative(std::string_view recipeJson, const GenerationOptions
     outFallbackReason.clear();
     outError.clear();
 
-    if (options.GenerateColliders && options.ColliderMode == "branches")
-    {
-        outFallbackReason = "Branch colliders require JS studio backend";
-        return false;
-    }
-
     const auto j = nlohmann::json::parse(recipeJson.begin(), recipeJson.end(), nullptr, false);
     if (!j.is_object())
     {
         outFallbackReason = "Invalid recipe JSON";
+        return false;
+    }
+
+    if ((j.contains("kind") && j["kind"] == "stylized") || (j.contains("asset") && j["asset"] == "stylized"))
+    {
+        if (!GrowVegetation(j, options, outAsset, outError))
+            return false;
+        // The illustration renderer shades its own samples. Only bake the final model.
+        if (outAsset.MatParams.Unlit && !outAsset.MatParams.IsCard)
+            PaintCanopyLight(outAsset);
+        UpdateMeshBounds(outAsset.Wood);
+        UpdateMeshBounds(outAsset.Foliage);
+        outAsset.Combined = BuildCombinedMesh(outAsset.Wood, outAsset.Foliage);
+        outAsset.Bounds = ComputeLhBounds(outAsset.Wood, outAsset.Foliage);
+        outAsset.MatParams.Height = outAsset.Bounds.halfExtents.y * 2;
+        auto& stats = outAsset.Stats;
+        stats.WoodVertices = static_cast<uint32_t>(outAsset.Wood.Vertices.size());
+        stats.WoodTriangles = static_cast<uint32_t>(outAsset.Wood.Indices.size() / 3);
+        stats.FoliageVertices = static_cast<uint32_t>(outAsset.Foliage.Vertices.size());
+        stats.FoliageTriangles = static_cast<uint32_t>(outAsset.Foliage.Indices.size() / 3);
+        stats.TotalTriangles = stats.WoodTriangles + stats.FoliageTriangles;
+        stats.LodCount = 1;
+        if (!outAsset.MatParams.IsCard)
+            ApplyGeneratedLods(outAsset, options);
+        return true;
+    }
+
+    if (options.GenerateColliders && options.ColliderMode == "branches")
+    {
+        outFallbackReason = "Branch colliders require JS studio backend";
         return false;
     }
 
@@ -1586,6 +1613,8 @@ bool ResolveNativeRecipe(std::string_view recipeJson, std::string& outResolvedJs
                          std::string& outError)
 {
     const auto j = nlohmann::json::parse(recipeJson.begin(), recipeJson.end(), nullptr, false);
+    if (IsVegetationRecipe(recipeJson))
+        return ResolveVegetation(recipeJson, outResolvedJson, outError);
     const std::string sp = (j.is_object() ? j.value("species", "English Oak") : "English Oak");
     return GetNativeRecipeDefaults(sp, recipeJson, outResolvedJson, outError);
 }

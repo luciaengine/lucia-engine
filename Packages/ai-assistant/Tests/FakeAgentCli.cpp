@@ -281,6 +281,39 @@ int main(int argc, char** argv)
         return loggedOut ? 1 : 0;
     }
 
+    if (Mode() == "codex-images" && first == "exec")
+    {
+        int count = 0;
+        bool resume = false;
+        for (int i = 2; i < argc; ++i)
+        {
+            std::string_view flag = argv[i];
+            if (flag == "resume")
+            {
+                if (count != 0 || ++i == argc || std::string_view(argv[i]) != "thread-7")
+                    return 11;
+                resume = true;
+            }
+            if (flag != "--image")
+                continue;
+            if (++i == argc)
+                return 12;
+            const std::filesystem::path path(argv[i]);
+            std::ifstream stream(path, std::ios::binary);
+            if (!path.is_absolute() || path.extension() != ".png" ||
+                std::string(std::istreambuf_iterator<char>(stream), {}) != (count++ == 0 ? "first" : "second"))
+                return 13;
+        }
+        if (count != 2 || std::string_view(argv[argc-1]) != "-")
+            return 14;
+        const std::string input(std::istreambuf_iterator<char>(std::cin), {});
+        if (input.find("Follow the wake.") == std::string::npos)
+            return 15;
+        const std::string label = resume ? "resumed" : "new";
+        PrintLine("{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"" + label + "\"}}");
+        PrintLine("{\"type\":\"turn.completed\"}");
+        return 0;
+    }
     std::string arguments;
     for (int index = 1; index < argc; ++index)
         arguments += std::string(argv[index]) + ' ';

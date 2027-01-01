@@ -39,12 +39,12 @@ namespace GameEngine.Scripting
         [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
         private static extern unsafe int GE_AI_RegisterScriptInput(ulong load, byte* name, uint nameLength,
             byte* caption, uint captionLength, byte* unit, uint unitLength,
-            delegate* unmanaged[Cdecl]<ulong, Entity*, uint, float*, void> function, ulong context);
+            void* function, ulong context);
 
         [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
         private static extern unsafe int GE_AI_RegisterScriptCondition(ulong load, byte* name, uint nameLength,
             AiArgumentNative* arguments, uint argumentCount, uint argumentBytes,
-            delegate* unmanaged[Cdecl]<ulong, Entity*, uint, byte*, uint, byte*, void> function, ulong context);
+            void* function, ulong context);
 
         [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
         private static extern unsafe int GE_AI_RegisterScriptEvent(ulong load, byte* name, uint nameLength);
@@ -52,9 +52,9 @@ namespace GameEngine.Scripting
         [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
         private static extern unsafe int GE_AI_RegisterScriptTask(ulong load, byte* name, uint nameLength,
             uint memoryCells, AiArgumentNative* arguments, uint argumentCount, uint argumentBytes,
-            delegate* unmanaged[Cdecl]<ulong, AiTaskCallNative*, void> enter,
-            delegate* unmanaged[Cdecl]<ulong, AiTaskCallNative*, void> tick,
-            delegate* unmanaged[Cdecl]<ulong, AiTaskCallNative*, void> exit, ulong context);
+            void* enter,
+            void* tick,
+            void* exit, ulong context);
 
         [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
         private static extern unsafe ushort GE_AI_FindScriptEvent(byte* name, uint nameLength);
@@ -62,7 +62,7 @@ namespace GameEngine.Scripting
         [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
         private static extern unsafe int GE_AI_RegisterScriptCommand(ulong load, byte* name, uint nameLength,
             byte* dataName, uint dataNameLength, uint dataSize, uint dataKind,
-            delegate* unmanaged[Cdecl]<ulong, AiCommandCallNative*, void> function, ulong context);
+            void* function, ulong context);
 
         [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
         private static extern unsafe ushort GE_AI_FindScriptCommand(byte* name, uint nameLength,
@@ -171,7 +171,8 @@ namespace GameEngine.Scripting
                 fixed (byte* unitPointer = unitBytes)
                 {
                     result = GE_AI_RegisterScriptInput(load, namePointer, (uint)nameBytes.Length, captionPointer,
-                        (uint)captionBytes.Length, unitPointer, (uint)unitBytes.Length, &ReadInput, (ulong)slot);
+                        (uint)captionBytes.Length, unitPointer, (uint)unitBytes.Length,
+                        (delegate* unmanaged[Cdecl]<ulong, Entity*, uint, float*, void>)&ReadInput, (ulong)slot);
                 }
                 ReportRefusal(result, "input", name, owner);
             }
@@ -205,7 +206,8 @@ namespace GameEngine.Scripting
                 {
                     list.PointAt(texts);
                     result = GE_AI_RegisterScriptCondition(load, namePointer, (uint)nameBytes.Length, natives,
-                        (uint)list.Arguments.Length, (uint)argumentBytes, &TestCondition, (ulong)slot);
+                        (uint)list.Arguments.Length, (uint)argumentBytes,
+                        (delegate* unmanaged[Cdecl]<ulong, Entity*, uint, byte*, uint, byte*, void>)&TestCondition, (ulong)slot);
                 }
                 // A refused class keeps no slot: the engine never calls it, and the slot does not hold its class.
                 if (result != 0)
@@ -242,8 +244,10 @@ namespace GameEngine.Scripting
                 {
                     list.PointAt(texts);
                     result = GE_AI_RegisterScriptTask(load, namePointer, (uint)nameBytes.Length, memoryCells, natives,
-                        (uint)list.Arguments.Length, (uint)argumentBytes, enter != null ? &EnterTask : null, &TickTask,
-                        exit != null ? &ExitTask : null, (ulong)slot);
+                        (uint)list.Arguments.Length, (uint)argumentBytes,
+                        enter != null ? (delegate* unmanaged[Cdecl]<ulong, AiTaskCallNative*, void>)&EnterTask : null,
+                        (delegate* unmanaged[Cdecl]<ulong, AiTaskCallNative*, void>)&TickTask,
+                        exit != null ? (delegate* unmanaged[Cdecl]<ulong, AiTaskCallNative*, void>)&ExitTask : null, (ulong)slot);
                 }
                 // A refused class keeps no slot: the engine never calls it, and the slot does not hold its class.
                 if (result != 0)
@@ -289,7 +293,8 @@ namespace GameEngine.Scripting
                 fixed (byte* dataNamePointer = dataNameBytes)
                 {
                     result = GE_AI_RegisterScriptCommand(load, namePointer, (uint)nameBytes.Length, dataNamePointer,
-                        (uint)dataNameBytes.Length, (uint)dataSize, (uint)kind, &RunCommand, (ulong)slot);
+                        (uint)dataNameBytes.Length, (uint)dataSize, (uint)kind,
+                        (delegate* unmanaged[Cdecl]<ulong, AiCommandCallNative*, void>)&RunCommand, (ulong)slot);
                 }
                 // A refused class keeps no slot: the engine never calls it, and the slot does not hold its class.
                 if (result != 0)

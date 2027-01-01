@@ -112,14 +112,18 @@ class SceneResolveService
     SceneResolveService(const SceneResolveService&) = delete;
     SceneResolveService& operator=(const SceneResolveService&) = delete;
 
+    /// An explicit request, such as selecting a renderer, bypasses offscreen deferral.
+    enum class Request { Explicit, Automatic };
+
     /// Hand over one entity whose MeshRenderer changed. One that names a model
     /// but has no GPU mesh is bound now when its model is registered, and held
     /// until its model lands otherwise; its standalone material is requested when
     /// it is not registered yet. Never waits.
-    void Enqueue(ECS::World& world, RenderServices& renderServices, ECS::EntityHandle entity);
+    void Enqueue(ECS::World& world, RenderServices& renderServices, ECS::EntityHandle entity,
+                 Request request = Request::Explicit);
 
-    /// Every unresolved MeshRenderer of `world`, disabled ones included, as one
-    /// batch: a freshly loaded scene. Every entity is held, so the batch resolves
+    /// Every unresolved MeshRenderer eligible under the loading policy of a
+    /// freshly loaded scene. Every entity is held, so the batch resolves
     /// in Step's slices. A world with nothing to resolve gives a batch that is
     /// already complete.
     SceneResolveBatch EnqueueWorld(ECS::World& world, RenderServices& renderServices);
@@ -170,6 +174,7 @@ class SceneResolveService
     {
         GUID Model;
         SceneResolveBatch Batch = SceneResolveBatch::None;
+        Request Source = Request::Automatic;
     };
     struct ModelWork;
     struct MaterialWork;
@@ -193,23 +198,26 @@ class SceneResolveService
     void DropHeldWork();
     void SweepGoneEntities(const ECS::World& world);
     void Hold(RenderServices& renderServices, ECS::EntityHandle entity, const GUID& modelGuid,
-              SceneResolveBatch batch);
+              SceneResolveBatch batch, Request request);
     void AddModelRecord(RenderServices& renderServices, ECS::EntityHandle entity, const GUID& modelGuid);
     // Starts the surface job of a landed model (or material) and queues it as preparing, or as ready when
     // no job runs.
     void PrepareLandedModel(RenderServices& renderServices, const GUID& modelGuid, ModelWork& work);
     void PrepareLandedMaterial(RenderServices& renderServices, const GUID& materialGuid, MaterialWork& work);
     bool BindAtEnqueue(ECS::World& world, RenderServices& renderServices, ECS::EntityHandle entity,
-                       const GUID& modelGuid);
+                       const GUID& modelGuid, Request request);
     KeptBinding FindKept(RenderServices& renderServices, const GUID& modelGuid);
     KeptBinding Keep(RenderServices& renderServices, const GUID& modelGuid, const SharedPtr<Asset>& asset);
     void BindEntity(ECS::World& world, RenderServices& renderServices, ECS::EntityHandle entity,
                     const ModelRenderResources& resources, bool allFollowMaterialsRegistered,
-                    SceneResolveBatch batch);
+                    SceneResolveBatch batch, Request request);
     void RequestMaterial(RenderServices& renderServices, const GUID& materialGuid, SceneResolveBatch batch);
     // The material the part draws: its own, else its model's slot material for its submesh.
-    void RequestDrawnMaterial(RenderServices& renderServices, const Components::MeshRenderer& meshRenderer,
-                              SceneResolveBatch batch);
+    void RequestDrawnMaterial(const ECS::World& world, RenderServices& renderServices, ECS::EntityHandle entity,
+                              const Components::MeshRenderer& meshRenderer, SceneResolveBatch batch, Request request,
+                              bool boundModel = false);
+    void RevisitOffscreen(const ECS::World& world, RenderServices& renderServices,
+                          std::chrono::steady_clock::time_point deadline);
     // The slot materials of a registered model, so an assigned material that is not resident loads.
     void RequestSlotMaterials(RenderServices& renderServices, const GUID& modelGuid);
     void PollModelLoads(RenderServices& renderServices);
@@ -219,7 +227,7 @@ class SceneResolveService
                     std::chrono::steady_clock::time_point deadline);
     bool ResolveNextEntity(ECS::World& world, RenderServices& renderServices);
     void ResolveHeldEntity(ECS::World& world, RenderServices& renderServices, const GUID& modelGuid,
-                           ModelWork& work, ECS::EntityHandle entity, SceneResolveBatch batch);
+                           ModelWork& work, ECS::EntityHandle entity, HeldEntity held);
     bool RegisterNextMaterial(RenderServices& renderServices);
     void ReleaseEntity(const ECS::World& world, ECS::EntityHandle entity, SceneResolveBatch batch,
                        bool wroteMeshRenderer);
@@ -235,6 +243,10 @@ class SceneResolveService
     std::deque<GUID> m_ReadyModels;
     // Each held entity, the model it waits for and its batch.
     std::unordered_map<ECS::EntityHandle, HeldEntity, ECS::EntityHandleHash> m_Held;
+
+    // No load has started for these overrides. Camera motion can expose one without an ECS write.
+    FastHashSet<ECS::EntityHandle, ECS::EntityHandleHash> m_Offscreen;
+    std::size_t m_NextOffscreen = 0;
 
     std::unordered_map<GUID, std::unique_ptr<KeptModel>> m_Kept;
 

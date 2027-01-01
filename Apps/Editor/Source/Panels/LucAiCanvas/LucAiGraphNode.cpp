@@ -48,10 +48,11 @@ void LoadThumbnailOnAttach(UIElement& element, const std::filesystem::path& file
 } // namespace
 
 LucAiGraphNode::LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit editUpscale, NodeEdit selectTake, NodeEdit checkTake,
-                               GenerateTake generateTake, TextResize resizeText, OpenFullscreen openFullscreen,
+                               NodeAction generateTake, NodeAction chooseReference, TextResize resizeText, OpenFullscreen openFullscreen,
                                QueryRunState queryRunState, RunControl pauseRun, RunControl stopRun)
     : m_Layout(layout), m_ProjectRoot(std::move(projectRoot)), m_EditPrompt(std::move(editPrompt)),
-      m_EditUpscale(std::move(editUpscale)), m_SelectTake(std::move(selectTake)), m_CheckTake(std::move(checkTake)), m_GenerateTake(std::move(generateTake)), m_ResizeText(std::move(resizeText)),
+      m_EditUpscale(std::move(editUpscale)), m_SelectTake(std::move(selectTake)), m_CheckTake(std::move(checkTake)),
+      m_GenerateTake(std::move(generateTake)), m_ChooseReference(std::move(chooseReference)), m_ResizeText(std::move(resizeText)),
       m_OpenFullscreen(std::move(openFullscreen)), m_QueryRunState(std::move(queryRunState)),
       m_PauseRun(std::move(pauseRun)), m_StopRun(std::move(stopRun))
 {
@@ -348,13 +349,16 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
     slot.RemoveAllChildren();
     if (node.TypeId == kReference && imageParameter.empty())
     {
-        auto zone = std::make_unique<UIElement>();
+        auto zone = m_Layout.Create("NodeReference");
+        if (!zone)
+            return;
         zone->SetId("LucAiReferenceDropZone:" + node.Id);
-        zone->AddClass("lucai-reference-dropzone");
-        auto label = std::make_unique<Label>();
-        label->AddClass("lucai-reference-dropzone-label");
-        label->SetText("Drop image here");
-        zone->AddChild(std::move(label));
+        if (auto* browse = BoardLayout::Part<Button>(*zone, "Browse"_sid))
+        {
+            browse->SetId("LucAiBrowseReference:" + node.Id);
+            browse->SetEnabled(!runState.AnyRunning);
+            browse->SetOnClick([this, id = node.Id](UIEvent&) { m_ChooseReference(id); });
+        }
         BoardLayout::Mount(slot, std::move(zone));
     }
     else if (!imageParameter.empty())

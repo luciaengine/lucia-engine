@@ -66,12 +66,13 @@ const std::vector<std::filesystem::path>& ResolveDefaultUiFallbackFonts()
 }
 } // namespace
 
-void ConfigureUiFontAtlas(FontAtlas& atlas, const std::string& language)
+bool ConfigureUiFontAtlas(FontAtlas& atlas, const std::string& language, std::vector<std::filesystem::path> fallbacks)
 {
-    const auto& fallbacks = ResolveDefaultUiFallbackFonts();
-    if (!fallbacks.empty())
-        atlas.SetFallbackFonts(fallbacks);
-    atlas.SetTextLanguage(language);
+    if (fallbacks.empty())
+        fallbacks = ResolveDefaultUiFallbackFonts();
+    if (!fallbacks.empty() && !atlas.SetFallbackFonts(std::move(fallbacks)))
+        return false;
+    return atlas.SetTextLanguage(language);
 }
 
 namespace
@@ -214,8 +215,8 @@ void UIManager::OnFontResolved(const std::string& fontKey, FontResolveResult&& r
     }
 
     auto atlas = std::make_unique<FontAtlas>();
-    ConfigureUiFontAtlas(*atlas, m_TextLanguage);
-    if (!atlas->LoadFontBytes(result.Bytes.data(), result.Bytes.size(), kUiFontAtlasPx))
+    if (!ConfigureUiFontAtlas(*atlas, m_TextLanguage, std::move(result.FallbackFonts)) ||
+        !atlas->LoadFontBytes(result.Bytes.data(), result.Bytes.size(), kUiFontAtlasPx))
     {
         const uint32_t fails = ++m_FontFamilyFailCount[fontKey];
         const auto backoff = ComputeFontRequestBackoff(fails);
@@ -224,7 +225,7 @@ void UIManager::OnFontResolved(const std::string& fontKey, FontResolveResult&& r
             ScheduleFontRetryRestyle(backoff);
         else if (fails == kMaxFontRetryRestyles + 1u)
             Logger::Log::Warning(
-                "[UI Font] family key '{}' loaded but failed to parse after {} retries; leaving text on fallback. "
+                "[UI Font] family key '{}' has invalid font bytes or fallback paths after {} retries; leaving text on fallback. "
                 "No further whole-tree restyles will be scheduled for it.",
                 fontKey, kMaxFontRetryRestyles);
         return;

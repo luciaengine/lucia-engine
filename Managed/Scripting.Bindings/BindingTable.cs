@@ -17,6 +17,15 @@ namespace GameEngine.Scripting
             "the managed assemblies from one source tree.";
         private const uint kFormat = 1;
 
+        internal static uint SizeBytes(int functionCount, int pointerBytes)
+        {
+            // The uint64 hash aligns the entire native table to eight bytes, including
+            // when the final function pointer is only four bytes wide on wasm32.
+            const uint alignment = sizeof(ulong);
+            uint bytes = checked((uint)(kHeaderBytes + functionCount * pointerBytes));
+            return (bytes + alignment - 1) & ~(alignment - 1);
+        }
+
         private readonly void** m_Entries;
 
         private BindingTable(void** entries)
@@ -33,9 +42,9 @@ namespace GameEngine.Scripting
         /// </summary>
         public static BindingTable Acquire(string module, ulong hash, int functionCount)
         {
-            nint library = NativeEngineLibrary.Load(null, out string loadedFrom);
             string export = "GE_" + module + "_GetInterface";
-            if (!NativeLibrary.TryGetExport(library, export, out nint getInterface) || getInterface == 0)
+            nint getInterface = NativeEngineLibrary.ScriptExport(export, out string loadedFrom);
+            if (getInterface == 0)
                 throw new InvalidOperationException(
                     $"{loadedFrom} has no {export}, so the {module} script API cannot be bound. " +
                     kFix);
@@ -65,7 +74,7 @@ namespace GameEngine.Scripting
             uint sizeBytes = *(uint*)header;
             uint format = *(uint*)(header + 4);
             ulong tableHash = *(ulong*)(header + 8);
-            uint expectedSize = (uint)(kHeaderBytes + functionCount * sizeof(void*));
+            uint expectedSize = SizeBytes(functionCount, sizeof(void*));
             if (tableHash != hash || format != kFormat || sizeBytes != expectedSize || size != expectedSize)
                 throw new InvalidOperationException(
                     $"The {module} script API table does not match this binding: hash 0x{tableHash:x16}, format {format}, " +

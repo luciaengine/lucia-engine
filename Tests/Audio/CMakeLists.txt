@@ -18,6 +18,7 @@ add_executable(AudioECSTests
     AudioOggVorbisTests.cpp
     AudioOutputTests.cpp
     AudioScriptApiTests.cpp
+    VoiceNoteTests.cpp
     AudioVoiceControlTests.cpp
     AudioWorldPositionTests.cpp
     PhysicsAcousticAudioTests.cpp

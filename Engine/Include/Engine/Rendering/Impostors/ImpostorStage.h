@@ -34,6 +34,7 @@ enum class ImpostorCardSource : uint8
 {
     SceneInstance,
     PackedForest,
+    Plant,
 };
 
 /// The impostor last stage on the GPU (docs/development/tree-impostor-stage.mdx, Step 4). A mesh
@@ -55,6 +56,7 @@ public:
     /// Registers the card quad, a [0,1] UV square that impostor_card.glsl places, and publishes its
     /// GPU-scene index to the slices. Call each frame before linking; a dedup hit costs a lookup.
     void EnsureCardMesh(RenderServices& services);
+    Rendering::MeshGPUHandle CardMesh() const { return m_CardMesh; }
 
     /// Sets the impostor fields of a slice's LOD parameters. GE_IMPOSTORS=0 leaves every linked
     /// mesh on its mesh, as a reference for comparisons.
@@ -74,7 +76,7 @@ public:
                                                 const ImpostorAtlas& atlas, const Mathematics::Vector3& center,
                                                 float radius, uint32 framesPerSide, Mathematics::OctahedralLayout layout,
                                                 ImpostorCardSource source, float normalCoherenceWeight = 1.0f,
-                                                bool enableSubsurface = false);
+                                                bool enableSubsurface = false, const Material* windSource = nullptr);
 
     /// The GPU-scene mesh indices of `parts`, in order; empty when a part is not resident yet.
     static std::vector<uint32> PartMeshIndices(const RenderServices& services,

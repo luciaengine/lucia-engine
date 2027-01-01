@@ -17,6 +17,7 @@
 #include "Rendering/Materials/MaterialDocument.h"
 #include "Types/Fnv1a.h"
 
+#include <algorithm>
 #include <iterator>
 #include <string>
 #include <utility>
@@ -65,6 +66,8 @@ MaterialDocument MakeImpostorCardDocument(std::string_view name, const Mathemati
     doc.surfaceShader = "Surfaces/impostor.glsl";
     const bool packed = source == ImpostorCardSource::PackedForest;
     doc.vertexModifier = packed ? "VertexModifiers/forest_impostor.glsl" : "VertexModifiers/impostor_card.glsl";
+    if (source == ImpostorCardSource::Plant)
+        doc.vertexModifier = "VertexModifiers/procthreetree_card.glsl";
     doc.customVertexShader = packed;
     doc.alphaMode = MaterialAlphaMode::Mask;
     doc.doubleSided = true;
@@ -87,22 +90,26 @@ MaterialDocument MakeImpostorCardDocument(std::string_view name, const Mathemati
 
 void ImpostorStage::PrewarmCardMaterial(RenderServices& services, ImpostorCardSource source, bool enableSubsurface)
 {
-    const uint32 index = (source == ImpostorCardSource::PackedForest ? 2u : 0u) | (enableSubsurface ? 1u : 0u);
+    const uint32 index = (2u * static_cast<uint32>(source)) | (enableSubsurface ? 1u : 0u);
     const uint8 bit = static_cast<uint8>(1u << index);
     if ((m_PrewarmedCardMask.load(std::memory_order_acquire) & bit) != 0u)
         return;
 
-    static constexpr const char* kPrewarmIds[4] = {
+    static constexpr const char* kPrewarmIds[] = {
         "engine/impostor/prewarm/scene",
         "engine/impostor/prewarm/scene-sss",
         "engine/impostor/prewarm/forest",
         "engine/impostor/prewarm/forest-sss",
+        "engine/impostor/prewarm/plant",
+        "engine/impostor/prewarm/plant-sss",
     };
-    static constexpr const char* kPrewarmNames[4] = {
+    static constexpr const char* kPrewarmNames[] = {
         "ImpostorPrewarmScene",
         "ImpostorPrewarmSceneSSS",
         "ImpostorPrewarmForest",
         "ImpostorPrewarmForestSSS",
+        "ImpostorPrewarmPlant",
+        "ImpostorPrewarmPlantSSS",
     };
     const ImpostorAtlasKey defaultKey{};
     const Mathematics::Vector4 atlasParams(static_cast<float>(defaultKey.FramesPerSide), -1.0f, 0.0f, 0.0f);
@@ -157,7 +164,7 @@ const Material* ImpostorStage::RegisterCardMaterial(RenderServices& services, co
                                                     const Mathematics::Vector3& center, float radius,
                                                     uint32 framesPerSide, Mathematics::OctahedralLayout layout,
                                                     ImpostorCardSource source, float normalCoherenceWeight,
-                                                    bool enableSubsurface)
+                                                    bool enableSubsurface, const Material* windSource)
 {
     if (!atlas.Color.IsValid() || !atlas.NormalDepth.IsValid())
         return nullptr;
@@ -214,6 +221,27 @@ const Material* ImpostorStage::RegisterCardMaterial(RenderServices& services, co
         Mathematics::Vector4 current{};
         if (!registered->GetVector(atlasProperty, current.v, 4) || current.w != atlasParams.w)
             registered->SetVector(atlasProperty, atlasParams.v, 4);
+    }
+    if (source == ImpostorCardSource::Plant && windSource)
+    {
+        // The atlas is a rest pose. Wind can change without a new bake.
+        for (const StringId property : {HashStringId("windStrength"), HashStringId("windParams")})
+        {
+            Mathematics::Vector4 value{}, current{};
+            if (windSource->GetVector(property, value.v, 4) &&
+                (!registered->GetVector(property, current.v, 4) ||
+                 !std::equal(std::begin(value.v), std::end(value.v), std::begin(current.v))))
+                registered->SetVector(property, value.v, 4);
+        }
+        const StringId illustration = HashStringId("impostorIllustrated");
+        const float painted = windSource->GetFloat(HashStringId("unlit")) > 0.5f &&
+                              windSource->GetFloat(HashStringId("paintedLight")) > 0.0f ? 1.0f : 0.0f;
+        if (registered->GetFloat(illustration) != painted)
+            registered->SetFloat(illustration, painted);
+        const StringId volumes = HashStringId("useSceneWindVolumes");
+        const float enabled = windSource->GetFloat(volumes, 1.0f);
+        if (registered->GetFloat(volumes) != enabled)
+            registered->SetFloat(volumes, enabled);
     }
     return registered->GetGraphicsPipelineId().IsValid() ? registered : nullptr;
 }

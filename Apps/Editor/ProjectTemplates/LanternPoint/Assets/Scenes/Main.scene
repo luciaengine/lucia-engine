@@ -1,0 +1,214 @@
+[scene name="Main" version=1]
+
+[entity id="physics_settings"]
+HierarchyOrder.order = 0
+Name.value = "Physics Settings"
+PhysicsWorldSettingsComponent.gravity = (0, -9.81, 0)
+
+[entity id="directional_light"]
+HierarchyOrder.order = 10
+Light.enabled = true
+Light.type = 0
+Light.intensity = 1e+05
+Light.intensityUnit = Lux
+Light.castsShadows = true
+Name.value = "Directional Light"
+Transform.position = (0, 3, 0)
+Transform.scale = (1, 1, 1)
+
+[entity id="sky_environment"]
+HierarchyOrder.order = 20
+Name.value = "Sky Environment"
+SkyEnvironment.Enabled = true
+SkyEnvironment.SunLight = "directional_light"
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="main_camera"]
+Camera.enabled = true
+Camera.fovY = 34
+Camera.farZ = 3000
+HierarchyOrder.order = 30
+Name.value = "Main Camera"
+Transform.position = (0, 15, -26)
+Transform.rotation = (0.23768589, 0, 0, 0.97134207)
+Transform.scale = (1, 1, 1)
+
+[entity id="post_process_volume"]
+HeightFogEffect.enabled = true
+BloomEffect.threshold = 0.18062502
+BloomEffect.knee = 0.2808203
+BloomEffect.intensity = 0.7525
+BloomEffect.depthVeilIntensity = 0.48800784
+HierarchyOrder.order = 40
+Name.value = "Post Process Volume"
+PostProcessVolume.enabled = true
+PostProcessVolume.isGlobal = true
+RainSettingsEffect.Enabled = true
+RainSettingsEffect.RainIntensity = 0
+RainSettingsEffect.LensRainIntensity = 0
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="water"]
+HierarchyOrder.order = 60
+Name.value = "Harbor"
+MeshRenderer.meshAsset = [path="Models/Water.glb"]
+MeshRenderer.material = [path="Materials/Tide.material"]
+MeshRenderer.shadowCasting = Off
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="glints"]
+HierarchyOrder.order = 70
+Name.value = "Sun on the water"
+GameplayTags.Names = "Lantern.Sparkle"
+MeshRenderer.meshAsset = [path="Models/Glints.glb"]
+MeshRenderer.material = [path="Materials/Paint.material"]
+MeshRenderer.shadowCasting = Off
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="reef"]
+HierarchyOrder.order = 80
+Name.value = "Outer reef"
+MeshRenderer.meshAsset = [path="Models/OuterReef.glb"]
+MeshRenderer.material = [path="Materials/Paint.material"]
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="point"]
+HierarchyOrder.order = 90
+Name.value = "Beacon Hill"
+MeshRenderer.meshAsset = [path="Models/BeaconHill.glb"]
+MeshRenderer.material = [path="Materials/Paint.material"]
+Transform.position = (4.77, 0, 2.8)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="lighthouse"]
+HierarchyOrder.order = 100
+Name.value = "Lighthouse"
+MeshRenderer.meshAsset = [path="Models/Lighthouse.glb"]
+MeshRenderer.material = [path="Materials/Paint.material"]
+Transform.position = (4.77, 1.31, 2.98)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="door"]
+HierarchyOrder.order = 110
+Name.value = "Keeper’s door"
+GameplayTags.Names = "Lantern.Door"
+MeshRenderer.meshAsset = [path="Models/Door.glb"]
+MeshRenderer.material = [path="Materials/Paint.material"]
+Transform.position = (4.77, 1.425, 1.543)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="room"]
+HierarchyOrder.order = 120
+Name.value = "Lantern room"
+GameplayTags.Names = "Lantern.Room"
+MeshRenderer.meshAsset = [path="Models/Lantern.glb"]
+MeshRenderer.material = [path="Materials/LampLight.material"]
+MeshRenderer.shadowCasting = Off
+Transform.position = (4.77, -12, 2.98)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="beach"]
+HierarchyOrder.order = 130
+Name.value = "Drift Beach"
+MeshRenderer.meshAsset = [path="Models/DriftBeach.glb"]
+MeshRenderer.material = [path="Materials/Paint.material"]
+Transform.position = (-4.718, 0, 2.14)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="wreck"]
+HierarchyOrder.order = 140
+Name.value = "Shipwreck"
+MeshRenderer.meshAsset = [path="Models/Shipwreck.glb"]
+MeshRenderer.material = [path="Materials/Paint.material"]
+Transform.position = (-4.79, 0.432, 2.369)
+Transform.rotation = (0, 0.1087843, 0, 0.9940654)
+Transform.scale = (1, 1, 1)
+
+[entity id="key"]
+HierarchyOrder.order = 150
+Name.value = "Brass key"
+GameplayTags.Names = "Lantern.Key"
+MeshRenderer.meshAsset = [path="Models/BrassKey.glb"]
+MeshRenderer.material = [path="Materials/Gold.material"]
+Transform.position = (-4.718, 1.784, 0.753)
+Transform.rotation = (0, -0.08390125, 0, 0.9964741)
+Transform.scale = (1, 1, 1)
+
+[entity id="boat"]
+HierarchyOrder.order = 160
+Name.value = "Cutter"
+GameplayTags.Names = "Lantern.Boat"
+MeshRenderer.meshAsset = [path="Models/Cutter.glb"]
+MeshRenderer.material = [path="Materials/Paint.material"]
+BoatHandling.CruiseSpeed = 3.65
+BoatHandling.Rocking = 1
+Transform.position = (0, 0.014, -4.862)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="wake"]
+HierarchyOrder.order = 170
+Name.value = "Bow wave"
+GameplayTags.Names = "Lantern.Wake"
+MeshRenderer.meshAsset = [path="Models/Wake.glb"]
+MeshRenderer.material = [path="Materials/Paint.material"]
+MeshRenderer.shadowCasting = Off
+Transform.position = (0, 0, -4.862)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="birds"]
+HierarchyOrder.order = 180
+Name.value = "Arctic terns"
+GameplayTags.Names = "Lantern.Birds"
+MeshRenderer.meshAsset = [path="Models/Terns.glb"]
+MeshRenderer.material = [path="Materials/Paint.material"]
+Transform.position = (-0.41, 4.421, 4.48)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="buoys"]
+HierarchyOrder.order = 190
+Name.value = "Channel markers"
+GameplayTags.Names = "Lantern.Buoys"
+MeshRenderer.meshAsset = [path="Models/Buoys.glb"]
+MeshRenderer.material = [path="Materials/Paint.material"]
+Transform.position = (0.32, 0.058, 0.094)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[entity id="hud"]
+HierarchyOrder.order = 200
+Name.value = "Harbor guide"
+UIDocument.Enabled = true
+UIDocument.Layout = [path="UI/Harbor.uxml"]
+UIDocument.Style = [path="UI/Harbor.css"]
+UIDocument.SortOrder = 0
+UIDocument.RenderMode = Overlay
+Transform.position = (0, 0, 0)
+Transform.rotation = (0, 0, 0, 1)
+Transform.scale = (1, 1, 1)
+
+[editor_camera]
+pos_x = 0
+pos_y = 15
+pos_z = -26
+yaw_deg = 90
+pitch_deg = -27.5
+distance = 29.3
+is_2d = false

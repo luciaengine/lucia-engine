@@ -1,3 +1,4 @@
+#include "Platform/MicrophoneAccess.h"
 #include "Platform/SpeechInput.h"
 
 #import <AVFoundation/AVFoundation.h>
@@ -6,6 +7,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <unistd.h>
 
 namespace GameEngine {
 namespace Platform {
@@ -184,7 +186,7 @@ struct SpeechInput::Impl : std::enable_shared_from_this<SpeechInput::Impl>
                     if (result && self->callbacks.Transcript)
                         self->callbacks.Transcript(transcript);
                     if (isFinal)
-                        self->End("Dictation complete");
+                        self->End({});
                     else if (!failure.empty())
                         self->End("Speech input stopped: " + failure);
                 });
@@ -249,7 +251,7 @@ struct SpeechInput::Impl : std::enable_shared_from_this<SpeechInput::Impl>
         running = true;
         const uint64_t token = generation;
         if (callbacks.State)
-            callbacks.State(false, "Asking for speech recognition and microphone access");
+            callbacks.State(true, "Asking for speech recognition and microphone access");
         std::weak_ptr<Impl> weak = shared_from_this();
         [SFSpeechRecognizer requestAuthorization:^(SFSpeechRecognizerAuthorizationStatus status) {
             auto owner = weak.lock();
@@ -273,7 +275,7 @@ struct SpeechInput::Impl : std::enable_shared_from_this<SpeechInput::Impl>
             return;
         if (!engine)
         {
-            End("Dictation complete");
+            End({});
             return;
         }
         StopAudio();
@@ -282,10 +284,45 @@ struct SpeechInput::Impl : std::enable_shared_from_this<SpeechInput::Impl>
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kFinishGraceNanoseconds), queue, ^{
             auto self = weak.lock();
             if (self && self->running && self->generation == token)
-                self->End("Dictation complete");
+                self->End({});
         });
     }
 };
+
+std::string_view MicrophoneLaunchError(MicrophoneUse use)
+{
+    // A binary run as a child of a shell or IDE can be attributed to that application.
+    // Requesting speech access then aborts the process if the launcher lacks a usage string.
+    // Only prompt from an independently launched application with its own descriptions.
+    NSBundle* app = NSBundle.mainBundle;
+    NSString* identifier = app.bundleIdentifier;
+    NSString* service = NSProcessInfo.processInfo.environment[@"XPC_SERVICE_NAME"];
+    if (getppid() != 1 || !identifier.length ||
+        ![service hasPrefix:[NSString stringWithFormat:@"application.%@.", identifier]])
+        return "Open the Lucia editor app in Finder to use voice input. You can still type here.";
+
+    auto declared = [app](NSString* key) {
+        id value = [app objectForInfoDictionaryKey:key];
+        return [value isKindOfClass:NSString.class] &&
+               [[value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] length] != 0;
+    };
+    if (!declared(@"NSMicrophoneUsageDescription") ||
+        (use == MicrophoneUse::Dictation && !declared(@"NSSpeechRecognitionUsageDescription")))
+        return "This app is missing a voice permission description. You can still type here.";
+    return {};
+}
+
+void RequestRecordingAccess(std::function<void(bool)> complete)
+{
+    if (!MicrophoneLaunchError(MicrophoneUse::Recording).empty())
+        return complete(false);
+    const auto status = [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeAudio];
+    if (status != AVAuthorizationStatusNotDetermined)
+        return complete(status == AVAuthorizationStatusAuthorized);
+    [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL granted) {
+        complete(granted);
+    }];
+}
 
 bool SpeechInput::IsAvailable()
 {
@@ -302,6 +339,12 @@ SpeechInput::~SpeechInput()
 void SpeechInput::Start(Callbacks callbacks)
 {
     Cancel();
+    if (const auto failure = MicrophoneLaunchError(MicrophoneUse::Dictation); !failure.empty())
+    {
+        if (callbacks.State)
+            callbacks.State(false, std::string(failure));
+        return;
+    }
     auto impl = m_Impl;
     auto delivery = std::make_shared<std::atomic<bool>>(true);
     impl->delivery = delivery;
@@ -337,6 +380,8 @@ void SpeechInput::Start(Callbacks callbacks)
             impl->Start(forwarded);
     });
 }
+
+void SpeechInput::Poll() {}
 
 void SpeechInput::Finish()
 {

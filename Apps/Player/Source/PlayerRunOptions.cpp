@@ -1,5 +1,6 @@
 #include "PlayerRunOptions.h"
 
+#include "Engine/Build/GameConfig.h"
 #include "Logger/Logger.h"
 
 #include "Types/ParseNumber.h"
@@ -11,6 +12,19 @@
 
 namespace GameEngine
 {
+
+GameConfig LoadPlayerGameConfig(const std::filesystem::path& staged, const std::filesystem::path& selected)
+{
+    GameConfig config = LoadGameConfig(selected);
+    if (!config.playtestInspection || selected == staged)
+        return config;
+
+    // Only a missing directory entry identifies a template. A broken link is a staged configuration.
+    std::error_code error;
+    if (std::filesystem::symlink_status(staged, error).type() != std::filesystem::file_type::not_found)
+        config.playtestInspection = !error && LoadGameConfig(staged).playtestInspection;
+    return config;
+}
 
 namespace
 {
@@ -59,6 +73,39 @@ bool ReadPath(int argc, const char* const* argv, std::string_view flag, const st
     return true;
 }
 
+bool SameFile(const std::filesystem::path& first, const std::filesystem::path& second)
+{
+    std::error_code error;
+    return !second.empty() && (first.lexically_normal() == second.lexically_normal()
+        || std::filesystem::equivalent(first, second, error));
+}
+
+bool ValidatePlaytest(const PlayerRunOptions& options)
+{
+    if (options.PlaytestPath.empty() && options.PlaytestOutputPath.empty())
+        return true;
+    if (options.PlaytestPath.empty() || options.PlaytestOutputPath.empty()
+        || SameFile(options.PlaytestPath, options.PlaytestOutputPath))
+    {
+        Logger::Log::Error("Player: provide --playtest <plan> and --playtest-output <new report> as separate paths.");
+        return false;
+    }
+    if (!options.BenchmarkPlanPath.empty() || !options.MoviePath.empty() || options.QuitAfterFrames > 0)
+    {
+        Logger::Log::Error("Player: a playtest controls the run. Remove --benchmark, --write-movie and --quit-after.");
+        return false;
+    }
+    for (const auto* other : {&options.ScreenshotPath, &options.TextureListPath, &options.FileOpenListPath})
+    {
+        if (SameFile(options.PlaytestPath, *other) || SameFile(options.PlaytestOutputPath, *other))
+        {
+            Logger::Log::Error("Player: use separate paths for the plan, report and other outputs.");
+            return false;
+        }
+    }
+    return true;
+}
+
 bool ValidateBenchmarkPaths(const PlayerRunOptions& options)
 {
     if (options.BenchmarkPlanPath.empty() && options.BenchmarkOutputPath.empty())
@@ -68,9 +115,7 @@ bool ValidateBenchmarkPaths(const PlayerRunOptions& options)
         Logger::Log::Error("Player: provide both --benchmark <plan> and --benchmark-output <result>");
         return false;
     }
-    std::error_code fileError;
-    if (std::filesystem::equivalent(options.BenchmarkPlanPath, options.BenchmarkOutputPath, fileError) ||
-        (fileError && options.BenchmarkPlanPath.lexically_normal() == options.BenchmarkOutputPath.lexically_normal()))
+    if (SameFile(options.BenchmarkPlanPath, options.BenchmarkOutputPath))
     {
         Logger::Log::Error("Player: --benchmark-output must name a different file from the benchmark plan");
         return false;
@@ -168,7 +213,9 @@ std::optional<PlayerRunOptions> ParsePlayerRunOptions(int argc, const char* cons
         !ReadPath(argc, argv, "--file-open-list", launchFolder, options.FileOpenListPath) ||
         !ReadPath(argc, argv, "--benchmark", launchFolder, options.BenchmarkPlanPath) ||
         !ReadPath(argc, argv, "--benchmark-output", launchFolder, options.BenchmarkOutputPath) ||
-        !ValidateBenchmarkPaths(options))
+        !ReadPath(argc, argv, "--playtest", launchFolder, options.PlaytestPath) ||
+        !ReadPath(argc, argv, "--playtest-output", launchFolder, options.PlaytestOutputPath) ||
+        !ValidateBenchmarkPaths(options) || !ValidatePlaytest(options))
         return std::nullopt;
 
     const char* fixedFps = ValueAfter(argc, argv, "--fixed-fps", present);

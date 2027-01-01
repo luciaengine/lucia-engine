@@ -41,6 +41,10 @@ bool IsExistingLuciaProjectDirectory(const std::filesystem::path& dir);
 // Returns the first unused sibling folder name under `parent` starting from `baseName` ("<base> 2", ...).
 std::string SuggestUniqueProjectName(const std::filesystem::path& parent, std::string_view baseName);
 
+// Resolves a single portable name next to the active project. Never reuses an existing folder.
+bool ResolveNewGameDestination(const std::filesystem::path& projectRoot, std::string_view name,
+                               std::filesystem::path& destination, std::string& error);
+
 // Checks whether creating or importing a project named `projectName` under `parent` would nest inside or
 // collide with an existing project, folder, or file.
 ProjectDestinationConflict InspectProjectDestinationConflict(

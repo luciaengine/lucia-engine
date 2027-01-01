@@ -105,14 +105,17 @@ std::vector<GeneratedMip> BuildCompleteMipChain(const GeneratedTexture& tex)
 
 Rendering::TextureHandle UploadGeneratedTexture(Engine::Renderer::RenderServices& renderServices,
                                                 const GeneratedTexture& tex,
-                                                const char* debugName)
+                                                const char* debugName, bool keepMipCount = false)
 {
     if (tex.Mips.empty() || tex.Width == 0 || tex.Height == 0)
         return {};
-    std::vector<GeneratedMip> chain = BuildCompleteMipChain(tex);
+    std::vector<GeneratedMip> chain;
+    if (!keepMipCount)
+        chain = BuildCompleteMipChain(tex);
+    const auto& levels = keepMipCount ? tex.Mips : chain;
     std::vector<Rendering::TextureMipUploadEntry> entries;
-    entries.reserve(chain.size());
-    for (const GeneratedMip& mip : chain)
+    entries.reserve(levels.size());
+    for (const GeneratedMip& mip : levels)
     {
         Rendering::TextureMipUploadEntry e{};
         e.Pixels = mip.Data.data();
@@ -238,6 +241,9 @@ uint64_t ComputeMaterialPropsHash(const GeneratedAsset& asset, bool hasCutWood)
     h = HashFloatBits(h, asset.MatParams.MineralFacets);
     h = Hashing::HashCombine(h, asset.MatParams.HasVertexColorsWood ? 1ull : 0ull);
     h = Hashing::HashCombine(h, asset.MatParams.HasVertexColorsFoliage ? 1ull : 0ull);
+    h = Hashing::HashCombine(h, asset.MatParams.IsCard ? 1ull : 0ull);
+    h = Hashing::HashCombine(h, asset.MatParams.PixelArt ? 1ull : 0ull);
+    h = Hashing::HashCombine(h, asset.MatParams.FixedBase ? 1ull : 0ull);
     h = Hashing::HashCombine(h, asset.MatParams.Unlit ? 1ull : 0ull);
     h = HashFloatBits(h, asset.MatParams.LeafOpacity);
     h = HashFloatBits(h, asset.MatParams.AlphaCutoff);
@@ -260,8 +266,10 @@ void ResetComponentRuntimeFields(Components::ProcThreeTree& comp)
     comp.RuntimeMeshGuid.fill(0u);
     comp.RuntimeCombinedMeshHandleId = 0;
     comp.RuntimeWoodMeshHandleId = 0;
+    comp.RuntimeCutWoodMeshHandleId = 0;
     comp.RuntimeFoliageMeshHandleId = 0;
     comp.RuntimeWoodInstanceIndex = Components::ProcThreeTree::kInvalidInstanceIndex;
+    comp.RuntimeCutWoodInstanceIndex = Components::ProcThreeTree::kInvalidInstanceIndex;
     comp.RuntimeFoliageInstanceIndex = Components::ProcThreeTree::kInvalidInstanceIndex;
     comp.RuntimeVertexCount = 0;
     comp.RuntimeTriangleCount = 0;
@@ -275,8 +283,10 @@ void SyncComponentRuntimeFields(Components::ProcThreeTree& comp,
     comp.RuntimeVariantHash = state.VariantHash;
     comp.RuntimeCombinedMeshHandleId = state.CombinedMeshHandleId;
     comp.RuntimeWoodMeshHandleId = state.WoodMeshHandleId;
+    comp.RuntimeCutWoodMeshHandleId = state.CutWoodMeshHandleId;
     comp.RuntimeFoliageMeshHandleId = state.FoliageMeshHandleId;
     comp.RuntimeWoodInstanceIndex = state.WoodInstanceIndex;
+    comp.RuntimeCutWoodInstanceIndex = state.CutWoodInstanceIndex;
     comp.RuntimeFoliageInstanceIndex = state.FoliageInstanceIndex;
     std::copy(state.MeshGuid.GetData().begin(), state.MeshGuid.GetData().end(), comp.RuntimeMeshGuid.begin());
     comp.RuntimeVertexCount = variant.VertexCount;
@@ -291,8 +301,10 @@ void SyncComponentRuntimeFields(Components::ProcThreeTree& comp,
     comp.RuntimeVariantHash = state.VariantHash;
     comp.RuntimeCombinedMeshHandleId = state.CombinedMeshHandleId;
     comp.RuntimeWoodMeshHandleId = state.WoodMeshHandleId;
+    comp.RuntimeCutWoodMeshHandleId = state.CutWoodMeshHandleId;
     comp.RuntimeFoliageMeshHandleId = state.FoliageMeshHandleId;
     comp.RuntimeWoodInstanceIndex = state.WoodInstanceIndex;
+    comp.RuntimeCutWoodInstanceIndex = state.CutWoodInstanceIndex;
     comp.RuntimeFoliageInstanceIndex = state.FoliageInstanceIndex;
     std::copy(state.MeshGuid.GetData().begin(), state.MeshGuid.GetData().end(), comp.RuntimeMeshGuid.begin());
     comp.RuntimeVertexCount = info.VertexCount;
@@ -352,8 +364,12 @@ uint64_t ComputeTextureHash(const std::string& recipeJson)
         // Pure material shader-uniform keys (never baked into generated textures)
         "transmission", "undersideMix", "underside", "leafOpacity",
     };
-    for (const char* key : kNonTextureKeys)
-        parsed.erase(key);
+    // A sprite atlas includes the silhouette, so density and size also invalidate its paint.
+    if (!parsed.contains("specimen"))
+    {
+        for (const char* key : kNonTextureKeys)
+            parsed.erase(key);
+    }
 
     if (auto it = parsed.find("cutHeight"); it != parsed.end())
     {
@@ -394,6 +410,7 @@ void ProcThreeTreeService::Initialize(Engine::Renderer::RenderServices* renderSe
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
     m_RenderServices = renderServices;
+    m_Initialized = true;
 }
 
 void ProcThreeTreeService::Shutdown()
@@ -408,6 +425,7 @@ void ProcThreeTreeService::Shutdown()
         std::lock_guard<std::mutex> lock(m_Mutex);
         rs = m_RenderServices;
         m_RenderServices = nullptr;
+        m_Initialized = false;
         remainingRuntimes.swap(m_Runtimes);
         remainingVariants = std::move(m_Variants);
         remainingPreviews.swap(m_PreviewVariants);
@@ -542,6 +560,7 @@ void ProcThreeTreeService::WorkerLoop()
         opts.ColliderMode = (req.Inputs.ColliderMode == Components::ProcThreeTreeColliderMode::Branches)
                                 ? "branches"
                                 : "trunk";
+        opts.AnimatePlantCycle = true;
         opts.GenerateMaps = req.GenerateMaps;
 
         AsyncBuildResult result{};
@@ -569,7 +588,8 @@ void ProcThreeTreeService::WorkerLoop()
                 m_InFlightVariantHashes.Erase(req.DesiredHash);
                 if (!m_WorkerStop && result.Succeeded)
                 {
-                    m_CompletedVariantBuilds.InsertOrAssign(req.DesiredHash, std::move(result));
+                    m_CompletedVariantBuilds.InsertOrAssign(
+                        req.DesiredHash, CompletedVariantBuild{std::move(req.Inputs), std::move(result)});
                     m_CompletedVariantBuildCount.fetch_add(1u, std::memory_order_release);
                 }
                 notifyNext = !m_PendingAsyncBuilds.empty() || !m_PendingVariantBuilds.Empty();
@@ -798,13 +818,13 @@ void ProcThreeTreeService::EnqueueAsyncBuild(uint64_t worldId, ECS::EntityHandle
 
 std::size_t ProcThreeTreeService::CommitCompletedVariantBuilds(std::size_t maxCount)
 {
-    {
-        std::lock_guard<std::mutex> lock(m_Mutex);
-        if (!m_RenderServices)
-            return 0u;
-    }
+    std::vector<std::pair<uint64_t, CompletedVariantBuild>> ready;
+    // Keep the queue intact until startup selects a renderer or a headless runtime.
+    // Hold that choice through publication. UploadVariantFromAsset skips only the GPU work.
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (!m_Initialized)
+        return 0u;
 
-    std::vector<std::pair<uint64_t, AsyncBuildResult>> ready;
     {
         std::lock_guard<std::mutex> wlock(m_WorkerMutex);
         if (m_CompletedVariantBuilds.Empty())
@@ -821,16 +841,10 @@ std::size_t ProcThreeTreeService::CommitCompletedVariantBuilds(std::size_t maxCo
             m_CompletedVariantBuilds.Erase(hash);
     }
 
-    if (ready.empty())
-        return 0u;
-
     std::size_t committed = 0u;
-    std::lock_guard<std::mutex> lock(m_Mutex);
-    if (!m_RenderServices)
-        return 0u;
-
-    for (auto& [hash, res] : ready)
+    for (auto& [hash, build] : ready)
     {
+        auto& [inputs, res] = build;
         if (!res.Succeeded || m_Variants.Find(hash) != nullptr)
             continue;
         ProcThreeTreeVariant variant{};
@@ -848,11 +862,6 @@ std::size_t ProcThreeTreeService::CommitCompletedVariantBuilds(std::size_t maxCo
         variant.WoodMaterialGuid = VariantMaterialKey(variant.Slot, "wood");
         variant.CutWoodMaterialGuid = VariantMaterialKey(variant.Slot, "cutwood");
         variant.FoliageMaterialGuid = VariantMaterialKey(variant.Slot, "foliage");
-
-        VariantBuildInputs inputs{};
-        inputs.RecipeJson = res.Asset.RecipeJson;
-        inputs.GenerateLODs = (res.Asset.Stats.LodCount > 1u);
-        inputs.GenerateColliders = !res.Asset.Colliders.empty();
 
         UploadVariantFromAsset(variant, inputs, res.Asset, res.GeneratedMaps, nullptr);
         m_Inputs.InsertOrAssign(hash, std::move(inputs));
@@ -1320,6 +1329,7 @@ bool ProcThreeTreeService::FindRuntimeRenderInfo(uint64_t worldId,
     outInfo.GeometryHash = v->GeometryHash;
     outInfo.IsRigid = v->IsRigid;
     outInfo.IsGrassTile = v->IsGrassTile;
+    outInfo.Cycle = v->Cycle;
     outInfo.HasColliders = !v->Colliders.empty();
     outInfo.Bounds = v->Bounds;
     outInfo.VertexCount = v->VertexCount;
@@ -1451,6 +1461,7 @@ void ProcThreeTreeService::BuildVariant(ProcThreeTreeVariant& variant, const Var
     opts.ColliderMode = (inputs.ColliderMode == Components::ProcThreeTreeColliderMode::Branches)
                             ? "branches"
                             : "trunk";
+    opts.AnimatePlantCycle = true;
     opts.GenerateMaps = !haveCachedTex;
 
     GeneratedAsset asset{};
@@ -1475,6 +1486,13 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
     variant.LeafCount = asset.Stats.Leaves;
     variant.IsRigid = asset.MatParams.IsRigid;
     variant.IsGrassTile = (asset.Kind == "grassTile");
+    variant.Cycle = {};
+    if (asset.Kind == "stylized")
+    {
+        const PlantCycle cycle = ReadPlantCycle(nlohmann::json::parse(asset.RecipeJson));
+        if (cycle.Animated())
+            variant.Cycle = cycle;
+    }
     variant.DisableLeafFlutter = asset.MatParams.DisableLeafFlutter;
     {
         uint64_t gh = Hashing::Fnv1a64(inputs.RecipeJson.data(), inputs.RecipeJson.size());
@@ -1526,7 +1544,9 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
             texSet.BarkAlbedo = UploadGeneratedTexture(*m_RenderServices, asset.BarkMaps.Albedo, "ProcThreeTree_BarkAlbedo");
             texSet.BarkNormal = UploadGeneratedTexture(*m_RenderServices, asset.BarkMaps.Normal, "ProcThreeTree_BarkNormal");
             texSet.BarkOrm = UploadGeneratedTexture(*m_RenderServices, asset.BarkMaps.Orm, "ProcThreeTree_BarkORM");
-            texSet.LeafAlbedo = UploadGeneratedTexture(*m_RenderServices, asset.LeafMaps.Albedo, "ProcThreeTree_LeafAlbedo");
+            const bool layered = asset.Kind == "stylized" && asset.MatParams.IsCard;
+            texSet.LeafAlbedo = UploadGeneratedTexture(*m_RenderServices, asset.LeafMaps.Albedo,
+                                                       "ProcThreeTree_LeafAlbedo", layered);
             texSet.LeafNormal = UploadGeneratedTexture(*m_RenderServices, asset.LeafMaps.Normal, "ProcThreeTree_LeafNormal");
             texSet.LeafOrm = UploadGeneratedTexture(*m_RenderServices, asset.LeafMaps.Orm, "ProcThreeTree_LeafORM");
             texSet.LeafCoverageKept = asset.LeafMaps.Albedo.Mips.size() > 1u;
@@ -1564,7 +1584,7 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
     const float angleRad = inputs.WindDirectionDeg * (std::numbers::pi_v<float> / 180.0f);
     const bool enableWind = inputs.WindEnabled && !asset.MatParams.IsRigid && inputs.WindStrength > 0.0001f;
     const float scale = enableWind ? inputs.WindStrength : 0.0f;
-    const float woodWindScale = (asset.Kind == "grassTile") ? 0.0f : scale;
+    const float woodWindScale = variant.IsGrassTile ? 0.0f : scale;
     const Mathematics::Vector3 windVec(
         std::cos(angleRad) * scale, 0.0f, -std::sin(angleRad) * scale);
     const Mathematics::Vector3 woodWindVec(
@@ -1594,9 +1614,9 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
     if (canUpdateInPlace)
     {
         ApplyWindToMaterial(woodMat, woodWindVec, woodWindScale, inputs.WindSpeed, 0.0f, height, baseY,
-                            inputs.UseSceneWindVolumes && asset.Kind != "grassTile");
+                            inputs.UseSceneWindVolumes && !variant.IsGrassTile);
         ApplyWindToMaterial(cutMat, woodWindVec, woodWindScale, inputs.WindSpeed, 0.0f, height, baseY,
-                            inputs.UseSceneWindVolumes && asset.Kind != "grassTile");
+                            inputs.UseSceneWindVolumes && !variant.IsGrassTile);
         ApplyWindToMaterial(leafMat, windVec, scale, inputs.WindSpeed,
                             asset.MatParams.DisableLeafFlutter ? 0.0f : inputs.WindFlutter, height, baseY,
                             inputs.UseSceneWindVolumes);
@@ -1617,12 +1637,25 @@ void ProcThreeTreeService::UploadVariantFromAsset(ProcThreeTreeVariant& variant,
     woodDoc.properties["useVertexColor"] = asset.MatParams.HasVertexColorsWood ? 1.0f : 0.0f;
     woodDoc.properties["unlit"] = unlitVal;
     ApplyWindToDocument(woodDoc, woodWindVec, woodWindScale, inputs.WindSpeed, 0.0f, height, baseY,
-                        inputs.UseSceneWindVolumes && asset.Kind != "grassTile",
+                        inputs.UseSceneWindVolumes && !variant.IsGrassTile,
                         !asset.MatParams.HasVertexColorsWood);
 
     // Foliage Material
     MaterialDocument leafDoc = MakeFoliageRuntimeMaterialShape();
     leafDoc.materialName = "ProcThreeTree Foliage (" + asset.Species + ")";
+    if (asset.Kind == "stylized")
+    {
+        woodDoc.properties["paintedLight"] = 0.72f;
+        leafDoc.properties["paintedLight"] = 0.84f;
+        woodDoc.properties["plantMotion"] = asset.MatParams.FixedBase ? 3.0f : 1.0f;
+        const float motion = asset.MatParams.IsCard ? 2.0f : 1.0f;
+        leafDoc.properties["plantMotion"] = asset.MatParams.FixedBase ? motion + 3.0f : motion;
+    }
+    if (asset.MatParams.PixelArt)
+    {
+        leafDoc.properties["plantMotion"] = 6.0f;
+        leafDoc.textureFilter = MaterialTextureFilter::Point;
+    }
     leafDoc.properties["baseColor"] = std::vector<float>{1.0f, 1.0f, 1.0f, asset.MatParams.LeafOpacity};
     leafDoc.properties["alphaCutoff"] = asset.MatParams.AlphaCutoff;
     leafDoc.properties["leafTransmission"] = asset.MatParams.LeafTransmission;

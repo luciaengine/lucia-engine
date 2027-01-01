@@ -1,0 +1,17 @@
+<UIElement>
+  <UIElement class="prompt-ink-tools">
+    <Label class="prompt-ink-name" text="Pen" />
+    <Dropdown id="InkColor" class="prompt-ink-pick" tooltip="Ink color" />
+    <Dropdown id="InkSize" class="prompt-ink-pick" tooltip="Line width" />
+    <Button id="InkUndo" class="small secondary" text="Undo" tooltip="Undo the last mark" />
+    <Button id="InkClear" class="small secondary" text="Clear" tooltip="Remove all pen marks" />
+    <Label id="InkStatus" class="prompt-ink-status" />
+  </UIElement>
+  <UIElement id="InkSharing" class="prompt-ink-tools hidden">
+    <Dropdown id="InkMode" class="prompt-ink-mode" tooltip="Choose when other people see the picture and your marks" />
+    <Label id="InkNotice" class="prompt-ink-notice" />
+  </UIElement>
+  <UIElement id="InkPicture" class="prompt-ink-picture">
+    <PromptInkCanvas id="InkCanvas" class="prompt-ink-canvas" />
+  </UIElement>
+</UIElement>

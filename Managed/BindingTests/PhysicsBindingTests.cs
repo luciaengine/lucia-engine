@@ -404,6 +404,16 @@ namespace GameEngine.ManagedBindingTests
                                   $"RayCast loop {loop[kRayCastRounds / 2]:F2} ns/query");
         }
 
+        /// <summary>The destructible impulse slot rejects an ordinary rigid body without changing it.</summary>
+        [Test]
+        public void DestructibleImpulseRejectsOrdinaryBoxes()
+        {
+            Entity box = AddBox(Vector3.Zero, Vector3.One, BoxKind.Dynamic);
+            Assert.That(box.Physics.ApplyDestructibleImpulse(Vector3.Zero, Vector3.UnitX), Is.False);
+            Assert.That(Physics.RayCast(new WorldPosition { X = -4 }, Vector3.UnitX, out RayHit hit), Is.True);
+            Assert.That(hit.Entity, Is.EqualTo(box));
+        }
+
         /// <summary>SphereOverlap, SphereCast, CapsuleCast, AddForce, AddForceAtPosition, and AddTorque execute safely.</summary>
         [Test]
         public void SweepsSphereOverlapAndForcesWork()

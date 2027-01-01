@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """The Web Editor stage copies a complete managed build and refuses an incomplete one."""
 
+import hashlib
 import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -60,6 +62,43 @@ class StageWebEditorTests(unittest.TestCase):
         self.assertEqual((self.out / "revision.txt").read_text(), kRevision + "\n")
         self.assertTrue((self.out / managed / "_framework/de/App.resources.abc.wasm").is_file())
         self.assertTrue((self.out / stage.kLogo).is_file())
+
+    def test_local_recovery_module_is_required_and_fingerprinted(self):
+        (self.binDir / stage.kModule).write_text("import './recovery.mjs';")
+        with self.assertRaisesRegex(stage.StageError, "recovery"):
+            stage.Stage(self.binDir, self.out, kRevision)
+        source = self.binDir / "recovery.mjs"
+        source.write_text("export const version = 1;")
+        first = stage.Stage(self.binDir, self.out, kRevision)
+        self.assertEqual((self.out / first / source.name).read_bytes(), source.read_bytes())
+        self.assertTrue((self.out / "lucia-offline.js").is_file())
+        self.assertIn('name="lucia-offline"', (self.out / "index.html").read_text())
+        source.write_text("export const version = 2;")
+        second = stage.Stage(self.binDir, self.out.parent / "other", kRevision)
+        self.assertNotEqual(first, second)
+
+    def test_large_file_uses_a_bounded_read_and_keeps_the_existing_hash(self):
+        name = "large.wasm"
+        data = b"0123456789" * 250000 + b"tail"
+        file = self.binDir / name
+        file.write_bytes(data)
+        expected = hashlib.sha256(name.encode() + b"\0" + hashlib.sha256(data).digest())
+        with patch.object(Path, "read_bytes", side_effect=AssertionError("Unbounded read")):
+            self.assertEqual(stage.ContentHash([(name, file)]), expected.hexdigest()[:stage.kHashLength])
+
+    def test_shader_batches_preserve_order_and_propagate_read_failures(self):
+        files = []
+        expected = hashlib.sha256()
+        for i in reversed(range(67)):
+            name = f"shader-{i}.shaderpkg"
+            path = self.binDir / name
+            path.write_bytes(bytes([i]))
+            files.append((name, path))
+            expected.update(name.encode() + b"\0" + hashlib.sha256(bytes([i])).digest())
+        self.assertEqual(stage.ContentHash(files), expected.hexdigest()[:stage.kHashLength])
+        files[37][1].unlink()
+        with self.assertRaises(FileNotFoundError):
+            stage.ContentHash(files)
 
     def test_folder_name_follows_the_content(self):
         first = stage.Stage(self.binDir, self.out / "a", kRevision)

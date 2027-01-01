@@ -65,6 +65,8 @@ struct ProcThreeTree
     uint32_t RuntimeVertexCount = 0;
     uint32_t RuntimeTriangleCount = 0;
     uint32_t RuntimeLeafCount = 0;
+    uint32_t RuntimeCutWoodInstanceIndex = kInvalidInstanceIndex;
+    uint64_t RuntimeCutWoodMeshHandleId = 0;
 };
 
 static_assert(std::is_trivially_copyable_v<ProcThreeTree>,

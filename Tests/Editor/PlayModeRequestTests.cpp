@@ -72,11 +72,20 @@ TEST(PlayModeRequestTests, ExitFromPlayingOrPausedIsTheToolbarStopCommand)
 TEST(PlayModeRequestTests, ExitIsLegalFromChangeReview)
 {
     // Exiting play can leave pending editor-command changes staged instead of
-    // returning straight to Edit. That state is only escapable through the same
-    // Stop command, so refusing `exit` there would strand the caller.
+    // returning straight to Edit. Legacy clients can still discard a pending
+    // review through the same Stop command.
     const PlayModeRequest r = Parse("exit", PlayModeState::ChangeReview);
     ASSERT_TRUE(r.Error().empty()) << r.Error();
     EXPECT_EQ(r.CommandId(), Cmd::PlayStop);
+}
+
+TEST(PlayModeRequestTests, ACreatorStopCannotDiscardAnUnreviewedSession)
+{
+    const nlohmann::json stop{{"action", "exit"}, {"preservePending", true}};
+    EXPECT_TRUE(PlayModeRequest(stop, PlayModeState::Play).Error().empty());
+    EXPECT_FALSE(PlayModeRequest(stop, PlayModeState::ChangeReview).Error().empty());
+    EXPECT_FALSE(PlayModeRequest({{"action", "exit"}, {"preservePending", "yes"}},
+                                 PlayModeState::ChangeReview).Error().empty());
 }
 
 TEST(PlayModeRequestTests, PauseAndResumeAreTheTwoDirectionsOfOneToggle)

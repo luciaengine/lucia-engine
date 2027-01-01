@@ -50,6 +50,20 @@ if (root)
 - Asset-based: `LoadLayoutFromAsset`, `AttachStyleFromAsset`.
 - Subtree styles: `AttachStyleToSubtreeFromAsset` / `AttachStyleToSubtreeFromAssetPath`.
 
+## Choosing fallback fonts
+
+When a C++ host registers a resolver with `UIManager::SetFontResolver`, it can choose
+which fonts supply glyphs missing from a requested face. Set
+`UIManager::FontResolveResult::FallbackFonts` before calling the completion callback.
+List the font files in priority order. Put a regional face first when several fonts
+cover the same characters.
+
+An empty list uses the system defaults. A nonempty list replaces those defaults.
+Supply up to 255 nonempty file paths and keep the files available while the UI uses
+the face. The text shaper opens each fallback file when it needs it. An empty path
+or an oversized list fails the request. Check `UIManager::GetFontLoadProgress()`
+for failed requests.
+
 ## Authoring layouts (XML)
 
 Tag names map to registered controls (see `UI/Controls` and `UI/Registration`).

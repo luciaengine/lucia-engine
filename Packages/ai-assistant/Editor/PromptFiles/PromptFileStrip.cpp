@@ -69,6 +69,8 @@ std::string ItemDetail(const std::optional<PromptFile>& file)
     case PromptFileKind::Folder: return FolderDetail(file->BlockPath);
     case PromptFileKind::Image: break;
     }
+    if (!file->FrameTimesMs.empty())
+        return "Video · 6 frames · no audio";
     return std::to_string(file->Width) + " x " + std::to_string(file->Height) + ", " +
            FormatByteSize(file->Bytes.size());
 }
@@ -204,12 +206,24 @@ bool PromptFileStrip::PasteImage()
         return true;
     }
     ++m_PastedImages;
-    const std::filesystem::path path = m_PasteFolder / ("pasted-image-" + std::to_string(++s_PictureFiles) + ".png");
-    m_Entries.push_back({path, name, std::nullopt, true});
-    StartPaste(path, name, std::move(image));
-    m_ScrollToNewest = true;
-    m_FollowedScrollY.reset();
-    ShowItems();
+    AddPicture(name, std::make_shared<const std::vector<uint8_t>>(std::move(image.File)), false);
+    return true;
+}
+
+bool PromptFileStrip::AddRoomPreview(std::shared_ptr<const std::vector<uint8_t>> image)
+{
+    if (!m_Jobs || !image)
+        return false;
+    if (!IsLoading())
+        m_Refusals.clear();
+    const auto name = "Guest reference " + std::to_string(m_RoomImages + 1) + ".png";
+    if (const auto refusal = CountRefusal(name); !refusal.empty())
+    {
+        Report(refusal);
+        return false;
+    }
+    ++m_RoomImages;
+    AddPicture(name, std::move(image), true);
     return true;
 }
 
@@ -224,14 +238,16 @@ std::vector<PromptFile> PromptFileStrip::Files() const
 
 bool PromptFileStrip::IsLoading() const
 {
-    return std::any_of(m_Entries.begin(), m_Entries.end(), [](const Entry& entry) { return !entry.File; });
+    return m_Marking || std::any_of(m_Entries.begin(), m_Entries.end(), [](const Entry& entry) { return !entry.File; });
 }
 
 void PromptFileStrip::FollowConnection(const ProviderCapabilities& capabilities)
 {
     if (capabilities.SendsImages == m_Connection.SendsImages &&
         capabilities.OpensProjectImages == m_Connection.OpensProjectImages &&
-        capabilities.ReadsProjectFiles == m_Connection.ReadsProjectFiles)
+        capabilities.ReadsProjectFiles == m_Connection.ReadsProjectFiles &&
+        capabilities.RequiresProjectImages == m_Connection.RequiresProjectImages &&
+        capabilities.MaxImages == m_Connection.MaxImages)
         return;
     m_Connection = capabilities;
     ShowItems();
@@ -241,6 +257,9 @@ std::string PromptFileStrip::SendRefusal() const
 {
     if (IsLoading())
         return "Wait until the files are read, then send again";
+    if (auto refusal = PromptFiles::PictureCountRefusal(CountRead(PromptFileKind::Image), m_Connection);
+        !refusal.empty())
+        return refusal;
     for (const Entry& entry : m_Entries)
         if (entry.File && entry.File->Kind == PromptFileKind::Image)
             if (std::string refusal = PromptFiles::ImageRefusal(*entry.File, m_Connection); !refusal.empty())
@@ -248,8 +267,64 @@ std::string PromptFileStrip::SendRefusal() const
     return PromptFiles::FoldersSendRefusal(CountRead(PromptFileKind::Folder), m_Connection.ReadsProjectFiles);
 }
 
+bool PromptFileStrip::Restore(std::vector<PromptFile> files)
+{
+    if (!m_Jobs || !Empty() || files.size() > PromptFiles::kMaxFiles)
+        return false;
+    size_t imageBytes = 0;
+    size_t textBytes = 0;
+    for (auto& file : files)
+    {
+        if (file.Kind == PromptFileKind::Folder)
+            continue;
+        auto& bytes = file.Kind == PromptFileKind::Image ? imageBytes : textBytes;
+        if (const auto refusal = PromptFiles::JoinRefusal(bytes, file); !refusal.empty())
+        {
+            Report(refusal);
+            return false;
+        }
+        bytes += file.Bytes.size();
+        // Archived bytes are independent of any file now at the old path.
+        // Never allow a path-only provider to substitute newer artwork.
+        file.InProject = false;
+        file.BlockPath = file.Name;
+    }
+    m_Refusals.clear();
+    for (auto& file : files)
+    {
+        const auto id = std::to_string(++s_PictureFiles);
+        const auto name = file.Name;
+        if (file.Kind != PromptFileKind::Image)
+        {
+            m_Entries.push_back({m_PasteFolder / ("reference-" + id), name, std::move(file), false});
+            continue;
+        }
+        const auto path = m_PasteFolder / ("pasted-image-" + id + ".png");
+        m_Entries.push_back({path, name, std::move(file), true});
+        // Only the thumbnail is asynchronous. All files join the draft
+        // together even if the user switches provider in the meantime.
+        m_Jobs->EnqueueWork(
+            [path, saved = *m_Entries.back().File, post = GetPostHandle(), this] {
+                WritePictureFile(path, saved);
+                if (!post.Post([this, path] {
+                        if (std::ranges::find(m_Entries, path, &Entry::Path) == m_Entries.end())
+                            DeletePictureFile(path);
+                        else
+                            ShowItems();
+                    }))
+                    DeletePictureFile(path);
+            }, JobSystem::JobPriority::Background);
+    }
+    m_ScrollToNewest = true;
+    m_FollowedScrollY.reset();
+    ShowItems();
+    return true;
+}
+
 void PromptFileStrip::Clear()
 {
+    ++m_MarkRevision;
+    m_Marking = false;
     DeletePastedFiles(m_Entries);
     m_Entries.clear();
     m_Refusals.clear();
@@ -381,20 +456,72 @@ void PromptFileStrip::StartRead(const std::filesystem::path& path)
         JobSystem::JobPriority::Background);
 }
 
-void PromptFileStrip::StartPaste(const std::filesystem::path& path, const std::string& name,
-                                 Platform::ClipboardImage image)
+void PromptFileStrip::AddPicture(std::string name, std::shared_ptr<const std::vector<uint8_t>> bytes, bool fromRoom)
 {
-    // The job converts and checks the image, then writes the PNG that the item's thumbnail reads.
-    auto clipboard = std::make_shared<Platform::ClipboardImage>(std::move(image));
+    const std::filesystem::path path = m_PasteFolder / ("pasted-image-" + std::to_string(++s_PictureFiles) + ".png");
+    m_Entries.push_back({path, name, std::nullopt, true});
+    m_ScrollToNewest = true;
+    m_FollowedScrollY.reset();
+    ShowItems();
+    // Decode away from the editor thread. Only the local thumbnail needs a path.
     m_Jobs->EnqueueWork(
-        [path, name, clipboard, post = GetPostHandle(), this]()
+        [path, name = std::move(name), bytes = std::move(bytes), fromRoom, post = GetPostHandle(), this]()
         {
-            auto load = std::make_shared<PromptFileLoad>(PromptFiles::FromClipboard(name, clipboard->File));
+            auto load = std::make_shared<PromptFileLoad>(fromRoom ? PromptFiles::FromRoomPreview(name, *bytes)
+                                                                  : PromptFiles::FromClipboard(name, *bytes));
             if (load->File)
                 WritePictureFile(path, *load->File);
             post.Post([this, path, load]() { Finish(path, std::move(*load), true); });
         },
         JobSystem::JobPriority::Background);
+}
+
+// Replace the draft entry only after the new image is ready. A canceled or
+// rejected edit leaves the previous attachment intact, including a video sheet.
+void PromptFileStrip::PublishPicture(uint64_t revision, const std::filesystem::path& original, PromptFileLoad load)
+{
+    if (m_MarkRevision != revision || !m_Marking)
+        return;
+    m_Marking = false;
+    if (!load.File)
+    {
+        if (!load.Refusal.empty())
+            Report(load.Refusal);
+        return;
+    }
+    auto entry = std::ranges::find(m_Entries, original, &Entry::Path);
+    if (!original.empty() && (entry == m_Entries.end() || !entry->File))
+        return;
+
+    const size_t oldBytes = original.empty() ? 0 : entry->File->Bytes.size();
+    auto refusal = original.empty() ? CountRefusal(load.File->Name) : std::string{};
+    if (refusal.empty())
+        refusal = PromptFiles::JoinRefusal(ReadBytes(PromptFileKind::Image) - oldBytes, *load.File);
+    if (refusal.empty() && m_Connection.SendsImages)
+        refusal = PromptFiles::ImageRefusal(*load.File, m_Connection);
+    if (!refusal.empty())
+        return Report(refusal);
+
+    const auto path = m_PasteFolder / ("pasted-image-" + std::to_string(++s_PictureFiles) + ".png");
+    const auto name = load.File->Name;
+    if (original.empty())
+    {
+        m_Entries.push_back({path, name, std::nullopt, true});
+        m_ScrollToNewest = true;
+        m_FollowedScrollY.reset();
+    }
+    else
+    {
+        DeletePastedFiles({&*entry, 1});
+        *entry = {path, name, std::nullopt, true};
+    }
+    ShowItems();
+    m_Jobs->EnqueueWork(
+        [path, result = std::make_shared<PromptFileLoad>(std::move(load)), post = GetPostHandle(), this] {
+            WritePictureFile(path, *result->File);
+            if (!post.Post([this, path, result] { Finish(path, std::move(*result), true); }))
+                DeletePictureFile(path);
+        }, JobSystem::JobPriority::Background);
 }
 
 void PromptFileStrip::Finish(const std::filesystem::path& path, PromptFileLoad load, bool pasted)
@@ -497,7 +624,14 @@ void PromptFileStrip::ShowItems()
         // The removal waits until the click that asks for it is handled: it destroys the item
         // that holds the button.
         auto remove = [this, path = entry.Path]() { PostSafeAction([this, path]() { Remove(path); }); };
-        auto item = std::make_unique<PromptFileItem>(LookOf(entry), std::move(remove));
+        auto mark = [this, path = entry.Path]() {
+            PostSafeAction([this, path] {
+                const auto it = std::ranges::find(m_Entries, path, &Entry::Path);
+                if (it != m_Entries.end() && it->File)
+                    MarkPicture(path, *it->File);
+            });
+        };
+        auto item = std::make_unique<PromptFileItem>(LookOf(entry), std::move(remove), std::move(mark));
         if (!item->Build(*ui))
             return;
         PromptFileItem& added = *item;

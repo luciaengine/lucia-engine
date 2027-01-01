@@ -1613,15 +1613,11 @@ bool BuildPipeline::WriteNativeAotProject(const BuildSettings& s, const fs::path
     // project references the SDK's staged assemblies, never repo .csproj files.
     const fs::path scriptSources = mobile ? s.projectRoot / "Assets" : scriptsProj.parent_path();
     const fs::path sdkManagedDir = s.editorSDKPath / "managed";
-    const std::array<fs::path, 4> referenceDlls{
-        sdkManagedDir / "GameEngine.Scripting.Runtime.dll",
-        sdkManagedDir / "GameEngine.Scripting.ABI.dll",
-        sdkManagedDir / "GameEngine.Scripting.Bindings.dll",
-        sdkManagedDir / "GameEngine.ECS.ABI.dll",
-    };
+    NativeAotProjectDesc project;
+    project.ReferenceDlls = NativeAotSdkReferences(sdkManagedDir);
     const fs::path generatorDll = sdkManagedDir / "analyzers" / "EntitySystemGenerator.dll";
 
-    for (const fs::path& dll : referenceDlls)
+    for (const fs::path& dll : project.ReferenceDlls)
     {
         if (!fs::exists(dll, ec))
         {
@@ -1647,7 +1643,6 @@ bool BuildPipeline::WriteNativeAotProject(const BuildSettings& s, const fs::path
     }
 
     // Editor-kind modules were excluded when the runtime module set was collected.
-    NativeAotProjectDesc project;
     project.ScriptSources = HasAuthoredCSharpSources(scriptSources) ? scriptSources : fs::path{};
     project.Mobile = mobile;
     project.PackageModules = m_PackageRuntimeModules;
@@ -1674,7 +1669,6 @@ bool BuildPipeline::WriteNativeAotProject(const BuildSettings& s, const fs::path
         m_Progress.errors.push_back(restored.Error);
         return false;
     }
-    project.ReferenceDlls.assign(referenceDlls.begin(), referenceDlls.end());
     project.ReferenceDlls.insert(project.ReferenceDlls.end(), restored.StagedAssemblies.begin(),
                                  restored.StagedAssemblies.end());
     if (fs::exists(generatorDll, ec))

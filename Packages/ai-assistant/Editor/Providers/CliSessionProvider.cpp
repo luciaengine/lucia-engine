@@ -3,7 +3,9 @@
 #include "AiAssistantSettings.h"
 #include "CancelToken.h"
 
+#include "AssetCore/GUID.h"
 #include "Engine/Build/CancellableShellProcess.h"
+#include "FileSystem/FileSystem.h"
 #include "Logger/Logger.h"
 #include "Platform/Process.h"
 #include "Types/FormatNumber.h"
@@ -22,6 +24,64 @@ namespace GameEngine
 {
 namespace
 {
+// File arguments refer to the exact snapshot the user attached. Never give the child
+// the source path, derive a path from a supplied name, or reopen a mutable project file.
+class TurnPictures
+{
+public:
+    bool Add(std::span<const PromptFile> images, std::string_view flag, std::vector<std::string>& arguments)
+    {
+        namespace fs = std::filesystem;
+        if (images.empty() || flag.empty())
+            return true;
+        if (arguments.empty() || arguments.back() != "-")
+            return false;
+
+        std::error_code error;
+        const auto temp = fs::temp_directory_path(error);
+        const auto folder = temp / ("lucia-pictures-" + GUID::Generate().ToCompactString());
+        if (error || !temp.is_absolute() || !fs::create_directory(folder, error))
+            return false;
+        m_Folder = folder;
+#ifndef _WIN32
+        fs::permissions(folder, fs::perms::owner_all, fs::perm_options::replace, error);
+        if (error)
+            return false;
+#endif
+
+        arguments.pop_back();
+        for (const PromptFile& image : images)
+        {
+            const auto extension = image.MediaType == "image/png" ? ".png" :
+                                   image.MediaType == "image/jpeg" ? ".jpg" :
+                                   image.MediaType == "image/gif" ? ".gif" : "";
+            if (!*extension || image.Bytes.empty())
+                return false;
+            const auto path = folder / (std::to_string(m_Files.size() + 1) + extension);
+            m_Files.push_back(path);
+            if (!FileSystem::ReplaceFileContents(path, image.Bytes))
+                return false;
+            arguments.emplace_back(flag);
+            arguments.push_back(PathToUtf8(path));
+        }
+        arguments.emplace_back("-");
+        return true;
+    }
+
+    ~TurnPictures()
+    {
+        std::error_code error;
+        for (const auto& file : m_Files)
+            std::filesystem::remove(file, error);
+        if (!m_Folder.empty())
+            std::filesystem::remove(m_Folder, error);
+    }
+
+private:
+    std::filesystem::path m_Folder;
+    std::vector<std::filesystem::path> m_Files;
+};
+
 std::string_view StateName(SetupStepState state)
 {
     switch (state)
@@ -387,6 +447,15 @@ void CliSessionProvider::RunTurn(const AgentTurnRequest& request, AgentTurnEvent
     {
         turn.Result.Outcome = TurnOutcome::Failed;
         turn.Result.Error = std::move(refusal);
+        events.OnFinished(turn.Result);
+        return;
+    }
+
+    TurnPictures pictures;
+    if (!pictures.Add(attached.Images, ImageFileOption(), launch.Arguments))
+    {
+        turn.Result.Outcome = TurnOutcome::Failed;
+        turn.Result.Error = "The pictures could not be staged. Check the temporary folder and try again.";
         events.OnFinished(turn.Result);
         return;
     }

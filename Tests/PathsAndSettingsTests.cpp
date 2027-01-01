@@ -112,6 +112,21 @@ TEST(Paths, SanitizeForFolderName_GivesNoNameThatWindowsOpensAsADeviceOrRenames)
     }
 }
 
+TEST(Paths, PlaytestProfilesIsolateDefaultSavesAndCachesAcrossGamesAndRuns)
+{
+    using GameEngine::StandardPaths;
+    const auto normal = StandardPaths::GameSavesRoot("Harbor");
+    const auto folder = std::filesystem::temp_directory_path() / "PlaytestData";
+    StandardPaths::SetPlaytestDirectory(folder);
+    EXPECT_EQ(StandardPaths::GameSavesRoot("Harbor"), folder / "Saves" / "Harbor");
+    EXPECT_NE(StandardPaths::GameSavesRoot("Harbor"), StandardPaths::GameSavesRoot("Cutter"));
+    EXPECT_EQ(StandardPaths::UserDataRoot("Harbor"), folder / "Data" / "Harbor");
+    EXPECT_EQ(StandardPaths::UserCacheRoot("Harbor"), folder / "Cache" / "Harbor");
+    EXPECT_EQ(StandardPaths::UserLogsRoot("Harbor"), folder / "Data" / "Harbor" / "Logs");
+    StandardPaths::SetPlaytestDirectory({});
+    EXPECT_EQ(StandardPaths::GameSavesRoot("Harbor"), normal);
+}
+
 TEST(Paths, StandardPaths_GameSavesRoot_IsStableAndSanitized)
 {
     const std::string appName = "My:Game*Name?";

@@ -139,6 +139,22 @@ texture from the project's `.Cache/Tex` when one matches, and puts each texture 
 cooks there too, so the editor does not cook it again. A cooked texture in a game that
 fails to load is reported in the log with the fix, "rebuild the package": export the game again.
 
+## Scheduling texture uploads
+
+By default, the renderer stages all ready texture loads in one batch per frame.
+A native game can limit how long the render thread spends staging that batch.
+For example, a loading screen can give the renderer more time than gameplay.
+
+```cpp title="Set the upload budget on the render thread"
+renderServices.Textures().SetUploadBudget(std::chrono::milliseconds(loading ? 8 : 2));
+```
+
+The renderer checks elapsed time between textures. A single upload can exceed
+the budget. Even a zero budget lets one ready texture through. The remaining
+textures keep their place in the queue. Pass `std::chrono::microseconds::max()`
+to restore the default. The limit applies to staging asynchronous loads.
+It leaves the memory budget for mip streaming unchanged.
+
 ## Material mip streaming
 
 The engine streams the mips of material textures that have a cooked or container mip

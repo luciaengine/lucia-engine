@@ -1,0 +1,60 @@
+.modal-window-960 {
+    width: 960px;
+}
+
+.prompt-ink-tools {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--ui_spacing_sm);
+    flex-shrink: 0;
+}
+
+.prompt-ink-name {
+    color: var(--ui_color_text);
+    font-size: 13px;
+}
+
+.prompt-ink-pick {
+    width: 104px;
+    height: 24px;
+    flex-grow: 0;
+    flex-shrink: 0;
+}
+
+.prompt-ink-mode {
+    width: 138px;
+    height: 26px;
+    flex-shrink: 0;
+}
+
+.prompt-ink-notice {
+    color: var(--ui_color_text_secondary);
+    font-size: 13px;
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    white-space: normal;
+    padding: 3px 6px;
+}
+
+.prompt-ink-status {
+    color: var(--ui_color_text_secondary);
+    font-size: 12px;
+    margin-left: auto;
+}
+
+.prompt-ink-picture {
+    display: flex;
+    flex-direction: column;
+    background-color: var(--ui_color_bg_panel);
+    flex-shrink: 0;
+    height: 460px;
+    overflow: hidden;
+}
+
+.prompt-ink-canvas {
+    flex-grow: 1;
+    cursor: crosshair;
+}

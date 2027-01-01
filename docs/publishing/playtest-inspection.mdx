@@ -1,0 +1,97 @@
+---
+title: Inspect a running game from the command line
+description: Enable read-only local inspection in a desktop playtest build, identify the running game, and query its scene and game-defined fields.
+sidebar:
+  order: 2
+---
+
+During a voice playtest, a second tool can answer questions such as “Which room am I in?” while the player keeps control of the game. The tool reads one fresh JSON snapshot per connection. It needs no editor connection, audio access, or window focus.
+
+## Enable a playtest build
+
+1. Use a matching Player template, engine libraries, and managed bindings. When building Lucia from source, rebuild the `Editor` target to refresh the export SDK and Player template. For an isolated development run, build `Player`.
+2. Add the flat key `"build.player.playtestInspection": true` to the project's `.Editor/ProjectSettings.json` before [exporting the game](game-publishing.mdx#build-prepare-verify). The setting stays on for later exports from that project until you remove it or set it to `false`.
+3. Check that the exported `game.config` contains `"playtestInspection": true`. A custom packager can set this boolean directly in the staged file before signing. It lives in `Contents/Resources` in a macOS app and next to the executable on Windows and Linux.
+4. Start the game normally. The Player logs the process ID when it opens the endpoint. If it cannot open a private endpoint, the game continues with inspection off.
+
+For distribution, remove the project key, rebuild, and confirm the exported file omits `playtestInspection`. The default is off in every build configuration. A string such as `"true"` or a number does not enable it. An alternate `--config` cannot enable inspection when the staged configuration has it off. A development Player with no staged `game.config` takes the setting from `--config`.
+
+## Query one game
+
+Use Python 3.10 or later from the engine checkout. The script uses the standard library. Run it on the same machine under the same user account as the game.
+
+```bash title="Find the process, then read the current scene and game fields"
+python3 Tools/Scripts/lucia-playtest.py list
+python3 Tools/Scripts/lucia-playtest.py state --game "Harbor Walk"
+python3 Tools/Scripts/lucia-playtest.py state --pid 12345
+```
+
+`list` returns the process ID, game name, scene, and frame for each responsive Player. `state` needs exactly one match. It accepts a full game name ignoring case, a process ID, or no selector when only one game is running. Use the process ID for two copies of the same game. A missing, ambiguous, or unresponsive target gives a nonzero exit status and an error on standard error. A crash can leave a socket name on disk. A name alone never counts as a live game.
+
+| JSON field | Meaning |
+|---|---|
+| `version`, `game`, `pid`, `frame` | Protocol version 1, configured game name, process ID, and zero-based application frame. |
+| `scene`, `loading` | Primary scene instantiated by [SceneLoader](../scripting/scene-loader.mdx) and whether any load is pending. The scene starts empty. A replacement changes it at instantiation. An additive load keeps it. |
+| `tick`, `paused`, `timeScale`, `entityCount` | The primary world's simulation clock and entity count, when the world exists. A game can also pause through its own logic. |
+| `camera` | Active camera with `position.x`, `position.y`, and `position.z` in world meters, or `null`. The camera can move independently of the character. |
+| `fields` | Game-published string values. An empty object means the game has published no current fields. |
+
+## Publish gameplay context
+
+Publish the values the game knows, such as a country, cave, room, character, or player position. Update each field when its value changes. Remove it when it stops applying. Fields last until removal or Player shutdown, including across scene loads. Give separate characters distinct keys such as `player1.position` and `player2.position`.
+
+:::::tabs
+::::tab[C++]
+
+```cpp title="Publish from a native game system"
+#include "Platform/PlaytestScriptApi.h"
+#include "Types/FormatNumber.h"
+
+namespace Playtest = GameEngine::Platform::Script;
+
+// In the system that owns the character's world position:
+if (Playtest::IsEnabled())
+{
+    Playtest::Set("country", "Chile");
+    Playtest::Set("character", "Lúa");
+    Playtest::Set("cave", "Crystal");
+    Playtest::Set("room", "Pool");
+    Playtest::Set("position", GameEngine::FormatDouble(position.X) + "," +
+        GameEngine::FormatDouble(position.Y) + "," + GameEngine::FormatDouble(position.Z));
+}
+// On leaving the cave:
+Playtest::Remove("cave");
+```
+
+::::
+::::tab[C#]
+
+```csharp title="Publish from a managed game system"
+using GameEngine.Scripting;
+
+// In the system that owns the character's world position:
+if (Playtest.IsEnabled())
+{
+    Playtest.Set("country", "Chile");
+    Playtest.Set("character", "Lúa");
+    Playtest.Set("cave", "Crystal");
+    Playtest.Set("room", "Pool");
+    Playtest.Set("position", System.FormattableString.Invariant(
+        $"{position.X:F3},{position.Y:F3},{position.Z:F3}"));
+}
+// On leaving the cave:
+Playtest.Remove("cave");
+```
+
+::::
+:::::
+
+`Set` returns `false` when disabled or when a value would exceed a limit. The previous value stays intact. A key uses 1 to 64 ASCII letters, digits, dots, underscores, or hyphens. The game can publish 64 keys and up to 256 UTF-8 bytes per value. Empty strings are valid. `Remove` returns whether the key existed. Check `IsEnabled()` before formatting values.
+
+## Local access and limits
+
+Any process running as the same user can read these snapshots. Publish only playtest data. Keep credentials, chat, and private player information out of the fields. Protect the packaged configuration as part of the build.
+
+The desktop Player uses a private Unix socket on macOS and Linux or a local outbound named pipe on Windows. It opens no network port. It accepts no commands, input events, code, or paths from readers. No snapshot history is stored. The Player answers after an engine update. A suspended process or a long frame can exceed the two-second query timeout. Retry after the game resumes.
+
+The endpoint belongs to the standard desktop Player. Editor play mode, web, mobile, and projects that replace the Player application do not start it automatically.

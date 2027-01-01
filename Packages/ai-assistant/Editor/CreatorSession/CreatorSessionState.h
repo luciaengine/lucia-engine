@@ -1,10 +1,13 @@
 #pragma once
 
 #include "CreatorEditCommand.h"
+#include "CreatorTimeline.h"
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
@@ -26,6 +29,9 @@ struct SessionPointers
     std::string ActiveArtifactDigest;
 };
 
+enum class IntentDecision : uint8_t { Proposed, Accepted, Rejected };
+std::string_view ToString(IntentDecision decision);
+
 /// Pinned user goal/requirement record decoupled from disposable AI transcripts.
 struct IntentRecord
 {
@@ -33,7 +39,8 @@ struct IntentRecord
     std::string Summary;
     std::vector<std::string> AcceptanceCriteria;
     uint64_t CreatedAtRevision = 0;
-    bool Active = true;
+    std::string Kind = "goal";
+    IntentDecision Decision = IntentDecision::Accepted;
 };
 
 /// Durable snapshot of authoritative state at a specific revision and artifact.
@@ -96,6 +103,26 @@ public:
     /// journal first if one exists on disk.
     void BeginSession(uint64_t epoch);
 
+    const CreatorTimeline& Timeline() const { return m_Timeline; }
+    /// Non-editing events share the durable ordering of the edit journal.
+    std::string Record(std::string kind, std::string author, std::string source, std::string summary,
+                       nlohmann::json details = {}, std::string parent = {});
+
+    /// Supplies a causal link only for work done synchronously in this scope.
+    class Origin
+    {
+    public:
+        Origin(CreatorSession& owner, const std::string& id);
+        ~Origin();
+        Origin(const Origin&) = delete;
+        Origin& operator=(const Origin&) = delete;
+
+    private:
+        CreatorSession& m_Owner;
+        uint64_t m_Epoch;
+        std::string m_Previous;
+    };
+
     /// Binds a JSONL journal file path for durable append-only logging and recovery.
     void AttachJournalPath(std::filesystem::path journalPath);
 
@@ -116,7 +143,20 @@ public:
     const std::vector<CheckpointRecord>& Checkpoints() const { return m_Checkpoints; }
     const std::vector<ConflictCandidate>& ConflictCandidates() const { return m_ConflictCandidates; }
 
-    ApplyResult ApplyEdit(EditCommand cmd);
+    /// Runs after conflict checks and before recording. A failed write must leave the world unchanged.
+    using LiveWrite = std::function<bool(const EditCommand&, nlohmann::json& inverse, std::string& reason)>;
+    ApplyResult ApplyEdit(EditCommand cmd, const LiveWrite& write = {});
+
+    /// Play has its own history. Only commands replayed on the restored scene
+    /// return to the edit history. Interrupted work stays available as a draft.
+    void BeginPlay();
+    void FinishPlay(const std::vector<std::string>& kept, bool interrupted = false,
+                    const nlohmann::json& originals = nlohmann::json::object());
+    bool InPlay() const { return m_EditHistory.has_value(); }
+    const nlohmann::json& InterruptedDraft() const { return m_InterruptedDraft; }
+
+    /// Mirrors a specific step the editor already replayed. Never moves a different step.
+    bool ReplayGesture(std::string_view gesture, bool undo);
 
     /// Deterministic undo/redo; each advances DocumentRevision monotonically so runtime
     /// ACK ordering never becomes ambiguous.
@@ -148,14 +188,26 @@ private:
     nlohmann::json CaptureInversePatch(const std::string& entityId,
                                        const std::string& componentName,
                                        const nlohmann::json& patch) const;
-    void AppendJournalRecord(const nlohmann::json& record);
+    bool AppendJournalRecord(nlohmann::json record);
     bool ReplayJournalRecord(const nlohmann::json& record);
 
     SessionPhase m_Phase = SessionPhase::Recovering;
+    CreatorTimeline m_Timeline;
+    std::string m_Origin;
     uint64_t m_Epoch = 1;
+    uint64_t m_LastRestore = 0;
     SessionPointers m_Pointers;
     nlohmann::json m_Document = nlohmann::json::object();
 
+    struct EditHistory
+    {
+        SessionPointers Pointers;
+        nlohmann::json Document;
+        std::vector<EditCommand> Undo;
+        std::vector<EditCommand> Redo;
+    };
+    std::optional<EditHistory> m_EditHistory;
+    nlohmann::json m_InterruptedDraft;
     std::vector<EditCommand> m_UndoStack;
     std::vector<EditCommand> m_RedoStack;
     std::vector<CommittedEntry> m_History;
@@ -169,6 +221,7 @@ private:
 
     std::filesystem::path m_JournalPath;
     bool m_ReplayingJournal = false;
+    bool m_JournalSynced = true;
 };
 
 } // namespace GameEngine::CreatorSession

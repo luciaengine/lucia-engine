@@ -29,6 +29,7 @@ class LoopbackPieCluster;
 }
 namespace ECS
 {
+class UnresolvedComponentStore;
 class World;
 }
 
@@ -111,6 +112,7 @@ class PlayModeManager
     void RequestExitPlayMode();
 
     // Change review (valid when state == ChangeReview)
+    const std::string& ReviewId() const { return m_ReviewId; }
     bool HasPendingChanges() const;
     std::vector<std::string> GetPendingChangeNames() const;
     void ApplyPendingChanges(const std::vector<bool>& keep);
@@ -196,6 +198,7 @@ class PlayModeManager
     ManagedHookResolver m_ResolveManagedHooks;
 
     std::optional<Snapshot> m_EnteredSnapshot;
+    std::unique_ptr<ECS::UnresolvedComponentStore> m_EnteredUnresolved;
     // Stop puts the clock back to these settings, so the clock settings that a game set end with play.
     ClockSettings m_EnteredClockSettings;
     FastHashSet<ECS::EntityHandle, ECS::EntityHandleHash> m_PrePlayEntities; // entities present before play
@@ -206,6 +209,7 @@ class PlayModeManager
     // notes. Restoring them ends the session with the notes as it began, like the rest of
     // the world.
     std::unique_ptr<MarkupECS::MarkupWorldNotes> m_EnteredMarkupNotes;
+    std::string m_ReviewId;
     std::vector<PendingChange> m_PendingChanges;
     ManagedPlayModeCallbacks m_ManagedPlayMode;
     std::unique_ptr<GameLogicWorldRunner> m_GameLogicRunner;

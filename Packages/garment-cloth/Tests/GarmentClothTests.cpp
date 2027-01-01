@@ -1,4 +1,5 @@
 #include "GarmentCloth.h"
+#include "GarmentCoverageCheck.h"
 #include "GarmentClothComponent.h"
 #include "GarmentClothSceneSchema.h"
 #include "GarmentClothSystem.h"
@@ -449,4 +450,82 @@ TEST(GarmentClothSystemTests, HeadlessExtractionPublishesDeformingMeshWithValidN
     Renderer::ExternalProceduralMeshInfo goneInfo{};
     EXPECT_FALSE(Renderer::ProceduralMeshInstanceService::Get().ResolveExternalMesh(
         kProceduralProviderId, world, entity, goneInfo));
+}
+
+TEST(GarmentClothTests, CoverageChecksDetectClippingTearsAndExposedSeams)
+{
+    // Build a planar garment patch facing +Z at z = 0.02 and an inner body sheet at z = 0.0.
+    auto makeQuad = [](float z) {
+        GarmentMesh m;
+        m.Positions = {
+            {-0.2f, 0.0f, z},
+            { 0.2f, 0.0f, z},
+            { 0.2f, 0.4f, z},
+            {-0.2f, 0.4f, z},
+            { 0.0f, 0.2f, z},
+        };
+        m.Indices = {0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4};
+        m.RecomputeNormals();
+        if (m.Normals[0].z < 0.0f)
+        {
+            for (size_t t = 0; t + 2 < m.Indices.size(); t += 3)
+                std::swap(m.Indices[t + 1], m.Indices[t + 2]);
+            m.RecomputeNormals();
+        }
+        return m;
+    };
+
+    const GarmentMesh garmentRest = makeQuad(0.02f);
+    const GarmentMesh bodyRest = makeQuad(0.0f);
+
+    // Rest pose: zero clipping, zero tears, seam within tolerance.
+    const GarmentClippingReport restClip = EvaluateGarmentClipping(bodyRest, bodyRest, garmentRest, garmentRest);
+    EXPECT_GT(restClip.CoveredVertexCount, 0u);
+    EXPECT_TRUE(restClip.IsClean());
+    EXPECT_TRUE(EvaluateGarmentTears(garmentRest, garmentRest).IsClean());
+    const std::uint32_t seamVerts[] = {0u, 1u};
+    EXPECT_TRUE(EvaluateExposedSkinSeams(bodyRest, garmentRest, seamVerts, 0.03f).IsClean());
+
+    // Push center body vertex (4) outward through the garment shell.
+    GarmentMesh bodyPoke = bodyRest;
+    bodyPoke.Positions[4].z = 0.04f;
+    const GarmentClippingReport pokeClip = EvaluateGarmentClipping(bodyRest, bodyPoke, garmentRest, garmentRest);
+    EXPECT_FALSE(pokeClip.IsClean());
+    EXPECT_GE(pokeClip.PokeThroughCount, 1u);
+    EXPECT_GT(pokeClip.MaxPenetrationDepth, 0.015f);
+
+    // Stretch one garment vertex far enough to tear attached edges.
+    GarmentMesh garmentTorn = garmentRest;
+    garmentTorn.Positions[2].x = 0.9f;
+    const GarmentTearReport tearReport = EvaluateGarmentTears(garmentRest, garmentTorn, 1.6f);
+    EXPECT_FALSE(tearReport.IsClean());
+    EXPECT_GT(tearReport.TornEdgeCount, 0u);
+    EXPECT_GT(tearReport.MaxStretchRatio, 1.6f);
+
+    // Pull garment away to open an exposed gap at the seam vertices.
+    GarmentMesh garmentGap = garmentRest;
+    for (Vector3& p : garmentGap.Positions)
+        p.z += 0.1f;
+    const GarmentSeamReport seamReport = EvaluateExposedSkinSeams(bodyRest, garmentGap, seamVerts, 0.03f);
+    EXPECT_FALSE(seamReport.IsClean());
+    EXPECT_EQ(seamReport.ExposedCount, 2u);
+}
+
+TEST(GarmentClothTests, CoverageChecksRunOnPanelSkirtPresetWithRigidTransform)
+{
+    const GarmentMesh skirt = BuildGarmentPreset(GarmentPreset::PanelSkirt);
+    const ClothRig rig = BuildAutomaticClothRig(skirt, ClothRigSettings{});
+    const ProxyMeshSkinningBinding binding = BindMeshToProxy(
+        skirt.Positions, skirt.Normals, rig.HandleRestPositions, rig.ProxyIndices);
+
+    const Quaternion rot = Quaternion::FromAxisAngle(Vector3{0.0f, 1.0f, 0.0f}, 0.5f);
+    const Vector3 shift{0.3f, 0.0f, -0.2f};
+    std::vector<Vector3> movedProxy(rig.HandleRestPositions.size());
+    for (size_t i = 0; i < movedProxy.size(); ++i)
+        movedProxy[i] = rot.Rotate(rig.HandleRestPositions[i]) + shift;
+
+    GarmentMesh posedSkirt = skirt;
+    DeformMeshFromProxy(binding, movedProxy, posedSkirt.Positions, posedSkirt.Normals);
+    const GarmentTearReport tears = EvaluateGarmentTears(skirt, posedSkirt, 1.05f);
+    EXPECT_TRUE(tears.IsClean()) << "rigidly transformed skirt must not tear (maxStretch=" << tears.MaxStretchRatio << ")";
 }

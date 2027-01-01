@@ -193,6 +193,23 @@ bool FromJson(const nlohmann::json& json, EditCommand& outCmd, std::string& outE
         return false;
     }
 
+    for (const char* key : {"operationId", "gestureId", "targetEntityId", "componentName", "source", "label"})
+    {
+        if (json.contains(key) && !json.at(key).is_string())
+        {
+            outError = std::string(key) + " must be a string.";
+            return false;
+        }
+    }
+    for (const char* key : {"projectSessionEpoch", "expectedDocumentRevision"})
+    {
+        if (json.contains(key) && (!json.at(key).is_number_integer() ||
+            (!json.at(key).is_number_unsigned() && json.at(key).get<int64_t>() < 0)))
+        {
+            outError = std::string(key) + " must be a nonnegative integer.";
+            return false;
+        }
+    }
     EditCommand cmd;
     cmd.OperationId = json.value("operationId", std::string{});
     cmd.ProjectSessionEpoch = json.value("projectSessionEpoch", uint64_t{0});

@@ -41,6 +41,7 @@ Apps/Editor/Source/PerformanceBudget/PerformanceBudgetPanel.cpp:files_assembling
 Apps/Editor/Source/Prefabs/PrefabEditorRegistration.cpp:add_child_calls:3  # the dialog attaches as the eight before it (modal mount #5071); the two Inspector banners mount their controls
 Apps/Editor/Source/Prefabs/PrefabEditorRegistration.cpp:files_assembling_ui:1  # attaches as the eight dialogs before it; the shared modal mount is #5071
 Apps/Editor/Source/Prefabs/PrefabEditorRegistration.cpp:imperative_no_asset:1  # attaches as the eight dialogs before it; the shared modal mount is #5071
+Apps/Editor/Source/Projects/Creator/ProjectRevisionStore.cpp:system_clock_now:1  # Unix creation timestamp stored in a project revision manifest and displayed after restart
 Apps/Editor/Source/Projects/SubprocessStream.cpp:std_thread:1  # a process host (pipes block)
 Apps/Editor/Source/SceneView/SceneViewExposureHintOverlay.cpp:add_child_calls:1  # ViewOverlay::Present builds an overlay's element into the layer the host gives it, as every view overlay does; the host could place what Present returns
 Apps/Editor/Source/SceneView/SceneViewExposureHintOverlay.cpp:files_assembling_ui:1  # ViewOverlay::Present builds an overlay's element into the layer the host gives it, as every view overlay does; the host could place what Present returns
@@ -93,6 +94,9 @@ Engine/Modules/AssetCore/Include/AssetCore/DerivedDataCache.h:std_list:2  # O(1)
 Engine/Modules/AssetCore/Source/DerivedDataCache.cpp:path_join_literal:1  # HTTP URL path (/v1/ddc/...), not a filesystem path
 Engine/Modules/Audio/Include/Audio/SurfaceAudioProfile.h:named_for_a_function:1  # the struct SurfaceAudioProfile; the rule ignores the classes a file defines (#5208)
 Engine/Modules/Audio/Source/AudioSlotVersion.h:one_free_function_file:1  # the host-only voice version rule for AudioSystem.cpp and its test; the game-facing header holds the handles
+Engine/Modules/Audio/Source/VoiceNote_Web.h:float_ptr:1  # EM_JS boundary for the browser to copy mono PCM samples into the caller's span in WebAssembly memory
+Engine/Modules/Audio/Source/VoiceNote_Web.h:raw_delete:1  # JavaScript Map.delete releases a recorder entry inside EM_JS
+Engine/Modules/Audio/Source/VoiceNote_Web.h:raw_new:7  # JavaScript constructors inside EM_JS for browser media, a map and audio samples
 Engine/Modules/CBTTerrain/Source/CBTInstance.cpp:manual_barrier:19  # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrain/Source/CBTResources.cpp:create_buffer:6  # the CBT shadow chain's resources and passes move into the render graph (#4809)
 Engine/Modules/CBTTerrain/Source/CBTResources.cpp:create_command_list:2  # the CBT shadow chain's resources and passes move into the render graph (#4809)
@@ -156,6 +160,7 @@ Engine/Modules/PhysicsECS/Source/ProceduralMeshCollidersInternal.h:one_free_func
 Engine/Modules/Platform/Include/Platform/ApplicationScriptApi.h:one_free_function_file:1  # scanner contract: one C# class per *ScriptApi.h
 Engine/Modules/Platform/Source/BrowserFetch_Web.cpp:raw_delete:1  # JavaScript inside EM_JS: a browser Uint8Array and a property delete, not C++ memory
 Engine/Modules/Platform/Source/BrowserFetch_Web.cpp:raw_new:1  # JavaScript inside EM_JS: a browser Uint8Array and a property delete, not C++ memory
+Engine/Modules/Platform/Source/Speech/Speech_Web.cpp:raw_new:1  # JavaScript speech recognizer constructed in EM_JS for browser dictation
 Engine/Modules/Platform/Source/Toolbar/Toolbar_Stub.cpp:one_free_function_file:1  # CreateNativeToolbar for Linux; it can move into ClientToolbar.cpp when a Linux build verifies it
 Engine/Modules/Rendering/Include/Rendering/Core/BufferManager.h:create_buffer:1  # the resource manager that owns the resource
 Engine/Modules/Rendering/Include/Rendering/Core/BufferManager.h:destroy_resource:1  # the resource manager that owns the resource

@@ -40,9 +40,10 @@ void SetLine(UIElement& tooltip, const char* labelClass, const std::string& text
 }
 } // namespace
 
-PromptFileItem::PromptFileItem(PromptFileItemLook look, std::function<void()> remove)
+PromptFileItem::PromptFileItem(PromptFileItemLook look, std::function<void()> remove, std::function<void()> mark)
     : m_Look(std::move(look))
     , m_Remove(std::move(remove))
+    , m_Mark(std::move(mark))
 {
     SetFocusable(false);
     RequestSubtreeStyleAssetPath(kStyleAssetPath, kPackageAlias);
@@ -90,6 +91,14 @@ bool PromptFileItem::Build(UIManager& ui)
         else
             part->SetTooltip(m_Look.Name);
     }
+    if (m_Mark && m_Look.Kind == PromptFileKind::Image)
+    {
+        if (auto* pen = dynamic_cast<Button*>(InspectorDrag::FindChildByClass(this, "prompt-file-item-pen")))
+        {
+            pen->RemoveClass(kHiddenClass);
+            pen->SetOnClick([this](UIEvent&) { m_Mark(); });
+        }
+    }
     remove->SetTooltip("Remove " + m_Look.Name + " from the prompt");
     remove->SetOnClick([this](UIEvent&) { m_Remove(); });
     return true;
@@ -109,7 +118,7 @@ void PromptFileItem::ShowIcon(UIElement& icon)
 {
     const std::string extension = GetCompoundExtensionFromPath(PathToUtf8(m_Look.Source.filename()));
     const AssetType type = GetAssetTypeFromExtension(extension);
-    if (m_Look.Kind == PromptFileKind::Image && type == AssetType::Texture)
+    if (m_Look.Kind == PromptFileKind::Image && (type == AssetType::Texture || type == AssetType::Video))
     {
         // The wait mark until RequestThumbnail brings the picture.
         icon.AddClass(kThumbnailClass);

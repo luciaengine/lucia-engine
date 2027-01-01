@@ -2,6 +2,7 @@
 
 #include "Core/Application.h"
 #include "Editor/EditorPaths.h"
+#include "Platform/Environment.h"
 
 namespace GameEngine::Editor::Startup
 {
@@ -33,5 +34,10 @@ GameEngine::ApplicationConfig BuildEditorApplicationConfig(const EditorCommandLi
 
     GameEngine::ApplyEngineArgsToConfig(engineArgs, config);
     return config;
+}
+
+bool ShouldDeferDisabledRenderers()
+{
+    return Platform::EnvironmentSwitchEnabled("GE_EDITOR_DEFER_DISABLED_RENDERERS", true);
 }
 } // namespace GameEngine::Editor::Startup

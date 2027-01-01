@@ -20,6 +20,7 @@ set(ANIMATION_SOURCES
     Source/SpriteAnimGraph.cpp
     Source/BoneEvaluationPlan.cpp
     Source/BoneSpringSolver.cpp
+    Source/ProceduralSecondaryMotion.cpp
     Source/TimelineAsset.cpp
     Source/TimelineSerializer.cpp
     Source/BoneMask.cpp

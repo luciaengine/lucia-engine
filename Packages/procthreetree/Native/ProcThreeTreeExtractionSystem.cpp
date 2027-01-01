@@ -68,6 +68,7 @@ void SubmitPart(Engine::Renderer::RenderServices& renderServices,
                 const Mathematics::BoundingBox& bounds,
                 Rendering::MeshGPUHandle meshHandle,
                 const GUID& materialGuid,
+                const PlantPose& plant,
                 float boundsInflation,
                 bool updateGpuInstance,
                 uint32_t& instanceIndex,
@@ -128,7 +129,7 @@ void SubmitPart(Engine::Renderer::RenderServices& renderServices,
         if (mirrored && Rendering::MirroredWindingEnabled())
             instance.flags |= Rendering::kInstanceFlagMirrored;
         instance.lodBias = 0.0f;
-        instance.custom0 = Rendering::Vector4(1.0f, 1.0f, 1.0f, 1.0f);
+        instance.custom0 = Rendering::Vector4(plant.Palette[0], plant.Palette[1], plant.Palette[2], plant.Palette[3]);
         instance.boundingCenter = localMatrix.TransformPoint(bounds.center);
         const float sx = std::sqrt(elements[0] * elements[0] + elements[1] * elements[1] + elements[2] * elements[2]);
         const float sy = std::sqrt(elements[4] * elements[4] + elements[5] * elements[5] + elements[6] * elements[6]);
@@ -390,7 +391,7 @@ bool ProcThreeTreeExtractionSystem::HasScheduledWork(ECS::World& world)
     return world.Query<ECS::Read<Components::ProcThreeTree>>().Count() != 0u;
 }
 
-void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*/)
+void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float deltaTime)
 {
     if (!m_RenderServices)
         return;
@@ -399,6 +400,10 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
         return;
 
     const uint64_t deviceGen = device->GetDeviceRebuildGeneration();
+    // The card shader samples its atlas through bindless indices. Keep the
+    // mesh LODs on devices without those bindings and skip the unused bake.
+    const bool canDrawCards = device->GetCapabilities().supportsBindlessResources &&
+                              Engine::Renderer::ImpostorStage::IsEnabled();
     if (deviceGen != m_DeviceGeneration)
     {
         m_DeviceGeneration = deviceGen;
@@ -661,12 +666,37 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                 windInflate = effectiveWindMag * 0.40f;
             }
 
+            // A shared mesh can serve seedlings planted at different times. Never alter the
+            // authored transform or rebuild geometry and textures as the season advances.
+            const bool reset = info.Cycle != state.Cycle;
+            if (reset)
+            {
+                state.Cycle = info.Cycle;
+                state.ElapsedSeconds = 0;
+                state.ColliderGrowth = -1;
+                stateDirty = true;
+            }
+            const auto& cycle = state.Cycle;
+            const bool advancing = cycle.YearSeconds > 0 || state.ElapsedSeconds < cycle.GrowSeconds;
+            if (advancing && deltaTime > 0)
+            {
+                state.ElapsedSeconds += deltaTime;
+                stateDirty = true;
+            }
+            const PlantPose plant = cycle.At(state.ElapsedSeconds);
+            Components::WorldTransform grown = xf;
+            if (plant.Height < 1)
+            {
+                grown.Basis[0] *= plant.Spread;
+                grown.Basis[1] *= plant.Height;
+                grown.Basis[2] *= plant.Spread;
+            }
             const bool transformChanged =
                 !state.HasSubmittedTransform ||
                 !WorldPosEquals(xf.Position, state.LastSubmittedPos) ||
-                !BasisEquals(xf.Basis, state.LastSubmittedBasis);
+                !BasisEquals(grown.Basis, state.LastSubmittedBasis);
             const bool updateGpuInstance =
-                transformChanged ||
+                transformChanged || reset || (advancing && cycle.YearSeconds > 0) ||
                 (std::abs(windInflate - state.LastSubmittedWindInflate) > 1e-4f) ||
                 (state.LastSubmittedWoodMesh != info.Wood) ||
                 (state.LastSubmittedCutWoodMesh != info.CutWood) ||
@@ -674,32 +704,37 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                 (state.LastSubmittedDeviceGen != deviceGen);
 
             bool instanceMutated = false;
-            SubmitPart(*m_RenderServices, world, views, xf, info.Bounds, info.Wood,
-                       info.WoodMaterialGuid, windInflate, updateGpuInstance,
+            SubmitPart(*m_RenderServices, world, views, grown, info.Bounds, info.Wood,
+                       info.WoodMaterialGuid, plant, windInflate, updateGpuInstance,
                        state.WoodInstanceIndex, instanceMutated, m_Submissions, m_ChangedCasters);
-            SubmitPart(*m_RenderServices, world, views, xf, info.Bounds, info.CutWood,
-                       info.CutWoodMaterialGuid, windInflate, updateGpuInstance,
+            SubmitPart(*m_RenderServices, world, views, grown, info.Bounds, info.CutWood,
+                       info.CutWoodMaterialGuid, plant, windInflate, updateGpuInstance,
                        state.CutWoodInstanceIndex, instanceMutated, m_Submissions, m_ChangedCasters);
-            SubmitPart(*m_RenderServices, world, views, xf, info.Bounds, info.Foliage,
-                       info.FoliageMaterialGuid, windInflate, updateGpuInstance,
+            SubmitPart(*m_RenderServices, world, views, grown, info.Bounds, info.Foliage,
+                       info.FoliageMaterialGuid, plant, windInflate, updateGpuInstance,
                        state.FoliageInstanceIndex, instanceMutated, m_Submissions, m_ChangedCasters);
 
             if (updateGpuInstance || instanceMutated)
             {
+                const bool moved = !state.HasSubmittedTransform || !WorldPosEquals(xf.Position, state.LastSubmittedPos) ||
+                                   !BasisEquals(xf.Basis, state.LastAuthoredBasis);
                 state.HasSubmittedTransform = true;
                 state.LastSubmittedPos = xf.Position;
-                state.LastSubmittedBasis = xf.Basis;
+                state.LastAuthoredBasis = xf.Basis;
+                state.LastSubmittedBasis = grown.Basis;
                 state.LastSubmittedWindInflate = windInflate;
                 state.LastSubmittedWoodMesh = info.Wood;
                 state.LastSubmittedCutWoodMesh = info.CutWood;
                 state.LastSubmittedFoliageMesh = info.Foliage;
                 state.LastSubmittedDeviceGen = deviceGen;
-                if (transformChanged)
+                // Physics shapes are rebuilt only when the change in size is meaningful.
+                if (moved || std::abs(plant.Spread - state.ColliderGrowth) >= 0.025f ||
+                    (plant.Spread == 1 && state.ColliderGrowth != 1))
                     state.ColliderTransformDirty = true;
                 stateDirty = true;
             }
 
-            if (comp.ImpostorEnabled && !isInteractive && !info.IsGrassTile)
+            if (canDrawCards && comp.ImpostorEnabled && !isInteractive && !info.IsGrassTile && !cycle.Animated())
             {
                 std::size_t expectedParts = 0;
                 std::array<uint32_t, 3> entityInstances{};
@@ -747,7 +782,8 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                         comp.GenerateColliders
                             ? service.FindRuntimeColliders(world.GetWorldId(), entity, state)
                             : std::vector<CapsuleCollider>{};
-                    SyncColliders(state, comp, colliders, xf);
+                    SyncColliders(state, comp, colliders, grown);
+                    state.ColliderGrowth = plant.Spread;
                     state.ColliderTransformDirty = false;
                     stateDirty = true;
                 }
@@ -759,6 +795,7 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
             if (stateDirty ||
                 comp.RuntimeVariantHash != state.VariantHash ||
                 comp.RuntimeWoodInstanceIndex != state.WoodInstanceIndex ||
+                comp.RuntimeCutWoodInstanceIndex != state.CutWoodInstanceIndex ||
                 comp.RuntimeFoliageInstanceIndex != state.FoliageInstanceIndex)
             {
                 SyncComponentRuntimeFields(comp, state, info);
@@ -856,7 +893,7 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
 
             // Start compiling Surfaces/impostor.glsl asynchronously while the atlas bakes so the
             // first switch frame does not stall waiting on card PSOs.
-            stage.PrewarmCardMaterial(*m_RenderServices, Engine::Renderer::ImpostorCardSource::SceneInstance,
+            stage.PrewarmCardMaterial(*m_RenderServices, Engine::Renderer::ImpostorCardSource::Plant,
                                       hasSubsurface);
             const Engine::Renderer::ImpostorAtlas atlas = baker.Request(request, *m_RenderServices);
             const float normalCoherenceWeight = hasTwoSidedCutout ? 0.65f : 1.0f;
@@ -865,8 +902,9 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                 Engine::Renderer::ImpostorStage::RegisterCardMaterial(
                     *m_RenderServices, cardGuid, "ProcThreeTree Impostor", atlas,
                     request.Center, request.Radius, request.Key.FramesPerSide,
-                    request.Key.Layout, Engine::Renderer::ImpostorCardSource::SceneInstance,
-                    normalCoherenceWeight, hasSubsurface);
+                    request.Key.Layout, Engine::Renderer::ImpostorCardSource::Plant,
+                    normalCoherenceWeight, hasSubsurface,
+                    materials.Find(info.Foliage.IsValid() ? info.FoliageMaterialGuid : info.WoodMaterialGuid));
             const std::vector<uint32_t> meshes =
                 card ? Engine::Renderer::ImpostorStage::PartMeshIndices(*m_RenderServices, partHandles)
                      : std::vector<uint32_t>{};

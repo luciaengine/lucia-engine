@@ -13,7 +13,23 @@ namespace GameEngine::Editor
 namespace
 {
 uint16_t s_EditorDebugPort = 0;
+thread_local unsigned s_DebugInputDepth = 0;
 } // namespace
+
+DebugInputScope::DebugInputScope()
+{
+    ++s_DebugInputDepth;
+}
+
+DebugInputScope::~DebugInputScope()
+{
+    --s_DebugInputDepth;
+}
+
+bool DebugInputScope::Active()
+{
+    return s_DebugInputDepth != 0;
+}
 
 uint16_t EditorDebugPort()
 {

@@ -168,6 +168,7 @@ struct Options
     std::vector<fs::path> PackageShaders;
     std::vector<ScanRoot> ScanRoots;
     fs::path ShaderCookScript;
+    fs::path WebStageCache;
     bool Verify = false;
     bool Web = false;
     // How many variants compile, and under --web translate, at once; 0 = one per hardware thread.
@@ -427,14 +428,25 @@ std::vector<VariantRequest> VariantsFor(const CookTarget& target, const Material
         rows.push_back({"depth-mask+fade+owner", fadeOwner, VertexAttributeFlags::StandardMesh});
         rows.push_back({"depth-mask+tangent+fade+owner", fadeOwner, VertexAttributeFlags::StandardMeshWithTangent});
     }
-    if (web && IsImportedPhysicalMaterialName(target.Name))
+    // The procedural meshes carry wind data in UV1 and COLOR_0, including
+    // in the depth pass. They have no imported mesh/layout pair on disk.
+    if (web && document.vertexModifier == "VertexModifiers/procthreetree_wind.glsl")
+    {
+        constexpr VertexAttributeFlags treeLayouts[] = {
+            VertexAttributeFlags::StandardMeshWithTangent | VertexAttributeFlags::HasUV1 |
+            VertexAttributeFlags::HasColor};
+        AddWebImportedMeshLayouts(rows, treeLayouts);
+    }
+    else if (web && IsImportedPhysicalMaterialName(target.Name))
         AddWebImportedMeshLayouts(rows, meshLayouts);
     else if (!web && target.Prewarmed)
         AddPrewarmVariants(rows, target, context, worldPasses, passesWithoutPrepass, meshLayouts);
     // Last, so every colour row gets its vertex-colour twin: the declared rows, the grab and relief rows,
     // and the prewarm's crossfade tails, which a mesh with a COLOR_0 stream draws with it too.
     GameEngine::Tools::MaterialCook::ExpandVertexColorVariants(
-        rows, target.ImportedMeshMaterial && !document.ignoreVertexColor);
+        rows, target.ImportedMeshMaterial && !document.ignoreVertexColor,
+        web ? std::span<const MaterialKeyword>(Engine::Renderer::kPrewarmPassesWithoutPrepass) : passesWithoutPrepass,
+        materialKeywords);
     return rows;
 }
 
@@ -581,6 +593,10 @@ bool ParseOptions(const std::vector<std::string>& args, Options& out, std::strin
             if (!value(alias)) return false;
             out.ScanRoots.back().GivenAlias = std::move(alias);
         }
+        else if (arg == "--web-stage-cache")
+        {
+            if (!value(out.WebStageCache)) return false;
+        }
         else if (arg == "--shadercook")
         {
             if (!value(out.ShaderCookScript)) return false;
@@ -709,6 +725,11 @@ bool ParseOptions(const std::vector<std::string>& args, Options& out, std::strin
     if (!fs::is_directory(out.EngineShaders))
     {
         error = "not a directory: " + PathToUtf8(out.EngineShaders);
+        return false;
+    }
+    if (!out.WebStageCache.empty() && !out.Web)
+    {
+        error = "--web-stage-cache requires --web";
         return false;
     }
     if (out.Web && out.ShaderCookScript.empty())
@@ -1225,11 +1246,20 @@ std::vector<CookRow> CookRows(const std::vector<CookTarget>& targets, const Mate
     for (const CookTarget& target : targets)
     {
         const std::vector<VertexAttributeFlags> layouts = TargetMeshLayouts(target, context, meshLayoutPairs);
-        std::vector<VariantRequest> variants =
-            VariantsFor(target, context, web, worldPassReach, passesWithoutPrepass, layouts);
+        // Supplement only missing fallback keys after all project and thumbnail layouts have expanded.
+        // Include the same defaults in the comparison so they never inflate the paired-layout count.
+        const bool webDefault = web && target.ImportedMeshMaterial &&
+                                target.Name == ImportedMeshMaterialName(MaterialAlphaMode::Opaque);
+        const auto requests = [&](std::span<const VertexAttributeFlags> additional)
+        {
+            auto result = VariantsFor(target, context, web, worldPassReach, passesWithoutPrepass, additional);
+            if (webDefault)
+                GameEngine::Tools::MaterialCook::AddWebDefaultMeshVariants(result);
+            return result;
+        };
+        auto variants = requests(layouts);
         if (!layouts.empty())
-            pairVariants +=
-                variants.size() - VariantsFor(target, context, web, worldPassReach, passesWithoutPrepass, {}).size();
+            pairVariants += variants.size() - requests({}).size();
         for (VariantRequest& variant : variants)
             rows.push_back({&target, std::move(variant)});
     }
@@ -1392,7 +1422,7 @@ void PrintUsage(std::ostream& out)
     out << "usage: MaterialVariantCook --project <dir> --engine-shaders <dir>\n"
            "                           [--cache <dir>] [--package-shaders <dir>]...\n"
            "                           [--scan <dir> [--scan-alias <alias>]]...\n"
-           "                           [--verify] [--web --shadercook <path>]\n"
+           "                           [--verify] [--web --shadercook <path> [--web-stage-cache <dir>]]\n"
            "                           [--particle-row <variant>] [--jobs <count>]\n"
            "                           [--reuse-cache <dir>] [--world-pass-reach <file>]\n"
            "                           [--mesh-layouts <file>] [--imported-materials <file>]\n"
@@ -1550,7 +1580,7 @@ int RunCook(const std::vector<std::string>& args)
 
         // BuildMaterialToShaderPackage has validated this content key and its
         // include dependencies, so variants that share a package share its
-        // translation: it runs once in this run and is never taken from a prior one.
+        // translation. A preview may also reuse individual validated stages.
         if (const size_t* shared = wgslRequestByPackage.Find(outcome.PackagePath))
         {
             outcome.WgslRequest = *shared;
@@ -1575,7 +1605,7 @@ int RunCook(const std::vector<std::string>& args)
         std::cout << "MaterialVariantCook: translating " << wgslRequests.size() << " WGSL program(s) on "
                   << std::min(jobs, wgslRequests.size()) << " worker(s)\n"
                   << std::flush;
-    const std::vector<std::string> wgslErrors = Tools::CookWebWgslBatch(wgslRequests, jobs);
+    const std::vector<std::string> wgslErrors = Tools::CookWebWgslBatch(wgslRequests, jobs, options.WebStageCache);
 
     size_t cooked = 0;
     size_t webTranslationsReused = 0;

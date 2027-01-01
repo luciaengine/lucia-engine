@@ -632,6 +632,11 @@ public:
         return m_OnRemoveHooks.Contains(typeId);
     }
 
+    // Check whether any OnAdd hook is registered for a given type.
+    bool HasOnAddHook(ComponentTypeId typeId) const {
+        return m_AddHookSignature.Contains(typeId);
+    }
+
     // Access the hook signature (used by Archetype::RefreshRemoveHooks).
     const DenseSignature& GetRemoveHookSignature() const { return m_RemoveHookSignature; }
 

@@ -1,0 +1,15 @@
+[scene name="Crystal Cave" version=1]
+
+[entity id="camera"]
+Name.value = "Cave Camera"
+Transform.position = (10, 4, -8)
+Camera.enabled = true
+Camera.fovY = 48
+
+[entity id="pool"]
+Name.value = "Pool"
+Transform.position = (3, 0, 0)
+
+[entity id="cliff"]
+Name.value = "Cliff"
+Transform.position = (2, 1, 9)

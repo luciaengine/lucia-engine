@@ -183,7 +183,8 @@ TEST_P(ShipRulesExport, AnAlwaysFolderShipsWhatNothingUses)
 // The shipped game.config holds what the project's settings say, not the session's live LOD import settings.
 TEST_P(ShipRulesExport, TheGameConfigShipsTheProjectsSettingsNotTheSessionsLiveLodImport)
 {
-    WriteFile(ProjectSettingsFilePath(Project), R"({ "import.autoGenerateLODs": false, "window.width": 1280 })");
+    WriteFile(ProjectSettingsFilePath(Project),
+              R"({ "import.autoGenerateLODs": false, "window.width": 1280, "build.player.playtestInspection": true })");
     struct LiveLodGenerationOn
     {
         LODImportSettings Previous = GetLODImportSettings();
@@ -206,6 +207,7 @@ TEST_P(ShipRulesExport, TheGameConfigShipsTheProjectsSettingsNotTheSessionsLiveL
     const GameConfig shipped = LoadGameConfig(Output / "game.config");
     EXPECT_FALSE(shipped.lod.autoGenerate);
     EXPECT_EQ(shipped.windowWidth, 1280u);
+    EXPECT_TRUE(shipped.playtestInspection);
 }
 
 // A shipped prefab draws a vertex-coloured model with the model's own (imported) material and with a project
@@ -373,8 +375,8 @@ TEST(ShippedMeshLayoutPairs, TheFileReadsBackAsWrittenAndRefusesALineWithoutAMat
     WriteFile(file, "10007\t\n");
     EXPECT_TRUE(ReadMeshLayoutPairsFile(file, error).empty());
     EXPECT_NE(error.find("is not '<layout>\\t<material>'"), std::string::npos) << error;
-    WriteFile(file, "10007\tproject/a.material\n");
-    EXPECT_TRUE(ReadMeshLayoutPairsFile(file, error).empty()) << "a flag past HasUV7";
+    WriteFile(file, "20007\tproject/a.material\n");
+    EXPECT_TRUE(ReadMeshLayoutPairsFile(file, error).empty()) << "a flag past HasSmoothNormal";
     EXPECT_NE(error.find("with a flag no vertex stream has"), std::string::npos) << error;
     WriteFile(file, "26\tproject/a.material\n");
     EXPECT_TRUE(ReadMeshLayoutPairsFile(file, error).empty()) << "a layout without a position";

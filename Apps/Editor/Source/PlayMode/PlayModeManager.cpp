@@ -20,6 +20,7 @@
 #include "Core/Engine.h"
 #include "ECS/Entity.h"
 #include "ECS/Query.h"
+#include "ECS/UnresolvedComponentStore.h"
 #include "ECS/World.h"
 #include "ECSModules/Rendering/RenderingLoop.h"
 #include "Engine/Loading/SceneLoader.h"
@@ -35,6 +36,7 @@
 #include "TerrainECS/TerrainService.h"
 #include "MarkupECS/MarkupService.h"
 #include "SceneView/Moss/MossBakeQueue.h"
+#include "Scene/KeptComponentResolver.h"
 #include "Scene/PrefabAuthoring.h"
 #include "Scripting/CoreCLRHost.h"
 #include "Scripting/ManagedSystemBridge.h"
@@ -42,6 +44,10 @@
 #include "Scripting/ScriptManager.h"
 #include "Networking/NetworkSession.h"
 #include "NetworkingECS/NetworkWorldService.h"
+
+#if defined(GE_WEB_MANAGED_EDITOR)
+#include "DebugServer/WebPreview.h"
+#endif
 
 #if defined(__EMSCRIPTEN__)
 #include "Types/PathUtils.h"
@@ -122,6 +128,15 @@ int32_t BrowserScriptsNoOpExit()
     return 0;
 }
 } // namespace
+
+extern "C" EMSCRIPTEN_KEEPALIVE bool GeBindBrowserScriptComponents(uintptr_t address)
+{
+    ECS::World* world = EngineCore::GetInstance().GetPrimaryWorld();
+    if (!world || reinterpret_cast<uintptr_t>(world) != address)
+        return false;
+    (void)Scene::ResolveKeptComponents(*world);
+    return true;
+}
 
 extern "C" EMSCRIPTEN_KEEPALIVE void GeReportBrowserScriptError(const char* diagnostic)
 {
@@ -232,6 +247,9 @@ PlayModeManager::PlayModeManager(PlayModeEntryGate::BuildProbe scriptBuildProbe,
 }
 PlayModeManager::~PlayModeManager()
 {
+#if defined(GE_WEB_MANAGED_EDITOR)
+    AttachWebPreview(*this, nullptr);
+#endif
     if (m_World)
         NetworkingECS::NetworkWorldService::UnregisterWorldSession(*m_World);
     if (m_NetworkPieCluster)
@@ -317,6 +335,9 @@ void PlayModeManager::SetWorld(ECS::World* world)
 void PlayModeManager::SetSceneEditor(SceneEditorController* sceneEditor)
 {
     m_SceneEditor = sceneEditor;
+#if defined(GE_WEB_MANAGED_EDITOR)
+    AttachWebPreview(*this, sceneEditor);
+#endif
 }
 
 void PlayModeManager::SetUndoRedo(UndoRedoService* undoRedo)
@@ -491,6 +512,9 @@ void PlayModeManager::EnterPlayMode()
 
     if (m_UndoRedo)
         m_UndoRedo->CommitPendingEdit();
+#if defined(GE_WEB_MANAGED_EDITOR)
+    RememberWebPreviewDraft(*this);
+#endif
     m_ExitRequested = false;
     SetState(PlayModeState::EnteringPlay);
 
@@ -535,6 +559,11 @@ void PlayModeManager::EnterPlayMode()
         SetState(PlayModeState::Edit);
         return;
     }
+
+    // A script can register during Play and consume the scene text kept for it. The
+    // binary world snapshot only carries the components registered at entry.
+    if (const auto* kept = m_World->TryGetUnresolvedComponents())
+        m_EnteredUnresolved = std::make_unique<ECS::UnresolvedComponentStore>(*kept);
 
     // Record which entities exist before play so the hierarchy can distinguish runtime-created ones.
     {
@@ -744,7 +773,22 @@ void PlayModeManager::ExitPlayMode()
 
     if (m_EnteredSnapshot.has_value())
     {
+        const auto generation = m_World ? m_World->GetLifecycleResetGeneration() : 0;
         (void)ApplySnapshot(*m_EnteredSnapshot);
+        if (m_World && m_World->GetLifecycleResetGeneration() != generation)
+        {
+            // Recover the authored values even when the game deleted the entity.
+            // Types that registered during Play are now available to Edit and undo.
+            if (m_EnteredUnresolved)
+            {
+                auto& kept = m_World->GetUnresolvedComponents();
+                kept = std::move(*m_EnteredUnresolved);
+                if (!kept.Empty() || !kept.FieldsEmpty())
+                    (void)Scene::ResolveKeptComponents(*m_World);
+            }
+            else if (m_World->TryGetUnresolvedComponents())
+                m_World->GetUnresolvedComponents().Clear();
+        }
         if (m_World)
             ResetTransientRenderState(*m_World);
         if (auto* markups = MarkupECS::MarkupService::TryGet(); markups && m_World && m_EnteredMarkupNotes)
@@ -752,6 +796,7 @@ void PlayModeManager::ExitPlayMode()
     }
     m_EnteredSnapshot.reset();
     m_EnteredMarkupNotes.reset();
+    m_EnteredUnresolved.reset();
     m_PrePlayEntities.clear();
 
     // The restored scene takes every prefab file change made during Play.
@@ -950,6 +995,10 @@ void PlayModeManager::SetState(PlayModeState s)
 {
     if (m_State == s)
         return;
+    if (s == PlayModeState::ChangeReview)
+        m_ReviewId = GUID::Generate().ToCompactString();
+    else
+        m_ReviewId.clear();
     m_State = s;
     if (m_OnStateChanged)
         m_OnStateChanged(m_State);

@@ -9,6 +9,7 @@
     <Compile Remove="EditorHost/**/*.cs" />
     <InternalsVisibleTo Include="Lucia.Web.Editor" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="5.13.0" />
+    <ProjectReference Include="../Platform.ABI/GameEngine.Platform.ABI.csproj" />
     <ProjectReference Include="../Scripting.Runtime/GameEngine.Scripting.Runtime.csproj" />
     <ProjectReference Include="../SourceGenerators/EntitySystemGenerator/EntitySystemGenerator.csproj" />
   </ItemGroup>

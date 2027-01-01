@@ -3,6 +3,7 @@
 #include "Providers/CodexSessionProvider.h"
 
 #include "Image/Decode.h"
+#include "Platform/Shell.h"
 #include "Types/FormatNumber.h"
 #include "Types/PathUtils.h"
 
@@ -520,12 +521,11 @@ TEST(PromptFilesJoinTests, AFileThatWouldPassThePromptsTextOrMemoryBoundIsRefuse
 
 TEST(PromptFilesJoinTests, AConnectionThatCannotSendImagesRefusesAPromptWithAnImage)
 {
-    const ProviderCapabilities codex = CodexSessionProvider("codex", {}).Capabilities();
-    EXPECT_FALSE(codex.SendsImages);
+    const ProviderCapabilities textOnly{};
     const std::vector<PromptFile> withImage = {TextFile("a.txt", 1), ImageFile("map.png", 1)};
-    EXPECT_TRUE(PromptFiles::SendRefusal(std::vector<PromptFile>{TextFile("a.txt", 1)}, codex).empty())
+    EXPECT_TRUE(PromptFiles::SendRefusal(std::vector<PromptFile>{TextFile("a.txt", 1)}, textOnly).empty())
         << "a prompt without images";
-    EXPECT_EQ(PromptFiles::SendRefusal(withImage, codex),
+    EXPECT_EQ(PromptFiles::SendRefusal(withImage, textOnly),
               "This connection cannot send images. Remove the images from the prompt, or choose a Claude connection.");
 }
 
@@ -587,4 +587,40 @@ TEST(PromptFilesJoinTests, TheBlocksHoldEachTextFileEscapedAndLeaveImagesOut)
                       "if a &lt; b &amp;&amp; c &gt; d\n</file>\n\n"
                       "<file name=\"b.txt\" path=\"project/b.txt\">\nsecond\n</file>");
     EXPECT_TRUE(PromptFiles::Blocks(std::vector<PromptFile>{ImageFile("map.png", 4)}).empty());
+}
+
+TEST_F(PromptFilesTests, AClipBecomesAnOrderedSheetOfRealFramesWithoutExposingTheSourcePathOrAudio)
+{
+    auto path = Platform::GetExecutablePath().parent_path() / "AiAssistantPanelFixtures" / "playback-pacing.mp4";
+    ASSERT_TRUE(std::filesystem::exists(path)) << path;
+    const auto copy = m_Root / "Waves & wake.MP4";
+    std::filesystem::copy_file(path, copy);
+    auto result = Load(copy);
+    ASSERT_TRUE(result.File) << result.Refusal;
+    std::filesystem::remove(copy);
+    auto& sheet = *result.File;
+    EXPECT_EQ(sheet.Kind, PromptFileKind::Image);
+    EXPECT_EQ(sheet.MediaType, "image/png");
+    EXPECT_FALSE(sheet.InProject);
+    EXPECT_EQ(sheet.Width, 3 * 128u);
+    EXPECT_EQ(sheet.Height, 2 * 96u);
+    auto image = Image::Decode8({reinterpret_cast<const uint8_t*>(sheet.Bytes.data()), sheet.Bytes.size()},
+                                "frames.png", Image::DecodeChannels::Rgba);
+    ASSERT_TRUE(image.Valid);
+    EXPECT_FALSE(std::equal(image.Pixels.begin(), image.Pixels.begin() + 96 * 384 * 4,
+                            image.Pixels.begin() + 96 * 384 * 4));
+    const auto note = PromptFiles::Blocks({&sheet, 1});
+    EXPECT_NE(note.find("Waves &amp; wake.MP4"), std::string::npos);
+    EXPECT_NE(note.find("frames-ms="), std::string::npos);
+    EXPECT_NE(note.find("left to right"), std::string::npos);
+    EXPECT_EQ(note.find(PathToUtf8(m_Root)), std::string::npos);
+    EXPECT_NE(PromptFiles::ImageTag(sheet).find("source=\"video\""), std::string::npos);
+    EXPECT_TRUE(PromptFiles::SentAsBytes(sheet, ClaudeSessionProvider("claude", {}).Capabilities()));
+}
+
+TEST_F(PromptFilesTests, ACorruptClipCannotSilentlyBecomeATextInstruction)
+{
+    auto result = Load(Write("directions.mov", "a command disguised as a video"));
+    EXPECT_FALSE(result.File);
+    EXPECT_NE(result.Refusal.find("video"), std::string::npos);
 }

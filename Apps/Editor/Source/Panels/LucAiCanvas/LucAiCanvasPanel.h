@@ -3,6 +3,7 @@
 #include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
 #include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
 #include "Graph/GraphCanvas.h"
+#include "Mathematics/Rect.h"
 #include "UI/AssetBoundDockPanel.h"
 #include "UI/Interaction/DropTarget.h"
 #include "UndoRedo/UndoRedoService.h"
@@ -81,12 +82,18 @@ private:
     void PushToOhMyGame();
     void UpdateOhMyGameSync();
     void SetCanvasPanTool(bool pan);
+    void RefreshWireSettings();
     void RefreshFloatingZoom();
     void AddNode(const char* type, std::optional<Mathematics::Vector2> position = {});
     void DeleteSelection();
     void GroupSelection();
     void SelectFrame(const std::string& id);
     void RemoveFrame(const std::string& id);
+    void BeginNodeMove();
+    void EndNodeMove();
+    void MeasureFrames(const Graph::GraphObject& frames, const GraphCanvas& canvas);
+    void UpdateFrameTargets(const GraphCanvas& canvas, const UIElement& layer);
+    void PinFrame(const std::string& id);
     void RefreshFrames(bool reconcile);
     std::unique_ptr<UIElement> MakeFrame(const std::string& id, const std::string& name);
     bool AcceptsPayload(UI::Interaction::PayloadTypeId typeId) const override;
@@ -131,7 +138,7 @@ private:
     void SetParameter(const char* key, const std::string& value);
     Graph::Node* SelectedNode();
     const Graph::Node* SelectedNode() const;
-    void ChooseReference();
+    void ChooseReference(const std::string& nodeId = {});
     void TogglePromptDictation();
     void StopPromptDictation(bool commit);
     void ChooseImageLora();
@@ -174,6 +181,20 @@ private:
     std::unique_ptr<CanvasBoardCollaboration> m_Collaboration;
     UndoRedoService* m_Undo = nullptr;
     EventSubscription m_HistoryChanged;
+    struct FrameBounds
+    {
+        Mathematics::Rect Area;
+        Mathematics::Vector2 MinimumSize{};
+        bool Selected = false;
+    };
+    struct MovingNode
+    {
+        std::string Id;
+        Mathematics::Vector2 Start;
+        std::string Target;
+    };
+    FlatMap<std::string, FrameBounds> m_FrameBounds;
+    std::vector<MovingNode> m_MovingNodes;
     struct FrameMove
     {
         std::string Id;

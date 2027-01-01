@@ -178,6 +178,25 @@ TEST_F(WorkingLayoutPersistenceTest, APackagePanelRegisteredAfterTheRestoreSitsW
     EXPECT_EQ(DockNodeToJson(nextSession->GetRoot()), docked);
 }
 
+TEST_F(WorkingLayoutPersistenceTest, AProjectPresetCanOpenOnAPanelRegisteredLater)
+{
+    auto preset = MakePresetLayout();
+    preset->First()->AddTab("PresetTool");
+    preset->First()->ActivateTab("PresetTool");
+    auto session = MakeDocking();
+    ASSERT_TRUE(LayoutPresetController::Apply(*session, nullptr, preset.get(), false));
+    EXPECT_EQ(session->GetRoot()->First()->GetActivePanelId(), "Hierarchy");
+    const auto panels = WorkingLayoutPersistence::ReadPackagePanels(
+        {{"packagePanels", {"PresetTool", 123}}});
+    ASSERT_EQ(panels, std::vector<std::string>{"PresetTool"});
+    ASSERT_TRUE(LayoutPresetController::Apply(*session, nullptr, preset.get(), false, panels));
+    EXPECT_FALSE(LayoutPresetController::IsCurrentLayoutDirty(*session, nullptr, preset.get(), panels));
+    EXPECT_EQ(session->GetRoot()->First()->GetActivePanelId(), "PresetTool");
+    session->RegisterPanel("PresetTool", &m_PanelContent);
+    EXPECT_EQ(DockNodeToJson(session->GetRoot()), DockNodeToJson(preset.get()));
+    EXPECT_FALSE(LayoutPresetController::IsCurrentLayoutDirty(*session, nullptr, preset.get()));
+}
+
 TEST_F(WorkingLayoutPersistenceTest, APlaceholderWhosePackageNeverRegisteredIsNotSaved)
 {
     auto session = MakeDocking();

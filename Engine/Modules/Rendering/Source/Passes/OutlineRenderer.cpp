@@ -28,6 +28,22 @@ struct MaskPush
 };
 static_assert(sizeof(MaskPush) == 128, "MaskPush layout must match the outline_mask shaders");
 
+// Matches outline_plant_push.glsl. The GPU row has the grown transform,
+// while the regular mask push contains a precombined rigid transform.
+struct PlantPush
+{
+    float ViewProjection[16];
+    int32_t OriginSector[3];
+    uint32_t Instance;
+    float Cutoff;
+    float Opacity;
+    float Motion;
+    uint32_t Flags;
+    float WindStrength[4];
+    float WindParams[4];
+};
+static_assert(sizeof(PlantPush) == sizeof(MaskPush));
+
 // The GPU boundary: outline_composite.frag's push constants, whose layout pins the raw arrays.
 struct CompositePush
 {
@@ -36,7 +52,8 @@ struct CompositePush
     float Radius;
     float VisibleStrength;
     float HiddenStrength;
-    float Pad[3];
+    float TargetSize[2];
+    float BlendPlantEdges;
 };
 static_assert(sizeof(CompositePush) == 48, "CompositePush layout must match outline_composite.frag");
 
@@ -78,6 +95,18 @@ DescriptorSetLayoutDesc AlphaSetLayout()
     DescriptorSetLayoutDesc layout{};
     layout.debugName = "Outline_Mask_Alpha_Set0";
     layout.bindings.push_back({kAlphaTextureBinding, DescriptorType::CombinedImageSampler, 1, kShaderStageFragment});
+    return layout;
+}
+
+DescriptorSetLayoutDesc PlantSetLayout()
+{
+    auto layout = AlphaSetLayout();
+    layout.debugName = "Outline_Mask_Plant_Set0";
+    layout.bindings.push_back({1, DescriptorType::StorageBuffer, 1, kShaderStageVertex});
+    layout.bindings.push_back({2, DescriptorType::StorageBuffer, 1, kShaderStageVertex});
+    layout.bindings.push_back({3, DescriptorType::StorageBuffer, 1, kShaderStageVertex});
+    layout.bindings.push_back({4, DescriptorType::CombinedImageSampler, 1, kShaderStageVertex});
+    layout.bindings.push_back({6, DescriptorType::UniformBuffer, 1, kShaderStageVertex});
     return layout;
 }
 
@@ -166,12 +195,30 @@ MaskPush MakeMaskPush(const OutlineMaskDraw& draw)
     return push;
 }
 
+PlantPush MakePlantPush(const OutlineMaskDraw& draw)
+{
+    PlantPush push{};
+    const auto common = MakeMaskPush(draw);
+    std::memcpy(push.ViewProjection, common.ViewProjectionModel, sizeof(push.ViewProjection));
+    std::copy(draw.OriginSector.begin(), draw.OriginSector.end(), push.OriginSector);
+    push.Instance = draw.PlantInstance;
+    push.Cutoff = draw.Surface.AlphaCutoff;
+    push.Opacity = draw.LeafOpacity;
+    push.Motion = draw.PlantMotion;
+    push.Flags = draw.PlantFlags;
+    std::memcpy(push.WindStrength, common.WindStrength, sizeof(push.WindStrength));
+    std::memcpy(push.WindParams, common.WindParams, sizeof(push.WindParams));
+    return push;
+}
+
 // The pipelines and sets one mask pass records with, resolved at declaration.
 struct MaskPrograms
 {
     GraphicsPipelineId Static{};
     GraphicsPipelineId Skinned{};
     GraphicsPipelineId AlphaTested{};
+    GraphicsPipelineId Plant{};
+    BufferHandle PlantLight{};
     DescriptorSetHandle SkinnedSet{};
 };
 
@@ -189,15 +236,21 @@ void RecordMaskDraws(RenderGraph::RGContext& ctx, const std::vector<OutlineMaskD
     const PipelineHandle pipeAlpha =
         programs.AlphaTested.IsValid() ? ctx.GetOrCreatePipelineVariant(programs.AlphaTested) : PipelineHandle{};
 
+    const PipelineHandle pipePlant =
+        programs.Plant.IsValid() ? ctx.GetOrCreatePipelineVariant(programs.Plant) : PipelineHandle{};
     cl->SetPipeline(pipeStatic);
     PipelineHandle current = pipeStatic;
     const DescriptorSetLayoutDesc alphaLayout = AlphaSetLayout();
     for (const OutlineMaskDraw& draw : draws)
     {
-        const bool alphaTested = draw.Surface.AlphaTexture.IsValid() && pipeAlpha.IsValid() && alphaSampler.IsValid();
+        const bool plant = draw.PlantInstance != UINT32_MAX;
+        if (plant && (!pipePlant.IsValid() || !draw.Instances.IsValid() || !programs.PlantLight.IsValid()))
+            continue;
+        const bool alphaTested = !plant && draw.Surface.AlphaTexture.IsValid() && pipeAlpha.IsValid() &&
+                                 alphaSampler.IsValid();
         // A skinned draw with no skinned pipeline or palette draws in bind pose through the static pipeline.
-        const bool skinned = !alphaTested && draw.Skinned && pipeSkinned.IsValid() && programs.SkinnedSet.IsValid();
-        const PipelineHandle wanted = alphaTested ? pipeAlpha : (skinned ? pipeSkinned : pipeStatic);
+        const bool skinned = !plant && !alphaTested && draw.Skinned && pipeSkinned.IsValid() && programs.SkinnedSet.IsValid();
+        const PipelineHandle wanted = plant ? pipePlant : alphaTested ? pipeAlpha : skinned ? pipeSkinned : pipeStatic;
         if (wanted != current)
         {
             cl->SetPipeline(wanted);
@@ -217,7 +270,31 @@ void RecordMaskDraws(RenderGraph::RGContext& ctx, const std::vector<OutlineMaskD
                 continue;
             cl->BindDescriptorSet(0, set, pipeAlpha);
         }
-        cl->SetPushConstants(MakeMaskPush(draw));
+        if (plant)
+        {
+            const DescriptorWrite writes[] = {
+                {.Binding = kAlphaTextureBinding, .Type = DescriptorType::CombinedImageSampler,
+                 .Texture = draw.Surface.AlphaTexture, .Sampler = draw.PlantSampler},
+                {.Binding = 1, .Type = DescriptorType::StorageBuffer, .Buffer = draw.Instances},
+                {.Binding = 2, .Type = DescriptorType::StorageBuffer,
+                 .Buffer = draw.RenderedLevels.IsValid() ? draw.RenderedLevels : draw.Instances},
+                {.Binding = 3, .Type = DescriptorType::StorageBuffer,
+                 .Buffer = draw.ImpostorOwners.IsValid() ? draw.ImpostorOwners : draw.Instances},
+                {.Binding = 4, .Type = DescriptorType::CombinedImageSampler,
+                 .Texture = draw.StripTable.IsValid() ? draw.StripTable : draw.Surface.AlphaTexture, .Sampler = draw.PlantSampler},
+                {.Binding = 6, .Type = DescriptorType::UniformBuffer, .Buffer = programs.PlantLight}};
+            const auto set = device->GetOrCreateDescriptorSet(PlantSetLayout(), writes, "Outline_Mask_Plant_Set");
+            if (!set.IsValid())
+                continue;
+            cl->BindDescriptorSet(0, set, pipePlant);
+            cl->SetPushConstants(MakePlantPush(draw));
+            // Unused optional attributes need a valid binding. Their reads
+            // are masked out, and the core stream has the largest stride.
+            cl->SetVertexBuffer(draw.Colors.IsValid() ? draw.Colors : draw.CoreVertices, VertexBinding::Color);
+            cl->SetVertexBuffer(draw.UV1.IsValid() ? draw.UV1 : draw.CoreVertices, VertexBinding::UV1);
+        }
+        else
+            cl->SetPushConstants(MakeMaskPush(draw));
         cl->SetVertexBuffer(draw.CoreVertices, VertexBinding::Core);
         if (skinned)
         {
@@ -232,7 +309,7 @@ void RecordMaskDraws(RenderGraph::RGContext& ctx, const std::vector<OutlineMaskD
 
 bool OutlineMaskDraw::Animates() const
 {
-    return Skinned || Surface.WindStrength.x != 0.0f || Surface.WindStrength.y != 0.0f ||
+    return PlantInstance != UINT32_MAX || Skinned || Surface.WindStrength.x != 0.0f || Surface.WindStrength.y != 0.0f ||
            Surface.WindStrength.z != 0.0f || Surface.WindStrength.w != 0.0f;
 }
 
@@ -284,6 +361,10 @@ GraphicsPipelineId OutlineRenderer::MaskPipeline(IDevice& device, MaskMesh mesh,
     if (id.IsValid())
         return id;
 
+    if (mesh == MaskMesh::Plant && m_MaskPlantFragment.empty() &&
+        !LoadStages("Shaders/outline_mask_plant.shaderpkg", device, &m_MaskVertex[static_cast<size_t>(mesh)],
+                    &m_MaskPlantFragment))
+        return {};
     PipelineDesc pd{};
     pd.type = PipelineType::Graphics;
     pd.vertexShader = m_MaskVertex[static_cast<size_t>(mesh)];
@@ -321,6 +402,20 @@ GraphicsPipelineId OutlineRenderer::MaskPipeline(IDevice& device, MaskMesh mesh,
     {
         pd.vertexAttributes.push_back({VertexLocation::UV0, VertexBinding::Core, Format::R32G32_FLOAT, 24u});
         pd.descriptorSetLayouts.push_back(AlphaSetLayout());
+    }
+    if (mesh == MaskMesh::Plant)
+    {
+        // Repeated leaves in one fading crown must not accumulate opacity.
+        pd.EnableBlending(true, BlendFactor::One, BlendFactor::One);
+        pd.colorBlendState.attachments[0].colorBlendOp = BlendOp::Max;
+        pd.debugName = "Outline_Mask_Plant";
+        pd.pixelShader = m_MaskPlantFragment;
+        pd.vertexAttributes.push_back({VertexLocation::UV0, VertexBinding::Core, Format::R32G32_FLOAT, 24u});
+        pd.vertexBindings.push_back({VertexBinding::Color, 16u, 0u});
+        pd.vertexAttributes.push_back({VertexLocation::Color, VertexBinding::Color, Format::R32G32B32A32_FLOAT, 0u});
+        pd.vertexBindings.push_back({VertexBinding::UV1, 8u, 0u});
+        pd.vertexAttributes.push_back({VertexLocation::UV1, VertexBinding::UV1, Format::R32G32_FLOAT, 0u});
+        pd.descriptorSetLayouts.push_back(PlantSetLayout());
     }
     if (mesh == MaskMesh::Skinned)
     {
@@ -433,12 +528,19 @@ bool OutlineRenderer::DeclareMask(RenderGraph::RGFrame& frame, const OutlineMask
 
     const bool anySkinned = std::any_of(draws.begin(), draws.end(), [](const OutlineMaskDraw& d) { return d.Skinned; });
     const bool anyAlphaTested = std::any_of(draws.begin(), draws.end(), [](const OutlineMaskDraw& d)
-                                            { return d.Surface.AlphaTexture.IsValid(); });
+                                            { return d.PlantInstance == UINT32_MAX && d.Surface.AlphaTexture.IsValid(); });
+    const auto plant = std::find_if(draws.begin(), draws.end(),
+                                    [](const OutlineMaskDraw& d) { return d.PlantInstance != UINT32_MAX; });
     MaskPrograms coverage{};
     MaskPrograms visible{};
     coverage.Static = MaskPipeline(*device, MaskMesh::Static, coverageWrite);
     if (!coverage.Static.IsValid())
         return false;
+    if (plant != draws.end())
+    {
+        coverage.Plant = MaskPipeline(*device, MaskMesh::Plant, coverageWrite);
+        coverage.PlantLight = targets.PlantLight;
+    }
     if (anyAlphaTested)
         coverage.AlphaTested = MaskPipeline(*device, MaskMesh::AlphaTested, coverageWrite);
     if (anySkinned && palette.Buffer.IsValid())
@@ -459,6 +561,11 @@ bool OutlineRenderer::DeclareMask(RenderGraph::RGFrame& frame, const OutlineMask
         if (coverage.Skinned.IsValid())
             visible.Skinned = MaskPipeline(*device, MaskMesh::Skinned, MaskWrite::Visible);
         visible.SkinnedSet = coverage.SkinnedSet;
+        if (coverage.Plant.IsValid())
+        {
+            visible.Plant = MaskPipeline(*device, MaskMesh::Plant, MaskWrite::Visible);
+            visible.PlantLight = coverage.PlantLight;
+        }
     }
 
     // Anti-alias the silhouette at the requested sample count: draw into a transient multisampled mask and resolve.
@@ -483,6 +590,19 @@ bool OutlineRenderer::DeclareMask(RenderGraph::RGFrame& frame, const OutlineMask
     // the draws move into the exec lambda.
     std::vector<std::pair<RenderGraph::RGBuffer, RenderGraph::RGBufferRead>> bufferReads;
     bufferReads.reserve(draws.size() * 4u);
+    if (plant != draws.end() && targets.PlantLight.IsValid() && plant->Instances.IsValid())
+    {
+        bufferReads.emplace_back(frame.ImportExternalBuffer("Outline.Instances", plant->Instances),
+                                 RenderGraph::RGBufferRead::Storage);
+        if (plant->RenderedLevels.IsValid())
+            bufferReads.emplace_back(frame.ImportExternalBuffer("Outline.RenderedLevels", plant->RenderedLevels),
+                                     RenderGraph::RGBufferRead::Storage);
+        if (plant->ImpostorOwners.IsValid())
+            bufferReads.emplace_back(frame.ImportExternalBuffer("Outline.ImpostorOwners", plant->ImpostorOwners),
+                                     RenderGraph::RGBufferRead::Storage);
+        bufferReads.emplace_back(frame.ImportExternalBuffer("Outline.PlantLight", targets.PlantLight),
+                                 RenderGraph::RGBufferRead::Uniform);
+    }
     for (size_t i = 0; i < draws.size(); ++i)
     {
         const OutlineMaskDraw& draw = draws[i];
@@ -493,6 +613,12 @@ bool OutlineRenderer::DeclareMask(RenderGraph::RGFrame& frame, const OutlineMask
         bufferReads.emplace_back(frame.ImportExternalBuffer((std::string(passName) + ".Index" + suffix).c_str(),
                                                             draw.Indices),
                                  RenderGraph::RGBufferRead::Index);
+        if (draw.Colors.IsValid())
+            bufferReads.emplace_back(frame.ImportExternalBuffer((std::string(passName) + ".Color" + suffix).c_str(),
+                                                                draw.Colors), RenderGraph::RGBufferRead::Vertex);
+        if (draw.UV1.IsValid())
+            bufferReads.emplace_back(frame.ImportExternalBuffer((std::string(passName) + ".UV1" + suffix).c_str(),
+                                                                draw.UV1), RenderGraph::RGBufferRead::Vertex);
         if (draw.Skinned)
         {
             bufferReads.emplace_back(
@@ -508,7 +634,7 @@ bool OutlineRenderer::DeclareMask(RenderGraph::RGFrame& frame, const OutlineMask
         [&](RenderGraph::RGPassBuilder& p)
         {
             for (const MaskPrograms* programs : {&coverage, &visible})
-                for (const GraphicsPipelineId id : {programs->Static, programs->Skinned, programs->AlphaTested})
+                for (const GraphicsPipelineId id : {programs->Static, programs->Skinned, programs->AlphaTested, programs->Plant})
                     if (id.IsValid())
                         p.UsePipeline(id);
             RenderGraph::RGAttachmentOps ops{};
@@ -575,6 +701,7 @@ bool OutlineRenderer::DeclareComposite(RenderGraph::RGFrame& frame, RenderGraph:
         push.Radius *= static_cast<float>(maskWidth) / static_cast<float>(width);
     push.VisibleStrength = Math::Clamp01(style.VisibleStrength);
     push.HiddenStrength = Math::Clamp01(style.HiddenStrength);
+    push.BlendPlantEdges = style.BlendPlantEdges ? 1.0f : 0.0f;
 
     const ComputePipelineId classifyPipeline = forceFullscreen ? ComputePipelineId{} : TileClassifyPipeline(*device);
     const GraphicsPipelineId tileCompositePipeline =
@@ -707,8 +834,8 @@ bool OutlineRenderer::DeclareComposite(RenderGraph::RGFrame& frame, RenderGraph:
                     cl->Dispatch(maskTilesX, maskTilesY, 1u);
                 });
 
-            push.Pad[0] = static_cast<float>(width);
-            push.Pad[1] = static_cast<float>(height);
+            push.TargetSize[0] = static_cast<float>(width);
+            push.TargetSize[1] = static_cast<float>(height);
             const RenderGraph::RGPass pass = frame.AddPass(
                 passName, phase,
                 [&](RenderGraph::RGPassBuilder& p)

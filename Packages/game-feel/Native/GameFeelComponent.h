@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ECS/Reflection.h"
 #include "GameFeel.h"
 
 #include <type_traits>
@@ -36,6 +37,10 @@ static_assert(sizeof(GameFeel) <= 512,
               "GameFeel must stay <= 512 bytes so ECS chunks stay compact");
 
 } // namespace GameEngine::Components
+
+GE_REFLECT(GameEngine::Components::GameFeel, Preset, HitstopPolicy, HitstopMs, HitstopRecoveryMs, HitstopTimeScale,
+           CoyoteMs, BufferMs, SpringStiffness, SpringDamping, MinScale, MaxScale, ShakeTrauma, ShakeAmplitude,
+           ShakeDecayPerSecond, ShakeFrequencyHz, RecoilStiffness, RecoilDamping, FlashDurationMs, Enabled);
 
 namespace GameEngine::GameFeel
 {

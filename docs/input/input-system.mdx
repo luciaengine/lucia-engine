@@ -355,6 +355,8 @@ On Linux, macOS, the Steam Deck and in the browser the state changes from `Start
 
 The whole window is the play surface. The Player holds the lock for as long as the game asks and the window has focus. The platform lets the cursor go while the window is unfocused and takes it back when it regains focus. `GetPointerLockState()` reads `Locked` only while the lock is held.
 
+A native application derived from `PlayerApplication` can call `HasInputFocus()` in `Update` to check the window before it polls a controller or sends feedback. The method returns `false` when the window loses focus or when the Player has no window.
+
 ## In the browser build
 
 Pointer lock is not available: the request is kept but never granted, and `GetPointerLockState()` reads `Pending` while the game asks. A browser grants pointer lock only inside a click handler, which the per-frame grant is not.

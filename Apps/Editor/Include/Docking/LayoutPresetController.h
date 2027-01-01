@@ -1,5 +1,8 @@
 #pragma once
 
+#include <span>
+#include <string>
+
 namespace GameEngine
 {
 class DockNode;
@@ -17,10 +20,12 @@ class LayoutPresetController
     static bool Apply(DockingManager& docking,
                       UIManager* mainUi,
                       const DockNode* preset,
-                      bool rebuildDockspace);
+                      bool rebuildDockspace,
+                      std::span<const std::string> packagePanels = {});
     static bool IsCurrentLayoutDirty(DockingManager& docking,
                                      UIManager* mainUi,
-                                     const DockNode* preset);
+                                     const DockNode* preset,
+                                     std::span<const std::string> packagePanels = {});
     static void SetActiveToolbarIndex(UIManager* mainUi, int activeIndex);
     /// Synchronizes splitter positions and returns the full layout when a pane is maximized.
     static const DockNode* ReadCurrentLayout(DockingManager& docking, UIManager* mainUi);

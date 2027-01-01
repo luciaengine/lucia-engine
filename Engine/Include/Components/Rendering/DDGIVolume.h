@@ -457,6 +457,18 @@ struct DDGIVolume {
     // @ge-tooltip Maximum screen-space trace distance in meters before falling back to DDGI probes.
     // @ge-range 0.5 32
     float32 ContactGIMaxDistance = 8.0f;
+
+    // @ge-tooltip Fraction of radiance transmitted through thin foliage hits so dense crowns do not darken trunks to black.
+    // @ge-range 0 1
+    float32 FoliageTransmission = 0.0f;
+    // @ge-tooltip Suppresses sky-miss leakage for probes positioned below UndergroundCeilingY. 0 disables suppression; 1 removes sky light fully once past the transition band.
+    // @ge-range 0 1
+    float32 UndergroundSkySuppression = 0.0f;
+    // @ge-tooltip World-space Y height below which underground sky-miss suppression begins.
+    float32 UndergroundCeilingY = -1.0e6f;
+    // @ge-tooltip Vertical transition depth in meters over which underground sky suppression ramps in.
+    // @ge-range 0.01 64
+    float32 UndergroundTransitionMeters = 2.0f;
 };
 
 } // namespace Components

@@ -16,6 +16,8 @@ struct AgentReplyOutcome
     /// Whether it did what it offers; false when it was refused (a mark-up comment in play mode),
     /// which leaves a Once action's button on for another try.
     bool Acted = true;
+    /// Open an editable variation with the prompt's original files. Never sends a turn.
+    bool DraftVariation = false;
 };
 
 /// A button on every finished assistant reply in the AI Assistant panel.
@@ -44,6 +46,7 @@ struct AgentReplyAction
 class AgentReplyActions
 {
 public:
+    static AgentReplyAction Variation();
     static void Register(AgentReplyAction action);
     static std::span<const AgentReplyAction> All();
 };

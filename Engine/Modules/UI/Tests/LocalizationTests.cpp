@@ -1,5 +1,7 @@
 #include "UI/Controls/Label.h"
 #include "IsolatedUIFixture.h"
+#include "RobotoTestFont.h"
+#include "Rendering/Text/FontAtlas.h"
 #include "UI/Registration/ElementRegistration.h"
 #include "UI/Internal/AttributeAccess.h"
 #include <gtest/gtest.h>
@@ -67,6 +69,25 @@ TEST(LabelLocalizationTests, SharedCatalogRefreshesLabelsAndPluralArguments)
     EXPECT_EQ(coins.GetText(), "1 munt");
     coins.SetLocalizationArguments({{"n", int64_t{2}}});
     EXPECT_EQ(coins.GetText(), "2 munten");
+}
+
+TEST(LabelLocalizationTests, SwitchingAnAlreadyBoundCatalogUpdatesTextShaping)
+{
+    auto catalog = std::make_shared<Localization::LocalizationCatalog>();
+    std::istringstream input(R"({"en":{"play":"Play"},"nl":{"play":"Spelen"}})");
+    std::string error;
+    ASSERT_TRUE(catalog->Load(input, error)) << error;
+    UIManager manager(nullptr);
+    ASSERT_TRUE(manager.SetDefaultFontBytes(UITesting::LoadStagedFontBytes("Roboto-Regular.ttf")));
+    manager.SetLocalizationCatalog(catalog);
+    const auto* atlas = manager.GetDefaultFontAtlas();
+    ASSERT_NE(atlas, nullptr);
+    const auto revision = atlas->GetLayoutRevision();
+    ASSERT_TRUE(catalog->SetLocale("nl", error)) << error;
+    EXPECT_GT(atlas->GetLayoutRevision(), revision);
+    const auto localizedRevision = atlas->GetLayoutRevision();
+    manager.SetLocalizationCatalog(nullptr);
+    EXPECT_GT(atlas->GetLayoutRevision(), localizedRevision);
 }
 
 TEST(LabelLocalizationTests, RebindingUnsubscribesAndDestructionIsSafe)

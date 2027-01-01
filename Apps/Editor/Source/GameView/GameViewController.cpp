@@ -1,4 +1,7 @@
 #include "GameView/GameViewController.h"
+#include "GameView/GameCameraLens.h"
+#include "GameView/GamePicture.h"
+#include "Engine/Rendering/CameraUtils.h"
 #include "Core/ApplicationPaths.h"
 
 #include "Core/Application.h"
@@ -83,6 +86,61 @@ GameViewController::RecordRoute GameViewController::ChooseRecordRoute(const Reco
     return inputs.PanelVisible ? RecordRoute::Visible : RecordRoute::Quiet;
 }
 
+bool GameViewController::GetCameraFrame(Editor::GameCameraFrame& frame) const
+{
+    if (!m_DeclaredCamera || !m_ViewId)
+        return false;
+    const auto& camera = *m_DeclaredCamera;
+    const float scale = camera.Data.proj[1][1];
+    const float degrees = scale > 0 && !Engine::Renderer::IsOrthographicProjectionLH_ZO(camera.Data.proj)
+        ? Editor::FullAngleDegFromCotHalf(scale) : 0.0f;
+    frame = {camera.Run, camera.Entity, camera.WorldGeneration, camera.FrameIndex,
+             static_cast<uint32_t>(m_ViewId), degrees, IsWaitingForExtraction(), camera.DeclarationStart};
+    return true;
+}
+
+bool GameViewController::GetPicture(Editor::GamePicture& picture) const
+{
+    const auto* world = EngineCore::GetInstance().GetPrimaryWorld();
+    if (!world || !m_DeclaredCamera || !m_ViewId || IsWaitingForExtraction())
+        return false;
+    const auto& camera = *m_DeclaredCamera;
+    if (camera.Run != world->GetEntityHandleRun() || camera.WorldGeneration != world->GetLifecycleResetGeneration() ||
+        !camera.SurfaceWidth || !camera.SurfaceHeight)
+        return false;
+
+    picture = {};
+    picture.Generation = camera.WorldGeneration;
+    picture.Frame = camera.FrameIndex;
+    picture.Eye = camera.Data.Eye;
+    auto rotation = camera.Data.view;
+    rotation[3] = glm::vec4(0, 0, 0, 1);
+    picture.Rotation = Mathematics::Quaternion(glm::quat_cast(rotation.GetGLM())).Normalized().Conjugated();
+    picture.Orthographic = Engine::Renderer::IsOrthographicProjectionLH_ZO(camera.Data.proj);
+    picture.EyeToClip = camera.Data.proj * rotation;
+
+    const float width = static_cast<float>(camera.SurfaceWidth);
+    const float height = static_cast<float>(camera.SurfaceHeight);
+    const auto& pp = m_PixelPerfectStateRG;
+    if (pp.Active && pp.ReferenceWidth && pp.ReferenceHeight)
+    {
+        const float refW = static_cast<float>(pp.ReferenceWidth);
+        const float refH = static_cast<float>(pp.ReferenceHeight);
+        const float zoom = static_cast<float>(std::max(1u, pp.Zoom));
+        picture.Offset = {std::floor((width - refW * zoom) * 0.5f) / width,
+                          std::floor((height - refH * zoom) * 0.5f) / height};
+        picture.Extent = {refW * zoom / width, refH * zoom / height};
+        const auto origin = Rendering::Passes::PixelPerfectSampleWindowOrigin(pp.FracX, pp.FracY);
+        picture.Crop(pp.PaddedWidth, pp.PaddedHeight, origin, refW, refH);
+    }
+    else if (camera.Bars.active)
+    {
+        picture.Offset = {static_cast<float>(camera.Bars.x) / width, static_cast<float>(camera.Bars.y) / height};
+        picture.Extent = {static_cast<float>(camera.Width) / width, static_cast<float>(camera.Height) / height};
+    }
+    return picture.Extent.x > 0 && picture.Extent.y > 0;
+}
+
 void GameViewController::DeactivateRenderView()
 {
     m_DeclaredCamera.reset();
@@ -135,9 +193,18 @@ void GameViewController::RebuildGameUI()
     EnsureGameUI();
 }
 
+void GameViewController::SetGameOverlayVisible(bool visible)
+{
+    m_ShowGameOverlay = visible;
+    const bool hidden = !visible && m_GameUI && !m_GameUI->CoversTargetOpaque();
+    if (hidden && !m_OverlayHidden)
+        HandleGameUiPointerMove(false, 0, 0, 0);
+    m_OverlayHidden = hidden;
+}
+
 void GameViewController::HandleGameUiPointerMove(bool over, float x, float y, int mods)
 {
-    if (!m_GameUI)
+    if (!m_GameUI || m_OverlayHidden)
         return;
     // Input may precede this window's next composite. Script callbacks must
     // resolve gameplay UI against the receiving host, not the last rendered one.
@@ -170,7 +237,7 @@ void GameViewController::HandleGameUiPointerMove(bool over, float x, float y, in
 
 void GameViewController::HandleGameUiPointerButton(int button, bool pressed, int mods)
 {
-    if (!m_GameUI)
+    if (!m_GameUI || m_OverlayHidden)
         return;
     // Input may precede this window's next composite. Script callbacks must
     // resolve gameplay UI against the receiving host, not the last rendered one.
@@ -463,7 +530,9 @@ bool GameViewController::DeclareTargetsRG(Rendering::RenderGraph::RGFrame& frame
                                      activeCam->params.ExposureControl, activeCam->params.AutoExposureMeter,
                                      frame.FrameIndex(),
                                      letterbox.active ? letterbox.width : renderW,
-                                     letterbox.active ? letterbox.height : renderH};
+                                     letterbox.active ? letterbox.height : renderH,
+                                     world->GetEntityHandleRun(), activeCam->entity,
+                                     world->GetLifecycleResetGeneration(), w, h, letterbox, now};
     outTargets.View = m_ViewId;
     outTargets.Color = color;
     outTargets.Depth = depth;
@@ -513,8 +582,9 @@ bool GameViewController::DeclareGameUICompositeRG(Rendering::RenderGraph::RGFram
         ppScale.referenceHeight = static_cast<float>(m_PixelPerfectStateRG.ReferenceHeight);
         m_GameUI->GetUIManager()->SetScaleSettings(ppScale);
     }
-    m_GameUI->UpdateAndRender(frame, target, targetSpace, outDesc.Width, outDesc.Height);
-    return true;
+    SetGameOverlayVisible(m_ShowGameOverlay);
+    m_GameUI->UpdateAndRender(frame, target, targetSpace, outDesc.Width, outDesc.Height, !m_OverlayHidden);
+    return !m_OverlayHidden;
 }
 
 Rendering::RenderGraph::RGTexture GameViewController::GetNoCameraColorRG(

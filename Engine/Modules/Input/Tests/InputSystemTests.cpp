@@ -1945,6 +1945,26 @@ TEST(InputSystemTests, GamepadReleaseIsNeverConsumedAndClearsOnlyWhatIsHeld)
     EXPECT_FALSE(input.IsGamepadButtonDown(kFirstPad, GamepadButton::A));
 }
 
+TEST(InputSystemTests, APhysicalConnectionOrReservationCancelsAnUnplayedTap)
+{
+    InputSystem input;
+    float axes[kGamepadAxisCount]{};
+    ASSERT_TRUE(input.QueueGamepadTap(kFirstPad, GamepadButton::A));
+    EXPECT_FALSE(input.QueueGamepadTap(kFirstPad, GamepadButton::X));
+    EXPECT_FALSE(input.QueueGamepadTap(-1, GamepadButton::A));
+    EXPECT_FALSE(input.QueueGamepadTap(kMaxGamepads, GamepadButton::A));
+    EXPECT_FALSE(input.QueueGamepadTap(1, static_cast<GamepadButton>(-1)));
+    input.OnGamepadState(kFirstPad, axes, kGamepadAxisCount, true);
+    input.Update(0.016f);
+    EXPECT_TRUE(input.IsGamepadConnected(kFirstPad));
+    EXPECT_FALSE(input.IsGamepadButtonDown(kFirstPad, GamepadButton::A));
+    ASSERT_TRUE(input.QueueGamepadTap(1, GamepadButton::X));
+    input.SetGamepadSuspended(1, true);
+    input.SetGamepadSuspended(1, false);
+    input.Update(0.016f);
+    EXPECT_FALSE(input.IsGamepadConnected(1));
+}
+
 TEST(InputSystemTests, GamepadLeavingClearsItsAxesAndReleasedButtons)
 {
     InputSystem input;
@@ -2146,4 +2166,30 @@ TEST(InputSystemTests, MouseDeltaStartsAgainWhenThePointerLockChanges)
     input.OnMouseMove({113.0f, 100.0f});
     input.Update(0.016f);
     EXPECT_EQ(input.GetMouseDelta(), Vector2(3.0f, 0.0f));
+}
+
+TEST(InputSystemTests, SuspendingOnePadDropsHeldInputAndLeavesOtherPlayersConnected)
+{
+    InputSystem runtime{SinkRole::Gameplay};
+    const float axes[kGamepadAxisCount] = {0.5f};
+    const int button = static_cast<int>(GamepadButton::A);
+    for (int pad : {0, 1})
+    {
+        runtime.OnGamepadState(pad, axes, kGamepadAxisCount, true);
+        EXPECT_FALSE(runtime.IsGamepadButtonDown(pad, GamepadButton::A));
+        ASSERT_TRUE(runtime.OnGamepadButton(pad, button, true));
+    }
+    runtime.SetGamepadSuspended(1, true);
+    EXPECT_FALSE(runtime.IsGamepadConnected(1));
+    EXPECT_FALSE(runtime.IsGamepadButtonDown(1, GamepadButton::A));
+    EXPECT_FLOAT_EQ(runtime.GetGamepadAxis(1, GamepadAxis::LeftX), 0.0f);
+    runtime.OnGamepadState(1, axes, kGamepadAxisCount, true);
+    EXPECT_FALSE(runtime.OnGamepadButton(1, button, true));
+    EXPECT_TRUE(runtime.IsGamepadConnected(0));
+    EXPECT_TRUE(runtime.IsGamepadButtonDown(0, GamepadButton::A));
+    runtime.SetGamepadSuspended(1, false);
+    runtime.OnGamepadState(1, axes, kGamepadAxisCount, true);
+    EXPECT_TRUE(runtime.IsGamepadConnected(1));
+    EXPECT_FALSE(runtime.IsGamepadButtonDown(1, GamepadButton::A));
+    EXPECT_TRUE(runtime.OnGamepadButton(1, button, true));
 }

@@ -9,7 +9,11 @@ import { pathToFileURL } from 'node:url';
 const companion = new Map([
   ['/', ['text/html; charset=utf-8', new URL('./room.html', import.meta.url)]],
   ['/room.js', ['text/javascript; charset=utf-8', new URL('./room.js', import.meta.url)]],
+  ['/call-media.mjs', ['text/javascript; charset=utf-8', new URL('./call-media.mjs', import.meta.url)]],
+  ['/live-pen.mjs', ['text/javascript; charset=utf-8', new URL('./live-pen.mjs', import.meta.url)]],
+  ['/directions.mjs', ['text/javascript; charset=utf-8', new URL('./directions.mjs', import.meta.url)]],
   ['/invite.mjs', ['text/javascript; charset=utf-8', new URL('./invite.mjs', import.meta.url)]],
+  ['/lucia.webp', ['image/webp', new URL('../Web/lucia-editor-logo.webp', import.meta.url)]],
   ['/room.css', ['text/css; charset=utf-8', new URL('./room.css', import.meta.url)]],
 ]);
 
@@ -26,7 +30,7 @@ const referenceVersionPattern = /^[a-f0-9]{64}$/u;
 const originalPrefix = 'original-';
 const mediaQuota = 2 * 1024 * 1024 * 1024;
 const mediaNamePattern = /^(?:image-[a-f0-9]{32}\.(?:png|jpg)|video-[a-f0-9]{32}\.mp4|reference-[a-f0-9]{64}\.(?:png|jpe?g|webp))$/u;
-const permissionNames = ["board", "cursors", "edits", "chat", "calls"];
+const permissionNames = ["board", "cursors", "edits", "chat", "calls", "directions", "gameView", "livePen"];
 const inviteLifetimeMs = 5 * 60_000;
 const sessionTimeoutMs = 20_000;
 const presenceTimeoutMs = 2_000;
@@ -332,12 +336,153 @@ function exchangeBoardAsset(room, data, directory, roomName, author, now) {
   return { received: total };
 }
 
+// The only frame retained by the relay belongs to the inviting host. Guests
+// opt in through their own presence polls. Stop forwarding when Play ends or
+// all watchers are gone, even if a different host in this room is streaming.
+const frameLifetimeMs = 3500;
+function watchers(room, host, now) {
+  let count = 0;
+  for (const guest of room.peers.values())
+    if (guest.owner === host && guest.watchingUntil > now) ++count;
+  return count;
+}
+
+function clearFrame(room, session, host) {
+  host.frame = null;
+  host.gameCursor = null;
+  for (const guest of room.peers.values())
+    if (guest.owner === session) guest.gameCursor = null;
+}
+
+// Coordinates refer only to the shared game image. They expire with their
+// presence and never appear in the room roster, scene cursors or chat.
+function syncGamePointers(room, credential, peer, data, now, newer) {
+  if (!peer.permissions.includes('cursors')) return {};
+  const group = peer.owner || credential;
+  const live = room.peers.get(group)?.frame && (!peer.owner || peer.watchingUntil > now);
+  if (newer) {
+    const point = data.gameCursor;
+    peer.gameCursor = live && point ? { x: point.x, y: point.y, at: now } : null;
+  }
+  if (data.seePointers !== true) return {};
+  const gameCursors = [];
+  if (live) {
+    for (const [session, member] of room.peers) {
+      if (peer === member || (member.owner || session) !== group) continue;
+      const point = member.gameCursor;
+      if (!point || now - point.at > presenceTimeoutMs || (member.owner && member.watchingUntil <= now)) continue;
+      gameCursors.push({ id: member.id, name: member.name, x: point.x, y: point.y });
+    }
+  }
+  return { gameCursors };
+}
+
+function syncGameView(room, credential, peer, data, now) {
+  if (data.gameView !== undefined && (peer.owner || !peer.permissions.includes('gameView')))
+    throw new RequestError(403, 'Only the sharing host can send game frames');
+  if (data.gameCursor != null) {
+    if (!peer.permissions.includes('gameView') || !peer.permissions.includes('cursors'))
+      throw new RequestError(403, 'Sharing a game pointer is not enabled');
+    requireValid([data.gameCursor.x, data.gameCursor.y].every(n => Number.isFinite(n) && n >= 0 && n <= 1),
+      'Invalid game cursor');
+  }
+  if (!peer.permissions.includes('gameView')) return {};
+  const newer = data.sequence > peer.sequence;
+  if (!peer.owner) {
+    const gameWatchers = watchers(room, credential, now);
+    if (newer && data.gameView !== undefined) {
+      if (data.gameView === null) clearFrame(room, credential, peer);
+      else {
+        const { jpeg, tick } = data.gameView;
+        requireValid(Number.isSafeInteger(tick) && tick >= 0, 'Invalid game frame number');
+        checkJpeg(jpeg);
+        if (gameWatchers) peer.frame = { jpeg, tick, id: randomBytes(12).toString('base64url'), at: now };
+      }
+    }
+    return { gameWatchers, ...syncGamePointers(room, credential, peer, data, now, newer) };
+  }
+  if (newer) peer.watchingUntil = data.watchGame === true ? now + frameLifetimeMs : 0;
+  const pointers = syncGamePointers(room, credential, peer, data, now, newer);
+  if (data.watchGame !== true || peer.watchingUntil <= now) return {};
+  const frame = room.peers.get(peer.owner)?.frame;
+  if (!frame) return { gameView: null, ...pointers };
+  const { id, tick, jpeg } = frame;
+  return { gameView: { id, tick, jpeg: data.lastFrame === id ? undefined : jpeg }, ...pointers };
+}
+
+// Only a checked Live pen shares a reference. The scope is a host and that
+// host's invited pen users. No drawing or unsent words go into room history.
+// Each brush sample uses two unsigned 16-bit coordinates and a pressure byte.
+function readStrokes(input) {
+  requireValid(Array.isArray(input) && input.length <= 128, 'Too many pen strokes');
+  let total = 0;
+  return input.map(stroke => {
+    requireValid(stroke && ['ffcb52', '53f9dd', 'ff65a4', 'ffffff'].includes(stroke.color) &&
+      Number.isInteger(stroke.width) && stroke.width >= 10 && stroke.width <= 300 &&
+      boundedString(stroke.points, 56 * 1024), 'Invalid pen stroke');
+    const points = Buffer.from(stroke.points, 'base64');
+    total += points.length;
+    requireValid(points.length > 0 && points.length % 5 === 0 && total <= 8192 * 5 &&
+      points.toString('base64') === stroke.points, 'Invalid pen points');
+    return { color: stroke.color, width: stroke.width, points: stroke.points };
+  });
+}
+
+function updateInk(peer, data, now) {
+  if (data.ink !== undefined && !peer.permissions.includes('livePen'))
+    throw new RequestError(403, 'Live pen is disabled');
+  if (data.sequence <= peer.sequence || !peer.permissions.includes('livePen')) return;
+  const { ink, drawing } = data;
+  if (ink !== undefined) {
+    requireValid(ink && boundedString(ink.page, 64) && identifierPattern.test(ink.page) &&
+      ink.page === drawing && Number.isSafeInteger(ink.revision) && ink.revision > 0, 'Invalid pen page');
+    const current = peer.ink?.page === drawing ? peer.ink : undefined;
+    if (ink.jpeg !== undefined) {
+      checkJpeg(ink.jpeg);
+      requireValid(!current || current.jpeg === ink.jpeg, 'Open a new page to change the picture');
+    }
+    const jpeg = current?.jpeg ?? ink.jpeg;
+    // An expired session still in the same room needs a fresh base picture.
+    // No acknowledgement prompts the sender to include it on the next poll.
+    if (!jpeg) { peer.ink = null; return; }
+    const strokes = readStrokes(ink.strokes);
+    if (!current || ink.revision > current.revision)
+      peer.ink = { page: drawing, revision: ink.revision, jpeg, strokes, at: now };
+  }
+  if (peer.ink?.page !== drawing) peer.ink = null;
+  if (peer.ink) peer.ink.at = now;
+}
+
+function readInk(room, credential, peer, data) {
+  if (!peer.permissions.includes('livePen')) return {};
+  const view = {};
+  if (peer.ink) view.inkAck = { page: peer.ink.page, revision: peer.ink.revision };
+  if (data.receiveInk !== true) return view;
+  const known = Array.isArray(data.knownInk) ? data.knownInk.slice(0, maxPeers) : [];
+  const group = peer.owner ?? credential;
+  let picture = false;
+  view.ink = [];
+  for (const [session, user] of room.peers) {
+    if (session === credential || !user.ink || (user.owner ?? session) !== group) continue;
+    const { page, revision, jpeg, strokes } = user.ink;
+    const item = { peer: user.id, author: user.name, page, revision };
+    const seen = known.find(entry => entry?.peer === user.id && entry.page === page);
+    if (!seen && !picture) { item.jpeg = jpeg; picture = true; }
+    if ((seen && seen.revision !== revision) || item.jpeg) item.strokes = strokes;
+    view.ink.push(item);
+  }
+  return view;
+}
+
 function expire(room, now) {
   for (const [session, peer] of room.peers) {
     if (now - peer.lastSeen > sessionTimeoutMs) room.peers.delete(session);
   }
   for (const [session, peer] of room.peers) {
     if (peer.owner && !room.peers.has(peer.owner)) room.peers.delete(session);
+    if (peer.ink && now - peer.ink.at >= frameLifetimeMs) peer.ink = null;
+    if (peer.frame && (now - peer.frame.at >= frameLifetimeMs || !watchers(room, session, now)))
+      clearFrame(room, session, peer);
   }
 }
 
@@ -347,7 +492,7 @@ function makePeer(room, data, now, role, permissions, owner) {
   if (room.peers.size >= maxPeers) throw new RequestError(429, 'Room is full');
   const session = randomBytes(24).toString('base64url');
   const peer = { role, permissions, owner, id: randomBytes(12).toString('base64url'), name, cursor: null,
-    sequence: -1, lastSeen: now, cursorAt: 0, callable: data.callable === true, messages: [], nextSignal: 1 };
+    directions: [], sequence: -1, lastSeen: now, cursorAt: 0, callable: data.callable === true, messages: [], nextSignal: 1 };
   room.peers.set(session, peer);
   return { session, id: peer.id, role, permissions, boardId: room.boardId };
 }
@@ -360,6 +505,140 @@ function listPeers(room, self, now) {
     callable: self.permissions.includes("calls") && peer.permissions.includes("calls") && peer.callable,
     cursor: self.permissions.includes("cursors") && peer !== self && now - peer.cursorAt <= presenceTimeoutMs ? peer.cursor : null,
   }));
+}
+
+// A room direction is private to the sender and their inviting host. It is
+// never written to the board, chat, project journal or an executable command.
+function directionText(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  requireValid(boundedString(text, 2000) && !/[\u0000-\u0008\u000b-\u001f\u007f]/u.test(text) &&
+    Buffer.from(text).toString() === text, 'Use 1 to 2000 characters');
+  return text;
+}
+
+function checkJpeg(preview) {
+  requireValid(boundedString(preview, 256 * 1024), 'Use a smaller preview');
+  const bytes = Buffer.from(preview, 'base64');
+  requireValid(bytes.toString('base64') === preview && bytes.length >= 24 &&
+    bytes.readUInt16BE(0) === 0xffd8 && bytes.readUInt16BE(bytes.length - 2) === 0xffd9, 'Invalid JPEG preview');
+  let frame = false;
+  for (let offset = 2; offset + 4 < bytes.length;) {
+    const marker = bytes.readUInt16BE(offset);
+    const length = bytes.readUInt16BE(offset + 2);
+    requireValid(marker > 0xff00 && length >= 2 && offset + 2 + length < bytes.length, 'Invalid preview header');
+    if (marker === 0xffc0 || marker === 0xffc2) {
+      requireValid(!frame && length >= 11, 'Invalid preview frame');
+      const height = bytes.readUInt16BE(offset + 5);
+      const width = bytes.readUInt16BE(offset + 7);
+      requireValid(width > 0 && height > 0 && width <= 1536 && height <= 1536, 'Preview is too large');
+      frame = true;
+    } else if (marker === 0xffda && frame) {
+      return;
+    }
+    offset += 2 + length;
+  }
+  throw new RequestError(400, 'Preview has no image');
+}
+
+function directionReference(input) {
+  if (input === undefined) return undefined;
+  requireValid(input && ['image', 'video'].includes(input.kind), 'Choose a still or a clip');
+  checkJpeg(input.jpeg);
+  const reference = { kind: input.kind, jpeg: input.jpeg };
+  if (input.kind === 'video') {
+    const times = input.timesMs;
+    requireValid(Array.isArray(times) && times.length === 6 && times.every((ms, index) =>
+      Number.isSafeInteger(ms) && ms >= 0 && ms <= 120000 && (!index || ms > times[index - 1])),
+      'Use six ordered times within two minutes');
+    reference.timesMs = times;
+  }
+  if (input.frame !== undefined) {
+    requireValid(input.kind === 'image' && Number.isSafeInteger(input.frame) && input.frame >= 0, 'Invalid game frame');
+    reference.frame = input.frame;
+  }
+  if (input.strokes !== undefined) {
+    reference.strokes = readStrokes(input.strokes);
+    requireValid(reference.strokes.length > 0 && ['send', 'live'].includes(input.penMode), 'Invalid submission mode');
+    reference.markCount = reference.strokes.length;
+    reference.penMode = input.penMode;
+  }
+  if (input.originalJpeg !== undefined || input.shareOriginal !== undefined) {
+    requireValid(reference.markCount && input.shareOriginal === true, 'Choose to include the clean copy first');
+    checkJpeg(input.originalJpeg);
+    reference.originalJpeg = input.originalJpeg;
+    reference.shareOriginal = true;
+  }
+  if (input.point !== undefined) {
+    requireValid(Array.isArray(input.point) && input.point.length === 2 &&
+      input.point.every(axis => Number.isFinite(axis) && axis >= 0 && axis <= 1), 'Invalid point');
+    reference.point = input.point;
+  }
+  return reference;
+}
+
+function submitDirection(peer, data) {
+  if (!peer.owner) throw new RequestError(403, 'Only invited participants can send directions');
+  const requestId = data.requestId;
+  requireValid(typeof requestId === 'string' && identifierPattern.test(requestId), 'Missing request ID');
+  const text = directionText(data.text);
+  const reference = directionReference(data.reference);
+  const input = data.input;
+  requireValid(input === undefined || ['Keyboard', 'Controller', 'Voice', 'Mixed'].includes(input), 'Invalid input source');
+  const digest = createHash('sha256').update(JSON.stringify({ text, reference, input })).digest('hex');
+  const previous = peer.directions.find(item => item.requestId === requestId);
+  if (previous) {
+    if (previous.digest !== digest) throw new RequestError(409, 'Request ID already in use');
+    return { id: previous.id };
+  }
+  if (peer.directions.some(item => !item.reply)) throw new RequestError(409, 'Wait for the host to reply');
+  const id = randomBytes(16).toString('hex');
+  peer.directions.push({ requestId, id, digest, text, reference, input });
+  if (peer.directions.length > 8) peer.directions.shift();
+  return { id };
+}
+
+function answerDirection(room, credential, peer, data) {
+  if (peer.role !== 'host') throw new RequestError(403, 'Host access required');
+  const text = directionText(data.text);
+  for (const guest of room.peers.values()) {
+    if (guest.owner !== credential) continue;
+    const line = guest.directions.find(item => item.id === data.id);
+    if (!line) continue;
+    if (line.reply && line.reply !== text) throw new RequestError(409, 'Already answered');
+    line.reply = text;
+    delete line.reference;
+    return { id: line.id };
+  }
+  throw new RequestError(404, 'The sender or direction is no longer available');
+}
+
+function syncDirections(room, credential, peer, data) {
+  if (!peer.permissions.includes('directions') || data.receiveDirections !== true) return {};
+  if (peer.owner) {
+    return { directions: peer.directions.map(({ id, text, reply }) => ({ id, text, reply })) };
+  }
+  const received = data.received ?? [];
+  requireValid(Array.isArray(received) && received.length <= maxPeers &&
+    received.every(id => typeof id === 'string' && /^[a-f0-9]{32}$/u.test(id)), 'Invalid reference cache');
+  const directions = [];
+  let sentImage = false;
+  for (const guest of room.peers.values()) {
+    if (guest.owner !== credential) continue;
+    const line = guest.directions.find(item => !item.reply);
+    if (!line) continue;
+    const item = { id: line.id, author: guest.name, peerId: guest.id, text: line.text };
+    if (line.input) item.input = line.input;
+    if (line.reference) {
+      item.reference = { ...line.reference };
+      if (sentImage || received.includes(line.id)) {
+        delete item.reference.jpeg;
+        delete item.reference.originalJpeg;
+        delete item.reference.strokes;
+      } else sentImage = true;
+    }
+    directions.push(item);
+  }
+  return { directions };
 }
 
 function recordChange(room, peer, data) {
@@ -393,7 +672,7 @@ export function createCollaborationRelay({ token, roomName = 'scene', directory,
       const asset = request.method === 'GET' ? companion.get(request.url) : undefined;
       if (asset) {
         response.writeHead(200, { 'Content-Type': asset[0], 'Cache-Control': 'no-store',
-          'Content-Security-Policy': "default-src 'self'; media-src 'self' blob:; frame-ancestors 'self'",
+          'Content-Security-Policy': "default-src 'self'; media-src 'self' blob:; img-src 'self' blob:; frame-ancestors 'self'",
           'X-Content-Type-Options': 'nosniff' });
         return response.end(readFileSync(asset[1]));
       }
@@ -402,7 +681,7 @@ export function createCollaborationRelay({ token, roomName = 'scene', directory,
       if (!credential) throw new RequestError(401, 'Room access required');
       const [, api, roomsSegment, requestedRoom, operation, ...rest] = (request.url || '').split('/');
       if (api !== 'v1' || roomsSegment !== 'rooms' || rest.length || requestedRoom !== roomName ||
-          !['join', 'sync', 'leave', 'chat', 'signal', 'edit', 'board', 'boardAsset', 'invite', 'remove', 'close'].includes(operation)) {
+          !['join', 'sync', 'leave', 'chat', 'signal', 'edit', 'board', 'boardAsset', 'invite', 'remove', 'close', 'direction', 'answer'].includes(operation)) {
         throw new RequestError(404, 'Unknown room endpoint');
       }
       const ownerJoin = operation === 'join' && authMatches(credential, token);
@@ -411,7 +690,12 @@ export function createCollaborationRelay({ token, roomName = 'scene', directory,
         : room?.peers.has(credential);
       if (room) expire(room, clock());
       if (!authorized()) throw new RequestError(401, 'Session or invitation is no longer valid');
-      const data = await readJson(request, ['board', 'boardAsset'].includes(operation) ? boardLimit + 4096 : requestLimit);
+      const limit = ['board', 'boardAsset'].includes(operation) ? boardLimit + 4096
+        : operation === 'direction' || (operation === 'sync' &&
+          room.peers.get(credential)?.permissions.includes('livePen')) ? 640 * 1024
+        : operation === 'sync' && room.peers.get(credential)?.role === 'host' &&
+          room.peers.get(credential).permissions.includes('gameView') ? 320 * 1024 : requestLimit;
+      const data = await readJson(request, limit);
       const now = clock();
       room ??= roomState(directory, roomName);
       expire(room, now);
@@ -452,11 +736,14 @@ export function createCollaborationRelay({ token, roomName = 'scene', directory,
         invites.clear();
         return send(200, {});
       }
-      const required = { board: 'board', boardAsset: 'board', edit: 'edits', chat: 'chat', signal: 'calls' }[operation];
+      const required = { board: 'board', boardAsset: 'board', edit: 'edits', chat: 'chat', signal: 'calls',
+        direction: 'directions', answer: 'directions' }[operation];
       if (required && !peer.permissions.includes(required)) throw new RequestError(403, 'Sharing is disabled');
       if (peer.role === 'viewer' && (operation === 'edit' || (operation === 'board' && data.graph !== undefined) ||
           (operation === 'boardAsset' && data.bytes !== undefined))) throw new RequestError(403, 'Editing is disabled');
       peer.lastSeen = now;
+      if (operation === 'direction') return send(200, submitDirection(peer, data));
+      if (operation === 'answer') return send(200, answerDirection(room, credential, peer, data));
       if (operation === 'board') {
         const { status, board } = exchangeBoard(room, data, directory, roomName);
         const media = openBoardMedia(room, directory, roomName);
@@ -469,18 +756,22 @@ export function createCollaborationRelay({ token, roomName = 'scene', directory,
       }
       if (operation === 'sync') {
         requireValid(Number.isSafeInteger(data.sequence) && data.sequence >= 0, 'Invalid presence sequence');
+        const game = syncGameView(room, credential, peer, data, now);
+        updateInk(peer, data, now);
+        const ink = readInk(room, credential, peer, data);
         if (data.sequence > peer.sequence) {
           peer.cursor = peer.permissions.includes("cursors") ? cursorFrom(data.cursor) : null;
           peer.cursorAt = now;
           peer.sequence = data.sequence;
         }
-        if (data.cursorOnly === true) return send(200, { peers: listPeers(room, peer, now) });
+        const privateLines = syncDirections(room, credential, peer, data);
+        if (data.cursorOnly === true) return send(200, { peers: listPeers(room, peer, now), ...privateLines, ...game, ...ink });
         const afterChat = Number.isSafeInteger(data.afterChat) ? data.afterChat : 0;
         const afterEdit = Number.isSafeInteger(data.afterEdit) ? data.afterEdit : 0;
         const afterSignal = Number.isSafeInteger(data.afterSignal) ? data.afterSignal : 0;
         peer.messages = peer.messages.filter(signal => signal.number > afterSignal);
         const signals = peer.messages.slice(0, 8);
-        return send(200, { peers: listPeers(room, peer, now), signals,
+        return send(200, { peers: listPeers(room, peer, now), signals, ...privateLines, ...game, ...ink,
           chat: peer.permissions.includes("chat") ? room.chat.filter(line => line.number > afterChat) : [],
           edits: peer.permissions.includes("edits") ? room.changes.slice(Math.max(0, afterEdit), Math.max(0, afterEdit) + 16) : [] });
       }

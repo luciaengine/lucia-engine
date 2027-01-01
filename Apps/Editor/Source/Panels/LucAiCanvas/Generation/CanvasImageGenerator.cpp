@@ -575,6 +575,22 @@ GenerationResult GenerateLocalCanvasImage(const GenerationTask& task, const std:
     return SaveLocalImageResponse(response.body, projectRoot);
 }
 
+GenerationResult GenerateCanvasTake(const GenerationTask& task, const std::filesystem::path& root,
+                                    const std::atomic<bool>& cancel)
+{
+    if (task.Upscale)
+        return UpscaleCanvasMedia(task, root, cancel);
+    if (task.OhMyGame)
+        return GenerateOhMyGameCanvasMedia(task, root, cancel);
+    if (task.Model)
+        return GenerateCanvasModel(task, root, cancel);
+    if (task.LocalVideo)
+        return GenerateLocalCanvasVideo(task, root, cancel);
+    if (task.LocalImage)
+        return GenerateLocalCanvasImage(task, root, cancel);
+    return task.Video ? GenerateCanvasVideo(task, root, cancel) : GenerateCanvasImage(task, root, cancel);
+}
+
 GenerationResult GenerateCanvasImage(const GenerationTask& task, const std::filesystem::path& projectRoot,
                                const std::atomic<bool>& cancel)
 {

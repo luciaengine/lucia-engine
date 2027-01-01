@@ -202,8 +202,11 @@ if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
     )
     target_include_directories(GroundDeformationTests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/Include
+        $<TARGET_PROPERTY:GameEngineRendering,INTERFACE_INCLUDE_DIRECTORIES>
     )
     target_link_libraries(GroundDeformationTests PRIVATE
+        AssetCore
+        FileSystemObjects
         ECS
         ECSComponents
         Logger
@@ -232,8 +235,11 @@ if(BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
     )
     target_include_directories(VegetationAndReadbackTests PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}/Include
+        $<TARGET_PROPERTY:GameEngineRendering,INTERFACE_INCLUDE_DIRECTORIES>
     )
     target_link_libraries(VegetationAndReadbackTests PRIVATE
+        AssetCore
+        FileSystemObjects
         ECS
         ECSComponents
         Logger

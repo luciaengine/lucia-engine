@@ -1,0 +1,76 @@
+{
+  "schemaVersion": 1,
+  "ui.layoutPresets": {
+    "schemaVersion": 1,
+    "activeIndex": 1,
+    "activeName": "Create",
+    "presets": [
+      {
+        "name": "Create",
+        "layout": {
+          "kind": "split",
+          "dir": "Left",
+          "ratio": 0.79,
+          "minFirstPx": 460,
+          "minSecondPx": 315,
+          "first": {
+            "kind": "split",
+            "dir": "Top",
+            "ratio": 0.66,
+            "minFirstPx": 270,
+            "minSecondPx": 218,
+            "first": {
+              "kind": "split",
+              "dir": "Left",
+              "ratio": 0.2,
+              "minFirstPx": 154,
+              "minSecondPx": 320,
+              "first": {
+                "kind": "leaf",
+                "active": "Hierarchy",
+                "tabs": [
+                  "Hierarchy"
+                ]
+              },
+              "second": {
+                "kind": "leaf",
+                "active": "GameView",
+                "tabs": [
+                  "GameView",
+                  "SceneView",
+                  "Settings"
+                ]
+              }
+            },
+            "second": {
+              "kind": "leaf",
+              "active": "AIAssistant",
+              "tabs": [
+                "AIAssistant",
+                "Assets",
+                "AssetView",
+                "Log",
+                "ScriptErrors",
+                "ShaderErrors",
+                "Monitors"
+              ]
+            }
+          },
+          "second": {
+            "kind": "leaf",
+            "active": "LiveTuning",
+            "tabs": [
+              "LiveTuning",
+              "Inspector",
+              "Build"
+            ]
+          }
+        },
+        "packagePanels": [
+          "AIAssistant",
+          "LiveTuning"
+        ]
+      }
+    ]
+  }
+}

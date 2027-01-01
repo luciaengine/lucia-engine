@@ -2,7 +2,12 @@
 
 #include "Editor/Settings/SettingsStore.h"
 #include "Logger/Logger.h"
+#if defined(__EMSCRIPTEN__)
+#include "Platform/WebPersistentStorage.h"
+#endif
+#include "Types/PathUtils.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <system_error>
@@ -24,9 +29,65 @@ bool HasAssetsDirectory(const std::filesystem::path& dir)
     return std::filesystem::is_directory(dir / "Assets", ec);
 }
 
+bool HasEditorDirectory(const std::filesystem::path& dir)
+{
+    std::error_code ec;
+    return std::filesystem::is_directory(dir / ".Editor", ec);
+}
+
+bool HasAssetDatabaseFile(const std::filesystem::path& dir)
+{
+    std::error_code ec;
+    return std::filesystem::is_regular_file(dir / "AssetDatabase.assetdb", ec);
+}
+
+bool HasScriptsProjectFile(const std::filesystem::path& dir)
+{
+    std::error_code ec;
+    return std::filesystem::is_regular_file(dir / "GameEngine.Scripts.csproj", ec);
+}
+
+std::filesystem::path FindContainingLuciaProjectFromChain(const std::filesystem::path& start)
+{
+    std::filesystem::path cursor = start;
+    while (!cursor.empty())
+    {
+#if defined(__EMSCRIPTEN__)
+        // The persistent projects mount contains projects. Above it, /Assets
+        // belongs to the editor and would make every new game look nested.
+        if (cursor == Platform::Web::kProjectsMount)
+            break;
+#endif
+        if (IsExistingLuciaProjectDirectory(cursor))
+            return cursor;
+        const std::filesystem::path next = cursor.parent_path();
+        if (next == cursor)
+            break;
+        cursor = next;
+    }
+    return {};
+}
+
+std::filesystem::path FindContainingLuciaProject(const std::filesystem::path& folder)
+{
+    if (folder.empty())
+        return {};
+    const std::filesystem::path normalized = folder.lexically_normal();
+    if (const std::filesystem::path hit = FindContainingLuciaProjectFromChain(normalized); !hit.empty())
+        return hit;
+
+    std::error_code ec;
+    const std::filesystem::path canonical = std::filesystem::weakly_canonical(folder, ec);
+    if (!ec && !canonical.empty() && canonical != normalized)
+        return FindContainingLuciaProjectFromChain(canonical);
+    return {};
+}
+
 std::string DescribeExistingFolderContents(const std::filesystem::path& target)
 {
     std::error_code ec;
+    if (std::filesystem::is_symlink(std::filesystem::symlink_status(target, ec)))
+        return "Existing link";
     if (!std::filesystem::is_directory(target, ec))
         return "Existing file";
 
@@ -57,7 +118,9 @@ std::filesystem::path LoadNewProjectLocation(const std::filesystem::path& fallba
         return fallback;
     const std::filesystem::path folder(location);
     std::error_code ec;
-    return std::filesystem::is_directory(folder, ec) ? folder : fallback;
+    if (!std::filesystem::is_directory(folder, ec) || !FindContainingLuciaProject(folder).empty())
+        return fallback;
+    return folder;
 }
 
 void SaveNewProjectLocation(const std::filesystem::path& parent)
@@ -79,7 +142,13 @@ bool IsExistingLuciaProjectDirectory(const std::filesystem::path& dir)
         return true;
     if (std::filesystem::is_directory(dir / "Assets" / "Scenes", ec))
         return true;
-    return HasAssetsDirectory(dir);
+    if (HasAssetsDirectory(dir))
+        return true;
+    if (HasEditorDirectory(dir))
+        return true;
+    if (HasAssetDatabaseFile(dir))
+        return true;
+    return HasScriptsProjectFile(dir);
 }
 
 std::string SuggestUniqueProjectName(const std::filesystem::path& parent, std::string_view baseName)
@@ -94,6 +163,43 @@ std::string SuggestUniqueProjectName(const std::filesystem::path& parent, std::s
     return candidate;
 }
 
+bool ResolveNewGameDestination(const std::filesystem::path& projectRoot, std::string_view name,
+                               std::filesystem::path& destination, std::string& error)
+{
+    namespace fs = std::filesystem;
+    destination.clear();
+    if (name.empty() || name.size() > 128 || name.front() == '.' || name.front() == ' ' || name.back() == '.'
+        || name.back() == ' ' || name.find_first_of("/\\:\"<>|?*") != std::string_view::npos
+        || std::any_of(name.begin(), name.end(), [](unsigned char ch) { return ch < 32; }))
+    {
+        error = "Use a project name without path separators, reserved characters or leading dots.";
+        return false;
+    }
+    std::error_code ec;
+    const auto root = fs::canonical(projectRoot, ec);
+    if (ec || root == root.root_path() || !IsExistingLuciaProjectDirectory(root))
+    {
+        error = "Open a project before creating a sibling project.";
+        return false;
+    }
+    const auto parent = root.parent_path();
+    const auto conflict = InspectProjectDestinationConflict(parent, name);
+    if (conflict.Kind != ProjectDestinationConflictKind::None)
+    {
+        error = conflict.SuggestedName.empty() ? "The destination is inside another project."
+                                                : "That name is taken. Try " + conflict.SuggestedName + ".";
+        return false;
+    }
+    const auto candidate = parent / PathFromUtf8(name);
+    if (fs::symlink_status(candidate, ec).type() != fs::file_type::not_found)
+    {
+        error = "Choose a new project folder.";
+        return false;
+    }
+    destination = candidate;
+    return true;
+}
+
 ProjectDestinationConflict InspectProjectDestinationConflict(
     const std::filesystem::path& parent, std::string_view projectName)
 {
@@ -106,25 +212,17 @@ ProjectDestinationConflict InspectProjectDestinationConflict(
     conflict.TargetPath = target;
 
     // 1. Check whether the chosen parent folder is itself a Lucia project or nested inside one.
-    std::filesystem::path cursor = normalizedParent;
-    while (!cursor.empty())
+    if (const std::filesystem::path containing = FindContainingLuciaProject(normalizedParent); !containing.empty())
     {
-        if (IsExistingLuciaProjectDirectory(cursor))
-        {
-            conflict.Kind = ProjectDestinationConflictKind::InsideExistingProject;
-            conflict.ExistingProjectRoot = cursor;
-            conflict.BadgeText = "Nested path";
-            return conflict;
-        }
-        const std::filesystem::path next = cursor.parent_path();
-        if (next == cursor)
-            break;
-        cursor = next;
+        conflict.Kind = ProjectDestinationConflictKind::InsideExistingProject;
+        conflict.ExistingProjectRoot = containing;
+        conflict.BadgeText = "Nested path";
+        return conflict;
     }
 
-    // 2. Check whether the target folder or file already exists at the destination.
+    // 2. Check whether the target folder, file, or symlink (including broken symlinks) already exists.
     std::error_code ec;
-    if (!std::filesystem::exists(target, ec))
+    if (!std::filesystem::exists(std::filesystem::symlink_status(target, ec)))
     {
         conflict.TargetPath.clear();
         return conflict;
@@ -141,8 +239,14 @@ ProjectDestinationConflict InspectProjectDestinationConflict(
             conflict.BadgeText = "Assets/ & game.config";
         else if (hasConfig)
             conflict.BadgeText = "game.config";
-        else
+        else if (hasAssets)
             conflict.BadgeText = "Assets/";
+        else if (HasEditorDirectory(target))
+            conflict.BadgeText = ".Editor/";
+        else if (HasAssetDatabaseFile(target))
+            conflict.BadgeText = "AssetDatabase.assetdb";
+        else
+            conflict.BadgeText = "GameEngine.Scripts.csproj";
         return conflict;
     }
 

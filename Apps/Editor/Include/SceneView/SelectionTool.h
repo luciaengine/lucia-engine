@@ -1,19 +1,52 @@
 // Selection tool and selection gizmo declarations for Scene View.
 #pragma once
 
-#include <array>
-#include <vector>
-
-// Only need ECS entity handle type here; keep World/query details in the .cpp
+#include "AssetCore/GUID.h"
 #include "ECS/Entity.h"
 #include "SceneViewTools.h"
+
+#include <array>
+#include <optional>
+#include <span>
+#include <vector>
 
 namespace GameEngine {
 
 class SceneViewController; // forward declaration to avoid header cycle
 
+namespace Engine::Renderer
+{
+class RenderServices;
+class SceneResolveService;
+}
+
 namespace Editor {
 namespace SceneTools {
+
+/// Keeps the primary selection's mesh and material available for inspection.
+class SelectedRenderer
+{
+public:
+    /// Call on the render owner thread before extraction. A failed request waits for a new selection or asset.
+    void Update(ECS::World& world, std::span<const ECS::EntityHandle> selection,
+                Engine::Renderer::RenderServices& services, Engine::Renderer::SceneResolveService& resolves);
+
+private:
+    struct Request
+    {
+        uint64 WorldId;
+        uint64 ResetGeneration;
+        ECS::EntityHandle Entity;
+        GUID Model;
+        GUID Material;
+        uint64 MeshHandle;
+        uint8 MaterialVariant;
+
+        bool operator==(const Request&) const = default;
+    };
+
+    std::optional<Request> m_LastRequest;
+};
 
 // World-space selection overlay gizmo. Renders bounding boxes around one or
 // more selected entities. SelectionTool owns the selection logic and updates

@@ -58,14 +58,8 @@ bool Contains(const std::vector<std::string>& ids, const std::string& id)
 }
 } // namespace
 
-void WorkingLayoutPersistence::Save(const std::filesystem::path& workspaceRoot,
-                                    const DockNode* layout,
-                                    DockingManager& docking,
-                                    std::span<const std::string> separateWindowPanelIds)
+std::vector<std::string> WorkingLayoutPersistence::PackagePanels(const DockNode* layout)
 {
-    if (workspaceRoot.empty() || !layout)
-        return;
-
     std::vector<std::string> panelIds;
     AppendPanelIds(layout, panelIds);
     std::vector<std::string> packagePanels;
@@ -75,6 +69,23 @@ void WorkingLayoutPersistence::Save(const std::filesystem::path& workspaceRoot,
         if (EditorPanelRegistry::Get().TryGetPanel(id, descriptor))
             packagePanels.push_back(id);
     }
+    return packagePanels;
+}
+
+std::vector<std::string> WorkingLayoutPersistence::ReadPackagePanels(const nlohmann::json& record)
+{
+    return ReadStringArray(record, kPackagePanelsField);
+}
+
+void WorkingLayoutPersistence::Save(const std::filesystem::path& workspaceRoot,
+                                    const DockNode* layout,
+                                    DockingManager& docking,
+                                    std::span<const std::string> separateWindowPanelIds)
+{
+    if (workspaceRoot.empty() || !layout)
+        return;
+
+    const auto packagePanels = PackagePanels(layout);
     // A placeholder whose package never registered this session is dropped
     // here; kept, the next Load would read it as an unknown built-in panel.
     std::unique_ptr<DockNode> saved = DockLayoutController(docking).CloneForRegisteredPanels(layout, packagePanels);
@@ -142,7 +153,7 @@ std::unique_ptr<DockNode> WorkingLayoutPersistence::Load(const std::filesystem::
         return nullptr;
     }
 
-    const std::vector<std::string> packagePanels = ReadStringArray(*itRecord, kPackagePanelsField);
+    const std::vector<std::string> packagePanels = ReadPackagePanels(*itRecord);
     std::vector<std::string> unknownPanels;
     std::vector<std::string> pendingPackagePanels;
     for (const std::string& id : panelIds)

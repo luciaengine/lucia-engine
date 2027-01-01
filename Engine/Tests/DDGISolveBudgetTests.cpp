@@ -1,3 +1,4 @@
+#include "Engine/Rendering/DDGIEnvironmentRules.h"
 #include "Engine/Rendering/DDGISolveBudget.h"
 
 #include <gtest/gtest.h>
@@ -144,6 +145,33 @@ TEST(DDGISolveBudget, ConvergedThrottleCapsWithoutDisturbingTheController)
     ASSERT_LE(low, 2048u);
     budget.SetConvergedThrottle(true);
     EXPECT_EQ(budget.RaysPerTick(), low);
+}
+
+TEST(DDGIEnvironmentRules, UndergroundSkyFactorAttenuatesSmoothlyBelowCeiling)
+{
+    using Rendering::DDGIEnvironmentRules;
+    EXPECT_FLOAT_EQ(DDGIEnvironmentRules::EvaluateUndergroundSkyFactor(5.0f, 0.0f, 2.0f, 1.0f), 1.0f);
+    EXPECT_FLOAT_EQ(DDGIEnvironmentRules::EvaluateUndergroundSkyFactor(-5.0f, 0.0f, 2.0f, 0.0f), 1.0f);
+    const float mid = DDGIEnvironmentRules::EvaluateUndergroundSkyFactor(-1.0f, 0.0f, 2.0f, 1.0f);
+    EXPECT_NEAR(mid, 0.5f, 1e-4f);
+    EXPECT_FLOAT_EQ(DDGIEnvironmentRules::EvaluateUndergroundSkyFactor(-3.0f, 0.0f, 2.0f, 1.0f), 0.0f);
+    EXPECT_NEAR(DDGIEnvironmentRules::EvaluateUndergroundSkyFactor(-3.0f, 0.0f, 2.0f, 0.7f), 0.3f, 1e-4f);
+}
+
+TEST(DDGIEnvironmentRules, ThinFoliageTransmissionBlendsRadianceAndClamps)
+{
+    using Mathematics::Vector3;
+    using Rendering::DDGIEnvironmentRules;
+    const Vector3 hit(0.1f, 0.2f, 0.3f);
+    const Vector3 sky(0.9f, 1.0f, 1.1f);
+    const Vector3 zero = DDGIEnvironmentRules::ApplyThinFoliageTransmission(hit, sky, -1.0f);
+    EXPECT_FLOAT_EQ(zero.x, hit.x);
+    const Vector3 full = DDGIEnvironmentRules::ApplyThinFoliageTransmission(hit, sky, 2.0f);
+    EXPECT_FLOAT_EQ(full.x, sky.x);
+    const Vector3 half = DDGIEnvironmentRules::ApplyThinFoliageTransmission(hit, sky, 0.5f);
+    EXPECT_NEAR(half.x, 0.5f, 1e-5f);
+    EXPECT_NEAR(half.y, 0.6f, 1e-5f);
+    EXPECT_NEAR(half.z, 0.7f, 1e-5f);
 }
 
 }  // namespace

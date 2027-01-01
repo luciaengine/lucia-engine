@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Unit tests for candidate_playtest_guard.py (stdlib unittest)."""
 
+import io
+import json
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -64,7 +67,7 @@ class CandidatePlaytestGuardTests(unittest.TestCase):
             dec_a = cpg.evaluate_candidate(
                 store,
                 d_a,
-                {"exitCode": 0, "errorCount": 0, "medianFrameMs": 14.5, "p95FrameMs": 16.2},
+                {"artifactDigest": d_a, "exitCode": 0, "errorCount": 0, "medianFrameMs": 14.5, "p95FrameMs": 16.2},
                 temporal_sequence=self._clean_temporal_sequence(),
             )
             self.assertTrue(dec_a["promoted"], dec_a["reasons"])
@@ -75,7 +78,7 @@ class CandidatePlaytestGuardTests(unittest.TestCase):
             dec_bad = cpg.evaluate_candidate(
                 store,
                 d_bad,
-                {"exitCode": 0, "errorCount": 2, "medianFrameMs": 22.0, "p95FrameMs": 30.0},
+                {"artifactDigest": d_bad, "exitCode": 0, "errorCount": 2, "medianFrameMs": 22.0, "p95FrameMs": 30.0},
                 temporal_sequence=self._clean_temporal_sequence(),
             )
             self.assertFalse(dec_bad["promoted"])
@@ -87,7 +90,7 @@ class CandidatePlaytestGuardTests(unittest.TestCase):
             dec_b = cpg.evaluate_candidate(
                 store,
                 d_b,
-                {"exitCode": 0, "errorCount": 0, "medianFrameMs": 13.8, "p95FrameMs": 15.9},
+                {"artifactDigest": d_b, "exitCode": 0, "errorCount": 0, "medianFrameMs": 13.8, "p95FrameMs": 15.9},
                 temporal_sequence=self._clean_temporal_sequence(),
             )
             self.assertTrue(dec_b["promoted"])
@@ -99,15 +102,84 @@ class CandidatePlaytestGuardTests(unittest.TestCase):
                 store,
                 d_a,
                 d_b,
-                {"medianFrameMs": 14.5, "p95FrameMs": 16.2, "errorCount": 0},
-                {"medianFrameMs": 13.8, "p95FrameMs": 15.9, "errorCount": 0},
+                dict(medianFrameMs=14.5, p95FrameMs=16.2, p99FrameMs=17.5, maxFrameMs=21, errorCount=0),
+                dict(medianFrameMs=13.8, p95FrameMs=15.9, p99FrameMs=19, maxFrameMs=30, errorCount=0),
             )
             self.assertEqual(ab["changedFiles"]["modified"], ["game.bin", "scene.json"])
             self.assertAlmostEqual(ab["metricDeltas"]["medianFrameMsDelta"], -0.7, places=4)
+            self.assertEqual(ab["metricDeltas"]["p99FrameMsDelta"], 1.5)
+            self.assertEqual(ab["metricDeltas"]["maxFrameMsDelta"], 9)
 
             rolled = store.rollback_active()
             self.assertEqual(rolled["activeDigest"], d_a)
             self.assertEqual(rolled["rolledBackFrom"], d_b)
+
+    def test_direct_reports_reject_mismatched_nonfinite_and_nonpositive_values(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = cpg.CandidateStore(root / "store")
+            digest = store.stage_candidate(self._write_dir(root / "build", {"game": "bytes"}))["artifactDigest"]
+            passing = dict(artifactDigest=digest, exitCode=0, errorCount=0, medianFrameMs=7.0, p95FrameMs=8.0)
+            for change in (dict(artifactDigest="different"), dict(artifactDigest=None), dict(errorCount=-1),
+                           dict(exitCode=False), dict(p95FrameMs=float("nan")), dict(medianFrameMs=0),
+                           dict(p95FrameMs=1), dict(medianFrameMs="-7"), dict(temporalQaPassed="false")):
+                with self.subTest(change=change):
+                    decision = cpg.evaluate_candidate(store, digest, dict(passing, **change))
+                    self.assertFalse(decision["promoted"])
+            with self.assertRaises(cpg.GuardError):
+                store.candidate_dir("../escape")
+
+    def test_recheck_file_set_and_current_generation_before_promotion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = cpg.CandidateStore(root / "store")
+            a, b = [store.stage_candidate(self._write_dir(root / k, {"game": k}))["artifactDigest"]
+                    for k in ("a", "b")]
+
+            def decision(key):
+                return cpg.evaluate_candidate(store, key, dict(artifactDigest=key, exitCode=0, errorCount=0,
+                                                               medianFrameMs=7, p95FrameMs=9))
+
+            old = decision(a)
+            store.promote_candidate(b, decision(b))
+            with self.assertRaises(cpg.GuardError):
+                store.promote_candidate(a, old)
+            fresh = decision(a)
+            (store.candidate_dir(a) / "extra.script").write_bytes(b"changed")
+            with self.assertRaises(cpg.GuardError):
+                store.promote_candidate(a, fresh)
+            self.assertEqual(store.read_active_pointer()["activeDigest"], b)
+
+    def test_tail_budgets_require_ordered_summary_times_in_api_and_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = cpg.CandidateStore(root / "store")
+            digest = store.stage_candidate(self._write_dir(root / "build", {"game": "fixture"}))["artifactDigest"]
+            report = dict(artifactDigest=digest, exitCode=0, errorCount=0, medianFrameMs=7, p95FrameMs=8)
+            self.assertTrue(cpg.evaluate_candidate(store, digest, report)["promoted"])
+            self.assertFalse(cpg.evaluate_candidate(store, digest, report, budget_p99_ms=10)["promoted"])
+            self.assertFalse(cpg.evaluate_candidate(store, digest, report, budget_max_ms=11)["promoted"])
+            report.update(p99FrameMs=10, maxFrameMs=11)
+            limits = dict(budget_p99_ms=10, budget_max_ms=11)
+            self.assertTrue(cpg.evaluate_candidate(store, digest, report, **limits)["promoted"])
+            for change in (dict(p99FrameMs=7), dict(maxFrameMs=9), dict(p99FrameMs=True),
+                           dict(maxFrameMs=float("nan")), dict(maxFrameMs=12)):
+                with self.subTest(change=change):
+                    decision = cpg.evaluate_candidate(store, digest, dict(report, **change), **limits)
+                    self.assertFalse(decision["promoted"])
+                    json.dumps(decision, allow_nan=False)
+                    with self.assertRaises(cpg.GuardError):
+                        store.promote_candidate(digest, decision)
+            for bad in (dict(budget_p99_ms=0), dict(budget_max_ms=float("inf"))):
+                with self.assertRaises(cpg.GuardError):
+                    cpg.evaluate_candidate(store, digest, report, **bad)
+            path = root / "report.json"
+            path.write_text(json.dumps(report))
+            args = ["--store", str(store.root_dir), "evaluate", "--digest", digest, "--report", str(path)]
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(cpg.main(args + ["--budget-p99-ms", "9"]), 1)
+                self.assertEqual(cpg.main(args + ["--budget-max-ms", "10"]), 1)
+                self.assertEqual(cpg.main(args + ["--budget-p99-ms", "10", "--budget-max-ms", "11"]), 0)
 
     def test_temporal_qa_failure_blocks_promotion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -125,7 +197,7 @@ class CandidatePlaytestGuardTests(unittest.TestCase):
             dec = cpg.evaluate_candidate(
                 store,
                 d,
-                {"exitCode": 0, "errorCount": 0, "medianFrameMs": 12.0, "p95FrameMs": 14.0},
+                {"artifactDigest": d, "exitCode": 0, "errorCount": 0, "medianFrameMs": 12.0, "p95FrameMs": 14.0},
                 temporal_sequence=flicker_seq,
             )
             self.assertFalse(dec["promoted"])

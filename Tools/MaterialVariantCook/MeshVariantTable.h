@@ -144,6 +144,30 @@ inline const VariantRequest kMeshVariants[] = {
     {"depth+skin+tangent", kDepth, VertexAttributeFlags::SkinnedMeshWithTangent},
 };
 
+// The web editor can open a template after the shared engine pack has been cooked.
+// Its static, vertex-coloured PBR meshes request the full layout at registration
+// and on a fading segment. The depth fragment still uses the stripped layout.
+// Add the four requests once to the opaque stand-in, after the general expansions.
+inline void AddWebDefaultMeshVariants(std::vector<VariantRequest>& rows)
+{
+    constexpr auto plain = VertexAttributeFlags::StandardMesh;
+    constexpr auto colour = plain | VertexAttributeFlags::HasColor;
+    constexpr auto fade = MaterialKeyword::LodCrossfade;
+    const VariantRequest requests[] = {
+        {"depth+color", kDepth, colour},
+        {"depth+fade+color", kDepth | fade, colour},
+        {"depth-fragment+fade", kDepth | MaterialKeyword::DepthOnlyFragment | fade, plain},
+        {"forward-color-ibl-fog+fade+color", kForwardColorIblFog | fade, colour},
+    };
+    for (const auto& request : requests)
+    {
+        if (std::none_of(rows.begin(), rows.end(), [&](const VariantRequest& row) {
+                return row.PassKeywords == request.PassKeywords && row.VertexFlags == request.VertexFlags;
+            }))
+            rows.push_back(request);
+    }
+}
+
 // The variants an alpha-blended mesh material is asked for: the keyword-less base variant its
 // registration prewarms (without it the material never gets a base pipeline, and so never draws),
 // the world pass the web draws it in (IBL; IBL with DDGI; and IBL with DDGI and SSSR's

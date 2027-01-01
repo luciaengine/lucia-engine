@@ -29,6 +29,9 @@ void SetLastActiveSelection(ECS::World* world,
                             Editor::EditorChangeNotifications* notifications = nullptr);
 ActiveSelectionSnapshot GetLastActiveSelection();
 
+/// Read the live hierarchy selection on the editor thread. A read-only scene has no edit target.
+ActiveSelectionSnapshot GetStudioSelection(Editor::UndoRedoService* undo);
+
 void RegisterProcThreeTreeEditorPlugin();
 void UnregisterProcThreeTreeEditorPlugin();
 

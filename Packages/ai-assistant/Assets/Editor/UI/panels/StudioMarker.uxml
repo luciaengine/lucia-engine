@@ -1,0 +1,8 @@
+<UIElement class="studio-pin-point">
+  <UIElement id="StudioMarkerBox" class="studio-pin-drop">
+    <Button id="StudioMarker" class="studio-action studio-pin-dot">
+      <UIElement id="StudioMarkerPicture" class="studio-pin-picture hidden" />
+      <UIElement id="StudioMarkerIcon" class="studio-icon studio-icon-pin" />
+    </Button>
+  </UIElement>
+</UIElement>

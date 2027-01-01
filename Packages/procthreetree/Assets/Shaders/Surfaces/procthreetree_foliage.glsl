@@ -22,6 +22,7 @@
 // @property float bothFaces default=0.0
 // @property float useVertexColor default=0.0
 // @property float unlit default=0.0
+// @property float paintedLight default=0.0
 // @property float silhouetteBranchBlend default=0.0
 
 SurfaceOutput EvaluateSurface(SurfaceInput sIn)
@@ -119,6 +120,18 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         baseCol *= sIn.vertexColor.rgb;
 #endif
 
+    // A seasonal instance carries the current linear palette and the amount of
+    // pigment to retain. The upper right quadrant of an illustration is wood.
+    if (Props.paintedLight > 0.0 && sIn.custom0.a < 1.0 &&
+        (Props.useVertexColor > 0.5 || Props.unlit < 0.5 || uvAlbedo.x < 0.5 || uvAlbedo.y >= 0.5))
+    {
+        float value = max(max(baseCol.r, baseCol.g), baseCol.b);
+        vec3 pigment = sIn.custom0.rgb * value;
+        float frost = max(sIn.custom0.b - 0.5, 0.0);
+        pigment += vec3(0.35, 0.51, 0.68) * frost * sqrt(value);
+        baseCol = mix(pigment, baseCol, sIn.custom0.a);
+    }
+
     // Backface underside tint (matches upstream applyLeafLighting; skip on petal tiles).
     float underMix = clamp(Props.undersideMix, 0.0, 1.0);
     bool allowUnderside = (Props.petalUvMode < 0.5)
@@ -198,12 +211,31 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     if (Props.unlit > 0.5)
     {
         o.emissive = o.baseColor;
+#if defined(GE_SHADES_SCENE_COLOUR)
+        // The illustration already includes its own lighting. Keep its palette in display space.
+        if (Props.paintedLight > 0.0)
+            o.emissive *= 1.38 / GE_ViewExposureScale();
+#endif
         o.baseColor = vec3(0.0);
         o.ao = 1.0;
         o.roughness = 1.0;
         o.metallic = 0.0;
         o.clearCoat = 0.0;
     }
+#if defined(GE_SHADES_SCENE_COLOUR)
+    else if (Props.paintedLight > 0.0)
+    {
+        // Retain the painted bounce light under a canopy. Direct light, weather and shadows
+        // still shade the full volume, and the fill fades with the sun.
+        float sun = smoothstep(0.0, 800.0, Light.uLightDirWorld.w);
+        float key = dot(o.normalWS, vec3(-0.53, 0.72, -0.44));
+        float wrap = 0.72 + 0.28 * key + 0.20 * smoothstep(0.20, 0.45, key);
+        vec3 pigment = max(o.baseColor, vec3(0.0));
+        vec3 bounce = 2.45 * pigment + 0.53 * sqrt(pigment);
+        vec3 warmth = mix(vec3(0.85, 0.93, 1.05), vec3(1.13, 1.02, 0.87), wrap);
+        o.emissive += bounce * warmth * (wrap * sun * Props.paintedLight / GE_ViewExposureScale());
+    }
+#endif
 #endif
 #endif
 

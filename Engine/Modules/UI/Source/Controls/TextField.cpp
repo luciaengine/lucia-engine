@@ -1,5 +1,6 @@
 #include "UI/Controls/TextField.h"
 #include "UI/TextSegmentation.h"
+#include "TextEditHistory.h"
 #include "../TextSegmentation_Unicode.h"
 #include "UI/Utf8Helpers.h"
 #include "Input/InputSystem.h"
@@ -320,6 +321,9 @@ void TextInput::OnPointerDown(float mouseX, float /*mouseY*/,
 #endif
 }
 
+TextInput::TextInput() { SetTextMeasurable(this); }
+TextInput::~TextInput() = default;
+
 void TextInput::BeginEditingSession()
 {
     if (!m_IsEditing)
@@ -331,6 +335,7 @@ void TextInput::BeginEditingSession()
 
 void TextInput::CommitEditing()
 {
+    m_EditHistory.reset();
     if (!m_IsEditing)
     {
         return;
@@ -355,6 +360,8 @@ void TextInput::SetValueWithoutNotify(const std::string& value)
 
 void TextInput::ApplyHostWrite(const std::string& value, bool notify)
 {
+    if (value != GetValue())
+        m_EditHistory.reset();
     if (!UI::Detail::ApplyHostTextWrite(*this, value, notify, m_CaretIndex, m_SelectionStart, m_SelectionEnd))
         return;
     ResetCaretToEnd();
@@ -362,6 +369,7 @@ void TextInput::ApplyHostWrite(const std::string& value, bool notify)
 
 void TextInput::CancelEditing()
 {
+    m_EditHistory.reset();
     if (!m_IsEditing)
         return;
 
@@ -470,9 +478,15 @@ bool TextInput::OnChar(unsigned int codepoint)
 
     BeginEditingSession();
     std::string s = GetValue();
+    const std::string ch = Utf8::Encode(static_cast<uint32_t>(codepoint));
+    if (!m_Masked)
+    {
+        const int insert = HasSelection() ? std::min(m_SelectionStart, m_SelectionEnd) : m_CaretIndex;
+        UI::TextEditHistory::Record(m_EditHistory, s, m_CaretIndex, m_SelectionStart, m_SelectionEnd, {},
+                                    insert + static_cast<int>(ch.size()));
+    }
     DeleteSelection(s);
     size_t pos = (size_t)std::clamp(m_CaretIndex, 0, (int)s.size());
-    std::string ch = Utf8::Encode((uint32_t)codepoint);
     s.insert(pos, ch);
     m_CaretIndex = (int)(pos + ch.size());
     // The caret moved past whatever was selected before; leaving the old pair
@@ -514,6 +528,22 @@ bool TextInput::OnKey(int key, int mods, UI::IPlatformApi* platform)
     // want editor-to-editor copy/paste to work reliably.
     static std::string s_LastCopiedText;
 
+    const auto remember = [&] {
+        if (!m_Masked)
+            UI::TextEditHistory::Record(m_EditHistory, s, m_CaretIndex, m_SelectionStart, m_SelectionEnd);
+    };
+    if (primaryMod && !(mods & Input::kModAlt) && (key == Input::kKeyCode_Z || key == Input::kKeyCode_Y))
+    {
+        if (!m_Masked && m_EditHistory &&
+            m_EditHistory->Step(shift || key == Input::kKeyCode_Y, s, m_CaretIndex, m_SelectionStart, m_SelectionEnd))
+        {
+            BaseField::SetValue(s);
+            NotifyValueChanging();
+            NotifyValueChanged();
+        }
+        return true;
+    }
+
     // Clipboard shortcuts (best-effort: modifier bits are approximate here)
     if (primaryMod)
     {
@@ -544,6 +574,7 @@ bool TextInput::OnKey(int key, int mods, UI::IPlatformApi* platform)
                 s_LastCopiedText = slice;
                 if (key == Input::kKeyCode_X)
                 {
+                    remember();
                     BeginEditingSession();
                     s.erase((size_t)a, (size_t)(b - a));
                     m_CaretIndex = a;
@@ -574,6 +605,7 @@ bool TextInput::OnKey(int key, int mods, UI::IPlatformApi* platform)
             }
             if (!clip.empty())
             {
+                remember();
                 DeleteSelection(s);
                 BeginEditingSession();
                 size_t p = (size_t)std::clamp(m_CaretIndex, 0, (int)s.size());
@@ -592,6 +624,7 @@ bool TextInput::OnKey(int key, int mods, UI::IPlatformApi* platform)
     switch (key)
     {
     case Input::kKeyCode_Backspace:
+        if (HasSelection() || m_CaretIndex > 0) remember();
         if (DeleteSelection(s))
         {
             BeginEditingSession();
@@ -616,6 +649,7 @@ bool TextInput::OnKey(int key, int mods, UI::IPlatformApi* platform)
         }
         return true;
     case Input::kKeyCode_Delete:
+        if (HasSelection() || m_CaretIndex < static_cast<int>(s.size())) remember();
         if (DeleteSelection(s))
         {
             BeginEditingSession();
@@ -810,6 +844,8 @@ const char* TextInputTypeToString(TextInputType type)
 
 void TextInput::SetMasked(bool masked)
 {
+    if (masked)
+        m_EditHistory.reset();
     m_MaskedByInputType = false;
     if (m_Masked == masked)
         return;

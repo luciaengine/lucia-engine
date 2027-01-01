@@ -8,6 +8,7 @@
 #include "AssetCore/GUID.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/LocalBounds.h"
+#include "ECS/Component/ComponentConcepts.h"
 #include "ECS/ECS.h" // ECS::EntityHandle (by value in UnresolvedModelEntity)
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/ModelMaterialBridge.h"
@@ -34,7 +35,13 @@ namespace GameEngine
 class Asset;
 class ModelAsset;
 class AssetManager;
-namespace ECS { class World; struct ChangeGate; }
+namespace ECS
+{
+class World;
+struct ChangeGate;
+template <QualifiedComponent... Ts>
+class Query;
+}
 
 namespace Engine::Renderer
 {
@@ -42,11 +49,17 @@ struct SkeletonResolveState;
 class RenderServices;
 class SceneResolveService;
 
-// Opt-in for players that explicitly stream inactive destinations. Set before
-// scene loading, not during a frame. Default false preserves editor/prewarm
-// behavior. Enabling a MeshRenderer later still uses normal change-filter binding.
+// The Editor opts in before opening a scene. Standalone hosts choose their own policy.
+// Enabling a MeshRenderer later still uses normal change-filter binding.
 void SetDeferredDisabledRendererLoading(bool deferred);
 bool GetDeferredDisabledRendererLoading();
+
+/// Opt in before scene loading to request offscreen material overrides when a view needs them.
+void SetDeferredOffscreenMaterialLoading(bool deferred);
+bool GetDeferredOffscreenMaterialLoading();
+
+/// Apply the same renderer enable-state filter to startup, scene builds and per-frame resolution.
+void ApplyRendererLoadingPolicy(ECS::Query<ECS::Read<Components::MeshRenderer>>& query);
 
 // Result of registering a model's render resources (meshes + materials).
 struct ModelRenderResources

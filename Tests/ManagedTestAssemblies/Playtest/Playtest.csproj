@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <AssemblyName>GameEngine.Scripts</AssemblyName>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(PlayerManaged)/GameEngine.Scripting.ABI.dll" Private="false" />
+    <Reference Include="$(PlayerManaged)/GameEngine.Scripting.Bindings.dll" Private="false" />
+    <Reference Include="$(PlayerManaged)/GameEngine.ECS.ABI.dll" Private="false" />
+  </ItemGroup>
+</Project>

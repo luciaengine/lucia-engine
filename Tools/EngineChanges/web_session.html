@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lucia · Live versions</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#111719;color:#e8eded;font:14px/1.35 -apple-system,system-ui,sans-serif;display:flex;flex-direction:column;height:100dvh}
+header{display:flex;align-items:center;gap:12px;padding:8px 14px;min-height:54px;background:#1a2228;border-bottom:1px solid #405057}
+h1{font-size:15px;font-weight:650;letter-spacing:-.02em;margin:0}
+small{font-size:12px;color:#aab8bf}#state{min-width:0;flex:1;color:#d4dde2}
+#version{color:#8de3d5;border-left:1px solid #46565e;padding-left:13px;font-variant-numeric:tabular-nums}
+button{color:#112124;background:#86dec9;font:inherit;font-weight:600;cursor:pointer;border:1px solid transparent;border-radius:6px;padding:7px 12px}
+button:focus-visible{outline:2px solid white;outline-offset:2px}button:hover{filter:brightness(1.09)}
+label{display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;color:#cadadf}label[hidden]{display:none}input{accent-color:#86dec9}
+button:disabled{opacity:.55;cursor:default}
+#discard,#warm{background:#242d34;color:#d4dde2;border-color:#536167}#discard[data-confirm]{color:#ffb5a0}
+main{flex:1;min-height:0;position:relative}
+iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:#161c20}
+iframe[inert]{opacity:0;pointer-events:none;z-index:-1}
+@media(max-width:900px){header{flex-wrap:wrap;gap:7px 12px}#state{flex-basis:100%;order:4;font-size:13px}#version{flex:1}}
+</style>
+</head>
+<body>
+<header>
+<div><h1>Live versions</h1><small id="project"></small></div>
+<span id="version"></span>
+<span id="state" role="status">Opening the original editor…</span>
+<label id="auto-option" hidden title="Start the second editor and game in the background when Play begins"><input id="auto" type="checkbox" checked>Auto preview</label>
+<button id="warm" hidden title="Load the second editor now and keep it paused until you switch">Preload preview</button>
+<button id="discard" hidden>Discard preview</button>
+<button id="switch" disabled>Try preview</button>
+</header>
+<main id="stage"></main>
+<script type="module" src="web_session.mjs"></script>
+</body></html>

@@ -78,6 +78,13 @@ struct TextureCoverageUploadTestAccess
         std::lock_guard lock(service.m_PendingTexturesMutex);
         return service.m_TextureLoadHandles.contains(texture);
     }
+    static void PrepareLastUpload(TextureService& service, const SharedPtr<TextureAsset>& asset)
+    {
+        std::lock_guard lock(service.m_PendingTexturesMutex);
+        auto& pending = service.m_PendingGpuUploads.back();
+        pending.Prepared = TextureService::PrepareUpload(pending.TextureGuid, asset, nullptr, false);
+        pending.TextureAsset.reset();
+    }
     static size_t Queued(TextureService& service, const GUID& texture)
     {
         std::lock_guard lock(service.m_PendingTexturesMutex);
@@ -95,6 +102,12 @@ struct TextureCoverageUploadTestAccess
         service.m_TextureLoadsKicked.insert(texture);
     }
     static bool UploadJobsIdle(TextureService& service) { return service.m_UploadJobCounter.IsZero(); }
+    static size_t AwaitingPreparation(TextureService& service)
+    {
+        std::lock_guard lock(service.m_PendingTexturesMutex);
+        return std::count_if(service.m_PendingGpuUploads.begin(), service.m_PendingGpuUploads.end(),
+                             [](const auto& upload) { return !upload.Prepared; });
+    }
     // What an Evict does to a load's epoch, without the rest of the Evict: a queued result stays.
     static void SupersedeLoadEpoch(TextureService& service, const GUID& texture)
     {
@@ -1562,6 +1575,114 @@ TEST_F(TextureCoverageGPU, FailedDirectTextureLoadKeepsItsMaterialStream)
     EXPECT_EQ(material->GetTexture(slot), tail);
 }
 
+TEST_F(TextureCoverageGPU, BudgetedFlushHandsLargeRawMipsToWorkers)
+{
+    using Access = Engine::Renderer::TextureCoverageUploadTestAccess;
+    const auto path = Image(false, 512);
+    const GUID texture = Register(path, false);
+    auto decoded = MakeShared<TextureAsset>(texture, path);
+    ASSERT_TRUE(decoded->Load());
+    const GUID material = GUID::Generate();
+    const StringId slot = HashStringId("albedoMap");
+    auto* bound = RegisterStreamingMaterial(material, "RawUpload");
+    ASSERT_NE(bound, nullptr);
+    Access::Queue(m_Textures, texture, material, decoded, slot);
+    m_Textures.SetUploadBudget(std::chrono::milliseconds(2));
+    m_Textures.FlushPendingUploads();
+
+    // The flush takes one snapshot of its queue. Even a worker that has already finished
+    // must publish in a later flush, with the original load still admitted.
+    EXPECT_FALSE(Access::Uploaded(m_Textures, texture));
+    EXPECT_TRUE(Access::InFlight(m_Textures, texture));
+    EXPECT_TRUE(Access::HasLoadHandle(m_Textures, texture));
+    EXPECT_FALSE(m_Textures.IsMaterialTextureBindingComplete(material));
+    decoded->ReleaseUploadedPixels();
+    WaitForMaterialBinding(material);
+    EXPECT_TRUE(m_Textures.IsMaterialTextureBindingComplete(material));
+    EXPECT_FALSE(Access::InFlight(m_Textures, texture));
+    EXPECT_FALSE(Access::HasLoadHandle(m_Textures, texture));
+    ASSERT_TRUE(Access::Cached(m_Textures, texture).IsValid());
+    EXPECT_EQ(bound->GetTexture(slot), Access::Cached(m_Textures, texture));
+}
+
+TEST_F(TextureCoverageGPU, RawMipPreparationAdmitsFourChainsAndDrainsTheRest)
+{
+    using Access = Engine::Renderer::TextureCoverageUploadTestAccess;
+    std::array<GUID, 6> textures;
+    const GUID material = GUID::Generate();
+    for (GUID& texture : textures)
+    {
+        const auto path = Image(false, 512);
+        texture = Register(path, false);
+        auto decoded = MakeShared<TextureAsset>(texture, path);
+        ASSERT_TRUE(decoded->Load());
+        if (texture == textures.front())
+        {
+            // A cached asset can outlive its first GPU upload. Reopening its source belongs
+            // on a worker too, even though the asset manager returned the resident immediately.
+            decoded->ReleaseUploadedPixels();
+            ASSERT_EQ(decoded->GetPixelData(), nullptr);
+        }
+        Access::Queue(m_Textures, texture, material, decoded);
+    }
+    m_Textures.SetUploadBudget(std::chrono::milliseconds(2));
+    m_Textures.FlushPendingUploads();
+    // Workers may already have returned prepared results. Only the two images left
+    // for a later flush are still in the queue without a prepared payload.
+    EXPECT_EQ(Access::AwaitingPreparation(m_Textures), 2u);
+    EXPECT_EQ(m_Textures.PendingMaterialTextureBindCount(), textures.size());
+    WaitForMaterialBinding(material);
+    EXPECT_EQ(m_Textures.PendingMaterialTextureBindCount(), 0u);
+    for (const GUID& texture : textures)
+    {
+        EXPECT_TRUE(Access::Cached(m_Textures, texture).IsValid());
+        EXPECT_FALSE(Access::InFlight(m_Textures, texture));
+    }
+}
+
+TEST_F(TextureCoverageGPU, UploadBudgetCarriesReadyTexturesAcrossFlushes)
+{
+    using Access = Engine::Renderer::TextureCoverageUploadTestAccess;
+    std::array<GUID, 4> textures;
+    for (GUID& texture : textures)
+    {
+        const auto path = Image();
+        texture = Register(path, false);
+        auto decoded = MakeShared<TextureAsset>(texture, path);
+        ASSERT_TRUE(decoded->Load());
+        Access::Queue(m_Textures, texture, GUID::Generate(), decoded);
+        // A later worker completion must not jump the queue ahead of every smaller image.
+        if (texture == textures.back())
+            Access::PrepareLastUpload(m_Textures, decoded);
+    }
+
+    // Zero makes the boundary deterministic even when all four textures are ready.
+    m_Textures.SetUploadBudget(std::chrono::microseconds::zero());
+    m_Textures.FlushPendingUploads();
+    ASSERT_TRUE(Access::Cached(m_Textures, textures[0]).IsValid());
+    EXPECT_EQ(m_Textures.PendingMaterialTextureBindCount(), 3u);
+    EXPECT_TRUE(Access::InFlight(m_Textures, textures[1]));
+    EXPECT_TRUE(Access::HasLoadHandle(m_Textures, textures[1]));
+    EXPECT_FALSE(m_Textures.GetOrRequestTexture(textures[1]).IsValid());
+    EXPECT_EQ(Access::Queued(m_Textures, textures[1]), 1u);
+
+    m_Textures.FlushPendingUploads();
+    EXPECT_TRUE(Access::Cached(m_Textures, textures[1]).IsValid());
+    EXPECT_FALSE(Access::Cached(m_Textures, textures[2]).IsValid());
+    EXPECT_EQ(m_Textures.PendingMaterialTextureBindCount(), 2u);
+
+    m_Textures.SetUploadBudget(std::chrono::microseconds::max());
+    m_Textures.FlushPendingUploads();
+    EXPECT_EQ(m_Textures.PendingMaterialTextureBindCount(), 0u);
+    for (const GUID& texture : textures)
+    {
+        EXPECT_TRUE(Access::Cached(m_Textures, texture).IsValid());
+        EXPECT_FALSE(Access::InFlight(m_Textures, texture));
+        EXPECT_FALSE(Access::HasLoadHandle(m_Textures, texture));
+        EXPECT_EQ(Access::Queued(m_Textures, texture), 0u);
+    }
+}
+
 TEST_F(TextureCoverageGPU, AsyncPreloadPollNeverUploadsInlineOrDuplicatesDecodedWork)
 {
     using Access = Engine::Renderer::TextureCoverageUploadTestAccess;
@@ -1948,6 +2069,70 @@ TEST_F(TextureCoverageGPU, ShutdownWaitsForUploadJobsStillRunning)
     }
     m_Textures.Shutdown();
     EXPECT_TRUE(Access::UploadJobsIdle(m_Textures)) << "Shutdown returned with an upload job still running";
+}
+
+TEST_F(TextureCoverageGPU, UnregisterDropsPendingBindsBeforeGuidReuse)
+{
+    using Access = Engine::Renderer::TextureCoverageUploadTestAccess;
+    const auto path = Image();
+    const GUID texture = Register(path, false);
+    auto decoded = MakeShared<TextureAsset>(texture, path);
+    ASSERT_TRUE(decoded->Load());
+
+    const StringId slot = HashStringId("albedoMap");
+    const GUID material = GUID::Generate();
+    const GUID other = GUID::Generate();
+    ASSERT_NE(RegisterStreamingMaterial(material, "OldMaterial"), nullptr);
+    auto* survivor = RegisterStreamingMaterial(other, "SharedTexture");
+    ASSERT_NE(survivor, nullptr);
+    Access::Queue(m_Textures, texture, material, decoded, slot);
+    m_Textures.ScheduleMaterialTextureLoad(texture, other, slot);
+    ASSERT_EQ(m_Textures.PendingMaterialTextureBindCount(), 2u);
+
+    // Mirror the registry's pre-unregister callback before reusing the GUID.
+    m_Textures.OnMaterialUnregistered(material);
+    m_Materials.Unregister(material);
+    EXPECT_TRUE(m_Textures.IsMaterialTextureBindingComplete(material));
+    EXPECT_EQ(m_Textures.PendingMaterialTextureBindCount(), 1u);
+    auto* replacement = RegisterStreamingMaterial(material, "Replacement");
+    ASSERT_NE(replacement, nullptr);
+    m_Textures.FlushPendingUploads();
+
+    const TextureHandle uploaded = Access::Cached(m_Textures, texture);
+    ASSERT_TRUE(uploaded.IsValid());
+    EXPECT_EQ(survivor->GetTexture(slot), uploaded);
+    EXPECT_FALSE(replacement->GetTexture(slot).IsValid());
+}
+
+TEST_F(TextureCoverageGPU, ClearingASlotDropsOnlyItsPendingBind)
+{
+    using Access = Engine::Renderer::TextureCoverageUploadTestAccess;
+    const auto path = Image();
+    const GUID texture = Register(path, false);
+    auto decoded = MakeShared<TextureAsset>(texture, path);
+    ASSERT_TRUE(decoded->Load());
+
+    const StringId cleared = HashStringId("albedoMap");
+    const StringId kept = HashStringId("normalMap");
+    const GUID material = GUID::Generate();
+    auto* bound = RegisterStreamingMaterial(material, "ClearWhileLoading");
+    ASSERT_NE(bound, nullptr);
+    m_Textures.BindAwaitedTexture(bound, cleared);
+    m_Textures.TrackMaterialTextureRefForTesting(material, cleared, texture);
+    Access::Queue(m_Textures, texture, material, decoded, cleared);
+    m_Textures.ScheduleMaterialTextureLoad(texture, material, kept);
+    ASSERT_EQ(m_Textures.PendingMaterialTextureBindCount(), 2u);
+
+    MaterialDocument doc{};
+    doc.textures["albedoMap"] = "";
+    m_Textures.UpdateMaterialTextures(material, doc);
+    EXPECT_EQ(m_Textures.PendingMaterialTextureBindCount(), 1u);
+    m_Textures.FlushPendingUploads();
+
+    const TextureHandle uploaded = Access::Cached(m_Textures, texture);
+    ASSERT_TRUE(uploaded.IsValid());
+    EXPECT_EQ(bound->GetTexture(kept), uploaded);
+    EXPECT_FALSE(bound->GetTexture(cleared).IsValid());
 }
 
 // A second assign to a slot supersedes a first whose load has not landed yet: the first texture's

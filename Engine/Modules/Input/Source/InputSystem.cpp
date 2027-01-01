@@ -220,8 +220,14 @@ public:
         bool connected = false;
         float axes[kGamepadAxisCount] = {};
         bool buttons[kGamepadButtonCount] = {};
+        int pendingTap = -1;
+        int tap = -1;
+
+        bool Connected() const { return connected || tap >= 0; }
+        bool Held(int button) const { return connected ? buttons[button] : tap == button; }
     };
     GamepadState m_Gamepads[kMaxGamepads] = {};
+    bool m_GamepadSuspended[kMaxGamepads] = {};
 
     // Timed gamepad rumble request (consumed by host ControllerFeedback pump).
     float m_RumbleIntensity = 0.0f;
@@ -370,6 +376,11 @@ void InputSystem::Update(float deltaTime) {
     // belong to this frame, and the events that arrive before that next Update
     // see them as the current frame's claims.
     ++m_Impl->m_Frame;
+    for (auto& pad : m_Impl->m_Gamepads)
+    {
+        pad.tap = pad.pendingTap;
+        pad.pendingTap = -1;
+    }
 
     // Advance timed gamepad rumble.
     if (m_Impl->m_RumbleTimed && deltaTime > 0.0f) {
@@ -621,8 +632,12 @@ void InputSystem::OnGamepadState(int gamepadIndex, const float* axes, int axisCo
     if (gamepadIndex < 0 || gamepadIndex >= kMaxGamepads)
         return;
 
+    if (m_Impl->m_GamepadSuspended[gamepadIndex])
+        return;
     auto& pad = m_Impl->m_Gamepads[gamepadIndex];
     pad.connected = connected && axes != nullptr;
+    if (pad.connected)
+        pad.pendingTap = pad.tap = -1;
 
     const int axisCopy = pad.connected ? std::min(axisCount, kGamepadAxisCount) : 0;
     bool hasAxisActivity = false;
@@ -650,7 +665,7 @@ bool InputSystem::OnGamepadButton(int gamepadIndex, int button, bool down)
 {
     if (gamepadIndex < 0 || gamepadIndex >= kMaxGamepads)
         return false;
-    if (button < 0 || button >= kGamepadButtonCount)
+    if (button < 0 || button >= kGamepadButtonCount || m_Impl->m_GamepadSuspended[gamepadIndex])
         return false;
 
     auto& pad = m_Impl->m_Gamepads[gamepadIndex];
@@ -675,11 +690,32 @@ GamepadRuntimeState InputSystem::GetGamepadRuntimeState() const
     return GamepadPoller::GetRuntimeState();
 }
 
+void InputSystem::SetGamepadSuspended(int gamepadIndex, bool suspended)
+{
+    if (gamepadIndex < 0 || gamepadIndex >= kMaxGamepads || m_Impl->m_GamepadSuspended[gamepadIndex] == suspended)
+        return;
+
+    m_Impl->m_GamepadSuspended[gamepadIndex] = suspended;
+    m_Impl->m_Gamepads[gamepadIndex] = {};
+}
+
+bool InputSystem::QueueGamepadTap(int gamepadIndex, GamepadButton button)
+{
+    if (gamepadIndex < 0 || gamepadIndex >= kMaxGamepads || m_Impl->m_GamepadSuspended[gamepadIndex])
+        return false;
+    auto& pad = m_Impl->m_Gamepads[gamepadIndex];
+    const int code = static_cast<int>(button);
+    if (code < 0 || code >= kGamepadButtonCount || pad.Connected() || pad.pendingTap >= 0)
+        return false;
+    pad.pendingTap = code;
+    return true;
+}
+
 bool InputSystem::IsGamepadConnected(int gamepadIndex) const
 {
     if (gamepadIndex < 0 || gamepadIndex >= kMaxGamepads)
         return false;
-    return m_Impl->m_Gamepads[gamepadIndex].connected;
+    return m_Impl->m_Gamepads[gamepadIndex].Connected();
 }
 
 float InputSystem::GetGamepadAxis(int gamepadIndex, GamepadAxis axis) const
@@ -707,9 +743,7 @@ bool InputSystem::IsGamepadButtonDown(int gamepadIndex, GamepadButton button) co
     // it plugs in next is claimed from its first press.
     m_Impl->NoteGamepadPoll(gamepadIndex, idx);
     const auto& pad = m_Impl->m_Gamepads[gamepadIndex];
-    if (!pad.connected)
-        return false;
-    return pad.buttons[idx];
+    return pad.Held(idx);
 }
 
 void InputSystem::RegisterAction(const ContextId &context, const ActionDesc &desc) {
@@ -1561,13 +1595,13 @@ void InputSystem::Impl::UpdateActionsFromKeys() {
                     if (!MatchesMods(m_CurrentMods, b))
                         continue;
                     const GamepadState& pad = m_Gamepads[0];
-                    if (!pad.connected)
+                    if (!pad.Connected())
                         continue;
                     if (desc.isAxis) {
                         const int axisIdx = b.code;
                         if (axisIdx >= 0 && axisIdx < kGamepadAxisCount)
                             value += pad.axes[axisIdx] * b.scale;
-                    } else if (b.code >= 0 && b.code < kGamepadButtonCount && pad.buttons[b.code]) {
+                    } else if (b.code >= 0 && b.code < kGamepadButtonCount && pad.Held(b.code)) {
                         anyDown = true;
                     }
                 }

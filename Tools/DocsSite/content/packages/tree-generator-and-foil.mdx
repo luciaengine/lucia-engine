@@ -1,6 +1,6 @@
 ---
 title: TreeGen Studio and Foil UV unwrapper
-description: Generate procedural trees and flora with ProcThreeTree and automatically unwrap UV0/UV1 atlases with Foil.
+description: Generate stylized vegetation and rocks, paint presets on Shadeland islands, and unwrap UV atlases with Foil.
 sidebar:
   order: 4
 ---
@@ -15,6 +15,50 @@ Two built-in geometry packages accelerate environment art production directly in
 - Animates foliage automatically via `VertexModifiers/procthreetree_wind.glsl` driven by scene wind volumes.
 - Uses dedicated bark and foliage shaders (`Surfaces/procthreetree_bark.glsl`, `Surfaces/procthreetree_foliage.glsl`) with procedural PBR textures.
 - **Upstream:** [SamG-Coder/ProcThreeTree](https://github.com/SamG-Coder/ProcThreeTree) and [SamG-Coder/treegen-native](https://github.com/SamG-Coder/treegen-native) (MIT).
+
+### Create a stylized specimen
+
+Open **Tools → Stylized Vegetation and Rocks...** or choose **Stylized** in the **Preset Library**. Each of the 11 habitats offers nine vegetation specimens and one companion rock. Choose a **Habitat** and **Specimen**, then set **Output**.
+
+| Output | Use |
+|---|---|
+| **3D model** | View the textured mesh from any angle. **Detail** changes the triangle count and texture resolution. |
+| **Painted 2D** | Use a front-facing illustration with separate layers for wind motion. |
+| **Pixel art 2D** | Use layered pixel art. Set **Resolution (px)** from 32 to 256 for the longer edge. |
+
+Use **New seed** to vary the specimen, then tune **Size**, **Density** and **Shape**. To borrow colors from artwork, click **Choose image…** under **Style reference**. A PNG or JPEG up to 64 MiB and 16,777,216 pixels is sampled locally for its palette, contrast and fine detail. Adjust **Palette influence** or use **Clear** to restore the habitat colors. The recipe stores the sampled values and filename, so you can move the source image afterward.
+
+**Detail** changes the number of segments around stems, leaf bends, cap folds and stone facets. Start low for background plants. Raise it for close-ups and check **Mesh** in the Inspector to see the triangle count. Painted and pixel outputs use separate meshes for the stem and three depths of foliage. Pixel art and painted illustrations at **Detail** 0.85 or higher follow the alpha mask to individual pixels, including holes between the leaves. Lower settings group neighboring rows and retain thin tips.
+
+Click **Preview** to check the specimen in Asset View. **Add to scene** creates an editable object at the origin. To revise one, select it, click **Edit specimen** in the Inspector, then **Apply to selected** in the library.
+
+### Grow plants and cycle seasons
+
+Under **Growth & seasons**, set **Start maturity** to 0.2 and **Grow time (s)** to 12. Add a plant to the scene. The shoot gains height before the crown spreads. Every placement has its own clock, which restarts on scene load. Zero seconds keeps the starting size. Rocks keep their full size.
+
+Choose **Start season** to set a seasonal palette. **Original** keeps the habitat colors. For a repeating year, set **Year length (s)** to 40. The colors change continuously, reaching the next season every ten seconds. **Original** starts a timed cycle in summer. A zero year length holds the chosen palette. Winter adds frost colors, and evergreens retain more of their original pigment. Seasonal color changes preserve the leaf geometry.
+
+Scene instances share the mature mesh during growth. The renderer changes the height, width and foliage pigment as time passes. Animated plants keep their mesh in the distance because a static impostor cannot show these changes. Exported sheets, thumbnails and GLBs use the starting stage and season. GLB animation carries the breeze.
+
+**Wind** controls sway and flutter. Use **Use Scene Wind Volumes** to pick up local gusts. A nearby character controller or moving physics body with a supported collider pushes foliage aside. It springs back as the object leaves. The 3D trunk or rock can also have a solid collider. The layered outputs have no solid collider.
+
+### Save and place presets
+
+In the Assets panel, open **Preset Library → Stylized vegetation**. Browse by habitat or choose **Rocks**. Drag a preset into Scene View to place it, or double-click to edit its recipe. **Save preset** adds a project copy under **Saved** in `Assets/PresetLibrary/Vegetation/`. Changing the recipe and saving again creates a separate preset.
+
+To paint on Shadeland terrain, choose **Create → Procedural Island** in the Hierarchy and select the island. Under **Scene View brush**, set **Tool** to **Preset**, then choose a **Collection** and **Preset**. You can also right-click the Shadeland tool and choose **Place → Presets**.
+
+Drag over dry land to place objects. Brush **Size** scales each object and **Density** changes the spacing. Hold **Shift** with the preset brush to erase painted presets under the cursor. **V** switches to the general eraser. Undo restores one stroke at a time. Each object is a child of the island and keeps its placement height if you sculpt the ground later.
+
+### Export artwork and animation
+
+**Export sheet…** saves a PNG of the habitat’s nine vegetation specimens and six detail studies. For a single specimen, including the companion rock, choose **Export animated GLB…**. The file embeds textures and a looping wind animation. Rock bases stay fixed.
+
+### Export textures
+
+Under **Textures**, choose a surface or **All materials**, choose a map and click **Export texture…**. The color map multiplies the mesh’s vertex tints, so a bark or leaf tile can look neutral when viewed on its own. The normal map stores fine relief, such as veins, flaking bark and cracks. The packed map stores occlusion in red, roughness in green, metallic in blue and height in alpha. The scatter map describes transmitted light.
+
+A full 3D atlas has four rows of four materials and ranges from 256 to 1536 pixels per side. At the default **Detail** of 0.65 the atlas is 1024 pixels wide and each tile is 256 pixels wide. Pixel art uses smaller, color-stepped tiles.
 
 ## Foil UV unwrapper
 

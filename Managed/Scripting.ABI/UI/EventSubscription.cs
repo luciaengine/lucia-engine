@@ -180,7 +180,10 @@ namespace GameEngine.Scripting
                 // Normal (non-pinned) GCHandle: native must be able to find this object, and
                 // through it the listener list, for as long as it may invoke the callback.
                 m_Gch = GCHandle.Alloc(this);
-                int rc = GE_UIElement_RegisterEvent(m_InstanceId, m_EventName, &Trampoline,
+                // Keep the callback type checked here. The browser interpreter only recognizes
+                // an ordinary pointer when generating the call to the native import.
+                int rc = GE_UIElement_RegisterEvent(m_InstanceId, m_EventName,
+                    (delegate* unmanaged[Cdecl]<NativeEventData*, nint, void>)&DispatchEvent,
                     GCHandle.ToIntPtr(m_Gch), out m_Token);
                 if (rc == 0)
                     return true;
@@ -325,22 +328,21 @@ namespace GameEngine.Scripting
                         break;
                 }
             }
+        }
 
-            // Native invokes this on every occurrence. A [UnmanagedCallersOnly] static + &method
-            // is the AOT-safe reverse-callback shape (NOT Marshal.GetFunctionPointerForDelegate).
-            // Never let an exception cross into native.
-            [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-            private static unsafe void Trampoline(NativeEventData* ev, nint user)
+        // Register on the top-level type. The browser resolves reverse callbacks by namespace
+        // and type name, so it cannot find one declared on a nested EventSubscription.
+        [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+        private static unsafe void DispatchEvent(NativeEventData* ev, nint user)
+        {
+            try
             {
-                try
-                {
-                    if (ev != null && GCHandle.FromIntPtr(user).Target is EventSubscription sub)
-                        sub.Dispatch(*ev);
-                }
-                catch
-                {
-                    // Swallow: a managed exception must never propagate across the cdecl boundary.
-                }
+                if (ev != null && GCHandle.FromIntPtr(user).Target is EventSubscription sub)
+                    sub.Dispatch(*ev);
+            }
+            catch
+            {
+                // Swallow: a managed exception must never propagate across the cdecl boundary.
             }
         }
     }

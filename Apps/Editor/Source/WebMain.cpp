@@ -170,11 +170,33 @@ std::filesystem::path ResolveRequestedProject()
                     requested.c_str(), kProjectsMount);
         return {};
     }
+    if (!GameEngine::Editor::ReserveWebProject(requested))
+        return {};
     std::printf("WEBEDITOR: opening project %s\n", requested.c_str());
     return std::filesystem::path(requested);
 }
 
-GameEngine::EditorApplication* g_App = nullptr;
+#if defined(GE_WEB_MANAGED_EDITOR)
+// A second editor can stall the shared GPU queue. During startup only, the
+// visible editor can tick input, physics and scripts without submitting again.
+class ManagedWebEditor final : public GameEngine::EditorApplication
+{
+  public:
+    using EditorApplication::EditorApplication;
+
+    void Render() override
+    {
+        if (!PreviousFramePending)
+            EditorApplication::Render();
+    }
+
+    bool PreviousFramePending = false;
+};
+using WebApplication = ManagedWebEditor;
+#else
+using WebApplication = GameEngine::EditorApplication;
+#endif
+WebApplication* g_App = nullptr;
 GameEngine::Engine::Renderer::CookedProgramFetches g_CookedPrograms{"shader-programs"};
 int g_Frame = 0;
 double g_LastHeartbeatMs = 0.0;
@@ -344,10 +366,12 @@ bool CanSuspendEditorWait()
 
 } // namespace
 
-bool GameEngine::Editor::DeferWebEditorPointerInput()
+bool GameEngine::Editor::DeferWebEditorInput()
 {
 #if defined(GE_WEB_MANAGED_EDITOR)
-    return s_UsesWebKit;
+    // Only the frame and startup exports are wrapped for suspension. Running a
+    // file picker from a browser event directly has no frame to rewind into.
+    return true;
 #else
     return false;
 #endif
@@ -356,6 +380,39 @@ bool GameEngine::Editor::DeferWebEditorPointerInput()
 void GameEngine::Editor::QueueWebEditorFrameAction(std::function<void()> action)
 {
     g_FrameActions.Enqueue(std::move(action));
+}
+
+#if defined(GE_WEB_MANAGED_EDITOR)
+// clang-format off
+EM_ASYNC_JS(int, GeReserveWebProject, (const char* path, int creating), {
+    return await Module.webEditorProjects.reserve(UTF8ToString(path), !!creating) ? 1 : 0;
+});
+
+EM_ASYNC_JS(void, GeFinishWebProjectChange, (int opened), {
+    await Module.webEditorProjects.finish(!!opened);
+});
+// clang-format on
+#endif
+
+bool GameEngine::Editor::ReserveWebProject(const std::filesystem::path& path, bool creating)
+{
+#if defined(GE_WEB_MANAGED_EDITOR)
+    const auto root = std::filesystem::absolute(path).lexically_normal();
+    return GeReserveWebProject(root.c_str(), creating) != 0;
+#else
+    (void)path;
+    (void)creating;
+    return true;
+#endif
+}
+
+void GameEngine::Editor::FinishWebProjectChange(bool opened)
+{
+#if defined(GE_WEB_MANAGED_EDITOR)
+    GeFinishWebProjectChange(opened);
+#else
+    (void)opened;
+#endif
 }
 
 #if defined(GE_WEB_MANAGED_EDITOR)
@@ -492,9 +549,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE bool GeEditorStoragePrepared()
     return GameEngine::Platform::Web::IsPersistentStoragePrepared();
 }
 
-extern "C" EMSCRIPTEN_KEEPALIVE bool GeTickEditor()
+extern "C" EMSCRIPTEN_KEEPALIVE bool GeTickEditor(bool previousFramePending)
 {
     const ScopedBrowserWaits waits;
+    g_App->PreviousFramePending = previousFramePending;
     return TickFrame();
 }
 
@@ -580,7 +638,7 @@ int main()
     scriptsConfig.deferInitialLoad = false;
     GameEngine::EngineCore::GetInstance().SetScriptsConfig(scriptsConfig);
 
-    static GameEngine::EditorApplication app(config);
+    static WebApplication app(config);
     g_App = &app;
     g_CookedPrograms.Install();
 

@@ -9,7 +9,7 @@ The **AI Assistant** panel sends what you type to a language model and shows its
 
 Open the panel from the **Panels** button at the right end of the top toolbar and choose **AI Assistant**. It opens as a tab beside the Scene View. In the desktop editor, choose a provider from the dropdown in the panel's top bar. The default **Claude (Subscription)** connection uses Claude Code installed and logged in on this machine. Type a request in the prompt field and press Enter.
 
-The chat switches sit in the panel's top bar, after the model button. They work with every provider, and all three start off.
+The top bar groups the chat switches together. In narrow panels, the switches move to the next row. All three start off and work with every provider.
 
 - **Goal** uses the first prompt you send after enabling it as the objective. Later prompts add instructions. Hover over the switch to read the objective, or turn it off to clear it. The assistant can take up to eight follow-up turns and waits when it needs your input.
 - **Auto Suggest** shows a possible next prompt in the empty input field, including while a reply is streaming. Press Tab to put the suggestion in your draft. Enter sends it.
@@ -18,6 +18,69 @@ The chat switches sit in the panel's top bar, after the model button. They work 
 ![The AI Assistant panel before the first prompt](img/ai-assistant-panel.png)
 
 *The panel before the first prompt: the provider dropdown and the model button in the top bar, then the prompt field with the mode control, Session…, and the send button.*
+
+## Full-screen Studio
+
+Open **Panels > Live Tuning**. Click **Open full-screen Studio** to work over Game View.
+Drag a panel by its heading. Drag the command bar by its microphone levels.
+Right-click a drag handle to reset its position.
+Click **Lucia** to return to the editor layout.
+In Settings, use **Accent Color** to change the highlights.
+Use **Studio logo** to select the flame or the star.
+
+### Try a change
+
+1. Click **Play** in the toolbar.
+2. Select an object with a live control. In the Lantern Point starter, select **Cutter**.
+3. Open **Tune** to see the live values, playtests, and notes. This tab leaves the game in its current state.
+4. Choose **Cruise speed**. Type the speed you want or use the microphone.
+5. Check the proposed value before you click **Apply**.
+6. In **Playtests**, select a saved plan. Click **Run** to test the current game state.
+7. Stop Play. Select the changes you want to keep. Click **Apply Selected**.
+8. Save the scene.
+
+The microphone turns speech into a request. To hear an answer, use **Read last** or turn on **Speak replies**.
+For a recording that stays with a location, use a voice note instead.
+
+### Attach a reference to a location
+
+Open the pin tool. Choose a note, picture, voice note, or file.
+Select a point in the game. A picture pin shows the image at that point.
+The pin can hold a video, a PDF, or another file for review.
+Use **Play note** to check a recording.
+
+To put a picture in the playable scene, open its pin and click **Place in game…**.
+Check the size and position before you apply the placement.
+A review pin stays in Studio. The scene uses a separate copy of the picture.
+
+### Follow a decision
+
+Open **History** and click **View all** to see the branches.
+Select a request to check its author, source, and references.
+**Original** shows the unmarked image when the author supplied it.
+Click **Ask for variation** to prepare a draft from the selected request.
+Review the draft and its attachments before you send it.
+
+### Work with other people
+
+Use **Team** to name each local player. A keyboard and mouse share one seat.
+Each connected controller can use a separate seat.
+
+For another device, select the sharing options in **Start Session** and in the guest invite.
+The guest can choose **Only on send** or **Live pen**.
+Live pen shares the picture and strokes with the invited pen group.
+The guest sends the direction text separately to the host.
+**Save note** keeps the request with the current project state.
+**Draft in AI** keeps the request in History and prepares a draft for the host.
+Only the text the host sends as a private reply goes back to the guest.
+
+### Check backups
+
+Save the scene first. Open the cloud icon to check pending files.
+**Back up now** makes a project version. You can also turn on automatic backups.
+On the desktop, connect a private Git destination for remote backups.
+The green dot means Lucia checked the remote version and found no pending changes.
+A local version alone does not confirm a remote backup.
 
 ## Web Editor
 

@@ -95,6 +95,36 @@ A load raises exactly one of `Revealed`, `Failed` and `Cancelled`, once. A load 
 
 `IsLoading()` is true while a load of either mode is queued or in progress, also while the load waits for `Reveal()`. `IsReplacingScene()` is true while a single load is queued or in progress, also while it waits for `Reveal()`, and false for an additive load. A game that pauses its match while a scene loads reads `IsReplacingScene()` once per frame. A pause on `IsLoading()` also stops the match while an additive load adds a scene to the running world.
 
+## Defer loading for disabled mesh renderers
+
+The standalone Player normally prepares meshes and materials even for disabled renderers.
+If a native Player streams parts of a scene by enabling individual mesh renderers,
+it can defer those requests until each renderer is enabled.
+
+```cpp title="Configure the Player before loading its first scene"
+#include "Engine/Rendering/ModelRenderSetup.h"
+
+GameEngine::Engine::Renderer::SetDeferredDisabledRendererLoading(true);
+```
+
+Set this once before loading. A disabled `MeshRenderer` then contributes no direct
+asset requests to scene warm-up or startup resolution. Enabling it schedules
+binding on a later frame, so the mesh can take time to appear. Inactive entities
+with enabled renderers, explicit scene resources and assets needed by other
+components still load normally.
+
+The Editor defers disabled mesh renderers by default in both edit mode and Play mode.
+Selecting an entity in the Hierarchy or Scene View requests its mesh and material
+without enabling the renderer. A group or range selection requests only the
+primary entity's renderer.
+
+The Editor can also defer a material override on a rigid mesh outside every
+active view. The mesh must have a known pose and bounds and cast no shadows.
+Moving the camera, changing the visible layers or selecting the mesh can
+request the material. The Editor checks deferred meshes in batches each frame.
+To restore eager loading for both cases, start the Editor with
+`GE_EDITOR_DEFER_DISABLED_RENDERERS=0`.
+
 ## Pause the world behind a loading cover
 
 While a loading cover hides the screen, the world behind it still draws every frame. A camera's `WorldDrawingPaused` field stops this: the view that the camera drives draws no world and shows its clear color, with the game's UI over it. Culling, extraction and shadows skip the view too. Terrain textures keep uploading while the view is paused. Models and materials keep loading, and the engine builds their pipelines during the pause, so most of them are ready when the world draws again. It builds them for the view's current settings, such as the new scene's height fog and screen-space shadows. Reflections and ray-traced shadows add keywords only while the world draws: the build takes these from the view's last drawn frame, and a view that has not drawn yet builds those pipelines when the world draws. The engine also builds the pipelines of the view's `FullscreenShader` and `ComputeShader` pipeline nodes during the pause, and the scene load tracker does not report ready to show while one of them builds. A node that will not run when the world draws again, such as one that `skipWhen` skips, builds nothing. The depth copy, the ocean, grass placement and screen-space shadow passes build their pipelines during the pause too. A view that culls with the depth pyramid also builds its depth pyramid, occlusion culling and draw stream pipelines during the pause. The terrain, grass drawing and shadow culling passes ask for their pipelines only when the world draws again, and so does the culling of a view that does not use the depth pyramid. Until those pipelines are built, the frames draw without the terrain and the grass, and a frame that waits for a culling or shadow pipeline comes late. So the world must draw again, unseen, before the player sees it. Extraction reads the field in the frame that the field is set or cleared.

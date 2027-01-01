@@ -300,4 +300,18 @@ TEST(OhMyGameSessionProviderTests, RunTurnMarksSessionNotFoundOnMissingChatError
     EXPECT_EQ(events.Result.Outcome, TurnOutcome::Failed);
     EXPECT_TRUE(events.Result.SessionNotFound);
 }
+
+TEST(OhMyGameSessionProviderTests, RefusesAnUnrepresentableReferenceBeforeOpeningAConversation)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("ge_omg_clip"));
+    OhMyGameSessionProvider provider(temp.Path(), temp.Path());
+    PromptFile reference{.Name = "wake.mp4", .Kind = PromptFileKind::Image, .MediaType = "image/png",
+                         .Bytes = "samples", .FrameTimesMs = {11, 12, 13, 14, 15, 16}};
+    AgentTurnRequest request;
+    request.Images = {&reference, 1};
+    RecordingTurnEvents events;
+    provider.RunTurn(request, events, CancelToken{});
+    EXPECT_EQ(events.Result.Outcome, TurnOutcome::Failed);
+    EXPECT_NE(events.Result.Error.find("project image"), std::string::npos) << events.Result.Error;
+}
 } // namespace GameEngine

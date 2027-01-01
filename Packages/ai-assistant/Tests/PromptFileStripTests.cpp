@@ -1,3 +1,4 @@
+#include "AiAssistantPanelService.h"
 #include "AiAssistantSettings.h"
 #include "PromptFiles/PromptFileDropZone.h"
 #include "PromptFiles/PromptFileItem.h"
@@ -414,6 +415,49 @@ const UITemplateNode* ParentOf(const UITemplateNode& node, const std::string& id
     return nullptr;
 }
 } // namespace
+
+TEST_F(PromptFileStripTests, AVariationRecoversOriginalTextAndVideoFramesWithoutReplacingADraft)
+{
+    if (!HasDevice())
+        GTEST_SKIP() << "No headless device";
+    const auto source = WritePng("Paint.png");
+    Add({source, Write("notes.md", "Trace the shore")});
+    ASSERT_TRUE(Settle());
+    auto files = Strip->Files();
+    ASSERT_EQ(files.size(), 2u);
+    files.front().FrameTimesMs = {100, 500, 900, 1300, 1700, 2100};
+    EXPECT_FALSE(Strip->Restore(files));
+    EXPECT_EQ(Strip->Files().size(), 2u);
+    Strip->Clear();
+    std::filesystem::remove(source);
+    Write("notes.md", "New draft");
+    ASSERT_TRUE(Strip->Restore(files));
+    ASSERT_TRUE(Settle());
+    const auto recovered = Strip->Files();
+    ASSERT_EQ(recovered.size(), 2u);
+    EXPECT_EQ(recovered.front().Bytes, files.front().Bytes);
+    EXPECT_EQ(recovered.front().FrameTimesMs, files.front().FrameTimesMs);
+    EXPECT_FALSE(recovered.front().InProject);
+    EXPECT_EQ(recovered.back().Bytes, "Trace the shore");
+    Strip->Clear();
+    ASSERT_TRUE(Strip->Empty());
+    EXPECT_FALSE(std::filesystem::exists(source));
+}
+
+TEST_F(PromptFileStripTests, OnlyReadyImagesOfferAPen)
+{
+    if (!HasDevice())
+        GTEST_SKIP() << "No headless device";
+    Add({WritePng("Paint.png"), Write("notes.md", "Trace the shore")});
+    ASSERT_TRUE(Settle());
+    auto penFor = [&](size_t i) {
+        return dynamic_cast<Button*>(InspectorDrag::FindChildByClass(&Item(i), "prompt-file-item-pen"));
+    };
+    ASSERT_NE(penFor(0), nullptr);
+    EXPECT_FALSE(penFor(0)->HasClass("hidden"));
+    ASSERT_NE(penFor(1), nullptr);
+    EXPECT_TRUE(penFor(1)->HasClass("hidden"));
+}
 
 TEST_F(PromptFileStripTests, AFileShowsAsBeingReadUntilItsReadLandsThenWithWhatItIs)
 {
@@ -1332,6 +1376,46 @@ TEST_F(PromptFileStripTests, AGifShowsTheImageGlyphAndAsksForNoThumbnail)
     EXPECT_TRUE(Icon(0).HasClass("icon-texture")) << "the image glyph";
     EXPECT_FALSE(Icon(0).HasClass("prompt-file-item-thumbnail"));
     EXPECT_TRUE(asked.empty()) << "a GIF asked the thumbnail service";
+}
+
+TEST_F(PromptFileStripTests, AReviewedRoomPreviewFollowsItsOwnProjectAndOnlyCarriesDecodedPixels)
+{
+    if (!HasDevice())
+        GTEST_SKIP() << "No headless device";
+    const auto jpeg = std::make_shared<const std::vector<uint8_t>>(
+        Image::EncodeJpeg(std::vector<uint8_t>(32 * 24 * 4, 225), 32, 24, 80));
+    AiAssistantPanelService::RememberReply("harbor", "Try it now.");
+    EXPECT_EQ(AiAssistantPanelService::ReplyFor("harbor"), "Try it now.");
+    EXPECT_TRUE(AiAssistantPanelService::ReplyFor("elsewhere").empty());
+    AiAssistantPanelService::RememberReply({}, {});
+    std::shared_ptr<const std::vector<uint8_t>> image;
+    AiAssistantPanelService::Origin origin{"Previous author", "Voice", "previous"};
+    AiAssistantPanelService::Prefill("Try this look", "harbor", jpeg, {"Rosa", "Controller", "request"});
+    EXPECT_TRUE(AiAssistantPanelService::TakePrefill("elsewhere", &image, &origin).empty());
+    EXPECT_FALSE(image);
+    EXPECT_TRUE(origin.Author.empty());
+    EXPECT_TRUE(origin.Parent.empty());
+    AiAssistantPanelService::Prefill("Try this look", "harbor", jpeg, {"Rosa", "Controller", "request"});
+    EXPECT_EQ(AiAssistantPanelService::TakePrefill("harbor", &image, &origin), "Try this look");
+    EXPECT_EQ(origin.Author, "Rosa");
+    EXPECT_EQ(origin.Source, "Controller");
+    EXPECT_EQ(origin.Parent, "request");
+    ASSERT_EQ(image, jpeg);
+    ASSERT_TRUE(Strip->AddRoomPreview(image));
+    ASSERT_TRUE(Settle());
+    auto files = Strip->Files();
+    ASSERT_EQ(files.size(), 1u);
+    EXPECT_TRUE(files.front().BlockPath.empty());
+    EXPECT_EQ(files.front().MediaType, "image/png");
+    EXPECT_EQ(files.front().Width, 32u);
+    EXPECT_EQ(files.front().Height, 24u);
+    EXPECT_EQ(files.front().Name, "Guest reference 1.png");
+    EXPECT_EQ(ClipboardLimit, 0u);
+    EXPECT_TRUE(AiAssistantPanelService::TakePrefill("harbor", &image).empty());
+    EXPECT_FALSE(image);
+    ASSERT_TRUE(Strip->AddRoomPreview(std::make_shared<const std::vector<uint8_t>>(300, 123)));
+    ASSERT_TRUE(Settle());
+    EXPECT_EQ(Strip->Files().size(), 1u);
 }
 
 // An image pasted from the clipboard joins the strip as a picked image does: named for the paste, with its

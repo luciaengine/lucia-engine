@@ -5,7 +5,9 @@
 #include "Assets/AssetRegistry.h"
 #include "Assets/ModelAsset.h"
 #include "Components/Animation/SkeletonRef.h"
+#include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/MorphTargetWeights.h"
 #include "Components/Rendering/SkinnedMeshRenderer.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
@@ -14,13 +16,16 @@
 #include "Engine/Rendering/MaterialRegistry.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/ModelRenderSetup.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/RenderServices.h"
 #include "Engine/Rendering/MaterialSystem.h"
 #include "SceneDrawWarm.h"
 #include "JobSystem/TaskHandle.h"
 #include "Logger/Logger.h"
+#include "Rendering/Common/Frustum.h"
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <string>
 #include <utility>
@@ -95,6 +100,51 @@ bool CarriesSkeletonBinding(const ECS::World& world, ECS::EntityHandle entity)
 {
     return world.GetComponent<Components::SkeletonRef>(entity) != nullptr
         || world.GetComponent<Components::SkinnedMeshRenderer>(entity) != nullptr;
+}
+
+// Only rigid, non-shadowing geometry has a draw footprint confined to its color views.
+bool OutsideViews(const ECS::World& world, const ViewRegistry& views, ECS::EntityHandle entity,
+                  const Components::MeshRenderer& mesh)
+{
+    if (mesh.shadowCasting != Components::ShadowCasting::Off || CarriesSkeletonBinding(world, entity)
+        || world.GetComponent<Components::MorphTargetWeights>(entity))
+        return false;
+    const auto* pose = world.GetComponent<Components::WorldTransform>(entity);
+    const auto* bounds = world.GetComponent<Components::LocalBounds>(entity);
+    if (!pose || !pose->HoldsPose(world.HasComponent<Components::Transform>(entity))
+        || !bounds || bounds->Box.ToAABB().IsEmpty())
+        return false;
+
+    bool hasView = false;
+    for (const Rendering::ViewDesc& view : views.GetViews())
+    {
+        if (!view.DrawsWorld() || !view.DrawsWorldId(world.GetWorldId()))
+            continue;
+        const auto* camera = views.FindCameraData(view.cameraId);
+        if (!camera || !camera->renderOriginSector[3])
+            return false;
+        hasView = true;
+        if (!view.ActiveRenderLayerMask().Intersects(mesh.RenderLayers))
+            continue;
+        if (const auto* stereo = views.FindCameraStereo(view.cameraId); stereo && stereo->Enabled)
+            return false;
+        Mathematics::Vector4 planes[6];
+        Rendering::ExtractFrustumPlanes(camera->viewProjRel, planes);
+        for (const auto& plane : planes)
+        {
+            if (!std::isfinite(plane.x) || !std::isfinite(plane.y) || !std::isfinite(plane.z)
+                || !std::isfinite(plane.w) || (plane.x == 0 && plane.y == 0 && plane.z == 0 && plane.w <= 0))
+                return false;
+        }
+        const auto matrix = pose->ToMatrix4x4(ViewRelativePoint(*camera, pose->Position));
+        const auto box = bounds->Box.TransformToAABB(matrix.Data());
+        for (std::size_t axis = 0; axis < 3; ++axis)
+            if (!std::isfinite(box.min[axis]) || !std::isfinite(box.max[axis]))
+                return false;
+        if (Rendering::TestAabbFrustum(box.min, box.max, planes))
+            return false;
+    }
+    return hasView;
 }
 
 bool NeedsModel(const Components::MeshRenderer& meshRenderer)
@@ -226,6 +276,8 @@ void SceneResolveService::DropHeldWork()
     m_PreparingModels.clear();
     m_ReadyModels.clear();
     m_Held.clear();
+    m_Offscreen.clear();
+    m_NextOffscreen = 0;
     m_Sweeping = false;
     // The dropped entities are gone with their world: their batches are done.
     for (auto& [id, batch] : m_Batches)
@@ -286,7 +338,8 @@ void SceneResolveService::SweepGoneEntities(const ECS::World& world)
     }
 }
 
-void SceneResolveService::Enqueue(ECS::World& world, RenderServices& renderServices, ECS::EntityHandle entity)
+void SceneResolveService::Enqueue(ECS::World& world, RenderServices& renderServices, ECS::EntityHandle entity,
+                                  Request request)
 {
     ObserveWorld(world);
     const auto* meshRenderer = world.GetComponent<Components::MeshRenderer>(entity);
@@ -294,13 +347,13 @@ void SceneResolveService::Enqueue(ECS::World& world, RenderServices& renderServi
         return;
     if (!NeedsModel(*meshRenderer))
     {
-        RequestDrawnMaterial(renderServices, *meshRenderer, SceneResolveBatch::None);
+        RequestDrawnMaterial(world, renderServices, entity, *meshRenderer, SceneResolveBatch::None, request);
         return;
     }
     const GUID modelGuid = meshRenderer->modelAssetGuid.ToGuid();
-    if (!m_Held.contains(entity) && BindAtEnqueue(world, renderServices, entity, modelGuid))
+    if (!m_Held.contains(entity) && BindAtEnqueue(world, renderServices, entity, modelGuid, request))
         return;
-    Hold(renderServices, entity, modelGuid, SceneResolveBatch::None);
+    Hold(renderServices, entity, modelGuid, SceneResolveBatch::None, request);
 }
 
 SceneResolveBatch SceneResolveService::EnqueueWorld(ECS::World& world, RenderServices& renderServices)
@@ -308,30 +361,31 @@ SceneResolveBatch SceneResolveService::EnqueueWorld(ECS::World& world, RenderSer
     ObserveWorld(world);
     const auto batch = static_cast<SceneResolveBatch>(m_NextBatch++);
     m_Batches.emplace(static_cast<uint32>(batch), BatchState{});
-    // Asset resolution binds handles for the scene as authored: an entity that
-    // is switched off still needs its mesh and material when it comes back.
-    world.Query<ECS::Read<Components::MeshRenderer>>()
-        .IncludeDisabled()
-        .Each([&](ECS::EntityHandle entity, const Components::MeshRenderer& meshRenderer)
-        {
-            if (NeedsModel(meshRenderer))
-                Hold(renderServices, entity, meshRenderer.modelAssetGuid.ToGuid(), batch);
-            else
-                RequestDrawnMaterial(renderServices, meshRenderer, batch);
-        });
+    auto query = world.Query<ECS::Read<Components::MeshRenderer>>();
+    ApplyRendererLoadingPolicy(query);
+    query.Each([this, &world, &renderServices, batch](ECS::EntityHandle entity,
+                                                      const Components::MeshRenderer& meshRenderer)
+    {
+        if (NeedsModel(meshRenderer))
+            Hold(renderServices, entity, meshRenderer.modelAssetGuid.ToGuid(), batch, Request::Automatic);
+        else
+            RequestDrawnMaterial(world, renderServices, entity, meshRenderer, batch, Request::Automatic);
+    });
     return batch;
 }
 
 void SceneResolveService::Hold(RenderServices& renderServices, ECS::EntityHandle entity, const GUID& modelGuid,
-                               SceneResolveBatch batch)
+                               SceneResolveBatch batch, Request request)
 {
-    auto [held, inserted] = m_Held.try_emplace(entity, HeldEntity{modelGuid, batch});
+    auto [held, inserted] = m_Held.try_emplace(entity, HeldEntity{modelGuid, batch, request});
     if (inserted)
     {
         AddBatchItem(batch);
         AddModelRecord(renderServices, entity, modelGuid);
         return;
     }
+    if (request == Request::Explicit)
+        held->second.Source = request;
     // Held already: the entity is read again when it resolves, so a later change
     // needs no new record, except a batch naming an entity handed over without
     // one, and a new model (the old one may be slower to land, or never).
@@ -442,20 +496,20 @@ SceneResolveService::KeptBinding SceneResolveService::Keep(RenderServices& rende
 }
 
 bool SceneResolveService::BindAtEnqueue(ECS::World& world, RenderServices& renderServices, ECS::EntityHandle entity,
-                                        const GUID& modelGuid)
+                                        const GUID& modelGuid, Request request)
 {
     const KeptBinding kept = FindKept(renderServices, modelGuid);
     if (!kept)
         return false;
     ++m_Counts.BoundAtEnqueue;
     BindEntity(world, renderServices, entity, *kept.Resources, kept.AllFollowMaterialsRegistered,
-               SceneResolveBatch::None);
+               SceneResolveBatch::None, request);
     return true;
 }
 
 void SceneResolveService::BindEntity(ECS::World& world, RenderServices& renderServices, ECS::EntityHandle entity,
                                      const ModelRenderResources& resources, bool allFollowMaterialsRegistered,
-                                     SceneResolveBatch batch)
+                                     SceneResolveBatch batch, Request request)
 {
     ApplyModelRenderResources(world, renderServices, entity, resources);
     ++m_Counts.ResolvedEntities;
@@ -465,11 +519,7 @@ void SceneResolveService::BindEntity(ECS::World& world, RenderServices& renderSe
     {
         if (!resolved->materialAssetGuid.IsNull())
         {
-            const GUID overrideGuid = resolved->materialAssetGuid.ToGuid();
-            // An entity's own material (an authored override) draws its mesh too.
-            renderServices.Materials().SceneWarm().Note(Rendering::MeshGPUHandle(resolved->meshGpuHandleId),
-                                                        overrideGuid);
-            RequestMaterial(renderServices, overrideGuid, batch);
+            RequestDrawnMaterial(world, renderServices, entity, *resolved, batch, request, /*boundModel=*/true);
             return;
         }
         // NoteModelDraws in Keep() already noted all follow materials when the model landed.
@@ -494,14 +544,72 @@ void SceneResolveService::BindEntity(ECS::World& world, RenderServices& renderSe
                 RequestMaterial(renderServices, resources.materialState->FollowMaterials[submesh], batch);
             return;
         }
-        RequestDrawnMaterial(renderServices, *resolved, batch);
+        RequestDrawnMaterial(world, renderServices, entity, *resolved, batch, request);
     }
 }
 
-void SceneResolveService::RequestDrawnMaterial(RenderServices& renderServices,
-                                               const Components::MeshRenderer& meshRenderer, SceneResolveBatch batch)
+void SceneResolveService::RequestDrawnMaterial(const ECS::World& world, RenderServices& renderServices,
+                                               ECS::EntityHandle entity, const Components::MeshRenderer& meshRenderer,
+                                               SceneResolveBatch batch, Request request, bool boundModel)
 {
-    RequestMaterial(renderServices, DrawnMaterialGuid(renderServices.GetMeshGPURegistry(), meshRenderer), batch);
+    const GUID material = DrawnMaterialGuid(renderServices.GetMeshGPURegistry(), meshRenderer);
+    if (request == Request::Automatic && GetDeferredOffscreenMaterialLoading()
+        && !meshRenderer.materialAssetGuid.IsNull() && !m_Materials.contains(material)
+        && !IsMaterialRegistered(renderServices, material)
+        && OutsideViews(world, renderServices.Views(), entity, meshRenderer))
+    {
+        m_Offscreen.insert(entity);
+        return;
+    }
+    const bool deferred = !m_Offscreen.empty() && m_Offscreen.erase(entity) != 0;
+    if (boundModel || deferred)
+        renderServices.Materials().SceneWarm().Note(Rendering::MeshGPUHandle(meshRenderer.meshGpuHandleId), material);
+    RequestMaterial(renderServices, material, batch);
+}
+
+void SceneResolveService::RevisitOffscreen(const ECS::World& world, RenderServices& renderServices,
+                                           std::chrono::steady_clock::time_point deadline)
+{
+    // A hidden on-demand view stops drawing after two frames. Keep its known work asleep until
+    // a view draws this world again. Opening a scene with no active camera still loads eagerly.
+    bool dormant = false;
+    const auto& views = renderServices.Views();
+    for (const auto& view : views.GetViews())
+    {
+        if (!view.DrawsWorldId(world.GetWorldId()))
+            continue;
+        if (view.DrawsWorld())
+        {
+            dormant = false;
+            break;
+        }
+        if (!view.Participates() && views.FindCameraData(view.cameraId))
+            dormant = true;
+    }
+    if (dormant && GetDeferredOffscreenMaterialLoading())
+        return;
+
+    // One bounded pass over the dense set. Erasure moves the last entry to the cursor.
+    constexpr std::size_t kMaxChecksPerStep = 128;
+    const std::size_t checks = std::min(m_Offscreen.size(), kMaxChecksPerStep);
+    for (std::size_t i = 0; i < checks; ++i)
+    {
+        if (i != 0 && std::chrono::steady_clock::now() >= deadline)
+            break;
+        if (m_NextOffscreen >= m_Offscreen.size())
+            m_NextOffscreen = 0;
+        const ECS::EntityHandle entity = m_Offscreen.values()[m_NextOffscreen];
+        const auto* mesh = world.IsValid(entity) ? world.GetComponent<Components::MeshRenderer>(entity) : nullptr;
+        if (!mesh || NeedsModel(*mesh) || mesh->materialAssetGuid.IsNull()
+            || (GetDeferredDisabledRendererLoading() && world.HasComponent<ECS::ComponentDisabled<Components::MeshRenderer>>(entity)))
+        {
+            m_Offscreen.erase(entity);
+            continue;
+        }
+        RequestDrawnMaterial(world, renderServices, entity, *mesh, SceneResolveBatch::None, Request::Automatic);
+        if (m_Offscreen.contains(entity))
+            ++m_NextOffscreen;
+    }
 }
 
 void SceneResolveService::RequestSlotMaterials(RenderServices& renderServices, const GUID& modelGuid)
@@ -660,6 +768,8 @@ std::size_t SceneResolveService::Run(ECS::World& world, RenderServices& renderSe
     ++m_Steps;
     ObserveWorld(world);
     SweepGoneEntities(world);
+    if (!m_Offscreen.empty())
+        RevisitOffscreen(world, renderServices, deadline);
     PollModelLoads(renderServices);
     PollMaterialLoads(renderServices);
     PollPreparedWork();
@@ -729,9 +839,9 @@ bool SceneResolveService::ResolveNextEntity(ECS::World& world, RenderServices& r
         auto held = m_Held.find(entity);
         if (held == m_Held.end() || held->second.Model != modelGuid)
             continue; // a record left behind: the entity moved, resolved or was dropped
-        const SceneResolveBatch batch = held->second.Batch;
+        const HeldEntity pending = held->second;
         m_Held.erase(held);
-        ResolveHeldEntity(world, renderServices, modelGuid, work, entity, batch);
+        ResolveHeldEntity(world, renderServices, modelGuid, work, entity, pending);
         return true;
     }
     return false;
@@ -739,8 +849,9 @@ bool SceneResolveService::ResolveNextEntity(ECS::World& world, RenderServices& r
 
 void SceneResolveService::ResolveHeldEntity(ECS::World& world, RenderServices& renderServices,
                                             const GUID& modelGuid, ModelWork& work, ECS::EntityHandle entity,
-                                            SceneResolveBatch batch)
+                                            HeldEntity held)
 {
+    const SceneResolveBatch batch = held.Batch;
     const auto* meshRenderer = world.IsValid(entity) ? world.GetComponent<Components::MeshRenderer>(entity) : nullptr;
     if (!meshRenderer)
     {
@@ -750,7 +861,7 @@ void SceneResolveService::ResolveHeldEntity(ECS::World& world, RenderServices& r
     if (!NeedsModel(*meshRenderer))
     {
         // Resolved by another owner meanwhile, or it no longer names a model.
-        RequestDrawnMaterial(renderServices, *meshRenderer, batch);
+        RequestDrawnMaterial(world, renderServices, entity, *meshRenderer, batch, held.Source);
         ReleaseEntity(world, entity, batch, false);
         return;
     }
@@ -758,7 +869,8 @@ void SceneResolveService::ResolveHeldEntity(ECS::World& world, RenderServices& r
     if (currentModel != modelGuid)
     {
         // Its model changed while it was held: it waits for the new one, in its batch.
-        m_Held.emplace(entity, HeldEntity{currentModel, batch});
+        held.Model = currentModel;
+        m_Held.emplace(entity, held);
         AddModelRecord(renderServices, entity, currentModel);
         return;
     }
@@ -775,11 +887,11 @@ void SceneResolveService::ResolveHeldEntity(ECS::World& world, RenderServices& r
     if (!kept)
     {
         ++m_Counts.MissedEntities;
-        RequestDrawnMaterial(renderServices, *meshRenderer, batch);
+        RequestDrawnMaterial(world, renderServices, entity, *meshRenderer, batch, held.Source);
         ReleaseEntity(world, entity, batch, false);
         return;
     }
-    BindEntity(world, renderServices, entity, *kept.Resources, kept.AllFollowMaterialsRegistered, batch);
+    BindEntity(world, renderServices, entity, *kept.Resources, kept.AllFollowMaterialsRegistered, batch, held.Source);
     ReleaseEntity(world, entity, batch, true);
 }
 

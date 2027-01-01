@@ -578,7 +578,8 @@ def Preprocess(source: Path, stage: str, glslc: Path, defines: list[str],
 def CookFile(source: Path, stage: str, glslc: Path | None, naga: Path, tint: Path | None,
              validate: bool, defines: list[str], include_dirs: list[Path],
              out_wgsl: Path, scratch: Path, *, optimize_spirv: bool = True,
-             slangc: Path | None = None, entry_point: str = "main") -> None:
+             slangc: Path | None = None, entry_point: str = "main",
+             preprocessed: Path | None = None) -> None:
     spv = scratch / (source.stem + ".spv")
     if source.suffix.lower() == ".slang":
         tool = slangc or FindTool("slangc", None)
@@ -598,7 +599,10 @@ def CookFile(source: Path, stage: str, glslc: Path | None, naga: Path, tint: Pat
         if glslc is None:
             raise CookError("glslc not found (Vulkan SDK or --glslc)")
         flattened = scratch / (source.stem + ".pp" + source.suffix)
-        Preprocess(source, stage, glslc, defines, include_dirs, flattened)
+        if preprocessed is None:
+            Preprocess(source, stage, glslc, defines, include_dirs, flattened)
+        else:
+            flattened = preprocessed
         compile_source = scratch / (source.stem + ".rewritten" + source.suffix)
         compile_source.write_text(RewritePushConstants(flattened.read_text()))
 

@@ -57,6 +57,7 @@ struct GameFeelOutput
 {
     float EffectiveDt = 0.0f;
     float TimeScale = 1.0f;
+    float FreezeRemainingSeconds = 0.0f;
     float HitstopRemainingSeconds = 0.0f;
     bool HitstopActive = false;
     Mathematics::Vector3 VisualScale{1.0f, 1.0f, 1.0f};

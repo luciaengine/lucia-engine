@@ -8,6 +8,8 @@
 #include "Graph/NodeColorSettings.h"
 #include "Graph/GraphNode/GraphAutoLayout.h"
 #include "Graph/GraphNode/GraphNodeOverlap.h"
+#include "Mathematics/BezierCurve.h"
+#include "Mathematics/Geometry.h"
 #include "Mathematics/Interpolation.h"
 #include "Platform/SystemMetrics.h"
 #include "Editor/Settings/SettingsStore.h"
@@ -723,14 +725,12 @@ void EmitRoundedPolyline(const std::vector<float>& xs, const std::vector<float>&
     }
 }
 
-void ComputeConnectionBezierControls(float sx0, float sy0, float sx1, float sy1, float zoom,
-                                     float& cx0, float& cy0, float& cx1, float& cy1)
+void ComputeConnectionBezierControls(Mathematics::Vector2 start, Mathematics::Vector2 end, float zoom,
+                                     Mathematics::Vector2& first, Mathematics::Vector2& second)
 {
-    const float offset = GraphConnectionRouting::BezierControlOffset(sx1 - sx0, sy1 - sy0, zoom);
-    cx0 = sx0 + offset;
-    cy0 = sy0;
-    cx1 = sx1 - offset;
-    cy1 = sy1;
+    const float offset = GraphConnectionRouting::BezierControlOffset(end.x - start.x, end.y - start.y, zoom);
+    first = {start.x + offset, start.y};
+    second = {end.x - offset, end.y};
 }
 
 } // namespace
@@ -2240,6 +2240,15 @@ void GraphCanvas::GetPortCenterInGraph(const Graph::Node& node, size_t portIndex
     ComputeFormulaPortCenter(node, portIndex, outX, outY, GetNodeRectHeight(node));
 }
 
+Mathematics::Vector2 GraphCanvas::GetPortCenterOnScreen(const Graph::Node& node, const std::string& portId,
+                                                         Mathematics::Vector2 canvasOrigin) const
+{
+    Mathematics::Vector2 graph, screen;
+    GetPortCenterInGraph(node, FindPortIndex(node, portId), graph.x, graph.y);
+    GraphToScreen(graph.x, graph.y, canvasOrigin.x, canvasOrigin.y, screen.x, screen.y);
+    return screen;
+}
+
 bool GraphCanvas::HitTestNodeOrPort(float graphX, float graphY, const Graph::Node& node,
                                          std::string& outPortId, bool& outIsOutput) const
 {
@@ -3247,63 +3256,16 @@ std::string GraphCanvas::FindHitLink(float screenX, float screenY, float canvasX
     constexpr uint32_t kCurveSegments = 24;
     constexpr float kHitThreshold = 10.f; /* pixels */
 
-    auto graphToScreen = [&](float gx, float gy, float& sx, float& sy)
-    {
-        sx = canvasX + m_PanX + gx * m_Zoom;
-        sy = canvasY + m_PanY + gy * m_Zoom;
-    };
-
-    auto pointToSegmentDist = [](float px, float py, float ax, float ay, float bx, float by) -> float
-    {
-        float dx = bx - ax;
-        float dy = by - ay;
-        float len2 = dx * dx + dy * dy;
-        if (len2 < 1e-10f)
-            return std::sqrt((px - ax) * (px - ax) + (py - ay) * (py - ay));
-        float t = ((px - ax) * dx + (py - ay) * dy) / len2;
-        t = std::max(0.f, std::min(1.f, t));
-        float qx = ax + t * dx;
-        float qy = ay + t * dy;
-        return std::sqrt((px - qx) * (px - qx) + (py - qy) * (py - qy));
-    };
-
-    const size_t numLinks = m_Model->Links.size();
-    std::vector<float> segSx0(numLinks), segSy0(numLinks), segSx1(numLinks), segSy1(numLinks);
-
-    for (size_t i = 0; i < numLinks; ++i)
-    {
-        const auto& link = m_Model->Links[i];
-        if (IsLinkHiddenPendingDelete(link) ||
-            (!m_ReroutingLinkId.empty() && link.Id == m_ReroutingLinkId))
-        {
-            segSx0[i] = segSy0[i] = segSx1[i] = segSy1[i] = 0.f;
-            continue;
-        }
-        const Graph::Node* srcNode = m_Model->FindNode(link.SourceNodeId);
-        const Graph::Node* tgtNode = m_Model->FindNode(link.TargetNodeId);
-        if (!srcNode || !tgtNode)
-        {
-            segSx0[i] = segSy0[i] = segSx1[i] = segSy1[i] = 0.f;
-            continue;
-        }
-        const size_t si = FindPortIndex(*srcNode, link.SourcePortId);
-        const size_t ti = FindPortIndex(*tgtNode, link.TargetPortId);
-        float gx0, gy0, gx1, gy1;
-        GetPortCenterInGraph(*srcNode, si, gx0, gy0);
-        GetPortCenterInGraph(*tgtNode, ti, gx1, gy1);
-        graphToScreen(gx0, gy0, segSx0[i], segSy0[i]);
-        graphToScreen(gx1, gy1, segSx1[i], segSy1[i]);
-    }
-
+    const Mathematics::Vector2 pointer{screenX, screenY};
+    const Mathematics::Vector2 canvasOrigin{canvasX, canvasY};
     /* Hit-test the wires the canvas actually drew, nudges included. */
     std::vector<GraphRouting::Route> routes;
-    if (m_UseStraightLines)
+    if (m_WireStyle == WireStyle::Orthogonal)
         BuildStraightRoutes(canvasX, canvasY, routes);
 
-    /* Iterate links in reverse so the top-most drawn link wins (same as draw order). */
-    for (int li = static_cast<int>(m_Model->Links.size()) - 1; li >= 0; --li)
+    for (size_t index = m_Model->Links.size(); index-- > 0;)
     {
-        const auto& link = m_Model->Links[static_cast<size_t>(li)];
+        const auto& link = m_Model->Links[index];
         if (IsLinkHiddenPendingDelete(link) ||
             (!m_ReroutingLinkId.empty() && link.Id == m_ReroutingLinkId))
             continue;
@@ -3311,47 +3273,34 @@ std::string GraphCanvas::FindHitLink(float screenX, float screenY, float canvasX
         const Graph::Node* tgtNode = m_Model->FindNode(link.TargetNodeId);
         if (!srcNode || !tgtNode)
             continue;
-        float sx0 = segSx0[static_cast<size_t>(li)];
-        float sy0 = segSy0[static_cast<size_t>(li)];
-        float sx1 = segSx1[static_cast<size_t>(li)];
-        float sy1 = segSy1[static_cast<size_t>(li)];
-
-        if (m_UseStraightLines)
+        if (m_WireStyle == WireStyle::Orthogonal)
         {
-            const std::vector<Mathematics::Vector2>& points =
-                routes[static_cast<size_t>(li)].Points;
-            float d = 1e9f;
+            const auto& points = routes[index].Points;
             for (size_t k = 1; k < points.size(); ++k)
-                d = std::min(d, pointToSegmentDist(screenX, screenY, points[k - 1].x,
-                                                   points[k - 1].y, points[k].x, points[k].y));
-            if (d < kHitThreshold)
+                if (Mathematics::DistanceToSegment(pointer, points[k - 1], points[k]) < kHitThreshold)
+                    return link.Id;
+            continue;
+        }
+
+        const auto start = GetPortCenterOnScreen(*srcNode, link.SourcePortId, canvasOrigin);
+        const auto end = GetPortCenterOnScreen(*tgtNode, link.TargetPortId, canvasOrigin);
+        if (m_WireStyle == WireStyle::Straight)
+        {
+            if (Mathematics::DistanceToSegment(pointer, start, end) < kHitThreshold)
                 return link.Id;
             continue;
         }
 
-        float cx0 = 0.f, cy0 = 0.f, cx1 = 0.f, cy1 = 0.f;
-        ComputeConnectionBezierControls(sx0, sy0, sx1, sy1, m_Zoom, cx0, cy0, cx1, cy1);
-
-        float minDist = 1e9f;
-        float prevX = sx0;
-        float prevY = sy0;
+        Mathematics::Vector2 first, second;
+        ComputeConnectionBezierControls(start, end, m_Zoom, first, second);
+        auto previous = start;
         for (uint32_t i = 1; i <= kCurveSegments; ++i)
         {
-            float t = static_cast<float>(i) / static_cast<float>(kCurveSegments);
-            float u = 1.0f - t;
-            float u2 = u * u;
-            float u3 = u2 * u;
-            float t2 = t * t;
-            float t3 = t2 * t;
-            float x = u3 * sx0 + 3.f * u2 * t * cx0 + 3.f * u * t2 * cx1 + t3 * sx1;
-            float y = u3 * sy0 + 3.f * u2 * t * cy0 + 3.f * u * t2 * cy1 + t3 * sy1;
-            float d = pointToSegmentDist(screenX, screenY, prevX, prevY, x, y);
-            minDist = std::min(minDist, d);
-            prevX = x;
-            prevY = y;
+            const auto point = Math::CubicBezier(start, first, second, end, static_cast<float>(i) / kCurveSegments);
+            if (Mathematics::DistanceToSegment(pointer, previous, point) < kHitThreshold)
+                return link.Id;
+            previous = point;
         }
-        if (minDist < kHitThreshold)
-            return link.Id;
     }
     return {};
 }
@@ -3368,12 +3317,8 @@ bool GraphCanvas::FindHitLinkEndpoint(float screenX, float screenY, float canvas
     const float thresholdSq = kEndpointHitThresholdPx * kEndpointHitThresholdPx;
     float bestDistSq = std::numeric_limits<float>::max();
 
-    auto graphToScreen = [&](float gx, float gy, float& sx, float& sy)
-    {
-        sx = canvasX + m_PanX + gx * m_Zoom;
-        sy = canvasY + m_PanY + gy * m_Zoom;
-    };
-
+    const Mathematics::Vector2 pointer{screenX, screenY};
+    const Mathematics::Vector2 canvasOrigin{canvasX, canvasY};
     for (const auto& link : m_Model->Links)
     {
         if (IsLinkHiddenPendingDelete(link) ||
@@ -3385,20 +3330,8 @@ bool GraphCanvas::FindHitLinkEndpoint(float screenX, float screenY, float canvas
         if (!srcNode || !tgtNode)
             continue;
 
-        const size_t si = FindPortIndex(*srcNode, link.SourcePortId);
-        const size_t ti = FindPortIndex(*tgtNode, link.TargetPortId);
-
-        float srcGx = 0.f, srcGy = 0.f, tgtGx = 0.f, tgtGy = 0.f;
-        GetPortCenterInGraph(*srcNode, si, srcGx, srcGy);
-        GetPortCenterInGraph(*tgtNode, ti, tgtGx, tgtGy);
-
-        float srcSx = 0.f, srcSy = 0.f, tgtSx = 0.f, tgtSy = 0.f;
-        graphToScreen(srcGx, srcGy, srcSx, srcSy);
-        graphToScreen(tgtGx, tgtGy, tgtSx, tgtSy);
-
-        const float srcDx = screenX - srcSx;
-        const float srcDy = screenY - srcSy;
-        const float srcDistSq = srcDx * srcDx + srcDy * srcDy;
+        const auto sourceDelta = pointer - GetPortCenterOnScreen(*srcNode, link.SourcePortId, canvasOrigin);
+        const float srcDistSq = Mathematics::Vector2::Dot(sourceDelta, sourceDelta);
         if (srcDistSq < bestDistSq)
         {
             bestDistSq = srcDistSq;
@@ -3406,9 +3339,8 @@ bool GraphCanvas::FindHitLinkEndpoint(float screenX, float screenY, float canvas
             outNearSource = true;
         }
 
-        const float tgtDx = screenX - tgtSx;
-        const float tgtDy = screenY - tgtSy;
-        const float tgtDistSq = tgtDx * tgtDx + tgtDy * tgtDy;
+        const auto targetDelta = pointer - GetPortCenterOnScreen(*tgtNode, link.TargetPortId, canvasOrigin);
+        const float tgtDistSq = Mathematics::Vector2::Dot(targetDelta, targetDelta);
         if (tgtDistSq < bestDistSq)
         {
             bestDistSq = tgtDistSq;
@@ -4794,6 +4726,19 @@ void GraphCanvas::AddNodeFromWireDrop(const WireDrop& drop, const WireDropChoice
         add();
 }
 
+void GraphCanvas::SetWireStyle(WireStyle style)
+{
+    if (m_WireStyle == style)
+        return;
+    m_WireStyle = style;
+    if (!m_HoveredLinkId.empty())
+    {
+        m_HoveredLinkId.clear();
+        SetTooltip({});
+    }
+    MarkDirty(VisualDirty);
+}
+
 void GraphCanvas::SetWireDropMenuOpen(bool open)
 {
     if (m_WireDropMenuOpen == open)
@@ -4970,11 +4915,7 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
     if (!m_Model)
         return;
 
-    auto graphToScreen = [&](float gx, float gy, float& sx, float& sy)
-    {
-        sx = canvasX + m_PanX + gx * m_Zoom;
-        sy = canvasY + m_PanY + gy * m_Zoom;
-    };
+    const Mathematics::Vector2 canvasOrigin{canvasX, canvasY};
     auto portColorPacked = [](const Graph::Port* port) -> uint32_t
     {
         return PackFromARGB(PortTypeColorArgb(port ? port->DataType : std::string()));
@@ -4987,13 +4928,18 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
     const uint32_t hoveredColor = PackFromARGB(accentArgb);
     const uint32_t selectedColor = PackFromARGB(0xFFE8C547u);
 
-    auto emitBezier = [&](float sx0, float sy0, float sx1, float sy1,
-                          float thickness, uint32_t color)
+    auto emitPortWire = [this, &ctx, &emitLine, cs](Mathematics::Vector2 start, Mathematics::Vector2 end,
+                                                   float thickness, uint32_t color)
     {
-        float cx0 = 0.f, cy0 = 0.f, cx1 = 0.f, cy1 = 0.f;
-        ComputeConnectionBezierControls(sx0, sy0, sx1, sy1, m_Zoom, cx0, cy0, cx1, cy1);
-        ctx.Emit(MakeBezier(sx0 * cs, sy0 * cs, cx0 * cs, cy0 * cs,
-                            cx1 * cs, cy1 * cs, sx1 * cs, sy1 * cs,
+        if (m_WireStyle == WireStyle::Straight)
+        {
+            emitLine(start.x, start.y, end.x, end.y, thickness, color);
+            return;
+        }
+        Mathematics::Vector2 first, second;
+        ComputeConnectionBezierControls(start, end, m_Zoom, first, second);
+        ctx.Emit(MakeBezier(start.x * cs, start.y * cs, first.x * cs, first.y * cs,
+                            second.x * cs, second.y * cs, end.x * cs, end.y * cs,
                             thickness * cs, color));
     };
 
@@ -5084,51 +5030,10 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
         outY = ys.back();
         return true;
     };
-    auto pointOnBezier = [&](float sx0, float sy0, float sx1, float sy1, float t,
-                             float& outX, float& outY)
-    {
-        float cx0 = 0.0f;
-        float cy0 = 0.0f;
-        float cx1 = 0.0f;
-        float cy1 = 0.0f;
-        ComputeConnectionBezierControls(sx0, sy0, sx1, sy1, m_Zoom, cx0, cy0, cx1, cy1);
-        t = Math::Clamp01(t);
-        const float u = 1.0f - t;
-        const float u2 = u * u;
-        const float u3 = u2 * u;
-        const float t2 = t * t;
-        const float t3 = t2 * t;
-        outX = u3 * sx0 + 3.0f * u2 * t * cx0 + 3.0f * u * t2 * cx1 + t3 * sx1;
-        outY = u3 * sy0 + 3.0f * u2 * t * cy0 + 3.0f * u * t2 * cy1 + t3 * sy1;
-    };
 
-    // Per-link screen coords for track-offset computation
     const size_t numLinks = HasClass("graph-hide-wires") ? 0 : m_Model->Links.size();
-    std::vector<float> segSx0(numLinks), segSy0(numLinks), segSx1(numLinks), segSy1(numLinks);
-
-    for (size_t li = 0; li < numLinks; ++li)
-    {
-        const auto& link = m_Model->Links[li];
-        if (IsLinkHiddenPendingDelete(link) ||
-            (!m_ReroutingLinkId.empty() && link.Id == m_ReroutingLinkId))
-        {
-            segSx0[li] = segSy0[li] = segSx1[li] = segSy1[li] = 0.f;
-            continue;
-        }
-        const Graph::Node* src = m_Model->FindNode(link.SourceNodeId);
-        const Graph::Node* tgt = m_Model->FindNode(link.TargetNodeId);
-        if (!src || !tgt) { segSx0[li] = segSy0[li] = segSx1[li] = segSy1[li] = 0.f; continue; }
-        const size_t si = FindPortIndex(*src, link.SourcePortId);
-        const size_t ti = FindPortIndex(*tgt, link.TargetPortId);
-        float gx0, gy0, gx1, gy1;
-        GetPortCenterInGraph(*src, si, gx0, gy0);
-        GetPortCenterInGraph(*tgt, ti, gx1, gy1);
-        graphToScreen(gx0, gy0, segSx0[li], segSy0[li]);
-        graphToScreen(gx1, gy1, segSx1[li], segSy1[li]);
-    }
-
     std::vector<GraphRouting::Route> routes;
-    if (numLinks && m_UseStraightLines)
+    if (numLinks && m_WireStyle == WireStyle::Orthogonal)
         BuildStraightRoutes(canvasX, canvasY, routes);
 
     /* Wires attached to a selected node stand out from the rest in selection
@@ -5195,16 +5100,14 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
                     selectedNodeWireColor,
                     glowSelectedNodeWires ? kEmphasisBrightenGlow : kEmphasisBrightenBright);
             }
-            float pulseX = segSx0[li];
-            float pulseY = segSy0[li];
-
+            const auto start = GetPortCenterOnScreen(*srcNode, link.SourcePortId, canvasOrigin);
+            const auto end = GetPortCenterOnScreen(*targetNode, link.TargetPortId, canvasOrigin);
             auto emitWire = [&](float wireThickness, uint32_t wireColor)
             {
-                if (m_UseStraightLines)
+                if (m_WireStyle == WireStyle::Orthogonal)
                     emitConnectionRoute(routes[li].Points, wireThickness, wireColor);
                 else
-                    emitBezier(segSx0[li], segSy0[li], segSx1[li], segSy1[li], wireThickness,
-                               wireColor);
+                    emitPortWire(start, end, wireThickness, wireColor);
             };
             if (emphasised && haloSelectedNodeWires)
             {
@@ -5215,17 +5118,20 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
             emitWire(thick, col);
             if (runtimeActive)
             {
-                if (m_UseStraightLines)
-                    (void)pointOnPolyline(routes[li].Points, pulse->Phase, pulseX, pulseY);
+                const float phase = Math::Clamp01(pulse->Phase);
+                auto center = start;
+                if (m_WireStyle == WireStyle::Orthogonal)
+                    (void)pointOnPolyline(routes[li].Points, phase, center.x, center.y);
+                else if (m_WireStyle == WireStyle::Straight)
+                    center = Mathematics::Lerp(start, end, phase);
                 else
-                    pointOnBezier(segSx0[li], segSy0[li], segSx1[li], segSy1[li],
-                                  pulse->Phase, pulseX, pulseY);
-            }
-
-            if (runtimeActive)
-            {
+                {
+                    Mathematics::Vector2 first, second;
+                    ComputeConnectionBezierControls(start, end, m_Zoom, first, second);
+                    center = Math::CubicBezier(start, first, second, end, phase);
+                }
                 const float pulseRadius = (3.0f + 3.0f * pulse->Strength) * m_Zoom;
-                emitRectRounded(pulseX - pulseRadius, pulseY - pulseRadius,
+                emitRectRounded(center.x - pulseRadius, center.y - pulseRadius,
                                 pulseRadius * 2.0f, pulseRadius * 2.0f,
                                 PackFromARGB(0xFFFFD37Au), pulseRadius);
             }
@@ -5241,40 +5147,20 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
            keeps the wire alive. The surviving id is the anchor. */
         const bool anchoredOnInput = m_DraggingLink ? m_DraggingLinkToExistingInput
                                                     : !m_ConnectionTargetNodeId.empty();
-        if (anchoredOnInput)
+        const auto& nodeId = anchoredOnInput ? m_ConnectionTargetNodeId : m_ConnectionSourceNodeId;
+        const auto& portId = anchoredOnInput ? m_ConnectionTargetPortId : m_ConnectionSourcePortId;
+        if (const auto* node = m_Model->FindNode(nodeId))
         {
-            const Graph::Node* targetNode = m_Model->FindNode(m_ConnectionTargetNodeId);
-            if (targetNode)
-            {
-                const size_t idx = FindPortIndex(*targetNode, m_ConnectionTargetPortId);
-                float targetGx, targetGy;
-                GetPortCenterInGraph(*targetNode, idx, targetGx, targetGy);
-                float sx0, sy0, sx1, sy1;
-                graphToScreen(m_ConnectionEndGraphX, m_ConnectionEndGraphY, sx0, sy0);
-                graphToScreen(targetGx, targetGy, sx1, sy1);
-                if (m_UseStraightLines)
-                    emitStraightElbow(sx0, sy0, sx1, sy1, kLineThickness, portColorPacked(FindPort(*targetNode, m_ConnectionTargetPortId)), 0, 1);
-                else
-                    emitBezier(sx0, sy0, sx1, sy1, kLineThickness, portColorPacked(FindPort(*targetNode, m_ConnectionTargetPortId)));
-            }
-        }
-        else
-        {
-            const Graph::Node* srcNode = m_Model->FindNode(m_ConnectionSourceNodeId);
-            if (srcNode)
-            {
-                const size_t idx = FindPortIndex(*srcNode, m_ConnectionSourcePortId);
-                float gx1, gy1;
-                GetPortCenterInGraph(*srcNode, idx, gx1, gy1);
-                float sx0, sy0, sx1, sy1;
-                graphToScreen(gx1, gy1, sx0, sy0);
-                graphToScreen(m_ConnectionEndGraphX, m_ConnectionEndGraphY, sx1, sy1);
-                const Graph::Port* srcPort = FindPort(*srcNode, m_ConnectionSourcePortId);
-                if (m_UseStraightLines)
-                    emitStraightElbow(sx0, sy0, sx1, sy1, kLineThickness, portColorPacked(srcPort), 0, 1);
-                else
-                    emitBezier(sx0, sy0, sx1, sy1, kLineThickness, portColorPacked(srcPort));
-            }
+            const auto anchor = GetPortCenterOnScreen(*node, portId, canvasOrigin);
+            Mathematics::Vector2 cursor;
+            GraphToScreen(m_ConnectionEndGraphX, m_ConnectionEndGraphY, canvasX, canvasY, cursor.x, cursor.y);
+            const auto start = anchoredOnInput ? cursor : anchor;
+            const auto end = anchoredOnInput ? anchor : cursor;
+            const auto color = portColorPacked(FindPort(*node, portId));
+            if (m_WireStyle == WireStyle::Orthogonal)
+                emitStraightElbow(start.x, start.y, end.x, end.y, kLineThickness, color, 0, 1);
+            else
+                emitPortWire(start, end, kLineThickness, color);
         }
     }
 

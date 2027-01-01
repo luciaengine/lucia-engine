@@ -2,6 +2,7 @@
 // its startup line and its --screenshot capture: after the reveal, when the spline recipes are settled.
 
 #include "PlayerStartupReadiness.h"
+#include "PlayerRunOptions.h"
 
 #include "AssetCore/GUID.h"
 #include "Assets/AssetManager.h"
@@ -128,6 +129,67 @@ TEST(PlayerStartupReadiness, BinarySceneSnapshotsAreAnExplicitStartupOptIn)
     EXPECT_TRUE(MakeStartupSceneLoadRequest(loaded.startupScene, {},
                                            loaded.useStartupSceneBinarySnapshot).UseBinarySnapshot);
 }
+
+TEST(PlayerStartupReadiness, PlaytestInspectionRequiresAnExplicitBooleanInEachBuild)
+{
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("PlayerInspection"));
+    const fs::path settingsPath = ProjectSettingsFilePath(root.Path());
+    const fs::path configPath = root.Path() / "game.config";
+    fs::create_directories(settingsPath.parent_path());
+    EXPECT_FALSE(GameConfig{}.playtestInspection);
+    std::ofstream(settingsPath) << R"({"build.player.playtestInspection":true})";
+    ASSERT_TRUE(SaveGameConfig(configPath, LoadProjectGameConfig(root.Path())));
+    EXPECT_TRUE(LoadGameConfig(configPath).playtestInspection);
+
+    // Export again to the same location without the opt-in.
+    constexpr const char* kDisabledSettings[] = {R"({})", R"({"build.player.playtestInspection":false})",
+                                                R"({"build.player.playtestInspection":"true"})",
+                                                R"({"build.player.playtestInspection":1})"};
+    for (const char* settings : kDisabledSettings)
+    {
+        SCOPED_TRACE(settings);
+        std::ofstream(settingsPath) << settings;
+        ASSERT_TRUE(SaveGameConfig(configPath, LoadProjectGameConfig(root.Path())));
+        EXPECT_FALSE(LoadGameConfig(configPath).playtestInspection);
+    }
+
+    std::ofstream(configPath) << R"({"playtestInspection":"true"})";
+    EXPECT_FALSE(LoadGameConfig(configPath).playtestInspection);
+    std::ofstream(configPath) << R"({"playtestInspection":true})";
+    EXPECT_TRUE(LoadGameConfig(configPath).playtestInspection);
+}
+
+TEST(PlayerStartupReadiness, AlternateConfigCannotEnableInspectionForADisabledBuild)
+{
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("PlayerInspectionOverride"));
+    const auto staged = root.Path() / "game.config";
+    const auto alternate = root.Path() / "alternate.config";
+    std::ofstream(alternate) << R"({"playtestInspection":true})";
+    EXPECT_TRUE(LoadPlayerGameConfig(staged, alternate).playtestInspection) << "development template";
+    std::ofstream(staged) << "{}";
+    EXPECT_FALSE(LoadPlayerGameConfig(staged, alternate).playtestInspection);
+    std::ofstream(staged) << R"({"playtestInspection":"true"})";
+    EXPECT_FALSE(LoadPlayerGameConfig(staged, alternate).playtestInspection);
+    std::ofstream(staged) << R"({"playtestInspection":true})";
+    EXPECT_TRUE(LoadPlayerGameConfig(staged, staged).playtestInspection);
+    EXPECT_TRUE(LoadPlayerGameConfig(staged, alternate).playtestInspection);
+    std::ofstream(alternate) << "{}";
+    EXPECT_FALSE(LoadPlayerGameConfig(staged, alternate).playtestInspection);
+}
+
+#if !defined(_WIN32)
+TEST(PlayerStartupReadiness, ABrokenStagedConfigLinkCannotEnableInspection)
+{
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("PlayerInspectionLink"));
+    const auto staged = root.Path() / "game.config";
+    const auto alternate = root.Path() / "alternate.config";
+    std::ofstream(alternate) << R"({"playtestInspection":true})";
+    std::error_code error;
+    fs::create_symlink("missing.config", staged, error);
+    ASSERT_FALSE(error) << error.message();
+    EXPECT_FALSE(LoadPlayerGameConfig(staged, alternate).playtestInspection);
+}
+#endif
 
 class StartupTestApplication final : public Application
 {

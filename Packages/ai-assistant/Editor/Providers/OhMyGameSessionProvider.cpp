@@ -1,5 +1,7 @@
 #include "OhMyGameSessionProvider.h"
 
+#include "PromptFiles/PromptFiles.h"
+
 #include "Providers/CancelToken.h"
 
 #include <nlohmann/json.hpp>
@@ -70,6 +72,8 @@ ProviderCapabilities OhMyGameSessionProvider::Capabilities() const
         .SendsImages = true,
         .OpensProjectImages = true,
         .ReadsProjectFiles = true,
+        .RequiresProjectImages = true,
+        .MaxImages = kMaxImagesPerTurn,
     };
 }
 
@@ -162,6 +166,20 @@ void OhMyGameSessionProvider::RunTurn(const AgentTurnRequest& request,
                                       AgentTurnEvents& events,
                                       const CancelToken& cancel)
 {
+    std::string refusal = PromptFiles::SendRefusal(request.Images, Capabilities());
+    for (const auto& image : request.Images)
+    {
+        if (!refusal.empty())
+            break;
+        refusal = PromptFiles::ProjectImageRefusal(image, m_WorkingDirectory);
+    }
+    if (!refusal.empty())
+    {
+        TurnResult result;
+        result.Error = std::move(refusal);
+        events.OnFinished(result);
+        return;
+    }
     std::optional<Editor::OhMyGame::Endpoint> endpoint = ConfiguredEndpoint();
     if (!endpoint ||
         !Editor::OhMyGame::CheckHealth(endpoint->Url, std::chrono::milliseconds(2000), &cancel.Flag()))
@@ -185,15 +203,9 @@ void OhMyGameSessionProvider::RunTurn(const AgentTurnRequest& request,
     if (!request.Images.empty())
     {
         Json images = Json::array();
-        const size_t count = std::min(request.Images.size(), kMaxImagesPerTurn);
-        for (size_t i = 0; i < count; ++i)
-        {
-            const std::string& path = request.Images[i].BlockPath;
-            if (!path.empty())
-                images.push_back(path);
-        }
-        if (!images.empty())
-            payload["images"] = std::move(images);
+        for (const auto& image : request.Images)
+            images.push_back(image.BlockPath);
+        payload["images"] = std::move(images);
     }
 
     const Editor::OhMyGame::CallResult call = Editor::OhMyGame::CallAndWait(

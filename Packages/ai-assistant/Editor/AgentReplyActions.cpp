@@ -14,6 +14,12 @@ std::vector<AgentReplyAction>& Actions()
 }
 } // namespace
 
+AgentReplyAction AgentReplyActions::Variation()
+{
+    return {"variation", "Ask for variation", "Draft another take from the original request and files",
+            [](const auto&, const auto&) { return AgentReplyOutcome{{}, true, true}; }, {}, false, {}};
+}
+
 void AgentReplyActions::Register(AgentReplyAction action)
 {
     Actions().push_back(std::move(action));

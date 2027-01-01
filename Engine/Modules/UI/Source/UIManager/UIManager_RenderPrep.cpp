@@ -435,10 +435,13 @@ void UIManager::EnsureBackdropBlurPipelineDesc()
     m_BackdropBlurSetLayout.debugName = "UIBackdropBlurSet";
     m_BackdropBlurSetLayout.bindings.push_back(
         {0, DescriptorType::Texture, 1, kShaderStageCompute, "Source", 0});
+    m_BackdropBlurSetLayout.bindings.back().imageFilterableFloat = true;
     m_BackdropBlurSetLayout.bindings.push_back(
         {1, DescriptorType::Sampler, 1, kShaderStageCompute, "LinearSampler", 0});
     m_BackdropBlurSetLayout.bindings.push_back(
         {2, DescriptorType::StorageImage, 1, kShaderStageCompute, "Dest", 0});
+    m_BackdropBlurSetLayout.bindings.back().storageTexelFormat =
+        static_cast<uint32>(Rendering::TextureFormat::R16G16B16A16_FLOAT);
 
     PipelineDesc pd{};
     pd.type = PipelineType::Compute;

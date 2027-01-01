@@ -22,7 +22,8 @@ def main():
     cook = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cook)
     packages = {name: cook.kPackages.get(name, cook.kEditorPackages.get(name)) for name in (
-        "volumetric_clouds_march", "ffx_dof_tile", "ffx_dof_dilate", "ffx_dof_composite",
+        "volumetric_clouds_march", "volumetric_clouds_shadow",
+        "ffx_dof_tile", "ffx_dof_dilate", "ffx_dof_composite",
         "ddgi_glossy_resolve", "ddgi_glossy_resolve_blur", "screen_space_shadow_prepare",
         "screen_space_shadow", "screen_space_shadow_resolve", "screen_space_shadow_match",
         # Cook only: atomics on values a loop carries out are a shape naga 29.x rejects.
@@ -94,23 +95,29 @@ def main():
         if not re.search(r"texture_storage_2d\s*<\s*r32uint\s*,\s*write\s*>", wgsl):
             errors.append("contact match: WGSL must write R32_UINT")
         for package, outputName in (("ffx_dof_tile", "uTileCoc"),
-                                    ("ffx_dof_dilate", "uDilatedCoc")):
+                                    ("ffx_dof_dilate", "uDilatedCoc"),
+                                    ("volumetric_clouds_shadow", "uCloudShadowOut")):
             _, bindings, wgsl = read(package)
             # Shader reflection must agree with the exact storage declaration
-            # consumed by WebGPU, rather than the native package's RG16F.
+            # consumed by WebGPU. Native packages can use narrower formats.
             if not re.search(r"texture_storage_2d\s*<\s*rgba16float\s*,\s*write\s*>", wgsl):
                 errors.append(f"{package}: WGSL does not declare RGBA16F storage")
             composite = read("ffx_dof_composite")[1]["uOutput"]["image"]["format"]
             if bindings[outputName]["image"].get("format") != composite:
                 errors.append(f"{package}: metadata disagrees with its RGBA16F output")
         meta, bindings, wgsl = read("volumetric_clouds_march")
-        for name in ("ShapeNoiseMinMax", "DetailNoiseMinMax"):
-            if not any(name in binding for binding in bindings):
-                errors.append(f"cloud march: metadata lacks {name}")
-            binding = bindings.get(name, {}).get("binding")
-            if binding is None or not re.search(
-                    rf"@group\(0\)\s*@binding\({binding}\)\s*var\s*<\s*storage\s*(?:,\s*read\s*)?>", wgsl):
-                errors.append(f"cloud march: WGSL lacks read-only storage for {name}")
+        # The current marcher samples two cascades of baked 3D textures.
+        # Verify the slots shared with the cloud renderer, including diffuse light.
+        for slot, name in ((1, "uNearField"), (2, "uNearLight"), (5, "uFarField"),
+                           (6, "uFarLight"), (7, "uDetailNoise"), (10, "uNearDiffuse"),
+                           (11, "uFarDiffuse")):
+            binding = bindings.get(name, {})
+            if (binding.get("binding") != slot or binding.get("image", {}).get("dim") != 3
+                    or not binding.get("image", {}).get("filtered")):
+                errors.append(f"cloud march: expected 3D texture {name} at binding {slot}")
+            if not re.search(
+                    rf"@group\(0\)\s*@binding\({slot}\)\s*var\s+\w+\s*:\s*texture_3d<\s*f32\s*>", wgsl):
+                errors.append(f"cloud march: WGSL lacks a float 3D texture for {name}")
         if not meta["pushConstants"]:
             errors.append("cloud march: metadata lost the engine push-constant declaration")
         _, bindings, wgsl = read("ddgi_glossy_resolve")

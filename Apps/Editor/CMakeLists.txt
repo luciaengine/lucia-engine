@@ -216,6 +216,8 @@ set(EDITOR_SOURCES
     Source/Projects/ProjectCatalog.cpp
     Source/Projects/ProjectCatalogService.cpp
     Source/Projects/NewProjectLocation.cpp
+    Source/Projects/Creator/ProjectBackupStore.cpp
+    Source/Projects/Creator/ProjectRevisionStore.cpp
     Source/Projects/ProjectAcquisition.cpp
     Source/Projects/ProjectStartupScene.cpp
     Source/Projects/SubprocessStream.cpp
@@ -345,7 +347,6 @@ set(EDITOR_SOURCES
 	# A pooled staging view shown in any panel, with its own orbit camera.
 	Source/UI/Controls/StagingViewport.cpp
 	Source/UI/Controls/LayoutPresetToolbar.cpp
-	Source/UI/Controls/DraggableModal.cpp
 	Source/UI/Controls/EditorTopToolbar.cpp
 	Source/UI/Controls/EditorTitleBar.cpp
 	Source/UI/Controls/EditorBuildStatus.cpp
@@ -832,6 +833,10 @@ set(EDITOR_SOURCES
 	Source/DebugServer/GroundQueryDebugHandlers.cpp
     Source/DebugServer/PlacementHandlers.cpp
     Source/DebugServer/SceneLintHandlers.cpp
+    Source/Projects/Creator/CreatorMediaJobs.cpp
+    Source/Projects/Creator/CreatorBackups.cpp
+    Source/Projects/Creator/CreatorProjectCommands.cpp
+    Source/DebugServer/CreatorProjectHandlers.cpp
     Source/DebugServer/JasperToolHandlers.cpp
     Source/DebugServer/SemanticMap/SemanticMapHandlers.cpp
     Source/DebugServer/SplatDemo/SplatDemoHandlers.cpp
@@ -872,6 +877,8 @@ set(EDITOR_SOURCES
 	Source/DebugServer/Physics/PhysicsDebugHandlers.cpp
 	Source/DebugServer/Physics/PhysicsRaycastRequest.cpp
 	Source/DebugServer/PlayModeRequest.cpp
+	Source/DebugServer/PreviewGameplay.cpp
+	Source/DebugServer/PreviewScripts.cpp
 	Source/DebugServer/PerformDropRequest.cpp
 	Source/DebugServer/PointerCoordsRequest.cpp
 	Source/DebugServer/SceneDegradedReport.cpp
@@ -939,6 +946,8 @@ set(EDITOR_HEADERS
 	Source/DebugServer/Physics/PhysicsRaycastRequest.h
 	Source/DebugServer/FarRepresentation/FarFormFrameSizeRequest.h
 	Source/DebugServer/PlayModeRequest.h
+	Source/DebugServer/PreviewGameplay.h
+	Source/DebugServer/PreviewScripts.h
 	Source/DebugServer/PointerCoordsRequest.h
 	Source/DebugServer/SceneDegradedReport.h
 	Source/DebugServer/RenderGraphResourceFilter.h
@@ -1288,12 +1297,21 @@ set(EDITOR_HEADERS
 set(EDITOR_SDK_SOURCES
 	# Controls that the editor packages use as well as the editor panels.
 	Source/UI/InspectorSection.cpp
+	Source/UI/Controls/DraggableModal.cpp
 	Source/Panels/ConfirmActionModal.cpp
 	Source/Editor/Registries/AssetOpenerRegistry.cpp
 	Source/UndoRedo/History/HistoryComponentTargets.cpp
 	Source/UndoRedo/History/HistoryGraph.cpp
 	Source/UndoRedo/History/HistoryValueFormatter.cpp
 	Source/UndoRedo/History/HistoryWorldRef.cpp
+	Source/GameView/GameViewSnapshots.cpp
+	Source/GameView/GameImage.cpp
+	Source/GameView/GamePicture.cpp
+	Source/GameView/GameCameraLens.cpp
+	Source/Collaboration/CursorLabels.cpp
+	Source/Collaboration/Session/SessionInk.cpp
+	Source/Collaboration/Session/SessionDirections.cpp
+	Source/GameView/GameFieldEdit.cpp
 	Source/UndoRedo/UndoRedoService.cpp
 	Source/Editor/Registries/BuildExporterRegistry.cpp
 	Source/Editor/Registries/DebugRequestGateRegistry.cpp
@@ -1468,7 +1486,7 @@ if(EMSCRIPTEN)
 		${EDITOR_SDK_SOURCES}
 		$<TARGET_OBJECTS:VCSIntegration>
 	)
-	# EditorVersion.cpp reads the build commit.
+	# The preview host or EditorVersion.cpp reads the build commit.
 	add_dependencies(WebEditor BuildCommit)
 	target_include_directories(WebEditor PRIVATE "${GE_BUILD_COMMIT_INCLUDE_DIR}")
 	# ProcThreeTree compiles pure C++23 treegen-native + treegen_pbr into WebEditor
@@ -1509,9 +1527,7 @@ if(EMSCRIPTEN)
 	)
 	target_compile_features(WebEditor PRIVATE cxx_std_20)
 	target_link_libraries(WebEditor PRIVATE Engine Types Mathematics Noise Events AssetDatabaseSqlite EditorMiniz)
-	if(TARGET ProcThreeTreeCore)
-		target_link_libraries(WebEditor PRIVATE ProcThreeTreeCore)
-	endif()
+	target_link_libraries(WebEditor PRIVATE ProcThreeTreeCore)
 	if(TARGET nlohmann_json::nlohmann_json)
 		target_link_libraries(WebEditor PRIVATE nlohmann_json::nlohmann_json)
 	endif()
@@ -1534,6 +1550,8 @@ if(EMSCRIPTEN)
 	# produced by a host-native ShaderReflect. So the WGSL cook reads a desktop
 	# build's Shaders/ directory, exactly as the Player's export does, and
 	# writes the editor's set here for the preload below.
+	option(GE_WEB_MANAGED_EDITOR "Host C# GameSystems in the web editor" OFF)
+	option(GE_WEB_EDITOR_PREVIEW_LINK "Use faster native links in a dedicated local WebEditor preview build" OFF)
 	set(GE_WEB_EDITOR_SHADER_DIR ${CMAKE_BINARY_DIR}/WebEditorShaders)
 	set(GE_WEB_SHADERPKG_DIR "" CACHE PATH
 		"Desktop build's Shaders/ directory, read by the web editor's WGSL cook")
@@ -1579,12 +1597,27 @@ if(EMSCRIPTEN)
 		${CMAKE_SOURCE_DIR}/Engine/Modules/*/Shaders/*.frag
 		${CMAKE_SOURCE_DIR}/Engine/Modules/*/Shaders/*.comp
 		${CMAKE_SOURCE_DIR}/Engine/Modules/*/Shaders/*.glsl)
+	set(_ge_webeditor_material_sources ${_ge_webeditor_shader_sources})
+	set(_ge_webeditor_cook_options)
+	set(_ge_webeditor_cook_dependencies)
+	if(GE_WEB_MANAGED_EDITOR AND GE_WEB_EDITOR_PREVIEW_LINK)
+		# ComputeProgramRows omits standalone compute kernels on the web.
+		# Retain shared GLSL includes and both material stages.
+		list(FILTER _ge_webeditor_material_sources EXCLUDE REGEX "[.]comp$")
+		set(_ge_webeditor_cook_options --preview-cache "${CMAKE_BINARY_DIR}/WebEditorShaders.json")
+		set(_ge_webeditor_cook_dependencies "${CMAKE_SOURCE_DIR}/Tools/Web/preview_shader_cook.py")
+		# Changes to the search set (including a removed include) must run the
+		# preprocessor even when every remaining file predates the last cook.
+		set(_ge_shader_list "${CMAKE_CURRENT_BINARY_DIR}/WebEditorShaderSources.txt")
+		file(GENERATE OUTPUT "${_ge_shader_list}" CONTENT "${_ge_webeditor_shader_sources};${_ge_webeditor_desktop_shaderpkgs}")
+		list(APPEND _ge_webeditor_cook_dependencies "${_ge_shader_list}")
+	endif()
 	if(GE_WEB_SHADERPKG_DIR AND GE_PYTHON3)
 		add_custom_command(OUTPUT ${_ge_webeditor_cook_stamp}
 			COMMAND ${GE_PYTHON3} ${CMAKE_SOURCE_DIR}/Tools/Web/builtin_shader_cook.py
 				--editor
 				--shaderpkg-dir ${GE_WEB_SHADERPKG_DIR}
-				--out ${GE_WEB_EDITOR_SHADER_DIR}
+				--out ${GE_WEB_EDITOR_SHADER_DIR} ${_ge_webeditor_cook_options}
 			COMMAND ${CMAKE_COMMAND} -E touch ${_ge_webeditor_cook_stamp}
 			DEPENDS
 				${CMAKE_SOURCE_DIR}/Tools/Web/builtin_shader_cook.py
@@ -1592,7 +1625,7 @@ if(EMSCRIPTEN)
 				# The desktop packages this cook transcodes. Without them the
 				# stamp outlives its inputs: regenerate a package with new
 				# reflection and the web build keeps shipping the old cook.
-				${_ge_webeditor_desktop_shaderpkgs}
+				${_ge_webeditor_desktop_shaderpkgs} ${_ge_webeditor_cook_dependencies}
 				${_ge_webeditor_shader_sources}
 			COMMENT "Cooking the web editor's built-in shader set to WGSL"
 			VERBATIM)
@@ -1609,10 +1642,7 @@ if(EMSCRIPTEN)
 			VERBATIM)
 	endif()
 	add_custom_target(WebEditorShaders DEPENDS ${_ge_webeditor_cook_stamp})
-	# The cook's output is a link input (file_packager runs at link time), so
-	# the link both orders after it and re-runs when it changes.
 	add_dependencies(WebEditor WebEditorShaders)
-	set_property(TARGET WebEditor APPEND PROPERTY LINK_DEPENDS ${_ge_webeditor_cook_stamp})
 
 	# Cooked material variants. This runtime ships no shader compiler, so a
 	# material draws only what MaterialVariantCook --web already put in the
@@ -1651,11 +1681,30 @@ if(EMSCRIPTEN)
 	file(GLOB_RECURSE _ge_webeditor_procthreetree_shaders CONFIGURE_DEPENDS
 		${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets/Shaders/*)
 	if(GE_WEB_MATERIAL_COOK AND GE_PYTHON3)
+		# A single build rule launches a pool of external shader compilers.
+		# Limit that pool independently of the build system's parallelism.
+		set(GE_WEB_EDITOR_MATERIAL_JOBS "" CACHE STRING "Concurrent web editor material cooks (empty uses tool default)")
+		set(_ge_webeditor_cook_jobs)
+		set(_ge_webeditor_stage_dependency)
+		if(GE_WEB_MANAGED_EDITOR AND GE_WEB_EDITOR_PREVIEW_LINK)
+			list(APPEND _ge_webeditor_cook_jobs --web-stage-cache ${CMAKE_BINARY_DIR}/WebEditorStageCache)
+			# A removed material or include can change the lookup result even
+			# when none of the remaining files have a newer timestamp.
+			set(_ge_material_list "${CMAKE_CURRENT_BINARY_DIR}/WebEditorMaterialSources.txt")
+			file(GENERATE OUTPUT "${_ge_material_list}" CONTENT
+				"${_ge_webeditor_material_sources};${_ge_webeditor_seed_materials};${_ge_webeditor_ddgi_materials};${_ge_webeditor_procthreetree_shaders}")
+			set(_ge_webeditor_stage_dependency ${CMAKE_SOURCE_DIR}/Tools/ShaderCook/preview_material_stages.py
+				"${_ge_material_list}")
+		endif()
+		if(NOT GE_WEB_EDITOR_MATERIAL_JOBS STREQUAL "")
+			list(APPEND _ge_webeditor_cook_jobs --jobs "${GE_WEB_EDITOR_MATERIAL_JOBS}")
+		endif()
 		add_custom_command(OUTPUT ${_ge_webeditor_material_stamp}
 			# Rebuilt from nothing: the cache is content-addressed, so stale
 			# siblings never collide — they ship as dead weight in the preload.
 			COMMAND ${CMAKE_COMMAND} -E rm -rf ${GE_WEB_EDITOR_MATERIAL_CACHE}
 			COMMAND ${GE_WEB_MATERIAL_COOK}
+				${_ge_webeditor_cook_jobs}
 				--project ${CMAKE_SOURCE_DIR}/Tools/Web/smoke-project
 				--scan ${CMAKE_SOURCE_DIR}/Tools/Web/ddgi-sponza-project/Assets
 				--scan-alias ddgi-sponza-project
@@ -1682,7 +1731,8 @@ if(EMSCRIPTEN)
 			DEPENDS
 				${GE_WEB_MATERIAL_COOK}
 				${CMAKE_SOURCE_DIR}/Tools/ShaderCook/shadercook.py
-				${_ge_webeditor_shader_sources}
+				${_ge_webeditor_stage_dependency}
+				${_ge_webeditor_material_sources}
 				${_ge_webeditor_seed_materials} ${_ge_webeditor_ddgi_materials}
 				${_ge_webeditor_procthreetree_shaders}
 			COMMENT "Cooking the web editor's material variants (seed project + built-in default PBR)"
@@ -1743,6 +1793,7 @@ if(EMSCRIPTEN)
 	set(_ge_webeditor_preload
 		"SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/Assets@/Assets"
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Engine/Modules/UI/Assets/UI@/Assets/UI"
+		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Engine/Assets/Textures/Moss/Brush.png@/Assets/Textures/Moss/Brush.png"
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Engine/Assets/SkeletonProfiles@/Assets/SkeletonProfiles"
 		# The UI faces ship cut down here, and only here: full Roboto is ten
 		# faces of ~2770 codepoints each, 1.9 MB of the compressed payload,
@@ -1862,18 +1913,21 @@ if(EMSCRIPTEN)
 			"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Tools/Web/ddgi-sponza-project@/SeedProject/DDGISponza"
 			"SHELL:--exclude-file ${CMAKE_SOURCE_DIR}/Tools/Web/ddgi-sponza-project/.Cache/*")
 	endif()
-	# Preloaded content is baked into WebEditor.data at LINK time, and a link
-	# depends on objects, not on the files the packager reads. Edit an icon, a
-	# stylesheet or a font and ninja sees nothing to do: the build succeeds and
-	# ships the previous package. Listing the packaged trees as link
-	# dependencies is what makes an asset edit relink; CONFIGURE_DEPENDS
-	# re-globs when files are added or removed.
+	# Scene View references these brushes by their install-relative paths.
+	foreach(_ge_brush IN ITEMS Feather Gold Silver Star)
+		set(_ge_texture "Textures/Moss/${_ge_brush}.png")
+		list(APPEND _ge_webeditor_preload "SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Engine/Assets/${_ge_texture}@/Assets/${_ge_texture}")
+	endforeach()
+	list(REMOVE_DUPLICATES _ge_webeditor_preload)
+	# Track additions and removals as well as file edits. Managed previews
+	# package these trees independently of the WebAssembly link.
 	file(GLOB_RECURSE _ge_webeditor_preload_files CONFIGURE_DEPENDS
 		"${CMAKE_CURRENT_SOURCE_DIR}/Assets/*"
 		"${CMAKE_SOURCE_DIR}/Engine/Modules/UI/Assets/UI/*"
 		"${CMAKE_CURRENT_SOURCE_DIR}/WebFonts/*"
 		"${CMAKE_CURRENT_SOURCE_DIR}/ProjectTemplates/*"
 		"${CMAKE_SOURCE_DIR}/Engine/Assets/SkeletonProfiles/*"
+		"${CMAKE_SOURCE_DIR}/Engine/Assets/Textures/Moss/*"
 		"${CMAKE_SOURCE_DIR}/Tools/Web/smoke-project/Assets/*"
 		"${CMAKE_SOURCE_DIR}/Tools/Web/smoke-project/game.config"
 		"${CMAKE_SOURCE_DIR}/Tools/Web/smoke-project/ASSET_PROVENANCE.md"
@@ -1898,17 +1952,36 @@ if(EMSCRIPTEN)
 			"${CMAKE_SOURCE_DIR}/Tools/Web/ddgi-sponza-project/.seed-revision")
 		list(APPEND _ge_webeditor_preload_files ${_ge_webeditor_parity_preload_files})
 	endif()
-	# Ninja must relink when an input is removed even if the remaining files are unchanged.
+	# A removal changes the manifest even if the remaining files are unchanged.
 	list(SORT _ge_webeditor_preload_files)
 	set(_ge_webeditor_preload_manifest "${CMAKE_CURRENT_BINARY_DIR}/WebEditorPreloads.txt")
 	string(REPLACE ";" "\n" _ge_webeditor_preload_list "${_ge_webeditor_preload_files}")
 	file(GENERATE OUTPUT "${_ge_webeditor_preload_manifest}" CONTENT "${_ge_webeditor_preload_list}\n")
-	set_property(TARGET WebEditor APPEND PROPERTY
-		LINK_DEPENDS "${_ge_webeditor_preload_files};${_ge_webeditor_preload_manifest}")
-	# The cooked shader tree is generated, so the glob above cannot see it. Its
-	# stamp stands in: recook, relink, repackage.
-	set_property(TARGET WebEditor APPEND PROPERTY
-		LINK_DEPENDS "${_ge_webeditor_cook_stamp}")
+	if(GE_WEB_MANAGED_EDITOR AND GE_WEB_EDITOR_PREVIEW_LINK)
+		set(_ge_preview_assets "${CMAKE_CURRENT_BINARY_DIR}/PreviewAssets")
+		set(_ge_preview_spec "${CMAKE_CURRENT_BINARY_DIR}/PreviewPreloads.txt")
+		string(REPLACE ";" "\n" _ge_preview_options "${_ge_webeditor_preload}")
+		file(GENERATE OUTPUT "${_ge_preview_spec}" CONTENT "${_ge_preview_options}\n")
+		set(_ge_packager "${CMAKE_SOURCE_DIR}/Tools/Web/link_managed_editor.py")
+		add_custom_command(OUTPUT "${_ge_preview_assets}/ready"
+			BYPRODUCTS "${_ge_preview_assets}/assets.js" "${_ge_preview_assets}/dotnet.native.data" "${_ge_preview_assets}/assets.js.metadata"
+			COMMAND "${GE_PYTHON3}" "${_ge_packager}" --pack-preview-assets "${_ge_preview_spec}"
+				"${CMAKE_CXX_COMPILER}" "${_ge_preview_assets}" "$<TARGET_FILE_DIR:WebEditor>/_framework"
+			COMMAND ${CMAKE_COMMAND} -E touch "${_ge_preview_assets}/ready"
+			DEPENDS "${_ge_preview_spec}" "${_ge_packager}" "${_ge_webeditor_preload_manifest}"
+				${_ge_webeditor_preload_files} ${_ge_webeditor_material_stamp} ${_ge_webeditor_cook_stamp} ${_ge_tree_albedo_stamp}
+			COMMENT "Packaging WebEditor preview assets" VERBATIM)
+		add_custom_target(WebEditorPreviewAssets DEPENDS "${_ge_preview_assets}/ready")
+		add_dependencies(WebEditor WebEditorPreviewAssets)
+		# Keep the SDK's WasmFS loader, but give it only a one-byte bootstrap.
+		# The independently packaged archive, paths and offsets are installed
+		# in the staged framework after publish and on each asset-only build.
+		file(GENERATE OUTPUT "${_ge_preview_assets}/loader.txt" CONTENT "1")
+		set(_ge_webeditor_preload "SHELL:--preload-file ${_ge_preview_assets}/loader.txt@/Preview/loader.txt")
+	else()
+		set_property(TARGET WebEditor APPEND PROPERTY
+			LINK_DEPENDS "${_ge_webeditor_preload_files};${_ge_webeditor_preload_manifest};${_ge_webeditor_cook_stamp}")
+	endif()
 
 	if(GE_WEB_SHADER_COMPILER_DIR)
 		include("${CMAKE_SOURCE_DIR}/cmake/BrowserShaderCompiler.cmake")
@@ -1939,7 +2012,6 @@ if(EMSCRIPTEN)
 		"SHELL:-s EXPORTED_RUNTIME_METHODS=FS"
 		"SHELL:-s INITIAL_MEMORY=512MB"
 		"SHELL:--shell-file ${GE_WEB_SHELL}")
-	option(GE_WEB_MANAGED_EDITOR "Host C# GameSystems in the web editor" OFF)
 	if(GE_WEB_MANAGED_EDITOR)
 		if(GE_WASM_SINGLE_THREAD OR NOT CMAKE_GENERATOR MATCHES "Ninja|Makefiles")
 			message(FATAL_ERROR "The managed web editor requires a threaded wasm build with Ninja or Make.")
@@ -1948,13 +2020,15 @@ if(EMSCRIPTEN)
 			"-Wl,--wrap=emscripten_proxy_sync_with_ctx"
 			"-Wl,--wrap=emscripten_proxy_sync"
 			"-Wl,--wrap=emscripten_futex_wait")
+		target_sources(WebEditor PRIVATE Source/DebugServer/WebPreview.cpp)
+		set_property(SOURCE Source/PlayMode/PlayModeManager.cpp APPEND PROPERTY COMPILE_DEFINITIONS GE_WEB_MANAGED_EDITOR=1)
 		find_program(GE_WEB_DOTNET NAMES dotnet REQUIRED)
 		set(_ge_managed_web_root "${CMAKE_SOURCE_DIR}/Managed/Scripting.Web")
 		set(_ge_managed_web_host "${_ge_managed_web_root}/EditorHost")
 		set(_ge_managed_web_linker "${CMAKE_SOURCE_DIR}/Tools/Web/link_managed_editor.py")
 		set(_ge_managed_web_sources "${CMAKE_SOURCE_DIR}/Managed/Directory.Build.props")
 		foreach(source_dir Scripting.Web Scripting.Runtime Scripting.ABI Scripting.Bindings
-			ECS.ABI Common SourceGenerators/EntitySystemGenerator)
+			ECS.ABI Platform.ABI Common SourceGenerators/EntitySystemGenerator)
 			set(source_dir "${CMAKE_SOURCE_DIR}/Managed/${source_dir}")
 			file(GLOB_RECURSE managed_sources CONFIGURE_DEPENDS "${source_dir}/*.cs" "${source_dir}/*.csproj")
 			list(FILTER managed_sources EXCLUDE REGEX "/(bin|obj)/")
@@ -1965,7 +2039,7 @@ if(EMSCRIPTEN)
 		target_link_libraries(WebEditorEcsAbi PRIVATE Engine)
 		target_compile_definitions(WebEditorEcsAbi PRIVATE GE_SCRIPTING_BUILD)
 		set_target_properties(WebEditorEcsAbi PROPERTIES PREFIX "" OUTPUT_NAME "GameEngine.ECS.ABI")
-		target_link_libraries(WebEditor PRIVATE WebEditorEcsAbi)
+		target_link_libraries(WebEditor PRIVATE WebEditorEcsAbi WebScriptAbi)
 		set_property(SOURCE Source/WebMain.cpp Source/Scripting/ScriptStatusIndicator.cpp
 			Source/Panels/ProjectPicker/ProjectPickerModal.cpp
 			APPEND PROPERTY COMPILE_DEFINITIONS GE_WEB_MANAGED_EDITOR=1)
@@ -1973,10 +2047,41 @@ if(EMSCRIPTEN)
 		if(GE_WASM_SYMBOL_NAMES)
 			set(_ge_managed_symbol_option "--keep-symbols;")
 		endif()
+		if(GE_WEB_EDITOR_PREVIEW_LINK)
+			# Cache stable third-party and standard headers across individual editor
+			# edits. Keep project headers out so a game change cannot rebuild the PCH.
+			target_precompile_headers(WebEditor PRIVATE
+				"$<$<COMPILE_LANGUAGE:CXX>:<nlohmann/json.hpp$<ANGLE-R>>"
+				"$<$<COMPILE_LANGUAGE:CXX>:<span$<ANGLE-R>>"
+				"$<$<COMPILE_LANGUAGE:CXX>:<unordered_set$<ANGLE-R>>"
+				"$<$<COMPILE_LANGUAGE:CXX>:<filesystem$<ANGLE-R>>")
+			string(APPEND _ge_managed_symbol_option "--preview-link;--preview-assets;${_ge_preview_assets};")
+		endif()
 		set_property(TARGET WebEditor PROPERTY CXX_LINKER_LAUNCHER
 			"${GE_PYTHON3};${_ge_managed_web_linker};${_ge_managed_symbol_option}--dotnet;${GE_WEB_DOTNET};--project;${_ge_managed_web_host}/Lucia.Web.Editor.csproj;--shaderpkg-dir;${GE_WEB_SHADERPKG_DIR};--material-cache;${GE_WEB_EDITOR_MATERIAL_CACHE};--")
+		# The browser imports this module directly. An edit must refresh the staged file
+		# without invoking dotnet publish or relinking the WebAssembly engine.
+		set(_ge_stage_host ${CMAKE_COMMAND} -E copy_if_different)
+		if(GE_WEB_EDITOR_PREVIEW_LINK)
+			# Commit and dirty-state changes refresh the host without changing the native object.
+			set_property(SOURCE Source/Editor/Application/EditorVersion.cpp
+				APPEND PROPERTY COMPILE_DEFINITIONS GE_WEB_PREVIEW_BUILD_COMMIT=1)
+			set(_ge_stage_host "${GE_PYTHON3}" "${_ge_managed_web_linker}" --stage-preview-host
+				"${GE_BUILD_COMMIT_INCLUDE_DIR}/BuildInfo/BuildCommit.h")
+		endif()
+		add_custom_target(WebEditorHostModule
+			COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:WebEditor>"
+			COMMAND ${_ge_stage_host}
+				"${_ge_managed_web_host}/main.mjs" "$<TARGET_FILE_DIR:WebEditor>/WebEditorManaged.mjs"
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different
+				"${_ge_managed_web_host}/recovery.mjs" "$<TARGET_FILE_DIR:WebEditor>/recovery.mjs"
+			VERBATIM)
+		if(GE_WEB_EDITOR_PREVIEW_LINK)
+			add_dependencies(WebEditorHostModule BuildCommit)
+		endif()
+		add_dependencies(WebEditor WebEditorHostModule)
 		set_property(TARGET WebEditor APPEND PROPERTY LINK_DEPENDS
-			"${_ge_managed_web_linker};${CMAKE_SOURCE_DIR}/Tools/Web/builtin_shader_cook.py;${_ge_managed_web_host}/main.mjs;${_ge_managed_web_sources};${CMAKE_SOURCE_DIR}/VERSION")
+			"${_ge_managed_web_linker};${CMAKE_SOURCE_DIR}/Tools/Web/builtin_shader_cook.py;${_ge_managed_web_sources};${CMAKE_SOURCE_DIR}/VERSION")
 	else()
 		# The checkMailbox defer patch (see the ASYNCIFY note above): classic
 		# asyncify's rewind window must not run the pthread mailbox pump.
@@ -2530,12 +2635,15 @@ if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     if(APPLE)
         set(_ge_collaboration_dest "$<TARGET_FILE_DIR:Editor>/../Resources/Tools/SceneCollaboration")
     endif()
-    set(_ge_collaboration_files invite.mjs relay.mjs room.css room.html room.js)
+    set(_ge_collaboration_files call-media.mjs directions.mjs invite.mjs live-pen.mjs relay.mjs room.css room.html room.js)
     list(TRANSFORM _ge_collaboration_files PREPEND "${_ge_collaboration_source}/")
-    set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS "${_ge_collaboration_files}")
+    set(_ge_collaboration_logo "${CMAKE_SOURCE_DIR}/Tools/Web/lucia-editor-logo.webp")
+    set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS "${_ge_collaboration_files}" "${_ge_collaboration_logo}")
     add_custom_command(TARGET Editor POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_ge_collaboration_dest}"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_ge_collaboration_files} "${_ge_collaboration_dest}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_ge_collaboration_dest}/../Web"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_ge_collaboration_logo}" "${_ge_collaboration_dest}/../Web/"
         COMMENT "Staging the local collaboration relay"
         VERBATIM)
 endif()
@@ -2609,7 +2717,12 @@ if(NOT GE_MOBILE AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     set_target_properties(StageMediaWorkspaceHosts PROPERTIES FOLDER "Apps/Editor")
     add_dependencies(Editor StageMediaWorkspaceHosts)
 endif()
-set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS "${_ge_localization_assets}")
+# The host stages both package assets and the assistant prebuilt after linking.
+# An order-only dependency builds the new module but leaves the old panel in the app.
+file(GLOB_RECURSE _ge_assistant_assets CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/*")
+set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS
+    "${_ge_localization_assets}" "${_ge_assistant_assets}" "$<TARGET_FILE:GePkgModule_AiAssistantEditor>")
 
 # On Linux, the staging step above copies libGameEngine.Native.so into the exe
 # directory, but the dynamic linker loads it from cmake-build/lib/ via RPATH.

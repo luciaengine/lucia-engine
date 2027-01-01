@@ -906,6 +906,21 @@ TEST_F(SceneLoaderTest, AGpuBoundFrameGivesItsWaitToTheResolveSlice)
     step.Complete();
 }
 
+TEST_F(SceneLoaderTest, PrimarySceneFollowsReplacementAndSurvivesFailedReads)
+{
+    EXPECT_TRUE(Loader().GetPrimaryScene().empty());
+    ASSERT_TRUE(Show("Scenes/A.scene"));
+    EXPECT_EQ(Loader().GetPrimaryScene(), "Scenes/A.scene");
+    Loader().Load({.Scene = "Scenes/Missing.scene"});
+    EXPECT_EQ(Loader().GetPrimaryScene(), "Scenes/A.scene");
+    ASSERT_TRUE(TickUntil([&] { return !Loader().IsLoading(); }));
+    EXPECT_EQ(Loader().GetPrimaryScene(), "Scenes/A.scene");
+    ASSERT_TRUE(Show("Scenes/B.scene"));
+    EXPECT_EQ(Loader().GetPrimaryScene(), "Scenes/B.scene");
+    SceneLoaderTestAccess::Shutdown(Loader());
+    EXPECT_TRUE(Loader().GetPrimaryScene().empty());
+}
+
 TEST_F(SceneLoaderTest, AnAdditiveLoadAddsItsEntitiesAndKeepsTheWorldAndItsTick)
 {
     ASSERT_TRUE(Show("Scenes/A.scene"));
@@ -920,6 +935,7 @@ TEST_F(SceneLoaderTest, AnAdditiveLoadAddsItsEntitiesAndKeepsTheWorldAndItsTick)
     EXPECT_TRUE(Holds("A")) << "an additive load keeps the entities that the world holds";
     EXPECT_TRUE(Holds("Town gate"));
     EXPECT_TRUE(Holds("Town well"));
+    EXPECT_EQ(Loader().GetPrimaryScene(), "Scenes/A.scene");
     EXPECT_EQ(world->GetEntityCount(), entitiesBefore + 2);
     const uint64_t tick = world->GetSimulationClock().GetTick();
     EXPECT_GE(tick, tickBefore) << "the world's clock runs on through an additive load";

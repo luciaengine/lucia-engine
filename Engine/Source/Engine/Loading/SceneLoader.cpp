@@ -57,6 +57,9 @@ void ReadOnWorker(SceneLoadState& state)
     state.Read = Scene::ReadSceneDocument(state.SceneFile, state.ReadOptions);
     if (state.Read)
     {
+        auto& engine = EngineCore::GetInstance();
+        if (engine.GetJobSystem().GetWorkerCount() > 0)
+            (void)Scene::PrewarmSceneDocumentAssets(state.Read.Document, engine.GetAssetManager());
         if (state.Read.Timings.UsedBinarySnapshot)
             Logger::Log::Info("SceneLoad: '{}' used the binary scene snapshot", state.SceneFile.generic_string());
         state.ReadTicket.Complete();
@@ -234,6 +237,7 @@ void SceneLoader::Tick(Clock::time_point now, Microseconds gpuWait)
 
 void SceneLoader::Shutdown()
 {
+    m_PrimaryScene.clear();
     m_Queued.clear();
     m_CancelAllAtNextTick.reset();
     if (const std::shared_ptr<SceneLoadState> current = EndCurrent(); current && IsReadInFlight(*current))
@@ -412,6 +416,10 @@ void SceneLoader::Instantiate()
         Scene::SceneEngineEmbedMaterializer materializer(engine.GetAssetManager());
         result = Scene::InstantiateSceneDocument(
             *world, state.Read.Document, {.ClearWorldFirst = !additive, .EmbedMaterializer = &materializer});
+        if (!additive && result)
+            m_PrimaryScene = state.Request.Scene;
+        else if (result.Error && result.Error->worldCleared)
+            m_PrimaryScene.clear();
         cancelAll = worldWork.End();
     }
     // The world keeps no reference into the document. Release it, so that a held operation does

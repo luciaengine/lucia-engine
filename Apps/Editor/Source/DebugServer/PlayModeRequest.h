@@ -7,6 +7,12 @@
 #include <cstdint>
 #include <string>
 
+namespace GameEngine
+{
+class EditorDebugServer;
+void RegisterCreatorPlayChanges(EditorDebugServer& server, Editor::PlayModeManager* playMode);
+} // namespace GameEngine
+
 namespace GameEngine::Editor
 {
 

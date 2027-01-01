@@ -444,6 +444,41 @@ protected:
 
 } // namespace
 
+TEST_F(ProcThreeTreeServiceTest, QueuedVariantKeepsCpuMetadataAfterHeadlessInitialization)
+{
+    auto& service = ProcThreeTreeService::Get();
+    service.Shutdown();
+    const std::string recipe = R"({"species":"English Oak","seed":334,"resolution":128,"detail":"balanced"})";
+    Components::ProcThreeTree comp{};
+    comp.GenerateLODs = false;
+    comp.LodProfile = Components::ProcThreeTreeLodProfile::Mobile;
+    comp.WindEnabled = false;
+    comp.GenerateColliders = true;
+    const uint64_t hash = ComputeVariantHash(comp, recipe);
+    service.EnqueueAsyncBuild(1u, ECS::EntityHandle{1u, 1u}, hash, comp, recipe,
+                              /*interactivePreview=*/false, /*generateMaps=*/false);
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < deadline && service.CompletedVariantBuildCount() == 0u)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ASSERT_EQ(service.CompletedVariantBuildCount(), 1u);
+    EXPECT_EQ(service.CommitCompletedVariantBuilds(), 0u);
+    EXPECT_EQ(service.FindVariant(hash).Hash, 0u);
+
+    service.Initialize(nullptr);
+    ASSERT_EQ(service.CommitCompletedVariantBuilds(), 1u);
+    EXPECT_EQ(service.CommitCompletedVariantBuilds(), 0u);
+    const auto variant = service.TryAcquireCachedVariant(hash);
+    ASSERT_EQ(variant.Hash, hash);
+    EXPECT_EQ(variant.GeometryHash, ComputeGeometryHash(comp, recipe));
+    EXPECT_GT(variant.VertexCount, 0u);
+    EXPECT_GT(variant.TriangleCount, 0u);
+    EXPECT_GT(variant.Bounds.halfExtents.y, 0.0f);
+    EXPECT_FALSE(variant.Colliders.empty());
+    EXPECT_FALSE(variant.Combined.IsValid());
+    service.ReleaseVariant(hash);
+}
+
 TEST_F(ProcThreeTreeServiceTest, ReacquiringReleasedVariantWithinGraceWindowSkipsRebuild)
 {
     auto& service = ProcThreeTreeService::Get();
@@ -2133,4 +2168,22 @@ TEST(ProcThreeTreeBranchWelderTest, PreservedVertexColorsPackJointWeightIntoAlph
         EXPECT_TRUE(sawBlendedAlpha)
             << "Expected welded vertex-colored collar vertices to pack (1 - jointWeight) into Color0.a";
     }
+}
+
+TEST(StylizedVegetation, NativeRecipeCreatesAnimatedParts)
+{
+    constexpr auto kRecipe = R"({"kind":"stylized","specimen":0,"species":"Ancient oak","seed":137,"output":"model"})";
+    GenerationOptions options;
+    options.GenerateLODs = false;
+    GeneratedAsset asset;
+    std::string reason;
+    std::string error;
+    ASSERT_TRUE(TryGenerateAssetNative(kRecipe, options, asset, reason, error)) << reason << error;
+    EXPECT_EQ(asset.Kind, "stylized");
+    EXPECT_FALSE(asset.Wood.Vertices.empty());
+    EXPECT_FALSE(asset.Foliage.Vertices.empty());
+    EXPECT_TRUE(asset.BarkMaps.HasData());
+    EXPECT_TRUE(asset.LeafMaps.HasData());
+    EXPECT_EQ(asset.Foliage.TexCoords1.size(), asset.Foliage.Vertices.size() * 2);
+    EXPECT_FALSE(asset.Colliders.empty());
 }

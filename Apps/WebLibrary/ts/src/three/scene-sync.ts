@@ -430,7 +430,9 @@ export class SceneSync {
 
     private syncMesh(object: ThreeObject3D, stamp: number): void {
         const entry = this.entry(object, stamp);
-        if (object.isInstancedMesh && !object.isSkinnedMesh && !object.morphTargetInfluences) {
+        // Native hosts without the bulk ABI use InstancedDraws, even at count one.
+        if (object.isInstancedMesh && !object.isSkinnedMesh && !object.morphTargetInfluences &&
+            typeof this.m_Scene.bridge.abi.ge_instance_batch_create === 'function') {
             this.syncInstancedMesh(object as ThreeInstancedMesh, entry);
             return;
         }
@@ -439,7 +441,7 @@ export class SceneSync {
         // Validates GeometryCache and MaterialCache once per unique geometry/material per frame
         // (via `stamp`) so attribute, drawRange, and non-versioned material edits still apply
         // while avoiding DrawList / part-array allocations.
-        if (object.isMesh && !object.isBatchedMesh && !object.isSkinnedMesh && !object.isLine &&
+        if (object.isMesh && !object.isInstancedMesh && !object.isBatchedMesh && !object.isSkinnedMesh && !object.isLine &&
             !object.isPoints && !object.isSprite && !object.morphTargetInfluences &&
             !Array.isArray(object.material) && entry.parts.length === 1 &&
             object.geometry && object.geometry === entry.cachedGeometry && object.material === entry.cachedMaterial &&
@@ -476,7 +478,7 @@ export class SceneSync {
         }
         const draws = this.drawsOf(object, entry);
         const created = this.bindDraws(entry, draws);
-        if (object.isMesh && !object.isBatchedMesh && !object.isSkinnedMesh && !object.isLine &&
+        if (object.isMesh && !object.isInstancedMesh && !object.isBatchedMesh && !object.isSkinnedMesh && !object.isLine &&
             !object.isPoints && !object.isSprite && !object.morphTargetInfluences &&
             !Array.isArray(object.material) && entry.parts.length === 1 && object.material &&
             object.material.visible) {

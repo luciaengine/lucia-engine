@@ -49,6 +49,15 @@ set_target_properties(ProcThreeTreeUpstreamNative PROPERTIES
     CXX_EXTENSIONS OFF
     FOLDER "Packages/procthreetree")
 target_compile_features(ProcThreeTreeUpstreamNative PRIVATE cxx_std_23)
+if(EMSCRIPTEN)
+    # The C API catches missing optional recipe fields (e.g. "variant") and
+    # returns TG_ERROR_NOT_FOUND. Without these handlers Emscripten unwinds
+    # the preview worker instead. Keep catch instrumentation local to the two
+    # translation units implementing the error-code boundary.
+    set_property(SOURCE upstream-native/src/api.cpp upstream-native/pbr/src/api.cpp
+        APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
+    target_link_options(ProcThreeTreeUpstreamNative INTERFACE -fexceptions)
+endif()
 target_include_directories(ProcThreeTreeUpstreamNative
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/upstream-native/include"
@@ -67,6 +76,29 @@ else()
 endif()
 
 add_library(ProcThreeTreeCore STATIC
+    Core/Stylized/AncientOak.cpp
+    Core/Stylized/Canopy.cpp
+    Core/Stylized/CherryGrove.cpp
+    Core/Stylized/GiantSequoia.cpp
+    Core/Stylized/FloweringCherry.cpp
+    Core/Stylized/ConceptColor.h
+    Core/Stylized/ConceptRules.h
+    Core/Stylized/MaterialStudy.cpp
+    Core/Stylized/MaterialStudy.h
+    Core/Stylized/PlantLighting.cpp
+    Core/Stylized/PlantBuilder.cpp
+    Core/Stylized/PlantBuilder.h
+    Core/Stylized/PlantCycle.h
+    Core/Stylized/PlantIllustration.cpp
+    Core/Stylized/PlantIllustration.h
+    Core/Stylized/Rock.cpp
+    Core/Stylized/Understory.cpp
+    Core/Stylized/VegetationSheet.cpp
+    Core/Stylized/Vegetation.cpp
+    Core/Stylized/Vegetation.h
+    Core/Stylized/VegetationPaint.cpp
+    Core/Stylized/VegetationPaint.h
+    Core/Stylized/VegetationStyle.cpp
     Core/ProcThreeTreeBranchWelder.cpp
     Core/ProcThreeTreeBranchWelder.h
     Core/ProcThreeTreeComponent.h
@@ -94,14 +126,19 @@ target_compile_features(ProcThreeTreeCore PUBLIC cxx_std_20)
 target_include_directories(ProcThreeTreeCore
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/Core")
-target_compile_definitions(ProcThreeTreeCore PUBLIC
-    GE_PROCTHREETREE_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+# Web exports resolve the catalog atlas under the preloaded /Packages mount.
+if(EMSCRIPTEN)
+    target_compile_definitions(ProcThreeTreeCore PUBLIC GE_PROCTHREETREE_SOURCE_ROOT="/")
+else()
+    target_compile_definitions(ProcThreeTreeCore PUBLIC GE_PROCTHREETREE_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+endif()
 target_link_libraries(ProcThreeTreeCore
     PUBLIC
         Engine
         nlohmann_json::nlohmann_json
     PRIVATE
         Image
+        Noise
         ProcThreeTreeUpstreamNative)
 
 # Optional Rust matsynth-ffi static library (MPL-2.0, isolated under Rust/).
@@ -180,12 +217,13 @@ endif()
 if(NOT EMSCRIPTEN AND BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
     add_executable(ProcThreeTreeTests
         Tests/ProcThreeTreeTests.cpp
+        Tests/StylizedVegetationTests.cpp
         Native/ProcThreeTreeService.cpp)
     set_target_properties(ProcThreeTreeTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")
     target_compile_features(ProcThreeTreeTests PRIVATE cxx_std_20)
-    target_include_directories(ProcThreeTreeTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Native")
+    target_include_directories(ProcThreeTreeTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Native" "${CMAKE_SOURCE_DIR}/Tests")
     target_link_libraries(ProcThreeTreeTests PRIVATE
         Engine
         ProcThreeTreeCore

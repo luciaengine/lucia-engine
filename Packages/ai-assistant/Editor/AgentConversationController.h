@@ -75,6 +75,11 @@ public:
     /// queued, when `text` is longer than Conversation::kMaxMessageBytes: a prompt is refused whole, never cut.
     bool Send(std::string text, SentMarkups markups, std::vector<PromptFile> files, std::string model,
               std::string effort);
+    /// Starts a private, single-turn suggestion with no editor tools, conversation history or session.
+    /// Use Update to drain it and Stop to cancel. A null result means the request was refused.
+    static std::unique_ptr<AgentConversationController> Preview(std::shared_ptr<IAgentProvider> provider,
+        std::string instructions, std::string text, std::vector<PromptFile> images, std::string model,
+        std::string effort);
     /// Sends the prompt of the failed reply at `messageIndex` again as a new turn,
     /// answered by the same connection (and so the same local session), model and effort.
     /// The failed reply stays, marked Retried, and is retried once: does nothing for
@@ -199,6 +204,7 @@ private:
     std::string m_BrowserEndpoint;
     uint64_t m_BrowserSetupGeneration = 0;
 #endif
+    std::string m_PreviewInstructions;
     ProviderLookup m_Lookup;
     std::string m_ProviderId;
     Conversation m_Conversation;

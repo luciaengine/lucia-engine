@@ -33,6 +33,17 @@ The editor never imports a model just to find its materials. Each time a model l
 
 ## Players
 
+Native Players that draw static meshes can limit background shader work before they load a project.
+
+```cpp title="Limit runtime material warm-up to static color passes"
+#include "Engine/Rendering/MaterialPrewarmPolicy.h"
+
+using namespace GameEngine::Engine::Renderer;
+SetMaterialPrewarmPolicy(MaterialPrewarmPolicy::StaticColor);
+```
+
+`StaticColor` warms the world color pass with and without tangents, including the scene color grab for glass. Other variants can compile on first draw, which can delay their appearance. The default `Full` policy warms the complete set described above. Changing the policy leaves queued jobs and the desktop export cook unchanged.
+
 A packaged game's content is read-only. Loading one of its models records nothing, so its install folder keeps exactly what was shipped, and the warm-up skips its materials. A development Player running from a project folder warms that project the same way the editor does.
 
 A desktop export cooks the project's material variants ahead of time, with the `MaterialVariantCook` tool from the `Tools` folder next to the editor, and ships them in a read-only shader cache in the game's content folder: `Contents/Resources/.Cache/Shaders` inside a macOS app, `.Cache/Shaders` next to the executable on Windows and Linux. The game looks a shader up there first, then in its own cache in the user's data folder. A variant the cook did not produce compiles on first use and is written to the user's cache, never into the game's folder. The cook keeps its work in the project's `.Build/MaterialVariantCook` folder, so the next export compiles only what changed. The editor build stages the tool. An export that cannot find it stops and names the fix. A variant that fails to cook is named in the warnings too, and compiles when the game first draws it.

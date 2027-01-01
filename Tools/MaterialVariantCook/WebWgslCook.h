@@ -43,6 +43,7 @@ bool CookWebWgslIntoPackage(const WebWgslCookRequest& request, std::string& outE
 // nothing else. Returns one error per request, in request order, empty where the
 // request cooked; a cooked request's scratch directory is removed, a failed one's
 // is kept because its error names the files in it.
-std::vector<std::string> CookWebWgslBatch(const std::vector<WebWgslCookRequest>& requests, size_t jobs);
+std::vector<std::string> CookWebWgslBatch(const std::vector<WebWgslCookRequest>& requests, size_t jobs,
+                                          const std::filesystem::path& stageCache = {});
 
 } // namespace GameEngine::Tools

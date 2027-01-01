@@ -12,8 +12,11 @@
 #include "Assets/ModelAsset.h"
 #include "Components/Animation/AnimatorRef.h"
 #include "Components/Animation/SkeletonRef.h"
+#include "Components/Rendering/LocalBounds.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/SkinnedMeshRenderer.h"
+#include "Components/Transform.h"
+#include "ECS/ChangeFilter.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECSModules/Rendering/RenderingLoop.h"
@@ -22,6 +25,7 @@
 #include "Engine/Rendering/MaterialSystemTesting.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/ModelRenderSetup.h"
+#include "Engine/Rendering/RenderOrigin.h"
 #include "Engine/Rendering/SceneBuildPump.h"
 #include "Engine/Rendering/SceneResolveService.h"
 #include "JobSystem/TaskHandle.h"
@@ -30,6 +34,7 @@
 #include "Rendering/Materials/MaterialBuildContext.h"
 #include "Rendering/Materials/Shader/ShaderComposer.h"
 #include "Source/Materials/Shader/ShaderSourceCache.h"
+#include "Scene/SceneIO.h"
 #include "StagedTestPaths.h"
 
 #include <atomic>
@@ -50,8 +55,13 @@ namespace
 class SceneResolveServiceTest : public Testing::HeldAssetImportFixture
 {
   protected:
+    const bool m_PreviousDeferredLoading = GetDeferredDisabledRendererLoading();
+    const bool m_PreviousOffscreenLoading = GetDeferredOffscreenMaterialLoading();
+
     void TearDown() override
     {
+        SetDeferredDisabledRendererLoading(m_PreviousDeferredLoading);
+        SetDeferredOffscreenMaterialLoading(m_PreviousOffscreenLoading);
         // A throw that no job took must not reach the next test, and no job may stay held.
         SetNextSurfaceParseJobThrowsForTesting(false);
         SetSurfaceParseJobsHeldForTesting(false);
@@ -65,6 +75,32 @@ class SceneResolveServiceTest : public Testing::HeldAssetImportFixture
         if (!materialGuid.IsNull())
             meshRenderer.materialAssetGuid.Set(materialGuid);
         return world.Create<Components::MeshRenderer>(meshRenderer).GetHandle();
+    }
+
+    Rendering::ViewId AddViewAt(float x)
+    {
+        auto& views = m_Services->Views();
+        const auto camera = views.AllocateCamera("Resolve camera");
+        Rendering::CameraData data{};
+        data.view = Mathematics::Matrix4x4::Identity();
+        data.view[3][0] = -x;
+        data.proj = Mathematics::Matrix4x4::Identity();
+        data.viewProj = data.view;
+        SetCameraEye(data, Mathematics::WorldPosition{x, 0.0, 0.0});
+        views.SetCameraData(camera, data, {0.1f, 1.0f});
+        return views.AllocateView("Resolve view", camera);
+    }
+
+    ECS::EntityHandle SpawnDistant(ECS::World& world, const GUID& material, const GUID& model = GUID::Null())
+    {
+        const auto entity = Spawn(world, model, material);
+        world.GetComponentForWrite<Components::MeshRenderer>(entity)->shadowCasting = Components::ShadowCasting::Off;
+        Components::WorldTransform pose{};
+        pose.Position = Mathematics::WorldPosition{4096.0, 0.0, 0.5};
+        pose.Version = 1;
+        world.AddComponentImmediate(entity, pose);
+        world.AddComponentImmediate(entity, Components::LocalBounds{});
+        return entity;
     }
 
     static uint64 MeshHandle(ECS::World& world, ECS::EntityHandle entity)
@@ -277,6 +313,230 @@ TEST_F(SceneResolveServiceTest, TheResolveRegistersAModelWithTheMeshHashesItsLoa
         ASSERT_NE(entry, nullptr) << "submesh " << i;
         EXPECT_EQ(entry->contentHash, ComputeMeshContentHash(model->GetMesh(i))) << "submesh " << i;
     }
+}
+
+TEST_F(SceneResolveServiceTest, DeferredStartupBindsDisabledRenderersOnlyAfterTheyAreEnabled)
+{
+    ECS::World* world = EnableRenderingLoop();
+    ASSERT_NE(world, nullptr);
+    SetDeferredDisabledRendererLoading(true);
+    ECS::Entity model(world, Spawn(*world, RegisterHeldModel(false)));
+    ECS::Entity material(world, Spawn(*world, GUID::Null(), RegisterHeldMaterial(false)));
+    model.SetEnabled<Components::MeshRenderer>(false);
+    material.SetEnabled<Components::MeshRenderer>(false);
+
+    auto& resolves = EngineResolves();
+    const auto batch = resolves.EnqueueWorld(*world, *m_Services);
+    EXPECT_TRUE(resolves.IsBatchComplete(batch));
+    StepFrame();
+    EXPECT_EQ(resolves.Counts().HeldEntities, 0u);
+    EXPECT_EQ(resolves.Counts().PendingMaterials, 0u);
+
+    model.SetEnabled<Components::MeshRenderer>(true);
+    material.SetEnabled<Components::MeshRenderer>(true);
+    StepFrame();
+    EXPECT_TRUE(resolves.IsResolving(*world, model.GetHandle()));
+    EXPECT_EQ(resolves.Counts().PendingMaterials, 1u);
+    m_Gate.Release();
+}
+
+TEST_F(SceneResolveServiceTest, OffscreenOverrideWaitsAcrossSceneBuildUntilAViewDrawsItsLayer)
+{
+    SetDeferredOffscreenMaterialLoading(true);
+    ECS::World world;
+    const GUID material = RegisterHeldMaterial(false);
+    ASSERT_FALSE(material.IsNull());
+    SpawnDistant(world, material);
+    AddViewAt(0.0f);
+    const auto nearView = AddViewAt(4096.0f);
+    m_Services->Views().SetViewRenderLayerMask(nearView, Rendering::RenderLayerMask{2u});
+
+    SceneBuildPump build;
+    build.Begin(world, *m_Services);
+    EXPECT_TRUE(build.IsComplete());
+    EXPECT_EQ(build.TotalItems(), 0u);
+    build.Reset();
+
+    SceneResolveService resolves;
+    ECS::ChangeGate gate;
+    BindChangedMeshRenderers(world, *m_Services, gate, resolves);
+    resolves.Step(world, *m_Services, std::chrono::milliseconds(1));
+    EXPECT_EQ(resolves.Counts().PendingMaterials, 0u);
+
+    // Only the view changes. The renderer is not written again.
+    m_Services->Views().SetViewRenderLayerMask(nearView, Rendering::RenderLayerMask::All());
+    resolves.Step(world, *m_Services, std::chrono::milliseconds(1));
+    EXPECT_EQ(resolves.Counts().PendingMaterials, 1u);
+    m_Gate.Release();
+    resolves.DrainNow(world, *m_Services);
+    EXPECT_NE(m_Services->Materials().Registry().Find(material), nullptr);
+}
+
+TEST_F(SceneResolveServiceTest, OffscreenModelBindsItsMeshAndSelectionRequestsItsOverride)
+{
+    SetDeferredOffscreenMaterialLoading(true);
+    ECS::World world;
+    AddViewAt(0.0f);
+    const GUID material = RegisterHeldMaterial(false);
+    const GUID model = RegisterHeldModel(false);
+    ASSERT_FALSE(material.IsNull() || model.IsNull());
+    const auto entity = SpawnDistant(world, material, model);
+    SceneResolveService resolves;
+    const auto batch = resolves.EnqueueWorld(world, *m_Services);
+    m_Gate.Release();
+    resolves.DrainNow(world, *m_Services);
+    EXPECT_TRUE(resolves.IsBatchComplete(batch));
+    ASSERT_NE(MeshHandle(world, entity), 0u);
+    EXPECT_EQ(m_Services->Materials().Registry().Find(material), nullptr);
+    resolves.Enqueue(world, *m_Services, entity);
+    resolves.DrainNow(world, *m_Services);
+    EXPECT_NE(m_Services->Materials().Registry().Find(material), nullptr);
+}
+
+TEST_F(SceneResolveServiceTest, OffscreenOverridesKeepShadowsAndUncertainVisibilityEager)
+{
+    EXPECT_FALSE(GetDeferredOffscreenMaterialLoading());
+    ECS::World world;
+    SceneResolveService resolves;
+    const GUID material = RegisterHeldMaterial(false);
+    ASSERT_FALSE(material.IsNull());
+    const auto entity = SpawnDistant(world, material);
+    const auto checkRequested = [&] {
+        resolves.Reset();
+        const auto batch = resolves.EnqueueWorld(world, *m_Services);
+        EXPECT_FALSE(resolves.IsBatchComplete(batch));
+        EXPECT_EQ(resolves.Counts().PendingMaterials, 1u);
+    };
+    const auto view = AddViewAt(0.0f);
+    checkRequested();
+    SetDeferredOffscreenMaterialLoading(true);
+    m_Services->Views().SetViewWorldPaused(view, true);
+    checkRequested();
+    m_Services->Views().SetViewWorldPaused(view, false);
+    auto* mesh = world.GetComponentForWrite<Components::MeshRenderer>(entity);
+    mesh->shadowCasting = Components::ShadowCasting::On;
+    checkRequested();
+    mesh->shadowCasting = Components::ShadowCasting::Off;
+    world.RemoveComponentImmediate<Components::LocalBounds>(entity);
+    checkRequested();
+    world.AddComponentImmediate(entity, Components::LocalBounds{});
+    world.AddComponentImmediate(entity, Components::Transform{});
+    world.GetComponentForWrite<Components::WorldTransform>(entity)->Version = 0;
+    checkRequested();
+    m_Gate.Release();
+}
+
+TEST_F(SceneResolveServiceTest, OffscreenStagedChildWaitsForItsParentPoseBeforeBinding)
+{
+    SetDeferredOffscreenMaterialLoading(true);
+    ECS::World world;
+    AddViewAt(0.0f);
+    const auto material = RegisterHeldMaterial(false);
+    ASSERT_FALSE(material.IsNull());
+    const auto path = m_Root / "Assets" / "replacement.scene";
+    std::ofstream(path) << "[scene name=\"Replacement\" version=1]\n"
+                           "[entity id=\"child\" parent=\"root\"]\nTransform.position = (0, 0, 0.5)\n"
+                           "[entity id=\"root\"]\nTransform.position = (4096, 0, 0)\n";
+    auto read = Scene::ReadSceneDocument(path);
+    ASSERT_TRUE(read);
+    auto activation = Scene::BeginStagedSceneReplacement(world, read.Document);
+    ASSERT_TRUE(activation);
+    activation->Step(100, std::chrono::seconds(1));
+    ASSERT_EQ(activation->Phase(), Scene::SceneActivationPhase::Ready);
+    ASSERT_EQ(activation->CreatedEntities().size(), 2u);
+    const auto child = activation->CreatedEntities().front();
+    Components::MeshRenderer mesh{};
+    mesh.shadowCasting = Components::ShadowCasting::Off;
+    mesh.materialAssetGuid.Set(material);
+    world.AddComponentImmediate(child, mesh);
+    world.AddComponentImmediate(child, Components::LocalBounds{});
+
+    ASSERT_TRUE(activation->RequestPublish());
+    ASSERT_EQ(activation->Step(1, std::chrono::seconds(1)), 1u);
+    ASSERT_EQ(activation->Phase(), Scene::SceneActivationPhase::Publishing);
+    SceneResolveService resolves;
+    ECS::ChangeGate gate;
+    BindChangedMeshRenderers(world, *m_Services, gate, resolves);
+    EXPECT_EQ(gate.LastRunVersion, 0u);
+    EXPECT_EQ(resolves.Counts().PendingMaterials, 0u);
+
+    ASSERT_EQ(activation->Step(1, std::chrono::seconds(1)), 1u);
+    ASSERT_EQ(activation->Phase(), Scene::SceneActivationPhase::Complete);
+    SceneBuildPump build;
+    build.Begin(world, *m_Services);
+    EXPECT_TRUE(build.IsComplete());
+    const auto* pose = world.GetComponent<Components::WorldTransform>(child);
+    ASSERT_NE(pose, nullptr);
+    EXPECT_EQ(pose->Position.X, 4096.0);
+    build.Reset();
+    BindChangedMeshRenderers(world, *m_Services, gate, resolves);
+    EXPECT_EQ(resolves.Counts().PendingMaterials, 0u);
+    AddViewAt(4096.0f);
+    resolves.Step(world, *m_Services, std::chrono::milliseconds(1));
+    EXPECT_EQ(resolves.Counts().PendingMaterials, 1u);
+    m_Gate.Release();
+}
+
+TEST_F(SceneResolveServiceTest, OffscreenOverrideWaitsWhileTheLastViewSleeps)
+{
+    SetDeferredOffscreenMaterialLoading(true);
+    ECS::World world;
+    SceneResolveService resolves;
+    const auto material = RegisterHeldMaterial(false);
+    ASSERT_FALSE(material.IsNull());
+    const auto entity = SpawnDistant(world, material);
+    auto& views = m_Services->Views();
+    const auto initial = AddViewAt(0.0f);
+    const auto camera = views.FindViewDesc(initial)->cameraId;
+    ASSERT_TRUE(views.ReleaseView(initial));
+    const auto view = views.AllocateView("Scene", camera, Rendering::ViewPurpose::EditorScene,
+                                         Rendering::ViewParticipation::OnDemand);
+    views.RequestViewFrame(view);
+    const auto batch = resolves.EnqueueWorld(world, *m_Services);
+    EXPECT_TRUE(resolves.IsBatchComplete(batch));
+
+    views.BeginFrame();
+    views.BeginFrame();
+    ASSERT_FALSE(views.FindViewDesc(view)->Participates());
+    world.GetComponentForWrite<Components::WorldTransform>(entity)->Position.X = 0.0;
+    resolves.Step(world, *m_Services, std::chrono::milliseconds(1));
+    EXPECT_EQ(resolves.Counts().PendingMaterials, 0u);
+
+    views.RequestViewFrame(view);
+    resolves.Step(world, *m_Services, std::chrono::milliseconds(1));
+    EXPECT_EQ(resolves.Counts().PendingMaterials, 1u);
+    m_Gate.Release();
+}
+
+TEST_F(SceneResolveServiceTest, OffscreenWorkDoesNotFollowReusedHandlesAcrossAClear)
+{
+    SetDeferredOffscreenMaterialLoading(true);
+    ECS::World world;
+    SceneResolveService resolves;
+    AddViewAt(0.0f);
+    const GUID material = RegisterHeldMaterial(false);
+    ASSERT_FALSE(material.IsNull());
+    SpawnDistant(world, material);
+    const auto batch = resolves.EnqueueWorld(world, *m_Services);
+    EXPECT_TRUE(resolves.IsBatchComplete(batch));
+    world.Clear();
+    Spawn(world, GUID::Null(), material);
+    resolves.Step(world, *m_Services, std::chrono::milliseconds(1));
+    EXPECT_EQ(resolves.Counts().PendingMaterials, 0u);
+    m_Gate.Release();
+}
+
+TEST_F(SceneResolveServiceTest, StartupIncludesDisabledRenderersByDefault)
+{
+    EXPECT_FALSE(GetDeferredDisabledRendererLoading());
+    ECS::World* world = EnableRenderingLoop();
+    ASSERT_NE(world, nullptr);
+    ECS::Entity model(world, Spawn(*world, RegisterHeldModel(false)));
+    model.SetEnabled<Components::MeshRenderer>(false);
+    const auto batch = EngineResolves().EnqueueWorld(*world, *m_Services);
+    EXPECT_FALSE(EngineResolves().IsBatchComplete(batch));
+    EXPECT_TRUE(EngineResolves().IsResolving(*world, model.GetHandle()));
+    m_Gate.Release();
 }
 
 // A standalone material that fails to load is a miss the batch counts as done:

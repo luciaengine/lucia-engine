@@ -1,8 +1,16 @@
 <UIElement id="PromptPanelContainer" class="prompt-panel-root">
   <UIElement class="prompt-panel-header">
     <UIElement class="prompt-panel-toolbar">
-      <Dropdown id="PromptProviderDropdown" class="prompt-panel-task prompt-panel-input-task" />
-      <Button id="PromptModelButton" class="secondary hidden" text="Opus (latest) · High" focusable="false" />
+      <UIElement class="prompt-panel-models">
+        <Dropdown id="PromptProviderDropdown" class="prompt-panel-task prompt-panel-input-task" />
+        <Button id="PromptModelButton" class="secondary hidden" text="Opus (latest) · High" focusable="false" />
+      </UIElement>
+      <UIElement class="prompt-panel-actions">
+        <Button id="PromptMarkGame" class="secondary small hidden" text="Mark" tooltip="Draw on a copy of the running game and add it to the prompt" />
+        <Button id="PromptTuneLocally" class="secondary small hidden" text="Tune" tooltip="Preview one change from text, voice, or a reference while playing" />
+        <Button id="PromptOpenCanvas" class="secondary small" text="AI Board" />
+        <Button id="PromptSettingsToggle" class="icon-button prompt-panel-settings-button" />
+      </UIElement>
       <UIElement class="prompt-chat-controls">
         <UIElement class="prompt-chat-option">
           <Label text="Goal" />
@@ -17,8 +25,6 @@
           <Toggle id="PromptAutoContinue" />
         </UIElement>
       </UIElement>
-      <Button id="PromptOpenCanvas" class="secondary small" text="AI Board" />
-      <Button id="PromptSettingsToggle" class="icon-button prompt-panel-settings-button" />
     </UIElement>
 
     <UIElement id="PromptProviderSettings" class="prompt-panel-provider-settings hidden">
@@ -39,6 +45,16 @@
           <PromptFileStrip id="PromptFileStrip" class="prompt-file-strip" />
         </ScrollView>
       </PromptFileDropZone>
+      <UIElement id="PromptTuneBar" class="prompt-tune hidden">
+        <UIElement class="prompt-tune-row">
+          <Label class="prompt-tune-heading" text="Live control" />
+          <Dropdown id="PromptTuneChoice" class="prompt-tune-choice" />
+          <Button id="PromptTuneAsk" class="secondary small hidden" text="Ask AI" tooltip="Send this description, the live value and these references to the selected connection" />
+          <Button id="PromptTuneApply" class="secondary small hidden" text="Apply" tooltip="Change the selected value in the running game. You can undo it." />
+          <Button id="PromptTuneStop" class="secondary small hidden" text="Stop" tooltip="Cancel the current suggestion" />
+        </UIElement>
+        <Label id="PromptTuneNotice" class="prompt-tune-notice" />
+      </UIElement>
       <UIElement id="PromptSetupNoticeHost" class="prompt-panel-setup-notice hidden">
         <InspectorNotice id="PromptSetupNotice" kind="warning" />
       </UIElement>
@@ -84,7 +100,16 @@
 
   <UIElement class="prompt-panel-status-row">
     <Label id="PromptStatusLabel" class="prompt-panel-status" />
-    <UIElement class="prompt-panel-text-size-glyph" />
-    <UIElement id="PromptTextSizeHost" class="prompt-panel-text-size-host" />
+    <UIElement class="prompt-reading-controls">
+      <UIElement id="PromptVoice" class="prompt-voice hidden">
+        <Button id="PromptReadAloud" class="small secondary" text="Read last" />
+        <Label text="Speak replies" />
+        <Toggle id="PromptSpeakReplies" />
+      </UIElement>
+      <UIElement class="prompt-text-size">
+        <UIElement class="prompt-panel-text-size-glyph" />
+        <UIElement id="PromptTextSizeHost" class="prompt-panel-text-size-host" />
+      </UIElement>
+    </UIElement>
   </UIElement>
 </UIElement>

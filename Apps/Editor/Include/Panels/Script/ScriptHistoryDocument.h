@@ -16,7 +16,7 @@ class ScriptHistoryDocument
 public:
     static std::shared_ptr<ScriptHistoryDocument> Open(const std::filesystem::path& path, const std::string& diskText)
     {
-        static FlatMap<std::filesystem::path, std::weak_ptr<ScriptHistoryDocument>> documents;
+        auto& documents = Registry();
         documents.EraseIf([](const auto&, const auto& document) { return document.expired(); });
         if (const auto* found = documents.Find(path))
         {
@@ -71,7 +71,15 @@ public:
     }
     Event<>& Changed() { return m_Changed; }
 
+    static const auto& OpenDocuments() { return Registry(); }
+
 private:
+    static FlatMap<std::filesystem::path, std::weak_ptr<ScriptHistoryDocument>>& Registry()
+    {
+        static FlatMap<std::filesystem::path, std::weak_ptr<ScriptHistoryDocument>> documents;
+        return documents;
+    }
+
     std::string m_Text;
     std::string m_SavedText;
     bool m_HasDiskConflict = false;

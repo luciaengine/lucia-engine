@@ -3696,6 +3696,9 @@ CloneResult World::CreateBatchFromWorld(const World& source, const ClonePlan& pl
 
 std::vector<EntityHandle> World::CreateBatchFromBundle(size_t count, const ComponentBundle& bundle)
 {
+    if (count == 0)
+        return {};
+
     const auto& signature = bundle.GetSignature();
 
     CheckRemovalReentry();
@@ -3717,35 +3720,61 @@ std::vector<EntityHandle> World::CreateBatchFromBundle(size_t count, const Compo
     std::vector<RequiredColumn> required;
     ResolveRequiredColumns(*archetype, signature, required);
 
-    std::vector<EntityHandle> entities;
-    entities.reserve(count);
-
-    for (size_t i = 0; i < count; ++i)
+    struct BundleColumn
     {
-        EntityHandle entity = CreateEntityUnsafe();
-        auto& metadata = *entityMetadata.At(entity.Index);
-        metadata.archetype = archetype;
-        EntityLocation loc = archetype->AddEntityUnsafe(entity);
-        metadata.SetLocation(loc);
-        WriteRequiredColumns(*archetype, loc, required);
-        entities.push_back(entity);
+        uint32_t Offset = 0;
+        const void* Data = nullptr;
+        size_t Size = 0;
+    };
+    std::vector<BundleColumn> bundleColumns;
+    if (archetype->HasTable())
+    {
+        const ColumnLayout& layout = archetype->GetTable().GetLayout();
+        bundleColumns.reserve(signature.GetComponents().size());
+        for (const ColumnDesc& column : layout.Columns)
+        {
+            if (!signature.Contains(column.TypeId))
+                continue;
+            const void* componentData = bundle.GetComponentData(column.TypeId);
+            const size_t componentSize = bundle.GetComponentSize(column.TypeId);
+            if (componentData && componentSize > 0 && componentSize == column.Size)
+                bundleColumns.push_back(BundleColumn{column.Offset, componentData, componentSize});
+        }
     }
 
-    for (EntityHandle entity : entities)
-    {
-        auto& metadata = *entityMetadata.At(entity.Index);
-        for (ComponentTypeId typeId : signature.GetComponents())
-        {
-            const void* componentData = bundle.GetComponentData(typeId);
-            size_t componentSize = bundle.GetComponentSize(typeId);
+    std::vector<EntityHandle> entities;
+    entities.reserve(count);
+    for (size_t i = 0; i < count; ++i)
+        entities.push_back(CreateEntityUnsafe());
 
-            if (componentData && componentSize > 0)
-            {
-                archetype->SetComponentRawAt(
-                    metadata.GetLocation(),
-                    typeId, componentData, componentSize);
-            }
+    const std::span<const EntityHandle> allHandles(entities);
+    size_t placed = 0;
+    while (placed < count)
+    {
+        const RowRun run = archetype->AddEntitiesUnsafe(allHandles.subspan(placed));
+        if (run.Count == 0)
+            break;
+        for (uint32_t row = 0; row < run.Count; ++row)
+        {
+            auto& metadata = *entityMetadata.At(entities[placed + row].Index);
+            metadata.archetype = archetype;
+            metadata.SetLocation(EntityLocation{run.ChunkIndex, run.FirstIndex + row});
         }
+        std::byte* memory = archetype->GetTable().GetChunks()[run.ChunkIndex].GetMemory();
+        for (const RequiredColumn& column : required)
+        {
+            const size_t stride = column.Default.size();
+            std::byte* dst = memory + column.Offset + static_cast<size_t>(run.FirstIndex) * stride;
+            for (uint32_t row = 0; row < run.Count; ++row)
+                std::memcpy(dst + static_cast<size_t>(row) * stride, column.Default.data(), stride);
+        }
+        for (const BundleColumn& column : bundleColumns)
+        {
+            std::byte* dst = memory + column.Offset + static_cast<size_t>(run.FirstIndex) * column.Size;
+            for (uint32_t row = 0; row < run.Count; ++row)
+                std::memcpy(dst + static_cast<size_t>(row) * column.Size, column.Data, column.Size);
+        }
+        placed += run.Count;
     }
 
     // Lifecycle events (§6.1 C3): batch-bundle is a separate body from

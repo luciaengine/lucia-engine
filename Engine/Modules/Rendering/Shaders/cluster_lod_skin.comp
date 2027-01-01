@@ -82,9 +82,78 @@ shared vec3 sMaxPos[64];
 shared vec3 sCenter;
 shared float sMaxDistSq[64];
 
+// Do the workgroup reduction before either element-wise dispatch can
+// discard individual lanes. Browser shader validation checks all paths.
+void refitCluster(ClusterLODSkinDispatchGPU item)
+{
+    // Mode 1: one workgroup of 64 threads per cluster computes tight deformed object-space sphere.
+    uint localCluster = gl_WorkGroupID.x;
+    // The counts come from storage. Give an empty or out-of-range group
+    // no vertices so every lane still reaches the reduction barriers.
+    uint clusterIdx = item.dstClusterOffset + localCluster;
+    uvec2 range = uvec2(0u);
+    if (localCluster < item.clusterCount)
+        range = clusters[clusterIdx].geomRange.xy;
+    uint vBase = range.x;
+    uint vCount = range.y;
+
+    vec3 localMin = vec3(1.0e30);
+    vec3 localMax = vec3(-1.0e30);
+    uint lane = gl_LocalInvocationIndex;
+    for (uint i = lane; i < vCount; i += 64u)
+    {
+        vec3 p = deformedVertices[vBase + i].posU.xyz;
+        localMin = min(localMin, p);
+        localMax = max(localMax, p);
+    }
+    sMinPos[lane] = localMin;
+    sMaxPos[lane] = localMax;
+    barrier();
+
+    for (uint stride = 32u; stride > 0u; stride >>= 1u)
+    {
+        if (lane < stride)
+        {
+            sMinPos[lane] = min(sMinPos[lane], sMinPos[lane + stride]);
+            sMaxPos[lane] = max(sMaxPos[lane], sMaxPos[lane + stride]);
+        }
+        barrier();
+    }
+    if (lane == 0u)
+        sCenter = 0.5 * (sMinPos[0] + sMaxPos[0]);
+    barrier();
+
+    float distSq = 0.0;
+    for (uint i = lane; i < vCount; i += 64u)
+    {
+        vec3 d = deformedVertices[vBase + i].posU.xyz - sCenter;
+        distSq = max(distSq, dot(d, d));
+    }
+    sMaxDistSq[lane] = distSq;
+    barrier();
+
+    for (uint stride = 32u; stride > 0u; stride >>= 1u)
+    {
+        if (lane < stride)
+            sMaxDistSq[lane] = max(sMaxDistSq[lane], sMaxDistSq[lane + stride]);
+        barrier();
+    }
+    if (lane == 0u && vCount > 0u)
+    {
+        clusters[clusterIdx].boundSphere = vec4(sCenter, max(sqrt(sMaxDistSq[0]), 1.0e-4));
+        clusters[clusterIdx].coneAndReserved = uvec4(0x7F000000u, 0u, 0u, 0u);
+    }
+}
+
 void main()
 {
     ClusterLODSkinDispatchGPU item = skinDispatches[pc.dispatchIndex];
+
+    if (pc.mode == 1u)
+    {
+        refitCluster(item);
+        return;
+    }
 
     if (pc.mode == 2u)
     {
@@ -170,63 +239,5 @@ void main()
         outV.normalV = vec4(norm, v.normalV.w);
         deformedVertices[dstIdx] = outV;
         return;
-    }
-
-    // Mode 1: one workgroup of 64 threads per cluster computes tight deformed object-space sphere.
-    uint localCluster = gl_WorkGroupID.x;
-    if (localCluster >= item.clusterCount)
-        return;
-    uint clusterIdx = item.dstClusterOffset + localCluster;
-    ClusterLODClusterGPU c = clusters[clusterIdx];
-    uint vBase = c.geomRange.x;
-    uint vCount = c.geomRange.y;
-    if (vCount == 0u)
-        return;
-
-    vec3 localMin = vec3(1.0e30);
-    vec3 localMax = vec3(-1.0e30);
-    uint lane = gl_LocalInvocationIndex;
-    for (uint i = lane; i < vCount; i += 64u)
-    {
-        vec3 p = deformedVertices[vBase + i].posU.xyz;
-        localMin = min(localMin, p);
-        localMax = max(localMax, p);
-    }
-    sMinPos[lane] = localMin;
-    sMaxPos[lane] = localMax;
-    barrier();
-
-    for (uint stride = 32u; stride > 0u; stride >>= 1u)
-    {
-        if (lane < stride)
-        {
-            sMinPos[lane] = min(sMinPos[lane], sMinPos[lane + stride]);
-            sMaxPos[lane] = max(sMaxPos[lane], sMaxPos[lane + stride]);
-        }
-        barrier();
-    }
-    if (lane == 0u)
-        sCenter = 0.5 * (sMinPos[0] + sMaxPos[0]);
-    barrier();
-
-    float distSq = 0.0;
-    for (uint i = lane; i < vCount; i += 64u)
-    {
-        vec3 d = deformedVertices[vBase + i].posU.xyz - sCenter;
-        distSq = max(distSq, dot(d, d));
-    }
-    sMaxDistSq[lane] = distSq;
-    barrier();
-
-    for (uint stride = 32u; stride > 0u; stride >>= 1u)
-    {
-        if (lane < stride)
-            sMaxDistSq[lane] = max(sMaxDistSq[lane], sMaxDistSq[lane + stride]);
-        barrier();
-    }
-    if (lane == 0u)
-    {
-        clusters[clusterIdx].boundSphere = vec4(sCenter, max(sqrt(sMaxDistSq[0]), 1.0e-4));
-        clusters[clusterIdx].coneAndReserved = uvec4(0x7F000000u, 0u, 0u, 0u);
     }
 }

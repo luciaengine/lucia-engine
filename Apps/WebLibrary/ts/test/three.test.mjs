@@ -629,6 +629,27 @@ test('an InstancedMesh uses a single bulk GPUScene instance batch without ECS en
     assert.equal([...abi.instanceBatches.values()][0].count, 1);
 });
 
+test('an InstancedMesh keeps its transforms on hosts without bulk instance batches', async () => {
+    const { abi, renderer } = await startRenderer();
+    abi.ge_instance_batch_create = undefined;
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera();
+    const mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial(), 2);
+    mesh.position.y = 3;
+    mesh.count = 1;
+    scene.add(mesh);
+    renderer.render(scene, camera);
+    assert.equal(abi.renderers.size, 1);
+    mesh.setMatrixAt(0, new THREE.Matrix4().makeTranslation(4, 0, 0));
+    mesh.instanceMatrix.needsUpdate = true;
+    renderer.render(scene, camera);
+    nearAll([...enginePositions(abi).values()][0], [-4, 3, 0], 'moved single instance');
+    mesh.count = 2;
+    renderer.render(scene, camera);
+    assert.equal(abi.renderers.size, 2);
+    assert.equal(abi.instanceBatches.size, 0);
+});
+
 test('a BatchedMesh draws each visible instance with the mesh of its geometry range', async () => {
     const { abi, renderer } = await startRenderer();
     const scene = new THREE.Scene();

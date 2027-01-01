@@ -1,0 +1,21 @@
+<uielement class="harbor">
+    <uielement class="chart">
+        <label class="chart-heading" text="LANTERN  POINT" />
+        <label class="goal" id="objective" text="Find the brass key" />
+        <uielement class="supplies">
+            <label id="inventory" class="brass" text="0 keys" />
+            <label id="logbook" class="logbook" text="At anchor" />
+        </uielement>
+    </uielement>
+    <uielement class="helm">
+        <uielement class="console">
+            <label id="message" class="message" text="Sail to the wreck to search the beach." />
+            <uielement class="routes">
+                <button id="sail-wreck" class="route" text="1   Wreck" />
+                <button id="sail-tower" class="route" text="2   Lighthouse" />
+                <button id="interact" class="route action" text="E   Interact" />
+                <button id="play-again" class="route replay hidden" text="R   Sail again" />
+            </uielement>
+        </uielement>
+    </uielement>
+</uielement>

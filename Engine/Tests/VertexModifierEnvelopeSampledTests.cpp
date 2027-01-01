@@ -53,6 +53,8 @@ const fs::path kRepoRoot = fs::path(GE_RENDERER_REPO_ROOT);
 
 // The modifiers this file samples, relative to the repository root.
 const char* const kProcThreeTreeWind = "Packages/procthreetree/Assets/Shaders/VertexModifiers/procthreetree_wind.glsl";
+const char* const kStaticCard = "Engine/Modules/Rendering/Shaders/VertexModifiers/impostor_card.glsl";
+const char* const kPlantCard = "Packages/procthreetree/Assets/Shaders/VertexModifiers/procthreetree_card.glsl";
 const char* const kSnowCover = "Engine/Modules/Rendering/Shaders/VertexModifiers/snow_cover.glsl";
 const char* const kFoliageWind = "Engine/Modules/Rendering/Shaders/VertexModifiers/foliage_wind.glsl";
 
@@ -77,7 +79,7 @@ DeformationEnvelopeDeclaration ReadDeclaration(const std::string& modifierText, 
 // the weather wind volumes from Light, and leaf weight/phase/flex from aUV1 and aColor.
 constexpr uint32_t kTimeSamples = 2048u;
 constexpr uint32_t kWindSamples = 32u;
-constexpr uint32_t kShapeSamples = 6u * 4u * 4u * 4u * 2u;
+constexpr uint32_t kShapeSamples = 6u * 7u * 4u * 4u * 2u;
 
 const char* const kProcThreeTreeWindPrologue = R"(#version 450
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
@@ -103,6 +105,7 @@ struct ProcThreeTreeWindProps
     vec4 windParams;
     float useSceneWindVolumes;
     float allowRootPin;
+    float plantMotion;
 };
 ProcThreeTreeWindProps Props;
 vec4 aColor;
@@ -132,8 +135,8 @@ void main()
 
     const float heights[6] = float[6](0.0, 3.0, 6.0, 8.5, 10.0, 14.0);
     uint heightIndex = shapeIndex % 6u;
-    uint seedIndex = (shapeIndex / 24u) % 4u;
-    uint instanceIndex = (shapeIndex / 96u) % 4u;
+    uint seedIndex = (shapeIndex / 42u) % 4u;
+    uint instanceIndex = (shapeIndex / 168u) % 4u;
 
     Light.uWeatherWindCount = vec4(0.0);
     Light.uClimate = vec4(0.0);
@@ -142,6 +145,8 @@ void main()
     Props.windStrength = vec4(windDir * magnitude, 1.0);
     Props.windParams = vec4(1.0, 1.0, 10.0, 0.0);
     Props.useSceneWindVolumes = 1.0;
+    Props.allowRootPin = 0.0;
+    Props.plantMotion = float((shapeIndex / 6u) % 7u);
     aColor = vec4(1.0, 0.0, 0.0, 1.0);
     aUV1 = vec2(1.0, float(seedIndex) * 0.23 + 0.05);
 
@@ -154,6 +159,16 @@ void main()
 
     vec3 position = vec3(float(timeIndex % 7u) * 1.3 - 4.0, heights[heightIndex],
                          float(timeIndex % 5u) * 1.7 - 3.0);
+    if (Props.plantMotion == 6.0)
+    {
+        aUV1 = vec2(clamp(position.y / 10.0, 0.0, 1.0), 0.03 + float(seedIndex) * 0.025);
+        vec3 corner = position + vec3(7.0 * aUV1.y, aUV1.y, 0.0);
+        vec3 move = ModifyVertex(position, inst) - position;
+        float cells = move.x / aUV1.y;
+        if (length(ModifyVertex(corner, inst) - corner - move) > 0.00001 ||
+            abs(cells - round(cells)) > 0.0001 || move.y != 0.0 || move.z != 0.0)
+            atomicMax(maxRatioBits, floatBitsToUint(100.0));
+    }
     float ratio = length(ModifyVertex(position, inst) - position) / magnitude;
     atomicMax(maxRatioBits, floatBitsToUint(ratio));
     atomicAdd(sampleCount, 1u);
@@ -440,7 +455,59 @@ TEST(VertexModifierEnvelopeSampled, EveryShippedDeclarationHasASampler)
                 declaring.insert(relative);
         }
     }
-    EXPECT_EQ(declaring, (std::set<std::string>{kProcThreeTreeWind, kFoliageWind, kSnowCover}));
+    EXPECT_EQ(declaring, (std::set<std::string>{kProcThreeTreeWind, kFoliageWind, kSnowCover, kStaticCard,
+                                                 kPlantCard}));
+}
+
+// At a fixed viewer a static card has no clock displacement. A moving card
+// samples its strip boundaries in local space, with the bottom rows pinned.
+TEST(VertexModifierEnvelopeSampled, ImpostorStripMotionStaysWithinItsEnvelope)
+{
+    const auto fixed = ReadDeclaration(ReadText(kRepoRoot / kStaticCard), kStaticCard);
+    const auto moving = ReadDeclaration(ReadText(kRepoRoot / kPlantCard), kPlantCard);
+    ASSERT_TRUE(fixed.Usable()) << fixed.Refusal;
+    ASSERT_TRUE(moving.Usable()) << moving.Refusal;
+    ASSERT_EQ(moving.ScaledBy, "windStrength");
+    const std::string source = std::string(kProcThreeTreeWindPrologue) + R"(
+#include "Includes/impostor_frame.glsl"
+#include "Includes/impostor_pose.glsl"
+#include "Includes/plant_sway.glsl"
+layout(std430, set = 0, binding = 0) buffer SampledBound { uint maximum; uint samples; };
+void main()
+{
+    InstanceData inst;
+    inst.sector = ivec3(0);
+    inst.modelMatrix = mat4(1.0);
+    Light.uWeatherWindCount = vec4(0.0);
+    float angle = float(gl_GlobalInvocationID.y) * 0.39;
+    vec4 viewer = vec4(25.0 * sin(angle), 5.0, 25.0 * cos(angle), 1.0);
+    vec4 bounds = vec4(0.0, 5.0, 0.0, 6.0);
+    float row = float(gl_GlobalInvocationID.z) * 0.25 - 1.0;
+    vec4 atlas = vec4(8.0, 0.0, 0.0, 0.0);
+    vec2 plane, restPlane;
+    inst.deformationTimeSeconds = 0.0;
+    vec4 rest = GE_ImpostorPose(inst, ivec3(0), bounds, atlas, viewer, true, restPlane);
+    inst.deformationTimeSeconds = float(gl_GlobalInvocationID.x) * 0.11;
+    vec4 pose = GE_ImpostorPose(inst, ivec3(0), bounds, atlas, viewer, true, plane);
+    vec3 right, up;
+    GE_ImpostorFrameAxes(GE_ImpostorDecode(pose.xy, atlas), right, up);
+    vec4 params = vec4(1.0, 0.0, 10.0, 0.0);
+    vec3 delta = GE_CardWind(inst, bounds, up, row, vec4(2.0, 0.0, 0.0, 2.0), params, 1.0);
+    vec3 calm = GE_CardWind(inst, bounds, up, row, vec4(0.0), params, 1.0);
+    float ratio = length(delta) * bounds.w * plane.y / 2.0;
+    if (pose != rest || plane != restPlane || calm != vec3(0.0) || (row <= -0.5 && ratio != 0.0))
+        ratio = 100.0;
+    atomicMax(maximum, floatBitsToUint(ratio));
+    atomicAdd(samples, 1u);
+}
+)";
+    const auto result = RunSampler({"impostor_strip_envelope", kRepoRoot, source, 8u, 16u, 9u});
+    if (!result.SkipReason.empty())
+        GTEST_SKIP() << result.SkipReason;
+    ASSERT_EQ(result.Samples, 512u * 16u * 9u);
+    EXPECT_FLOAT_EQ(fixed.Meters, 0.0f);
+    EXPECT_GT(result.MaxRatio, 0.08f);
+    EXPECT_LE(result.MaxRatio, moving.Meters);
 }
 
 TEST(VertexModifierEnvelopeSampled, SnowMeltAndBranchReleaseStayInsideTheDeclaredEnvelope)
@@ -788,7 +855,9 @@ struct WeatherLightLanes {
     vec4 uVegetationInteractions[72];
 };
 WeatherLightLanes Light;
-struct ProcThreeTreeWindProps { vec4 windStrength; vec4 windParams; float useSceneWindVolumes; };
+#define HAS_UV1
+vec2 aUV1;
+struct ProcThreeTreeWindProps { vec4 windStrength; vec4 windParams; float useSceneWindVolumes; float plantMotion; };
 ProcThreeTreeWindProps Props;
 )") + modifierText + R"(
 layout(std430, set = 0, binding = 0) buffer ProbeOut { float values[5]; };
@@ -800,6 +869,8 @@ void main() {
     Props.windStrength = vec4(0.0, 0.0, 0.0, 0.0);
     Props.windParams = vec4(1.0, 1.0, 2.0, 0.0);
     Props.useSceneWindVolumes = 1.0;
+    Props.plantMotion = MODE;
+    aUV1 = vec2(Props.plantMotion > 3.5 ? 1.0 : 0.7, 0.4);
     InstanceData inst;
     inst.deformationTimeSeconds = 0.0;
     inst.instanceIndex = 1u;
@@ -822,16 +893,40 @@ void main() {
 
     Light.uVegetationInteractions[1].w = -0.6;
     values[3] = (ModifyVertex(tip, inst) - tip).x;
+
+    // An attachment high in the crown must stay put under both gusts and contact.
+    if (Props.plantMotion > 2.5)
+    {
+        Props.windStrength = vec4(0.9, 0.0, 0.0, 1.0);
+        aUV1.x = Props.plantMotion > 4.5 ? -1.0 : 0.0;
+        values[4] += length(ModifyVertex(tip, inst) - tip);
+    }
 }
 )";
 
-    const auto probe = RunVegetationInteractionProbe(
-        "procthreetree_wind_interaction_probe", kRepoRoot / "Packages" / "procthreetree" / "Assets" / "Shaders", source);
-    if (!probe.SkipReason.empty())
-        GTEST_SKIP() << probe.SkipReason;
-    EXPECT_FLOAT_EQ(probe.TipZeroLen, 0.0f);
-    EXPECT_FLOAT_EQ(probe.RootDisp, 0.0f);
-    EXPECT_GT(probe.TipPosX, 0.1f);
-    EXPECT_LT(probe.TipPosY, -0.05f);
-    EXPECT_LT(probe.TipNegX, -0.05f);
+    for (int mode = 0; mode <= 5; ++mode)
+    {
+        SCOPED_TRACE(mode);
+        std::string variant = source;
+        variant.replace(variant.find("= MODE;") + 2, 4, std::to_string(mode) + ".0");
+        const auto probe = RunVegetationInteractionProbe(
+            "procthreetree_wind_interaction_probe_" + std::to_string(mode),
+            kRepoRoot / "Packages" / "procthreetree" / "Assets" / "Shaders", variant);
+        if (!probe.SkipReason.empty())
+            GTEST_SKIP() << probe.SkipReason;
+        EXPECT_FLOAT_EQ(probe.TipZeroLen, 0.0f);
+        EXPECT_FLOAT_EQ(probe.RootDisp, 0.0f);
+        if (mode == 3)
+        {
+            EXPECT_FLOAT_EQ(probe.TipPosX, 0.0f);
+            EXPECT_FLOAT_EQ(probe.TipPosY, 0.0f);
+            EXPECT_FLOAT_EQ(probe.TipNegX, 0.0f);
+        }
+        else
+        {
+            EXPECT_GT(probe.TipPosX, 0.1f);
+            EXPECT_LT(probe.TipPosY, -0.05f);
+            EXPECT_LT(probe.TipNegX, -0.05f);
+        }
+    }
 }

@@ -1,6 +1,7 @@
 #include "DebugServer/InjectedInput.h"
 
 #include "Core/WindowInputRouter.h"
+#include "Editor/Registries/DebugRequestGateRegistry.h"
 #include "Input/InputSystem.h"
 #include "Platform/Window.h"
 #include "UI/UIManager.h"
@@ -32,6 +33,7 @@ bool IsInjectablePointerPosition(float logicalX, float logicalY)
 void InjectMouseMove(const WindowInputRouterConfig& config, Platform::Window* window, UIManager* ui, float logicalX,
                      float logicalY)
 {
+    DebugInputScope input;
     if (!ui)
         return;
 
@@ -61,6 +63,7 @@ void InjectMouseMove(const WindowInputRouterConfig& config, Platform::Window* wi
 void InjectPointerPlacement(const WindowInputRouterConfig& config, Platform::Window* window, UIManager* ui,
                             float logicalX, float logicalY)
 {
+    DebugInputScope input;
     if (!ui || !IsInjectablePointerPosition(logicalX, logicalY))
         return;
 
@@ -80,6 +83,7 @@ void InjectPointerPlacement(const WindowInputRouterConfig& config, Platform::Win
 
 void InjectMouseButton(const WindowInputRouterConfig& config, UIManager* ui, int button, bool pressed)
 {
+    DebugInputScope input;
     if (!ui)
         return;
 
@@ -100,6 +104,7 @@ void InjectMouseButton(const WindowInputRouterConfig& config, UIManager* ui, int
 
 void InjectScroll(const WindowInputRouterConfig& config, UIManager* ui, float dx, float dy, int mods)
 {
+    DebugInputScope input;
     if (!ui)
         return;
 
@@ -118,6 +123,7 @@ void InjectScroll(const WindowInputRouterConfig& config, UIManager* ui, float dx
 
 void InjectKey(const WindowInputRouterConfig& config, UIManager* ui, int key, int action, int mods)
 {
+    DebugInputScope input;
     if (!ui)
         return;
 
@@ -132,6 +138,7 @@ void InjectKey(const WindowInputRouterConfig& config, UIManager* ui, int key, in
 
 bool InjectChar(const WindowInputRouterConfig& config, UIManager* ui, unsigned int codepoint)
 {
+    DebugInputScope input;
     if (!ui)
         return false;
 

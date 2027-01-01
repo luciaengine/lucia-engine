@@ -12,6 +12,10 @@ namespace GameEngine
 class StandardPaths
 {
   public:
+    // Set once at desktop Player startup, before any worker reads these paths.
+    // Test runs in the same report directory share a profile across relaunches.
+    static void SetPlaytestDirectory(const std::filesystem::path& directory);
+
     // User-scoped application support data.
     // Windows: %APPDATA%/<AppName>
     // macOS:   ~/Library/Application Support/<AppName>

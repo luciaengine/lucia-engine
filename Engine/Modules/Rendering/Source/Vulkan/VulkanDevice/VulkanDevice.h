@@ -2252,6 +2252,20 @@ class VulkanDevice : public IDevice
     // same stash pattern the descriptor-buffer flag uses.
     bool m_DeviceDiagnosticCheckpointsEnabledAtInit = false;
 
+#if defined(VK_AMD_BUFFER_MARKER_EXTENSION_NAME)
+    // VK_AMD_buffer_marker function pointer and persistent host-visible buffer.
+    // The buffer stays alive across device loss until after ReportGpuCheckpointsOnLoss() reads it.
+    PFN_vkCmdWriteBufferMarkerAMD m_FpCmdWriteBufferMarkerAMD = nullptr;
+    bool m_AmdBufferMarkerEnabledAtInit = false;
+    VkBuffer m_AmdMarkerBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory m_AmdMarkerMemory = VK_NULL_HANDLE;
+    uint32_t* m_AmdMarkerMapped = nullptr;
+    std::unique_ptr<AmdBufferMarkerLog> m_AmdBufferMarkerLog;
+#endif
+
+    // VK_EXT_memory_budget enable state so VMA queries live OS/driver budgets.
+    bool m_MemoryBudgetExtensionEnabledAtInit = false;
+
 #if defined(VK_NV_low_latency2)
     bool ApplyLowLatencySleepMode();
     bool m_LowLatency2Enabled = false;
@@ -2535,7 +2549,30 @@ class VulkanDevice : public IDevice
 
     /// True when the extension is enabled and its entry points resolved,
     /// independent of whether emission was requested.
-    bool GpuCheckpointsAvailable() const noexcept { return m_FpGetQueueCheckpointDataNV != nullptr; }
+    bool GpuCheckpointsAvailable() const noexcept
+    {
+        return m_FpGetQueueCheckpointDataNV != nullptr
+#if defined(VK_AMD_BUFFER_MARKER_EXTENSION_NAME)
+               || (m_FpCmdWriteBufferMarkerAMD != nullptr && m_AmdMarkerMapped != nullptr)
+#endif
+            ;
+    }
+
+    /// True when VK_AMD_buffer_marker is enabled, resolved, and backed by a mapped buffer.
+    bool AmdBufferMarkersAvailable() const noexcept
+    {
+#if defined(VK_AMD_BUFFER_MARKER_EXTENSION_NAME)
+        return m_FpCmdWriteBufferMarkerAMD != nullptr && m_AmdMarkerMapped != nullptr;
+#else
+        return false;
+#endif
+    }
+
+    /// Format the current VK_AMD_buffer_marker slot status against the mapped buffer.
+    std::string FormatCurrentAmdBufferMarkerReport() const;
+
+    /// True when VK_EXT_memory_budget was enabled on the logical device.
+    bool IsMemoryBudgetExtensionEnabled() const noexcept { return m_MemoryBudgetExtensionEnabledAtInit; }
 
     /// The family's VkQueueFamilyCheckpointPropertiesNV::checkpointExecutionStageMask,
     /// or 0 when it reports none, was never probed, or is out of range. Zero means

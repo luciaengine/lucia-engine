@@ -2269,6 +2269,65 @@ TEST(GpuCheckpoints, FormatterDeduplicatesAliasedQueues)
     g_StubPayloads.clear();
 }
 
+TEST(GpuCheckpoints, AmdBufferMarkerLogEmptyAndUnavailable)
+{
+    AmdBufferMarkerLog log;
+    std::vector<uint32_t> markers(kMaxAmdBufferMarkerSlots * 2, 0);
+    EXPECT_NE(log.FormatReport(nullptr, 0).find("unavailable"), std::string::npos);
+    EXPECT_NE(log.FormatReport(markers.data(), 1).find("unavailable"), std::string::npos);
+    EXPECT_NE(log.FormatReport(markers.data(), markers.size()).find("no markers recorded"),
+              std::string::npos);
+}
+
+TEST(GpuCheckpoints, AmdBufferMarkerLogReportsCompletedAndHungPasses)
+{
+    GpuCheckpointNameTable names;
+    AmdBufferMarkerLog log;
+    std::vector<uint32_t> markers(kMaxAmdBufferMarkerSlots * 2, 0);
+
+    uint32_t ordShadow = 0;
+    const uint32_t slotShadow = log.ReserveSlot("ShadowPass", names, ordShadow);
+    uint32_t ordForward = 0;
+    const uint32_t slotForward = log.ReserveSlot("ForwardPass", names, ordForward);
+    uint32_t ordPost = 0;
+    log.ReserveSlot("PostProcess", names, ordPost);
+
+    // ShadowPass completed; ForwardPass began but hung before writing its end marker;
+    // PostProcess never started.
+    markers[slotShadow * 2] = ordShadow;
+    markers[slotShadow * 2 + 1] = ordShadow;
+    markers[slotForward * 2] = ordForward;
+
+    const std::string report = log.FormatReport(markers.data(), markers.size());
+    EXPECT_NE(report.find("completed=1"), std::string::npos) << report;
+    EXPECT_NE(report.find("in_flight=1"), std::string::npos) << report;
+    EXPECT_NE(report.find("unstarted=1"), std::string::npos) << report;
+    EXPECT_NE(report.find("IN-FLIGHT/HUNG: ForwardPass"), std::string::npos) << report;
+    EXPECT_NE(report.find("last completed: ShadowPass"), std::string::npos) << report;
+    EXPECT_NE(report.find("first unstarted: PostProcess"), std::string::npos) << report;
+}
+
+TEST(GpuCheckpoints, AmdBufferMarkerLogHandlesWrapAroundAndTruncation)
+{
+    GpuCheckpointNameTable names;
+    AmdBufferMarkerLog log;
+    std::vector<uint32_t> markers(4, 0); // Only 2 slots readable
+
+    uint32_t lastOrdinal = 0;
+    for (size_t i = 0; i < kMaxAmdBufferMarkerSlots + 3; ++i)
+    {
+        log.ReserveSlot("Pass", names, lastOrdinal);
+    }
+    EXPECT_EQ(log.RecordedSlotCount(), kMaxAmdBufferMarkerSlots);
+    const std::string report = log.FormatReport(markers.data(), markers.size());
+    EXPECT_NE(report.find("truncated="), std::string::npos) << report;
+
+    log.Clear(markers.data(), markers.size());
+    EXPECT_EQ(log.RecordedSlotCount(), 0u);
+    EXPECT_NE(log.FormatReport(markers.data(), markers.size()).find("no markers recorded"),
+              std::string::npos);
+}
+
 // Device-gated: the runtime-support probe. Machine-independent oracle — whatever
 // the physical device advertises, the device must have ENABLED and RESOLVED it.
 // This is what catches "enumerated but never wired".
@@ -2289,24 +2348,39 @@ TEST(GpuCheckpoints, RuntimeSupportMatchesPhysicalDeviceAdvertisement)
     std::vector<VkExtensionProperties> available(extensionCount);
     vkEnumerateDeviceExtensionProperties(vk->GetVkPhysicalDevice(), nullptr, &extensionCount,
                                          available.data());
-    bool advertised = false;
+    bool nvAdvertised = false;
+    bool amdAdvertised = false;
+    bool budgetAdvertised = false;
     for (const auto& e : available)
     {
         if (std::strcmp(e.extensionName, VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME) == 0)
         {
-            advertised = true;
+            nvAdvertised = true;
+        }
+#if defined(VK_AMD_BUFFER_MARKER_EXTENSION_NAME)
+        if (std::strcmp(e.extensionName, VK_AMD_BUFFER_MARKER_EXTENSION_NAME) == 0)
+        {
+            amdAdvertised = true;
+        }
+#endif
+        if (std::strcmp(e.extensionName, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME) == 0)
+        {
+            budgetAdvertised = true;
         }
     }
 
     // Recorded in the test XML so the probe result is visible on any machine.
-    RecordProperty("checkpointsAdvertised", advertised ? 1 : 0);
+    RecordProperty("nvCheckpointsAdvertised", nvAdvertised ? 1 : 0);
+    RecordProperty("amdMarkersAdvertised", amdAdvertised ? 1 : 0);
+    RecordProperty("memoryBudgetAdvertised", budgetAdvertised ? 1 : 0);
     RecordProperty("checkpointsAvailable", vk->GpuCheckpointsAvailable() ? 1 : 0);
-    EXPECT_EQ(vk->GpuCheckpointsAvailable(), advertised)
-        << "the device must enable and resolve the extension exactly when the "
-           "physical device advertises it. Advertised-but-unavailable also means "
-           "vkCreateDevice took its minimal fallback path (presentation "
-           "extensions only) or the driver failed to resolve the entry points — "
-           "check the startup log before assuming a wiring bug";
+    RecordProperty("amdMarkersAvailable", vk->AmdBufferMarkersAvailable() ? 1 : 0);
+    RecordProperty("memoryBudgetEnabled", vk->IsMemoryBudgetExtensionEnabled() ? 1 : 0);
+    EXPECT_EQ(vk->GpuCheckpointsAvailable(), nvAdvertised || amdAdvertised)
+        << "the device must enable and resolve checkpoint extensions exactly when the "
+           "physical device advertises them.";
+    EXPECT_EQ(vk->AmdBufferMarkersAvailable(), amdAdvertised);
+    EXPECT_EQ(vk->IsMemoryBudgetExtensionEnabled(), budgetAdvertised);
     // Emission stays off without the env var, whatever the support situation.
     EXPECT_FALSE(vk->GpuCheckpointsEnabled());
     EXPECT_EQ(vk->DebugGpuCheckpointsRecorded(), 0u);
@@ -2406,6 +2480,83 @@ TEST(GpuCheckpoints, EnabledEmissionRecordsCheckpointsForMarkers)
     {
         GTEST_SKIP() << "no Vulkan device with VK_NV_device_diagnostic_checkpoints";
     }
+}
+
+TEST(GpuCheckpoints, AmdBufferMarkersWriteCompletedValuesOnHardware)
+{
+    SetEnvHeadless();
+    const ScopedEnvVar enableCheckpoints("GE_VK_GPU_CHECKPOINTS", "1");
+    DeviceDesc dd{};
+    dd.preferredAPI = GraphicsAPI::Vulkan;
+    dd.enableDynamicRendering = true;
+    dd.enableSwapchain = false;
+    auto dev = DeviceFactory::CreateDevice(dd);
+    ASSERT_TRUE(dev);
+    if (!dev->Initialize(dd))
+    {
+        GTEST_SKIP() << "headless Vulkan initialization unavailable";
+    }
+    auto* vk = static_cast<VulkanDevice*>(dev.get());
+    if (!vk->AmdBufferMarkersAvailable())
+    {
+        dev->Shutdown();
+        GTEST_SKIP() << "VK_AMD_buffer_marker unavailable on this adapter";
+    }
+
+    ASSERT_TRUE(vk->GpuCheckpointsEnabled());
+    auto cl = dev->CreateCommandList(IDevice::QueueType::Graphics);
+    ASSERT_TRUE(cl != nullptr);
+    cl->Begin();
+    cl->SetMarker("Test.AmdMarker.A");
+    cl->SetMarker("Test.AmdMarker.B");
+    cl->SetMarker("Test.AmdMarker.C");
+    cl->End();
+    std::vector<CommandList*> lists{cl.get()};
+    dev->ExecuteCommandLists(lists);
+    dev->WaitForIdle();
+
+    const std::string report = vk->FormatCurrentAmdBufferMarkerReport();
+    RecordProperty("amdMarkerReport", report);
+    EXPECT_NE(report.find("completed=3"), std::string::npos) << report;
+    EXPECT_NE(report.find("in_flight=0"), std::string::npos) << report;
+    EXPECT_NE(report.find("unstarted=0"), std::string::npos) << report;
+    EXPECT_NE(report.find("last completed: Test.AmdMarker.C"), std::string::npos) << report;
+
+    dev->Shutdown();
+}
+
+TEST(DeviceDiagnostics, VulkanMemoryBudgetReportsLiveHeaps)
+{
+    SetEnvHeadless();
+    DeviceDesc dd{};
+    dd.preferredAPI = GraphicsAPI::Vulkan;
+    dd.enableDynamicRendering = true;
+    dd.enableSwapchain = false;
+    auto dev = DeviceFactory::CreateDevice(dd);
+    ASSERT_TRUE(dev);
+    if (!dev->Initialize(dd))
+    {
+        GTEST_SKIP() << "headless Vulkan initialization unavailable";
+    }
+    auto* vk = static_cast<VulkanDevice*>(dev.get());
+    const IDevice::MemoryResidencyReport report = dev->GetMemoryResidencyReport();
+    ASSERT_FALSE(report.heaps.empty());
+
+    bool foundDeviceLocalBudget = false;
+    for (const IDevice::MemoryHeapUse& heap : report.heaps)
+    {
+        if (heap.deviceLocal && heap.sizeBytes > 0u && heap.budgetBytes > 0u)
+        {
+            foundDeviceLocalBudget = true;
+            RecordProperty("memoryBudgetEnabled", vk->IsMemoryBudgetExtensionEnabled() ? 1 : 0);
+            RecordProperty("deviceLocalSizeBytes", std::to_string(heap.sizeBytes));
+            RecordProperty("deviceLocalBudgetBytes", std::to_string(heap.budgetBytes));
+            RecordProperty("deviceLocalUsageBytes", std::to_string(heap.usageBytes));
+            break;
+        }
+    }
+    EXPECT_TRUE(foundDeviceLocalBudget);
+    dev->Shutdown();
 }
 
 // --- Synchronization validation toggle (GE_VK_SYNC_VALIDATION) ---------------

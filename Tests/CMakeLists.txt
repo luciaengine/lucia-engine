@@ -433,6 +433,15 @@ if(CMAKE_GENERATOR MATCHES "Ninja" AND TARGET Player AND TARGET Editor AND _ge_p
             -P ${CMAKE_SOURCE_DIR}/cmake/Tests/StagingTargetsBuildPackagePrebuiltsTest.cmake)
 endif()
 
+# The panel test fixture and the actual editor have separate staging rules.
+if(TARGET Editor AND TARGET GePkgModule_AiAssistantEditor)
+  foreach(_extension IN ITEMS uxml css)
+    set(_panel "Packages/ai-assistant/Assets/Editor/UI/panels/LiveTuningPanel.${_extension}")
+    add_test(NAME StagePackages.LiveTuningPanel.${_extension}
+      COMMAND ${CMAKE_COMMAND} -E compare_files "${CMAKE_SOURCE_DIR}/${_panel}" "$<TARGET_FILE_DIR:Editor>/${_panel}")
+  endforeach()
+endif()
+
 # The prebuilt staging names the module file with the loader's rule, whatever
 # name this platform's CMake gives a MODULE library. Exercised against a scratch
 # module file and the built GePrebuiltStamp tool.

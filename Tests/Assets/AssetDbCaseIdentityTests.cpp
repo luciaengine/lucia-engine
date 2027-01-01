@@ -179,6 +179,13 @@ class JournalBuilder
         return *this;
     }
 
+    JournalBuilder& Redirect(const GUID& from, const GUID& to)
+    {
+        m_Lines.push_back("{\"redirect_from\":\"" + from.ToString() + "\",\"redirect_to\":\"" +
+                          to.ToString() + "\"}");
+        return *this;
+    }
+
     JournalBuilder& AssetWithDeriveKeys(const GUID& guid, const std::string& path,
                                         const std::string& type, const Vector<String>& keys)
     {
@@ -417,6 +424,37 @@ TEST(AssetDbCaseIdentity, SameSpellingTwoGuidCollisionEvictsAndRedirects)
     });
 
     fs::remove_all(root, ec);
+}
+
+TEST(AssetDbCaseIdentity, ReclaimingAPathReversesTheOldAliasWithoutCreatingACycle)
+{
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("ge_case_identity_reclaim"));
+    const auto& root = temp.Path();
+    WriteFileText(root / "Sub" / "Model.txt", "container content");
+
+    const GUID other("a1b2c3d4-0000-4000-8000-00000000000d");
+    const GUID derived = AssetRegistry::DeriveGuidForSourcePath("project", "sub/model.txt");
+    const String key = ModelMaterialDeriveKey(0);
+    const GUID otherChild = GUID::Derive(other, key);
+    const GUID derivedChild = GUID::Derive(derived, key);
+    WriteFileText(AuthoritativeFileFor(root),
+                  JournalBuilder()
+                      .AssetWithDeriveKeys(derived, "Sub/Model.txt", "Model", {key})
+                      .AssetWithDeriveKeys(other, "Sub/Model.txt", "Model", {key})
+                      .Redirect(derived, other)
+                      .Redirect(derivedChild, otherChild)
+                      .Build());
+
+    const auto verify = [&](AssetRegistry& reg) {
+        auto pinned = reg.ProjectSourcePinned();
+        ASSERT_TRUE(pinned && pinned->Store);
+        EXPECT_FALSE(pinned->Store->ResolveRedirect(derived).has_value());
+        EXPECT_FALSE(pinned->Store->ResolveRedirect(derivedChild).has_value());
+        EXPECT_EQ(reg.ResolveGuid(other), derived);
+        EXPECT_EQ(reg.ResolveGuid(otherChild), derivedChild);
+    };
+    RunDerivedSession(root, verify);
+    RunDerivedSession(root, verify);
 }
 
 // The other half of the rule: on a derived-identity mount the path's own derived GUID is never a

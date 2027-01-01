@@ -1261,6 +1261,7 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         if (!im->Adapter) {
             struct AdapterRes { WGPUAdapter Adapter = nullptr; bool Done = false; } ares;
             WGPURequestAdapterOptions aopts = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
+            aopts.featureLevel = WGPUFeatureLevel_Core;
             WGPURequestAdapterCallbackInfo aci = WGPU_REQUEST_ADAPTER_CALLBACK_INFO_INIT;
             aci.mode = WGPUCallbackMode_AllowSpontaneous;
             aci.userdata1 = &ares;
@@ -1281,6 +1282,9 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
         WGPUSupportedFeatures feats{};
         wgpuAdapterGetFeatures(im->Adapter, &feats);
         uint32_t fi = 0;
+        // The core profile is guaranteed by the adapter request. It is not an
+        // optional native feature, but three.js checks for it before enabling MSAA.
+        JS_SetPropertyUint32(ctx, featArr, fi++, JS_NewString(ctx, "core-features-and-limits"));
         for (size_t i = 0; i < feats.featureCount; ++i) {
             if (const char* s = FeatureNameToStr(feats.features[i])) {
                 JS_SetPropertyUint32(ctx, featArr, fi++, JS_NewString(ctx, s));
@@ -3567,6 +3571,7 @@ bool NativeWebGpuBridge::Install(QuickJsRuntime& runtime, std::string& outError)
             } else {
                 gpuDevice.features = new Set(this.features);
             }
+            gpuDevice.features.add('core-features-and-limits');
             return gpuDevice;
         },
     };
