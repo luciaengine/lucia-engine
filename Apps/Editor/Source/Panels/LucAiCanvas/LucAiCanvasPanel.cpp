@@ -548,6 +548,7 @@ void LucAiCanvasPanel::BindLayout()
                         }
                     });
                 },
+                [this](const std::string& id) { PostSafeAction([this, id] { ChooseReference(id); }); },
                 [this](const std::string& id, TextResizePhase phase, Mathematics::Vector2 delta) {
                     return ResizeTextNode(id, phase, delta);
                 },
@@ -2866,10 +2867,10 @@ void LucAiCanvasPanel::StopPromptDictation(bool commit)
         mic->RemoveClass("lucai-mic-button-listening");
 }
 
-void LucAiCanvasPanel::ChooseReference()
+void LucAiCanvasPanel::ChooseReference(const std::string& nodeId)
 {
-    auto* node = SelectedNode();
-    if (!node || node->TypeId != kReference || m_Cancel)
+    const auto* node = nodeId.empty() ? SelectedNode() : m_Graph.FindNode(nodeId);
+    if (!node || node->TypeId != kReference || m_Cancel || m_BoardReadOnly)
         return;
     const auto file = Platform::SelectFile(m_ProjectRoot / "Assets", "Images", "*.png;*.jpg;*.jpeg;*.webp");
     if (file.empty())
@@ -2882,6 +2883,12 @@ void LucAiCanvasPanel::ChooseReference()
     }
     if (m_Collaboration)
         m_Collaboration->ShareReference(relative);
+    if (!nodeId.empty())
+    {
+        SelectTask(nodeId);
+        if (auto* manager = GetOwnerManager())
+            manager->FocusElement(m_Canvas.Get());
+    }
     SetParameter(kFile, PathToUtf8(relative));
 }
 

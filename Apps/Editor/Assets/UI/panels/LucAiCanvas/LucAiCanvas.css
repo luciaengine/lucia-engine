@@ -557,6 +557,16 @@
     pointer-events: none;
 }
 
+.lucai-node-dropzone {
+    min-height: 0;
+    gap: 6px;
+}
+
+.lucai-reference-browse {
+    pointer-events: auto;
+    gap: 5px;
+}
+
 .lucai-inspector-dropzone {
     pointer-events: auto;
     cursor: pointer;

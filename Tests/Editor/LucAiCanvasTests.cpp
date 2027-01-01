@@ -914,6 +914,7 @@ TEST(LucAiCanvasTests, PooledNodeRefreshesThumbnailWhenMediaAppearsOnDisk)
         [](const std::string&, const std::string&) {},
         [](const std::string&, const std::string&) {},
         [](const std::string&) {},
+        [](const std::string&) {},
         [](const std::string&, TextResizePhase, Mathematics::Vector2) { return false; });
     auto* nodeWidget = widget.get();
     manager.GetRootElement()->AddChild(std::move(widget));
@@ -1381,6 +1382,8 @@ TEST(LucAiCanvasTests, ReferenceNodeShowsDropZoneAndOutputNodeShowsResolution)
     UIManager manager{nullptr, &assets};
     manager.SetRoot(std::make_unique<UIElement>());
 
+    std::string requested;
+    NodeRunState state;
     auto widget = std::make_unique<LucAiGraphNode>(
         BoardLayout(&manager), project.Path(),
         [](const std::string&, const std::string&) {},
@@ -1388,7 +1391,9 @@ TEST(LucAiCanvasTests, ReferenceNodeShowsDropZoneAndOutputNodeShowsResolution)
         [](const std::string&, const std::string&) {},
         [](const std::string&, const std::string&) {},
         [](const std::string&) {},
-        [](const std::string&, TextResizePhase, Mathematics::Vector2) { return false; });
+        [&requested](const std::string& id) { requested = id; },
+        [](const std::string&, TextResizePhase, Mathematics::Vector2) { return false; },
+        nullptr, [&state](const std::string&) { return state; });
     auto* nodeWidget = widget.get();
     manager.GetRootElement()->AddChild(std::move(widget));
 
@@ -1396,6 +1401,25 @@ TEST(LucAiCanvasTests, ReferenceNodeShowsDropZoneAndOutputNodeShowsResolution)
     auto refNode = Node("ref-1", kReference, {{kImagePort, Graph::PortDirection::Out, "image", {}, {}}});
     nodeWidget->BindModel(refNode, kGraphKind, visual);
     EXPECT_NE(nodeWidget->FindById("LucAiReferenceDropZone:ref-1"_sid), nullptr);
+    auto* browse = nodeWidget->FindById<Button>("LucAiBrowseReference:ref-1"_sid).Get();
+    ASSERT_NE(browse, nullptr);
+    EXPECT_EQ(browse->GetText(), "Browse");
+    browse->TriggerClick();
+    EXPECT_EQ(requested, "ref-1");
+
+    refNode.Id = "ref-2";
+    nodeWidget->BindModel(refNode, kGraphKind, visual);
+    EXPECT_EQ(nodeWidget->FindById("LucAiBrowseReference:ref-1"_sid), nullptr);
+    browse = nodeWidget->FindById<Button>("LucAiBrowseReference:ref-2"_sid).Get();
+    ASSERT_NE(browse, nullptr);
+    browse->TriggerClick();
+    EXPECT_EQ(requested, "ref-2");
+    state.AnyRunning = true;
+    nodeWidget->BindModel(refNode, kGraphKind, visual);
+    browse = nodeWidget->FindById<Button>("LucAiBrowseReference:ref-2"_sid).Get();
+    ASSERT_NE(browse, nullptr);
+    EXPECT_FALSE(browse->IsEnabled());
+    state.AnyRunning = false;
     const std::filesystem::path editorAssets =
         std::filesystem::path(__FILE__).parent_path().parent_path().parent_path() /
         "Apps/Editor/Assets/UI/panels/LucAiCanvas";
@@ -1413,6 +1437,10 @@ TEST(LucAiCanvasTests, ReferenceNodeShowsDropZoneAndOutputNodeShowsResolution)
     const auto png = Base64Decode(kPngImage);
     ASSERT_TRUE(png);
     ASSERT_TRUE(FileSystem::ReplaceFileContents(mediaPath, std::string(png->begin(), png->end())));
+
+    refNode.Parameters[kFile] = "Assets/LucAI/Generated/sample.png";
+    nodeWidget->BindModel(refNode, kGraphKind, visual);
+    EXPECT_EQ(nodeWidget->FindById("LucAiBrowseReference:ref-2"_sid), nullptr);
 
     auto genNode = Generator("gen-res");
     RecordOutputTake(genNode, "Assets/LucAI/Generated/sample.png");
@@ -1447,6 +1475,7 @@ TEST(LucAiCanvasTests, PromptScrollConsumesWheelBeforeCanvasZoom)
         [](const std::string&, const std::string&) {},
         [](const std::string&, const std::string&) {},
         [](const std::string&, const std::string&) {},
+        [](const std::string&) {},
         [](const std::string&) {},
         [](const std::string&, TextResizePhase, Mathematics::Vector2) { return false; });
     auto* nodeWidget = widget.get();
@@ -1634,6 +1663,7 @@ TEST(LucAiCanvasTests, NodeRenderSwitchesToPauseAndStopWhileRunning)
         [](const std::string&, const std::string&) {},
         [](const std::string&, const std::string&) {},
         [](const std::string&, const std::string&) {},
+        [](const std::string&) {},
         [](const std::string&) {},
         [](const std::string&, TextResizePhase, Mathematics::Vector2) { return false; },
         nullptr,
