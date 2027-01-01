@@ -1688,7 +1688,13 @@ if(EMSCRIPTEN)
 		set(_ge_webeditor_stage_dependency)
 		if(GE_WEB_MANAGED_EDITOR AND GE_WEB_EDITOR_PREVIEW_LINK)
 			list(APPEND _ge_webeditor_cook_jobs --web-stage-cache ${CMAKE_BINARY_DIR}/WebEditorStageCache)
-			set(_ge_webeditor_stage_dependency ${CMAKE_SOURCE_DIR}/Tools/ShaderCook/preview_material_stages.py)
+			# A removed material or include can change the lookup result even
+			# when none of the remaining files have a newer timestamp.
+			set(_ge_material_list "${CMAKE_CURRENT_BINARY_DIR}/WebEditorMaterialSources.txt")
+			file(GENERATE OUTPUT "${_ge_material_list}" CONTENT
+				"${_ge_webeditor_material_sources};${_ge_webeditor_seed_materials};${_ge_webeditor_ddgi_materials};${_ge_webeditor_procthreetree_shaders}")
+			set(_ge_webeditor_stage_dependency ${CMAKE_SOURCE_DIR}/Tools/ShaderCook/preview_material_stages.py
+				"${_ge_material_list}")
 		endif()
 		if(NOT GE_WEB_EDITOR_MATERIAL_JOBS STREQUAL "")
 			list(APPEND _ge_webeditor_cook_jobs --jobs "${GE_WEB_EDITOR_MATERIAL_JOBS}")

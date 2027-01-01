@@ -26,24 +26,33 @@ bool WriteTextFile(const fs::path& path, const std::string& text, std::string& o
     std::error_code ec;
     fs::create_directories(path.parent_path(), ec);
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
-    if (!out.is_open())
+    out << text;
+    out.close();
+    if (!out)
     {
         outError = "cannot write " + PathToUtf8(path);
         return false;
     }
-    out << text;
     return true;
 }
 
 bool ReadBytes(const fs::path& path, std::vector<uint8_t>& out, std::string& outError)
 {
-    std::ifstream in(path, std::ios::binary);
-    if (!in.is_open())
+    // A material rebuild can read several GiB of validated stage data.
+    // Allocate once per stage and fail the package on a partial read.
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
+    const std::streamoff length = in.tellg();
+    if (length <= 0 || !in.seekg(0))
     {
         outError = "cannot read " + PathToUtf8(path);
         return false;
     }
-    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    out.resize(static_cast<size_t>(length));
+    if (!in.read(reinterpret_cast<char*>(out.data()), length))
+    {
+        outError = "incomplete read of " + PathToUtf8(path);
+        return false;
+    }
     return true;
 }
 
