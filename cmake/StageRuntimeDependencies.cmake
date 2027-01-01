@@ -449,7 +449,7 @@ if(_ge_staged_slang_libs)
     file(GLOB _ge_slang_cand
         "${_dir}/libslang-glsl-module-*.dylib"
         "${_dir}/libslang-glsl-module-*.so*"
-        "${_dir}/slang-glsl-module-*.dll"
+        "${_dir}/slang-glsl-module*.dll"
         "${_dir}/slang-standard-module-*")
     if(_ge_slang_cand)
       set(_ge_slang_src_dir "${_dir}")
@@ -462,8 +462,8 @@ if(_ge_staged_slang_libs)
         "${_ge_slang_src_dir}/libslang-glslang-*.dylib"
         "${_ge_slang_src_dir}/libslang-glsl-module-*.so*"
         "${_ge_slang_src_dir}/libslang-glslang-*.so*"
-        "${_ge_slang_src_dir}/slang-glsl-module-*.dll"
-        "${_ge_slang_src_dir}/slang-glslang-*.dll")
+        "${_ge_slang_src_dir}/slang-glsl-module*.dll"
+        "${_ge_slang_src_dir}/slang-glslang*.dll")
     foreach(_lib IN LISTS _ge_slang_companion_libs)
       ge_staged_copy("${_lib}" "${GE_RUNTIME_DEPS_DEST_DIR}" "StageRuntimeDependencies")
     endforeach()

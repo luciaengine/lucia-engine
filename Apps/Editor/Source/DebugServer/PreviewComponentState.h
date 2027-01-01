@@ -4,6 +4,7 @@
 #include "Components/GameplayTags.h"
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/Light.h"
+#include "Components/Rendering/MeshRenderer.h"
 #include "ECS/Component/ComponentRegistry.h"
 #include "ECS/Entity.h"
 #include "ECS/World.h"
@@ -40,6 +41,7 @@ class ComponentState
     using Tags = Components::GameplayTags;
     using Camera = Components::Camera;
     using Light = Components::Light;
+    using Mesh = Components::MeshRenderer;
     using Playback = Components::AnimatorRef;
     using Clips = Engine::Renderer::ClipStore;
 
@@ -67,6 +69,10 @@ public:
                             {"color", {light->Color[0], light->Color[1], light->Color[2]}},
                             {"intensity", light->Intensity}, {"range", light->Range},
                             {"lit", light->CastsLight}, {"shadows", light->CastsShadows}};
+        if (const auto* mesh = world.GetComponent<Mesh>(entity))
+            row["mesh"] = {{"layers", mesh->RenderLayers.Bits},
+                           {"casting", static_cast<uint32>(mesh->shadowCasting)},
+                           {"receive", mesh->receiveShadows}, {"motion", mesh->motionVectors}};
         const auto* playback = world.GetComponent<Playback>(entity);
         if (!playback)
             return true;
@@ -78,8 +84,11 @@ public:
         return SaveClip(playback->ClipIndex, clip["incoming"]) && SaveClip(playback->PrevClipIndex, clip["outgoing"]);
     }
 
-    bool Read(ECS::World& world, ECS::EntityHandle entity, const Json& row, bool extended, bool views)
+    bool Read(ECS::World& world, ECS::EntityHandle entity, const Json& row, bool extended, bool views, bool meshes)
     {
+        if (row.contains("mesh") != (meshes && world.HasComponent<Mesh>(entity))
+            || (row.contains("mesh") && !ReadMesh(entity, row.at("mesh"))))
+            return false;
         if (views ? !ReadViews(world, entity, row) : (row.contains("camera") || row.contains("light")))
             return false;
         if (!extended)
@@ -115,6 +124,14 @@ public:
         for (const auto& change : m_Switches)
             if (!world.SetComponentEnabledImmediate(change.Entity, change.Type, change.Enabled))
                 return false;
+        for (const auto& settings : m_Meshes)
+        {
+            auto* mesh = world.GetComponentForWrite<Mesh>(settings.Entity);
+            mesh->RenderLayers.Bits = settings.Layers;
+            mesh->shadowCasting = settings.Casting;
+            mesh->receiveShadows = settings.Receive;
+            mesh->motionVectors = settings.Motion;
+        }
         for (const auto& lens : m_Cameras)
         {
             auto* camera = world.GetComponentForWrite<Camera>(lens.Entity);
@@ -136,6 +153,29 @@ public:
     }
 
 private:
+    // Geometry, material variants and GPU bindings belong to the receiving editor.
+    struct MeshSettings
+    {
+        ECS::EntityHandle Entity;
+        uint32 Layers;
+        Components::ShadowCasting Casting;
+        bool Receive, Motion;
+    };
+    std::vector<MeshSettings> m_Meshes;
+
+    bool ReadMesh(ECS::EntityHandle entity, const Json& data)
+    {
+        const auto& layers = data.at("layers");
+        const auto& casting = data.at("casting");
+        if (data.size() != 4 || !layers.is_number_unsigned() || layers.get<uint64>() > std::numeric_limits<uint32>::max()
+            || !casting.is_number_unsigned() || casting.get<uint64>() > static_cast<uint32>(Components::ShadowCasting::ShadowsOnly)
+            || !data.at("receive").is_boolean() || !data.at("motion").is_boolean())
+            return false;
+        m_Meshes.push_back({entity, layers.get<uint32>(), static_cast<Components::ShadowCasting>(casting.get<uint32>()),
+                            data.at("receive").get<bool>(), data.at("motion").get<bool>()});
+        return true;
+    }
+
     // Stage only portable lens values. Profiles, layer masks, render targets
     // and light-function IDs remain owned by the receiving editor.
     struct Lens

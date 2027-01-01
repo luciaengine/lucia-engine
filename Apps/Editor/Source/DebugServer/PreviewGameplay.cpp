@@ -268,7 +268,7 @@ bool ReadPose(ECS::World& world, const Scene& index, const Json& value, Pose& po
     for (const auto& [key, _] : value.items())
         if (key != "parent" && key != "position" && key != "basis" && key != "disabled" && key != "platform" &&
             key != "body" && key != "character" && key != "switches" && key != "gameplayTags" &&
-            key != "camera" && key != "light" && key != "clip")
+            key != "mesh" && key != "camera" && key != "light" && key != "clip")
             return false;
     if (!ParentId(world, index, pose.Entity, parent) || value.at("parent") != parent)
         return false;
@@ -374,11 +374,18 @@ static Json SpawnExtensions()
     return extensions;
 }
 
-Json PreviewGameplayExtensions()
+static Json MotionExtensions()
 {
     auto extensions = SpawnExtensions();
     extensions.push_back("motionHistory");
     extensions.push_back("cameraAndLight");
+    return extensions;
+}
+
+Json PreviewGameplayExtensions()
+{
+    auto extensions = MotionExtensions();
+    extensions.push_back("meshSettings");
     return extensions;
 }
 
@@ -453,10 +460,11 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
     {
         const auto& rows = state.at("entities");
         const bool extended = state.contains("extensions");
-        const bool history = extended && state.at("extensions") == PreviewGameplayExtensions();
-        const bool current = history || (extended && state.at("extensions") == SpawnExtensions());
-        if ((!current && extended && state.at("extensions") != PreviousExtensions())
-            || (!current && ((state.contains("spawns") && !state.at("spawns").empty())
+        const bool meshes = extended && state.at("extensions") == PreviewGameplayExtensions();
+        const bool history = meshes || (extended && state.at("extensions") == MotionExtensions());
+        const bool runtime = history || (extended && state.at("extensions") == SpawnExtensions());
+        if ((!runtime && extended && state.at("extensions") != PreviousExtensions())
+            || (!runtime && ((state.contains("spawns") && !state.at("spawns").empty())
                 || (state.contains("contacts") && !state.at("contacts").empty())))
             || state.at("schema") != 1 || !rows.is_object() || rows.empty() || rows.size() > 16384 + Preview::Spawns::kLimit
             || !state.at("tick").is_number_unsigned() || state.at("tick") == std::numeric_limits<uint64>::max()
@@ -464,7 +472,7 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
             || !PrepareClock(state, nextClock, history))
             return Refuse(error, "The preview scene, simulation step or gameplay format differs.");
         std::string reason;
-        if ((current && !spawns.Prepare(index, rows, state.at("spawns"), reason)) || rows.size() != index.size())
+        if ((runtime && !spawns.Prepare(index, rows, state.at("spawns"), reason)) || rows.size() != index.size())
             return Refuse(error, reason.empty() ? "Runtime object identities, parents or spawn settings differ." : reason);
         poses.reserve(index.size());
         for (const auto& [id, entity] : index)
@@ -473,8 +481,8 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
             pose.Entity = entity;
             if (!rows.contains(id) || !ReadPose(world, index, rows.at(id), pose, history))
                 return Refuse(error, "Incompatible gameplay state on " + id);
-            if (!components.Read(world, entity, rows.at(id), extended, history))
-                return Refuse(error, "Check component switches, tags, camera, light and animation clips on " + id);
+            if (!components.Read(world, entity, rows.at(id), extended, history, meshes))
+                return Refuse(error, "Check component switches, tags, mesh, camera, light and animation clips on " + id);
         }
         for (const auto& pose : poses)
             if (!spawns.BuildBody(pose.Entity, pose.Local, pose.Backend))

@@ -34,9 +34,7 @@ public:
     {
         const auto material = Generator::DefaultMaterialGuid();
         if (!bounds || !bounds->DynamicObject || !bounds->CastShadows || mesh.meshId || mesh.MeshNameId ||
-            mesh.materialAssetGuid.ToGuid() != material || mesh.materialVariant ||
-            mesh.RenderLayers != Rendering::RenderLayerMask::Default() ||
-            mesh.shadowCasting != Components::ShadowCasting::On || !mesh.receiveShadows || !mesh.motionVectors)
+            mesh.materialAssetGuid.ToGuid() != material || mesh.materialVariant)
             return false;
         auto guid = mesh.modelAssetGuid.ToGuid();
         if (guid.IsNull() && mesh.meshGpuHandleId && services)

@@ -142,6 +142,29 @@ TEST(RuntimeDependencyStaging, WindowsPlayerIncludesAudioInputPhysicsAndUnicodeL
     EXPECT_NE(dirs.Errors.front().find("Ogg"), std::string::npos);
 }
 
+TEST(RuntimeDependencyStaging, WindowsPlayerIncludesSlangRuntimeLibrariesWhenPresent)
+{
+    StagingDirs dirs("ge_rds_slang_runtime");
+    dirs.PopulateAllRequired(EngineRuntimeDependencySet());
+    const std::vector<std::string> slangLibs = {
+        "slang.dll",
+        "slang-compiler.dll",
+        "slang-glsl-module.dll",
+        "slang-glslang.dll",
+    };
+    for (const auto& file : slangLibs)
+        Touch(dirs.Source / file);
+    Touch(dirs.Source / "slang-llvm.dll");
+    Touch(dirs.Source / "slang-rt.dll");
+
+    ASSERT_TRUE(StageCuratedDependencySet({dirs.Source}, dirs.Dest, EngineRuntimeDependencySet(), dirs.Errors))
+        << (dirs.Errors.empty() ? "" : dirs.Errors.front());
+    for (const auto& file : slangLibs)
+        EXPECT_TRUE(fs::is_regular_file(dirs.Dest / file)) << file;
+    EXPECT_FALSE(fs::exists(dirs.Dest / "slang-llvm.dll"));
+    EXPECT_FALSE(fs::exists(dirs.Dest / "slang-rt.dll"));
+}
+
 TEST(RuntimeDependencyStaging, MissingRequiredEntryFailsNamingIt)
 {
     StagingDirs dirs("ge_rds_missing");
