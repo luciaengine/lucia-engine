@@ -3,7 +3,10 @@
 #include "Core/Engine.h"
 #include "Editor/Settings/SettingsStore.h"
 #include "Engine/Build/GameConfig.h"
+#include "GameView/MovieShot.h"
+#include "Input/KeyCodes.h"
 #include "Inspectors/InspectorDragHelpers.h"
+#include "JobSystem/WorkStealingThreadPool.h"
 #include "Logger/Logger.h"
 #include "MovieRecorderController.h"
 #include "Platform/Shell.h"
@@ -16,13 +19,11 @@
 #include "UI/Controls/ScrollView.h"
 #include "UI/Controls/TextField.h"
 #include "UI/StyleUtil.h"
-#include "UI/UIManager.h"
 #include "UI/UIElement.h"
 #include "UI/UIEvents.h"
-#include "Input/KeyCodes.h"
+#include "UI/UIManager.h"
 #include "UndoRedo/IEditorCommand.h"
 #include "UndoRedo/UndoRedoService.h"
-#include "JobSystem/WorkStealingThreadPool.h"
 
 #include <algorithm>
 #include <chrono>
@@ -112,6 +113,8 @@ bool EqualSettings(const MovieRecorderPanel::SettingsSnapshot& a, const MovieRec
            a.RecordAudio == b.RecordAudio &&
            a.FadeIn == b.FadeIn &&
            a.FadeOut == b.FadeOut &&
+           a.ShotSeconds == b.ShotSeconds &&
+           a.Shot == b.Shot &&
            a.FadeColor == b.FadeColor &&
            a.FadeDurationSeconds == b.FadeDurationSeconds;
 }
@@ -619,6 +622,29 @@ void MovieRecorderPanel::BuildUI()
     }
 
     {
+        std::vector<Dropdown::Option> shots;
+        for (const auto& shot : Editor::kMovieShots)
+            shots.push_back({shot.Key, shot.Label});
+        m_ShotDropdown = InspectorUI::AddDropdownRow(settingsBody, "Play Mode Shot", shots, 0,
+            "Orbit the active camera's focus point while recording. Scene camera records without a time limit.");
+        m_ShotSecondsField = InspectorDrag::AddIntRowWithDrag(settingsBody, "Shot Seconds", 6, [](int) {},
+            [this](int) { CommitSettingsChange("Change Movie Shot Duration"); }, 6, "Duration of the selected camera move");
+        if (m_ShotSecondsField)
+            m_ShotSecondsField->SetRange(3, 30);
+        if (m_ShotDropdown)
+            m_ShotDropdown->SetOnValueChanged([this](const std::string& value) {
+                const int duration = Editor::FindMovieShot(value).Seconds;
+                if (duration && m_ShotSecondsField)
+                    m_ShotSecondsField->SetValue(duration);
+                CommitSettingsChange("Change Movie Shot");
+            });
+        InspectorUI::AddActionButton(settingsBody, "inspector-row", "Preview", [this] {
+            if (m_Controller)
+                m_Controller->PreviewShot();
+        }, "Preview or stop the camera move in Game View without recording.");
+    }
+
+    {
         m_FpsField = InspectorDrag::AddIntRowWithDrag(
             settingsBody, "Frame Rate", 60,
             [](int) {},
@@ -799,6 +825,14 @@ void MovieRecorderPanel::LoadSettings()
         prefs.TryGetBool(Prefs::kFadeOut, fadeOut);
         m_FadeOutToggle->SetValue(fadeOut);
     }
+    if (m_ShotDropdown)
+    {
+        std::string shot;
+        prefs.TryGetString(Prefs::kShot, shot);
+        m_ShotDropdown->SetSelectedValue(Editor::FindMovieShot(shot).Key);
+        if (m_ShotSecondsField)
+            m_ShotSecondsField->SetValue(loadInt(Prefs::kShotSeconds, 6));
+    }
     if (m_FadeColorDropdown)
     {
         std::string fadeColor = "black";
@@ -850,6 +884,8 @@ void MovieRecorderPanel::SaveSettings()
     prefs.SetBool(Prefs::kRecordAudio, snapshot.RecordAudio);
     prefs.SetBool(Prefs::kFadeIn, snapshot.FadeIn);
     prefs.SetBool(Prefs::kFadeOut, snapshot.FadeOut);
+    prefs.SetInt64(Prefs::kShotSeconds, snapshot.ShotSeconds);
+    prefs.SetString(Prefs::kShot, snapshot.Shot);
     prefs.SetString(Prefs::kFadeColor, snapshot.FadeColor);
     prefs.SetInt64(Prefs::kFadeDurationSeconds, snapshot.FadeDurationSeconds);
     prefs.Save(&err);
@@ -939,6 +975,8 @@ void MovieRecorderPanel::CommitSettingsChange(const char* actionName)
             prefs.SetBool(Prefs::kRecordAudio, snapshot.RecordAudio);
             prefs.SetBool(Prefs::kFadeIn, snapshot.FadeIn);
             prefs.SetBool(Prefs::kFadeOut, snapshot.FadeOut);
+            prefs.SetInt64(Prefs::kShotSeconds, snapshot.ShotSeconds);
+            prefs.SetString(Prefs::kShot, snapshot.Shot);
             prefs.SetString(Prefs::kFadeColor, snapshot.FadeColor);
             prefs.SetInt64(Prefs::kFadeDurationSeconds, snapshot.FadeDurationSeconds);
             prefs.Save(&err);
@@ -969,6 +1007,8 @@ MovieRecorderPanel::SettingsSnapshot MovieRecorderPanel::CaptureSettingsSnapshot
     snapshot.RecordAudio = m_RecordAudioToggle && m_RecordAudioToggle->GetValue();
     snapshot.FadeIn = m_FadeInToggle && m_FadeInToggle->GetValue();
     snapshot.FadeOut = m_FadeOutToggle && m_FadeOutToggle->GetValue();
+    snapshot.ShotSeconds = std::clamp(ParsePositiveInt(m_ShotSecondsField, 6), 3, 30);
+    snapshot.Shot = m_ShotDropdown ? m_ShotDropdown->GetSelectedValue() : "none";
     snapshot.FadeColor = m_FadeColorDropdown ? m_FadeColorDropdown->GetSelectedValue() : "black";
     snapshot.FadeDurationSeconds = std::clamp(ParsePositiveInt(m_FadeDurationField, 1), 0, 60);
     return snapshot;
@@ -1030,6 +1070,10 @@ void MovieRecorderPanel::ApplySettingsSnapshot(const SettingsSnapshot& snapshot)
     {
         m_FadeOutToggle->SetValue(snapshot.FadeOut);
     }
+    if (m_ShotDropdown)
+        m_ShotDropdown->SetSelectedValue(snapshot.Shot);
+    if (m_ShotSecondsField)
+        m_ShotSecondsField->SetValue(snapshot.ShotSeconds);
     if (m_FadeColorDropdown)
     {
         m_FadeColorDropdown->SetSelectedValue(snapshot.FadeColor);

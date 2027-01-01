@@ -143,3 +143,39 @@ TEST(GameViewMovieCaptureStatusTest, AnEncoderThatCannotOpenTheFileReportsTheFai
     EXPECT_NE(failed.Failure.find("Movie capture failed"), std::string::npos) << "failure: '" << failed.Failure << "'";
 }
 } // namespace
+
+TEST(MovieShots, FrameSamplingIncludesEndpointsAndDoesNotRepeatTheOrbitSeam)
+{
+    using namespace GameEngine::Editor;
+    EXPECT_EQ(FindMovieShot("unknown").Seconds, 0);
+    EXPECT_DOUBLE_EQ(FindMovieShot("orbit").At(419, 420, 12, 40).Yaw, 360. * 419 / 420);
+    EXPECT_NEAR(FindMovieShot("push").At(0, 210, 12, 40).Distance, 40 / .6, 1e-6);
+    EXPECT_EQ(FindMovieShot("push").At(209, 210, 12, 40).Pitch, 10);
+    EXPECT_EQ(FindMovieShot("crane").At(239, 240, 12, 40).Pitch, 34);
+    EXPECT_EQ(FindMovieShot("day").At(419, 420, 12, 40).Hour, 19.6);
+    EXPECT_EQ(FindMovieShot("dusk").At(0, 300, 12, 40).Hour, 18.2);
+    EXPECT_EQ(FindMovieShot("golden").At(269, 270, 12, 40).Hour, 18.7);
+    EXPECT_EQ(FindMovieShot("flyover").At(0, 300, 12, 40).Travel, -48);
+}
+
+TEST(MovieShots, ScheduledFramesTransformOnlyThePublishedCameraCopy)
+{
+    using namespace GameEngine;
+    Editor::GameViewMovieCapture capture(nullptr);
+    ASSERT_TRUE(capture.StartRecording(MakeOptions("ge_movie_capture_pose.mp4"), 300));
+    capture.SetShot(Editor::FindMovieShot("dusk"));
+    Engine::Renderer::Camera scene;
+    scene.SetPose(Mathematics::Matrix4x4::Identity(), {1000000000., 4, 5});
+    scene.params.FocusDistance = 32;
+    auto published = scene;
+    EXPECT_FLOAT_EQ(capture.ApplyShot(published), 18.2f);
+    EXPECT_NE(published.Eye(), scene.Eye());
+    const auto first = published.Eye();
+    EXPECT_FLOAT_EQ(capture.ApplyShot(published), 18.2f);
+    EXPECT_EQ(published.Eye(), first);
+    EXPECT_EQ(scene.Eye().X, 1000000000.);
+    capture.StopRecording("finished", true);
+    published = scene;
+    EXPECT_LT(capture.ApplyShot(published), 0);
+    EXPECT_EQ(published.Eye(), scene.Eye());
+}

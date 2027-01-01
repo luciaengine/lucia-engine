@@ -585,6 +585,21 @@ public:
     /// The forced LOD level that returns a view to automatic LOD selection.
     static constexpr uint32_t kAutomaticLod = 0xFFFFFFFFu;
 
+    // A recorder shot can sample a palette at a different hour without
+    // changing a running world's clock or another view's lighting.
+    void SetViewShotHour(Rendering::ViewId id, float hour)
+    {
+        if (hour >= 0 && hour < 24)
+            m_ViewShotHours[id] = hour;
+        else
+            m_ViewShotHours.erase(id);
+    }
+    float ViewShotHour(Rendering::ViewId id, float fallback) const
+    {
+        const auto it = m_ViewShotHours.find(id);
+        return it == m_ViewShotHours.end() ? fallback : it->second;
+    }
+
     // Per-view LOD force override (setter only; ResolveViewForceLOD stays on
     // RenderServices, blending this against the global force level).
     void SetViewForcedLOD(Rendering::ViewId viewId, uint32_t level)
@@ -719,6 +734,7 @@ private:
     };
     FlatMap<Rendering::ViewId, std::unique_ptr<ViewShadowEntry>> m_ViewShadowResources;
     // Per-view force overrides (absent => use the global). Erased on ReleaseView.
+    std::unordered_map<Rendering::ViewId, float> m_ViewShotHours;
     std::unordered_map<Rendering::ViewId, uint32_t> m_ViewForcedLOD;
     // Per-view override halves (world-fallback halves + the GetEffective* blenders
     // stay on RenderServices). Erased on ReleaseView.

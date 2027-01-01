@@ -221,6 +221,7 @@ std::optional<Engine::Renderer::Camera> GameViewController::PrepareView(
     std::optional<Engine::Renderer::Camera> activeCam;
     if (world)
         activeCam = Engine::Renderer::FindActiveCamera(*world);
+    rs->Views().SetViewShotHour(m_ViewId, activeCam ? m_MovieCapture.ApplyShot(*activeCam) : -1.f);
     m_HadCameraThisFrame = activeCam.has_value();
     UpdateExposureReadback(activeCam && activeCam->params.ExposureControl == Components::ExposureMode::Auto);
     // The view is OnDemand: armed here by the activation request and by each declare, it draws its

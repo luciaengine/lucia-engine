@@ -1,6 +1,8 @@
 #pragma once
 
+#include "Engine/Rendering/Camera.h"
 #include "Engine/Rendering/ViewReadbackUtils.h"
+#include "GameView/MovieShot.h"
 #include "Rendering/Core/RenderGraph/RGTypes.h"
 #include "Rendering/Passes/FinalizeContract.h"
 #include "Video/AsyncVideoRecorder.h"
@@ -89,6 +91,21 @@ public:
     uint32_t GetWidth() const { return m_MovieOptions ? m_MovieOptions->width : 0u; }
     uint32_t GetHeight() const { return m_MovieOptions ? m_MovieOptions->height : 0u; }
     double GetFps() const { return m_MovieOptions ? m_MovieOptions->fps : 0.0; }
+    void SetShot(const MovieShot& shot)
+    {
+        m_Shot = shot;
+        m_Origin.reset();
+        m_Preview.reset();
+    }
+    bool Previewing() const { return m_Preview.has_value(); }
+    void Preview(const MovieShot& shot)
+    {
+        if (IsSessionOpen() || shot.Seconds <= 0)
+            return;
+        SetShot(shot);
+        m_Preview = std::chrono::steady_clock::now();
+    }
+    float ApplyShot(Engine::Renderer::Camera& camera);
     uint64_t GetFramesWritten() const { return m_MovieFramesWritten; }
     void SetStatusCallback(std::function<void(const std::string&)> callback) { m_MovieStatusCallback = std::move(callback); }
 
@@ -160,6 +177,9 @@ private:
     // A frame the encoder couldn't accept yet (queue full); resubmitted next poll
     // before draining new readbacks so frame order is preserved.
     std::optional<Video::OwnedVideoFrame> m_PendingMovieEncodeFrame;
+    std::optional<std::chrono::steady_clock::time_point> m_Preview;
+    MovieShot m_Shot = kMovieShots[0];
+    std::optional<Engine::Renderer::Camera> m_Origin;
     uint64_t m_MovieFrameLimit = 0;
     uint64_t m_MovieFramesScheduled = 0;
     uint64_t m_MovieFramesWritten = 0;

@@ -71,6 +71,8 @@ public:
         bool RecordAudio = true;
         bool FadeIn = false;
         bool FadeOut = false;
+        int ShotSeconds = 6;
+        std::string Shot = "none";
         std::string FadeColor = "black";
         int FadeDurationSeconds = 1;
     };
@@ -154,6 +156,8 @@ private:
     Toggle* m_RecordAudioToggle = nullptr;
     Toggle* m_FadeInToggle = nullptr;
     Toggle* m_FadeOutToggle = nullptr;
+    IntField* m_ShotSecondsField = nullptr;
+    Dropdown* m_ShotDropdown = nullptr;
     Dropdown* m_FadeColorDropdown = nullptr;
     Button* m_RecordButton = nullptr;
     Button* m_BrowseButton = nullptr;

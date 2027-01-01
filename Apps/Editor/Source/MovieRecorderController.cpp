@@ -60,6 +60,9 @@ constexpr MovieRecorderResolutionPreset kResolutionPresets[] = {
     {"4k25", "4K 25", 3840, 2160, 25, 45000},
     {"8k25", "8K 25", 7680, 4320, 25, 140000},
     {"1080p30", "1080p 30", 1920, 1080, 30, 12000},
+    {"vertical30", "9:16 1080 × 1920 30", 1080, 1920, 30, 26000},
+    {"portrait30", "4:5 1080 × 1350 30", 1080, 1350, 30, 18000},
+    {"square30", "1:1 1080 × 1080 30", 1080, 1080, 30, 15000},
     {"4k30", "4K 30", 3840, 2160, 30, 45000},
     {"8k30", "8K 30", 7680, 4320, 30, 140000},
 };
@@ -168,6 +171,8 @@ MovieRecorderController::Settings MovieRecorderController::LoadSettings()
     prefs.TryGetBool(MovieRecorderPrefs::kRecordAudio, settings.RecordAudio);
     prefs.TryGetBool(MovieRecorderPrefs::kFadeIn, settings.FadeIn);
     prefs.TryGetBool(MovieRecorderPrefs::kFadeOut, settings.FadeOut);
+    prefs.TryGetString(MovieRecorderPrefs::kShot, settings.Shot);
+    settings.ShotSeconds = std::clamp(loadInt(MovieRecorderPrefs::kShotSeconds, FindMovieShot(settings.Shot).Seconds), 3, 30);
     prefs.TryGetString(MovieRecorderPrefs::kFadeColor, settings.FadeColor);
     return settings;
 }
@@ -556,6 +561,27 @@ void MovieRecorderController::ToggleRecording()
     StartStandaloneRecording(settings, requestedOutput);
 }
 
+void MovieRecorderController::PreviewShot()
+{
+    auto* view = GetGameView();
+    if (!view || view->GetMovieCapture().IsSessionOpen())
+        return EmitStatus("Preview requires an idle Game View.", true);
+    FlushViewSettingsToStore();
+    const auto settings = LoadSettings();
+    auto shot = FindMovieShot(settings.Shot);
+    if (!shot.Seconds)
+        return EmitStatus("Choose a camera move to preview.", true);
+    shot.Seconds = settings.ShotSeconds;
+    auto& capture = view->GetMovieCapture();
+    if (capture.Previewing())
+    {
+        capture.SetShot(kMovieShots[0]);
+        return EmitStatus("Camera preview stopped.");
+    }
+    capture.Preview(shot);
+    EmitStatus("Previewing the shot in Game View. Click Preview again to stop.");
+}
+
 bool MovieRecorderController::StartPlayModeRecording()
 {
     auto fail = [this](const std::string& message) {
@@ -624,10 +650,14 @@ bool MovieRecorderController::StartPlayModeRecording()
     options.fadeDurationSeconds = static_cast<double>(std::clamp(settings.FadeDurationSeconds, 1, 60));
 
     std::string error;
-    if (!gameView->GetMovieCapture().StartRecording(options, 0, &error))
+    const auto& shot = FindMovieShot(settings.Shot);
+    const auto frames = shot.Seconds ? static_cast<uint64_t>(settings.ShotSeconds) * settings.Fps : 0;
+    if (!gameView->GetMovieCapture().StartRecording(options, frames, &error))
     {
         return fail(error.empty() ? "Could not start play-mode recording." : error);
     }
+
+    gameView->GetMovieCapture().SetShot(shot);
 
     // StartRecording waits out a still-finalizing previous session, so
     // its finished event can land mid-call. Deliver it before this session

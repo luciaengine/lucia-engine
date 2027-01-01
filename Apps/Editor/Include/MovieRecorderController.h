@@ -37,6 +37,8 @@ inline constexpr const char* kEncoderMode = "movieRecorder.encoderMode";
 inline constexpr const char* kRecordAudio = "movieRecorder.recordAudio";
 inline constexpr const char* kFadeIn = "movieRecorder.fadeIn";
 inline constexpr const char* kFadeOut = "movieRecorder.fadeOut";
+inline constexpr const char* kShotSeconds = "movieRecorder.shotSeconds";
+inline constexpr const char* kShot = "movieRecorder.shot";
 inline constexpr const char* kFadeColor = "movieRecorder.fadeColor";
 inline constexpr const char* kFadeDurationSeconds = "movieRecorder.fadeDurationSeconds";
 } // namespace MovieRecorderPrefs
@@ -112,6 +114,8 @@ public:
         bool RecordAudio = true;
         bool FadeIn = false;
         bool FadeOut = false;
+        int ShotSeconds = 6;
+        std::string Shot = "none";
         std::string FadeColor = "black";
         int FadeDurationSeconds = 1;
     };
@@ -124,6 +128,7 @@ public:
 
     void SetPlayMode(PlayModeManager* playMode) { m_PlayMode = playMode; }
     // The primary Game View sessions record through.
+    void PreviewShot();
     void SetGetGameView(std::function<GameViewController*()> fn) { m_GetGameView = std::move(fn); }
     // Visits every live Game View; used for cross-window sweeps (play-mode-exit
     // stop, capture frame-rate query).

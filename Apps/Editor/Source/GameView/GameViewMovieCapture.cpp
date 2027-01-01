@@ -52,6 +52,46 @@ GameViewMovieCapture::GameViewMovieCapture(Engine::Renderer::RenderServices* ren
 {
 }
 
+// Only the camera copy published for this view moves. Scheduling, including
+// encoder backpressure and warmup, supplies a deterministic sample index.
+float GameViewMovieCapture::ApplyShot(Engine::Renderer::Camera& camera)
+{
+    uint64_t count = m_MovieFrameLimit, frame = m_MovieFramesScheduled;
+    if (m_Preview)
+    {
+        const auto elapsed = std::chrono::steady_clock::now() - *m_Preview;
+        if (elapsed >= std::chrono::seconds(m_Shot.Seconds))
+        {
+            SetShot(kMovieShots[0]);
+            return -1;
+        }
+        count = static_cast<uint64_t>(m_Shot.Seconds) * 1000;
+        frame = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+    }
+    else if (!IsCapturing() || !m_Shot.Seconds || !count)
+        return -1;
+    if (!m_Origin)
+        m_Origin = camera;
+    const auto& origin = *m_Origin;
+    const glm::dvec3 forward = glm::normalize(glm::dvec3(origin.WorldTransform().GetGLM()[2]));
+    const double distance = std::max(.01, double(origin.params.FocusDistance));
+    const auto pose = m_Shot.At(std::min(frame, count - 1), count,
+                                glm::degrees(std::asin(std::clamp(-forward.y, -1., 1.))), distance);
+    const double yaw = std::atan2(-forward.x, forward.z);
+    const auto a = yaw + glm::radians(pose.Yaw), b = glm::radians(pose.Pitch);
+    const glm::dvec3 direction(-std::sin(a) * std::cos(b), -std::sin(b), std::cos(a) * std::cos(b));
+    const glm::dvec3 right(std::cos(a), 0, std::sin(a));
+    const auto offset = forward * distance - direction * pose.Distance + glm::dvec3(-std::sin(yaw), 0, std::cos(yaw)) * pose.Travel;
+    glm::mat4 basis(1);
+    basis[0] = glm::vec4(right, 0);
+    basis[1] = glm::vec4(glm::cross(direction, right), 0);
+    basis[2] = glm::vec4(direction, 0);
+    const auto eye = origin.Eye();
+    camera.SetPose(basis, {eye.X + offset.x, eye.Y + offset.y, eye.Z + offset.z});
+    camera.params.FocusDistance = float(pose.Distance);
+    return float(pose.Hour);
+}
+
 bool GameViewMovieCapture::StartRecording(Video::VideoWriterOptions options, uint64_t frameLimit, std::string* outError)
 {
     if (options.path.empty())
@@ -93,6 +133,7 @@ bool GameViewMovieCapture::StartRecording(Video::VideoWriterOptions options, uin
 
     StopRecording({}, true);
 
+    SetShot(kMovieShots[0]);
     m_MovieOptions = options;
     m_MovieFrameLimit = frameLimit;
     m_MovieFramesScheduled = 0;
@@ -852,6 +893,7 @@ void GameViewMovieCapture::FinishMovieRecording(std::string message)
     ReleaseVectorMemory(m_LastMovieFramePixels);
 
     ReleaseDequeMemory(m_MovieReadbacks);
+    SetShot(kMovieShots[0]);
     m_MovieOptions.reset();
     m_MovieFrameLimit = 0;
     m_MovieFramesScheduled = 0;
