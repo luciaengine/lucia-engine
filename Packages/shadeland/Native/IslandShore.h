@@ -45,7 +45,7 @@ class ShoreAccess
             {
                 const int i = z * N + x, h = (4 * z + 2) * 1024 + 4 * x + 2;
                 const bool dry = double(heights[h]) + heights[h - 1025] >= 2 * sea;
-                changed |= Land[i] != dry;
+                changed |= (Land[i] != 0) != dry;
                 Land[i] = dry;
                 if (!dry)
                     continue;
@@ -79,9 +79,9 @@ class ShoreAccess
         sweep(1, [&](int i)
               {
             Way[i]=60000;
-            Room[i]=Land[i]?0:std::min(Wide*Side,neighbor(Room,i,1)); });
+            Room[i] = static_cast<uint16_t>(Land[i] ? 0 : std::min(Wide * Side, neighbor(Room, i, 1))); });
         sweep(-1, [&](int i)
-              { Room[i] = std::min(int(Room[i]), neighbor(Room, i, -1)); });
+              { Room[i] = static_cast<uint16_t>(std::min(int(Room[i]), neighbor(Room, i, -1))); });
         // Only connected, sufficiently wide water can reset the energy loss.
         for (int dir = 1;; dir = -dir)
         {
@@ -92,7 +92,7 @@ class ShoreAccess
                 int distance=neighbor(Way,i,dir);
                 if(Room[i]>=Wide*Side&&(!Way[i-dir]||!Way[i-dir*N]||!Way[i-dir*(N+1)]||!Way[i-dir*(N-1)]))distance=0;
                 if(distance<Way[i]){
-                    Way[i]=distance;
+                    Way[i] = static_cast<uint16_t>(distance);
                     moved=true;
                 } });
             if (!moved)

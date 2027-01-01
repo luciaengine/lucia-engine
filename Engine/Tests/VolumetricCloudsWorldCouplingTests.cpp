@@ -804,7 +804,6 @@ TEST_F(VolumetricCloudsWorldCouplingTest, VolumeNodeRebakesLightAfterProgressive
     RenderServices rs;
     ASSERT_TRUE(rs.Initialize(m_Device.get()));
 
-    const uint64_t worldId = 0u;
     const uint32_t camId = rs.Views().AllocateCamera("CloudLightBakeCam");
     const ViewId viewId = rs.Views().AllocateView("CloudLightBakeTest", camId);
     rs.Views().SetViewRenderLayerMask(viewId, RenderLayerMask::Default());

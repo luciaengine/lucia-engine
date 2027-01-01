@@ -73,7 +73,7 @@ void ApplyMatsynthOverrideIfRequested(std::string_view recipeJson,
 namespace
 {
 
-bool IsJsArray(JSContext* ctx, JSValueConst v)
+bool IsJsArray([[maybe_unused]] JSContext* ctx, JSValueConst v)
 {
 #ifdef GE_THREEJS_USE_JSC
     return JS_IsArrayCtx(ctx, v);

@@ -34,13 +34,14 @@ class Meadow
         bool meadow(int level, int i, int j)
         {
             const double k = (1 << level), a = i * k, b = j * k, cell = SPACING * k;
-            const double rx = hash2(a, b, 1), rz = hash2(a, b, 2), x = (i + (rx - 0.5) * 0.9) * cell, z = (j + (rz - 0.5) * 0.9) * cell;
+            const int ai = static_cast<int>(a), bi = static_cast<int>(b);
+            const double rx = hash2(ai, bi, 1), rz = hash2(ai, bi, 2), x = (i + (rx - 0.5) * 0.9) * cell, z = (j + (rz - 0.5) * 0.9) * cell;
             if (std::max(std::abs(x), std::abs(z)) > 256 * 0.49)
                 return false;
             const double y = heightAt(x, z);
             if (y - tide < 0.7)
                 return false;
-            const double luck = hash2(a, b, 3), r = hash2(a, b, 4), seed = hash2(a, b, 5), hold = allowed(x, z, luck);
+            const double luck = hash2(ai, bi, 3), r = hash2(ai, bi, 4), seed = hash2(ai, bi, 5), hold = allowed(x, z, luck);
             if (!hold)
                 return false;
             if (hold < 1)
@@ -78,19 +79,19 @@ class Meadow
             }
             const double drift = noise2(x / 7, z / 7, 41) + 0.3 * (r - 0.5);
             double stalks = 0, colour = 0;
-            if (level > 1 && drift > 0.05 && hash2(a, b, 6) < 0.03 + 0.09 * level)
+            if (level > 1 && drift > 0.05 && hash2(ai, bi, 6) < 0.03 + 0.09 * level)
             {
-                stalks = 1 + std::floor(2.99 * hash2(a, b, 7));
-                const double hue = noise2(x / 8, z / 8, 43) + 0.9 * (hash2(a, b, 8) - 0.5);
+                stalks = 1 + std::floor(2.99 * hash2(ai, bi, 7));
+                const double hue = noise2(x / 8, z / 8, 43) + 0.9 * (hash2(ai, bi, 8) - 0.5);
                 colour = hue < 0.02 ? 1 : hue < 0.3 ? 2
                                       : hue < 0.62  ? (noise2(x / 11, z / 11, 44) > 0.42 ? 5 : 3)
                                                     : 4;
                 size = clamp(size, 0.2, 0.36);
             }
             // Grasses in seed stand in drifts of their own and show close to the eye only.
-            if (level < TURF && !stalks && noise2(x / 5, z / 5, 45) > 0.15 && hash2(a, b, 9) < 0.05)
+            if (level < TURF && !stalks && noise2(x / 5, z / 5, 45) > 0.15 && hash2(ai, bi, 9) < 0.05)
             {
-                stalks = 1 + std::floor(1.99 * hash2(a, b, 7));
+                stalks = 1 + std::floor(1.99 * hash2(ai, bi, 7));
                 size = 0.2 + 0.1 * r;
             }
             return put(x, y, z, size, MEADOW, seed, ((west - east) / e) * LEAN, ((north - south) / e) * LEAN, stalks, colour);
@@ -100,14 +101,15 @@ class Meadow
         bool herb(int level, int i, int j)
         {
             const double k = 1. / (1 << level), cell = HERB_CELL * k, n = 100 + level * 10;
-            const double x = (i + hash2(i, j, n + 1)) * cell, z = (j + hash2(i, j, n + 2)) * cell;
+            const uint32_t nu = static_cast<uint32_t>(n);
+            const double x = (i + hash2(i, j, nu + 1)) * cell, z = (j + hash2(i, j, nu + 2)) * cell;
             if (std::max(std::abs(x), std::abs(z)) > 256 * 0.49)
                 return false;
             const double y = heightAt(x, z);
             if (y - tide < 0.7 || grassAt(x, z) < 0.22 || allowed(x, z, 1) < 1 || slopeAt(x, z) > 0.9)
                 return false;
-            const double luck = hash2(i, j, n + 3), r = hash2(i, j, n + 4), wide = 0.4 + 0.6 * k;
-            const double damp = noise2(x / (1.5 * wide), z / (1.5 * wide), n + 5), patch = noise2(x / (0.8 * wide), z / (0.8 * wide), n + 6) + 0.4 * noise2(x / 3.1, z / 3.1, 62);
+            const double luck = hash2(i, j, nu + 3), r = hash2(i, j, nu + 4), wide = 0.4 + 0.6 * k;
+            const double damp = noise2(x / (1.5 * wide), z / (1.5 * wide), nu + 5), patch = noise2(x / (0.8 * wide), z / (0.8 * wide), nu + 6) + 0.4 * noise2(x / 3.1, z / 3.1, 62);
             const double kind = damp > 0.28 && luck < 0.3 ? MOSS : patch > 0 && luck < 0.05 + 0.5 * patch ? CLOVER
                                                                : damp < -0.25 && luck < 0.16              ? SPEEDWELL
                                                                : luck > 0.88                              ? ROSETTE
@@ -115,7 +117,7 @@ class Meadow
             return kind > 0 && put(x, y, z, (kind == MOSS ? 0.08 + 0.04 * r : kind == CLOVER ? 0.048 + 0.026 * r
                                                                                              : 0.036 + 0.03 * r) *
                                                 k,
-                                   kind, hash2(i, j, n + 7), 0, 0);
+                                   kind, hash2(i, j, nu + 7), 0, 0);
         }
 
         /** Beach grass: fan `n` of the group in cell (i, j). Groups stand on the border of green and sand, with long gaps between them. */
@@ -228,7 +230,7 @@ class Meadow
             return;
         double many = t.Kind == MOSS ? 15 : tall ? clamp((layer == 12 ? 9 : 5) + .14 * px, 5, 26)
                                                  : clamp(3.6 + .085 * px, 4, !herbs && level < TURF ? 9 : 15);
-        float index = Streams[0].size() / 4;
+        float index = static_cast<float>(Streams[0].size() / 4);
         Streams[0].insert(Streams[0].end(), {t.Root.x, t.Root.z, float(size), float(many)});
         Streams[1].insert(Streams[1].end(), {t.Kind, t.Seed, t.X, t.Z});
         auto push = [&](int batch, float stalk = 0, float species = 0, float petals = 0)
@@ -255,7 +257,7 @@ class Meadow
         int detail = px > 160 ? 2 : px > 40 ? 1
                                             : 0;
         for (int i = 0; i < t.Stalks; i++)
-            push((t.Color ? 8 : 11) + detail, i, t.Color, t.Color ? 5 + detail * 4 : 0);
+            push((t.Color ? 8 : 11) + detail, static_cast<float>(i), t.Color, t.Color ? static_cast<float>(5 + detail * 4) : 0.0f);
     }
 
   public:
@@ -288,8 +290,8 @@ class Meadow
             double w = layers[l].width, reach = layers[l].reach / zoom, r = w * .9 + 1.5;
             if (std::abs(eye.x) > reach + 128 || std::abs(eye.z) > reach + 128)
                 continue;
-            int i0 = std::floor(std::max(eye.x - reach, -128.) / w), i1 = std::floor(std::min(eye.x + reach, 127.999) / w);
-            int j0 = std::floor(std::max(eye.z - reach, -128.) / w), j1 = std::floor(std::min(eye.z + reach, 127.999) / w);
+            int i0 = static_cast<int>(std::floor(std::max(eye.x - reach, -128.) / w)), i1 = static_cast<int>(std::floor(std::min(eye.x + reach, 127.999) / w));
+            int j0 = static_cast<int>(std::floor(std::max(eye.z - reach, -128.) / w)), j1 = static_cast<int>(std::floor(std::min(eye.z + reach, 127.999) / w));
             for (int j = j0; j <= j1; j++)
                 for (int i = i0; i <= i1; i++)
                 {

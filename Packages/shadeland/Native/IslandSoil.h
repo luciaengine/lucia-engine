@@ -11,7 +11,7 @@ struct Soil
     static double sample(const Field& f, double x, double z)
     {
         double u = (x + 128) * 4 - .5, v = (z + 128) * 4 - .5;
-        int i = std::floor(u), j = std::floor(v);
+        int i = static_cast<int>(std::floor(u)), j = static_cast<int>(std::floor(v));
         if (i < 0 || j < 0 || i >= 1023 || j >= 1023)
             return -9.5;
         auto p = f.data() + j * 1024 + i;
@@ -22,7 +22,7 @@ struct Soil
     double smoothAt(double x, double z) const
     {
         double u = (x + 128) * 4 - .5, v = (z + 128) * 4 - .5;
-        int i = std::floor(u), j = std::floor(v);
+        int i = static_cast<int>(std::floor(u)), j = static_cast<int>(std::floor(v));
         if (i < 1 || j < 1 || i >= 1022 || j >= 1022)
             return -9.5;
         auto spline = [](double t)
@@ -63,7 +63,7 @@ struct Soil
     static double pattern(double x, double z, double span)
     {
         double u = x / span * 512 - .5, v = z / span * 512 - .5;
-        int i = std::floor(u), j = std::floor(v);
+        int i = static_cast<int>(std::floor(u)), j = static_cast<int>(std::floor(v));
         const auto& t = brushTile();
         auto row = [&](int k)
         {int off=(k&511)*512;return lerp(t[off+(i&511)],t[off+((i+1)&511)],u-i); };

@@ -166,23 +166,23 @@ CitySettings LoadCityPlan(CityPlan plan)
     case CityPlan::Airfield:
     case CityPlan::Valley:
     case CityPlan::Endurance:
-        roads.WorldRadius = plan == CityPlan::Endurance ? 220 : 205;
+        roads.WorldRadius = plan == CityPlan::Endurance ? 220.0f : 205.0f;
         settings.Coverage = {plan == CityPlan::Airfield ? 0.04f : 0.38f, 0.06f, 0.12f, 0.36f};
         break;
     case CityPlan::Quarry:
-        roads.WorldRadius = 190;
+        roads.WorldRadius = 190.0f;
         settings.Coverage = {0.14f, 0.97f, 0.08f, 0.2f};
         break;
     case CityPlan::PineRun:
-        roads.WorldRadius = 210;
+        roads.WorldRadius = 210.0f;
         settings.Coverage = {0.88f, 0.54f, 0.95f, 0.8f};
         break;
     case CityPlan::Orchard:
-        roads.WorldRadius = 170;
+        roads.WorldRadius = 170.0f;
         settings.Coverage = {0.61f, 0.08f, 0.55f, 0.85f};
         break;
     case CityPlan::OldTown:
-        roads.WorldRadius = 98;
+        roads.WorldRadius = 98.0f;
         roads.LocalSpacing = 23;
         roads.HighwaySpacing = 44;
         roads.StreetBend = 0.62f;

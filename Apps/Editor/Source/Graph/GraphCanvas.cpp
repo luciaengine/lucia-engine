@@ -637,7 +637,7 @@ float ConnectionCornerRadiusPx(float zoom)
 }
 
 void EmitRoundedPolyline(const std::vector<float>& xs, const std::vector<float>& ys,
-                         float thickness, uint32_t color, float cornerRadius,
+                         [[maybe_unused]] float thickness, [[maybe_unused]] uint32_t color, float cornerRadius,
                          const std::function<void(float, float, float, float)>& emitLine,
                          const std::function<void(float, float, float, float, float, float, float, float)>& emitBezier)
 {

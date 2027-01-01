@@ -428,7 +428,7 @@ class IslandGround
                 {
                     auto& p = pixel[channel];
                     if (goal>p) p=uint8_t(std::min(255.f,std::ceil(std::lerp(float(p),goal,rate))));
-                    room=255-p;
+                    room = static_cast<float>(255 - p);
                 }
                 for (int c=0;c<covers;++c)
                     if (c!=channel && pixel[c]>room)

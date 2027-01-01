@@ -552,24 +552,24 @@ struct IslandRenderer::Resources
                             const float size = item->Size;
                             if (stream.Slot == 8)
                             {
-                                row[0] = cliff.x + std::sin(cliff.yaw) * cliff.out;
+                                row[0] = static_cast<float>(cliff.x + std::sin(cliff.yaw) * cliff.out);
                                 row[1] = y;
-                                row[2] = cliff.z + std::cos(cliff.yaw) * cliff.out;
+                                row[2] = static_cast<float>(cliff.z + std::cos(cliff.yaw) * cliff.out);
                             }
                             else if (stream.Slot == 9)
                             {
-                                row[2] = cliff.run / (size * prop.ShapeHeight);
-                                row[3] = cliff.skew * size / cliff.high;
+                                row[2] = static_cast<float>(cliff.run / (size * prop.ShapeHeight));
+                                row[3] = static_cast<float>(cliff.skew * size / cliff.high);
                             }
                             else if (stream.Slot == 10)
                             {
                                 row[0] = row[2] = size;
-                                row[1] = cliff.high / prop.ShapeHeight;
+                                row[1] = static_cast<float>(cliff.high / prop.ShapeHeight);
                             }
                             else if (stream.Slot == 11)
                             {
-                                row[0] = std::cos(cliff.yaw);
-                                row[1] = std::sin(cliff.yaw);
+                                row[0] = static_cast<float>(std::cos(cliff.yaw));
+                                row[1] = static_cast<float>(std::sin(cliff.yaw));
                                 row[3] = size;
                             }
                             continue;
@@ -996,7 +996,7 @@ bool IslandRenderer::Render(RGFrame& graph, uint32_t width, uint32_t height, con
         if ((!r->Ready || (updateAccess && int(i) == r->AccessIndex) || (ground.Dirty && (int(i) == r->HeightIndex || int(i) == r->CoverIndex))) && !image.Initial.empty())
         {
             if (!UploadTextureBytes(graph, "Island.Field", image.Handle, "Island field", image.Initial.data(),
-                                    desc.width, desc.height, image.Initial.size() / (desc.width * desc.height), desc, exists, textures[i]))
+                                    desc.width, desc.height, static_cast<uint32_t>(image.Initial.size() / (desc.width * desc.height)), desc, exists, textures[i]))
                 return false;
         }
         else
@@ -1264,7 +1264,7 @@ bool IslandRenderer::Render(RGFrame& graph, uint32_t width, uint32_t height, con
             if (!r->Ready && index+1==r->Layers.size()) p.OnSubmitted([r,complete]{r->Ready=complete->load();}); }, [r, &layer, w, h, frame, draw, complete, ocean, sky, frameSlot, imageIndex](RGContext& ctx)
                       {
             auto& cmd=*ctx.Cmd;
-            cmd.SetViewport(0,0,w,h);
+            cmd.SetViewport(0.0f, 0.0f, static_cast<float>(w), static_cast<float>(h));
             cmd.SetScissor(0,0,w,h);
             size_t base=draw.Offset;
             for (auto& batch:layer.Batches)

@@ -1454,7 +1454,7 @@ SurfaceOutput SurfaceField::BuildNearData(uint32_t maxTufts, double detailDensit
         const double full = Math::SmoothStep(0.061, 0.927, mass);
         const bool soft = t < 3;
         const bool crust = (t == 3 || t == 4);
-        const double dome = Math::SmoothStep(0.22, 0.84, m_Sites.Pillow[i]);
+        const double dome = Math::SmoothStep(0.22, 0.84, static_cast<double>(m_Sites.Pillow[i]));
         const double tint = Math::Clamp01(0.071 + 0.331 * m_Sites.Tone[i] + 0.409 * dome + 0.15 * full +
                                           0.054 * net.Normal[3 * i + 1]);
         glm::dvec3 rgb = p.Base + (p.Tip - p.Base) * (tint * tint);
@@ -1477,9 +1477,9 @@ SurfaceOutput SurfaceField::BuildNearData(uint32_t maxTufts, double detailDensit
     for (size_t i = 0; i < count; ++i)
     {
         const auto& p = profiles[m_Species[i]];
-        const double full = Math::SmoothStep(0.061, 0.927, out.Layer[4 * i]);
-        const double moist = Math::SmoothStep(p.Thirst * 0.329, p.Thirst + 0.283, out.Layer[4 * i + 1]);
-        const double dome = Math::SmoothStep(0.22, 0.84, m_Sites.Pillow[i]);
+        const double full = Math::SmoothStep(0.061, 0.927, static_cast<double>(out.Layer[4 * i]));
+        const double moist = Math::SmoothStep(p.Thirst * 0.329, p.Thirst + 0.283, static_cast<double>(out.Layer[4 * i + 1]));
+        const double dome = Math::SmoothStep(0.22, 0.84, static_cast<double>(m_Sites.Pillow[i]));
         const double h = thickness * p.Height * (0.21 + 1.093 * dome) * (0.56 + 0.44 * moist) * full *
                          (1.0 - 0.84 * m_Damage[i]);
         rawHeight[i] = static_cast<float>(std::min(static_cast<double>(cap[i]), h + 0.00079));

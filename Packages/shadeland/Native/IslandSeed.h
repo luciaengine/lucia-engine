@@ -178,13 +178,13 @@ class SeedMap
         for (int i = 0; i < m; i++)
         {
             double u = (i + .5) * n / m - .5;
-            int k = std::floor(u);
+            int k = static_cast<int>(std::floor(u));
             double t = u - k;
             double f[] = {((2 - t) * t - 1) * t / 2, (t * t * (3 * t - 5) + 2) / 2, ((4 - 3 * t) * t + 1) * t / 2, (t - 1) * t * t / 2};
             for (int q = 0; q < 4; q++)
             {
                 idx[i * 4 + q] = std::clamp(k - 1 + q, 0, n - 1);
-                w[i * 4 + q] = f[q];
+                w[i * 4 + q] = static_cast<float>(f[q]);
             }
         }
         auto pick = [&](const Field& data, int index, int off, int step)
@@ -196,10 +196,10 @@ class SeedMap
         };
         for (int j = 0; j < n; j++)
             for (int i = 0; i < m; i++)
-                wide[j * m + i] = pick(src, i, j * n, 1);
+                wide[j * m + i] = static_cast<float>(pick(src, i, j * n, 1));
         for (int j = 0; j < m; j++)
             for (int i = 0; i < m; i++)
-                out[j * m + i] = pick(wide, j, i, m);
+                out[j * m + i] = static_cast<float>(pick(wide, j, i, m));
         return out;
     }
     static Field up(auto fn, int n = G / 4)
@@ -207,7 +207,7 @@ class SeedMap
         Field f(n * n);
         for (int j = 0; j < n; j++)
             for (int i = 0; i < n; i++)
-                f[j * n + i] = fn((i + .5) * 256 / n - 128, (j + .5) * 256 / n - 128);
+                f[j * n + i] = static_cast<float>(fn((i + .5) * 256 / n - 128, (j + .5) * 256 / n - 128));
         return resample(f, n, G);
     }
 
@@ -228,8 +228,8 @@ class SeedMap
                 if (same(-1) && same(1) && same(-G) && same(G))
                     continue;
                 double gx = (double(f[o + 1]) - f[o - 1]) / (2 * cell), gz = (double(f[o + G]) - f[o - G]) / (2 * cell), k = f[o] / std::max(gx * gx + gz * gz, .05);
-                px[o] = at(i) - clamp(k * gx, -cell, cell);
-                pz[o] = at(j) - clamp(k * gz, -cell, cell);
+                px[o] = static_cast<float>(at(i) - clamp(k * gx, -cell, cell));
+                pz[o] = static_cast<float>(at(j) - clamp(k * gz, -cell, cell));
             }
         auto take = [&](int o, int q, double ax, double az)
         {
@@ -264,13 +264,13 @@ class SeedMap
             Field d(N);
             for (int j = 0, o = 0; j < G; j++)
                 for (int i = 0; i < G; i++, o++)
-                    d[o] = std::hypot(px[o] - at(i), pz[o] - at(j));
+                    d[o] = static_cast<float>(std::hypot(px[o] - at(i), pz[o] - at(j)));
             return d;
         };
         near = spread();
         for (int o = 0; o < N; o++)
         {
-            wall[o] = smoothstep(0.42, 0.62, cliff(px[o], pz[o]));
+            wall[o] = static_cast<float>(smoothstep(0.42, 0.62, cliff(px[o], pz[o])));
             if (near[o] > 1.5 * cell || wall[o] > 0.35)
                 px[o] = pz[o] = 1e5;
         }
@@ -288,7 +288,7 @@ class SeedMap
         auto ease = [&](int o, int step)
         {
             double r = rise(o), low = std::min(h[o - step], h[o - step * G]) + r, across = std::min(h[o - step * G - 1], h[o - step * G + 1]) + r * std::sqrt(2.);
-            h[o] = std::min({double(h[o]), low, across});
+            h[o] = static_cast<float>(std::min({double(h[o]), low, across}));
         };
         for (int o = G + 1; o < N - G - 1; o++)
             ease(o, 1);
@@ -303,20 +303,20 @@ class SeedMap
         {
             double length = lerp(5, 9, r()), wide = length * lerp(.6, .9, r()), turn = r() * Tau, top = lerp(-1.8, -1.1, r());
             const double c = std::cos(turn), s = std::sin(turn);
-            const int i = std::floor((x + 128) / cell), j = std::floor((z + 128) / cell), n = std::ceil((length * 1.4) / cell);
+            const int i = static_cast<int>(std::floor((x + 128) / cell)), j = static_cast<int>(std::floor((z + 128) / cell)), n = static_cast<int>(std::ceil((length * 1.4) / cell));
             for (int b = std::max(0, j - n); b <= std::min(G - 1, j + n); b++)
                 for (int a = std::max(0, i - n); a <= std::min(G - 1, i + n); a++)
                 {
                     const double dx = at(a) - x, dz = at(b) - z, q = std::max(0., std::hypot((dx * c + dz * s) / length, (dz * c - dx * s) / wide) + 0.35 * noise(at(a) / 4, at(b) / 4, seed + 64));
                     int o = b * G + a;
                     double lift = std::max(0., top - soft[o]) * smoothstep(1, 0.35, q);
-                    soft[o] += lift;
-                    foot[o] += lift;
+                    soft[o] += static_cast<float>(lift);
+                    foot[o] += static_cast<float>(lift);
                 }
         };
         for (int tries = 0; reefs.size() < 7 && tries < 4000; tries++)
         {
-            const int i = std::floor(r() * G), j = std::floor(r() * G), o = j * G + i;
+            const int i = static_cast<int>(std::floor(r() * G)), j = static_cast<int>(std::floor(r() * G)), o = j * G + i;
             double x = at(i), z = at(j);
             if (soft[o] > -1.9 || soft[o] < -5 || near[o] > -24 || near[o] < -52 || std::ranges::any_of(reefs, [&](Point q)
                                                                                                         { return std::hypot(q.x - x, q.z - z) < 32; }))
@@ -361,13 +361,13 @@ class SeedMap
         {
             // Shallow gullies furrow the flanks, and slopes pause every few metres.
             const double h = double(land[o]) + hummocks[o] - 1.1 * gullies[o] * smoothstep(5, 9, land[o]) * smoothstep(21, 15, land[o]);
-            land[o] = h + 0.25 * std::sin((h + steps[o]) * 1.45);
+            land[o] = static_cast<float>(h + 0.25 * std::sin((h + steps[o]) * 1.45));
         }
         auto rocky = up([&](double x, double z)
                         { return smoothstep(0.42, 0.62, cliff(x, z) + 0.16 * noise(x / 9, z / 9, seed + 51)); }, G / 2);
         Field bluff(N);
         for (int o = 0; o < N; o++)
-            bluff[o] = rocky[o] * smoothstep(20, 10, near[o]);
+            bluff[o] = static_cast<float>(rocky[o] * smoothstep(20, 10, near[o]));
         blur(bluff, G, G, 6);
         auto wide = up([&](double x, double z)
                        { return beachWidth * (1 + clamp(0.55 * noise(x / 24, z / 24, seed + 52), -0.4, 0.4)); });
@@ -405,7 +405,7 @@ class SeedMap
             {
                 // Foreshore, berm, then low dunes where the grass starts. Hills rise only behind sandy shores, not behind cliffs.
                 const double w = wide[o], beach = 0.1 * d - 0.03 * std::max(0., d - 3) + 0.95 * smoothstep(w - 4, w + 3, d) - 0.05 * std::max(0., d - w);
-                soft[o] = lerp(beach + 0.16 * bars[o] * smoothstep(3, 8, d), land[o], smoothstep(w - 2, w + 13, strand[o]));
+                soft[o] = static_cast<float>(lerp(beach + 0.16 * bars[o] * smoothstep(3, 8, d), land[o], smoothstep(w - 2, w + 13, strand[o])));
             }
             // Rocky shores stand in deeper water. Sandy ones reach the same floor within a few metres, so the two always join.
             const double e = std::max(0., -d), run = e * lerp(1, reach[o], smoothstep(3, 22, e));
@@ -416,12 +416,11 @@ class SeedMap
             auto shape = [&](double h)
             { return h * (1 - 0.32 * wash[o] * smoothstep(14, 30, e) * smoothstep(-8.5, -6, h)) + (0.4 * bar + 0.6 * reef[o] * (1 - smoothstep(26, 44, e))) * relief - dip[o] * smoothstep(3, 11, e); };
             if (s < 0)
-                soft[o] = shape(floor(smoothstep(0, 12, e)));
-            foot[o] = shape(floor(1));
+                soft[o] = static_cast<float>(shape(floor(smoothstep(0, 12, e))));
+            foot[o] = static_cast<float>(shape(floor(1)));
             // Cliff tops belong to the hills behind; the sea below a cliff must not pull them down.
             const double high = softMax(land[o], 8.6 + 2.5 * bars[o], 2.5);
-            top[o] = s >= 0 ? lerp(soft[o], high, c) : c > 0.3 ? 1e3
-                                                               : soft[o];
+            top[o] = static_cast<float>(s >= 0 ? lerp(soft[o], high, c) : c > 0.3 ? 1e3 : soft[o]);
         }
         easeSlopes(top, [&](int o)
                    { return lerp(FLANK, STEEP, smoothstep(0, .2, bluff[o])) * cell; });
@@ -440,7 +439,7 @@ class SeedMap
             {
                 soft[o] = bed[o];
                 foot[o] = std::min(foot[o], bed[o]);
-                top[o] = std::max(top[o] + STEEP * near[o], 1.);
+                top[o] = static_cast<float>(std::max(top[o] + STEEP * near[o], 1.));
             }
         }
         blur(soft, G, G, 1);
@@ -456,11 +455,11 @@ class SeedMap
                     double fx = u - int(u), fz = v - int(v);
                     auto pick = [&](const Field& f)
                     { return lerp(lerp(f[o], f[o + 1], fx), lerp(f[o + G], f[o + G + 1], fx), fz); };
-                    const double c = pick(rocky), t = pick(top), base = pick(foot), s = pick(near);
+                    const double c = pick(rocky), t = pick(top), footHeight = pick(foot), s = pick(near);
                     const double x = (u + 0.5) * cell - 128, z = (v + 0.5) * cell - 128;
                     double h;
                     if (s < -7)
-                        h = base;
+                        h = footHeight;
                     else if (s > 11)
                         h = t;
                     else
@@ -468,20 +467,20 @@ class SeedMap
                         auto block = crag(x, z);
                         auto fine = crag(x * 2.6 + 40, z * 2.6);
                         const double e = s + 2.7 * block[0] + 0.75 * fine[0], ledge = 0.24 + 0.42 * block[1];
-                        const double wall = ledge * smoothstep(-2.6, -1.3, e) + (0.93 - ledge) * smoothstep(0.7, 2.3, e) + 0.07 * smoothstep(2, 8, e);
+                        const double cliffWall = ledge * smoothstep(-2.6, -1.3, e) + (0.93 - ledge) * smoothstep(0.7, 2.3, e) + 0.07 * smoothstep(2, 8, e);
                         // Notches cut in from the sea end on dry ledges, never in pits below sea level.
-                        const double low = lerp(base, 0.5 + 0.12 * s, smoothstep(0, 1.6, s));
-                        h = low + (t - low) * wall + 0.5 * (fine[1] - 0.5) * wall * smoothstep(9, 4, s);
+                        const double low = lerp(footHeight, 0.5 + 0.12 * s, smoothstep(0, 1.6, s));
+                        h = low + (t - low) * cliffWall + 0.5 * (fine[1] - 0.5) * cliffWall * smoothstep(9, 4, s);
                     }
 
-                    out[p] = lerp(out[p], h, c);
+                    out[p] = static_cast<float>(lerp(out[p], h, c));
                 }
                 double x = std::abs((i + .5) * .25 - 128), z = std::abs((j + .5) * .25 - 128);
                 if (out[p] <= -9.5)
                     out[p] = -9.5;
                 else if (std::max(x, z) > 128 * .7)
-                    out[p] = lerp(out[p], -9.5, smoothstep(128 * .92, 128 * .99, std::max({x, z, borderDistance(x, z) * .94})));
-                out[p] = std::floor(out[p] * 1024. + .5) / 1024;
+                    out[p] = static_cast<float>(lerp(out[p], -9.5, smoothstep(128 * .92, 128 * .99, std::max({x, z, borderDistance(x, z) * .94}))));
+                out[p] = static_cast<float>(std::floor(out[p] * 1024. + .5) / 1024);
             }
         return out;
     }

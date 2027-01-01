@@ -19,7 +19,7 @@ inline const auto& brushTile()
             for (int n = 0; n < count; n++)
             {
                 double cx = r() * 512, cz = r() * 512, a = r() * Tau, c = std::cos(a), s = std::sin(a), v = r(), l = length * 8 * (.6 + .8 * r()), w = width * 8 * (.6 + .8 * r());
-                int R = std::ceil(l * 1.1);
+                int R = static_cast<int>(std::ceil(l * 1.1));
                 for (int j = -R; j <= R; j++)
                     for (int i = -R; i <= R; i++)
                     {
@@ -27,7 +27,7 @@ inline const auto& brushTile()
                         if (q >= 1)
                             continue;
                         int o = ((int(cz) + j) & 511) * 512 + ((int(cx) + i) & 511);
-                        f[o] = lerp(f[o], v, opacity * smoothstep(1, .8, q));
+                        f[o] = static_cast<float>(lerp(f[o], v, opacity * smoothstep(1, .8, q)));
                     }
             }
         for (auto& v : f)
@@ -107,9 +107,9 @@ class Sculpt
     }
     static double cubic(const Field& f, int w, int h, double u, double v)
     {
-        int i = clamp(std::floor(u), 1, w - 3), j = clamp(std::floor(v), 1, h - 3);
-        auto cat = [](double a, double b, double c, double d, double x)
-        { return b + .5 * x * (c - a + x * (2 * a - 5 * b + 4 * c - d + x * (3 * (b - c) + d - a))); };
+        int i = static_cast<int>(clamp(std::floor(u), 1, w - 3)), j = static_cast<int>(clamp(std::floor(v), 1, h - 3));
+        auto cat = [](double a, double b, double cVal, double d, double x)
+        { return b + .5 * x * (cVal - a + x * (2 * a - 5 * b + 4 * cVal - d + x * (3 * (b - cVal) + d - a))); };
         auto row = [&](int k)
         {int o=k*w+i;return cat(f[o-1],f[o],f[o+1],f[o+2],clamp(u-i)); };
         return cat(row(j - 1), row(j), row(j + 1), row(j + 2), clamp(v - j));
@@ -118,12 +118,12 @@ class Sculpt
     {
         bool local = tool == "smooth" || tool == "noise";
         double brisk = 1 + 1.5 * smallness(radius), wave = clamp(.5 * radius, 1.3, 12);
-        int span = std::ceil((tool == "noise" ? .23 * wave : .2 + .1 * radius) / c);
+        int span = static_cast<int>(std::ceil((tool == "noise" ? .23 * wave : .2 + .1 * radius) / c));
         int margin = tool == "push" ? int(std::ceil(std::hypot(dx, dz) / c)) + 3 : local ? span * 2
                                                                                          : 1;
         const double ci = (x / SIZE + 0.5) * RES - 0.5, cj = (z / SIZE + 0.5) * RES - 0.5, r = radius / c;
-        const int i0 = clamp(std::floor(ci - r) - margin, 0, RES - 1), i1 = clamp(std::ceil(ci + r) + margin, 0, RES - 1);
-        const int j0 = clamp(std::floor(cj - r) - margin, 0, RES - 1), j1 = clamp(std::ceil(cj + r) + margin, 0, RES - 1);
+        const int i0 = static_cast<int>(clamp(std::floor(ci - r) - margin, 0, RES - 1)), i1 = static_cast<int>(clamp(std::ceil(ci + r) + margin, 0, RES - 1));
+        const int j0 = static_cast<int>(clamp(std::floor(cj - r) - margin, 0, RES - 1)), j1 = static_cast<int>(clamp(std::ceil(cj + r) + margin, 0, RES - 1));
         const int w = i1 - i0 + 1, h = j1 - j0 + 1, n = w * h;
         if (w < 4 || h < 4)
             return;
@@ -143,7 +143,7 @@ class Sculpt
                 q *= 1 + 0.42 * q * (tile[(((j0 + j) >> 1) & (TILE - 1)) * TILE + (((i0 + i) >> 1) & (TILE - 1))] / 255.);
                 if (q >= 1)
                     continue;
-                mask[o] = (1 - q) * (1 - q) * nearBorder(i0 + i, j0 + j);
+                mask[o] = static_cast<float>((1 - q) * (1 - q) * nearBorder(i0 + i, j0 + j));
             }
         }
         if (local)
@@ -183,8 +183,8 @@ class Sculpt
                     v = lerp(a, work[o], 1 - std::exp(-9 * brisk * amount * m));
                 else
                     v = lerp(a, work[o] + relief((i0 + i) * c, (j0 + j) * c, wave), 1 - std::exp(-5 * brisk * amount * m)); // repeated strokes settle instead of growing spikes
-                H[p] = v > a ? std::max(a, std::min(v, ceiling(p))) : std::max(v, SEABED);
-                if (H[p] != a)
+                H[static_cast<size_t>(p)] = static_cast<float>(v > a ? std::max(a, std::min(v, ceiling(static_cast<int>(p)))) : std::max(v, SEABED));
+                if (H[static_cast<size_t>(p)] != a)
                     changed.add(i0 + i, j0 + j);
             }
 
@@ -218,9 +218,9 @@ class Sculpt
                 }
                 const double s = x / radius + u, t = z / radius + v, lump = noise(s / 0.75, t / 0.75, seed) + 0.2 * noise(s / 0.29, t / 0.29, seed + 8);
                 const double q = clamp(d * (1.25 + 0.75 * lump) + 0.25 * lump);
-                L[k] = peak * (1 - q) * lerp(1 - q, 1 + q, held) * nearBorder(ci + u * r, cj + v * r);
+                L[k] = static_cast<float>(peak * (1 - q) * lerp(1 - q, 1 + q, held) * nearBorder(ci + u * r, cj + v * r));
             }
-        const int i0 = clamp(std::ceil(ci - r), 0, RES - 1), i1 = clamp(std::floor(ci + r), 0, RES - 1), j0 = clamp(std::ceil(cj - r), 0, RES - 1), j1 = clamp(std::floor(cj + r), 0, RES - 1);
+        const int i0 = static_cast<int>(clamp(std::ceil(ci - r), 0, RES - 1)), i1 = static_cast<int>(clamp(std::floor(ci + r), 0, RES - 1)), j0 = static_cast<int>(clamp(std::ceil(cj - r), 0, RES - 1)), j1 = static_cast<int>(clamp(std::floor(cj + r), 0, RES - 1));
         double top = -INFINITY, thick = 0;
         changed.reset();
         for (int j = j0; j <= j1; j++)
@@ -228,27 +228,28 @@ class Sculpt
             const double v = (j - cj + r) * mesh;
             int b = std::min(int(v), LUMPS - 1);
             for (int a = 0; a < N; a++)
-                row[a] = lerp(L[b * N + a], L[b * N + N + a], v - b);
+                row[a] = static_cast<float>(lerp(L[b * N + a], L[b * N + N + a], v - b));
             for (int i = i0; i <= i1; i++)
             {
                 const double u = (i - ci + r) * mesh;
                 int a = std::min(int(u), LUMPS - 1);
-                double m = lerp(row[a], row[a + 1], u - a), p = j * RES + i, was = H[p];
+                const size_t pIdx = static_cast<size_t>(j * RES + i);
+                double m = lerp(row[a], row[a + 1], u - a), was = H[pIdx];
                 if (m > 0)
                 {
                     // Growth slows a little around the waterline, giving the beach time to form, and as the pile outgrows its brush.
-                    const double tall = (was - B[p]) / std::max(radius, 2.6), shore = std::max(0., 1 - sq((was - .3) / 1.6));
+                    const double tall = (was - B[pIdx]) / std::max(radius, 2.6), shore = std::max(0., 1 - sq((was - .3) / 1.6));
                     double rate = (m * (1 - 0.45 * shore)) / (1 + (1.5 + 1.5 * small) * tall * tall);
                     if (held)
                         rate = lerp(rate, m * (0.55 + 0.17 * clamp(was - tide, 0, 15)), held);
-                    H[p] = sign > 0 ? std::max(was, std::min(was + rate * clamp((PEAK - was) / 6), ceiling(p))) : was - rate * clamp((was - bed - (pond ? 0.9 * wade * sq(1 - m / peak) : 0)) / brake);
-                    if (H[p] != was)
+                    H[pIdx] = static_cast<float>(sign > 0 ? std::max(was, std::min(was + rate * clamp((PEAK - was) / 6), ceiling(static_cast<int>(pIdx)))) : was - rate * clamp((was - bed - (pond ? 0.9 * wade * sq(1 - m / peak) : 0)) / brake));
+                    if (H[pIdx] != was)
                         changed.add(i, j);
                 }
-                if (sign * H[p] > top)
+                if (sign * H[pIdx] > top)
                 {
-                    top = sign * H[p];
-                    thick = std::abs(H[p] - B[p]);
+                    top = sign * H[pIdx];
+                    thick = std::abs(H[pIdx] - B[pIdx]);
                 }
             }
         }
@@ -264,8 +265,8 @@ class Sculpt
         for (int i = 0; i < 800; i++)
         {
             const double h = i / 16. - 10, wave = noise(h / step, 0.5, 67) + 0.6 * noise((h / step) * 2.7, 0.5, 68);
-            profile[i] = h < 0.3 ? lerp(1.4, gentle, smoothstep(-2, -0.4, h)) : lerp(gentle, 1, smoothstep(0.5, 0.5 + foot, h));
-            strata[i] = 1 + clamp(2.2 * wave, -0.6, 0.7) * smoothstep(0.5, 0.8 + 0.5 * foot, h);
+            profile[i] = static_cast<float>(h < 0.3 ? lerp(1.4, gentle, smoothstep(-2, -0.4, h)) : lerp(gentle, 1, smoothstep(0.5, 0.5 + foot, h)));
+            strata[i] = static_cast<float>(1 + clamp(2.2 * wave, -0.6, 0.7) * smoothstep(0.5, 0.8 + 0.5 * foot, h));
         }
     }
 
@@ -274,8 +275,8 @@ class Sculpt
         double u = (i + .5) * c / PATCH, v = (j + .5) * c / PATCH;
         int a = int(u), b = int(v), k = b * PATCHES + a;
         auto at = [&](int o, int x, int z)
-        {if(!C[o])C[o]=restNear(x*PATCH-128,z*PATCH-128);return C[o]; };
-        return (R[j * RES + i] = lerp(lerp(at(k, a, b), at(k + 1, a + 1, b), u - a), lerp(at(k + PATCHES, a, b + 1), at(k + PATCHES + 1, a + 1, b + 1), u - a), v - b));
+        {if(!C[o])C[o]=static_cast<float>(restNear(x*PATCH-128,z*PATCH-128));return C[o]; };
+        return (R[j * RES + i] = static_cast<float>(lerp(lerp(at(k, a, b), at(k + 1, a + 1, b), u - a), lerp(at(k + PATCHES, a, b + 1), at(k + PATCHES + 1, a + 1, b + 1), u - a), v - b)));
     }
     double restNear(double x, double z)
     {
@@ -294,7 +295,7 @@ class Sculpt
         {
             const double on = smoothstep(least, 2 * least, (r * L) / k);
             if (on)
-                rest *= 1 + on * lerp(-0.4, 0.3, spur(k, seed + 9 + k));
+                rest *= 1 + on * lerp(-0.4, 0.3, spur(k, static_cast<int>(seed + 9 + k)));
         }
         return lerp(0.55, clamp(rest, 0.26, 1.15), smoothstep(1, 5, r)) * (1 + 0.3 * smallness(radius));
     }
@@ -315,12 +316,12 @@ class Sculpt
         j0 = std::max(1, std::min(j0, flow.z0) - 8);
         j1 = std::min(RES - 2, std::max(j1, flow.z1) + 8);
         ease(pile.radius);
-        const int ci = clamp(std::round(pile.i), i0, i1), cj = clamp(std::round(pile.j), j0, j1), lap = std::min(8., std::ceil(pile.reach / 4));
+        const int ci = static_cast<int>(clamp(std::round(pile.i), i0, i1)), cj = static_cast<int>(clamp(std::round(pile.j), j0, j1)), lap = static_cast<int>(std::min(8., std::ceil(pile.reach / 4)));
         changed.reset();
         for (int room = SWEEP; room > 0 && flow.turn < 4;)
         {
             const int di = flow.turn & 1 ? 1 : -1, dj = flow.turn & 2 ? 1 : -1, i2 = di > 0 ? i1 : i0, j2 = dj > 0 ? j1 : j0;
-            const int a = clamp(ci - lap * di, i0, i1), b = flow.row < 0 ? clamp(cj - lap * dj, j0, j1) : flow.row, wide = (i2 - a) * di + 1;
+            const int a = static_cast<int>(clamp(ci - lap * di, i0, i1)), b = flow.row < 0 ? static_cast<int>(clamp(cj - lap * dj, j0, j1)) : flow.row, wide = (i2 - a) * di + 1;
             const int rows = std::min((j2 - b) * dj + 1, int(std::ceil(double(room) / wide)));
             if (rows > 0)
                 spread(a, b, i2, b + dj * (rows - 1), di, dj, pile);
@@ -414,7 +415,7 @@ class Sculpt
                 const double move = h - own;
                 if (move < 5e-4 && move > -5e-4)
                     continue;
-                H[o] = s * h;
+                H[o] = static_cast<float>(s * h);
                 if (i < x0)
                     x0 = i;
                 if (i > x1)
@@ -436,7 +437,7 @@ class Sculpt
         const double broad = smoothstep(2.5, 6, hub.radius), dense = lerp(2.4, 1, broad), jut = lerp(0.35, 0.6, broad);
         auto at = [](double v)
         { return std::round((v + 128) / c); };
-        const int i0 = clamp(at(x - reach), 0, RES - 1), i1 = clamp(at(x + reach), 0, RES - 1), j0 = clamp(at(z - reach), 0, RES - 1), j1 = clamp(at(z + reach), 0, RES - 1);
+        const int i0 = static_cast<int>(clamp(at(x - reach), 0, RES - 1)), i1 = static_cast<int>(clamp(at(x + reach), 0, RES - 1)), j0 = static_cast<int>(clamp(at(z - reach), 0, RES - 1)), j1 = static_cast<int>(clamp(at(z + reach), 0, RES - 1));
         changed.reset();
         for (int j = j0; j <= j1; j++)
             for (int i = i0; i <= i1; i++)
@@ -456,10 +457,10 @@ class Sculpt
                     {
                         auto block = crag(wx * dense, wz * dense);
                         auto fine = crag(wx * dense * 2.6 + 40, wz * dense * 2.6);
-                        K[k] = 128 + 126 * block[0];
-                        K[k + 1] = 254 * block[1];
-                        K[k + 2] = 128 + 126 * fine[0];
-                        K[k + 3] = 254 * fine[1];
+                        K[k] = static_cast<uint8_t>(128 + 126 * block[0]);
+                        K[k + 1] = static_cast<uint8_t>(254 * block[1]);
+                        K[k + 2] = static_cast<uint8_t>(128 + 126 * fine[0]);
+                        K[k + 3] = static_cast<uint8_t>(254 * fine[1]);
                     }
                     // Rock blocks step in and out; each leaves a ledge of its own width part-way down the wall.
                     double e = out + std::min(1.9, 0.3 + radius * 0.25) * (K[k] / 126. - 1) + jut * (K[k + 2] / 126. - 1);
@@ -475,7 +476,7 @@ class Sculpt
                 goal = std::min(goal, ceiling(o));
                 if (goal <= a)
                     continue;
-                H[o] = a + std::min(goal - a, (goal - a) * blend + 1.5 * amount) * nearBorder(i, j);
+                H[o] = static_cast<float>(a + std::min(goal - a, (goal - a) * blend + 1.5 * amount) * nearBorder(i, j));
                 if (H[o] != a)
                     changed.add(i, j);
             }
@@ -514,7 +515,7 @@ class Sculpt
             brushCliff(x, z, radius, strength * dt, level);
         else if (tool == "push")
         {
-            int steps = std::min(4096., std::ceil(std::hypot(dx, dz) / (radius * .2)));
+            int steps = static_cast<int>(std::min(4096., std::ceil(std::hypot(dx, dz) / (radius * .2))));
             for (int i = 0; i < steps; i++)
                 brushLand(tool, x + dx * (double(i) / steps - 1), z + dz * (double(i) / steps - 1), radius, std::min(1., strength), level, dx / steps, dz / steps);
         }
@@ -530,7 +531,7 @@ class Sculpt
         {
             if (H[i] == B[i])
                 continue;
-            H[i] = std::floor(double(H[i]) * 1024 + .5) / 1024;
+            H[i] = static_cast<float>(std::floor(double(H[i]) * 1024 + .5) / 1024);
             if (H[i] != B[i])
                 area.add(i % RES, i / RES);
         }

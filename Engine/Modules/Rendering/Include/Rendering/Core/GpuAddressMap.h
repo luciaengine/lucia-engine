@@ -39,7 +39,13 @@ class GpuAddressMap
             return kInvalidSlot;
 
         const uint64_t previous = BeginUpdate();
-        const uint64_t validMask = (MaxRegions == 64) ? ~uint64_t{0} : ((uint64_t{1} << MaxRegions) - 1);
+        constexpr uint64_t validMask = []() constexpr noexcept
+        {
+            if constexpr (MaxRegions == 64)
+                return ~uint64_t{0};
+            else
+                return (uint64_t{1} << MaxRegions) - 1;
+        }();
         const uint64_t freeMask = (~m_Occupied) & validMask;
         if (freeMask == 0)
         {

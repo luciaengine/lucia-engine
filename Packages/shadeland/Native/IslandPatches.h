@@ -60,7 +60,7 @@ class Patches
     void Gather(const glm::mat4& matrix, glm::vec3 focus, float distance, bool shadow, float tide)
     {
         auto rows = glm::transpose(matrix);
-        float edge = shadow ? 0 : -1;
+        float edge = shadow ? 0.0f : -1.0f;
         glm::vec4 planes[] = {rows[0] - edge * rows[3], rows[3] - rows[0], rows[1] - edge * rows[3], rows[3] - rows[1]};
         for (int i = shadow ? 3 : 0; i < (shadow ? 5 : 3); ++i)
             Streams[i].clear();

@@ -1199,19 +1199,19 @@ void BuildCircuitDetails(const CityGenerationResult& city, const CitySettings& s
                     mesh.Face(p, q, r, s);
                     mesh.Face(s, r, q, p);
                 };
-                section(steel, 6, 0, 6, 1.4f);
+                section(steel, 6.0f, 0.0f, 6.0f, 1.4f);
                 for (int step = 0; step < 10; ++step)
                 {
-                    const float height = 1.4f + step * 0.46f;
+                    const float height = 1.4f + static_cast<float>(step) * 0.46f;
                     auto& seats = index % 7 == 0 ? steel : ((index / 7 + step / 3) % 2 == 0 ? red : white);
-                    section(seats, 6 + step, height, 7 + step, height);
-                    section(seats, 7 + step, height, 7 + step, height + 0.46f);
+                    section(seats, static_cast<float>(6 + step), height, static_cast<float>(7 + step), height);
+                    section(seats, static_cast<float>(7 + step), height, static_cast<float>(7 + step), height + 0.46f);
                 }
-                section(steel, 16, 0, 16, 6);
+                section(steel, 16.0f, 0.0f, 16.0f, 6.0f);
                 if (index % 2 == 0)
                     steel.Ring(outerA + a.CircuitRight * 15, 5.4f, 9.0f, 0.14f, 0.14f);
-                section(steel, 5, 10, 17, 8.6f);
-                section(red, 5, 9.55f, 5, 10);
+                section(steel, 5.0f, 10.0f, 17.0f, 8.6f);
+                section(red, 5.0f, 9.55f, 5.0f, 10.0f);
                 continue;
             }
 

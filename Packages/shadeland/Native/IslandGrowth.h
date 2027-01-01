@@ -87,7 +87,7 @@ class Habitats
         {
             double x = (k % n) * 2 - 127, z = (k / n) * 2 - 127;
             auto& cell = cells[k];
-            heights[k] = soil.heightAt(x, z);
+            heights[k] = static_cast<float>(soil.heightAt(x, z));
             cell.h = heights[k];
             cell.s = float(soil.slopeAt(x, z, 1));
             if (cell.h > 0)

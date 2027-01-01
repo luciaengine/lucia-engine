@@ -98,6 +98,12 @@ constexpr float SmoothStep(float edge0, float edge1, float x)
     return t * t * MulAdd(-2.0f, t, 3.0f);
 }
 
+constexpr double SmoothStep(double edge0, double edge1, double x)
+{
+    const double t = std::clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
 // The quintic step: like SmoothStep, with zero first and second derivatives at
 // both edges.
 constexpr float SmootherStep(float edge0, float edge1, float x)

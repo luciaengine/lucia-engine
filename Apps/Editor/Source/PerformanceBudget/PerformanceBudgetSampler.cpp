@@ -219,7 +219,7 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample(BudgetScope 
 
     std::uint64_t sceneMeshBufferBytes = 0;
     std::uint64_t sceneTextureBytes = 0;
-    FastHashSet<std::uint32_t> countedMeshHandles;
+    FastHashSet<std::uint64_t> countedMeshHandles;
     std::vector<HeavyMeshEntry> meshEntries;
 
     world->Query<ECS::Read<Components::MeshRenderer>>().Each(
@@ -278,10 +278,10 @@ PerformanceBudgetSample PerformanceBudgetSampler::CaptureLiveSample(BudgetScope 
                 ++sample.ShadowCastingMeshCount;
 
             const auto* meshRenderer = world->GetComponent<Components::MeshRenderer>(entity);
-            const std::uint32_t meshHandleId =
+            const std::uint64_t meshHandleId =
                 (meshRenderer && meshRenderer->meshGpuHandleId != 0)
                     ? meshRenderer->meshGpuHandleId
-                    : skinnedMesh.meshId;
+                    : static_cast<std::uint64_t>(skinnedMesh.meshId);
             if (meshRegistry && meshHandleId != 0)
             {
                 if (const Rendering::MeshGPUEntry* gpuEntry =

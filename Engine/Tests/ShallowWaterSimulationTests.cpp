@@ -192,15 +192,15 @@ TEST(ShallowWaterSimulationTests, SampleSurfaceAndStandaloneBuoyancyWorkWithoutO
     {
         Physics::PhysicsWorld& physWorld = PhysicsECS::PhysicsWorldService::Get();
         ECS::World world;
-        ShallowWaterSnapshot snap{};
-        snap.EntityBits = 42u;
-        snap.Center = {0.0f, 2.0f, 0.0f};
-        snap.ScaledHalfExtents = {4.5f, 4.5f};
-        snap.Settings.Shape = Components::ShallowWaterShape::Ellipse;
-        snap.Settings.GridResolution = 65u;
-        snap.Settings.SwellAmplitude = 0.0f;
-        const ShallowWaterSnapshot snaps[] = {snap};
-        feature.SyncShallowWaters(services, world.GetWorldId(), snaps, {}, lighting, 0.016f);
+        ShallowWaterSnapshot probeSnap{};
+        probeSnap.EntityBits = 42u;
+        probeSnap.Center = {0.0f, 2.0f, 0.0f};
+        probeSnap.ScaledHalfExtents = {4.5f, 4.5f};
+        probeSnap.Settings.Shape = Components::ShallowWaterShape::Ellipse;
+        probeSnap.Settings.GridResolution = 65u;
+        probeSnap.Settings.SwellAmplitude = 0.0f;
+        const ShallowWaterSnapshot probeSnaps[] = {probeSnap};
+        feature.SyncShallowWaters(services, world.GetWorldId(), probeSnaps, {}, lighting, 0.016f);
 
         const Mathematics::WorldPosition start{0.0, 1.5, 0.0};
         Physics::SphereShapeDef shape{};

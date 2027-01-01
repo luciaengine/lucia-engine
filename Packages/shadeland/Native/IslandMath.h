@@ -59,8 +59,8 @@ struct Gradients
         for (int i = 0; i < 256; i++)
         {
             P[i] = i;
-            X[i] = 1.5 * std::cos(i * Tau / 256);
-            Z[i] = 1.5 * std::sin(i * Tau / 256);
+            X[i] = static_cast<float>(1.5 * std::cos(i * Tau / 256));
+            Z[i] = static_cast<float>(1.5 * std::sin(i * Tau / 256));
         }
         for (int i = 255; i > 0; i--)
             std::swap(P[i], P[int(hash2(i, 5, 11) * (i + 1))]);
@@ -75,7 +75,7 @@ inline double noise(double x, double z, uint32_t seed = 0)
 {
     static const Gradients g;
     const auto& p = g.P;
-    const int i = std::floor(x), j = std::floor(z);
+    const int i = static_cast<int>(std::floor(x)), j = static_cast<int>(std::floor(z));
     const double u = x - i, v = z - j;
     const int s = p[seed & 255] + int(seed >> 8), a = p[(i + s) & 255], b = p[(i + 1 + s) & 255], k = (j + s * 7) & 255, l = (k + 1) & 255;
     auto dot = [&](int t, double dx, double dz)
@@ -84,7 +84,7 @@ inline double noise(double x, double z, uint32_t seed = 0)
 }
 inline double noise2(double x, double z, uint32_t seed)
 {
-    const int i = std::floor(x), j = std::floor(z);
+    const int i = static_cast<int>(std::floor(x)), j = static_cast<int>(std::floor(z));
     double u = x - i, v = z - j;
     auto dot = [&](int a, int b)
     {double t=hash2(i+a,j+b,seed)*Tau;return std::cos(t)*(u-a)+std::sin(t)*(v-b); };
@@ -105,12 +105,12 @@ inline std::array<double, 2> crag(double x, double z)
         for (int i = 0; i < int(f.size()); i++)
         {
             double v = hash2(i / 4 % 128, i / 512, 31 + (i & 3));
-            f[i] = i & 2 ? v : .1 + .8 * v;
+            f[i] = static_cast<float>(i & 2 ? v : .1 + .8 * v);
         }
         return f;
     }();
     double u = x / 5.2, v = z / 5.2, near = 1e9, w = 0, a = 0, b = 0;
-    int ix = std::floor(u), iz = std::floor(v);
+    int ix = static_cast<int>(std::floor(u)), iz = static_cast<int>(std::floor(v));
     for (int j = iz - 1; j <= iz + 1; j++)
         for (int i = ix - 1; i <= ix + 1; i++)
         {
@@ -138,7 +138,7 @@ inline void blur(Field& f, int w, int h, int r)
             sum += src[o + std::clamp(k, 0, n - 1) * step];
         for (int i = 0; i < n; i++)
         {
-            dst[o + i * step] = sum / (2 * r + 1);
+            dst[o + i * step] = static_cast<float>(sum / (2 * r + 1));
             sum += double(src[o + std::min(i + r + 1, n - 1) * step]) - src[o + std::max(i - r, 0) * step];
         }
     };

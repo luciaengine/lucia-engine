@@ -41,8 +41,8 @@ struct FishRoute
             while (distances[j + 1] < d)
                 ++j;
             auto p = glm::mix(dense[j], dense[j + 1], (d - distances[j]) / (distances[j + 1] - distances[j]));
-            Path[2 * i] = p.x;
-            Path[2 * i + 1] = p.y;
+                    Path[2 * i] = static_cast<float>(p.x);
+                    Path[2 * i + 1] = static_cast<float>(p.y);
         }
         auto offset = [](int i)
         { return (i + count) % count * 2; };
@@ -52,7 +52,7 @@ struct FishRoute
             old = Path;
             for (int i = 0; i < count; i++)
                 for (int c = 0; c < 2; c++)
-                    Path[2 * i + c] = (old[offset(i - 1) + c] + 2. * old[2 * i + c] + old[offset(i + 1) + c]) * .25;
+                    Path[2 * i + c] = static_cast<float>((old[offset(i - 1) + c] + 2. * old[2 * i + c] + old[offset(i + 1) + c]) * .25);
         }
         auto point = [&](int i)
         { return glm::dvec2(Path[offset(i)], Path[offset(i) + 1]); };
@@ -67,7 +67,7 @@ struct FishRoute
                 if (l > 0)
                     sum += std::abs(std::atan2(u.x * v.y - u.y * v.x, glm::dot(u, v))) / l;
             }
-            Bend[i] = sum / (2 * reach + 1);
+            Bend[i] = static_cast<float>(sum / (2 * reach + 1));
         }
     }
 };

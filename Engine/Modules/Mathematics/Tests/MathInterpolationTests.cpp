@@ -114,6 +114,19 @@ TEST(MathInterpolation, SmoothStepAtHalf)
     EXPECT_FLOAT_EQ(SmoothStep(0.0f, 1.0f, 0.5f), 0.5f);
 }
 
+TEST(MathInterpolation, SmoothStepDoublePreservesPrecision)
+{
+    EXPECT_DOUBLE_EQ(SmoothStep(0.0, 1.0, 0.0), 0.0);
+    EXPECT_DOUBLE_EQ(SmoothStep(0.0, 1.0, 1.0), 1.0);
+    EXPECT_DOUBLE_EQ(SmoothStep(0.0, 1.0, 0.5), 0.5);
+    EXPECT_DOUBLE_EQ(SmoothStep(0.0, 1.0, -0.5), 0.0);
+    EXPECT_DOUBLE_EQ(SmoothStep(0.0, 1.0, 1.5), 1.0);
+    const double x = 0.2500000001;
+    const double expected = x * x * (3.0 - 2.0 * x);
+    EXPECT_NEAR(SmoothStep(0.0, 1.0, x), expected, 1e-15);
+    EXPECT_NE(SmoothStep(0.0, 1.0, x), static_cast<double>(SmoothStep(0.0f, 1.0f, static_cast<float>(x))));
+}
+
 // ---------------------------------------------------------------------------
 // SmootherStep, Fract, Wrap
 // ---------------------------------------------------------------------------
