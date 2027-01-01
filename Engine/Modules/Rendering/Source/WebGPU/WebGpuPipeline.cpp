@@ -10,6 +10,8 @@
 
 #include "../Materials/Shader/SpirvInstructions.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
+#include "Rendering/Core/Pipeline/PipelineCache.h"
+#include "Rendering/Materials/MaterialPipelineRequest.h"
 #include "Rendering/Geometry/VertexLayoutBuilder.h"
 #include "Rendering/ShaderCache/ShaderStageRecord.h"
 
@@ -18,6 +20,8 @@
 #if !defined(__EMSCRIPTEN__)
 // wgpu-native extras (immediates, DevicePoll); Dawn/emdawnwebgpu has no wgpu.h.
 #include <webgpu/wgpu.h>
+#else
+#include <emscripten/threading.h>
 #endif
 
 #include <algorithm>
@@ -671,8 +675,136 @@ WGPUPipelineLayout WebGpuDevice::CreatePipelineLayout(const std::vector<Descript
     return wgpuDeviceCreatePipelineLayout(m_Device, &desc);
 }
 
+#if defined(__EMSCRIPTEN__)
+// Completion is pumped on the render thread. A callback owns only a weak
+// reference, so shutdown or a hot reload can retire the entire request.
+struct WebGpuDevice::PendingMaterial
+{
+    GraphicsPipelineId Id{};
+    uint64_t Epoch = 0;
+    WebGpuPipeline Pipeline;
+    unsigned Remaining = 0;
+    bool Failed = false;
+
+    ~PendingMaterial() { Release(); }
+
+    void Release()
+    {
+        if (Pipeline.renderPipeline) wgpuRenderPipelineRelease(Pipeline.renderPipeline);
+        if (Pipeline.renderPipelineDepthReadOnly) wgpuRenderPipelineRelease(Pipeline.renderPipelineDepthReadOnly);
+        if (Pipeline.pipelineLayout) wgpuPipelineLayoutRelease(Pipeline.pipelineLayout);
+        Pipeline = {};
+    }
+
+    struct Callback
+    {
+        std::weak_ptr<PendingMaterial> Owner;
+        bool ReadOnly;
+    };
+
+    static void Complete(WGPUCreatePipelineAsyncStatus status, WGPURenderPipeline pipeline,
+                         WGPUStringView message, void* data, void*)
+    {
+        std::unique_ptr<Callback> callback(static_cast<Callback*>(data));
+        auto request = callback->Owner.lock();
+        if (request)
+        {
+            --request->Remaining;
+            if (status == WGPUCreatePipelineAsyncStatus_Success && pipeline)
+            {
+                auto& result = request->Pipeline;
+                (callback->ReadOnly ? result.renderPipelineDepthReadOnly : result.renderPipeline) = pipeline;
+                return;
+            }
+            request->Failed = true;
+            Logger::Log::Error("WebGPU material pipeline '{}': {}", request->Pipeline.debugName,
+                               WebGpu::ToString(message));
+        }
+        if (pipeline) wgpuRenderPipelineRelease(pipeline);
+    }
+};
+
+PipelineBuildState RequestMaterialPipeline(IDevice& device, GraphicsPipelineId id, const PipelineFormatKey& format)
+{
+    if (!id.IsValid() || device.GetAPI() != GraphicsAPI::WebGPU)
+        return device.RequestGraphicsPipeline(id, format);
+    if (device.TryGetWarmGraphicsPipeline(id, format).IsValid())
+        return PipelineBuildState::Warm;
+
+    // Record workers only register interest. The render thread retries
+    // pending material requests at frame begin and owns the WebGPU objects.
+    if (!emscripten_is_main_runtime_thread())
+        return PipelineBuildState::Pending;
+    auto& web = static_cast<WebGpuDevice&>(device);
+    const auto& cache = device.GetPipelineCache();
+    const uint64_t key = PipelineCache::CombineGraphicsKey(id, format);
+    const uint64_t epoch = cache.GetInvalidationEpoch();
+    auto& slot = web.m_PendingMaterials[key];
+    if (!slot || slot->Epoch != epoch)
+    {
+        slot = std::make_shared<WebGpuDevice::PendingMaterial>();
+        slot->Epoch = epoch;
+        slot->Id = id;
+        GraphicsPipelineDesc desc{};
+        if (cache.TryCopyGraphicsPipeline(id, desc))
+            web.BuildGraphicsPipeline(desc, format, slot);
+        if (!slot->Remaining)
+            slot->Failed = true;
+    }
+    return slot->Failed ? PipelineBuildState::Failed : PipelineBuildState::Pending;
+}
+
+void WebGpuDevice::PublishReadyMaterials()
+{
+    auto& cache = GetMutablePipelineCache();
+    for (auto it = m_PendingMaterials.begin(); it != m_PendingMaterials.end();)
+    {
+        auto& pending = *it->second;
+        if (pending.Epoch != cache.GetInvalidationEpoch())
+        {
+            it = m_PendingMaterials.erase(it);
+            continue;
+        }
+        if (pending.Remaining || pending.Failed)
+        {
+            // Remember a failure until reload without pinning a layout or
+            // the successful half of the pair.
+            if (!pending.Remaining && pending.Pipeline.pipelineLayout)
+                pending.Release();
+            ++it;
+            continue;
+        }
+        // A synchronous consumer may have built the same key in the meantime.
+        const auto format = pending.Pipeline.formatKey;
+        if (!TryGetWarmGraphicsPipeline(pending.Id, format).IsValid())
+        {
+            PipelineCache::ConcreteInsertInfo info{};
+            info.PipelineIdValue = pending.Id.Value;
+            info.FormatKey = format;
+            info.InvalidationEpoch = pending.Epoch;
+            {
+                std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+                info.Handle = FromGeneric<PipelineTag>(m_Pipelines.Create(std::move(pending.Pipeline)));
+                pending.Pipeline = {};
+            }
+            if (!cache.InsertConcrete(it->first, info))
+                DestroyPipeline(info.Handle);
+        }
+        it = m_PendingMaterials.erase(it);
+    }
+}
+#endif
+
 PipelineHandle WebGpuDevice::CreateConcreteGraphicsPipeline(const GraphicsPipelineDesc& gd, const PipelineFormatKey& fk)
 {
+#if defined(__EMSCRIPTEN__)
+    return BuildGraphicsPipeline(gd, fk, nullptr);
+}
+
+PipelineHandle WebGpuDevice::BuildGraphicsPipeline(const GraphicsPipelineDesc& gd, const PipelineFormatKey& fk,
+                                                   const std::shared_ptr<PendingMaterial>& pending)
+{
+#endif
     if (m_Device == nullptr)
     {
         return INVALID_PIPELINE_HANDLE;
@@ -858,14 +990,36 @@ PipelineHandle WebGpuDevice::CreateConcreteGraphicsPipeline(const GraphicsPipeli
     pipelineDesc.depthStencil = depthFormat != WGPUTextureFormat_Undefined ? &depthStencil : nullptr;
     pipelineDesc.fragment = fragmentModule != nullptr ? &fragmentState : nullptr;
 
-    WGPURenderPipeline renderPipeline = wgpuDeviceCreateRenderPipeline(m_Device, &pipelineDesc);
+    const auto create = [&](const WGPURenderPipelineDescriptor& desc, bool readOnly) -> WGPURenderPipeline {
+#if defined(__EMSCRIPTEN__)
+        if (pending)
+        {
+            WGPUCreateRenderPipelineAsyncCallbackInfo callback{};
+            callback.mode = WGPUCallbackMode_AllowProcessEvents;
+            callback.callback = PendingMaterial::Complete;
+            callback.userdata1 = new PendingMaterial::Callback{pending, readOnly};
+            ++pending->Remaining;
+            wgpuDeviceCreateRenderPipelineAsync(m_Device, &desc, callback);
+            return nullptr;
+        }
+#else
+        (void)readOnly;
+#endif
+        return wgpuDeviceCreateRenderPipeline(m_Device, &desc);
+    };
+    WGPURenderPipeline renderPipeline = create(pipelineDesc, false);
+#if defined(__EMSCRIPTEN__)
+    const bool deferred = pending != nullptr;
+#else
+    constexpr bool deferred = false;
+#endif
 
     // A depth-writing pipeline is illegal inside a read-only-depth pass, and the
     // engine relies on the pass overriding the pipeline (Vulkan dynamic state,
     // Metal read-only depth-stencil state). WebGPU bakes the flag in, so build
     // the override as a twin now, while the compiled modules and layout are hot.
     WGPURenderPipeline renderPipelineDepthReadOnly = nullptr;
-    if (renderPipeline != nullptr && pipelineDesc.depthStencil != nullptr &&
+    if ((deferred || renderPipeline != nullptr) && pipelineDesc.depthStencil != nullptr &&
         depthStencil.depthWriteEnabled == WGPUOptionalBool_True)
     {
         const std::string readOnlyName = gd.DebugName + kDepthReadOnlyPipelineSuffix;
@@ -874,8 +1028,8 @@ PipelineHandle WebGpuDevice::CreateConcreteGraphicsPipeline(const GraphicsPipeli
         WGPURenderPipelineDescriptor readOnlyDesc = pipelineDesc;
         readOnlyDesc.label = WebGpu::MakeStringView(readOnlyName.c_str());
         readOnlyDesc.depthStencil = &readOnlyDepth;
-        renderPipelineDepthReadOnly = wgpuDeviceCreateRenderPipeline(m_Device, &readOnlyDesc);
-        if (renderPipelineDepthReadOnly == nullptr)
+        renderPipelineDepthReadOnly = create(readOnlyDesc, true);
+        if (!deferred && renderPipelineDepthReadOnly == nullptr)
         {
             Logger::Log::Error("WebGpuDevice: depth-read-only twin of graphics pipeline '{}' failed to "
                                "create; a read-only-depth pass drawing with it will be rejected",
@@ -889,7 +1043,7 @@ PipelineHandle WebGpuDevice::CreateConcreteGraphicsPipeline(const GraphicsPipeli
         wgpuShaderModuleRelease(fragmentModule);
     }
 
-    if (renderPipeline == nullptr)
+    if (!deferred && renderPipeline == nullptr)
     {
         wgpuPipelineLayoutRelease(pipelineLayout);
         SetLastGraphicsPipelineFailure("wgpuDeviceCreateRenderPipeline failed for " + gd.DebugName);
@@ -917,6 +1071,13 @@ PipelineHandle WebGpuDevice::CreateConcreteGraphicsPipeline(const GraphicsPipeli
     }
 
     std::lock_guard<std::recursive_mutex> lock(m_ResourceMutex);
+#if defined(__EMSCRIPTEN__)
+    if (pending)
+    {
+        pending->Pipeline = std::move(wrapper);
+        return INVALID_PIPELINE_HANDLE;
+    }
+#endif
     return FromGeneric<PipelineTag>(m_Pipelines.Create(std::move(wrapper)));
 }
 

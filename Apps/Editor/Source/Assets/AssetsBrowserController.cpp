@@ -6188,7 +6188,7 @@ bool AssetsBrowserController::HandleVirtualLibraryActivation(const std::string& 
         }
     }
 
-    lib->OnActivateItem(virtualUri, m_AssetsRoot);
+    lib->ActivateInEditor(virtualUri, m_AssetsRoot, m_Context);
     return true;
 }
 
@@ -6203,7 +6203,7 @@ void AssetsBrowserController::ShowVirtualLibraryContextMenu(const std::string& v
         lib = Editor::EditorAssetsVirtualLibraryRegistry::Get().FindById(m_ActiveVirtualLibraryId);
     if (!lib)
         return;
-    auto actions = lib->GetContextActions(virtualUri, m_AssetsRoot);
+    auto actions = lib->ContextActionsInEditor(virtualUri, m_AssetsRoot, m_Context);
 
     std::vector<std::string> selectedUris;
     if (!virtualUri.empty() && m_ItemSelection && m_GridProvider)

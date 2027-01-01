@@ -17,6 +17,10 @@ namespace
 {
 std::string KindLabel(const IntentRecord& intent)
 {
+    if (intent.Kind == "editor_ui")
+        return "Editor UI";
+    if (intent.Kind == "engine_feature")
+        return "Engine feature";
     if (intent.Kind == "art_direction")
         return "Art direction";
     if (intent.Kind == "constraint")
@@ -240,11 +244,18 @@ void LiveTuningPanel::ShowIntent()
     if (it != intents.end())
     {
         m_IntentSummary->SetText(it->Summary);
+        if (it->Kind == "editor_ui" || it->Kind == "engine_feature")
+        {
+            if (it->Decision == IntentDecision::Proposed)
+                checks = "Accept saves this request for development. Your running editor stays unchanged.";
+            else if (it->Decision == IntentDecision::Accepted)
+                checks = "Request saved. Native engine changes need a separate build.";
+        }
         for (const auto& criterion : it->AcceptanceCriteria)
             checks += (checks.empty() ? "• " : "\n• ") + criterion;
     }
     else
-        m_IntentSummary->SetText("Ask the assistant to propose a goal, game rule or art direction.");
+        m_IntentSummary->SetText("Ask for a game decision, an editor UI change or a new engine feature.");
     m_IntentChecks->SetText(checks);
     UIUtil::SetClassPresent(*m_IntentChecks, "hidden", checks.empty());
 }

@@ -28,6 +28,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -469,6 +470,14 @@ class WebGpuDevice : public IDevice
     GenerationalVector<WebGpuTextureView> m_TextureViews;
     GenerationalVector<WebGpuSampler> m_Samplers;
     GenerationalVector<WebGpuPipeline> m_Pipelines;
+#if defined(__EMSCRIPTEN__)
+    friend PipelineBuildState RequestMaterialPipeline(IDevice&, GraphicsPipelineId, const PipelineFormatKey&);
+    struct PendingMaterial;
+    std::unordered_map<uint64_t, std::shared_ptr<PendingMaterial>> m_PendingMaterials;
+    PipelineHandle BuildGraphicsPipeline(const GraphicsPipelineDesc&, const PipelineFormatKey&,
+                                         const std::shared_ptr<PendingMaterial>& pending);
+    void PublishReadyMaterials();
+#endif
     // 32-bit generation so transient descriptor sets reuse slots across long sessions.
     ::GenerationalVector::GenerationalVector<WebGpuDescriptorSet> m_DescriptorSets;
 

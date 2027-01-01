@@ -49,7 +49,7 @@ def _percentile(sorted_values: Sequence[float], pct: float) -> float:
     lo = int(math.floor(rank))
     hi = int(math.ceil(rank))
     frac = rank - lo
-    return float(sorted_values[lo] * (1.0 - frac) + sorted_values[hi] * frac)
+    return float(sorted_values[lo] + (sorted_values[hi] - sorted_values[lo]) * frac)
 
 
 def _camera(pose):
@@ -120,8 +120,9 @@ def parse_player_benchmark_json(payload: Dict[str, Any], expected_plan: Optional
                         or not all(cpg.valid_number(value) and value >= 0 for value in series)):
                     raise ValueError(f"{name} has malformed or missing {key} samples.")
         times = sorted(samples)
+        # The zero-based index addresses frameMs and timingPath in their original order.
         view = {"name": name, "medianFrameMs": _percentile(times, 50), "p95FrameMs": _percentile(times, 95),
-                "p99FrameMs": _percentile(times, 99), "maxFrameMs": times[-1]}
+                "p99FrameMs": _percentile(times, 99), "maxFrameMs": times[-1], "maxFrameIndex": samples.index(times[-1])}
         if profiles is not None or "profiledFrames" in pose:
             profiled = pose.get("profiledFrames")
             if not isinstance(profiled, list) or len(profiled) != profiles:
@@ -205,6 +206,8 @@ def run_candidate_guard_pipeline(
     temporal_sequence_path: Optional[Path] = None,
     budget_median_ms: float = 16.67,
     budget_p95_ms: float = 20.0,
+    budget_p99_ms: Optional[float] = None,
+    budget_max_ms: Optional[float] = None,
     promote: bool = False,
     metadata: Optional[Dict[str, Any]] = None,
     requirements_satisfied: int = 0,
@@ -216,6 +219,7 @@ def run_candidate_guard_pipeline(
     """Executes stage -> benchmark/run -> evaluate -> optional promote -> optional 4-axis report."""
     if benchmark_json_path is None:
         raise ValueError("Provide --benchmark-json pointing to the PlayerBenchmark output file.")
+    budgets = cpg.frame_budgets(budget_median_ms, budget_p95_ms, budget_p99_ms, budget_max_ms)
     store = cpg.CandidateStore(Path(store_dir))
     generation = store.generation()
     manifest = store.stage_candidate(Path(source_dir), metadata or {"lane": lane})
@@ -236,12 +240,12 @@ def run_candidate_guard_pipeline(
     error_count = bench_payload.get("errorCount", 0)
     if type(error_count) is not int or error_count < 0 or type(exit_code) is not int:
         raise ValueError("Expected integer process status and nonnegative error count.")
+    timings = {metric: bench_metrics[metric] for metric in cpg.FRAME_BUDGETS}
     playtest_report = {
         "artifactDigest": bench_payload.get("artifactDigest"),
         "exitCode": exit_code,
         "errorCount": error_count,
-        "medianFrameMs": bench_metrics["medianFrameMs"],
-        "p95FrameMs": bench_metrics["p95FrameMs"],
+        **timings,
     }
     for key in ("passed", "temporalQaPassed"):
         if key in bench_payload:
@@ -257,23 +261,22 @@ def run_candidate_guard_pipeline(
         playtest_report,
         budget_median_ms=budget_median_ms,
         budget_p95_ms=budget_p95_ms,
+        budget_p99_ms=budget_p99_ms,
+        budget_max_ms=budget_max_ms,
+        pose_metrics=bench_metrics["poses"],
         temporal_sequence=temporal_seq,
     )
 
     if decision["baseGeneration"] != generation:
         decision["promoted"] = False
         decision["reasons"].append("The active game changed during the run.")
-    for pose in bench_metrics["poses"]:
-        if pose["medianFrameMs"] > budget_median_ms or pose["p95FrameMs"] > budget_p95_ms:
-            decision["reasons"].append(f"Over budget at pose {pose['name']}.")
     decision["runId"] = run_dir.name
     decision["poses"] = bench_metrics["poses"]
 
     eval_config = {
         "suiteName": suite_name,
         "thresholds": {
-            "budgetMedianMs": budget_median_ms,
-            "budgetP95Ms": budget_p95_ms,
+            **budgets,
             "minRequirementRate": 1.0,
             "minBlindWinRate": 0.5,
         },
@@ -291,10 +294,7 @@ def run_candidate_guard_pipeline(
                     "satisfied": requirements_satisfied,
                     "total": requirements_total,
                 },
-                "real_device_perf": {
-                    "medianFrameMs": bench_metrics["medianFrameMs"],
-                    "p95FrameMs": bench_metrics["p95FrameMs"],
-                },
+                "real_device_perf": timings,
                 "blind_preference": {
                     "wins": blind_wins,
                     "comparisons": blind_comparisons,
@@ -336,8 +336,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--benchmark-json", required=True, help="Path to PlayerBenchmark output JSON.")
     parser.add_argument("--temporal-sequence", default=None, help="Optional temporal_qa sequence JSON.")
     parser.add_argument("--player-cmd", nargs=argparse.REMAINDER, default=None, help="Optional Player command to run after '--player-cmd'.")
-    parser.add_argument("--budget-median-ms", type=float, default=16.67)
-    parser.add_argument("--budget-p95-ms", type=float, default=20.0)
+    cpg.add_frame_budget_args(parser)
     parser.add_argument("--promote", action="store_true", help="Promote candidate atomically when guard passes.")
     parser.add_argument("--requirements-satisfied", type=int, default=0)
     parser.add_argument("--requirements-total", type=int, default=0)
@@ -359,6 +358,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             temporal_sequence_path=Path(args.temporal_sequence) if args.temporal_sequence else None,
             budget_median_ms=args.budget_median_ms,
             budget_p95_ms=args.budget_p95_ms,
+            budget_p99_ms=args.budget_p99_ms,
+            budget_max_ms=args.budget_max_ms,
             promote=args.promote,
             requirements_satisfied=args.requirements_satisfied,
             requirements_total=args.requirements_total,

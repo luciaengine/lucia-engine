@@ -1,6 +1,7 @@
 #include "UI/Controls/TextArea.h"
 #include "../TextEditOverlayStyle.h"
 #include "UI/TextSegmentation.h"
+#include "TextEditHistory.h"
 #include "../TextSegmentation_Unicode.h"
 #include "UI/Utf8Helpers.h"
 #include "UI/UIStyle.h"
@@ -262,6 +263,8 @@ void TextArea::SetValueWithoutNotify(const std::string& value)
 
 void TextArea::ApplyHostWrite(const std::string& value, bool notify)
 {
+    if (value != GetValue())
+        m_EditHistory.reset();
     if (!UI::Detail::ApplyHostTextWrite(*this, value, notify, m_CaretIndex, m_SelectionStart, m_SelectionEnd))
         return;
     m_ExtraCursors.clear();
@@ -804,6 +807,9 @@ bool TextArea::OnChar(unsigned int codepoint) {
     }
 
     std::string s = GetValue();
+    const int insert = HasSelection() ? std::min(m_SelectionStart, m_SelectionEnd) : m_CaretIndex;
+    UI::TextEditHistory::Record(m_EditHistory, s, m_CaretIndex, m_SelectionStart, m_SelectionEnd,
+                                m_ExtraCursors, ch == "\n" ? -1 : insert + static_cast<int>(ch.size()));
     ApplyMultiCursorEdit(s, [&](const UI::TextCursor&) { return ch; });
     m_NavPreferredX = -1.0f;
     WriteEditedValue(s);
@@ -959,6 +965,26 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
     bool shift = (mods & Input::kModShift) != 0;
     bool primaryMod = Input::IsPrimaryShortcutModifier(mods);
 
+    if (primaryMod && !(mods & Input::kModAlt) && (key == Input::kKeyCode_Z || key == Input::kKeyCode_Y))
+    {
+        if (!m_ReadOnly && m_EditHistory &&
+            m_EditHistory->Step(shift || key == Input::kKeyCode_Y, s, m_CaretIndex, m_SelectionStart,
+                                m_SelectionEnd, &m_ExtraCursors))
+        {
+            m_NavPreferredX = -1.0f;
+            m_DragCursorIndex = -1;
+            WriteEditedValue(s);
+            NotifyValueChanging();
+            NotifyValueChanged();
+            EnsureCaretVisibleInScroll();
+            MarkDirty(VisualDirty);
+        }
+        return true;
+    }
+    const auto remember = [&] {
+        UI::TextEditHistory::Record(m_EditHistory, s, m_CaretIndex, m_SelectionStart, m_SelectionEnd, m_ExtraCursors);
+    };
+
     // Helper: apply a per-cursor movement function to primary + extras.
     auto moveAllCursors = [&](const std::function<void(UI::TextCursor&)>& move) {
         UI::TextCursor p = PrimaryAsCursor();
@@ -1005,6 +1031,7 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
                 if (any) {
                     platform->SetClipboardText(clipText.c_str());
                     if (key == Input::kKeyCode_X && !m_ReadOnly) {
+                        remember();
                         ApplyMultiCursorEdit(s, [&](const UI::TextCursor&) { return std::string{}; });
                         WriteEditedValue(s);
                         NotifyValueChanging();
@@ -1045,6 +1072,7 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
                         return a.Caret < b.Caret;
                     });
 
+                    remember();
                     ApplyMultiCursorEdit(s, [&](const UI::TextCursor& c) -> std::string {
                         if (!perCursorLines) return clip;
                         int idx = 0;
@@ -1101,6 +1129,7 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
             submit();
             return true;
         }
+        remember();
         ApplyMultiCursorEdit(s, [](const UI::TextCursor&) { return std::string("\n"); });
         m_NavPreferredX = -1.0f;
         m_SwallowNextNewlineChar = true;
@@ -1113,6 +1142,8 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
     case Input::kKeyCode_Backspace:
     {
         if (m_ReadOnly) return false;
+        if (!HasSelection() && m_ExtraCursors.empty() && m_CaretIndex == 0) return true;
+        remember();
         ApplyMultiCursorEdit(
             s,
             [](const UI::TextCursor&) { return std::string{}; },
@@ -1131,6 +1162,8 @@ bool TextArea::OnKey(int key, int mods, UI::IPlatformApi* platform) {
     case Input::kKeyCode_Delete:
     {
         if (m_ReadOnly) return false;
+        if (!HasSelection() && m_ExtraCursors.empty() && m_CaretIndex == static_cast<int>(s.size())) return true;
+        remember();
         ApplyMultiCursorEdit(
             s,
             [](const UI::TextCursor&) { return std::string{}; },

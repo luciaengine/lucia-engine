@@ -82,6 +82,53 @@ class GenerationEvalTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ge.evaluate_runs(cfg2)
 
+    def test_tail_limits_require_each_run_and_report_the_worst_values(self) -> None:
+        cfg = self._sample_config()
+        cfg["thresholds"].update(budgetP99Ms=22, budgetMaxMs=40)
+        first, second = cfg["runs"]
+        second["lane"] = first["lane"]
+        first["real_device_perf"].update(p99FrameMs=20, maxFrameMs=41)
+        second["real_device_perf"] = dict(medianFrameMs=11, p95FrameMs=14, p99FrameMs=23, maxFrameMs=29)
+        report = ge.evaluate_runs(cfg)
+        perf = report["lanes"][first["lane"]]["axes"]["real_device_perf"]
+        self.assertFalse(perf["passed"])
+        self.assertEqual(perf["worstP99FrameMs"], 23)
+        self.assertEqual(perf["worstMaxFrameMs"], 41)
+        self.assertEqual(perf["budgetP99Ms"], 22)
+        self.assertEqual(perf["budgetMaxMs"], 40)
+        text = ge.render_markdown_report(report)
+        self.assertIn("p99 23", text)
+        self.assertIn("max 41", text)
+        for key, threshold in (("p99FrameMs", "budgetP99Ms"), ("maxFrameMs", "budgetMaxMs")):
+            with self.assertRaises(ValueError):
+                second["real_device_perf"].pop(key)
+                ge.evaluate_runs(cfg)
+            for bad in (None, float("nan"), 0, False):
+                with self.subTest(key=key, bad=bad), self.assertRaises(ValueError):
+                    second["real_device_perf"][key] = bad
+                    ge.evaluate_runs(cfg)
+            second["real_device_perf"][key] = 23
+            with self.assertRaises(ValueError):
+                ge.evaluate_runs(dict(cfg, thresholds={threshold: float("inf")}))
+
+    def test_validate_order_in_each_run_before_aggregating_and_keep_numeric_imports(self) -> None:
+        cfg = self._sample_config()
+        cfg["thresholds"].update(budgetP99Ms=25, budgetMaxMs=30)
+        first, second = cfg["runs"]
+        second["lane"] = first["lane"]
+        first["real_device_perf"] = dict(medianFrameMs=15, p95FrameMs=18, p99FrameMs=24, maxFrameMs=29)
+        second["real_device_perf"] = dict(medianFrameMs=8, p95FrameMs=12, p99FrameMs=16, maxFrameMs=20)
+        for change in (dict(p95FrameMs=7), dict(p99FrameMs=11), dict(maxFrameMs=15)):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                bad = dict(second, real_device_perf=dict(second["real_device_perf"], **change))
+                ge.evaluate_runs(dict(cfg, runs=[first, bad]))
+        second["real_device_perf"].update(medianFrameMs="8", p95FrameMs="12")
+        cfg["thresholds"].update(budgetMedianMs="16.67", budgetP95Ms="20")
+        self.assertTrue(ge.evaluate_runs(cfg)["lanes"][first["lane"]]["axes"]["real_device_perf"]["passed"])
+        for bad in ("25", None):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                ge.evaluate_runs(dict(cfg, thresholds={"budgetP99Ms": bad}))
+
 
 if __name__ == "__main__":
     unittest.main()

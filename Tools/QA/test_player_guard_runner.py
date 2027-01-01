@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests for player_guard_runner.py (stdlib unittest)."""
 
+import io
 import json
 import sys
 import tempfile
@@ -43,6 +44,12 @@ class PlayerGuardRunnerTests(unittest.TestCase):
         self.assertAlmostEqual(metrics["medianFrameMs"], 14.0, places=3)
         self.assertAlmostEqual(metrics["p95FrameMs"], 17.6, places=3)
         self.assertAlmostEqual(metrics["medianDistinctGpuMs"], 9.5, places=3)
+
+    def test_constant_frame_times_do_not_round_above_the_maximum(self) -> None:
+        metrics = pgr.parse_player_benchmark_json(self._sample_benchmark([14.6] * 5))
+        self.assertEqual(metrics["p95FrameMs"], 14.6)
+        self.assertEqual(metrics["p99FrameMs"], 14.6)
+        self.assertEqual(metrics["poses"][0]["maxFrameIndex"], 0)
 
     def test_bad_evidence_never_switches_the_active_candidate(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -96,6 +103,71 @@ class PlayerGuardRunnerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pgr.parse_player_benchmark_json(sample, dict(expected, poses=expected["poses"] * 2))
 
+    def test_tail_limits_block_a_slow_view_and_preserve_the_active_game(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = cpg.CandidateStore(root / "store")
+            build = root / "export"
+            build.mkdir()
+            report = root / "bench.json"
+            poses = [{"name": "pier", "frameMs": [10] * 200},
+                     {"name": "turn", "frameMs": [10] * 40 + [25, 50, 25, 25] + [10] * 156}]
+
+            def stage(content):
+                (build / "player").write_bytes(content)
+                digest = store.stage_candidate(build)["artifactDigest"]
+                report.write_text(json.dumps(dict(artifactDigest=digest, timingFrames=200, poses=poses)))
+
+            def run(**limits):
+                return pgr.run_candidate_guard_pipeline(store.root_dir, build, benchmark_json_path=report,
+                                                        promote=True, **limits)
+
+            stage(b"first")
+            previous = run()["promotedPointer"]
+            self.assertIsNotNone(previous)
+            stage(b"second")
+            for limits, metric in (({"budget_p99_ms": 20}, "p99FrameMs"),
+                                   ({"budget_max_ms": 40}, "maxFrameMs")):
+                with self.subTest(limits=limits):
+                    result = run(**limits)
+                    decision = result["guardDecision"]
+                    self.assertFalse(decision["promoted"])
+                    self.assertIsNone(result["promotedPointer"])
+                    self.assertEqual(store.read_active_pointer(), previous)
+                    self.assertEqual(decision["poses"][1]["maxFrameIndex"], 41)
+                    self.assertEqual(decision["poses"][1]["p95FrameMs"], 10)
+                    self.assertEqual(len(decision["reasons"]), 1)
+                    reason = decision["reasons"][0]
+                    for part in ("turn", metric, str(next(iter(limits.values()))), "41", "50"):
+                        self.assertIn(part, reason)
+                    perf = result["evalReport"]["lanes"]["composed_capabilities"]["axes"]["real_device_perf"]
+                    self.assertFalse(perf["passed"])
+                    self.assertIn("FAIL (med", result["evalMarkdown"])
+                    evidence = store.root_dir / "runs" / decision["runId"] / "evidence.json"
+                    self.assertEqual(json.loads(evidence.read_bytes())["decision"], decision)
+
+            args = ["--store", str(store.root_dir), "--source", str(build), "--benchmark-json", str(report), "--promote"]
+            for flag, limit in (("--budget-p99-ms", "24"), ("--budget-max-ms", "49")):
+                with patch("sys.stdout", new_callable=io.StringIO) as stdout:
+                    self.assertEqual(pgr.main(args + [flag, limit]), 1)
+                    self.assertFalse(json.loads(stdout.getvalue())["promoted"])
+                    self.assertEqual(store.read_active_pointer(), previous)
+            with patch("sys.stdout", new_callable=io.StringIO):
+                self.assertEqual(pgr.main(args + ["--budget-p99-ms", "25", "--budget-max-ms", "50"]), 0)
+            self.assertNotEqual(store.read_active_pointer(), previous)
+
+    def test_invalid_tail_limits_are_rejected_before_staging(self) -> None:
+        with patch.object(cpg.CandidateStore, "stage_candidate") as stage:
+            for name in ("p99", "max"):
+                for bad in (0, -1, True, "2", float("inf"), float("nan")):
+                    with self.subTest(name=name, bad=bad), self.assertRaises(ValueError):
+                        pgr.run_candidate_guard_pipeline(Path("store"), Path("source"), benchmark_json_path=Path("result"),
+                                                         **{f"budget_{name}_ms": bad})
+                args = ["--store", "store", "--source", "source", "--benchmark-json", "result"]
+                with patch("sys.stderr", new_callable=io.StringIO):
+                    self.assertEqual(pgr.main(args + [f"--budget-{name}-ms", "nan"]), 2)
+            stage.assert_not_called()
+
     def test_executes_the_staged_player_with_a_frozen_plan_and_fresh_report(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -132,6 +204,19 @@ class PlayerGuardRunnerTests(unittest.TestCase):
                     launch()
             self.assertEqual(json.loads(report.read_bytes())["artifactDigest"], digest)
             self.assertTrue((store.root_dir / "runs" / result["guardDecision"]["runId"] / "evidence.json").is_file())
+            previous = store.read_active_pointer()
+            player.write_bytes(b"second")
+            digest = store.stage_candidate(build)["artifactDigest"]
+            sample = self._sample_benchmark([10] * 57 + [48] + [10] * 142)
+            plan.write_text(json.dumps(sample))
+            with patch.object(pgr.subprocess, "run", side_effect=run):
+                rejected = pgr.run_candidate_guard_pipeline(
+                    store.root_dir, build, benchmark_json_path=root / "second.json", benchmark_plan_path=plan,
+                    player_cmd=[str(player)], budget_p99_ms=10, budget_max_ms=30, promote=True,
+                )
+            self.assertFalse(rejected["guardDecision"]["promoted"])
+            self.assertIn("index 57", rejected["guardDecision"]["reasons"][0])
+            self.assertEqual(store.read_active_pointer(), previous)
             with self.assertRaises(ValueError):
                 pgr.run_candidate_guard_pipeline(store.root_dir, build, benchmark_json_path=root / "wrong.json",
                                                  benchmark_plan_path=plan, player_cmd=[sys.executable], promote=True)
@@ -219,6 +304,9 @@ class PlayerGuardRunnerTests(unittest.TestCase):
             self.assertIsNone(result["promotedPointer"])
             store = cpg.CandidateStore(root / "store")
             self.assertIsNone(store.read_active_pointer())
+            reasons = result["guardDecision"]["reasons"]
+            self.assertEqual(len(reasons), 3)  # One log error and two missed budgets.
+            self.assertTrue(any("overview" in reason and "index 3" in reason for reason in reasons))
             self.assertFalse(result["evalReport"]["lanes"]["novel_code"]["axes"]["engineering"]["passed"])
             self.assertFalse(result["evalReport"]["lanes"]["novel_code"]["axes"]["real_device_perf"]["passed"])
 

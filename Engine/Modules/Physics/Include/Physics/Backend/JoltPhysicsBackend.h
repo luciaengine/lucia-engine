@@ -4,6 +4,7 @@
 
 namespace GameEngine::Physics
 {
+class ContactHistory;
 // Jolt-backed implementation of IPhysicsBackend.
 class JoltPhysicsBackend final : public IPhysicsBackend
 {
@@ -139,6 +140,9 @@ public:
     void SetContactCallback(ContactCallback callback) override;
     void SetTriggerCallback(TriggerCallback callback) override;
     void ProcessEvents() override;
+
+    /// A borrowed, paused-world view of contact events. Null when unsupported.
+    ContactHistory* GetContactHistory();
 
 private:
     struct Impl;

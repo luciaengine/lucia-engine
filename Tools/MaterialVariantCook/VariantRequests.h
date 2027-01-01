@@ -45,7 +45,8 @@ inline std::vector<VariantRequest> SelectVariantRequests(
 // reaches on a cooked-only runtime (only the imported mesh materials do) and for one that ignores vertex
 // colour; such a material lists none.
 inline void ExpandVertexColorVariants(std::vector<VariantRequest>& rows, bool readsVertexColor,
-                                      std::span<const Rendering::MaterialKeyword> previews = {})
+                                      std::span<const Rendering::MaterialKeyword> previews = {},
+                                      Rendering::MaterialKeyword materialKeywords = Rendering::MaterialKeyword::None)
 {
     using Rendering::MaterialKeyword;
     using Rendering::VertexAttributeFlags;
@@ -58,7 +59,10 @@ inline void ExpandVertexColorVariants(std::vector<VariantRequest>& rows, bool re
         // An asset thumbnail also draws color, with no lighting clusters. Its
         // pass keywords happen to match an opaque depth row.
         const bool colourPass = Rendering::HasKeyword(row.PassKeywords, MaterialKeyword::ForwardPlus) ||
-            std::ranges::find(previews, row.PassKeywords) != previews.end();
+            std::ranges::any_of(previews, [&](MaterialKeyword pass) {
+                // AddMaterialKeywords has already applied AlphaTest and physical lobes.
+                return row.PassKeywords == (pass | materialKeywords);
+            });
         const bool coverageDepth = Rendering::HasKeyword(row.PassKeywords, MaterialKeyword::DepthOnlyFragment);
         const auto flags = row.VertexFlags | VertexAttributeFlags::HasColor;
         if ((!colourPass && !coverageDepth) || flags == row.VertexFlags ||

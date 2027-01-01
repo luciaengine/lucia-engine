@@ -2,6 +2,8 @@ using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.JavaScript;
 using System.Runtime.Versioning;
 using System.Text.Json;
+using System.Text;
+using GameEngine.Scripting.Runtime;
 
 using GameEngine.Scripting.Web;
 
@@ -77,6 +79,25 @@ public static partial class BrowserPlayMode
         {
             return Task.FromException(error);
         }
+    }
+
+    // Called at the JS frame boundary, after both the native and managed ticks return.
+    [JSExport]
+    public static Task<string?> CapturePreview(int ticket)
+    {
+        using var dispatch = new Dispatch(ticket);
+        var buffer = new byte[PreviewState.MaxEnvelopeBytes];
+        int length = PreviewState.Capture(buffer, web: true);
+        return Task.FromResult(length > 0 ? Encoding.UTF8.GetString(buffer, 0, length) : null);
+    }
+
+    [JSExport]
+    public static Task<bool> RestorePreview(string record, int ticket)
+    {
+        using var dispatch = new Dispatch(ticket);
+        if (string.IsNullOrEmpty(record) || record.Length > PreviewState.MaxEnvelopeBytes)
+            return Task.FromResult(false);
+        return Task.FromResult(PreviewState.Restore(Encoding.UTF8.GetBytes(record), web: true) == 0);
     }
 
     [JSExport]

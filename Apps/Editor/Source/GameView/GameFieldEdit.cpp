@@ -188,7 +188,8 @@ std::optional<float> GameFieldEdit::Binding::ReadNumber(std::vector<uint8_t>& sc
     const auto* field = Registry::FindField(Type, Field);
     using Flags = ECS::FieldFlags;
     if (!tag || tag->View() != SceneId || !field || field->Type != ECS::FieldTypeId::Float ||
-        field->Size != sizeof(float) || ECS::HasAnyFlag(field->Flags, Flags::Hidden | Flags::ReadOnly | Flags::Transient))
+        field->Size != sizeof(float) || static_cast<AssetType>(field->AssetCategory) != Category ||
+        ECS::HasAnyFlag(field->Flags, Flags::Hidden | Flags::ReadOnly | Flags::Transient))
         return std::nullopt;
 
     // Reuse the buffer across updates. Only the prefix containing the field is needed.
@@ -291,22 +292,33 @@ bool GameFieldEdit::Begin(const Binding& binding, std::string title, std::string
     return static_cast<bool>(m_Edit);
 }
 
+bool GameFieldEdit::MatchesPreview(const Value& expected)
+{
+    if (const auto* number = std::get_if<float>(&expected))
+        return m_Target->Slot.ReadNumber(m_PreviewScratch) == *number;
+    return Read(m_Target->Slot) == expected;
+}
+
 bool GameFieldEdit::Preview(const Value& value)
 {
-    if (!m_Edit || Read(m_Target->Slot) != m_Target->Last)
+    if (!m_Edit || !MatchesPreview(m_Target->Last))
         return false;
+    // A held control can send the same snapped value each frame and on release.
+    // Check the live field first so a competing edit still breaks the gesture.
+    if (std::holds_alternative<float>(value) && value == m_Target->Last)
+        return true;
     bool written = false;
     m_Edit.Preview([&] {
         written = Write(m_Target->Slot, value);
         if (written)
             m_Target->Last = value;
     });
-    return written && Read(m_Target->Slot) == value;
+    return written && m_Edit && MatchesPreview(value);
 }
 
 bool GameFieldEdit::Commit()
 {
-    if (!m_Edit || Read(m_Target->Slot) != m_Target->Last)
+    if (!m_Edit || !MatchesPreview(m_Target->Last))
         return false;
     if (const auto events = m_Target->Events.lock(); events && events->Playing && !events->Find(m_Target->Slot))
         events->Fields.push_back(m_Target->Slot);

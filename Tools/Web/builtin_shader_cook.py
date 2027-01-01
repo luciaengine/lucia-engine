@@ -664,6 +664,8 @@ def main() -> int:
                         help="engine GLSL shader source root")
     parser.add_argument("--editor", action="store_true",
                         help="also cook the Editor-only packages and stage shaders")
+    parser.add_argument("--preview-cache", type=Path,
+                        help="reuse verified artifacts in a dedicated editor preview output")
     args = parser.parse_args()
 
     packages = dict(kPackages)
@@ -671,6 +673,13 @@ def main() -> int:
         packages.update(kEditorPackages)
 
     try:
+        if args.preview_cache:
+            if not args.editor:
+                parser.error("--preview-cache requires --editor")
+            from preview_shader_cook import CookPreview
+            CookPreview(args.shaderpkg_dir, args.engine_shaders, args.out, packages,
+                        kEditorStageShaders, args.shader_reflect, args.preview_cache)
+            return 0
         failures = CookBuiltinPackages(args.shaderpkg_dir, args.engine_shaders,
                                        args.out, packages=packages,
                                        shaderReflect=args.shader_reflect)

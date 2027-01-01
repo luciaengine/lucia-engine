@@ -399,6 +399,10 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
         return;
 
     const uint64_t deviceGen = device->GetDeviceRebuildGeneration();
+    // The card shader samples its atlas through bindless indices. Keep the
+    // mesh LODs on devices without those bindings and skip the unused bake.
+    const bool canDrawCards = device->GetCapabilities().supportsBindlessResources &&
+                              Engine::Renderer::ImpostorStage::IsEnabled();
     if (deviceGen != m_DeviceGeneration)
     {
         m_DeviceGeneration = deviceGen;
@@ -699,7 +703,7 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float /*deltaTime*
                 stateDirty = true;
             }
 
-            if (comp.ImpostorEnabled && !isInteractive && !info.IsGrassTile)
+            if (canDrawCards && comp.ImpostorEnabled && !isInteractive && !info.IsGrassTile)
             {
                 std::size_t expectedParts = 0;
                 std::array<uint32_t, 3> entityInstances{};

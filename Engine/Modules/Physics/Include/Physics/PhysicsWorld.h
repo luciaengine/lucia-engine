@@ -20,6 +20,7 @@ class WorkStealingThreadPool;
 
 namespace GameEngine::Physics
 {
+class ContactHistory;
 class IPhysicsBackend;
 
 // Backend-agnostic physics world façade. Implementation is delegated to a backend
@@ -305,6 +306,9 @@ public:
     uint32 GetBodyCount() const { return m_BodyCount; }
     uint32 GetContactPairCount() const { return m_LastContactPairCount; }
     PhysicsBackend GetActiveBackend() const { return m_ActiveBackend; }
+
+    /// A borrowed, paused-world view of contact events. Null when unsupported.
+    ContactHistory* GetContactHistory();
 
 private:
     int32 m_DefaultCollisionSteps;

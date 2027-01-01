@@ -295,6 +295,13 @@ bool CreatorSessionService::HandleCommand(std::string_view method,
         return true;
     }
 
+    if (method == "creator_customize_editor")
+    {
+        outResult = m_BoundProjectRoot.empty() ? Editor::RefuseRequest("Open a project before customizing a control.")
+                                             : m_Live.CustomizeEditor(params);
+        return true;
+    }
+
     if (method == "creator_list_tuning_keys")
     {
         if (params.contains("category") && !params.at("category").is_string())

@@ -6,6 +6,7 @@
 #include "GameView/GameCameraLens.h"
 #include "Types/FlatMap.h"
 
+#include <chrono>
 #include <optional>
 
 namespace GameEngine::Editor
@@ -33,6 +34,7 @@ public:
     bool Sample(std::string_view key, std::string_view binding, std::string_view gesture, double value,
                 bool finish, bool reset = false, std::string_view author = {});
     nlohmann::json Apply(const nlohmann::json& request, const EditCommand& command);
+    nlohmann::json CustomizeEditor(const nlohmann::json& request);
     nlohmann::json List(std::string_view category, const nlohmann::json& request);
     /// Controls on the selected object first, then the active view.
     std::vector<TuningKeyDescriptor> Controls() const;
@@ -45,6 +47,14 @@ public:
     bool Playing() const { return m_Playing && m_Playing(); }
 
 private:
+    using Clock = std::chrono::steady_clock;
+    struct CommitTiming
+    {
+        Clock::time_point Start;
+        Clock::time_point Applied;
+        Clock::time_point DeclarationStart{};
+    };
+
     struct Receipt
     {
         nlohmann::json Request;
@@ -65,6 +75,7 @@ private:
     const Control* FindControl(std::string_view key) const;
     bool StartGesture(std::string_view key, std::string_view gesture, std::string title = {});
     void Observe(float degrees);
+    void ClearObservation();
     bool FlushPreview();
     bool Write(std::string_view key, const EditCommand& command, nlohmann::json& inverse, std::string& reason);
     void ExpectFrame(std::string operation, std::string gesture);
@@ -104,7 +115,9 @@ private:
     uint64_t m_ConfirmedFrame = 0;
     uint64_t m_Revision = 0;
     uint64_t m_FirstPending = 0;
+    std::optional<CommitTiming> m_CommitTiming;
     std::string m_Operation;
+    std::string m_OperationBinding;
     std::string m_LastGesture;
     FlatMap<std::string, Receipt> m_Receipts;
 };

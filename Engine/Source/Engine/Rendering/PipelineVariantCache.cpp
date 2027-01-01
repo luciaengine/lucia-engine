@@ -20,6 +20,7 @@
 #include "Engine/Rendering/DepthDrawRecorder.h"
 #include "Rendering/Geometry/VertexLayoutBuilder.h"
 #include "Rendering/Materials/MaterialBuildService.h"
+#include "Rendering/Materials/MaterialPipelineRequest.h"
 #include "Rendering/Materials/MaterialKeywordDerivation.h"
 #include "Rendering/Materials/MaterialParamsLayout.h"
 #include "Rendering/Materials/MaterialBuilder.h"
@@ -396,7 +397,7 @@ void PipelineVariantCache::RequestConcreteWarm(const Material& material,
         return;
     const uint64_t warmKey = Rendering::PipelineCache::CombineGraphicsKey(id, fk);
     // Outside m_ConcreteWarmMutex: with no job system the device builds inline.
-    const Rendering::PipelineBuildState state = m_Materials->GetDevice()->RequestGraphicsPipeline(id, fk);
+    const Rendering::PipelineBuildState state = Rendering::RequestMaterialPipeline(*m_Materials->GetDevice(), id, fk);
     bool waited = false;
     {
         std::lock_guard lock(m_ConcreteWarmMutex);
@@ -487,7 +488,7 @@ void PipelineVariantCache::PruneSettledConcreteWarmWaits()
                   [this, device, &turnedWarm](const AskedWait& wait)
                   {
                       const Rendering::PipelineBuildState state =
-                          device->RequestGraphicsPipeline(wait.Id, wait.FormatKey);
+                          Rendering::RequestMaterialPipeline(*device, wait.Id, wait.FormatKey);
                       turnedWarm |= state == Rendering::PipelineBuildState::Warm;
                       if (state != Rendering::PipelineBuildState::Warm)
                           LogColdServe(wait.MaterialName, wait.Id, wait.FormatKey, state);
@@ -527,7 +528,7 @@ void PipelineVariantCache::LogColdServe(const Material& material,
     const uint64_t occurrence = m_ColdServeLogCount.fetch_add(1, std::memory_order_relaxed) + 1;
     if ((occurrence & (occurrence - 1)) != 0)
         return;
-    switch (m_Materials->GetDevice()->RequestGraphicsPipeline(pipelineId, fk))
+    switch (Rendering::RequestMaterialPipeline(*m_Materials->GetDevice(), pipelineId, fk))
     {
     case Rendering::PipelineBuildState::Pending:
         Logger::Log::Info("GetOrCompileColorVariant '{}': graphics pipeline id={} is still building for the "
@@ -1303,7 +1304,7 @@ bool PipelineVariantCache::HasPipelineBuildsInFlight(const Material& material) c
     return std::any_of(awaited.begin(), awaited.end(),
                        [device](const auto& pipeline)
                        {
-                           return device->RequestGraphicsPipeline(pipeline.first, pipeline.second) ==
+                           return Rendering::RequestMaterialPipeline(*device, pipeline.first, pipeline.second) ==
                                   Rendering::PipelineBuildState::Pending;
                        });
 }

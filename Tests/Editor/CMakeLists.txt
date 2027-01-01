@@ -3191,9 +3191,12 @@ add_test(NAME GameViewPointerDeliveryTests
 # creating a GPU device; camera readback uses a headless device in a separate fixture.
 # The movie capture's recording status and the record route run without a device.
 add_executable(GameViewControllerInputTests
+	PreviewGameplayTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/PreviewGameplay.cpp
 	GameViewControllerInputTests.cpp
 	GameViewMovieCaptureTests.cpp
 	GameViewRecordRouteTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/DebugServer/RenderedViewReport.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/GameView/GamePicture.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/GameView/GameViewController.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/GameView/GameViewMovieCapture.cpp
@@ -3206,9 +3209,10 @@ add_executable(GameViewControllerInputTests
 )
 target_include_directories(GameViewControllerInputTests PRIVATE
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source
 	${CMAKE_SOURCE_DIR}/Engine/Tests
 )
-target_link_libraries(GameViewControllerInputTests PRIVATE GTest::gtest GTest::gtest_main Engine)
+target_link_libraries(GameViewControllerInputTests PRIVATE GTest::gtest GTest::gtest_main Engine EditorSDK)
 set_target_properties(GameViewControllerInputTests PROPERTIES
 	CXX_STANDARD 20
 	CXX_STANDARD_REQUIRED ON

@@ -95,7 +95,7 @@ bool GameViewController::GetCameraFrame(Editor::GameCameraFrame& frame) const
     const float degrees = scale > 0 && !Engine::Renderer::IsOrthographicProjectionLH_ZO(camera.Data.proj)
         ? Editor::FullAngleDegFromCotHalf(scale) : 0.0f;
     frame = {camera.Run, camera.Entity, camera.WorldGeneration, camera.FrameIndex,
-             static_cast<uint32_t>(m_ViewId), degrees, IsWaitingForExtraction()};
+             static_cast<uint32_t>(m_ViewId), degrees, IsWaitingForExtraction(), camera.DeclarationStart};
     return true;
 }
 
@@ -532,7 +532,7 @@ bool GameViewController::DeclareTargetsRG(Rendering::RenderGraph::RGFrame& frame
                                      letterbox.active ? letterbox.width : renderW,
                                      letterbox.active ? letterbox.height : renderH,
                                      world->GetEntityHandleRun(), activeCam->entity,
-                                     world->GetLifecycleResetGeneration(), w, h, letterbox};
+                                     world->GetLifecycleResetGeneration(), w, h, letterbox, now};
     outTargets.View = m_ViewId;
     outTargets.Color = color;
     outTargets.Depth = depth;

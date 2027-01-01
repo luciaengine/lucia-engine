@@ -78,6 +78,8 @@
 #include "DebugServer/Parallax/ParallaxDebugHandlers.h"
 #include "DebugServer/Physics/PhysicsDebugHandlers.h"
 #include "DebugServer/PlayModeRequest.h"
+#include "DebugServer/PreviewGameplay.h"
+#include "DebugServer/PreviewScripts.h"
 #include "PlayMode/PlayModeEntryGate.h"
 #include "PlayMode/GameViewPointerLock.h"
 #include "DebugServer/PointerCoordsRequest.h"
@@ -2818,6 +2820,13 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         auto* world = EngineCore::GetInstance().GetPrimaryWorld();
         result["entityCount"] = world ? static_cast<uint64_t>(world->GetEntityCount()) : 0;
 
+        // A Stop and another Play can reuse both the world and its entity handles.
+        // The lifecycle generation changes even on an in-place snapshot restore.
+        if (world && playMode && playMode->IsPlayingOrPaused())
+            result["previewGameplay"] = {{"schema", 1}, {"world", world->GetWorldId()},
+                                         {"epoch", world->GetLifecycleResetGeneration()},
+                                         {"extensions", Editor::PreviewGameplayExtensions()}};
+
         // Session provenance: who this editor is, so an agent can answer "may I touch
         // it?" from one query instead of the process table. Every field is stamped at
         // launch; an unknown field is null, never a guess. `branchAtLaunch` is the
@@ -3029,6 +3038,40 @@ void RegisterDebugHandlers(EditorDebugServer& server,
         if (!app.m_SceneEditor->SaveActiveSceneAs(scenePath, &error, degradedPolicy))
             return Editor::RefuseRequest(error.empty() ? "save-as failed" : error);
         return json{{"ok", true}, {"path", PathToUtf8(scenePath)}, {"linesLeftOut", LinesLeftOutJson(*app.m_SceneEditor)}}; });
+
+    // The host sends state only to the private editor it launched. Even an
+    // accidental request with the original's world identity cannot overwrite it.
+    server.RegisterHandler("preview_gameplay", [&app](const EditorDebugServer::RequestContext& ctx) -> json
+    {
+        auto* world = EngineCore::GetInstance().GetPrimaryWorld();
+        if (!world || !app.m_PlayMode || !app.m_PlayMode->IsPaused() || !app.m_SceneEditor)
+            return Editor::RefuseRequest("Gameplay transfer needs a paused editor.");
+        const auto path = app.m_SceneEditor->GetActiveScenePath();
+        const auto& params = ctx.params;
+        if (!path || params.value("scenePath", "") != path->string()
+            || params.value("world", uint64{0}) != world->GetWorldId()
+            || !params.contains("epoch") || params.at("epoch") != world->GetLifecycleResetGeneration())
+            return Editor::RefuseRequest("The saved scene or Play world changed.");
+        std::string error;
+        auto* physics = PhysicsECS::PhysicsWorldService::TryGet();
+        if (params.value("action", "") == "capture")
+        {
+            json snapshot;
+            if (!Editor::CapturePreviewGameplay(*world, physics, snapshot, error)
+                || !Editor::CapturePreviewScripts(snapshot["scripts"], error))
+                return Editor::RefuseRequest(error);
+            return snapshot;
+        }
+        const char* receiver = std::getenv("GE_EDITOR_PREVIEW_RECEIVER");
+        if (params.value("action", "") != "restore" || !receiver || std::string_view(receiver) != "1"
+            || !params.contains("snapshot") || !params.at("snapshot").contains("scripts"))
+            return Editor::RefuseRequest("Only a new isolated preview can receive gameplay.");
+        const json& snapshot = params.at("snapshot");
+        if (!Editor::RestorePreviewGameplay(*world, physics, snapshot, error)
+            || !Editor::RestorePreviewScripts(snapshot.at("scripts"), error))
+            return Editor::RefuseRequest(error);
+        return json{{"tick", world->GetSimulationClock().GetTick()}, {"entities", snapshot.at("entities").size()}};
+    });
 
     // set_play_mode — drive the editor's Play / Pause / Stop actions.
     //   action: "enter" | "exit" | "pause" | "resume".

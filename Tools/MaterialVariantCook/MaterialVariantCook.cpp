@@ -427,7 +427,16 @@ std::vector<VariantRequest> VariantsFor(const CookTarget& target, const Material
         rows.push_back({"depth-mask+fade+owner", fadeOwner, VertexAttributeFlags::StandardMesh});
         rows.push_back({"depth-mask+tangent+fade+owner", fadeOwner, VertexAttributeFlags::StandardMeshWithTangent});
     }
-    if (web && IsImportedPhysicalMaterialName(target.Name))
+    // The procedural meshes carry wind data in UV1 and COLOR_0, including
+    // in the depth pass. They have no imported mesh/layout pair on disk.
+    if (web && document.vertexModifier == "VertexModifiers/procthreetree_wind.glsl")
+    {
+        constexpr VertexAttributeFlags treeLayouts[] = {
+            VertexAttributeFlags::StandardMeshWithTangent | VertexAttributeFlags::HasUV1 |
+            VertexAttributeFlags::HasColor};
+        AddWebImportedMeshLayouts(rows, treeLayouts);
+    }
+    else if (web && IsImportedPhysicalMaterialName(target.Name))
         AddWebImportedMeshLayouts(rows, meshLayouts);
     else if (!web && target.Prewarmed)
         AddPrewarmVariants(rows, target, context, worldPasses, passesWithoutPrepass, meshLayouts);
@@ -435,7 +444,8 @@ std::vector<VariantRequest> VariantsFor(const CookTarget& target, const Material
     // and the prewarm's crossfade tails, which a mesh with a COLOR_0 stream draws with it too.
     GameEngine::Tools::MaterialCook::ExpandVertexColorVariants(
         rows, target.ImportedMeshMaterial && !document.ignoreVertexColor,
-        web ? std::span<const MaterialKeyword>(Engine::Renderer::kPrewarmPassesWithoutPrepass) : passesWithoutPrepass);
+        web ? std::span<const MaterialKeyword>(Engine::Renderer::kPrewarmPassesWithoutPrepass) : passesWithoutPrepass,
+        materialKeywords);
     return rows;
 }
 
@@ -1226,11 +1236,20 @@ std::vector<CookRow> CookRows(const std::vector<CookTarget>& targets, const Mate
     for (const CookTarget& target : targets)
     {
         const std::vector<VertexAttributeFlags> layouts = TargetMeshLayouts(target, context, meshLayoutPairs);
-        std::vector<VariantRequest> variants =
-            VariantsFor(target, context, web, worldPassReach, passesWithoutPrepass, layouts);
+        // Supplement only missing fallback keys after all project and thumbnail layouts have expanded.
+        // Include the same defaults in the comparison so they never inflate the paired-layout count.
+        const bool webDefault = web && target.ImportedMeshMaterial &&
+                                target.Name == ImportedMeshMaterialName(MaterialAlphaMode::Opaque);
+        const auto requests = [&](std::span<const VertexAttributeFlags> additional)
+        {
+            auto result = VariantsFor(target, context, web, worldPassReach, passesWithoutPrepass, additional);
+            if (webDefault)
+                GameEngine::Tools::MaterialCook::AddWebDefaultMeshVariants(result);
+            return result;
+        };
+        auto variants = requests(layouts);
         if (!layouts.empty())
-            pairVariants +=
-                variants.size() - VariantsFor(target, context, web, worldPassReach, passesWithoutPrepass, {}).size();
+            pairVariants += variants.size() - requests({}).size();
         for (VariantRequest& variant : variants)
             rows.push_back({&target, std::move(variant)});
     }

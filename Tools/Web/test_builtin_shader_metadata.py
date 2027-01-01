@@ -106,17 +106,18 @@ def main():
             if bindings[outputName]["image"].get("format") != composite:
                 errors.append(f"{package}: metadata disagrees with its RGBA16F output")
         meta, bindings, wgsl = read("volumetric_clouds_march")
-        # The cloud march now samples two cascades of baked 3D fields.
-        for name in ("uNearField", "uNearLight", "uNearDiffuse",
-                     "uFarField", "uFarLight", "uFarDiffuse", "uDetailNoise"):
-            field = bindings.get(name, {})
-            image = field.get("image", {})
-            if image.get("dim") != 3 or not image.get("filtered"):
-                errors.append(f"cloud march: metadata lacks a filterable 3D texture for {name}")
-            binding = field.get("binding")
-            if binding is None or not re.search(
-                    rf"@group\(0\)\s*@binding\({binding}\)\s*var\s+\w+\s*:\s*texture_3d\s*<\s*f32\s*>", wgsl):
-                errors.append(f"cloud march: WGSL lacks a 3D texture for {name}")
+        # The current marcher samples two cascades of baked 3D textures.
+        # Verify the slots shared with the cloud renderer, including diffuse light.
+        for slot, name in ((1, "uNearField"), (2, "uNearLight"), (5, "uFarField"),
+                           (6, "uFarLight"), (7, "uDetailNoise"), (10, "uNearDiffuse"),
+                           (11, "uFarDiffuse")):
+            binding = bindings.get(name, {})
+            if (binding.get("binding") != slot or binding.get("image", {}).get("dim") != 3
+                    or not binding.get("image", {}).get("filtered")):
+                errors.append(f"cloud march: expected 3D texture {name} at binding {slot}")
+            if not re.search(
+                    rf"@group\(0\)\s*@binding\({slot}\)\s*var\s+\w+\s*:\s*texture_3d<\s*f32\s*>", wgsl):
+                errors.append(f"cloud march: WGSL lacks a float 3D texture for {name}")
         if not meta["pushConstants"]:
             errors.append("cloud march: metadata lost the engine push-constant declaration")
         _, bindings, wgsl = read("ddgi_glossy_resolve")

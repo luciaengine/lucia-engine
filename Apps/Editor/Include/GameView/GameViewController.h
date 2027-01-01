@@ -166,6 +166,7 @@ class GameViewController
         uint32_t SurfaceWidth = 0;
         uint32_t SurfaceHeight = 0;
         Engine::Renderer::ViewLetterbox Bars;
+        Editor::ViewportResizeDebouncer::TimePoint DeclarationStart{};
     };
     bool GetCameraFrame(Editor::GameCameraFrame& frame) const;
     bool GetPicture(Editor::GamePicture& picture) const;

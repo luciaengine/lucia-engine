@@ -11,6 +11,7 @@
 #include "ECS/ECSTemplates.h"
 #include "ECS/Query.h"
 #include "FileSystem/SharedFileRead.h"
+#include "Types/StringUtils.h"
 
 #include <algorithm>
 #include <cmath>
@@ -308,6 +309,72 @@ void LiveTuningController::UpdateFields(ECS::World* world)
         control.Field.Before = *current;
         control.Token = GUID::Generate().ToCompactString();
     }
+}
+
+nlohmann::json LiveTuningController::CustomizeEditor(const nlohmann::json& request)
+{
+    using Editor::RefuseRequest;
+    if (!request.is_object() || !request.contains("keyId") || !request.at("keyId").is_string() ||
+        !request.contains("bindingId") || !request.contains("action") || !request.contains("projectSessionEpoch") ||
+        !request.at("projectSessionEpoch").is_number_integer() || request.at("projectSessionEpoch") != m_Session.Epoch())
+        return RefuseRequest("Read the current project and control with creator_list_tuning_keys first.");
+    const bool revert = request.at("action") == "revert";
+    const bool label = request.contains("label");
+    const bool step = request.contains("step");
+    if ((revert ? label || step : request.at("action") != "preview" || (!label && !step)) ||
+        request.size() != 4u + label + step)
+        return RefuseRequest("Preview a label or step, or revert this control without additional settings.");
+    if (!Playing() || !m_Gesture.empty())
+        return RefuseRequest("Finish the current gesture in Play before changing a control.");
+    Update();
+    const auto& id = request.at("keyId").get_ref<const std::string&>();
+    auto* control = FindControl(id);
+    const auto* key = m_Registry.FindKey(id);
+    if (!key || (!control && id != kLens) || BindingFor(id).empty() || request.at("bindingId") != BindingFor(id))
+        return RefuseRequest("This control changed. Read the current binding and try again.");
+
+    auto next = *key;
+    if (revert)
+    {
+        if (!next.OriginalEditorSettings)
+            return RefuseRequest("This control already has its original settings.");
+        next.Label = next.OriginalEditorSettings->Label;
+        next.Step = next.OriginalEditorSettings->Step;
+        next.OriginalEditorSettings.reset();
+    }
+    else
+    {
+        if (!next.OriginalEditorSettings)
+            next.OriginalEditorSettings = TuningKeyDescriptor::EditorSettings{key->Label, key->Step};
+        if (label)
+        {
+            if (!request.at("label").is_string())
+                return RefuseRequest("Use a text label.");
+            next.Label = TrimWhitespaceView(request.at("label").get_ref<const std::string&>());
+            if (next.Label.empty() || next.Label.size() > 128 ||
+                std::ranges::any_of(next.Label, [](unsigned char ch) { return ch < 32; }))
+                return RefuseRequest("Use a short, single-line label.");
+        }
+        if (step)
+        {
+            if (!request.at("step").is_number())
+                return RefuseRequest("Use a numeric slider step.");
+            next.Step = request.at("step").get<double>();
+            const double span = key->MaxValue - key->MinValue;
+            if (!std::isfinite(next.Step) || next.Step > span || !(static_cast<float>(next.Step) > 0) ||
+                static_cast<float>(key->MinValue + next.Step) == static_cast<float>(key->MinValue) ||
+                static_cast<float>(key->MaxValue - next.Step) == static_cast<float>(key->MaxValue))
+                return RefuseRequest("Choose a positive step that fits the slider and changes its value.");
+        }
+    }
+    std::string reason;
+    if (!m_Registry.RegisterKey(next, reason))
+        return RefuseRequest(reason);
+    // Old proposals must not silently use the new snapping rules.
+    auto& token = control ? control->Token : m_Binding;
+    token = GUID::Generate().ToCompactString();
+    return {{"keyId", id}, {"bindingId", token}, {"editorCustomized", !revert},
+            {"label", next.Label}, {"step", next.Step}};
 }
 
 nlohmann::json LiveTuningController::List(std::string_view category, const nlohmann::json& request)

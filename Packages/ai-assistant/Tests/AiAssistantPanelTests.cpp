@@ -3433,6 +3433,7 @@ TEST(AiAssistantPanelTests, TuneTabStaysDistinctFromPlayAndFitsOneLineAtEveryWid
         {
             auto* tab = root->FindById<Button>(id).Get();
             ASSERT_NE(tab, nullptr);
+            EXPECT_TRUE(tab->HasClass("segmented-button"));
             if (id != "CreatorTeam"_sid)
                 EXPECT_EQ(tab->HasClass("creator-text-only"), tune->HasClass("creator-text-only"));
             EXPECT_NEAR(tab->GetLayoutHeight(), tune->GetLayoutHeight(), 1);

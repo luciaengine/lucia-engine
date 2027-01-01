@@ -6,7 +6,7 @@ const host = new URL('../../Managed/Scripting.Web/EditorHost/main.mjs', import.m
 const source = await readFile(host, 'utf8');
 const AsyncFunction = (async () => {}).constructor;
 const start = new AsyncFunction('navigator', 'globalThis', 'document', 'console', 'loadRuntime',
-    source.replace("import('./_framework/dotnet.js')", 'loadRuntime()').replaceAll('import.meta.url', '""'));
+    source.replace("import { localRecovery } from './recovery.mjs';", '').replace("import('./_framework/dotnet.js')", 'loadRuntime()').replaceAll('import.meta.url', '""'));
 
 async function boot(storage) {
     const events = [];

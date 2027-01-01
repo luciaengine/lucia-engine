@@ -49,6 +49,15 @@ set_target_properties(ProcThreeTreeUpstreamNative PROPERTIES
     CXX_EXTENSIONS OFF
     FOLDER "Packages/procthreetree")
 target_compile_features(ProcThreeTreeUpstreamNative PRIVATE cxx_std_23)
+if(EMSCRIPTEN)
+    # The C API catches missing optional recipe fields (e.g. "variant") and
+    # returns TG_ERROR_NOT_FOUND. Without these handlers Emscripten unwinds
+    # the preview worker instead. Keep catch instrumentation local to the two
+    # translation units implementing the error-code boundary.
+    set_property(SOURCE upstream-native/src/api.cpp upstream-native/pbr/src/api.cpp
+        APPEND PROPERTY COMPILE_OPTIONS -fexceptions)
+    target_link_options(ProcThreeTreeUpstreamNative INTERFACE -fexceptions)
+endif()
 target_include_directories(ProcThreeTreeUpstreamNative
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/upstream-native/include"

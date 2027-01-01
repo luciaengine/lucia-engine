@@ -14,6 +14,7 @@
 // that stale anchor instead of from the caret.
 
 #include "UI/Controls/TextField.h"
+#include "UI/Controls/TextArea.h"
 #include "UI/Controls/FloatField.h"
 #include "FixedScalePlatform.h"
 
@@ -622,4 +623,58 @@ TEST(TextInputSelectionTests, MidTextEditingKeepsCaretPositionDuringTypingAndWri
     editor->OnKey(Input::kKeyCode_V, Input::kModControl, &platform);
     EXPECT_EQ(editor->GetValue(), "15994");
     EXPECT_EQ(editor->GetCaretIndex(), 4);
+}
+
+TEST(TextInputSelectionTests, UndoRestoresSelectionAndRedoRestoresTypingAsOneEdit)
+{
+    TextInput input;
+    input.SetValue("key");
+    input.SelectAll();
+    TypeAscii(input, "door");
+    PressKey(input, Input::kKeyCode_Z, Input::kModSuper);
+    EXPECT_EQ(input.GetValue(), "key");
+    EXPECT_TRUE(HasSelection(input, 0, 3));
+    PressKey(input, Input::kKeyCode_Z, Input::kModSuper | Input::kModShift);
+    EXPECT_EQ(input.GetValue(), "door");
+    EXPECT_EQ(input.GetCaretIndex(), 4);
+    EXPECT_TRUE(HasNoSelection(input));
+    PressKey(input, Input::kKeyCode_Z, Input::kModControl);
+    TypeAscii(input, "gate");
+    PressKey(input, Input::kKeyCode_Y, Input::kModControl);
+    EXPECT_EQ(input.GetValue(), "gate");
+}
+
+TEST(TextInputSelectionTests, UndoCannotRestorePriorHostValuesOrMaskedEdits)
+{
+    TextInput input;
+    TypeAscii(input, "old");
+    input.SetValueWithoutNotify("new");
+    PressKey(input, Input::kKeyCode_Z, Input::kModControl);
+    EXPECT_EQ(input.GetValue(), "new");
+    input.SetMasked(true);
+    input.SelectAll();
+    TypeAscii(input, "hidden");
+    input.SetMasked(false);
+    PressKey(input, Input::kKeyCode_Z, Input::kModControl);
+    EXPECT_EQ(input.GetValue(), "hidden");
+}
+
+TEST(TextInputSelectionTests, MultilineHistoryHonorsReadOnlyAndHostReplacement)
+{
+    TextArea area;
+    area.SetValue("line\n");
+    area.OnChar('a');
+    area.OnChar('b');
+    area.SetReadOnly(true);
+    area.OnKey(Input::kKeyCode_Z, Input::kModControl, nullptr);
+    EXPECT_EQ(area.GetValue(), "line\nab");
+    area.SetReadOnly(false);
+    area.OnKey(Input::kKeyCode_Z, Input::kModControl, nullptr);
+    EXPECT_EQ(area.GetValue(), "line\n");
+    EXPECT_EQ(area.GetCaretIndex(), 5);
+    area.OnKey(Input::kKeyCode_Y, Input::kModControl, nullptr);
+    EXPECT_EQ(area.GetValue(), "line\nab");
+    area.SetValue("other");
+    area.OnKey(Input::kKeyCode_Z, Input::kModControl, nullptr);
+    EXPECT_EQ(area.GetValue(), "other");
 }

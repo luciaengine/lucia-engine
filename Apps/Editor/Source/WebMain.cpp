@@ -176,7 +176,27 @@ std::filesystem::path ResolveRequestedProject()
     return std::filesystem::path(requested);
 }
 
-GameEngine::EditorApplication* g_App = nullptr;
+#if defined(GE_WEB_MANAGED_EDITOR)
+// A second editor can stall the shared GPU queue. During startup only, the
+// visible editor can tick input, physics and scripts without submitting again.
+class ManagedWebEditor final : public GameEngine::EditorApplication
+{
+  public:
+    using EditorApplication::EditorApplication;
+
+    void Render() override
+    {
+        if (!PreviousFramePending)
+            EditorApplication::Render();
+    }
+
+    bool PreviousFramePending = false;
+};
+using WebApplication = ManagedWebEditor;
+#else
+using WebApplication = GameEngine::EditorApplication;
+#endif
+WebApplication* g_App = nullptr;
 GameEngine::Engine::Renderer::CookedProgramFetches g_CookedPrograms{"shader-programs"};
 int g_Frame = 0;
 double g_LastHeartbeatMs = 0.0;
@@ -529,9 +549,10 @@ extern "C" EMSCRIPTEN_KEEPALIVE bool GeEditorStoragePrepared()
     return GameEngine::Platform::Web::IsPersistentStoragePrepared();
 }
 
-extern "C" EMSCRIPTEN_KEEPALIVE bool GeTickEditor()
+extern "C" EMSCRIPTEN_KEEPALIVE bool GeTickEditor(bool previousFramePending)
 {
     const ScopedBrowserWaits waits;
+    g_App->PreviousFramePending = previousFramePending;
     return TickFrame();
 }
 
@@ -617,7 +638,7 @@ int main()
     scriptsConfig.deferInitialLoad = false;
     GameEngine::EngineCore::GetInstance().SetScriptsConfig(scriptsConfig);
 
-    static GameEngine::EditorApplication app(config);
+    static WebApplication app(config);
     g_App = &app;
     g_CookedPrograms.Install();
 

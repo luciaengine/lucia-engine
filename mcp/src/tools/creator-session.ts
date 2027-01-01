@@ -126,6 +126,19 @@ export const tools: ToolDef[] = [
     },
   }),
   proxyTool({
+    name: "creator_customize_editor",
+    category: "editor",
+    description: "Preview or revert a Live Tuning control label or slider step during Play. Read creator_list_tuning_keys first and refresh the binding after each change. The change lasts for this control in the current view or selection. Does not write game values, source files or settings.",
+    schema: {
+      action: z.enum(["preview", "revert"]),
+      keyId: z.string().min(1),
+      bindingId: z.string().min(1),
+      projectSessionEpoch: z.number().int().nonnegative(),
+      label: z.string().trim().min(1).max(128).optional(),
+      step: z.number().finite().positive().optional(),
+    },
+  }),
+  proxyTool({
     name: "creator_generate_asset",
     category: "assets",
     description: "Start a project media job in the background. Local generation is the default for images and video. Provider, cloud and daemon backends may use credits. Check creator_list_asset_jobs before adoption. Never retries a paid submission.",
@@ -254,9 +267,9 @@ export const tools: ToolDef[] = [
   proxyTool({
     name: "creator_pin_intent",
     category: "editor",
-    description: "Propose a project goal, constraint, game rule or art direction for the creator to review in Live Tuning. A proposal only becomes active when accepted. Review existing decisions in creator_session_status first.",
+    description: "Propose a project decision or request an editor UI change or engine feature for creator review in Live Tuning. Read creator_session_status to avoid duplicates. Accepted engine requests are available for isolated development and do not replace the running editor.",
     schema: {
-      kind: z.enum(["goal", "constraint", "rule", "art_direction"]).optional(),
+      kind: z.enum(["goal", "constraint", "rule", "art_direction", "editor_ui", "engine_feature"]).optional(),
       summary: z.string().min(1).max(300),
       acceptanceCriteria: z.array(z.string().min(1).max(200)).max(6).optional(),
     },

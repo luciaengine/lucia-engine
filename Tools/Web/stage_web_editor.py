@@ -20,6 +20,7 @@ manifest, and a preload without the cooked shader packages or the material varia
 """
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import re
@@ -118,14 +119,36 @@ def FrameworkProblems(framework: Path) -> list[str]:
     return problems
 
 
-def ContentHash(files: list[tuple[str, Path]]) -> str:
+def FileDigest(path: Path) -> bytes:
     digest = hashlib.sha256()
-    for relative, path in files:
-        digest.update(relative.encode() + b"\0" + hashlib.sha256(path.read_bytes()).digest())
+    with path.open("rb") as file:
+        for chunk in iter(lambda: file.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.digest()
+
+
+def ContentHash(files: list[tuple[str, Path]], hashFile=FileDigest) -> str:
+    """Hash every staged byte in path order. hashFile may run on different workers."""
+    digest = hashlib.sha256()
+
+    def batch(entries):
+        return [(relative, hashFile(path)) for relative, path in entries]
+
+    # Group small shader packages so scheduling does not dominate their reads.
+    # map yields in input order even if a later group finishes first.
+    if len(files) <= 16:
+        for relative, content in batch(files):
+            digest.update(relative.encode() + b"\0" + content)
+    else:
+        with ThreadPoolExecutor(max_workers=4) as readers:
+            groups = (files[i:i + 16] for i in range(0, len(files), 16))
+            for group in readers.map(batch, groups):
+                for relative, content in group:
+                    digest.update(relative.encode() + b"\0" + content)
     return digest.hexdigest()[:kHashLength]
 
 
-def Stage(binDir: Path, out: Path, revision: str) -> str:
+def Stage(binDir: Path, out: Path, revision: str, *, cloneFramework=None, hashFile=FileDigest) -> str:
     """Write the site folder and return the name of its module folder."""
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise StageError(f"the revision '{revision}' is not a full commit hash")
@@ -145,18 +168,38 @@ def Stage(binDir: Path, out: Path, revision: str) -> str:
         raise StageError(f"{out} is not empty")
 
     files = [(kModule, binDir / kModule)]
+    recovery = binDir / "recovery.mjs"
+    if recovery.is_file():
+        files.append((recovery.name, recovery))
+    elif "./recovery.mjs" in (binDir / kModule).read_text(encoding="utf-8"):
+        raise StageError("Missing WebEditor local recovery module")
     files += sorted((path.relative_to(binDir).as_posix(), path)
                     for path in framework.rglob("*") if path.is_file())
-    managed = f"managed-{ContentHash(files)}"
-    for relative, path in files:
-        target = out / managed / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(path, target)
+    # Name the folder from its own bytes, including any data copied with a native snapshot.
+    pending = out / ".managed"
+    pending.mkdir(parents=True)
+    cloned = cloneFramework and cloneFramework(framework, pending / "_framework")
+    if cloned:
+        shutil.copyfile(binDir / kModule, pending / kModule)
+        if recovery.is_file():
+            shutil.copyfile(recovery, pending / recovery.name)
+    else:
+        for relative, path in files:
+            target = pending / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target)
+    staged = [(relative, pending / relative) for relative, _ in files]
+    managed = f"managed-{ContentHash(staged, hashFile)}"
+    pending.rename(out / managed)
     stagedPage = (
         page.replace(script, f'<script type="module" src="{managed}/{kModule}"></script>')
         .replace(f'href="{kModule}"', f'href="{managed}/{kModule}"')
         .replace('href="_framework/', f'href="{managed}/_framework/')
     )
+    if recovery.is_file():
+        shutil.copyfile(Path(__file__).with_name("lucia-offline.js"), out / "lucia-offline.js")
+        stagedPage = stagedPage.replace("<head>", '<head><meta name="lucia-offline" content="1">'
+                                       '<script>performance.setResourceTimingBufferSize(12000)</script>', 1)
     (out / "index.html").write_text(stagedPage, encoding="utf-8")
     shutil.copyfile(binDir / kLogo, out / kLogo)
     shutil.copyfile(binDir / kNotices, out / kNotices)

@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <variant>
+#include <vector>
 
 namespace GameEngine::Editor
 {
@@ -61,8 +62,11 @@ public:
     void Cancel();
 
 private:
+    bool MatchesPreview(const Value& expected);
+
     struct Target;
     std::shared_ptr<Target> m_Target;
     UndoRedoService::InteractiveEdit m_Edit;
+    std::vector<uint8_t> m_PreviewScratch;
 };
 } // namespace GameEngine::Editor

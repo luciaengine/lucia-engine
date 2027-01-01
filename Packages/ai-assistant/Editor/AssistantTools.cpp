@@ -180,6 +180,7 @@ constexpr AssistantTool kTools[] = {
     {"creator_apply_edit_command", "creator_apply_edit_command", Class::Gated, "Apply typed EditCommand", {"targetEntityId", "componentName", "operationId"}},
     {"creator_create_checkpoint", "creator_create_checkpoint", Class::Gated, "Create session checkpoint", {"label", "artifactDigest", ""}},
     {"creator_list_tuning_keys", "creator_list_tuning_keys", Class::Read, "List live tuning keys", {"category", "", ""}},
+    {"creator_customize_editor", "creator_customize_editor", Class::Gated, "Customize a Live Tuning control", {"action", "keyId", "label"}},
     {"creator_generate_asset", "creator_generate_asset", Class::Gated, "Generate a new asset", {"kind", "backend", "prompt"}},
     {"creator_import_asset_candidate", "creator_import_asset_candidate", Class::Gated, "Inspect a project asset", {"assetPath", "jobId", ""}},
     {"creator_cancel_asset_job", "creator_cancel_asset_job", Class::Gated, "Stop a media job", {"jobId", "", ""}},

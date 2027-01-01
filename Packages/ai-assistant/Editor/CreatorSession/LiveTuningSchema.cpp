@@ -23,6 +23,7 @@ nlohmann::json TuningKeyToJson(const TuningKeyDescriptor& k)
     return nlohmann::json{
         {"keyId", k.KeyId},
         {"label", k.Label},
+        {"editorCustomized", k.OriginalEditorSettings.has_value()},
         {"category", k.Category},
         {"targetEntityId", k.TargetEntityId},
         {"componentName", k.ComponentName},

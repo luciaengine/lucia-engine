@@ -42,12 +42,16 @@ bool EditorApplication::TryHandleCatalogGlobalKeyPre(
     {
         if (Editor::MatchesCatalogShortcut("Global", "Undo", key, mods))
         {
+            if (ui && UI::FocusIsInTextInput(*ui))
+                return false;
             Undo();
             return true;
         }
         if (Editor::MatchesCatalogShortcut("Global", "Redo", key, mods) ||
             Editor::MatchesCatalogShortcut("Global", "Redo (alt)", key, mods))
         {
+            if (ui && UI::FocusIsInTextInput(*ui))
+                return false;
             Redo();
             return true;
         }

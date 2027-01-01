@@ -26,6 +26,12 @@ except ImportError:  # pragma: no cover - fallback when imported as Tools.QA.can
 
 MANIFEST_FILENAME = "manifest.json"
 ACTIVE_POINTER_FILENAME = "active_pointer.json"
+FRAME_BUDGETS = {
+    "medianFrameMs": "budgetMedianMs",
+    "p95FrameMs": "budgetP95Ms",
+    "p99FrameMs": "budgetP99Ms",
+    "maxFrameMs": "budgetMaxMs",
+}
 
 
 class GuardError(ValueError):
@@ -112,6 +118,42 @@ def valid_number(value: object, *, positive: bool = False) -> bool:
         return math.isfinite(value) and (not positive or value > 0)
     except OverflowError:
         return False
+
+
+def add_frame_budget_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--budget-median-ms", type=float, default=16.67)
+    parser.add_argument("--budget-p95-ms", type=float, default=20.0)
+    parser.add_argument("--budget-p99-ms", type=float, help="Optional p99 frame time limit in ms.")
+    parser.add_argument("--budget-max-ms", type=float, help="Optional single-frame time limit in ms.")
+
+
+def frame_budgets(median, p95, p99, maximum):
+    budgets = {"budgetMedianMs": median, "budgetP95Ms": p95}
+    if p99 is not None:
+        budgets["budgetP99Ms"] = p99
+    if maximum is not None:
+        budgets["budgetMaxMs"] = maximum
+    for key, limit in budgets.items():
+        if not valid_number(limit, positive=True):
+            raise GuardError(f"{key} must be finite and positive.")
+    return budgets
+
+
+def frame_times(report, budgets):
+    """Validate the requested times in percentile order before combining runs."""
+    times = {}
+    previous = None
+    for metric, key in FRAME_BUDGETS.items():
+        if key not in budgets:
+            continue
+        value = report.get(metric)
+        if not valid_number(value, positive=True):
+            raise GuardError(f"{metric} must be finite and positive.")
+        if previous and value < times[previous]:
+            raise GuardError(f"{metric} cannot be below {previous}.")
+        times[metric] = value
+        previous = metric
+    return times
 
 
 class CandidateStore:
@@ -288,11 +330,15 @@ def evaluate_candidate(
     *,
     budget_median_ms: float = 16.67,
     budget_p95_ms: float = 20.0,
+    budget_p99_ms: Optional[float] = None,
+    budget_max_ms: Optional[float] = None,
+    pose_metrics: Optional[List[Dict[str, Any]]] = None,
     temporal_sequence: Optional[Dict[str, Any]] = None,
     temporal_thresholds: Optional[Dict[str, float]] = None,
 ) -> Dict[str, Any]:
     """Evaluates a staged candidate against integrity, stability, perf, and temporal QA gates."""
     reasons: List[str] = []
+    budgets = frame_budgets(budget_median_ms, budget_p95_ms, budget_p99_ms, budget_max_ms)
 
     base_generation = store.generation()
     manifest_ok, manifest_problems = store.verify_manifest(digest)
@@ -301,8 +347,6 @@ def evaluate_candidate(
 
     if not isinstance(playtest_report, dict):
         raise GuardError("A playtest report must be an object.")
-    if not all(valid_number(v, positive=True) for v in (budget_median_ms, budget_p95_ms)):
-        raise GuardError("Frame budgets must be finite and positive.")
     if playtest_report.get("artifactDigest") != digest:
         reasons.append("Report does not identify this exact staged build.")
     if "passed" in playtest_report and playtest_report["passed"] is not True:
@@ -314,18 +358,25 @@ def evaluate_candidate(
     if type(error_count) is not int or error_count != 0:
         reasons.append(f"invalid runtime error count or runtime errors detected: {error_count}")
 
-    median_frame_ms = playtest_report.get("medianFrameMs")
-    p95_frame_ms = playtest_report.get("p95FrameMs")
-    if not all(valid_number(v, positive=True) for v in (median_frame_ms, p95_frame_ms)):
-        reasons.append("Frame times must be finite and positive.")
-        median_frame_ms = p95_frame_ms = None
+    try:
+        times = frame_times(playtest_report, budgets)
+    except GuardError as exc:
+        reasons.append(str(exc))
+        times = {metric: None for metric, key in FRAME_BUDGETS.items() if key in budgets}
     else:
-        if p95_frame_ms < median_frame_ms:
-            reasons.append("p95FrameMs cannot be below medianFrameMs.")
-        if median_frame_ms > budget_median_ms:
-            reasons.append(f"medianFrameMs {median_frame_ms:.4f} exceeds budget {budget_median_ms}")
-        if p95_frame_ms > budget_p95_ms:
-            reasons.append(f"p95FrameMs {p95_frame_ms:.4f} exceeds budget {budget_p95_ms}")
+        for metric, value in times.items():
+            limit = budgets[FRAME_BUDGETS[metric]]
+            if value <= limit:
+                continue
+            # The runner supplies worst-view aggregates and the individual offending frames.
+            failed = [pose for pose in pose_metrics or () if pose[metric] > limit]
+            if not failed:
+                reasons.append(f"{metric} {value} ms exceeds budget {limit} ms.")
+            for pose in failed:
+                reasons.append(
+                    f"Pose {pose['name']} {metric} {pose[metric]} ms exceeds {limit} ms "
+                    f"(worst frame {pose['maxFrameMs']} ms at index {pose['maxFrameIndex']})."
+                )
 
     temporal_report: Optional[Dict[str, Any]] = None
     if temporal_sequence is not None:
@@ -346,10 +397,8 @@ def evaluate_candidate(
             "manifestOk": manifest_ok,
             "exitCode": exit_code,
             "errorCount": error_count,
-            "medianFrameMs": median_frame_ms,
-            "p95FrameMs": p95_frame_ms,
-            "budgetMedianMs": budget_median_ms,
-            "budgetP95Ms": budget_p95_ms,
+            **times,
+            **budgets,
             "temporalQaPassed": temporal_report["passed"] if temporal_report is not None else playtest_report.get("temporalQaPassed"),
         },
         "temporalQaReport": temporal_report,
@@ -379,14 +428,9 @@ def compare_candidates(
 
     deltas: Dict[str, Any] = {}
     if baseline_report is not None and candidate_report is not None:
-        if "medianFrameMs" in baseline_report and "medianFrameMs" in candidate_report:
-            deltas["medianFrameMsDelta"] = round(
-                float(candidate_report["medianFrameMs"]) - float(baseline_report["medianFrameMs"]), 4
-            )
-        if "p95FrameMs" in baseline_report and "p95FrameMs" in candidate_report:
-            deltas["p95FrameMsDelta"] = round(
-                float(candidate_report["p95FrameMs"]) - float(baseline_report["p95FrameMs"]), 4
-            )
+        for metric in FRAME_BUDGETS:
+            if metric in baseline_report and metric in candidate_report:
+                deltas[metric + "Delta"] = round(float(candidate_report[metric]) - float(baseline_report[metric]), 4)
         if "errorCount" in baseline_report and "errorCount" in candidate_report:
             deltas["errorCountDelta"] = int(candidate_report["errorCount"]) - int(baseline_report["errorCount"])
         if "temporalQaPassed" in baseline_report or "temporalQaPassed" in candidate_report:
@@ -423,8 +467,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     p_eval.add_argument("--digest", required=True)
     p_eval.add_argument("--report", required=True)
     p_eval.add_argument("--temporal-sequence", default=None)
-    p_eval.add_argument("--budget-median-ms", type=float, default=16.67)
-    p_eval.add_argument("--budget-p95-ms", type=float, default=20.0)
+    add_frame_budget_args(p_eval)
 
     p_promote = sub.add_parser("promote", help="Promote a passing candidate atomically.")
     p_promote.add_argument("--digest", required=True)
@@ -453,6 +496,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                 _load_json(args.report),
                 budget_median_ms=args.budget_median_ms,
                 budget_p95_ms=args.budget_p95_ms,
+                budget_p99_ms=args.budget_p99_ms,
+                budget_max_ms=args.budget_max_ms,
                 temporal_sequence=seq,
             )
             sys.stdout.write(json.dumps(result, indent=2) + "\n")

@@ -38,10 +38,18 @@ void LiveTuningController::Detach(std::string reason)
     m_Registry.RemoveKey(kLens);
     m_Frame = {};
     m_Binding.clear();
-    m_Operation.clear();
     m_SceneId.clear();
-    m_ConfirmedFrame = m_Revision = m_FirstPending = 0;
+    ClearObservation();
     m_Status = std::move(reason);
+}
+
+void LiveTuningController::ClearObservation()
+{
+    m_Operation.clear();
+    m_OperationBinding.clear();
+    m_LastGesture.clear();
+    m_CommitTiming.reset();
+    m_BaseFrame = m_ConfirmedFrame = m_Revision = m_FirstPending = 0;
 }
 
 void LiveTuningController::Invalidate()
@@ -161,13 +169,17 @@ void LiveTuningController::Observe(float degrees)
             Cancel(m_Gesture);
         m_Degrees = degrees;
         m_Binding = GUID::Generate().ToCompactString();
-        m_Operation.clear();
-        m_ConfirmedFrame = m_Revision = m_FirstPending = 0;
+        ClearObservation();
         m_Status = "The camera changed outside Live Tuning. Check the current value before retrying.";
         return;
     }
     if (m_Revision == 0 || m_ConfirmedFrame != 0 || m_Frame.WaitingForExtraction
         || m_Frame.FrameIndex <= m_BaseFrame || !m_Gesture.empty())
+        return;
+    // A previous preview can already have the requested angle. It does not
+    // establish that a declaration consumed the committed edit.
+    if (m_CommitTiming && m_Frame.DeclarationStart != Clock::time_point{} &&
+        m_Frame.DeclarationStart < m_CommitTiming->Applied)
         return;
     if (!std::isfinite(m_Frame.VerticalDegrees) || std::abs(m_Frame.VerticalDegrees - m_Degrees) > 0.1f)
     {
@@ -175,6 +187,8 @@ void LiveTuningController::Observe(float degrees)
         return;
     }
     m_ConfirmedFrame = m_Frame.FrameIndex;
+    if (m_CommitTiming)
+        m_CommitTiming->DeclarationStart = m_Frame.DeclarationStart;
     // Do not acknowledge intervening edits that this camera cannot observe.
     if (m_FirstPending == m_Session.Pointers().ActiveRuntimeRevision + 1)
         m_Session.AckRuntimeRevision(m_Session.Epoch(), m_Revision);
@@ -184,7 +198,9 @@ void LiveTuningController::Observe(float degrees)
 
 void LiveTuningController::ExpectFrame(std::string operation, std::string gesture)
 {
+    m_CommitTiming.reset();
     m_Operation = std::move(operation);
+    m_OperationBinding = m_Binding;
     m_LastGesture = std::move(gesture);
     m_BaseFrame = m_Frame.FrameIndex;
     m_ConfirmedFrame = 0;
@@ -199,12 +215,31 @@ json LiveTuningController::Observation() const
 {
     if (m_Binding.empty())
         return nullptr;
-    return {{"operationId", m_Operation}, {"gestureId", m_LastGesture}, {"bindingId", m_Binding},
+    // Keep the committed evidence for cancellation, but never attach it to
+    // a different value while another drag is in progress.
+    const bool preview = m_ActiveKey == kLens;
+    const uint64_t confirmed = preview ? 0 : m_ConfirmedFrame;
+    json commitMs = nullptr;
+    json declarationMs = nullptr;
+    if (!preview && m_CommitTiming)
+    {
+        using Milliseconds = std::chrono::duration<double, std::milli>;
+        const auto& timing = *m_CommitTiming;
+        commitMs = Milliseconds(timing.Applied - timing.Start).count();
+        if (timing.DeclarationStart != Clock::time_point{})
+            declarationMs = Milliseconds(timing.DeclarationStart - timing.Start).count();
+    }
+    return {{"operationId", preview ? "" : m_Operation}, {"gestureId", preview ? m_Gesture : m_LastGesture},
+            {"bindingId", preview || m_OperationBinding.empty() ? m_Binding : m_OperationBinding},
+            {"previewActive", preview},
             {"viewId", m_Frame.ViewId}, {"worldId", m_Frame.Run.WorldId}, {"sceneEntityId", m_SceneId},
             {"targetEntityId", m_Frame.Entity.ToString()}, {"effectiveValue", m_Degrees},
-            {"revision", m_Revision}, {"baseFrameIndex", m_BaseFrame}, {"frameIndex", m_Frame.FrameIndex},
+            {"revision", preview ? 0 : m_Revision}, {"baseFrameIndex", preview ? 0 : m_BaseFrame},
+            {"frameIndex", m_Frame.FrameIndex},
             {"waitingForExtraction", m_Frame.WaitingForExtraction}, {"declaredVerticalDegrees", m_Frame.VerticalDegrees},
-            {"confirmedFrameIndex", m_ConfirmedFrame}, {"declarationConfirmed", m_ConfirmedFrame != 0},
+            {"confirmedFrameIndex", confirmed}, {"declarationConfirmed", confirmed != 0},
+            {"commitMs", commitMs}, {"commitToDeclarationStartMs", declarationMs},
+            {"confirmedAfterFrames", confirmed ? json(confirmed - m_BaseFrame) : json(nullptr)},
             {"presentationConfirmed", false}};
 }
 
@@ -359,6 +394,7 @@ json LiveTuningController::Commit(std::string_view key, EditCommand command, dou
     }
     else
     {
+        const auto start = lens ? Clock::now() : Clock::time_point{};
         const auto result = m_Session.ApplyEdit(command, [this, key](const auto& edit, json& inverse, std::string& reason) {
             return Write(key, edit, inverse, reason);
         });
@@ -370,7 +406,11 @@ json LiveTuningController::Commit(std::string_view key, EditCommand command, dou
                 {"documentRevision", m_Session.Pointers().DocumentRevision}, {"liveApplied", false}});
         }
         if (lens)
+        {
+            const auto applied = Clock::now();
             ExpectFrame(command.OperationId, command.GestureId);
+            m_CommitTiming = CommitTiming{start, applied};
+        }
         else
             m_Status = "Value updated. Check the effect in Play.";
     }
@@ -379,7 +419,7 @@ json LiveTuningController::Commit(std::string_view key, EditCommand command, dou
             {"effectiveValue", effective}, {"adjusted", requested != effective},
             {"documentRevision", m_Session.Pointers().DocumentRevision}, {"liveApplied", !unchanged},
             {"runtimeAckPending", !unchanged}, {"outcome", unchanged ? "unchanged" : "applied"},
-            {"message", m_Status}, {"observation", lens ? Observation() : json(nullptr)}};
+            {"message", m_Status}, {"observation", lens && !unchanged ? Observation() : json(nullptr)}};
 }
 
 json LiveTuningController::Apply(const json& request, const EditCommand& command)

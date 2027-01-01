@@ -17,6 +17,8 @@
 #include "Types/Base64.h"
 #include "Editor/Registries/DebugRequestGateRegistry.h"
 #include "Editor/Registries/EditorSceneCommands.h"
+#include "EditorChangeNotifications.h"
+#include "Memory/AllocationCountScope.h"
 #include "DebugServer/DebugServerReply.h"
 #include "Components/Name.h"
 #include "Components/Transform.h"
@@ -39,6 +41,7 @@
 
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -1773,6 +1776,165 @@ TEST(CreatorSessionTests, TuneSelectedGameplayAndPresentationFieldsWithoutChangi
     EXPECT_FLOAT_EQ(world.GetComponent<Components::Light>(sun)->Intensity, 9);
 }
 
+TEST(CreatorSessionTests, RepeatedLensSamplesAcrossUpdatesOnlyPreviewActualChanges)
+{
+    ECS::World world;
+    Components::Camera camera{};
+    camera.FovY = 60;
+    const auto entity = world.CreateHandle(camera, Components::SceneEntityTag{"lens"});
+    Editor::UndoRedoService undo;
+    Editor::EditorChangeNotifications notifications;
+    std::vector<Editor::EditChangeKind> changes;
+    const auto listener = notifications.SubscribeComponentChanged(
+        [&changes](const auto& event) { changes.push_back(event.kind); });
+    Editor::EditorHostServices host;
+    host.IsPlayingOrPaused = [] { return true; };
+    host.GetGameViewCamera = [&world, entity](Editor::GameCameraFrame& frame) {
+        frame = {world.GetEntityHandleRun(), entity, world.GetLifecycleResetGeneration(), 40, 4, 60, false};
+        return true;
+    };
+    host.Undo = &undo;
+    host.ChangeNotifications = &notifications;
+    CreatorSessionService service;
+    auto& live = service.Live();
+    live.Attach(host);
+    live.Update();
+    const std::string binding = live.Binding();
+    ASSERT_FALSE(binding.empty());
+
+    for (double sample : {60.0, 74.9, 75.0, 75.1})
+    {
+        ASSERT_TRUE(live.Sample(live.kLens, binding, "drag", sample, false));
+        live.Update();
+    }
+    ASSERT_TRUE(live.Sample(live.kLens, binding, "drag", 75.0, true));
+    notifications.Unsubscribe(listener);
+    using Kind = Editor::EditChangeKind;
+    EXPECT_EQ(changes, (std::vector{Kind::Preview, Kind::Commit}));
+    EXPECT_FLOAT_EQ(world.GetComponent<Components::Camera>(entity)->FovY, 75);
+    EXPECT_EQ(undo.GetUndoCount(), 1u);
+    EXPECT_EQ(service.Session().Pointers().DocumentRevision, 1u);
+    undo.Undo();
+    EXPECT_FLOAT_EQ(world.GetComponent<Components::Camera>(entity)->FovY, 60);
+}
+
+TEST(CreatorSessionTests, OnlyTheFirstMatchingDeclarationAfterCommitSuppliesTheLatency)
+{
+    using Clock = std::chrono::steady_clock;
+    ECS::World world;
+    Components::Camera camera{};
+    camera.FovY = 60;
+    const auto entity = world.CreateHandle(camera, Components::SceneEntityTag{"lens"});
+    Editor::UndoRedoService undo;
+    Editor::GameCameraFrame frame{world.GetEntityHandleRun(), entity, world.GetLifecycleResetGeneration(),
+                                  40, 4, 60, false, Clock::now() - std::chrono::seconds(1)};
+    Editor::EditorHostServices host;
+    host.IsPlayingOrPaused = [] { return true; };
+    host.GetGameViewCamera = [&](auto& out) { out = frame; return true; };
+    host.Undo = &undo;
+    CreatorSessionService service;
+    auto& live = service.Live();
+    live.Attach(host);
+    live.Update();
+    ASSERT_TRUE(live.Sample(live.kLens, live.Binding(), "drag", 75, true));
+
+    frame.FrameIndex = 41;
+    frame.VerticalDegrees = 75;
+    live.Update();
+    EXPECT_FALSE(service.Session().IsRuntimeInSync()) << "the angle was sampled before the commit";
+    frame.FrameIndex = 42;
+    frame.DeclarationStart = Clock::now();
+    frame.VerticalDegrees = 60;
+    live.Update();
+    EXPECT_EQ(live.Observation().at("commitToDeclarationStartMs"), nullptr);
+
+    frame.FrameIndex = 43;
+    frame.VerticalDegrees = 75;
+    frame.DeclarationStart = Clock::now();
+    nlohmann::json status;
+    ASSERT_TRUE(service.HandleCommand("creator_session_status", {}, status));
+    const auto& confirmed = status.at("gameView");
+    EXPECT_TRUE(service.Session().IsRuntimeInSync());
+    EXPECT_EQ(confirmed.at("gestureId"), "drag");
+    EXPECT_EQ(confirmed.at("confirmedAfterFrames"), 3u);
+    const auto latency = confirmed.at("commitToDeclarationStartMs").get<double>();
+    EXPECT_GE(latency, confirmed.at("commitMs").get<double>());
+    EXPECT_FALSE(confirmed.at("presentationConfirmed").get<bool>());
+
+    ++frame.FrameIndex;
+    frame.DeclarationStart += std::chrono::seconds(1);
+    live.Update();
+    EXPECT_EQ(live.Observation().at("commitToDeclarationStartMs"), latency);
+    EXPECT_EQ(live.Observation().at("confirmedFrameIndex"), 43u);
+    ASSERT_TRUE(live.Sample(live.kLens, live.Binding(), "next", 80, false));
+    live.Update();
+    const auto preview = live.Observation();
+    EXPECT_EQ(preview.at("gestureId"), "next");
+    EXPECT_TRUE(preview.at("previewActive").get<bool>());
+    EXPECT_EQ(preview.at("operationId"), "");
+    EXPECT_EQ(preview.at("effectiveValue"), 80);
+    EXPECT_FALSE(preview.at("declarationConfirmed").get<bool>());
+    EXPECT_EQ(preview.at("confirmedFrameIndex"), 0u);
+    EXPECT_EQ(preview.at("commitMs"), nullptr);
+    EXPECT_EQ(preview.at("commitToDeclarationStartMs"), nullptr);
+    EXPECT_EQ(preview.at("confirmedAfterFrames"), nullptr);
+    live.Cancel("next");
+    EXPECT_FALSE(live.Observation().at("previewActive").get<bool>());
+    EXPECT_EQ(live.Observation().at("gestureId"), "drag");
+    EXPECT_EQ(live.Observation().at("commitToDeclarationStartMs"), latency);
+    ++frame.ViewId;
+    live.Update();
+    EXPECT_EQ(live.Observation().at("commitToDeclarationStartMs"), nullptr);
+    EXPECT_EQ(live.Observation().at("gestureId"), "");
+}
+
+TEST(CreatorSessionTests, RepeatedPreviewStillRejectsAnExternalWrite)
+{
+    ECS::World world;
+    const auto bird = world.CreateHandle(Components::FlockAgent{}, Components::SceneEntityTag{"bird"});
+    const auto speed = Editor::GameFieldEdit::Bind(world, bird, "FlockAgent", "MaxSpeed");
+    ASSERT_TRUE(speed);
+    Editor::UndoRedoService undo;
+    Editor::GameFieldEdit edit;
+    ASSERT_TRUE(edit.Begin(*speed, "Change speed", "drag", undo, nullptr, {}));
+    ASSERT_TRUE(edit.Preview(4.0f));
+    bool accepted = true;
+    {
+        Memory::AllocationCountScope allocations(Memory::CountWindow::ThisThread);
+        for (int i = 0; i < 100; ++i)
+            accepted &= edit.Preview(4.0f);
+        EXPECT_EQ(allocations.Count(), 0u);
+    }
+    EXPECT_TRUE(accepted);
+    world.GetComponentForWrite<Components::FlockAgent>(bird)->MaxSpeed = 9;
+    EXPECT_FALSE(edit.Preview(4.0f));
+    EXPECT_FALSE(edit.Commit());
+    edit.Cancel();
+    EXPECT_FLOAT_EQ(world.GetComponent<Components::FlockAgent>(bird)->MaxSpeed, 9);
+    EXPECT_EQ(undo.GetUndoCount(), 0u);
+}
+
+TEST(CreatorSessionTests, PreviewRechecksTheValueAfterNotifyingObservers)
+{
+    ECS::World world;
+    const auto bird = world.CreateHandle(Components::FlockAgent{}, Components::SceneEntityTag{"bird"});
+    const auto speed = Editor::GameFieldEdit::Bind(world, bird, "FlockAgent", "MaxSpeed");
+    ASSERT_TRUE(speed);
+    Editor::UndoRedoService undo;
+    Editor::EditorChangeNotifications notifications;
+    const auto listener = notifications.SubscribeComponentChanged([&](const auto& event) {
+        if (event.kind == Editor::EditChangeKind::Preview)
+            world.GetComponentForWrite<Components::FlockAgent>(bird)->MaxSpeed = 9;
+    });
+    Editor::GameFieldEdit edit;
+    ASSERT_TRUE(edit.Begin(*speed, "Change speed", "drag", undo, &notifications, {}));
+    EXPECT_FALSE(edit.Preview(4.0f));
+    notifications.Unsubscribe(listener);
+    edit.Cancel();
+    EXPECT_FLOAT_EQ(world.GetComponent<Components::FlockAgent>(bird)->MaxSpeed, 9);
+    EXPECT_EQ(undo.GetUndoCount(), 0u);
+}
+
 TEST(CreatorSessionTests, PreviewCommitReplayAndFrameConfirmationUseTheDeclaredGameEntity)
 {
     ECS::World world;
@@ -1819,7 +1981,13 @@ TEST(CreatorSessionTests, PreviewCommitReplayAndFrameConfirmationUseTheDeclaredG
     ASSERT_FALSE(Editor::IsRefusal(result)) << result;
     EXPECT_TRUE(result["adjusted"].get<bool>());
     EXPECT_FLOAT_EQ(degrees(), 75.0f);
+    const auto receipt = result;
+    ASSERT_TRUE(result["observation"]["commitMs"].is_number()) << result;
+    EXPECT_GE(result["observation"]["commitMs"].get<double>(), 0);
+    EXPECT_EQ(result["observation"].at("commitToDeclarationStartMs"), nullptr);
+    EXPECT_EQ(result["observation"].at("confirmedAfterFrames"), nullptr);
     EXPECT_TRUE(service.HandleCommand("creator_apply_edit_command", request, result));
+    EXPECT_EQ(result, receipt);
     EXPECT_EQ(undo.GetUndoCount(), 1u);
     EXPECT_EQ(service.Session().Pointers().DocumentRevision, 1u);
     auto stale = request;
@@ -1834,17 +2002,31 @@ TEST(CreatorSessionTests, PreviewCommitReplayAndFrameConfirmationUseTheDeclaredG
     frame.WaitingForExtraction = true;
     live.Update();
     EXPECT_FALSE(service.Session().IsRuntimeInSync());
+    EXPECT_EQ(live.Observation().at("commitToDeclarationStartMs"), nullptr);
     ++frame.FrameIndex;
     frame.WaitingForExtraction = false;
     live.Update();
     EXPECT_TRUE(service.Session().IsRuntimeInSync());
     EXPECT_FALSE(live.Observation()["presentationConfirmed"].get<bool>());
+    EXPECT_EQ(live.Observation().at("confirmedAfterFrames"), 2u);
+    // Hosts without a timestamp can still confirm the frame, never its latency.
+    EXPECT_EQ(live.Observation().at("commitToDeclarationStartMs"), nullptr);
+
+    auto unchanged = request;
+    unchanged["operationId"] = "already-wide";
+    unchanged["expectedDocumentRevision"] = service.Session().Pointers().DocumentRevision;
+    ASSERT_TRUE(service.HandleCommand("creator_apply_edit_command", unchanged, result));
+    ASSERT_EQ(result.at("outcome"), "unchanged");
+    EXPECT_EQ(result.at("observation"), nullptr);
+    EXPECT_EQ(live.Observation().at("operationId"), "widen");
 
     world.GetComponentForWrite<Components::Camera>(entity)->FarZ = 1234;
     undo.Undo();
     live.Update();
     EXPECT_FLOAT_EQ(degrees(), 67.25f);
     EXPECT_EQ(service.Session().UndoDepth(), 0u);
+    EXPECT_EQ(live.Observation().at("commitMs"), nullptr);
+    EXPECT_EQ(live.Observation().at("confirmedAfterFrames"), nullptr);
     EXPECT_FLOAT_EQ(world.GetComponent<Components::Camera>(entity)->FarZ, 1234);
     undo.Redo();
     live.Update();
@@ -1860,6 +2042,9 @@ TEST(CreatorSessionTests, PreviewCommitReplayAndFrameConfirmationUseTheDeclaredG
     EXPECT_FLOAT_EQ(degrees(), 52);
     EXPECT_FALSE(live.Sample(key, binding, "overridden", 78, true));
     EXPECT_NE(binding, live.Binding());
+    EXPECT_EQ(live.Observation().at("gestureId"), "");
+    EXPECT_EQ(live.Observation().at("baseFrameIndex"), 0u);
+    EXPECT_EQ(live.Observation().at("commitMs"), nullptr);
     world.GetComponentForWrite<Components::Camera>(entity)->Perspective = false;
     live.Update();
     EXPECT_EQ(service.Tuning().FindKey(key), nullptr);
@@ -2251,6 +2436,108 @@ TEST(CreatorSessionTests, LivePatchesDuringPlayCannotSkipTheReviewedTargetAndBou
     EXPECT_TRUE(Editor::IsRefusal(result));
     EXPECT_EQ(service.Session().Pointers().DocumentRevision, 0u);
     EXPECT_EQ(writes, 0u);
+}
+
+TEST(CreatorSessionTests, EngineChangesRequireCreatorReviewAndSurviveReopeningWithoutEditingTheGame)
+{
+    TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("CreatorEngineChange"));
+    CreatorSessionService service;
+    service.BindProjectRoot(temp.Path());
+    nlohmann::json result;
+    for (const char* kind : {"editor_ui", "engine_feature"})
+    {
+        const nlohmann::json request{{"kind", kind}, {"summary", "Show frame time next to Play."},
+                                     {"acceptanceCriteria", {"Stays in Play."}}};
+        ASSERT_TRUE(service.HandleCommand("creator_pin_intent", request, result));
+        ASSERT_FALSE(Editor::IsRefusal(result)) << result;
+        EXPECT_EQ(result.at("decision"), "proposed");
+        const auto id = result.at("intentId").get<std::string>();
+        ASSERT_TRUE(service.HandleCommand("creator_pin_intent", request, result));
+        EXPECT_EQ(result.at("intentId"), id);
+        {
+            Editor::DebugInputScope input;
+            EXPECT_FALSE(service.ReviewIntent(id, true));
+        }
+        EXPECT_TRUE(service.ReviewIntent(id, true));
+    }
+    CreatorSessionService again;
+    again.BindProjectRoot(temp.Path());
+    ASSERT_TRUE(again.HandleCommand("creator_session_status", {}, result));
+    ASSERT_EQ(result.at("intents").size(), 2u);
+    EXPECT_EQ(result["intents"][0]["kind"], "editor_ui");
+    EXPECT_EQ(result["intents"][1]["kind"], "engine_feature");
+    for (const auto& intent : result.at("intents"))
+        EXPECT_EQ(intent.at("decision"), "accepted");
+    EXPECT_EQ(again.Session().Pointers().DocumentRevision, 0u);
+}
+
+TEST(CreatorSessionTests, EditorControlPreviewIsBoundReversibleAndSeparateFromGameHistory)
+{
+    using nlohmann::json;
+    TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("CreatorControlPreview"));
+    ECS::World world;
+    Components::Camera camera{};
+    camera.FovY = 60;
+    const auto entity = world.CreateHandle(camera, Components::SceneEntityTag{"lens"});
+    Editor::UndoRedoService undo;
+    Editor::EditorHostServices host;
+    host.IsPlayingOrPaused = [] { return true; };
+    host.GetGameViewCamera = [&](Editor::GameCameraFrame& frame) {
+        frame = {world.GetEntityHandleRun(), entity, world.GetLifecycleResetGeneration(), 40, 4, 60, false};
+        return true;
+    };
+    host.Undo = &undo;
+    CreatorSessionService service;
+    service.BindProjectRoot(temp.Path());
+    auto& live = service.Live();
+    live.Attach(host);
+    live.Update();
+    const auto original = live.Controls().front();
+    const auto generation = service.Tuning().Generation();
+    json request{{"action", "preview"}, {"keyId", original.KeyId}, {"bindingId", live.Binding()},
+                 {"projectSessionEpoch", service.Session().Epoch()}, {"label", "Shot width"}, {"step", 0.25}};
+    json result;
+    const auto customize = [&](const json& args) {
+        EXPECT_TRUE(service.HandleCommand("creator_customize_editor", args, result));
+        return !Editor::IsRefusal(result);
+    };
+    ASSERT_TRUE(customize(request)) << result;
+    EXPECT_NE(service.Tuning().Generation(), generation);
+    EXPECT_EQ(live.Controls().front().Label, "Shot width");
+    EXPECT_DOUBLE_EQ(live.Controls().front().Step, 0.25);
+    EXPECT_EQ(undo.GetUndoCount(), 0u);
+    EXPECT_EQ(service.Session().Pointers().DocumentRevision, 0u);
+    EXPECT_FALSE(customize(request)) << "the old binding is stale";
+    request["bindingId"] = live.Binding();
+    for (const json& invalid : json::array({json{{"label", "   "}}, json{{"step", -1}}, json{{"step", 101}},
+            json{{"projectSessionEpoch", 999}}, json{{"source", "code"}}, json{{"action", "build"}}}))
+    {
+        auto bad = request;
+        bad.update(invalid);
+        EXPECT_FALSE(customize(bad)) << bad;
+    }
+    ASSERT_TRUE(live.Sample(live.kLens, live.Binding(), "drag", 65.26, false));
+    request.erase("label");
+    request.erase("step");
+    request["action"] = "revert";
+    EXPECT_FALSE(customize(request)) << "a drag must finish before the panel rebuilds";
+    ASSERT_TRUE(live.Sample(live.kLens, live.Binding(), "drag", 65.26, true));
+    EXPECT_FLOAT_EQ(world.GetComponent<Components::Camera>(entity)->FovY, 65.25f);
+    ASSERT_TRUE(customize(request)) << result;
+    EXPECT_EQ(live.Controls().front().Label, original.Label);
+    EXPECT_EQ(live.Controls().front().Step, original.Step);
+    EXPECT_EQ(undo.GetUndoCount(), 1u);
+    undo.Undo();
+    EXPECT_FLOAT_EQ(world.GetComponent<Components::Camera>(entity)->FovY, 60);
+    live.Update();
+    request["bindingId"] = live.Binding();
+    request["action"] = "preview";
+    request["label"] = "Different label";
+    ASSERT_TRUE(customize(request));
+    live.Invalidate();
+    live.Update();
+    EXPECT_EQ(live.Controls().front().Label, original.Label);
+    EXPECT_FALSE(customize(request));
 }
 
 TEST(CreatorSessionTests, ProjectProposalsDoNotBecomeAcceptedByTheAssistantOrByReopening)

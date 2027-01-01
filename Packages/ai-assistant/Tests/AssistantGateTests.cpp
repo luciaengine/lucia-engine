@@ -243,7 +243,10 @@ TEST(AssistantGateTests, ProjectDecisionsAreProposedThroughTheNormalGateAndCanBe
         OpenBound(gate, AssistantMode::ReadOnly, 8);
         EXPECT_EQ(Call(gate, 8, read).Decision, DebugRequestDecision::Run) << read;
     }
-    for (const char* edit : {"creator_pin_intent", "creator_submit_playtest_feedback", "creator_save_playtest",
+    ASSERT_NE(AssistantTools::Find("creator_customize_editor"), nullptr);
+    EXPECT_EQ(AssistantTools::Find("creator_customize_editor")->Class, AssistantToolClass::Gated);
+    for (const char* edit : {"creator_pin_intent", "creator_customize_editor", "creator_submit_playtest_feedback",
+                            "creator_save_playtest",
                             "creator_run_playtest", "creator_create_game", "creator_adopt_asset_candidate",
                             "creator_review_play_changes", "creator_restore_revision", "creator_generate_asset"})
     {
@@ -251,6 +254,9 @@ TEST(AssistantGateTests, ProjectDecisionsAreProposedThroughTheNormalGateAndCanBe
         OpenBound(gate, AssistantMode::Auto, 9);
         EXPECT_EQ(Call(gate, 9, edit).Decision, DebugRequestDecision::Park) << edit;
     }
+    AssistantGate gate;
+    OpenBound(gate, AssistantMode::ReadOnly, 10);
+    EXPECT_EQ(Call(gate, 10, "creator_customize_editor").Decision, DebugRequestDecision::Refuse);
 }
 
 TEST(AssistantGateTests, TheAssistantCannotUseReviewButtonsToDecideOnItsOwnProposals)

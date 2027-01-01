@@ -56,8 +56,9 @@ json CreatorSessionService::ProposeIntent(const json& request)
     IntentRecord intent;
     intent.Summary = TrimWhitespaceView(request.at("summary").get_ref<const std::string&>());
     intent.Kind = request.value("kind", "goal");
-    if (intent.Kind != "goal" && intent.Kind != "art_direction" && intent.Kind != "rule" && intent.Kind != "constraint")
-        return Editor::RefuseRequest("Choose goal, art_direction, rule or constraint.");
+    if (intent.Kind != "goal" && intent.Kind != "art_direction" && intent.Kind != "rule" &&
+        intent.Kind != "constraint" && intent.Kind != "editor_ui" && intent.Kind != "engine_feature")
+        return Editor::RefuseRequest("Choose goal, art_direction, rule, constraint, editor_ui or engine_feature.");
     intent.AcceptanceCriteria = request.value("acceptanceCriteria", std::vector<std::string>{});
     for (const auto& saved : m_Session.Intents())
     {

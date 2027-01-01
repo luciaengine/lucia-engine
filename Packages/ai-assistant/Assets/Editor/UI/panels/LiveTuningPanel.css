@@ -164,14 +164,16 @@
 	min-height: 24px;
 }
 
-.creator-tabs > .creator-button {
+.creator-tabs {
+	flex-shrink: 0;
+	margin: 0;
+}
+
+.creator-tabs > .segmented-button {
 	flex-direction: row;
 	align-items: center;
 	justify-content: center;
-	min-width: 0;
-	height: 26px;
-	font-size: var(--ui_font_size_small, 12px);
-	padding: 2px 5px;
+	padding: 3px 0;
 }
 
 .creator-tabs .button-glyph {
@@ -192,10 +194,6 @@
 
 .creator-tabs .creator-icon-only .button-glyph {
 	margin-right: 0;
-}
-
-.creator-selected {
-	--ui_button_secondary_text: var(--ui_color_accent_blue_hover);
 }
 
 .creator-stretch {
@@ -334,11 +332,6 @@
 
 .studio-hosted .creator-button:hover {
     background-color: rgba(138, 189, 217, 0.26);
-}
-
-.studio-hosted .creator-selected {
-    background-color: var(--ui_color_accent_blue);
-    --ui_button_secondary_text: var(--ui_color_on_accent);
 }
 
 .studio-hosted .live-tuning-feedback-input {

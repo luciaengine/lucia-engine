@@ -4,6 +4,7 @@
 #include "Assets/AssetManager.h"
 #include "Core/Engine.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
+#include "EditorContext.h"
 #include "Editor/Registries/EditorSceneCommands.h"
 #include "Logger/Logger.h"
 #include "ProcThreeTreeAssetExporter.h"
@@ -180,9 +181,12 @@ std::optional<std::filesystem::file_time_type> TryGetFileMtime(const std::filesy
     return wt;
 }
 
-void SpawnSpeciesInActiveWorld(const std::string& species)
+void SpawnSpeciesInActiveWorld(const std::string& species, const EditorContext* context)
 {
-    ActiveSelectionSnapshot sel = GetLastActiveSelection();
+    // A user can open a preset before any hierarchy or inspector interaction.
+    // In the browser always use the current document, even if it has no world.
+    const auto sel = context ? ActiveSelectionSnapshot{context->World, {}, context->UndoRedo}
+                             : GetLastActiveSelection();
     if (!sel.World)
     {
         Logger::Log::Warning("Preset Library: no active world to spawn '{}'.", species);
@@ -193,8 +197,15 @@ void SpawnSpeciesInActiveWorld(const std::string& species)
     if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(species, "{}", recipeJson, err))
         recipeJson = "{\"species\":\"" + species + "\",\"seed\":334}";
 
+    EntityMutationCallbacks callbacks{};
+    callbacks.NotifyWorldStructureChanged = [world = sel.World]() {
+        Editor::EditorSceneCommands::Get().NotifyWorldStructureChanged(world);
+    };
+    callbacks.SelectEntity = [](ECS::EntityHandle entity) {
+        Editor::EditorSceneCommands::Get().SelectEntity(entity);
+    };
     auto cmd = std::make_unique<CreateProcThreeTreeCommand>(
-        sel.World, ECS::EntityHandle{}, 0, species, recipeJson, EntityMutationCallbacks{});
+        sel.World, ECS::EntityHandle{}, 0, species, recipeJson, std::move(callbacks));
     if (sel.Undo)
         sel.Undo->Execute(std::move(cmd));
     else
@@ -861,6 +872,12 @@ void ProcThreeTreeVirtualLibrary::OnSelectItem(
 void ProcThreeTreeVirtualLibrary::OnActivateItem(std::string_view virtualUri,
                                                  const std::filesystem::path& projectAssetsRoot)
 {
+    return ActivateInEditor(virtualUri, projectAssetsRoot, nullptr);
+}
+
+void ProcThreeTreeVirtualLibrary::ActivateInEditor(
+    std::string_view virtualUri, const std::filesystem::path& projectAssetsRoot, const EditorContext* context)
+{
     if (auto preset = FindPreset(virtualUri); preset && preset->Open)
     {
         preset->Open();
@@ -883,7 +900,7 @@ void ProcThreeTreeVirtualLibrary::OnActivateItem(std::string_view virtualUri,
     std::string species;
     int32_t catalogId = -1;
     if (ParseSpeciesUri(virtualUri, species, catalogId))
-        SpawnSpeciesInActiveWorld(species);
+        SpawnSpeciesInActiveWorld(species, context);
 }
 
 UI::Interaction::DragPayload ProcThreeTreeVirtualLibrary::BuildDragPayload(
@@ -959,6 +976,12 @@ std::vector<Editor::VirtualLibraryContextAction> ProcThreeTreeVirtualLibrary::Ge
     std::string_view virtualUri,
     const std::filesystem::path& projectAssetsRoot)
 {
+    return ContextActionsInEditor(virtualUri, projectAssetsRoot, nullptr);
+}
+
+std::vector<Editor::VirtualLibraryContextAction> ProcThreeTreeVirtualLibrary::ContextActionsInEditor(
+    std::string_view virtualUri, const std::filesystem::path& projectAssetsRoot, const EditorContext* context)
+{
     if (auto preset = FindPreset(virtualUri); preset && preset->Open)
         return {{"Open preset", false, std::move(preset->Open)}};
     std::vector<Editor::VirtualLibraryContextAction> actions;
@@ -992,8 +1015,8 @@ std::vector<Editor::VirtualLibraryContextAction> ProcThreeTreeVirtualLibrary::Ge
     int32_t catalogId = -1;
     if (ParseSpeciesUri(virtualUri, species, catalogId))
     {
-        actions.push_back({"Spawn in Scene", false, [species]() {
-            SpawnSpeciesInActiveWorld(species);
+        actions.push_back({"Spawn in Scene", false, [species, context]() {
+            SpawnSpeciesInActiveWorld(species, context);
         }});
         actions.push_back({"Bake to Project Assets", false, [projectAssetsRoot, species]() {
             std::string recipeJson;

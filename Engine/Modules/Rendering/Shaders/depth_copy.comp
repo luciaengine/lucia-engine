@@ -22,6 +22,9 @@ void main()
     float depth;
     if (tileSize == 1)
         depth = texelFetch(uDepth, first, 0).r;
+#if !defined(GE_COMPAT_PROFILE)
+    // WebGPU depth views are unfilterable. Even an unused gather makes the
+    // reflected binding filterable. The bounded fetch loop below also covers 4x4.
     else if (tileSize == 4 && all(lessThanEqual(first + 4, textureSize(uDepth, 0))))
     {
         // Four disjoint 2x2 footprints. Gather at the junction of the texel
@@ -34,6 +37,7 @@ void main()
         vec4 m = min(min(a, b), min(c, d));
         depth = min(min(m.x, m.y), min(m.z, m.w));
     }
+#endif
     else
     {
         depth = texelFetch(uDepth, first, 0).r;

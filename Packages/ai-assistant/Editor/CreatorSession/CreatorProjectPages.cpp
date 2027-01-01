@@ -87,7 +87,7 @@ void CreatorProjectPages::Show(Page page)
     m_Page = page;
     auto toggle = [this](StringId button, StringId section, Page which) {
         if (auto* item = m_Root.FindById(button))
-            UIUtil::SetClassPresent(*item, "creator-selected", m_Page == which);
+            UIUtil::SetClassPresent(*item, "segmented-button-selected", m_Page == which);
         if (auto* item = m_Root.FindById(section))
             UIUtil::SetClassPresent(*item, "hidden", m_Page != which);
     };

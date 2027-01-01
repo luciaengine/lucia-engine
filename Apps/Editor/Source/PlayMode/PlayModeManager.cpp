@@ -45,6 +45,10 @@
 #include "Networking/NetworkSession.h"
 #include "NetworkingECS/NetworkWorldService.h"
 
+#if defined(GE_WEB_MANAGED_EDITOR)
+#include "DebugServer/WebPreview.h"
+#endif
+
 #if defined(__EMSCRIPTEN__)
 #include "Types/PathUtils.h"
 
@@ -243,6 +247,9 @@ PlayModeManager::PlayModeManager(PlayModeEntryGate::BuildProbe scriptBuildProbe,
 }
 PlayModeManager::~PlayModeManager()
 {
+#if defined(GE_WEB_MANAGED_EDITOR)
+    AttachWebPreview(*this, nullptr);
+#endif
     if (m_World)
         NetworkingECS::NetworkWorldService::UnregisterWorldSession(*m_World);
     if (m_NetworkPieCluster)
@@ -328,6 +335,9 @@ void PlayModeManager::SetWorld(ECS::World* world)
 void PlayModeManager::SetSceneEditor(SceneEditorController* sceneEditor)
 {
     m_SceneEditor = sceneEditor;
+#if defined(GE_WEB_MANAGED_EDITOR)
+    AttachWebPreview(*this, sceneEditor);
+#endif
 }
 
 void PlayModeManager::SetUndoRedo(UndoRedoService* undoRedo)
@@ -502,6 +512,9 @@ void PlayModeManager::EnterPlayMode()
 
     if (m_UndoRedo)
         m_UndoRedo->CommitPendingEdit();
+#if defined(GE_WEB_MANAGED_EDITOR)
+    RememberWebPreviewDraft(*this);
+#endif
     m_ExitRequested = false;
     SetState(PlayModeState::EnteringPlay);
 

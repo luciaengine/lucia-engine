@@ -29,6 +29,8 @@ This document records the seven generic architectural pillars added to Lucia Eng
 - Stages immutable build artifacts in a content-addressed store (`candidates/<digest>/manifest.json`) with per-file SHA-256 verification.
 - Evaluates integrity, exit code, error count, frame-pacing budgets (directly parsing Lucia `PlayerBenchmark` JSON output via `player_guard_runner.py`), and `Tools/QA/temporal_qa.py` findings before permitting promotion.
 - Atomically flips `active_pointer.json` only on passing decisions and supports O(1) rollback to `previousDigest` plus side-by-side A/B candidate diffs.
+- Both the Player runner and standalone guard accept optional `--budget-p99-ms` and `--budget-max-ms` limits alongside median and p95. The evaluation configuration uses `budgetP99Ms` and `budgetMaxMs`. Choose limits for the target device and scenario. An enabled limit requires a finite positive measurement in percentile order. Equality passes.
+- The Player runner checks each pose independently. For a failure, inspect `maxFrameIndex` in the pose's original `frameMs` array. The index is zero-based and points to the first occurrence of the longest frame. A/B reports include p99 and maximum deltas when both inputs have them. Keep reports without a matching build digest for diagnostics only.
 
 ## 4. Project-Level Persistent Asset Jobs & Safe Slot Adoption
 - Location: `Packages/ai-assistant/Editor/CreatorSession/AssetCandidateStore.{h,cpp}`, bridged across packages by `Editor::EditorSceneCommands::PublishAssetJobEvent`
@@ -65,6 +67,20 @@ A playtest note records a checkpoint and artifact digest or links to a saved tes
 The command definitions in `mcp/src/tools/creator-session.ts` cover project creation, versions, tuning,
 asset candidates, saved playtests, and feedback. The editor applies the corresponding access checks in
 `Packages/ai-assistant/Editor/AssistantTools.cpp`. Remote backup and private replies require direct user action.
+
+### Live controls and feedback
+
+- During Play an agent can use `creator_list_tuning_keys` and then `creator_customize_editor` to change the label or precision of a bound slider. Pass the returned `projectSessionEpoch`, `keyId`, `bindingId` and `action` of `preview`. For example, a camera control can become “Shot width” with a step of 0.25 degrees. The editor will not rebuild controls during a gesture.
+- Read the new binding after each change. Send `revert` with that binding and omit both label and step to recover the original control. The preview ends when the control is removed. Editing the UI leaves game values and history unchanged. Subsequent gestures use the new step and still create one undo entry each.
+- For permanent changes, propose `editor_ui` or `engine_feature` through `creator_pin_intent`. The creator reviews the proposal in Live Tuning. An accepted request can be developed in [an isolated engine worktree](../../Tools/EngineChanges/README.md) while Play continues.
+- Previewing the same snapped number across updates or on release first checks the field for competing edits. A match skips the write and preview notification. A completed drag still produces one undo step.
+- For a committed camera edit, match `creator_session_status.gameView` by operation, gesture, revision, binding and view. `commitMs` measures the local apply step, starting immediately before the session applies the edit. `commitToDeclarationStartMs` measures from that same point to the start of the first matching declaration observed by the controller. `confirmedAfterFrames` gives the frame index difference. A pending or unmeasured duration is null.
+- A newer declaration must match the vertical angle within 0.1 degree and have current extraction. A preview hides previous confirmation, cancellation restores it, and an unchanged request returns no new observation. Declaration timing excludes input and transport before the commit. GPU completion and display time remain unknown.
+- Location: `Packages/ai-assistant/Editor/CreatorSession/LiveTuningSchema.{h,cpp}`, `LiveTuningPanel.{h,cpp}`, `CreatorSessionService.{h,cpp}`, and `mcp/src/tools/creator-session.ts`
+- `ImmediateLive` edits forward through `Editor::EditorSceneCommands::ApplyComponentPatch` onto the editor's undo-aware `CommitComponentWrite` path, and entering Play mode automatically ACKs the active document revision.
+- `LiveTuningPanel` registers as a thin dockable panel (`PanelId = "LiveTuning"`) displaying `LiveTuningRegistry` sliders that coalesce drags into one undo step and a one-click feedback input bound to `checkpointId` + `artifactDigest`.
+- `LiveTuningRegistry` declares clamped, step-snapped knobs that emit coalesced `EditCommand`s for live play feel tuning.
+- `PlaytestFeedbackStore` requires every feedback note to bind to both a `checkpointId` and an `artifactDigest`, with optional bookmark id and entity snapshot.
 
 ## 7. Honest 4-Axis Generation Evals & Anti-God-File ("Strangler") Rule
 - Location: `Tools/QA/generation_eval.py` (tested by `Tools/QA/test_generation_eval.py`)

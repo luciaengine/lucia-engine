@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; base-uri 'none'; form-action 'none'">
+  <title>Live versions · Lucia</title>
+  <link rel="stylesheet" href="versions.css">
+  <script type="module" src="versions.mjs"></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>Live versions</h1>
+      <span id="connection" role="status">Disconnected</span>
+    </header>
+    <section id="join" aria-label="Connect to a session">
+      <label for="key">Session key</label>
+      <div class="row">
+        <input id="key" type="password" autocomplete="off" spellcheck="false" autocapitalize="off" required>
+        <button id="connect" class="primary">Connect</button>
+      </div>
+      <p>Paste just the key from the session host. This panel keeps it in memory until you close or reload it.</p>
+    </section>
+    <p id="issue" role="alert" hidden></p>
+    <div id="session" hidden>
+      <section aria-label="Background build">
+        <h2 id="request"></h2>
+        <div class="row">
+          <div class="grow">
+            <strong id="state"></strong>
+            <code id="version"></code>
+          </div>
+          <button id="watch">Watch changes</button>
+          <button id="stop" hidden>Stop watching</button>
+        </div>
+        <progress id="progress" aria-label="Build progress" hidden></progress>
+        <p id="performance" hidden></p>
+        <p id="watchHint"></p>
+        <p id="buildIssue" class="warning" hidden></p>
+      </section>
+
+      <section aria-label="Editor preview">
+        <code id="webVersion" hidden></code>
+        <div class="row">
+          <button id="preview" class="primary">Try preview</button>
+          <a id="openWeb" class="primary" hidden target="_blank" rel="noopener noreferrer">Open WebEditor preview</a>
+          <button id="return" class="primary" hidden>Return to original</button>
+          <button id="resume" class="primary" hidden>Resume preview</button>
+          <button id="capture">Capture active view</button>
+          <button id="discard" class="danger" hidden>Discard preview…</button>
+        </div>
+        <div id="confirm" role="group" aria-labelledby="confirmText" hidden>
+          <p id="confirmText"></p>
+          <div class="row">
+            <button id="cancel">Cancel</button>
+            <button id="remove" class="danger">Discard preview</button>
+          </div>
+        </div>
+        <p id="activity" role="status" hidden></p>
+        <p id="linkIssue" class="warning" hidden>The preview address is invalid. Stop serving the preview and prepare a new one.</p>
+        <p id="webHelp" hidden>The preview opens in a new tab. Your original WebEditor session stays open. Switch tabs yourself to compare them. The preview has separate storage. Unsaved work and game state do not transfer.</p>
+        <p id="nativeHelp">The original session stays open.</p>
+      </section>
+
+      <div class="captures" id="captures">
+        <figure id="originalCard">
+          <figcaption>Original <span id="originalState"></span></figcaption>
+          <div class="frame">
+            <img id="originalImage" alt="Last capture of the original session" hidden>
+            <span id="originalHint">No capture yet</span>
+          </div>
+          <code id="originalId"></code>
+        </figure>
+        <figure id="previewCard">
+          <figcaption>Preview <span id="previewState"></span></figcaption>
+          <div class="frame">
+            <img id="previewImage" alt="Last capture of the preview session" hidden>
+            <span id="previewHint">No preview yet</span>
+          </div>
+          <code id="previewId"></code>
+        </figure>
+      </div>
+      <p class="caption" id="caption">Last captures · Frames may show different moments in gameplay.</p>
+    </div>
+  </main>
+</body>
+</html>

@@ -7,6 +7,8 @@ using GameEngine.SourceGenerators;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 
+[assembly: InternalsVisibleTo("ScriptCacheTests")]
+
 namespace GameEngine.Scripting.Web;
 
 /// <summary>Compiles a project's C# sources and runs its systems for a browser play session.</summary>
@@ -15,6 +17,11 @@ internal sealed class WebScriptSession : IDisposable
     private readonly MetadataReference[] m_References;
     private AssemblyLoadContext? m_Context;
     private Assembly? m_Prepared;
+
+    // BrowserPlayMode keeps this host between Play cycles. Retain one small compiler result,
+    // never a loaded assembly, world, user instance or collectible context.
+    private sealed record Build(string Name, KeyValuePair<string, string>[] Sources, ArraySegment<byte> Image);
+    private Build? m_LastBuild;
 
     public WebScriptSession()
     {
@@ -26,7 +33,19 @@ internal sealed class WebScriptSession : IDisposable
     {
         Dispose();
         if (sources.Count == 0)
+        {
+            m_LastBuild = null;
             return null;
+        }
+
+        // Parsing and generator output can depend on path and source enumeration order.
+        if (m_LastBuild is { } cached && cached.Sources.Length == sources.Count &&
+            sources.SequenceEqual(cached.Sources))
+        {
+            using var replay = new MemoryStream(cached.Image.Array!, cached.Image.Offset, cached.Image.Count, writable: false);
+            Load(cached.Name, replay);
+            return null;
+        }
 
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest);
         var syntax = sources.Select(source => CSharpSyntaxTree.ParseText(source.Value, parseOptions, source.Key));
@@ -47,6 +66,15 @@ internal sealed class WebScriptSession : IDisposable
                 .Where(diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
         }
 
+        Load(name, image);
+        m_LastBuild = sources.Count <= 1024 && image.Capacity <= 2 * 1024 * 1024 &&
+            sources.Sum(pair => (long)pair.Key.Length + pair.Value.Length) <= 1024 * 1024 &&
+            image.TryGetBuffer(out var bytes) ? new Build(name, sources.ToArray(), bytes) : null;
+        return null;
+    }
+
+    private void Load(string name, MemoryStream image)
+    {
         var context = new AssemblyLoadContext(name, isCollectible: true);
         try
         {
@@ -55,7 +83,6 @@ internal sealed class WebScriptSession : IDisposable
             RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
             m_Prepared = assembly;
             m_Context = context;
-            return null;
         }
         catch
         {

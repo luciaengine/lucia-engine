@@ -708,6 +708,9 @@ void WebGpuDevice::Shutdown()
             }
         });
         m_DescriptorSets.Clear();
+#if defined(__EMSCRIPTEN__)
+        m_PendingMaterials.clear();
+#endif
 
         m_Pipelines.ForEach([](Handle, WebGpuPipeline& pipeline) {
             if (pipeline.renderPipeline != nullptr)  wgpuRenderPipelineRelease(pipeline.renderPipeline);
@@ -1022,6 +1025,10 @@ bool WebGpuDevice::BeginFrame()
     // Drives wgpu's callback queue: surface-texture releases and mapping
     // completions land here.
     wgpuInstanceProcessEvents(m_Instance);
+
+#if defined(__EMSCRIPTEN__)
+    PublishReadyMaterials();
+#endif
 
     // Sync the timestamp pool to this frame slot. ProcessEvents above is what
     // delivers the map completion for the slot's PREVIOUS turn, so the results

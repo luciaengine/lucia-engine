@@ -795,6 +795,15 @@ void PhysicsWorld::SetTriggerCallback(TriggerCallback callback)
         (void)AddTriggerListener(std::move(callback));
 }
 
+ContactHistory* PhysicsWorld::GetContactHistory()
+{
+#if GE_PHYSICS_BACKEND_JOLT
+    if (auto* jolt = dynamic_cast<JoltPhysicsBackend*>(m_Backend.get()))
+        return jolt->GetContactHistory();
+#endif
+    return nullptr;
+}
+
 void PhysicsWorld::ProcessEvents()
 {
     if (m_Backend)

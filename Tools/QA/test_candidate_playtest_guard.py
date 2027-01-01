@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Unit tests for candidate_playtest_guard.py (stdlib unittest)."""
 
+import io
+import json
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -99,11 +102,13 @@ class CandidatePlaytestGuardTests(unittest.TestCase):
                 store,
                 d_a,
                 d_b,
-                {"medianFrameMs": 14.5, "p95FrameMs": 16.2, "errorCount": 0},
-                {"medianFrameMs": 13.8, "p95FrameMs": 15.9, "errorCount": 0},
+                dict(medianFrameMs=14.5, p95FrameMs=16.2, p99FrameMs=17.5, maxFrameMs=21, errorCount=0),
+                dict(medianFrameMs=13.8, p95FrameMs=15.9, p99FrameMs=19, maxFrameMs=30, errorCount=0),
             )
             self.assertEqual(ab["changedFiles"]["modified"], ["game.bin", "scene.json"])
             self.assertAlmostEqual(ab["metricDeltas"]["medianFrameMsDelta"], -0.7, places=4)
+            self.assertEqual(ab["metricDeltas"]["p99FrameMsDelta"], 1.5)
+            self.assertEqual(ab["metricDeltas"]["maxFrameMsDelta"], 9)
 
             rolled = store.rollback_active()
             self.assertEqual(rolled["activeDigest"], d_a)
@@ -144,6 +149,37 @@ class CandidatePlaytestGuardTests(unittest.TestCase):
             with self.assertRaises(cpg.GuardError):
                 store.promote_candidate(a, fresh)
             self.assertEqual(store.read_active_pointer()["activeDigest"], b)
+
+    def test_tail_budgets_require_ordered_summary_times_in_api_and_cli(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = cpg.CandidateStore(root / "store")
+            digest = store.stage_candidate(self._write_dir(root / "build", {"game": "fixture"}))["artifactDigest"]
+            report = dict(artifactDigest=digest, exitCode=0, errorCount=0, medianFrameMs=7, p95FrameMs=8)
+            self.assertTrue(cpg.evaluate_candidate(store, digest, report)["promoted"])
+            self.assertFalse(cpg.evaluate_candidate(store, digest, report, budget_p99_ms=10)["promoted"])
+            self.assertFalse(cpg.evaluate_candidate(store, digest, report, budget_max_ms=11)["promoted"])
+            report.update(p99FrameMs=10, maxFrameMs=11)
+            limits = dict(budget_p99_ms=10, budget_max_ms=11)
+            self.assertTrue(cpg.evaluate_candidate(store, digest, report, **limits)["promoted"])
+            for change in (dict(p99FrameMs=7), dict(maxFrameMs=9), dict(p99FrameMs=True),
+                           dict(maxFrameMs=float("nan")), dict(maxFrameMs=12)):
+                with self.subTest(change=change):
+                    decision = cpg.evaluate_candidate(store, digest, dict(report, **change), **limits)
+                    self.assertFalse(decision["promoted"])
+                    json.dumps(decision, allow_nan=False)
+                    with self.assertRaises(cpg.GuardError):
+                        store.promote_candidate(digest, decision)
+            for bad in (dict(budget_p99_ms=0), dict(budget_max_ms=float("inf"))):
+                with self.assertRaises(cpg.GuardError):
+                    cpg.evaluate_candidate(store, digest, report, **bad)
+            path = root / "report.json"
+            path.write_text(json.dumps(report))
+            args = ["--store", str(store.root_dir), "evaluate", "--digest", digest, "--report", str(path)]
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(cpg.main(args + ["--budget-p99-ms", "9"]), 1)
+                self.assertEqual(cpg.main(args + ["--budget-max-ms", "10"]), 1)
+                self.assertEqual(cpg.main(args + ["--budget-p99-ms", "10", "--budget-max-ms", "11"]), 0)
 
     def test_temporal_qa_failure_blocks_promotion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

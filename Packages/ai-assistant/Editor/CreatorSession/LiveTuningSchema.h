@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <nlohmann/json.hpp>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,6 +30,14 @@ struct TuningKeyDescriptor
     std::string Unit;
     ApplyPolicy Policy = ApplyPolicy::ImmediateLive;
     ImpactScope Scope = ImpactScope::GameplayFeel;
+    // Session edits disappear with the bound control. Repeated previews
+    // always revert to the initial settings.
+    struct EditorSettings
+    {
+        std::string Label;
+        double Step;
+    };
+    std::optional<EditorSettings> OriginalEditorSettings;
 };
 
 /// Registry of declarative live tuning keys that produce clamped, coalesced EditCommands.

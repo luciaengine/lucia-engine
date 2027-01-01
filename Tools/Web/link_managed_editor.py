@@ -2,9 +2,12 @@
 """Link the threaded WebEditor objects into the .NET browser host."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import base64
 import hashlib
 import json
+import os
+import sys
 from pathlib import Path
 import re
 import shlex
@@ -61,19 +64,82 @@ def write_file(path, content):
         path.write_text(content)
 
 
-def write_link_inputs(build, objects, options):
+def file_hash(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.digest()
+
+
+def strip_preview_shaders(build, reflector, packages, strip):
+    """Reuse only packages whose post-strip bytes and tool have not changed."""
+    manifest = build / "stripped-shaders.json"
+    try:
+        previous = json.loads(manifest.read_text())
+    except (OSError, ValueError):
+        previous = None
+    tool = file_hash(reflector).hex()
+    known = previous.get("packages") if isinstance(previous, dict) and previous.get("tool") == tool else None
+    known = known if isinstance(known, dict) else {}
+    hashes = {}
+    changed = []
+    for path in packages:
+        key = str(path)
+        if key in known and known[key] == file_hash(path).hex():
+            hashes[key] = known[key]
+        else:
+            changed.append(path)
+    if changed:
+        strip(reflector, changed)
+        for path in changed:
+            hashes[str(path)] = file_hash(path).hex()
+    write_file(manifest, json.dumps({"tool": tool, "packages": hashes}, sort_keys=True))
+
+
+def preview_native_stamp(build, objects):
+    """Treat identical compiler output as unchanged, including rebuilt static libraries."""
+    # Do not trust timestamps or sizes for correctness. A checkout can preserve
+    # either while replacing a native object. Include order and paths in the key.
+    stamp = build / "preview-native.sha256"
+    digest = hashlib.sha256()
+    # map preserves linker order while independent object reads overlap.
+    with ThreadPoolExecutor(max_workers=4) as readers:
+        for path, content in zip(objects, readers.map(file_hash, objects)):
+            digest.update(os.fsencode(path) + b"\0")
+            digest.update(content)
+    write_file(stamp, digest.hexdigest() + "\n")
+    return stamp
+
+
+def write_link_inputs(build, objects, options, *, preview_assets=None):
     flags = build / "native-link.rsp"
     write_file(flags, "\n".join(map(shlex.quote, options)) + "\n")
     project = ET.Element("Project")
     group = ET.SubElement(project, "PropertyGroup")
     ET.SubElement(group, "EmccExtraLDFlags").text = "@" + str(flags)
     items = ET.SubElement(project, "ItemGroup")
-    # Ninja invokes this launcher only after a native, managed, or preload input changes.
-    # The SDK cannot see assets named inside emcc's nested response file.
-    stamp = build / "native-inputs.stamp"
-    stamp.touch()
-    ET.SubElement(items, "_WasmLinkDependencies", {"Include": str(stamp)})
-    for path in dict.fromkeys(objects):
+    # The SDK clears its inputs during preparation. Add nested response dependencies afterwards.
+    target = ET.SubElement(project, "Target", Name="LuciaLinkInputs", BeforeTargets="_BrowserWasmLinkDotNet")
+    dependencies = ET.SubElement(target, "ItemGroup")
+    ET.SubElement(dependencies, "_WasmLinkDependencies", Include=str(flags))
+    for flag, value in zip(options, options[1:]):
+        if flag in {"--js-library", "--pre-js", "--extern-pre-js", "--post-js"}:
+            ET.SubElement(dependencies, "_WasmLinkDependencies", Include=str(Path(value).resolve()))
+    if not preview_assets:
+        stamp = build / "native-inputs.stamp"
+        stamp.touch()
+        ET.SubElement(dependencies, "_WasmLinkDependencies", Include=str(stamp))
+    objects = list(dict.fromkeys(objects))
+    if preview_assets and objects:
+        # Keep the actual linker command and P/Invoke scan intact. Replace only
+        # our native input timestamps, never the SDK's generated files or flags.
+        stamp = preview_native_stamp(build, objects)
+        ET.SubElement(dependencies, "_WasmLinkDependencies", Remove="@(_LuciaPreviewObjects)")
+        ET.SubElement(dependencies, "_WasmLinkDependencies", Include=str(stamp))
+    for path in objects:
+        if preview_assets:
+            ET.SubElement(items, "_LuciaPreviewObjects", Include=str(path))
         # Mono's static P/Invoke table maps this archive's basename to the managed library.
         attributes = {"Include": str(path), "ScanForPInvokes": "false"}
         if path.name in {"GameEngine.ECS.ABI.a", "GameEngine.Native.a"}:
@@ -131,6 +197,76 @@ def verify_editor_data(source, archive, framework):
         raise ValueError("The .NET editor preload is incomplete")
     shutil.copyfile(archive, framework / "dotnet.native.data")
     return source
+
+
+def preview_manifest(source, metadata):
+    """Update the staged package offsets and directories together, leaving SDK output intact."""
+    start = source.index("  loadPackage(") + len("  loadPackage(")
+    _, end = json.JSONDecoder().raw_decode(source, start)
+    if not source.startswith(");", end) or not metadata.get("files"):
+        raise ValueError("Invalid WebEditor preview package")
+    directories = {}
+    offset = 0
+    for entry in metadata["files"]:
+        path = entry["filename"].split("/")
+        if (path[0] or any(part in ("", ".", "..") for part in path[1:])
+                or entry["start"] != offset or entry["end"] < offset):
+            raise ValueError("Invalid WebEditor preview file")
+        offset = entry["end"]
+        parent = "/"
+        for part in path[1:-1]:
+            directories.setdefault((parent, part), None)
+            parent = parent.rstrip("/") + "/" + part
+    if offset != metadata["remote_package_size"] or not directories:
+        raise ValueError("Incomplete WebEditor preview package")
+    source = source[:start] + json.dumps(metadata, separators=(",", ":")) + source[end:]
+    create = "".join(f'        Module["FS_createPath"]({json.dumps(parent)}, {json.dumps(part)}, true, true);\n'
+                     for parent, part in directories)
+    # Restrict the replacement to the already patched preload function.
+    first = source.index('        Module["FS_createPath"](', source.index("function processPackageData(arrayBuffer)"))
+    last = source.index("        assert(arrayBuffer,", first)
+    if not all(line.startswith('        Module["FS_createPath"](') for line in source[first:last].splitlines()):
+        raise ValueError("Unexpected WebEditor directory setup")
+    return source[:first] + create + source[last:]
+
+
+def install_preview_assets(package, framework):
+    loader = framework / "dotnet.js"
+    boot = loader.read_text()
+    native, = (path for path in framework.glob("dotnet.native.*.js") if path.name in boot)
+    source = native.read_text()
+    metadata = json.loads((package / "assets.js.metadata").read_text())
+    updated = preview_manifest(source, metadata)
+    archive = package / "dotnet.native.data"
+    if metadata["remote_package_size"] != archive.stat().st_size:
+        raise ValueError("Preview data and metadata have different sizes")
+    shutil.copyfile(archive, framework / archive.name)
+    if source != updated:
+        native.write_text(updated)
+        write_file(loader, boot.replace(digest(source), digest(updated)))
+
+
+def pack_preview_assets(spec, compiler, package, framework):
+    """Rebuild the same WasmFS files without running dotnet publish or the native linker."""
+    preload, exclude = [], []
+    for line in spec.read_text().splitlines():
+        flag, value = line.split(" ", 1)
+        {"SHELL:--preload-file": preload, "SHELL:--exclude-file": exclude}[flag].append(value)
+    package.mkdir(parents=True, exist_ok=True)
+    packager = compiler.resolve().parent / "tools" / "file_packager.py"
+    python = os.environ.get("EMSDK_PYTHON") or shutil.which("python3") or sys.executable
+    command = [python, str(packager), str(package / "dotnet.native.data"), "--from-emcc",
+               "--separate-metadata", "--js-output=" + str(package / "assets.js"), "--preload", *preload]
+    if exclude:
+        command.extend(["--exclude", *exclude])
+    subprocess.run(command, check=True)
+    # First link installs this package after the SDK creates the framework.
+    if (framework / "dotnet.js").is_file():
+        install_preview_assets(package, framework)
+
+
+def digest(value):
+    return base64.b64encode(hashlib.sha256(value.encode()).digest()).decode()
 
 
 def stage_shader_programs(material_cache, destination):
@@ -250,8 +386,14 @@ if (!ENVIRONMENT_IS_PTHREAD) {
     ]) {
       const handler = GLFW[name];
       GLFW[name] = function(...args) {
-        if (!webKitEditorIsSuspended() && !webKitEditorInput.length) return handler.apply(this, args);
         const event = args[0];
+        // Keep history shortcuts with the canvas, including while a frame is
+        // suspended. Leave IME and actual DOM editors to the browser.
+        if (name === 'onKeydown' && GLFW.active?.keyFunc && (event?.metaKey || event?.ctrlKey) &&
+            !event.altKey && !event.isComposing && (event.code === 'KeyZ' || event.code === 'KeyY') &&
+            (event.target === document.body || event.target === Module.canvas))
+          event.preventDefault();
+        if (!webKitEditorIsSuspended() && !webKitEditorInput.length) return handler.apply(this, args);
         // A printable keydown must keep its default action to produce keypress.
         if (name !== 'onKeydown' || event?.key === 'Backspace' || event?.key === 'Tab')
           event?.preventDefault?.();
@@ -313,17 +455,28 @@ var getCFunc = ident => {""")
 """)
 
 
-def preserve_mono_exports(source, start, tick):
+def preserve_mono_exports(source, start, tick, *additional):
+    wrapped = (start, tick, *additional, "_emscripten_check_mailbox", "emscripten_proxy_execute_queue")
+    condition = " || ".join(f'x === "{name}"' for name in wrapped)
     # Leave Mono exports as actual Wasm functions because Mono puts them into its table.
     return replace_once(
         source,
         'for (let [x, original] of Object.entries(exports)) {\n'
         '      if (typeof original == "function") {\n        var wrapper = Asyncify.instrumentFunction(original);',
         'for (let [x, original] of Object.entries(exports)) {\n'
-        f'      if (x === "{start}" || x === "{tick}" || '
-        'x === "_emscripten_check_mailbox" || x === "emscripten_proxy_execute_queue") {\n'
+        f'      if ({condition}) {{\n'
         '        var wrapper = Asyncify.instrumentFunction(original);',
     )
+
+
+def guard_worker_preload(source):
+    # Both dotnet.js and Emscripten can deliver the preload command. The first
+    # call consumes the worker's wasmModule. Ignore a late duplicate before it
+    # replaces the message handler or tries to instantiate the module again.
+    if "var startWorker;" not in source or "startWorker = () => {" not in source:
+        raise ValueError("The pinned .NET worker bootstrap changed")
+    return replace_once(source, "      if (cmd == 1) {", """      if (cmd == 1) {
+        if (startWorker) return;""")
 
 
 def patch_glue(framework, archive):
@@ -332,7 +485,11 @@ def patch_glue(framework, archive):
     native, = (path for path in framework.glob("dotnet.native.*.js") if path.name in boot)
     source = native.read_text()
     patched = verify_editor_data(source, archive, framework)
-    patched = preserve_mono_exports(patched, "GeStartEditor", "GeTickEditor")
+    # Entering Play and transferring scene or gameplay state can access browser storage and suspend.
+    patched = preserve_mono_exports(patched, "GeStartEditor", "GeTickEditor",
+                                    "GePreviewDraft", "GePreviewApplyDraft",
+                                    "GePreviewBuffers", "GePreviewApplyBuffers",
+                                    "GePreviewStart", "GePreviewCapture", "GePreviewRestore")
     # The SDK replaces Module fields during runtime setup. Resolve against the native module
     # URL and retain the download locally until Emscripten installs it into WasmFS.
     start = patched.index("    async function fetchRemotePackage(")
@@ -377,6 +534,7 @@ def patch_glue(framework, archive):
         raise ValueError("The pinned .NET editor data loader changed")
     # Emscripten's worker URL is emitted before the SDK fingerprints this module.
     patched = replace_once(patched, 'new URL("dotnet.native.js", import.meta.url)', 'new URL(import.meta.url)')
+    patched = guard_worker_preload(patched)
     patched = defer_editor_mailbox(patched)
     patched = replace_once(patched, "      _emscripten_proxy_execute_queue(queue);", """
       if (Asyncify.state === 0 && !Asyncify.currData && !Asyncify.exportCallStack.length)
@@ -385,9 +543,6 @@ def patch_glue(framework, archive):
     native.write_text(patched)
 
     # Some SDK versions attach a digest to the native JS resource.
-    def digest(value):
-        return base64.b64encode(hashlib.sha256(value.encode()).digest()).decode()
-
     boot = boot.replace(digest(source), digest(patched))
 
     # The SDK sets info.isLoaded after a worker finishes loading. Its pool
@@ -404,9 +559,53 @@ def patch_glue(framework, archive):
     write_file(loader, defer_script_compiler(boot))
 
 
+def managed_link_environment():
+    # The .NET workload brings its own emcc and cache. Inheriting the native
+    # compiler's .emscripten file can leave $CFGDIR unexpanded in the SDK.
+    env = os.environ.copy()
+    for key in ("EM_CONFIG", "EMSDK", "EM_CACHE"):
+        env.pop(key, None)
+    return env
+
+
+def link_profile(output, *, keep_symbols, preview_link):
+    if not preview_link:
+        return output / "WebEditorManaged", ["-p:WasmRunWasmOpt=" + ("false" if keep_symbols else "true")], []
+
+    # -O1 skips Binaryen's full pass pipeline. Keep its Asyncify optimization
+    # enabled or Mono's generated functions can overflow the browser stack.
+    extra = ["-sBINARYEN_EXTRA_PASSES=--optimize-level=2"]
+    if not keep_symbols:
+        # Clear --profiling-funcs from both SDK and editor arguments before
+        # requesting readable JS glue without a Wasm name section.
+        extra.extend(["-g0", "-g1"])
+    # Keep the preview SDK cache separate from the release publish tree.
+    return output / "WebEditorManagedPreview", [
+        "-p:WasmNativeDebugSymbols=false",
+        "-p:EmccFlags=-g2",
+        "-p:EmccLinkOptimizationFlag=-O1",
+        "-p:WasmRunWasmOpt=false",
+    ], extra
+
+
+def stage_preview_host(header, source, output):
+    # Only the preview target provides this native setter. Keep the revision
+    # inside the hashed module so parked versions retain their own identity.
+    match = re.search(r'kBuildCommit = "((?:[0-9a-f]+(?:-dirty)?)?)";', header.read_text())
+    if not match:
+        raise ValueError("Invalid generated WebEditor build commit")
+    marker = "    await prepareStorage(Module);"
+    setter = f"    Module.ccall('GeSetEditorBuildCommit', null, ['string'], ['{match[1]}']);"
+    write_file(output, replace_once(source.read_text(), marker, setter + "\n" + marker))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage-preview-host", nargs=3, type=Path)
+    parser.add_argument("--pack-preview-assets", nargs=4, type=Path)
+    parser.add_argument("--preview-assets", type=Path)
     parser.add_argument("--keep-symbols", action="store_true")
+    parser.add_argument("--preview-link", action="store_true", help="Link a local WebEditor preview without DWARF")
     parser.add_argument("--stage-shader-programs", nargs=2, type=Path, metavar=("CACHE", "DEST"))
     parser.add_argument("--dotnet")
     parser.add_argument("--project", type=Path)
@@ -414,6 +613,14 @@ def main():
     parser.add_argument("--material-cache", type=Path)
     parser.add_argument("link", nargs=argparse.REMAINDER)
     config = parser.parse_args()
+    if config.stage_preview_host:
+        stage_preview_host(*config.stage_preview_host)
+        return
+    if config.pack_preview_assets:
+        pack_preview_assets(*config.pack_preview_assets)
+        return
+    if config.preview_assets and not config.preview_link:
+        parser.error("--preview-assets requires --preview-link")
     if config.stage_shader_programs is not None:
         stage_shader_programs(config.stage_shader_programs[0], config.stage_shader_programs[1])
         return
@@ -429,29 +636,47 @@ def main():
         else:
             arguments.append(arg)
     output, shell, objects, options = editor_inputs(arguments)
-    build = Path.cwd() / "WebEditorManaged"
+    build, flags, extra = link_profile(Path.cwd(), keep_symbols=config.keep_symbols, preview_link=config.preview_link)
+    options.extend(extra)
     build.mkdir(exist_ok=True)
     project = config.project.resolve()
     from builtin_shader_cook import FindShaderReflect, StripShaderPkgSpirv
 
     # The web backend only needs the WGSL of a cooked material stage.
     reflector = FindShaderReflect(config.shaderpkg_dir)
-    StripShaderPkgSpirv(reflector, sorted(config.material_cache.rglob("*.shaderpkg")))
-    objects.append(compiler_libcxx(config.link[1]))
-    references = write_link_inputs(build, objects, options)
-    publish = build / "publish"
-    subprocess.run(
-        [
-            config.dotnet, "publish", str(project), "-c", "Release", "--output", str(publish),
-            "-p:LuciaEditorNativeReferences=" + str(references),
-            "-p:ArtifactsPath=" + str(build / "artifacts"),
-            "-p:WasmCachePath=" + str((build / "emscripten-cache").resolve()),
-            "-p:WasmRunWasmOpt=" + ("false" if config.keep_symbols else "true"),
-        ],
-        check=True,
-    )
+    packages = sorted(config.material_cache.rglob("*.shaderpkg"))
+    # Preview packages are fetched separately from the native module. Validate
+    # their bytes during publish and join before touching the staged framework.
+    # Release builds can embed package data and must finish stripping first.
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        validation = None
+        if config.preview_link:
+            validation = worker.submit(strip_preview_shaders, build, reflector, packages, StripShaderPkgSpirv)
+        else:
+            StripShaderPkgSpirv(reflector, packages)
+        objects.append(compiler_libcxx(config.link[1]))
+        references = write_link_inputs(build, objects, options, preview_assets=config.preview_assets)
+        publish = build / "publish"
+        env = managed_link_environment()
+        if config.preview_link:
+            from preview_binaryen import configure
+            configure(env, build)
+        subprocess.run(
+            [
+                config.dotnet, "publish", str(project), "-c", "Release", "--output", str(publish),
+                "-p:LuciaEditorNativeReferences=" + str(references),
+                "-p:ArtifactsPath=" + str(build / "artifacts"),
+                "-p:WasmCachePath=" + str((build / "emscripten-cache").resolve()),
+                *flags,
+            ],
+            check=True, env=env,
+        )
+        if validation is not None:
+            validation.result()
 
-    stage_editor(build, output, shell, project, config.material_cache)
+    stage_editor(build, output, shell, project, config.material_cache, preview_host=config.preview_link)
+    if config.preview_assets:
+        install_preview_assets(config.preview_assets, output.parent / "_framework")
 
 
 def preload_tags(framework):
@@ -502,7 +727,7 @@ def stage_framework(publish, dest):
             path.unlink()
 
 
-def stage_editor(build, output, shell, project, material_cache):
+def stage_editor(build, output, shell, project, material_cache, *, preview_host=False):
     # Leave the SDK publish output intact. Incremental publish can reuse its
     # fingerprinted loader and runtime without copying them again.
     framework = build / "publish" / "wwwroot" / "_framework"
@@ -513,7 +738,9 @@ def stage_editor(build, output, shell, project, material_cache):
         raise ValueError("Expected one .NET native editor data package")
     patch_glue(staged_framework, native_packages[0])
     stage_shader_programs(material_cache, staged_framework / "shader-programs")
-    shutil.copy2(project.with_name("main.mjs"), output.with_name("WebEditorManaged.mjs"))
+    # WebEditorHostModule already staged the preview module with its revision.
+    if not preview_host:
+        shutil.copy2(project.with_name("main.mjs"), output.with_name("WebEditorManaged.mjs"))
     html = replace_once(shell.read_text(), "</head>", preload_tags(staged_framework) + "\n</head>")
     html = replace_once(html, "{{{ SCRIPT }}}",
                         '<script type="module" src="WebEditorManaged.mjs"></script>')

@@ -1,3 +1,4 @@
+import { localRecovery } from './recovery.mjs';
 const pageModule = globalThis.Module;
 const { canvas, print, printErr } = pageModule;
 const isWebKit = navigator.vendor === 'Apple Computer, Inc.';
@@ -34,8 +35,6 @@ try {
     delete globalThis.geDeliverWebKitInput;
     const installEditorAssets = globalThis.geInstallEditorAssets;
     delete globalThis.geInstallEditorAssets;
-    showProgress('Loading editor assets…');
-    await installEditorAssets(Module);
     const prepareScripts = async () => {
         const assets = getConfig().luciaScriptCompiler;
         const images = await downloadAssemblies(assets);
@@ -49,6 +48,12 @@ try {
         };
     };
     const scriptSession = createScriptSession(Module, prepareScripts);
+    // A background version will enter Play as soon as its project opens.
+    // Overlap only network work. Mono installation still happens between ticks.
+    if (parent !== window && document.querySelector('meta[name="lucia-versions"]')?.dataset.role === 'preview')
+        scriptSession.prefetch();
+    showProgress('Loading editor assets…');
+    await installEditorAssets(Module);
     Module.webScriptSession = scriptSession;
     globalThis.Module = Module;
     if (!navigator.locks)
@@ -81,27 +86,66 @@ try {
     // WebKit forwards WebGPU commands and bind-group destruction to its GPU process.
     // Yield to that process between frames so a costly view cannot fill the IPC buffer.
     const webKitContext = isWebKit ? canvas.getContext('webgpu') : null;
+    const live = connectVersions(scriptSession, scheduleFrame, Module);
+    const recovery = localRecovery(Module);
+    const foreground = live && !isWebKit ? previewQueue(canvas) : null;
+    // Slow startup draws can take longer than the entire warmup interval.
+    // Leave room for the visible game after each draw, even in that case.
+    let nextWarmDraw = 0;
+    // The web editor queues the startup scene on tick eight. Avoid building
+    // pipelines for the empty view in a hidden preview before then.
+    let startupTicks = 7;
     async function frame() {
+        const started = live?.warming ? performance.now() : undefined;
         try {
             deliverWebKitInput?.();
-            const keepRunning = await Module.ccall('GeTickEditor', 'boolean', [], [], { async: true });
+            const throttle = started !== undefined && foreground;
+            let pending = throttle ? foreground.deferDraw(started) : false;
+            const preparing = live?.preparing && !isWebKit;
+            if (preparing) {
+                pending = startupTicks > 0 || performance.now() < nextWarmDraw;
+                if (startupTicks > 0) --startupTicks;
+            }
+            const keepRunning = await Module.ccall('GeTickEditor', 'boolean', ['boolean'], [pending], { async: true });
+            if (preparing && !pending) nextWarmDraw = performance.now() + 150;
+            if (throttle && !pending) foreground.submitted(performance.now() - started);
+            // Reserve the next refresh before crossing to Mono. If the worker
+            // misses it, resume as soon as the tick finishes, without waiting
+            // another display interval. Never run two engine ticks concurrently.
+            const refresh = keepRunning && scriptSession.running && !isWebKit &&
+                !preparing && !live?.warming && !document.hidden
+                ? new Promise(resolve => requestAnimationFrame(resolve)) : null;
             await scriptSession.runPending();
-            if (keepRunning) {
+            if (live?.pending)
+                await live.boundary();
+            if (keepRunning && recovery && !live?.parked && !live?.pending && !scriptSession.running)
+                await recovery.tick();
+            if (keepRunning && !live?.parked) {
                 const queue = webKitContext?.getConfiguration?.()?.device.queue;
                 if (queue)
                     await queue.onSubmittedWorkDone();
-                scheduleFrame();
-            } else {
+                if (refresh && !live?.warming && !document.hidden)
+                    void refresh.then(frame);
+                else
+                    scheduleFrame(started);
+            } else if (!keepRunning) {
                 await projects.close();
             }
         } catch (error) {
+            live?.failed();
             report(error);
         }
     }
 
-    function scheduleFrame() {
+    function scheduleFrame(started) {
         if (document.hidden)
             setTimeout(frame, 33);
+        // The invisible cross-origin frame may get only one animation callback
+        // per second. Advance startup on a timer until the first switch.
+        else if (live?.preparing)
+            setTimeout(frame, startupTicks > 0 ? 12 : 24);
+        else if (live?.warming)
+            scheduleDuringPreview(frame, window, started);
         else
             requestAnimationFrame(frame);
     }
@@ -109,6 +153,57 @@ try {
 } catch (error) {
     await globalThis.Module?.webEditorProjects?.close();
     report(error);
+}
+
+// A promise belongs to this editor's last submission. Do not await it on the
+// input path. Clear the gate on loss so the renderer can recover its device.
+function previewQueue(canvas) {
+    let pending = false, retryAt = 0, interval = 0;
+    function done() { pending = false; }
+    return {
+        deferDraw(now) {
+            return pending && now < retryAt;
+        },
+        submitted(elapsed, now) {
+            // Queue callbacks can arrive late during Wasm startup. Retry one
+            // draw at a time, backing off if the GPU still hasn't caught up.
+            // Keep at most one completion request in flight.
+            if (pending) {
+                interval = Math.min(96, interval * 2);
+                retryAt = (now ?? performance.now()) + interval;
+                return;
+            }
+            // Probe at half the native frame budget during preview startup.
+            // Avoid polling cheap frames. A moderate tick gets a shorter
+            // first retry in case only the completion callback is delayed.
+            if (elapsed < 8) return;
+            const queue = canvas.getContext('webgpu')?.getConfiguration?.()?.device.queue;
+            if (!queue?.onSubmittedWorkDone) return;
+            pending = true;
+            interval = elapsed < 16 ? 24 : 48;
+            retryAt = (now ?? performance.now()) + interval;
+            queue.onSubmittedWorkDone().then(done, done);
+        },
+    };
+}
+
+// Starting a second WebGPU editor can delay animation callbacks in the visible frame.
+// Race one timer against the next frame only during preview startup. The next pair is
+// scheduled after native and managed work have finished, so ticks never overlap.
+function scheduleDuringPreview(frame, view, started) {
+    let pending = true;
+    function run() {
+        if (!pending) return;
+        pending = false;
+        view.clearTimeout(timer);
+        view.cancelAnimationFrame(animation);
+        frame();
+    }
+    const animation = view.requestAnimationFrame(run);
+    // Count work already spent on this frame. Retain a yield for input and rendering
+    // even when a native or script tick exhausted the fallback interval.
+    const elapsed = started === undefined ? 0 : view.performance.now() - started;
+    const timer = view.setTimeout(run, Math.max(4, 17 - elapsed));
 }
 
 async function downloadAssemblies(assets, concurrency = 6) {
@@ -143,6 +238,9 @@ function createScriptSession(module, prepareScripts) {
     let preparingStart;
     let pending;
     let running = false;
+    let activeSource;
+    let firstTick = false;
+    let startupError = false;
     const reportScriptError = diagnostic =>
         module.ccall('GeReportBrowserScriptError', null, ['string'], [diagnostic]);
 
@@ -161,7 +259,33 @@ function createScriptSession(module, prepareScripts) {
     // C++ copies requests into this slot while the native frame is on the
     // stack. All managed calls run after that frame has returned to JavaScript.
     return {
+        get loading() { return Boolean(preparingStart); },
+        get running() { return running; },
+        get failed() { return startupError; },
+        holdTicks: false,
+        prefetch() {
+            if (scripts || compilerDownload) return;
+            const download = compilerDownload = prepareScripts();
+            void download.catch(() => {
+                if (compilerDownload === download) compilerDownload = undefined;
+            });
+        },
+        async capture(includeEmpty = false) {
+            if (!running) return null;
+            const record = await dispatch(scripts.CapturePreview);
+            if (!record) throw new Error('Capture failed');
+            const { systems, skipped } = JSON.parse(record);
+            if (!includeEmpty && !systems.length) return { count: 0, skipped };
+            return { record, count: systems.length, skipped, identity: await scriptIdentity(activeSource) };
+        },
+        async restore(packet) {
+            if (!running || !firstTick || packet.identity !== await scriptIdentity(activeSource))
+                return false;
+            firstTick = false;
+            return await dispatch(scripts.RestorePreview, packet.record);
+        },
         start(world, sources) {
+            startupError = false;
             const start = async () => {
                 if (!scripts) {
                     const install = await compilerDownload;
@@ -170,6 +294,7 @@ function createScriptSession(module, prepareScripts) {
                 }
                 const diagnostic = await dispatch(scripts.Compile, sources);
                 if (diagnostic) {
+                    startupError = true;
                     reportScriptError(diagnostic);
                     return;
                 }
@@ -179,6 +304,8 @@ function createScriptSession(module, prepareScripts) {
                 if (!module.ccall('GeBindBrowserScriptComponents', 'boolean', ['number'], [world]))
                     throw new Error('The active scene changed while scripts were compiling.');
                 await dispatch(scripts.Start, world);
+                firstTick = true;
+                activeSource = sources;
             };
             if (scripts) {
                 pending = start;
@@ -199,10 +326,14 @@ function createScriptSession(module, prepareScripts) {
             });
         },
         tick(delta) {
-            if (running && !pending)
+            if (running && !pending && !this.holdTicks) {
+                firstTick = false;
                 pending = () => dispatch(scripts.Tick, delta);
+            }
         },
         requestStop() {
+            activeSource = undefined;
+            firstTick = false;
             if (preparingStart) {
                 preparingStart = undefined;
                 pending = undefined;
@@ -224,6 +355,8 @@ function createScriptSession(module, prepareScripts) {
             try {
                 await operation();
             } catch (error) {
+                startupError = true;
+                activeSource = undefined;
                 reportScriptError(String(error));
                 if (running) {
                     running = false;
@@ -374,4 +507,281 @@ function report(error) {
         status.style.textAlign = 'center';
         status.textContent = error?.message || String(error);
     }
+}
+
+// Called only for an explicit handoff. Source text stays in the editor.
+async function scriptIdentity(source) {
+    const files = Object.entries(JSON.parse(source)).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+    const query = new URLSearchParams(location.search);
+    const data = JSON.stringify([query.get('project'), query.get('scene'), files]);
+    const sum = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(data));
+    return Array.from(new Uint8Array(sum), value => value.toString(16).padStart(2, '0')).join('');
+}
+
+// Only the local session server supplies the parent origin and role, never URL parameters.
+// The transferable port is private to this editor instance. Nothing is written to storage.
+// Every call runs after GeTickEditor and managed work have returned. Never enter
+// the runtime from a message handler while an editor frame is on the stack.
+function nativeVersions(module) {
+    if (typeof module._GePreviewStatus !== 'function') return null;
+    const drafts = typeof module._GePreviewDraft === 'function' && typeof module._GePreviewApplyDraft === 'function';
+    const buffers = drafts && typeof module._GePreviewBuffers === 'function' &&
+        typeof module._GePreviewApplyBuffers === 'function';
+    async function apply(method, record) {
+        module.gePreviewRecord = record;
+        try {
+            return await module.ccall(method, 'boolean', [], [], { async: true });
+        } finally {
+            delete module.gePreviewRecord;
+        }
+    }
+    return {
+        status: () => module._GePreviewStatus(),
+        start: () => module.ccall('GePreviewStart', 'boolean', [], [], { async: true }),
+        capture: () => module.ccall('GePreviewCapture', 'string', [], [], { async: true }),
+        restore: record => apply('GePreviewRestore', record),
+        buffers: buffers ? () => module.ccall('GePreviewBuffers', 'string', [], [], { async: true }) : null,
+        applyBuffers: buffers ? record => apply('GePreviewApplyBuffers', record) : null,
+        draft: drafts ? () => module.ccall('GePreviewDraft', 'string', [], [], { async: true }) : null,
+        applyDraft: drafts ? record => apply('GePreviewApplyDraft', record) : null,
+    };
+}
+
+function connectVersions(session, schedule, module) {
+    const config = document.querySelector('meta[name="lucia-versions"]');
+    if (!config || parent === window || !/^http:\/\/127\.0\.0\.1:[0-9]{1,5}$/.test(config.content))
+        return null;
+    const { port1: port, port2: peer } = new MessageChannel();
+    const world = nativeVersions(module);
+    const bridge = versionBridge(session, schedule, config.dataset.role, data => port.postMessage(data), world);
+    port.onmessage = event => bridge.command(event.data);
+    parent.postMessage(world?.buffers ? 'lucia-versions/4' : world?.draft ? 'lucia-versions/3' : world ? 'lucia-versions/2' : 'lucia-versions/1', config.content, [peer]);
+    return bridge;
+}
+
+function versionBridge(session, schedule, role, send, world = null) {
+    let parked = false;
+    let request = null;
+    let incoming = null;
+    let used = false;
+    let busy = false;
+    let primed = false;
+    let playing = false;
+    let warming = false;
+    let poll = 0;
+    const maxWorld = 16 * 1024 * 1024;
+    function validWorld(record) {
+        return typeof record === 'string' && record.length > 0 && record.length <= maxWorld;
+    }
+    function validBuffers(record) {
+        return typeof record === 'string' && record.length > 0 && record.length <= 2 * 1024 * 1024;
+    }
+    function validScripts(packet) {
+        return typeof packet.record === 'string' && packet.record.length <= 1048576 &&
+            /^[a-f0-9]{64}$/.test(packet.identity);
+    }
+    function announce(status) {
+        const next = status === 2 || status === 3;
+        if ((next || status === 0) && next !== playing) {
+            playing = next;
+            send({ type: 'play', playing });
+        }
+    }
+
+    async function activate(packet) {
+        // Only a background Play that has returned to the frame boundary can consume this packet.
+        used = busy = true;
+        try {
+            if (!validWorld(packet?.world) || Boolean(packet.record) !== session.running ||
+                (session.running && !validScripts(packet)) || !await world.restore(packet.world) ||
+                (session.running && !await session.restore(packet)) ||
+                (packet.buffers !== undefined && (!validBuffers(packet.buffers) || !world.applyBuffers ||
+                    !await world.applyBuffers(packet.buffers)))) {
+                failed();
+                return;
+            }
+            session.holdTicks = false;
+            parked = primed = false;
+            schedule();
+            send({ type: 'active' });
+        } catch {
+            failed();
+        } finally {
+            busy = false;
+        }
+    }
+
+    function failed() {
+        incoming = request = null;
+        send({ type: 'failed' });
+    }
+    return {
+        get pending() {
+            if (request || (incoming && (session.running || session.failed))) return true;
+            // Do not call into native code on every frame. This monitor exists only in a paired original.
+            if (world && role === 'original' && --poll <= 0) {
+                poll = 12;
+                return true;
+            }
+            return false;
+        },
+        get parked() { return parked; },
+        get preparing() { return role === 'preview' && !used && !parked; },
+        get warming() { return warming && playing && !parked; },
+        failed,
+        command(message) {
+            if (!message) return;
+            if (world && role === 'original' && message.type === 'warming') {
+                warming = message.enabled === true;
+                return;
+            }
+            if (message.type === 'draft' && role === 'original' && world?.draft && !request && !parked) {
+                request = { draftOnly: true };
+                return;
+            }
+            if (world && role === 'preview' && !used && !request && !busy) {
+                if (message.type === 'prime' && !primed) {
+                    session.holdTicks = true;
+                    request = { prime: true, draft: message.draft, started: false, sceneDeadline: performance.now() + 60_000 };
+                    if (parked) {
+                        parked = false;
+                        schedule();
+                    }
+                    return;
+                }
+                if (message.type === 'activate' && primed && parked)
+                    return activate(message.packet);
+            }
+            if (message.type === 'resume' && !primed) {
+                // A slow capture may still be awaiting the script callback when the host times out.
+                request = null;
+                if (parked) {
+                    parked = false;
+                    schedule();
+                    send({ type: 'active' });
+                }
+                return;
+            }
+            if (request || busy || primed) return;
+            if (message.type === 'park' && !parked) {
+                request = { capture: role === 'original' && message.capture === true, native: message.native === true };
+            } else if (message.type === 'prepare' && role === 'preview' && !busy && !used && !parked) {
+                used = true;
+                const packet = message.packet;
+                if (packet && (session.running || session.loading || !validScripts(packet))) {
+                    failed();
+                    return;
+                }
+                if (message.draft !== undefined || message.buffers !== undefined) {
+                    if (packet || !world?.applyDraft ||
+                        (message.draft !== undefined && !validWorld(message.draft)) ||
+                        (message.buffers !== undefined && (!world.applyBuffers || !validBuffers(message.buffers))))
+                        return failed();
+                    request = { edit: true, draft: message.draft, buffers: message.buffers,
+                        sceneDeadline: performance.now() + 60_000 };
+                    return;
+                }
+                incoming = packet || null;
+                send({ type: incoming ? 'waiting' : 'active' });
+            }
+        },
+        async boundary() {
+            busy = true;
+            try {
+                if (request) {
+                    const pending = request;
+                    if (pending.draftOnly) {
+                        const draft = await world.draft();
+                        if (!validWorld(draft)) throw new Error('Cannot stage scene edits');
+                        if (request !== pending) return;
+                        request = null;
+                        send({ type: 'draft', draft: draft === '{}' ? undefined : draft });
+                        return;
+                    }
+                    if (pending.prime || pending.edit) {
+                        const status = world.status();
+                        // The frame can connect before the project has installed its scene controller.
+                        if (status < 0 && !pending.started && performance.now() < pending.sceneDeadline) return;
+                        if (status < 0 || session.failed || status === 3 || (pending.started && status === 0))
+                            throw new Error('Preview unavailable');
+                        if (!pending.started) {
+                            if (status === 1) return;
+                            if (status !== 0) throw new Error('Preview left Edit mode');
+                            if (pending.draft !== undefined) {
+                                if (!validWorld(pending.draft) || !world.applyDraft ||
+                                    !await world.applyDraft(pending.draft)) throw new Error('Cannot recover scene edits');
+                                pending.draft = undefined;
+                                // Finish the recovered scene's first editor frame before starting gameplay.
+                                if (!pending.edit) return;
+                            }
+                            if (pending.edit) {
+                                if (pending.buffers !== undefined && !await world.applyBuffers(pending.buffers))
+                                    throw new Error('Cannot recover script buffers');
+                                request = null;
+                                send({ type: 'active' });
+                                return;
+                            }
+                            if (!await world.start()) throw new Error('Could not enter Play');
+                            pending.started = true;
+                            return;
+                        }
+                        if (status !== 2 || session.loading) return;
+                        request = null;
+                        parked = primed = true;
+                        send({ type: 'primed' });
+                        return;
+                    }
+                    if (pending.capture && session.loading) {
+                        request = null;
+                        send({ type: 'loading' });
+                        return;
+                    }
+                    let packet = null;
+                    if (pending.capture && world) {
+                        const status = world.status();
+                        if (status === 2 || status === 3) {
+                            if (!pending.native || session.failed) throw new Error('Preview incompatible');
+                            const record = await world.capture();
+                            if (!validWorld(record)) throw new Error('World unavailable');
+                            packet = { ...await session.capture(true), world: record };
+                        } else if (status !== 0 || pending.native) {
+                            throw new Error('Play changed during switch');
+                        } else if (world.draft) {
+                            const draft = await world.draft();
+                            if (!validWorld(draft)) throw new Error('Cannot stage scene edits');
+                            if (draft !== '{}') packet = { draft };
+                        }
+                        // Capture text at the switch. Users can keep editing after the scene was staged.
+                        if (world.buffers) {
+                            const buffers = await world.buffers();
+                            if (!validBuffers(buffers)) throw new Error('Cannot read script buffers');
+                            if (buffers !== '[]') packet = { ...packet, buffers };
+                        }
+                    } else if (pending.capture) {
+                        packet = await session.capture();
+                    }
+                    if (request !== pending) return;
+                    request = null;
+                    parked = true;
+                    send({ type: 'parked', packet });
+                } else if (incoming && (session.running || session.failed)) {
+                    const packet = incoming;
+                    incoming = null;
+                    if (session.failed || !await session.restore(packet)) {
+                        parked = true;
+                        failed();
+                        return;
+                    }
+                    send({ type: 'restored' });
+                } else if (world && role === 'original') {
+                    announce(world.status());
+                }
+            } catch {
+                if (role === 'preview') parked = true;
+                failed();
+            } finally {
+                busy = false;
+            }
+        }
+    };
 }

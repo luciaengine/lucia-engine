@@ -1,15 +1,15 @@
 <UIElement id="LiveTuningRoot" class="live-tuning-panel">
-  <CreatorTabs class="creator-line creator-tabs">
-    <Button id="CreatorPlay" class="small secondary creator-button" text="Tune" tooltip="Adjust live settings, run saved playtests and take notes. Start the game with Play in the toolbar.">
+  <CreatorTabs class="inspector-subtab-row creator-tabs">
+    <Button id="CreatorPlay" class="segmented-button" text="Tune" tooltip="Adjust live settings, run saved playtests and take notes. Start the game with Play in the toolbar.">
       <UIElement class="button-glyph creator-tune-icon" />
     </Button>
-    <Button id="CreatorAssets" class="small secondary creator-button" text="Assets" tooltip="Create and replace assets">
+    <Button id="CreatorAssets" class="segmented-button" text="Assets" tooltip="Create and replace assets">
       <UIElement class="button-glyph creator-assets-icon" />
     </Button>
-    <Button id="CreatorVersions" class="small secondary creator-button" text="Project" tooltip="Games, revisions and backups">
+    <Button id="CreatorVersions" class="segmented-button" text="Project" tooltip="Games, revisions and backups">
       <UIElement class="button-glyph creator-project-icon" />
     </Button>
-    <Button id="CreatorTeam" class="small secondary creator-button" text="Team" tooltip="Team and shared directions">
+    <Button id="CreatorTeam" class="segmented-button" text="Team" tooltip="Team and shared directions">
       <UIElement class="button-glyph creator-team-icon" />
     </Button>
   </CreatorTabs>

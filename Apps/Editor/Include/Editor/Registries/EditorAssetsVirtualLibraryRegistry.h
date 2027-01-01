@@ -13,6 +13,11 @@
 #include <string_view>
 #include <vector>
 
+namespace GameEngine
+{
+struct EditorContext;
+}
+
 namespace GameEngine::Editor
 {
 
@@ -119,6 +124,20 @@ public:
         const std::filesystem::path& /*projectAssetsRoot*/)
     {
         return {};
+    }
+
+    /// The browser supplies its live scene and undo stack. Keep the two-argument
+    /// hooks for libraries that only need paths.
+    virtual void ActivateInEditor(std::string_view uri, const std::filesystem::path& root,
+                                  const EditorContext* /*context*/)
+    {
+        OnActivateItem(uri, root);
+    }
+
+    virtual std::vector<VirtualLibraryContextAction> ContextActionsInEditor(
+        std::string_view uri, const std::filesystem::path& root, const EditorContext* /*context*/)
+    {
+        return GetContextActions(uri, root);
     }
 };
 

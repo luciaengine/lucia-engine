@@ -116,8 +116,18 @@ void SceneDocumentManager::SetChangeNotifications(EditorChangeNotifications* not
     Subscribe();
 }
 
+#if defined(__EMSCRIPTEN__)
+// Avoid serializing a stationary dirty scene every second. The browser
+// recovery reader samples this on the editor thread between frames.
+static uint64_t s_RecoveryRevision = 0;
+uint64_t WebSceneRecoveryRevision() { return s_RecoveryRevision; }
+#endif
+
 void SceneDocumentManager::MarkDirty()
 {
+#if defined(__EMSCRIPTEN__)
+    ++s_RecoveryRevision;
+#endif
     if (HistoryMutationScope::IsRestoringFor(m_History))
         m_DirtyRefreshPending = true;
     else if (!m_History || !m_History->MarkDocumentChanged(this))
@@ -129,6 +139,9 @@ void SceneDocumentManager::MarkDirty()
 
 void SceneDocumentManager::MarkClean()
 {
+#if defined(__EMSCRIPTEN__)
+    ++s_RecoveryRevision;
+#endif
     if (m_Dirty)
         Logger::Log::Debug("SceneDocumentManager: scene marked clean");
     m_Dirty = false;
@@ -146,6 +159,9 @@ void SceneDocumentManager::RefreshDirtyState()
 
 void SceneDocumentManager::OnHistoryChanged()
 {
+#if defined(__EMSCRIPTEN__)
+    ++s_RecoveryRevision;
+#endif
     if (!m_History || m_History->HasOpenInteractiveEdit())
         return;
     m_DirtyRefreshPending = false;

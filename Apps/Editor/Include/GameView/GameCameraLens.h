@@ -5,6 +5,8 @@
 
 #include <cmath>
 
+#include <chrono>
+
 namespace GameEngine::Editor
 {
 class EditorChangeNotifications;
@@ -25,6 +27,8 @@ struct GameCameraFrame
     uint32_t ViewId = 0;
     float VerticalDegrees = 0;
     bool WaitingForExtraction = false;
+    // Start of this frame's successful declaration, or zero when unavailable.
+    std::chrono::steady_clock::time_point DeclarationStart{};
 };
 
 /// One interactive edit. The history target stores only the vertical angle, so

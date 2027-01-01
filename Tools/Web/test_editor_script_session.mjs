@@ -91,3 +91,40 @@ test('each script entry owns a separate dispatch until the managed worker return
     assert.deepEqual(order, ['compile 1', 'end 1', 'start 2', 'end 2', 'tick 3', 'end 3', 'stop 4', 'end 4']);
     assert.equal(session.requestStop(), true);
 });
+
+test('preview prefetch shares the download and defers installation to the Play boundary', async () => {
+    const calls = [];
+    const engine = { ccall: () => 1 };
+    const session = createScriptSession(engine, async () => {
+        calls.push('fetch');
+        return () => {
+            calls.push('install');
+            return { Compile() {}, Start() { calls.push('start'); } };
+        };
+    });
+    session.prefetch();
+    session.prefetch();
+    await session.runPending();
+    assert.deepEqual(calls, ['fetch']);
+    session.start(1, 'source');
+    await Promise.resolve();
+    assert.deepEqual(calls, ['fetch']);
+    await session.runPending();
+    session.prefetch();
+    assert.deepEqual(calls, ['fetch', 'install', 'start']);
+});
+
+test('failed speculative download can retry on Play', async () => {
+    let attempts = 0;
+    const session = createScriptSession({ ccall: () => 1 }, async () => {
+        if (++attempts === 1) throw new Error('offline');
+        return () => ({ Compile() {}, Start() {} });
+    });
+    session.prefetch();
+    await Promise.resolve();
+    session.start(1, 'source');
+    await Promise.resolve();
+    await session.runPending();
+    assert.equal(attempts, 2);
+    assert.equal(session.running, true);
+});

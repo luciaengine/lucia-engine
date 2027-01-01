@@ -54,6 +54,12 @@ public:
         std::string_view virtualUri,
         const std::filesystem::path& projectAssetsRoot) override;
 
+    void ActivateInEditor(std::string_view virtualUri, const std::filesystem::path& projectAssetsRoot,
+                          const EditorContext* context) override;
+    std::vector<Editor::VirtualLibraryContextAction> ContextActionsInEditor(
+        std::string_view virtualUri, const std::filesystem::path& projectAssetsRoot,
+        const EditorContext* context) override;
+
 private:
     struct WorkItem
     {

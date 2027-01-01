@@ -112,6 +112,7 @@ namespace GameEngine.Scripting.Runtime
             }
 
             public string Name => m_system.GetType().FullName ?? m_system.GetType().Name;
+            public IGameSystemPreviewState? PreviewState => m_created ? m_system as IGameSystemPreviewState : null;
             public int Order => m_system.Order;
             public bool Enabled => m_system.Enabled;
             public string[]? RunAfter { get; }
@@ -473,6 +474,32 @@ namespace GameEngine.Scripting.Runtime
         private static void PublishExecutionOrderLocked()
         {
             System.Threading.Volatile.Write(ref s_executionOrder, s_systems.ToArray());
+        }
+
+        // The editor borrows the current systems for one paused command. Never call game code
+        // under s_lock or cache the instances across a collectible assembly swap.
+        internal static object? GetPreviewSystems(List<IGameSystemPreviewState> systems, out int skipped)
+        {
+            lock (s_lock)
+            {
+                skipped = 0;
+                if (!s_initialized)
+                    return null;
+                foreach (var entry in s_executionOrder)
+                {
+                    if (entry is GameSystemEntry { PreviewState: { } state })
+                        systems.Add(state);
+                    else
+                        ++skipped;
+                }
+                return s_executionOrder;
+            }
+        }
+
+        internal static bool IsCurrentPreview(object? order)
+        {
+            lock (s_lock)
+                return ReferenceEquals(order, s_initialized ? s_executionOrder : null);
         }
 
         /// <summary>

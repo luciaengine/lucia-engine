@@ -21,6 +21,30 @@ TEST(MaterialCookVariants, MaskAddsMeshDepthPassWithoutChangingOpaqueRows)
     EXPECT_EQ(masked[1].VertexFlags, VertexAttributeFlags::SkinnedMesh);
 }
 
+TEST(MaterialCookVariants, WebDefaultCoversTheStaticVertexColourMeshAndItsCrossfadeOnce)
+{
+    auto rows = SelectVariantRequests(kMeshVariants, {}, kDepthMaskRows, MaterialAlphaMode::Opaque);
+    ExpandVertexColorVariants(rows, true);
+    const auto count = rows.size();
+    AddWebDefaultMeshVariants(rows);
+    AddWebDefaultMeshVariants(rows);
+    constexpr auto plain = VertexAttributeFlags::StandardMesh;
+    constexpr auto colour = plain | VertexAttributeFlags::HasColor;
+    constexpr auto instanced = MaterialKeyword::Instanced;
+    constexpr auto fade = MaterialKeyword::LodCrossfade;
+    const auto matches = [&](MaterialKeyword pass, VertexAttributeFlags layout) {
+        return std::count_if(rows.begin(), rows.end(), [&](const VariantRequest& row) {
+            return row.PassKeywords == pass && row.VertexFlags == layout;
+        });
+    };
+    EXPECT_EQ(matches(instanced, colour), 1);
+    EXPECT_EQ(matches(instanced | fade, colour), 1);
+    EXPECT_EQ(matches(instanced | fade | MaterialKeyword::DepthOnlyFragment, plain), 1);
+    EXPECT_EQ(matches(instanced | fade | MaterialKeyword::Shadows | MaterialKeyword::ForwardPlus |
+                          MaterialKeyword::IBL | MaterialKeyword::HeightFog, colour), 1);
+    EXPECT_EQ(rows.size(), count + 4u);
+}
+
 TEST(MaterialCookVariants, ContributorMaskKeepsItsGeometryContract)
 {
     const VariantRequest mesh[] = {{"mesh", MaterialKeyword::Shadows, VertexAttributeFlags::SkinnedMesh}};
@@ -70,6 +94,19 @@ TEST(MaterialCookVariants, AWebAssetPreviewKeepsVertexColorWithoutClusterLightin
     EXPECT_EQ(rows[3].PassKeywords, previews[0]);
     ExpandVertexColorVariants(ignoring, false, previews);
     EXPECT_EQ(ignoring.size(), 3u);
+}
+
+TEST(MaterialCookVariants, MaskedFoliagePreviewKeepsVertexColorAfterAddingMaterialKeywords)
+{
+    const MaterialKeyword previews[] = {MaterialKeyword::Instanced};
+    constexpr auto layout = VertexAttributeFlags::StandardMeshWithTangent;
+    std::vector<VariantRequest> rows = {{"preview", previews[0], layout}};
+    AddMaterialKeywords(rows, MaterialKeyword::AlphaTest);
+    ExpandVertexColorVariants(rows, true, previews, MaterialKeyword::AlphaTest);
+    ExpandVertexColorVariants(rows, true, previews, MaterialKeyword::AlphaTest);
+    ASSERT_EQ(rows.size(), 2u);
+    EXPECT_EQ(rows[1].PassKeywords, previews[0] | MaterialKeyword::AlphaTest);
+    EXPECT_EQ(rows[1].VertexFlags, layout | VertexAttributeFlags::HasColor);
 }
 
 TEST(MaterialCookVariants, AMaterialReadingVertexColourCooksTheColourStreamRows)
