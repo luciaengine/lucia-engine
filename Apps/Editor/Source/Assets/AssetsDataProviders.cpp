@@ -1435,7 +1435,7 @@ void AssetsGridDataProvider::IndexItemForSearch(Item& item, const TagSortKeyReso
 {
     item.searchName = ToLowerAscii(item.label);
     item.searchType = ToLowerAscii(item.type);
-    item.searchPath = ToLowerAscii(item.path.generic_string());
+    item.searchPath = item.virtualUri.empty() ? ToLowerAscii(item.path.generic_string()) : ToLowerAscii(item.virtualUri);
 
     std::string extension = LowerCaseExtension(item.path);
     if (!extension.empty())
@@ -2136,6 +2136,15 @@ void AssetsGridDataProvider::LoadVirtualItems(const std::vector<VirtualGridItem>
         m_AllItems.emplace_back(std::move(up));
     }
 
+    AppendVirtualItems(items, usedIds);
+    ApplyFilter();
+    ApplySort(m_Sort);
+    RebuildIndexById();
+    MarkAllChanged();
+}
+
+void AssetsGridDataProvider::AppendVirtualItems(const std::vector<VirtualGridItem>& items, FastHashSet<GridId>& usedIds)
+{
     for (const auto& src : items)
     {
         Item item{};
@@ -2173,17 +2182,11 @@ void AssetsGridDataProvider::LoadVirtualItems(const std::vector<VirtualGridItem>
                 }
             }
         }
-        item.path = (!src.IsDir && !src.ThumbnailPath.empty())
-                        ? src.ThumbnailPath
-                        : std::filesystem::path(src.VirtualUri);
+        // Only folders navigate by path. A leaf has no image path until its library supplies one.
+        item.path = src.IsDir ? std::filesystem::path(src.VirtualUri) : src.ThumbnailPath;
         IndexItemForSearch(item, m_TagSortKeyResolver);
         m_AllItems.emplace_back(std::move(item));
     }
-
-    ApplyFilter();
-    ApplySort(m_Sort);
-    RebuildIndexById();
-    MarkAllChanged();
 }
 
 void AssetsGridDataProvider::LoadFilesAndVirtualItems(const std::vector<std::filesystem::path>& files,
@@ -2272,49 +2275,7 @@ void AssetsGridDataProvider::LoadFilesAndVirtualItems(const std::vector<std::fil
         m_AllItems.emplace_back(std::move(item));
     }
 
-    for (const auto& src : virtualItems)
-    {
-        Item item{};
-        const uint64_t rawHash = StableHashPath(std::filesystem::path(src.VirtualUri)) & 0x7FFFFFFFFFFFFFFFull;
-        GridId gid = rawHash == 0 ? 1 : static_cast<GridId>(rawHash);
-        while (usedIds.find(gid) != usedIds.end())
-        {
-            gid = (gid + 1ull) & 0x7FFFFFFFFFFFFFFFull;
-            if (gid == 0)
-                gid = 1;
-        }
-        usedIds.insert(gid);
-        item.id = gid;
-        item.label = src.Label;
-        item.type = src.TypeKey.empty() ? (src.IsDir ? "Folder" : "Preset") : src.TypeKey;
-        item.isDir = src.IsDir;
-        item.virtualUri = src.VirtualUri;
-        item.projectAssetPath = src.ProjectAssetPath;
-        item.searchTagsExtra = src.SearchTags;
-        if (!src.IsDir)
-        {
-            if (src.LastModified.has_value())
-            {
-                item.lastWriteTime = *src.LastModified;
-                item.hasLastWriteTime = true;
-            }
-            else if (!src.ProjectAssetPath.empty())
-            {
-                std::error_code ecWt;
-                const auto wt = std::filesystem::last_write_time(src.ProjectAssetPath, ecWt);
-                if (!ecWt)
-                {
-                    item.lastWriteTime = wt;
-                    item.hasLastWriteTime = true;
-                }
-            }
-        }
-        item.path = (!src.IsDir && !src.ThumbnailPath.empty())
-                        ? src.ThumbnailPath
-                        : std::filesystem::path(src.VirtualUri);
-        IndexItemForSearch(item, m_TagSortKeyResolver);
-        m_AllItems.emplace_back(std::move(item));
-    }
+    AppendVirtualItems(virtualItems, usedIds);
 
     auto byNameAsc = [](const Item& a, const Item& b) { return a.label < b.label; };
     std::sort(m_AllItems.begin(), m_AllItems.end(), byNameAsc);
@@ -2359,12 +2320,14 @@ bool AssetsGridDataProvider::UpdateVirtualItemThumbnail(const std::string& virtu
     {
         if (!item.isDir && item.virtualUri == virtualUri)
         {
+            if (!item.path.empty())
+                m_IdByPath.erase(AssetPathKey(item.path));
             item.path = thumbPath;
+            m_IdByPath[AssetPathKey(thumbPath)] = item.id;
+            MarkChanged(item.id);
             updated = true;
         }
     }
-    if (updated)
-        RebuildIndexById();
     return updated;
 }
 

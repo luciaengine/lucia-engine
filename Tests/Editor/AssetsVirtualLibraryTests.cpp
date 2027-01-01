@@ -239,6 +239,42 @@ TEST_F(AssetsVirtualLibraryTest, GridProviderLoadsVirtualItemsFiltersAndUpdatesT
     EXPECT_EQ(grid.GetVirtualUri(grid.GetItemId(1)), "testvlib://materials/item/cliff_side");
 }
 
+TEST_F(AssetsVirtualLibraryTest, ProceduralThumbnailKeepsItsUriAndRepaintsOnlyTheCompletedItem)
+{
+    AssetsGridDataProvider grid;
+    AssetsListDataProvider list(&grid);
+    AssetsGridDataProvider::VirtualGridItem tree{
+        "presetlib://species/item/42:Oak", "Oak", "tree", {}, {}, {}, {}, false};
+    const AssetsGridDataProvider::VirtualGridItem folder{
+        "presetlib://objects/plants", "Trees & Plants", "Folder", {}, {}, {}, {}, true};
+
+    grid.LoadVirtualItems({folder, tree});
+    ASSERT_EQ(grid.GetItemCount(), 2);
+    EXPECT_EQ(grid.GetPath(grid.GetItemId(0)), std::filesystem::path(folder.VirtualUri));
+    const GridId id = grid.GetItemId(1);
+    EXPECT_EQ(list.GetVirtualUri(id), tree.VirtualUri);
+    EXPECT_TRUE(grid.GetPath(id).empty());
+    EXPECT_TRUE(list.GetPath(id).empty());
+
+    const auto version = grid.GetChangeVersion();
+    tree.ThumbnailPath = m_Dir.Path() / "42.tga";
+    ASSERT_TRUE(grid.UpdateVirtualItemThumbnail(tree.VirtualUri, tree.ThumbnailPath));
+    EXPECT_EQ(grid.GetVirtualUri(id), tree.VirtualUri);
+    EXPECT_EQ(list.GetPath(id), tree.ThumbnailPath);
+    ListChangeSet changes;
+    list.ConsumeChanges(version, changes);
+    EXPECT_EQ(changes.Kind, ChangeSetKind::Subset);
+    EXPECT_EQ(changes.Ids, std::vector<ListId>{id});
+
+    grid.LoadVirtualItems({tree});
+    ASSERT_EQ(grid.GetItemCount(), 1);
+    EXPECT_EQ(grid.GetItemId(0), id);
+    EXPECT_EQ(grid.GetPath(id), tree.ThumbnailPath);
+    grid.SetSearchField(AssetsSearchField::Path);
+    grid.SetSearchQuery("species/item/");
+    EXPECT_EQ(list.GetItemCount(), 1);
+}
+
 namespace
 {
 bool IsValidUtf8(std::string_view s)
@@ -355,6 +391,7 @@ TEST_F(AssetsVirtualLibraryTest, LoadFilesAndVirtualItemsPreservesMixedMetadataA
         else
         {
             foundVirtual = (vUri == vItem.VirtualUri);
+            EXPECT_TRUE(grid.GetPath(id).empty());
             EXPECT_EQ(grid.GetProjectAssetPath(id), bakedFile);
             std::filesystem::file_time_type mtime{};
             EXPECT_TRUE(grid.TryGetLastWriteTime(id, mtime));

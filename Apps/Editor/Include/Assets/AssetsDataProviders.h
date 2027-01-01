@@ -320,6 +320,7 @@ private:
     // parent directory matches m_CurrentDir. Called from ApplyDirectoryScan after
     // the filesystem walk; safe to call with no tracker bound (no-op).
     void InjectPhantomsForCurrentDir(FastHashSet<GridId>& usedIds);
+    void AppendVirtualItems(const std::vector<VirtualGridItem>& items, FastHashSet<GridId>& usedIds);
     void ApplyFilter();
     static void IndexItemForSearch(Item& item, const TagSortKeyResolver& tags);
     void BuildProjectSearchSnapshot();

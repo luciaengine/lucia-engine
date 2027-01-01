@@ -817,6 +817,22 @@ std::string ReadAllText(const std::filesystem::path& path)
 
 } // namespace
 
+TEST_F(ProcThreeTreeTest, NativeRecipeThumbnailsMatchTheFullCatalogBySpecies)
+{
+    CatalogFilterResult native;
+    ASSERT_TRUE(FilterNativeCatalog({}, native));
+    ASSERT_EQ(native.Items.size(), NativeSpeciesCount());
+    ASSERT_FALSE(native.Items.empty());
+    EXPECT_EQ(NativeCatalogThumbnailIndex(-1), -1);
+    EXPECT_EQ(NativeCatalogThumbnailIndex(static_cast<int32_t>(native.Items.size())), -1);
+    for (const auto& entry : native.Items)
+    {
+        const int32_t expected = ProcThreeTreeRuntime::Get().FindCatalogIdBySpecies(entry.Name);
+        ASSERT_GE(expected, 0) << entry.Name;
+        ASSERT_EQ(NativeCatalogThumbnailIndex(entry.Id), expected) << entry.Name;
+    }
+}
+
 TEST_F(ProcThreeTreeTest, CatalogThumbnailSlotMappingAndAtlasFiles)
 {
     EXPECT_FALSE(TryResolveCatalogThumbSlot(-1).has_value());

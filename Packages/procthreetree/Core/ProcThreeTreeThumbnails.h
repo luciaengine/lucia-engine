@@ -110,8 +110,38 @@ inline constexpr std::array<PresetVisualInfo, 9> kShaderPresetVisuals = {{
      "Swept coastal canopy with sunlit ochre-warmed bark relief."},
 }};
 
+/// Map the native recipe order to the full catalog's thumbnail order without changing preset URIs.
+inline constexpr int32_t NativeCatalogThumbnailIndex(int32_t recipeId)
+{
+    if (recipeId < 0)
+        return -1;
+
+    // Both catalogs keep the same order within each group. Each pair marks the
+    // end (exclusive) of a native group and its first tile in the packed sheets.
+    struct Group
+    {
+        int32_t End;
+        int32_t FirstTile;
+    };
+    constexpr std::array<Group, 14> kGroups = {{
+        {210, 0}, {456, 230}, {496, 498}, {517, 542}, {553, 568}, {561, 616}, {1457, 640},
+        {1479, 476}, {1483, 538}, {1495, 604}, {1511, 624}, {1531, 210}, {1536, 563}, {2137, 1536},
+    }};
+    int32_t firstRecipe = 0;
+    for (const Group& group : kGroups)
+    {
+        if (recipeId < group.End)
+            return group.FirstTile + (recipeId - firstRecipe);
+        firstRecipe = group.End;
+    }
+    return -1;
+}
+
 inline std::optional<CatalogThumbSlot> TryResolveCatalogThumbSlot(int32_t catalogId)
 {
+#if !GE_PROCTHREETREE_HAS_JS_RUNTIME
+    catalogId = NativeCatalogThumbnailIndex(catalogId);
+#endif
     if (catalogId < 0 || catalogId >= kCatalogThumbCatalogCount)
         return std::nullopt;
     const int32_t page = catalogId / kCatalogThumbAtlasTilesPerPage;
