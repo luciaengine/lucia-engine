@@ -3414,6 +3414,15 @@ TEST(AiAssistantPanelTests, TuneTabStaysDistinctFromPlayAndFitsOneLineAtEveryWid
     auto* ui = page.Page->GetOwnerManager();
     page.Close();
     auto* root = ui->GetRootElement();
+    // The standalone harness has no editor theme. Use the same row and button
+    // styles that the import inspector supplies to the running editor.
+    const auto fixtures = LocalClaudeSession::TestDirectory() / "AiAssistantPanelFixtures";
+    for (const char* name : {"Button.css", "inspector.css"})
+    {
+        std::ifstream file(fixtures / name, std::ios::binary);
+        ASSERT_TRUE(file) << name;
+        ASSERT_TRUE(page.AddAncestorSheet(std::string(std::istreambuf_iterator<char>(file), {}))) << name;
+    }
     root->RequestSubtreeStyleAssetPath("Editor/UI/panels/LiveTuningPanel.css", "ai-assistant");
     ASSERT_TRUE(ui->InstantiateLayoutChildrenFromAssetPath(root, "ai-assistant:Editor/UI/panels/LiveTuningPanel.uxml"));
     auto* tune = root->FindById<Button>("CreatorPlay"_sid).Get();

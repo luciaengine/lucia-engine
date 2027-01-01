@@ -497,6 +497,12 @@ ge_stage_test_asset(AiAssistantPanelTests
 # The editor's theme tokens: the prompt file strip test lays the strip out with the spacing and
 # colors the editor gives it.
 ge_stage_test_asset(AiAssistantPanelTests
+    "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/theme/inspector.css"
+    "AiAssistantPanelFixtures/inspector.css")
+ge_stage_test_asset(AiAssistantPanelTests
+    "${CMAKE_SOURCE_DIR}/Engine/Modules/UI/Assets/UI/controls/Button.css"
+    "AiAssistantPanelFixtures/Button.css")
+ge_stage_test_asset(AiAssistantPanelTests
     "${CMAKE_SOURCE_DIR}/Apps/Editor/Assets/UI/theme/tokens.css"
     "Assets/UI/theme/tokens.css")
 # The setup page's tiles, step rows and fix notices build from these layouts, read from the
