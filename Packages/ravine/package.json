@@ -14,7 +14,7 @@
     }
   ],
   "description": "Standalone real-time procedural rainforest gorge, fractured limestone cliffs, animated waterfall with shallow-water simulation, 3D plunge-pool bubble aeration, volumetric canopy mist, and underwater lens optics. Compiles the MIT-licensed Rust + wgpu 30 + 41 WGSL shader pipeline natively via ravine-ffi.",
-  "enabledByDefault": true,
+  "enabledByDefault": false,
   "assets": "Assets/",
   "modules": [
     {
