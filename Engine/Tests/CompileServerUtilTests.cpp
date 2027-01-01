@@ -261,6 +261,30 @@ TEST(CompileServerUtilTests, StagedHostSearchKeepsANonAsciiFolderName)
     EXPECT_EQ(TestLog::CountLinesContaining(lines, searchedFolder), 1u) << "the error must name the staged folder " << searchedFolder;
 }
 
+TEST(CompileServerUtilTests, BuildCompileServerEnvironmentInjectsBundledDotnetRootAndClearsArchOverrides)
+{
+    const std::vector<std::string> baseEnv = {
+        "PATH=/usr/bin:/bin",
+        "HOME=/Users/example",
+        "DOTNET_ROOT=/old/root",
+        "DOTNET_ROOT_ARM64=/old/arm64",
+        "DOTNET_ROOT_X64=/old/x64",
+        "DOTNET_ROOT(x86)=/old/x86",
+    };
+
+    // Empty bundled root preserves the environment unchanged.
+    EXPECT_EQ(BuildCompileServerEnvironment(baseEnv, {}), baseEnv);
+
+    // Non-empty bundled root strips all DOTNET_ROOT* overrides and injects DOTNET_ROOT.
+    const std::filesystem::path bundled = "/Applications/Lucia Engine/Editor.app/Contents/Resources/Dotnet";
+    const std::vector<std::string> expected = {
+        "PATH=/usr/bin:/bin",
+        "HOME=/Users/example",
+        "DOTNET_ROOT=" + bundled.string(),
+    };
+    EXPECT_EQ(BuildCompileServerEnvironment(baseEnv, bundled), expected);
+}
+
 #ifdef _WIN32
 // A stand-in dotnet.exe under a relative DOTNET_ROOT ("<drive>:RelativeDotnet" when drive-relative) makes the
 // .NET lookup give a relative path. True when the host start is refused and the error names that path.

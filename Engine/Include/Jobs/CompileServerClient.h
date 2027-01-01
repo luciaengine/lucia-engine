@@ -41,6 +41,12 @@ void PruneStaleCompileServerPidFiles(const std::filesystem::path& pidDir);
 /// names the folder and the fix.
 std::filesystem::path FindStagedCompileServerHost(const std::filesystem::path& executableDirectory);
 
+/// Builds the child environment for a bundled CompileServerHost apphost: when bundledDotnetRoot is non-empty,
+/// removes existing DOTNET_ROOT / DOTNET_ROOT_ARM64 / DOTNET_ROOT_X64 / DOTNET_ROOT(x86) entries and appends
+/// DOTNET_ROOT=<bundledDotnetRoot>. Returns baseEnvironment unchanged when bundledDotnetRoot is empty.
+std::vector<std::string> BuildCompileServerEnvironment(const std::vector<std::string>& baseEnvironment,
+                                                       const std::filesystem::path& bundledDotnetRoot);
+
 class CompileServerClient {
 public:
     explicit CompileServerClient(std::unique_ptr<IHotReloadTransport> transport, std::string pipeNameUtf8);

@@ -440,12 +440,6 @@ jobs:
             depot_key: macos-arm64
             preset: macos-arm64-ninja
             xcode: /Applications/Xcode_27.2.app
-          - runner: macos-26-intel
-            arch: x86_64
-            rid: osx-x64
-            depot_key: macos-x64
-            preset: macos-x64-ninja
-            xcode: ''
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 350
     steps:
@@ -560,7 +554,7 @@ jobs:
           key: ${{ steps.vcpkg-cache.outputs.cache-primary-key }}
       - name: Build Release (Steam)
         shell: bash
-        run: cmake --build "$RUNNER_TEMP/lucia-steam-build" --target Editor Player --parallel ${{ matrix.arch == 'x86_64' && 3 || 4 }}
+        run: cmake --build "$RUNNER_TEMP/lucia-steam-build" --target Editor Player --parallel 4
       - name: Stage and validate macOS depot
         shell: bash
         env:
@@ -718,15 +712,11 @@ jobs:
         with:
           name: steam-depot-macos-arm64
           path: ${{ runner.temp }}/depot-archives/macos-arm64
-      - uses: actions/download-artifact@v4
-        with:
-          name: steam-depot-macos-x64
-          path: ${{ runner.temp }}/depot-archives/macos-x64
       - name: Extract POSIX depot archives
         shell: bash
         run: |
           set -euo pipefail
-          for key in linux-x64 macos-arm64 macos-x64; do
+          for key in linux-x64 macos-arm64; do
             mkdir -p "$RUNNER_TEMP/raw-depots/$key"
             tar -xzpf "$RUNNER_TEMP/depot-archives/$key/steam-depot-$key.tar.gz" \
               -C "$RUNNER_TEMP/raw-depots/$key"
@@ -738,12 +728,11 @@ jobs:
           STEAM_APP_ID: ${{ secrets.STEAM_APP_ID }}
           STEAM_DEPOT_WINDOWS_X64: ${{ secrets.STEAM_DEPOT_WINDOWS_X64 }}
           STEAM_DEPOT_MACOS_ARM64: ${{ secrets.STEAM_DEPOT_MACOS_ARM64 }}
-          STEAM_DEPOT_MACOS_X64: ${{ secrets.STEAM_DEPOT_MACOS_X64 }}
           STEAM_DEPOT_LINUX_X64: ${{ secrets.STEAM_DEPOT_LINUX_X64 }}
           STEAM_BRANCH: ${{ inputs.steam_branch }}
         run: |
           set -euo pipefail
-          for var in STEAM_APP_ID STEAM_DEPOT_WINDOWS_X64 STEAM_DEPOT_MACOS_ARM64 STEAM_DEPOT_MACOS_X64 STEAM_DEPOT_LINUX_X64; do
+          for var in STEAM_APP_ID STEAM_DEPOT_WINDOWS_X64 STEAM_DEPOT_MACOS_ARM64 STEAM_DEPOT_LINUX_X64; do
             if [ -z "${!var}" ]; then
               echo "Missing required Steam secret: $var" >&2
               exit 1
@@ -759,8 +748,6 @@ jobs:
             --depot-windows-x64 "$STEAM_DEPOT_WINDOWS_X64" \
             --macos-arm64 "$RUNNER_TEMP/raw-depots/macos-arm64" \
             --depot-macos-arm64 "$STEAM_DEPOT_MACOS_ARM64" \
-            --macos-x64 "$RUNNER_TEMP/raw-depots/macos-x64" \
-            --depot-macos-x64 "$STEAM_DEPOT_MACOS_X64" \
             --linux-x64 "$RUNNER_TEMP/raw-depots/linux-x64" \
             --depot-linux-x64 "$STEAM_DEPOT_LINUX_X64"
       - name: Upload depots via SteamCMD

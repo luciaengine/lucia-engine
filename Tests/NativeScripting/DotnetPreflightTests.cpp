@@ -198,3 +198,24 @@ TEST(DotnetPreflight, DotnetRootOutranksPathScan)
     std::error_code ec;
     fs::remove_all(root, ec);
 }
+
+#if !defined(_WIN32)
+TEST(DotnetPreflight, HomeDotnetFallbackWhenPathAndRootAreEmpty)
+{
+    const fs::path root = MakeTempDir("ge_dotnet_home_fallback");
+    const fs::path fakeHome = root / "home";
+    const fs::path homeDotnet = fakeHome / ".dotnet" / "dotnet";
+    WriteFile(homeDotnet, "#!/bin/sh\n");
+    fs::permissions(homeDotnet, fs::perms::owner_exec, fs::perm_options::add);
+
+    {
+        ScopedEnvOverride noRoot("DOTNET_ROOT", "");
+        ScopedEnvOverride noPath("PATH", "");
+        ScopedEnvOverride home("HOME", fakeHome.string());
+        EXPECT_EQ(GameEngine::NativeScripting::ResolveDotnetExecutable({}), homeDotnet);
+    }
+
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+#endif

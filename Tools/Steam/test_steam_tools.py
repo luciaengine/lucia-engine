@@ -455,6 +455,15 @@ class SteamToolsTests(unittest.TestCase):
             }
             self.assertEqual(actual, expected)
 
+    def test_steam_release_workflow_ships_apple_silicon_only_on_macos(self) -> None:
+        workflow_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "steam-release.yml"
+        workflow = workflow_path.read_text(encoding="utf-8")
+        self.assertIn("macos-arm64", workflow)
+        self.assertIn("xcode-27", workflow)
+        self.assertNotIn("macos-26-intel", workflow)
+        self.assertNotIn("steam-depot-macos-x64", workflow)
+        self.assertNotIn("STEAM_DEPOT_MACOS_X64", workflow)
+
 
 if __name__ == "__main__":
     unittest.main()

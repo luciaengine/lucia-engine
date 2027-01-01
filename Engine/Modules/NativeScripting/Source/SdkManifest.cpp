@@ -12,6 +12,9 @@
 #include <optional>
 #include <string_view>
 #include <vector>
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
 
 namespace GameEngine
 {
@@ -234,6 +237,15 @@ std::filesystem::path ResolveDotnetExecutable(const std::string& recordedPath)
 
     if (std::filesystem::path found = Platform::FindNativeProgramOnPath("dotnet"); !found.empty())
         return found;
+
+#if !defined(_WIN32)
+    if (const char* home = std::getenv("HOME"); home && *home)
+    {
+        const std::filesystem::path candidate = std::filesystem::path(home) / ".dotnet" / "dotnet";
+        if (std::filesystem::is_regular_file(candidate, error) && ::access(candidate.c_str(), X_OK) == 0)
+            return candidate;
+    }
+#endif
 
 #if defined(_WIN32)
     // %ProgramFiles% first (handles non-C: system drives), literal fallbacks

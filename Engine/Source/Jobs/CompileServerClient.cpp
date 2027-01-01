@@ -6,6 +6,7 @@
 #include "Core/ApplicationPaths.h"
 #include "Platform/Process.h"
 #include "Platform/Shell.h"
+#include "Scripting/CoreCLRHost.h"
 #include "Scripting/ScriptTargetFramework.h"
 #include "Types/FlatMap.h"
 #include "Types/PathUtils.h"
@@ -26,6 +27,11 @@
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <crt_externs.h>
+#elif !defined(_WIN32)
+extern char** environ;
+#endif
 #ifdef __linux__
 #include <sys/prctl.h>
 #endif
@@ -413,6 +419,89 @@ void* GetCompileServerEphemeralJobHandleForTests()
     return GetCompileServerHostJobHandleForTests();
 }
 
+static bool EqualsDotnetRootKey(std::string_view key, std::string_view target)
+{
+#ifdef _WIN32
+    if (key.size() != target.size())
+        return false;
+    for (size_t i = 0; i < key.size(); ++i)
+    {
+        unsigned char a = static_cast<unsigned char>(key[i]);
+        unsigned char b = static_cast<unsigned char>(target[i]);
+        if (a >= 'a' && a <= 'z')
+            a = static_cast<unsigned char>(a - 'a' + 'A');
+        if (b >= 'a' && b <= 'z')
+            b = static_cast<unsigned char>(b - 'a' + 'A');
+        if (a != b)
+            return false;
+    }
+    return true;
+#else
+    return key == target;
+#endif
+}
+
+static bool IsDotnetRootOverrideKey(std::string_view key)
+{
+    return EqualsDotnetRootKey(key, "DOTNET_ROOT") || EqualsDotnetRootKey(key, "DOTNET_ROOT_ARM64") ||
+           EqualsDotnetRootKey(key, "DOTNET_ROOT_X64") || EqualsDotnetRootKey(key, "DOTNET_ROOT(x86)");
+}
+
+std::vector<std::string> BuildCompileServerEnvironment(const std::vector<std::string>& baseEnvironment,
+                                                       const std::filesystem::path& bundledDotnetRoot)
+{
+    if (bundledDotnetRoot.empty())
+        return baseEnvironment;
+
+    std::vector<std::string> result;
+    result.reserve(baseEnvironment.size() + 1);
+    for (const std::string& entry : baseEnvironment)
+    {
+        const size_t eq = entry.find('=');
+        const std::string_view key = eq == std::string::npos ? std::string_view(entry) : std::string_view(entry).substr(0, eq);
+        if (IsDotnetRootOverrideKey(key))
+            continue;
+        result.push_back(entry);
+    }
+    result.push_back("DOTNET_ROOT=" + bundledDotnetRoot.string());
+    return result;
+}
+
+#ifdef _WIN32
+static bool IsDotnetRootOverrideKeyW(std::wstring_view key)
+{
+    auto eqCI = [key](const wchar_t* target) {
+        return key.size() == std::wcslen(target) && _wcsnicmp(key.data(), target, key.size()) == 0;
+    };
+    return eqCI(L"DOTNET_ROOT") || eqCI(L"DOTNET_ROOT_ARM64") || eqCI(L"DOTNET_ROOT_X64") || eqCI(L"DOTNET_ROOT(x86)");
+}
+
+static std::vector<wchar_t> BuildWindowsApphostEnvBlock(const std::filesystem::path& bundledDotnetRoot)
+{
+    std::vector<wchar_t> block;
+    LPWCH raw = GetEnvironmentStringsW();
+    if (raw)
+    {
+        for (const wchar_t* p = raw; *p != L'\0'; p += std::wcslen(p) + 1)
+        {
+            const std::wstring_view entry(p);
+            const size_t eq = entry.find(L'=');
+            const std::wstring_view key = eq == std::wstring_view::npos ? entry : entry.substr(0, eq);
+            if (IsDotnetRootOverrideKeyW(key))
+                continue;
+            block.insert(block.end(), entry.begin(), entry.end());
+            block.push_back(L'\0');
+        }
+        FreeEnvironmentStringsW(raw);
+    }
+    const std::wstring dotnetEntry = L"DOTNET_ROOT=" + bundledDotnetRoot.wstring();
+    block.insert(block.end(), dotnetEntry.begin(), dotnetEntry.end());
+    block.push_back(L'\0');
+    block.push_back(L'\0');
+    return block;
+}
+#endif
+
 // Launch the managed CompileServerHost process for the given pipe name.
 static std::optional<LaunchedHost> LaunchCompileServerProcess(const std::filesystem::path& hostDll, const std::string& pipeNameUtf8)
 {
@@ -423,43 +512,64 @@ static std::optional<LaunchedHost> LaunchCompileServerProcess(const std::filesys
     return std::nullopt;
 #else
     const std::string parentPid = std::to_string(Platform::GetCurrentProcessId());
+    const std::filesystem::path bundledDotnetRoot = CoreCLRHost::ResolveBundledDotnetRoot();
 #ifdef _WIN32
-    // Only an absolute dotnet path starts: CreateProcess resolves a bare name or a relative path against the
-    // working directory.
-    const std::string& dotnetCmd = DotnetHostCommand();
-    const std::filesystem::path dotnetPath(dotnetCmd);
-    if (!dotnetPath.is_absolute())
-    {
-        if (!dotnetPath.has_parent_path())
-            Logger::Log::Error("[CompileServerClient] The compile server is not started: no .NET was found. Install the "
-                               ".NET SDK, or set DOTNET_ROOT to the absolute folder that holds dotnet.exe.");
-        else
-            Logger::Log::Error("[CompileServerClient] The compile server is not started: the .NET lookup gave the "
-                               "relative path '{}'. Set DOTNET_ROOT to the absolute folder that holds dotnet.exe, or "
-                               "remove the relative entry from PATH.",
-                               dotnetCmd);
-        return std::nullopt;
-    }
-    const std::wstring dotnetPathW = dotnetPath.wstring();
-    const wchar_t* app = dotnetPathW.c_str();
-    std::wstring cmd = L"\"" + dotnetPathW + L"\" \"" + hostDll.wstring() + L"\" " + ToWide(pipeNameUtf8) +
-                       L" --parent-pid " + ToWide(parentPid);
-    std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
-    cmdBuf.push_back(L'\0');
-    STARTUPINFOW si{};
-    si.cb = sizeof(si);
-    PROCESS_INFORMATION pi{};
-    std::wstring wd = hostDll.parent_path().wstring();
-    Logger::Log::Debug("[CompileServerClient] Launching server: dotnet={} host={} pipe={}",
-                       PathToUtf8(dotnetPathW), PathToUtf8(hostDll), pipeNameUtf8);
-
     // Hosts start suspended so they are inside the kill-on-close job before
     // their first instruction; a host that raced ahead of the assignment could
     // outlive a crashing launcher.
     HANDLE job = HostJobObject();
     DWORD creationFlags = CREATE_NO_WINDOW | (job ? CREATE_SUSPENDED : 0);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    std::wstring wd = hostDll.parent_path().wstring();
 
-    if (!CreateProcessW(app, cmdBuf.data(), nullptr, nullptr, FALSE, creationFlags, nullptr, wd.c_str(), &si, &pi))
+    const std::filesystem::path apphostExe = std::filesystem::path(hostDll).replace_extension(L".exe");
+    std::error_code apphostEc;
+    bool launched = false;
+    if (!bundledDotnetRoot.empty() && std::filesystem::is_regular_file(apphostExe, apphostEc))
+    {
+        const std::wstring apphostW = apphostExe.wstring();
+        std::wstring cmd = L"\"" + apphostW + L"\" " + ToWide(pipeNameUtf8) + L" --parent-pid " + ToWide(parentPid);
+        std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+        cmdBuf.push_back(L'\0');
+        std::vector<wchar_t> envBlock = BuildWindowsApphostEnvBlock(bundledDotnetRoot);
+        Logger::Log::Debug("[CompileServerClient] Launching bundled apphost: host={} dotnetRoot={} pipe={}",
+                           PathToUtf8(apphostW), PathToUtf8(bundledDotnetRoot), pipeNameUtf8);
+        launched = CreateProcessW(apphostW.c_str(), cmdBuf.data(), nullptr, nullptr, FALSE,
+                                  creationFlags | CREATE_UNICODE_ENVIRONMENT, envBlock.data(), wd.c_str(), &si, &pi) != 0;
+    }
+
+    if (!launched)
+    {
+        // Only an absolute dotnet path starts: CreateProcess resolves a bare name or a relative path against the
+        // working directory.
+        const std::string& dotnetCmd = DotnetHostCommand();
+        const std::filesystem::path dotnetPath(dotnetCmd);
+        if (!dotnetPath.is_absolute())
+        {
+            if (!dotnetPath.has_parent_path())
+                Logger::Log::Error("[CompileServerClient] The compile server is not started: no .NET was found. Install the "
+                                   ".NET SDK, or set DOTNET_ROOT to the absolute folder that holds dotnet.exe.");
+            else
+                Logger::Log::Error("[CompileServerClient] The compile server is not started: the .NET lookup gave the "
+                                   "relative path '{}'. Set DOTNET_ROOT to the absolute folder that holds dotnet.exe, or "
+                                   "remove the relative entry from PATH.",
+                                   dotnetCmd);
+            return std::nullopt;
+        }
+        const std::wstring dotnetPathW = dotnetPath.wstring();
+        const wchar_t* app = dotnetPathW.c_str();
+        std::wstring cmd = L"\"" + dotnetPathW + L"\" \"" + hostDll.wstring() + L"\" " + ToWide(pipeNameUtf8) +
+                           L" --parent-pid " + ToWide(parentPid);
+        std::vector<wchar_t> cmdBuf(cmd.begin(), cmd.end());
+        cmdBuf.push_back(L'\0');
+        Logger::Log::Debug("[CompileServerClient] Launching server: dotnet={} host={} pipe={}",
+                           PathToUtf8(dotnetPathW), PathToUtf8(hostDll), pipeNameUtf8);
+        launched = CreateProcessW(app, cmdBuf.data(), nullptr, nullptr, FALSE, creationFlags, nullptr, wd.c_str(), &si, &pi) != 0;
+    }
+
+    if (!launched)
     {
         DWORD err = GetLastError();
         Logger::Log::Error("[CompileServerClient] Failed to start CompileServerHost process (err={})", (unsigned)err);
@@ -483,6 +593,27 @@ static std::optional<LaunchedHost> LaunchCompileServerProcess(const std::filesys
     const bool dotnetIsAbsolute = std::filesystem::path(dotnetCmd).is_absolute();
     const std::string hostDir = hostDll.parent_path().string();
     const std::string apphost = std::filesystem::path(hostDll).replace_extension().string();
+    std::vector<std::string> apphostEnv;
+    std::vector<char*> apphostEnvp;
+    if (!bundledDotnetRoot.empty())
+    {
+        std::vector<std::string> baseEnv;
+#ifdef __APPLE__
+        char** rawEnv = *_NSGetEnviron();
+#else
+        char** rawEnv = environ;
+#endif
+        if (rawEnv)
+        {
+            for (char** p = rawEnv; *p != nullptr; ++p)
+                baseEnv.emplace_back(*p);
+        }
+        apphostEnv = BuildCompileServerEnvironment(baseEnv, bundledDotnetRoot);
+        apphostEnvp.reserve(apphostEnv.size() + 1);
+        for (std::string& entry : apphostEnv)
+            apphostEnvp.push_back(entry.data());
+        apphostEnvp.push_back(nullptr);
+    }
     std::error_code ec;
     if (!dotnetIsAbsolute && !(std::filesystem::is_regular_file(apphost, ec) && ::access(apphost.c_str(), X_OK) == 0))
     {
@@ -511,10 +642,14 @@ static std::optional<LaunchedHost> LaunchCompileServerProcess(const std::filesys
         if (::chdir(hostDir.c_str()) != 0)
             _exit(127);
 
-        // Start the staged apphost, else the host DLL through the resolved dotnet. Only absolute
-        // paths start, through execv, so neither the working directory nor PATH is searched.
+        // Start the staged apphost (with bundled DOTNET_ROOT when present), else the host DLL
+        // through the resolved dotnet. Only absolute paths start, through execv/execve, so
+        // neither the working directory nor PATH is searched.
         const char* argvApphost[] = {apphost.c_str(), pipeNameUtf8.c_str(), "--parent-pid", parentPid.c_str(), nullptr};
-        ::execv(apphost.c_str(), const_cast<char* const*>(argvApphost));
+        if (!apphostEnvp.empty())
+            ::execve(apphost.c_str(), const_cast<char* const*>(argvApphost), apphostEnvp.data());
+        else
+            ::execv(apphost.c_str(), const_cast<char* const*>(argvApphost));
         if (dotnetIsAbsolute)
         {
             const char* argvDotnet[] = {dotnetCmd.c_str(), hostDll.c_str(), pipeNameUtf8.c_str(), "--parent-pid", parentPid.c_str(), nullptr};
