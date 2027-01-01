@@ -5,7 +5,9 @@
 #include "Mathematics/Rect.h"
 #include "Mathematics/Vector2.h"
 
+#include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <unordered_set>
@@ -112,75 +114,199 @@ void FindNearestNonOverlappingPosition(const Graph::Model& model, const Graph::N
 
 namespace Detail {
 
-inline bool RectsOverlapAny(const std::vector<Mathematics::Rect>& rects, size_t skipIndex,
-                            const Mathematics::Rect& candidate)
+struct SpatialRectIndex
 {
-    for (size_t i = 0; i < rects.size(); ++i)
+    std::vector<Mathematics::Rect> Rects;
+    std::vector<size_t> Order;
+    std::vector<float> PrefixMaxRight;
+    std::vector<uint8_t> IsMoved;
+    std::vector<size_t> MovedList;
+    std::vector<uint8_t> Blocked;
+    std::vector<Mathematics::Rect> Nearby;
+
+    static constexpr size_t kRebuildThreshold = 256;
+    static constexpr int kMaxRings = 96;
+    static constexpr int kGridSide = kMaxRings * 2 + 1;
+
+    explicit SpatialRectIndex(size_t count)
     {
-        if (i == skipIndex)
-            continue;
-        if (candidate.Overlaps(rects[i]))
-            return true;
+        Rects.reserve(count);
+        Order.reserve(count);
+        PrefixMaxRight.reserve(count);
+        IsMoved.assign(count, 0u);
+        Blocked.resize(static_cast<size_t>(kGridSide) * static_cast<size_t>(kGridSide), 0u);
     }
-    return false;
-}
 
-inline void FindNearestNonOverlappingRect(std::vector<Mathematics::Rect>& rects, size_t index,
-                                          Mathematics::Vector2 desired,
-                                          Mathematics::Vector2& out, bool requireMargin = false)
-{
-    const Mathematics::Vector2 base = SnapPosition(desired);
-    out = base;
-    const float w = rects[index].Width;
-    const float h = rects[index].Height;
-    const float placementMargin = GraphNodeMetrics::kGridSizeGraph;
-    const float initialMargin = requireMargin ? placementMargin : 0.f;
-    if (!RectsOverlapAny(rects, index, Mathematics::Rect{base.x, base.y, w, h}.Inflated(initialMargin)))
-        return;
-
-    constexpr int kMaxRings = 96;
-    for (int ring = 1; ring <= kMaxRings; ++ring)
+    void Rebuild()
     {
-        bool found = false;
-        Mathematics::Vector2 best = base;
-        float bestDistSq = std::numeric_limits<float>::max();
-
-        auto consider = [&](int gx, int gy) {
-            const Mathematics::Vector2 p(
-                base.x + static_cast<float>(gx) * GraphNodeMetrics::kGridSizeGraph,
-                base.y + static_cast<float>(gy) * GraphNodeMetrics::kGridSizeGraph);
-            const Mathematics::Rect candidate =
-                Mathematics::Rect{p.x, p.y, w, h}.Inflated(placementMargin);
-            if (RectsOverlapAny(rects, index, candidate))
-                return;
-            const Mathematics::Vector2 d = p - base;
-            const float distSq = Mathematics::Vector2::Dot(d, d);
-            if (distSq < bestDistSq)
-            {
-                bestDistSq = distSq;
-                best = p;
-                found = true;
-            }
-        };
-
-        for (int dx = -ring; dx <= ring; ++dx)
+        const size_t n = Rects.size();
+        Order.resize(n);
+        for (size_t i = 0; i < n; ++i)
+            Order[i] = i;
+        std::sort(Order.begin(), Order.end(), [this](size_t a, size_t b) {
+            return Rects[a].X < Rects[b].X;
+        });
+        PrefixMaxRight.resize(n);
+        float maxRight = -std::numeric_limits<float>::infinity();
+        for (size_t pos = 0; pos < n; ++pos)
         {
-            consider(dx, -ring);
-            consider(dx, ring);
+            const float right = Rects[Order[pos]].Right();
+            if (right > maxRight)
+                maxRight = right;
+            PrefixMaxRight[pos] = maxRight;
         }
-        for (int dy = -ring + 1; dy <= ring - 1; ++dy)
-        {
-            consider(-ring, dy);
-            consider(ring, dy);
-        }
+        std::fill(IsMoved.begin(), IsMoved.end(), 0u);
+        MovedList.clear();
+    }
 
-        if (found)
-        {
-            out = best;
+    void MarkMoved(size_t index, float x, float y)
+    {
+        if (Rects[index].X == x && Rects[index].Y == y)
             return;
+        Rects[index].X = x;
+        Rects[index].Y = y;
+        if (!IsMoved[index])
+        {
+            IsMoved[index] = 1u;
+            MovedList.push_back(index);
+            if (MovedList.size() >= kRebuildThreshold)
+                Rebuild();
         }
     }
-}
+
+    template <typename Fn>
+    void ForEachCandidate(const Mathematics::Rect& query, size_t skipIndex, Fn&& fn) const
+    {
+        const float queryRight = query.Right();
+        const float queryX = query.X;
+        const auto endIt = std::lower_bound(
+            Order.begin(), Order.end(), queryRight,
+            [this](size_t idx, float rhs) { return Rects[idx].X < rhs; });
+        size_t pos = static_cast<size_t>(endIt - Order.begin());
+        while (pos > 0)
+        {
+            --pos;
+            if (PrefixMaxRight[pos] <= queryX)
+                break;
+            const size_t idx = Order[pos];
+            if (idx == skipIndex || IsMoved[idx])
+                continue;
+            fn(Rects[idx]);
+        }
+        for (size_t idx : MovedList)
+        {
+            if (idx != skipIndex)
+                fn(Rects[idx]);
+        }
+    }
+
+    bool OverlapsAny(const Mathematics::Rect& candidate, size_t skipIndex) const
+    {
+        bool hit = false;
+        ForEachCandidate(candidate, skipIndex, [&](const Mathematics::Rect& r) {
+            if (!hit && candidate.Overlaps(r))
+                hit = true;
+        });
+        return hit;
+    }
+
+    void FindNearest(size_t index, Mathematics::Vector2 desired,
+                     Mathematics::Vector2& out, bool requireMargin = false)
+    {
+        const Mathematics::Vector2 base = SnapPosition(desired);
+        out = base;
+        const float w = Rects[index].Width;
+        const float h = Rects[index].Height;
+        const float placementMargin = GraphNodeMetrics::kGridSizeGraph;
+        const float initialMargin = requireMargin ? placementMargin : 0.f;
+        if (!OverlapsAny(Mathematics::Rect{base.x, base.y, w, h}.Inflated(initialMargin), index))
+            return;
+
+        const float g = GraphNodeMetrics::kGridSizeGraph;
+        const float reach = static_cast<float>(kMaxRings) * g;
+        const Mathematics::Rect searchBox =
+            Mathematics::Rect{base.x - reach, base.y - reach, w + 2.f * reach, h + 2.f * reach}
+                .Inflated(placementMargin);
+        Nearby.clear();
+        ForEachCandidate(searchBox, index, [&](const Mathematics::Rect& r) {
+            if (searchBox.Overlaps(r))
+                Nearby.push_back(r);
+        });
+
+        std::fill(Blocked.begin(), Blocked.end(), 0u);
+        const double invG = 1.0 / static_cast<double>(g);
+        const double bx = base.x;
+        const double by = base.y;
+        const double m = placementMargin;
+        const double dw = w;
+        const double dh = h;
+        for (const Mathematics::Rect& r : Nearby)
+        {
+            const int gxLo = std::max(-kMaxRings,
+                static_cast<int>(std::floor((static_cast<double>(r.X) - bx - dw - m) * invG + 1e-2)) + 1);
+            const int gxHi = std::min(kMaxRings,
+                static_cast<int>(std::ceil((static_cast<double>(r.Right()) - bx + m) * invG - 1e-2)) - 1);
+            const int gyLo = std::max(-kMaxRings,
+                static_cast<int>(std::floor((static_cast<double>(r.Y) - by - dh - m) * invG + 1e-2)) + 1);
+            const int gyHi = std::min(kMaxRings,
+                static_cast<int>(std::ceil((static_cast<double>(r.Bottom()) - by + m) * invG - 1e-2)) - 1);
+            for (int gy = gyLo; gy <= gyHi; ++gy)
+            {
+                const size_t row = static_cast<size_t>(gy + kMaxRings) * static_cast<size_t>(kGridSide);
+                for (int gx = gxLo; gx <= gxHi; ++gx)
+                    Blocked[row + static_cast<size_t>(gx + kMaxRings)] = 1u;
+            }
+        }
+
+        for (int ring = 1; ring <= kMaxRings; ++ring)
+        {
+            bool found = false;
+            Mathematics::Vector2 best = base;
+            float bestDistSq = std::numeric_limits<float>::max();
+
+            auto consider = [&](int gx, int gy) {
+                if (Blocked[static_cast<size_t>(gy + kMaxRings) * static_cast<size_t>(kGridSide) +
+                            static_cast<size_t>(gx + kMaxRings)])
+                    return;
+                const Mathematics::Vector2 p(
+                    base.x + static_cast<float>(gx) * g,
+                    base.y + static_cast<float>(gy) * g);
+                const Mathematics::Rect candidate =
+                    Mathematics::Rect{p.x, p.y, w, h}.Inflated(placementMargin);
+                for (const Mathematics::Rect& r : Nearby)
+                {
+                    if (candidate.Overlaps(r))
+                        return;
+                }
+                const Mathematics::Vector2 d = p - base;
+                const float distSq = Mathematics::Vector2::Dot(d, d);
+                if (distSq < bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    best = p;
+                    found = true;
+                }
+            };
+
+            for (int dx = -ring; dx <= ring; ++dx)
+            {
+                consider(dx, -ring);
+                consider(dx, ring);
+            }
+            for (int dy = -ring + 1; dy <= ring - 1; ++dy)
+            {
+                consider(-ring, dy);
+                consider(ring, dy);
+            }
+
+            if (found)
+            {
+                out = best;
+                return;
+            }
+        }
+    }
+};
 
 } // namespace Detail
 
@@ -190,10 +316,10 @@ void ResolveNodeOverlaps(Graph::Model& model, const std::vector<std::string>& no
 {
     if (nodeIds.empty() || model.Nodes.empty())
         return;
-    std::vector<Mathematics::Rect> rects;
-    rects.reserve(model.Nodes.size());
+    Detail::SpatialRectIndex index(model.Nodes.size());
     for (const Graph::Node& node : model.Nodes)
-        rects.push_back(Mathematics::Rect{node.PositionX, node.PositionY, getWidth(node), getHeight(node)});
+        index.Rects.push_back(Mathematics::Rect{node.PositionX, node.PositionY, getWidth(node), getHeight(node)});
+    index.Rebuild();
 
     for (const std::string& id : nodeIds)
     {
@@ -202,11 +328,10 @@ void ResolveNodeOverlaps(Graph::Model& model, const std::vector<std::string>& no
             if (model.Nodes[i].Id != id)
                 continue;
             Mathematics::Vector2 resolved(model.Nodes[i].PositionX, model.Nodes[i].PositionY);
-            Detail::FindNearestNonOverlappingRect(rects, i, resolved, resolved);
+            index.FindNearest(i, resolved, resolved);
             model.Nodes[i].PositionX = resolved.x;
             model.Nodes[i].PositionY = resolved.y;
-            rects[i].X = resolved.x;
-            rects[i].Y = resolved.y;
+            index.MarkMoved(i, resolved.x, resolved.y);
             break;
         }
     }
@@ -217,19 +342,18 @@ void ResolveAllNodeOverlaps(Graph::Model& model, WidthFn getWidth, HeightFn getH
 {
     if (model.Nodes.empty())
         return;
-    std::vector<Mathematics::Rect> rects;
-    rects.reserve(model.Nodes.size());
+    Detail::SpatialRectIndex index(model.Nodes.size());
     for (const Graph::Node& node : model.Nodes)
-        rects.push_back(Mathematics::Rect{node.PositionX, node.PositionY, getWidth(node), getHeight(node)});
+        index.Rects.push_back(Mathematics::Rect{node.PositionX, node.PositionY, getWidth(node), getHeight(node)});
+    index.Rebuild();
 
     for (size_t i = 0; i < model.Nodes.size(); ++i)
     {
         Mathematics::Vector2 resolved(model.Nodes[i].PositionX, model.Nodes[i].PositionY);
-        Detail::FindNearestNonOverlappingRect(rects, i, resolved, resolved);
+        index.FindNearest(i, resolved, resolved);
         model.Nodes[i].PositionX = resolved.x;
         model.Nodes[i].PositionY = resolved.y;
-        rects[i].X = resolved.x;
-        rects[i].Y = resolved.y;
+        index.MarkMoved(i, resolved.x, resolved.y);
     }
 }
 
