@@ -44,7 +44,7 @@ struct ThreeJsInstallStep
 };
 
 /// Inspects demo script, Three.js package, and @lucia/web runtime locations.
-ThreeJsDemoPreflight InspectThreeJsDemoRequirements(const std::filesystem::path& sourceRoot,
+ThreeJsDemoPreflight InspectThreeJsDemoRequirements(const std::filesystem::path& contentRoot,
                                                     const std::filesystem::path& projectRoot,
                                                     const std::filesystem::path& customScriptOverride = {});
 
@@ -63,7 +63,7 @@ class ThreeJsDemoModal : public UIElement
     ThreeJsDemoModal();
     ~ThreeJsDemoModal() override;
 
-    void Show(const std::filesystem::path& sourceRoot,
+    void Show(const std::filesystem::path& contentRoot,
               const std::filesystem::path& projectRoot,
               RunCallback onRunDemo);
     void Hide();
@@ -98,7 +98,7 @@ class ThreeJsDemoModal : public UIElement
     Button* m_CancelBtn = nullptr;
     Button* m_RunBtn = nullptr;
 
-    std::filesystem::path m_SourceRoot;
+    std::filesystem::path m_ContentRoot;
     std::filesystem::path m_ProjectRoot;
     std::filesystem::path m_CustomScript;
     ThreeJsDemoPreflight m_Preflight;

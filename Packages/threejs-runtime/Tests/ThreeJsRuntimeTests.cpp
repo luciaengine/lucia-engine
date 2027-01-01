@@ -9850,6 +9850,39 @@ void WriteStubFile(const std::filesystem::path& path)
 }
 } // namespace
 
+TEST(ThreeJsDemoModalTests, InstalledDemoWorksOfflineAndCustomScriptsPreferProjectPackages)
+{
+    const auto temp = std::filesystem::temp_directory_path() / "threejs installed demo test";
+    std::error_code ec;
+    std::filesystem::remove_all(temp, ec);
+    const auto install = temp / "Editor.app/Contents/Resources";
+    const auto demo = install / "Tools/ThreeJsDemo";
+    const auto project = temp / "project";
+    std::filesystem::create_directories(project);
+    WriteStubFile(demo / "main.js");
+    WriteStubFile(demo / "three/build/three.module.js");
+    WriteStubFile(demo / "web/index.js");
+
+    const auto bundled = InspectThreeJsDemoRequirements(install, project);
+    EXPECT_TRUE(bundled.IsReady());
+    EXPECT_EQ(bundled.DemoScriptPath, demo / "main.js");
+    EXPECT_EQ(bundled.ThreeRoot, demo / "three");
+    EXPECT_EQ(bundled.WebLibraryRoot, demo / "web");
+    EXPECT_TRUE(BuildThreeJsInstallPlan(bundled).empty());
+    EXPECT_TRUE(std::filesystem::is_empty(project));
+
+    WriteStubFile(project / "custom.js");
+    WriteStubFile(project / "node_modules/three/build/three.module.js");
+    WriteStubFile(project / "node_modules/@lucia/web/dist/src/index.js");
+    const auto custom = InspectThreeJsDemoRequirements(install, project, project / "custom.js");
+    EXPECT_TRUE(custom.IsReady());
+    EXPECT_EQ(custom.ThreeRoot, project / "node_modules/three");
+    EXPECT_EQ(custom.WebLibraryRoot, project / "node_modules/@lucia/web/dist/src");
+    EXPECT_EQ(InspectThreeJsDemoRequirements(install, project).ThreeRoot, bundled.ThreeRoot);
+    EXPECT_EQ(InspectThreeJsDemoRequirements(install, project).WebLibraryRoot, bundled.WebLibraryRoot);
+    std::filesystem::remove_all(temp, ec);
+}
+
 TEST(ThreeJsDemoModalTests, MissingRequirementsProduceInstallPlan)
 {
     const std::filesystem::path tempRoot =

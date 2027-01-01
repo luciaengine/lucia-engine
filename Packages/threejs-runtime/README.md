@@ -31,3 +31,9 @@ batching.dispose();
 ```
 
 Disposal turns batching off and restores the previous WebGPU pipeline. Call `enableBatching(renderer)` to install it again. The native WebGL renderer supports the minimum group size option only.
+
+## Built-in editor demo
+
+Open **Tools → Three.js → Run Demo** and select **Run Demo**. Press Play to animate the scene. The sample uses the matching modules under the editor's `Tools/ThreeJsDemo` content directory. A project needs no npm installation. Custom entry scripts prefer project or script-local packages and fall back to the bundled modules.
+
+For desktop builds, install Node.js 20 or newer with npm before configuring CMake. The `Editor` target builds `ThreeJsDemo` from the web library's lockfile in the build tree and stages the sample, Three.js and the compiled web runtime. Without npm, CMake warns and omits the built-in demo. Building `ThreeJsDemo` alone prepares the files without linking the editor.

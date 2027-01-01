@@ -538,6 +538,9 @@ metadata in `UPSTREAM.md`):
 - **AF-NTC (`Packages/afntc/`):**
   [maxliebscher/afntc](https://github.com/maxliebscher/afntc/tree/b5b3e2cd9fd3c6d35b8935ad74318cdbdba06703) (commit `b5b3e2cd9fd3c6d35b8935ad74318cdbdba06703`).
   Copyright (c) 2026 wrong-nebula. MIT License — see [`Packages/afntc/Licenses/LICENSE.txt`](Packages/afntc/Licenses/LICENSE.txt).
+- **[Three.js](https://github.com/mrdoob/three.js/tree/r188) (0.188.0, built-in editor demo):**
+  Copyright © 2010-2026 three.js authors. The editor ships the package with its MIT license at
+  `Tools/ThreeJsDemo/three/LICENSE`. See the identical [license text](Packages/procthreetree/Licenses/ThreeJS-MIT.txt).
 - **ThreeRT (`Packages/threejs-runtime/` compatibility API):**
   [meshy-dev/ThreeRT](https://github.com/meshy-dev/ThreeRT).
   MIT License — `@threert/three`, `@threert/three/path`, `@threert/three/hybrid`, and `@threert/scene` API compatibility shims over Lucia's `NativePathTracer` and `NativeWebGLRenderer`.

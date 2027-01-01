@@ -5,6 +5,7 @@
 #include "Components/Rendering/PostProcessEffects/MotionBlurEffect.h"
 #include "Components/Rendering/PostProcessVolume.h"
 #include "Components/Transform.h"
+#include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
 #include "Core/NativePathTracer.h"
 #include "Core/NativeWebGLRenderer.h"
@@ -399,49 +400,9 @@ std::filesystem::path ResolvePathParam(const nlohmann::json& params, const char*
     return {};
 }
 
-std::filesystem::path FirstExistingDir(std::initializer_list<std::filesystem::path> candidates)
+std::filesystem::path EditorContentRoot()
 {
-    std::error_code ec;
-    std::filesystem::path firstNonEmpty;
-    for (const auto& candidate : candidates)
-    {
-        if (candidate.empty())
-            continue;
-        if (firstNonEmpty.empty())
-            firstNonEmpty = candidate;
-        if (std::filesystem::is_directory(candidate, ec))
-            return candidate.lexically_normal();
-    }
-    return firstNonEmpty.lexically_normal();
-}
-
-void ResolveModuleRoots(const std::filesystem::path& entryScript, const std::filesystem::path& projectRoot,
-                        const std::filesystem::path& explicitThree, const std::filesystem::path& explicitWeb,
-                        std::filesystem::path& outThreeRoot, std::filesystem::path& outWebLibraryRoot)
-{
-    const std::filesystem::path entryDir = entryScript.parent_path();
-    std::filesystem::path sourceThree;
-    std::filesystem::path sourceWeb;
-#ifdef GE_THREEJS_SOURCE_ROOT
-    const std::filesystem::path repoRoot(GE_THREEJS_SOURCE_ROOT);
-    sourceThree = repoRoot / "Apps" / "WebLibrary" / "ts" / "node_modules" / "three";
-    sourceWeb = repoRoot / "Apps" / "WebLibrary" / "ts" / "dist" / "src";
-#endif
-
-    outThreeRoot = FirstExistingDir({
-        explicitThree,
-        projectRoot.empty() ? std::filesystem::path{} : (projectRoot / "node_modules" / "three"),
-        entryDir.empty() ? std::filesystem::path{} : (entryDir / "node_modules" / "three"),
-        sourceThree,
-    });
-    outWebLibraryRoot = FirstExistingDir({
-        explicitWeb,
-        projectRoot.empty() ? std::filesystem::path{} : (projectRoot / "node_modules" / "@lucia" / "web" / "dist" / "src"),
-        entryDir.empty() ? std::filesystem::path{} : (entryDir / "node_modules" / "@lucia" / "web" / "dist" / "src"),
-        projectRoot.empty() ? std::filesystem::path{} : (projectRoot / "node_modules" / "@openengine" / "web" / "dist" / "src"),
-        entryDir.empty() ? std::filesystem::path{} : (entryDir / "node_modules" / "@openengine" / "web" / "dist" / "src"),
-        sourceWeb,
-    });
+    return ApplicationPaths::InstallContentRootFor(ApplicationPaths::GetExecutableDirectory());
 }
 
 ECS::EntityHandle FindThreeJsSceneEntity(ECS::World& world)
@@ -2063,15 +2024,12 @@ void ThreeJsEditorPlugin::OnEditorAttach(const Editor::EditorHostServices& host)
         const auto lock = alive.lock();
         if (!lock || !*lock || !m_Attached)
             return;
-        std::filesystem::path sourceRoot;
-#ifdef GE_THREEJS_SOURCE_ROOT
-        sourceRoot = std::filesystem::path(GE_THREEJS_SOURCE_ROOT);
-#endif
+        const auto contentRoot = EditorContentRoot();
+        const auto projectRoot = EngineCore::GetInstance().GetWorkspaceRoot();
         if (m_DemoModal)
         {
-            const std::filesystem::path projectRoot = EngineCore::GetInstance().GetWorkspaceRoot();
             m_DemoModal->Show(
-                sourceRoot,
+                contentRoot,
                 projectRoot,
                 [this, alive](const std::filesystem::path& script,
                               const std::filesystem::path& threeRoot,
@@ -2088,16 +2046,14 @@ void ThreeJsEditorPlugin::OnEditorAttach(const Editor::EditorHostServices& host)
                 });
             return;
         }
-        const std::filesystem::path demoPath =
-            sourceRoot.empty() ? std::filesystem::path{} : (sourceRoot / "Apps" / "WebLibrary" / "examples" / "three" / "main.js");
-        std::error_code ec;
-        if (demoPath.empty() || !std::filesystem::is_regular_file(demoPath, ec))
+        const auto demo = InspectThreeJsDemoRequirements(contentRoot, projectRoot);
+        if (!demo.IsReady())
         {
-            Logger::Log::Warning("[ThreeJsEditorPlugin] Built-in demo script not found at '{}'.", demoPath.string());
+            Logger::Log::Warning("[ThreeJsEditorPlugin] The built-in demo or its modules are missing from '{}'.", contentRoot.string());
             return;
         }
         std::string err;
-        if (!StartSession(demoPath, {}, {}, 1280, 720, 1.0, err))
+        if (!StartSession(demo.DemoScriptPath, demo.ThreeRoot, demo.WebLibraryRoot, 1280, 720, 1.0, err))
             Logger::Log::Error("[ThreeJsEditorPlugin] Failed to run Three.js demo: {}", err);
     }});
 
@@ -2225,8 +2181,10 @@ bool ThreeJsEditorPlugin::StartSession(const std::filesystem::path& entryScript,
     config.EntryScript = cleanEntry.is_relative() && !projectRoot.empty()
                              ? (projectRoot / cleanEntry).lexically_normal()
                              : cleanEntry.lexically_normal();
-    ResolveModuleRoots(config.EntryScript, projectRoot, explicitThree, explicitWeb, config.ThreeRoot,
-                       config.WebLibraryRoot);
+    const auto modules = InspectThreeJsDemoRequirements(EditorContentRoot(), projectRoot, config.EntryScript);
+    std::error_code moduleError;
+    config.ThreeRoot = std::filesystem::is_directory(explicitThree, moduleError) ? explicitThree : modules.ThreeRoot;
+    config.WebLibraryRoot = std::filesystem::is_directory(explicitWeb, moduleError) ? explicitWeb : modules.WebLibraryRoot;
     const bool inPlayMode = m_Host.IsPlayingOrPaused && m_Host.IsPlayingOrPaused();
     const bool isPaused = m_Host.IsPaused && m_Host.IsPaused();
     const bool activelyPlaying = inPlayMode && !isPaused;

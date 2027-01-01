@@ -2199,7 +2199,6 @@ if(TARGET ThreeJsRuntimeCore)
 		KIND editor
 		PREBUILT_SUBDIR Binaries/Editor)
 	target_link_libraries(GePkgModule_ThreeJsEditor PRIVATE ThreeJsRuntimeCore)
-	target_compile_definitions(GePkgModule_ThreeJsEditor PRIVATE GE_THREEJS_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
 	if(TARGET ThreeJsRuntimeTests)
 		target_sources(ThreeJsRuntimeTests PRIVATE
 			${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/Editor/ThreeJsDemoModal.cpp
@@ -2561,6 +2560,9 @@ endif()
 ge_stage_runtime_dependencies(Editor USE_SYSTEM_FONTCONFIG)
 ge_register_application_directory(Editor)
 if(NOT GE_MOBILE)
+    if(TARGET GePkgModule_ThreeJsEditor)
+        include("${CMAKE_SOURCE_DIR}/Packages/threejs-runtime/cmake/ThreeJsDemo.cmake")
+    endif()
     set(_ge_three_export_source "${CMAKE_SOURCE_DIR}/Tools/Web/StandaloneThree")
     set(_ge_three_export_modules "${CMAKE_SOURCE_DIR}/Apps/WebLibrary/ts/node_modules")
     set(_ge_three_export_dest "$<TARGET_FILE_DIR:Editor>/Tools/StandaloneThree")

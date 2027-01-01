@@ -121,25 +121,33 @@ std::string WrapWithToolPath(const std::string& command)
 
 } // namespace
 
-ThreeJsDemoPreflight InspectThreeJsDemoRequirements(const std::filesystem::path& sourceRoot,
+ThreeJsDemoPreflight InspectThreeJsDemoRequirements(const std::filesystem::path& contentRoot,
                                                     const std::filesystem::path& projectRoot,
                                                     const std::filesystem::path& customScriptOverride)
 {
     ThreeJsDemoPreflight result;
     const std::filesystem::path repoTsDir =
-        sourceRoot.empty() ? std::filesystem::path{} : (sourceRoot / "Apps" / "WebLibrary" / "ts");
+        contentRoot.empty() ? std::filesystem::path{} : (contentRoot / "Apps" / "WebLibrary" / "ts");
 
-    if (!customScriptOverride.empty())
+    const auto demo = contentRoot.empty() ? std::filesystem::path{} : contentRoot / "Tools/ThreeJsDemo";
+    const auto three = demo.empty() ? std::filesystem::path{} : demo / "three";
+    const auto web = demo.empty() ? std::filesystem::path{} : demo / "web";
+    const bool builtIn = customScriptOverride.empty();
+    if (!builtIn)
         result.DemoScriptPath = customScriptOverride.lexically_normal();
-    else if (!sourceRoot.empty())
-        result.DemoScriptPath = (sourceRoot / "Apps" / "WebLibrary" / "examples" / "three" / "main.js").lexically_normal();
+    else if (!demo.empty() && IsRegularFile(demo / "main.js"))
+        result.DemoScriptPath = demo / "main.js";
+    else if (!contentRoot.empty())
+        result.DemoScriptPath = (contentRoot / "Apps" / "WebLibrary" / "examples" / "three" / "main.js").lexically_normal();
     result.HasDemoScript = IsRegularFile(result.DemoScriptPath);
 
     const std::filesystem::path entryDir = result.DemoScriptPath.parent_path();
     result.ThreeRoot = FirstExistingDirWithFile(
         {
+            builtIn ? three : std::filesystem::path{},
             projectRoot.empty() ? std::filesystem::path{} : (projectRoot / "node_modules" / "three"),
             entryDir.empty() ? std::filesystem::path{} : (entryDir / "node_modules" / "three"),
+            builtIn ? std::filesystem::path{} : three,
             repoTsDir.empty() ? std::filesystem::path{} : (repoTsDir / "node_modules" / "three"),
         },
         std::filesystem::path("build") / "three.module.js");
@@ -147,10 +155,12 @@ ThreeJsDemoPreflight InspectThreeJsDemoRequirements(const std::filesystem::path&
 
     result.WebLibraryRoot = FirstExistingDirWithFile(
         {
+            builtIn ? web : std::filesystem::path{},
             projectRoot.empty() ? std::filesystem::path{} : (projectRoot / "node_modules" / "@lucia" / "web" / "dist" / "src"),
             entryDir.empty() ? std::filesystem::path{} : (entryDir / "node_modules" / "@lucia" / "web" / "dist" / "src"),
             projectRoot.empty() ? std::filesystem::path{} : (projectRoot / "node_modules" / "@openengine" / "web" / "dist" / "src"),
             entryDir.empty() ? std::filesystem::path{} : (entryDir / "node_modules" / "@openengine" / "web" / "dist" / "src"),
+            builtIn ? std::filesystem::path{} : web,
             repoTsDir.empty() ? std::filesystem::path{} : (repoTsDir / "dist" / "src"),
         },
         "index.js");
@@ -262,13 +272,13 @@ ThreeJsDemoModal::~ThreeJsDemoModal()
     JoinWorker();
 }
 
-void ThreeJsDemoModal::Show(const std::filesystem::path& sourceRoot,
+void ThreeJsDemoModal::Show(const std::filesystem::path& contentRoot,
                             const std::filesystem::path& projectRoot,
                             RunCallback onRunDemo)
 {
     if (!m_Backdrop)
         return;
-    m_SourceRoot = sourceRoot;
+    m_ContentRoot = contentRoot;
     m_ProjectRoot = projectRoot;
     m_OnRunDemo = std::move(onRunDemo);
     if (!m_CustomScript.empty() && !IsRegularFile(m_CustomScript))
@@ -310,7 +320,7 @@ void ThreeJsDemoModal::Hide()
 
 void ThreeJsDemoModal::Recheck()
 {
-    m_Preflight = InspectThreeJsDemoRequirements(m_SourceRoot, m_ProjectRoot, m_CustomScript);
+    m_Preflight = InspectThreeJsDemoRequirements(m_ContentRoot, m_ProjectRoot, m_CustomScript);
 
     SetBadge(m_ScriptStatus, m_Preflight.HasDemoScript);
     if (m_ScriptDetail)
@@ -320,7 +330,7 @@ void ThreeJsDemoModal::Recheck()
         else if (!m_Preflight.DemoScriptPath.empty())
             m_ScriptDetail->SetText("Not found at " + m_Preflight.DemoScriptPath.string() + ". Choose a .js or .mjs entry script.");
         else
-            m_ScriptDetail->SetText("Source root is not configured for this build. Choose a .js or .mjs entry script.");
+            m_ScriptDetail->SetText("The built-in demo is missing. Choose a .js or .mjs entry script.");
     }
 
     SetBadge(m_ThreeStatus, m_Preflight.HasThree);
@@ -342,7 +352,7 @@ void ThreeJsDemoModal::Recheck()
         else if (m_Preflight.CanBuildWebLibrary)
             m_WebDetail->SetText("Compiled output dist/src/index.js is missing. Build Runtime compiles Apps/WebLibrary/ts.");
         else
-            m_WebDetail->SetText("Missing @lucia/web/dist/src/index.js in the project and source root.");
+            m_WebDetail->SetText("The web runtime is missing from the editor and project.");
     }
 
     UpdateButtons();
