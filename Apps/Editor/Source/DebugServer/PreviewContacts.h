@@ -43,7 +43,7 @@ public:
         std::vector<Physics::ContactEvent> pairs;
         if (!history->ReadPairs(pairs, kLimit))
         {
-            error = "Too many active physics contacts to switch editors.";
+            error = "Active physics contacts exceed the limit or involve nonportable subshapes.";
             return false;
         }
         if (pairs.empty())
@@ -58,11 +58,17 @@ public:
             const auto a = ids.find(pair.bodyA.Value());
             const auto b = ids.find(pair.bodyB.Value());
             if (a == ids.end() || b == ids.end())
-                continue;
+            {
+                error = "An active contact has no transferable body identity.";
+                return false;
+            }
             const auto first = Describe(*history, pair.bodyA);
             const auto second = Describe(*history, pair.bodyB);
             if (first.is_null() || second.is_null())
-                continue;
+            {
+                error = "An active contact uses an unsupported collider.";
+                return false;
+            }
             contacts.push_back({{"a", a->second}, {"b", b->second}, {"first", first}, {"second", second},
                                 {"point", {pair.point.X, pair.point.Y, pair.point.Z}},
                                 {"normal", {pair.normal.x, pair.normal.y, pair.normal.z}}});

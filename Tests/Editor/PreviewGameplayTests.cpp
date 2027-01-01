@@ -274,21 +274,25 @@ TEST_F(PreviewGameplayTests, RefusesAmbiguousOrDamagedSpawnsAndRollsBackBeforeAp
     EXPECT_FALSE(CapturePreviewGameplay(Source, nullptr, State, Error));
 }
 
-TEST_F(PreviewGameplayTests, CountsUnnamedAndUnsupportedRuntimeObjectsAndRejectsAnAmbiguousName)
+TEST_F(PreviewGameplayTests, KeepsAnonymousRecordsLocalButRejectsUnsupportedNamedSpawnsAndComponents)
 {
     Source.CreateEntity();
-    const auto unsupported = RuntimeEntity(Source, "custom", 5);
-    Source.AddComponentImmediate(unsupported, Components::AnimatorRef{});
     RuntimeEntity(Source, "marker", 8);
     ASSERT_TRUE(CapturePreviewGameplay(Source, nullptr, State, Error)) << Error;
-    EXPECT_EQ(State.at("untagged"), 2u);
+    EXPECT_EQ(State.at("untagged"), 1u);
     EXPECT_EQ(State.at("spawns").size(), 1u);
     EXPECT_EQ(State.at("entities").size(), 3u);
+    State["entities"]["a"]["unsupportedComponent"] = true;
+    EXPECT_FALSE(Restore());
+    EXPECT_EQ(Target.GetEntityCount(), 2u);
+    EXPECT_EQ(Target.GetComponent<Components::Transform>(A)->Position.X, 7);
+    State["entities"]["a"].erase("unsupportedComponent");
     auto conflict = RuntimeEntity(Target, "marker", 4);
     Target.AddComponentImmediate(conflict, Components::AnimatorRef{});
     EXPECT_FALSE(Restore());
     EXPECT_EQ(Target.GetComponent<Components::Transform>(conflict)->Position.X, 4);
-    RuntimeEntity(Source, "custom", 9);
+    const auto unsupported = RuntimeEntity(Source, "custom", 5);
+    Source.AddComponentImmediate(unsupported, Components::AnimatorRef{});
     EXPECT_FALSE(CapturePreviewGameplay(Source, nullptr, State, Error));
 }
 

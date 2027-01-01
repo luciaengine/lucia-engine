@@ -80,7 +80,10 @@ public:
             if (!Supported(entity))
             {
                 skipped = true;
-                if (requested && requested->contains(Key(name.View())))
+                // Keep non-spatial engine records local. Silently omitting a named
+                // gameplay object would make it disappear in the destination.
+                if (m_World.HasComponent<Components::Transform>(entity) ||
+                    (requested && requested->contains(Key(name.View()))))
                     valid = Reject(error, "A runtime name belongs to an incompatible object.");
                 return;
             }

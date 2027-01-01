@@ -25,6 +25,7 @@ class ContactHistory
 {
 public:
     /// Read active pairs after the previous step has delivered its callbacks.
+    /// Return false if the limit or subshape keys prevent a complete snapshot.
     virtual bool ReadPairs(std::vector<ContactEvent>& pairs, size_t limit) const = 0;
     /// Return false for a body without a portable shape.
     virtual bool Describe(BodyHandle body, ContactShape& shape) const = 0;

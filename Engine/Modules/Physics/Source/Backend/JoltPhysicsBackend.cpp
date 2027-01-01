@@ -2885,8 +2885,13 @@ bool JoltPhysicsBackend::Impl::ReadPairs(std::vector<ContactEvent>& pairs, size_
     pairs.reserve(pairCache.size());
     for (const auto& [key, c] : pairCache)
     {
+        // Flattening subshapes would turn multiple contacts into one event and
+        // replay their begin callbacks after a switch. Never return a partial set.
         if (!key.GetSubShapeID1().IsEmpty() || !key.GetSubShapeID2().IsEmpty())
-            continue;
+        {
+            pairs.clear();
+            return false;
+        }
         ContactEvent& event = pairs.emplace_back();
         event.bodyA = c.handle1;
         event.bodyB = c.handle2;

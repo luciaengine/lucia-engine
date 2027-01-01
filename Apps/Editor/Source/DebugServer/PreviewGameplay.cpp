@@ -264,6 +264,12 @@ bool ReadCharacter(const Json& value, const Components::CharacterController& mot
 bool ReadPose(ECS::World& world, const Scene& index, const Json& value, Pose& pose, bool history)
 {
     std::string parent;
+    // A component added by a newer sender must not disappear on an older receiver.
+    for (const auto& [key, _] : value.items())
+        if (key != "parent" && key != "position" && key != "basis" && key != "disabled" && key != "platform" &&
+            key != "body" && key != "character" && key != "switches" && key != "gameplayTags" &&
+            key != "camera" && key != "light" && key != "clip")
+            return false;
     if (!ParentId(world, index, pose.Entity, parent) || value.at("parent") != parent)
         return false;
     const auto& position = value.at("position");

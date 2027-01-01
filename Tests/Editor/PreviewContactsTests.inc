@@ -16,6 +16,58 @@ Physics::BodyHandle AddContactBox(ECS::World& world, Physics::PhysicsWorld& simu
     return body.body;
 }
 
+TEST_F(PreviewGameplayTests, ActiveCompoundAndTriangleContactsRejectCaptureWithoutLosingLiveEvents)
+{
+    if (!Physics::IsPhysicsBackendAvailable(Physics::PhysicsBackend::Jolt))
+        GTEST_SKIP() << "The physics backend is unavailable.";
+    Physics::PhysicsWorldSettings settings{};
+    settings.backend = Physics::PhysicsBackend::Jolt;
+    settings.numThreads = 1;
+    settings.collisionSteps = 1;
+    for (bool mesh : {false, true})
+    {
+        SCOPED_TRACE(mesh);
+        Physics::PhysicsWorld simulation(settings, nullptr);
+        ECS::World scene;
+        scene.GetSimulationClock().Pause(PauseSource::Editor);
+        auto ground = Add(scene, {"floor"}, 0);
+        auto actor = Add(scene, {"actor"}, 0);
+        Physics::BodySettings floor{};
+        if (mesh)
+        {
+            Physics::MeshShapeDef triangles;
+            triangles.vertices = {{-3, .5f, -3}, {-3, .5f, 3}, {3, .5f, 3}, {3, .5f, -3}};
+            triangles.indices = {0, 1, 2, 0, 2, 3};
+            floor.shape = simulation.CreateShape(triangles);
+        }
+        else
+        {
+            const auto part = simulation.CreateShape(Physics::BoxShapeDef{{.5f, .5f, .5f}});
+            Physics::CompoundShapeDef compound;
+            compound.children = {{part, {0, 0, 0}}, {part, {2, 0, 0}}};
+            floor.shape = simulation.CreateShape(compound);
+        }
+        ASSERT_TRUE(floor.shape.IsValid());
+        floor.motionType = Physics::MotionType::Static;
+        floor.userData = ground.Bits();
+        Components::PhysicsBody body{};
+        body.initialized = true;
+        body.motionType = floor.motionType;
+        body.body = simulation.CreateBody(floor);
+        scene.AddComponentImmediate(ground, body);
+        AddContactBox(scene, simulation, actor, false);
+        std::vector<Physics::ContactState> events;
+        simulation.SetContactCallback([&](const Physics::ContactEvent& e) { events.push_back(e.state); });
+        simulation.Step(1.0f / 60);
+        ASSERT_FALSE(events.empty());
+        EXPECT_FALSE(CapturePreviewGameplay(scene, &simulation, State, Error));
+        EXPECT_NE(Error.find("contact"), std::string::npos) << Error;
+        events.clear();
+        simulation.Step(1.0f / 60);
+        EXPECT_NE(std::find(events.begin(), events.end(), Physics::ContactState::Persist), events.end());
+    }
+}
+
 TEST_F(PreviewGameplayTests, ContactsContinueAcrossReorderedJoltBodiesAndEndOnce)
 {
     if (!Physics::IsPhysicsBackendAvailable(Physics::PhysicsBackend::Jolt))
