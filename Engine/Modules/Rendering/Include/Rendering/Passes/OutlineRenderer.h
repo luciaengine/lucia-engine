@@ -48,6 +48,9 @@ struct OutlineMaskDraw
     float LeafOpacity = 1;
     std::array<int32_t, 3> OriginSector{};
     BufferHandle Instances{};
+    BufferHandle RenderedLevels{};
+    BufferHandle ImpostorOwners{};
+    TextureHandle StripTable{};
     BufferHandle Colors{};
     BufferHandle UV1{};
     SamplerHandle PlantSampler{};

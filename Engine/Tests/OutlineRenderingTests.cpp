@@ -395,6 +395,24 @@ TEST(OutlineRenderingTests, PlantCoverageTracksTheSelectedRowAndViewClock)
     EXPECT_NE(gust, render(1, 3, 2.8f));
     draw.PlantMotion = 3;
     EXPECT_EQ(still, render(1, 3, 0.7f));
+
+    // The fallback is LOD 0, but the camera is dissolving from 0 to 1.
+    // Even at an identical pose the two masks must partition every texel.
+    constexpr uint32_t pair = (64u << 24u) | 0x100u | 1u;
+    draw.RenderedLevels = upload(BufferUsage::Storage, std::array<uint32_t, 2>{255u, pair});
+    draw.PlantFlags = 16u | 32u;
+    const auto hidden = render(0, 0, 0);
+    EXPECT_EQ(std::count(hidden.begin(), hidden.end(), 255), 0);
+    const auto outgoing = render(1, 0, 0);
+    draw.PlantFlags = 16u | (1u << 8u);
+    const auto incoming = render(1, 0, 0);
+    EXPECT_GT(std::count(outgoing.begin(), outgoing.end(), 255), 0);
+    EXPECT_GT(std::count(incoming.begin(), incoming.end(), 255), 0);
+    ASSERT_EQ(incoming.size(), still.size());
+    ASSERT_EQ(outgoing.size(), still.size());
+    for (size_t pixel = 0; pixel < still.size(); ++pixel)
+        ASSERT_EQ(incoming[pixel] + outgoing[pixel], still[pixel]) << pixel;
+    f.Device->DestroyBuffer(draw.RenderedLevels);
     f.Device->DestroyBuffer(instances);
     f.Down();
 }

@@ -893,7 +893,7 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float deltaTime)
 
             // Start compiling Surfaces/impostor.glsl asynchronously while the atlas bakes so the
             // first switch frame does not stall waiting on card PSOs.
-            stage.PrewarmCardMaterial(*m_RenderServices, Engine::Renderer::ImpostorCardSource::SceneInstance,
+            stage.PrewarmCardMaterial(*m_RenderServices, Engine::Renderer::ImpostorCardSource::Plant,
                                       hasSubsurface);
             const Engine::Renderer::ImpostorAtlas atlas = baker.Request(request, *m_RenderServices);
             const float normalCoherenceWeight = hasTwoSidedCutout ? 0.65f : 1.0f;
@@ -902,8 +902,9 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float deltaTime)
                 Engine::Renderer::ImpostorStage::RegisterCardMaterial(
                     *m_RenderServices, cardGuid, "ProcThreeTree Impostor", atlas,
                     request.Center, request.Radius, request.Key.FramesPerSide,
-                    request.Key.Layout, Engine::Renderer::ImpostorCardSource::SceneInstance,
-                    normalCoherenceWeight, hasSubsurface);
+                    request.Key.Layout, Engine::Renderer::ImpostorCardSource::Plant,
+                    normalCoherenceWeight, hasSubsurface,
+                    materials.Find(info.Foliage.IsValid() ? info.FoliageMaterialGuid : info.WoodMaterialGuid));
             const std::vector<uint32_t> meshes =
                 card ? Engine::Renderer::ImpostorStage::PartMeshIndices(*m_RenderServices, partHandles)
                      : std::vector<uint32_t>{};

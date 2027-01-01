@@ -5199,7 +5199,9 @@ TEST_P(BatchScatterComputeTest, RenderedHistoryRecordsTheEmittedCrossfadePhase)
                             /*classMode=*/0u, {}, 0xFFFFFFFFu, {}, 0u, lod);
 
     ASSERT_EQ(r.cursors[kFadeTailCursor], 2u) << "the instance must be mid-dissolve here";
-    EXPECT_EQ(r.renderedCurrent[0], MakeRenderedEntry(0u, /*fading=*/true, /*continuous=*/false))
+    EXPECT_EQ((r.renderedCurrent[0] >> 12u) & 15u, 1u) << "outgoing level for the selection mask";
+    EXPECT_EQ(FadeWeightOf(r.renderedCurrent[0]), FadeWeightOf(r.indirection[kFadeTailRecordBase]));
+    EXPECT_EQ(r.renderedCurrent[0] & 0x3FFu, MakeRenderedEntry(0u, /*fading=*/true, /*continuous=*/false))
         << "the incoming level plus the fading phase, and a phase change is a break";
 }
 
@@ -5630,7 +5632,8 @@ TEST_P(BatchScatterComputeTest, ImpostorCrossfadeDithersAllMeshPartsAgainstOneCa
     const float bandCov = 1.0f / kImpostorBandDist;
     const float expectedT = (kImpostorExit - bandCov) / (kImpostorExit - kImpostorEnter);
     const uint32_t expectedWeight =
-        std::clamp(static_cast<uint32_t>(expectedT * 64.0f + 0.5f), 1u, 63u);
+        std::clamp(static_cast<uint32_t>(expectedT * GPUDrawStreamBuilder::kLodFadeMaxWeight + 0.5f),
+                   1u, GPUDrawStreamBuilder::kLodFadeMaxWeight - 1u);
 
     for (size_t row = 0; row < table.size(); ++row)
     {
@@ -5646,6 +5649,10 @@ TEST_P(BatchScatterComputeTest, ImpostorCrossfadeDithersAllMeshPartsAgainstOneCa
         EXPECT_EQ(FadeInstanceOf(word), isLeaf ? leaves : bark);
         EXPECT_EQ(FadePhaseOf(word), !isCard);
         EXPECT_EQ(FadeWeightOf(word), expectedWeight);
+        const uint32_t history = bandT0.renderedCurrent[isLeaf ? leaves : bark];
+        EXPECT_NE(history & (1u << 16u), 0u) << "mesh to card pair";
+        EXPECT_EQ(FadeWeightOf(history), FadeWeightOf(word));
+        EXPECT_EQ((history >> 12u) & 15u, 0u) << "mesh level in the pair";
         // Weight must not drift over time when camera distance is unchanged.
         EXPECT_EQ(bandT1.cursors[row], 0u);
         ASSERT_EQ(bandT1.cursors[rows + row], 1u);

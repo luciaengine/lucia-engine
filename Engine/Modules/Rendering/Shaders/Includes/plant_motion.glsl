@@ -3,8 +3,7 @@
 // Copyright (c) 2026 SamG-Coder and contributors.
 //
 #ifndef GE_IMPOSTOR_BAKE
-#include "weather_wind_resolve.glsl"
-#include "foliage_shadow_sway.glsl"
+#include "plant_sway.glsl"
 #include "foliage_rain_impact.glsl"
 #include "vegetation_interaction.glsl"
 #endif
@@ -57,33 +56,11 @@ vec3 GE_ApplyPlantMotion(vec3 position, InstanceData inst)
         return rest;
     }
 
-    mat3 basis = mat3(inst.modelMatrix);
-    vec3 basisLenSq = vec3(dot(basis[0], basis[0]),
-                           dot(basis[1], basis[1]),
-                           dot(basis[2], basis[2]));
-    vec3 invBasisLen = inversesqrt(max(basisLenSq, vec3(1e-8)));
-    vec3 windVelocity = Props.windStrength.xyz;
-    float speed = max(Props.windParams.x, 0.0);
+    float windMag, t, offset;
+    vec2 windDir;
+    GE_PlantWind(inst, Props.windStrength, Props.windParams.x, Props.useSceneWindVolumes,
+                 windMag, windDir, t, offset);
     float flutter = max(Props.windParams.y, 0.0);
-
-    if (Props.useSceneWindVolumes > 0.5 && GE_WEATHER_LIGHT.uWeatherWindCount.x >= 0.5)
-    {
-        GE_ResolvedWind baseWind = GE_DefaultWind();
-        baseWind.velocity = basis * (windVelocity / strengthScale);
-        baseWind.frequency = speed;
-        baseWind.gustScale = 1.0;
-        vec3 treeWorld = vec3(inst.sector) * GE_SECTOR_SIZE + inst.modelMatrix[3].xyz;
-        GE_ResolvedWind resolved = GE_ResolveWeatherWind(treeWorld, baseWind);
-        windVelocity = vec3(dot(resolved.velocity, basis[0]),
-                            dot(resolved.velocity, basis[1]),
-                            dot(resolved.velocity, basis[2])) * invBasisLen * strengthScale;
-        speed = resolved.frequency;
-    }
-
-    float windMag = length(windVelocity);
-    vec2 windDir = windMag > 1e-4 ? (windVelocity.xz / windMag) : vec2(1.0, 0.0);
-    float t = inst.deformationTimeSeconds * speed;
-    float offset = dot(inst.modelMatrix[3].xz, vec2(0.21, 0.33));
 
     float rootPin = 0.0;
     float leafWeight = 0.0;
@@ -104,9 +81,7 @@ vec3 GE_ApplyPlantMotion(vec3 position, InstanceData inst)
     float h = clamp((position.y - baseY) / heightScale, 0.0, 1.0);
     float rootMask = smoothstep(0.08, 0.25, h) * (1.0 - rootPin);
     float wSway = h * h * rootMask * (attached ? 0.64 * mobility : 1.0);
-    float swayAmp = windMag * wSway * min(1.0, heightScale * 0.55);
-    float gust = sin(t * 1.72 + offset + dot(position.xz, vec2(0.35, 0.22)));
-    float sway = swayAmp * (0.084 + 0.112 * gust + 0.047 * sin(t * 2.45 + position.y + offset));
+    float sway = GE_PlantSway(position, windMag, wSway, heightScale, t, offset);
 
     vec3 displaced = position;
     displaced.xz += windDir * sway;

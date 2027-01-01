@@ -53,6 +53,8 @@ const fs::path kRepoRoot = fs::path(GE_RENDERER_REPO_ROOT);
 
 // The modifiers this file samples, relative to the repository root.
 const char* const kProcThreeTreeWind = "Packages/procthreetree/Assets/Shaders/VertexModifiers/procthreetree_wind.glsl";
+const char* const kStaticCard = "Engine/Modules/Rendering/Shaders/VertexModifiers/impostor_card.glsl";
+const char* const kPlantCard = "Packages/procthreetree/Assets/Shaders/VertexModifiers/procthreetree_card.glsl";
 const char* const kSnowCover = "Engine/Modules/Rendering/Shaders/VertexModifiers/snow_cover.glsl";
 const char* const kFoliageWind = "Engine/Modules/Rendering/Shaders/VertexModifiers/foliage_wind.glsl";
 
@@ -453,7 +455,59 @@ TEST(VertexModifierEnvelopeSampled, EveryShippedDeclarationHasASampler)
                 declaring.insert(relative);
         }
     }
-    EXPECT_EQ(declaring, (std::set<std::string>{kProcThreeTreeWind, kFoliageWind, kSnowCover}));
+    EXPECT_EQ(declaring, (std::set<std::string>{kProcThreeTreeWind, kFoliageWind, kSnowCover, kStaticCard,
+                                                 kPlantCard}));
+}
+
+// At a fixed viewer a static card has no clock displacement. A moving card
+// samples its strip boundaries in local space, with the bottom rows pinned.
+TEST(VertexModifierEnvelopeSampled, ImpostorStripMotionStaysWithinItsEnvelope)
+{
+    const auto fixed = ReadDeclaration(ReadText(kRepoRoot / kStaticCard), kStaticCard);
+    const auto moving = ReadDeclaration(ReadText(kRepoRoot / kPlantCard), kPlantCard);
+    ASSERT_TRUE(fixed.Usable()) << fixed.Refusal;
+    ASSERT_TRUE(moving.Usable()) << moving.Refusal;
+    ASSERT_EQ(moving.ScaledBy, "windStrength");
+    const std::string source = std::string(kProcThreeTreeWindPrologue) + R"(
+#include "Includes/impostor_frame.glsl"
+#include "Includes/impostor_pose.glsl"
+#include "Includes/plant_sway.glsl"
+layout(std430, set = 0, binding = 0) buffer SampledBound { uint maximum; uint samples; };
+void main()
+{
+    InstanceData inst;
+    inst.sector = ivec3(0);
+    inst.modelMatrix = mat4(1.0);
+    Light.uWeatherWindCount = vec4(0.0);
+    float angle = float(gl_GlobalInvocationID.y) * 0.39;
+    vec4 viewer = vec4(25.0 * sin(angle), 5.0, 25.0 * cos(angle), 1.0);
+    vec4 bounds = vec4(0.0, 5.0, 0.0, 6.0);
+    float row = float(gl_GlobalInvocationID.z) * 0.25 - 1.0;
+    vec4 atlas = vec4(8.0, 0.0, 0.0, 0.0);
+    vec2 plane, restPlane;
+    inst.deformationTimeSeconds = 0.0;
+    vec4 rest = GE_ImpostorPose(inst, ivec3(0), bounds, atlas, viewer, true, restPlane);
+    inst.deformationTimeSeconds = float(gl_GlobalInvocationID.x) * 0.11;
+    vec4 pose = GE_ImpostorPose(inst, ivec3(0), bounds, atlas, viewer, true, plane);
+    vec3 right, up;
+    GE_ImpostorFrameAxes(GE_ImpostorDecode(pose.xy, atlas), right, up);
+    vec4 params = vec4(1.0, 0.0, 10.0, 0.0);
+    vec3 delta = GE_CardWind(inst, bounds, up, row, vec4(2.0, 0.0, 0.0, 2.0), params, 1.0);
+    vec3 calm = GE_CardWind(inst, bounds, up, row, vec4(0.0), params, 1.0);
+    float ratio = length(delta) * bounds.w * plane.y / 2.0;
+    if (pose != rest || plane != restPlane || calm != vec3(0.0) || (row <= -0.5 && ratio != 0.0))
+        ratio = 100.0;
+    atomicMax(maximum, floatBitsToUint(ratio));
+    atomicAdd(samples, 1u);
+}
+)";
+    const auto result = RunSampler({"impostor_strip_envelope", kRepoRoot, source, 8u, 16u, 9u});
+    if (!result.SkipReason.empty())
+        GTEST_SKIP() << result.SkipReason;
+    ASSERT_EQ(result.Samples, 512u * 16u * 9u);
+    EXPECT_FLOAT_EQ(fixed.Meters, 0.0f);
+    EXPECT_GT(result.MaxRatio, 0.08f);
+    EXPECT_LE(result.MaxRatio, moving.Meters);
 }
 
 TEST(VertexModifierEnvelopeSampled, SnowMeltAndBranchReleaseStayInsideTheDeclaredEnvelope)
