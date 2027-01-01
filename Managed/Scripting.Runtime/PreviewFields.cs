@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using Numerics = System.Numerics;
 using System.Text.Json;
 
 namespace GameEngine.Scripting.Runtime;
@@ -22,8 +23,10 @@ internal sealed class PreviewFields(GameSystem instance, FieldInfo[] fields) : I
                 if (!field.IsDefined(typeof(PreviewFieldAttribute), false))
                     continue;
                 Type value = field.FieldType;
+                if (value.IsSZArray)
+                    value = value.GetElementType()!;
                 if (field.IsStatic || field.IsInitOnly || value.IsEnum || fields.Count >= 256 ||
-                    !(value == typeof(bool) || value == typeof(string) ||
+                    !(value == typeof(bool) || value == typeof(string) || Dimensions(value) != 0 ||
                       Type.GetTypeCode(value) is >= TypeCode.SByte and <= TypeCode.Double))
                     throw new InvalidOperationException("Unsupported preview field.");
                 fields.Add(field);
@@ -45,6 +48,83 @@ internal sealed class PreviewFields(GameSystem instance, FieldInfo[] fields) : I
         _ => true
     };
 
+    private const int MaxElements = 1024;
+
+    private static int Dimensions(Type type) =>
+        type == typeof(Numerics.Vector2) ? 2 : type == typeof(Numerics.Vector3) ? 3 :
+        type == typeof(Numerics.Vector4) || type == typeof(Numerics.Quaternion) ? 4 : 0;
+
+    private static void Write(Utf8JsonWriter writer, object? value)
+    {
+        if (!Valid(value))
+            throw new InvalidOperationException("Invalid preview value.");
+        if (value is Array array)
+        {
+            if (array.Length > MaxElements)
+                throw new InvalidOperationException("Preview array too long.");
+            writer.WriteStartArray();
+            foreach (var element in array)
+                Write(writer, element);
+            writer.WriteEndArray();
+        }
+        else if (value != null && Dimensions(value.GetType()) is var count && count != 0)
+        {
+            Numerics.Vector4 vector = value switch
+            {
+                Numerics.Vector2 v => new(v, 0, 0),
+                Numerics.Vector3 v => new(v, 0),
+                Numerics.Quaternion q => new(q.X, q.Y, q.Z, q.W),
+                _ => (Numerics.Vector4)value
+            };
+            writer.WriteStartArray();
+            for (int i = 0; i < count; ++i)
+                writer.WriteNumberValue(vector[i]);
+            writer.WriteEndArray();
+        }
+        else
+            writer.WriteStringValue(value == null ? null : Convert.ToString(value, CultureInfo.InvariantCulture));
+
+        if (writer.BytesCommitted + writer.BytesPending > PreviewState.MaxSystemBytes)
+            throw new InvalidOperationException("Preview fields exceed the per-system limit.");
+    }
+
+    private static object? Read(JsonElement item, Type type)
+    {
+        if (item.ValueKind == JsonValueKind.Null && (type == typeof(string) || type.IsSZArray))
+            return null;
+        if (type.IsSZArray)
+        {
+            if (item.GetArrayLength() > MaxElements)
+                throw new FormatException();
+            var array = Array.CreateInstanceFromArrayType(type, item.GetArrayLength());
+            var elementType = type.GetElementType()!;
+            int i = 0;
+            foreach (var element in item.EnumerateArray())
+                array.SetValue(Read(element, elementType), i++);
+            return array;
+        }
+        int count = Dimensions(type);
+        if (count != 0)
+        {
+            if (item.GetArrayLength() != count)
+                throw new FormatException();
+            Numerics.Vector4 vector = default;
+            for (int i = 0; i < count; ++i)
+            {
+                vector[i] = item[i].GetSingle();
+                if (!float.IsFinite(vector[i]))
+                    throw new FormatException();
+            }
+            if (count == 2) return new Numerics.Vector2(vector.X, vector.Y);
+            if (count == 3) return new Numerics.Vector3(vector.X, vector.Y, vector.Z);
+            if (type == typeof(Numerics.Quaternion))
+                return new Numerics.Quaternion(vector.X, vector.Y, vector.Z, vector.W);
+            return vector;
+        }
+        var result = Convert.ChangeType(item.GetString(), type, CultureInfo.InvariantCulture);
+        return Valid(result) ? result : throw new FormatException();
+    }
+
     public byte[] CapturePreviewState()
     {
         using var buffer = new MemoryStream();
@@ -52,12 +132,8 @@ internal sealed class PreviewFields(GameSystem instance, FieldInfo[] fields) : I
         writer.WriteStartObject();
         foreach (FieldInfo field in fields)
         {
-            object? value = field.GetValue(instance);
-            if (!Valid(value))
-                throw new InvalidOperationException("Invalid preview value.");
-            writer.WriteString(Key(field), value == null ? null : Convert.ToString(value, CultureInfo.InvariantCulture));
-            if (writer.BytesCommitted + writer.BytesPending > PreviewState.MaxSystemBytes)
-                throw new InvalidOperationException("Preview fields exceed the per-system limit.");
+            writer.WritePropertyName(Key(field));
+            Write(writer, field.GetValue(instance));
         }
         writer.WriteEndObject();
         writer.Flush();
@@ -77,13 +153,7 @@ internal sealed class PreviewFields(GameSystem instance, FieldInfo[] fields) : I
             FieldInfo field = fields[i];
             if (!root.TryGetProperty(Key(field), out var item))
                 return false;
-            if (item.ValueKind == JsonValueKind.Null && field.FieldType == typeof(string))
-                continue;
-            if (item.ValueKind != JsonValueKind.String)
-                return false;
-            values[i] = Convert.ChangeType(item.GetString(), field.FieldType, CultureInfo.InvariantCulture);
-            if (!Valid(values[i]))
-                return false;
+            values[i] = Read(item, field.FieldType);
         }
         prepared = values;
         return true;

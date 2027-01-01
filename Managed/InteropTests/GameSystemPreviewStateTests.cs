@@ -59,6 +59,11 @@ public sealed class GameSystemPreviewStateTests
                 [PreviewField] private string title = "";
                 [PreviewField] private double time;
                 [PreviewField] public bool complete;
+                [PreviewField] private System.Numerics.Vector3 offset;
+                [PreviewField] private System.Numerics.Quaternion heading;
+                [PreviewField] public int[] inventory;
+                [PreviewField] public System.Numerics.Vector2[] path;
+                [PreviewField] public string[] names;
                 private object local = new object();
                 public override void OnEnable()
                 {
@@ -66,6 +71,11 @@ public sealed class GameSystemPreviewStateTests
                     title = "港 " + score;
                     time = score / 8.0;
                     complete = score > 10;
+                    offset = new System.Numerics.Vector3(score, -1.5f, 0);
+                    heading = new System.Numerics.Quaternion(0, 0, 0, score > 10 ? -1 : 1);
+                    inventory = new[] { (int)score, 3 };
+                    path = new[] { new System.Numerics.Vector2(2, score) };
+                    names = new string[] { title, null };
                     AppDomain.CurrentDomain.SetData("{{name}}instance", this);
                 }
             }
@@ -106,6 +116,15 @@ public sealed class GameSystemPreviewStateTests
             invalid = state.DeepClone();
             invalid["systems"]![0]!["data"] = Convert.ToBase64String("{}"u8);
             Assert.That(Restore(invalid), Is.LessThan(0));
+            foreach (string malformed in new[] { "[2,3]", "[0,0,1e99]", "null" })
+            {
+                invalid = state.DeepClone();
+                var record = invalid["systems"]![0]!;
+                var data = JsonNode.Parse(Convert.FromBase64String(record["data"]!.GetValue<string>()))!;
+                data[name + ".offset:Vector3"] = JsonNode.Parse(malformed);
+                record["data"] = Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(data.ToJsonString()));
+                Assert.That(Restore(invalid), Is.LessThan(0));
+            }
             Assert.That(Read("score"), Is.EqualTo(2L));
             Assert.That(app.GetData(name + "disabled"), Is.False);
             Start(2);
@@ -116,7 +135,14 @@ public sealed class GameSystemPreviewStateTests
             Assert.That(Read("title"), Is.EqualTo("港 81"));
             Assert.That(Read("time"), Is.EqualTo(10.125));
             Assert.That(Read("complete"), Is.True);
+            Assert.That(Read("offset"), Is.EqualTo(new System.Numerics.Vector3(81, -1.5f, 0)));
+            Assert.That(Read("heading"), Is.EqualTo(new System.Numerics.Quaternion(0, 0, 0, -1)));
+            Assert.That(Read("inventory"), Is.EqualTo(new[] { 81, 3 }));
+            Assert.That(Read("path"), Is.EqualTo(new[] { new System.Numerics.Vector2(2, 81) }));
+            Assert.That(Read("names"), Is.EqualTo(new string?[] { "港 81", null }));
             Assert.That(Read("local"), Is.SameAs(local));
+            instance.GetType().GetField("inventory")!.SetValue(instance, new int[1025]);
+            Assert.That(Capture(buffer), Is.LessThan(0));
             Assert.That(app.GetData(name + "disabled"), Is.True);
         }
         finally
