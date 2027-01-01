@@ -395,3 +395,421 @@ test('guest selections narrow the invite and a missing host ends its guest sessi
     assert.equal((await send('scene/board', { session: guest.session, revision: 0 })).code, 401);
   });
 });
+
+async function inviteFor(send, host, name, permissions = ["directions"]) {
+  const grant = await send('scene/invite', { session: host.session, role: 'viewer', permissions });
+  assert.equal(grant.code, 200);
+  const guest = await send('scene/join', { name, permissions }, grant.body.ticket);
+  assert.equal(guest.code, 200);
+  return guest.body;
+}
+
+test('directions go only to the inviting host and replies only to their sender', async () => {
+  await useRelay({}, async send => {
+    const host = (await send('scene/join', { name: 'Lead', permissions: ['directions'] })).body;
+    const second = (await send('scene/join', { name: 'Co-host', permissions: ['directions'] })).body;
+    const alice = await inviteFor(send, host, 'Alice');
+    const bob = await inviteFor(send, host, 'Bob');
+    const viewer = await inviteFor(send, host, 'Viewer', []);
+    const ask = (who, text, requestId) => send('scene/direction', {
+      session: who.session, requestId, text, author: 'Invented', reply: 'Spoof', role: 'host',
+    });
+    const read = async who => (await send('scene/sync', {
+      session: who.session, sequence: 1, receiveDirections: true, cursorOnly: who.role === 'host',
+    })).body;
+    const answer = (who, id, text) => send('scene/answer', { session: who.session, id, text });
+    assert.equal((await ask(viewer, 'Hidden', 'r1')).code, 403);
+    assert.equal((await ask(host, 'Own request', 'r1')).code, 403);
+    const first = await ask(alice, 'Make the boat turn faster', 'r1');
+    assert.equal(first.code, 200);
+    const { id } = first.body;
+    assert.ok(id);
+    assert.equal((await ask(alice, 'Make the boat turn faster', 'r1')).body.id, id);
+    assert.equal((await ask(alice, 'Different request', 'r1')).code, 409);
+    assert.equal((await ask(alice, 'Another', 'r2')).code, 409);
+    assert.equal((await ask(bob, 'Keep the birds', 'r1')).code, 200);
+    const incoming = await read(host);
+    assert.equal(incoming.directions.length, 2);
+    assert.deepEqual(incoming.directions.find(line => line.id === id),
+      { id, author: 'Alice', peerId: alice.id, text: 'Make the boat turn faster' });
+    assert.ok(!JSON.stringify(incoming).includes(alice.session));
+    assert.deepEqual((await read(second)).directions, []);
+    assert.deepEqual((await read(viewer)).directions, undefined);
+    assert.equal((await send('scene/sync', { session: host.session, sequence: 2 })).body.directions, undefined);
+    assert.equal((await answer(alice, id, 'Yes')).code, 403);
+    assert.equal((await answer(second, id, 'Yes')).code, 404);
+    assert.equal((await answer(host, id, ' ')).code, 400);
+    assert.equal((await answer(host, id, 'Trying it now')).code, 200);
+    assert.equal((await answer(host, id, 'Trying it now')).code, 200);
+    assert.equal((await answer(host, id, 'Another reply')).code, 409);
+    assert.equal((await read(host)).directions.length, 1);
+    const responses = (await read(alice)).directions;
+    assert.equal(responses.length, 1);
+    assert.equal(responses[0].reply, 'Trying it now');
+    assert.ok(!JSON.stringify(await read(bob)).includes('Trying it now'));
+    assert.equal((await ask(alice, 'Adjust the wake', 'r2')).code, 200);
+    await send('scene/remove', { session: host.session, id: alice.id });
+    assert.equal((await read(host)).directions.length, 1);
+    assert.equal((await send('scene/sync', { session: alice.session, sequence: 3 })).code, 401);
+  });
+});
+
+test('references are bounded, ordered and delivered once per requesting host cache', async () => {
+  let now = 9000;
+  await useRelay({ clock: () => now }, async send => {
+    const host = (await send('scene/join', { name: 'Lead', permissions: ['directions'] })).body;
+    const guest = await inviteFor(send, host, 'Crew');
+    const second = await inviteFor(send, host, 'Artist');
+    const ask = (who, reference, text = 'Use this motion') => send('scene/direction', {
+      session: who.session, requestId: 'ref', text, reference,
+    });
+    // The relay checks the frame envelope. The host decoder checks the pixel data.
+    const jpeg = Buffer.from('ffd8ffc00011080210036003012200021101031101ffda0008010100003f0001ffd9', 'hex').toString('base64');
+    const movie = { kind: 'video', timesMs: [80, 120, 400, 450, 480, 700], jpeg, point: [0.2, 0.6] };
+    for (const change of [{ kind: 'path' }, { timesMs: [1, 2, 3] }, { timesMs: [0, 1, 2, 20, 7, 9] },
+                          { jpeg: '/tmp/myfile' }, { jpeg: 'YQ==' }, { point: [1, -0.5] }, { jpeg: jpeg.repeat(6000) }])
+      assert.equal((await ask(guest, { ...movie, ...change })).code, 400);
+    assert.equal((await ask(guest, movie, 'x'.repeat(2001))).code, 400);
+    assert.equal((await ask(guest, movie)).code, 200);
+    assert.equal((await ask(second, { kind: 'image', jpeg })).code, 200);
+    const sync = async (received = []) => (await send('scene/sync', {
+      session: host.session, sequence: 1, receiveDirections: true, received,
+    })).body.directions;
+    const first = await sync();
+    assert.equal(first.length, 2);
+    assert.deepEqual(first[0].reference, movie);
+    assert.equal(first[1].reference.jpeg, undefined);
+    const next = await sync([first[0].id]);
+    assert.deepEqual(next[1].reference, { kind: 'image', jpeg });
+    assert.equal(next[0].reference.jpeg, undefined);
+    assert.ok(!JSON.stringify(await sync(first.map(line => line.id))).includes(jpeg));
+    now += 15000;
+    await sync();
+    now += 6000;
+    assert.deepEqual(await sync(), []);
+    assert.equal((await send('scene/answer', { session: host.session, id: first[0].id, text: 'Late' })).code, 404);
+  });
+});
+
+test('a submitted drawing keeps its marks private to its host and needs permission for a clean copy', async () => {
+  await useRelay({}, async send => {
+    const host = (await send('scene/join', { name: 'Lead', permissions: ['directions'] })).body;
+    const guest = await inviteFor(send, host, 'Crew');
+    const other = await inviteFor(send, host, 'Visitor');
+    const jpeg = Buffer.from('ffd8ffc00011080210036003012200021101031101ffda0008010100003f0001ffd9', 'hex').toString('base64');
+    const strokes = [{ color: 'ffcb52', width: 62, points: 'AAAABIA=' }];
+    const reference = { kind: 'image', jpeg, strokes, frame: 887, penMode: 'send' };
+    const ask = (who, body) => send('scene/direction', {
+      session: who.session, requestId: 'ink', text: 'Reduce the waves here', reference: body,
+    });
+    const read = async (viewer, received = []) => (await send('scene/sync', {
+      session: viewer.session, sequence: 1, receiveDirections: true, received,
+    })).body.directions;
+    for (const change of [{ originalJpeg: jpeg }, { strokes: [{ ...strokes[0], points: 'AQ==' }] },
+                          { frame: -1 }, { penMode: 'all' }, { originalJpeg: 'YQ==', shareOriginal: true }])
+      assert.equal((await ask(guest, { ...reference, ...change })).code, 400);
+    assert.equal((await ask(guest, reference)).code, 200);
+    const [item] = await read(host);
+    assert.deepEqual(item.reference.strokes, strokes);
+    assert.equal(item.reference.frame, 887);
+    assert.equal(item.reference.originalJpeg, undefined);
+    assert.deepEqual(await read(other), []);
+    assert.equal((await read(guest))[0].reference, undefined);
+    assert.equal((await ask(other, { ...reference, shareOriginal: true, originalJpeg: jpeg })).code, 200);
+    const cached = await read(host, [item.id]);
+    assert.equal(cached[0].reference.strokes, undefined);
+    assert.equal(cached[0].reference.markCount, 1);
+    assert.equal(cached[1].reference.originalJpeg, jpeg);
+    const known = JSON.stringify(await read(host, cached.map(entry => entry.id)));
+    assert.ok(!known.includes(jpeg) && !known.includes(strokes[0].points));
+  });
+});
+
+test('the room serves the small Lucia mark and lets guests choose a star and their accent locally', async () => {
+  await useRelay({}, async (_, base) => {
+    const html = await (await fetch(base + '/')).text();
+    assert.ok(html.includes('id="room-accent" type="color" value="#24a5ff"'));
+    assert.ok(html.includes('id="room-star" type="checkbox"'));
+    assert.ok(html.includes('src="/lucia.webp"'));
+    const logo = await fetch(base + '/lucia.webp');
+    assert.equal(logo.status, 200);
+    assert.equal(logo.headers.get('content-type'), 'image/webp');
+    assert.equal(Buffer.from(await logo.arrayBuffer()).toString('ascii', 8, 12), 'WEBP');
+  });
+});
+
+test('the room companion serves opt-in steering with local media and no automatic submission', async () => {
+  await useRelay({}, async (_, base) => {
+    const page = await fetch(base + '/');
+    const html = await page.text();
+    for (const id of ['pen', 'undo-stroke', 'clear-ink'])
+      assert.ok(html.includes('id="' + id + '"'), 'Missing pen tool ' + id);
+    assert.match(html, /id="game-panel" hidden/);
+    assert.match(html, /id="watch-game"[^>]+aria-pressed="false"/);
+    assert.match(html, /id="game-frame"[^>]+hidden/);
+    assert.match(html, /id="directions" hidden/);
+    assert.match(html, /id="hear-replies" type="checkbox"/);
+    assert.doesNotMatch(html, /id="hear-replies"[^>]+checked/);
+    assert.match(page.headers.get("content-security-policy"), /img-src 'self' blob:/);
+    const script = await fetch(base + '/directions.mjs');
+    assert.equal(script.status, 200);
+    assert.match(script.headers.get("content-type"), /javascript/);
+  });
+  const { decodeStrokes, encodeStrokes } = await import('./live-pen.mjs');
+  const sketch = [{ ink: '#53f9dd', width: 90, samples: [[0, 0, 1], [1, 1, .5]] }];
+  assert.deepEqual(decodeStrokes(encodeStrokes(sketch)), sketch);
+  const { penSample } = await import('./directions.mjs');
+  const box = { width: 400, height: 200, left: 10, top: 5 };
+  assert.deepEqual(penSample(box, { clientX: 110, clientY: 105, pointerType: 'pen', pressure: .75 }), [.25, .5, 1.3]);
+  assert.deepEqual(penSample(box, { clientX: -10, clientY: 305, pressure: .5 }), [0, 1, 1]);
+  const { frameTimes, movePoint, controllerEdges } = await import('./directions.mjs');
+  assert.deepEqual(frameTimes(4000), [200, 920, 1640, 2360, 3080, 3800]);
+  assert.throws(() => frameTimes(120001));
+  assert.throws(() => frameTimes(0));
+  assert.throws(() => frameTimes(NaN));
+  assert.deepEqual(movePoint([0.99, 0.02], [1, -1]), [1, 0]);
+  const held = [true, false, false];
+  assert.deepEqual(controllerEdges(undefined, held), []);
+  assert.deepEqual(controllerEdges(held, held), []);
+  assert.deepEqual(controllerEdges(held, [false, true, true]), [1, 2]);
+});
+
+const gamePicture = Buffer.from('ffd8ffc00011080210036003012200021101031101ffda0008010100003f0001ffd9', 'hex').toString('base64');
+
+test('Game pointers require a current frame, both grants, the same host and opted-in viewers', async () => {
+  let now = 30000;
+  await useRelay({ clock: () => now }, async send => {
+    const permissions = ['gameView', 'cursors'];
+    const host = (await send('scene/join', { name: 'Lead', permissions })).body;
+    const second = (await send('scene/join', { name: 'Outside', permissions })).body;
+    const lin = await inviteFor(send, host, 'Lin', permissions);
+    const rosa = await inviteFor(send, host, 'Rosa', permissions);
+    const no = await inviteFor(send, host, 'No pointers', ['gameView']);
+    const elsewhere = await inviteFor(send, second, 'Elsewhere', permissions);
+    const watch = { watchGame: true, seePointers: true };
+    const sync = (peer, sequence, options = {}) => send('scene/sync', { session: peer.session, sequence, ...options });
+    const sample = { gameView: { tick: 2700, jpeg: gamePicture } };
+    const point = { x: .3, y: .9 };
+    const pointAt = { ...watch, gameCursor: point };
+    await sync(lin, 1, watch);
+    await sync(elsewhere, 1, watch);
+    await sync(second, 1, sample);
+    await sync(host, 1, { ...sample, gameCursor: point });
+    assert.equal((await sync(no, 1, pointAt)).code, 403);
+    assert.equal((await sync(no, 2, watch)).body.gameCursors, undefined);
+    assert.equal((await sync(lin, 2, { ...watch, gameCursor: { x: 2, y: 1 } })).code, 400);
+    const answer = (await sync(lin, 3, pointAt)).body;
+    assert.deepEqual(answer.gameCursors, [{ id: host.id, name: 'Lead', ...point }]);
+    assert.deepEqual((await sync(host, 2, { seePointers: true })).body.gameCursors,
+      [{ id: lin.id, name: 'Lin', ...point }]);
+    assert.equal((await sync(rosa, 1, { watchGame: true })).body.gameCursors, undefined);
+    assert.equal((await sync(rosa, 2, watch)).body.gameCursors[0].name, 'Lin');
+    assert.deepEqual((await sync(elsewhere, 2, watch)).body.gameCursors, []);
+    // A replayed clear must not remove the newer cursor.
+    await sync(lin, 1, watch);
+    assert.equal((await sync(rosa, 3, watch)).body.gameCursors.length, 1);
+    now += 2100;
+    assert.deepEqual((await sync(rosa, 4, watch)).body.gameCursors, []);
+    await sync(lin, 4, pointAt);
+    await sync(lin, 5, { watchGame: false });
+    assert.deepEqual((await sync(rosa, 5, watch)).body.gameCursors, []);
+    await sync(lin, 6, pointAt);
+    await sync(host, 3, { gameView: null });
+    assert.deepEqual((await sync(rosa, 6, watch)).body.gameCursors, []);
+    await sync(host, 4, sample);
+    assert.deepEqual((await sync(rosa, 7, watch)).body.gameCursors, []);
+  });
+});
+
+test('only an invited watcher can see its own host’s current game frame', async () => {
+  let now = 30000;
+  await useRelay({ clock: () => now }, async send => {
+    const permissions = ['gameView'];
+    const host = (await send('scene/join', { name: 'Lead', permissions })).body;
+    const second = (await send('scene/join', { name: 'Second', permissions })).body;
+    assert.ok(host.session);
+    const viewer = await inviteFor(send, host, 'Viewing', permissions);
+    const observer = await inviteFor(send, host, 'No game', []);
+    const other = await inviteFor(send, second, 'Elsewhere', permissions);
+    const sync = (peer, sequence, options = {}) => send('scene/sync', { session: peer.session, sequence, ...options });
+    const sample = { gameView: { tick: 2700, jpeg: gamePicture } };
+    const watch = { watchGame: true };
+    assert.equal((await sync(host, 1, sample)).body.gameWatchers, 0);
+    assert.equal((await sync(viewer, 1, watch)).body.gameView, null);
+    assert.equal((await sync(observer, 1, watch)).body.gameView, undefined);
+    assert.equal((await sync(viewer, 2, sample)).code, 403);
+    assert.equal((await sync(observer, 2, sample)).code, 403);
+    assert.equal((await sync(host, 2, sample)).body.gameWatchers, 1);
+    const picture = (await sync(viewer, 2, watch)).body.gameView;
+    assert.deepEqual(picture, { ...sample.gameView, id: picture.id });
+    assert.ok(picture.id);
+    assert.deepEqual((await sync(viewer, 3, { ...watch, lastFrame: picture.id })).body.gameView,
+      { id: picture.id, tick: 2700 });
+    for (const peer of [second, other, observer]) {
+      const result = await sync(peer, 4, watch);
+      assert.equal(JSON.stringify(result.body).includes(gamePicture), false);
+    }
+    assert.equal((await sync(host, 5, { gameView: null })).body.gameWatchers, 1);
+    await sync(host, 4, sample);
+    assert.equal((await sync(viewer, 4, watch)).body.gameView, null);
+    await sync(host, 6, sample);
+    assert.equal((await sync(viewer, 5, watch)).body.gameView.tick, 2700);
+    now += 4500;
+    assert.equal((await sync(viewer, 6, watch)).body.gameView, null);
+    await sync(host, 7, sample);
+    await sync(viewer, 7, { watchGame: false });
+    assert.equal((await sync(host, 8)).body.gameWatchers, 0);
+    assert.equal((await sync(viewer, 8, watch)).body.gameView, null);
+    await sync(host, 9, sample);
+    await send('scene/remove', { session: host.session, id: viewer.id });
+    assert.equal((await sync(viewer, 9, watch)).code, 401);
+    const next = await inviteFor(send, host, 'New', permissions);
+    assert.equal((await sync(next, 1, watch)).body.gameView, null);
+  });
+});
+
+test('bad game frames are rejected before replacing the current frame', async () => {
+  await useRelay({}, async send => {
+    const permissions = ['gameView'];
+    const host = (await send('scene/join', { name: 'Host', permissions })).body;
+    assert.ok(host.session);
+    const watcher = await inviteFor(send, host, 'Waiting', permissions);
+    const watch = sequence => send('scene/sync', { session: watcher.session, sequence, watchGame: true });
+    const submit = (sequence, gameView) => send('scene/sync', { session: host.session, sequence, gameView });
+    await watch(1);
+    assert.equal((await submit(1, { tick: 2, jpeg: gamePicture })).code, 200);
+    for (const frame of [{ tick: 2, jpeg: 'bad' }, { tick: -1 }, { tick: 1.5 }, { tick: 5, jpeg: gamePicture.repeat(5600) }])
+      assert.equal((await submit(2, { jpeg: gamePicture, ...frame })).code, 400);
+    assert.equal((await watch(2)).body.gameView.tick, 2);
+    assert.equal((await submit(2, { tick: 5, jpeg: gamePicture })).code, 200);
+    assert.equal((await watch(3)).body.gameView.tick, 5);
+  });
+});
+
+test('live pen is opt-in, scoped to an inviting host, and clears on stop, silence or removal', async () => {
+  let now = 31000;
+  await useRelay({ clock: () => now }, async send => {
+    const permissions = ['livePen'];
+    const host = (await send('scene/join', { name: 'Lead', permissions })).body;
+    const second = (await send('scene/join', { name: 'Other host', permissions })).body;
+    assert.ok(host.session);
+    const lin = await inviteFor(send, host, 'Lin', permissions);
+    const sam = await inviteFor(send, host, 'Sam', permissions);
+    const blind = await inviteFor(send, host, 'No pen', []);
+    const other = await inviteFor(send, second, 'Elsewhere', permissions);
+    const stroke = { color: 'ffcb52', width: 60, points: 'AAAABED////+gA==' };
+    const sync = (peer, sequence, options = {}) => send('scene/sync', {
+      session: peer.session, sequence, receiveInk: true, ...options,
+    });
+    const page = 'page-Lin';
+    const ink = { page, revision: 1, jpeg: gamePicture, strokes: [stroke] };
+    const mark = { ink, drawing: page };
+    assert.deepEqual((await sync(lin, 1)).body.ink, []);
+    assert.deepEqual((await sync(host, 1)).body.ink, []);
+    assert.equal((await sync(blind, 1, mark)).code, 403);
+    assert.equal((await sync(lin, 2, mark)).body.inkAck.revision, 1);
+    for (const peer of [host, sam]) {
+      const first = (await sync(peer, 3)).body.ink;
+      assert.deepEqual(first, [{ ...ink, author: 'Lin', peer: lin.id }]);
+    }
+    for (const peer of [second, other, blind])
+      assert.equal(JSON.stringify((await sync(peer, 3)).body).includes(gamePicture), false);
+    const knownInk = [{ peer: lin.id, page, revision: 1 }];
+    const cached = (await sync(sam, 4, { knownInk })).body.ink[0];
+    assert.deepEqual(cached, { peer: lin.id, page, author: 'Lin', revision: 1 });
+    assert.equal((await sync(lin, 3, { drawing: page, ink: { page, revision: 2, strokes: [] } })).code, 200);
+    const clear = (await sync(host, 5, { knownInk })).body.ink[0];
+    assert.deepEqual(clear, { ...cached, revision: 2, strokes: [] });
+    assert.equal((await sync(lin, 4)).body.inkAck, undefined);
+    await sync(lin, 2, mark);
+    assert.deepEqual((await sync(host, 6)).body.ink, []);
+    await sync(lin, 5, mark);
+    await sync(host, 7, { drawing: 'host', ink: { ...ink, page: 'host' } });
+    assert.equal((await sync(sam, 7)).body.ink.length, 2);
+    now += 4500;
+    assert.deepEqual((await sync(sam, 8)).body.ink, []);
+    await sync(lin, 9, mark);
+    await send('scene/remove', { session: host.session, id: lin.id });
+    assert.deepEqual((await sync(sam, 10)).body.ink, []);
+  });
+});
+
+test('a live page cannot be replaced by an invalid stroke, a stale revision or a changed background', async () => {
+  await useRelay({}, async send => {
+    const permissions = ['livePen'];
+    const host = (await send('scene/join', { name: 'Host', permissions })).body;
+    assert.ok(host.session);
+    const author = await inviteFor(send, host, 'Author', permissions);
+    const sync = (sequence, ink) => send('scene/sync', { session: author.session, sequence, drawing: 'page', ink });
+    const page = { page: 'page', revision: 1, jpeg: gamePicture, strokes: [] };
+    const stroke = { color: '53f9dd', width: 90, points: 'AAAABEA=' };
+    assert.equal((await sync(1, page)).code, 200);
+    for (const override of [{ page: 'another' }, { strokes: [{}] }, { strokes: [ { ...stroke, color: 'invalid' } ] },
+           { strokes: [{ ...stroke, width: 500 }] }, { strokes: [{ ...stroke, points: 'aA==' }] },
+           { strokes: Array(129).fill(stroke) }, { jpeg: 'bad' }]) {
+      assert.equal((await sync(2, { ...page, revision: 2, ...override })).code, 400);
+    }
+    await sync(2, { page: 'page', revision: 2, strokes: [stroke] });
+    await sync(3, page);
+    const view = await send('scene/sync', { session: host.session, sequence: 4, receiveInk: true });
+    assert.deepEqual(view.body.ink[0].strokes, [stroke]);
+    assert.equal(view.body.ink[0].revision, 2);
+  });
+});
+
+test('Sharing a surface replaces the camera only after consent and ends without restarting it', async () => {
+  const { callMedia } = await import('./call-media.mjs');
+  const tracks = new Set();
+  const video = { track: null, async replaceTrack(next) { this.track = next; } };
+  const make = () => Object.assign(new EventTarget(), {
+    kind: 'video', readyState: 'live', stop() { this.readyState = 'ended'; },
+  });
+  const camera = make(), screen = make(), late = make();
+  const stream = track => ({ getTracks: () => [track] });
+  let displayed = 0, permitted = false;
+  const room = callMedia({
+    local: { addTrack: track => tracks.add(track), removeTrack: track => tracks.delete(track) },
+    sender: kind => kind === 'video' && video,
+    devices: {
+      getUserMedia: async () => stream(camera),
+      async getDisplayMedia(constraints) {
+        ++displayed;
+        assert.equal(constraints.audio, false);
+        if (!permitted) throw new Error('Declined');
+        return stream(displayed === 2 ? screen : late);
+      },
+    },
+    changed() {},
+  });
+  assert.equal(displayed, 0);
+  await room.toggle('camera');
+  await assert.rejects(room.toggle('screen'), /Declined/);
+  assert.equal(video.track, camera);
+  assert.equal(camera.readyState, 'live');
+  permitted = true;
+  await room.toggle('screen');
+  assert.equal(camera.readyState, 'ended');
+  assert.equal(video.track, screen);
+  assert.deepEqual([...tracks], [screen]);
+  screen.stop();
+  screen.dispatchEvent(new Event('ended'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(video.track, null);
+  assert.equal(tracks.size, 0);
+  const request = room.toggle('screen');
+  room.close();
+  await request;
+  assert.equal(late.readyState, 'ended');
+  assert.equal(video.track, null);
+  assert.equal(tracks.size, 0);
+});
+
+test('The call module is served with the room on the same origin', async () => {
+  await useRelay({}, async (_, base) => {
+    const script = await fetch(base + '/call-media.mjs');
+    assert.equal(script.status, 200);
+    assert.match(script.headers.get('content-type'), /javascript/);
+    const page = await (await fetch(base)).text();
+    assert.match(page, /id="screen"/);
+  });
+});

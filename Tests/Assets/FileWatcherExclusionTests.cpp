@@ -768,7 +768,7 @@ class FileWatcherLostEventsTest : public ::testing::Test
     bool WalkThatStopsAtItsFirstVisit(int& visits)
     {
         return m_Watcher.ForEachWatchedFile(
-            [this, &visits](const std::filesystem::path&, std::filesystem::file_time_type) {
+            [this, &visits](const std::filesystem::path&, std::filesystem::file_time_type, uint64) {
                 ++visits;
                 m_Watcher.RequestStop();
             });
@@ -898,6 +898,27 @@ TEST_F(FileWatcherLostEventsTest, LostChangesAreReportedAsOrdinaryEventsByTheRes
     FireHeldEvents();
     EXPECT_EQ(Heard(), (std::vector<std::string>{}));
 }
+
+#ifndef PLATFORM_WINDOWS
+TEST_F(FileWatcherLostEventsTest, DetectsRewrittenBytesWhenTheSaveRestoresThePreviousTimestamp)
+{
+    Write("marker.glsl", "pink");
+    const auto path = m_Root / "marker.glsl";
+    const auto timestamp = std::filesystem::last_write_time(path);
+    Snapshot();
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    Write("marker.glsl", "blue");
+    std::filesystem::last_write_time(path, timestamp);
+    ASSERT_EQ(std::filesystem::last_write_time(path), timestamp);
+    LoseEvents();
+    FireHeldEvents();
+    EXPECT_EQ(Heard(), (std::vector<std::string>{"Modified marker.glsl"}));
+    m_Events.clear();
+    LoseEvents();
+    FireHeldEvents();
+    EXPECT_TRUE(Heard().empty());
+}
+#endif
 
 TEST_F(FileWatcherLostEventsTest, AChangeAlreadyReportedIsNotReportedAgainByTheRescan)
 {
@@ -1313,7 +1334,7 @@ class FileWatcherNoticeTest : public ::testing::Test
     {
         std::vector<std::string> visited;
         m_Watcher.ForEachWatchedFileUnder(folder, /*wholeSubtree=*/false,
-                                          [&visited](const std::filesystem::path& path, std::filesystem::file_time_type)
+                                          [&visited](const std::filesystem::path& path, std::filesystem::file_time_type, uint64)
                                           {
                                               if (visited.empty())
                                                   RemoveOtherFiles(path);

@@ -346,6 +346,7 @@ add_executable(AgentProviderTests
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AssistantTools.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AgentSessionState.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptFiles.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptVideo.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AiAssistantSettings.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Setup/AiAssistantSetupPage.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/Setup/AiAssistantProgramList.cpp
@@ -399,13 +400,20 @@ add_custom_command(TARGET AgentProviderTests POST_BUILD
 # tool classes, its asking, its ledger and its undo steps; continued sessions over the
 # Claude session connection running FakeAgentCli, and the Session control's rows.
 add_executable(AiAssistantPanelTests
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorStudioWindow.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorTabs.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/AiAssistantPanelTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/AssistantGateTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/DictationTextTests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/SpokenRepliesTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/MarkupContextTests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/PromptInkTests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptInkDialog.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptInk.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/PromptFilesTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/PromptFileStripTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptFiles.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptVideo.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptFileStrip.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptFileItem.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptFileDropZone.cpp
@@ -446,6 +454,7 @@ add_executable(AiAssistantPanelTests
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AgentSetupNotice.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/SetupJobs.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/DictationText.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/SpokenReplies.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/TurnMailbox.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AgentSessionState.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AiAssistantSettings.cpp
@@ -482,6 +491,9 @@ target_link_libraries(AiAssistantPanelTests PRIVATE
 target_compile_features(AiAssistantPanelTests PRIVATE cxx_std_20)
 ge_set_output_tests(AiAssistantPanelTests)
 ge_stage_runtime_dependencies(AiAssistantPanelTests)
+ge_stage_test_asset(AiAssistantPanelTests
+    "${CMAKE_SOURCE_DIR}/Engine/Tests/Fixtures/Video/playback-pacing.mp4"
+    "AiAssistantPanelFixtures/playback-pacing.mp4")
 # The editor's theme tokens: the prompt file strip test lays the strip out with the spacing and
 # colors the editor gives it.
 ge_stage_test_asset(AiAssistantPanelTests
@@ -536,7 +548,11 @@ add_custom_command(TARGET AiAssistantPanelTests POST_BUILD
         $<TARGET_FILE_DIR:AiAssistantPanelTests>/AiAssistantPanelFixtures/ai-assistant/Editor/UI/controls/AiAssistantSetup
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
         ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/PromptPanel.css
+        ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/LiveTuningPanel.uxml
         ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/LiveTuningPanel.css
+        ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/CreatorStudio.uxml
+        ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/StudioMarker.uxml
+        ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/CreatorStudio.css
         ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/PromptPanel.uxml
         $<TARGET_FILE_DIR:AiAssistantPanelTests>/AiAssistantPanelFixtures/ai-assistant/Editor/UI/panels
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -546,6 +562,8 @@ add_custom_command(TARGET AiAssistantPanelTests POST_BUILD
         ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/AgentModelPopover.uxml
         $<TARGET_FILE_DIR:AiAssistantPanelTests>/AiAssistantPanelFixtures/ai-assistant/Editor/UI/controls/AgentModelPopover.uxml
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
+        ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptInk.css
+        ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptInk.uxml
         ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptFileItem.uxml
         ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptFileItem.css
         ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptFileTooltip.uxml
@@ -562,9 +580,15 @@ set_property(TARGET AiAssistantPanelTests APPEND PROPERTY LINK_DEPENDS
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/AiAssistantSetup/AiAssistantProgramList.css
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/AiAssistantSetup/AiAssistantProgramRow.uxml
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/PromptPanel.css
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/LiveTuningPanel.uxml
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/LiveTuningPanel.css
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/CreatorStudio.uxml
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/StudioMarker.uxml
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/panels/CreatorStudio.css
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/AgentConversationRow.uxml
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/AgentModelPopover.uxml
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptInk.css
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptInk.uxml
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptFileItem.uxml
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptFileItem.css
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/Editor/UI/controls/PromptFiles/PromptFileTooltip.uxml)
@@ -612,12 +636,32 @@ add_test(NAME TripoStudioTests COMMAND TripoStudioTests)
 # CreatorSession fast-path, four-pointer state machine, durable journal, persistent asset
 # candidate store, compilation receipts, live tuning schema, and JSON-RPC service facade.
 add_executable(CreatorSessionTests
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/LiveDirectionTests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/LiveDirection.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/CreatorPinTests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorPins.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Tests/CreatorSessionTests.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorEditCommand.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptFiles.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/PromptFiles/PromptVideo.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorReferences.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorTimeline.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorSessionState.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorDecisions.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorPlaytests.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorAssetSlots.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/AssetCandidateStore.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CompilationReceipt.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/LiveTuningSchema.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/LiveTuningFields.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/LiveTuningController.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorProjectPages.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorAssetPage.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorGuestPage.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorTeamPage.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/AiAssistantPanelService.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorVersionPage.cpp
+    ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/LiveTuningWorkflow.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/LiveTuningPanel.cpp
     ${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Editor/CreatorSession/CreatorSessionService.cpp)
 target_include_directories(CreatorSessionTests PRIVATE

@@ -234,6 +234,35 @@ TEST(AssistantGateTests, WithNoProjectOpenAToolThatActsOnTheMachineIsRefused)
     EXPECT_NE(verdict.Refusal.find("no project is open"), std::string::npos) << verdict.Refusal;
 }
 
+TEST(AssistantGateTests, ProjectDecisionsAreProposedThroughTheNormalGateAndCanBeReadWithoutEditing)
+{
+    for (const char* read : {"creator_session_status", "creator_list_feedback", "creator_list_playtests",
+                            "creator_list_playtest_reports", "creator_list_revisions", "creator_inspect_asset_slots"})
+    {
+        AssistantGate gate;
+        OpenBound(gate, AssistantMode::ReadOnly, 8);
+        EXPECT_EQ(Call(gate, 8, read).Decision, DebugRequestDecision::Run) << read;
+    }
+    for (const char* edit : {"creator_pin_intent", "creator_submit_playtest_feedback", "creator_save_playtest",
+                            "creator_run_playtest", "creator_create_game", "creator_adopt_asset_candidate",
+                            "creator_review_play_changes", "creator_restore_revision", "creator_generate_asset"})
+    {
+        AssistantGate gate;
+        OpenBound(gate, AssistantMode::Auto, 9);
+        EXPECT_EQ(Call(gate, 9, edit).Decision, DebugRequestDecision::Park) << edit;
+    }
+}
+
+TEST(AssistantGateTests, TheAssistantCannotUseReviewButtonsToDecideOnItsOwnProposals)
+{
+    AssistantGate gate;
+    OpenBound(gate, AssistantMode::EditFreely, 17);
+    for (const char* button : {"IntentKeep", "IntentReject"})
+        EXPECT_EQ(Call(gate, 17, "click_element", {{"elementId", button}}).Decision,
+                  DebugRequestDecision::Refuse);
+    EXPECT_EQ(Call(gate, 17, "click_element", {{"elementId", "RunPlaytest"}}).Decision, DebugRequestDecision::Run);
+}
+
 TEST(AssistantGateTests, EveryToolHasAClassAnActionAndASubject)
 {
     for (const AssistantTool& tool : AssistantTools::All())

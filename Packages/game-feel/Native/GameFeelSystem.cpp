@@ -2,11 +2,14 @@
 
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
+#include "ECS/SimulationClock.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
 #include "GameFeelComponent.h"
 #include "Types/Fnv1a.h"
 
+#include <algorithm>
+#include <cmath>
 #include <mutex>
 #include <unordered_map>
 
@@ -137,6 +140,66 @@ void GameFeelSystem::Update(ECS::World& world, float32 deltaTime)
                     transform->Position, transform->GetRotation(), targetScale);
             }
         });
+    if (!m_Trial.expired())
+        ObserveTrial(world, deltaTime);
+}
+
+bool GameFeelSystem::StartTrial(const std::shared_ptr<ImpactTrial>& trial)
+{
+    if (!trial || !m_Trial.expired() || trial->Started || trial->Complete || trial->Interrupted)
+        return false;
+    m_Trial = trial;
+    return true;
+}
+
+void GameFeelSystem::ObserveTrial(ECS::World& world, float32 deltaTime)
+{
+    const auto trial = m_Trial.lock();
+    if (!trial)
+        return;
+    const auto* comp = world.GetEntityHandleRun() == trial->Run &&
+                       world.GetLifecycleResetGeneration() == trial->Generation && world.IsValid(trial->Entity)
+        ? world.GetComponent<Components::GameFeel>(trial->Entity) : nullptr;
+    auto output = GetLastOutput(world, trial->Entity);
+    if (!comp || !comp->Enabled || !output || comp->HitstopMs != trial->RequestedMs || !(deltaTime > 0) ||
+        (trial->Started && (deltaTime != trial->StepSeconds || comp->HitstopRecoveryMs != trial->RecoveryMs)))
+    {
+        trial->Interrupted = true;
+        m_Trial.reset();
+        return;
+    }
+    const auto tick = world.GetSimulationClock().GetTick();
+    if (!trial->Started)
+    {
+        if (output->HitstopActive)
+        {
+            trial->Interrupted = true;
+            m_Trial.reset();
+            return;
+        }
+        trial->StartTick = tick;
+        trial->Started = true;
+        trial->StepSeconds = deltaTime;
+        trial->RecoveryMs = comp->HitstopRecoveryMs;
+        TriggerImpact(world, trial->Entity);
+        output = GetLastOutput(world, trial->Entity);
+        trial->ObservedMs = output->FreezeRemainingSeconds * 1000;
+    }
+    else
+    {
+        ++trial->Ticks;
+        trial->PeakDeformation = std::max(trial->PeakDeformation, std::abs(output->VisualScale.y - 1.0f));
+    }
+    trial->MinimumScale = std::min(trial->MinimumScale, output->TimeScale);
+    // The sample at the beginning of a tick determines that tick's effective dt.
+    if (output->FreezeRemainingSeconds > 0)
+        ++trial->FrozenTicks;
+    if (!output->HitstopActive)
+    {
+        trial->EndTick = tick;
+        trial->Complete = true;
+        m_Trial.reset();
+    }
 }
 
 void GameFeelSystem::TriggerImpact(std::uint64_t worldId,

@@ -29,6 +29,7 @@ float32 EstimateDominantFrequency(std::span<const float32> samples, uint32 sampl
 PcmComparison ComparePcm(std::span<const float32> a, std::span<const float32> b,
                          float32 tolerance = 1.0e-4f);
 
+std::vector<uint8> EncodeWavPcm16(std::span<const float32> monoSamples, uint32 sampleRate);
 bool WriteWavPcm16(const std::filesystem::path& path, std::span<const float32> monoSamples,
                    uint32 sampleRate = 48000u);
 bool ReadWavPcm16(const std::filesystem::path& path, std::vector<float32>& outSamples,

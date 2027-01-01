@@ -51,6 +51,12 @@ PlayModeRequest::PlayModeRequest(const nlohmann::json& params, PlayModeState cur
         m_ActivateGameView = params["activateGameView"].get<bool>();
     }
 
+    if (params.contains("preservePending") && !params.at("preservePending").is_boolean())
+    {
+        m_Error = "'preservePending' must be a boolean";
+        return;
+    }
+
     const std::string action = params["action"].get<std::string>();
     const std::string from = std::string("; the editor is '") + PlayModeStateToString(current) + "'";
 
@@ -70,6 +76,11 @@ PlayModeRequest::PlayModeRequest(const nlohmann::json& params, PlayModeState cur
 
     if (action == "exit")
     {
+        if (current == PlayModeState::ChangeReview && params.value("preservePending", false))
+        {
+            m_Error = "Review the pending changes with creator_list_play_changes before leaving Play.";
+            return;
+        }
         if (current == PlayModeState::Edit)
         {
             m_Error = "cannot 'exit' play mode" + from + ", which is not a running state";

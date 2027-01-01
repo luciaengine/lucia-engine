@@ -131,6 +131,8 @@
 }
 
 .modal-text-field {
+	--ui_field_placeholder_left: 8px;
+	--ui_field_placeholder_right: 8px;
 	width: 100%;
 	background-color: #1e1e1e;
 	border: 1px solid #555;

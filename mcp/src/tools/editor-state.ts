@@ -84,10 +84,11 @@ export const tools: ToolDef[] = [
       "Each action is legal from exactly one state and is refused with an error otherwise (entering while already playing, exiting while already editing), " +
       "and the response always reports the resulting 'playMode' so a caller never has to trust its own intent — the same vocabulary get_editor_state uses. " +
       "SCENE STATE: entering snapshots the ECS world; exiting restores that snapshot, so everything the running game changed in the ECS world is DISCARDED. Terrain reverts zone payloads only (sculpt/heightmap stores are untouched), physics is reset rather than restored, and audio voices are stopped. Nothing is ever saved on your behalf — save first if the pre-play edits matter. " +
-      "Exiting can land in 'change_review' rather than 'editing' when editor commands (not game code) ran during play: that state holds those edits pending, and a second 'exit' discards them, exactly as the toolbar Stop button does. " +
+      "When exit returns 'change_review', call creator_list_play_changes and confirm the choices with creator_review_play_changes. Repeated exit is refused while changes are pending. " +
       "This never switches the editor to the fullscreen game layout, so the dock layout you set up survives a play session (activateGameView changes which tab is in front, nothing else), " +
       "and it skips the toolbar's pre-play pending-download prompt — playing proceeds even if assets are still downloading. " +
       "IF YOUR SESSION TOUCHES GAME UI, PASS activateGameView — read its description first; without it managed UI resolves nothing and looks broken.",
+    params: (args) => ({ ...args, preservePending: true }),
     schema: {
       action: z.enum(["enter", "exit", "pause", "resume"]).describe(
         "enter: editing -> playing. exit: playing/paused -> editing (or change_review). pause: playing -> paused. resume: paused -> playing. There is no frame-step action in the editor."),

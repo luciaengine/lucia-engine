@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include "Assets/AssetRegistry.h"
+#include "Components/GameplayTags.h"
 #include "Components/Name.h"
 #include "Components/Rendering/Camera.h"
 #include "Components/Rendering/MeshRenderer.h"
@@ -18,7 +19,11 @@
 #include "Components/Rendering/SkyEnvironment.h"
 #include "Components/SceneEntityTag.h"
 #include "Components/TemplateGroundPlaceholder.h"
+#include "ECS/Component/ComponentFactory.h"
+#include "ECS/Component/ComponentFieldRegistry.h"
+#include "ECS/Component/ComponentRegistry.h"
 #include "ECS/ECSTemplates.h"
+#include "Engine/GameUI/PlaytestFiles.h"
 #include "Engine/Rendering/PrimitiveGenerator.h"
 #include "Engine/Rendering/ExposureScale.h"
 #include "Graph/GameLogicGraphExecutor.h"
@@ -31,6 +36,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <nlohmann/json.hpp>
 #include <set>
 #include <string>
 #include <string_view>
@@ -52,7 +58,33 @@ class ShippedTemplateScene : public testing::TestWithParam<const char*>, public 
     void SetUp() override
     {
         ASSERT_TRUE(Registry.Initialize(GetAssetRoot()));
+        // The script compiler registers these fields when the game opens. This scene-only
+        // suite exercises the same field table without starting the managed host.
+        if (std::string_view(GetParam()) == "LanternPoint")
+        {
+            m_Handling = ECS::ComponentRegistry::RegisterBlobComponent("BoatHandling", 2 * sizeof(float));
+            ASSERT_NE(m_Handling, 0u);
+            const ECS::FieldInfo fields[] = {
+                {"CruiseSpeed", 0, sizeof(float), ECS::FieldTypeId::Float},
+                {"Rocking", sizeof(float), sizeof(float), ECS::FieldTypeId::Float}
+            };
+            const float defaults[2]{};
+            ECS::ComponentFactory::RegisterDefaultBytes(m_Handling, defaults, sizeof(defaults), true);
+            ECS::ComponentFieldRegistry::RegisterOwned(m_Handling, fields, "BoatHandling");
+        }
     }
+
+    void TearDown() override
+    {
+        if (m_Handling)
+        {
+            ECS::ComponentFactory::UnregisterForTests(m_Handling);
+            ECS::ComponentFieldRegistry::UnregisterForTests(m_Handling);
+            ECS::ComponentRegistry::UnregisterComponentForTests(m_Handling);
+        }
+    }
+
+    ECS::ComponentTypeId m_Handling = 0;
 
     std::filesystem::path GetAssetRoot() const override { return TemplateRoot() / GetParam() / "Assets"; }
     std::vector<std::filesystem::path> GetSourceRoots() const override { return {GetAssetRoot()}; }
@@ -127,7 +159,7 @@ TEST(ShippedTemplateCatalog, EveryTemplateHasALoadExpectation)
     // TopDownRTS2D is marked "hidden": true in manifest.json so it stays out of the Project Picker popup,
     // while its staged scene and graphs remain verified by ShippedTemplateScene and
     // TopDownRtsGraphsParseAndSimulatePlayably below.
-    EXPECT_EQ(paths, (std::set<std::string>{"Blank", "Basic3D"}));
+    EXPECT_EQ(paths, (std::set<std::string>{"Blank", "Basic3D", "LanternPoint"}));
 }
 
 TEST_P(ShippedTemplateScene, LoadsTheAuthoredEntitySetWithoutDegradation)
@@ -241,6 +273,64 @@ TEST_P(ShippedTemplateScene, LoadsTheAuthoredEntitySetWithoutDegradation)
         expected.insert({{"plane", {"Ground", true}}, {"cube", {"Cube Left", true}},
                          {"cube_2", {"Cube Center", true}}, {"cube_3", {"Cube Right", true}},
                          {"cube_4", {"Cube Stacked", true}}});
+    }
+    else if (std::string_view(GetParam()) == "LanternPoint")
+    {
+        expected.insert({
+            {"water", {"Harbor", true}},
+            {"glints", {"Sun on the water", true}},
+            {"reef", {"Outer reef", true}},
+            {"point", {"Beacon Hill", true}},
+            {"lighthouse", {"Lighthouse", true}},
+            {"door", {"Keeper’s door", true}},
+            {"room", {"Lantern room", true}},
+            {"beach", {"Drift Beach", true}},
+            {"wreck", {"Shipwreck", true}},
+            {"key", {"Brass key", true}},
+            {"boat", {"Cutter", true}},
+            {"wake", {"Bow wave", true}},
+            {"birds", {"Arctic terns", true}},
+            {"buoys", {"Channel markers", true}},
+            {"hud", {"Harbor guide", false}},
+        });
+        std::set<std::string> tagged;
+        world.Query<ECS::Read<Components::GameplayTags>, ECS::Read<Components::SceneEntityTag>>().Each(
+            [&](ECS::EntityHandle entity, const Components::GameplayTags& tags, const Components::SceneEntityTag& id)
+            {
+                EXPECT_TRUE(tagged.insert(tags.Names).second);
+                if (id.View() == "boat")
+                {
+                    ASSERT_TRUE(tags.Contains("Lantern.Boat", true));
+                    float values[2]{};
+                    std::size_t written = 0;
+                    ASSERT_TRUE(world.ReadComponentBytes(entity, m_Handling, values, sizeof(values), written));
+                    ASSERT_EQ(written, sizeof(values));
+                    EXPECT_FLOAT_EQ(values[0], 3.65f);
+                    EXPECT_FLOAT_EQ(values[1], 1);
+                }
+            });
+        const auto plans = TemplateRoot() / GetParam() / "ProjectSettings/Playtests";
+        for (const auto* name : {"Playthrough", "World", "Return", "Acquire", "Carrying", "Crew"})
+        {
+            nlohmann::json plan;
+            std::string digest;
+            const auto reason = PlaytestFiles::Load(plans / (std::string(name) + ".json"),
+                                                    std::string_view(name) == "World" || std::string_view(name) == "Crew",
+                                                    plan, digest);
+            EXPECT_TRUE(reason.empty()) << name << " - " << reason;
+        }
+        EXPECT_EQ(tagged, (std::set<std::string>{"Lantern.Boat", "Lantern.Door", "Lantern.Key", "Lantern.Room",
+                                                "Lantern.Wake", "Lantern.Birds", "Lantern.Buoys", "Lantern.Sparkle"}));
+        world.Query<ECS::Read<Components::MeshRenderer>>().Each([&](const Components::MeshRenderer& renderer)
+        {
+            for (const GUID guid : {renderer.modelAssetGuid.ToGuid(), renderer.materialAssetGuid.ToGuid()})
+            {
+                std::filesystem::path path;
+                AssetType type{};
+                ASSERT_TRUE(TryGetPathAndType(guid, path, type));
+                EXPECT_TRUE(std::filesystem::is_regular_file(ResolveAssetPath(path))) << path;
+            }
+        });
     }
     EntitySet actual;
     auto entities = world.Query<ECS::Read<Components::SceneEntityTag>, ECS::Read<Components::Name>>();
@@ -356,7 +446,7 @@ TEST_P(ShippedTemplateScene, OpensOnTheMidMorningSunAndTheHorizonHaze)
     EXPECT_EQ(blooms, 1);
 }
 
-INSTANTIATE_TEST_SUITE_P(BuiltIn, ShippedTemplateScene, testing::Values("Blank", "Basic3D", "TopDownRTS2D"),
+INSTANTIATE_TEST_SUITE_P(BuiltIn, ShippedTemplateScene, testing::Values("Blank", "Basic3D", "LanternPoint", "TopDownRTS2D"),
                         [](const testing::TestParamInfo<const char*>& info) { return info.param; });
 
 TEST(ShippedTemplateCatalog, TopDownRtsGraphsParseAndSimulatePlayably)

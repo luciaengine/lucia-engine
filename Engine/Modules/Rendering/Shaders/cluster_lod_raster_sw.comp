@@ -128,7 +128,45 @@ void main()
             useVoxelBrick = true;
         }
     }
-    if (validItem && useVoxelBrick)
+    // A workgroup shares projected vertices only for triangles. Every lane
+    // must reach the barrier before the voxel path can exit independently.
+    if (validItem && !useVoxelBrick)
+    {
+        uint vertOffset = cluster.geomRange.x;
+        vertCount = min(cluster.geomRange.y, GE_CLOD_MAX_CLUSTER_VERTICES);
+        bool useCompressed = ((floatBitsToUint(uView.extraParams.z) & GE_CLOD_VIEW_FLAG_COMPRESSED) != 0u) &&
+            !GE_InstSkinned(inst.boundsScaleFlags.y);
+        for (uint v = gl_LocalInvocationIndex; v < vertCount; v += 128u)
+        {
+            vec3 posObj;
+            if (useCompressed)
+            {
+                vec3 unusedN;
+                vec2 unusedUv;
+                GE_CLOD_DECODE_VERTEX(compWords, compDescs[entry.clusterIndex], v, posObj, unusedN, unusedUv);
+            }
+            else
+            {
+                posObj = vertices[vertOffset + v].posU.xyz;
+            }
+            vec3 posWS = (inst.modelMatrix * vec4(posObj, 1.0)).xyz;
+            vec4 clip = uView.viewProj * vec4(posWS, 1.0);
+            if (clip.w <= 1.0e-5)
+            {
+                sScreen[v] = vec4(0.0, 0.0, 0.0, -1.0);
+            }
+            else
+            {
+                vec3 ndc = clip.xyz / clip.w;
+                sScreen[v] = vec4(GE_ClusterNdcToPixel(ndc.xy, viewport), ndc.z, clip.w);
+            }
+        }
+    }
+    barrier();
+    if (!validItem)
+        return;
+
+    if (useVoxelBrick)
     {
         uint lane = gl_LocalInvocationIndex;
         if (lane >= 64u)
@@ -188,42 +226,6 @@ void main()
         }
         return;
     }
-    if (validItem)
-    {
-        uint vertOffset = cluster.geomRange.x;
-        vertCount = min(cluster.geomRange.y, GE_CLOD_MAX_CLUSTER_VERTICES);
-        bool useCompressed = ((floatBitsToUint(uView.extraParams.z) & GE_CLOD_VIEW_FLAG_COMPRESSED) != 0u) &&
-            !GE_InstSkinned(inst.boundsScaleFlags.y);
-        for (uint v = gl_LocalInvocationIndex; v < vertCount; v += 128u)
-        {
-            vec3 posObj;
-            if (useCompressed)
-            {
-                vec3 unusedN;
-                vec2 unusedUv;
-                GE_CLOD_DECODE_VERTEX(compWords, compDescs[entry.clusterIndex], v, posObj, unusedN, unusedUv);
-            }
-            else
-            {
-                posObj = vertices[vertOffset + v].posU.xyz;
-            }
-            vec3 posWS = (inst.modelMatrix * vec4(posObj, 1.0)).xyz;
-            vec4 clip = uView.viewProj * vec4(posWS, 1.0);
-            if (clip.w <= 1.0e-5)
-            {
-                sScreen[v] = vec4(0.0, 0.0, 0.0, -1.0);
-            }
-            else
-            {
-                vec3 ndc = clip.xyz / clip.w;
-                sScreen[v] = vec4(GE_ClusterNdcToPixel(ndc.xy, viewport), ndc.z, clip.w);
-            }
-        }
-    }
-    barrier();
-    if (!validItem)
-        return;
-
     uint triCount = min(cluster.geomRange.w, GE_CLOD_MAX_CLUSTER_TRIANGLES);
     uint lane = gl_LocalInvocationIndex;
     if (lane >= triCount)

@@ -188,6 +188,8 @@ protected:
     virtual std::string OtherAppAt(std::string_view path) const;
     /// The arguments of one turn; the prompt itself goes on stdin.
     virtual std::vector<std::string> TurnArguments(const AgentTurnRequest& request) const = 0;
+    /// Nonempty for programs that take each picture as a private file argument.
+    virtual std::string_view ImageFileOption() const { return {}; }
     /// What one turn writes to the CLI's stdin: the prompt's text, unless the CLI takes the
     /// turn's images there too.
     virtual std::string TurnInput(const AgentTurnRequest& request) const { return request.UserText; }

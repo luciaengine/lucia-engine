@@ -338,6 +338,12 @@ class InputSystem : public IRawInputSink
     // Gamepad state, in the standard layout GamepadCodes.h enumerates. Axes and
     // connection arrive as state, buttons as the edges the poll differences, so
     // a button reads down here exactly while this sink holds it.
+    /// Temporarily release one controller to the next input sink. Clears held buttons and
+    /// axes immediately. Other controllers and ordinary keyboard input continue unchanged.
+    void SetGamepadSuspended(int gamepadIndex, bool suspended);
+    // A playtest can borrow an unused slot for one input update. Connecting a
+    // real device or reserving the slot for the editor cancels the queued tap.
+    bool QueueGamepadTap(int gamepadIndex, GamepadButton button);
     bool IsGamepadConnected(int gamepadIndex) const;
     float GetGamepadAxis(int gamepadIndex, GamepadAxis axis) const;
     bool IsGamepadButtonDown(int gamepadIndex, GamepadButton button) const;

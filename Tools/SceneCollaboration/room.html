@@ -9,21 +9,42 @@
 </head>
 <body>
   <main>
-    <h1>Lucia Collaboration</h1>
+    <header>
+      <h1>
+        <span class="brand">
+          <img width="24" height="24" alt="" src="/lucia.webp">
+          <svg hidden viewBox="0 0 24 24" aria-hidden="true" width="24" height="24">
+            <path fill="currentColor" d="M12 0C14.3 8 16 9.7 24 12C16 14.3 14.3 16 12 24C9.7 16 8 14.3 0 12C8 9.7 9.7 8 12 0"/>
+          </svg>
+          Lucia
+        </span>
+        <span>Live session</span>
+      </h1>
+      <details class="appearance">
+        <summary aria-label="Appearance" title="Appearance"><span></span></summary>
+        <div>
+          <label>Accent color <input id="room-accent" type="color" value="#24a5ff"></label>
+          <label><input id="room-star" type="checkbox"> Use the star logo</label>
+          <button type="button" id="room-reset">Restore defaults</button>
+        </div>
+      </details>
+    </header>
     <form id="join">
       <label>Display name <input name="name" maxlength="48" autocomplete="nickname" required></label>
       <div id="room-fields">
         <label>Room <input name="room" value="scene" maxlength="80" required></label>
         <label>Invite token <input name="token" type="password" minlength="24" maxlength="512" required></label>
       </div>
-      <button>Join</button>
+      <button class="primary">Join session</button>
     </form>
     <section id="session" hidden>
-      <p id="members" aria-live="polite"></p>
-      <div class="controls">
-        <label>Call <select id="peers" aria-label="Collaborator"></select></label>
-        <button id="call" type="button">Start call</button>
-        <button id="leave" type="button">Leave room</button>
+      <div class="roster">
+        <p id="members" aria-live="polite"></p>
+        <div class="controls">
+          <label>Call <select id="peers" aria-label="Collaborator"></select></label>
+          <button id="call" type="button">Start call</button>
+          <button id="leave" type="button">Leave room</button>
+        </div>
       </div>
       <div class="controls" id="incoming" hidden>
         <span id="caller"></span>
@@ -31,13 +52,104 @@
         <button id="decline" type="button">Decline</button>
       </div>
       <section id="media" hidden aria-label="Call">
-        <video id="remote" autoplay playsinline controls></video>
-        <video id="local" autoplay playsinline muted></video>
+        <h2 id="call-with"></h2>
+        <div class="call-picture">
+          <span>Voice call</span>
+          <video id="remote" autoplay playsinline controls></video>
+          <video id="local" autoplay playsinline muted></video>
+        </div>
+        <small id="call-source" role="status"></small>
         <div class="controls">
           <button id="mic" type="button" aria-pressed="false">Turn mic on</button>
           <button id="camera" type="button" aria-pressed="false">Turn camera on</button>
+          <button id="screen" type="button" aria-pressed="false" hidden>Share screen</button>
           <button id="hangup" type="button">End call</button>
         </div>
+      </section>
+      <section id="game-panel" hidden aria-labelledby="game-title">
+        <header class="direction-heading">
+          <h2 id="game-title">Game View</h2>
+          <button type="button" id="watch-game" aria-pressed="false">Watch game</button>
+        </header>
+        <div id="game-surface">
+          <canvas id="game-frame" aria-label="Game image from the host" hidden></canvas>
+          <div id="game-cursors" aria-hidden="true"></div>
+        </div>
+        <div id="game-pointers" class="controls" hidden>
+          <label><input id="send-pointer" type="checkbox">Share my pointer</label>
+          <label><input id="see-pointers" type="checkbox" checked>Show other pointers</label>
+        </div>
+        <div class="preview-actions">
+          <small id="game-info"></small>
+          <button type="button" id="mark-game" hidden>Mark this frame</button>
+        </div>
+      </section>
+      <section id="directions" hidden aria-labelledby="direction-title">
+        <header class="direction-heading">
+          <h2 id="direction-title">Steer the game</h2>
+          <span class="private">Private with host</span>
+        </header>
+        <p>The host reviews each request before making changes.</p>
+        <ol id="exchanges" aria-live="polite"></ol>
+        <form id="direction-form">
+          <label for="direction-text">Your direction</label>
+          <textarea id="direction-text" maxlength="2000" rows="3" placeholder="Keep the boat quick, but soften the turn near the dock." required></textarea>
+          <div class="tools">
+            <label class="picker">+ Picture or clip
+              <input id="reference" type="file" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm,video/quicktime,video/x-m4v">
+            </label>
+            <button type="button" id="dictate" hidden>Dictate</button>
+            <button type="button" id="pad" aria-pressed="false" hidden>Use controller</button>
+          </div>
+          <div id="preview" hidden>
+            <div class="controls ink-controls">
+              <button type="button" id="pen" aria-pressed="false">Pen</button>
+              <select id="ink" aria-label="Ink color">
+                <option value="#ffcb52">Amber</option>
+                <option value="#53f9dd">Mint</option>
+                <option value="#ff65a4">Pink</option>
+                <option value="#ffffff">White</option>
+              </select>
+              <button type="button" id="undo-stroke">Undo</button>
+              <button type="button" id="clear-ink">Clear ink</button>
+            </div>
+            <div id="pen-sharing" hidden>
+              <label>Share marks
+                <select id="pen-mode">
+                  <option value="private" selected>Only on send</option>
+                  <option value="live">Live pen</option>
+                </select>
+              </label>
+              <small id="pen-scope"></small>
+            </div>
+            <label id="include-original" hidden>
+              <input id="share-original" type="checkbox" autocomplete="off">
+              Include the unmarked preview so the host can edit the strokes
+            </label>
+            <canvas tabindex="0" id="reference-canvas" aria-label="Draw with a pen, or select a point with a pointer or the arrow keys."></canvas>
+            <div class="preview-actions">
+              <small id="preview-info"></small>
+              <button type="button" id="clear-point">Clear point</button>
+              <button type="button" id="remove-reference">Remove</button>
+            </div>
+          </div>
+          <small id="pad-help" hidden></small>
+          <small id="mic-help" hidden>Dictation may send audio to your browser’s speech service.</small>
+          <small>Clips up to two minutes become six stills. The host can save your text, preview and submitted strokes in project history.</small>
+          <footer>
+            <label id="hear-option"><input id="hear-replies" type="checkbox"> Speak replies</label>
+            <button type="button" id="read-reply" hidden>Read last</button>
+            <button class="primary" id="send-direction">Send to host</button>
+          </footer>
+        </form>
+        <p id="direction-notice" role="status"></p>
+      </section>
+      <section id="live-pens" hidden aria-labelledby="pen-title">
+        <header class="direction-heading">
+          <h2 id="pen-title">Live pen</h2>
+          <span class="private">Shared with the pen group</span>
+        </header>
+        <div id="pen-pages"></div>
       </section>
       <ul id="chat" aria-label="Chat" aria-live="polite"></ul>
       <form id="message">

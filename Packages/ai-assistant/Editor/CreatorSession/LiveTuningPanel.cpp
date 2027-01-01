@@ -1,113 +1,148 @@
 #include "LiveTuningPanel.h"
 
+#include "CreatorProjectPages.h"
 #include "CreatorSessionService.h"
 
-#include "Editor/Registries/EditorSceneCommands.h"
+#include "DebugServer/DebugServerReply.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Label.h"
 #include "UI/Controls/Slider.h"
 #include "UI/Controls/TextField.h"
 
 #include <cstdio>
-#include <memory>
 
 namespace GameEngine::CreatorSession
 {
 namespace
 {
-
 std::string FormatValue(double value, const std::string& unit)
 {
     char buf[64];
-    std::snprintf(buf, sizeof(buf), "%.3g", value);
+    std::snprintf(buf, sizeof(buf), "%.4g", value);
     return unit.empty() ? std::string(buf) : (std::string(buf) + " " + unit);
 }
-
 } // namespace
 
 LiveTuningPanel::LiveTuningPanel()
-    : DockPanel("Live Tuning")
+    : AssetBoundDockPanel("Live Tuning", "ai-assistant", "Editor/UI/panels/LiveTuningPanel.uxml",
+                          "Editor/UI/panels/LiveTuningPanel.css")
 {
-    AddClass("live-tuning-panel");
-
-    auto status = std::make_unique<Label>();
-    status->AddClass("live-tuning-status");
-    m_StatusLabel = status.get();
-    AddChild(std::move(status));
-
-    auto keysContainer = std::make_unique<UIElement>();
-    keysContainer->AddClass("live-tuning-keys");
-    m_KeysContainer = keysContainer.get();
-    AddChild(std::move(keysContainer));
-
-    auto feedbackRow = std::make_unique<UIElement>();
-    feedbackRow->AddClass("live-tuning-feedback");
-
-    auto input = std::make_unique<TextInput>();
-    input->AddClass("live-tuning-feedback-input");
-    m_FeedbackInput = input.get();
-    feedbackRow->AddChild(std::move(input));
-
-    auto button = std::make_unique<Button>();
-    button->SetText("Pin Feedback");
-    button->SetOnClick([this](const UIEvent&) {
-        if (m_FeedbackInput)
-            SubmitFeedbackNote(m_FeedbackInput->GetValue(), "feel");
+    RegisterEventHandler(kEventKeyDown, [this](UIEvent& event) {
+        if (m_Projects)
+            m_Projects->HandleKey(event);
     });
-    m_FeedbackButton = button.get();
-    feedbackRow->AddChild(std::move(button));
+}
 
-    auto fbStatus = std::make_unique<Label>();
-    fbStatus->AddClass("live-tuning-feedback-status");
-    m_FeedbackStatusLabel = fbStatus.get();
-    feedbackRow->AddChild(std::move(fbStatus));
+LiveTuningPanel::~LiveTuningPanel()
+{
+    if (m_Projects)
+        m_Projects->ReleaseControllers();
+    CancelGesture();
+}
 
-    AddChild(std::move(feedbackRow));
+void LiveTuningPanel::OnMountVisibilityChanged(bool isVisible)
+{
+    Editor::AssetBoundDockPanel::OnMountVisibilityChanged(isVisible);
+    if (!isVisible && m_Projects)
+        m_Projects->ReleaseControllers();
+}
 
+void LiveTuningPanel::OnLayoutBound()
+{
+    OnLayoutReconciled();
+    // Selection and command results change after layout, even when the size is stable.
+    m_Update = CreatorSessionService::Get().PanelUpdate().Subscribe([this] {
+        if (m_Projects)
+            m_Projects->Update();
+        if (GetOwnerManager() && GetLayoutWidth() > 0 && GetLayoutHeight() > 0)
+            RefreshStatus();
+    });
+}
+
+void LiveTuningPanel::OnLayoutReconciled()
+{
+    m_StatusLabel = dynamic_cast<Label*>(FindById("TuningStatus"_sid));
+    m_KeysContainer = FindById("TuningKeys"_sid);
+    m_FeedbackInput = dynamic_cast<TextField*>(FindById("TuningFeedback"_sid));
+    m_FeedbackStatusLabel = dynamic_cast<Label*>(FindById("FeedbackStatus"_sid));
+    if (auto* button = dynamic_cast<Button*>(FindById("PinFeedback"_sid)))
+    {
+        button->SetOnClick([this](const UIEvent&) {
+            if (m_FeedbackInput)
+                SubmitFeedbackNote(m_FeedbackInput->GetValue());
+        });
+    }
+    if (auto* open = dynamic_cast<Button*>(FindById("OpenStudio"_sid)))
+        open->SetOnClick([](const UIEvent&) { CreatorSessionService::Get().ShowStudio(); });
+    if (!m_Projects)
+        m_Projects = std::make_unique<CreatorProjectPages>(*this);
+    m_Projects->Bind();
+    BindWorkflow();
     RefreshKeys();
     RefreshStatus();
 }
 
+void LiveTuningPanel::CancelGesture()
+{
+    if (!m_Gesture.empty())
+        CreatorSessionService::Get().Live().Cancel(m_Gesture);
+    m_Gesture.clear();
+    m_DragKey.clear();
+    m_DragBinding.clear();
+}
+
 void LiveTuningPanel::RefreshKeys()
 {
+    CancelGesture();
+    m_Rows.clear();
     if (!m_KeysContainer)
         return;
 
+    auto& service = CreatorSessionService::Get();
     m_KeysContainer->RemoveAllChildren();
-    m_ValueLabels.clear();
-    m_Sliders.clear();
-
-    const auto keys = CreatorSessionService::Get().Tuning().ListKeys();
-    for (const TuningKeyDescriptor& desc : keys)
+    m_Generation = service.Tuning().Generation();
+    m_Binding = service.Live().Binding();
+    const auto controls = service.Live().Playing() ? service.Live().Controls() : service.Tuning().ListKeys();
+    for (const auto& descriptor : controls)
     {
         auto row = std::make_unique<UIElement>();
         row->AddClass("live-tuning-row");
-
+        auto heading = std::make_unique<UIElement>();
+        heading->AddClass("live-tuning-row-heading");
         auto title = std::make_unique<Label>();
-        title->SetText(desc.Label.empty() ? desc.KeyId : desc.Label);
-        row->AddChild(std::move(title));
+        title->AddClass("live-tuning-title");
+        title->SetText(descriptor.Label.empty() ? descriptor.KeyId : descriptor.Label);
+        heading->AddChild(std::move(title));
 
-        auto valueLabel = std::make_unique<Label>();
-        valueLabel->SetText(FormatValue(desc.DefaultValue, desc.Unit));
-        m_ValueLabels[desc.KeyId] = valueLabel.get();
-        row->AddChild(std::move(valueLabel));
-
+        auto label = std::make_unique<Label>();
+        label->SetText(FormatValue(descriptor.DefaultValue, descriptor.Unit));
         auto slider = std::make_unique<Slider>();
-        slider->SetMin(static_cast<float>(desc.MinValue));
-        slider->SetMax(static_cast<float>(desc.MaxValue));
-        slider->SetStep(static_cast<float>(desc.Step));
-        slider->SetValueWithoutNotify(static_cast<float>(desc.DefaultValue));
+        const std::string key = descriptor.KeyId;
+        slider->SetId("Tune-" + key);
+        label->SetId("Value-" + key);
+        m_Rows.push_back({key, descriptor.Unit, label.get(), slider.get()});
+        heading->AddChild(std::move(label));
 
-        const std::string keyId = desc.KeyId;
-        slider->SetOnValueChanging([this, keyId](float value) {
-            ApplyTuningSample(keyId, static_cast<double>(value), /*endGesture=*/false);
+        auto reset = std::make_unique<Button>();
+        reset->SetId("Reset-" + key);
+        reset->AddClass("secondary");
+        reset->AddClass("small");
+        reset->SetText("Reset");
+        reset->SetOnClick([this, key, initial = descriptor.DefaultValue](const UIEvent&) {
+            ApplyTuningSample(key, initial, true, true);
         });
-        slider->SetOnValueChanged([this, keyId](float value) {
-            ApplyTuningSample(keyId, static_cast<double>(value), /*endGesture=*/true);
-        });
-        m_Sliders[desc.KeyId] = slider.get();
+        heading->AddChild(std::move(reset));
+        row->AddChild(std::move(heading));
+
+        slider->AddClass("live-tuning-slider");
+        slider->SetMin(static_cast<float>(descriptor.MinValue));
+        slider->SetMax(static_cast<float>(descriptor.MaxValue));
+        slider->SetStep(static_cast<float>(descriptor.Step));
+        slider->SetValueWithoutNotify(static_cast<float>(descriptor.DefaultValue));
+        slider->SetOnValueChanging([this, key](float value) { ApplyTuningSample(key, value, false); });
+        slider->SetOnValueChanged([this, key](float value) { ApplyTuningSample(key, value, true); });
+        slider->SetOnCancel([this] { CancelGesture(); });
         row->AddChild(std::move(slider));
-
         m_KeysContainer->AddChild(std::move(row));
     }
 }
@@ -116,113 +151,89 @@ void LiveTuningPanel::RefreshStatus()
 {
     if (!m_StatusLabel)
         return;
-    const auto& ptrs = CreatorSessionService::Get().Session().Pointers();
-    const std::string cp = ptrs.ActiveCheckpointId.empty() ? "none" : ptrs.ActiveCheckpointId;
-    m_StatusLabel->SetText("rev " + std::to_string(ptrs.DocumentRevision)
-                           + " | runtime " + std::to_string(ptrs.ActiveRuntimeRevision)
-                           + " | cp " + cp);
-}
-
-std::string LiveTuningPanel::EnsureActiveGestureId(std::string_view keyId)
-{
-    const std::string key(keyId);
-    auto it = m_ActiveGestureIds.find(key);
-    if (it != m_ActiveGestureIds.end() && !it->second.empty())
-        return it->second;
-    std::string id = "live-tuning-" + key + "-" + std::to_string(m_GestureSeq++);
-    m_ActiveGestureIds[key] = id;
-    return id;
-}
-
-void LiveTuningPanel::ApplyTuningSample(std::string_view keyId, double rawValue, bool endGesture)
-{
     auto& service = CreatorSessionService::Get();
-    auto& session = service.Session();
-    const std::string gestureId = EnsureActiveGestureId(keyId);
-    const std::string opId = "lt-" + std::to_string(m_OpSeq++);
-
-    EditCommand cmd;
-    std::string err;
-    if (!service.Tuning().BuildSliderEditCommand(
-            keyId, rawValue, opId, gestureId,
-            session.Epoch(), session.Pointers().DocumentRevision,
-            cmd, err))
+    RefreshWorkflow();
+    const auto& live = service.Live();
+    if (m_Generation != service.Tuning().Generation() || m_Binding != live.Binding())
+        RefreshKeys();
+    if (m_StatusLabel->GetText() != live.Status())
+        m_StatusLabel->SetText(live.Status());
+    for (const Row& row : m_Rows)
     {
+        if (row.Key == m_DragKey && m_DragBinding != live.BindingFor(row.Key))
+            CancelGesture();
+        const auto value = live.ValueFor(row.Key);
+        if (value && row.Key != m_DragKey && row.Control->GetValue() != *value)
+        {
+            row.Control->SetValueWithoutNotify(*value);
+            row.Value->SetText(FormatValue(*value, row.Unit));
+        }
+    }
+}
+
+void LiveTuningPanel::ApplyTuningSample(std::string_view key, double value, bool finish, bool reset)
+{
+    if (m_DragKey != key)
+    {
+        CancelGesture();
+        m_Gesture = GUID::Generate().ToCompactString();
+        m_DragKey = key;
+        m_DragBinding = CreatorSessionService::Get().Live().BindingFor(key);
+    }
+    auto& live = CreatorSessionService::Get().Live();
+    if (!live.Sample(key, m_DragBinding, m_Gesture, value, finish, reset))
+    {
+        CancelGesture();
         return;
     }
-
-    const std::string entityId = cmd.TargetEntityId;
-    const std::string componentName = cmd.ComponentName;
-    const std::string patchJson = cmd.TypedPatch.dump();
-    const ApplyPolicy policy = cmd.Policy;
-
-    const auto* keyDesc = service.Tuning().FindKey(keyId);
-    const double appliedVal = keyDesc && cmd.TypedPatch.contains(keyDesc->PropertyPath)
-                            ? cmd.TypedPatch[keyDesc->PropertyPath].get<double>()
-                            : rawValue;
-
-    const ApplyResult result = session.ApplyEdit(std::move(cmd));
-    const bool committed = result.Outcome == ApplyOutcome::Applied
-                        || result.Outcome == ApplyOutcome::Coalesced
-                        || result.Outcome == ApplyOutcome::RebasedAndApplied;
-    if (committed && policy == ApplyPolicy::ImmediateLive)
+    for (const Row& row : m_Rows)
     {
-        std::string bridgeErr;
-        Editor::EditorSceneCommands::Get().ApplyComponentPatch(entityId, componentName, patchJson, bridgeErr);
+        if (row.Key == key)
+        {
+            row.Value->SetText(FormatValue(value, row.Unit));
+            if (reset)
+                row.Control->SetValueWithoutNotify(static_cast<float>(value));
+        }
     }
-
-    if (auto labelIt = m_ValueLabels.find(std::string(keyId)); labelIt != m_ValueLabels.end() && labelIt->second)
-        labelIt->second->SetText(FormatValue(appliedVal, keyDesc ? keyDesc->Unit : std::string{}));
-    if (auto sliderIt = m_Sliders.find(std::string(keyId)); sliderIt != m_Sliders.end() && sliderIt->second)
-        sliderIt->second->SetValueWithoutNotify(static_cast<float>(appliedVal));
-
-    if (endGesture)
-        m_ActiveGestureIds.erase(std::string(keyId));
-
-    RefreshStatus();
+    if (finish)
+        CancelGesture();
 }
 
-bool LiveTuningPanel::TriggerSliderDrag(std::string_view keyId, const std::vector<double>& samples)
+bool LiveTuningPanel::TriggerSliderDrag(std::string_view key, const std::vector<double>& samples)
 {
-    if (samples.empty() || !CreatorSessionService::Get().Tuning().FindKey(keyId))
+    if (samples.empty())
         return false;
+    auto& live = CreatorSessionService::Get().Live();
+    const std::string binding = live.BindingFor(key);
+    const std::string gesture = GUID::Generate().ToCompactString();
     for (size_t i = 0; i < samples.size(); ++i)
-        ApplyTuningSample(keyId, samples[i], /*endGesture=*/(i + 1 == samples.size()));
+    {
+        if (!live.Sample(key, binding, gesture, samples[i], i + 1 == samples.size()))
+        {
+            live.Cancel(gesture);
+            return false;
+        }
+    }
     return true;
 }
 
-bool LiveTuningPanel::SubmitFeedbackNote(std::string_view note, std::string_view severity)
+bool LiveTuningPanel::SubmitFeedbackNote(std::string_view note, std::string_view severity, bool forTest)
 {
     if (note.empty())
         return false;
 
     auto& service = CreatorSessionService::Get();
-    auto& session = service.Session();
-    auto ptrs = session.Pointers();
-
-    std::string checkpointId = ptrs.ActiveCheckpointId;
-    std::string artifactDigest = ptrs.ActiveArtifactDigest;
-    if (artifactDigest.empty())
-        artifactDigest = "live-editor-rev-" + std::to_string(ptrs.DocumentRevision);
-    if (checkpointId.empty())
-    {
-        const CheckpointRecord cp = session.CreateCheckpoint("feedback-auto-cp", artifactDigest, false);
-        checkpointId = cp.CheckpointId;
-    }
-
-    PlaytestFeedbackEnvelope env;
-    env.Note = std::string(note);
-    env.Severity = std::string(severity.empty() ? "feel" : severity);
-    env.CheckpointId = checkpointId;
-    env.ArtifactDigest = artifactDigest;
-    env.DocumentRevision = session.Pointers().DocumentRevision;
-    env.EntityStateSnapshot = session.Document();
-    env.Tags = {"live-tuning"};
-
-    std::string err;
-    const bool ok = service.Feedback().SubmitFeedback(std::move(env), err);
+    nlohmann::json reply;
+    nlohmann::json request{{"note", note}, {"severity", severity.empty() ? "feel" : severity}, {"tags", {"live-tuning"}}};
+    if (forTest)
+        request["reportId"] = m_DisplayedReport;
+    const bool ok = service.HandleCommand("creator_submit_playtest_feedback", request, reply) && !Editor::IsRefusal(reply);
     if (m_FeedbackStatusLabel)
-        m_FeedbackStatusLabel->SetText(ok ? ("Pinned to " + checkpointId) : err);
+    {
+        const auto text = forTest ? "Pinned to the test report." :
+            "Pinned to revision " + std::to_string(service.Session().Pointers().DocumentRevision) + ".";
+        m_FeedbackStatusLabel->SetText(ok ? text : Editor::RefusalReason(reply));
+    }
     if (ok && m_FeedbackInput)
         m_FeedbackInput->SetValueWithoutNotify("");
     RefreshStatus();

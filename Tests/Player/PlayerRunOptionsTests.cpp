@@ -79,6 +79,29 @@ TEST(PlayerRunOptions, UnpacedOnlyWithHeadless)
     EXPECT_FALSE(Parse({"--unpaced", "--write-movie", "out.mp4"})) << "a movie capture has no CPU frame wait";
 }
 
+TEST(PlayerRunOptions, APlaytestOwnsTheRunAndRequiresSeparateInputAndOutput)
+{
+    EXPECT_TRUE(Parse({"--playtest", "route.json", "--playtest-output", "report.json", "--screenshot", "end.png"}));
+    EXPECT_TRUE(Parse({"--headless", "--unpaced", "--playtest", "route.json", "--playtest-output", "out.json"}));
+    EXPECT_FALSE(Parse({"--playtest", "route.json"}));
+    EXPECT_FALSE(Parse({"--playtest-output", "report.json"}));
+    EXPECT_FALSE(Parse({"--playtest", "route.json", "--playtest-output", "./route.json"}));
+    EXPECT_FALSE(Parse({"--playtest", "route.json", "--playtest-output", "report.json", "--quit-after", "5"}));
+    EXPECT_FALSE(Parse({"--playtest", "route.json", "--playtest-output", "report.json", "--write-movie", "a.mp4"}));
+    EXPECT_FALSE(Parse({"--playtest", "route.json", "--playtest-output", "report.json", "--screenshot", "route.json"}));
+    EXPECT_FALSE(Parse({"--playtest", "route.json", "--playtest-output", "report.json", "--benchmark", "b.json",
+                        "--benchmark-output", "o.json"}));
+}
+
+TEST(PlayerRunOptions, PlaytestInputAndOutputFollowTheLaunchFolder)
+{
+    const std::filesystem::path base = "QA";
+    const auto run = Parse({"--playtest", "route.json", "--playtest-output", "report.json"}, base);
+    ASSERT_TRUE(run);
+    EXPECT_EQ(run->PlaytestPath, base / "route.json");
+    EXPECT_EQ(run->PlaytestOutputPath, base / "report.json");
+}
+
 TEST(PlayerRunOptions, AQuitAfterThatIsNotAFrameCountIsRefusedInEveryRun)
 {
     EXPECT_FALSE(Parse({"--quit-after", "abc"}));

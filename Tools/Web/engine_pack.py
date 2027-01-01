@@ -72,7 +72,7 @@ kPipelineSource = kRepoRoot / "Apps" / "WebLibrary" / kPipeline
 # The stage shaders the engine loads by bare name: the BRDF LUT and the sky capture chain of the
 # IBLGen pass, whose cube faces draw with the full-screen vertex stage, then GPU skinning and the
 # humanoid retarget kernel.
-kPackStageShaders = ("brdf_lut.comp", "fullscreen_noinput.vert", "sky_capture_cube.frag",
+kPackStageShaders = ("ui_backdrop_blur.comp", "brdf_lut.comp", "fullscreen_noinput.vert", "sky_capture_cube.frag",
                      "sky_diffuse_convolve.comp", "sky_env_mip_downsample.comp", "sky_specular_prefilter.comp",
                      "animation_skinning.comp", "retarget_full.comp")
 # The built-in shader packages the pack cooks.

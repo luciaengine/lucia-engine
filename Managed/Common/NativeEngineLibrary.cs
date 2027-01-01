@@ -19,6 +19,20 @@ namespace GameEngine.Interop
         /// <summary>The DllImport library name of the shim.</summary>
         internal const string kLogicalName = "GameEngine.Native";
 
+        [DllImport(kLogicalName, CallingConvention = CallingConvention.Cdecl, EntryPoint = "GE_WebScriptExport")]
+        private static extern nint BrowserScriptExport([MarshalAs(UnmanagedType.LPUTF8Str)] string name);
+
+        internal static nint ScriptExport(string name, out string loadedFrom)
+        {
+            if (OperatingSystem.IsBrowser())
+            {
+                loadedFrom = "Web editor";
+                return BrowserScriptExport(name);
+            }
+            nint library = Load(null, out loadedFrom);
+            return NativeLibrary.TryGetExport(library, name, out nint export) ? export : 0;
+        }
+
         private const string kNativeDirEnv = "GE_NATIVE_DIR";
 
         /// <summary>This platform's file name of the shim (see PlatformFileName).</summary>

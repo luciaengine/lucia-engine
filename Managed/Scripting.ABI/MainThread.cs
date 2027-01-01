@@ -29,7 +29,7 @@ namespace GameEngine.Scripting
         }
 
         [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
-        private static extern unsafe int GE_MainThread_SetDrain(delegate* unmanaged[Cdecl]<int, void> drain);
+        private static extern unsafe int GE_MainThread_SetDrain(void* drain);
 
         [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]
         private static extern int GE_MainThread_RequestPump();
@@ -131,7 +131,7 @@ namespace GameEngine.Scripting
         private static unsafe void EnsureDrainInstalled()
         {
             if (s_DrainState == DrainState.NotInstalled)
-                RecordDrainInstall(GE_MainThread_SetDrain(&Drain));
+                RecordDrainInstall(GE_MainThread_SetDrain((delegate* unmanaged[Cdecl]<int, void>)&Drain));
             if (s_DrainState == DrainState.Refused)
                 throw new InvalidOperationException(
                     "MainThread.Post: the engine refused this assembly's main-thread drain because another one is " +

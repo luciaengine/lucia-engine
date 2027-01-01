@@ -1681,7 +1681,7 @@ TEST(WindowInputRoutingTests, BindingAWindowReportsItsFocusToEverySink)
     EXPECT_TRUE(runtime.IsWindowFocused());
 }
 
-TEST(WindowInputRoutingTests, DeferredPointerEventsReachTheSinkInOrderWhenTheFrameRuns)
+TEST(WindowInputRoutingTests, DeferredKeysAndPointerEventsReachTheSinkInOrderWhenTheFrameRuns)
 {
     NullPlatformSession platform;
     ASSERT_TRUE(platform.IsNullPlatform());
@@ -1695,6 +1695,12 @@ TEST(WindowInputRoutingTests, DeferredPointerEventsReachTheSinkInOrderWhenTheFra
     config.window = &window;
     config.onMouseButtonPost = [&](int button, bool pressed)
     { if (pressed) buttons.push_back(button); };
+    config.onKeyPre = [&](int key, int action, int)
+    {
+        if (action == GLFW_PRESS)
+            buttons.push_back(key);
+        return true;
+    };
     WindowInputRouter::BindBasicHandlers(config, [](std::function<void()> action)
     { frame.Enqueue(std::move(action)); });
 
@@ -1702,11 +1708,15 @@ TEST(WindowInputRoutingTests, DeferredPointerEventsReachTheSinkInOrderWhenTheFra
     const auto callback = glfwSetMouseButtonCallback(handle, nullptr);
     ASSERT_NE(callback, nullptr);
     glfwSetMouseButtonCallback(handle, callback);
+    const auto key = glfwSetKeyCallback(handle, nullptr);
+    ASSERT_NE(key, nullptr);
+    glfwSetKeyCallback(handle, key);
     callback(handle, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
+    key(handle, GLFW_KEY_ENTER, 0, GLFW_PRESS, 0);
     callback(handle, GLFW_MOUSE_BUTTON_RIGHT, GLFW_PRESS, 0);
     EXPECT_TRUE(buttons.empty());
     frame.FlushOnce();
-    EXPECT_EQ(buttons, (std::vector<int>{GLFW_MOUSE_BUTTON_LEFT, GLFW_MOUSE_BUTTON_RIGHT}));
+    EXPECT_EQ(buttons, (std::vector<int>{GLFW_MOUSE_BUTTON_LEFT, GLFW_KEY_ENTER, GLFW_MOUSE_BUTTON_RIGHT}));
 }
 
 // Every pointer move a tool injects (the debug server's move_pointer, clicks,
@@ -3322,6 +3332,28 @@ TEST(WindowInputRoutingTests, GamepadButtonTheGameClaimsNeverReachesTheEditorInp
     EXPECT_TRUE(runtime.IsGamepadButtonDown(kPad, Input::GamepadButton::A));
     EXPECT_FALSE(f.input.IsGamepadButtonDown(kPad, Input::GamepadButton::A))
         << "a button the game took is not also the editor's";
+}
+
+TEST(WindowInputRoutingTests, AControllerReservedForEditingSkipsTheGameEvenWhenItPollsTheButton)
+{
+    RouterFixture f;
+    if (!f.Init())
+        GTEST_SKIP() << "Device init failed";
+    Input::InputSystem runtime{Input::SinkRole::Gameplay};
+    f.UseGameplaySink(runtime);
+    runtime.SetGamepadSuspended(kPad, true);
+    RouteConnectedPad(f);
+    (void)runtime.IsGamepadButtonDown(kPad, Input::GamepadButton::A);
+    WindowInputRouter::RouteGamepadButton(f.config, kPad, kPadButtonA, true);
+    EXPECT_TRUE(f.input.IsGamepadButtonDown(kPad, Input::GamepadButton::A));
+    EXPECT_FALSE(runtime.IsGamepadButtonDown(kPad, Input::GamepadButton::A));
+    runtime.SetGamepadSuspended(kPad, false);
+    RouteConnectedPad(f);
+    WindowInputRouter::RouteGamepadButton(f.config, kPad, kPadButtonA, false);
+    EXPECT_FALSE(f.input.IsGamepadButtonDown(kPad, Input::GamepadButton::A));
+    WindowInputRouter::RouteGamepadButton(f.config, kPad, kPadButtonA, true);
+    EXPECT_FALSE(f.input.IsGamepadButtonDown(kPad, Input::GamepadButton::A));
+    EXPECT_TRUE(runtime.IsGamepadButtonDown(kPad, Input::GamepadButton::A));
 }
 
 TEST(WindowInputRoutingTests, GamepadButtonTheGameIgnoresReachesTheEditorInput)

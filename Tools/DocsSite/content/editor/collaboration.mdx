@@ -13,15 +13,37 @@ Lucia Editor supports live **collaboration sessions** directly from the top tool
 
 1. Click **Start Session** in the top-right toolbar.
 2. Enter an optional **Display name** (up to 48 bytes).
-3. Choose what to share in the session:
-   - **AI Board (shared board only):** Shares prompts, reference images, and generated previews on the shared AI Board while keeping your private board local.
-   - **Scene View cursors:** Broadcasts live collaborator cursors and camera presence in the Scene View.
-   - **Scene edit journal:** Synchronizes scene edits across connected editors.
-   - **Session chat:** Enables text messaging for everyone in the session.
-   - **Voice and video calls:** Enables live audio and video calls during the session.
-4. Click **Start Session**. By default, Lucia hosts a local relay on your computer; if your project or environment configures a remote relay, it connects to that session instead.
+3. Select the features that participants can use. Only the shared AI Board starts selected.
+4. Click **Start Session**. The default local relay accepts connections on this computer. Other devices need a reachable relay.
 
 :::
+
+## Choose what to share
+
+| Permission | What participants can share |
+| --- | --- |
+| AI Board | Prompts, images, and previews on the shared board. Private boards stay local. |
+| Scene and Game View pointers | Pointer positions in the corresponding view. Each person chooses whether to share a pointer. |
+| Scene edit journal | Operations in the relay journal. The editor does not automatically apply these operations to the scene. |
+| Session chat | Text messages in the room. |
+| Private game directions and replies | Suggestions and references between a guest and the host. |
+| Live pen previews | A picture and its strokes with the invited pen group. |
+| Game View during Play | A picture from the host up to once per second while the game runs. |
+| Voice, video and screen sharing | One-to-one calls. Each person chooses when to enable a microphone, camera, or screen share. |
+
+## Send a direction
+
+Open the invitation in a browser. Attach a picture or clip, or select **Watch game** to mark a game frame.
+The host receives six stills for a clip. Choose **Pen** to draw on the preview.
+
+- **Only on send** keeps the drawing on your device until you send it.
+- **Live pen** shares the base picture and strokes with the pen group as you draw.
+- To let the host keep an editable original, select the unmarked preview option for that attachment.
+
+The host can save the submitted text, picture, and strokes in project history.
+The host can also use **Draft in AI** to prepare a request for review.
+Only the private reply the host sends goes back to the guest.
+
 
 ## Invite collaborators
 

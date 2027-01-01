@@ -119,6 +119,8 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     # and the scene viewport draws nothing. They cook regardless of whether the
     # effect is switched on, because validation runs on the graph, not the
     # effect's state.
+    "volumetric_clouds_diffuse_bake": {"cs": "volumetric_clouds_diffuse_bake.comp"},
+    "volumetric_fog_god_rays": {"cs": "volumetric_fog_god_rays.comp"},
     "volumetric_clouds_field_bake": {"cs": "volumetric_clouds_field_bake.comp"},
     "volumetric_clouds_light_bake": {"cs": "volumetric_clouds_light_bake.comp"},
     "volumetric_clouds_march": {"vs": "fullscreen_noinput.vert",
@@ -166,6 +168,10 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     "lens_flare": {"vs": "lens_flare.vert", "fs": "lens_flare.frag"},
     "lake_surface": {"vs": "lake_surface.vert", "fs": "lake_surface.frag"},
     "lake_underwater": {"vs": "fullscreen_noinput.vert", "fs": "lake_underwater.frag"},
+    "shallow_water_wave_light_x": {"cs": "shallow_water_wave_light_x.comp"},
+    "shallow_water_wave_light_z": {"cs": "shallow_water_wave_light_z.comp"},
+    "shallow_water_wave_pack": {"cs": "shallow_water_wave_pack.comp"},
+    "shallow_water_wave_propagate": {"cs": "shallow_water_wave_propagate.comp"},
     "shallow_water_surface": {"vs": "shallow_water_surface.vert", "fs": "shallow_water_surface.frag"},
     "shallow_water_sheet": {"vs": "shallow_water_sheet.vert", "fs": "shallow_water_sheet.frag"},
     "shallow_water_droplet": {"vs": "shallow_water_droplet.vert", "fs": "shallow_water_droplet.frag"},
@@ -273,8 +279,10 @@ kEditorPackages: dict[str, dict[str, str]] = {
     "cluster_lod_cull": {"cs": "cluster_lod_cull.comp"},
     "cluster_lod_dag_traverse": {"cs": "cluster_lod_dag_traverse.comp"},
     "cluster_lod_build_indirect": {"cs": "cluster_lod_build_indirect.comp"},
+    "cluster_lod_skin": {"cs": "cluster_lod_skin.comp"},
     "cluster_lod_raster_sw": {"cs": "cluster_lod_raster_sw.comp"},
     "cluster_lod_raster_hw": {"cs": "cluster_lod_raster_hw.comp"},
+    "cluster_lod_translucent": {"vs": "cluster_lod_translucent.vert", "fs": "cluster_lod_translucent.frag"},
     "cluster_lod_vis_resolve": {"cs": "cluster_lod_vis_resolve.comp"},
     "cluster_lod_vis_classify": {"cs": "cluster_lod_vis_classify.comp"},
     "cluster_lod_vis_shade": {"cs": "cluster_lod_vis_shade.comp"},
@@ -382,6 +390,7 @@ kPlayerStageShaders = {
     for i in range(CBTKernelValue("Count"))
 }
 kPlayerStageShaders.update({
+    "ui_backdrop_blur.comp": ("ui_backdrop_blur.comp", []),
     # The grass compute programs (kGrassComputePrograms): a browser ships no compiler, so they are cooked
     # here and loaded by name. WebGPU has no bindless array: the placement reads named set-0 maps (see
     # grassMapTap), and the wind keeps the placed root height.

@@ -434,7 +434,8 @@ std::vector<VariantRequest> VariantsFor(const CookTarget& target, const Material
     // Last, so every colour row gets its vertex-colour twin: the declared rows, the grab and relief rows,
     // and the prewarm's crossfade tails, which a mesh with a COLOR_0 stream draws with it too.
     GameEngine::Tools::MaterialCook::ExpandVertexColorVariants(
-        rows, target.ImportedMeshMaterial && !document.ignoreVertexColor);
+        rows, target.ImportedMeshMaterial && !document.ignoreVertexColor,
+        web ? std::span<const MaterialKeyword>(Engine::Renderer::kPrewarmPassesWithoutPrepass) : passesWithoutPrepass);
     return rows;
 }
 

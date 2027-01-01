@@ -21,6 +21,19 @@ uint16_t EditorDebugPort();
 // Set by the editor when its debug server starts (its port) and stops (0).
 void SetEditorDebugPort(uint16_t port);
 
+/// True only while a debug input event is being dispatched on this thread.
+/// This includes a deferred button release, after the original request returned.
+class DebugInputScope
+{
+public:
+    DebugInputScope();
+    ~DebugInputScope();
+    DebugInputScope(const DebugInputScope&) = delete;
+    DebugInputScope& operator=(const DebugInputScope&) = delete;
+
+    static bool Active();
+};
+
 class EditorModuleRegistries;
 class UndoRedoService;
 

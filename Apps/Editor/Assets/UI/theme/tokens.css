@@ -171,6 +171,7 @@
   /* The fill of an override pill on hover and while pressed. */
   --ui_color_prefab_background_hover: rgba(46, 196, 182, 0.30);
   --ui_color_prefab_background_pressed: rgba(46, 196, 182, 0.08);
+  --ui_color_on_accent: #FFFFFF;
   --ui_color_accent_blue: #006FFF;
   --ui_color_accent_blue_hover: #4C9AFF;
   --ui_color_accent_blue_pressed: #0053BF;

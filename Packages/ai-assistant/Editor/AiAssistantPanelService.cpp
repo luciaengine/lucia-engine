@@ -14,10 +14,24 @@ namespace GameEngine
 {
 namespace
 {
-std::string& Pending()
+struct Draft
 {
-    static std::string pending;
+    std::string Text;
+    std::filesystem::path Project;
+    AiAssistantPanelService::Preview Image;
+    AiAssistantPanelService::Origin From;
+};
+
+Draft& Pending()
+{
+    static Draft pending;
     return pending;
+}
+
+Draft& LastReply()
+{
+    static Draft last;
+    return last;
 }
 
 #if defined(__EMSCRIPTEN__)
@@ -74,14 +88,35 @@ BrowserAssistantRegistrar s_BrowserAssistant;
 #endif
 } // namespace
 
-void AiAssistantPanelService::Prefill(std::string text)
+void AiAssistantPanelService::RememberReply(std::filesystem::path project, std::string text)
 {
-    Pending() = std::move(text);
+    LastReply() = {std::move(text), std::move(project), {}, {}};
 }
 
-std::string AiAssistantPanelService::TakePrefill()
+std::string AiAssistantPanelService::ReplyFor(const std::filesystem::path& project)
 {
-    return std::exchange(Pending(), std::string());
+    return !project.empty() && LastReply().Project == project ? LastReply().Text : std::string{};
+}
+
+void AiAssistantPanelService::Prefill(std::string text, std::filesystem::path project, Preview image, Origin origin)
+{
+    Pending() = {std::move(text), std::move(project), std::move(image), std::move(origin)};
+}
+
+std::string AiAssistantPanelService::TakePrefill(const std::filesystem::path& project, Preview* image, Origin* origin)
+{
+    auto draft = std::exchange(Pending(), Draft{});
+    if (image)
+        image->reset();
+    if (origin)
+        *origin = {};
+    if (!draft.Project.empty() && draft.Project != project)
+        return {};
+    if (image)
+        *image = std::move(draft.Image);
+    if (origin)
+        *origin = std::move(draft.From);
+    return std::move(draft.Text);
 }
 
 #if defined(__EMSCRIPTEN__)

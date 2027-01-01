@@ -1,5 +1,7 @@
+import contextlib
 import functools
 import http.server
+import socket
 import sys
 import tempfile
 import threading
@@ -12,6 +14,23 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import serve  # noqa: E402
 
 
+class WebEditorStartupTests(unittest.TestCase):
+    def test_waiting_worker_connections_survive_startup(self):
+        # The threaded runtime opens its module requests together. Simulate a
+        # busy server that has bound the port but has yet to accept the burst.
+        with contextlib.ExitStack() as stack:
+            server = stack.enter_context(serve.WasmServer(("127.0.0.1", 0), serve.WasmHandler))
+            clients = [stack.enter_context(socket.create_connection(server.server_address, timeout=1))
+                       for _ in range(16)]
+            for client in clients:
+                client.sendall(b"GET / HTTP/1.0\r\n\r\n")
+            server.socket.settimeout(1)
+            for _ in clients:
+                connection, _ = server.get_request()
+                with connection:
+                    self.assertTrue(connection.recv(32))
+
+
 class ServeHttpRangeTests(unittest.TestCase):
     def setUp(self):
         self.tmpdir = tempfile.TemporaryDirectory()
@@ -20,7 +39,7 @@ class ServeHttpRangeTests(unittest.TestCase):
         (self.root / "pages.bin").write_bytes(self.payload)
 
         handler = functools.partial(serve.WasmHandler, directory=str(self.root))
-        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        self.server = serve.WasmServer(("127.0.0.1", 0), handler)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()

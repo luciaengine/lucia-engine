@@ -2,7 +2,12 @@
 
 #include "Editor/Settings/SettingsStore.h"
 #include "Logger/Logger.h"
+#if defined(__EMSCRIPTEN__)
+#include "Platform/WebPersistentStorage.h"
+#endif
+#include "Types/PathUtils.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <system_error>
@@ -47,6 +52,12 @@ std::filesystem::path FindContainingLuciaProjectFromChain(const std::filesystem:
     std::filesystem::path cursor = start;
     while (!cursor.empty())
     {
+#if defined(__EMSCRIPTEN__)
+        // The persistent projects mount contains projects. Above it, /Assets
+        // belongs to the editor and would make every new game look nested.
+        if (cursor == Platform::Web::kProjectsMount)
+            break;
+#endif
         if (IsExistingLuciaProjectDirectory(cursor))
             return cursor;
         const std::filesystem::path next = cursor.parent_path();
@@ -150,6 +161,43 @@ std::string SuggestUniqueProjectName(const std::filesystem::path& parent, std::s
     for (int i = 2; std::filesystem::exists(parent / candidate, ec); ++i)
         candidate = stem + " " + std::to_string(i);
     return candidate;
+}
+
+bool ResolveNewGameDestination(const std::filesystem::path& projectRoot, std::string_view name,
+                               std::filesystem::path& destination, std::string& error)
+{
+    namespace fs = std::filesystem;
+    destination.clear();
+    if (name.empty() || name.size() > 128 || name.front() == '.' || name.front() == ' ' || name.back() == '.'
+        || name.back() == ' ' || name.find_first_of("/\\:\"<>|?*") != std::string_view::npos
+        || std::any_of(name.begin(), name.end(), [](unsigned char ch) { return ch < 32; }))
+    {
+        error = "Use a project name without path separators, reserved characters or leading dots.";
+        return false;
+    }
+    std::error_code ec;
+    const auto root = fs::canonical(projectRoot, ec);
+    if (ec || root == root.root_path() || !IsExistingLuciaProjectDirectory(root))
+    {
+        error = "Open a project before creating a sibling project.";
+        return false;
+    }
+    const auto parent = root.parent_path();
+    const auto conflict = InspectProjectDestinationConflict(parent, name);
+    if (conflict.Kind != ProjectDestinationConflictKind::None)
+    {
+        error = conflict.SuggestedName.empty() ? "The destination is inside another project."
+                                                : "That name is taken. Try " + conflict.SuggestedName + ".";
+        return false;
+    }
+    const auto candidate = parent / PathFromUtf8(name);
+    if (fs::symlink_status(candidate, ec).type() != fs::file_type::not_found)
+    {
+        error = "Choose a new project folder.";
+        return false;
+    }
+    destination = candidate;
+    return true;
 }
 
 ProjectDestinationConflict InspectProjectDestinationConflict(

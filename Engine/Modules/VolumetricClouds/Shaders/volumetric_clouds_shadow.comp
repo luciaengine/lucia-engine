@@ -1,14 +1,19 @@
 #version 450
 
 // Adapted from felixpy/tailfin (MIT License, Copyright (c) 2026 Felix Yang).
-// Renders the camera-centered overhead cloud transmittance shadow map (R16F in [0, 1])
+// Renders the camera-centered overhead cloud transmittance shadow map (red in [0, 1])
 // from Tailfin's baked two-cascade cloud field & optical-path light volumes.
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 #include "Includes/volumetric_clouds_common.glsl"
 
+// The web profile needs a filterable storage texture. Receivers read only red.
+#if defined(GE_COMPAT_PROFILE)
+layout(set = 0, binding = 0, rgba16f) uniform writeonly image2D uCloudShadowOut;
+#else
 layout(set = 0, binding = 0, r16f) uniform writeonly image2D uCloudShadowOut;
+#endif
 layout(set = 0, binding = 1) uniform sampler3D uNearField;
 layout(set = 0, binding = 2) uniform sampler3D uNearLight;
 layout(set = 0, binding = 3) uniform sampler3D uFarField;

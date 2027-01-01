@@ -10,6 +10,7 @@
 #include "Core/Engine.h"
 #include "ECS/World.h"
 #include "Mathematics/Interpolation.h"
+#include "Platform/Capabilities.h"
 #include "JobSystem/JobChannel.h"
 #include "Editor/Settings/FbxImportSettings.h"
 #include "Editor/Entities/SpriteEntityFactory.h"
@@ -71,9 +72,16 @@ PolyhavenDownloadManager::~PolyhavenDownloadManager()
 JobSystem::JobChannel* PolyhavenDownloadManager::Transfers()
 {
     if (!m_Transfers && !m_ShutDown)
+    {
+        // Keep one blocking worker available for opening and saving projects.
+        // On the web two category requests can otherwise occupy the whole pool
+        // through every retry when the network is unavailable.
+        const uint32 budget = Platform::BlockingThreadBudget();
+        const uint32 limit = budget > 1 ? std::min(kMaxConcurrentTransfers, budget - 1) : 1;
         m_Transfers = std::make_unique<JobSystem::JobChannel>(
             EngineCore::GetInstance().GetJobSystem(),
-            JobSystem::JobChannelDesc{.Name = "Polyhaven", .MaxRunning = kMaxConcurrentTransfers});
+            JobSystem::JobChannelDesc{.Name = "Polyhaven", .MaxRunning = limit});
+    }
     return m_Transfers.get();
 }
 

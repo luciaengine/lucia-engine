@@ -24,6 +24,9 @@ struct NativeAotProjectDesc
     std::filesystem::path GeneratorDll;                ///< source generator; empty when not staged
 };
 
+/// Packaged game scripts use the runtime and the gameplay subset of the live script API.
+std::vector<std::filesystem::path> NativeAotSdkReferences(const std::filesystem::path& managed);
+
 /// The text of <kNativeAotProjectName>.csproj for `dotnet publish /p:NativeLib=Shared`.
 std::string GenerateNativeAotCsprojXml(const NativeAotProjectDesc& desc);
 

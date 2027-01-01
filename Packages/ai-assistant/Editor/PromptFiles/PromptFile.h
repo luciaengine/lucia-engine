@@ -1,10 +1,14 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
+#include <vector>
 
 namespace GameEngine
 {
+
+struct PromptMarks;
 
 /// How a file picked for a prompt travels to the provider.
 enum class PromptFileKind : uint8_t
@@ -42,6 +46,9 @@ struct PromptFile
     /// The image's extent in pixels; 0 for text and folders.
     uint32_t Width = 0;
     uint32_t Height = 0;
+    /// For a video reference, the sample times of the six pictures sent as one PNG.
+    std::vector<uint32_t> FrameTimesMs;
+    std::shared_ptr<const PromptMarks> Marks = {};
 };
 
 } // namespace GameEngine

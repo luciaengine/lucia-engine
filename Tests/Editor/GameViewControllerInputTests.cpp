@@ -116,6 +116,22 @@ class GameViewControllerInputTests : public testing::Test
     }
 };
 
+TEST_F(GameViewControllerInputTests, HidingTheOverlayCancelsTheGestureAndBlocksInvisibleButtons)
+{
+    Press();
+    Controller.SetGameOverlayVisible(false);
+    EXPECT_EQ(Cancels, 1);
+    Release();
+    Press();
+    Release();
+    EXPECT_EQ(Presses, 1);
+    EXPECT_EQ(Clicks, 0);
+    Controller.SetGameOverlayVisible(true);
+    Press();
+    Release();
+    EXPECT_EQ(Clicks, 1);
+}
+
 TEST_F(GameViewControllerInputTests, MapsAgainstLastUiExtentWithoutRendering)
 {
     Press();

@@ -39,3 +39,20 @@ TEST(EditorAccentColorStylesheet, TheActiveToolFillIsThePickedAccentAtHalfStreng
         EXPECT_EQ(*fill >> 24, halfAlpha) << std::hex << "picked accent 0x" << picked;
     }
 }
+
+TEST(EditorAccentColorStylesheet, TextAndIconsStayReadableOnLightAndDarkCustomAccents)
+{
+    for (const auto& [accent, expected] : {std::pair{0xffe6f4fdu, 0x071829u}, std::pair{0xff173067u, 0xffffffu},
+                                         std::pair{UI::AccentStyleHelper::kDefaultAccentColor, 0x071829u}})
+    {
+        const auto sheet = UI::AccentStyleHelper::BuildAccentColorStylesheet(accent);
+        ASSERT_NE(sheet, nullptr);
+        UIElement root;
+        const std::vector<const Stylesheet*> sheets{sheet.get()};
+        const auto style = UIParsing::CSSParser::ComputeStyleFor(
+            root, sheets, UIParsing::ElementState{}, static_cast<const ResolvedStyle*>(nullptr));
+        const auto foreground = style.GetCustomColor(HashStringId("--ui_color_on_accent"));
+        ASSERT_TRUE(foreground);
+        EXPECT_EQ(*foreground & 0x00ffffffu, expected);
+    }
+}

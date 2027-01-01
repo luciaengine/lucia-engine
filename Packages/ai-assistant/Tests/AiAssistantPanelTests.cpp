@@ -132,6 +132,9 @@ struct ObservedTurn
     std::vector<std::string> ImageNames;
     std::thread::id Thread;
     size_t JobSystemWorkerId = 0;
+    std::string Instructions;
+    std::string Session;
+    bool HasTools = false;
 };
 
 /// A message API that answers each turn with `Deltas` one-character deltas. While
@@ -168,7 +171,8 @@ public:
                 imageNames.push_back(image.Name);
             m_Observed.push_back({request.UserText, request.Model, request.Effort, request.History.size(),
                                   std::move(imageNames), std::this_thread::get_id(),
-                                  s_WorkerProbe.GetCurrentWorkerId()});
+                                  s_WorkerProbe.GetCurrentWorkerId(), request.SystemPrompt, request.SessionId,
+                                  request.Tools != nullptr});
         }
         Started = true;
 
@@ -459,6 +463,36 @@ PromptFile SentFile(const std::string& name, PromptFileKind kind, const std::str
     return file;
 }
 } // namespace
+
+TEST(AiAssistantPanelTests, AValuePreviewIsOneIndependentCancellableRequestWithNoToolsOrSession)
+{
+    ScopedPreferencesRoot preferences;
+    auto provider = std::make_shared<ScriptedProvider>("tuning");
+    provider->SendsImages = true;
+    provider->Hold = true;
+    auto file = SentFile("sea.png", PromptFileKind::Image, "PNG!");
+    file.FrameTimesMs = {1, 200, 400, 600, 800, 999};
+    auto controller = AgentConversationController::Preview(provider, "One number.", "Slow down.", {file},
+                                                           "model", "low");
+    ASSERT_TRUE(controller);
+    ASSERT_TRUE(PumpUntil(*controller, [&] { return provider->Holding.load(); }));
+    const auto turns = provider->Observed();
+    ASSERT_EQ(turns.size(), 1u);
+    EXPECT_EQ(turns.front().Instructions, "One number.");
+    EXPECT_FALSE(turns.front().HasTools);
+    EXPECT_EQ(turns.front().HistorySize, 0u);
+    EXPECT_TRUE(turns.front().Session.empty());
+    EXPECT_EQ(turns.front().JobSystemWorkerId, SIZE_MAX);
+    EXPECT_EQ(turns.front().Model, "model");
+    EXPECT_EQ(turns.front().Effort, "low");
+    EXPECT_NE(turns.front().UserText.find("999"), std::string::npos);
+    EXPECT_EQ(turns.front().ImageNames, std::vector<std::string>{"sea.png"});
+    controller->Stop();
+    ASSERT_TRUE(PumpUntil(*controller, [&] { return !controller->IsBusy(); }));
+    EXPECT_EQ(controller->GetConversation().Messages().back().Status, MessageStatus::Stopped);
+    EXPECT_FALSE(AgentConversationController::Preview(provider, "One number.", "No files.",
+        {SentFile("unrelated.txt", PromptFileKind::Text, "do not send")}, "", ""));
+}
 
 TEST(AiAssistantPanelTests, AMessageSendsItsTextFilesAfterItAndItsImagesWithItsOwnTurnOnly)
 {
@@ -1583,6 +1617,18 @@ TEST(AiAssistantPanelTests, ACallRowLinksALiveEntityByNameAndShowsAMissingOneAsI
     EXPECT_EQ(missing->GetText(), gone.ToString());
     EXPECT_EQ(missing->GetTooltip(), "No entity " + gone.ToString() + " is in the scene");
     world.DestroyEntityImmediate(lamp);
+}
+
+TEST(AiAssistantPanelTests, AskForVariationDraftsInsteadOfSendingAndCanBeUsedAgain)
+{
+    const auto action = AgentReplyActions::Variation();
+    ConversationMessage prompt, reply;
+    prompt.Text = "Use softer light.";
+    reply.Text = "Done.";
+    EXPECT_FALSE(action.Once);
+    EXPECT_EQ(action.Label, "Ask for variation");
+    EXPECT_TRUE(action.Run(reply, prompt).DraftVariation);
+    EXPECT_TRUE(action.Run(reply, prompt).DraftVariation);
 }
 
 // A reply action that runs once per reply turns its button off only after a click that acted: a
@@ -3188,6 +3234,8 @@ public:
     const Label& Text(std::string_view id) const { return *dynamic_cast<const Label*>(Page->FindById(HashStringId(id))); }
     const UIElement& Element(std::string_view id) const { return *Page->FindById(HashStringId(id)); }
 
+    GUID PanelAsset(const char* path) { return m_Assets.ResolveAssetGuid(path, "ai-assistant"); }
+
     AiAssistantSetupPage* Page = nullptr;
 
 private:
@@ -3344,6 +3392,391 @@ TEST(AiAssistantPanelTests, TheSetupPageShowsTheApiKeyStepWithoutTheProgramRows)
     ASSERT_NE(fix, nullptr);
     EXPECT_EQ(fix->GetText(), "Paste a key from the Claude Console and click Save.");
     EXPECT_FALSE(page.Element("AiSetupApiKeyHost").GetChildren().front()->HasClass("hidden"));
+}
+
+TEST(AiAssistantPanelTests, LiveTuningLayoutAndStyleResolveFromTheMountedPackage)
+{
+    ScopedPreferencesRoot preferences;
+    SetupPageHarness page;
+    if (!page.Attach(preferences.Folder("live-tuning-manifest")))
+        GTEST_SKIP() << "No device";
+    for (const char* path : {"Editor/UI/panels/LiveTuningPanel.uxml", "Editor/UI/panels/LiveTuningPanel.css",
+                             "Editor/UI/controls/PromptFiles/PromptInk.uxml", "Editor/UI/controls/PromptFiles/PromptInk.css"})
+        EXPECT_FALSE(page.PanelAsset(path).IsNull()) << path;
+}
+
+TEST(AiAssistantPanelTests, TuneTabStaysDistinctFromPlayAndFitsOneLineAtEveryWidth)
+{
+    ScopedPreferencesRoot preferences;
+    SetupPageHarness page;
+    if (!page.Attach(preferences.Folder("tune-tab")))
+        GTEST_SKIP() << "No device";
+    auto* ui = page.Page->GetOwnerManager();
+    page.Close();
+    auto* root = ui->GetRootElement();
+    root->RequestSubtreeStyleAssetPath("Editor/UI/panels/LiveTuningPanel.css", "ai-assistant");
+    ASSERT_TRUE(ui->InstantiateLayoutChildrenFromAssetPath(root, "ai-assistant:Editor/UI/panels/LiveTuningPanel.uxml"));
+    auto* tune = root->FindById<Button>("CreatorPlay"_sid).Get();
+    ASSERT_NE(tune, nullptr);
+    auto* team = root->FindById<Button>("CreatorTeam"_sid).Get();
+    ASSERT_NE(team, nullptr);
+    team->SetText("Team (12)");
+    for (const float width : {510.0f, 348.0f, 309.0f, 244.0f, 348.0f, 510.0f})
+    {
+        SCOPED_TRACE(width);
+        page.SetWidth(width);
+        EXPECT_EQ(tune->GetText(), "Tune");
+        EXPECT_FALSE(tune->HasClass("creator-icon-only"));
+        EXPECT_LE(tune->WidthForText("Tune"), tune->GetLayoutWidth());
+        EXPECT_NEAR(tune->GetLayoutHeight(), 26, 1);
+        for (const auto id : {"CreatorPlay"_sid, "CreatorAssets"_sid, "CreatorVersions"_sid, "CreatorTeam"_sid})
+        {
+            auto* tab = root->FindById<Button>(id).Get();
+            ASSERT_NE(tab, nullptr);
+            if (id != "CreatorTeam"_sid)
+                EXPECT_EQ(tab->HasClass("creator-text-only"), tune->HasClass("creator-text-only"));
+            EXPECT_NEAR(tab->GetLayoutHeight(), tune->GetLayoutHeight(), 1);
+            EXPECT_NEAR(tab->GetLayoutY(), tune->GetLayoutY(), 1);
+            EXPECT_GE(tab->GetLayoutX(), 0);
+            EXPECT_LE(tab->GetLayoutX() + tab->GetLayoutWidth(), width);
+            for (const auto& child : tab->GetChildren())
+                if (child->HasClass("button-text"))
+                    EXPECT_EQ(child->GetResolvedStyle().Visual.WhiteSpace, WhiteSpace::NoWrap);
+        }
+    }
+}
+
+TEST(AiAssistantPanelTests, FullScreenCreationAndItsBranchBrowserLoadFromThePackage)
+{
+    ScopedPreferencesRoot preferences;
+    SetupPageHarness page;
+    if (!page.Attach(preferences.Folder("creator-studio")))
+        GTEST_SKIP() << "No device";
+    for (const char* path : {"Editor/UI/panels/CreatorStudio.uxml", "Editor/UI/panels/CreatorStudio.css",
+                             "Editor/Icons/studio-star.svg", "Editor/Icons/studio-clock.svg",
+                             "Editor/Icons/studio-cloud.svg", "Editor/Icons/studio-checked.svg"})
+        EXPECT_FALSE(page.PanelAsset(path).IsNull()) << path;
+    auto* ui = page.Page->GetOwnerManager();
+    page.Close();
+    auto* root = ui->GetRootElement();
+    ASSERT_TRUE(ui->InstantiateLayoutChildrenFromAssetPath(root, "ai-assistant:Editor/UI/panels/CreatorStudio.uxml"));
+    for (const char* id : {"StudioBrand", "StudioTitle", "StudioBackup", "StudioInvite", "StudioMic", "StudioInput",
+                           "StudioHistory", "StudioViewAll", "StudioApply", "StudioUndo", "StudioVariation",
+                           "StudioAutoBackup", "StudioSaveBackup", "StudioPendingFiles", "StudioDestination", "StudioHud",
+                           "StudioPins", "StudioPinSurface", "PinNew", "PinPhoto", "PinFile", "PinVoice",
+                           "PinText", "PinDrop", "PinAuthor", "PinPage", "PinSave", "PinMove", "PinResolve",
+                           "PinReply", "PinOpenFile", "PinReview", "PinObject", "PinWidth", "PinTrace",
+                           "PinRecord", "PinStopRecording", "PinListen", "PinPrivacy",
+                           "PinPlaceExisting", "PinImageNotice", "StudioPlacementPreview",
+
+                           "StudioBranches", "StudioClose", "StudioPlay", "StudioTeam", "StudioFiles"})
+        EXPECT_NE(root->FindById(HashStringId(id)), nullptr) << id;
+    // A long direction and its picture scroll together, with the variation action always reachable.
+    auto* details = root->FindById("StudioEventScroll"_sid);
+    ASSERT_NE(details, nullptr);
+    EXPECT_NE(details->FindById("StudioEventBody"_sid), nullptr);
+    EXPECT_NE(details->FindById("StudioPicture"_sid), nullptr);
+    EXPECT_EQ(details->FindById("StudioVariation"_sid), nullptr);
+    // A draft should be playable before the user commits it. The conversation is hidden then.
+    auto* player = root->FindById("PinListen"_sid);
+    ASSERT_NE(player, nullptr);
+    EXPECT_EQ(player->GetParent(), root->FindById("PinFileLabel"_sid)->GetParent());
+}
+
+TEST(AiAssistantPanelTests, AssistantToolbarKeepsWholeButtonsAndSwitchesInsideThePanel)
+{
+    ScopedPreferencesRoot preferences;
+    SetupPageHarness page;
+    if (!page.Attach(preferences.Folder("assistant-toolbar")))
+        GTEST_SKIP() << "No device";
+    auto* ui = page.Page->GetOwnerManager();
+    page.Close();
+    auto* root = ui->GetRootElement();
+    root->RequestSubtreeStyleAssetPath("Editor/UI/panels/PromptPanel.css", "ai-assistant");
+    ASSERT_TRUE(ui->InstantiateLayoutChildrenFromAssetPath(root, "ai-assistant:Editor/UI/panels/PromptPanel.uxml"));
+    for (const auto id : {"PromptModelButton"_sid, "PromptMarkGame"_sid, "PromptTuneLocally"_sid})
+    {
+        auto* button = root->FindById(id);
+        ASSERT_NE(button, nullptr);
+        button->RemoveClass("hidden");
+    }
+    for (const float width : {1000.0f, 570.0f, 408.0f, 348.0f, 280.0f, 570.0f})
+    {
+        SCOPED_TRACE(width);
+        page.SetWidth(width);
+        for (const auto id : {"PromptMarkGame"_sid, "PromptTuneLocally"_sid, "PromptOpenCanvas"_sid})
+        {
+            auto* action = root->FindById<Button>(id).Get();
+            ASSERT_NE(action, nullptr);
+            EXPECT_LE(action->WidthForText(action->GetText()), action->GetLayoutWidth() + 1);
+            EXPECT_LE(action->GetLayoutHeight(), 28);
+            EXPECT_LE(action->GetLayoutX() + action->GetLayoutWidth(), width);
+        }
+        for (const auto id : {"PromptGoal"_sid, "PromptAutoSuggest"_sid, "PromptAutoContinue"_sid})
+        {
+            auto* choice = root->FindById(id);
+            ASSERT_NE(choice, nullptr);
+            const auto* group = choice->GetParent()->GetParent();
+            EXPECT_GT(choice->GetLayoutWidth(), 0);
+            EXPECT_LE(choice->GetLayoutX() + choice->GetLayoutWidth(), group->GetLayoutX() + group->GetLayoutWidth() + 1);
+            EXPECT_LE(choice->GetLayoutX() + choice->GetLayoutWidth(), width);
+        }
+    }
+}
+
+TEST(AiAssistantPanelTests, AssistantStatusLeavesRoomForVoiceAndTextSizeWhenResized)
+{
+    ScopedPreferencesRoot preferences;
+    SetupPageHarness page;
+    if (!page.Attach(preferences.Folder("assistant-status")))
+        GTEST_SKIP() << "No device";
+    auto* ui = page.Page->GetOwnerManager();
+    page.Close();
+    auto* root = ui->GetRootElement();
+    root->RequestSubtreeStyleAssetPath("Editor/UI/panels/PromptPanel.css", "ai-assistant");
+    ASSERT_TRUE(ui->InstantiateLayoutChildrenFromAssetPath(root, "ai-assistant:Editor/UI/panels/PromptPanel.uxml"));
+    auto* voice = root->FindById("PromptVoice"_sid);
+    auto* status = root->FindById<Label>("PromptStatusLabel"_sid).Get();
+    auto* slider = root->FindById("PromptTextSizeHost"_sid);
+    ASSERT_NE(voice, nullptr);
+    ASSERT_NE(status, nullptr);
+    ASSERT_NE(slider, nullptr);
+    voice->RemoveClass("hidden");
+    status->SetText("Variation ready to edit. Send when ready.");
+    auto track = std::make_unique<UIElement>();
+    // Match the shared editor control in ItemSizeSlider.css.
+    track->Style().Set(Style::Width, StyleLength::Px(102)).Set(Style::Height, StyleLength::Px(16));
+    slider->AddChild(std::move(track));
+    for (const float width : {570.0f, 455.0f, 383.0f, 331.0f, 280.0f, 570.0f})
+    {
+        SCOPED_TRACE(width);
+        page.SetWidth(width);
+        EXPECT_GE(status->GetLayoutWidth(), 140.0f);
+        EXPECT_LE(slider->GetLayoutX() + slider->GetLayoutWidth(), width + 1);
+        EXPECT_LE(voice->GetLayoutX() + voice->GetLayoutWidth(), width + 1);
+        const float bottom = status->GetLayoutY() + status->GetLayoutHeight();
+        EXPECT_GE(slider->GetLayoutWidth(), 102.0f);
+        if (width <= 455.0f)
+            EXPECT_LE(bottom, voice->GetLayoutY() + 1);
+        if (width >= 570.0f)
+            EXPECT_GT(bottom, voice->GetLayoutY());
+        if (width >= 383.0f)
+        {
+            EXPECT_LE(voice->GetLayoutX() + voice->GetLayoutWidth(), slider->GetLayoutX());
+            EXPECT_NEAR(voice->GetLayoutY() + voice->GetLayoutHeight() / 2,
+                        slider->GetLayoutY() + slider->GetLayoutHeight() / 2, 1.0f);
+        }
+    }
+}
+
+TEST(AiAssistantPanelTests, StudioLeavesRoomForTheGameOnALargeDisplay)
+{
+    ScopedPreferencesRoot preferences;
+    SetupPageHarness page;
+    if (!page.Attach(preferences.Folder("studio-desktop")))
+        GTEST_SKIP() << "No device";
+    auto* ui = page.Page->GetOwnerManager();
+    page.Close();
+    auto* root = ui->GetRootElement();
+    root->RequestSubtreeStyleAssetPath("Editor/UI/panels/CreatorStudio.css", "ai-assistant");
+    ASSERT_TRUE(ui->InstantiateLayoutChildrenFromAssetPath(root, "ai-assistant:Editor/UI/panels/CreatorStudio.uxml"));
+    auto* details = root->FindById("StudioDetails"_sid);
+    auto* drawer = root->FindById("StudioDrawer"_sid);
+    ASSERT_NE(details, nullptr);
+    ASSERT_NE(drawer, nullptr);
+    details->RemoveClass("hidden");
+    drawer->RemoveClass("hidden");
+    root->AddClass("studio-overlay");
+    ui->SetLayoutSizeOverride(2560, 1547);
+    root->Style().Set(Style::Width, StyleLength::Px(2560));
+    root->Style().Set(Style::Height, StyleLength::Px(1547));
+    for (int frame = 0; frame < 4; ++frame)
+        ui->Update(0.016f, /*interactive=*/false);
+    for (const char* id : {"StudioChat", "StudioPeople", "StudioBackup", "StudioInvite", "StudioClose"})
+    {
+        const auto* control = root->FindById(HashStringId(id));
+        ASSERT_NE(control, nullptr) << id;
+        EXPECT_GE(control->GetLayoutHeight(), 40.0f) << id;
+        EXPECT_LE(control->GetLayoutHeight(), 60.0f) << id;
+    }
+    EXPECT_LE(details->GetLayoutWidth(), 510.0f);
+    EXPECT_LE(details->GetLayoutHeight(), 780.0f);
+    EXPECT_LE(drawer->GetLayoutWidth(), 640.0f);
+    EXPECT_LE(drawer->GetLayoutHeight(), 920.0f);
+    EXPECT_GE(drawer->GetLayoutX() - details->GetLayoutX() - details->GetLayoutWidth(), 1280.0f);
+    EXPECT_LT(drawer->GetLayoutX() + drawer->GetLayoutWidth(), root->FindById("StudioChat"_sid)->GetParent()->GetLayoutX());
+}
+
+TEST(AiAssistantPanelTests, StudioCardsDragOnlyFromTheirHandlesAndStayOnScreenAfterAResize)
+{
+    ScopedPreferencesRoot preferences;
+    SetupPageHarness page;
+    if (!page.Attach(preferences.Folder("studio-window")))
+        GTEST_SKIP() << "No device";
+    auto* ui = page.Page->GetOwnerManager();
+    page.Close();
+    auto* root = ui->GetRootElement();
+    root->RequestSubtreeStyleAssetPath("Editor/UI/panels/CreatorStudio.css", "ai-assistant");
+    ASSERT_TRUE(ui->InstantiateLayoutChildrenFromAssetPath(root, "ai-assistant:Editor/UI/panels/CreatorStudio.uxml"));
+    auto* card = root->FindById("StudioPinCard"_sid);
+    ASSERT_NE(card, nullptr);
+    card->RemoveClass("hidden");
+    page.SetWidth(1600.0f);
+    const auto event = [](UIElement& target, EventId id, float x, float y, int button = 0) {
+        UIEvent e;
+        e.Id = id;
+        e.Button = button;
+        e.X = x;
+        e.Y = y;
+        e.Target = &target;
+        target.DispatchEvent(e);
+        return e.CaptureRequested;
+    };
+    auto* close = card->FindById("PinCollapse"_sid);
+    ASSERT_NE(close, nullptr);
+    EXPECT_NE(event(*close, kEventMouseDown, 1, 1), card);
+    event(*close, kEventMouseCancel, 1, 1);
+    auto* grip = card->FindById("StudioPinCardGrip"_sid);
+    ASSERT_NE(grip, nullptr);
+    const float start = card->GetLayoutX();
+    ASSERT_GT(start, 120.0f);
+    EXPECT_EQ(event(*grip, kEventMouseDown, 250, 150), grip);
+    event(*grip, kEventMouseMove, 130, 180);
+    page.SetWidth(1600.0f);
+    EXPECT_NEAR(card->GetLayoutX(), start - 120, 1.0f);
+    event(*grip, kEventMouseUp, 130, 180);
+    page.SetWidth(950.0f);
+    EXPECT_LE(card->GetLayoutX() + card->GetLayoutWidth(), 951.0f);
+    EXPECT_LE(card->GetLayoutY() + card->GetLayoutHeight(), 1001.0f);
+    EXPECT_GE(card->GetLayoutX(), 0.0f);
+    const auto* chat = root->FindById("StudioChat"_sid);
+    ASSERT_NE(chat, nullptr);
+    EXPECT_LT(card->GetLayoutX() + card->GetLayoutWidth(), chat->GetParent()->GetLayoutX());
+    page.SetWidth(1600.0f);
+    EXPECT_NEAR(card->GetLayoutX(), start - 120, 1.0f);
+    event(*grip, kEventMouseDown, 250, 150);
+    event(*grip, kEventMouseMove, 3000, 3000);
+    event(*grip, kEventMouseUp, 3000, 3000);
+    page.SetWidth(1600.0f);
+    EXPECT_LT(card->GetLayoutX() + card->GetLayoutWidth(), chat->GetParent()->GetLayoutX());
+    EXPECT_LT(card->GetLayoutY() + card->GetLayoutHeight(), 1000.0f);
+    event(*grip, kEventMouseDown, 30, 30, 1);
+    page.SetWidth(1600.0f);
+    EXPECT_NEAR(card->GetLayoutX(), start, 1.0f);
+    for (const char* id : {"StudioRecentGrip", "StudioDetailsGrip", "StudioDrawerGrip", "StudioComposerGrip"})
+        EXPECT_NE(root->FindById(HashStringId(id)), nullptr) << id;
+}
+
+TEST(AiAssistantPanelTests, TheVoiceBarCanMoveRightOfItsDefaultCenteredPosition)
+{
+    ScopedPreferencesRoot preferences;
+    SetupPageHarness page;
+    if (!page.Attach(preferences.Folder("voice-bar-drag")))
+        GTEST_SKIP() << "No device";
+    auto* ui = page.Page->GetOwnerManager();
+    page.Close();
+    auto* root = ui->GetRootElement();
+    root->RequestSubtreeStyleAssetPath("Editor/UI/panels/CreatorStudio.css", "ai-assistant");
+    ASSERT_TRUE(ui->InstantiateLayoutChildrenFromAssetPath(root, "ai-assistant:Editor/UI/panels/CreatorStudio.uxml"));
+    page.SetWidth(1600.0f);
+    auto* bar = root->FindById("StudioComposer"_sid);
+    auto* grip = root->FindById("StudioComposerGrip"_sid);
+    ASSERT_NE(bar, nullptr);
+    ASSERT_NE(grip, nullptr);
+    const auto x = bar->GetLayoutX();
+    const auto y = bar->GetLayoutY();
+    for (auto id : {kEventMouseDown, kEventMouseMove, kEventMouseUp})
+    {
+        UIEvent e;
+        e.Target = grip;
+        e.Id = id;
+        e.X = id == kEventMouseDown ? 200 : 340;
+        e.Y = id == kEventMouseDown ? 200 : 130;
+        grip->DispatchEvent(e);
+    }
+    page.SetWidth(1600.0f);
+    EXPECT_NEAR(bar->GetLayoutX() - x, 140, 1.0f);
+    EXPECT_NEAR(bar->GetLayoutY() - y, -70, 1.0f);
+}
+
+TEST(AiAssistantPanelTests, PlacedScreenshotsAndTheirDraftHaveAnEmbeddedImageSurface)
+{
+    ScopedPreferencesRoot preferences;
+    SetupPageHarness page;
+    if (!page.Attach(preferences.Folder("studio-marker")))
+        GTEST_SKIP() << "No device";
+    auto* ui = page.Page->GetOwnerManager();
+    page.Close();
+    auto* root = ui->GetRootElement();
+    ASSERT_TRUE(ui->InstantiateLayoutChildrenFromAssetPath(root, "ai-assistant:Editor/UI/panels/CreatorStudio.uxml"));
+    auto* points = root->FindById("StudioPinPoints"_sid);
+    ASSERT_NE(points, nullptr);
+    ASSERT_TRUE(ui->InstantiateLayoutChildrenFromAssetPath(points, "ai-assistant:Editor/UI/panels/StudioMarker.uxml"));
+    auto* click = points->FindById("StudioMarker"_sid);
+    ASSERT_NE(click, nullptr);
+    EXPECT_NE(click->FindById("StudioMarkerPicture"_sid), nullptr);
+    EXPECT_NE(root->FindById("StudioPinGhostPicture"_sid), nullptr);
+}
+
+TEST(AiAssistantPanelTests, CreatorFieldsInsetTheHintAndTypedTextTogether)
+{
+    ScopedPreferencesRoot preferences;
+    SetupPageHarness page;
+    if (!page.Attach(preferences.Folder("creator-input-spacing")))
+        GTEST_SKIP() << "No device";
+    auto* ui = page.Page->GetOwnerManager();
+    page.Close();
+    auto* root = ui->GetRootElement();
+    // Supply the editor's placeholder rule in the package-only fixture.
+    ASSERT_TRUE(page.AddAncestorSheet(
+        ".field-placeholder { position: absolute; left: var(--ui_field_placeholder_left); "
+        "right: var(--ui_field_placeholder_right); top: 0; height: 100%; }"));
+    root->RequestSubtreeStyleAssetPath("Editor/UI/panels/LiveTuningPanel.css", "ai-assistant");
+    ASSERT_TRUE(ui->InstantiateLayoutChildrenFromAssetPath(root, "ai-assistant:Editor/UI/panels/LiveTuningPanel.uxml"));
+    auto* team = root->FindById("TeamPage"_sid);
+    ASSERT_NE(team, nullptr);
+    auto* companion = team->FindById("RoomCompanion"_sid);
+    ASSERT_NE(companion, nullptr);
+    EXPECT_TRUE(companion->HasClass("hidden"));
+    EXPECT_NE(companion->FindById<Button>("RoomOpen"_sid).Get(), nullptr);
+    team->RemoveClass("hidden");
+    for (const char* id : {"TeamName", "TeamDirection"})
+    {
+        SCOPED_TRACE(id);
+        auto* field = dynamic_cast<TextField*>(root->FindById(HashStringId(id)));
+        ASSERT_NE(field, nullptr);
+        field->SetPlaceholder("Your name");
+        page.SetWidth(440.0f);
+        const auto* hint = field->GetChildren().back().get();
+        ASSERT_TRUE(hint->HasClass("field-placeholder"));
+        const float start = field->GetLayoutX();
+        const float left = hint->GetLayoutX() - start;
+        const float right = field->GetLayoutWidth() - hint->GetLayoutWidth() - left;
+        EXPECT_GE(left, 7.0f);
+        EXPECT_GE(right, 7.0f);
+        field->SetValue("Rosa");
+        page.SetWidth(440.0f);
+        EXPECT_NEAR(field->GetLayoutX(), start, 1.0f);
+        auto* editor = field->GetChildren().front()->GetAsTextInput();
+        ASSERT_NE(editor, nullptr);
+        EXPECT_NEAR(editor->GetLayoutX() - field->GetLayoutX() + editor->GetResolvedStyle().Layout.Padding.Left,
+                    left, 1.0f);
+    }
+}
+
+TEST(AiAssistantPanelTests, DrawingControlsAndCanvasMountTogether)
+{
+    ScopedPreferencesRoot preferences;
+    SetupPageHarness page;
+    if (!page.Attach(preferences.Folder("prompt-ink-manifest")))
+        GTEST_SKIP() << "No device";
+    auto* ui = page.Page->GetOwnerManager();
+    ASSERT_NE(ui, nullptr);
+    UIElement body;
+    ASSERT_TRUE(ui->InstantiateLayoutChildrenFromAssetPath(
+        &body, "ai-assistant:Editor/UI/controls/PromptFiles/PromptInk.uxml"));
+    for (const char* id : {"InkColor", "InkSize", "InkUndo", "InkClear", "InkMode", "InkNotice", "InkPicture", "InkCanvas"})
+        EXPECT_NE(body.FindById(HashStringId(id)), nullptr) << id;
 }
 
 // The editor mounts the package from its .assetmanifest and registers no other file: the key

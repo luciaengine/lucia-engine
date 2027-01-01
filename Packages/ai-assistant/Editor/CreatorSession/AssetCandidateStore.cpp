@@ -1,23 +1,13 @@
 #include "AssetCandidateStore.h"
 
+#include "CreatorStoreIO.h"
+
 #include <algorithm>
-#include <cctype>
-#include <fstream>
-#include <system_error>
 
 namespace GameEngine::CreatorSession
 {
 namespace
 {
-
-std::string ToLowerAscii(std::string_view text)
-{
-    std::string out;
-    out.reserve(text.size());
-    for (char c : text)
-        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
-    return out;
-}
 
 nlohmann::json CandidateToJson(const AssetCandidate& c)
 {
@@ -26,6 +16,7 @@ nlohmann::json CandidateToJson(const AssetCandidate& c)
         {"jobId", c.JobId},
         {"contentDigest", c.ContentDigest},
         {"assetPath", c.AssetPath},
+        {"assetGuid", c.AssetGuid},
         {"slotKind", c.SlotKind},
         {"provider", c.Provider},
         {"prompt", c.Prompt},
@@ -43,6 +34,7 @@ bool CandidateFromJson(const nlohmann::json& j, AssetCandidate& out)
     c.JobId = j.value("jobId", std::string{});
     c.ContentDigest = j.value("contentDigest", std::string{});
     c.AssetPath = j.value("assetPath", std::string{});
+    c.AssetGuid = j.value("assetGuid", std::string{});
     c.SlotKind = j.value("slotKind", std::string{});
     c.Provider = j.value("provider", std::string{});
     c.Prompt = j.value("prompt", std::string{});
@@ -62,6 +54,13 @@ nlohmann::json JobToJson(const AssetJobRecord& job)
         {"originTurnId", job.OriginTurnId},
         {"provider", job.Provider},
         {"targetSlot", job.TargetSlot},
+        {"bindingId", job.BindingId},
+        {"target", job.Target},
+        {"settings", job.Settings},
+        {"kind", job.Kind},
+        {"prompt", job.Prompt},
+        {"license", job.License},
+        {"reference", job.Reference},
         {"status", std::string(ToString(job.Status))},
         {"errorMessage", job.ErrorMessage},
         {"candidateIds", job.CandidateIds},
@@ -77,6 +76,15 @@ bool JobFromJson(const nlohmann::json& j, AssetJobRecord& out)
     job.OriginTurnId = j.value("originTurnId", std::string{});
     job.Provider = j.value("provider", std::string{});
     job.TargetSlot = j.value("targetSlot", std::string{});
+    job.BindingId = j.value("bindingId", std::string{});
+    if (j.contains("target"))
+        job.Target = j.at("target");
+    if (j.contains("settings"))
+        job.Settings = j.at("settings");
+    job.Kind = j.value("kind", std::string{});
+    job.Prompt = j.value("prompt", std::string{});
+    job.License = j.value("license", std::string{});
+    job.Reference = j.value("reference", std::string{});
     if (job.JobId.empty())
         return false;
     if (j.contains("status") && j.at("status").is_string())
@@ -139,20 +147,6 @@ bool ParseAssetJobStatus(std::string_view text, AssetJobStatus& outStatus)
     return false;
 }
 
-bool IsProtectedPhysicsProperty(std::string_view propertyName)
-{
-    const std::string lower = ToLowerAscii(propertyName);
-    if (lower.rfind("collider", 0) == 0 || lower.rfind("gravity", 0) == 0 || lower.rfind("hitbox", 0) == 0)
-        return true;
-    return lower == "mass"
-        || lower == "friction"
-        || lower == "restitution"
-        || lower == "maxspeed"
-        || lower == "max_speed"
-        || lower == "jumpimpulse"
-        || lower == "jump_impulse";
-}
-
 bool AssetCandidateStore::EnqueueJob(AssetJobRecord job, std::string& outError)
 {
     if (job.JobId.empty())
@@ -208,8 +202,24 @@ std::string AssetCandidateStore::CompleteJobWithCandidate(std::string_view jobId
         return {};
     }
 
+    if (job->Status != AssetJobStatus::Queued && job->Status != AssetJobStatus::Running)
+    {
+        outError = "This asset job already finished.";
+        return {};
+    }
+    const auto existing = std::ranges::find_if(m_Candidates, [&](const AssetCandidate& other) {
+        return other.ContentDigest == candidate.ContentDigest && other.AssetPath == candidate.AssetPath &&
+               other.AssetGuid == candidate.AssetGuid && other.SlotKind == candidate.SlotKind;
+    });
+    const auto* collision = FindCandidate(candidate.CandidateId);
+    if (collision && (existing == m_Candidates.end() || collision != &*existing))
+    {
+        outError = "This candidate ID already belongs to another take.";
+        return {};
+    }
+
     std::string canonicalId;
-    if (const AssetCandidate* existing = FindCandidateByDigest(candidate.ContentDigest))
+    if (existing != m_Candidates.end())
     {
         canonicalId = existing->CandidateId;
     }
@@ -230,12 +240,22 @@ std::string AssetCandidateStore::CompleteJobWithCandidate(std::string_view jobId
 
 bool AssetCandidateStore::FailJob(std::string_view jobId, std::string errorMessage)
 {
+    return FinishJob(jobId, AssetJobStatus::Failed, std::move(errorMessage));
+}
+
+bool AssetCandidateStore::CancelJob(std::string_view jobId, std::string message)
+{
+    return FinishJob(jobId, AssetJobStatus::Cancelled, std::move(message));
+}
+
+bool AssetCandidateStore::FinishJob(std::string_view jobId, AssetJobStatus status, std::string message)
+{
     for (AssetJobRecord& job : m_Jobs)
     {
-        if (job.JobId == jobId)
+        if (job.JobId == jobId && (job.Status == AssetJobStatus::Queued || job.Status == AssetJobStatus::Running))
         {
-            job.Status = AssetJobStatus::Failed;
-            job.ErrorMessage = std::move(errorMessage);
+            job.Status = status;
+            job.ErrorMessage = std::move(message);
             return true;
         }
     }
@@ -302,35 +322,23 @@ bool AssetCandidateStore::BuildSlotAdoptionCommand(const SlotAdoptionRequest& re
         return false;
     }
 
-    if (!request.AllowPhysicsMutation)
+    const auto* job = FindJob(request.JobId);
+    if (!job || job->Status != AssetJobStatus::Succeeded ||
+        std::ranges::find(job->CandidateIds, request.CandidateId) == job->CandidateIds.end())
     {
-        if (IsProtectedPhysicsProperty(request.SlotProperty))
-        {
-            outError = "Refused slot adoption onto protected physics property '"
-                     + request.SlotProperty + "' without explicit allowPhysicsMutation.";
-            return false;
-        }
-        if (request.ExtraOverrides.is_object())
-        {
-            for (auto it = request.ExtraOverrides.begin(); it != request.ExtraOverrides.end(); ++it)
-            {
-                if (IsProtectedPhysicsProperty(it.key()))
-                {
-                    outError = "Refused asset adoption override touching protected physics property '"
-                             + it.key() + "' without explicit allowPhysicsMutation.";
-                    return false;
-                }
-            }
-        }
+        outError = "Choose a completed job that contains this take.";
+        return false;
     }
-
-    nlohmann::json patch = nlohmann::json::object();
-    if (request.ExtraOverrides.is_object())
+    const auto slot = std::ranges::find_if(kAssetSlots, [&](const AssetSlot& entry) {
+        return entry.Component == request.ComponentName && entry.Property == request.SlotProperty &&
+               entry.Kind == candidate->SlotKind;
+    });
+    if (slot == std::end(kAssetSlots) || candidate->AssetGuid.empty() ||
+        !candidate->AssetPath.starts_with("Assets/") || candidate->AssetPath.size() <= 7)
     {
-        for (auto it = request.ExtraOverrides.begin(); it != request.ExtraOverrides.end(); ++it)
-            patch[it.key()] = it.value();
+        outError = "Import a compatible project asset before replacing this slot.";
+        return false;
     }
-    patch[request.SlotProperty] = candidate->AssetPath;
 
     EditCommand cmd;
     cmd.OperationId = request.OperationId;
@@ -338,11 +346,13 @@ bool AssetCandidateStore::BuildSlotAdoptionCommand(const SlotAdoptionRequest& re
     cmd.ExpectedDocumentRevision = request.ExpectedDocumentRevision;
     cmd.TargetEntityId = request.TargetEntityId;
     cmd.ComponentName = request.ComponentName;
-    cmd.TypedPatch = std::move(patch);
+    cmd.GestureId = "asset-" + request.OperationId;
+    cmd.TypedPatch[request.SlotProperty] = slot->Type == AssetType::Video
+        ? candidate->AssetPath.substr(7) : candidate->AssetGuid;
     cmd.Policy = ApplyPolicy::ImmediateLive;
-    cmd.Scope = request.AllowPhysicsMutation ? ImpactScope::GameplayFeel : ImpactScope::AssetSlot;
+    cmd.Scope = ImpactScope::AssetSlot;
     cmd.Source = "asset-adoption";
-    cmd.Label = "Adopt candidate " + candidate->CandidateId + " into " + request.SlotProperty;
+    cmd.Label = "Replace " + candidate->SlotKind + " with " + candidate->AssetPath.substr(7);
 
     if (!ValidateEditCommand(cmd, outError))
         return false;
@@ -351,15 +361,24 @@ bool AssetCandidateStore::BuildSlotAdoptionCommand(const SlotAdoptionRequest& re
     return true;
 }
 
-nlohmann::json AssetCandidateStore::ToJson() const
+nlohmann::json AssetCandidateStore::ToJson(std::string_view jobId) const
 {
     nlohmann::json jobsJson = nlohmann::json::array();
-    for (const auto& job : m_Jobs)
-        jobsJson.push_back(JobToJson(job));
-
     nlohmann::json candidatesJson = nlohmann::json::array();
-    for (const auto& c : m_Candidates)
-        candidatesJson.push_back(CandidateToJson(c));
+    if (jobId.empty())
+    {
+        for (const auto& job : m_Jobs)
+            jobsJson.push_back(JobToJson(job));
+        for (const auto& c : m_Candidates)
+            candidatesJson.push_back(CandidateToJson(c));
+    }
+    else if (const auto* job = FindJob(jobId))
+    {
+        jobsJson.push_back(JobToJson(*job));
+        for (const auto& id : job->CandidateIds)
+            if (const auto* candidate = FindCandidate(id))
+                candidatesJson.push_back(CandidateToJson(*candidate));
+    }
 
     return nlohmann::json{
         {"jobs", jobsJson},
@@ -414,38 +433,12 @@ bool AssetCandidateStore::LoadFromJson(const nlohmann::json& json, std::string& 
 
 bool AssetCandidateStore::SaveToFile(const std::filesystem::path& path, std::string& outError) const
 {
-    std::error_code ec;
-    const auto parent = path.parent_path();
-    if (!parent.empty())
-        std::filesystem::create_directories(parent, ec);
-
-    std::ofstream out(path);
-    if (!out.is_open())
-    {
-        outError = "Failed to open AssetCandidateStore path for writing: " + path.string();
-        return false;
-    }
-    out << ToJson().dump(2) << '\n';
-    out.flush();
-    outError.clear();
-    return true;
+    return StoreIO::Save(path, ToJson(), outError);
 }
 
 bool AssetCandidateStore::LoadFromFile(const std::filesystem::path& path, std::string& outError)
 {
-    std::ifstream in(path);
-    if (!in.is_open())
-    {
-        outError = "Failed to open AssetCandidateStore path for reading: " + path.string();
-        return false;
-    }
-    const nlohmann::json parsed = nlohmann::json::parse(in, nullptr, false);
-    if (parsed.is_discarded())
-    {
-        outError = "Corrupt JSON in AssetCandidateStore file: " + path.string();
-        return false;
-    }
-    return LoadFromJson(parsed, outError);
+    return StoreIO::Load(*this, path, {"jobs", "candidates"}, outError);
 }
 
 } // namespace GameEngine::CreatorSession

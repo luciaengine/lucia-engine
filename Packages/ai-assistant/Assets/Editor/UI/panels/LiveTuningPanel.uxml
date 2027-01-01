@@ -1,0 +1,243 @@
+<UIElement id="LiveTuningRoot" class="live-tuning-panel">
+  <CreatorTabs class="creator-line creator-tabs">
+    <Button id="CreatorPlay" class="small secondary creator-button" text="Tune" tooltip="Adjust live settings, run saved playtests and take notes. Start the game with Play in the toolbar.">
+      <UIElement class="button-glyph creator-tune-icon" />
+    </Button>
+    <Button id="CreatorAssets" class="small secondary creator-button" text="Assets" tooltip="Create and replace assets">
+      <UIElement class="button-glyph creator-assets-icon" />
+    </Button>
+    <Button id="CreatorVersions" class="small secondary creator-button" text="Project" tooltip="Games, revisions and backups">
+      <UIElement class="button-glyph creator-project-icon" />
+    </Button>
+    <Button id="CreatorTeam" class="small secondary creator-button" text="Team" tooltip="Team and shared directions">
+      <UIElement class="button-glyph creator-team-icon" />
+    </Button>
+  </CreatorTabs>
+  <Button id="OpenStudio" class="secondary" text="Open full-screen Studio" tooltip="Work directly on the game. Choose Lucia to return to this layout." />
+  <ScrollView id="TeamPage" class="live-tuning-keys hidden">
+    <UIElement class="live-tuning-content">
+      <UIElement id="RoomCompanion" class="creator-section hidden">
+        <Label class="creator-title" text="Chat and calls" />
+        <Button id="RoomOpen" class="creator-button" text="Open room in browser" />
+        <Label class="creator-caption" text="Join with a name. Choose when to share your mic, camera, or screen." />
+      </UIElement>
+      <UIElement id="RoomPointers" class="creator-section hidden">
+        <Label class="creator-title" text="Game pointers" />
+        <Checkbox id="RoomSharePointer" text="Share my game pointer" />
+        <Checkbox id="RoomShowPointers" text="Show other pointers" />
+        <Label class="creator-caption" text="Only inside the shared game image. Stops when you leave." />
+      </UIElement>
+      <UIElement id="LiveInk" class="creator-section hidden">
+        <UIElement class="creator-heading">
+          <Label class="creator-title" text="Live pen" />
+          <Label class="creator-caption" text="Shared preview" />
+        </UIElement>
+        <Dropdown id="InkAuthor" class="guest-selector" />
+        <UIElement id="LivePenPicture" class="guest-picture live-pen-preview hidden">
+          <PromptInkOverlay id="InkOverlay" class="creator-pen-marks" />
+        </UIElement>
+        <Label id="LivePenStatus" class="creator-caption" />
+      </UIElement>
+      <UIElement class="creator-section">
+        <UIElement class="creator-heading">
+          <Label class="creator-title" text="Private directions" />
+          <Label id="RoomAccess" class="creator-caption" />
+        </UIElement>
+        <Label id="RoomHint" class="creator-caption" />
+        <UIElement id="RoomControls" class="guest-conversation hidden">
+          <Dropdown id="RoomSender" class="guest-selector" />
+          <Label id="RoomText" class="creator-detail" />
+          <UIElement id="RoomPicture" class="guest-picture hidden" />
+          <Label id="RoomReference" class="creator-caption hidden" />
+          <UIElement id="RoomActions" class="creator-line">
+            <Button id="RoomNote" class="secondary creator-button" text="Save note" tooltip="Save the guest's text, submitted marks and preview with the current game state" />
+            <Button id="RoomDraft" class="secondary creator-button" text="Draft in AI" tooltip="Keep the request in local history and add its visible preview to a draft for review" />
+          </UIElement>
+          <UIElement class="creator-heading">
+            <Label id="RoomTo" class="creator-title" />
+            <Button id="RoomUseLast" class="small secondary" text="Use AI reply" tooltip="Review a copy of the last spoken reply before sending" />
+          </UIElement>
+          <TextArea id="RoomReply" class="script-editor-textarea guest-reply" />
+          <UIElement class="creator-line">
+            <Label id="RoomStatus" class="creator-caption creator-stretch" />
+            <Button id="RoomSend" class="secondary" text="Send privately" />
+          </UIElement>
+        </UIElement>
+      </UIElement>
+      <UIElement class="creator-section">
+        <UIElement class="creator-heading">
+          <Label class="creator-title" text="Local controls" />
+          <Label id="TeamCount" class="creator-caption" />
+        </UIElement>
+        <UIElement class="creator-line">
+          <Dropdown id="TeamSeat" class="creator-choice" />
+          <TextField id="TeamName" class="creator-choice live-tuning-feedback-input" />
+        </UIElement>
+        <UIElement id="TeamPadRow" class="creator-line hidden">
+          <Button id="TeamLink" class="secondary creator-button" text="Use for tuning" />
+          <Label id="TeamConnection" class="creator-caption creator-stretch" />
+        </UIElement>
+        <Label id="TeamPlayers" class="creator-caption hidden" />
+        <UIElement class="creator-section">
+          <Label class="creator-title" text="Tune together" />
+          <Dropdown id="TeamParameter" class="creator-choice" />
+          <UIElement class="creator-line">
+            <Button id="TeamDecrease" class="small secondary" text="−" tooltip="Decrease by one step" />
+            <Label id="TeamValue" class="creator-detail creator-stretch" />
+            <Button id="TeamIncrease" class="small secondary" text="+" tooltip="Increase by one step" />
+          </UIElement>
+          <Label id="TeamHelp" class="creator-caption" />
+          <TextField id="TeamDirection" class="live-tuning-feedback-input" />
+          <UIElement class="creator-line">
+            <Button id="TeamPin" class="secondary creator-button" text="Save note" />
+            <Button id="TeamDraft" class="secondary creator-button" text="Draft in AI" tooltip="Add a direction and the current value to the prompt for review" />
+          </UIElement>
+          <Label id="TeamStatus" class="creator-detail hidden" />
+        </UIElement>
+      </UIElement>
+    </UIElement>
+  </ScrollView>
+  <ScrollView id="TuningPage" class="live-tuning-keys">
+    <UIElement class="live-tuning-content">
+      <Label id="TuningStatus" class="live-tuning-status" />
+      <UIElement id="TuningKeys" class="live-tuning-rows" />
+      <UIElement class="creator-section">
+        <UIElement class="creator-heading">
+          <Label class="creator-title" text="Playtests" />
+          <Button id="RefreshPlaytests" class="small secondary icon-button creator-refresh" tooltip="Reload the plans saved in this project" />
+        </UIElement>
+        <UIElement class="creator-line">
+          <Dropdown id="PlaytestChoice" class="creator-choice" />
+          <Button id="RunPlaytest" class="secondary" text="Run" tooltip="Run the selected test from the current game state" />
+          <Button id="StopPlaytest" class="secondary hidden" text="Stop test" tooltip="Stop the test and keep playing" />
+        </UIElement>
+        <Label id="PlaytestPlan" class="creator-caption" />
+        <Label id="PlaytestResult" class="creator-detail" />
+      </UIElement>
+      <UIElement id="ProjectDecisions" class="creator-section">
+        <UIElement class="creator-heading">
+          <Label class="creator-title" text="Project decisions" />
+          <Label id="IntentCount" class="creator-caption" />
+        </UIElement>
+        <Dropdown id="IntentChoice" class="creator-choice" />
+        <Label id="IntentSummary" class="creator-detail" />
+        <Label id="IntentChecks" class="creator-caption" />
+        <UIElement id="IntentReview" class="creator-line">
+          <Button id="IntentKeep" class="secondary creator-button" text="Accept" tooltip="Remember this decision across chats" />
+          <Button id="IntentReject" class="secondary creator-button" text="Reject" tooltip="Mark this proposal as rejected for future chats" />
+        </UIElement>
+      </UIElement>
+      <UIElement class="creator-section">
+        <Label class="creator-title" text="Playtest notes" />
+        <TextField id="TuningFeedback" class="live-tuning-feedback-input" />
+        <UIElement class="creator-line">
+          <Button id="PinFeedback" class="secondary creator-button" text="Pin to revision" tooltip="Save the note with the current values and Game View frame" />
+          <Button id="PinRunFeedback" class="secondary creator-button" text="Pin to last test" tooltip="Save the note with the last result and its first failed step" />
+        </UIElement>
+        <Label id="FeedbackStatus" class="live-tuning-feedback-status" />
+      </UIElement>
+    </UIElement>
+  </ScrollView>
+  <ScrollView id="AssetPage" class="live-tuning-keys hidden">
+    <UIElement class="live-tuning-content">
+      <UIElement class="live-tuning-rows">
+        <Label class="creator-title" text="Use a project file" />
+        <UIElement class="creator-line">
+          <AssetField id="TakeFile" class="dropdown-asset-field creator-choice" />
+          <Button id="ImportTake" class="secondary" text="Add">
+            <UIElement class="button-glyph creator-add-icon" />
+          </Button>
+        </UIElement>
+        <Label class="creator-caption" text="Add a model, material, image, sound or video for review." />
+      </UIElement>
+      <UIElement class="creator-section">
+        <Label class="creator-title" text="Generate locally" />
+        <TextField id="TakePrompt" class="live-tuning-feedback-input" />
+        <UIElement class="creator-line">
+          <Button id="CreateImage" class="secondary creator-button" text="Image">
+            <UIElement class="button-glyph creator-image-icon" />
+          </Button>
+          <Button id="CreateVideo" class="secondary creator-button" text="Silent video">
+            <UIElement class="button-glyph creator-video-icon" />
+          </Button>
+        </UIElement>
+        <Label class="creator-caption" text="Uses a local model. Video requests are four seconds. No paid fallback." />
+      </UIElement>
+      <UIElement class="creator-section">
+        <UIElement class="creator-heading">
+          <Label class="creator-title" text="Asset jobs" />
+          <Button id="CancelTake" class="small secondary hidden" text="Cancel">
+            <UIElement class="button-glyph button-glyph-stop" />
+          </Button>
+        </UIElement>
+        <Dropdown id="TakeJobs" class="creator-choice" />
+        <Label id="TakeDetails" class="creator-detail" />
+        <Button id="TakeVariation" class="secondary hidden" text="Ask for variation" tooltip="Copy this request into the local generator. Review it before starting a new take.">
+          <UIElement class="button-glyph creator-variation-icon" />
+        </Button>
+        <UIElement class="creator-line">
+          <Button id="PreviewTake" class="secondary creator-button" text="Preview" tooltip="Show this file in Asset View">
+            <UIElement class="button-glyph creator-preview-icon" />
+          </Button>
+          <Button id="InspectTake" class="secondary creator-button" text="Inspect selection" tooltip="Review where this asset can be used on the selected object" />
+        </UIElement>
+      </UIElement>
+      <UIElement class="creator-section">
+        <Label class="creator-title" text="Replace on one object" />
+        <Dropdown id="TakeSlots" class="creator-choice hidden" />
+        <Label id="TakeDestination" class="creator-detail" />
+        <Button id="ReplaceTake" class="secondary" text="Replace asset" tooltip="Change the selected slot. Keep movement, physics and all other slots.">
+          <UIElement class="button-glyph creator-replace-icon" />
+        </Button>
+        <Label id="TakeStatus" class="live-tuning-status" />
+      </UIElement>
+    </UIElement>
+  </ScrollView>
+  <ScrollView id="VersionPage" class="live-tuning-keys hidden">
+    <UIElement class="live-tuning-content">
+      <UIElement class="live-tuning-rows">
+        <UIElement class="creator-heading">
+          <Label class="creator-title" text="Project versions" />
+          <Button id="RefreshVersions" class="small secondary icon-button creator-refresh" tooltip="Refresh saved versions" />
+        </UIElement>
+        <Label class="creator-caption" text="Save the scene first. A version includes the files on disk, including scripts, assets and playtests." />
+        <UIElement class="creator-line">
+          <TextField id="RevisionLabel" class="live-tuning-feedback-input creator-stretch" />
+          <Button id="CreateVersion" class="secondary" text="Save version">
+            <UIElement class="button-glyph creator-save-icon" />
+          </Button>
+        </UIElement>
+        <Label id="ProjectOperation" class="live-tuning-status" />
+      </UIElement>
+      <UIElement class="creator-section">
+        <Label class="creator-title" text="Compare versions" />
+        <Label class="creator-caption" text="From" />
+        <Dropdown id="CompareFrom" class="creator-choice" />
+        <Label class="creator-caption" text="To" />
+        <Dropdown id="CompareTo" class="creator-choice" />
+        <Button id="CompareVersions" class="secondary" text="Show changes" />
+        <Label id="RevisionChanges" class="creator-detail" />
+      </UIElement>
+      <UIElement class="creator-section">
+        <Label class="creator-title" text="Recover a separate copy" />
+        <Label class="creator-caption" text="Restore the From version beside this project. The current game stays open." />
+        <UIElement class="creator-line">
+          <TextField id="CopyName" class="live-tuning-feedback-input creator-stretch" />
+          <Button id="RestoreVersion" class="secondary" text="Restore copy">
+            <UIElement class="button-glyph button-glyph-copy" />
+          </Button>
+        </UIElement>
+      </UIElement>
+      <UIElement class="creator-section">
+        <Label class="creator-title" text="Start another game" />
+        <Dropdown id="ProjectTemplate" class="creator-choice" />
+        <UIElement class="creator-line">
+          <TextField id="ProjectName" class="live-tuning-feedback-input creator-stretch" />
+          <Button id="CreateProject" class="secondary" text="Create game">
+            <UIElement class="button-glyph creator-add-icon" />
+          </Button>
+        </UIElement>
+      </UIElement>
+    </UIElement>
+  </ScrollView>
+</UIElement>

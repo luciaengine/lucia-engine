@@ -953,7 +953,8 @@ bool GameUIHost::SyncDocuments(ECS::World* world)
 
 void GameUIHost::UpdateAndRender(Rendering::RenderGraph::RGFrame& frame,
                                  Rendering::RenderGraph::RGTexture target,
-                                 UI::UITargetSpace targetSpace, uint32_t extentW, uint32_t extentH)
+                                 UI::UITargetSpace targetSpace, uint32_t extentW, uint32_t extentH,
+                                 bool composite)
 {
     // No UIDocument entities → declare no UI pass at all (don't pay an empty
     // overlay pass on document-less scenes).
@@ -963,7 +964,8 @@ void GameUIHost::UpdateAndRender(Rendering::RenderGraph::RGFrame& frame,
     // deterministic under editor UI replay), clamped so a frame hitch can't snap
     // CSS transitions/keyframes to completion.
     Update(std::min(Time::GetDeltaTime(), kMaxAnimationStepSeconds), extentW, extentH);
-    RenderRG(frame, target, targetSpace);
+    if (composite)
+        RenderRG(frame, target, targetSpace);
 }
 
 void GameUIHost::SyncAndRender(ECS::World* world, Rendering::RenderGraph::RGFrame& frame,

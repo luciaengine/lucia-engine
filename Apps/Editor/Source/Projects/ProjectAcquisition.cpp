@@ -336,7 +336,13 @@ void ProjectAcquisition::Acquire(const std::shared_ptr<SharedState>& state, Proj
         return;
     }
 
-    fs::create_directories(destination, ec);
+    const bool created = request.RequireNewDestination ? fs::create_directory(destination, ec)
+                                                       : fs::create_directories(destination, ec);
+    if (!created && request.RequireNewDestination && !ec)
+    {
+        PublishTo(*state, ProjectAcquireState::Failed, destination, "The project folder already exists.");
+        return;
+    }
     if (ec)
     {
         PublishTo(*state, ProjectAcquireState::Failed, destination,

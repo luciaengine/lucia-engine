@@ -1,11 +1,14 @@
 <UIElement id="SessionSharing" class="modal-content-column">
-  <TextField id="SessionDisplayName" placeholder="Display name" />
+  <TextField id="SessionDisplayName" class="modal-text-field" placeholder="Display name" />
   <Checkbox id="board" text="AI Board (shared board only)" checked="true" />
   <Label class="modal-message-detail" text="Includes prompts, reference images, and previews." />
-  <Checkbox id="cursors" text="Scene View cursors" />
+  <Checkbox id="cursors" text="Scene and Game View pointers" />
   <Checkbox id="edits" text="Scene edit journal" />
   <Checkbox id="chat" text="Session chat" />
-  <Checkbox id="calls" text="Voice and video calls" />
+  <Checkbox id="directions" text="Private game directions and replies" />
+  <Checkbox id="livePen" text="Live pen previews with invited participants" />
+  <Checkbox id="gameView" text="Game View during Play (one picture per second)" />
+  <Checkbox id="calls" text="Voice, video and screen sharing" />
   <Button id="SessionJoinInvite" class="secondary" text="Join with copied invite" />
   <Button id="SessionDocs" class="secondary" text="Open Documentation" />
 </UIElement>

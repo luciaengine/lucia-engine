@@ -184,11 +184,13 @@ class GameUIHost
     // hosts composite onto carries its pipeline's output space, and an SDR
     // Player frame declares EncodedSrgb against the pre-encoded composite.
     //
+    // With composite off the host still advances the layout and scripts. The caller
+    // must keep fullscreen targets visible and suppress input to hidden controls.
     // The pointer arrives in the input phase, through UpdatePointer or the event
     // entries above; rendering neither resamples it nor synthesizes button edges.
     void UpdateAndRender(Rendering::RenderGraph::RGFrame& frame,
                          Rendering::RenderGraph::RGTexture target, UI::UITargetSpace targetSpace,
-                         uint32_t extentW, uint32_t extentH);
+                         uint32_t extentW, uint32_t extentH, bool composite = true);
 
     // Both phases in one call, for hosts whose frame topology does not depend
     // on the sync result (editor Game View / Scene View previews).

@@ -52,7 +52,7 @@ public:
     /// Why a file whose name NameOf cannot spell is not added, with the fix.
     static std::string NameRefusal();
 
-    /// Reads `path` as a PNG, JPEG or GIF image or as UTF-8 text, or refuses it with the fix; call it off the UI thread.
+    /// Reads a picture, video reference or UTF-8 text file, or refuses it with the fix; call it off the UI thread.
     /// A folder in the project becomes a Folder entry with nothing in it read; a folder outside the project is refused.
     /// BlockPath is relative to `projectRoot`; the path on disk is never sent.
     static PromptFileLoad Load(const std::filesystem::path& path, const std::filesystem::path& projectRoot);
@@ -62,6 +62,9 @@ public:
     /// decides the Claude API's limits (ImageRefusal); a bitmap is decoded only when its pixels fit
     /// kMaxHeldImageBytes. BlockPath stays empty. Call it off the UI thread.
     static PromptFileLoad FromClipboard(std::string name, std::span<const uint8_t> file);
+
+    /// Decodes a collaborator's JPEG into a new local PNG without the sender's metadata.
+    static PromptFileLoad FromRoomPreview(std::string name, std::span<const uint8_t> file);
 
     /// Why `file` cannot join a prompt whose files of its kind hold `presentBytes`: the text files
     /// together would pass kMaxPromptTextBytes, or the images kMaxHeldImageBytes. Empty when it can join.
@@ -75,6 +78,7 @@ public:
     static bool SentAsBytes(const PromptFile& image, const ProviderCapabilities& connection);
     /// Why `image` cannot go over `connection`, with its name and the fix: the connection sends no
     /// images, or the image passes kMaxImageBytes or kMaxImageSide while it goes as bytes. Empty when it can.
+    static std::string PictureCountRefusal(size_t count, const ProviderCapabilities& connection);
     static std::string ImageRefusal(const PromptFile& image, const ProviderCapabilities& connection);
     /// The first ImageRefusal of the images in `files`; empty when every image can go.
     static std::string SendRefusal(std::span<const PromptFile> files, const ProviderCapabilities& connection);
@@ -98,6 +102,9 @@ public:
     /// says `source="clipboard"` in its place. A turn sends it as a text block just before the image,
     /// or alone for an image the connection opens itself.
     static std::string ImageTag(const PromptFile& image);
+
+private:
+    static PromptFileLoad LoadVideo(const std::filesystem::path& path, const std::string& name);
 };
 
 } // namespace GameEngine

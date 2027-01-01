@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -25,6 +26,44 @@ namespace GameEngine.ManagedInteropTests
     /// </summary>
     public class UiElementWrapperTests
     {
+        /// <summary>The browser interpreter cannot translate a function pointer in the import signature.</summary>
+        [Test]
+        public void ScriptImportsPassCallbackAddressesAsDataPointers()
+        {
+            foreach (var type in typeof(Ui).Assembly.GetTypes())
+                foreach (var method in type.GetMethods(BindingFlags.Static | BindingFlags.Public |
+                                                        BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                {
+                    if (method.GetCustomAttribute<DllImportAttribute>() == null)
+                        continue;
+                    foreach (var parameter in method.GetParameters())
+                        Assert.That(parameter.ParameterType.IsFunctionPointer, Is.False,
+                            $"{type.FullName}.{method.Name} argument {parameter.Name}");
+                }
+        }
+
+        /// <summary>
+        /// The browser's callback table records the namespace and short type name. A nested
+        /// type loses its enclosing name in that lookup.
+        /// </summary>
+        [Test]
+        public void BrowserCanResolveScriptingCallbacksByNamespaceAndTypeName()
+        {
+            int callbacks = 0;
+            foreach (var type in typeof(Ui).Assembly.GetTypes())
+            {
+                foreach (var method in type.GetMethods(BindingFlags.Static | BindingFlags.Public |
+                                                        BindingFlags.NonPublic | BindingFlags.DeclaredOnly))
+                {
+                    if (method.GetCustomAttribute<UnmanagedCallersOnlyAttribute>() == null)
+                        continue;
+                    ++callbacks;
+                    Assert.That(type.IsNested, Is.False, $"{type.FullName}.{method.Name}");
+                }
+            }
+            Assert.That(callbacks, Is.Positive);
+        }
+
         private const string kLib = "GameEngine.Native";
 
         [DllImport(kLib, CallingConvention = CallingConvention.Cdecl)]

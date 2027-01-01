@@ -87,12 +87,6 @@ kNotCookedForWeb: dict[str, str] = {
 kNotCookedStagesForWeb: dict[str, str] = {
     "rtao_trace.comp": "gated on supportsRayQuery in AONode; WebGPU has no ray queries and runs GTAO",
     "rt_reflections_trace.comp": "gated on supportsRayQuery in ScreenSpaceReflectionsNode; WebGPU has no ray queries and runs SSSR",
-    "splat_project.comp": "GaussianSplattingNode::EnsureResources returns early when PreferredShaderSource() != SpirV",
-    "splat_radix_hist.comp": "GaussianSplattingNode::EnsureResources returns early when PreferredShaderSource() != SpirV",
-    "splat_radix_scan.comp": "GaussianSplattingNode::EnsureResources returns early when PreferredShaderSource() != SpirV",
-    "splat_radix_scatter.comp": "GaussianSplattingNode::EnsureResources returns early when PreferredShaderSource() != SpirV",
-    "splat_render.vert": "GaussianSplattingNode::EnsureResources returns early when PreferredShaderSource() != SpirV",
-    "splat_render.frag": "GaussianSplattingNode::EnsureResources returns early when PreferredShaderSource() != SpirV",
     "particle_media_raymarch.frag": "ParticleMediaNode::EnsureResources returns early when PreferredShaderSource() != SpirV",
     "world_space_ui.vert": "WorldSpaceUINode::EnsureResources returns early when PreferredShaderSource() != SpirV",
     "world_space_ui.frag": "WorldSpaceUINode::EnsureResources returns early when PreferredShaderSource() != SpirV",

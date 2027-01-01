@@ -82,6 +82,8 @@ bool EditorApplication::ExportLayoutPresetToFile(int index, const std::filesyste
     nlohmann::json entry = nlohmann::json::object();
     entry["name"] = p.name;
     entry["layout"] = DockNodeToJson(p.layout.get());
+    if (!p.packagePanels.empty())
+        entry["packagePanels"] = p.packagePanels;
 
     nlohmann::json root = nlohmann::json::object();
     root["schemaVersion"] = 1;
@@ -105,6 +107,8 @@ bool EditorApplication::ExportAllLayoutPresetsToFile(const std::filesystem::path
         nlohmann::json entry = nlohmann::json::object();
         entry["name"] = p.name;
         entry["layout"] = DockNodeToJson(p.layout.get());
+        if (!p.packagePanels.empty())
+            entry["packagePanels"] = p.packagePanels;
         presets.push_back(std::move(entry));
     }
 
@@ -174,6 +178,7 @@ int EditorApplication::ImportLayoutPresetsFromFile(const std::filesystem::path& 
         LayoutPreset lp;
         lp.name = std::move(unique);
         lp.layout = std::move(layout);
+        lp.packagePanels = Editor::WorkingLayoutPersistence::ReadPackagePanels(p);
         m_LayoutPresets.emplace_back(std::move(lp));
         ++imported;
     }
@@ -309,6 +314,7 @@ void EditorApplication::LoadLayoutPresetsFromPreferences()
             LayoutPreset lp;
             lp.name = itName->get<std::string>();
             lp.layout = std::move(layout);
+            lp.packagePanels = Editor::WorkingLayoutPersistence::ReadPackagePanels(p);
             m_LayoutPresets.emplace_back(std::move(lp));
         }
     }
@@ -350,7 +356,7 @@ void EditorApplication::LoadLayoutPresetsFromPreferences()
         UIManager* mainUi =
             (!m_Windows.empty() && m_Windows[0]) ? m_Windows[0]->ui.get() : nullptr;
         if (!Editor::LayoutPresetController::Apply(
-                *m_Docking, mainUi, preset.layout.get(), false))
+                *m_Docking, mainUi, preset.layout.get(), false, preset.packagePanels))
         {
             OnLayoutPresetRestoreFailed();
             return;
@@ -414,6 +420,8 @@ void EditorApplication::SaveLayoutPresetsToPreferences() const
         nlohmann::json entry = nlohmann::json::object();
         entry["name"] = p.name;
         entry["layout"] = DockNodeToJson(p.layout.get());
+        if (!p.packagePanels.empty())
+            entry["packagePanels"] = p.packagePanels;
         presets.push_back(std::move(entry));
     }
     obj["presets"] = std::move(presets);
@@ -530,7 +538,7 @@ void EditorApplication::RecallLayoutPreset(int index)
         (!m_Windows.empty() && m_Windows[0]) ? m_Windows[0]->ui.get() : nullptr;
     DismissTornOffPanelsForLayoutRestore();
     if (!Editor::LayoutPresetController::Apply(
-            *m_Docking, mainUi, preset.layout.get(), true))
+            *m_Docking, mainUi, preset.layout.get(), true, preset.packagePanels))
     {
         OnLayoutPresetRestoreFailed();
         return;
@@ -560,7 +568,7 @@ bool EditorApplication::IsActiveLayoutDirty() const
     UIManager* mainUi =
         (!m_Windows.empty() && m_Windows[0]) ? m_Windows[0]->ui.get() : nullptr;
     return Editor::LayoutPresetController::IsCurrentLayoutDirty(
-        *m_Docking, mainUi, active.layout.get());
+        *m_Docking, mainUi, active.layout.get(), active.packagePanels);
 }
 
 void EditorApplication::RequestSwitchLayoutPreset(int index)
@@ -629,6 +637,7 @@ void EditorApplication::SaveCurrentLayoutAsPreset(const std::string& name)
     LayoutPreset preset;
     preset.name = name.empty() ? "Layout" : name;
     preset.layout = CloneDockNode(layout);
+    preset.packagePanels = Editor::WorkingLayoutPersistence::PackagePanels(layout);
     if (!preset.layout)
         return;
 
@@ -685,6 +694,7 @@ void EditorApplication::OverwriteLayoutPreset(int index)
         return;
 
     m_LayoutPresets[index].layout = std::move(cloned);
+    m_LayoutPresets[index].packagePanels = Editor::WorkingLayoutPersistence::PackagePanels(layout);
     m_ActiveLayoutPresetIndex = index;
 
     SyncLayoutPresetToolbar();

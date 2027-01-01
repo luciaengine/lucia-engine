@@ -149,6 +149,7 @@ class WebGpuCommandList : public CommandList
     // 256-aligned bytesPerRow. The row copies are encoded on this command
     // list's encoder, so the repack keeps the ordering of a direct copy.
     // Returns nullptr when the source geometry is not 4-byte addressable.
+    WGPUBuffer CreateCopyScratch(uint64_t size);
     WGPUBuffer RepackRowsToAlignedPitch(WGPUBuffer source, uint64_t sourceSize, uint64_t sourceOffset,
                                         uint64_t sourceRowPitch, uint64_t sourceSlicePitch, uint64_t rowBytes,
                                         uint32_t rowsPerSlice, uint32_t sliceCount, uint64_t paddedRowPitch);

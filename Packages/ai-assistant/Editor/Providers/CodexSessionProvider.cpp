@@ -2,6 +2,7 @@
 
 #include "CliSessionFiles.h"
 #include "JsonFields.h"
+#include "PromptFiles/PromptFiles.h"
 
 #include "Types/PathUtils.h"
 
@@ -139,6 +140,14 @@ std::vector<std::string> CodexSessionProvider::TurnArguments(const AgentTurnRequ
     }
     arguments.push_back("-");
     return arguments;
+}
+
+std::string CodexSessionProvider::TurnInput(const AgentTurnRequest& request) const
+{
+    std::string prompt;
+    for (const auto& image : request.Images)
+        prompt += PromptFiles::ImageTag(image) + "\n";
+    return prompt + request.UserText;
 }
 
 std::string CodexSessionProvider::ToolsBlocker(const std::string& node, uint16_t port,
@@ -310,6 +319,7 @@ ProviderCapabilities CodexSessionProvider::Capabilities() const
 {
     ProviderCapabilities capabilities = CliSessionProvider::Capabilities();
     capabilities.ReadsProjectFiles = true;
+    capabilities.SendsImages = true;
     return capabilities;
 }
 

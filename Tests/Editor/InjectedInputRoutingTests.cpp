@@ -9,6 +9,7 @@
 
 #include "Core/WindowInputRouter.h"
 #include "DebugServer/InjectedInput.h"
+#include "Editor/Registries/DebugRequestGateRegistry.h"
 #include "Input/InputSystem.h"
 #include "Input/KeyCodes.h"
 #include "Mathematics/Vector2.h"
@@ -89,6 +90,32 @@ TEST(InjectedInputRoutingTests, InjectedMoveReachesEditorInputAndTheRemappedRunt
     const Mathematics::Vector2 playPosition = f.RuntimeInput.GetMousePosition();
     EXPECT_FLOAT_EQ(playPosition.x, 200.0f - kViewportLogicalX);
     EXPECT_FLOAT_EQ(playPosition.y, 150.0f - kViewportLogicalY);
+}
+
+TEST(InjectedInputRoutingTests, AReviewerCanDistinguishTheInjectedReleaseFromTheNextLocalEvent)
+{
+    InjectionFixture f;
+    if (!f.Init())
+        GTEST_SKIP() << "Device init failed";
+
+    bool injected = false;
+    f.Config.getInput = [&] {
+        injected = Editor::DebugInputScope::Active();
+        return &f.EditorInput;
+    };
+    for (bool pressed : {true, false})
+    {
+        injected = false;
+        Editor::InjectMouseButton(f.Config, f.Ui.get(), Input::kMouseButton_Left, pressed);
+        EXPECT_TRUE(injected);
+        EXPECT_FALSE(Editor::DebugInputScope::Active());
+    }
+    injected = false;
+    Editor::InjectKey(f.Config, f.Ui.get(), Input::kKeyCode_Enter, 1, 0);
+    EXPECT_TRUE(injected);
+    EXPECT_FALSE(Editor::DebugInputScope::Active());
+    WindowInputRouter::RouteMouseButton(f.Config, Input::kMouseButton_Left, true, 0);
+    EXPECT_FALSE(injected);
 }
 
 TEST(InjectedInputRoutingTests, InjectedButtonReachesTheRuntimeSink)

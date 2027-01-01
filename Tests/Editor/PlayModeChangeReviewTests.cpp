@@ -175,6 +175,41 @@ TEST_F(PlayModeChangeReviewTests, DiscardPendingChanges_DropsCommands_AndReturns
     EXPECT_EQ(v, 0);
 }
 
+TEST_F(PlayModeChangeReviewTests, RepeatedChangesWithTheSameNameHaveDistinctReviewIds)
+{
+    UndoRedoService undo;
+    PlayModeManager pm;
+    pm.SetUndoRedo(&undo);
+    auto* world = EngineCore::GetInstance().EnsurePrimaryWorld();
+    ASSERT_NE(world, nullptr);
+    world->Clear();
+    (void)world->CreateEntity();
+    world->ProcessCommands();
+    pm.SetWorld(world);
+
+    int value = 0;
+    const auto play = [&] {
+        pm.EnterPlayMode();
+        ASSERT_EQ(pm.GetState(), PlayModeState::Play);
+        undo.Execute(std::make_unique<SetIntCommand>(&value, 1, "Move"));
+        undo.Execute(std::make_unique<SetIntCommand>(&value, 2, "Move"));
+        pm.ExitPlayMode();
+        ASSERT_EQ(pm.GetState(), PlayModeState::ChangeReview);
+        value = 0;
+    };
+
+    play();
+    const auto first = pm.ReviewId();
+    ASSERT_FALSE(first.empty());
+    pm.DiscardPendingChanges();
+    EXPECT_TRUE(pm.ReviewId().empty());
+    play();
+    EXPECT_NE(first, pm.ReviewId());
+    pm.ApplyPendingChanges({true, false});
+    EXPECT_EQ(value, 1);
+    EXPECT_TRUE(pm.ReviewId().empty());
+}
+
 TEST_F(PlayModeChangeReviewTests, ExitPlayModeResetsRestoredMeshGpuData)
 {
     PlayModeManager pm;

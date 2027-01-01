@@ -44,21 +44,27 @@ This document records the seven generic architectural pillars added to Lucia Eng
 - `AttachEvidence(...)` enforces exact `FullIdentityKey()` matching.
 - Verification scope widens fail-closed: `VisualTuning -> SmokeOnly`, `GameplayFeel/Layout/AssetSlot -> TargetedPlaytest`, `ScriptLogic/OpaqueCode/empty -> FullSuite`.
 
-## 6. Schema-Driven Live Tuning & State-Bound Playtest Feedback
-- Location: `Packages/ai-assistant/Editor/CreatorSession/LiveTuningSchema.{h,cpp}`, `LiveTuningPanel.{h,cpp}`, `CreatorSessionService.{h,cpp}`, and `mcp/src/tools/creator-session.ts`
-- `ImmediateLive` edits forward through `Editor::EditorSceneCommands::ApplyComponentPatch` onto the editor's undo-aware `CommitComponentWrite` path, and entering Play mode automatically ACKs the active document revision.
-- `LiveTuningPanel` registers as a thin dockable panel (`PanelId = "LiveTuning"`) displaying `LiveTuningRegistry` sliders that coalesce drags into one undo step and a one-click feedback input bound to `checkpointId` + `artifactDigest`.
-- `LiveTuningRegistry` declares clamped, step-snapped knobs that emit coalesced `EditCommand`s for live play feel tuning.
-- `PlaytestFeedbackStore` requires every feedback note to bind to both a `checkpointId` and an `artifactDigest`, with optional bookmark id and entity snapshot.
-- Exposed over MCP via 8 `creator_*` tools registered by `CreatorSessionEditorPlugin` and synchronized with `Packages/ai-assistant/Editor/AssistantTools.cpp`:
-  - `creator_session_status`
-  - `creator_apply_edit_command`
-  - `creator_ack_runtime_revision`
-  - `creator_create_checkpoint`
-  - `creator_list_tuning_keys`
-  - `creator_register_asset_job`
-  - `creator_adopt_asset_candidate`
-  - `creator_submit_playtest_feedback`
+## 6. Studio, live tuning, and feedback
+
+The AI Assistant package owns the Studio overlay and Live Tuning panel.
+Both use `CreatorSessionService` for the current project.
+`LiveTuningController` resolves controls in the active world.
+It invalidates live bindings at Play transitions.
+The editor records which edits the user keeps when Play stops.
+
+`CreatorTimeline` reads the project journal. It distinguishes a request's parent from the edit the game showed at that time.
+A new branch can therefore refer to an earlier request without changing the open scene.
+`CreatorReferences` stores attachments by content digest. An attachment receipt updates its request without adding a decision.
+The history can reopen an original picture and its pen layers when the author supplied both.
+
+`SessionDirections` keeps private requests in the active room.
+The host can save a note or prepare an AI draft. Both actions record the submitted request in project history.
+A draft includes the marked preview. The unmarked source stays in the local archive.
+A playtest note records a checkpoint and artifact digest or links to a saved test report.
+
+The command definitions in `mcp/src/tools/creator-session.ts` cover project creation, versions, tuning,
+asset candidates, saved playtests, and feedback. The editor applies the corresponding access checks in
+`Packages/ai-assistant/Editor/AssistantTools.cpp`. Remote backup and private replies require direct user action.
 
 ## 7. Honest 4-Axis Generation Evals & Anti-God-File ("Strangler") Rule
 - Location: `Tools/QA/generation_eval.py` (tested by `Tools/QA/test_generation_eval.py`)

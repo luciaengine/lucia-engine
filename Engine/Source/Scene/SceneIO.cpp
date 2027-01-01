@@ -3625,6 +3625,11 @@ void PreserveOrDropUnhandledComponent(ECS::World& world, const SceneReadContext&
                              "applied when a module that registers it loads; until then it does nothing, and if "
                              "no module does, remove it from the scene",
                              pc.Name, entityId);
+#elif defined(__EMSCRIPTEN__)
+        Logger::Log::Warning("Scene: no registered type is named '{}' (on '{}'). Its values are kept "
+                             "until a module registers it. In the web editor with C# support, press Play "
+                             "to compile the project scripts.",
+                             pc.Name, entityId);
 #else
         // A C# component can never register in a build without C# scripting, so "remove it"
         // would delete authored data a scripting build still reads.

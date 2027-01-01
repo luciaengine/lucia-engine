@@ -54,6 +54,24 @@ TEST(MaterialCookVariants, OptionalShadowsPreserveLightingAndDoNotDuplicateOrExp
     EXPECT_EQ(rows.size(), 4u);
 }
 
+TEST(MaterialCookVariants, AWebAssetPreviewKeepsVertexColorWithoutClusterLighting)
+{
+    const MaterialKeyword previews[] = {MaterialKeyword::Instanced};
+    std::vector<VariantRequest> rows = {
+        {"base", MaterialKeyword::None, VertexAttributeFlags::StandardMesh},
+        {"depth", MaterialKeyword::Instanced, VertexAttributeFlags::StandardMesh},
+        {"depth+skin", MaterialKeyword::Instanced, VertexAttributeFlags::SkinnedMesh}};
+    auto ignoring = rows;
+    ExpandVertexColorVariants(rows, true, previews);
+    ExpandVertexColorVariants(rows, true, previews);
+    ASSERT_EQ(rows.size(), 5u);
+    EXPECT_EQ(rows[3].VertexFlags, VertexAttributeFlags::StandardMesh | VertexAttributeFlags::HasColor);
+    EXPECT_EQ(rows[4].VertexFlags, VertexAttributeFlags::SkinnedMesh | VertexAttributeFlags::HasColor);
+    EXPECT_EQ(rows[3].PassKeywords, previews[0]);
+    ExpandVertexColorVariants(ignoring, false, previews);
+    EXPECT_EQ(ignoring.size(), 3u);
+}
+
 TEST(MaterialCookVariants, AMaterialReadingVertexColourCooksTheColourStreamRows)
 {
     const auto colour = MaterialKeyword::Instanced | MaterialKeyword::ForwardPlus | MaterialKeyword::Shadows;

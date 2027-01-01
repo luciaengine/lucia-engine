@@ -27,6 +27,31 @@ class EditorPreloadTests(unittest.TestCase):
             self.assertEqual(linker.verify_editor_data(source, archive, directory), source)
             self.assertEqual((directory / "dotnet.native.data").read_bytes(), b"CSSIDXTOP")
 
+    def test_incremental_rebuild_stages_only_the_active_dotnet_runtime(self):
+        with tempfile.TemporaryDirectory() as temp:
+            publish = Path(temp) / "publish"
+            dest = Path(temp) / "stage"
+            publish.mkdir()
+            dest.mkdir()
+            config = {"resources": {
+                "jsModuleNative": [{"name": "dotnet.native.new.js"}],
+                "wasmNative": [{"name": "dotnet.native.new.wasm"}],
+                "assembly": [{"name": "Editor.new.wasm"}],
+                "satelliteResources": {"fr": [{"name": "App.fr.wasm"}]},
+            }}
+            (publish / "dotnet.js").write_text("/*json-start*/" + json.dumps(config) + "/*json-end*/")
+            (publish / "fr").mkdir()
+            for name in ("dotnet.native.old.js", "dotnet.native.old.wasm", "Editor.old.wasm",
+                         "dotnet.native.new.js", "dotnet.native.new.wasm", "Editor.new.wasm", "fr/App.fr.wasm"):
+                (publish / name).write_bytes(b"fixture")
+            (dest / "dotnet.native.old.wasm").write_bytes(b"old")
+            (dest / "Editor.old.wasm").write_bytes(b"old")
+            linker.stage_framework(publish, dest)
+            self.assertEqual(sorted(p.relative_to(dest).as_posix() for p in dest.rglob("*") if p.is_file()),
+                             ["Editor.new.wasm", "dotnet.js", "dotnet.native.new.js",
+                              "dotnet.native.new.wasm", "fr/App.fr.wasm"])
+            self.assertTrue((publish / "dotnet.native.old.wasm").exists())
+
     def test_stage_shader_programs_copies_and_prunes(self):
         with tempfile.TemporaryDirectory() as temp:
             cache = Path(temp) / "cache"
@@ -52,6 +77,15 @@ class EditorPreloadTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Expected one .NET editor preload package"):
                 linker.verify_editor_data("  loadPackage({});\n  loadPackage({});", archive, directory)
 
+    def test_mono_resolves_ui_saves_and_game_input_alongside_ecs(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            modules = ["GameEngine.ECS.ABI.a", "GameEngine.Native.a", "libEngine.a"]
+            refs = linker.write_link_inputs(root, [root / name for name in modules], [])
+            scanned = {Path(item.get("Include")).name for item in linker.ET.parse(refs).iter("NativeFileReference")
+                       if item.get("ScanForPInvokes") != "false"}
+            self.assertEqual(scanned, {"GameEngine.ECS.ABI.a", "GameEngine.Native.a"})
+
     def test_defer_preserves_browser_script_assembly_names_and_hashes(self):
         compiler = [
             {"virtualPath": name + ".wasm", "name": name + ".fingerprint.wasm", "hash": "sha256-test"}
@@ -60,10 +94,12 @@ class EditorPreloadTests(unittest.TestCase):
         ]
         host = {"virtualPath": "Lucia.Web.Editor.wasm", "name": "Lucia.Web.Editor.host.wasm"}
         runtime = {"virtualPath": "System.Runtime.wasm", "name": "System.Runtime.fp.wasm"}
+        loader = {"virtualPath": "System.Runtime.Loader.wasm", "name": "System.Runtime.Loader.fp.wasm"}
+        interop = {"virtualPath": "System.Runtime.InteropServices.wasm", "name": "System.Runtime.InteropServices.fp.wasm"}
         deferred_bcl = {"virtualPath": "System.Xml.wasm", "name": "System.Xml.fp.wasm"}
         other = {"virtualPath": "Other.wasm", "name": "Other.fingerprint.wasm"}
         resources = {
-            "assembly": [host, runtime, deferred_bcl, *reversed(compiler)],
+            "assembly": [host, runtime, loader, deferred_bcl, interop, *reversed(compiler)],
             "lazyAssembly": [other],
             "hash": "sha256-resources",
         }
@@ -73,7 +109,7 @@ class EditorPreloadTests(unittest.TestCase):
         self.assertTrue(rewritten.startswith(prefix))
         self.assertTrue(rewritten.endswith(suffix))
         self.assertEqual(json.loads(rewritten[len(prefix):-len(suffix)]), {
-            "resources": {"assembly": [host, runtime], "lazyAssembly": [other], "hash": "sha256-resources"},
+            "resources": {"assembly": [host, runtime, loader, interop], "lazyAssembly": [other], "hash": "sha256-resources"},
             "luciaScriptCompiler": [deferred_bcl, *compiler],
         })
 
@@ -106,8 +142,57 @@ class EditorPreloadTests(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("node"), "Node is required to exercise the emitted runtime")
 class EditorInputTests(unittest.TestCase):
+    def test_suspended_webkit_frame_delivers_one_mailbox_check_after_its_outermost_return(self):
+        source = """var checkMailbox = () => {
+  ++delivered;
+};
+function leave() {
+  Asyncify.exportCallStack.pop();
+  Asyncify.maybeStopUnwind();
+}
+"""
+        script = """
+const assert = require("node:assert/strict");
+let delivered = 0;
+const timers = [];
+const setTimeout = fn => timers.push(fn);
+const Asyncify = { webKitStack: 1, state: 0, currData: 3, exportCallStack: [1], maybeStopUnwind() {} };
+""" + linker.defer_editor_mailbox(source) + """
+(async () => {
+    checkMailbox();
+    checkMailbox();
+    leave();
+    await Promise.resolve();
+    assert.equal(delivered, 0);
+    Asyncify.currData = null;
+    Asyncify.exportCallStack.push(1, 2);
+    leave();
+    await Promise.resolve();
+    assert.equal(delivered, 0);
+    leave();
+    assert.equal(delivered, 0);
+    await Promise.resolve();
+    assert.equal(delivered, 1);
+    assert.equal(timers.length, 0);
+    checkMailbox();
+    assert.equal(delivered, 2);
+    Asyncify.webKitStack = 0;
+    Asyncify.currData = 7;
+    checkMailbox();
+    assert.equal(timers.length, 1);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run(["node"], input=script, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def patched_runtime(self):
-        sdk = """    var ptr = _malloc(12 + Asyncify.StackSize);
+        sdk = """function startThread(worker, msg, threadParams) {
+  worker.postMessage(msg, threadParams.transferList);
+}
+function finishLoading(worker, onFinishedLoading) {
+        onFinishedLoading(worker);
+}
+    var ptr = _malloc(12 + Asyncify.StackSize);
       _free(Asyncify.currData);
 var getCFunc = ident => {
       reader.onloadend = e => {
@@ -129,6 +214,53 @@ _emscripten_sleep.isAsync = true;
 """
         return linker.configure_webkit_asyncify(sdk)
 
+    def test_webkit_does_not_send_a_job_before_the_new_worker_can_receive_it(self):
+        source = self.patched_runtime().split("    var ptr =", 1)[0]
+        script = source + """
+const assert = require("node:assert/strict");
+const Asyncify = { webKitStack: 1 };
+const jobs = [];
+const params = { transferList: ["port"] };
+const worker = { postMessage: (...args) => jobs.push(args) };
+const ready = { postMessage: worker.postMessage };
+finishLoading(ready, () => {});
+startThread(worker, "asset", params);
+startThread(ready, "decode", params);
+assert.deepEqual(jobs, [["decode", ["port"]]]);
+finishLoading(worker, () => {});
+startThread(worker, "next", params);
+assert.deepEqual(jobs.slice(1), [["asset", ["port"]], ["next", ["port"]]]);
+Asyncify.webKitStack = 0;
+startThread({postMessage: worker.postMessage}, "other", params);
+assert.deepEqual(jobs.at(-1), ["other", ["port"]]);
+"""
+        result = subprocess.run(["node"], input=script, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_dialog_suspension_holds_browser_callbacks_until_the_editor_can_resume(self):
+        patched = self.patched_runtime()
+        handlers = patched.split("const webKitEditorInput = [];", 1)[1].split("var getCFunc", 1)[0]
+        script = """
+const assert = require("node:assert/strict");
+const seen = [];
+const ENVIRONMENT_IS_PTHREAD = false;
+const Asyncify = {state: 0, currData: null, exportCallStack: []};
+const GLFW = {onMouseButtonUp() { seen.push("up"); }, onKeydown() { seen.push("key"); }};
+const webKitEditorInput = [];
+""" + handlers + """
+geInstallEditorInput();
+Asyncify.currData = 10;
+GLFW.onMouseButtonUp({});
+GLFW.onKeydown({});
+geDeliverWebKitInput();
+assert.deepEqual(seen, []);
+Asyncify.currData = null;
+geDeliverWebKitInput();
+assert.deepEqual(seen, ["up", "key"]);
+"""
+        result = subprocess.run(["node"], input=script, text=True, capture_output=True, timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_webkit_storage_yields_without_a_nested_timer(self):
         patched = self.patched_runtime()
         sleep = patched[patched.index("var _emscripten_sleep = "):patched.index("_emscripten_sleep.isAsync")]
@@ -136,10 +268,14 @@ _emscripten_sleep.isAsync = true;
 const assert = require("node:assert/strict");
 const timers = [];
 const Asyncify = { webKitStack: 1, handleAsync: callback => callback() };
+let channels = 0;
+const Channel = globalThis.MessageChannel;
+globalThis.MessageChannel = function() { ++channels; return new Channel(); };
 globalThis.setTimeout = (resolve, ms) => { timers.push(ms); resolve(); };
 """ + sleep + """
 (async () => {
-    await _emscripten_sleep(0);
+    for (let i = 0; i < 128; ++i) await _emscripten_sleep(0);
+    assert.equal(channels, 1);
     assert.deepEqual(timers, []);
     await _emscripten_sleep(15);
     Asyncify.webKitStack = 0;

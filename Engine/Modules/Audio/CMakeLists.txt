@@ -13,6 +13,7 @@ set(AUDIO_SOURCES
     Source/MiniaudioBackend.cpp
     Source/ProceduralAudioCache.cpp
     Source/ProceduralAudioSynth.cpp
+    Source/VoiceNote.cpp
     Source/VehicleAudioAbi.cpp
     Source/VehicleAudioSynth.cpp
     Source/PhysicsAudioRouter.cpp
@@ -67,6 +68,7 @@ target_link_libraries(Audio
 )
 
 find_package(Vorbis CONFIG REQUIRED)
+target_link_libraries(Audio PRIVATE Platform)
 target_link_libraries(Audio PRIVATE Vorbis::vorbisfile)
 
 # macOS: Link CoreAudio frameworks for miniaudio

@@ -68,12 +68,12 @@ constexpr std::string_view kExcludedDirectories[] = {
 // The last write time of a file. Every snapshot entry takes its time from here, so a scan and an
 // event compare times from one source. On POSIX it reads stat and builds no std::filesystem::path.
 #ifdef PLATFORM_WINDOWS
-std::filesystem::file_time_type LastWriteTimeOf(const std::filesystem::path::value_type* path, std::error_code& error)
+std::filesystem::file_time_type LastWriteTimeOf(const std::filesystem::path::value_type* path, std::error_code& error, uint64&)
 {
     return std::filesystem::last_write_time(std::filesystem::path(path), error);
 }
 #else
-std::filesystem::file_time_type LastWriteTimeOf(const char* path, std::error_code& error)
+std::filesystem::file_time_type LastWriteTimeOf(const char* path, std::error_code& error, uint64& changeTime)
 {
     struct stat status{};
     if (stat(path, &status) != 0)
@@ -84,9 +84,14 @@ std::filesystem::file_time_type LastWriteTimeOf(const char* path, std::error_cod
     error.clear();
 #if defined(PLATFORM_MACOS) || defined(GE_PLATFORM_IOS)
     const timespec modified = status.st_mtimespec;
+    const timespec changed = status.st_ctimespec;
 #else
     const timespec modified = status.st_mtim;
+    const timespec changed = status.st_ctim;
 #endif
+    // Copy and restore can preserve mtime even when every byte changed. Compare
+    // ctime from the same stat call and still report the original mtime.
+    changeTime = static_cast<uint64>(changed.tv_sec) * 1000000000ULL + static_cast<uint64>(changed.tv_nsec);
     using FileTime = std::filesystem::file_time_type;
     using WideNanoseconds = std::chrono::duration<__int128_t, std::nano>;
     // A file timestamp can fit the file clock after its epoch shift even when
@@ -940,7 +945,7 @@ void FileWatcher::ProcessWindowsFileChanges(uint8* buffer, uint32 bufferSize)
 #endif
 
 #ifdef PLATFORM_WINDOWS
-bool FileWatcher::ForEachWatchedFile(FunctionRef<void(PathText, std::filesystem::file_time_type)> visit)
+bool FileWatcher::ForEachWatchedFile(FunctionRef<void(PathText, std::filesystem::file_time_type, uint64)> visit)
 {
     // A stop is checked at every entry: a walk of a large tree takes hundreds of
     // milliseconds, and StopWatching waits for the walk.
@@ -964,7 +969,7 @@ bool FileWatcher::ForEachWatchedFile(FunctionRef<void(PathText, std::filesystem:
                 m_DirectoriesOpened.fetch_add(1, std::memory_order_relaxed);
             }
             if (entry.is_regular_file() && ShouldWatchFile(entry.path()))
-                visit(entry.path().native(), entry.last_write_time());
+                visit(entry.path().native(), entry.last_write_time(), 0);
         }
         return true;
     }
@@ -974,19 +979,19 @@ bool FileWatcher::ForEachWatchedFile(FunctionRef<void(PathText, std::filesystem:
         if (m_ShouldStop.load(std::memory_order_relaxed))
             return false;
         if (entry.is_regular_file() && ShouldWatchFile(entry.path()))
-            visit(entry.path().native(), entry.last_write_time());
+            visit(entry.path().native(), entry.last_write_time(), 0);
     }
     return true;
 }
 #else
-bool FileWatcher::ForEachWatchedFile(FunctionRef<void(PathText, std::filesystem::file_time_type)> visit)
+bool FileWatcher::ForEachWatchedFile(FunctionRef<void(PathText, std::filesystem::file_time_type, uint64)> visit)
 {
     return ForEachWatchedFileUnder({}, true, visit);
 }
 
 bool FileWatcher::ForEachWatchedFileUnder(
     const std::filesystem::path& folder, bool wholeSubtree,
-    FunctionRef<void(PathText, std::filesystem::file_time_type)> visit)
+    FunctionRef<void(PathText, std::filesystem::file_time_type, uint64)> visit)
 {
     // A stop is checked at every entry: a walk of a large tree takes hundreds of
     // milliseconds, and StopWatching waits for the walk.
@@ -1045,13 +1050,14 @@ bool FileWatcher::ForEachWatchedFileUnder(
         if (!IsWatchedFileName(walk.CurrentName()) ||
             IsExcludedRelativePath(walk.CurrentRelativePath(), m_ExclusionScratch))
             continue;
-        const std::filesystem::file_time_type lastWrite = LastWriteTimeOf(walk.CurrentPath(), error);
+        uint64 changeTime = 0;
+        const auto lastWrite = LastWriteTimeOf(walk.CurrentPath(), error, changeTime);
         // A file removed after its folder was listed is gone, as a file that was not listed.
         if (error == std::errc::no_such_file_or_directory)
             continue;
         if (error)
             throw std::filesystem::filesystem_error("last_write_time", std::filesystem::path(walk.CurrentPath()), error);
-        visit(walk.CurrentPath(), lastWrite);
+        visit(walk.CurrentPath(), lastWrite, changeTime);
     }
     return true;
 }
@@ -1065,9 +1071,9 @@ void FileWatcher::SnapshotWatchedFiles()
     m_PendingDeletedEvents.clear();
     m_LastEventTimes.clear();
     m_WatchDirectoryMissing = false;
-    ForEachWatchedFile([this](PathText pathText, std::filesystem::file_time_type lastWrite) {
+    ForEachWatchedFile([this](PathText pathText, std::filesystem::file_time_type lastWrite, uint64 changeTime) {
         const std::filesystem::path path(pathText);
-        m_PolledFiles[path] = PolledFile{lastWrite, ReadFileIdentity(path), 0};
+        m_PolledFiles[path] = PolledFile{lastWrite, ReadFileIdentity(path), 0, changeTime};
     });
 }
 
@@ -1098,9 +1104,10 @@ void FileWatcher::NotifyReportedChange(const FileChangeEvent& event)
         }
         else if (std::filesystem::is_regular_file(status))
         {
-            const auto lastWrite = LastWriteTimeOf(event.Path.c_str(), ec);
+            uint64 changeTime = 0;
+            const auto lastWrite = LastWriteTimeOf(event.Path.c_str(), ec, changeTime);
             m_PolledFiles[event.Path] =
-                PolledFile{ec ? std::filesystem::file_time_type::min() : lastWrite, ReadFileIdentity(event.Path), 0};
+                PolledFile{ec ? std::filesystem::file_time_type::min() : lastWrite, ReadFileIdentity(event.Path), 0, changeTime};
         }
         // A directory gets no entry: a scan sees files only. So the files in a
         // directory that appears are reported by a rescan as created.
@@ -1426,8 +1433,8 @@ void FileWatcher::ScanFolders()
     m_ScanModified.clear();
     m_ScanAppeared.clear();
     m_ScanAppearedByIdentity.clear();
-    const auto record = [this](PathText path, std::filesystem::file_time_type lastWrite)
-    { RecordScannedFile(path, lastWrite); };
+    const auto record = [this](PathText path, std::filesystem::file_time_type lastWrite, uint64 changeTime)
+    { RecordScannedFile(path, lastWrite, changeTime); };
     for (const ScanFolder& folder : m_ScanFolders)
     {
         if (!ForEachWatchedFileUnder(folder.Relative, folder.WholeSubtree, record))
@@ -1515,19 +1522,19 @@ void FileWatcher::PollOnce()
     m_ScanAppeared.clear();
     m_ScanAppearedByIdentity.clear();
     const bool walked = ForEachWatchedFile(
-        [this](PathText path, std::filesystem::file_time_type lastWrite) { RecordScannedFile(path, lastWrite); });
+        [this](PathText path, std::filesystem::file_time_type lastWrite, uint64 changeTime) { RecordScannedFile(path, lastWrite, changeTime); });
     if (!walked)
         return;
     ReportScanChanges(false);
 }
 
-void FileWatcher::RecordScannedFile(PathText pathText, std::filesystem::file_time_type lastWrite)
+void FileWatcher::RecordScannedFile(PathText pathText, std::filesystem::file_time_type lastWrite, uint64 changeTime)
 {
     const auto previous = m_PolledFiles.find(pathText);
     if (previous == m_PolledFiles.end())
     {
         std::filesystem::path path(pathText);
-        const PolledFile scanned{lastWrite, ReadFileIdentity(path), m_ScanNumber};
+        const PolledFile scanned{lastWrite, ReadFileIdentity(path), m_ScanNumber, changeTime};
         // The first file with an identity wins: hard links share one.
         if (scanned.Identity.Valid)
             m_ScanAppearedByIdentity.emplace(scanned.Identity, m_ScanAppeared.size());
@@ -1536,10 +1543,10 @@ void FileWatcher::RecordScannedFile(PathText pathText, std::filesystem::file_tim
     }
 
     previous->second.LastScan = m_ScanNumber;
-    if (previous->second.LastWrite == lastWrite)
+    if (previous->second.LastWrite == lastWrite && previous->second.ChangeTime == changeTime)
         return;
     m_ScanModified.push_back(
-        ModifiedFile{&*previous, PolledFile{lastWrite, ReadFileIdentity(previous->first), m_ScanNumber}});
+        ModifiedFile{&*previous, PolledFile{lastWrite, ReadFileIdentity(previous->first), m_ScanNumber, changeTime}});
 }
 
 void FileWatcher::ReportScanChanges(bool inScanFoldersOnly)

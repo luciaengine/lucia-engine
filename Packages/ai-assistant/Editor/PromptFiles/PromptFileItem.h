@@ -38,7 +38,7 @@ class PromptFileItem final : public UIElement
 {
 public:
     /// `remove` runs when the user presses the remove button.
-    PromptFileItem(PromptFileItemLook look, std::function<void()> remove);
+    PromptFileItem(PromptFileItemLook look, std::function<void()> remove, std::function<void()> mark = {});
 
     /// Instantiates the layout; false, with an error logged, when the package's assets are missing.
     bool Build(UIManager& ui);
@@ -55,6 +55,7 @@ private:
 
     PromptFileItemLook m_Look;
     std::function<void()> m_Remove;
+    std::function<void()> m_Mark;
     // The icon of an image's item, which shows its thumbnail; null for any other item.
     UIElement* m_Thumbnail = nullptr;
 };

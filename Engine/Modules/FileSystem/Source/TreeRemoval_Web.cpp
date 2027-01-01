@@ -22,7 +22,13 @@ EM_JS(void, GeWebRemoveOpfsEntry, (const char* relUtf8), {
             const parts = rel.split('/').filter(function (s) { return s.length; });
             for (let i = 0; i < parts.length - 1; ++i)
                 dir = await dir.getDirectoryHandle(parts[i]);
-            await dir.removeEntry(parts[parts.length - 1], { recursive: true });
+            const remove = () => dir.removeEntry(parts[parts.length - 1], { recursive: true });
+            if (Module.webEditorProjects) {
+                if (!await Module.webEditorProjects.write('/project/' + rel, remove))
+                    return;
+            } else {
+                await remove();
+            }
             console.log('[FileSystem] removed', rel);
         } catch (e) {
             console.warn('[FileSystem] removeEntry failed for', rel, e);

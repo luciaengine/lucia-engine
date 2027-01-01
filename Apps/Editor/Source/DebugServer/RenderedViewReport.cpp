@@ -5,7 +5,7 @@
 #include "Engine/Rendering/Exposure.h"
 #include "Engine/Rendering/IEnvironmentSource.h"
 #include "Engine/Rendering/RenderOrigin.h"
-#include "Mathematics/Angle.h"
+#include "GameView/GameCameraLens.h"
 #include "Mathematics/MatrixOps.h"
 #include "Rendering/Core/DeviceFormatting.h"
 #include "Rendering/Core/IndirectSlotStats.h"
@@ -29,17 +29,12 @@ bool UsableScale(float v)
     return std::isfinite(v) && v > 1e-6f;
 }
 
+} // namespace
+
 // 2 * atan(1 / cot(half)) in degrees. Both angles fall straight out of the
 // matrix this way: the vertical from m11, the horizontal from m00 — deriving
 // the horizontal from the vertical and the aspect instead would multiply two
 // recovered quantities and their error.
-float FullAngleDegFromCotHalf(float cotHalfAngle)
-{
-    return Mathematics::ToDegrees(2.0f * std::atan(1.0f / cotHalfAngle));
-}
-
-} // namespace
-
 nlohmann::json DescribeSceneViewPose(const SceneViewCameraPose& pose)
 {
     return {{"position", {pose.Position.X, pose.Position.Y, pose.Position.Z}},

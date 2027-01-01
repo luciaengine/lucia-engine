@@ -43,6 +43,8 @@ public:
     std::vector<std::string> TurnArguments(const AgentTurnRequest& request) const override;
 
 private:
+    std::string_view ImageFileOption() const override { return "--image"; }
+    std::string TurnInput(const AgentTurnRequest& request) const override;
     std::string_view DisplayName() const override { return "Codex"; }
     std::string_view ProgramName() const override { return kDefaultExecutable; }
     /// The package-manager folders, npm's folder on Windows (its command script, listed refused),

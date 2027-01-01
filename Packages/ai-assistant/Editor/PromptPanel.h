@@ -3,8 +3,11 @@
 
 #include "AgentConversationController.h"
 #include "AssistantActionLedger.h"
+#include "PromptHistory.h"
+#include "SpokenReplies.h"
 
 #include "Platform/SpeechInput.h"
+#include "Platform/SpeechOutput.h"
 #include "UI/AssetBoundDockPanel.h"
 #include "UI/UIManagerRef.h"
 
@@ -30,9 +33,11 @@ class Button;
 class Dropdown;
 class Label;
 class ScrollView;
+namespace Editor { struct GameViewSnapshot; }
 class PromptFileStrip;
 class PromptMicButton;
 class PromptTextArea;
+class PromptTuning;
 class ServedModelProbe;
 class Toggle;
 namespace EditorUI
@@ -57,6 +62,7 @@ public:
     ~PromptPanel() override;
 
     void OnPostLayout() override;
+    bool MarkGame();
 
 private:
     void OnLayoutBound() override;
@@ -64,7 +70,8 @@ private:
     AgentSetupWatch& SetupWatch();
 
     void SubmitPrompt();
-    void SendPrompt(std::string prompt, std::vector<PromptFile> files);
+    void SendPrompt(std::string prompt, std::vector<PromptFile> files, PromptHistory::Draft draft);
+    bool DraftVariation(PromptHistory::Recovered request);
     void StopTurns();
     void RetryTurn(size_t messageIndex);
     void ClearSession();
@@ -95,6 +102,8 @@ private:
     void SelectRowByOffset(int offset);
     void SelectRow(size_t rowIndex);
     void BuildTextSizeSlider(UIElement* host);
+    void BindSpeaker(Button* read, Toggle* automatic);
+    void UpdateSpeaker();
     void BindMicButton(PromptMicButton* button);
     void StartDictation();
     void StopDictationFromMic();
@@ -124,6 +133,10 @@ private:
     void ApplyPromptInputPaneHeight(float heightPx);
 
     std::unique_ptr<AgentConversationController> m_Controller;
+    std::unique_ptr<PromptTuning> m_Tuning;
+    PromptHistory m_PromptHistory;
+    PromptHistory::Draft m_Draft;
+    bool m_ShowingTuning = false;
     /// The connection's setup, checked when the panel opens and when it changes.
     std::unique_ptr<AgentSetupWatch> m_SetupWatch;
     /// The notice above the prompt; UpdateStatus() shows it from m_SetupWatch's state.
@@ -190,6 +203,9 @@ private:
     EditorUI::ItemSizeSlider* m_TextSizeSlider = nullptr;
     // The --prompt_text_scale the panel last set (PromptPanel.css); 0 before the first.
     float m_TextScale = 0.0f;
+    Platform::SpeechOutput m_Speaker;
+    SpokenReplies m_Narrator;
+    Button* m_ReadAloud = nullptr;
     PromptMicButton* m_MicButton = nullptr;
     // The level meter's two halves and its bars, left half first, in the order the
     // speech input reports its time slices.
@@ -214,6 +230,8 @@ private:
     Button* m_ClearPromptButton = nullptr;
     // The files for the next prompt, picked with + or dropped on the input row; null when the
     // layout lacks the strip.
+    Button* m_MarkGame = nullptr;
+    std::shared_ptr<const Editor::GameViewSnapshot> m_GameFrame;
     PromptFileStrip* m_FileStrip = nullptr;
 
     // One row per conversation message, same index.

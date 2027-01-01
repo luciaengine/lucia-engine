@@ -1,0 +1,4 @@
+<UIElement class="game-cursor">
+  <UIElement class="game-cursor-arrow" />
+  <Label id="GameCursorName" class="game-cursor-name" />
+</UIElement>

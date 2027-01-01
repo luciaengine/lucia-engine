@@ -170,6 +170,8 @@ std::filesystem::path ResolveRequestedProject()
                     requested.c_str(), kProjectsMount);
         return {};
     }
+    if (!GameEngine::Editor::ReserveWebProject(requested))
+        return {};
     std::printf("WEBEDITOR: opening project %s\n", requested.c_str());
     return std::filesystem::path(requested);
 }
@@ -344,10 +346,12 @@ bool CanSuspendEditorWait()
 
 } // namespace
 
-bool GameEngine::Editor::DeferWebEditorPointerInput()
+bool GameEngine::Editor::DeferWebEditorInput()
 {
 #if defined(GE_WEB_MANAGED_EDITOR)
-    return s_UsesWebKit;
+    // Only the frame and startup exports are wrapped for suspension. Running a
+    // file picker from a browser event directly has no frame to rewind into.
+    return true;
 #else
     return false;
 #endif
@@ -356,6 +360,39 @@ bool GameEngine::Editor::DeferWebEditorPointerInput()
 void GameEngine::Editor::QueueWebEditorFrameAction(std::function<void()> action)
 {
     g_FrameActions.Enqueue(std::move(action));
+}
+
+#if defined(GE_WEB_MANAGED_EDITOR)
+// clang-format off
+EM_ASYNC_JS(int, GeReserveWebProject, (const char* path, int creating), {
+    return await Module.webEditorProjects.reserve(UTF8ToString(path), !!creating) ? 1 : 0;
+});
+
+EM_ASYNC_JS(void, GeFinishWebProjectChange, (int opened), {
+    await Module.webEditorProjects.finish(!!opened);
+});
+// clang-format on
+#endif
+
+bool GameEngine::Editor::ReserveWebProject(const std::filesystem::path& path, bool creating)
+{
+#if defined(GE_WEB_MANAGED_EDITOR)
+    const auto root = std::filesystem::absolute(path).lexically_normal();
+    return GeReserveWebProject(root.c_str(), creating) != 0;
+#else
+    (void)path;
+    (void)creating;
+    return true;
+#endif
+}
+
+void GameEngine::Editor::FinishWebProjectChange(bool opened)
+{
+#if defined(GE_WEB_MANAGED_EDITOR)
+    GeFinishWebProjectChange(opened);
+#else
+    (void)opened;
+#endif
 }
 
 #if defined(GE_WEB_MANAGED_EDITOR)

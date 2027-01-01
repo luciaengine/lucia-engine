@@ -164,12 +164,15 @@
 #include "Telemetry/RGCsvSidecar.h"
 #include "Automation/UiReplayCommandIds.h"
 #include "DebugServer/EditorDebugServer.h"
+#include "Projects/Creator/CreatorProjectCommands.h"
 #include "DebugServer/DebugHandlers.h"
 #include "DebugServer/Capture/NsightGraphicsCapture.h"
 #include "DebugServer/Capture/RenderDocCapture.h"
 #include "Logger/RingBufferSink.h"
 #include "EditorInputActions.h"
 #include "GameView/GameViewController.h"
+#include "GameView/GamePicture.h"
+#include "SceneView/SceneViewDropPlacement.h"
 #include "GameView/GameViewRenderCoordinator.h"
 #include "MovieRecorderController.h"
 #include "MovieRecorderToolbarMenu.h"
@@ -997,7 +1000,7 @@ static bool BeginWindowRenderFrame(EditorApplication::EditorWindowContext* ctx,
 // clear pass's stashed pooled physical instead.
 static void BindGameViewRG(EditorApplication::EditorWindowContext* ctx,
                             Rendering::RenderGraph::RGFrame& frame, GameViewPanel* gvPanel,
-                            bool bindViewportBackground, bool pureRGFrame)
+                            bool bindViewportBackground, bool pureRGFrame, Editor::GameViewSnapshots* snapshots)
 {
     if (!ctx || !ctx->ui || !ctx->gameView || !gvPanel)
         return;
@@ -1132,6 +1135,11 @@ static void BindGameViewRG(EditorApplication::EditorWindowContext* ctx,
             "game_main", texW, texH, space,
             static_cast<Rendering::TextureFormat>(frame.Graph().ResourceDesc(rg2Tex.Id).Format));
         ctx->ui->PublishExternalTextureRG("game_main", frame, rg2Tex);
+        // The activation fallback above can be a previous Scene View. A game
+        // snapshot accepts only the new camera image, before editor compositing.
+        if (snapshots && snapshots->WantsFrame() && !ctx->gameView->MissedActivationRequest() &&
+            ctx->gameView->HadCameraThisFrame() && !ctx->gameView->IsWaitingForExtraction())
+            snapshots->BeginReadbackRG(frame, rg2Tex, space);
     }
     else
     {
@@ -1151,6 +1159,7 @@ struct WindowFrameRouting
     bool rg2Game = false;
     bool warmPathTracing = false;
     GameViewPanel* gvPanel = nullptr;
+    Editor::GameViewSnapshots* snapshots = nullptr;
     // The Game View is present but not recorded: hidden, or mounted with no renderable size.
     bool gameDegenerate = false;
     uint32_t gvW = 1;
@@ -1282,7 +1291,7 @@ static bool RecordWindowWorldViews(EditorApplication::EditorWindowContext* ctx,
                     }
                     if (gvPanel)
                         BindGameViewRG(ctx, *rg2Frame, gvPanel, bindViewportBackground,
-                                        routing.pure);
+                                        routing.pure, routing.snapshots);
                 }
             }
         }
@@ -1390,6 +1399,66 @@ void EditorApplication::AttachEditorPluginHost()
 {
     Editor::EditorHostServices services;
     services.ChangeNotifications = m_ChangeNotifications.get();
+    services.Directions = &m_SceneCollaboration.Directions();
+    services.Workspace.GetPicture = [this](Editor::GamePicture& picture) {
+        if (!m_SceneEditor || m_Windows.empty() || !m_Windows.front()->gameView ||
+            !m_Windows.front()->gameView->GetPicture(picture))
+            return false;
+        const auto path = m_SceneEditor->GetActiveScenePath();
+        if (!path || path->empty())
+            return false;
+        const auto relative = path->is_absolute() ?
+            path->lexically_relative(EngineCore::GetInstance().GetWorkspaceRoot()) : *path;
+        if (relative.empty() || relative.is_absolute() || *relative.begin() == "..")
+            return false;
+        picture.Scene = relative.generic_string();
+        return true;
+    };
+    services.Workspace.PickSurface = [](const Mathematics::WorldRay& ray, Mathematics::WorldPosition& position) {
+        auto* world = EngineCore::GetInstance().GetPrimaryWorld();
+        if (!world)
+            return false;
+        const auto hit = Editor::ResolveSceneViewDropPoint(ray, *world);
+        if (hit.OnPendingMesh || !hit.Position.IsFinite())
+            return false;
+        position = hit.Position;
+        return true;
+    };
+    services.Workspace.MainRoot = [this]() -> UIElement* {
+        return !m_Windows.empty() && m_Windows.front()->ui ? m_Windows.front()->ui->GetRootElement() : nullptr;
+    };
+    services.Workspace.Panel = [this](const std::string& id) {
+        return m_Docking ? m_Docking->GetPanel(id) : nullptr;
+    };
+    services.Workspace.ShowGameOverlay = [this](bool show) {
+        if (!m_Windows.empty() && m_Windows.front()->gameView)
+            m_Windows.front()->gameView->SetGameOverlayVisible(show);
+    };
+    services.Workspace.TogglePlay = [this] {
+        if (!m_PlayMode || m_IsShuttingDown)
+            return;
+        if (m_PlayMode->IsPlayingOrPaused())
+            m_PlayMode->RequestExitPlayMode();
+        else if (m_PlayMode->GetState() == Editor::PlayModeState::Edit)
+            m_PlayMode->EnterPlayMode();
+    };
+    services.Workspace.Undo = [this] { Undo(); };
+    services.Workspace.Invite = [this](UIElement& root) {
+        if (!m_SceneCollaboration.IsStarted())
+            m_SceneCollaboration.RequestStart(root);
+        else if (m_SceneCollaboration.CanInvite())
+            m_SceneCollaboration.RequestInvite(root);
+        else
+            m_SceneCollaboration.ShowParticipants(root);
+    };
+    services.Workspace.CanOpenRoom = [this] { return m_SceneCollaboration.CanOpenRoom(); };
+    services.Workspace.OpenRoom = [this] { m_SceneCollaboration.OpenRoom(); };
+    services.Workspace.ParticipantCount = [this] { return m_SceneCollaboration.ParticipantCount(); };
+    services.GameSnapshots = &m_GameSnapshots;
+    services.Undo = m_UndoRedo.get();
+    services.GetGameViewCamera = [this](Editor::GameCameraFrame& frame) {
+        return !m_Windows.empty() && m_Windows.front()->gameView && m_Windows.front()->gameView->GetCameraFrame(frame);
+    };
     services.SelectedEntityIds = [this] {
         std::vector<uint64_t> ids;
         if (auto* hierarchy = FindFirstPanelOfType<HierarchyPanel>(m_PanelStorage))
@@ -1657,12 +1726,17 @@ void EditorApplication::AttachEditorPluginHost()
             return;
         }
     };
+    services.Workspace.Backups = &Editor::RegisterCreatorProjectCommands([this] {
+        return Editor::CreatorProjectState{m_IsShuttingDown, !m_IsShuttingDown && m_SceneEditor && m_SceneEditor->IsSceneDirty(),
+                                           m_PlayMode.get(), m_UndoRedo.get()};
+    });
     Editor::EditorPluginRegistry::Get().AttachHost(std::move(services));
 }
 
 void EditorApplication::OnPlayModeStateChanged(Editor::PlayModeState state)
 {
     UpdatePlayModeToolbar(state);
+    m_GameSnapshots.Update(state == Editor::PlayModeState::Play || state == Editor::PlayModeState::Paused);
     auto toPluginPhase = [](Editor::PlayModeState s) {
         switch (s)
         {
@@ -2554,8 +2628,10 @@ EditorApplication::EditorApplication(const ApplicationConfig& config)
     m_SceneEditor->SetEagerScenePersistence(GetConfig().PersistScenesEagerly);
     // The untitled-scene save prompt waits for the picker to close and for a
     // queued startup scene to be requested.
-    m_SceneEditor->SetBootFlowActiveProbe(
-        [this]() { return ShouldIdleWorldPathForProjectPicker() || !m_DeferredStartupSceneWorkspace.empty(); });
+    m_SceneEditor->SetBootFlowActiveProbe([this]() {
+        return ShouldIdleWorldPathForProjectPicker() || !m_DeferredStartupSceneWorkspace.empty() ||
+               m_ProjectSwitchPending || m_PendingProjectSwitchSceneOpen.has_value();
+    });
     // The editor services release their scene-scoped state at a swap, against the
     // outgoing world. Wired here, not at panel construction: a scene can swap with
     // no panel (--scene, MCP open_scene).
@@ -3517,9 +3593,9 @@ bool EditorApplication::Initialize()
     mainInput.getPlaySurface = [this, mainWindow = mainCtx->window.get()]()
     { return GetPlaySurface(mainWindow); };
     mainCtxRaw->inputConfig = mainInput;
-    WindowInputRouter::QueuePointerEvent enqueue = nullptr;
+    WindowInputRouter::QueueInputEvent enqueue = nullptr;
 #if defined(__EMSCRIPTEN__)
-    if (Editor::DeferWebEditorPointerInput())
+    if (Editor::DeferWebEditorInput())
         enqueue = Editor::QueueWebEditorFrameAction;
 #endif
     WindowInputRouter::BindBasicHandlers(mainCtxRaw->inputConfig, enqueue);
@@ -6537,6 +6613,14 @@ void EditorApplication::ConsumePackageEditorStyleSheet(
 
 void EditorApplication::OpenPickedProject(const std::filesystem::path& projectPath)
 {
+#if defined(__EMSCRIPTEN__)
+    if (m_ProjectSwitchPending || !Editor::ReserveWebProject(projectPath))
+    {
+        if (m_ProjectPickerModal)
+            m_ProjectPickerModal->HideLoading();
+        return;
+    }
+#endif
     if (!m_SceneEditor)
     {
         SetProjectFolder(projectPath, /*outgoingChangesDiscarded=*/false);
@@ -6552,7 +6636,12 @@ void EditorApplication::OpenPickedProject(const std::filesystem::path& projectPa
         "opening another project",
         [this, projectPath](bool changesDiscarded) { SetProjectFolder(projectPath, changesDiscarded); },
         [projectPath]()
-        { Logger::Log::Info("Editor: kept the current project; '{}' was not opened", projectPath.string()); });
+        {
+#if defined(__EMSCRIPTEN__)
+            Editor::FinishWebProjectChange(false);
+#endif
+            Logger::Log::Info("Editor: kept the current project; '{}' was not opened", projectPath.string());
+        });
 }
 
 void EditorApplication::SetProjectFolder(const std::filesystem::path& projectPath, bool outgoingChangesDiscarded)
@@ -6575,6 +6664,9 @@ void EditorApplication::SetProjectFolder(const std::filesystem::path& projectPat
     std::error_code ec;
     if (!std::filesystem::exists(projectPath, ec) || !std::filesystem::is_directory(projectPath, ec))
     {
+#if defined(__EMSCRIPTEN__)
+        Editor::FinishWebProjectChange(false);
+#endif
         Logger::Log::Error("Editor: Project folder does not exist or is not a directory: {}", projectPath.string());
         // Hide loading indicator on error
         if (m_ProjectPickerModal)
@@ -6656,6 +6748,9 @@ void EditorApplication::SetProjectFolder(const std::filesystem::path& projectPat
 
 void EditorApplication::RollBackProjectFolderSwitch(const ProjectSwitch& pending)
 {
+#if defined(__EMSCRIPTEN__)
+    Editor::FinishWebProjectChange(false);
+#endif
     AssetManager& am = EngineCore::GetInstance().GetAssetManager();
     AssetManager::SourceRebindDesc rollback;
     rollback.NewRoot = pending.OldAssetRoot;
@@ -6699,6 +6794,9 @@ void EditorApplication::FinishProjectFolderSwitch(const ProjectSwitch& pending)
     m_ChangeNotifications->NotifyProjectSwitched();
     // Update Engine's workspace root so that GetCurrentEditorProjectPaths() returns correct paths
     engine.SetWorkspaceRoot(projectPath);
+#if defined(__EMSCRIPTEN__)
+    Editor::FinishWebProjectChange(true);
+#endif
     if (m_MarkupBridge)
         m_MarkupBridge->LoadProjectState(projectPath);
     Editor::SvgRasterSettings::ApplySavedDefault(projectPath);
@@ -6809,7 +6907,6 @@ void EditorApplication::FinishProjectFolderSwitch(const ProjectSwitch& pending)
     {
         ApplyProjectFolderUiAsync(deferredProjectPath, deferredAssetRoot, outgoingChangesDiscarded);
     }
-    m_ProjectSwitchPending = false;
 }
 
 void EditorApplication::ApplyProjectFolderUiAsync(const std::filesystem::path& projectPath,
@@ -6818,6 +6915,10 @@ void EditorApplication::ApplyProjectFolderUiAsync(const std::filesystem::path& p
 {
     if (m_IsShuttingDown)
         return;
+
+    // Keep the switch pending across the posted UI callback. The picker has
+    // closed, but the outgoing empty scene still must not start a Save As flow.
+    m_ProjectSwitchPending = false;
 
     // Update AssetsPanel
     for (auto& panel : m_PanelStorage)
@@ -7540,13 +7641,21 @@ void EditorApplication::Update(float64 deltaTime)
         const auto* document = m_SceneEditor ? m_SceneEditor->GetDocument() : nullptr;
         const auto scene = document ? document->GetScenePath().value_or(std::filesystem::path{}) :
             std::filesystem::path{};
-        m_SceneCollaboration.Update(engine.GetWorkspaceRoot(), scene, engine.GetPrimaryWorld());
+        const bool playing = m_PlayMode && (m_PlayMode->GetState() == Editor::PlayModeState::Play ||
+                                             m_PlayMode->GetState() == Editor::PlayModeState::Paused);
+        m_GameSnapshots.Update(playing);
+        auto* gamePanel = playing && m_SceneCollaboration.GameWatchers() && m_Docking
+            ? GameViewPanel::FindDocked(*m_Docking) : nullptr;
+        m_SceneCollaboration.Update(engine.GetWorkspaceRoot(), scene, engine.GetPrimaryWorld(),
+                                    playing ? &m_GameSnapshots : nullptr,
+                                    gamePanel ? gamePanel->GetViewportElement() : nullptr);
     }
 
     if (m_TopToolbar)
     {
         m_TopToolbar->SetSessionStarted(m_SceneCollaboration.IsStarted());
-        m_TopToolbar->SetParticipants(m_SceneCollaboration.ParticipantCount(), m_SceneCollaboration.IsHost());
+        m_TopToolbar->SetParticipants(m_SceneCollaboration.ParticipantCount(), m_SceneCollaboration.IsHost(),
+                                       m_SceneCollaboration.GameWatchers());
         m_TopToolbar->SetInviteAvailable(m_SceneCollaboration.CanInvite());
     }
     if (auto notice = m_SceneCollaboration.TakeNotice(); !notice.empty())
@@ -9852,6 +9961,8 @@ EditorApplication::RenderWindowFrameResult EditorApplication::RenderWindowFrame(
     routing.warmPathTracing = uiRootReady && !passiveUi && m_StartupFrameCount >= 10 &&
                               !IsPlayModeBlockingSceneWrites() && !m_IsShuttingDown;
     routing.pure = true;
+    if (!m_IsShuttingDown && m_GameSnapshots.WantsFrame())
+        routing.snapshots = &m_GameSnapshots;
     if (m_Windows.size() > 1 && routing.rg2Scene && ctx->capabilities.worldRender)
     {
         if (!uiRootReady)
@@ -10287,6 +10398,14 @@ void EditorApplication::OnFramebufferResized(EditorWindowContext* ctx, int width
     // A native frame update can repeat the current size. That callback marks nothing.
     if (width == prevW && height == prevH)
         return;
+
+#if defined(__EMSCRIPTEN__)
+    // The browser has already resized the drawing buffer. Layout runs before
+    // BeginWindowRenderFrame updates the swapchain, so size this frame's UI
+    // to the canvas now or its scissor can extend beyond the new buffer.
+    if (ctx->ui)
+        ctx->ui->SetLayoutSizeOverride(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+#endif
 
     const int resolvedMonitor = Platform::GetActiveMonitorIndexForWindow(ctx->window->GetGLFWHandle());
     const bool monitorChanged = resolvedMonitor >= 0 && resolvedMonitor != ctx->window->GetActiveMonitorIndex();

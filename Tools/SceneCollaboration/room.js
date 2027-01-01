@@ -1,6 +1,60 @@
+import { callMedia } from './call-media.mjs';
+import { createDirections, createGamePanel } from './directions.mjs';
 import { readRoomInvite } from './invite.mjs';
 
 const byId = id => document.getElementById(id);
+// Preferences stay with this browser. Invites and room messages carry no appearance data.
+function appearance() {
+  const panel = document.querySelector('.appearance');
+  const accent = byId('room-accent');
+  const star = byId('room-star');
+  const key = 'lucia.room.appearance';
+  function refresh() {
+    const color = accent.value;
+    const [red, green, blue] = color.slice(1).match(/../g).map(hex => {
+      const component = parseInt(hex, 16) / 255;
+      return component <= .04045 ? component / 12.92 : ((component + .055) / 1.055) ** 2.4;
+    });
+    const darkInk = .2126 * red + .7152 * green + .0722 * blue >= .20;
+    const style = document.documentElement.style;
+    style.setProperty('--accent', color);
+    style.setProperty('--mark', darkInk ? color : 'color-mix(in srgb, var(--accent), white 58%)');
+    style.setProperty('--on-accent', darkInk ? '#071829' : '#ffffff');
+    document.querySelector('.brand img').hidden = star.checked;
+    document.querySelector('.brand svg').toggleAttribute('hidden', !star.checked);
+  }
+  function save() {
+    refresh();
+    try {
+      localStorage.setItem(key, JSON.stringify({ color: accent.value, star: star.checked }));
+    } catch { /* Private browsing can disable storage. */ }
+  }
+  try {
+    const saved = JSON.parse(localStorage.getItem(key));
+    if (/^#[0-9a-f]{6}$/i.test(saved?.color)) accent.value = saved.color;
+    star.checked = saved?.star === true;
+  } catch { /* Use the defaults. */ }
+  refresh();
+  accent.addEventListener('input', refresh);
+  accent.addEventListener('change', save);
+  star.addEventListener('change', save);
+  byId('room-reset').addEventListener('click', () => {
+    accent.value = accent.defaultValue;
+    star.checked = false;
+    save();
+  });
+  document.addEventListener('pointerdown', event => {
+    if (!panel.contains(event.target)) panel.open = false;
+  });
+  panel.addEventListener('keydown', event => {
+    if (event.key === 'Escape') {
+      panel.open = false;
+      panel.querySelector('summary').focus();
+    }
+  });
+}
+appearance();
+
 const joinForm = byId('join');
 const sessionPanel = byId('session');
 const peerPicker = byId('peers');
@@ -27,6 +81,8 @@ function clearInvite() {
 let connection;
 let call;
 let incoming;
+const directions = createDirections(post);
+const game = createGamePanel(directions);
 let peers = [];
 
 async function post(state, operation, value) {
@@ -58,18 +114,25 @@ function sendSignal(state, remoteId, signal) {
   return post(state, 'signal', { session: state.session, to: remoteId, signal });
 }
 
-function muteButton(kind, changed) {
-  const button = byId(kind === 'audio' ? 'mic' : 'camera');
-  button.setAttribute('aria-pressed', String(changed));
-  const device = kind === 'audio' ? 'mic' : 'camera';
-  button.textContent = changed ? 'Turn ' + device + ' off' : 'Turn ' + device + ' on';
+function showDevices(mic = false, video, busy = new Set()) {
+  for (const device of ['mic', 'camera', 'screen']) {
+    const button = byId(device);
+    const pressed = device === 'mic' ? mic : video === device;
+    button.disabled = busy.has(device === 'mic' ? 'audio' : 'video');
+    button.setAttribute('aria-pressed', String(pressed));
+    button.textContent = device === 'screen' ? (pressed ? 'Stop sharing' : 'Share screen') :
+      'Turn ' + device + (pressed ? ' off' : ' on');
+  }
+  byId('local').toggleAttribute('data-preview', !!video);
+  byId('call-source').textContent = video === 'screen' ? 'Sharing your screen with this caller' :
+    video === 'camera' ? 'Camera on' : 'Camera and screen sharing off';
 }
 
 function endCall(tellPeer) {
   const old = call;
   call = null;
   if (old) {
-    for (const track of old.local.getTracks()) track.stop();
+    old.media.close();
     old.pc.close();
     if (tellPeer && connection) {
       void sendSignal(connection, old.peer, { kind: 'hangup', call: old.id }).catch(() => {});
@@ -77,9 +140,10 @@ function endCall(tellPeer) {
   }
   byId('local').srcObject = null;
   byId('remote').srcObject = null;
+  byId('remote').removeAttribute('data-video');
   byId('media').hidden = true;
-  muteButton('audio', false);
-  muteButton('video', false);
+  showDevices();
+  byId('call-with').textContent = '';
   if (connection) showPeers(peers, connection.id);
 }
 
@@ -96,12 +160,30 @@ function makeCall(state, peer, id) {
   const current = { pc, peer, id, candidates: [], outgoingCandidates: [],
     descriptionSent: false, local: new MediaStream() };
   call = current;
+  current.media = callMedia({
+    local: current.local, devices: navigator.mediaDevices, changed: showDevices,
+    sender: kind => pc.getTransceivers().find(item => item.receiver.track.kind === kind)?.sender,
+  });
+  const name = peers.find(person => person.id === peer)?.name ?? 'Collaborator';
+  byId('call-with').textContent = 'Call with ' + name;
+  byId('screen').hidden = !navigator.mediaDevices?.getDisplayMedia;
+  showDevices();
   byId('media').hidden = false;
   byId('local').srcObject = current.local;
   pc.ontrack = ({ track }) => {
+    if (call !== current) return;
     const video = byId('remote');
     if (!video.srcObject) video.srcObject = new MediaStream();
     video.srcObject.addTrack(track);
+    if (track.kind === 'video') {
+      const visible = () => {
+        if (call === current) video.toggleAttribute('data-video', !track.muted && video.videoWidth > 0);
+      };
+      track.onmute = visible;
+      track.onunmute = visible;
+      video.onresize = visible;
+      visible();
+    }
   };
   pc.onicecandidate = ({ candidate }) => {
     if (call !== current || !candidate) return;
@@ -114,6 +196,7 @@ function makeCall(state, peer, id) {
   };
   pc.onconnectionstatechange = () => {
     if (call !== current) return;
+    if (pc.connectionState === 'connected') status.textContent = 'Connected';
     if (pc.connectionState === 'failed') {
       status.textContent = 'The call could not connect.';
       endCall(true);
@@ -175,10 +258,14 @@ async function poll(state) {
   try {
     const answer = await post(state, 'sync', {
       session: state.session, sequence: ++state.sequence, cursor: null,
+      receiveDirections: state.permissions.includes('directions'), ...game.request(), ...directions.inkRequest(),
       afterChat: state.afterChat, afterSignal: state.afterSignal, afterEdit: Number.MAX_SAFE_INTEGER,
     });
     if (connection !== state) return;
     showPeers(answer.peers, state.id);
+    directions.sync(answer.directions);
+    void game.sync(answer.gameView, answer.gameCursors);
+    directions.live.sync(answer);
     if (call && !peers.some(peer => peer.id === call.peer)) endCall(false);
     if (incoming && !peers.some(peer => peer.id === incoming.from)) clearIncoming();
     for (const message of answer.chat) {
@@ -202,14 +289,17 @@ async function poll(state) {
   } catch (error) {
     if (connection !== state) return;
     status.textContent = error.message;
-    if (error.status === 401) await leave(false);
+    if (error.status === 401 || error.status === 403 || error.status === 404) await leave(false);
   }
-  if (connection === state) setTimeout(() => void poll(state), 250);
+  if (connection === state) setTimeout(() => void poll(state), Math.min(game.delay(), directions.live.delay()));
 }
 
 async function leave(tellRelay) {
   const state = connection;
   connection = null;
+  directions.leave();
+  game.leave();
+  directions.live.leave();
   endCall(false);
   clearIncoming();
   chat.replaceChildren();
@@ -232,6 +322,9 @@ joinForm.addEventListener('submit', async event => {
     const session = await post(options, 'join', { name: data.get('name'), callable: !!globalThis.RTCPeerConnection });
     connection = { ...options, ...session, sequence: 0, afterChat: 0, afterSignal: 0 };
     const grants = session.permissions;
+    game.join(connection);
+    directions.live.join(connection);
+    if (grants.includes('directions') && session.role !== 'host') directions.join(connection);
     byId('call').parentElement.firstElementChild.hidden = !grants.includes('calls');
     byId('call').hidden = !grants.includes('calls');
     messageForm.hidden = !grants.includes('chat');
@@ -304,45 +397,19 @@ byId('decline').addEventListener('click', () => {
   }
 });
 
-async function changeDevice(kind) {
-  const current = call;
-  const button = byId(kind === 'audio' ? 'mic' : 'camera');
-  if (!current) return;
-  const sender = current.pc.getTransceivers().find(item => item.receiver.track.kind === kind)?.sender;
-  if (!sender) return;
-  button.disabled = true;
-  try {
-    if (sender.track) {
-      const previous = sender.track;
-      await sender.replaceTrack(null);
-      previous.stop();
-      current.local.removeTrack(previous);
-      muteButton(kind, false);
-      return;
-    }
-    const stream = await navigator.mediaDevices.getUserMedia(kind === 'audio' ? { audio: true } : { video: true });
-    const track = stream.getTracks()[0];
-    if (current !== call) {
-      track.stop();
-      return;
-    }
+for (const device of ['mic', 'camera', 'screen']) {
+  byId(device).addEventListener('click', async () => {
+    const current = call;
+    if (!current) return;
     try {
-      await sender.replaceTrack(track);
+      await current.media.toggle(device);
+      if (current === call) status.textContent = 'Connected';
     } catch (error) {
-      track.stop();
-      throw error;
+      if (current === call) status.textContent = error.name === 'NotAllowedError' ?
+        'Sharing was canceled or permission was denied.' : error.message;
     }
-    current.local.addTrack(track);
-    muteButton(kind, true);
-  } catch (error) {
-    status.textContent = error.message;
-  } finally {
-    button.disabled = false;
-  }
+  });
 }
-
-byId('mic').addEventListener('click', () => void changeDevice('audio'));
-byId('camera').addEventListener('click', () => void changeDevice('video'));
 byId('hangup').addEventListener('click', () => endCall(true));
 byId('leave').addEventListener('click', () => void leave(true));
 addEventListener('pagehide', () => void leave(false));

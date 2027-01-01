@@ -1,6 +1,7 @@
 #include "Engine/Build/NativeAotProject.h"
 
 #include "Engine/Build/NativeAotPublish.h"
+#include "Scripting/PathResolver.h"
 #include "Scripting/ScriptTargetFramework.h"
 #include "Types/PathUtils.h"
 #include "Types/StringUtils.h"
@@ -28,6 +29,15 @@ std::string ObjBinExclude(const fs::path& root)
 }
 
 } // namespace
+
+std::vector<fs::path> NativeAotSdkReferences(const fs::path& managed)
+{
+    std::vector<fs::path> references{managed / ScriptingPaths::kScriptingRuntimeAssemblyFileName};
+    for (std::string_view assembly : ScriptingPaths::kScriptSurfaceAssemblyFileNames)
+        if (!assembly.starts_with("GameEngine.Editor."))
+            references.push_back(managed / assembly);
+    return references;
+}
 
 std::string GenerateNativeAotCsprojXml(const NativeAotProjectDesc& desc)
 {
@@ -170,7 +180,8 @@ ProcessLaunch NativeAotPublishLaunch(const fs::path& dotnetExe, const fs::path& 
 {
     ProcessLaunch publish{.Executable = PathToUtf8(dotnetExe),
                           .Arguments = {"publish", PathToUtf8(csproj), "-r", std::string(kNativeAotRuntimeIdentifier),
-                                        "-c", "Release", "/p:NativeLib=Shared", "-o", PathToUtf8(publishDir)}};
+                                        "-c", "Release", "/p:NativeLib=Shared", "/p:UseNativeLibPrefix=false",
+                                        "-o", PathToUtf8(publishDir)}};
     if (compilerEnvironment)
     {
         publish.Arguments.push_back("/p:IlcUseEnvironmentalTools=true");

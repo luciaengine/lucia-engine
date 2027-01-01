@@ -117,7 +117,7 @@ void WindowInputRouter::RefreshUiMouseCoordinates(Platform::Window* window, UIMa
     SendUiMouseFromClientPixels(window, ui, cx, cy);
 }
 
-void WindowInputRouter::BindBasicHandlers(const WindowInputRouterConfig& config, QueuePointerEvent enqueue)
+void WindowInputRouter::BindBasicHandlers(const WindowInputRouterConfig& config, QueueInputEvent enqueue)
 {
     if (!config.window)
     {
@@ -126,13 +126,13 @@ void WindowInputRouter::BindBasicHandlers(const WindowInputRouterConfig& config,
 
     Platform::Window* window = config.window;
 
-    auto pointerHandler = [enqueue](auto route)
+    auto inputHandler = [enqueue](auto route)
     {
         using Handler = decltype(std::function{route});
         if (!enqueue)
             return Handler{std::move(route)};
 
-        // Queued events share the bound route and own their event coordinates.
+        // Queued events share the bound route and own their event arguments.
         auto bound = std::make_shared<decltype(route)>(std::move(route));
         return Handler{[enqueue, bound](auto... values)
         {
@@ -140,21 +140,21 @@ void WindowInputRouter::BindBasicHandlers(const WindowInputRouterConfig& config,
         }};
     };
 
-    window->SetMouseMoveHandler(pointerHandler([window, config](float x, float y)
+    window->SetMouseMoveHandler(inputHandler([window, config](float x, float y)
     { RouteMouseMove(config, window, x, y); }));
-    window->SetCursorEnterHandler(pointerHandler([config](bool entered)
+    window->SetCursorEnterHandler(inputHandler([config](bool entered)
     { RouteCursorEnter(config, entered); }));
-    window->SetFocusHandler(pointerHandler([config](bool focused)
+    window->SetFocusHandler(inputHandler([config](bool focused)
     { RouteFocusChange(config, focused); }));
-    window->SetScrollHandler(pointerHandler([config](float dx, float dy, int mods)
+    window->SetScrollHandler(inputHandler([config](float dx, float dy, int mods)
     { RouteScroll(config, dx, dy, mods); }));
-    window->SetMouseButtonHandler(pointerHandler([config](int button, bool pressed, int mods)
+    window->SetMouseButtonHandler(inputHandler([config](int button, bool pressed, int mods)
     { RouteMouseButton(config, button, pressed, mods); }));
 
-    window->SetCharHandler([config](unsigned int codepoint) { RouteChar(config, codepoint); });
-
-    window->SetKeyHandler([config](int key, int action, int mods)
-                          { RouteKey(config, key, action, mods); });
+    window->SetCharHandler(inputHandler([config](unsigned int codepoint)
+    { RouteChar(config, codepoint); }));
+    window->SetKeyHandler(inputHandler([config](int key, int action, int mods)
+    { RouteKey(config, key, action, mods); }));
 
     // Focus is reported only when it changes, and a window created focused
     // changed before these handlers existed. Only a focused window has anything

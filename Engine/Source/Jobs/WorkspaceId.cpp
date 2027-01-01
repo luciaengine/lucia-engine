@@ -1,6 +1,7 @@
 #include "Jobs/WorkspaceId.h"
 #include "Types/FormatNumber.h"
 #include "Types/PathUtils.h"
+#include <cstdint>
 #include <filesystem>
 #include <span>
 #include <vector>
@@ -33,7 +34,9 @@ std::string WorkspaceId::Compute(const std::filesystem::path& projectRoot)
 static inline uint32_t rol(uint32_t x, int s){ return (x<<s)|(x>>(32-s)); }
 static void Sha1(const uint8_t* data, size_t len, uint8_t out[20]){
     uint32_t h0=0x67452301,h1=0xEFCDAB89,h2=0x98BADCFE,h3=0x10325476,h4=0xC3D2E1F0;
-    size_t ml = len*8; std::vector<uint8_t> msg(data, data+len);
+    // The length field is eight bytes even when size_t is only four (the web editor).
+    const uint64_t ml = static_cast<uint64_t>(len) * 8;
+    std::vector<uint8_t> msg(data, data+len);
     msg.push_back(0x80);
     while ((msg.size()%64)!=56) msg.push_back(0);
     for(int i=7;i>=0;--i) msg.push_back((ml>>(i*8))&0xFF);

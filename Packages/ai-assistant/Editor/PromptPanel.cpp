@@ -1,6 +1,11 @@
 // Adapted from Open Engine #102 (MIT, see THIRD_PARTY_NOTICES.md).
 #include "PromptPanel.h"
 
+#include "CreatorSession/CreatorSessionService.h"
+#include "GameView/GameViewSnapshots.h"
+#include "PromptTuning.h"
+
+#include "Editor/Registries/DebugRequestGateRegistry.h"
 #include "Editor/Registries/EditorPanelRegistry.h"
 #include "AgentConnectionDropdown.h"
 #include "AgentConversationController.h"
@@ -24,7 +29,9 @@
 #include "MarkupTokenPicker.h"
 #include "PromptFiles/PromptFileDropZone.h"
 #include "PromptFiles/PromptFileStrip.h"
+#include "Collaboration/Session/SessionDirections.h"
 #include "PromptTextArea.h"
+#include "UI/StyleUtil.h"
 #include "UI/Controls/Toggle.h"
 #include "ServedModelProbe.h"
 #include "Core/Engine.h"
@@ -237,6 +244,7 @@ AgentSetupWatch& PromptPanel::SetupWatch()
 
 PromptPanel::~PromptPanel()
 {
+    AiAssistantPanelService::RememberReply({}, {});
     if (m_SpeechInput)
         m_SpeechInput->Cancel();
     if (UIManager* manager = m_RefreshManager.Get(); manager && m_RefreshToken != 0)
@@ -281,15 +289,36 @@ void PromptPanel::OnLayoutBound()
     UIElement* setupNoticeHost = findElement("PromptSetupNoticeHost"_sid);
     auto* setupNotice = dynamic_cast<EditorUI::InspectorNotice*>(findElement("PromptSetupNotice"_sid));
 
-    const bool hasRequiredControls = providerSettings && m_ProviderDropdown && m_HistoryScroll &&
-        m_HistoryList && m_HistoryEmpty && m_InputPane && m_InputRow && m_InputControls && m_PromptInputScroll &&
-        m_PromptText &&
-        m_ClearPromptButton && m_SendButton && m_StatusLabel && m_SessionButton && m_ContinuedRow &&
-        m_ModeDropdown && m_ModelButton && m_Goal && m_AutoSuggest && m_AutoContinue && setupNoticeHost &&
-        setupNotice;
-    if (!hasRequiredControls)
+    const char* missing = nullptr;
+    auto require = [&](const UIElement* control, const char* name) {
+        if (!control && !missing)
+            missing = name;
+    };
+    require(providerSettings, "providerSettings");
+    require(m_ProviderDropdown, "ProviderDropdown");
+    require(m_HistoryScroll, "HistoryScroll");
+    require(m_HistoryList, "HistoryList");
+    require(m_HistoryEmpty, "HistoryEmpty");
+    require(m_InputPane, "InputPane");
+    require(m_InputRow, "InputRow");
+    require(m_InputControls, "InputControls");
+    require(m_PromptInputScroll, "PromptInputScroll");
+    require(m_PromptText, "PromptText");
+    require(m_ClearPromptButton, "ClearPromptButton");
+    require(m_SendButton, "SendButton");
+    require(m_StatusLabel, "StatusLabel");
+    require(m_SessionButton, "SessionButton");
+    require(m_ContinuedRow, "ContinuedRow");
+    require(m_ModeDropdown, "ModeDropdown");
+    require(m_ModelButton, "ModelButton");
+    require(m_Goal, "Goal");
+    require(m_AutoSuggest, "AutoSuggest");
+    require(m_AutoContinue, "AutoContinue");
+    require(setupNoticeHost, "setupNoticeHost");
+    require(setupNotice, "setupNotice");
+    if (missing)
     {
-        Logger::Log::Error("AI Assistant panel layout is missing one or more required controls");
+        Logger::Log::Error("AI Assistant panel layout is missing the required '{}' control", missing);
         m_SetupNotice->Unbind();
         return;
     }
@@ -438,6 +467,8 @@ void PromptPanel::OnLayoutBound()
     m_PromptText->SetOnValueChanged([this](const std::string& value)
     {
         SyncPromptInputPresentation(value);
+        if (value.empty() && !m_SettingPromptText)
+            m_Draft = {};
         // Typing takes the field back from dictation and starts a fresh recall cycle on next Up.
         if (!m_SettingPromptText)
         {
@@ -466,6 +497,11 @@ void PromptPanel::OnLayoutBound()
         }
         if (event.Key == Input::kKeyCode_Escape)
         {
+            if (m_Tuning && m_Tuning->Active())
+            {
+                m_Tuning->Stop();
+                return true;
+            }
             if (!m_Controller->IsBusy())
                 return false;
             StopTurns();
@@ -494,6 +530,7 @@ void PromptPanel::OnLayoutBound()
         m_PromptText->SetSelection(0, 0);
         m_SettingPromptText = false;
         RestartDictationText();
+        m_Draft = {};
         m_PromptRecallCursor = -1;
         m_PromptRecallDraft.clear();
         SyncPromptInputPresentation("");
@@ -503,7 +540,18 @@ void PromptPanel::OnLayoutBound()
     m_SendButton->SetTooltip("Send prompt (Enter); a prompt sent while a reply runs waits its turn");
     m_SendButton->SetOnClick([this](UIEvent&) { SubmitPrompt(); });
     BindMicButton(dynamic_cast<PromptMicButton*>(findElement("PromptMicButton"_sid)));
+    BindSpeaker(findButton("PromptReadAloud"_sid), dynamic_cast<Toggle*>(findElement("PromptSpeakReplies"_sid)));
     BindSpeechLevels(findElement("PromptSpeechLevelsLeft"_sid), findElement("PromptSpeechLevelsRight"_sid));
+    if (!m_Tuning)
+        m_Tuning = std::make_unique<PromptTuning>([this](const std::string& text) {
+            if (m_Narrator.Enabled() && !Editor::DebugInputScope::Active() &&
+                (!m_SpeechInput || !m_SpeechInput->IsRunning()))
+                m_Speaker.Speak(text);
+        });
+    m_MarkGame = dynamic_cast<Button*>(findElement("PromptMarkGame"_sid));
+    if (m_MarkGame)
+        m_MarkGame->SetOnClick([this](UIEvent&) { MarkGame(); });
+    m_Tuning->Bind(*this);
     BindFiles(findElement("PromptFileStrip"_sid), findElement("PromptFileScroll"_sid),
               findElement("PromptFileDropArea"_sid), m_InputRow, findButton("PromptAttachButton"_sid));
 
@@ -662,11 +710,73 @@ void PromptPanel::UpdateConversation()
         ApplyPromptFont();
     }
 
+    if (m_PromptHistory.CheckProject())
+    {
+        AbandonDictation();
+        if (m_PromptText && !m_Draft.Parent.empty())
+        {
+            m_PromptText->SetValue("");
+            if (m_FileStrip)
+                m_FileStrip->Clear();
+        }
+        m_Draft = {};
+    }
+    if (m_SpeechInput)
+        m_SpeechInput->Poll();
     TakePrefill();
+    if (m_PromptText)
+        if (auto request = m_PromptHistory.TakeVariation())
+            DraftVariation(std::move(*request));
     // The watch's result can arrive before the layout binds; OnLayoutBound's UpdateStatus shows it then.
     if (SetupWatch().Update(AiAssistantSettings::Provider()))
         UpdateStatus();
+    if (m_MarkGame)
+    {
+        const auto playing = CreatorSession::CreatorSessionService::Get().Live().Playing();
+        UIUtil::SetClassPresent(*m_MarkGame, "hidden", !playing || !m_FileStrip);
+        if (!playing)
+            m_GameFrame.reset();
+        else if (m_GameFrame && m_GameFrame->Ready)
+        {
+            if (m_FileStrip)
+                m_FileStrip->MarkFrame(*m_GameFrame);
+            m_GameFrame.reset();
+        }
+        m_MarkGame->SetEnabled(!m_GameFrame && m_FileStrip && !m_FileStrip->IsLoading());
+    }
+    const auto& conversation = m_Controller->GetConversation();
+    const auto before = conversation.Messages().size();
     m_Controller->Update();
+    if (conversation.Messages().size() > before && conversation.Messages().back().Status == MessageStatus::Queued)
+    {
+        // An automatic follow-up entered the queue during this update.
+        PromptHistory::Draft next;
+        next.Source = "Follow-up";
+        next.Author = "Lucia";
+        if (before)
+            next.Parent = m_PromptHistory.RequestId(conversation, before - 1);
+        m_PromptHistory.Accepted(conversation, std::move(next));
+    }
+    m_PromptHistory.Update(*m_Controller);
+    if (m_Tuning)
+    {
+        m_Tuning->Update();
+        if (m_Tuning->Active() != m_ShowingTuning)
+        {
+            m_ShowingTuning = m_Tuning->Active();
+            if (m_HistoryEmpty)
+                m_HistoryEmpty->SetText(m_ShowingTuning
+                    ? "Use the live control below. Type or dictate a value, or attach a reference and describe the change."
+                    : "Type a prompt and press Enter. Prompts are answered in order.");
+            if (m_SendButton)
+                m_SendButton->SetTooltip(m_ShowingTuning ? "Preview locally (Enter)" : "Send prompt (Enter)");
+            if (m_SessionButton)
+                m_SessionButton->SetEnabled(!m_ShowingTuning);
+            m_ModeControlState.clear();
+            AbandonDictation();
+        }
+    }
+    UpdateSpeaker();
     SyncChatControls();
     SyncModeControl();
     if (m_SessionPicker)
@@ -700,7 +810,9 @@ void PromptPanel::SyncChatControls()
         return;
     const auto suggestion = m_Controller->SuggestedPrompt();
     std::string hint = "Type a prompt, Up for history";
-    if (controls.GoalEnabled && controls.Objective.empty())
+    if (m_Tuning && m_Tuning->Active())
+        hint = "Say or type a value, 10% more, a little less, reset, or stop";
+    else if (controls.GoalEnabled && controls.Objective.empty())
         hint = "Type the goal for this chat";
     else if (!suggestion.empty())
         hint = std::string(suggestion) + "  (Tab)";
@@ -733,7 +845,7 @@ void PromptPanel::SyncModeControl()
 {
     if (!m_ModeDropdown)
         return;
-    if (!m_ProviderActs)
+    if (!m_ProviderActs || m_ShowingTuning)
     {
         m_ModeDropdown->AddClass("hidden");
         m_ModeControlState.clear();
@@ -939,6 +1051,16 @@ bool PromptPanel::NavigatePromptRecall(int direction)
     return true;
 }
 
+bool PromptPanel::MarkGame()
+{
+    auto* snapshots = CreatorSession::CreatorSessionService::Get().GameSnapshots();
+    if (!snapshots || !m_FileStrip)
+        return false;
+    if (!m_GameFrame)
+        m_GameFrame = snapshots->RequestFrame();
+    return true;
+}
+
 void PromptPanel::SubmitPrompt()
 {
     if (!m_PromptText)
@@ -964,6 +1086,14 @@ void PromptPanel::SubmitPrompt()
         SetStatus(PromptTooLongStatus(prompt.size()));
         return;
     }
+    if (m_Tuning && m_Tuning->Active() &&
+        (EqualsIgnoreCase(prompt, "stop") || EqualsIgnoreCase(prompt, "stop.") || EqualsIgnoreCase(prompt, "cancel")))
+    {
+        m_Tuning->Stop();
+        m_PromptText->SetValue("");
+        SyncPromptInputPresentation("");
+        return;
+    }
     const std::string providerId = AiAssistantSettings::Provider();
     FollowProvider(providerId);
     // A prompt that must wait for its files, or whose files the connection cannot send, stays
@@ -975,6 +1105,13 @@ void PromptPanel::SubmitPrompt()
     }
 
     std::vector<PromptFile> files = m_FileStrip ? m_FileStrip->Files() : std::vector<PromptFile>();
+    const bool tuning = m_Tuning && m_Tuning->Active();
+    if (m_Draft.Source.empty())
+        m_Draft.Source = "Keyboard";
+    m_Draft.Epoch = CreatorSession::CreatorSessionService::Get().Session().Epoch();
+    if (tuning && !m_Tuning->Submit(prompt, std::move(files), m_Draft.Source, m_Draft.Parent, m_Draft.Author))
+        return;
+    auto draft = std::exchange(m_Draft, {});
     if (m_PromptRecall.empty() || m_PromptRecall.back() != prompt)
         m_PromptRecall.push_back(prompt);
     m_PromptRecallCursor = -1;
@@ -986,25 +1123,31 @@ void PromptPanel::SubmitPrompt()
     SyncPromptInputPresentation("");
     if (m_FileStrip)
         m_FileStrip->Clear();
+    if (tuning)
+        return;
 #if defined(__EMSCRIPTEN__)
-    AiAssistantPanelService::QueueBrowserFrameAction([panel = MakeWeakRef(this), prompt, files = std::move(files)]() mutable {
-        if (auto* live = panel.Get())
-            live->SendPrompt(std::move(prompt), std::move(files));
-    });
+    AiAssistantPanelService::QueueBrowserFrameAction(
+        [panel = MakeWeakRef(this), prompt, files = std::move(files), draft = std::move(draft)]() mutable {
+            if (auto* live = panel.Get())
+                live->SendPrompt(std::move(prompt), std::move(files), std::move(draft));
+        });
 #else
-    SendPrompt(prompt, std::move(files));
+    SendPrompt(prompt, std::move(files), std::move(draft));
 #endif
 }
 
-void PromptPanel::SendPrompt(std::string prompt, std::vector<PromptFile> files)
+void PromptPanel::SendPrompt(std::string prompt, std::vector<PromptFile> files, PromptHistory::Draft draft)
 {
+    if (draft.Epoch != CreatorSession::CreatorSessionService::Get().Session().Epoch())
+        return;
     const std::string providerId = AiAssistantSettings::Provider();
     FollowProvider(providerId);
     // The mark-ups the prompt names are read as it is sent.
     MarkupTurnContext markups = MarkupContext::ForPrompt(prompt, Editor::EditorMarkupRequests::Get());
-    m_Controller->Send(std::move(prompt), SentMarkups{std::move(markups.Text), std::move(markups.Mentions)},
-                       std::move(files), AiAssistantSettings::Model(providerId),
-                       AiAssistantSettings::Effort(providerId));
+    if (m_Controller->Send(std::move(prompt), SentMarkups{std::move(markups.Text), std::move(markups.Mentions)},
+                           std::move(files), AiAssistantSettings::Model(providerId),
+                           AiAssistantSettings::Effort(providerId)))
+        m_PromptHistory.Accepted(m_Controller->GetConversation(), std::move(draft));
     if (!markups.Notice.empty())
         SetStatus(markups.Notice);
     UpdateConversation();
@@ -1018,7 +1161,16 @@ void PromptPanel::StopTurns()
 
 void PromptPanel::RetryTurn(size_t messageIndex)
 {
+    const auto& conversation = m_Controller->GetConversation();
+    const auto before = conversation.Messages().size();
     m_Controller->Retry(messageIndex);
+    if (conversation.Messages().size() > before)
+    {
+        PromptHistory::Draft retry;
+        retry.Source = "Retry";
+        retry.Parent = m_PromptHistory.RequestId(conversation, messageIndex);
+        m_PromptHistory.Accepted(conversation, std::move(retry));
+    }
     // SyncRows refreshes only rows whose message can still change; a retried reply
     // is finished but now reads "Retried below".
     const auto messages = m_Controller->GetConversation().Messages();
@@ -1063,6 +1215,7 @@ AgentConversationRowModel PromptPanel::RowModelAt(size_t messageIndex) const
 
 void PromptPanel::ClearSession()
 {
+    m_Speaker.Stop();
     m_InputPaneManualHeightPx = 0.0f;
     m_Controller->NewConversation();
     // The next turn of each local session starts a new conversation.
@@ -1093,9 +1246,55 @@ bool PromptPanel::RunReplyAction(const AgentReplyAction& action, size_t messageI
     if (messageIndex == 0)
         return false;
     const AgentReplyOutcome outcome = action.Run(messages[messageIndex], messages[messageIndex - 1]);
+    if (outcome.DraftVariation)
+    {
+        PromptHistory::Recovered request;
+        request.Text = messages[messageIndex - 1].Text;
+        request.Files = messages[messageIndex - 1].Files;
+        request.Parent = m_PromptHistory.RequestId(m_Controller->GetConversation(), messageIndex);
+        return DraftVariation(std::move(request));
+    }
     if (!outcome.Status.empty())
         SetStatus(outcome.Status);
     return outcome.Acted;
+}
+
+bool PromptPanel::DraftVariation(PromptHistory::Recovered request)
+{
+    if (!request.Error.empty())
+    {
+        SetStatus(request.Error);
+        return false;
+    }
+    if (!m_PromptText || !m_PromptText->GetValue().empty() || (m_FileStrip && !m_FileStrip->Empty()) ||
+        (m_SpeechInput && m_SpeechInput->IsRunning()))
+    {
+        SetStatus("Finish or clear your draft before starting a variation.");
+        return false;
+    }
+    if (!request.Files.empty() && (!m_FileStrip || !m_FileStrip->Restore(std::move(request.Files))))
+    {
+        SetStatus("Could not restore the original files. Your draft is unchanged.");
+        return false;
+    }
+    if (m_Tuning && m_Tuning->Active())
+        m_Tuning->SetActive(false);
+    m_Draft = {};
+    m_Draft.Parent = std::move(request.Parent);
+    m_Draft.Variation = true;
+    constexpr std::string_view prefix = "Give me another variation of this request.\n";
+    if (!request.Text.starts_with(prefix))
+        request.Text.insert(0, prefix);
+    m_SettingPromptText = true;
+    m_PromptText->SetValue(request.Text);
+    const int caret = static_cast<int>(request.Text.size());
+    m_PromptText->SetSelection(caret, caret);
+    m_SettingPromptText = false;
+    SyncPromptInputPresentation(request.Text);
+    if (UIManager* ui = GetOwnerManager())
+        ui->FocusElement(m_PromptText);
+    SetStatus("Variation ready to edit. Send when ready.");
+    return true;
 }
 
 void PromptPanel::TakePrefill()
@@ -1103,9 +1302,33 @@ void PromptPanel::TakePrefill()
     // Left waiting until the layout is bound: a panel the action opens is laid out before then.
     if (!m_PromptText)
         return;
-    const std::string text = AiAssistantPanelService::TakePrefill();
+    AiAssistantPanelService::Preview image;
+    const auto& project = Editor::GetCurrentEditorProjectPaths().projectRoot;
+    AiAssistantPanelService::Origin origin;
+    const std::string text = AiAssistantPanelService::TakePrefill(project, &image, &origin);
     if (text.empty())
         return;
+    const bool occupied = !m_PromptText->GetValue().empty() || (m_FileStrip && !m_FileStrip->Empty()) ||
+                          (m_SpeechInput && m_SpeechInput->IsRunning());
+    if (!origin.Parent.empty() && occupied)
+    {
+        SetStatus("Finish or clear your draft first. The request is available in History.");
+        return;
+    }
+    if (image && (!m_FileStrip || !m_FileStrip->AddRoomPreview(std::move(image))))
+    {
+        SetStatus("Make space for the guest reference and add the direction again.");
+        return;
+    }
+    if (!occupied && !origin.Source.empty())
+    {
+        if (m_Tuning && m_Tuning->Active())
+            m_Tuning->SetActive(false);
+        m_Draft = {};
+        m_Draft.Author = std::move(origin.Author);
+        m_Draft.Source = std::move(origin.Source);
+        m_Draft.Parent = std::move(origin.Parent);
+    }
     std::string value = m_PromptText->GetValue();
     if (!value.empty() && !std::isspace(static_cast<unsigned char>(value.back())))
         value += ' ';
@@ -1190,6 +1413,9 @@ void PromptPanel::SyncRows()
         m_HistoryEmpty->RemoveClass("hidden");
     else
         m_HistoryEmpty->AddClass("hidden");
+    if (conversation.Revision() != m_RowsRevision && (messages.empty() || IsFinished(messages.back())))
+        AiAssistantPanelService::RememberReply(Editor::GetCurrentEditorProjectPaths().projectRoot,
+                                                m_Narrator.Last(conversation));
     m_RowsRevision = conversation.Revision();
 
     // Follow a new message, and a streaming reply while the view is at the end;
@@ -1341,6 +1567,60 @@ void PromptPanel::OnPostLayout()
     }
 }
 
+void PromptPanel::BindSpeaker(Button* read, Toggle* automatic)
+{
+    m_ReadAloud = read;
+    if (!read || !automatic || !Platform::SpeechOutput::IsAvailable())
+        return;
+    if (auto* tools = FindById("PromptVoice"_sid))
+        tools->RemoveClass("hidden");
+    automatic->SetTooltip("Read new replies aloud on this computer. Off each time you open the panel.");
+    automatic->SetValueWithoutNotify(m_Narrator.Enabled());
+    automatic->SetOnValueChanged([this, automatic](bool enabled) {
+        if (Editor::DebugInputScope::Active())
+        {
+            automatic->SetValueWithoutNotify(m_Narrator.Enabled());
+            return;
+        }
+        m_Narrator.Follow(enabled, m_Controller->GetConversation());
+        if (!enabled)
+            m_Speaker.Stop();
+    });
+    read->SetTooltip("Read the last completed reply, or stop speaking.");
+    read->SetOnClick([this](UIEvent&) {
+        if (m_Speaker.IsSpeaking())
+        {
+            m_Speaker.Stop();
+            return;
+        }
+        if (Editor::DebugInputScope::Active() || (m_SpeechInput && m_SpeechInput->IsRunning()))
+            return;
+        const auto text = m_Tuning && m_Tuning->Active() ? m_Tuning->LastReply() :
+            m_Narrator.Last(m_Controller->GetConversation());
+        if (text.empty())
+            SetStatus("There is no reply to read yet.");
+        else if (!m_Speaker.Speak(text))
+            SetStatus("No system voice is available.");
+    });
+    UpdateSpeaker();
+}
+
+void PromptPanel::UpdateSpeaker()
+{
+    if (!m_ReadAloud)
+        return;
+    const auto& conversation = m_Controller->GetConversation();
+    const bool listening = m_SpeechInput && m_SpeechInput->IsRunning();
+    if (const auto text = m_Narrator.Update(conversation, listening); !text.empty() && !m_Speaker.Speak(text))
+        SetStatus("No system voice is available.");
+    const bool speaking = m_Speaker.IsSpeaking();
+    const char* label = speaking ? "Stop speech" : "Read last";
+    if (m_ReadAloud->GetText() != label)
+        m_ReadAloud->SetText(label);
+    const bool available = m_Tuning && m_Tuning->Active() ? !m_Tuning->LastReply().empty() : !conversation.Messages().empty();
+    m_ReadAloud->SetEnabled(speaking || (!listening && available));
+}
+
 // The microphone beside Send, where the platform offers speech input (Platform::SpeechInput);
 // elsewhere it stays hidden. A click starts dictation into the prompt and a second click stops it,
 // or, with Hold the microphone to speak, a press starts and the release stops. Its right-click
@@ -1384,8 +1664,9 @@ void PromptPanel::StopDictationFromMic()
 
 void PromptPanel::StartDictation()
 {
-    if (!m_SpeechInput || !m_PromptText || m_SpeechInput->IsRunning())
+    if (Editor::DebugInputScope::Active() || !m_SpeechInput || !m_PromptText || m_SpeechInput->IsRunning())
         return;
+    m_Speaker.Stop();
     m_SendWhenDictationEnds = false;
     // The dictated words follow whatever the prompt already holds.
     m_DictationBase = m_PromptText->GetValue();
@@ -1406,6 +1687,8 @@ void PromptPanel::ApplyDictation(const std::string& transcript)
     if (!m_PromptText)
         return;
     m_LastDictation = transcript;
+    if (!transcript.empty())
+        m_Draft.Source = "Voice";
     const std::string text = m_DictationBase + DictationTextAfterWords(transcript, m_DictationSkippedWords);
     m_SettingPromptText = true;
     m_PromptText->SetValue(text);
@@ -1456,11 +1739,12 @@ void PromptPanel::ShowDictationState(bool listening, const std::string& message)
     }
     if (!listening)
         ShowSpeechLevels({});
-    SetStatus(message);
+    SetStatus(!listening && message.empty() ? "Dictation complete" : message);
     if (listening || !m_SendWhenDictationEnds)
         return;
     m_SendWhenDictationEnds = false;
-    SubmitPrompt();
+    if (message.empty() && !m_LastDictation.empty())
+        SubmitPrompt();
 }
 
 void PromptPanel::BindFiles(UIElement* strip, UIElement* stripScroll, UIElement* stripDropArea, UIElement* inputRow,
@@ -1477,6 +1761,10 @@ void PromptPanel::BindFiles(UIElement* strip, UIElement* stripScroll, UIElement*
                            "zones or its + button");
         return;
     }
+    m_FileStrip->SetInkRoom([]() -> Editor::SessionInk* {
+        auto* room = CreatorSession::CreatorSessionService::Get().Directions();
+        return room ? &room->Ink : nullptr;
+    });
     // A strip taller than its scroller's maximum height scrolls.
     MoveIntoScrollContent(*scroll, m_FileStrip);
     ConfigurePromptScrollView(*scroll, false);
@@ -1488,7 +1776,7 @@ void PromptPanel::BindFiles(UIElement* strip, UIElement* stripScroll, UIElement*
     PromptFileDropZone::JoinDropArea(*inputZone, *stripZone, *m_FileStrip);
     if (m_PromptText)
         m_PromptText->SetOnPasteWithoutText([this]() { return m_FileStrip->PasteImage(); });
-    attach->SetTooltip("Add files to the prompt: images the model sees, and text files it reads");
+    attach->SetTooltip("Add pictures, video samples (six frames without audio), or text files");
     // The system dialog opens once the click is handled, not inside it.
     attach->SetOnClick([this](UIEvent&) { PostSafeAction([this]() { m_FileStrip->Pick(); }); });
 }

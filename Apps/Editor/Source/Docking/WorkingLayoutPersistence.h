@@ -4,6 +4,9 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <vector>
+
+#include <nlohmann/json_fwd.hpp>
 
 namespace GameEngine
 {
@@ -23,6 +26,10 @@ namespace Editor
 class WorkingLayoutPersistence
 {
   public:
+    /// Named project presets and the working layout both restore before packages can register.
+    static std::vector<std::string> PackagePanels(const DockNode* layout);
+    static std::vector<std::string> ReadPackagePanels(const nlohmann::json& record);
+
     /// Stores `layout` as the working layout of the project at
     /// `workspaceRoot`. A tab whose panel neither `docking` nor the package
     /// panel registry knows is left out. `separateWindowPanelIds` names the

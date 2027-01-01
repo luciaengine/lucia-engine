@@ -1,5 +1,6 @@
 #include "GameFeelSceneSchema.h"
 
+#include "ECS/Component/ComponentFieldRegistry.h"
 #include "ECS/Component/ComponentRegistry.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
@@ -196,6 +197,10 @@ public:
 void RegisterGameFeelSceneSchemas()
 {
     ECS::ComponentRegistry::RegisterComponent<Components::GameFeel>("GameFeel");
+    const auto type = ECS::GetComponentTypeId<Components::GameFeel>();
+    ECS::ComponentFieldRegistry::Register(type, ECS::GetReflectedFields<Components::GameFeel>(),
+                                          ECS::ComponentTypeName<Components::GameFeel>());
+    ECS::ComponentFieldRegistry::SetFieldRange(type, "HitstopMs", 0.0f, 500.0f);
     if (Scene::SceneSchemaRegistry::HasRegistered("GameFeel"))
         return;
     Scene::SceneSchemaRegistry::Register(std::make_unique<GameFeelSceneSchema>());

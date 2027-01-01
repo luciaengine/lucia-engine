@@ -2,6 +2,10 @@
 #include <format>
 #include "Mathematics/Interpolation.h"
 
+#include "Collaboration/CursorLabels.h"
+#include "GameView/GameViewSnapshots.h"
+#include "UI/UIManager.h"
+#include "Types/Base64.h"
 #include "Core/Engine.h"
 #include "Panels/ConfirmActionModal.h"
 #include "Panels/WebPanel.h"
@@ -13,6 +17,7 @@
 #include "UI/Controls/TextField.h"
 #include "UI/UIEvents.h"
 #include "Platform/Clipboard.h"
+#include "Editor/Registries/DebugRequestGateRegistry.h"
 #include "Editor/EditorPaths.h"
 #include "Engine/Build/CancellableShellProcess.h"
 #include "Platform/Process.h"
@@ -45,7 +50,7 @@ constexpr auto kPresenceInterval = 67ms;
 constexpr auto kRetryInterval = 1s;
 constexpr auto kLocalPresenceTimeout = 2s;
 constexpr std::size_t kMaxPeers = 12;
-constexpr std::array kPermissions{"board", "cursors", "edits", "chat", "calls"};
+constexpr std::array kPermissions{"board", "cursors", "edits", "chat", "calls", "directions", "gameView", "livePen"};
 
 std::vector<std::string> SelectedPermissions(UIElement& form)
 {
@@ -189,13 +194,18 @@ public:
     void Send(const char* operation, const Json& request)
     {
         const auto shared = Network;
-        const std::string endpoint = std::format("{}/{}", Config.Endpoint, operation);
         Operation = operation;
+        const std::string endpoint = std::format("{}/{}", Config.Endpoint,
+                                                 Operation == "companion" ? "invite" : operation);
         const auto key = Session.empty() ? Config.Key : Session;
         const std::string payload = request.dump(-1, ' ', false, Json::error_handler_t::replace);
-        Task = Channel.Submit([shared, endpoint, key, payload] {
+        // A sync can carry the roster, a private direction and one new pen page
+        // alongside the latest stroke deltas from each participant.
+        const size_t limit = request.contains("receiveInk") ? 2 * 1024 * 1024 :
+                             request.contains("receiveDirections") ? 1280 * 1024 : 32 * 1024;
+        Task = Channel.Submit([shared, endpoint, key, payload, limit] {
             auto answer = HttpClient::PostJson(endpoint, {{"Authorization", "Bearer " + key}}, payload,
-                {.Timeout = kRetryInterval, .MaxResponseBytes = 32 * 1024, .Cancellation = &shared->Cancel});
+                {.Timeout = kRetryInterval, .MaxResponseBytes = limit, .Cancellation = &shared->Cancel});
             std::lock_guard lock(shared->Mutex);
             shared->Answer = std::move(answer);
         });
@@ -207,12 +217,14 @@ public:
         return std::exchange(Network->Answer, std::nullopt);
     }
 
-    void Receive(Clock::time_point now)
+    void Receive(Clock::time_point now, SessionDirections& directions, const std::vector<std::string>& requested)
     {
         const auto reply = TakeAnswer();
         if (!reply)
             return;
         Task = {};
+        if (Operation == "answer" || Operation == "direction")
+            directions.Finish(reply->statusCode == 200);
         if (reply->statusCode == 401)
         {
             Ended = true;
@@ -252,19 +264,30 @@ public:
                     }
                     Role = answer.at("role").get<std::string>();
                     Permissions = answer.at("permissions").get<std::vector<std::string>>();
+                    std::erase_if(Permissions, [&](const std::string& value) {
+                        return std::ranges::find(requested, value) == requested.end();
+                    });
                     Session = std::move(session);
                     LocalId = std::move(id);
                 }
             }
-            else if (Operation == "invite")
+            else if ((Operation == "invite" || Operation == "companion") && !Closing)
             {
                 const auto ticket = answer.at("ticket").get<std::string>();
                 if (IsRoomIdentifier(ticket))
                 {
                     const auto link = Config.Relay + "/#room=" + HttpClient::UrlEncode(Config.Room) +
                                       "&token=" + HttpClient::UrlEncode(ticket);
-                    Platform::SetClipboardText(link.c_str());
-                    Notice = "Invite copied. It works once and expires in 5 minutes.";
+                    if (Operation == "companion")
+                    {
+                        Notice = Platform::OpenUrl(link) ? "Join the session in your browser." :
+                            "Could not open the room in your browser.";
+                    }
+                    else
+                    {
+                        Platform::SetClipboardText(link.c_str());
+                        Notice = "Invite copied. It works once and expires in 5 minutes.";
+                    }
                 }
             }
             else if (Operation == "close" || Operation == "leave")
@@ -280,6 +303,20 @@ public:
                     if (id != LocalId && IsRoomIdentifier(id) && name.size() <= 192)
                         Members.push_back({std::move(id), std::move(name), role});
                 }
+                if (Allows("directions") && answer.contains("directions"))
+                    directions.Receive(answer.at("directions"), Role == "host"
+                        ? SessionDirections::Role::Host : SessionDirections::Role::Guest);
+                else
+                    directions.Clear();
+                directions.Ink.SetEnabled(Allows("livePen") && !Closing);
+                if (directions.Ink.Enabled() && answer.contains("ink"))
+                    directions.Ink.Receive(answer);
+                Watchers = 0;
+                if (Role == "host" && Allows("gameView") && answer.contains("gameWatchers") &&
+                    answer.at("gameWatchers").is_number_unsigned())
+                    Watchers = std::min(Members.size(), answer.at("gameWatchers").get<size_t>());
+                directions.Pointers.SetEnabled(!Closing && Role == "host" && Allows("gameView") && Allows("cursors"));
+                directions.Pointers.Receive(answer);
                 Peers = ReadPeers(answer, LocalId);
                 LastPresence = now;
             }
@@ -309,6 +346,11 @@ public:
     std::string Session;
     std::string LocalId;
     std::vector<Peer> Peers;
+    size_t Watchers = 0;
+    bool SharedFrame = false;
+    GameViewSnapshots::Request GameFrame;
+    CursorLabels GameMarkers;
+    Clock::time_point NextFrame{};
     Clock::time_point NextPoll{};
     Clock::time_point LastPresence{};
     uint64_t Sequence = 0;
@@ -442,7 +484,8 @@ SceneCollaborationSession::SceneCollaborationSession() = default;
 SceneCollaborationSession::~SceneCollaborationSession() = default;
 
 void SceneCollaborationSession::Update(const std::filesystem::path& project,
-                                      const std::filesystem::path& scene, ECS::World* world)
+                                      const std::filesystem::path& scene, ECS::World* world,
+                                      GameViewSnapshots* snapshots, UIElement* gameViewport)
 {
     if (m_LocalRelay && project != m_LocalRelay->Project)
         Stop();
@@ -459,7 +502,7 @@ void SceneCollaborationSession::Update(const std::filesystem::path& project,
     }
 
     const auto now = Clock::now();
-    state.Receive(now);
+    state.Receive(now, m_Directions, m_Permissions);
     if (!state.Notice.empty()) m_Notice = std::exchange(state.Notice, {});
     if (state.Ended)
     {
@@ -468,15 +511,29 @@ void SceneCollaborationSession::Update(const std::filesystem::path& project,
     }
     if (now - state.LastPresence > kLocalPresenceTimeout)
     {
+        state.Watchers = 0;
         state.Members.clear();
         state.Peers.clear();
+        m_Directions.Clear();
+        m_Directions.Ink.SetEnabled(false);
+        m_Directions.Pointers.SetEnabled(false);
     }
 
     if (scene != state.ScenePath)
     {
+        state.GameFrame.reset();
         state.ScenePath = scene;
         state.SceneKey = scene.empty() ? std::string{} :
             PathToUtf8(RelativePathUnderRoot(scene.is_absolute() ? scene : project / scene, project));
+    }
+    const bool share = snapshots && state.Watchers > 0 && !state.Closing;
+    state.GameMarkers.Update(share ? gameViewport : nullptr, m_Directions.Pointers.Others(), CursorLabels::View::Game);
+    if (!share)
+        state.GameFrame.reset();
+    else if (!state.GameFrame && now >= state.NextFrame)
+    {
+        state.GameFrame = snapshots->RequestFrame();
+        state.NextFrame = now + 1s;
     }
     const bool canSend = !state.InitialProject.empty() && now >= state.NextPoll && state.Task.IsDone();
     Json cursor = nullptr;
@@ -518,8 +575,54 @@ void SceneCollaborationSession::Update(const std::filesystem::path& project,
         state.Send(operation.c_str(), state.PendingData);
     }
     else
-        state.Send("sync", {{"session", state.Session}, {"sequence", ++state.Sequence},
-            {"cursor", std::move(cursor)}, {"cursorOnly", true}});
+    {
+        std::string operation;
+        Json request;
+        if (!state.Allows("directions") || !m_Directions.Next(operation, request))
+        {
+            operation = "sync";
+            request = {{"sequence", ++state.Sequence}, {"cursor", std::move(cursor)}, {"cursorOnly", true}};
+            if (state.Allows("directions"))
+                m_Directions.ExtendSync(request);
+            m_Directions.Ink.ExtendSync(request);
+            if (share && m_Directions.Pointers.Enabled())
+            {
+                auto* ui = gameViewport ? gameViewport->GetOwnerManager() : nullptr;
+                std::optional<Mathematics::Vector2> point;
+                if (m_Directions.Pointers.Sharing() && ui && ui->GetHoveredElement() == gameViewport &&
+                    ui->IsMousePositionKnown() && gameViewport->GetLayoutWidth() > 0 && gameViewport->GetLayoutHeight() > 0)
+                {
+                    const auto mouse = ui->GetMousePosition();
+                    point = Mathematics::Vector2{(mouse.x - gameViewport->GetLayoutX()) / gameViewport->GetLayoutWidth(),
+                                                (mouse.y - gameViewport->GetLayoutY()) / gameViewport->GetLayoutHeight()};
+                }
+                m_Directions.Pointers.ExtendSync(request, point ? &*point : nullptr);
+            }
+            if (state.GameFrame && state.GameFrame->Ready)
+            {
+                const auto& picture = *state.GameFrame;
+                if (!picture.Jpeg.empty())
+                {
+                    request["gameView"] = {{"tick", picture.Frame},
+                                           {"jpeg", Base64Encode(picture.Jpeg.data(), picture.Jpeg.size())}};
+                    state.SharedFrame = true;
+                }
+                else
+                {
+                    request["gameView"] = nullptr;
+                    state.SharedFrame = false;
+                }
+                state.GameFrame.reset();
+            }
+            else if (!share && state.SharedFrame)
+            {
+                request["gameView"] = nullptr;
+                state.SharedFrame = false;
+            }
+        }
+        request["session"] = state.Session;
+        state.Send(operation.c_str(), request);
+    }
 }
 
 std::optional<SceneCollaborationSession::BoardConnection> SceneCollaborationSession::GetBoardConnection(
@@ -536,9 +639,35 @@ bool SceneCollaborationSession::CanInvite() const
            Clock::now() - m_State->LastPresence <= kLocalPresenceTimeout;
 }
 
+bool SceneCollaborationSession::CanOpenRoom() const
+{
+    return CanInvite() && (m_State->Allows("chat") || m_State->Allows("calls"));
+}
+
+void SceneCollaborationSession::OpenRoom()
+{
+    if (DebugInputScope::Active() || !CanOpenRoom() || !m_State->PendingAction.empty() ||
+        (m_State->Operation == "companion" && m_State->Task.IsValid()))
+        return;
+
+    // Give this browser only the session's communication grants. Neither the host
+    // credential nor access to the board or the game belongs in the link.
+    Json permissions = Json::array();
+    for (const auto* name : {"chat", "calls"})
+        if (m_State->Allows(name))
+            permissions.push_back(name);
+    m_State->PendingAction = "companion";
+    m_State->PendingData = {{"role", "viewer"}, {"permissions", std::move(permissions)}};
+}
+
 bool SceneCollaborationSession::IsHost() const
 {
     return m_State && m_State->Role == "host";
+}
+
+size_t SceneCollaborationSession::GameWatchers() const
+{
+    return m_State && m_State->SharedFrame ? m_State->Watchers : 0;
 }
 
 size_t SceneCollaborationSession::ParticipantCount() const
@@ -614,6 +743,9 @@ void SceneCollaborationSession::RequestStart(UIElement& root)
                     m_Notice = "Could not open documentation in a web browser.";
             });
     }
+    for (const auto* name : {"gameView", "directions", "livePen"})
+        if (auto* box = form->FindById<Checkbox>(HashStringId(name)).Get())
+            box->SetChecked(false);
     modal->SetOnConfirm([this, form, project] {
         const auto* field = form->FindById<TextField>("SessionDisplayName"_sid).Get();
         auto name = field ? field->GetValue() : std::string{};
@@ -640,7 +772,9 @@ void SceneCollaborationSession::RequestInvite(UIElement& root)
     for (const auto* name : kPermissions)
         if (auto* box = form->FindById<Checkbox>(HashStringId(name)).Get())
         {
-            box->SetChecked(m_State->Allows(name));
+            const bool privateAccess = std::string_view{name} == "gameView" || std::string_view{name} == "directions" ||
+                                       std::string_view{name} == "livePen";
+            box->SetChecked(!privateAccess && m_State->Allows(name));
             box->SetEnabled(m_State->Allows(name));
         }
     const auto edit = form->FindById<Checkbox>("SessionAllowEdit"_sid);
@@ -697,6 +831,11 @@ void SceneCollaborationSession::ShowParticipants(UIElement& root)
 
 void SceneCollaborationSession::Stop()
 {
+    m_Directions.Clear();
+    m_Directions.Ink.SetEnabled(false);
+    m_Directions.Pointers.SetEnabled(false);
+    if (m_State)
+        m_State->GameMarkers.Update(nullptr, {}, CursorLabels::View::Game);
     if (m_State)
         for (auto* pane : SceneViewportRegistry::GetLive())
             pane->SetCollaborationCursors({});

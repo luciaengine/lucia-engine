@@ -118,6 +118,7 @@ struct GenerationTask
     UpscalePreset Upscaler{"", "", 0};
     std::string OriginalTake;
     int Steps = 30;
+    bool Silent = false;
 };
 
 struct CanvasRun

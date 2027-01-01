@@ -1,0 +1,311 @@
+<UIElement id="CreatorStudio" class="studio-overlay">
+  <UIElement id="StudioPinLayer" class="studio-pin-layer hidden">
+    <UIElement id="StudioPinSurface" class="studio-pin-surface" />
+    <UIElement id="StudioPinPoints" class="studio-pin-layer" />
+    <UIElement id="StudioPlacementPreview" class="studio-placement-preview hidden" />
+    <UIElement id="StudioPinGhost" class="studio-pin-point hidden">
+      <UIElement id="StudioPinGhostBox" class="studio-pin-drop">
+        <UIElement id="StudioPinGhostFace" class="studio-pin-dot studio-pin-selected">
+          <UIElement id="StudioPinGhostPicture" class="studio-pin-picture hidden" />
+          <UIElement id="StudioPinSymbol" class="studio-icon studio-on-accent studio-icon-pin" />
+        </UIElement>
+      </UIElement>
+    </UIElement>
+    <UIElement class="studio-pin-bottom">
+      <Label id="StudioPinHint" class="studio-glass studio-type studio-pin-hint" text="Choose a spot in the game." />
+      <UIElement class="studio-line studio-glass studio-pin-tools">
+        <Button id="PinBrowse" tooltip="Browse pins" class="studio-action studio-nav"><UIElement class="studio-icon studio-icon-pointer" /></Button>
+        <Button id="PinNew" tooltip="Pin a note, link or task" class="studio-action studio-nav"><UIElement class="studio-icon studio-icon-pin" /></Button>
+        <Button id="PinPhoto" tooltip="Place an image in the game" class="studio-action studio-nav"><UIElement class="studio-icon studio-icon-photo" /></Button>
+        <Button id="PinVoice" tooltip="Record a voice note" class="studio-action studio-nav"><UIElement class="studio-icon studio-icon-mic" /></Button>
+        <Button id="PinFile" tooltip="Attach a video, PDF or other file" class="studio-action studio-nav"><UIElement class="studio-icon studio-icon-attach" /></Button>
+        <Button id="PinUndo" tooltip="Undo the latest pin change" class="studio-action studio-nav"><UIElement class="studio-icon studio-icon-undo" /></Button>
+        <Button id="PinFinish" tooltip="Return to the command bar" class="studio-action studio-nav"><UIElement class="studio-icon studio-icon-close" /></Button>
+      </UIElement>
+    </UIElement>
+  </UIElement>
+  <UIElement class="studio-strip studio-line">
+    <UIElement class="studio-glass studio-line studio-heading">
+      <Button id="StudioClose" class="studio-action studio-line studio-brand-button" tooltip="Return to the editor layout">
+        <UIElement id="StudioBrand" class="studio-image studio-mark studio-flame" />
+        <Label class="studio-type studio-wordmark" text="Lucia" />
+      </Button>
+      <Label id="StudioTitle" class="studio-type studio-project" />
+      <Button id="StudioPlay" class="studio-action studio-line studio-state" tooltip="Start or stop Play">
+        <UIElement id="StudioPlayDot" class="studio-dot" />
+        <Label id="StudioPlayText" class="studio-type studio-state-text" text="Play" />
+      </Button>
+      <Button id="StudioBackup" class="studio-action studio-backup" tooltip="Project backups">
+        <UIElement id="StudioCloud" class="studio-icon studio-color studio-cloud" />
+        <UIElement id="StudioSyncDot" class="studio-dot studio-sync-dot hidden" />
+      </Button>
+    </UIElement>
+    <UIElement class="studio-flex" />
+    <Button id="StudioPeople" class="studio-action studio-line studio-people" tooltip="Collaborators">
+      <UIElement id="StudioSelf" class="studio-image studio-avatar studio-portrait-a" />
+      <UIElement id="StudioOther" class="studio-image studio-avatar studio-portrait-b studio-overlap hidden" />
+    </Button>
+    <Button id="StudioInvite" class="studio-glass studio-action studio-line studio-invite" tooltip="Start a shared session or invite someone">
+      <UIElement class="studio-icon studio-color studio-icon-invite" />
+      <Label class="studio-type studio-invite-text" text="Invite" />
+    </Button>
+  </UIElement>
+  <UIElement id="StudioDragArea" class="studio-drag-area" />
+  <UIElement class="studio-glass studio-rail">
+    <Button id="StudioChat" class="studio-action studio-nav" tooltip="AI Assistant and voice replies"><UIElement id="StudioIconChat" class="studio-icon studio-icon-chat" /></Button>
+    <Button id="StudioHistory" class="studio-action studio-nav studio-primary" tooltip="History and branches"><UIElement id="StudioIconHistory" class="studio-icon studio-icon-clock" /></Button>
+    <Button id="StudioPins" class="studio-action studio-nav" tooltip="Place photos, notes and files in the game"><UIElement id="StudioIconPins" class="studio-icon studio-icon-pin" /></Button>
+    <Button id="StudioFiles" class="studio-action studio-nav" tooltip="Assets and project"><UIElement id="StudioIconFiles" class="studio-icon studio-icon-files" /></Button>
+    <Button id="StudioTeam" class="studio-action studio-nav" tooltip="Team, private directions and shared drawing"><UIElement id="StudioIconTeam" class="studio-icon studio-icon-team" /></Button>
+  </UIElement>
+  <StudioWindow id="StudioRecent" class="studio-glass studio-recent">
+    <UIElement class="studio-line studio-row-heading">
+      <UIElement id="StudioRecentGrip" class="studio-line studio-grip">
+        <UIElement class="studio-icon studio-icon-clock" />
+        <Label class="studio-type studio-headline" text="History" />
+      </UIElement>
+      <Button id="StudioFilter" class="studio-action studio-filter" tooltip="Filter history">
+        <UIElement class="studio-icon studio-icon-filter" />
+      </Button>
+    </UIElement>
+    <Dropdown id="StudioFilterChoice" class="studio-choice hidden" />
+    <Label id="StudioEmpty" class="studio-type studio-copy hidden" text="Your first command, note or playtest will appear here." />
+    <Button id="StudioEvent0" class="studio-action studio-line studio-event">
+      <UIElement id="StudioAvatar0" class="studio-image studio-avatar studio-portrait-a" />
+      <UIElement class="studio-column studio-flex">
+        <Label id="StudioActor0" class="studio-type studio-actor" />
+        <UIElement class="studio-line studio-entry-line">
+          <UIElement id="StudioSource0" class="studio-icon studio-entry-icon studio-icon-mic" />
+          <Label id="StudioWhat0" class="studio-type studio-description" />
+        </UIElement>
+      </UIElement>
+    </Button>
+    <Button id="StudioEvent1" class="studio-action studio-line studio-event">
+      <UIElement id="StudioAvatar1" class="studio-image studio-avatar studio-portrait-a" />
+      <UIElement class="studio-column studio-flex">
+        <Label id="StudioActor1" class="studio-type studio-actor" />
+        <UIElement class="studio-line studio-entry-line">
+          <UIElement id="StudioSource1" class="studio-icon studio-entry-icon studio-icon-mic" />
+          <Label id="StudioWhat1" class="studio-type studio-description" />
+        </UIElement>
+      </UIElement>
+    </Button>
+    <Button id="StudioEvent2" class="studio-action studio-line studio-event">
+      <UIElement id="StudioAvatar2" class="studio-image studio-avatar studio-portrait-a" />
+      <UIElement class="studio-column studio-flex">
+        <Label id="StudioActor2" class="studio-type studio-actor" />
+        <UIElement class="studio-line studio-entry-line">
+          <UIElement id="StudioSource2" class="studio-icon studio-entry-icon studio-icon-mic" />
+          <Label id="StudioWhat2" class="studio-type studio-description" />
+        </UIElement>
+      </UIElement>
+    </Button>
+    <Button id="StudioViewAll" class="studio-action studio-line studio-all" tooltip="Trace an edit back to its request">
+      <UIElement class="studio-icon studio-icon-more" />
+      <Label class="studio-type studio-link" text="View all" />
+    </Button>
+  </StudioWindow>
+  <StudioWindow id="StudioDetails" class="studio-glass studio-details hidden">
+    <UIElement class="studio-line studio-row-heading">
+      <UIElement id="StudioDetailsGrip" class="studio-line studio-grip">
+        <UIElement class="studio-icon studio-icon-branch" />
+        <Label class="studio-type studio-headline" text="Branches" />
+      </UIElement>
+      <Button id="StudioBack" class="studio-action studio-filter" tooltip="Recent history"><UIElement class="studio-icon studio-icon-close" /></Button>
+    </UIElement>
+    <TreeView id="StudioBranches" class="studio-tree" />
+    <ScrollView id="StudioEventScroll" class="studio-event-scroll">
+      <UIElement class="studio-pin-group">
+        <Label id="StudioEventInfo" class="studio-type studio-actor" />
+        <Label id="StudioEventBody" class="studio-type studio-copy" />
+        <UIElement id="StudioPicture" class="studio-picture hidden" />
+        <Label id="StudioEvidence" class="studio-type studio-small hidden" />
+      </UIElement>
+    </ScrollView>
+    <UIElement id="StudioBranchActions" class="studio-line studio-branch-actions">
+      <Button id="StudioParent" class="studio-action studio-label-button" text="Parent" />
+      <Button id="StudioOriginal" class="studio-action studio-label-button hidden" text="Original" />
+      <Button id="StudioNextFile" class="studio-action studio-label-button hidden" text="Next file" />
+    </UIElement>
+    <Button id="StudioVariation" class="studio-action studio-label-button studio-primary" text="Ask for variation" tooltip="Reuse the request and its references in a draft" />
+  </StudioWindow>
+  <StudioWindow id="StudioPinCard" class="studio-glass studio-center studio-pin-card hidden">
+    <UIElement class="studio-line">
+      <UIElement id="StudioPinCardGrip" class="studio-line studio-grip">
+        <UIElement id="PinTypeIcon" class="studio-icon studio-color studio-icon-pin" />
+        <Label id="PinTitle" class="studio-type studio-headline studio-flex" text="New pin" />
+      </UIElement>
+      <Button id="PinTrace" class="studio-action studio-filter hidden" tooltip="View in history"><UIElement class="studio-icon studio-icon-branch" /></Button>
+      <Button id="PinCollapse" class="studio-action studio-filter" tooltip="Hide this card"><UIElement class="studio-icon studio-icon-close" /></Button>
+    </UIElement>
+    <ScrollView class="studio-backup-page">
+      <UIElement class="studio-backup-stack">
+        <UIElement id="PinLibrary" class="studio-pin-group hidden">
+          <Dropdown id="PinChoice" class="studio-choice" />
+          <Button id="PinCompleted" class="studio-action studio-pin-button" text="Show resolved" />
+        </UIElement>
+        <UIElement id="PinDetails" class="studio-pin-group hidden">
+          <UIElement class="studio-line">
+            <UIElement class="studio-image studio-avatar studio-portrait-a" />
+            <Label id="PinByline" class="studio-type studio-section-heading studio-flex" />
+          </UIElement>
+          <Label id="PinSavedText" class="studio-type studio-pin-copy" />
+        </UIElement>
+        <UIElement id="PinPreview" class="studio-picture studio-pin-preview hidden" />
+        <Label id="PinFileLabel" class="studio-type studio-files-list hidden" />
+        <Button id="PinListen" class="studio-action studio-pin-button hidden" text="Play note" />
+        <UIElement id="PinEdit" class="studio-pin-group">
+          <UIElement id="PinPurpose" class="studio-line hidden">
+            <Button id="PinReview" class="studio-action studio-pin-button" text="Review pin" />
+            <Button id="PinObject" class="studio-action studio-pin-button" text="Game object" />
+          </UIElement>
+          <UIElement id="PinDraft" class="studio-pin-group">
+            <TextField id="PinText" class="studio-destination studio-pin-field" placeholder="Leave a note here…" />
+            <UIElement class="studio-line">
+              <Button id="PinTask" class="studio-action studio-pin-button" text="Make task" />
+              <Button id="PinAddLink" class="studio-action studio-pin-button" text="Add link" />
+            </UIElement>
+            <TextField id="PinLink" class="studio-destination hidden" placeholder="https://…" />
+            <TextField id="PinPage" class="studio-destination hidden" placeholder="PDF page number" />
+          </UIElement>
+          <PromptFileDropZone id="PinDrop" class="studio-line studio-pin-attachment">
+            <Button id="PinAttach" class="studio-action studio-pin-button studio-line" tooltip="Choose a file or drop it here">
+              <UIElement class="studio-icon studio-icon-attach" />
+              <Label id="PinAttachLabel" class="studio-type" text="Choose or drop a file" />
+            </Button>
+            <Button id="PinDetach" class="studio-action studio-filter hidden" tooltip="Remove attachment"><UIElement class="studio-icon studio-icon-close" /></Button>
+          </PromptFileDropZone>
+          <UIElement id="PinAudio" class="studio-pin-group hidden">
+            <UIElement class="studio-line">
+              <Button id="PinRecord" class="studio-action studio-pin-button studio-primary" text="Record voice note" />
+              <Button id="PinStopRecording" class="studio-action studio-pin-button hidden" text="Discard recording" />
+            </UIElement>
+            <Label id="PinPrivacy" class="studio-type studio-files-list" text="Record up to one minute. Audio stays in the project." />
+          </UIElement>
+          <UIElement id="PinSize" class="studio-line hidden">
+            <Label class="studio-type studio-flex" text="Width" />
+            <Button id="PinNarrower" class="studio-action studio-nav" text="−" />
+            <Label id="PinWidth" class="studio-type" text="1.2 m" />
+            <Button id="PinWider" class="studio-action studio-nav" text="+" />
+          </UIElement>
+          <Label id="PinImageNotice" class="studio-type studio-files-list hidden" />
+        </UIElement>
+        <UIElement id="PinConversation" class="studio-pin-group hidden">
+          <Button id="PinPlaceExisting" class="studio-action studio-pin-button hidden" text="Place in game…" tooltip="Use a copy of the picture in your scene. The original pin stays here." />
+          <UIElement id="PinOpenRow" class="studio-line hidden">
+            <Button id="PinOpenFile" class="studio-action studio-pin-button hidden" text="Save a copy" />
+            <Button id="PinVisit" class="studio-action studio-pin-button hidden" text="Open link" />
+          </UIElement>
+          <Label id="PinThread" class="studio-type studio-files-list hidden" />
+        </UIElement>
+        <UIElement id="PinIdentity" class="studio-line">
+          <TextField id="PinAuthor" class="studio-destination" placeholder="Your name" />
+          <TextField id="PinReply" class="studio-destination studio-pin-reply" placeholder="Reply…" />
+          <Button id="PinSend" class="studio-action studio-nav studio-primary" tooltip="Add reply"><UIElement class="studio-icon studio-icon-arrow studio-on-accent" /></Button>
+        </UIElement>
+        <Label id="PinLocation" class="studio-type studio-files-list" />
+      </UIElement>
+    </ScrollView>
+    <Label id="PinWarning" class="studio-type studio-files-list hidden" />
+    <UIElement id="PinActions" class="studio-line">
+      <Button id="PinCancel" class="studio-action studio-pin-button" text="Cancel" />
+      <Button id="PinSave" class="studio-action studio-pin-button studio-primary" text="Pin here" />
+    </UIElement>
+    <UIElement id="PinManage" class="studio-line hidden">
+      <Button id="PinMove" class="studio-action studio-pin-button" text="Move" />
+      <Button id="PinResolve" class="studio-action studio-pin-button studio-primary" text="Resolve" />
+      <Button id="PinRemove" class="studio-action studio-filter" tooltip="Remove pin"><UIElement class="studio-icon studio-icon-trash" /></Button>
+    </UIElement>
+  </StudioWindow>
+  <StudioWindow id="StudioDrawer" class="studio-glass studio-center studio-drawer hidden">
+    <UIElement class="studio-line studio-drawer-title">
+      <UIElement id="StudioDrawerGrip" class="studio-line studio-grip">
+        <Label id="StudioDrawerName" class="studio-type studio-headline" />
+      </UIElement>
+      <Button id="StudioDismiss" class="studio-action studio-filter" tooltip="Close"><UIElement class="studio-icon studio-icon-close" /></Button>
+    </UIElement>
+    <ScrollView id="StudioBackupPage" class="studio-backup-page hidden">
+      <UIElement class="studio-backup-stack">
+        <UIElement class="studio-backup-section">
+          <Label id="StudioBackupState" class="studio-type studio-section-heading" text="Checking files…" />
+          <Label id="StudioBackupMessage" class="studio-type studio-small" />
+          <UIElement class="studio-line">
+            <Button id="StudioSaveBackup" class="studio-action studio-label-button studio-primary" text="Back up now" />
+            <Button id="StudioRefreshBackup" class="studio-action studio-label-button" text="Check again" />
+          </UIElement>
+          <Button id="StudioAutoBackup" class="studio-action studio-label-button" text="Automatic backups off" tooltip="Back up saved game files after editing stops for a few seconds" />
+          <Button id="StudioVersions" class="studio-action studio-label-button" text="Browse and restore versions" />
+        </UIElement>
+        <UIElement id="StudioDestinationCard" class="studio-backup-section">
+          <Label class="studio-type studio-section-heading" text="Git destination" />
+          <Label id="StudioWhere" class="studio-type studio-small" text="Local only" />
+          <TextField id="StudioDestination" class="studio-destination" placeholder="HTTPS Git URL or a Git folder…" />
+          <Label class="studio-type studio-small" text="Use a private repository. Backups go to a separate lucia-backup branch. Sign in through Git. Leave passwords out of this field." />
+          <UIElement class="studio-line">
+            <Button id="StudioUseRemote" class="studio-action studio-label-button" text="Connect" />
+            <Button id="StudioDisconnect" class="studio-action studio-label-button" text="Local only" />
+          </UIElement>
+          <Label id="StudioBackupWarning" class="studio-type studio-small hidden" />
+        </UIElement>
+        <UIElement class="studio-backup-section">
+          <Label id="StudioPendingCount" class="studio-type studio-section-heading" text="Pending changes" />
+          <Label class="studio-type studio-small" text="Includes game assets, scripts, project settings and package files. Private conversations, unsent notes and local caches stay on this device." />
+          <Label id="StudioPendingFiles" class="studio-type studio-files-list" />
+          <UIElement id="StudioPageControls" class="studio-line hidden">
+            <Button id="StudioPrevFiles" class="studio-action studio-label-button" text="Previous" />
+            <Label id="StudioPage" class="studio-type studio-small" />
+            <Button id="StudioNextFiles" class="studio-action studio-label-button" text="Next" />
+          </UIElement>
+        </UIElement>
+      </UIElement>
+    </ScrollView>
+    <UIElement id="StudioDrawerContent" class="studio-drawer-content" />
+  </StudioWindow>
+  <UIElement class="studio-composer-zone">
+    <StudioWindow id="StudioComposer" class="studio-glass studio-composer">
+      <UIElement class="studio-line studio-speech">
+        <Button id="StudioMic" class="studio-action studio-primary studio-mic" tooltip="Dictate a change">
+          <UIElement class="studio-icon studio-icon-mic studio-on-accent" />
+        </Button>
+        <UIElement id="StudioComposerGrip" class="studio-line studio-levels">
+          <UIElement id="StudioBar0" class="studio-bar studio-bar-0" />
+          <UIElement id="StudioBar1" class="studio-bar studio-bar-1" />
+          <UIElement id="StudioBar2" class="studio-bar studio-bar-2" />
+          <UIElement id="StudioBar3" class="studio-bar studio-bar-3" />
+          <UIElement id="StudioBar4" class="studio-bar studio-bar-2" />
+          <UIElement id="StudioBar5" class="studio-bar studio-bar-1" />
+          <UIElement id="StudioBar6" class="studio-bar studio-bar-0" />
+        </UIElement>
+        <TextField id="StudioInput" class="studio-input" placeholder="Tell Lucia what to change…" />
+        <Button id="StudioSend" class="studio-action studio-send" tooltip="Preview this change">
+          <UIElement class="studio-icon studio-color studio-icon-arrow" />
+        </Button>
+      </UIElement>
+      <UIElement id="PromptTuneBar" class="studio-column">
+        <UIElement id="StudioChooser" class="studio-line studio-options hidden">
+          <Dropdown id="PromptTuneChoice" class="studio-choice studio-flex" />
+          <Button id="StudioHud" class="studio-action studio-label-button" text="Show game UI" />
+          <Button id="StudioMark" class="studio-action studio-label-button" text="Mark game" />
+          <Button id="StudioTests" class="studio-action studio-label-button" text="Playtests" />
+          <Button id="StudioVariant" class="studio-action studio-label-button" text="Ask for variation" />
+        </UIElement>
+        <UIElement class="studio-line studio-summary">
+          <Button id="StudioControl" class="studio-action studio-control" tooltip="Select a value, mark a frame, run tests or request a variation">
+            <Label id="StudioControlLabel" class="studio-type studio-control-label" text="Choose control" />
+          </Button>
+          <Label id="StudioValues" class="studio-type studio-values" />
+          <UIElement class="studio-flex" />
+          <Button id="StudioUndo" class="studio-action studio-undo" tooltip="Undo the last change">
+            <UIElement class="studio-icon studio-icon-undo" />
+          </Button>
+          <Button id="PromptTuneAsk" class="studio-action studio-label-button studio-primary hidden" text="Ask AI" />
+          <Button id="StudioApply" class="studio-action studio-primary studio-apply" text="Apply" />
+          <Button id="PromptTuneStop" class="studio-action studio-label-button hidden" text="Stop" />
+        </UIElement>
+        <Label id="PromptTuneNotice" class="studio-type studio-notice" />
+        <Button id="PromptTuneApply" class="studio-internal" />
+      </UIElement>
+      <Button id="PromptTuneLocally" class="studio-internal" />
+    </StudioWindow>
+  </UIElement>
+</UIElement>

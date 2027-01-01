@@ -23,6 +23,7 @@ struct AssetJobEvent
         Running,
         Completed,
         Failed,
+        Cancelled,
     };
 
     Kind EventKind = Kind::Enqueued;
@@ -37,6 +38,8 @@ struct AssetJobEvent
     std::string Prompt;
     std::string License;
     std::string Error;
+    std::filesystem::path ProjectRoot;
+    std::string AssetGuid;
 };
 
 // Editor-installed scene/asset services for package modules — deliberately

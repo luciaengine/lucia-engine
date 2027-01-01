@@ -2804,6 +2804,11 @@ add_executable(ProjectPickerJobTests
 	ProjectStartupSceneTests.cpp
 	ShippedTemplateSceneTests.cpp
 	NewProjectLocationTests.cpp
+	ProjectBackupTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Projects/Creator/ProjectBackupStore.cpp
+	$<TARGET_OBJECTS:VCSIntegration>
+	ProjectRevisionTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Projects/Creator/ProjectRevisionStore.cpp
 	ProjectCatalogTests.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Projects/ProjectCatalogService.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Projects/ProjectCatalog.cpp
@@ -2817,6 +2822,7 @@ add_executable(ProjectPickerJobTests
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/EditorPaths.cpp
 )
 target_include_directories(ProjectPickerJobTests PRIVATE
+	${CMAKE_SOURCE_DIR}/Engine/Modules/VCSIntegration/Include
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
 	${CMAKE_SOURCE_DIR}/Engine/Tests
 )
@@ -3188,6 +3194,7 @@ add_executable(GameViewControllerInputTests
 	GameViewControllerInputTests.cpp
 	GameViewMovieCaptureTests.cpp
 	GameViewRecordRouteTests.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/GameView/GamePicture.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/GameView/GameViewController.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/GameView/GameViewMovieCapture.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Editor/Settings/ProjectUIScaleBinding.cpp

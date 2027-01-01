@@ -5,6 +5,7 @@
 
 #include "Components/Transform.h"
 
+#include "ECS/Component/ComponentFieldRegistry.h"
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/Component/ComponentRegistry.h"
 #include "ECS/ECSTemplates.h"
@@ -388,6 +389,72 @@ TEST(GameFeelComponent, ComponentFactoryAndSceneSchemaRoundTrip)
 
     EXPECT_TRUE(schema->Remove(world, loadedEntity));
     EXPECT_FALSE(schema->IsPresent(world, loadedEntity));
+}
+
+TEST(GameFeelSystemTests, HitstopIsAnEditableFloatAndTheNextImpactUsesTheNewSetting)
+{
+    RegisterGameFeelSceneSchemas();
+    const auto type = ECS::ComponentFieldRegistry::FindByName("GameFeel");
+    ASSERT_EQ(type, ECS::GetComponentTypeId<Components::GameFeel>());
+    const auto* field = ECS::ComponentFieldRegistry::FindField(type, "HitstopMs");
+    ASSERT_NE(field, nullptr);
+    EXPECT_EQ(field->Type, ECS::FieldTypeId::Float);
+    EXPECT_EQ(field->Offset, offsetof(Components::GameFeel, HitstopMs));
+
+    ECS::World world;
+    const auto entity = world.CreateHandle(Components::GameFeel{}, Components::Transform{});
+    GameFeelSystem system;
+    for (const float milliseconds : {65.0f, 160.0f, 65.0f})
+    {
+        world.GetComponentForWrite<Components::GameFeel>(entity)->HitstopMs = milliseconds;
+        system.Update(world, 0.01f);
+        GameFeelSystem::TriggerImpact(world, entity);
+        auto output = GameFeelSystem::GetLastOutput(world, entity);
+        ASSERT_TRUE(output);
+        const float recovery = world.GetComponent<Components::GameFeel>(entity)->HitstopRecoveryMs;
+        EXPECT_NEAR(output->HitstopRemainingSeconds, (milliseconds + recovery) * 0.001f, 0.00001f);
+        for (int tick = 0; tick < 60; ++tick)
+            system.Update(world, 0.01f);
+        EXPECT_FLOAT_EQ(GameFeelSystem::GetActiveTimeScale(world, entity), 1.0f);
+    }
+    GameFeelSystem::ReleaseEntity(world, entity);
+}
+
+TEST(GameFeelSystemTests, ATrialSamplesTheRealFreezeSeparatelyFromRecoveryAndRejectsAnOverlappingEdit)
+{
+    ECS::World world;
+    const auto entity = world.CreateHandle(Components::GameFeel{}, Components::Transform{});
+    GameFeelSystem system;
+    const auto run = [&](float milliseconds) {
+        world.GetComponentForWrite<Components::GameFeel>(entity)->HitstopMs = milliseconds;
+        auto trial = std::make_shared<ImpactTrial>();
+        trial->Run = world.GetEntityHandleRun();
+        trial->Generation = world.GetLifecycleResetGeneration();
+        trial->Entity = entity;
+        trial->RequestedMs = milliseconds;
+        EXPECT_TRUE(system.StartTrial(trial));
+        EXPECT_FALSE(system.StartTrial(std::make_shared<ImpactTrial>()));
+        for (int tick = 0; tick < 60 && !trial->Complete; ++tick)
+            system.Update(world, 0.01f);
+        EXPECT_TRUE(trial->Complete);
+        EXPECT_NEAR(trial->ObservedMs, milliseconds, 0.0001f);
+        EXPECT_FLOAT_EQ(trial->RecoveryMs, 45);
+        EXPECT_GT(trial->PeakDeformation, 0);
+        EXPECT_LT(trial->MinimumScale, 0.05f);
+        return trial->FrozenTicks;
+    };
+    EXPECT_EQ(run(65), 7u);
+    EXPECT_EQ(run(155), 16u);
+    auto stale = std::make_shared<ImpactTrial>();
+    stale->Run = world.GetEntityHandleRun();
+    stale->Generation = world.GetLifecycleResetGeneration();
+    stale->Entity = entity;
+    stale->RequestedMs = 65;
+    ASSERT_TRUE(system.StartTrial(stale));
+    system.Update(world, 0.01f);
+    EXPECT_TRUE(stale->Interrupted);
+    EXPECT_FALSE(stale->Complete);
+    GameFeelSystem::ReleaseEntity(world, entity);
 }
 
 TEST(GameFeelSystemTests, SimulationTicksTransformScaleRelativeToRestAndRespectsEnabled)

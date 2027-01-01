@@ -64,7 +64,7 @@ class CandidatePlaytestGuardTests(unittest.TestCase):
             dec_a = cpg.evaluate_candidate(
                 store,
                 d_a,
-                {"exitCode": 0, "errorCount": 0, "medianFrameMs": 14.5, "p95FrameMs": 16.2},
+                {"artifactDigest": d_a, "exitCode": 0, "errorCount": 0, "medianFrameMs": 14.5, "p95FrameMs": 16.2},
                 temporal_sequence=self._clean_temporal_sequence(),
             )
             self.assertTrue(dec_a["promoted"], dec_a["reasons"])
@@ -75,7 +75,7 @@ class CandidatePlaytestGuardTests(unittest.TestCase):
             dec_bad = cpg.evaluate_candidate(
                 store,
                 d_bad,
-                {"exitCode": 0, "errorCount": 2, "medianFrameMs": 22.0, "p95FrameMs": 30.0},
+                {"artifactDigest": d_bad, "exitCode": 0, "errorCount": 2, "medianFrameMs": 22.0, "p95FrameMs": 30.0},
                 temporal_sequence=self._clean_temporal_sequence(),
             )
             self.assertFalse(dec_bad["promoted"])
@@ -87,7 +87,7 @@ class CandidatePlaytestGuardTests(unittest.TestCase):
             dec_b = cpg.evaluate_candidate(
                 store,
                 d_b,
-                {"exitCode": 0, "errorCount": 0, "medianFrameMs": 13.8, "p95FrameMs": 15.9},
+                {"artifactDigest": d_b, "exitCode": 0, "errorCount": 0, "medianFrameMs": 13.8, "p95FrameMs": 15.9},
                 temporal_sequence=self._clean_temporal_sequence(),
             )
             self.assertTrue(dec_b["promoted"])
@@ -109,6 +109,42 @@ class CandidatePlaytestGuardTests(unittest.TestCase):
             self.assertEqual(rolled["activeDigest"], d_a)
             self.assertEqual(rolled["rolledBackFrom"], d_b)
 
+    def test_direct_reports_reject_mismatched_nonfinite_and_nonpositive_values(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = cpg.CandidateStore(root / "store")
+            digest = store.stage_candidate(self._write_dir(root / "build", {"game": "bytes"}))["artifactDigest"]
+            passing = dict(artifactDigest=digest, exitCode=0, errorCount=0, medianFrameMs=7.0, p95FrameMs=8.0)
+            for change in (dict(artifactDigest="different"), dict(artifactDigest=None), dict(errorCount=-1),
+                           dict(exitCode=False), dict(p95FrameMs=float("nan")), dict(medianFrameMs=0),
+                           dict(p95FrameMs=1), dict(medianFrameMs="-7"), dict(temporalQaPassed="false")):
+                with self.subTest(change=change):
+                    decision = cpg.evaluate_candidate(store, digest, dict(passing, **change))
+                    self.assertFalse(decision["promoted"])
+            with self.assertRaises(cpg.GuardError):
+                store.candidate_dir("../escape")
+
+    def test_recheck_file_set_and_current_generation_before_promotion(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = cpg.CandidateStore(root / "store")
+            a, b = [store.stage_candidate(self._write_dir(root / k, {"game": k}))["artifactDigest"]
+                    for k in ("a", "b")]
+
+            def decision(key):
+                return cpg.evaluate_candidate(store, key, dict(artifactDigest=key, exitCode=0, errorCount=0,
+                                                               medianFrameMs=7, p95FrameMs=9))
+
+            old = decision(a)
+            store.promote_candidate(b, decision(b))
+            with self.assertRaises(cpg.GuardError):
+                store.promote_candidate(a, old)
+            fresh = decision(a)
+            (store.candidate_dir(a) / "extra.script").write_bytes(b"changed")
+            with self.assertRaises(cpg.GuardError):
+                store.promote_candidate(a, fresh)
+            self.assertEqual(store.read_active_pointer()["activeDigest"], b)
+
     def test_temporal_qa_failure_blocks_promotion(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -125,7 +161,7 @@ class CandidatePlaytestGuardTests(unittest.TestCase):
             dec = cpg.evaluate_candidate(
                 store,
                 d,
-                {"exitCode": 0, "errorCount": 0, "medianFrameMs": 12.0, "p95FrameMs": 14.0},
+                {"artifactDigest": d, "exitCode": 0, "errorCount": 0, "medianFrameMs": 12.0, "p95FrameMs": 14.0},
                 temporal_sequence=flicker_seq,
             )
             self.assertFalse(dec["promoted"])

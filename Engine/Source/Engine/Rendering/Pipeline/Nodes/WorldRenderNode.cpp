@@ -121,8 +121,12 @@ Rendering::WorldPassViewState ReadWorldPassViewState(Engine::Renderer::RenderSer
     // The Parallax steps debug view, per view. The variant cache keeps it off every material that
     // does not march (NarrowColorPassKeywords).
     state.ParallaxStepsView = services.Views().GetViewParallaxStepsView(view.id);
-    if (const auto* surfaceBlend = services.GetFeature<Engine::Renderer::SurfaceBlendFeature>())
-        state.SurfaceBlend = surfaceBlend->ShouldRunForView(view.worldId, pp);
+    // The WebGPU profile does not ship the blend resolve and cannot
+    // multisample the R32_UINT ID attachment. Omit its material keyword too.
+    const auto* device = services.GetDevice();
+    if (const auto* blend = services.GetFeature<Engine::Renderer::SurfaceBlendFeature>();
+        blend && (!device || device->GetAPI() != Rendering::GraphicsAPI::WebGPU))
+        state.SurfaceBlend = blend->ShouldRunForView(view.worldId, pp);
     return state;
 }
 

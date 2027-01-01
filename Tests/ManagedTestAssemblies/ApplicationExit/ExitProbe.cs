@@ -15,6 +15,8 @@ public class ExitProbe : GameSystem
 
         switch (Environment.GetEnvironmentVariable("EXIT_PROBE_MODE"))
         {
+            case "Playtest":
+                return; // The Player ends this run after the last gameplay assertion.
             case "Default":
                 Application.RequestExit();
                 break;

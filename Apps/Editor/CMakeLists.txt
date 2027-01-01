@@ -216,6 +216,8 @@ set(EDITOR_SOURCES
     Source/Projects/ProjectCatalog.cpp
     Source/Projects/ProjectCatalogService.cpp
     Source/Projects/NewProjectLocation.cpp
+    Source/Projects/Creator/ProjectBackupStore.cpp
+    Source/Projects/Creator/ProjectRevisionStore.cpp
     Source/Projects/ProjectAcquisition.cpp
     Source/Projects/ProjectStartupScene.cpp
     Source/Projects/SubprocessStream.cpp
@@ -345,7 +347,6 @@ set(EDITOR_SOURCES
 	# A pooled staging view shown in any panel, with its own orbit camera.
 	Source/UI/Controls/StagingViewport.cpp
 	Source/UI/Controls/LayoutPresetToolbar.cpp
-	Source/UI/Controls/DraggableModal.cpp
 	Source/UI/Controls/EditorTopToolbar.cpp
 	Source/UI/Controls/EditorTitleBar.cpp
 	Source/UI/Controls/EditorBuildStatus.cpp
@@ -832,6 +833,10 @@ set(EDITOR_SOURCES
 	Source/DebugServer/GroundQueryDebugHandlers.cpp
     Source/DebugServer/PlacementHandlers.cpp
     Source/DebugServer/SceneLintHandlers.cpp
+    Source/Projects/Creator/CreatorMediaJobs.cpp
+    Source/Projects/Creator/CreatorBackups.cpp
+    Source/Projects/Creator/CreatorProjectCommands.cpp
+    Source/DebugServer/CreatorProjectHandlers.cpp
     Source/DebugServer/JasperToolHandlers.cpp
     Source/DebugServer/SemanticMap/SemanticMapHandlers.cpp
     Source/DebugServer/SplatDemo/SplatDemoHandlers.cpp
@@ -1288,12 +1293,21 @@ set(EDITOR_HEADERS
 set(EDITOR_SDK_SOURCES
 	# Controls that the editor packages use as well as the editor panels.
 	Source/UI/InspectorSection.cpp
+	Source/UI/Controls/DraggableModal.cpp
 	Source/Panels/ConfirmActionModal.cpp
 	Source/Editor/Registries/AssetOpenerRegistry.cpp
 	Source/UndoRedo/History/HistoryComponentTargets.cpp
 	Source/UndoRedo/History/HistoryGraph.cpp
 	Source/UndoRedo/History/HistoryValueFormatter.cpp
 	Source/UndoRedo/History/HistoryWorldRef.cpp
+	Source/GameView/GameViewSnapshots.cpp
+	Source/GameView/GameImage.cpp
+	Source/GameView/GamePicture.cpp
+	Source/GameView/GameCameraLens.cpp
+	Source/Collaboration/CursorLabels.cpp
+	Source/Collaboration/Session/SessionInk.cpp
+	Source/Collaboration/Session/SessionDirections.cpp
+	Source/GameView/GameFieldEdit.cpp
 	Source/UndoRedo/UndoRedoService.cpp
 	Source/Editor/Registries/BuildExporterRegistry.cpp
 	Source/Editor/Registries/DebugRequestGateRegistry.cpp
@@ -1509,9 +1523,7 @@ if(EMSCRIPTEN)
 	)
 	target_compile_features(WebEditor PRIVATE cxx_std_20)
 	target_link_libraries(WebEditor PRIVATE Engine Types Mathematics Noise Events AssetDatabaseSqlite EditorMiniz)
-	if(TARGET ProcThreeTreeCore)
-		target_link_libraries(WebEditor PRIVATE ProcThreeTreeCore)
-	endif()
+	target_link_libraries(WebEditor PRIVATE ProcThreeTreeCore)
 	if(TARGET nlohmann_json::nlohmann_json)
 		target_link_libraries(WebEditor PRIVATE nlohmann_json::nlohmann_json)
 	endif()
@@ -1651,11 +1663,19 @@ if(EMSCRIPTEN)
 	file(GLOB_RECURSE _ge_webeditor_procthreetree_shaders CONFIGURE_DEPENDS
 		${CMAKE_SOURCE_DIR}/Packages/procthreetree/Assets/Shaders/*)
 	if(GE_WEB_MATERIAL_COOK AND GE_PYTHON3)
+		# A single build rule launches a pool of external shader compilers.
+		# Limit that pool independently of the build system's parallelism.
+		set(GE_WEB_EDITOR_MATERIAL_JOBS "" CACHE STRING "Concurrent web editor material cooks (empty uses tool default)")
+		set(_ge_webeditor_cook_jobs)
+		if(NOT GE_WEB_EDITOR_MATERIAL_JOBS STREQUAL "")
+			list(APPEND _ge_webeditor_cook_jobs --jobs "${GE_WEB_EDITOR_MATERIAL_JOBS}")
+		endif()
 		add_custom_command(OUTPUT ${_ge_webeditor_material_stamp}
 			# Rebuilt from nothing: the cache is content-addressed, so stale
 			# siblings never collide — they ship as dead weight in the preload.
 			COMMAND ${CMAKE_COMMAND} -E rm -rf ${GE_WEB_EDITOR_MATERIAL_CACHE}
 			COMMAND ${GE_WEB_MATERIAL_COOK}
+				${_ge_webeditor_cook_jobs}
 				--project ${CMAKE_SOURCE_DIR}/Tools/Web/smoke-project
 				--scan ${CMAKE_SOURCE_DIR}/Tools/Web/ddgi-sponza-project/Assets
 				--scan-alias ddgi-sponza-project
@@ -1743,6 +1763,7 @@ if(EMSCRIPTEN)
 	set(_ge_webeditor_preload
 		"SHELL:--preload-file ${CMAKE_CURRENT_SOURCE_DIR}/Assets@/Assets"
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Engine/Modules/UI/Assets/UI@/Assets/UI"
+		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Engine/Assets/Textures/Moss/Brush.png@/Assets/Textures/Moss/Brush.png"
 		"SHELL:--preload-file ${CMAKE_SOURCE_DIR}/Engine/Assets/SkeletonProfiles@/Assets/SkeletonProfiles"
 		# The UI faces ship cut down here, and only here: full Roboto is ten
 		# faces of ~2770 codepoints each, 1.9 MB of the compressed payload,
@@ -1954,7 +1975,7 @@ if(EMSCRIPTEN)
 		set(_ge_managed_web_linker "${CMAKE_SOURCE_DIR}/Tools/Web/link_managed_editor.py")
 		set(_ge_managed_web_sources "${CMAKE_SOURCE_DIR}/Managed/Directory.Build.props")
 		foreach(source_dir Scripting.Web Scripting.Runtime Scripting.ABI Scripting.Bindings
-			ECS.ABI Common SourceGenerators/EntitySystemGenerator)
+			ECS.ABI Platform.ABI Common SourceGenerators/EntitySystemGenerator)
 			set(source_dir "${CMAKE_SOURCE_DIR}/Managed/${source_dir}")
 			file(GLOB_RECURSE managed_sources CONFIGURE_DEPENDS "${source_dir}/*.cs" "${source_dir}/*.csproj")
 			list(FILTER managed_sources EXCLUDE REGEX "/(bin|obj)/")
@@ -1965,7 +1986,7 @@ if(EMSCRIPTEN)
 		target_link_libraries(WebEditorEcsAbi PRIVATE Engine)
 		target_compile_definitions(WebEditorEcsAbi PRIVATE GE_SCRIPTING_BUILD)
 		set_target_properties(WebEditorEcsAbi PROPERTIES PREFIX "" OUTPUT_NAME "GameEngine.ECS.ABI")
-		target_link_libraries(WebEditor PRIVATE WebEditorEcsAbi)
+		target_link_libraries(WebEditor PRIVATE WebEditorEcsAbi WebScriptAbi)
 		set_property(SOURCE Source/WebMain.cpp Source/Scripting/ScriptStatusIndicator.cpp
 			Source/Panels/ProjectPicker/ProjectPickerModal.cpp
 			APPEND PROPERTY COMPILE_DEFINITIONS GE_WEB_MANAGED_EDITOR=1)
@@ -2530,12 +2551,15 @@ if(NOT GE_MOBILE AND (APPLE OR WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     if(APPLE)
         set(_ge_collaboration_dest "$<TARGET_FILE_DIR:Editor>/../Resources/Tools/SceneCollaboration")
     endif()
-    set(_ge_collaboration_files invite.mjs relay.mjs room.css room.html room.js)
+    set(_ge_collaboration_files call-media.mjs directions.mjs invite.mjs live-pen.mjs relay.mjs room.css room.html room.js)
     list(TRANSFORM _ge_collaboration_files PREPEND "${_ge_collaboration_source}/")
-    set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS "${_ge_collaboration_files}")
+    set(_ge_collaboration_logo "${CMAKE_SOURCE_DIR}/Tools/Web/lucia-editor-logo.webp")
+    set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS "${_ge_collaboration_files}" "${_ge_collaboration_logo}")
     add_custom_command(TARGET Editor POST_BUILD
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${_ge_collaboration_dest}"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${_ge_collaboration_files} "${_ge_collaboration_dest}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_ge_collaboration_dest}/../Web"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${_ge_collaboration_logo}" "${_ge_collaboration_dest}/../Web/"
         COMMENT "Staging the local collaboration relay"
         VERBATIM)
 endif()
@@ -2609,7 +2633,12 @@ if(NOT GE_MOBILE AND (WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
     set_target_properties(StageMediaWorkspaceHosts PROPERTIES FOLDER "Apps/Editor")
     add_dependencies(Editor StageMediaWorkspaceHosts)
 endif()
-set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS "${_ge_localization_assets}")
+# The host stages both package assets and the assistant prebuilt after linking.
+# An order-only dependency builds the new module but leaves the old panel in the app.
+file(GLOB_RECURSE _ge_assistant_assets CONFIGURE_DEPENDS
+    "${CMAKE_SOURCE_DIR}/Packages/ai-assistant/Assets/*")
+set_property(TARGET Editor APPEND PROPERTY LINK_DEPENDS
+    "${_ge_localization_assets}" "${_ge_assistant_assets}" "$<TARGET_FILE:GePkgModule_AiAssistantEditor>")
 
 # On Linux, the staging step above copies libGameEngine.Native.so into the exe
 # directory, but the dynamic linker loads it from cmake-build/lib/ via RPATH.

@@ -1,8 +1,11 @@
 <UIElement id="SessionInviteOptions" class="modal-content-column">
   <Checkbox id="board" text="AI Board (shared board only)" checked="true" />
-  <Checkbox id="cursors" text="Scene View cursors" />
+  <Checkbox id="cursors" text="Scene and Game View pointers" />
   <Checkbox id="edits" text="Scene edit journal" />
   <Checkbox id="chat" text="Session chat" />
-  <Checkbox id="calls" text="Voice and video calls" />
+  <Checkbox id="directions" text="Private game directions and replies" />
+  <Checkbox id="livePen" text="Live pen previews with invited participants" />
+  <Checkbox id="gameView" text="Game View during Play (one picture per second)" />
+  <Checkbox id="calls" text="Voice, video and screen sharing" />
   <Checkbox id="SessionAllowEdit" text="Allow editing shared content" />
 </UIElement>

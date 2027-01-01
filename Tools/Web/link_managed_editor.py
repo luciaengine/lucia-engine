@@ -41,6 +41,21 @@ def editor_inputs(arguments):
     return output, shell, objects, options
 
 
+def compiler_libcxx(compiler):
+    """Use the same C++ standard library as the engine's Emscripten headers."""
+    # The managed workload supplies its own linker. Its libc++ can predate
+    # symbols used by engine objects, including the exception from std::get.
+    compiler = Path(shutil.which(compiler) or compiler).resolve()
+    builder = compiler.with_name("embuilder" + (".bat" if compiler.suffix == ".bat" else ""))
+    subprocess.run([str(builder), "build", "libc++-mt"], check=True)
+    path = subprocess.check_output(
+        [str(compiler), "-pthread", "--print-file-name=libc++-mt.a"], text=True
+    ).strip()
+    if not Path(path).is_absolute() or not Path(path).is_file():
+        raise FileNotFoundError(f"Missing threaded libc++ for {compiler}")
+    return Path(path)
+
+
 def write_file(path, content):
     if not path.exists() or path.read_text() != content:
         path.write_text(content)
@@ -61,7 +76,7 @@ def write_link_inputs(build, objects, options):
     for path in dict.fromkeys(objects):
         # Mono's static P/Invoke table maps this archive's basename to the managed library.
         attributes = {"Include": str(path), "ScanForPInvokes": "false"}
-        if path.name == "GameEngine.ECS.ABI.a":
+        if path.name in {"GameEngine.ECS.ABI.a", "GameEngine.Native.a"}:
             del attributes["ScanForPInvokes"]
         ET.SubElement(items, "NativeFileReference", attributes)
     refs = build / "NativeReferences.targets"
@@ -139,6 +154,9 @@ def stage_shader_programs(material_cache, destination):
 EAGER_ASSEMBLIES = frozenset({
     "Lucia.Web.Editor.wasm",
     "System.Runtime.wasm",
+    # The first call to Program.LoadCompilerAssembly itself needs both assemblies.
+    "System.Runtime.Loader.wasm",
+    "System.Runtime.InteropServices.wasm",
     "System.Linq.wasm",
 })
 
@@ -170,7 +188,39 @@ def defer_script_compiler(boot):
     return boot[:start] + json.dumps(config, indent=2) + boot[end:]
 
 
+def defer_editor_mailbox(source):
+    # Asyncify has only one continuation per thread. Defer mailbox entry until
+    # the native editor's suspended frame or startup call returns.
+    source = replace_once(source, "var checkMailbox = () => {", """var checkMailbox = () => {
+  if (Asyncify.state !== 0 || Asyncify.currData || Asyncify.exportCallStack.length) {
+    if (Asyncify.webKitStack) Asyncify.geMailboxPending = true;
+    else setTimeout(checkMailbox, 0);
+    return;
+  }""")
+    # Background tabs can throttle a zero-delay timer for seconds. A single
+    # check drains the mailbox. Schedule it once the outer export has returned,
+    # without spinning on a suspended frame while a file dialog is open.
+    return replace_once(source, "Asyncify.maybeStopUnwind();", """Asyncify.maybeStopUnwind();
+          if (Asyncify.geMailboxPending && !Asyncify.currData && !Asyncify.exportCallStack.length && Asyncify.state === 0) {
+            Asyncify.geMailboxPending = false;
+            queueMicrotask(checkMailbox);
+          }""")
+
+
 def configure_webkit_asyncify(source):
+    # WebKit can deliver the first thread command while the managed worker
+    # is still installing its message handler. A checked-out worker owns one
+    # thread until it returns to the pool. Post that job on the load reply.
+    source = replace_once(source, "  worker.postMessage(msg, threadParams.transferList);", """  if (Asyncify.webKitStack && !worker.geLoaded)
+    worker.gePendingThread = [msg, threadParams.transferList];
+  else
+    worker.postMessage(msg, threadParams.transferList);""")
+    source = replace_once(source, "        onFinishedLoading(worker);", """        worker.geLoaded = true;
+        onFinishedLoading(worker);
+        if (worker.gePendingThread) {
+          worker.postMessage(...worker.gePendingThread);
+          delete worker.gePendingThread;
+        }""")
     # A suspension can start in a contended allocator wait. Reserve the stack
     # before editor startup so that suspending that wait never calls malloc.
     source = replace_once(source, "    var ptr = _malloc(12 + Asyncify.StackSize);",
@@ -182,7 +232,7 @@ function webKitEditorIsSuspended() {
   return Asyncify.state !== 0 || Asyncify.currData || Asyncify.exportCallStack.length;
 }
 function dispatchWebKitEditorInput(callback) {
-  if (!Asyncify.webKitStack || (!webKitEditorIsSuspended() && !webKitEditorInput.length)) callback();
+  if (!webKitEditorIsSuspended() && !webKitEditorInput.length) callback();
   else webKitEditorInput.push(callback);
 }
 if (!ENVIRONMENT_IS_PTHREAD) {
@@ -190,32 +240,33 @@ if (!ENVIRONMENT_IS_PTHREAD) {
     if (globalThis.navigator?.vendor === 'Apple Computer, Inc.') {
       Asyncify.webKitStack = _malloc(12 + Asyncify.StackSize);
       if (!Asyncify.webKitStack) throw new Error('Could not allocate the Web Editor startup stack.');
-      for (const name of [
+    }
+    // A file dialog can suspend a frame in every browser. Do not enter the
+    // suspended Wasm stack from another event until the dialog has returned.
+    for (const name of [
         'onKeydown', 'onKeyPress', 'onKeyup', 'onBlur', 'onMousemove',
         'onMouseButtonDown', 'onMouseButtonUp', 'onMouseWheel', 'onMouseenter', 'onMouseleave',
         'onGamepadConnected', 'onGamepadDisconnected', 'onCanvasResize', 'onDevicePixelRatioChange', 'onDrop',
-      ]) {
-        const handler = GLFW[name];
-        GLFW[name] = function(...args) {
-          if (!webKitEditorIsSuspended() && !webKitEditorInput.length) return handler.apply(this, args);
-          const event = args[0];
-          // A printable keydown must keep its default action to produce keypress.
-          if (name !== 'onKeydown' || event?.key === 'Backspace' || event?.key === 'Tab')
-            event?.preventDefault?.();
-          if (name === 'onDrop' && args[0]?.dataTransfer) {
-            const data = args[0].dataTransfer;
-            const files = Array.from(data.files);
-            const items = Array.from(data.items, item => {
-              const entry = item.webkitGetAsEntry?.();
-              return { webkitGetAsEntry: () => entry };
-            });
-            args[0] = {dataTransfer: {files, items}, preventDefault() {}};
-          }
-          dispatchWebKitEditorInput(() => handler.apply(this, args));
-        };
-      }
+    ]) {
+      const handler = GLFW[name];
+      GLFW[name] = function(...args) {
+        if (!webKitEditorIsSuspended() && !webKitEditorInput.length) return handler.apply(this, args);
+        const event = args[0];
+        // A printable keydown must keep its default action to produce keypress.
+        if (name !== 'onKeydown' || event?.key === 'Backspace' || event?.key === 'Tab')
+          event?.preventDefault?.();
+        if (name === 'onDrop' && args[0]?.dataTransfer) {
+          const data = args[0].dataTransfer;
+          const files = Array.from(data.files);
+          const items = Array.from(data.items, item => {
+            const entry = item.webkitGetAsEntry?.();
+            return { webkitGetAsEntry: () => entry };
+          });
+          args[0] = {dataTransfer: {files, items}, preventDefault() {}};
+        }
+        dispatchWebKitEditorInput(() => handler.apply(this, args));
+      };
     }
-
   };
   globalThis.geDispatchWebKitEditorInput = dispatchWebKitEditorInput;
   globalThis.geDeliverWebKitInput = () => {
@@ -237,15 +288,15 @@ var getCFunc = ident => {""")
                           "          var rRead = dirEntries => dispatchWebKitEditorInput(() => {")
     source = replace_once(source, "            reader.readEntries(rRead);\n          };",
                           "            reader.readEntries(rRead);\n          });")
-    # Timer nesting adds a delay to each WebKit storage proxy poll. A message
-    # yields to the browser so workers can finish without waiting for a timer.
+    # A nested timer delays every poll. Creating two new ports on every
+    # poll can starve the storage reply. Asyncify has one pending wait per
+    # thread, so the editor can reuse one channel across all of its yields.
     source = replace_once(source, "  let innerFunc = () => new Promise(resolve => setTimeout(resolve, ms));",
                           """  if (ms === 0 && Asyncify.webKitStack) {
     return Asyncify.handleAsync(() => new Promise(resolve => {
-      const channel = new MessageChannel();
+      const channel = Asyncify.webKitChannel ??= new MessageChannel();
       channel.port1.onmessage = () => {
-        channel.port1.close();
-        channel.port2.close();
+        channel.port1.onmessage = null;
         resolve();
       };
       channel.port2.postMessage(null);
@@ -254,7 +305,7 @@ var getCFunc = ident => {""")
   let innerFunc = () => new Promise(resolve => setTimeout(resolve, ms));""")
     # Keep the audio callback out of the suspended editor's WASM stack.
     processor = "\n    device.scriptNode.onaudioprocess = function(e) {\n"
-    return replace_once(source, processor, processor + """      if (Asyncify.webKitStack && webKitEditorIsSuspended()) {
+    return replace_once(source, processor, processor + """      if (webKitEditorIsSuspended()) {
         for (let channel = 0; channel < e.outputBuffer.numberOfChannels; ++channel)
           e.outputBuffer.getChannelData(channel).fill(0);
         return;
@@ -326,13 +377,7 @@ def patch_glue(framework, archive):
         raise ValueError("The pinned .NET editor data loader changed")
     # Emscripten's worker URL is emitted before the SDK fingerprints this module.
     patched = replace_once(patched, 'new URL("dotnet.native.js", import.meta.url)', 'new URL(import.meta.url)')
-    # Asyncify has only one continuation per thread. Defer mailbox entry until
-    # the native editor's suspended frame or startup call returns.
-    patched = replace_once(patched, "var checkMailbox = () => {", """var checkMailbox = () => {
-  if (Asyncify.state !== 0 || Asyncify.currData || Asyncify.exportCallStack.length) {
-    setTimeout(checkMailbox, 0);
-    return;
-  }""")
+    patched = defer_editor_mailbox(patched)
     patched = replace_once(patched, "      _emscripten_proxy_execute_queue(queue);", """
       if (Asyncify.state === 0 && !Asyncify.currData && !Asyncify.exportCallStack.length)
         _emscripten_proxy_execute_queue(queue);""".lstrip("\n"))
@@ -392,6 +437,7 @@ def main():
     # The web backend only needs the WGSL of a cooked material stage.
     reflector = FindShaderReflect(config.shaderpkg_dir)
     StripShaderPkgSpirv(reflector, sorted(config.material_cache.rglob("*.shaderpkg")))
+    objects.append(compiler_libcxx(config.link[1]))
     references = write_link_inputs(build, objects, options)
     publish = build / "publish"
     subprocess.run(
@@ -428,12 +474,40 @@ def preload_tags(framework):
     return "\n".join(tags)
 
 
+def stage_framework(publish, dest):
+    """Select the current runtime from an incremental SDK publish."""
+    boot = (publish / "dotnet.js").read_text()
+    start = boot.index("/*json-start*/") + len("/*json-start*/")
+    resources = json.loads(boot[start:boot.index("/*json-end*/", start)])["resources"]
+    files = {Path("dotnet.js")}
+    for kind, entries in resources.items():
+        if isinstance(entries, list):
+            files.update(Path(entry["name"]) for entry in entries)
+        elif kind == "satelliteResources":
+            for language, translations in entries.items():
+                files.update(Path(language) / entry["name"] for entry in translations)
+    for path in files:
+        if path.is_absolute() or ".." in path.parts or not (publish / path).is_file():
+            raise ValueError(f"Missing or invalid web editor resource {path}")
+    for path in files:
+        (dest / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(publish / path, dest / path)
+    # The SDK fingerprints its outputs and leaves older builds side by side.
+    # Limit pruning to generated framework files. Shaders are staged separately.
+    for path in dest.rglob("*"):
+        relative = path.relative_to(dest)
+        if relative.parts[0] == "shader-programs" or relative in files:
+            continue
+        if path.suffix in (".wasm", ".js", ".pdb", ".dat") and path.is_file():
+            path.unlink()
+
+
 def stage_editor(build, output, shell, project, material_cache):
     # Leave the SDK publish output intact. Incremental publish can reuse its
     # fingerprinted loader and runtime without copying them again.
     framework = build / "publish" / "wwwroot" / "_framework"
     staged_framework = output.parent / "_framework"
-    shutil.copytree(framework, staged_framework, dirs_exist_ok=True)
+    stage_framework(framework, staged_framework)
     native_packages = sorted((build / "artifacts" / "obj").glob("**/for-publish/dotnet.native.data"))
     if len(native_packages) != 1:
         raise ValueError("Expected one .NET native editor data package")

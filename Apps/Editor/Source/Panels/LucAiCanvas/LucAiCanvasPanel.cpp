@@ -3290,17 +3290,7 @@ void LucAiCanvasPanel::StartNextTask()
 
         const auto id = task.NodeId;
         m_Job = m_Channel->Submit([task = std::move(task), root = m_ProjectRoot, cancel = m_Cancel] {
-            if (task.Upscale)
-                return UpscaleCanvasMedia(task, root, *cancel);
-            if (task.OhMyGame)
-                return GenerateOhMyGameCanvasMedia(task, root, *cancel);
-            if (task.Model)
-                return GenerateCanvasModel(task, root, *cancel);
-            if (task.LocalVideo)
-                return GenerateLocalCanvasVideo(task, root, *cancel);
-            if (task.LocalImage)
-                return GenerateLocalCanvasImage(task, root, *cancel);
-            return task.Video ? GenerateCanvasVideo(task, root, *cancel) : GenerateCanvasImage(task, root, *cancel);
+            return GenerateCanvasTake(task, root, *cancel);
         });
         if (!m_Job.IsValid())
         {
@@ -3445,6 +3435,8 @@ void LucAiCanvasPanel::FinishRun()
 
 void LucAiCanvasPanel::Update()
 {
+    if (m_SpeechInput)
+        m_SpeechInput->Poll();
     const auto* manager = GetOwnerManager();
     if ((m_MoveEdit || m_FrameMove || m_FrameResize) && (!manager || !manager->IsMouseCaptured()))
     {

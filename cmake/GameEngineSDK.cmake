@@ -883,6 +883,12 @@ endif()
             -DSRC=${CMAKE_SOURCE_DIR}/Managed/ECS.ABI/bin/$<CONFIG>/GameEngine.ECS.ABI.dll
             -DDST=${sdk_output_dir}/managed -P ${_ge_sdk_managed_stage_script}
         COMMAND ${CMAKE_COMMAND}
+            -DSRC=${CMAKE_SOURCE_DIR}/Managed/Platform.ABI/bin/$<CONFIG>/GameEngine.Platform.ABI.dll
+            -DDST=${sdk_output_dir}/managed -P ${_ge_sdk_managed_stage_script}
+        COMMAND ${CMAKE_COMMAND}
+            -DSRC=${CMAKE_SOURCE_DIR}/Managed/TileMap.ABI/bin/$<CONFIG>/GameEngine.TileMap.ABI.dll
+            -DDST=${sdk_output_dir}/managed -P ${_ge_sdk_managed_stage_script}
+        COMMAND ${CMAKE_COMMAND}
             -DSRC=${CMAKE_SOURCE_DIR}/Managed/Scripting.Bindings/bin/$<CONFIG>/GameEngine.Scripting.Bindings.dll
             -DDST=${sdk_output_dir}/managed -P ${_ge_sdk_managed_stage_script}
         COMMAND ${CMAKE_COMMAND}

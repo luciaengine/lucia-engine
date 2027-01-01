@@ -3189,6 +3189,7 @@ void RegisterDebugHandlers(EditorDebugServer& server,
     RegisterGroundQueryDebugHandlers(server);
     RegisterSceneLintHandlers(server);
     RegisterJasperToolHandlers(server);
+    RegisterCreatorPlayChanges(server, app.m_PlayMode.get());
     RegisterPlacementHandlers(server, app.m_UndoRedo.get(), app.m_ChangeNotifications.get(), app.m_SceneEditor.get(), app.m_PlayMode.get());
     RegisterSemanticMapHandlers(server, app.m_SceneEditor.get(), app.m_PlayMode.get());
     RegisterSplatDemoHandlers(server, app.m_SceneEditor.get(), app.m_PlayMode.get());
@@ -8423,6 +8424,8 @@ void RegisterDebugHandlers(EditorDebugServer& server,
             result["viewId"] = static_cast<uint32_t>(game.GetViewId());
             result["source"] = "last_declared";
             result["frameIndex"] = camera->FrameIndex;
+            result["entityId"] = Editor::EntityJson(camera->Entity);
+            result["worldId"] = camera->Run.WorldId;
             result["waitingForExtraction"] = game.IsWaitingForExtraction();
             if (camera->ExposureMode == Components::ExposureMode::Auto)
             {

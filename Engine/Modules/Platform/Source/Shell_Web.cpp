@@ -60,12 +60,20 @@ EM_ASYNC_JS(char*, GeWebPickDirectoryIntoOpfs, (), {
 
     try {
         const opfsRoot = await navigator.storage.getDirectory();
-        // A second import of the same folder replaces it rather than merging
-        // into a half-updated tree.
-        try {
-            await opfsRoot.removeEntry(picked.name, { recursive: true });
-        } catch (e) {}
-        await copyInto(picked, await opfsRoot.getDirectoryHandle(picked.name, { create: true }));
+        const replace = async () => {
+            try {
+                await opfsRoot.removeEntry(picked.name, { recursive: true });
+            } catch (error) {
+                if (error.name !== 'NotFoundError') throw error;
+            }
+            await copyInto(picked, await opfsRoot.getDirectoryHandle(picked.name, { create: true }));
+        };
+        if (Module.webEditorProjects) {
+            if (!await Module.webEditorProjects.write('/project/' + picked.name, replace))
+                return 0;
+        } else {
+            await replace();
+        }
     } catch (e) {
         console.error('GeWebPickDirectoryIntoOpfs: ' + ((e && e.message) || e));
         return 0;

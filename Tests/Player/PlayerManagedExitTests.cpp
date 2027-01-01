@@ -54,6 +54,75 @@ void PrepareExitProbe(const fs::path& project, const char* mode, std::vector<std
                           {"XDG_CACHE_HOME", (project / "Profile/Cache").string()}};
 }
 
+TEST(PlayerPlaytest, HeadlessRunUsesASeparateProfileAndLeavesAnExistingReportAlone)
+{
+    const GameEngine::TestUtils::ScopedTempDir scratch(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("PlayerPlaytest"));
+    const auto& project = scratch.Path();
+    GameEngine::ProcessLaunch launch;
+    ASSERT_NO_FATAL_FAILURE(PrepareExitProbe(
+        project, "Playtest", {"--headless", "--unpaced", "--fixed-fps", "60", "--playtest", "plan.json",
+                              "--playtest-output", "report.json"}, launch));
+    std::ofstream(project / "plan.json") << R"({"steps":[{"action":"expect_entity","name":"Exit Probe"}]})";
+    const auto deadline = std::chrono::steady_clock::now() + kShutdownTimeout;
+    std::string output;
+    const auto run = [&]
+    {
+        GameEngine::CancellableShellProcess process;
+        return process.Run(launch,
+            [deadline] { return std::chrono::steady_clock::now() >= deadline; },
+            [&output](const std::string& line) { output += line + '\n'; });
+    };
+
+    const auto result = run();
+    SCOPED_TRACE(output + result.stderrTail);
+    ASSERT_FALSE(result.cancelled);
+    ASSERT_EQ(result.exitCode, 0);
+    const auto report = project / "report.json";
+    const auto receipt = nlohmann::json::parse(std::ifstream(report), nullptr, false);
+    ASSERT_TRUE(receipt.is_object());
+    EXPECT_EQ(receipt.at("passed"), true);
+    EXPECT_EQ(receipt.at("checksPassed"), 1);
+    EXPECT_EQ(receipt.at("headless"), true);
+    EXPECT_EQ(receipt.at("fixedFps"), 60);
+    EXPECT_EQ(receipt.at("planSha256").get<std::string>().size(), 64u);
+    EXPECT_TRUE(fs::is_directory(project / "PlaytestData/Saves"));
+#if LOGGER_ENABLE_FILE_LOGGING
+    EXPECT_TRUE(fs::is_directory(project / "PlaytestData/Data/PlayerManagedExitTests/Logs"));
+#endif
+
+    std::ofstream(report) << "original";
+    EXPECT_NE(run().exitCode, 0);
+    std::string contents;
+    std::ifstream(report) >> contents;
+    EXPECT_EQ(contents, "original");
+}
+
+TEST(PlayerPlaytest, ExitingBeforeTheLastAssertionDoesNotPass)
+{
+    const GameEngine::TestUtils::ScopedTempDir scratch(
+        GameEngine::TestUtils::MakeUniqueTempDirectory("PlayerInterruptedPlaytest"));
+    const auto& project = scratch.Path();
+    GameEngine::ProcessLaunch launch;
+    ASSERT_NO_FATAL_FAILURE(PrepareExitProbe(
+        project, "Default", {"--headless", "--unpaced", "--fixed-fps", "60", "--playtest", "plan.json",
+                              "--playtest-output", "report.json"}, launch));
+    std::ofstream(project / "plan.json") << R"({"steps":[{"action":"expect_entity","name":"Unreachable"}]})";
+    const auto deadline = std::chrono::steady_clock::now() + kShutdownTimeout;
+    GameEngine::CancellableShellProcess process;
+    const auto result = process.Run(launch,
+        [deadline] { return std::chrono::steady_clock::now() >= deadline; },
+        [](const std::string&) {});
+
+    ASSERT_FALSE(result.cancelled);
+    ASSERT_EQ(result.exitCode, 3);
+    const auto receipt = nlohmann::json::parse(std::ifstream(project / "report.json"), nullptr, false);
+    ASSERT_TRUE(receipt.is_object());
+    EXPECT_EQ(receipt.at("passed"), false);
+    EXPECT_EQ(receipt.at("gameExitCode"), 0);
+    EXPECT_NE(receipt.at("reason").get<std::string>().find("exited"), std::string::npos);
+}
+
 class PlayerManagedExit : public ::testing::TestWithParam<ExitScenario>
 {
 };

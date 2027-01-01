@@ -18,9 +18,10 @@ SpeechInput::~SpeechInput() = default;
 void SpeechInput::Start(Callbacks callbacks)
 {
     if (callbacks.State)
-        callbacks.State(false, "Speech input is available on macOS only");
+        callbacks.State(false, "Speech input is unavailable here. Type a change or use keyboard dictation.");
 }
 
+void SpeechInput::Poll() {}
 void SpeechInput::Finish() {}
 void SpeechInput::Cancel() {}
 

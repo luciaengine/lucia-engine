@@ -1,6 +1,7 @@
 #include "PlayerApplication.h"
 #include "PlayerWorldStream.h"
 #if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+#include "PlayerPlaytest.h"
 #include "PlayerTerrainPatch.h"
 #endif
 #include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
@@ -798,6 +799,14 @@ void PlayerApplication::Update(float64 deltaTime)
     if (auto* world = EngineCore::GetInstance().GetPrimaryWorld())
         FinishStartupResolve(*world, deltaTime);
 #if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    if (m_Playtest && !m_Playtest->Finished())
+    {
+        auto* world = m_StartupSceneRevealed && !m_StartupScene.IsPending()
+            ? EngineCore::GetInstance().GetPrimaryWorld() : nullptr;
+        m_Playtest->Update(world, GetInputSystem());
+        if (m_Playtest->Finished() && (!m_Playtest->Passed() || m_ScreenshotPath.empty()))
+            RequestExit();
+    }
     if (!m_TerrainPatchPath.empty() && !m_StartupScene.IsPending())
     {
         auto* world = EngineCore::GetInstance().GetPrimaryWorld();
@@ -942,6 +951,10 @@ void PlayerApplication::DeclareScreenshot(RuntimeFrameReadback& readback)
     // --screenshot: declare a one-shot readback of the composited frame after a
     // short warmup, counted from the frame the startup scene is ready.
     // Declared pre-Execute; the host stamps the frame's readbacks after submit.
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    if (m_Playtest && !m_Playtest->Passed())
+        return;
+#endif
     if (m_ScreenshotPath.empty() || m_ScreenshotWritten || m_ScreenshotTicket || m_StartupScene.IsPending())
         return;
     if (m_ScreenshotWarmupFrames > 0)

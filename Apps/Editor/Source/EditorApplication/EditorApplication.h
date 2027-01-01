@@ -2,6 +2,7 @@
 
 #include "Collaboration/SceneCollaborationSession.h"
 
+#include "GameView/GameViewSnapshots.h"
 #include "AssetCore/GUID.h"
 #include "Core/Application.h"
 #include "Core/DeferredActionQueue.h"
@@ -403,6 +404,7 @@ class EditorApplication : public Application
     std::unique_ptr<Editor::MarkupEditorBridge> m_MarkupBridge;
     std::unique_ptr<Editor::TileMapEditorIntegration> m_TileMapEditor;
     std::unique_ptr<Editor::SceneEditorController> m_SceneEditor;
+    Editor::GameViewSnapshots m_GameSnapshots;
     Editor::SceneCollaborationSession m_SceneCollaboration;
     // The quit prompt's Don't Save answer for the scene, recorded when that quit is requested. False for every
     // other quit: after a Save the scene is clean, and a quit that did not ask leaves the unsaved work unresolved.
@@ -608,6 +610,7 @@ class EditorApplication : public Application
     {
         std::string name;
         std::unique_ptr<DockNode> layout;
+        std::vector<std::string> packagePanels;
     };
     std::vector<LayoutPreset> m_LayoutPresets;
     int m_ActiveLayoutPresetIndex = 0; // 0 = Default preset

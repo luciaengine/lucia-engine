@@ -7,5 +7,6 @@
     <Label class="prompt-file-item-name" />
     <Label class="prompt-file-item-detail" />
   </UIElement>
+  <Button class="prompt-file-item-pen small secondary hidden" text="Pen" tooltip="Draw on a copy of this reference" />
   <Button class="prompt-file-item-remove" />
 </UIElement>

@@ -29,7 +29,7 @@
 #include "Input/KeyCodes.h"
 #include "Types/StringUtils.h"
 #if defined(GE_WEB_MANAGED_EDITOR)
-#include <emscripten/emscripten.h>
+#include "Editor/WebEditorFrame.h"
 #endif
 
 #include <algorithm>
@@ -1760,6 +1760,9 @@ void ProjectPickerModal::Update(Clock::time_point frameTime)
         }
         else
         {
+#if defined(GE_WEB_MANAGED_EDITOR)
+            Editor::FinishWebProjectChange(false);
+#endif
             HideLoading();
             UpdateCreateProjectEnabled();
             UpdateImportProjectEnabled();
@@ -2437,9 +2440,16 @@ void ProjectPickerModal::OnCreateProjectClicked()
     request.Destination = projectPath;
     request.DisplayName = projectName;
 
+#if defined(GE_WEB_MANAGED_EDITOR)
+    if (!Editor::ReserveWebProject(projectPath, /*creating=*/true))
+        return;
+#endif
     m_SelectedPath = projectPath;
     if (!m_Acquisition.Start(std::move(request)))
     {
+#if defined(GE_WEB_MANAGED_EDITOR)
+        Editor::FinishWebProjectChange(false);
+#endif
         setError("Another project is still being created.");
         return;
     }
@@ -2757,9 +2767,16 @@ void ProjectPickerModal::OnImportProjectClicked()
     request.DisplayName = entry.Name;
     request.LocalArchivePath = std::move(localArchive);
 
+#if defined(GE_WEB_MANAGED_EDITOR)
+    if (!Editor::ReserveWebProject(projectPath, /*creating=*/true))
+        return;
+#endif
     m_SelectedPath = projectPath;
     if (!m_Acquisition.Start(std::move(request)))
     {
+#if defined(GE_WEB_MANAGED_EDITOR)
+        Editor::FinishWebProjectChange(false);
+#endif
         setError("Another project is still being imported.");
         return;
     }

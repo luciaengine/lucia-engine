@@ -19,6 +19,21 @@
 
 using namespace GameEngine;
 
+TEST(NativeAotProject, GameplayScriptsCanSaveProgressAndReadTilesWithoutEditorReferences)
+{
+    NativeAotProjectDesc desc;
+    desc.ReferenceDlls = NativeAotSdkReferences("SDK/managed");
+    for (bool mobile : {false, true})
+    {
+        desc.Mobile = mobile;
+        const std::string xml = GenerateNativeAotCsprojXml(desc);
+        for (const char* api : {"Platform.ABI", "TileMap.ABI", "ECS.ABI", "Scripting.ABI", "Scripting.Bindings",
+                               "Scripting.Runtime"})
+            EXPECT_NE(xml.find(std::string("SDK/managed/GameEngine.") + api + ".dll</HintPath>"), std::string::npos);
+        EXPECT_EQ(xml.find("GameEngine.Editor."), std::string::npos);
+    }
+}
+
 TEST(NativeAotProject, CarriesTheLiveCompileLanguageSettings)
 {
     NativeAotProjectDesc desc;
@@ -104,5 +119,6 @@ TEST(NativeAotProject, OnlyACapturedCompilerEnvironmentMakesIlcLinkWithTheEnviro
     EXPECT_TRUE(none.Environment.empty());
     EXPECT_EQ(std::count(none.Arguments.begin(), none.Arguments.end(), "/p:IlcUseEnvironmentalTools=true"), 0);
     EXPECT_EQ(none.Arguments, (std::vector<std::string>{"publish", "G.csproj", "-r", std::string(kNativeAotRuntimeIdentifier),
-                                                        "-c", "Release", "/p:NativeLib=Shared", "-o", "publish"}));
+                                                        "-c", "Release", "/p:NativeLib=Shared",
+                                                        "/p:UseNativeLibPrefix=false", "-o", "publish"}));
 }

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 3,
+  "materialName": "BlueHour",
+  "lightingModel": "StandardPBR",
+  "alphaMode": "Opaque",
+  "doubleSided": false,
+  "surfaceShader": "Surfaces/standard_pbr.glsl",
+  "properties": {
+    "baseColor": [
+      0.32,
+      0.675,
+      0.96,
+      1.0
+    ],
+    "metallic": 0.0,
+    "roughness": 0.5
+  },
+  "textures": {}
+}

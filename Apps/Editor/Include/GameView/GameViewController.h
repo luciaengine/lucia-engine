@@ -44,6 +44,7 @@ struct ViewTargetsRG;
 }
 }
 
+namespace Editor { struct GameCameraFrame; struct GamePicture; }
 class GameUIHost;
 
 // Minimal Game View renderer for the Editor:
@@ -159,7 +160,15 @@ class GameViewController
         uint64_t FrameIndex = 0;
         uint32_t Width = 0;
         uint32_t Height = 0;
+        ECS::EntityHandleRun Run{};
+        ECS::EntityHandle Entity{};
+        uint64_t WorldGeneration = 0;
+        uint32_t SurfaceWidth = 0;
+        uint32_t SurfaceHeight = 0;
+        Engine::Renderer::ViewLetterbox Bars;
     };
+    bool GetCameraFrame(Editor::GameCameraFrame& frame) const;
+    bool GetPicture(Editor::GamePicture& picture) const;
     const std::optional<DeclaredCamera>& GetDeclaredCamera() const { return m_DeclaredCamera; }
 
     Rendering::ViewId GetViewId() const { return m_ViewId; }
@@ -174,6 +183,8 @@ class GameViewController
     // The HUD host this view composites, for the input chain's play-surface
     // stage. Null until the view has been rendered once (the host is created
     // lazily with the device).
+    /// Studio can hide overlay controls without suspending document updates or fullscreen menus.
+    void SetGameOverlayVisible(bool visible);
     GameUIHost* GetGameUI() const { return m_GameUI.get(); }
 
   private:
@@ -205,6 +216,8 @@ class GameViewController
     // Game View is WYSIWYG vs the Player. Warmed during editor setup so opening the
     // Game View does not pay the UI/font initialization cost on its first frame.
     std::unique_ptr<GameUIHost> m_GameUI;
+    bool m_ShowGameOverlay = true;
+    bool m_OverlayHidden = false;
     // The project's authored UI scale policy, re-applied every composite.
     Editor::ProjectUIScaleBinding m_GameUiScale;
     uint32_t m_GameUiWidth = 0;

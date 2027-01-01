@@ -381,6 +381,15 @@ GenerationResult GenerateLocalCanvasVideo(const GenerationTask& task, const std:
             return {{}, cancel.load() ? "Stopped." : "Could not apply the video’s native framing."};
     }
 
+    if (task.Silent)
+    {
+        const auto silent = clip.Folder / "silent-take.mp4";
+        if (!RunFilter(runtime, {"-nostdin", "-v", "error", "-i", PathToUtf8(output), "-map", "0:v:0",
+                "-c:v", "copy", "-an", "-movflags", "+faststart", PathToUtf8(silent)}, cancel))
+            return {{}, cancel.load() ? "Stopped." : "Could not save a silent video."};
+        output = silent;
+    }
+
     ByteBuffer bytes;
     constexpr size_t maxVideoBytes = 128 * 1024 * 1024;
     if (!ReadFileBytesShared(output, bytes, maxVideoBytes) || bytes.Size() == 0)

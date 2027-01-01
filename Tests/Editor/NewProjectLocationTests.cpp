@@ -184,3 +184,27 @@ TEST(NewProjectLocation, HardensProjectMarkersSavedLocationAndSymlinks)
     std::error_code ec;
     fs::remove_all(root, ec);
 }
+
+TEST(NewProjectLocation, CreatorGamesAreNewSiblingsAndRejectStaleDestinations)
+{
+    using GameEngine::Editor::ResolveNewGameDestination;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto parent = fs::temp_directory_path() / ("creator_games_" + std::to_string(stamp));
+    const auto root = parent / "Open";
+    fs::create_directories(root / "Assets");
+    fs::create_directories(parent / "Already empty");
+    fs::path destination;
+    std::string error;
+    ASSERT_TRUE(ResolveNewGameDestination(root, "Lantern Point", destination, error)) << error;
+    EXPECT_EQ(destination, fs::canonical(parent) / "Lantern Point");
+    for (const char* name : {"Already empty", "Open", "../Escape", ".hidden", "a/b", "sub\\dir", "D:game", " game", "game."})
+    {
+        EXPECT_FALSE(ResolveNewGameDestination(root, name, destination, error)) << name;
+        EXPECT_TRUE(destination.empty());
+    }
+    std::error_code ec;
+    fs::create_directory_symlink(parent / "missing", parent / "link", ec);
+    if (!ec)
+        EXPECT_FALSE(ResolveNewGameDestination(root, "link", destination, error));
+    fs::remove_all(parent, ec);
+}

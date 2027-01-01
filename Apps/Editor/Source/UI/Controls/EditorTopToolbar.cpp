@@ -680,12 +680,13 @@ void EditorTopToolbar::SetSessionStarted(bool started)
         m_SessionButton->SetText(started ? "End Session" : "Start Session");
 }
 
-void EditorTopToolbar::SetParticipants(size_t others, bool host)
+void EditorTopToolbar::SetParticipants(size_t others, bool host, size_t gameWatchers)
 {
     if (!m_ParticipantsButton || !m_SessionButton) return;
     ApplyHiddenClass(m_ParticipantsButton, !m_SessionStarted);
     if (!m_SessionStarted) return;
-    const auto text = "Participants (" + std::to_string(others + 1) + ")";
+    const auto text = gameWatchers ? "Watching (" + std::to_string(gameWatchers) + ")" :
+                                     "Participants (" + std::to_string(others + 1) + ")";
     if (m_ParticipantsButton->GetText() != text) m_ParticipantsButton->SetText(text);
     const char* action = host ? "End Session" : "Leave Session";
     if (m_SessionButton->GetText() != action) m_SessionButton->SetText(action);

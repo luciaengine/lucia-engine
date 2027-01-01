@@ -4,6 +4,7 @@
 #include "AssistantGate.h"
 #include "CopyReplyAction.h"
 #include "CreatorSession/CreatorSessionService.h"
+#include "CreatorSession/CreatorStudio.h"
 #include "CreatorSession/LiveTuningPanel.h"
 #include "MarkupActions.h"
 #include "PromptPanel.h"
@@ -41,6 +42,7 @@ struct AiAssistantEditorModuleRegistrar
         };
         GameEngine::Editor::EditorPanelRegistry::Get().RegisterPanel(std::move(panel));
 
+        GameEngine::AgentReplyActions::Register(GameEngine::AgentReplyActions::Variation());
         GameEngine::AgentReplyActions::Register({"copy", "Copy", "Copy the reply text", GameEngine::CopyReply, {}, false, {}});
         GameEngine::RegisterMarkupActions();
 
@@ -50,50 +52,19 @@ struct AiAssistantEditorModuleRegistrar
             GameEngine::AssistantGate::Get().AsDebugRequestGate());
 
         static GameEngine::CreatorSession::CreatorSessionEditorPlugin s_CreatorSessionPlugin;
+        s_CreatorSessionPlugin.SetWorkspaceUpdate(GameEngine::CreatorSession::UpdateStudio);
         GameEngine::Editor::EditorPluginRegistry::Get().RegisterPlugin(s_CreatorSessionPlugin);
 
         GameEngine::Editor::EditorSceneCommands::Get().SetAssetJobEventHandler(
             [](const GameEngine::Editor::AssetJobEvent& ev) {
-                auto& store = GameEngine::CreatorSession::CreatorSessionService::Get().AssetJobs();
-                std::string err;
-                switch (ev.EventKind)
-                {
-                case GameEngine::Editor::AssetJobEvent::Kind::Enqueued:
-                {
-                    GameEngine::CreatorSession::AssetJobRecord job;
-                    job.JobId = ev.JobId;
-                    job.OriginTurnId = ev.OriginTurnId;
-                    job.Provider = ev.Provider;
-                    job.TargetSlot = ev.TargetSlot;
-                    store.EnqueueJob(std::move(job), err);
-                    break;
-                }
-                case GameEngine::Editor::AssetJobEvent::Kind::Running:
-                    store.MarkJobRunning(ev.JobId);
-                    break;
-                case GameEngine::Editor::AssetJobEvent::Kind::Completed:
-                {
-                    GameEngine::CreatorSession::AssetCandidate cand;
-                    cand.CandidateId = ev.CandidateId;
-                    cand.ContentDigest = ev.ContentDigest;
-                    cand.AssetPath = ev.AssetPath;
-                    cand.SlotKind = ev.SlotKind;
-                    cand.Provider = ev.Provider;
-                    cand.Prompt = ev.Prompt;
-                    cand.License = ev.License;
-                    store.CompleteJobWithCandidate(ev.JobId, std::move(cand), err);
-                    break;
-                }
-                case GameEngine::Editor::AssetJobEvent::Kind::Failed:
-                    store.FailJob(ev.JobId, ev.Error);
-                    break;
-                }
+                GameEngine::CreatorSession::CreatorSessionService::Get().RecordAssetEvent(ev);
             });
 
         GameEngine::Editor::EditorPanelDescriptor liveTuningPanel;
         liveTuningPanel.PanelId = "LiveTuning";
         liveTuningPanel.Title = "Live Tuning";
         liveTuningPanel.AssetSourceAlias = "ai-assistant";
+        liveTuningPanel.LayoutAssetPath = "Editor/UI/panels/LiveTuningPanel.uxml";
         liveTuningPanel.StyleAssetPath = "Editor/UI/panels/LiveTuningPanel.css";
         liveTuningPanel.DefaultDockAnchorPanelId = "Inspector";
         liveTuningPanel.ShowOnTopToolbarByDefault = false;

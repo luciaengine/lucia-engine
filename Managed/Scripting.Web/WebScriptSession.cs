@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using GameEngine.Scripting.Runtime;
@@ -13,6 +14,7 @@ internal sealed class WebScriptSession : IDisposable
 {
     private readonly MetadataReference[] m_References;
     private AssemblyLoadContext? m_Context;
+    private Assembly? m_Prepared;
 
     public WebScriptSession()
     {
@@ -20,7 +22,7 @@ internal sealed class WebScriptSession : IDisposable
     }
 
     /// <summary>Returns compiler diagnostics when the project cannot start.</summary>
-    public string? Start(ulong world, IReadOnlyDictionary<string, string> sources)
+    public string? Compile(IReadOnlyDictionary<string, string> sources)
     {
         Dispose();
         if (sources.Count == 0)
@@ -29,8 +31,10 @@ internal sealed class WebScriptSession : IDisposable
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest);
         var syntax = sources.Select(source => CSharpSyntaxTree.ParseText(source.Value, parseOptions, source.Key));
         var name = "GameEngine.WebProject." + Guid.NewGuid().ToString("N");
+        // The editor and OPFS already occupy the browser thread pool. An emit waiting for
+        // parallel compiler jobs can exhaust the remaining workers and stall the frame.
         var compilation = CSharpCompilation.Create(name, syntax, m_References,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true));
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: true, concurrentBuild: false));
         var generator = new EntitySystemGenerator().AsSourceGenerator();
         CSharpGeneratorDriver.Create(new[] { generator }, parseOptions: parseOptions)
             .RunGeneratorsAndUpdateCompilation(compilation, out var generated, out var generatorDiagnostics);
@@ -49,7 +53,7 @@ internal sealed class WebScriptSession : IDisposable
             image.Position = 0;
             var assembly = context.LoadFromStream(image);
             RuntimeHelpers.RunModuleConstructor(assembly.ManifestModule.ModuleHandle);
-            GameSystemRunner.Initialize(world, assembly);
+            m_Prepared = assembly;
             m_Context = context;
             return null;
         }
@@ -61,9 +65,18 @@ internal sealed class WebScriptSession : IDisposable
         }
     }
 
+    /// <summary>Start only after the editor has applied the scene data for the registered types.</summary>
+    public void Start(ulong world)
+    {
+        if (m_Prepared == null)
+            return;
+        GameSystemRunner.Initialize(world, m_Prepared);
+        m_Prepared = null;
+    }
+
     public void Tick(float seconds)
     {
-        if (m_Context != null)
+        if (m_Context != null && m_Prepared == null)
             GameSystemRunner.Tick(seconds);
     }
 
@@ -73,6 +86,7 @@ internal sealed class WebScriptSession : IDisposable
         if (context == null)
             return;
         m_Context = null;
+        m_Prepared = null;
         try
         {
             GameSystemRunner.Shutdown();

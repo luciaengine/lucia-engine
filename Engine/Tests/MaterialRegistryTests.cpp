@@ -2554,6 +2554,18 @@ TEST_F(MaterialShaderIdentityTest, MakeShaderCacheKeyAddsPrepassCoverageEqualFor
     services.Shutdown();
 }
 
+TEST(MaterialPrewarmVariantsTest, CompatibilityDrawsNeverWarmCrossfadeColorOrDepthTails)
+{
+    Rendering::RendererProfile profile;
+    EXPECT_FALSE(SceneDrawHasCrossfadeTail(profile, 1, false));
+    EXPECT_TRUE(SceneDrawHasCrossfadeTail(profile, 1, true));
+    EXPECT_TRUE(SceneDrawHasCrossfadeTail(profile, 3, false));
+    profile.ActiveTier = Rendering::RendererProfile::Tier::Compatibility;
+    profile.UseGpuDrivenDraws = false;
+    EXPECT_FALSE(SceneDrawHasCrossfadeTail(profile, 3, false));
+    EXPECT_FALSE(SceneDrawHasCrossfadeTail(profile, 1, true));
+}
+
 // Impostors write gl_FragDepth, so their colour draws must keep Material depth testing instead of
 // EqualToPrepass with early_fragment_tests (which would compare polygon depth against offset prepass depth).
 TEST(MaterialPrewarmVariantsTest, SceneColorKeysExcludeEqualToPrepassForImpostorDepth)

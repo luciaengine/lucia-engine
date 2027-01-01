@@ -298,37 +298,7 @@ SceneViewport::~SceneViewport()
 
 void SceneViewport::SetCollaborationCursors(std::span<const CollaborationCursor> cursors)
 {
-    std::erase_if(m_CollaborationCursors, [&](const CursorLabel& marker) {
-        const bool expired = std::none_of(cursors.begin(), cursors.end(),
-            [&](const CollaborationCursor& cursor) { return cursor.Id == marker.Id; });
-        if (expired)
-            RemoveChild(marker.Widget);
-        return expired;
-    });
-    for (const auto& cursor : cursors)
-    {
-        auto marker = std::find_if(m_CollaborationCursors.begin(), m_CollaborationCursors.end(),
-            [&](const CursorLabel& label) { return label.Id == cursor.Id; });
-        if (marker == m_CollaborationCursors.end())
-        {
-            auto* widget = dynamic_cast<Label*>(Editor::ControlLayoutLoader::Mount(*this, "UI/controls/SceneViewport/CollaborationCursor.uxml"));
-            if (!widget)
-                continue;
-            widget->SetText(cursor.Name);
-            m_CollaborationCursors.push_back({cursor.Id, widget});
-            marker = std::prev(m_CollaborationCursors.end());
-        }
-
-        const Mathematics::Vector2 position{
-            std::round(cursor.Position.x * GetLayoutWidth()),
-            std::round(cursor.Position.y * GetLayoutHeight())};
-        if (marker->PixelPosition.x == position.x && marker->PixelPosition.y == position.y)
-            continue;
-        marker->PixelPosition = position;
-        marker->Widget->Style()
-            .Set(GameEngine::Style::PositionLeft, StyleLength::Px(position.x))
-            .Set(GameEngine::Style::PositionTop, StyleLength::Px(position.y));
-    }
+    m_CollaborationCursors.Update(this, cursors, Editor::CursorLabels::View::Scene);
 }
 
 void SceneViewport::SetSlot(const std::string& slot)

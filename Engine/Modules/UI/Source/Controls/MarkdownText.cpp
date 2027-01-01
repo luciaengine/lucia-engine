@@ -590,6 +590,31 @@ std::string MarkdownText::GetSelectedText() const
     }
     return out;
 }
+std::string MarkdownForSpeech(std::string_view markdown)
+{
+    const auto document = UIParsing::MarkdownParser::Parse(markdown);
+    std::string text;
+    for (const auto& block : document.Blocks)
+    {
+        if (block.Inlines.empty())
+            continue;
+        std::string line;
+        for (const auto& span : block.Inlines)
+        {
+            if (!span.Url.empty() && span.Text == span.Url)
+                continue;
+            line += span.Text;
+        }
+        if (const auto words = TrimWhitespaceView(line); !words.empty())
+        {
+            if (!text.empty())
+                text += '\n';
+            text += words;
+        }
+    }
+    return text;
+}
+
 void MarkdownText::SetMarkdown(std::string_view markdown)
 {
     MarkdownDocument document = UIParsing::MarkdownParser::Parse(markdown);

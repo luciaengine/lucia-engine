@@ -157,3 +157,32 @@ TEST(ProjectAcquisition, RefusesToOverwriteOrNestInsideExistingProject)
     std::error_code ec;
     fs::remove_all(root, ec);
 }
+
+TEST(ProjectAcquisition, AnUnattendedRequestCannotAdoptAnEmptyFolderThatAppearedAfterValidation)
+{
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto root = fs::temp_directory_path() / ("creator_acquire_" + std::to_string(stamp));
+    fs::create_directories(root / "claimed");
+    fs::create_directories(root / "user");
+    SetUserDataRoot((root / "user").string().c_str());
+    JobSystem::WorkStealingThreadPool pool(1);
+    ProjectAcquisition acquisition(pool);
+    ProjectAcquireRequest request;
+    request.DisplayName = "Created";
+    request.RequireNewDestination = true;
+    request.Destination = root / "claimed";
+    ASSERT_TRUE(acquisition.Start(request));
+    ProjectAcquireStatus status;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        if (acquisition.Poll(status) && status.State != ProjectAcquireState::Running)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    EXPECT_EQ(status.State, ProjectAcquireState::Failed);
+    EXPECT_TRUE(fs::is_empty(request.Destination));
+    SetUserDataRoot(nullptr);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}

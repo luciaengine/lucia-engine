@@ -37,6 +37,8 @@ struct ProjectAcquireRequest
     // Zip sources only: a .zip already on disk (Import → Archive). When set,
     // the worker extracts it directly instead of downloading Source.Url.
     std::filesystem::path LocalArchivePath;
+    // Unattended creation must claim a fresh directory, even if an empty one appeared since validation.
+    bool RequireNewDestination = false;
 };
 
 struct ProjectAcquireStatus

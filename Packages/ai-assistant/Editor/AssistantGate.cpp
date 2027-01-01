@@ -322,6 +322,12 @@ DebugRequestVerdict DecideAssistantCall(AssistantMode mode, std::string_view req
     const std::string name(tool->Name);
     if (tool->Class == AssistantToolClass::Denied)
         return Refuse(name + " is not available to the assistant: " + std::string(tool->DeniedReason) + ".");
+    if (tool->Name == "click_element")
+    {
+        const auto button = StringParam(arguments, "elementId");
+        if (button == "IntentKeep" || button == "IntentReject")
+            return Refuse("Project proposals are reviewed by the creator in Live Tuning.");
+    }
     if (tool->Name == "take_screenshot" && arguments && arguments->is_object() &&
         arguments->value("allowWindowCapture", false))
         return Refuse("Window captures are not available to the assistant, only the editor's own rendered "

@@ -23,6 +23,11 @@ namespace GameEngine
 struct EditorContext;
 class UIElement;
 class UIManager;
+namespace Mathematics
+{
+struct WorldRay;
+struct WorldPosition;
+}
 namespace Rendering::RenderGraph
 {
 class RGFrame;
@@ -32,6 +37,11 @@ struct RGTexture;
 
 namespace GameEngine::Editor
 {
+struct GameCameraFrame;
+struct GamePicture;
+class GameViewSnapshots;
+class SessionDirections;
+class IProjectBackups;
 class EditorChangeNotifications;
 class EditorModuleRegistries;
 class UndoRedoService;
@@ -115,6 +125,23 @@ struct NativePanelHost
     float UiScale = 1.0f;
 };
 
+/// Access to the main game surface without moving or focusing an OS window.
+struct GameWorkspace
+{
+    std::function<UIElement*()> MainRoot;
+    std::function<UIElement*(const std::string&)> Panel;
+    std::function<void(bool)> ShowGameOverlay;
+    IProjectBackups* Backups = nullptr;
+    std::function<void()> TogglePlay;
+    std::function<void()> Undo;
+    std::function<void(UIElement&)> Invite;
+    std::function<size_t()> ParticipantCount;
+    std::function<bool()> CanOpenRoom;
+    std::function<void()> OpenRoom;
+    std::function<bool(GamePicture&)> GetPicture;
+    std::function<bool(const Mathematics::WorldRay&, Mathematics::WorldPosition&)> PickSurface;
+};
+
 struct EditorHostServices
 {
     using RenderGraphTickFn =
@@ -126,6 +153,8 @@ struct EditorHostServices
     std::function<void(uint64_t handle)> UnregisterRenderGraphTick;
     std::function<std::vector<uint64_t>()> SelectedEntityIds;
     std::function<bool()> CanWriteScene;
+    UndoRedoService* Undo = nullptr;
+    std::function<bool(GameCameraFrame&)> GetGameViewCamera;
     std::function<bool()> IsPlayingOrPaused;
     std::function<bool()> IsPaused;
     std::function<bool(uint64_t windowId, uint32_t& outW, uint32_t& outH)> GetViewportSize;
@@ -142,6 +171,9 @@ struct EditorHostServices
     std::function<bool(std::string_view)> IsModuleAvailable;
     // Empty while a Lucia modal covers this window or the manager is unmounted.
     std::function<NativePanelHost(UIManager*)> NativeHostForPanel;
+    SessionDirections* Directions = nullptr;
+    GameViewSnapshots* GameSnapshots = nullptr;
+    GameWorkspace Workspace;
 };
 
 /// The answer of a plugin command that waits on work off the main thread. The debug server

@@ -73,6 +73,13 @@ TEST(WorkspaceIdTests, AnAsciiRootKeepsItsId)
     const std::string expected = "4f0f32b2d64db3f9";
 #endif
     EXPECT_EQ(WorkspaceId::Compute(root), expected);
+#ifndef _WIN32
+    // Reopening a browser project must find the same settings and backup index.
+    const std::filesystem::path webRoot = PathFromUtf8("/project/Lantern Point");
+    EXPECT_EQ(WorkspaceId::Compute(webRoot), "ee7b4675764073c4");
+    EXPECT_EQ(WorkspaceId::Compute(root), expected);
+    EXPECT_EQ(WorkspaceId::Compute(webRoot), "ee7b4675764073c4");
+#endif
 }
 
 // A root with letters outside ASCII (Greek, CJK and one letter outside the basic plane) hashes its

@@ -36,8 +36,12 @@ class LiveTuningRegistry
 {
 public:
     bool RegisterKey(TuningKeyDescriptor descriptor, std::string& outError);
+    void RemoveKey(std::string_view keyId);
+    uint64_t Generation() const { return m_Generation; }
     const TuningKeyDescriptor* FindKey(std::string_view keyId) const;
     std::vector<TuningKeyDescriptor> ListKeys(std::string_view categoryFilter = {}) const;
+
+    static bool Normalize(const TuningKeyDescriptor& key, double raw, bool snapToStep, double& value);
 
     /// Clamps `rawValue` to [MinValue, MaxValue], snaps to Step when `snapToStep` is true,
     /// and returns a typed EditCommand tagged with `gestureId` for single-step undo coalescing.
@@ -54,12 +58,16 @@ public:
     nlohmann::json ToJson(std::string_view categoryFilter = {}) const;
 
 private:
+    uint64_t m_Generation = 0;
     std::vector<TuningKeyDescriptor> m_Keys;
 };
 
-/// Playtest feedback envelope bound to exact playable state (checkpoint + artifact digest).
+bool IsFeedbackSeverity(std::string_view severity);
+
+/// Bind a note to one recorded encounter or a checkpoint and its artifact.
 struct PlaytestFeedbackEnvelope
 {
+    std::string ReportId;
     std::string FeedbackId;
     std::string Author;
     std::string Note;

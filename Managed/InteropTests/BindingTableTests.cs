@@ -23,6 +23,15 @@ namespace GameEngine.ManagedInteropTests
             return 0;
         }
 
+        /// <summary>Native sizeof includes the tail padding after the last pointer on wasm32.</summary>
+        [TestCase(35, 4, 160u)]
+        [TestCase(34, 4, 152u)]
+        [TestCase(35, 8, 296u)]
+        public void TableSizeIncludesNativeAlignment(int entries, int pointerBytes, uint expected)
+        {
+            Assert.That(BindingTable.SizeBytes(entries, pointerBytes), Is.EqualTo(expected));
+        }
+
         /// <summary>A table of one entry, with the served hash.</summary>
         [SetUp]
         public void WriteTable()

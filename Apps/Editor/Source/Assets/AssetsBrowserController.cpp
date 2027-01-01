@@ -1352,6 +1352,10 @@ void AssetsBrowserController::Initialize(TreeView* tree, GridView* grid, ListVie
             }
             // Polyhaven root: show type nodes (HDRIs, Textures, Models) as virtual folders
             if (m_TreeProvider->IsPolyhaven(id)) {
+#if defined(__EMSCRIPTEN__)
+                // A browser project can run offline. Fetch only when the catalog is opened.
+                SchedulePolyhavenCategoriesLoad(m_Context, m_TreeProvider.get(), m_Tree, m_Alive);
+#endif
                 ClearPresetSelection();
                 if (m_SmartFolderController)
                     m_SmartFolderController->ClearSelection();
@@ -3057,9 +3061,11 @@ void AssetsBrowserController::SetAssetsRoot(const std::filesystem::path& dir)
         m_TreeProvider->SetOnlineAssetsAtTop(atTop);
     }
 
+#if !defined(__EMSCRIPTEN__)
     // Load Poly Haven categories into the tree as directories (All, Aerial, Brick, ... under HDRIs/Textures/Models)
-    if (m_TreeProvider && m_Tree && m_TreeProvider->GetOnlineAssetsEnabled())
+    if (m_TreeProvider && m_Tree && m_TreeProvider->GetOnlineAssetsEnabled() && m_TreeProvider->GetPolyHavenEnabled())
         SchedulePolyhavenCategoriesLoad(m_Context, m_TreeProvider.get(), m_Tree, m_Alive);
+#endif
 
     // Subscribe to file watching for auto-refresh. The logic is the same for
     // the Assets root and any subfolder: when a change happens directly in the
@@ -5691,7 +5697,13 @@ namespace
 {
     constexpr size_t kPolyhavenBatchSize = 50;
 
+    // FetchCategories already retries a request. Do not keep a browser
+    // worker retrying the same unavailable catalog for another nine rounds.
+#if defined(__EMSCRIPTEN__)
+    constexpr int kScheduleCategoriesMaxRounds = 1;
+#else
     constexpr int kScheduleCategoriesMaxRounds = 10;
+#endif
     constexpr int kScheduleCategoriesRoundDelaySeconds = 3;
 }
 

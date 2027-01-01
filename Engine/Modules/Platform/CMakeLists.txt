@@ -44,15 +44,15 @@ list(APPEND PLATFORM_SOURCES Source/Process.cpp)
 # store itself per platform below. The Linux store is chosen where libsecret is probed.
 list(APPEND PLATFORM_SOURCES Source/SecretStore/SecretStore.cpp)
 
-# Speech input (Platform/SpeechInput.h): the Speech framework on macOS, a stub that reports it
-# unavailable everywhere else.
+# Desktop speech uses the system recognizer and synthesizer on macOS.
 if(APPLE AND NOT GE_MOBILE)
-	list(APPEND PLATFORM_SOURCES Source/SpeechInput_mac.mm)
-	# The one ARC file in the module: its session object owns AVFoundation and Speech objects
-	# across blocks, which manual retain/release would have to track by hand.
-	set_source_files_properties(Source/SpeechInput_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+	list(APPEND PLATFORM_SOURCES Source/Speech/SpeechInput_mac.mm Source/Speech/SpeechOutput_mac.mm)
+	# ARC keeps the speech objects alive across callbacks.
+	set_source_files_properties(Source/Speech/SpeechInput_mac.mm Source/Speech/SpeechOutput_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+elseif(EMSCRIPTEN)
+    list(APPEND PLATFORM_SOURCES Source/Speech/Speech_Web.cpp)
 else()
-    list(APPEND PLATFORM_SOURCES Source/SpeechInput_Stub.cpp)
+    list(APPEND PLATFORM_SOURCES Source/Speech/SpeechInput_Stub.cpp Source/Speech/SpeechOutput_Stub.cpp)
 endif()
 
 # Images on the clipboard (Platform/Clipboard.h, ReadClipboardImage): read on Windows and macOS, a stub

@@ -600,3 +600,11 @@ MarkdownText* BuildReply(UITesting::IsolatedUIFixture& fixture, float contentSca
 }
 
 } // namespace
+
+TEST(MarkdownTextTests, SpeechUsesTheVisibleProseAndSkipsFencedCodeAndLinksToFiles)
+{
+    EXPECT_EQ(MarkdownForSpeech("**Voyage ready.**\n\n- Read [the notes](file:///temp/name).\n\n"
+                                "~~~cpp\nint count = 8;\n~~~\n\nTurn at the buoy."),
+              "Voyage ready.\nRead the notes.\nTurn at the buoy.");
+    EXPECT_TRUE(MarkdownForSpeech("~~~\ncode only\n~~~").empty());
+}

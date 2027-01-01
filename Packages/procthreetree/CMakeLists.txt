@@ -94,8 +94,12 @@ target_compile_features(ProcThreeTreeCore PUBLIC cxx_std_20)
 target_include_directories(ProcThreeTreeCore
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/Core")
-target_compile_definitions(ProcThreeTreeCore PUBLIC
-    GE_PROCTHREETREE_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+# Web exports resolve the catalog atlas under the preloaded /Packages mount.
+if(EMSCRIPTEN)
+    target_compile_definitions(ProcThreeTreeCore PUBLIC GE_PROCTHREETREE_SOURCE_ROOT="/")
+else()
+    target_compile_definitions(ProcThreeTreeCore PUBLIC GE_PROCTHREETREE_SOURCE_ROOT="${CMAKE_SOURCE_DIR}")
+endif()
 target_link_libraries(ProcThreeTreeCore
     PUBLIC
         Engine

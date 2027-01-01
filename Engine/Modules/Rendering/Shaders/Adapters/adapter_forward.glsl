@@ -772,6 +772,9 @@ vec4 textureLod(GE_MaterialTexture t, vec2 uv, float lod)
 #if defined(LIGHTING_MODEL_STANDARD_PBR) && defined(GE_SHADES_SCENE_COLOUR) && !defined(GE_USER_PARTICLE_LIT) \
     && !defined(GE_SCENECOLOR_GRAB) && !defined(GE_SURFACE_HAS_CUSTOM_WATER)
 #define GE_APPLY_ALLWEATHER_RAIN_SKIN
+#if defined(GE_COMPAT_PROFILE) || defined(ALPHA_TEST) || defined(GE_LOD_CROSSFADE) || defined(GE_DEPTH_PIXELATION_BAND)
+#define GE_RAIN_EARLY_DERIVATIVES
+#endif
 #include "../Includes/water_weather.glsl"
 #include "../Includes/allweather_rain_skin.glsl"
 #endif
@@ -883,8 +886,8 @@ void main()
     ge_prepassReceiverDepth = gl_FragCoord.z;
     ge_prepassReceiverDepthGradient = vec2(dFdx(gl_FragCoord.z), dFdy(gl_FragCoord.z));
 #endif
-#if defined(GE_APPLY_ALLWEATHER_RAIN_SKIN) && (defined(ALPHA_TEST) || defined(GE_LOD_CROSSFADE) || defined(GE_DEPTH_PIXELATION_BAND))
-    // Hoist position and custom rain-chart UV derivatives ahead of any alpha-test or crossfade discard for WGSL/Tint conformance.
+#ifdef GE_RAIN_EARLY_DERIVATIVES
+    // WGSL requires gradients before nonuniform lighting branches as well as discards.
     vec3 awPosDx = vec3(0.0);
     vec3 awPosDy = vec3(0.0);
   #ifdef GE_SURFACE_RAIN_CHART
@@ -1684,7 +1687,7 @@ void main()
     // Uniform branch on world weather state keeps screen derivatives valid across quads.
     if (GE_FORWARD_WEATHER_RAIN_SKIN && Light.uClimate.w > 0.5 && Light.uClimate.y > 0.001)
     {
-  #if !(defined(ALPHA_TEST) || defined(GE_LOD_CROSSFADE) || defined(GE_DEPTH_PIXELATION_BAND))
+  #ifndef GE_RAIN_EARLY_DERIVATIVES
         vec3 awPosDx = dFdx(vPosRel);
         vec3 awPosDy = dFdy(vPosRel);
     #ifdef GE_SURFACE_RAIN_CHART

@@ -33,6 +33,9 @@ struct PlayerRunOptions
     std::filesystem::path ScreenshotPath;
     /// --write-movie: output video path; empty when not recording.
     std::filesystem::path MoviePath;
+    /// --playtest and --playtest-output: a game encounter and its fresh result file.
+    std::filesystem::path PlaytestPath;
+    std::filesystem::path PlaytestOutputPath;
     /// --benchmark: the benchmark plan to run; empty for a normal run.
     std::filesystem::path BenchmarkPlanPath;
     /// --benchmark-output: where the benchmark run writes its result.
@@ -50,7 +53,9 @@ struct PlayerRunOptions
 /// Relative file arguments resolve against `launchFolder`, the folder the command ran in.
 /// Parses --headless, --fixed-fps, --unpaced, --quit-after, --silent-audio, --start-unfocused,
 /// --config, --asset-root, --screenshot, --write-movie, --texture-list, --file-open-list,
-/// --benchmark and --benchmark-output.
+/// --benchmark and --benchmark-output, --playtest and --playtest-output.
+/// A playtest controls the run length. It accepts a final screenshot, or runs without a display
+/// using only game input and world checks. It cannot run during a benchmark or movie capture.
 /// Nullopt, with the reason and its fix logged, when the command line is refused: a --quit-after
 /// that is not a non-negative frame count; an output/file flag with no path; --unpaced without
 /// --headless; --benchmark without both paths, with --headless or with --quit-after (the plan sets

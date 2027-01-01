@@ -159,6 +159,10 @@ struct ProviderCapabilities
     /// The provider's program runs in the project's folder and can read its files itself, so a
     /// `<folder>` tag in a prompt leads it somewhere (PromptFiles::FoldersSendRefusal).
     bool ReadsProjectFiles = false;
+    /// A path-only connection can open project pictures but cannot receive a paste or a video sheet.
+    bool RequiresProjectImages = false;
+    /// Zero leaves the number of pictures to the editor's prompt limit.
+    size_t MaxImages = 0;
 };
 
 /// How a tool call the provider reported ended in an error.

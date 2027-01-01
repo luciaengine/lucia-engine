@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using System.Text;
 using GameEngine.Interop;
 
@@ -43,10 +42,8 @@ namespace GameEngine.ECS.Internal
             {
                 try
                 {
-                    nint library = NativeEngineLibrary.Load(null, out _);
-                    return NativeLibrary.TryGetExport(library, "GE_GetLastScriptError", out nint export)
-                        ? (delegate* unmanaged[Cdecl]<byte*, int, int*, int>)export
-                        : null;
+                    nint export = NativeEngineLibrary.ScriptExport("GE_GetLastScriptError", out _);
+                    return (delegate* unmanaged[Cdecl]<byte*, int, int*, int>)export;
                 }
                 catch (DllNotFoundException)
                 {

@@ -88,12 +88,17 @@ std::string GenerateAccentColorCSS(uint32_t accentColor)
                                   std::to_string(accentColor & 0xFF);
     const std::string accentHex = FormatHexColor(accentColor, HexColorForm::Rgb);
 
+    // Use the higher contrast foreground for an opaque accent surface.
+    const float luminance = ColorUtils::LinearRec709Luminance(ColorUtils::ArgbToLinear(accentColor));
+    const std::string ink = luminance > 0.20f ? "#071829" : "#ffffff";
+
     // Only the :root token overrides are dynamic. Every accent-driven rule
     // lives in the static theme stylesheets and consumes these variables
     // (tokens.css declares the defaults), so changing the accent is a
     // variable redefinition, never a second copy of the rules.
     return ":root { "
            "--ui_color_accent: " + accentHex + "; "
+           "--ui_color_on_accent: " + ink + "; "
            "--ui_color_accent_highlight: rgba(" + accentRgb + ", 0.3); "
            "--ui_color_accent_translucent: rgba(" + accentRgb + ", 0.2); "
            "--ui_color_accent_glow: rgba(" + accentRgb + ", 0.5); "

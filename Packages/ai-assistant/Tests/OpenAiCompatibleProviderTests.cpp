@@ -1,3 +1,4 @@
+#include "PromptFiles/PromptFiles.h"
 #include "Providers/CancelToken.h"
 #include "Providers/OpenAiChatStream.h"
 #include "Providers/LocalServerScan.h"
@@ -255,6 +256,44 @@ TEST(OpenAiCompatibleProviderTests, TheScanFindsTheServersThatAnswer)
     EXPECT_EQ(found[0].Name, "TensorFold");
     EXPECT_EQ(found[0].BaseUrl, answering);
 }
+TEST(OpenAiCompatibleProviderTests, VisualSteeringSendsThePicturesAndRefusesAnExplicitTextOnlyModel)
+{
+    for (const bool vision : {true, false})
+    {
+        FakeApiKeyStore keys;
+        LoopbackServer server([vision](LoopbackServer& self, SocketHandle client) {
+            if (self.LastRequest().starts_with("GET "))
+            {
+                const auto types = vision ? R"(["text","image"])" : R"(["text"])";
+                const std::string body = std::string(R"({"data":[{"id":"local","input_types":)") + types + "}]}";
+                LoopbackServer::Send(client, JsonAnswer("200 OK", body));
+            }
+            else
+                LoopbackServer::Send(client, ChunkedHead() + Chunk(kRecordedReply) + "0\r\n\r\n");
+        });
+        OpenAiCompatibleProvider provider(keys.Store("test", ApiKeyStore::kEndpointSlot), server.Url("/v1"), "local");
+        const std::vector<PromptFile> pictures{{.Name = "wake.mp4", .Kind = PromptFileKind::Image,
+            .MediaType = "image/png", .Bytes = "wave", .FrameTimesMs = {25, 30, 35, 40, 45, 50}}};
+        EXPECT_TRUE(provider.Capabilities().SendsImages);
+        AgentTurnRequest request;
+        request.UserText = "Follow the wake.\n" + PromptFiles::Blocks(pictures);
+        request.Images = pictures;
+        RecordingTurnEvents events;
+        provider.RunTurn(request, events, CancelToken{});
+        if (vision)
+        {
+            EXPECT_EQ(events.Result.Outcome, TurnOutcome::Succeeded) << events.Result.Error;
+            EXPECT_NE(server.LastRequest().find("data:image/png;base64,d2F2ZQ=="), std::string::npos);
+            EXPECT_NE(server.LastRequest().find("frames-ms"), std::string::npos);
+        }
+        else
+        {
+            EXPECT_EQ(events.Result.Outcome, TurnOutcome::Failed);
+            EXPECT_TRUE(server.LastRequest().starts_with("GET "));
+        }
+    }
+}
+
 // A server started without TensorFold Bar lists its model by name: a FirstListed provider asks
 // for that model, and its check has no Model step.
 TEST(OpenAiCompatibleProviderTests, AFirstListedProviderAsksForTheServersFirstModel)

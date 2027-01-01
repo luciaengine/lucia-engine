@@ -670,6 +670,7 @@ GameFeelOutput ImpactJuiceController::Evaluate() const
     GameFeelOutput out;
     out.EffectiveDt = m_LastEffectiveDt;
     out.TimeScale = m_Hitstop.GetTimeScale();
+    out.FreezeRemainingSeconds = m_Hitstop.GetFreezeRemainingSeconds();
     out.HitstopRemainingSeconds = m_Hitstop.GetRemainingSeconds();
     out.HitstopActive = m_Hitstop.IsActive();
     out.VisualScale = m_SquashStretch.GetScale();

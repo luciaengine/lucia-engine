@@ -18,6 +18,8 @@ PlayerWorldStream.h
 PlayerTerrainPatch.cpp
 PlayerTerrainPatch.h
 
+PlayerPlaytest.cpp
+PlayerPlaytest.h
 PlayerRunOptions.cpp
 PlayerRunOptions.h
 PlayerTextureList.cpp

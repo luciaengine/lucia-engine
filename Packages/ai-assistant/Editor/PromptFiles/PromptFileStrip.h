@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -24,6 +25,7 @@ namespace GameEngine
 {
 struct PromptFileItemLook;
 struct PromptFileLoad;
+namespace Editor { struct GameViewSnapshot; class SessionInk; }
 class ScrollView;
 
 /// The files for the next prompt, one item each, above the prompt (`<PromptFileStrip>` in
@@ -60,7 +62,17 @@ public:
     /// picked image is (PromptFiles::FromClipboard), or shows why it cannot. False when the clipboard
     /// holds no image, so that the paste does what it does without one.
     bool PasteImage();
+    /// Adds a guest image explicitly reviewed in the team panel, without touching the clipboard.
+    bool AddRoomPreview(std::shared_ptr<const std::vector<uint8_t>> image);
 
+    /// Opens an editable copy of a freshly captured Game View. Adding it does not send the prompt.
+    /// Restore the exact files of an earlier request into an empty draft.
+    bool Restore(std::vector<PromptFile> files);
+    bool Empty() const { return m_Entries.empty() && !m_Marking; }
+
+    void MarkFrame(const Editor::GameViewSnapshot& frame);
+    using InkRoom = Editor::SessionInk* (*)();
+    void SetInkRoom(InkRoom room) { m_InkRoom = room; }
     /// The files read so far, in the order they were added.
     std::vector<PromptFile> Files() const;
     /// A file is still being read; a prompt waits for it.
@@ -95,8 +107,10 @@ private:
 
     std::string AddRefusal(const std::filesystem::path& path, const std::optional<std::string>& name) const;
     std::string CountRefusal(const std::string& name) const;
+    void MarkPicture(const std::filesystem::path& path, const PromptFile& image);
+    void PublishPicture(uint64_t revision, const std::filesystem::path& original, PromptFileLoad load);
     void StartRead(const std::filesystem::path& path);
-    void StartPaste(const std::filesystem::path& path, const std::string& name, Platform::ClipboardImage image);
+    void AddPicture(std::string name, std::shared_ptr<const std::vector<uint8_t>> bytes, bool fromRoom);
     // Takes the result of the read or the paste of `path`; a paste's picture file is deleted with its entry.
     void Finish(const std::filesystem::path& path, PromptFileLoad load, bool pasted);
     // The bytes of the files of `kind` read so far, summed in place.
@@ -111,6 +125,9 @@ private:
     // Caps the scroller at kShownRows whole rows; true when the cap changed.
     bool CapScrollerAtWholeRows();
 
+    uint64_t m_MarkRevision = 0;
+    bool m_Marking = false;
+    InkRoom m_InkRoom = nullptr;
     ScrollView* m_Scroll = nullptr;
     JobSystem::WorkStealingThreadPool* m_Jobs = nullptr;
     std::filesystem::path m_ProjectRoot;
@@ -121,6 +138,7 @@ private:
     std::vector<Entry> m_Entries;
     // The images pasted into this strip so far: the N of the next one's name is one more.
     uint32_t m_PastedImages = 0;
+    uint32_t m_RoomImages = 0;
     // The refusals on the status line since the strip last had no file being read.
     std::string m_Refusals;
     // The followed connection's capabilities (FollowConnection); none until the panel names one.

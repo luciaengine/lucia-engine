@@ -65,6 +65,10 @@ private:
     std::unique_ptr<UI::TextRunSelection> m_Selection;
 };
 
+/// Prose suitable for a screen reader. Links keep their labels, not their addresses.
+/// Code blocks and tables stay on screen.
+[[nodiscard]] std::string MarkdownForSpeech(std::string_view markdown);
+
 /// Escapes inline Markdown syntax in `text` so user names and paths render verbatim inside a
 /// MarkdownText block, flattening line breaks to spaces. Text that starts a line can still start a
 /// block (a heading, a list or a quote).

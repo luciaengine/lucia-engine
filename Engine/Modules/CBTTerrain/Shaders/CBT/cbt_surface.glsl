@@ -734,7 +734,11 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     // one extra fwidth on the arm that discards it. dir is unit, so its derivative is
     // precision-safe at any planet radius, unlike a derivative of the huge world position.
     const float pixelArcUnit = length(fwidth(normalize(planetLocal)));
-    const float planarFootprintWS = length(fwidth(sIn.positionRelWS));
+    // Reuse the same gradients for the meadow grain. The grass branch below
+    // also depends on the interpolated terrain domain.
+    const vec3 planarDx = dFdx(sIn.positionRelWS);
+    const vec3 planarDy = dFdy(sIn.positionRelWS);
+    const float planarFootprintWS = length(abs(planarDx) + abs(planarDy));
 #endif
     if (isSphere)
     {
@@ -1306,12 +1310,15 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
 
     if (GE_CBT_GRASS && !isSphere && (tp.GrassEnabled & 1u) != 0u && tp.GrassRange > 0.0)
     {
-        // Uniform control flow per CBT draw (specialization + UBO): hoist derivatives only when grass is active.
-        vec2 lawnTileDdx = dFdx(sIn.positionRelWS.xz * (1.0 / kLawnTileWorldMeters));
-        vec2 lawnTileDdy = dFdy(sIn.positionRelWS.xz * (1.0 / kLawnTileWorldMeters));
         // A grazing pixel spans many meters along the view but still resolves narrow
         // tufts across it. Use the area-equivalent width for the meadow grain.
+#if defined(GE_COMPAT_PROFILE)
+        float grassAreaWidth = sqrt(length(cross(planarDx, planarDy)));
+#else
+        vec2 lawnTileDdx = dFdx(sIn.positionRelWS.xz * (1.0 / kLawnTileWorldMeters));
+        vec2 lawnTileDdy = dFdy(sIn.positionRelWS.xz * (1.0 / kLawnTileWorldMeters));
         float grassAreaWidth = sqrt(length(cross(dFdx(sIn.positionRelWS), dFdy(sIn.positionRelWS))));
+#endif
         float grassFootprint = max(grassAreaWidth, pixelFootprintWS * 0.32);
         float preLawnGrassCanopy = grassCanopy;
         vec3 groundBaseColor = baseColor;

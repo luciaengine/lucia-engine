@@ -131,7 +131,7 @@ class EditorTopToolbar final : public UIElement
     /// Show or hide the unsaved-changes indicator on the save button.
     void SetSaveDirty(bool dirty);
     void SetInviteAvailable(bool available);
-    void SetParticipants(size_t others, bool host);
+    void SetParticipants(size_t others, bool host, size_t gameWatchers = 0);
     void SetSessionStarted(bool started);
 
     /// Cached button pointers (may be null if not yet wired or not found).

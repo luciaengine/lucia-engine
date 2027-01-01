@@ -9,6 +9,9 @@
 #include "PlayerHdrOptions.h"
 #include "PlayerLog.h"
 #include "PlayerFileOpenList.h"
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+#include "PlayerPlaytest.h"
+#endif
 #include "PlayerRunOptions.h"
 #include "AssetCore/PathNormalization.h"
 #include "Core/EngineLoggerBridge.h"
@@ -331,6 +334,17 @@ static int PlayerMainImpl(int argc, char** argv)
 #endif
         return 1;
     }
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    std::optional<GameEngine::PlayerPlaytest> playtest;
+    if (!runOptions->PlaytestPath.empty() && !playtest.emplace().Load(*runOptions))
+        return kCaptureFailedExitCode;
+#else
+    if (!runOptions->PlaytestPath.empty())
+    {
+        Logger::Log::Error("Player: --playtest requires a desktop Player.");
+        return kCaptureFailedExitCode;
+    }
+#endif
     GameEngine::ApplicationPaths::EnsureWorkingDirectoryMatchesExecutable();
     const auto configPath = runOptions->ConfigPath.empty() ? StagedContentRoot() / "game.config" : runOptions->ConfigPath;
     GameEngine::GameConfig gameConfig = GameEngine::LoadGameConfig(configPath);
@@ -558,6 +572,8 @@ static int PlayerMainImpl(int argc, char** argv)
         runOptions->QuitAfterFrames, allowRuntimeHdrToggle, runOptions->ScreenshotPath,
         runOptions->TextureListPath, runOptions->StartUnfocused);
 #if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    if (playtest)
+        app.SetPlaytest(*playtest);
     if (!runOptions->TerrainPatch.empty())
         app.SetTerrainPatch(runOptions->TerrainPatch);
 #endif
@@ -581,6 +597,10 @@ static int PlayerMainImpl(int argc, char** argv)
         }
         const int exitCode = app.Run();
         app.Shutdown();
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+        if (playtest && !playtest->WriteReport(exitCode, app.CaptureSucceeded()) && exitCode == 0)
+            return kCaptureFailedExitCode;
+#endif
         if (exitCode == 0 && !app.CaptureSucceeded())
             return kCaptureFailedExitCode;
         return exitCode;

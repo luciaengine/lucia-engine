@@ -3174,6 +3174,11 @@ void SettingsPanel::CreateUISettingsContent()
     m_ContentBody->AddContent(std::move(desc));
 }
 
+namespace
+{
+void AddStudioLogoSetting(ScrollView* contentBody);
+}
+
 void SettingsPanel::CreateUIColorsContent()
 {
     if (!m_ContentBody)
@@ -3247,6 +3252,8 @@ void SettingsPanel::CreateUIColorsContent()
         });
         m_ContentBody->AddContent(std::move(section));
     }
+
+    AddStudioLogoSetting(m_ContentBody);
 
     // Curve Time Dot: the dot rendered on reusable inspector curve time indicators.
     {
@@ -7405,6 +7412,8 @@ void CreateSettingsDropdownRow(const SettingsDropdownConfig& config, ScrollView*
 
     auto dropdown = std::make_unique<Dropdown>();
     dropdown->AddClass("settings-dropdown");
+    if (!config.prefKey.empty())
+        dropdown->SetId("settings-" + config.prefKey);
     if (!config.optionPairs.empty())
         dropdown->SetOptions(config.optionPairs, 0);
     else
@@ -7438,6 +7447,17 @@ void CreateSettingsDropdownRow(const SettingsDropdownConfig& config, ScrollView*
 
     row->AddChild(std::move(dropdown));
     contentBody->AddContent(std::move(row));
+}
+
+void AddStudioLogoSetting(ScrollView* contentBody)
+{
+    SettingsDropdownConfig config;
+    config.labelText = "Studio logo";
+    config.tooltip = "Use the Lucia flame or a star in the editor accent color in full-screen Studio.";
+    config.defaultValue = "flame";
+    config.prefKey = "ui.studioLogo";
+    config.optionPairs = {{"flame", "Lucia flame", ""}, {"star", "Star", ""}};
+    CreateSettingsDropdownRow(config, contentBody);
 }
 
 // Adds a text or path row built by Editor::CreateSettingsTextFieldRow, with the label's

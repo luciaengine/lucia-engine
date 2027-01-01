@@ -137,11 +137,10 @@ PcmComparison ComparePcm(std::span<const float32> a, std::span<const float32> b,
     return out;
 }
 
-bool WriteWavPcm16(const std::filesystem::path& path, std::span<const float32> monoSamples,
-                   uint32 sampleRate)
+std::vector<uint8> EncodeWavPcm16(std::span<const float32> monoSamples, uint32 sampleRate)
 {
-    if (sampleRate == 0u)
-        return false;
+    if (sampleRate == 0u || sampleRate > UINT32_MAX / 2 || monoSamples.size() > (UINT32_MAX - 44u) / sizeof(int16))
+        return {};
     const uint32 dataBytes = static_cast<uint32>(monoSamples.size() * sizeof(int16));
     std::vector<uint8> wav;
     wav.reserve(44u + dataBytes);
@@ -172,6 +171,15 @@ bool WriteWavPcm16(const std::filesystem::path& path, std::span<const float32> m
         w.Write<uint16>(static_cast<uint16>(pcm));
     }
 
+    return wav;
+}
+
+bool WriteWavPcm16(const std::filesystem::path& path, std::span<const float32> monoSamples,
+                   uint32 sampleRate)
+{
+    const auto wav = EncodeWavPcm16(monoSamples, sampleRate);
+    if (wav.empty())
+        return false;
     std::ofstream file(path, std::ios::binary);
     if (!file)
         return false;

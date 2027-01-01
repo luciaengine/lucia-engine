@@ -36,6 +36,19 @@ vec2 GE_ImpostorClampTile(vec2 uv, vec4 rect, float gridSize, vec2 inset)
     return (rect.xy + tile) / gridSize;
 }
 
+// Project the card's position gradients onto this atlas frame. The frame choice can
+// vary across a quad, so only take screen derivatives before selecting frames.
+void GE_ImpostorFrameGradients(vec4 rect, vec3 direction, vec3 offsetDx, vec3 offsetDy, float gridSize,
+                               out vec2 gradX, out vec2 gradY)
+{
+    vec3 right;
+    vec3 up;
+    GE_ImpostorFrameAxes(direction, right, up);
+    vec2 scale = (0.5 * rect.zw) / gridSize;
+    gradX = vec2(dot(offsetDx, right), -dot(offsetDx, up)) * scale;
+    gradY = vec2(dot(offsetDy, right), -dot(offsetDy, up)) * scale;
+}
+
 // How much of the primary light reaches object-space point `surface` through the object itself. The
 // frames around the light direction see the object from the light: where their stored surface lies
 // in front of the point, toward the light, the crown shadows it. lightWS: unit, surface to light,
@@ -194,12 +207,8 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
         vec2 chosenFrame = singleSlot == 0 ? frames[0] : (singleSlot == 1 ? frames[1] : frames[2]);
         singleFrameRect = GE_ImpostorFrameRect(chosenFrame, Props.impostorAtlas);
         singleFrameDir = GE_ImpostorFrameDirection(chosenFrame, Props.impostorAtlas);
-        vec3 fRight;
-        vec3 fUp;
-        GE_ImpostorFrameAxes(singleFrameDir, fRight, fUp);
-        vec2 gradScale = (0.5 * singleFrameRect.zw) / gridSize;
-        singleGradX = vec2(dot(offsetDx, fRight), -dot(offsetDx, fUp)) * gradScale;
-        singleGradY = vec2(dot(offsetDy, fRight), -dot(offsetDy, fUp)) * gradScale;
+        GE_ImpostorFrameGradients(singleFrameRect, singleFrameDir, offsetDx, offsetDy, gridSize,
+                                  singleGradX, singleGradY);
         singleCardUv = GE_ImpostorFrameUv(singleFrameRect, singleFrameDir, offset, gridSize);
         bool explicitLod = filtered || singleFrameRect.z < 1.0;
         vec2 clampedUv = GE_ImpostorClampTile(singleCardUv, singleFrameRect, gridSize, shadingInset);
@@ -237,13 +246,15 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
             bool explicitLod = filtered || frameRect[i].z < 1.0;
             vec2 clampedUv = GE_ImpostorClampTile(cardUv[i], frameRect[i], gridSize, shadingInset);
             cardUv[i] = (explicitLod || silhouette) ? clampedUv : cardUv[i];
-            cardDx[i] = dFdx(cardUv[i]);
-            cardDy[i] = dFdy(cardUv[i]);
 #if defined(GE_COMPAT_PROFILE)
+            GE_ImpostorFrameGradients(frameRect[i], frameDirection[i], offsetDx, offsetDy, gridSize,
+                                      cardDx[i], cardDy[i]);
             frameColor[i] = explicitLod
                 ? textureLod(albedoMap, cardUv[i], mip)
                 : textureGrad(albedoMap, cardUv[i], cardDx[i], cardDy[i]);
 #else
+            cardDx[i] = dFdx(cardUv[i]);
+            cardDy[i] = dFdy(cardUv[i]);
             frameColor[i] = explicitLod ? textureLod(albedoMap, cardUv[i], mip) : texture(albedoMap, cardUv[i]);
 #endif
 #if defined(GE_DEPTH_ONLY_FRAGMENT) && !defined(GE_COMPAT_PROFILE)
