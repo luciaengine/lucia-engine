@@ -9,10 +9,12 @@
 #include "NetworkingECS/Components/ReplicatedTransform.h"
 #include "Components/Navigation/NavigationSource.h"
 #include "SplineECS/SplineService.h"
+#include "Types/FlatSet.h"
 #include "Types/Fnv1a.h"
 #include <format>
 #include <functional>
 #include <initializer_list>
+#include <regex>
 #include "Components/Audio/AudioEmitter.h"
 #include "Components/Animation/ValueCurve.h"
 #include "Components/Rendering/PostProcessEffects/RainSettingsEffect.h"
@@ -13523,15 +13525,93 @@ bool IsAssetFolderName(const std::filesystem::path& name)
 // Reads the committed scene `file` of the repository `repo` into `world`. The scene resolves its asset references
 // against its own project's Assets folder and the editor's, as the editor does; a path reference must name a file on
 // disk.
-Scene::SceneInstantiateResult ReadCommittedScene(ECS::World& world, const std::filesystem::path& file,
-                                                 const std::filesystem::path& repo)
+std::filesystem::path CommittedSceneAssetRoot(const std::filesystem::path& file,
+                                               const std::filesystem::path& repo)
 {
-    const std::filesystem::path editorAssets = repo / "Apps/Editor/Assets";
     std::filesystem::path assetRoot = file.parent_path();
     while (!IsAssetFolderName(assetRoot.filename()) && assetRoot != repo)
         assetRoot = assetRoot.parent_path();
     if (assetRoot == repo)
         assetRoot = file.parent_path();
+    return assetRoot;
+}
+
+// Finds `struct <Name> : ... IComponent` declarations under `<assetRoot>/Scripts` and collects
+// each struct's public field names so committed scenes referencing project C# components are
+// verified against the actual script source instead of skipped.
+FastHashMap<std::string, FlatSet<std::string>> ScanProjectScriptComponents(
+    const std::filesystem::path& assetRoot)
+{
+    FastHashMap<std::string, FlatSet<std::string>> components;
+    const std::filesystem::path scriptsDir = assetRoot / "Scripts";
+    std::error_code error;
+    if (!std::filesystem::is_directory(scriptsDir, error) || error)
+        return components;
+
+    static const std::regex kStructDecl(
+        R"(\bstruct\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([^{]*\bIComponent\b[^{]*))");
+    static const std::regex kPublicField(
+        R"(^\s*public\s+(?!const\b|static\b|readonly\b|struct\b|class\b|enum\b|void\b|partial\b)[^(;{}]+\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=[^;]*)?;)");
+
+    for (std::filesystem::recursive_directory_iterator entries(scriptsDir, error), end;
+         !error && entries != end; entries.increment(error))
+    {
+        if (!entries->is_regular_file() || entries->path().extension() != ".cs")
+            continue;
+        std::ifstream input(entries->path());
+        if (!input)
+            continue;
+        std::ostringstream buffer;
+        buffer << input.rdbuf();
+        const std::string source = buffer.str();
+
+        for (std::sregex_iterator it(source.begin(), source.end(), kStructDecl), itEnd; it != itEnd; ++it)
+        {
+            const std::string structName = (*it)[1].str();
+            const std::size_t bodyStart = source.find('{', static_cast<std::size_t>(it->position() + it->length()));
+            if (bodyStart == std::string::npos)
+                continue;
+
+            auto& fields = components[structName];
+            int depth = 1;
+            std::size_t lineStart = bodyStart + 1;
+            for (std::size_t pos = bodyStart + 1; pos < source.size() && depth > 0; ++pos)
+            {
+                const char ch = source[pos];
+                if (ch == '/' && pos + 1 < source.size() && source[pos + 1] == '/')
+                {
+                    const std::size_t eol = source.find('\n', pos + 2);
+                    pos = (eol == std::string::npos) ? source.size() - 1 : eol;
+                    lineStart = pos + 1;
+                    continue;
+                }
+                if (ch == '{')
+                    ++depth;
+                else if (ch == '}')
+                    --depth;
+
+                if (ch == '\n' || depth == 0)
+                {
+                    if (depth == 1 || (depth == 0 && ch == '}'))
+                    {
+                        const std::string line = source.substr(lineStart, pos - lineStart);
+                        std::smatch fieldMatch;
+                        if (std::regex_search(line, fieldMatch, kPublicField))
+                            fields.Insert(fieldMatch[1].str());
+                    }
+                    lineStart = pos + 1;
+                }
+            }
+        }
+    }
+    return components;
+}
+
+Scene::SceneInstantiateResult ReadCommittedScene(ECS::World& world, const std::filesystem::path& file,
+                                                 const std::filesystem::path& repo)
+{
+    const std::filesystem::path editorAssets = repo / "Apps/Editor/Assets";
+    const std::filesystem::path assetRoot = CommittedSceneAssetRoot(file, repo);
 
     FakeAssetResolver resolver;
     resolver.SetRoot(assetRoot);
@@ -13627,12 +13707,61 @@ TEST(SceneIO, CommittedScenesLoadWithNoSkippedFieldAndNoUnknownComponent)
             for (const auto& skip : degradation.skips)
                 ADD_FAILURE() << relative << ':' << skip.line << ' ' << skip.entityId << ' ' << skip.component << '.'
                               << skip.field << ": " << skip.message;
+            const auto scriptComponents = ScanProjectScriptComponents(CommittedSceneAssetRoot(entry.path(), repo));
             for (const auto& [entity, components] : world.GetUnresolvedComponents().Map())
+            {
                 for (const auto& component : components)
-                    ADD_FAILURE() << relative << ": no registered component is named " << component.Name;
+                {
+                    const auto scriptIt = scriptComponents.find(component.Name);
+                    if (scriptIt == scriptComponents.end())
+                    {
+                        ADD_FAILURE() << relative << ": no registered component is named " << component.Name;
+                        continue;
+                    }
+                    for (const auto& [propName, propValue] : component.Props)
+                    {
+                        if (!scriptIt->second.Contains(propName))
+                            ADD_FAILURE() << relative << ": script component " << component.Name
+                                          << " has no public field named " << propName;
+                    }
+                }
+            }
         }
     }
     EXPECT_GT(scenes, 0) << "no committed scene found under " << repo.generic_string();
+}
+
+TEST(SceneIO, ScanProjectScriptComponentsFindsDeclaredIComponentFieldsAndRejectsUnknowns)
+{
+    const TestUtils::ScopedTempDir temp{TestUtils::MakeUniqueTempDirectory("sceneio_script_components")};
+    const std::filesystem::path assetRoot = temp.Path() / "Assets";
+    const std::filesystem::path scriptsDir = assetRoot / "Scripts";
+    std::filesystem::create_directories(scriptsDir);
+
+    std::ofstream(scriptsDir / "Sample.cs") << R"(
+using GameEngine.ECS;
+public struct SampleHandling : IComponent
+{
+    public float CruiseSpeed;
+    public float Rocking = 1.0f;
+    private float Hidden;
+    public void Reset() {}
+}
+public struct SampleSystem : IEntitySystem
+{
+    public float NotAComponent;
+}
+)";
+
+    const auto found = ScanProjectScriptComponents(assetRoot);
+    const auto sampleIt = found.find("SampleHandling");
+    ASSERT_NE(sampleIt, found.end());
+    EXPECT_TRUE(sampleIt->second.Contains("CruiseSpeed"));
+    EXPECT_TRUE(sampleIt->second.Contains("Rocking"));
+    EXPECT_FALSE(sampleIt->second.Contains("Hidden"));
+    EXPECT_FALSE(sampleIt->second.Contains("Reset"));
+    EXPECT_FALSE(sampleIt->second.Contains("MissingField"));
+    EXPECT_EQ(found.find("SampleSystem"), found.end());
 }
 
 // Design driven fields 3e: no committed scene or prefab holds a line of a field that another component drives, such
