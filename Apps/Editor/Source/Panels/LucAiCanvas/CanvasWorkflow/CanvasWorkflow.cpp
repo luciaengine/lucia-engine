@@ -62,6 +62,52 @@ bool CollectInputs(const Graph::Model& graph, const std::string& selectedOutput,
     }
     return true;
 }
+
+void ArrangeFrames(Graph::Model& graph, bool restoring)
+{
+    auto& data = graph.Extensions;
+    const auto entry = data.find(kFrames);
+    const auto* frames = entry == data.end() ? nullptr : entry->second.TryObject();
+    if (!frames || (restoring && !data.contains(kBoardLayout)))
+        return;
+
+    // Arranged rows can be much wider than the original frame. Restore the
+    // Custom rectangle together with the nodes, including an empty frame.
+    for (const auto& [id, name] : *frames)
+    {
+        const auto origin = "frameOrigin:" + id;
+        const auto custom = "customFrameBounds:" + id;
+        const std::array keys{origin, "frameWidth:" + id, "frameHeight:" + id};
+        const bool occupied = std::ranges::any_of(graph.Nodes, [&id](const Graph::Node& node) {
+            return Parameter(node, kFrame) == id;
+        });
+        if (restoring && data.contains(custom))
+        {
+            auto saved = std::move(data[custom]);
+            data.erase(custom);
+            auto& bounds = saved.AsObject();
+            if (!occupied && !bounds.contains(origin))
+                continue;
+            for (const auto& key : keys)
+            {
+                if (bounds.contains(key))
+                    data[key] = std::move(bounds[key]);
+                else
+                    data.erase(key);
+            }
+            continue;
+        }
+        if (!restoring && !data.contains(kBoardLayout))
+        {
+            auto& bounds = data[custom].AsObject();
+            for (const auto& key : keys)
+                if (data.contains(key))
+                    bounds[key] = data[key];
+        }
+        if (occupied)
+            data.erase(origin);
+    }
+}
 } // namespace
 
 std::string Parameter(const Graph::Node& node, std::string_view key)
@@ -302,6 +348,7 @@ void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasur
 {
     auto& data = graph.Extensions;
     const bool restoring = mode == "Custom";
+    ArrangeFrames(graph, restoring);
     struct Group
     {
         std::string Id;
