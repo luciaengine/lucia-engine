@@ -414,6 +414,76 @@ TEST(VideoThumbnailHandler, ARequestRepeatedDuringAnExtractionIsAnsweredOnceWhen
     EXPECT_EQ(repeat.Results[0], first.Results[0]);
 }
 
+TEST(VideoThumbnailHandler, CapsConcurrentExtractionsToAvoidStarvingThePool)
+{
+    const auto root = MakeTempRoot("videocap");
+    std::vector<std::filesystem::path> sources;
+    for (int i = 0; i < 6; ++i)
+    {
+        const auto source = root / "Assets" / ("clip_" + std::to_string(i) + ".mp4");
+        std::filesystem::create_directories(source.parent_path());
+        std::ofstream(source, std::ios::binary) << "not a video";
+        sources.push_back(source);
+    }
+
+    EXPECT_EQ(VideoThumbnailHandler::kMaxExtractionsInFlight, 2u);
+    std::vector<Recorder> recorders(sources.size());
+    std::mutex probeMutex;
+    std::condition_variable probeCv;
+    bool probeDone = false;
+    {
+        JobSystem::WorkStealingThreadPool pool{4};
+        VideoThumbnailHandler handler(pool);
+        handler.SetCacheRoot(root / "Thumbnails");
+        for (size_t i = 0; i < sources.size(); ++i)
+            EXPECT_TRUE(handler.GetOrRequest(sources[i], 128, recorders[i].Callback()).empty());
+
+        pool.EnqueueWork(
+            [&]()
+            {
+                std::lock_guard lock(probeMutex);
+                probeDone = true;
+                probeCv.notify_all();
+            },
+            JobSystem::JobPriority::Awaited);
+
+        {
+            std::unique_lock lock(probeMutex);
+            ASSERT_TRUE(probeCv.wait_for(lock, std::chrono::seconds(5), [&]() { return probeDone; }));
+        }
+        for (auto& recorder : recorders)
+            ASSERT_TRUE(recorder.WaitForCount(1));
+    }
+    for (const auto& recorder : recorders)
+        EXPECT_EQ(recorder.Results.size(), 1u);
+}
+
+TEST(VideoThumbnailHandler, ResetForProjectSwitchClearsPendingStateAndAllowsNewRequests)
+{
+    const auto root = MakeTempRoot("videoreset");
+    std::vector<std::filesystem::path> sources;
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto source = root / "Assets" / ("old_" + std::to_string(i) + ".mp4");
+        std::filesystem::create_directories(source.parent_path());
+        std::ofstream(source, std::ios::binary) << "not a video";
+        sources.push_back(source);
+    }
+
+    Recorder afterReset;
+    {
+        JobSystem::WorkStealingThreadPool pool{1};
+        VideoThumbnailHandler handler(pool);
+        handler.SetCacheRoot(root / "Thumbnails");
+        for (const auto& source : sources)
+            EXPECT_TRUE(handler.GetOrRequest(source, 128, nullptr).empty());
+        handler.ResetForProjectSwitch();
+        EXPECT_TRUE(handler.GetOrRequest(sources[0], 128, afterReset.Callback()).empty());
+        ASSERT_TRUE(afterReset.WaitForCount(1));
+    }
+    EXPECT_EQ(afterReset.Results.size(), 1u);
+}
+
 // A .prefab file has no tile until the prefab handler is registered; then the service serves its glyph.
 TEST(ThumbnailServiceRouting, PrefabFilesReachThePrefabHandler)
 {

@@ -36,6 +36,14 @@ bool  VideoPlayer::WaitForFrame(float) { return false; }
 void  VideoPlayer::GetFramePixels(uint8_t*) {}
 const uint8_t* VideoPlayer::AcquireFramePointer(size_t* outSizeBytes) { if (outSizeBytes) *outSizeBytes = 0; return nullptr; }
 void  VideoPlayer::GetFrameRGBA(uint8_t*) {}
+bool VideoPlayer::ExtractThumbnailFrameRGBA(const std::string&, int, std::vector<uint8_t>& outRgba,
+                                            int& outWidth, int& outHeight)
+{
+    outRgba.clear();
+    outWidth = 0;
+    outHeight = 0;
+    return false;
+}
 uint64_t VideoPlayer::GetPublishedFrameCount() const { return 0; }
 uint64_t VideoPlayer::GetAcquiredFrameCount() const { return 0; }
 

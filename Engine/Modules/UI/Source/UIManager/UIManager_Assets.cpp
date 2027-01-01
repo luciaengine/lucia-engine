@@ -569,7 +569,7 @@ bool UIManager::AttachStyleToSubtreeFromAssetPath(UIElement* target, const std::
         return false;
     if (!m_AssetManager->IsAssetLoaded(g))
     {
-        auto h = m_AssetManager->LoadAsset(g, AssetLoadResultCallback{}, AssetLoadPriority::High);
+        auto h = m_AssetManager->LoadAsset(g, AssetLoadResultCallback{}, AssetLoadPriority::Awaited);
         if (h.Future.has_value())
             h.Future->wait();
     }
@@ -631,7 +631,7 @@ bool UIManager::InstantiateLayoutChildrenFromAssetPath(UIElement* target, const 
     }
     if (!m_AssetManager->IsAssetLoaded(g))
     {
-        auto h = m_AssetManager->LoadAsset(g, AssetLoadResultCallback{}, AssetLoadPriority::High);
+        auto h = m_AssetManager->LoadAsset(g, AssetLoadResultCallback{}, AssetLoadPriority::Awaited);
         if (h.Future.has_value())
             h.Future->wait();
     }

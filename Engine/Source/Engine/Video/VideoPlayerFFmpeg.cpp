@@ -717,6 +717,68 @@ void VideoPlayer::GetFrameRGBA(uint8_t* outPixels)
     std::memcpy(outPixels, m_Impl->PresentBuffer.data(), m_Impl->PresentBuffer.size());
 }
 
+bool VideoPlayer::ExtractThumbnailFrameRGBA(const std::string& path, int maxLongEdge,
+                                            std::vector<uint8_t>& outRgba,
+                                            int& outWidth, int& outHeight)
+{
+    outRgba.clear();
+    outWidth = 0;
+    outHeight = 0;
+    if (path.empty() || maxLongEdge <= 0)
+        return false;
+
+    constexpr float kSeekSteps[] = {0.10f, 0.20f, 0.30f, 0.50f, 0.02f};
+    constexpr float kMinBrightness = 15.0f;
+    constexpr float kFrameWaitTimeoutSeconds = 1.0f;
+
+    VideoPlayer player;
+    player.SetMuted(true);
+    if (!player.Load(path))
+        return false;
+
+    const float duration = player.GetDuration();
+    const int width = player.GetWidth();
+    const int height = player.GetHeight();
+    bool extracted = false;
+    if (duration > 0.0f && width > 0 && height > 0)
+    {
+        const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
+        std::vector<uint8_t> frameRgba(pixelCount * kRgbaBytesPerPixel, 0);
+        for (float pct : kSeekSteps)
+        {
+            player.Seek(duration * pct);
+            player.Play();
+            if (player.WaitForFrame(kFrameWaitTimeoutSeconds))
+            {
+                player.GetFrameRGBA(frameRgba.data());
+                uint64_t sum = 0;
+                for (size_t i = 0; i < pixelCount; ++i)
+                    sum += frameRgba[i * 4u + 0u] + frameRgba[i * 4u + 1u] + frameRgba[i * 4u + 2u];
+                const float brightness = static_cast<float>(sum) / static_cast<float>(pixelCount * 3u);
+                if (brightness >= kMinBrightness)
+                {
+                    outRgba = std::move(frameRgba);
+                    outWidth = width;
+                    outHeight = height;
+                    extracted = true;
+                    break;
+                }
+            }
+            player.Stop();
+        }
+        if (!extracted && player.PollNewFrame())
+        {
+            player.GetFrameRGBA(frameRgba.data());
+            outRgba = std::move(frameRgba);
+            outWidth = width;
+            outHeight = height;
+            extracted = true;
+        }
+    }
+    player.Unload();
+    return extracted;
+}
+
 uint64_t VideoPlayer::GetPublishedFrameCount() const
 {
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);

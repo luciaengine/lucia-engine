@@ -3,6 +3,8 @@
 #include "Thumbnails/AssetThumbnailHandler.h"
 #include "Types/FlatMap.h"
 
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -12,6 +14,7 @@
 
 namespace JobSystem
 {
+class JobChannel;
 class WorkStealingThreadPool;
 }
 
@@ -21,14 +24,19 @@ namespace GameEngine
 // Generates thumbnails for video files by extracting a representative frame.
 // Seeks past black/dark intro frames to find a visually meaningful thumbnail.
 // Results are cached as PNGs in the thumbnail cache directory.
+// Runs on a dedicated JobChannel capped at kMaxExtractionsInFlight so bulk
+// gallery loads never occupy the pool's compute workers.
 class VideoThumbnailHandler : public AssetThumbnailHandler
 {
 public:
-    /// Extracts frames on `jobs`, which must outlive the extractions it runs.
-    explicit VideoThumbnailHandler(JobSystem::WorkStealingThreadPool& jobs);
-    ~VideoThumbnailHandler() override = default;
+    static constexpr size_t kMaxExtractionsInFlight = 2;
 
-    void SetCacheRoot(const std::filesystem::path& root) override { m_CacheRoot = root; }
+    /// Extracts frames on `jobs`, which must outlive this handler.
+    explicit VideoThumbnailHandler(JobSystem::WorkStealingThreadPool& jobs);
+    ~VideoThumbnailHandler() override;
+
+    void SetCacheRoot(const std::filesystem::path& root) override;
+    void ResetForProjectSwitch() override;
 
     std::string GetOrRequest(const std::filesystem::path& assetPath,
                              int desiredSize,
@@ -36,24 +44,33 @@ public:
                              bool StaticModelListThumbnail = false) override;
 
 private:
-    std::filesystem::path GetCachePath(const std::filesystem::path& assetPath) const;
-
-    std::filesystem::path m_CacheRoot;
-
     using ReadyCallback = std::function<void(const std::string& relPath)>;
 
-    // The extractions in flight, by source path, with the callbacks of every request that waits for
-    // one. Held behind a shared_ptr so the job reaches it without `this`: the handler can be destroyed
-    // while an extraction runs.
-    struct InFlightState
+    // Held behind a shared_ptr so a running channel job finishes safely if
+    // the handler is destroyed or switched to another project first.
+    struct State
     {
         std::mutex Mutex;
+        uint64_t Generation = 0;
+        bool Stopping = false;
         FlatMap<std::string, std::vector<ReadyCallback>> InFlight;
     };
 
-    JobSystem::WorkStealingThreadPool& m_Jobs;
+    std::filesystem::path MakeCachePathLocked(const std::filesystem::path& assetPath) const;
+    static std::string FormatResultPath(const std::filesystem::path& cachePath,
+                                        const std::filesystem::path& assetsRoot);
+    static bool ExtractAndWriteThumbnail(const std::filesystem::path& sourcePath,
+                                         const std::filesystem::path& cachePath);
+    static void RunExtraction(const std::shared_ptr<State>& state,
+                              const std::filesystem::path& sourcePath,
+                              const std::filesystem::path& cachePath,
+                              const std::filesystem::path& assetsRoot,
+                              const std::string& key,
+                              uint64_t generation);
 
-    std::shared_ptr<InFlightState> m_State = std::make_shared<InFlightState>();
+    std::unique_ptr<JobSystem::JobChannel> m_Channel;
+    std::filesystem::path m_CacheRoot;
+    std::shared_ptr<State> m_State = std::make_shared<State>();
 };
 
 } // namespace GameEngine

@@ -1,6 +1,7 @@
 #include "Video/VideoPlayer.h"
 
 #import <AVFoundation/AVFoundation.h>
+#import <CoreGraphics/CoreGraphics.h>
 #import <CoreVideo/CoreVideo.h>
 #import <QuartzCore/QuartzCore.h>
 #import <VideoToolbox/VideoToolbox.h>
@@ -37,6 +38,62 @@ constexpr double kPausedPullInterval = 0.02;
 // Run-loop slice the load-time first-frame pull gives AVFoundation between tries.
 constexpr CFTimeInterval kLoadPullRunLoopSlice = 0.02;
 constexpr int kBytesPerPixel = 4;
+constexpr float kMinThumbnailBrightness = 15.0f;
+constexpr double kThumbnailSeekToleranceSeconds = 1.0;
+
+float AveragePixelBrightness(const std::vector<uint8_t>& rgba, int width, int height)
+{
+    if (rgba.empty() || width <= 0 || height <= 0)
+        return 0.0f;
+    uint64_t sum = 0;
+    const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
+    for (size_t i = 0; i < pixelCount; ++i)
+    {
+        sum += rgba[i * 4u + 0u];
+        sum += rgba[i * 4u + 1u];
+        sum += rgba[i * 4u + 2u];
+    }
+    return static_cast<float>(sum) / static_cast<float>(pixelCount * 3u);
+}
+
+bool RenderCgImageToRgba(CGImageRef image, std::vector<uint8_t>& outRgba, int& outWidth, int& outHeight)
+{
+    if (!image)
+        return false;
+    const size_t width = CGImageGetWidth(image);
+    const size_t height = CGImageGetHeight(image);
+    if (width == 0 || height == 0)
+        return false;
+
+    const size_t bytesPerRow = width * kBytesPerPixel;
+    std::vector<uint8_t> pixels(bytesPerRow * height, 0);
+    CGColorSpaceRef colorSpace = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    if (!colorSpace)
+        colorSpace = CGColorSpaceCreateDeviceRGB();
+    if (!colorSpace)
+        return false;
+
+    constexpr CGBitmapInfo kBitmapInfo =
+        static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedLast) | kCGBitmapByteOrder32Big;
+    CGContextRef context = CGBitmapContextCreate(pixels.data(), width, height, 8, bytesPerRow,
+                                                 colorSpace, kBitmapInfo);
+    CGColorSpaceRelease(colorSpace);
+    if (!context)
+        return false;
+
+    CGContextDrawImage(context, CGRectMake(0.0, 0.0, static_cast<CGFloat>(width), static_cast<CGFloat>(height)),
+                       image);
+    CGContextRelease(context);
+
+    const size_t pixelCount = width * height;
+    for (size_t i = 0; i < pixelCount; ++i)
+        pixels[i * 4u + 3u] = 255u;
+
+    outRgba = std::move(pixels);
+    outWidth = static_cast<int>(width);
+    outHeight = static_cast<int>(height);
+    return true;
+}
 
 std::chrono::nanoseconds SecondsToDuration(double seconds)
 {
@@ -673,6 +730,102 @@ void VideoPlayer::GetFrameRGBA(uint8_t* outPixels)
         outPixels[i * 4 + 1] = src[i * 4 + 1];
         outPixels[i * 4 + 2] = src[i * 4 + 0];
         outPixels[i * 4 + 3] = src[i * 4 + 3];
+    }
+}
+
+bool VideoPlayer::ExtractThumbnailFrameRGBA(const std::string& path, int maxLongEdge,
+                                            std::vector<uint8_t>& outRgba,
+                                            int& outWidth, int& outHeight)
+{
+    outRgba.clear();
+    outWidth = 0;
+    outHeight = 0;
+    if (path.empty() || maxLongEdge <= 0)
+        return false;
+
+    RegisterSupplementalCodecsOnce();
+
+    @autoreleasepool
+    {
+        NSString* nsPath = [NSString stringWithUTF8String:path.c_str()];
+        if (!nsPath)
+            return false;
+        NSURL* url = [NSURL fileURLWithPath:nsPath];
+        AVURLAsset* asset = [AVURLAsset URLAssetWithURL:url options:nil];
+        if (!asset)
+            return false;
+
+        const double duration = CMTimeGetSeconds(asset.duration);
+        if (!(duration > 0.0))
+            return false;
+
+        bool hasVideoTrack = false;
+        for (AVAssetTrack* candidate in asset.tracks)
+        {
+            if ([candidate.mediaType isEqualToString:AVMediaTypeVideo])
+            {
+                hasVideoTrack = true;
+                break;
+            }
+        }
+        if (!hasVideoTrack)
+            return false;
+
+        AVAssetImageGenerator* generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
+        generator.appliesPreferredTrackTransform = YES;
+        generator.maximumSize = CGSizeMake(maxLongEdge, maxLongEdge);
+        generator.requestedTimeToleranceBefore = CMTimeMakeWithSeconds(kThumbnailSeekToleranceSeconds, 600);
+        generator.requestedTimeToleranceAfter = CMTimeMakeWithSeconds(kThumbnailSeekToleranceSeconds, 600);
+
+        constexpr float kSeekSteps[] = {0.10f, 0.20f, 0.30f, 0.50f, 0.02f};
+        std::vector<uint8_t> bestRgba;
+        int bestWidth = 0;
+        int bestHeight = 0;
+        float bestBrightness = -1.0f;
+
+        auto probeAt = [&](double timeSeconds) -> bool {
+            const CMTime target = CMTimeMakeWithSeconds(std::max(0.0, timeSeconds), 600);
+            NSError* error = nil;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+            CGImageRef cgImage = [generator copyCGImageAtTime:target actualTime:NULL error:&error];
+#pragma clang diagnostic pop
+            if (!cgImage)
+                return false;
+
+            std::vector<uint8_t> candidateRgba;
+            int candidateWidth = 0;
+            int candidateHeight = 0;
+            const bool rendered = RenderCgImageToRgba(cgImage, candidateRgba, candidateWidth, candidateHeight);
+            CGImageRelease(cgImage);
+            if (!rendered)
+                return false;
+
+            const float brightness = AveragePixelBrightness(candidateRgba, candidateWidth, candidateHeight);
+            if (brightness > bestBrightness)
+            {
+                bestBrightness = brightness;
+                bestRgba = std::move(candidateRgba);
+                bestWidth = candidateWidth;
+                bestHeight = candidateHeight;
+            }
+            return brightness >= kMinThumbnailBrightness;
+        };
+
+        for (float pct : kSeekSteps)
+        {
+            if (probeAt(duration * static_cast<double>(pct)))
+                break;
+        }
+        if (bestRgba.empty())
+            (void)probeAt(0.0);
+
+        if (bestRgba.empty())
+            return false;
+        outRgba = std::move(bestRgba);
+        outWidth = bestWidth;
+        outHeight = bestHeight;
+        return true;
     }
 }
 

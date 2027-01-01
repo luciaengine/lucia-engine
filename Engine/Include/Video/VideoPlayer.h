@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "Video/VideoTypes.h"
 
@@ -86,6 +87,13 @@ public:
     // Write the current RGBA8 frame into outPixels (must be width*height*4 bytes).
     // Consumes the frame.
     void GetFrameRGBA(uint8_t* outPixels);
+
+    /// Extracts one representative RGBA8 frame scaled so its longest edge is at most
+    /// `maxLongEdge`, preferring the first seek position above the dark-frame threshold.
+    /// Returns false when the file cannot be opened or no video frame can be decoded.
+    static bool ExtractThumbnailFrameRGBA(const std::string& path, int maxLongEdge,
+                                          std::vector<uint8_t>& outRgba,
+                                          int& outWidth, int& outHeight);
 
     // Frames the decoder published since Load(), and the subset a caller acquired.
     // Their difference is the frames the caller was too slow to sample — the

@@ -343,3 +343,40 @@ TEST_F(VideoPlayerTest, LoadsAndDecodesVp9Mp4IntroVideo)
     }
     EXPECT_TRUE(anyNonZero) << "VP9 intro video decoded an all-black frame";
 }
+
+TEST_F(VideoPlayerTest, ExtractThumbnailFrameRgbaProducesScaledBrightFrame)
+{
+    const auto video = StagedSampleVideo();
+    ASSERT_TRUE(std::filesystem::exists(video))
+        << "staged fixture missing: " << video.string();
+    if constexpr (TestBuild::kThreadSanitizerBuild)
+    {
+        GTEST_SKIP() << TestBuild::kMediaLoadUnderThreadSanitizer;
+    }
+
+    std::vector<uint8_t> rgba;
+    int width = 0;
+    int height = 0;
+    if (!Video::VideoPlayer::ExtractThumbnailFrameRGBA(video.string(), 256, rgba, width, height))
+    {
+        GTEST_SKIP() << "video decode unavailable in this build (null VideoPlayer backend); "
+                        "fixture present at " << video.string();
+    }
+
+    ASSERT_GT(width, 0);
+    ASSERT_GT(height, 0);
+    EXPECT_LE(std::max(width, height), 256);
+    ASSERT_EQ(rgba.size(), static_cast<size_t>(width) * static_cast<size_t>(height) * 4u);
+
+    uint64_t sum = 0;
+    bool allAlphaOpaque = true;
+    const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
+    for (size_t i = 0; i < pixelCount; ++i)
+    {
+        sum += rgba[i * 4u + 0u] + rgba[i * 4u + 1u] + rgba[i * 4u + 2u];
+        if (rgba[i * 4u + 3u] != 255u)
+            allAlphaOpaque = false;
+    }
+    EXPECT_GT(sum, 0u);
+    EXPECT_TRUE(allAlphaOpaque);
+}

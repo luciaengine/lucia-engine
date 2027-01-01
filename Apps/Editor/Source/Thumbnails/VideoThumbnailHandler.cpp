@@ -1,14 +1,19 @@
 #include "Thumbnails/VideoThumbnailHandler.h"
 
-#include "Logger/Logger.h"
+#include "FileSystem/FileSystem.h"
 #include "Image/Encode.h"
 #include "Image/Resample.h"
+#include "JobSystem/JobChannel.h"
 #include "JobSystem/WorkStealingThreadPool.h"
+#include "Logger/Logger.h"
+#include "Types/PathUtils.h"
 #include "Video/VideoPlayer.h"
 
+#include <algorithm>
 #include <cstdint>
+#include <exception>
 #include <filesystem>
-#include <thread>
+#include <utility>
 #include <vector>
 
 namespace GameEngine
@@ -18,38 +23,45 @@ namespace
 {
 
 constexpr int kThumbLongEdge = 512;
-constexpr float kMinBrightness = 15.0f; // average pixel value threshold to skip dark frames
-// Longest this offline extractor blocks for one seek's frame to be decoded.
-constexpr float kFrameWaitTimeoutSeconds = 1.0f;
-
-float AveragePixelBrightness(const std::vector<uint8_t>& rgba, int w, int h)
-{
-    if (rgba.empty())
-        return 0.0f;
-    uint64_t sum = 0;
-    const size_t pixelCount = static_cast<size_t>(w) * h;
-    for (size_t i = 0; i < pixelCount; ++i)
-    {
-        // Approximate luminance: (R + G + B) / 3
-        sum += rgba[i * 4 + 0];
-        sum += rgba[i * 4 + 1];
-        sum += rgba[i * 4 + 2];
-    }
-    return static_cast<float>(sum) / static_cast<float>(pixelCount * 3);
-}
 
 } // namespace
 
 VideoThumbnailHandler::VideoThumbnailHandler(JobSystem::WorkStealingThreadPool& jobs)
-    : m_Jobs(jobs)
+    : m_Channel(std::make_unique<JobSystem::JobChannel>(
+          jobs, JobSystem::JobChannelDesc{.Name = "Video thumbnails",
+                                          .MaxRunning = static_cast<uint32>(kMaxExtractionsInFlight)}))
 {
 }
 
-std::filesystem::path VideoThumbnailHandler::GetCachePath(const std::filesystem::path& assetPath) const
+VideoThumbnailHandler::~VideoThumbnailHandler()
+{
+    {
+        std::lock_guard<std::mutex> lock(m_State->Mutex);
+        m_State->Stopping = true;
+        m_State->InFlight.Clear();
+    }
+    // Cancels queued Submit jobs; any running job finishes safely via m_State.
+    m_Channel.reset();
+}
+
+void VideoThumbnailHandler::SetCacheRoot(const std::filesystem::path& root)
+{
+    std::lock_guard<std::mutex> lock(m_State->Mutex);
+    m_CacheRoot = root;
+}
+
+void VideoThumbnailHandler::ResetForProjectSwitch()
+{
+    std::lock_guard<std::mutex> lock(m_State->Mutex);
+    ++m_State->Generation;
+    m_State->InFlight.Clear();
+}
+
+std::filesystem::path VideoThumbnailHandler::MakeCachePathLocked(const std::filesystem::path& assetPath) const
 {
     // Hash the absolute path to create a unique cache filename.
-    std::size_t h = std::hash<std::string>{}(assetPath.string());
-    std::string filename = "vidthumb_" + std::to_string(h) + ".png";
+    const std::size_t h = std::hash<std::string>{}(assetPath.string());
+    const std::string filename = "vidthumb_" + std::to_string(h) + ".png";
 
     if (!m_CacheRoot.empty())
         return m_CacheRoot / filename;
@@ -58,40 +70,165 @@ std::filesystem::path VideoThumbnailHandler::GetCachePath(const std::filesystem:
     return assetPath.parent_path() / (".thumbcache_" + filename);
 }
 
+std::string VideoThumbnailHandler::FormatResultPath(const std::filesystem::path& cachePath,
+                                                    const std::filesystem::path& assetsRoot)
+{
+    std::error_code ec;
+    if (!assetsRoot.empty())
+    {
+        auto r = std::filesystem::relative(cachePath, assetsRoot, ec);
+        if (!ec && !r.empty())
+            return r.generic_string();
+    }
+    return cachePath.generic_string();
+}
+
+bool VideoThumbnailHandler::ExtractAndWriteThumbnail(const std::filesystem::path& sourcePath,
+                                                     const std::filesystem::path& cachePath)
+{
+    std::vector<uint8_t> frameRgba;
+    int width = 0;
+    int height = 0;
+    if (!Video::VideoPlayer::ExtractThumbnailFrameRGBA(sourcePath.string(), kThumbLongEdge,
+                                                       frameRgba, width, height))
+    {
+        return false;
+    }
+    if (width <= 0 || height <= 0 || frameRgba.empty())
+        return false;
+
+    Image::Image8 output;
+    if (std::max(width, height) > kThumbLongEdge)
+    {
+        output = Image::ResampleToLongEdge(frameRgba, static_cast<uint32_t>(width),
+                                           static_cast<uint32_t>(height),
+                                           static_cast<uint32_t>(kThumbLongEdge),
+                                           Image::ResampleColorSpace::Srgb);
+    }
+    else
+    {
+        output.Pixels = std::move(frameRgba);
+        output.Width = static_cast<uint32_t>(width);
+        output.Height = static_cast<uint32_t>(height);
+        output.Channels = 4;
+        output.Valid = true;
+    }
+    if (!output.Valid)
+        return false;
+
+    std::error_code dirEc;
+    std::filesystem::create_directories(cachePath.parent_path(), dirEc);
+
+    const std::filesystem::path tempPath = FileSystem::MakeTemporarySiblingPath(cachePath);
+    if (!Image::WritePngFile(tempPath, output.Pixels, output.Width, output.Height))
+    {
+        Logger::Log::Warning("VideoThumbnailHandler: failed to write '{}'", PathToUtf8(tempPath));
+        std::filesystem::remove(tempPath, dirEc);
+        return false;
+    }
+    if (!FileSystem::PublishFile(tempPath, cachePath))
+    {
+        std::filesystem::remove(tempPath, dirEc);
+        return std::filesystem::exists(cachePath, dirEc);
+    }
+    return true;
+}
+
+void VideoThumbnailHandler::RunExtraction(const std::shared_ptr<State>& state,
+                                          const std::filesystem::path& sourcePath,
+                                          const std::filesystem::path& cachePath,
+                                          const std::filesystem::path& assetsRoot,
+                                          const std::string& key,
+                                          uint64_t generation)
+{
+    {
+        std::lock_guard<std::mutex> lock(state->Mutex);
+        if (state->Stopping || state->Generation != generation)
+            return;
+    }
+
+    bool extracted = false;
+    try
+    {
+        extracted = ExtractAndWriteThumbnail(sourcePath, cachePath);
+    }
+    catch (const std::exception& error)
+    {
+        Logger::Log::Warning("VideoThumbnailHandler: extracting '{}' failed: {}",
+                             PathToUtf8(sourcePath), error.what());
+    }
+    catch (...)
+    {
+        Logger::Log::Warning("VideoThumbnailHandler: extracting '{}' failed", PathToUtf8(sourcePath));
+    }
+
+    std::vector<ReadyCallback> callbacks;
+    {
+        std::lock_guard<std::mutex> lock(state->Mutex);
+        if (state->Generation == generation)
+        {
+            if (std::vector<ReadyCallback>* waiting = state->InFlight.Find(key))
+            {
+                callbacks = std::move(*waiting);
+                state->InFlight.Erase(key);
+            }
+        }
+        if (state->Stopping)
+            callbacks.clear();
+    }
+
+    const std::string result = extracted ? FormatResultPath(cachePath, assetsRoot) : std::string();
+    for (const ReadyCallback& callback : callbacks)
+    {
+        try
+        {
+            callback(result);
+        }
+        catch (const std::exception& error)
+        {
+            Logger::Log::Warning("VideoThumbnailHandler: callback failed: {}", error.what());
+        }
+        catch (...)
+        {
+            Logger::Log::Warning("VideoThumbnailHandler: callback failed");
+        }
+    }
+}
+
 std::string VideoThumbnailHandler::GetOrRequest(const std::filesystem::path& assetPath,
                                                  int /*desiredSize*/,
                                                  std::function<void(const std::string& relPath)> onReady,
                                                  bool /*StaticModelListThumbnail*/)
 {
-    const auto cachePath = GetCachePath(assetPath);
+    std::filesystem::path cachePath;
+    std::filesystem::path assetsRoot;
+    uint64_t generation = 0;
+    {
+        std::lock_guard<std::mutex> lock(m_State->Mutex);
+        cachePath = MakeCachePathLocked(assetPath);
+        assetsRoot = m_AssetsRoot;
+        generation = m_State->Generation;
+    }
 
     // If cached thumbnail exists, return it immediately.
     std::error_code ec;
     if (std::filesystem::exists(cachePath, ec))
     {
-        std::string rel;
-        if (!m_AssetsRoot.empty())
-        {
-            auto r = std::filesystem::relative(cachePath, m_AssetsRoot, ec);
-            if (!ec && !r.empty())
-                rel = r.generic_string();
-        }
-        if (rel.empty())
-            rel = cachePath.generic_string();
-
+        const std::string rel = FormatResultPath(cachePath, assetsRoot);
         if (onReady)
             onReady(rel);
         return rel;
     }
 
-    // A request for a source being extracted waits for that extraction.
     const std::string key = assetPath.string();
     {
         std::lock_guard<std::mutex> lock(m_State->Mutex);
-        if (std::vector<ReadyCallback>* inFlight = m_State->InFlight.Find(key))
+        if (m_State->Stopping)
+            return {};
+        if (std::vector<ReadyCallback>* existing = m_State->InFlight.Find(key))
         {
             if (onReady)
-                inFlight->push_back(std::move(onReady));
+                existing->push_back(std::move(onReady));
             return {};
         }
         std::vector<ReadyCallback>& waiting = m_State->InFlight.GetOrInsert(key);
@@ -99,102 +236,10 @@ std::string VideoThumbnailHandler::GetOrRequest(const std::filesystem::path& ass
             waiting.push_back(std::move(onReady));
     }
 
-    // Dispatch to a background job for async frame extraction.
-    auto assetsRoot = m_AssetsRoot;
-
-    m_Jobs.EnqueueWork([state = m_State, assetPath, cachePath, assetsRoot, key]()
-    {
-        Video::VideoPlayer player;
-        player.SetMuted(true);
-        bool extracted = false;
-
-        if (player.Load(assetPath.string()))
-        {
-            const float duration = player.GetDuration();
-            const int srcW = player.GetWidth();
-            const int srcH = player.GetHeight();
-
-            if (duration > 0.0f && srcW > 0 && srcH > 0)
-            {
-                std::vector<uint8_t> frameRGBA(static_cast<size_t>(srcW) * srcH * 4);
-
-                // Try a series of seek positions to find a non-black frame.
-                // Start at 10% of duration, then 20%, 30%, etc.
-                constexpr float kSeekSteps[] = {0.10f, 0.20f, 0.30f, 0.50f, 0.02f};
-
-                for (float pct : kSeekSteps)
-                {
-                    const float seekTime = duration * pct;
-                    player.Seek(seekTime);
-                    // Pump one frame after seek.
-                    player.Play();
-
-                    if (player.WaitForFrame(kFrameWaitTimeoutSeconds))
-                    {
-                        player.GetFrameRGBA(frameRGBA.data());
-                        if (AveragePixelBrightness(frameRGBA, srcW, srcH) >= kMinBrightness)
-                        {
-                            extracted = true;
-                            break;
-                        }
-                    }
-                    player.Stop();
-                }
-
-                // If all seeks were dark, use the last extracted frame anyway.
-                if (!extracted && player.PollNewFrame())
-                {
-                    player.GetFrameRGBA(frameRGBA.data());
-                    extracted = true;
-                }
-
-                if (extracted)
-                {
-                    // Downscale so the long edge is kThumbLongEdge, preserving aspect ratio.
-                    const Image::Image8 thumb =
-                        Image::ResampleToLongEdge(frameRGBA, static_cast<uint32_t>(srcW), static_cast<uint32_t>(srcH),
-                                                  static_cast<uint32_t>(kThumbLongEdge),
-                                                  Image::ResampleColorSpace::Srgb);
-
-                    // Ensure cache directory exists.
-                    std::error_code dirEc;
-                    std::filesystem::create_directories(cachePath.parent_path(), dirEc);
-
-                    if (thumb.Valid)
-                        Image::WritePngFile(cachePath, thumb.Pixels, thumb.Width, thumb.Height);
-                }
-            }
-            player.Unload();
-        }
-
-        // Every request that waited for this extraction gets its answer, outside the lock.
-        std::vector<ReadyCallback> waiting;
-        {
-            std::lock_guard<std::mutex> lock(state->Mutex);
-            if (std::vector<ReadyCallback>* inFlight = state->InFlight.Find(key))
-            {
-                waiting = std::move(*inFlight);
-                state->InFlight.Erase(key);
-            }
-        }
-
-        std::string rel;
-        if (extracted)
-        {
-            std::error_code ec;
-            if (!assetsRoot.empty())
-            {
-                auto r = std::filesystem::relative(cachePath, assetsRoot, ec);
-                if (!ec && !r.empty())
-                    rel = r.generic_string();
-            }
-            if (rel.empty())
-                rel = cachePath.generic_string();
-        }
-        for (const ReadyCallback& callback : waiting)
-            callback(rel);
-    }, JobSystem::JobPriority::Background);
-
+    (void)m_Channel->Submit(
+        [state = m_State, assetPath, cachePath, assetsRoot, key, generation]() {
+            RunExtraction(state, assetPath, cachePath, assetsRoot, key, generation);
+        });
     return {};
 }
 
