@@ -26,6 +26,8 @@ namespace GameEngine::ThreeJsRuntime
 namespace
 {
 
+#include "ThreeRTBatchingText.h"
+
 std::string StripQueryAndHash(std::string_view spec)
 {
     const size_t q = spec.find_first_of("?#");
@@ -1186,6 +1188,52 @@ export {
     PMREMGenerator,
     attachMaterialFunction,
 } from '@threert/three/path';
+)JS";
+    }
+    if (virtualSpec == "__lucia_threert_batch_pipeline__")
+        return reinterpret_cast<const char*>(kThreeRTBatchingText);
+    if (virtualSpec == "__lucia_threert_no_pipeline__")
+        return "export const Batching = null;";
+    if (virtualSpec == "__lucia_threert_batching__")
+    {
+        return R"JS(
+import { Batching as DrawingPipeline } from '@threert/three/batching/__raw__';
+
+// The native rasterizer builds its own visible draw list, so it only needs
+// per-renderer controls. The WebGPU renderer owns a three.js drawing pipeline.
+class NativeBatching {
+    constructor(renderer, { min = 4 } = {}) {
+        this.renderer = renderer;
+        this.previous = renderer.__luciaBatchMinimum;
+        this.wasEnabled = renderer.__luciaAutoBatching;
+        renderer.__luciaBatchMinimum = Math.max(2, Math.floor(min));
+        this.enabled = true;
+    }
+    get enabled() { return Boolean(this.renderer?.__luciaAutoBatching); }
+    set enabled(value) {
+        if (this.renderer) this.renderer.__luciaAutoBatching = Boolean(value);
+    }
+    get stats() { return this.renderer?.__luciaBatchStats; }
+    dispose() {
+        if (!this.renderer) return;
+        this.enabled = this.wasEnabled;
+        this.renderer.__luciaBatchMinimum = this.previous;
+        this.renderer = null;
+    }
+}
+
+export class Batching extends (DrawingPipeline || NativeBatching) {
+    constructor(renderer, options) {
+        if (globalThis.__LuciaNativeWebGLRenderer && renderer instanceof globalThis.__LuciaNativeWebGLRenderer)
+            return new NativeBatching(renderer, options);
+        if (!DrawingPipeline || !renderer?.drawingPipeline)
+            throw new TypeError('Automatic batching requires a WebGPU or native WebGL renderer.');
+        super(renderer, options);
+    }
+}
+export function enableBatching(renderer, options) {
+    return new Batching(renderer, options);
+}
 )JS";
     }
     if (virtualSpec == "__lucia_threert_three_path__")
@@ -2914,6 +2962,16 @@ std::string QuickJsRuntime::ResolveSpecifier(std::string_view baseName, std::str
         return "__lucia_three_wrapper__";
     if (clean == "@threert/three" && !m_Config.ThreeRoot.empty())
         return "__lucia_threert_three__";
+    if (clean == "@threert/three/batching" && !m_Config.ThreeRoot.empty())
+        return "__lucia_threert_batching__";
+    if (clean == "@threert/three/batching/__raw__")
+    {
+#ifdef GE_THREEJS_HAS_WGPU
+        if (std::filesystem::exists(m_Config.ThreeRoot / "build" / "three.webgpu.js"))
+            return "__lucia_threert_batch_pipeline__";
+#endif
+        return "__lucia_threert_no_pipeline__";
+    }
     if (clean == "@threert/three/path" && !m_Config.ThreeRoot.empty())
         return "__lucia_threert_three_path__";
     if (clean == "@threert/three/hybrid" && !m_Config.ThreeRoot.empty())

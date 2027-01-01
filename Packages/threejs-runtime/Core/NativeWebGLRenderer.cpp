@@ -1831,7 +1831,7 @@ Rendering::PipelineHandle NativeWebGLRenderer::ResolvePipeline(GpuProgram& prog,
             {
                 hasInstMat = true;
                 instMatSlot = a.Location;
-                gd.VertexBindings.push_back({instMatSlot, 64u, 1u});
+                gd.VertexBindings.push_back({instMatSlot, WebGLRecordedDraw::kInstanceMatrixBytes, 1u});
             }
             gd.VertexAttributes.push_back(
                 {a.Location, instMatSlot, Rendering::Format::R32G32B32A32_FLOAT, col * 16u});
@@ -2265,18 +2265,20 @@ void NativeWebGLRenderer::RecordFrame(Rendering::CommandList& cmd,
                        (!needResolve || m_MotionDepthTex.IsValid());
     }
 
-    // Pre-pack all draw uniform blocks into a single mapped slice of m_UniformRing[m_ActiveRingSlot]
-    // to eliminate per-draw UpdateBuffer calls while ensuring the buffer is unmapped before rendering.
+    // Pack uniforms and instance streams in one mapped frame buffer. The base instance
+    // selects a draw's matrices without changing shared geometry or earlier passes.
     struct DrawUniformSlice
     {
         size_t BuiltinsOffset = 0;
         size_t UserOffset = 0;
+        uint32_t FirstInstance = 0;
         bool Valid = false;
     };
     std::vector<std::vector<DrawUniformSlice>> passDrawSlices(m_RecordedPasses.size());
     size_t totalUniformBytes = 0;
     size_t motionBlurUboOffset = 0;
     constexpr size_t kUniformAlign = 256u;
+    constexpr size_t kMatrixStride = WebGLRecordedDraw::kInstanceMatrixBytes;
 
     for (size_t pIdx = 0; pIdx < m_RecordedPasses.size(); ++pIdx)
     {
@@ -2294,6 +2296,12 @@ void NativeWebGLRenderer::RecordFrame(Rendering::CommandList& cmd,
                 continue;
             const GpuProgram& prog = progIt->second;
 
+            if (!draw.InstanceMatrixBytes.empty())
+            {
+                totalUniformBytes = (totalUniformBytes + kMatrixStride - 1u) & ~(kMatrixStride - 1u);
+                slices[dIdx].FirstInstance = static_cast<uint32_t>(totalUniformBytes / kMatrixStride);
+                totalUniformBytes += draw.InstanceMatrixBytes.size();
+            }
             totalUniformBytes = (totalUniformBytes + kUniformAlign - 1u) & ~(kUniformAlign - 1u);
             slices[dIdx].BuiltinsOffset = totalUniformBytes;
             totalUniformBytes += sizeof(WebGLBuiltinsUbo);
@@ -2327,17 +2335,18 @@ void NativeWebGLRenderer::RecordFrame(Rendering::CommandList& cmd,
             const size_t newCap = std::max<size_t>({totalUniformBytes * 2u, ringCap * 2u, 262144u});
             Rendering::BufferDesc bd{};
             bd.size = newCap;
-            bd.usage = static_cast<uint32_t>(Rendering::BufferUsage::Uniform);
+            bd.usage = static_cast<uint32_t>(Rendering::BufferUsage::Uniform) |
+                       static_cast<uint32_t>(Rendering::BufferUsage::Vertex);
             bd.memoryUsage = Rendering::BufferMemoryUsage::Upload;
             bd.debugName = "ThreeJs.UniformRing";
             ringBuf = m_Device->CreateBuffer(bd);
             ringCap = ringBuf.IsValid() ? newCap : 0u;
         }
-        uniformRingBuf = ringBuf;
-        if (uniformRingBuf.IsValid())
+        if (ringBuf.IsValid())
         {
-            if (void* mapped = m_Device->MapBuffer(uniformRingBuf))
+            if (void* mapped = m_Device->MapBuffer(ringBuf))
             {
+                uniformRingBuf = ringBuf;
                 auto* dstBase = static_cast<uint8_t*>(mapped);
                 for (size_t pIdx = 0; pIdx < m_RecordedPasses.size(); ++pIdx)
                 {
@@ -2352,6 +2361,9 @@ void NativeWebGLRenderer::RecordFrame(Rendering::CommandList& cmd,
                             continue;
                         const WebGLRecordedDraw& draw = pass.Draws[dIdx];
                         const GpuProgram& prog = m_Programs.at(draw.ProgramId);
+                        if (!draw.InstanceMatrixBytes.empty())
+                            std::memcpy(dstBase + sl.FirstInstance * kMatrixStride, draw.InstanceMatrixBytes.data(),
+                                        draw.InstanceMatrixBytes.size());
                         WebGLBuiltinsUbo builtins = draw.Builtins;
                         if (plan.ReversedZ)
                         {
@@ -2554,6 +2566,8 @@ void NativeWebGLRenderer::RecordFrame(Rendering::CommandList& cmd,
         {
             const WebGLRecordedDraw& draw = pass.Draws[drawIndex];
             const DrawUniformSlice& uniformSlice = passDrawSlices[passIndex][drawIndex];
+            if (!draw.InstanceMatrixBytes.empty() && (!uniformRingBuf.IsValid() || !uniformSlice.Valid))
+                continue;
             const auto progIt = m_Programs.find(draw.ProgramId);
             const auto geomIt = m_Geometries.find(draw.GeometryId);
             if (progIt == m_Programs.end() || geomIt == m_Geometries.end())
@@ -2583,9 +2597,9 @@ void NativeWebGLRenderer::RecordFrame(Rendering::CommandList& cmd,
                     {
                         boundInstMat = true;
                         instMatLoc = a.Location;
-                        const Rendering::BufferHandle b =
-                            (instMatIt != geom.Attributes.end()) ? instMatIt->second.Buf : m_DummyAttrBuffer;
-                        cmd.SetVertexBuffer(b, instMatLoc);
+                        const auto geometryBuffer = instMatIt != geom.Attributes.end() ? instMatIt->second.Buf
+                                                                                     : m_DummyAttrBuffer;
+                        cmd.SetVertexBuffer(draw.InstanceMatrixBytes.empty() ? geometryBuffer : uniformRingBuf, instMatLoc);
                     }
                     continue;
                 }
@@ -2674,11 +2688,9 @@ void NativeWebGLRenderer::RecordFrame(Rendering::CommandList& cmd,
 
             const uint32_t instCount = std::max(1u, draw.InstanceCount);
             if (draw.Indexed && geom.IndexBuf.IsValid())
-                cmd.DrawIndexed(draw.DrawCount, instCount);
-            else if (draw.FirstVertex > 0u)
-                cmd.Draw(draw.DrawCount, instCount, draw.FirstVertex, 0u);
+                cmd.DrawIndexed(draw.DrawCount, instCount, 0u, 0, uniformSlice.FirstInstance);
             else
-                cmd.Draw(draw.DrawCount, instCount);
+                cmd.Draw(draw.DrawCount, instCount, draw.FirstVertex, uniformSlice.FirstInstance);
         }
 
         cmd.EndRenderPass();
