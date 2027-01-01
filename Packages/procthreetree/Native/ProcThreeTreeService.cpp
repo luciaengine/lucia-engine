@@ -588,7 +588,8 @@ void ProcThreeTreeService::WorkerLoop()
                 m_InFlightVariantHashes.Erase(req.DesiredHash);
                 if (!m_WorkerStop && result.Succeeded)
                 {
-                    m_CompletedVariantBuilds.InsertOrAssign(req.DesiredHash, std::move(result));
+                    m_CompletedVariantBuilds.InsertOrAssign(
+                        req.DesiredHash, CompletedVariantBuild{std::move(req.Inputs), std::move(result)});
                     m_CompletedVariantBuildCount.fetch_add(1u, std::memory_order_release);
                 }
                 notifyNext = !m_PendingAsyncBuilds.empty() || !m_PendingVariantBuilds.Empty();
@@ -817,7 +818,7 @@ void ProcThreeTreeService::EnqueueAsyncBuild(uint64_t worldId, ECS::EntityHandle
 
 std::size_t ProcThreeTreeService::CommitCompletedVariantBuilds(std::size_t maxCount)
 {
-    std::vector<std::pair<uint64_t, AsyncBuildResult>> ready;
+    std::vector<std::pair<uint64_t, CompletedVariantBuild>> ready;
     // Keep the queue intact until startup selects a renderer or a headless runtime.
     // Hold that choice through publication. UploadVariantFromAsset skips only the GPU work.
     std::lock_guard<std::mutex> lock(m_Mutex);
@@ -841,8 +842,9 @@ std::size_t ProcThreeTreeService::CommitCompletedVariantBuilds(std::size_t maxCo
     }
 
     std::size_t committed = 0u;
-    for (auto& [hash, res] : ready)
+    for (auto& [hash, build] : ready)
     {
+        auto& [inputs, res] = build;
         if (!res.Succeeded || m_Variants.Find(hash) != nullptr)
             continue;
         ProcThreeTreeVariant variant{};
@@ -860,11 +862,6 @@ std::size_t ProcThreeTreeService::CommitCompletedVariantBuilds(std::size_t maxCo
         variant.WoodMaterialGuid = VariantMaterialKey(variant.Slot, "wood");
         variant.CutWoodMaterialGuid = VariantMaterialKey(variant.Slot, "cutwood");
         variant.FoliageMaterialGuid = VariantMaterialKey(variant.Slot, "foliage");
-
-        VariantBuildInputs inputs{};
-        inputs.RecipeJson = res.Asset.RecipeJson;
-        inputs.GenerateLODs = (res.Asset.Stats.LodCount > 1u);
-        inputs.GenerateColliders = !res.Asset.Colliders.empty();
 
         UploadVariantFromAsset(variant, inputs, res.Asset, res.GeneratedMaps, nullptr);
         m_Inputs.InsertOrAssign(hash, std::move(inputs));

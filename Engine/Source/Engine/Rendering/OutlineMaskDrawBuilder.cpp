@@ -5,6 +5,7 @@
 #include "Components/Transform.h"
 #include "ECS/ECSTemplates.h"
 #include "ECSModules/Rendering/SkeletonStore.h"
+#include "Engine/Rendering/Impostors/ImpostorStage.h"
 #include "Engine/Rendering/Material.h"
 #include "Engine/Rendering/MaterialSystem.h"
 #include "Engine/Rendering/MeshGPURegistry.h"
@@ -85,8 +86,8 @@ bool OutlineMaskDrawBuilder::AppendMesh(ECS::EntityHandle entity, const Componen
             Rendering::UnpackWorldKey16(row.flags) != Rendering::PackWorldKey16(m_World.GetWorldId()))
             return false;
 
-        // Follow the camera slice's level scan, including the view override and
-        // density budget. A handoff between levels draws one complete outline.
+        // Fallback for a view without GPU scatter or a selected, fully occluded row.
+        // Visible rows use the actual pair published by this frame's camera scatter.
         if (entry->lodCount > 1)
         {
             const auto force = m_Services.ResolveViewForceLOD(m_ViewId);
@@ -112,6 +113,15 @@ bool OutlineMaskDrawBuilder::AppendMesh(ECS::EntityHandle entity, const Componen
 
         draw.PlantInstance = plantInstance;
         draw.Instances = scene->GetInstanceBuffer();
+        if (const auto* streams = m_Services.GetDrawStreamBuilder())
+        {
+            const auto history = streams->GetRenderedHistoryForRead(m_ViewId);
+            if (history.IsValid() && plantInstance < history.Bytes / sizeof(uint32))
+            {
+                draw.RenderedLevels = history.Buffer;
+                draw.ImpostorOwners = scene->GetImpostorOwnerBuffer();
+            }
+        }
         draw.ViewProjectionModel = m_Camera.viewProjRel;
         for (size_t i = 0; i < draw.OriginSector.size(); ++i)
             draw.OriginSector[i] = m_Camera.renderOriginSector[i];
@@ -149,11 +159,61 @@ bool OutlineMaskDrawBuilder::AppendMesh(ECS::EntityHandle entity, const Componen
     draw.Weights = bindings.weightsVB;
     draw.Indices = bindings.indexBuffer;
     draw.IndexType = entry->indexType;
-    const auto range = entry->DrawForLod(level);
-    draw.IndexCount = range.IndexCount;
-    draw.FirstIndex = range.FirstIndex;
-    draw.VertexOffset = static_cast<int32_t>(range.VertexOffset);
-    m_Draws.push_back(draw);
+    auto appendRange = [&](const Rendering::MeshGPUEntry& mesh, uint32 lod) {
+        const auto range = mesh.DrawForLod(lod);
+        draw.IndexCount = range.IndexCount;
+        draw.FirstIndex = range.FirstIndex;
+        draw.VertexOffset = static_cast<int32_t>(range.VertexOffset);
+        m_Draws.push_back(draw);
+    };
+    if (!draw.RenderedLevels.IsValid())
+    {
+        appendRange(*entry, level);
+        return true;
+    }
+
+    const auto& mesh = m_Services.GetGPUScene()->GetMeshes()[entry->gpuMeshIndex];
+    const bool linked = (mesh.lodFlags & Rendering::kGPUMeshLodImpostorBit) && mesh.impostorCard;
+    const uint32 flags = draw.PlantFlags | 16u | (linked && draw.ImpostorOwners.IsValid() ? 128u : 0u);
+    for (uint32 lod = 0; lod < std::max(1u, entry->lodCount); ++lod)
+    {
+        draw.PlantFlags = flags | (lod == level ? 32u : 0u) | (lod << 8u);
+        appendRange(*entry, lod);
+    }
+    if (!linked || !(mesh.impostorCard & Rendering::kGPUMeshImpostorPrimaryBit))
+        return true;
+
+    const auto* stage = m_Services.GetFeature<ImpostorStage>();
+    const auto* strips = stage ? m_Meshes.Find(stage->CardMesh()) : nullptr;
+    const auto* card = m_Services.Materials().FindMaterialByGpuIndex(
+        (mesh.impostorCard & Rendering::kGPUMeshImpostorMaterialMask) - 1u);
+    if (!strips || !card || !m_Meshes.TryGetDrawableBindings(*strips, bindings))
+        return true;
+    Mathematics::Vector4 atlas{}, bounds{}, wind{}, params{};
+    if (!card->GetVector(HashStringId("impostorAtlas"), atlas.v, 4) ||
+        !card->GetVector(HashStringId("impostorBounds"), bounds.v, 4))
+        return true;
+    card->GetVector(HashStringId("windStrength"), wind.v, 4);
+    card->GetVector(HashStringId("windParams"), params.v, 4);
+    draw.Surface.AlphaTexture = card->GetTexture(HashStringId("albedoMap"));
+    draw.StripTable = card->GetTexture(HashStringId("emissiveMap"));
+    draw.PlantSampler = m_Services.Textures().GetSampler(card->GetSamplerPreset());
+    draw.CoreVertices = bindings.coreVB;
+    draw.Indices = bindings.indexBuffer;
+    draw.IndexType = strips->indexType;
+    draw.UV1 = {};
+    draw.Colors = {};
+    // Card interpretation of the 128-byte push (outline_plant_push.glsl).
+    draw.Surface.WindParams = bounds;
+    draw.Surface.WindStrength = wind;
+    draw.Surface.AlphaCutoff = params.w;
+    draw.LeafOpacity = params.x;
+    draw.PlantMotion = params.z;
+    const uint32 frameSize = static_cast<uint32>(card->GetFloat(HashStringId("impostorSilhouetteFrameSize")));
+    draw.PlantFlags = (card->GetFloat(HashStringId("useSceneWindVolumes")) > 0.5f ? 1u : 0u) | 16u | 64u |
+                      (static_cast<uint32>(atlas.x) << 8u) | (static_cast<uint32>(atlas.y + 1) << 16u) |
+                      (static_cast<uint32>(atlas.w) << 18u) | (frameSize << 22u);
+    appendRange(*strips, 0);
     return true;
 }
 

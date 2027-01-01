@@ -23,7 +23,7 @@ layout(push_constant) uniform Push
     // size the MSL struct rounds up to, so Metal reads exactly what is pushed.
     float uPad0;
     float uPad1;
-    float uPad2;
+    float uBlendPlantEdges;
 } pc;
 
 void main()
@@ -39,6 +39,7 @@ void main()
 
     // Squared distances avoid a sqrt per candidate texel; one sqrt at the end.
     float closestSq = radiusSq + 4.0;
+    float feather = 0.0;
     float closestVisible = 0.0;
     for (int y = -steps; y <= steps; ++y)
     {
@@ -48,6 +49,12 @@ void main()
             float dSq = dot(offs, offs);
             if (dSq > radiusSq) continue;   // round corner of square kernel
             vec2 s = texture(uMask, vUV + pc.uTexelSize * offs).rg;
+            if (pc.uBlendPlantEdges > 0.5)
+            {
+                // A partially faded region has a thin edge and a clear interior.
+                float falloff = 1.0 - smoothstep(radius - 1.0, radius, sqrt(dSq));
+                feather = max(feather, (s.r - center) * falloff);
+            }
             if (s.r > 0.5 && dSq < closestSq)
             {
                 closestSq = dSq;
@@ -65,6 +72,9 @@ void main()
         float closest = sqrt(closestSq);
         edge = 1.0 - smoothstep(radius - 1.0, radius, closest);
     }
+
+    if (pc.uBlendPlantEdges > 0.5)
+        edge = feather;
 
     // Equal strengths give that strength exactly, whatever the visible share.
     float strength = pc.uHiddenStrength + (pc.uVisibleStrength - pc.uHiddenStrength) * step(0.5, closestVisible);

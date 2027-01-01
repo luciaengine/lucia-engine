@@ -5199,7 +5199,9 @@ TEST_P(BatchScatterComputeTest, RenderedHistoryRecordsTheEmittedCrossfadePhase)
                             /*classMode=*/0u, {}, 0xFFFFFFFFu, {}, 0u, lod);
 
     ASSERT_EQ(r.cursors[kFadeTailCursor], 2u) << "the instance must be mid-dissolve here";
-    EXPECT_EQ(r.renderedCurrent[0], MakeRenderedEntry(0u, /*fading=*/true, /*continuous=*/false))
+    EXPECT_EQ((r.renderedCurrent[0] >> 12u) & 15u, 1u) << "outgoing level for the selection mask";
+    EXPECT_EQ(FadeWeightOf(r.renderedCurrent[0]), FadeWeightOf(r.indirection[kFadeTailRecordBase]));
+    EXPECT_EQ(r.renderedCurrent[0] & 0x3FFu, MakeRenderedEntry(0u, /*fading=*/true, /*continuous=*/false))
         << "the incoming level plus the fading phase, and a phase change is a break";
 }
 
@@ -5338,8 +5340,22 @@ TEST_P(BatchScatterComputeTest, AnUngroupedInstanceDrawsTodaysRecordsToTheByte)
     digest = Hashing::Fnv1a64(cameraSlice.cursors.data(), cameraSlice.cursors.size() * sizeof(uint32_t), digest);
     digest = Hashing::Fnv1a64(cameraSlice.prevLod.data(), cameraSlice.prevLod.size() * sizeof(uint32_t), digest);
     digest = Hashing::Fnv1a64(cameraSlice.lodFade.data(), cameraSlice.lodFade.size() * sizeof(LodFadeState), digest);
-    digest = Hashing::Fnv1a64(cameraSlice.renderedCurrent.data(),
-                              cameraSlice.renderedCurrent.size() * sizeof(uint32_t), digest);
+    // Validate the new replay fields against each actual tail, then keep the
+    // original byte digest for every other bit of the historic dispatch.
+    auto originalHistory = cameraSlice.renderedCurrent;
+    for (uint32_t row = 0; row < kUngroupedInstances; ++row)
+    {
+        if (!cameraSlice.cursors[camera.tailCursorBase + row])
+            continue;
+        const uint32_t word = cameraSlice.indirection[camera.tailRecordBase + table[row].recordOffset];
+        const uint32_t instance = FadeInstanceOf(word);
+        ASSERT_LT(instance, originalHistory.size());
+        const uint32_t from = cameraSlice.lodFade[instance].Levels & GPUDrawStreamBuilder::kLodFadeLevelMask;
+        const uint32_t replay = (from << 12u) | (FadeWeightOf(word) << GPUDrawStreamBuilder::kLodFadeWeightShift);
+        EXPECT_EQ(originalHistory[instance] & ~0x3FFu, replay);
+        originalHistory[instance] ^= replay;
+    }
+    digest = Hashing::Fnv1a64(originalHistory.data(), originalHistory.size() * sizeof(uint32_t), digest);
     digest = Hashing::Fnv1a64(casterSlice.records.data(), casterSlice.records.size() * sizeof(uint32_t), digest);
     digest = Hashing::Fnv1a64(casterSlice.indirection.data(), casterSlice.indirection.size() * sizeof(uint32_t), digest);
     digest = Hashing::Fnv1a64(casterSlice.cursors.data(), casterSlice.cursors.size() * sizeof(uint32_t), digest);
@@ -5630,7 +5646,8 @@ TEST_P(BatchScatterComputeTest, ImpostorCrossfadeDithersAllMeshPartsAgainstOneCa
     const float bandCov = 1.0f / kImpostorBandDist;
     const float expectedT = (kImpostorExit - bandCov) / (kImpostorExit - kImpostorEnter);
     const uint32_t expectedWeight =
-        std::clamp(static_cast<uint32_t>(expectedT * 64.0f + 0.5f), 1u, 63u);
+        std::clamp(static_cast<uint32_t>(expectedT * GPUDrawStreamBuilder::kLodFadeMaxWeight + 0.5f),
+                   1u, GPUDrawStreamBuilder::kLodFadeMaxWeight - 1u);
 
     for (size_t row = 0; row < table.size(); ++row)
     {
@@ -5646,6 +5663,10 @@ TEST_P(BatchScatterComputeTest, ImpostorCrossfadeDithersAllMeshPartsAgainstOneCa
         EXPECT_EQ(FadeInstanceOf(word), isLeaf ? leaves : bark);
         EXPECT_EQ(FadePhaseOf(word), !isCard);
         EXPECT_EQ(FadeWeightOf(word), expectedWeight);
+        const uint32_t history = bandT0.renderedCurrent[isLeaf ? leaves : bark];
+        EXPECT_NE(history & (1u << 16u), 0u) << "mesh to card pair";
+        EXPECT_EQ(FadeWeightOf(history), FadeWeightOf(word));
+        EXPECT_EQ((history >> 12u) & 15u, 0u) << "mesh level in the pair";
         // Weight must not drift over time when camera distance is unchanged.
         EXPECT_EQ(bandT1.cursors[row], 0u);
         ASSERT_EQ(bandT1.cursors[rows + row], 1u);

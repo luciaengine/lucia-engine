@@ -1,14 +1,18 @@
 #ifndef GE_IMPOSTOR_SILHOUETTE_GLSL
 #define GE_IMPOSTOR_SILHOUETTE_GLSL
 #include "impostor_frame.glsl"
+#ifndef GE_OUTLINE_CARD
 #include "bindless_textures.glsl"
+#endif
 
 const int kGE_ImpostorStripCount = 8;
 
 // Impostors use the otherwise unused emissive material slot for this table.
 uvec4 GE_ImpostorStripBytes(uint textureIndex, ivec2 pixel)
 {
-#ifdef GE_COMPAT_PROFILE
+#ifdef GE_OUTLINE_CARD
+    vec4 packed = texelFetch(uStripTable, pixel, 0);
+#elif defined(GE_COMPAT_PROFILE)
     vec4 packed = texelFetch(sampler2D(ge_MaterialTextures3, ge_MaterialSamplers3), pixel, 0);
 #else
     vec4 packed = texelFetch(ge_BindlessTextures[nonuniformEXT(textureIndex)], pixel, 0);

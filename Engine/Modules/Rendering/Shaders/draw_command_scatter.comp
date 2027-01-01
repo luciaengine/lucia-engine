@@ -971,8 +971,8 @@ void main() {
     // compose with no holes. What the separate tail region buys is the dither
     // VARIANT — only these draws pay the discard, so the heads (nearly every
     // instance) keep the early-Z it would forfeit.
-    uint fadeFromLod;
-    uint fadeWeight;
+    uint fadeFromLod = 0u;
+    uint fadeWeight = 0u;
     bool fading = impostorWeight == 0u && !drawCard &&
                   ge_UpdateLodFade(instanceIndex, lod, fadeFromLod, fadeWeight);
     if ((drawCard || impostorWeight != 0u) && pc.crossfadeTailActive != 0u)
@@ -1121,6 +1121,16 @@ void main() {
         uint previous = prevRendered[instanceIndex];
         bool continuous = previous != kLodNoHistory
                           && (previous & kRenderedHistoryStateMask) == state;
+        // Keep the emitted pair in the unused history bits. The outline can replay
+        // the exact partition even on reversal, a cold card, or a full tail.
+        if (wroteTail) {
+            uint outgoing = impostorWeight != 0u ? meshLod : fadeFromLod;
+            uint weight = impostorWeight != 0u ? impostorWeight : fadeWeight;
+            state |= (outgoing & kLodFadeLevelMask) << kRenderedOutgoingShift;
+            state |= weight << kLodFadeWeightShift;
+            if (impostorWeight != 0u)
+                state |= kRenderedCardPair;
+        }
         currentRendered[instanceIndex] = state | (continuous ? kRenderedHistoryContinuousBit : 0u);
     }
 }

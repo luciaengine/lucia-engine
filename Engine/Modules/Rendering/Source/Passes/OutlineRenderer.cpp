@@ -52,7 +52,8 @@ struct CompositePush
     float Radius;
     float VisibleStrength;
     float HiddenStrength;
-    float Pad[3];
+    float TargetSize[2];
+    float BlendPlantEdges;
 };
 static_assert(sizeof(CompositePush) == 48, "CompositePush layout must match outline_composite.frag");
 
@@ -102,6 +103,9 @@ DescriptorSetLayoutDesc PlantSetLayout()
     auto layout = AlphaSetLayout();
     layout.debugName = "Outline_Mask_Plant_Set0";
     layout.bindings.push_back({1, DescriptorType::StorageBuffer, 1, kShaderStageVertex});
+    layout.bindings.push_back({2, DescriptorType::StorageBuffer, 1, kShaderStageVertex});
+    layout.bindings.push_back({3, DescriptorType::StorageBuffer, 1, kShaderStageVertex});
+    layout.bindings.push_back({4, DescriptorType::CombinedImageSampler, 1, kShaderStageVertex});
     layout.bindings.push_back({6, DescriptorType::UniformBuffer, 1, kShaderStageVertex});
     return layout;
 }
@@ -272,6 +276,12 @@ void RecordMaskDraws(RenderGraph::RGContext& ctx, const std::vector<OutlineMaskD
                 {.Binding = kAlphaTextureBinding, .Type = DescriptorType::CombinedImageSampler,
                  .Texture = draw.Surface.AlphaTexture, .Sampler = draw.PlantSampler},
                 {.Binding = 1, .Type = DescriptorType::StorageBuffer, .Buffer = draw.Instances},
+                {.Binding = 2, .Type = DescriptorType::StorageBuffer,
+                 .Buffer = draw.RenderedLevels.IsValid() ? draw.RenderedLevels : draw.Instances},
+                {.Binding = 3, .Type = DescriptorType::StorageBuffer,
+                 .Buffer = draw.ImpostorOwners.IsValid() ? draw.ImpostorOwners : draw.Instances},
+                {.Binding = 4, .Type = DescriptorType::CombinedImageSampler,
+                 .Texture = draw.StripTable.IsValid() ? draw.StripTable : draw.Surface.AlphaTexture, .Sampler = draw.PlantSampler},
                 {.Binding = 6, .Type = DescriptorType::UniformBuffer, .Buffer = programs.PlantLight}};
             const auto set = device->GetOrCreateDescriptorSet(PlantSetLayout(), writes, "Outline_Mask_Plant_Set");
             if (!set.IsValid())
@@ -395,6 +405,9 @@ GraphicsPipelineId OutlineRenderer::MaskPipeline(IDevice& device, MaskMesh mesh,
     }
     if (mesh == MaskMesh::Plant)
     {
+        // Repeated leaves in one fading crown must not accumulate opacity.
+        pd.EnableBlending(true, BlendFactor::One, BlendFactor::One);
+        pd.colorBlendState.attachments[0].colorBlendOp = BlendOp::Max;
         pd.debugName = "Outline_Mask_Plant";
         pd.pixelShader = m_MaskPlantFragment;
         pd.vertexAttributes.push_back({VertexLocation::UV0, VertexBinding::Core, Format::R32G32_FLOAT, 24u});
@@ -581,6 +594,12 @@ bool OutlineRenderer::DeclareMask(RenderGraph::RGFrame& frame, const OutlineMask
     {
         bufferReads.emplace_back(frame.ImportExternalBuffer("Outline.Instances", plant->Instances),
                                  RenderGraph::RGBufferRead::Storage);
+        if (plant->RenderedLevels.IsValid())
+            bufferReads.emplace_back(frame.ImportExternalBuffer("Outline.RenderedLevels", plant->RenderedLevels),
+                                     RenderGraph::RGBufferRead::Storage);
+        if (plant->ImpostorOwners.IsValid())
+            bufferReads.emplace_back(frame.ImportExternalBuffer("Outline.ImpostorOwners", plant->ImpostorOwners),
+                                     RenderGraph::RGBufferRead::Storage);
         bufferReads.emplace_back(frame.ImportExternalBuffer("Outline.PlantLight", targets.PlantLight),
                                  RenderGraph::RGBufferRead::Uniform);
     }
@@ -682,6 +701,7 @@ bool OutlineRenderer::DeclareComposite(RenderGraph::RGFrame& frame, RenderGraph:
         push.Radius *= static_cast<float>(maskWidth) / static_cast<float>(width);
     push.VisibleStrength = Math::Clamp01(style.VisibleStrength);
     push.HiddenStrength = Math::Clamp01(style.HiddenStrength);
+    push.BlendPlantEdges = style.BlendPlantEdges ? 1.0f : 0.0f;
 
     const ComputePipelineId classifyPipeline = forceFullscreen ? ComputePipelineId{} : TileClassifyPipeline(*device);
     const GraphicsPipelineId tileCompositePipeline =
@@ -814,8 +834,8 @@ bool OutlineRenderer::DeclareComposite(RenderGraph::RGFrame& frame, RenderGraph:
                     cl->Dispatch(maskTilesX, maskTilesY, 1u);
                 });
 
-            push.Pad[0] = static_cast<float>(width);
-            push.Pad[1] = static_cast<float>(height);
+            push.TargetSize[0] = static_cast<float>(width);
+            push.TargetSize[1] = static_cast<float>(height);
             const RenderGraph::RGPass pass = frame.AddPass(
                 passName, phase,
                 [&](RenderGraph::RGPassBuilder& p)
