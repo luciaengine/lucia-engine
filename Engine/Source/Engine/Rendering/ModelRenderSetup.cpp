@@ -27,6 +27,7 @@
 #include "Engine/Rendering/SkeletonResolveState.h"
 #include "JobSystem/TaskHandle.h"
 #include "Logger/Logger.h"
+#include "Scene/SceneIO.h"
 #include "Types/FlatMap.h"
 #include "Types/FlatSet.h"
 #include "Types/Fnv1a.h"
@@ -49,6 +50,7 @@ namespace Engine::Renderer
 namespace
 {
 std::atomic_bool s_DeferredDisabledRendererLoading{false};
+std::atomic_bool s_DeferredOffscreenMaterialLoading{false};
 }
 
 void SetDeferredDisabledRendererLoading(bool deferred)
@@ -59,6 +61,16 @@ void SetDeferredDisabledRendererLoading(bool deferred)
 bool GetDeferredDisabledRendererLoading()
 {
     return s_DeferredDisabledRendererLoading.load(std::memory_order_relaxed);
+}
+
+void SetDeferredOffscreenMaterialLoading(bool deferred)
+{
+    s_DeferredOffscreenMaterialLoading.store(deferred, std::memory_order_relaxed);
+}
+
+bool GetDeferredOffscreenMaterialLoading()
+{
+    return s_DeferredOffscreenMaterialLoading.load(std::memory_order_relaxed);
 }
 
 void ApplyRendererLoadingPolicy(ECS::Query<ECS::Read<Components::MeshRenderer>>& query)
@@ -719,7 +731,8 @@ void BindChangedMeshRenderers(ECS::World& world, RenderServices& rs, ECS::Change
     // gate where it is: the first call after the build walks the changes made
     // meanwhile and hands over whatever the build did not resolve, so a spawn
     // made during the build is never dropped.
-    if (IsSceneBuildPumpActive())
+    if (IsSceneBuildPumpActive()
+        || (GetDeferredOffscreenMaterialLoading() && Scene::IsStagedSceneReplacementInProgress(world)))
         return;
 
     const uint64 entryVersion = world.GetGlobalSystemVersion();
@@ -738,7 +751,7 @@ void BindChangedMeshRenderers(ECS::World& world, RenderServices& rs, ECS::Change
             unresolved.push_back(entity);
     });
     for (ECS::EntityHandle entity : unresolved)
-        resolves.Enqueue(world, rs, entity);
+        resolves.Enqueue(world, rs, entity, SceneResolveService::Request::Automatic);
     gate.LastRunVersion = entryVersion;
 }
 

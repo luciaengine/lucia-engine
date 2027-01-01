@@ -49,11 +49,14 @@ struct SkeletonResolveState;
 class RenderServices;
 class SceneResolveService;
 
-// Opt-in for players that explicitly stream inactive destinations. Set before
-// scene loading, not during a frame. Default false preserves editor/prewarm
-// behavior. Enabling a MeshRenderer later still uses normal change-filter binding.
+// The Editor opts in before opening a scene. Standalone hosts choose their own policy.
+// Enabling a MeshRenderer later still uses normal change-filter binding.
 void SetDeferredDisabledRendererLoading(bool deferred);
 bool GetDeferredDisabledRendererLoading();
+
+/// Opt in before scene loading to request offscreen material overrides when a view needs them.
+void SetDeferredOffscreenMaterialLoading(bool deferred);
+bool GetDeferredOffscreenMaterialLoading();
 
 /// Apply the same renderer enable-state filter to startup, scene builds and per-frame resolution.
 void ApplyRendererLoadingPolicy(ECS::Query<ECS::Read<Components::MeshRenderer>>& query);

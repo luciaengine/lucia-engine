@@ -6,8 +6,10 @@
 #include "Core/Engine.h"
 #include "Engine/GameUI/GameUIHost.h" // complete type for m_GameUI's unique_ptr dtor
 #include "ECS/ECSTemplates.h"
+#include "ECSModules/Rendering/RenderingLoop.h"
 #include "Engine/Rendering/ExposureReadbackFeature.h"
 #include "Engine/Rendering/IncidentLightMeter.h"
+#include "Engine/Rendering/ModelRenderSetup.h"
 #include "SceneView/SceneViewAutoExposure.h"
 #include "SceneView/SceneViewGizmos.h"
 #include "SceneView/SceneViewLayerFilter.h"
@@ -2781,6 +2783,14 @@ void SceneViewController::ResolveDeferredPicks()
 void SceneViewController::Update(float deltaSeconds, bool cameraMoved)
 {
     ResolveDeferredPicks();
+
+    auto& engine = EngineCore::GetInstance();
+    if (m_World == engine.GetPrimaryWorld() && m_RenderServices && Engine::Renderer::GetDeferredDisabledRendererLoading() &&
+        !Engine::Renderer::IsSceneBuildPumpActive())
+    {
+        if (auto* loop = engine.GetRenderingLoop())
+            m_SelectedRenderer.Update(GetWorld(), m_SelectedEntities, *m_RenderServices, loop->GetSceneResolveService());
+    }
 
     if (Editor::SceneTools::ISceneTool* tool = m_ToolContext.GetActiveTool())
         tool->OnFrame(std::chrono::steady_clock::now());

@@ -857,6 +857,7 @@ class SceneViewController
     OnActiveToolChangedCallback m_OnActiveToolChangedCallback;
     IsEntityPickablePredicate m_IsEntityPickable;
     std::vector<ECS::EntityHandle> m_SelectedEntities;
+    Editor::SceneTools::SelectedRenderer m_SelectedRenderer;
 
     uint32_t m_LastW = 0;
     uint32_t m_LastH = 0;
