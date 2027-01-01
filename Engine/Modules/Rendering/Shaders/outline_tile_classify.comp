@@ -44,7 +44,7 @@ void main()
     ivec2 maskTexel = ivec2(gl_GlobalInvocationID.xy);
     if (maskTexel.x < int(pc.uMaskSize.x) && maskTexel.y < int(pc.uMaskSize.y))
     {
-        if (texelFetch(uMask, maskTexel, 0).r > 0.25)
+        if (texelFetch(uMask, maskTexel, 0).r > 0.0)
         {
             atomicOr(sTileActive, 1u);
         }

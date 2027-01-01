@@ -52,7 +52,8 @@ struct CompositePush
     float Radius;
     float VisibleStrength;
     float HiddenStrength;
-    float Pad[3];
+    float TargetSize[2];
+    float BlendPlantEdges;
 };
 static_assert(sizeof(CompositePush) == 48, "CompositePush layout must match outline_composite.frag");
 
@@ -404,6 +405,9 @@ GraphicsPipelineId OutlineRenderer::MaskPipeline(IDevice& device, MaskMesh mesh,
     }
     if (mesh == MaskMesh::Plant)
     {
+        // Repeated leaves in one fading crown must not accumulate opacity.
+        pd.EnableBlending(true, BlendFactor::One, BlendFactor::One);
+        pd.colorBlendState.attachments[0].colorBlendOp = BlendOp::Max;
         pd.debugName = "Outline_Mask_Plant";
         pd.pixelShader = m_MaskPlantFragment;
         pd.vertexAttributes.push_back({VertexLocation::UV0, VertexBinding::Core, Format::R32G32_FLOAT, 24u});
@@ -697,6 +701,7 @@ bool OutlineRenderer::DeclareComposite(RenderGraph::RGFrame& frame, RenderGraph:
         push.Radius *= static_cast<float>(maskWidth) / static_cast<float>(width);
     push.VisibleStrength = Math::Clamp01(style.VisibleStrength);
     push.HiddenStrength = Math::Clamp01(style.HiddenStrength);
+    push.BlendPlantEdges = style.BlendPlantEdges ? 1.0f : 0.0f;
 
     const ComputePipelineId classifyPipeline = forceFullscreen ? ComputePipelineId{} : TileClassifyPipeline(*device);
     const GraphicsPipelineId tileCompositePipeline =
@@ -829,8 +834,8 @@ bool OutlineRenderer::DeclareComposite(RenderGraph::RGFrame& frame, RenderGraph:
                     cl->Dispatch(maskTilesX, maskTilesY, 1u);
                 });
 
-            push.Pad[0] = static_cast<float>(width);
-            push.Pad[1] = static_cast<float>(height);
+            push.TargetSize[0] = static_cast<float>(width);
+            push.TargetSize[1] = static_cast<float>(height);
             const RenderGraph::RGPass pass = frame.AddPass(
                 passName, phase,
                 [&](RenderGraph::RGPassBuilder& p)

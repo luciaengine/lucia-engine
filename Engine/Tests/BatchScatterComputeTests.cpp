@@ -5340,8 +5340,22 @@ TEST_P(BatchScatterComputeTest, AnUngroupedInstanceDrawsTodaysRecordsToTheByte)
     digest = Hashing::Fnv1a64(cameraSlice.cursors.data(), cameraSlice.cursors.size() * sizeof(uint32_t), digest);
     digest = Hashing::Fnv1a64(cameraSlice.prevLod.data(), cameraSlice.prevLod.size() * sizeof(uint32_t), digest);
     digest = Hashing::Fnv1a64(cameraSlice.lodFade.data(), cameraSlice.lodFade.size() * sizeof(LodFadeState), digest);
-    digest = Hashing::Fnv1a64(cameraSlice.renderedCurrent.data(),
-                              cameraSlice.renderedCurrent.size() * sizeof(uint32_t), digest);
+    // Validate the new replay fields against each actual tail, then keep the
+    // original byte digest for every other bit of the historic dispatch.
+    auto originalHistory = cameraSlice.renderedCurrent;
+    for (uint32_t row = 0; row < kUngroupedInstances; ++row)
+    {
+        if (!cameraSlice.cursors[camera.tailCursorBase + row])
+            continue;
+        const uint32_t word = cameraSlice.indirection[camera.tailRecordBase + table[row].recordOffset];
+        const uint32_t instance = FadeInstanceOf(word);
+        ASSERT_LT(instance, originalHistory.size());
+        const uint32_t from = cameraSlice.lodFade[instance].Levels & GPUDrawStreamBuilder::kLodFadeLevelMask;
+        const uint32_t replay = (from << 12u) | (FadeWeightOf(word) << GPUDrawStreamBuilder::kLodFadeWeightShift);
+        EXPECT_EQ(originalHistory[instance] & ~0x3FFu, replay);
+        originalHistory[instance] ^= replay;
+    }
+    digest = Hashing::Fnv1a64(originalHistory.data(), originalHistory.size() * sizeof(uint32_t), digest);
     digest = Hashing::Fnv1a64(casterSlice.records.data(), casterSlice.records.size() * sizeof(uint32_t), digest);
     digest = Hashing::Fnv1a64(casterSlice.indirection.data(), casterSlice.indirection.size() * sizeof(uint32_t), digest);
     digest = Hashing::Fnv1a64(casterSlice.cursors.data(), casterSlice.cursors.size() * sizeof(uint32_t), digest);

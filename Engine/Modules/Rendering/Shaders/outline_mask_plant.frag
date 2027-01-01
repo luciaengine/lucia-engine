@@ -50,6 +50,14 @@ void main()
         if (coverage < pc.cutoff)
             discard;
     }
+    // A card and its mesh can disagree across several pixels. Dilation of
+    // individual dither holes would paint solid yellow patches there.
+    if ((vFade & kRenderedCardPair) != 0u)
+    {
+        float weight = float((vFade >> kLodFadeWeightShift) & kLodFadeWeightMask) * kLodFadeWeightScale;
+        oMask = vec2(GE_OutlineCard() ? weight : 1.0 - weight);
+        return;
+    }
     if (!GE_LodCrossfadeKeep(vFade, gl_FragCoord.xy))
         discard;
     oMask = vec2(1.0);

@@ -78,6 +78,8 @@ struct OutlineStyle
     float VisibleStrength = 1.0f;
     /// Opacity of the outline around the parts of a mesh that the scene hides, 0 to 1.
     float HiddenStrength = 1.0f;
+    /// Preserve fractional coverage when a plant dissolves into a card.
+    bool BlendPlantEdges = false;
 
     /// True when the two strengths differ: only then does the mask test the scene depth.
     bool TestsOcclusion() const { return VisibleStrength != HiddenStrength; }

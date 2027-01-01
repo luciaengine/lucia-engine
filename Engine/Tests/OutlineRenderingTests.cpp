@@ -413,6 +413,18 @@ TEST(OutlineRenderingTests, PlantCoverageTracksTheSelectedRowAndViewClock)
     for (size_t pixel = 0; pixel < still.size(); ++pixel)
         ASSERT_EQ(incoming[pixel] + outgoing[pixel], still[pixel]) << pixel;
     f.Device->DestroyBuffer(draw.RenderedLevels);
+
+    // Dilation must not turn the card's dither holes into yellow flecks.
+    // At a fixed distance every outgoing fragment carries the same weight.
+    constexpr uint32_t cardPair = (96u << 24u) | (1u << 16u) | 0x100u | 255u;
+    draw.RenderedLevels = upload(BufferUsage::Storage, std::array<uint32_t, 2>{255u, cardPair});
+    draw.PlantFlags = 16u | 32u;
+    const auto fading = render(1, 0, 0);
+    ASSERT_EQ(fading.size(), still.size());
+    for (size_t pixel = 0; pixel < still.size(); ++pixel)
+        if (still[pixel])
+            ASSERT_NEAR(fading[pixel], 255.0f * 31.0f / 127.0f, 1.0f) << pixel;
+    f.Device->DestroyBuffer(draw.RenderedLevels);
     f.Device->DestroyBuffer(instances);
     f.Down();
 }

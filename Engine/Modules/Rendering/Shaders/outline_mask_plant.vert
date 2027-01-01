@@ -69,7 +69,7 @@ bool GE_OutlineLevel()
     uint incoming = (state & kRenderedCardPair) != 0u ? 255u : (state & 255u);
     if ((state & 256u) == 0u)
         return level == incoming;
-    vFade = state & kLodFadeCodeMask;
+    vFade = state & (kLodFadeCodeMask | kRenderedCardPair);
     if (level == incoming)
         return true;
     vFade |= kLodFadePhaseBit;

@@ -912,7 +912,7 @@ void SceneViewController::DeclareSelectionOutlineRG(RenderGraph::RGFrame& frame,
         key = Hashing::Fnv1a64Value(key, contentWord);
     }
 
-    const Rendering::Passes::OutlineStyle style = SelectionOutlineStyle();
+    Rendering::Passes::OutlineStyle style = SelectionOutlineStyle();
 
     // ── Retained (pool-persistent, per-view) silhouette mask. NOT a transient:
     // transients alias frame-to-frame, so a mask read on a cache-hit frame
@@ -979,6 +979,10 @@ void SceneViewController::DeclareSelectionOutlineRG(RenderGraph::RGFrame& frame,
         m_OutlineMaskAnimated = std::any_of(draws.begin(), draws.end(),
                                             [](const Rendering::Passes::OutlineMaskDraw& d) { return d.Animates(); });
         m_OutlineMaskHasPlugin = anyPluginContributor;
+        // Plant draws always invalidate the retained mask, including at rest.
+        style.BlendPlantEdges = std::any_of(draws.begin(), draws.end(), [](const auto& draw) {
+            return draw.PlantInstance != UINT32_MAX;
+        });
 
         Rendering::Passes::OutlineMaskTargets targets{};
         targets.Mask = maskTex;
