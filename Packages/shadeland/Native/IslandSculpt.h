@@ -482,6 +482,15 @@ class Sculpt
     }
 
   public:
+    static void LimitReliefAt(Field& heights, int i)
+    {
+        heights[i] = std::floor(clamp(heights[i], SEABED, ceiling(i)) * 1024 + .5) / 1024;
+    }
+    static void LimitRelief(Field& heights)
+    {
+        for (int i = 0; i < RES * RES; ++i)
+            LimitReliefAt(heights, i);
+    }
     Sculpt(Field& heights, const Field& baseline, uint32_t key, double sea) : H(heights), B(baseline), seed(key), tide(sea) {}
     void Dab(std::string_view tool, double x, double z, double radius, double strength, double dt, double level, double dx, double dz, double height)
     {

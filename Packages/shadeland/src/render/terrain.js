@@ -809,6 +809,21 @@ void main() {
     n = normalize(mix(n, tilt, stone));
     ink *= stone;
   }
+  if (uClimate.x < 38. && g.y > uClimate.x - 5.) {
+    float drift = 3.8*(lump.r-.5) + 1.9*(tuft.g-.5) - 2.*dot(form.xz,uWind.xy);
+    float snow = smoothstep(-1.,1.4,g.y-uClimate.x+drift-3.*max(0.,slope-.55));
+    snow *= smoothstep(.35,.8,form.y) * (1.-max(painted.x,max(painted.y,painted.z)));
+    vec3 ice = mix(vec3(.52,.66,.82),vec3(1.,.987,.94),clamp(shadow*(.48+.68*dot(form,uSun.xyz)),0.,1.));
+    c = mix(c, ice + .06*(tuft.g-.5), snow);
+    ink *= 1.-.7*snow;
+  }
+  if ((uClimate.y > .5 || (uClimate.w > .5 && painted.x > .1)) && sandy > .1 && up > 1.) {
+    float lee = smoothstep(.1,2.5,heightAt(p-uWind.xy*4.)-g.y);
+    vec2 air = uWind.xy - form.xz*dot(form.xz,uWind.xy);
+    float dust = noiseG(p-air*uTime*1.7*uWind.z,6.).r;
+    vec3 ochre = mix(vec3(.65,.42,.41),vec3(1.,.79,.49),smoothstep(-.6,.25,dot(form.xz,uWind.xy)));
+    c = mix(c,ochre,sandy*(.38+.24*(1.-lee)*dust*min(1.,uWind.z)));
+  }
   writeSurface(c, n, id, ink);
 }`;
 

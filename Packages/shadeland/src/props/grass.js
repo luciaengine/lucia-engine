@@ -69,15 +69,19 @@ void main() {
   float bare = vKind.x == 0. ? mix(1., vKind.y > .72 ? .65 : 0., smoothstep(.25, .75, ground.a)) : 1.;
   // The last hand's breadth before the eye stays free.
   float size = objectTop(p) > y + .08 ? 0. : vPlace.z * bare;
+  if (uClimate.x < 38.) size *= 1. - smoothstep(uClimate.x-2.,uClimate.x,y);
   vec3 eye = uCamPos.xyz - vec3(p.x, y, p.y);
   oRoot = vec4(p.x, y, p.y, size * smoothstep(.2, .4, length(eye - vec3(0, clamp(eye.y, 0., size), 0))));
 
   // Slow gust fronts travel downwind over the meadow; each tuft flutters in its own rhythm.
   vec2 r = hash22(vKind.yy * 731.), wind = uWind.xy, across = vec2(-wind.y, wind.x);
+  vec3 face = groundNormal(surfAt(p));
+  float shelter = uClimate.y > .5 ? smoothstep(.15,2.8,heightAt(p-4.*wind)-y) : 0.;
   vec2 g = vec2(dot(p, wind) - uWind.w * 4.2, dot(p, across) * .45);
   float gust = smoothstep(.38, .68, textureLod(uNoiseTex, g / 95., 0.).r);
   float beat = sin(uWind.w * (3.1 + 1.7 * r.y) + r.x * TAU) + .5 * sin(uWind.w * 7.3 + r.y * TAU);
-  vec2 sway = uWind.z * (wind * (.10 + .42 * gust) + (wind * .6 + across * (r.x - .5)) * beat * (.035 + .06 * gust));
+  if (uClimate.y > .5) wind -= face.xz * dot(face.xz,wind);
+  vec2 sway = (1.-.85*shelter) * uWind.z * (wind * (.10 + .42 * gust) + (wind * .6 + across * (r.x - .5)) * beat * (.035 + .06 * gust));
 
   oShape = vKind;
   oSway = vec4(sway, vPlace.w, 0.);

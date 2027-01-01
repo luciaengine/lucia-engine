@@ -46,6 +46,20 @@ struct Soil
         auto p = paint.data() + (j * 512 + i) * 4 + channel;
         return lerp(lerp(p[0], p[4], u - i), lerp(p[2048], p[2052], u - i), v - j) / 255;
     }
+    // Use stable ground cover, not wave height or screen-space brush noise.
+    // The shallow beach belt ends at turf, exposed stone or a steep bank.
+    bool beachAt(double x, double z, double margin = 0.) const
+    {
+        const double up = heightAt(x, z) - tide;
+        if (up < 0.)
+            return false;
+        if (painted(x, z, 0) >= .4 - margin)
+            return true;
+        if (up > 1.95 + margin || slopeAt(x, z, .25) >= .5 + margin)
+            return false;
+        const auto cover = coverAt(x, z);
+        return cover[0] < .5 + margin && cover[1] < .5 + margin;
+    }
     static double pattern(double x, double z, double span)
     {
         double u = x / span * 512 - .5, v = z / span * 512 - .5;

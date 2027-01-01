@@ -1,4 +1,5 @@
 #include "IslandFeature.h"
+#include <nlohmann/json.hpp>
 
 #include "ECS/Component/ComponentFactory.h"
 #include "ECS/Component/ComponentRegistry.h"
@@ -68,6 +69,11 @@ public:
         builder.Add<IslandSystem>("Shadeland", ECS::SystemPhase::Extraction, 0, {"TransformHierarchy", "SceneWind"}, m_Services);
     }
     void OnRuntimeShutdown() override { m_Services = nullptr; }
+    uint64_t Erode(uint64_t parent, float tide, float wild) override
+    {
+        return AppendStroke(parent, nlohmann::json{{"tide", tide}, {"wild", wild}, {"operations", nlohmann::json::array({{{"tool", "erode"}, {"x", 0}, {"z", 0}}})}}.dump());
+    }
+
     uint64_t Paint(uint64_t world, ECS::EntityHandle entity, uint32_t view, uint64_t revision,
                    const Brush& brush, const char* phase, float x, float y, bool shift) override
     {

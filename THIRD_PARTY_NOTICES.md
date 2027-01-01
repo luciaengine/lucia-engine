@@ -511,6 +511,10 @@ metadata in `UPSTREAM.md`):
   Copyright (c) 2026 Shikhar. MIT license. The complete notice is in
   [Packages/shadeland/Licenses/LICENSE.txt](Packages/shadeland/Licenses/LICENSE.txt).
   Includes the procedural island, shaders, editing tools and package preview.
+  The same license covers the waterfall brush and Highlands by lee101
+  ([#1](https://github.com/xikhar/shadeland/pull/1), [#3](https://github.com/xikhar/shadeland/pull/3))
+  and lighting looks and camera moves by Atakan Karsli ([#2](https://github.com/xikhar/shadeland/pull/2)).
+  Exact revisions are recorded in [the package notes](Packages/shadeland/UPSTREAM.md).
 
 - **GroundsJS (`Packages/grounds-js/`):**
   [maxliebscher/GroundsJS](https://github.com/maxliebscher/GroundsJS/tree/eee4dfd0efb38089d8eda4dfe4fd87df71a79129) (commit `eee4dfd0efb38089d8eda4dfe4fd87df71a79129`).

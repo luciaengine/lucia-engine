@@ -309,7 +309,7 @@ float ringLine(vec2 p, vec3 ring, float px) {
 
 // Colour mirrored at p along r: a few steps through the depth buffer, else the sky. a: 1 where something stands there.
 vec4 mirror(vec3 p, vec3 r) {
-  vec3 sky = skyColor(r);
+  vec3 sky = skyColor(r) / max(uSeaTint.rgb, .05); // already in the light of the hour, which the last pass lays over all water
   float t = .4;
   for (int i = 0; i < 14; i++) {
     t *= 1.5;

@@ -142,6 +142,8 @@ function fillFrame() {
   frame.set('uBeat', [ctx.beat, ...ctx.drift, 1]);
   frame.set('uSea', [params.foam, params.caustics, params.clarity, params.clouds]);
   frame.set('uPaint', [params.ink, params.wash, params.grain, zoom]);
+  frame.set('uClimate', [38, 0, 0, 0]);
+  for (const key of ['uSunTint','uSeaTint','uCloudTint']) frame.set(key, [1,1,1,0]);
   frame.set('uWorld', [SIZE, 1 / SIZE, RES, SEABED]);
   frame.upload();
 }

@@ -11,14 +11,23 @@ vec3 skyWash(float h) {
   vec3 c = mix(vec3(.915, .93, .905), vec3(.80, .895, .905), smoothstep(0., .13, h));
   c = mix(c, vec3(.60, .795, .895), smoothstep(.08, .28, h));
   c = mix(c, vec3(.44, .69, .865), smoothstep(.22, .50, h));
-  return mix(c, vec3(.32, .57, .80), smoothstep(.45, 1., h));
+  c = mix(c, vec3(.32, .57, .80), smoothstep(.45, 1., h));
+  if (uSkyRim.w <= 0.) return c;
+  vec3 own = mix(uSkyRim.rgb, mix(uSkyRim.rgb, uSkyLow.rgb, .75), smoothstep(0., .10, h));
+  own = mix(own, uSkyLow.rgb, smoothstep(.07, .24, h));
+  return mix(c, mix(own, uSkyHigh.rgb, smoothstep(.16, .85, h)), uSkyRim.w);
+}
+// Warm light that gathers in the sky toward the sun, low over the horizon; nothing at noon.
+vec3 skyGlow(vec3 dir) {
+  float side = dot(normalize(dir.xz + 1e-4), normalize(uSun.xz + 1e-4)) * .5 + .5;
+  return uGlow.rgb * (.30 * pow(side, 6.) * exp(-max(dir.y, 0.) * 5.) + .35 * pow(sat(dot(dir, uSun.xyz)), 18.));
 }
 // Painted sky colour for a world-space direction, softened for reflections: wash, blurred clouds, sun glow.
 vec3 skyColor(vec3 dir) {
   float h = max(dir.y, 0.);
   float n = textureLod(uNoiseTex, dir.xz / (h + .35) * .17 - uBeat.yz * .0024, 2.).g;
-  vec3 c = mix(skyWash(h), vec3(.955, .945, .925), smoothstep(.50, .68, n) * .6 * min(uSea.w, 1.4));
-  return c + vec3(.10, .07, .02) * pow(sat(dot(dir, uSun.xyz)), 12.);
+  vec3 c = mix(skyWash(h), vec3(.955, .945, .925) * uCloudTint.rgb, smoothstep(.50, .68, n) * .6 * min(uSea.w, 1.4));
+  return c + vec3(.10, .07, .02) * pow(sat(dot(dir, uSun.xyz)), 12.) * (1. - uSkyRim.w) + skyGlow(dir);
 }
 // Drifting cloud shadow on the ground or sea at xz: 1 in full sun, about .8 under a cloud.
 float cloudShade(vec2 xz) {
@@ -116,7 +125,16 @@ void main() {
   float bandTop = textureLod(uNoiseTex, topP * .85, 0.).g - .5, streakTop = textureLod(uNoiseTex, topP * 2.1 + .37, 0.).r - .5;
   float band = mix(bandCyl, bandTop, cap), streak = mix(streakCyl, streakTop, cap);
   vec3 c = skyWash(max(h + (band * .34 + streak * .07) * smoothstep(0., .2, h), 0.));
-  c = mix(c, vec3(.90, .945, .94), smoothstep(.06, .24, band + streak * .4) * .45 * smoothstep(.05, .2, h));
+  c = mix(c, mix(vec3(.90, .945, .94), mix(uSkyLow.rgb, uCloudTint.rgb, .35), uSkyRim.w), smoothstep(.06, .24, band + streak * .4) * mix(.45, .30, uSkyRim.w) * smoothstep(.05, .2, h));
+  c += skyGlow(dir);
+  if (uSeaTint.w > 0.) {
+    // Stars: flecks of body colour, one to some cells of a net that turns with the sky, few of them large.
+    vec2 net = vec2(deg.x * cos(radians(min(el, 80.))), el) / 1.7, id = floor(net);
+    vec3 k = hash32(id + floor(deg.x / 60.) * 31.);
+    float size = mix(.028, .085, k.z * k.z * k.z), there = step(.62, fract(k.x * 7.3)) * smoothstep(1., 9., el);
+    float star = smoothstep(size, size * .35, length(net - id - .2 - k.xy * .6)) * there;
+    c = mix(c, vec3(.96, .95, .90), star * uSeaTint.w * (.55 + .45 * sin(uTime * (1. + 2. * k.y) + k.z * 40.)) * smoothstep(.0, .3, .9 - size));
+  }
 
   // Scroll the painted panorama with the breeze. Vary the rate slightly by
   // elevation and keep the change in height bounded so banks stay on the horizon.
@@ -138,8 +156,15 @@ void main() {
   cloud *= step(0., el) * smoothstep(${TILE_EL}., ${TILE_EL - 3}., el);
 
   float sun = sat(dot(dir, uSun.xyz));
-  c = mix(c, uSunCol.rgb * vec3(1., .97, .86), .55 * pow(sun, 14.) + .35 * smoothstep(.9985, .9992, sun + band * .0006));
-  c = cloud.rgb * mix(vec3(1.), uSunCol.rgb, .5) + c * (1. - cloud.a);
+  c = mix(c, uSunCol.rgb * vec3(1., .97, .86), .55 * pow(sun, 14.) * (1. - uSkyRim.w) + .35 * smoothstep(.9985, .9992, sun + band * .0006) * (1. - uSkyRim.w));
+  if (uSkyRim.w > 0.) {
+    // The disc of the hour: a pale coin with a soft rim, at night the moon with its grey seas.
+    float disc = smoothstep(.99895, .99915, sun + band * .0003), seas = smoothstep(.45, .6, textureLod(uNoiseTex, dir.xy * 9., 0.).r) * uSkyLow.w;
+    c = mix(c, mix(vec3(1.04, .93, .74), vec3(.93, .94, .90) - seas * .14, uSkyLow.w), disc * uSkyRim.w * (1. - uCloudTint.w));
+  }
+  vec3 tint = mix(uSunCol.rgb, vec3(1.), uSkyRim.w);
+  // Clouds near the sun catch its colour along their feet.
+  c = cloud.rgb * mix(vec3(1.), tint, .5) * uCloudTint.rgb + skyGlow(dir) * cloud.a * .8 + c * (1. - cloud.a);
   c = mix(c, SEA_RIM, sat(.5 - dir.y / fwidth(dir.y)));
   writeSurface(c, vec3(0, 1, 0), 0., 0.);
 }`;

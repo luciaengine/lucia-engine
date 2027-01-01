@@ -22,7 +22,7 @@ add_custom_command(OUTPUT "${cooked}/Island.json" "${cooked}/Island.bin" "${cook
     COMMAND "${GE_NODE_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/Cook/IslandAssets.mjs" "${cooked}/gl"
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/Cook/Compile.py" "${cooked}" "${GLSLC_EXECUTABLE}" "${SHADELAND_CROSS}" "${island_shaders}"
     DEPFILE "${cooked}/Composite.d"
-    DEPENDS "${island_shaders}/Includes/octahedral_normal.glsl" ${island_scripts} Cook/IslandAssets.mjs Cook/Compile.py Composite.vert Composite.frag Resolve.frag VERBATIM)
+    DEPENDS "${island_shaders}/Includes/octahedral_normal.glsl" ${island_scripts} Cook/IslandAssets.mjs Cook/InlandWater.mjs Cook/Compile.py Composite.vert Composite.frag Resolve.frag VERBATIM)
 add_custom_target(ShadelandAssets DEPENDS "${cooked}/Island.json" "${cooked}/Island.bin" "${cooked}/Composite.inl")
 
 if(BUILD_EDITOR OR BUILD_PLAYER)

@@ -4,6 +4,22 @@ The procedural island, shaders and brushes come from [Shadeland](https://github.
 at revision `45ccfc130b6f379af496dc5bc85c6c103111ce75`, copyright 2026 Shikhar.
 The [MIT license](Licenses/LICENSE.txt) ships with the package. The preview is a render of the package.
 
+## Native additions
+
+The native island incorporates the waterfall brush by lee101
+([#1](https://github.com/xikhar/shadeland/pull/1), `8404b0e1285b077ef8e87e9cf4e05a665abc0b75`),
+lighting looks and camera moves by Atakan Karsli
+([#2](https://github.com/xikhar/shadeland/pull/2), `bb3ebfeda41a699bcf5efb0889879117dba80cbc`),
+and Highlands by lee101
+([#3](https://github.com/xikhar/shadeland/pull/3), `710349d107559b8ee2f796ac7c6f497b17a5cb1d`).
+All three carry the same MIT notice.
+
+- Choose **Landscape → Highlands** to regenerate the seed with peaks, a river valley, dunes and lakes. Undo restores the previous landscape and strokes. Adjust **Snow line** or **Lake fill**, or use **Erode** for one pass of runoff. Dunes keep the wind direction captured when generated or painted.
+- Paint broad dry patches with **Sand** to raise wind-shaped dunes on release. Narrow beaches and older saved strokes stay flat.
+- Cycle the paint group with **8** or select **Waterfall**. Dab the top of a slope to start a waterfall. The water immediately follows the terrain downhill to the sea or a closed hollow. Where the ground allows, a new stroke also shapes a short stream and two stepped ledges above the lip. The spring grows vegetation around its outlet. Foam and spray appear at each landing. Water texture spacing stays consistent across brush widths. Drag across the lip to paint more sources in one undo step. Sources are spaced by brush width, and painting over an existing current does not stack another one. Sculpting under a stream reroutes it from the same source. Water avoids natural beaches and painted sand. When no downhill outlet remains, it stops. Clear the obstruction to restore flow. Undo restores the terrain and water together. **+** and **−** change width. Shift-drag across a stream to erase it and restore its bed, preserving later sculpt edits. Previously saved waterfalls retain their original terrain. Repaint one to create a stepped inlet. Each island supports 24 streams with up to 256 points each. The ocean toggle controls all water surfaces.
+- Select a **Lighting look** on the parent. **Scene** follows the weather clock. Presets adjust the painted palette and sea, while scene lighting, weather and wind remain authoritative.
+- In **Movie Recorder**, choose a **Play Mode Shot** and set **Shot Seconds** from 3 to 30. Choose **Preview** to try it in Game View without writing a movie. The shot moves around the active camera's focus distance. Orbit loops without duplicating the first frame. The last three shots animate the island palette in the recording view. Choose **Scene camera** to return to unrestricted recording.
+
 ## Lucia
 
 Choose **Create → Procedural Island** in the Hierarchy. The new parent holds the terrain and starts selected for painting.

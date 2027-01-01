@@ -48,6 +48,7 @@ class IslandFeature final : public Engine::Renderer::IRenderFeature
         bool Hidden = false;
         double Time = 0, Beat = 0, DriftX = 0, DriftZ = 0;
         Mathematics::Vector3 Wind{};
+        float Hour = 12, Rain = 0, Mist = 0;
         Visibility Ocean{}, Sky{};
     };
 
@@ -56,6 +57,8 @@ class IslandFeature final : public Engine::Renderer::IRenderFeature
         uint64_t World = 0;
         ECS::EntityHandle Entity;
         uint32_t Seed = 1;
+        bool Alpine = false;
+        float BaseBearing = 0, BaseTide = 0;
         uint64_t Revision = 0;
         bool Failed = false;
         IslandOutput Output;

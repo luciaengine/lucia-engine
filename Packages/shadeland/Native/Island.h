@@ -37,6 +37,38 @@ inline constexpr Parameter kParameters[] = {
     {"grain", "Paper grain", "Paint", 1, 0, 2},
     {"resolution", "Resolution", "Paint", 1, 0.5f, 2},
     {"wild", "Wild growth", "World", 0.5f, 0, 1},
+    {"highlands", "Highlands", "World", 0, 0, 1},
+    {"snowLine", "Snow line", "Climate", 38, 4, 38},
+    {"lakes", "Lake fill", "Climate", 0, 0, 1},
+    {"baseBearing", "Dune bearing", "World", 0, -3.142f, 3.142f},
+    {"baseTide", "Initial tide", "World", 0, -1.2f, 2},
+    {"look", "Lighting look", "Lighting", 0, 0, 8},
+    {"mist", "Mist", "Lighting", 0, 0, 1},
+};
+
+namespace Setting
+{
+inline constexpr size_t Wild = 15, Highlands = 16, SnowLine = 17, Lakes = 18, BaseBearing = 19,
+                        BaseTide = 20, Look = 21, Mist = 22;
+static_assert(Mist + 1 == std::size(kParameters));
+}
+
+// Palette and sea settings from xikhar/shadeland #2 (MIT, Shikhar 2026).
+struct LightingLook
+{
+    const char* Name;
+    float Hour, Mist = 0, Clouds = 1, Waves = 1, Rain = 0, Azimuth = 312, Elevation = 54;
+};
+inline constexpr LightingLook kLooks[] = {
+    {"Scene", 12},
+    {"Noon", 12},
+    {"Rose dawn", 6.4f, .3f, 1.3f, .8f, 0, 308, 16},
+    {"Golden hour", 17.4f, .12f, 1.2f, 1, 0, 322, 20},
+    {"Sunset", 18.5f, .1f, 1.6f, 1, 0, 336, 13},
+    {"Blue hour", 19.55f, 0, 1.1f, .8f, 0, 320, 24},
+    {"Moonlight", 22.5f, 0, .7f, .75f, 0, 25, 34},
+    {"Sea mist", 7.6f, .9f, 1, .55f, 0, 70, 28},
+    {"Storm", 14, .22f, 2, 1.8f, 1, 100, 44},
 };
 
 struct Brush
@@ -51,6 +83,7 @@ struct Brush
 
 struct IslandPlugin : Plugins::IEnginePlugin
 {
+    virtual uint64_t Erode(uint64_t parent, float tide, float wild) = 0;
     virtual uint64_t Paint(uint64_t world, ECS::EntityHandle entity, uint32_t view, uint64_t revision,
                            const Brush& brush, const char* phase, float x, float y, bool shift) = 0;
 };

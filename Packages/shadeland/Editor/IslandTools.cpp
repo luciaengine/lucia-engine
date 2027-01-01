@@ -33,15 +33,7 @@ struct Tool
 };
 
 constexpr Tool kTools[] = {
-    {"raise", "Raise", "Sculpt", 1}, {"lower", "Lower", "Sculpt", 2}, {"push", "Push", "Sculpt", 3},
-    {"smooth", "Smooth", "Sculpt", 4}, {"flatten", "Flatten", "Sculpt", 5}, {"cliff", "Cliff", "Sculpt", 6},
-    {"noise", "Roughen", "Sculpt", 7}, {"paint-sand", "Sand", "Paint", 8},
-    {"paint-grass", "Grass", "Paint", 8}, {"paint-rock", "Bare rock", "Paint", 8},
-    {"paint-auto", "Natural", "Paint", 8}, {"rock", "Rock", "Place", 9},
-    {"stack", "Sea stack", "Place", 9}, {"palm", "Palm", "Place", 9}, {"tree", "Tree", "Place", 9},
-    {"bush", "Bush", "Place", 9}, {"plant", "Plant", "Place", 9}, {"shell", "Shell", "Place", 9},
-    {"erase", "Erase", "Place", 0}
-};
+    {"raise", "Raise", "Sculpt", 1}, {"lower", "Lower", "Sculpt", 2}, {"push", "Push", "Sculpt", 3}, {"smooth", "Smooth", "Sculpt", 4}, {"flatten", "Flatten", "Sculpt", 5}, {"cliff", "Cliff", "Sculpt", 6}, {"noise", "Roughen", "Sculpt", 7}, {"paint-sand", "Sand", "Paint", 8}, {"paint-grass", "Grass", "Paint", 8}, {"paint-rock", "Bare rock", "Paint", 8}, {"paint-auto", "Natural", "Paint", 8}, {"waterfall", "Waterfall", "Paint", 8}, {"rock", "Rock", "Place", 9}, {"stack", "Sea stack", "Place", 9}, {"palm", "Palm", "Place", 9}, {"tree", "Tree", "Place", 9}, {"bush", "Bush", "Place", 9}, {"plant", "Plant", "Place", 9}, {"shell", "Shell", "Place", 9}, {"erase", "Erase", "Place", 0}};
 
 struct Option
 {
@@ -132,7 +124,7 @@ public:
             for (size_t i = 0; i < std::size(kOptions); ++i)
             {
                 const auto field = kOptions[i].Field;
-                const bool show = field == &Brush::Size || (field == &Brush::Strength && tool.Shortcut != kPlaceGroup && tool.Shortcut != kErase) ||
+                const bool show = field == &Brush::Size || (field == &Brush::Strength && std::string_view(tool.Key) != "waterfall" && tool.Shortcut != kPlaceGroup && tool.Shortcut != kErase) ||
                                   (field == &Brush::Density && tool.Shortcut == kPlaceGroup) ||
                                   (field == &Brush::CliffHeight && std::string_view(tool.Key) == "cliff");
                 if (show)
@@ -172,7 +164,7 @@ private:
             button->AddClass("secondary");
             button->AddClass("icon-button");
             button->AddClass(std::string("shadeland-") + tool.Key);
-            button->SetTooltip(std::string(tool.Group) + " · " + tool.Label + " (" + ToolKeys(tool) + ")");
+            button->SetTooltip(std::string_view(tool.Key) == "waterfall" ? "Waterfall (8) · Dab the top or paint across the lip. Water finds its own path downhill. Shift-drag to erase." : std::string(tool.Group) + " · " + tool.Label + " (" + ToolKeys(tool) + ")");
             button->SetOnClick([i](UIEvent&) { Select(i); });
             m_Buttons[i] = UIElement::MakeWeakRef(button.get());
             group->AddChild(std::move(button));
@@ -221,7 +213,7 @@ public:
     void OnFrame(std::chrono::steady_clock::time_point now) override
     {
         m_Toolbar.Refresh();
-        if (!m_Dragging || now <= m_LastWork)
+        if (!m_Dragging || std::string_view(g_Brush.Tool) == "waterfall" || now <= m_LastWork)
             return;
         const auto elapsed = std::chrono::duration<float>(now - m_LastWork).count();
         m_LastWork = now;
@@ -237,6 +229,8 @@ public:
     }
     std::string_view StatusText() const override
     {
+        if (std::string_view(g_Brush.Tool) == "waterfall")
+            return "Waterfall  ·  Paint the top for automatic downhill flow  ·  +/- Width  ·  Shift-drag to erase";
         m_Status = std::string(kTools[g_Tool].Label) + "  ·  +/- Size  ·  B Paint/Place  ·  V Erase  ·  Shift for alternate stroke";
         return m_Status;
     }
@@ -308,7 +302,7 @@ public:
             Send("up");
             m_Dragging = false;
         }
-        else if (!m_Dragging)
+        else if (!m_Dragging || std::string_view(g_Brush.Tool) == "waterfall")
             Send("move");
     }
 

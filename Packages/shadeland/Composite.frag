@@ -41,6 +41,22 @@ layout(set = 0, binding = 3, std140) uniform IslandFogBlock
 // Shadeland's painted horizon is constant. The shared fog code also accepts a sky LUT.
 #define GE_HEIGHT_FOG_BACKDROP islandColor
 #include "Includes/height_fog_term.glsl"
+// The island shader has already painted the display colors. Undo the
+// default Neutral curve before compositing in scene space so its toe does
+// not darken them twice. Cap the highlight inverse near white, where it
+// would otherwise turn paper and foam into unbounded bloom sources.
+vec3 neutralInput(vec3 painted)
+{
+    float high = max(painted.r, max(painted.g, painted.b));
+    if (high > .76)
+    {
+        float peak = .52 + .0576 / max(1. - high, .06);
+        painted = max(vec3(0.), painted + (painted - high) * (.15 * (peak - high))) * (peak / high);
+    }
+    float low = max(0., min(painted.r, min(painted.g, painted.b)));
+    return painted + (low < .04 ? .4 * sqrt(low) - low : .04);
+}
+
 void main()
 {
     float z = texture(islandDepth, uv).r;
@@ -52,7 +68,7 @@ void main()
     if (z >= 1.0) discard;
 #else
     vec4 paint = texture(islandColor, uv);
-    vec3 surface = paint.rgb;
+    vec3 surface = eyeRel.w > 0. ? neutralInput(paint.rgb) : paint.rgb;
 #ifdef ISLAND_BLEND
     // Procedural paint does not belong to an authored surface blend group.
     surfaceBlendId = 0u;

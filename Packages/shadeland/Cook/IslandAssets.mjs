@@ -2,6 +2,7 @@
 // The cook collects meshes, texture inputs and material bindings. No rasterization or frame capture.
 import {mkdirSync,writeFileSync} from 'node:fs';
 import {Program,setState} from '../src/core/gl.js';
+import {lakes,waterfalls} from './InlandWater.mjs';
 import {createIsland} from '../src/island.js';
 
 const out=process.argv[2];
@@ -162,6 +163,11 @@ targets.comp.bind();
 build('drawWater');
 build('drawOverlay');
 const ocean=passes.pop();
+const inland = [lakes, waterfalls].map(material => {
+  targets.comp.bind();
+  material(ctx);
+  return passes.pop();
+});
 ctx.editing=true;
 ctx.modules.editor.input({phase:'move',id:'raise',x:.5,y:.5});
 ctx.modules.editor.update(0);
@@ -186,6 +192,6 @@ const resources={scatter,paint:gbuffer.color[0].id,info:gbuffer.color[1].id,opaq
   scene:scene.color[0].id,composite:comp.color[0].id,depth:comp.depth.id,height:ctx.shared.uHeightTex.id,
   cover:terrain.paintTex.id};
 writeFileSync(out+'/programs.json',JSON.stringify(programs));
-writeFileSync(out+'/assets.json',JSON.stringify({textures,meshes,passes,opaque,ocean,cursor,final,schools,fields,...resources}));
+writeFileSync(out+'/assets.json',JSON.stringify({textures,meshes,passes,opaque,ocean,inland,cursor,final,schools,fields,...resources}));
 writeFileSync(out+'/assets.bin',Buffer.concat(blobs));
 console.log(programs.length,'programs',passes.length,'fields',meshes.length,'meshes',bytes,'bytes');

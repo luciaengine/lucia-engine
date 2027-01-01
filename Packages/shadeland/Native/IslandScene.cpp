@@ -46,6 +46,13 @@ bool ValidOperation(const Json& op)
     constexpr std::string_view place[] = {"rock", "stack", "palm", "tree", "bush", "plant", "shell"};
     if (std::ranges::find(place, tool) != std::end(place))
         return Number(op, "scale", 0.01, 20) && Number(op, "yaw", 0, 7);
+    if (tool == "erode")
+        return true;
+    if (tool == "waterfall")
+        return Number(op, "radius", .39, 6.01) && op.contains("start") && op.at("start").is_boolean() &&
+               op.contains("remove") && op.at("remove").is_boolean() &&
+               (!op.contains("downhill") || op.at("downhill").is_boolean()) &&
+               (!op.contains("channel") || (op.at("channel").is_boolean() && !op.value("start", false) && !op.value("remove", false)));
     if (!Number(op, "radius", 0.0001, 42))
         return false;
     if (tool == "erase")
@@ -249,9 +256,38 @@ bool ParseStrokes(std::string_view text, uint64_t& revision)
     for (const auto& stroke : data)
     {
         if (!Number(stroke, "tide", -1.21, 2) || !Number(stroke, "wild", 0, 1) ||
+            (stroke.contains("bearing") && !Number(stroke, "bearing", -3.142, 3.142)) ||
             !stroke.contains("operations") || !stroke["operations"].is_array() ||
             !std::ranges::all_of(stroke["operations"], ValidOperation))
             return false;
+        const auto& operations = stroke["operations"];
+        size_t points = 0, streams = 0;
+        for (size_t i = 0; i < operations.size(); ++i)
+        {
+            const auto& op = operations[i];
+            if (op["tool"] == "erode" && operations.size() != 1)
+                return false;
+            if (op["tool"] == "waterfall")
+            {
+                if (operations[0]["tool"] != "waterfall" || op["remove"] != operations[0]["remove"] ||
+                    op["radius"] != operations[0]["radius"] || (i == 0 && !op["start"].get<bool>()))
+                    return false;
+                if (op.value("channel", false) && (i + 1 < operations.size() && !operations[i + 1].value("start", false)))
+                    return false;
+                if (op["start"].get<bool>())
+                {
+                    if (i && (op["remove"].get<bool>() || points < 2 || !op.value("downhill", false)))
+                        return false;
+                    if (++streams > 24)
+                        return false;
+                    points = 0;
+                }
+                if (!op["remove"].get<bool>() && (++points > 256 || (i + 1 == operations.size() && points < 2)))
+                    return false;
+            }
+            else if (operations[0]["tool"] == "waterfall")
+                return false;
+        }
     }
     revision = 0;
     for (const auto& stroke : data)

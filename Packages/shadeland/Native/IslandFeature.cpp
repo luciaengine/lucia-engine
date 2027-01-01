@@ -1,9 +1,12 @@
 #include "IslandFeature.h"
 #include "Composite.inl"
+#include "IslandLight.h"
 
 #include "Components/Hierarchy.h"
+#include "Components/Rendering/Look.h"
 #include "Components/Rendering/PostProcessEffects/HeightFogEffect.h"
 #include "Components/SceneViewHidden.h"
+#include "Components/Weather/WeatherManager.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
 #include "ECS/WorldTemplateImplementations.inl"
@@ -16,6 +19,7 @@
 #include "Engine/Rendering/ViewExposureScale.h"
 #include "Engine/Rendering/VolumetricFogRenderer.h"
 #include "Engine/Rendering/WindVolumeResolver.h"
+#include "Engine/Weather/WeatherSystem.h"
 #include "Logger/Logger.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
@@ -150,9 +154,17 @@ void IslandFeature::Extract(ECS::World& world, float dt)
     };
     gather.template operator()<Components::ShadelandOcean>(&Instance::Ocean);
     gather.template operator()<Components::ShadelandSky>(&Instance::Sky);
+    const auto manager = Engine::WeatherSystem::FindManager(world);
+    const auto* weather = manager.IsValid() ? world.GetComponent<Components::WeatherManager>(manager) : nullptr;
     const auto wind = WindECS::SceneWindQuery(world);
     for (auto& island : instances)
     {
+        const int look = std::clamp(int(island.Settings.Values[Setting::Look]), 0, 8);
+        const auto& preset = kLooks[look];
+        island.Hour = look ? preset.Hour : weather ? float(weather->TimeOfDayHours)
+                                                   : 12.f;
+        island.Rain = weather ? weather->Rain : preset.Rain;
+        island.Mist = std::max(island.Settings.Values[Setting::Mist], weather ? weather->Fog : 0.f);
         const auto point = island.Pose.GetPosition();
         const auto gust = wind.SampleNow(point);
         const auto local = WindVolumeResolver::ResolveAt(world, point, {gust.x, gust.y, gust.z});
@@ -174,7 +186,7 @@ void IslandFeature::Extract(ECS::World& world, float dt)
                     break;
                 }
         island.Time += dt;
-        island.Beat += dt / island.Settings.Values[2];
+        island.Beat += dt / (island.Settings.Values[2] * (kLooks[std::clamp(int(island.Settings.Values[Setting::Look]), 0, 8)].Rain > 0 ? 4.4f / 5.4f : 1.f));
         // Integrate displacement so changing direction or strength never jumps the clouds.
         const auto& basis = island.Pose.Basis.GetGLM();
         if (std::abs(glm::determinant(basis)) >= 1e-12f)
@@ -351,6 +363,29 @@ bool IslandFeature::Render(ForwardEmitContext& context, const Rendering::CameraD
     const bool sky = instance.Sky.Visible(editing);
     params["driftX"] = instance.DriftX;
     params["driftZ"] = instance.DriftZ;
+    const float shotHour = context.Services->Views().ViewShotHour(context.ViewId, -1.f);
+    params["hour"] = shotHour >= 0 ? shotHour : instance.Hour;
+    const int look = std::clamp(int(settings.Values[Setting::Look]), 0, 8);
+    if (look)
+    {
+        const auto& preset = kLooks[look];
+        // Fallback for an unlit scene, fixed in island space. ResolveFogSunLighting
+        // supplies the authoritative vector whenever the scene has a sun.
+        params["sunAzimuth"] = preset.Azimuth;
+        params["sunElevation"] = preset.Elevation;
+        params["clouds"] = settings.Values[9] * preset.Clouds;
+        params["waveSize"] = settings.Values[1] * preset.Waves;
+        if (preset.Rain > 0)
+        {
+            params["wavePeriod"] = settings.Values[2] * (4.4f / 5.4f);
+            params["breakers"] = settings.Values[3] * 1.6f;
+            params["foam"] = settings.Values[4] * 1.5f;
+            params["caustics"] = settings.Values[5] * .2f;
+            params["clarity"] = settings.Values[6] * .75f;
+        }
+    }
+    params["rain"] = instance.Rain;
+    params["mist"] = instance.Mist;
     params["savedTide"] = settings.Values[0];
     params["ocean"] = ocean;
     params["sky"] = sky;
@@ -379,6 +414,14 @@ bool IslandFeature::Render(ForwardEmitContext& context, const Rendering::CameraD
     const auto direction = speed > 1e-6f ? horizontal / speed : glm::vec2(1.0f, 0.0f);
     // The default scene breeze (8 m/s) corresponds to unit sway at any island scale.
     lens["wind"] = {direction.x, direction.y, std::min(speed * scale / 8.0f, 2.5f)};
+    if (shotHour >= 0 && sun.Direction.LengthSquared() == 0)
+    {
+        const float u = (shotHour - 12.f) / 7.4f;
+        const float night = std::clamp((shotHour - 19.4f) / 10.2f, 0.f, 1.f);
+        const float daylight = glm::mix(u, 1.f - 1.864865f * glm::smoothstep(0.f, 1.f, night), float(shotHour > 19.4f));
+        params["sunAzimuth"] = 312 + 62 * daylight;
+        params["sunElevation"] = shotHour <= 19.4f ? std::max(12.f, 54 - 46 * u * u) : 12.f + 7.5924f * night + 28.f * std::sin(night * 3.14159265f);
+    }
     const auto viewport = services.Views().GetViewWorldViewportHeight(context.ViewId);
     const float height = std::clamp((viewport ? viewport : 720) * params["resolution"].get<float>(),
                                     2.0f, std::max(2.0f, std::sqrt(6000000.0f / aspect)));
@@ -394,9 +437,14 @@ bool IslandFeature::Render(ForwardEmitContext& context, const Rendering::CameraD
     {
         if (!view.Native)
             view.Native = std::make_unique<IslandRenderer>(*m_Device);
-        if (view.Seed != settings.Seed || view.Revision != settings.Revision)
+        const bool alpine = settings.Values[Setting::Highlands] > .5f;
+        const bool regenerate = view.Seed != settings.Seed || view.Alpine != alpine || view.BaseBearing != settings.Values[Setting::BaseBearing] || view.BaseTide != settings.Values[Setting::BaseTide];
+        if (regenerate || view.Revision != settings.Revision)
         {
-            view.Native->Restore(settings.Seed, view.Revision, settings.Revision, view.Seed != settings.Seed);
+            view.Native->Restore(settings.Seed, view.Revision, settings.Revision, regenerate, alpine, settings.Values[Setting::BaseBearing], settings.Values[Setting::BaseTide]);
+            view.Alpine = alpine;
+            view.BaseBearing = settings.Values[Setting::BaseBearing];
+            view.BaseTide = settings.Values[Setting::BaseTide];
             view.Seed = settings.Seed;
             view.Revision = settings.Revision;
         }
@@ -421,7 +469,8 @@ bool IslandFeature::Render(ForwardEmitContext& context, const Rendering::CameraD
     // volume compensation on top, just as on other scene surfaces.
     data[1] = {exposure * std::exp2(post.ExposureCompensationEv), sky ? 1.f : 0.f, fogActive ? 1.f : 0.f, scale};
     const auto relative = CameraEyeRelativeToOrigin(camera);
-    data[2] = {relative.x, relative.y, relative.z, 0};
+    const bool neutral = post.ViewOutput == PostProcessViewOutput::Look && post.Look == static_cast<int32>(Components::Look::Neutral);
+    data[2] = {relative.x, relative.y, relative.z, neutral ? 1.f : 0.f};
     const auto axis = [](glm::vec3 v)
     { return Mathematics::Vector4{v.x, v.y, v.z, 0}; };
     data[3] = axis(axes[0] * (tanHalf * aspect));
@@ -433,7 +482,18 @@ bool IslandFeature::Render(ForwardEmitContext& context, const Rendering::CameraD
         data[6 + i] = {v.x, v.y, -v.z, 0};
     }
     // skyWash(0) converted from the painted sRGB palette to linear light.
-    const ColorLinear horizon{.817f, .848f, .798f};
+    ColorLinear horizon{.817f, .848f, .798f};
+    if (sky && (post.IsVolumetricFogActive() || fogActive))
+    {
+        const auto light = World::LightAt(params.at("hour").get<float>(), instance.Rain, instance.Mist, instance.Time);
+        const auto rim = light.Tints[5];
+        if (rim.w > 0)
+        {
+            const auto color = glm::mix(glm::vec3(.915f, .93f, .905f), glm::vec3(rim), rim.w);
+            const auto linear = glm::pow((color + .055f) / 1.055f, glm::vec3(2.4f));
+            horizon = {linear.r, linear.g, linear.b};
+        }
+    }
     if (sky && post.IsVolumetricFogActive())
     {
         if (auto* volume = services.GetFeature<VolumetricFogRenderer>())

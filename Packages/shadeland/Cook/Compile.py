@@ -80,7 +80,7 @@ for tex in scene['textures']:
   start,size=tex['range']
   floats=struct.unpack_from('<%df'%(size//4),data,start)
   tex['range']=store(struct.pack('<%de'%len(floats),*floats))
-for p in scene['passes']+[scene['opaque'],scene['ocean'],scene['final']]+([scene['cursor']] if scene['cursor'] else []):
+for p in scene['passes']+scene['inland']+[scene['opaque'],scene['ocean'],scene['final']]+([scene['cursor']] if scene['cursor'] else []):
  for draw in p.get('draws',[]):
   program=programs[draw['name']]
   values=draw.pop('bindings')

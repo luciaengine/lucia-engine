@@ -1,5 +1,6 @@
 #include "Island.h"
 #include "IslandGround.h"
+#include "IslandLight.h"
 #include "IslandMeadow.h"
 #include "IslandRoutes.h"
 #include "IslandSession.h"
@@ -462,4 +463,857 @@ TEST(Shadeland, CausticSitesFollowTheSimulationClockAtTwentyHertz)
     EXPECT_FLOAT_EQ(later.Sites[0].w, .71056586f);
     for (size_t i = 0; i < initial.Sites.size(); ++i)
         EXPECT_EQ(initial.Sites[i].z, later.Sites[i].z);
+}
+
+TEST(Shadeland, HighlandSurveyMatchesSeed417AndRestoresOriginalIsland)
+{
+    IslandGround ground;
+    ground.Base.resize(1024 * 1024, 1);
+    ground.BasePaint.resize(512 * 512 * 4);
+    ground.Generate(417, true, glm::radians(34.f));
+    World::Drainage map(ground.Heights);
+    map.Basins(ground.Paint);
+    EXPECT_TRUE(map.Wet[131 * 256 + 116]);
+    const auto full = map.Lakes(1);
+    ASSERT_EQ(full.size(), 27990u);
+    EXPECT_FLOAT_EQ(full[100], 5.290771484375f);
+    EXPECT_LT(map.Lakes(.5f).size(), full.size());
+    EXPECT_TRUE(map.Lakes(0).empty());
+    int rain = 0;
+    for (int i = 0; i < map.Count; ++i)
+        if (map.Parent[i] < 0)
+            rain += map.Rain[i];
+    EXPECT_EQ(rain, map.Count);
+    const auto original = ground.Heights;
+    ground.BeginStroke();
+    ground.Apply({{"tool", "erode"}, {"x", 0}, {"z", 0}});
+    ground.CommitStroke(0, 1);
+    EXPECT_NE(original, ground.Heights);
+    const auto eroded = ground.Heights;
+    ASSERT_TRUE(ground.Step(1, 0));
+    EXPECT_EQ(original, ground.Heights);
+    ASSERT_TRUE(ground.Step(0, 1));
+    EXPECT_EQ(eroded, ground.Heights);
+    ground.Generate(1);
+    EXPECT_TRUE(ground.Authored());
+    EXPECT_EQ(ground.Heights.front(), 1);
+    EXPECT_EQ(ground.Paint, std::vector<uint8_t>(512 * 512 * 4));
+}
+
+TEST(Shadeland, CascadesSpanLedgesAndEraseOverLongSegments)
+{
+    World::Stream path{4, {{0, -5}, {0, 10}}};
+    World::Cascades falls;
+    falls.Append(path, [](double, double z)
+                 { return z < 0 ? 8. : -2.; }, 0);
+    EXPECT_EQ(falls.Data[0].size(), 4942u * 3);
+    EXPECT_EQ(falls.Data[1].size(), 4942u * 4);
+    EXPECT_EQ(falls.Data[2].size(), 4942u * 4);
+    EXPECT_FLOAT_EQ(falls.Data[0][0], -2.28f);
+    EXPECT_FLOAT_EQ(falls.Data[0][1], 8.14f);
+    EXPECT_TRUE(path.Intersects({1, 3}, .4));
+    EXPECT_FALSE(path.Intersects({3, 3}, .4));
+    IslandGround ground;
+    ground.Base.resize(1024 * 1024);
+    ground.BasePaint.resize(512 * 512 * 4);
+    ground.Reset();
+    ground.BeginStroke();
+    nlohmann::json stroke = {{"tide", 0}, {"wild", 0}, {"operations", nlohmann::json::array()}};
+    for (float z : {-5.f, 10.f})
+    {
+        auto op = nlohmann::json{{"tool", "waterfall"}, {"x", 0}, {"z", z}, {"radius", 2}, {"start", z < 0}, {"remove", false}};
+        ground.Apply(op);
+        stroke["operations"].push_back(op);
+    }
+    ground.CommitStroke(0, 1);
+    ASSERT_EQ(ground.Streams.size(), 1u);
+    EXPECT_EQ(ground.Streams.front(), path);
+    ground.BeginStroke();
+    ground.Apply({{"tool", "waterfall"}, {"x", 1}, {"z", 3}, {"radius", 1}, {"start", true}, {"remove", true}});
+    ground.CommitStroke(1, 2);
+    EXPECT_TRUE(ground.Streams.empty());
+    ASSERT_TRUE(ground.Step(2, 1));
+    EXPECT_EQ(ground.Streams.front(), path);
+    ASSERT_TRUE(ground.Step(1, 2));
+    EXPECT_TRUE(ground.Streams.empty());
+    uint64_t revision = 0;
+    ASSERT_TRUE(ParseStrokes(nlohmann::json::array({stroke}).dump(), revision));
+    ground.Replay(nlohmann::json::parse(SerializeStrokes(revision)).at(0));
+    EXPECT_EQ(ground.Streams.front(), path);
+    stroke["operations"][0]["radius"] = 100;
+    EXPECT_FALSE(ParseStrokes(nlohmann::json::array({stroke}).dump(), revision));
+}
+
+TEST(Shadeland, LightingPreservesClearNoonAndCyclesContinuously)
+{
+    const auto noon = World::LightAt(12, 0, 0, 0);
+    EXPECT_EQ(noon.Tints[0], glm::vec4(1, 1, 1, 0));
+    EXPECT_EQ(noon.Caustics, 1);
+    const auto night = World::LightAt(22.5, 0, 0, 0);
+    EXPECT_EQ(night.Tints[2], glm::vec4(.24, .32, .44, 1));
+    EXPECT_EQ(night.Tints[6].w, 1);
+    EXPECT_EQ(night.Tints[0], World::LightAt(-1.5, 0, 0, 0).Tints[0]);
+    const auto storm = World::LightAt(14, 1, .22, 0);
+    EXPECT_EQ(storm.Tints[4].w, 1);
+    EXPECT_EQ(storm.Tints[8].w, .22f);
+    EXPECT_NEAR(storm.Caustics, .15f, 1e-6f);
+}
+
+TEST(Shadeland, OnlyNewBroadSandStrokesBuildWindShapedDunes)
+{
+    IslandGround ground;
+    ground.Base.resize(1024 * 1024, 5);
+    ground.BasePaint.resize(512 * 512 * 4);
+    ground.Reset();
+    nlohmann::json op = {{"tool","paint-sand"},{"x",0},{"z",0},{"radius",20},{"strength",10},{"dt",.1}};
+    nlohmann::json stroke = {{"wild",0},{"operations",nlohmann::json::array({op,op,op})}};
+    ground.Replay(stroke);
+    EXPECT_EQ(ground.Heights, ground.Base);
+    ground.Reset();
+    stroke["bearing"] = .5;
+    ground.Replay(stroke);
+    EXPECT_GT(*std::max_element(ground.Heights.begin(),ground.Heights.end()),7.f);
+    const auto dunes = ground.Heights;
+    ground.Reset();
+    stroke["bearing"] = 1.5;
+    ground.Replay(stroke);
+    EXPECT_NE(dunes,ground.Heights);
+}
+
+namespace
+{
+template <class Profile>
+void WaterfallField(IslandGround& ground, Profile profile)
+{
+    ground.Base.resize(1024 * 1024);
+    ground.BasePaint.resize(512 * 512 * 4);
+    for (int j = 0; j < 1024; ++j)
+        for (int i = 0; i < 1024; ++i)
+            ground.Base[j * 1024 + i] = profile(i * .25f - 127.875f, j * .25f - 127.875f);
+    ground.Reset();
+    ground.Forward = {0, -1, 0};
+    ground.Tangent = .5f;
+}
+
+std::string Pour(IslandGround& ground, float x, float z, bool remove = false)
+{
+    Brush brush;
+    brush.Tool = "waterfall";
+    ground.Eye = {0, 40, 0};
+    ground.Input(brush, "down", .5f, .5f, remove);
+    ground.Eye = {x, 40, z};
+    ground.Input(brush, "move", .5f, .5f, remove);
+    return ground.Input(brush, "up", .5f, .5f, remove);
+}
+}
+
+TEST(Shadeland, WaterfallFlowsFromASingleDabToTheSeaAndReplaysIt)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float) { return 4.f - x; });
+    const auto edit = Pour(ground, 0, 0);
+    ASSERT_FALSE(edit.empty());
+    ASSERT_EQ(ground.Streams.size(), 1u);
+    const auto stream = ground.Streams.front();
+    EXPECT_NEAR(stream.Points.back().x, 4., .001);
+    const auto end = stream.Points.back();
+    ground.CommitStroke(0, 1);
+    ASSERT_TRUE(ground.Step(1, 0));
+    EXPECT_TRUE(ground.Streams.empty());
+    ASSERT_TRUE(ground.Step(0, 1));
+    EXPECT_EQ(ground.Streams.front(), stream);
+    uint64_t revision = 0;
+    ASSERT_TRUE(ParseStrokes("[" + edit + "]", revision));
+    ground.Reset();
+    ground.Replay(nlohmann::json::parse(SerializeStrokes(revision)).at(0));
+    EXPECT_EQ(ground.Streams.front(), stream);
+    EXPECT_FALSE(Pour(ground, end.x, end.y, true).empty());
+    EXPECT_TRUE(ground.Streams.empty());
+}
+
+TEST(Shadeland, WaterfallCannotCrossARidgeEvenIfTheFarBankIsLower)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float z)
+                   { return 10.f - x * .25f + std::max(0.f, 1.f - std::abs(x - 3.125f) * 4.f) + z * z; });
+    ASSERT_FALSE(Pour(ground, 0, 0).empty());
+    ASSERT_EQ(ground.Streams.size(), 1u);
+    const auto& points = ground.Streams.front().Points;
+    EXPECT_GT(points.back().x, 2.);
+    EXPECT_LT(points.back().x, 3.);
+    double h = ground.Height(0, 0);
+    for (size_t i = 1; i < points.size(); ++i)
+        for (int j = 1; j <= 32; ++j)
+        {
+            auto p = glm::mix(points[i - 1], points[i], j / 32.);
+            double next = ground.Height(p.x, p.y);
+            ASSERT_LE(next, h + 1e-5);
+            h = next;
+        }
+}
+
+TEST(Shadeland, WaterfallStopsOnFlatLandAndBelowWaterWithoutSavingAnEmptyStroke)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float, float) { return 2.f; });
+    EXPECT_TRUE(Pour(ground, 8, 0).empty());
+    EXPECT_TRUE(ground.Streams.empty());
+    ground.SavedTide = ground.Tide = 3;
+    EXPECT_TRUE(Pour(ground, 0, 12).empty());
+    EXPECT_TRUE(ground.Streams.empty());
+}
+
+TEST(Shadeland, WaterfallFollowsTheSteepBankWithoutMouseGuidance)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float z) { return 12.f - x * .2f - z; });
+    ASSERT_FALSE(Pour(ground, 0, 0).empty());
+    const auto& stream = ground.Streams.front();
+    EXPECT_TRUE(stream.Downhill);
+    const auto end = stream.Points.back();
+    EXPECT_GT(end.y, 10.);
+    EXPECT_NEAR(ground.Height(end.x, end.y), 0., .001);
+
+    // Check both sides of each strip, including the changing width.
+    World::Cascades falls;
+    falls.Append(stream, [&](double x, double z) { return ground.Height(x, z); }, 0.);
+    const auto& xyz = falls.Data[0];
+    const auto& mark = falls.Data[1];
+    size_t pairs = 0;
+    for (size_t i = 2; i < mark.size() / 4 && mark[4 * i + 3] < 0; ++i)
+    {
+        if (mark[i * 4] != mark[(i - 2) * 4] || xyz[i * 3] <= xyz[(i - 2) * 3])
+            continue;
+        EXPECT_LE(xyz[i * 3 + 1], xyz[(i - 2) * 3 + 1]);
+        ++pairs;
+    }
+    EXPECT_GT(pairs, 1000u);
+}
+
+TEST(Shadeland, WaterfallFinishesItsArcAtSeaLevelWhenTheShoreIsSteep)
+{
+    World::Cascades falls;
+    const World::Stream stream{2., {{0, 0}, {2, 0}}, true};
+    falls.Append(stream, [](double x, double) { return 8. - 4. * x; }, 0.);
+    const auto& xyz = falls.Data[0];
+    const auto& mark = falls.Data[1];
+    size_t last = 0;
+    for (size_t i = 0; i < mark.size() / 4 && mark[4 * i + 3] < 0; ++i)
+        if (mark[i * 4] == 0.f)
+            last = i;
+    ASSERT_GT(last, 0u);
+    EXPECT_GT(xyz[3 * last], 2.f);
+    EXPECT_NEAR(xyz[3 * last + 1], .08f, .01f);
+    EXPECT_EQ(stream.Points.back().x, 2.);
+}
+
+TEST(Shadeland, WaterfallOnACrestIsStableAcrossRayHitRoundoff)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float z) { return 12.f - std::abs(x - .125f) - 2.f * z; });
+    Brush brush;
+    brush.Tool = "waterfall";
+    ground.Eye = {.12498f, 40, 0};
+    ground.Input(brush, "down", .5f, .5f, false);
+    ASSERT_FALSE(ground.Input(brush, "up", .5f, .5f, false).empty());
+    ASSERT_EQ(ground.Streams.size(), 1u);
+    EXPECT_EQ(ground.Streams.front().Points.front().x, .125);
+    const auto end = ground.Streams.front().Points.back();
+    EXPECT_NEAR(ground.Height(end.x, end.y), 0., .001);
+}
+
+TEST(Shadeland, WaterfallOnASideSlopeLeavesTheLipAsOneCurrent)
+{
+    World::Cascades falls;
+    const World::Stream stream{4., {{0, 0}, {7, 0}}, true};
+    // One bank falls away before the center. The other bank is a high ledge.
+    falls.Append(stream, [](double x, double z)
+                 { return 8. - .25 * x - 5. * std::max(0., x - 3.) - 3. * z; }, 0.);
+    const auto& xyz = falls.Data[0];
+    const auto& mark = falls.Data[1];
+    size_t across = 0;
+    for (size_t i = 0; i < mark.size() / 4 && mark[4 * i + 3] < 0; ++i)
+    {
+        if (std::abs(xyz[3 * i] - 3.) > .08f)
+            continue;
+        EXPECT_NEAR(xyz[3 * i + 1], 7.39f, .25f);
+        ++across;
+    }
+    EXPECT_GE(across, 32u);
+}
+
+TEST(Shadeland, WaterfallCannotLaunchAgainFromAShelfBelowTheFallingWater)
+{
+    const World::Stream stream{2., {{0, 0}, {3, 0}}, true};
+    World::Cascades bare, shelf;
+    bare.Append(stream, [](double x, double) { return x < .5 ? 8. : -1.; }, 0.);
+    shelf.Append(stream, [](double x, double) { return x < .5 ? 8. : x < 1.5 ? 6.4 : -1.; }, 0.);
+    const auto& xyz = bare.Data[0];
+    const auto& mark = bare.Data[1];
+    size_t samples = 0;
+    for (size_t i = 0; i < mark.size() / 4 && mark[4 * i + 3] < 0; ++i)
+    {
+        if (mark[i * 4] != 0.f || xyz[i * 3] < 2.75f || xyz[i * 3] > 3.f)
+            continue;
+        ASSERT_LT(i * 3 + 1, shelf.Data[0].size());
+        EXPECT_NEAR(xyz[i * 3 + 1], shelf.Data[0][i * 3 + 1], .001f);
+        ++samples;
+    }
+    EXPECT_GT(samples, 0u);
+}
+
+TEST(Shadeland, WaterfallOnATerraceHasFallingSprayWithoutAFloatingPool)
+{
+    const World::Stream stream{3., {{0, 0}, {8, 0}}, true};
+    World::Cascades falls;
+    falls.Append(stream, [](double x, double) { return x < 1. ? 9. : x < 5. ? 5. : -1.; }, 0.);
+    const auto& xyz = falls.Data[0];
+    const auto& mark = falls.Data[1];
+    size_t spray = 0, pool = 0, airbornePool = 0;
+    for (size_t i = 0; i < mark.size() / 4; ++i)
+    {
+        const float kind = mark[4 * i + 3];
+        if (kind < -50.f)
+            ++spray;
+        if (kind == 1.f)
+        {
+            ++pool;
+            if (xyz[3 * i + 1] > .2f)
+                ++airbornePool;
+        }
+    }
+    EXPECT_GT(spray, 0u);
+    EXPECT_GT(pool, 0u);
+    EXPECT_EQ(airbornePool, 0u);
+}
+
+TEST(Shadeland, WaterfallAppearsOnPressAndIgnoresSmallMouseMovements)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float) { return 12.f - x; });
+    Brush brush;
+    brush.Tool = "waterfall";
+    brush.Size = 0;
+    ground.LakesDirty = ground.WaterDirty = false;
+    ground.Eye = {0, 40, 0};
+    ground.Input(brush, "down", .5f, .5f, false);
+    ASSERT_EQ(ground.Streams.size(), 1u);
+    EXPECT_TRUE(ground.WaterDirty);
+    EXPECT_FALSE(ground.LakesDirty);
+    const auto live = ground.Streams;
+    EXPECT_NEAR(live.front().Points.back().x, 12., .001);
+    ground.WaterDirty = false;
+    ground.Eye = {-.15f, 40, .1f};
+    ground.Input(brush, "move", .5f, .5f, false);
+    EXPECT_FALSE(ground.Input(brush, "up", .5f, .5f, false).empty());
+    EXPECT_FALSE(ground.WaterDirty);
+    EXPECT_EQ(ground.Streams, live);
+}
+
+TEST(Shadeland, WaterfallPaintContinuesAcrossWaterWithoutConnectingSeparateBanks)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float) { return std::abs(x) - 1.f; });
+    Brush brush;
+    brush.Tool = "waterfall";
+    auto point = [&](float x, const char* phase) {
+        ground.Eye = {x, 40, 0};
+        return ground.Input(brush, phase, .5f, .5f, false);
+    };
+    point(-4, "down");
+    point(0, "move");
+    point(4, "move");
+    point(2, "move");
+    const auto edit = point(2, "up");
+    const auto painted = ground.Streams;
+    ASSERT_EQ(painted.size(), 2u);
+    EXPECT_NEAR(painted[0].Points.back().x, -1., .001);
+    EXPECT_NEAR(painted[1].Points.front().x, 4., .001);
+    EXPECT_NEAR(painted[1].Points.back().x, 1., .001);
+    ground.CommitStroke(0, 1);
+    ASSERT_TRUE(ground.Step(1, 0));
+    EXPECT_TRUE(ground.Streams.empty());
+    ASSERT_TRUE(ground.Step(0, 1));
+    EXPECT_EQ(ground.Streams, painted);
+    uint64_t revision = 0;
+    ASSERT_TRUE(ParseStrokes("[" + edit + "]", revision));
+    ground.Reset();
+    ground.Replay(nlohmann::json::parse(SerializeStrokes(revision)).at(0));
+    EXPECT_EQ(ground.Streams, painted);
+
+    auto incomplete = nlohmann::json::parse(edit);
+    auto& operations = incomplete["operations"];
+    while (!operations.back()["start"].get<bool>())
+        operations.erase(operations.size() - 1);
+    EXPECT_FALSE(ParseStrokes(nlohmann::json::array({incomplete}).dump(), revision));
+    operations[1]["start"] = true;
+    EXPECT_FALSE(ParseStrokes(nlohmann::json::array({incomplete}).dump(), revision));
+}
+
+TEST(Shadeland, WaterfallPaintsAcrossTheLipWithoutStackingSourcesOnRetrace)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float) { return 8.f - x; });
+    Brush brush;
+    brush.Tool = "waterfall";
+    brush.Size = 0;
+    ground.Eye = {0, 40, 0};
+    ground.Input(brush, "down", .5f, .5f, false);
+    ground.Eye.z = 4;
+    ground.Input(brush, "move", .5f, .5f, false);
+    const auto across = ground.Streams;
+    ASSERT_GE(across.size(), 5u);
+    for (const auto& stream : across)
+    {
+        EXPECT_NEAR(stream.Points.front().x, 0., .001);
+        EXPECT_NEAR(stream.Points.back().x, 8., .001);
+        EXPECT_NEAR(stream.Points.front().y, stream.Points.back().y, .001);
+    }
+    ground.Eye.z = 0;
+    EXPECT_FALSE(ground.Input(brush, "up", .5f, .5f, false).empty());
+    EXPECT_EQ(ground.Streams, across);
+    ground.CommitStroke(0, 1);
+    ASSERT_TRUE(ground.Step(1, 0));
+    EXPECT_TRUE(ground.Streams.empty());
+    ASSERT_TRUE(ground.Step(0, 1));
+    EXPECT_EQ(ground.Streams, across);
+}
+
+TEST(Shadeland, WaterfallFindsTheEdgeOfALevelShelf)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float) { return 6.f - std::max(0.f, x - 3.125f); });
+    ASSERT_FALSE(Pour(ground, 0, 0).empty());
+    EXPECT_NEAR(ground.Streams.front().Points.back().x, 9.125, .001);
+}
+
+TEST(Shadeland, WaterfallTurnsWithTheValleyAndStopsInAClosedHollow)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float z)
+                   { return 2.f + std::abs(x - 4.125f) + .35f * std::abs(z - 6.125f); });
+    ASSERT_FALSE(Pour(ground, 0, 0).empty());
+    const auto& path = ground.Streams.front().Points;
+    EXPECT_DOUBLE_EQ(path.back().x, 4.125);
+    EXPECT_DOUBLE_EQ(path.back().y, 6.125);
+    EXPECT_GT(path[1].x, path[1].y);
+    EXPECT_NEAR(ground.Height(path.back().x, path.back().y), 2., .01);
+}
+
+TEST(Shadeland, WaterfallDraggingOverItsCourseDoesNotSpawnMoreWater)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float) { return 20.f - x; });
+    ASSERT_FALSE(Pour(ground, 14, 0).empty());
+    ASSERT_EQ(ground.Streams.size(), 1u);
+    EXPECT_NEAR(ground.Streams.front().Points.back().x, 20., .001);
+    EXPECT_TRUE(Pour(ground, 0, 0).empty());
+    EXPECT_EQ(ground.Streams.size(), 1u);
+}
+
+TEST(Shadeland, WaterfallFindsAnOutletInsideTheBrushWhenTheCenterIsInASmallDivot)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float)
+                   { return 6.f - x - .5f * std::max(0.f, 1.f - std::abs(x - .125f) * 4.f); });
+    Brush brush;
+    brush.Tool = "waterfall";
+    ground.Eye = {.125f, 40, 0};
+    ground.Input(brush, "down", .5f, .5f, false);
+    ASSERT_FALSE(ground.Input(brush, "up", .5f, .5f, false).empty());
+    ASSERT_EQ(ground.Streams.size(), 1u);
+    const auto& stream = ground.Streams.front();
+    EXPECT_LT(glm::length(stream.Points.front() - glm::dvec2(.125, 0)), stream.Width * .5);
+    EXPECT_NEAR(stream.Points.back().x, 6., .001);
+    for (size_t i = 1; i < stream.Points.size(); ++i)
+        EXPECT_GT(stream.Points[i].x, stream.Points[i - 1].x);
+}
+
+TEST(Shadeland, WaterfallReroutesDuringSculptAndRestoresTheSettledRouteWithTheStroke)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float) { return 12.f - x; });
+    const auto source = Pour(ground, 0, 0);
+    ASSERT_FALSE(source.empty());
+    ground.CommitStroke(0, 1);
+    const auto before = ground.Streams;
+    Brush brush;
+    brush.Tool = "cliff";
+    brush.Size = .75f;
+    brush.Strength = 1;
+    brush.Seconds = .1f;
+    brush.CliffHeight = 12;
+    ground.Eye = {6, 40, .4f};
+    ground.Distance = 10;
+    ground.WaterDirty = false;
+    ground.Input(brush, "down", .5f, .5f, false);
+    EXPECT_TRUE(ground.WaterDirty);
+    EXPECT_NE(ground.Streams, before);
+    const auto edit = ground.Input(brush, "up", .5f, .5f, false);
+    ASSERT_FALSE(edit.empty());
+    ground.CommitStroke(1, 2);
+    const auto after = ground.Streams;
+    ASSERT_EQ(after.size(), 1u);
+    EXPECT_NE(after, before);
+    EXPECT_EQ(after.front().Width, before.front().Width);
+    const auto& path = after.front().Points;
+    ASSERT_GE(path.size(), 2u);
+    EXPECT_EQ(path.front(), before.front().Points.front());
+    EXPECT_TRUE(std::ranges::any_of(path, [](auto p) { return std::abs(p.y) > .3; }));
+    double h = ground.Height(0, 0);
+    for (size_t i = 1; i < path.size(); ++i)
+        for (int j = 1; j <= 32; ++j)
+        {
+            const auto p = glm::mix(path[i - 1], path[i], j / 32.);
+            const double next = ground.Height(p.x, p.y);
+            EXPECT_LE(next, h + 1e-4);
+            h = next;
+        }
+    ASSERT_TRUE(ground.Step(2, 1));
+    EXPECT_EQ(ground.Streams, before);
+    ASSERT_TRUE(ground.Step(1, 2));
+    EXPECT_EQ(ground.Streams, after);
+    uint64_t revision = 0;
+    ASSERT_TRUE(ParseStrokes("[" + source + "," + edit + "]", revision));
+    ground.Reset();
+    const auto history = nlohmann::json::parse(SerializeStrokes(revision));
+    for (const auto& stroke : history)
+        ground.Replay(stroke);
+    EXPECT_EQ(ground.Streams, after);
+}
+
+TEST(Shadeland, WaterfallStopsBeforeANaturalBeachButCanReachTheSeaOverRock)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float) { return std::max(5.f - x, 2.f - .18f * x); });
+    ASSERT_FALSE(Pour(ground, 0, 0).empty());
+    const auto end = ground.Streams.front().Points.back();
+    EXPECT_GT(end.x, 3.);
+    EXPECT_GT(ground.Height(end.x, end.y), 1.15);
+    ground.Eye = {9, 40, 0};
+    Brush brush;
+    brush.Tool = "waterfall";
+    ground.Input(brush, "down", .5f, .5f, false);
+    EXPECT_TRUE(ground.Input(brush, "up", .5f, .5f, false).empty());
+    for (size_t i = 2; i < ground.BasePaint.size(); i += 4)
+        ground.BasePaint[i] = 255;
+    ground.Reset();
+    ASSERT_FALSE(Pour(ground, 0, 0).empty());
+    EXPECT_NEAR(ground.Streams.front().Points.back().x, 2. / .18, .001);
+}
+
+TEST(Shadeland, WaterfallAvoidsPaintedSandBetweenProbesAndResumesWhenCleared)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float) { return 9.f - x; });
+    ASSERT_FALSE(Pour(ground, 0, 0).empty());
+    ground.CommitStroke(0, 1);
+    const auto original = ground.Streams;
+    Brush brush;
+    brush.Tool = "paint-sand";
+    brush.Size = .8f;
+    brush.Seconds = .1f;
+    brush.Strength = 1;
+    ground.Distance = 6;
+    ground.Eye = {3.75f, 40, .25f};
+    ground.Input(brush, "down", .5f, .5f, false);
+    const auto diverted = ground.Streams;
+    ASSERT_NE(diverted, original);
+    const auto& path = diverted.front().Points;
+    ASSERT_GE(path.size(), 2u);
+    for (size_t i = 1; i < path.size(); ++i)
+        for (int j = 0; j <= 64; ++j)
+        {
+            const auto p = glm::mix(path[i - 1], path[i], j / 64.);
+            EXPECT_LT(ground.Surface().painted(p.x, p.y, 0), .45);
+        }
+    ASSERT_FALSE(ground.Input(brush, "up", .5f, .5f, false).empty());
+    ground.CommitStroke(1, 2);
+    EXPECT_NE(ground.Streams, original);
+    ASSERT_TRUE(ground.Step(2, 1));
+    EXPECT_EQ(ground.Streams, original);
+    ASSERT_TRUE(ground.Step(1, 2));
+    brush.Tool = "paint-auto";
+    ground.Input(brush, "down", .5f, .5f, false);
+    EXPECT_EQ(ground.Streams, original);
+}
+
+TEST(Shadeland, WaterfallCoveredAtItsSourceStaysEditableAndCanReappear)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float) { return 8.f - x; });
+    ASSERT_FALSE(Pour(ground, 0, 0).empty());
+    ground.CommitStroke(0, 1);
+    const auto before = ground.Streams;
+    Brush brush;
+    brush.Tool = "paint-sand";
+    brush.Size = 1;
+    brush.Strength = 1;
+    brush.Seconds = .1f;
+    ground.Distance = 8;
+    ground.Input(brush, "down", .5f, .5f, false);
+    ASSERT_FALSE(ground.Input(brush, "up", .5f, .5f, false).empty());
+    ground.CommitStroke(1, 2);
+    ASSERT_EQ(ground.Streams.size(), 1u);
+    EXPECT_EQ(ground.Streams.front().Points.size(), 1u);
+    ASSERT_TRUE(ground.Step(2, 1));
+    EXPECT_EQ(ground.Streams, before);
+    ASSERT_TRUE(ground.Step(1, 2));
+    EXPECT_FALSE(Pour(ground, 0, 0, true).empty());
+    EXPECT_TRUE(ground.Streams.empty());
+}
+
+TEST(Shadeland, WaterfallLoadingAnOlderCourseDoesNotContinueAcrossTheBeach)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float) { return 7.f - x; });
+    const auto stroke = nlohmann::json::parse(Pour(ground, 0, 0));
+    const auto before = ground.Streams.front();
+    for (int j = 0; j < 512; ++j)
+        ground.BasePaint[(j * 512 + 263) * 4] = 255;
+    ground.Reset();
+    ground.Replay(stroke);
+    ASSERT_EQ(ground.Streams.size(), 1u);
+    EXPECT_EQ(ground.Streams.front().Points.front(), before.Points.front());
+    EXPECT_GT(ground.Streams.front().Points.back().x, 2.);
+    EXPECT_LT(ground.Streams.front().Points.back().x, 3.75);
+}
+
+TEST(Shadeland, WaterfallEmergesFromANarrowCleftBeforeSpreadingOverTheLip)
+{
+    World::Cascades falls;
+    const World::Stream stream{4., {{0, 0}, {8, 0}}, true};
+    falls.Append(stream, [](double x, double) { return 7. - std::max(0., x - 2.) * 3.; }, 0.);
+    const auto& xyz = falls.Data[0];
+    const auto& mark = falls.Data[1];
+    double source = 0, lip = 0;
+    float lastHeight = 100, lastTime = -1;
+    for (size_t i = 0; i < mark.size() / 4 && mark[4 * i + 3] == -1; i += 2)
+    {
+        const double x = xyz[3 * i];
+        if (i && x <= xyz[3 * (i - 2)])
+            break;
+        const double span = std::abs(xyz[3 * i + 2]);
+        if (x == 0.)
+            source = span;
+        if (std::abs(x - 2.) < .1)
+            lip = span;
+        EXPECT_LE(xyz[3 * i + 1], lastHeight);
+        EXPECT_GT(mark[4 * i + 1], lastTime);
+        lastHeight = xyz[3 * i + 1];
+        lastTime = mark[4 * i + 1];
+    }
+    EXPECT_GT(source, .25);
+    EXPECT_LT(source, .55 * lip);
+    EXPECT_GT(lip, 1.8);
+    EXPECT_EQ(stream.Points.front(), glm::dvec2(0, 0));
+}
+
+TEST(Shadeland, OnlyFlowingSpringsGenerateBanksAtTheSource)
+{
+    World::Stream stream{4., {{5, 6}, {6, 6}, {10, 4}}, true};
+    auto banks = [&]()
+    {
+        std::vector<glm::dvec2> locations;
+        stream.SpringBanks([&](glm::dvec2 p, double size, double height, double yaw)
+        {
+            EXPECT_GT(size, 0.);
+            EXPECT_GT(height, 0.);
+            EXPECT_TRUE(std::isfinite(yaw));
+            EXPECT_LT(glm::length(p - stream.Points.front()), stream.Width * .5);
+            locations.push_back(p);
+        });
+        return locations;
+    };
+    const auto original = banks();
+    EXPECT_FALSE(original.empty());
+    stream.Points.back() = {12, 8};
+    EXPECT_EQ(banks(), original);
+    stream.Downhill = false;
+    EXPECT_TRUE(banks().empty());
+    stream.Downhill = true;
+    stream.Points.resize(1);
+    EXPECT_TRUE(banks().empty());
+}
+
+TEST(Shadeland, WaterfallCutsTwoLedgesAndRestoresTheBedWithOneStroke)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float) { return 9.f - .32f * x; });
+    const auto stroke = Pour(ground, 0, 0);
+    ASSERT_FALSE(stroke.empty());
+    ground.CommitStroke(0, 1);
+    const auto carved = ground.Heights;
+    const auto streams = ground.Streams;
+    EXPECT_FALSE(carved == ground.Base);
+    EXPECT_EQ(ground.Height(-3, 5), ground.BaseHeight(-3, 5));
+    int drops = 0;
+    bool steep = false;
+    for (int i = -24; i < 0; ++i)
+    {
+        const double dy = ground.Height(i * .25, 0) - ground.Height((i + 1) * .25, 0);
+        if (!steep && dy > .15)
+            ++drops;
+        steep = dy > .15;
+    }
+    EXPECT_GE(drops, 2);
+    ASSERT_TRUE(ground.Step(1, 0));
+    EXPECT_TRUE(ground.Heights == ground.Base);
+    EXPECT_TRUE(ground.Streams.empty());
+    ASSERT_TRUE(ground.Step(0, 1));
+    EXPECT_TRUE(ground.Heights == carved);
+    EXPECT_EQ(ground.Streams, streams);
+    uint64_t revision = 0;
+    ASSERT_TRUE(ParseStrokes("[" + stroke + "]", revision));
+    ground.Reset();
+    ground.Replay(nlohmann::json::parse(SerializeStrokes(revision)).at(0));
+    EXPECT_TRUE(ground.Heights == carved);
+    EXPECT_EQ(ground.Streams, streams);
+}
+
+TEST(Shadeland, WaterfallEraseRestoresTheFeederBedAndLeavesLegacyCoursesUntouched)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float) { return 9.f - .32f * x; });
+    auto stroke = nlohmann::json::parse(Pour(ground, 0, 0));
+    ground.CommitStroke(0, 1);
+    const auto fitted = ground.Streams.front();
+    ASSERT_GE(fitted.Wet, 8u);
+    const auto bed = ground.Heights;
+    const auto spring = fitted.Inlet[fitted.Wet - 1];
+    Brush brush;
+    brush.Tool = "waterfall";
+    ground.Eye = {spring.x, 40, spring.y};
+    ground.Input(brush, "down", .5f, .5f, true);
+    ASSERT_FALSE(ground.Input(brush, "up", .5f, .5f, true).empty());
+    ground.CommitStroke(1, 2);
+    EXPECT_TRUE(ground.Streams.empty());
+    EXPECT_TRUE(ground.Heights == ground.Base);
+    ASSERT_TRUE(ground.Step(2, 1));
+    EXPECT_TRUE(ground.Heights == bed);
+    EXPECT_EQ(ground.Streams.front(), fitted);
+    ground.Reset();
+    stroke["operations"].back().erase("channel");
+    ground.Replay(stroke);
+    EXPECT_TRUE(ground.Heights == ground.Base);
+    EXPECT_TRUE(ground.Streams.front().Inlet.empty());
+}
+
+TEST(Shadeland, ErasingANeighboringRowOfWaterfallsLeavesNoRaisedBanks)
+{
+    IslandGround ground;
+    WaterfallField(ground, [](float x, float) { return 9.f - .32f * x; });
+    Brush brush;
+    brush.Tool = "waterfall";
+    brush.Size = 0;
+    ground.Eye = {0, 40, 0};
+    ground.Input(brush, "down", .5f, .5f, false);
+    ground.Eye.z = 9;
+    ground.Input(brush, "move", .5f, .5f, false);
+    ASSERT_FALSE(ground.Input(brush, "up", .5f, .5f, false).empty());
+    ground.CommitStroke(0, 1);
+    ASSERT_GT(ground.Streams.size(), 3u);
+    ASSERT_FALSE(ground.Heights == ground.Base);
+    brush.Size = 1;
+    ground.Eye.z = 4.5;
+    ground.Input(brush, "down", .5f, .5f, true);
+    ASSERT_FALSE(ground.Input(brush, "up", .5f, .5f, true).empty());
+    ground.CommitStroke(1, 2);
+    EXPECT_TRUE(ground.Streams.empty());
+    EXPECT_TRUE(ground.Heights == ground.Base);
+}
+
+TEST(Shadeland, WaterfallPatternUsesMetersAcrossTheChangingSheet)
+{
+    for (double width : {.8, 3.8, 12.})
+    {
+        World::Cascades falls;
+        const World::Stream stream{width, {{0, 0}, {8, 0}}, true};
+        falls.Append(stream, [](double x, double) { return 7. - std::max(0., x - 3.) * 2.; }, 0.);
+        const auto& xyz = falls.Data[0];
+        const auto& mark = falls.Data[1];
+        const auto& flow = falls.Data[2];
+        ASSERT_EQ(flow.size(), mark.size());
+        size_t samples = 0;
+        for (size_t i = 0; i < mark.size() / 4; ++i)
+        {
+            if (mark[i * 4 + 3] != -1.f)
+                continue;
+            // The centerline runs down +X. The wet edge uses normalized U,
+            // while every meter in -Z must cover one meter of the pattern.
+            EXPECT_NEAR(flow[i * 4 + 2], -xyz[i * 3 + 2], 1e-5);
+            EXPECT_LE(std::abs(mark[i * 4]), 1.14f);
+            ++samples;
+        }
+        EXPECT_GT(samples, 500u);
+    }
+}
+
+TEST(Shadeland, WaterfallSpraysOnEachSmallLandingAndAtSea)
+{
+    World::Cascades falls;
+    const World::Stream stream{2., {{0, 0}, {12, 0}}, true};
+    falls.Append(stream, [](double x, double)
+    {
+        return x < 2. ? 7. : x < 5. ? 6.55 : x < 8. ? 5.95 : -1.;
+    }, 0.);
+    const auto& xyz = falls.Data[0];
+    const auto& mark = falls.Data[1];
+    const auto& flow = falls.Data[2];
+    std::array<int, 3> spray{};
+    std::array<int, 2> foam{};
+    for (size_t i = 0; i < mark.size() / 4; ++i)
+    {
+        const float h = xyz[3 * i + 1], kind = mark[4 * i + 3];
+        if (kind > 1.5f)
+        {
+            if (std::abs(h - 6.69f) < .02f)
+                ++spray[0];
+            if (std::abs(h - 6.09f) < .02f)
+                ++spray[1];
+            if (h < .2f)
+                ++spray[2];
+        }
+        if (flow.size() == mark.size() && kind == -1.f && flow[i * 4 + 3] > .1f)
+        {
+            if (std::abs(h - 6.69f) < .02f)
+                ++foam[0];
+            if (std::abs(h - 6.09f) < .02f)
+                ++foam[1];
+        }
+    }
+    for (auto count : spray)
+        EXPECT_GT(count, 0);
+    for (auto count : foam)
+        EXPECT_GT(count, 0);
+}
+
+TEST(Shadeland, SpringVegetationFollowsTheWetHeadAndLeavesTheOutletClear)
+{
+    World::Stream stream{3., {{0, 0}, {8, 0}}, true};
+    auto plants = [&]()
+    {
+        std::vector<glm::dvec2> points;
+        stream.SpringPlants([&](auto p, double size, double yaw, bool)
+        {
+            EXPECT_TRUE(std::isfinite(yaw));
+            EXPECT_GT(size, 0.);
+            points.push_back(p);
+        });
+        return points;
+    };
+    const auto lip = plants();
+    EXPECT_FALSE(lip.empty());
+    EXPECT_EQ(lip, plants());
+    stream.Inlet = {{-1, 0}, {-2, 0}, {-3, 0}};
+    stream.Wet = stream.Inlet.size();
+    const auto atSpring = plants();
+    EXPECT_FALSE(atSpring.empty());
+    for (auto p : atSpring)
+    {
+        EXPECT_LT(glm::length(p - stream.Inlet.back()), 1.5);
+        EXPECT_TRUE(p.x < -3. || std::abs(p.y) > stream.BrookRadius());
+    }
+    stream.Points.resize(1);
+    EXPECT_TRUE(plants().empty());
 }

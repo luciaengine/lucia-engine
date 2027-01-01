@@ -2,6 +2,7 @@
 #include "IslandRenderer.h"
 #include "IslandData.h"
 #include "IslandGround.h"
+#include "IslandLight.h"
 #include "IslandMeadow.h"
 #include "IslandPatches.h"
 #include "IslandRoutes.h"
@@ -208,6 +209,12 @@ struct IslandRenderer::Resources
     std::vector<Layer> Layers;
     std::map<size_t, BufferHandle> Buffers;
     IslandGround Ground;
+    World::Cascades Falls;
+    bool SpringBanksVisible = false;
+    World::Field Lakes;
+    float Fill = -1;
+    uint64_t WaterRevision = 0;
+    std::array<uint64_t, IDevice::kMaxSupportedFramesInFlight> WaterUploaded{};
     World::Meadow Meadow;
     World::ShoreAccess Access;
     World::Ripples Ripples;
@@ -230,11 +237,12 @@ struct IslandRenderer::Resources
 
     void SettleSchools(bool dirty, double time)
     {
-        const bool changed = Ground.Seed != FishSeed;
+        const uint32_t habitatSeed = Ground.Seed + (Ground.Alpine ? 1000000 : 0);
+        const bool changed = habitatSeed != FishSeed;
         World::Lagoon lagoon{Ground.Surface(), Boulders};
         const double dt = changed ? 0 : std::max(0., time - PreviousTime);
         PreviousTime = time;
-        FishSeed = Ground.Seed;
+        FishSeed = habitatSeed;
         bool planned = false;
         uint32_t id = 0;
         for (size_t i = 0; i < Schools.size(); ++i)
@@ -350,7 +358,7 @@ struct IslandRenderer::Resources
 
     void UpdateProps()
     {
-        std::vector<bool> visible(Props.size(), Ground.Seed == 1);
+        std::vector<bool> visible(Props.size(), Ground.Authored());
         const auto soil = Ground.Surface();
         const auto covered = [&](const std::string& kind, float x, float z, bool natural)
         {
@@ -358,7 +366,7 @@ struct IslandRenderer::Resources
                 return false;
             return Ground.Height(x, z) < Ground.SavedTide + (natural ? .35f : .15f) || (natural && soil.rockAt(x, z) > .6);
         };
-        if (Ground.Seed == 1)
+        if (Ground.Authored())
             for (size_t i = 0; i < Props.size(); ++i)
                 visible[i] = Props[i].Kind != "slab" && !covered(Props[i].Kind, Props[i].X, Props[i].Z, true);
         std::vector<Placement> placed;
@@ -412,12 +420,46 @@ struct IslandRenderer::Resources
             item.Squash = op.value("squash", 0.f);
             item.Dark = op.value("dark", false);
         }
+        if (SpringBanksVisible)
+        {
+            const auto& rocks = Variants.at("rock");
+            const auto bank = [&](glm::dvec2 p, double size, double height, double yaw)
+            {
+                if (Ground.Height(p.x, p.y) <= Ground.SavedTide || soil.beachAt(p.x, p.y))
+                    return;
+                const size_t start = size_t(std::abs(p.x * 13 + p.y * 31 + yaw * 97)) % rocks.size();
+                for (size_t i = 0; i < rocks.size(); ++i)
+                {
+                    const auto id = rocks[(start + i) % rocks.size()];
+                    const auto& rock = Props[id];
+                    if (rock.Traced || (rock.Size < .9f) != (size < .9))
+                        continue;
+                    auto& item = placed.emplace_back(Placement{id, float(p.x), float(p.y), float(size), float(yaw)});
+                    item.Squash = float(height);
+                    item.Dark = true;
+                    break;
+                }
+            };
+            const auto plant = [&](glm::dvec2 p, double size, double yaw, bool bush)
+            {
+                if (Ground.Height(p.x, p.y) <= Ground.SavedTide + .15 || soil.beachAt(p.x, p.y))
+                    return;
+                const auto& variants = Variants.at(bush ? "bush" : "plant");
+                const size_t index = size_t(std::abs(p.x * 13 + p.y * 31 + yaw * 97)) % variants.size();
+                placed.push_back({variants[index], float(p.x), float(p.y), float(size), float(yaw)});
+            };
+            for (const auto& stream : Ground.Streams)
+            {
+                stream.SpringBanks(bank);
+                stream.SpringPlants(plant);
+            }
+        }
         // Keep authored rows byte-for-byte for unchanged faces. Generated
         // cliffs reuse the same mesh pool with a new slope and footprint.
         for (const auto& rock : Ground.Cliffs)
         {
             auto original = PropIds.find({float(rock.x + std::sin(rock.yaw) * rock.out), float(rock.z + std::cos(rock.yaw) * rock.out)});
-            if (Ground.Seed == 1 && original != PropIds.end())
+            if (Ground.Authored() && original != PropIds.end())
             {
                 const auto& prop = Props[original->second];
                 if (prop.Kind == "slab" && prop.Size == float(rock.scale) && prop.High == float(rock.high) && Ground.Height(prop.X, prop.Z) == Ground.BaseHeight(prop.X, prop.Z))
@@ -471,7 +513,7 @@ struct IslandRenderer::Resources
                 for (uint32_t i = 0; i < batch.OriginalCount; ++i)
                 {
                     const int id = batch.Props[i];
-                    if (id < 0 ? Ground.Seed == 1 : visible[id])
+                    if (id < 0 ? Ground.Authored() : visible[id])
                         rows.push_back({i, nullptr});
                     if (id >= 0)
                         for (auto item : additions[id])
@@ -765,6 +807,8 @@ struct IslandRenderer::Resources
         passes.push_back({{"copy", {data.at("opaqueDepth"), data.at("depth")}}});
         passes.push_back({{"copy", {InfoIndex, SurfaceIndex}}});
         passes.push_back(data.at("ocean"));
+        for (const auto& pass : data.at("inland"))
+            passes.push_back(pass);
         passes.push_back(data.at("cursor"));
         passes.push_back(data.at("final"));
         int blade = 2, flower = 8, herb = 14, terrain = 0, shadow = 3;
@@ -917,11 +961,14 @@ bool IslandRenderer::Render(RGFrame& graph, uint32_t width, uint32_t height, con
     const auto r = m_Resources;
     auto& ground = r->Ground;
     const bool ocean = settings.at("ocean"), sky = settings.at("sky");
-    const bool dirty = ground.Dirty || ground.Tide != settings.at("tide").get<float>();
+    const bool banks = ocean && !ground.Streams.empty();
+    const bool updateBanks = banks != r->SpringBanksVisible || (banks && ground.WaterDirty);
+    r->SpringBanksVisible = banks;
+    const bool dirty = updateBanks || ground.Dirty || ground.Tide != settings.at("tide").get<float>();
     if (dirty)
     {
         ground.SavedTide = settings.at("savedTide");
-        if (ground.PropsDirty || ground.Tide != settings.at("tide").get<float>())
+        if (updateBanks || ground.PropsDirty || ground.Tide != settings.at("tide").get<float>())
             r->UpdateProps();
         auto& heightData = r->Images[r->HeightIndex].Initial;
         std::memcpy(heightData.data(), ground.Heights.data(), heightData.size());
@@ -978,6 +1025,30 @@ bool IslandRenderer::Render(RGFrame& graph, uint32_t width, uint32_t height, con
     ground.Right = Vector(camera.at("right"));
     ground.Tangent = tangent;
     ground.Aspect = aspect;
+    const auto wind = Vector(camera.at("wind"));
+    ground.Bearing = glm::length(glm::vec2(wind)) > 0 ? std::atan2(wind.y, wind.x) : ground.BaseBearing;
+    if (ground.WaterDirty || ground.Tide != value("tide") || r->Fill != value("lakes"))
+    {
+        r->Falls = {};
+        for (const auto& path : ground.Streams)
+            r->Falls.Append(path, [&](double x, double z)
+                            { return ground.Height(x, z); }, value("savedTide"));
+        // Settle lake basins once the streambed stroke is complete.
+        if (ground.LakesDirty || ground.Tide != value("tide") || r->Fill != value("lakes"))
+        {
+            r->Fill = value("lakes");
+            r->Lakes.clear();
+            if (r->Fill > 0)
+            {
+                World::Drainage map(ground.Heights);
+                map.Basins(ground.Paint);
+                r->Lakes = map.Lakes(r->Fill);
+            }
+            ground.LakesDirty = false;
+        }
+        ++r->WaterRevision;
+        ground.WaterDirty = false;
+    }
     ground.Tide = value("tide");
     ground.SavedTide = value("savedTide");
     ground.Wild = value("wild");
@@ -997,11 +1068,15 @@ bool IslandRenderer::Render(RGFrame& graph, uint32_t width, uint32_t height, con
     struct FrameData
     {
         glm::mat4 Matrices[5];
-        glm::vec4 Fields[15];
+        glm::vec4 Fields[26];
     };
-    static_assert(sizeof(FrameData) == 560);
+    static_assert(sizeof(FrameData) == 736);
     FrameData uniforms{{view, proj, proj * view, glm::inverse(proj * view), bias * glm::orthoRH_NO(-radius, radius, -radius, radius, 20.f, 400.f) * shadow},
                        {{eye, time}, {fwd, tangent}, {focus, distance}, {float(width), float(height), 1.f / width, 1.f / height}, {nearPlane, farPlane, aspect, 2 * distance * tangent / height}, {sun, texel}, {1.02f, 1 - .09f * low, .965f - .27f * low, 1}, {.7f - .06f * low, .72f - .08f * low, .88f - .04f * low, 1}, {Vector(camera.at("wind")), time * .9f}, {value("tide"), value("wavePeriod"), .3f * value("waveSize") * (1 + .7f * zoom), .42f * value("breakers") * value("waveSize")}, {beat, value("driftX"), value("driftZ"), float(ocean)}, {value("foam"), value("caustics"), value("clarity"), value("clouds")}, {value("ink"), value("wash"), value("grain"), zoom}, ground.Cursor, {256, 1.f / 256, 1024, -9.5f}}};
+    const auto light = World::LightAt(value("hour"), value("rain"), value("mist"), time);
+    std::copy_n(light.Tints, 10, uniforms.Fields + 15);
+    uniforms.Fields[11].y *= light.Caustics;
+    uniforms.Fields[25] = {value("snowLine"), value("highlands"), value("lakes"), float(ground.DuneStrokes > 0)};
     const auto frame = graph.AllocUpload(sizeof(uniforms), 256);
     if (!frame.Valid())
         return false;
@@ -1019,7 +1094,7 @@ bool IslandRenderer::Render(RGFrame& graph, uint32_t width, uint32_t height, con
     size_t first = 0;
     for (auto& g : r->Schools)
     {
-        if (!ocean || (g.Fixed && ground.Seed != 1) || g.Path.empty() || !g.Visibility)
+        if (!ocean || (g.Fixed && !ground.Authored()) || g.Path.empty() || !g.Visibility)
             continue;
         School school{g.Path, g.Bend, g.Habits, g.Length, g.Speed, g.Phase, g.Start, g.Visibility, g.Fixed};
         school.Swim(time, std::span(r->Swimming[0]).subspan(4 * first),
@@ -1045,6 +1120,20 @@ bool IslandRenderer::Render(RGFrame& graph, uint32_t width, uint32_t height, con
             return i == front ? back : i == back ? front
                                                  : i;
         };
+        const bool falls = layer.Name == "Island.waterfalls";
+        if (falls || layer.Name == "Island.lakes")
+        {
+            const auto& positions = falls ? r->Falls.Data[0] : r->Lakes;
+            if (!ocean || positions.empty())
+                continue;
+            for (auto& batch : layer.Batches)
+            {
+                batch.Count = static_cast<uint32_t>(positions.size() / 3);
+                if (r->WaterUploaded.at(frameSlot) != r->WaterRevision)
+                    for (auto& stream : batch.Vertices)
+                        stream.Upload(r->Device, frameSlot, falls ? r->Falls.Data.at(stream.Slot) : positions);
+            }
+        }
         if (!ocean && (layer.Name == "Island.water" || layer.Destination == r->SurfaceIndex))
             continue;
         if (layer.Name == "Island.brush-ring" && (ground.Cursor.z <= 0 || !settings.at("editing").get<bool>()))
@@ -1218,6 +1307,8 @@ bool IslandRenderer::Render(RGFrame& graph, uint32_t width, uint32_t height, con
         }
     }
     ground.Changed.reset();
+    if (ocean)
+        r->WaterUploaded.at(frameSlot) = r->WaterRevision;
     ground.Dirty = false;
     ground.PropsDirty = false;
     return true;
@@ -1240,13 +1331,13 @@ void IslandRenderer::CommitStroke(uint64_t parent, uint64_t revision)
     m_Resources->Ground.CommitStroke(parent, revision);
 }
 
-void IslandRenderer::Restore(uint32_t seed, uint64_t from, uint64_t to, bool seedChanged)
+void IslandRenderer::Restore(uint32_t seed, uint64_t from, uint64_t to, bool seedChanged, bool alpine, float bearing, float tide)
 {
     auto& ground = m_Resources->Ground;
     if (!seedChanged && ground.Step(from, to))
         return;
     m_Resources->Ripples = {};
-    ground.Generate(seed);
+    ground.Generate(seed, alpine, bearing, tide);
     const auto edits = Json::parse(SerializeStrokes(to));
     for (const auto& stroke : edits)
         ground.Replay(stroke);

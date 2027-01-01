@@ -589,6 +589,7 @@ vec3 pose(vec3 p) {
   float tree = tallness(), h = clamp(p.y, 0., 1.);
   p.xz *= mix(vec2(${NARROWEST}), vec2(${WIDEST}), own.xy) * (1. + tree * ${FLARE * 2} * (fract(iLook.z * 29.9) - .5) * (h - .6) * h);
   p.y += tree * (own.z - .5) * .7 * h * (1. - h);
+  if (uClimate.x < 38.) p.xz *= mix(1., max(.09, 1.35-1.37*h), tree);
   p.xz += tree * ${LEAN} * own.w * h * sqrt(h) * sin(own.z * 40. + vec2(1.57, 0.));
   return turn(p);
 }

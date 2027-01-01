@@ -23,6 +23,17 @@ const FIELDS = [
   ['uPaint', 4], // ink, wash, grain, zoom: 0 at beach distance .. 1 at whole-island distance
   ['uBrush', 4], // xz, radius (0 = hidden), strength
   ['uWorld', 4], // world size (m), 1/size, height texture resolution, seabed level outside the map
+  ['uSunTint', 4], // rgb what the hour lays over sunlit paint, w 1 when hour or weather differ from a clear noon
+  ['uShadeTint', 4], // the same for paint in the shade
+  ['uSeaTint', 4], // the same for water, w stars 0..1
+  ['uFoamTint', 4], // the same for foam, w lightning 0..1
+  ['uCloudTint', 4], // the same for clouds, w rain 0..1
+  ['uSkyRim', 4], // sky at the horizon, w share of the sky that has the colours of the hour
+  ['uSkyLow', 4], // sky above it, w moon 0..1
+  ['uSkyHigh', 4], // sky overhead
+  ['uAir', 4], // rgb mist and distance, w mist 0..1
+  ['uGlow', 4], // rgb light around the sun or moon and on the water below it
+  ['uClimate', 4], // snow line, highlands, lake fill, wind-shaped sand
 ];
 
 chunk(

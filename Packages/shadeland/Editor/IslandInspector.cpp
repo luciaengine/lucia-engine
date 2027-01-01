@@ -1,4 +1,9 @@
+#include "Components/Hierarchy.h"
+#include "Components/Transform.h"
+#include "Engine/Rendering/WindVolumeResolver.h"
 #include "IslandTools.h"
+#include "UI/Controls/Dropdown.h"
+#include "WindECS/Systems/SceneWindSystem.h"
 
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
@@ -184,6 +189,87 @@ void BuildSkyInspector(const InspectorContext& context)
     BuildEnvironmentInspector<Components::ShadelandSky>(context);
 }
 
+namespace
+{
+void SetInitialClimate(const InspectorContext& context, Comp& island)
+{
+    auto* world = ResolveWorld(context);
+    island.Values[Setting::BaseBearing] = glm::radians(34.f);
+    island.Values[Setting::BaseTide] = island.Values[0];
+    world->Query<ECS::Read<Components::ShadelandOcean>, ECS::Read<Components::Parent>>().Each(
+        [&](ECS::EntityHandle, const Components::ShadelandOcean& ocean, const Components::Parent& parent)
+        {
+            if (parent.Entity == context.Entity)
+                island.Values[Setting::BaseTide] = ocean.Values[0];
+        });
+    if (auto* pose = world->GetComponent<Components::WorldTransform>(context.Entity))
+    {
+        auto point = pose->GetPosition();
+        auto gust = WindECS::SceneWindQuery(*world).SampleNow(point);
+        auto wind = Engine::Renderer::WindVolumeResolver::ResolveAt(*world, point, {gust.x, gust.y, gust.z});
+        const auto& basis = pose->Basis.GetGLM();
+        if (std::abs(glm::determinant(basis)) > 1e-12f)
+        {
+            auto v = glm::inverse(basis) * glm::vec3(wind.VelocityX, wind.VelocityY, wind.VelocityZ);
+            if (std::hypot(v.x, v.z) > 1e-6f)
+                island.Values[Setting::BaseBearing] = std::atan2(-v.z, v.x);
+        }
+    }
+}
+
+void AddGenerationControls(const InspectorContext& context, const Comp& island)
+{
+    auto* preset = InspectorUI::AddDropdownRow(context.Parent, "Landscape", {{"tropical", "Tropical"}, {"highlands", "Highlands"}}, island.Values[Setting::Highlands] > .5f ? 1 : 0,
+                                               "Regenerate this seed with a new landscape and clear its strokes. Undo restores the previous landscape.");
+    preset->SetOnValueChanged([context](const std::string& value) {
+        const auto regenerate = [context, alpine = value == "highlands"](Comp& item) {
+            if (alpine == (item.Values[Setting::Highlands] > .5f))
+                return;
+            item.Values[Setting::Highlands] = alpine;
+            item.Values[Setting::SnowLine] = alpine ? 19 : 38;
+            item.Values[Setting::Lakes] = alpine ? 1 : 0;
+            item.Revision = 0;
+            SetInitialClimate(context, item);
+        };
+        ApplyPreviewOrCommit(context, std::make_shared<History::InteractiveEdit>(), "Change Island Landscape", true, regenerate);
+    });
+    const auto erode = [context] {
+        for (auto* plugin : Plugins::EnginePluginRegistry::Get().GetEnabledPlugins())
+        {
+            if (std::string_view(plugin->GetDescriptor().Id) != "shadeland")
+                continue;
+            const auto runoff = [context, plugin](Comp& item) {
+                Comp climate = item;
+                SetInitialClimate(context, climate);
+                item.Revision = static_cast<IslandPlugin*>(plugin)->Erode(item.Revision, climate.Values[Setting::BaseTide], item.Values[Setting::Wild]);
+            };
+            ApplyPreviewOrCommit(context, std::make_shared<History::InteractiveEdit>(), "Erode Island", true, runoff);
+            break;
+        }
+    };
+    InspectorUI::AddActionButton(context.Parent, "inspector-row", "Erode", erode,
+                                 "Cut gullies where rain collects. Each pass is one undo step.");
+    std::vector<Dropdown::Option> looks;
+    for (const auto& look : kLooks)
+        looks.push_back({look.Name, look.Name});
+    auto* choice = InspectorUI::AddDropdownRow(context.Parent, "Lighting look", looks, int(island.Values[Setting::Look]),
+        "Scene follows the weather clock. A look sets the painted palette. Scene lights and wind retain control.");
+    choice->SetOnValueChanged([context](const std::string& value) {
+        for (size_t i = 0; i < std::size(kLooks); ++i)
+        {
+            if (kLooks[i].Name != value)
+                continue;
+            const auto select = [i](Comp& item) {
+                item.Values[Setting::Look] = float(i);
+                item.Values[Setting::Mist] = kLooks[i].Mist;
+            };
+            ApplyPreviewOrCommit(context, std::make_shared<History::InteractiveEdit>(), "Change Island Lighting", true, select);
+            break;
+        }
+    });
+}
+} // namespace
+
 void BuildInspector(const InspectorContext& context)
 {
     auto* world = ResolveWorld(context);
@@ -196,25 +282,28 @@ void BuildInspector(const InspectorContext& context)
     seed->SetRange(1, 1000000000);
     seed->SetValueWithoutNotify(static_cast<int>(island->Seed));
     auto edit = std::make_shared<History::InteractiveEdit>();
-    const auto change = [context, edit](int value, bool commit) {
-        ApplyPreviewOrCommit(context, edit, "Change Island Seed", commit, [value](Comp& item) {
+    const auto change = [context, edit](int value, bool commit)
+    {
+        ApplyPreviewOrCommit(context, edit, "Change Island Seed", commit, [value, context](Comp& item)
+                             {
             const auto seed = static_cast<uint32_t>(std::clamp(value, 1, 1000000000));
             if (item.Seed == seed)
                 return;
             item.Seed = seed;
-            item.Revision = 0;
-        });
+            SetInitialClimate(context,item);
+            item.Revision = 0; });
     };
     seed->SetOnValueChanged([change](int v) { change(v, true); });
     InspectorUI::AddFieldRow(context.Parent, "Seed", std::move(seed),
-        "Generate a new island and clear strokes. Seed 1 restores the original island.");
+        "Generate a new island and clear strokes. Tropical seed 1 restores the original island.");
+    AddGenerationControls(context, *island);
     AddBrushControls(Section(context.Parent, "Scene View brush"));
     UIElement* body = nullptr;
     std::string_view previous;
     for (size_t i = 0; i < std::size(kParameters); ++i)
     {
         const std::string_view key = kParameters[i].Key;
-        if ((island->Layout && i < 14) || key == "sunAzimuth" || key == "sunElevation" ||
+        if (i == Setting::Highlands || (i >= Setting::BaseBearing && i <= Setting::Look) || (island->Layout && i < 14) || key == "sunAzimuth" || key == "sunElevation" ||
             key == "wind" || key == "ink" || key == "wash" || key == "grain")
             continue;
         if (previous != kParameters[i].Group)

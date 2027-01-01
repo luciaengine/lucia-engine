@@ -392,6 +392,8 @@ void main() {
 }`;
 
 const FINAL_FS = /* glsl */ `
+#include <sky>
+#include <shadow>
 #include <gread>
 #include <noise>
 ${PEN}
@@ -403,6 +405,82 @@ uniform sampler2D uPaperTex;
 flat in float vImmersion;
 in vec2 vUv;
 out vec4 o;
+
+// The painting shows a clear noon. This lays another hour and the weather over it.
+// sea: share of the pixel that is water.
+vec3 hourOver(vec3 c, float sea) {
+  float depth = textureLod(uDepthTex, vUv, 0.).r, scale = uScreen.y / 882.;
+  vec3 ray = worldFromDepth(vUv, .5) - uCamPos.xyz;
+  ray = normalize(ray);
+  bool sky = depth >= 1. && sea < .5;
+  float t = depth < 1. ? linearDepth(depth) / max(dot(ray, uCamFwd.xyz), .05) : 4000.;
+  if (sea > .5 && ray.y < -1e-5) t = min(t, max((uWave.x - uCamPos.y) / ray.y, 0.));
+  vec3 p = uCamPos.xyz + ray * t, base = min(c, 1.2);
+  base = mix(base, vec3(dot(base, vec3(.3, .59, .11))), (sea > .5 ? .62 : .42) * uCloudTint.w); // rain washes the colour out
+
+  if (!sky) {
+    vec3 tint;
+    if (sea > .5) {
+      float white = smoothstep(.60, .86, min(c.r, min(c.g, c.b)));
+      tint = mix(uSeaTint.rgb, uFoamTint.rgb, white);
+    } else {
+      vec3 n = octDecode(texelFetch(uInfoTex, ivec2(vUv * uScreen.xy), 0).rg);
+      float lit = smoothstep(-.12, .30, dot(n, uSun.xyz));
+      if (lit > 0.) lit *= sunShadow(p, n);
+      tint = mix(uShadeTint.rgb, uSunTint.rgb, lit);
+    }
+    vec3 shown = base * tint;
+    // Toward the horizon the sea takes on the colour of the sky above it.
+    if (sea > .5) shown = mix(shown, mix(uSkyRim.rgb, uSkyLow.rgb, .4) * vec3(.62, .64, .72), smoothstep(30., 420., t) * smoothstep(.30, .03, -ray.y) * .72 * uSkyRim.w);
+
+    if (sea > .5) {
+      // A road of light under the sun or moon: level strokes that crowd toward the middle.
+      vec2 to = normalize(uSun.xz + 1e-4), dir = normalize(ray.xz + 1e-4);
+      float aside = acos(clamp(dot(to, dir), -1., 1.)), wide = mix(.05, .42, smoothstep(.0, .5, -ray.y));
+      float road = exp(-pow(aside / wide, 2.)) * smoothstep(-.9, -.12, ray.y);
+      if (road > .01 && uGlow.r > 0.) {
+        float tall = clamp(t * 2. * uCamFwd.w * uScreen.w / max(-ray.y, .02), .001, 40.) * scale;
+        float level = log2(max(120. * tall, 1.5)), size = exp2(floor(level));
+        vec2 q = p.xz + uTime * vec2(.09, .05);
+        float d = mix(textureLod(uDabTex, q / size, 1.5).r, textureLod(uDabTex, q / (size * 2.), 1.5).r, smoothstep(.3, .7, fract(level)));
+        shown += uGlow.rgb * (road * .12 + .50 * smoothstep(.60 - .16 * road, .66 - .16 * road, d) * road);
+      }
+    }
+    c = shown;
+  }
+
+  // Mist lies on the sea and thins out upward; the far shore pales first. Its borders are broken like any other wash.
+  if (uAir.w > 0. || uCloudTint.w > 0.) {
+    float far = min(t, 900.), k = .10, a = -k * ray.y * far;
+    float low = exp(-k * max(uCamPos.y - uWave.x, 0.)) * far * (abs(a) < 1e-3 ? 1. : (exp(a) - 1.) / a);
+    float thick = uAir.w * (.017 * low + .0062 * far) + uCloudTint.w * .0022 * far;
+    vec2 at = sky ? ray.xz * 90. / max(ray.y + .25, .1) : p.xz + p.y * .6;
+    float wisps = textureLod(uNoiseTex, at / 95. + uTime * vec2(.0016, .0007), 2.).g - .5;
+    float mist = 1. - exp(-thick * (1. + wisps * 2.2));
+    float steps = mist * 7. + (textureLod(uDabTex, at / 31., 3.).r - .5) * .9;
+    mist = clamp(mix(mist, (floor(steps) + smoothstep(.25, .75, fract(steps))) / 7., .55), 0., .96);
+    vec3 air = uAir.rgb + skyGlow(ray) * .7;
+    c = mix(c, air, mist);
+  }
+  // Rain: three sheets of slanting strokes, the near ones long and few.
+  if (uCloudTint.w > 0.) {
+    float fall = 0., lean = .10 + .09 * uWind.z;
+    vec2 s = vUv * uScreen.xy / uScreen.y;
+    for (int i = 0; i < 3; i++) {
+      float f = float(i), cell = mix(.030, .011, f * .5), long_ = mix(.30, .12, f * .5);
+      vec2 q = vec2(s.x + s.y * lean + f * .37, s.y / long_ + uTime * mix(5.2, 6.4, f * .5));
+      float col = floor(q.x / cell), h = hash12(vec2(col, f * 17.)), row = q.y + h * 9.;
+      vec2 r = vec2(fract(q.x / cell) - .5, fract(row));
+      float on = step(1. - .55 * uCloudTint.w, hash12(vec2(col, floor(row) + f * 51.)));
+      float nib = mix(.045, .075, f * .5) + .7 * uScreen.w / cell;
+      fall += on * smoothstep(nib, nib * .3, abs(r.x + (h - .5) * .7)) * smoothstep(0., .5, r.y) * smoothstep(1., .92, r.y) * mix(.30, .16, f * .5);
+    }
+    c = mix(c, uAir.rgb * 1.12 + .06, min(fall, .5));
+  }
+  float flash = uFoamTint.w;
+  if (flash > 0.) c = mix(c, c * vec3(1.55, 1.65, 1.85) + vec3(.05, .06, .10), flash);
+  return c;
+}
 #ifdef ISLAND_IMMERSED
 #include <caustics>
 
@@ -482,6 +560,7 @@ void main() {
     line *= 1. - smoothstep(.62, .85, min(c.r, min(c.g, c.b)));
     c = inkOver(c, stroke(vUv + wobble(scale), scale * uScreen.zw).rgb, line);
   }
+  if (uSunTint.w > 0.) c = hourOver(c, sea > .5 ? step(.45, sea * .25) : 1. - texelFetch(uInfoTex, ivec2(vUv * uScreen.xy), 0).a);
   // The sheet is fixed to the screen and keeps its size relative to the picture.
   vec2 p = (vUv * uScreen.xy) / scale;
   vec2 paper = texture(uPaperTex, p / ${PAPER}.).rg * 2. - 1.;
