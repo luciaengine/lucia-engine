@@ -8,8 +8,11 @@ extern "C"
 #include <libavutil/imgutils.h>
 }
 
+#include "Mathematics/Interpolation.h"
+
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
@@ -892,6 +895,435 @@ bool ExtractThumbnailFrameRgbaFfmpeg(const std::string& path, int maxLongEdge,
     return true;
 }
 
+namespace
+{
+float ReadSampleAbs(const AVFrame* frame, int channel, int sample)
+{
+    const auto fmt = static_cast<AVSampleFormat>(frame->format);
+    const bool planar = av_sample_fmt_is_planar(fmt) != 0;
+    const int channels = std::max(1, frame->ch_layout.nb_channels);
+    const uint8_t* ptr = planar ? frame->extended_data[channel] : frame->data[0];
+    if (!ptr)
+        return 0.0f;
+    const size_t idx = planar ? static_cast<size_t>(sample)
+                              : static_cast<size_t>(sample) * static_cast<size_t>(channels) + static_cast<size_t>(channel);
+    switch (fmt)
+    {
+    case AV_SAMPLE_FMT_U8:
+    case AV_SAMPLE_FMT_U8P:
+        return std::abs((static_cast<float>(ptr[idx]) - 128.0f) / 128.0f);
+    case AV_SAMPLE_FMT_S16:
+    case AV_SAMPLE_FMT_S16P:
+    {
+        int16_t v = 0;
+        std::memcpy(&v, ptr + idx * sizeof(int16_t), sizeof(int16_t));
+        return std::abs(static_cast<float>(v) / 32768.0f);
+    }
+    case AV_SAMPLE_FMT_S32:
+    case AV_SAMPLE_FMT_S32P:
+    {
+        int32_t v = 0;
+        std::memcpy(&v, ptr + idx * sizeof(int32_t), sizeof(int32_t));
+        return std::abs(static_cast<float>(static_cast<double>(v) / 2147483648.0));
+    }
+    case AV_SAMPLE_FMT_FLT:
+    case AV_SAMPLE_FMT_FLTP:
+    {
+        float v = 0.0f;
+        std::memcpy(&v, ptr + idx * sizeof(float), sizeof(float));
+        return std::isfinite(v) ? std::abs(v) : 0.0f;
+    }
+    case AV_SAMPLE_FMT_DBL:
+    case AV_SAMPLE_FMT_DBLP:
+    {
+        double v = 0.0;
+        std::memcpy(&v, ptr + idx * sizeof(double), sizeof(double));
+        return std::isfinite(v) ? static_cast<float>(std::abs(v)) : 0.0f;
+    }
+    default:
+        return 0.0f;
+    }
+}
+
+std::string CleanSubtitleText(std::string_view raw, bool isAss)
+{
+    std::string out;
+    out.reserve(raw.size());
+    bool inAssBlock = false;
+    bool inHtmlTag = false;
+    if (isAss)
+    {
+        // ASS dialogue packets start with "ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text".
+        int commas = 0;
+        size_t pos = 0;
+        while (pos < raw.size() && commas < 8)
+        {
+            if (raw[pos] == ',')
+                ++commas;
+            ++pos;
+        }
+        if (commas == 8)
+            raw = raw.substr(pos);
+    }
+    for (size_t i = 0; i < raw.size(); ++i)
+    {
+        const char ch = raw[i];
+        if (ch == '\r')
+            continue;
+        if (isAss && ch == '{')
+        {
+            inAssBlock = true;
+            continue;
+        }
+        if (inAssBlock)
+        {
+            if (ch == '}')
+                inAssBlock = false;
+            continue;
+        }
+        if (isAss && ch == '\x5c' && i + 1 < raw.size())
+        {
+            const char next = raw[i + 1];
+            if (next == 'N' || next == 'n')
+            {
+                out.push_back('\n');
+                ++i;
+                continue;
+            }
+            if (next == 'h')
+            {
+                out.push_back(' ');
+                ++i;
+                continue;
+            }
+        }
+        if (ch == '<')
+        {
+            inHtmlTag = true;
+            continue;
+        }
+        if (inHtmlTag)
+        {
+            if (ch == '>')
+                inHtmlTag = false;
+            continue;
+        }
+        out.push_back(ch);
+    }
+    while (!out.empty() && (out.back() == '\n' || out.back() == ' ' || out.back() == '\t'))
+        out.pop_back();
+    size_t start = 0;
+    while (start < out.size() && (out[start] == '\n' || out[start] == ' ' || out[start] == '\t'))
+        ++start;
+    return start > 0 ? out.substr(start) : out;
+}
+} // namespace
+
+bool ExtractAudioWaveformPeaksFfmpeg(const std::string& path, int maxBuckets,
+                                     std::vector<float>& outPeaks,
+                                     float& outDurationSeconds)
+{
+    outPeaks.clear();
+    outDurationSeconds = 0.0f;
+    if (path.empty() || maxBuckets <= 0)
+        return false;
+
+    const int buckets = std::clamp(maxBuckets, 8, 2048);
+    AVFormatContext* formatCtx = nullptr;
+    if (avformat_open_input(&formatCtx, path.c_str(), nullptr, nullptr) < 0)
+        return false;
+    auto cleanupFormat = [&] {
+        if (formatCtx)
+            avformat_close_input(&formatCtx);
+    };
+    if (avformat_find_stream_info(formatCtx, nullptr) < 0)
+    {
+        cleanupFormat();
+        return false;
+    }
+
+    int streamIndex = kNoStream;
+    for (unsigned int i = 0; i < formatCtx->nb_streams; ++i)
+    {
+        if (formatCtx->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_AUDIO)
+        {
+            streamIndex = static_cast<int>(i);
+            break;
+        }
+    }
+    if (streamIndex == kNoStream)
+    {
+        cleanupFormat();
+        return false;
+    }
+
+    AVStream* stream = formatCtx->streams[streamIndex];
+    const AVCodec* codec = avcodec_find_decoder(stream->codecpar->codec_id);
+    if (!codec)
+    {
+        cleanupFormat();
+        return false;
+    }
+    AVCodecContext* codecCtx = avcodec_alloc_context3(codec);
+    if (!codecCtx || avcodec_parameters_to_context(codecCtx, stream->codecpar) < 0 ||
+        avcodec_open2(codecCtx, codec, nullptr) < 0)
+    {
+        if (codecCtx)
+            avcodec_free_context(&codecCtx);
+        cleanupFormat();
+        return false;
+    }
+
+    const double timeBase = av_q2d(stream->time_base);
+    double duration = 0.0;
+    if (stream->duration != AV_NOPTS_VALUE && stream->duration > 0 && timeBase > 0.0)
+        duration = static_cast<double>(stream->duration) * timeBase;
+    else if (formatCtx->duration != AV_NOPTS_VALUE && formatCtx->duration > 0)
+        duration = static_cast<double>(formatCtx->duration) / static_cast<double>(AV_TIME_BASE);
+
+    const int sampleRate = std::max(1, codecCtx->sample_rate);
+    const double maxDecodeSeconds = 1800.0;
+    const int64_t maxFramesToRead = static_cast<int64_t>(maxDecodeSeconds * sampleRate);
+
+    AVFrame* frame = av_frame_alloc();
+    AVPacket* packet = av_packet_alloc();
+    std::vector<float> directBuckets(static_cast<size_t>(buckets), 0.0f);
+    std::vector<float> chunkPeaks;
+    int64_t totalSamples = 0;
+    constexpr int kChunkSamples = 512;
+    int chunkCursor = 0;
+    float chunkMax = 0.0f;
+    bool decodedAny = false;
+
+    auto consumeFrame = [&](const AVFrame* f) {
+        if (!f || f->nb_samples <= 0)
+            return;
+        const int channels = std::max(1, f->ch_layout.nb_channels);
+        const int step = std::max(1, f->nb_samples / 64);
+        const int64_t frameStartSample = totalSamples;
+        totalSamples += f->nb_samples;
+        double frameStartSec = static_cast<double>(frameStartSample) / static_cast<double>(sampleRate);
+        if (f->pts != AV_NOPTS_VALUE && timeBase > 0.0)
+            frameStartSec = std::max(0.0, static_cast<double>(f->pts) * timeBase);
+        decodedAny = true;
+
+        for (int s = 0; s < f->nb_samples; s += step)
+        {
+            float peak = 0.0f;
+            for (int c = 0; c < channels; ++c)
+                peak = std::max(peak, ReadSampleAbs(f, c, s));
+            if (duration > 0.0)
+            {
+                const double t = frameStartSec + static_cast<double>(s) / static_cast<double>(sampleRate);
+                const int idx = std::clamp(static_cast<int>((t / duration) * static_cast<double>(buckets)), 0, buckets - 1);
+                directBuckets[static_cast<size_t>(idx)] = std::max(directBuckets[static_cast<size_t>(idx)], peak);
+            }
+            chunkMax = std::max(chunkMax, peak);
+            chunkCursor += step;
+            if (chunkCursor >= kChunkSamples)
+            {
+                if (chunkPeaks.size() < 65536)
+                    chunkPeaks.push_back(chunkMax);
+                chunkCursor = 0;
+                chunkMax = 0.0f;
+            }
+        }
+    };
+
+    if (frame && packet)
+    {
+        while (totalSamples < maxFramesToRead && av_read_frame(formatCtx, packet) >= 0)
+        {
+            if (packet->stream_index != streamIndex)
+            {
+                av_packet_unref(packet);
+                continue;
+            }
+            const int sent = avcodec_send_packet(codecCtx, packet);
+            av_packet_unref(packet);
+            if (sent < 0 && sent != AVERROR(EAGAIN))
+                continue;
+            while (avcodec_receive_frame(codecCtx, frame) == 0)
+                consumeFrame(frame);
+        }
+        avcodec_send_packet(codecCtx, nullptr);
+        while (totalSamples < maxFramesToRead && avcodec_receive_frame(codecCtx, frame) == 0)
+            consumeFrame(frame);
+    }
+
+    if (packet)
+        av_packet_free(&packet);
+    if (frame)
+        av_frame_free(&frame);
+    avcodec_free_context(&codecCtx);
+    cleanupFormat();
+
+    if (!decodedAny)
+        return false;
+
+    if (chunkCursor > 0 && chunkPeaks.size() < 65536)
+        chunkPeaks.push_back(chunkMax);
+
+    std::vector<float> result(static_cast<size_t>(buckets), 0.0f);
+    if (duration > 0.0)
+    {
+        result = std::move(directBuckets);
+    }
+    else if (!chunkPeaks.empty())
+    {
+        for (size_t i = 0; i < chunkPeaks.size(); ++i)
+        {
+            const int idx = std::clamp(
+                static_cast<int>((static_cast<double>(i) / static_cast<double>(chunkPeaks.size())) * buckets),
+                0, buckets - 1);
+            result[static_cast<size_t>(idx)] = std::max(result[static_cast<size_t>(idx)], chunkPeaks[i]);
+        }
+        duration = static_cast<double>(totalSamples) / static_cast<double>(sampleRate);
+    }
+
+    float maxPeak = 0.0f;
+    for (float v : result)
+        maxPeak = std::max(maxPeak, v);
+    if (maxPeak > 1e-4f)
+    {
+        for (float& v : result)
+            v = Math::Clamp01(v / maxPeak);
+    }
+
+    outPeaks = std::move(result);
+    outDurationSeconds = static_cast<float>(std::max(0.0, duration));
+    return true;
+}
+
+bool ExtractEmbeddedSubtitlesFfmpeg(const std::string& path,
+                                    std::vector<VideoSubtitleTrack>& outTracks)
+{
+    outTracks.clear();
+    if (path.empty())
+        return false;
+
+    AVFormatContext* formatCtx = nullptr;
+    if (avformat_open_input(&formatCtx, path.c_str(), nullptr, nullptr) < 0)
+        return false;
+    auto cleanupFormat = [&] {
+        if (formatCtx)
+            avformat_close_input(&formatCtx);
+    };
+    if (avformat_find_stream_info(formatCtx, nullptr) < 0)
+    {
+        cleanupFormat();
+        return false;
+    }
+
+    struct StreamDecoder
+    {
+        int StreamIndex = kNoStream;
+        double TimeBase = 0.0;
+        AVCodecContext* CodecCtx = nullptr;
+        VideoSubtitleTrack Track;
+    };
+    std::vector<StreamDecoder> decoders;
+    for (unsigned int i = 0; i < formatCtx->nb_streams; ++i)
+    {
+        AVStream* stream = formatCtx->streams[i];
+        if (stream->codecpar->codec_type != AVMEDIA_TYPE_SUBTITLE)
+            continue;
+        const AVCodec* codec = avcodec_find_decoder(stream->codecpar->codec_id);
+        if (!codec)
+            continue;
+        AVCodecContext* ctx = avcodec_alloc_context3(codec);
+        if (!ctx || avcodec_parameters_to_context(ctx, stream->codecpar) < 0 ||
+            avcodec_open2(ctx, codec, nullptr) < 0)
+        {
+            if (ctx)
+                avcodec_free_context(&ctx);
+            continue;
+        }
+        StreamDecoder dec;
+        dec.StreamIndex = static_cast<int>(i);
+        dec.TimeBase = av_q2d(stream->time_base);
+        dec.CodecCtx = ctx;
+        dec.Track.StreamIndex = static_cast<int>(i);
+        if (AVDictionaryEntry* lang = av_dict_get(stream->metadata, "language", nullptr, 0); lang && lang->value)
+            dec.Track.Language = lang->value;
+        if (AVDictionaryEntry* title = av_dict_get(stream->metadata, "title", nullptr, 0); title && title->value)
+            dec.Track.Title = title->value;
+        if (dec.Track.Language.empty())
+            dec.Track.Language = "track" + std::to_string(decoders.size() + 1);
+        decoders.push_back(std::move(dec));
+    }
+
+    if (decoders.empty())
+    {
+        cleanupFormat();
+        return false;
+    }
+
+    AVPacket* packet = av_packet_alloc();
+    if (packet)
+    {
+        while (av_read_frame(formatCtx, packet) >= 0)
+        {
+            for (auto& dec : decoders)
+            {
+                if (packet->stream_index != dec.StreamIndex)
+                    continue;
+                AVSubtitle sub{};
+                int gotSub = 0;
+                if (avcodec_decode_subtitle2(dec.CodecCtx, &sub, &gotSub, packet) >= 0 && gotSub)
+                {
+                    const double baseSec = packet->pts != AV_NOPTS_VALUE
+                        ? static_cast<double>(packet->pts) * dec.TimeBase
+                        : static_cast<double>(sub.pts) / static_cast<double>(AV_TIME_BASE);
+                    const double startSec = baseSec + static_cast<double>(sub.start_display_time) / 1000.0;
+                    double endSec = baseSec + static_cast<double>(sub.end_display_time) / 1000.0;
+                    if (endSec <= startSec && packet->duration > 0 && dec.TimeBase > 0.0)
+                        endSec = startSec + static_cast<double>(packet->duration) * dec.TimeBase;
+                    if (endSec <= startSec)
+                        endSec = startSec + 2.5;
+
+                    std::string combined;
+                    for (unsigned int r = 0; r < sub.num_rects; ++r)
+                    {
+                        const AVSubtitleRect* rect = sub.rects[r];
+                        if (!rect)
+                            continue;
+                        std::string line;
+                        if (rect->type == SUBTITLE_ASS && rect->ass)
+                            line = CleanSubtitleText(rect->ass, true);
+                        else if (rect->type == SUBTITLE_TEXT && rect->text)
+                            line = CleanSubtitleText(rect->text, false);
+                        if (!line.empty())
+                        {
+                            if (!combined.empty())
+                                combined.push_back('\n');
+                            combined += line;
+                        }
+                    }
+                    if (!combined.empty())
+                        dec.Track.Cues.push_back({static_cast<float>(std::max(0.0, startSec)),
+                                                  static_cast<float>(std::max(0.0, endSec)),
+                                                  std::move(combined)});
+                    avsubtitle_free(&sub);
+                }
+                break;
+            }
+            av_packet_unref(packet);
+        }
+        av_packet_free(&packet);
+    }
+
+    for (auto& dec : decoders)
+    {
+        if (dec.CodecCtx)
+            avcodec_free_context(&dec.CodecCtx);
+        if (!dec.Track.Cues.empty())
+            outTracks.push_back(std::move(dec.Track));
+    }
+    cleanupFormat();
+    return !outTracks.empty();
+}
+
 #if !defined(__APPLE__)
 struct VideoPlayer::Impl
 {
@@ -930,6 +1362,17 @@ bool VideoPlayer::ExtractThumbnailFrameRGBA(const std::string& path, int maxLong
                                             int& outWidth, int& outHeight)
 {
     return ExtractThumbnailFrameRgbaFfmpeg(path, maxLongEdge, outRgba, outWidth, outHeight);
+}
+bool VideoPlayer::ExtractAudioWaveformPeaks(const std::string& path, int maxBuckets,
+                                            std::vector<float>& outPeaks,
+                                            float& outDurationSeconds)
+{
+    return ExtractAudioWaveformPeaksFfmpeg(path, maxBuckets, outPeaks, outDurationSeconds);
+}
+bool VideoPlayer::ExtractEmbeddedSubtitles(const std::string& path,
+                                           std::vector<VideoSubtitleTrack>& outTracks)
+{
+    return ExtractEmbeddedSubtitlesFfmpeg(path, outTracks);
 }
 uint64_t VideoPlayer::GetPublishedFrameCount() const { return m_Impl->Backend.GetPublishedFrameCount(); }
 uint64_t VideoPlayer::GetAcquiredFrameCount() const { return m_Impl->Backend.GetAcquiredFrameCount(); }

@@ -995,6 +995,33 @@ bool VideoPlayer::ExtractThumbnailFrameRGBA(const std::string& path, int maxLong
     }
 }
 
+bool VideoPlayer::ExtractAudioWaveformPeaks(const std::string& path, int maxBuckets,
+                                            std::vector<float>& outPeaks,
+                                            float& outDurationSeconds)
+{
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    return ExtractAudioWaveformPeaksFfmpeg(path, maxBuckets, outPeaks, outDurationSeconds);
+#else
+    (void)path;
+    (void)maxBuckets;
+    outPeaks.clear();
+    outDurationSeconds = 0.0f;
+    return false;
+#endif
+}
+
+bool VideoPlayer::ExtractEmbeddedSubtitles(const std::string& path,
+                                           std::vector<VideoSubtitleTrack>& outTracks)
+{
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    return ExtractEmbeddedSubtitlesFfmpeg(path, outTracks);
+#else
+    (void)path;
+    outTracks.clear();
+    return false;
+#endif
+}
+
 uint64_t VideoPlayer::GetPublishedFrameCount() const
 {
 #if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG

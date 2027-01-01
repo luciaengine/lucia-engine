@@ -4,6 +4,7 @@
 #include "Platform/SystemMetrics.h"
 #include "UI/ControlLayoutLoader.h"
 #include "UI/Controls/Button.h"
+#include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Label.h"
 #include "UI/UIManager.h"
 #include "UI/UIEvents.h"
@@ -144,6 +145,7 @@ void VideoPlayerModal::BuildUI()
     {
         m_VideoArea = backdrop->FindById("vpm-video-area"_sid);
         m_VideoArea->SetId("VideoPlayerVideoArea");
+        m_SubtitleLabel = dynamic_cast<Label*>(backdrop->FindById("vpm-subtitle"_sid));
         // Background-image bound at runtime via UIManager external texture.
         m_VideoArea->Style()
             .Set(Style::BackgroundImage, BackgroundImageSource::Resource(kVideoPlayerFrameTextureName))
@@ -230,6 +232,15 @@ void VideoPlayerModal::BuildUI()
         m_PlayPause = dynamic_cast<Button*>(playPauseButton);
         playPauseButton->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) { TogglePlayback(); });
 
+        m_SubtitleLangDropdown = dynamic_cast<Dropdown*>(backdrop->FindById("vpm-subtitle-lang"_sid));
+        if (m_SubtitleLangDropdown)
+        {
+            m_SubtitleLangDropdown->SetAutoWidthPopup(true);
+            m_SubtitleLangDropdown->SetOnValueChanged([this](const std::string& lang) {
+                SetSubtitleLanguage(lang);
+            });
+        }
+
         UIElement* fullscreenButton = backdrop->FindById("vpm-fullscreen"_sid);
         m_FullscreenBtn = dynamic_cast<Button*>(fullscreenButton);
         fullscreenButton->SetTooltip("Fullscreen");
@@ -251,12 +262,102 @@ void VideoPlayerModal::ReleasePreview()
     m_PreviousPreviewBg.reset();
     if (auto* play = m_PreviewPlay.Get())
         play->SetText("Play");
+    if (auto* sub = m_PreviewSubtitle.Get())
+    {
+        sub->SetText({});
+        sub->AddClass("hidden");
+    }
     m_PreviewImage = {};
     m_PreviewPlay = {};
+    m_PreviewSubtitle = {};
     m_Inline = false;
 }
 
-void VideoPlayerModal::Preview(const std::string& path, UIElement* image, Button* play, bool fullscreen, bool restart)
+void VideoPlayerModal::LoadSubtitles(const std::string& path, const std::string& preferredLang)
+{
+    m_Subtitles = Editor::LucAi::LoadSubtitlesForMedia(std::filesystem::path(path), /*includeEmbedded=*/true);
+    if (m_Subtitles.Empty())
+    {
+        m_SubtitleLanguage.clear();
+    }
+    else if (!preferredLang.empty() && (preferredLang == "off" || m_Subtitles.FindByLanguage(preferredLang)))
+    {
+        m_SubtitleLanguage = preferredLang;
+    }
+    else if (!m_SubtitleLanguage.empty() && (m_SubtitleLanguage == "off" || m_Subtitles.FindByLanguage(m_SubtitleLanguage)))
+    {
+        // Keep current choice when valid for the newly loaded video.
+    }
+    else
+    {
+        m_SubtitleLanguage = m_Subtitles.Tracks.front().Language;
+    }
+    RefreshSubtitleControls();
+    UpdateSubtitleText(m_Player.GetCurrentTime());
+}
+
+void VideoPlayerModal::RefreshSubtitleControls()
+{
+    if (!m_SubtitleLangDropdown)
+        return;
+    if (m_Subtitles.Empty())
+    {
+        m_SubtitleLangDropdown->AddClass("hidden");
+        return;
+    }
+    std::vector<Dropdown::Option> options;
+    options.push_back({.value = "off", .label = "CC Off"});
+    int selected = 0;
+    for (const auto& track : m_Subtitles.Tracks)
+    {
+        if (track.Language == m_SubtitleLanguage)
+            selected = static_cast<int>(options.size());
+        options.push_back({.value = track.Language, .label = track.Label});
+    }
+    m_SubtitleLangDropdown->SetOptions(options, selected);
+    m_SubtitleLangDropdown->RemoveClass("hidden");
+}
+
+void VideoPlayerModal::SetSubtitleLanguage(const std::string& language)
+{
+    m_SubtitleLanguage = language;
+    RefreshSubtitleControls();
+    UpdateSubtitleText(m_Player.GetCurrentTime());
+}
+
+void VideoPlayerModal::Seek(float timeSeconds)
+{
+    if (!m_Open || !m_Player.IsLoaded())
+        return;
+    m_Player.Seek(std::max(0.0f, timeSeconds));
+    UpdateControlState();
+}
+
+void VideoPlayerModal::UpdateSubtitleText(float timeSeconds)
+{
+    const std::string_view cue = m_Subtitles.ActiveText(m_SubtitleLanguage, timeSeconds);
+    auto apply = [cue](Label* label) {
+        if (!label)
+            return;
+        if (cue.empty())
+        {
+            if (!label->GetText().empty())
+                label->SetText({});
+            label->AddClass("hidden");
+        }
+        else
+        {
+            if (label->GetText() != cue)
+                label->SetText(std::string(cue));
+            label->RemoveClass("hidden");
+        }
+    };
+    apply(m_Inline ? nullptr : m_SubtitleLabel);
+    apply(m_Inline ? m_PreviewSubtitle.Get() : nullptr);
+}
+
+void VideoPlayerModal::Preview(const std::string& path, UIElement* image, Button* play, bool fullscreen, bool restart,
+                               Label* inlineSubtitle, const std::string& subtitleLang)
 {
     if (!m_Inline || m_PreviewImage.Get() != image || path != m_VideoPath)
     {
@@ -276,17 +377,26 @@ void VideoPlayerModal::Preview(const std::string& path, UIElement* image, Button
         m_Open = m_Inline = true;
         m_PreviewImage = MakeWeakRef(image);
         m_PreviewPlay = MakeWeakRef(play);
+        m_PreviewSubtitle = MakeWeakRef(inlineSubtitle);
         m_PreviousPreviewBg = image ? image->Style().Get(Style::BackgroundImage) : std::nullopt;
         if (image)
             image->Style().Set(Style::BackgroundImage, BackgroundImageSource::Resource(kVideoPlayerFrameTextureName));
+        LoadSubtitles(path, subtitleLang);
     }
-    else if (restart || m_Player.GetCurrentTime() >= m_Player.GetDuration() - 0.05f)
+    else
     {
-        m_Player.Seek(0.0f);
-        m_Player.Play();
+        if (inlineSubtitle)
+            m_PreviewSubtitle = MakeWeakRef(inlineSubtitle);
+        if (!subtitleLang.empty())
+            SetSubtitleLanguage(subtitleLang);
+        if (restart || m_Player.GetCurrentTime() >= m_Player.GetDuration() - 0.05f)
+        {
+            m_Player.Seek(0.0f);
+            m_Player.Play();
+        }
+        else if (!fullscreen)
+            TogglePlayback();
     }
-    else if (!fullscreen)
-        TogglePlayback();
     if (fullscreen)
     {
         ReleasePreview();
@@ -317,6 +427,7 @@ void VideoPlayerModal::Open(const std::string& videoPath, const std::string& tit
     m_Player.SetLoop(loop);
     m_Player.Play();
     m_Open = true;
+    LoadSubtitles(videoPath, {});
     if (!wasOpen)
     {
         PlaceWindow(0.0f, 0.0f);
@@ -362,6 +473,14 @@ void VideoPlayerModal::Close()
     m_Player.Unload();
     m_VideoPath.clear();
     m_Title.clear();
+    m_Subtitles = {};
+    m_SubtitleLanguage.clear();
+    RefreshSubtitleControls();
+    if (m_SubtitleLabel)
+    {
+        m_SubtitleLabel->SetText({});
+        m_SubtitleLabel->AddClass("hidden");
+    }
     m_LastVideoClickTime = {};
     if (m_TitleLabel)
         m_TitleLabel->SetText("Video");
@@ -667,6 +786,7 @@ void VideoPlayerModal::UpdateControlState()
 
     if (m_TimeLabel)
         m_TimeLabel->SetText(FormatTime(cur) + " / " + FormatTime(dur));
+    UpdateSubtitleText(cur);
 }
 
 void VideoPlayerModal::ResetFrameTextureBinding()

@@ -9,10 +9,19 @@
 #include <filesystem>
 #include <vector>
 
-namespace GameEngine { class Button; }
+namespace GameEngine
+{
+class Button;
+class Label;
+class VideoPlayerModal;
+}
 
 namespace GameEngine::Editor::LucAi
 {
+class AudioWaveformBar;
+
+inline constexpr char kSubtitleLanguage[] = "subtitleLang";
+
 enum class TextResizePhase
 {
     Begin,
@@ -37,15 +46,21 @@ public:
     using TextResize = std::function<bool(const std::string& id, TextResizePhase phase, Mathematics::Vector2 delta)>;
     using NodeAction = std::function<void(const std::string& id)>;
     using OpenFullscreen = std::function<void(const std::string& id, const std::filesystem::path& file)>;
-    using PlayInlineVideo = std::function<void(const std::string& id, const std::filesystem::path& file, UIElement* image, Button* play)>;
+    using PlayInlineVideo = std::function<void(const std::string& id, const std::filesystem::path& file,
+                                               UIElement* image, Button* play, Label* subtitle,
+                                               const std::string& subtitleLang)>;
+    using MediaContextMenu = std::function<void(float screenX, float screenY, const std::string& id,
+                                                const std::filesystem::path& file)>;
     using QueryRunState = std::function<NodeRunState(const std::string& id)>;
     using RunControl = std::function<void()>;
     LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit editUpscale, NodeEdit selectTake, NodeEdit checkTake,
                    NodeAction generateTake, NodeAction chooseReference, TextResize resizeText, OpenFullscreen openFullscreen = {},
-                   QueryRunState queryRunState = {}, RunControl pauseRun = {}, RunControl stopRun = {}, PlayInlineVideo playInlineVideo = {});
+                   QueryRunState queryRunState = {}, RunControl pauseRun = {}, RunControl stopRun = {}, PlayInlineVideo playInlineVideo = {},
+                   MediaContextMenu mediaContextMenu = {}, NodeEdit setSubtitleLang = {});
     void Reset() override;
     bool DrawsInlinePortEditors(const Graph::Node& node) const override;
     float ReservedBlockHeight(const Graph::Node& node, bool expandedView) const override;
+    void RefreshMediaPlayback(const VideoPlayerModal* videoModal);
 
 protected:
     void BindDetailSlot(const Graph::Node& node, GraphPortDropSlot& slot) override;
@@ -63,6 +78,8 @@ private:
     TextResize m_ResizeText;
     OpenFullscreen m_OpenFullscreen;
     PlayInlineVideo m_PlayInlineVideo;
+    MediaContextMenu m_MediaContextMenu;
+    NodeEdit m_SetSubtitleLang;
     QueryRunState m_QueryRunState;
     RunControl m_PauseRun;
     RunControl m_StopRun;
@@ -77,7 +94,15 @@ private:
     float m_VideoAspect = 0.0f;
     std::vector<std::string> m_Takes;
     std::string m_AutoUpscale;
+    std::string m_SubtitleLang;
     UpscaleComparison m_Comparison;
+    std::filesystem::path m_AudioPath;
+    bool m_AudioIsVideo = false;
+    bool m_AudioWaveformLoaded = false;
+    WeakRef<AudioWaveformBar> m_AudioWaveform;
+    WeakRef<UIElement> m_AudioBarHost;
+    WeakRef<UIElement> m_AudioPlayIcon;
+    WeakRef<Label> m_AudioTimeLabel;
     struct MediaFileState
     {
         std::filesystem::path Path;

@@ -10,6 +10,21 @@
 namespace GameEngine::Video
 {
 
+struct VideoSubtitleCue
+{
+    float StartSeconds = 0.0f;
+    float EndSeconds = 0.0f;
+    std::string Text;
+};
+
+struct VideoSubtitleTrack
+{
+    int StreamIndex = -1;
+    std::string Language;
+    std::string Title;
+    std::vector<VideoSubtitleCue> Cues;
+};
+
 // Video player backed by AVFoundation (macOS), FFmpeg (Windows/Linux), or a null stub.
 //
 // Playback is PULL-based and paced by the player itself, never by the caller's
@@ -94,6 +109,18 @@ public:
     static bool ExtractThumbnailFrameRGBA(const std::string& path, int maxLongEdge,
                                           std::vector<uint8_t>& outRgba,
                                           int& outWidth, int& outHeight);
+
+    /// Extracts normalized [0, 1] peak amplitude buckets from the first audio stream of
+    /// `path`, plus the decoded duration in seconds. Returns false when no audio stream
+    /// exists or audio decoding is unavailable.
+    static bool ExtractAudioWaveformPeaks(const std::string& path, int maxBuckets,
+                                          std::vector<float>& outPeaks,
+                                          float& outDurationSeconds);
+
+    /// Extracts text-based embedded subtitle tracks from `path`. Returns false when none
+    /// exist or subtitle decoding is unavailable.
+    static bool ExtractEmbeddedSubtitles(const std::string& path,
+                                         std::vector<VideoSubtitleTrack>& outTracks);
 
     // Frames the decoder published since Load(), and the subset a caller acquired.
     // Their difference is the frames the caller was too slow to sample — the

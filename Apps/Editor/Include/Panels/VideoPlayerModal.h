@@ -1,6 +1,7 @@
 #pragma once
 
 #include "UI/Controls/DraggableModal.h"
+#include "Panels/LucAiCanvas/SubtitleTrack.h"
 #include "Video/VideoPlayer.h"
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/Handle.h"
@@ -21,6 +22,7 @@ namespace GameEngine
 
 class UIManager;
 class Button;
+class Dropdown;
 class Label;
 
 // Modal dialog that plays an .mp4 video file.
@@ -47,7 +49,15 @@ public:
     void Close();
     bool IsOpen() const { return m_Open && !m_Inline; }
     bool HasPlayback() const { return m_Open; }
-    void Preview(const std::string& path, UIElement* image, Button* play, bool fullscreen, bool restart);
+    void Preview(const std::string& path, UIElement* image, Button* play, bool fullscreen, bool restart,
+                 Label* inlineSubtitle = nullptr, const std::string& subtitleLang = {});
+    void SetSubtitleLanguage(const std::string& language);
+    const std::string& GetSubtitleLanguage() const { return m_SubtitleLanguage; }
+    bool IsPlayingPath(const std::string& path) const { return m_Open && m_VideoPath == path && m_Player.IsPlaying(); }
+    bool IsLoadedPath(const std::string& path) const { return m_Open && m_VideoPath == path && m_Player.IsLoaded(); }
+    float GetCurrentTime() const { return m_Player.GetCurrentTime(); }
+    float GetDuration() const { return m_Player.GetDuration(); }
+    void Seek(float timeSeconds);
 
     // Decode the next frame and stage its pixels for upload. Call every frame
     // from the host update loop, before the render-graph frame is declared.
@@ -120,16 +130,24 @@ private:
     bool m_Inline = false;
     WeakRef<UIElement> m_PreviewImage;
     WeakRef<Button> m_PreviewPlay;
+    WeakRef<Label> m_PreviewSubtitle;
     std::optional<BackgroundImageSource> m_PreviousPreviewBg;
     void ReleasePreview();
+    void LoadSubtitles(const std::string& path, const std::string& preferredLang);
+    void RefreshSubtitleControls();
+    void UpdateSubtitleText(float timeSeconds);
     std::string m_Title;
     std::string m_VideoPath;
+    Editor::LucAi::SubtitleTrackSet m_Subtitles;
+    std::string m_SubtitleLanguage;
 
     // Child element pointers (not owned — UIElement tree owns them)
     UIElement* m_Backdrop   = nullptr;
     UIElement* m_Window     = nullptr;
     UIElement* m_VideoArea  = nullptr;
     Label*     m_TitleLabel = nullptr;
+    Label*     m_SubtitleLabel = nullptr;
+    Dropdown*  m_SubtitleLangDropdown = nullptr;
     Button*    m_PlayPause  = nullptr;
     Button*    m_StopBtn    = nullptr;
     Button*    m_FullscreenBtn = nullptr;

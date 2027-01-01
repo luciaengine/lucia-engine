@@ -872,6 +872,15 @@ void GraphCanvas::ApplyNodeLayerZoomClass()
         static const StringId kLengthScaleVar = HashStringId("--length-scale");
         m_NodeLayer->Style().SetCustom(kLengthScaleVar, buf);
 
+        // Adaptive scale keeps node controls/labels readable when zoomed out, holds
+        // steady at 1.0 around normal zoom, and grows proportionally past 1.15x.
+        const float adaptiveScale = m_Zoom <= 1.15f
+            ? std::clamp(m_Zoom, 0.82f, 1.0f)
+            : 1.0f + (m_Zoom - 1.15f) * 0.70f;
+        std::snprintf(buf, sizeof(buf), "%.4f", adaptiveScale);
+        static const StringId kAdaptiveScaleVar = HashStringId("--adaptive-scale");
+        m_NodeLayer->Style().SetCustom(kAdaptiveScaleVar, buf);
+
         const float radiusPx = publishedRadius * m_Zoom;
         static const StringId kNodeRadiusVar = HashStringId("--graph-node-radius");
         static const StringId kValueRadiusVar = HashStringId("--graph-value-radius");
@@ -4602,6 +4611,23 @@ void GraphCanvas::RegisterEventHandlers()
             return;
         }
         HideTooltip(self);
+        const bool zoomMod = Input::IsPrimaryShortcutModifier(ev.Mods) || (ev.Mods & Input::kModControl) != 0;
+        if (self->m_WheelScrollsVertically && !zoomMod)
+        {
+            self->m_PanX += ev.ScrollX * 60.0f;
+            self->m_PanY += ev.ScrollY * 60.0f;
+            self->SnapPanToDevicePixels();
+            if (self->m_Model)
+            {
+                self->m_Model->Viewport.PanX = self->m_PanX;
+                self->m_Model->Viewport.PanY = self->m_PanY;
+                self->m_Model->Viewport.Zoom = self->m_Zoom;
+            }
+            self->SyncNodeLayerTransform();
+            self->MarkDirty(VisualDirty);
+            ev.Stop();
+            return;
+        }
         const float cx = self->GetLayoutX();
         const float cy = self->GetLayoutY();
         float localX = ev.X - cx;

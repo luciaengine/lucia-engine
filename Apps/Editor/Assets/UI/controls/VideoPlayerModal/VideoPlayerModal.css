@@ -92,6 +92,7 @@
 }
 
 .vpm-video-area {
+	position: relative;
 	width: 100%;
 	aspect-ratio: 16 / 9;
 	min-height: 0px;
@@ -99,6 +100,26 @@
 	background-size: contain;
 	background-repeat: no-repeat;
 	background-position: 50% 50%;
+}
+
+.vpm-subtitle {
+	position: absolute;
+	left: 16px;
+	right: 16px;
+	bottom: 18px;
+	padding: 4px 10px;
+	border-radius: 4px;
+	background-color: rgba(0, 0, 0, 0.72);
+	color: #ffffff;
+	font-size: 16px;
+	text-align: center;
+	white-space: pre-wrap;
+	pointer-events: none;
+}
+
+.vpm-subtitle-lang {
+	width: 96px;
+	flex-shrink: 0;
 }
 
 .vpm-window.fullscreen .vpm-video-area {

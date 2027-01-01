@@ -1,8 +1,10 @@
+#include "Panels/LucAiCanvas/BoardAudioMedia.h"
 #include "Panels/LucAiCanvas/Generation/CanvasImageGenerator.h"
 #include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardMerge.h"
 #include "Panels/LucAiCanvas/CanvasWorkflow/CanvasWorkflow.h"
 #include "Panels/LucAiCanvas/LucAiCanvasPanel.h"
 #include "Panels/LucAiCanvas/LucAiGraphNode.h"
+#include "Panels/LucAiCanvas/SubtitleTrack.h"
 
 #include "Panels/LucAiCanvas/CanvasBoard/CanvasBoardTransfer.h"
 #include "Panels/LucAiCanvas/CanvasBoard/OhMyGameBoardBridge.h"
@@ -2645,6 +2647,112 @@ TEST(LucAiCanvasTests, TaskListCancelButtonOpensConfirmModalAndRemovesTaskOnConf
     EXPECT_FALSE(modal->IsVisible());
     EXPECT_EQ(canvas->GetModel()->FindNode("g1"), nullptr);
     EXPECT_EQ(panel->FindById("LucAiTask:g1"_sid), nullptr);
+}
+
+TEST(LucAiCanvasTests, SubtitleParsingAndSidecarDiscoverySupportSrtVttAndLanguages)
+{
+    const auto srt = ParseSubtitleText(
+        "1\r\n00:00:01,250 --> 00:00:03,500\r\n<i>Hello</i> <b>world</b>\r\n\r\n"
+        "2\r\n00:00:05,000 --> 00:00:06,000\r\nSecond line\r\n");
+    ASSERT_EQ(srt.size(), 2u);
+    EXPECT_NEAR(srt[0].StartSeconds, 1.25f, 0.001f);
+    EXPECT_NEAR(srt[0].EndSeconds, 3.50f, 0.001f);
+    EXPECT_EQ(srt[0].Text, "Hello world");
+    EXPECT_EQ(srt[1].Text, "Second line");
+
+    const auto vtt = ParseSubtitleText(
+        "WEBVTT\n\n00:02.000 --> 00:04.500 align:middle\nWebVTT cue\n");
+    ASSERT_EQ(vtt.size(), 1u);
+    EXPECT_NEAR(vtt[0].StartSeconds, 2.0f, 0.001f);
+    EXPECT_EQ(vtt[0].Text, "WebVTT cue");
+
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("lucai-subs"));
+    const auto mp4 = temp.Path() / "clip.mp4";
+    { std::ofstream(mp4, std::ios::binary) << "stub"; }
+    { std::ofstream(temp.Path() / "clip.en.srt") << "1\n00:00:00,000 --> 00:00:02,000\nEnglish line\n"; }
+    { std::ofstream(temp.Path() / "clip.es.vtt") << "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nLinea\n"; }
+
+    const SubtitleTrackSet tracks = LoadSubtitlesForMedia(mp4, /*includeEmbedded=*/false);
+    ASSERT_EQ(tracks.Tracks.size(), 2u);
+    EXPECT_EQ(tracks.ActiveText("en", 1.0f), "English line");
+    EXPECT_EQ(tracks.ActiveText("es", 1.0f), "Linea");
+    EXPECT_TRUE(tracks.ActiveText("off", 1.0f).empty());
+    EXPECT_TRUE(tracks.ActiveText("en", 3.0f).empty());
+}
+
+TEST(LucAiCanvasTests, AudioWaveformExtractionReadsPcmWavPeaks)
+{
+    EXPECT_TRUE(IsAudioFile("Assets/music.wav"));
+    EXPECT_TRUE(IsAudioFile("Assets/vo.MP3"));
+    EXPECT_TRUE(IsAudioFile("Assets/amb.flac"));
+    EXPECT_FALSE(IsAudioFile("Assets/video.mp4"));
+    EXPECT_EQ(FormatMediaTime(65.0f), "1:05");
+
+    const TestUtils::ScopedTempDir temp(TestUtils::MakeUniqueTempDirectory("lucai-wav"));
+    const auto wav = temp.Path() / "tone.wav";
+    constexpr uint32_t kRate = 8000;
+    constexpr uint32_t kSamples = 4000; // 0.5 s
+    std::vector<int16_t> pcm(kSamples, 0);
+    for (uint32_t i = kSamples / 2; i < kSamples; ++i)
+        pcm[i] = static_cast<int16_t>((i % 20 < 10) ? 20000 : -20000);
+    const uint32_t dataBytes = kSamples * sizeof(int16_t);
+    const uint32_t riffSize = 36 + dataBytes;
+    std::ofstream out(wav, std::ios::binary);
+    out.write("RIFF", 4);
+    out.write(reinterpret_cast<const char*>(&riffSize), 4);
+    out.write("WAVEfmt ", 8);
+    constexpr uint32_t kFmtSize = 16;
+    constexpr uint16_t kPcm = 1, kCh = 1, kAlign = 2, kBits = 16;
+    constexpr uint32_t kByteRate = kRate * kAlign;
+    out.write(reinterpret_cast<const char*>(&kFmtSize), 4);
+    out.write(reinterpret_cast<const char*>(&kPcm), 2);
+    out.write(reinterpret_cast<const char*>(&kCh), 2);
+    out.write(reinterpret_cast<const char*>(&kRate), 4);
+    out.write(reinterpret_cast<const char*>(&kByteRate), 4);
+    out.write(reinterpret_cast<const char*>(&kAlign), 2);
+    out.write(reinterpret_cast<const char*>(&kBits), 2);
+    out.write("data", 4);
+    out.write(reinterpret_cast<const char*>(&dataBytes), 4);
+    out.write(reinterpret_cast<const char*>(pcm.data()), dataBytes);
+    out.close();
+
+    std::vector<float> peaks;
+    float duration = 0.0f;
+    ASSERT_TRUE(BoardAudioWaveformCache::ExtractPeaksSync(wav, 32, peaks, duration));
+    ASSERT_EQ(peaks.size(), 32u);
+    EXPECT_NEAR(duration, 0.5f, 0.05f);
+    EXPECT_LT(peaks[2], 0.05f);
+    EXPECT_GT(peaks[24], 0.8f);
+}
+
+TEST(LucAiCanvasTests, VerticalStripArrangesPromptsLeftAssetsMiddleAndVideosRight)
+{
+    Graph::Model graph;
+    graph.KindId = kGraphKind;
+    auto p1 = Node("p1", kPrompt, {{kPromptPort, Graph::PortDirection::Out, "prompt", {}, {}}});
+    auto i1 = Node("i1", kGenerate, {{kImagePort, Graph::PortDirection::Out, "image", {}, {}}});
+    auto v1 = Node("v1", kGenerateVideo, {{kVideoPort, Graph::PortDirection::Out, "video", {}, {}}});
+    auto p2 = Node("p2", kPrompt, {{kPromptPort, Graph::PortDirection::Out, "prompt", {}, {}}});
+    p1.PositionY = 0.0f;
+    p2.PositionY = 50.0f;
+    graph.Nodes = {p1, i1, v1, p2};
+
+    ArrangeBoard(graph, "Vertical Strip", [](const Graph::Node&) {
+        return Mathematics::Vector2{240.0f, 160.0f};
+    });
+
+    const auto* rp1 = graph.FindNode("p1");
+    const auto* ri1 = graph.FindNode("i1");
+    const auto* rv1 = graph.FindNode("v1");
+    const auto* rp2 = graph.FindNode("p2");
+    ASSERT_NE(rp1, nullptr);
+    ASSERT_NE(ri1, nullptr);
+    ASSERT_NE(rv1, nullptr);
+    ASSERT_NE(rp2, nullptr);
+    EXPECT_LT(rp1->PositionX, ri1->PositionX);
+    EXPECT_LT(ri1->PositionX, rv1->PositionX);
+    EXPECT_FLOAT_EQ(rp1->PositionX, rp2->PositionX);
+    EXPECT_GT(rp2->PositionY, rp1->PositionY);
 }
 
 } // namespace GameEngine::Editor::LucAi

@@ -8,7 +8,9 @@
       <UIElement class="vpm-title-spacer" />
       <Button id="vpm-close" class="vpm-close-btn icon-button xclose-icon" />
     </UIElement>
-    <UIElement id="vpm-video-area" class="vpm-video-area" />
+    <UIElement id="vpm-video-area" class="vpm-video-area">
+      <Label id="vpm-subtitle" class="vpm-subtitle hidden" text="" />
+    </UIElement>
     <UIElement id="vpm-seek-bar" class="vpm-seek-bar">
       <UIElement id="vpm-seek-fill" class="vpm-seek-fill" />
     </UIElement>
@@ -19,6 +21,7 @@
         <Button id="vpm-play-pause" class="vpm-ctrl-btn icon-button play-icon" />
       </UIElement>
       <UIElement class="vpm-controls-right-spacer" />
+      <Dropdown id="vpm-subtitle-lang" class="vpm-subtitle-lang hidden" tooltip="Subtitle language" />
       <Button id="vpm-fullscreen" class="vpm-ctrl-btn icon-button fullscreen-icon" />
     </UIElement>
   </UIElement>

@@ -44,6 +44,18 @@ bool VideoPlayer::ExtractThumbnailFrameRGBA(const std::string&, int, std::vector
     outHeight = 0;
     return false;
 }
+bool VideoPlayer::ExtractAudioWaveformPeaks(const std::string&, int, std::vector<float>& outPeaks,
+                                            float& outDurationSeconds)
+{
+    outPeaks.clear();
+    outDurationSeconds = 0.0f;
+    return false;
+}
+bool VideoPlayer::ExtractEmbeddedSubtitles(const std::string&, std::vector<VideoSubtitleTrack>& outTracks)
+{
+    outTracks.clear();
+    return false;
+}
 uint64_t VideoPlayer::GetPublishedFrameCount() const { return 0; }
 uint64_t VideoPlayer::GetAcquiredFrameCount() const { return 0; }
 

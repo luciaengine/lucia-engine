@@ -1,0 +1,9 @@
+<UIElement class="lucai-node-audio-card">
+  <UIElement class="lucai-audio-top">
+    <Button id="PlayAudio" class="small secondary icon-button lucai-audio-play" tooltip="Play or pause audio">
+      <UIElement id="PlayAudioIcon" class="lucai-icon lucai-icon-play" />
+    </Button>
+    <Label id="AudioTime" class="lucai-audio-time" text="0:00 / 0:00" />
+  </UIElement>
+  <UIElement id="WaveformHost" class="lucai-audio-waveform-host" />
+</UIElement>

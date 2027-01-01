@@ -51,7 +51,9 @@
 #include "UI/UIPrimitive.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
+#include <format>
 #include <iterator>
 #include <utility>
 
@@ -67,7 +69,44 @@ constexpr auto kHideWires = "hideWires";
 constexpr auto kStraightWires = "straightWires";
 constexpr auto kWireStyle = "wireStyle";
 constexpr auto kShowGrid = "showGrid";
+constexpr auto kShowMinimap = "showMinimap";
+constexpr auto kFrameColorPrefix = "frameColor:";
+constexpr size_t kMaxHistorySnapshots = 30;
 constexpr auto kWorkflowFile = "LucAiCanvas.graph";
+
+struct FrameColorPreset
+{
+    const char* Name;
+    uint32_t Rgb; // 0xRRGGBB
+    const char* Hex;
+};
+
+constexpr FrameColorPreset kFrameColors[] = {
+    {"Default", 0x397BD4u, "#397bd4"},
+    {"Slate",   0x64748Bu, "#64748b"},
+    {"Blue",    0x3B82F6u, "#3b82f6"},
+    {"Teal",    0x14B8A6u, "#14b8a6"},
+    {"Green",   0x22C55Eu, "#22c55e"},
+    {"Amber",   0xF59E0Bu, "#f59e0b"},
+    {"Rose",    0xF43F5Eu, "#f43f5e"},
+    {"Violet",  0x8B5CF6u, "#8b5cf6"},
+};
+
+const FrameColorPreset& LookupFrameColor(std::string_view name)
+{
+    for (const auto& preset : kFrameColors)
+    {
+        if (name == preset.Name)
+            return preset;
+    }
+    return kFrameColors[0];
+}
+
+struct MinimapFrameEntry
+{
+    Mathematics::Rect Area;
+    uint32_t Rgb = 0x397BD4u;
+};
 constexpr float kNodeGap = GraphCanvas::kNodeWidth + 4.0f * GraphCanvas::kGridSizeGraph;
 constexpr float kFramePadding = 12.0f;
 constexpr float kFrameHeaderHeight = 36.0f;
@@ -147,7 +186,7 @@ public:
         });
     }
 
-    void UpdateData(const Graph::Model& model, const std::vector<Mathematics::Rect>& frames)
+    void UpdateData(const Graph::Model& model, const std::vector<MinimapFrameEntry>& frames)
     {
         m_Frames = frames;
         m_Cells.clear();
@@ -171,10 +210,10 @@ public:
         }
         for (const auto& f : m_Frames)
         {
-            minX = std::min(minX, f.X);
-            minY = std::min(minY, f.Y);
-            maxX = std::max(maxX, f.Right());
-            maxY = std::max(maxY, f.Bottom());
+            minX = std::min(minX, f.Area.X);
+            minY = std::min(minY, f.Area.Y);
+            maxX = std::max(maxX, f.Area.Right());
+            maxY = std::max(maxY, f.Area.Bottom());
         }
         m_MinX = minX;
         m_MinY = minY;
@@ -225,17 +264,18 @@ public:
         const float drawH = bh * scale;
         const float ox = x + (w - drawW) * 0.5f;
         const float oy = y + (h - drawH) * 0.5f;
-        const uint32_t frameFill = UI::PackFromARGB(0x1EFFFFFFu);
         const uint32_t nodeFill = UI::PackFromARGB(0x88AEB6C4u);
         const uint32_t accent = UI::PackFromARGB(UI::ResolveAccentArgb(style));
-        const uint32_t viewFill = UI::PackFromARGB(0x1A4DA3FFu);
+        const uint32_t viewFill = UI::PackFromARGB(0x22FFFFFFu);
+        const uint32_t viewBorder = UI::PackFromARGB(0xEEFFFFFFu);
 
         for (const auto& f : m_Frames)
         {
-            const float fx = ox + (f.X - m_MinX) * scale;
-            const float fy = oy + (f.Y - m_MinY) * scale;
-            const float fw = std::max(2.f, f.Width * scale);
-            const float fh = std::max(2.f, f.Height * scale);
+            const float fx = ox + (f.Area.X - m_MinX) * scale;
+            const float fy = oy + (f.Area.Y - m_MinY) * scale;
+            const float fw = std::max(2.f, f.Area.Width * scale);
+            const float fh = std::max(2.f, f.Area.Height * scale);
+            const uint32_t frameFill = UI::PackFromARGB(0x2E000000u | (f.Rgb & 0x00FFFFFFu));
             ctx.Emit(UI::MakeRect(fx * cs, fy * cs, fw * cs, fh * cs, frameFill, 1.f * cs, 1.f * cs, 1.f * cs, 1.f * cs));
         }
 
@@ -267,13 +307,19 @@ public:
                 const float gy0 = -panY / zoom;
                 const float gx1 = (cw - panX) / zoom;
                 const float gy1 = (ch - panY) / zoom;
-                const float vx0 = std::clamp(ox + (gx0 - m_MinX) * scale, x + 2.f, x + w - 2.f);
-                const float vy0 = std::clamp(oy + (gy0 - m_MinY) * scale, y + 2.f, y + h - 2.f);
-                const float vx1 = std::clamp(ox + (gx1 - m_MinX) * scale, vx0 + 4.f, x + w - 2.f);
-                const float vy1 = std::clamp(oy + (gy1 - m_MinY) * scale, vy0 + 4.f, y + h - 2.f);
-                auto vp = UI::MakeRect(vx0 * cs, vy0 * cs, (vx1 - vx0) * cs, (vy1 - vy0) * cs, viewFill,
-                                       2.f * cs, 2.f * cs, 2.f * cs, 2.f * cs);
-                UI::AddBorder(vp, 1.5f * cs, accent);
+                constexpr float kMinViewW = 12.f;
+                constexpr float kMinViewH = 8.f;
+                float vw = std::max(kMinViewW, (gx1 - gx0) * scale);
+                float vh = std::max(kMinViewH, (gy1 - gy0) * scale);
+                vw = std::min(vw, w - 4.f);
+                vh = std::min(vh, h - 4.f);
+                const float vcx = ox + ((gx0 + gx1) * 0.5f - m_MinX) * scale;
+                const float vcy = oy + ((gy0 + gy1) * 0.5f - m_MinY) * scale;
+                const float vx0 = std::clamp(vcx - vw * 0.5f, x + 2.f, x + w - 2.f - vw);
+                const float vy0 = std::clamp(vcy - vh * 0.5f, y + 2.f, y + h - 2.f - vh);
+                // Distinct hollow white rectangle (sharp corners) so zoom-in never mimics the blue selected-node dot.
+                auto vp = UI::MakeRect(vx0 * cs, vy0 * cs, vw * cs, vh * cs, viewFill);
+                UI::AddBorder(vp, 1.5f * cs, viewBorder);
                 ctx.Emit(vp);
             }
         }
@@ -282,7 +328,7 @@ public:
 private:
     WeakRef<GraphCanvas> m_Canvas;
     JumpCallback m_OnJump;
-    std::vector<Mathematics::Rect> m_Frames;
+    std::vector<MinimapFrameEntry> m_Frames;
     std::vector<Mathematics::Vector2> m_Cells;
     Mathematics::Vector2 m_SelectedNorm{};
     float m_MinX = 0.f, m_MinY = 0.f, m_MaxX = 1.f, m_MaxY = 1.f;
@@ -563,7 +609,9 @@ void LucAiCanvasPanel::ApplyBoardModel(Graph::Model model)
     {
         const bool grid = m_Graph.Extensions.GetBool(kShowGrid);
         canvas->SetShowGrid(grid);
+        canvas->SetWheelScrollsVertically(m_Graph.Extensions.GetString(kBoardLayout, "Custom") == "Vertical Strip");
         RefreshWireSettings();
+        RefreshMinimapVisibility();
         SetClass(FindById("LucAiGrid"_sid), "lucai-view-active", grid);
         canvas->ReconcileStateWithModel();
     }
@@ -726,7 +774,7 @@ void LucAiCanvasPanel::BindLayout()
         m_HighlightedSelectionId.clear();
         auto canvas = std::make_unique<GraphCanvas>(nullptr);
         canvas->SetNodeFactory([this] {
-            return std::make_unique<LucAiGraphNode>(BoardLayout(GetOwnerManager()), m_ProjectRoot,
+            auto node = std::make_unique<LucAiGraphNode>(BoardLayout(GetOwnerManager()), m_ProjectRoot,
                 [this](const std::string& id, const std::string& value) { EditNodePrompt(id, value); },
                 [this](const std::string& id, const std::string& value) {
                     PostSafeAction([this, id, value] {
@@ -810,8 +858,10 @@ void LucAiCanvasPanel::BindLayout()
                 },
                 [this] { PostSafeAction([this] { TogglePauseQueue(); }); },
                 [this] { PostSafeAction([this] { StopRun(); }); },
-                [this](const std::string& id, const std::filesystem::path& file, UIElement* image, Button* play) {
-                    PostSafeAction([this, id, file, imageRef = MakeWeakRef(image), playRef = MakeWeakRef(play)] {
+                [this](const std::string& id, const std::filesystem::path& file, UIElement* image, Button* play,
+                       Label* subtitle, const std::string& subtitleLang) {
+                    PostSafeAction([this, id, file, imageRef = MakeWeakRef(image), playRef = MakeWeakRef(play),
+                                    subRef = MakeWeakRef(subtitle), subtitleLang] {
                         auto* manager = GetOwnerManager();
                         auto* root = manager ? manager->GetRootElement() : nullptr;
                         auto* player = root ? dynamic_cast<VideoPlayerModal*>(root->FindById("EditorVideoPlayer"_sid)) : nullptr;
@@ -819,13 +869,34 @@ void LucAiCanvasPanel::BindLayout()
                         if (!player || !target || LowerCaseExtension(file) != ".mp4")
                             return;
                         SelectTask(id);
-                        player->Preview(PathToUtf8(file), target, playRef.Get(), false, false);
+                        player->Preview(PathToUtf8(file), target, playRef.Get(), false, false, subRef.Get(), subtitleLang);
+                    });
+                },
+                [this](float x, float y, const std::string& id, const std::filesystem::path& file) {
+                    PostSafeAction([this, x, y, id, file] { OpenMediaContextMenu({x, y}, id, file); });
+                },
+                [this](const std::string& id, const std::string& lang) {
+                    PostSafeAction([this, id, lang] {
+                        if (auto* node = m_Graph.FindNode(id); node && !m_Cancel && !m_BoardReadOnly)
+                        {
+                            Edit("Change subtitle language", [&] {
+                                node->Parameters[kSubtitleLanguage] = lang;
+                                OnGraphChanged();
+                            });
+                            auto* manager = GetOwnerManager();
+                            auto* root = manager ? manager->GetRootElement() : nullptr;
+                            if (auto* player = root ? dynamic_cast<VideoPlayerModal*>(root->FindById("EditorVideoPlayer"_sid)) : nullptr)
+                                player->SetSubtitleLanguage(lang);
+                        }
                     });
                 });
+            m_MountedNodeWidgets.push_back(MakeWeakRef(node.get()));
+            return node;
         });
         canvas->SetModel(&m_Graph);
         canvas->SetPanZoom(m_Graph.Viewport.PanX, m_Graph.Viewport.PanY, m_Graph.Viewport.Zoom);
         canvas->SetShowGrid(m_Graph.Extensions.GetBool(kShowGrid));
+        canvas->SetWheelScrollsVertically(m_Graph.Extensions.GetString(kBoardLayout, "Custom") == "Vertical Strip");
         canvas->SetFocusable(true);
         canvas->SetOnRequestContextMenu([this](float x, float y, bool, const std::string& id) {
             PostSafeAction([this, x, y, id] { OpenCreateMenu({x, y}, id); });
@@ -882,6 +953,8 @@ void LucAiCanvasPanel::BindLayout()
         }
         RefreshFrames(true);
         RefreshMinimap();
+        RefreshMinimapVisibility();
+        RefreshRevisionMenu();
         SetCanvasPanTool(m_PanToolActive);
         RefreshFloatingZoom();
     }
@@ -951,7 +1024,7 @@ void LucAiCanvasPanel::BindLayout()
     bind("LucAiListView"_sid, [this] { SelectView(true); });
     if (auto* picker = FindById<Dropdown>("LucAiLayout"_sid).Get())
     {
-        picker->SetOptionsFromLabels({"Custom", "Auto", "Strip"});
+        picker->SetOptionsFromLabels({"Custom", "Auto", "Strip", "Vertical Strip"});
         picker->SetOnValueChanged([this](const std::string& value) {
             auto* canvas = m_Canvas.Get();
             if (!canvas || m_Cancel)
@@ -960,6 +1033,7 @@ void LucAiCanvasPanel::BindLayout()
                 ArrangeBoard(m_Graph, value, [canvas](const Graph::Node& node) {
                     return Mathematics::Vector2{GraphCanvas::GetNodeWidth(node), canvas->GetNodeRectHeight(node)};
                 });
+                canvas->SetWheelScrollsVertically(value == "Vertical Strip");
                 canvas->ReconcileStateWithModel();
                 OnGraphChanged();
             });
@@ -1037,6 +1111,8 @@ void LucAiCanvasPanel::BindLayout()
     bind("LucAiFloatingAddPrompt"_sid, [this] { AddNode(kPrompt); });
     bind("LucAiFloatingAddReference"_sid, [this] { AddNode(kReference); });
     bind("LucAiFloatingAddGenerate"_sid, [this] { AddNode(kGenerate); });
+    bind("LucAiFloatingZoomOut"_sid, [this] { ZoomAroundCenter(0.85f); });
+    bind("LucAiFloatingZoomIn"_sid, [this] { ZoomAroundCenter(1.18f); });
     bind("LucAiFloatingZoom"_sid, [this] {
         auto* canvas = m_Canvas.Get();
         if (!canvas)
@@ -1049,6 +1125,25 @@ void LucAiCanvasPanel::BindLayout()
             canvas->SetPanZoom(panX, panY, 1.f);
         RefreshFloatingZoom();
     });
+    bind("LucAiFloatingMinimap"_sid, [this] {
+        const bool currentlyVisible = !m_Graph.Extensions.contains(kShowMinimap) || m_Graph.Extensions.GetBool(kShowMinimap);
+        m_Graph.Extensions[kShowMinimap] = !currentlyVisible;
+        RefreshMinimapVisibility();
+        if (!m_Dirty)
+        {
+            m_Dirty = true;
+            SetStatus("Workflow has unsaved changes.");
+        }
+    });
+    if (auto* rev = FindById<Dropdown>("LucAiRevisions"_sid).Get())
+    {
+        rev->SetAutoWidthPopup(true);
+        rev->SetOnValueChanged([this](const std::string& value) {
+            if (value.empty() || m_Cancel || m_BoardReadOnly)
+                return;
+            RestoreRevision(PathFromUtf8(value));
+        });
+    }
     bind("LucAiSave"_sid, [this] { SaveWorkflow(); });
     bind("LucAiRun"_sid, [this] { StartRun(false); });
     bind("LucAiRerun"_sid, [this] { StartRun(true); });
@@ -1242,7 +1337,10 @@ void LucAiCanvasPanel::SwitchBoard(std::string room)
         canvas->ReconcileStateWithModel();
         canvas->SetPanZoom(m_Graph.Viewport.PanX, m_Graph.Viewport.PanY, m_Graph.Viewport.Zoom);
         canvas->SetShowGrid(m_Graph.Extensions.GetBool(kShowGrid));
+        canvas->SetWheelScrollsVertically(m_Graph.Extensions.GetString(kBoardLayout, "Custom") == "Vertical Strip");
         RefreshWireSettings();
+        RefreshMinimapVisibility();
+        RefreshRevisionMenu();
     }
     SetClass(FindById("LucAiPrivateBoard"_sid), "lucai-view-active", m_SharedBoardId.empty());
     SetClass(FindById("LucAiSharedBoard"_sid), "lucai-view-active", !m_SharedBoardId.empty());
@@ -1302,8 +1400,226 @@ bool LucAiCanvasPanel::SaveWorkflow()
         return false;
     }
     m_Dirty = false;
+    SaveRevisionSnapshot();
+    RefreshRevisionMenu();
     SetStatus("Workflow saved.");
     return true;
+}
+
+void LucAiCanvasPanel::RefreshMinimapVisibility()
+{
+    const bool visible = !m_Graph.Extensions.contains(kShowMinimap) || m_Graph.Extensions.GetBool(kShowMinimap);
+    Show(FindById("LucAiMinimapHost"_sid), visible);
+    SetClass(FindById("LucAiFloatingMinimap"_sid), "lucai-floating-active", visible);
+}
+
+void LucAiCanvasPanel::ZoomAroundCenter(float factor)
+{
+    auto* canvas = m_Canvas.Get();
+    if (!canvas)
+        return;
+    float panX = 0.f, panY = 0.f, zoom = 1.f;
+    canvas->GetPanZoom(panX, panY, zoom);
+    const float cw = canvas->GetLayoutWidth() > 1.f ? canvas->GetLayoutWidth() : 800.f;
+    const float ch = canvas->GetLayoutHeight() > 1.f ? canvas->GetLayoutHeight() : 600.f;
+    const float cx = cw * 0.5f;
+    const float cy = ch * 0.5f;
+    const float gx = (cx - panX) / std::max(0.01f, zoom);
+    const float gy = (cy - panY) / std::max(0.01f, zoom);
+    const float newZoom = std::clamp(zoom * factor, GraphCanvas::kMinZoom, GraphCanvas::kMaxZoom);
+    canvas->SetPanZoom(cx - gx * newZoom, cy - gy * newZoom, newZoom);
+    RefreshFrames(false);
+    RefreshFloatingZoom();
+    if (auto* map = m_Minimap.Get())
+        map->MarkDirty(UIElement::VisualDirty);
+}
+
+void LucAiCanvasPanel::SaveRevisionSnapshot()
+{
+    if (m_WorkflowPath.empty())
+        return;
+    const auto historyDir = m_WorkflowPath.parent_path() / "History";
+    std::error_code ec;
+    std::filesystem::create_directories(historyDir, ec);
+    if (ec)
+        return;
+
+    const auto now = std::chrono::floor<std::chrono::seconds>(std::chrono::system_clock::now());
+    const auto dayPoint = std::chrono::floor<std::chrono::days>(now);
+    const std::chrono::year_month_day ymd{dayPoint};
+    const std::chrono::hh_mm_ss hms{now - dayPoint};
+    const std::string stamp = std::format("{:04}{:02}{:02}-{:02}{:02}{:02}",
+                                          int(ymd.year()), unsigned(ymd.month()), unsigned(ymd.day()),
+                                          hms.hours().count(), hms.minutes().count(), hms.seconds().count());
+    const std::string stem = PathToUtf8(m_WorkflowPath.stem());
+    const auto snapPath = historyDir / (stem + "-" + stamp + ".graph");
+    (void)FileSystem::ReplaceFileContents(snapPath, Graph::ToJson(m_Graph));
+
+    std::vector<std::filesystem::path> snaps;
+    const std::string prefix = stem + "-";
+    for (const auto& entry : std::filesystem::directory_iterator(historyDir, ec))
+    {
+        if (ec)
+            break;
+        if (!entry.is_regular_file(ec) || ec)
+        {
+            ec.clear();
+            continue;
+        }
+        const std::string name = PathToUtf8(entry.path().filename());
+        if (name.starts_with(prefix) && entry.path().extension() == ".graph")
+            snaps.push_back(entry.path());
+    }
+    std::sort(snaps.begin(), snaps.end(), std::greater<std::filesystem::path>());
+    for (size_t i = kMaxHistorySnapshots; i < snaps.size(); ++i)
+    {
+        std::error_code rmEc;
+        std::filesystem::remove(snaps[i], rmEc);
+    }
+}
+
+void LucAiCanvasPanel::RefreshRevisionMenu()
+{
+    auto* picker = FindById<Dropdown>("LucAiRevisions"_sid).Get();
+    if (!picker)
+        return;
+    m_RevisionFiles.clear();
+    std::vector<Dropdown::Option> options;
+    options.push_back({.value = "", .label = "History"});
+    if (!m_WorkflowPath.empty())
+    {
+        const auto historyDir = m_WorkflowPath.parent_path() / "History";
+        std::error_code ec;
+        if (std::filesystem::is_directory(historyDir, ec) && !ec)
+        {
+            const std::string prefix = PathToUtf8(m_WorkflowPath.stem()) + "-";
+            for (const auto& entry : std::filesystem::directory_iterator(historyDir, ec))
+            {
+                if (ec)
+                    break;
+                if (!entry.is_regular_file(ec) || ec)
+                {
+                    ec.clear();
+                    continue;
+                }
+                const std::string name = PathToUtf8(entry.path().filename());
+                if (name.starts_with(prefix) && entry.path().extension() == ".graph")
+                    m_RevisionFiles.push_back(entry.path());
+            }
+        }
+    }
+    std::sort(m_RevisionFiles.begin(), m_RevisionFiles.end(), std::greater<std::filesystem::path>());
+    for (const auto& file : m_RevisionFiles)
+    {
+        std::string label = PathToUtf8(file.stem());
+        const size_t dash = label.rfind('-');
+        if (dash != std::string::npos && dash >= 8 && label.size() - dash - 1 == 6)
+        {
+            const std::string date = label.substr(dash - 8, 8);
+            const std::string time = label.substr(dash + 1, 6);
+            label = std::format("{}/{} {}:{}:{}", date.substr(4, 2), date.substr(6, 2),
+                                time.substr(0, 2), time.substr(2, 2), time.substr(4, 2));
+        }
+        options.push_back({.value = PathToUtf8(file), .label = std::move(label)});
+    }
+    picker->SetOptions(options, 0);
+}
+
+void LucAiCanvasPanel::RestoreRevision(const std::filesystem::path& file)
+{
+    std::string text;
+    Graph::Model loaded;
+    if (!ReadFileTextShared(file, text) || !Graph::FromJson(text, loaded) || loaded.KindId != kGraphKind)
+    {
+        SetStatus("Could not load selected board snapshot.");
+        RefreshRevisionMenu();
+        return;
+    }
+    Edit("Restore AI Board revision", [&] {
+        ApplyBoardModel(std::move(loaded));
+    });
+    RefreshRevisionMenu();
+    SetStatus("Restored board snapshot. Use Undo to go back.");
+}
+
+void LucAiCanvasPanel::OpenMediaContextMenu(Mathematics::Vector2 screenPos, const std::string& nodeId,
+                                            const std::filesystem::path& file)
+{
+    if (file.empty())
+        return;
+    std::vector<CanvasMenuItem> items;
+    if (const auto& reveal = GetEditorAssetActions().ShowInFileManager)
+    {
+        items.push_back({ShowInFileManagerLabel(), "editor:Icons/folder.svg", "--menu-icon-teal"_sid,
+            [reveal, file] { reveal(file); }});
+    }
+#if !defined(__EMSCRIPTEN__)
+    const auto ext = LowerCaseExtension(file);
+    if (ext == ".mp4" || !ImageMime(file).empty())
+    {
+        EditorPanelDescriptor descriptor;
+        if (EditorPanelRegistry::Get().TryGetPanel("Editroom", descriptor))
+        {
+            items.push_back({"Open in Editroom", "editor:Icons/film.svg", "--menu-icon-teal"_sid,
+                [file] { MediaWorkspacePanel::OpenInEditroom({file}); }});
+        }
+    }
+#endif
+    if (!nodeId.empty())
+    {
+        items.push_back({"Jump to node", "editor:Icons/node.svg", "--menu-icon-blue"_sid,
+            [this, nodeId] { JumpToNode(nodeId); }});
+    }
+    if (!items.empty())
+        ShowCanvasMenu(screenPos, std::move(items));
+}
+
+void LucAiCanvasPanel::OpenFrameColorMenu(UIElement* anchor, const std::string& frameId)
+{
+    if (!anchor || m_Cancel || m_BoardReadOnly)
+        return;
+    std::vector<CanvasMenuItem> items;
+    for (const auto& preset : kFrameColors)
+    {
+        items.push_back({preset.Name, nullptr, {}, [this, frameId, name = std::string(preset.Name)] {
+            Edit("Change group color", [&] {
+                if (name == "Default")
+                    m_Graph.Extensions.erase(std::string(kFrameColorPrefix) + frameId);
+                else
+                    m_Graph.Extensions[std::string(kFrameColorPrefix) + frameId] = name;
+                OnGraphChanged();
+                RefreshFrames(true);
+            });
+        }});
+    }
+    const auto rect = anchor->GetWindowRect();
+    ShowCanvasMenu({rect.X, rect.Y + rect.Height}, std::move(items));
+}
+
+void LucAiCanvasPanel::ApplyFrameColorVisuals(const std::string& id, UIElement* frame, UIElement* outlineEl)
+{
+    if (!frame)
+        return;
+    const auto colorName = m_Graph.Extensions.GetString(std::string(kFrameColorPrefix) + id, "Default");
+    const auto& preset = LookupFrameColor(colorName);
+    const bool isDefault = colorName == "Default" || colorName.empty();
+    if (isDefault)
+    {
+        frame->Style().Reset(Style::BackgroundColor);
+        if (outlineEl)
+            outlineEl->Style().Reset(Style::BorderColor);
+    }
+    else
+    {
+        frame->Style().Set(Style::BackgroundColor, static_cast<uint32_t>(0x1A000000u | (preset.Rgb & 0x00FFFFFFu)));
+        if (outlineEl)
+        {
+            const uint32_t bc = static_cast<uint32_t>(0x99000000u | (preset.Rgb & 0x00FFFFFFu));
+            outlineEl->Style().Set(Style::BorderColor, BorderColorsTRBL{bc, bc, bc, bc});
+        }
+    }
+    if (auto* swatch = frame->FindById(HashStringId("LucAiColorSwatch:" + id)))
+        swatch->Style().Set(Style::BackgroundColor, static_cast<uint32_t>(0xFF000000u | (preset.Rgb & 0x00FFFFFFu)));
 }
 
 void LucAiCanvasPanel::RefreshWireSettings()
@@ -1605,6 +1921,7 @@ void LucAiCanvasPanel::RemoveFrame(const std::string& id)
         m_Graph.Extensions.erase("customFrameBounds:" + id);
         m_Graph.Extensions.erase("frameWidth:" + id);
         m_Graph.Extensions.erase("frameHeight:" + id);
+        m_Graph.Extensions.erase(std::string(kFrameColorPrefix) + id);
         for (auto& node : m_Graph.Nodes)
         {
             if (Parameter(node, kFrame) == id)
@@ -1664,10 +1981,17 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
                     node.PositionY += dy;
                 }
             }
+            if (auto* bounds = m_FrameBounds.Find(id))
+            {
+                bounds->Area.X += dx;
+                bounds->Area.Y += dy;
+            }
             move.X = e.X;
             move.Y = e.Y;
             canvas->RebuildNodeWidgets();
             RefreshFrames(false);
+            if (auto* map = m_Minimap.Get())
+                map->MarkDirty(UIElement::VisualDirty);
             e.Stop();
         });
         const auto finishMove = [this, id](UIEvent& e) {
@@ -1700,13 +2024,20 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
             if (!m_FrameResize || m_FrameResize->Id != id)
                 return;
             const auto& drag = *m_FrameResize;
-            const auto* bounds = m_FrameBounds.Find(id);
+            auto* bounds = m_FrameBounds.Find(id);
             const auto minimum = bounds ? bounds->MinimumSize : Mathematics::Vector2{};
-            m_Graph.Extensions["frameWidth:" + id] = std::max(minimum.x, (drag.Width + e.X - 2.0f * kFramePadding) / drag.Zoom);
-            m_Graph.Extensions["frameHeight:" + id] =
-                std::max(minimum.y, (drag.Height + e.Y - (2.0f * kFramePadding + kFrameHeaderHeight)) / drag.Zoom);
-            OnGraphChanged();
+            const float newW = std::max(minimum.x, (drag.Width + e.X - 2.0f * kFramePadding) / drag.Zoom);
+            const float newH = std::max(minimum.y, (drag.Height + e.Y - (2.0f * kFramePadding + kFrameHeaderHeight)) / drag.Zoom);
+            m_Graph.Extensions["frameWidth:" + id] = newW;
+            m_Graph.Extensions["frameHeight:" + id] = newH;
+            if (bounds)
+            {
+                bounds->Area.Width = newW;
+                bounds->Area.Height = newH;
+            }
             RefreshFrames(false);
+            if (auto* map = m_Minimap.Get())
+                map->MarkDirty(UIElement::VisualDirty);
             e.Stop();
         });
         const auto finish = [this, id](UIEvent& e) {
@@ -1714,10 +2045,24 @@ std::unique_ptr<UIElement> LucAiCanvasPanel::MakeFrame(const std::string& id, co
                 return;
             m_FrameResize.reset();
             m_MoveEdit.Commit();
+            OnGraphChanged();
             e.Stop();
         };
         grip->RegisterEventHandler(kEventMouseUp, finish);
         grip->RegisterEventHandler(kEventMouseCancel, finish);
+    }
+    if (auto* colorBtn = frame->FindById<Button>("Color"_sid).Get())
+    {
+        colorBtn->SetId("LucAiColorFrame:" + id);
+        if (auto* swatch = colorBtn->FindById("ColorSwatch"_sid))
+            swatch->SetId("LucAiColorSwatch:" + id);
+        colorBtn->SetOnClick([this, id, btnRef = MakeWeakRef(colorBtn)](UIEvent& e) {
+            e.Stop();
+            PostSafeAction([this, id, btnRef] {
+                if (auto* anchor = btnRef.Get())
+                    OpenFrameColorMenu(anchor, id);
+            });
+        });
     }
     if (auto* send = frame->FindById<Button>("Send"_sid).Get())
     {
@@ -2013,6 +2358,7 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
             continue;
 
         GraphCanvas::SetDecorationRect(*frame, rectOnCanvas);
+        ApplyFrameColorVisuals(id, frame, outlineEl);
         if (reconcile)
         {
             const auto name = frames->GetString(id, "Frame");
@@ -2730,6 +3076,11 @@ void LucAiCanvasPanel::RefreshResults()
         button->RegisterEventHandler(
             kEventMouseDown,
             [this, id = node.Id, image, last = std::chrono::steady_clock::time_point{}](UIEvent& e) mutable {
+                if (e.Button == Input::kMouseButton_Right)
+                {
+                    e.Stop();
+                    return;
+                }
                 if (e.Button != 0)
                     return;
                 const auto now = std::chrono::steady_clock::now();
@@ -2746,6 +3097,12 @@ void LucAiCanvasPanel::RefreshResults()
                 else
                     last = now;
             });
+        button->RegisterEventHandler(kEventMouseUp, [this, id = node.Id, image](UIEvent& e) {
+            if (e.Button != Input::kMouseButton_Right)
+                return;
+            OpenMediaContextMenu({e.WindowX, e.WindowY}, id, image);
+            e.Stop();
+        });
         auto* tile = button.get();
         BoardLayout::Mount(*gallery, std::move(button));
         if (const auto& show = GetEditorAssetActions().ShowThumbnail)
@@ -2788,12 +3145,12 @@ void LucAiCanvasPanel::RefreshMinimap()
     auto* map = dynamic_cast<MinimapOverlay*>(m_Minimap.Get());
     if (!map)
         return;
-    std::vector<Mathematics::Rect> frames;
+    std::vector<MinimapFrameEntry> frames;
     frames.reserve(m_FrameBounds.Size());
     for (const auto& [id, bounds] : m_FrameBounds)
     {
-        (void)id;
-        frames.push_back(bounds.Area);
+        const auto colorName = m_Graph.Extensions.GetString(std::string(kFrameColorPrefix) + id, "Default");
+        frames.push_back({bounds.Area, LookupFrameColor(colorName).Rgb});
     }
     map->UpdateData(m_Graph, frames);
 }
@@ -3013,7 +3370,10 @@ void LucAiCanvasPanel::RefreshSelection()
     if (auto* picker = FindById<Dropdown>("LucAiLayout"_sid).Get())
     {
         const auto mode = m_Graph.Extensions.GetString(kBoardLayout, "Custom");
-        picker->SetSelectedIndexWithoutNotify(mode == "Strip" ? 2 : mode == "Auto" ? 1 : 0);
+        const int idx = mode == "Vertical Strip" ? 3 : mode == "Strip" ? 2 : mode == "Auto" ? 1 : 0;
+        picker->SetSelectedIndexWithoutNotify(idx);
+        if (auto* canvas = m_Canvas.Get())
+            canvas->SetWheelScrollsVertically(mode == "Vertical Strip");
     }
     const auto* node = SelectedNode();
     const bool prompt = node && (node->TypeId == kPrompt || node->TypeId == kNote);
@@ -3994,7 +4354,7 @@ void LucAiCanvasPanel::Update()
     const auto* manager = GetOwnerManager();
     if ((m_MoveEdit || m_FrameMove || m_FrameResize || !m_MovingNodes.empty()) && (!manager || !manager->IsMouseCaptured()))
     {
-        const bool movedFrame = m_FrameMove.has_value();
+        const bool movedFrame = m_FrameMove.has_value() || m_FrameResize.has_value();
         m_FrameMove.reset();
         m_FrameResize.reset();
         m_MovingNodes.clear();
@@ -4067,5 +4427,20 @@ void LucAiCanvasPanel::Update()
         RefreshSelection();
     if (m_FramesDirty)
         RefreshFrames(true);
+
+    const auto now = std::chrono::steady_clock::now();
+    if (now - m_LastMediaTick >= std::chrono::milliseconds(33))
+    {
+        m_LastMediaTick = now;
+        auto* root = manager ? manager->GetRootElement() : nullptr;
+        auto* videoModal = root ? dynamic_cast<VideoPlayerModal*>(root->FindById("EditorVideoPlayer"_sid)) : nullptr;
+        std::erase_if(m_MountedNodeWidgets, [videoModal](const WeakRef<LucAiGraphNode>& ref) {
+            auto* node = ref.Get();
+            if (!node)
+                return true;
+            node->RefreshMediaPlayback(videoModal);
+            return false;
+        });
+    }
 }
 } // namespace GameEngine::Editor::LucAi

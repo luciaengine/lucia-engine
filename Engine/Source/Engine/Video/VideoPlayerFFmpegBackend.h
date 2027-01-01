@@ -68,4 +68,11 @@ bool ExtractThumbnailFrameRgbaFfmpeg(const std::string& path, int maxLongEdge,
                                      std::vector<uint8_t>& outRgba,
                                      int& outWidth, int& outHeight);
 
+bool ExtractAudioWaveformPeaksFfmpeg(const std::string& path, int maxBuckets,
+                                     std::vector<float>& outPeaks,
+                                     float& outDurationSeconds);
+
+bool ExtractEmbeddedSubtitlesFfmpeg(const std::string& path,
+                                    std::vector<VideoSubtitleTrack>& outTracks);
+
 } // namespace GameEngine::Video

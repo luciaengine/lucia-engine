@@ -1,7 +1,10 @@
 <UIElement class="lucai-node-main-picture">
   <UIElement class="lucai-node-picture" />
+  <Label id="Subtitle" class="lucai-node-subtitle hidden" text="" />
   <Button id="PlayVideo" class="small secondary icon-button lucai-node-play hidden" tooltip="Play or pause video">
     <UIElement class="lucai-icon lucai-icon-play" />
   </Button>
+  <Dropdown id="SubtitleLang" class="lucai-node-subtitle-lang hidden" tooltip="Subtitle language" />
+  <UIElement id="VideoAudioHost" class="lucai-video-audio-bar hidden" />
   <Label id="Resolution" class="lucai-node-resolution hidden" />
 </UIElement>

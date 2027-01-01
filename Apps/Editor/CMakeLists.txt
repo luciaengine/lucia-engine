@@ -618,6 +618,8 @@ set(EDITOR_SOURCES
 	Source/Panels/LucAiCanvas/Generation/CanvasOhMyGameGenerator.cpp
 	Source/Panels/LucAiCanvas/LucAiCanvasPanel.cpp
 	Source/Panels/LucAiCanvas/LucAiGraphNode.cpp
+	Source/Panels/LucAiCanvas/BoardAudioMedia.cpp
+	Source/Panels/LucAiCanvas/SubtitleTrack.cpp
 	Source/Graph/GraphRouteSolver.cpp
 	Source/Graph/GraphNode/GraphNode.cpp
 	Source/Graph/GraphNode/GraphNodeIcons.cpp

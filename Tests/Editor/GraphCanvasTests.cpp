@@ -3,6 +3,7 @@
 #include "Graph/GraphModel.h"
 #include "Graph/GraphNode/GraphNodeRegistry.h"
 #include "Graph/GraphPortedNode.h"
+#include "Input/InputSystem.h"
 #include "Mathematics/BezierCurve.h"
 #include "Mathematics/Rect.h"
 #include "Mathematics/Vector2.h"
@@ -733,6 +734,39 @@ TEST_F(GraphCanvasTests, LargeGraphVirtualizesOffscreenWidgetsAndMountsOnPan)
     const int pannedVisible = countVisibleSlots();
     EXPECT_GT(pannedVisible, 0);
     EXPECT_LT(pannedVisible, 40);
+}
+
+TEST_F(GraphCanvasTests, WheelScrollsVerticallyAndCtrlWheelZoomsWhenEnabled)
+{
+    Graph::Model graph;
+    graph.Nodes.push_back(MakeNode("n1", 0.0f, 0.0f, {MakePort("out", Graph::PortDirection::Out)}));
+    Canvas->SetModel(&graph);
+    Canvas->SetPanZoom(10.0f, 20.0f, 1.0f);
+    Canvas->SetWheelScrollsVertically(true);
+    EXPECT_TRUE(Canvas->GetWheelScrollsVertically());
+
+    UIEvent scroll{};
+    scroll.Id = kEventScroll;
+    scroll.X = 100.0f;
+    scroll.Y = 100.0f;
+    scroll.ScrollY = -2.0f;
+    Canvas->DispatchEvent(scroll);
+
+    float panX = 0.0f, panY = 0.0f, zoom = 0.0f;
+    Canvas->GetPanZoom(panX, panY, zoom);
+    EXPECT_FLOAT_EQ(zoom, 1.0f);
+    EXPECT_FLOAT_EQ(panY, -100.0f);
+
+    UIEvent zoomWheel{};
+    zoomWheel.Id = kEventScroll;
+    zoomWheel.X = 100.0f;
+    zoomWheel.Y = 100.0f;
+    zoomWheel.ScrollY = -1.0f;
+    zoomWheel.Mods = Input::kModControl;
+    Canvas->DispatchEvent(zoomWheel);
+
+    Canvas->GetPanZoom(panX, panY, zoom);
+    EXPECT_GT(zoom, 1.0f);
 }
 
 } // namespace

@@ -291,6 +291,10 @@ public:
     void SetShowGrid(bool v) { m_ShowGrid = v; MarkDirty(VisualDirty); }
     bool GetShowGrid() const { return m_ShowGrid; }
 
+    /** When true, plain wheel scrolls vertically/horizontally and Ctrl/Cmd + wheel zooms. */
+    void SetWheelScrollsVertically(bool enabled) { m_WheelScrollsVertically = enabled; }
+    bool GetWheelScrollsVertically() const { return m_WheelScrollsVertically; }
+
     /** When true, block graph mutations (drag, wire edits, delete, paste, duplicate, context menu) while keeping pan, zoom, and child controls interactive. */
     void SetReadOnly(bool readOnly) { m_ReadOnly = readOnly; }
     bool IsReadOnly() const { return m_ReadOnly; }
@@ -526,6 +530,7 @@ private:
     mutable std::vector<GraphRouting::Route> m_LastSettledGraphRoutes;
     WireStyle m_WireStyle = WireStyle::Curved;
     bool m_ShowGrid = true;          /* when true, draw grid and snap nodes/lines to grid */
+    bool m_WheelScrollsVertically = false;
     bool m_ReadOnly = false;
     float m_FrameSafeLeft = 0.f;
     float m_FrameSafeTop = 0.f;

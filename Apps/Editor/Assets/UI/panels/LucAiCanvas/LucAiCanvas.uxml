@@ -55,6 +55,7 @@
       <Button id="LucAiExport" class="small secondary lucai-toolbar-button" text="Export" tooltip="Save this board and its images as one .graph file" />
       <Button id="LucAiPullOhMyGame" class="small secondary lucai-toolbar-button" text="Pull OhMyGame" tooltip="Pull the active project board from the local OhMyGame studio" />
       <Button id="LucAiPushOhMyGame" class="small secondary lucai-toolbar-button" text="Push OhMyGame" tooltip="Push this board's nodes and edges to the local OhMyGame studio" />
+      <Dropdown id="LucAiRevisions" class="lucai-toolbar-picker" tooltip="Restore a saved board snapshot through Undo/Redo" />
       <Button id="LucAiSave" class="small secondary icon-button lucai-toolbar-button" tooltip="Save workflow">
         <UIElement class="lucai-icon lucai-icon-save" />
       </Button>
@@ -102,7 +103,13 @@
             <UIElement class="lucai-icon lucai-icon-generate" />
           </Button>
           <UIElement class="lucai-floating-divider" />
+          <Button id="LucAiFloatingZoomOut" class="small secondary icon-button lucai-floating-button" text="−" tooltip="Zoom out" />
           <Button id="LucAiFloatingZoom" class="small secondary lucai-floating-zoom" text="100%" tooltip="Reset zoom to 100% or fit board" />
+          <Button id="LucAiFloatingZoomIn" class="small secondary icon-button lucai-floating-button" text="+" tooltip="Zoom in" />
+          <UIElement class="lucai-floating-divider" />
+          <Button id="LucAiFloatingMinimap" class="small secondary icon-button lucai-floating-button lucai-floating-active" tooltip="Show or hide minimap">
+            <UIElement class="lucai-icon lucai-icon-minimap" />
+          </Button>
         </UIElement>
       </UIElement>
     </UIElement>

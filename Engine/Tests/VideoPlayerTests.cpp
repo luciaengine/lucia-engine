@@ -15,6 +15,8 @@
 #include "Video/VideoPlayer.h"
 
 #include <chrono>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <thread>
 
@@ -425,4 +427,69 @@ TEST_F(VideoPlayerTest, ExtractThumbnailFrameRgbaPreservesRedInHigh444GbrpMp4)
     const double meanB = sumB / static_cast<double>(pixelCount);
     EXPECT_GT(meanR, meanG + 80.0) << "R=" << meanR << " G=" << meanG << " B=" << meanB;
     EXPECT_GT(meanR, meanB + 80.0) << "R=" << meanR << " G=" << meanG << " B=" << meanB;
+}
+
+TEST_F(VideoPlayerTest, ExtractAudioWaveformPeaksReadsAudioFromVideo)
+{
+    if constexpr (TestBuild::kThreadSanitizerBuild)
+        GTEST_SKIP() << TestBuild::kMediaLoadUnderThreadSanitizer;
+
+    const auto video = StagedIntroVp9Video();
+    ASSERT_TRUE(std::filesystem::exists(video)) << "staged fixture missing: " << video.string();
+
+    std::vector<float> peaks;
+    float duration = 0.0f;
+    if (!Video::VideoPlayer::ExtractAudioWaveformPeaks(video.string(), 64, peaks, duration))
+        GTEST_SKIP() << "audio waveform extraction unavailable in this build";
+
+    EXPECT_EQ(peaks.size(), 64u);
+    EXPECT_GT(duration, 1.0f);
+    float maxPeak = 0.0f;
+    for (float v : peaks)
+    {
+        EXPECT_GE(v, 0.0f);
+        EXPECT_LE(v, 1.0f);
+        maxPeak = std::max(maxPeak, v);
+    }
+    EXPECT_GT(maxPeak, 0.0f);
+}
+
+TEST_F(VideoPlayerTest, ExtractEmbeddedSubtitlesReadsMovTextTrack)
+{
+    if constexpr (TestBuild::kThreadSanitizerBuild)
+        GTEST_SKIP() << TestBuild::kMediaLoadUnderThreadSanitizer;
+
+    const auto tempDir = std::filesystem::temp_directory_path() / "lucia_sub_test";
+    std::error_code ec;
+    std::filesystem::create_directories(tempDir, ec);
+    const auto srtPath = tempDir / "sample.srt";
+    const auto mp4Path = tempDir / "sample_sub.mp4";
+    std::filesystem::remove(mp4Path, ec);
+    {
+        FILE* f = std::fopen(srtPath.string().c_str(), "wb");
+        ASSERT_NE(f, nullptr);
+        const char* srt = "1\n00:00:00,200 --> 00:00:01,500\nHello embedded world\n";
+        std::fwrite(srt, 1, std::strlen(srt), f);
+        std::fclose(f);
+    }
+    const std::string cmd = "ffmpeg -y -v error -f lavfi -i color=c=black:s=64x64:d=2:r=10 "
+                            "-i \"" + srtPath.string() + "\" "
+                            "-c:v libx264 -pix_fmt yuv420p -c:s mov_text -metadata:s:s:0 language=eng \"" +
+                            mp4Path.string() + "\" >/dev/null 2>&1";
+    if (std::system(cmd.c_str()) != 0 || !std::filesystem::exists(mp4Path, ec))
+    {
+        std::filesystem::remove(srtPath, ec);
+        std::filesystem::remove(mp4Path, ec);
+        GTEST_SKIP() << "ffmpeg with mov_text unavailable on this host";
+    }
+
+    std::vector<Video::VideoSubtitleTrack> tracks;
+    const bool ok = Video::VideoPlayer::ExtractEmbeddedSubtitles(mp4Path.string(), tracks);
+    std::filesystem::remove(srtPath, ec);
+    std::filesystem::remove(mp4Path, ec);
+    ASSERT_TRUE(ok);
+    ASSERT_GE(tracks.size(), 1u);
+    EXPECT_EQ(tracks.front().Language, "eng");
+    ASSERT_GE(tracks.front().Cues.size(), 1u);
+    EXPECT_NE(tracks.front().Cues.front().Text.find("Hello embedded world"), std::string::npos);
 }

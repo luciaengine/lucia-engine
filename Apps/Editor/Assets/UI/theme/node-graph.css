@@ -1523,12 +1523,13 @@
 	align-items: center;
 	flex-shrink: 0;
 	border-radius: var(--graph-node-radius, 4px) var(--graph-node-radius, 4px) 0 0;
-	gap: calc(4px * var(--length-scale, 1));
+	gap: 0;
 }
 
 .graph-node-icon {
 	width: calc(16px * var(--length-scale, 1));
 	height: calc(16px * var(--length-scale, 1));
+	margin-right: calc(6px * var(--length-scale, 1));
 	flex-shrink: 0;
 	/* Unknown types keep the generic glyph; any gn-icon--<stem> class wins. */
 	background-image: url("editor:Icons/node.svg");

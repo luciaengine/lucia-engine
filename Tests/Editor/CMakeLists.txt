@@ -1602,6 +1602,8 @@ add_executable(LucAiCanvasTests
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasLocalVideoGenerator.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/Generation/CanvasOhMyGameGenerator.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/LucAiGraphNode.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/BoardAudioMedia.cpp
+	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/SubtitleTrack.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/LucAiCanvas/LucAiCanvasPanel.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/ConfirmActionModal.cpp
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source/Panels/VideoPlayerModal.cpp
@@ -1632,6 +1634,7 @@ target_include_directories(LucAiCanvasTests PRIVATE
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Source
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Include
 	${CMAKE_SOURCE_DIR}/Apps/Editor/Modules
+	${CMAKE_SOURCE_DIR}/Engine/Modules/Audio/Include
 	${CMAKE_SOURCE_DIR}/Engine/Modules/Rendering/TestSupport)
 target_link_libraries(LucAiCanvasTests PRIVATE Engine EditorSDK PlatformTestSupport SharedHeadlessDeviceTestSupport GTest::gtest_main)
 target_compile_features(LucAiCanvasTests PRIVATE cxx_std_20)

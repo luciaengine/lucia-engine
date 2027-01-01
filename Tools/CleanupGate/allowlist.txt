@@ -30,6 +30,7 @@ Apps/Editor/Source/Panels/BuildPanel/ExportRequirementsSection.h:named_for_a_fun
 Apps/Editor/Source/Panels/LogPanel/LogChannelPopover.cpp:add_child_calls:1  # no layout file can name the search field; #5156
 Apps/Editor/Source/Panels/LogPanel/LogChannelPopover.cpp:control_creations:1  # no layout file can name the search field; #5156
 Apps/Editor/Source/Panels/LogPanel/LogChannelPopover.cpp:files_assembling_ui:1  # no layout file can name the search field; #5156
+Apps/Editor/Source/Panels/LucAiCanvas/LucAiCanvasPanel.cpp:system_clock_now:1  # wall-clock UTC timestamp naming rolling board snapshot files
 Apps/Editor/Source/Panels/ProjectPicker/ProjectCard.cpp:named_for_a_function:1  # the class ProjectCard; the rule ignores the classes a file defines (#5208)
 Apps/Editor/Source/Panels/ProjectPicker/ProjectCard.h:named_for_a_function:1  # the class ProjectCard; the rule ignores the classes a file defines (#5208)
 Apps/Editor/Source/Panels/Scribe/ScribePanel.cpp:add_child_calls:13  # one row per state, item and name of the open program, and the heading, notice, fields and action rows of the selected row; the two prompts go on the window root; the .uxml holds the fixed parts

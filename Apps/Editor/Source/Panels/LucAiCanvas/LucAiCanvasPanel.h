@@ -33,6 +33,7 @@ namespace Editor { class SceneCollaborationSession; }
 namespace Editor::LucAi
 {
 class CanvasBoardCollaboration;
+class LucAiGraphNode;
 enum class TextResizePhase;
 class LucAiCanvasPanel final : public AssetBoundDockPanel, public UI::Interaction::IDropTarget
 {
@@ -84,6 +85,15 @@ private:
     void SetCanvasPanTool(bool pan);
     void RefreshWireSettings();
     void RefreshFloatingZoom();
+    void RefreshMinimapVisibility();
+    void ZoomAroundCenter(float factor);
+    void SaveRevisionSnapshot();
+    void RefreshRevisionMenu();
+    void RestoreRevision(const std::filesystem::path& file);
+    void OpenFrameColorMenu(UIElement* anchor, const std::string& frameId);
+    void OpenMediaContextMenu(Mathematics::Vector2 screenPos, const std::string& nodeId,
+                              const std::filesystem::path& file);
+    void ApplyFrameColorVisuals(const std::string& id, UIElement* frame, UIElement* outlineEl);
     void AddNode(const char* type, std::optional<Mathematics::Vector2> position = {});
     void DeleteSelection();
     void GroupSelection();
@@ -226,6 +236,9 @@ private:
     bool m_Comparing = false;
     bool m_PanToolActive = false;
     std::string m_LastZoomText;
+    std::vector<WeakRef<LucAiGraphNode>> m_MountedNodeWidgets;
+    std::vector<std::filesystem::path> m_RevisionFiles;
+    std::chrono::steady_clock::time_point m_LastMediaTick{};
     std::string m_CompareNodeId;
     std::vector<std::string> m_CompareTakes;
     bool m_Dirty = false;

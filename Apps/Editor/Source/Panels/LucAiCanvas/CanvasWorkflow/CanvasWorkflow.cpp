@@ -391,6 +391,7 @@ void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasur
         data[kBoardLayout] = mode;
 
     const bool strip = mode == "Strip";
+    const bool verticalStrip = mode == "Vertical Strip";
     Mathematics::Vector3 stripHeights{};
     if (strip)
     {
@@ -401,6 +402,48 @@ void ArrangeBoard(Graph::Model& graph, const std::string& mode, const NodeMeasur
     }
     float stripLeft = 32.0f;
     float top = 64.0f;
+    if (verticalStrip)
+    {
+        Mathematics::Vector3 colWidths{};
+        for (const auto& group : groups)
+            for (size_t col = 0; col < group.Rows.size(); ++col)
+                for (const auto* node : group.Rows[col])
+                    colWidths[col] = std::max(colWidths[col], measure(*node).x);
+        const float colGap = 56.0f;
+        const float rowGap = 40.0f;
+        const float groupGap = 96.0f;
+        const Mathematics::Vector3 colX{
+            32.0f,
+            32.0f + (colWidths[0] > 0.0f ? colWidths[0] + colGap : 0.0f),
+            32.0f + (colWidths[0] > 0.0f ? colWidths[0] + colGap : 0.0f) +
+                (colWidths[1] > 0.0f ? colWidths[1] + colGap : 0.0f)
+        };
+        for (auto& group : groups)
+        {
+            const float groupTop = top;
+            float maxRows = 0.0f;
+            float maxBottom = top;
+            for (size_t col = 0; col < group.Rows.size(); ++col)
+            {
+                auto& nodes = group.Rows[col];
+                std::stable_sort(nodes.begin(), nodes.end(), [&data](const auto* a, const auto* b) {
+                    return data.GetFloat("customY:" + a->Id) < data.GetFloat("customY:" + b->Id);
+                });
+                float y = groupTop;
+                for (auto* node : nodes)
+                {
+                    node->PositionX = colX[col];
+                    node->PositionY = y;
+                    y += measure(*node).y + rowGap;
+                    maxBottom = std::max(maxBottom, y - rowGap);
+                }
+                maxRows = std::max(maxRows, static_cast<float>(nodes.size()));
+            }
+            if (maxRows > 0.0f)
+                top = maxBottom + groupGap;
+        }
+        return;
+    }
     for (auto& group : groups)
     {
         float width = 0;
