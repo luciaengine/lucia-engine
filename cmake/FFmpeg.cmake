@@ -36,13 +36,16 @@ function(ge_find_ffmpeg)
     endif()
 
     set(_ge_libraries "")
-    foreach(_ge_name IN ITEMS avformat avcodec swscale avutil)
+    foreach(_ge_name IN ITEMS avformat avcodec swscale swresample avutil)
         find_library(GE_FFMPEG_${_ge_name}_LIBRARY_RELEASE NAMES ${_ge_name}
             PATHS "${_ge_root}/lib" NO_DEFAULT_PATH)
         find_library(GE_FFMPEG_${_ge_name}_LIBRARY_DEBUG NAMES ${_ge_name}d ${_ge_name}
             PATHS "${_ge_root}/debug/lib" NO_DEFAULT_PATH)
         select_library_configurations(GE_FFMPEG_${_ge_name})
         if(NOT GE_FFMPEG_${_ge_name}_LIBRARY)
+            if(_ge_name STREQUAL "swresample")
+                continue()
+            endif()
             return()
         endif()
         list(APPEND _ge_libraries ${GE_FFMPEG_${_ge_name}_LIBRARY})

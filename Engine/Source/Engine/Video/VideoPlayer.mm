@@ -1,4 +1,7 @@
 #include "Video/VideoPlayer.h"
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+#include "VideoPlayerFFmpegBackend.h"
+#endif
 
 #import <AVFoundation/AVFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -111,6 +114,50 @@ void RegisterSupplementalCodecsOnce()
 #endif
     });
 }
+
+// AVFoundation decodes H.264 High 4:4:4 Predictive (profile_idc 244, e.g.
+// planar RGB `gbrp` outputs) through a YCbCr matrix, producing green frames.
+bool NeedsFfmpegColorFallback(AVAsset* asset)
+{
+    if (!asset)
+        return false;
+    for (AVAssetTrack* candidate in asset.tracks)
+    {
+        if (![candidate.mediaType isEqualToString:AVMediaTypeVideo])
+            continue;
+        for (id rawDesc in candidate.formatDescriptions)
+        {
+            CMFormatDescriptionRef desc = (__bridge CMFormatDescriptionRef)rawDesc;
+            if (!desc)
+                continue;
+            CFDictionaryRef extensions = CMFormatDescriptionGetExtensions(desc);
+            if (!extensions)
+                continue;
+            const void* matrixVal = CFDictionaryGetValue(extensions, kCMFormatDescriptionExtension_YCbCrMatrix);
+            if (matrixVal && CFGetTypeID(matrixVal) == CFStringGetTypeID())
+            {
+                NSString* matrix = (__bridge NSString*)matrixVal;
+                if ([matrix caseInsensitiveCompare:@"Identity"] == NSOrderedSame ||
+                    [matrix caseInsensitiveCompare:@"GBR"] == NSOrderedSame)
+                    return true;
+            }
+            const void* atomsVal =
+                CFDictionaryGetValue(extensions, kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms);
+            if (atomsVal && CFGetTypeID(atomsVal) == CFDictionaryGetTypeID())
+            {
+                NSDictionary* atoms = (__bridge NSDictionary*)atomsVal;
+                NSData* avcc = atoms[@"avcC"];
+                if ([avcc isKindOfClass:[NSData class]] && avcc.length >= 4)
+                {
+                    const uint8_t* bytes = static_cast<const uint8_t*>(avcc.bytes);
+                    if (bytes[1] == 244u)
+                        return true;
+                }
+            }
+        }
+    }
+    return false;
+}
 } // namespace
 
 // AVFoundation decodes on its own threads and paces itself off the host clock,
@@ -162,6 +209,9 @@ struct VideoPlayer::Impl
     // ── Caller-owned ──────────────────────────────────────────────────────
     std::vector<uint8_t> PresentBuffer;
     std::thread Thread;
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    std::unique_ptr<FfmpegVideoPlayer> FfmpegFallback;
+#endif
 
     ~Impl() { Unload(); }
 
@@ -187,6 +237,9 @@ struct VideoPlayer::Impl
 
     void Unload()
     {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+        FfmpegFallback.reset();
+#endif
         // Join BEFORE releasing the AVFoundation objects: the pump dereferences
         // them, so tearing them down under a live thread is a use-after-free.
         StopThread();
@@ -453,7 +506,37 @@ bool VideoPlayer::Load(const std::string& path)
 
         AVAsset* asset = [AVAsset assetWithURL:url];
         if (!asset)
+        {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+            auto fallback = std::make_unique<FfmpegVideoPlayer>();
+            fallback->SetMuted(m_Impl->Muted);
+            fallback->SetLoop(m_Impl->Loop);
+            fallback->SetPlaybackSpeed(m_Impl->Speed);
+            if (fallback->Load(path))
+            {
+                m_Impl->FfmpegFallback = std::move(fallback);
+                m_Impl->loaded = true;
+                return true;
+            }
+#endif
             return false;
+        }
+
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+        if (NeedsFfmpegColorFallback(asset))
+        {
+            auto fallback = std::make_unique<FfmpegVideoPlayer>();
+            fallback->SetMuted(m_Impl->Muted);
+            fallback->SetLoop(m_Impl->Loop);
+            fallback->SetPlaybackSpeed(m_Impl->Speed);
+            if (fallback->Load(path))
+            {
+                m_Impl->FfmpegFallback = std::move(fallback);
+                m_Impl->loaded = true;
+                return true;
+            }
+        }
+#endif
 
         // Synchronously get duration and video track dimensions.
         m_Impl->duration = static_cast<float>(CMTimeGetSeconds(asset.duration));
@@ -532,6 +615,9 @@ bool VideoPlayer::IsLoaded() const { return m_Impl->loaded; }
 
 void VideoPlayer::Play()
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) { m_Impl->FfmpegFallback->Play(); return; }
+#endif
     if (!m_Impl->loaded)
         return;
     {
@@ -550,6 +636,9 @@ void VideoPlayer::Play()
 
 void VideoPlayer::Pause()
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) { m_Impl->FfmpegFallback->Pause(); return; }
+#endif
     if (!m_Impl->loaded)
         return;
     {
@@ -562,6 +651,9 @@ void VideoPlayer::Pause()
 
 void VideoPlayer::Stop()
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) { m_Impl->FfmpegFallback->Stop(); return; }
+#endif
     if (!m_Impl->loaded)
         return;
     {
@@ -576,12 +668,18 @@ void VideoPlayer::Stop()
 
 bool VideoPlayer::IsPlaying() const
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->IsPlaying();
+#endif
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->Playing;
 }
 
 void VideoPlayer::SetMuted(bool muted)
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) { m_Impl->Muted = muted; m_Impl->FfmpegFallback->SetMuted(muted); return; }
+#endif
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     m_Impl->Muted = muted;
     if (m_Impl->player)
@@ -590,26 +688,44 @@ void VideoPlayer::SetMuted(bool muted)
 
 bool VideoPlayer::IsMuted() const
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->IsMuted();
+#endif
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->player ? static_cast<bool>(m_Impl->player.muted) : m_Impl->Muted;
 }
 
-bool VideoPlayer::HasAudio() const { return m_Impl->loaded && m_Impl->HasAudioTrack; }
+bool VideoPlayer::HasAudio() const
+{
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->HasAudio();
+#endif
+    return m_Impl->loaded && m_Impl->HasAudioTrack;
+}
 
 void VideoPlayer::SetLoop(bool loop)
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) { m_Impl->Loop = loop; m_Impl->FfmpegFallback->SetLoop(loop); return; }
+#endif
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     m_Impl->Loop = loop;
 }
 
 bool VideoPlayer::IsLooping() const
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->IsLooping();
+#endif
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->Loop;
 }
 
 void VideoPlayer::SetPlaybackSpeed(float speed)
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) { m_Impl->Speed = speed; m_Impl->FfmpegFallback->SetPlaybackSpeed(speed); return; }
+#endif
     {
         std::lock_guard<std::mutex> guard(m_Impl->Mutex);
         // Callers sync this from an inspector field every tick; re-issuing the
@@ -625,20 +741,35 @@ void VideoPlayer::SetPlaybackSpeed(float speed)
 
 float VideoPlayer::GetPlaybackSpeed() const
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->GetPlaybackSpeed();
+#endif
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->Speed;
 }
 
-float VideoPlayer::GetDuration() const { return m_Impl->duration; }
+float VideoPlayer::GetDuration() const
+{
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->GetDuration();
+#endif
+    return m_Impl->duration;
+}
 
 float VideoPlayer::GetCurrentTime() const
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->GetCurrentTime();
+#endif
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->CurrentTimeLocked();
 }
 
 void VideoPlayer::Seek(float timeSeconds)
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) { m_Impl->FfmpegFallback->Seek(timeSeconds); return; }
+#endif
     if (!m_Impl->loaded)
         return;
     {
@@ -653,29 +784,44 @@ void VideoPlayer::Seek(float timeSeconds)
 
 int VideoPlayer::GetWidth() const
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->GetWidth();
+#endif
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->Width;
 }
 
 int VideoPlayer::GetHeight() const
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->GetHeight();
+#endif
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->Height;
 }
 
 VideoPixelFormat VideoPlayer::GetFramePixelFormat() const
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->GetFramePixelFormat();
+#endif
     return VideoPixelFormat::BGRA8;
 }
 
 bool VideoPlayer::PollNewFrame()
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->PollNewFrame();
+#endif
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->HasReadyFrame;
 }
 
 bool VideoPlayer::WaitForFrame(float timeoutSeconds)
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->WaitForFrame(timeoutSeconds);
+#endif
     if (!m_Impl->loaded)
         return false;
     std::unique_lock<std::mutex> lock(m_Impl->Mutex);
@@ -693,6 +839,9 @@ bool VideoPlayer::WaitForFrame(float timeoutSeconds)
 
 const uint8_t* VideoPlayer::AcquireFramePointer(size_t* outSizeBytes)
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->AcquireFramePointer(outSizeBytes);
+#endif
     m_Impl->AcquireIntoPresentBuffer();
     if (m_Impl->PresentBuffer.empty())
     {
@@ -707,6 +856,9 @@ const uint8_t* VideoPlayer::AcquireFramePointer(size_t* outSizeBytes)
 
 void VideoPlayer::GetFramePixels(uint8_t* outPixels)
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) { m_Impl->FfmpegFallback->GetFramePixels(outPixels); return; }
+#endif
     if (!outPixels)
         return;
     m_Impl->AcquireIntoPresentBuffer();
@@ -717,6 +869,9 @@ void VideoPlayer::GetFramePixels(uint8_t* outPixels)
 
 void VideoPlayer::GetFrameRGBA(uint8_t* outPixels)
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) { m_Impl->FfmpegFallback->GetFrameRGBA(outPixels); return; }
+#endif
     if (!outPixels)
         return;
     m_Impl->AcquireIntoPresentBuffer();
@@ -771,6 +926,11 @@ bool VideoPlayer::ExtractThumbnailFrameRGBA(const std::string& path, int maxLong
         if (!hasVideoTrack)
             return false;
 
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+        if (NeedsFfmpegColorFallback(asset))
+            return ExtractThumbnailFrameRgbaFfmpeg(path, maxLongEdge, outRgba, outWidth, outHeight);
+#endif
+
         AVAssetImageGenerator* generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
         generator.appliesPreferredTrackTransform = YES;
         generator.maximumSize = CGSizeMake(maxLongEdge, maxLongEdge);
@@ -821,7 +981,13 @@ bool VideoPlayer::ExtractThumbnailFrameRGBA(const std::string& path, int maxLong
             (void)probeAt(0.0);
 
         if (bestRgba.empty())
+        {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+            return ExtractThumbnailFrameRgbaFfmpeg(path, maxLongEdge, outRgba, outWidth, outHeight);
+#else
             return false;
+#endif
+        }
         outRgba = std::move(bestRgba);
         outWidth = bestWidth;
         outHeight = bestHeight;
@@ -831,12 +997,18 @@ bool VideoPlayer::ExtractThumbnailFrameRGBA(const std::string& path, int maxLong
 
 uint64_t VideoPlayer::GetPublishedFrameCount() const
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->GetPublishedFrameCount();
+#endif
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->PublishedFrames;
 }
 
 uint64_t VideoPlayer::GetAcquiredFrameCount() const
 {
+#if defined(GE_HAVE_FFMPEG) && GE_HAVE_FFMPEG
+    if (m_Impl->FfmpegFallback) return m_Impl->FfmpegFallback->GetAcquiredFrameCount();
+#endif
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->AcquiredFrames;
 }

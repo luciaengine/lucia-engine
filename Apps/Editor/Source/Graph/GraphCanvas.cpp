@@ -904,6 +904,53 @@ void GraphCanvas::SetDecorationRect(UIElement& element, const Mathematics::Rect&
         OffsetLayoutSubtree(&element, rect.X - previous.X, rect.Y - previous.Y);
 }
 
+void GraphCanvas::ComputeVisibleGraphRect(float& outMinX, float& outMinY, float& outMaxX, float& outMaxY,
+                                          float overscanFactor) const
+{
+    const float vw = GetLayoutWidth() > 1.0f ? GetLayoutWidth() : 1920.0f;
+    const float vh = GetLayoutHeight() > 1.0f ? GetLayoutHeight() : 1080.0f;
+    const float safeZoom = std::max(0.01f, m_Zoom);
+    const float marginX = std::max(400.0f / safeZoom, vw * overscanFactor / safeZoom);
+    const float marginY = std::max(400.0f / safeZoom, vh * overscanFactor / safeZoom);
+    outMinX = (-m_PanX) / safeZoom - marginX;
+    outMaxX = (vw - m_PanX) / safeZoom + marginX;
+    outMinY = (-m_PanY) / safeZoom - marginY;
+    outMaxY = (vh - m_PanY) / safeZoom + marginY;
+}
+
+bool GraphCanvas::IsNodePinnedForMount(const std::string& id) const
+{
+    return IsNodeSelected(id)
+        || id == m_LiveEditNodeId
+        || id == m_PendingNodeDragId
+        || id == m_HoveredNodeId
+        || m_DragNodeStarts.count(id) != 0
+        || m_RuntimeActiveNodeIds.count(id) != 0;
+}
+
+void GraphCanvas::MaybeRebuildCulledNodes()
+{
+    constexpr size_t kVirtualizeNodeThreshold = 64;
+    if (!m_Model || m_Model->Nodes.size() <= kVirtualizeNodeThreshold)
+        return;
+    const float vw = GetLayoutWidth() > 1.0f ? GetLayoutWidth() : 1920.0f;
+    const float vh = GetLayoutHeight() > 1.0f ? GetLayoutHeight() : 1080.0f;
+    const float safeZoom = std::max(0.01f, m_Zoom);
+    const float visMinX = (-m_PanX) / safeZoom;
+    const float visMaxX = (vw - m_PanX) / safeZoom;
+    const float visMinY = (-m_PanY) / safeZoom;
+    const float visMaxY = (vh - m_PanY) / safeZoom;
+    const float pad = 120.0f / safeZoom;
+    if (!m_HasCulledViewport ||
+        std::fabs(vw - m_CulledViewportW) > 64.0f ||
+        std::fabs(vh - m_CulledViewportH) > 64.0f ||
+        visMinX < m_CulledMinX + pad || visMaxX > m_CulledMaxX - pad ||
+        visMinY < m_CulledMinY + pad || visMaxY > m_CulledMaxY - pad)
+    {
+        RebuildNodeWidgets();
+    }
+}
+
 void GraphCanvas::SyncNodeLayerTransform()
 {
     if (!m_NodeLayer)
@@ -923,8 +970,12 @@ void GraphCanvas::SyncNodeLayerTransform()
         LayoutSpikeDummyNodes();
         RebuildNodeWidgets();
     }
-    else if (m_OnGeometryChanged)
-        m_OnGeometryChanged();
+    else
+    {
+        MaybeRebuildCulledNodes();
+        if (m_OnGeometryChanged)
+            m_OnGeometryChanged();
+    }
     m_NodeLayer->MarkDirty(VisualDirty);
 }
 
@@ -1230,6 +1281,7 @@ bool GraphCanvas::BindLiveNode(const Graph::Node& node)
     visual.RuntimeActive = m_RuntimeActiveNodeIds.count(node.Id) != 0;
     visual.HasError = m_ErrorNodeIds.Contains(node.Id);
     slot->BindModel(node, m_Model->KindId, visual, &host);
+    m_NodePool->TrackModelId(slot, node.Id);
     const Mathematics::Rect rect{
         node.PositionX * m_Zoom,
         node.PositionY * m_Zoom,
@@ -1252,12 +1304,38 @@ void GraphCanvas::RebuildNodeWidgets()
 
     FastHashSet<std::string, StringHash, std::equal_to<>> liveIds;
     bool anyChanged = false;
+    constexpr size_t kVirtualizeNodeThreshold = 64;
+    const bool virtualize = m_Model && m_Model->Nodes.size() > kVirtualizeNodeThreshold;
+    float minX = 0.f, minY = 0.f, maxX = 0.f, maxY = 0.f;
+    if (virtualize)
+    {
+        ComputeVisibleGraphRect(minX, minY, maxX, maxY, 0.5f);
+        m_HasCulledViewport = true;
+        m_CulledMinX = minX;
+        m_CulledMinY = minY;
+        m_CulledMaxX = maxX;
+        m_CulledMaxY = maxY;
+        m_CulledViewportW = GetLayoutWidth() > 1.0f ? GetLayoutWidth() : 1920.0f;
+        m_CulledViewportH = GetLayoutHeight() > 1.0f ? GetLayoutHeight() : 1080.0f;
+    }
+    else
+    {
+        m_HasCulledViewport = false;
+    }
     if (m_Model)
     {
         for (const Graph::Node& node : m_Model->Nodes)
         {
             if (node.Id.empty() || m_PendingHiddenNodeIds.count(node.Id) != 0)
                 continue;
+            if (virtualize && !IsNodePinnedForMount(node.Id))
+            {
+                const float nw = GetNodeWidth(node);
+                const float nh = GetNodeRectHeight(node);
+                if (node.PositionX + nw < minX || node.PositionX > maxX ||
+                    node.PositionY + nh < minY || node.PositionY > maxY)
+                    continue;
+            }
             liveIds.insert(node.Id);
             if (BindLiveNode(node))
                 anyChanged = true;
@@ -4915,6 +4993,8 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
     if (!m_Model)
         return;
 
+    MaybeRebuildCulledNodes();
+
     const Mathematics::Vector2 canvasOrigin{canvasX, canvasY};
     auto portColorPacked = [](const Graph::Port* port) -> uint32_t
     {
@@ -5032,9 +5112,27 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
     };
 
     const size_t numLinks = HasClass("graph-hide-wires") ? 0 : m_Model->Links.size();
+    std::vector<std::pair<std::string_view, const Graph::Node*>> nodeIndex;
+    if (numLinks > 0)
+    {
+        nodeIndex.reserve(m_Model->Nodes.size());
+        for (const Graph::Node& n : m_Model->Nodes)
+            nodeIndex.emplace_back(n.Id, &n);
+        std::sort(nodeIndex.begin(), nodeIndex.end(),
+                  [](const auto& a, const auto& b) { return a.first < b.first; });
+    }
+    auto findNodeCached = [&](const std::string& id) -> const Graph::Node*
+    {
+        const auto it = std::lower_bound(
+            nodeIndex.begin(), nodeIndex.end(), std::string_view(id),
+            [](const auto& entry, std::string_view key) { return entry.first < key; });
+        return (it != nodeIndex.end() && it->first == id) ? it->second : nullptr;
+    };
     std::vector<GraphRouting::Route> routes;
-    if (numLinks && m_WireStyle == WireStyle::Orthogonal)
+    const bool useOrthogonal = numLinks > 0 && m_WireStyle == WireStyle::Orthogonal && numLinks <= 64;
+    if (useOrthogonal)
         BuildStraightRoutes(canvasX, canvasY, routes);
+    const float cullPad = 100.0f * m_Zoom + 48.0f;
 
     /* Wires attached to a selected node stand out from the rest in selection
        blue: "bright" lifts the tint, "glow" adds a slim blue halo under the
@@ -5074,10 +5172,28 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
             const bool emphasised = linkTouchesSelectedNode(link);
             if (emphasised != emphasisPass)
                 continue;
-            const Graph::Node* srcNode = m_Model->FindNode(link.SourceNodeId);
-            const Graph::Node* targetNode = m_Model->FindNode(link.TargetNodeId);
+            const Graph::Node* srcNode = findNodeCached(link.SourceNodeId);
+            const Graph::Node* targetNode = findNodeCached(link.TargetNodeId);
             if (!srcNode || !targetNode)
                 continue;
+            if (canvasW > 1.0f && canvasH > 1.0f && !useOrthogonal)
+            {
+                const float sx0 = canvasX + m_PanX + srcNode->PositionX * m_Zoom;
+                const float sy0 = canvasY + m_PanY + srcNode->PositionY * m_Zoom;
+                const float sx1 = sx0 + GetNodeWidth(*srcNode) * m_Zoom;
+                const float sy1 = sy0 + GetNodeRectHeight(*srcNode) * m_Zoom;
+                const float tx0 = canvasX + m_PanX + targetNode->PositionX * m_Zoom;
+                const float ty0 = canvasY + m_PanY + targetNode->PositionY * m_Zoom;
+                const float tx1 = tx0 + GetNodeWidth(*targetNode) * m_Zoom;
+                const float ty1 = ty0 + GetNodeRectHeight(*targetNode) * m_Zoom;
+                const float minLx = std::min(sx0, tx0);
+                const float maxLx = std::max(sx1, tx1);
+                const float minLy = std::min(sy0, ty0);
+                const float maxLy = std::max(sy1, ty1);
+                if (maxLx < canvasX - cullPad || minLx > canvasX + canvasW + cullPad ||
+                    maxLy < canvasY - cullPad || minLy > canvasY + canvasH + cullPad)
+                    continue;
+            }
             const Graph::Port* srcPort = FindPort(*srcNode, link.SourcePortId);
             bool hovered = (link.Id == m_HoveredLinkId);
             const bool selected = (link.Id == m_SelectedLinkId);
@@ -5104,7 +5220,7 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
             const auto end = GetPortCenterOnScreen(*targetNode, link.TargetPortId, canvasOrigin);
             auto emitWire = [&](float wireThickness, uint32_t wireColor)
             {
-                if (m_WireStyle == WireStyle::Orthogonal)
+                if (useOrthogonal)
                     emitConnectionRoute(routes[li].Points, wireThickness, wireColor);
                 else
                     emitPortWire(start, end, wireThickness, wireColor);
@@ -5120,7 +5236,7 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
             {
                 const float phase = Math::Clamp01(pulse->Phase);
                 auto center = start;
-                if (m_WireStyle == WireStyle::Orthogonal)
+                if (useOrthogonal)
                     (void)pointOnPolyline(routes[li].Points, phase, center.x, center.y);
                 else if (m_WireStyle == WireStyle::Straight)
                     center = Mathematics::Lerp(start, end, phase);

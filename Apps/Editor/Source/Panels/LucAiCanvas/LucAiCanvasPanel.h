@@ -194,6 +194,9 @@ private:
         std::string Target;
     };
     FlatMap<std::string, FrameBounds> m_FrameBounds;
+    FlatMap<std::string, UIElement*> m_FrameWidgets;
+    FlatMap<std::string, UIElement*> m_FrameOutlines;
+    std::string m_HighlightedSelectionId;
     std::vector<MovingNode> m_MovingNodes;
     struct FrameMove
     {

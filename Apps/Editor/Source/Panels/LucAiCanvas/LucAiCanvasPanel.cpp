@@ -43,6 +43,7 @@
 #include "UI/Controls/TextArea.h"
 #include "UI/Controls/TextField.h"
 #include "UI/InspectorSection.h"
+#include "UI/Layout/ElementOverrideHelpers.h"
 #include "UI/UIManager.h"
 #include "UI/UIPlatform.h"
 
@@ -523,6 +524,9 @@ void LucAiCanvasPanel::BindLayout()
 {
     if (auto* host = FindById("LucAiGraphHost"_sid); host && !m_Canvas.Get())
     {
+        m_FrameWidgets.Clear();
+        m_FrameOutlines.Clear();
+        m_HighlightedSelectionId.clear();
         auto canvas = std::make_unique<GraphCanvas>(nullptr);
         canvas->SetNodeFactory([this] {
             return std::make_unique<LucAiGraphNode>(BoardLayout(GetOwnerManager()), m_ProjectRoot,
@@ -950,6 +954,10 @@ void LucAiCanvasPanel::SwitchBoard(std::string room)
     m_PreviewPath.clear();
     m_CompareNodeId.clear();
     m_CompareTakes.clear();
+    m_FrameBounds.Clear();
+    m_FrameWidgets.Clear();
+    m_FrameOutlines.Clear();
+    m_HighlightedSelectionId.clear();
     m_FrameMove.reset();
     m_FrameResize.reset();
     m_MovingNodes.clear();
@@ -1641,6 +1649,8 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
         if (!frames)
         {
             m_FrameBounds.Clear();
+            m_FrameWidgets.Clear();
+            m_FrameOutlines.Clear();
             layer->RemoveAllChildren();
             outlines->RemoveAllChildren();
         }
@@ -1648,10 +1658,17 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
     if (!frames)
         return;
 
-    if (m_MovingNodes.empty())
-        MeasureFrames(*frames, *canvas);
-    else
+    if (reconcile || m_FrameBounds.Empty())
+    {
+        if (m_MovingNodes.empty())
+            MeasureFrames(*frames, *canvas);
+        else
+            UpdateFrameTargets(*canvas, *layer);
+    }
+    else if (!m_MovingNodes.empty())
+    {
         UpdateFrameTargets(*canvas, *layer);
+    }
 
     constexpr std::string_view kFrameOutlinePrefix = "LucAiFrameOutline:";
     if (reconcile)
@@ -1663,17 +1680,45 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
                 auto* child = frameLayer->GetChildren()[index - 1].get();
                 const auto id = frameLayer == outlines ? child->GetId().substr(kFrameOutlinePrefix.size()) : child->GetId();
                 if (!m_FrameBounds.Contains(id))
+                {
+                    if (frameLayer == outlines)
+                        m_FrameOutlines.Erase(id);
+                    else
+                        m_FrameWidgets.Erase(id);
                     frameLayer->RemoveChild(child);
+                }
             }
         }
     }
 
     float panX, panY, zoom;
     canvas->GetPanZoom(panX, panY, zoom);
+    const float viewW = canvas->GetLayoutWidth();
+    const float viewH = canvas->GetLayoutHeight();
+    const bool cullFrames = viewW > 1.0f && viewH > 1.0f;
+    constexpr float kFrameCullMargin = 120.0f;
     for (const auto& [id, bounds] : m_FrameBounds)
     {
-        auto* frame = layer->FindById(HashStringId(id));
-        const std::string outlineId = std::string(kFrameOutlinePrefix) + id;
+        const auto& rect = bounds.Area;
+        const Mathematics::Rect rectOnCanvas{
+            panX + rect.X * zoom - kFramePadding,
+            panY + rect.Y * zoom - kFramePadding - kFrameHeaderHeight,
+            rect.Width * zoom + 2.0f * kFramePadding,
+            rect.Height * zoom + 2.0f * kFramePadding + kFrameHeaderHeight
+        };
+        const bool visible = !cullFrames ||
+            (rectOnCanvas.Right() >= -kFrameCullMargin &&
+             rectOnCanvas.X <= viewW + kFrameCullMargin &&
+             rectOnCanvas.Bottom() >= -kFrameCullMargin &&
+             rectOnCanvas.Y <= viewH + kFrameCullMargin);
+
+        UIElement* frame = nullptr;
+        if (auto* cached = m_FrameWidgets.Find(id))
+            frame = *cached;
+        UIElement* outlineEl = nullptr;
+        if (auto* cached = m_FrameOutlines.Find(id))
+            outlineEl = *cached;
+
         if (!frame)
         {
             if (!reconcile)
@@ -1682,17 +1727,19 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
             auto outline = BoardLayout(GetOwnerManager()).Create("FrameOutline");
             if (!widget || !outline)
                 continue;
-            outline->SetId(outlineId);
+            outline->SetId(std::string(kFrameOutlinePrefix) + id);
             frame = BoardLayout::Mount(*layer, std::move(widget));
-            BoardLayout::Mount(*outlines, std::move(outline));
+            outlineEl = BoardLayout::Mount(*outlines, std::move(outline));
+            m_FrameWidgets.InsertOrAssign(id, frame);
+            m_FrameOutlines.InsertOrAssign(id, outlineEl);
         }
-        const auto& rect = bounds.Area;
-        const Mathematics::Rect rectOnCanvas{
-            panX + rect.X * zoom - kFramePadding,
-            panY + rect.Y * zoom - kFramePadding - kFrameHeaderHeight,
-            rect.Width * zoom + 2.0f * kFramePadding,
-            rect.Height * zoom + 2.0f * kFramePadding + kFrameHeaderHeight
-        };
+
+        UI::Layout::SetElementHidden(*frame, !visible);
+        if (outlineEl)
+            UI::Layout::SetElementHidden(*outlineEl, !visible);
+        if (!visible)
+            continue;
+
         GraphCanvas::SetDecorationRect(*frame, rectOnCanvas);
         if (reconcile)
         {
@@ -1701,10 +1748,10 @@ void LucAiCanvasPanel::RefreshFrames(bool reconcile)
                 title && title->GetValue() != name)
                 title->SetValueWithoutNotify(name);
         }
-        if (auto* outline = outlines->FindById(HashStringId(outlineId)))
+        if (outlineEl)
         {
-            SetClass(outline, "lucai-frame-selected", bounds.Selected);
-            GraphCanvas::SetDecorationRect(*outline, rectOnCanvas);
+            SetClass(outlineEl, "lucai-frame-selected", bounds.Selected);
+            GraphCanvas::SetDecorationRect(*outlineEl, rectOnCanvas);
         }
     }
 }
@@ -2228,12 +2275,20 @@ void LucAiCanvasPanel::RefreshList()
     const float offset = scroll->GetScrollY();
     scroll->GetViewport()->RemoveAllChildren();
     const auto count = std::ranges::count_if(m_Graph.Nodes, [](const Graph::Node& node) { return node.TypeId != kNote; });
-    SetLabel(FindById<Label>("LucAiListHeading"_sid).Get(), "All tasks (" + std::to_string(count) + ")");
+    constexpr size_t kMaxTaskRows = 200;
+    const bool largeBoard = static_cast<size_t>(count) > kMaxTaskRows;
+    SetLabel(FindById<Label>("LucAiListHeading"_sid).Get(),
+             largeBoard ? "All tasks (" + std::to_string(count) + " · showing " + std::to_string(kMaxTaskRows) + ")"
+                        : "All tasks (" + std::to_string(count) + ")");
     const auto* selected = SelectedNode();
+    size_t renderedRows = 0;
     for (const auto& node : m_Graph.Nodes)
     {
         if (node.TypeId == kNote)
             continue;
+        if (largeBoard && renderedRows >= kMaxTaskRows && &node != selected)
+            continue;
+        ++renderedRows;
         const auto* status = m_TaskStatus.Find(node.Id);
         std::string detail;
         std::string label = "Pending";
@@ -2247,7 +2302,7 @@ void LucAiCanvasPanel::RefreshList()
         else
         {
             detail = Parameter(node, node.TypeId == kPrompt ? kText : kFile);
-            const bool missingImage = node.TypeId == kReference && !detail.empty() &&
+            const bool missingImage = !largeBoard && node.TypeId == kReference && !detail.empty() &&
                 ExistingImage(m_ProjectRoot, PathFromUtf8(OutputParameter(node))).empty();
             label = detail.empty() || missingImage ? "Needs input" : "Ready";
         }
@@ -2381,13 +2436,19 @@ void LucAiCanvasPanel::RefreshResults()
         return;
     gallery->RemoveAllChildren();
     bool hasResults = false;
+    constexpr size_t kMaxResultGalleryTiles = 64;
+    const auto* selected = SelectedNode();
+    size_t addedTiles = 0;
     for (const auto& node : m_Graph.Nodes)
     {
         if (!IsGenerator(node))
             continue;
+        if (addedTiles >= kMaxResultGalleryTiles && &node != selected)
+            continue;
         const auto image = TaskOutput(node);
         if (image.empty())
             continue;
+        ++addedTiles;
         auto button = BoardLayout(GetOwnerManager()).Create<Button>("Result");
         if (!button)
             continue;
@@ -2680,10 +2741,20 @@ void LucAiCanvasPanel::RefreshSelection()
     Show(FindById("LucAiRerun"_sid), generate && !m_Cancel && !m_BoardReadOnly);
     Show(FindById("LucAiTaskSection"_sid), node != nullptr);
 
-    for (const auto& task : m_Graph.Nodes)
+    const std::string nextSelectionId = node ? node->Id : std::string{};
+    if (m_HighlightedSelectionId != nextSelectionId)
     {
-        SetClass(FindById(HashStringId("LucAiTask:" + task.Id)), "lucai-view-active", &task == node);
-        SetClass(FindById(HashStringId("LucAiResult:" + task.Id)), "lucai-result-selected", &task == node);
+        if (!m_HighlightedSelectionId.empty())
+        {
+            SetClass(FindById(HashStringId("LucAiTask:" + m_HighlightedSelectionId)), "lucai-view-active", false);
+            SetClass(FindById(HashStringId("LucAiResult:" + m_HighlightedSelectionId)), "lucai-result-selected", false);
+        }
+        m_HighlightedSelectionId = nextSelectionId;
+    }
+    if (!m_HighlightedSelectionId.empty())
+    {
+        SetClass(FindById(HashStringId("LucAiTask:" + m_HighlightedSelectionId)), "lucai-view-active", true);
+        SetClass(FindById(HashStringId("LucAiResult:" + m_HighlightedSelectionId)), "lucai-result-selected", true);
     }
     SetLabel(FindById<Label>("LucAiSelected"_sid).Get(), node ? NodeName(*node) : "Select a task");
     Show(FindById("LucAiNameGroup"_sid), node != nullptr);

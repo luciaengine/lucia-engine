@@ -1293,6 +1293,20 @@ if(APPLE)
         "-framework QuartzCore"
         "-framework VideoToolbox"
     )
+    if(NOT GE_MOBILE)
+        include(${CMAKE_SOURCE_DIR}/cmake/FFmpeg.cmake)
+        ge_find_ffmpeg()
+        if(GE_FFMPEG_FOUND)
+            target_sources(Engine PRIVATE Source/Engine/Video/VideoPlayerFFmpeg.cpp)
+            target_include_directories(Engine PRIVATE ${GE_FFMPEG_INCLUDE_DIR})
+            target_link_libraries(Engine PRIVATE
+                ${GE_FFMPEG_LIBRARIES}
+                "-framework AudioToolbox"
+                "-framework CoreServices"
+            )
+            target_compile_definitions(Engine PRIVATE GE_HAVE_FFMPEG=1)
+        endif()
+    endif()
 else()
     include(${CMAKE_SOURCE_DIR}/cmake/FFmpeg.cmake)
     ge_find_ffmpeg()

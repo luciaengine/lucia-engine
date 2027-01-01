@@ -8,6 +8,7 @@
 #include "Image/ImageHeader.h"
 #include "Input/KeyCodes.h"
 #include "Platform/SystemMetrics.h"
+#include "Types/FlatMap.h"
 #include "Types/PathUtils.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
@@ -17,7 +18,9 @@
 #include "UI/Controls/TextArea.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
 
+#include <algorithm>
 #include <chrono>
+#include <mutex>
 #include <utility>
 
 namespace GameEngine::Editor::LucAi
@@ -293,6 +296,36 @@ LucAiGraphNode::MediaFileState LucAiGraphNode::InspectMediaFile(const std::strin
     return {.Path = std::move(path), .Exists = true, .Size = safeSize, .ModifiedTicks = ticks};
 }
 
+std::string CachedImageResolutionLabel(const std::filesystem::path& path, std::uintmax_t size,
+                                       std::filesystem::file_time_type::rep modifiedTicks)
+{
+    struct CacheEntry
+    {
+        std::uintmax_t Size = 0;
+        std::filesystem::file_time_type::rep ModifiedTicks = 0;
+        std::string Label;
+    };
+    static std::mutex s_Mutex;
+    static FlatMap<std::string, CacheEntry> s_Cache;
+
+    const std::string key = PathToUtf8(path);
+    {
+        std::lock_guard<std::mutex> lock(s_Mutex);
+        if (const CacheEntry* entry = s_Cache.Find(key);
+            entry && entry->Size == size && entry->ModifiedTicks == modifiedTicks)
+            return entry->Label;
+    }
+    const auto header = Image::ReadImageHeader(path);
+    std::string label;
+    if (header.Width > 0 && header.Height > 0)
+        label = std::to_string(header.Width) + " × " + std::to_string(header.Height);
+    std::lock_guard<std::mutex> lock(s_Mutex);
+    if (s_Cache.Size() > 8192)
+        s_Cache.Clear();
+    s_Cache.InsertOrAssign(key, CacheEntry{.Size = size, .ModifiedTicks = modifiedTicks, .Label = label});
+    return label;
+}
+
 void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot)
 {
     const auto imageParameter = OutputParameter(node);
@@ -309,25 +342,34 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
     const bool isGenerator = IsGenerator(node);
     const bool isModel = node.TypeId == kGenerate3D;
     std::vector<MediaFileState> mediaFiles;
+    size_t primaryMediaIndex = static_cast<size_t>(-1);
+    size_t comparisonBeforeIndex = static_cast<size_t>(-1);
+    size_t comparisonAfterIndex = static_cast<size_t>(-1);
+    size_t firstTakeMediaIndex = static_cast<size_t>(-1);
     if (!imageParameter.empty())
+    {
+        primaryMediaIndex = mediaFiles.size();
         mediaFiles.push_back(InspectMediaFile(imageParameter));
+    }
     if (isGenerator)
     {
         if (!isModel && !comparison.After.empty())
         {
+            comparisonBeforeIndex = mediaFiles.size();
             mediaFiles.push_back(InspectMediaFile(comparison.Before));
+            comparisonAfterIndex = mediaFiles.size();
             mediaFiles.push_back(InspectMediaFile(comparison.After));
         }
+        firstTakeMediaIndex = mediaFiles.size();
         for (const auto& file : takes)
             mediaFiles.push_back(InspectMediaFile(file));
     }
     std::string resolutionLabel;
     if (!imageParameter.empty() && node.TypeId != kGenerateVideo && !isModel &&
-        !mediaFiles.empty() && mediaFiles.front().Exists)
+        primaryMediaIndex < mediaFiles.size() && mediaFiles[primaryMediaIndex].Exists)
     {
-        const auto header = Image::ReadImageHeader(mediaFiles.front().Path);
-        if (header.Width > 0 && header.Height > 0)
-            resolutionLabel = std::to_string(header.Width) + " × " + std::to_string(header.Height);
+        const auto& primary = mediaFiles[primaryMediaIndex];
+        resolutionLabel = CachedImageResolutionLabel(primary.Path, primary.Size, primary.ModifiedTicks);
     }
     const NodeRunState runState = m_QueryRunState ? m_QueryRunState(node.Id) : NodeRunState{};
     if (videoAspect == m_VideoAspect && preset == m_AutoUpscale && comparison == m_Comparison &&
@@ -376,7 +418,9 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         }
         else
             preview->Style().Set(Style::FlexGrow, width / kPreviewAspect);
-        const auto resolved = ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(imageParameter));
+        const auto resolved = primaryMediaIndex < m_MediaFiles.size()
+            ? m_MediaFiles[primaryMediaIndex].Path
+            : ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(imageParameter));
         LoadThumbnailOnAttach(*preview->GetChildren().front(), resolved, 256);
         if (auto* resLabel = preview->FindById<Label>("Resolution"_sid).Get())
         {
@@ -416,17 +460,20 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         auto row = m_Layout.Create("NodeComparison");
         if (!row)
             return;
-        auto bind = [&](StringId part, const std::string& file) {
+        auto bind = [&](StringId part, size_t mediaIndex, const std::string& file) {
             if (auto* tile = BoardLayout::Part<Button>(*row, part))
             {
                 if (file == m_PreviewParameter)
                     tile->AddClass("lucai-result-selected");
                 tile->SetOnClick([this, id = node.Id, file](UIEvent&) { m_SelectTake(id, file); });
-                LoadThumbnailOnAttach(*tile, ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(file)), 128);
+                const auto resolved = mediaIndex < m_MediaFiles.size()
+                    ? m_MediaFiles[mediaIndex].Path
+                    : ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(file));
+                LoadThumbnailOnAttach(*tile, resolved, 128);
             }
         };
-        bind("Before"_sid, m_Comparison.Before);
-        bind("After"_sid, m_Comparison.After);
+        bind("Before"_sid, comparisonBeforeIndex, m_Comparison.Before);
+        bind("After"_sid, comparisonAfterIndex, m_Comparison.After);
         BoardLayout::Mount(slot, std::move(row));
     }
 
@@ -476,7 +523,11 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
             tile->AddClass("lucai-result-selected");
         tile->SetEnabled(!m_RunState.AnyRunning);
         tile->SetOnClick([this, id = node.Id, file](UIEvent&) { m_SelectTake(id, file); });
-        LoadThumbnailOnAttach(*tile, ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(file)), 128);
+        const size_t takeMediaIndex = firstTakeMediaIndex + index;
+        const auto resolvedTake = takeMediaIndex < m_MediaFiles.size()
+            ? m_MediaFiles[takeMediaIndex].Path
+            : ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(file));
+        LoadThumbnailOnAttach(*tile, resolvedTake, 128);
         BoardLayout::Mount(*row, std::move(tile));
     }
 

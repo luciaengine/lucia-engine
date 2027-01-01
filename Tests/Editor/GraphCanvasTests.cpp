@@ -8,6 +8,7 @@
 #include "Mathematics/Vector2.h"
 #include "UI/Internal/LayoutAccess.h"
 #include "UI/ResolvedStyle.h"
+#include "UI/StyleProperties.h"
 #include "UI/UIEvents.h"
 #include "UI/UIManager.h"
 #include "UI/UIPrimitive.h"
@@ -691,6 +692,47 @@ TEST_F(GraphCanvasTests, AutoLayoutHandlesCyclesAndDisconnectedComponentsWithout
             EXPECT_FALSE(ra.Overlaps(rb)) << a.Id << " overlaps " << b.Id;
         }
     }
+}
+
+TEST_F(GraphCanvasTests, LargeGraphVirtualizesOffscreenWidgetsAndMountsOnPan)
+{
+    Graph::Model graph;
+    constexpr int kNodeCount = 300;
+    for (int i = 0; i < kNodeCount; ++i)
+    {
+        graph.Nodes.push_back(MakeNode("n" + std::to_string(i), static_cast<float>(i) * 500.0f, 0.0f,
+                                       {MakePort("out", Graph::PortDirection::Out)}));
+    }
+
+    Canvas->SetModel(&graph);
+    Canvas->SetPanZoom(0.0f, 0.0f, 1.0f);
+    Canvas->SetSelectedNodeId("n250");
+    Canvas->RebuildNodeWidgets();
+
+    auto countVisibleSlots = [&]() {
+        int visible = 0;
+        for (const auto& child : Canvas->GetChildren())
+        {
+            if (!child->HasClass("graph-node-layer"))
+                continue;
+            for (const auto& slot : child->GetChildren())
+            {
+                if (slot->Style().Get(Style::Display).value_or(DisplayMode::Flex) != DisplayMode::None)
+                    ++visible;
+            }
+        }
+        return visible;
+    };
+
+    const int initialVisible = countVisibleSlots();
+    EXPECT_GT(initialVisible, 0);
+    EXPECT_LT(initialVisible, 40) << "expected off-screen nodes to be culled";
+
+    // Pan directly to node 150 and verify it mounts while early nodes recycle.
+    Canvas->SetPanZoom(-150.0f * 500.0f, 0.0f, 1.0f);
+    const int pannedVisible = countVisibleSlots();
+    EXPECT_GT(pannedVisible, 0);
+    EXPECT_LT(pannedVisible, 40);
 }
 
 } // namespace

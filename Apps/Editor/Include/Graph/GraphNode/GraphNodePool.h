@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Types/FlatMap.h"
+
 #include <cstddef>
 #include <functional>
 #include <memory>
@@ -30,6 +32,7 @@ public:
     GraphPortedNode* Acquire();
     void Recycle(GraphPortedNode* node);
     void Sync(size_t visibleCount);
+    void TrackModelId(GraphPortedNode* node, const std::string& modelId);
     GraphPortedNode* FindByModelId(const std::string& id) const;
 
     size_t SlotCount() const { return m_Slots.size(); }
@@ -70,6 +73,7 @@ private:
     UIElement* m_Canvas = nullptr;
     NodeFactoryFn m_Factory;
     std::vector<Slot> m_Slots;
+    FlatMap<std::string, GraphPortedNode*> m_ModelIdIndex;
     /** Built on first query and dropped whenever the factory changes. */
     mutable std::unique_ptr<GraphPortedNode> m_Prototype;
 };

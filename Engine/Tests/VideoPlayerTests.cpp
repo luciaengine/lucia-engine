@@ -380,3 +380,49 @@ TEST_F(VideoPlayerTest, ExtractThumbnailFrameRgbaProducesScaledBrightFrame)
     EXPECT_GT(sum, 0u);
     EXPECT_TRUE(allAlphaOpaque);
 }
+
+TEST_F(VideoPlayerTest, ExtractThumbnailFrameRgbaPreservesRedInHigh444GbrpMp4)
+{
+    if constexpr (TestBuild::kThreadSanitizerBuild)
+    {
+        GTEST_SKIP() << TestBuild::kMediaLoadUnderThreadSanitizer;
+    }
+
+    const auto tempDir = std::filesystem::temp_directory_path() / "lucia_gbrp_test";
+    std::error_code ec;
+    std::filesystem::create_directories(tempDir, ec);
+    const auto videoPath = tempDir / "red_gbrp.mp4";
+    std::filesystem::remove(videoPath, ec);
+
+    const std::string cmd = "ffmpeg -y -v error -f lavfi -i color=c=red:s=160x120:d=1:r=24 "
+                            "-c:v libx264 -pix_fmt gbrp -crf 0 \"" +
+                            videoPath.string() + "\" >/dev/null 2>&1";
+    if (std::system(cmd.c_str()) != 0 || !std::filesystem::exists(videoPath, ec))
+    {
+        std::filesystem::remove(videoPath, ec);
+        GTEST_SKIP() << "ffmpeg with libx264 gbrp unavailable on this host";
+    }
+
+    std::vector<uint8_t> rgba;
+    int width = 0;
+    int height = 0;
+    const bool ok = Video::VideoPlayer::ExtractThumbnailFrameRGBA(videoPath.string(), 160, rgba, width, height);
+    std::filesystem::remove(videoPath, ec);
+    ASSERT_TRUE(ok);
+    ASSERT_GT(width, 0);
+    ASSERT_GT(height, 0);
+
+    const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
+    double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+    for (size_t i = 0; i < pixelCount; ++i)
+    {
+        sumR += rgba[i * 4u + 0u];
+        sumG += rgba[i * 4u + 1u];
+        sumB += rgba[i * 4u + 2u];
+    }
+    const double meanR = sumR / static_cast<double>(pixelCount);
+    const double meanG = sumG / static_cast<double>(pixelCount);
+    const double meanB = sumB / static_cast<double>(pixelCount);
+    EXPECT_GT(meanR, meanG + 80.0) << "R=" << meanR << " G=" << meanG << " B=" << meanB;
+    EXPECT_GT(meanR, meanB + 80.0) << "R=" << meanR << " G=" << meanG << " B=" << meanB;
+}

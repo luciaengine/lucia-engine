@@ -61,7 +61,7 @@ std::filesystem::path VideoThumbnailHandler::MakeCachePathLocked(const std::file
 {
     // Hash the absolute path to create a unique cache filename.
     const std::size_t h = std::hash<std::string>{}(assetPath.string());
-    const std::string filename = "vidthumb_" + std::to_string(h) + ".png";
+    const std::string filename = "vidthumb2_" + std::to_string(h) + ".png";
 
     if (!m_CacheRoot.empty())
         return m_CacheRoot / filename;

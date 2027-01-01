@@ -22,6 +22,7 @@ void GraphNodePool::SetFactory(NodeFactoryFn factory)
             m_Layer->RemoveChild(slot.Node);
     }
     m_Slots.clear();
+    m_ModelIdIndex.Clear();
     m_Factory = std::move(factory);
     // Built by the previous factory, so it would answer for the wrong type.
     m_Prototype.reset();
@@ -67,6 +68,9 @@ GraphPortedNode* GraphNodePool::Acquire()
         if (slot.InUse || !slot.Node)
             continue;
         slot.InUse = true;
+        const std::string oldId = slot.Node->GetModelNodeId();
+        if (!oldId.empty())
+            m_ModelIdIndex.Erase(oldId);
         slot.Node->Reset();
         UI::Layout::SetElementHidden(*slot.Node, false);
         return slot.Node;
@@ -96,6 +100,9 @@ void GraphNodePool::Recycle(GraphPortedNode* node)
         if (slot.Node != node)
             continue;
         slot.InUse = false;
+        const std::string oldId = node->GetModelNodeId();
+        if (!oldId.empty())
+            m_ModelIdIndex.Erase(oldId);
         node->Reset();
         UI::Layout::SetElementHidden(*node, true);
         return;
@@ -123,6 +130,9 @@ void GraphNodePool::Sync(size_t visibleCount)
         else
         {
             slot.InUse = false;
+            const std::string oldId = slot.Node->GetModelNodeId();
+            if (!oldId.empty())
+                m_ModelIdIndex.Erase(oldId);
             slot.Node->Reset();
             UI::Layout::SetElementHidden(*slot.Node, true);
         }
@@ -136,10 +146,29 @@ GraphPortedNode* GraphNodePool::SlotAt(size_t index) const
     return m_Slots[index].Node;
 }
 
+void GraphNodePool::TrackModelId(GraphPortedNode* node, const std::string& modelId)
+{
+    if (!node)
+        return;
+    const std::string oldId = node->GetModelNodeId();
+    if (!oldId.empty() && oldId != modelId)
+    {
+        if (auto* found = m_ModelIdIndex.Find(oldId); found && *found == node)
+            m_ModelIdIndex.Erase(oldId);
+    }
+    if (!modelId.empty())
+        m_ModelIdIndex.InsertOrAssign(modelId, node);
+}
+
 GraphPortedNode* GraphNodePool::FindByModelId(const std::string& id) const
 {
     if (id.empty())
         return nullptr;
+    if (auto* found = m_ModelIdIndex.Find(id); found && *found)
+    {
+        if ((*found)->GetModelNodeId() == id)
+            return *found;
+    }
     for (const Slot& slot : m_Slots)
     {
         if (!slot.InUse || !slot.Node)

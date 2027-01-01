@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
+#include <mutex>
 #include <random>
 #include <span>
 #include <unordered_map>
@@ -298,12 +299,32 @@ std::filesystem::path ResolveCanvasAsset(const std::filesystem::path& projectRoo
         RelativePathUnderRoot(projectRoot / relative, projectRoot / kAssetFolder).empty())
         return {};
     std::error_code error;
-    const auto root = std::filesystem::weakly_canonical(projectRoot, error);
-    if (error)
-        return {};
-    const auto assets = std::filesystem::weakly_canonical(root / kAssetFolder, error);
-    if (error || RelativePathUnderRoot(assets, root).empty())
-        return {};
+    std::filesystem::path root;
+    std::filesystem::path assets;
+    {
+        static std::mutex s_RootCacheMutex;
+        static std::filesystem::path s_CachedInputRoot;
+        static std::filesystem::path s_CachedCanonicalRoot;
+        static std::filesystem::path s_CachedCanonicalAssets;
+        std::lock_guard<std::mutex> lock(s_RootCacheMutex);
+        if (projectRoot == s_CachedInputRoot && !s_CachedCanonicalRoot.empty() && !s_CachedCanonicalAssets.empty())
+        {
+            root = s_CachedCanonicalRoot;
+            assets = s_CachedCanonicalAssets;
+        }
+        else
+        {
+            root = std::filesystem::weakly_canonical(projectRoot, error);
+            if (error)
+                return {};
+            assets = std::filesystem::weakly_canonical(root / kAssetFolder, error);
+            if (error || RelativePathUnderRoot(assets, root).empty())
+                return {};
+            s_CachedInputRoot = projectRoot;
+            s_CachedCanonicalRoot = root;
+            s_CachedCanonicalAssets = assets;
+        }
+    }
     const auto file = std::filesystem::weakly_canonical(root / relative, error);
     if (error || RelativePathUnderRoot(file, assets).empty())
         return {};

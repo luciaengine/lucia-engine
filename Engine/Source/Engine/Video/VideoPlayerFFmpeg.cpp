@@ -1,4 +1,4 @@
-#include "Video/VideoPlayer.h"
+#include "VideoPlayerFFmpegBackend.h"
 
 extern "C"
 {
@@ -61,7 +61,7 @@ Clock::duration SecondsToDuration(double seconds)
 //   until then. Play/Seek/speed changes re-anchor and bump AnchorEpoch, which
 //   wakes an in-progress wait to recompute. The caller's tick rate does not enter
 //   the calculation at any point, so no amount of tick cost feeds back into it.
-struct VideoPlayer::Impl
+struct FfmpegVideoPlayer::Impl
 {
     // ── Decode-thread-owned ───────────────────────────────────────────────
     AVFormatContext* FormatCtx = nullptr;
@@ -413,14 +413,14 @@ struct VideoPlayer::Impl
     }
 };
 
-VideoPlayer::VideoPlayer()
+FfmpegVideoPlayer::FfmpegVideoPlayer()
     : m_Impl(std::make_unique<Impl>())
 {
 }
 
-VideoPlayer::~VideoPlayer() = default;
+FfmpegVideoPlayer::~FfmpegVideoPlayer() = default;
 
-bool VideoPlayer::Load(const std::string& path)
+bool FfmpegVideoPlayer::Load(const std::string& path)
 {
     m_Impl->Unload();
 
@@ -542,14 +542,14 @@ bool VideoPlayer::Load(const std::string& path)
     return true;
 }
 
-void VideoPlayer::Unload()
+void FfmpegVideoPlayer::Unload()
 {
     m_Impl->Unload();
 }
 
-bool VideoPlayer::IsLoaded() const { return m_Impl->Loaded; }
+bool FfmpegVideoPlayer::IsLoaded() const { return m_Impl->Loaded; }
 
-void VideoPlayer::Play()
+void FfmpegVideoPlayer::Play()
 {
     if (!m_Impl->Loaded)
         return;
@@ -570,7 +570,7 @@ void VideoPlayer::Play()
     m_Impl->Cv.notify_all();
 }
 
-void VideoPlayer::Pause()
+void FfmpegVideoPlayer::Pause()
 {
     {
         std::lock_guard<std::mutex> guard(m_Impl->Mutex);
@@ -579,7 +579,7 @@ void VideoPlayer::Pause()
     m_Impl->Cv.notify_all();
 }
 
-void VideoPlayer::Stop()
+void FfmpegVideoPlayer::Stop()
 {
     if (!m_Impl->Loaded)
         return;
@@ -592,39 +592,39 @@ void VideoPlayer::Stop()
     m_Impl->Cv.notify_all();
 }
 
-bool VideoPlayer::IsPlaying() const
+bool FfmpegVideoPlayer::IsPlaying() const
 {
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->Playing;
 }
 
-void VideoPlayer::SetMuted(bool muted)
+void FfmpegVideoPlayer::SetMuted(bool muted)
 {
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     m_Impl->Muted = muted;
 }
 
-bool VideoPlayer::IsMuted() const
+bool FfmpegVideoPlayer::IsMuted() const
 {
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->Muted;
 }
 
-bool VideoPlayer::HasAudio() const { return false; }
+bool FfmpegVideoPlayer::HasAudio() const { return false; }
 
-void VideoPlayer::SetLoop(bool loop)
+void FfmpegVideoPlayer::SetLoop(bool loop)
 {
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     m_Impl->Loop = loop;
 }
 
-bool VideoPlayer::IsLooping() const
+bool FfmpegVideoPlayer::IsLooping() const
 {
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->Loop;
 }
 
-void VideoPlayer::SetPlaybackSpeed(float speed)
+void FfmpegVideoPlayer::SetPlaybackSpeed(float speed)
 {
     {
         std::lock_guard<std::mutex> guard(m_Impl->Mutex);
@@ -638,21 +638,21 @@ void VideoPlayer::SetPlaybackSpeed(float speed)
     m_Impl->Cv.notify_all();
 }
 
-float VideoPlayer::GetPlaybackSpeed() const
+float FfmpegVideoPlayer::GetPlaybackSpeed() const
 {
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->Speed;
 }
 
-float VideoPlayer::GetDuration() const { return m_Impl->Duration; }
+float FfmpegVideoPlayer::GetDuration() const { return m_Impl->Duration; }
 
-float VideoPlayer::GetCurrentTime() const
+float FfmpegVideoPlayer::GetCurrentTime() const
 {
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return static_cast<float>(m_Impl->PositionPts);
 }
 
-void VideoPlayer::Seek(float timeSeconds)
+void FfmpegVideoPlayer::Seek(float timeSeconds)
 {
     if (!m_Impl->Loaded)
         return;
@@ -664,21 +664,21 @@ void VideoPlayer::Seek(float timeSeconds)
     m_Impl->Cv.notify_all();
 }
 
-int VideoPlayer::GetWidth()  const { return m_Impl->Width; }
-int VideoPlayer::GetHeight() const { return m_Impl->Height; }
+int FfmpegVideoPlayer::GetWidth()  const { return m_Impl->Width; }
+int FfmpegVideoPlayer::GetHeight() const { return m_Impl->Height; }
 
-VideoPixelFormat VideoPlayer::GetFramePixelFormat() const
+VideoPixelFormat FfmpegVideoPlayer::GetFramePixelFormat() const
 {
     return VideoPixelFormat::RGBA8;
 }
 
-bool VideoPlayer::PollNewFrame()
+bool FfmpegVideoPlayer::PollNewFrame()
 {
     std::lock_guard<std::mutex> guard(m_Impl->Mutex);
     return m_Impl->HasReadyFrame;
 }
 
-bool VideoPlayer::WaitForFrame(float timeoutSeconds)
+bool FfmpegVideoPlayer::WaitForFrame(float timeoutSeconds)
 {
     if (!m_Impl->Loaded)
         return false;
@@ -688,7 +688,7 @@ bool VideoPlayer::WaitForFrame(float timeoutSeconds)
     return m_Impl->HasReadyFrame;
 }
 
-const uint8_t* VideoPlayer::AcquireFramePointer(size_t* outSizeBytes)
+const uint8_t* FfmpegVideoPlayer::AcquireFramePointer(size_t* outSizeBytes)
 {
     m_Impl->AcquireIntoPresentBuffer();
     if (m_Impl->PresentBuffer.empty())
@@ -702,12 +702,12 @@ const uint8_t* VideoPlayer::AcquireFramePointer(size_t* outSizeBytes)
     return m_Impl->PresentBuffer.data();
 }
 
-void VideoPlayer::GetFramePixels(uint8_t* outPixels)
+void FfmpegVideoPlayer::GetFramePixels(uint8_t* outPixels)
 {
     GetFrameRGBA(outPixels);
 }
 
-void VideoPlayer::GetFrameRGBA(uint8_t* outPixels)
+void FfmpegVideoPlayer::GetFrameRGBA(uint8_t* outPixels)
 {
     if (!outPixels)
         return;
@@ -717,9 +717,21 @@ void VideoPlayer::GetFrameRGBA(uint8_t* outPixels)
     std::memcpy(outPixels, m_Impl->PresentBuffer.data(), m_Impl->PresentBuffer.size());
 }
 
-bool VideoPlayer::ExtractThumbnailFrameRGBA(const std::string& path, int maxLongEdge,
-                                            std::vector<uint8_t>& outRgba,
-                                            int& outWidth, int& outHeight)
+uint64_t FfmpegVideoPlayer::GetPublishedFrameCount() const
+{
+    std::lock_guard<std::mutex> guard(m_Impl->Mutex);
+    return m_Impl->PublishedFrames;
+}
+
+uint64_t FfmpegVideoPlayer::GetAcquiredFrameCount() const
+{
+    std::lock_guard<std::mutex> guard(m_Impl->Mutex);
+    return m_Impl->AcquiredFrames;
+}
+
+bool ExtractThumbnailFrameRgbaFfmpeg(const std::string& path, int maxLongEdge,
+                                     std::vector<uint8_t>& outRgba,
+                                     int& outWidth, int& outHeight)
 {
     outRgba.clear();
     outWidth = 0;
@@ -727,68 +739,200 @@ bool VideoPlayer::ExtractThumbnailFrameRGBA(const std::string& path, int maxLong
     if (path.empty() || maxLongEdge <= 0)
         return false;
 
-    constexpr float kSeekSteps[] = {0.10f, 0.20f, 0.30f, 0.50f, 0.02f};
-    constexpr float kMinBrightness = 15.0f;
-    constexpr float kFrameWaitTimeoutSeconds = 1.0f;
-
-    VideoPlayer player;
-    player.SetMuted(true);
-    if (!player.Load(path))
+    AVFormatContext* formatCtx = nullptr;
+    if (avformat_open_input(&formatCtx, path.c_str(), nullptr, nullptr) < 0)
         return false;
-
-    const float duration = player.GetDuration();
-    const int width = player.GetWidth();
-    const int height = player.GetHeight();
-    bool extracted = false;
-    if (duration > 0.0f && width > 0 && height > 0)
+    auto cleanupFormat = [&] {
+        if (formatCtx)
+            avformat_close_input(&formatCtx);
+    };
+    if (avformat_find_stream_info(formatCtx, nullptr) < 0)
     {
-        const size_t pixelCount = static_cast<size_t>(width) * static_cast<size_t>(height);
-        std::vector<uint8_t> frameRgba(pixelCount * kRgbaBytesPerPixel, 0);
-        for (float pct : kSeekSteps)
+        cleanupFormat();
+        return false;
+    }
+
+    int streamIndex = kNoStream;
+    for (unsigned int i = 0; i < formatCtx->nb_streams; ++i)
+    {
+        if (formatCtx->streams[i]->codecpar->codec_type == AVMEDIA_TYPE_VIDEO)
         {
-            player.Seek(duration * pct);
-            player.Play();
-            if (player.WaitForFrame(kFrameWaitTimeoutSeconds))
-            {
-                player.GetFrameRGBA(frameRgba.data());
-                uint64_t sum = 0;
-                for (size_t i = 0; i < pixelCount; ++i)
-                    sum += frameRgba[i * 4u + 0u] + frameRgba[i * 4u + 1u] + frameRgba[i * 4u + 2u];
-                const float brightness = static_cast<float>(sum) / static_cast<float>(pixelCount * 3u);
-                if (brightness >= kMinBrightness)
-                {
-                    outRgba = std::move(frameRgba);
-                    outWidth = width;
-                    outHeight = height;
-                    extracted = true;
-                    break;
-                }
-            }
-            player.Stop();
-        }
-        if (!extracted && player.PollNewFrame())
-        {
-            player.GetFrameRGBA(frameRgba.data());
-            outRgba = std::move(frameRgba);
-            outWidth = width;
-            outHeight = height;
-            extracted = true;
+            streamIndex = static_cast<int>(i);
+            break;
         }
     }
-    player.Unload();
-    return extracted;
+    if (streamIndex == kNoStream)
+    {
+        cleanupFormat();
+        return false;
+    }
+
+    AVStream* stream = formatCtx->streams[streamIndex];
+    const AVCodec* codec = avcodec_find_decoder(stream->codecpar->codec_id);
+    if (!codec)
+    {
+        cleanupFormat();
+        return false;
+    }
+    AVCodecContext* codecCtx = avcodec_alloc_context3(codec);
+    if (!codecCtx || avcodec_parameters_to_context(codecCtx, stream->codecpar) < 0 ||
+        avcodec_open2(codecCtx, codec, nullptr) < 0)
+    {
+        if (codecCtx)
+            avcodec_free_context(&codecCtx);
+        cleanupFormat();
+        return false;
+    }
+
+    const int srcW = codecCtx->width;
+    const int srcH = codecCtx->height;
+    if (srcW <= 0 || srcH <= 0)
+    {
+        avcodec_free_context(&codecCtx);
+        cleanupFormat();
+        return false;
+    }
+
+    const int longEdge = (std::max)(srcW, srcH);
+    const float scale = longEdge > maxLongEdge ? static_cast<float>(maxLongEdge) / static_cast<float>(longEdge) : 1.0f;
+    const int dstW = (std::max)(1, static_cast<int>(static_cast<float>(srcW) * scale + 0.5f));
+    const int dstH = (std::max)(1, static_cast<int>(static_cast<float>(srcH) * scale + 0.5f));
+
+    AVFrame* frame = av_frame_alloc();
+    AVPacket* packet = av_packet_alloc();
+    SwsContext* sws = nullptr;
+    const double timeBase = av_q2d(stream->time_base);
+    const double duration = formatCtx->duration != AV_NOPTS_VALUE
+        ? static_cast<double>(formatCtx->duration) / static_cast<double>(AV_TIME_BASE)
+        : 0.0;
+
+    constexpr float kSeekSteps[] = {0.10f, 0.20f, 0.30f, 0.50f, 0.02f, 0.0f};
+    constexpr float kMinBrightness = 15.0f;
+    std::vector<uint8_t> bestRgba;
+    float bestBrightness = -1.0f;
+
+    auto decodeOneAt = [&](double timeSeconds) -> bool {
+        if (timeSeconds > 0.0 && timeBase > 0.0)
+            av_seek_frame(formatCtx, streamIndex, static_cast<int64_t>(timeSeconds / timeBase), AVSEEK_FLAG_BACKWARD);
+        else
+            av_seek_frame(formatCtx, streamIndex, 0, AVSEEK_FLAG_BACKWARD);
+        avcodec_flush_buffers(codecCtx);
+
+        int packetsRead = 0;
+        while (packetsRead < 120 && av_read_frame(formatCtx, packet) >= 0)
+        {
+            if (packet->stream_index != streamIndex)
+            {
+                av_packet_unref(packet);
+                continue;
+            }
+            ++packetsRead;
+            const int sent = avcodec_send_packet(codecCtx, packet);
+            av_packet_unref(packet);
+            if (sent < 0 && sent != AVERROR(EAGAIN))
+                continue;
+            if (avcodec_receive_frame(codecCtx, frame) == 0)
+            {
+                const auto srcFmt = static_cast<AVPixelFormat>(frame->format);
+                if (!sws)
+                {
+                    sws = sws_getContext(srcW, srcH, srcFmt, dstW, dstH, AV_PIX_FMT_RGBA,
+                                         SWS_BILINEAR, nullptr, nullptr, nullptr);
+                }
+                if (!sws)
+                    return false;
+                std::vector<uint8_t> candidate(static_cast<size_t>(dstW) * static_cast<size_t>(dstH) * kRgbaBytesPerPixel, 0);
+                uint8_t* dstData[4] = {candidate.data(), nullptr, nullptr, nullptr};
+                int dstLinesize[4] = {dstW * kRgbaBytesPerPixel, 0, 0, 0};
+                sws_scale(sws, frame->data, frame->linesize, 0, srcH, dstData, dstLinesize);
+                const size_t pixelCount = static_cast<size_t>(dstW) * static_cast<size_t>(dstH);
+                uint64_t sum = 0;
+                for (size_t i = 0; i < pixelCount; ++i)
+                {
+                    candidate[i * 4u + 3u] = 255u;
+                    sum += candidate[i * 4u + 0u] + candidate[i * 4u + 1u] + candidate[i * 4u + 2u];
+                }
+                const float brightness = static_cast<float>(sum) / static_cast<float>(pixelCount * 3u);
+                if (brightness > bestBrightness)
+                {
+                    bestBrightness = brightness;
+                    bestRgba = std::move(candidate);
+                }
+                return brightness >= kMinBrightness;
+            }
+        }
+        return false;
+    };
+
+    if (frame && packet)
+    {
+        for (float pct : kSeekSteps)
+        {
+            if (duration <= 0.0 && pct > 0.0f)
+                continue;
+            if (decodeOneAt(duration * static_cast<double>(pct)))
+                break;
+        }
+    }
+
+    if (sws)
+        sws_freeContext(sws);
+    if (packet)
+        av_packet_free(&packet);
+    if (frame)
+        av_frame_free(&frame);
+    avcodec_free_context(&codecCtx);
+    cleanupFormat();
+
+    if (bestRgba.empty())
+        return false;
+    outRgba = std::move(bestRgba);
+    outWidth = dstW;
+    outHeight = dstH;
+    return true;
 }
 
-uint64_t VideoPlayer::GetPublishedFrameCount() const
+#if !defined(__APPLE__)
+struct VideoPlayer::Impl
 {
-    std::lock_guard<std::mutex> guard(m_Impl->Mutex);
-    return m_Impl->PublishedFrames;
-}
+    FfmpegVideoPlayer Backend;
+};
 
-uint64_t VideoPlayer::GetAcquiredFrameCount() const
+VideoPlayer::VideoPlayer() : m_Impl(std::make_unique<Impl>()) {}
+VideoPlayer::~VideoPlayer() = default;
+bool VideoPlayer::Load(const std::string& path) { return m_Impl->Backend.Load(path); }
+void VideoPlayer::Unload() { m_Impl->Backend.Unload(); }
+bool VideoPlayer::IsLoaded() const { return m_Impl->Backend.IsLoaded(); }
+void VideoPlayer::Play() { m_Impl->Backend.Play(); }
+void VideoPlayer::Pause() { m_Impl->Backend.Pause(); }
+void VideoPlayer::Stop() { m_Impl->Backend.Stop(); }
+bool VideoPlayer::IsPlaying() const { return m_Impl->Backend.IsPlaying(); }
+void VideoPlayer::SetMuted(bool muted) { m_Impl->Backend.SetMuted(muted); }
+bool VideoPlayer::IsMuted() const { return m_Impl->Backend.IsMuted(); }
+bool VideoPlayer::HasAudio() const { return m_Impl->Backend.HasAudio(); }
+void VideoPlayer::SetLoop(bool loop) { m_Impl->Backend.SetLoop(loop); }
+bool VideoPlayer::IsLooping() const { return m_Impl->Backend.IsLooping(); }
+void VideoPlayer::SetPlaybackSpeed(float speed) { m_Impl->Backend.SetPlaybackSpeed(speed); }
+float VideoPlayer::GetPlaybackSpeed() const { return m_Impl->Backend.GetPlaybackSpeed(); }
+float VideoPlayer::GetDuration() const { return m_Impl->Backend.GetDuration(); }
+float VideoPlayer::GetCurrentTime() const { return m_Impl->Backend.GetCurrentTime(); }
+void VideoPlayer::Seek(float timeSeconds) { m_Impl->Backend.Seek(timeSeconds); }
+int VideoPlayer::GetWidth() const { return m_Impl->Backend.GetWidth(); }
+int VideoPlayer::GetHeight() const { return m_Impl->Backend.GetHeight(); }
+VideoPixelFormat VideoPlayer::GetFramePixelFormat() const { return m_Impl->Backend.GetFramePixelFormat(); }
+bool VideoPlayer::PollNewFrame() { return m_Impl->Backend.PollNewFrame(); }
+bool VideoPlayer::WaitForFrame(float timeoutSeconds) { return m_Impl->Backend.WaitForFrame(timeoutSeconds); }
+const uint8_t* VideoPlayer::AcquireFramePointer(size_t* outSizeBytes) { return m_Impl->Backend.AcquireFramePointer(outSizeBytes); }
+void VideoPlayer::GetFramePixels(uint8_t* outPixels) { m_Impl->Backend.GetFramePixels(outPixels); }
+void VideoPlayer::GetFrameRGBA(uint8_t* outPixels) { m_Impl->Backend.GetFrameRGBA(outPixels); }
+bool VideoPlayer::ExtractThumbnailFrameRGBA(const std::string& path, int maxLongEdge,
+                                            std::vector<uint8_t>& outRgba,
+                                            int& outWidth, int& outHeight)
 {
-    std::lock_guard<std::mutex> guard(m_Impl->Mutex);
-    return m_Impl->AcquiredFrames;
+    return ExtractThumbnailFrameRgbaFfmpeg(path, maxLongEdge, outRgba, outWidth, outHeight);
 }
+uint64_t VideoPlayer::GetPublishedFrameCount() const { return m_Impl->Backend.GetPublishedFrameCount(); }
+uint64_t VideoPlayer::GetAcquiredFrameCount() const { return m_Impl->Backend.GetAcquiredFrameCount(); }
+#endif
 
 } // namespace GameEngine::Video
