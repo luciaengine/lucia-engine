@@ -373,7 +373,11 @@ plunge-pool aeration simulation and all 41 WGSL shaders from
 (`Copyright (c) 2026 DIffusion Studio Inc.`). See
 [`Packages/ravine/Licenses/Ravine-MIT.txt`](Packages/ravine/Licenses/Ravine-MIT.txt) for the
 verbatim license notice and [`Packages/ravine/UPSTREAM.md`](Packages/ravine/UPSTREAM.md) for sync
-and native adaptation notes.
+and native adaptation notes. The underwater volumetric fog, importance-sampled god rays, ellipsoid
+bubble optics, capillary meniscus, and underside surface shading in
+`Engine/Modules/Rendering/Shaders/Ocean/ocean_underwater.frag` and
+`Engine/Modules/Rendering/Shaders/Water/water_shading.glsl` also adapt techniques from Ravine
+(see [`Engine/Modules/Ocean/NOTICE`](Engine/Modules/Ocean/NOTICE)).
 
 ## Compositor
 
