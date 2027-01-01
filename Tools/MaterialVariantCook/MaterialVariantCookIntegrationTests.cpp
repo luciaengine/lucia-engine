@@ -1769,3 +1769,70 @@ TEST(MaterialVariantCookIntegration, CommittedGraphSamplesCookValidatedWebPackag
     }
     EXPECT_GT(CookedRowsContaining(result.output, "page-unlit", "+color"), 0u) << result.output;
 }
+
+TEST(MaterialVariantCookIntegration, CompatFlagCooksDesktopSpirv16CompatProgramIndexWithoutWgsl)
+{
+    using namespace GameEngine;
+    TestUtils::ScopedTempDir project{TestUtils::MakeUniqueTempDirectory("material_compat_cook")};
+    ASSERT_NO_FATAL_FAILURE(WriteReliefMaterial(project.Path()));
+
+    const ShellProcessResult result = Cook(project.Path(), false, {"--compat"});
+    ASSERT_FALSE(result.cancelled) << result.output;
+    ASSERT_EQ(result.exitCode, 0) << result.output;
+    EXPECT_NE(result.output.find("verify: every cooked variant resolves with no compiler"), std::string::npos)
+        << result.output;
+    EXPECT_NE(result.output.find("ShaderCompileServiceTarget:v9:backend-max=spv1.6;mesh-floor=spv1.6;profile=compat"),
+              std::string::npos)
+        << result.output;
+
+    const auto packages = CookedPackages(result.output, "Relief");
+    ASSERT_FALSE(packages.empty()) << "the relief material was not cooked\n" << result.output;
+    for (const auto& [variant, path] : packages)
+    {
+        Rendering::ShaderPackage package{};
+        std::string error;
+        ASSERT_TRUE(Rendering::LoadShaderPkg(path.string(), Rendering::ShaderSourceKind::SpirV, package, &error))
+            << variant << ": " << error;
+        EXPECT_TRUE(package.wgslStages.empty()) << variant << " must not emit WGSL chunks under --compat";
+        const auto fragment = package.stageBytes.find("fs");
+        ASSERT_NE(fragment, package.stageBytes.end()) << variant << " has no fragment stage";
+        EXPECT_FALSE(DeclaresCapability(fragment->second, kCapabilityInterpolationFunction))
+            << variant << " must not declare interpolation function capability under --compat";
+    }
+
+    const ScopedRestoredCompileInputs restoredInputs;
+    Rendering::RenderingDeviceCapabilities compatDevice{};
+    compatDevice.supportsBindlessResources = false;
+    compatDevice.supportsShaderInterpolationFunctions = false;
+    compatDevice.supportsShaderClipDistance = false;
+    compatDevice.supportsFragmentQuadOperations = false;
+    Rendering::ApplyShaderCompileProfile(Rendering::RendererProfile::FromCapabilities(compatDevice));
+    Rendering::ShaderCompileService::SetMaxSupportedSpirv(Rendering::SpirvTarget::Spirv_1_6);
+
+    const fs::path fixtures = TestPaths::StagedRoot();
+    Rendering::MaterialBuildContext context;
+    context.AdapterShaderDir = fixtures / "Engine/Modules/Rendering/Shaders";
+    context.PackageShaderDirs = {fixtures / "Engine/Modules/GPUFogParticles/Shaders",
+                                 TestPaths::ExecutableDirectory() / "Fixtures/MaterialVariantCook/PackageShaders"};
+    context.ProjectRoots = {project.Path() / "Assets"};
+    context.AssetSourceRoots.push_back({"project", project.Path() / "Assets"});
+    context.CacheRoot = project.Path() / ".Cache/Shaders";
+    const fs::path index = context.CacheRoot / Rendering::kShaderProgramIndexFileName;
+    std::string reason;
+    const std::shared_ptr<const Rendering::ShaderProgramIndex> cookedIndex =
+        Rendering::ShaderProgramIndex::Load(index, context, &reason);
+    ASSERT_NE(cookedIndex, nullptr) << reason;
+    EXPECT_EQ(cookedIndex->ServedOnThisDevice(), cookedIndex->Size()) << cookedIndex->DeviceInputsDifference();
+}
+
+TEST(MaterialVariantCookIntegration, CompatFlagRejectsCombinationWithWeb)
+{
+    using namespace GameEngine;
+    TestUtils::ScopedTempDir project{TestUtils::MakeUniqueTempDirectory("material_compat_web_reject")};
+    ASSERT_NO_FATAL_FAILURE(WriteReliefMaterial(project.Path()));
+
+    const ShellProcessResult result = Cook(project.Path(), true, {"--compat"});
+    ASSERT_FALSE(result.cancelled) << result.output;
+    EXPECT_EQ(result.exitCode, 2) << result.output;
+    EXPECT_NE(result.output.find("cannot be combined"), std::string::npos) << result.output;
+}

@@ -10,7 +10,7 @@
 //     MaterialVariantCook --project <dir> --engine-shaders <dir> [--cache <dir>]
 //                         [--package-shaders <dir>]...
 //                         [--scan <dir> [--scan-alias <alias>]]... [--verify]
-//                         [--web --shadercook <shadercook.py>]
+//                         [--compat | --web --shadercook <shadercook.py>]
 //                         [--particle-row <variant>] [--jobs <count>]
 //                         [--reuse-cache <dir>] [--world-pass-reach <file>]
 //                         [--mesh-layouts <file>] [--imported-materials <file>]
@@ -47,6 +47,11 @@
 // which is the same code path the shipped runtime takes, and checks the program
 // index serves every variant. A variant that only resolves with a compiler
 // present is a cook that did not actually land.
+//
+// --compat cooks the desktop compatibility shader profile (SPIR-V 1.6, no
+// buffer_device_address, no descriptor indexing, no interpolation functions,
+// no clip distances, no fragment quad operations, and no WGSL translation) for
+// desktop backends such as Metal that run the compatibility profile.
 //
 // --web cooks the WebGPU-class profile: the compat shader profile (no
 // buffer_device_address, no descriptor indexing — the two things naga refuses
@@ -170,6 +175,7 @@ struct Options
     fs::path ShaderCookScript;
     fs::path WebStageCache;
     bool Verify = false;
+    bool Compat = false;
     bool Web = false;
     // How many variants compile, and under --web translate, at once; 0 = one per hardware thread.
     size_t Jobs = 0;
@@ -388,6 +394,7 @@ void AddWebImportedMeshLayouts(std::vector<VariantRequest>& rows, std::span<cons
 // the prewarm makes the target's keys on them too, by the run time's own rule. `passesWithoutPrepass` is
 // PrewarmedPassesWithoutPrepass of `worldPassReach`.
 std::vector<VariantRequest> VariantsFor(const CookTarget& target, const MaterialBuildContext& context, bool web,
+                                        bool compatProfile,
                                         std::span<const WorldPassViewReach> worldPassReach,
                                         std::span<const MaterialKeyword> passesWithoutPrepass,
                                         std::span<const VertexAttributeFlags> meshLayouts)
@@ -405,7 +412,7 @@ std::vector<VariantRequest> VariantsFor(const CookTarget& target, const Material
     const auto heightMap = document.textures.find(kParallaxHeightMapSlot);
     const bool bindsHeightMap =
         target.Variants.empty() && heightMap != document.textures.end() && !heightMap->second.empty();
-    GameEngine::Tools::MaterialCook::ExpandParallaxDepthVariants(rows, bindsHeightMap, web);
+    GameEngine::Tools::MaterialCook::ExpandParallaxDepthVariants(rows, bindsHeightMap, compatProfile);
     auto materialKey = Engine::Renderer::DeriveBaseVariantKey(document);
     Engine::Renderer::ApplyShaderGraphVariantRequirements(materialKey, document, target.MaterialPath,
         ShaderComposer::ResolveSurfaceShaderPath(document.surfaceShader, target.MaterialPath.parent_path(), context));
@@ -416,7 +423,7 @@ std::vector<VariantRequest> VariantsFor(const CookTarget& target, const Material
     // The stock provenance check in ShaderComposer decides whether these rows
     // actually export ownership. Custom surfaces served through a project mount
     // can resolve to an ordinary depth package under the requested key.
-    if (!web && document.alphaMode == MaterialAlphaMode::Mask &&
+    if (!compatProfile && document.alphaMode == MaterialAlphaMode::Mask &&
         document.surfaceShader == "Surfaces/standard_pbr.glsl" &&
         document.vertexModifier.empty() && document.vertexModifierGuid.empty() && !document.customVertexShader)
     {
@@ -611,6 +618,10 @@ bool ParseOptions(const std::vector<std::string>& args, Options& out, std::strin
         {
             out.Verify = true;
         }
+        else if (arg == "--compat")
+        {
+            out.Compat = true;
+        }
         else if (arg == "--web")
         {
             out.Web = true;
@@ -725,6 +736,11 @@ bool ParseOptions(const std::vector<std::string>& args, Options& out, std::strin
     if (!fs::is_directory(out.EngineShaders))
     {
         error = "not a directory: " + PathToUtf8(out.EngineShaders);
+        return false;
+    }
+    if (out.Compat && out.Web)
+    {
+        error = "--compat cannot be combined with --web (--web already cooks the compatibility profile)";
         return false;
     }
     if (!out.WebStageCache.empty() && !out.Web)
@@ -860,7 +876,7 @@ void CollectPageMaterialTargets(const fs::path& cacheRoot, std::vector<CookSourc
 // A material that does not load or prepare is one failure in `outFailures` and is not compiled.
 std::vector<CookTarget> CollectTargets(const std::vector<fs::path>& materialPaths,
                                        std::span<const ImportedMaterialCookDocument> importedMaterials,
-                                       MaterialBuildContext& context, bool web,
+                                       MaterialBuildContext& context, bool web, bool compatProfile,
                                        const std::optional<VariantRequest>& particleRow,
                                        std::vector<MaterialCookFailure>& outFailures)
 {
@@ -938,8 +954,8 @@ std::vector<CookTarget> CollectTargets(const std::vector<fs::path>& materialPath
     {
         CookSource ocean{"ocean-surface", cacheRoot / "Synthetic" / "ocean_surface.material",
                          Ocean::BuildOceanSurfaceMaterialDocument(), {}};
-        const MaterialKeyword base = Ocean::OceanSurfaceMaterialKeywords(web);
-        const std::size_t setCount = web ? 1u : Ocean::kOceanSurfacePassKeywordSetCount;
+        const MaterialKeyword base = Ocean::OceanSurfaceMaterialKeywords(compatProfile);
+        const std::size_t setCount = compatProfile ? 1u : Ocean::kOceanSurfacePassKeywordSetCount;
         for (std::size_t index = 0u; index < setCount; ++index)
         {
             const MaterialKeyword passKeywords = Ocean::OceanSurfacePassKeywordSet(index);
@@ -1155,11 +1171,11 @@ struct ComputeProgramRow
 // the runtime builds them: the terrain grass placement's (MakeGrassComputeCompileRequest, the full
 // profile). Empty when the tree holds no grass sources. A web cook lists none: the browser loads the
 // placement's WGSL that Tools/Web/builtin_shader_cook.py cooks.
-std::vector<ComputeProgramRow> ComputeProgramRows(const fs::path& engineShaders, bool web)
+std::vector<ComputeProgramRow> ComputeProgramRows(const fs::path& engineShaders, bool compatProfile)
 {
     std::vector<ComputeProgramRow> rows;
     std::error_code ec;
-    if (web || !fs::is_regular_file(engineShaders / "TerrainGrass" / TerrainGrass::kGrassPlaceProgram.ShaderFile, ec))
+    if (compatProfile || !fs::is_regular_file(engineShaders / "TerrainGrass" / TerrainGrass::kGrassPlaceProgram.ShaderFile, ec))
         return rows;
     for (const TerrainGrass::GrassComputeProgram& program : TerrainGrass::kGrassComputePrograms)
         rows.push_back({"terrain-grass-compute", program.ShaderFile,
@@ -1237,7 +1253,7 @@ struct RowBuild
 // `pairVariants` gets the count of rows that `meshLayoutPairs` add: each paired target's rows less its rows
 // without its layouts.
 std::vector<CookRow> CookRows(const std::vector<CookTarget>& targets, const MaterialBuildContext& context,
-                              bool web, std::span<const WorldPassViewReach> worldPassReach,
+                              bool web, bool compatProfile, std::span<const WorldPassViewReach> worldPassReach,
                               std::span<const MeshLayoutPair> meshLayoutPairs, size_t& pairVariants)
 {
     std::vector<CookRow> rows;
@@ -1252,7 +1268,7 @@ std::vector<CookRow> CookRows(const std::vector<CookTarget>& targets, const Mate
                                 target.Name == ImportedMeshMaterialName(MaterialAlphaMode::Opaque);
         const auto requests = [&](std::span<const VertexAttributeFlags> additional)
         {
-            auto result = VariantsFor(target, context, web, worldPassReach, passesWithoutPrepass, additional);
+            auto result = VariantsFor(target, context, web, compatProfile, worldPassReach, passesWithoutPrepass, additional);
             if (webDefault)
                 GameEngine::Tools::MaterialCook::AddWebDefaultMeshVariants(result);
             return result;
@@ -1422,7 +1438,7 @@ void PrintUsage(std::ostream& out)
     out << "usage: MaterialVariantCook --project <dir> --engine-shaders <dir>\n"
            "                           [--cache <dir>] [--package-shaders <dir>]...\n"
            "                           [--scan <dir> [--scan-alias <alias>]]...\n"
-           "                           [--verify] [--web --shadercook <path> [--web-stage-cache <dir>]]\n"
+           "                           [--verify] [--compat | --web --shadercook <path> [--web-stage-cache <dir>]]\n"
            "                           [--particle-row <variant>] [--jobs <count>]\n"
            "                           [--reuse-cache <dir>] [--world-pass-reach <file>]\n"
            "                           [--mesh-layouts <file>] [--imported-materials <file>]\n"
@@ -1493,18 +1509,20 @@ int RunCook(const std::vector<std::string>& args)
     if (options.ReuseCache)
         context.ReadOnlyCacheRoots = {fs::absolute(*options.ReuseCache)};
 
-    // The served device class's compile inputs, from the runtime's FromCapabilities: a desktop has bindless resources,
-    // the interpolation functions, clip distances and fragment quad operations (a Vulkan device without maximal
-    // reconvergence lacks the last, and compiles the programs that read it at first use); a browser has none of them.
+    // The served device class's compile inputs, from the runtime's FromCapabilities: a full desktop device has
+    // bindless resources, the interpolation functions, clip distances and fragment quad operations (a Vulkan device
+    // without maximal reconvergence lacks the last, and compiles the programs that read it at first use); --compat
+    // and --web have none of them.
+    const bool compatProfile = options.Web || options.Compat;
     Rendering::RenderingDeviceCapabilities servedDevice{};
-    servedDevice.supportsBindlessResources = !options.Web;
-    servedDevice.supportsShaderInterpolationFunctions = !options.Web;
-    servedDevice.supportsShaderClipDistance = !options.Web;
-    servedDevice.supportsFragmentQuadOperations = !options.Web;
+    servedDevice.supportsBindlessResources = !compatProfile;
+    servedDevice.supportsShaderInterpolationFunctions = !compatProfile;
+    servedDevice.supportsShaderClipDistance = !compatProfile;
+    servedDevice.supportsFragmentQuadOperations = !compatProfile;
     Rendering::ApplyShaderCompileProfile(Rendering::RendererProfile::FromCapabilities(servedDevice));
     // The SPIR-V target is a compile input too, and a device publishes its own at init
     // (ShaderCompileService::SetMaxSupportedSpirv): 1.6 on Metal and on a Vulkan 1.3 device, which a
-    // desktop cook serves. A browser device publishes none, so a web cook keys at the default 1.5.
+    // desktop cook (full or --compat) serves. A browser device publishes none, so a web cook keys at the default 1.5.
     // A Vulkan 1.2 device asks for 1.5 and compiles its programs at first use.
     if (!options.Web)
         ShaderCompileService::SetMaxSupportedSpirv(SpirvTarget::Spirv_1_6);
@@ -1515,7 +1533,7 @@ int RunCook(const std::vector<std::string>& args)
     record.MeshLayouts = options.MeshLayoutsFile;
     record.ImportedMaterials = options.ImportedMaterialsFile;
     const std::vector<CookTarget> targets =
-        CollectTargets(MaterialsToCook(options), options.ImportedMaterials, context, options.Web,
+        CollectTargets(MaterialsToCook(options), options.ImportedMaterials, context, options.Web, compatProfile,
                        options.ParticleRow, record.Failures);
     for (const MaterialCookFailure& failure : record.Failures)
     {
@@ -1544,7 +1562,7 @@ int RunCook(const std::vector<std::string>& args)
     WarnUnmatchedMeshLayoutMaterials(UnmatchedMeshLayoutMaterials(targets, context, options.MeshLayoutPairs));
     size_t pairVariants = 0;
     const std::vector<CookRow> rows =
-        CookRows(targets, context, options.Web, options.WorldPassReach, options.MeshLayoutPairs, pairVariants);
+        CookRows(targets, context, options.Web, compatProfile, options.WorldPassReach, options.MeshLayoutPairs, pairVariants);
     const std::vector<RowBuild> builds = BuildRows(rows, jobs, options.Web);
     size_t reused = 0;
     std::vector<VariantOutcome> outcomes;
@@ -1653,7 +1671,7 @@ int RunCook(const std::vector<std::string>& args)
     }
 
     const fs::path engineShaders = fs::absolute(options.EngineShaders);
-    const std::vector<ComputeProgramRow> computeRows = ComputeProgramRows(engineShaders, options.Web);
+    const std::vector<ComputeProgramRow> computeRows = ComputeProgramRows(engineShaders, compatProfile);
     for (const ComputeProgramRow& row : computeRows)
     {
         std::string programError;
