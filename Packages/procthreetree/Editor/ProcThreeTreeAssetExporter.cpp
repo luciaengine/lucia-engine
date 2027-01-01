@@ -392,7 +392,7 @@ std::string ProcThreeTreeAssetExporter::VegetationPreviewVariant(std::string_vie
 {
     // Bump when rendering changes for unchanged recipes. Saved presets and
     // baked assets keep their project paths across preview revisions.
-    return "v2-" + VegetationRecipeVariant(recipe);
+    return "v3-" + VegetationRecipeVariant(recipe);
 }
 
 bool ProcThreeTreeAssetExporter::EnsurePresetPreviewGlb(const std::string& species,
