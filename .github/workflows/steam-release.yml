@@ -561,8 +561,10 @@ jobs:
       - name: Build Release (Steam)
         shell: bash
         run: cmake --build "$RUNNER_TEMP/lucia-steam-build" --target Editor Player --parallel ${{ matrix.arch == 'x86_64' && 3 || 4 }}
-      - name: Stage macOS bundles
+      - name: Stage and validate macOS depot
         shell: bash
+        env:
+          SOURCE_COMMIT: ${{ needs.prepare.outputs.short_sha }}
         run: |
           set -euo pipefail
           raw="$RUNNER_TEMP/lucia-raw-mac"
@@ -576,7 +578,20 @@ jobs:
             ditto "$RUNNER_TEMP/lucia-steam-build/bin/Release/Tools" "$raw/Tools"
           fi
           cp LICENSE THIRD_PARTY_NOTICES.md "$raw/"
-          echo "STAGE_DIR=$raw" >> "$GITHUB_ENV"
+          python3 Tools/Steam/stage_steam_depots.py \
+            --output "$RUNNER_TEMP/lucia-steam-stage" \
+            --${{ matrix.depot_key }} "$raw" \
+            --require-bundled-dotnet \
+            --desc "Lucia Engine Steam ($SOURCE_COMMIT)"
+          echo "STAGE_DIR=$RUNNER_TEMP/lucia-steam-stage/content/${{ matrix.depot_key }}" >> "$GITHUB_ENV"
+      - name: Re-sign macOS bundles ad-hoc (unsigned dry-run)
+        if: steps.signing.outputs.enabled != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 Tools/Release/sign_macos_artifacts.py sign \
+            --root "$STAGE_DIR" \
+            --identity -
       - name: Sign, notarize, and verify macOS bundles
         if: steps.signing.outputs.enabled == 'true'
         shell: bash
@@ -654,19 +669,26 @@ jobs:
             --root "$STAGE_DIR" \
             --require-developer-id \
             --require-notarized
-      - name: Validate and archive macOS depot
+      - name: Archive and verify macOS depot
         shell: bash
-        env:
-          SOURCE_COMMIT: ${{ needs.prepare.outputs.short_sha }}
         run: |
           set -euo pipefail
-          python3 Tools/Steam/stage_steam_depots.py \
-            --output "$RUNNER_TEMP/lucia-steam-stage" \
-            --${{ matrix.depot_key }} "$STAGE_DIR" \
-            --require-bundled-dotnet \
-            --desc "Lucia Engine Steam ($SOURCE_COMMIT)"
-          COPYFILE_DISABLE=1 tar -czf "$RUNNER_TEMP/lucia-steam-stage/steam-depot-${{ matrix.depot_key }}.tar.gz" \
-            -C "$RUNNER_TEMP/lucia-steam-stage/content/${{ matrix.depot_key }}" .
+          archive="$RUNNER_TEMP/lucia-steam-stage/steam-depot-${{ matrix.depot_key }}.tar.gz"
+          COPYFILE_DISABLE=1 tar -czf "$archive" -C "$STAGE_DIR" .
+          verify_dir="$RUNNER_TEMP/lucia-tar-verify"
+          rm -rf "$verify_dir"
+          mkdir -p "$verify_dir"
+          tar -xzpf "$archive" -C "$verify_dir"
+          if [ "${{ steps.signing.outputs.enabled }}" = "true" ]; then
+            python3 Tools/Release/sign_macos_artifacts.py verify \
+              --root "$verify_dir" \
+              --require-developer-id \
+              --require-notarized
+          else
+            python3 Tools/Release/sign_macos_artifacts.py verify \
+              --root "$verify_dir"
+          fi
+          rm -rf "$verify_dir"
       - uses: actions/upload-artifact@v4
         with:
           name: steam-depot-${{ matrix.depot_key }}

@@ -379,6 +379,82 @@ class SteamToolsTests(unittest.TestCase):
                     keep_pdb=False,
                 )
 
+    def test_steam_release_workflow_stages_macos_before_signing(self) -> None:
+        workflow_path = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "steam-release.yml"
+        workflow = workflow_path.read_text(encoding="utf-8")
+        macos_start = workflow.index("\n  macos:\n")
+        publish_start = workflow.index("\n  publish-steam:\n", macos_start)
+        macos_job = workflow[macos_start:publish_start]
+
+        stage_pos = macos_job.index("Tools/Steam/stage_steam_depots.py")
+        sign_pos = macos_job.index("Tools/Release/sign_macos_artifacts.py sign", stage_pos)
+        notarize_pos = macos_job.index("Tools/Release/sign_macos_artifacts.py notarize")
+        archive_pos = macos_job.index("COPYFILE_DISABLE=1 tar -czf")
+        verify_after_archive_pos = macos_job.find("Tools/Release/sign_macos_artifacts.py verify", archive_pos)
+
+        self.assertLess(stage_pos, sign_pos)
+        self.assertGreater(archive_pos, notarize_pos)
+        self.assertGreater(verify_after_archive_pos, archive_pos)
+
+    def test_macos_restaging_after_signing_is_idempotent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            source = tmp_path / "raw"
+            _make_fake_package(source, "macos-arm64", with_dotnet=True)
+            _touch(source / "Editor.app" / "Contents" / "Resources" / "Packages" / "demo" / "Tests" / "sample.txt", "t")
+            _touch(source / "Player.app" / "Contents" / "Resources" / "Packages" / "demo" / "Tests" / "sample.txt", "t")
+            _touch(source / "Editor.app" / "Contents" / "Resources" / ".DS_Store", "ds")
+
+            stage1 = tmp_path / "stage1"
+            stage_steam_depots.stage_depots(
+                output_dir=stage1,
+                inputs={"macos-arm64": source},
+                depot_ids={"macos-arm64": 2},
+                app_id=0,
+                desc="Pass 1",
+                set_live="",
+                require_bundled_dotnet=True,
+                keep_pdb=False,
+            )
+            depot1 = stage1 / "content" / "macos-arm64"
+            self.assertFalse((depot1 / "Editor.app" / "Contents" / "Resources" / "Packages" / "demo" / "Tests").exists())
+            self.assertFalse((depot1 / "Player.app" / "Contents" / "Resources" / "Packages" / "demo" / "Tests").exists())
+            self.assertFalse((depot1 / "Editor.app" / "Contents" / "Resources" / ".DS_Store").exists())
+
+            for app_name in ("Editor.app", "Player.app"):
+                _touch(depot1 / app_name / "Contents" / "_CodeSignature" / "CodeResources", "seal")
+
+            expected = {
+                app_name: sorted(
+                    p.relative_to(depot1 / app_name).as_posix()
+                    for p in (depot1 / app_name).rglob("*")
+                    if p.is_file() or p.is_symlink()
+                )
+                for app_name in ("Editor.app", "Player.app")
+            }
+
+            stage2 = tmp_path / "stage2"
+            stage_steam_depots.stage_depots(
+                output_dir=stage2,
+                inputs={"macos-arm64": depot1},
+                depot_ids={"macos-arm64": 2},
+                app_id=0,
+                desc="Pass 2",
+                set_live="",
+                require_bundled_dotnet=True,
+                keep_pdb=False,
+            )
+            depot2 = stage2 / "content" / "macos-arm64"
+            actual = {
+                app_name: sorted(
+                    p.relative_to(depot2 / app_name).as_posix()
+                    for p in (depot2 / app_name).rglob("*")
+                    if p.is_file() or p.is_symlink()
+                )
+                for app_name in ("Editor.app", "Player.app")
+            }
+            self.assertEqual(actual, expected)
+
 
 if __name__ == "__main__":
     unittest.main()
