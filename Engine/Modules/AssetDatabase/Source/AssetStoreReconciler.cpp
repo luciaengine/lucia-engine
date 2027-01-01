@@ -460,6 +460,15 @@ bool MergeDisplacedStoreRecords(const std::vector<AssetRecord>& displaced,
     outRedirected = 0;
     outSubassetRedirects = 0;
 
+    // A rescan can give the path back to a GUID that used to forward to the
+    // displaced record. Keeping that reverse hop would close a two-way cycle.
+    const auto redirectDisplaced = [&store](const GUID& retired, const GUID& survivor)
+    {
+        if (store.ResolveRedirect(survivor) == retired && !store.RemoveRedirect(survivor, nullptr))
+            return false;
+        return store.AddRedirect(retired, survivor, nullptr);
+    };
+
     bool dirty = false;
     for (const auto& old : displaced)
     {
@@ -494,15 +503,14 @@ bool MergeDisplacedStoreRecords(const std::vector<AssetRecord>& displaced,
         {
             for (const std::string& key : SplitSubassetDeriveKeys(itKeys->second))
             {
-                if (store.AddRedirect(GUID::Derive(old.guid, key),
-                                      GUID::Derive(*survivor, key), nullptr))
+                if (redirectDisplaced(GUID::Derive(old.guid, key), GUID::Derive(*survivor, key)))
                 {
                     ++outSubassetRedirects;
                 }
             }
         }
 
-        const bool redirected = store.AddRedirect(old.guid, *survivor, nullptr);
+        const bool redirected = redirectDisplaced(old.guid, *survivor);
         if (cache)
         {
             (void)cache->RedirectProvenance(old.guid, *survivor, nullptr);
