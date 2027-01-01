@@ -1,6 +1,7 @@
 <UIElement id="ptt-studio-root" class="ptt-studio-root">
   <UIElement class="ptt-tab-bar">
     <Button id="ptt-tab-library" class="ptt-tab-btn" text="Library" />
+    <Button id="ptt-tab-stylized" class="ptt-tab-btn" text="Stylized" tooltip="Generate stylized plants, rocks, and habitat sheets." />
     <Button id="ptt-tab-materials" class="ptt-tab-btn" text="Materials" />
     <Button id="ptt-tab-describe" class="ptt-tab-btn" text="Describe" />
     <Button id="ptt-tab-forest" class="ptt-tab-btn" text="Forest" />
@@ -29,6 +30,111 @@
       <UIElement class="ptt-atlas-warm ptt-catalog-atlas-1" />
       <UIElement class="ptt-atlas-warm ptt-catalog-atlas-2" />
       <UIElement class="ptt-atlas-warm ptt-catalog-atlas-3" />
+    </UIElement>
+  </ScrollView>
+
+  <ScrollView id="ptt-page-stylized" class="ptt-page ptt-hidden">
+    <UIElement class="ptt-section ptt-vegetation">
+      <UIElement class="ptt-row">
+        <Label class="ptt-heading" text="Stylized vegetation &amp; rocks" />
+        <UIElement class="ptt-spacer" />
+        <Button id="ptt-veg-load" class="ptt-action-btn ptt-veg-action" text="Load selected" tooltip="Copy the selected plant or rock’s settings into this panel." />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Habitat" />
+        <Dropdown id="ptt-veg-habitat" class="ptt-grow" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Specimen" />
+        <Dropdown id="ptt-veg-specimen" class="ptt-grow" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Output" />
+        <Dropdown id="ptt-veg-output" class="ptt-grow" />
+      </UIElement>
+      <UIElement id="ptt-veg-pixels-row" class="ptt-field-row ptt-hidden">
+        <Label class="ptt-field-label" text="Resolution (px)" />
+        <IntField id="ptt-veg-pixels" class="ptt-grow" tooltip="Pixel art resolution from 32 to 256 pixels." />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Seed" />
+        <IntField id="ptt-veg-seed" class="ptt-grow" />
+        <Button id="ptt-veg-shuffle" class="ptt-action-btn ptt-veg-action" text="New seed" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Size" />
+        <Slider id="ptt-veg-size" class="ptt-grow property-slider" min="0.2" max="3" value="1" step="0.01" valuebubble="true" />
+        <FloatField id="ptt-veg-size-value" class="ptt-veg-value" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Detail" />
+        <Slider id="ptt-veg-detail" class="ptt-grow property-slider" min="0" max="1" value="0.65" step="0.01" valuebubble="true" tooltip="Adjust mesh and texture detail. Foliage density and pixel art resolution are separate settings." />
+        <FloatField id="ptt-veg-detail-value" class="ptt-veg-value" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Density" />
+        <Slider id="ptt-veg-density" class="ptt-grow property-slider" min="0.4" max="1.6" value="1" step="0.01" valuebubble="true" />
+        <FloatField id="ptt-veg-density-value" class="ptt-veg-value" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Shape" />
+        <Slider id="ptt-veg-shape" class="ptt-grow property-slider" min="0.5" max="1.5" value="1" step="0.01" valuebubble="true" />
+        <FloatField id="ptt-veg-shape-value" class="ptt-veg-value" />
+      </UIElement>
+      <Label class="ptt-heading" text="Growth &amp; seasons" />
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Start maturity" />
+        <Slider id="ptt-veg-maturity" class="ptt-grow property-slider" min="0" max="1" value="1" step="0.01" valuebubble="true" tooltip="Choose the starting stage. At 1 the plant is fully grown." />
+        <FloatField id="ptt-veg-maturity-value" class="ptt-veg-value" tooltip="Start below 1 to see growth in the scene." />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Grow time (s)" />
+        <IntField id="ptt-veg-growSeconds" class="ptt-veg-value" tooltip="Seconds from the starting stage to full maturity, up to 600. Use 0 to hold the starting stage." />
+        <Label id="ptt-veg-growth-hint" class="ptt-meta ptt-grow ptt-veg-status" text="" />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Start season" />
+        <Dropdown id="ptt-veg-season" class="ptt-grow" tooltip="Original keeps the specimen’s palette. With a timed year, Original starts in summer." />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Year length (s)" />
+        <IntField id="ptt-veg-yearSeconds" class="ptt-veg-value" tooltip="Seconds for a repeating cycle through all four seasons, up to 3600. Use 0 to hold the selected season." />
+        <Label id="ptt-veg-year-hint" class="ptt-meta ptt-grow ptt-veg-status" text="" />
+      </UIElement>
+      <UIElement class="ptt-row">
+        <Label class="ptt-heading" text="Style reference" />
+        <UIElement class="ptt-spacer" />
+        <Button id="ptt-veg-reference" class="ptt-action-btn ptt-veg-action" text="Choose image…" tooltip="Sample a palette from a PNG or JPEG. The recipe stores the palette and does not need the source file." />
+        <Button id="ptt-veg-clear" class="ptt-action-btn ptt-veg-action" text="Clear" tooltip="Restore the habitat palette." />
+      </UIElement>
+      <Label id="ptt-veg-reference-name" class="ptt-meta" text="Habitat palette" />
+      <UIElement id="ptt-veg-influence-row" class="ptt-field-row ptt-hidden">
+        <Label class="ptt-field-label" text="Palette influence" />
+        <Slider id="ptt-veg-influence" class="ptt-grow property-slider" min="0" max="1" value="0.8" step="0.01" valuebubble="true" />
+        <FloatField id="ptt-veg-influence-value" class="ptt-veg-value" />
+      </UIElement>
+      <UIElement class="ptt-row">
+        <Button id="ptt-veg-preview" class="ptt-action-btn ptt-veg-action" text="Preview" tooltip="View this specimen in Asset View." />
+        <Button id="ptt-veg-spawn" class="ptt-action-btn ptt-veg-action" text="Add to scene" tooltip="Create a new plant or rock at the scene origin." />
+        <Button id="ptt-veg-apply" class="ptt-action-btn ptt-veg-action" text="Apply to selected" tooltip="Replace the selected recipe with these settings." />
+        <Button id="ptt-veg-save" class="ptt-action-btn ptt-veg-action" text="Save preset" tooltip="Add this recipe to Stylized vegetation / Saved in the Preset Library." />
+        <Button id="ptt-veg-export" class="ptt-action-btn ptt-veg-action" text="Export sheet…" tooltip="Save the nine vegetation specimens and six detail studies as a PNG. Export the companion rock separately as a GLB." />
+        <Button id="ptt-veg-export-glb" class="ptt-action-btn ptt-veg-action" text="Export animated GLB…" tooltip="Save this specimen with its textures and wind animation." />
+      </UIElement>
+      <UIElement class="ptt-row">
+        <Label class="ptt-heading" text="Textures" />
+        <UIElement class="ptt-spacer" />
+        <Button id="ptt-veg-export-texture" class="ptt-action-btn ptt-veg-action" text="Export texture…" tooltip="Save the selected surface and channel as a PNG." />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Surface" />
+        <Dropdown id="ptt-veg-surface" class="ptt-grow" tooltip="Choose a single material or export all 16 together in one atlas." />
+      </UIElement>
+      <UIElement class="ptt-field-row">
+        <Label class="ptt-field-label" text="Channel" />
+        <Dropdown id="ptt-veg-channel" class="ptt-grow" tooltip="The packed map stores occlusion in red, roughness in green, metallic in blue and height in alpha." />
+      </UIElement>
+      <Label id="ptt-veg-status" class="ptt-meta ptt-veg-status" text="" />
     </UIElement>
   </ScrollView>
 

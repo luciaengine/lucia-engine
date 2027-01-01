@@ -74,9 +74,10 @@ public:
     std::string GetDescription() const override { return m_Description; }
     void Do() override;
     void Undo() override;
+    void Redo() override;
 
 private:
-    void ApplyRecipe(const std::string& json);
+    void ApplyRecipe(const std::string& json, bool replay);
 
     ECS::World* m_World = nullptr;
     ECS::EntityHandle m_Entity{};

@@ -1,6 +1,7 @@
 #include "Editor/Registries/EditorSceneCommands.h"
 
 #include "Logger/Logger.h"
+#include "UndoRedo/IEditorCommand.h"
 
 #include <utility>
 
@@ -35,6 +36,18 @@ void EditorSceneCommands::SetWorldStructureChangedHandler(WorldStructureChangedH
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
     m_NotifyWorldStructureChanged = std::move(handler);
+}
+
+void EditorSceneCommands::SetEntityHistoryFactory(EntityHistoryFactory factory)
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    m_EntityHistory = std::move(factory);
+}
+
+EditorSceneCommands::EntityHistoryFactory EditorSceneCommands::GetEntityHistoryFactory() const
+{
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    return m_EntityHistory;
 }
 
 void EditorSceneCommands::SetSelectEntityHandler(SelectEntityHandler handler)

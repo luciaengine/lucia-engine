@@ -125,6 +125,18 @@ target_include_directories(EditorSdkRegistryTests PRIVATE
 target_link_libraries(EditorSdkRegistryTests PRIVATE
     Engine EditorSDK GTest::gtest GTest::gtest_main)
 
+if(TARGET GePkgModule_ShadelandEditor AND TARGET GePkgModule_ProcThreeTreeEditor)
+    target_sources(EditorSdkRegistryTests PRIVATE
+        ShadelandPresetBrushTests.cpp
+        ${CMAKE_SOURCE_DIR}/Packages/shadeland/Editor/IslandPresetStroke.cpp
+        ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Editor/ProcThreeTreeLibraryDrop.cpp)
+    target_include_directories(EditorSdkRegistryTests PRIVATE
+        ${CMAKE_SOURCE_DIR}/Packages/shadeland/Native
+        ${CMAKE_SOURCE_DIR}/Packages/shadeland/Editor
+        ${CMAKE_SOURCE_DIR}/Packages/procthreetree/Editor)
+    target_link_libraries(EditorSdkRegistryTests PRIVATE ProcThreeTreeCore)
+endif()
+
 ge_set_output_tests(EditorSdkRegistryTests)
 ge_stage_runtime_dependencies(EditorSdkRegistryTests)
 # Compiles the editor's MaterialGraphNodeTypes.cpp, whose material palette comes

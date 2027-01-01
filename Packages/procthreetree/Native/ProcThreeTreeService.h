@@ -12,6 +12,7 @@
 #include "Physics/PhysicsTypes.h"
 #include "ProcThreeTreeComponent.h"
 #include "ProcThreeTreeTypes.h"
+#include "Stylized/PlantCycle.h"
 #include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/Handle.h"
 #include "Types/FlatMap.h"
@@ -83,6 +84,7 @@ struct ProcThreeTreeVariant
     uint64_t GeometryHash = 0;
     bool IsRigid = false;
     bool IsGrassTile = false;
+    PlantCycle Cycle;
     bool DisableLeafFlutter = false;
     uint64_t IdleSinceSweep = 0;
     Mathematics::BoundingBox Bounds{};
@@ -107,6 +109,7 @@ struct ProcThreeTreeRenderInfo
     uint64_t GeometryHash = 0;
     bool IsRigid = false;
     bool IsGrassTile = false;
+    PlantCycle Cycle;
     bool HasColliders = false;
     Mathematics::BoundingBox Bounds{};
     uint32_t VertexCount = 0;
@@ -136,6 +139,10 @@ struct ProcThreeTreeRuntimeState
     Mathematics::Quaternion ColliderRot = Mathematics::Quaternion::Identity();
     Mathematics::Vector3 ColliderScale{1.0f, 1.0f, 1.0f};
     bool HasColliderPose = false;
+    PlantCycle Cycle;
+    double ElapsedSeconds = 0;
+    float ColliderGrowth = -1;
+    Mathematics::Matrix3x3 LastAuthoredBasis = Mathematics::Matrix3x3::Identity();
     bool HasSubmittedTransform = false;
     Mathematics::WorldPosition LastSubmittedPos{};
     Mathematics::Matrix3x3 LastSubmittedBasis = Mathematics::Matrix3x3::Identity();

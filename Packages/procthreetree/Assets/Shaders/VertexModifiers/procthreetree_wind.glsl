@@ -7,6 +7,7 @@
 // @property vec4 windParams default=1,1,10,0
 // @property float useSceneWindVolumes default=1.0
 // @property float allowRootPin default=0.0
+// @property float plantMotion default=0.0
 
 #ifndef GE_IMPOSTOR_BAKE
 #include "Includes/weather_wind_resolve.glsl"
@@ -20,22 +21,47 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
 #if defined(GE_IMPOSTOR_BAKE)
     return position;
 #else
-    if (GE_FoliageShadowIsStill(inst))
+    // 0 is the catalog, 1 and 2 are free stems in 3D and on sprites.
+    // 3 fixes wood or stone, 4 and 5 attach flexible growth to that base.
+    bool attached = Props.plantMotion > 3.5;
+    bool planar = (Props.plantMotion > 1.5 && Props.plantMotion < 2.5) || Props.plantMotion > 4.5;
+    if ((!attached && Props.plantMotion > 2.5) || GE_FoliageShadowIsStill(inst))
         return position;
+    float mobility = 1.0;
+#ifdef HAS_UV1
+    if (planar && aUV1.x < 0.0)
+        return position;
+    if (attached)
+        mobility = clamp(aUV1.x, 0.0, 1.0);
+#endif
 
     // Props.windStrength: xyz = wind vector (strength * dir), w = strengthScale (0 disables).
     // Props.windParams: x = speed/frequency, y = flutter amount, z = tree height, w = base Y.
     float strengthScale = Props.windStrength.w;
     float heightScale = max(Props.windParams.z, 0.001);
     float baseY = Props.windParams.w;
+    // Pixel cards use one sample point per horizontal run. The two
+    // endpoints and both rows of corners receive the same integer shift.
+    vec3 rest = position;
+    float pitch = 0.0;
+#ifdef HAS_UV1
+    if (Props.plantMotion > 5.5)
+    {
+        pitch = max(aUV1.y, 1e-6);
+        position = vec3(0.0, baseY + mobility * heightScale, rest.z);
+    }
+#endif
     if (strengthScale < 0.0001)
     {
         if (GE_HasVegetationInteractions())
         {
             float flex = clamp(2.8 / max(heightScale, 0.8), 0.12, 1.0);
-            return GE_ApplyVegetationPush(position, inst, vec2(baseY, heightScale), flex);
+            vec3 pushed = GE_ApplyVegetationPush(position, inst, vec2(baseY, heightScale), flex * mobility);
+            if (pitch > 0.0)
+                return rest + vec3(round((pushed.x + 0.45 * (pushed.z - rest.z)) / pitch) * pitch, 0.0, 0.0);
+            return planar ? vec3(pushed.x + 0.45 * (pushed.z - position.z), pushed.y, position.z) : pushed;
         }
-        return position;
+        return rest;
     }
 
     mat3 basis = mat3(inst.modelMatrix);
@@ -78,13 +104,13 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
 #endif
 #ifdef HAS_UV1
     leafWeight = clamp(aUV1.x, 0.0, 1.0);
-    leafPhase = aUV1.y;
+    leafPhase = pitch > 0.0 ? rest.z * 50.0 / heightScale : aUV1.y;
 #endif
 
-    // Whole-tree sway pinned strictly at the root base and lower trunk collar.
+    // Taper motion toward each attachment as well as toward the ground.
     float h = clamp((position.y - baseY) / heightScale, 0.0, 1.0);
     float rootMask = smoothstep(0.08, 0.25, h) * (1.0 - rootPin);
-    float wSway = h * h * rootMask;
+    float wSway = h * h * rootMask * (attached ? 0.64 * mobility : 1.0);
     float swayAmp = windMag * wSway * min(1.0, heightScale * 0.55);
     float gust = sin(t * 1.72 + offset + dot(position.xz, vec2(0.35, 0.22)));
     float sway = swayAmp * (0.084 + 0.112 * gust + 0.047 * sin(t * 2.45 + position.y + offset));
@@ -100,6 +126,8 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
         vec2 perp = vec2(-windDir.y, windDir.x);
         float baseFlutterMask = smoothstep(0.04, 0.14, h) * (1.0 - rootPin);
         float fAmp = windMag * flutter * leafWeight * baseFlutterMask;
+        if (Props.plantMotion > 0.5)
+            fAmp *= min(heightScale, 1.0);
         float rain = clamp(GE_WEATHER_LIGHT.uClimate.x, 0.0, 1.0);
         float rainDip = 0.0;
         if (rain > 0.001)
@@ -114,9 +142,14 @@ vec3 ModifyVertex(vec3 position, InstanceData inst)
     if (GE_HasVegetationInteractions())
     {
         float flex = clamp(2.8 / max(heightScale, 0.8), 0.12, 1.0);
-        displaced = GE_ApplyVegetationPush(displaced, inst, vec2(baseY, heightScale), flex);
+        displaced = GE_ApplyVegetationPush(displaced, inst, vec2(baseY, heightScale), flex * mobility);
     }
 
+    // Retain painter order even when a gust or a nearby body pushes toward the camera.
+    if (planar)
+        displaced = vec3(displaced.x + (displaced.z - position.z) * 0.45, displaced.y, position.z);
+    if (pitch > 0.0)
+        return rest + vec3(round(displaced.x / pitch) * pitch, 0.0, 0.0);
     return displaced;
 #endif
 }

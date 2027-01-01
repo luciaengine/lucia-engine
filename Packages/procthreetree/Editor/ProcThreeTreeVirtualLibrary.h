@@ -2,6 +2,7 @@
 
 #include "Editor/Registries/EditorAssetsVirtualLibraryRegistry.h"
 #include "ProcThreeTreeTypes.h"
+#include "Types/Types.h"
 
 #include <atomic>
 #include <condition_variable>
@@ -15,6 +16,11 @@
 #include <thread>
 #include <unordered_set>
 #include <vector>
+
+namespace GameEngine::Editor
+{
+class UndoRedoService;
+}
 
 namespace GameEngine::ProcThreeTreeEditor
 {
@@ -31,6 +37,9 @@ public:
     ~ProcThreeTreeVirtualLibrary() override;
 
     void Shutdown();
+
+    /// Save a copy of the complete recipe in the current project's preset library.
+    static bool SaveVegetationPreset(std::string_view recipe, Editor::UndoRedoService* undo, std::string& error);
 
     std::string GetId() const override { return kLibraryId; }
     std::string GetLabel() const override { return "Preset Library"; }
@@ -71,6 +80,8 @@ private:
         };
         Kind Type = Kind::Thumbnail;
         std::string Name;
+        std::string Recipe;
+        std::string ThumbnailKey;
         int32_t CatalogId = -1;
         uint32_t Size = 512;
         uint64_t Seed = 1;
@@ -95,7 +106,8 @@ private:
     mutable std::condition_variable m_Cv;
     mutable std::deque<WorkItem> m_ThumbQueue;
     mutable std::deque<WorkItem> m_PreviewQueue;
-    mutable std::unordered_set<std::string> m_InFlightThumbs;
+    using ThumbnailCallback = std::function<void(const std::filesystem::path&)>;
+    mutable FastHashMap<std::string, std::vector<ThumbnailCallback>> m_ThumbnailCallbacks;
     mutable std::vector<std::thread> m_ThumbWorkers;
     mutable std::thread m_PreviewWorker;
     mutable bool m_Stop = false;

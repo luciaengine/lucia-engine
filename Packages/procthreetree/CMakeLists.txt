@@ -76,6 +76,29 @@ else()
 endif()
 
 add_library(ProcThreeTreeCore STATIC
+    Core/Stylized/AncientOak.cpp
+    Core/Stylized/Canopy.cpp
+    Core/Stylized/CherryGrove.cpp
+    Core/Stylized/GiantSequoia.cpp
+    Core/Stylized/FloweringCherry.cpp
+    Core/Stylized/ConceptColor.h
+    Core/Stylized/ConceptRules.h
+    Core/Stylized/MaterialStudy.cpp
+    Core/Stylized/MaterialStudy.h
+    Core/Stylized/PlantLighting.cpp
+    Core/Stylized/PlantBuilder.cpp
+    Core/Stylized/PlantBuilder.h
+    Core/Stylized/PlantCycle.h
+    Core/Stylized/PlantIllustration.cpp
+    Core/Stylized/PlantIllustration.h
+    Core/Stylized/Rock.cpp
+    Core/Stylized/Understory.cpp
+    Core/Stylized/VegetationSheet.cpp
+    Core/Stylized/Vegetation.cpp
+    Core/Stylized/Vegetation.h
+    Core/Stylized/VegetationPaint.cpp
+    Core/Stylized/VegetationPaint.h
+    Core/Stylized/VegetationStyle.cpp
     Core/ProcThreeTreeBranchWelder.cpp
     Core/ProcThreeTreeBranchWelder.h
     Core/ProcThreeTreeComponent.h
@@ -115,6 +138,7 @@ target_link_libraries(ProcThreeTreeCore
         nlohmann_json::nlohmann_json
     PRIVATE
         Image
+        Noise
         ProcThreeTreeUpstreamNative)
 
 # Optional Rust matsynth-ffi static library (MPL-2.0, isolated under Rust/).
@@ -193,12 +217,13 @@ endif()
 if(NOT EMSCRIPTEN AND BUILD_TESTING AND (GTest_FOUND OR TARGET GTest::gtest))
     add_executable(ProcThreeTreeTests
         Tests/ProcThreeTreeTests.cpp
+        Tests/StylizedVegetationTests.cpp
         Native/ProcThreeTreeService.cpp)
     set_target_properties(ProcThreeTreeTests PROPERTIES
         UNITY_BUILD OFF
         FOLDER "Tests/Packages")
     target_compile_features(ProcThreeTreeTests PRIVATE cxx_std_20)
-    target_include_directories(ProcThreeTreeTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Native")
+    target_include_directories(ProcThreeTreeTests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/Native" "${CMAKE_SOURCE_DIR}/Tests")
     target_link_libraries(ProcThreeTreeTests PRIVATE
         Engine
         ProcThreeTreeCore

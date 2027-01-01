@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Editor/Registries/EditorPanelRegistry.h"
 #include "ProcThreeTreeMatsynth.h"
 #include "ProcThreeTreeTypes.h"
 #include "UI/AssetBoundDockPanel.h"
@@ -10,6 +11,7 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -35,13 +37,16 @@ class UIElement;
 namespace GameEngine::ProcThreeTreeEditor
 {
 
-class ProcThreeTreeStudioPanel final : public Editor::AssetBoundDockPanel
+class VegetationPage;
+
+class ProcThreeTreeStudioPanel final : public Editor::AssetBoundDockPanel, public Editor::IPanelUndoRedo
 {
 public:
     ProcThreeTreeStudioPanel();
     ~ProcThreeTreeStudioPanel() override;
 
     void OnPostLayout() override;
+    void SetUndoRedoService(Editor::UndoRedoService* undo) override { m_Undo = undo; }
 
     /// Queues a tab + preset focus for the next bind/reconcile or active panel instance.
     static void RequestFocusPreset(const std::string& tabId, const std::string& presetName);
@@ -52,6 +57,8 @@ protected:
 
 private:
     void BindControls();
+    void BindVegetationPage();
+    void LoadSelectedVegetation();
     void PopulateDropdowns();
     void SwitchTab(const std::string& tabId);
     void RefreshCatalog();
@@ -69,7 +76,7 @@ private:
     void SelectCatalogPreset(const std::string& species);
     void SelectCatalogIndex(int index, bool extendRange, bool scrollIntoView, bool triggerPreview = true);
     void ScrollCatalogIndexIntoView(int index);
-    void RequestPresetPreview(const std::string& species);
+    void RequestPresetPreview(const std::string& species, const std::string& recipeJson = {});
     void UpdateSelectedCatalogClasses();
     void HandleCatalogKeyDown(UIEvent& e);
     void HandleCatalogSlotMouseDown(size_t slotIdx, UIEvent& e);
@@ -94,6 +101,8 @@ private:
     void ConsumePendingFocusPreset();
 
     // Controls
+    Editor::UndoRedoService* m_Undo = nullptr;
+    std::unique_ptr<VegetationPage> m_Vegetation;
     WeakRef<Label> m_LibCountLabel;
     WeakRef<ScrollView> m_LibScroll;
     WeakRef<SearchFieldWithFilter> m_LibSearchBar;

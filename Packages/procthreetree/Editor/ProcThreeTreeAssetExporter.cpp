@@ -10,6 +10,7 @@
 #include "ProcThreeTreeRuntime.h"
 #include "ProcThreeTreeThumbnails.h"
 #include "Rendering/Materials/MaterialDocument.h"
+#include "Types/Fnv1a.h"
 
 #include <nlohmann/json.hpp>
 
@@ -380,6 +381,18 @@ std::filesystem::path ProcThreeTreeAssetExporter::ResolvePresetPreviewGlbPath(co
     const std::string slug = SlugifyName(species);
     const std::string fileName = variant.empty() ? (slug + ".glb") : (slug + "_" + SlugifyName(variant) + ".glb");
     return ResolvePreviewCacheDir() / fileName;
+}
+
+std::string ProcThreeTreeAssetExporter::VegetationRecipeVariant(std::string_view recipe)
+{
+    return "stylized-" + std::to_string(Hashing::Fnv1a64(recipe));
+}
+
+std::string ProcThreeTreeAssetExporter::VegetationPreviewVariant(std::string_view recipe)
+{
+    // Bump when rendering changes for unchanged recipes. Saved presets and
+    // baked assets keep their project paths across preview revisions.
+    return "v2-" + VegetationRecipeVariant(recipe);
 }
 
 bool ProcThreeTreeAssetExporter::EnsurePresetPreviewGlb(const std::string& species,

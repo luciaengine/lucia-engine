@@ -101,9 +101,14 @@
     background-image: url("shadeland:Icons/shell.svg");
 }
 
+.shadeland-preset {
+    background-image: url("shadeland:Icons/preset.svg");
+}
+
 .shadeland-waterfall {
     background-image: url("shadeland:Icons/waterfall.svg");
 }
+
 .shadeland-erase {
     background-image: url("shadeland:Icons/erase.svg");
 }

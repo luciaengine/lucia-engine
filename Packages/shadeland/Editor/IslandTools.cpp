@@ -1,4 +1,5 @@
 #include "IslandTools.h"
+#include "IslandPresetStroke.h"
 
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
@@ -13,6 +14,7 @@
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/Label.h"
+#include "UndoRedo/CompoundScope.h"
 
 #include <algorithm>
 #include <memory>
@@ -33,7 +35,16 @@ struct Tool
 };
 
 constexpr Tool kTools[] = {
-    {"raise", "Raise", "Sculpt", 1}, {"lower", "Lower", "Sculpt", 2}, {"push", "Push", "Sculpt", 3}, {"smooth", "Smooth", "Sculpt", 4}, {"flatten", "Flatten", "Sculpt", 5}, {"cliff", "Cliff", "Sculpt", 6}, {"noise", "Roughen", "Sculpt", 7}, {"paint-sand", "Sand", "Paint", 8}, {"paint-grass", "Grass", "Paint", 8}, {"paint-rock", "Bare rock", "Paint", 8}, {"paint-auto", "Natural", "Paint", 8}, {"waterfall", "Waterfall", "Paint", 8}, {"rock", "Rock", "Place", 9}, {"stack", "Sea stack", "Place", 9}, {"palm", "Palm", "Place", 9}, {"tree", "Tree", "Place", 9}, {"bush", "Bush", "Place", 9}, {"plant", "Plant", "Place", 9}, {"shell", "Shell", "Place", 9}, {"erase", "Erase", "Place", 0}};
+    {"raise", "Raise", "Sculpt", 1}, {"lower", "Lower", "Sculpt", 2}, {"push", "Push", "Sculpt", 3},
+    {"smooth", "Smooth", "Sculpt", 4}, {"flatten", "Flatten", "Sculpt", 5}, {"cliff", "Cliff", "Sculpt", 6},
+    {"noise", "Roughen", "Sculpt", 7}, {"paint-sand", "Sand", "Paint", 8},
+    {"paint-grass", "Grass", "Paint", 8}, {"paint-rock", "Bare rock", "Paint", 8},
+    {"paint-auto", "Natural", "Paint", 8}, {"waterfall", "Waterfall", "Paint", 8},
+    {"rock", "Rock", "Place", 9},
+    {"stack", "Sea stack", "Place", 9}, {"palm", "Palm", "Place", 9}, {"tree", "Tree", "Place", 9},
+    {"bush", "Bush", "Place", 9}, {"plant", "Plant", "Place", 9}, {"shell", "Shell", "Place", 9},
+    {"preset", "Preset", "Place", 9}, {"erase", "Erase", "Place", 0}
+};
 
 struct Option
 {
@@ -46,6 +57,9 @@ constexpr Option kOptions[] = {{"Size", &Brush::Size, 0, 1}, {"Strength", &Brush
                                {"Density", &Brush::Density, 0, 1}, {"Cliff height", &Brush::CliffHeight, 1, 20}};
 
 Brush g_Brush;
+BrushPreset g_Preset;
+constexpr size_t kPresetTool = std::find_if(std::begin(kTools), std::end(kTools),
+                                            [](const Tool& tool) { return std::string_view(tool.Key) == "preset"; }) - std::begin(kTools);
 size_t g_Tool = 0;
 constexpr int kPaintGroup = 8;
 constexpr int kPlaceGroup = 9;
@@ -65,6 +79,13 @@ std::string ToolKeys(const Tool& tool)
 void SyncInspectors();
 void Select(size_t index)
 {
+    if (index == kPresetTool && g_Preset.Uri.empty())
+    {
+        const auto presets = LibraryPresets();
+        if (presets.empty())
+            return;
+        g_Preset = presets.front();
+    }
     if (kTools[index].Shortcut == kPaintGroup || kTools[index].Shortcut == kPlaceGroup)
         g_PaintTool = index;
     g_Tool = index;
@@ -75,10 +96,36 @@ void Select(size_t index)
 struct InspectorBrush
 {
     UIElement::WeakRef<Dropdown> Choice;
+    UIElement::WeakRef<Dropdown> Collection;
+    UIElement::WeakRef<Dropdown> Preset;
     std::array<UIElement::WeakRef<Slider>, std::size(kOptions)> Sliders;
     std::array<UIElement::WeakRef<FloatField>, std::size(kOptions)> Fields;
 };
 std::vector<InspectorBrush> g_Inspectors;
+
+void SetPresetOptions(Dropdown& collection, Dropdown& preset)
+{
+    const auto presets = LibraryPresets();
+    if (presets.empty())
+        return;
+    if (std::ranges::find(presets, g_Preset.Uri, &BrushPreset::Uri) == presets.end())
+        g_Preset = presets.front();
+    std::vector<Dropdown::Option> groups, choices;
+    int groupIndex = 0, choiceIndex = 0;
+    for (const auto& entry : presets)
+    {
+        if (groups.empty() || groups.back().value != entry.Group)
+            groups.push_back({entry.Group, entry.Group});
+        if (entry.Group != g_Preset.Group)
+            continue;
+        groupIndex = static_cast<int>(groups.size()) - 1;
+        if (entry.Uri == g_Preset.Uri)
+            choiceIndex = static_cast<int>(choices.size());
+        choices.push_back({entry.Uri, entry.Label});
+    }
+    collection.SetOptions(groups, groupIndex);
+    preset.SetOptions(choices, choiceIndex);
+}
 
 void SyncInspectors()
 {
@@ -86,6 +133,8 @@ void SyncInspectors()
     for (auto& controls : g_Inspectors)
     {
         controls.Choice.Get()->SetSelectedIndexWithoutNotify(static_cast<int>(g_Tool));
+        if (auto* preset = controls.Preset.Get(); preset && controls.Collection.Get() && preset->GetSelectedValue() != g_Preset.Uri)
+            SetPresetOptions(*controls.Collection.Get(), *preset);
         for (size_t i = 0; i < std::size(kOptions); ++i)
         {
             const float value = g_Brush.*kOptions[i].Field;
@@ -113,14 +162,15 @@ public:
             toolbar.RemoveAllChildren();
             Build(toolbar);
         }
-        if (m_Selected != g_Tool)
+        if (m_Selected != g_Tool || (g_Tool == kPresetTool && m_Preset != g_Preset.Uri))
         {
             if (m_Selected < std::size(kTools))
                 m_Buttons[m_Selected].Get()->RemoveClass("icon-active");
             m_Selected = g_Tool;
             const auto& tool = kTools[g_Tool];
             m_Buttons[g_Tool].Get()->AddClass("icon-active");
-            m_Name.Get()->SetText(tool.Label);
+            m_Preset = g_Preset.Uri;
+            m_Name.Get()->SetText(g_Tool == kPresetTool ? g_Preset.Label : tool.Label);
             for (size_t i = 0; i < std::size(kOptions); ++i)
             {
                 const auto field = kOptions[i].Field;
@@ -198,6 +248,7 @@ private:
     }
 
     size_t m_Selected = std::size(kTools);
+    std::string m_Preset;
     UIElement::WeakRef<> m_Host;
     UIElement::WeakRef<Label> m_Name;
     std::array<UIElement::WeakRef<Button>, std::size(kTools)> m_Buttons;
@@ -231,7 +282,10 @@ public:
     {
         if (std::string_view(g_Brush.Tool) == "waterfall")
             return "Waterfall  ·  Paint the top for automatic downhill flow  ·  +/- Width  ·  Shift-drag to erase";
-        m_Status = std::string(kTools[g_Tool].Label) + "  ·  +/- Size  ·  B Paint/Place  ·  V Erase  ·  Shift for alternate stroke";
+        if (g_Tool == kPresetTool)
+            m_Status = g_Preset.Label + "  ·  Right-click Shadeland to choose a preset  ·  +/- Size  ·  Shift erases painted presets";
+        else
+            m_Status = std::string(kTools[g_Tool].Label) + "  ·  +/- Size  ·  B Paint/Place  ·  V Erase  ·  Shift for alternate stroke";
         return m_Status;
     }
 
@@ -322,22 +376,37 @@ private:
             auto* runtime = static_cast<IslandPlugin*>(plugin);
             auto brush = g_Brush;
             brush.Seconds = seconds;
-            const auto revision = runtime->Paint(world.GetWorldId(), m_Entity, m_View.GetViewId(),
-                                                  island->Revision, brush, phase, m_X, m_Y, m_Shift);
-            if (revision != island->Revision)
+            InspectorContext context{};
+            context.World = &world;
+            context.Entity = m_Entity;
+            context.Undo = m_View.GetUndoRedoService();
+            context.ChangeNotifications = m_View.GetChangeNotifications();
+            const auto before = island->Revision;
+            PresetDab dab;
+            if (g_Tool == kPresetTool || kTools[g_Tool].Shortcut == kErase)
             {
-                InspectorContext context{};
-                context.World = &world;
-                context.Entity = m_Entity;
-                context.Undo = m_View.GetUndoRedoService();
-                context.ChangeNotifications = m_View.GetChangeNotifications();
-                CommitStroke(context, revision);
+                if (std::string_view(phase) == "down")
+                    m_Presets.Begin(context, g_Tool == kPresetTool ? g_Preset.Uri : std::string{});
+                brush.Spacing = m_Presets.Spacing();
+                brush.Placement = &dab;
+            }
+            const auto revision = runtime->Paint(world.GetWorldId(), m_Entity, m_View.GetViewId(),
+                                                  before, brush, phase, m_X, m_Y, m_Shift);
+            if (dab.Radius > 0)
+                m_Presets.Apply(context, dab);
+            if (std::string_view(phase) == "up" || std::string_view(phase) == "leave")
+            {
+                Editor::CompoundScope group(m_Presets.Changed() ? context.Undo : nullptr, "Paint Shadeland presets");
+                if (revision != before)
+                    CommitStroke(context, revision);
+                m_Presets.Commit(context);
             }
             break;
         }
     }
 
     BrushToolbar m_Toolbar;
+    IslandPresetStroke m_Presets;
     SceneViewController& m_View;
     ECS::EntityHandle m_Entity{};
     std::chrono::steady_clock::time_point m_LastWork{};
@@ -353,6 +422,24 @@ std::vector<ContextMenuManipulator::Item> Menu(const OpenColorPickerWindowFn&)
     for (size_t i = 0; i < std::size(kTools); ++i)
     {
         const auto& tool = kTools[i];
+        if (i == kPresetTool)
+        {
+            for (const auto& preset : LibraryPresets())
+            {
+                auto& item = items.emplace_back();
+                item.Path = "Place/Presets/" + preset.Group + "/" + preset.Label;
+                item.State = [uri = preset.Uri] {
+                    ContextMenuManipulator::ItemState state{};
+                    state.Checked = g_Tool == kPresetTool && g_Preset.Uri == uri;
+                    return state;
+                };
+                item.OnActivate = [preset] {
+                    g_Preset = preset;
+                    Select(kPresetTool);
+                };
+            }
+            continue;
+        }
         auto& item = items.emplace_back();
         item.Path = std::string(tool.Group) + "/" + tool.Label + " (" + ToolKeys(tool) + ")";
         item.State = [i] {
@@ -393,6 +480,40 @@ void AddBrushControls(UIElement* parent)
     auto& controls = g_Inspectors.emplace_back();
     controls.Choice = UIElement::MakeWeakRef(choice.get());
     InspectorUI::AddFieldRow(parent, "Tool", std::move(choice), kBrushKeys);
+    auto collection = std::make_unique<Dropdown>();
+    auto preset = std::make_unique<Dropdown>();
+    SetPresetOptions(*collection, *preset);
+    if (!preset->GetSelectedValue().empty())
+    {
+        collection->SetOnValueChanged([](const std::string& value) {
+            // SetOptions also signals selection when synchronizing a second
+            // inspector or choosing a preset from the Scene View menu.
+            if (value == g_Preset.Group)
+                return;
+            for (const auto& entry : LibraryPresets())
+                if (entry.Group == value)
+                {
+                    g_Preset = entry;
+                    Select(kPresetTool);
+                    break;
+                }
+        });
+        preset->SetOnValueChanged([](const std::string& value) {
+            if (value == g_Preset.Uri)
+                return;
+            for (const auto& entry : LibraryPresets())
+                if (entry.Uri == value)
+                {
+                    g_Preset = entry;
+                    Select(kPresetTool);
+                    break;
+                }
+        });
+        controls.Collection = UIElement::MakeWeakRef(collection.get());
+        controls.Preset = UIElement::MakeWeakRef(preset.get());
+        InspectorUI::AddFieldRow(parent, "Collection", std::move(collection), "Choose a habitat or your saved vegetation and rock presets.");
+        InspectorUI::AddFieldRow(parent, "Preset", std::move(preset), "Paint an editable object on dry land. Shift erases painted presets.");
+    }
     for (const auto& option : kOptions)
     {
         const auto change = [field = option.Field](float value) { g_Brush.*field = value; SyncInspectors(); };

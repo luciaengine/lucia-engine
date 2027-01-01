@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace GameEngine::ProcThreeTreeEditor
@@ -63,6 +64,12 @@ public:
     /// Returns the cached preview GLB path for a species + variant pair.
     static std::filesystem::path ResolvePresetPreviewGlbPath(const std::string& species,
                                                              const std::string& variant);
+
+    /// Persistent identifier for saved recipes and baked project assets.
+    static std::string VegetationRecipeVariant(std::string_view recipe);
+
+    /// Studio, drag previews and the Assets panel share a versioned cache entry.
+    static std::string VegetationPreviewVariant(std::string_view recipe);
 
     /// Generates and caches a self-contained PBR GLB preview if not already present on disk.
     static bool EnsurePresetPreviewGlb(const std::string& species,

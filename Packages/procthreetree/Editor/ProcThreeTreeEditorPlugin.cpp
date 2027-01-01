@@ -1,8 +1,5 @@
 #include "ProcThreeTreeEditorPlugin.h"
 
-#include "Components/Hierarchy.h"
-#include "Components/Name.h"
-#include "Components/Transform.h"
 #include "Core/Engine.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/World.h"
@@ -15,8 +12,6 @@
 #include "Editor/Registries/EditorSceneCommands.h"
 #include "InspectorRegistry.h"
 #include "Logger/Logger.h"
-#include "Mathematics/Quaternion.h"
-#include "Mathematics/Vector3.h"
 #include "Picking/EditorPickProviders.h"
 #include "PluginAPI/EnginePlugin.h"
 #include "ProcThreeTreeAssetExporter.h"
@@ -24,7 +19,6 @@
 #include "ProcThreeTreeComponent.h"
 #include "ProcThreeTreeDragPayload.h"
 #include "ProcThreeTreeInspector.h"
-#include "ProcThreeTreeRuntime.h"
 #include "ProcThreeTreeStudioPanel.h"
 #include "ProcThreeTreeViewportTools.h"
 #include "ProcThreeTreeVirtualLibrary.h"
@@ -36,7 +30,6 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
-#include <cstring>
 #include <memory>
 #include <mutex>
 
@@ -92,8 +85,33 @@ public:
             [](const InspectorContext& ctx) { BuildProcThreeTreeInspector(ctx); });
     }
 
+    void OnEditorAttach(const Editor::EditorHostServices& host) override
+    {
+        m_Host = host;
+    }
+
+    ActiveSelectionSnapshot StudioSelection(Editor::UndoRedoService* undo) const
+    {
+        if (m_Host.CanWriteScene && !m_Host.CanWriteScene())
+            return {};
+        ActiveSelectionSnapshot selection{EngineCore::GetInstance().GetPrimaryWorld(), {}, undo, m_Host.ChangeNotifications};
+        if (m_Host.SelectedEntityIds)
+        {
+            const auto entities = m_Host.SelectedEntityIds();
+            if (entities.size() == 1)
+                selection.Entity = ECS::EntityHandle::FromBits(entities.front());
+        }
+        return selection;
+    }
+
+    void OnSceneInvalidated() override
+    {
+        SetLastActiveSelection(nullptr, {}, nullptr);
+    }
+
     void OnEditorShutdown() override
     {
+        m_Host = {};
         UnregisterProcThreeTreeEditorPlugin();
     }
 
@@ -152,6 +170,9 @@ public:
             outParts.push_back(part);
         }
     }
+
+private:
+    Editor::EditorHostServices m_Host;
 };
 
 ProcThreeTreeEditorPlugin& GetPlugin()
@@ -162,6 +183,7 @@ ProcThreeTreeEditorPlugin& GetPlugin()
 
 bool s_Registered = false;
 ScopedSubscription s_ToolsMenuSub;
+ScopedSubscription s_StylizedMenuSub;
 std::shared_ptr<ProcThreeTreeVirtualLibrary> s_VirtualLibrary;
 
 } // namespace
@@ -181,6 +203,11 @@ ActiveSelectionSnapshot GetLastActiveSelection()
     return g_LastSelection;
 }
 
+ActiveSelectionSnapshot GetStudioSelection(Editor::UndoRedoService* undo)
+{
+    return GetPlugin().StudioSelection(undo);
+}
+
 UI::Interaction::DropFeedback CanDropLibrarySpecies(const Editor::SceneViewportCustomDrop& drop)
 {
     const auto* payload = drop.Request.payload.TryGet<ProcThreeTreeLibraryDragPayload>();
@@ -189,68 +216,6 @@ UI::Interaction::DropFeedback CanDropLibrarySpecies(const Editor::SceneViewportC
     if (!drop.World)
         return {false, "No world"};
     return {true, {}};
-}
-
-std::vector<ECS::EntityHandle> PerformDropLibrarySpecies(const Editor::SceneViewportCustomDrop& drop)
-{
-    const auto* payload = drop.Request.payload.TryGet<ProcThreeTreeLibraryDragPayload>();
-    if (!payload || !drop.World)
-        return {};
-
-    std::vector<std::string> speciesToSpawn;
-    if (!payload->SpeciesList.empty())
-        speciesToSpawn = payload->SpeciesList;
-    else if (!payload->Species.empty())
-        speciesToSpawn.push_back(payload->Species);
-    if (speciesToSpawn.empty())
-        return {};
-
-    const std::string overrides = payload->Variant.empty()
-        ? std::string("{}")
-        : (std::string("{\"habit\":\"") + payload->Variant + "\",\"variant\":\"" + payload->Variant + "\"}");
-
-    int32_t nextOrder = 0;
-    std::vector<ECS::EntityHandle> alive;
-    drop.World->GetAliveEntitiesSnapshot(alive);
-    for (const ECS::EntityHandle& e : alive)
-    {
-        if (const auto* existing = drop.World->GetComponent<Components::HierarchyOrder>(e))
-            nextOrder = std::max(nextOrder, existing->order + 1);
-    }
-
-    std::vector<ECS::EntityHandle> spawned;
-    spawned.reserve(speciesToSpawn.size());
-    for (size_t i = 0; i < speciesToSpawn.size(); ++i)
-    {
-        const std::string& species = speciesToSpawn[i];
-        if (species.empty())
-            continue;
-        std::string recipeJson;
-        std::string err;
-        if (!ProcThreeTree::ProcThreeTreeRuntime::Get().GetRecipeDefaults(species, overrides, recipeJson, err))
-            recipeJson = "{\"species\":\"" + species + "\",\"seed\":334}";
-
-        ECS::EntityHandle entity = drop.World->CreateEntity();
-        Components::Name name{};
-        std::strncpy(name.value, species.c_str(), sizeof(name.value) - 1u);
-        drop.World->AddComponent<Components::Name>(entity, name);
-        Mathematics::WorldPosition pos = drop.DropPosition;
-        pos.X += static_cast<double>(i) * 3.0;
-        drop.World->AddComponent<Components::Transform>(
-            entity,
-            Components::Transform::FromTRS(pos,
-                                           Mathematics::Quaternion::Identity(),
-                                           Mathematics::Vector3(1.0f, 1.0f, 1.0f)));
-        Components::HierarchyOrder order{};
-        order.order = nextOrder++;
-        drop.World->AddComponent<Components::HierarchyOrder>(entity, order);
-
-        Components::ProcThreeTree comp{};
-        ProcThreeTree::SetRecipeJson(comp, recipeJson);
-        drop.World->AddComponent<Components::ProcThreeTree>(entity, comp);
-        spawned.push_back(entity);
-    }
-    return spawned;
 }
 
 std::filesystem::path ResolveLibrarySpeciesPreviewModel(const UI::Interaction::DragPayload& payload)
@@ -263,8 +228,10 @@ std::filesystem::path ResolveLibrarySpeciesPreviewModel(const UI::Interaction::D
                                     : (!libPayload->SpeciesList.empty() ? libPayload->SpeciesList.front() : std::string{});
     if (species.empty())
         return {};
-    const std::filesystem::path glb = ProcThreeTreeAssetExporter::ResolvePresetPreviewGlbPath(
-        species, libPayload->Variant);
+    const auto variant = !libPayload->Recipes.empty() && !libPayload->Recipes.front().empty()
+        ? ProcThreeTreeAssetExporter::VegetationPreviewVariant(libPayload->Recipes.front())
+        : libPayload->Variant;
+    const std::filesystem::path glb = ProcThreeTreeAssetExporter::ResolvePresetPreviewGlbPath(species, variant);
     std::error_code ec;
     if (!std::filesystem::exists(glb, ec) || ec || std::filesystem::file_size(glb, ec) == 0 || ec)
         return {};
@@ -381,6 +348,11 @@ void RegisterProcThreeTreeEditorPlugin()
         {"Tools/Preset Library...", 0, []() {
              Editor::EditorPanelRegistry::Get().OpenPanel("ProcThreeTreeStudio");
          }, {}, {}, false});
+    s_StylizedMenuSub = Editor::EditorMenuRegistry::Get().RegisterMenuItem(
+        {"Tools/Stylized Vegetation and Rocks...", 0, []() {
+             ProcThreeTreeStudioPanel::RequestFocusPreset("stylized", {});
+             Editor::EditorPanelRegistry::Get().OpenPanel("ProcThreeTreeStudio");
+         }, {}, {}, false});
 
     Editor::SceneViewportDropAcceptor dropAcceptor{};
     dropAcceptor.CanDrop = &CanDropLibrarySpecies;
@@ -421,6 +393,7 @@ void UnregisterProcThreeTreeEditorPlugin()
         UI::Interaction::GetPayloadTypeId<ProcThreeTreeLibraryDragPayload>());
     UnregisterProcThreeTreeViewportTools();
     s_ToolsMenuSub = {};
+    s_StylizedMenuSub = {};
     SetLastActiveSelection(nullptr, {}, nullptr, nullptr);
 }
 

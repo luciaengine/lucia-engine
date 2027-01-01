@@ -260,6 +260,7 @@
 #include "PerformanceBudget/PerformanceBudgetPanel.h"
 #include "PerformanceBudget/PerformanceBudgetState.h"
 #include "UndoRedo/EntityComponentsEdit.h"
+#include "UndoRedo/EntityHistoryFactory.h"
 #include "Markups/MarkupEditorBridge.h"
 #include "Markups/MarkupEditorSurfaces.h"
 #include "SceneView/BuiltInSceneViewTools.h"
@@ -6265,6 +6266,7 @@ void EditorApplication::AttachPackagePanelConsumers()
                     EditorApplication::FindAssetViewPanelById(m_Docking.get(), EditorPanelIds::AssetViewSceneCopy))
                 sceneAssetViewPanel->SetAssetPreview(assetPath, show);
         });
+    Editor::EditorSceneCommands::Get().SetEntityHistoryFactory(Editor::MakeEntityHistory);
     Editor::EditorSceneCommands::Get().SetWorldStructureChangedHandler(
         [this](ECS::World* world) {
             if (m_ChangeNotifications && world)

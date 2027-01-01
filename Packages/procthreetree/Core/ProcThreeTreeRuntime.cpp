@@ -1,4 +1,5 @@
 #include "ProcThreeTreeRuntime.h"
+#include "Stylized/Vegetation.h"
 
 #include "Assets/ModelAsset.h"
 #include "Core/ApplicationPaths.h"
@@ -1109,6 +1110,8 @@ bool ProcThreeTreeRuntime::GetRecipeDefaults(std::string_view species, std::stri
 bool ProcThreeTreeRuntime::ResolveRecipe(std::string_view recipeJson, std::string& outResolvedJson,
                                          std::string& outError)
 {
+    if (IsVegetationRecipe(recipeJson))
+        return ResolveVegetation(recipeJson, outResolvedJson, outError);
     std::lock_guard<std::mutex> lock(m_Mutex);
     if (!EnsureInitializedLocked(outError))
         return false;
@@ -1129,6 +1132,8 @@ bool ProcThreeTreeRuntime::GetInspectorDescriptor(std::string_view recipeJson,
                                                   InspectorDescriptor& outDescriptor,
                                                   std::string& outError)
 {
+    if (IsVegetationRecipe(recipeJson))
+        return DescribeVegetation(recipeJson, outDescriptor, outError);
     if (TryBuildSpecialInspectorDescriptor(recipeJson, outDescriptor))
     {
         outError.clear();
@@ -1232,10 +1237,10 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
         const auto parsed = nlohmann::json::parse(recipeJson.begin(), recipeJson.end(), nullptr, false);
         if (parsed.is_object())
         {
-            const std::string assetKind = parsed.value("asset", "");
-            if (assetKind == "grassTile")
+            const auto assetKind = parsed.find("asset");
+            if (assetKind != parsed.end() && *assetKind == "grassTile")
                 return TryBuildGrassTileAsset(*this, recipeJson, options, outAsset, outError);
-            if (assetKind == "hangingPlant")
+            if (assetKind != parsed.end() && *assetKind == "hangingPlant")
                 return TryBuildHangingPlantAsset(*this, recipeJson, options, outAsset, outError);
         }
     }
@@ -1245,6 +1250,12 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
     {
         ApplyMatsynthOverrideIfRequested(recipeJson, options, outAsset);
         return true;
+    }
+
+    if (IsVegetationRecipe(recipeJson))
+    {
+        outError = nativeError;
+        return false;
     }
 
     std::lock_guard<std::mutex> lock(m_Mutex);
@@ -1705,6 +1716,8 @@ bool ProcThreeTreeRuntime::ExportAsset(std::string_view recipeJson, std::string_
                                        std::string_view optionsJson, ExportResult& outResult,
                                        std::string& outError)
 {
+    if (IsVegetationRecipe(recipeJson))
+        return ExportNativeAsset(recipeJson, format, optionsJson, outResult, outError);
     std::lock_guard<std::mutex> lock(m_Mutex);
     if (!EnsureInitializedLocked(outError))
         return false;
@@ -1816,6 +1829,8 @@ bool ProcThreeTreeRuntime::GetRecipeDefaults(std::string_view species, std::stri
 bool ProcThreeTreeRuntime::ResolveRecipe(std::string_view recipeJson, std::string& outResolvedJson,
                                          std::string& outError)
 {
+    if (IsVegetationRecipe(recipeJson))
+        return ResolveVegetation(recipeJson, outResolvedJson, outError);
     return ResolveNativeRecipe(recipeJson, outResolvedJson, outError);
 }
 
@@ -1823,6 +1838,8 @@ bool ProcThreeTreeRuntime::GetInspectorDescriptor(std::string_view recipeJson,
                                                   InspectorDescriptor& outDescriptor,
                                                   std::string& outError)
 {
+    if (IsVegetationRecipe(recipeJson))
+        return DescribeVegetation(recipeJson, outDescriptor, outError);
     if (TryBuildSpecialInspectorDescriptor(recipeJson, outDescriptor))
     {
         outError.clear();
@@ -1840,7 +1857,7 @@ bool ProcThreeTreeRuntime::GenerateAsset(std::string_view recipeJson, const Gene
 {
     {
         const auto parsed = nlohmann::json::parse(recipeJson.begin(), recipeJson.end(), nullptr, false);
-        if (parsed.is_object() && parsed.value("asset", "") == "grassTile")
+        if (parsed.contains("asset") && parsed["asset"] == "grassTile")
             return TryBuildGrassTileAsset(*this, recipeJson, options, outAsset, outError);
     }
     std::string fallbackReason;

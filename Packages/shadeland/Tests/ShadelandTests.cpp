@@ -225,6 +225,70 @@ TEST(Shadeland, StrafingPastACliffDoesNotRefocusTheWholeIsland)
     EXPECT_EQ(before, ground.FocusDistance());
 }
 
+TEST(Shadeland, LibraryBrushLeavesTerrainAndPropsUnchanged)
+{
+    IslandGround ground;
+    ground.Base.assign(1024 * 1024, 2.f);
+    ground.BasePaint.resize(512 * 512 * 4);
+    ground.Reset();
+    ground.Eye = {3, 10, 7};
+    ground.Forward = {0, -1, 0};
+    ground.Tangent = .5f;
+    ground.Distance = 10;
+    Brush brush;
+    brush.Tool = "preset";
+    ground.Input(brush, "down", .5f, .5f, false);
+    EXPECT_TRUE(ground.Input(brush, "up", .5f, .5f, false).empty());
+    EXPECT_EQ(ground.Heights, ground.Base);
+    EXPECT_TRUE(ground.Objects.empty());
+}
+
+TEST(Shadeland, LibraryBrushSamplesTerrainSpacesInstancesAndErasesUnderTheCursor)
+{
+    IslandGround ground;
+    ground.Base.assign(1024 * 1024, 2.f);
+    ground.BasePaint.resize(512 * 512 * 4);
+    ground.Reset();
+    ground.Eye = {3, 10, 7};
+    ground.Forward = {0, -1, 0};
+    ground.Tangent = .5f;
+    ground.Distance = 10;
+    PresetDab dab;
+    Brush brush;
+    brush.Tool = "preset";
+    brush.Placement = &dab;
+    brush.Spacing = 4;
+    const auto paint = [&](const char* phase, bool shift = false) { ground.Input(brush, phase, .5f, .5f, shift); };
+    paint("down");
+    EXPECT_FLOAT_EQ(dab.Position.x, 3);
+    EXPECT_FLOAT_EQ(dab.Position.y, 2);
+    EXPECT_FLOAT_EQ(dab.Position.z, -7);
+    EXPECT_FLOAT_EQ(dab.Scale, 1);
+    EXPECT_FALSE(dab.Erase);
+    paint("work");
+    EXPECT_EQ(dab.Radius, 0);
+    ground.Eye.x += 1;
+    paint("work");
+    EXPECT_EQ(dab.Radius, 0);
+    brush.Density = 1;
+    paint("work");
+    EXPECT_GT(dab.Radius, 0);
+    paint("up");
+    ground.Tide = 3;
+    paint("down");
+    EXPECT_EQ(dab.Radius, 0);
+    paint("up");
+    paint("down", true);
+    EXPECT_TRUE(dab.Erase);
+    EXPECT_GT(dab.Radius, 0);
+    paint("up");
+    brush.Tool = "erase";
+    paint("down");
+    EXPECT_TRUE(dab.Erase);
+    EXPECT_GT(dab.Radius, 0);
+    paint("up");
+}
+
 TEST(Shadeland, HoldingASculptBrushWorksWithoutMouseMotionAndUndoesAsOneStroke)
 {
     IslandGround ground;

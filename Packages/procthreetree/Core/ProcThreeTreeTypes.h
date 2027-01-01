@@ -175,6 +175,9 @@ struct MaterialParams
     bool HasCutWood = false;
     float Height = 10.0f;
     bool Unlit = false;
+    bool PixelArt = false;
+    bool FixedBase = false;
+    bool CustomPalette = false;
     // 0 = apply undersideMix to all backfaces; 1 = skip on petal tiles (v >= 0.5);
     // 2 = closeup tree mesh (skip on petal tiles v >= 0.5 && u >= 0.5).
     float PetalUvMode = 0.0f;
@@ -206,6 +209,7 @@ struct GenerationOptions
     bool GenerateColliders = true;
     std::string ColliderMode = "trunk";
     bool GenerateMaps = true;
+    bool AnimatePlantCycle = false;
 };
 
 /// Vertex attribute packing used by ProcThreeTree shaders:

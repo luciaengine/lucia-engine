@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -12,6 +13,8 @@
 
 namespace GameEngine::Editor
 {
+class EditorChangeNotifications;
+class IEditorCommand;
 
 /// Cross-package event describing lifecycle transitions of a project-scoped asset job.
 /// Keeps asset-generation packages (e.g. tripo-studio) decoupled from ai-assistant.
@@ -60,6 +63,11 @@ public:
     using RegisterAssetsHandler = std::function<size_t(const std::vector<std::filesystem::path>&)>;
     using AssetPreviewHandler = std::function<void(const std::filesystem::path&, bool)>;
     using WorldStructureChangedHandler = std::function<void(ECS::World*)>;
+    // Capture live entities for CommitAlreadyApplied (Created) or Execute (Deleted).
+    // Call only from the editor thread. The caller supplies the complete set of handles.
+    enum class EntityChange { Created, Deleted };
+    using EntityHistoryFactory = std::function<std::unique_ptr<IEditorCommand>(
+        EntityChange, std::string, ECS::World*, EditorChangeNotifications*, std::vector<ECS::EntityHandle>)>;
     using SelectEntityHandler = std::function<void(ECS::EntityHandle)>;
     using ApplyComponentPatchHandler = std::function<bool(
         std::string_view entityId, std::string_view componentName,
@@ -70,6 +78,8 @@ public:
     void SetRegisterAssetsHandler(RegisterAssetsHandler handler);
     void SetAssetPreviewHandler(AssetPreviewHandler handler);
     void SetWorldStructureChangedHandler(WorldStructureChangedHandler handler);
+    void SetEntityHistoryFactory(EntityHistoryFactory factory);
+    EntityHistoryFactory GetEntityHistoryFactory() const;
     void SetSelectEntityHandler(SelectEntityHandler handler);
     void SetApplyComponentPatchHandler(ApplyComponentPatchHandler handler);
     void SetAssetJobEventHandler(AssetJobEventHandler handler);
@@ -112,6 +122,7 @@ private:
     RegisterAssetsHandler m_RegisterAssets;
     AssetPreviewHandler m_SetAssetPreview;
     WorldStructureChangedHandler m_NotifyWorldStructureChanged;
+    EntityHistoryFactory m_EntityHistory;
     SelectEntityHandler m_SelectEntity;
     ApplyComponentPatchHandler m_ApplyComponentPatch;
     AssetJobEventHandler m_AssetJobEvent;

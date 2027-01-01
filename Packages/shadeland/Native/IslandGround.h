@@ -450,6 +450,8 @@ class IslandGround
 
     std::string Input(const Brush& brush, std::string_view phase, float x, float y, bool shift)
     {
+        if (brush.Placement)
+            *brush.Placement = {};
         if (phase == "leave" || phase == "up")
         {
             if (phase == "up" && m_Down && std::string_view(brush.Tool) == "waterfall")
@@ -533,6 +535,21 @@ class IslandGround
         }
         if (phase != "down" && travel < .01f && (phase != "work" || tool == "erase" || tool == "push"))
             return {};
+        if (tool == "preset")
+        {
+            const float scale = std::exp2(3.f * (brush.Size - Brush{}.Size));
+            const float spacing = shift ? .6f * r : brush.Spacing * scale * (1.2f - brush.Density);
+            if (phase != "down" && travel < spacing)
+                return {};
+            const float height = Height(hit.x, hit.z);
+            if (brush.Placement && (shift || (height >= Tide && std::abs(hit.y - height) < .1f)))
+            {
+                const float yaw = std::fmod(std::abs(hit.x * 19 + hit.z * 43), 6.28f);
+                *brush.Placement = {{hit.x, height, -hit.z}, r, scale, yaw, shift};
+                m_Last = hit;
+            }
+            return {};
+        }
         for (auto [name, lo, hi] : kPlace)
         {
             if (tool != name)
@@ -560,6 +577,8 @@ class IslandGround
                                                                                                                                                                            : brush.Strength;
         const auto delta = hit - m_Last;
         const int count = std::clamp(int(std::ceil(travel / (.6f * r))), 1, 3);
+        if (brush.Placement && tool == "erase")
+            *brush.Placement = {{hit.x, hit.y, -hit.z}, r, 1, 0, true};
         for (int i = 1; i <= count; ++i)
         {
             const auto pos = m_Last + delta * (float(i) / count);

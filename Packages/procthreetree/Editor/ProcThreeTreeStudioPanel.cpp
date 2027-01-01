@@ -17,6 +17,9 @@
 #include "ProcThreeTreeMatsynth.h"
 #include "ProcThreeTreeRuntime.h"
 #include "ProcThreeTreeThumbnails.h"
+#include "ProcThreeTreeVirtualLibrary.h"
+#include "Stylized/Vegetation.h"
+#include "Stylized/VegetationPage.h"
 #include "UI/Controls/Button.h"
 #include "UI/Controls/Dropdown.h"
 #include "UI/Controls/FloatField.h"
@@ -34,6 +37,7 @@
 #include "UI/UIEvents.h"
 #include "UI/UIManager.h"
 #include "UI/UIStyle.h"
+#include "UI/UiPostHandle.h"
 #include "UndoRedo/UndoRedoService.h"
 
 #include <nlohmann/json.hpp>
@@ -173,6 +177,8 @@ ProcThreeTreeStudioPanel::~ProcThreeTreeStudioPanel()
 void ProcThreeTreeStudioPanel::OnPostLayout()
 {
     AssetBoundDockPanel::OnPostLayout();
+    if (IsLayoutBound())
+        ConsumePendingFocusPreset();
     if (m_ActiveTab != "library")
         return;
     UpdateLibraryVirtualWindow(false);
@@ -200,13 +206,15 @@ void ProcThreeTreeStudioPanel::OnLayoutReconciled()
 
 void ProcThreeTreeStudioPanel::SetStatus(const std::string& msg)
 {
-    (void)msg;
+    if (m_ActiveTab == "stylized" && m_Vegetation)
+        m_Vegetation->SetStatus(msg);
 }
 
 void ProcThreeTreeStudioPanel::BindControls()
 {
     static constexpr const char* kPageScrollIds[] = {
         "ptt-page-library",
+        "ptt-page-stylized",
         "ptt-page-materials",
         "ptt-page-describe",
         "ptt-page-forest",
@@ -216,6 +224,8 @@ void ProcThreeTreeStudioPanel::BindControls()
     };
     for (const char* pageId : kPageScrollIds)
         AdoptScrollViewContent(FindById<ScrollView>(HashStringId(pageId)).Get());
+
+    BindVegetationPage();
 
     m_LibCountLabel = FindById<Label>("ptt-lib-count"_sid);
     m_LibScroll = FindById<ScrollView>("ptt-page-library"_sid);
@@ -317,6 +327,7 @@ void ProcThreeTreeStudioPanel::BindControls()
     // Tab buttons
     const std::pair<const char*, const char*> tabs[] = {
         {"ptt-tab-library", "library"},
+        {"ptt-tab-stylized", "stylized"},
         {"ptt-tab-materials", "materials"},
         {"ptt-tab-describe", "describe"},
         {"ptt-tab-forest", "forest"},
@@ -844,6 +855,50 @@ void ProcThreeTreeStudioPanel::BindControls()
     bindExport("ptt-exp-bake", "bake");
 }
 
+void ProcThreeTreeStudioPanel::BindVegetationPage()
+{
+    if (!m_Vegetation)
+        m_Vegetation = std::make_unique<VegetationPage>(*this);
+    m_Vegetation->Bind();
+    if (auto* button = FindById<Button>("ptt-veg-load"_sid).Get())
+        button->SetOnClick([this](UIEvent&) { LoadSelectedVegetation(); });
+    if (auto* button = FindById<Button>("ptt-veg-save"_sid).Get())
+        button->SetOnClick([this](UIEvent&) {
+            std::string error;
+            const bool saved = ProcThreeTreeVirtualLibrary::SaveVegetationPreset(m_Vegetation->Recipe(), m_Undo, error);
+            SetStatus(saved ? "Saved to Stylized vegetation / Saved." : error);
+        });
+    if (auto* button = FindById<Button>("ptt-veg-spawn"_sid).Get())
+        button->SetOnClick([this](UIEvent&) { SpawnSpecies(m_Vegetation->Species(), m_Vegetation->Recipe()); });
+    if (auto* button = FindById<Button>("ptt-veg-apply"_sid).Get())
+        button->SetOnClick([this](UIEvent&) {
+            ApplyRecipeToSelected(m_Vegetation->Recipe(), "Apply " + m_Vegetation->Species());
+        });
+    if (auto* button = FindById<Button>("ptt-veg-preview"_sid).Get())
+        button->SetOnClick([this](UIEvent&) {
+            SetStatus("Preparing preview…");
+            RequestPresetPreview(m_Vegetation->Species(), m_Vegetation->Recipe());
+        });
+}
+
+void ProcThreeTreeStudioPanel::LoadSelectedVegetation()
+{
+    const auto selection = GetStudioSelection(m_Undo);
+    if (selection.World && selection.Entity.IsValid() && selection.World->IsValid(selection.Entity))
+    {
+        if (const auto* plant = selection.World->GetComponent<Components::ProcThreeTree>(selection.Entity))
+        {
+            const std::string recipe = ProcThreeTree::GetRecipeJson(*plant);
+            if (ProcThreeTree::IsVegetationRecipe(recipe))
+            {
+                m_Vegetation->Load(recipe);
+                return;
+            }
+        }
+    }
+    SetStatus("Select one stylized plant or rock in the Hierarchy.");
+}
+
 void ProcThreeTreeStudioPanel::PopulateDropdowns()
 {
     std::string err;
@@ -897,9 +952,12 @@ void ProcThreeTreeStudioPanel::PopulateDropdowns()
 
 void ProcThreeTreeStudioPanel::SwitchTab(const std::string& tabId)
 {
+    if (m_ActiveTab != tabId)
+        ++m_PreviewRequestSeq;
     m_ActiveTab = tabId;
     const std::pair<const char*, const char*> pages[] = {
         {"ptt-page-library", "library"},
+        {"ptt-page-stylized", "stylized"},
         {"ptt-page-materials", "materials"},
         {"ptt-page-describe", "describe"},
         {"ptt-page-forest", "forest"},
@@ -909,6 +967,7 @@ void ProcThreeTreeStudioPanel::SwitchTab(const std::string& tabId)
     };
     const std::pair<const char*, const char*> btns[] = {
         {"ptt-tab-library", "library"},
+        {"ptt-tab-stylized", "stylized"},
         {"ptt-tab-materials", "materials"},
         {"ptt-tab-describe", "describe"},
         {"ptt-tab-forest", "forest"},
@@ -994,7 +1053,8 @@ void ProcThreeTreeStudioPanel::RefreshCatalog()
     std::string err;
     if (!ProcThreeTree::ProcThreeTreeRuntime::Get().FilterCatalog(q, res, err))
     {
-        SetStatus("Catalog error: " + err);
+        if (auto* label = m_LibCountLabel.Get())
+            label->SetText("Catalog error: " + err);
         return;
     }
 
@@ -1811,11 +1871,11 @@ void ProcThreeTreeStudioPanel::SelectCatalogIndex(int index, bool extendRange,
 
 void ProcThreeTreeStudioPanel::SpawnSpecies(const std::string& species, const std::string& recipeJson)
 {
-    const auto sel = GetLastActiveSelection();
-    ECS::World* world = ResolveActiveWorld(sel);
+    const auto sel = GetStudioSelection(m_Undo);
+    ECS::World* world = sel.World;
     if (!world)
     {
-        SetStatus("Select or open a scene first.");
+        SetStatus("Open an editable scene first.");
         return;
     }
     auto cmd = std::make_unique<CreateProcThreeTreeCommand>(
@@ -1828,19 +1888,24 @@ void ProcThreeTreeStudioPanel::SpawnSpecies(const std::string& species, const st
 void ProcThreeTreeStudioPanel::ApplyRecipeToSelected(const std::string& recipeJson,
                                                      const std::string& description)
 {
-    const auto sel = GetLastActiveSelection();
+    const auto sel = m_ActiveTab == "stylized" ? GetStudioSelection(m_Undo) : GetLastActiveSelection();
     if (!sel.World || !sel.Entity.IsValid() || !sel.World->IsValid(sel.Entity))
     {
-        SetStatus("Select an entity with a ProcThreeTree component first.");
+        SetStatus("Select one Preset Library object in the Hierarchy.");
         return;
     }
     auto* comp = sel.World->GetComponent<Components::ProcThreeTree>(sel.Entity);
     if (!comp)
     {
-        SetStatus("Selected entity has no ProcThreeTree component.");
+        SetStatus("Select an object with a Preset Library component.");
         return;
     }
     const std::string old = ProcThreeTree::GetRecipeJson(*comp);
+    if (old == recipeJson)
+    {
+        SetStatus("The selected object already uses these settings.");
+        return;
+    }
     if (sel.Undo)
         sel.Undo->Execute(std::make_unique<ModifyProcThreeTreeRecipeCommand>(
             sel.World, sel.Entity, old, recipeJson, description, sel.Notifications));
@@ -1851,6 +1916,9 @@ void ProcThreeTreeStudioPanel::ApplyRecipeToSelected(const std::string& recipeJs
         sel.World->AddComponentImmediate(sel.Entity, updated);
         NotifyProcThreeTreeChanged(sel.Notifications, sel.World, sel.Entity);
     }
+    if (sel.Notifications)
+        sel.Notifications->NotifyComponentChange<Components::ProcThreeTree>(
+            sel.World, sel.Entity, Editor::EditChangeKind::InspectorRebuild);
     SetStatus(description);
 }
 
@@ -1949,7 +2017,7 @@ void ProcThreeTreeStudioPanel::EnsurePreviewWorkerStarted()
     if (m_PreviewWorker.joinable())
         return;
     m_PreviewStop = false;
-    m_PreviewWorker = std::thread([this]() {
+    m_PreviewWorker = std::thread([this, post = GetPostHandle()]() {
         for (;;)
         {
             PreviewRequest req{};
@@ -2010,12 +2078,19 @@ void ProcThreeTreeStudioPanel::EnsurePreviewWorkerStarted()
             std::string err;
             if (!ProcThreeTreeAssetExporter::EnsurePresetPreviewGlb(
                     req.Species, req.Variant, req.RecipeJson, glbPath, &err))
+            {
+                if (req.Seq > 0u)
+                    post.Post([this, seq = req.Seq, err]() {
+                        if (seq == m_PreviewRequestSeq)
+                            SetStatus("Preview failed. " + err);
+                    });
                 continue;
+            }
 
             // Pre-warming only populates the disk cache; never churn the UI thread while scrolling.
             if (req.Seq > 0u)
             {
-                GetPostHandle().Post([this, seq = req.Seq, glbPath]() {
+                post.Post([this, seq = req.Seq, glbPath]() {
                     ApplyPreviewGlbOnUiThread(seq, glbPath);
                 });
             }
@@ -2044,11 +2119,13 @@ void ProcThreeTreeStudioPanel::ApplyPreviewGlbOnUiThread(uint64_t seq, const std
     EnsurePreviewSourceRegistered();
     Editor::EditorSceneCommands::Get().RegisterImportedAssets({glbPath});
     Editor::EditorSceneCommands::Get().SetAssetPreview(glbPath, true);
+    SetStatus("Preview sent to Asset View.");
 }
 
-void ProcThreeTreeStudioPanel::RequestPresetPreview(const std::string& species)
+void ProcThreeTreeStudioPanel::RequestPresetPreview(const std::string& species, const std::string& recipeJson)
 {
-    const std::string variant = GetActiveVariant();
+    const std::string variant =
+        recipeJson.empty() ? GetActiveVariant() : ProcThreeTreeAssetExporter::VegetationPreviewVariant(recipeJson);
     const uint64_t seq = ++m_PreviewRequestSeq;
     const std::filesystem::path cached =
         ProcThreeTreeAssetExporter::ResolvePresetPreviewGlbPath(species, variant);
@@ -2062,7 +2139,7 @@ void ProcThreeTreeStudioPanel::RequestPresetPreview(const std::string& species)
     EnsurePreviewWorkerStarted();
     {
         std::lock_guard<std::mutex> lock(m_PreviewMutex);
-        m_PendingPreview = PreviewRequest{seq, species, variant, {}};
+        m_PendingPreview = PreviewRequest{seq, species, variant, recipeJson};
     }
     m_PreviewCv.notify_one();
 }
@@ -2114,7 +2191,13 @@ void ProcThreeTreeStudioPanel::ConsumePendingFocusPreset()
         g_PendingFocusPreset.clear();
     }
     if (!tabId.empty())
-        m_ActiveTab = tabId;
+        SwitchTab(tabId);
+    if (tabId == "stylized")
+    {
+        if (!presetName.empty())
+            m_Vegetation->Load(presetName);
+        return;
+    }
     if (tabId == "materials" && !presetName.empty())
         m_SelectedMaterial = presetName;
     else if (!presetName.empty())

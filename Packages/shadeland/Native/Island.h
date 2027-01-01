@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ECS/Entity.h"
+#include "Mathematics/Vector3.h"
 #include "PluginAPI/EnginePlugin.h"
 
 #include <array>
@@ -71,6 +72,17 @@ inline constexpr LightingLook kLooks[] = {
     {"Storm", 14, .22f, 2, 1.8f, 1, 100, 44},
 };
 
+// The terrain evaluates the cursor in the render view. The editor owns any
+// library entities it places at these island-local coordinates.
+struct PresetDab
+{
+    Mathematics::Vector3 Position;
+    float Radius = 0;
+    float Scale = 1;
+    float Yaw = 0;
+    bool Erase = false;
+};
+
 struct Brush
 {
     const char* Tool = "raise";
@@ -79,6 +91,8 @@ struct Brush
     float Density = 0.5f;
     float CliffHeight = 6;
     float Seconds = .06f;
+    float Spacing = 1;
+    PresetDab* Placement = nullptr; // Optional synchronous result of Paint.
 };
 
 struct IslandPlugin : Plugins::IEnginePlugin

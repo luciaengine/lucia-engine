@@ -2134,3 +2134,21 @@ TEST(ProcThreeTreeBranchWelderTest, PreservedVertexColorsPackJointWeightIntoAlph
             << "Expected welded vertex-colored collar vertices to pack (1 - jointWeight) into Color0.a";
     }
 }
+
+TEST(StylizedVegetation, NativeRecipeCreatesAnimatedParts)
+{
+    constexpr auto kRecipe = R"({"kind":"stylized","specimen":0,"species":"Ancient oak","seed":137,"output":"model"})";
+    GenerationOptions options;
+    options.GenerateLODs = false;
+    GeneratedAsset asset;
+    std::string reason;
+    std::string error;
+    ASSERT_TRUE(TryGenerateAssetNative(kRecipe, options, asset, reason, error)) << reason << error;
+    EXPECT_EQ(asset.Kind, "stylized");
+    EXPECT_FALSE(asset.Wood.Vertices.empty());
+    EXPECT_FALSE(asset.Foliage.Vertices.empty());
+    EXPECT_TRUE(asset.BarkMaps.HasData());
+    EXPECT_TRUE(asset.LeafMaps.HasData());
+    EXPECT_EQ(asset.Foliage.TexCoords1.size(), asset.Foliage.Vertices.size() * 2);
+    EXPECT_FALSE(asset.Colliders.empty());
+}
