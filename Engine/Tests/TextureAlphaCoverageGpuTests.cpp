@@ -1990,6 +1990,70 @@ TEST_F(TextureCoverageGPU, ShutdownWaitsForUploadJobsStillRunning)
     EXPECT_TRUE(Access::UploadJobsIdle(m_Textures)) << "Shutdown returned with an upload job still running";
 }
 
+TEST_F(TextureCoverageGPU, UnregisterDropsPendingBindsBeforeGuidReuse)
+{
+    using Access = Engine::Renderer::TextureCoverageUploadTestAccess;
+    const auto path = Image();
+    const GUID texture = Register(path, false);
+    auto decoded = MakeShared<TextureAsset>(texture, path);
+    ASSERT_TRUE(decoded->Load());
+
+    const StringId slot = HashStringId("albedoMap");
+    const GUID material = GUID::Generate();
+    const GUID other = GUID::Generate();
+    ASSERT_NE(RegisterStreamingMaterial(material, "OldMaterial"), nullptr);
+    auto* survivor = RegisterStreamingMaterial(other, "SharedTexture");
+    ASSERT_NE(survivor, nullptr);
+    Access::Queue(m_Textures, texture, material, decoded, slot);
+    m_Textures.ScheduleMaterialTextureLoad(texture, other, slot);
+    ASSERT_EQ(m_Textures.PendingMaterialTextureBindCount(), 2u);
+
+    // Mirror the registry's pre-unregister callback before reusing the GUID.
+    m_Textures.OnMaterialUnregistered(material);
+    m_Materials.Unregister(material);
+    EXPECT_TRUE(m_Textures.IsMaterialTextureBindingComplete(material));
+    EXPECT_EQ(m_Textures.PendingMaterialTextureBindCount(), 1u);
+    auto* replacement = RegisterStreamingMaterial(material, "Replacement");
+    ASSERT_NE(replacement, nullptr);
+    m_Textures.FlushPendingUploads();
+
+    const TextureHandle uploaded = Access::Cached(m_Textures, texture);
+    ASSERT_TRUE(uploaded.IsValid());
+    EXPECT_EQ(survivor->GetTexture(slot), uploaded);
+    EXPECT_FALSE(replacement->GetTexture(slot).IsValid());
+}
+
+TEST_F(TextureCoverageGPU, ClearingASlotDropsOnlyItsPendingBind)
+{
+    using Access = Engine::Renderer::TextureCoverageUploadTestAccess;
+    const auto path = Image();
+    const GUID texture = Register(path, false);
+    auto decoded = MakeShared<TextureAsset>(texture, path);
+    ASSERT_TRUE(decoded->Load());
+
+    const StringId cleared = HashStringId("albedoMap");
+    const StringId kept = HashStringId("normalMap");
+    const GUID material = GUID::Generate();
+    auto* bound = RegisterStreamingMaterial(material, "ClearWhileLoading");
+    ASSERT_NE(bound, nullptr);
+    m_Textures.BindAwaitedTexture(bound, cleared);
+    m_Textures.TrackMaterialTextureRefForTesting(material, cleared, texture);
+    Access::Queue(m_Textures, texture, material, decoded, cleared);
+    m_Textures.ScheduleMaterialTextureLoad(texture, material, kept);
+    ASSERT_EQ(m_Textures.PendingMaterialTextureBindCount(), 2u);
+
+    MaterialDocument doc{};
+    doc.textures["albedoMap"] = "";
+    m_Textures.UpdateMaterialTextures(material, doc);
+    EXPECT_EQ(m_Textures.PendingMaterialTextureBindCount(), 1u);
+    m_Textures.FlushPendingUploads();
+
+    const TextureHandle uploaded = Access::Cached(m_Textures, texture);
+    ASSERT_TRUE(uploaded.IsValid());
+    EXPECT_EQ(bound->GetTexture(kept), uploaded);
+    EXPECT_FALSE(bound->GetTexture(cleared).IsValid());
+}
+
 // A second assign to a slot supersedes a first whose load has not landed yet: the first texture's
 // upload (here a landed job result queued for the drain) must not bind over the second.
 TEST_F(TextureCoverageGPU, ALaterAssignSupersedesAnEarlierOneStillLoading)

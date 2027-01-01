@@ -438,7 +438,7 @@ class TextureService
     void BindMaterialTextureRef(Material* mat, const GUID& matGuid, StringId slotName,
                                 const GUID& texGuid, std::optional<float> maskCutoff);
 
-    // Drop the tracked edge for one material slot (the slot was cleared).
+    // Drop a cleared slot's pending bind and its tracked texture reference.
     void UntrackMaterialTextureRef(const GUID& matGuid, StringId slotName);
 
     // Resolve embedded texture references ("__embedded:N") on a material using
@@ -488,7 +488,7 @@ class TextureService
     // IDevice::DebugDescribeTexture (only Metal does).
     void DebugEnumerateResidentTextures(const std::function<void(const ResidentTextureInfo&)>& fn) const;
 
-    // Drop all reference tracking for a material being unregistered (installed
+    // Drop pending binds and references for a material being unregistered (installed
     // as the MaterialRegistry pre-unregister callback).
     void OnMaterialUnregistered(const GUID& matGuid);
 
@@ -795,6 +795,7 @@ class TextureService
     // Record a material-references-texture edge for hot-reload propagation.
     // Caller must hold m_PendingTexturesMutex.
     void TrackMaterialTextureRefLocked(const GUID& matGuid, StringId slotName, const GUID& texGuid);
+    void DropPendingMaterialBindsLocked(const GUID& matGuid, std::optional<StringId> slotName);
     void UntrackMaterialTextureRefLocked(const GUID& matGuid, StringId slotName);
     void UntrackAllMaterialTextureRefsLocked(const GUID& matGuid);
     void UntrackTextureFromAllMaterialsLocked(const GUID& texGuid);

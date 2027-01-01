@@ -998,10 +998,7 @@ void TextureService::BindMaterialTextureSlot(Material* mat, const GUID& matGuid,
     // left queued, that load would land later and overwrite the slot with the old texture.
     {
         std::lock_guard lock(m_PendingTexturesMutex);
-        m_PendingTextureBinds.erase(
-            std::remove_if(m_PendingTextureBinds.begin(), m_PendingTextureBinds.end(),
-                [&](const PendingTextureBind& b) { return b.MaterialGuid == matGuid && b.SlotName == slotName; }),
-            m_PendingTextureBinds.end());
+        DropPendingMaterialBindsLocked(matGuid, slotName);
     }
     ApplyTextureFilterMeta(mat, slotName, texGuid);
     // Tag before the upload reads the metadata: color space, cook usage, then the Mask coverage
@@ -1072,10 +1069,9 @@ void TextureService::UntrackMaterialTextureRef(const GUID& matGuid, StringId slo
 
 void TextureService::OnMaterialUnregistered(const GUID& matGuid)
 {
-    // Drop tracking entries so a future texture eviction doesn't try to
-    // rebind a freed Material* (Find() would return nullptr but the
-    // reverse-map walk would still cost cycles per evict).
+    // A later registration can reuse this GUID before the upload completes.
     std::lock_guard lock(m_PendingTexturesMutex);
+    DropPendingMaterialBindsLocked(matGuid, std::nullopt);
     m_EmbeddedSlotsByMaterial.erase(matGuid);
     UntrackAllMaterialTextureRefsLocked(matGuid);
 }
@@ -3770,8 +3766,7 @@ void TextureService::ScheduleEmbeddedUploadJob(const GUID& derivedGuid, const GU
         if (m_UploadJobsStopped)
             return;
         // This bind supersedes any earlier one for the slot that still waits on its load.
-        std::erase_if(m_PendingTextureBinds, [&](const PendingTextureBind& b)
-                      { return b.MaterialGuid == matGuid && b.SlotName == slotName; });
+        DropPendingMaterialBindsLocked(matGuid, slotName);
         m_PendingTextureBinds.push_back({matGuid, slotName, derivedGuid, /*Embedded=*/true});
         epoch = m_TextureEpochByGuid[derivedGuid];
         // One job per content key: every model that embeds the same bytes waits on it.
@@ -3977,8 +3972,7 @@ bool TextureService::BindEmbeddedImage(Material* mat, StringId slotName, const G
         if (mat->IsTextureAwaited(slotName) || !mat->HasTextureSlot(slotName))
         {
             std::lock_guard lock(m_PendingTexturesMutex);
-            std::erase_if(m_PendingTextureBinds, [&](const PendingTextureBind& b)
-                          { return b.MaterialGuid == matGuid && b.SlotName == slotName; });
+            DropPendingMaterialBindsLocked(matGuid, slotName);
         }
         BindCachedMaterialTexture(mat, slotName, shared);
         return true;
@@ -4428,10 +4422,19 @@ void TextureService::TrackMaterialTextureRefLocked(const GUID& matGuid, StringId
     }
 }
 
+void TextureService::DropPendingMaterialBindsLocked(const GUID& matGuid, std::optional<StringId> slotName)
+{
+    // Other slots and materials can still need the same upload.
+    std::erase_if(m_PendingTextureBinds, [&](const PendingTextureBind& bind)
+                  { return bind.MaterialGuid == matGuid && (!slotName || bind.SlotName == *slotName); });
+}
+
 void TextureService::UntrackMaterialTextureRefLocked(const GUID& matGuid, StringId slotName)
 {
     if (matGuid.IsNull())
         return;
+    // Embedded image binds can wait without a tracked asset reference.
+    DropPendingMaterialBindsLocked(matGuid, slotName);
     auto matIt = m_MaterialTextureRefs.find(matGuid);
     if (matIt == m_MaterialTextureRefs.end())
         return;
