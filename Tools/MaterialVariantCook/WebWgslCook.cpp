@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <fstream>
+#include <iostream>
+#include <nlohmann/json.hpp>
 #include <string>
 #include <unordered_map>
 
@@ -93,6 +95,67 @@ bool CookStage(const WebWgslCookRequest& request, const fs::path& interpreter, c
     return ReadBytes(request.ScratchDir / (stem + ".wgsl"), outWgsl, outError);
 }
 
+bool SaveStages(const WebWgslCookRequest& request, std::vector<uint8_t> vertexWgsl,
+                std::vector<uint8_t> fragmentWgsl, std::string& outError)
+{
+    if (vertexWgsl.empty() || fragmentWgsl.empty())
+    {
+        outError = "Missing translated shader stage";
+        return false;
+    }
+    // SPIR-V: the package is rewritten with its own SPIR-V chunks intact and
+    // the freshly cooked WGSL added beside them.
+    Rendering::ShaderPackage pkg{};
+    if (!Rendering::LoadShaderPkg(request.PackagePath.string(), Rendering::ShaderSourceKind::SpirV,
+                                  pkg, &outError))
+        return false;
+
+    std::unordered_map<std::string, std::vector<uint8_t>> wgslBytes;
+    wgslBytes["vs"] = std::move(vertexWgsl);
+    wgslBytes["fs"] = std::move(fragmentWgsl);
+    return Rendering::SaveShaderPkg(request.PackagePath, pkg.meta, pkg.stageBytes,
+                                    pkg.cacheInfoJson, &outError, wgslBytes);
+}
+
+// Keep all source and translated files in the invocation's private scratch
+// directories. The persistent cache is never enumerated for packaging.
+bool TranslatePreview(const std::vector<WebWgslCookRequest>& requests, size_t jobs,
+                      const fs::path& cache, std::string& error)
+{
+    const auto python = FindPythonExecutable();
+    if (python.Executable.empty())
+    {
+        error = python.Error + " " + kPythonFix;
+        return false;
+    }
+    auto rows = nlohmann::json::array();
+    for (const auto& r : requests)
+    {
+        if (!WriteTextFile(r.ScratchDir / "stage.vert", r.VertexSource, error) ||
+            !WriteTextFile(r.ScratchDir / "stage.frag", r.FragmentSource, error))
+            return false;
+        auto roots = nlohmann::json::array();
+        for (const auto& root : r.IncludeRoots)
+            roots.push_back(PathToUtf8(root));
+        rows.push_back({{"dir", PathToUtf8(r.ScratchDir)}, {"name", r.DebugName},
+                        {"defines", r.Defines}, {"roots", std::move(roots)}});
+    }
+    const auto& first = requests.front();
+    const auto manifest = first.ScratchDir / "batch.json";
+    if (!WriteTextFile(manifest, rows.dump(), error))
+        return false;
+    const auto helper = first.ShaderCookScript.parent_path() / "preview_material_stages.py";
+    const auto result = RunProcessCaptured(PathToUtf8(python.Executable),
+        {PathToUtf8(helper), PathToUtf8(manifest), PathToUtf8(cache), std::to_string(jobs)});
+    if (result.exitCode != 0)
+    {
+        error = "Preview stage translation failed: " + result.output;
+        return false;
+    }
+    std::cout << result.output;
+    return true;
+}
+
 } // namespace
 
 bool CookWebWgslIntoPackage(const WebWgslCookRequest& request, std::string& outError)
@@ -111,27 +174,24 @@ bool CookWebWgslIntoPackage(const WebWgslCookRequest& request, std::string& outE
     if (!CookStage(request, python.Executable, "fs", request.FragmentSource, ".frag", fragmentWgsl, outError))
         return false;
 
-    // SPIR-V: the package is rewritten with its own SPIR-V chunks intact and
-    // the freshly cooked WGSL added beside them.
-    Rendering::ShaderPackage pkg{};
-    if (!Rendering::LoadShaderPkg(request.PackagePath.string(), Rendering::ShaderSourceKind::SpirV,
-                                  pkg, &outError))
-        return false;
-
-    std::unordered_map<std::string, std::vector<uint8_t>> wgslBytes;
-    wgslBytes["vs"] = std::move(vertexWgsl);
-    wgslBytes["fs"] = std::move(fragmentWgsl);
-    return Rendering::SaveShaderPkg(request.PackagePath, pkg.meta, pkg.stageBytes,
-                                    pkg.cacheInfoJson, &outError, wgslBytes);
+    return SaveStages(request, std::move(vertexWgsl), std::move(fragmentWgsl), outError);
 }
 
 namespace
 {
 // One request of a batch: its error, empty when it cooked. A cooked request's scratch is removed.
-std::string CookBatchRequest(const WebWgslCookRequest& request)
+std::string CookBatchRequest(const WebWgslCookRequest& request, bool preview)
 {
     std::string error;
-    if (!CookWebWgslIntoPackage(request, error))
+    if (preview)
+    {
+        std::vector<uint8_t> vertex, fragment;
+        if (!ReadBytes(request.ScratchDir / "vert.wgsl", vertex, error) ||
+            !ReadBytes(request.ScratchDir / "frag.wgsl", fragment, error) ||
+            !SaveStages(request, std::move(vertex), std::move(fragment), error))
+            return error;
+    }
+    else if (!CookWebWgslIntoPackage(request, error))
         return error.empty() ? std::string("WGSL cook failed") : error;
     std::error_code ec;
     fs::remove_all(request.ScratchDir, ec);
@@ -139,11 +199,22 @@ std::string CookBatchRequest(const WebWgslCookRequest& request)
 }
 } // namespace
 
-std::vector<std::string> CookWebWgslBatch(const std::vector<WebWgslCookRequest>& requests, size_t jobs)
+std::vector<std::string> CookWebWgslBatch(const std::vector<WebWgslCookRequest>& requests, size_t jobs,
+                                          const fs::path& stageCache)
 {
     std::vector<std::string> errors(requests.size());
+    if (!stageCache.empty() && !requests.empty())
+    {
+        std::string error;
+        if (!TranslatePreview(requests, jobs, stageCache, error))
+        {
+            std::fill(errors.begin(), errors.end(), "Preview batch aborted");
+            errors.front() = std::move(error);
+            return errors;
+        }
+    }
     RunOnCookWorkers(requests.size(), jobs,
-                     [&](size_t index) { errors[index] = CookBatchRequest(requests[index]); });
+                     [&](size_t index) { errors[index] = CookBatchRequest(requests[index], !stageCache.empty()); });
     return errors;
 }
 

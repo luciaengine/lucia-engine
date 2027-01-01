@@ -168,6 +168,7 @@ struct Options
     std::vector<fs::path> PackageShaders;
     std::vector<ScanRoot> ScanRoots;
     fs::path ShaderCookScript;
+    fs::path WebStageCache;
     bool Verify = false;
     bool Web = false;
     // How many variants compile, and under --web translate, at once; 0 = one per hardware thread.
@@ -592,6 +593,10 @@ bool ParseOptions(const std::vector<std::string>& args, Options& out, std::strin
             if (!value(alias)) return false;
             out.ScanRoots.back().GivenAlias = std::move(alias);
         }
+        else if (arg == "--web-stage-cache")
+        {
+            if (!value(out.WebStageCache)) return false;
+        }
         else if (arg == "--shadercook")
         {
             if (!value(out.ShaderCookScript)) return false;
@@ -720,6 +725,11 @@ bool ParseOptions(const std::vector<std::string>& args, Options& out, std::strin
     if (!fs::is_directory(out.EngineShaders))
     {
         error = "not a directory: " + PathToUtf8(out.EngineShaders);
+        return false;
+    }
+    if (!out.WebStageCache.empty() && !out.Web)
+    {
+        error = "--web-stage-cache requires --web";
         return false;
     }
     if (out.Web && out.ShaderCookScript.empty())
@@ -1412,7 +1422,7 @@ void PrintUsage(std::ostream& out)
     out << "usage: MaterialVariantCook --project <dir> --engine-shaders <dir>\n"
            "                           [--cache <dir>] [--package-shaders <dir>]...\n"
            "                           [--scan <dir> [--scan-alias <alias>]]...\n"
-           "                           [--verify] [--web --shadercook <path>]\n"
+           "                           [--verify] [--web --shadercook <path> [--web-stage-cache <dir>]]\n"
            "                           [--particle-row <variant>] [--jobs <count>]\n"
            "                           [--reuse-cache <dir>] [--world-pass-reach <file>]\n"
            "                           [--mesh-layouts <file>] [--imported-materials <file>]\n"
@@ -1570,7 +1580,7 @@ int RunCook(const std::vector<std::string>& args)
 
         // BuildMaterialToShaderPackage has validated this content key and its
         // include dependencies, so variants that share a package share its
-        // translation: it runs once in this run and is never taken from a prior one.
+        // translation. A preview may also reuse individual validated stages.
         if (const size_t* shared = wgslRequestByPackage.Find(outcome.PackagePath))
         {
             outcome.WgslRequest = *shared;
@@ -1595,7 +1605,7 @@ int RunCook(const std::vector<std::string>& args)
         std::cout << "MaterialVariantCook: translating " << wgslRequests.size() << " WGSL program(s) on "
                   << std::min(jobs, wgslRequests.size()) << " worker(s)\n"
                   << std::flush;
-    const std::vector<std::string> wgslErrors = Tools::CookWebWgslBatch(wgslRequests, jobs);
+    const std::vector<std::string> wgslErrors = Tools::CookWebWgslBatch(wgslRequests, jobs, options.WebStageCache);
 
     size_t cooked = 0;
     size_t webTranslationsReused = 0;

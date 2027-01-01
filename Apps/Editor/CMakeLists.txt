@@ -1685,6 +1685,11 @@ if(EMSCRIPTEN)
 		# Limit that pool independently of the build system's parallelism.
 		set(GE_WEB_EDITOR_MATERIAL_JOBS "" CACHE STRING "Concurrent web editor material cooks (empty uses tool default)")
 		set(_ge_webeditor_cook_jobs)
+		set(_ge_webeditor_stage_dependency)
+		if(GE_WEB_MANAGED_EDITOR AND GE_WEB_EDITOR_PREVIEW_LINK)
+			list(APPEND _ge_webeditor_cook_jobs --web-stage-cache ${CMAKE_BINARY_DIR}/WebEditorStageCache)
+			set(_ge_webeditor_stage_dependency ${CMAKE_SOURCE_DIR}/Tools/ShaderCook/preview_material_stages.py)
+		endif()
 		if(NOT GE_WEB_EDITOR_MATERIAL_JOBS STREQUAL "")
 			list(APPEND _ge_webeditor_cook_jobs --jobs "${GE_WEB_EDITOR_MATERIAL_JOBS}")
 		endif()
@@ -1720,6 +1725,7 @@ if(EMSCRIPTEN)
 			DEPENDS
 				${GE_WEB_MATERIAL_COOK}
 				${CMAKE_SOURCE_DIR}/Tools/ShaderCook/shadercook.py
+				${_ge_webeditor_stage_dependency}
 				${_ge_webeditor_material_sources}
 				${_ge_webeditor_seed_materials} ${_ge_webeditor_ddgi_materials}
 				${_ge_webeditor_procthreetree_shaders}
