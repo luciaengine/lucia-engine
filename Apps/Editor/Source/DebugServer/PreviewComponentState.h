@@ -20,6 +20,13 @@
 
 namespace GameEngine::Editor::Preview
 {
+// Each published format is an exact prefix ending at one of these boundaries.
+// Reject partial feature groups, reordered keys and unknown future formats.
+enum class GameplayFormat : size_t
+{
+    Invalid, Legacy, Components = 5, Spawns = 7, History = 9, Meshes = 10, Forces = 11, Capsules = 12, CameraLayers = 13
+};
+
 template<typename T>
 bool Scalar(const nlohmann::json& value, T& out)
 {
@@ -62,7 +69,8 @@ public:
         if (const auto* camera = world.GetComponent<Camera>(entity))
             row["camera"] = {{"perspective", camera->Perspective}, {"fov", camera->FovY},
                              {"size", camera->OrthographicSize}, {"near", camera->NearZ}, {"far", camera->FarZ},
-                             {"focus", camera->FocusDistance}, {"exposure", camera->ExposureCompensation}};
+                             {"focus", camera->FocusDistance}, {"exposure", camera->ExposureCompensation},
+                             {"visibleLayers", camera->VisibleLayers.Bits}, {"volumeLayers", camera->VolumeLayers.Bits}};
         if (const auto* light = world.GetComponent<Light>(entity))
             row["light"] = {{"type", static_cast<uint32>(light->Type)},
                             {"unit", static_cast<uint32>(light->IntensityUnit)},
@@ -84,14 +92,17 @@ public:
         return SaveClip(playback->ClipIndex, clip["incoming"]) && SaveClip(playback->PrevClipIndex, clip["outgoing"]);
     }
 
-    bool Read(ECS::World& world, ECS::EntityHandle entity, const Json& row, bool extended, bool views, bool meshes)
+    bool Read(ECS::World& world, ECS::EntityHandle entity, const Json& row, GameplayFormat format)
     {
+        const bool meshes = format >= GameplayFormat::Meshes;
+        const bool views = format >= GameplayFormat::History;
         if (row.contains("mesh") != (meshes && world.HasComponent<Mesh>(entity))
             || (row.contains("mesh") && !ReadMesh(entity, row.at("mesh"))))
             return false;
-        if (views ? !ReadViews(world, entity, row) : (row.contains("camera") || row.contains("light")))
+        if (views ? !ReadViews(world, entity, row, format >= GameplayFormat::CameraLayers)
+                  : (row.contains("camera") || row.contains("light")))
             return false;
-        if (!extended)
+        if (format < GameplayFormat::Components)
             return !row.contains("switches") && !row.contains("gameplayTags") && !row.contains("clip");
         if (!ReadSwitches(world, entity, row.at("switches")))
             return false;
@@ -135,6 +146,8 @@ public:
         for (const auto& lens : m_Cameras)
         {
             auto* camera = world.GetComponentForWrite<Camera>(lens.Entity);
+            camera->VisibleLayers.Bits = lens.Visible;
+            camera->VolumeLayers.Bits = lens.Volumes;
             camera->Perspective = lens.Perspective;
             camera->FovY = lens.Fov;
             camera->OrthographicSize = lens.Size;
@@ -163,42 +176,57 @@ private:
     };
     std::vector<MeshSettings> m_Meshes;
 
+    static bool ReadMask(const Json& value, uint32& bits)
+    {
+        if (!value.is_number_unsigned() || value.get<uint64>() > std::numeric_limits<uint32>::max())
+            return false;
+        bits = value.get<uint32>();
+        return true;
+    }
+
     bool ReadMesh(ECS::EntityHandle entity, const Json& data)
     {
-        const auto& layers = data.at("layers");
+        uint32 layers;
         const auto& casting = data.at("casting");
-        if (data.size() != 4 || !layers.is_number_unsigned() || layers.get<uint64>() > std::numeric_limits<uint32>::max()
-            || !casting.is_number_unsigned() || casting.get<uint64>() > static_cast<uint32>(Components::ShadowCasting::ShadowsOnly)
+        if (data.size() != 4 || !ReadMask(data.at("layers"), layers)
+            || !casting.is_number_unsigned()
+            || casting.get<uint64>() > static_cast<uint32>(Components::ShadowCasting::ShadowsOnly)
             || !data.at("receive").is_boolean() || !data.at("motion").is_boolean())
             return false;
-        m_Meshes.push_back({entity, layers.get<uint32>(), static_cast<Components::ShadowCasting>(casting.get<uint32>()),
+        m_Meshes.push_back({entity, layers, static_cast<Components::ShadowCasting>(casting.get<uint32>()),
                             data.at("receive").get<bool>(), data.at("motion").get<bool>()});
         return true;
     }
 
-    // Stage only portable lens values. Profiles, layer masks, render targets
+    // Stage portable lens values and layer masks. Profiles, render targets
     // and light-function IDs remain owned by the receiving editor.
     struct Lens
     {
         ECS::EntityHandle Entity;
         bool Perspective;
         float Fov, Size, Near, Far, Focus, Exposure;
+        uint32 Visible, Volumes;
     };
     std::vector<Lens> m_Cameras;
     std::vector<std::pair<ECS::EntityHandle, Light>> m_Lights;
 
-    bool ReadViews(ECS::World& world, ECS::EntityHandle entity, const Json& row)
+    bool ReadViews(ECS::World& world, ECS::EntityHandle entity, const Json& row, bool layers)
     {
         const auto* light = world.GetComponent<Light>(entity);
-        const bool camera = world.HasComponent<Camera>(entity);
-        if (row.contains("camera") != camera || row.contains("light") != (light != nullptr))
+        const auto* camera = world.GetComponent<Camera>(entity);
+        if (row.contains("camera") != (camera != nullptr) || row.contains("light") != (light != nullptr))
             return false;
         if (camera)
         {
             const auto& data = row.at("camera");
             Lens lens{};
             lens.Entity = entity;
-            if (data.size() != 7 || !data.at("perspective").is_boolean()
+            lens.Visible = camera->VisibleLayers.Bits;
+            lens.Volumes = camera->VolumeLayers.Bits;
+            if (layers && (!ReadMask(data.at("visibleLayers"), lens.Visible) ||
+                           !ReadMask(data.at("volumeLayers"), lens.Volumes)))
+                return false;
+            if (data.size() != (layers ? 9u : 7u) || !data.at("perspective").is_boolean()
                 || !Scalar(data.at("fov"), lens.Fov) || lens.Fov <= 0 || lens.Fov >= 180
                 || !Scalar(data.at("size"), lens.Size) || lens.Size <= 0
                 || !Scalar(data.at("near"), lens.Near) || !Scalar(data.at("far"), lens.Far)

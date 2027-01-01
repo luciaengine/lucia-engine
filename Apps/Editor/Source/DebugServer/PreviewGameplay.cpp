@@ -395,36 +395,32 @@ Json PreviewGameplayExtensions()
 {
     return {"platform", "disabled", "componentSwitches", "gameplayTags", "clipPlayback",
             "spawns", "contacts", "motionHistory", "cameraAndLight", "meshSettings",
-            "pendingForces", "capsuleSpawns"};
+            "pendingForces", "capsuleSpawns", "cameraLayers"};
 }
 
-// Each published format is an exact prefix ending at one of these boundaries.
-// Reject partial feature groups, reordered keys and unknown future formats.
-enum class Format : size_t
-{
-    Invalid, Legacy, Components = 5, Spawns = 7, History = 9, Meshes = 10, Forces = 11, Capsules = 12
-};
+using Preview::GameplayFormat;
 
-static Format ReadFormat(const Json& state)
+static GameplayFormat ReadFormat(const Json& state)
 {
     if (!state.contains("extensions"))
-        return Format::Legacy;
+        return GameplayFormat::Legacy;
     const auto& extensions = state.at("extensions");
     const auto supported = PreviewGameplayExtensions();
     if (!extensions.is_array() || extensions.size() > supported.size() ||
         !std::equal(extensions.begin(), extensions.end(), supported.begin()))
-        return Format::Invalid;
-    switch (const auto format = static_cast<Format>(extensions.size()))
+        return GameplayFormat::Invalid;
+    switch (const auto format = static_cast<GameplayFormat>(extensions.size()))
     {
-    case Format::Components:
-    case Format::Spawns:
-    case Format::History:
-    case Format::Meshes:
-    case Format::Forces:
-    case Format::Capsules:
+    case GameplayFormat::Components:
+    case GameplayFormat::Spawns:
+    case GameplayFormat::History:
+    case GameplayFormat::Meshes:
+    case GameplayFormat::Forces:
+    case GameplayFormat::Capsules:
+    case GameplayFormat::CameraLayers:
         return format;
     default:
-        return Format::Invalid;
+        return GameplayFormat::Invalid;
     }
 }
 
@@ -510,9 +506,9 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
     {
         const auto& rows = state.at("entities");
         const auto format = ReadFormat(state);
-        const bool runtime = format >= Format::Spawns;
-        const bool history = format >= Format::History;
-        if (format == Format::Invalid
+        const bool runtime = format >= GameplayFormat::Spawns;
+        const bool history = format >= GameplayFormat::History;
+        if (format == GameplayFormat::Invalid
             || (!runtime && ((state.contains("spawns") && !state.at("spawns").empty())
                 || (state.contains("contacts") && !state.at("contacts").empty())))
             || state.at("schema") != 1 || !rows.is_object() || rows.empty() || rows.size() > 16384 + Preview::Spawns::kLimit
@@ -521,7 +517,7 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
             || !PrepareClock(state, nextClock, history))
             return Refuse(error, "The preview scene, simulation step or gameplay format differs.");
         std::string reason;
-        if ((runtime && !spawns.Prepare(index, rows, state.at("spawns"), format >= Format::Capsules, reason))
+        if ((runtime && !spawns.Prepare(index, rows, state.at("spawns"), format >= GameplayFormat::Capsules, reason))
             || rows.size() != index.size())
             return Refuse(error, reason.empty() ? "Runtime object identities, parents or spawn settings differ." : reason);
         poses.reserve(index.size());
@@ -531,7 +527,7 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
             pose.Entity = entity;
             if (!rows.contains(id) || !ReadPose(world, index, rows.at(id), pose, history))
                 return Refuse(error, "Incompatible gameplay state on " + id);
-            if (!components.Read(world, entity, rows.at(id), format >= Format::Components, history, format >= Format::Meshes))
+            if (!components.Read(world, entity, rows.at(id), format))
                 return Refuse(error, "Check component switches, tags, mesh, camera, light and animation clips on " + id);
         }
         // Preserve the validation pass above before allocating any new physics objects.
@@ -542,7 +538,7 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
             if (!spawns.BuildBody(entity, pose.Local, pose.Backend))
                 return Refuse(error, "The preview could not create a dynamic body.");
             const auto* body = world.GetComponent<Components::PhysicsBody>(entity);
-            if (body && !PrepareForces(*body, *physics, rows.at(id).at("body"), pose, format >= Format::Forces))
+            if (body && !PrepareForces(*body, *physics, rows.at(id).at("body"), pose, format >= GameplayFormat::Forces))
                 return Refuse(error, "Incompatible pending forces on " + id);
         }
         if (!contacts.Read(world, physics, index, state, error))

@@ -1003,6 +1003,36 @@ TEST_F(PreviewGameplayTests, RestoresInterpolationPhaseWithoutAdvancingOrReplayi
     EXPECT_EQ(to.GetAlpha(), from.GetAlpha());
 }
 
+TEST_F(PreviewGameplayTests, CameraLayerMasksAreExactAndLegacyViewsKeepTheirOwnMasks)
+{
+    Components::Camera camera{};
+    camera.VisibleLayers.Bits = 0x80000001u;
+    camera.VolumeLayers.Bits = 0;
+    Source.AddComponentImmediate(SourceA, camera);
+    camera.VisibleLayers.Bits = 3;
+    camera.VolumeLayers.Bits = 9;
+    Target.AddComponentImmediate(A, camera);
+    ASSERT_TRUE(CapturePreviewGameplay(Source, nullptr, State, Error)) << Error;
+    const auto packet = nlohmann::json::parse(State.dump());
+    State["entities"]["a"]["camera"]["volumeLayers"] = -1;
+    EXPECT_FALSE(Restore());
+    State = packet;
+    State["entities"]["a"]["camera"]["visibleLayers"] = 1ull << 32;
+    EXPECT_FALSE(Restore());
+    State = packet;
+    UseEarlierFormat(12);
+    EXPECT_FALSE(Restore());
+    State["entities"]["a"]["camera"].erase("visibleLayers");
+    State["entities"]["a"]["camera"].erase("volumeLayers");
+    ASSERT_TRUE(Restore()) << Error;
+    EXPECT_EQ(Target.GetComponent<Components::Camera>(A)->VisibleLayers.Bits, 3u);
+    EXPECT_EQ(Target.GetComponent<Components::Camera>(A)->VolumeLayers.Bits, 9u);
+    State = packet;
+    ASSERT_TRUE(Restore()) << Error;
+    EXPECT_EQ(Target.GetComponent<Components::Camera>(A)->VisibleLayers.Bits, 0x80000001u);
+    EXPECT_EQ(Target.GetComponent<Components::Camera>(A)->VolumeLayers.Bits, 0u);
+}
+
 TEST_F(PreviewGameplayTests, TransfersLensAndLightValuesButKeepsLocalResourceIds)
 {
     Components::Camera camera{};
