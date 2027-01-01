@@ -110,33 +110,127 @@ void FindNearestNonOverlappingPosition(const Graph::Model& model, const Graph::N
     }
 }
 
+namespace Detail {
+
+inline bool RectsOverlapAny(const std::vector<Mathematics::Rect>& rects, size_t skipIndex,
+                            const Mathematics::Rect& candidate)
+{
+    for (size_t i = 0; i < rects.size(); ++i)
+    {
+        if (i == skipIndex)
+            continue;
+        if (candidate.Overlaps(rects[i]))
+            return true;
+    }
+    return false;
+}
+
+inline void FindNearestNonOverlappingRect(std::vector<Mathematics::Rect>& rects, size_t index,
+                                          Mathematics::Vector2 desired,
+                                          Mathematics::Vector2& out, bool requireMargin = false)
+{
+    const Mathematics::Vector2 base = SnapPosition(desired);
+    out = base;
+    const float w = rects[index].Width;
+    const float h = rects[index].Height;
+    const float placementMargin = GraphNodeMetrics::kGridSizeGraph;
+    const float initialMargin = requireMargin ? placementMargin : 0.f;
+    if (!RectsOverlapAny(rects, index, Mathematics::Rect{base.x, base.y, w, h}.Inflated(initialMargin)))
+        return;
+
+    constexpr int kMaxRings = 96;
+    for (int ring = 1; ring <= kMaxRings; ++ring)
+    {
+        bool found = false;
+        Mathematics::Vector2 best = base;
+        float bestDistSq = std::numeric_limits<float>::max();
+
+        auto consider = [&](int gx, int gy) {
+            const Mathematics::Vector2 p(
+                base.x + static_cast<float>(gx) * GraphNodeMetrics::kGridSizeGraph,
+                base.y + static_cast<float>(gy) * GraphNodeMetrics::kGridSizeGraph);
+            const Mathematics::Rect candidate =
+                Mathematics::Rect{p.x, p.y, w, h}.Inflated(placementMargin);
+            if (RectsOverlapAny(rects, index, candidate))
+                return;
+            const Mathematics::Vector2 d = p - base;
+            const float distSq = Mathematics::Vector2::Dot(d, d);
+            if (distSq < bestDistSq)
+            {
+                bestDistSq = distSq;
+                best = p;
+                found = true;
+            }
+        };
+
+        for (int dx = -ring; dx <= ring; ++dx)
+        {
+            consider(dx, -ring);
+            consider(dx, ring);
+        }
+        for (int dy = -ring + 1; dy <= ring - 1; ++dy)
+        {
+            consider(-ring, dy);
+            consider(ring, dy);
+        }
+
+        if (found)
+        {
+            out = best;
+            return;
+        }
+    }
+}
+
+} // namespace Detail
+
 template <typename WidthFn, typename HeightFn>
 void ResolveNodeOverlaps(Graph::Model& model, const std::vector<std::string>& nodeIds,
                          WidthFn getWidth, HeightFn getHeight)
 {
+    if (nodeIds.empty() || model.Nodes.empty())
+        return;
+    std::vector<Mathematics::Rect> rects;
+    rects.reserve(model.Nodes.size());
+    for (const Graph::Node& node : model.Nodes)
+        rects.push_back(Mathematics::Rect{node.PositionX, node.PositionY, getWidth(node), getHeight(node)});
+
     for (const std::string& id : nodeIds)
     {
-        Graph::Node* node = model.FindNode(id);
-        if (!node)
-            continue;
-
-        std::unordered_set<std::string> ignore{id};
-        Mathematics::Vector2 resolved(node->PositionX, node->PositionY);
-        FindNearestNonOverlappingPosition(model, *node, resolved, ignore, resolved, getWidth,
-                                          getHeight);
-        node->PositionX = resolved.x;
-        node->PositionY = resolved.y;
+        for (size_t i = 0; i < model.Nodes.size(); ++i)
+        {
+            if (model.Nodes[i].Id != id)
+                continue;
+            Mathematics::Vector2 resolved(model.Nodes[i].PositionX, model.Nodes[i].PositionY);
+            Detail::FindNearestNonOverlappingRect(rects, i, resolved, resolved);
+            model.Nodes[i].PositionX = resolved.x;
+            model.Nodes[i].PositionY = resolved.y;
+            rects[i].X = resolved.x;
+            rects[i].Y = resolved.y;
+            break;
+        }
     }
 }
 
 template <typename WidthFn, typename HeightFn>
 void ResolveAllNodeOverlaps(Graph::Model& model, WidthFn getWidth, HeightFn getHeight)
 {
-    std::vector<std::string> allIds;
-    allIds.reserve(model.Nodes.size());
+    if (model.Nodes.empty())
+        return;
+    std::vector<Mathematics::Rect> rects;
+    rects.reserve(model.Nodes.size());
     for (const Graph::Node& node : model.Nodes)
-        allIds.push_back(node.Id);
-    ResolveNodeOverlaps(model, allIds, getWidth, getHeight);
+        rects.push_back(Mathematics::Rect{node.PositionX, node.PositionY, getWidth(node), getHeight(node)});
+
+    for (size_t i = 0; i < model.Nodes.size(); ++i)
+    {
+        Mathematics::Vector2 resolved(model.Nodes[i].PositionX, model.Nodes[i].PositionY);
+        Detail::FindNearestNonOverlappingRect(rects, i, resolved, resolved);
+        model.Nodes[i].PositionX = resolved.x;
+        model.Nodes[i].PositionY = resolved.y;
+        rects[i].X = resolved.x;
+        rects[i].Y = resolved.y;
+    }
 }
 
 } // namespace GameEngine::GraphNodeOverlap
