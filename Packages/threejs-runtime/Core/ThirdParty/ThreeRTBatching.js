@@ -629,7 +629,8 @@ const bareBones = new WeakMap();
 function invalidateBones({ target }) {
   for (let o = target; o; o = o.parent) bareBones.delete(o);
 }
-var Batching = class extends T5.StandardDrawingPipeline {
+// Older Three.js builds have no drawing pipeline. Leave their renderer intact.
+var Batching = T5.StandardDrawingPipeline && class extends T5.StandardDrawingPipeline {
   options;
   stats = { objects: 0, draws: 0, batches: 0, batched: 0, alone: {}, kept: 0, renewed: 0 };
   /** Where something looks at each draw, as the rays of `HybridRenderer` do, every object has its own. */

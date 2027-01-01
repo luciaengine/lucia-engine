@@ -68,11 +68,13 @@ instances.setMatrixAt(0, new T.Matrix4().makeTranslation(3, -2, 0));
 scene.add(instances);
 
 const original = scene.children.slice();
-const pipeline = renderer.drawingPipeline;
+const handle = renderer.batching;
+if (!handle?.enabled || handle.options.min !== 4) throw Error('Expected batching at startup');
+const pipeline = handle.before;
 globalThis.checkFallbacks = () => {
     const batch = new Batching(renderer, { stillShadows: false });
     if (!T.WebGPURenderer) {
-        if (!renderer.__luciaAutoBatching) throw Error('Batching constructor did not enable the native renderer');
+        if (!batch.enabled || batch !== renderer.batching) throw Error('Missing native batching control');
         batch.dispose();
         return;
     }
@@ -106,10 +108,10 @@ globalThis.checkFallbacks = () => {
     if (!next.singles.includes(attachment)) throw Error('Bone attachment disappeared');
     next.dispose();
 };
-let handle;
 globalThis.draw = mode => {
-    if (mode === 'enable') handle = enableBatching(renderer);
-    if (mode === 'disable') handle.enabled = false;
+    if (mode === 'disable') renderer.batching.enabled = false;
+    if (mode === 'enable' && (enableBatching(renderer) !== handle || new Batching(renderer) !== handle))
+        throw Error('Manual enablement stacked another pipeline');
     if (mode === 'move') {
         handle.enabled = true;
         original.find(node => node.isMesh).position.set(-1, -2, 0);
@@ -117,12 +119,12 @@ globalThis.draw = mode => {
     if (mode === 'dispose') handle.dispose();
     const stats = handle?.stats;
     renderer.render(scene, camera);
-    const active = mode === 'enable' || mode === 'move';
+    const active = mode !== 'disable' && mode !== 'dispose';
     if (!T.WebGPURenderer && renderer._perfDraws !== (active ? 5 : 11))
         throw Error('Unexpected native draw count ' + renderer._perfDraws);
-    if (T.WebGPURenderer && (renderer.drawingPipeline !== pipeline && renderer.drawingPipeline.enabled) !== active)
+    if (T.WebGPURenderer && (renderer.drawingPipeline === handle && handle.enabled) !== active)
         throw Error('Unexpected drawing pipeline state');
-    if (mode === 'enable' && (stats.batched !== 8 || stats.draws > (T.WebGPURenderer ? 7 : 5)))
+    if (active && (stats.batched !== 8 || stats.draws > (T.WebGPURenderer ? 7 : 5)))
         throw Error('Unexpected batch counts ' + JSON.stringify(stats));
     if (mode === 'dispose' && renderer.drawingPipeline !== pipeline)
         throw Error('Original drawing pipeline was lost');
@@ -153,10 +155,9 @@ if (renderer.init) renderer.init().then(() => { globalThis.ready = true; }, e =>
             break;
     }
     ASSERT_TRUE(runtime.EvaluateScript("if (!ready) throw Error(globalThis.startError || 'initializing');", "<init>", error)) << error;
-    ASSERT_TRUE(runtime.EvaluateScript("checkFallbacks();", "<fallbacks>", error)) << error;
     std::vector<uint8_t> initial;
     std::vector<uint8_t> moved;
-    for (const char* mode : {"baseline", "enable", "disable", "move", "dispose"})
+    for (const char* mode : {"baseline", "disable", "enable", "move", "dispose"})
     {
         SCOPED_TRACE(mode);
         const auto syncs = session.SceneMirror().GetLastSyncStats().SyncCount;
@@ -189,6 +190,7 @@ if (renderer.init) renderer.init().then(() => { globalThis.ready = true; }, e =>
         else
             EXPECT_EQ(pixels, moved.empty() ? initial : moved);
     }
+    ASSERT_TRUE(runtime.EvaluateScript("checkFallbacks();", "<fallbacks>", error)) << error;
 }
 
 TEST(ThreeJsRuntimeTests, NativeMeshBatchingKeepsVisiblePixelsAndRestoresDraws)

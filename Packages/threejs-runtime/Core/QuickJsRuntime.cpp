@@ -1073,8 +1073,24 @@ const char* BuildVirtualModuleSource(std::string_view virtualSpec)
     }
     if (virtualSpec == "__lucia_three_webgpu_real__")
     {
-        return "import * as _webgpuRaw from 'three/webgpu/__raw__';\n"
-               "export * from 'three/webgpu/__raw__';\n"
+        return R"JS(
+import * as _webgpuRaw from 'three/webgpu/__raw__';
+import { enableBatching } from '@threert/three/batching';
+export * from 'three/webgpu/__raw__';
+
+class WebGPURenderer extends _webgpuRaw.WebGPURenderer {
+    constructor(parameters) {
+        super(parameters);
+        if (this.drawingPipeline && this.drawingPipeline.constructor === _webgpuRaw.StandardDrawingPipeline)
+            enableBatching(this);
+    }
+    dispose() {
+        this.batching?.dispose();
+        super.dispose();
+    }
+}
+export { WebGPURenderer };
+)JS"
                "const _WebGPURendererCtor = _webgpuRaw.WebGPURenderer;\n"
                "if (_WebGPURendererCtor && _WebGPURendererCtor.prototype && !_WebGPURendererCtor.prototype.__luciaMirrorWrapped) {\n"
                "    _WebGPURendererCtor.prototype.__luciaMirrorWrapped = true;\n"
@@ -1199,36 +1215,35 @@ export {
         return R"JS(
 import { Batching as DrawingPipeline } from '@threert/three/batching/__raw__';
 
-// The native rasterizer builds its own visible draw list, so it only needs
-// per-renderer controls. The WebGPU renderer owns a three.js drawing pipeline.
-class NativeBatching {
-    constructor(renderer, { min = 4 } = {}) {
-        this.renderer = renderer;
-        this.previous = renderer.__luciaBatchMinimum;
-        this.wasEnabled = renderer.__luciaAutoBatching;
-        renderer.__luciaBatchMinimum = Math.max(2, Math.floor(min));
-        this.enabled = true;
-    }
-    get enabled() { return Boolean(this.renderer?.__luciaAutoBatching); }
-    set enabled(value) {
-        if (this.renderer) this.renderer.__luciaAutoBatching = Boolean(value);
-    }
-    get stats() { return this.renderer?.__luciaBatchStats; }
-    dispose() {
-        if (!this.renderer) return;
-        this.enabled = this.wasEnabled;
-        this.renderer.__luciaBatchMinimum = this.previous;
-        this.renderer = null;
-    }
-}
-
-export class Batching extends (DrawingPipeline || NativeBatching) {
-    constructor(renderer, options) {
-        if (globalThis.__LuciaNativeWebGLRenderer && renderer instanceof globalThis.__LuciaNativeWebGLRenderer)
-            return new NativeBatching(renderer, options);
+export class Batching extends (DrawingPipeline || class {}) {
+    constructor(renderer, options = {}) {
+        const current = renderer?.batching;
+        if (globalThis.__LuciaNativeWebGLRenderer && renderer instanceof globalThis.__LuciaNativeWebGLRenderer) {
+            if (options.min !== undefined) current.options.min = options.min;
+            current.enabled = true;
+            return current;
+        }
         if (!DrawingPipeline || !renderer?.drawingPipeline)
             throw new TypeError('Automatic batching requires a WebGPU or native WebGL renderer.');
+
+        // Reuse the startup pipeline. When options change, release its caches
+        // and restore its predecessor before attaching the new pipeline.
+        if (current instanceof Batching) {
+            if (current === renderer.drawingPipeline &&
+                Object.keys(options).every(key => options[key] === current.options[key])) {
+                current.enabled = true;
+                return current;
+            }
+            current.dispose();
+        }
         super(renderer, options);
+        renderer.batching = this;
+    }
+    dispose() {
+        if (this.renderer?.batching !== this) return;
+        this.renderer.batching = null;
+        this.enabled = false;
+        super.dispose();
     }
 }
 export function enableBatching(renderer, options) {
@@ -2980,6 +2995,10 @@ std::string QuickJsRuntime::ResolveSpecifier(std::string_view baseName, std::str
         clean = "three/tsl";
     if (clean == "@threert/scene" && !m_Config.ThreeRoot.empty())
         return "__lucia_threert_scene__";
+    // The automatic drawing pipeline imports the underlying Three.js classes.
+    // Resolving them through the renderer wrapper would import the pipeline again.
+    if (clean == "three/webgpu" && baseName == "__lucia_threert_batch_pipeline__")
+        clean = "three/webgpu/__raw__";
     if (clean == "three/webgpu/__raw__" && !m_Config.ThreeRoot.empty())
     {
 #ifdef GE_THREEJS_HAS_WGPU

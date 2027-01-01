@@ -1343,9 +1343,12 @@ const char* kWebGLShimRenderer = R"JS(
             this._perfVisitMs = 0;
             this._perfSubmitMs = 0;
             this._perfDraws = 0;
-            this.__luciaAutoBatching = false;
-            this.__luciaBatchMinimum = 4;
-            this.__luciaBatchStats = { draws: 0, objects: 0, batched: 0, batches: 0, culled: 0 };
+            this.batching = {
+                enabled: true,
+                options: { min: 4 },
+                stats: { draws: 0, objects: 0, batched: 0, batches: 0, culled: 0 },
+                dispose() { this.enabled = false; },
+            };
             if (params && params.pathTracing) {
                 this.setPathTracing(params.pathTracing);
             }
@@ -1401,7 +1404,7 @@ const char* kWebGLShimRenderer = R"JS(
         dispose() { this.setAnimationLoop(null); }
 
         render(objectOrScene, camera) {
-            const batchStats = this.__luciaAutoBatching ? this.__luciaBatchStats : null;
+            const batchStats = this.batching.enabled ? this.batching.stats : null;
             if (batchStats) batchStats.draws = batchStats.objects = batchStats.batched = batchStats.batches = batchStats.culled = 0;
             if (!objectOrScene || !camera) return;
 
@@ -1817,7 +1820,7 @@ const char* kWebGLShimRenderer = R"JS(
             visit(objectOrScene);
 
             if (opaque.length > 1) opaque.sort((a, b) => a.renderOrder - b.renderOrder);
-            if (canBatch) opaque = batchOpaque(opaque, this.__luciaBatchMinimum, batchStats);
+            if (canBatch) opaque = batchOpaque(opaque, this.batching.options.min, batchStats);
             if (transparent.length > 1) transparent.sort((a, b) => a.renderOrder - b.renderOrder);
             for (let i = 0; i < transparent.length; ++i) opaque.push(transparent[i]);
             if (batchStats) {
