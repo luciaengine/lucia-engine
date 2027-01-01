@@ -793,6 +793,8 @@ struct JoltPhysicsBackend::Impl final : ContactHistory
     bool Describe(BodyHandle body, ContactShape& shape) const override;
     bool ReadFace(BodyHandle body, uint32 key, MeshContact& face) const override;
     bool FindFace(BodyHandle body, const MeshContact& face, uint32& key) const override;
+    bool ReadJoints(std::vector<JointSnapshot>& joints, float& step) const override;
+    bool RestoreJoints(std::span<const JointSnapshot> joints, float step) override;
     bool Replace(std::span<const BodyHandle> scope, std::span<const ContactSnapshot> pairs) override;
 
     class GE_CharacterContactListener final : public JPH::CharacterContactListener
@@ -2912,6 +2914,7 @@ ContactHistory* JoltPhysicsBackend::GetContactHistory()
 }
 
 #include "JoltPreviewContacts.inl"
+#include "JoltPreviewJoints.inl"
 
 static bool DescribePrimitive(const JPH::Shape* geometry, ContactShape& shape)
 {

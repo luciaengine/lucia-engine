@@ -241,9 +241,8 @@ static bool RestoreContactImpulses(JPH::PhysicsSystem& system,
 
 namespace
 {
-// Only hash immutable cooked geometry during a switch. Never decode a key
-// supplied by the other process against a local mesh BVH.
-class MeshSignature final : public JPH::StreamOut
+// Hash immutable geometry or joint settings only during a switch.
+class PreviewSignature final : public JPH::StreamOut
 {
 public:
     uint64 Value = Hashing::kFnv1a64OffsetBasis;
@@ -259,7 +258,7 @@ bool LocalFace(const JPH::Shape& mesh, JPH::SubShapeID key, MeshContact& face)
         return false;
     for (size_t i = 0; i < 3; ++i)
         face.Vertices[i] = FromJoltVec3(vertices[i]);
-    MeshSignature signature;
+    PreviewSignature signature;
     mesh.SaveBinaryState(signature);
     face.Geometry = signature.Value;
     return true;

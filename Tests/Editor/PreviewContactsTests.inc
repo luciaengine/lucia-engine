@@ -444,3 +444,77 @@ TEST_F(PreviewGameplayTests, WarmStartKeepsAStackCloserToUninterruptedPlayThanCl
     RecordProperty("coldVerticalVelocityError", std::to_string(cold));
     EXPECT_LT(warm, cold);
 }
+
+TEST_F(PreviewGameplayTests, JointWarmStartsRequireMatchingSettingsAndSurviveBodyRemapping)
+{
+    if (!Physics::IsPhysicsBackendAvailable(Physics::PhysicsBackend::Jolt))
+        GTEST_SKIP() << "The physics backend is unavailable.";
+    Physics::PhysicsWorldSettings settings{};
+    settings.backend = Physics::PhysicsBackend::Jolt;
+    settings.numThreads = 1;
+    for (int kind = 0; kind < 4; ++kind)
+    {
+        SCOPED_TRACE(kind);
+        ECS::World from, to;
+        Physics::PhysicsWorld source(settings, nullptr), target(settings, nullptr);
+        auto setup = [&](ECS::World& world, Physics::PhysicsWorld& simulation, bool reverse)
+        {
+            world.GetSimulationClock().Pause(PauseSource::Editor);
+            const auto one = Add(world, {"one"}, 0);
+            const auto two = Add(world, {"two"}, 0);
+            Physics::BodyHandle actor, floor;
+            if (reverse)
+                floor = AddContactBox(world, simulation, two, true);
+            actor = AddContactBox(world, simulation, one, false);
+            if (!reverse)
+                floor = AddContactBox(world, simulation, two, true);
+            auto add = [&](auto joint)
+            {
+                joint.bodyA = actor;
+                joint.bodyB = floor;
+                joint.anchorA.Y = joint.anchorB.Y = .5;
+                if constexpr (std::is_same_v<decltype(joint), Physics::DistanceConstraintSettings>)
+                    joint.anchorB.Y = 0;
+                simulation.SetLinearVelocity(actor, Vector3(.3f, -2, .4f));
+                simulation.SetAngularVelocity(actor, Vector3(.1f, .4f, .2f));
+                return simulation.CreateConstraint(joint);
+            };
+            switch (kind)
+            {
+            case 0: return add(Physics::PointConstraintSettings{});
+            case 1: return add(Physics::FixedConstraintSettings{});
+            case 2: return add(Physics::DistanceConstraintSettings{});
+            default: return add(Physics::HingeConstraintSettings{});
+            }
+        };
+        const auto a = setup(from, source, false);
+        const auto b = setup(to, target, true);
+        ASSERT_TRUE(a.IsValid() && b.IsValid());
+        source.Step(1.f / 60);
+        // The distance constraint exposes its scalar impulse in X.
+        auto load = [&](Physics::PhysicsWorld& simulation, auto joint)
+        {
+            const auto impulse = simulation.GetConstraintLinearImpulse(joint);
+            return kind == 2 ? impulse.x : impulse.y;
+        };
+        const auto impulse = load(source, a);
+        EXPECT_GT(std::abs(impulse), .01f);
+        ASSERT_TRUE(CapturePreviewGameplay(from, &source, State, Error)) << Error;
+        ASSERT_TRUE(State.contains("joints"));
+        auto packet = nlohmann::json::parse(State.dump());
+        auto bad = packet;
+        bad["joints"][0]["settings"] = "wrong";
+        EXPECT_FALSE(RestorePreviewGameplay(to, &target, bad, Error));
+        bad = packet;
+        bad["joints"][0]["values"][0] = 1.e90;
+        EXPECT_FALSE(RestorePreviewGameplay(to, &target, bad, Error));
+        EXPECT_EQ(load(target, b), 0);
+        ASSERT_TRUE(RestorePreviewGameplay(to, &target, packet, Error)) << Error;
+        EXPECT_EQ(load(target, b), impulse);
+        ASSERT_TRUE(CapturePreviewGameplay(to, &target, State, Error)) << Error;
+        EXPECT_EQ(State["joints"], packet["joints"]);
+        source.Step(1.f / 60);
+        target.Step(1.f / 60);
+        EXPECT_NEAR(load(source, a), load(target, b), .001f);
+    }
+}

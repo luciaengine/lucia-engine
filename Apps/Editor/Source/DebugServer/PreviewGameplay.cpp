@@ -5,6 +5,7 @@
 #include "Components/Transform.h"
 #include "DebugServer/PreviewComponentState.h"
 #include "DebugServer/PreviewContacts.h"
+#include "DebugServer/PreviewJoints.h"
 #include "DebugServer/PreviewSpawns.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/Query.h"
@@ -395,7 +396,7 @@ Json PreviewGameplayExtensions()
 {
     return {"platform", "disabled", "componentSwitches", "gameplayTags", "clipPlayback",
             "spawns", "contacts", "motionHistory", "cameraAndLight", "meshSettings",
-            "pendingForces", "capsuleSpawns", "cameraLayers", "compoundContacts", "contactImpulses"};
+            "pendingForces", "capsuleSpawns", "cameraLayers", "compoundContacts", "contactImpulses", "jointImpulses"};
 }
 
 using Preview::GameplayFormat;
@@ -418,6 +419,7 @@ static GameplayFormat ReadFormat(const Json& state)
     case GameplayFormat::Forces:
     case GameplayFormat::Capsules:
     case GameplayFormat::CameraLayers:
+    case GameplayFormat::Joints:
     case GameplayFormat::ContactImpulses:
         return format;
     default:
@@ -441,6 +443,8 @@ bool CapturePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, J
              {"tick", clock.GetTick()}, {"step", clock.GetFixedDeltaSeconds()}, {"alpha", clock.GetAlpha()},
              {"scale", clock.GetTimeScale()}, {"gamePaused", PausedBy(clock, Pause::Game)},
              {"untagged", world.GetEntityCount() - index.size()}, {"entities", Json::object()}};
+    // Keep the previous wire format for scenes without transferable joints.
+    state["extensions"].erase(state["extensions"].end() - 1);
     state["spawns"] = std::move(recipes);
     auto& rows = state["entities"];
     for (const auto& [id, entity] : index)
@@ -487,7 +491,10 @@ bool CapturePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, J
     std::vector<std::string> order;
     if (!Preview::Spawns::ParentOrder(state.at("spawns"), rows, order))
         return Refuse(error, "A runtime parent chain is cyclic or incomplete.");
-    return Preview::Contacts::Capture(world, physics, index, state, error);
+    if (!Preview::Contacts::Capture(world, physics, index, state, error))
+        return false;
+    return Preview::Joints{}.Capture(world, physics, index, state)
+        || Refuse(error, "Preview joints need unique settings and transferable endpoints.");
 }
 
 bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, const Json& state, std::string& error)
@@ -499,6 +506,7 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
     // entities and physics objects without touching any pre-existing pose or clock.
     Preview::Spawns spawns(world, physics);
     Preview::Contacts contacts;
+    Preview::Joints joints;
     auto& clock = world.GetSimulationClock();
     std::vector<Pose> poses;
     Preview::ComponentState components;
@@ -542,6 +550,8 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
             if (body && !PrepareForces(*body, *physics, rows.at(id).at("body"), pose, format >= GameplayFormat::Forces))
                 return Refuse(error, "Incompatible pending forces on " + id);
         }
+        if (!joints.Read(world, physics, index, state, format))
+            return Refuse(error, "Joint anchors, settings or solver impulses differ.");
         if (!contacts.Read(world, physics, index, state, format >= GameplayFormat::ContactImpulses, error))
             return false;
     }
@@ -556,6 +566,8 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
             return Refuse(error, "The preview body disappeared during restore.");
     if (!contacts.Apply(physics))
         return Refuse(error, "The preview could not restore the contact solver cache.");
+    if (!joints.Apply(physics))
+        return Refuse(error, "Could not restore the joint solver cache.");
     spawns.Commit();
     clock = nextClock;
     return true;

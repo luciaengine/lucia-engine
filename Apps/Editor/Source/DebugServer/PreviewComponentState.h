@@ -24,7 +24,7 @@ namespace GameEngine::Editor::Preview
 // Reject partial feature groups, reordered keys and unknown future formats.
 enum class GameplayFormat : size_t
 {
-    Invalid, Legacy, Components = 5, Spawns = 7, History = 9, Meshes = 10, Forces = 11, Capsules = 12, CameraLayers = 13, ContactImpulses = 15
+    Invalid, Legacy, Components = 5, Spawns = 7, History = 9, Meshes = 10, Forces = 11, Capsules = 12, CameraLayers = 13, ContactImpulses = 15, Joints = 16
 };
 
 template<typename T>

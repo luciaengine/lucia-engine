@@ -32,6 +32,17 @@ struct MeshContact
     uint64 Geometry = 0;
 };
 
+// Handle is local to the receiving world. Only identity and checked numeric
+// values cross the preview boundary.
+struct JointSnapshot
+{
+    ConstraintHandle Handle{};
+    BodyHandle A{}, B{};
+    uint64 Settings{};
+    uint8 Kind{};
+    std::vector<float> Values;
+};
+
 struct SolverPoint
 {
     Vector3 LocalA{}, LocalB{};
@@ -58,6 +69,8 @@ public:
     /// face by local collision queries before accessing its triangle data.
     virtual bool ReadFace(BodyHandle body, uint32 key, MeshContact& face) const = 0;
     virtual bool FindFace(BodyHandle body, const MeshContact& face, uint32& key) const = 0;
+    virtual bool ReadJoints(std::vector<JointSnapshot>& joints, float& step) const = 0;
+    virtual bool RestoreJoints(std::span<const JointSnapshot> joints, float step) = 0;
     /// Replace the event history between these bodies while the world is stopped.
     virtual bool Replace(std::span<const BodyHandle> bodies, std::span<const ContactSnapshot> pairs) = 0;
 
