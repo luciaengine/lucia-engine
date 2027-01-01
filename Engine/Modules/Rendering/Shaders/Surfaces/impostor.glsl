@@ -11,6 +11,7 @@
 // @property float impostorSilhouetteFrameSize default=0 hidden
 // @property float impostorNormalCoherenceWeight "Normal Coherence Weight" default=1 group=Impostor
 // @property float impostorHasSurface default=0 hidden
+// @property float impostorIllustrated default=0 hidden
 //
 // The card shades its crown's own shadow toward the primary light:
 // @primaryLightOcclusion
@@ -341,6 +342,19 @@ SurfaceOutput EvaluateSurface(SurfaceInput sIn)
     o.normalWS = normalize(GE_ImpostorNormalMatrix() * objectNormal);
     o.roughness = 0.9;
     o.metallic = 0.0;
+#ifdef GE_SHADES_SCENE_COLOUR
+    // An illustrated tree already carries the lighting in its pigments. Match
+    // the display-space exposure of the source bark and foliage during a fade.
+    if (Props.impostorIllustrated > 0.5)
+    {
+        o.emissive = o.baseColor * (1.38 / GE_ViewExposureScale());
+        o.baseColor = vec3(0.0);
+        o.ao = 1.0;
+        o.roughness = 1.0;
+        o.clearCoat = 0.0;
+        return o;
+    }
+#endif
 #ifdef GE_MATERIAL_TEXTURE_DEFINED
     if (Props.impostorHasSurface > 0.5 && color.a > 0.05)
     {

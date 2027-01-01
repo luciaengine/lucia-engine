@@ -233,6 +233,11 @@ const Material* ImpostorStage::RegisterCardMaterial(RenderServices& services, co
                  !std::equal(std::begin(value.v), std::end(value.v), std::begin(current.v))))
                 registered->SetVector(property, value.v, 4);
         }
+        const StringId illustration = HashStringId("impostorIllustrated");
+        const float painted = windSource->GetFloat(HashStringId("unlit")) > 0.5f &&
+                              windSource->GetFloat(HashStringId("paintedLight")) > 0.0f ? 1.0f : 0.0f;
+        if (registered->GetFloat(illustration) != painted)
+            registered->SetFloat(illustration, painted);
         const StringId volumes = HashStringId("useSceneWindVolumes");
         const float enabled = windSource->GetFloat(volumes, 1.0f);
         if (registered->GetFloat(volumes) != enabled)
