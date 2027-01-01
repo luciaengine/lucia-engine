@@ -24,9 +24,59 @@ bool HasAssetsDirectory(const std::filesystem::path& dir)
     return std::filesystem::is_directory(dir / "Assets", ec);
 }
 
+bool HasEditorDirectory(const std::filesystem::path& dir)
+{
+    std::error_code ec;
+    return std::filesystem::is_directory(dir / ".Editor", ec);
+}
+
+bool HasAssetDatabaseFile(const std::filesystem::path& dir)
+{
+    std::error_code ec;
+    return std::filesystem::is_regular_file(dir / "AssetDatabase.assetdb", ec);
+}
+
+bool HasScriptsProjectFile(const std::filesystem::path& dir)
+{
+    std::error_code ec;
+    return std::filesystem::is_regular_file(dir / "GameEngine.Scripts.csproj", ec);
+}
+
+std::filesystem::path FindContainingLuciaProjectFromChain(const std::filesystem::path& start)
+{
+    std::filesystem::path cursor = start;
+    while (!cursor.empty())
+    {
+        if (IsExistingLuciaProjectDirectory(cursor))
+            return cursor;
+        const std::filesystem::path next = cursor.parent_path();
+        if (next == cursor)
+            break;
+        cursor = next;
+    }
+    return {};
+}
+
+std::filesystem::path FindContainingLuciaProject(const std::filesystem::path& folder)
+{
+    if (folder.empty())
+        return {};
+    const std::filesystem::path normalized = folder.lexically_normal();
+    if (const std::filesystem::path hit = FindContainingLuciaProjectFromChain(normalized); !hit.empty())
+        return hit;
+
+    std::error_code ec;
+    const std::filesystem::path canonical = std::filesystem::weakly_canonical(folder, ec);
+    if (!ec && !canonical.empty() && canonical != normalized)
+        return FindContainingLuciaProjectFromChain(canonical);
+    return {};
+}
+
 std::string DescribeExistingFolderContents(const std::filesystem::path& target)
 {
     std::error_code ec;
+    if (std::filesystem::is_symlink(std::filesystem::symlink_status(target, ec)))
+        return "Existing link";
     if (!std::filesystem::is_directory(target, ec))
         return "Existing file";
 
@@ -57,7 +107,9 @@ std::filesystem::path LoadNewProjectLocation(const std::filesystem::path& fallba
         return fallback;
     const std::filesystem::path folder(location);
     std::error_code ec;
-    return std::filesystem::is_directory(folder, ec) ? folder : fallback;
+    if (!std::filesystem::is_directory(folder, ec) || !FindContainingLuciaProject(folder).empty())
+        return fallback;
+    return folder;
 }
 
 void SaveNewProjectLocation(const std::filesystem::path& parent)
@@ -79,7 +131,13 @@ bool IsExistingLuciaProjectDirectory(const std::filesystem::path& dir)
         return true;
     if (std::filesystem::is_directory(dir / "Assets" / "Scenes", ec))
         return true;
-    return HasAssetsDirectory(dir);
+    if (HasAssetsDirectory(dir))
+        return true;
+    if (HasEditorDirectory(dir))
+        return true;
+    if (HasAssetDatabaseFile(dir))
+        return true;
+    return HasScriptsProjectFile(dir);
 }
 
 std::string SuggestUniqueProjectName(const std::filesystem::path& parent, std::string_view baseName)
@@ -106,25 +164,17 @@ ProjectDestinationConflict InspectProjectDestinationConflict(
     conflict.TargetPath = target;
 
     // 1. Check whether the chosen parent folder is itself a Lucia project or nested inside one.
-    std::filesystem::path cursor = normalizedParent;
-    while (!cursor.empty())
+    if (const std::filesystem::path containing = FindContainingLuciaProject(normalizedParent); !containing.empty())
     {
-        if (IsExistingLuciaProjectDirectory(cursor))
-        {
-            conflict.Kind = ProjectDestinationConflictKind::InsideExistingProject;
-            conflict.ExistingProjectRoot = cursor;
-            conflict.BadgeText = "Nested path";
-            return conflict;
-        }
-        const std::filesystem::path next = cursor.parent_path();
-        if (next == cursor)
-            break;
-        cursor = next;
+        conflict.Kind = ProjectDestinationConflictKind::InsideExistingProject;
+        conflict.ExistingProjectRoot = containing;
+        conflict.BadgeText = "Nested path";
+        return conflict;
     }
 
-    // 2. Check whether the target folder or file already exists at the destination.
+    // 2. Check whether the target folder, file, or symlink (including broken symlinks) already exists.
     std::error_code ec;
-    if (!std::filesystem::exists(target, ec))
+    if (!std::filesystem::exists(std::filesystem::symlink_status(target, ec)))
     {
         conflict.TargetPath.clear();
         return conflict;
@@ -141,8 +191,14 @@ ProjectDestinationConflict InspectProjectDestinationConflict(
             conflict.BadgeText = "Assets/ & game.config";
         else if (hasConfig)
             conflict.BadgeText = "game.config";
-        else
+        else if (hasAssets)
             conflict.BadgeText = "Assets/";
+        else if (HasEditorDirectory(target))
+            conflict.BadgeText = ".Editor/";
+        else if (HasAssetDatabaseFile(target))
+            conflict.BadgeText = "AssetDatabase.assetdb";
+        else
+            conflict.BadgeText = "GameEngine.Scripts.csproj";
         return conflict;
     }
 

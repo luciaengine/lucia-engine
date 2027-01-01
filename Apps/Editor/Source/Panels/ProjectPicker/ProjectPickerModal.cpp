@@ -2241,6 +2241,25 @@ void ProjectPickerModal::OnNewProjectBrowseClicked()
     if (!selected.empty() && m_NewProjectLocationField)
     {
         m_NewProjectLocationField->SetValue(NormalizePath(selected).generic_string());
+        if (m_NewProjectErrorLabel)
+        {
+            const Editor::ProjectDestinationConflict conflict =
+                Editor::InspectProjectDestinationConflict(selected, "probe");
+            if (conflict.Kind == Editor::ProjectDestinationConflictKind::InsideExistingProject)
+            {
+                m_NewProjectErrorLabel->SetText(
+                    "Selected folder is inside an existing Lucia project (" +
+                    conflict.ExistingProjectRoot.filename().string() +
+                    "). Choose a folder outside it.");
+                m_NewProjectErrorLabel->Style().Set(Style::Display, DisplayMode::Block);
+            }
+            else
+            {
+                m_NewProjectErrorLabel->SetText("");
+                m_NewProjectErrorLabel->Style().Set(Style::Display, DisplayMode::None);
+            }
+            m_NewProjectErrorLabel->MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
+        }
         MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
     }
 }

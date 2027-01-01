@@ -92,3 +92,68 @@ TEST(ProjectAcquisition, AnAcquisitionHoldsNoComputeWorker)
     std::error_code ec;
     fs::remove_all(root, ec);
 }
+
+TEST(ProjectAcquisition, RefusesToOverwriteOrNestInsideExistingProject)
+{
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const fs::path root = fs::temp_directory_path() / ("ge_acquisition_safety_" + std::to_string(stamp));
+    fs::create_directories(root / "user");
+    fs::create_directories(root / "templates" / "empty" / "Assets");
+    {
+        std::ofstream file(root / "templates" / "empty" / "Assets" / "readme.txt");
+        file << "template";
+    }
+
+    const fs::path existing = root / "projects" / "ExistingGame";
+    fs::create_directories(existing / "Assets");
+    const fs::path sentinel = existing / "Assets" / "keep.txt";
+    {
+        std::ofstream(sentinel) << "precious";
+        std::ofstream(existing / "game.config") << "{}";
+    }
+    SetUserDataRoot((root / "user").string().c_str());
+
+    JobSystem::WorkStealingThreadPool pool(1);
+    auto runAcquire = [&](const fs::path& dest) {
+        ProjectAcquireStatus status;
+        ProjectAcquisition acquisition(pool);
+        ProjectAcquireRequest request;
+        request.Entry.Id = "empty";
+        request.Entry.Name = "Empty";
+        request.Entry.Source.Type = ProjectSourceType::Local;
+        request.Entry.Source.Path = "empty";
+        request.CatalogRoot = root / "templates";
+        request.Destination = dest;
+        request.DisplayName = dest.filename().string();
+        EXPECT_TRUE(acquisition.Start(request));
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        while (std::chrono::steady_clock::now() < deadline)
+        {
+            if (acquisition.Poll(status) && status.State != ProjectAcquireState::Running)
+                break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return status;
+    };
+
+    // 1. Refuse overwriting an existing project.
+    const ProjectAcquireStatus overwriteStatus = runAcquire(existing);
+    EXPECT_EQ(overwriteStatus.State, ProjectAcquireState::Failed);
+    EXPECT_TRUE(fs::exists(sentinel));
+    {
+        std::ifstream in(sentinel);
+        std::string content;
+        std::getline(in, content);
+        EXPECT_EQ(content, "precious");
+    }
+
+    // 2. Refuse creating a project nested inside an existing project.
+    const fs::path nested = existing / "Assets" / "NestedProject";
+    const ProjectAcquireStatus nestedStatus = runAcquire(nested);
+    EXPECT_EQ(nestedStatus.State, ProjectAcquireState::Failed);
+    EXPECT_FALSE(fs::exists(nested));
+
+    SetUserDataRoot(nullptr);
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}

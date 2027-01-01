@@ -5,6 +5,7 @@
 #include "Editor/ZipArchiveReader.h"
 #include "FileSystem/FileSystem.h"
 #include "Logger/Logger.h"
+#include "Projects/NewProjectLocation.h"
 #include "Projects/ProjectStartupScene.h"
 #include "Projects/SubprocessStream.h"
 #include "Platform/HttpClient.h"
@@ -288,7 +289,7 @@ void ProjectAcquisition::RunWorker(const std::shared_ptr<SharedState>& state,
     // exists" verdict from the UI thread can go stale (or come back false on
     // IO error), and force-deleting a folder we didn't make is data loss.
     std::error_code ec;
-    const bool destinationExisted = fs::exists(destination, ec);
+    const bool destinationExisted = fs::exists(fs::symlink_status(destination, ec));
     try
     {
         Acquire(state, std::move(request), std::move(context), destinationExisted);
@@ -313,10 +314,25 @@ void ProjectAcquisition::Acquire(const std::shared_ptr<SharedState>& state, Proj
 {
     const fs::path& destination = request.Destination;
     std::error_code ec;
-    if (destinationExisted && !fs::is_empty(destination, ec))
+    const ProjectDestinationConflict conflict =
+        InspectProjectDestinationConflict(destination.parent_path(), destination.filename().string());
+    if (conflict.Kind == ProjectDestinationConflictKind::InsideExistingProject)
     {
         PublishTo(*state, ProjectAcquireState::Failed, destination,
-                "The destination folder already exists and is not empty.");
+                  "Cannot create a project inside an existing Lucia project ('" +
+                      conflict.ExistingProjectRoot.filename().string() + "').");
+        return;
+    }
+    if (conflict.Kind == ProjectDestinationConflictKind::ExistingProject)
+    {
+        PublishTo(*state, ProjectAcquireState::Failed, destination,
+                  "A Lucia project already exists at the destination folder.");
+        return;
+    }
+    if (destinationExisted && (!fs::is_directory(destination, ec) || !fs::is_empty(destination, ec)))
+    {
+        PublishTo(*state, ProjectAcquireState::Failed, destination,
+                  "The destination folder already exists and is not empty.");
         return;
     }
 
