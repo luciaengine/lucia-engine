@@ -316,6 +316,63 @@ TEST(UIFontLoadingTests, PrewarmIsPendingUntilTheRequestedFaceLoadsThenReady)
     EXPECT_TRUE(ui.GetFontLoadProgress().Ready());
 }
 
+TEST(UIFontLoadingTests, ResolverFallbackOrderDeterminesTheInstalledAtlas)
+{
+    UIManager ui(nullptr);
+    UIManager::FontResolveCallback complete;
+    ui.SetFontResolver([&complete](const std::string&, int, FontStyle, FontVariant,
+                                   UIManager::FontResolveCallback ready) { complete = std::move(ready); });
+    ui.RequestFontFamily("Body");
+    ASSERT_TRUE(complete);
+    UIManager::FontResolveResult result;
+    result.Bytes = LoadRobotoMonoBytes();
+    ASSERT_FALSE(result.Bytes.empty());
+    ASSERT_TRUE(ui.SetDefaultFontBytes(result.Bytes));
+    result.FallbackFonts = {UITesting::StagedFontPath("Roboto-Regular.ttf"),
+                            UITesting::StagedFontPath("Roboto-Bold.ttf")};
+    Text::FontAtlas expected;
+    ASSERT_TRUE(expected.SetFallbackFonts(result.FallbackFonts));
+    ASSERT_TRUE(expected.LoadFontBytes(result.Bytes.data(), result.Bytes.size(), UITesting::kUiAtlasPixelSize));
+    complete(std::move(result));
+    ui.DrainDeferredActionsOnce();
+
+    ResolvedStyle style{};
+    style.Visual.FontFamily = std::make_shared<const std::vector<std::string>>(std::vector<std::string>{"Body"});
+    auto* installed = ui.ResolveFontForStyle(style);
+    ASSERT_NE(installed, nullptr);
+    EXPECT_NE(installed, ui.GetDefaultFontAtlas());
+    EXPECT_EQ(installed->GetAtlasId(), expected.GetAtlasId());
+    // The staged monospace face lacks U+203D. The regular face supplies it.
+    EXPECT_FALSE(installed->HasGlyph(0x203D));
+    EXPECT_TRUE(installed->RendersAllGlyphs("\xE2\x80\xBD"));
+}
+
+TEST(UIFontLoadingTests, ResolverFallbackEmptyListKeepsTheDefaultAndAnEmptyPathFails)
+{
+    UIManager ui(nullptr);
+    const auto bytes = LoadRobotoBytes();
+    ASSERT_FALSE(bytes.empty());
+    ASSERT_TRUE(ui.SetDefaultFontBytes(bytes));
+    ui.SetFontResolver([&bytes](const std::string& family, int, FontStyle, FontVariant,
+                                UIManager::FontResolveCallback ready)
+    {
+        UIManager::FontResolveResult result;
+        result.Bytes = bytes;
+        if (family == "Invalid")
+            result.FallbackFonts.emplace_back();
+        ready(std::move(result));
+    });
+    ui.RequestFontFamily("Body");
+    ui.RequestFontFamily("Invalid");
+    ui.DrainDeferredActionsOnce();
+
+    ResolvedStyle style{};
+    style.Visual.FontFamily = std::make_shared<const std::vector<std::string>>(std::vector<std::string>{"Body"});
+    EXPECT_EQ(ui.ResolveFontForStyle(style), ui.GetDefaultFontAtlas());
+    EXPECT_EQ(ui.GetFontLoadProgress().Pending, 0u);
+    EXPECT_EQ(ui.GetFontLoadProgress().Failed, 1u);
+}
+
 TEST(UIFontLoadingTests, AReplacedResolverCannotClearTheNewRequest)
 {
     auto* dev = SharedHeadlessDevice();

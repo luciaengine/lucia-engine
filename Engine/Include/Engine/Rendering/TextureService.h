@@ -25,6 +25,7 @@
 #include "Types/Types.h"
 
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -366,7 +367,11 @@ class TextureService
     // Render thread only.
     void ReloadEmbeddedForModel(const GUID& modelGuid, std::span<const EmbeddedImage> images);
 
-    // GPU-upload all completed async loads and bind them to waiting materials.
+    /// Limit staging time for completed async loads per flush. Render thread only.
+    /// A flush stages at least one ready texture, even at zero. The default, max(), removes the limit.
+    void SetUploadBudget(std::chrono::microseconds budget) { m_UploadBudget = budget; }
+
+    // Upload completed async loads within the budget and bind them to waiting materials.
     // Render thread only — called once per frame from BeginWorldDrawFrame.
     void FlushPendingUploads();
 
@@ -854,6 +859,7 @@ class TextureService
     // points are deliberately callable from ECS extraction workers, but the
     // retirement drain must land back on this thread.
     std::thread::id m_RenderThreadId{};
+    std::chrono::microseconds m_UploadBudget = std::chrono::microseconds::max();
 
     // Default fallback textures (1x1 pixels, created during Initialize).
     TextureHandle m_DefaultWhiteTexture{};

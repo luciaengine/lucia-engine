@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
 #include <memory_resource>
 #include <span>
 #include <unordered_map>
@@ -571,7 +572,8 @@ size_t& GetTextMeasureCtxUsed();
 // unused entries.
 void TrimTextMeasureCtxPool();
 
-void ConfigureUiFontAtlas(GameEngine::Rendering::Text::FontAtlas& atlas, const std::string& language);
+bool ConfigureUiFontAtlas(GameEngine::Rendering::Text::FontAtlas& atlas, const std::string& language,
+                          std::vector<std::filesystem::path> fallbacks = {});
 std::chrono::milliseconds ComputeFontRequestBackoff(uint32_t failCount);
 
 // An element as a log line names it: `#id`, else its first class, else

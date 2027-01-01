@@ -618,6 +618,12 @@ void PlayerApplication::PollRuntimeDisplayControls()
         m_Host->ToggleHdrOutput();
 }
 
+bool PlayerApplication::HasInputFocus() const
+{
+    const auto* window = m_Host->GetWindow();
+    return window && window->IsFocused();
+}
+
 // The game's pointer lock request, applied in the frame it was made. The window
 // is the whole play surface, so the game holds the lock for as long as it asks;
 // the platform lets the cursor go while the window is unfocused, and the game
@@ -633,7 +639,7 @@ void PlayerApplication::ApplyPointerLock()
     else
         window->LockCursor(Platform::Window::LockedCursorMotion::Raw);
     Input::IRawInputSink& sink = *input;
-    sink.OnPointerLock(window->IsCursorLocked() && window->IsFocused());
+    sink.OnPointerLock(window->IsCursorLocked() && HasInputFocus());
 }
 
 void PlayerApplication::FinishStartupResolve(ECS::World& world, float64 deltaTime)

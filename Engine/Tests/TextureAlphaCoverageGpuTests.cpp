@@ -1562,6 +1562,46 @@ TEST_F(TextureCoverageGPU, FailedDirectTextureLoadKeepsItsMaterialStream)
     EXPECT_EQ(material->GetTexture(slot), tail);
 }
 
+TEST_F(TextureCoverageGPU, UploadBudgetCarriesReadyTexturesAcrossFlushes)
+{
+    using Access = Engine::Renderer::TextureCoverageUploadTestAccess;
+    std::array<GUID, 4> textures;
+    for (GUID& texture : textures)
+    {
+        const auto path = Image();
+        texture = Register(path, false);
+        auto decoded = MakeShared<TextureAsset>(texture, path);
+        ASSERT_TRUE(decoded->Load());
+        Access::Queue(m_Textures, texture, GUID::Generate(), decoded);
+    }
+
+    // Zero makes the boundary deterministic even when all four textures are ready.
+    m_Textures.SetUploadBudget(std::chrono::microseconds::zero());
+    m_Textures.FlushPendingUploads();
+    ASSERT_TRUE(Access::Cached(m_Textures, textures[0]).IsValid());
+    EXPECT_EQ(m_Textures.PendingMaterialTextureBindCount(), 3u);
+    EXPECT_TRUE(Access::InFlight(m_Textures, textures[1]));
+    EXPECT_TRUE(Access::HasLoadHandle(m_Textures, textures[1]));
+    EXPECT_FALSE(m_Textures.GetOrRequestTexture(textures[1]).IsValid());
+    EXPECT_EQ(Access::Queued(m_Textures, textures[1]), 1u);
+
+    m_Textures.FlushPendingUploads();
+    EXPECT_TRUE(Access::Cached(m_Textures, textures[1]).IsValid());
+    EXPECT_FALSE(Access::Cached(m_Textures, textures[2]).IsValid());
+    EXPECT_EQ(m_Textures.PendingMaterialTextureBindCount(), 2u);
+
+    m_Textures.SetUploadBudget(std::chrono::microseconds::max());
+    m_Textures.FlushPendingUploads();
+    EXPECT_EQ(m_Textures.PendingMaterialTextureBindCount(), 0u);
+    for (const GUID& texture : textures)
+    {
+        EXPECT_TRUE(Access::Cached(m_Textures, texture).IsValid());
+        EXPECT_FALSE(Access::InFlight(m_Textures, texture));
+        EXPECT_FALSE(Access::HasLoadHandle(m_Textures, texture));
+        EXPECT_EQ(Access::Queued(m_Textures, texture), 0u);
+    }
+}
+
 TEST_F(TextureCoverageGPU, AsyncPreloadPollNeverUploadsInlineOrDuplicatesDecodedWork)
 {
     using Access = Engine::Renderer::TextureCoverageUploadTestAccess;

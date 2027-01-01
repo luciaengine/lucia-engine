@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <array>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <optional>
@@ -827,6 +828,8 @@ public:
         // Resolvers that cannot identify a GUID (e.g. OS-system-font fallbacks)
         // should leave this null.
         GUID AssetGuid = GUID::Null();
+        /// Font files to try in order for missing glyphs. An empty list uses the system defaults.
+        std::vector<std::filesystem::path> FallbackFonts;
     };
     using FontResolveCallback = std::function<void(FontResolveResult)>;
     using FontResolverFn =

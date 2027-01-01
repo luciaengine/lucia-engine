@@ -65,6 +65,8 @@ public:
     bool CaptureSucceeded() const;
 
 protected:
+    /// True while the Player window has input focus. A windowless Player returns false.
+    bool HasInputFocus() const;
     void Update(float64 deltaTime) override;
     void Render() override;
     void OnShutdown() override;

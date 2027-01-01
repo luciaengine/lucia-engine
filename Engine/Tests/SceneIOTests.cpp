@@ -67,6 +67,7 @@
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/SkinnedMeshRenderer.h"
 #include "Engine/Rendering/MeshNameRegistry.h"
+#include "Engine/Rendering/ModelRenderSetup.h"
 #include "Engine/Rendering/PostProcessEffectRegistry.h"
 #include "Components/Rendering/ParticleRenderer.h"
 #include "Components/Rendering/Particles.h"
@@ -18593,5 +18594,22 @@ TEST(SceneIO, PrewarmSceneDocumentAssetsRequestsUniqueGuids)
     ASSERT_TRUE(read) << read.Error->message;
 
     EXPECT_EQ(Scene::PrewarmSceneDocumentAssets(read.Document, assets), 2u);
-    (void)matGuid;
+    // Both renderers refer to the model. Only the disabled renderer needs the material.
+    {
+        std::ofstream out(scenePath);
+        out << "[scene name=\"Deferred\" version=1]\n"
+            << "[entity id=\"disabled\"]\n"
+            << "MeshRenderer.meshAsset = [path=\"Models/Prop.obj\"]\n"
+            << "MeshRenderer.material = [path=\"Materials/Prop.material\" guid=\"" << matGuid.ToString() << "\"]\n"
+            << "MeshRenderer.enabled = false\n"
+            << "[entity id=\"active\"]\n"
+            << "MeshRenderer.meshAsset = [path=\"Models/Prop.obj\"]\n";
+    }
+    const auto mixed = Scene::ReadSceneDocument(scenePath, options);
+    ASSERT_TRUE(mixed) << mixed.Error->message;
+    EXPECT_EQ(Scene::PrewarmSceneDocumentAssets(mixed.Document, assets), 2u);
+    const bool previous = Engine::Renderer::GetDeferredDisabledRendererLoading();
+    Engine::Renderer::SetDeferredDisabledRendererLoading(true);
+    EXPECT_EQ(Scene::PrewarmSceneDocumentAssets(mixed.Document, assets), 1u);
+    Engine::Renderer::SetDeferredDisabledRendererLoading(previous);
 }

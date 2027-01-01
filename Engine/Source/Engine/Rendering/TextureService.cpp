@@ -3117,10 +3117,8 @@ void TextureService::FlushPendingUploads()
         if (m_PendingGpuUploads.empty() && m_PendingTextureBinds.empty())
             return;
         uploads = std::move(m_PendingGpuUploads);
-        uploadEpochs.reserve(uploads.size());
-        for (const auto& u : uploads)
-            uploadEpochs.emplace_back(u.TextureGuid, u.Epoch);
     }
+    uploadEpochs.reserve(uploads.size());
 
     // The flush's uploads, staged for one command list, and what each publishes after the submit.
     struct StagedFlushUpload
@@ -3136,14 +3134,25 @@ void TextureService::FlushPendingUploads()
     using Clock = std::chrono::high_resolution_clock;
     std::vector<Rendering::StagedTextureUpload> batch;
     std::vector<StagedFlushUpload> staged;
-    // Uploads of released containers whose level read is in flight: they stay queued.
+    // Keep requests that still need a level read or another flush ahead of new arrivals.
     std::vector<PendingGpuUpload> waitingForLevels;
+    std::span<PendingGpuUpload> deferred;
     // The bytes of the new streams that this flush staged: they are not in the resident count yet.
     uint64_t stagedStreamBytes = 0;
 
-    for (size_t i = 0; i < uploads.size(); ++i)
+    using BudgetClock = std::chrono::steady_clock;
+    const bool limited = m_UploadBudget != std::chrono::microseconds::max();
+    const auto start = limited ? BudgetClock::now() : BudgetClock::time_point{};
+    for (auto it = uploads.begin(); it != uploads.end(); ++it)
     {
-        auto& upload = uploads[i];
+        if (limited && !staged.empty() &&
+            std::chrono::duration_cast<std::chrono::microseconds>(BudgetClock::now() - start) >= m_UploadBudget)
+        {
+            deferred = {it, uploads.end()};
+            break;
+        }
+        auto& upload = *it;
+        uploadEpochs.emplace_back(upload.TextureGuid, upload.Epoch);
 
         // Eviction or cancellation supersedes queued bytes. Only the current epoch may publish.
         uint32_t currentEpoch = 0;
@@ -3263,9 +3272,9 @@ void TextureService::FlushPendingUploads()
 
     // A level read whose upload left the queue (a hot swap or another upload published the
     // texture) has no taker: drop it with the file bytes that it holds.
-    m_ReleasedUploadReads.EraseIf([&waitingForLevels](const GUID& guid, const ReleasedUploadRead& parked)
+    m_ReleasedUploadReads.EraseIf([&waitingForLevels, deferred](const GUID& guid, const ReleasedUploadRead& parked)
     {
-        if (HoldsUploadOf(waitingForLevels, guid))
+        if (HoldsUploadOf(waitingForLevels, guid) || HoldsUploadOf(deferred, guid))
             return false;
         parked.Read->Cancel->store(true, std::memory_order_relaxed);
         return true;
@@ -3381,6 +3390,9 @@ void TextureService::FlushPendingUploads()
             }
         }
         m_PendingTextureBinds = std::move(stillPending);
+        if (!deferred.empty())
+            m_PendingGpuUploads.insert(m_PendingGpuUploads.begin(), std::make_move_iterator(deferred.begin()),
+                                       std::make_move_iterator(deferred.end()));
         m_PendingGpuUploads.insert(m_PendingGpuUploads.begin(), std::make_move_iterator(waitingForLevels.begin()),
                                    std::make_move_iterator(waitingForLevels.end()));
     }

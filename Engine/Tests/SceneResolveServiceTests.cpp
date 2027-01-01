@@ -50,8 +50,11 @@ namespace
 class SceneResolveServiceTest : public Testing::HeldAssetImportFixture
 {
   protected:
+    const bool m_PreviousDeferredLoading = GetDeferredDisabledRendererLoading();
+
     void TearDown() override
     {
+        SetDeferredDisabledRendererLoading(m_PreviousDeferredLoading);
         // A throw that no job took must not reach the next test, and no job may stay held.
         SetNextSurfaceParseJobThrowsForTesting(false);
         SetSurfaceParseJobsHeldForTesting(false);
@@ -277,6 +280,44 @@ TEST_F(SceneResolveServiceTest, TheResolveRegistersAModelWithTheMeshHashesItsLoa
         ASSERT_NE(entry, nullptr) << "submesh " << i;
         EXPECT_EQ(entry->contentHash, ComputeMeshContentHash(model->GetMesh(i))) << "submesh " << i;
     }
+}
+
+TEST_F(SceneResolveServiceTest, DeferredStartupBindsDisabledRenderersOnlyAfterTheyAreEnabled)
+{
+    ECS::World* world = EnableRenderingLoop();
+    ASSERT_NE(world, nullptr);
+    SetDeferredDisabledRendererLoading(true);
+    ECS::Entity model(world, Spawn(*world, RegisterHeldModel(false)));
+    ECS::Entity material(world, Spawn(*world, GUID::Null(), RegisterHeldMaterial(false)));
+    model.SetEnabled<Components::MeshRenderer>(false);
+    material.SetEnabled<Components::MeshRenderer>(false);
+
+    auto& resolves = EngineResolves();
+    const auto batch = resolves.EnqueueWorld(*world, *m_Services);
+    EXPECT_TRUE(resolves.IsBatchComplete(batch));
+    StepFrame();
+    EXPECT_EQ(resolves.Counts().HeldEntities, 0u);
+    EXPECT_EQ(resolves.Counts().PendingMaterials, 0u);
+
+    model.SetEnabled<Components::MeshRenderer>(true);
+    material.SetEnabled<Components::MeshRenderer>(true);
+    StepFrame();
+    EXPECT_TRUE(resolves.IsResolving(*world, model.GetHandle()));
+    EXPECT_EQ(resolves.Counts().PendingMaterials, 1u);
+    m_Gate.Release();
+}
+
+TEST_F(SceneResolveServiceTest, StartupIncludesDisabledRenderersByDefault)
+{
+    EXPECT_FALSE(GetDeferredDisabledRendererLoading());
+    ECS::World* world = EnableRenderingLoop();
+    ASSERT_NE(world, nullptr);
+    ECS::Entity model(world, Spawn(*world, RegisterHeldModel(false)));
+    model.SetEnabled<Components::MeshRenderer>(false);
+    const auto batch = EngineResolves().EnqueueWorld(*world, *m_Services);
+    EXPECT_FALSE(EngineResolves().IsBatchComplete(batch));
+    EXPECT_TRUE(EngineResolves().IsResolving(*world, model.GetHandle()));
+    m_Gate.Release();
 }
 
 // A standalone material that fails to load is a miss the batch counts as done:

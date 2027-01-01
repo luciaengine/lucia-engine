@@ -18,6 +18,7 @@
 #include "Engine/Rendering/MaterialCompiler.h"
 #include "Engine/Rendering/MaterialDepthClassify.h"
 #include "Engine/Rendering/MaterialDeformationClassify.h"
+#include "Engine/Rendering/MaterialPrewarmPolicy.h"
 #include "Engine/Rendering/PackageShaderDirs.h"
 #include "Engine/Rendering/PerFrameWritePool.h"
 #include "Engine/Rendering/MaterialPrewarmVariants.h"
@@ -88,6 +89,21 @@ namespace GameEngine
 namespace Engine::Renderer
 {
 using namespace ::GameEngine::Rendering;
+
+namespace
+{
+std::atomic<MaterialPrewarmPolicy> s_PrewarmPolicy{MaterialPrewarmPolicy::Full};
+}
+
+void SetMaterialPrewarmPolicy(MaterialPrewarmPolicy policy)
+{
+    s_PrewarmPolicy.store(policy, std::memory_order_relaxed);
+}
+
+MaterialPrewarmPolicy GetMaterialPrewarmPolicy()
+{
+    return s_PrewarmPolicy.load(std::memory_order_relaxed);
+}
 
 namespace
 {
@@ -3288,8 +3304,9 @@ void MaterialSystem::PrewarmMaterialVariantSet(const Rendering::ShaderVariantKey
     const ShaderSourceKey sourceKey =
         MakeShaderSourceKey(spec.surfaceShaderPath, spec.vertexModifierPath, materialAssetPath);
     std::vector<Rendering::ShaderVariantKey> missingKeys;
-    const auto allKeys = MaterialPrewarmVariantKeys(variantKey, colorPassKeywords, spec.customVertexShader,
-                                                    alphaMode, ignoresVertexColor);
+    const auto allKeys = MaterialPrewarmVariantKeys(
+        variantKey, colorPassKeywords, spec.customVertexShader, alphaMode, ignoresVertexColor,
+        kPrewarmMeshLayouts, kPrewarmPassesWithoutPrepass, GetMaterialPrewarmPolicy());
     missingKeys.reserve(allKeys.size());
     for (const auto& key : allKeys)
     {

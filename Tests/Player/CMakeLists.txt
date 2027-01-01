@@ -73,6 +73,9 @@ if(BUILD_TESTING)
     )
 
     add_executable(PlayerTests
+        PlayerApplicationTests.cpp
+        ${CMAKE_SOURCE_DIR}/Apps/Player/Source/PlayerApplication.cpp
+        ${CMAKE_SOURCE_DIR}/Apps/Player/Source/PlayerWorldStream.cpp
         PlayerFileOpenListTests.cpp
         PlayerHdrOptionsTests.cpp
         PlayerLogTests.cpp

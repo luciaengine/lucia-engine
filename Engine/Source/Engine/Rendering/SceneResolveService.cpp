@@ -308,17 +308,15 @@ SceneResolveBatch SceneResolveService::EnqueueWorld(ECS::World& world, RenderSer
     ObserveWorld(world);
     const auto batch = static_cast<SceneResolveBatch>(m_NextBatch++);
     m_Batches.emplace(static_cast<uint32>(batch), BatchState{});
-    // Asset resolution binds handles for the scene as authored: an entity that
-    // is switched off still needs its mesh and material when it comes back.
-    world.Query<ECS::Read<Components::MeshRenderer>>()
-        .IncludeDisabled()
-        .Each([&](ECS::EntityHandle entity, const Components::MeshRenderer& meshRenderer)
-        {
-            if (NeedsModel(meshRenderer))
-                Hold(renderServices, entity, meshRenderer.modelAssetGuid.ToGuid(), batch);
-            else
-                RequestDrawnMaterial(renderServices, meshRenderer, batch);
-        });
+    auto query = world.Query<ECS::Read<Components::MeshRenderer>>();
+    ApplyRendererLoadingPolicy(query);
+    query.Each([this, &renderServices, batch](ECS::EntityHandle entity, const Components::MeshRenderer& meshRenderer)
+    {
+        if (NeedsModel(meshRenderer))
+            Hold(renderServices, entity, meshRenderer.modelAssetGuid.ToGuid(), batch);
+        else
+            RequestDrawnMaterial(renderServices, meshRenderer, batch);
+    });
     return batch;
 }
 

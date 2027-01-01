@@ -8,6 +8,7 @@
 #include "AssetCore/GUID.h"
 #include "Components/Rendering/MeshRenderer.h"
 #include "Components/Rendering/LocalBounds.h"
+#include "ECS/Component/ComponentConcepts.h"
 #include "ECS/ECS.h" // ECS::EntityHandle (by value in UnresolvedModelEntity)
 #include "Engine/Rendering/MeshGPURegistry.h"
 #include "Engine/Rendering/ModelMaterialBridge.h"
@@ -34,7 +35,13 @@ namespace GameEngine
 class Asset;
 class ModelAsset;
 class AssetManager;
-namespace ECS { class World; struct ChangeGate; }
+namespace ECS
+{
+class World;
+struct ChangeGate;
+template <QualifiedComponent... Ts>
+class Query;
+}
 
 namespace Engine::Renderer
 {
@@ -47,6 +54,9 @@ class SceneResolveService;
 // behavior. Enabling a MeshRenderer later still uses normal change-filter binding.
 void SetDeferredDisabledRendererLoading(bool deferred);
 bool GetDeferredDisabledRendererLoading();
+
+/// Apply the same renderer enable-state filter to startup, scene builds and per-frame resolution.
+void ApplyRendererLoadingPolicy(ECS::Query<ECS::Read<Components::MeshRenderer>>& query);
 
 // Result of registering a model's render resources (meshes + materials).
 struct ModelRenderResources

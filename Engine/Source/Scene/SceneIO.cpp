@@ -26,6 +26,7 @@
 #include "ECS/Components.h"
 #include "ECS/ECSTemplates.h"
 #include "ECS/UnresolvedComponentStore.h"
+#include "Engine/Rendering/ModelRenderSetup.h"
 #include "FileSystem/FileSystem.h"
 #include "Logger/Logger.h"
 #include "Scene/DrivenFields.h"
@@ -3659,6 +3660,23 @@ void PreserveOrDropUnhandledComponent(ECS::World& world, const SceneReadContext&
 // lowercases keys, so "Token.Enabled" reads the same.
 constexpr std::string_view kComponentSwitchKey = "enabled";
 
+std::optional<bool> ReadComponentSwitch(const SceneDoc::ComponentProps& component, std::size_t* index = nullptr)
+{
+    for (std::size_t i = 0; i < component.props.size(); ++i)
+    {
+        const auto& [key, property] = component.props[i];
+        if (key != kComponentSwitchKey)
+            continue;
+        SceneValue parsed;
+        if (!ParseValue(property.value, parsed) || parsed.Kind != SceneValueKind::Bool)
+            break;
+        if (index)
+            *index = i;
+        return parsed.BoolValue;
+    }
+    return std::nullopt;
+}
+
 // Applies one authored component block. A component that switches through its
 // ECS::ComponentDisabled tag (ComponentRegistry::SwitchesThroughDisabledTag) has its switch line
 // taken out before the schema sees the block and applied once the component exists, so every
@@ -3672,23 +3690,8 @@ void ApplyComponentBlockWithMeta(ECS::World& world, const SceneReadContext& ctx,
                                  const std::filesystem::path& ownerFile, int headerLine,
                                  SceneDegradation* degradation, bool preCreated = false)
 {
-    std::optional<bool> enabled;
     std::size_t switchPropIndex = std::string::npos;
-    if (switchesThroughDisabledTag)
-    {
-        for (std::size_t i = 0; i < authored.props.size(); ++i)
-        {
-            if (authored.props[i].first != kComponentSwitchKey)
-                continue;
-            SceneValue parsed;
-            if (ParseValue(authored.props[i].second.value, parsed) && parsed.Kind == SceneValueKind::Bool)
-            {
-                enabled = parsed.BoolValue;
-                switchPropIndex = i;
-            }
-            break;
-        }
-    }
+    const auto enabled = switchesThroughDisabledTag ? ReadComponentSwitch(authored, &switchPropIndex) : std::nullopt;
 
     const bool hasNonSwitchProps = authored.props.size() > (switchPropIndex != std::string::npos ? 1u : 0u);
     if (!hasNonSwitchProps || (enabled && !preCreated && !world.HasComponent(h, typeId)))
@@ -5058,6 +5061,7 @@ std::size_t PrewarmSceneDocumentAssets(const SceneDocument& document, AssetManag
         requestGuid(found);
     };
 
+    const bool deferDisabled = Engine::Renderer::GetDeferredDisabledRendererLoading();
     auto scanDoc = [&](const SceneDoc& doc, const std::filesystem::path& ownerFile) {
         for (const auto& [id, res] : doc.resources)
         {
@@ -5091,6 +5095,9 @@ std::size_t PrewarmSceneDocumentAssets(const SceneDocument& document, AssetManag
         {
             for (const auto& comp : entity.components)
             {
+                // Match the resolve pass before a disabled renderer can start any speculative loads.
+                if (deferDisabled && comp.name == "meshrenderer" && ReadComponentSwitch(comp) == false)
+                    continue;
                 for (const auto& [key, prop] : comp.props)
                 {
                     (void)key;
