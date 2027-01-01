@@ -589,10 +589,17 @@ static std::optional<LaunchedHost> LaunchCompileServerProcess(const std::filesys
 #else
     // Resolve in the parent: only async-signal-safe calls are allowed between
     // fork and exec, which rules out the resolver's getenv/filesystem probing.
-    const std::string dotnetCmd = DotnetHostCommand();
-    const bool dotnetIsAbsolute = std::filesystem::path(dotnetCmd).is_absolute();
     const std::string hostDir = hostDll.parent_path().string();
     const std::string apphost = std::filesystem::path(hostDll).replace_extension().string();
+    std::error_code ec;
+    const bool canLaunchApphost = std::filesystem::is_regular_file(apphost, ec) && ::access(apphost.c_str(), X_OK) == 0;
+    std::string dotnetCmd;
+    bool dotnetIsAbsolute = false;
+    if (!canLaunchApphost || bundledDotnetRoot.empty())
+    {
+        dotnetCmd = DotnetHostCommand();
+        dotnetIsAbsolute = std::filesystem::path(dotnetCmd).is_absolute();
+    }
     std::vector<std::string> apphostEnv;
     std::vector<char*> apphostEnvp;
     if (!bundledDotnetRoot.empty())
@@ -614,8 +621,7 @@ static std::optional<LaunchedHost> LaunchCompileServerProcess(const std::filesys
             apphostEnvp.push_back(entry.data());
         apphostEnvp.push_back(nullptr);
     }
-    std::error_code ec;
-    if (!dotnetIsAbsolute && !(std::filesystem::is_regular_file(apphost, ec) && ::access(apphost.c_str(), X_OK) == 0))
+    if (!canLaunchApphost && !dotnetIsAbsolute)
     {
         Logger::Log::Error("[CompileServerClient] The compile server is not started: '{}' is not an executable file, "
                            "and the .NET lookup gave '{}', which is not an absolute path. Build the Editor target "
