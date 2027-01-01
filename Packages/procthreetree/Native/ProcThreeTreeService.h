@@ -187,6 +187,7 @@ public:
 
     static ProcThreeTreeService& Get();
 
+    /// Pass nullptr for a headless runtime that needs bounds, statistics and colliders only.
     void Initialize(Engine::Renderer::RenderServices* renderServices);
     void Shutdown();
 
@@ -334,6 +335,7 @@ private:
     Engine::Renderer::RenderServices* ResolveRenderServices() const;
 
     mutable std::mutex m_Mutex;
+    bool m_Initialized = false;
     Engine::Renderer::RenderServices* m_RenderServices = nullptr;
     FlatMap<uint64_t, ProcThreeTreeVariant> m_Variants;
     FlatMap<uint64_t, VariantBuildInputs> m_Inputs;

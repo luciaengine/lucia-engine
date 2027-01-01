@@ -444,6 +444,38 @@ protected:
 
 } // namespace
 
+TEST_F(ProcThreeTreeServiceTest, QueuedVariantKeepsCpuMetadataAfterHeadlessInitialization)
+{
+    auto& service = ProcThreeTreeService::Get();
+    service.Shutdown();
+    const std::string recipe = R"({"species":"English Oak","seed":334,"resolution":128,"detail":"balanced"})";
+    Components::ProcThreeTree comp{};
+    comp.GenerateLODs = false;
+    comp.GenerateColliders = true;
+    const uint64_t hash = ComputeVariantHash(comp, recipe);
+    service.EnqueueAsyncBuild(1u, ECS::EntityHandle{1u, 1u}, hash, comp, recipe,
+                              /*interactivePreview=*/false, /*generateMaps=*/false);
+
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (std::chrono::steady_clock::now() < deadline && service.CompletedVariantBuildCount() == 0u)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ASSERT_EQ(service.CompletedVariantBuildCount(), 1u);
+    EXPECT_EQ(service.CommitCompletedVariantBuilds(), 0u);
+    EXPECT_EQ(service.FindVariant(hash).Hash, 0u);
+
+    service.Initialize(nullptr);
+    ASSERT_EQ(service.CommitCompletedVariantBuilds(), 1u);
+    EXPECT_EQ(service.CommitCompletedVariantBuilds(), 0u);
+    const auto variant = service.TryAcquireCachedVariant(hash);
+    ASSERT_EQ(variant.Hash, hash);
+    EXPECT_GT(variant.VertexCount, 0u);
+    EXPECT_GT(variant.TriangleCount, 0u);
+    EXPECT_GT(variant.Bounds.halfExtents.y, 0.0f);
+    EXPECT_FALSE(variant.Colliders.empty());
+    EXPECT_FALSE(variant.Combined.IsValid());
+    service.ReleaseVariant(hash);
+}
+
 TEST_F(ProcThreeTreeServiceTest, ReacquiringReleasedVariantWithinGraceWindowSkipsRebuild)
 {
     auto& service = ProcThreeTreeService::Get();

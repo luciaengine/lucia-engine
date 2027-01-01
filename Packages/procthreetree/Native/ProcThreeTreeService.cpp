@@ -404,6 +404,7 @@ void ProcThreeTreeService::Initialize(Engine::Renderer::RenderServices* renderSe
 {
     std::lock_guard<std::mutex> lock(m_Mutex);
     m_RenderServices = renderServices;
+    m_Initialized = true;
 }
 
 void ProcThreeTreeService::Shutdown()
@@ -418,6 +419,7 @@ void ProcThreeTreeService::Shutdown()
         std::lock_guard<std::mutex> lock(m_Mutex);
         rs = m_RenderServices;
         m_RenderServices = nullptr;
+        m_Initialized = false;
         remainingRuntimes.swap(m_Runtimes);
         remainingVariants = std::move(m_Variants);
         remainingPreviews.swap(m_PreviewVariants);
@@ -809,13 +811,13 @@ void ProcThreeTreeService::EnqueueAsyncBuild(uint64_t worldId, ECS::EntityHandle
 
 std::size_t ProcThreeTreeService::CommitCompletedVariantBuilds(std::size_t maxCount)
 {
-    {
-        std::lock_guard<std::mutex> lock(m_Mutex);
-        if (!m_RenderServices)
-            return 0u;
-    }
-
     std::vector<std::pair<uint64_t, AsyncBuildResult>> ready;
+    // Keep the queue intact until startup selects a renderer or a headless runtime.
+    // Hold that choice through publication. UploadVariantFromAsset skips only the GPU work.
+    std::lock_guard<std::mutex> lock(m_Mutex);
+    if (!m_Initialized)
+        return 0u;
+
     {
         std::lock_guard<std::mutex> wlock(m_WorkerMutex);
         if (m_CompletedVariantBuilds.Empty())
@@ -832,14 +834,7 @@ std::size_t ProcThreeTreeService::CommitCompletedVariantBuilds(std::size_t maxCo
             m_CompletedVariantBuilds.Erase(hash);
     }
 
-    if (ready.empty())
-        return 0u;
-
     std::size_t committed = 0u;
-    std::lock_guard<std::mutex> lock(m_Mutex);
-    if (!m_RenderServices)
-        return 0u;
-
     for (auto& [hash, res] : ready)
     {
         if (!res.Succeeded || m_Variants.Find(hash) != nullptr)
