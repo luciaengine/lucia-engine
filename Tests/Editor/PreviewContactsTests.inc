@@ -244,6 +244,36 @@ TEST_F(PreviewGameplayTests, ContactsContinueAcrossReorderedJoltBodiesAndEndOnce
     EXPECT_GT(target.GetBodyTransform(actor).position.Y, 9.0);
 }
 
+TEST_F(PreviewGameplayTests, SeparatedBodiesDoNotTransferStaleContactEvents)
+{
+    if (!Physics::IsPhysicsBackendAvailable(Physics::PhysicsBackend::Jolt))
+        GTEST_SKIP() << "The physics backend is unavailable.";
+    Physics::PhysicsWorldSettings settings{};
+    settings.backend = Physics::PhysicsBackend::Jolt;
+    settings.numThreads = 1;
+    Physics::PhysicsWorld source(settings, nullptr);
+    AddContactBox(Source, source, SourceA, true, true);
+    const auto actor = AddContactBox(Source, source, SourceB, false);
+    auto pose = source.GetBodyTransform(actor);
+    pose.position.Y = 10;
+    source.SetBodyTransform(actor, pose, Physics::ActivationMode::Activate);
+    constexpr float step = 1.f / 60;
+    source.Step(step);
+    std::vector<uint8> separated;
+    ASSERT_TRUE(source.SaveSolverState(separated, Physics::SolverStateMask::Bodies | Physics::SolverStateMask::Contacts));
+
+    pose.position.Y = .5;
+    source.SetBodyTransform(actor, pose, Physics::ActivationMode::Activate);
+    source.Step(step);
+    ASSERT_TRUE(CapturePreviewGameplay(Source, &source, State, Error)) << Error;
+    ASSERT_EQ(State["contacts"].size(), 1u);
+
+    // Reproduce a final solver step that no longer contains a cached event.
+    ASSERT_TRUE(source.RestoreSolverState(separated));
+    ASSERT_TRUE(CapturePreviewGameplay(Source, &source, State, Error)) << Error;
+    EXPECT_TRUE(State["contacts"].empty());
+}
+
 TEST_F(PreviewGameplayTests, LegacyContactsCanSwitchAgainBeforeTheFirstStep)
 {
     if (!Physics::IsPhysicsBackendAvailable(Physics::PhysicsBackend::Jolt))

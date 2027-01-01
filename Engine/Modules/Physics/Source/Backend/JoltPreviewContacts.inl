@@ -76,7 +76,10 @@ bool JoltPhysicsBackend::Impl::ReadPairs(std::vector<ContactSnapshot>& pairs, si
     stream.Read(gravity);
     stream.Read(count);
     if (stream.IsFailed() || mask != kContactState || !(step > 0) || !std::isfinite(step))
+    {
+        Logger::Log::Warning("[Physics] Invalid preview contact header (step {}, {} pairs)", step, count);
         return false;
+    }
     for (uint32 i = 0; i < count; ++i)
     {
         JPH::BodyPair bodiesKey;
@@ -97,10 +100,17 @@ bool JoltPhysicsBackend::Impl::ReadPairs(std::vector<ContactSnapshot>& pairs, si
             stream.Read(points);
             stream.Read(normal);
             if (stream.IsFailed() || points == 0 || points > 4)
+            {
+                Logger::Log::Warning("[Physics] Unsupported preview manifold with {} points", points);
                 return false;
+            }
             const auto found = pairCache.find(key);
             if (found == pairCache.end())
+            {
+                Logger::Log::Warning("[Physics] No matching event for solver contact {} of {} body pairs ({} events)",
+                                     i + 1, count, pairCache.size());
                 return false;
+            }
             const auto& c = found->second;
             auto& out = pairs.emplace_back();
             out.bodyA = c.handle1;
@@ -123,7 +133,23 @@ bool JoltPhysicsBackend::Impl::ReadPairs(std::vector<ContactSnapshot>& pairs, si
     uint32 ccd = 0;
     stream.Read(ccd);
     // CCD-only callbacks have no portable warm start.
-    return !stream.IsFailed() && ccd == 0 && pairs.size() == pairCache.size();
+    if (stream.IsFailed() || ccd != 0)
+        return false;
+    if (pairs.size() == pairCache.size())
+        return true;
+
+    // A cached event can outlive the last solver step for a separated pair.
+    // Every recorded manifold already matched its exact event above. Ignore
+    // extra events only if Jolt confirms those bodies no longer touch. A
+    // missing child on a still-touching compound must still fail the switch.
+    size_t active = 0;
+    for (const auto& [key, event] : pairCache)
+        if (event.awaitingStep || physicsSystem.WereBodiesInContact(key.GetBody1ID(), key.GetBody2ID()))
+            ++active;
+    if (pairs.size() != active)
+        Logger::Log::Warning("[Physics] Incomplete preview contacts ({} manifolds, {} active events)",
+                             pairs.size(), active);
+    return pairs.size() == active;
 }
 
 static bool RestoreContactImpulses(JPH::PhysicsSystem& system,
