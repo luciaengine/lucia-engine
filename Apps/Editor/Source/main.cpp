@@ -9,6 +9,7 @@
 #include "Core/ApplicationPaths.h"
 #include "Core/Engine.h"
 #include "Core/EngineLoggerBridge.h"
+#include "Engine/Rendering/ModelRenderSetup.h"
 #include "Assets/AssetRegistry.h"
 #include "AssetDatabase/AssetDbCache_Sqlite.h"
 #include "Scripting/ScriptManager.h"
@@ -23,6 +24,7 @@
 #include "Startup/EditorCommandLine.h"
 #include "Startup/EditorStartup.h"
 #include "Platform/DiscreteGpuPreference.h"
+#include "Platform/Environment.h"
 #include "Platform/Process.h"
 #include "Platform/Thread.h"
 #include <chrono>
@@ -557,6 +559,11 @@ static int EditorMainImpl(int argc, char** argv) {
 
     GameEngine::ApplicationConfig config =
         GameEngine::Editor::Startup::BuildEditorApplicationConfig(editorArgs, engineArgs);
+    // A native game's entry point does not run in the editor. Set the same loading policy
+    // before opening its startup scene, including the first speculative asset requests.
+    if (GameEngine::Platform::EnvironmentSwitchEnabled("GE_EDITOR_DEFER_DISABLED_RENDERERS", false))
+        GameEngine::Engine::Renderer::SetDeferredDisabledRendererLoading(true);
+
     // Request the playback device; AudioSystem::Initialize applies GE_AUDIO_OUTPUT.
     config.AudioOutput = GameEngine::Audio::AudioOutput::Device;
 

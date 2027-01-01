@@ -111,7 +111,12 @@ Set this once before loading. A disabled `MeshRenderer` then contributes no dire
 asset requests to scene warm-up or startup resolution. Enabling it schedules
 binding on a later frame, so the mesh can take time to appear. Inactive entities
 with enabled renderers, explicit scene resources and assets needed by other
-renderers still load normally.
+components still load normally.
+
+The editor opens a scene before the game's native entry point can configure it.
+To use the same policy for editing and Play mode, start the editor with
+`GE_EDITOR_DEFER_DISABLED_RENDERERS=1`. The setting applies to every scene
+opened in that editor process. Leave it unset for the default eager loading.
 
 ## Pause the world behind a loading cover
 
