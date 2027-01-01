@@ -24,6 +24,7 @@
 #include "Types/Fnv1a.h"
 #include "Types/Types.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -49,6 +50,7 @@ struct MaterialDocument;
 enum class TextureColorSpace : uint8;
 enum class TextureCookUsage : uint8;
 class TextureAsset;
+struct TexturePixels;
 
 namespace Rendering
 {
@@ -368,7 +370,8 @@ class TextureService
     void ReloadEmbeddedForModel(const GUID& modelGuid, std::span<const EmbeddedImage> images);
 
     /// Limit staging time for completed async loads per flush. Render thread only.
-    /// A flush stages at least one ready texture, even at zero. The default, max(), removes the limit.
+    /// A flush stages at least one ready texture, even at zero. A finite budget also hands
+    /// large raw images to workers to build their mips. The default, max(), removes the limit.
     void SetUploadBudget(std::chrono::microseconds budget) { m_UploadBudget = budget; }
 
     // Upload completed async loads within the budget and bind them to waiting materials.
@@ -703,11 +706,13 @@ class TextureService
         GUID TextureGuid;
         SharedPtr<Asset> TextureAsset; // keeps decoded pixels alive until upload runs
         uint32_t Epoch = 0;
-        // Set when an upload job already ran the CPU half on a worker, on its own instance; null
-        // runs it at the drain (an AssetManager instance, which only the render thread reads).
+        // A worker fills this from a private texture or a pinned snapshot of a shared texture.
+        // A null payload leaves the drain to choose how to prepare it.
         std::shared_ptr<const PreparedTextureUpload> Prepared;
         // Log the upload's timing (an assign's upload); an AssetManager load's stays quiet.
         bool LogTiming = false;
+        // Keep a raw worker's slot until the drain has consumed its prepared payload.
+        std::shared_ptr<std::atomic<bool>> RawReservation = {};
     };
     static bool HoldsUploadOf(std::span<const PendingGpuUpload> uploads, const GUID& guid);
 
@@ -725,11 +730,11 @@ class TextureService
                                  std::optional<float> maskCutoff, TextureLoadRoute route);
     // Queues the (material, slot, texture) bind and runs the CPU half of the upload on a job on a
     // texture instance of its own; FlushPendingUploads submits it. A cook source is handed to
-    // ScheduleMaterialTextureLoad instead. A texture the AssetManager
-    // already holds is queued for the drain instead, which prepares it on the render thread: its
-    // instance is shared, and a reload swaps the payload in place. Thread-safe.
+    // ScheduleMaterialTextureLoad instead. An existing shared asset goes through the drain
+    // so the owner can check its format and generation before handing it to a worker. Thread-safe.
     void ScheduleTextureUploadJob(const GUID& texGuid, const GUID& matGuid, StringId slotName);
-    void RunTextureUploadJob(const GUID& texGuid, uint32_t epoch, const std::shared_ptr<std::atomic<bool>>& cancel);
+    void RunTextureUploadJob(const GUID& texGuid, uint32_t epoch, const std::shared_ptr<std::atomic<bool>>& cancel,
+                             const TextureAsset* raw = nullptr, uint64 generation = 0, bool logTiming = true);
     // Queues the embedded bind and, once per content key, a job that decodes `bytes` and builds
     // their mips; FlushPendingUploads submits the upload and binds. Render thread.
     void ScheduleEmbeddedUploadJob(const GUID& derivedGuid, const GUID& matGuid, StringId slotName,
@@ -741,7 +746,7 @@ class TextureService
                                       PreparedTextureUpload& prepared);
     // A job's result, queued for the drain, which uploads it or publishes its failure. Takes the lock.
     void CompleteUploadJob(const GUID& texGuid, uint32_t epoch, const std::shared_ptr<std::atomic<bool>>& cancel,
-                           std::shared_ptr<const PreparedTextureUpload> prepared);
+                           std::shared_ptr<const PreparedTextureUpload> prepared, bool reservesRawSlot = false);
     // Cancels every upload job and waits for the running ones to finish (Shutdown, destructor).
     void DrainUploadJobs();
     // The CPU half: adopt `resident` (or load the texture, adopting a cooked artifact when one
@@ -752,7 +757,8 @@ class TextureService
     static std::shared_ptr<const PreparedTextureUpload> PrepareUpload(const GUID& textureGuid,
                                                                       SharedPtr<TextureAsset> resident,
                                                                       const std::atomic<bool>* cancel,
-                                                                      bool logTiming);
+                                                                      bool logTiming,
+                                                                      const TexturePixels* raw = nullptr);
     // The upload half: create, upload and publish (or publish the failure), in a submission of its
     // own. GetOrUpload's path (an extraction worker) and the hot swap; FlushPendingUploads batches.
     TextureGPUCache::Entry SubmitPreparedUpload(const GUID& textureGuid, const PreparedTextureUpload& prepared);
@@ -983,6 +989,8 @@ class TextureService
     // CancelPendingLoads and Shutdown; the job checks it between its stages. A job holds its own
     // copy of the pointer, never an element of this map.
     FastHashMap<GUID, std::shared_ptr<std::atomic<bool>>> m_UploadJobCancels;
+    // Owner-thread only. Canceling a job does not release its slot while it still holds pixels.
+    std::array<std::weak_ptr<std::atomic<bool>>, 4> m_RawUploadSlots;
     // Upload jobs still running: DrainUploadJobs waits on it so no job outlives the service.
     JobSystem::JobCounter m_UploadJobCounter;
     bool m_UploadJobsEverSubmitted = false; // the pool is touched only once a job ran

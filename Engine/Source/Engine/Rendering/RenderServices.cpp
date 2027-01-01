@@ -256,6 +256,8 @@ bool RenderServices::Initialize(Rendering::IDevice* device)
     // samplers, defaults, LUTs, async upload pump.
     m_Textures = std::make_unique<TextureService>();
     m_Textures->Initialize(m_Device, m_MaterialSystem.Registry(), m_Profile);
+    // Keep scene loads responsive while completed textures arrive in bursts.
+    m_Textures->SetUploadBudget(std::chrono::milliseconds(2));
 
     m_GpuScene = std::make_unique<Rendering::GPUScene>(m_Device);
     ++m_GPUSceneGeneration;
