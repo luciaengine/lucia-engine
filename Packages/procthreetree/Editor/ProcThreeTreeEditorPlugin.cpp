@@ -163,12 +163,20 @@ public:
         const auto* comp = world.GetComponent<Components::ProcThreeTree>(entity);
         if (!comp || !ECS::Entity(&world, entity).IsEnabled<Components::ProcThreeTree>())
             return;
-        if (comp->RuntimeCombinedMeshHandleId != 0u)
+        // The combined mesh is the picking proxy. Only the submitted parts
+        // carry the live growth transform, cutout material and wind streams.
+        const auto append = [&](uint64_t mesh, uint32_t instance)
         {
+            if (mesh == 0 || instance == Components::ProcThreeTree::kInvalidInstanceIndex)
+                return;
             Editor::SelectionMaskPart part{};
-            part.MeshGpuHandleId = comp->RuntimeCombinedMeshHandleId;
+            part.MeshGpuHandleId = mesh;
+            part.PlantInstance = instance;
             outParts.push_back(part);
-        }
+        };
+        append(comp->RuntimeWoodMeshHandleId, comp->RuntimeWoodInstanceIndex);
+        append(comp->RuntimeCutWoodMeshHandleId, comp->RuntimeCutWoodInstanceIndex);
+        append(comp->RuntimeFoliageMeshHandleId, comp->RuntimeFoliageInstanceIndex);
     }
 
 private:

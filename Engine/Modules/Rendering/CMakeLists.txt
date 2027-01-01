@@ -1837,6 +1837,7 @@ if (GLSLC_EXECUTABLE AND TARGET CompileShaders AND (TARGET ShaderReflect OR GE_S
     _ge_add_shaderpkg_graphics(outline_mask outline_mask.vert outline_mask.frag)
     _ge_add_shaderpkg_graphics(outline_mask_skinned outline_mask_skinned.vert outline_mask.frag)
     _ge_add_shaderpkg_graphics(outline_mask_alpha outline_mask_alpha.vert outline_mask_alpha.frag)
+    _ge_add_shaderpkg_graphics(outline_mask_plant outline_mask_plant.vert outline_mask_plant.frag)
     # Default world debug pipeline used by RenderServices (Editor Scene/Game view)
     _ge_add_shaderpkg_graphics(world_debug world_debug.vert world_debug.frag)
     _ge_add_shaderpkg_graphics(world_depthonly world_debug.vert world_depthonly.frag)

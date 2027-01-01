@@ -795,6 +795,7 @@ void ProcThreeTreeExtractionSystem::Update(ECS::World& world, float deltaTime)
             if (stateDirty ||
                 comp.RuntimeVariantHash != state.VariantHash ||
                 comp.RuntimeWoodInstanceIndex != state.WoodInstanceIndex ||
+                comp.RuntimeCutWoodInstanceIndex != state.CutWoodInstanceIndex ||
                 comp.RuntimeFoliageInstanceIndex != state.FoliageInstanceIndex)
             {
                 SyncComponentRuntimeFields(comp, state, info);

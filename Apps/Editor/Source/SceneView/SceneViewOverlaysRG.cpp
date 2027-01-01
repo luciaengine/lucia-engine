@@ -302,7 +302,7 @@ bool AppendSelectionMaskDraws(ECS::World& world, Engine::Renderer::OutlineMaskDr
     pluginParts.clear();
     Editor::EditorPluginRegistry::Get().CollectSelectionMaskParts(world, entity, pluginParts);
     for (const Editor::SelectionMaskPart& part : pluginParts)
-        builder.AppendMesh(entity, *transform, part.MeshGpuHandleId, part.AllowSkinning, SurfaceOf(part));
+        builder.AppendMesh(entity, *transform, part.MeshGpuHandleId, part.AllowSkinning, SurfaceOf(part), part.PlantInstance);
     return !pluginParts.empty();
 }
 
@@ -944,7 +944,7 @@ void SceneViewController::DeclareSelectionOutlineRG(RenderGraph::RGFrame& frame,
     {
         // Resolve the per-entity mesh and plugin draws now: the costly part (component lookups, plugin dispatch,
         // MeshGPURegistry resolves) that a cache hit skips.
-        Engine::Renderer::OutlineMaskDrawBuilder builder(*world, *rs, m_FrameCameraData);
+        Engine::Renderer::OutlineMaskDrawBuilder builder(*world, *rs, m_FrameCameraData, m_ViewId);
         std::vector<Editor::SelectionMaskPart> pluginParts;
         bool anyPluginContributor = false;
         for (const ECS::EntityHandle e : contributors)
@@ -982,6 +982,8 @@ void SceneViewController::DeclareSelectionOutlineRG(RenderGraph::RGFrame& frame,
 
         Rendering::Passes::OutlineMaskTargets targets{};
         targets.Mask = maskTex;
+        if (const auto* view = rs->Views().FindPerView(m_ViewId))
+            targets.PlantLight = view->CurrentLightBuffer();
         targets.Samples = samples;
         targets.Viewport = {0, 0, static_cast<int32_t>(w), static_cast<int32_t>(h)};
         // The mask pass reads the palette atlas only in the frame that declared the atlas.

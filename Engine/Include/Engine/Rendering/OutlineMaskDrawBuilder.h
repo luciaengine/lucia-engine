@@ -32,12 +32,14 @@ class OutlineMaskDrawBuilder
 {
   public:
     /// `camera` is the camera the mask draws for. It must outlive the builder.
-    OutlineMaskDrawBuilder(ECS::World& world, RenderServices& services, const Rendering::CameraData& camera);
+    OutlineMaskDrawBuilder(ECS::World& world, RenderServices& services, const Rendering::CameraData& camera,
+                           uint32 viewId = 0);
 
     /// Adds a draw of the GPU mesh `meshGpuHandleId` at `transform`. A skinned mesh takes the pose of `entity`'s
     /// skeleton when `allowSkinning`, else its bind pose. False when the mesh is not built or has no indices.
     bool AppendMesh(ECS::EntityHandle entity, const Components::WorldTransform& transform, uint64 meshGpuHandleId,
-                    bool allowSkinning, const Rendering::Passes::OutlineMaskSurface& surface = {});
+                    bool allowSkinning, const Rendering::Passes::OutlineMaskSurface& surface = {},
+                    uint32 plantInstance = UINT32_MAX);
 
     /// Adds the draw of `entity`'s MeshRenderer when the entity has one and it is enabled.
     bool AppendMeshRenderer(ECS::EntityHandle entity, const Components::WorldTransform& transform);
@@ -52,8 +54,10 @@ class OutlineMaskDrawBuilder
 
   private:
     ECS::World& m_World;
+    RenderServices& m_Services;
     Rendering::MeshGPURegistry& m_Meshes;
     const Rendering::CameraData& m_Camera;
+    uint32 m_ViewId;
     float m_WindTime = 0.0f;
     std::vector<Rendering::Passes::OutlineMaskDraw> m_Draws;
     uint32 m_UnboundMeshes = 0;

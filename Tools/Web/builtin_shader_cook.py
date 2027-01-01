@@ -183,6 +183,7 @@ kPackages: dict[str, dict[str, str | tuple[str, list[str]]]] = {
     "outline_mask": {"vs": "outline_mask.vert", "fs": "outline_mask.frag"},
     "outline_mask_skinned": {"vs": "outline_mask_skinned.vert", "fs": "outline_mask.frag"},
     "outline_mask_alpha": {"vs": "outline_mask_alpha.vert", "fs": "outline_mask_alpha.frag"},
+    "outline_mask_plant": {"vs": "outline_mask_plant.vert", "fs": "outline_mask_plant.frag"},
     # Volumetric fog: five compute stages + the fullscreen composite. Sources
     # live in Engine/Modules/VolumetricFog/Shaders (an extra-root glob).
     "volumetric_fog_media": {"cs": "volumetric_fog_media.comp"},
