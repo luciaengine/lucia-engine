@@ -33,12 +33,12 @@ class LucAiGraphNode final : public GraphPortedNode
 public:
     using NodeEdit = std::function<void(const std::string& id, const std::string& value)>;
     using TextResize = std::function<bool(const std::string& id, TextResizePhase phase, Mathematics::Vector2 delta)>;
-    using GenerateTake = std::function<void(const std::string& id)>;
+    using NodeAction = std::function<void(const std::string& id)>;
     using OpenFullscreen = std::function<void(const std::string& id, const std::filesystem::path& file)>;
     using QueryRunState = std::function<NodeRunState(const std::string& id)>;
     using RunControl = std::function<void()>;
     LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit editUpscale, NodeEdit selectTake, NodeEdit checkTake,
-                   GenerateTake generateTake, TextResize resizeText, OpenFullscreen openFullscreen = {},
+                   NodeAction generateTake, NodeAction chooseReference, TextResize resizeText, OpenFullscreen openFullscreen = {},
                    QueryRunState queryRunState = {}, RunControl pauseRun = {}, RunControl stopRun = {});
     void Reset() override;
     bool DrawsInlinePortEditors(const Graph::Node& node) const override;
@@ -55,7 +55,8 @@ private:
     NodeEdit m_SelectTake;
     NodeEdit m_CheckTake;
     std::vector<std::string> m_Checked;
-    GenerateTake m_GenerateTake;
+    NodeAction m_GenerateTake;
+    NodeAction m_ChooseReference;
     TextResize m_ResizeText;
     OpenFullscreen m_OpenFullscreen;
     QueryRunState m_QueryRunState;

@@ -81,6 +81,7 @@ private:
     void PushToOhMyGame();
     void UpdateOhMyGameSync();
     void SetCanvasPanTool(bool pan);
+    void RefreshWireSettings();
     void RefreshFloatingZoom();
     void AddNode(const char* type, std::optional<Mathematics::Vector2> position = {});
     void DeleteSelection();
@@ -131,7 +132,7 @@ private:
     void SetParameter(const char* key, const std::string& value);
     Graph::Node* SelectedNode();
     const Graph::Node* SelectedNode() const;
-    void ChooseReference();
+    void ChooseReference(const std::string& nodeId = {});
     void TogglePromptDictation();
     void StopPromptDictation(bool commit);
     void ChooseImageLora();

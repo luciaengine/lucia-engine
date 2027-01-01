@@ -60,6 +60,7 @@ constexpr auto kLayoutPath = "UI/panels/LucAiCanvas/LucAiCanvas.uxml";
 constexpr auto kStylePath = "UI/panels/LucAiCanvas/LucAiCanvas.css";
 constexpr auto kName = "title";
 constexpr auto kHideWires = "hideWires";
+constexpr auto kStraightWires = "straightWires";
 constexpr auto kShowGrid = "showGrid";
 constexpr auto kWorkflowFile = "LucAiCanvas.graph";
 constexpr float kNodeGap = GraphCanvas::kNodeWidth + 4.0f * GraphCanvas::kGridSizeGraph;
@@ -342,8 +343,7 @@ void LucAiCanvasPanel::ApplyBoardModel(Graph::Model model)
     {
         const bool grid = m_Graph.Extensions.GetBool(kShowGrid);
         canvas->SetShowGrid(grid);
-        SetClass(canvas, "graph-hide-wires", m_Graph.Extensions.GetBool(kHideWires));
-        SetClass(FindById("LucAiWires"_sid), "lucai-view-active", !m_Graph.Extensions.GetBool(kHideWires));
+        RefreshWireSettings();
         SetClass(FindById("LucAiGrid"_sid), "lucai-view-active", grid);
         canvas->ReconcileStateWithModel();
     }
@@ -548,6 +548,7 @@ void LucAiCanvasPanel::BindLayout()
                         }
                     });
                 },
+                [this](const std::string& id) { PostSafeAction([this, id] { ChooseReference(id); }); },
                 [this](const std::string& id, TextResizePhase phase, Mathematics::Vector2 delta) {
                     return ResizeTextNode(id, phase, delta);
                 },
@@ -672,18 +673,25 @@ void LucAiCanvasPanel::BindLayout()
     bind("LucAiGroup"_sid, [this] { GroupSelection(); });
     bind("LucAiAddNote"_sid, [this] { SelectView(false); AddNode(kNote); });
     SetClass(FindById("LucAiGrid"_sid), "lucai-view-active", m_Graph.Extensions.GetBool(kShowGrid));
-    const auto applyWires = [this] {
-        const bool hide = m_Graph.Extensions.GetBool(kHideWires);
-        SetClass(m_Canvas.Get(), "graph-hide-wires", hide);
-        SetClass(FindById("LucAiWires"_sid), "lucai-view-active", !hide);
-        if (auto* canvas = m_Canvas.Get(); canvas && hide)
-            canvas->SetSelectedLinkId({});
-    };
-    applyWires();
-    bind("LucAiWires"_sid, [this, applyWires] {
-        Edit("Toggle AI Board wires", [this, applyWires] {
+    if (auto* style = FindById<Dropdown>("LucAiWireStyle"_sid).Get())
+    {
+        style->SetOptionsFromLabels({"Curved", "Straight"}, m_Graph.Extensions.GetBool(kStraightWires) ? 1 : 0);
+        style->SetOnValueChanged([this](const std::string& value) {
+            const bool straight = value == "Straight";
+            if (straight == m_Graph.Extensions.GetBool(kStraightWires))
+                return;
+            Edit("Change AI Board wire style", [this, straight] {
+                m_Graph.Extensions[kStraightWires] = straight;
+                RefreshWireSettings();
+                OnGraphChanged();
+            });
+        });
+    }
+    RefreshWireSettings();
+    bind("LucAiWires"_sid, [this] {
+        Edit("Toggle AI Board wires", [this] {
             m_Graph.Extensions[kHideWires] = !m_Graph.Extensions.GetBool(kHideWires);
-            applyWires();
+            RefreshWireSettings();
             OnGraphChanged();
         });
     });
@@ -930,7 +938,7 @@ void LucAiCanvasPanel::SwitchBoard(std::string room)
         canvas->ReconcileStateWithModel();
         canvas->SetPanZoom(m_Graph.Viewport.PanX, m_Graph.Viewport.PanY, m_Graph.Viewport.Zoom);
         canvas->SetShowGrid(m_Graph.Extensions.GetBool(kShowGrid));
-        SetClass(canvas, "graph-hide-wires", m_Graph.Extensions.GetBool(kHideWires));
+        RefreshWireSettings();
     }
     SetClass(FindById("LucAiPrivateBoard"_sid), "lucai-view-active", m_SharedBoardId.empty());
     SetClass(FindById("LucAiSharedBoard"_sid), "lucai-view-active", !m_SharedBoardId.empty());
@@ -992,6 +1000,22 @@ bool LucAiCanvasPanel::SaveWorkflow()
     m_Dirty = false;
     SetStatus("Workflow saved.");
     return true;
+}
+
+void LucAiCanvasPanel::RefreshWireSettings()
+{
+    const bool hide = m_Graph.Extensions.GetBool(kHideWires);
+    const bool straight = m_Graph.Extensions.GetBool(kStraightWires);
+    if (auto* canvas = m_Canvas.Get())
+    {
+        canvas->SetWireStyle(straight ? GraphCanvas::WireStyle::Straight : GraphCanvas::WireStyle::Curved);
+        SetClass(canvas, "graph-hide-wires", hide);
+        if (hide)
+            canvas->SetSelectedLinkId({});
+    }
+    SetClass(FindById("LucAiWires"_sid), "lucai-view-active", !hide);
+    if (auto* style = FindById<Dropdown>("LucAiWireStyle"_sid).Get())
+        style->SetSelectedIndexWithoutNotify(straight ? 1 : 0);
 }
 
 void LucAiCanvasPanel::SetCanvasPanTool(bool pan)
@@ -1904,6 +1928,7 @@ void LucAiCanvasPanel::ApplyView()
     Show(FindById("LucAiCompare"_sid), m_Comparing);
     Show(FindById("LucAiGrid"_sid), graph);
     Show(FindById("LucAiWires"_sid), graph);
+    Show(FindById("LucAiWireStyle"_sid), graph);
     Show(FindById("LucAiFit"_sid), graph);
     Show(FindById("LucAiLayout"_sid), graph);
     Show(FindById("LucAiGroup"_sid), graph);
@@ -2866,10 +2891,10 @@ void LucAiCanvasPanel::StopPromptDictation(bool commit)
         mic->RemoveClass("lucai-mic-button-listening");
 }
 
-void LucAiCanvasPanel::ChooseReference()
+void LucAiCanvasPanel::ChooseReference(const std::string& nodeId)
 {
-    auto* node = SelectedNode();
-    if (!node || node->TypeId != kReference || m_Cancel)
+    const auto* node = nodeId.empty() ? SelectedNode() : m_Graph.FindNode(nodeId);
+    if (!node || node->TypeId != kReference || m_Cancel || m_BoardReadOnly)
         return;
     const auto file = Platform::SelectFile(m_ProjectRoot / "Assets", "Images", "*.png;*.jpg;*.jpeg;*.webp");
     if (file.empty())
@@ -2882,6 +2907,12 @@ void LucAiCanvasPanel::ChooseReference()
     }
     if (m_Collaboration)
         m_Collaboration->ShareReference(relative);
+    if (!nodeId.empty())
+    {
+        SelectTask(nodeId);
+        if (auto* manager = GetOwnerManager())
+            manager->FocusElement(m_Canvas.Get());
+    }
     SetParameter(kFile, PathToUtf8(relative));
 }
 
@@ -3079,6 +3110,8 @@ void LucAiCanvasPanel::RefreshRunControls()
     Show(FindById("LucAiRerun"_sid), !running && !m_BoardReadOnly && selected && IsGenerator(*selected));
     if (auto* host = FindById("LucAiGraphHost"_sid))
         host->SetEnabled(!m_BoardReadOnly);
+    if (auto* style = FindById("LucAiWireStyle"_sid))
+        style->SetEnabled(!m_BoardReadOnly);
     if (auto* canvas = m_Canvas.Get())
     {
         canvas->SetReadOnly(running || m_BoardReadOnly);

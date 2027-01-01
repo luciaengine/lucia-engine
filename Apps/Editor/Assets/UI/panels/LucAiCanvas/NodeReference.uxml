@@ -1,0 +1,6 @@
+<UIElement class="lucai-reference-dropzone lucai-node-dropzone">
+  <Label class="lucai-reference-dropzone-label" text="Drop image here" />
+  <Button id="Browse" class="small secondary lucai-reference-browse" text="Browse" tooltip="Choose a PNG, JPEG, or WebP from this project's Assets folder">
+    <UIElement class="button-glyph lucai-icon lucai-icon-folder" />
+  </Button>
+</UIElement>

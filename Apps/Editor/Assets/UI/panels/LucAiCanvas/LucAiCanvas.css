@@ -14,11 +14,12 @@
 }
 
 .lucai-toolbar {
-    height: 47px;
+    height: auto;
     min-height: 47px;
     flex-shrink: 0;
     flex-direction: row;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
+    align-content: center;
     align-items: center;
     gap: 6px;
     padding: 7px 8px;
@@ -557,6 +558,16 @@
     pointer-events: none;
 }
 
+.lucai-node-dropzone {
+    min-height: 0;
+    gap: 6px;
+}
+
+.lucai-reference-browse {
+    pointer-events: auto;
+    gap: 5px;
+}
+
 .lucai-inspector-dropzone {
     pointer-events: auto;
     cursor: pointer;
@@ -727,6 +738,11 @@
 
 .lucai-layout-picker {
     width: 110px;
+    flex-shrink: 0;
+}
+
+.lucai-wire-style {
+    width: 100px;
     flex-shrink: 0;
 }
 

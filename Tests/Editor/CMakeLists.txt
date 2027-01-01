@@ -1647,6 +1647,7 @@ ge_stage_editor_test_assets(LucAiCanvasTests
 		UI/panels/LucAiCanvas/FrameLayer.uxml
 		UI/panels/LucAiCanvas/FrameOutline.uxml
 		UI/panels/LucAiCanvas/NodePicture.uxml
+		UI/panels/LucAiCanvas/NodeReference.uxml
 		UI/panels/LucAiCanvas/NodeComparison.uxml
 		UI/panels/LucAiCanvas/TakeRow.uxml
 		UI/panels/LucAiCanvas/NewTake.uxml
