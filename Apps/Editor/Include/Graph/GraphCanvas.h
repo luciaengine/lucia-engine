@@ -467,6 +467,9 @@ private:
     std::string m_CopyPasteClipboard; /* JSON for copy/paste */
     bool m_PanToolActive = false;
     bool m_DraggingPan = false;
+    bool m_DraggingZoom = false;
+    float m_ZoomAnchorScreenX = 0.f;
+    float m_ZoomAnchorScreenY = 0.f;
     bool m_DraggingNode = false;
     bool m_DraggingLink = false;
     bool m_DraggingSelectionBox = false; /* true when dragging selection box (marquee) */

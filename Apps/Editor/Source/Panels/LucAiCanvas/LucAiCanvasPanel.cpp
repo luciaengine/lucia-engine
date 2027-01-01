@@ -31,6 +31,7 @@
 #include "Graph/GraphNode/GraphNodeRegistry.h"
 #include "Input/KeyCodes.h"
 #include "JobSystem/JobChannel.h"
+#include "Mathematics/Interpolation.h"
 #include "Platform/HttpClient.h"
 #include "Platform/Shell.h"
 #include "Platform/SpeechInput.h"
@@ -44,8 +45,10 @@
 #include "UI/Controls/TextField.h"
 #include "UI/InspectorSection.h"
 #include "UI/Layout/ElementOverrideHelpers.h"
+#include "UI/ThemeAccent.h"
 #include "UI/UIManager.h"
 #include "UI/UIPlatform.h"
+#include "UI/UIPrimitive.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -92,6 +95,200 @@ struct WireStyleOption
     GraphCanvas::WireStyle Style;
     const char* Value;
     const char* Label;
+};
+
+class MinimapOverlay final : public UIElement
+{
+public:
+    using JumpCallback = std::function<void(float graphX, float graphY)>;
+    explicit MinimapOverlay(WeakRef<GraphCanvas> canvas, JumpCallback onJump)
+        : m_Canvas(std::move(canvas)), m_OnJump(std::move(onJump))
+    {
+        Style().Set(Style::Width, StyleLength::Percent(100.f));
+        Style().Set(Style::Height, StyleLength::Percent(100.f));
+        SetFocusable(false);
+        auto jumpAt = [this](float screenX, float screenY) {
+            if (!m_HasBounds || !m_OnJump)
+                return;
+            const float w = GetLayoutWidth();
+            const float h = GetLayoutHeight();
+            if (w <= 4.f || h <= 4.f)
+                return;
+            constexpr float kPad = 8.f;
+            const float bw = std::max(1.f, m_MaxX - m_MinX);
+            const float bh = std::max(1.f, m_MaxY - m_MinY);
+            const float scale = std::min((w - kPad * 2.f) / bw, (h - kPad * 2.f) / bh);
+            const float ox = (w - bw * scale) * 0.5f;
+            const float oy = (h - bh * scale) * 0.5f;
+            const float gx = m_MinX + (screenX - GetLayoutX() - ox) / scale;
+            const float gy = m_MinY + (screenY - GetLayoutY() - oy) / scale;
+            m_OnJump(gx, gy);
+            MarkDirty(VisualDirty);
+        };
+        RegisterEventHandler(kEventMouseDown, [this, jumpAt](UIEvent& e) {
+            if (e.Button != 0)
+                return;
+            m_Dragging = true;
+            e.Capture(this);
+            jumpAt(e.X, e.Y);
+            e.Stop();
+        });
+        RegisterEventHandler(kEventMouseMove, [this, jumpAt](UIEvent& e) {
+            if (!m_Dragging)
+                return;
+            jumpAt(e.X, e.Y);
+            e.Stop();
+        });
+        RegisterEventHandler(kEventMouseUp, [this](UIEvent& e) {
+            if (!m_Dragging)
+                return;
+            m_Dragging = false;
+            e.Stop();
+        });
+    }
+
+    void UpdateData(const Graph::Model& model, const std::vector<Mathematics::Rect>& frames)
+    {
+        m_Frames = frames;
+        m_Cells.clear();
+        m_HasBounds = false;
+        m_SelectedFound = false;
+        if (model.Nodes.empty())
+        {
+            MarkDirty(VisualDirty);
+            return;
+        }
+        float minX = model.Nodes.front().PositionX;
+        float minY = model.Nodes.front().PositionY;
+        float maxX = minX + GraphCanvas::GetNodeWidth(model.Nodes.front());
+        float maxY = minY + 240.f;
+        for (const auto& n : model.Nodes)
+        {
+            minX = std::min(minX, n.PositionX);
+            minY = std::min(minY, n.PositionY);
+            maxX = std::max(maxX, n.PositionX + GraphCanvas::GetNodeWidth(n));
+            maxY = std::max(maxY, n.PositionY + 240.f);
+        }
+        for (const auto& f : m_Frames)
+        {
+            minX = std::min(minX, f.X);
+            minY = std::min(minY, f.Y);
+            maxX = std::max(maxX, f.Right());
+            maxY = std::max(maxY, f.Bottom());
+        }
+        m_MinX = minX;
+        m_MinY = minY;
+        m_MaxX = std::max(minX + 1.f, maxX);
+        m_MaxY = std::max(minY + 1.f, maxY);
+        m_HasBounds = true;
+
+        // Bucket nodes into a coarse grid so 11k+ boards draw instantaneously.
+        constexpr int kGridW = 64;
+        constexpr int kGridH = 40;
+        std::vector<uint8_t> occupied(static_cast<size_t>(kGridW * kGridH), 0);
+        const float invW = 1.f / (m_MaxX - m_MinX);
+        const float invH = 1.f / (m_MaxY - m_MinY);
+        const std::string selectedId = m_Canvas.Get() ? m_Canvas.Get()->GetSelectedNodeId() : std::string{};
+        for (const auto& n : model.Nodes)
+        {
+            const float nx = (n.PositionX + GraphCanvas::GetNodeWidth(n) * 0.5f - m_MinX) * invW;
+            const float ny = (n.PositionY + 120.f - m_MinY) * invH;
+            if (!selectedId.empty() && n.Id == selectedId)
+            {
+                m_SelectedNorm = {Math::Clamp01(nx), Math::Clamp01(ny)};
+                m_SelectedFound = true;
+            }
+            const int gx = std::clamp(static_cast<int>(nx * kGridW), 0, kGridW - 1);
+            const int gy = std::clamp(static_cast<int>(ny * kGridH), 0, kGridH - 1);
+            auto& cell = occupied[static_cast<size_t>(gy * kGridW + gx)];
+            if (!cell)
+            {
+                cell = 1;
+                m_Cells.push_back({(static_cast<float>(gx) + 0.5f) / kGridW,
+                                   (static_cast<float>(gy) + 0.5f) / kGridH});
+            }
+        }
+        MarkDirty(VisualDirty);
+    }
+
+    void OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx, const ResolvedStyle& style,
+                              float x, float y, float w, float h) override
+    {
+        if (!m_HasBounds || w <= 4.f || h <= 4.f)
+            return;
+        const float cs = ctx.ContentScale;
+        constexpr float kPad = 8.f;
+        const float bw = std::max(1.f, m_MaxX - m_MinX);
+        const float bh = std::max(1.f, m_MaxY - m_MinY);
+        const float scale = std::min((w - kPad * 2.f) / bw, (h - kPad * 2.f) / bh);
+        const float drawW = bw * scale;
+        const float drawH = bh * scale;
+        const float ox = x + (w - drawW) * 0.5f;
+        const float oy = y + (h - drawH) * 0.5f;
+        const uint32_t frameFill = UI::PackFromARGB(0x1EFFFFFFu);
+        const uint32_t nodeFill = UI::PackFromARGB(0x88AEB6C4u);
+        const uint32_t accent = UI::PackFromARGB(UI::ResolveAccentArgb(style));
+        const uint32_t viewFill = UI::PackFromARGB(0x1A4DA3FFu);
+
+        for (const auto& f : m_Frames)
+        {
+            const float fx = ox + (f.X - m_MinX) * scale;
+            const float fy = oy + (f.Y - m_MinY) * scale;
+            const float fw = std::max(2.f, f.Width * scale);
+            const float fh = std::max(2.f, f.Height * scale);
+            ctx.Emit(UI::MakeRect(fx * cs, fy * cs, fw * cs, fh * cs, frameFill, 1.f * cs, 1.f * cs, 1.f * cs, 1.f * cs));
+        }
+
+        const float dotW = std::max(2.f, drawW / 64.f);
+        const float dotH = std::max(2.f, drawH / 40.f);
+        for (const auto& c : m_Cells)
+        {
+            const float dx = ox + c.x * drawW - dotW * 0.5f;
+            const float dy = oy + c.y * drawH - dotH * 0.5f;
+            ctx.Emit(UI::MakeRect(dx * cs, dy * cs, dotW * cs, dotH * cs, nodeFill));
+        }
+
+        if (m_SelectedFound)
+        {
+            const float sx = ox + m_SelectedNorm.x * drawW - 3.f;
+            const float sy = oy + m_SelectedNorm.y * drawH - 3.f;
+            ctx.Emit(UI::MakeRect(sx * cs, sy * cs, 6.f * cs, 6.f * cs, accent, 3.f * cs, 3.f * cs, 3.f * cs, 3.f * cs));
+        }
+
+        if (auto* canvas = m_Canvas.Get())
+        {
+            float panX = 0.f, panY = 0.f, zoom = 1.f;
+            canvas->GetPanZoom(panX, panY, zoom);
+            const float cw = canvas->GetLayoutWidth();
+            const float ch = canvas->GetLayoutHeight();
+            if (zoom > 0.001f && cw > 1.f && ch > 1.f)
+            {
+                const float gx0 = -panX / zoom;
+                const float gy0 = -panY / zoom;
+                const float gx1 = (cw - panX) / zoom;
+                const float gy1 = (ch - panY) / zoom;
+                const float vx0 = std::clamp(ox + (gx0 - m_MinX) * scale, x + 2.f, x + w - 2.f);
+                const float vy0 = std::clamp(oy + (gy0 - m_MinY) * scale, y + 2.f, y + h - 2.f);
+                const float vx1 = std::clamp(ox + (gx1 - m_MinX) * scale, vx0 + 4.f, x + w - 2.f);
+                const float vy1 = std::clamp(oy + (gy1 - m_MinY) * scale, vy0 + 4.f, y + h - 2.f);
+                auto vp = UI::MakeRect(vx0 * cs, vy0 * cs, (vx1 - vx0) * cs, (vy1 - vy0) * cs, viewFill,
+                                       2.f * cs, 2.f * cs, 2.f * cs, 2.f * cs);
+                UI::AddBorder(vp, 1.5f * cs, accent);
+                ctx.Emit(vp);
+            }
+        }
+    }
+
+private:
+    WeakRef<GraphCanvas> m_Canvas;
+    JumpCallback m_OnJump;
+    std::vector<Mathematics::Rect> m_Frames;
+    std::vector<Mathematics::Vector2> m_Cells;
+    Mathematics::Vector2 m_SelectedNorm{};
+    float m_MinX = 0.f, m_MinY = 0.f, m_MaxX = 1.f, m_MaxY = 1.f;
+    bool m_HasBounds = false;
+    bool m_SelectedFound = false;
+    bool m_Dragging = false;
 };
 
 constexpr WireStyleOption kWireStyles[] = {
@@ -612,7 +809,19 @@ void LucAiCanvasPanel::BindLayout()
                     };
                 },
                 [this] { PostSafeAction([this] { TogglePauseQueue(); }); },
-                [this] { PostSafeAction([this] { StopRun(); }); });
+                [this] { PostSafeAction([this] { StopRun(); }); },
+                [this](const std::string& id, const std::filesystem::path& file, UIElement* image, Button* play) {
+                    PostSafeAction([this, id, file, imageRef = MakeWeakRef(image), playRef = MakeWeakRef(play)] {
+                        auto* manager = GetOwnerManager();
+                        auto* root = manager ? manager->GetRootElement() : nullptr;
+                        auto* player = root ? dynamic_cast<VideoPlayerModal*>(root->FindById("EditorVideoPlayer"_sid)) : nullptr;
+                        auto* target = imageRef.Get();
+                        if (!player || !target || LowerCaseExtension(file) != ".mp4")
+                            return;
+                        SelectTask(id);
+                        player->Preview(PathToUtf8(file), target, playRef.Get(), false, false);
+                    });
+                });
         });
         canvas->SetModel(&m_Graph);
         canvas->SetPanZoom(m_Graph.Viewport.PanX, m_Graph.Viewport.PanY, m_Graph.Viewport.Zoom);
@@ -635,6 +844,8 @@ void LucAiCanvasPanel::BindLayout()
         canvas->SetOnGeometryChanged([this] {
             RefreshFrames(false);
             RefreshFloatingZoom();
+            if (auto* map = m_Minimap.Get())
+                map->MarkDirty(UIElement::VisualDirty);
         });
         canvas->SetFrameSafeInsets(0.f, 0.f, 0.f, 72.f);
         const auto initialResult = std::ranges::find_if(m_Graph.Nodes, [this](const Graph::Node& node) {
@@ -652,10 +863,71 @@ void LucAiCanvasPanel::BindLayout()
         m_FramesDirty = true;
         m_Canvas = MakeWeakRef(canvas.get());
         BoardLayout::Mount(*host, std::move(canvas));
+        if (auto* mapHost = FindById("LucAiMinimapHost"_sid))
+        {
+            mapHost->RemoveAllChildren();
+            auto map = std::make_unique<MinimapOverlay>(m_Canvas, [this](float gx, float gy) {
+                auto* active = m_Canvas.Get();
+                if (!active)
+                    return;
+                float panX = 0.f, panY = 0.f, zoom = 1.f;
+                active->GetPanZoom(panX, panY, zoom);
+                const float cw = active->GetLayoutWidth();
+                const float ch = active->GetLayoutHeight();
+                active->SetPanZoom(cw * 0.5f - gx * zoom, ch * 0.5f - gy * zoom, zoom);
+                RefreshFrames(false);
+            });
+            m_Minimap = MakeWeakRef(static_cast<UIElement*>(map.get()));
+            BoardLayout::Mount(*mapHost, std::move(map));
+        }
         RefreshFrames(true);
+        RefreshMinimap();
         SetCanvasPanTool(m_PanToolActive);
         RefreshFloatingZoom();
     }
+
+    auto bindSidebarResize = [this](StringId handleId, StringId targetId, bool growRight) {
+        auto* handle = FindById(handleId);
+        auto* target = FindById(targetId);
+        if (!handle || !target)
+            return;
+        struct DragState { bool Active = false; float StartX = 0.f; float StartW = 0.f; };
+        auto state = std::make_shared<DragState>();
+        handle->RegisterEventHandler(kEventMouseDown, [handle, targetRef = MakeWeakRef(target), state](UIEvent& e) {
+            if (e.Button != 0)
+                return;
+            auto* pane = targetRef.Get();
+            if (!pane)
+                return;
+            state->Active = true;
+            state->StartX = e.X;
+            state->StartW = pane->GetLayoutWidth();
+            e.Capture(handle);
+            e.Stop();
+        });
+        handle->RegisterEventHandler(kEventMouseMove, [this, targetRef = MakeWeakRef(target), state, growRight](UIEvent& e) {
+            if (!state->Active)
+                return;
+            auto* pane = targetRef.Get();
+            if (!pane)
+                return;
+            const float delta = growRight ? (e.X - state->StartX) : (state->StartX - e.X);
+            const float nextW = std::clamp(state->StartW + delta, 140.f, 640.f);
+            pane->Style().Set(Style::Width, StyleLength::Px(nextW));
+            pane->MarkDirty(UIElement::LayoutDirty | UIElement::VisualDirty);
+            if (auto* map = m_Minimap.Get())
+                map->MarkDirty(UIElement::VisualDirty);
+            e.Stop();
+        });
+        handle->RegisterEventHandler(kEventMouseUp, [state](UIEvent& e) {
+            if (!state->Active)
+                return;
+            state->Active = false;
+            e.Stop();
+        });
+    };
+    bindSidebarResize("LucAiListResize"_sid, "LucAiListHost"_sid, true);
+    bindSidebarResize("LucAiDetailsResize"_sid, "LucAiDetails"_sid, false);
 
     auto scroll = FindById<ScrollView>("LucAiInspectorScroll"_sid).Get();
     auto* inspector = FindById("LucAiInspectorContent"_sid);
@@ -2340,7 +2612,7 @@ void LucAiCanvasPanel::RefreshList()
             });
         }
         SetClass(row.get(), "lucai-view-active", selected == &node);
-        row->SetOnClick([this, id = node.Id](UIEvent&) { SelectTask(id); });
+        row->SetOnClick([this, id = node.Id](UIEvent&) { JumpToNode(id); });
         scroll->AddContent(std::move(row));
     }
     scroll->SetScrollY(offset);
@@ -2454,7 +2726,7 @@ void LucAiCanvasPanel::RefreshResults()
             continue;
         button->SetId("LucAiResult:" + node.Id);
         button->SetTooltip(NodeName(node));
-        button->SetOnClick([this, id = node.Id](UIEvent&) { SelectTask(id); });
+        button->SetOnClick([this, id = node.Id](UIEvent&) { JumpToNode(id); });
         button->RegisterEventHandler(
             kEventMouseDown,
             [this, id = node.Id, image, last = std::chrono::steady_clock::time_point{}](UIEvent& e) mutable {
@@ -2489,6 +2761,41 @@ void LucAiCanvasPanel::SelectTask(const std::string& id)
     if (auto* canvas = m_Canvas.Get())
         canvas->SetSelectedNodeId(id);
     m_SelectionDirty = true;
+    RefreshMinimap();
+}
+
+void LucAiCanvasPanel::JumpToNode(const std::string& id)
+{
+    SelectTask(id);
+    auto* canvas = m_Canvas.Get();
+    const auto* node = m_Graph.FindNode(id);
+    if (!canvas || !node)
+        return;
+    float panX = 0.f, panY = 0.f, zoom = 1.f;
+    canvas->GetPanZoom(panX, panY, zoom);
+    const float cw = canvas->GetLayoutWidth();
+    const float ch = canvas->GetLayoutHeight();
+    const float cx = node->PositionX + GraphCanvas::GetNodeWidth(*node) * 0.5f;
+    const float cy = node->PositionY + canvas->GetNodeRectHeight(*node) * 0.5f;
+    canvas->SetPanZoom(cw * 0.5f - cx * zoom, ch * 0.5f - cy * zoom, zoom);
+    RefreshFrames(false);
+    RefreshFloatingZoom();
+    RefreshMinimap();
+}
+
+void LucAiCanvasPanel::RefreshMinimap()
+{
+    auto* map = dynamic_cast<MinimapOverlay*>(m_Minimap.Get());
+    if (!map)
+        return;
+    std::vector<Mathematics::Rect> frames;
+    frames.reserve(m_FrameBounds.Size());
+    for (const auto& [id, bounds] : m_FrameBounds)
+    {
+        (void)id;
+        frames.push_back(bounds.Area);
+    }
+    map->UpdateData(m_Graph, frames);
 }
 
 void LucAiCanvasPanel::EditNodePrompt(const std::string& id, const std::string& value)
@@ -2950,6 +3257,7 @@ void LucAiCanvasPanel::OnGraphChanged()
 {
     m_TaskStatus.EraseIf([this](const std::string& id, const TaskStatus&) { return !m_Graph.FindNode(id); });
     m_ListDirty = m_SelectionDirty = m_ResultsDirty = m_FramesDirty = true;
+    RefreshMinimap();
     if (!m_Dirty)
     {
         m_Dirty = true;

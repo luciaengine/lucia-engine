@@ -205,6 +205,18 @@
     border-color: var(--lucai-divider);
 }
 
+.lucai-sidebar-splitter {
+    width: 5px;
+    flex-shrink: 0;
+    background-color: transparent;
+    pointer-events: auto;
+    z-index: 20;
+}
+
+.lucai-sidebar-splitter:hover {
+    background-color: var(--lucai-accent);
+}
+
 .lucai-list-expanded {
     flex-grow: 1;
     flex-shrink: 1;
@@ -471,6 +483,22 @@
     min-height: 0;
 }
 
+.lucai-node-prompt-scroll .scrollbar {
+    background-color: transparent;
+    --scrollbar-thickness: 5px;
+    --scrollbar-thumb-radius: 3px;
+}
+
+.lucai-node-prompt-scroll .scrollbar-thumb {
+    background-color: var(--ui_color_border_subtle);
+    opacity: 0.72;
+}
+
+.lucai-node-prompt-scroll .scrollbar:hover .scrollbar-thumb,
+.lucai-node-prompt-scroll .scrollbar.active .scrollbar-thumb {
+    opacity: 1;
+}
+
 .lucai-node-prompt {
     width: 100%;
     min-height: 100%;
@@ -527,10 +555,34 @@
 }
 
 .lucai-node-main-picture {
+    position: relative;
     flex-grow: 120;
     flex-basis: 0;
     min-height: 0;
     pointer-events: auto;
+}
+
+.lucai-node-play {
+    position: absolute;
+    left: 8px;
+    bottom: 8px;
+    width: 28px;
+    min-width: 28px;
+    height: 28px;
+    min-height: 28px;
+    padding: 0;
+    border-radius: 14px;
+    border-width: 1px;
+    border-color: var(--lucai-divider);
+    background-color: var(--ui_color_bg_panel);
+    opacity: 0.92;
+    pointer-events: auto;
+    z-index: 4;
+}
+
+.lucai-node-play:hover {
+    background-color: var(--lucai-highlight);
+    opacity: 1;
 }
 
 .lucai-node-resolution {
@@ -997,6 +1049,21 @@
     min-height: 0;
     width: 100%;
     height: 100%;
+}
+
+.lucai-minimap-host {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    width: 204px;
+    height: 132px;
+    border-radius: 8px;
+    border-width: 1px;
+    border-color: var(--lucai-divider);
+    background-color: var(--lucai-side);
+    overflow: hidden;
+    pointer-events: auto;
+    z-index: 45;
 }
 
 .lucai-floating-bar-wrap {

@@ -1,4 +1,7 @@
 <UIElement class="lucai-node-main-picture">
   <UIElement class="lucai-node-picture" />
+  <Button id="PlayVideo" class="small secondary icon-button lucai-node-play hidden" tooltip="Play or pause video">
+    <UIElement class="lucai-icon lucai-icon-play" />
+  </Button>
   <Label id="Resolution" class="lucai-node-resolution hidden" />
 </UIElement>

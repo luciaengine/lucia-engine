@@ -52,12 +52,12 @@ void LoadThumbnailOnAttach(UIElement& element, const std::filesystem::path& file
 
 LucAiGraphNode::LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit editUpscale, NodeEdit selectTake, NodeEdit checkTake,
                                NodeAction generateTake, NodeAction chooseReference, TextResize resizeText, OpenFullscreen openFullscreen,
-                               QueryRunState queryRunState, RunControl pauseRun, RunControl stopRun)
+                               QueryRunState queryRunState, RunControl pauseRun, RunControl stopRun, PlayInlineVideo playInlineVideo)
     : m_Layout(layout), m_ProjectRoot(std::move(projectRoot)), m_EditPrompt(std::move(editPrompt)),
       m_EditUpscale(std::move(editUpscale)), m_SelectTake(std::move(selectTake)), m_CheckTake(std::move(checkTake)),
       m_GenerateTake(std::move(generateTake)), m_ChooseReference(std::move(chooseReference)), m_ResizeText(std::move(resizeText)),
-      m_OpenFullscreen(std::move(openFullscreen)), m_QueryRunState(std::move(queryRunState)),
-      m_PauseRun(std::move(pauseRun)), m_StopRun(std::move(stopRun))
+      m_OpenFullscreen(std::move(openFullscreen)), m_PlayInlineVideo(std::move(playInlineVideo)),
+      m_QueryRunState(std::move(queryRunState)), m_PauseRun(std::move(pauseRun)), m_StopRun(std::move(stopRun))
 {
 }
 
@@ -421,7 +421,25 @@ void LucAiGraphNode::BindOutput(const Graph::Node& node, GraphPortDropSlot& slot
         const auto resolved = primaryMediaIndex < m_MediaFiles.size()
             ? m_MediaFiles[primaryMediaIndex].Path
             : ResolveCanvasOutput(m_ProjectRoot, PathFromUtf8(imageParameter));
-        LoadThumbnailOnAttach(*preview->GetChildren().front(), resolved, 256);
+        auto* pictureEl = preview->GetChildren().front().get();
+        LoadThumbnailOnAttach(*pictureEl, resolved, 256);
+        if (auto* playBtn = preview->FindById<Button>("PlayVideo"_sid).Get())
+        {
+            const bool isVideo = LowerCaseExtension(resolved) == ".mp4" && static_cast<bool>(m_PlayInlineVideo);
+            if (isVideo)
+            {
+                playBtn->SetId("LucAiNodePlay:" + node.Id);
+                playBtn->RemoveClass("hidden");
+                playBtn->SetOnClick([this, id = node.Id, resolved, pictureRef = MakeWeakRef(pictureEl),
+                                     playRef = MakeWeakRef(playBtn)](UIEvent& event) {
+                    event.Stop();
+                    if (auto* target = pictureRef.Get())
+                        m_PlayInlineVideo(id, resolved, target, playRef.Get());
+                });
+            }
+            else
+                playBtn->AddClass("hidden");
+        }
         if (auto* resLabel = preview->FindById<Label>("Resolution"_sid).Get())
         {
             if (!m_ResolutionLabel.empty())

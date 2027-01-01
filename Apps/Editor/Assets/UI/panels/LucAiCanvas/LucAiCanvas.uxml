@@ -80,8 +80,10 @@
       </UIElement>
       <ScrollView id="LucAiTasks" class="lucai-task-list" />
     </UIElement>
+    <UIElement id="LucAiListResize" class="lucai-sidebar-splitter" tooltip="Drag to resize task sidebar" />
     <UIElement id="LucAiGraphStage" class="lucai-main-view lucai-graph-stage">
       <UIElement id="LucAiGraphHost" class="lucai-graph-host" />
+      <UIElement id="LucAiMinimapHost" class="lucai-minimap-host" tooltip="Click or drag to jump around the board" />
       <UIElement id="LucAiFloatingBarWrap" class="lucai-floating-bar-wrap">
         <UIElement id="LucAiFloatingBar" class="lucai-floating-bar">
           <Button id="LucAiToolSelect" class="small secondary icon-button lucai-floating-button lucai-floating-active" tooltip="Select tool (V)">
@@ -132,6 +134,7 @@
         </UIElement>
       </UIElement>
     </UIElement>
+    <UIElement id="LucAiDetailsResize" class="lucai-sidebar-splitter" tooltip="Drag to resize inspector sidebar" />
     <UIElement id="LucAiDetails" class="lucai-details inspector-panel">
       <UIElement class="lucai-pane-header">
         <UIElement class="lucai-icon lucai-icon-image" />

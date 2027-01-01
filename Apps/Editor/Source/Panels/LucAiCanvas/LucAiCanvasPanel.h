@@ -126,6 +126,8 @@ private:
     void RefreshList();
     void RefreshResults();
     void SelectTask(const std::string& id);
+    void JumpToNode(const std::string& id);
+    void RefreshMinimap();
     void ConfirmCancelTask(const std::string& id);
     void CancelOrRemoveTask(const std::string& id);
     void EditNodePrompt(const std::string& id, const std::string& value);
@@ -167,6 +169,7 @@ private:
     WeakRef<GraphCanvas> m_Canvas;
     WeakRef<UIElement> m_FrameLayer;
     WeakRef<UIElement> m_FrameOutlineLayer;
+    WeakRef<UIElement> m_Minimap;
     WeakRef<UIElement> m_FullscreenOverlay;
     WeakRef<UIElement> m_InspectorDropZone;
     std::unique_ptr<Platform::SpeechInput> m_SpeechInput;

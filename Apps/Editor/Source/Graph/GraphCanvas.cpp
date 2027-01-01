@@ -3336,10 +3336,24 @@ std::string GraphCanvas::FindHitLink(float screenX, float screenY, float canvasX
 
     const Mathematics::Vector2 pointer{screenX, screenY};
     const Mathematics::Vector2 canvasOrigin{canvasX, canvasY};
+    std::vector<std::pair<std::string_view, const Graph::Node*>> nodeIndex;
+    nodeIndex.reserve(m_Model->Nodes.size());
+    for (const Graph::Node& n : m_Model->Nodes)
+        nodeIndex.emplace_back(n.Id, &n);
+    std::sort(nodeIndex.begin(), nodeIndex.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+    auto findNodeCached = [&](const std::string& id) -> const Graph::Node*
+    {
+        const auto it = std::lower_bound(
+            nodeIndex.begin(), nodeIndex.end(), std::string_view(id),
+            [](const auto& entry, std::string_view key) { return entry.first < key; });
+        return (it != nodeIndex.end() && it->first == id) ? it->second : nullptr;
+    };
     /* Hit-test the wires the canvas actually drew, nudges included. */
     std::vector<GraphRouting::Route> routes;
-    if (m_WireStyle == WireStyle::Orthogonal)
+    if (m_WireStyle == WireStyle::Orthogonal && m_Model->Links.size() <= 64)
         BuildStraightRoutes(canvasX, canvasY, routes);
+    const bool useRoutes = !routes.empty();
 
     for (size_t index = m_Model->Links.size(); index-- > 0;)
     {
@@ -3347,11 +3361,11 @@ std::string GraphCanvas::FindHitLink(float screenX, float screenY, float canvasX
         if (IsLinkHiddenPendingDelete(link) ||
             (!m_ReroutingLinkId.empty() && link.Id == m_ReroutingLinkId))
             continue;
-        const Graph::Node* srcNode = m_Model->FindNode(link.SourceNodeId);
-        const Graph::Node* tgtNode = m_Model->FindNode(link.TargetNodeId);
+        const Graph::Node* srcNode = findNodeCached(link.SourceNodeId);
+        const Graph::Node* tgtNode = findNodeCached(link.TargetNodeId);
         if (!srcNode || !tgtNode)
             continue;
-        if (m_WireStyle == WireStyle::Orthogonal)
+        if (useRoutes)
         {
             const auto& points = routes[index].Points;
             for (size_t k = 1; k < points.size(); ++k)
@@ -3360,8 +3374,35 @@ std::string GraphCanvas::FindHitLink(float screenX, float screenY, float canvasX
             continue;
         }
 
+        const float sx0 = canvasX + m_PanX + srcNode->PositionX * m_Zoom;
+        const float sy0 = canvasY + m_PanY + srcNode->PositionY * m_Zoom;
+        const float sx1 = sx0 + GetNodeWidth(*srcNode) * m_Zoom;
+        const float sy1 = sy0 + GetNodeRectHeight(*srcNode) * m_Zoom;
+        const float tx0 = canvasX + m_PanX + tgtNode->PositionX * m_Zoom;
+        const float ty0 = canvasY + m_PanY + tgtNode->PositionY * m_Zoom;
+        const float tx1 = tx0 + GetNodeWidth(*tgtNode) * m_Zoom;
+        const float ty1 = ty0 + GetNodeRectHeight(*tgtNode) * m_Zoom;
+        const float bezierPad = 100.0f * m_Zoom + kHitThreshold;
+        if (screenX < std::min(sx0, tx0) - bezierPad || screenX > std::max(sx1, tx1) + bezierPad ||
+            screenY < std::min(sy0, ty0) - bezierPad || screenY > std::max(sy1, ty1) + bezierPad)
+            continue;
+
         const auto start = GetPortCenterOnScreen(*srcNode, link.SourcePortId, canvasOrigin);
         const auto end = GetPortCenterOnScreen(*tgtNode, link.TargetPortId, canvasOrigin);
+        if (m_WireStyle == WireStyle::Orthogonal)
+        {
+            const float stubPx = ConnectionStubOffsetPx(m_Zoom);
+            const float dx = end.x - start.x;
+            const float gap = std::max(0.f, std::abs(dx) * 0.4f);
+            const float a0 = dx >= 0.f ? start.x + std::min(stubPx, gap) : start.x - std::min(stubPx, gap);
+            const float b0 = dx >= 0.f ? end.x - std::min(stubPx, gap) : end.x + std::min(stubPx, gap);
+            const std::array<Mathematics::Vector2, 5> elbow{
+                start, {a0, start.y}, {b0, start.y}, {b0, end.y}, end};
+            for (size_t k = 1; k < elbow.size(); ++k)
+                if (Mathematics::DistanceToSegment(pointer, elbow[k - 1], elbow[k]) < kHitThreshold)
+                    return link.Id;
+            continue;
+        }
         if (m_WireStyle == WireStyle::Straight)
         {
             if (Mathematics::DistanceToSegment(pointer, start, end) < kHitThreshold)
@@ -3858,11 +3899,27 @@ void GraphCanvas::RegisterEventHandlers()
             }
             ev.Stop();
         }
-        /* Right (1): pan, click-delete a wire, or context menu. Middle (2): pan only. */
+        /* Right (1): Alt+drag zooms (matching Scene View), plain drag pans,
+           click-delete a wire, or context menu. Middle (2): pan only. */
         else if (ev.Button == Input::kMouseButton_Right || ev.Button == Input::kMouseButton_Middle)
         {
             ev.Capture(self);
             HideTooltip(self);
+            if (ev.Button == Input::kMouseButton_Right && (ev.Mods & Input::kModAlt) != 0)
+            {
+                self->m_DraggingZoom = true;
+                self->m_DraggingPan = false;
+                self->m_PendingLinkRemoveId.clear();
+                self->m_RightMouseDragged = true;
+                self->m_ZoomAnchorScreenX = ev.X;
+                self->m_ZoomAnchorScreenY = ev.Y;
+                self->m_DragStartX = ev.X;
+                self->m_DragStartY = ev.Y;
+                self->MarkDirty(VisualDirty);
+                ev.Stop();
+                return;
+            }
+            self->m_DraggingZoom = false;
             self->m_DraggingPan = true;
             self->m_PendingLinkRemoveId = (!self->m_ReadOnly && ev.Button == Input::kMouseButton_Right)
                 ? self->FindHitLink(ev.X, ev.Y, cx, cy)
@@ -4163,6 +4220,13 @@ void GraphCanvas::RegisterEventHandlers()
             self->m_DraggingSelectionBox = false;
             self->MarkDirty(VisualDirty);
         }
+        else if (ev.Button == Input::kMouseButton_Right && self->m_DraggingZoom)
+        {
+            self->m_DraggingZoom = false;
+            self->m_RightMouseDragged = false;
+            self->MarkDirty(VisualDirty);
+            ev.Stop();
+        }
         else if ((ev.Button == Input::kMouseButton_Right || ev.Button == Input::kMouseButton_Middle) &&
                  self->m_DraggingPan)
         {
@@ -4266,6 +4330,41 @@ void GraphCanvas::RegisterEventHandlers()
                 self->ApplyNodeVisualStates();
                 self->MarkDirty(VisualDirty);
             }
+        }
+        if (self->m_DraggingZoom)
+        {
+            const float deltaY = ev.Y - self->m_DragStartY;
+            self->m_DragStartX = ev.X;
+            self->m_DragStartY = ev.Y;
+            if (std::abs(deltaY) > 0.0f)
+            {
+                // Match Scene View dolly polarity: drag up zooms in, drag down zooms out.
+                constexpr float kAltZoomSpeed = 0.01f;
+                const float oldZoom = self->m_Zoom;
+                const float newZoom = std::clamp(oldZoom * std::exp(-deltaY * kAltZoomSpeed),
+                                                 kMinZoom, kMaxZoom);
+                if (newZoom != oldZoom)
+                {
+                    const float anchorLocalX = self->m_ZoomAnchorScreenX - cx;
+                    const float anchorLocalY = self->m_ZoomAnchorScreenY - cy;
+                    const float graphX = (anchorLocalX - self->m_PanX) / oldZoom;
+                    const float graphY = (anchorLocalY - self->m_PanY) / oldZoom;
+                    self->m_Zoom = newZoom;
+                    self->m_PanX = anchorLocalX - graphX * newZoom;
+                    self->m_PanY = anchorLocalY - graphY * newZoom;
+                    self->SnapPanToDevicePixels();
+                    if (self->m_Model)
+                    {
+                        self->m_Model->Viewport.PanX = self->m_PanX;
+                        self->m_Model->Viewport.PanY = self->m_PanY;
+                        self->m_Model->Viewport.Zoom = self->m_Zoom;
+                    }
+                    self->SyncNodeLayerTransform();
+                    self->MarkDirty(VisualDirty);
+                }
+            }
+            ev.Stop();
+            return;
         }
         if (self->m_DraggingPan)
         {
@@ -5222,6 +5321,8 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
             {
                 if (useOrthogonal)
                     emitConnectionRoute(routes[li].Points, wireThickness, wireColor);
+                else if (m_WireStyle == WireStyle::Orthogonal)
+                    emitStraightElbow(start.x, start.y, end.x, end.y, wireThickness, wireColor, 0, 1);
                 else
                     emitPortWire(start, end, wireThickness, wireColor);
             };
@@ -5238,7 +5339,7 @@ void GraphCanvas::OnGeneratePrimitives(UI::PrimitiveEmitContext& ctx,
                 auto center = start;
                 if (useOrthogonal)
                     (void)pointOnPolyline(routes[li].Points, phase, center.x, center.y);
-                else if (m_WireStyle == WireStyle::Straight)
+                else if (m_WireStyle == WireStyle::Straight || m_WireStyle == WireStyle::Orthogonal)
                     center = Mathematics::Lerp(start, end, phase);
                 else
                 {

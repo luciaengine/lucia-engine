@@ -9,6 +9,8 @@
 #include <filesystem>
 #include <vector>
 
+namespace GameEngine { class Button; }
+
 namespace GameEngine::Editor::LucAi
 {
 enum class TextResizePhase
@@ -35,11 +37,12 @@ public:
     using TextResize = std::function<bool(const std::string& id, TextResizePhase phase, Mathematics::Vector2 delta)>;
     using NodeAction = std::function<void(const std::string& id)>;
     using OpenFullscreen = std::function<void(const std::string& id, const std::filesystem::path& file)>;
+    using PlayInlineVideo = std::function<void(const std::string& id, const std::filesystem::path& file, UIElement* image, Button* play)>;
     using QueryRunState = std::function<NodeRunState(const std::string& id)>;
     using RunControl = std::function<void()>;
     LucAiGraphNode(BoardLayout layout, std::filesystem::path projectRoot, NodeEdit editPrompt, NodeEdit editUpscale, NodeEdit selectTake, NodeEdit checkTake,
                    NodeAction generateTake, NodeAction chooseReference, TextResize resizeText, OpenFullscreen openFullscreen = {},
-                   QueryRunState queryRunState = {}, RunControl pauseRun = {}, RunControl stopRun = {});
+                   QueryRunState queryRunState = {}, RunControl pauseRun = {}, RunControl stopRun = {}, PlayInlineVideo playInlineVideo = {});
     void Reset() override;
     bool DrawsInlinePortEditors(const Graph::Node& node) const override;
     float ReservedBlockHeight(const Graph::Node& node, bool expandedView) const override;
@@ -59,6 +62,7 @@ private:
     NodeAction m_ChooseReference;
     TextResize m_ResizeText;
     OpenFullscreen m_OpenFullscreen;
+    PlayInlineVideo m_PlayInlineVideo;
     QueryRunState m_QueryRunState;
     RunControl m_PauseRun;
     RunControl m_StopRun;
