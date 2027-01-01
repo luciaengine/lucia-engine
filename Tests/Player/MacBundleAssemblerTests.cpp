@@ -146,17 +146,23 @@ TEST(MacBundleAssembler, LeavesThePlayersDevelopmentPackagesOut)
         WriteFixture(source / "Contents/MacOS" / path);
     for (const std::string_view extension : kPackageSourceExtensions)
         WriteFixture(source / "Contents/MacOS/Packages/git-vcs/Editor" / ("GitIntegration" + std::string(extension)));
+    WriteFixture(source / "Contents/Resources/Packages/EnginePackageAuthoringRoot.txt");
+    WriteFixture(source / "Contents/Resources/Packages/git-vcs/package.json");
+    WriteFixture(source / "Contents/Resources/Packages/git-vcs/Editor/GitIntegration.cpp");
     WriteFixture(source / "Contents/Resources/Assets/keep.png");
 
     std::vector<std::string> errors;
     ASSERT_TRUE(GameEngine::MacBundleAssembler::PrepareBundle(source, destination, errors));
     EXPECT_TRUE(errors.empty());
     EXPECT_FALSE(fs::exists(destination / "Contents/MacOS/Packages"));
+    EXPECT_FALSE(fs::exists(destination / "Contents/Resources/Packages"));
     EXPECT_TRUE(fs::exists(destination / "Contents/MacOS/Player"));
     EXPECT_TRUE(fs::exists(destination / "Contents/Resources/Assets/keep.png"));
     for (const auto& entry : fs::recursive_directory_iterator(destination))
         EXPECT_FALSE(IsDevelopmentOnlyFile(entry.path())) << entry.path().lexically_relative(destination);
     EXPECT_TRUE(fs::exists(source / "Contents/MacOS/Packages/EnginePackageAuthoringRoot.txt"))
+        << "the template was modified";
+    EXPECT_TRUE(fs::exists(source / "Contents/Resources/Packages/EnginePackageAuthoringRoot.txt"))
         << "the template was modified";
 }
 

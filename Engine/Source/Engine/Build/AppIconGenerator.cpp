@@ -325,7 +325,7 @@ fs::path ResolveDefaultEditorApplicationIconPath(const fs::path& editorSdkPath, 
     {
         const fs::path exeDir = ApplicationPaths::GetExecutableDirectory();
         if (sdkRoot.empty())
-            sdkRoot = exeDir / "SDK";
+            sdkRoot = ApplicationPaths::InstallContentRootFor(exeDir) / "SDK";
         if (runtimeRoot.empty())
             runtimeRoot = exeDir;
     }

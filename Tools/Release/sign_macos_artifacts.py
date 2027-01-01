@@ -2,10 +2,11 @@
 """Sign, notarize, and verify macOS release artifacts for Lucia Engine.
 
 Subcommands:
-  sign      Deep-seals top-level .app bundles with --timestamp=none (covering
-            non-code files under Contents/MacOS/ without hitting Apple's TSA),
-            then recursively signs Mach-O binaries and bundles inside-out with
-            Hardened Runtime and secure timestamps.
+  sign      Validates that Contents/MacOS/ contains Mach-O binaries only, then
+            signs Mach-O binaries and bundles inside-out (no --deep) with
+            Hardened Runtime and secure timestamps so non-code resources stay
+            sealed in Contents/_CodeSignature/CodeResources without relying on
+            macOS extended attributes.
   notarize  Submits staged macOS app bundles (and Tools/) to Apple's Notary
             Service via xcrun notarytool, fetches the log on failure, and
             staples accepted tickets to every top-level .app bundle.
@@ -138,6 +139,32 @@ def _require_app_executables(apps: list[Path]) -> None:
         main_exe = _bundle_main_executable(app)
         if main_exe is None or not is_macho_file(main_exe):
             raise RuntimeError(f"{app} is missing its CFBundleExecutable Mach-O binary")
+
+
+def _require_code_only_macos_dir(apps: list[Path]) -> None:
+    """Reject non-Mach-O regular files inside Contents/MacOS/.
+
+    macOS codesign stores signatures for non-Mach-O files under Contents/MacOS/
+    in extended attributes (com.apple.cs.*), which tar, Linux, and SteamPipe
+    strip. Non-code files must live under Contents/Resources/ so they are
+    sealed in Contents/_CodeSignature/CodeResources instead.
+    """
+    for app in apps:
+        macos_dir = app / "Contents" / "MacOS"
+        if not macos_dir.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(macos_dir, followlinks=False):
+            current = Path(dirpath)
+            dirnames[:] = sorted(d for d in dirnames if not (current / d).is_symlink())
+            for fname in sorted(filenames):
+                fpath = current / fname
+                if fpath.is_symlink() or not fpath.is_file():
+                    continue
+                if not is_macho_file(fpath):
+                    raise RuntimeError(
+                        f"{app} has a non-Mach-O file inside Contents/MacOS/: {fpath.relative_to(app)}. "
+                        "Move non-code files to Contents/Resources/ so signatures survive tar/SteamPipe."
+                    )
 
 
 def discover_signing_targets(root: Path) -> tuple[list[tuple[str, Path]], list[Path]]:
@@ -328,6 +355,7 @@ def cmd_sign(args: argparse.Namespace) -> int:
 
     items, top_level_apps = discover_signing_targets(root)
     _require_app_executables(top_level_apps)
+    _require_code_only_macos_dir(top_level_apps)
     if not items:
         raise RuntimeError(f"No Mach-O binaries or macOS bundles found under {root}")
 
@@ -346,47 +374,22 @@ def cmd_sign(args: argparse.Namespace) -> int:
     with tempfile.TemporaryDirectory(prefix="lucia-entitlements-") as tmp_dir_str:
         tmp_dir = Path(tmp_dir_str)
 
-        # Preserve existing non-CoreCLR nested bundle entitlements before Pass 1 modifies signatures.
-        preserved_entitlements: dict[Path, Path] = {}
-        if not args.dry_run:
-            for index, (kind, path) in enumerate(items):
-                if kind == "bundle" and path.name not in CORECLR_APP_BUNDLES:
-                    preserved = _export_existing_entitlements(path)
-                    if preserved is not None:
-                        ent_file = tmp_dir / f"entitlements-{index}.plist"
-                        ent_file.write_bytes(preserved)
-                        preserved_entitlements[path] = ent_file
-
-        # Pass 1: deep-seal top-level .app bundles with --timestamp=none so non-code
-        # files under Contents/MacOS/ (SDK/ and Packages/) are sealed locally without
-        # triggering thousands of requests to Apple's timestamp service.
-        for app in top_level_apps:
-            cmd = _build_codesign_command(
-                app,
-                identity,
-                keychain=keychain,
-                hardened_runtime=False,
-                timestamp=False,
-                entitlements=None,
-                deep=True,
-                preserve_entitlements=True,
-            )
-            if args.dry_run:
-                print(f"[dry-run] {' '.join(cmd)}")
-                continue
-            _run_codesign_with_retry(cmd, app)
-
-        # Pass 2: sign every Mach-O binary, nested bundle, and top-level .app bundle
-        # inside-out without --deep, applying Hardened Runtime, secure timestamps, and
-        # entitlements.
-        for kind, path in items:
+        # Sign every Mach-O binary, nested bundle, and top-level .app bundle
+        # inside-out without --deep. Contents/MacOS/ holds Mach-O binaries only,
+        # so non-code files under Contents/Resources/ are sealed in CodeResources
+        # with no macOS extended-attribute signatures.
+        for index, (kind, path) in enumerate(items):
             target_entitlements: Path | None = None
             if kind == "bundle" and path.name in CORECLR_APP_BUNDLES:
                 target_entitlements = entitlements
             elif kind == "macho" and path.name in CORECLR_STANDALONE_EXECUTABLES:
                 target_entitlements = entitlements
-            elif kind == "bundle":
-                target_entitlements = preserved_entitlements.get(path)
+            elif kind == "bundle" and not args.dry_run:
+                preserved = _export_existing_entitlements(path)
+                if preserved is not None:
+                    ent_file = tmp_dir / f"entitlements-{index}.plist"
+                    ent_file.write_bytes(preserved)
+                    target_entitlements = ent_file
 
             cmd = _build_codesign_command(
                 path,
@@ -550,6 +553,7 @@ def cmd_verify(args: argparse.Namespace) -> int:
     if not top_level_apps:
         raise RuntimeError(f"No top-level .app bundles found under {root}")
     _require_app_executables(top_level_apps)
+    _require_code_only_macos_dir(top_level_apps)
 
     for app in top_level_apps:
         proc = _run(["codesign", "--verify", "--deep", "--strict", str(app)], capture=True, check=False)

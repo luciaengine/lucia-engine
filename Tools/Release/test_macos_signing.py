@@ -50,11 +50,11 @@ def _make_mock_release_tree(root: Path) -> None:
     _make_app(editor, "Editor", "org.luciaengine.editor")
 
     # Nested Player template.
-    nested_player = editor / "Contents" / "MacOS" / "SDK" / "templates" / "Player.app"
+    nested_player = editor / "Contents" / "Resources" / "SDK" / "templates" / "Player.app"
     _make_app(nested_player, "Player", "org.luciaengine.player")
 
     # Nested workspace host app with helper executable and Sparkle.framework layout.
-    editroom = editor / "Contents" / "MacOS" / "Packages" / "editroom" / "Host" / "Editroom.app"
+    editroom = editor / "Contents" / "Resources" / "Packages" / "editroom" / "Host" / "Editroom.app"
     _make_app(editroom, "Editroom", "org.example.editroom")
     _copy_macho(editroom / "Contents" / "MacOS" / "EditroomAgent")
 
@@ -77,8 +77,8 @@ def _make_mock_release_tree(root: Path) -> None:
     os.symlink("Versions/Current/Updater.app", sparkle / "Updater.app")
     os.symlink("Versions/Current/Resources", sparkle / "Resources")
 
-    # Non-code file inside Contents/MacOS/ mirroring staged SDK/Packages metadata.
-    upstream_md = editor / "Contents" / "MacOS" / "Packages" / "demo" / "UPSTREAM.md"
+    # Non-code file inside Contents/Resources/ mirroring staged SDK/Packages metadata.
+    upstream_md = editor / "Contents" / "Resources" / "Packages" / "demo" / "UPSTREAM.md"
     upstream_md.parent.mkdir(parents=True, exist_ok=True)
     upstream_md.write_text("upstream notice\n", encoding="utf-8")
 
@@ -128,25 +128,25 @@ class MacosSigningTests(unittest.TestCase):
             # Main bundle executables must NOT appear separately.
             for main_exe in (
                 "Editor.app/Contents/MacOS/Editor",
-                "Editor.app/Contents/MacOS/SDK/templates/Player.app/Contents/MacOS/Player",
-                "Editor.app/Contents/MacOS/Packages/editroom/Host/Editroom.app/Contents/MacOS/Editroom",
-                "Editor.app/Contents/MacOS/Packages/editroom/Host/Editroom.app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle",
-                "Editor.app/Contents/MacOS/Packages/editroom/Host/Editroom.app/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater",
-                "Editor.app/Contents/MacOS/Packages/editroom/Host/Editroom.app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc/Contents/MacOS/Downloader",
+                "Editor.app/Contents/Resources/SDK/templates/Player.app/Contents/MacOS/Player",
+                "Editor.app/Contents/Resources/Packages/editroom/Host/Editroom.app/Contents/MacOS/Editroom",
+                "Editor.app/Contents/Resources/Packages/editroom/Host/Editroom.app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle",
+                "Editor.app/Contents/Resources/Packages/editroom/Host/Editroom.app/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater",
+                "Editor.app/Contents/Resources/Packages/editroom/Host/Editroom.app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc/Contents/MacOS/Downloader",
             ):
                 self.assertNotIn(main_exe, rel_paths)
 
             # Nested helpers and bundles precede parents.
             idx = {path: i for i, path in enumerate(rel_paths)}
-            sparkle_path = "Editor.app/Contents/MacOS/Packages/editroom/Host/Editroom.app/Contents/Frameworks/Sparkle.framework"
-            editroom_path = "Editor.app/Contents/MacOS/Packages/editroom/Host/Editroom.app"
+            sparkle_path = "Editor.app/Contents/Resources/Packages/editroom/Host/Editroom.app/Contents/Frameworks/Sparkle.framework"
+            editroom_path = "Editor.app/Contents/Resources/Packages/editroom/Host/Editroom.app"
             self.assertLess(idx[f"{sparkle_path}/Versions/B/Autoupdate"], idx[sparkle_path])
             self.assertLess(idx[f"{sparkle_path}/Versions/B/Updater.app"], idx[sparkle_path])
             self.assertLess(idx[f"{sparkle_path}/Versions/B/XPCServices/Downloader.xpc"], idx[sparkle_path])
             self.assertLess(idx[sparkle_path], idx[editroom_path])
             self.assertLess(idx[f"{editroom_path}/Contents/MacOS/EditroomAgent"], idx[editroom_path])
             self.assertLess(idx[editroom_path], idx["Editor.app"])
-            self.assertLess(idx["Editor.app/Contents/MacOS/SDK/templates/Player.app"], idx["Editor.app"])
+            self.assertLess(idx["Editor.app/Contents/Resources/SDK/templates/Player.app"], idx["Editor.app"])
             self.assertLess(idx["Editor.app/Contents/Resources/Assets/Tools/glslc"], idx["Editor.app"])
             self.assertLess(
                 idx["Editor.app/Contents/Resources/Managed/CompileServerHost/GameEngine.CompileServerHost"],
@@ -169,7 +169,7 @@ class MacosSigningTests(unittest.TestCase):
 
             for target in (
                 root / "Editor.app",
-                root / "Editor.app" / "Contents" / "MacOS" / "SDK" / "templates" / "Player.app",
+                root / "Editor.app" / "Contents" / "Resources" / "SDK" / "templates" / "Player.app",
                 root / "Editor.app" / "Contents" / "Resources" / "Managed" / "CompileServerHost" / "GameEngine.CompileServerHost",
             ):
                 ent_proc = subprocess.run(
@@ -283,7 +283,7 @@ class MacosSigningTests(unittest.TestCase):
             self.assertIn("unsigned dylib", str(ctx.exception))
             self.assertTrue(any(c[:4] == ["xcrun", "notarytool", "log", "sub-bad"] for c in calls))
 
-    def test_two_phase_signing_avoids_deep_timestamp(self) -> None:
+    def test_inside_out_signing_never_uses_deep_and_survives_tar_without_xattrs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             _make_mock_release_tree(root)
@@ -317,16 +317,7 @@ class MacosSigningTests(unittest.TestCase):
             self.assertGreaterEqual(len(cs_calls), 3)
 
             editor_app = str(root / "Editor.app")
-            first = cs_calls[0]
-            self.assertIn("--deep", first)
-            self.assertIn("--timestamp=none", first)
-            self.assertIn("--preserve-metadata=entitlements", first)
-            self.assertNotIn("--timestamp", first)
-            self.assertEqual(first[-1], editor_app)
-
-            # Pass 2 commands must never use --deep and must request runtime + timestamp.
-            pass2 = cs_calls[1:]
-            for cmd in pass2:
+            for cmd in cs_calls:
                 self.assertNotIn("--deep", cmd)
                 self.assertIn("--options", cmd)
                 self.assertIn("runtime", cmd)
@@ -334,10 +325,32 @@ class MacosSigningTests(unittest.TestCase):
                 self.assertNotIn("--timestamp=none", cmd)
 
             # Final command re-seals Editor.app with CoreCLR entitlements.
-            last = pass2[-1]
+            last = cs_calls[-1]
             self.assertEqual(last[-1], editor_app)
             self.assertIn("--entitlements", last)
             self.assertIn(str(entitlements), last)
+
+            # Non-Mach-O file in Contents/MacOS/ must be refused before signing.
+            bad_file = root / "Editor.app" / "Contents" / "MacOS" / "Packages" / "bad.txt"
+            bad_file.parent.mkdir(parents=True, exist_ok=True)
+            bad_file.write_text("not macho\n", encoding="utf-8")
+            with mock.patch("sys.stderr"):
+                rc_bad = sma.main(["sign", "--root", str(root), "--identity", "-"])
+            self.assertNotEqual(rc_bad, 0)
+            bad_file.unlink()
+            bad_file.parent.rmdir()
+
+            # Ad-hoc signed bundle must pass strict deep verification after tar strips xattrs.
+            if sys.platform == "darwin":
+                self.assertEqual(sma.main(["sign", "--root", str(root), "--identity", "-"]), 0)
+                archive = root / "depot.tar.gz"
+                extracted = root / "extracted"
+                extracted.mkdir()
+                env = os.environ.copy()
+                env["COPYFILE_DISABLE"] = "1"
+                subprocess.run(["tar", "-czf", str(archive), "-C", str(root), "Editor.app"], check=True, env=env)
+                subprocess.run(["tar", "-xzpf", str(archive), "-C", str(extracted)], check=True)
+                self.assertEqual(sma.main(["verify", "--root", str(extracted)]), 0)
 
     def test_codesign_retry_handles_transient_and_fatal_errors(self) -> None:
         target = Path("/tmp/mock.dylib")

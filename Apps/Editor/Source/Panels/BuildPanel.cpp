@@ -1057,7 +1057,8 @@ BuildSettings BuildPanel::GatherBuildSettings(const std::string& platform)
 
     // Project and SDK paths.
     settings.projectRoot = wsRoot;
-    settings.editorSDKPath = ApplicationPaths::GetExecutableDirectory() / "SDK";
+    settings.editorSDKPath =
+        ApplicationPaths::InstallContentRootFor(ApplicationPaths::GetExecutableDirectory()) / "SDK";
     settings.runtimeDepsPath = ApplicationPaths::GetExecutableDirectory();
 
     // The game config the export ships: the project's settings, then the scene and pipeline this build ships.

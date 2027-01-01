@@ -9,8 +9,8 @@
 #  - With scripting enabled (PLAYER_STAGES_MANAGED), Player.app stages its managed set
 #    in Contents/Resources/Managed, GameEngine.Scripting.Runtime among it: the GameSystem
 #    runner ManagedSystemBridge resolves beside CoreBridge to tick C# GameSystems.
-#  - Player.app stages every engine package beside its executable for development runs
-#    (ge_stage_packages, Contents/MacOS/Packages): package sources and headers (the
+#  - Player.app stages every engine package in its content root for development runs
+#    (ge_stage_packages, Contents/Resources/Packages): package sources and headers (the
 #    extension set Tests/Player/MacBundleAssemblerTests.cpp names), editor-only package
 #    modules and the marker naming this checkout. The template scrub removes it: an
 #    export stages the packages a game uses under its content root,
@@ -39,8 +39,11 @@ if(PLAYER_STAGES_MANAGED)
     endif()
 endif()
 
-if(NOT IS_DIRECTORY "${PLAYER_APP}/Contents/MacOS/Packages")
-    message(FATAL_ERROR "Player.app does not stage the engine packages for development runs: missing ${PLAYER_APP}/Contents/MacOS/Packages")
+if(NOT IS_DIRECTORY "${PLAYER_APP}/Contents/Resources/Packages")
+    message(FATAL_ERROR "Player.app does not stage the engine packages for development runs: missing ${PLAYER_APP}/Contents/Resources/Packages")
+endif()
+if(EXISTS "${PLAYER_APP}/Contents/MacOS/Packages")
+    message(FATAL_ERROR "Player.app must not stage Packages under Contents/MacOS (breaks Gatekeeper after tar/SteamPipe): ${PLAYER_APP}/Contents/MacOS/Packages")
 endif()
 
 if(NOT IS_DIRECTORY "${PLAYER_TEMPLATE_APP}/Contents")
@@ -70,7 +73,8 @@ foreach(entry IN LISTS template_entries)
         continue()
     endif()
     get_filename_component(name "${entry}" NAME)
-    if(entry STREQUAL "Contents/MacOS/Packages" OR name STREQUAL "EnginePackageAuthoringRoot.txt" OR
+    if(entry STREQUAL "Contents/MacOS/Packages" OR entry STREQUAL "Contents/Resources/Packages" OR
+       name STREQUAL "EnginePackageAuthoringRoot.txt" OR
        name MATCHES "\\.Editor\\.(so|dylib)$" OR name MATCHES "\\.(c|cc|cpp|cxx|mm|h|hpp|inl)$")
         list(APPEND development_files "${entry}")
     endif()

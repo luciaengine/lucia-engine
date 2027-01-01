@@ -79,10 +79,16 @@ function(ge_stage_packages target_name)
     endforeach()
     # Comma-joined: a ;-list in a COMMAND argument does not survive MSBuild quoting.
     list(JOIN _prebuilt_roots "$<COMMA>" _prebuilt_roots)
+    get_target_property(_is_bundle ${target_name} MACOSX_BUNDLE)
+    if(APPLE AND _is_bundle)
+        set(_packages_dst "$<TARGET_BUNDLE_DIR:${target_name}>/Contents/Resources/Packages")
+    else()
+        set(_packages_dst "$<TARGET_FILE_DIR:${target_name}>/Packages")
+    endif()
     add_custom_command(TARGET ${target_name} POST_BUILD
         COMMAND ${CMAKE_COMMAND}
                 -DSRC=${CMAKE_SOURCE_DIR}/Packages
-                -DDST=$<TARGET_FILE_DIR:${target_name}>/Packages
+                -DDST=${_packages_dst}
                 -DMANIFEST_DIR=${CMAKE_BINARY_DIR}/stage-stamps/$<CONFIG>/mirror-manifests
                 -DAUTHORING_ROOT_FILE=${GE_ENGINE_PACKAGE_AUTHORING_ROOT_FILE}
                 -DPREBUILT_DIR=${CMAKE_BINARY_DIR}/PackagesPrebuilt/$<CONFIG>
@@ -258,11 +264,19 @@ function(ge_stage_engine_package_markers host_target)
     file(WRITE "${_gepkg_modules_file}" "${_gepkg_modules_content}\n")
     # The marker contract test (Tests/CMakeLists.txt) recomputes from the same list.
     set_property(GLOBAL PROPERTY GE_ENGINE_PACKAGE_MARKERS_MODULES_FILE "${_gepkg_modules_file}")
+    get_target_property(_is_bundle ${host_target} MACOSX_BUNDLE)
+    if(APPLE AND _is_bundle)
+        set(_sdk_dir "$<TARGET_BUNDLE_DIR:${host_target}>/Contents/Resources/SDK")
+        set(_packages_dir "$<TARGET_BUNDLE_DIR:${host_target}>/Contents/Resources/Packages")
+    else()
+        set(_sdk_dir "$<TARGET_FILE_DIR:${host_target}>/SDK")
+        set(_packages_dir "$<TARGET_FILE_DIR:${host_target}>/Packages")
+    endif()
     add_custom_command(TARGET ${host_target} POST_BUILD
         COMMAND ${CMAKE_COMMAND}
             -DSTAMP_TOOL=$<TARGET_FILE:GePrebuiltStamp>
-            -DSDK_DIR=$<TARGET_FILE_DIR:${host_target}>/SDK
-            -DPACKAGES_DIR=$<TARGET_FILE_DIR:${host_target}>/Packages
+            -DSDK_DIR=${_sdk_dir}
+            -DPACKAGES_DIR=${_packages_dir}
             -DMODULES_FILE=${_gepkg_modules_file}
             -P ${CMAKE_SOURCE_DIR}/cmake/StageEnginePackageMarkers.cmake
         COMMENT "Writing engine_abi markers for prebuilt engine-package modules")

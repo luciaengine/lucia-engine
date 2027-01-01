@@ -6928,7 +6928,8 @@ void EditorApplication::RefreshNativeScriptingPackageConfigs(const std::filesyst
     if (!nativeScripts || projectRoot.empty() || !m_Packages)
         return;
 
-    const std::filesystem::path sdkRoot = ApplicationPaths::GetExecutableDirectory() / "SDK";
+    const std::filesystem::path sdkRoot =
+        ApplicationPaths::InstallContentRootFor(ApplicationPaths::GetExecutableDirectory()) / "SDK";
     GameEngine::NativeScripting::NativeBuildConfig cfg;
     std::string manifestErr;
     if (!GameEngine::NativeScripting::LoadSdkManifest(sdkRoot, cfg, manifestErr))
@@ -6993,7 +6994,8 @@ void EditorApplication::WireNativeScriptingForProject(const std::filesystem::pat
     if (!nativeScripts || projectRoot.empty())
         return;
 
-    const std::filesystem::path sdkRoot = ApplicationPaths::GetExecutableDirectory() / "SDK";
+    const std::filesystem::path sdkRoot =
+        ApplicationPaths::InstallContentRootFor(ApplicationPaths::GetExecutableDirectory()) / "SDK";
     GameEngine::NativeScripting::NativeBuildConfig cfg;
     std::string manifestErr;
     if (!GameEngine::NativeScripting::LoadSdkManifest(sdkRoot, cfg, manifestErr))

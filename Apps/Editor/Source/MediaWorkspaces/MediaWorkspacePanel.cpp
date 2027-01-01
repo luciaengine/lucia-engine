@@ -38,7 +38,9 @@ struct WorkspacePaths
 
 WorkspacePaths GetWorkspacePaths(const std::string& name, const std::string& packageId)
 {
-    const auto hostRoot = ApplicationPaths::GetExecutableDirectory() / "Packages" / packageId / "Host";
+    const auto hostRoot =
+        ApplicationPaths::InstallContentRootFor(ApplicationPaths::GetExecutableDirectory()) / "Packages" / packageId /
+        "Host";
 #if defined(__APPLE__)
     const auto bundle = hostRoot / (name + ".app");
     return {bundle, bundle / "Contents" / "MacOS" / name};

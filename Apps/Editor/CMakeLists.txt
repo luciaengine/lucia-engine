@@ -2553,7 +2553,7 @@ endif()
 if(APPLE AND NOT GE_MOBILE)
     foreach(_ge_workspace IN ITEMS Editroom Compositor)
         string(TOLOWER "${_ge_workspace}" _ge_workspace_package)
-        set(_ge_workspace_host "$<TARGET_FILE_DIR:Editor>/Packages/${_ge_workspace_package}/Host")
+        set(_ge_workspace_host "$<TARGET_BUNDLE_DIR:Editor>/Contents/Resources/Packages/${_ge_workspace_package}/Host")
         if(_ge_macos_media_workspaces)
             set(_ge_workspace_app
                 "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/tools/lucia-${_ge_workspace_package}-workspace/${_ge_workspace}.app")
@@ -2574,7 +2574,9 @@ if(APPLE AND NOT GE_MOBILE)
         endif()
     endforeach()
     add_custom_command(TARGET Editor POST_BUILD
-        COMMAND "${CMAKE_COMMAND}" -E rm -rf "$<TARGET_FILE_DIR:Editor>/Packages/rapidraw"
+        COMMAND "${CMAKE_COMMAND}" -E rm -rf
+            "$<TARGET_BUNDLE_DIR:Editor>/Contents/Resources/Packages/rapidraw"
+            "$<TARGET_FILE_DIR:Editor>/Packages/rapidraw"
             "${CMAKE_BINARY_DIR}/PackagesPrebuilt/$<CONFIG>/rapidraw"
         VERBATIM)
     if(BUILD_TESTING AND _ge_macos_media_workspaces)
@@ -3194,9 +3196,9 @@ endif()
 # resolver runs.
 if(APPLE)
 	add_custom_command(TARGET Editor POST_BUILD
-		COMMAND /bin/sh -c "rm -rf \"$<TARGET_FILE_DIR:Editor>/Assets\" \"$<TARGET_FILE_DIR:Editor>/Shaders\" || true"
+		COMMAND /bin/sh -c "rm -rf \"$<TARGET_FILE_DIR:Editor>/Assets\" \"$<TARGET_FILE_DIR:Editor>/Shaders\" \"$<TARGET_FILE_DIR:Editor>/Packages\" \"$<TARGET_FILE_DIR:Editor>/SDK\" || true"
 		COMMAND /bin/sh -c "rm -rf \"$<TARGET_FILE_DIR:Editor>/../Resources/Shaders\" || true"
-		COMMENT "Removing legacy/stale bundle directories (Contents/MacOS/{Assets,Shaders}, Contents/Resources/Shaders)"
+		COMMENT "Removing legacy/stale bundle directories (Contents/MacOS/{Assets,Shaders,Packages,SDK}, Contents/Resources/Shaders)"
 		VERBATIM
 	)
 else()
@@ -3253,7 +3255,11 @@ endif()
 # The SDK contains headers, static libs, cmake config, and Player template sources
 # so the Editor can compile Player executables without access to the engine source tree.
 include(${CMAKE_SOURCE_DIR}/cmake/GameEngineSDK.cmake)
-ge_stage_engine_sdk(Editor "$<TARGET_FILE_DIR:Editor>/SDK")
+if(APPLE)
+    ge_stage_engine_sdk(Editor "$<TARGET_BUNDLE_DIR:Editor>/Contents/Resources/SDK")
+else()
+    ge_stage_engine_sdk(Editor "$<TARGET_FILE_DIR:Editor>/SDK")
+endif()
 
 if(ENABLE_SCRIPTING)
     set(GE_EDITOR_DOTNET_ROOT "" CACHE PATH "Prepared .NET runtime tree to include with Editor")

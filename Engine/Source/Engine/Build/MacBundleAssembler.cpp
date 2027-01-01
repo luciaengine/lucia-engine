@@ -282,6 +282,7 @@ bool MacBundleAssembler::PrepareBundle(const fs::path& sdkTemplateApp,
     // machine's checkout. A game ships only the packages the pipeline stages under its content root,
     // Contents/Resources/Packages, so the bundle leaves that development copy out.
     fs::remove_all(macOSDir / kStagedEnginePackagesDirName, ec);
+    fs::remove_all(bundlePath / "Contents" / "Resources" / kStagedEnginePackagesDirName, ec);
     fs::create_directories(macOSDir, ec);
 
     Logger::Log::Info("MacBundle: prepared bundle from template at '{}'", bundlePath.string());

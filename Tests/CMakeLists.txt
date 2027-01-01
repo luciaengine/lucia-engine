@@ -449,10 +449,14 @@ endif()
 
 # The desktop Player needs its runtime packages when the Editor target is absent.
 if(TARGET Player AND NOT GE_MOBILE AND TARGET GePrebuiltStamp)
+  set(_ge_player_packages_dir "$<TARGET_FILE_DIR:Player>/Packages")
+  if(APPLE)
+    set(_ge_player_packages_dir "$<TARGET_BUNDLE_DIR:Player>/Contents/Resources/Packages")
+  endif()
   add_test(NAME StageEnginePackagePrebuilt.PlayerStagesProcThreeTreeRuntime
     COMMAND ${CMAKE_COMMAND}
             -DSTAMP_TOOL=$<TARGET_FILE:GePrebuiltStamp>
-            -DPACKAGES_DIR=$<TARGET_FILE_DIR:Player>/Packages
+            -DPACKAGES_DIR=${_ge_player_packages_dir}
             -DWORK=${CMAKE_BINARY_DIR}/Tests/PlayerRuntimePackage/$<CONFIG>
             -P ${CMAKE_SOURCE_DIR}/cmake/Tests/PlayerRuntimePackageTest.cmake)
 endif()
@@ -482,16 +486,20 @@ endif()
 get_property(_ge_markers_modules_file GLOBAL PROPERTY GE_ENGINE_PACKAGE_MARKERS_MODULES_FILE)
 if(TARGET Editor AND TARGET GePrebuiltStamp AND _ge_markers_modules_file)
   set(_ge_markers_bundle_arg "")
+  set(_ge_markers_sdk_dir "$<TARGET_FILE_DIR:Editor>/SDK")
+  set(_ge_markers_packages_dir "$<TARGET_FILE_DIR:Editor>/Packages")
   if(APPLE)
     set(_ge_markers_bundle_arg -DAPP_BUNDLE=$<TARGET_BUNDLE_DIR:Editor>)
+    set(_ge_markers_sdk_dir "$<TARGET_BUNDLE_DIR:Editor>/Contents/Resources/SDK")
+    set(_ge_markers_packages_dir "$<TARGET_BUNDLE_DIR:Editor>/Contents/Resources/Packages")
   endif()
   add_test(NAME EnginePackageMarkers.MatchTheEditorsFinalSdk
     COMMAND ${CMAKE_COMMAND}
             -DSCRIPT=${CMAKE_SOURCE_DIR}/cmake/StageEnginePackageMarkers.cmake
             -DWORK=${CMAKE_BINARY_DIR}/Tests/EnginePackageMarkersScratch
             -DSTAMP_TOOL=$<TARGET_FILE:GePrebuiltStamp>
-            -DSDK_DIR=$<TARGET_FILE_DIR:Editor>/SDK
-            -DPACKAGES_DIR=$<TARGET_FILE_DIR:Editor>/Packages
+            -DSDK_DIR=${_ge_markers_sdk_dir}
+            -DPACKAGES_DIR=${_ge_markers_packages_dir}
             -DMODULES_FILE=${_ge_markers_modules_file}
             ${_ge_markers_bundle_arg}
             -P ${CMAKE_SOURCE_DIR}/cmake/Tests/EnginePackageMarkersTest.cmake)

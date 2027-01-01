@@ -256,8 +256,10 @@ PackageResolution PackageResolver::Resolve(const std::filesystem::path& projectR
     std::filesystem::path enginePackageAuthoringRoot;
     {
         const std::filesystem::path engineRoot =
-            enginePackagesRoot.empty() ? ApplicationPaths::GetExecutableDirectory() / kStagedEnginePackagesDirName
-                                       : enginePackagesRoot;
+            enginePackagesRoot.empty()
+                ? ApplicationPaths::InstallContentRootFor(ApplicationPaths::GetExecutableDirectory()) /
+                      kStagedEnginePackagesDirName
+                : enginePackagesRoot;
         enginePackageAuthoringRoot = ReadEnginePackageAuthoringRoot(engineRoot);
         std::error_code ec;
         if (std::filesystem::is_directory(engineRoot, ec))

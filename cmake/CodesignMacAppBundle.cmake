@@ -95,7 +95,7 @@ endif()
 # moves them (EnginePackageMarkersTest checks the markers against the signed
 # bundle). SDK symlinks resolve to their Frameworks targets here, so the
 # deduplicated and regular-file layouts behave identically.
-file(GLOB _sdk_dylibs "${GE_APP_BUNDLE}/Contents/MacOS/SDK/lib/*/*.dylib")
+file(GLOB _sdk_dylibs "${GE_APP_BUNDLE}/Contents/Resources/SDK/lib/*/*.dylib")
 set(_sdk_libraries "")
 foreach(_sdk_dylib IN LISTS _sdk_dylibs)
   file(REAL_PATH "${_sdk_dylib}" _sdk_dylib_real)

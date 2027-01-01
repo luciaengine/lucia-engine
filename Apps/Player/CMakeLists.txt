@@ -566,8 +566,8 @@ if(APPLE)
     # next build, codesign rejects that stray cache subcomponent ("bundle format
     # unrecognized"). Remove it before fixup/codesign so build-after-run is robust.
     add_custom_command(TARGET Player POST_BUILD
-        COMMAND /bin/sh -c "chmod -R u+w \"$<TARGET_FILE_DIR:Player>/.Cache\" 2>/dev/null; rm -rf \"$<TARGET_FILE_DIR:Player>/.Cache\" || true"
-        COMMENT "Removing stale runtime .Cache from Player.app before codesign (macOS)"
+        COMMAND /bin/sh -c "chmod -R u+w \"$<TARGET_FILE_DIR:Player>/.Cache\" \"$<TARGET_FILE_DIR:Player>/Packages\" 2>/dev/null; rm -rf \"$<TARGET_FILE_DIR:Player>/.Cache\" \"$<TARGET_FILE_DIR:Player>/Packages\" || true"
+        COMMENT "Removing stale runtime .Cache and legacy Packages from Player.app before codesign (macOS)"
         VERBATIM
     )
 
@@ -623,7 +623,7 @@ if(APPLE)
             add_dependencies(StageEditorBundleResources Player)
         endif()
 
-        set(_ge_player_template "$<TARGET_FILE_DIR:Editor>/SDK/templates/Player.app")
+        set(_ge_player_template "$<TARGET_BUNDLE_DIR:Editor>/Contents/Resources/SDK/templates/Player.app")
         # The scrub removes files the copied seal lists, so the signed template is
         # re-signed after it with the Player's own signing step.
         set(_ge_player_template_resign "")
@@ -636,7 +636,7 @@ if(APPLE)
                         -P "${CMAKE_SOURCE_DIR}/cmake/CodesignMacAppBundle.cmake")
         endif()
         add_custom_command(TARGET Player POST_BUILD
-            COMMAND /bin/sh -c "set -e; tpl=\"${_ge_player_template}\"; rm -rf \"$tpl\"; mkdir -p \"$(dirname \"$tpl\")\"; /usr/bin/ditto \"$<TARGET_BUNDLE_DIR:Player>\" \"$tpl\"; rm -rf \"$tpl/Contents/MacOS/.Cache\" \"$tpl/Contents/MacOS/ScriptAssemblies\" \"$tpl/Contents/MacOS/tools\" \"$tpl/Contents/MacOS/AssetDatabase.assetdb\" \"$tpl/Contents/MacOS/Packages\" \"$tpl/Contents/Resources/Assets/RenderPipelines\""
+            COMMAND /bin/sh -c "set -e; tpl=\"${_ge_player_template}\"; rm -rf \"$tpl\"; mkdir -p \"$(dirname \"$tpl\")\"; /usr/bin/ditto \"$<TARGET_BUNDLE_DIR:Player>\" \"$tpl\"; rm -rf \"$tpl/Contents/MacOS/.Cache\" \"$tpl/Contents/MacOS/ScriptAssemblies\" \"$tpl/Contents/MacOS/tools\" \"$tpl/Contents/MacOS/AssetDatabase.assetdb\" \"$tpl/Contents/MacOS/Packages\" \"$tpl/Contents/Resources/Packages\" \"$tpl/Contents/Resources/Assets/RenderPipelines\""
             ${_ge_player_template_resign}
             COMMENT "Staging prebuilt Player.app template into Editor SDK (macOS)"
             VERBATIM

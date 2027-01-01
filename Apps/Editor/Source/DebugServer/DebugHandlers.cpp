@@ -9810,9 +9810,10 @@ void RegisterDebugHandlers(EditorDebugServer& server,
 
         json result = Editor::DescribeBuildSettings(engine.GetWorkspaceRoot(), engine.IsWorkspaceRootFallback());
         result["assetRoot"] = assetRoot.string();
-        result["sdkPath"] = (ApplicationPaths::GetExecutableDirectory() / "SDK").string();
-        result["sdkLibDebugExists"] = std::filesystem::is_directory(ApplicationPaths::GetExecutableDirectory() / "SDK" / "lib" / "Debug");
-        result["sdkLibReleaseExists"] = std::filesystem::is_directory(ApplicationPaths::GetExecutableDirectory() / "SDK" / "lib" / "Release");
+        const auto sdkDir = ApplicationPaths::InstallContentRootFor(ApplicationPaths::GetExecutableDirectory()) / "SDK";
+        result["sdkPath"] = sdkDir.string();
+        result["sdkLibDebugExists"] = std::filesystem::is_directory(sdkDir / "lib" / "Debug");
+        result["sdkLibReleaseExists"] = std::filesystem::is_directory(sdkDir / "lib" / "Release");
 
         // Count files in asset root
         int assetFileCount = 0;

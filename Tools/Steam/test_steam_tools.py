@@ -318,7 +318,7 @@ class SteamToolsTests(unittest.TestCase):
             _make_fake_package(mac_pkg, "macos-arm64", with_dotnet=True)
             # Nested workspace hosts carry upstream Sparkle frameworks but suppress their own updates.
             _touch(
-                mac_pkg / "Editor.app" / "Contents" / "MacOS" / "Packages" / "compositor" / "Host" / "Compositor.app" / "Contents" / "Frameworks" / "Sparkle.framework" / "Sparkle",
+                mac_pkg / "Editor.app" / "Contents" / "Resources" / "Packages" / "compositor" / "Host" / "Compositor.app" / "Contents" / "Frameworks" / "Sparkle.framework" / "Sparkle",
                 "nested",
             )
             nested_out = stage_steam_depots.stage_depots(

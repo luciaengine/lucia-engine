@@ -920,7 +920,7 @@ std::filesystem::path ProcThreeTreeRuntime::ResolveRuntimeAssetsDirLocked() cons
 
     const std::filesystem::path exeDir = ApplicationPaths::GetExecutableDirectory();
     const std::filesystem::path staged =
-        exeDir / "Packages" / "procthreetree" / "Assets" / "Runtime";
+        ApplicationPaths::InstallContentRootFor(exeDir) / "Packages" / "procthreetree" / "Assets" / "Runtime";
     if (std::filesystem::exists(staged / "procthreetree.bundle.js", ec))
         return staged;
 
