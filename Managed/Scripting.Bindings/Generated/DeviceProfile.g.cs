@@ -199,7 +199,7 @@ namespace GameEngine.Scripting
         [FieldOffset(17)]
         public bool FilterEnabled = true;
         [FieldOffset(18)]
-        public byte FroxelLighting = 0;
+        public byte FroxelLighting;
     }
 
     /// <summary>
@@ -207,7 +207,7 @@ namespace GameEngine.Scripting
     /// </summary>
     public static unsafe partial class DeviceProfile
     {
-        private static readonly BindingTable s_Table = BindingTable.Acquire("DeviceProfile", 0x75B4FC8DD739B46CUL, 14);
+        private static readonly BindingTable s_Table = BindingTable.Acquire("DeviceProfile", 0x75B8768DD73CB991UL, 14);
         private static readonly delegate* unmanaged[Cdecl]<int> s_ApplyActiveProfile = (delegate* unmanaged[Cdecl]<int>)s_Table[0];
         private static readonly delegate* unmanaged[Cdecl]<int> s_ClearManualTierOverride = (delegate* unmanaged[Cdecl]<int>)s_Table[1];
         private static readonly delegate* unmanaged[Cdecl]<AssetQualitySettings*, int> s_GetActiveAssetQuality = (delegate* unmanaged[Cdecl]<AssetQualitySettings*, int>)s_Table[2];
