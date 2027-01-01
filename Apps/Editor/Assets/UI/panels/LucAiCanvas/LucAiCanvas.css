@@ -736,13 +736,8 @@
     pointer-events: none;
 }
 
-.lucai-layout-picker {
+.lucai-toolbar-picker {
     width: 110px;
-    flex-shrink: 0;
-}
-
-.lucai-wire-style {
-    width: 100px;
     flex-shrink: 0;
 }
 

@@ -26,7 +26,7 @@
       <Button id="LucAiAddModel" class="small secondary lucai-toolbar-button" text="3D" tooltip="Add a Tripo Studio 3D model task">
         <UIElement class="lucai-icon lucai-icon-model" />
       </Button>
-      <Dropdown id="LucAiLayout" class="lucai-layout-picker" tooltip="Board layout. Custom restores manual positions." />
+      <Dropdown id="LucAiLayout" class="lucai-toolbar-picker" tooltip="Board layout. Custom restores manual positions." />
       <Button id="LucAiGroup" class="small secondary icon-button lucai-toolbar-button" tooltip="Group the selected nodes in a frame">
         <UIElement class="lucai-icon lucai-icon-group" />
       </Button>
@@ -44,7 +44,7 @@
         <UIElement class="lucai-icon lucai-icon-redo" />
       </Button>
       <Button id="LucAiWires" class="small secondary lucai-toolbar-button" text="Wires" tooltip="Show or hide connections without disconnecting nodes" />
-      <Dropdown id="LucAiWireStyle" class="lucai-wire-style" tooltip="Draw wires as curves or straight lines between ports" />
+      <Dropdown id="LucAiWireStyle" class="lucai-toolbar-picker" tooltip="Draw wires as curves, straight lines, or paths with right-angle turns" />
       <Button id="LucAiGrid" class="small secondary icon-button lucai-toolbar-button" tooltip="Show or hide the canvas grid">
         <UIElement class="lucai-icon lucai-icon-grid" />
       </Button>

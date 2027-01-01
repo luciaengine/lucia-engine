@@ -388,6 +388,47 @@ TEST_F(GraphCanvasTests, DraggingFromEitherPortPreviewsTheChosenWireStyle)
     }
 }
 
+std::vector<Mathematics::Vector2> DrawOrthogonalWire(GraphCanvas& canvas)
+{
+    const bool rounded = GraphCanvas::GetConnectionRoundedCorners();
+    GraphCanvas::SetConnectionRoundedCorners(false);
+    auto ends = WireEnds(Draw(canvas));
+    GraphCanvas::SetConnectionRoundedCorners(rounded);
+    for (size_t start = 0; start < ends.size(); start += 2)
+    {
+        const auto delta = ends[start + 1] - ends[start];
+        EXPECT_TRUE(delta.x == 0.0f || delta.y == 0.0f);
+        if (start > 0)
+            EXPECT_EQ(ends[start - 1], ends[start]);
+    }
+    return ends;
+}
+
+TEST_F(GraphCanvasTests, OrthogonalWiresTurnAtRightAnglesWhileDraggingFromEitherPortAndAfterDrop)
+{
+    EraseLink(Model, "ab");
+    UILayoutAccess::SetLastLayoutRect(*Canvas, 0.0f, 0.0f, kCanvasWidthPx, kCanvasHeightPx);
+    Canvas->SetWireStyle(GraphCanvas::WireStyle::Orthogonal);
+    for (const bool fromInput : {false, true})
+    {
+        Canvas->SetPanZoom(20.0f, 16.0f, fromInput ? 0.75f : 1.5f);
+        const auto route = DrawOrthogonalWire(*Canvas);
+        ASSERT_GE(route.size(), 6u);
+        Model.Links.clear();
+        const auto anchor = fromInput ? route.back() : route.front();
+        const auto target = fromInput ? route.front() : route.back();
+        SendPointer(*Canvas, kEventMouseDown, anchor);
+        SendPointer(*Canvas, kEventMouseMove, target);
+        const auto preview = DrawOrthogonalWire(*Canvas);
+        ASSERT_GE(preview.size(), 6u);
+        EXPECT_EQ(preview.front(), route.front());
+        EXPECT_EQ(preview.back(), route.back());
+        SendPointer(*Canvas, kEventMouseUp, target);
+        ASSERT_EQ(Model.Links.size(), 1u);
+        EXPECT_EQ(DrawOrthogonalWire(*Canvas), route);
+    }
+}
+
 TEST_F(GraphCanvasTests, RetargetingALinkRedrawsItsOrthogonalWireAtTheNewPort)
 {
     Canvas->SetWireStyle(GraphCanvas::WireStyle::Orthogonal);

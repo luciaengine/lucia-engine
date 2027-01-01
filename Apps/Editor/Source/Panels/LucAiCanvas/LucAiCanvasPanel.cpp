@@ -61,6 +61,7 @@ constexpr auto kStylePath = "UI/panels/LucAiCanvas/LucAiCanvas.css";
 constexpr auto kName = "title";
 constexpr auto kHideWires = "hideWires";
 constexpr auto kStraightWires = "straightWires";
+constexpr auto kWireStyle = "wireStyle";
 constexpr auto kShowGrid = "showGrid";
 constexpr auto kWorkflowFile = "LucAiCanvas.graph";
 constexpr float kNodeGap = GraphCanvas::kNodeWidth + 4.0f * GraphCanvas::kGridSizeGraph;
@@ -84,6 +85,27 @@ const std::vector<std::string> kModelAnimationOptions(kModelAnimations.begin(), 
 const std::vector<std::string> kModelFormatOptions(kModelFormats.begin(), kModelFormats.end());
 
 using Graph::PortDirection;
+
+struct WireStyleOption
+{
+    GraphCanvas::WireStyle Style;
+    const char* Value;
+    const char* Label;
+};
+
+constexpr WireStyleOption kWireStyles[] = {
+    {GraphCanvas::WireStyle::Curved, "Curved", "Curved"},
+    {GraphCanvas::WireStyle::Straight, "Straight", "Straight"},
+    {GraphCanvas::WireStyle::Orthogonal, "Orthogonal", "Right Angle"}
+};
+
+int WireStyleIndex(const Graph::Model& graph)
+{
+    const auto fallback = graph.Extensions.GetBool(kStraightWires) ? "Straight" : "Curved";
+    const auto value = graph.Extensions.GetString(kWireStyle, fallback);
+    const auto option = std::ranges::find(kWireStyles, value, &WireStyleOption::Value);
+    return option == std::end(kWireStyles) ? 0 : static_cast<int>(option - std::begin(kWireStyles));
+}
 
 void RegisterNodeTypes()
 {
@@ -672,13 +694,17 @@ void LucAiCanvasPanel::BindLayout()
     SetClass(FindById("LucAiGrid"_sid), "lucai-view-active", m_Graph.Extensions.GetBool(kShowGrid));
     if (auto* style = FindById<Dropdown>("LucAiWireStyle"_sid).Get())
     {
-        style->SetOptionsFromLabels({"Curved", "Straight"}, m_Graph.Extensions.GetBool(kStraightWires) ? 1 : 0);
+        std::vector<Dropdown::Option> options;
+        for (const auto& option : kWireStyles)
+            options.push_back({.value = option.Value, .label = option.Label});
+        style->SetAutoWidthPopup(true);
+        style->SetOptions(options, WireStyleIndex(m_Graph));
         style->SetOnValueChanged([this](const std::string& value) {
-            const bool straight = value == "Straight";
-            if (straight == m_Graph.Extensions.GetBool(kStraightWires))
+            if (value == kWireStyles[WireStyleIndex(m_Graph)].Value)
                 return;
-            Edit("Change AI Board wire style", [this, straight] {
-                m_Graph.Extensions[kStraightWires] = straight;
+            Edit("Change AI Board wire style", [this, value] {
+                m_Graph.Extensions.erase(kStraightWires);
+                m_Graph.Extensions[kWireStyle] = value;
                 RefreshWireSettings();
                 OnGraphChanged();
             });
@@ -1003,17 +1029,17 @@ bool LucAiCanvasPanel::SaveWorkflow()
 void LucAiCanvasPanel::RefreshWireSettings()
 {
     const bool hide = m_Graph.Extensions.GetBool(kHideWires);
-    const bool straight = m_Graph.Extensions.GetBool(kStraightWires);
+    const int index = WireStyleIndex(m_Graph);
     if (auto* canvas = m_Canvas.Get())
     {
-        canvas->SetWireStyle(straight ? GraphCanvas::WireStyle::Straight : GraphCanvas::WireStyle::Curved);
+        canvas->SetWireStyle(kWireStyles[index].Style);
         SetClass(canvas, "graph-hide-wires", hide);
         if (hide)
             canvas->SetSelectedLinkId({});
     }
     SetClass(FindById("LucAiWires"_sid), "lucai-view-active", !hide);
     if (auto* style = FindById<Dropdown>("LucAiWireStyle"_sid).Get())
-        style->SetSelectedIndexWithoutNotify(straight ? 1 : 0);
+        style->SetSelectedIndexWithoutNotify(index);
 }
 
 void LucAiCanvasPanel::SetCanvasPanTool(bool pan)
