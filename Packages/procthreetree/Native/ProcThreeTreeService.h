@@ -303,6 +303,13 @@ private:
         float WindDirectionDeg = 0.0f;
     };
 
+    // A shared build has no single live component to read back at publication.
+    struct CompletedVariantBuild
+    {
+        VariantBuildInputs Inputs;
+        AsyncBuildResult Result;
+    };
+
     struct InteractivePreviewState
     {
         bool Active = false;
@@ -363,7 +370,7 @@ private:
     FastHashMap<RuntimeKey, AsyncBuildResult, RuntimeKeyHash> m_CompletedAsyncBuilds;
     FlatMap<uint64_t, AsyncBuildRequest> m_PendingVariantBuilds;
     FlatMap<uint64_t, uint8_t> m_InFlightVariantHashes;
-    FlatMap<uint64_t, AsyncBuildResult> m_CompletedVariantBuilds;
+    FlatMap<uint64_t, CompletedVariantBuild> m_CompletedVariantBuilds;
     std::atomic<bool> m_HasIdleResources{false};
     std::atomic<uint64_t> m_CompletedVariantBuildCount{0u};
 };

@@ -451,6 +451,8 @@ TEST_F(ProcThreeTreeServiceTest, QueuedVariantKeepsCpuMetadataAfterHeadlessIniti
     const std::string recipe = R"({"species":"English Oak","seed":334,"resolution":128,"detail":"balanced"})";
     Components::ProcThreeTree comp{};
     comp.GenerateLODs = false;
+    comp.LodProfile = Components::ProcThreeTreeLodProfile::Mobile;
+    comp.WindEnabled = false;
     comp.GenerateColliders = true;
     const uint64_t hash = ComputeVariantHash(comp, recipe);
     service.EnqueueAsyncBuild(1u, ECS::EntityHandle{1u, 1u}, hash, comp, recipe,
@@ -468,6 +470,7 @@ TEST_F(ProcThreeTreeServiceTest, QueuedVariantKeepsCpuMetadataAfterHeadlessIniti
     EXPECT_EQ(service.CommitCompletedVariantBuilds(), 0u);
     const auto variant = service.TryAcquireCachedVariant(hash);
     ASSERT_EQ(variant.Hash, hash);
+    EXPECT_EQ(variant.GeometryHash, ComputeGeometryHash(comp, recipe));
     EXPECT_GT(variant.VertexCount, 0u);
     EXPECT_GT(variant.TriangleCount, 0u);
     EXPECT_GT(variant.Bounds.halfExtents.y, 0.0f);
