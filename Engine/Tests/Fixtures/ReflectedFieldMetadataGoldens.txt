@@ -38,6 +38,10 @@ GameEngine::Components::DDGIVolume addable=1 doNotSerialize=0
   ContactGIEnabled type=1 offset=124 size=1 category=0 flags=0 tooltip=Adds short-range screen-space indirect bounce and contact illumination layered in front of DDGI probes, falling back cleanly to DDGI off-screen and beyond max distance.
   ContactGIIntensity type=10 offset=128 size=4 category=0 flags=0 range=0..2 tooltip=Strength of the near-field screen-space Contact GI layer. 0 disables it; 1 uses full energy-conserving screen bounce; values above 1 boost near-field bounce contrast.
   ContactGIMaxDistance type=10 offset=132 size=4 category=0 flags=0 range=0.5..32 tooltip=Maximum screen-space trace distance in meters before falling back to DDGI probes.
+  FoliageTransmission type=10 offset=136 size=4 category=0 flags=0 range=0..1 tooltip=Fraction of radiance transmitted through thin foliage hits so dense crowns do not darken trunks to black.
+  UndergroundSkySuppression type=10 offset=140 size=4 category=0 flags=0 range=0..1 tooltip=Suppresses sky-miss leakage for probes positioned below UndergroundCeilingY. 0 disables suppression; 1 removes sky light fully once past the transition band.
+  UndergroundCeilingY type=10 offset=144 size=4 category=0 flags=0 tooltip=World-space Y height below which underground sky-miss suppression begins.
+  UndergroundTransitionMeters type=10 offset=148 size=4 category=0 flags=0 range=0.01..64 tooltip=Vertical transition depth in meters over which underground sky suppression ramps in.
 GameEngine::Components::GroundStreamingSource addable=1 doNotSerialize=0
   Radius type=10 offset=0 size=4 category=0 flags=0 range=0..256 tooltip=Meters around the entity that keep their ground collision. 0 keeps about half a terrain page on every side (64 m at 1 sample per meter), so a radius up to that adds nothing. A large radius can need more pages than the terrain keeps for sources; the source then keeps only the ground around its place, and the log says so. The terrain uses at most 256 m.
 GameEngine::Components::LensFlareSource addable=1 doNotSerialize=0
