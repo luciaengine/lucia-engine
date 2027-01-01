@@ -107,8 +107,6 @@ void PlantBuilder::Collider(Vector3 start, Vector3 end, float radius)
     m_Asset.Colliders.push_back({"trunk", start * m_Size, end * m_Size, radius * m_Size});
 }
 
-// Keep a coarse index of the actual trunk triangles, including flutes and bends.
-// Store indices because growing the branches reallocates the wood buffers.
 // A bend lengthens the outside of a root and compresses its inside. Fit
 // the chart to the final triangle lengths, keeping the wrap and ends fixed.
 // Each one-ring has the six neighbors emitted by Connect.
@@ -190,11 +188,13 @@ void PlantBuilder::FitBarkChart(Mesh& mesh, size_t first, int rows, int sides)
         }
 }
 
+// Index the flutes and bends before growing limbs reallocates the buffers.
 void PlantBuilder::IndexTrunk(int rows, int sides, int fixedRows)
 {
     const auto& vertices = m_Asset.Wood.Vertices;
     const auto first = vertices.size() - size_t(rows + 1) * (sides + 1);
     FitBarkChart(m_Asset.Wood, first + fixedRows * (sides + 1), rows - fixedRows, sides);
+    m_Bole = {static_cast<uint32_t>(first), m_Asset.Wood.Indices.size() - rows * sides * 6, rows, sides, fixedRows};
     constexpr int kPatch = 6;
     for (int r = 0; r < rows; r += kPatch)
         for (int s = 0; s < sides; s += kPatch)
@@ -209,6 +209,248 @@ void PlantBuilder::IndexTrunk(int rows, int sides, int fixedRows)
                 }
             m_Trunk.push_back(patch);
         }
+}
+
+// Lay a saddle between a hole in the parent and the first exposed child
+// ring. Both rims keep their original indices. The arc-length merge at the
+// outer edge allows the two stems to have different tessellation levels.
+bool PlantBuilder::JoinLimb(uint32_t first, size_t index, int rows, int sides, float radius)
+{
+    auto& mesh = m_Asset.Wood;
+    const auto position = [&](uint32_t i) {
+        const auto& p = mesh.Vertices[i].Position;
+        return Vector3{p[0], p[1], p[2]};
+    };
+    const auto normal = [&](uint32_t i) {
+        const auto& n = mesh.Vertices[i].Normal;
+        return Vector3{n[0], n[1], n[2]};
+    };
+    const auto parent = [&](int r, int j) { return m_Bole.First + r * (m_Bole.Sides + 1) + j; };
+    const auto branch = [&](int r, int j) { return first + r * (sides + 1) + j; };
+    std::vector<Vector3> axis(rows + 1);
+    for (int i = 0; i <= rows; ++i)
+    {
+        Vector3 sum{};
+        for (int j = 0; j < sides; ++j)
+            sum = sum + position(branch(i, j));
+        axis[i] = sum * (1.0f / sides);
+    }
+
+    // Find an outward crossing on the actual fluted surface. Exclude the
+    // lifted passage and both cap rims. A grazing twig retains its own bark.
+    int row = 0, col = 0, exit = 0;
+    float best = radius * radius;
+    for (int r = m_Bole.Fixed + 1; r < m_Bole.Rows; ++r)
+        for (int j = 1; j < m_Bole.Sides; ++j)
+        {
+            const auto v = parent(r, j);
+            const auto p = position(v);
+            if ((p - axis[0]).Length() > radius * 9)
+                continue;
+            for (int i = 1; i < rows; ++i)
+            {
+                const auto d = axis[i] - axis[i - 1];
+                const float length = d.Length();
+                if (length < 0.00001f || Vector3::Dot(normal(v), d) < 0.22f * length)
+                    continue;
+                const float f = std::clamp(Vector3::Dot(p - axis[i - 1], d) / (length * length), 0.0f, 1.0f);
+                const auto delta = p - axis[i - 1] - d * f;
+                const float error = Vector3::Dot(delta, delta);
+                if (error < best)
+                {
+                    best = error;
+                    row = r;
+                    col = j;
+                    exit = i;
+                }
+            }
+        }
+    if (!exit)
+        return false;
+    const auto center = parent(row, col);
+    const auto origin = position(center);
+    while (exit < rows && Vector3::Dot(axis[exit] - origin, normal(center)) < radius * 1.22f)
+        ++exit;
+    if (exit >= rows || (axis[exit] - origin).Length() > 3.5f * radius)
+        return false;
+
+    const auto reach = [&](int dr, int dj) {
+        int n = 1;
+        while (row + dr * n > m_Bole.Fixed && row + dr * n < m_Bole.Rows &&
+               col + dj * n > 0 && col + dj * n < m_Bole.Sides &&
+               (position(parent(row + dr * n, col + dj * n)) - origin).Length() < radius * 1.12f)
+            ++n;
+        return n;
+    };
+    const int bottom = row - reach(-1, 0), top = row + reach(1, 0);
+    const int left = col - reach(0, -1), right = col + reach(0, 1);
+    const auto cell = [&](int r, int j) { return m_Bole.Index + (r * m_Bole.Sides + j) * 6; };
+    for (const auto& gap : m_Cuts)
+        for (int i = bottom; i < top; ++i)
+            if (gap.first < cell(i, right) && gap.second > cell(i, left))
+                return false;
+
+    std::vector<uint32_t> rim;
+    for (int j = left; j < right; ++j)
+        rim.push_back(parent(bottom, j));
+    for (int i = bottom; i < top; ++i)
+        rim.push_back(parent(i, right));
+    for (int j = right; j > left; --j)
+        rim.push_back(parent(top, j));
+    for (int i = top; i > bottom; --i)
+        rim.push_back(parent(i, left));
+    const auto spoke = [&](uint32_t i) { return (position(i) - origin).NormalizeOr({}); };
+    const auto seam = (position(branch(exit, 0)) - axis[exit]).NormalizeOr({});
+    std::rotate(rim.begin(), std::max_element(rim.begin(), rim.end(), [&](uint32_t a, uint32_t b) {
+        return Vector3::Dot(spoke(a), seam) < Vector3::Dot(spoke(b), seam);
+    }), rim.end());
+    const int count = static_cast<int>(rim.size());
+    rim.push_back(rim.front());
+    std::vector<float> arc(count + 1);
+    for (int i = 1; i <= count; ++i)
+        arc[i] = arc[i - 1] + (position(rim[i]) - position(rim[i - 1])).Length();
+    if (arc.back() < radius * 3)
+        return false;
+    for (auto& f : arc)
+        f /= arc.back();
+
+    for (int i = bottom; i < top; ++i)
+        m_Cuts.emplace_back(cell(i, left), cell(i, right));
+    m_Cuts.emplace_back(index, index + exit * sides * 6);
+    const auto cap = index + rows * sides * 6;
+    m_Cuts.emplace_back(cap, cap + 3 * (sides - 2));
+
+    // Carry grain across the saddle in both charts. Switch the primary
+    // chart only inside the band shaded entirely from the second one.
+    float length = 0;
+    for (int i = 1; i <= rows; ++i)
+        length += (axis[i] - axis[i - 1]).Length();
+    const float rate = (mesh.Vertices[branch(rows, 0)].TexCoords[1] -
+                        mesh.Vertices[branch(0, 0)].TexCoords[1]) / length;
+    const float span = (axis[exit] - origin).Length() * rate;
+    // Each child sample needs its own parent coordinate, including on
+    // low-detail stems where the rim has fewer vertices than the limb.
+    int edge = 0;
+    for (int j = 0; j <= sides; ++j)
+    {
+        const float u = float(j) / sides;
+        while (edge + 1 < count && arc[edge + 1] < u)
+            ++edge;
+        const float f = (u - arc[edge]) / std::max(0.000001f, arc[edge + 1] - arc[edge]);
+        for (int k = 0; k < 2; ++k)
+        {
+            const float uv = std::lerp(mesh.Vertices[rim[edge]].TexCoords[k], mesh.Vertices[rim[edge + 1]].TexCoords[k], f);
+            mesh.TexCoords1[2 * branch(exit, j) + k] = std::lerp(uv, mesh.Vertices[center].TexCoords[k], 0.86f);
+        }
+    }
+    std::vector<uint32_t> prev = rim;
+    for (float t : {0.19f, 0.398f, 0.40f, 0.58f, 0.79f})
+    {
+        std::vector<uint32_t> next;
+        for (int i = 0; i <= count; ++i)
+        {
+            const auto a = rim[i];
+            const int j = std::min(int(arc[i] * sides), sides - 1);
+            const auto b = branch(exit, j);
+            const float f = arc[i] * sides - j;
+            const auto end = position(b) * (1 - f) + position(b + 1) * f;
+            const auto n = normal(a);
+            const auto m = (normal(b) * (1 - f) + normal(b + 1) * f).NormalizeOr(n);
+            // Start radially inward along the lip, then turn parallel to the
+            // limb. The two controls stay inside the convex hull of each
+            // sector even on the short, shaded side of an oblique fork.
+            const auto start = position(a);
+            const auto shoulder = start * 0.66f + origin * 0.34f;
+            const auto heel = end - (axis[exit] - origin) * 0.43f;
+            const float u = 1 - t;
+            const auto p = (start * u + shoulder * (3 * t)) * (u * u) +
+                           (end * t + heel * (3 * u)) * (t * t);
+            const auto smooth = (n * (u * u) + m * (t * t)).NormalizeOr(n);
+            Vertex vertex{};
+            for (int k = 0; k < 3; ++k)
+            {
+                vertex.Position[k] = p[k];
+                vertex.Normal[k] = smooth[k];
+                const float tint = std::lerp(mesh.Color0[4 * b + k], mesh.Color0[4 * (b + 1) + k], f);
+                mesh.Color0.push_back(std::lerp(mesh.Color0[4 * a + k], tint, t));
+            }
+            mesh.Color0.push_back(std::clamp((t - 0.4f) / 0.6f, 0.0f, 1.0f));
+            for (int k = 0; k < 2; ++k)
+            {
+                const float trunk = std::lerp(mesh.Vertices[a].TexCoords[k], mesh.Vertices[center].TexCoords[k], t * 0.86f);
+                const float limb = std::lerp(mesh.Vertices[b].TexCoords[k], mesh.Vertices[b + 1].TexCoords[k], f);
+                const float child = k ? std::max(0.005f, limb - (1 - t) * span) : limb;
+                vertex.TexCoords[k] = t < 0.4f ? trunk : child;
+                mesh.TexCoords1.push_back(trunk);
+                mesh.TexCoords1[2 * a + k] = mesh.Vertices[a].TexCoords[k];
+            }
+            next.push_back(static_cast<uint32_t>(mesh.Vertices.size()));
+            mesh.Vertices.push_back(vertex);
+            if (i)
+                mesh.Indices.insert(mesh.Indices.end(), {prev[i-1],prev[i],next[i-1], prev[i],next[i],next[i-1]});
+        }
+        prev.swap(next);
+    }
+    int i = 0, j = 0;
+    while (i < count || j < sides)
+    {
+        const auto end = branch(exit, j);
+        if (j == sides || (i < count && arc[i + 1] * sides < j + 1))
+        {
+            mesh.Indices.insert(mesh.Indices.end(), {prev[i],prev[i+1],end});
+            ++i;
+        }
+        else
+        {
+            mesh.Indices.insert(mesh.Indices.end(), {prev[i],end+1,end});
+            ++j;
+        }
+    }
+    return true;
+}
+
+// Keep offsets stable until all stems and their dependent growth are done.
+void PlantBuilder::FinishCollars()
+{
+    if (m_Cuts.empty())
+        return;
+    auto& indices = m_Asset.Wood.Indices;
+    std::sort(m_Cuts.begin(), m_Cuts.end());
+    size_t dst = 0, src = 0;
+    for (const auto& cut : m_Cuts)
+    {
+        while (src < cut.first)
+            indices[dst++] = indices[src++];
+        src = cut.second;
+    }
+    while (src < indices.size())
+        indices[dst++] = indices[src++];
+    indices.resize(dst);
+
+    // Remove the hidden disks and buried rings from exports and bounds.
+    auto& mesh = m_Asset.Wood;
+    std::vector<uint32_t> remap(mesh.Vertices.size());
+    for (auto v : indices)
+        remap[v] = 1;
+    uint32_t used = 0;
+    for (size_t i = 0; i < remap.size(); ++i)
+    {
+        if (!remap[i])
+            continue;
+        if (used != i)
+        {
+            mesh.Vertices[used] = mesh.Vertices[i];
+            std::copy_n(mesh.TexCoords1.data() + 2 * i, 2, mesh.TexCoords1.data() + 2 * used);
+            std::copy_n(mesh.Color0.data() + 4 * i, 4, mesh.Color0.data() + 4 * used);
+        }
+        remap[i] = used++;
+    }
+    for (auto& v : indices)
+        v = remap[v];
+    mesh.Vertices.resize(used);
+    mesh.TexCoords1.resize(2 * used);
+    mesh.Color0.resize(4 * used);
+    m_Cuts.clear();
 }
 
 // The bark shader reads the parent grain from UV1 and its inverse weight
@@ -468,7 +710,20 @@ void PlantBuilder::Stem(const std::vector<Vector3>& path, float baseRadius, floa
             firstAxis = axis;
         lastAxis = axis;
     }
-    if ((timber || (oak && baseRadius > 0.19f)) && flex == 0 && !m_Trunk.empty())
+    // Normalize by the sampled curve, not the number of control points.
+    for (int row = 0; row <= count; ++row)
+    {
+        const auto ring = first + row * (sides + 1);
+        const float t = arc > 0 ? mesh.Vertices[ring].TexCoords[1] / arc : float(row) / count;
+        const float grain = (m_Tile.y + 0.02f + 0.96f * (start + extent * t)) * 0.25f;
+        for (int j = 0; j <= sides; ++j)
+            mesh.Vertices[ring + j].TexCoords[1] = grain;
+    }
+    const bool mainTrunk = timber && rooted && !first && flex == 0;
+    if (mainTrunk)
+        IndexTrunk(count, sides);
+    const bool attached = !mainTrunk && (timber || (oak && baseRadius > 0.19f)) && flex == 0 && !m_Trunk.empty();
+    if (attached && (buttress || rooted))
         BlendCollar(first, firstIndex, baseRadius);
 
     // End grain needs its own disk. The side ring has a constant V and
@@ -491,17 +746,10 @@ void PlantBuilder::Stem(const std::vector<Vector3>& path, float baseRadius, floa
             else
                 mesh.Indices.insert(mesh.Indices.end(), {base, base+j+1, base+j});
     }
-    // Normalize by the sampled curve, not the number of control points.
-    for (int row = 0; row <= count; ++row)
-    {
-        const auto ring = first + row * (sides + 1);
-        const float t = arc > 0 ? mesh.Vertices[ring].TexCoords[1] / arc : float(row) / count;
-        const float grain = (m_Tile.y + 0.02f + 0.96f * (start + extent * t)) * 0.25f;
-        for (int j = 0; j <= sides; ++j)
-            mesh.Vertices[ring + j].TexCoords[1] = grain;
-    }
-    if (bark && (buttress || rooted || timber || baseRadius >= 0.1f))
+    if (!mainTrunk && bark && (buttress || rooted || timber || baseRadius >= 0.1f))
         FitBarkChart(mesh, first, count, sides);
+    if (attached && !buttress && !rooted && !JoinLimb(first, firstIndex, count, sides, baseRadius * m_Size))
+        BlendCollar(first, firstIndex, baseRadius);
     // Use the finished root rings so the moss sits on the surface even
     // when the stem turns or changes girth. Keep the growth stream intact.
     if (buttress && flex == 0 && sides >= 5 && baseRadius > 0.13f && m_Phase > 0.18f)
@@ -592,7 +840,7 @@ void PlantBuilder::MossFringe(size_t first, int rows, int half, float size, bool
     const auto color = m_Color;
     const auto tile = m_Tile;
     const auto& mat = m_Asset.Wood.Vertices;
-    const int count = 2 + int(rows * (0.32f + Detail));
+    const int count = 2 + int(rows * (0.22f + 0.58f * Detail));
     for (int i = 0; i < count; ++i)
     {
         const float t = (i + Random(0.13f, 0.87f)) / count;
@@ -605,12 +853,8 @@ void PlantBuilder::MossFringe(size_t first, int rows, int half, float size, bool
         if (base.y < 0.76f * length)
             continue;
         const float lean = n.x + Random(-0.74f, 0.74f);
-        const auto crest = base + n * (0.11f * length);
-        const auto shade = marsh ? 0x51752a : 0x80921a;
-        const auto sun = marsh ? 0x9ebd43 : 0xd4db25;
-        MossTuft(*this, crest, length, lean, shade, sun);
-        const auto tip = crest + (n * 0.44f + Vector3{0.33f * lean, 0.37f, -0.12f}) * length;
-        Leaf(base - n * (0.04f * length), tip, length * 0.13f, sun, Paint::Moss, length * 0.086f);
+        MossCushion(base, Vector3{0.78f, 0.64f, 0.72f} * length, lean,
+                    marsh ? 0x3f641f : 0x4c5c0c, marsh ? 0x9ebd43 : 0xd4db25, n);
     }
     m_Phase = phase;
     m_Color = color;
@@ -753,8 +997,8 @@ void PlantBuilder::Leaf(Vector3 start, Vector3 tip, float halfWidth, uint32_t co
     const bool plush = paint == Paint::Moss;
     const bool round = paint == Paint::Leaf && (m_Specimen == 9 || m_Specimen == 11 || m_Specimen == 27 ||
                        m_Specimen == 28 || m_Specimen == 61 || m_Specimen == 81);
-    const bool heart = paint == Paint::Leaf && (m_Specimen == 8 || m_Specimen == 16 ||
-                       m_Specimen == 30 || m_Specimen == 34 || m_Specimen == 44 || m_Specimen == 92);
+    const bool heart = paint == Paint::Leaf && (m_Specimen == 16 ||
+                       m_Specimen == 30 || m_Specimen == 34 || m_Specimen == 92);
     const float refinement = Detail * Detail;
     // Small background sprays share the same margin, with fewer subdivisions
     // across the blade. Keep more rows along the lobes than across the fold.

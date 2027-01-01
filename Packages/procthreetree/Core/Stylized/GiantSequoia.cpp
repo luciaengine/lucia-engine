@@ -183,12 +183,12 @@ void PlantBuilder::GrowSequoia()
             m_Color.r *= 1 - 0.77f * undercut;
             m_Color.g *= 1 - 0.70f * undercut;
             m_Color.b *= 1 - 0.46f * undercut;
-            // Keep the grain vertical through the lifted arch. Interpolate
-            // toward uniform rows at the broken end so each chart stays inside its tile.
-            const float h = std::lerp(p.y / kHeight, t, Ramp(0.45f, 0.86f, t));
-            // The broad toes cover more meters per turn. Reduce the V
-            // density there and spend the remaining texels at the narrow tip.
-            const float v = h * (0.51f + 0.49f * h);
+            // Match vertical texel density to the circumference of the
+            // fluted wall. The arch needs the actual height of the raised
+            // lip. Keep half of the broken tip relief in the chart too,
+            // so a splinter cannot drag an entire row toward its peak.
+            const float h = std::lerp(p.y / kHeight, t, 0.48f * Ramp(0.45f, 0.86f, t));
+            const float v = h * (0.35f + h * (0.26f + 0.104f * h));
             const float grain = u + 0.058f * std::sin(2 * a) * (h - 0.39f);
             Point(wood, p, n, {grain, v}, 0);
         }
@@ -351,7 +351,7 @@ void PlantBuilder::GrowSequoia()
             const float run = Random(0.45f, 5.19f);
             const auto soil = Vector3{side * run * flare, 0.033f, -4.39f + run * 0.13f};
             const float radius = Random(0.085f, 0.232f);
-            Oval(soil, {1.38f * radius, radius, radius}, 0x879215, Paint::Moss, 8);
+            MossCushion(soil, {1.38f * radius, radius, radius}, side, 0x606913, 0xcad62c);
             Grass(*this, soil, radius * 1.67f, 0xbfcd28, 0x70871b);
         }
     constexpr Limb kLimbs[] = {

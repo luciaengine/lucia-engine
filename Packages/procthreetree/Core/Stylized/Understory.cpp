@@ -1065,12 +1065,11 @@ void CarpetPatch(PlantBuilder& b, Carpet form)
 {
     if (form == Carpet::Cushion)
     {
-        b.Crag({}, {0.665f,0.58f,0.47f}, 0x8c7557, 0.156f, 0.77f, 10);
-        b.Crag({-0.372f,0,-0.097f}, {0.435f,0.386f,0.341f}, 0x806e50, 0.154f, 0.64f);
+        b.Crag({}, {0.665f,0.58f,0.47f}, 0x868384, 0.192f, 0.71f, 10);
         b.WoodlandMoss({0.041f,0.529f,0}, {0.546f,0.551f,0.349f});
-        GroundCover(b, {-0.304f,0.031f,-0.379f}, 0.134f, 0x66781a, 0xa6b92b);
-        GroundCover(b, {0.552f,0.026f,-0.195f}, 0.113f, 0x64751a, 0x9fb21d);
-        Grass(b, {-0.447f,0.021f,-0.351f}, 0.14f, 0xb6cf20, 0x485714);
+        WoodlandGroundCover(b, {-0.375f,0,-0.516f}, 0.147f, 0x354916, 0x92ad28);
+        WoodlandGroundCover(b, {0.504f,0,-0.363f}, 0.129f, 0x3e5018, 0x94a928);
+        Grass(b, {-0.433f,0.004f,-0.535f}, 0.112f, 0xb6cf20, 0x485714);
         return;
     }
     if (form == Carpet::Starlight)
@@ -1295,42 +1294,6 @@ void Fern(PlantBuilder& b, int habitat)
         Curl(b, {0, 0, -0.397f}, sword ? 0.782f : 0.594f, 0.118f, -1, leaf);
 }
 
-void BroadBlade(PlantBuilder& b, Vector3 start, Vector3 tip, float width, uint32_t color, bool cut)
-{
-    if (!cut)
-    {
-        b.Leaf(start, tip, width, color, Paint::Leaf, width * 0.11f);
-        return;
-    }
-    const Vector3 axis = tip - start;
-    const Vector3 side = Vector3::Cross(axis, {0, 0, 1}).NormalizeOr({1, 0, 0});
-    auto midrib = [&](float t)
-    {
-        return start + axis * t + Vector3{0, width * 0.34f, -0.041f} * (t * (1 - t) * 4);
-    };
-    std::vector<Vector3> rachis;
-    for (int j = 0; j <= 12; ++j)
-        rachis.push_back(midrib(j / 12.0f));
-    b.Stem(rachis, 0.044f * width, 0.008f * width, 0xd4e075, Paint::Stem, 6, 0.68f);
-    b.Leaf(start, tip, 0.245f * width, color, Paint::Leaf, width * 0.34f);
-    for (float sign : {-1.0f, 1.0f})
-    {
-        const Vector3 lobe = midrib(0.13f) + side * (sign * 0.72f * width);
-        b.Leaf(start, lobe, width * 0.337f, color, Paint::Petal, width * 0.059f);
-        for (int i = 0; i < 5; ++i)
-        {
-            const float t = i * 0.141f + 0.089f;
-            const Vector3 node = midrib(t);
-            const float flare = (1.08f - t * t * 1.49f) * width;
-            const Vector3 end = midrib(t + 0.284f) + side * (sign * flare) + Vector3{0, -0.039f, -0.093f};
-            const float bow = width * (0.25f - 0.19f * t);
-            b.Leaf(node, end, width * (0.233f - t * 0.086f), color, Paint::Leaf, bow, sign * t * 0.49f);
-            const Vector3 vein = (node + end) * 0.5f + Vector3{0, bow, -0.009f};
-            b.Stem({node, vein, end}, 0.009f * width, 0.001f, 0xa6c247, Paint::Stem, 5, 0.72f);
-        }
-    }
-}
-
 void ElephantEar(PlantBuilder& b)
 {
     GroundCover(b, {}, 0.39f, 0x45792c, 0xadc737);
@@ -1346,7 +1309,7 @@ void ElephantEar(PlantBuilder& b)
         b.Stem({{}, knee, joint}, 0.039f, 0.021f, 0x78972c, Paint::Stem, 9);
         const float drop = height * (i == 1 ? 0.377f : 0.641f);
         const Vector3 end = joint + Vector3{side * height * 0.488f, -drop, -0.426f};
-        BroadBlade(b, joint, end, height * 0.479f, i % 2 ? 0x50852f : 0x367739, false);
+        b.Leaf(joint, end, height * 0.479f, i % 2 ? 0x50852f : 0x367739, Paint::Leaf, height * 0.479f * 0.11f);
         const Vector3 rib = (joint + end) * 0.5f + Vector3{0, 0.053f, -0.028f};
         b.Stem({joint, rib, end}, 0.012f, 0.003f, 0xd7e86d, Paint::Stem, 6, 0.53f);
     }
@@ -1354,7 +1317,7 @@ void ElephantEar(PlantBuilder& b)
 
 enum class Vine
 {
-    Ivy, Monstera, Trumpet, Glory, Winter, Rose, Pea, Flame, Moon
+    Monstera, Trumpet, Glory, Winter, Rose, Pea, Flame, Moon
 };
 
 void FlameLily(PlantBuilder& b, Vector3 hub)
@@ -1477,18 +1440,93 @@ void Mycelium(PlantBuilder& b)
     }
 }
 
+void WoodlandIvy(PlantBuilder& b)
+{
+    // Mature shoots cross on the front of the snag. One younger runner
+    // breaks free near the fork and hangs under its own weight.
+    const float lean = b.Random(-0.087f, 0.091f);
+    const auto at = [lean](float x, float y, float z) { return Vector3{x + lean * y, y, z}; };
+    const auto fork = at(0.52f, 1.91f, 0);
+    b.IvySupport({{}, at(0.17f, 0.92f, 0), at(0.36f, 1.54f, 0.08f), fork, at(0.94f, 2.32f, 0),
+                  at(1.34f, 2.72f, 0.08f)});
+    b.Stem({fork, at(1.11f, 2.16f, 0.07f), at(1.55f, 2.42f, 0)}, 0.144f, 0.019f, 0x915c35);
+    const auto base = at(-0.23f, 0.37f, -0.31f);
+    const auto knee = at(0.51f, 0.94f, -0.38f);
+    const auto crook = at(0.41f, 0.52f, -0.35f);
+    const auto toe = at(1.02f, 0.09f, -0.26f);
+    const auto elbow = at(0.047f, 1.64f, -0.31f);
+    const auto neck = at(0.21f, 1.97f, 0.04f);
+    const auto crest = at(0.52f, 2.48f, -0.15f);
+    const auto shoulder = at(0.29f, 2.26f, 0.03f);
+    b.Stem({at(-0.27f, 0, -0.25f), base, at(0.11f, 0.66f, -0.38f),
+            at(0.39f, 0.80f, -0.39f), knee, at(0.47f, 1.12f, -0.41f), at(0.25f, 1.37f, -0.40f),
+            at(0.083f, 1.53f, -0.36f), elbow, at(0.093f, 1.80f, -0.16f), neck,
+            shoulder, crest, at(0.73f, 2.42f, 0.01f), at(0.94f, 2.32f, 0)},
+           0.068f, 0.021f, 0xab7139, Paint::Stem, 14);
+    b.Stem({knee, at(0.43f, 0.75f, -0.39f), crook, at(0.91f, 0.35f, -0.34f),
+            toe}, 0.047f, 0.026f, 0x9a6c38, Paint::Stem, 11);
+    const auto low = at(-0.18f, 0.88f, -0.26f);
+    const auto middle = at(0.23f, 1.31f, -0.28f);
+    const auto high = at(0.68f, 1.69f, -0.21f);
+    b.Stem({at(-0.17f, 0, 0.03f), at(-0.26f, 0.52f, -0.23f), low, middle, high, at(0.91f, 2.12f, 0.09f)},
+           0.056f, 0.024f, 0xb28245, Paint::Stem, 13);
+    const auto reach = at(1.25f, 1.57f, -0.18f);
+    const auto drop = at(1.19f, 1.17f, -0.25f);
+    const auto hook = at(1.61f, 0.74f, -0.31f);
+    std::vector<Vector3> runner{at(0.75f, 2.1f, 0), at(1.07f, 1.95f, -0.09f), reach, drop,
+                                at(1.26f, 0.91f, -0.29f), at(1.43f, 0.78f, -0.31f), hook};
+    for (int i = 1; i <= 20; ++i)
+    {
+        const float t = i / 20.0f;
+        const float angle = t * kTurn * 0.97f;
+        const float radius = 0.132f - 0.111f * t;
+        runner.push_back(at(1.61f + radius * std::sin(angle), 0.872f - radius * std::cos(angle), -0.31f + 0.07f * t));
+    }
+    b.Stem(runner, 0.019f, 0.005f, 0x899133, Paint::Stem, 9);
+    const float scale = std::clamp(0.78f + 0.26f * b.Density, 0.71f, 1.22f);
+    const auto sprout = [&](Vector3 from, Vector3 stem, float dx, float dy, float width, uint32_t color)
+    {
+        const auto bend = (from + stem) * 0.5f + kUp * b.Random(0.023f, 0.067f);
+        b.Stem({from, bend, stem}, 0.014f, 0.007f, 0x849331, Paint::Stem, 9);
+        const float size = scale * b.Random(0.89f, 1.09f);
+        const auto tip = stem + Vector3{dx + dy * b.Random(-0.16f, 0.16f), dy, b.Random(-0.117f, 0.05f)} * size;
+        b.IvyBlade(stem, tip, width * size, color, b.Random(-0.54f, 0.5f));
+    };
+    constexpr uint32_t light = 0xfcf058, lime = 0xd4e34c, green = 0x95bd46, shade = 0x6a9949;
+    sprout(base, at(-0.45f, 0.40f, -0.44f), -0.19f, -0.32f, 0.22f, green);
+    sprout(low, at(-0.27f, 0.88f, -0.46f), -0.17f, -0.31f, 0.21f, lime);
+    sprout(crook, at(0.52f, 0.60f, -0.49f), 0.11f, -0.45f, 0.31f, green);
+    sprout(elbow, at(-0.13f, 1.42f, -0.46f), -0.18f, -0.31f, 0.184f, green);
+    sprout(high, at(0.86f, 1.73f, -0.32f), 0.16f, -0.28f, 0.17f, shade);
+    sprout(high, at(0.71f, 1.67f, -0.41f), 0.02f, -0.32f, 0.19f, green);
+    sprout(middle, at(0.47f, 1.76f, -0.53f), -0.20f, -0.36f, 0.28f, lime);
+    sprout(shoulder, at(-0.05f, 2.18f, -0.38f), -0.18f, -0.45f, 0.31f, light);
+    sprout(crest, at(0.51f, 2.36f, -0.39f), -0.15f, -0.34f, 0.25f, lime);
+    sprout(crest, at(0.69f, 2.59f, -0.45f), 0.16f, -0.24f, 0.19f, green);
+    sprout(reach, at(1.32f, 1.56f, -0.22f), 0.06f, -0.18f, 0.123f, lime);
+    sprout(drop, at(1.16f, 1.23f, -0.30f), -0.12f, -0.16f, 0.13f, light);
+    sprout(hook, at(1.68f, 0.70f, -0.33f), 0.02f, -0.16f, 0.09f, lime);
+    if (b.Density > 0.46f)
+    {
+        sprout(toe, at(1.14f, 0.38f, -0.32f), 0.18f, -0.19f, 0.15f, shade);
+        sprout(crest, at(0.26f, 2.56f, -0.32f), -0.26f, -0.18f, 0.19f, light);
+        sprout(knee, at(0.6f, 0.89f, -0.32f), 0.2f, -0.19f, 0.15f, shade);
+    }
+    if (b.Density > 0.83f)
+        sprout(base, at(-0.29f, 0.17f, -0.39f), -0.08f, -0.17f, 0.14f, lime);
+}
+
 void Climber(PlantBuilder& b, Vine form)
 {
     const bool frost = form == Vine::Winter;
     const bool fern = form == Vine::Monstera;
-    const bool ivy = form == Vine::Ivy;
     const bool flame = form == Vine::Flame;
     const bool pea = form == Vine::Pea;
     const bool paired = flame || form == Vine::Glory || form == Vine::Moon;
     const bool trumpet = form == Vine::Trumpet;
-    const float lean = ivy || frost || fern ? 0.841f : paired ? 1.013f : 1.263f;
-    const float radius = pea ? 0.174f : flame ? 0.137f : ivy || fern ? 0.317f : 0.275f;
-    const uint32_t stem = frost ? 0xaf2d47 : ivy || fern ? 0xa56834 : 0x78972b;
+    const float lean = frost || fern ? 0.841f : paired ? 1.013f : 1.263f;
+    const float radius = pea ? 0.174f : flame ? 0.137f : fern ? 0.317f : 0.275f;
+    const uint32_t stem = frost ? 0xaf2d47 : fern ? 0xa56834 : 0x78972b;
     const uint32_t wood = frost ? 0xffe6c6 : form == Vine::Moon || form == Vine::Glory || pea ? 0xc6aa88 : 0x925930;
     const Paint bark = frost ? Paint::Birch : Paint::Bark;
     auto branch = [&](float t)
@@ -1519,38 +1557,43 @@ void Climber(PlantBuilder& b, Vine form)
         const Vector3 tip = node + Vector3{b.Random(0.06f, 0.229f), b.Random(0.094f, 0.363f), 0};
         b.Stem({node, tip}, radius * 0.31f, 0.011f, wood, bark, 5);
     }
-    const int strands = ivy || fern || form == Vine::Rose ? 2 : 1;
-    const int nodes = (fern ? 2 : 5) + static_cast<int>(std::round(b.Density * (fern ? 1 : ivy ? 2 : paired ? 4 : 6)));
+    const int strands = fern || form == Vine::Rose ? 2 : 1;
+    const int nodes = (fern ? 2 : 5) + static_cast<int>(std::round(b.Density * (fern ? 1 : paired ? 4 : 6)));
     for (int strand = 0; strand < strands; ++strand)
     {
         std::vector<Vector3> runner;
         for (int j = 0; j <= nodes * 3; ++j)
         {
             const float t = static_cast<float>(j) / (nodes * 3);
-            const float angle = (ivy ? 1.47f : 2.11f) * kTurn * t + strand * 2.81f - 1.56f;
+            const float angle = 2.11f * kTurn * t + strand * 2.81f - 1.56f;
             const Vector3 node = branch(t) + Radial(angle, radius * (1.59f - 0.68f * t), 0);
             runner.push_back(node);
             if (j % 3 || j == 0)
                 continue;
             const float outward = strand == 0 ? -1.0f : 1.0f;
             const float side = std::cos(angle) < 0 ? -1.0f : 1.0f;
-            const Vector3 shoot = fern ? node + Vector3{outward * 0.329f, 0.051f, -0.26f} :
+            const Vector3 shoot = fern ? Vector3{node.x + outward * 0.329f, node.y + 0.051f, -0.46f + 0.34f * node.z} :
                 node + Radial(angle, b.Random(0.17f, 0.339f), 0.123f);
-            b.Stem({node, shoot}, 0.027f, 0.013f, stem, Paint::Stem, 6, 0.4f);
+            const bool broad = frost || form == Vine::Glory || form == Vine::Moon;
+            b.Stem({node, shoot}, 0.027f, 0.013f, stem, Paint::Stem, 6, broad || fern ? 0 : 0.4f);
             const uint32_t leaf = frost ? 0xaa2442 : j % 2 ? 0x3e8838 : 0x87b637;
             if (fern)
             {
-                const Vector3 tip = shoot + Vector3{outward * 0.734f, -std::min(shoot.y * 0.82f, 0.628f), -0.371f};
-                BroadBlade(b, shoot, tip, 0.488f, j % 2 ? 0x32773a : 0x618b28, true);
+                const float scale = b.Random(0.69f, 1.07f);
+                const Vector3 tip = shoot + Vector3{outward * 0.659f, -std::min(shoot.y * 0.82f, 0.628f), -0.254f} * scale;
+                b.SplitBlade(shoot, tip, 0.577f * scale, j % 2 ? 0x398242 : 0x89b320);
             }
             else
             {
-                const float reach = flame ? 0.638f : ivy || frost ? 0.165f : paired ? 0.291f : 0.227f;
-                const float drop = flame ? 0.197f : paired ? 0.483f : ivy || frost ? 0.426f : 0.318f;
+                const float reach = flame ? 0.638f : frost ? 0.165f : paired ? 0.291f : 0.227f;
+                const float drop = flame ? 0.197f : paired ? 0.483f : frost ? 0.426f : 0.318f;
                 const Vector3 tip = shoot + Vector3{side * reach, -std::min(shoot.y, drop), -0.221f};
                 const float roll = b.Random(-0.42f, 0.41f);
-                const float size = pea ? 0.104f : flame ? 0.082f : ivy || frost ? 0.266f : paired ? 0.316f : 0.167f;
-                b.Leaf(shoot, tip, size, leaf, Paint::Leaf, flame ? 0.183f : 0.054f, roll);
+                const float size = pea ? 0.104f : flame ? 0.082f : frost ? 0.266f : paired ? 0.316f : 0.167f;
+                if (broad)
+                    b.IvyBlade(shoot, tip, size * b.Random(0.75f, 1.2f), leaf, roll);
+                else
+                    b.Leaf(shoot, tip, size, leaf, Paint::Leaf, flame ? 0.183f : 0.054f, roll);
                 if (flame)
                     Curl(b, tip, 0.036f, 0.061f, -side, stem);
                 if (pea || trumpet || form == Vine::Rose)
@@ -1580,13 +1623,17 @@ void Climber(PlantBuilder& b, Vine form)
             {
                 const float sign = (j == 9) != (strand == 1) ? 1.0f : -1.0f;
                 const Vector3 bend = shoot + Vector3{0.31f * sign, 0.072f, -0.18f};
-                const Vector3 end = shoot + Vector3{(ivy ? 0.962f : 0.734f) * sign, -std::min(0.339f, shoot.y * 0.82f), -0.27f};
+                const Vector3 end = shoot + Vector3{0.734f * sign, -std::min(0.339f, shoot.y * 0.82f), -0.27f};
                 b.Stem({shoot, bend, end - Vector3{0.18f * sign, -0.027f, 0}, end}, 0.021f, 0.009f, stem, Paint::Stem, 9, 0.56f);
-                b.Leaf(bend, bend + Vector3{0.16f * sign, -0.19f, -0.043f}, 0.104f, leaf);
+                const auto tip = bend + Vector3{0.16f * sign, -0.19f, -0.043f};
+                if (broad)
+                    b.IvyBlade(bend, tip, 0.146f, leaf, b.Random(-0.27f, 0.26f));
+                else
+                    b.Leaf(bend, tip, 0.104f, leaf);
                 Curl(b, end, 0.076f, 0.084f, sign, stem);
             }
         }
-        b.Stem(runner, ivy || fern ? 0.083f : 0.047f, 0.024f, stem, Paint::Stem, 9, 0.06f);
+        b.Stem(runner, fern ? 0.083f : 0.047f, 0.024f, stem, Paint::Stem, 9, 0.06f);
     }
     if (paired || trumpet || pea)
     {
@@ -2082,6 +2129,174 @@ void LilyPads(PlantBuilder& b)
 }
 } // namespace
 
+void PlantBuilder::IvySupport(const std::vector<Vector3>& path)
+{
+    if (path.size() < 2)
+        return;
+    auto& vertices = m_Asset.Wood.Vertices;
+    const auto first = vertices.size();
+    Stem(path, 0.37f, 0.131f, 0x886141, Paint::Bark, 23);
+    // Fracture the wood along the grain. Use the same spatial displacement
+    // on the side chart and end disk, including all duplicated seam points.
+    const auto tip = path.back();
+    const auto axis = (tip - path[path.size() - 2]).NormalizeOr(kUp);
+    const auto across = Vector3::Cross(axis, {0, 0, 1}).NormalizeOr({1, 0, 0});
+    for (size_t i = first; i < vertices.size(); ++i)
+    {
+        auto& vertex = vertices[i];
+        auto& p = vertex.Position;
+        const Vector3 local{p[0] / m_Spread, p[1] / m_Size, p[2] / m_Size};
+        const auto delta = local - tip;
+        const float fade = std::clamp(1 + 2.5f * Vector3::Dot(delta, axis), 0.0f, 1.0f);
+        if (fade == 0)
+            continue;
+        const float x = Vector3::Dot(delta, across);
+        constexpr float depth = 0.044f;
+        const float split = depth * std::sin(83 * x) + 0.027f * std::cos(48 * x);
+        const float distance = split * fade * fade;
+        p[0] += axis.x * distance * m_Spread;
+        p[1] += axis.y * distance * m_Size;
+        p[2] += axis.z * distance * m_Size;
+        const float slope = depth * 83 * std::cos(83 * x) - 0.027f * 48 * std::sin(48 * x);
+        const auto gradient = across * (slope * fade * fade) + axis * (5 * fade * split);
+        auto& n = vertex.Normal;
+        const Vector3 normal{n[0] * m_Spread / m_Size, n[1], n[2]};
+        auto adjusted = normal - gradient * (Vector3::Dot(normal, axis) / (1 + Vector3::Dot(gradient, axis)));
+        adjusted.x *= m_Size / m_Spread;
+        adjusted = adjusted.NormalizeOr(axis);
+        for (int j = 0; j < 3; ++j)
+            n[j] = adjusted[j];
+    }
+}
+
+void PlantBuilder::SplitBlade(Vector3 stem, Vector3 tip, float halfWidth, uint32_t color)
+{
+    Begin(Paint::Leaf, color);
+    ++m_Asset.Stats.Leaves;
+    const auto along = (tip - stem).NormalizeOr({0, -1, 0});
+    const auto across = Vector3::Cross(along, {0, 0, -1}).NormalizeOr({1, 0, 0});
+    const auto face = Vector3::Cross(across, along);
+    auto& mesh = m_Asset.Foliage;
+    const auto tint = m_Color;
+    const float phase = kTurn * m_Phase;
+    const int steps = 3 + static_cast<int>(Detail * 6);
+    const int half = 4 + static_cast<int>(Detail * 9);
+    const int rows = 5 * steps;
+    // Keep a single continuous midrib. Open the outer face strips between
+    // adjacent lobes, leaving an occasional bridge on the younger blades.
+    for (int i = 0; i <= rows; ++i)
+    {
+        const float t = static_cast<float>(i) / rows;
+        const float envelope = (0.52f + 0.61f * std::sin(3.47f * t)) * (1 - 0.956f * t * t);
+        const float notch = std::abs(std::sin(5 * t * 3.14f));
+        for (int j = -half; j <= half; ++j)
+        {
+            const float s = static_cast<float>(j) / half;
+            const float x = s * envelope * (0.92f + 0.079f * notch + 0.045f * s * std::sin(phase + 4 * t));
+            const float shoulder = 0.266f * std::sin(3.92f * std::abs(x)) * std::pow(1 - t, 2.0f);
+            const float y = t - shoulder + 0.225f * x * x;
+            const float arch = 0.51f * y * (1 - y) - 0.24f * x * x + 0.13f * x * std::sin(phase);
+            const auto point = stem + (tip - stem) * y + across * (x * halfWidth) + face * (arch * halfWidth);
+            const auto normal = face + along * (0.61f * y - 0.30f) + across * (0.48f * x - 0.13f * std::sin(phase));
+            const float ridge = j == 0 ? 0.69f * (1 - t) : 0;
+            m_Color = {tint.r + ridge * (0.69f - tint.r), tint.g + ridge * (0.81f - tint.g), tint.b, 1};
+            Point(mesh, point, normal, {0.5f + 0.46f * x, 0.24f + 0.71f * y}, 0.78f * t + 0.19f * std::abs(x));
+            if (!i || j == -half)
+                continue;
+            const int column = j > 0 ? j : 1 - j;
+            const int slot = i / steps;
+            const int hinge = 1 + (slot + (j > 0 ? 1 : 0)) % 2;
+            if (i % steps == 0 && i < rows && column > hinge &&
+                (column < half || slot != 1 || std::sin(phase + j) > 0))
+                continue;
+            const auto d = static_cast<uint32_t>(mesh.Vertices.size()) - 1;
+            const auto a = d - (2 * half + 2);
+            mesh.Indices.insert(mesh.Indices.end(), {a, a + 1, d - 1, a + 1, d, d - 1});
+        }
+    }
+}
+
+void PlantBuilder::IvyBlade(Vector3 stem, Vector3 tip, float halfWidth, uint32_t color, float roll)
+{
+    using Mathematics::Vector2;
+    Begin(Paint::Leaf, color);
+    ++m_Asset.Stats.Leaves;
+    const auto along = (tip - stem).NormalizeOr({0, -1, 0});
+    const auto lateral = Vector3::Cross(along, {0, 0, -1}).NormalizeOr({1, 0, 0});
+    const auto across = lateral * std::cos(roll) + Vector3::Cross(along, lateral) * std::sin(roll);
+    const auto face = Vector3::Cross(across, along);
+    const float length = (tip - stem).Length();
+    const float twist = std::sin(kTurn * m_Phase);
+    const float sweep = std::cos(kTurn * m_Phase);
+    // Quadratic arcs from the basal cleft around one shoulder, the short
+    // side point, its sinus and the longer, slightly concave terminal lobe.
+    const bool heart = m_Specimen == 98 || m_Specimen == 34;
+    const bool frost = m_Specimen == 44;
+    const auto tint = m_Color;
+    const Vector2 outline[] = {
+        {0.517f, 0.189f}, {0.605f, 0.035f}, {0.717f, 0.071f},
+        {0.812f, 0.094f}, {0.860f, 0.197f}, {0.865f, 0.226f}, {0.833f, 0.240f},
+        {0.952f, 0.294f}, {0.915f, 0.542f}, {0.908f, 0.585f}, {0.884f, 0.582f},
+        {0.802f, 0.581f}, {0.741f, 0.536f}, {0.714f, 0.517f}, {0.708f, 0.563f},
+        {0.693f, 0.753f}, {0.594f, 0.859f}, {0.538f, 0.915f}, {0.500f, 0.970f}};
+    const Vector2 cordate[] = {
+        {0.54f, 0.162f}, {0.654f, 0.013f}, {0.784f, 0.062f},
+        {0.894f, 0.096f}, {0.909f, 0.223f}, {0.928f, 0.336f}, {0.87f, 0.46f},
+        {0.826f, 0.556f}, {0.72f, 0.652f}, {0.654f, 0.708f}, {0.587f, 0.79f},
+        {0.517f, 0.882f}, {0.50f, 0.97f}};
+    const Vector2 center{0.50f, 0.25f};
+    const int steps = 2 + static_cast<int>(5 * Detail);
+    const int curves = heart ? 6 : 9;
+    const int half = curves * steps;
+    const int rings = 2 + static_cast<int>(5 * Detail) + (frost ? 1 : 0);
+    auto& mesh = m_Asset.Foliage;
+    const auto anchor = static_cast<uint32_t>(mesh.Vertices.size());
+    Point(mesh, stem, face - along * 0.34f, center, 0);
+    // Fan the surface out from a single fixed petiole. Deform its physical
+    // coordinates only so each painted vein follows its own lobe as it twists.
+    for (int ring = 1; ring <= rings; ++ring)
+    {
+        const float radius = frost && ring < rings ? 0.95f * ring / (rings - 1) : static_cast<float>(ring) / rings;
+        for (int j = -half; j <= half; ++j)
+        {
+            const int sample = half - std::abs(j);
+            const int arc = std::min(curves - 1, sample / steps);
+            const float t = static_cast<float>(sample - arc * steps) / steps;
+            const auto* curve = (heart ? cordate : outline) + 2 * arc;
+            const auto edge = curve[0] * ((1 - t) * (1 - t)) + curve[1] * (2 * t * (1 - t)) + curve[2] * (t * t);
+            Vector2 uv = center + (edge - center) * radius;
+            if (j < 0)
+                uv.x = 1 - uv.x;
+            const float x = (uv.x - center.x) / 0.42f;
+            const float y = (uv.y - center.y) / 0.72f;
+            const float arch = y * (1 - y);
+            const float bend = 0.34f * arch - 0.083f * x * x + 0.11f * twist * x * y;
+            const float lengthen = 0.105f * x * x * sweep + 0.118f * twist * x;
+            // Unequal shoulders, side lobes and curvature along the tip.
+            // Deform the whole fan smoothly to keep the vein chart intact.
+            const float ripple = 0.021f * x * std::sin(15 * y + kTurn * m_Phase);
+            const float flank = x * (1 + 0.114f * twist * x + 0.23f * sweep * y) + ripple;
+            const auto point = stem + (tip - stem) * (y + lengthen) +
+                across * (halfWidth * (flank + 0.48f * sweep * arch)) + face * (length * bend);
+            const auto normal = face + along * (0.68f * y - 0.34f - 0.11f * twist * x) +
+                across * ((length / halfWidth) * (0.166f * x - 0.11f * twist * y));
+            if (frost && ring == rings)
+            {
+                const float ice = std::clamp(0.81f - y + 0.29f * std::sin(j * 7.59f + twist * 6), 0.1f, 1.0f);
+                m_Color = {tint.r + ice * (1 - tint.r), tint.g + ice * (1 - tint.g), tint.b + ice * (1 - tint.b), 1};
+            }
+            Point(mesh, point, normal, uv, radius * (0.29f + 0.52f * y));
+        }
+        if (ring == 1)
+        {
+            for (int j = 0; j < 2 * half; ++j)
+                mesh.Indices.insert(mesh.Indices.end(), {anchor, anchor + j + 2, anchor + j + 1});
+        }
+        else
+            Connect(mesh, 2 * half);
+    }
+}
+
 void GrowUnderstory(PlantBuilder& b, int habitat, int slot)
 {
     // Five understory specimens per habitat in sheet order.
@@ -2100,7 +2315,7 @@ void GrowUnderstory(PlantBuilder& b, int habitat, int slot)
         Fern(b, habitat);
         break;
     case 4:
-        Climber(b, Vine::Ivy);
+        WoodlandIvy(b);
         break;
     case 5:
         Mushrooms(b, Fungus::Cup);

@@ -76,14 +76,9 @@ void MossSeam(PlantBuilder& b, Vector3 start, Vector3 end, float size)
         const float sweep = std::sin(kTurn * t) * 0.38f + std::sin(17 * t) * 0.22f;
         const auto center = start + (end - start) * t + Vector3{0, sweep, 0.39f * std::cos(i * kGoldenAngle)} * size;
         const float r = size * b.Random(0.43f, 1.28f);
-        b.Oval(center, Vector3{1.04f, 0.76f, 0.92f} * r, i % 3 ? 0x889415 : 0xa2b51a, Paint::Moss, 9, 0.017f);
-        for (int j = 0; j < 3 + int(7 * b.Detail); ++j)
-        {
-            const float a = j * kGoldenAngle;
-            const auto base = center + Vector3{0.81f * std::cos(a), 0.32f, 0.61f * std::sin(a)} * r;
-            MossTuft(b, base, b.Random(0.47f, 1.51f) * r, -0.5f + std::cos(a),
-                     0x7d8c13, j % 3 ? 0xc3ca0c : 0xf3ee39);
-        }
+        const float lean = 0.51f * std::cos(i * kGoldenAngle) - 0.33f;
+        b.MossCushion(center, Vector3{1.71f, 1.41f, 1.63f} * r, lean, 0x586511,
+                      i % 3 ? 0xc3ca0c : 0xe7e935, {lean, 0.81f, -0.53f});
     }
 }
 
@@ -192,15 +187,20 @@ void PlantBuilder::GrowCherry()
         return Vector3{section.x * bend + across * std::cos(turn), section.y - across * std::sin(turn),
                        z - 0.89f * radius * std::sin(angle)};
     };
-    // Taper both axes of the chart through the fork. Advancing V alone
-    // spends most of the paint on the small tip and starves the roots.
+    // Use the same world distance per texel around the trunk and along
+    // its bend. Ease both dimensions across the flared heel to limit
+    // shear where its perimeter grows rapidly. Do not spend extra texels
+    // on the narrow, tapering leader.
+    const auto density = [](float radius) { return std::sqrt(1.11f / std::max(radius, 1.11f)); };
     std::vector<float> arc(steps * sections + 1);
     auto previous = kSections[0];
     for (int row = 1; row <= steps * sections; ++row)
     {
         const int i = (row - 1) / steps;
         const auto current = Section(i, float(row - i * steps) / steps);
-        arc[row] = arc[row - 1] + (current - previous).Length() / std::max(0.53f, std::sqrt(current.z));
+        auto delta = current - previous;
+        delta.x *= bend;
+        arc[row] = arc[row - 1] + delta.Length() * density(current.z);
         previous = current;
     }
     Tint(0x865248);
@@ -210,10 +210,10 @@ void PlantBuilder::GrowCherry()
         const int i = std::min(sections - 1, row / steps);
         const float t = float(row - i * steps) / steps;
         const auto section = Section(i, t);
+        const float wrap = std::min(1.0f, kTurn * section.z * density(section.z) / arc.back());
         for (int j = 0; j <= sides; ++j)
         {
             const float u = float(j) / sides;
-            const float wrap = std::min(1.0f, 0.045f + section.z * 1.08f);
             const float grain = 0.5f + wrap * (u - 0.5f);
             const float a = kTurn * ((j == sides ? 0 : u) - 0.25f);
             const auto point = surface(i, t, a);

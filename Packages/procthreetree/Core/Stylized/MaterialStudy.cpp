@@ -241,13 +241,69 @@ Vector3 OakGrain(const Surface& p, float x, float y)
     return BarkMoss(p, bark, x, y);
 }
 
+// Cherry lenticels grow across the grain in loose diagonal ranks. Sample
+// the closest rank in each row, keeping the long axis nearly level.
+Vector3 CherryGrain(const Surface& p, float x, float y)
+{
+    const auto seed = p.Seed;
+    const float sweep = x + 0.81f * y;
+    const float along = y - 0.52f * x;
+    const float bend = ValueNoise2D(sweep * 6, along * 4, seed) - 0.5f;
+    const float fleck = ValueNoise2D(sweep * 84, along * 54, seed + 1) - 0.5f;
+    const float line = sweep + 0.047f * bend + 0.005f * fleck;
+    const float drag = Drag(line, along, seed + 3);
+    const float plane = ValueNoise2D(line * 23, along * 7, seed + 6) - 0.5f;
+    const float phase = line * 3.78f - 0.12f * along + 0.19f * plane + 0.29f;
+    const float split = Band(phase, 0.18f + 0.12f * bend);
+    const float ridge = Band(phase - 0.42f, 0.43f);
+    const float flake = BarkStrokes(line * 0.41f - 0.074f * along, 1.57f * along, 1, seed + 7);
+    const float notch = BarkStrokes(line * 0.89f + 0.29f * along, 2.71f * along, 1, seed + 8);
+    const float chip = SmoothStep(0.08f, 0.19f, plane + 0.61f * flake + 0.29f * drag);
+    const float crack = Band(line * 18 + along * 1.48f + 0.21f * plane, 0.093f) *
+                        SmoothStep(0.23f, -0.07f, plane - drag);
+    const float sun = 0.53f + 0.43f * ridge - 0.27f * x + 0.21f * bend;
+    const float glaze = 0.12f + 0.31f * ridge + 0.17f * chip + 0.48f * drag + 0.19f * plane;
+    const auto dark = p.Accent * 0.49f;
+    const auto lit = Blend(p.Base, p.Sun, glaze * sun);
+    auto color = Blend(lit, dark, 0.81f * split + 0.49f * crack);
+    color = color * (1 + 0.56f * flake + 0.38f * notch + 0.17f * fleck + 0.27f * drag);
+
+    const int row = int(y * 10);
+    const float cy = (row + 0.34f + 0.31f * ValueLatticeHash(0, row, seed + 12)) * 0.1f;
+    const int rank = int(std::floor((x + 1.46f * cy - 0.39f) / 0.54f + 0.5f));
+    const float cx = 0.39f + 0.54f * rank - 1.46f * cy + 0.072f * (ValueLatticeHash(rank, row, seed + 13) - 0.5f);
+    const float size = ValueLatticeHash(rank, row, seed + 14);
+    const float dx = (x - cx) / (0.047f + 0.055f * size);
+    const float tilt = ValueLatticeHash(rank, row, seed + 15) - 0.5f;
+    const float dy = (y - cy + 0.006f * dx * tilt) / (0.011f + 0.010f * size) + 0.17f * fleck;
+    const float edge = dx * dx + dy * dy;
+    const float cast = dx * dx + (dy - 0.32f) * (dy - 0.32f);
+    color = Blend(color, dark, 0.77f * SmoothStep(1.69f, 1.03f, cast));
+    const float cut = SmoothStep(0.47f, 0.11f, std::abs(dy + 0.28f * dx + 0.47f * drag));
+    const float nick = SmoothStep(-0.19f, 0.13f, fleck + 0.46f * drag + 0.19f * dx);
+    const auto peach = Blend(p.Base, p.Sun, 0.79f - 0.31f * dy + 0.52f * fleck - 0.52f * nick * cut);
+    const auto scar = peach + Vector3{0.12f, 0.17f, 0.23f} * SmoothStep(0.23f, -0.32f, dy + fleck);
+    color = Blend(color, scar, SmoothStep(1.09f, 0.77f, edge));
+    const float moss = std::min(sweep - 0.25f, 1.63f - sweep) + 0.081f * bend + 0.073f * fleck;
+    if (moss < 0.085f)
+    {
+        const float frond = ValueNoise2D(89 * along, 17 * sweep, seed + 15);
+        const auto tips = p.Moss * (0.28f + 0.84f * frond + 0.47f * fleck);
+        color = Blend(color * (1 - 0.41f * SmoothStep(0.085f, 0.02f, moss)), tips,
+                      SmoothStep(0.018f, -0.014f, moss + 0.13f * (frond - 0.5f)));
+    }
+    return color;
+}
+
 Vector3 WoodStudy(const Surface& p, float x, float y)
 {
     if (p.Habitat == 0)
         return OakGrain(p, x, y);
+    if (p.Habitat == 5)
+        return CherryGrain(p, x, y);
     const auto seed = p.Seed;
     const bool knot = (p.Habitat == 8 && p.Slot == 0) || (p.Habitat == 2 && p.Slot == 2);
-    const bool peeling = p.Habitat == 6 || (p.Habitat == 8 && p.Slot == 3) || (p.Habitat == 2 && p.Slot == 1);
+    const bool peeling = (p.Habitat == 8 && p.Slot == 3) || (p.Habitat == 2 && p.Slot == 1);
     const float ripple = ValueNoise2D(x * 3, y * 4, seed) - 0.5f;
     const float dx = x - 0.63f - 0.073f * ValueLatticeHash(3, 5, seed);
     const float dy = y - 0.45f - 0.15f * ValueLatticeHash(2, 1, seed);
@@ -269,15 +325,32 @@ Vector3 WoodStudy(const Surface& p, float x, float y)
     const float fissure = Band(flow * 8.3f + along * 0.36f + 0.07f * streak, 0.065f) * (1 - length);
     const float vein = Band(flow * 45 + 0.32f * drag + 0.27f * along, 0.093f) * length;
     const auto cool = p.Accent * 0.59f + Vector3{0.02f, 0.018f, 0.068f};
-    const float plane = 0.78f - 0.22f * x - 0.14f * y + 0.37f * drag + 0.13f * ripple;
+    // Cut back across the long ribbons. Keep the knot and peeling edges
+    // continuous, but break their highlights into shorter overlapping facets.
+    const float chip = BarkStrokes(flow * 0.43f + 0.12f * along, 1.36f * along, 1, seed + 18);
+    const float shard = BarkStrokes(flow * 0.87f - 0.23f * along, 2.73f * along, 1, seed + 23);
+    const float plane = 0.78f - 0.22f * x - 0.14f * y + 0.37f * drag + 0.13f * ripple + 0.29f * chip;
     auto color = Blend(cool, p.Base, plane + 0.31f * warmth - 0.71f * groove);
     const float chisel = Band(flow * 6 + 0.43f * along + 0.11f * drag, 0.15f) * length;
     const float blaze = (0.34f * curl + 0.12f * warmth + 0.26f * vein + 0.44f * drag + 0.22f * chisel) *
                         (1.21f - 0.63f * x - 0.26f * y);
-    color = Blend(color, p.Sun, blaze - 0.36f * groove);
+    color = Blend(color, p.Sun, blaze * (0.86f + 0.64f * chip) - 0.36f * groove);
+    color = color * (1 + 0.31f * chip + 0.27f * shard);
     const float eye = knot ? SmoothStep(0.069f, 0.007f, distance) : 0;
     color = color * (1 + 0.23f * drag + 0.19f * streak - 0.21f * cut - 0.42f * fissure - 0.53f * eye);
-    if (peeling)
+    if (p.Habitat == 6)
+    {
+        // Redwood peels in descending tongues. The tip catches a thin orange
+        // rim and casts a dark wedge on the wood immediately beneath it.
+        const float slope = y * 1.26f + 0.53f * ridge + 0.16f * ripple + 0.018f * streak;
+        const float tip = Fract(slope + 0.66f) - 0.5f;
+        const float fade = SmoothStep(0.02f, 0.21f, ridge) * SmoothStep(0.96f, 0.61f, ridge);
+        const float shadow = SmoothStep(-0.009f, 0.004f, tip) * SmoothStep(0.29f, 0.01f, tip);
+        const float lip = SmoothStep(-0.24f, -0.013f, tip) * SmoothStep(0.004f, -0.008f, tip);
+        color = Blend(color, cool * 0.58f, shadow * fade);
+        color = Blend(color, p.Sun, lip * fade * (0.33f + 0.28f * drag + 0.19f * chip));
+    }
+    else if (peeling)
     {
         const float bevel = along * 2.51f - 0.66f * ridge - 0.35f * ripple;
         color = Blend(color, cool, Band(bevel, 0.053f) * 0.78f);
@@ -643,21 +716,23 @@ void Moss(PlantBuilder& b, Study study, int habitat)
 {
     if (habitat == 0)
     {
-        // Stagger the cushions along sloping banks. The shoots on a crest
-        // catch the sun while the lower strands fall over the previous bank.
-        for (int bank = -3; bank <= 3; ++bank)
+        // A creeping colony has an uneven front. Offset each new center
+        // along the slope and tilt the rosette out of the parent mat.
+        for (int bank = -4; bank <= 4; ++bank)
         {
             const float phase = b.Random(0, 6.28f);
             for (int i = -4; i <= 4; ++i)
             {
-                const float x = 0.18f * i + b.Random(-0.062f, 0.062f);
-                const float curve = phase + 4.7f * x;
-                const float y = bank * 0.159f + 0.29f * x + 0.045f * std::sin(curve) + b.Random(-0.024f, 0.024f);
-                const float z = 0.092f * bank + 0.025f * std::cos(curve) + b.Random(-0.018f, 0.018f);
-                const float r = b.Random(0.153f, 0.19f);
+                const float x = 0.155f * i + b.Random(-0.047f, 0.047f);
+                const float curve = phase + 5.2f * x;
+                const float y = bank * 0.142f + 0.21f * x + 0.039f * std::sin(curve) + b.Random(-0.027f, 0.027f);
+                const float z = 0.105f * bank + 0.024f * std::cos(curve) + b.Random(-0.019f, 0.019f);
+                const float r = b.Random(0.151f, 0.223f);
                 const float lean = -0.42f - 0.51f * std::cos(curve);
-                const auto light = std::sin(curve) > -0.46f ? 0xe7ee33 : study.Accent;
-                b.MossCushion({x, y, z}, {1.44f * r, 0.86f * r, r}, lean, 0x485a08, light);
+                const float ridge = std::sin(12 * y - 5 * x + 0.5f * std::cos(curve));
+                const auto light = ridge > 0.35f ? 0xf6fa34 : ridge < -0.44f ? 0x8c9e10 : 0xc9d31a;
+                const Vector3 face{0.37f * std::cos(curve), b.Random(0.58f, 1.21f), -1};
+                b.MossCushion({x, y, z}, {1.23f * r, 0.84f * r, r}, lean, 0x425508, light, face);
             }
         }
         return;

@@ -385,6 +385,7 @@ bool GrowVegetation(const Json& recipe, const GenerationOptions& options, Genera
         GrowRock(builder, habitat);
     else
         GrowUnderstory(builder, habitat, slot - 4);
+    builder.FinishCollars();
     if (!FinishPlant(asset, index, builder.Shape))
     {
         error = "The vegetation recipe produced an empty silhouette.";

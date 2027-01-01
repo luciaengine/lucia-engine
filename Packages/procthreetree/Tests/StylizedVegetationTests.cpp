@@ -572,6 +572,108 @@ TEST(StylizedVegetation, SurfacePngMatchesTheCorrespondingMaterialTile)
     EXPECT_FALSE(ExportVegetationTexture(recipe.dump(), -1, 4, path, error));
 }
 
+TEST(StylizedVegetation, MossRootsAlongTheSoilAndRadiatesFromEachHangingNode)
+{
+    auto recipe = Recipe(6);
+    recipe["detail"] = 0.65f;
+    GeneratedAsset asset;
+    const VegetationPaint palette(recipe);
+    PlantBuilder builder(asset, palette, recipe);
+    builder.MossCushion({0, 1, 0}, {1, 0.73f, 1}, 0, 0x4c5c0c, 0xe7ee33);
+    const auto& mesh = asset.Foliage;
+    size_t origins = 0, rigid = 0;
+    for (size_t i = 0; i < mesh.Vertices.size(); ++i)
+    {
+        const auto& p = mesh.Vertices[i].Position;
+        if (p[0] == 0 && p[1] == recipe.at("size").get<float>() && p[2] == 0 && mesh.TexCoords1[2 * i] == 0)
+            ++origins;
+    }
+    for (size_t i = 0; i < mesh.Indices.size(); i += 3)
+    {
+        float motion = 0;
+        for (size_t j = 0; j < 3; ++j)
+            motion += mesh.TexCoords1[2 * mesh.Indices[i + j]];
+        rigid += motion == 0;
+    }
+    EXPECT_GE(origins, 12u);
+    EXPECT_EQ(rigid, 0u);
+
+    const auto first = mesh.Vertices.size();
+    builder.MossCushion({}, {1, 0.73f, 1}, 0, 0x4c5c0c, 0xe7ee33);
+    std::set<std::array<float, 2>> roots;
+    for (size_t i = first; i < mesh.Vertices.size(); ++i)
+    {
+        const auto& p = mesh.Vertices[i].Position;
+        if (p[1] == 0 && mesh.TexCoords1[2 * i] == 0)
+            roots.insert({p[0], p[2]});
+    }
+    EXPECT_GE(roots.size(), 12u);
+}
+
+TEST(StylizedVegetation, IvyBladesSpreadFromThePetioleIntoThreeLobes)
+{
+    for (int index : {8, 44})
+    {
+        auto recipe = Recipe(index);
+        recipe["detail"] = 0.65f;
+        GeneratedAsset asset;
+        ASSERT_TRUE(Generate(recipe, asset, false));
+        const auto& mesh = asset.Foliage;
+        std::map<float, int> lobes;
+        for (size_t i = 0; i < mesh.Vertices.size(); ++i)
+        {
+            const auto& uv = mesh.Vertices[i].TexCoords;
+            const float u = (4 * uv[0] - 1.02f) / 0.96f;
+            const float v = (4 * uv[1] - 0.02f) / 0.96f;
+            const auto near = [&](float x, float y) {
+                return std::abs(u - x) < 0.045f && std::abs(v - y) < 0.045f;
+            };
+            auto& mask = lobes[mesh.TexCoords1[2 * i + 1]];
+            if (near(0.5f, 0.25f) && mesh.TexCoords1[2 * i] < 0.01f)
+                mask |= 1;
+            if (near(0.08f, 0.57f)) mask |= 2;
+            if (near(0.92f, 0.57f)) mask |= 4;
+            if (near(0.50f, 0.97f)) mask |= 8;
+        }
+        EXPECT_GE(std::count_if(lobes.begin(), lobes.end(), [](const auto& pair) { return pair.second == 15; }), 6);
+    }
+}
+
+TEST(StylizedVegetation, CherryScaffoldSharesIndicesWithTheMainTrunk)
+{
+    for (float detail : {0.1f, 0.65f, 1.0f})
+    {
+        auto recipe = Recipe(45);
+        recipe["detail"] = detail;
+        GeneratedAsset plant;
+        ASSERT_TRUE(Generate(recipe, plant, false));
+        const auto& wood = plant.Wood;
+        std::vector<size_t> parent(wood.Vertices.size());
+        for (size_t i = 0; i < parent.size(); ++i)
+            parent[i] = i;
+        const auto root = [&](size_t i) {
+            while (parent[i] != i)
+                i = parent[i] = parent[parent[i]];
+            return i;
+        };
+        for (size_t i = 0; i < wood.Indices.size(); i += 3)
+        {
+            const auto head = root(wood.Indices[i]);
+            parent[root(wood.Indices[i + 1])] = head;
+            parent[root(wood.Indices[i + 2])] = head;
+        }
+        // The lower right limb must be joined through real triangle edges.
+        float span = 0;
+        for (size_t i = 0; i < parent.size(); ++i)
+        {
+            const auto& p = wood.Vertices[i].Position;
+            if (root(i) == root(0) && p[1] > 2.0f && p[1] < 3.4f)
+                span = std::max(span, p[0]);
+        }
+        EXPECT_GT(span, 3.1f);
+    }
+}
+
 TEST(StylizedVegetation, WoodlandMossMovesInSoftRootedSprays)
 {
     for (int index : {6, 99})
@@ -656,14 +758,52 @@ TEST(StylizedVegetation, NeighboringLeavesAndMossHaveDistinctPaintAndMargins)
     }
 }
 
+TEST(StylizedVegetation, WoodlandRockCarriesOneChartAcrossEachExposedWall)
+{
+    auto recipe = Recipe(6);
+    recipe["detail"] = 1.0f;
+    GeneratedAsset asset;
+    const VegetationPaint palette(recipe);
+    PlantBuilder builder(asset, palette, recipe);
+    builder.Crag({}, {0.665f, 0.58f, 0.47f}, 0x868384, 0.192f, 0.71f, 10);
+    const auto& mesh = asset.Wood;
+    // There are two continuous indexed strips, with duplicate vertices
+    // only at the two side seams and the transitions to the caps.
+    std::map<std::array<float, 3>, size_t> samples;
+    std::set<std::array<float, 2>> seams;
+    int shared = 0;
+    for (size_t i = 0; i < mesh.Vertices.size(); ++i)
+    {
+        const auto& v = mesh.Vertices[i];
+        const auto& p = v.Position;
+        const auto [it, fresh] = samples.emplace(std::array{p[0], p[1], p[2]}, i);
+        if (fresh)
+            continue;
+        const auto& other = mesh.Vertices[it->second];
+        for (int k = 0; k < 3; ++k)
+            ASSERT_NEAR(v.Normal[k], other.Normal[k], 0.00001f);
+        if (p[1] > 0.22f && p[1] < 0.43f)
+        {
+            seams.insert({v.TexCoords[0], other.TexCoords[0]});
+            ++shared;
+        }
+    }
+    EXPECT_GT(shared, 4);
+    EXPECT_EQ(seams.size(), 2u);
+    EXPECT_LT(mesh.Vertices.size(), mesh.Indices.size() / 2);
+}
+
 TEST(StylizedVegetation, SurfaceChartsKeepAreaThroughCapsAndFlaredFeet)
 {
     // Reject texture lines masquerading as surfaces, including buried end caps.
-    for (const int index : {0, 7, 12, 45, 46, 47, 48, 54, 63, 64, 76, 81, 85, 94, SpecimenIndex(7, 9)})
+    for (const int index : {0, 6, 7, 12, 36, 45, 46, 47, 48, 54, 63, 64, 76, 81, 85, 94, SpecimenIndex(7, 9)})
     {
         SCOPED_TRACE(SpecimenName(index));
         GeneratedAsset asset;
-        ASSERT_TRUE(Generate(Recipe(index), asset, false));
+        auto recipe = Recipe(index);
+        if (index == 36)
+            recipe["detail"] = 0.65f;
+        ASSERT_TRUE(Generate(recipe, asset, false));
         double flattened = 0;
         double stretched = 0;
         double bark = 0;
@@ -716,7 +856,7 @@ TEST(StylizedVegetation, SurfaceChartsKeepAreaThroughCapsAndFlaredFeet)
         EXPECT_GT(total, 0.0);
         EXPECT_LT(flattened, 0.0001);
         EXPECT_LT(stretched, 0.015 * total);
-        if (index == 45 || index == 54 || index == 81)
+        if (index == 36 || index == 45 || index == 54 || index == 81)
             EXPECT_LT(stretchedBark, 0.007 * bark);
         if (index == 54)
             EXPECT_LT(stretchedFoot, 0.004 * foot);
@@ -991,8 +1131,10 @@ TEST(StylizedVegetation, LeafAndBarkStructureFollowSpecies)
     };
     EXPECT_TRUE(relief(16, Paint::Leaf) != relief(10, Paint::Leaf));
     EXPECT_TRUE(relief(12, Paint::Grass) != relief(14, Paint::Grass));
+    EXPECT_TRUE(relief(45, Paint::Bark) != relief(0, Paint::Bark));
     EXPECT_TRUE(relief(9, Paint::Bark) != relief(81, Paint::Bark));
     EXPECT_TRUE(relief(6, Paint::Moss) != relief(69, Paint::Moss));
+    EXPECT_TRUE(relief(6, Paint::Stone) != relief(15, Paint::Stone));
 }
 
 TEST(StylizedVegetation, PixelRowsRemainOnOneGridDuringAnimation)

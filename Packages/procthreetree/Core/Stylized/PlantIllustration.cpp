@@ -233,18 +233,42 @@ void PlantIllustration::Draw(const Mesh& mesh, bool wood, const GeneratedTexture
             continue;
         // Match the footprint of a fragment to the brush scale. Preserve
         // small veins at grazing angles and stay within the atlas gutter.
-        size_t mip = 0;
-        if (surfaces.Mips.size() > 1)
-        {
-            const float du = b.TexCoords[0] - a.TexCoords[0];
-            const float dv = b.TexCoords[1] - a.TexCoords[1];
-            const float area = du * (c.TexCoords[1] - a.TexCoords[1]) - dv * (c.TexCoords[0] - a.TexCoords[0]);
+        const auto level = [&](const float* aUV, const float* bUV, const float* cUV) {
+            const float area = (bUV[0] - aUV[0]) * (cUV[1] - aUV[1]) - (bUV[1] - aUV[1]) * (cUV[0] - aUV[0]);
             float footprint = std::abs(area / det) * surfaces.Width * surfaces.Height;
-            while (footprint > 3 && mip + 1 < surfaces.Mips.size() && surfaces.Mips[mip + 1].Width >= 128)
+            size_t lod = 0;
+            while (footprint > 3 && lod + 1 < surfaces.Mips.size() && surfaces.Mips[lod + 1].Width >= 128)
             {
                 footprint *= 0.25f;
-                ++mip;
+                ++lod;
             }
+            return lod;
+        };
+        const size_t mip = level(a.TexCoords, b.TexCoords, c.TexCoords);
+        size_t parentMip = mip;
+        if (wood && colored && (mesh.Color0[4 * indices[0] + 3] < 1 || mesh.Color0[4 * indices[1] + 3] < 1 ||
+                                 mesh.Color0[4 * indices[2] + 3] < 1))
+            parentMip = level(&mesh.TexCoords1[2 * indices[0]], &mesh.TexCoords1[2 * indices[1]], &mesh.TexCoords1[2 * indices[2]]);
+        // A grazing triangle can have tiny projected area along only one
+        // axis. Filter the extra brush detail by the longest UV derivative,
+        // independently on the two charts of a branch collar.
+        const auto brushWeight = [&](float du, float dv, float eu, float ev) {
+            const float ux = du * ac.y - eu * ab.y;
+            const float uy = eu * ab.x - du * ac.x;
+            const float vx = dv * ac.y - ev * ab.y;
+            const float vy = ev * ab.x - dv * ac.x;
+            const float width = (m_Specimen == 54 ? 420.0f : 270.0f) / (0.24f * det);
+            return 1 / (1 + width * width * std::max(ux * ux + uy * uy, vx * vx + vy * vy));
+        };
+        float grainWeight = 1, parentWeight = 1;
+        if (wood && colored && !m_Pixel && mip == 0 && m_Gnarled)
+        {
+            grainWeight = brushWeight(b.TexCoords[0] - a.TexCoords[0], b.TexCoords[1] - a.TexCoords[1],
+                                      c.TexCoords[0] - a.TexCoords[0], c.TexCoords[1] - a.TexCoords[1]);
+            const auto* p = &mesh.TexCoords1[2 * indices[0]];
+            const auto* q = &mesh.TexCoords1[2 * indices[1]];
+            const auto* r = &mesh.TexCoords1[2 * indices[2]];
+            parentWeight = brushWeight(q[0] - p[0], q[1] - p[1], r[0] - p[0], r[1] - p[1]);
         }
         const int minX = std::max(0, int(origin.x + std::min({0.f, ab.x, ac.x})));
         const int minY = std::max(0, int(origin.y + std::min({0.f, ab.y, ac.y})));
@@ -293,7 +317,7 @@ void PlantIllustration::Draw(const Mesh& mesh, bool wood, const GeneratedTexture
                         parentU = channel(mesh.TexCoords1, 2, 0);
                         parentV = channel(mesh.TexCoords1, 2, 1);
                         blend = weight * weight * (3 - 2 * weight);
-                        pigment = pigment * (1 - blend) + Brush(paint, parentU, parentV) * blend;
+                        pigment = pigment * (1 - blend) + Brush(surfaces.Mips[parentMip], parentU, parentV) * blend;
                     }
                 }
                 sample.Color = Lit(base, pigment, n.NormalizeOr({0,0,-1}), 1.0f - float(y) / m_Height, m_Gnarled);
@@ -310,16 +334,23 @@ void PlantIllustration::Draw(const Mesh& mesh, bool wood, const GeneratedTexture
                         mark += 0.72f * BarkStrokes(2 * across + 0.063f * along, 2.71f * along, 1, seed + 17);
                         if (m_Specimen == 45 || m_Specimen == 54)
                         {
-                            const float tooth = BarkStrokes(3 * across + 0.09f * along, 3.7f * along, 1, seed + 3);
-                            // Short broken marks lie on top of longer, nearly vertical plates.
-                            const float plate = BarkStrokes(across + 0.063f * along, along, 1, seed + 13);
-                            mark = 0.44f * mark + 0.97f * plate + 0.66f * tooth;
+                            // Shear the small chips away from the long fibers. The
+                            // older cherry has short, wider flakes than the redwood.
+                            const float slope = m_Specimen == 45 ? 0.34f : 0.14f;
+                            const float tooth = BarkStrokes(2 * across - slope * along, 4.3f * along, 1, seed + 3);
+                            const float plate = BarkStrokes(across + slope * along, 2.67f * along, 1, seed + 13);
+                            // Leave fine, dry trails along the edges of a lit
+                            // plate. A flared sequoia covers more ground per turn.
+                            const float scale = m_Specimen == 45 ? 5.0f : 8.0f;
+                            const float bristle = BarkStrokes(scale * across + slope * along, 6.1f * along, 1, seed + 21);
+                            const float pressure = std::clamp(0.74f + 0.86f * plate + 0.68f * tooth, 0.23f, 1.24f);
+                            mark = 0.28f * mark + 0.77f * plate + 0.53f * tooth + 1.46f * pressure * bristle;
                         }
                         return mark;
                     };
-                    float mark = strokes(u, v);
+                    float mark = grainWeight * strokes(u, v);
                     if (blend > 0)
-                        mark = std::lerp(mark, strokes(parentU, parentV), blend);
+                        mark = std::lerp(mark, parentWeight * strokes(parentU, parentV), blend);
                     sample.Color.r *= 1 + 0.43f * mark;
                     sample.Color.g *= 1 + 0.42f * mark;
                     sample.Color.b *= 1 + 0.36f * mark;
@@ -332,6 +363,14 @@ void PlantIllustration::Draw(const Mesh& mesh, bool wood, const GeneratedTexture
                     sample.Color.r *= 1 + sun * 0.66f;
                     sample.Color.g *= 1 + sun * 0.45f;
                     sample.Color.b *= 1 + sun * 0.23f;
+                }
+                if (surface == Paint::Stone && (m_Specimen == 6 || m_Specimen == 99) && !m_Pixel && mip == 0)
+                {
+                    const float cut = StoneStrokes((4 * u - 3.02f) / 0.96f, (4 * v - 1.02f) / 0.96f, m_Specimen);
+                    const float lit = std::max(cut, 0.0f);
+                    sample.Color.r = sample.Color.r * (1 + 0.42f * cut) + 0.15f * lit;
+                    sample.Color.g = sample.Color.g * (1 + 0.38f * cut) + 0.12f * lit;
+                    sample.Color.b = sample.Color.b * (1 + 0.35f * cut) + 0.073f * lit;
                 }
                 if (surface == Paint::Moss)
                 {
@@ -470,7 +509,12 @@ void PlantIllustration::Shade()
                 // warm edge against the cool occlusion describes individual brush strokes.
                 const float above = m_Samples[index - stride].Depth;
                 const float left = m_Samples[index - 1].Depth;
-                const float catchLight = std::clamp((std::max(above, left) - sample.Depth - 2) * 0.16f, 0.0f, 1.0f);
+                const float neighbor = std::max(above, left);
+                // Folded bark already carries a lit edge in its pigment.
+                // A depth jump across the same trunk is an internal crease,
+                // not an exposed silhouette catching a second line of light.
+                const bool crease = m_Gnarled && layer == kStemLayer && neighbor < 1e19f;
+                const float catchLight = crease ? 0 : std::clamp((neighbor - sample.Depth - 2) * 0.16f, 0.0f, 1.0f);
                 const float rim = catchLight * (0.024f + 0.135f * Value(c)) * shade * (cushion && !edge ? 0.22f : 1);
                 const ColorSRGB color{c.r * light * shade + rim, c.g * light * shade + rim * 0.76f,
                                       c.b * light * shade + (1 - shade) * (m_Gnarled ? 0.03f : 0.12f) + rim * 0.32f};
@@ -523,12 +567,15 @@ void PlantIllustration::BalanceLight()
                 auto* p = &m_Atlas.Data[Offset(layer, x, y) * 4];
                 if (!p[3])
                     continue;
+                // Keep reflected moss color out of the neutral stone.
+                // The foliage still receives the full regional palette.
+                const bool ledge = (m_Specimen == 6 || m_Specimen == 99) && layer == kStemLayer;
                 const float weight = RegionalLight::Weight(p);
                 const float lightness = 0.3f * offset[0] + 0.6f * offset[1] + 0.1f * offset[2];
                 for (int c = 0; c < 3; ++c)
                 {
-                    const float regional = canopy ? std::lerp(offset[c], lightness, 0.68f) : offset[c];
-                    const float tone = balance.Adjusted(p, c, canopy ? 0.72f : 0.88f);
+                    const float regional = ledge ? lightness : canopy ? std::lerp(offset[c], lightness, 0.68f) : offset[c];
+                    const float tone = balance.Adjusted(p, c, ledge ? 0.18f : canopy ? 0.72f : 0.88f);
                     p[c] = Pigment((tone + weight * regional) / 255.0f, m_Pixel && m_Palette < 0);
                 }
             }
@@ -546,13 +593,18 @@ void PlantIllustration::BalanceLight()
     {
         auto* p = &m_Atlas.Data[i];
         if (p[3])
+        {
+            const bool ledge = (m_Specimen == 6 || m_Specimen == 99) &&
+                               i / 4 / m_Atlas.Width < static_cast<size_t>(m_Height) &&
+                               i / 4 % m_Atlas.Width >= static_cast<size_t>(m_Width);
             for (int c = 0; c < 3; ++c)
             {
-                const float tone = finish.Adjusted(p, c, canopy ? 0.58f : 0.74f);
+                const float tone = finish.Adjusted(p, c, ledge ? 0.18f : canopy ? 0.58f : 0.74f);
                 // Compensate for lost contrast when reducing the painting to page size.
                 const float value = m_Pixel ? tone : (tone - 128) * 1.049f + 124;
                 p[c] = Pigment(value / 255.0f, m_Pixel);
             }
+        }
     }
     if (!m_Pixel)
         EmphasizeStrokes(m_Atlas, m_Specimen == 6 || m_Specimen == 99 ? 0.14f : 1.27f);

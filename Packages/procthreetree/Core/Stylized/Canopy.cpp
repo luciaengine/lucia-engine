@@ -49,7 +49,7 @@ void Buttresses(PlantBuilder& b, Vector3 collar, float radius, float reach, uint
             for (int patch = 0; patch < 3; ++patch)
             {
                 const Vector3 center = knee + (toe - knee) * (patch * 0.31f) + kUp * (radius * (0.293f - 0.08f * patch));
-                b.Oval(center, Vector3{0.29f, 0.16f, 0.28f} * radius, patch % 2 ? 0x659443 : 0x98b234, Paint::Moss, 11);
+                b.MossCushion(center, Vector3{0.37f, 0.22f, 0.34f} * radius, side, 0x426229, patch % 2 ? 0x93ad43 : 0xb7c634);
             }
             Grass(b, toe, radius * 0.43f, 0xb5c82f, 0x658829);
         }

@@ -60,17 +60,9 @@ void Lichen(PlantBuilder& b, Vector3 start, Vector3 end, float depth, bool lit)
         const float t = float(i) / count;
         const float r = depth * (0.33f + 3.5f * t * (1 - t)) * b.Random(0.82f, 1.17f);
         const auto center = start + (end - start) * t + Vector3{0, r * 0.44f, b.Random(-0.06f, 0.06f)};
-        b.Oval(center, {1.31f * r, r * 0.61f, r}, Blend(dark, light, b.Random(0.61f, 0.98f)), Paint::Moss, 6);
-        const int sprays = 1 + int(b.Detail * 4);
-        for (int j = 0; j < sprays; ++j)
-        {
-            const float side = (j + 0.5f) * 1.64f / sprays - 0.82f;
-            const float crest = 0.23f - 0.34f * side * side + 0.14f * std::sin(i * 2.4f + j);
-            const float fall = 1.19f + 0.26f * std::sin(i + j * 2.7f) - 0.31f * side * side;
-            const auto base = center + Vector3{side, crest, -0.83f + 0.51f * side * side} * r;
-            const float lean = 0.81f * side + 0.57f * std::sin(t * 5.3f) + (lit ? -0.38f : 0.15f);
-            MossTuft(b, base, r * fall * 0.73f, lean, dark, Blend(dark, light, 0.78f + 0.22f * std::cos(i + j * 1.7f)));
-        }
+        const float lean = 0.57f * std::sin(t * 5.3f) + (lit ? -0.38f : 0.15f);
+        b.MossCushion(center, Vector3{1.64f, 1.27f, 1.41f} * r, lean, dark,
+                      Blend(dark, light, b.Random(0.61f, 0.98f)), {lean, 0.86f, -0.54f});
     }
 }
 
@@ -362,10 +354,12 @@ void PlantBuilder::GrowOak()
         const float v = float(i) / rows;
         const auto [trunk, slope] = Section(v * (std::size(kSpine) - 1));
         const float alongGrain = distance[i] / distance.back();
-        // Keep the full wrap across the exposed trunk. Narrow it gradually
-        // above the fork, holding the sunlit front of the chart in place.
-        const float leader = std::clamp((v - 0.56f) / 0.44f, 0.0f, 1.0f);
-        const float wrap = 1 - 0.931f * leader * leader * (3 - 2 * leader);
+        // A thin leader needs proportionally less width in the chart.
+        // Match the arc length per turn above the fork, retaining the
+        // full width across the exposed trunk and root flares.
+        const float leader = std::clamp((v - 0.47f) / 0.14f, 0.0f, 1.0f);
+        const float width = std::min(1.0f, kTurn * trunk.z / distance.back());
+        const float wrap = std::lerp(1.0f, width, leader * leader * (3 - 2 * leader));
         const float stretch = (1 - spread) / ((1 + spread) * 2 * kTurn);
         for (int j = 0; j <= sides; ++j)
         {
@@ -405,7 +399,7 @@ void PlantBuilder::GrowOak()
             // Spread the grain over the broad faces and compress it at the sides.
             const float grain = u + (0.017f + stretch) * std::sin(2 * kTurn * u);
             Point(m_Asset.Wood, {trunk.x * bend + radius * x, trunk.y, radius * z * 0.86f},
-                  normal, {std::lerp(0.25f, grain, wrap), alongGrain}, 0);
+                  normal, {std::lerp(0.5f, grain, wrap), alongGrain}, 0);
         }
         if (i)
             Connect(m_Asset.Wood, sides);

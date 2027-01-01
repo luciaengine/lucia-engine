@@ -26,6 +26,8 @@ enum class Paint : uint8_t
 /// Short angular strokes in local grain coordinates on timber and its macro study.
 float BarkStrokes(float across, float along, float detail, uint32_t seed);
 
+float StoneStrokes(float u, float v, uint32_t seed);
+
 inline constexpr size_t kStylePaletteSize = 8;
 
 class VegetationPaint

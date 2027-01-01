@@ -198,15 +198,16 @@ Stroke MossPile(float u, float v, float wash, float grain, float detail, uint32_
 {
     if (specimen == 6 || specimen == 99)
     {
-        // The narrow strand charts carry a few soft lengthwise strokes.
-        // Leave the large-scale lighting to the whole cushion.
-        const float across = Fract(u + 0.008f * wash + 0.016f * v * v);
-        const float stream = Grain(across, v * 3, 37, seed + 5);
-        const float nap = Grain(across, v * 7, 81, seed + 7);
-        const float thread = SmoothStep(0.11f, 0.52f, stream + 0.36f * nap);
-        const float fine = MossLeaves(across, v + 0.032f * stream, 63, 9, seed + 11);
-        return {0.803f + 0.167f * stream + 0.118f * nap + 0.069f * thread + 0.145f * fine, 0.43f + 0.026f * nap,
-                0.93f, stream * 0.29f, 0.84f, 0.28f + 0.34f * thread};
+        // Overlapping scales lean away from the stem on alternating sides.
+        // Leave the broad highlight and shadow to the whole rosette.
+        const float drift = 0.016f * wash + 0.007f * grain;
+        const float left = MossLeaves(u + 0.36f * v + drift, v, 24, 11, seed + 5);
+        const float right = MossLeaves(u - 0.42f * v + drift, v + 0.047f, 27, 13, seed + 7);
+        const float scales = std::max(left, right);
+        const float tips = SmoothStep(0.42f, 0.81f, scales + 0.14f * grain);
+        const float fine = MossLeaves(u - drift, v, std::round(51 * detail), 29, seed + 11);
+        return {0.764f + 0.21f * scales + 0.116f * tips + 0.086f * fine + 0.085f * wash,
+                0.41f + 0.041f * scales + 0.019f * fine, 0.93f, 0.32f * scales - 0.12f, 0.84f, 0.33f * tips};
     }
     const bool cushion = specimen == 15 || specimen == 51;
     const bool star = specimen == 62 || specimen == 69 || specimen == 96;
@@ -278,6 +279,55 @@ Stroke OakBark(float u, float v, float detail, uint32_t seed)
                       + 0.26f * BarkPlate(grain, v, 19, 3.4f, seed + 41);
     const float height = 0.49f + 0.09f * shoulder + 0.038f * bevel - 0.092f * fissure + 0.024f * cut;
     return {value, height, 0.87f - 0.09f * bevel, 0.27f * bevel + 0.31f * wash - 0.26f * (1 - shoulder)};
+}
+
+// A shallow flake with a fractured leading edge. The shear changes at each
+// break, so the lit plane ends obliquely rather than forming a raised tube.
+float BarkFlake(float across, float along, float columns, float rows, uint32_t seed)
+{
+    const float x = Fract(across) * columns;
+    const int column = int(x);
+    const float y = along * rows + ValueLatticeHash(column, 0, seed);
+    const int row = int(y);
+    const float tilt = ValueLatticeHash(column, row, seed + 1) - 0.5f;
+    const float pressure = ValueLatticeHash(column, row, seed + 2);
+    const float v = Fract(y) - 0.5f;
+    const float u = Fract(x) - 0.5f + tilt * v;
+    const float tip = std::abs(v + 0.38f * u) + 0.18f * std::abs(u);
+    const float side = std::abs(u) + 0.39f * std::abs(v - 0.09f);
+    const float edge = std::max(tip - 0.33f, side - 0.31f);
+    const float face = SmoothStep(0.055f, -0.013f, edge);
+    const float split = SmoothStep(0.081f, 0.009f, std::abs(edge - 0.03f));
+    const float light = SmoothStep(0.14f, -0.17f, u + 0.36f * v);
+    const float fade = SmoothStep(0.5f, 0.4f, std::max(std::abs(v), std::abs(Fract(x) - 0.5f)));
+    return fade * (face * (0.63f * pressure + 0.46f * light - 0.44f) - split * (0.47f - 0.32f * light));
+}
+
+Stroke CherryBark(float u, float v, float detail, uint32_t seed)
+{
+    const float wash = Grain(u, 7 * v, 11, seed);
+    const float brush = Grain(u, 34 * v, 51 * detail, seed + 1);
+    const float flow = Fract(u + 0.028f * wash + 0.007f * brush);
+    const float plane = Grain(flow, 8 * v, 19, seed + 2);
+    const float chip = BarkFlake(flow + 0.16f * v, v, 17, 11, seed + 3);
+    const float scale = BarkFlake(flow - 0.27f * v, v, 29, 19, seed + 6);
+    const float crack = StrokeBand(flow * 13 + 0.31f * plane + 0.14f * brush, 0.13f)
+                      * SmoothStep(-0.31f, 0.13f, wash - plane);
+    const float fine = BarkStrokes(flow - 0.11f * v, 2.71f * v, detail, seed + 10);
+    // Stagger the short lenticels across the older wood. Their pale upper
+    // edges interrupt the grain without displacing the neighboring fibers.
+    const float y = v * 31;
+    const int row = int(y);
+    const float x = Fract(u + ValueLatticeHash(row, 0, seed + 13)) * 11;
+    const float size = ValueLatticeHash(int(x), row, seed + 14);
+    const float dx = Fract(x) - 0.5f;
+    const float dy = Fract(y) - 0.5f - dx * 0.26f + 0.09f * brush;
+    const float scar = SmoothStep(0.72f, 0.9f, size) *
+                       SmoothStep(0.21f, 0.058f, std::abs(dy) + 1.94f * dx * dx);
+    const float facet = 0.48f * chip + 0.32f * scale + 0.31f * fine - 0.24f * crack;
+    const float value = 0.82f + 0.19f * plane + 0.16f * brush + 0.13f * wash + facet + 0.37f * scar;
+    return {value, 0.51f + 0.098f * facet + 0.068f * plane + 0.047f * scar,
+            0.86f - 0.12f * scar, 0.46f * plane + 0.38f * chip - 0.26f * crack + 0.72f * scar};
 }
 
 // Fractures wander along the fibers. Thin shadow cuts sit alongside
@@ -378,8 +428,53 @@ Stroke Bark(float u, float v, float wash, float detail, uint32_t seed, int speci
             0.86f - 0.14f * chip, 0.48f * drag + 0.33f * chip + 0.82f * plate - cleft + 0.36f * crest};
 }
 
+Stroke IvyLeaf(float u, float v, float wash, float grain)
+{
+    // Match the palmate blade chart. The outer ribs curve up into the two
+    // shoulders, the next pair sweeps out to the short side points.
+    const float x = std::abs(u - 0.5f);
+    const float y = v - 0.25f;
+    const float reach = Clamp01(x / 0.42f);
+    const float side = y - reach * (0.32f - 0.338f * (1 - reach));
+    const float shoulder = y + x * (0.56f + 0.26f * (1 - reach));
+    const float rib = SmoothStep(0.018f - 0.016f * Clamp01(y), 0, x) * SmoothStep(-0.02f, 0, y);
+    const float lobe = SmoothStep(0.02f - 0.015f * reach, 0, std::abs(side));
+    const float basal = SmoothStep(0.016f, 0, std::abs(shoulder)) * SmoothStep(0.7f, 0.13f, reach);
+    const float fork = SmoothStep(0.015f, 0, std::abs(y - (u > 0.5f ? 0.20f : 0.24f) - x * (0.48f + x))) *
+                       SmoothStep(0.23f, 0.04f, x);
+    const float veins = std::max({rib, lobe, 0.59f * basal, (u > 0.5f ? 0.36f : 0.19f) * fork}) *
+                        (0.89f + 0.17f * wash - 0.18f * reach);
+    const float sun = SmoothStep(0.08f, -0.02f, u - 0.5f) * SmoothStep(-0.06f, 0.11f, side);
+    const float fold = SmoothStep(0.24f, 0, std::abs(side)) * (1 - reach);
+    const float paint = 0.813f + 0.071f * wash + 0.037f * grain + 0.086f * fold + 0.109f * sun;
+    return {paint + 0.154f * veins, 0.50f + 0.079f * veins + 0.093f * fold, 0.68f,
+            0.16f * sun - 0.17f * reach, Clamp01(veins + 0.51f * sun + 0.19f * fold)};
+}
+
+Stroke SplitLeaf(float u, float v, float wash, float grain)
+{
+    // Bend each lateral vein into the tissue between the split margins.
+    const float x = std::abs(u - 0.5f) / 0.46f;
+    const float y = (v - 0.24f) / 0.71f - 0.225f * x * x;
+    const float shoulder = 0.266f * std::sin(3.92f * x);
+    float t = y;
+    for (int i = 0; i < 3; ++i)
+        t = Clamp01(t + (y + shoulder * (1 - t) * (1 - t) - t) / (1 + 2 * shoulder * (1 - t)));
+    const float rib = SmoothStep(0.026f - 0.017f * t, 0, x);
+    const float band = 5 * t + 0.55f;
+    const float vein = StrokeBand(band, 0.11f) * SmoothStep(0.86f, 0.09f, x);
+    const float ridge = 0.063f * std::cos(kTurn * (band + 0.095f));
+    const float paint = 0.88f + ridge + 0.091f * wash + 0.037f * grain;
+    return {paint + 0.17f * rib + 0.13f * vein, 0.54f + ridge + 0.08f * rib, 0.69f,
+            0.23f * vein - 0.24f * x};
+}
+
 Stroke Blade(Paint paint, float u, float v, float wash, float grain, float detail, uint32_t seed, int specimen)
 {
+    if ((specimen == 8 || specimen == 44 || specimen == 34 || specimen == 98) && paint == Paint::Leaf)
+        return IvyLeaf(u, v, wash, grain);
+    if (specimen == 17 && paint == Paint::Leaf)
+        return SplitLeaf(u, v, wash, grain);
     if (specimen == 12 && paint == Paint::Grass)
         return BananaGrain(u, v, detail, seed);
     if ((specimen == 14 || specimen == 24) && paint != Paint::Pine)
@@ -413,8 +508,7 @@ Stroke Blade(Paint paint, float u, float v, float wash, float grain, float detai
 
     // Fan the main veins from a common petiole on a heart-shaped leaf.
     // Fine leaflets keep a single pale spine and shallow side folds.
-    const bool fanLeaf = specimen == 8 || specimen == 16 || specimen == 30 || specimen == 34 ||
-                         specimen == 44 || specimen == 92 || specimen == 97;
+    const bool fanLeaf = specimen == 16 || specimen == 30 || specimen == 92 || specimen == 97;
     const bool leaflet = specimen == 7 || specimen == 10 || specimen == 17 || specimen == 31 ||
                          specimen == 46 || specimen == 60 || specimen == 70 || specimen == 82;
     const float slope = fanLeaf ? 0.42f : leaflet ? 1.19f : 0.74f;
@@ -565,6 +659,86 @@ Stroke Mushroom(Paint paint, float u, float v, float wash, float grain, float de
             Lerp(1.6f * drag + 0.65f * rim, 0.23f - 0.2f * fleck.Light, spot), spot, halo};
 }
 
+// A broken fissure with a lit upper lip. The flanks change direction at
+// different depths, and the opening narrows to a hairline at either end.
+float StoneFissure(float u, float v, uint32_t seed)
+{
+    const float x = u * 6.1f;
+    const float y = v * 5.2f;
+    const int column = int(std::floor(x)), row = int(std::floor(y));
+    float result = 0;
+    for (int j = row - 1; j <= row + 1; ++j)
+        for (int i = column - 1; i <= column + 1; ++i)
+        {
+            const float size = ValueLatticeHash(i, j, seed);
+            const float t = (y - j - ValueLatticeHash(i, j, seed + 1)) / (0.32f + 0.63f * size);
+            if (std::abs(t) >= 0.5f)
+                continue;
+            const float slope = 0.093f + ValueLatticeHash(i, j, seed + 2) * 0.94f;
+            const float bend = 0.17f - 0.51f * ValueLatticeHash(i, j, seed + 3);
+            const float center = i + ValueLatticeHash(i, j, seed + 4) - slope * t +
+                                 bend * (std::abs(t + 0.19f) - 1.57f * std::abs(t - 0.039f) + std::abs(t - 0.16f));
+            const float width = 0.007f + (0.009f + size * 0.031f) * (1 - 2 * std::abs(t));
+            const float d = x - center;
+            const float shadow = SmoothStep(width * 1.39f, width * 0.23f, std::abs(d));
+            const float glint = SmoothStep(width * 1.94f, 0.0f, std::abs(d - 1.52f * width));
+            const float tip = SmoothStep(0.5f, 0.19f, std::abs(t));
+            result += (glint * 0.86f - shadow) * tip * (0.23f + 0.77f * size);
+        }
+    return result;
+}
+
+// Fractures break the outcrop into short, overlapping facets. Offset
+// the two layers of cuts so their ends and highlights never line up.
+Stroke WoodlandStone(float u, float v, float detail, uint32_t seed)
+{
+    const float along = 1 + 0.59f * u - 0.81f * v;
+    const float across = 0.59f * v + 0.81f * u;
+    const float tooth = ValueNoise2D(along * 57, across * 103, seed + 3) - 0.5f;
+    const float wash = ValueNoise2D(along * 5, across * 11, seed + 2) - 0.5f;
+    const float x = 9.3f * along + 0.081f * wash;
+    const float y = 12.7f * across + 0.036f * tooth;
+    const int column = int(std::floor(x + 0.5f));
+    const int row = int(std::floor(y + 0.5f));
+    float closest = 8, second = 8, plane = 0, nextPlane = 0, slope = 0;
+    for (int j = row - 1; j <= row + 1; ++j)
+        for (int i = column - 1; i <= column + 1; ++i)
+        {
+            const float dx = x - i + (ValueLatticeHash(i, j, seed) - 0.5f) * 0.86f;
+            const float dy = y - j + (ValueLatticeHash(i, j, seed + 1) - 0.5f) * 0.83f;
+            const float d = dx * dx + dy * dy;
+            if (d >= second)
+                continue;
+            const float tilt = dy * 0.78f - dx * 0.36f;
+            const float value = ValueLatticeHash(i, j, seed + 4) - 0.5f + 0.42f * tilt;
+            if (d < closest)
+            {
+                nextPlane = plane;
+                second = closest;
+                closest = d;
+                slope = tilt;
+                plane = value;
+            }
+            else
+            {
+                nextPlane = value;
+                second = d;
+            }
+        }
+    plane = Lerp(plane, nextPlane, 0.5f * SmoothStep(0.072f, 0.0f, second - closest));
+    const float lip = SmoothStep(0.13f, 0.046f, second - closest) * SmoothStep(0.0f, 0.031f, second - closest) * slope;
+    const float sliver = Gouge(across + along * 0.31f, along, 32, 13, seed + 6);
+    const float strike = Gouge(across - along * 0.34f, along, 93 * detail, 34 * detail, seed + 11);
+    const float chip = BarkPlate(across - 0.21f * along, along, 48 * detail, 21, seed + 17);
+    const float flake = ValueNoise2D(along * 73 * detail, across * 146 * detail, seed + 8) - 0.5f;
+    const float cut = StoneFissure(u, v, seed + 31);
+    const float ochre = SmoothStep(0.21f, 0.71f, wash + 0.21f * plane + 0.34f * flake);
+    const float brush = 0.087f * tooth + 0.096f * flake;
+    const float edge = 0.24f * lip + 0.072f * sliver + 0.082f * strike + 0.078f * chip + 0.72f * cut;
+    return {0.945f + 0.29f * plane + 0.11f * wash + brush + edge, 0.50f + 0.016f * plane + 0.049f * edge,
+            0.88f - 0.09f * plane, 0.32f * ochre + 0.092f * plane - 0.061f, ochre};
+}
+
 Stroke PaintSurface(Paint paint, float u, float v, float detail, uint32_t seed, bool caverns, int specimen)
 {
     const float wash = Grain(u, v * 5, 6, seed + 3);
@@ -587,6 +761,8 @@ Stroke PaintSurface(Paint paint, float u, float v, float detail, uint32_t seed, 
         return MossPile(u, v, wash, grain, detail, seed, specimen);
     case Paint::Stone:
     {
+        if (specimen == 6 || specimen == 99)
+            return WoodlandStone(u, v, detail, seed);
         const float plane = u - 0.53f * v + 0.13f * wash + 0.026f * grain;
         const float strata = Grain(Fract(plane), v * 2.4f, 12, seed);
         const float chips = Grain(Fract(plane), v * 9, 41 * detail, seed + 2);
@@ -630,6 +806,13 @@ Stroke PaintSurface(Paint paint, float u, float v, float detail, uint32_t seed, 
     }
     case Paint::Stem:
     {
+        if (specimen == 8)
+        {
+            const float ridge = std::cos(kTurn * (24 * u + 0.084f * wash));
+            const float stroke = Brush(u * 7 + 0.023f * wash, v, detail, seed + 6);
+            const float paint = 0.82f + 0.135f * ridge + 0.23f * stroke;
+            return {paint, 0.50f + 0.063f * ridge, 0.73f, 0.33f * ridge};
+        }
         const float drag = Brush(u + 0.067f * wash, 0.61f * v, detail, seed + 6);
         const float fiber = SmoothStep(0.06f, 0.29f, drag + 0.16f * grain);
         return {0.88f + 0.18f * wash + 0.23f * drag + 0.069f * fiber + 0.041f * grain,
@@ -717,6 +900,18 @@ void PaintRelief(GeneratedTextureSet& maps, uint32_t size, bool illustration, fl
 }
 
 } // namespace
+
+float StoneStrokes(float u, float v, uint32_t seed)
+{
+    // Short, broken marks pick out the top of a chip. Their direction
+    // turns away from the fracture at the bevel of the stone.
+    const float along = 1 + 0.57f * u - 0.82f * v;
+    const float across = 0.82f * u + 0.57f * v;
+    const float edge = Gouge(across + 0.21f * along, along, 79, 19, seed);
+    const float tooth = Gouge(across - 0.18f * along, along, 158, 53, seed + 3);
+    const float dry = ValueNoise2D(along * 251, across * 619, seed + 7);
+    return 0.43f * edge + 0.25f * tooth + (dry - 0.5f) * (0.25f + 0.57f * std::abs(edge));
+}
 
 float BarkStrokes(float across, float along, float detail, uint32_t seed)
 {
@@ -815,7 +1010,10 @@ void VegetationPaint::Generate(GeneratedTextureSet& maps, bool pixel, const Gene
                 used[y * kTiles + x] = true;
             }
     }
-    const uint32_t size = pixel ? std::max(32u, m_TileSize / 4) : m_TileSize;
+    // A continuous stone strip spans half a boulder. Supersample the
+    // illustration to retain chipped edges at close range.
+    const bool ledge = illustration && (m_Specimen == 6 || m_Specimen == 99);
+    const uint32_t size = pixel ? std::max(32u, m_TileSize / 4) : ledge ? m_TileSize * 2 : m_TileSize;
     const uint32_t extent = size * kTiles;
     maps = {};
     maps.Albedo = Atlas("vegetation_albedo", true, extent);
@@ -848,13 +1046,25 @@ void VegetationPaint::Generate(GeneratedTextureSet& maps, bool pixel, const Gene
                     across = Fract(std::atan2(v - 0.5f, u - 0.5f) / kTurn + 1);
                     along = Clamp01(Vector2{u - 0.5f, v - 0.5f}.Length() * 2);
                 }
-                const Stroke stroke = m_CherryGrove && paint == Paint::Spots ? CrackedCap(u, v, m_Seed) :
+                Stroke stroke = m_CherryGrove && paint == Paint::Spots ? CrackedCap(u, v, m_Seed) :
                                       m_CherryGrove && paint == Paint::Petal ? Blossom(u, v, m_Seed) :
                                       m_Redwoods && paint == Paint::Bark ? RedwoodBark(u, v, m_BrushDetail, m_Seed) :
                                       m_Oak && paint == Paint::Rings ? Stroke{0.97f + 0.12f * Grain(u, v * 3, 11, m_Seed), 0.51f, 0.69f} :
                                       m_Oak && paint == Paint::Leaf ? OakLeaf(u, v, m_BrushDetail, m_Seed) :
+                                      m_Specimen == 45 && paint == Paint::Bark ? CherryBark(u, v, m_BrushDetail, m_Seed) :
                                       (m_Oak || m_CherryGrove) && paint == Paint::Bark ? OakBark(u, v, m_BrushDetail, m_Seed) :
                                       PaintSurface(paint, across, along, m_BrushDetail, m_Seed + tile, m_Caverns, m_Specimen);
+                if (paint == Paint::Bark && m_Canopy && !m_Oak && m_Specimen != 45)
+                {
+                    // Preserve the long fibers under a shorter layer of broken
+                    // pigment. V covers the full length of the growth axis.
+                    const float slant = m_Redwoods ? 0.14f : 0.29f;
+                    const float chip = BarkFlake(u + slant * v, v, 19, 13, m_Seed + 47);
+                    const float cut = BarkFlake(u - slant * v, v, 37, 21, m_Seed + 51);
+                    const float facets = 0.34f * chip + 0.23f * cut;
+                    stroke.Value = 0.84f + 0.77f * (stroke.Value - 0.84f) + facets;
+                    stroke.Height = 0.51f + 0.46f * (stroke.Height - 0.51f) + 0.093f * facets;
+                }
                 float tone = Clamp01(0.92f + m_Contrast * (stroke.Value - 0.92f));
                 if (paint == Paint::Bark && m_Canopy && !illustration)
                 {
@@ -865,9 +1075,15 @@ void VegetationPaint::Generate(GeneratedTextureSet& maps, bool pixel, const Gene
                     // Broad oak plates carry fewer cross cuts than splintered redwood.
                     tone = Clamp01(tone + (m_Oak ? 0.21f : 1.0f) * (0.29f * cut + 0.19f * tooth));
                 }
+                if (!illustration && !pixel && (m_Specimen == 6 || m_Specimen == 99) && paint == Paint::Stone)
+                    tone = Clamp01(tone + 0.31f * StoneStrokes(u, v, m_Seed));
                 if (pixel)
                     tone = std::round(tone * 7) / 7;
                 ColorSRGB pigment{1, 1, 1};
+                if ((m_Specimen == 6 || m_Specimen == 99) && paint == Paint::Stone)
+                    pigment = Mix({0.92f, 0.94f, 1}, {1, 0.91f, 0.81f}, stroke.Fleck);
+                if (m_Specimen == 8 && paint == Paint::Leaf)
+                    pigment = Mix({0.52f, 0.91f, 1}, {1, 1, 0.59f}, stroke.Fleck);
                 if (m_Oak && paint == Paint::Leaf)
                 {
                     const float spring = Clamp01(stroke.Fleck + stroke.Halo + 0.39f * m_Influence);

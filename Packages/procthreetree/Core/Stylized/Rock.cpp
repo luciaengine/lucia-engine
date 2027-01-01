@@ -1,5 +1,8 @@
 #include "PlantBuilder.h"
 
+#include "Mathematics/BezierCurve.h"
+#include "Noise/ValueNoise2D.h"
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -58,113 +61,104 @@ void MossTuft(PlantBuilder& b, Vector3 base, float length, float lean, uint32_t 
     strand(-0.13f, turn - 0.43f, 0.55f + 0.21f * fan, 0.072f, 0.15f, light);
 }
 
-// A cushion is one growing surface. The nap follows its shoulder and
-// keeps the same light field and wind phase as the fibers beside it.
-void PlantBuilder::MossCushion(Vector3 center, Vector3 radii, float lean, uint32_t shade, uint32_t light)
+// A star of leafy shoots shares one attachment and wind phase. The outer
+// shoots bend under their own weight while the new ones curl into the light.
+void PlantBuilder::MossCushion(Vector3 center, Vector3 radii, float lean, uint32_t shade, uint32_t light, Vector3 face)
 {
     Begin(Paint::Moss, shade);
     const auto dark = m_Color;
     Tint(light);
     const auto sun = m_Color;
     auto& mesh = m_Asset.Foliage;
-    const float phase = kTurn * m_Phase;
-    const float pendant = std::clamp(radii.y / radii.z - 1.0f, 0.0f, 1.0f);
-    const float twist = Random(-0.31f, 0.39f);
-    const float tilt = Random(-0.13f, 0.18f);
-    const auto fiber = [&](float angle, float t, float lift, float offset, float glint, Vector2 uv, float flex) {
-        const float a = angle + twist * t;
-        const float x = std::cos(a), z = std::sin(a);
-        const float arc = t * (0.25f * kTurn);
-        // Strands keep falling past the lip while the bank curves back underneath.
-        const float fall = std::max(0.0f, t - 0.81f);
-        const float skirt = flex > 0 ? fall : 0;
-        const float outward = t == 2 ? 0 : std::sin(arc) + 0.78f * skirt * skirt;
-        const float rise = std::cos(arc);
-        const float wave = 0.084f * std::sin(3 * a + phase) + 0.033f * std::cos(5 * a - phase);
-        // Long, hanging ends draw together below the shoulder.
-        const float taper = 1 - pendant * std::clamp((t - 0.55f) * 0.83f, 0.0f, 0.81f);
-        const float span = outward * (1 + wave + lift) * taper;
-        const float side = span * x - z * offset;
-        const float depth = span * z + x * offset;
-        const float bend = 0.56f * lean * (std::min(t, 1.0f) - 0.45f);
-        const float underside = flex == 0 && rise < 0 ? 0.72f - 0.26f * pendant : 1;
-        const float y = rise * (1 + lift) * underside + tilt * side + wave * outward * 0.43f - 0.60f * skirt;
-        const auto p = center + Vector3{radii.x * (side + bend), radii.y * y, radii.z * depth};
-
-        // Roll the normal from the crest to the skirt without a separate
-        // specular edge on each thin blade. A broad highlight follows the ridge.
-        const Vector3 normal{side * 0.49f - tilt, rise + 0.28f + skirt, depth * 0.63f};
-        const float key = std::clamp(0.29f + 0.67f * rise - 0.18f * side + 0.12f * wave + glint, 0.0f, 1.0f);
-        const float wash = std::clamp(0.83f + 0.31f * rise + glint, 0.47f, 1.21f);
-        m_Color = {std::lerp(dark.r, sun.r, key) * wash, std::lerp(dark.g, sun.g, key) * wash,
-                   std::lerp(dark.b, sun.b, key) * wash, 1};
-        Point(mesh, p, normal, uv, flex);
-    };
-
-    // Close the bank behind its shoots. Continue the shoulder into a
-    // shaded underside so no flat cut shows from below or between sprays.
-    const int sectors = 9 + int(13 * Detail);
-    const int rings = 5 + int(6 * Detail);
-    for (int i = 0; i <= rings; ++i)
-    {
-        const float v = float(i) / rings;
-        for (int j = 0; j <= sectors; ++j)
-        {
-            const float u = float(j) / sectors;
-            // Allocate fewer texels to the compressed shoulder of the underside.
-            const float along = v + 0.035f * std::sin(kTurn * v);
-            fiber(phase + kTurn * (j % sectors) / sectors, 2 * v, -0.119f, 0, -0.018f, {u, along}, 0);
-        }
-        if (i == 1 || i == rings)
-        {
-            // Each pole needs just one triangle per sector.
-            const auto first = static_cast<uint32_t>(mesh.Vertices.size()) - 2 * (sectors + 1);
-            for (int j = 0; j < sectors; ++j)
-            {
-                const auto a = first + j;
-                const auto b = a + sectors + 1;
-                if (i == 1)
-                    mesh.Indices.insert(mesh.Indices.end(), {a, b + 1, b});
-                else
-                    mesh.Indices.insert(mesh.Indices.end(), {a, a + 1, b});
-            }
-        }
-        else if (i)
-            Connect(mesh, sectors);
-    }
-
-    // Stagger the shoots radially and lift small families of them together.
-    // The short upper sprays overlap the longer hanging fringe.
-    const int count = std::max(14, int((23 + 99 * Detail) * Density));
-    const int rows = 3 + int(6 * Detail);
+    const auto seed = static_cast<uint32_t>(m_Phase * 16777216.0f);
+    const auto up = face.NormalizeOr(kUp);
+    const auto depth = Vector3::Cross({1, 0, 0}, up).NormalizeOr({0, 0, 1});
+    const auto right = Vector3::Cross(up, depth);
+    // Tiny accents on tree roots retain the same branching pattern with
+    // fewer shoots than the close-up study and ground colonies.
+    const bool root = m_Specimen < 99 && m_Specimen % 9 < 4;
+    const bool ground = center.y == 0 && !root;
+    const int count = root ? 12 + int(4 * Detail) : std::max(14, int((24 + 34 * Detail) * Density));
+    const int rows = 3 + int((root ? 3 : 5) * Detail);
     for (int i = 0; i < count; ++i)
     {
-        const float a = i * kGoldenAngle + phase + Random(-0.067f, 0.067f);
-        const float section = (i + 0.5f) / count;
-        const float start = 0.023f + 0.733f * section;
-        const float family = std::sin(a * 4 + phase);
-        const float length = Random(0.43f, 0.627f) + 0.047f * family + 0.063f * pendant;
-        const float spread = Random(0.029f, 0.056f);
-        const float curl = Random(-0.096f, 0.096f);
-        const float glint = Random(-0.08f, 0.081f);
-        const float u = Random(0.15f, 0.85f);
-        const float v = Random(0.017f, 0.27f);
+        // Keep the placement of the rest of the colony independent of LOD.
+        const auto jitter = [&](int channel) { return Noise::ValueLatticeHash(i, channel, seed); };
+        const float angle = kTurn * m_Phase + kGoldenAngle * i + 0.19f * (jitter(0) - 0.5f);
+        const float x = std::cos(angle), z = std::sin(angle);
+        const auto axis = right * x + depth * z;
+        const auto side = depth * x - right * z;
+        const float age = 0.12f + 0.88f * jitter(1);
+        const float reach = ground ? 0.32f + 0.36f * age : 0.49f + 0.44f * age;
+        // A creeping colony roots along a patch of soil. On a hanging
+        // runner the same shoots radiate from a single attachment.
+        const float distance = ground ? std::sqrt(jitter(44)) : 0;
+        const auto origin = center + (right * (radii.x * x * 0.91f) + depth * (radii.z * z * 0.73f)) * distance;
+        const auto along = (right * (radii.x * x) + depth * (radii.z * z)) * reach;
+        const float length = along.Length();
+        const float curl = (jitter(2) - 0.5f) * 0.29f;
+        const float fall = age * (0.31f + 0.34f * jitter(3));
+        const float spread = (root ? 0.064f : ground ? 0.078f : 0.015f) + 0.013f * jitter(4);
+        const float glint = 0.235f * (jitter(5) - 0.5f);
+        const float u = 0.19f + jitter(6) * 0.62f;
+        const float v = 0.04f + jitter(7) * 0.17f;
+        const float scale = 0.44f + 0.21f * reach;
+        const auto point = [&](float t, float offset, float lightBias) {
+            const float arch = 4 * t * (1 - t);
+            const float rise = ground ? (0.71f - 0.11f * distance + 0.18f * jitter(45)) * t + 0.22f * arch :
+                                        (0.19f - 0.23f * age) * t + 0.092f * arch;
+            const auto p = origin + along * (t + 0.073f * arch) + side * (length * (curl * arch + offset))
+                         + right * (radii.x * lean * 0.21f * t) + (up * rise - kUp * (fall * t * t)) * radii.y;
+            const auto normal = up * (1 - 0.64f * t) + axis * (0.49f * t) + kUp * 0.23f;
+            const float key = ground ? std::clamp(0.045f + glint + (0.63f + 0.26f * m_Phase) * t + 0.11f * arch, 0.0f, 1.0f) :
+                std::clamp(0.83f + glint + lightBias + 0.13f * arch
+                - (age * 0.52f + 0.37f + 0.11f * axis.x - 0.21f * axis.y) * t, 0.068f, 1.0f);
+            const float wash = 1.02f + glint - 0.24f * age * t;
+            m_Color = {std::lerp(dark.r, sun.r, key) * wash, std::lerp(dark.g, sun.g, key) * wash,
+                       std::lerp(dark.b, sun.b, key) * wash, 1};
+            Point(mesh, p, normal, {u + offset * scale, v + t * scale}, std::min(0.21f, length * 2.4f) * t * t);
+        };
+
         ++m_Asset.Stats.Leaves;
-        for (int j = 0; j <= rows; ++j)
+        const auto start = static_cast<uint32_t>(mesh.Vertices.size());
+        point(0, 0, 0);
+        for (int j = 1; j < rows; ++j)
         {
             const float t = float(j) / rows;
-            const float arch = 4 * t * (1 - t);
-            const float lift = -0.139f + t * (0.198f + 0.061f * family) + arch * (0.099f + curl * 0.26f);
-            const float width = spread * (0.17f + 0.87f * std::min(t * 3.0f, 1.0f) + 0.11f * arch) * (1 - 0.958f * t * t);
-            for (float side : {-1.0f, 1.0f})
-            {
-                const float across = side * width;
-                const Vector2 uv{u + across * 0.51f, v + t * length * 0.91f};
-                fiber(a + curl * arch, start + length * t, lift, across, glint - across * 0.31f,
-                      uv, 0.23f * t * t);
-            }
-            if (j)
+            const float width = spread * 4 * t * (1 - t);
+            point(t, -width, 0.045f);
+            point(t, width, -0.035f);
+            if (j == 1)
+                mesh.Indices.insert(mesh.Indices.end(), {start, start + 2, start + 1});
+            else
                 Connect(mesh, 1);
+        }
+        const auto tip = static_cast<uint32_t>(mesh.Vertices.size());
+        point(1, 0, 0);
+        mesh.Indices.insert(mesh.Indices.end(), {tip - 2, tip - 1, tip});
+
+        // A leaflet forks from one vertex on the central shoot. It shares
+        // that attachment under wind and has its own curved, tapered blade.
+        for (int j = 1; j < rows - (root ? 1 : 0); ++j)
+        {
+            const float t = float(j) / rows;
+            const float width = spread * 4 * t * (1 - t);
+            for (int k = 0; k < 2; ++k)
+            {
+                const float sign = k ? 1.0f : -1.0f;
+                const float size = (0.73f + 0.49f * jitter(8 + 2 * j + k)) * (1 - 0.39f * t);
+                const float span = size * (0.076f + 0.063f * jitter(30 + j));
+                const float end = std::min(t + 0.29f * size, 1.0f);
+                const float mid = std::lerp(t, end, 0.42f);
+                const float offset = sign * (width + span * 0.63f);
+                const float feather = 0.035f * size;
+                const auto base = start + 2 * j - 1 + k;
+                const auto first = static_cast<uint32_t>(mesh.Vertices.size());
+                point(mid, offset - feather, 0.087f);
+                point(mid, offset + feather, 0.025f);
+                point(end, sign * (width + span), 0.11f);
+                mesh.Indices.insert(mesh.Indices.end(), {base, first + 1, first, first, first + 1, first + 2});
+            }
         }
     }
 }
@@ -174,36 +168,39 @@ void PlantBuilder::WoodlandMoss(Vector3 origin, Vector3 radii)
     const auto position = [&](float x, float y, float z) {
         return origin + Vector3{x * radii.x, y * radii.y, z * radii.z};
     };
-    const auto cushion = [&](Vector3 hub, float radius, float lean, bool shaded) {
-        const auto shade = shaded ? 0x4c5c0c : 0x758511;
-        const auto light = shaded ? 0x99ac15 : 0xe7ee33;
-        MossCushion(hub, Vector3{1.13f, 0.66f, 1.01f} * radius, lean, shade, light);
-    };
-
-    // High overlapping hummocks soften the ridge. Bend the spore stalks
-    // outward before they nod toward the ground.
-    const int count = 19 + int(7 * Density);
+    // Two ridges of overlapping stars with a shallow trough between them.
+    // The stalks rise from the same centers as the shoots.
+    const int count = 36 + int(22 * Density);
     for (int i = 0; i < count; ++i)
     {
-        const float angle = kGoldenAngle * i;
+        const float angle = kGoldenAngle * i + Random(-0.057f, 0.057f);
         const float r = std::sqrt(float(i) / count);
         const auto d = Around(angle, r, 0);
-        const auto hub = position(d.x, 0.24f * d.x + 0.29f * (1 - r * r), d.z);
-        const float radius = radii.x * Random(0.23f,0.33f);
-        cushion(hub, radius, 0.53f * d.x - 0.34f, d.z > 0.18f);
-        if (i % 4 == 0)
+        const float ridge = 0.063f * std::sin(7.7f * d.z - 1.4f * d.x - 1.2f);
+        const float height = 0.18f * d.x + 0.087f + 0.25f * (1 - r * r) + ridge;
+        const auto hub = position(d.x, height, d.z);
+        const float radius = radii.x * Random(0.244f, 0.359f);
+        const Vector3 face{0.68f * d.x - 0.23f, 1, 1.25f * d.z - 0.44f};
+        const bool shaded = ridge < -0.024f || d.z > 0.61f;
+        const float sweep = 0.4f * d.x - 0.42f;
+        // Creeping stems tether the mat to the rock even on the steep side.
+        const auto root = position(d.x * 0.66f, -0.31f, d.z * 0.69f);
+        Stem({root, hub}, radius * 0.068f, radius * 0.031f, 0x53610d, Paint::Moss, 4);
+        MossCushion(hub, Vector3{1.16f, 0.76f, 1.02f} * radius, sweep,
+                    0x40530b, shaded ? 0x90a313 : 0xf2fc49, face);
+        if (i % 2 || d.z < -0.49f)
             continue;
-        const float length = Random(0.35f, 0.65f) * radii.x;
-        const float lean = 0.49f * d.x + Random(-0.17f,0.12f);
+        const float length = Random(0.21f, 0.45f) * radii.x;
+        const float lean = 0.52f * d.x + Random(-0.26f, 0.23f);
         const auto crest = hub + Vector3{lean,1,0.08f} * length;
         const auto end = crest + Vector3{lean * 0.19f + 0.042f,-0.05f,-0.061f} * length;
         Stem({hub, hub + Vector3{lean * 0.31f,0.68f,0} * length, crest, end},
-               0.006f * radii.x, 0.003f * radii.x, 0x973b10, Paint::Stem, 7, 0.54f);
+               0.005f * radii.x, 0.0026f * radii.x, 0xa44614, Paint::Stem, 9, 0.54f);
         // The entire capsule rides on the stalk tip. Giving it another
         // flutter phase would tear it free even in a light breeze.
         auto& wind = m_Asset.Foliage.TexCoords1;
         const auto first = wind.size();
-        Oval(end, Vector3{0.016f, 0.029f, 0.017f} * radii.x, 0xe75a19, Paint::Fruit, 7, 0.54f);
+        Oval(end, Vector3{0.014f, 0.025f, 0.014f} * radii.x, 0xef621f, Paint::Fruit, 10, 0.54f);
         for (size_t j = first; j < wind.size(); j += 2)
         {
             wind[j] = wind[first - 2];
@@ -211,29 +208,57 @@ void PlantBuilder::WoodlandMoss(Vector3 origin, Vector3 radii)
         }
     }
 
-    // Only a few banks spill down the front. Leave strips of bare stone
-    // between them, with the longest tongue growing into the central cleft.
-    constexpr float drops[] = {0.31f, 0.13f, 0.33f, 0.67f, 0.33f, 0.14f, 0.28f, 0.16f, 0.10f};
+    // Fork the trailing stems over the lip and taper the shoots as each
+    // branch runs out. Keep the support narrow enough to show bare stone.
+    constexpr float drops[] = {0.21f, 0.10f, 0.25f, 0.49f, 0.71f, 0.18f, 0.23f, 0.13f, 0.10f};
     for (int j = 0; j < int(std::size(drops)); ++j)
     {
-        const float x = 0.227f * (j - 4);
-        const float drop = drops[j] * Random(0.86f,1.08f);
-        const int steps = 2 + int(drop * 7);
+        const float x = 0.237f * (j - 4) - 0.048f;
+        const float drop = drops[j] * Random(0.88f, 1.09f);
+        const int steps = 4 + int(drop * 12);
         const float edge = -0.91f + 0.36f * x * x;
-        std::vector<Vector3> runner{position(x, 0.21f * x, edge * 0.49f)};
+        std::vector<Vector3> runner{position(x * 0.72f, -0.17f, edge * 0.49f)};
+        const float drift = Random(-0.16f, 0.038f);
         for (int i = 0; i <= steps; ++i)
         {
             const float t = float(i) / steps;
-            const auto hub = position(x - t * 0.11f, 0.23f * x + 0.092f - t * drop,
-                                      edge - 0.41f * std::sqrt(t) - 0.21f * drop * t);
-            const float radius = radii.x * (0.21f - 0.127f * t * t);
-            runner.push_back(hub + Vector3{0,0,radius * 0.18f});
-            const float sweep = 0.36f * x - 0.24f + 0.25f * std::sin(4 * t + j);
-            const float taper = 1 - 0.32f * t;
-            const auto shape = Vector3{1.15f * taper, 0.71f + 0.99f * drop * t, taper};
-            MossCushion(hub, shape * radius, sweep, 0x475908, i > steps / 2 ? 0x939e12 : 0xd4e323);
+            const float wave = 0.04f * std::sin(5 * t + j);
+            const auto hub = position(x + t * drift + wave, 0.145f * x + 0.143f - t * drop,
+                                      edge - 0.38f * std::sqrt(t) - 0.19f * drop * t);
+            runner.push_back(hub);
+            const float radius = radii.x * (0.218f - 0.184f * t);
+            const float sweep = 0.41f * x - 0.37f + 7 * wave;
+            const Vector3 face{0.46f * x, 0.93f - 1.75f * t, -1};
+            const auto light = t > 0.48f ? 0x91a012 : 0xc8d925;
+            // The growing tip is a tapering feather, with short alternating
+            // leaves pointed down the runner instead of a terminal rosette.
+            if (t > 0.73f)
+            {
+                auto& wind = m_Asset.Foliage.TexCoords1;
+                const size_t first = wind.size();
+                for (int k = 0; k < 8; ++k)
+                {
+                    const float length = radius * Random(0.75f, 1.36f);
+                    const auto tip = hub + Around(k * kGoldenAngle + i, length * 0.58f, -length);
+                    Leaf(hub, tip, 0.056f * length, k % 2 ? light : 0x667509, Paint::Moss, length * 0.16f);
+                }
+                for (size_t v = first; v < wind.size(); v += 2)
+                {
+                    wind[v] *= 0.14f * (1 - 0.58f * t);
+                    wind[v + 1] = wind[first + 1];
+                }
+                continue;
+            }
+            MossCushion(hub, Vector3{1.16f, 0.86f, 1} * radius, sweep, 0x435509, light, face);
+            if (i > 0 && i < steps && i % 2)
+            {
+                const float side = (i + 2 * j) % 4 == 1 ? -1.0f : 1.0f;
+                const auto fork = hub + Vector3{0.71f * side, -0.56f, -0.19f} * radius;
+                Stem({hub, fork}, radius * 0.074f, radius * 0.026f, 0x52670d, Paint::Moss, 4);
+                MossCushion(fork, Vector3{0.62f, 0.49f, 0.54f} * radius, side, 0x394909, light, face);
+            }
         }
-        Stem(runner, radii.x * 0.107f, radii.x * 0.028f, 0x63740c, Paint::Moss, 9, 0.065f);
+        Stem(runner, radii.x * 0.007f, radii.x * 0.001f, 0x758308, Paint::Moss, 5);
     }
 }
 
@@ -244,25 +269,59 @@ void PlantBuilder::Crag(Vector3 foot, Vector3 span, uint32_t color, float lean, 
     Mesh& mesh = m_Asset.Wood;
     Begin(Paint::Stone, color);
     const ColorLinear pigment = m_Color;
-    const float phase = Random(0, kTurn);
-    const float slope = Random(-0.15f, 0.15f);
+    const bool woodland = m_Specimen == 6 || (m_Specimen == 99 && span.y > 0.5f);
     const Vector3 peak = foot + Vector3{lean, span.y, 0};
     std::array<Fracture, kMaxCorners> ribs{};
-    // Consume a fixed number of samples so mesh detail never moves the next stone.
     std::array<std::array<float, 8>, kMaxCorners> lighting{};
-    for (int i = 0; i < kMaxCorners; ++i)
+    const auto shape = [&](auto& ring) {
+        const float phase = Random(0, kTurn);
+        const float slope = Random(-0.15f, 0.15f);
+        // Consume a fixed number of samples so mesh detail never moves the next stone.
+        for (int i = 0; i < kMaxCorners; ++i)
+        {
+            for (auto& plane : lighting[i])
+                plane = Random(0.85f, 1.07f);
+            const float angle = phase - kTurn * (i + Random(-0.15f, 0.15f)) / sides;
+            const Vector3 rim = Vector3{span.x * std::cos(angle), 0, span.z * std::sin(angle)} * Random(0.82f, 1.09f);
+            const float bevel = Random(0.11f, 0.24f);
+            const float seam = Random(0.54f, 0.76f) + std::cos(angle) * slope;
+            auto& rib = ring[i];
+            rib.Base = foot + rim * Random(0.77f, 0.98f);
+            rib.Heel = foot + (peak - foot) * bevel + rim;
+            rib.Shoulder = foot + (peak - foot) * seam + rim * Random(0.78f, 1.0f);
+            rib.Lip = foot + (peak - foot) * (0.95f + slope * std::cos(angle) * 0.4f) + rim * crown;
+            if (woodland)
+            {
+                // A chipped shelf projects from the shady edge of the mat.
+                rib.Shoulder = foot + (peak - foot) * (0.13f + seam * 0.86f + 0.074f * std::cos(angle * 2.0f)) + rim * (0.95f + 0.053f * std::cos(angle * 3));
+                rib.Lip = rib.Lip + rim * 0.017f;
+                rib.Heel.x -= span.x * 0.071f;
+                rib.Heel.y = std::lerp(foot.y, rib.Heel.y, 0.81f);
+                rib.Shoulder.x -= 0.053f * span.x;
+                rib.Shoulder.z = std::lerp(foot.z, rib.Shoulder.z, 0.948f);
+            }
+        }
+    };
+    shape(ribs);
+    if (m_Specimen == 6)
     {
-        for (auto& plane : lighting[i])
-            plane = Random(0.85f, 1.07f);
-        const float angle = phase - kTurn * (i + Random(-0.15f, 0.15f)) / sides;
-        const Vector3 rim = Vector3{span.x * std::cos(angle), 0, span.z * std::sin(angle)} * Random(0.82f, 1.09f);
-        const float bevel = Random(0.11f, 0.24f);
-        const float seam = Random(0.54f, 0.76f) + std::cos(angle) * slope;
-        auto& rib = ribs[i];
-        rib.Base = foot + rim * Random(0.77f, 0.98f);
-        rib.Heel = foot + (peak - foot) * bevel + rim;
-        rib.Shoulder = foot + (peak - foot) * seam + rim * Random(0.78f, 1.0f);
-        rib.Lip = foot + (peak - foot) * (0.95f + slope * std::cos(angle) * 0.4f) + rim * crown;
+        // Combine the lower outcrop with the main ledge before meshing.
+        // Retaining both growth samples also preserves the spore positions.
+        std::array<Fracture, kMaxCorners> toe{};
+        Begin(Paint::Stone, color);
+        shape(toe);
+        for (int i = 0; i < sides; ++i)
+        {
+            auto& rib = ribs[i];
+            const auto d = rib.Base - foot;
+            const float left = std::clamp(-1.13f * d.x / span.x - 0.41f * d.z / span.z, 0.0f, 1.0f);
+            const float weight = left * left * (3 - 2 * left);
+            const float reach = (toe[i].Heel - foot).Length() * weight;
+            rib.Base = rib.Base + Vector3{-0.21f, 0, -0.024f} * reach;
+            rib.Heel = rib.Heel + Vector3{-0.19f, 0.045f, -0.031f} * reach;
+            rib.Shoulder = rib.Shoulder + Vector3{-0.14f, -0.15f, -0.029f} * reach;
+            rib.Lip.y = std::lerp(rib.Lip.y, foot.y + span.y * 0.79f, weight);
+        }
     }
     // Unfold each wall from the bottom edge through its bevels. Using the
     // physical lengths keeps thin shelves and long leaning crystals at the
@@ -271,6 +330,101 @@ void PlantBuilder::Crag(Vector3 foot, Vector3 span, uint32_t color, float lean, 
     {
         return Vector3{delta.x * m_Spread, delta.y * m_Size, delta.z * m_Size};
     };
+    if (woodland)
+    {
+        // Round the weathered ledge along and across the ribs. Both
+        // strips evaluate the identical surface and normals at their
+        // shared edges. Split the UVs only on the two side ridges.
+        int start = 0;
+        for (int i = 1; i < sides; ++i)
+            if (ribs[i].Heel.x > ribs[start].Heel.x)
+                start = i;
+        const int steps = 3 + int(Detail * 5);
+        const int rows = 3 * steps;
+        const auto surface = [&](int col, int row) {
+            const int i = col / steps;
+            const float u = float(col % steps) / steps;
+            const int j = std::min(row / steps, 2);
+            const float v = float(row - j * steps) / steps;
+            const auto edge = [&](int index) {
+                const auto& rib = ribs[(index + sides) % sides];
+                const Vector3 knots[] = {rib.Base, rib.Base, rib.Heel, rib.Shoulder, rib.Lip, peak};
+                return Math::CatmullRom(knots[j], knots[j+1], knots[j+2], knots[j+3], v);
+            };
+            auto point = Math::CatmullRom(edge(i-1), edge(i), edge(i+1), edge(i+2), u);
+            point.y = std::max(foot.y, point.y);
+            return point;
+        };
+        const auto tint = [&](Vector3 point, Vector3 normal) {
+            const float h = (point.y - foot.y) / span.y;
+            const float exposure = (0.53f + 0.41f * h) * (0.85f + 0.47f * std::max(0.0f, normal.y));
+            m_Color = {pigment.r * exposure, pigment.g * exposure, pigment.b * (exposure + 0.056f * (1 - h)), 1};
+        };
+        const int half = sides / 2;
+        for (int back = 0; back < 2; ++back)
+        {
+            const int columns = (back ? sides - half : half) * steps;
+            const auto column = [&](int x) { return ((start + back * half) * steps + x) % (sides * steps); };
+            std::vector<float> run(columns + 1);
+            for (int i = 1; i <= columns; ++i)
+                run[i] = run[i - 1] + scaled(surface(column(i), steps) - surface(column(i - 1), steps)).Length();
+            const auto first = static_cast<uint32_t>(mesh.Vertices.size());
+            std::vector<float> rise(columns + 1);
+            for (int j = 0; j <= rows; ++j)
+            {
+                for (int i = 0; i <= columns; ++i)
+                {
+                    const int col = column(i);
+                    const auto point = surface(col, j);
+                    const auto below = j ? surface(col, j - 1) : point;
+                    const auto above = j < rows ? surface(col, j + 1) : point;
+                    const auto around = surface(column(i + 1), j) - surface(column(i - 1), j);
+                    auto n = Vector3::Cross(around, above - below).NormalizeOr(kUp);
+                    if (j == rows)
+                        n = (n + kUp * 1.42f).NormalizeOr(kUp);
+                    tint(point, n);
+                    rise[i] += scaled(point - below).Length();
+                    const float u = 0.02f + 0.96f * run[i] / run.back();
+                    Point(mesh, point, n, {u, 0}, 0);
+                    mesh.Vertices.back().TexCoords[1] = rise[i];
+                }
+                if (j)
+                    Connect(mesh, columns);
+            }
+            const float v0 = (back != (foot.x < -0.02f)) ? 0.52f : 0.02f;
+            for (int i = 0; i <= columns; ++i)
+                for (int j = 0; j <= rows; ++j)
+                {
+                    auto& v = mesh.Vertices[first + j * (columns + 1) + i].TexCoords[1];
+                    v = (1.02f + 0.96f * (v0 + 0.46f * v / rise[i])) * 0.25f;
+                }
+            // Carry the rim normals into the cap, with a planar chart
+            // so the last ring of stone never collapses to a texture line.
+            for (int j : {0, rows})
+            {
+                const auto origin = j ? peak : foot;
+                const auto axis = j ? kUp : kUp * -1;
+                const auto base = static_cast<uint32_t>(mesh.Vertices.size());
+                tint(origin, axis);
+                Point(mesh, origin, axis, {0.5f, 0.5f}, 0);
+                for (int i = 0; i <= columns; ++i)
+                {
+                    const auto point = surface(column(i), j);
+                    const auto& p = mesh.Vertices[first + j * (columns + 1) + i].Normal;
+                    const Vector3 n{p[0] * m_Spread / m_Size, p[1], p[2]};
+                    tint(point, n);
+                    const float scale = 0.37f / std::max(span.x, span.z);
+                    Point(mesh, point, n, {0.5f + (point.x - origin.x) * scale, 0.5f + (point.z - origin.z) * scale}, 0);
+                    if (i)
+                    {
+                        const uint32_t v = base + i;
+                        mesh.Indices.insert(mesh.Indices.end(), {base, j ? v : v + 1, j ? v + 1 : v});
+                    }
+                }
+            }
+        }
+        return;
+    }
     const auto unfold = [&](StoneCorner a, StoneCorner b, Vector3 point)
     {
         const auto axis = scaled(b.Position - a.Position).NormalizeOr({1, 0, 0});
@@ -392,6 +546,19 @@ void MossFringe(PlantBuilder& b, Vector3 base, float size, float drop, uint32_t 
 }
 } // namespace
 
+void WoodlandGroundCover(PlantBuilder& b, Vector3 base, float size, uint32_t shade, uint32_t light)
+{
+    const int count = 6 + int(5 * b.Density);
+    for (int i = 0; i < count; ++i)
+    {
+        const float spread = std::sqrt(float(i) / count);
+        const auto d = Around(i * kGoldenAngle, spread, 0);
+        const float radius = size * b.Random(0.43f, 1.01f) * (1.1f - 0.41f * spread);
+        const auto node = Vector3{base.x, 0, base.z} + Vector3{d.x * 0.88f, 0, d.z * 0.68f} * size;
+        b.MossCushion(node, Vector3{1, 1.23f + 0.29f * std::cos(i * 2.71f), 0.92f} * radius, d.x, shade, light);
+    }
+}
+
 void GroundCover(PlantBuilder& b, Vector3 base, float size, uint32_t shade, uint32_t light, bool spores)
 {
     if (size >= 0.31f && base.y > size * 0.66f)
@@ -450,13 +617,14 @@ void ForestStone(PlantBuilder& b, int habitat)
     {
         b.WoodlandMoss(summit, {0.97f,0.69f,0.75f});
         b.WoodlandMoss({-1.03f,0.596f,-0.25f}, {0.46f,0.39f,0.47f});
+        WoodlandGroundCover(b, {0.66f, 0.051f, -0.92f}, 0.34f, 0x597922, 0xb5c92e);
     }
     else
     {
         GroundCover(b, summit, 0.87f, 0x627f23, 0xb5c92e, !garden);
         GroundCover(b, {-1.09f, height * 0.48f, -0.32f}, 0.46f, 0x467226, 0x9abb23);
+        GroundCover(b, {0.66f, 0.051f, -0.92f}, 0.34f, 0x597922, 0xb5c92e);
     }
-    GroundCover(b, {0.66f, 0.051f, -0.92f}, 0.34f, 0x597922, 0xb5c92e);
     Grass(b, {-0.41f, 0, -1.02f}, 0.36f, 0xb8cc33, 0x739023);
     if (garden)
     {
