@@ -13,6 +13,7 @@
 #include "Physics/PhysicsShapes.h"
 #include "Physics/PhysicsWorld.h"
 #include "PhysicsECS/Components/BoxColliderShape.h"
+#include "PhysicsECS/Components/CapsuleColliderShape.h"
 #include "PhysicsECS/Components/PhysicsBody.h"
 #include "PhysicsECS/Components/SphereColliderShape.h"
 #include "Types/Utf8.h"
@@ -35,6 +36,7 @@ class Spawns
     using Collider = Components::PhysicsCollider;
     using Sphere = Components::SphereColliderShape;
     using Box = Components::BoxColliderShape;
+    using Capsule = Components::CapsuleColliderShape;
     static constexpr std::string_view kPrefix = "@spawn/";
 
 public:
@@ -139,7 +141,7 @@ public:
         return true;
     }
 
-    bool Prepare(Scene& index, const Json& rows, const Json& requested, std::string& error)
+    bool Prepare(Scene& index, const Json& rows, const Json& requested, bool capsules, std::string& error)
     {
         if (!requested.is_object() || requested.size() > kLimit)
             return false;
@@ -161,6 +163,8 @@ public:
                 return false;
             const auto& name = recipe.at("name").get_ref<const std::string&>();
             if (!ValidName(name) || id != Key(name))
+                return false;
+            if (!capsules && recipe.contains("rigid") && recipe.at("rigid").contains("capsuleY"))
                 return false;
             if (existing.contains(id))
                 continue; // Start recreated it. Keep the receiver's handles and script references.
@@ -212,6 +216,8 @@ public:
         else if (const auto* box = m_World.GetComponent<Box>(entity))
             body->shape = m_Physics->CreateShape(Physics::BoxShapeDef{
                 {box->halfExtentsX, box->halfExtentsY, box->halfExtentsZ}}, scale);
+        else if (const auto* capsule = m_World.GetComponent<Capsule>(entity))
+            body->shape = m_Physics->CreateShape(Physics::CapsuleShapeDef{capsule->radius, capsule->halfHeight}, scale);
         if (!body->shape.IsValid())
             return false;
         Physics::BodySettings settings{};
@@ -263,7 +269,7 @@ private:
         {
             if (!body->initialized || !m_Physics || !m_Physics->IsBodyValid(body->body) ||
                 !SaveBody(entity, *body, recipe["rigid"]))
-                return Reject(error, "A runtime body needs a live dynamic box or sphere without a parent.");
+                return Reject(error, "A runtime body needs a live dynamic box, sphere or vertical capsule without a parent.");
             if (!MatchesCollider(entity, *body, *m_World.GetComponent<Components::Transform>(entity)))
                 return Reject(error, "A runtime collider does not match the object's shape and scale.");
         }
@@ -289,6 +295,12 @@ private:
         if (const auto* sphere = m_World.GetComponent<Sphere>(entity))
             return shape.Type == Physics::ContactShape::Kind::Sphere &&
                    matches(shape.Radius, sphere->radius * std::max({scale.x, scale.y, scale.z}));
+        if (const auto* capsule = m_World.GetComponent<Capsule>(entity))
+        {
+            const auto scaled = Physics::CapsuleShapeDef{capsule->radius, capsule->halfHeight}.Scaled(scale);
+            return shape.Type == Physics::ContactShape::Kind::Capsule &&
+                   matches(shape.Radius, scaled.radius) && matches(shape.Extent, scaled.halfHeight);
+        }
         const auto* box = m_World.GetComponent<Box>(entity);
         return box && shape.Type == Physics::ContactShape::Kind::Box &&
                matches(shape.Dimensions.x, box->halfExtentsX * scale.x) &&
@@ -318,6 +330,7 @@ private:
                 type != ECS::GetComponentTypeId<Components::LocalBounds>() &&
                 type != ECS::GetComponentTypeId<Body>() && type != ECS::GetComponentTypeId<Collider>() &&
                 type != ECS::GetComponentTypeId<Box>() && type != ECS::GetComponentTypeId<Sphere>() &&
+                type != ECS::GetComponentTypeId<Capsule>() &&
                 type != ECS::GetComponentTypeId<ECS::Disabled>() &&
                 type != ECS::GetComponentTypeId<ECS::DisabledInHierarchy>() &&
                 !ECS::ComponentRegistry::IsEnableStateTag(type))
@@ -328,7 +341,7 @@ private:
             return false;
         return m_World.HasComponent<Body>(entity) ||
                (!m_World.HasComponent<Collider>(entity) && !m_World.HasComponent<Box>(entity) &&
-                !m_World.HasComponent<Sphere>(entity));
+                !m_World.HasComponent<Sphere>(entity) && !m_World.HasComponent<Capsule>(entity));
     }
 
     bool SaveBody(Entity entity, const Body& body, Json& result) const
@@ -336,7 +349,12 @@ private:
         const auto* c = m_World.GetComponent<Collider>(entity);
         const auto* sphere = m_World.GetComponent<Sphere>(entity);
         const auto* box = m_World.GetComponent<Box>(entity);
-        if (!c || bool(sphere) == bool(box) || body.motionType != Physics::MotionType::Dynamic ||
+        const auto* capsule = m_World.GetComponent<Capsule>(entity);
+        // Jolt currently falls back to Y for other capsule axes. Never silently rotate a spawn.
+        if (!c || (int(sphere != nullptr) + int(box != nullptr) + int(capsule != nullptr)) != 1 ||
+            (capsule && (capsule->axis != static_cast<uint8>(Physics::CapsuleAxis::Y) ||
+                         !Size(capsule->radius) || !Size(capsule->halfHeight))) ||
+            body.motionType != Physics::MotionType::Dynamic ||
             m_World.HasComponent<Components::Parent>(entity) || body.childShapeCount ||
             c->overrideMaterial || !c->materialAsset.IsNull() || c->collisionGroup.groupId ||
             c->collisionGroup.subGroupId || c->belongsToMask != ~0u || c->collidesWithMask != ~0u ||
@@ -353,6 +371,8 @@ private:
                   {"spin", {body.angularVelocityX, body.angularVelocityY, body.angularVelocityZ}}};
         if (sphere)
             result["sphere"] = sphere->radius;
+        else if (capsule)
+            result["capsuleY"] = {capsule->radius, capsule->halfHeight};
         else
             result["box"] = {box->halfExtentsX, box->halfExtentsY, box->halfExtentsZ};
         return true;
@@ -387,6 +407,16 @@ private:
             if (!Scalar(data.at("sphere"), sphere.radius) || !Size(sphere.radius))
                 return false;
             m_World.AddComponentImmediate(entity, sphere);
+        }
+        else if (data.contains("capsuleY"))
+        {
+            const auto& dimensions = data.at("capsuleY");
+            Capsule capsule{};
+            if (!dimensions.is_array() || dimensions.size() != 2 ||
+                !Scalar(dimensions[0], capsule.radius) || !Size(capsule.radius) ||
+                !Scalar(dimensions[1], capsule.halfHeight) || !Size(capsule.halfHeight))
+                return false;
+            m_World.AddComponentImmediate(entity, capsule);
         }
         else
         {
