@@ -15,37 +15,38 @@
 
 .lucai-toolbar {
     height: auto;
-    min-height: 47px;
+    min-height: 36px;
     flex-shrink: 0;
     flex-direction: row;
     flex-wrap: wrap;
     align-content: center;
     align-items: center;
-    gap: 6px;
-    padding: 7px 8px;
+    column-gap: 6px;
+    row-gap: 4px;
+    padding: 4px 6px 3px 6px;
     overflow: hidden;
     border-bottom-width: 1px;
     border-color: var(--lucai-divider);
-    background-color: var(--lucai-side);
+    background-color: var(--lucai-background);
 }
 
-.lucai-view-group {
-    flex-direction: row;
-    align-items: center;
-    flex-shrink: 0;
-    gap: 4px;
-    padding: 2px;
-}
-
+.lucai-view-group,
 .lucai-tool-group {
     flex-direction: row;
+    flex-wrap: wrap;
     align-items: center;
     flex-shrink: 0;
-    gap: 3px;
+    min-width: 0;
+    max-width: 100%;
+    column-gap: 3px;
+    row-gap: 4px;
 }
 
 .lucai-toolbar-status {
     align-self: center;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
     font-size: var(--ui_font_size_small);
     color: var(--lucai-muted);
     white-space: nowrap;
