@@ -97,7 +97,7 @@ A load raises exactly one of `Revealed`, `Failed` and `Cancelled`, once. A load 
 
 ## Defer loading for disabled mesh renderers
 
-The loader normally prepares meshes and materials even for disabled renderers.
+The standalone Player normally prepares meshes and materials even for disabled renderers.
 If a native Player streams parts of a scene by enabling individual mesh renderers,
 it can defer those requests until each renderer is enabled.
 
@@ -113,10 +113,17 @@ binding on a later frame, so the mesh can take time to appear. Inactive entities
 with enabled renderers, explicit scene resources and assets needed by other
 components still load normally.
 
-The editor opens a scene before the game's native entry point can configure it.
-To use the same policy for editing and Play mode, start the editor with
-`GE_EDITOR_DEFER_DISABLED_RENDERERS=1`. The setting applies to every scene
-opened in that editor process. Leave it unset for the default eager loading.
+The Editor defers disabled mesh renderers by default in both edit mode and Play mode.
+Selecting an entity in the Hierarchy or Scene View requests its mesh and material
+without enabling the renderer. A group or range selection requests only the
+primary entity's renderer.
+
+The Editor can also defer a material override on a rigid mesh outside every
+active view. The mesh must have a known pose and bounds and cast no shadows.
+Moving the camera, changing the visible layers or selecting the mesh can
+request the material. The Editor checks deferred meshes in batches each frame.
+To restore eager loading for both cases, start the Editor with
+`GE_EDITOR_DEFER_DISABLED_RENDERERS=0`.
 
 ## Pause the world behind a loading cover
 

@@ -1,5 +1,6 @@
 #include "Engine/Rendering/SceneBuildPump.h"
 
+#include "ECSModules/Rendering/Systems/TransformHierarchySystem.h"
 #include "Engine/Rendering/ModelRenderSetup.h"
 
 namespace GameEngine
@@ -36,6 +37,13 @@ void SceneBuildPump::Reset()
 void SceneBuildPump::Begin(ECS::World& world, RenderServices& renderServices)
 {
     Reset();
+    if (GetDeferredOffscreenMaterialLoading())
+    {
+        // The last placement slice can publish parents after their children. Resolve the complete
+        // hierarchy once before testing visibility, even when the first frame has not run yet.
+        TransformHierarchySystem hierarchy;
+        hierarchy.Update(world, 0.0f);
+    }
     m_Batch = m_Resolves.EnqueueWorld(world, renderServices);
     m_Begun = true;
     if (!m_Resolves.IsBatchComplete(m_Batch))

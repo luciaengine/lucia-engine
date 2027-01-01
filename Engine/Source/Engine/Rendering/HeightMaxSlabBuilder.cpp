@@ -19,27 +19,23 @@ HeightMaxSlabData MakeConservativeFallback()
 
 HeightMaxSlabData DilateToroidal3x3(const HeightMaxSlabData& raw)
 {
+    constexpr size_t kDim = kHeightMaxSlabDimension;
+    constexpr size_t kLast = kDim - 1;
     HeightMaxSlabData dilated{};
-    constexpr int kDim = static_cast<int>(kHeightMaxSlabDimension);
-    constexpr int kMask = kDim - 1;
-    for (int y = 0; y < kDim; ++y)
+    for (size_t y = 0; y < kDim; ++y)
     {
-        const size_t rowOut = static_cast<size_t>(y) * kHeightMaxSlabDimension;
-        for (int x = 0; x < kDim; ++x)
-        {
-            uint8_t best = 0u;
-            for (int dy = -1; dy <= 1; ++dy)
-            {
-                const int ny = (y + dy + kDim) & kMask;
-                const size_t rowIn = static_cast<size_t>(ny) * kHeightMaxSlabDimension;
-                for (int dx = -1; dx <= 1; ++dx)
-                {
-                    const int nx = (x + dx + kDim) & kMask;
-                    best = std::max(best, raw[rowIn + static_cast<size_t>(nx)]);
-                }
-            }
-            dilated[rowOut + static_cast<size_t>(x)] = best;
-        }
+        const size_t above = (y == 0 ? kLast : y - 1) * kDim;
+        const size_t row = y * kDim;
+        const size_t below = (y == kLast ? 0 : y + 1) * kDim;
+        std::array<uint8_t, kDim> columns;
+        for (size_t x = 0; x < kDim; ++x)
+            columns[x] = std::max(raw[row + x], std::max(raw[above + x], raw[below + x]));
+
+        // Wrap the two edge columns explicitly so vector loads in the interior stay within one row.
+        dilated[row] = std::max(columns[kLast], std::max(columns[0], columns[1]));
+        for (size_t x = 1; x < kLast; ++x)
+            dilated[row + x] = std::max(columns[x - 1], std::max(columns[x], columns[x + 1]));
+        dilated[row + kLast] = std::max(columns[kLast - 1], std::max(columns[kLast], columns[0]));
     }
     return dilated;
 }

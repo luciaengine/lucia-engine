@@ -9,9 +9,11 @@
 #include "Core/Engine.h"
 #include "ECS/ECS.h"
 #include "Components/Rendering/LocalBounds.h"
+#include "Components/Rendering/MeshRenderer.h"
 #include "Components/Transform.h"
 #include "ECS/Components.h"
 #include "Editor/Settings/SceneViewSettings.h"
+#include "Engine/Rendering/SceneResolveService.h"
 #include "Types/Color.h"
 #include "Types/ColorUtils.h"
 #include "Mathematics/Geometry.h"
@@ -24,6 +26,27 @@ namespace SceneTools {
 using GameEngine::Components::LocalBounds;
 using GameEngine::Components::WorldTransform;
 using GameEngine::Mathematics::Vector3;
+
+void SelectedRenderer::Update(ECS::World& world, std::span<const ECS::EntityHandle> selection,
+                              Engine::Renderer::RenderServices& services, Engine::Renderer::SceneResolveService& resolves)
+{
+    // The last pick drives the transform tool. A group or range selection can span the whole scene.
+    const auto primary = selection.empty() ? ECS::EntityHandle{} : selection.back();
+    const auto* mesh = world.IsValid(primary) ? world.GetComponent<Components::MeshRenderer>(primary) : nullptr;
+    if (!mesh)
+    {
+        m_LastRequest.reset();
+        return;
+    }
+
+    const Request request{world.GetWorldId(), world.GetLifecycleResetGeneration(), primary,
+                          mesh->modelAssetGuid.ToGuid(), mesh->materialAssetGuid.ToGuid(),
+                          mesh->meshGpuHandleId, mesh->materialVariant};
+    if (m_LastRequest == request)
+        return;
+    m_LastRequest = request;
+    resolves.Enqueue(world, services, primary);
+}
 
 namespace
 {

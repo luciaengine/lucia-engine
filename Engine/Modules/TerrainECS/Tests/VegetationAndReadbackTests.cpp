@@ -5,6 +5,7 @@
 #include "ECS/WorldTemplateImplementations.inl"
 #include "TerrainECS/TrampledVegetationTrails.h"
 
+#include "Components/Terrain/Terrain.h"
 #include "Components/Transform.h"
 #include "ECS/World.h"
 
@@ -474,6 +475,44 @@ TEST(GpuTerrainReadbackQueueTests, NonFiniteHeightSamplesAndInvalidDescriptorsFa
     EXPECT_FALSE(hit);
     EXPECT_FLOAT_EQ(h, 7.0f);
     EXPECT_GE(queue.GetDiagnostics().NonFiniteQueries, 1u);
+}
+
+TEST(VegetationTrailsTests, AutomaticTrackingRequiresActiveTerrain)
+{
+    using namespace GameEngine;
+    ECS::World world;
+    const auto walker = world.CreateEntity();
+    world.AddComponentImmediate(walker, Components::WorldTransform{});
+    const auto terrain = world.CreateEntity();
+    world.AddComponentImmediate(terrain, Components::Terrain{});
+    world.SetEntityEnabledImmediate(terrain, false);
+    ECS::SystemManager schedule;
+    auto& system = *schedule.AddSystem<TerrainECS::VegetationTrailSystem>();
+    schedule.SetPerformanceTracking(true);
+    const auto& updates = schedule.GetPerformanceData().front().UpdateCount;
+    schedule.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(updates, 0u);
+
+    world.SetEntityEnabledImmediate(terrain, true);
+    schedule.Update(world, 1.0f / 60.0f);
+    world.AddComponentImmediate(terrain, ECS::ComponentDisabled<Components::Terrain>{});
+    const uint32 before = updates;
+    schedule.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(updates, before);
+
+    world.GetComponentForWrite<Components::WorldTransform>(walker)->Position = {1.0, 0.0, 0.0};
+    world.RemoveComponentImmediate<ECS::ComponentDisabled<Components::Terrain>>(terrain);
+    schedule.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(system.GetLastStampCount(), 0u);
+    world.GetComponentForWrite<Components::WorldTransform>(walker)->Position = {2.0, 0.0, 0.0};
+    schedule.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(system.GetLastStampCount(), 1u);
+
+    world.RemoveComponentImmediate<Components::Terrain>(terrain);
+    system.SetFocus(Mathematics::Vector2(0.0f, 0.0f));
+    const uint32 focused = updates;
+    schedule.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(updates, focused + 1u);
 }
 
 TEST(VegetationTrailsTests, SystemStampsMovingEntitiesAndPublishesDirtySnapshot)
