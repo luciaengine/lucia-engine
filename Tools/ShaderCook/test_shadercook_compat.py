@@ -13,7 +13,9 @@ kShaders = Path(__file__).resolve().parents[2] / "Engine/Modules/Rendering/Shade
 kHeaderWords = 5
 kOpConstant = 43
 kOpConstantComposite = 44
+kOpImageSampleImplicitLod = 87
 kOpImageSampleExplicitLod = 88
+kBiasOperand = 1
 kOpFMul = 133
 kOpVectorTimesScalar = 142
 kOpDPdx = 207
@@ -57,16 +59,21 @@ def BuildFragment(defines: list[str], bias: float | None = None) -> str:
     return source
 
 
-def GradientScales(module: bytes) -> list[tuple[float, ...]]:
+def SampleBiases(module: bytes) -> tuple[list[float], list[tuple[float, ...]]]:
     words = struct.unpack("<" + "I" * (len(module) // 4), module)
     definitions = {}
     gradients = []
+    biases = []
     index = kHeaderWords
     while index < len(words):
         count, opcode = words[index] >> 16, words[index] & 0xFFFF
         operands = words[index + 1:index + count]
         if opcode in (kOpConstant, kOpConstantComposite, kOpFMul, kOpVectorTimesScalar, kOpDPdx, kOpDPdy):
             definitions[operands[1]] = (opcode, operands)
+        if opcode == kOpImageSampleImplicitLod:
+            if len(operands) != 6 or operands[4] != kBiasOperand:
+                raise AssertionError("Each implicit material sample must receive the view bias")
+            biases.append(operands[5])
         if opcode == kOpImageSampleExplicitLod and operands[4] == kGradientOperands:
             gradients.extend(operands[5:7])
         index += count
@@ -102,7 +109,10 @@ def GradientScales(module: bytes) -> list[tuple[float, ...]]:
         return tuple(values[0][index % len(values[0])] * values[1][index % len(values[1])]
                      for index in range(width))
 
-    return [Scale(gradient) for gradient in gradients]
+    values = [Constant(identifier) for identifier in biases]
+    if any(value is None or len(value) != 1 for value in values):
+        raise AssertionError("Expected constant scalar bias in the view fixture")
+    return [value[0] for value in values], [Scale(gradient) for gradient in gradients]
 
 
 
@@ -115,13 +125,23 @@ class CompatHexSamplingTests(unittest.TestCase):
         if missing:
             raise RuntimeError("Expose shader-cook tools on PATH: " + ", ".join(missing))
 
-    def CookFragment(self, defines: list[str], bias: float | None = None) -> bytes:
+    def CookFragment(self, defines: list[str], bias: float | None = None, *, explicit=False) -> bytes:
         common = ["GE_STAGE_FRAGMENT", "GE_COMPAT_PROFILE", "HAS_POSITION", "HAS_NORMAL",
                   "HAS_UV0", "LIGHTING_MODEL_STANDARD_PBR"]
         with tempfile.TemporaryDirectory(prefix="shadercook-compat-hex-") as directory:
             root = Path(directory)
             source = root / "standard.frag"
             source.write_text(BuildFragment(common + defines, bias))
+            if explicit:
+                # The standard surface now samples both taps unconditionally. Also
+                # exercise the production textureGrad overload with a test surface
+                # that requests explicit derivatives for the second tap.
+                surface = Path("Surfaces/standard_pbr.glsl")
+                text = (kShaders / surface).read_text()
+                self.assertEqual(text.count("texture(map, uvB)"), 2)
+                (root / surface).parent.mkdir()
+                (root / surface).write_text(text.replace(
+                    "texture(map, uvB)", "textureGrad(map, uvB, dFdx(uvB), dFdy(uvB))"))
             shadercook.CookFile(source, "fragment", self.Tools["glslc"], self.Tools["naga"],
                                self.Tools["tint"], True, [],
                                [kShaders / "Adapters", kShaders, kShaders / "Includes"],
@@ -141,7 +161,13 @@ class CompatHexSamplingTests(unittest.TestCase):
         self.CookFragment(["HAS_TANGENT", "GE_COAT_NORMAL_ENABLED"])
 
     def CheckBiasScale(self, bias: float):
-        scales = GradientScales(self.CookFragment([], bias))
+        implicit, gradients = SampleBiases(self.CookFragment([], bias))
+        self.assertGreaterEqual(len(implicit), 8)
+        self.assertEqual(implicit, [bias] * len(implicit))
+        self.assertFalse(gradients)
+        first, scales = SampleBiases(self.CookFragment([], bias, explicit=True))
+        self.assertEqual(len(first) * 2, len(implicit))
+        self.assertEqual(first, [bias] * len(first))
         self.assertGreaterEqual(len(scales), 8)
         for scale in scales:
             self.assertTrue(all(value == 2.0 ** bias for value in scale), scale)
