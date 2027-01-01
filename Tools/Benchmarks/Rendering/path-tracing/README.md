@@ -7,7 +7,7 @@ settings apply only when the active global volume has Path Tracing enabled.
   including point and spot lights. It also gives smooth coats more samples,
   reprojects mirror sky hits without translation and rejects incompatible hit
   distances. Water uses the path tracer's plane and a homogeneous approximation.
-* `GE_PT_NEURAL_DENOISE=1` runs the 16-layer net8rq model on the GPU.
+* `GE_PT_NEURAL_DENOISE=1` runs the 16-layer net8cq model on the GPU.
   On GPUs with `VK_KHR_cooperative_matrix`, Lucia automatically selects the
   QAT INT8 WMMA path (`16x16x32` or `16x16x16` `SINT8->SINT32` with 8-bit
   intermediate tensors), falling back to FP16 WMMA and then scalar FP32.
@@ -18,7 +18,8 @@ settings apply only when the active global volume has Path Tracing enabled.
   Enable denoising on the volume. Lucia supplies temporally accumulated lighting,
   surface colors and normals. The network predicts spatial lighting. Two GPU
   reductions match per-channel totals over traced surfaces before exposure.
-  Check for all 22 `PathTracing.RayDenoiser` passes in the render graph.
+  Check for all 23 `PathTracing.RayDenoiser` passes in the render graph (including
+  spatial light coupling: `CoupleShrink`, `CoupleWideX`, `CoupleWideY`).
   While the pipeline warms or if the padded trace exceeds 2,097,120 pixels
   or device buffer limits, the first wide pass uses a small learned neighbor
   classifier instead. Regenerate that fallback with `python3 train_filter.py`
@@ -64,13 +65,13 @@ metric. A single image has no flicker score.
 
 ## Offline RayDenoiser experiment
 
-Lucia bundles the unmodified [net8rq weights](https://github.com/juggrnaute/rayengine/blob/7476e3333721c4bb4e0851bd291fdf3c0060ca99/assets/raydenoiser/raydenoiser.rdnn).
+Lucia bundles the unmodified [net8cq weights](https://github.com/juggrnaute/rayengine/blob/c80ff154/assets/raydenoiser/raydenoiser.rdnn).
 The runner checks their SHA-256 before parsing. The network derives from Intel
 Open Image Denoise weights. See [the notices](../../../../THIRD_PARTY_NOTICES.md#rayengine).
 
 
 ```sh
-python3 rdnn.py ../../../../Engine/Modules/Rendering/Models/net8rq.rdnn noisy offline
+python3 rdnn.py ../../../../Engine/Modules/Rendering/Models/net8cq.rdnn noisy offline
 python3 score.py offline reference > offline.csv
 ```
 

@@ -219,11 +219,14 @@ water segment, reflected fog and sky reprojection math adapt ideas and formulas 
 readbacks, NumPy inference and GLSL. See the [Apache License 2.0](Licenses/RayEngine/LICENSE.txt)
 and [upstream notice](Licenses/RayEngine/NOTICE.txt). The GPU runner adapts RayEngine's convolution, register-layout probe, and light encoding for Lucia's compute passes
 (including `Conv3x3_8Fast.hlsl` and `Elements.hlsl` from
-[a30d0adb6](https://github.com/juggrnaute/rayengine/commit/a30d0adb6)).
-The bundled [net8rq model](Engine/Modules/Rendering/Models/net8rq.rdnn) is the
-[unmodified RayDenoiser network](https://github.com/juggrnaute/rayengine/blob/7476e3333721c4bb4e0851bd291fdf3c0060ca99/assets/raydenoiser/raydenoiser.rdnn),
+[a30d0adb6](https://github.com/juggrnaute/rayengine/commit/a30d0adb6), and `Couple.hlsl`,
+`CoupleGain.hlsli`, and `GlassLimits.h` from
+[v0.1.14-alpha (`c80ff154`)](https://github.com/juggrnaute/rayengine/commit/c80ff154)).
+The bundled [net8cq model](Engine/Modules/Rendering/Models/net8cq.rdnn) is the
+[unmodified RayDenoiser network](https://github.com/juggrnaute/rayengine/blob/c80ff154/assets/raydenoiser/raydenoiser.rdnn),
 trained by RayEngine from [Open Image Denoise weights](https://github.com/RenderKit/oidn-weights)
-(Copyright Intel Corporation, Apache License 2.0).
+(Copyright Intel Corporation, Apache License 2.0). Training scene credits are preserved in
+[`Licenses/RayEngine/TrainingScenes-CREDITS.txt`](Licenses/RayEngine/TrainingScenes-CREDITS.txt).
 
 ## JoltPhysics.js and Jolt Physics
 

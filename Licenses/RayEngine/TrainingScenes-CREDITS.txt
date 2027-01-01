@@ -1,0 +1,20 @@
+RayDenoiser's network (raydenoiser.rdnn): the scenes it was trained on
+
+The network was trained on pictures of scenes rendered with RayEngine. Three of them are others' work, used under the
+Creative Commons Attribution licence (CC BY; https://creativecommons.org/licenses/by/4.0/). None of their models or textures
+are in the network's file or in the engine. Their materials and lights were set up again for RayEngine.
+
+Sponza
+    Intel Corporation, Graphics Research Samples Library, 2022. By Frank Meinl, Katica Putica, Cristiano Siqueira,
+    Timothy Heath, Justin Prazen, Sebastian Herholz, Bruce Cherniak and Anton Kaplanyan.
+    https://www.intel.com/content/www/us/en/developer/topic-technology/graphics-research/samples.html
+
+Amazon Lumberyard Bistro
+    Amazon Lumberyard, Open Research Content Archive (ORCA), July 2017.
+    http://developer.nvidia.com/orca/amazon-lumberyard-bistro
+
+Zero-Day
+    Mike Winkelmann (Beeple), Open Research Content Archive (ORCA), November 2019.
+    https://developer.nvidia.com/orca/beeple-zero-day
+
+Its training started from the weights of Intel Open Image Denoise (Apache License 2.0): OpenImageDenoise-LICENSE.txt.

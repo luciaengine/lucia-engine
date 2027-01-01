@@ -22,6 +22,7 @@
 #include "Types/FlatSet.h"
 #include "Engine/Rendering/ExposureReadbackFeature.h"
 #include "Engine/Rendering/RayDenoiserLayout.h"
+#include "Engine/Rendering/RayDenoiserCoupling.h"
 #include "Engine/Rendering/DDGIProbeFeature.h"
 #include "Engine/Rendering/VariableRateShadingFeature.h"
 #include "Engine/Rendering/SubsurfaceScatteringFeature.h"
@@ -58110,6 +58111,57 @@ TEST(RenderPipelineDeclareTests, RayDenoiserRegisterLayoutClassifierAcceptsKnown
     wave64BadPad[4] = 0u;
     EXPECT_EQ(RayDenoiserLayout::ClassifyRegisterLayout(wave64BadPad.data(), wave64BadPad.size()),
               RayDenoiserRegisterLayout::Spill);
+
+    // Incomplete probe buffer pre-filled with 0xFFFFFFFFu must never classify as a valid layout.
+    std::vector<uint32_t> incompleteProbe(kRayDenoiserProbeWordCount, 0xFFFFFFFFu);
+    EXPECT_EQ(RayDenoiserLayout::ClassifyRegisterLayout(incompleteProbe.data(), incompleteProbe.size()),
+              RayDenoiserRegisterLayout::Spill);
+}
+
+TEST(RenderPipelineDeclareTests, RayDenoiserCouplingAndGlassLampLimitsMatchUpstreamFormula)
+{
+    namespace RC = GameEngine::Engine::Renderer::RayDenoiserCoupling;
+
+    // Mirrored border indexing matches Couple.hlsl Mirrored().
+    EXPECT_EQ(RC::MirroredIndex(0, 8u), 0u);
+    EXPECT_EQ(RC::MirroredIndex(-1, 8u), 1u);
+    EXPECT_EQ(RC::MirroredIndex(-3, 8u), 3u);
+    EXPECT_EQ(RC::MirroredIndex(7, 8u), 7u);
+    EXPECT_EQ(RC::MirroredIndex(8, 8u), 6u);
+    EXPECT_EQ(RC::MirroredIndex(20, 1u), 0u);
+    EXPECT_EQ(RC::MirroredIndex(-20, 1u), 0u);
+
+    // Coupling gain ratio approaches 1 in covered empty areas, scales smoothly, and caps at FP16 max.
+    EXPECT_NEAR(RC::CoupleGainRatio(0.0f, 0.0f, 1.0f), 1.0f, 1e-5f);
+    EXPECT_NEAR(RC::CoupleGainRatio(0.0f, 0.0f, 0.01f), 1.0f, 1e-5f);
+    // With zero coverage, even is 0 so (0 + 0) / max(0, 1e-6) == 0.0f (matching Couple.hlsl OneGain).
+    EXPECT_FLOAT_EQ(RC::CoupleGainRatio(0.0f, 0.0f, 0.0f), 0.0f);
+    EXPECT_NEAR(RC::CoupleGainRatio(0.20f, 0.10f, 0.5f), (0.20f + 0.01f) / (0.10f + 0.01f), 1e-5f);
+    EXPECT_EQ(RC::CoupleGainRatio(1.0e9f, 0.0f, 0.0f), RC::kMaxHalfGain);
+
+    // Bilinear gain sampling across 4x4 cell centers with edge clamping.
+    const std::array<RC::RgbGain, 4> cells{{
+        {1.0f, 2.0f, 3.0f},
+        {3.0f, 2.0f, 1.0f},
+        {5.0f, 6.0f, 7.0f},
+        {7.0f, 6.0f, 5.0f},
+    }};
+    const auto c00 = RC::SampleCouplingGainBilinear(cells.data(), 2u, 2u, 0u, 0u);
+    EXPECT_NEAR(c00.r, 1.0f, 1e-5f);
+    EXPECT_NEAR(c00.g, 2.0f, 1e-5f);
+    EXPECT_NEAR(c00.b, 3.0f, 1e-5f);
+    // Pixel x=3, y=3 sits at cx=0.375, cy=0.375 between cell (0,0) and (1,1).
+    const auto mid = RC::SampleCouplingGainBilinear(cells.data(), 2u, 2u, 3u, 3u);
+    EXPECT_NEAR(mid.r, 1.0f + 0.375f * 2.0f + 0.375f * 4.0f, 1e-5f);
+    EXPECT_NEAR(mid.g, 2.0f + 0.375f * 4.0f, 1e-5f);
+    EXPECT_NEAR(mid.b, 3.0f - 0.375f * 2.0f + 0.375f * 4.0f, 1e-5f);
+
+    // Glass lamp firefly clamp matches GlassLimits.h and GlassLimitsTests.cpp.
+    EXPECT_FLOAT_EQ(RC::LampInGlassScale(0.5f, 1.0f), 1.0f);
+    EXPECT_FLOAT_EQ(RC::LampInGlassScale(1.0f, 1.0f), 1.0f);
+    EXPECT_NEAR(300.0f * RC::LampInGlassScale(300.0f, 1.0f), 1.0f, 1e-5f);
+    EXPECT_FLOAT_EQ(RC::LampInGlassScale(300.0f, 0.0f), 1.0f);
+    EXPECT_FLOAT_EQ(RC::LampInGlassScale(0.0f, 1.0f), 1.0f);
 }
 
 TEST(RenderPipelineDeclareTests, ShippedLit2DRendergraphCompilesWithout3DOnlyPasses)

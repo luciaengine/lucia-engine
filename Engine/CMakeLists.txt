@@ -1411,12 +1411,12 @@ add_custom_command(
     VERBATIM)
 target_sources(RenderServices PRIVATE ${_GE_LEVEL_SCAN_HEADER})
 
-# Offsets in RayDenoiser.cpp are for this exact FP16 network.
-set(_ge_rdnn "${CMAKE_CURRENT_SOURCE_DIR}/Modules/Rendering/Models/net8rq.rdnn")
+# Offsets in RayDenoiser.cpp are for this exact FP16/INT8 network.
+set(_ge_rdnn "${CMAKE_CURRENT_SOURCE_DIR}/Modules/Rendering/Models/net8cq.rdnn")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_ge_rdnn}")
 file(SHA256 "${_ge_rdnn}" _ge_rdnn_hash)
-if(NOT _ge_rdnn_hash STREQUAL "aa4056238461e7699507176c2f633d442759af4239ce2801c59ea50ac7949835")
-    message(FATAL_ERROR "Unexpected RayDenoiser model. Restore the pinned net8rq.rdnn.")
+if(NOT _ge_rdnn_hash STREQUAL "46538ef1fae876554a48f7db78b4985bac57dfd2b5ea71958938ba68b1a408c4")
+    message(FATAL_ERROR "Unexpected RayDenoiser model. Restore the pinned net8cq.rdnn.")
 endif()
 set(_ge_rdnn_header "${CMAKE_CURRENT_BINARY_DIR}/shader_blocks/RayDenoiserWeights.h")
 add_custom_command(OUTPUT "${_ge_rdnn_header}"

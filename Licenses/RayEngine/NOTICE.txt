@@ -5,7 +5,9 @@ Licensed under the Apache License, Version 2.0 (LICENSE).
 
 RayDenoiser's network (raydenoiser.rdnn) was trained starting from the weights of
 Intel Open Image Denoise (Copyright Intel Corporation), licensed under the Apache
-License, Version 2.0.
+License, Version 2.0. It was trained on pictures of, among others, Intel's Sponza, Amazon
+Lumberyard Bistro and Mike Winkelmann's Zero-Day, used under the Creative Commons
+Attribution licence: TrainingScenes-CREDITS.txt, and the licenses folder of a build.
 
 RayEngine is built with software by others under their own licences: see
 THIRD_PARTY.md, and the licenses folder of a build.

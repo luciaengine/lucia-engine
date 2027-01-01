@@ -1,4 +1,4 @@
-"""Run RayDenoiser net8rq on a Lucia HDR crop as a single-frame CPU experiment."""
+"""Run RayDenoiser net8cq on a Lucia HDR crop as a single-frame CPU experiment."""
 # Adapted from RayEngine Conv3x3.hlsl, Frame.hlsl and RayDenoiserFile.cpp.
 # Copyright 2026 Tyler Ray and RayEngine contributors, Apache-2.0 (Licenses/RayEngine).
 # Changed to NumPy float32 inference with neutral guides and no temporal history.
@@ -14,7 +14,7 @@ import numpy as np
 from score import decode
 
 
-MODEL_SHA256 = "aa4056238461e7699507176c2f633d442759af4239ce2801c59ea50ac7949835"
+MODEL_SHA256 = "46538ef1fae876554a48f7db78b4985bac57dfd2b5ea71958938ba68b1a408c4"
 A, B, C, D = 1412.83765, 1.64593172, .431384981, -.00294139609
 E, F, G = .192653254, .00626026094, .998620152
 NORM = E * np.log(65504 + F) + G
@@ -44,7 +44,7 @@ def source(planes, part):
 
 def infer(model, rgb):
     if hashlib.sha256(model).hexdigest() != MODEL_SHA256:
-        raise ValueError("Expected the pinned RayEngine net8rq weights")
+        raise ValueError("Expected the pinned RayEngine net8cq weights")
     size = struct.unpack_from("<I", model, 8)[0]
     header = json.loads(model[12:12 + size])
     data = memoryview(model)[(12 + size + 255) // 256 * 256:]

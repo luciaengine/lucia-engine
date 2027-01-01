@@ -1,7 +1,8 @@
-// Adapted from RayEngine RayDenoiserNetwork.cpp, Copyright 2026 Tyler Ray and
+// Adapted from RayEngine RayDenoiserNetwork.cpp and RayDenoiserCoupling.cpp, Copyright 2026 Tyler Ray and
 // RayEngine contributors, Apache-2.0 (Licenses/RayEngine). Lucia render graph
-// scheduling for the pinned net8rq model (FP16 and QAT INT8 paths, adapted from
-// Conv3x3.hlsl, Conv3x3_8.hlsl, Conv3x3_8Fast.hlsl and Elements.hlsl), with scene-linear energy correction.
+// scheduling for the pinned net8cq model (FP16 and QAT INT8 paths, adapted from
+// Conv3x3.hlsl, Conv3x3_8.hlsl, Conv3x3_8Fast.hlsl, Couple.hlsl, CoupleGain.hlsli and Elements.hlsl),
+// with spatial light coupling.
 #include "Engine/Rendering/PathTracingService.h"
 
 #include "Logger/Logger.h"
@@ -24,7 +25,11 @@ constexpr uint32_t kDataOffset = 8448;
 constexpr uint32_t kGroups = 256;
 static_assert(kModelSize == 1025600);
 
-enum Operation : uint32_t { Convolve, Meter, Exposure, Measure, Balance, Pack, Finish, ProbeLayout };
+enum Operation : uint32_t
+{
+    Convolve, Meter, Exposure, Measure, Balance, Pack, Finish, ProbeLayout,
+    CoupleShrink, CoupleWideX, CoupleWideY
+};
 enum Sampling : uint32_t { Direct, Pool, Upsample };
 
 struct Layer
@@ -38,22 +43,22 @@ struct Layer
 // Input is tensor 0. Tensor i + 1 holds the output of layer i. Byte offsets
 // address the FP16 and QAT INT8 sections of the SHA-256 checked model.
 constexpr Layer kLayers[] = {
-    {0, 0, 0, 32, 0, 18432, 18688, 27904, 0.99999964f, Direct, Direct},            // enc_conv0
-    {0, 1, 0, 32, 28160, 46592, 46848, 56064, 1.76295304f, Direct, Direct},        // enc_conv1
-    {1, 2, 0, 32, 56320, 74752, 75008, 84224, 1.86624312f, Pool, Direct},          // enc_conv2
-    {2, 3, 0, 32, 84480, 102912, 103168, 112384, 1.49695575f, Pool, Direct},       // enc_conv3
-    {3, 4, 0, 32, 112640, 131072, 131328, 140544, 1.68974590f, Pool, Direct},      // enc_conv4
-    {4, 5, 0, 32, 140800, 159232, 159488, 168704, 1.94536793f, Pool, Direct},      // enc_conv5a
-    {4, 6, 0, 32, 168960, 187392, 187648, 196864, 1.30771935f, Direct, Direct},    // enc_conv5b
-    {3, 7, 4, 64, 197120, 270848, 271104, 307968, 1.68974590f, Upsample, Pool},    // dec_conv4a
-    {3, 8, 0, 64, 308224, 381952, 382208, 419072, 1.89545918f, Direct, Direct},    // dec_conv4b
-    {2, 9, 3, 64, 419328, 529920, 530176, 585472, 1.96637356f, Upsample, Pool},    // dec_conv3a
-    {2, 10, 0, 64, 585728, 659456, 659712, 696576, 3.35955334f, Direct, Direct},   // dec_conv3b
-    {1, 11, 2, 64, 696832, 807424, 807680, 862976, 2.36972094f, Upsample, Pool},   // dec_conv2a
-    {1, 12, 0, 32, 863232, 900096, 900352, 918784, 4.21510077f, Direct, Direct},   // dec_conv2b
-    {0, 13, 0, 32, 919040, 955904, 956160, 974592, 2.71691966f, Upsample, Direct}, // dec_conv1a
-    {0, 14, 0, 32, 974848, 993280, 993536, 1002752, 3.42490745f, Direct, Direct},  // dec_conv1b
-    {0, 15, 0, 16, 1003008, 1012224, 1012480, 1017088, 2.25392389f, Direct, Direct}, // dec_conv0
+    {0, 0, 0, 32, 0, 18432, 18688, 27904, 1.00000000f, Direct, Direct},            // enc_conv0
+    {0, 1, 0, 32, 28160, 46592, 46848, 56064, 2.50240517f, Direct, Direct},        // enc_conv1
+    {1, 2, 0, 32, 56320, 74752, 75008, 84224, 2.51345038f, Pool, Direct},          // enc_conv2
+    {2, 3, 0, 32, 84480, 102912, 103168, 112384, 2.11104703f, Pool, Direct},       // enc_conv3
+    {3, 4, 0, 32, 112640, 131072, 131328, 140544, 3.22540998f, Pool, Direct},      // enc_conv4
+    {4, 5, 0, 32, 140800, 159232, 159488, 168704, 3.18797922f, Pool, Direct},      // enc_conv5a
+    {4, 6, 0, 32, 168960, 187392, 187648, 196864, 2.91549540f, Direct, Direct},    // enc_conv5b
+    {3, 7, 4, 64, 197120, 270848, 271104, 307968, 3.22540998f, Upsample, Pool},    // dec_conv4a
+    {3, 8, 0, 64, 308224, 381952, 382208, 419072, 3.26250911f, Direct, Direct},    // dec_conv4b
+    {2, 9, 3, 64, 419328, 529920, 530176, 585472, 3.23473048f, Upsample, Pool},    // dec_conv3a
+    {2, 10, 0, 64, 585728, 659456, 659712, 696576, 4.81871319f, Direct, Direct},   // dec_conv3b
+    {1, 11, 2, 64, 696832, 807424, 807680, 862976, 3.66998005f, Upsample, Pool},   // dec_conv2a
+    {1, 12, 0, 32, 863232, 900096, 900352, 918784, 6.38857651f, Direct, Direct},   // dec_conv2b
+    {0, 13, 0, 32, 919040, 955904, 956160, 974592, 4.32511234f, Upsample, Direct}, // dec_conv1a
+    {0, 14, 0, 32, 974848, 993280, 993536, 1002752, 4.93051863f, Direct, Direct},  // dec_conv1b
+    {0, 15, 0, 16, 1003008, 1012224, 1012480, 1017088, 4.37459183f, Direct, Direct}, // dec_conv0
 };
 
 constexpr bool ValidateLayerTable()
@@ -191,7 +196,7 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
         desc.size = kModelSize;
         desc.usage = static_cast<uint32_t>(Rendering::BufferUsage::Storage);
         desc.memoryUsage = Rendering::BufferMemoryUsage::UploadDeviceLocalPreferred;
-        desc.debugName = "PathTracing.RayDenoiser.Net8rq";
+        desc.debugName = "PathTracing.RayDenoiser.Net8cq";
         m_NetworkWeights = m_Device->CreateBuffer(desc);
         if (!m_NetworkWeights.IsValid())
             return false;
@@ -211,7 +216,7 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
             modeName = "WMMA 16x16x16 INT8";
         else if (usingFp16Wmma)
             modeName = "WMMA 16x16 FP16";
-        Logger::Log::Info("PathTracing: running RayDenoiser net8rq (16 layers, {}) at {}x{}",
+        Logger::Log::Info("PathTracing: running RayDenoiser net8cq (16 layers, {}) at {}x{}",
                           modeName, width, height);
     }
 
@@ -244,7 +249,8 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
             {
                 if (void* mapped = m_Device->MapBuffer(m_NetworkLayoutProbeReadback))
                 {
-                    std::memset(mapped, 0, kRayDenoiserProbeBytes);
+                    // Pre-fill with 0xFF so an unanswered lane never masquerades as element 0.
+                    std::memset(mapped, 0xFF, kRayDenoiserProbeBytes);
                     m_Device->FlushMappedRange(m_NetworkLayoutProbeReadback, 0, kRayDenoiserProbeBytes);
                     m_Device->UnmapBuffer(m_NetworkLayoutProbeReadback);
                 }
@@ -419,9 +425,20 @@ bool PathTracingService::DeclareRayDenoiser(RG::RGFrame& frame, uint32_t viewId,
                                            usingInt8 ? 1u : layer.Channels / 16u);
     }
     const Tensor estimate = tensors.back();
-    const Tensor partial = passes.Dispatch(Measure, estimate, exposure, kGroups * 32, kGroups);
-    const Tensor balance = passes.Dispatch(Balance, partial, partial, 16, 1);
-    return passes.Dispatch(Finish, estimate, balance, pixels * 32u,
-                           usingInt8 ? (pixels + 127u) / 128u : (pixels + 63u) / 64u, 1, output).Buffer.IsValid();
+    // Spatial light coupling (RayEngine v0.1.14 Couple.hlsl + CoupleGain.hlsli):
+    // scale the network estimate smoothly so broad lighting follows raw radiance.
+    const uint32_t cellsAcross = paddedW / 4u;
+    const uint32_t cellsDown = paddedH / 4u;
+    const uint32_t cells = cellsAcross * cellsDown;
+    const uint32_t coupleGroup = usingInt8 ? 128u : 64u;
+    params.QuantFlags = 1u;
+    const Tensor smallA = passes.Dispatch(CoupleShrink, estimate, exposure, size_t(cells) * 32u,
+                                          (cells + coupleGroup - 1u) / coupleGroup);
+    const Tensor smallB = passes.Dispatch(CoupleWideX, smallA, smallA, size_t(cells) * 32u,
+                                          (cellsAcross + coupleGroup - 1u) / coupleGroup, cellsDown);
+    const Tensor gain = passes.Dispatch(CoupleWideY, smallB, exposure, (size_t(cells) * 2u + 1u) * 4u,
+                                        cellsAcross, (cellsDown + coupleGroup - 1u) / coupleGroup);
+    return passes.Dispatch(Finish, estimate, gain, pixels * 32u,
+                           (pixels + coupleGroup - 1u) / coupleGroup, 1, output).Buffer.IsValid();
 }
 } // namespace GameEngine::Engine::Renderer
