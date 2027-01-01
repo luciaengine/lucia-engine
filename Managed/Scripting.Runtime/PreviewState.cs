@@ -9,14 +9,14 @@ namespace GameEngine.Scripting.Runtime;
 /// <summary>Bounded preview records shared by native and browser Play sessions.</summary>
 internal static class PreviewState
 {
-    private const int Version = 1;
-    private const int MaxSystemBytes = 256 * 1024;
+    private const int Version = 2;
+    internal const int MaxSystemBytes = 256 * 1024;
     internal const int MaxEnvelopeBytes = 1024 * 1024;
     private const int MaxSystems = 1024;
 
     private static (string Assembly, string Type) Identity(IGameSystemPreviewState system, bool web)
     {
-        Type type = system.GetType();
+        Type type = system is PreviewFields fields ? fields.SystemType : system.GetType();
         var assembly = type.Assembly.GetName().Name ?? throw new InvalidOperationException();
         // Browser compilation gives each collectible assembly a fresh suffix.
         // The host checks the exact project sources separately before restoring.
@@ -33,16 +33,25 @@ internal static class PreviewState
         try
         {
             var systems = new List<IGameSystemPreviewState>();
-            var order = GameSystemRunner.GetPreviewSystems(systems, out int skipped);
-            if (systems.Count > MaxSystems)
+            var enabled = new Dictionary<string, bool>(StringComparer.Ordinal);
+            var order = GameSystemRunner.GetPreviewSystems(systems, enabled);
+            int skipped = enabled.Count - systems.Count;
+            if (enabled.Count > MaxSystems)
                 return -1;
 
             var buffer = new ArrayBufferWriter<byte>();
             using var writer = new Utf8JsonWriter(buffer);
             writer.WriteStartObject();
-            writer.WriteNumber("version", Version);
+            writer.WriteNumber("version", order == null ? 1 : Version);
             writer.WriteBoolean("available", order != null);
             writer.WriteNumber("skipped", skipped);
+            if (order != null)
+            {
+                writer.WriteStartObject("enabled");
+                foreach (var (name, active) in enabled)
+                    writer.WriteBoolean(name, active);
+                writer.WriteEndObject();
+            }
             writer.WriteStartArray("systems");
             var seen = new HashSet<(string, string)>();
             foreach (var system in systems)
@@ -84,14 +93,32 @@ internal static class PreviewState
         try
         {
             var systems = new List<IGameSystemPreviewState>();
-            var order = GameSystemRunner.GetPreviewSystems(systems, out int skipped);
+            var enabled = new Dictionary<string, bool>(StringComparer.Ordinal);
+            var order = GameSystemRunner.GetPreviewSystems(systems, enabled);
+            int skipped = enabled.Count - systems.Count;
             var root = JsonElement.Parse(input);
             var entries = root.GetProperty("systems");
-            if (root.GetProperty("version").GetInt32() != Version ||
+            int version = root.GetProperty("version").GetInt32();
+            if (version is not (1 or Version) || (version == Version) != root.TryGetProperty("enabled", out var flags) ||
                 root.GetProperty("available").GetBoolean() != (order != null) ||
                 root.GetProperty("skipped").GetInt32() != skipped ||
-                entries.GetArrayLength() != systems.Count || systems.Count > MaxSystems)
+                entries.GetArrayLength() != systems.Count || enabled.Count > MaxSystems)
                 return -1;
+
+            var transitions = new List<(string Name, bool Enabled)>();
+            if (version == Version)
+            {
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var flag in flags.EnumerateObject())
+                {
+                    if (!seen.Add(flag.Name) || !enabled.TryGetValue(flag.Name, out bool active))
+                        return -1;
+                    if (active != flag.Value.GetBoolean())
+                        transitions.Add((flag.Name, !active));
+                }
+                if (seen.Count != enabled.Count)
+                    return -1;
+            }
 
             var records = new Dictionary<(string, string), byte[]>();
             foreach (var entry in entries.EnumerateArray())
@@ -109,8 +136,14 @@ internal static class PreviewState
             {
                 if (!records.Remove(Identity(system, web), out byte[]? data))
                     return -1;
+                if (system is PreviewFields fields && !fields.Prepare(data))
+                    return -1;
                 payloads.Add(data);
             }
+            // Run transitions first so OnEnable defaults cannot overwrite restored data.
+            foreach (var (name, active) in transitions)
+                if (!GameSystemRunner.IsCurrentPreview(order) || !GameSystemRunner.SetSystemEnabled(name, active))
+                    return -1;
             for (int i = 0; i < systems.Count; ++i)
             {
                 if (!GameSystemRunner.IsCurrentPreview(order) || !systems[i].TryRestorePreviewState(payloads[i]))

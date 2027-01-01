@@ -4,7 +4,7 @@ namespace GameEngine.Scripting;
 
 /// <summary>
 /// Opt into transferring gameplay between two paused editor instances. Both systems have
-/// already run OnCreate and, when enabled, OnEnable. No lifecycle hooks run during transfer.
+/// already run OnCreate and, when enabled, OnEnable. Changed enable flags run their transition hooks before payload restoration.
 /// </summary>
 public interface IGameSystemPreviewState
 {

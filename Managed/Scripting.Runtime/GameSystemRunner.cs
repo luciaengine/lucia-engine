@@ -112,7 +112,8 @@ namespace GameEngine.Scripting.Runtime
             }
 
             public string Name => m_system.GetType().FullName ?? m_system.GetType().Name;
-            public IGameSystemPreviewState? PreviewState => m_created ? m_system as IGameSystemPreviewState : null;
+            public IGameSystemPreviewState? PreviewState => m_created
+                ? m_system as IGameSystemPreviewState ?? PreviewFields.For(m_system) : null;
             public int Order => m_system.Order;
             public bool Enabled => m_system.Enabled;
             public string[]? RunAfter { get; }
@@ -478,22 +479,23 @@ namespace GameEngine.Scripting.Runtime
 
         // The editor borrows the current systems for one paused command. Never call game code
         // under s_lock or cache the instances across a collectible assembly swap.
-        internal static object? GetPreviewSystems(List<IGameSystemPreviewState> systems, out int skipped)
+        internal static object? GetPreviewSystems(List<IGameSystemPreviewState> systems,
+            Dictionary<string, bool> enabled)
         {
+            ISystemEntry[] order;
             lock (s_lock)
             {
-                skipped = 0;
                 if (!s_initialized)
                     return null;
-                foreach (var entry in s_executionOrder)
-                {
-                    if (entry is GameSystemEntry { PreviewState: { } state })
-                        systems.Add(state);
-                    else
-                        ++skipped;
-                }
-                return s_executionOrder;
+                order = s_executionOrder;
             }
+            foreach (var entry in order)
+            {
+                enabled.Add(entry.Name, entry.Enabled);
+                if (entry is GameSystemEntry { PreviewState: { } state })
+                    systems.Add(state);
+            }
+            return order;
         }
 
         internal static bool IsCurrentPreview(object? order)
