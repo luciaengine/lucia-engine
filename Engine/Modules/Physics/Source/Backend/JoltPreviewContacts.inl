@@ -258,11 +258,23 @@ bool LocalFace(const JPH::Shape& mesh, JPH::SubShapeID key, MeshContact& face)
         return false;
     for (size_t i = 0; i < 3; ++i)
         face.Vertices[i] = FromJoltVec3(vertices[i]);
-    PreviewSignature signature;
-    mesh.SaveBinaryState(signature);
-    face.Geometry = signature.Value;
     return true;
 }
+}
+
+bool JoltPhysicsBackend::Impl::MeshSignature(BodyHandle body, uint64& signature) const
+{
+    const auto* id = bodies.Get(body);
+    if (!id)
+        return false;
+    const JPH::BodyLockRead lock(physicsSystem.GetBodyLockInterface(), *id);
+    const auto* mesh = lock.Succeeded() ? lock.GetBody().GetShape() : nullptr;
+    if (!mesh || mesh->GetSubType() != JPH::EShapeSubType::Mesh)
+        return false;
+    PreviewSignature hash;
+    mesh->SaveBinaryState(hash);
+    signature = hash.Value;
+    return true;
 }
 
 bool JoltPhysicsBackend::Impl::ReadFace(BodyHandle body, uint32 key, MeshContact& face) const
@@ -296,8 +308,7 @@ bool JoltPhysicsBackend::Impl::FindFace(BodyHandle body, const MeshContact& face
     const JPH::RayCast ray{(a + b + c) / 3.f + offset, -2.f * offset};
     JPH::RayCastResult hit;
     MeshContact local;
-    if (!mesh->CastRay(ray, {}, hit) || !LocalFace(*mesh, hit.mSubShapeID2, local)
-        || face.Geometry != local.Geometry)
+    if (!mesh->CastRay(ray, {}, hit) || !LocalFace(*mesh, hit.mSubShapeID2, local))
         return false;
     for (size_t i = 0; i < 3; ++i)
         if (ToJoltVec3(local.Vertices[i]) != ToJoltVec3(face.Vertices[i]))

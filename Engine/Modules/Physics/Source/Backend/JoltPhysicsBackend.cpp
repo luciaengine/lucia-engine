@@ -791,6 +791,7 @@ struct JoltPhysicsBackend::Impl final : ContactHistory
     bool NextEvent(RawEvent& re);
     bool ReadPairs(std::vector<ContactSnapshot>& pairs, size_t limit) const override;
     bool Describe(BodyHandle body, ContactShape& shape) const override;
+    bool MeshSignature(BodyHandle body, uint64& signature) const override;
     bool ReadFace(BodyHandle body, uint32 key, MeshContact& face) const override;
     bool FindFace(BodyHandle body, const MeshContact& face, uint32& key) const override;
     bool ReadJoints(std::vector<JointSnapshot>& joints, float& step) const override;

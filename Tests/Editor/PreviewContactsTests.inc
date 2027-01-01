@@ -77,7 +77,12 @@ TEST_F(PreviewGameplayTests, MeshTrianglesAndNestedContactsRebindAcrossIndepende
         ASSERT_FALSE(packet["contacts"].empty());
         auto bad = packet;
         if (mesh)
+        {
+            bad["contacts"][0]["first"][4][0] = "0";
+            EXPECT_FALSE(RestorePreviewGameplay(to, &target, bad, Error));
+            bad = packet;
             bad["contacts"][0]["first"][4][1][0] = 81.f;
+        }
         else
             bad["contacts"][0]["first"][4] = 99u;
         EXPECT_FALSE(RestorePreviewGameplay(to, &target, bad, Error));

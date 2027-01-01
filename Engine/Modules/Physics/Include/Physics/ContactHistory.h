@@ -29,7 +29,6 @@ struct ContactShape
 struct MeshContact
 {
     std::array<Vector3, 3> Vertices{};
-    uint64 Geometry = 0;
 };
 
 // Handle is local to the receiving world. Only identity and checked numeric
@@ -66,6 +65,8 @@ public:
     virtual bool ReadPairs(std::vector<ContactSnapshot>& pairs, size_t limit) const = 0;
     /// Return false for a body without a portable shape.
     virtual bool Describe(BodyHandle body, ContactShape& shape) const = 0;
+    /// Fingerprint an immutable mesh once per contacted body per switch.
+    virtual bool MeshSignature(BodyHandle body, uint64& signature) const = 0;
     /// Only read subshape keys obtained from the local solver. Resolve a remote
     /// face by local collision queries before accessing its triangle data.
     virtual bool ReadFace(BodyHandle body, uint32 key, MeshContact& face) const = 0;

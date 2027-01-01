@@ -7,7 +7,6 @@
 #include "Types/FlatMap.h"
 
 #include <algorithm>
-#include <charconv>
 #include <map>
 #include <set>
 #include <string>
@@ -45,18 +44,31 @@ class Contacts
         return geometry;
     }
 
+    // One large floor can support thousands of contacts. Keep this cache local
+    // to the paused capture or restore so a rebuilt mesh is never trusted later.
+    std::map<uint64, uint64> m_MeshSignatures;
+    bool Signature(Physics::ContactHistory& history, Physics::BodyHandle body, uint64& signature)
+    {
+        auto [it, inserted] = m_MeshSignatures.try_emplace(body.Value());
+        if (inserted && !history.MeshSignature(body, it->second))
+            return false;
+        signature = it->second;
+        return true;
+    }
+
     // A flat compound retains its existing child index. For a tree use the
     // depth-first leaf number, checked against every branch and local pose.
-    static Json Describe(Physics::ContactHistory& history, Physics::BodyHandle body, const Shape& shape, uint32 key)
+    Json Describe(Physics::ContactHistory& history, Physics::BodyHandle body, const Shape& shape, uint32 key)
     {
         std::vector<uint32> leaves;
         Json geometry = Geometry(shape, leaves);
         if (shape.Type == Shape::Kind::Mesh)
         {
             Physics::MeshContact face;
-            if (!history.ReadFace(body, key, face))
+            uint64 signature;
+            if (!Signature(history, body, signature) || !history.ReadFace(body, key, face))
                 return nullptr;
-            geometry.push_back({std::to_string(face.Geometry), Triple(face.Vertices[0]),
+            geometry.push_back({std::to_string(signature), Triple(face.Vertices[0]),
                                 Triple(face.Vertices[1]), Triple(face.Vertices[2])});
             return geometry;
         }
@@ -68,7 +80,7 @@ class Contacts
         return geometry;
     }
 
-    static bool Resolve(Physics::ContactHistory& history, Physics::BodyHandle body, const Json& data,
+    bool Resolve(Physics::ContactHistory& history, Physics::BodyHandle body, const Json& data,
                         bool extended, uint32& key)
     {
         Shape shape;
@@ -82,9 +94,8 @@ class Contacts
                 !data[4][0].is_string() || !std::equal(geometry.begin(), geometry.end(), data.begin()))
                 return false;
             Physics::MeshContact face;
-            const auto& text = data[4][0].get_ref<const std::string&>();
-            const auto result = std::from_chars(text.data(), text.data() + text.size(), face.Geometry);
-            if (result.ec != std::errc{} || result.ptr != text.data() + text.size())
+            uint64 signature;
+            if (!Signature(history, body, signature) || data[4][0] != std::to_string(signature))
                 return false;
             for (size_t i = 0; i < 3; ++i)
                 if (!ReadTriple(data[4][i + 1], face.Vertices[i]))
@@ -154,6 +165,7 @@ public:
             if (const auto* body = world.GetComponent<Body>(entity))
                 ids.emplace(body->body.Value(), id);
 
+        Contacts capture;
         for (const auto& pair : pairs)
         {
             const auto a = ids.find(pair.bodyA.Value());
@@ -164,8 +176,8 @@ public:
                 return false;
             }
             Shape left, right;
-            const auto first = history->Describe(pair.bodyA, left) ? Describe(*history, pair.bodyA, left, pair.KeyA) : Json(nullptr);
-            const auto second = history->Describe(pair.bodyB, right) ? Describe(*history, pair.bodyB, right, pair.KeyB) : Json(nullptr);
+            const auto first = history->Describe(pair.bodyA, left) ? capture.Describe(*history, pair.bodyA, left, pair.KeyA) : Json(nullptr);
+            const auto second = history->Describe(pair.bodyB, right) ? capture.Describe(*history, pair.bodyB, right, pair.KeyB) : Json(nullptr);
             if (first.is_null() || second.is_null() || pair.Points.empty() != legacy ||
                 (legacy && (!left.Children.empty() || !right.Children.empty())))
             {
