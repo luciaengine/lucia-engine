@@ -177,6 +177,20 @@ TEST(PlayerStartupReadiness, AlternateConfigCannotEnableInspectionForADisabledBu
     EXPECT_FALSE(LoadPlayerGameConfig(staged, alternate).playtestInspection);
 }
 
+#if !defined(_WIN32)
+TEST(PlayerStartupReadiness, ABrokenStagedConfigLinkCannotEnableInspection)
+{
+    const TestUtils::ScopedTempDir root(TestUtils::MakeUniqueTempDirectory("PlayerInspectionLink"));
+    const auto staged = root.Path() / "game.config";
+    const auto alternate = root.Path() / "alternate.config";
+    std::ofstream(alternate) << R"({"playtestInspection":true})";
+    std::error_code error;
+    fs::create_symlink("missing.config", staged, error);
+    ASSERT_FALSE(error) << error.message();
+    EXPECT_FALSE(LoadPlayerGameConfig(staged, alternate).playtestInspection);
+}
+#endif
+
 class StartupTestApplication final : public Application
 {
   public:

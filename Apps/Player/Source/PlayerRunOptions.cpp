@@ -19,9 +19,9 @@ GameConfig LoadPlayerGameConfig(const std::filesystem::path& staged, const std::
     if (!config.playtestInspection || selected == staged)
         return config;
 
-    // A development Player template has no game.config. A stat failure must not look like a template.
+    // Only a missing directory entry identifies a template. A broken link is a staged configuration.
     std::error_code error;
-    if (std::filesystem::exists(staged, error) || error)
+    if (std::filesystem::symlink_status(staged, error).type() != std::filesystem::file_type::not_found)
         config.playtestInspection = !error && LoadGameConfig(staged).playtestInspection;
     return config;
 }
