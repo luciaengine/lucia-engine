@@ -1,14 +1,25 @@
 #include "Scene/SceneIO.h"
 
 #include "AssetCore/PathNormalization.h"
+#include "Assets/AssetManager.h"
 #include "FileSystem/SharedFileRead.h"
 #include "Components/Hierarchy.h"
 #include "Components/Name.h"
+#include "Components/Rendering/Camera.h"
+#include "Components/Rendering/LODGroup.h"
+#include "Components/Rendering/Light.h"
+#include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/SkinnedMeshRenderer.h"
 #include "Components/RuntimeOnlyEntity.h"
 #include "Components/PrefabInstance.h"
 #include "Components/SceneSubsceneInstance.h"
 #include "Components/SceneEntityTag.h"
 #include "Components/Transform.h"
+#include "PhysicsECS/Components/BoxColliderShape.h"
+#include "PhysicsECS/Components/CapsuleColliderShape.h"
+#include "PhysicsECS/Components/PhysicsBody.h"
+#include "PhysicsECS/Components/PhysicsCollider.h"
+#include "PhysicsECS/Components/SphereColliderShape.h"
 #include "Core/Engine.h"
 #include "ECS/Component/ComponentFieldRegistry.h"
 #include "ECS/Component/ComponentRegistry.h"
@@ -82,11 +93,58 @@ struct SceneLoadCache
         }
     };
 
+    struct AssetPathCacheKey
+    {
+        std::string AuthoredPath;
+        AssetType ExpectedType = AssetType::Unknown;
+        bool operator==(const AssetPathCacheKey&) const = default;
+    };
+
+    struct AssetPathCacheKeyView
+    {
+        std::string_view AuthoredPath;
+        AssetType ExpectedType = AssetType::Unknown;
+    };
+
+    struct AssetPathCacheKeyHash
+    {
+        using is_transparent = void;
+
+        static size_t Combine(std::string_view path, AssetType expectedType) noexcept
+        {
+            const size_t h = std::hash<std::string_view>{}(path);
+            return h ^ (static_cast<size_t>(expectedType) * 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2));
+        }
+
+        size_t operator()(const AssetPathCacheKey& key) const noexcept { return Combine(key.AuthoredPath, key.ExpectedType); }
+        size_t operator()(const AssetPathCacheKeyView& key) const noexcept { return Combine(key.AuthoredPath, key.ExpectedType); }
+    };
+
+    struct AssetPathCacheKeyEqual
+    {
+        using is_transparent = void;
+
+        bool operator()(const AssetPathCacheKey& a, const AssetPathCacheKey& b) const noexcept { return a == b; }
+        bool operator()(const AssetPathCacheKey& a, const AssetPathCacheKeyView& b) const noexcept
+        {
+            return a.ExpectedType == b.ExpectedType && a.AuthoredPath == b.AuthoredPath;
+        }
+        bool operator()(const AssetPathCacheKeyView& a, const AssetPathCacheKey& b) const noexcept
+        {
+            return a.ExpectedType == b.ExpectedType && a.AuthoredPath == b.AuthoredPath;
+        }
+    };
+
     ISceneAssetResolver* Resolver = nullptr;
+    std::filesystem::path SceneFile;
     mutable FastHashMap<std::string, CachedSchemaEntry> Schemas;
     mutable const ISceneComponentSchema* NameSchema = nullptr;
     mutable bool NameSchemaResolved = false;
     mutable FastHashMap<AssetRefCacheKey, AssetReference, AssetRefCacheKeyHash> ResolvedGuidRefs;
+    mutable FastHashMap<AssetPathCacheKey, AssetReference, AssetPathCacheKeyHash, AssetPathCacheKeyEqual> ResolvedPathRefs;
+    mutable FastHashMap<uint32_t, std::unique_ptr<ECS::ComponentBundle>> PreSpawnBundles;
+    mutable uint32_t SafePreSpawnMask = 0;
+    mutable bool SafePreSpawnMaskResolved = false;
     mutable std::vector<std::pair<std::string_view, std::string_view>> Pairs;
     mutable std::vector<std::string> UnknownFields;
     mutable std::vector<std::string> UnknownEntityIds;
@@ -115,7 +173,138 @@ struct SceneLoadCache
         }
         return NameSchema;
     }
+
+    uint32_t GetSafePreSpawnMask(const ECS::World& world);
+    const ECS::ComponentBundle& GetPreSpawnBundle(uint32_t mask) const;
 };
+
+namespace PreSpawnBit
+{
+constexpr uint32_t kSceneEntityTag = 1u << 0;
+constexpr uint32_t kPendingActivation = 1u << 1;
+constexpr uint32_t kParent = 1u << 2;
+constexpr uint32_t kTransform = 1u << 3;
+constexpr uint32_t kName = 1u << 4;
+constexpr uint32_t kMeshRenderer = 1u << 5;
+constexpr uint32_t kLight = 1u << 6;
+constexpr uint32_t kPhysicsCollider = 1u << 7;
+constexpr uint32_t kPhysicsBody = 1u << 8;
+constexpr uint32_t kBoxColliderShape = 1u << 9;
+constexpr uint32_t kSphereColliderShape = 1u << 10;
+constexpr uint32_t kCapsuleColliderShape = 1u << 11;
+constexpr uint32_t kCamera = 1u << 12;
+constexpr uint32_t kLODGroup = 1u << 13;
+constexpr uint32_t kSkinnedMeshRenderer = 1u << 14;
+} // namespace PreSpawnBit
+
+static uint32_t PreSpawnBitForComponentName(std::string_view lowerName) noexcept
+{
+    if (lowerName == "transform") return PreSpawnBit::kTransform;
+    if (lowerName == "name") return PreSpawnBit::kName;
+    if (lowerName == "meshrenderer") return PreSpawnBit::kMeshRenderer;
+    if (lowerName == "light") return PreSpawnBit::kLight;
+    if (lowerName == "physicscollider") return PreSpawnBit::kPhysicsCollider;
+    if (lowerName == "physicsbody") return PreSpawnBit::kPhysicsBody;
+    if (lowerName == "boxcollidershape") return PreSpawnBit::kBoxColliderShape;
+    if (lowerName == "spherecollidershape") return PreSpawnBit::kSphereColliderShape;
+    if (lowerName == "capsulecollidershape") return PreSpawnBit::kCapsuleColliderShape;
+    if (lowerName == "camera") return PreSpawnBit::kCamera;
+    if (lowerName == "lodgroup") return PreSpawnBit::kLODGroup;
+    if (lowerName == "skinnedmeshrenderer") return PreSpawnBit::kSkinnedMeshRenderer;
+    return 0;
+}
+
+uint32_t SceneLoadCache::GetSafePreSpawnMask(const ECS::World& world)
+{
+    if (SafePreSpawnMaskResolved)
+        return SafePreSpawnMask;
+
+    uint32_t mask = 0;
+    auto check = [&](uint32_t bit, ECS::ComponentTypeId typeId) {
+        if (!world.HasOnAddHook(typeId))
+            mask |= bit;
+    };
+    check(PreSpawnBit::kSceneEntityTag, ECS::GetComponentTypeId<Components::SceneEntityTag>());
+    check(PreSpawnBit::kPendingActivation, ECS::GetComponentTypeId<ECS::PendingActivation>());
+    check(PreSpawnBit::kParent, ECS::GetComponentTypeId<Components::Parent>());
+    check(PreSpawnBit::kTransform, ECS::GetComponentTypeId<Components::Transform>());
+    if (FindNameSchema())
+        check(PreSpawnBit::kName, ECS::GetComponentTypeId<Components::Name>());
+    check(PreSpawnBit::kMeshRenderer, ECS::GetComponentTypeId<Components::MeshRenderer>());
+    check(PreSpawnBit::kLight, ECS::GetComponentTypeId<Components::Light>());
+    check(PreSpawnBit::kPhysicsCollider, ECS::GetComponentTypeId<Components::PhysicsCollider>());
+    check(PreSpawnBit::kPhysicsBody, ECS::GetComponentTypeId<Components::PhysicsBody>());
+    check(PreSpawnBit::kBoxColliderShape, ECS::GetComponentTypeId<Components::BoxColliderShape>());
+    check(PreSpawnBit::kSphereColliderShape, ECS::GetComponentTypeId<Components::SphereColliderShape>());
+    check(PreSpawnBit::kCapsuleColliderShape, ECS::GetComponentTypeId<Components::CapsuleColliderShape>());
+    check(PreSpawnBit::kCamera, ECS::GetComponentTypeId<Components::Camera>());
+    check(PreSpawnBit::kLODGroup, ECS::GetComponentTypeId<Components::LODGroup>());
+    check(PreSpawnBit::kSkinnedMeshRenderer, ECS::GetComponentTypeId<Components::SkinnedMeshRenderer>());
+
+    SafePreSpawnMask = mask;
+    SafePreSpawnMaskResolved = true;
+    return SafePreSpawnMask;
+}
+
+const ECS::ComponentBundle& SceneLoadCache::GetPreSpawnBundle(uint32_t mask) const
+{
+    if (auto it = PreSpawnBundles.find(mask); it != PreSpawnBundles.end())
+        return *it->second;
+    auto bundle = std::make_unique<ECS::ComponentBundle>();
+    if (mask & PreSpawnBit::kSceneEntityTag)
+        bundle->Add(Components::SceneEntityTag{});
+    if (mask & PreSpawnBit::kPendingActivation)
+        bundle->Add(ECS::PendingActivation{});
+    if (mask & PreSpawnBit::kParent)
+        bundle->Add(Components::Parent{});
+    if (mask & PreSpawnBit::kTransform)
+        bundle->Add(Components::Transform{});
+    if (mask & PreSpawnBit::kName)
+        bundle->Add(Components::Name{});
+    if (mask & PreSpawnBit::kMeshRenderer)
+        bundle->Add(Components::MeshRenderer{});
+    if (mask & PreSpawnBit::kLight)
+        bundle->Add(Components::Light{});
+    if (mask & PreSpawnBit::kPhysicsCollider)
+        bundle->Add(Components::PhysicsCollider{});
+    if (mask & PreSpawnBit::kPhysicsBody)
+        bundle->Add(Components::PhysicsBody{});
+    if (mask & PreSpawnBit::kBoxColliderShape)
+        bundle->Add(Components::BoxColliderShape{});
+    if (mask & PreSpawnBit::kSphereColliderShape)
+        bundle->Add(Components::SphereColliderShape{});
+    if (mask & PreSpawnBit::kCapsuleColliderShape)
+        bundle->Add(Components::CapsuleColliderShape{});
+    if (mask & PreSpawnBit::kCamera)
+        bundle->Add(Components::Camera{});
+    if (mask & PreSpawnBit::kLODGroup)
+        bundle->Add(Components::LODGroup{});
+    if (mask & PreSpawnBit::kSkinnedMeshRenderer)
+        bundle->Add(Components::SkinnedMeshRenderer{});
+    return *PreSpawnBundles.emplace(mask, std::move(bundle)).first->second;
+}
+
+static bool LooksLikeAutoGeneratedNumericSceneId(std::string_view id);
+
+static uint32_t ComputeEntityPreSpawnMask(const SceneDoc::Entity& entity,
+                                          uint32_t safeMask,
+                                          bool withSceneTag,
+                                          bool withPendingActivation,
+                                          bool withFallbackName) noexcept
+{
+    uint32_t mask = 0;
+    if (withSceneTag)
+        mask |= PreSpawnBit::kSceneEntityTag;
+    if (withPendingActivation)
+        mask |= PreSpawnBit::kPendingActivation;
+    if (entity.parent.has_value())
+        mask |= PreSpawnBit::kParent;
+    for (const auto& comp : entity.components)
+        mask |= PreSpawnBitForComponentName(comp.name);
+    if (withFallbackName && !entity.id.empty() && !LooksLikeAutoGeneratedNumericSceneId(entity.id))
+        mask |= PreSpawnBit::kName;
+    return mask & safeMask;
+}
 
 // Parser-only prepared projections report failures on the calling thread. Normal document
 // reads and instantiations carry their errors in their result objects.
@@ -648,13 +837,28 @@ bool TryResolveAssetReference(const SceneReadContext& ctx,
         // file on some mount.
         if (!authoredPath.empty() && ctx.Resolver)
         {
+            const std::filesystem::path sceneFile = ctx.SceneFile ? *ctx.SceneFile : std::filesystem::path{};
+            const bool usePathCache = ctx.LoadCache && ctx.LoadCache->Resolver == ctx.Resolver && parsedGuid.IsNull() &&
+                                      sceneFile == ctx.LoadCache->SceneFile;
+            if (usePathCache)
+            {
+                const SceneLoadCache::AssetPathCacheKeyView keyView{authoredPath, expectedType};
+                if (const auto it = ctx.LoadCache->ResolvedPathRefs.find(keyView);
+                    it != ctx.LoadCache->ResolvedPathRefs.end())
+                {
+                    outRef = it->second;
+                    return true;
+                }
+            }
             const std::filesystem::path abs =
-                ResolveAuthoredAssetPath(ctx, ctx.SceneFile ? *ctx.SceneFile : std::filesystem::path{},
-                                         std::filesystem::path(std::string(authoredPath)));
+                ResolveAuthoredAssetPath(ctx, sceneFile, std::filesystem::path(std::string(authoredPath)));
             const GUID derived = ctx.Resolver->GetOrCreateAssetGuid(abs);
             if (!derived.IsNull())
             {
                 outRef = AssetReference(derived, expectedType, abs.string());
+                if (usePathCache)
+                    ctx.LoadCache->ResolvedPathRefs.emplace(
+                        SceneLoadCache::AssetPathCacheKey{std::string(authoredPath), expectedType}, outRef);
                 return true;
             }
         }
@@ -985,18 +1189,37 @@ static bool ParseBareComponentLine(std::string_view line, std::string_view& outC
     return true;
 }
 
+static bool HasUpperAscii(std::string_view text) noexcept
+{
+    for (const char ch : text)
+    {
+        if (ch >= 'A' && ch <= 'Z')
+            return true;
+    }
+    return false;
+}
+
 // Find-or-append the ComponentProps entry of the component `authoredName` names, compared without
 // case: properties of a component spread across the file land in one entry. A new entry keeps the
-// lowered name and the authored spelling for the preservation path.
+// lowered name and, when the authored spelling has uppercase letters, the authored spelling.
 static SceneDoc::ComponentProps& FindOrAppendComponent(SceneDoc::ComponentProperties& comps,
                                                        std::string_view authoredName)
 {
+    if (!comps.empty())
+    {
+        SceneDoc::ComponentProps& back = comps.back();
+        if (authoredName == back.originalName || authoredName == back.name)
+            return back;
+    }
     for (auto& c : comps)
     {
         if (EqualsIgnoreCase(c.name, authoredName))
             return c;
     }
-    comps.push_back(SceneDoc::ComponentProps{ToLowerAscii(authoredName), std::string(authoredName), {}});
+    if (HasUpperAscii(authoredName))
+        comps.push_back(SceneDoc::ComponentProps{ToLowerAscii(authoredName), std::string(authoredName), {}});
+    else
+        comps.push_back(SceneDoc::ComponentProps{std::string(authoredName), std::string(authoredName), {}});
     return comps.back();
 }
 
@@ -1005,15 +1228,18 @@ static SceneDoc::ComponentProps& FindOrAppendComponent(SceneDoc::ComponentProper
 static void SetComponentProp(SceneDoc::ComponentProps& comp, std::string_view authoredProp,
                              SceneDoc::PropValue value)
 {
+    const bool hasUpper = HasUpperAscii(authoredProp);
+    value.originalKey.assign(authoredProp);
+
     for (auto& kv : comp.props)
     {
-        if (EqualsIgnoreCase(kv.first, authoredProp))
+        if (hasUpper ? EqualsIgnoreCase(kv.first, authoredProp) : (kv.first == authoredProp))
         {
             kv.second = std::move(value);
             return;
         }
     }
-    comp.props.emplace_back(ToLowerAscii(authoredProp), std::move(value));
+    comp.props.emplace_back(hasUpper ? ToLowerAscii(authoredProp) : std::string(authoredProp), std::move(value));
 }
 
 static bool ParsePropertyLine(std::string_view line, std::string_view& outKey, std::string_view& outValue)
@@ -1202,7 +1428,7 @@ static bool ParseOverrideLine(std::string_view line, int lineNo, SceneDoc::Prefa
         fields = section.changedFields.insert(section.changedFields.end(),
                                               SceneDoc::PrefabInstanceSection::AddressedFields{std::string(address), {}});
     SetComponentProp(FindOrAppendComponent(fields->components, parts.component), parts.property,
-                     SceneDoc::PropValue{std::string(parts.value), lineNo, std::string(parts.property)});
+                     SceneDoc::PropValue{std::string(parts.value), lineNo, {}});
     return true;
 }
 
@@ -1479,7 +1705,7 @@ bool ParseDocument(const std::filesystem::path& filePath,
                     continue;
                 }
                 SetComponentProp(FindOrAppendComponent(e.components, parts.component), parts.property,
-                                 SceneDoc::PropValue{std::string(parts.value), ln, std::string(parts.property)});
+                                 SceneDoc::PropValue{std::string(parts.value), ln, {}});
             }
 
             out.entities.push_back(std::move(e));
@@ -1508,7 +1734,7 @@ bool ParseDocument(const std::filesystem::path& filePath,
 
             for (const auto& [ln, l] : s.bodyLines)
             {
-                if (!ParseOverrideLine(std::string(l), ln, instance, outError))
+                if (!ParseOverrideLine(l, ln, instance, outError))
                 {
                     if (outErrorLine)
                         *outErrorLine = ln;
@@ -3248,7 +3474,9 @@ static void ApplyComponentPropertiesTolerantly(ECS::World& world, const SceneRea
                                                ECS::ComponentTypeId typeId, const SceneDoc::ComponentProps& comp,
                                                const std::string& entityId,
                                                const std::filesystem::path& ownerFile,
-                                               SceneDegradation* degradation)
+                                               SceneDegradation* degradation,
+                                               std::size_t skipPropIndex = std::string::npos,
+                                               bool rollbackPreCreatedOnError = false)
 {
     const bool useScratch = ctx.LoadCache && !ctx.LoadCache->ScratchInUse;
     struct ScratchGuard
@@ -3272,9 +3500,14 @@ static void ApplyComponentPropertiesTolerantly(ECS::World& world, const SceneRea
     pairs.clear();
     unknownFields.clear();
     unknownEntityIds.clear();
-    pairs.reserve(comp.props.size());
-    for (const auto& propKv : comp.props)
-        pairs.emplace_back(propKv.first, propKv.second.value);
+    const std::size_t expectedPairs = comp.props.size() - (skipPropIndex != std::string::npos ? 1u : 0u);
+    pairs.reserve(expectedPairs);
+    for (std::size_t idx = 0; idx < comp.props.size(); ++idx)
+    {
+        if (idx == skipPropIndex)
+            continue;
+        pairs.emplace_back(comp.props[idx].first, comp.props[idx].second.value);
+    }
 
     // A property name the component has no field for comes back through ctx.UnknownFields and goes
     // to the load report (KeepUnknownFields); the rest of the block still applies. An entity id that
@@ -3291,6 +3524,12 @@ static void ApplyComponentPropertiesTolerantly(ECS::World& world, const SceneRea
         return;
     }
 
+    // If the component was pre-created in the target archetype and the grouped apply failed (or hit
+    // an unknown entity reference), remove it before the fallback pass so malformed blocks leave
+    // the exact same component state as non-pre-spawned loads.
+    if (rollbackPreCreatedOnError)
+        schema.Remove(world, h);
+
     // A group refused for the keys of its lines read no value and wrote nothing. The block without the refused
     // lines holds no line that the schema refuses by key, so the call below goes one level down only. Each refused
     // line gets its row and its kept text after that call, when its field holds what the load gave it.
@@ -3299,15 +3538,22 @@ static void ApplyComponentPropertiesTolerantly(ECS::World& world, const SceneRea
     {
         ctx.UnknownFields = nullptr;
         ctx.UnknownEntityIds = nullptr;
+        std::vector<std::size_t> refusedPropIndices;
+        refusedPropIndices.reserve(refused.size());
+        for (const std::size_t pairIdx : refused)
+            refusedPropIndices.push_back(skipPropIndex != std::string::npos && pairIdx >= skipPropIndex ? pairIdx + 1 : pairIdx);
         SceneDoc::ComponentProps withoutRefused{comp.name, comp.originalName, {}};
+        withoutRefused.props.reserve(comp.props.size());
         for (std::size_t index = 0; index < comp.props.size(); ++index)
         {
-            if (std::ranges::find(refused, index) == refused.end())
+            if (index == skipPropIndex)
+                continue;
+            if (std::ranges::find(refusedPropIndices, index) == refusedPropIndices.end())
                 withoutRefused.props.push_back(comp.props[index]);
         }
         ApplyComponentPropertiesTolerantly(world, ctx, schema, h, typeId, withoutRefused, entityId, ownerFile,
                                            degradation);
-        for (const std::size_t index : refused)
+        for (const std::size_t index : refusedPropIndices)
             KeepRefusedLine(world, schema, h, typeId, comp, comp.props[index], refusal, entityId, ownerFile,
                             degradation);
         return;
@@ -3317,8 +3563,11 @@ static void ApplyComponentPropertiesTolerantly(ECS::World& world, const SceneRea
     // every unknown name again.
     unknownFields.clear();
     const std::string& authoredComp = !comp.originalName.empty() ? comp.originalName : comp.name;
-    for (const auto& propKv : comp.props)
+    for (std::size_t idx = 0; idx < comp.props.size(); ++idx)
     {
+        if (idx == skipPropIndex)
+            continue;
+        const auto& propKv = comp.props[idx];
         unknownEntityIds.clear();
         std::string propErr;
         const bool applied = schema.ApplyProperty(world, h, ctx, propKv.first, propKv.second.value, &propErr);
@@ -3416,11 +3665,10 @@ void ApplyComponentBlockWithMeta(ECS::World& world, const SceneReadContext& ctx,
                                  bool switchesThroughDisabledTag, ECS::EntityHandle h,
                                  const SceneDoc::ComponentProps& authored, const std::string& entityId,
                                  const std::filesystem::path& ownerFile, int headerLine,
-                                 SceneDegradation* degradation)
+                                 SceneDegradation* degradation, bool preCreated = false)
 {
     std::optional<bool> enabled;
-    SceneDoc::ComponentProps withoutSwitch;
-    const SceneDoc::ComponentProps* block = &authored;
+    std::size_t switchPropIndex = std::string::npos;
     if (switchesThroughDisabledTag)
     {
         for (std::size_t i = 0; i < authored.props.size(); ++i)
@@ -3431,29 +3679,24 @@ void ApplyComponentBlockWithMeta(ECS::World& world, const SceneReadContext& ctx,
             if (ParseValue(authored.props[i].second.value, parsed) && parsed.Kind == SceneValueKind::Bool)
             {
                 enabled = parsed.BoolValue;
-                withoutSwitch = authored;
-                withoutSwitch.props.erase(withoutSwitch.props.begin() + static_cast<std::ptrdiff_t>(i));
-                block = &withoutSwitch;
+                switchPropIndex = i;
             }
             break;
         }
     }
 
-    // A block with no properties adds the component's defaults, and so does a block whose switch
-    // line was taken: the switch is the component's own state, so the component exists even when
-    // every other line of its block is refused, and a refused line has a component to be
-    // preserved against. Only a block nothing else will materialize records the failure as a
-    // drop — a component that cannot even be default-constructed has no text to preserve.
-    if (block->props.empty() || (enabled && !world.HasComponent(h, typeId)))
+    const bool hasNonSwitchProps = authored.props.size() > (switchPropIndex != std::string::npos ? 1u : 0u);
+    if (!hasNonSwitchProps || (enabled && !preCreated && !world.HasComponent(h, typeId)))
     {
         std::string addErr;
-        if (!schema.AddDefault(world, h, &addErr) && block->props.empty() && degradation)
+        if (!schema.AddDefault(world, h, &addErr) && !hasNonSwitchProps && degradation)
             degradation->skips.push_back(SceneDegradation::Skip{
                 entityId, !authored.originalName.empty() ? authored.originalName : authored.name, {},
                 addErr, ownerFile, headerLine, /*preserved=*/false, h});
     }
-    if (!block->props.empty())
-        ApplyComponentPropertiesTolerantly(world, ctx, schema, h, typeId, *block, entityId, ownerFile, degradation);
+    if (hasNonSwitchProps)
+        ApplyComponentPropertiesTolerantly(world, ctx, schema, h, typeId, authored, entityId, ownerFile, degradation,
+                                           switchPropIndex, preCreated && !enabled);
 
     if (enabled && world.HasComponent(h, typeId))
         world.SetComponentEnabledImmediate(h, typeId, *enabled);
@@ -3475,33 +3718,34 @@ void ApplyComponentBlock(ECS::World& world, const SceneReadContext& ctx,
 // the Name schema. An auto-generated id (e_123) gets no Name: the hierarchy shows "Entity <id>". An
 // empty `fallbackName` asks for no name.
 void ApplyFallbackName(ECS::World& world, const SceneReadContext& ctx, ECS::EntityHandle h,
-                       std::string_view fallbackName, const std::string& entityId)
+                       std::string_view fallbackName, const std::string& /*entityId*/)
 {
     if (fallbackName.empty() || LooksLikeAutoGeneratedNumericSceneId(fallbackName))
         return;
     const auto* nameSchema = ctx.LoadCache ? ctx.LoadCache->FindNameSchema() : SceneSchemaRegistry::Find("Name");
-    if (!nameSchema || nameSchema->IsPresent(world, h))
+    if (!nameSchema)
         return;
-    std::string err;
-    const std::string quotedId = "\"" + std::string(fallbackName) + "\"";
-    if (!nameSchema->ApplyProperty(world, h, ctx, "value", quotedId, &err))
-    {
-        // Soft-fail: a malformed id at this point would mean the entity loads without a Name
-        // fallback. Log and continue.
-        Logger::Log::Warning("Scene: failed to set fallback Name for '{}': {}", entityId, err);
-    }
+    if (const auto* existing = world.GetComponent<Components::Name>(h); existing && existing->value[0] != '\0')
+        return;
+    Components::Name nm{};
+    std::memset(nm.value, 0, sizeof(nm.value));
+    const std::size_t toCopy = std::min(sizeof(nm.value) - 1, fallbackName.size());
+    std::memcpy(nm.value, fallbackName.data(), toCopy);
+    nm.value[toCopy] = '\0';
+    world.AddComponentImmediate(h, nm);
 }
 
 // Applies every component authored on one entity. Cannot fail: a component or property this binary
 // cannot apply is recorded in `degradation` and skipped, never propagated as a load failure.
-void ApplyEntityComponents(ECS::World& world,
-                           const SceneReadContext& ctx,
-                           const std::filesystem::path& ownerFile,
-                           ECS::EntityHandle h,
-                           const SceneDoc::Entity& e,
-                           const std::string& entityId,
-                           std::string_view fallbackName,
-                           SceneDegradation* degradation)
+static void ApplyEntityComponentsWithMask(ECS::World& world,
+                                          const SceneReadContext& ctx,
+                                          const std::filesystem::path& ownerFile,
+                                          ECS::EntityHandle h,
+                                          const SceneDoc::Entity& e,
+                                          const std::string& entityId,
+                                          std::string_view fallbackName,
+                                          SceneDegradation* degradation,
+                                          uint32_t preCreatedMask)
 {
     const std::size_t firstRow = degradation ? degradation->skips.size() : 0;
     for (const auto& comp : e.components)
@@ -3532,44 +3776,114 @@ void ApplyEntityComponents(ECS::World& world,
             continue;
         }
 
+        const bool preCreated = (preCreatedMask & PreSpawnBitForComponentName(compName)) != 0;
         ApplyComponentBlockWithMeta(world, ctx, *schema, typeId, switchesThroughDisabledTag, h, comp, entityId,
-                                    ownerFile, e.headerLine, degradation);
+                                    ownerFile, e.headerLine, degradation, preCreated);
     }
     RecordUnreadLines(e.unreadLines, entityId, ownerFile, h, firstRow, degradation);
 
     ApplyFallbackName(world, ctx, h, fallbackName, entityId);
 }
 
+void ApplyEntityComponents(ECS::World& world,
+                           const SceneReadContext& ctx,
+                           const std::filesystem::path& ownerFile,
+                           ECS::EntityHandle h,
+                           const SceneDoc::Entity& e,
+                           const std::string& entityId,
+                           std::string_view fallbackName,
+                           SceneDegradation* degradation)
+{
+    ApplyEntityComponentsWithMask(world, ctx, ownerFile, h, e, entityId, fallbackName, degradation, 0u);
+}
+
 // Creates the scene's own entities with their ids and scene identities, before any line applies, so
-// that a line can name any of them, ahead of it or behind it.
+// that a line can name any of them, ahead of it or behind it. Entities are grouped by their safe
+// target archetype mask and spawned in batches to avoid per-component archetype transitions.
 static bool CreateSceneEntities(ECS::World& world,
                                 const std::filesystem::path& ownerFile,
                                 const SceneDoc& doc,
                                 const std::string& idPrefix,
+                                SceneLoadCache& loadCache,
+                                std::vector<uint32_t>& outPreCreatedMasks,
                                 Instantiated& out,
                                 std::string* outError,
                                 std::filesystem::path* outErrorFile,
                                 int* outErrorLine)
 {
-    out.created.reserve(out.created.size() + doc.entities.size());
-    out.idToEntity.reserve(out.idToEntity.size() + doc.entities.size());
-    for (const auto& e : doc.entities)
+    const std::size_t entityCount = doc.entities.size();
+    const std::size_t firstCreated = out.created.size();
+    out.created.resize(firstCreated + entityCount);
+    out.idToEntity.reserve(out.idToEntity.size() + entityCount);
+    outPreCreatedMasks.assign(entityCount, 0);
+
+    if (entityCount == 0)
+        return true;
+
+    const uint32_t safeMask = loadCache.GetSafePreSpawnMask(world);
+    FastHashMap<uint32_t, std::vector<std::size_t>> buckets;
+    for (std::size_t idx = 0; idx < entityCount; ++idx)
     {
-        const std::string fullId = idPrefix.empty() ? e.id : (idPrefix + e.id);
-        ECS::EntityHandle h = world.CreateEntity();
-        if (!h.IsValid())
+        const uint32_t mask = ComputeEntityPreSpawnMask(
+            doc.entities[idx], safeMask, /*withSceneTag=*/true, /*withPendingActivation=*/false,
+            /*withFallbackName=*/true);
+        outPreCreatedMasks[idx] = mask;
+        buckets[mask].push_back(idx);
+    }
+
+    std::vector<ECS::EntityHandle> createdSoFar;
+    createdSoFar.reserve(entityCount);
+    for (const auto& [mask, indices] : buckets)
+    {
+        const ECS::ComponentBundle& bundle = loadCache.GetPreSpawnBundle(mask);
+        const std::vector<ECS::EntityHandle> batch = world.CreateBatchFromBundle(indices.size(), bundle);
+        if (batch.size() != indices.size())
         {
+            const std::string refusal = world.DescribeCreateRefusal();
+            for (const ECS::EntityHandle handle : batch)
+            {
+                if (handle.IsValid())
+                    world.DestroyEntityImmediate(handle);
+            }
+            for (const ECS::EntityHandle handle : createdSoFar)
+            {
+                if (handle.IsValid())
+                    world.DestroyEntityImmediate(handle);
+            }
+            out.created.resize(firstCreated);
+            const SceneDoc::Entity& firstEntity = doc.entities[indices.front()];
+            const std::string fullId = idPrefix.empty() ? firstEntity.id : (idPrefix + firstEntity.id);
             if (outError)
-                *outError = "The entity \"" + fullId + "\" is not created: " + world.DescribeCreateRefusal();
+                *outError = "The entity \"" + fullId + "\" is not created: " + refusal;
             if (outErrorFile)
                 *outErrorFile = ownerFile;
             if (outErrorLine)
-                *outErrorLine = e.headerLine;
+                *outErrorLine = firstEntity.headerLine;
             return false;
         }
-        out.created.push_back(h);
-        out.idToEntity[fullId] = h;
-        world.AddComponentImmediate(h, MakeTag(fullId));
+        const bool hasPreCreatedTag = (mask & PreSpawnBit::kSceneEntityTag) != 0;
+        for (std::size_t pos = 0; pos < indices.size(); ++pos)
+        {
+            const std::size_t entityIndex = indices[pos];
+            const ECS::EntityHandle h = batch[pos];
+            const SceneDoc::Entity& e = doc.entities[entityIndex];
+            const std::string fullId = idPrefix.empty() ? e.id : (idPrefix + e.id);
+            out.created[firstCreated + entityIndex] = h;
+            out.idToEntity[fullId] = h;
+            createdSoFar.push_back(h);
+            const Components::SceneEntityTag tag = MakeTag(fullId);
+            if (hasPreCreatedTag)
+            {
+                if (auto* existingTag = world.GetComponentForWrite<Components::SceneEntityTag>(h))
+                    *existingTag = tag;
+                else
+                    world.AddComponentImmediate(h, tag);
+            }
+            else
+            {
+                world.AddComponentImmediate(h, tag);
+            }
+        }
     }
     return true;
 }
@@ -3583,6 +3897,7 @@ static bool ApplySceneEntities(ECS::World& world,
                                const SceneDoc& doc,
                                const std::string& idPrefix,
                                std::size_t firstCreated,
+                               const std::vector<uint32_t>& preCreatedMasks,
                                Instantiated& out,
                                std::string* outError,
                                std::filesystem::path* outErrorFile,
@@ -3596,8 +3911,8 @@ static bool ApplySceneEntities(ECS::World& world,
     {
         const SceneDoc::Entity& e = doc.entities[i];
         const std::string fullId = idPrefix.empty() ? e.id : (idPrefix + e.id);
-        ApplyEntityComponents(world, applyCtx, ownerFile, out.created[firstCreated + i], e, fullId, fullId,
-                              degradation);
+        ApplyEntityComponentsWithMask(world, applyCtx, ownerFile, out.created[firstCreated + i], e, fullId, fullId,
+                                      degradation, i < preCreatedMasks.size() ? preCreatedMasks[i] : 0u);
     }
 
     for (size_t i = 0; i < doc.entities.size(); ++i)
@@ -3622,9 +3937,14 @@ static bool ApplySceneEntities(ECS::World& world,
                 *outErrorLine = e.headerLine;
             return false;
         }
-        Components::Parent p{};
-        p.Entity = it->second;
-        world.AddComponentImmediate(h, p);
+        if (auto* existingParent = world.GetComponentForWrite<Components::Parent>(h))
+            existingParent->Entity = it->second;
+        else
+        {
+            Components::Parent p{};
+            p.Entity = it->second;
+            world.AddComponentImmediate(h, p);
+        }
     }
     return true;
 }
@@ -3775,12 +4095,15 @@ static bool LoadParsedIntoWorld(ECS::World& world,
     SceneReadContext localCtx = MakeDocumentLoadContext(world, sceneFilePath, doc, options);
     SceneLoadCache loadCache{};
     loadCache.Resolver = localCtx.Resolver;
+    loadCache.SceneFile = localCtx.SceneFile ? *localCtx.SceneFile : std::filesystem::path{};
     localCtx.LoadCache = &loadCache;
 
     // The scene's own entities, then its prefab instances, then the lines of its own entities: an entity
     // field or a parent of a scene entity can name an instance member.
     const std::size_t firstCreated = out.created.size();
-    if (!CreateSceneEntities(world, sceneFilePath, doc, idPrefix, out, outError, outErrorFile, outErrorLine))
+    std::vector<uint32_t> preCreatedMasks;
+    if (!CreateSceneEntities(world, sceneFilePath, doc, idPrefix, loadCache, preCreatedMasks, out, outError,
+                             outErrorFile, outErrorLine))
         return false;
 
     const std::size_t instanceRows = degradation ? degradation->skips.size() : 0;
@@ -3789,8 +4112,8 @@ static bool LoadParsedIntoWorld(ECS::World& world,
         return false;
 
     const std::size_t entityRows = degradation ? degradation->skips.size() : 0;
-    if (!ApplySceneEntities(world, localCtx, sceneFilePath, doc, idPrefix, firstCreated, out, outError, outErrorFile,
-                            outErrorLine, degradation))
+    if (!ApplySceneEntities(world, localCtx, sceneFilePath, doc, idPrefix, firstCreated, preCreatedMasks, out,
+                            outError, outErrorFile, outErrorLine, degradation))
         return false;
     // The load report lists the rows of the scene's own entities ahead of the rows of its instances.
     if (degradation)
@@ -4112,6 +4435,7 @@ struct StagedSceneActivation::Impl
     SceneReadContext Context;
     SceneLoadCache LoadCache;
     Instantiated Entities;
+    std::vector<uint32_t> PreCreatedMasks;
     SceneDegradation Degradation;
     SceneIOError Error;
     SceneActivationPhase Phase = SceneActivationPhase::Creating;
@@ -4128,6 +4452,7 @@ struct StagedSceneActivation::Impl
     {
         Context = MakeDocumentLoadContext(world, Source, *Document, SceneLoadOptions{readOptions});
         LoadCache.Resolver = Context.Resolver;
+        LoadCache.SceneFile = Context.SceneFile ? *Context.SceneFile : std::filesystem::path{};
         Context.LoadCache = &LoadCache;
         Context.EntityIdMap = &Entities.idToEntity;
         if (!ReplacesWorld)
@@ -4135,6 +4460,7 @@ struct StagedSceneActivation::Impl
         const auto count = Document->entities.size();
         Entities.created.reserve(count);
         Entities.idToEntity.reserve(count);
+        PreCreatedMasks.reserve(count);
         if (count == 0)
             Phase = SceneActivationPhase::Ready;
     }
@@ -4186,15 +4512,22 @@ struct StagedSceneActivation::Impl
         }
         if (Phase == SceneActivationPhase::Creating)
         {
-            const auto handle = World.CreateEntity();
+            const uint32_t safeMask = LoadCache.GetSafePreSpawnMask(World);
+            const uint32_t mask = ComputeEntityPreSpawnMask(
+                doc.entities[Cursor], safeMask, /*withSceneTag=*/ReplacesWorld,
+                /*withPendingActivation=*/true, /*withFallbackName=*/ReplacesWorld);
+            const ECS::ComponentBundle& bundle = LoadCache.GetPreSpawnBundle(mask);
+            const auto handle = World.CreateFromBundleHandle(bundle);
             if (!handle.IsValid())
             {
                 Fail("The scene exceeds the world's entity capacity");
                 return false;
             }
+            if ((mask & PreSpawnBit::kPendingActivation) == 0)
+                World.AddComponentImmediate(handle, ECS::PendingActivation{});
             Entities.created.push_back(handle);
+            PreCreatedMasks.push_back(mask);
             Entities.idToEntity.emplace(Context.EntityIdPrefix + doc.entities[Cursor].id, handle);
-            World.AddComponentImmediate(handle, ECS::PendingActivation{});
             if (++Cursor == doc.entities.size())
             {
                 Cursor = 0;
@@ -4216,11 +4549,19 @@ struct StagedSceneActivation::Impl
             // Construction visibility is independent of authored Disabled state.
             // Keep the barrier present throughout schema callbacks as well.
             const auto& entity = doc.entities[Cursor];
+            const uint32_t preCreatedMask = Cursor < PreCreatedMasks.size() ? PreCreatedMasks[Cursor] : 0u;
             const std::string fullId = Context.EntityIdPrefix + entity.id;
             if (ReplacesWorld)
-                World.AddComponentImmediate(handle, MakeTag(fullId));
-            ApplyEntityComponents(World, Context, Source, handle, entity, fullId,
-                                  ReplacesWorld ? std::string_view(fullId) : std::string_view{}, &Degradation);
+            {
+                const Components::SceneEntityTag tag = MakeTag(fullId);
+                if (auto* existingTag = World.GetComponentForWrite<Components::SceneEntityTag>(handle))
+                    *existingTag = tag;
+                else
+                    World.AddComponentImmediate(handle, tag);
+            }
+            ApplyEntityComponentsWithMask(World, Context, Source, handle, entity, fullId,
+                                          ReplacesWorld ? std::string_view(fullId) : std::string_view{}, &Degradation,
+                                          preCreatedMask);
             if (!CheckWorld())
                 return false;
             if (!World.IsValid(handle) || !World.HasComponent<ECS::PendingActivation>(handle))
@@ -4245,9 +4586,14 @@ struct StagedSceneActivation::Impl
                     Fail("Missing staged parent during activation");
                     return false;
                 }
-                Components::Parent component{};
-                component.Entity = parent->second;
-                World.AddComponentImmediate(handle, component);
+                if (auto* existingParent = World.GetComponentForWrite<Components::Parent>(handle))
+                    existingParent->Entity = parent->second;
+                else
+                {
+                    Components::Parent component{};
+                    component.Entity = parent->second;
+                    World.AddComponentImmediate(handle, component);
+                }
             }
             else if (World.HasComponent<Components::Parent>(handle))
                 World.RemoveComponentImmediate<Components::Parent>(handle);
@@ -4654,6 +5000,128 @@ SceneReadResult ReadSceneDocument(const std::filesystem::path& path, const Scene
         return result;
     }
     return FreezeSceneDocument(path, std::move(document), options, result.Timings);
+}
+
+std::size_t PrewarmSceneDocumentAssets(const SceneDocument& document, AssetManager& assetManager)
+{
+    if (!document.Files)
+        return 0;
+
+    const SceneReadOptions& readOptions = document.Files->ReadOptions;
+    ISceneAssetResolver* resolver = readOptions.AssetResolver;
+    const AssetRegistry& registry = assetManager.GetRegistry();
+
+    FastHashMap<GUID, bool> seenGuids;
+    FastHashMap<std::string, GUID, StringHash, std::equal_to<>> pathCache;
+    std::size_t requested = 0;
+
+    auto requestGuid = [&](const GUID& rawGuid) {
+        if (rawGuid.IsNull())
+            return;
+        const GUID guid = resolver ? resolver->ResolveGuid(rawGuid) : registry.ResolveGuid(rawGuid);
+        if (guid.IsNull())
+            return;
+        if (!seenGuids.emplace(guid, true).second)
+            return;
+        (void)assetManager.GetAssetOrRequestLoad(guid, AssetLoadPriority::Awaited);
+        ++requested;
+    };
+
+    auto requestPath = [&](std::string_view authoredPath, const std::filesystem::path& ownerFile) {
+        if (authoredPath.empty())
+            return;
+        if (const auto it = pathCache.find(authoredPath); it != pathCache.end())
+        {
+            requestGuid(it->second);
+            return;
+        }
+        std::filesystem::path abs;
+        const std::filesystem::path relPath{std::string(authoredPath)};
+        if (relPath.is_absolute())
+            abs = relPath;
+        else if (resolver)
+            abs = resolver->ResolveAssetPath(relPath);
+        else if (!readOptions.AssetRootOverride.empty())
+            abs = readOptions.AssetRootOverride / relPath;
+        else if (!ownerFile.empty())
+            abs = ownerFile.parent_path() / relPath;
+        else
+            abs = relPath;
+
+        const GUID found = abs.empty() ? GUID::Null() : registry.GetAssetGUID(abs.lexically_normal());
+        pathCache.emplace(std::string(authoredPath), found);
+        requestGuid(found);
+    };
+
+    auto scanDoc = [&](const SceneDoc& doc, const std::filesystem::path& ownerFile) {
+        for (const auto& [id, res] : doc.resources)
+        {
+            const std::filesystem::path resPath(res.path);
+            const std::string ext = resPath.extension().string();
+            if (EqualsIgnoreCase(ext, ".scene") || EqualsIgnoreCase(ext, ".prefab"))
+                continue;
+            if (!res.guid.empty())
+            {
+                try
+                {
+                    requestGuid(GUID(res.guid));
+                    continue;
+                }
+                catch (...)
+                {
+                }
+            }
+            if (const auto* resolved = doc.resolvedResourcePaths.Find(id))
+            {
+                const GUID found = registry.GetAssetGUID(*resolved);
+                requestGuid(found);
+            }
+            else
+            {
+                requestPath(res.path, ownerFile);
+            }
+        }
+
+        for (const auto& entity : doc.entities)
+        {
+            for (const auto& comp : entity.components)
+            {
+                for (const auto& [key, prop] : comp.props)
+                {
+                    (void)key;
+                    const std::string_view val = prop.value;
+                    if (val.size() < 6 || val.front() != '[' ||
+                        (val.find("guid=") == std::string_view::npos && val.find("path=") == std::string_view::npos))
+                        continue;
+                    SceneValue parsed{};
+                    if (!ParseValue(val, parsed) || parsed.Kind != SceneValueKind::AssetRef)
+                        continue;
+                    const std::string_view guidStr = AssetRefGuid(parsed);
+                    if (!guidStr.empty())
+                    {
+                        try
+                        {
+                            requestGuid(GUID(std::string(guidStr)));
+                            continue;
+                        }
+                        catch (...)
+                        {
+                        }
+                    }
+                    requestPath(AssetRefPath(parsed), ownerFile);
+                }
+            }
+        }
+    };
+
+    scanDoc(document.Files->Scene, document.Path);
+    for (const auto& [sourcePath, sourceDoc] : document.Files->Sources)
+    {
+        if (sourceDoc)
+            scanDoc(*sourceDoc, std::filesystem::path(sourcePath));
+    }
+
+    return requested;
 }
 
 struct SceneReadPreparation

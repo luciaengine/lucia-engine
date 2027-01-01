@@ -21,6 +21,11 @@
 #include <unordered_map>
 #include <vector>
 
+namespace GameEngine
+{
+class AssetManager;
+}
+
 namespace GameEngine::Scene
 {
 struct SceneIOError
@@ -440,6 +445,11 @@ struct SceneInstantiateResult
 // Read a .scene file and each prefab and subscene source that it names, with no world. It can run on a
 // worker thread when options.AssetResolver can. It refuses a source loop, and the error is in the result.
 SceneReadResult ReadSceneDocument(const std::filesystem::path& sceneFilePath, const SceneReadOptions& options = {});
+
+/// Start asynchronous loads for unique assets referenced by `document` so I/O and decode overlap
+/// entity spawning. Strictly read-only against the registry; returns the number of unique GUIDs
+/// requested.
+std::size_t PrewarmSceneDocumentAssets(const SceneDocument& document, AssetManager& assetManager);
 
 // Parse and validate the root and its includes without an asset resolver. A worker can prepare
 // while the editor keeps the outgoing world live. Complete the read once with the resolver.

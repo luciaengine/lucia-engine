@@ -697,9 +697,10 @@ static bool ApplyInstanceOverrides(ECS::World& world, const SceneReadContext& ct
             const int line = comp.props.empty() ? section.headerLine : comp.props.front().second.line;
             if (!h.IsValid())
             {
-                RecordOrphanedOverride(degradation, instancePath, fields.address, comp.originalName,
+                const std::string& authoredName = !comp.originalName.empty() ? comp.originalName : comp.name;
+                RecordOrphanedOverride(degradation, instancePath, fields.address, authoredName,
                                        comp.props.empty() ? std::string() : comp.props.front().first,
-                                       Addressed(fields.address, comp.originalName + "." +
+                                       Addressed(fields.address, authoredName + "." +
                                                                      (comp.props.empty() ? std::string()
                                                                                          : comp.props.front().first)),
                                        ownerFile, line, placed.root, removedHere);

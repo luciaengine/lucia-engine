@@ -103,6 +103,13 @@ class NameSchema final : public ISceneComponentSchema
                        std::string_view value,
                        std::string* outError) const override;
 
+    bool ApplyProperties(ECS::World& world,
+                         ECS::EntityHandle entity,
+                         const SceneReadContext& ctx,
+                         std::span<const std::pair<std::string_view, std::string_view>> props,
+                         std::string* outError,
+                         std::size_t* outFailedIndex) const override;
+
     bool AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* outError) const override;
     bool Remove(ECS::World& world, ECS::EntityHandle entity) const override;
 };
@@ -266,6 +273,13 @@ class PhysicsBodySchema final : public ISceneComponentSchema
                        std::string_view value,
                        std::string* outError) const override;
 
+    bool ApplyProperties(ECS::World& world,
+                         ECS::EntityHandle entity,
+                         const SceneReadContext& ctx,
+                         std::span<const std::pair<std::string_view, std::string_view>> props,
+                         std::string* outError,
+                         std::size_t* outFailedIndex) const override;
+
     bool AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* outError) const override;
     bool Remove(ECS::World& world, ECS::EntityHandle entity) const override;
 };
@@ -301,6 +315,13 @@ class PhysicsColliderSchema final : public ISceneComponentSchema
                        std::string_view property,
                        std::string_view value,
                        std::string* outError) const override;
+
+    bool ApplyProperties(ECS::World& world,
+                         ECS::EntityHandle entity,
+                         const SceneReadContext& ctx,
+                         std::span<const std::pair<std::string_view, std::string_view>> props,
+                         std::string* outError,
+                         std::size_t* outFailedIndex) const override;
 
     bool AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* outError) const override;
     bool Remove(ECS::World& world, ECS::EntityHandle entity) const override;
@@ -338,6 +359,13 @@ class BoxColliderShapeSchema final : public ISceneComponentSchema
                        std::string_view value,
                        std::string* outError) const override;
 
+    bool ApplyProperties(ECS::World& world,
+                         ECS::EntityHandle entity,
+                         const SceneReadContext& ctx,
+                         std::span<const std::pair<std::string_view, std::string_view>> props,
+                         std::string* outError,
+                         std::size_t* outFailedIndex) const override;
+
     bool AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* outError) const override;
     bool Remove(ECS::World& world, ECS::EntityHandle entity) const override;
 };
@@ -356,6 +384,13 @@ class SphereColliderShapeSchema final : public ISceneComponentSchema
                        std::string_view value,
                        std::string* outError) const override;
 
+    bool ApplyProperties(ECS::World& world,
+                         ECS::EntityHandle entity,
+                         const SceneReadContext& ctx,
+                         std::span<const std::pair<std::string_view, std::string_view>> props,
+                         std::string* outError,
+                         std::size_t* outFailedIndex) const override;
+
     bool AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* outError) const override;
     bool Remove(ECS::World& world, ECS::EntityHandle entity) const override;
 };
@@ -373,6 +408,13 @@ class CapsuleColliderShapeSchema final : public ISceneComponentSchema
                        std::string_view property,
                        std::string_view value,
                        std::string* outError) const override;
+
+    bool ApplyProperties(ECS::World& world,
+                         ECS::EntityHandle entity,
+                         const SceneReadContext& ctx,
+                         std::span<const std::pair<std::string_view, std::string_view>> props,
+                         std::string* outError,
+                         std::size_t* outFailedIndex) const override;
 
     bool AddDefault(ECS::World& world, ECS::EntityHandle entity, std::string* outError) const override;
     bool Remove(ECS::World& world, ECS::EntityHandle entity) const override;
@@ -463,16 +505,16 @@ void NameSchema::Serialize(const ECS::World& world, ECS::EntityHandle entity, [[
     outLines.push_back(std::string("Name.value = ") + FormatQuoted(n->View()));
 }
 
-bool NameSchema::ApplyProperty(ECS::World& world,
-                               ECS::EntityHandle entity,
-                               const SceneReadContext& ctx,
-                               std::string_view property,
-                               std::string_view value,
-                               std::string* outError) const
+static bool ApplyNamePropertyToStruct(Components::Name& nameComponent,
+                                        const SceneReadContext& ctx,
+                                        std::string_view componentName,
+                                        std::string_view property,
+                                        std::string_view value,
+                                        std::string* outError)
 {
     if (property != "value")
     {
-        return ReportUnknownField(ctx, GetComponentName(), property, outError);
+        return ReportUnknownField(ctx, componentName, property, outError);
     }
     std::string s;
     if (!ParseQuotedString(value, s))
@@ -481,12 +523,48 @@ bool NameSchema::ApplyProperty(ECS::World& world,
             *outError = "Name.value must be a quoted string";
         return false;
     }
-    Components::Name nm{};
-    std::memset(nm.value, 0, sizeof(nm.value));
-    const size_t maxCopy = sizeof(nm.value) - 1;
+    std::memset(nameComponent.value, 0, sizeof(nameComponent.value));
+    const size_t maxCopy = sizeof(nameComponent.value) - 1;
     const size_t toCopy = std::min(maxCopy, s.size());
-    std::memcpy(nm.value, s.data(), toCopy);
-    nm.value[toCopy] = '\0';
+    std::memcpy(nameComponent.value, s.data(), toCopy);
+    nameComponent.value[toCopy] = '\0';
+    return true;
+}
+
+bool NameSchema::ApplyProperty(ECS::World& world,
+                               ECS::EntityHandle entity,
+                               const SceneReadContext& ctx,
+                               std::string_view property,
+                               std::string_view value,
+                               std::string* outError) const
+{
+    Components::Name nm{};
+    if (!ApplyNamePropertyToStruct(nm, ctx, GetComponentName(), property, value, outError))
+        return false;
+    world.AddComponentImmediate(entity, nm);
+    return true;
+}
+
+bool NameSchema::ApplyProperties(ECS::World& world,
+                                 ECS::EntityHandle entity,
+                                 const SceneReadContext& ctx,
+                                 std::span<const std::pair<std::string_view, std::string_view>> props,
+                                 std::string* outError,
+                                 std::size_t* outFailedIndex) const
+{
+    if (props.empty())
+        return true;
+    Components::Name nm{};
+    CopyStoredComponent(nm, world.GetComponent<Components::Name>(entity));
+    for (std::size_t i = 0; i < props.size(); ++i)
+    {
+        if (!ApplyNamePropertyToStruct(nm, ctx, GetComponentName(), props[i].first, props[i].second, outError))
+        {
+            if (outFailedIndex)
+                *outFailedIndex = i;
+            return false;
+        }
+    }
     world.AddComponentImmediate(entity, nm);
     return true;
 }
@@ -1417,19 +1495,13 @@ void PhysicsBodySchema::Serialize(const ECS::World& world, ECS::EntityHandle ent
     outLines.push_back(std::string("PhysicsBody.continuousCollision = ") + (b->continuousCollision ? "true" : "false"));
 }
 
-bool PhysicsBodySchema::ApplyProperty(ECS::World& world,
-                                      ECS::EntityHandle entity,
-                                      const SceneReadContext& ctx,
-                                      std::string_view property,
-                                      std::string_view value,
-                                      std::string* outError) const
+static bool ApplyPhysicsBodyPropertyToStruct(Components::PhysicsBody& b,
+                                               const SceneReadContext& ctx,
+                                               std::string_view componentName,
+                                               std::string_view property,
+                                               std::string_view value,
+                                               std::string* outError)
 {
-    Components::PhysicsBody b{};
-    CopyStoredComponent(b, world.GetComponent<Components::PhysicsBody>(entity));
-
-    // A scene stores authoring data only; the handles are the physics world's.
-    Components::ClearPhysicsBodyRuntimeState(b);
-
     if (property == "motiontype")
     {
         uint32_t v = 0;
@@ -1538,7 +1610,52 @@ bool PhysicsBodySchema::ApplyProperty(ECS::World& world,
     }
     else
     {
-        return ReportUnknownField(ctx, GetComponentName(), property, outError);
+        return ReportUnknownField(ctx, componentName, property, outError);
+    }
+    return true;
+}
+
+bool PhysicsBodySchema::ApplyProperty(ECS::World& world,
+                                      ECS::EntityHandle entity,
+                                      const SceneReadContext& ctx,
+                                      std::string_view property,
+                                      std::string_view value,
+                                      std::string* outError) const
+{
+    Components::PhysicsBody b{};
+    CopyStoredComponent(b, world.GetComponent<Components::PhysicsBody>(entity));
+
+    // A scene stores authoring data only; the handles are the physics world's.
+    Components::ClearPhysicsBodyRuntimeState(b);
+
+    if (!ApplyPhysicsBodyPropertyToStruct(b, ctx, GetComponentName(), property, value, outError))
+        return false;
+
+    world.AddComponentImmediate(entity, b);
+    return true;
+}
+
+bool PhysicsBodySchema::ApplyProperties(ECS::World& world,
+                                        ECS::EntityHandle entity,
+                                        const SceneReadContext& ctx,
+                                        std::span<const std::pair<std::string_view, std::string_view>> props,
+                                        std::string* outError,
+                                        std::size_t* outFailedIndex) const
+{
+    if (props.empty())
+        return true;
+    Components::PhysicsBody b{};
+    CopyStoredComponent(b, world.GetComponent<Components::PhysicsBody>(entity));
+    Components::ClearPhysicsBodyRuntimeState(b);
+
+    for (std::size_t i = 0; i < props.size(); ++i)
+    {
+        if (!ApplyPhysicsBodyPropertyToStruct(b, ctx, GetComponentName(), props[i].first, props[i].second, outError))
+        {
+            if (outFailedIndex)
+                *outFailedIndex = i;
+            return false;
+        }
     }
 
     world.AddComponentImmediate(entity, b);
@@ -1694,16 +1811,13 @@ void PhysicsColliderSchema::Serialize(const ECS::World& world, ECS::EntityHandle
     outLines.push_back(std::string("PhysicsCollider.materialRestitution = ") + FormatFloat(c->material.restitution));
 }
 
-bool PhysicsColliderSchema::ApplyProperty(ECS::World& world,
-                                          ECS::EntityHandle entity,
-                                          const SceneReadContext& ctx,
-                                          std::string_view property,
-                                          std::string_view value,
-                                          std::string* outError) const
+static bool ApplyPhysicsColliderPropertyToStruct(Components::PhysicsCollider& c,
+                                                   const SceneReadContext& ctx,
+                                                   std::string_view componentName,
+                                                   std::string_view property,
+                                                   std::string_view value,
+                                                   std::string* outError)
 {
-    Components::PhysicsCollider c{};
-    CopyStoredComponent(c, world.GetComponent<Components::PhysicsCollider>(entity));
-
     if (property == "layer")
     {
         uint32_t v = 0;
@@ -1771,7 +1885,49 @@ bool PhysicsColliderSchema::ApplyProperty(ECS::World& world,
     }
     else
     {
-        return ReportUnknownField(ctx, GetComponentName(), property, outError);
+        return ReportUnknownField(ctx, componentName, property, outError);
+    }
+    return true;
+}
+
+bool PhysicsColliderSchema::ApplyProperty(ECS::World& world,
+                                          ECS::EntityHandle entity,
+                                          const SceneReadContext& ctx,
+                                          std::string_view property,
+                                          std::string_view value,
+                                          std::string* outError) const
+{
+    Components::PhysicsCollider c{};
+    CopyStoredComponent(c, world.GetComponent<Components::PhysicsCollider>(entity));
+
+    if (!ApplyPhysicsColliderPropertyToStruct(c, ctx, GetComponentName(), property, value, outError))
+        return false;
+
+    world.AddComponentImmediate(entity, c);
+    return true;
+}
+
+bool PhysicsColliderSchema::ApplyProperties(ECS::World& world,
+                                            ECS::EntityHandle entity,
+                                            const SceneReadContext& ctx,
+                                            std::span<const std::pair<std::string_view, std::string_view>> props,
+                                            std::string* outError,
+                                            std::size_t* outFailedIndex) const
+{
+    if (props.empty())
+        return true;
+    Components::PhysicsCollider c{};
+    CopyStoredComponent(c, world.GetComponent<Components::PhysicsCollider>(entity));
+
+    for (std::size_t i = 0; i < props.size(); ++i)
+    {
+        if (!ApplyPhysicsColliderPropertyToStruct(c, ctx, GetComponentName(), props[i].first, props[i].second,
+                                                  outError))
+        {
+            if (outFailedIndex)
+                *outFailedIndex = i;
+            return false;
+        }
     }
 
     world.AddComponentImmediate(entity, c);
@@ -1842,16 +1998,13 @@ void BoxColliderShapeSchema::Serialize(const ECS::World& world, ECS::EntityHandl
     outLines.push_back(std::string("BoxColliderShape.halfExtents = ") + FormatFloat3(c->halfExtentsX, c->halfExtentsY, c->halfExtentsZ));
 }
 
-bool BoxColliderShapeSchema::ApplyProperty(ECS::World& world,
-                                           ECS::EntityHandle entity,
-                                           const SceneReadContext& ctx,
-                                           std::string_view property,
-                                           std::string_view value,
-                                           std::string* outError) const
+static bool ApplyBoxColliderShapePropertyToStruct(Components::BoxColliderShape& c,
+                                                    const SceneReadContext& ctx,
+                                                    std::string_view componentName,
+                                                    std::string_view property,
+                                                    std::string_view value,
+                                                    std::string* outError)
 {
-    Components::BoxColliderShape c{};
-    CopyStoredComponent(c, world.GetComponent<Components::BoxColliderShape>(entity));
-
     if (property == "halfextents")
     {
         Float3 v{c.halfExtentsX, c.halfExtentsY, c.halfExtentsZ};
@@ -1882,7 +2035,49 @@ bool BoxColliderShapeSchema::ApplyProperty(ECS::World& world,
     }
     else
     {
-        return ReportUnknownField(ctx, GetComponentName(), property, outError);
+        return ReportUnknownField(ctx, componentName, property, outError);
+    }
+    return true;
+}
+
+bool BoxColliderShapeSchema::ApplyProperty(ECS::World& world,
+                                           ECS::EntityHandle entity,
+                                           const SceneReadContext& ctx,
+                                           std::string_view property,
+                                           std::string_view value,
+                                           std::string* outError) const
+{
+    Components::BoxColliderShape c{};
+    CopyStoredComponent(c, world.GetComponent<Components::BoxColliderShape>(entity));
+
+    if (!ApplyBoxColliderShapePropertyToStruct(c, ctx, GetComponentName(), property, value, outError))
+        return false;
+
+    world.AddComponentImmediate(entity, c);
+    return true;
+}
+
+bool BoxColliderShapeSchema::ApplyProperties(ECS::World& world,
+                                             ECS::EntityHandle entity,
+                                             const SceneReadContext& ctx,
+                                             std::span<const std::pair<std::string_view, std::string_view>> props,
+                                             std::string* outError,
+                                             std::size_t* outFailedIndex) const
+{
+    if (props.empty())
+        return true;
+    Components::BoxColliderShape c{};
+    CopyStoredComponent(c, world.GetComponent<Components::BoxColliderShape>(entity));
+
+    for (std::size_t i = 0; i < props.size(); ++i)
+    {
+        if (!ApplyBoxColliderShapePropertyToStruct(c, ctx, GetComponentName(), props[i].first, props[i].second,
+                                                   outError))
+        {
+            if (outFailedIndex)
+                *outFailedIndex = i;
+            return false;
+        }
     }
 
     world.AddComponentImmediate(entity, c);
@@ -1913,6 +2108,25 @@ void SphereColliderShapeSchema::Serialize(const ECS::World& world, ECS::EntityHa
     outLines.push_back(std::string("SphereColliderShape.radius = ") + FormatFloat(c->radius));
 }
 
+static bool ApplySphereColliderShapePropertyToStruct(Components::SphereColliderShape& c,
+                                                       const SceneReadContext& ctx,
+                                                       std::string_view componentName,
+                                                       std::string_view property,
+                                                       std::string_view value,
+                                                       std::string* outError)
+{
+    if (property == "radius")
+    {
+        if (!ParseFloat(value, c.radius, outError))
+            return false;
+    }
+    else
+    {
+        return ReportUnknownField(ctx, componentName, property, outError);
+    }
+    return true;
+}
+
 bool SphereColliderShapeSchema::ApplyProperty(ECS::World& world,
                                               ECS::EntityHandle entity,
                                               const SceneReadContext& ctx,
@@ -1923,14 +2137,34 @@ bool SphereColliderShapeSchema::ApplyProperty(ECS::World& world,
     Components::SphereColliderShape c{};
     CopyStoredComponent(c, world.GetComponent<Components::SphereColliderShape>(entity));
 
-    if (property == "radius")
+    if (!ApplySphereColliderShapePropertyToStruct(c, ctx, GetComponentName(), property, value, outError))
+        return false;
+
+    world.AddComponentImmediate(entity, c);
+    return true;
+}
+
+bool SphereColliderShapeSchema::ApplyProperties(ECS::World& world,
+                                                ECS::EntityHandle entity,
+                                                const SceneReadContext& ctx,
+                                                std::span<const std::pair<std::string_view, std::string_view>> props,
+                                                std::string* outError,
+                                                std::size_t* outFailedIndex) const
+{
+    if (props.empty())
+        return true;
+    Components::SphereColliderShape c{};
+    CopyStoredComponent(c, world.GetComponent<Components::SphereColliderShape>(entity));
+
+    for (std::size_t i = 0; i < props.size(); ++i)
     {
-        if (!ParseFloat(value, c.radius, outError))
+        if (!ApplySphereColliderShapePropertyToStruct(c, ctx, GetComponentName(), props[i].first, props[i].second,
+                                                      outError))
+        {
+            if (outFailedIndex)
+                *outFailedIndex = i;
             return false;
-    }
-    else
-    {
-        return ReportUnknownField(ctx, GetComponentName(), property, outError);
+        }
     }
 
     world.AddComponentImmediate(entity, c);
@@ -1963,16 +2197,13 @@ void CapsuleColliderShapeSchema::Serialize(const ECS::World& world, ECS::EntityH
     outLines.push_back(std::string("CapsuleColliderShape.axis = ") + std::to_string((uint32)c->axis));
 }
 
-bool CapsuleColliderShapeSchema::ApplyProperty(ECS::World& world,
-                                               ECS::EntityHandle entity,
-                                               const SceneReadContext& ctx,
-                                               std::string_view property,
-                                               std::string_view value,
-                                               std::string* outError) const
+static bool ApplyCapsuleColliderShapePropertyToStruct(Components::CapsuleColliderShape& c,
+                                                        const SceneReadContext& ctx,
+                                                        std::string_view componentName,
+                                                        std::string_view property,
+                                                        std::string_view value,
+                                                        std::string* outError)
 {
-    Components::CapsuleColliderShape c{};
-    CopyStoredComponent(c, world.GetComponent<Components::CapsuleColliderShape>(entity));
-
     if (property == "radius")
     {
         if (!ParseFloat(value, c.radius, outError))
@@ -1992,7 +2223,49 @@ bool CapsuleColliderShapeSchema::ApplyProperty(ECS::World& world,
     }
     else
     {
-        return ReportUnknownField(ctx, GetComponentName(), property, outError);
+        return ReportUnknownField(ctx, componentName, property, outError);
+    }
+    return true;
+}
+
+bool CapsuleColliderShapeSchema::ApplyProperty(ECS::World& world,
+                                               ECS::EntityHandle entity,
+                                               const SceneReadContext& ctx,
+                                               std::string_view property,
+                                               std::string_view value,
+                                               std::string* outError) const
+{
+    Components::CapsuleColliderShape c{};
+    CopyStoredComponent(c, world.GetComponent<Components::CapsuleColliderShape>(entity));
+
+    if (!ApplyCapsuleColliderShapePropertyToStruct(c, ctx, GetComponentName(), property, value, outError))
+        return false;
+
+    world.AddComponentImmediate(entity, c);
+    return true;
+}
+
+bool CapsuleColliderShapeSchema::ApplyProperties(ECS::World& world,
+                                                 ECS::EntityHandle entity,
+                                                 const SceneReadContext& ctx,
+                                                 std::span<const std::pair<std::string_view, std::string_view>> props,
+                                                 std::string* outError,
+                                                 std::size_t* outFailedIndex) const
+{
+    if (props.empty())
+        return true;
+    Components::CapsuleColliderShape c{};
+    CopyStoredComponent(c, world.GetComponent<Components::CapsuleColliderShape>(entity));
+
+    for (std::size_t i = 0; i < props.size(); ++i)
+    {
+        if (!ApplyCapsuleColliderShapePropertyToStruct(c, ctx, GetComponentName(), props[i].first, props[i].second,
+                                                       outError))
+        {
+            if (outFailedIndex)
+                *outFailedIndex = i;
+            return false;
+        }
     }
 
     world.AddComponentImmediate(entity, c);
@@ -4630,16 +4903,13 @@ class CameraSchema final : public ISceneComponentSchema
         }
     }
 
-    bool ApplyProperty(ECS::World& world,
-                       ECS::EntityHandle entity,
-                       const SceneReadContext& ctx,
-                       std::string_view property,
-                       std::string_view value,
-                       std::string* outError) const override
+    static bool ApplyCameraPropertyToStruct(Components::Camera& c,
+                                            const SceneReadContext& ctx,
+                                            std::string_view componentName,
+                                            std::string_view property,
+                                            std::string_view value,
+                                            std::string* outError)
     {
-        Components::Camera c{};
-        CopyStoredComponent(c, world.GetComponent<Components::Camera>(entity));
-
         if (property == "perspective")
         {
             if (!ParseBool(value, c.Perspective, outError))
@@ -4912,9 +5182,46 @@ class CameraSchema final : public ISceneComponentSchema
         }
         else
         {
-            return ReportUnknownField(ctx, GetComponentName(), property, outError);
+            return ReportUnknownField(ctx, componentName, property, outError);
         }
+        return true;
+    }
 
+    bool ApplyProperty(ECS::World& world,
+                       ECS::EntityHandle entity,
+                       const SceneReadContext& ctx,
+                       std::string_view property,
+                       std::string_view value,
+                       std::string* outError) const override
+    {
+        Components::Camera c{};
+        CopyStoredComponent(c, world.GetComponent<Components::Camera>(entity));
+        if (!ApplyCameraPropertyToStruct(c, ctx, GetComponentName(), property, value, outError))
+            return false;
+        world.AddComponentImmediate(entity, c);
+        return true;
+    }
+
+    bool ApplyProperties(ECS::World& world,
+                         ECS::EntityHandle entity,
+                         const SceneReadContext& ctx,
+                         std::span<const std::pair<std::string_view, std::string_view>> props,
+                         std::string* outError,
+                         std::size_t* outFailedIndex) const override
+    {
+        if (props.empty())
+            return true;
+        Components::Camera c{};
+        CopyStoredComponent(c, world.GetComponent<Components::Camera>(entity));
+        for (std::size_t i = 0; i < props.size(); ++i)
+        {
+            if (!ApplyCameraPropertyToStruct(c, ctx, GetComponentName(), props[i].first, props[i].second, outError))
+            {
+                if (outFailedIndex)
+                    *outFailedIndex = i;
+                return false;
+            }
+        }
         world.AddComponentImmediate(entity, c);
         return true;
     }
@@ -5009,13 +5316,13 @@ class LightSchema final : public ISceneComponentSchema
         outLines.push_back(std::string("Light.colorTemperature = ") + FormatFloat(c->ColorTemperature));
     }
 
-    bool ApplyProperty(ECS::World& world, ECS::EntityHandle entity, const SceneReadContext& ctx,
-                       std::string_view property, std::string_view value,
-                       std::string* outError) const override
+    static bool ApplyLightPropertyToStruct(Components::Light& c,
+                                           const SceneReadContext& ctx,
+                                           std::string_view componentName,
+                                           std::string_view property,
+                                           std::string_view value,
+                                           std::string* outError)
     {
-        Components::Light c{};
-        CopyStoredComponent(c, world.GetComponent<Components::Light>(entity));
-
         if (property == "type")
         {
             uint32_t v = 0;
@@ -5185,9 +5492,40 @@ class LightSchema final : public ISceneComponentSchema
         }
         else
         {
-            return ReportUnknownField(ctx, GetComponentName(), property, outError);
+            return ReportUnknownField(ctx, componentName, property, outError);
         }
+        return true;
+    }
 
+    bool ApplyProperty(ECS::World& world, ECS::EntityHandle entity, const SceneReadContext& ctx,
+                       std::string_view property, std::string_view value,
+                       std::string* outError) const override
+    {
+        Components::Light c{};
+        CopyStoredComponent(c, world.GetComponent<Components::Light>(entity));
+        if (!ApplyLightPropertyToStruct(c, ctx, GetComponentName(), property, value, outError))
+            return false;
+        world.AddComponentImmediate(entity, c);
+        return true;
+    }
+
+    bool ApplyProperties(ECS::World& world, ECS::EntityHandle entity, const SceneReadContext& ctx,
+                         std::span<const std::pair<std::string_view, std::string_view>> props,
+                         std::string* outError, std::size_t* outFailedIndex) const override
+    {
+        if (props.empty())
+            return true;
+        Components::Light c{};
+        CopyStoredComponent(c, world.GetComponent<Components::Light>(entity));
+        for (std::size_t i = 0; i < props.size(); ++i)
+        {
+            if (!ApplyLightPropertyToStruct(c, ctx, GetComponentName(), props[i].first, props[i].second, outError))
+            {
+                if (outFailedIndex)
+                    *outFailedIndex = i;
+                return false;
+            }
+        }
         world.AddComponentImmediate(entity, c);
         return true;
     }
@@ -8599,13 +8937,13 @@ class SkinnedMeshRendererSchema final : public ISceneComponentSchema
         outLines.push_back(std::string("SkinnedMeshRenderer.receiveShadows = ") + (c->receiveShadows ? "true" : "false"));
     }
 
-    bool ApplyProperty(ECS::World& world, ECS::EntityHandle entity, const SceneReadContext& ctx,
-                       std::string_view property, std::string_view value,
-                       std::string* outError) const override
+    static bool ApplySkinnedMeshRendererPropertyToStruct(Components::SkinnedMeshRenderer& c,
+                                                         const SceneReadContext& ctx,
+                                                         std::string_view componentName,
+                                                         std::string_view property,
+                                                         std::string_view value,
+                                                         std::string* outError)
     {
-        Components::SkinnedMeshRenderer c{};
-        CopyStoredComponent(c, world.GetComponent<Components::SkinnedMeshRenderer>(entity));
-
         if (property == "meshid")
         {
             if (!ParseInteger(value, c.meshId, outError))
@@ -8637,9 +8975,41 @@ class SkinnedMeshRendererSchema final : public ISceneComponentSchema
         }
         else
         {
-            return ReportUnknownField(ctx, GetComponentName(), property, outError);
+            return ReportUnknownField(ctx, componentName, property, outError);
         }
+        return true;
+    }
 
+    bool ApplyProperty(ECS::World& world, ECS::EntityHandle entity, const SceneReadContext& ctx,
+                       std::string_view property, std::string_view value,
+                       std::string* outError) const override
+    {
+        Components::SkinnedMeshRenderer c{};
+        CopyStoredComponent(c, world.GetComponent<Components::SkinnedMeshRenderer>(entity));
+        if (!ApplySkinnedMeshRendererPropertyToStruct(c, ctx, GetComponentName(), property, value, outError))
+            return false;
+        world.AddComponentImmediate(entity, c);
+        return true;
+    }
+
+    bool ApplyProperties(ECS::World& world, ECS::EntityHandle entity, const SceneReadContext& ctx,
+                         std::span<const std::pair<std::string_view, std::string_view>> props,
+                         std::string* outError, std::size_t* outFailedIndex) const override
+    {
+        if (props.empty())
+            return true;
+        Components::SkinnedMeshRenderer c{};
+        CopyStoredComponent(c, world.GetComponent<Components::SkinnedMeshRenderer>(entity));
+        for (std::size_t i = 0; i < props.size(); ++i)
+        {
+            if (!ApplySkinnedMeshRendererPropertyToStruct(c, ctx, GetComponentName(), props[i].first, props[i].second,
+                                                          outError))
+            {
+                if (outFailedIndex)
+                    *outFailedIndex = i;
+                return false;
+            }
+        }
         world.AddComponentImmediate(entity, c);
         return true;
     }
@@ -8735,13 +9105,13 @@ class LODGroupSchema final : public ISceneComponentSchema
         outLines.push_back(std::string("LODGroup.bias = ") + FormatFloat(c->Bias));
     }
 
-    bool ApplyProperty(ECS::World& world, ECS::EntityHandle entity, const SceneReadContext& ctx,
-                       std::string_view property, std::string_view value,
-                       std::string* outError) const override
+    static bool ApplyLODGroupPropertyToStruct(Components::LODGroup& c,
+                                              const SceneReadContext& ctx,
+                                              std::string_view componentName,
+                                              std::string_view property,
+                                              std::string_view value,
+                                              std::string* outError)
     {
-        Components::LODGroup c{};
-        CopyStoredComponent(c, world.GetComponent<Components::LODGroup>(entity));
-
         if (property == "bias")
         {
             if (!ParseFloat(value, c.Bias, outError))
@@ -8749,9 +9119,40 @@ class LODGroupSchema final : public ISceneComponentSchema
         }
         else
         {
-            return ReportUnknownField(ctx, GetComponentName(), property, outError);
+            return ReportUnknownField(ctx, componentName, property, outError);
         }
+        return true;
+    }
 
+    bool ApplyProperty(ECS::World& world, ECS::EntityHandle entity, const SceneReadContext& ctx,
+                       std::string_view property, std::string_view value,
+                       std::string* outError) const override
+    {
+        Components::LODGroup c{};
+        CopyStoredComponent(c, world.GetComponent<Components::LODGroup>(entity));
+        if (!ApplyLODGroupPropertyToStruct(c, ctx, GetComponentName(), property, value, outError))
+            return false;
+        world.AddComponentImmediate(entity, c);
+        return true;
+    }
+
+    bool ApplyProperties(ECS::World& world, ECS::EntityHandle entity, const SceneReadContext& ctx,
+                         std::span<const std::pair<std::string_view, std::string_view>> props,
+                         std::string* outError, std::size_t* outFailedIndex) const override
+    {
+        if (props.empty())
+            return true;
+        Components::LODGroup c{};
+        CopyStoredComponent(c, world.GetComponent<Components::LODGroup>(entity));
+        for (std::size_t i = 0; i < props.size(); ++i)
+        {
+            if (!ApplyLODGroupPropertyToStruct(c, ctx, GetComponentName(), props[i].first, props[i].second, outError))
+            {
+                if (outFailedIndex)
+                    *outFailedIndex = i;
+                return false;
+            }
+        }
         world.AddComponentImmediate(entity, c);
         return true;
     }

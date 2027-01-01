@@ -464,6 +464,9 @@ bool SceneDocumentManager::OpenSceneFromFile(const std::filesystem::path& conten
         return false;
     }
 
+    if (rs && engine.GetJobSystem().GetWorkerCount() > 0)
+        (void)Scene::PrewarmSceneDocumentAssets(read.Document, am);
+
     ReleaseSceneScopedState(rs);
     if (flatCount && *flatCount >= kStagedOpenThreshold)
     {

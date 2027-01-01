@@ -65,6 +65,7 @@
 #include "Components/Rendering/SkySunDrive.h"
 #include "Components/Rendering/FarRepresentation.h"
 #include "Components/Rendering/MeshRenderer.h"
+#include "Components/Rendering/SkinnedMeshRenderer.h"
 #include "Engine/Rendering/MeshNameRegistry.h"
 #include "Engine/Rendering/PostProcessEffectRegistry.h"
 #include "Components/Rendering/ParticleRenderer.h"
@@ -18390,4 +18391,207 @@ TEST(SceneIO, MeshRendererBatchApply_AssetGuidCacheAndParentlessRoots)
     ASSERT_TRUE(stagedRoot.IsValid());
     EXPECT_FALSE(stagedWorld.HasComponent<Components::Parent>(stagedRoot));
     ASSERT_NE(stagedWorld.GetComponent<Components::MeshRenderer>(stagedRoot), nullptr);
+}
+
+TEST(SceneIO, PathTwoAssetRefCacheSkipsMisses)
+{
+    struct PathCountingResolver final : Scene::ISceneAssetResolver
+    {
+        const GUID KnownGuid = GUID::Derive(GUID::Null(), "path_two_cache_known_material");
+        mutable int ResolvePathCalls = 0;
+        int MintGuidCalls = 0;
+
+        std::filesystem::path GetAssetRoot() const override { return {}; }
+        std::filesystem::path ResolveAssetPath(const std::filesystem::path& authoredPath) const override
+        {
+            ++ResolvePathCalls;
+            return authoredPath;
+        }
+        std::vector<std::filesystem::path> GetSourceRoots() const override { return {}; }
+        GUID ResolveGuid(const GUID& guid) const override { return guid; }
+        GUID GetOrCreateAssetGuid(const std::filesystem::path& path) override
+        {
+            ++MintGuidCalls;
+            if (path.generic_string() == "Materials/Known.material")
+                return KnownGuid;
+            return GUID::Null();
+        }
+        bool TryGetPathAndType(const GUID&, std::filesystem::path&, AssetType&) const override { return false; }
+        bool TryGetGuidAndType(const std::filesystem::path&, GUID&, AssetType&) const override { return false; }
+    };
+
+    PathCountingResolver resolver;
+    const auto scenePath = MakeTempPath("path_two_cache.scene");
+    {
+        std::ofstream out(scenePath);
+        out << "[scene name=\"PathTwoCache\" version=1]\n";
+        for (int index = 0; index < 5; ++index)
+        {
+            out << "[entity id=\"known_" << index << "\"]\n"
+                << "MeshRenderer.material = [path=\"Materials/Known.material\"]\n";
+        }
+        out << "[entity id=\"miss_a\"]\n"
+            << "MeshRenderer.material = [path=\"Materials/Missing.material\"]\n"
+            << "[entity id=\"miss_b\"]\n"
+            << "MeshRenderer.material = [path=\"Materials/Missing.material\"]\n";
+    }
+
+    Scene::SceneReadOptions options{};
+    options.AssetResolver = &resolver;
+    const auto read = Scene::ReadSceneDocument(scenePath, options);
+    ASSERT_TRUE(read) << read.Error->message;
+
+    ECS::World world;
+    const auto instantiated = Scene::InstantiateSceneDocument(world, read.Document, {});
+    ASSERT_TRUE(instantiated) << instantiated.Error->message;
+
+    // Known path resolved once across 5 entities; missing paths are never cached
+    // (each miss runs once in ApplyProperties and once in the per-property fallback: 1 + 2 + 2 = 5).
+    EXPECT_EQ(resolver.ResolvePathCalls, 5);
+    EXPECT_EQ(resolver.MintGuidCalls, 5);
+
+    const auto known = FindByTag(world, "known_4");
+    ASSERT_TRUE(known.IsValid());
+    const auto* renderer = world.GetComponent<Components::MeshRenderer>(known);
+    ASSERT_NE(renderer, nullptr);
+    EXPECT_EQ(renderer->materialAssetGuid.ToGuid(), resolver.KnownGuid);
+}
+
+TEST(SceneIO, PreSpawnBatchedSchemasRollbackAndAddHook)
+{
+    const auto scenePath = MakeTempPath("prespawn_batched_rollback.scene");
+    {
+        std::ofstream out(scenePath);
+        out << "[scene name=\"PreSpawnBatch\" version=1]\n"
+            << "[entity id=\"full\"]\n"
+            << "Light.type = 2\n"
+            << "Light.intensity = 42.5\n"
+            << "Light.castsShadows = true\n"
+            << "PhysicsBody.mass = 9.5\n"
+            << "PhysicsBody.gravityScale = 0.25\n"
+            << "PhysicsCollider.layer = 3\n"
+            << "PhysicsCollider.isTrigger = true\n"
+            << "BoxColliderShape.halfExtents = (2, 3, 4)\n"
+            << "Camera.fovY = 72.5\n"
+            << "Camera.nearZ = 0.25\n"
+            << "SkinnedMeshRenderer.meshId = 7\n"
+            << "SkinnedMeshRenderer.castShadows = false\n"
+            << "LODGroup.bias = 1.75\n"
+            << "[entity id=\"bad_lod\"]\n"
+            << "LODGroup.bias = not_a_float\n"
+            << "[entity id=\"bad_camera\"]\n"
+            << "Camera.fovY = not_a_float\n"
+            << "[entity id=\"hook_target\"]\n"
+            << "LODGroup.bias = 0.5\n"
+            << "[entity id=\"e_10\"]\n"
+            << "Transform.position = (1, 2, 3)\n";
+    }
+
+    const auto read = Scene::ReadSceneDocument(scenePath);
+    ASSERT_TRUE(read) << read.Error->message;
+
+    static int addHookCalls = 0;
+    addHookCalls = 0;
+    ECS::World world;
+    auto hookToken = world.RegisterOnAdd<Components::LODGroup>([](Components::LODGroup&) { ++addHookCalls; });
+
+    const auto instantiated = Scene::InstantiateSceneDocument(world, read.Document, {});
+    ASSERT_TRUE(instantiated) << instantiated.Error->message;
+    EXPECT_EQ(addHookCalls, 2); // full + hook_target; bad_lod rolled back / never added
+
+    const auto full = FindByTag(world, "full");
+    ASSERT_TRUE(full.IsValid());
+    const auto* light = world.GetComponent<Components::Light>(full);
+    ASSERT_NE(light, nullptr);
+    EXPECT_EQ(static_cast<int>(light->Type), 2);
+    EXPECT_FLOAT_EQ(light->Intensity, 42.5f);
+    EXPECT_TRUE(light->CastsShadows);
+    const auto* body = world.GetComponent<Components::PhysicsBody>(full);
+    ASSERT_NE(body, nullptr);
+    EXPECT_FLOAT_EQ(body->mass, 9.5f);
+    EXPECT_FLOAT_EQ(body->gravityScale, 0.25f);
+    const auto* collider = world.GetComponent<Components::PhysicsCollider>(full);
+    ASSERT_NE(collider, nullptr);
+    EXPECT_EQ(static_cast<int>(collider->layer), 3);
+    EXPECT_TRUE(collider->isTrigger);
+    const auto* box = world.GetComponent<Components::BoxColliderShape>(full);
+    ASSERT_NE(box, nullptr);
+    EXPECT_FLOAT_EQ(box->halfExtentsX, 2.0f);
+    EXPECT_FLOAT_EQ(box->halfExtentsY, 3.0f);
+    EXPECT_FLOAT_EQ(box->halfExtentsZ, 4.0f);
+    const auto* camera = world.GetComponent<Components::Camera>(full);
+    ASSERT_NE(camera, nullptr);
+    EXPECT_FLOAT_EQ(camera->FovY, 72.5f);
+    EXPECT_FLOAT_EQ(camera->NearZ, 0.25f);
+    const auto* skinned = world.GetComponent<Components::SkinnedMeshRenderer>(full);
+    ASSERT_NE(skinned, nullptr);
+    EXPECT_EQ(skinned->meshId, 7u);
+    EXPECT_FALSE(skinned->castShadows);
+    const auto* lod = world.GetComponent<Components::LODGroup>(full);
+    ASSERT_NE(lod, nullptr);
+    EXPECT_FLOAT_EQ(lod->Bias, 1.75f);
+
+    const auto badLod = FindByTag(world, "bad_lod");
+    ASSERT_TRUE(badLod.IsValid());
+    EXPECT_FALSE(world.HasComponent<Components::LODGroup>(badLod));
+    const auto badCamera = FindByTag(world, "bad_camera");
+    ASSERT_TRUE(badCamera.IsValid());
+    EXPECT_FALSE(world.HasComponent<Components::Camera>(badCamera));
+    EXPECT_FALSE(instantiated.Degradation.skips.empty());
+
+    const auto autoNamed = FindByTag(world, "e_10");
+    ASSERT_TRUE(autoNamed.IsValid());
+    EXPECT_FALSE(world.HasComponent<Components::Name>(autoNamed));
+    (void)hookToken;
+}
+
+TEST(SceneIO, PrewarmSceneDocumentAssetsRequestsUniqueGuids)
+{
+    AssetManager assets;
+    ASSERT_TRUE(assets.Initialize());
+    const auto tempRoot = MakeTempPath("prewarm_assets_root");
+    std::filesystem::create_directories(tempRoot / "Models");
+    std::filesystem::create_directories(tempRoot / "Materials");
+    const auto modelPath = tempRoot / "Models" / "Prop.obj";
+    const auto matPath = tempRoot / "Materials" / "Prop.material";
+    {
+        std::ofstream(modelPath) << "# empty obj\n";
+        std::ofstream(matPath) << "{}\n";
+    }
+
+    AssetSourceDesc source{};
+    source.Alias = "prewarm";
+    source.Root = tempRoot;
+    source.DerivedIdentity = true;
+    source.RequiresScan = false;
+    ASSERT_TRUE(assets.RegisterSource(source));
+    auto& registry = assets.GetRegistry();
+    const auto modelReg = registry.RegisterAssetByPath(modelPath);
+    const auto matReg = registry.RegisterAssetByPath(matPath);
+    ASSERT_TRUE(modelReg.IsOk());
+    ASSERT_TRUE(matReg.IsOk());
+    const GUID modelGuid = modelReg.Value();
+    const GUID matGuid = matReg.Value();
+
+    const auto scenePath = tempRoot / "prewarm.scene";
+    {
+        std::ofstream out(scenePath);
+        out << "[scene name=\"Prewarm\" version=1]\n"
+            << "[resource id=\"r_model\" path=\"Models/Prop.obj\" guid=\"" << modelGuid.ToString() << "\"]\n"
+            << "[entity id=\"a\"]\n"
+            << "MeshRenderer.meshAsset = [path=\"Models/Prop.obj\" guid=\"" << modelGuid.ToString() << "\"]\n"
+            << "MeshRenderer.material = [path=\"Materials/Prop.material\"]\n"
+            << "[entity id=\"b\"]\n"
+            << "MeshRenderer.meshAsset = [path=\"Models/Prop.obj\" guid=\"" << modelGuid.ToString() << "\"]\n"
+            << "MeshRenderer.material = [path=\"Materials/Prop.material\"]\n"
+            << "MeshRenderer.renderLayers = [0]\n";
+    }
+
+    Scene::SceneReadOptions options{};
+    options.AssetRootOverride = tempRoot;
+    const auto read = Scene::ReadSceneDocument(scenePath, options);
+    ASSERT_TRUE(read) << read.Error->message;
+
+    EXPECT_EQ(Scene::PrewarmSceneDocumentAssets(read.Document, assets), 2u);
+    (void)matGuid;
 }

@@ -57,6 +57,9 @@ void ReadOnWorker(SceneLoadState& state)
     state.Read = Scene::ReadSceneDocument(state.SceneFile, state.ReadOptions);
     if (state.Read)
     {
+        auto& engine = EngineCore::GetInstance();
+        if (engine.GetJobSystem().GetWorkerCount() > 0)
+            (void)Scene::PrewarmSceneDocumentAssets(state.Read.Document, engine.GetAssetManager());
         if (state.Read.Timings.UsedBinarySnapshot)
             Logger::Log::Info("SceneLoad: '{}' used the binary scene snapshot", state.SceneFile.generic_string());
         state.ReadTicket.Complete();
