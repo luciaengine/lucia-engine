@@ -1013,6 +1013,40 @@ TEST(OceanWaterInViewTest, TheMirrorClipsAtTheWaterFarFromTheOrigin)
     }
 }
 
+// Underwater cameras flip the mirror plane normal so the oblique near clip keeps the submerged
+// seabed/pillars and clips geometry above seaLevel.
+TEST(OceanWaterInViewTest, TheMirrorClipsAboveTheWaterForUnderwaterCameras)
+{
+    struct MirrorCase
+    {
+        float SeaLevel;
+        Mathematics::WorldPosition Eye;
+    };
+    for (const MirrorCase& mirrorCase :
+         {MirrorCase{0.0f, {12.37, -2.21, -19.83}},
+          MirrorCase{2000.0f, {300012.37, 1997.79, 299980.83}}})
+    {
+        const Mathematics::WorldPosition& eye = mirrorCase.Eye;
+        const CameraData mirror =
+            OceanPlanarReflectionTestAccess::MirroredCamera(MainCameraAt(eye), mirrorCase.SeaLevel);
+        const Mathematics::WorldPosition mirroredEye = CameraEye(mirror);
+        EXPECT_NEAR(mirroredEye.Y, static_cast<double>(mirrorCase.SeaLevel) + 2.21, 1.0e-3);
+
+        const auto vpRel = mirror.viewProjRel.GetGLM();
+        const glm::vec3 submergedRel = static_cast<glm::vec3>(ViewRelativePoint(
+            mirror, Mathematics::WorldPosition{eye.X, static_cast<double>(mirrorCase.SeaLevel) - 1.5, eye.Z + 20.0}));
+        const glm::vec4 submergedClip = vpRel * glm::vec4(submergedRel, 1.0f);
+        EXPECT_GT(submergedClip.w, 0.0f);
+        EXPECT_GE(submergedClip.z, 0.0f);
+        EXPECT_LE(submergedClip.z, submergedClip.w);
+
+        const glm::vec3 aboveRel = static_cast<glm::vec3>(ViewRelativePoint(
+            mirror, Mathematics::WorldPosition{eye.X, static_cast<double>(mirrorCase.SeaLevel) + 1.0, eye.Z + 20.0}));
+        const glm::vec4 aboveClip = vpRel * glm::vec4(aboveRel, 1.0f);
+        EXPECT_GT(aboveClip.z, aboveClip.w);
+    }
+}
+
 // Near the origin the mirrored eye is in sector (0,0,0): the relative matrices are the full-world ones, bit for bit.
 TEST(OceanWaterInViewTest, TheMirrorNearTheOriginKeepsItsFullWorldMatrices)
 {

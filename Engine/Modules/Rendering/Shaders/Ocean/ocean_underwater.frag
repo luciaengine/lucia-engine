@@ -22,7 +22,10 @@
 //   * a thin constant-width meniscus seam on the line.
 //
 // The shafts and the waterline distortion follow the approach of Wicked Engine's
-// underwater effect. Engine/Modules/Ocean/NOTICE carries its license.
+// underwater effect; the volumetric fog integration, exponential importance-sampled
+// god rays, caustic-focused shafts, ellipsoid bubble optics, and capillary meniscus
+// are adapted from Ravine (MIT License; Packages/ravine/Licenses/Ravine-MIT.txt).
+// Engine/Modules/Ocean/NOTICE carries the licenses.
 //
 // OceanUnderwater.cpp binds the scene, wave fields, volume/material tables and
 // optional shadows. OceanSurface fields control extinction, caustics and scattering.
@@ -483,6 +486,43 @@ float OceanHash12(vec2 p)
     return fract((p3.x + p3.y) * p3.z);
 }
 
+vec3 OceanHash33(vec3 p)
+{
+    p = fract(p * vec3(0.1031, 0.1030, 0.0973));
+    p += dot(p, p.yxz + 33.33);
+    return fract((p.xxy + p.yxx) * p.zyx);
+}
+
+// Exact unpolarized dielectric reflectance (adapted from Ravine river.wgsl).
+// Returns 1.0 at and beyond total internal reflection (k <= 0).
+float RavineDielectric(float cosI, float eta)
+{
+    float ci = clamp(cosI, 0.0, 1.0);
+    float k = 1.0 - eta * eta * (1.0 - ci * ci);
+    if (k <= 0.0)
+        return 1.0;
+    float cosT = sqrt(k);
+    float rs = (eta * ci - cosT) / max(1.0e-5, eta * ci + cosT);
+    float rp = (ci - eta * cosT) / max(1.0e-5, ci + eta * cosT);
+    return 0.5 * (rs * rs + rp * rp);
+}
+
+// Soft-saturated wave-caustic focusing factor along refracted sun rays
+// (adapted from Ravine compose.wgsl). Samples the existing scrolling caustics
+// texture at the surface entry point, broadening with depth.
+float GodRayCausticFocus(vec2 entryXZ, float depthBelow, float t)
+{
+    if (uShape.x < 0.5)
+        return 1.0;
+    float invScale = 1.0 / max(uCaustics.x, 0.01);
+    vec2 base = entryXZ * invScale;
+    float lod = clamp(1.35 + depthBelow * 0.22, 1.35, 4.5);
+    float a = textureLod(uOceanCaustics, (base + vec2(0.044 * t + 17.16, -0.169 * t)) + uCausticsOffset.xy, lod).b;
+    float b = textureLod(uOceanCaustics, (1.37 * base + vec2(0.248 * t, 0.117 * t)) + uCausticsOffset.zw, lod + 0.45).b;
+    float bundle = max((a * b) / max(uCaustics.y, 0.02), 0.0);
+    return 0.08 + 1.35 * bundle / (1.0 + 0.16 * bundle);
+}
+
 // Value noise at `p` of a lattice whose whole cells are offset by `cells`: the hash reads the cell floor(p) +
 // cells, so a point of the view's frame reads the cell of its world point.
 float OceanValueNoise(vec2 p, vec2 cells)
@@ -938,8 +978,93 @@ vec4 UnderwaterPortalHit(vec3 viewDir, float sceneDist)
     return vec4(mask, bestStart, waterDist, bestSurfaceY);
 }
 
+// Volumetric underwater fog (adapted from Ravine poolLight / submergedPath /
+// waterPath in compose.wgsl and environment.wgsl). Uses quadratic near-field
+// step spacing with front-to-back Beer-Lambert transmittance, depth-dependent
+// spectral overhead attenuation, and CSM shadow volumes while respecting the
+// authored uFogFalloff curve.
+void IntegrateUnderwaterFog(vec3 viewDir, float waterStart, float waterDist,
+                            float activeSurfaceH, float usePortalSurface, bool extendToInfinity,
+                            vec3 opticalFog, vec3 opticalShallow, vec3 opticalDeep,
+                            vec3 inscatterTerm, float sunAbove,
+                            out vec3 outTransmittance, out vec3 outInscatter)
+{
+    float shapedDist = UnderwaterFogShapedDistance(waterDist, opticalFog);
+    float nearClarity = smoothstep(0.0, max(uShape.w * 3.0, 0.15), waterDist);
+    float opticalScale = (waterDist > 1.0e-4) ? (shapedDist / waterDist) * nearClarity : 0.0;
+    vec3 sigma = max(opticalFog, vec3(0.004));
+    // Preserve Ravine's spectral depth-attenuation ratios (0.422/0.424, 0.246/0.194, 0.159/0.229)
+    // scaled by the authored extinction so red dims fastest and blue-green carries deepest.
+    vec3 depthAtten = max(opticalFog, vec3(0.008)) * vec3(0.995, 1.268, 0.694);
+    float fogRange = max(UnderwaterFogRange(opticalFog), 1.0e-3);
+
+    const int fogSteps = 16;
+    float marchDist = min(waterDist, 32.0);
+    vec3 remaining = vec3(1.0);
+    vec3 accumLight = vec3(0.0);
+    float segStart = 0.0;
+    float eyeY = uCameraPos.y;
+    for (int i = 1; i <= fogSteps; ++i)
+    {
+        float u = float(i) / float(fogSteps);
+        float segEnd = marchDist * u * (0.446 + 0.554 * u);
+        float segLen = segEnd - segStart;
+        float midLocal = 0.5 * (segStart + segEnd);
+        vec3 x = uCameraPos.xyz + viewDir * (waterStart + midLocal);
+        float surfH = activeSurfaceH;
+        if (usePortalSurface < 0.5)
+            surfH = max(activeSurfaceH, uMisc.x);
+        float depthY = max(surfH - x.y, 0.0);
+        // Smooth transition from shallow illuminated body to deep ambient body with both depth and reach.
+        float depthMix = clamp(depthY / max(fogRange * 0.45, 2.5), 0.0, 1.0);
+        float distMix = clamp(midLocal / fogRange, 0.0, 1.0);
+        vec3 localBody = mix(opticalShallow, opticalDeep, max(depthMix, distMix));
+        float shadow = SampleGodRayShadow(x, GodRayViewDepth(x));
+        float shadowLight = mix(0.28, 1.0, smoothstep(0.04, 0.90, shadow));
+        vec3 depthLight = mix(vec3(0.28, 0.36, 0.42), vec3(1.0), exp(-depthY * depthAtten));
+        // Sun inscattering tracks shadow visibility, local water body hue, and overhead column.
+        vec3 bodyHue = localBody / max(max(localBody.r, localBody.g), max(localBody.b, 0.01));
+        vec3 localInscatter = inscatterTerm * bodyHue * shadowLight * exp(-depthY * sigma * 0.55);
+        vec3 localSource = localBody * mix(0.55, 1.0, shadowLight) * depthLight + localInscatter;
+
+        float segOpticalLen = segLen * opticalScale;
+        vec3 nextTrans = remaining * exp(-sigma * segOpticalLen);
+        accumLight += (remaining - nextTrans) * localSource;
+        remaining = nextTrans;
+        segStart = segEnd;
+    }
+
+    vec3 deepHue = opticalDeep / max(max(opticalDeep.r, opticalDeep.g), max(opticalDeep.b, 0.01));
+    float tailDist = max(waterDist - marchDist, 0.0);
+    if (tailDist > 1.0e-4)
+    {
+        float tailOpticalLen = tailDist * opticalScale;
+        float avgDepth = max(activeSurfaceH - (eyeY + viewDir.y * (waterStart + marchDist + 0.5 * tailDist)), 0.0);
+        vec3 tailDepthLight = mix(vec3(0.24, 0.32, 0.38), vec3(1.0), exp(-avgDepth * depthAtten));
+        vec3 tailSource = opticalDeep * tailDepthLight + inscatterTerm * deepHue * (0.78 * sunAbove * exp(-avgDepth * sigma * 0.55));
+        vec3 nextTrans = remaining * exp(-sigma * tailOpticalLen);
+        accumLight += (remaining - nextTrans) * tailSource;
+        remaining = nextTrans;
+    }
+
+    if (extendToInfinity)
+    {
+        float farDepth = max(activeSurfaceH - (eyeY + viewDir.y * (waterStart + max(waterDist, marchDist))), 0.0);
+        vec3 farDepthLight = mix(vec3(0.24, 0.32, 0.38), vec3(1.0), exp(-farDepth * depthAtten));
+        vec3 farSource = opticalDeep * farDepthLight + inscatterTerm * deepHue * (0.78 * sunAbove * exp(-farDepth * sigma * 0.55));
+        accumLight += remaining * farSource;
+        remaining = vec3(0.0);
+    }
+
+    outTransmittance = clamp(remaining, vec3(0.0), vec3(1.0));
+    outInscatter = max(accumLight, vec3(0.0));
+}
+
+// Exponential importance-sampled volumetric god rays with interleaved gradient
+// noise jitter and wave-caustic focusing (adapted from Ravine compose.wgsl).
 vec3 IntegrateUnderwaterGodRays(vec3 viewDir, float waterStart, float waterDist,
-                                float belowMask, float surfaceY, float usePortalSurface, vec3 opticalFog)
+                                float belowMask, float surfaceY, float usePortalSurface, vec3 opticalFog,
+                                vec3 opticalShallow)
 {
     vec3 sunDirW = normalize(uSunDirection.xyz);
     float sunAbove = smoothstep(0.02, 0.30, sunDirW.y);
@@ -947,23 +1072,36 @@ vec3 IntegrateUnderwaterGodRays(vec3 viewDir, float waterStart, float waterDist,
         return vec3(0.0);
 
     const int sampleCount = 32;
-    float maxDist = min(waterDist, 80.0);
+    float maxDist = min(waterDist, 64.0);
     if (maxDist <= 1.0e-3)
         return vec3(0.0);
-    float stepLen = maxDist / float(sampleCount);
+
+    // Interleaved gradient noise jitter (Ravine compose.wgsl:26-27) eliminates
+    // step banding along thin caustic shafts without high-frequency temporal shimmer.
+    float ign = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    float jitter = 0.5 + 0.12 * (ign - 0.5);
+
     vec3 lightDir = -refract(-sunDirW, vec3(0.0, 1.0, 0.0), 1.0 / max(uShape.y, 1.0));
     float viewTowardSun = clamp(dot(viewDir, lightDir), -1.0, 1.0);
-    float phase = HgPhase(clamp(max(uInscatter.z, 0.35), -0.8, 0.85), viewTowardSun);
+    float ravinePhase = 0.075 / pow(max(1.171 - 0.826 * viewTowardSun, 1.0e-3), 1.5) + 0.016;
+    float hgPhase = HgPhase(clamp(max(uInscatter.z, 0.35), -0.8, 0.85), viewTowardSun);
+    float phase = mix(hgPhase, ravinePhase, 0.55);
+
     vec3 fogSigma = max(opticalFog, vec3(0.008));
     float extinction = GodRayExtinction(fogSigma);
-    vec3 viewExtinction = max(fogSigma * 0.70, vec3(0.012));
     vec3 lightExtinction = max(fogSigma * 1.05, vec3(0.018));
+
+    // Exponential importance sampling along the view ray: its inverse PDF cancels
+    // the camera-to-sample extinction term while concentrating taps close to the eye.
+    float k = max(extinction * 0.72 - 0.31 * viewDir.y, 0.045);
+    float mass = 1.0 - exp(-k * maxDist);
+    float invPdfStep = mass / (float(sampleCount) * k);
 
     vec3 sum = vec3(0.0);
     for (int i = 0; i < sampleCount; ++i)
     {
-        float sampleT = (float(i) + 0.5) / float(sampleCount);
-        float localS = sampleT * maxDist;
+        float sampleU = (float(i) + jitter) / float(sampleCount);
+        float localS = -log(max(1.0 - mass * sampleU, 1.0e-5)) / k;
         float s = waterStart + localS;
         vec3 p = uCameraPos.xyz + viewDir * s;
         float surfaceH = surfaceY;
@@ -974,22 +1112,277 @@ vec3 IntegrateUnderwaterGodRays(vec3 viewDir, float waterStart, float waterDist,
         vec2 entryXZ = p.xz + lightDir.xz * toSurface;
 
         float mask = GodRaySurfaceMask(entryXZ, uMisc.w, max(uGodRays.z, 1.0));
+        float focus = GodRayCausticFocus(entryXZ, depthBelow, uMisc.w);
         float depthBuild = 1.0 - exp(-depthBelow * 0.85);
-        vec3 viewTransmittance = exp(-localS * viewExtinction);
+        float verticalMod = exp(clamp(localS * viewDir.y * 0.10, -2.0, 1.0));
         vec3 lightTransmittance = exp(-toSurface * lightExtinction);
         float shadow = SampleGodRayShadow(p, GodRayViewDepth(p));
-        float surfaceModulation = mix(0.02, 1.0, mask);
+        float surfaceModulation = mix(0.04, 1.0, mask) * focus;
         float shadowVisibility = mix(0.03, 1.0, smoothstep(0.04, 0.90, shadow));
-        float marchWindow = smoothstep(0.00, 0.04, sampleT) * (1.0 - smoothstep(0.88, 1.00, sampleT));
-        vec3 local = (surfaceModulation * shadowVisibility * depthBuild * marchWindow)
-                   * viewTransmittance * lightTransmittance;
-        sum += uSunColor.rgb * local * phase;
+        float marchWindow = smoothstep(0.00, 0.03, sampleU) * (1.0 - smoothstep(0.90, 1.00, sampleU));
+        vec3 local = (surfaceModulation * shadowVisibility * depthBuild * verticalMod * marchWindow)
+                   * lightTransmittance;
+        sum += local;
     }
 
-    float forwardBoost = mix(0.50, 1.25, smoothstep(-0.15, 0.85, viewTowardSun));
+    vec3 shaftTint = mix(vec3(0.29, 0.81, 0.71), max(opticalShallow * 2.4, vec3(0.29, 0.81, 0.71)), 0.35);
+    float eyeDepthDecay = exp(-max(uMisc.z, 0.0) * 0.18);
+    float forwardBoost = mix(0.55, 1.35, smoothstep(-0.15, 0.85, viewTowardSun));
     float waterClarity = exp(-extinction * min(maxDist, 30.0) * 0.14);
     float energy = mix(0.80, 1.25, waterClarity);
-    return sum * (uGodRays.y * sunAbove * belowMask * stepLen * 0.40 * forwardBoost * energy);
+    return uSunColor.rgb * shaftTint * sum * (phase * uGodRays.y * sunAbove * belowMask * invPdfStep * 0.58 * eyeDepthDecay * forwardBoost * energy);
+}
+
+// Physically shaded oblate underwater bubble (adapted from Ravine bubbleSample
+// in drops.wgsl): exact quadratic ellipsoid metric M = I + h h^T, water-air-water
+// dielectric Fresnel series, silver TIR ring, sky-window core, and crisp sun glint.
+vec4 RavineBubbleShade(vec3 center, float radius, float ratio, float hitDist,
+                       vec3 ro, vec3 viewDir, vec3 lightDir, float pixelWorld,
+                       vec3 sunColor, vec3 shallowTint, vec3 waterBackdrop,
+                       vec3 waterEnvRadiance, float shadowVis, float causticFocus)
+{
+    vec3 oc = ro - center;
+    float proj = dot(-oc, viewDir);
+    if (proj <= 0.0)
+        return vec4(0.0);
+
+    // Local tangent basis with viewDir as +Z so the bubble projects orthographically
+    // across its small angular footprint, matching Ravine's bubbleSample frame.
+    vec3 upRef = abs(viewDir.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+    vec3 right = normalize(cross(upRef, viewDir));
+    vec3 up = cross(viewDir, right);
+
+    vec3 rel = -oc - viewDir * proj;
+    vec2 b = vec2(dot(rel, right), dot(rel, up)) / max(radius, 1.0e-5);
+    float aaWidth = clamp(pixelWorld / max(radius, 1.0e-5), 0.06, 0.45);
+    float invQ = sqrt(max(1.0 / max(ratio * ratio, 0.25) - 1.0, 0.0));
+    vec3 poleLocal = vec3(dot(vec3(0.0, 1.0, 0.0), right), dot(vec3(0.0, 1.0, 0.0), up), dot(vec3(0.0, 1.0, 0.0), viewDir));
+    vec3 hVec = poleLocal * invQ;
+
+    vec3 origin = vec3(b, 0.0);
+    vec3 u = origin + hVec * dot(hVec, origin);
+    float invZZ = 1.0 / (1.0 + hVec.z * hVec.z);
+    float r2 = max(0.0, dot(origin, u) - u.z * u.z * invZZ);
+    if (r2 > (1.0 + aaWidth) * (1.0 + aaWidth))
+        return vec4(0.0);
+
+    float ir = sqrt(r2);
+    vec3 entry = origin - vec3(0.0, 0.0, u.z * invZZ + sqrt(max(0.0, (1.0 - r2) * invZZ)));
+    vec3 grad = entry + hVec * dot(hVec, entry);
+    vec3 nrm = normalize(grad);
+    vec3 d = vec3(0.0, 0.0, 1.0);
+    float ci = clamp(-nrm.z, 0.0, 1.0);
+    float sinI = sqrt(max(1.0 - ci * ci, 0.0));
+    float eta = max(uShape.y, 1.0);
+    float invEta = 1.0 / eta;
+    float sinJ = min(1.0, sinI * eta);
+    float cosJ = sqrt(max(1.0 - sinJ * sinJ, 0.0));
+
+    vec3 reflectedRay = reflect(d, nrm);
+    vec3 inside = normalize(eta * d + (eta * ci - cosJ) * nrm);
+    vec3 insideM = inside + hVec * dot(hVec, inside);
+    float chord = max(0.0, -2.0 * dot(inside, grad) / max(dot(inside, insideM), 1.0e-5));
+    vec3 exitNrm = normalize((entry + inside * chord) + hVec * dot(hVec, entry + inside * chord));
+    vec3 transmittedRay = refract(inside, -exitNrm, invEta);
+
+    vec3 sourceLocal = normalize(vec3(dot(lightDir, right), dot(lightDir, up), dot(lightDir, viewDir)));
+    float reflCos = dot(reflectedRay, sourceLocal);
+    float thruCos = dot(transmittedRay, sourceLocal);
+    float tirEdge = clamp(0.69 * aaWidth, 0.041, 0.31);
+    float tir = smoothstep(invEta - tirEdge, invEta + tirEdge, sinI);
+    float cap = 1.0 - smoothstep(0.97 - 0.85 * aaWidth, 1.02 + 0.55 * aaWidth, ir);
+
+    float front = RavineDielectric(ci, eta);
+    float rear = RavineDielectric(clamp(dot(inside, exitNrm), 0.0, 1.0), invEta);
+    float transmit = (1.0 - front) * (1.0 - rear) / max(1.0e-4, 1.0 - front * rear);
+    float reflected = mix(1.0 - transmit, 1.0, tir);
+
+    float peak = pow(max(reflCos, 0.0), 52.0) * (0.35 + 0.85 * causticFocus);
+    float halo = pow(max(reflCos, 0.0), 6.0);
+    float sky = smoothstep(0.23, 0.73, thruCos);
+    float window = smoothstep(0.67, 1.0, thruCos);
+    float beam = pow(max(thruCos, 0.0), 24.0);
+    float tirLine = exp(-((sinI - 0.736) * (sinI - 0.736)) / max(tirEdge * tirEdge, 1.0e-4)) * (0.45 + 0.65 * causticFocus);
+
+    float litVisibility = mix(0.22, 1.0, shadowVis);
+    vec3 bubbleTint = mix(vec3(0.68, 0.96, 1.0), max(shallowTint * 2.5, vec3(0.35, 0.75, 0.82)), 0.30);
+    vec3 coreColor = waterBackdrop * (1.0 + 0.14 * sky) + waterEnvRadiance * (0.24 * sky + 0.42 * window + 0.34 * beam) * litVisibility;
+    vec3 rimColor = max(waterBackdrop * 1.15, bubbleTint * (waterEnvRadiance * (1.35 + 1.45 * halo + 1.75 * pow(max(reflCos, 0.0), 14.0)) * litVisibility));
+    vec3 sparkle = bubbleTint * waterEnvRadiance * (1.55 * tirLine * (0.35 + 0.65 * causticFocus) * litVisibility) + sunColor * (0.11 * peak * litVisibility * causticFocus);
+    vec3 color = mix(coreColor, rimColor, reflected) + sparkle;
+    float alphaBase = clamp(0.14 + 0.56 * reflected + 0.36 * tirLine + 0.72 * peak, 0.0, 0.92);
+    return vec4(color, cap * alphaBase);
+}
+
+// World-anchored 3D DDA traversal for rising oblate bubbles (hero layer) and
+// fine micro-bubbles + sunlit organic marine snow (adapted from Ravine drops.wgsl).
+vec4 TraceUnderwaterBubbleLayer(vec3 ro, vec3 viewDir, float tStart, float tEnd,
+                                float activeSurfaceH, float usePortalSurface,
+                                float cellSize, float riseSpeed, int maxSteps,
+                                float minRadius, float maxRadius, bool isMicroLayer,
+                                vec3 lightDir, float pixelAngular,
+                                vec3 opticalFog, vec3 shallowTint,
+                                vec3 waterBackdrop, vec3 waterEnvRadiance, float t)
+{
+    if (tEnd <= tStart + 0.02)
+        return vec4(0.0);
+
+    vec2 sectorShift = fract(uPatternOffset.xy / cellSize);
+    vec3 gridRo = ro + vec3(sectorShift.x * cellSize, 0.0, sectorShift.y * cellSize);
+    vec3 startPos = gridRo + viewDir * tStart;
+    vec3 cell = floor(startPos / cellSize);
+    vec3 invDir = vec3(
+        abs(viewDir.x) > 1.0e-5 ? 1.0 / viewDir.x : 1.0e5,
+        abs(viewDir.y) > 1.0e-5 ? 1.0 / viewDir.y : 1.0e5,
+        abs(viewDir.z) > 1.0e-5 ? 1.0 / viewDir.z : 1.0e5);
+    vec3 stepSign = vec3(viewDir.x >= 0.0 ? 1.0 : -1.0,
+                         viewDir.y >= 0.0 ? 1.0 : -1.0,
+                         viewDir.z >= 0.0 ? 1.0 : -1.0);
+    vec3 nextBound = (cell + max(stepSign, vec3(0.0))) * cellSize;
+    vec3 tMax = tStart + (nextBound - startPos) * invDir;
+    vec3 tDelta = abs(cellSize * invDir);
+
+    vec3 accum = vec3(0.0);
+    float trans = 1.0;
+    vec3 sunDirW = normalize(uSunDirection.xyz);
+    float sunAbove = smoothstep(0.02, 0.25, sunDirW.y);
+    float snowFlare = pow(max(dot(viewDir, sunDirW), 0.0), 6.0);
+
+    for (int i = 0; i < maxSteps; ++i)
+    {
+        float tExit = min(min(tMax.x, tMax.y), tMax.z);
+        float cellCenterT = min(tExit, tEnd);
+        vec3 cellMin = cell * cellSize;
+        if (cellMin.y < activeSurfaceH + 0.05)
+        {
+            vec3 h = OceanHash33(cell + (isMicroLayer ? vec3(19.3, 47.1, 7.7) : vec3(0.0)));
+            // Higher bubble density in the upper aerated column, gentler stream deeper down.
+            float approxDepth = max(activeSurfaceH - (cellMin.y + 0.5 * cellSize), 0.0);
+            float spawnProb = isMicroLayer
+                ? (approxDepth < 3.0 ? 0.62 : 0.42)
+                : (approxDepth < 2.5 ? 0.62 : 0.34);
+            if (h.x < spawnProb)
+            {
+                float cycle = fract(h.y + t * riseSpeed / max(cellSize * 4.0, 0.4));
+                vec3 wobble = vec3(
+                    sin(t * (1.8 + 1.4 * h.z) + h.y * 6.28318),
+                    0.0,
+                    cos(t * (1.5 + 1.2 * h.x) + h.z * 6.28318)) * (0.06 * cellSize);
+                vec3 localCenter = vec3(
+                    mix(0.20, 0.80, h.y),
+                    mix(0.18, 0.82, cycle),
+                    mix(0.20, 0.80, h.z)) * cellSize;
+                vec3 center = cellMin + localCenter + wobble;
+                center.xz -= sectorShift * cellSize;
+
+                float hitT = dot(center - ro, viewDir);
+                if (hitT > tStart + 0.04 && hitT < tEnd - 0.02)
+                {
+                    float surfH = activeSurfaceH;
+                    if (usePortalSurface < 0.5)
+                        surfH = OceanHeightAt(center.xz, hitT);
+                    float depthBelow = max(surfH - center.y, 0.0);
+                    if (depthBelow > 0.03)
+                    {
+                        float pixelWorld = max(pixelAngular * hitT, 0.0005);
+                        float pressureScale = pow(1.0 + 0.097 * depthBelow, -1.0 / 3.0);
+                        float radius = mix(minRadius, maxRadius, h.z * h.z) * pressureScale;
+                        float edgeFade = smoothstep(0.03, 0.14, depthBelow)
+                                       * smoothstep(0.0, 0.12, cycle) * (1.0 - smoothstep(0.88, 1.0, cycle))
+                                       * (1.0 - smoothstep(tEnd * 0.72, tEnd, hitT));
+                        vec3 perp = (ro + viewDir * hitT) - center;
+                        float distToCenter = length(perp);
+                        float boundR = radius + pixelWorld * 1.6;
+                        if (distToCenter < boundR && edgeFade > 0.005)
+                        {
+                            float shadowVis = SampleGodRayShadow(center, GodRayViewDepth(center));
+                            float toSurf = depthBelow / max(lightDir.y, 0.08);
+                            vec2 entryXZ = center.xz + lightDir.xz * toSurf;
+                            float focus = GodRayCausticFocus(entryXZ, depthBelow, t);
+                            float rayMask = GodRaySurfaceMask(entryXZ, t, max(uGodRays.z, 1.0));
+                            vec4 sampleCol = vec4(0.0);
+                            if (isMicroLayer && h.y > 0.52)
+                            {
+                                // Sunlit organic marine snow fleck (Ravine drops.wgsl:388-396)
+                                float soft = 1.0 - smoothstep(radius * 0.25, boundR, distToCenter);
+                                float spin = 0.66 + 0.44 * sin(t * (0.67 + 2.99 * h.z) + h.x * 12.0);
+                                float beamPow = sunAbove * mix(0.10, 1.0, shadowVis) * mix(0.15, 1.0, rayMask) * focus * spin * (0.61 + 2.2 * snowFlare);
+                                vec3 snowCol = max(waterBackdrop * (0.98 + 0.10 * beamPow),
+                                                   waterEnvRadiance * (0.55 + 0.95 * beamPow) + uSunColor.rgb * vec3(0.03, 0.028, 0.022) * beamPow);
+                                sampleCol = vec4(snowCol, soft * (0.28 + 0.36 * h.x) * min(1.0, (radius / pixelWorld) * 1.5 + 0.25));
+                            }
+                            else
+                            {
+                                float ratio = isMicroLayer ? 0.94 : (1.0 - 0.27 * smoothstep(0.003, 0.013, radius));
+                                sampleCol = RavineBubbleShade(center, radius, ratio, hitT, ro, viewDir, lightDir,
+                                                              pixelWorld, uSunColor.rgb, shallowTint,
+                                                              waterBackdrop, waterEnvRadiance,
+                                                              mix(0.15, 1.0, shadowVis), focus);
+                                // Energy-conserving coverage clamp for sub-pixel micro-bubbles.
+                                float subPx = clamp(radius / max(pixelWorld * 0.85, 1.0e-4), 0.15, 1.0);
+                                sampleCol.a *= subPx * subPx;
+                            }
+                            float distFade = exp(-(hitT - tStart) * dot(max(opticalFog, vec3(0.004)), vec3(0.25, 0.45, 0.30)) * 0.45);
+                            float a = clamp(sampleCol.a * edgeFade * distFade, 0.0, 0.95);
+                            if (a > 0.001)
+                            {
+                                accum += trans * a * sampleCol.rgb;
+                                trans *= (1.0 - a);
+                                if (trans < 0.04)
+                                    break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (tExit >= tEnd || cellCenterT >= tEnd)
+            break;
+        if (tMax.x < tMax.y)
+        {
+            if (tMax.x < tMax.z) { cell.x += stepSign.x; tMax.x += tDelta.x; }
+            else { cell.z += stepSign.z; tMax.z += tDelta.z; }
+        }
+        else
+        {
+            if (tMax.y < tMax.z) { cell.y += stepSign.y; tMax.y += tDelta.y; }
+            else { cell.z += stepSign.z; tMax.z += tDelta.z; }
+        }
+    }
+
+    return vec4(accum, 1.0 - trans);
+}
+
+vec4 IntegrateUnderwaterBubbles(vec3 viewDir, float waterStart, float waterDist,
+                                float activeSurfaceH, float usePortalSurface,
+                                float pixelAngular, vec3 opticalFog, vec3 shallowTint,
+                                vec3 waterBackdrop, vec3 waterEnvRadiance)
+{
+    if (waterDist <= 0.05)
+        return vec4(0.0);
+
+    vec3 sunDirW = normalize(uSunDirection.xyz);
+    vec3 lightDir = -refract(-sunDirW, vec3(0.0, 1.0, 0.0), 1.0 / max(uShape.y, 1.0));
+    float t = uMisc.w;
+
+    float heroEnd = waterStart + min(waterDist, 6.5);
+    vec4 hero = TraceUnderwaterBubbleLayer(uCameraPos.xyz, viewDir, waterStart, heroEnd,
+                                           activeSurfaceH, usePortalSurface,
+                                           0.50, 0.26, 16, 0.0030, 0.0092, false,
+                                           lightDir, pixelAngular, opticalFog, shallowTint,
+                                           waterBackdrop, waterEnvRadiance, t);
+
+    float microEnd = waterStart + min(waterDist, 4.2);
+    vec4 micro = TraceUnderwaterBubbleLayer(uCameraPos.xyz, viewDir, waterStart, microEnd,
+                                            activeSurfaceH, usePortalSurface,
+                                            0.26, 0.09, 18, 0.0009, 0.0024, true,
+                                            lightDir, pixelAngular, opticalFog, shallowTint,
+                                            waterBackdrop, waterEnvRadiance, t);
+
+    vec3 rgb = hero.rgb + (1.0 - hero.a) * micro.rgb;
+    float alpha = clamp(hero.a + (1.0 - hero.a) * micro.a, 0.0, 1.0);
+    return vec4(rgb, alpha);
 }
 
 void main()
@@ -1176,6 +1569,7 @@ void main()
     // camera, which rejects downward-facing ceilings while keeping the seabed lit.
     vec3 worldDx = dFdx(worldPos), worldDy = dFdy(worldPos);
     vec2 causticDx = dFdx(causticUV), causticDy = dFdy(causticUV);
+    float pixelAngular = max(length(fwidth(viewDir)), 1.0e-4);
 
     // --- Phase 3: caustics, fog, in-scatter, god rays and the meniscus ---
     vec3 result = sceneAtPixel;
@@ -1215,61 +1609,79 @@ void main()
             scene *= max(1.0 + contrast * weight * illumination * belowMask, 0.0);
         }
 
-        // --- Fog from below (per-channel Beer-Lambert with authorable falloff shape) ---
-        vec3 fogAlpha = UnderwaterFogAlpha(opticalFog, waterDist);
-        float nearMix = UnderwaterFogBodyMix(opticalFog, waterDist);
-        float nearClarity = smoothstep(0.0, max(uShape.w * 3.0, 0.15), waterDist);
-        fogAlpha *= nearClarity;
-        nearMix *= nearClarity;
-        vec3 body = mix(opticalShallow, opticalDeep, nearMix);
-
-        // --- Single-scatter sun inscattering (Henyey-Greenstein) + god rays ---
-        vec3 fogColor = body;
+        // --- Volumetric underwater fog (Ravine front-to-back quadratic march + CSM shadows) ---
+        vec3 sunDirW = normalize(uSunDirection.xyz);
+        float sunAbove = smoothstep(0.02, 0.15, sunDirW.y);
+        vec3 inscatterTerm = vec3(0.0);
         if (uInscatter.x > 0.5)
         {
-            vec3 sunDirW = normalize(uSunDirection.xyz);
             // Refract the sun into the water (Snell) for the in-scatter phase term.
             vec3 Ldir = refract(-sunDirW, vec3(0.0, 1.0, 0.0), 1.0 / max(uShape.y, 1.0));
             float cosT = dot(viewDir, -Ldir);
             float camDepth = max(uMisc.z, 0.0);
             vec3 insc = uSunColor.rgb * HgPhase(uInscatter.z, cosT) * (vec3(1.0) - clamp(opticalFog, 0.0, 1.0)) *
-                        exp(-camDepth * max(uInscatter.w, 0.0)) * smoothstep(0.0, 0.15, sunDirW.y);
-            fogColor += max(insc, vec3(0.0)) * uInscatter.y;
+                        exp(-camDepth * max(uInscatter.w, 0.0)) * sunAbove;
+            inscatterTerm = max(insc, vec3(0.0)) * uInscatter.y;
         }
 
-        vec3 fogged = mix(scene, fogColor, clamp(fogAlpha, 0.0, 1.0));
+        vec3 fogTrans = vec3(1.0);
+        vec3 fogInscatter = vec3(0.0);
+        bool extendToInfinity = !dryCamera && portalSurface < 0.5 && IsBackgroundDepth(rawDepth) && waterDist >= sceneDist - 0.5;
+        IntegrateUnderwaterFog(viewDir, waterStart, waterDist, activeSurfaceH, portalSurface, extendToInfinity,
+                               opticalFog, opticalShallow, opticalDeep, inscatterTerm, sunAbove,
+                               fogTrans, fogInscatter);
+        vec3 fogged = scene * fogTrans + fogInscatter;
 
         // Above the wavy line keep the untouched frame; below, the underwater look.
         result = mix(originalColor, fogged, belowMask);
 
         // --- God rays (additive, underwater) ---
-        // Short volumetric integration (the approach of Wicked Engine's underwater effect): march
-        // along the view ray and accumulate sun scatter. The shaft mask is world-anchored at the
-        // water surface, so the beams stay in the volume instead of sticking to screen angle.
+        // Exponential importance-sampled volumetric integration with wave-caustic focusing
+        // and IGN jitter (adapted from Ravine compose.wgsl).
         if (uGodRays.x > 0.5)
         {
             result += IntegrateUnderwaterGodRays(viewDir, waterStart, waterDist, belowMask,
-                                                 activeSurfaceH, portalSurface, opticalFog);
+                                                 activeSurfaceH, portalSurface, opticalFog, opticalShallow);
         }
 
-        // --- Meniscus seam (screen-sized via fwidth, so the inspector width fattens the
-        // band without blooming wildly at grazing/near-surface angles) ---
-        // Subtle refractive meniscus highlight on the seam, broken up by the same ripple
-        // used for the waterline distortion so wide settings still read watery, not drawn.
+        // --- Rising oblate bubbles & sunlit marine snow (adapted from Ravine drops.wgsl) ---
+        if (belowMask > 0.01 && waterDist > 0.05)
+        {
+            vec3 waterEnvRadiance = max(fogInscatter, uSunColor.rgb * 0.03 * max(opticalShallow, vec3(0.06, 0.18, 0.22)));
+            vec4 bubbles = IntegrateUnderwaterBubbles(viewDir, waterStart, waterDist,
+                                                      activeSurfaceH, portalSurface, pixelAngular,
+                                                      opticalFog, opticalShallow,
+                                                      result, waterEnvRadiance);
+            float bubbleMask = bubbles.a * belowMask;
+            result = result * (1.0 - bubbleMask) + bubbles.rgb * belowMask;
+        }
+
+        // --- Capillary waterline meniscus (adapted from Ravine post.wgsl:551-569, 683-695) ---
+        // Asymmetric fillet curve (wider submerged lip, tighter air crest) with a subtle
+        // dark TIR trough on the underwater side and a sky-tinted glint crest on the air side.
         float menis = max(uMisc.y, 0.0);
         if (menis > 1e-4)
         {
             float aa = max(signedDepthWidth, 1e-5);
             float menis01 = clamp(menis / 0.5, 0.0, 1.0);
-            float widthPx = 0.5 + menis * 12.0;
-            float seam = 1.0 - smoothstep(0.0, widthPx * aa, abs(signedDepth));
-            float breakup = smoothstep(-0.65, 0.55, ripple);
-            seam *= mix(0.35, 1.0, breakup) * seamProximity;
-            if (uPortalExtra.y > 0.0)
-                seam *= portalHit.x;
-            vec3 meniscusCol = mix(result, opticalShallow, 0.35) + vec3(0.04);
-            result = mix(result, meniscusCol,
-                         clamp(seam * uShallowTint.a * mix(0.12, 0.22, menis01), 0.0, 1.0));
+            float bandW = max((0.75 + menis * 10.0) * aa, 1e-5);
+            float curveScale = signedDepth > 0.0 ? 0.794 : 0.439;
+            float normD = signedDepth / (bandW * curveScale);
+            float wet = exp(-normD * normD);
+            float troughArg = (signedDepth - 0.19 * bandW) / max(bandW * 0.28, 1e-5);
+            float meniscusTrough = exp(-troughArg * troughArg);
+            float glintArg = (signedDepth + 0.283 * bandW) / max(bandW * 0.153, 1e-5);
+            float meniscusGlint = exp(-glintArg * glintArg);
+
+            float breakup = mix(0.42, 1.0, smoothstep(-0.65, 0.55, ripple));
+            float portalGate = uPortalExtra.y > 0.0 ? portalHit.x : 1.0;
+            float seamWeight = seamProximity * breakup * portalGate;
+            float seamStrength = clamp(uShallowTint.a * mix(0.28, 0.55, menis01) * seamWeight, 0.0, 1.0);
+
+            result *= 1.0 - meniscusTrough * 0.318 * seamStrength;
+            vec3 sheenTint = mix(opticalShallow, vec3(0.69, 0.76, 0.71), 0.55);
+            result = mix(result, mix(result, sheenTint, 0.30) + vec3(0.03), wet * seamStrength * 0.38);
+            result += sheenTint * (meniscusGlint * seamStrength * (0.14 + 0.18 * menis01));
         }
     }
 

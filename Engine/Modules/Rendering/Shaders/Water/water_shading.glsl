@@ -471,6 +471,72 @@ float GE_SurfaceSunShadow(vec3 posRel, vec3 normalWS, float linearDepth, vec3 li
 }
 #endif
 
+#if !defined(GE_COMPAT_PROFILE)
+// Short screen-space depth trace from the underside water surface along a reflected
+// or refracted ray (adapted from Ravine nearBank in compose.wgsl:643-679, MIT).
+vec3 WaterUndersideNearTrace(vec3 originRel, vec3 rayDir, vec3 fallbackColor,
+                             bool applyWaterFog, vec3 fogSigma, vec3 waterTint)
+{
+    float prevT = 0.0;
+    float travel = 0.05;
+    for (int i = 0; i < 8; ++i)
+    {
+        vec3 hitRel = originRel + rayDir * travel;
+        vec4 clip = ge_proj * (ge_viewRel * vec4(hitRel, 1.0));
+        if (clip.w < 0.04)
+            break;
+        vec2 uv = vec2(clip.x / clip.w * 0.5 + 0.5, 0.5 - clip.y / clip.w * 0.5);
+        vec2 edge = min(uv, 1.0 - uv);
+        if (min(edge.x, edge.y) < 0.002)
+            break;
+        float sceneRaw = texelFetch(ge_sceneDepth, GE_ScreenTexel(uv), 0).r;
+        float rayDepth = clip.z / clip.w;
+        if (sceneRaw > 0.0 && sceneRaw > rayDepth)
+        {
+            float lo = prevT;
+            float hi = travel;
+            for (int k = 0; k < 3; ++k)
+            {
+                float mid = 0.5 * (lo + hi);
+                vec4 tmp = ge_proj * (ge_viewRel * vec4(originRel + rayDir * mid, 1.0));
+                if (tmp.w > 0.04)
+                {
+                    vec2 mUV = vec2(tmp.x / tmp.w * 0.5 + 0.5, 0.5 - tmp.y / tmp.w * 0.5);
+                    float mRaw = texelFetch(ge_sceneDepth, GE_ScreenTexel(mUV), 0).r;
+                    if (mRaw > 0.0 && mRaw > tmp.z / tmp.w)
+                        hi = mid;
+                    else
+                        lo = mid;
+                }
+            }
+            vec3 ptRel = originRel + rayDir * hi;
+            vec4 ptClip = ge_proj * (ge_viewRel * vec4(ptRel, 1.0));
+            if (ptClip.w <= 0.04)
+                break;
+            vec2 hitUV = vec2(ptClip.x / ptClip.w * 0.5 + 0.5, 0.5 - ptClip.y / ptClip.w * 0.5);
+            vec2 hitEdge = min(hitUV, 1.0 - hitUV);
+            float hitRaw = texelFetch(ge_sceneDepth, GE_ScreenTexel(hitUV), 0).r;
+            if (hitRaw <= 0.0)
+                break;
+            float err = distance(ptRel, GE_RelativePositionFromRaw(hitRaw, hitUV));
+            float valid = smoothstep(0.14 + 0.12 * hi, 0.02, err)
+                        * smoothstep(3.2, 1.4, hi)
+                        * smoothstep(0.0, 0.02, min(hitEdge.x, hitEdge.y));
+            vec3 hitCol = WaterSampleRefraction(hitUV, hitRaw) / GE_PreExposure();
+            if (applyWaterFog)
+            {
+                vec3 tr = exp(-fogSigma * hi);
+                hitCol = hitCol * tr + waterTint * (vec3(1.0) - tr);
+            }
+            return mix(fallbackColor, hitCol, valid);
+        }
+        prevT = travel;
+        travel *= 1.65;
+    }
+    return fallbackColor;
+}
+#endif
+
 SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
 {
     // The detailed surface (filtered normal-map ripples, foam relief, submerged
@@ -653,7 +719,8 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     // reflected environment. Weight 0 (no capture): the reflection is the environment term and the sky.
     float planarWeight = 0.0;
     vec3 planarRadiance =
-        WaterPlanarReflection(sIn.screenUV, Nmacro, sIn.positionRelWS.y - ge_cameraPosRel.y, planarWeight);
+        WaterPlanarReflection(sIn.screenUV, underBelow > 0.0 ? Nreflect * 1.85 : Nmacro,
+                              sIn.positionRelWS.y - ge_cameraPosRel.y, planarWeight);
     // The body is radiance and leaves through o.emissive. Only reflectances go into o.baseColor.
     vec3 skyAmbient = WaterApplyIblAmbient(inputs.FallbackAmbient, sIn.positionWS, NmacroTop);
     vec3 waterBody = (inputs.Look.Deep.rgb + scatter) * skyAmbient + sss;
@@ -664,13 +731,28 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     vec4 reflectionEmission;
     if (underBelow > 0.0)
     {
-        // Grazing rays stay near the illuminated surface. Steeper rays see deeper water.
-        waterBody += inputs.Look.Shallow.rgb * skyAmbient * (0.35 * subsurfaceStrength * (1.0 - viewUp));
+        // Grazing rays stay near the illuminated surface; wave slopes modulate the non-planar
+        // TIR ceiling so it reads as undulating liquid mercury instead of a flat slab.
+        float slopeRelief = clamp(length(Nreflect.xz) * 2.2, 0.0, 1.0);
+        float crestFacing = clamp(dot(Ntop, sunDir), 0.0, 1.0);
+        waterBody += inputs.Look.Shallow.rgb * skyAmbient
+                   * ((0.42 + 0.45 * crestFacing * mix(0.35, 1.0, shadow)) * subsurfaceStrength * (1.0 - viewUp * 0.65)
+                      + 0.28 * slopeRelief * mix(0.4, 1.0, shadow));
         // The planar sample already carries the mirror's strength in color and coverage.
         float reflectedShare = clamp(reflectionStrength, 0.0, 1.0);
         planarRadiance *= reflectedShare;
         planarWeight *= reflectedShare;
+        float approxReflDist = clamp((abs(sIn.positionRelWS.y - ge_cameraPosRel.y) + 2.5) / max(viewUp, 0.18), 1.2, 26.0);
+        vec3 reflTrans = exp(-inputs.Look.Fog.rgb * approxReflDist * 0.65);
+        planarRadiance = planarRadiance * reflTrans + waterBody * (vec3(1.0) - reflTrans);
         reflectionEmission = WaterEmittedReflection(planarRadiance, planarWeight, waterBody, 0.0, environmentReflection);
+#if !defined(GE_COMPAT_PROFILE)
+        if (inputs.RefractionAvailable)
+        {
+            reflectionEmission.rgb = WaterUndersideNearTrace(
+                sIn.positionRelWS, R, reflectionEmission.rgb, true, inputs.Look.Fog.rgb, waterBody);
+        }
+#endif
     }
     else
     {
@@ -695,12 +777,27 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     float R0 = iorRatio * iorRatio;
     float fresnel = R0 + (1.0 - R0) * pow(1.0 - ndv, inputs.Look.Bubbles.w);
     // Outside Snell's window no air-side radiance crosses the surface, even without a mirror capture.
+    // From below, use Ravine's exact unpolarized dielectric reflectance (river.wgsl) so Snell's
+    // window transitions accurately from clear sky transmission to total internal reflection.
+    float ndvWidth = fwidth(ndv);
     float tirMask = 0.0;
     if (underBelow > 0.0 && iorWater > iorAir)
     {
         float nRel = iorWater / max(iorAir, 1e-3);
+        float k = 1.0 - nRel * nRel * (1.0 - ndv * ndv);
+        if (k > 0.0)
+        {
+            float cosT = sqrt(k);
+            float rs = (nRel * ndv - cosT) / max(1.0e-5, nRel * ndv + cosT);
+            float rp = (ndv - nRel * cosT) / max(1.0e-5, ndv + nRel * cosT);
+            fresnel = 0.5 * (rs * rs + rp * rp);
+        }
+        else
+        {
+            fresnel = 1.0;
+        }
         float cosCrit = sqrt(max(1.0 - 1.0 / (nRel * nRel), 0.0));
-        float tirBand = 0.04;
+        float tirBand = max(0.015, ndvWidth * 1.5);
         tirMask = 1.0 - smoothstep(max(cosCrit - tirBand, 0.0), cosCrit + tirBand, ndv);
     }
 
@@ -715,8 +812,13 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     if (inputs.RefractionAvailable)
     {
         vec2 screenUV = sIn.screenUV;
+        vec3 airRay = underBelow > 0.0
+            ? refract(-V, Nreflect, iorWater / max(iorAir, 1e-3))
+            : vec3(0.0, 1.0, 0.0);
         // Distort the grab UV by the surface normal's horizontal component.
-        vec2 grabUV = clamp(screenUV + Nmacro.xz * inputs.Look.Fog.a * 0.05,
+        vec2 refractNormalXZ = underBelow > 0.0 ? Nreflect.xz : Nmacro.xz;
+        float refractScale = underBelow > 0.0 ? 0.095 : 0.05;
+        vec2 grabUV = clamp(screenUV + refractNormalXZ * inputs.Look.Fog.a * refractScale,
                             vec2(0.0), vec2(1.0));
 
         // The path length through the water (reverse-Z). A grab texel in front of the surface is a
@@ -763,6 +865,25 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
                     throughCaustics, mix(sunTint, inputs.Look.Shallow.rgb, 0.45));
                 if (underBelow == 0.0)
                     sceneColour *= throughCaustics;
+            }
+            if (underBelow > 0.0)
+            {
+                vec3 airDir = dot(airRay, airRay) > 0.001 ? normalize(airRay) : vec3(0.0, 1.0, 0.0);
+                float airSunUp = max(dot(airDir, sunDir), 0.0);
+                vec3 refractedSky = mix(mix(inputs.SkyBase, inputs.SkyAwayFromSun, clamp(1.0 - airSunUp, 0.0, 1.0)),
+                                        inputs.SkyTowardsSun, pow(airSunUp, max(inputs.SkyDirectionality, 1e-3)));
+#ifdef GE_IBL_ENABLED
+                if (environmentShare > 0.0)
+                {
+                    vec3 envSky = max(GE_SkyLightPrefilter(GE_SkyLightAt(sIn.positionWS), airDir, 0.0, 0.0), vec3(0.0));
+                    refractedSky = mix(refractedSky, envSky, environmentShare);
+                }
+#endif
+                vec3 transmitted = sceneRaw > 0.0 ? sceneColour : refractedSky;
+#if !defined(GE_COMPAT_PROFILE)
+                transmitted = WaterUndersideNearTrace(sIn.positionRelWS, airDir, transmitted, false, vec3(0.0), waterBody);
+#endif
+                sceneColour = mix(waterBody, transmitted, smoothstep(-0.073, 0.051, airDir.y));
             }
             body = mix(sceneColour, waterBody, clampedFogAlpha);
             float causticVisibility = (1.0 - max(max(clampedFogAlpha.r, clampedFogAlpha.g), clampedFogAlpha.b))
@@ -898,6 +1019,8 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
             foamCol = inputs.Look.Foam.rgb * (0.70 + 0.35 * foamTex);
             foamCol *= mix(0.82, 1.12, foamFresh);
         }
+        if (underBelow > 0.0)
+            foamCol *= vec3(0.42, 0.68, 0.76);
     }
     // baseColor is reflectance only: foam and paint. The water's own upwelling is in the body.
     vec3 paintAlbedo = albedoPaint.rgb * albedoPaint.a;
@@ -965,10 +1088,44 @@ SurfaceOutput WaterShade(SurfaceInput sIn, WaterInputs inputs)
     // It takes the sun's hue only: its intensity would turn the underside white.
     if (underBelow > 0.0)
     {
-        float window = pow(max(dot(N, sunDir), 0.0), 3.0); // bright near the refracted sun
-        vec3 underGlow = inputs.Look.Shallow.rgb * (0.65 * window)
-                       + sunTint * window * 0.5;
-        o.emissive += underGlow * subsurfaceStrength * (1.0 - albedoCoverage);
+        // Adapted from Ravine compose.wgsl (under / visibleSun, MIT; Engine/Modules/Ocean/NOTICE):
+        // refracted sun disk & aureole through Snell's window, aqua-silver critical-angle rim,
+        // and liquid-mercury TIR wave-slope shimmer scaled to scene radiance (skyAmbient).
+        float nRel = iorWater / max(iorAir, 1e-3);
+        vec3 refractedAirRay = refract(-V, Nreflect, nRel);
+        float refractedValid = step(0.001, dot(refractedAirRay, refractedAirRay));
+        vec3 airDir = refractedValid > 0.5 ? normalize(refractedAirRay) : vec3(0.0, 1.0, 0.0);
+        float sunCos = clamp(dot(airDir, sunDir), 0.0, 1.0) * refractedValid;
+        float sunDisk = pow(sunCos, 640.0);
+        float sunGlow = pow(sunCos, 64.0);
+        float sunCorona = pow(sunCos, 10.0);
+        float windowOpen = (1.0 - fresnel) * (1.0 - tirMask) * smoothstep(-0.073, 0.051, airDir.y);
+
+        vec3 sunWindow = sunTint * skyAmbient * vec3(1.0, 0.94, 0.84)
+                       * (0.25 * sunCorona + 1.8 * sunGlow + 8.5 * sunDisk)
+                       * windowOpen * mix(0.25, 1.0, shadow);
+
+        float cosCritU = sqrt(max(1.0 - 1.0 / (nRel * nRel), 0.0));
+        float critDist = (ndv - cosCritU) / 0.095;
+        float snellRim = exp(-critDist * critDist) * (0.45 + 0.55 * clamp(dot(Ntop, sunDir), 0.0, 1.0));
+        float crestLit = pow(max(dot(Ntop, sunDir), 0.0), 2.5);
+        float slopeRelief = pow(clamp(length(Nreflect.xz) * 2.5, 0.0, 1.0), 1.35);
+        vec3 tirReflAim = normalize(vec3(sunDir.x, -0.45, sunDir.z));
+        float rippleSheen = pow(max(dot(normalize(R + vec3(0.0, -0.35, 0.0)), tirReflAim), 0.0), 6.0);
+        float tirWaveGloss = tirMask * (0.28 * slopeRelief + 0.55 * rippleSheen * (0.35 + 0.65 * slopeRelief));
+
+        vec3 envScale = skyAmbient;
+        vec3 aquaTint = mix(inputs.Look.Shallow.rgb, vec3(0.32, 0.78, 0.84), 0.55);
+        vec3 silverTint = mix(aquaTint, vec3(0.76, 0.92, 0.96), 0.55);
+
+        vec3 underSurfaceLight =
+            sunWindow
+            + aquaTint * envScale * (0.38 * crestLit * (0.4 + 0.6 * (1.0 - tirMask)) + 0.42 * tirWaveGloss)
+              * subsurfaceStrength * mix(0.35, 1.0, shadow)
+            + silverTint * envScale * (0.52 * snellRim + 0.26 * tirMask * pow(clamp(1.0 - viewUp, 0.0, 1.0), 2.0) * slopeRelief)
+              * mix(0.4, 1.0, shadow);
+
+        o.emissive += underSurfaceLight * (1.0 - albedoCoverage);
     }
     o.subsurfaceColor = inputs.Look.Shallow.rgb;
     o.thickness = clamp(0.3 + waveHeight * 0.5, 0.0, 1.0);

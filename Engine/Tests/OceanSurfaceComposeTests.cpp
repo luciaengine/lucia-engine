@@ -838,3 +838,51 @@ TEST_F(OceanSurfaceCompose, SpecularAANormalVarianceAttenuatesGrazingSilhouettes
     EXPECT_LT(evalFloor(0.04f, 1.032f, 0.03f), 0.18f);
     EXPECT_GT(evalFloor(0.04f, 1.032f, 1.0f), 0.60f);
 }
+
+TEST_F(OceanSurfaceCompose, UnderwaterShaderCarriesRavineFogGodRaysBubblesAndPreservesCaustics)
+{
+    const std::string underwater = ReadStagedOceanSource("ocean_underwater.frag");
+    ASSERT_FALSE(underwater.empty());
+    for (const char* marker : {"RavineDielectric", "GodRayCausticFocus", "IntegrateUnderwaterFog",
+                               "IntegrateUnderwaterBubbles", "RavineBubbleShade", "-log(",
+                               "uOceanCaustics", "GE_PreExposure()"})
+    {
+        EXPECT_NE(underwater.find(marker), std::string::npos) << "missing: " << marker;
+    }
+
+    const std::string waterShading = ReadStagedWaterShading();
+    ASSERT_FALSE(waterShading.empty());
+    for (const char* marker : {"refractedAirRay", "sunWindow", "tirWaveGloss", "snellRim"})
+    {
+        EXPECT_NE(waterShading.find(marker), std::string::npos) << "missing in water_shading.glsl: " << marker;
+    }
+
+    const fs::path oceanDir = m_EngineShaderDir / "Ocean";
+    const struct Variant
+    {
+        const char* name;
+        std::vector<std::string> defines;
+    } variants[] = {
+        {"default", {}},
+        {"shadowed", {"OCEAN_UNDERWATER_SHADOWS"}},
+        {"compat", {"GE_COMPAT_PROFILE"}},
+    };
+
+    for (const Variant& variant : variants)
+    {
+        SCOPED_TRACE(variant.name);
+        ShaderProgramCompileRequest request{};
+        request.debugName = std::string("ocean_underwater_") + variant.name;
+        request.baseDirectory = oceanDir;
+        request.cacheRoot = m_CacheRoot / "Shaders";
+        request.includeDirs = {m_EngineShaderDir, oceanDir};
+        request.stages = {{"vs", "ocean_fullscreen.vert", "main", {}},
+                          {"fs", "ocean_underwater.frag", "main", variant.defines}};
+
+        ShaderProgramCompileResult result{};
+        std::string error;
+        const bool compiled = ShaderCompileService::CompileProgramToCache(request, ShaderSourceKind::SpirV, result, &error);
+        EXPECT_TRUE(compiled) << variant.name << ": " << error;
+        EXPECT_FALSE(result.stageBytes["fs"].empty()) << variant.name;
+    }
+}

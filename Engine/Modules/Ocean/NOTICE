@@ -226,3 +226,20 @@ Reference:
 - Commit pinned: `d5b1d662859a0cbd421bcb8e885ae4158655eb4d`
 - Previous repository: https://github.com/dxu/water-shader-lab (`bf1067cab3e03102cfd21e085b76300ed6147f71`)
 - License: MIT (`Licenses/WaterShaderLab-MIT.txt`)
+
+Ravine
+======
+
+The underwater volumetric fog integration, exponential importance-sampled god
+rays with wave-caustic focusing and interleaved gradient noise jitter,
+oblate ellipsoid underwater bubbles and sunlit marine snow, asymmetric
+capillary waterline meniscus (`Engine/Modules/Rendering/Shaders/Ocean/ocean_underwater.frag`),
+and exact unpolarized dielectric Snell's window reflectance on the ocean
+underside (`Engine/Modules/Rendering/Shaders/Water/water_shading.glsl`) are
+engine-native adaptations of Ravine under the MIT License.
+
+Reference:
+
+- Repository: https://github.com/diffusionstudio/procedural-webgpu-vegitation
+- Commit pinned: `0aa45e9ddb3008472da2518be7f75d680aa9022c`
+- License: MIT (`Packages/ravine/Licenses/Ravine-MIT.txt`)

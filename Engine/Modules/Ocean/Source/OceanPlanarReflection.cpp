@@ -44,6 +44,16 @@ constexpr TextureFormat kReflectionColorFormat = TextureFormat::R16G16B16A16_FLO
 
 constexpr float kReflectionClipBiasMeters = 0.02f;
 
+// Flip the mirror plane normal when the camera is submerged so the oblique near
+// clip keeps the underwater seabed/pillars and clips above-water geometry.
+glm::vec4 MirrorPlaneForCamera(const CameraData& main, float seaLevel)
+{
+    const auto eye = Engine::Renderer::CameraEye(main);
+    return eye.Y < static_cast<double>(seaLevel)
+        ? glm::vec4(0.0f, -1.0f, 0.0f, seaLevel)
+        : glm::vec4(0.0f, 1.0f, 0.0f, -seaLevel);
+}
+
 // Publishes the mirror view's own ViewParams and, when the declaring view draws height fog, that fog from
 // the water plane up: the reflection carries the haze between the water and the reflected point, and the
 // water surface adds the haze in front of it. Returns the fog's pass keyword.
@@ -161,7 +171,7 @@ bool OceanPlanarReflection::IsReflectionView(ViewId viewId) const
 CameraData OceanPlanarReflection::MakeMirroredCamera(const CameraData& main, float seaLevel)
 {
     CameraData reflected{};
-    if (!Engine::Renderer::MakeMirrorCaptureCamera(main, glm::vec4(0.0f, 1.0f, 0.0f, -seaLevel),
+    if (!Engine::Renderer::MakeMirrorCaptureCamera(main, MirrorPlaneForCamera(main, seaLevel),
                                                    kReflectionClipBiasMeters, false, reflected))
         return {};
     return reflected;
@@ -244,9 +254,10 @@ bool OceanPlanarReflection::DeclareForView(Engine::Renderer::Pipeline::ViewDecla
     if (mainCam.proj[0][0] == 0.0f && mainCam.proj[1][1] == 0.0f)
         return false;
 
-    // Two-sided: an underwater camera keeps the above-water clip.
+    // Underwater cameras flip the clip plane to reflect the submerged seabed and pillars
+    // instead of keeping the above-water clip.
     CameraData reflected{};
-    if (!Engine::Renderer::MakeMirrorCaptureCamera(mainCam, glm::vec4(0.0f, 1.0f, 0.0f, -seaLevel),
+    if (!Engine::Renderer::MakeMirrorCaptureCamera(mainCam, MirrorPlaneForCamera(mainCam, seaLevel),
                                                    kReflectionClipBiasMeters, false, reflected))
         return false;
     // The shared capture view requests extraction while the mirror is active; when
