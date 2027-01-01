@@ -12,6 +12,7 @@ set(ENGINE_SOURCES
     Source/Core/Time.cpp
     Source/Core/CpuProfiler.cpp
     Source/Core/DebugMetrics.cpp
+    Source/Core/PlaytestState.cpp
     Source/Core/NvtxRange.cpp
     Source/Core/DeferredActionQueue.cpp
     Source/Core/Engine.cpp
@@ -2283,6 +2284,19 @@ if(GTest_FOUND OR TARGET GTest::gtest)
         add_test(NAME EngineApplicationExitTests COMMAND $<TARGET_FILE:EngineApplicationExitTests>)
         set_tests_properties(EngineApplicationExitTests PROPERTIES WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
     endif()
+endif()
+
+if(GTest_FOUND OR TARGET GTest::gtest)
+    add_executable(EnginePlaytestStateTests Tests/PlaytestStateTests.cpp)
+    target_link_libraries(EnginePlaytestStateTests PRIVATE Engine GTest::gtest GTest::gtest_main)
+    set_target_properties(EnginePlaytestStateTests PROPERTIES
+        CXX_STANDARD 20
+        CXX_STANDARD_REQUIRED ON
+        FOLDER "Engine/Tests")
+    ge_set_output_tests(EnginePlaytestStateTests)
+    ge_stage_runtime_dependencies(EnginePlaytestStateTests)
+    add_test(NAME EnginePlaytestStateTests COMMAND $<TARGET_FILE:EnginePlaytestStateTests>
+        WORKING_DIRECTORY ${CMAKE_BINARY_DIR})
 endif()
 
 # Engine tests: shaderpkg WGSL chunk round-trip

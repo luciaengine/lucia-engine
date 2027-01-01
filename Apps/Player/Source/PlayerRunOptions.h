@@ -8,6 +8,11 @@
 
 namespace GameEngine
 {
+struct GameConfig;
+
+/// Loads the selected game.config. An alternate file can disable a staged build's inspection,
+/// but it cannot enable inspection when the staged configuration has it off.
+GameConfig LoadPlayerGameConfig(const std::filesystem::path& staged, const std::filesystem::path& selected);
 
 /// How long and in what mode the Player runs, from the launch command.
 struct PlayerRunOptions

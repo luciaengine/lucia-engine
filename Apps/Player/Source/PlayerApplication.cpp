@@ -3,6 +3,7 @@
 #if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
 #include "PlayerPlaytest.h"
 #include "PlayerTerrainPatch.h"
+#include "Playtest/PlaytestInspector.h"
 #endif
 #include "PhysicsECS/Systems/PhysicsWorldBootstrapSystem.h"
 #include "PlayerRunOptions.h"
@@ -216,6 +217,11 @@ PlayerApplication::~PlayerApplication()
 
 bool PlayerApplication::Initialize()
 {
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    if (m_GameConfig.playtestInspection)
+        m_PlaytestInspector = PlaytestInspector::Start();
+#endif
+
     // The device needs the window system started, but no window and no mounts, so it is created
     // on a startup job while they run; InitRendering joins it.
     EngineCore::GetInstance().SetStartupJobsHook([this](JobSystem::JobChannel& startupChannel)
@@ -914,6 +920,10 @@ void PlayerApplication::HandleFatalDeviceLoss()
 
 void PlayerApplication::Render()
 {
+#if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    if (m_PlaytestInspector)
+        m_PlaytestInspector->Poll(m_GameConfig.gameName, GetFrameCount());
+#endif
 #if GE_PLAYER_MOVIE_RECORDER
     // Drained before the frame declares its own capture, so the bounded readback
     // queue the declaration checks reflects what the GPU finished.
@@ -1491,6 +1501,7 @@ void PlayerApplication::OnShutdown()
 {
     m_WorldStream.reset();
 #if !defined(GE_PLATFORM_MOBILE) && !defined(__EMSCRIPTEN__)
+    m_PlaytestInspector.reset();
     if (m_TerrainPatch)
     {
         auto* context = m_Host->GetRenderDeviceContext();

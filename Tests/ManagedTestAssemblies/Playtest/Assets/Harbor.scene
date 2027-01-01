@@ -1,0 +1,11 @@
+[scene name="Harbor" version=1]
+
+[entity id="camera"]
+Name.value = "Game Camera"
+Transform.position = (1, 4, -12)
+Camera.enabled = true
+Camera.fovY = 48
+
+[entity id="pier"]
+Name.value = "Pier"
+Transform.position = (1, 0, 0)

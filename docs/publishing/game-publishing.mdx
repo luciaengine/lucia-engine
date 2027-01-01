@@ -43,6 +43,8 @@ For a Steam Deck export from the macOS editor, a target can use `platform: "linu
 
 ## What a build ships
 
+For a local test build, [enable read-only playtest inspection](playtest-inspection.mdx) to query the running game. Leave it off for distribution.
+
 A build ships the scenes in its scene list and the assets they reference, followed through materials, models, and every other reference, whether the asset belongs to the project or to a package. If the scenes in the list and the assets set to `always` give nothing to ship, the export fails. The error names the scene list, each listed scene that the project does not hold, and each listed scene that never ships, with the reason. Each enabled package also ships:
 
 - its `Shaders/` folder, because a material names its shaders by path;

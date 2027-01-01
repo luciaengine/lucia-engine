@@ -54,6 +54,8 @@ struct GameConfig
     bool waitForSplineRecipes = true;
     /// Allow a generated binary snapshot for the Player startup scene.
     bool useStartupSceneBinarySnapshot = false;
+    /// Publish read-only game state for local playtest inspection.
+    bool playtestInspection = false;
     std::string startupWorldCatalog; ///< Optional asset-relative baked cell index for the startup camera.
 
     Physics::PhysicsWorldSettings physics;
@@ -121,8 +123,9 @@ bool SaveGameConfig(const std::filesystem::path& path, const GameConfig& cfg);
 /// lexically normalized; a relative or empty root gives a relative path. The file does not have to exist.
 std::filesystem::path ProjectSettingsFilePath(const std::filesystem::path& projectRoot);
 
-// The keys of a project's settings file that LoadProjectGameConfig reads and the Editor's settings rows write.
+// The keys of a project's settings file that LoadProjectGameConfig reads.
 inline constexpr const char* kProjectGameNameKey = "build.gameName";
+inline constexpr const char* kProjectPlaytestInspectionKey = "build.player.playtestInspection";
 inline constexpr const char* kProjectWindowModeKey = "build.player.windowMode";
 inline constexpr const char* kProjectWindowWidthKey = "window.width";
 inline constexpr const char* kProjectWindowHeightKey = "window.height";

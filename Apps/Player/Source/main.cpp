@@ -346,8 +346,9 @@ static int PlayerMainImpl(int argc, char** argv)
     }
 #endif
     GameEngine::ApplicationPaths::EnsureWorkingDirectoryMatchesExecutable();
-    const auto configPath = runOptions->ConfigPath.empty() ? StagedContentRoot() / "game.config" : runOptions->ConfigPath;
-    GameEngine::GameConfig gameConfig = GameEngine::LoadGameConfig(configPath);
+    const auto stagedConfig = StagedContentRoot() / "game.config";
+    const auto& configPath = runOptions->ConfigPath.empty() ? stagedConfig : runOptions->ConfigPath;
+    GameEngine::GameConfig gameConfig = GameEngine::LoadPlayerGameConfig(stagedConfig, configPath);
 #if LOGGER_ENABLE_FILE_LOGGING
     GameEngine::OpenPlayerLogFile(heldLogRecords, GameEngine::StandardPaths::UserLogsRoot(gameConfig.gameName));
 #endif

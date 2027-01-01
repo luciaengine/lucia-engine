@@ -11,6 +11,12 @@ PlayerHdrOptions.h
 PlayerLog.cpp
 PlayerLog.h
 
+Playtest/PlaytestEndpoint.h
+Playtest/PlaytestEndpointPosix.cpp
+Playtest/PlaytestEndpointWindows.cpp
+Playtest/PlaytestInspector.cpp
+Playtest/PlaytestInspector.h
+
 PlayerStartupReadiness.cpp
 PlayerStartupReadiness.h
 PlayerWorldStream.cpp

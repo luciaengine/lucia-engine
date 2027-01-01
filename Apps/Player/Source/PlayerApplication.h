@@ -30,6 +30,7 @@ class GameLogicWorldRunner;
 class PlayerWorldStream;
 class PlayerPlaytest;
 class PlayerTerrainPatch;
+class PlaytestInspector;
 class PlayerDemoControls;
 class RuntimeFrameReadback;
 class RuntimeHost;
@@ -144,6 +145,7 @@ private:
     std::filesystem::path m_TerrainPatchPath;
     PlayerPlaytest* m_Playtest = nullptr;
     std::unique_ptr<PlayerTerrainPatch> m_TerrainPatch;
+    std::unique_ptr<PlaytestInspector> m_PlaytestInspector;
 #endif
     // True when C# GameSystems must tick each frame (NativeAOT library staged, or
     // CoreCLR with a loadable script assembly). See PlayerNeedsManagedSystemBridge.

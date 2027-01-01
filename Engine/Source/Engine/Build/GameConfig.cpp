@@ -77,6 +77,7 @@ static Rendering::HdrSwapchainBitDepth ParseHdrSwapchainBitDepth(const json& val
 
 namespace
 {
+constexpr const char* kPlaytestInspectionKey = "playtestInspection";
 constexpr const char* kPhysicsKey = "physics";
 constexpr const char* kBackendKey = "backend";
 constexpr const char* kGravityKey = "gravity";
@@ -89,6 +90,12 @@ constexpr const char* kMaxContactConstraintsKey = "maxContactConstraints";
 constexpr const char* kTempAllocatorBytesKey = "tempAllocatorBytes";
 constexpr const char* kNumThreadsKey = "numThreads";
 constexpr const char* kLayerCollisionMatrixKey = "layerCollisionMatrix";
+
+void ReadBool(const json& doc, const char* key, bool& out)
+{
+    if (const auto it = doc.find(key); it != doc.end() && it->is_boolean())
+        out = it->get<bool>();
+}
 
 void ReadU32(const nlohmann::json& physics, const char* key, uint32& dst)
 {
@@ -237,12 +244,11 @@ GameConfig LoadGameConfig(const std::filesystem::path& path)
     if (doc.contains("renderPipeline") && doc["renderPipeline"].is_string())
         cfg.renderPipeline = doc["renderPipeline"].get<std::string>();
 
-    if (doc.contains("waitForSplineRecipes") && doc["waitForSplineRecipes"].is_boolean())
-        cfg.waitForSplineRecipes = doc["waitForSplineRecipes"].get<bool>();
+    ReadBool(doc, "waitForSplineRecipes", cfg.waitForSplineRecipes);
+    ReadBool(doc, "useStartupSceneBinarySnapshot", cfg.useStartupSceneBinarySnapshot);
+    ReadBool(doc, kPlaytestInspectionKey, cfg.playtestInspection);
     if (doc.contains("startupWorldCatalog") && doc["startupWorldCatalog"].is_string())
         cfg.startupWorldCatalog = doc["startupWorldCatalog"].get<std::string>();
-    if (doc.contains("useStartupSceneBinarySnapshot") && doc["useStartupSceneBinarySnapshot"].is_boolean())
-        cfg.useStartupSceneBinarySnapshot = doc["useStartupSceneBinarySnapshot"].get<bool>();
 
     if (doc.contains("scriptAssemblyPath") && doc["scriptAssemblyPath"].is_string())
         cfg.scriptAssemblyPath = doc["scriptAssemblyPath"].get<std::string>();
@@ -361,6 +367,8 @@ bool SaveGameConfig(const std::filesystem::path& path, const GameConfig& cfg)
     doc["renderPipeline"] = cfg.renderPipeline;
     doc["waitForSplineRecipes"] = cfg.waitForSplineRecipes;
     doc["useStartupSceneBinarySnapshot"] = cfg.useStartupSceneBinarySnapshot;
+    if (cfg.playtestInspection)
+        doc[kPlaytestInspectionKey] = true;
     if (!cfg.startupWorldCatalog.empty())
         doc["startupWorldCatalog"] = cfg.startupWorldCatalog;
     doc["scriptAssemblyPath"] = cfg.scriptAssemblyPath;
@@ -450,12 +458,6 @@ static void ReadProjectWindowExtent(const json& doc, const char* key, const std:
     out = used;
 }
 
-static void ReadProjectBool(const json& doc, const char* key, bool& out)
-{
-    if (const auto it = doc.find(key); it != doc.end() && it->is_boolean())
-        out = it->get<bool>();
-}
-
 // A missing key or a value that is not a string reads as an empty string.
 static std::string ReadProjectString(const json& doc, const char* key)
 {
@@ -491,8 +493,9 @@ GameConfig LoadProjectGameConfig(const std::filesystem::path& projectRoot)
         cfg.windowMode = mode;
     ReadProjectWindowExtent(doc, kProjectWindowWidthKey, path, cfg.windowWidth);
     ReadProjectWindowExtent(doc, kProjectWindowHeightKey, path, cfg.windowHeight);
-    ReadProjectBool(doc, kProjectWindowVsyncKey, cfg.vsync);
-    ReadProjectBool(doc, kProjectAutoGenerateLodsKey, cfg.lod.autoGenerate);
+    ReadBool(doc, kProjectWindowVsyncKey, cfg.vsync);
+    ReadBool(doc, kProjectAutoGenerateLodsKey, cfg.lod.autoGenerate);
+    ReadBool(doc, kProjectPlaytestInspectionKey, cfg.playtestInspection);
 
     if (const auto rendering = doc.find("rendering"); rendering != doc.end() && rendering->is_object())
     {

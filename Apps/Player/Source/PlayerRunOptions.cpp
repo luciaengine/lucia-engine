@@ -1,5 +1,6 @@
 #include "PlayerRunOptions.h"
 
+#include "Engine/Build/GameConfig.h"
 #include "Logger/Logger.h"
 
 #include "Types/ParseNumber.h"
@@ -11,6 +12,19 @@
 
 namespace GameEngine
 {
+
+GameConfig LoadPlayerGameConfig(const std::filesystem::path& staged, const std::filesystem::path& selected)
+{
+    GameConfig config = LoadGameConfig(selected);
+    if (!config.playtestInspection || selected == staged)
+        return config;
+
+    // A development Player template has no game.config. A stat failure must not look like a template.
+    std::error_code error;
+    if (std::filesystem::exists(staged, error) || error)
+        config.playtestInspection = !error && LoadGameConfig(staged).playtestInspection;
+    return config;
+}
 
 namespace
 {

@@ -6,6 +6,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -47,6 +48,9 @@ class SceneLoader
     SceneLoadOperation Load(SceneLoadRequest request);
     /// True while a load of either mode is queued or in progress, also while it waits for Reveal().
     bool IsLoading() const;
+    /// The last Single scene instantiated in the primary world. Empty until the first one.
+    /// A queued load, a failed read and an Additive load leave the primary scene unchanged.
+    const std::filesystem::path& GetPrimaryScene() const { return m_PrimaryScene; }
     /// The frame's tracker snapshot for the current load, borrowed until the next frame.
     /// Queued and finished loads have no snapshot.
     const SceneLoadTracker::LoadStatus* GetStatus(const SceneLoadOperation& load) const;
@@ -113,6 +117,7 @@ class SceneLoader
                       std::chrono::microseconds gpuWait);
 
     SceneLoadTracker& m_Tracker;
+    std::filesystem::path m_PrimaryScene;
     SceneLoadTracker::Category m_ReadCategory;
     SceneLoadTracker::Category m_InstantiateCategory;
     std::shared_ptr<SceneLoadState> m_Current;
