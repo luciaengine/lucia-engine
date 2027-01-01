@@ -70,6 +70,8 @@ public:
     GroundDeformationBuffer& GetBufferMutable() noexcept { return m_Buffer; }
 
 private:
+    bool HasScheduledWork(ECS::World& world) override;
+
     struct TrackedEntity
     {
         Mathematics::WorldPosition LastPosition{};
@@ -85,6 +87,7 @@ private:
     uint64 m_FrameIndex = 0u;
     uint64 m_DirtyGeneration = 0u;
     uint32 m_LastStampCount = 0u;
+    bool m_HasExplicitFocus = false;
 };
 
 // ---------------------------------------------------------------------------
@@ -137,6 +140,8 @@ public:
     TrampledVegetationTrails& GetTrailsMutable() noexcept { return m_Trails; }
 
 private:
+    bool HasScheduledWork(ECS::World& world) override;
+
     struct TrackedEntity
     {
         Mathematics::WorldPosition LastPosition{};
@@ -152,6 +157,7 @@ private:
     uint64 m_FrameIndex = 0u;
     uint64 m_DirtyGeneration = 0u;
     uint32 m_LastStampCount = 0u;
+    bool m_HasExplicitFocus = false;
 };
 
 // ---------------------------------------------------------------------------

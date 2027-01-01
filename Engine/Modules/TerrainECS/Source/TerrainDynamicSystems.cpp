@@ -2,6 +2,7 @@
 
 #include "TerrainECS/TerrainDynamicSystems.h"
 
+#include "Components/Terrain/Terrain.h"
 #include "Components/Transform.h"
 #include "ECS/World.h"
 #include "Mathematics/Interpolation.h"
@@ -51,6 +52,21 @@ VegetationTrailSystemConfig SanitizeTrailConfig(const VegetationTrailSystemConfi
     return cfg;
 }
 
+// Only the engine schedule needs a terrain receiver. Direct updates and an explicitly
+// focused buffer also support standalone simulations without a terrain component.
+template <typename TrackedEntity>
+bool ScheduleTerrainTracking(ECS::World& world, bool hasExplicitFocus,
+                             FlatMap<ECS::EntityHandle, TrackedEntity>& tracked, uint32& lastStampCount)
+{
+    if (hasExplicitFocus || world.Query<ECS::Read<Components::Terrain>>().Count() != 0u)
+        return true;
+
+    // Movement while the last receiver is inactive must not leave a trail when it returns.
+    tracked.Clear();
+    lastStampCount = 0u;
+    return false;
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -63,8 +79,14 @@ GroundDeformationSystem::GroundDeformationSystem(const GroundDeformationSystemCo
 {
 }
 
+bool GroundDeformationSystem::HasScheduledWork(ECS::World& world)
+{
+    return ScheduleTerrainTracking(world, m_HasExplicitFocus, m_TrackedEntities, m_LastStampCount);
+}
+
 void GroundDeformationSystem::SetFocus(const Mathematics::Vector2& focusWorldXZ)
 {
+    m_HasExplicitFocus = true;
     m_Buffer.UpdateFocus(focusWorldXZ);
     RefreshDirtySnapshot();
 }
@@ -166,8 +188,14 @@ VegetationTrailSystem::VegetationTrailSystem(const VegetationTrailSystemConfig& 
 {
 }
 
+bool VegetationTrailSystem::HasScheduledWork(ECS::World& world)
+{
+    return ScheduleTerrainTracking(world, m_HasExplicitFocus, m_TrackedEntities, m_LastStampCount);
+}
+
 void VegetationTrailSystem::SetFocus(const Mathematics::Vector2& focusWorldXZ)
 {
+    m_HasExplicitFocus = true;
     m_Trails.UpdateFocus(focusWorldXZ);
     RefreshDirtySnapshot();
 }

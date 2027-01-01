@@ -4,6 +4,7 @@
 #include "TerrainECS/TerrainDynamicSystems.h"
 #include "ECS/WorldTemplateImplementations.inl"
 
+#include "Components/Terrain/Terrain.h"
 #include "Components/Transform.h"
 #include "ECS/World.h"
 
@@ -559,6 +560,44 @@ TEST(GroundDeformationTests, HandlesUninitializedNaNInfAndDegenerateStampsSafely
     // Sampling with NaN/Inf returns neutral safe values.
     EXPECT_FALSE(buffer.Sample(Vector2(kNaN, 0.0f)).InBounds);
     EXPECT_FLOAT_EQ(buffer.SampleNormal(Vector2(0.0f, kInf)).y, 1.0f);
+}
+
+TEST(GroundDeformationBufferTests, AutomaticTrackingRequiresActiveTerrain)
+{
+    using namespace GameEngine;
+    ECS::World world;
+    const auto walker = world.CreateEntity();
+    world.AddComponentImmediate(walker, Components::WorldTransform{});
+    ECS::SystemManager schedule;
+    auto& system = *schedule.AddSystem<TerrainECS::GroundDeformationSystem>();
+    schedule.SetPerformanceTracking(true);
+    const auto& updates = schedule.GetPerformanceData().front().UpdateCount;
+    schedule.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(updates, 0u);
+
+    const auto terrain = world.CreateEntity();
+    world.AddComponentImmediate(terrain, Components::Terrain{});
+    schedule.Update(world, 1.0f / 60.0f);
+    world.GetComponentForWrite<Components::WorldTransform>(walker)->Position = {1.0, 0.0, 0.0};
+    schedule.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(system.GetLastStampCount(), 1u);
+
+    world.RemoveComponentImmediate<Components::Terrain>(terrain);
+    const uint32 before = updates;
+    schedule.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(updates, before);
+    EXPECT_EQ(system.GetLastStampCount(), 0u);
+
+    world.GetComponentForWrite<Components::WorldTransform>(walker)->Position = {2.0, 0.0, 0.0};
+    world.AddComponentImmediate(terrain, Components::Terrain{});
+    schedule.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(system.GetLastStampCount(), 0u);
+
+    world.RemoveComponentImmediate<Components::Terrain>(terrain);
+    system.SetFocus(Mathematics::Vector2(0.0f, 0.0f));
+    const uint32 focused = updates;
+    schedule.Update(world, 1.0f / 60.0f);
+    EXPECT_EQ(updates, focused + 1u);
 }
 
 TEST(GroundDeformationBufferTests, SystemStampsMovingEntitiesAndPublishesDirtySnapshot)
