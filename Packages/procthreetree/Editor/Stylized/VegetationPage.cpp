@@ -327,6 +327,7 @@ void VegetationPage::ChooseReference()
         [this, post = m_Panel.GetPostHandle(), request = ++m_ReferenceRequest, path, recipe = Recipe()]() mutable {
             std::string error;
             const bool ok = ProcThreeTree::ApplyStyleReference(path, recipe, error);
+            Platform::ReleaseTransientFiles({path});
             post.Post([this, request, ok, error, recipe = std::move(recipe)] {
                 if (request != m_ReferenceRequest)
                     return;
