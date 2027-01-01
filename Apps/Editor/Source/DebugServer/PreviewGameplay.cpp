@@ -16,6 +16,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -390,39 +391,41 @@ bool ApplyPose(ECS::World& world, Physics::PhysicsWorld* physics, const Pose& po
 }
 } // namespace
 
-static Json PreviousExtensions()
-{
-    return {"platform", "disabled", "componentSwitches", "gameplayTags", "clipPlayback"};
-}
-
-static Json SpawnExtensions()
-{
-    auto extensions = PreviousExtensions();
-    extensions.push_back("spawns");
-    extensions.push_back("contacts");
-    return extensions;
-}
-
-static Json MotionExtensions()
-{
-    auto extensions = SpawnExtensions();
-    extensions.push_back("motionHistory");
-    extensions.push_back("cameraAndLight");
-    return extensions;
-}
-
-static Json MeshExtensions()
-{
-    auto extensions = MotionExtensions();
-    extensions.push_back("meshSettings");
-    return extensions;
-}
-
 Json PreviewGameplayExtensions()
 {
-    auto extensions = MeshExtensions();
-    extensions.push_back("pendingForces");
-    return extensions;
+    return {"platform", "disabled", "componentSwitches", "gameplayTags", "clipPlayback",
+            "spawns", "contacts", "motionHistory", "cameraAndLight", "meshSettings",
+            "pendingForces", "capsuleSpawns"};
+}
+
+// Each published format is an exact prefix ending at one of these boundaries.
+// Reject partial feature groups, reordered keys and unknown future formats.
+enum class Format : size_t
+{
+    Invalid, Legacy, Components = 5, Spawns = 7, History = 9, Meshes = 10, Forces = 11, Capsules = 12
+};
+
+static Format ReadFormat(const Json& state)
+{
+    if (!state.contains("extensions"))
+        return Format::Legacy;
+    const auto& extensions = state.at("extensions");
+    const auto supported = PreviewGameplayExtensions();
+    if (!extensions.is_array() || extensions.size() > supported.size() ||
+        !std::equal(extensions.begin(), extensions.end(), supported.begin()))
+        return Format::Invalid;
+    switch (const auto format = static_cast<Format>(extensions.size()))
+    {
+    case Format::Components:
+    case Format::Spawns:
+    case Format::History:
+    case Format::Meshes:
+    case Format::Forces:
+    case Format::Capsules:
+        return format;
+    default:
+        return Format::Invalid;
+    }
 }
 
 bool CapturePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, Json& state, std::string& error)
@@ -506,12 +509,10 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
     try
     {
         const auto& rows = state.at("entities");
-        const bool extended = state.contains("extensions");
-        const bool forces = extended && state.at("extensions") == PreviewGameplayExtensions();
-        const bool meshes = forces || (extended && state.at("extensions") == MeshExtensions());
-        const bool history = meshes || (extended && state.at("extensions") == MotionExtensions());
-        const bool runtime = history || (extended && state.at("extensions") == SpawnExtensions());
-        if ((!runtime && extended && state.at("extensions") != PreviousExtensions())
+        const auto format = ReadFormat(state);
+        const bool runtime = format >= Format::Spawns;
+        const bool history = format >= Format::History;
+        if (format == Format::Invalid
             || (!runtime && ((state.contains("spawns") && !state.at("spawns").empty())
                 || (state.contains("contacts") && !state.at("contacts").empty())))
             || state.at("schema") != 1 || !rows.is_object() || rows.empty() || rows.size() > 16384 + Preview::Spawns::kLimit
@@ -520,7 +521,8 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
             || !PrepareClock(state, nextClock, history))
             return Refuse(error, "The preview scene, simulation step or gameplay format differs.");
         std::string reason;
-        if ((runtime && !spawns.Prepare(index, rows, state.at("spawns"), reason)) || rows.size() != index.size())
+        if ((runtime && !spawns.Prepare(index, rows, state.at("spawns"), format >= Format::Capsules, reason))
+            || rows.size() != index.size())
             return Refuse(error, reason.empty() ? "Runtime object identities, parents or spawn settings differ." : reason);
         poses.reserve(index.size());
         for (const auto& [id, entity] : index)
@@ -529,7 +531,7 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
             pose.Entity = entity;
             if (!rows.contains(id) || !ReadPose(world, index, rows.at(id), pose, history))
                 return Refuse(error, "Incompatible gameplay state on " + id);
-            if (!components.Read(world, entity, rows.at(id), extended, history, meshes))
+            if (!components.Read(world, entity, rows.at(id), format >= Format::Components, history, format >= Format::Meshes))
                 return Refuse(error, "Check component switches, tags, mesh, camera, light and animation clips on " + id);
         }
         // Preserve the validation pass above before allocating any new physics objects.
@@ -540,7 +542,7 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
             if (!spawns.BuildBody(entity, pose.Local, pose.Backend))
                 return Refuse(error, "The preview could not create a dynamic body.");
             const auto* body = world.GetComponent<Components::PhysicsBody>(entity);
-            if (body && !PrepareForces(*body, *physics, rows.at(id).at("body"), pose, forces))
+            if (body && !PrepareForces(*body, *physics, rows.at(id).at("body"), pose, format >= Format::Forces))
                 return Refuse(error, "Incompatible pending forces on " + id);
         }
         if (!contacts.Read(world, physics, index, state, error))

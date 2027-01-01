@@ -20,6 +20,7 @@
 #include "Physics/PhysicsShapes.h"
 #include "Physics/PhysicsWorld.h"
 #include "PhysicsECS/Components/BoxColliderShape.h"
+#include "PhysicsECS/Components/CapsuleColliderShape.h"
 #include "PhysicsECS/Components/CharacterController.h"
 #include "PhysicsECS/Components/SphereColliderShape.h"
 #include "PhysicsECS/Components/MovingPlatform.h"
@@ -67,6 +68,13 @@ protected:
         Target.GetSimulationClock().Pause(PauseSource::Editor);
         Source.GetSimulationClock().Restore(4567890123ull);
         Source.GetSimulationClock().SetTimeScale(.75);
+    }
+
+    void UseEarlierFormat(size_t count)
+    {
+        auto& keys = State.at("extensions");
+        ASSERT_GT(keys.size(), count);
+        keys.erase(keys.begin() + count, keys.end());
     }
 
     void TearDown() override { Engine::Renderer::ClipStore::Instance().ClearForTest(); }
@@ -260,8 +268,7 @@ TEST_F(PreviewGameplayTests, RefusesAmbiguousOrDamagedSpawnsAndRollsBackBeforeAp
     State["spawns"]["@spawn/orb"]["name"] = "other";
     EXPECT_FALSE(Restore());
     State = valid;
-    State["extensions"].erase(6);
-    State["extensions"].erase(5);
+    UseEarlierFormat(5);
     EXPECT_FALSE(Restore());
     State = valid;
     auto conflict = RuntimeEntity(Target, "orb", 19);
@@ -382,8 +389,7 @@ TEST_F(PreviewGameplayTests, MeshSettingsRequireDeclaredSupportAndKeepLocalBindi
     State["entities"]["b"].erase("mesh");
     EXPECT_FALSE(Restore());
     State = packet;
-    State["extensions"].erase(10);
-    State["extensions"].erase(9);
+    UseEarlierFormat(9);
     EXPECT_FALSE(Restore());
     EXPECT_EQ(Target.GetSimulationClock().GetTick(), 0u);
     State["entities"]["b"].erase("mesh");
@@ -423,6 +429,75 @@ TEST(PreviewPrimitiveTests, RebindsAnAbiMeshHandleToAnotherGpuRegistrySlot)
     EXPECT_EQ(mesh.modelAssetGuid.ToGuid(), Generator::CubeGuid());
     services.Shutdown();
     device->Shutdown();
+}
+
+TEST_F(PreviewGameplayTests, RebuildsScaledVerticalCapsulesAndRefusesLossyOrUndeclaredShapes)
+{
+    if (!Physics::IsPhysicsBackendAvailable(Physics::PhysicsBackend::Jolt))
+        GTEST_SKIP() << "The physics backend is unavailable.";
+    Physics::PhysicsWorldSettings settings{};
+    settings.backend = Physics::PhysicsBackend::Jolt;
+    settings.numThreads = 1;
+    Physics::PhysicsWorld source(settings, nullptr), target(settings, nullptr);
+    const auto actor = RuntimeEntity(Source, "post", 3);
+    Source.GetComponentForWrite<Components::Transform>(actor)->SetScale(2, 4, 3);
+    Source.AddComponentImmediate(actor, Components::CapsuleColliderShape{.2f, .6f});
+    Components::PhysicsBody body{};
+    body.shape = source.CreateShape(Physics::CapsuleShapeDef{.2f, .6f}, Vector3(2, 4, 3));
+    Physics::BodySettings spawn{};
+    spawn.position.X = 3;
+    spawn.shape = body.shape;
+    spawn.userData = actor.Bits();
+    body.body = source.CreateBody(spawn);
+    ASSERT_TRUE(source.IsBodyValid(body.body));
+    body.initialized = true;
+    Source.AddComponentImmediate(actor, body);
+    source.AddTorque(body.body, {0, 7, 0});
+    ASSERT_TRUE(CapturePreviewGameplay(Source, &source, State, Error)) << Error;
+    const auto packet = nlohmann::json::parse(State.dump());
+    const auto invalid = nlohmann::json::array({{0, 1}, {1, -2}, {1}, {1, 2, 3}, {1, "bad"}});
+    for (const auto& data : invalid)
+    {
+        State = packet;
+        State["spawns"]["@spawn/post"]["rigid"]["capsuleY"] = data;
+        EXPECT_FALSE(RestorePreviewGameplay(Target, &target, State, Error));
+    }
+    State = packet;
+    UseEarlierFormat(11);
+    EXPECT_FALSE(RestorePreviewGameplay(Target, &target, State, Error));
+    State = packet;
+    State["spawns"]["@spawn/post"]["rigid"]["sphere"] = .25;
+    EXPECT_FALSE(RestorePreviewGameplay(Target, &target, State, Error));
+    EXPECT_EQ(Target.GetEntityCount(), 2u);
+    EXPECT_EQ(target.GetBodyCount(), 0u);
+    ASSERT_TRUE(RestorePreviewGameplay(Target, &target, packet, Error)) << Error;
+    const auto replica = FindRuntime(Target, "post");
+    ASSERT_TRUE(replica);
+    const auto* capsule = Target.GetComponent<Components::CapsuleColliderShape>(replica);
+    ASSERT_TRUE(capsule);
+    EXPECT_FLOAT_EQ(capsule->radius, .2f);
+    EXPECT_FLOAT_EQ(capsule->halfHeight, .6f);
+    EXPECT_EQ(capsule->axis, 1u);
+    const auto* copy = Target.GetComponent<Components::PhysicsBody>(replica);
+    ASSERT_TRUE(copy && target.IsBodyValid(copy->body));
+    Vector3 force, torque;
+    ASSERT_TRUE(target.ReadPendingForces(copy->body, force, torque));
+    EXPECT_EQ(torque.y, 7);
+    // A second capture checks actual Jolt dimensions against the scaled ECS collider.
+    ASSERT_TRUE(CapturePreviewGameplay(Target, &target, State, Error)) << Error;
+    EXPECT_EQ(State.at("spawns"), packet.at("spawns"));
+    State["entities"]["@spawn/post"]["basis"][4] = 2.f;
+    EXPECT_FALSE(RestorePreviewGameplay(Target, &target, State, Error));
+    EXPECT_EQ(target.GetBodyCount(), 1u);
+    auto* shape = Source.GetComponentForWrite<Components::CapsuleColliderShape>(actor);
+    shape->axis = 2;
+    EXPECT_FALSE(CapturePreviewGameplay(Source, &source, State, Error));
+    shape->axis = 1;
+    shape->halfHeight = .7f;
+    EXPECT_FALSE(CapturePreviewGameplay(Source, &source, State, Error));
+    shape->halfHeight = .6f;
+    Source.AddComponentImmediate(actor, Components::SphereColliderShape{.4f});
+    EXPECT_FALSE(CapturePreviewGameplay(Source, &source, State, Error));
 }
 
 TEST_F(PreviewGameplayTests, ReconstructsDynamicBoxAndSphereSpawnsUsingTheLocalPhysicsWorld)
@@ -741,6 +816,17 @@ TEST_F(PreviewGameplayTests, RejectsIncompatibleComponentSwitchesOrCorruptTagsBe
     row["gameplayTags"] = std::string(256, 'x');
     EXPECT_FALSE(Restore());
     State = valid;
+    const auto originalExtensions = State.at("extensions");
+    for (const size_t length : {0, 1, 2, 3, 4, 6, 8})
+    {
+        State["extensions"] = originalExtensions;
+        UseEarlierFormat(length);
+        EXPECT_FALSE(Restore()) << length;
+    }
+    State["extensions"] = originalExtensions;
+    std::swap(State["extensions"][9], State["extensions"][10]);
+    EXPECT_FALSE(Restore());
+    State["extensions"] = originalExtensions;
     State["extensions"].push_back("unsupported");
     EXPECT_FALSE(Restore());
     EXPECT_FALSE(Target.GetComponent<Components::GameplayTags>(A)->Contains("Race"));
@@ -955,10 +1041,7 @@ TEST_F(PreviewGameplayTests, TransfersLensAndLightValuesButKeepsLocalResourceIds
     State["entities"]["b"].erase("light");
     EXPECT_FALSE(Restore());
     State = packet;
-    State["extensions"].erase(10);
-    State["extensions"].erase(9);
-    State["extensions"].erase(8);
-    State["extensions"].erase(7);
+    UseEarlierFormat(7);
     EXPECT_FALSE(Restore());
     EXPECT_EQ(Target.GetComponent<Components::Camera>(A)->FovY, 90);
     EXPECT_EQ(Target.GetComponent<Components::Light>(B)->Intensity, 1);
@@ -1026,7 +1109,7 @@ TEST_F(PreviewGameplayTests, PendingForcesReplaceWarmupOnceAndAdvanceLikeTheSour
     EXPECT_EQ(Target.GetSimulationClock().GetTick(), 0u);
 
     State = packet;
-    State["extensions"].erase(10);
+    UseEarlierFormat(10);
     EXPECT_FALSE(RestorePreviewGameplay(Target, &target, State, Error));
     State["entities"]["b"]["body"].erase("pending");
     ASSERT_TRUE(RestorePreviewGameplay(Target, &target, State, Error)) << Error;
@@ -1139,10 +1222,7 @@ TEST_F(PreviewGameplayTests, RebindsLiveBodyAndCharacterWithoutSharingHandles)
     EXPECT_EQ(physics.GetCharacterTransform(controller.character).position.X, 34);
     EXPECT_EQ(physics.GetCharacterLinearVelocity(controller.character).y, 1);
     EXPECT_EQ(Target.GetComponent<Components::CharacterController>(replica)->desiredVelocityY, 3);
-    State["extensions"].erase(10);
-    State["extensions"].erase(9);
-    State["extensions"].erase(8);
-    State["extensions"].erase(7);
+    UseEarlierFormat(7);
     State["entities"]["ball"]["body"].erase("pending");
     State["entities"]["ball"]["body"].erase("previous");
     State["entities"]["player"]["character"].erase("displacement");
