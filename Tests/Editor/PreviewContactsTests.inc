@@ -16,7 +16,7 @@ Physics::BodyHandle AddContactBox(ECS::World& world, Physics::PhysicsWorld& simu
     return body.body;
 }
 
-TEST_F(PreviewGameplayTests, ActiveCompoundAndTriangleContactsRejectCaptureWithoutLosingLiveEvents)
+TEST_F(PreviewGameplayTests, CompoundContactsUseChildIdentitiesAndTriangleMeshesStillRefuse)
 {
     if (!Physics::IsPhysicsBackendAvailable(Physics::PhysicsBackend::Jolt))
         GTEST_SKIP() << "The physics backend is unavailable.";
@@ -60,12 +60,125 @@ TEST_F(PreviewGameplayTests, ActiveCompoundAndTriangleContactsRejectCaptureWitho
         simulation.SetContactCallback([&](const Physics::ContactEvent& e) { events.push_back(e.state); });
         simulation.Step(1.0f / 60);
         ASSERT_FALSE(events.empty());
-        EXPECT_FALSE(CapturePreviewGameplay(scene, &simulation, State, Error));
-        EXPECT_NE(Error.find("contact"), std::string::npos) << Error;
+        if (mesh)
+        {
+            EXPECT_FALSE(CapturePreviewGameplay(scene, &simulation, State, Error));
+            EXPECT_NE(Error.find("contact"), std::string::npos) << Error;
+        }
+        else
+        {
+            ASSERT_TRUE(CapturePreviewGameplay(scene, &simulation, State, Error)) << Error;
+            ASSERT_EQ(State.at("contacts").size(), 1u);
+            EXPECT_EQ(State.at("contacts")[0].at("first").size(), 6u);
+        }
         events.clear();
         simulation.Step(1.0f / 60);
         EXPECT_NE(std::find(events.begin(), events.end(), Physics::ContactState::Persist), events.end());
     }
+}
+
+TEST_F(PreviewGameplayTests, CompoundWarmStartRemapsTwoChildrenAndRejectsBadManifoldsBeforeMutation)
+{
+    if (!Physics::IsPhysicsBackendAvailable(Physics::PhysicsBackend::Jolt))
+        GTEST_SKIP() << "The physics backend is unavailable.";
+    Physics::PhysicsWorldSettings settings{};
+    settings.backend = Physics::PhysicsBackend::Jolt;
+    settings.numThreads = 1;
+    settings.collisionSteps = 1;
+    Physics::PhysicsWorld source(settings, nullptr), target(settings, nullptr);
+    auto floor = [](ECS::World& world, Physics::PhysicsWorld& simulation, ECS::EntityHandle entity)
+    {
+        const auto part = simulation.CreateShape(Physics::BoxShapeDef{{.5f, .5f, .5f}});
+        Physics::CompoundShapeDef compound;
+        // Perpendicular faces avoid Jolt merging coplanar hits into one manifold.
+        compound.children = {{part, {0, 0, 0}}, {part, {-.99f, 1, 0}}};
+        Physics::BodySettings spawn{};
+        spawn.shape = simulation.CreateShape(compound);
+        spawn.motionType = Physics::MotionType::Static;
+        spawn.userData = entity.Bits();
+        Components::PhysicsBody body{};
+        body.initialized = true;
+        body.motionType = spawn.motionType;
+        body.body = simulation.CreateBody(spawn);
+        world.AddComponentImmediate(entity, body);
+    };
+    floor(Source, source, SourceA);
+    const auto original = AddContactBox(Source, source, SourceB, false);
+    const auto copy = AddContactBox(Target, target, B, false);
+    floor(Target, target, A);
+    source.SetLinearVelocity(original, Vector3(-.3f, -1, .2f));
+    source.SetContactCallback([](const Physics::ContactEvent&) {});
+    std::vector<Physics::ContactState> events;
+    target.SetContactCallback([&](const Physics::ContactEvent& e) { events.push_back(e.state); });
+    constexpr float step = 1.f / 60;
+    source.Step(step);
+    ASSERT_TRUE(CapturePreviewGameplay(Source, &source, State, Error)) << Error;
+    const auto packet = nlohmann::json::parse(State.dump());
+    const auto& pairs = packet.at("contacts");
+    ASSERT_EQ(pairs.size(), 2u);
+    EXPECT_NE(pairs[0]["first"][4], pairs[1]["first"][4]);
+    float impulse = 0;
+    for (const auto& pair : pairs)
+        for (const auto& point : pair["solver"]["points"])
+            impulse += point[2].get<float>();
+    EXPECT_GT(impulse, 0.f);
+
+    auto rejects = [&]
+    {
+        EXPECT_FALSE(RestorePreviewGameplay(Target, &target, State, Error));
+        EXPECT_EQ(Target.GetSimulationClock().GetTick(), 0u);
+        EXPECT_EQ(target.GetLinearVelocity(copy).x, 0);
+        State = packet;
+    };
+    State["contacts"][0]["first"][4] = 100u;
+    rejects();
+    State["contacts"][0]["first"][5][0][1][0] = 4;
+    rejects();
+    State["contacts"][0]["solver"]["points"][0][2] = -1;
+    rejects();
+    State["contacts"][0]["solver"]["friction"][0] = 1.e90;
+    rejects();
+    State["contacts"][0]["solver"]["points"][4] = nullptr;
+    rejects();
+    State["contacts"][0]["solver"]["step"] = .001;
+    rejects();
+    State["contacts"][0].erase("solver");
+    rejects();
+    State["contacts"][0] = pairs[1];
+    rejects();
+
+    ASSERT_TRUE(RestorePreviewGameplay(Target, &target, packet, Error)) << Error;
+    ASSERT_TRUE(CapturePreviewGameplay(Target, &target, State, Error)) << Error;
+    const auto& restored = State.at("contacts");
+    ASSERT_EQ(restored.size(), 2u);
+    for (const auto& pair : restored)
+    {
+        const auto& before = pairs[pair.at("second") == pairs[0]["first"] ? 0 : 1];
+        EXPECT_EQ(before["first"], pair["second"]);
+        const auto& points = pair["solver"]["points"];
+        const auto& input = before["solver"]["points"];
+        ASSERT_EQ(input.size(), points.size());
+        for (size_t i = 0; i < input.size(); ++i)
+        {
+            EXPECT_EQ(input[i][0], points[i][1]);
+            EXPECT_EQ(input[i][1], points[i][0]);
+            EXPECT_EQ(input[i][2], points[i][2]);
+        }
+        EXPECT_EQ(before["solver"]["friction"][0], pair["solver"]["friction"][0]);
+        EXPECT_EQ(-before["solver"]["friction"][1].get<float>(), pair["solver"]["friction"][1]);
+    }
+    target.Step(step);
+    ASSERT_EQ(events.size(), 2u);
+    for (auto event : events)
+        EXPECT_EQ(event, Physics::ContactState::Persist);
+    auto pose = target.GetBodyTransform(copy);
+    pose.position.Y = 10;
+    target.SetBodyTransform(copy, pose, Physics::ActivationMode::Activate);
+    target.Step(step);
+    target.Step(step);
+    ASSERT_EQ(events.size(), 4u);
+    EXPECT_EQ(events[2], Physics::ContactState::End);
+    EXPECT_EQ(events[3], Physics::ContactState::End);
 }
 
 TEST_F(PreviewGameplayTests, ContactsContinueAcrossReorderedJoltBodiesAndEndOnce)
@@ -186,4 +299,69 @@ TEST_F(PreviewGameplayTests, ContactSensorDoesNotEnterTwiceAndRejectsChangedGeom
     target.Step(step);
     ASSERT_EQ(events.size(), 3u);
     EXPECT_TRUE(events.back().isEntering);
+}
+
+TEST_F(PreviewGameplayTests, WarmStartKeepsAStackCloserToUninterruptedPlayThanClearingImpulses)
+{
+    if (!Physics::IsPhysicsBackendAvailable(Physics::PhysicsBackend::Jolt))
+        GTEST_SKIP() << "The physics backend is unavailable.";
+    Physics::PhysicsWorldSettings settings{};
+    settings.backend = Physics::PhysicsBackend::Jolt;
+    settings.numThreads = 1;
+    settings.collisionSteps = 1;
+    constexpr float step = 1.f / 60;
+    constexpr size_t count = 6;
+    Physics::PhysicsWorld source(settings, nullptr);
+    auto stack = [](ECS::World& world, Physics::PhysicsWorld& simulation, ECS::EntityHandle floor)
+    {
+        simulation.SetContactCallback([](const Physics::ContactEvent&) {});
+        AddContactBox(world, simulation, floor, true);
+        std::vector<Physics::BodyHandle> boxes;
+        for (size_t i = 0; i < count; ++i)
+        {
+            Components::SceneEntityTag id{"stack0"};
+            id.value[5] = static_cast<char>('0' + i);
+            const auto entity = Add(world, id, 0);
+            const auto box = AddContactBox(world, simulation, entity, false);
+            auto pose = simulation.GetBodyTransform(box);
+            pose.position.Y = double(i + 1);
+            simulation.SetBodyTransform(box, pose, Physics::ActivationMode::Activate);
+            boxes.push_back(box);
+        }
+        return boxes;
+    };
+    const auto original = stack(Source, source, SourceA);
+    for (int i = 0; i < 80; ++i)
+        source.Step(step);
+    ASSERT_TRUE(CapturePreviewGameplay(Source, &source, State, Error)) << Error;
+    ASSERT_EQ(State["contacts"].size(), count);
+    source.Step(step);
+    auto errorAfterStep = [&](bool cold)
+    {
+        ECS::World world;
+        world.GetSimulationClock().Pause(PauseSource::Editor);
+        auto floor = Add(world, {"a"}, 0);
+        Add(world, {"b"}, 0);
+        Physics::PhysicsWorld simulation(settings, nullptr);
+        auto bodies = stack(world, simulation, floor);
+        auto packet = nlohmann::json::parse(State.dump());
+        if (cold)
+            for (auto& pair : packet["contacts"])
+            {
+                pair["solver"]["friction"] = {0, 0, 0};
+                for (auto& point : pair["solver"]["points"])
+                    point[2] = 0;
+            }
+        EXPECT_TRUE(RestorePreviewGameplay(world, &simulation, packet, Error)) << Error;
+        simulation.Step(step);
+        float error = 0;
+        for (size_t i = 0; i < count; ++i)
+            error += std::abs(simulation.GetLinearVelocity(bodies[i]).y - source.GetLinearVelocity(original[i]).y);
+        return error;
+    };
+    const auto warm = errorAfterStep(false);
+    const auto cold = errorAfterStep(true);
+    RecordProperty("warmVerticalVelocityError", std::to_string(warm));
+    RecordProperty("coldVerticalVelocityError", std::to_string(cold));
+    EXPECT_LT(warm, cold);
 }

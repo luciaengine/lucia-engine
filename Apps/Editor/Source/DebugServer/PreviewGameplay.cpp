@@ -395,7 +395,7 @@ Json PreviewGameplayExtensions()
 {
     return {"platform", "disabled", "componentSwitches", "gameplayTags", "clipPlayback",
             "spawns", "contacts", "motionHistory", "cameraAndLight", "meshSettings",
-            "pendingForces", "capsuleSpawns", "cameraLayers"};
+            "pendingForces", "capsuleSpawns", "cameraLayers", "compoundContacts", "contactImpulses"};
 }
 
 using Preview::GameplayFormat;
@@ -418,6 +418,7 @@ static GameplayFormat ReadFormat(const Json& state)
     case GameplayFormat::Forces:
     case GameplayFormat::Capsules:
     case GameplayFormat::CameraLayers:
+    case GameplayFormat::ContactImpulses:
         return format;
     default:
         return GameplayFormat::Invalid;
@@ -541,7 +542,7 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
             if (body && !PrepareForces(*body, *physics, rows.at(id).at("body"), pose, format >= GameplayFormat::Forces))
                 return Refuse(error, "Incompatible pending forces on " + id);
         }
-        if (!contacts.Read(world, physics, index, state, error))
+        if (!contacts.Read(world, physics, index, state, format >= GameplayFormat::ContactImpulses, error))
             return false;
     }
     catch (const Json::exception&)
@@ -553,7 +554,8 @@ bool RestorePreviewGameplay(ECS::World& world, Physics::PhysicsWorld* physics, c
     for (const Pose& pose : poses)
         if (!ApplyPose(world, physics, pose))
             return Refuse(error, "The preview body disappeared during restore.");
-    contacts.Apply(physics);
+    if (!contacts.Apply(physics))
+        return Refuse(error, "The preview could not restore the contact solver cache.");
     spawns.Commit();
     clock = nextClock;
     return true;

@@ -817,7 +817,7 @@ TEST_F(PreviewGameplayTests, RejectsIncompatibleComponentSwitchesOrCorruptTagsBe
     EXPECT_FALSE(Restore());
     State = valid;
     const auto originalExtensions = State.at("extensions");
-    for (const size_t length : {0, 1, 2, 3, 4, 6, 8})
+    for (const size_t length : {0, 1, 2, 3, 4, 6, 8, 14})
     {
         State["extensions"] = originalExtensions;
         UseEarlierFormat(length);

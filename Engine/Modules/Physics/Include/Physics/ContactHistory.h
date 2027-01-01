@@ -7,11 +7,10 @@
 
 namespace GameEngine::Physics
 {
-// Portable geometry for contacts with exactly one possible manifold key per body pair.
-// The receiver keeps its own body handles, solver constraints and collision impulses.
+// Child order, local poses and primitive geometry must match before rebinding a contact.
 struct ContactShape
 {
-    enum class Kind : uint8 { Box, Sphere, Capsule, Plane };
+    enum class Kind : uint8 { Box, Sphere, Capsule, Plane, Compound };
     Kind Type{};
     Vector3 Dimensions{};
     float32 Radius = 0;
@@ -19,6 +18,25 @@ struct ContactShape
     float32 PlaneOffset = 0;
     uint32 Layer = 0;
     bool Sensor = false;
+    Vector3 Offset{};
+    Vector3 Rotation{};
+    float32 RotationW = 1;
+    uint32 Key = ~0u; // Local backend subshape ID, never serialized.
+    std::vector<ContactShape> Children;
+};
+
+struct SolverPoint
+{
+    Vector3 LocalA{}, LocalB{};
+    float32 Impulse = 0;
+};
+
+struct ContactSnapshot : ContactEvent
+{
+    uint32 KeyA = ~0u, KeyB = ~0u;
+    float32 Step = 0;
+    Vector3 Friction{}; // Two tangent impulses and angular friction around the normal.
+    std::vector<SolverPoint> Points;
 };
 
 class ContactHistory
@@ -26,11 +44,11 @@ class ContactHistory
 public:
     /// Read active pairs after the previous step has delivered its callbacks.
     /// Return false if the limit or subshape keys prevent a complete snapshot.
-    virtual bool ReadPairs(std::vector<ContactEvent>& pairs, size_t limit) const = 0;
+    virtual bool ReadPairs(std::vector<ContactSnapshot>& pairs, size_t limit) const = 0;
     /// Return false for a body without a portable shape.
     virtual bool Describe(BodyHandle body, ContactShape& shape) const = 0;
     /// Replace the event history between these bodies while the world is stopped.
-    virtual void Replace(std::span<const BodyHandle> bodies, std::span<const ContactEvent> pairs) = 0;
+    virtual bool Replace(std::span<const BodyHandle> bodies, std::span<const ContactSnapshot> pairs) = 0;
 
 protected:
     ~ContactHistory() = default;
