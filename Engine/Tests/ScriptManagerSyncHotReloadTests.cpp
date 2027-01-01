@@ -37,6 +37,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <future>
@@ -184,6 +185,58 @@ bool WaitForFlag(const std::atomic<bool>& flag, std::chrono::milliseconds timeou
     return true;
 }
 } // namespace
+
+// First test of this file so IsDotnetSdkAvailable() has not been cached yet in this process.
+// CompileServer compiles through the bundled runtime host and must not probe `dotnet --version`
+// unless GE_DISABLE_COMPILE_SERVER=1 or CLI fallback is actually entered.
+TEST(ScriptManagerStartup, CompileServerPathDoesNotProbeDotnetSdk)
+{
+    const char* prevDisable = std::getenv("GE_DISABLE_COMPILE_SERVER");
+    const std::string savedDisable = prevDisable ? prevDisable : "";
+    const bool hadDisable = (prevDisable != nullptr);
+    auto restoreEnv = [&]() {
+#ifdef _WIN32
+        _putenv_s("GE_DISABLE_COMPILE_SERVER", hadDisable ? savedDisable.c_str() : "");
+#else
+        if (hadDisable)
+            ::setenv("GE_DISABLE_COMPILE_SERVER", savedDisable.c_str(), 1);
+        else
+            ::unsetenv("GE_DISABLE_COMPILE_SERVER");
+#endif
+    };
+#ifdef _WIN32
+    _putenv_s("GE_DISABLE_COMPILE_SERVER", "");
+#else
+    ::unsetenv("GE_DISABLE_COMPILE_SERVER");
+#endif
+
+    const std::filesystem::path workspace = PrepareWorkspace("NoSdkProbe");
+    std::atomic<bool> transportCalled{false};
+    Tests::ScopedHotReloadTestHooks hookGuard;
+    SetCompileServerTransportFactoryForTests([&transportCalled](const std::string&) -> std::unique_ptr<IHotReloadTransport> {
+        transportCalled.store(true, std::memory_order_release);
+        return std::make_unique<Tests::RefusingTransport>();
+    });
+
+    std::vector<Logger::LogMessage> records;
+    JobSystem::WorkStealingThreadPool pool(kPoolWorkerCount);
+    ScriptManager manager;
+    {
+        TestLog::ScopedEngineLogCapture capture(&records, Logger::LogLevel::Debug);
+        ASSERT_TRUE(manager.Initialize(MakeSyncHotReloadConfig(workspace, /*enableHotReload=*/false), pool));
+        (void)manager.CompileProject(workspace / "Scripts" / "GameEngine.Scripts.csproj", nullptr);
+        Logger::Log::Flush();
+    }
+
+    restoreEnv();
+    EXPECT_TRUE(transportCalled.load(std::memory_order_acquire))
+        << "CompileProject did not reach CompileServer transport";
+    for (const Logger::LogMessage& record : records)
+    {
+        EXPECT_EQ(record.Message.find("[DotnetHost]"), std::string::npos)
+            << "CompileServer path unexpectedly probed dotnet SDK: " << record.Message;
+    }
+}
 
 // The first test of this file: the probe (`dotnet --version`) runs once per process, so a
 // compile in an earlier test would hide it. With deferInitialLoad, Initialize queues the

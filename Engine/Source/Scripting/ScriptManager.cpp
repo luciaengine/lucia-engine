@@ -295,8 +295,10 @@ bool ScriptManager::Initialize(const ScriptsConfig& config, JobSystem::WorkSteal
         }
     }
 
-    // No .NET SDK probe here (`dotnet --version` is a child process, about 100 ms): each compile
-    // calls IsDotnetSdkAvailable() first, and that first call reports a missing SDK with its fix.
+    // No .NET SDK probe here (`dotnet --version` is a child process, about 100 ms): the
+    // CompileServer path runs on the bundled runtime host without an external SDK, so
+    // IsDotnetSdkAvailable() is probed only on the dotnet CLI path (GE_DISABLE_COMPILE_SERVER=1
+    // or CLI fallback).
     if (!config.disableClr)
     {
         // Initialize CoreCLR host
@@ -966,11 +968,6 @@ ScriptCompilationResult ScriptManager::CompileProject(const std::filesystem::pat
     if (RefuseCompileWithPrebuiltScripts("CompileProject"))
     {
         return {false, "", "Prebuilt scripts only: compilation disabled", {}};
-    }
-
-    if (!IsDotnetSdkAvailable())
-    {
-        return {false, "", "dotnet CLI not available", {}};
     }
 
     // Superseded before this project's compile started — skip the server
@@ -1946,8 +1943,8 @@ bool ScriptManager::TriggerInitialBuild()
         return true;
     }
 
-    // Check if .NET CLI is available
-    if (!IsDotnetSdkAvailable())
+    // Only require an external .NET CLI upfront when CompileServer is disabled.
+    if (DisableCompileServer() && !IsDotnetSdkAvailable())
     {
         Logger::Log::Warning("dotnet CLI not available - skipping initial build");
         return false;
@@ -3328,6 +3325,11 @@ ScriptCompilationResult ScriptManager::ExecuteDotNetBuild(const std::filesystem:
     if (RefuseCompileWithPrebuiltScripts("ExecuteDotNetBuild"))
     {
         result.errorMessage = "Prebuilt scripts only: dotnet is never invoked";
+        return result;
+    }
+    if (!IsDotnetSdkAvailable())
+    {
+        result.errorMessage = "dotnet CLI not available";
         return result;
     }
     // The csproj's baked EngineBinDir is only a last-known-good for IDE loads; this
