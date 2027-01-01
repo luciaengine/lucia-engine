@@ -167,14 +167,20 @@ bool MayUseHexTiling(const Material& material,
         return true;
 
     const auto& spec = material.GetCompileSpec();
-    if (IsBuiltInHexSafeSurface(spec.surfaceShaderPath) ||
-        IsShaderGraphSurfacePath(spec.surfaceShaderPath))
+    if (IsBuiltInHexSafeSurface(spec.surfaceShaderPath))
         return false;
 
     const std::string cacheKey =
         spec.surfaceShaderPath + '\n' + material.GetMaterialAssetPath().parent_path().generic_string();
     if (const auto it = surfaceCache.find(cacheKey); it != surfaceCache.end())
         return it->second;
+
+    // Graph detection reads the file. Share that work within this registry walk only.
+    if (IsShaderGraphSurfacePath(spec.surfaceShaderPath))
+    {
+        surfaceCache.emplace(cacheKey, false);
+        return false;
+    }
 
     if (!ensureReady())
     {
