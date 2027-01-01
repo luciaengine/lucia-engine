@@ -108,6 +108,8 @@ struct SelectionMaskPart
 {
     uint64_t MeshGpuHandleId = 0; // raw MeshGPUHandle id (0 = mesh not built)
     bool AllowSkinning = false;
+    // A live vegetation row uses the same transform and material as the color pass.
+    uint32_t PlantInstance = UINT32_MAX;
     Rendering::TextureHandle AlphaTexture{}; // valid handle enables alpha-tested masking
     float AlphaCutoff = 0.5f;
     Mathematics::Vector2 UvScale{1.0f, 1.0f};

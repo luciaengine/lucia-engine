@@ -23,11 +23,13 @@
 #include "Engine/Rendering/PostProcessSettings.h"
 #include "Engine/Rendering/PostProcessVolumeExtract.h"
 #include "Engine/Rendering/RenderServices.h"
+#include "Engine/Rendering/TextureService.h"
 #include "Engine/Rendering/ViewRegistry.h"
 #include "Rendering/Camera/CameraTypes.h"
 #include "Rendering/Common/Utils.h"
 #include "Rendering/Core/CommandList.h"
 #include "Rendering/Core/Device.h"
+#include "Rendering/Core/GPUScene.h"
 #include "Rendering/Core/PassPhase.h"
 #include "Rendering/Core/Pipeline/PipelineDescTranslator.h"
 #include "Rendering/Core/RenderGraph/RGFrame.h"
@@ -328,6 +330,72 @@ TEST(OutlineRenderingTests, TheBuilderTurnsAnOutlinedMeshRendererIntoOneMaskDraw
     EXPECT_FALSE(draws[0].Skinned);
     EXPECT_TRUE(draws[0].CoreVertices.IsValid());
     EXPECT_EQ(draws[0].IndexCount, 6u);
+    f.Down();
+}
+
+TEST(OutlineRenderingTests, PlantCoverageTracksTheSelectedRowAndViewClock)
+{
+    OutlineFixture f;
+    if (!f.Up())
+        GTEST_SKIP() << "No Vulkan device available";
+    QuadScenario s;
+    FillOutlinedQuad(f, s, -0.15f, 0.15f, 0.45f, 0.85f, 0.5f);
+    ASSERT_EQ(s.Draws.size(), 1u);
+    const auto upload = [&](BufferUsage usage, const auto& data)
+    {
+        BufferDesc desc{};
+        desc.size = sizeof(data);
+        desc.usage = static_cast<uint32_t>(usage);
+        desc.memoryUsage = BufferMemoryUsage::Upload;
+        const auto buffer = f.Device->CreateBuffer(desc);
+        f.Device->UpdateBuffer(buffer, 0, sizeof(data), &data);
+        return buffer;
+    };
+    std::array<GPUInstance, 2> rows{};
+    for (auto& row : rows)
+        row.transform = Mathematics::Matrix4x4::Identity();
+    rows[1].transform.Data()[12] = -0.45f;
+    const auto instances = upload(BufferUsage::Storage, rows);
+    auto& draw = s.Draws.front();
+    draw.Instances = instances;
+    draw.Surface.AlphaTexture = f.Rs.Textures().GetDefaultWhiteTexture();
+    draw.PlantSampler = f.Rs.Textures().GetSampler(SamplerPreset::LinearRepeat);
+    draw.Surface.AlphaCutoff = 0;
+    draw.Surface.WindParams = {1, 0, 1, 0};
+    OutlinePasses::OutlineRenderer renderer;
+    const auto render = [&](uint32_t index, float wind, float time)
+    {
+        FramePools pools(f.Device.get());
+        RenderGraph::RGFrame frame(f.Device.get(), &pools.Persistent, &pools.Transient, &pools.Ring);
+        frame.BeginFrame(0);
+        ForwardLightUBO light{};
+        light.uTimeParams[2] = time;
+        OutlinePasses::OutlineMaskTargets targets{};
+        targets.PlantLight = upload(BufferUsage::Uniform, light);
+        targets.Mask = frame.ImportPersistentTexture("Plant.Mask", TargetDesc(TextureFormat::R8_UNORM));
+        targets.Viewport = {0, 0, static_cast<int32_t>(kExtent), static_cast<int32_t>(kExtent)};
+        draw.PlantInstance = index;
+        draw.Surface.WindStrength = {wind, 0, 0, wind};
+        EXPECT_TRUE(draw.Animates());
+        EXPECT_TRUE(renderer.DeclareMask(frame, targets, s.Draws, {}, {}, "Plant.Mask", Rendering::PassPhase::kPostProcess));
+        frame.MarkOutput(targets.Mask);
+        frame.Execute();
+        f.Device->WaitForIdle();
+        auto pixels = ReadTexture(*f.Device, frame.PhysicalTexture(targets.Mask), kExtent, kExtent, 1,
+                                  ResourceState::ShaderResource);
+        f.Device->DestroyBuffer(targets.PlantLight);
+        return pixels;
+    };
+    const auto still = render(1, 0, 0);
+    EXPECT_GT(std::count(still.begin(), still.end(), 255), 50);
+    EXPECT_EQ(still, render(1, 0, 2));
+    EXPECT_NE(still, render(0, 0, 0));
+    const auto gust = render(1, 3, 0.7f);
+    EXPECT_NE(still, gust);
+    EXPECT_NE(gust, render(1, 3, 2.8f));
+    draw.PlantMotion = 3;
+    EXPECT_EQ(still, render(1, 3, 0.7f));
+    f.Device->DestroyBuffer(instances);
     f.Down();
 }
 

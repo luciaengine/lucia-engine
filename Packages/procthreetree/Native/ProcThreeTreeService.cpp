@@ -266,8 +266,10 @@ void ResetComponentRuntimeFields(Components::ProcThreeTree& comp)
     comp.RuntimeMeshGuid.fill(0u);
     comp.RuntimeCombinedMeshHandleId = 0;
     comp.RuntimeWoodMeshHandleId = 0;
+    comp.RuntimeCutWoodMeshHandleId = 0;
     comp.RuntimeFoliageMeshHandleId = 0;
     comp.RuntimeWoodInstanceIndex = Components::ProcThreeTree::kInvalidInstanceIndex;
+    comp.RuntimeCutWoodInstanceIndex = Components::ProcThreeTree::kInvalidInstanceIndex;
     comp.RuntimeFoliageInstanceIndex = Components::ProcThreeTree::kInvalidInstanceIndex;
     comp.RuntimeVertexCount = 0;
     comp.RuntimeTriangleCount = 0;
@@ -281,8 +283,10 @@ void SyncComponentRuntimeFields(Components::ProcThreeTree& comp,
     comp.RuntimeVariantHash = state.VariantHash;
     comp.RuntimeCombinedMeshHandleId = state.CombinedMeshHandleId;
     comp.RuntimeWoodMeshHandleId = state.WoodMeshHandleId;
+    comp.RuntimeCutWoodMeshHandleId = state.CutWoodMeshHandleId;
     comp.RuntimeFoliageMeshHandleId = state.FoliageMeshHandleId;
     comp.RuntimeWoodInstanceIndex = state.WoodInstanceIndex;
+    comp.RuntimeCutWoodInstanceIndex = state.CutWoodInstanceIndex;
     comp.RuntimeFoliageInstanceIndex = state.FoliageInstanceIndex;
     std::copy(state.MeshGuid.GetData().begin(), state.MeshGuid.GetData().end(), comp.RuntimeMeshGuid.begin());
     comp.RuntimeVertexCount = variant.VertexCount;
@@ -297,8 +301,10 @@ void SyncComponentRuntimeFields(Components::ProcThreeTree& comp,
     comp.RuntimeVariantHash = state.VariantHash;
     comp.RuntimeCombinedMeshHandleId = state.CombinedMeshHandleId;
     comp.RuntimeWoodMeshHandleId = state.WoodMeshHandleId;
+    comp.RuntimeCutWoodMeshHandleId = state.CutWoodMeshHandleId;
     comp.RuntimeFoliageMeshHandleId = state.FoliageMeshHandleId;
     comp.RuntimeWoodInstanceIndex = state.WoodInstanceIndex;
+    comp.RuntimeCutWoodInstanceIndex = state.CutWoodInstanceIndex;
     comp.RuntimeFoliageInstanceIndex = state.FoliageInstanceIndex;
     std::copy(state.MeshGuid.GetData().begin(), state.MeshGuid.GetData().end(), comp.RuntimeMeshGuid.begin());
     comp.RuntimeVertexCount = info.VertexCount;

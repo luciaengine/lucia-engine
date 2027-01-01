@@ -41,6 +41,16 @@ struct OutlineMaskDraw
     /// The draw's bone palette offset in the skin palette atlas. 0 is the atlas's identity block.
     uint32_t PaletteOffset = 0;
     bool Skinned = false;
+    // Plant masks fetch the live sector-local transform from the scene row.
+    uint32_t PlantInstance = UINT32_MAX;
+    uint32_t PlantFlags = 0;
+    float PlantMotion = 0;
+    float LeafOpacity = 1;
+    std::array<int32_t, 3> OriginSector{};
+    BufferHandle Instances{};
+    BufferHandle Colors{};
+    BufferHandle UV1{};
+    SamplerHandle PlantSampler{};
     BufferHandle CoreVertices{};
     BufferHandle Joints{};
     BufferHandle Weights{};
@@ -81,6 +91,8 @@ struct OutlineMaskTargets
     RenderGraph::RGTexture SceneDepth{};
     /// The pixels of Mask the camera draws into.
     Mathematics::RectInt Viewport{};
+    /// The current view's deformation clock, weather and interaction capsules.
+    BufferHandle PlantLight{};
 };
 
 /// The skin palette atlas that the skinned mask draws read.
@@ -133,6 +145,7 @@ class OutlineRenderer
         Static,
         Skinned,
         AlphaTested,
+        Plant,
         Count
     };
     // Coverage alone (R8), coverage beside a visible draw (R8G8, red only), visible (R8G8, green only, depth tested).
@@ -156,6 +169,7 @@ class OutlineRenderer
     std::array<std::vector<uint8_t>, static_cast<size_t>(MaskMesh::Count)> m_MaskVertex;
     std::vector<uint8_t> m_MaskFragment;
     std::vector<uint8_t> m_MaskAlphaFragment;
+    std::vector<uint8_t> m_MaskPlantFragment;
     std::vector<uint8_t> m_CompositeVertex;
     std::vector<uint8_t> m_CompositeFragment;
     std::vector<uint8_t> m_TileClassifyCompute;
