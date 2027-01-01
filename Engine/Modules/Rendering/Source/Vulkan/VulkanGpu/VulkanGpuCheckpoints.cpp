@@ -297,5 +297,160 @@ std::string FormatExecutedGpuCheckpoints(PFN_vkGetQueueCheckpointDataNV getCheck
     return out;
 }
 
+uint32_t AmdBufferMarkerLog::ReserveSlot(const char* name,
+                                         GpuCheckpointNameTable& names,
+                                         uint32_t& outOrdinal)
+{
+    if (name == nullptr || name[0] == '\0')
+    {
+        outOrdinal = 0;
+        return 0;
+    }
+
+    // Keep the shared name table's ordinal counter updated for cross-referencing.
+    (void)names.Intern(name);
+
+    std::unique_lock<std::shared_mutex> write(m_Mutex);
+    const uint32_t slot = static_cast<uint32_t>(m_NextSlotCursor % kMaxAmdBufferMarkerSlots);
+    ++m_NextSlotCursor;
+
+    uint32_t ordinal = m_NextOrdinal++;
+    if (ordinal == 0)
+    {
+        ordinal = m_NextOrdinal++;
+    }
+
+    SlotMetadata& meta = m_Slots[slot];
+    meta.Ordinal = ordinal;
+    CopyTruncatedName(meta.Name, name);
+
+    if (m_PopulatedCount < kMaxAmdBufferMarkerSlots)
+    {
+        ++m_PopulatedCount;
+    }
+
+    outOrdinal = ordinal;
+    return slot;
+}
+
+void AmdBufferMarkerLog::Clear(uint32_t* mappedMarkers, size_t dwordCount)
+{
+    {
+        std::unique_lock<std::shared_mutex> write(m_Mutex);
+        for (SlotMetadata& meta : m_Slots)
+        {
+            meta.Ordinal = 0;
+            meta.Name[0] = '\0';
+        }
+        m_NextSlotCursor = 0;
+        m_NextOrdinal = 1;
+        m_PopulatedCount = 0;
+    }
+
+    if (mappedMarkers != nullptr && dwordCount > 0)
+    {
+        std::memset(mappedMarkers, 0, dwordCount * sizeof(uint32_t));
+    }
+}
+
+size_t AmdBufferMarkerLog::RecordedSlotCount() const
+{
+    std::shared_lock<std::shared_mutex> read(m_Mutex);
+    return m_PopulatedCount;
+}
+
+std::string AmdBufferMarkerLog::FormatReport(const uint32_t* mappedMarkers, size_t dwordCount) const
+{
+    if (mappedMarkers == nullptr || dwordCount < 2)
+    {
+        return "AMD buffer markers: <marker buffer unavailable>";
+    }
+
+    struct Entry
+    {
+        uint32_t Ordinal = 0;
+        uint32_t Slot = 0;
+        std::string Name;
+    };
+
+    std::vector<Entry> completed;
+    std::vector<Entry> inFlight;
+    std::vector<Entry> unstarted;
+    size_t truncatedCount = 0;
+
+    {
+        std::shared_lock<std::shared_mutex> read(m_Mutex);
+        if (m_PopulatedCount == 0)
+        {
+            return "AMD buffer markers: <no markers recorded>";
+        }
+
+        const size_t maxReadableSlots = dwordCount / 2;
+        for (uint32_t slot = 0; slot < static_cast<uint32_t>(kMaxAmdBufferMarkerSlots); ++slot)
+        {
+            const SlotMetadata& meta = m_Slots[slot];
+            if (meta.Ordinal == 0)
+            {
+                continue;
+            }
+            if (slot >= maxReadableSlots)
+            {
+                ++truncatedCount;
+                continue;
+            }
+            const uint32_t beginValue = mappedMarkers[static_cast<size_t>(slot) * 2u];
+            const uint32_t endValue = mappedMarkers[static_cast<size_t>(slot) * 2u + 1u];
+            Entry entry{meta.Ordinal, slot, meta.Name};
+            if (beginValue == meta.Ordinal && endValue == meta.Ordinal)
+            {
+                completed.push_back(std::move(entry));
+            }
+            else if (beginValue == meta.Ordinal)
+            {
+                inFlight.push_back(std::move(entry));
+            }
+            else
+            {
+                unstarted.push_back(std::move(entry));
+            }
+        }
+    }
+
+    auto byOrdinal = [](const Entry& a, const Entry& b) { return a.Ordinal < b.Ordinal; };
+    std::sort(completed.begin(), completed.end(), byOrdinal);
+    std::sort(inFlight.begin(), inFlight.end(), byOrdinal);
+    std::sort(unstarted.begin(), unstarted.end(), byOrdinal);
+
+    std::string out = "AMD buffer markers: completed=" + std::to_string(completed.size()) +
+                      " in_flight=" + std::to_string(inFlight.size()) +
+                      " unstarted=" + std::to_string(unstarted.size());
+    if (truncatedCount > 0)
+    {
+        out += " truncated=" + std::to_string(truncatedCount);
+    }
+
+    if (!inFlight.empty())
+    {
+        out += " | IN-FLIGHT/HUNG: ";
+        for (size_t i = 0; i < inFlight.size(); ++i)
+        {
+            if (i != 0)
+                out += " -> ";
+            out += inFlight[i].Name + " (#" + std::to_string(inFlight[i].Ordinal) + ")";
+        }
+    }
+    if (!completed.empty())
+    {
+        out += " | last completed: " + completed.back().Name + " (#" +
+               std::to_string(completed.back().Ordinal) + ")";
+    }
+    if (!unstarted.empty())
+    {
+        out += " | first unstarted: " + unstarted.front().Name + " (#" +
+               std::to_string(unstarted.front().Ordinal) + ")";
+    }
+    return out;
+}
+
 } // namespace Rendering
 } // namespace GameEngine

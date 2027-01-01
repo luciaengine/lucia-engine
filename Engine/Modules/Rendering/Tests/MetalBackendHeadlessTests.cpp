@@ -501,6 +501,24 @@ TEST(MetalResources, BufferMemoryResidencyReportsSharedStorage)
     device->Shutdown();
 }
 
+TEST(MetalResources, MemoryResidencyReportReturnsLiveHeapBudget)
+{
+    auto device = CreateHeadlessMetalDevice();
+    if (!device)
+    {
+        GTEST_SKIP() << "Metal backend unavailable";
+    }
+
+    const IDevice::MemoryResidencyReport report = device->GetMemoryResidencyReport();
+    ASSERT_FALSE(report.heaps.empty());
+    const IDevice::MemoryHeapUse& heap = report.heaps.front();
+    EXPECT_TRUE(heap.deviceLocal);
+    EXPECT_GT(heap.sizeBytes, 0u);
+    EXPECT_EQ(heap.budgetBytes, heap.sizeBytes);
+    EXPECT_LE(heap.usageBytes, heap.sizeBytes * 2u);
+    device->Shutdown();
+}
+
 TEST(MetalResources, FillBufferArbitraryU32)
 {
     auto device = CreateHeadlessMetalDevice();

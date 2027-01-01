@@ -129,6 +129,15 @@ ge_set_output_tests(BoneSpringTests)
 ge_stage_runtime_dependencies(BoneSpringTests)
 gtest_discover_tests(BoneSpringTests)
 
+add_executable(ProceduralSecondaryMotionTests
+    ProceduralSecondaryMotionTests.cpp
+)
+target_compile_features(ProceduralSecondaryMotionTests PUBLIC cxx_std_20)
+target_link_libraries(ProceduralSecondaryMotionTests PRIVATE ${_ANIMATION_TEST_DEPS})
+ge_set_output_tests(ProceduralSecondaryMotionTests)
+ge_stage_runtime_dependencies(ProceduralSecondaryMotionTests)
+gtest_discover_tests(ProceduralSecondaryMotionTests)
+
 add_executable(QuantizedAnimationClipTests
     QuantizedAnimationClipTests.cpp
 )

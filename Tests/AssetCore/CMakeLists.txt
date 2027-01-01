@@ -12,6 +12,7 @@ add_executable(AssetCoreTests
     AssetReloadFileGuardTests.cpp
     AssetTypesExtensionSetTests.cpp
     ResultTests.cpp
+    SessionDiskCacheTests.cpp
 )
 
 # Link against required libraries

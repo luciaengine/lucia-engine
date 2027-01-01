@@ -27,6 +27,7 @@ if(BUILD_TESTING)
         Tests/GarmentClothTests.cpp
         Native/GarmentClothSceneSchema.cpp
         Native/GarmentCloth.cpp
+        Native/GarmentCoverageCheck.cpp
         Native/GarmentClothSystem.cpp)
     set_target_properties(GarmentClothTests PROPERTIES
         UNITY_BUILD OFF

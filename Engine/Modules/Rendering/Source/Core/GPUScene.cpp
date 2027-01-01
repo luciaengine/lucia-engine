@@ -12,6 +12,7 @@
 #include "Rendering/Core/Device.h"
 #include "Rendering/Core/GPUCulling.h"
 #include "Rendering/Core/GPUInstanceDepthClass.h"
+#include "Rendering/Core/RenderDiagnostics.h"
 #include "Types/GeometricReserve.h"
 #include "Types/StringUtils.h"
 #include "Rendering/Core/Pipeline/PipelineTypes.h"
@@ -442,6 +443,7 @@ void GPUScene::ReprovisionAfterDeviceRebuild()
     // by the device-rebuild teardown, so there is nothing to destroy here (and
     // DestroyBuffer on a dead handle would double-free a recycled slot).
     CreateBuffers();
+    GetGlobalFrameRebuildMeter().NoteRebuild(RendererTableKind::DrawSources);
 
     // The lazily-created culling pipeline handles are dead; drop them ALL so they
     // recompile on next use (the device's concrete pipeline cache was cleared too).

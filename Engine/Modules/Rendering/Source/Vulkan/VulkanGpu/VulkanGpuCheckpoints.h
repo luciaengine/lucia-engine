@@ -30,6 +30,9 @@ namespace Rendering {
     /// is a guard against a caller synthesizing names per frame, not a budget.
     constexpr size_t kMaxGpuCheckpointNames = 4096;
 
+    /// Number of paired begin/end marker slots tracked for VK_AMD_buffer_marker.
+    constexpr size_t kMaxAmdBufferMarkerSlots = 512;
+
     /**
      * @brief Interns marker names into permanently-addressed records usable as
      *        vkCmdSetCheckpointNV payloads.
@@ -131,6 +134,48 @@ namespace Rendering {
                                             const VkPipelineStageFlags* queueCheckpointStages,
                                             uint32_t queueCount,
                                             const GpuCheckpointNameTable& names);
+
+    /**
+     * @brief CPU-side metadata ring for paired VK_AMD_buffer_marker slots.
+     *
+     * Each slot maps onto two consecutive uint32_t entries in a host-visible
+     * coherent buffer: BeginOrdinal at slot * 2 and EndOrdinal at slot * 2 + 1.
+     * After a hang or device loss, scanning recorded slots distinguishes
+     * completed work (begin == ordinal && end == ordinal), in-flight/hung work
+     * (begin == ordinal && end != ordinal), and unstarted work (begin != ordinal).
+     */
+    class AmdBufferMarkerLog
+    {
+    public:
+        struct SlotMetadata
+        {
+            uint32_t Ordinal = 0;
+            char Name[kMaxGpuCheckpointNameLength] = {};
+        };
+
+        /// Reserve the next ring slot for @p name, registering it in @p names so
+        /// recorded ordinals stay aligned. Returns slot index in
+        /// [0, kMaxAmdBufferMarkerSlots) and writes the assigned non-zero uint32
+        /// ordinal to @p outOrdinal.
+        uint32_t ReserveSlot(const char* name, GpuCheckpointNameTable& names, uint32_t& outOrdinal);
+
+        /// Reset slot tracking and zero the mapped buffer when non-null.
+        void Clear(uint32_t* mappedMarkers = nullptr, size_t dwordCount = 0);
+
+        /// Number of slots reserved since the last Clear() (capped at capacity).
+        size_t RecordedSlotCount() const;
+
+        /// Format completed, in-flight/hung, and unstarted markers against a
+        /// host-visible uint32_t marker buffer. Safe with null or truncated buffers.
+        std::string FormatReport(const uint32_t* mappedMarkers, size_t dwordCount) const;
+
+    private:
+        mutable std::shared_mutex m_Mutex;
+        std::array<SlotMetadata, kMaxAmdBufferMarkerSlots> m_Slots{};
+        uint64_t m_NextSlotCursor = 0;
+        uint32_t m_NextOrdinal = 1;
+        size_t m_PopulatedCount = 0;
+    };
 
 } // namespace Rendering
 } // namespace GameEngine
