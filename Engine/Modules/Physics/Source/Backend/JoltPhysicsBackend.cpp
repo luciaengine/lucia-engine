@@ -471,6 +471,7 @@ struct JoltPhysicsBackend::Impl final : ContactHistory
         bool body1IsSensor = false;
         bool body2IsSensor = false;
         bool awaitingStep = false;
+        bool eventOnly = false;
         WorldPosition lastPoint{};
         Vector3 lastNormal{0.0f, 1.0f, 0.0f};
     };
@@ -3028,6 +3029,7 @@ bool JoltPhysicsBackend::Impl::Replace(std::span<const BodyHandle> scope, std::s
         c.lastPoint = pair.point;
         c.lastNormal = flip ? Vector3(-pair.normal.x, -pair.normal.y, -pair.normal.z) : pair.normal;
         c.awaitingStep = true;
+        c.eventOnly = pair.Points.empty();
         const auto key = ContactKey(*a, *b, pair);
         pairCache[key] = c;
         restoredPairs.push_back(key);

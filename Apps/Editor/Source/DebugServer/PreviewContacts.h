@@ -105,6 +105,14 @@ public:
         }
         if (pairs.empty())
             return true;
+        // Preserve the last event-only wire format on an immediate re-capture.
+        // Never downgrade a mixture of solver and legacy contacts.
+        const bool legacy = pairs.front().Points.empty();
+        if (legacy)
+        {
+            auto& extensions = state.at("extensions");
+            extensions.erase(extensions.begin() + static_cast<size_t>(GameplayFormat::CameraLayers), extensions.end());
+        }
         std::map<uint64, std::string> ids;
         for (const auto& [id, entity] : scene)
             if (const auto* body = world.GetComponent<Body>(entity))
@@ -122,19 +130,21 @@ public:
             Shape left, right;
             const auto first = history->Describe(pair.bodyA, left) ? Describe(left, pair.KeyA) : Json(nullptr);
             const auto second = history->Describe(pair.bodyB, right) ? Describe(right, pair.KeyB) : Json(nullptr);
-            if (first.is_null() || second.is_null())
+            if (first.is_null() || second.is_null() || pair.Points.empty() != legacy ||
+                (legacy && (!left.Children.empty() || !right.Children.empty())))
             {
                 error = "An active contact uses an unsupported collider.";
                 return false;
             }
+            auto& row = contacts.emplace_back(Json{{"a", a->second}, {"b", b->second},
+                {"first", first}, {"second", second}, {"point", {pair.point.X, pair.point.Y, pair.point.Z}},
+                {"normal", {pair.normal.x, pair.normal.y, pair.normal.z}}});
+            if (legacy)
+                continue;
             Json points = Json::array();
             for (const auto& point : pair.Points)
                 points.push_back({Triple(point.LocalA), Triple(point.LocalB), point.Impulse});
-            contacts.push_back({{"solver", {{"step", pair.Step}, {"friction", Triple(pair.Friction)},
-                                             {"points", std::move(points)}}},
-                                {"a", a->second}, {"b", b->second}, {"first", first}, {"second", second},
-                                {"point", {pair.point.X, pair.point.Y, pair.point.Z}},
-                                {"normal", {pair.normal.x, pair.normal.y, pair.normal.z}}});
+            row["solver"] = {{"step", pair.Step}, {"friction", Triple(pair.Friction)}, {"points", std::move(points)}};
         }
         return true;
     }

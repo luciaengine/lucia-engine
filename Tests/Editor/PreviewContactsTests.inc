@@ -244,6 +244,40 @@ TEST_F(PreviewGameplayTests, ContactsContinueAcrossReorderedJoltBodiesAndEndOnce
     EXPECT_GT(target.GetBodyTransform(actor).position.Y, 9.0);
 }
 
+TEST_F(PreviewGameplayTests, LegacyContactsCanSwitchAgainBeforeTheFirstStep)
+{
+    if (!Physics::IsPhysicsBackendAvailable(Physics::PhysicsBackend::Jolt))
+        GTEST_SKIP() << "The physics backend is unavailable.";
+    Physics::PhysicsWorldSettings settings{};
+    settings.backend = Physics::PhysicsBackend::Jolt;
+    settings.numThreads = 1;
+    Physics::PhysicsWorld source(settings, nullptr), target(settings, nullptr);
+    AddContactBox(Source, source, SourceA, true, true);
+    AddContactBox(Source, source, SourceB, false);
+    AddContactBox(Target, target, B, false);
+    AddContactBox(Target, target, A, true, true);
+    constexpr float step = 1.0f / 60;
+    source.Step(step);
+    ASSERT_TRUE(CapturePreviewGameplay(Source, &source, State, Error)) << Error;
+    ASSERT_EQ(State["contacts"].size(), 1u);
+    State["contacts"][0].erase("solver");
+    auto& extensions = State["extensions"];
+    extensions.erase(extensions.begin() + 13, extensions.end());
+
+    std::vector<Physics::TriggerEvent> events;
+    target.SetTriggerCallback([&](const Physics::TriggerEvent& e) { events.push_back(e); });
+    ASSERT_TRUE(RestorePreviewGameplay(Target, &target, State, Error)) << Error;
+    ASSERT_TRUE(CapturePreviewGameplay(Target, &target, State, Error)) << Error;
+    ASSERT_EQ(State["contacts"].size(), 1u);
+    EXPECT_FALSE(State["contacts"][0].contains("solver"));
+    ASSERT_TRUE(RestorePreviewGameplay(Source, &source, State, Error)) << Error;
+    target.Step(step);
+    EXPECT_TRUE(events.empty());
+    ASSERT_TRUE(CapturePreviewGameplay(Target, &target, State, Error)) << Error;
+    ASSERT_EQ(State["contacts"].size(), 1u);
+    EXPECT_FALSE(State["contacts"][0].at("solver").at("points").empty());
+}
+
 TEST_F(PreviewGameplayTests, ContactSensorDoesNotEnterTwiceAndRejectsChangedGeometry)
 {
     if (!Physics::IsPhysicsBackendAvailable(Physics::PhysicsBackend::Jolt))

@@ -49,6 +49,21 @@ bool JoltPhysicsBackend::Impl::ReadPairs(std::vector<ContactSnapshot>& pairs, si
     if (!kKnownRecorder || pairCache.size() > limit)
         return false;
     pairs.reserve(pairCache.size());
+    // An older preview can be switched again while still paused. Its first
+    // step has not generated any manifolds yet. Preserve only what it sent.
+    if (restoredPairs.size() == pairCache.size() && std::all_of(pairCache.begin(), pairCache.end(),
+        [](const auto& entry) { return entry.second.awaitingStep && entry.second.eventOnly; }))
+    {
+        for (const auto& [key, c] : pairCache)
+        {
+            auto& out = pairs.emplace_back();
+            out.bodyA = c.handle1;
+            out.bodyB = c.handle2;
+            out.point = c.lastPoint;
+            out.normal = c.lastNormal;
+        }
+        return true;
+    }
     JPH::StateRecorderImpl stream;
     physicsSystem.SaveState(stream, kContactState);
     stream.Rewind();
