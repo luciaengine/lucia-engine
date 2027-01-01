@@ -688,6 +688,13 @@ float StoneFissure(float u, float v, uint32_t seed)
     return result;
 }
 
+// Both half-turns of the outcrop end just inside their atlas strips.
+// Ease the local chips into a shared wash before the side ridges.
+float StoneInterior(float u)
+{
+    return SmoothStep(0.035f, 0.092f, std::min(u, 1 - u));
+}
+
 // Fractures break the outcrop into short, overlapping facets. Offset
 // the two layers of cuts so their ends and highlights never line up.
 Stroke WoodlandStone(float u, float v, float detail, uint32_t seed)
@@ -735,8 +742,12 @@ Stroke WoodlandStone(float u, float v, float detail, uint32_t seed)
     const float ochre = SmoothStep(0.21f, 0.71f, wash + 0.21f * plane + 0.34f * flake);
     const float brush = 0.087f * tooth + 0.096f * flake;
     const float edge = 0.24f * lip + 0.072f * sliver + 0.082f * strike + 0.078f * chip + 0.72f * cut;
-    return {0.945f + 0.29f * plane + 0.11f * wash + brush + edge, 0.50f + 0.016f * plane + 0.049f * edge,
-            0.88f - 0.09f * plane, 0.32f * ochre + 0.092f * plane - 0.061f, ochre};
+    const float interior = StoneInterior(u);
+    const float ridge = (u < 0.5f) == (v < 0.5f) ? 2.0f : 5.0f;
+    const float sharedWash = ValueNoise2D(Fract(2 * v) * 9, ridge, seed + 21) - 0.5f;
+    const float tone = Lerp(0.945f + 0.16f * sharedWash, 0.945f + 0.29f * plane + 0.11f * wash + brush + edge, interior);
+    return {tone, 0.50f + interior * (0.016f * plane + 0.049f * edge),
+            0.88f - interior * 0.09f * plane, interior * (0.32f * ochre + 0.092f * plane) - 0.061f, interior * ochre};
 }
 
 Stroke PaintSurface(Paint paint, float u, float v, float detail, uint32_t seed, bool caverns, int specimen)
@@ -910,7 +921,8 @@ float StoneStrokes(float u, float v, uint32_t seed)
     const float edge = Gouge(across + 0.21f * along, along, 79, 19, seed);
     const float tooth = Gouge(across - 0.18f * along, along, 158, 53, seed + 3);
     const float dry = ValueNoise2D(along * 251, across * 619, seed + 7);
-    return 0.43f * edge + 0.25f * tooth + (dry - 0.5f) * (0.25f + 0.57f * std::abs(edge));
+    const float mark = 0.43f * edge + 0.25f * tooth + (dry - 0.5f) * (0.25f + 0.57f * std::abs(edge));
+    return StoneInterior(u) * mark;
 }
 
 float BarkStrokes(float across, float along, float detail, uint32_t seed)

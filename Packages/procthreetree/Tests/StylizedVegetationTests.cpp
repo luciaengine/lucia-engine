@@ -793,6 +793,26 @@ TEST(StylizedVegetation, WoodlandRockCarriesOneChartAcrossEachExposedWall)
     EXPECT_LT(mesh.Vertices.size(), mesh.Indices.size() / 2);
 }
 
+TEST(StylizedVegetation, WoodlandStoneReliefMatchesAcrossBothSideRidges)
+{
+    auto recipe = Recipe(6);
+    recipe["detail"] = 0.65f;
+    GeneratedTextureSet maps;
+    VegetationPaint(recipe).Generate(maps, false);
+    const auto& image = maps.Orm.Mips.front();
+    const int size = image.Width / 4;
+    const auto height = [&](int x, int y) {
+        return int(image.Data[4 * ((y + size) * image.Width + x + 3 * size) + 3]);
+    };
+    // Each strip occupies half the padded tile. The end of one is
+    // adjacent to the start of the other, in both directions.
+    const int edge = int(0.0392f * size);
+    const int offset = int(std::round(0.48f * size));
+    for (int y = size / 10; y < 4 * size / 10; ++y)
+        for (int x : {edge, size - 1 - edge})
+            EXPECT_NEAR(height(x, y), height(size - 1 - x, y + offset), 1);
+}
+
 TEST(StylizedVegetation, SurfaceChartsKeepAreaThroughCapsAndFlaredFeet)
 {
     // Reject texture lines masquerading as surfaces, including buried end caps.
