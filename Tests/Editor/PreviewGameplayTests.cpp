@@ -326,6 +326,10 @@ TEST_F(PreviewGameplayTests, RuntimePrimitiveCarriesItsBuiltinIdentityAndFreshBo
     const auto guid = Generator::CapsuleGuid();
     Source.AddComponentImmediate(actor, Generator::MakePrimitiveMeshRenderer(nullptr, guid, Generator::DefaultMaterialGuid()));
     Source.AddComponentImmediate(actor, Generator::MakePrimitiveLocalBounds(guid));
+    auto* settings = Source.GetComponentForWrite<Components::MeshRenderer>(actor);
+    settings->RenderLayers.Bits = 0x80000001u;
+    settings->shadowCasting = Components::ShadowCasting::ShadowsOnly;
+    settings->receiveShadows = settings->motionVectors = false;
     Source.GetComponentForWrite<Components::MeshGPUData>(actor)->meshIndex = 122;
     ASSERT_TRUE(CapturePreviewGameplay(Source, nullptr, State, Error)) << Error;
     const auto packet = State.dump();
@@ -341,12 +345,53 @@ TEST_F(PreviewGameplayTests, RuntimePrimitiveCarriesItsBuiltinIdentityAndFreshBo
     ASSERT_TRUE(copy);
     const auto* mesh = Target.GetComponent<Components::MeshRenderer>(copy);
     ASSERT_TRUE(mesh);
+    EXPECT_EQ(mesh->RenderLayers.Bits, 0x80000001u);
+    EXPECT_EQ(mesh->shadowCasting, Components::ShadowCasting::ShadowsOnly);
+    EXPECT_FALSE(mesh->receiveShadows);
+    EXPECT_FALSE(mesh->motionVectors);
     EXPECT_EQ(mesh->modelAssetGuid.ToGuid(), guid);
     EXPECT_EQ(mesh->materialAssetGuid.ToGuid(), Generator::DefaultMaterialGuid());
     EXPECT_EQ(Target.GetComponent<Components::LocalBounds>(copy)->Box.halfExtents.y, 1);
     EXPECT_NE(Target.GetComponent<Components::MeshGPUData>(copy)->meshIndex, 122u);
     Source.GetComponentForWrite<Components::MeshRenderer>(actor)->materialAssetGuid.Clear();
     EXPECT_FALSE(CapturePreviewGameplay(Source, nullptr, State, Error));
+}
+
+TEST_F(PreviewGameplayTests, MeshSettingsRequireDeclaredSupportAndKeepLocalBindings)
+{
+    Components::MeshRenderer mesh{};
+    mesh.RenderLayers.Bits = 0;
+    mesh.shadowCasting = Components::ShadowCasting::Off;
+    Source.AddComponentImmediate(SourceB, mesh);
+    mesh.meshGpuHandleId = 987;
+    mesh.RenderLayers.Bits = 7;
+    Target.AddComponentImmediate(B, mesh);
+    ASSERT_TRUE(CapturePreviewGameplay(Source, nullptr, State, Error)) << Error;
+    const auto packet = nlohmann::json::parse(State.dump());
+    const auto& settings = packet.at("entities").at("b").at("mesh");
+    EXPECT_EQ(settings.size(), 4u);
+    const nlohmann::json invalid = {{"layers", 1ull << 32}, {"casting", 3u},
+                                    {"receive", 1}, {"motion", "false"}, {"gpu", 17}};
+    for (const auto& [key, value] : invalid.items())
+    {
+        State = packet;
+        State["entities"]["b"]["mesh"][key] = value;
+        EXPECT_FALSE(Restore()) << key;
+    }
+    State = packet;
+    State["entities"]["b"].erase("mesh");
+    EXPECT_FALSE(Restore());
+    State = packet;
+    State["extensions"].erase(9);
+    EXPECT_FALSE(Restore());
+    EXPECT_EQ(Target.GetSimulationClock().GetTick(), 0u);
+    State["entities"]["b"].erase("mesh");
+    ASSERT_TRUE(Restore()) << Error;
+    EXPECT_EQ(Target.GetComponent<Components::MeshRenderer>(B)->RenderLayers.Bits, 7u);
+    State = packet;
+    ASSERT_TRUE(Restore()) << Error;
+    EXPECT_EQ(Target.GetComponent<Components::MeshRenderer>(B)->RenderLayers.Bits, 0u);
+    EXPECT_EQ(Target.GetComponent<Components::MeshRenderer>(B)->meshGpuHandleId, 987u);
 }
 
 TEST(PreviewPrimitiveTests, RebindsAnAbiMeshHandleToAnotherGpuRegistrySlot)
@@ -909,6 +954,7 @@ TEST_F(PreviewGameplayTests, TransfersLensAndLightValuesButKeepsLocalResourceIds
     State["entities"]["b"].erase("light");
     EXPECT_FALSE(Restore());
     State = packet;
+    State["extensions"].erase(9);
     State["extensions"].erase(8);
     State["extensions"].erase(7);
     EXPECT_FALSE(Restore());
@@ -1014,6 +1060,7 @@ TEST_F(PreviewGameplayTests, RebindsLiveBodyAndCharacterWithoutSharingHandles)
     EXPECT_EQ(physics.GetCharacterTransform(controller.character).position.X, 34);
     EXPECT_EQ(physics.GetCharacterLinearVelocity(controller.character).y, 1);
     EXPECT_EQ(Target.GetComponent<Components::CharacterController>(replica)->desiredVelocityY, 3);
+    State["extensions"].erase(9);
     State["extensions"].erase(8);
     State["extensions"].erase(7);
     State["entities"]["ball"]["body"].erase("previous");
