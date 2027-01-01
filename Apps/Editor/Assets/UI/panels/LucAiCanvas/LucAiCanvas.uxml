@@ -44,6 +44,7 @@
         <UIElement class="lucai-icon lucai-icon-redo" />
       </Button>
       <Button id="LucAiWires" class="small secondary lucai-toolbar-button" text="Wires" tooltip="Show or hide connections without disconnecting nodes" />
+      <Dropdown id="LucAiWireStyle" class="lucai-wire-style" tooltip="Draw wires as curves or straight lines between ports" />
       <Button id="LucAiGrid" class="small secondary icon-button lucai-toolbar-button" tooltip="Show or hide the canvas grid">
         <UIElement class="lucai-icon lucai-icon-grid" />
       </Button>

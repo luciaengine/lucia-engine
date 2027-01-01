@@ -81,6 +81,7 @@ private:
     void PushToOhMyGame();
     void UpdateOhMyGameSync();
     void SetCanvasPanTool(bool pan);
+    void RefreshWireSettings();
     void RefreshFloatingZoom();
     void AddNode(const char* type, std::optional<Mathematics::Vector2> position = {});
     void DeleteSelection();

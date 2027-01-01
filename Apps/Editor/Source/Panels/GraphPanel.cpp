@@ -3520,7 +3520,8 @@ void GraphPanel::SetupUI()
     connectionStyleBtn->RegisterEventHandler(kEventButtonClick, [this](UIEvent&) {
         if (!m_Canvas)
             return;
-        m_Canvas->SetUseStraightLines(!m_Canvas->GetUseStraightLines());
+        const bool curved = m_Canvas->GetWireStyle() == GraphCanvas::WireStyle::Curved;
+        m_Canvas->SetWireStyle(curved ? GraphCanvas::WireStyle::Orthogonal : GraphCanvas::WireStyle::Curved);
         SyncConnectionStyleButton();
     });
     m_ConnectionStyleButton = connectionStyleBtn.get();
@@ -4001,7 +4002,7 @@ void GraphPanel::SetupUI()
     /* No inline style override: CSS gives wrapper flex 1 1 0%, width/height 100%, min 200px so it gets real size for hit-test */
     auto canvas = std::make_unique<GraphCanvas>(&m_Model);
     canvas->SetId("NodeGraphCanvas");
-    canvas->SetUseStraightLines(true);
+    canvas->SetWireStyle(GraphCanvas::WireStyle::Orthogonal);
     canvas->SetFocusable(true); /* so Delete / Copy / Paste key events are received */
     /* No inline min-height: 0 so CSS .node-canvas min-width/min-height ensure canvas receives mouse events */
     canvas->SetOnSelectionChanged([this](const std::string& nodeId) { OnCanvasSelectionChanged(nodeId); });
@@ -5061,7 +5062,7 @@ void GraphPanel::SyncConnectionStyleButton()
         return;
 
     /* The icon shows the style currently in use; clicking swaps to the other. */
-    const bool straight = m_Canvas->GetUseStraightLines();
+    const bool straight = m_Canvas->GetWireStyle() == GraphCanvas::WireStyle::Orthogonal;
     m_ConnectionStyleButton->AddClass(straight ? "connection-straight-icon" : "connection-curved-icon");
     m_ConnectionStyleButton->RemoveClass(straight ? "connection-curved-icon" : "connection-straight-icon");
     m_ConnectionStyleButton->SetTooltip(straight ? "Straight connections (click for curved)"

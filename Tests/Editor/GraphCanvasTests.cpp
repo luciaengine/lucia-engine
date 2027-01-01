@@ -3,10 +3,12 @@
 #include "Graph/GraphModel.h"
 #include "Graph/GraphNode/GraphNodeRegistry.h"
 #include "Graph/GraphPortedNode.h"
+#include "Mathematics/BezierCurve.h"
 #include "Mathematics/Rect.h"
 #include "Mathematics/Vector2.h"
 #include "UI/Internal/LayoutAccess.h"
 #include "UI/ResolvedStyle.h"
+#include "UI/UIEvents.h"
 #include "UI/UIManager.h"
 #include "UI/UIPrimitive.h"
 
@@ -127,6 +129,18 @@ std::vector<Mathematics::Vector2> WireEnds(const std::vector<UI::UIPrimitive>& p
         ends.emplace_back(primitive.UvRect[2], primitive.UvRect[3]);
     }
     return ends;
+}
+
+void SendPointer(GraphCanvas& canvas, EventId id, Mathematics::Vector2 position)
+{
+    UIEvent event{.Id = id, .X = position.x, .Y = position.y};
+    canvas.DispatchEvent(event);
+}
+
+void Click(GraphCanvas& canvas, Mathematics::Vector2 position)
+{
+    SendPointer(canvas, kEventMouseDown, position);
+    SendPointer(canvas, kEventMouseUp, position);
 }
 
 size_t PulseDotCount(const std::vector<UI::UIPrimitive>& primitives)
@@ -307,9 +321,76 @@ TEST_F(GraphCanvasTests, ReconcilingKeepsTheSelectionAndPulsesOfWhatTheModelStil
     EXPECT_EQ(PulseDotCount(Draw(*Canvas)), 1u) << "the pulse of the removed link must not come back with it";
 }
 
-TEST_F(GraphCanvasTests, RetargetingALinkRedrawsItsStraightWireAtTheNewPort)
+TEST_F(GraphCanvasTests, StraightAndCurvedWiresSelectOnlyOnTheirPaintedPathAtEachZoom)
 {
-    Canvas->SetUseStraightLines(true);
+    EraseLink(Model, "ab");
+    ASSERT_EQ(Canvas->GetWireStyle(), GraphCanvas::WireStyle::Curved);
+    for (float zoom : {GraphCanvas::kMinZoom, 1.0f, 1.5f})
+    {
+        SCOPED_TRACE(zoom);
+        Canvas->SetPanZoom(34.0f, 12.0f, zoom);
+        Canvas->SetWireStyle(GraphCanvas::WireStyle::Curved);
+        const auto curved = Draw(*Canvas);
+        ASSERT_EQ(WireCount(curved), 1u);
+        const auto& curve = *std::ranges::find_if(curved, IsWire);
+        ASSERT_EQ(UI::GetMode(curve.ModeAndFlags), UI::PrimitiveMode::Bezier);
+        const auto ends = WireEnds(curved);
+        // The middle of this link belongs to both paths. A quarter of the way along they separate.
+        const auto onCurve = Math::CubicBezier(ends.front(), {curve.BorderWidths[0], curve.BorderWidths[1]},
+                                              {curve.BorderWidths[2], curve.BorderWidths[3]}, ends.back(), 0.25f);
+        const auto onLine = Mathematics::Lerp(ends.front(), ends.back(), 0.25f);
+        Click(*Canvas, onLine);
+        EXPECT_TRUE(Canvas->GetSelectedLinkId().empty());
+        Click(*Canvas, onCurve);
+        ASSERT_EQ(Canvas->GetSelectedLinkId(), "ac");
+
+        Canvas->SetWireStyle(GraphCanvas::WireStyle::Straight);
+        EXPECT_EQ(Canvas->GetSelectedLinkId(), "ac");
+        const auto straight = Draw(*Canvas);
+        ASSERT_EQ(WireEnds(straight), ends);
+        EXPECT_EQ(UI::GetMode(std::ranges::find_if(straight, IsWire)->ModeAndFlags), UI::PrimitiveMode::Line);
+        Click(*Canvas, onCurve);
+        EXPECT_TRUE(Canvas->GetSelectedLinkId().empty());
+        Click(*Canvas, onLine);
+        EXPECT_EQ(Canvas->GetSelectedLinkId(), "ac");
+
+        Canvas->AddClass("graph-hide-wires");
+        EXPECT_EQ(WireCount(Draw(*Canvas)), 0u);
+        Click(*Canvas, onLine);
+        EXPECT_TRUE(Canvas->GetSelectedLinkId().empty());
+        Canvas->RemoveClass("graph-hide-wires");
+    }
+}
+
+TEST_F(GraphCanvasTests, DraggingFromEitherPortPreviewsTheChosenWireStyle)
+{
+    EraseLink(Model, "ab");
+    UILayoutAccess::SetLastLayoutRect(*Canvas, 0.0f, 0.0f, kCanvasWidthPx, kCanvasHeightPx);
+    for (const auto style : {GraphCanvas::WireStyle::Curved, GraphCanvas::WireStyle::Straight})
+    {
+        Canvas->SetWireStyle(style);
+        const auto mode = style == GraphCanvas::WireStyle::Straight ? UI::PrimitiveMode::Line : UI::PrimitiveMode::Bezier;
+        for (const bool fromInput : {false, true})
+        {
+            Canvas->SetPanZoom(20.0f, 16.0f, fromInput ? 0.75f : 1.5f);
+            const auto ends = WireEnds(Draw(*Canvas));
+            ASSERT_EQ(ends.size(), 2u);
+            Model.Links.clear();
+            SendPointer(*Canvas, kEventMouseDown, ends[fromInput ? 1 : 0]);
+            SendPointer(*Canvas, kEventMouseMove, ends[fromInput ? 0 : 1]);
+            const auto preview = Draw(*Canvas);
+            ASSERT_EQ(WireEnds(preview), ends);
+            EXPECT_EQ(UI::GetMode(std::ranges::find_if(preview, IsWire)->ModeAndFlags), mode);
+            SendPointer(*Canvas, kEventMouseUp, ends[fromInput ? 0 : 1]);
+            ASSERT_EQ(Model.Links.size(), 1u);
+            EXPECT_EQ(WireEnds(Draw(*Canvas)), ends);
+        }
+    }
+}
+
+TEST_F(GraphCanvasTests, RetargetingALinkRedrawsItsOrthogonalWireAtTheNewPort)
+{
+    Canvas->SetWireStyle(GraphCanvas::WireStyle::Orthogonal);
     const std::vector<Mathematics::Vector2> before = WireEnds(Draw(*Canvas));
     ASSERT_FALSE(before.empty());
 
