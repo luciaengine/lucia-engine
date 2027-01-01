@@ -127,7 +127,19 @@ TEST(RelativePositionReaderContract, TheStylizedWaterDifferentiatesTheRelativePo
 // with the eye moved into it. The planet-local position stays in the world frame of the planet's center.
 TEST(RelativePositionReaderContract, ThePlanarTerrainMeasuresInTheRelativeFrame)
 {
-    ExpectReadsInTheRelativeFrame("Engine/Modules/CBTTerrain/Shaders/CBT/cbt_surface.glsl",
+    constexpr auto terrain = "Engine/Modules/CBTTerrain/Shaders/CBT/cbt_surface.glsl";
+    // The compatibility path shares the two gradients with the meadow. Both must be
+    // computed before divergent control flow, with componentwise abs before addition
+    // (the GLSL fwidth definition). Taking abs after addition can cancel opposite slopes.
+    const auto source = ReadRepositoryFile(terrain);
+    const auto branch = source.find("if (isSphere)");
+    ASSERT_NE(branch, std::string::npos);
+    const auto footprint = source.find("planarFootprintWS = length(abs(planarDx) + abs(planarDy));");
+    EXPECT_LT(source.find("planarDx = dFdx(sIn.positionRelWS);"), footprint);
+    EXPECT_LT(source.find("planarDy = dFdy(sIn.positionRelWS);"), footprint);
+    EXPECT_LT(footprint, branch);
+
+    ExpectReadsInTheRelativeFrame(terrain,
                                   {"fwidth(sIn.positionWS)", "dFdx(sIn.positionWS)", "dFdy(sIn.positionWS)",
                                    "GE_WaterRippleNormal(sIn.positionWS",
                                    "distance(sIn.positionWS", "sIn.positionWS - eye", "eye.xyz - sIn.positionWS",
@@ -135,8 +147,9 @@ TEST(RelativePositionReaderContract, ThePlanarTerrainMeasuresInTheRelativeFrame)
                                    "distance(sIn.positionRelWS, eye.xyz)"},
                                   {"vec3 eyeRel = eye.xyz - GE_ViewOrigin();",
                                    "distance(sIn.positionRelWS, eyeRel)", "normalize(sIn.positionRelWS - eyeRel)",
-                                   "normalize(eyeRel - sIn.positionRelWS)", "fwidth(sIn.positionRelWS)",
-                                   "dFdx(sIn.positionRelWS)", "dFdy(sIn.positionRelWS)",
+                                   "normalize(eyeRel - sIn.positionRelWS)", "pixelFootprintWS = planarFootprintWS;",
+                                   "grassAreaWidth = sqrt(length(cross(planarDx, planarDy)));",
+                                   "CBT_SurfPixelFootprint(dFdx(sIn.positionRelWS), dFdy(sIn.positionRelWS))",
                                    "GE_WaterRippleNormal(sIn.positionRelWS"});
 }
 
